@@ -63,11 +63,31 @@ fn puts(name: u64, kind: &Defined, parent: Ref, at: [i64; 3], on: Option<Id>, ou
         surface,
         height: at[1] * 1_000,
     });
+    put(
+        name,
+        kind,
+        parent,
+        spot(at.map(|mm| mm * 1_000), support),
+        out,
+    )
+}
+
+/// One in the only slot of `parent`, no place in it named, as a creator's client sends it.
+fn lays(name: u64, kind: &Defined, parent: Ref, out: bool) -> Op {
+    let slot = Some(1);
+    let at = Spot {
+        slot,
+        ..spot([0; 3], Support::Slot)
+    };
+    put(name, kind, parent, at, out)
+}
+
+fn put(name: u64, kind: &Defined, parent: Ref, at: Spot, out: bool) -> Op {
     Op::Place {
         name,
         kind: Name::new(&kind.full).unwrap(),
         parent,
-        at: spot(at.map(|mm| mm * 1_000), support),
+        at,
         audience: Audience::Everyone,
         fields: out.then_some((OUT, Value::Uint(1))).into_iter().collect(),
     }
@@ -186,5 +206,80 @@ fn i12143_what_runs_on_a_thing_runs_on_in_the_one_put_in_its_place() {
     );
     assert_eq!(runs(&y, got.names[&1]), []);
     assert!(!got.detail.contains("timer"), "{}", got.detail);
+    drop(y.served);
+}
+
+/// A bench `high` mm high, with one slot that has a place at either end.
+fn bench(high: i64) -> Defined {
+    let text = format!(
+        r#"{{"format":"souls-entry/1","kind":"garden:bench","owner":"thing",
+        "slots":{{"top":{{"admits":"thing","most":2,"at_mm":[0,{high},0],"places_mm":[[-400,{high},0],[400,{high},0]]}}}},
+        "geometry":{{"bounds_mm":[1500,{high},600],"solids_mm":[[0,0,750,300,0,0,{high}]]}}}}"#
+    );
+    defined::read(text.as_bytes(), &|_| false).expect("a creator's record")
+}
+
+/// Two of a kind in one slot, whose places the world gives them itself: each new one stands for one old one, in their order.
+#[test]
+fn i12143_of_two_in_one_slot_each_keeps_its_own_timer() {
+    let y = Yard::on(
+        "i12143-two",
+        &testworld::generate(1, 0).unwrap().text,
+        (-40, 30),
+    );
+    let (whale, low, high) = (whale(500, false), bench(400), bench(500));
+    let (ground, here) = (y.w.ground, [HERE[0] * 1_000, 0, HERE[1] * 1_000]);
+    edits(&y, vec![defines(&y, 1, &whale), defines(&y, 2, &low)]);
+    let got = edits(
+        &y,
+        vec![
+            puts(1, &low, Ref::Node(ground), here, Some(ground), false),
+            lays(2, &whale, Ref::New(1), false),
+            lays(3, &whale, Ref::New(1), false),
+        ],
+    );
+    let (old, two) = (got.names[&1], [got.names[&2], got.names[&3]]);
+    assert!(two[0] < two[1], "the order they are listed in");
+
+    let mut ada = Hand::new(&y.socket, &y.w, y.w.souls[0]);
+    walks(&y, &mut ada, [-40, 31]);
+    // The second first, so that no order of the timers' own is that of the things.
+    does(&mut ada, "garden:set_out", two[1]);
+    pass(&y.w, Duration::from_secs(5));
+    does(&mut ada, "garden:set_out", two[0]);
+    let before = two.map(|t| runs(&y, t));
+    println!("ROW both out: {before:?}");
+    assert!(before.iter().all(|all| all.len() == 1), "{before:?}");
+    assert!(before[1][0].0 < before[0][0].0, "{before:?}");
+
+    // The bench made higher, with both on it.
+    let instead = |bench: &Defined, old: Id, out: [bool; 2]| {
+        edits(
+            &y,
+            vec![
+                Op::Remove {
+                    node: Ref::Node(old),
+                },
+                puts(1, bench, Ref::Node(ground), here, Some(ground), false),
+                lays(2, &whale, Ref::New(1), out[0]),
+                lays(3, &whale, Ref::New(1), out[1]),
+            ],
+        )
+    };
+    edits(&y, vec![defines(&y, 1, &high)]);
+    let got = instead(&high, old, [true; 2]);
+    let (old, two) = (got.names[&1], [got.names[&2], got.names[&3]]);
+    assert_eq!(two.map(|t| runs(&y, t)), before, "each its own");
+
+    // Only the second out.
+    pass(&y.w, Duration::from_secs(45));
+    assert_eq!(two.map(|t| runs(&y, t)), [vec![], vec![]], "both are home");
+    does(&mut ada, "garden:set_out", two[1]);
+    let before = runs(&y, two[1]);
+    println!("ROW the second out: {before:?}");
+    assert_eq!(before.len(), 1);
+    let got = instead(&low, old, [false, true]);
+    let two = [got.names[&2], got.names[&3]];
+    assert_eq!(two.map(|t| runs(&y, t)), [vec![], before]);
     drop(y.served);
 }

@@ -10,13 +10,15 @@
 //! It is one rule for every kind. The sky's timers and those of loose things name no form of their node: they are not a
 //! thing's own, and are left to their lists.
 use super::Acts;
-use replica::edit::{Op, Ref, Spot};
+use replica::edit::{Op, Ref};
 use replica::effects::{Actor, Body, Cause, Effect, Envelope, Rest, TimerRec};
+use replica::encode::Name;
 use replica::ids::Id;
+use replica::pose::Vec3;
 use replica::time::Micros;
 use replica::tree::Tree;
 use replica::world_model::{plain, show};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 /// What an edit's receipt names, beside its words, when a timer ended with the thing it ran on.
 pub const ENDED: &str = "souls:timer-ended";
@@ -34,33 +36,70 @@ pub struct Running {
 }
 
 /// What `ops` put in the place of `was`, by its name in the edit, when it is one of `gone` or in one of them. Of several at
-/// one spot (a stack), one of its own kind, and of those the nearest in height.
-fn anew(tree: &Tree, ops: &[Op], gone: &BTreeSet<Id>, was: Id) -> Option<u64> {
-    let n = tree.node(tree.handle(was)?)?;
+/// one spot (two kettles on a hob, a stack) each stands for one: in their order, one of its own kind first. That order is
+/// of height, and in a slot, where no spot is sent and the world gives each the first free place, the one they are listed
+/// in. Where not all come back, one at the very height goes before.
+fn anew(tree: &Tree, ops: &[Op], gone: &[Id], was: Id) -> Option<u64> {
+    let node = |id: Id| tree.node(tree.handle(id)?);
+    let n = node(was)?;
     let parent = n.parent()?;
-    let into = match gone.contains(&was) {
-        true => Ref::Node(parent),
-        false => Ref::New(anew(tree, ops, gone, parent)?),
-    };
-    let (kind, at) = (plain(n.kind().as_str()), n.place()?.position);
-    let same = |s: &Spot| match s.slot {
-        None => n.slot().is_none() && [s.position.x, s.position.z] == [at.x, at.z],
-        slot => slot == n.slot(),
-    };
-    let there = ops.iter().filter_map(|op| match op {
-        Op::Place {
-            name,
-            kind: k,
-            parent,
-            at: s,
-            ..
-        } if *parent == into && same(s) => {
-            let higher = s.position.y.abs_diff(at.y);
-            Some((plain(k.as_str()) != kind, higher, *name))
+    let (into, beside) = match gone.contains(&was) {
+        true => (Ref::Node(parent), gone.to_vec()),
+        false => {
+            let into = Ref::New(anew(tree, ops, gone, parent)?);
+            let all = tree.children(tree.handle(parent)?)?.iter();
+            (
+                into,
+                all.filter_map(|h| Some(tree.node(*h)?.id())).collect(),
+            )
         }
-        _ => None,
-    });
-    there.min().map(|(.., name)| name)
+    };
+    // Whether something is where it was, and how high: in a slot they are all one.
+    let (slot, at) = (n.slot(), n.place()?.position);
+    let high = |its: Option<u64>, p: Vec3| match slot {
+        None => (its.is_none() && [p.x, p.z] == [at.x, at.z]).then_some(p.y),
+        slot => (its == slot).then_some(0),
+    };
+    let plain = |kind: &Name| plain(kind.as_str()).to_owned();
+    let mut old: Vec<(i64, String, Id)> = (beside.into_iter())
+        .filter_map(|id| {
+            let o = node(id).filter(|o| o.parent() == Some(parent))?;
+            Some((high(o.slot(), o.place()?.position)?, plain(o.kind()), id))
+        })
+        .collect();
+    let mut new: Vec<(i64, String, u64)> = (ops.iter())
+        .filter_map(|op| match op {
+            Op::Place {
+                name,
+                kind,
+                parent,
+                at,
+                ..
+            } if *parent == into => Some((high(at.slot, at.position)?, plain(kind), *name)),
+            _ => None,
+        })
+        .collect();
+    old.sort_by_key(|(high, ..)| *high);
+    new.sort_by_key(|(high, ..)| *high);
+    let (mut stands, all) = (None, old.len() == new.len());
+    for (height, kind) in [(true, true), (false, true), (false, false)] {
+        if height && all {
+            continue;
+        }
+        old.retain(|(h, k, id)| {
+            let fits =
+                |(nh, nk, _): &(i64, String, u64)| (!height || nh == h) && (!kind || nk == k);
+            let Some(i) = new.iter().position(fits) else {
+                return true;
+            };
+            let (.., name) = new.remove(i);
+            if *id == was {
+                stands = Some(name);
+            }
+            false
+        });
+    }
+    stands
 }
 
 /// `us` as a person says it.
@@ -81,7 +120,7 @@ impl Acts {
             } => Some(*id),
             _ => None,
         });
-        let gone: BTreeSet<Id> = gone.collect();
+        let gone: Vec<Id> = gone.collect();
         if gone.is_empty() || !ops.iter().any(|op| matches!(op, Op::Place { .. })) {
             return Vec::new();
         }

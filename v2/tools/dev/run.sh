@@ -22,7 +22,8 @@
 #           and for a folder made so, see "a copy that stays" below.
 #   --host  the page's host (default 127.0.0.1). The dev sign-in is for loopback only: with any other host the
 #           directory refuses to start and so does this command, before anything listens.
-#   --client a local served client build (the output of the Soul repository's served/build.mjs --out).
+#   --client a local served client build (the output of the Soul repository's served/build.mjs --out). A copy of it is
+#            served, made as the world starts: build it anew, then start again.
 #           The standalone world defaults to the pinned client. A front door of its own serves its own client.
 #   --facts a world's facts (`v2/tools/import-eden/export/export.ts --template <file>`) to seed instead of N2's test
 #           world, with every entry in content/kinds. Read only when the folder holds no world yet.
@@ -110,7 +111,7 @@ while [ $# -gt 0 ]; do
     --facts) GIVEN+=" $1" FACTS=$(cd "$(dirname "$2")" && pwd)/$(basename "$2"); shift 2 ;;
     --bodies) GIVEN+=" $1" BODIES=$(cd "$(dirname "$2")" && pwd)/$(basename "$2"); shift 2 ;;
     --stock) GIVEN+=" $1" STOCK=$(cd "$(dirname "$2")" && pwd)/$(basename "$2"); shift 2 ;;
-    *) sed -n '2,71p' "$0" >&2; exit 2 ;;
+    *) sed -n '2,72p' "$0" >&2; exit 2 ;;
   esac
 done
 die() { echo "run.sh: $*" >&2; exit 1; }
