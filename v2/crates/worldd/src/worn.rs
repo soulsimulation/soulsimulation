@@ -54,7 +54,7 @@ pub enum Wears {
 impl Wears {
     /// What a body whose node holds `fields` wears, if anything.
     pub fn of(fields: &BTreeMap<u64, Value>, catalogue: Option<&Catalogue>) -> Option<Wears> {
-        match (fields.get(&BODY), fields.get(&LOOK)) {
+        match (skills::wear::worn(fields), fields.get(&LOOK)) {
             (Some(Value::Bytes(b)), _) => {
                 let hash = b.as_slice().try_into().ok()?;
                 Some(Wears::preset(hash, catalogue))

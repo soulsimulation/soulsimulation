@@ -182,6 +182,73 @@ fn it_comes_back_in_its_body_and_the_recorded_join_births_the_same_one() {
     fresh.stop();
 }
 
+/// #11615: the way out of one of the world's bodies: it leaves, and its join carries a look ([`JOIN_LOOK`]) and no body
+/// ([`JOIN_BODY`] of no bytes). It is born a person then, whatever it left in and whatever body the world names for it,
+/// and its new body's node never held a body's hash; a world started again on this folder has it so. A look its owner
+/// paired it with goes before the one the join carries, and the wanted one is put on over that.
+#[test]
+fn it_leaves_a_body_and_joins_as_a_person_by_the_look_its_join_carries() {
+    let as_a_person = |sent: u64| {
+        let expiry = answers::now() + 60_000_000;
+        let plain = intent(ada(), sent, JOIN, Some("Ada"), expiry);
+        let mut join = Intent::read(&plain).unwrap();
+        let look = Value::Bytes(DRESSED.as_bytes().to_vec());
+        join.parameters.insert(JOIN_LOOK, look);
+        join.parameters.insert(JOIN_BODY, Value::Bytes(Vec::new()));
+        encode(&join.to_value()).unwrap()
+    };
+    let person = (None, bytes(DRESSED.as_bytes()));
+    for named in [false, true] {
+        let folder = Folder::new();
+        let start = |tag: &str, sent: u64| {
+            let born = named.then(|| (ada(), hash(TALL)));
+            let wearing = Wearing {
+                catalogue: catalogue(),
+                born: born.into_iter().collect(),
+                looks: BTreeMap::new(),
+            };
+            let (mut cfg, started) = config(wearing, open_ground(), false);
+            cfg.text = Some(folder.text());
+            let (run, mut a, _) = serve_config(tag, (cfg, started), ada(), folder.log.clone());
+            a.2 = sent;
+            (run, a)
+        };
+        let (run, mut a) = start(&format!("person-{named}"), 0);
+        a.act(JOIN, Some("Ada")).unwrap();
+        a.act(VERB, Some("big-floater")).unwrap();
+        a.act(LEAVE, None).unwrap();
+        a.2 += 1;
+        assert_eq!(answer_of(&a.raw(&as_a_person(a.2))).map(|e| e.len()), Ok(1));
+        assert_eq!(wears(&run, ada()), person, "named {named}");
+        let body = body_of(&run.replayed(), ada()).unwrap();
+        let sent = a.2;
+        run.stop();
+        // Started again, its body is its look's; and it comes and goes in that look from now on.
+        let (run, mut a) = start(&format!("person-{named}-2"), sent);
+        let short = skills::wear::look_build(DRESSED.as_bytes());
+        assert_eq!(run.started().get(&body), Some(&short));
+        a.act(LEAVE, None).unwrap();
+        a.act(JOIN, Some("Ada")).unwrap();
+        assert_eq!(wears(&run, ada()), person, "named {named}, once more");
+        run.stop();
+    }
+    // Paired with a look: that one first, then the wanted one over it.
+    let folder = Folder::new();
+    let (run, mut a, _) = folder.start("person-paired", catalogue(), 0);
+    let paired = r#"{"hair":"bob"}"#;
+    let hex = replica::encode::to_hex(paired.as_bytes());
+    directory(&run, &format!("look {} {hex}\n", grant(ada())));
+    a.act(JOIN, Some("Ada")).unwrap();
+    a.act(VERB, Some("big-floater")).unwrap();
+    a.act(LEAVE, None).unwrap();
+    a.2 += 1;
+    assert_eq!(answer_of(&a.raw(&as_a_person(a.2))).map(|e| e.len()), Ok(1));
+    assert_eq!(wears(&run, ada()), (None, bytes(paired.as_bytes())));
+    a.act(LOOK_VERB, Some(DRESSED)).unwrap();
+    assert_eq!(wears(&run, ada()), person);
+    run.stop();
+}
+
 /// The words of a join's receipt that says it is not what the Soul left in ([`worldd::worn::GONE`]).
 fn gone(frame: &[u8]) -> String {
     let Value::Map(m) = decode(frame).unwrap().value else {
