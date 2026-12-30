@@ -414,6 +414,13 @@ pub fn plan(
         wake: Vec::new(),
     });
     s.by = body;
+    // Landed with riders still in it, it stands at its home as one that was never steered: the wake and the lap of the
+    // trip before are behind it, and its way home on the next is back along that one alone.
+    if steered && here == s.home() {
+        s.wake.clear();
+        s.own.t0 = now;
+        s.left = now;
+    }
     // Every course a rider's ask writes ends at its home, flown at the thing's own pace when that is faster than
     // rowing (a balloon's 3 m/s), so a rider is never held away from the stop it leaves at, by a hold or a restart.
     let speed = punts::ROWING.max(s.own.speed);
@@ -735,5 +742,54 @@ mod tests {
             .map(|t| table.at(t).unwrap().0)
             .find(|p| *p == at(30, -30));
         assert!(end.is_some(), "it comes to where it was steered last");
+    }
+
+    /// #12171: a second trip from the bank with the riders still in it comes home along its own wake, by its home once and
+    /// last, and never round the first trip again: a boat that waits at its bank, and a balloon first steered in mid-lap,
+    /// whose lap it then flew to its end; after a stop out there and after a landing on the way.
+    #[test]
+    fn i12171_a_second_trip_never_goes_round_the_first_again() {
+        use replica::schedule::course::{Shape, Station};
+        const M: i64 = 1_000_000;
+        let id = |n| Id::new(Scope([7; 16]), n).unwrap();
+        let at = |x: i64, z: i64| Vec3::new(x * M, 0, z * M);
+        let stands = |at, s: i64| Station { at, dwell: s * M };
+        let lap = |stations| Course {
+            stations,
+            shape: Shape::Loop,
+            speed: punts::ROWING,
+            t0: 0,
+            within: 1_000 * M,
+            going: Default::default(),
+        };
+        let boat = lap(vec![stands(at(0, 0), 600), stands(at(0, 1), 0)]);
+        let balloon = lap(vec![
+            stands(at(0, 0), 60),
+            stands(at(20, 0), 0),
+            stands(at(20, 20), 0),
+        ]);
+        // Steered 5 s in, on its bank; 80 s in, on its lap's first leg.
+        for (own, first) in [(boat, 5 * M), (balloon, 80 * M)] {
+            let here = |c: &Course, t| c.load().unwrap().at(t).unwrap().0;
+            let ask = |ask, c: &Course, s, to, t| {
+                plan(ask, id(1), c, s, id(2), here(c, t), to, t).unwrap()
+            };
+            let far = Some(at(-10, 10));
+            let (c, s) = ask(Ask::Steer, &own, None, far, first);
+            let (c, s) = ask(Ask::Land, &c, Some(s), None, first + 5 * M);
+            let landed = c.t0 + c.within + M;
+            assert_eq!(here(&c, landed), at(0, 0), "landed");
+
+            let to = at(-20, 0);
+            let (out, s) = ask(Ask::Steer, &c, Some(s), Some(to), landed);
+            let way: Vec<Vec3> = out.stations.iter().map(|s| s.at).collect();
+            assert_eq!(way, [at(0, 0), to, at(0, 0)], "out and home");
+            for what in [Ask::Stop, Ask::Land] {
+                let t = landed + 5 * M;
+                let (c, _) = ask(what, &out, Some(s.clone()), None, t);
+                let way: Vec<Vec3> = c.stations.iter().map(|s| s.at).collect();
+                assert_eq!(way, [here(&out, t), at(0, 0)], "{what:?}: straight home");
+            }
+        }
     }
 }
