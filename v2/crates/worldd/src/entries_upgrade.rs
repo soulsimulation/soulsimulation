@@ -21,11 +21,14 @@
 //!   (#6802): `boot` names each entry file it was made with by its hash, the header its kinds, each with the hash of its
 //!   definition. Neither is ever written again. An entry of it is changed as a seeded world's is (#10234), but for two
 //!   things, each held by name:
-//!   - **The kind keeps its hash.** One whose hash the release's entry would change (its slots' numbers and what they
-//!     admit, what it may hold, its roles) is `entries.pin-changed`: the header, and every record of the log, names the
-//!     old one for good, and the log replays the same because no kind it names changes. One hash may change: that of a
-//!     kind that only gets more places at the end of its list ([`grown`]). Every place the log names keeps its number,
-//!     and a start reads the pin by the entry of that name (`serve::kept_revisions`, #9078).
+//!   - **A start can go on from the kind's hash.** The header, and every record of the log, names a kind's hash for good,
+//!     and the release's entry may give it another (its slots' numbers and what they admit, what it may hold, its
+//!     roles). A start takes the one the header names from the kinds text the world keeps and reads it by the entry of
+//!     that name, and an activity by the pin that text names (`serve::kept_revisions`, #9078): the log says what was
+//!     done, not what was allowed, and replays the same. So such an entry goes (#12025; what the world uses holds it
+//!     like any other, below), its line ending `; its kind gets another hash`. One whose hash that text does not have is
+//!     `entries.pin-changed`; and so is every one with `stage --keep-hashes`, with which the release's move stages a
+//!     world again whose rehearsal failed on such entries.
 //!   - **Nobody but a release wrote the entry.** Its bytes are the ones `boot` names or ones a release put there
 //!     ([`Changes`]); any other text is the creator's, `entries.changed-here`, and so is one the world's operator took
 //!     (`take`), for every release. A file `boot` does not name (a kind added since) counts as the release's from the
@@ -124,6 +127,8 @@ pub(crate) struct Change {
     pub path: PathBuf,
     pub old: Json,
     pub new: Json,
+    /// Its kind gets another hash than the one a fork's history names (#12025).
+    pub rehashed: bool,
 }
 
 /// What `plan` found for one world.
@@ -707,35 +712,13 @@ fn slot_narrowed(was: &Json, now: &Json) -> Vec<(String, Unfit)> {
     out
 }
 
-/// The entry `old` with the places `new` has after all of `old`'s, or none where it has no such place, or one of `old`'s
-/// is gone, moved in the list or another. Where they are and what they stand by comes with them: no hash reads that.
-fn grown(old: &Json, new: &Json) -> Option<Json> {
-    let (had, has) = (obj(old, "slots"), obj(new, "slots"));
-    let same = had.iter().zip(has).all(|((a, _), (b, _))| a == b);
-    if !same || has.len() <= had.len() {
-        return None;
-    }
-    let slots = had.iter().chain(&has[had.len()..]).cloned().collect();
-    let mut fields = old.obj()?.to_vec();
-    let mut put = |key: &str, value: Json| match fields.iter_mut().find(|(k, _)| k == key) {
-        Some((_, v)) => *v = value,
-        None => fields.push((key.to_owned(), value)),
-    };
-    put("slots", Json::Obj(slots));
-    for key in ["points", "geometry"] {
-        if let Some(v) = new.get(key) {
-            put(key, v.clone());
-        }
-    }
-    Some(Json::Obj(fields))
-}
-
 /// Of the entries `goes` of the fork at `dir`, each with the release's, those the fork must keep because a kind would
-/// get another hash (#10234), each with why: but for one that gets no more than places added at the end of its list
-/// ([`grown`], #11664), where the fork's start takes the kind it pins from the kinds text it keeps
-/// ([`serve::kept_pins`]). The world is built from its facts with its own entries (`was`, built once) and with the
-/// release's; one that does not build, or that moves another kind's hash than its own, is no matter here: the plan's
-/// last build says so and refuses it.
+/// get another hash and its history names the one it has (#10234), each with why. That is so only where a start could
+/// not go on: it takes a kind it pins, and this build does not make, from the kinds text the fork keeps
+/// ([`serve::kept_pins`]), and reads it as this build reads its entry (#9078), so an entry whose kind's pin is there
+/// goes (#12025), but with `keep`. Those whose kind gets another hash are in `rehashed`, going or not. The world is
+/// built from its facts with its own entries (`was`, built once) and with the release's; one that does not build, or that
+/// moves another kind's hash than its own, is no matter here: the plan's last build says so and refuses it.
 fn repinned(
     dir: &Path,
     header: Option<&replica::effects::Header>,
@@ -743,6 +726,8 @@ fn repinned(
     world: &BTreeMap<String, (PathBuf, Json)>,
     goes: &BTreeMap<&str, &Json>,
     was: &std::cell::OnceCell<R<Vec<Name>>>,
+    keep: bool,
+    rehashed: &std::cell::RefCell<BTreeSet<String>>,
 ) -> R<Vec<(String, Vec<String>)>> {
     if goes.is_empty() {
         return Ok(Vec::new());
@@ -750,64 +735,57 @@ fn repinned(
     let own = || world.iter().map(|(k, (_, e))| (k.clone(), e.clone()));
     let was = was.get_or_init(|| serve::pins(facts, &own().collect::<Vec<_>>()));
     let was = was.as_ref().map_err(Clone::clone)?;
-    let with = |entry: &dyn Fn(&str, &Json) -> Option<Json>| -> Vec<_> {
-        own()
-            .map(|(k, e)| {
-                let e = entry(&k, &e).unwrap_or(e);
-                (k, e)
-            })
-            .collect()
-    };
-    let next = with(&|k, _| goes.get(k).map(|new| (*new).clone()));
+    let next: Vec<(String, Json)> = own()
+        .map(|(k, e)| {
+            let e = goes.get(k.as_str()).map_or(e, |new| (*new).clone());
+            (k, e)
+        })
+        .collect();
     let Ok(now) = serve::pins(facts, &next) else {
         return Ok(Vec::new());
     };
-    let gone: Vec<&str> = was
+    let of_kind = |p: &Name, kind: &str| {
+        let p = plain(p.as_str());
+        p == kind || p.strip_suffix("_activity") == Some(kind)
+    };
+    let moved: Vec<&Name> = was
         .iter()
         .chain(&now)
         .filter(|k| !was.contains(k) || !now.contains(k))
-        .map(|k| plain(k.as_str()))
         .collect();
-    let of = |kind: &str| {
-        gone.iter()
-            .any(|p| *p == kind || p.strip_suffix("_activity") == Some(kind))
-    };
-    let why = "its kind would get another hash, and the world's history names the one it has";
-    let of_kind = |p: &str, kind: &str| p == kind || p.strip_suffix("_activity") == Some(kind);
-    let kinds: Vec<&str> = goes.keys().copied().filter(|k| of(k)).collect();
-    // The hashes the world's own entries give with nothing but the release's added places.
-    let more = |k: &str, e: &Json| kinds.contains(&k).then(|| grown(e, goes[k])).flatten();
-    let only_more = match kinds.iter().any(|k| more(k, &world[*k].1).is_some()) {
-        true => serve::pins(facts, &with(&more)).unwrap_or_default(),
-        false => Vec::new(),
-    };
-    let hashes = |pins: &[Name], kind: &str| -> BTreeSet<String> {
-        let named = pins.iter().filter(|p| of_kind(plain(p.as_str()), kind));
-        named.map(|p| p.as_str().to_owned()).collect()
-    };
-    let grows =
-        |k: &str| more(k, &world[k].1).is_some() && hashes(&only_more, k) == hashes(&now, k);
-    // The pins of the header a start would neither make nor take from the fork's kept kinds text.
-    let lost: Vec<&Name> = match header {
-        Some(header) if kinds.iter().any(|k| grows(k)) => {
-            let Ok(mut built) = serve::build_with(None, facts, &next) else {
-                return Ok(Vec::new());
-            };
-            let kept = serve::kept_pins(dir, header, &mut built);
-            let has = |k: &Name| now.contains(k) || kept.contains(k);
-            header.kinds.iter().filter(|k| !has(k)).collect()
-        }
-        _ => Vec::new(),
-    };
-    Ok(kinds
-        .iter()
+    let kinds: Vec<&str> = goes
+        .keys()
         .copied()
-        .filter(|k| !grows(k) || lost.iter().any(|p| of_kind(plain(p.as_str()), k)))
-        .map(|k| {
+        .filter(|k| moved.iter().any(|p| of_kind(p, k)))
+        .collect();
+    *rehashed.borrow_mut() = kinds.iter().map(|k| (*k).to_owned()).collect();
+    if keep {
+        let why = "its kind would get another hash, and the world is to keep those it has";
+        let held = |k: &str| {
             (
                 k.to_owned(),
                 vec![format!("entries.pin-changed: {k}: {why}")],
             )
+        };
+        return Ok(kinds.into_iter().map(held).collect());
+    }
+    let (Some(header), false) = (header, kinds.is_empty()) else {
+        return Ok(Vec::new());
+    };
+    let Ok(mut built) = serve::build_with(None, facts, &next) else {
+        return Ok(Vec::new());
+    };
+    // The pins of the header a start would neither make nor take from the fork's kept kinds text.
+    let kept = serve::kept_pins(dir, header, &mut built);
+    let has = |k: &Name| now.contains(k) || kept.contains(k);
+    let lost: Vec<&Name> = header.kinds.iter().filter(|k| !has(k)).collect();
+    let why = "its kind would get another hash, and the world's history names the one it has";
+    Ok(kinds
+        .into_iter()
+        .filter(|k| lost.iter().any(|p| of_kind(p, k)))
+        .map(|k| {
+            let why = format!("entries.pin-changed: {k}: {why}");
+            (k.to_owned(), vec![why])
         })
         .collect())
 }
@@ -870,7 +848,13 @@ fn judge<'a>(
 }
 
 /// What `by` would change in the world at `dir`, from the release's entries under `kinds`.
-pub(crate) fn plan(dir: &Path, kinds: &Path, by: By) -> R<Plan> {
+#[cfg(test)]
+fn plan(dir: &Path, kinds: &Path, by: By) -> R<Plan> {
+    plan_keeping(dir, kinds, by, false)
+}
+
+/// [`plan`]; with `hashes`, a fork keeps every entry whose kind the release's would give another hash (#12025).
+fn plan_keeping(dir: &Path, kinds: &Path, by: By, hashes: bool) -> R<Plan> {
     let mut p = Plan::default();
     let meta_path = dir.join("world.json");
     let meta = json::parse(&std::fs::read_to_string(&meta_path).map_err(io(&meta_path))?)?;
@@ -931,8 +915,12 @@ pub(crate) fn plan(dir: &Path, kinds: &Path, by: By) -> R<Plan> {
             Err(e) => return Err(io(&dir.join("header"))(e)),
         };
     let was = std::cell::OnceCell::new();
+    let rehashed = std::cell::RefCell::default();
     let more: &More = &|goes| match fork {
-        true => repinned(dir, header.as_ref(), &facts, &world, goes, &was),
+        true => {
+            let header = header.as_ref();
+            repinned(dir, header, &facts, &world, goes, &was, hashes, &rehashed)
+        }
         false => Ok(Vec::new()),
     };
     judge(
@@ -958,6 +946,7 @@ pub(crate) fn plan(dir: &Path, kinds: &Path, by: By) -> R<Plan> {
                     path: path.clone(),
                     old: old.clone(),
                     new: new.clone(),
+                    rehashed: rehashed.borrow().contains(kind),
                 });
             }
         }
@@ -1461,7 +1450,7 @@ fn take(dir: &Path, world: &str, kinds: &Path, within: Option<u64>) -> i32 {
     };
     let mut left = Left::default();
     let had_hatches = dir.join("hatches").is_dir();
-    let mut code = plan_or_stage("take", dir, world, kinds, &mut left);
+    let mut code = plan_or_stage("take", dir, world, kinds, false, &mut left);
     let staged = code == 0 && dir.join(ENTRIES_NEXT).is_dir();
     if staged {
         println!(
@@ -1521,7 +1510,8 @@ fn take(dir: &Path, world: &str, kinds: &Path, within: Option<u64>) -> i32 {
 /// `worldd entries plan|stage|take --dir <world> --kinds <dir>`.
 pub fn run(args: &[String]) -> i32 {
     let usage = "usage: worldd entries plan|stage|take --dir <world folder> --kinds <a folder of entries> \
-                 [--start-within-s <n>, take's bound on the copy's start, 120]";
+                 [--keep-hashes, stage's: a world made from a template keeps each entry whose kind would get \
+                 another hash] [--start-within-s <n>, take's bound on the copy's start, 120]";
     // A world going back to an older build (#9512).
     match args.get(2).map(String::as_str) {
         Some("back") => return back::run(args),
@@ -1554,7 +1544,8 @@ pub fn run(args: &[String]) -> i32 {
         return take(dir, &world, kinds, within.and_then(Result::ok));
     }
     let mut left = Left::default();
-    let code = plan_or_stage(act, dir, &world, kinds, &mut left);
+    let hashes = act == "stage" && args.iter().any(|a| a == "--keep-hashes");
+    let code = plan_or_stage(act, dir, &world, kinds, hashes, &mut left);
     // A release offers every library entry, so its list replaces the last one whole.
     if act == "stage" && code == 0 && !left.offered.is_empty() {
         left.kept.write(dir);
@@ -1655,8 +1646,18 @@ fn moved(c: &Change) -> Vec<&str> {
         .collect()
 }
 
-/// `plan`, or `stage` (for the deploy, or for [`take`]), its lines printed and its exit code.
-fn plan_or_stage(act: &str, dir: &Path, world: &str, kinds: &Path, left: &mut Left) -> i32 {
+/// The end of a change's line whose kind gets another hash: the release's move reads it (`release.sh`, #12025).
+const REHASHED: &str = "; its kind gets another hash";
+
+/// `plan`, or `stage` (for the deploy, or for [`take`]), its lines printed and its exit code. `hashes`: [`plan_keeping`].
+fn plan_or_stage(
+    act: &str,
+    dir: &Path,
+    world: &str,
+    kinds: &Path,
+    hashes: bool,
+    left: &mut Left,
+) -> i32 {
     // A stage replaces what an earlier one left: only this release's entries go with this release's deploy.
     // After a deploy killed as it swapped the entries, that may be the world's own set: it gets its name first (#9483).
     if act != "plan" {
@@ -1681,7 +1682,7 @@ fn plan_or_stage(act: &str, dir: &Path, world: &str, kinds: &Path, left: &mut Le
         "take" => By::Taken,
         _ => By::Release,
     };
-    let p = match plan(dir, kinds, by) {
+    let p = match plan_keeping(dir, kinds, by, hashes) {
         Ok(p) => p,
         Err(e) => {
             eprintln!("worldd entries: {world}: {e}");
@@ -1696,11 +1697,12 @@ fn plan_or_stage(act: &str, dir: &Path, world: &str, kinds: &Path, left: &mut Le
     left.kept = Kept::of(&p.held);
     for c in &p.changes {
         println!(
-            "entries: {world}: change {} {}..{} ({})",
+            "entries: {world}: change {} {}..{} ({}){}",
             c.kind,
             rev(&c.old),
             rev(&c.new),
-            name_of(&c.path)
+            name_of(&c.path),
+            if c.rehashed { REHASHED } else { "" }
         );
         for said in told(&c.kind, &c.old, &c.new) {
             println!("entries: {world}: {said}");
@@ -1875,7 +1877,7 @@ mod tests {
     /// An `a:b` with an open activity, one member of it as `diner`.
     fn dining() -> Things {
         let word = |w: &str| Cbor::Text(Name::new(w).unwrap());
-        let row = Cbor::Array(vec![word("diner"), id(9).to_value()]);
+        let row = Cbor::Array(vec![word("a:diner"), id(9).to_value()]);
         let members = Cbor::Array(vec![row]);
         let open = node("a:b_activity", &[(replica::activity::F_MEMBERS, members)]);
         world_of(vec![node("a:b", &[]), open]).unwrap()
@@ -2402,7 +2404,10 @@ mod tests {
 
     /// `act` on the fork at `w` with `library`, and what it staged put in place as a deploy or a take does.
     fn given(act: &str, w: &Path, library: &Path) {
-        assert_eq!(plan_or_stage(act, w, "w", library, &mut Left::default()), 0);
+        assert_eq!(
+            plan_or_stage(act, w, "w", library, false, &mut Left::default()),
+            0
+        );
         if w.join(ENTRIES_NEXT).is_dir() {
             put_in_place(w, &mut |_| {}).unwrap();
         }
@@ -2452,7 +2457,7 @@ mod tests {
         let more = stool("new").replace("test:stool", "test:bench");
         let both = [("stool.json", stool("fourth")), ("bench.json", more)];
         let next = library(&d.join("release"), &both);
-        let code = plan_or_stage("stage", &w, "w", &next, &mut Left::default());
+        let code = plan_or_stage("stage", &w, "w", &next, false, &mut Left::default());
         assert_eq!(code, 0);
         let staged = files(&w.join(ENTRIES_NEXT));
         assert_eq!(staged["test.stool.json"], stool("mine").as_bytes());
@@ -2615,13 +2620,12 @@ mod tests {
         }
     }
 
-    /// #10234: an entry that would give its kind another hash is kept by name, and a release's other changes go. #11664:
-    /// but for places added at the end of its list, for things and for Souls: those go. One put before
-    /// another, and one that admits something else by then, are held as before; and so is one
-    /// that changes the hash in a world that keeps no kinds text to take its own pin from, while the release's other
-    /// changes go.
+    /// #12025: an entry that gives its kind another hash goes to a fork that keeps the kinds text its own is read from,
+    /// whatever the change to its places: one more, one put before another, one that admits something else. In a world
+    /// whose text lacks that kind, or that has none, it is kept by name (#10234), and so it is where the world is to keep
+    /// its hashes; the release's other changes go all the same.
     #[test]
-    fn a_fork_keeps_an_entry_whose_kind_would_get_another_hash() {
+    fn a_fork_takes_a_kind_of_another_hash_where_it_has_the_text_of_its_own() {
         let d = scratch("pins");
         let rack = |places: &str| {
             format!(
@@ -2637,12 +2641,20 @@ mod tests {
         let (_, text) = serve::template_pins(&w).unwrap();
         let kept = w.join("world.kinds");
         std::fs::write(&kept, &text).unwrap();
-        let asked = |places: &str| {
+        let asked_keeping = |places: &str, hashes: bool| {
             let release = [("stool.json", stool("second")), ("rack.json", rack(places))];
-            let p = plan(&w, &library(&d.join("release"), &release), By::Release).unwrap();
+            let release = library(&d.join("release"), &release);
+            let p = plan_keeping(&w, &release, By::Release, hashes).unwrap();
             assert!(p.refused.is_empty(), "{:?}", p.refused);
             let changes: Vec<String> = p.changes.iter().map(|c| c.kind.clone()).collect();
-            (changes, p.held)
+            let rehashed: Vec<String> = (p.changes.iter().filter(|c| c.rehashed))
+                .map(|c| c.kind.clone())
+                .collect();
+            (changes, p.held, rehashed)
+        };
+        let asked = |places: &str| {
+            let (changes, held, _) = asked_keeping(places, false);
+            (changes, held)
         };
         // Where the place is and what has room in it: the hash is the same.
         let moved = one.replace("[0, 300, 0]", "[0, 320, 0]");
@@ -2653,14 +2665,24 @@ mod tests {
         );
         let body =
             r#""beside": {"admits": "body", "posture": "sit", "most": 1, "at_mm": [200, 300, 0]}"#;
+        let for_souls = body.replace("beside", "low");
         // A place for a Soul alone is in no hash of a kind that joins nothing: it needs no text.
         for (added, hashed) in [
             (format!("{one}, {two}"), true),
             (format!("{one}, {body}"), false),
             (format!("{one}, {two}, {body}"), true),
+            (format!("{two}, {one}"), true),
+            (for_souls.clone(), true),
+            (format!("{for_souls}, {two}"), true),
         ] {
             let both = vec!["test:rack".to_owned(), "test:stool".to_owned()];
-            assert_eq!(asked(&added), (both.clone(), vec![]), "{added}");
+            let rack = || hashed.then(|| "test:rack".to_owned());
+            let goes = (both.clone(), vec![], Vec::from_iter(rack()));
+            assert_eq!(asked_keeping(&added, false), goes, "{added}");
+            let (changes, held, rehashed) = asked_keeping(&added, true);
+            assert_eq!(rehashed, [""; 0], "{added}: one that stays is no change");
+            assert_eq!(changes, both[usize::from(hashed)..], "{added}: kept");
+            assert_eq!(held.len(), usize::from(hashed), "{added}: {held:?}");
             // Without the text, and with one that lacks the rack.
             let others = text.lines().filter(|l| !l.contains("\"test:rack\""));
             let others: String = others.map(|l| format!("{l}\n")).collect();
@@ -2681,18 +2703,6 @@ mod tests {
                 assert!(held[0].starts_with(why), "{added}: {held:?}");
             }
             std::fs::write(&kept, &text).unwrap();
-        }
-        let for_souls = body.replace("beside", "low");
-        for other in [
-            format!("{two}, {one}"),
-            for_souls.clone(),
-            format!("{for_souls}, {two}"),
-        ] {
-            let (changes, held) = asked(&other);
-            assert_eq!(changes, ["test:stool"], "{other}");
-            assert_eq!(held.len(), 1, "{other}: {held:?}");
-            let why = "entries.pin-changed: test:rack: ";
-            assert!(held[0].starts_with(why), "{other}: {held:?}");
         }
         std::fs::remove_dir_all(&d).unwrap();
     }

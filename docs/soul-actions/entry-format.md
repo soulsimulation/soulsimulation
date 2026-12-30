@@ -2192,8 +2192,8 @@ or removed: correct the kind's line in the list by hand. No test can check that 
 A shipped slot that is removed or renamed is held in the same way (`entries.slot-removed`): a world where somebody sits
 in it, a thing lies in it, a crew is on its way to it, or a thing stands with a list of its own places that names it,
 keeps its old entry and gets none of its later changes. Somebody who sits there holds it until the first release after
-they are up; a thing's own list holds it for good. A world made from a template also keeps its entry when the kind's
-hash changes (`entries.pin-changed`), but for slots added at the end, for things and for Souls: those reach it. `worldd entries plan` says who holds what. So leave the slot in, or give the
+they are up; a thing's own list holds it for good. In a world made from a template it is the same: a change that gives
+the kind another hash reaches it too. `worldd entries plan` says who holds what. So leave the slot in, or give the
 changed thing a kind of its own. If the removal is meant all the same, correct the line by hand and say in the pull
 request which worlds stay behind.
 

@@ -54,7 +54,8 @@
 #                                  new build reads them (supervisor deploy.rs); a failed deploy leaves none staged.
 #                                  A world other than the canary whose rehearsal fails, or whose log's records cannot be
 #                                  counted, keeps its build and the other worlds move; the move then refuses before the
-#                                  gateway, and a rerun deploys only it.
+#                                  gateway, and a rerun deploys only it. A rehearsal that failed on entries whose kinds
+#                                  get another hash (#12025) is first made once more, on the world's own of these.
 #                                  A world whose socket does not answer before the move (#7527) is left as it is, named
 #                                  `left as it is: not serving before the move`, and news announces the release without it
 #                                  So is one whose directory row is archiving or archived with no fence (#7677: an
@@ -862,10 +863,11 @@ bodies_worlds() {
   rm -rf "$tmp"
 }
 
-# One world's `worldd entries <plan|stage>`, by this release's worldd on this release's kinds; its status (3: refused).
+# One world's `worldd entries <plan|stage> [<its option>]`, by this release's worldd on this release's kinds; its status
+# (3: refused).
 # A stage writes <world>/entries.next only; the world's deploy swaps it in (or a stage that finds nothing removes it).
 entries_world() {
-  local act=$1 rel=$2 w=$3 f=$WORLDS_ROOT/worlds/$3 bin out s=0 within
+  local act=$1 rel=$2 w=$3 more=${4:-} f=$WORLDS_ROOT/worlds/$3 bin out s=0 within
   bin=$WORLDS_ROOT/builds/$(artifact "$rel/manifest.json" worldd)/worldd
   if [ ! -d "$f/entries" ] || [ ! -d "$rel/reseed/kinds" ]; then
     [ "$act" != stage ] || [ -e "$f/entries.swapping" ] || rm -rf "$f/entries.next"
@@ -874,7 +876,7 @@ entries_world() {
   fi
   # it reads the whole world from its disk (9 s for Eden's): one that does not come back is stopped, having staged nothing
   if command -v timeout > /dev/null; then within=(timeout -k 5 "$ENTRIES_WITHIN_S"); else within=(env); fi
-  out=$("${within[@]}" "$bin" entries "$act" --dir "$f" --kinds "$rel/reseed/kinds" 2>&1) || s=$?
+  out=$("${within[@]}" "$bin" entries "$act" --dir "$f" --kinds "$rel/reseed/kinds" ${more:+"$more"} 2>&1) || s=$?
   # the build's own lines (its rides, punts, stand points and header) are the world's start's to print, not this
   grep -E '^(entries|kept|refused|worldd entries)' <<< "$out" || true
   case $s in
@@ -1255,35 +1257,45 @@ move() {
       echo "move: $w $ARCHIVED_ROW_LEFT (set during the move)"
       continue
     fi
-    # its entries staged just before its deploy, which rehearses the new build on them and swaps them in at its
-    # restart; a refused or failed stage stages none, and the world deploys on its own entries
-    entries_world stage "$rel" "$w" || true
-    echo "move: deploy $w$([ "$w" = "$canary" ] && echo ' (the canary)')"
     leave=--leave-asleep
     [ "$w" != "$canary" ] || leave=
-    # deploy's last line is how it ended (supervisor deploy.rs `Ended`); `MovedAsleep` is a sleeper pinned, not started
-    if "$rel/bin/deploy" "$w" "$worldd" --window-s "${RELEASE_WINDOW_S:-60}" $leave | tee "$rel/deploy.out"; then
-      if [ "$(tail -n 1 "$rel/deploy.out")" = MovedAsleep ]; then echo asleep > "$rel/moved/$w"; else touch "$rel/moved/$w"; fi
-    else
+    local why own="" others
+    while :; do
+      # its entries staged just before its deploy, which rehearses the new build on them and swaps them in at its
+      # restart; a refused or failed stage stages none, and the world deploys on its own entries
+      entries_world stage "$rel" "$w" "$own" | tee "$rel/entries.out" || true
+      echo "move: deploy $w$([ "$w" = "$canary" ] && echo ' (the canary)')"
+      # deploy's last line is how it ended (supervisor deploy.rs `Ended`); `MovedAsleep` is a sleeper pinned, not started
+      if "$rel/bin/deploy" "$w" "$worldd" --window-s "${RELEASE_WINDOW_S:-60}" $leave | tee "$rel/deploy.out"; then
+        if [ "$(tail -n 1 "$rel/deploy.out")" = MovedAsleep ]; then echo asleep > "$rel/moved/$w"; else touch "$rel/moved/$w"; fi
+        break
+      fi
       # never left for a later deploy to take; but one killed as it swapped them (its note stands, #9483) may have put
       # the world's own there: the next stage, or deploy, gives them their name
       [ -e "$WORLDS_ROOT/worlds/$w/entries.swapping" ] || rm -rf "$WORLDS_ROOT/worlds/$w/entries.next"
       # A world other than the canary whose rehearsal failed, or whose log's records could not be counted (#9726), was
       # never pinned or restarted: it keeps its build and serves, and the other worlds move. Any other failure, and the
       # canary's, stops the move here.
-      local why
       case $(tail -n 1 "$rel/deploy.out") in
         'NotDeployed { why: "rehearsal.'*) why="its rehearsal failed" ;;
         'NotDeployed { why: "deploy.records-uncounted: '*) why="its log's records could not be counted" ;;
         *) why= ;;
       esac
+      # A rehearsal that failed on entries whose kinds get another hash (#12025) is made once more on the world's own of
+      # these: one world they do not fit never holds up a release.
+      others=$(sed -n 's/^entries: .*: change \([^ ]*\) .*; its kind gets another hash$/\1/p' "$rel/entries.out" | tr '\n' ' ')
+      if [ "$why" = "its rehearsal failed" ] && [ -z "$own" ] && [ -n "$others" ]; then
+        own=--keep-hashes
+        echo "move: $w: its rehearsal failed; once more on its own entries of ${others% }, whose kinds the release's give another hash"
+        continue
+      fi
       if [ "$w" != "$canary" ] && [ -n "$why" ]; then
         echo "move: $w keeps its build: $why; the other worlds move"
         kept+=("$w")
-        continue
+        break
       fi
       refuse "release.deploy-failed: $w (worlds after it keep their build; worlds before it keep this one)"
-    fi
+    done
   done
   # Every world moved before the gateway, the page and the services do: a rerun moves those that kept their build.
   [ ${#kept[@]} -eq 0 ] || refuse "release.deploy-failed: ${kept[*]} kept their build (refused before their pin, each named above); every other world moved"

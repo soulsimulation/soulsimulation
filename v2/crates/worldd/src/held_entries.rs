@@ -85,7 +85,8 @@ pub(crate) struct Things {
     linked: BTreeMap<String, BTreeMap<String, usize>>,
     /// Who uses each of their slots, by the same kinds and the slot's number.
     users: BTreeMap<String, BTreeMap<u64, Vec<User>>>,
-    /// The members of their open activities, by the same kinds: the activity, the member's body and its role.
+    /// The members of their open activities, by the same kinds: the activity, the member's body and its role as the
+    /// entry names it.
     members: BTreeMap<String, Vec<(Id, Option<Id>, String)>>,
     /// Their open activities, by the same kinds.
     opened: BTreeMap<String, Vec<Id>>,
@@ -211,7 +212,9 @@ impl Things {
                     if let Some(Value::Text(role)) = row.first() {
                         let body = row.get(1).and_then(|b| replica::effects::read_id(b).ok());
                         let of = self.members.entry(name.clone()).or_default();
-                        of.push((id, body, role.as_str().to_owned()));
+                        // The row names it in full (`eden:pupil`), the entry by its own name (#12025).
+                        let role = role.as_str().rsplit(':').next().unwrap_or_default();
+                        of.push((id, body, role.to_owned()));
                     }
                 }
                 continue;
