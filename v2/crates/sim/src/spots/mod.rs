@@ -1245,6 +1245,8 @@ impl Table {
             sided: false,
             roomed: false,
             refined: Some(false),
+            looked: [false; 2],
+            divided: false,
         }
     }
 
