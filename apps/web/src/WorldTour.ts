@@ -22,6 +22,8 @@ export type TourContext = {
   sight?: (from: readonly number[], to: readonly number[]) => boolean;
   /** Open sky above (never inside a tent, a hall or under a roof). */
   open?: (p: readonly number[]) => boolean;
+  /** #12239: whether a picture shows more than a wall beside the line to its target. */
+  shows?: (pose: { position: readonly number[]; target: readonly number[]; fov: number }) => boolean;
   /** Lane W1: the page is still arriving: a new move is the authored view's gentle push (its sightline is clear by
    *  authoring), chosen without the ray checks (~0.25 s of a 2x-CPU Eden 2026 arrival); later moves are checked. */
   quick?: boolean;
@@ -86,8 +88,8 @@ const PANORAMA = /panorama|all of eden|overview/i, NIGHT = /night|town|street|pl
 const SKYLINE = /panorama|lookout|hillside|cliff|seaside|harbour|vineyard|observatory|castle|alpine|festival|lake|river/i;
 
 /** #6939: a view shown again within this many seconds (the rundown's repeat window) is filmed from another side, its
- *  move beginning at least `AGAIN_APART` round from where it began before; the turns tried, in order (0: its own eye). */
-const AGAIN_S = 180, AGAIN_APART = Math.PI / 3, TURNS = [0, 1, -1, 2, .5, -.5, 1.5, -1.5].map((q) => q * Math.PI / 2);
+ *  move beginning at least `AGAIN_APART` round from where it began before; the turns tried, in order (0: its own eye). LOOKS, WAITS: `looks`. */
+const AGAIN_S = 180, AGAIN_APART = Math.PI / 3, LOOKS = 4, WAITS = 24, TURNS = [0, 1, -1, 2, .5, -.5, 1.5, -1.5].map((q) => q * Math.PI / 2);
 /** A move glides in from where the camera is only if it begins within this many metres of it, and (#11193) within this share of
  *  the new move's own distance to what it looks at (#11457: its view's, where that is less): in a small world the other side of a view is a few metres away, and a glide
  *  there in 3 s swung past the middle at 10 to 20 m/s. */
@@ -122,7 +124,7 @@ export class WorldTour {
   private run = 0;
   private views: readonly TourView[];
   constructor(views: readonly TourView[], seed?: number) { this.views = views; if (seed !== undefined) this.next = rng(seed); }
-  reset() { this.move = null; this.from = null; this.last = null; this.recentViews = []; this.recentTypes = []; this.stood = []; this.count = 0; this.run = 0; }
+  reset() { this.move = null; this.from = null; this.last = null; this.recentViews = []; this.recentTypes = []; this.stood = []; this.seen.clear(); this.verdicts.clear(); this.draws = []; this.waits = 0; this.count = 0; this.run = 0; }
   get current() { return this.move; }
   /** #6511: a new list of views (the found views are remade as Souls move); the move running keeps its own view. */
   setViews(views: readonly TourView[]) { if (views.length) this.views = views; }
@@ -152,13 +154,37 @@ export class WorldTour {
   }
   private pick<T>(items: readonly T[], weight: (x: T) => number) {
     const ws = items.map(weight), total = ws.reduce((a, b) => a + b, 0);
-    let x = this.next() * total;
+    let x = this.draw() * total;
     for (let i = 0; i < items.length; i++) { x -= ws[i]; if (x <= 0) return items[i]; }
     return items[items.length - 1];
   }
+  /** #12239: a look (`shows`) costs some sixty rays, 4 to 5 ms. So one a frame while a move is on: where the next would be due the choice stops
+   *  (`short`), that move's end stands still, and the next frame goes the same way again (`draws`) with what is known by then (`seen`,
+   *  `verdicts`), for WAITS frames at most. With none on screen (the first; back from a Soul) nothing can stand: LOOKS at once, and as many for the last tries. What was not looked at then counts as a wall. */
+  private looks = 0; private left = 0; private short = false; private waits = 0; private stands = false;
+  private draws: number[] = []; private drawn = 0;
+  private draw() { return this.draws[this.drawn++] ??= this.next(); }
+  /** What a look said of a picture, for AGAIN_S; whether each move of this choice can be filmed. */
+  private seen = new Map<string, { ok: boolean; t: number }>(); private verdicts = new Map<string, boolean>();
+  private known(key: string, now: number) { const had = this.seen.get(key); return had && now - had.t <= AGAIN_S && now >= had.t ? had.ok : null; }
+  private get undecided() { return this.short && this.waits < WAITS && this.stands; }
   /** Check a move once: its path stays clear and keeps the target in sight. */
-  private safe(m: TourMove, ctx: TourContext) {
-    if (!ctx.clear && !ctx.sight && !ctx.open) return true;
+  private safe(m: TourMove, ctx: TourContext, now: number): boolean {
+    if (!ctx.clear && !ctx.sight && !ctx.open && !ctx.shows) return true;
+    const ends = ctx.shows ? [m.at(0), m.at(1)] : [], keys = ends.map(p => [...p.position, ...p.target].map(Math.round).join()), key = keys.join(';'), had = ctx.shows && this.verdicts.get(m.type + key);
+    if (typeof had === 'boolean') return had;
+    const is = keys.map(k => this.known(k, now)); if (is.includes(false)) return false;
+    if (is.includes(null) && this.looks >= this.left) { this.short = true; return false; }
+    const ok = this.free(m, ctx) && ends.every((p, i) => {
+      if (is[i]) return true;
+      if (this.looks >= this.left) { this.short = true; return false; }
+      this.looks++; if (this.seen.size > 200) this.seen.clear();
+      const ok = ctx.shows!(p); this.seen.set(keys[i], { ok, t: now }); return ok;
+    });
+    if (ctx.shows && !this.short) this.verdicts.set(m.type + key, ok);
+    return ok;
+  }
+  private free(m: TourMove, ctx: TourContext) {
     for (const k of [0, .2, .4, .6, .8, 1]) {
       const pose = m.at(k);
       if (ctx.clear && !ctx.clear(pose.position)) return false;
@@ -175,35 +201,46 @@ export class WorldTour {
     for (const turn of TURNS) {
       const m = make(turn ? turned(view, turn) : view);
       if (before.every((b) => Math.abs(wrapAngle(startBearing(m) - b)) >= AGAIN_APART) && ok(m)) return m;
+      if (this.undecided) return null;
     }
     return null;
   }
-  private choose(ctx: TourContext, now: number): TourMove {
+  /** The next move; null: not decided before the next frame. */
+  private choose(ctx: TourContext, now: number): TourMove | null {
+    this.looks = this.drawn = 0; this.short = false; this.left = this.stands ? 1 : LOOKS;
     const prefer = ctx.prefer && !ctx.prefer.dull && (this.count === 0 || this.count % 3 === 2) && this.recentViews.at(-1) !== ctx.prefer.id ? ctx.prefer : null;
     if (ctx.quick) return openingMove(prefer ?? this.pick(this.views, v => this.weight(v, ctx.daylight)));
     for (let attempt = 0; attempt < 6; attempt++) {
       const view = prefer && attempt === 0 ? prefer : this.pick(this.views, v => this.weight(v, ctx.daylight));
       const options = this.types(view, ctx.daylight);
       for (let tries = 0; tries < 3 && options.length; tries++) {
-        const type = this.pick(options, () => 1), seconds = view.dull ? DULL_S : type === 'detail' ? 11 + this.next() * 4 : type === 'flyover' ? 20 + this.next() * 5 : 14 + this.next() * 8;
-        const side = this.next() < .5 ? 1 : -1;
-        const m = this.aside(view, now, v => makeMove(v, type, seconds, side), m => this.safe(m, ctx));
-        if (m) return m;
+        const type = this.pick(options, () => 1), seconds = view.dull ? DULL_S : type === 'detail' ? 11 + this.draw() * 4 : type === 'flyover' ? 20 + this.draw() * 5 : 14 + this.draw() * 8;
+        const side = this.draw() < .5 ? 1 : -1;
+        const m = this.aside(view, now, v => makeMove(v, type, seconds, side), m => this.safe(m, ctx, now));
+        if (m || this.undecided) return m;
         options.splice(options.indexOf(type), 1);
       }
       // The authored view itself is clear: a gentle push along its sightline is always safe.
       const fallback = makeMove(view, 'push', view.dull ? DULL_S : 14, 1);
-      if (this.safe(fallback, ctx) || attempt === 5) return fallback;
+      if (this.safe(fallback, ctx, now)) return fallback;
+      if (this.undecided) return null;
     }
-    return makeMove(this.views[0], 'push', 14, 1);
+    // (#12239: none of those tried: the view seen longest ago that has a safe push, from a side it began on lately too, before one that isn't safe)
+    if (!this.stands) { this.left += LOOKS; this.short = false; }
+    const views = [...this.views].sort((a, b) => this.recentViews.lastIndexOf(a.id) - this.recentViews.lastIndexOf(b.id)), push = (v: TourView) => makeMove(v, 'push', v.dull ? DULL_S : 14, 1);
+    for (const v of views) for (const turn of TURNS) { const m = push(turn ? turned(v, turn) : v); if (this.safe(m, ctx, now)) return m; if (this.undecided) return null; }
+    return push(views[0]);
   }
   /** The tour's pose at `now` (seconds). Starts a new move when the last one has run its course. */
   pose(now: number, ctx: TourContext): TourPose & { id: string; cut: boolean } {
     let cut = false;
     const away = now - this.posed > 1; this.posed = now;
-    if (!this.move || now - this.start >= this.move.seconds - (away ? COMES_BACK : 0)) {
-      const previous = this.last;
-      this.move = this.choose(ctx, now); this.start = now; this.count++;
+    this.stands = !!this.move && !away;
+    const over = !this.move || this.waits > 0 || now - this.start >= this.move.seconds - (away ? COMES_BACK : 0), chosen = over ? this.choose(ctx, now) : null;
+    if (over && !chosen) this.waits++;
+    if (chosen || !this.move) {
+      const previous = this.last; this.waits = 0; this.draws.splice(0, this.drawn); this.verdicts.clear();
+      this.move = chosen!; this.start = now; this.count++;
       this.stood = [...this.stood.filter((x) => now - x.t <= AGAIN_S), { id: this.move.view.id, bearing: startBearing(this.move), t: now }];
       this.recentViews = [...this.recentViews, this.move.view.id].slice(-10);
       this.recentTypes = [...this.recentTypes, this.move.type].slice(-4);

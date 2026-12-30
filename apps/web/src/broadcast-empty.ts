@@ -107,6 +107,14 @@ export function acrossShare(depths: readonly number[], subject: number, planes: 
   for (const c of flats.values()) if (c >= EMPTY.flat * n) walls += c;
   return !n ? 0 : k > EMPTY.left * n ? k / n : (k - walls) / (n - walls);
 }
+/** #12239: the share of the sample with something upright in the nearer `short` of the way to what a view looks at, `look` m off, however far that is from the lens
+ *  (`depths` as emptyWhy's): from half of it on (`nearShare`) the picture is of a wall, not of the view, and the tour takes
+ *  another move. */
+export function walled(depths: readonly number[], look: number): number {
+  const n = depths.length / 3; let k = 0;
+  for (let i = 0; i < depths.length; i += 3) if (depths[i] <= EMPTY.short * look && Math.abs(depths[i + 1]) < EMPTY.floor) k++;
+  return n ? k / n : 0;
+}
 /** Why a frame has nothing to see, or null. `depths`: flat `d, ny, facing` per grid point
  *  (WorldRenderedVisibility.depths); `look`: the eye's distance to its look point; `lead`: null for a shot of no Soul,
  *  else whether its lead's head is in the frame and its body in clear sight; `souls` (#7964): whether any Soul is in

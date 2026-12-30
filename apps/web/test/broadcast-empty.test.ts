@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { SHUT, SHUT_ONCE, SLOW_LOOK, WorldBroadcast, spanInFrame } from '../src/WorldBroadcast.ts';
 import { WorldRenderedVisibility } from '../src/WorldRenderedVisibility.ts';
-import { COVER_AREA, COVER_GRID, EMPTY, EMPTY_GRID, acrossShare, coverShare, emptyWhy, EmptyWatch, FramePace, PACE, bodyPoints } from '../src/broadcast-empty.ts';
+import { COVER_AREA, COVER_GRID, walled, EMPTY, EMPTY_GRID, acrossShare, coverShare, emptyWhy, EmptyWatch, FramePace, PACE, bodyPoints } from '../src/broadcast-empty.ts';
 import { MIN_CUT } from '../src/WorldDirector.ts';
 import type { Entity } from '../../../mars/viewer/engine/world/types.ts';
 import type { SampledEntity } from '../../../mars/viewer/engine/take/replay.ts';
@@ -279,6 +279,28 @@ test('#7991: a shot left on near twice is not re-picked from the same place: the
   const kept = await filmGiven(true);
   assert.equal(kept.given.length, 1, `left ${kept.given.length} times`);
   assert.deepEqual([...kept.after], [-1], 'filmed again from the other side only');
+});
+
+// #12239: a dome's foot stood beside the line from the camera to where Souls slept: in sight, and two thirds of the picture a wall.
+test('#12239: a view is of a wall where half of it stands nearer than what it looks at, however far from the lens; not where the wall is behind that', () => {
+  const v = new WorldRenderedVisibility(), pose = { position: EYE.toArray(), target: LOOK.toArray(), fov: 45 }, look = EYE.distanceTo(LOOK);
+  // (a wall `at` m off that begins `from` m left of the line and goes on to the right)
+  const share = (at: number, from: number) => { const m = slab(at, 16, -3, 14, .3), side = new THREE.Vector3(1, 0, 0).applyEuler(m.rotation), g = new THREE.Group(); m.position.addScaledVector(side, 8 + from); g.add(m); g.updateMatrixWorld(true);
+    v.prepare([g]); return v.evaluate(() => { const p: number[] = v.depths(pose, 16 / 9, EMPTY_GRID, EMPTY.wall + 1); return { walled: walled(p, look), line: v.reach(pose.position, pose.target) >= look * .6 }; }); };
+  const beside = share(5, .3), edge = share(5, 2.2), behind = share(7.5, .3);
+  assert.ok(beside.line && beside.walled < .5, `half of it free: ${beside.walled}`); assert.ok(share(5, -.9).walled >= .5); assert.ok(edge.walled < .3, `${edge.walled}`); assert.equal(behind.walled, 0);
+});
+
+/** Seconds a Soul asleep at the origin is on screen, and the pictures of it in which a wall hides it, over two minutes by day with nobody awake. */
+async function asleepOnScreen(roots: THREE.Object3D[]) {
+  const camera = new WorldBroadcast(fakeStage(), 5); let on = 0; camera.hints = () => ({ ...eden(), sleep: () => new Map([['a', true]]) } as unknown as ReturnType<typeof eden>);
+  await loaded();
+  for (let i = 0; i < 120 * 30; i++) { const t = i / 30, s = camera.sample({ a: { ...frame.a, activity: 'sleep' } }, records, scene, 100 + t * 20, .05, 16 / 9, t, 1 / 30, roots); if (s && 'planned' in s) on += 1 / 30; }
+  return on;
+}
+test('#12239: somebody asleep whom the picture does not show has no turn; in the open they have', async () => {
+  const open = await asleepOnScreen([]), hidden = await asleepOnScreen([wall()]);
+  assert.ok(open > 8, `in the open ${open.toFixed(1)} s`); assert.ok(hidden < .1, `behind a wall ${hidden.toFixed(1)} s`);
 });
 
 test('#10945: a cut to a picture with something right before the lens is never on screen: the same Soul is there from another place at once', async () => {

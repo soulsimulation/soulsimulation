@@ -1,4 +1,4 @@
 ---
-type: internal
+type: fix
 ---
-When Broadcast films people in a room, it does so from inside the room or through its door. (#12075)
+Broadcast's views no longer open on a wall beside what they show, and a sleeper nobody can see has no turn (#12239)
