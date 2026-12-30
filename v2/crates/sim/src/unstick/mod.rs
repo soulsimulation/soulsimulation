@@ -635,13 +635,14 @@ fn back_out_within(
 }
 
 /// The point `who` steps straight out of the rooms in `taken` to ([`back_out`]), away from `goal` first, of those `may`
-/// allows: on its own walkable surface all the way, and where a walk may end.
+/// allows: on its own walkable surface all the way, and where a walk may end ([`rests_at`]); with `queue`, also on the
+/// ground where a link's queue stands.
 fn way_out(
     runner: &Runner,
     town: &Town,
     who: Id,
     goal: Vec3,
-    taken: &[(Vec3, Size)],
+    (taken, queue): (&[(Vec3, Size)], bool),
     may: impl Fn(Vec3) -> bool,
 ) -> Option<Vec3> {
     let body = *runner.controller.body(who)?;
@@ -649,7 +650,8 @@ fn way_out(
     back_out(town, node, (at, size), goal, taken, |to| {
         may(to)
             && town.may_walk_to(&body, to)
-            && rests_at(town, &body, (node, to), Some(goal))
+            && (rests_at(town, &body, (node, to), Some(goal))
+                || (queue && town.walk_spot(&body, node, to).is_some()))
             && town.walks_straight(&body, to)
     })
 }
@@ -1737,15 +1739,17 @@ impl Ladder {
         taken: &[(Vec3, Size)],
         may: impl Fn(Vec3) -> bool,
     ) -> Option<Vec3> {
-        let to = way_out(runner, town, who, goal, taken, may)?;
+        let to = way_out(runner, town, who, goal, (taken, false), may)?;
         self.carry_out(runner, (who, order, speed), vec![to])
     }
 
     /// `who` stopped inside others' room and has no way out of it ([`Ladder::step_back`]: at the blind end of a lane, say,
     /// or in an aisle between rows of seats where somebody got up behind it): whoever it stands inside of and can steps
     /// out instead, by the same rule, away from it. Asked of those a make-way moves ([`Ladder::make_way`]): still, no order
-    /// to stay, nothing in their hands, in no crew, and none at a place of the same `thing`; the nearest first. Each is
-    /// recorded on `who`, as a make-way's step. Returns who steps, from where to where.
+    /// to stay, nothing in their hands, in no crew, and none at a place of the same `thing`; the nearest first. One with no
+    /// other place steps onto the ground where a link's queue stands: an aisle can be that ground from end to end, and
+    /// standing there is better than standing in somebody. Each is recorded on `who`, as a make-way's step. Returns who
+    /// steps, from where to where.
     pub fn others_step_back(
         &mut self,
         runner: &mut Runner,
@@ -1777,7 +1781,8 @@ impl Ladder {
         let mut moved = Vec::new();
         for (_, id) in inside {
             let taken = self.rooms_about(runner, id, None, BACK_MAX);
-            let Some(to) = way_out(runner, town, id, at, &taken, |_| true) else {
+            let out = |queue| way_out(runner, town, id, at, (&taken, queue), |_| true);
+            let Some(to) = out(false).or_else(|| out(true)) else {
                 continue;
             };
             let Some((node, from, to)) = self.led_along(runner, (who, order, speed), id, vec![to])

@@ -933,6 +933,15 @@ fn i12038_who_stands_on_the_only_way_out_steps_out_instead() {
             }
             _ => {}
         }
+        // All of it is ground where a link's queue stands: there is no other for either.
+        let b = *body_of(&s, other);
+        let queue = |x| {
+            s.t.in_passage_by(&b, f1, v(x, 0), skills::route::QUEUE_GROUND)
+        };
+        println!(
+            "#12038 queue ground at {:?}",
+            [3_740_000, 3_440_000, 3_180_000, 2_900_000].map(queue)
+        );
         let goal = v(6_000_000, 0);
         let own =
             s.l.step_back(&mut s.c, &s.t, w, id(10_300), SPEED, goal, same);
