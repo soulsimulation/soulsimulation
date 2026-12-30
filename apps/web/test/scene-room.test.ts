@@ -1,6 +1,6 @@
 // #10946: staying on people in a room. The room is written out: 6 m by 5 m, walls, a roof and one door that opens and shuts, on the
 // page's own map with the indoor camera's own plans (camera/interior.ts); the rays run on the same boxes.
-import { INTERIOR } from '../src/camera/interior.ts';
+import { INTERIOR } from '../src/camera/interior-numbers.ts';
 import { LOOK } from '../src/scene-stay.ts';
 import test from 'node:test';
 import assert from 'node:assert/strict';

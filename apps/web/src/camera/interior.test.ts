@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import { SpaceMap } from './space-map/space-map.ts';
 import { SpaceWorkerState } from './space-map/space-map.worker.ts';
 import type { MapNode } from './space-map/inputs.ts';
-import { closeView, Interior, INTERIOR, planRoom, RoomPlans } from './interior.ts';
+import { closeView, Interior, planRoom, RoomPlans } from './interior.ts';
+import { INTERIOR } from './interior-numbers.ts';
 import { FollowPlanner, type Pose, type View } from './planner/planner.ts';
 import type { SubjectIn, Vec3 } from './planner/subject.ts';
 

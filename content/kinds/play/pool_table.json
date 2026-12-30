@@ -75,7 +75,6 @@
       "starts": "act",
       "needs": [],
       "steps": [
-        { "step": "walk_to", "point": "by_break_end" },
         { "step": "move", "move": "craft", "at": "cue_ball", "for_s": 9 },
         { "step": "wait", "us": 400000 }
       ],

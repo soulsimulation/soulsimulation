@@ -81,7 +81,7 @@ export const STILL_FORM = 4, STILL_ON = 5, STILL_OFF = 6.5;
 export const LINE_ON = 1.6, LINE_OFF = 1.3;
 const TAU = Math.PI * 2;
 
-type Bond = { age: number; bad: number; seen: boolean };
+type Bond = { a: string; c: string; age: number; bad: number; seen: boolean };
 type Track = { x: number; z: number; t: number; vx: number; vz: number };
 type Held = { id: string; seq: number; since: number; members: Set<string>; model: SubjectModel; front: number | null; shared: boolean; lined: boolean };
 
@@ -156,13 +156,13 @@ export class GroupFinder {
     }
 
     // From nearness: bonds between Souls in no activity, found through a grid of STILL_OFF cells (the wider reach).
-    const cell = new Map<string, number[]>(), key = (x: number, z: number) => Math.floor(x / STILL_OFF) + ',' + Math.floor(z / STILL_OFF);
-    for (let i = 0; i < n; i++) if (!inActivity[i]) { const k = key(bodies[i].p[0], bodies[i].p[2]); let c = cell.get(k); if (!c) cell.set(k, c = []); c.push(i); }
+    const cell = new Map<number, number[]>(), ROW = 1e6; // (a cell's key: its row and its place in it, within half a million cells of the origin)
+    for (let i = 0; i < n; i++) if (!inActivity[i]) { const k = Math.floor(bodies[i].p[0] / STILL_OFF) * ROW + Math.floor(bodies[i].p[2] / STILL_OFF); let c = cell.get(k); if (!c) cell.set(k, c = []); c.push(i); }
     for (const b of this.bonds.values()) b.seen = false;
     for (let i = 0; i < n; i++) {
       if (inActivity[i]) continue;
       const p = bodies[i].p, gx = Math.floor(p[0] / STILL_OFF), gz = Math.floor(p[2] / STILL_OFF);
-      for (let dx = -1; dx <= 1; dx++) for (let dz = -1; dz <= 1; dz++) for (const j of cell.get(gx + dx + ',' + (gz + dz)) ?? []) {
+      for (let dx = -1; dx <= 1; dx++) for (let dz = -1; dz <= 1; dz++) for (const j of cell.get((gx + dx) * ROW + gz + dz) ?? []) {
         if (j <= i) continue;
         const q = bodies[j].p, d = Math.hypot(p[0] - q[0], p[2] - q[2]);
         if (d >= STILL_OFF) continue;
@@ -172,16 +172,16 @@ export class GroupFinder {
         // the bond's age runs from STILL_FORM - FORM, so it is formed at STILL_FORM)
         if (d >= (still ? STILL_OFF : NEAR_OFF)) continue;
         const gathered = still && d < STILL_ON && Math.min(stood[i], stood[j]) >= STILL_FORM - FORM;
-        const id = bodies[i].id < bodies[j].id ? bodies[i].id + '\n' + bodies[j].id : bodies[j].id + '\n' + bodies[i].id;
+        const a = bodies[i].id, c = bodies[j].id, id = a < c ? a + '\n' + c : c + '\n' + a;
         let b = this.bonds.get(id);
-        if ((d < NEAR_ON && dv < ALIKE_ON) || gathered) { if (!b) this.bonds.set(id, b = { age: 0, bad: 0, seen: true }); b.age += dt; b.bad = 0; }
+        if ((d < NEAR_ON && dv < ALIKE_ON) || gathered) { if (!b) this.bonds.set(id, b = { a, c, age: 0, bad: 0, seen: true }); b.age += dt; b.bad = 0; }
         else if (b && dv < ALIKE_OFF) { b.bad = 0; if (b.age < FORM) b.age = Math.max(0, b.age - dt); }
         else if (b) b.bad += dt;
         if (b) b.seen = true;
       }
     }
     for (const [id, b] of this.bonds) {
-      const [a, c] = id.split('\n'), i = index.get(a), j = index.get(c);
+      const i = index.get(b.a), j = index.get(b.c);
       if (i === undefined || j === undefined || inActivity[i] || inActivity[j]) { this.bonds.delete(id); continue; }
       if (!b.seen) b.bad += dt;
       if (b.bad > (b.age >= FORM ? BREAK : 0)) { this.bonds.delete(id); continue; }

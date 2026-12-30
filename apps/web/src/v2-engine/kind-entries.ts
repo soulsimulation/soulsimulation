@@ -10,5 +10,18 @@ export function setKindEntries(more: ReadonlyMap<string, Uint8Array>): void {
 }
 /** A kind's entry by its plain name, or undefined. */
 export const kindEntry = (plain: string): Uint8Array | undefined => entries.get(plain);
+/** What an entry's bytes say; undefined without any, empty from malformed ones. */
+export function entrySays(bytes: Uint8Array | undefined): Record<string, any> | undefined {
+  try { return bytes && (JSON.parse(new TextDecoder().decode(bytes)) ?? {}); } catch { return {}; }
+}
+export type EntryPoint = { role: string; at: [number, number, number] };
+/** The points an entry declares, mm in its frame, by name. */
+export function pointsIn(entry: Record<string, any> | undefined): Map<string, EntryPoint> {
+  const points = new Map<string, EntryPoint>();
+  for (const [name, p] of Object.entries((entry?.points ?? {}) as Record<string, { role?: string; at_mm?: unknown } | null>)) {
+    if (typeof p?.role === 'string' && Array.isArray(p.at_mm) && p.at_mm.length === 3 && p.at_mm.every(Number.isFinite)) points.set(name, { role: p.role, at: p.at_mm as [number, number, number] });
+  }
+  return points;
+}
 /** Goes up each time the entries change. */
 export const kindEntriesGeneration = (): number => generation;

@@ -34,7 +34,7 @@ the launcher never uses it. Form 2 runs `main.ts` once per world under its own q
 `config` object before each world loads.
 
 **Run.** Commit `1b6861c51`, timed-run 43596287431 on a `souls-timed` runner: Linux, Node 22, 6 own cores of a
-48-CPU host, load 0.84 at the start. The same six worlds in each form: four from `hello-hamlet`, two Eden 2026. All
+48-CPU host, load 0.84 at the start. The same six worlds in each form: four from `hello-hamlet`, two from Eden's template. All
 fresh genesis, fake minds, Eyes off, the launcher's own command and production decoration. Every memory read follows
 a full GC of every world's heap. A second run (43593412253, no forced GC) agrees except for form 2's settled total:
 without a forced GC its single 12 GB heap limit let 600 MB of garbage wait.

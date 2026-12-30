@@ -1,7 +1,7 @@
 // #11376: the heart of a world and the one view of it that the world opens on (heart.ts).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { heartOf, heartView, heartViews, homeViews, standsOf, type HeartIn, type Stand } from './heart.ts';
+import { heartOf, heartView, heartViews, homeViews, litViews, standsOf, type HeartIn, type Stand } from './heart.ts';
 
 const house = (x: number, z: number, half = 5, high = 6): Stand => ({ x, z, a: half, b: half, cos: 1, sin: 0, y0: 0, y1: high, weight: 2 * half });
 /** A settlement: houses in rows about a point. */
@@ -151,4 +151,13 @@ test('#12120: where Souls live in the smaller of two settlements, every view is 
 test('#12120: with one settlement (and a lone hut far from it), Souls in both, none anywhere, or nothing built, Broadcast finds its views itself, as before', () => {
   const town = village(-400, 0, 6), camp = village(300, 40, 4), both = [...town, ...camp];
   for (const [name, i] of Object.entries({ one: { stands: camp, souls: [[300, 40]] }, both: { stands: both, souls: [[300, 40], [-400, 0]] }, nobody: { stands: both }, far: { stands: both, souls: [[0, 600]] }, hut: { stands: [...camp, house(0, 300)], souls: [[300, 40]] }, bare: { souls: [[0, 0]] } } as Record<string, Partial<HeartIn>>)) assert.equal(atHome(i), null, name);
+});
+
+test('#12119: a night\'s sights are where the lights are, most light first, apart from each other, and where Souls live; a lamp in a hand is no place', () => {
+  const camp = village(0, 0, 5, 30), town = village(500, 0, 6), stands = [...camp, ...town], lamp = (x: number, z: number, kind = 'lamp') => [x, 0, z, kind, 1] as const;
+  const all = (souls: HeartIn['souls'], lights: readonly (readonly unknown[])[]) => { const s = litViews({ stands, ground: flat, aspect: 16 / 9, souls }, lights); for (;;) { const n = s.next(); if (n.done) return n.value; } };
+  const lights = [lamp(8, 0), lamp(-52, 45), lamp(-50, 47), lamp(-48, 44, 'fire'), lamp(52, -45), lamp(54, -47), lamp(30, 60, 'portable'), lamp(500, 10), lamp(502, 10), lamp(504, 10), lamp(506, 12)];
+  const at = (v: { target: readonly number[] }) => (['fire', 'pair', 'one'] as const)[[[-50, 45], [53, -46], [8, 0]].findIndex(([x, z]) => Math.hypot(v.target[0] - x, v.target[2] - z) < 16)];
+  assert.deepEqual(all([[0, 0]], lights).map(at), ['fire', 'pair', 'one']); assert.deepEqual(all([[0, 0]], [...lights].reverse()), all([[0, 0]], lights));
+  assert.ok(all([], lights)[0].target[0] > 450, 'nobody lives anywhere: the most light of all'); assert.deepEqual(all([[0, 0]], []), []);
 });

@@ -2294,6 +2294,67 @@ fn a5774_a_present_pool_player_off_its_place_by_its_own_rise_leaves_the_game() {
     world.stop();
 }
 
+/// #12214: a pool player who racks the balls does it from its place: it keeps the place, its link and its cue, so a rise
+/// after it still ends its game and the cue goes back. One who does not play racks them too: it walks up to the table,
+/// stays on the ground and takes no place there.
+#[test]
+fn i12214_a_pool_player_racks_from_its_place_and_a_rise_after_it_gives_the_cue_back() {
+    let (world, store, initial, _) = hall_world(
+        "pool-rack",
+        true,
+        Mem::default(),
+        worldd::away::GONE_AFTER,
+        None,
+        true,
+    );
+    tell(&world, vec![(w1(), true), (w2(), true)], true);
+    let form = |who, n, name| intent_bytes(who, n, name, Some(pool()), BTreeMap::new());
+    let play = form(w2(), 1, "eden:play");
+    let (done, t, _) = run_to(&world, 400, Some((1, play)));
+    assert!(matches!(done, Some(Ok(_))), "playing: {done:?}");
+
+    let rack = form(w2(), 2, "eden:rack");
+    let (done, t, seated) = run_to(&world, t + 600, Some((t + 1, rack)));
+    let r = replay(&initial, &store);
+    println!(
+        "pool player racks {done:?} by tick {t}, seated {seated:?}, w2 in {:?} at {:?}",
+        parent(&r, w2()),
+        at(&r, w2())
+    );
+    assert!(matches!(done, Some(Ok(_))), "racked: {done:?}");
+    assert_eq!(seated, vec![(w2(), pool())], "still in its place");
+    assert_eq!(linked(&r, pool(), "player"), 1, "still a player");
+    assert_eq!(cues(&r, w2()), (1, Some(Value::Uint(1))), "its cue in hand");
+
+    let rack = form(w1(), 1, "eden:rack");
+    let (done, t, seated) = run_to(&world, t + 1200, Some((t + 1, rack)));
+    let r = replay(&initial, &store);
+    println!(
+        "one who does not play racks {done:?} by tick {t}, seated {seated:?}, w1 in {:?} at {:?}, the table at {:?}",
+        parent(&r, w1()),
+        at(&r, w1()),
+        pool_at()
+    );
+    assert!(
+        matches!(done, Some(Ok(_))),
+        "racked by a bystander: {done:?}"
+    );
+    assert_eq!(parent(&r, w1()), (Some(ground()), None), "on its feet");
+    assert_eq!(seated, vec![(w2(), pool())], "and the player in its place");
+
+    let rise = intent_bytes(w2(), 3, "eden:rise", None, BTreeMap::new());
+    let (done, t, seated) = run_to(&world, t + 300, Some((t + 1, rise)));
+    let r = replay(&initial, &store);
+    println!("pool rise after the rack {done:?} by tick {t}, seated {seated:?}");
+    assert!(matches!(done, Some(Ok(_))), "risen: {done:?}");
+    assert!(seated.is_empty(), "off its place: {seated:?}");
+    assert_eq!(linked(&r, pool(), "player"), 0, "no longer a player");
+    assert_eq!(cues(&r, w2()), (0, Some(Value::Uint(2))), "the cue is back");
+    let still = ran(&world, t + 20).still;
+    assert!(still, "the world reads still");
+    world.stop();
+}
+
 /// #5774 review: two pétanque players in the piste's one `circle` slot (it holds six), still held and linked when the
 /// world starts again from its log; the second's client goes away past the delay and it alone steps off, its link
 /// ending, while the first keeps its place and its link.
