@@ -27,23 +27,34 @@ export class WorldFound {
   /** The newest part the reader's first pointer named; null: none to play; undefined: no pointer yet. */
   private upTo: number | null | undefined = undefined;
   found = false;
+  /** The things creators placed since the world as found, by node, that nobody has asked for yet; the newest `BUILT`. */
+  private built = new Set<string>();
   take(m: unknown): void {
-    if (this.found) return;
+    if (this.found) { this.hear(m); return; }
     const msg = m as { t?: unknown; p?: { newest?: unknown; number?: unknown } } | null;
     if (msg?.t === 'pointer' && this.upTo === undefined) {
       this.upTo = typeof msg.p?.newest === 'number' ? msg.p.newest : null;
       this.found = this.upTo === null;
     } else if (msg?.t === 'part' && typeof this.upTo === 'number' && typeof msg.p?.number === 'number' && msg.p.number >= this.upTo) this.found = true;
   }
+  private hear(m: unknown): void {
+    const msg = m as { t?: unknown; p?: { happened?: { made?: string }[] }; s?: { passed?: { happened?: { made?: string }[] } } } | null;
+    for (const h of (msg?.t === 'part' ? msg.p?.happened : msg?.t === 'snapshot' ? msg.s?.passed?.happened : null) ?? []) if (h.made !== undefined) this.built.add(h.made);
+    for (const id of this.built) { if (this.built.size <= BUILT) break; this.built.delete(id); }
+  }
+  /** Each of them once. */
+  takeBuilt(): string[] { const out = [...this.built]; this.built.clear(); return out; }
   watch<W extends { addEventListener(type: 'message', fn: (e: MessageEvent) => void): void }>(w: W): W {
     w.addEventListener('message', (e) => this.take(e.data));
     return w;
   }
 }
-let foundOf: (() => boolean) | null = null;
+const BUILT = 300;
+let foundOf: WorldFound | null = null;
 /** Set by the v2 page's reader beside `setBuildNodes`; null on an old world. */
-export const setBuildFound = (f: (() => boolean) | null) => { foundOf = f; };
-export const buildFound = (): boolean => foundOf?.() ?? false;
+export const setBuildFound = (f: WorldFound | null) => { foundOf = f; };
+export const buildFound = (): boolean => foundOf?.found ?? false;
+export const takeBuilt = (): string[] => foundOf?.takeBuilt() ?? [];
 
 let headerAt: string | null = null;
 /** #5006 row 7: where the stream's header is (the kinds the world pins), noted from the reader's pointer as its worker
