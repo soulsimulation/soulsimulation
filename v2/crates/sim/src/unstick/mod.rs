@@ -1780,8 +1780,7 @@ impl Ladder {
             let Some(to) = way_out(runner, town, id, at, &taken, |_| true) else {
                 continue;
             };
-            let Some((node, from, to)) =
-                self.led_along(runner, (who, order, speed), id, vec![to])
+            let Some((node, from, to)) = self.led_along(runner, (who, order, speed), id, vec![to])
             else {
                 continue;
             };

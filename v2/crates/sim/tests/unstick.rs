@@ -934,7 +934,8 @@ fn i12038_who_stands_on_the_only_way_out_steps_out_instead() {
             _ => {}
         }
         let goal = v(6_000_000, 0);
-        let own = s.l.step_back(&mut s.c, &s.t, w, id(10_300), SPEED, goal, same);
+        let own =
+            s.l.step_back(&mut s.c, &s.t, w, id(10_300), SPEED, goal, same);
         assert_eq!(own, None, "{case}: no way out for it");
         let moved = s.l.others_step_back(&mut s.c, &s.t, order, same);
         let at = landed(&mut s, &[w, other]);
