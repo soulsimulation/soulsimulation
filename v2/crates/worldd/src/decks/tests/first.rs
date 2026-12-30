@@ -8,7 +8,7 @@ use sim::edit::safety::Who;
 /// A clipped hedge, 3 m long and 1 m thick, whose kind has a box by now.
 const CLIPPED: &[u8] = br#"{"format":"souls-entry/1","kind":"way:clipped","owner":"thing","geometry":{"bounds_mm":[3000,1200,1000],"solids_mm":[[0,0,1500,500,0,0,1200]]}}"#;
 
-/// How much the land rises in a metre round a [`garden`] on a hill, mm.
+/// How much the land rises in a metre round what [`W::level`] lays, mm.
 const STEP: i32 = 400;
 
 /// The middle of the gap in [`garden`]'s hedge.
@@ -18,6 +18,17 @@ impl W {
     fn engine(&self) -> Engine {
         let (header, scope) = (self.live.header().clone(), Scope([98; 16]));
         Engine::new(header, self.rules.clone(), vec![], scope).with_loads(&self.entries)
+    }
+
+    /// The land in `[x0, z0, x1, z1]` (m) laid `up` mm high, with a slope round it that is walked ([`STEP`] a metre).
+    fn level(&mut self, [x0, z0, x1, z1]: [i64; 4], up: i32) {
+        let steps = up / STEP;
+        for k in 1..=steps.abs() {
+            let out = i64::from(steps.abs() - k);
+            let land = [x0 - out, z0 - out, x1 + out, z1 + out];
+            self.edit(vec![self.earth(land, k * STEP * up.signum())])
+                .unwrap();
+        }
     }
 
     /// One of `kind` on the open ground at `at`, mm, as it was put down before its kind had a box: an edit today would give
@@ -117,12 +128,7 @@ impl W {
 /// it that is walked ([`STEP`] a metre).
 fn garden(up: i32) -> (W, String, Id) {
     let mut w = W::new();
-    let steps = up / STEP;
-    for k in 1..=steps.abs() {
-        let out = i64::from(steps.abs() - k);
-        let land = [-84 - out, 46 - out, -52 + out, 68 + out];
-        w.edit(vec![w.earth(land, k * STEP * up.signum())]).unwrap();
-    }
+    w.level([-84, 46, -52, 68], up);
     let clipped = w.define_as(CLIPPED.to_vec());
     let ring = w.edit(vec![w.lay(&w.hedged, &RING)]).unwrap()[&1];
     w.set(ring, F_OPENINGS, line(&[[4_000, 2_000]])).unwrap();
@@ -208,15 +214,15 @@ fn a_start_leaves_a_way_off_a_bridge() {
     let mut w = W::new();
     let block = br#"{"format":"souls-entry/1","kind":"way:block","owner":"thing","geometry":{"bounds_mm":[2000,2000,5000],"solids_mm":[[0,0,1000,2500,0,0,2000]]}}"#;
     let block = w.define_as(block.to_vec());
-    w.edit(vec![w.earth([-80, 40, -50, 80], -3_000)]).unwrap();
+    w.level([-73, 47, -57, 73], -2_800);
     let over = [
         [-85_000, 50_000],
-        [-74_000, 50_000],
-        [-56_000, 70_000],
+        [-71_000, 50_000],
+        [-59_000, 70_000],
         [-45_000, 70_000],
     ];
     w.edit(vec![w.lay(&w.humped, &over)]).unwrap();
-    let under = w.way([-60_000, 46_000], [-60_000, 74_000]);
+    let under = w.way([-65_000, 35_000], [-65_000, 85_000]);
     assert_eq!(under, Ok(Vec::new()), "one walks under it");
     let two = [over[0], over[3]].map(|at| w.old_one(&block, at));
     w.begin();
