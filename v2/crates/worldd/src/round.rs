@@ -50,13 +50,12 @@ const SMALL: i64 = 400_000;
 /// farther is in front of it.
 const OWN: i64 = 600_000;
 
-/// One who sits: where, on what, over which floor, and which way.
+/// One who sits: where on its floor, on what, and which way.
 struct Sitter {
     body: Id,
     /// The thing it sits on.
     on: Id,
-    /// The floor's node and its height, µm.
-    floor: Id,
+    /// The floor's height there, µm.
     level: i64,
     /// Its place's point on the floor, x and z µm.
     at: [i64; 2],
@@ -187,7 +186,6 @@ impl Bodies {
         Some(Sitter {
             body,
             on: at.thing,
-            floor: at.floor,
             level: at.point.y - at.place.height,
             at: [at.point.x + off.x, at.point.z + off.z],
             front: [front.x, front.z],
