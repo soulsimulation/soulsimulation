@@ -39,6 +39,8 @@ test('VF5 tour: night prefers lit streets and town views; unsafe moves are repla
   const fussy=new WorldTour(views,5);const p=fussy.pose(0,{daylight:1,clear:q=>q[1]<30,sight:()=>true});
   assert.ok(p.position[1]<30,'a move whose path would leave the clear space is not used');
   const roofed=new WorldTour(views,9);for(let t=0;t<300;t+=1){const q=roofed.pose(t,{daylight:1,open:r=>Math.hypot(r[0]-70,r[2]-29)>12});assert.ok(Math.hypot(q.position[0]-70,q.position[2]-29)>11.9||q.id.startsWith('push'),'never under the market roof: '+q.id);}
+  // #12239: a move whose first or last picture is mostly a wall is not used where the view has another side
+  const walls=new WorldTour(views,9),bad=(q:{position:readonly number[];target:readonly number[]})=>q.position[0]>q.target[0]+2;let seen=0,starts=0,was='';for(let t=0;t<600;t+=1){const q=walls.pose(t,{daylight:1,shows:x=>!bad(x)});if(q.id!==was){starts++;if(bad(q))seen++;was=q.id;}}assert.ok(starts>20&&seen<=starts*.1,`${seen} of ${starts} begin before a wall`);
   const m=makeMove(views[2],'orbit',20,1);assert.ok(Math.abs(Math.hypot(m.at(0).position[0]-70,m.at(0).position[2]-29)-Math.hypot(13,13))<.01,'orbit keeps its radius');
 });
 

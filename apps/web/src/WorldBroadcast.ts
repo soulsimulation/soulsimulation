@@ -27,7 +27,7 @@ import { futureOf, type ChunkLike } from './camera/future.ts';
 import { drawnSize, looksNow, movedOn, NEAR, nearBy, nearShot, rideNear, unplaced, wayOf, type NearRide } from './camera/ride-near.ts';
 import type { Vec3 } from './camera/planner/subject.ts';
 import type { Backdrop, FoundView } from './camera/broadcast-views.ts';
-import { COVER_AREA, COVER_GRID, EMPTY_GRID, EMPTY, emptyWhy, EmptyWatch, FramePace, acrossShare, bodyPoints, coverShare, type EmptyWhy } from './broadcast-empty.ts';
+import { COVER_AREA, COVER_GRID, EMPTY_GRID, EMPTY, emptyWhy, EmptyWatch, FramePace, acrossShare, bodyPoints, coverShare, walled, type EmptyWhy } from './broadcast-empty.ts';
 /** #6511: the found views' module (its own chunk). */
 type ViewsModule = typeof import('./camera/broadcast-views.ts');
 type MapTile = Parameters<ViewsModule['builtFromMap']>[0] extends Iterable<infer T> ? T : never;
@@ -699,17 +699,18 @@ export class WorldBroadcast {
   }
   /** What a picture from `pose` of `of` shows of the scene as last drawn (with no `rays` only where the Souls fall on it). */
   private lookAt(pose: CameraPose, of: readonly string[], frame: Record<string, SampledEntity>, aspect: number, rays: boolean) {
-    const tall = (b: SampledEntity) => b.activity === 'sit' ? 1.35 : 1.75;
-    const body = (x: string, b: SampledEntity, short = 0) => ({ [x]: { p: [b.p[0], b.p[1], b.p[2]] as [number, number, number], yaw: 0, points: bodyPoints(b.p, tall(b), pose.position, short) } });
+    // (#12239: a floating body is as high as it is: a head's points lay a metre above it)
+    const person = (b: SampledEntity) => b.activity === 'sit' ? 1.35 : 1.75, tall = (b: SampledEntity, x: string) => this.small.get(x) ?? person(b);
+    const body = (x: string, b: SampledEntity, short = 0) => ({ [x]: { p: [b.p[0], b.p[1], b.p[2]] as [number, number, number], yaw: 0, points: bodyPoints(b.p, tall(b, x), pose.position, short) } });
     const sighted = (x: string, b: SampledEntity, short = 0) => this.rendered.seen(pose, [x], body(x, b, short)) >= EMPTY.clear;
     // (#12020: in a view a floating body counts for as big as it is)
     // (#7964: the Souls a viewer can make out on the frame, the largest first; the first few are looked for on the scene)
-    const framed = this.people.flatMap(x => { const b = frame[x], s = b ? spanInFrame(pose, aspect, b.p, tall(b)) * (of.length ? 1 : Math.min(1, (this.small.get(x) ?? tall(b)) / tall(b))) : 0; return b && s >= EMPTY.least ? [{ x, b, s }] : []; }).sort((a, b) => b.s - a.s);
+    const framed = this.people.flatMap(x => { const b = frame[x], s = b ? spanInFrame(pose, aspect, b.p, person(b)) * (of.length ? 1 : Math.min(1, tall(b, x) / person(b))) : 0; return b && s >= EMPTY.least ? [{ x, b, s }] : []; }).sort((a, b) => b.s - a.s);
     const id = of[0] ?? null, e = id ? frame[id] : undefined;
-    const head = e ? [e.p[0], e.p[1] + tall(e) * .92, e.p[2]] as [number, number, number] : null;
+    const head = e ? [e.p[0], e.p[1] + tall(e, id!) * .92, e.p[2]] as [number, number, number] : null;
     // (#7980: what stands between the lens and the subject is measured against the subject's own distance; a shot of
     // Souls casts its rays that far, no further than EMPTY.near short of it)
-    const subject = e ? Math.hypot(e.p[0] - pose.position[0], e.p[1] + tall(e) * .6 - pose.position[1], e.p[2] - pose.position[2]) : Math.hypot(pose.target[0] - pose.position[0], pose.target[1] - pose.position[1], pose.target[2] - pose.position[2]);
+    const subject = e ? Math.hypot(e.p[0] - pose.position[0], e.p[1] + tall(e, id!) * .6 - pose.position[1], e.p[2] - pose.position[2]) : Math.hypot(pose.target[0] - pose.position[0], pose.target[1] - pose.position[1], pose.target[2] - pose.position[2]);
     const far = of.length ? Math.max(EMPTY.near, EMPTY.short * subject) + .05 : EMPTY.wall + 1;
     // (#7991: the share of the frame's area covered, on the finer COVER_GRID, only once the depth grid meets a near, facing
     // solid in a shot of Souls: most frames meet none and cast no more rays)
@@ -727,6 +728,7 @@ export class WorldBroadcast {
   }
   private direct(frame: Record<string, SampledEntity>, records: Record<string, Entity>, scene: SpatialScene | null,
     tick: number, dt: number, aspect: number, wallSeconds: number, movementDt: number,renderRoots:readonly THREE.Object3D[]=[] ) {
+    this.wide = aspect;
     if (!scene || !Number.isFinite(tick) || !Number.isFinite(dt) || dt <= 0) return null;
     // (nothing found yet, or a seek that drops it: there is nothing old to offer, and the search goes on in pieces)
     if (this.found && tick >= this.lastTick && this.drawn && wallSeconds - this.drawn.now > 2) this.back = true;
@@ -879,10 +881,11 @@ export class WorldBroadcast {
         out = film();
       }
       // (#10945: a cut to a picture with something right before the lens isn't shown: from another place at once, twice at most)
-      const rides = choice.key.startsWith('ride:');
+      // (#12239: nor is somebody asleep whom the picture doesn't show, as a rider isn't: they stay where they are, and so does what hides them)
+      const rides = choice.key.startsWith('ride:'), seen = rides || this.souls?.get(focus) === true;
       for (let n = 0, was: Vec3 | null = null; n < 2 && out && out !== 'reject' && 'pose' in out && out.pose.cut; n++) {
-        const q = out.pose; if (!rides && was && Math.hypot(q.eye[0] - was[0], q.eye[1] - was[1], q.eye[2] - was[2]) < 1) break;
-        const why = this.blocked(q, out.souls.length ? out.souls : [out.lead], frame, aspect, wallSeconds, renderRoots, rides); if (!why) break;
+        const q = out.pose; if (!seen && was && Math.hypot(q.eye[0] - was[0], q.eye[1] - was[1], q.eye[2] - was[2]) < 1) break;
+        const why = this.blocked(q, out.souls.length ? out.souls : [out.lead], frame, aspect, wallSeconds, renderRoots, seen); if (!why) break;
         // (nor one of a rider nobody sees: from no other place either, and the ride isn't shown for a while)
         if (why === 'hidden' && n) { broadcastLog('shut', choice.key); this.lost(focus, wallSeconds); out = 'reject'; break; }
         broadcastLog('blocked', choice.key); was = [q.eye[0], q.eye[1], q.eye[2]]; this.stage.screen(choice.focus, was, wallSeconds + EMPTY.rest); this.stage.leave(); out = film();
@@ -1091,6 +1094,8 @@ export class WorldBroadcast {
     return { pose: firstPose({ eye: o.view.p, target: o.view.target }, o.since === null ? 0 : now - o.from) as CameraPose, shot: 'tour:push:' + FIRST, asShown: true as const, framing };
   }
   /** A tour pose; a new move is checked once against the drawn scenery (clear path, target in sight). */
+  /** The picture's width over its height, for the checks of a tour's moves. */
+  private wide = 16 / 9;
   private tourShot(wallSeconds: number, daylight: number | null, prefer: TourView | null, renderRoots: readonly THREE.Object3D[], tour: WorldTour = this.tour) {
     let prepared = false;
     const ready = () => { if (!prepared) { this.rendered.prepare(renderRoots); prepared = true; } };
@@ -1098,7 +1103,10 @@ export class WorldBroadcast {
     const pose = tour.pose(wallSeconds, { daylight, prefer, quick: opening || !arrivalOver(),
       clear: p => { ready(); return this.rendered.evaluate(() => this.rendered.clear(p, .8)); },
       sight: (a, b) => { ready(); const length = Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]); return this.rendered.evaluate(() => this.rendered.reach(a, b)) >= Math.min(length * .6, 25); },
-      open: p => { ready(); return this.rendered.evaluate(() => this.rendered.reach(p, [p[0], p[1] + 40, p[2]])) >= 39; } });
+      open: p => { ready(); return this.rendered.evaluate(() => this.rendered.reach(p, [p[0], p[1] + 40, p[2]])) >= 39; },
+      // (as it will be on screen: lifted toward the horizon)
+      shows: q => { ready(); const at = liftHorizon(q.position, q.target), look = Math.hypot(at[0] - q.position[0], at[1] - q.position[1], at[2] - q.position[2]);
+        return walled(this.rendered.drawn(() => this.rendered.depths({ position: [...q.position], target: at, fov: q.fov } as CameraPose, this.wide, EMPTY_GRID, EMPTY.wall + 1)), look) < EMPTY.nearShare; } });
     this.framing = { path: 'view', id: pose.id, cut: pose.cut, key: 'view:' + pose.id.slice(pose.id.indexOf(':') + 1), why: 'view', souls: [], move: pose.id.slice(0, pose.id.indexOf(':')) };
     return { pose: { position: pose.position, target: pose.target, fov: pose.fov }, shot: 'tour:' + pose.id };
   }

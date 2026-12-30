@@ -22,6 +22,8 @@ export type TourContext = {
   sight?: (from: readonly number[], to: readonly number[]) => boolean;
   /** Open sky above (never inside a tent, a hall or under a roof). */
   open?: (p: readonly number[]) => boolean;
+  /** #12239: whether a picture shows more than a wall beside the line to its target. */
+  shows?: (pose: { position: readonly number[]; target: readonly number[]; fov: number }) => boolean;
   /** Lane W1: the page is still arriving: a new move is the authored view's gentle push (its sightline is clear by
    *  authoring), chosen without the ray checks (~0.25 s of a 2x-CPU Eden 2026 arrival); later moves are checked. */
   quick?: boolean;
@@ -158,14 +160,15 @@ export class WorldTour {
   }
   /** Check a move once: its path stays clear and keeps the target in sight. */
   private safe(m: TourMove, ctx: TourContext) {
-    if (!ctx.clear && !ctx.sight && !ctx.open) return true;
+    if (!ctx.clear && !ctx.sight && !ctx.open && !ctx.shows) return true;
     for (const k of [0, .2, .4, .6, .8, 1]) {
       const pose = m.at(k);
       if (ctx.clear && !ctx.clear(pose.position)) return false;
       if (ctx.open && (k === 0 || k === .4 || k === 1) && !ctx.open(pose.position)) return false;
       if (ctx.sight && k !== .2 && k !== .6 && !ctx.sight(pose.position, pose.target)) return false;
     }
-    return true;
+    // (last, the dearest: its first and last picture)
+    return !ctx.shows || (ctx.shows(m.at(0)) && ctx.shows(m.at(1)));
   }
   /** #6939: a view shown again within `AGAIN_S` is filmed from another side: its eye turned round its target (height and
    *  distance kept) until the move begins `AGAIN_APART` or more from every side it began on then, and is safe. A view
