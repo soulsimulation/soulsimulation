@@ -165,6 +165,9 @@ const nearView = (l: Landmark, bodies: readonly DirectorBody[]) => bodies.filter
 /** #5182: the town views with a Soul within VIEW_NEAR metres of their target (at night a view with nobody in it is dark ground). */
 export function nearViews(input: DirectorInput): Landmark[] { return input.landmarks.filter(l => nearView(l, input.bodies) > 0); }
 
+/** #11994: whether the one on screen does nothing (a walker's turn, or a shot whose key has changed since, too); of a group only one beside who holds something. */
+const standsBy = (on: SubjectChoice, all: readonly SubjectChoice[], bodies: readonly DirectorBody[]) => { const b = /^(soul|group|cast):/.test(on.key) ? bodies.find(o => o.id === on.focus) : undefined;
+  return !!b && !b.carries && doing(b).score < ACTING && (!all.some(c => c.focus === b.id && c.label === 'group') || bodies.some(o => o.carries && !o.inWater && flat(o.p, b.p) < GROUP)); };
 const WORKING = /dance|paint|garden|plant|eat|read|write|cook|drink|play|craft|yoga|stretch|jump|pushup|situp|browse|piano|game|wave|post-letter|work|bow|clap|cheer|point|nod|shake-head|give|take|sing|fish|feed|swing|seesaw|picnic|tell-story/;
 /** Paired touch gestures (together.ts PAIRED, and a hand-over: the giver poses give, the taker take; both bodies share one
  *  start) and the CN5 choreographed games. */
@@ -297,7 +300,8 @@ export function candidates(input: DirectorInput): SubjectChoice[] {
     // worth a shot of its own.
     if (label === 'swimming' || b.inWater) { score = .8; label = 'swimming'; }
     if (label !== 'swimming' && label !== 'sleeping' && crowd.length >= 3 && active >= 2 && score < 4 + .5 * (crowd.length - 3)) {
-      score = Math.min(6, 4 + .5 * (crowd.length - 3)); label = 'group';
+      // (#11994: who only stands by one who holds something: the work is theirs, and they are the scene)
+      score = !b.carries && crowd.some(o => o.carries && !o.inWater) ? Math.max(score, ACTING) : Math.min(6, 4 + .5 * (crowd.length - 3)); label = 'group';
     }
     const members = [b.id, ...near.map(o => o.id).sort()].slice(0, label === 'group' ? 6 : 3);
     if (label === 'group') for (const o of crowd) if (!members.includes(o.id) && members.length < 6) members.push(o.id);
@@ -574,7 +578,7 @@ export class WorldDirector {
     // #7048: nor by day when Souls are awake and none of them is near the opening view (the first view would be an empty town).
     if (input.landmarks.length && this.started === null) {
       // (awake: not asleep, and out of the water, where a lone Soul is never a shot of its own)
-      const awake = input.bodies.filter(b => !/sleeping|swimming/.test(doing(b).label) && !b.inWater);
+      const awake = input.bodies.filter(b => isUp(b, input));
       // (#11099: with nobody awake the sleepers count, those out of the water)
       const there = allAsleep(input) ? input.bodies.filter(b => !b.inWater && doing(b).label !== 'swimming') : awake;
       // (#11377: a page that has just stood on its world's heart with nobody awake goes on to other views; a sleeper has its turn later)
@@ -591,8 +595,11 @@ export class WorldDirector {
     if (input.shut?.size) { const open = raw.filter(c => !(c.key.startsWith('ride:') && input.shut!.has(c.focus))); if (open.length || views.length) raw.splice(0, raw.length, ...open); }
     this.normalizeTalk(raw); this.offered = [...raw];
     // (#10945: nor is a Soul asleep alone)
-    const dozes = this.atItAt.size && (stood < CARRY_HOLD || views.length) ? new Set(input.bodies.filter(b => !isUp(b, input)).map(b => b.id)) : null;
-    const all = raw.filter(c => !this.banned.has(c.key) && !this.talkAlias(c.key, this.talkBanned) && !(dozes?.has(c.focus) && (c.members.length === 1 || c.members.every(id => dozes.has(id)))));
+    // (#12020: nor, by the world's word, while anybody is awake; a shot that runs keeps its least time)
+    const least = now - this.lastCut < MIN_HOLD ? this.current?.key : null, up = !!input.asleep?.size && input.bodies.some(b => isUp(b, input));
+    const dozes = up || this.atItAt.size && (stood < CARRY_HOLD || views.length) ? new Set(input.bodies.filter(b => !isUp(b, input)).map(b => b.id)) : null;
+    const free = raw.filter(c => !this.banned.has(c.key) && !this.talkAlias(c.key, this.talkBanned)), stirring = free.filter(c => !(dozes?.has(c.focus) && (c.members.length === 1 || c.members.every(id => dozes.has(id)))) || !this.atItAt.size && c.key === least);
+    const all = stirring.length || views.length || this.atItAt.size ? stirring : free;
     for (const c of all) if (c.key.startsWith('pair:')) this.pairs.set(c.key, { c, until: now + PAIR_LINGER });
     const ids = new Set(input.bodies.map(b => b.id));
     for (const [k, p] of this.pairs) {
@@ -642,7 +649,7 @@ export class WorldDirector {
     // (#10945: any town view whoever is at work is left for, with only silence besides, is a short one)
     if (this.quietThere && !this.breath && choice?.kind === 'landmark' && this.current?.kind === 'subjects' && this.atItAt.has(this.current.focus)) this.breath = { from: this.current.key, of: this.current.members, view: choice.key };
     if (!over && this.stoodLong(input, choice) && !this.silent(input, choice as SubjectChoice)) { this.turns++; this.turnedAt = now; }
-    if (aside && choice?.kind === 'landmark' && choice !== this.current) choice.near = true;
+    if (busy && choice?.kind === 'landmark' && choice !== this.current) choice.near = true; // (#12020: also one that comes after CARRY_HOLD s)
     // Cut discipline: at most one cut per MIN_CUT seconds (a subject the solver rejected before any cut on screen is the only
     // exception, #7069).
     if (choice && choice.key !== this.current?.key) {
@@ -1225,7 +1232,9 @@ export class WorldDirector {
     const bounded = this.bounded(worth.length ? worth : all, input);
     // (#6883: and rather than cut to a return, the subject on screen stays while it may: staying is no return)
     const stay = bounded.waived === 1 && !!curNow && !this.isCooling(curNow.key);
-    const best = this.returnOrView(bounded.waived, input, floor, floor === 'away', bounded.pool) || stay ? null : this.marked(this.draw(bounded.pool, input, effective), bounded.waived, now);
+    // (#11994: but nobody who does nothing is stayed with, nor a view shown, in place of who has a load in hand, however lately they were on screen)
+    const loaded = this.cast && bounded.waived === 1 && cur?.kind === 'subjects' && standsBy(cur, all, input.bodies) ? bounded.pool.filter(c => input.bodies.some(b => b.id === c.focus && b.carries && !b.inWater)) : [];
+    const best = !loaded.length && (this.returnOrView(bounded.waived, input, floor, floor === 'away', bounded.pool) || stay) ? null : this.marked(this.draw(loaded.length ? loaded : bounded.pool, input, effective), bounded.waived, now);
     // Opening: an establishing view of the town before the first cut, unless something big is on (#6506: or on screen
     // already: once shown, its novelty lowers its draw, and the opening view cut away from it)
     // (#7964: not once an opening with no Soul in view was left: views rest)
@@ -1254,7 +1263,7 @@ export class WorldDirector {
       // C21: a walker's turn lasts while it walks, at most CAST_HOLD; something happening takes over by the usual rules
       // (fresh after MIN_CUT, much better after 3 s, better after MIN_HOLD); then a town view
       const better = best && effective(best) >= LANDMARK_SCORE ? effective(best) - LANDMARK_SCORE : -Infinity;
-      const taken = !!best && ((held >= MIN_CUT && this.fresh(best, now) && better > 0) || (held >= 3 && better >= 4) || (held >= MIN_HOLD && better >= 1));
+      const taken = !!best && ((held >= MIN_CUT && this.fresh(best, now) && better > 0) || (held >= 3 && (better >= 4 || loaded.length > 0)) || (held >= MIN_HOLD && better >= 1));
       if (!taken) { if (held < CAST_HOLD && this.walker(input, cur.focus)) return cur; return input.landmarks.length && !(this.viewHeld(now) && best) ? this.landmark(input, now, false) ?? this.spent(input, now, floor) ?? best : best; }
     }
     // #11185: by day another Soul who begins to walk takes over from one who stands idle, as soon as a cut may come

@@ -9,7 +9,7 @@
 // The token stays in memory only.
 import { Backoff, KEPT_MS, MailBox, BoxSocket, NothingOwned, V2OwnerMailbox, v2MailboxPlace, v2World, viewToken, type MailboxPlace } from './owner-mailbox.ts';
 import { session as pageSession } from '../auth-session.ts';
-import { asksExchangeFirst, godHint } from '../god-ui/god-early.ts';
+import { asksExchangeFirst, godHint, ownsHint } from '../god-ui/god-early.ts';
 import type { AgentInbox } from '../AgentMessageBox.tsx';
 import { readKept, turnedBy, turnedNote, type KeptEdit } from './kept-edits.ts';
 import { buildNodes } from './creator-build.ts';
@@ -325,6 +325,23 @@ export async function creatorToken(place: MailboxPlace, post: typeof fetch = fet
 // demand), after the page's main has deleted the inline config, so a read here found none and named no gateway.
 const placeNow = (stream: string) => (stream === v2World() ? v2MailboxPlace() : null);
 
+/** The exchange asked beside the world's sign-in check (god-early.ts `exchangeBesideCheck`), until `who` takes it. */
+let early: { subject: string; at: number; asked: ReturnType<typeof creatorToken> } | null = null;
+/** How long that answer waits to be taken; after it `who` asks its own. */
+const EARLY_MS = 30_000;
+export function askEarly(subject: string, token: string, post: typeof fetch = fetch): void {
+  const stream = v2World(), place = stream ? placeNow(stream) : null;
+  if (!place || (early?.subject === subject && Date.now() - early.at < EARLY_MS)) return;
+  early = { subject, at: Date.now(), asked: creatorToken(place, post, async () => token) };
+  early.asked.catch(() => {});   // `who` asks again
+}
+/** The early exchange, once: only while its sign-in is still the one the hint's account is bound to. */
+function takeEarly(): ReturnType<typeof creatorToken> | null {
+  const e = early;
+  early = null;
+  return e && ownsHint(e.subject) && Date.now() - e.at < EARLY_MS ? e.asked : null;
+}
+
 /** The world as the page's stream reader has it (use-v2-souls.ts `__soulsV2`): its own node and its time now. */
 const worldNow = () => (window as unknown as { __soulsV2?: { world?: string | null; newestTo?: number | null } }).__soulsV2 ?? null;
 
@@ -373,7 +390,8 @@ export class V2Creator {
       if (hinted) void this.mailbox().ready.catch(() => {});
       if (!hinted && !(await mayCreate(place))) return { creator: false as const, refused: 'not-the-creator' };
       try {
-        const got = await creatorToken(place);
+        // an early one that failed says nothing of this sign-in, whose token may be a newer one: asked again at once
+        const got = await ((hinted ? takeEarly()?.catch(() => creatorToken(place)) : null) ?? creatorToken(place));
         this.exchanged = { at: Date.now(), got };
         this.agentNow = got.agent ? { at: Date.now(), ...got.agent } : null;
         return { creator: true as const, grant: got.grant };

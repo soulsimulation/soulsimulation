@@ -437,7 +437,7 @@ pub fn plan(
                         format!("{} is at its stop: rise to get off", show(punt))
                     }
                     Some(b) => format!(
-                        "{} flies its own course and lets riders off only at its stop; rise there: back at its stop at {b} us, in {} s",
+                        "{} flies its own course and lets riders off only at its stop; rise there: back at its stop in {} s",
                         show(punt),
                         (b - now + 999_999) / 1_000_000
                     ),

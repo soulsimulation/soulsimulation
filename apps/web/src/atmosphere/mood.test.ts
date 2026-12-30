@@ -5,7 +5,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import * as THREE from 'three';
-import { hazeOf, moodOf, northernLights, paintSky } from './mood.ts';
+import { hazeOf, moodOf, northernLights, ownMoon, paintSky } from './mood.ts';
 import { MOON_R, SkyDome } from './sky.ts';
 
 (globalThis as unknown as { location?: URL }).location ??= new URL('http://offline.invalid/w/fixture');
@@ -32,7 +32,7 @@ function drawn(mood: unknown, { daylight = 1, clouds = 0, fog = 0, then = [] as 
     }
   });
   const air = scene.fog as THREE.FogExp2; out.air = air.color.getHexString(); out.haze = air.density;
-  atmosphere.dispose();
+  atmosphere.dispose(); assert.deepEqual(['skyMine', 'lightMine', 'moonMine'].filter((k) => k in scene.userData), [], 'nothing of it stays on the scene');
   return { ...out, after: { sun: sun.color.getHexString(), light: hemi.color.getHexString(), sunStrength: sun.intensity } };
 }
 const bright = (hex: string) => { const c = new THREE.Color(`#${hex}`); return Math.max(c.r, c.g, c.b); };
@@ -162,9 +162,37 @@ test('a moon of the world\'s own: its colour and size, up when the page\'s own i
   assert.deepEqual(red.moon.slice(0, 3), [c.r, c.g, c.b]); assert.ok(Math.abs(red.moon[3] / MOON_R - 15) < 1e-9); assert.ok(red.moon[4] > 0.9);
   assert.equal(drawn([['mood:moon', 0xd8402a]], NIGHT).moon[3], MOON_R, 'a colour alone keeps the size');
   assert.deepEqual(drawn([['mood:moon-size', 600]], NIGHT).moon.slice(0, 3), [.96, .94, .88], 'a size alone the colour');
-  for (const daylight of [0, 1]) { const { moon } = drawn([['mood:moon-size', 600]], { daylight }); assert.equal(moon[4], moon[5], 'seen by day and by night as well as the page\'s own'); }
+  for (const daylight of [0, 1]) { const { moon } = drawn([['mood:moon', 0xd8402a]], { daylight }); assert.equal(moon[4], moon[5], 'seen by day and by night as well as the page\'s own'); }
   assert.deepEqual(drawn([['mood:moon-size', 600], ...GREEN], { ...NIGHT, then: [null] }).program, plain.program);
   assert.deepEqual([red.zenith, red.horizon, red.air, red.light, red.sun], [plain.zenith, plain.horizon, plain.air, plain.light, plain.sun], 'and nothing else changes');
+});
+
+/** What the sky is told of a moon of its own that stands `up` degrees high, the sun 40 degrees round to the side and below the horizon. */
+const moonAt = (rows: unknown, up: number) => {
+  const a = up * Math.PI / 180, moon = new THREE.Vector3(Math.cos(a), Math.sin(a), 0), sun = new THREE.Vector3(-1, -.4, .6).normalize(), u = { uMoonOwn: { value: new THREE.Vector4() }, uMoonSun: { value: new THREE.Vector4() }, uMoonUp: { value: 0 } };
+  ownMoon(moodOf(rows)!.moon!, MOON_R, { moon, sun, illumination: .7 }, 1, u);
+  const { x, y, z, w } = u.uMoonSun.value, light = new THREE.Vector3(x, y, z); return { up: u.uMoonUp.value, light, share: w, moon, sun, face: .5 * (1 - light.dot(moon)) };
+};
+test('#11996: a moon is seen from when its upper rim is, however wide, and goes the same way', () => {
+  const rim = (size: number) => (size / 100 - 1) * MOON_R * 180 / Math.PI;
+  for (const size of [100, 600, 1500]) { const at = (up: number) => moonAt([['mood:moon-size', size]], up - rim(size)).up; assert.equal(at(-1.6), 0, `${size}: wholly down`); assert.ok(Math.abs(at(0) - .5) < 1e-6); assert.ok(at(1.6) > 1 - 1e-9, `${size}: its rim is up`); }
+  assert.equal(moonAt([['mood:moon-size', 1500]], -5).up, 1, 'a quarter of a huge one stands over the horizon'); assert.equal(moonAt([['mood:moon-size', 50]], -1.6).up, 0);
+});
+
+test('#11996: how much of its face is lit is what was said, from the sun\'s side, and the date\'s where nothing was', () => {
+  for (const lit of [0, 25, 50, 100]) { const m = moonAt([['mood:moon-lit', lit]], 20); assert.ok(Math.abs(m.face - lit / 100) < 1e-6 && Math.abs(m.light.length() - 1) < 1e-6, `${lit}: ${m.face}`); assert.equal(m.share, lit / 100); }
+  const half = moonAt([['mood:moon-lit', 50]], 20); assert.ok(half.light.dot(half.sun) > .3, 'the side the sun is on');
+  const date = moonAt([['mood:moon-size', 600]], 20); assert.ok(date.light.distanceTo(date.sun) < 1e-6); assert.equal(date.share, .7);
+  const straight = { uMoonOwn: { value: new THREE.Vector4() }, uMoonSun: { value: new THREE.Vector4() }, uMoonUp: { value: 0 } }, up = new THREE.Vector3(0, 1, 0);
+  ownMoon(moodOf([['mood:moon-lit', 30]])!.moon!, MOON_R, { moon: up, sun: up.clone().negate(), illumination: 1 }, 1, straight); assert.ok(straight.uMoonSun.value.toArray().every(Number.isFinite), 'the sun right behind');
+});
+
+test('#11996: a colour given to the sky comes no farther from what was said than by mixing the light alone', () => {
+  for (const say of [0xffd0e0, 0xff8030, 0x2a1150, 0x4a6fa5, 0xffffff]) for (const cloud of [0, .3, .8, 1]) {
+    const own = [new THREE.Color(0x78b2d5), new THREE.Color(0xc8d2dc), new THREE.Color(0xc0c8d0)], [zenith, horizon, air] = own.map((c) => c.clone()), to = new THREE.Color(say);
+    paintSky(moodOf([['mood:zenith', say], ['mood:horizon', say]])!, zenith, horizon, air, 1, cloud, 0);
+    for (const [now, was] of [[zenith, own[0]], [horizon, own[1]]]) for (const x of ['r', 'g', 'b'] as const) assert.ok(Math.abs(now[x] - to[x]) <= Math.abs(was[x] + (to[x] - was[x]) * (1 - .5 * cloud) - to[x]) + 1e-9, `${say.toString(16)} ${cloud} ${x}`);
+  }
 });
 
 test('stars as strong as was said, and none by day', () => {

@@ -5050,7 +5050,9 @@ fn i3890_the_river_stone_bridge_is_crossed_from_each_bank() {
                 "the ground"
             }
         );
-        if w.done.is_err() || !on_deck || past != 1 || wet > 0 || to_end > 2.5 {
+        // (#11970: over it, not on its last planks)
+        let over = end.is_some_and(|e| e.0 != deck);
+        if w.done.is_err() || !on_deck || past != 1 || wet > 0 || to_end > 2.5 || !over {
             wrong.push(*at);
         }
     }
@@ -5360,7 +5362,7 @@ fn punts(facts: &str, tag: &str) -> Vec<Punt> {
     punts
 }
 
-/// #10448: each of Eden's waters has its punt where its rider steps off on foot. `ci.sh eden-uses` runs it when Eden's
+/// #10448: each of Eden's waters has its punt where its rider steps off on foot. The facts legs run it when Eden's
 /// template changes: a path laid otherwise takes a punt away without a word, or leaves it under a jetty.
 #[test]
 #[ignore = "needs the generated Eden 2026 facts file and a built worldd (see the module doc)"]

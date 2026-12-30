@@ -282,6 +282,20 @@ test('a Soul filmed since the day who begins something and is still on screen at
     assert.deepEqual(out.slice(0, 2), [[0, 'a'], [24, 'view']], `seed ${seed}: ${out.join(' | ')}`); }
 });
 
+test('#12020: a view on screen while somebody is at work stays there to its end, also when it is offered no more; the tour goes nowhere else', async () => {
+  const view = (id: string, x: number, z: number) => ({ id, label: id, p: [x + 25, 20, z + 25] as P, target: [x, 1, z] as P }); let shots = 0;
+  for (let seed = 1; seed <= 6; seed++) {
+    const b = new WorldBroadcast({ ...fakeStage(), views: () => new Promise(() => {}) } as never, seed), inner = b as unknown as { choice: { kind: string; since: number; landmark?: { id: string } } | null }; let gone = false, last = -1;
+    // (its Souls move on a second after it came: the group has another name then)
+    b.hints = () => ({ soulEntity: () => null, eden: false, daylight: .8, views: [view('empty-house', 150, 150), view('street', -160, 90), ...(gone ? [view('yard-2', 12, 0)] : [view('yard', 0, 0)])], holding: () => new Set(Math.floor(film) % 35 < 20 ? ['soul0', 'soul1'] : []) }) as never;
+    await loaded(); const c = cast([[0, 0, 0], [2, 0, 0], [6, 0, 5]], []);
+    for (let t = 0; t < 200; t += .1) { film = t; const s = b.sample(c.frame, c.records, scene as never, 100 + Math.round(t * 20), .05, 16 / 9, t, .016), k = inner.choice, on = k?.kind === 'landmark' ? k : null, m = /tour:[^:]*:(.*)$/.exec(s?.shot ?? '')?.[1];
+      gone = !!on && on.landmark!.id === 'yard' && t - on.since > 1; if (!on || t < 40 || !m) continue;
+      if (on.since !== last) { last = on.since; shots++; } assert.equal(m, on.landmark!.id, `seed ${seed}, ${t.toFixed(1)} s, ${(t - on.since).toFixed(1)} s into the view`); }
+  }
+  assert.ok(shots >= 6, 'views looked at: ' + shots);
+});
+
 test('#10945: while two carry, a view is the one with Souls near it, whatever the tour would draw next', async () => {
   const view = (id: string, x: number, z: number) => ({ id, label: id, p: [x + 25, 20, z + 25] as P, target: [x, 1, z] as P });
   for (let seed = 1; seed <= 6; seed++) {
