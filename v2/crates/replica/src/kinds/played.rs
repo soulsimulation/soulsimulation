@@ -86,7 +86,8 @@ mod tests {
     /// `tools/entry/played.test.mjs`).
     fn harp() -> String {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
-        let guide = std::fs::read_to_string(root.join("docs/soul-actions/entry-format.md")).unwrap();
+        let guide =
+            std::fs::read_to_string(root.join("docs/soul-actions/entry-format.md")).unwrap();
         let (_, from) = guide
             .split_once("A harp one stands at, whole:\n\n```json\n")
             .expect("the example");
@@ -113,7 +114,11 @@ mod tests {
                 "[0, 2300, 80]",
                 "points.strings.at_mm: out of reach: 1040 mm from the shoulders of whoever stands at points.player",
             ),
-            (r#""music": {"n""#, r#""tune": {"n""#, "nobody is seen playing it"),
+            (
+                r#""music": {"n""#,
+                r#""tune": {"n""#,
+                "nobody is seen playing it",
+            ),
         ] {
             let bad = harp.replacen(was, now, 1);
             assert_ne!(bad, harp, "{was}");
@@ -129,7 +134,10 @@ mod tests {
         let far = harp.replacen("[0, 1150, 80]", "[0, 1150, -330]", 1);
         let (name, detail) = read_new(far.as_bytes(), &|_| false).unwrap_err();
         assert_eq!(name, "kind.invalid");
-        assert!(detail.starts_with("points.strings.at_mm: out of reach: 8"), "{detail}");
+        assert!(
+            detail.starts_with("points.strings.at_mm: out of reach: 8"),
+            "{detail}"
+        );
         read(far.as_bytes(), &|_| false).expect("a stored record is read");
         // a stick reaches further
         let beaten = far.replacen(r#""plays": "pluck""#, r#""plays": "beat""#, 1);
