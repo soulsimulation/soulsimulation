@@ -80,8 +80,8 @@ impl Engine {
 
 /// The offers of `body` that end with its yes to `offer`: none where what it joins is over by itself.
 pub(super) fn over_with(e: &Activities, library: &[Move], offer: Id, body: Id) -> Vec<Id> {
-    let lasts = e.offered(offer).is_some_and(|(k, _)| goes_on(k, library));
-    lasts
-        .then(|| e.ends_with_yes(offer, body))
-        .unwrap_or_default()
+    match e.offered(offer) {
+        Some((kind, _)) if goes_on(kind, library) => e.ends_with_yes(offer, body),
+        _ => Vec::new(),
+    }
 }
