@@ -365,3 +365,52 @@ fn a_fork_leaves_the_rule_off_until_its_own_host_sets_it() {
     drop(s);
     let _ = std::fs::remove_dir_all(&d);
 }
+
+/// Never ends for an act whose name begins with a b, and is against no other: `if act[0] == 'b' { loop {} } 0`, the
+/// sixteenth word of its input.
+const LOOPS_ON_B: &[u8] = &[
+    0x41, 0, 0x29, 3, 0x80, 1, 0x42, 0xe2, 0, 0x51, 0x04, 0x40, 0x03, 0x40, 0x0c, 0, 0x0b, 0x0b,
+    0x42, 0,
+];
+
+/// #11558: a rule for acts that never ends for one of them is found out as a Soul does it: the act is done, and the host is
+/// told since when and why.
+#[test]
+fn i11558_the_host_is_told_of_a_rule_for_acts_that_failed() {
+    let d = scratch("addons11558");
+    let content = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds");
+    let entries = d.join("entries");
+    std::fs::create_dir_all(&entries).unwrap();
+    std::fs::copy(
+        content.join("body/humanoid.json"),
+        entries.join("humanoid.json"),
+    )
+    .unwrap();
+    let text = testworld::generate(1, 0).expect("the test world").text;
+    let w = seed_entries(&d, &text, 1, (-40, 30), Some(&entries));
+    let rule = d.join("stuck.wasm");
+    std::fs::write(&rule, module(EVENING, LOOPS_ON_B)).unwrap();
+    let line = addon(&w.dir, &["--act", &rule.display().to_string()]).unwrap();
+    assert_eq!(line, "act: stuck, from the next start");
+
+    let socket = d.join("s");
+    let s = serve_args(&w, &socket, None, &["--addons"], &[]);
+    s.line("listening ", 60);
+    let mut soul = Hand::new(&socket, &w, w.souls[0]);
+    soul.walk_to(w.ground, Vec3::new(-37_000_000, 0, 30_000_000));
+    assert_eq!(socket_end(&mut soul.s).kind, 1, "its walk births it");
+    let line = state(&w.dir, "act: stuck, used since ");
+    assert!(line.contains("act: stuck, used since "), "{line}");
+    let body = body_of(&w, w.souls[0]);
+    let bowed = soul.act("eden:bow", body, BTreeMap::new());
+    assert_eq!(bowed.kind, 1, "{bowed:?}");
+    let line = state(&w.dir, "act: stuck, fails since ");
+    assert!(
+        line.contains("act: stuck, fails since ")
+            && line.contains("because hatch-over-budget")
+            && line.contains("it is then against nothing"),
+        "{line}"
+    );
+    drop(s);
+    let _ = std::fs::remove_dir_all(&d);
+}

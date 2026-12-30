@@ -178,6 +178,10 @@ impl Acts {
     /// The refusal of `act` for an amount that is short, with the nearest thing whose act raises it (#11935): decided
     /// once more, by the same rules, with the world's things to look among. None when the rules do not refuse it for that.
     fn with_a_source(&self, on: On<'_>, act: Act<'_>, name: &str) -> Option<Told> {
+        // #11558: the acts it names are not asked of a rule of the world's own, so where there is one it names none.
+        if self.rule.is_some() {
+            return None;
+        }
         let (body, tree) = (act.body, on.tree);
         let at = super::body_measured(tree, body, self.stand(on, act).0)?;
         let who = (super::soul_of(tree, body), body);

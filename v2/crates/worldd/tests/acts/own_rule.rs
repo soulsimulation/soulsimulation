@@ -103,7 +103,28 @@ fn says(words: &[u8; 12], body: &[u8]) -> Vec<u8> {
     module(words.map(i64::from), body)
 }
 
-/// The test world served, its rule for acts `rule`, kept as `worldd addon` keeps it.
+/// What a server that runs rules is started with for a world whose rule for acts is `rule`, kept as `worldd addon` keeps it.
+pub(super) fn kept(tag: &str, rule: Option<&[u8]>) -> Start {
+    let dir = std::env::temp_dir().join(format!("act-rule-{tag}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join(FOLDER)).unwrap();
+    let mut asked = Wishes::new();
+    if let Some(bytes) = rule {
+        let module = [vec![0x12, 32], replica::ids::sha256(bytes).to_vec()].concat();
+        let file = format!("{}.wasm", replica::encode::to_hex(&module));
+        std::fs::write(dir.join(FOLDER).join(file), bytes).unwrap();
+        let name = name("one_each");
+        asked.insert(Question::Act, Some(Named { name, module }));
+    }
+    Start { dir, asked }
+}
+
+/// A rule against every act.
+pub(super) fn never() -> Vec<u8> {
+    says(b"not in here!", ANSWERS)
+}
+
+/// The test world served, its rule for acts `rule`.
 fn ruled(tag: &str, rule: Option<&[u8]>) -> (Run, Client, Client) {
     ruled_in((world(), kinds()), tag, rule)
 }
@@ -116,24 +137,14 @@ fn ruled_in(
 ) -> (Run, Client, Client) {
     // Each world counts its acts from the first again: a test that runs several is told of progress in each.
     PROGRESSED.with(|p| p.borrow_mut().clear());
-    let dir = std::env::temp_dir().join(format!("act-rule-{tag}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(dir.join(FOLDER)).unwrap();
-    let mut asked = Wishes::new();
-    if let Some(bytes) = rule {
-        let module = [vec![0x12, 32], replica::ids::sha256(bytes).to_vec()].concat();
-        let file = format!("{}.wasm", replica::encode::to_hex(&module));
-        std::fs::write(dir.join(FOLDER).join(file), bytes).unwrap();
-        let name = name("one_each");
-        asked.insert(Question::Act, Some(Named { name, module }));
-    }
+    let start = kept(tag, rule);
     let mut cfg = Config::new(LINEAGE, 1);
     cfg.bodies = Some(Box::new(|_: &worldd::bodies::Placed| bodies()));
     cfg.engine = Some((
         tree_rules(),
         vec![activity(PAIR, ["test:first", "test:second"])],
     ));
-    cfg.addons = Some(Start { dir, asked });
+    cfg.addons = Some(start);
     serve_world(tag, made, kinds, cfg, Mem::with(Vec::new()))
 }
 
@@ -366,8 +377,7 @@ fn i11558_a_refusal_names_no_act_the_rule_is_against() {
         detail
     };
     assert!(throws("i11558-way", None).contains("play_at_end_a"));
-    let never = says(b"not in here!", ANSWERS);
-    let told = throws("i11558-no-way", Some(&never));
+    let told = throws("i11558-no-way", Some(&never()));
     assert!(!told.contains("next: play_at_end_a") && !told.contains("not in here"));
     assert!(told.contains("one_each is against it; next: choose another act"));
 }
