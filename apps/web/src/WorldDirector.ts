@@ -1011,13 +1011,15 @@ export class WorldDirector {
    *  developed within FRESH_DEVELOP seconds and has not been on screen since (once). */
   /** #6507: the Souls a candidate films as one set (a lone Soul's shot is its focus alone). */
   private static set(c: SubjectChoice): string { return [...new Set(c.members.length ? c.members : [c.focus])].sort().join(','); }
+  /** The Souls of a remembered shot as one set (`set`), worked out once. */
+  private readonly filmed = new WeakMap<ShotRecord, string>();
   /** #6507: when this candidate's Souls (its key, or the same set of Souls) last left the screen, or -Infinity. */
   private left(c: SubjectChoice): number {
     const set = WorldDirector.set(c), focus = c.focus;
     let at = -Infinity;
     for (const r of this.memory.list) {
       if (r.key.startsWith('mine:') || !r.souls.length) continue; // (a check-in is not a leaving: #6508)
-      const rs = [...new Set(r.souls)].sort().join(',');
+      let rs = this.filmed.get(r); if (rs === undefined) this.filmed.set(r, rs = [...new Set(r.souls)].sort().join(','));
       if ((r.key === c.key || rs === set || (r.souls.length === 1 && r.souls[0] === focus && c.members.length <= 1)) && r.t1 > at) at = r.t1;
     }
     return at;
