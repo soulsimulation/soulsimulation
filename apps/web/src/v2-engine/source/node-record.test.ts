@@ -28,6 +28,13 @@ test('neither reader reads a field of a node beside the one they share', () => {
   }
 });
 
+test('#11615: a worn body taken off leaves no bytes, which is no body; its look is read', () => {
+  const read = (worn: Uint8Array) => nodeRecord(raw([[32, worn], [33, say('{}')]]));
+  assert.equal(read(new Uint8Array(32).fill(7)).body, '07'.repeat(32));
+  const off = read(new Uint8Array()) as { body?: string; look?: string };
+  assert.deepEqual([off.body, off.look], [undefined, '{}']);
+});
+
 test("a thing whose numbers an undo took back is read as one that never had any (#11801)", () => {
   const having = (text: string) => { const all = raw(FULL); (all.get(6) as Map<number, unknown>).set(19, new TextEncoder().encode(text)); return nodeRecord(all) as { params?: unknown }; };
   assert.deepEqual(having('{"sx":1.35}').params, { sx: 1.35 });

@@ -6484,6 +6484,8 @@ mod seat_height;
 
 /// #11181: the way into a boat and out of it.
 mod over_water;
+/// #11559: a place on a thing that has fallen over.
+mod overturned;
 
 /// #8000: a body held in a place gives BUILDSAFE the rise its seat would give it ([`Slots::rise_of`]): the seat, its
 /// body's own place in it, its thing's boxes and other seats, and whether it stood. A body held in no place has none.
