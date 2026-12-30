@@ -2,7 +2,8 @@
 //! when the world was laid out. A Soul gets into the boat at the bank, rows it out and back and gets off; moved to
 //! another water it is rowed there, taken back it is where it was before, on dry ground it goes nowhere and says why, and
 //! all of it holds after a restart; one that an older build left without a course is given it by the next start. A
-//! balloon stands for its boarding minute, flies its round with its rider and brings them back.
+//! balloon stands for its boarding minute, flies its round with its rider and brings them back. Two who ride in one hand
+//! the steering over (#12171).
 
 use super::*;
 use replica::schedule::course::Course;
@@ -27,6 +28,11 @@ struct Shore {
 
 /// The test world with the two waters, and one Soul between them.
 fn seeded(tag: &str) -> Shore {
+    seeded_for(tag, 1)
+}
+
+/// [`seeded`], with `souls` Souls.
+fn seeded_for(tag: &str, souls: u64) -> Shore {
     let d = scratch(tag);
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds");
     let entries = d.join("entries");
@@ -68,7 +74,7 @@ fn seeded(tag: &str) -> Shore {
         }
     }
     assert!(rows.is_empty(), "the facts have no {:?}", rows.keys());
-    let w = seed_entries(&d, &f.to_json(), 1, (0, -100), Some(&entries));
+    let w = seed_entries(&d, &f.to_json(), souls, (0, -100), Some(&entries));
     let author = creator(0xc9);
     static_creator(&w, author.0);
     Shore {
@@ -461,4 +467,148 @@ fn a_balloon_put_down_in_a_running_world_flies_with_its_rider() {
     }
     pass(&y.w, Duration::from_secs(1));
     y.gets_off(&mut ada, balloon);
+}
+
+/// The seconds a refusal says the order under way still takes.
+fn seconds(detail: &str) -> u64 {
+    let (_, rest) = detail.split_once("for another ").expect("for how long");
+    let (n, _) = rest.split_once(" s;").expect("in seconds");
+    n.parse().expect("a number")
+}
+
+impl Shore {
+    /// `soul`'s steer, landing and stop of `thing` are refused while `rower`'s order is under way: who that is, what helps,
+    /// and for how many seconds more.
+    fn refused_while_under_way(&self, soul: &mut Hand, thing: Id, rower: Id) -> u64 {
+        let point = Value::Array(OUT.map(|v| int(v * 1_000)).to_vec());
+        let mut last = 0;
+        for (verb, args) in [
+            ("carrier:steer", BTreeMap::from([(1, point)])),
+            ("carrier:stop", BTreeMap::new()),
+            ("carrier:land", BTreeMap::new()),
+        ] {
+            let got = soul.act(verb, thing, args);
+            assert_eq!(
+                (got.kind, got.reason.as_str()),
+                (2, "steered"),
+                "{verb}: {got:?}"
+            );
+            let shown = replica::world_model::show;
+            let who = format!("{} is steering {}", shown(rower), shown(thing));
+            let helps = format!("next: ask them to send carrier:stop on {}", shown(thing));
+            assert!(
+                got.detail.starts_with(&who) && got.detail.contains(&helps),
+                "{verb}: {got:?}"
+            );
+            last = seconds(&got.detail);
+        }
+        last
+    }
+}
+
+/// #12171: two in one boat hand the oars over. While one's steer is under way the other's orders are refused, naming the
+/// rower, what helps and a time that is true; once the boat only waits, and at once after a stop, the other steers or
+/// lands and is the one who steers. It is so in a world started again while the boat waits, and a boat nobody lands comes
+/// home by itself along the way both rowed it.
+#[test]
+fn i12171_the_oars_are_handed_over_once_nobody_rows() {
+    const ON: [i64; 2] = [30_000, -112_000];
+    let y = seeded_for("hand-over", 2);
+    let server = y.serve();
+    let hand = |k: usize, sequence: u64| {
+        let mut h = Hand::new(&y.socket, &y.w, y.w.souls[k]);
+        h.sequence = sequence;
+        h
+    };
+    let (mut ada, mut bo) = (hand(0, 0), hand(1, 0));
+    let boat = y.place(1, "eden:rowing_boat", MOORED);
+    for (soul, form) in [(&mut ada, "eden:ride"), (&mut bo, "eden:board")] {
+        let got = soul.act(form, boat, BTreeMap::new());
+        assert_eq!(got.kind, 1, "{form}: {got:?}");
+    }
+    // (a Soul has its body from its first act on)
+    let [a, b] = [0, 1].map(|k| body_of(&y.w, y.w.souls[k]));
+
+    // Ada rows out: Bo waits as long as he is told, then the boat stands there and he rows on.
+    let got = steer(&mut ada, boat, OUT);
+    assert_eq!(got.kind, 1, "off it goes: {got:?}");
+    let left = y.refused_while_under_way(&mut bo, boat, a);
+    assert!(left > 10, "it has 19 m to go: {left} s");
+    pass(&y.w, Duration::from_secs(left - 3));
+    y.refused_while_under_way(&mut bo, boat, a);
+    pass(&y.w, Duration::from_secs(4));
+    let got = steer(&mut bo, boat, ON);
+    assert_eq!(got.kind, 1, "Ada's steer has ended: {got:?}");
+
+    // Now Bo is the one who steers, until he stops: from then on Ada may at once.
+    pass(&y.w, Duration::from_secs(5));
+    y.refused_while_under_way(&mut ada, boat, b);
+    let got = bo.act("carrier:stop", boat, BTreeMap::new());
+    assert_eq!(got.kind, 1, "Bo stops: {got:?}");
+    let got = steer(&mut ada, boat, ON);
+    assert_eq!(got.kind, 1, "Ada steers after his stop: {got:?}");
+    y.until(boat, ON, true);
+    pass(&y.w, Duration::from_secs(5));
+
+    // Started again while the boat waits out there: Bo lands it, and Ada's orders wait for that. (On the test clock a
+    // world goes on at the last tick it logged, and it logs nothing while the boat only glides: it may come there anew.)
+    let before = world_tick(&y.w);
+    drop((ada, bo, server));
+    let _server = y.serve();
+    println!("stopped at tick {before}, goes on at {}", world_tick(&y.w));
+    y.until(boat, ON, true);
+    pass(&y.w, Duration::from_secs(5));
+    let (mut ada, mut bo) = (hand(0, 1_000), hand(1, 1_000));
+    let got = bo.act("carrier:land", boat, BTreeMap::new());
+    assert_eq!(got.kind, 1, "Bo lands it after the start: {got:?}");
+    y.refused_while_under_way(&mut ada, boat, b);
+    y.until(boat, MOORED, true);
+    pass(&y.w, Duration::from_secs(5));
+
+    // Out once more, a stop each, and nobody lands: home by itself, by where Ada stopped.
+    let got = steer(&mut ada, boat, OUT);
+    assert_eq!(got.kind, 1, "at its bank it only waits too: {got:?}");
+    y.until(boat, OUT, true);
+    pass(&y.w, Duration::from_secs(5));
+    let got = steer(&mut bo, boat, ON);
+    assert_eq!(got.kind, 1, "{got:?}");
+    pass(&y.w, Duration::from_secs(10));
+    let got = bo.act("carrier:stop", boat, BTreeMap::new());
+    assert_eq!(got.kind, 1, "{got:?}");
+    y.until(boat, OUT, true);
+    y.until(boat, MOORED, true);
+    pass(&y.w, Duration::from_secs(5));
+    y.gets_off(&mut ada, boat);
+    y.gets_off(&mut bo, boat);
+}
+
+/// #12171, on a thing that flies: Ada holds the balloon aloft, Bo brings it down.
+#[test]
+fn i12171_a_balloon_one_stopped_is_landed_by_the_other() {
+    let y = seeded_for("hand-over-aloft", 2);
+    let _server = y.serve();
+    let [mut ada, mut bo] = [0, 1].map(|k| Hand::new(&y.socket, &y.w, y.w.souls[k]));
+    let home = [0, -112_000];
+    let balloon = y.place(1, "eden:balloon", home);
+    for (soul, form) in [(&mut bo, "eden:board"), (&mut ada, "eden:ride")] {
+        let got = soul.act(form, balloon, BTreeMap::new());
+        assert_eq!(got.kind, 1, "{form}: {got:?}");
+    }
+    let b = body_of(&y.w, y.w.souls[1]);
+    y.until(balloon, home, false);
+    pass(&y.w, Duration::from_secs(20));
+    let got = ada.act("carrier:stop", balloon, BTreeMap::new());
+    assert_eq!(got.kind, 1, "Ada holds it: {got:?}");
+    pass(&y.w, Duration::from_secs(5));
+    let got = bo.act("carrier:land", balloon, BTreeMap::new());
+    assert_eq!(got.kind, 1, "Bo lands it: {got:?}");
+    y.refused_while_under_way(&mut ada, balloon, b);
+    let from = world_tick(&y.w);
+    while y.at(balloon) != [home[0], 0, home[1]] {
+        assert!(world_since(&y.w, from) < Duration::from_secs(240));
+        pass(&y.w, Duration::from_millis(500));
+    }
+    pass(&y.w, Duration::from_secs(1));
+    y.gets_off(&mut ada, balloon);
+    y.gets_off(&mut bo, balloon);
 }

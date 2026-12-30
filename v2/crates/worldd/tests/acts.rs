@@ -2181,6 +2181,8 @@ mod hands_full;
 mod held_by_another;
 #[path = "acts/held_select.rs"]
 mod held_select;
+#[path = "acts/held_word.rs"]
+mod held_word;
 #[path = "acts/hemmed_in_swing.rs"]
 mod hemmed_in_swing;
 #[path = "acts/hosted_stand.rs"]
@@ -2211,6 +2213,8 @@ mod reopened;
 mod round_a_holder;
 #[path = "acts/round_on_a_slope.rs"]
 mod round_on_a_slope;
+#[path = "acts/round_one_fire.rs"]
+mod round_one_fire;
 // Its worlds are set up through hooks that only a debug build has.
 #[cfg(debug_assertions)]
 #[path = "acts/same_moment.rs"]

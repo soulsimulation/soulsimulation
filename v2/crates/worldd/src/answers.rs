@@ -2160,8 +2160,9 @@ type Out = (Vec<Reply>, Vec<u8>, Stamps);
 struct Tick {
     inputs: Option<Vec<u8>>,
     record: Option<Vec<u8>>,
-    /// Where the places bodies are held in are, for a tick whose record the view tier measures from bodies in (#9150).
-    placed: Option<Arc<crate::views::placed::PlacesAt>>,
+    /// Where the places bodies are held in are, for a tick whose record the view tier measures from bodies in (#9150),
+    /// and who hears a sitter besides those near it (#12145).
+    placed: Option<(Arc<crate::views::placed::PlacesAt>, crate::round::Round)>,
     replies: Vec<Out>,
     started: Option<u64>,
     handed: Option<u64>,
@@ -11402,7 +11403,8 @@ impl Clock {
         }))
     }
 
-    /// A bare act word (#7290): `form` started on the nearest thing near that offers it and whose own start admits the
+    /// A bare act word (#7290): `form` started on what the body holds, where the form needs its thing in the hand
+    /// (#12045), else on the nearest thing near that offers it and whose own start admits the
     /// body (its free places, its needs, its reach), trying the nearest [`OFFERED_TRIES`] in order. A thing with places
     /// is near when one is free on the body's own floor. The walk there is the form's own: one blocked on the way ends
     /// the act blocked, and is not handed to the next: only a list of named things goes on ([`Clock::next_listed`]),
@@ -11447,7 +11449,7 @@ impl Clock {
         // What offers the form is said first: a world where nothing does refuses it so, wherever the body stands.
         let all = self
             .forms
-            .offering(tree, form, from.unwrap_or(Vec3::ZERO), &may);
+            .offering(tree, form, (body, from.unwrap_or(Vec3::ZERO)), &may);
         if all.is_empty() {
             return refused("form-not-offered", format!("nothing here offers {form}"));
         }
@@ -11477,18 +11479,17 @@ impl Clock {
                 .is_some_and(|p| p.floor == floor),
         };
         let near: Vec<_> = all.iter().filter(|(_, t, _)| open(*t)).cloned().collect();
-        let metres = |gap: i128| {
+        let away = |gap: i128| {
+            if gap == acts::IN_HAND {
+                return "in your hand".to_owned();
+            }
             let dm = (u128::try_from(gap).unwrap_or(0).isqrt() + 50_000) / 100_000;
-            format!("{}.{} m", dm / 10, dm % 10)
+            format!("{}.{} m away", dm / 10, dm % 10)
         };
         let named = |few: &[(i128, Id, String)]| {
             few.iter()
                 .map(|(gap, t, kind)| {
-                    format!(
-                        "{kind} {} ({} away)",
-                        replica::world_model::show(*t),
-                        metres(*gap)
-                    )
+                    format!("{kind} {} ({})", replica::world_model::show(*t), away(*gap))
                 })
                 .collect::<Vec<_>>()
                 .join(", ")
@@ -11518,11 +11519,7 @@ impl Clock {
                 Ok(a) => {
                     self.chosen.insert(
                         id,
-                        format!(
-                            "{kind} {} {} away",
-                            replica::world_model::show(*t),
-                            metres(*gap)
-                        ),
+                        format!("{kind} {} {}", replica::world_model::show(*t), away(*gap)),
                     );
                     return Ok(a);
                 }
@@ -14589,13 +14586,15 @@ impl Clock {
             let engine = self.engine.as_ref();
             let points = engine.map(Engine::slot_points);
             let bodies = self.bodies.iter().flat_map(|b| b.runner.controller.ids());
-            self.placed.read(
+            let at = self.placed.read(
                 self.replica.tree(),
                 bodies,
                 engine.map(Engine::place_entries).as_ref(),
                 points.as_deref(),
                 now,
-            )
+            );
+            let round = self.bodies.as_ref().map(|b| b.rounds(&self.effects));
+            (at, round.unwrap_or_default())
         });
         let states = self.stated.is_none_or(|at| n - at >= self.state_every);
         let says = !self.rows.is_empty()

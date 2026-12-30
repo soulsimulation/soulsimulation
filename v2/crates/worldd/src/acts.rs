@@ -5663,6 +5663,18 @@ fn writes_on_a_body(tree: &Tree, node: Id, entry: &Json, form: &str) -> bool {
 /// How near a body stands to a thing to be within a form's reach of it, mm, beyond the thing's own half size.
 const NEAR_MM: i64 = 1_500;
 
+/// The distance [`Acts::offering`] gives a thing in the asker's own hand: before every other.
+pub(crate) const IN_HAND: i128 = -1;
+
+/// Whether the form `f` of an entry needs its own thing in the actor's hand (`held_by_actor`, naming no other thing).
+fn needs_itself_in_hand(f: &Json) -> bool {
+    f.get("needs").and_then(Json::arr).is_some_and(|needs| {
+        needs.iter().any(|n| {
+            n.get("need").and_then(Json::str) == Some("held_by_actor") && n.get("thing").is_none()
+        })
+    })
+}
+
 /// A node's place in the zone's frame, µm: its position from its slot's point ([`slot_at`]), carried up the tree
 /// through each parent's place, turns included.
 pub(crate) fn world_at(tree: &Tree, node: Id) -> Option<Vec3> {
@@ -7446,16 +7458,19 @@ impl Acts {
 
     /// The things of `tree` that offer `form` by the entry each goes by and `may` allows (not a body, not another's
     /// private thing), nearest the point `from` (in the root's frame) first, ties by id, each with its kind and its
-    /// distance squared, µm²: where a bare act word goes (#7290). One pass over the tree, each entry read once.
+    /// distance squared, µm²: where a bare act word goes (#7290). One pass over the tree, each entry read once. What
+    /// `body` has in its hand comes before all ([`IN_HAND`]) for a form that needs its thing there, as a cup's `sip`
+    /// does (#12045); for any other form it is passed over, so a bare `take` never means what is held already.
     pub(crate) fn offering(
         &self,
         tree: &Tree,
         form: &str,
-        from: Vec3,
+        (body, from): (Id, Vec3),
         may: &dyn Fn(Id) -> bool,
     ) -> Vec<(i128, Id, String)> {
         let root = tree.root();
-        let mut offers: BTreeMap<(String, String), bool> = BTreeMap::new();
+        // By entry and kind: whether it offers the form, and if so, whether the form needs its thing in the hand.
+        let mut offers: BTreeMap<(String, String), Option<bool>> = BTreeMap::new();
         let mut out = Vec::new();
         let mut stack = vec![root];
         while let Some(h) = stack.pop() {
@@ -7465,13 +7480,24 @@ impl Acts {
             let offered = match offers.get(&key) {
                 Some(o) => *o,
                 None => {
-                    let o = entry_in(&self.kinds, tree, &n)
-                        .is_some_and(|e| e.get("forms").and_then(|f| f.get(form)).is_some());
+                    let o = entry_in(&self.kinds, tree, &n).and_then(|e| {
+                        e.get("forms")
+                            .and_then(|f| f.get(form))
+                            .map(needs_itself_in_hand)
+                    });
                     offers.insert(key, o);
                     o
                 }
             };
-            if !offered || !may(n.id()) {
+            let Some(by_hand) = offered else { continue };
+            if !may(n.id()) {
+                continue;
+            }
+            // A hand is no slot of the body's own fields, so what is in it has no point in the root's frame.
+            if n.parent() == Some(body) {
+                if by_hand {
+                    out.push((IN_HAND, n.id(), plain(n.kind()).to_owned()));
+                }
                 continue;
             }
             let Some(at) = xform_to(tree, h, root)
