@@ -522,6 +522,8 @@ export class GodWorldLiving {
     this.signature = sig; this.lights = sources.length;
     this.sourcePools=sources;this.poolTops=tops;this.sourceHalos=marks;this.poolLights=poolLights;this.bounds=bounds;
     this.group.userData.edenLightSources = marks;
+    // #12119: every place with light, for Broadcast: those, and each bulb of a string, which has its pool on the ground and no light of its own
+    this.group.userData.litPlaces = [...marks, ...sources.filter((_, i) => poolLights[i] === -1).map((s) => [s.x, s.base ?? 0, s.z, 'strand', .25])];
     this.group.userData.edenLighthouses = beacons;
     this.judgeStoreys(m);
     this.paint(nowMs, reducedMotion);
