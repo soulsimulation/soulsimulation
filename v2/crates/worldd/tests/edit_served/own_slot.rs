@@ -76,6 +76,7 @@ fn a_place_of_the_asked_thing_is_the_same_by_its_number_as_by_its_name() {
         "containers/tent",
         "seating/bench",
         "play/pool_table",
+        "play/pool_cue",
         "food/shared_meal",
         "food/spoon",
         "vehicles/bike_rack",
