@@ -75,6 +75,7 @@ fn goes(entry: &Json, from: [i64; 2], with: bool) -> [i64; 2] {
     let to = [p.position.x - at.x, p.position.z - at.z].map(|v| v / 1000);
     println!("by its place: from {from:?}, places {with}: {how:?} {words}, ends at {to:?}");
     assert!(how.is_ok(), "{how:?} {words}");
+    assert_ne!(to, from, "it walked (a Soul off the ground has no body)");
     to
 }
 
@@ -97,11 +98,11 @@ fn i12142_one_who_goes_to_a_large_thing_ends_by_the_nearest_of_its_places() {
         "else at the edge of its box"
     );
     assert!(off(goes(&rope, [9_000, -26_000], true), high) < BY);
-    // The big wheel from its side, 15 m from its platform.
+    // The big wheel from its side, outside its box and 22 m from its platform.
     let wheel = shipped("rides/big_wheel.json");
-    let end = goes(&wheel, [-20_000, 0], true);
+    let end = goes(&wheel, [20_000, 0], true);
     assert!(off(end, [-2_000, 2_400]) < BY, "{end:?}");
-    assert!(off(goes(&wheel, [-20_000, 0], false), [-2_000, 2_400]) > 10_000);
+    assert!(off(goes(&wheel, [20_000, 0], false), [-2_000, 2_400]) > 10_000);
     // A long boat from its bow: aboard is by the towpath at its stern.
     let boat = shipped("vehicles/narrowboat.json");
     let end = goes(&boat, [-3_000, 12_000], true);
