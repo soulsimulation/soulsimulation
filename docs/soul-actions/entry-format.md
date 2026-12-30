@@ -628,6 +628,15 @@ any other is made where the member stands, a wave or a bow turned to the other. 
 goes on after it. Movements in order are made off the beat: no role says `on_beat`. A restart ends them, as it ends one
 move. The world says each role's movements, in order and which of them touch, in its list of activities
 (`activities.json`, `moves`), so whoever is asked knows them before it says yes; a changed list is another activity.
+With `round` a role's movements go by the world's own beat, two a second, over and over until the member leaves
+([#11547](https://github.com/soulsimulation/soulsimulation/issues/11547)): `"moves": ["bow", "clap"], "round": {"beats": 8, "at": [0, 4]}` starts the bow on beat 0 of eight and the clap
+on beat 4; a role with one `move` has one beat in `at`. Where the round is, is the world's beat number modulo `beats`, so
+whoever joins late is in step from their next start, and so is everybody after a restart. Nobody waits for anybody: a choir
+that answers its caller four beats later says so in its own `at`. A movement that can't be made at its start (the hands are
+full, or the member is still in another) is left out, and nothing is put off. Beats: 2 to 64; from one start to the next, over
+the end of the round too, 2 to 16, and no less than the movement takes (a beat is half a second). If one role has a round,
+every role that moves has one, and none says `on_beat`. A movement that holds, that touches another (`hug`, `handshake`), or
+that is how a body stays (`sit`) stands in no round. The world lists `round` beside `moves` in `activities.json`.
 `"on_beat": true` (0.134 T3) puts the move on the world's beat: each member's begins on one beat, at its own body, and
 again on the next beat after it ends, until the member leaves. The role's link `most` is how many take it, so a dance
 (`dance_together`) offered to several takes up to thirty, standing in a ring sized by who joined (#7534).
@@ -1772,7 +1781,7 @@ reads only the full entry. The short file has `format` (`"souls-activity/1"`), `
 `category` and `synonyms` (words of the card), `geometry`, `roles`, and optionally `owner`, `state`, `links` (beyond the
 roles'), `points` (beyond the stands), `forms` (beyond join and leave), `motion`, `loose`, `looks` and `text`, each as an entry writes it. Any
 other key is refused by name. A role has `need`, `most` (its link's most) and `places`, the keys of a role above
-(`open`, `part`, `least`, `turns`, `crew`, `turn`, `leads`, `move`, `moves`, `on_beat`, `follows`, `handed`), and:
+(`open`, `part`, `least`, `turns`, `crew`, `turn`, `leads`, `move`, `moves`, `round`, `on_beat`, `follows`, `handed`), and:
 
 - `places`: `{"in": "this", "slots": {"<slot>": {"at_mm", "stand", "yaw_mdeg"}}}` writes the slots and their stand
   points (`stand` left out is `by_<slot>`); `{"in": "this", "posture": "sit", "slots": {"<slot>": {"at_mm", "stand",
