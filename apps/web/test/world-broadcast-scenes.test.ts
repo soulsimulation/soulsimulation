@@ -1,7 +1,7 @@
 // #10946: Broadcast staying on a scene, with the page's own director, picker and framing (the planner is the stand-in).
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { Group } from 'three';
+import { BoxGeometry, Group, Mesh, MeshBasicMaterial } from 'three';
 import { WorldBroadcast } from '../src/WorldBroadcast.ts';
 import { channels } from '../src/scene-channels.ts';
 import { HOLD } from '../src/scene-hold.ts';
@@ -267,6 +267,27 @@ test('a press from one ride to another is a marked cut', async () => {
   const w = await onAda(), hints = w.b.hints!; w.put('bo', .4, 'paint'); w.put('dov', 40.4, 'dance'); w.b.hints = () => ({ ...hints()!, carriers: [{ id: 'car', p: [0, 0, 0], yaw: 0 }, { id: 'van', p: [40, 0, 0], yaw: 0 }] as never });
   assert.equal(w.play(6).at(-1)!.path, 'ride'); const who = (r: Row) => (r.souls.some((x) => x === 'ada' || x === 'bo') ? 'car' : r.souls.some((x) => x === 'cass' || x === 'dov') ? 'van' : ''); let rows: Row[] = [];
   for (let i = 0; i < 4 && who(rows.at(-1) ?? w.play(.05).at(-1)!) !== 'van'; i++) { channels.step(1); rows = w.play(.05); } assert.equal(who(rows[0]!), 'van'); assert.equal(rows[0]!.path, 'ride'); assert.ok(rows[0]!.cut); assert.ok(w.play(5).every((r) => !r.cut)); w.close();
+});
+test('#12194: a press from one ride straight to another, nobody on foot between them, is a marked cut, once, and either way', async () => {
+  const w = await onAda(), hints = w.b.hints!; for (const [id, x, does] of [['bo', .4, 'paint'], ['dov', 40.4, 'dance'], ['eli', 90, 'swim']] as const) w.put(id, x, does); delete w.frame.eli;
+  w.b.hints = () => ({ ...hints()!, carriers: [{ id: 'car', p: [0, 0, 0], yaw: 0 }, { id: 'van', p: [40, 0, 0], yaw: 0 }] as never });
+  assert.equal(w.play(8).at(-1)!.path, 'ride'); assert.equal(channels.read().count, 2);
+  for (const step of [1, -1, 1] as const) { const was = w.shot()!.pose!.position[0]!; channels.step(step); const rows = w.play(5);
+    assert.ok(rows.every((r) => r.path === 'ride')); assert.ok(Math.abs(w.shot()!.pose!.position[0]! - was) > 20, 'the other ride');
+    assert.deepEqual(rows.flatMap((r, i) => (r.cut ? [i] : [])), [0], 'marked on its first picture'); }
+  w.close();
+});
+test('#12194: the same between two bicycles, filmed from near: the picture that jumps is the one marked', async () => {
+  const bike = (id: string, x: number) => { const g = new Group(), m = new Mesh(new BoxGeometry(.5, 1.1, 1.75), new MeshBasicMaterial()); m.position.y = .55; g.add(m); g.position.set(x, 0, 0); g.userData.entity = id; g.traverse((o) => { o.userData.cameraTransparent = true; }); return g; };
+  const at = [bike('car', 0), bike('van', 40)], cars = [{ id: 'car', p: [0, 0, 0], yaw: 0 }, { id: 'van', p: [40, 0, 0], yaw: 0 }]; drawn[0]!.add(...at);
+  const w = await onAda(), hints = w.b.hints!; for (const [id, x, does] of [['bo', .4, 'paint'], ['dov', 40.4, 'dance']] as const) w.put(id, x, does); delete w.frame.eli; w.b.hints = () => ({ ...hints()!, carriers: cars as never });
+  // (they go to and fro, slowly: a thing that stands is no ride)
+  const go = () => { const z = Math.sin(w.now()); for (const c of cars) c.p[2] = z; for (const g of at) g.position.z = z; for (const e of Object.values(w.frame)) (e.p as number[])[2] = z; drawn[0]!.updateMatrixWorld(true); };
+  w.play(8, go);
+  for (const step of [1, -1, 1] as const) { let was = w.shot()!.pose!.position; const jumps: number[] = [], cuts: number[] = []; channels.step(step);
+    for (let i = 0; i < 80; i++) { const r = w.play(.05, go)[0]!, p = w.shot()!.pose!.position; if (Math.hypot(...p.map((v, k) => v - was[k]!)) > 5) jumps.push(i); if (r.cut) cuts.push(i); was = p; }
+    assert.equal(jumps.length, 1); assert.deepEqual(cuts, jumps); }
+  w.close(); drawn[0]!.clear();
 });
 test('a channel pressed while the page stands on its overview, travels from it, or has just arrived (#11377): that scene on the next picture, a marked cut, and no travel ever after', async () => {
   arrivalMark('card-done'); const OVER = 'tour:push:world:first', on = (r: Row) => r.shot === OVER ? 'over' : r.shot === 'first-move' ? 'move' : 'scene';
