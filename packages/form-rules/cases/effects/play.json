@@ -1666,6 +1666,22 @@
                   "node": "t1",
                   "slot": "break_end"
                 }
+              },
+              {
+                "change": "set",
+                "node": "t1",
+                "field": "cues",
+                "n": 31,
+                "to": 1
+              },
+              {
+                "change": "create",
+                "node": "pt1.0",
+                "kind": "eden:pool_cue",
+                "to": {
+                  "node": "b1",
+                  "hand": "left"
+                }
               }
             ],
             "events": [
@@ -1682,9 +1698,35 @@
                 "changes": [
                   1
                 ]
+              },
+              {
+                "event": "eden:took_a_cue",
+                "node": "t1",
+                "changes": [
+                  2
+                ]
+              },
+              {
+                "event": "eden:took_a_cue",
+                "node": "t1",
+                "changes": [
+                  3
+                ]
+              },
+              {
+                "event": "eden:cues_due",
+                "node": "t1",
+                "changes": []
               }
             ],
-            "timers": []
+            "timers": [
+              {
+                "node": "t1",
+                "form": "set_out_cues",
+                "after_us": 600000000,
+                "event": 4
+              }
+            ]
           }
         },
         {
@@ -1714,6 +1756,22 @@
                   "node": "t1",
                   "slot": "side"
                 }
+              },
+              {
+                "change": "set",
+                "node": "t1",
+                "field": "cues",
+                "n": 31,
+                "to": 0
+              },
+              {
+                "change": "create",
+                "node": "pt2.0",
+                "kind": "eden:pool_cue",
+                "to": {
+                  "node": "b2",
+                  "hand": "left"
+                }
               }
             ],
             "events": [
@@ -1730,9 +1788,35 @@
                 "changes": [
                   1
                 ]
+              },
+              {
+                "event": "eden:took_a_cue",
+                "node": "t1",
+                "changes": [
+                  2
+                ]
+              },
+              {
+                "event": "eden:took_a_cue",
+                "node": "t1",
+                "changes": [
+                  3
+                ]
+              },
+              {
+                "event": "eden:cues_due",
+                "node": "t1",
+                "changes": []
               }
             ],
-            "timers": []
+            "timers": [
+              {
+                "node": "t1",
+                "form": "set_out_cues",
+                "after_us": 600000000,
+                "event": 4
+              }
+            ]
           }
         },
         {
@@ -1765,6 +1849,13 @@
                 "field": "racked",
                 "n": 28,
                 "to": 0
+              },
+              {
+                "change": "set",
+                "node": "t1",
+                "field": "shots",
+                "n": 30,
+                "to": 1
               }
             ],
             "events": [
@@ -1773,6 +1864,13 @@
                 "node": "t1",
                 "changes": [
                   0
+                ]
+              },
+              {
+                "event": "eden:shot_taken",
+                "node": "t1",
+                "changes": [
+                  1
                 ]
               }
             ],
@@ -1795,6 +1893,13 @@
                 "field": "racked",
                 "n": 28,
                 "to": 0
+              },
+              {
+                "change": "set",
+                "node": "t1",
+                "field": "shots",
+                "n": 30,
+                "to": 2
               }
             ],
             "events": [
@@ -1803,6 +1908,13 @@
                 "node": "t1",
                 "changes": [
                   0
+                ]
+              },
+              {
+                "event": "eden:shot_taken",
+                "node": "t1",
+                "changes": [
+                  1
                 ]
               }
             ],
@@ -1825,6 +1937,13 @@
                 "field": "racked",
                 "n": 28,
                 "to": 1
+              },
+              {
+                "change": "set",
+                "node": "t1",
+                "field": "shots",
+                "n": 30,
+                "to": 0
               }
             ],
             "events": [
@@ -1833,6 +1952,13 @@
                 "node": "t1",
                 "changes": [
                   0
+                ]
+              },
+              {
+                "event": "eden:balls_racked",
+                "node": "t1",
+                "changes": [
+                  1
                 ]
               }
             ],
@@ -1862,6 +1988,26 @@
                 "to": {
                   "node": "room"
                 }
+              },
+              {
+                "change": "set",
+                "node": "pt2.0",
+                "field": "cues",
+                "n": 28,
+                "to": 0,
+                "by": -1
+              },
+              {
+                "change": "set",
+                "node": "t1",
+                "field": "cues",
+                "n": 31,
+                "to": 1,
+                "by": 1
+              },
+              {
+                "change": "remove",
+                "node": "pt2.0"
               }
             ],
             "events": [
@@ -1877,6 +2023,21 @@
                 "node": "t1",
                 "changes": [
                   1
+                ]
+              },
+              {
+                "event": "eden:put_the_cue_back",
+                "node": "t1",
+                "changes": [
+                  2,
+                  3
+                ]
+              },
+              {
+                "event": "eden:put_the_cue_back",
+                "node": "t1",
+                "changes": [
+                  4
                 ]
               }
             ],
@@ -1899,9 +2060,6 @@
       "after": {
         "t1": {
           "kind": "eden:pool_table",
-          "fields": {
-            "racked": 1
-          },
           "links": {
             "player": [
               "b1"
@@ -1912,6 +2070,11 @@
               "b1"
             ],
             "side": []
+          },
+          "fields": {
+            "cues": 1,
+            "racked": 1,
+            "shots": 0
           }
         }
       }
