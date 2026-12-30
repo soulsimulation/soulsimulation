@@ -66,7 +66,7 @@ for (const frames of [['masc', 'masc'], ['fem', 'fem'], ['fem', 'masc']] as [str
 
 test('the two stand as far apart as the world lets them hold hands, each up to 1 cm off its place, and no farther', () => {
   const { reach_mm } = content(`moves/${entry.move}.json`);
-  assert.ok(entry.places.row_mm + 2 * 10 <= reach_mm, `${entry.places.row_mm} mm apart, and the move reaches ${reach_mm}: beyond it the world lets go`);
+  assert.ok(entry.places.row_mm + 2 * 10 < reach_mm, `${entry.places.row_mm} mm apart, and the move reaches ${reach_mm}: beyond it the world lets go, and at just as much a few µm of rounding are enough`);
 });
 
 test('two who only hold hands, face to face, hold them where they always did', async () => {
