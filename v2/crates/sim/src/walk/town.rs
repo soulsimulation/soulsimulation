@@ -4075,6 +4075,15 @@ impl Town {
         self.view_for(body.id)?.search(body, to)
     }
 
+    /// `body` as it stands at `at` of floor `node` (µm, that floor's frame), wherever it is now. None where no ground is.
+    pub fn stood_at(&self, body: &Body, (node, at): (Id, Vec3)) -> Option<Body> {
+        let on = self.surfaces_for(self.size_of(body.id))?.get(&node)?;
+        let frame = Frame { node, slot: None };
+        let mut there = on.place(body.id, frame, at, body.pose.orientation).ok()?;
+        there.height_mm = body.height_mm;
+        Some(there)
+    }
+
     /// The frame on the open ground of the building that holds the floor `node`.
     fn frame_of(&self, node: Id) -> Option<crate::ground::scene::Xform> {
         self.buildings
@@ -4477,6 +4486,12 @@ pub struct Plans<'a> {
 pub type Found = BTreeMap<Id, (Vec3, Result<Line, Refusal>)>;
 
 impl Line {
+    /// Its points in order, where it begins first (µm, its node's frame, at the height of its end).
+    pub fn corners(&self) -> Vec<Vec3> {
+        let at = |&[x, z]: &[i64; 2]| Vec3::new(x, self.to.y, z);
+        self.points.iter().map(at).collect()
+    }
+
     /// A line for `body` toward `to` through `points` (the first where it stands), aiming at the second. Its first
     /// check is a whole period away, plus a share of one by id, so checks spread over ticks.
     fn new(body: &Body, to: Vec3, points: Vec<[i64; 2]>, whole: bool) -> Line {

@@ -567,7 +567,8 @@ fn a4_make_way_steps_aside_only_a_still_body_with_no_order_to_stay() {
         if staying {
             assert!(asked.is_empty(), "sent nothing: {asked:?}");
         } else {
-            assert_eq!(asked, vec![id(200)], "make-way to the still body");
+            // Once on the way up to the door, and once more at the shoulder turn, as it stands beyond it (#11875).
+            assert_eq!(asked, vec![id(200); 2], "make-way to the still body");
         }
         assert!(
             matches!(&ends[0].1, End::Named(_, n) if n == "goal-unreachable"),
