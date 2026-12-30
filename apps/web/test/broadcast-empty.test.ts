@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import { WorldBroadcast, spanInFrame } from '../src/WorldBroadcast.ts';
+import { SHUT, SHUT_ONCE, SLOW_LOOK, WorldBroadcast, spanInFrame } from '../src/WorldBroadcast.ts';
 import { WorldRenderedVisibility } from '../src/WorldRenderedVisibility.ts';
 import { COVER_AREA, COVER_GRID, EMPTY, EMPTY_GRID, acrossShare, coverShare, emptyWhy, EmptyWatch, FramePace, PACE, bodyPoints } from '../src/broadcast-empty.ts';
 import { MIN_CUT } from '../src/WorldDirector.ts';
@@ -94,7 +94,7 @@ test('#7924: the rule on the drawn scene\'s depths', () => {
   assert.equal(w.update(3.6, 'other', 'near'), false, 'another framing starts again');
 });
 
-test('#7924: the check runs only while the page keeps time (frame-time p95 over the last 2 s at most 33 ms)', async () => {
+test('#7924: the check runs all the time only while the page keeps time (frame-time p95 over the last 2 s at most 33 ms), else now and then', async () => {
   const p = new FramePace();
   for (let i = 0; i <= 120; i++) assert.equal(p.frame(i / 60), true, '60 fps keeps time');
   let slowAt = NaN;
@@ -104,11 +104,13 @@ test('#7924: the check runs only while the page keeps time (frame-time p95 over 
   let back = NaN;
   for (let i = 1; i <= 240; i++) if (p.frame(6 + i / 60) && Number.isNaN(back)) back = i / 60;
   assert.ok(back > 0 && back <= PACE.window + .05, `back to 60 fps: open again within the window (${back})`);
-  // a Soul behind a wall on a page at 15 fps: never measured, never left; the gate's state is on the page
+  // a Soul behind a wall on a page at 15 fps: looked at every SLOW_LOOK s (#10945), so left a little later; the gate's state is on the page
   const g = globalThis as unknown as { __soulsBroadcastEmptyGate?: { paced: boolean; p95Ms: number } };
-  const r = await film([wall()], 8, 15);
+  const see = WorldRenderedVisibility.prototype.depths; let looks = 0; WorldRenderedVisibility.prototype.depths = function (...a) { looks++; return see.apply(this, a); };
+  const r = await film([wall()], 12, 15).finally(() => { WorldRenderedVisibility.prototype.depths = see; });
   assert.ok(r.on !== null, 'the planner filmed the Soul');
-  assert.equal(r.left, null, 'a slow page is not asked for the check');
+  assert.ok(r.left !== null && r.left - r.on! < SLOW_LOOK * 2 + EMPTY.hold + .5, `left ${r.left} s`);
+  assert.ok(looks > 0 && looks <= 4 + r.left! / SLOW_LOOK * 2, `${looks} looks in ${r.left} s`);
   assert.equal(g.__soulsBroadcastEmptyGate?.paced, false);
   assert.ok(g.__soulsBroadcastEmptyGate!.p95Ms > 33);
 });
@@ -279,6 +281,15 @@ test('#7991: a shot left on near twice is not re-picked from the same place: the
   assert.deepEqual([...kept.after], [-1], 'filmed again from the other side only');
 });
 
+test('#10945: a cut to a picture with something right before the lens is never on screen: the same Soul is there from another place at once', async () => {
+  const loader = fakeStage({ answer: 'shot', calls: 0, places: true }), camera = new WorldBroadcast(loader); camera.hints = eden;
+  const roots = [stair()], sides: number[] = [];
+  for (let i = 0; i < 120; i++) { if (i === 90) await loaded(); // (the page has drawn for a while: the stairs are known when the planner's first cut comes)
+    const t = i / 60, s = camera.sample(frame, records, scene, 100 + t * 20, .05, 16 / 9, t, 1 / 60, roots);
+    if (s && 'planned' in s) sides.push(Math.sign(s.pose.position[0])); }
+  assert.ok(sides.length > 10); assert.deepEqual([...new Set(sides)], [-1], 'not one picture from behind the stairs');
+});
+
 /** #11329: a round thing 5 m across, as a tree's crown is, `side` m beside the line from the lens to the Soul and `up` m over the ground, its middle `at` m off. */
 function round(at: number, side: number, up: number): THREE.Mesh {
   const forward = LOOK.clone().sub(EYE).setY(0).normalize(), m = new THREE.Mesh(new THREE.IcosahedronGeometry(2.5, 1), material);
@@ -309,4 +320,50 @@ test('#11329: a wall along the picture\'s edge is what a room is seen past, not 
   const [all, left] = share(along(.35)); assert.ok(all > EMPTY.across && all < EMPTY.left && left < .05, `${all} covered, ${left} of what is left beside the wall`);
   const [most, little] = share(along(-.1)); assert.ok(most > EMPTY.left && little === most, `${most}: hardly a picture is left`);
   const [, crown] = share(round(1.8, 2.5, 1)); assert.ok(crown > EMPTY.across, `${crown}: a round thing has no flat`);
+});
+
+// #10945: a rider shut in a cabin is no scene: no picture shows them. The ride is looked at before it is shown, from every side.
+const CAR = { p: [40, 8, 0], yaw: 0 };
+/** What the rider sits in: a roof on four posts, or with its walls. */
+function cabin(shut: boolean) {
+  const g = new THREE.Group(), add = (w: number, h: number, d: number, x: number, y: number, z: number) => { const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), material); m.position.set(40 + x, 8 + y, z); g.add(m); };
+  add(2, .1, 2, 0, 2.2, 0);
+  if (shut) { add(2, 2.2, .05, 0, 1.1, .9); add(2, 2.2, .05, 0, 1.1, -.9); add(.05, 2.2, 2, .9, 1.1, 0); add(.05, 2.2, 2, -.9, 1.1, 0); }
+  g.updateMatrixWorld(true); return g;
+}
+/** Seconds the ride is on screen and what was logged, over a minute in which one Soul works and another gets on the ride after 12 s. */
+async function rideOnScreen(shut: boolean, fps: number, seconds = 60) {
+  const camera = new WorldBroadcast(fakeStage(), 5); let on = 0; camera.hints = () => ({ ...eden(), eden: false, carriers: [CAR] });
+  await loaded(); const roots = [cabin(shut)];
+  for (let i = 0; i < seconds * fps; i++) { const t = i / fps;
+    const souls: Record<string, SampledEntity> = { a: { ...frame.a }, r: { p: t < 12 ? [20, 0, 20] : [40, 8, 0], yaw: 0, pitch: 0, roll: 0, activity: t < 12 ? 'idle' : 'sit', state: {} } };
+    const s = camera.sample(souls, { a: { kind: 'human' }, r: { kind: 'human' } } as Record<string, Entity>, scene, 100 + t * 20, .05, 16 / 9, t, 1 / fps, roots);
+    if (s?.pose && s.pose.target[0] > 30) on += 1 / fps; }
+  return on;
+}
+test('#10945: a ride whose rider is shut in is not shown; one whose rider can be seen is', async () => {
+  for (const fps of [60, 12]) {
+    const open = await rideOnScreen(false, fps), shut = await rideOnScreen(true, fps);
+    assert.ok(open >= 8, `${fps} pictures a second: the open ride on screen ${open.toFixed(1)} s`);
+    assert.equal(shut, 0, `${fps} pictures a second: the shut one ${shut.toFixed(1)} s`);
+  }
+});
+
+test('#10945: a page that does not keep time carries the word of its last look only for the picture it looked at', async () => {
+  // (a board comes before the lens at 6 s; the stand-in then films the same Soul from the other side)
+  const board = new THREE.Group(); board.add(slab(3, 1.1, 0, 2.6, .1)); board.children[0].position.x += .55; board.children[0].position.z -= .55; board.updateMatrixWorld(true);
+  const far = new THREE.Mesh(new THREE.BoxGeometry(.1, .1, .1), material); far.position.set(-30, 0, -30); far.updateMatrixWorld(true);
+  for (const fps of [60, 12]) {
+    const told: number[][] = [], load = fakeStage({ answer: 'shot', calls: 0, moves: true }), inner = load.load;
+    load.load = async () => { const m = await inner(), P = (m.BroadcastStage as unknown as { prototype: { screened(e: readonly number[]): void } }).prototype, was = P.screened; P.screened = function (e) { told.push([...e]); was.call(this, e); }; return m; };
+    const camera = new WorldBroadcast(load); camera.hints = eden; await loaded();
+    for (let i = 0; i < 14 * fps; i++) { const t = i / fps; camera.sample(frame, records, scene, 100 + t * 20, .05, 16 / 9, t, 1 / fps, [t < 6 ? far : board]); }
+    assert.deepEqual(told, [[6, 2, 6]], `${fps} pictures a second`);
+  }
+});
+
+test('#10945: a rider hidden for once is looked for again soon, one hidden again only after a minute', async () => {
+  const camera = new WorldBroadcast(fakeStage()) as unknown as { lost(id: string, now: number): void; shut: Map<string, number> };
+  const until = (now: number) => { camera.lost('r', now); return camera.shut.get('r')! - now; };
+  assert.deepEqual([until(0), until(15), until(500)], [SHUT_ONCE, SHUT, SHUT_ONCE]);
 });

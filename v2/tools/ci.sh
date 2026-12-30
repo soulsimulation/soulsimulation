@@ -5,9 +5,10 @@
 # Needs node and Chrome or Chromium (or $CHROME) on PATH, as ubuntu-latest has. Runs from any directory.
 #
 # CI runs it as parallel legs, one per runner: `ci.sh <leg>` with leg rust, sim, worldd, worldd-long, worldd-slow,
-# worldd-edit-0, worldd-edit-1, worldd-nightly, worldd-nightly-storeys, worldd-slots, goes-back-0 to -3, wasm, client, optimised, speed-bars, facts-sim-0 to -4, facts-worldd-0 to -6,
+# worldd-edit-0, worldd-edit-1, worldd-nightly, worldd-nightly-storeys, worldd-slots, goes-back-0 to -4, wasm, client, optimised, speed-bars, facts-sim-0 to -4, facts-worldd-0 to -6,
 # facts-tools, crowd-gate or walk (ci-scope.mjs JOBS, the v2-* names; worldd-nightly, worldd-nightly-storeys, worldd-slots, goes-back, speed-bars, crowd-gate and
-# the facts legs only in the daily and manual full runs, walk only when a world template changes). No argument
+# the facts legs only in the daily and manual full runs, and the facts legs when Eden's template changes too; walk only
+# when a world template changes). No argument
 # (or `all`) runs every leg in turn, the same checks as the legs together.
 # `ci.sh quick` is the pre-push check, not a CI leg: format, no-kind-names and Clippy on the crates the branch changed,
 # about a minute, so a three-second rule never costs a CI run (docs/testing.md#pre-push-quick-check).
@@ -15,7 +16,7 @@
 # tests start, and the Rust test that writes a file a later step reads (rules and hatch: sim leg).
 set -euo pipefail
 leg=${1:-all}
-case "$leg" in all | rust | sim | worldd | worldd-long | worldd-slow | worldd-edit-[01] | worldd-nightly | worldd-nightly-storeys | worldd-slots | goes-back-[0-3] | wasm | client | optimised | speed-bars | facts-sim-[0-4] | facts-worldd-[0-6] | facts-tools | crowd-gate | walk | eden-uses | quick) ;; *) echo "ci.sh: unknown leg '$leg'" >&2; exit 2 ;; esac
+case "$leg" in all | rust | sim | worldd | worldd-long | worldd-slow | worldd-edit-[01] | worldd-nightly | worldd-nightly-storeys | worldd-slots | goes-back-[0-4] | wasm | client | optimised | speed-bars | facts-sim-[0-4] | facts-worldd-[0-6] | facts-tools | crowd-gate | walk | quick) ;; *) echo "ci.sh: unknown leg '$leg'" >&2; exit 2 ;; esac
 # V2_SKIP: steps the change cannot reach, as ci-scope.mjs says (NOT_SIM): `sim-tests` is the sim crate's tests and the hatch.
 skip=${V2_SKIP:-}
 case "$skip" in '' | sim-tests) ;; *) echo "ci.sh: unknown V2_SKIP '$skip'" >&2; exit 2 ;; esac
@@ -291,23 +292,26 @@ older_run() {
 }
 # Whether the live release's engine starts on the worlds this build's served tests leave (#11651,
 # tests/edit_served/goes_back.rs): a rollback puts that engine back, and the worlds stay as this one wrote them. Part <0 to
-# 3> of edit_served, every fourth test, the restart scenes with 1, the shortest (28 Dec: 22, 23, 33 and 39 minutes with
-# them in 3; the job's limit is 45). Whether a test passes counts on its own leg, so a red one is only said here: its
-# world is asked all the same.
+# 4> of edit_served (`goes_back_part`), the restart scenes with 4. Until 28 Dec part 1 was a whole fourth and had those
+# scenes too, and took the job's 45 minutes. Whether a test passes counts on its own leg, so a red one is only said here:
+# its world is asked all the same.
 goes_back() {
   local at live all mine
   at=$(mktemp -d "${TMPDIR:-/tmp}/b.XXXXXX"); mkdir "$at/w" "$at/t"
   live=$(tools/live-worldd.sh "$at/live")
   step build-goes-back cargo test -p worldd --locked --test edit_served --test stage_restart --no-run
   all=$(cargo test -p worldd --locked --test edit_served -- --list --format terse | sed -n 's/: test$//p')
-  mine=$(awk -v k="$1" 'NR % 4 == k' <<<"$all")
+  mine=$(goes_back_part "$1" <<<"$all")
   # shellcheck disable=SC2086 # one filter per name
   step "worlds-of-the-tests-$1" worlds_of "$at" --test edit_served -- --exact $mine
-  [[ $1 != 1 ]] || step worlds-of-the-rest worlds_of "$at" --test stage_restart
+  [[ $1 != 4 ]] || step worlds-of-the-rest worlds_of "$at" --test stage_restart
   step "goes-back-$1" env LIVE_WORLDD="$live" KEPT_WORLDS="$at/w" TMPDIR="$at/t" cargo test -p worldd --locked --test edit_served -- \
     --ignored --nocapture --exact goes_back::the_live_release_starts_on_every_world_the_tests_left
   rm -rf "${at:?}"
 }
+# The names on standard input that part <0 to 4> runs: 0, 2 and 3 every fourth one, 1 and 4 half of the last fourth each.
+# Every name is in one part, so a new test needs no list.
+goes_back_part() { awk -v k="$1" '(NR % 8 == 5 ? 4 : NR % 4) == k'; }
 # The worlds of the tests in the arguments, kept in <folder>/w; one file system holds them and the tests' own folder.
 worlds_of() {
   local at=$1; shift
@@ -334,7 +338,7 @@ tests_worldd_slots() {
 # under the 45-minute limit on a hosted runner (8 Dec: worldd's 84 tests took 24 to 31 minutes a leg in six, about 13 of
 # them the cache and the release build). A measure or a timing over the same files starts its reason "a measure:" and is left out;
 # a test that fails on its first run is set aside as `fails: #<issue>, <why>` until that issue is fixed.
-# The three files the tests read by default, made by the repository's own export from the committed templates
+# The four files the tests read by default, made by the repository's own export from the committed templates
 # (v2/tools/import-eden/README.md); it imports the workspace's packages, so these legs run the pnpm install.
 # Arguments go to Eden's export: worldd's tests/eden.rs refuses Eden's facts unless exported with Eden's map, so each
 # thing names its entry (#6818); sim's Eden tests have not been checked on that export yet and keep the plain one.
@@ -344,7 +348,9 @@ export_facts() {
     node v2/tools/import-eden/export/export.ts --template worlds/templates/mars-camp.json \
       --map content/worlds/mars/map.json --out .local/import-eden/mars-camp.facts.json &&
     node v2/tools/import-eden/export/export.ts --template worlds/templates/mars-two.json \
-      --map content/worlds/mars/map.json --out .local/import-eden/mars-two.facts.json)
+      --map content/worlds/mars/map.json --out .local/import-eden/mars-two.facts.json &&
+    node v2/tools/import-eden/export/export.ts --template worlds/templates/mars-bombay-beach.json \
+      --map content/worlds/mars/map.json --out .local/import-eden/mars-bombay-beach.facts.json)
 }
 # A crate's folder: crates/<crate>, or tools/<crate> for the tools' crates.
 crate_dir() { if [[ -d crates/$1 ]]; then echo "crates/$1"; else echo "tools/$1"; fi; }
@@ -449,7 +455,7 @@ stair_seeds() {
 crowd_gate() {
   step export-eden-facts bash -c 'cd .. && node v2/tools/import-eden/export/export.ts --map content/worlds/eden/map.json'
   step crowd-gate bash -c 'tools/bench/crowd-gate/run.sh || echo "v2: run.sh ended with $?"'
-  node tools/bench/crowd-gate/check.mjs ../.local/crowd-gate/crowd-gate.json --commit "$(git rev-parse HEAD)" \
+  node tools/bench/crowd-gate/check.mjs ../.local/crowd-gate/{,part-{1,2,3,4}/}crowd-gate.json --commit "$(git rev-parse HEAD)" \
     ${GITHUB_STEP_SUMMARY:+--summary "$GITHUB_STEP_SUMMARY"}
 }
 
@@ -485,10 +491,11 @@ step front-check node --test tools/ops/front-check.test.mjs
 # Every import of what it bundles resolves where it is installed, and the placement initializer runs as its own entry
 # (it did not load, then deadlocked on its archive import; 26 Nov).
 step install-apart bash -c 'bash tools/ops/install.sh check && node --test tools/ops/installed-imports.test.mjs tools/ops/place-created-world.test.mjs tools/ops/host-agent/host.test.mjs'
-# The operators' own tools (#8840): the cut-over's, a world's gift, limits and seeded state, the watch's look token.
+# The operators' own tools (#8840): the cut-over's, a world's gift, limits and seeded state, the watch's look token, how
+# old a machine's launcher is (#9982).
 step ops-tools node --test tools/ops/cutover/eden-residents.test.mjs tools/ops/cutover/reseed-world.test.mjs \
   tools/ops/cutover/souls-state.test.mjs tools/ops/cutover/state.test.mjs tools/ops/give-world.test.mjs \
-  tools/ops/health/usage-counts.test.mjs tools/ops/memory-bounds.test.mjs tools/ops/retire-souls.test.mjs \
+  tools/ops/health/usage-counts.test.mjs tools/ops/launcher-since.test.mjs tools/ops/memory-bounds.test.mjs tools/ops/retire-souls.test.mjs \
   tools/ops/seed-captured-state.test.mjs tools/ops/store-new-env.test.mjs tools/ops/test-soul.test.mjs tools/ops/watch/look-token.test.mjs \
   tools/ops/world-limits.test.mjs tools/ops/world-stop.test.mjs tools/origin/upgrade-refusal.test.mjs
 # What a world costs (O11, #2721): the scripted hour, the sum check, a stopped world, the not-metered rule, the page.
@@ -656,7 +663,7 @@ step edit-check-resyncs node --input-type=module -e '
   r.initSync({ module: readFileSync("target/wasm-load/pkg/replica_bg.wasm") });
   const rows = r.editCheckResyncs().trim().split("\n"), wrong = rows.filter((l) => !/ same ok$/.test(l));
   console.log(`edit-check-resyncs: WASM in Node ${process.version}, ${rows.length} checks, ${wrong.length} wrong`, wrong);
-  if (wrong.length || rows.length !== 80) process.exit(1);'
+  if (wrong.length || rows.length !== 120) process.exit(1);'
 # #9050: editCheck takes a place into a slot its parent borrows (field 27) as the world's edit check, write and commit do.
 step edit-check-borrowed node --input-type=module -e '
   import { readFileSync } from "node:fs"; import { pathToFileURL } from "node:url";
@@ -665,6 +672,14 @@ step edit-check-borrowed node --input-type=module -e '
   const rows = r.editCheckBorrowed().trim().split("\n"), wrong = rows.filter((l) => !/ ok$/.test(l));
   console.log(`edit-check-borrowed: WASM in Node ${process.version}, ${rows.length} checks, ${wrong.length} wrong`, wrong);
   if (wrong.length || rows.length !== 5) process.exit(1);'
+# #11801: editCheck judges the openings of a wall (moved, added, taken away, with a door in them) as the world does.
+step edit-check-openings node --input-type=module -e '
+  import { readFileSync } from "node:fs"; import { pathToFileURL } from "node:url";
+  const r = await import(pathToFileURL("target/wasm-load/pkg/replica.js").href);
+  r.initSync({ module: readFileSync("target/wasm-load/pkg/replica_bg.wasm") });
+  const rows = r.editCheckOpenings().trim().split("\n"), wrong = rows.filter((l) => !/ ok$/.test(l));
+  console.log(`edit-check-openings: WASM in Node ${process.version}, ${rows.length} checks, ${wrong.length} wrong`, wrong);
+  if (wrong.length || rows.length !== 19) process.exit(1);'
 # #9078: the browser's edit check on a fork's kinds text as the start serves it (a kept entry read as this build's
 # revision) takes and refuses as the world's judges do, and on the text a fork served before reads the kept reading.
 step edit-check-forked node --input-type=module -e '
@@ -828,7 +843,8 @@ hatch() {
 # the same WASM build in Node, the daemon's runtime, and in a headless browser, each giving the world's table exactly.
 step hatch-three-hosts bash -c 'node web/src/hatch/hatch.node.mjs && node web/src/hatch/hatch.browser.mjs'
 }
-# The daily full run on main (schedule) or V2_FULL=1 (ci.yml sets it on a manual run with no `pr`), never per change:
+# The daily full run on main (schedule) or V2_FULL=1 (ci.yml sets it on a manual run with no `pr`, and on the facts legs,
+# which a change of Eden's template runs too, #10448), else never per change:
 # the nightly tests (tests_worldd_nightly) and the speed bars.
 full=
 [[ "${GITHUB_EVENT_NAME:-}" == schedule || "${V2_FULL:-}" == 1 ]] && full=1
@@ -906,7 +922,7 @@ if on worldd-nightly-storeys && [[ -n $full ]]; then tests_worldd_nightly 1; fi
 [[ -z ${stair_failed:-} ]] || { echo "ci.sh: the stair's hundred seeds are under their bar (#9251)" >&2; exit 1; }
 [[ -z ${older_failed:-} ]] || { echo "ci.sh: a world an older build made did not pass here, or that build could not be fetched (#10197)" >&2; exit 1; }
 if on worldd-slots && [[ -n $full ]]; then tests_worldd_slots; fi
-for k in 0 1 2 3; do if on "goes-back-$k" && [[ -n $full ]]; then goes_back "$k"; fi; done
+for k in 0 1 2 3 4; do if on "goes-back-$k" && [[ -n $full ]]; then goes_back "$k"; fi; done
 # Both in release (#6365): in a debug build on 48 cores sim's lib tests alone took 12 minutes and worldd's eden.rs 52.
 # Five legs for sim: in three and in four, its slowest tests shared one (34 and 32 minutes, #11154). The two steps below are
 # on the legs with the shortest tests.
@@ -936,14 +952,6 @@ if on crowd-gate && [[ -n $full ]]; then crowd_gate; fi
 # Every committed template walked against its baseline, for a pull request that changes one (#10160). Named by its leg, not
 # `on`: a run of every leg has it above, with the faults it plants (facts-sim-2), and in the gate's V3-walk.
 if [[ $leg == walk ]]; then step walk node tools/walk-gate/walk.mjs; fi
-# Two of worldd's facts tests on Eden's export, for a pull request that changes its template (#10448), which alone
-# turns them red: each water has its punt, and a medium body can use what a standard one can.
-eden_uses() {
-  (cd .. && node v2/tools/import-eden/export/export.ts --map content/worlds/eden/map.json) &&
-    cargo test -p worldd --release --locked --test eden -- --ignored --exact every_punt_lies_at_its_landing uses_by_class |
-    tee /dev/stderr | grep "^test result: ok. 2 passed" >/dev/null
-}
-if [[ $leg == eden-uses ]]; then step eden-uses eden_uses; fi
 if on wasm; then wasm_pkg; wasm_loads; wasm_goldens; replica_equal; facts; fi
 if on client; then
   wasm_pkg; ops_health; web_steps; client_steps; driver_served

@@ -1,0 +1,132 @@
+//! #11884 in a served world, with the shipped body: one lies on the lawn for a good while, and whoever is sent into them
+//! ends beside them, at the middle, the head and the feet alike; and gets on from there.
+//! `cargo test -p worldd --test edit_served i11884 -- --nocapture`.
+
+use super::*;
+
+#[test]
+fn i11884_nobody_comes_to_stand_in_one_who_watches_the_stars() {
+    beside_one_who("starsbeside", "eden:stargaze", [-570, 570]);
+}
+
+/// One face down has their feet where they stood, and lies all on one side of that.
+#[test]
+fn i11884_nobody_comes_to_stand_in_one_who_does_push_ups() {
+    beside_one_who("pushbeside", "eden:push_ups", [0, 1_140]);
+}
+
+/// `verb` is what they do, who lie from `ends[0]` to `ends[1]` mm along the way they face.
+fn beside_one_who(tag: &str, verb: &str, [from, till]: [i64; 2]) {
+    let d = scratch(tag);
+    let entries = d.join("entries");
+    std::fs::create_dir_all(&entries).unwrap();
+    let kinds = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds");
+    std::fs::copy(
+        kinds.join("body/humanoid.json"),
+        entries.join("humanoid.json"),
+    )
+    .unwrap();
+    let text = testworld::generate(1, 0).unwrap().text;
+    let w = seed_entries(&d, &text, 2, (-40, 30), Some(&entries));
+    let socket = d.join("s");
+    let s = serve_with(&w, &socket, None);
+    s.line("listening ", 120);
+    let mut hands: Vec<Hand> = w.souls.iter().map(|s| Hand::new(&socket, &w, *s)).collect();
+    let lawn = v3(-37 * M, 0, 30 * M);
+    let mut to = |k: usize, at: Vec3| {
+        hands[k].walk_to(w.ground, at);
+        let got = socket_end(&mut hands[k].s);
+        let ends = body_at(&w, body_of(&w, w.souls[k]));
+        println!(
+            "#11884 | Soul {k} to {at:?}: {} {}, at {ends:?}",
+            got.kind, got.reason
+        );
+        assert_eq!(got.kind, 1, "{got:?}");
+        ends
+    };
+    to(0, lawn);
+    let away = to(1, v3(lawn.x + 4 * M, 0, lawn.z + 3 * M));
+    let me = body_of(&w, w.souls[0]);
+    // They are at it for the whole of the row.
+    hands[0].send(verb, me, BTreeMap::new());
+    let mut to = |k: usize, at: Vec3| {
+        hands[k].walk_to(w.ground, at);
+        let got = socket_end(&mut hands[k].s);
+        let ends = body_at(&w, body_of(&w, w.souls[k]));
+        println!(
+            "#11884 | past them, to {at:?}: {} {}, at {ends:?}",
+            got.kind, got.reason
+        );
+        assert_eq!(got.kind, 1, "{got:?}");
+        ends
+    };
+    // The world gets them down first.
+    to(1, v3(away.x - M, 0, away.z));
+    // Which way they lie, now that they do.
+    let (at, ahead) = {
+        let mut turn = None;
+        for p in logged_all(&w) {
+            if let Some(Value::Array(rows)) = p.rest.get(&answers::BODIES) {
+                for (b, pose, _) in rows.iter().filter_map(worldd::bodies::read_row) {
+                    if b == me {
+                        turn = Some(pose);
+                    }
+                }
+            }
+        }
+        let lies = turn.expect("a body row");
+        println!("#11884 | they lie at {lies:?}");
+        let ahead = lies.orientation.rotate(v3(M, 0, 0)).unwrap();
+        (lies.position, ahead)
+    };
+    let along = |mm: i64| v3(at.x + ahead.x * mm / 1000, 0, at.z + ahead.z * mm / 1000);
+    for mm in [from, (from + till) / 2, till, till - 270] {
+        let ends = to(1, along(mm));
+        let gap = sim::spots::to_segment(ends, along(from), along(till));
+        assert!(
+            gap >= sim::spots::IN_ONE_DOWN - 60_000,
+            "{gap} µm from who lies"
+        );
+        assert!(
+            sim::spots::flat(ends, along(mm)) < M,
+            "beside them: {ends:?}"
+        );
+        let said = walk_end(&w, body_of(&w, w.souls[1]));
+        assert_eq!(said.as_deref(), Some(answers::DONE_SHORT), "it says so");
+        let back = to(1, away);
+        assert!(sim::spots::flat(back, away) < 100_000, "and on from there");
+    }
+    // Who walks past goes round them: across them at five places along the line they take, and back.
+    let side = v3(-ahead.z, 0, ahead.x);
+    let beyond = |mm: i64, by: i64| {
+        let p = along(mm);
+        v3(p.x + side.x * by / 1000, 0, p.z + side.z * by / 1000)
+    };
+    let mut over = Vec::new();
+    for part in 0..5 {
+        let mm = from + (till - from) * part / 4;
+        for by in [2_500, -2_500] {
+            to(1, beyond(mm, -by));
+            let since = logged_all(&w).len();
+            to(1, beyond(mm, by));
+            let walker = body_of(&w, w.souls[1]);
+            let mut least = i64::MAX;
+            for p in logged_all(&w).iter().skip(since) {
+                if let Some(Value::Array(rows)) = p.rest.get(&answers::BODIES) {
+                    for (b, pose, _) in rows.iter().filter_map(worldd::bodies::read_row) {
+                        if b == walker {
+                            let gap =
+                                sim::spots::to_segment(pose.position, along(from), along(till));
+                            least = least.min(gap / 1000);
+                        }
+                    }
+                }
+            }
+            println!("#11884 | past them at {mm} mm, to {by}: nearest {least} mm");
+            if least < 250 {
+                over.push((mm, by, least));
+            }
+        }
+    }
+    assert!(over.is_empty(), "went over them: {over:?}");
+}

@@ -9,6 +9,15 @@ const ROOF_FROM=2,ROOF_FULL=2.5;
 export const UNDER_ROOF_GLSL=`float edenUnderRoof(float rise,float up){
  return 1.0-smoothstep(${ROOF_FROM.toFixed(2)},${ROOF_FULL.toFixed(2)},rise)*smoothstep(0.35,0.75,up);
 }`;
+/** #11630: a lamp in a house lights the storey it stands on, not the outside of the house. Its pool ends at the outline of that
+ *  storey's rooms (`NightSource.room`): `x`, `z` a point from the middle of the outline in the house's own directions, `hx`, `hz`
+ *  its half sizes. It is whole EDGE_FULL inside the inner walls and gone within them, so that nothing on the outer side (a ledge,
+ *  a shutter, the eaves) takes any, though the map's points lie 30 to 40 cm apart. A surface reads its light AHEAD in front of it: a room's own walls look into
+ *  the lit middle, the outer side of a wall looks away from it. */
+const EDGE_GONE=-0.1,EDGE_FULL=0.3,AHEAD=0.5;
+export const ROOM_EDGE_GLSL=`float edenRoomEdge(float x,float z,float hx,float hz){
+ return smoothstep(${EDGE_GONE.toFixed(2)},${EDGE_FULL.toFixed(2)},min(hx-abs(x),hz-abs(z)));
+}`;
 /** A pool's base: the ground under its lamp, but no more than CLIMB below the highest ground its light reaches (a path up a
  *  hill), nor HANGS below the lamp itself (a floor under a high lamp). On ground that climbs less it is the ground. */
 const CLIMB=1.75,HANGS=3,RING=Array.from({length:8},(_,i)=>[Math.cos(i*Math.PI/4),Math.sin(i*Math.PI/4)] as const);
@@ -39,7 +48,9 @@ export type NightSource={x:number;z:number;radius:number;intensity:number;color:
  /** Ground height under the source (metres, default 0); for an upper-storey layer, the floor the light stands on. */
  base?:number;pattern?:LightPattern;phase?:number;
  /** The map layer: 0 (default) the ground's, 1..STOREY_LAYERS an upper storey's. */
- layer?:number};
+ layer?:number;
+ /** Indoors on an upper storey: the outline of that storey's rooms, where the pool ends (middle, half sizes, the house's turn). */
+ room?:{x:number;z:number;hx:number;hz:number;yaw:number}};
 /** #6678: upper-storey map layers. Two keep three stacked storeys (ground and two above) apart; a fourth stacked storey
  *  shares a layer with one of them, and where their pools overlap the layer holds their mean floor. */
 export const STOREY_LAYERS=2;
@@ -263,9 +274,10 @@ if(uEdenNight.x>0.0){
   // Light pools hug the ground under them (alpha = ground height): roofs and tree tops receive less.
   vec3 edenSum=edenLight.rgb*clamp(1.0-max(0.0,vEdenNightWorld.y-edenLight.a-1.0)/7.0,0.2,1.0);
   if(uEdenLightMap.roofs>0.5)edenSum*=edenUnderRoof(vEdenNightWorld.y-edenLight.a,dot(geometryNormal,viewMatrix[1].xyz));
+  vec2 edenAhead=${f(AHEAD)}*vec2(dot(nonPerturbedNormal,viewMatrix[0].xyz),dot(nonPerturbedNormal,viewMatrix[2].xyz))/uEdenLightMap.bounds.zw;
   for(int edenI=1;edenI<=${STOREY_LAYERS};edenI++){
    if(float(edenI)>=uEdenLightMap.layers)break;
-   vec4 edenUpper=edenNightLayer(edenUv,float(edenI));
+   vec4 edenUpper=edenNightLayer(edenUv+edenAhead,float(edenI));
    float edenRise=vEdenNightWorld.y-edenUpper.a;
    edenSum+=edenUpper.rgb*clamp((edenRise+0.1)/0.06,0.0,1.0)*clamp(1.0-max(0.0,edenRise-1.0)/7.0,0.2,1.0);
   }
@@ -349,13 +361,15 @@ export class PatternNightMap {
  private readonly material=new THREE.ShaderMaterial({
   uniforms:{bounds:{value:new THREE.Vector4()},seconds:{value:0},reduced:{value:0},layers:{value:1}},
   vertexShader:`attribute vec2 center; attribute vec4 shape; attribute vec4 tint; attribute float kind;
-   attribute float layer; uniform vec4 bounds; uniform float layers;
-   varying vec2 delta; varying vec4 pool; varying vec4 colorBase; varying float pattern; varying float row;
+   attribute float layer; attribute vec4 room; attribute vec2 turn; uniform vec4 bounds; uniform float layers;
+   varying vec2 delta; varying vec4 pool; varying vec4 colorBase; varying float pattern; varying float row; varying vec4 inRoom;
    void main(){float reach=max(shape.x,shape.y)*2.2;delta=position.xy*reach;pool=shape;colorBase=tint;pattern=kind;
+    vec2 off=center+delta-room.xy;inRoom=vec4(off.x*turn.x-off.y*turn.y,off.x*turn.y+off.y*turn.x,room.zw);
     vec2 uv=(center+delta-bounds.xy)/bounds.zw;row=uv.y;gl_Position=vec4(uv.x*2.0-1.0,(layer+uv.y)/layers*2.0-1.0,0.0,1.0);}`,
   fragmentShader:`uniform float seconds; uniform float reduced; ${LIGHT_PATTERN_GLSL}
-   varying vec2 delta; varying vec4 pool; varying vec4 colorBase; varying float pattern; varying float row;
-   void main(){if(row<0.0||row>1.0)discard;float d2=dot(delta,delta);float v=pool.z*(exp(-d2/(pool.x*pool.x))+.18*exp(-d2/(pool.y*pool.y)));
+   ${ROOM_EDGE_GLSL}
+   varying vec2 delta; varying vec4 pool; varying vec4 colorBase; varying float pattern; varying float row; varying vec4 inRoom;
+   void main(){if(row<0.0||row>1.0)discard;float d2=dot(delta,delta);float v=pool.z*(exp(-d2/(pool.x*pool.x))+.18*exp(-d2/(pool.y*pool.y)))*edenRoomEdge(inRoom.x,inRoom.y,inRoom.z,inRoom.w);
     float level=edenPattern(pattern,seconds,pool.w,reduced);
     vec3 energy=colorBase.rgb*v*level;
     gl_FragColor=vec4(energy,dot(energy,vec3(.2126,.7152,.0722))*colorBase.a);}`,
@@ -371,9 +385,9 @@ export class PatternNightMap {
  setSources(sources:readonly NightSource[],bounds:NightBounds){
   this.bounds=bounds;this.material.uniforms.bounds.value.set(bounds.x0,bounds.z0,bounds.x1-bounds.x0,bounds.z1-bounds.z0);
   const g=new THREE.InstancedBufferGeometry();g.setAttribute('position',new THREE.Float32BufferAttribute([-1,-1,0,1,-1,0,1,1,0,-1,-1,0,1,1,0,-1,1,0],3));
-  const centers:number[]=[],shapes:number[]=[],colors:number[]=[],kinds:number[]=[],rows:number[]=[],c=new THREE.Color();
-  for(const s of sources){centers.push(s.x,s.z);shapes.push(s.radius,s.halo??s.radius*2.5,s.intensity,s.phase??0);c.set(s.color);colors.push(c.r,c.g,c.b,Math.max(0,Math.min(1,((s.base??0)-BASE_MIN)/BASE_RANGE)));kinds.push(LIGHT_PATTERNS.indexOf(s.pattern??'steady'));rows.push(Math.max(0,Math.min(STOREY_LAYERS,s.layer??0)));}
-  for(const [key,data,size] of [['center',centers,2],['shape',shapes,4],['tint',colors,4],['kind',kinds,1],['layer',rows,1]] as const)g.setAttribute(key,new THREE.InstancedBufferAttribute(new Float32Array(data),size));
+  const centers:number[]=[],shapes:number[]=[],colors:number[]=[],kinds:number[]=[],rows:number[]=[],rooms:number[]=[],turns:number[]=[],c=new THREE.Color();
+  for(const s of sources){centers.push(s.x,s.z);shapes.push(s.radius,s.halo??s.radius*2.5,s.intensity,s.phase??0);c.set(s.color);colors.push(c.r,c.g,c.b,Math.max(0,Math.min(1,((s.base??0)-BASE_MIN)/BASE_RANGE)));kinds.push(LIGHT_PATTERNS.indexOf(s.pattern??'steady'));rows.push(Math.max(0,Math.min(STOREY_LAYERS,s.layer??0)));rooms.push(s.room?.x??s.x,s.room?.z??s.z,s.room?.hx??1e4,s.room?.hz??1e4);turns.push(Math.cos(s.room?.yaw??0),Math.sin(s.room?.yaw??0));}
+  for(const [key,data,size] of [['center',centers,2],['shape',shapes,4],['tint',colors,4],['kind',kinds,1],['layer',rows,1],['room',rooms,4],['turn',turns,2]] as const)g.setAttribute(key,new THREE.InstancedBufferAttribute(new Float32Array(data),size));
   let layers=1;for(const r of rows)layers=Math.max(layers,r+1);if(layers!==this.layers){this.layers=layers;this.target.setSize(SIZE[0],SIZE[1]*layers);}this.material.uniforms.layers.value=layers;
   g.instanceCount=sources.length;this.geometry.dispose();this.geometry=g;this.mesh.geometry=g;
  }

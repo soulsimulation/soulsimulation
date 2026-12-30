@@ -92,6 +92,22 @@ export async function waitLive(page, sec = 15) {
   try { await page.waitForFunction(() => /^Live/.test(document.querySelector('[data-viewer-status]')?.textContent?.trim() ?? ''), null, { timeout: sec * 1000 }); return (Date.now() - t0) / 1000; } catch { return null; }
 }
 
+/** A page of the walk's own that is not the one being timed stops drawing: a walk that timed Eden while it drew Eden in a
+ *  second page read 23 s where the same machine alone takes about 10. Cookies stay, so a signed-in page is still signed in. */
+export const restPage = (page) => page.goto('about:blank').catch(() => {});
+
+/** The page's own marks on its way to Live (sim:<name>, apps/web/src/arrival-marks.ts), each at its first time in seconds
+ *  since the page began, and how long its main thread was held till then. '' when the page has none. */
+export async function wayToLive(page) {
+  return page.evaluate(async () => {
+    const at = new Map(); for (const m of performance.getEntriesByType('mark')) if (m.name.startsWith('sim:') && !at.has(m.name)) at.set(m.name, m.startTime);
+    const end = at.get('sim:live') ?? performance.now(); let held = 0;
+    await new Promise((done) => { try { new PerformanceObserver((l, o) => { for (const e of l.getEntries()) if (e.startTime < end) held += e.duration; o.disconnect(); done(); }).observe({ type: 'longtask', buffered: true }); } catch { done(); } setTimeout(done, 500); });
+    const way = [...at].filter(([, t]) => t <= end).sort((x, y) => x[1] - y[1]).map(([n, t]) => `${n.slice(4)} ${(t / 1000).toFixed(1)}`);
+    return way.length ? `The page's own marks, s: ${way.join(', ')}; main thread held ${(held / 1000).toFixed(1)} s` : '';
+  }).catch(() => '');
+}
+
 /** Opens the Soul `id`'s card and keeps the person's camera on it, as the card's Follow does. → false when the card
  *  offers no Follow. */
 export async function followSoul(page, id) {
@@ -151,9 +167,18 @@ export async function openTimed(page, url, { sec = 15, everyMs = 100 } = {}) {
   return { sec: at, response: await nav };
 }
 
+/** #11909: a request that did not come of this page's New Soul is a line on it, not a card. Says "It is mine" to the one
+ *  with `code`, or with the asked-for `name` (or to the first), so that its card comes up. → whether there was one to say it to. */
+export async function openLine(page, code = null, name = null) {
+  const lines = code ? page.locator(`[data-pair-mine="${code}"]`) : name ? page.locator('[data-pair-line]', { hasText: name }).locator('[data-pair-mine]') : page.locator('[data-pair-mine]');
+  if (!await lines.count().catch(() => 0)) return false;
+  return lines.first().click({ timeout: 5000 }).then(() => true, () => false);
+}
+
 /** The pending approval card on the page, the new engine's (`data-pair-request`, `scope` soul or creator) or the account
  *  card (`data-approval`). → {code, scope, name, text} or null */
-export function readCard(page, scope = 'soul') {
+export async function readCard(page, scope = 'soul') {
+  if (scope === 'soul') await openLine(page);
   return page.evaluate((scope) => {
     const shown = (el) => el.getClientRects().length > 0;
     for (const c of document.querySelectorAll('[data-pair-request][data-pair-state="pending"]')) {

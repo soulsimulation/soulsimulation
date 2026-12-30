@@ -736,7 +736,7 @@ export const CI_COVERED = {
   'V3-launcher-unit': { jobs: ['launcher-*'], command: ['node .github/scripts/test-legs.mjs launcher "$TEST_LEG"', 'node --test --test-concurrency=1 "${files[@]}"'],
     defs: ['.github/scripts/test-legs.mjs'], tests: true },
   // every web leg (TEST_LEGS.web.legs at the candidate, #8363), each running its share through the same script
-  'V4-web': { jobs: ['web-*'], command: 'bash tools/test-harness/web-suite.sh "$TEST_LEG"', defs: ['tools/test-harness/web-suite.sh', 'tools/test-harness/web-loader.mjs', '.github/scripts/test-legs.mjs'], tests: true },
+  'V4-web': { jobs: ['web-*'], command: 'bash tools/test-harness/web-suite.sh "$TEST_LEG"', defs: ['tools/test-harness/web-suite.sh', 'tools/test-harness/web-loader.mjs', 'tools/test-harness/idle-timers.mjs', '.github/scripts/test-legs.mjs'], tests: true },
 };
 /** Definitions every covered step depends on: the workflow (without its comments and the `repo` and `smoke` jobs, which
  * run no contract step) and the job picker. */

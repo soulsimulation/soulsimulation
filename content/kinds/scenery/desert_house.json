@@ -2,8 +2,35 @@
   "format": "souls-entry/1",
   "kind": "eden:desert_house",
   "owner": "thing",
+  "geometry": {"bounds_mm": [10000, 3150, 11200], "solids_mm": [[0, -3240, 4500, 60, 0, 0, 2500], [-2887, 3240, 1613, 60, 0, 0, 2500], [2088, 3240, 2413, 60, 0, 0, 2500], [-800, 3240, 475, 60, 0, 2080, 2500], [4440, 0, 60, 3180, 0, 0, 2500], [-4440, 0, 60, 3180, 0, 0, 2500], [3200, -2300, 900, 450, 0, 0, 760]]},
   "motion": { "how": "fixed" },
   "loose": { "ever": true },
+  "looks": {
+    "model": "look:desert_house",
+    "shape": {
+      "round": 0,
+      "palette": {"wall":"#e6e3da","roof":"#a9a59b","trim":"#8d9a98","glass":"#3a444a","floor":"#8a7a66","post":"#7a6a58","cloth":"#8fa3ad"},
+      "tags": ["building","home","house"],
+      "shapes": [
+        {"kind":"box","at":[0,1250,-3240],"size":[9000,2500,120],"tint":"wall"},
+        {"kind":"box","at":[-2887,1250,3240],"size":[3225,2500,120],"tint":"wall"},
+        {"kind":"box","at":[2088,1250,3240],"size":[4825,2500,120],"tint":"wall"},
+        {"kind":"box","at":[-800,2290,3240],"size":[950,420,120],"tint":"wall"},
+        {"kind":"box","at":[4440,1250,0],"size":[120,2500,6360],"tint":"wall"},
+        {"kind":"box","at":[-4440,1250,0],"size":[120,2500,6360],"tint":"wall"},
+        {"kind":"box","at":[2400,1450,3310],"size":[2000,1000,30],"tint":"glass","collide":false},
+        {"kind":"box","at":[-3000,1450,3310],"size":[1200,750,30],"tint":"glass","collide":false},
+        {"kind":"box","at":[4510,1450,500],"size":[30,750,1400],"tint":"glass","collide":false},
+        {"kind":"box","at":[-4510,1450,800],"size":[30,750,1200],"tint":"glass","collide":false},
+        {"kind":"box","at":[1000,1450,-3310],"size":[1600,750,30],"tint":"glass","collide":false},
+        {"kind":"box","at":[0,15,0],"size":[8980,30,6580],"tint":"floor","collide":false},
+        {"kind":"box","at":[0,2570,0],"size":[10000,140,7600],"tint":"roof"},
+        {"kind":"box","at":[3200,380,-2300],"size":[1800,760,900],"tint":"floor"},
+        {"kind":"box","at":[2000,2900,-1000],"size":[750,500,750],"tint":"trim","collide":false},
+        {"kind":"box","at":[-1740,1040,3340],"size":[900,2000,50],"tint":"trim","collide":false}
+      ]
+    }
+  },
   "text": {
     "card": "A low small house with plastered walls, wide eaves and one room with a table.",
     "home": "home",

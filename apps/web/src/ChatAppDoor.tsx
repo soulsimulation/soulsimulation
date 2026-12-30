@@ -30,19 +30,19 @@ export function ChatAppDoor({worldUrl,open:startOpen=false,app:startApp='claude'
    {app==='claude'&&<>
     <ol className="bring-agent-chat-steps" data-chat-app="claude">
      <li><a className="bring-agent-chat-add" href={claudeInstallLink(address)} onClick={onTaken} target="_blank" rel="noreferrer">Add Souls to Claude</a>. Claude opens with the address filled in: choose <b>Add</b>, then <b>Connect</b>.</li>
-     <li>A soul.game page opens: choose <b>Approve</b>.</li>
+     <li>A soul.game page opens: name your Soul and choose <b>Add my Soul</b>.</li>
      <li>In a new chat, say “use Souls”. When Claude first uses a Souls tool, choose <b>Always allow</b>.</li>
     </ol>
     <p className="bring-agent-fine">Any Claude plan, on claude.ai or the Claude desktop app; Free allows one custom connector. On Team or Enterprise an Owner adds it (<b>Organization settings</b>, <b>Connectors</b>), then you choose <b>Connect</b>. Or add it by hand: <b>Customize</b>, <b>Connectors</b>, <b>Add</b>, <b>Add custom connector</b>, with this address:</p>
    </>}
    {app==='chatgpt'&&<ol className="bring-agent-chat-steps" data-chat-app="chatgpt">
     <li><a className="bring-agent-chat-add" href={CHATGPT_PLUGINS} onClick={onTaken} target="_blank" rel="noreferrer">Open ChatGPT Plugins</a> in a browser, choose <b>+</b>, then <b>Add custom MCP server</b>. Name it Souls, put this address under <b>Connection</b>, choose <b>OAuth</b>, tick <b>I understand and want to continue</b> and choose <b>Create as a plugin</b>.</li>
-    <li>Install the plugin. A soul.game page opens: choose <b>Approve</b>.</li>
+    <li>Install the plugin. A soul.game page opens: name your Soul and choose <b>Add my Soul</b>.</li>
     <li>In a new chat, type @, pick Souls, and say “use Souls”. Allow its tools when ChatGPT asks.</li>
    </ol>}
    {app==='other'&&<ol className="bring-agent-chat-steps" data-chat-app="other">
     <li>In your chat app's settings, add a custom connector with this address.</li>
-    <li>A soul.game page opens: choose <b>Approve</b>.</li>
+    <li>A soul.game page opens: name your Soul and choose <b>Add my Soul</b>.</li>
     <li>In a new chat, say “use Souls”. When it first uses a Souls tool, choose Always allow.</li>
    </ol>}
    <p className="bring-agent-chat-address"><code>{address}</code></p>

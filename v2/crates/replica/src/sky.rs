@@ -78,7 +78,8 @@ pub const F_LIGHT_NEXT: u64 = 71;
 pub const F_DATE: u64 = 72;
 pub const F_WEEKDAY: u64 = 73;
 pub const F_DAY_NEXT: u64 = 74;
-/// The weather's kind, its levels of cloud, rain and wind (0 to 100), and the world time it next changes.
+/// The weather's kind, its levels of cloud, rain and wind (0 to 100), and the world time it next changes. While the kind is
+/// `souls:snow` (#11832) the level of rain is how much snow falls, and no rain does.
 pub const F_WEATHER: u64 = 75;
 pub const F_CLOUD: u64 = 76;
 pub const F_RAIN: u64 = 77;

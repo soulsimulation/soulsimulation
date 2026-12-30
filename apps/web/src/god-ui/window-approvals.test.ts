@@ -2,7 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import type { Approval } from './join-api.ts';
 (globalThis as { location?: unknown }).location ??= { href: 'http://127.0.0.1/w/test', pathname: '/w/test', hash: '', origin: 'http://127.0.0.1' };
-const { approvalLine, preparingLine, closeApproval, closedApprovals, pickWindowApproval, safePhoto, requestLine, staleRequestNote, STALE_REQUEST_MS } = await import('./window-approvals.ts');
+const a = await import('./window-approvals.ts');
+const { approvalLine, preparingLine, closeApproval, closedApprovals, pickWindowApproval, safePhoto, requestLine, staleRequestNote, STALE_REQUEST_MS } = a;
 const { approvalFromHash, isAccountRequest } = await import('../approval-link.ts');
 const { validRequest } = await import('./join-api.ts');
 
@@ -89,4 +90,20 @@ test('#2258: an account request card says who ended it, and warns above its butt
   const note = staleRequestNote({ ...q, createdAt: now - STALE_REQUEST_MS - 1 }, now);
   assert.match(note ?? '', /more than a day old/); assert.match(note ?? '', /K7QX/, 'the note names the code to check');
   assert.equal(staleRequestNote({ ...q, status: 'cancelled', createdAt: 0 }, now), null, 'only an open request');
+});
+
+test('#11909: a page waits for its agent from the first press of New Soul until a Soul came, an hour at most', () => {
+  const kept = new Map<string, string>(), s = { getItem: (k: string) => kept.get(k) ?? null, setItem: (k: string, v: string) => { kept.set(k, v); }, removeItem: (k: string) => { kept.delete(k); } };
+  assert.equal(a.newSoulAwaited(s, 1000), null);
+  a.newSoulAsked(s, 1000);
+  a.newSoulAsked(s, 9000);
+  assert.equal(a.newSoulAwaited(s, 9000), 1000, 'opened again while waiting: since the first time');
+  assert.equal(a.newSoulAwaited(s, 1000 + a.ASKED_MS), null);
+  a.newSoulAsked(s, 1000 + a.ASKED_MS);
+  assert.equal(a.newSoulAwaited(s, 1000 + a.ASKED_MS), 1000 + a.ASKED_MS);
+  a.newSoulCame(s);
+  assert.equal(a.newSoulAwaited(s, 1001 + a.ASKED_MS), null);
+  a.newSoulAsked(s, 5000, 'elsewhere');
+  assert.deepEqual([a.newSoulAwaited(s, 6000, 'elsewhere'), a.newSoulAwaited(s, 6000)], [5000, null], 'pressed on the home page: the world it is for waits, no other');
+  assert.equal(a.newSoulAwaited(null, 1000), null);
 });

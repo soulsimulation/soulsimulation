@@ -327,6 +327,55 @@ function clears(l, p, state, err) {
   });
 }
 
+/** `looks.gives_off`: steam, smoke, sparks or drops that come off the thing, a row each. The page draws them and leaves out a
+ *  row it can't read (packages/form-rules/src/gives-off.ts has the same rules), so what is wrong is said here, by row. */
+const GIVEN = {like: ['steam', 'smoke', 'sparks', 'drops'], most: 8,
+  numbers: {amount: [0, 1000], glow: [0, 1000], size_mm: [1, 5000], spread_mm: [0, 20000], rise_mm_s: [-20000, 20000], lasts_ms: [100, 30000]},
+  lists: {from: [3, -1e6, 1e6, 'the spot on the thing, [x, y, z] in whole mm'], over: [2, 0, 50000, '[x, z] in whole mm, 0 to 50000 each'],
+    out_mm_s: [3, -20000, 20000, '[x, y, z] in whole mm a second, 20000 at most each way']},
+  // how far outside the thing's size a spot may be, and how far one may go by its own speed, mm; how fast, how thrown and how long as usual
+  near: 3000, far: 60000, usual: {steam: [260, 0, 2400], smoke: [420, 0, 10000], sparks: [0, 1800, 1100], drops: [0, 0, 1200]}};
+function givesOff(entry, state, err) {
+  const list = entry.looks?.gives_off, whole = (v, lo, hi) => Number.isSafeInteger(v) && v >= lo && v <= hi;
+  if (list === undefined) return;
+  if (!Array.isArray(list)) return err('looks.gives_off', 'a list of rows, each {"like", "from"} and what else is not as usual');
+  if (list.length > GIVEN.most) err('looks.gives_off', `at most ${GIVEN.most} rows`);
+  list.forEach((r, i) => {
+    const p = `looks.gives_off.${i}`;
+    if (!isObj(r)) return err(p, 'a row is an object');
+    only(r, ['like', 'part', 'color', 'field', 'at', 'range', 'to', ...Object.keys(GIVEN.numbers), ...Object.keys(GIVEN.lists)], p, err);
+    if (!GIVEN.like.includes(r.like)) err(`${p}.like`, `one of ${GIVEN.like.join(', ')}`);
+    for (const [k, [n, lo, hi, what]] of Object.entries(GIVEN.lists)) if ((k === 'from' || r[k] !== undefined) && !(Array.isArray(r[k]) && r[k].length === n && r[k].every(v => whole(v, lo, hi)))) err(`${p}.${k}`, what);
+    for (const [k, [lo, hi]] of Object.entries(GIVEN.numbers)) if (r[k] !== undefined && !whole(r[k], lo, hi)) err(`${p}.${k}`, `a whole number, ${lo} to ${hi}`);
+    const wrongSoFar = () => !GIVEN.like.includes(r.like) || Object.entries(GIVEN.lists).some(([k, [n, lo, hi]]) => (k === 'from' || r[k] !== undefined) && !(Array.isArray(r[k]) && r[k].length === n && r[k].every(v => whole(v, lo, hi)))) || Object.entries(GIVEN.numbers).some(([k, [lo, hi]]) => r[k] !== undefined && !whole(r[k], lo, hi));
+    if (!wrongSoFar()) {
+      const [x, y, z] = r.from, [ox, oz] = r.over ?? [0, 0], size = entry.geometry?.bounds_mm, [rise, thrown, lasts] = GIVEN.usual[r.like];
+      if (Array.isArray(size) && size.length === 3 && size.every(v => whole(v, 0, 1e9)) && (Math.abs(x) + ox / 2 > size[0] / 2 + GIVEN.near || Math.abs(z) + oz / 2 > size[2] / 2 + GIVEN.near || y < -GIVEN.near || y > size[1] + GIVEN.near)) err(`${p}.from`, `at most ${GIVEN.near} mm outside the thing's own size (geometry.bounds_mm), with what it comes off ("over")`);
+      const secs = (r.lasts_ms ?? lasts) / 1000, goes = Math.abs(r.rise_mm_s ?? rise) * secs + (r.out_mm_s ? Math.hypot(...r.out_mm_s) : thrown) * (['sparks', 'drops'].includes(r.like) ? secs : Math.min(secs, 1 / 3));
+      if (goes > GIVEN.far) err(`${p}.lasts_ms`, `one would go ${Math.round(goes / 1000)} m, ${GIVEN.far / 1000} at most: a shorter time, or less rise_mm_s or out_mm_s`);
+    }
+    if (r.color !== undefined && !/^#[0-9a-fA-F]{6}$/.test(r.color)) err(`${p}.color`, 'a colour, "#rrggbb"');
+    if (r.part !== undefined && !(entry.looks.shape?.shapes ?? [{role: r.part}]).some(s => s?.role === r.part)) err(`${p}.part`, 'the role of one of the thing\'s shapes');
+    if (r.field === undefined) { for (const k of ['at', 'range', 'to']) if (r[k] !== undefined) err(`${p}.${k}`, 'only with a field'); return; }
+    const f = typeof r.field === 'string' && isObj(state[r.field]) ? state[r.field] : null;
+    if (!f) return err(`${p}.field`, 'names a field of this entry\'s state');
+    if (isObj(f.audience) && f.audience.rule !== 'everyone') err(`${p}.field`, `"${r.field}" is kept to some; what everyone sees follows a field for everyone`);
+    if (r.amount !== undefined) err(`${p}.amount`, 'always the same, or by a field, not both');
+    if ((r.at !== undefined) === (r.range !== undefined)) return err(p, 'a field needs "at" (an amount per value) or "range" and "to" (along a number), one of the two');
+    if (r.at !== undefined) {
+      const names = f.type === 'bool' ? ['true', 'false'] : f.type === 'enum' ? f.values ?? [] : null;
+      if (!names) return err(`${p}.at`, `"${r.field}" is ${f.type}: a number goes by "range" and "to"`);
+      if (!isObj(r.at)) return err(`${p}.at`, 'an amount per value, 0 to 1000');
+      for (const [k, v] of Object.entries(r.at)) if (!names.includes(k) || !whole(v, 0, 1000)) err(`${p}.at.${k}`, names.includes(k) ? 'a whole number, 0 to 1000' : `one of ${names.join(', ')}`);
+    } else {
+      if (['bool', 'enum'].includes(f.type)) return err(`${p}.range`, `"${r.field}" is ${f.type}: an amount per value goes by "at"`);
+      const pair = v => Array.isArray(v) && v.length === 2 && v.every(Number.isSafeInteger);
+      if (!pair(r.range) || r.range[0] >= r.range[1]) err(`${p}.range`, 'two whole numbers of the field, the smaller first');
+      if (!pair(r.to) || !r.to.every(v => whole(v, 0, 1000))) err(`${p}.to`, 'the amounts at both ends, 0 to 1000 each');
+    }
+  });
+}
+
 /** #9293: `looks.shape.laid`: the records of one of the entry's list fields, each drawn in a cell of a grid as its value says
  *  (a game's pieces on their board). `cell` and `look` name number fields of a record; the field is for everyone. */
 function laid(entry, state, err) {
@@ -452,7 +501,7 @@ export function validateEntry(entry) {
     const p = `slots.${name}`;
     if (name in points) err(p, `"${name}" is already a point; a part's name is used once`);
     if (!isObj(s)) { err(p, 'a slot is an object'); continue; }
-    only(s, ['admits', 'posture', 'most', 'at_mm', 'yaw_mdeg', 'turn_mdeg', 'approach_mdeg', 'stand', 'board_mm', 'fits_mm', 'apart_mm', 'arrange', 'kinds', 'row', 'place', 'end', 'joins', 'holds_mm', 'grips_mm', 'places_mm', 'hang', 'hands_at', 'by_name'], p, err);
+    only(s, ['admits', 'posture', 'most', 'at_mm', 'yaw_mdeg', 'turn_mdeg', 'approach_mdeg', 'stand', 'board_mm', 'fits_mm', 'apart_mm', 'arrange', 'kinds', 'row', 'place', 'end', 'joins', 'holds_mm', 'grips_mm', 'places_mm', 'hang', 'hands_at', 'by_name', 'edge_mm', 'length_mm', 'slope_mdeg'], p, err);
     if (s.joins !== undefined) placeJoins(name, s.joins, slots, p, err);
     // #8301: the point a body in a sitting place works at with its hands (a diner's bowl), a contact of this kind
     if (s.hands_at !== undefined && !(s.admits === 'body' && s.posture === 'sit' && typeof s.hands_at === 'string' && points[s.hands_at]?.role === 'contact')) err(`${p}.hands_at`, "a sitting place's only: names a point whose role is contact, the one a body in it works at with its hands");
@@ -474,6 +523,12 @@ export function validateEntry(entry) {
     if (s.fits_mm !== undefined) vec(s.fits_mm, `${p}.fits_mm`, err, true);
     if (s.stand !== undefined && points[s.stand]?.role !== 'stand') err(`${p}.stand`, 'names a point whose role is stand');
     if (s.board_mm !== undefined && !(s.admits === 'body' && s.stand !== undefined && isInt(s.board_mm) && s.board_mm > 0)) err(`${p}.board_mm`, "a body's slot with a stand point only: how far from the slot, in whole millimetres above zero, the clear ground it is got onto from may be when no body can stand at its stand point (a boat afloat)");
+    // #11741: a place to lie in, not only on: over how high an edge one gets in, how far it goes on from its point to the feet and to the head, and how
+    // steeply it rises under the back. Drawn by the page; the world reads none of them
+    const lies = s.admits === 'body' && s.posture === 'lie';
+    if (s.edge_mm !== undefined && !(lies && s.stand !== undefined && isInt(s.edge_mm) && Array.isArray(s.at_mm) && s.edge_mm > s.at_mm[1] && s.edge_mm <= 1100)) err(`${p}.edge_mm`, "a lying place with a stand point only: how high the edge is one gets in over, in whole millimetres in the thing's frame, above the place's own point and at most 1100");
+    if (s.length_mm !== undefined && !(lies && Array.isArray(s.length_mm) && s.length_mm.length === 2 && s.length_mm.every(n => isInt(n) && n >= 300 && n <= 3000))) err(`${p}.length_mm`, 'a lying place only: how far it goes on from its point, [to the end at the feet, to the end at the head], each 300 to 3000 whole millimetres');
+    if (s.slope_mdeg !== undefined && !(lies && s.length_mm !== undefined && isInt(s.slope_mdeg) && s.slope_mdeg >= 0 && s.slope_mdeg <= 60000)) err(`${p}.slope_mdeg`, 'a lying place that says its length only: how steeply it rises from its point to the end at the head, 0 to 60000 millidegrees');
     // #5883: how far apart a body slot's places are, when it holds several (E16's grid, a body's clearance at least)
     if (s.apart_mm !== undefined && !(s.admits === 'body' && isInt(s.most) && s.most > 1 && isInt(s.apart_mm) && s.apart_mm > 0)) err(`${p}.apart_mm`, "a body's slot of several places only: how far apart its places are, in whole millimetres above zero");
     if (s.arrange !== undefined) arrange(s, points, `${p}.arrange`, err);
@@ -527,7 +582,7 @@ export function validateEntry(entry) {
   if (entry.geometry !== undefined) {
     if (!isObj(entry.geometry)) err('geometry', 'an object');
     else {
-      only(entry.geometry, ['bounds_mm', 'front', 'solids_mm', 'tops', 'floors', 'stairs', 'ladders', 'deck', 'border', 'doorway', 'while', 'under', 'parts'], 'geometry', err); movingParts(entry, err); vec(entry.geometry.bounds_mm, 'geometry.bounds_mm', err, true);
+      only(entry.geometry, ['bounds_mm', 'front', 'solids_mm', 'tops', 'floors', 'stairs', 'ladders', 'deck', 'border', 'doorway', 'while', 'under', 'clear_mm', 'parts'], 'geometry', err); movingParts(entry, err); vec(entry.geometry.bounds_mm, 'geometry.bounds_mm', err, true);
       // The thing's own walk boxes, [cx, cz, hx, hz, yaw_mdeg, y0, y1] in whole mm, as the engine reads them (solids_of).
       const sol = entry.geometry.solids_mm;
       const boxed = v => Array.isArray(v) && v.length > 0 && v.every(r => Array.isArray(r) && r.length === 7 && r.every(isInt) && r[2] >= 0 && r[3] >= 0 && r[5] >= 0 && r[6] > r[5]);
@@ -593,6 +648,9 @@ export function validateEntry(entry) {
       if (entry.geometry.front !== undefined && !FRONTS.includes(entry.geometry.front)) err('geometry.front', `one of ${FRONTS.join(', ')}: "z" is the front the frame names, "none" a thing with no front (a round table)`);
       // The ground under its slots (E107): "boxed", the default, blocks the span of its legs up to a seat or a top; "open" never does (a rack's parts).
       if (entry.geometry.under !== undefined && !['boxed', 'open'].includes(entry.geometry.under)) err('geometry.under', '"boxed" (the default) or "open": whether the ground under its slots is blocked');
+      // How far round its middle nobody sits, kneels or lies down on the ground, as worldd's acts/free_ground.rs reads it (#11864).
+      const clear = entry.geometry.clear_mm;
+      if (clear !== undefined && !(isInt(clear) && clear >= 1 && clear <= 2500)) err('geometry.clear_mm', 'a whole number of mm, 1 to 2500: how far round its middle nobody sits or lies down on the ground');
     }
   }
 
@@ -606,6 +664,7 @@ export function validateEntry(entry) {
   if (entry.looks !== undefined && !isObj(entry.looks)) err('looks', 'an object (its table is SA-D1a\'s)');
   faces(entry, state, links, forms, err);
   laid(entry, state, err);
+  givesOff(entry, state, err);
   if (entry.card !== undefined) card(entry.card, text, points, slots, err);
   crew(entry, err);
   // #10933: its own movements, and every movement it names, as the world checks them (own-moves.mjs).
@@ -830,7 +889,7 @@ function children(table, err) {
  *  form: its take arms a world form by "timer", and that form sets the count (#6369). Free to take for now: buying, lending
  *  and debts are not here. What a stocked thing carries by reference (a book's title and first page) comes from a
  *  library the world's creator supplies; the entry only names the text fields. */
-export const STOCK_KEYS = ['kind', 'count', 'take', 'carries'];
+export const STOCK_KEYS = ['kind', 'count', 'take', 'carries', 'draw'];
 function stock(entry, err) {
   const table = section(entry, 'stock', err), state = section(entry, 'state', err), forms = section(entry, 'forms', err);
   for (const [name, s] of Object.entries(table)) {
@@ -846,6 +905,14 @@ function stock(entry, err) {
     if (!(typeof s.count === 'string' && isObj(f))) err(`${p}.count`, 'names a state field of this kind: how many are left');
     else if (!(f.type === 'int' && f.unit === 'count' && f.min === 0 && isInt(f.max) && f.max > 0 && isInt(f.default) && f.default >= 0 && f.default <= f.max)) err(`${p}.count`, `"${s.count}" is an int field in unit count with a min of 0 and a max above 0, its default within them: stock is a count and it runs out`);
     if (s.carries !== undefined && !(Array.isArray(s.carries) && s.carries.length > 0 && s.carries.length <= 4 && s.carries.every(c => typeof c === 'string' && IDENT.test(c)))) err(`${p}.carries`, 'one to four text fields of the yielded kind that come by reference from the world\'s library (a book\'s title and first page)');
+    if (s.draw !== undefined) {
+      if (!isObj(s.draw)) err(`${p}.draw`, 'what a copy holds where the world\'s stock file has no row for this kind: {"library": "books"}');
+      else {
+        only(s.draw, ['library'], `${p}.draw`, err);
+        if (!(typeof s.draw.library === 'string' && IDENT.test(s.draw.library))) err(`${p}.draw.library`, 'the name of the library its rows come from');
+        if (s.carries === undefined) err(`${p}.draw`, 'a draw gives the fields "carries" names, so this stock needs "carries"');
+      }
+    }
     const t = forms[s.take], tp = `${p}.take`;
     if (!(typeof s.take === 'string' && isObj(t))) { err(tp, 'names the form of this kind that takes one'); continue; }
     const needs = Array.isArray(t.needs) ? t.needs : [], effects = Array.isArray(t.effects) ? t.effects : [];
@@ -1171,6 +1238,8 @@ function vehicle(entry, err) {
 
 /** How long a line stands at a stop at least, ms: a rider crosses to it in two seconds, or off it (sim's `CROSSING`). */
 const LINE_STANDS_MS = 5000;
+/** How long any other ride stands at a stop at most, ms. */
+const STANDS_MOST_MS = 600_000;
 
 /** A ride's line (#10182): its stops lie apart in the world, so the whole thing goes from one to the next with its riders. */
 function line(entry, r, slots, points, err) {
@@ -1202,7 +1271,7 @@ function line(entry, r, slots, points, err) {
 function ride(entry, err) {
   const r = entry.ride, slots = isObj(entry.slots) ? entry.slots : {}, points = isObj(entry.points) ? entry.points : {}, forms = isObj(entry.forms) ? entry.forms : {};
   if (!isObj(r)) { err('ride', 'an object: {"seats", "stops", "returns", "start", "speed_mm_s", "ground"}, or with a "line" for stops that lie apart'); return; }
-  only(r, r.line === undefined ? ['seats', 'stops', 'returns', 'start', 'speed_mm_s', 'ground'] : ['seats', 'line', 'returns', 'speed_mm_s', 'turn_mm', 'ground'], 'ride', err);
+  only(r, r.line === undefined ? ['seats', 'stops', 'returns', 'start', 'speed_mm_s', 'stands_ms', 'ground'] : ['seats', 'line', 'returns', 'speed_mm_s', 'turn_mm', 'ground'], 'ride', err);
   if (entry.owner !== 'thing') err('owner', 'a ride is a thing');
   if (!Array.isArray(entry.geometry?.bounds_mm)) err('geometry.bounds_mm', 'a ride says its size: the bounds');
   speed(r, 'ride', err);
@@ -1212,6 +1281,7 @@ function ride(entry, err) {
   if (!Array.isArray(r.stops) || r.stops.length < 2) err('ride.stops', 'two or more stand points, in the order of the trip');
   else r.stops.forEach((n, i) => { if (points[n]?.role !== 'stand') err(`ride.stops.${i}`, 'names a point of this kind whose role is stand'); });
   if (typeof r.returns !== 'boolean') err('ride.returns', 'true if the trip goes back the way it came, false if it ends at the last stop');
+  if (r.stands_ms !== undefined && !(isInt(r.stands_ms) && r.stands_ms >= LINE_STANDS_MS && r.stands_ms <= STANDS_MOST_MS)) err('ride.stands_ms', `how long it stands at each stop, whole milliseconds, ${LINE_STANDS_MS} to ${STANDS_MOST_MS}`);
   const f = forms[r.start];
   if (!(typeof r.start === 'string' && isObj(f) && f.starts === 'act')) err('ride.start', 'names the form of this kind that an actor starts the trip with');
 }
@@ -1437,11 +1507,16 @@ function bounds(f, path, err) {
  *  sized by how many hold it). */
 function roles(entry, err) {
   const table = section(entry, 'roles', err), links = isObj(entry.links) ? entry.links : {}, slots = isObj(entry.slots) ? entry.slots : {};
-  const named = Object.keys(table).filter(n => n !== 'now' && n !== 'lasts_s');
+  const isAcross = (n) => n === 'across' && !isObj(table[n]);
+  const named = Object.keys(table).filter(n => n !== 'now' && n !== 'lasts_s' && !isAcross(n));
   if (named.length > ROLES_MOST) err('roles', `kind.too-many: ${named.length} roles; an activity has at most ${ROLES_MOST}`);
   for (const n of named) if (n.length > ROLE_NAME_MOST) err(`roles.${n.slice(0, ROLE_NAME_MOST)}…`, `a role's name is a short plain word, ${ROLE_NAME_MOST} letters at most`);
   for (const [name, r] of Object.entries(table)) {
     if (name === 'now') continue; // the activity's now line, a member of this section (below), never a role
+    if (isAcross(name)) { // #11932: two of its members need the ground between them free; a role may have the name
+      if (r !== true) err('roles.across', 'true, or left out');
+      continue;
+    }
     if (name === 'lasts_s') { // #6481: how long a proposal of this activity lasts, s (else 60; 180 with a shape), never a role
       if (!(isInt(r) && r > 0)) err('roles.lasts_s', 'how long a proposal lasts: a whole number of seconds above zero');
       continue;
@@ -1469,7 +1544,7 @@ function roles(entry, err) {
     if (r.leads !== undefined) {
       if (!Array.isArray(r.leads) || !r.leads.length) err(`${p}.leads`, 'a list of this kind\'s other roles, never empty');
       else r.leads.forEach((n, i) => {
-        if (typeof n !== 'string' || n === name || n === 'now' || n === 'lasts_s' || !(n in table) || r.leads.indexOf(n) < i) err(`${p}.leads.${i}`, 'names another role of this kind, once');
+        if (typeof n !== 'string' || n === name || n === 'now' || n === 'lasts_s' || isAcross(n) || !(n in table) || r.leads.indexOf(n) < i) err(`${p}.leads.${i}`, 'names another role of this kind, once');
       });
     }
     // #10932: what an act's step may offer whoever holds this role, and whose; without it nothing is ever offered here.
@@ -1626,7 +1701,13 @@ const isArg = v => isObj(v) && Object.keys(v).length === 1 && typeof v.arg === '
 
 function form(f, path, ctx, err) {
   if (!isObj(f)) { err(path, 'a form is an object'); return; }
-  only(f, ['who', 'starts', 'takes', 'needs', 'steps', 'effects', 'hatch', 'ends'], path, err);
+  only(f, ['who', 'starts', 'takes', 'needs', 'steps', 'effects', 'hatch', 'ends', 'either_way'], path, err);
+  // #11808: a way with two ends (a bridge) is walked from the end its walker comes to, out at the other.
+  if (f.either_way !== undefined) {
+    const ends = Array.isArray(f.steps) ? f.steps : [], walk = (s) => isObj(s) && s.step === 'walk_to' && typeof s.point === 'string';
+    if (f.either_way !== true) err(`${path}.either_way`, 'true, or left out');
+    else if (ends.length !== 2 || !ends.every(walk) || ends[0].point === ends[1].point) err(`${path}.either_way`, 'only an act of two walks, to one end of the thing and to the other');
+  }
   if (f.hatch !== undefined) hatch(f, path, ctx, err);
   // #6929: `ends` says this form ends the thing's activity: the world tells every holder of a role why (these words, by
   // key) and that its next command is its leave. Only an entry whose roles are its links has members to tell.
@@ -1929,7 +2010,9 @@ function form(f, path, ctx, err) {
     }
     else if (e.change === 'transfer') {
       only(e, ['change', 'field', 'from', 'into', 'into_field', 'amount', 'event'], p, err);
-      if (ctx.state[e.field]?.type !== 'int') err(`${p}.field`, 'names an int state field of this kind; both ends move that field');
+      // The rules' own ends (#7264, #11954): the source is an int; what lands may land in a timed value, soil that dries.
+      const dries = ctx.state[e.field]?.type === 'timed' && e.into === 'this' && isArg(e.from) && !('into_field' in e);
+      if (ctx.state[e.field]?.type !== 'int' && !dries) err(`${p}.field`, 'names an int state field of this kind; both ends move that field (a timed one only takes: from a thing argument, into "this")');
       // #8854: `{"held": <kind>}`, out of what the actor holds of a kind, into this thing. A leave (a form that takes the
       // actor out of one role) holding none moves nothing; any other form says it needs one held, so that holding none
       // is refused in words before anything is done.
@@ -1954,7 +2037,7 @@ function form(f, path, ctx, err) {
         else if (ctx.state[e.field]?.type === 'int' && ctx.state[e.field].unit !== ctx.state[e.into_field].unit) err(`${p}.into_field`, `"${e.field}" and "${e.into_field}" are of different units`);
       } else if (e.from === 'this' && e.into === 'this') err(`${p}.into`, 'the same thing as from: name the field it lands in with into_field');
       if (isArg(e.amount)) arg(e.amount, `${p}.amount`, ['count']);
-      else if (e.amount === 'room') { if (e.into === 'this' && ctx.state[lands]?.type === 'int' && !isInt(ctx.state[lands].max)) err(`${p}.amount`, `"room" fills to the field's max; "${lands}" has none`); }
+      else if (e.amount === 'room') { if (e.into === 'this' && (dries || ctx.state[lands]?.type === 'int') && !isInt(ctx.state[lands].max)) err(`${p}.amount`, `"room" fills to the field's max; "${lands}" has none`); }
       else if (!(isInt(e.amount) && e.amount > 0)) err(`${p}.amount`, 'a whole number above zero, a count argument, or "room"');
     } else if (e.change === 'add') {
       only(e, ['change', 'field', 'by', 'event'], p, err);

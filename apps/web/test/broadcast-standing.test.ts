@@ -248,7 +248,7 @@ for (const daylight of [0, .8]) for (const stories of [false, true]) test(`an id
 });
 
 test('a Soul who begins something late in its turn at night stays, but not on one framing past 28 s after the last cut', async () => {
-  // it stands idle on screen from 14 s and paints from 27.5 s: shown to 51.5 s, 37.5 s in all
+  // it stands idle on screen from 14 s, is shown from another side at 26 s (STILL_HOLD) and paints from 27.5 s: shown to 51.5 s, 37.5 s in all
   const g = globalThis as unknown as { Worker?: unknown; location?: unknown; window?: unknown }, was = g.location; g.Worker ??= class { addEventListener() {} postMessage() {} terminate() {} }; g.window ??= globalThis;
   g.location = { search: '?shots=timetable', pathname: '/w/test/', href: 'http://127.0.0.1/w/test/' };
   const { PROGRAMME } = await import('../src/camera/broadcast-programme.ts'), hold = PROGRAMME.hold;
@@ -264,17 +264,45 @@ test('a Soul who begins something late in its turn at night stays, but not on on
       for (; now < 60; now += .1) { film = now;
         const shot = c.sample({ v2_b_1: at([0, 0, 0], now >= 27.5 ? 'paint' : 'idle') }, records, scene, 100 + now * 20, .05, 16 / 9, now, .1), k = (c as unknown as { choice: { kind: string } | null }).choice;
         if (k?.kind !== 'subjects' || !shot?.pose) { if (from > 0 && !(to > 0)) to = now; continue; } if (!(from > 0)) from = now; if (to > 0) continue;
-        const a = Math.atan2(shot.pose.position[2], shot.pose.position[0]); if (now < from + 24) side = a; else turned = Math.max(turned, Math.abs(Math.atan2(Math.sin(a - side), Math.cos(a - side))));
+        // (how far it turns at a cut)
+        const a = Math.atan2(shot.pose.position[2], shot.pose.position[0]); if (side === side) turned = Math.max(turned, Math.abs(Math.atan2(Math.sin(a - side), Math.cos(a - side)))); side = a;
       }
       const say = `${own ? 'as it is' : 'no angle of its own'}: on screen ${from.toFixed(1)} to ${to.toFixed(1)} s, fresh angles asked at ${asked.map((t) => t.toFixed(1))}, turned ${turned.toFixed(2)}`;
-      assert.ok(from < 14.3 && to > 51 && to < 52, say); assert.ok(asked.some((t) => t > 27.5 && t <= from + 28.4), say); assert.ok(turned > .3, say);
+      assert.ok(from < 14.3 && to > 51 && to < 52, say); const cuts = [from, ...asked.filter((t) => t < to), to]; // (the view after it is short, and they are back within the minute)
+      assert.ok(cuts.every((t, i) => !i || t - cuts[i - 1] <= 28.4), say); assert.ok(asked.length && turned > .3, say);
     }
   } finally { (PROGRAMME as { hold: number }).hold = hold; g.location = was; }
 });
 
 test('a Soul filmed since the day who begins something and is still on screen at dusk has the day\'s hold, not one more', () => {
+  // (somebody is near the view by then: one with nobody there is no scene while a Soul does something)
   const L: Landmark[] = [{ id: 'v', label: 'V', p: [35, 20, 35], target: [200, 1, 0] }];
   for (let seed = 1; seed <= 10; seed++) { const d = new WorldDirector(seed, { cast: true }), out: [number, string][] = [];
-    for (let t = 0; t < 60; t += .25) { const c = d.choose({ bodies: [body('a', 0, 0, t >= 10 ? 'paint' : 'idle')], speaking: new Map(), now: t, landmarks: L, daylight: t < 23 ? .8 : 0 }), k = c?.kind === 'subjects' ? c.focus : 'view'; if (out.at(-1)?.[1] !== k) out.push([t, k]); }
+    for (let t = 0; t < 60; t += .25) { const c = d.choose({ bodies: [body('a', 0, 0, t >= 10 ? 'paint' : 'idle')], speaking: new Map(), now: t, landmarks: t < 15 ? L : L.map(l => ({ ...l, target: [10, 1, 0] as const })), daylight: t < 23 ? .8 : 0 }), k = c?.kind === 'subjects' ? c.focus : 'view'; if (out.at(-1)?.[1] !== k) out.push([t, k]); }
     assert.deepEqual(out.slice(0, 2), [[0, 'a'], [24, 'view']], `seed ${seed}: ${out.join(' | ')}`); }
+});
+
+test('#12020: a view on screen while somebody is at work stays there to its end, also when it is offered no more; the tour goes nowhere else', async () => {
+  const view = (id: string, x: number, z: number) => ({ id, label: id, p: [x + 25, 20, z + 25] as P, target: [x, 1, z] as P }); let shots = 0;
+  for (let seed = 1; seed <= 6; seed++) {
+    const b = new WorldBroadcast({ ...fakeStage(), views: () => new Promise(() => {}) } as never, seed), inner = b as unknown as { choice: { kind: string; since: number; landmark?: { id: string } } | null }; let gone = false, last = -1;
+    // (its Souls move on a second after it came: the group has another name then)
+    b.hints = () => ({ soulEntity: () => null, eden: false, daylight: .8, views: [view('empty-house', 150, 150), view('street', -160, 90), ...(gone ? [view('yard-2', 12, 0)] : [view('yard', 0, 0)])], holding: () => new Set(Math.floor(film) % 35 < 20 ? ['soul0', 'soul1'] : []) }) as never;
+    await loaded(); const c = cast([[0, 0, 0], [2, 0, 0], [6, 0, 5]], []);
+    for (let t = 0; t < 200; t += .1) { film = t; const s = b.sample(c.frame, c.records, scene as never, 100 + Math.round(t * 20), .05, 16 / 9, t, .016), k = inner.choice, on = k?.kind === 'landmark' ? k : null, m = /tour:[^:]*:(.*)$/.exec(s?.shot ?? '')?.[1];
+      gone = !!on && on.landmark!.id === 'yard' && t - on.since > 1; if (!on || t < 40 || !m) continue;
+      if (on.since !== last) { last = on.since; shots++; } assert.equal(m, on.landmark!.id, `seed ${seed}, ${t.toFixed(1)} s, ${(t - on.since).toFixed(1)} s into the view`); }
+  }
+  assert.ok(shots >= 6, 'views looked at: ' + shots);
+});
+
+test('#10945: while two carry, a view is the one with Souls near it, whatever the tour would draw next', async () => {
+  const view = (id: string, x: number, z: number) => ({ id, label: id, p: [x + 25, 20, z + 25] as P, target: [x, 1, z] as P });
+  for (let seed = 1; seed <= 6; seed++) {
+    const b = new WorldBroadcast({ ...fakeStage(), views: () => new Promise(() => {}) } as never, seed), seen = new Set<string>(); let near = 0;
+    b.hints = () => ({ soulEntity: () => null, eden: false, daylight: .8, views: [view('empty-house', 150, 150), view('yard', 0, 0), view('street', -160, 90)], holding: () => new Set(Math.floor(film) % 35 < 20 ? ['soul0', 'soul1'] : []) }) as never;
+    await loaded(); const c = cast([[0, 0, 0], [2, 0, 0], [6, 0, 5]], []);
+    for (let t = 0; t < 200; t += .1) { film = t; const s = b.sample(c.frame, c.records, scene as never, 100 + Math.round(t * 20), .05, 16 / 9, t, .016); const m = /tour:.*:(empty-house|yard|street)/.exec(s?.shot ?? ''); if (m && t > 40) { seen.add(m[1]); near++; } }
+    assert.ok(near > 0, `seed ${seed}: no view at all`); assert.deepEqual([...seen], ['yard'], `seed ${seed}`);
+  }
 });

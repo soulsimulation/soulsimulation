@@ -41,14 +41,14 @@ test('in the library a floor is found where two feet stand on one, and nowhere e
     const feet = new Set(bodySlotsOf({ ...e, points: {} }).flatMap((p) => p.posture === 'sit' && p.feet !== undefined ? [p.feet] : []));
     return feet.size ? [[e.kind, [...feet]]] : [];
   }).sort();
-  assert.deepEqual(found, [['eden:locomotive', [750]], ['eden:motorboat', [400]], ['eden:narrowboat', [730]], ['eden:open_bus', [620]], ['eden:open_car', [380]], ['eden:rail_wagon', [510]],
-    ['eden:round_carpet', [15]], ['eden:rowing_punt', [125]], ['eden:sailboat', [730]], ['eden:tram_stop', [230]]]);
+  assert.deepEqual(found, [['eden:canoe', [81, 156]], ['eden:family_car', [330]], ['eden:locomotive', [750]], ['eden:motorboat', [400]], ['eden:narrowboat', [730]], ['eden:open_bus', [620]], ['eden:open_car', [380]], ['eden:rail_wagon', [510]],
+    ['eden:round_carpet', [15]], ['eden:rowing_boat', [105, 106, 104]], ['eden:rowing_punt', [125]], ['eden:sailboat', [730]], ['eden:tram_stop', [230]]]);
 });
 
 const lib = new MaterialLib(), down = new THREE.Vector3(0, -1, 0);
 /** How high the page draws something flat under both feet of whoever sits at `at`, mm: rays onto what it builds of the shape, from just over the seat. */
 function drawnUnder(shape: { round?: number; shapes: any[] }, at: readonly number[], yaw = 0): number {
-  const flat = shape.shapes.filter((s) => ['box', 'rbox', 'cyl', 'extrude'].includes(s.kind) && !s.role && !s.when && !s.pitch && !s.roll); if (!flat.length) return 0;
+  const flat = shape.shapes.filter((s) => ['box', 'rbox', 'cyl', 'extrude', 'lathe'].includes(s.kind) && !s.role && !s.when && !s.pitch && !s.roll); if (!flat.length) return 0;
   const m = shapeInMetres({ round: shape.round, shapes: flat }), args = parseKitArgs({ shapes: m.shapes, ...(m.round === undefined ? {} : { round: m.round }) }); assert.ok(args.success);
   const kit = buildKit(args.data, { materials: lib, tint: (_k, f) => f }), a = yaw / 1000 * Math.PI / 180, ray = new THREE.Raycaster(); kit.updateMatrixWorld(true);
   return Math.min(...[380, 480].flatMap((ahead) => [-130, 130].map((aside) => {
@@ -56,11 +56,11 @@ function drawnUnder(shape: { round?: number; shapes: any[] }, at: readonly numbe
     return Math.round((ray.intersectObject(kit, true)[0]?.point.y ?? 0) * 1000);
   })));
 }
-test('the floor of every seat in the library is where the page draws it', () => {
+test('the floor of every seat in the library is where the page draws it, a round one to 5 mm (it is drawn in flat pieces)', () => {
   const off: string[] = []; let seats = 0;
   for (const e of all) if (e.owner === 'thing' && e.slots && e.looks?.shape?.shapes) for (const p of bodySlotsOf({ ...e, points: {} })) if (p.posture === 'sit') {
     seats++; const at = p.row.slice(1, 4), drawn = drawnUnder(e.looks.shape as { shapes: any[] }, at, p.row[4]), reach = drawn >= at[1] - 600 && drawn > 0 ? Math.min(drawn, at[1] - 20) : undefined;
-    if ((p.feet ?? 0) !== (reach ?? 0)) off.push(`${e.kind} ${p.row[0]}: seat ${at[1]}, feet ${p.feet}, drawn ${drawn}`);
+    if (Math.abs((p.feet ?? 0) - (reach ?? 0)) > (e.looks.shape.shapes.some((s: { kind?: unknown }) => s.kind === 'lathe') ? 5 : 0)) off.push(`${e.kind} ${p.row[0]}: seat ${at[1]}, feet ${p.feet}, drawn ${drawn}`);
   }
   assert.ok(seats > 100); assert.deepEqual(off, []);
 });
@@ -103,6 +103,24 @@ test('a floor cut to an outline is one, and what may not be there or is not whol
   const drum = { kind: 'cyl', at: [0, 300, 400], r: 500, h: 100 };
   assert.equal(feet([drum]), 350); assert.equal(feet([{ ...drum, arc: 180_000 }]), undefined);
   assert.equal(feet([{ ...drum, r2: 100 }]), undefined, 'narrow at the top'); assert.equal(feet([{ ...drum, r: 100, r2: 500 }]), 350);
+});
+
+test('#11662: a round hull is stood on inside, not on its keel nor on its side', () => {
+  const hull = { kind: 'lathe', at: [0, 0, 0], profile: [[0, 0], [320, 20], [460, 300], [500, 500], [450, 500], [410, 300], [280, 110], [0, 100]], scale: [2000, 1000, 3000] };
+  assert.equal(feet([hull]), 105); assert.equal(feet([{ ...hull, at: [0, 50, 0] }]), 155);
+  assert.equal(feet([{ ...hull, scale: [700, 1000, 1400] }]), undefined, 'where its side rises steeply under a foot'); assert.equal(feet([{ ...hull, scale: [500, 1000, 500] }]), undefined, 'nor beside it');
+  assert.equal(feet([hull, box([0, 180, 400], [600, 40, 600])]), 200, 'boards laid in it are higher');
+  for (const profile of [undefined, 'deep', [[0, 0], 7], [[0, 0], [300, Number.NaN]]]) assert.equal(feet([{ ...hull, profile }]), undefined);
+});
+
+test('#11662: a flat hull, a round hull, a chair on a sloping lawn: the feet rest on what is drawn under them, or on nothing of the thing', () => {
+  const at = { ...seat, at_mm: [0, 450, 0] }, walls = [box([-560, 250, 0], [80, 500, 2400]), box([560, 250, 0], [80, 500, 2400])];
+  const legs = [-200, 200].flatMap((x) => [-200, 200].map((z) => box([x, 215, z], [50, 430, 50]))), chair = [box([0, 440, 0], [460, 20, 460]), box([0, 700, -220], [460, 500, 30]), ...legs];
+  const rows: [string, unknown[], number | undefined][] = [
+    ['a flat hull', [box([0, 60, 0], [1200, 60, 2400]), ...walls], 90],
+    ['a round hull', [{ kind: 'lathe', at: [0, 0, 0], profile: [[0, 0], [500, 300], [500, 500], [450, 500], [280, 110], [0, 100]], scale: [2000, 1000, 3000] }], 105],
+    ['a chair', chair, undefined], ['a chair on a lawn that slopes', [...chair, box([0, -20, 0], [4000, 40, 4000], { pitch: 10_000 })], undefined]];
+  for (const [what, shapes, floor] of rows) for (const yaw_mdeg of [0, 180_000]) assert.equal(feet(shapes, { ...at, yaw_mdeg } as typeof seat), floor, `${what}, facing ${yaw_mdeg / 1000}`);
 });
 
 test('a contact point says it first, and a shape with faults in it is no floor', () => {

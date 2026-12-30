@@ -2,8 +2,33 @@
   "format": "souls-entry/1",
   "kind": "eden:dry_bush",
   "owner": "thing",
+  "geometry": {"bounds_mm": [1004, 1248, 1322], "solids_mm": [[0, 0, 300, 300, 0, 0, 700]]},
   "motion": { "how": "fixed" },
   "loose": { "ever": true },
+  "looks": {
+    "model": "look:dry_bush",
+    "shape": {
+      "round": 0,
+      "palette": {"leaf":"#9a9070","leaf2":"#8a8462"},
+      "tags": ["plant","bush","scrub"],
+      "shapes": [
+        {"kind":"sphere","at":[0,280,0],"r":420,"segments":5,"tint":"leaf","scale":[1200,700,1000],"yaw":22918,"pitch":-20626,"roll":-16043,"collide":false},
+        {"kind":"cone","at":[0,213,446],"r":110,"h":950,"segments":3,"tint":"leaf","pitch":69958,"yaw":0,"collide":false},
+        {"kind":"cone","at":[302,370,-330],"r":110,"h":1100,"segments":3,"tint":"leaf2","pitch":54488,"yaw":137510,"collide":false},
+        {"kind":"cone","at":[-392,536,34],"r":110,"h":1250,"segments":3,"tint":"leaf2","pitch":39018,"yaw":275020,"collide":false},
+        {"kind":"cone","at":[151,485,115],"r":110,"h":950,"segments":3,"tint":"leaf","pitch":23549,"yaw":412530,"collide":false},
+        {"kind":"cone","at":[-90,239,-509],"r":110,"h":1100,"segments":3,"tint":"leaf2","pitch":69958,"yaw":550039,"collide":false},
+        {"kind":"cone","at":[-273,413,429],"r":110,"h":1250,"segments":3,"tint":"leaf2","pitch":54488,"yaw":687549,"collide":false},
+        {"kind":"cone","at":[289,419,-78],"r":110,"h":950,"segments":3,"tint":"leaf","pitch":39018,"yaw":825059,"collide":false},
+        {"kind":"cone","at":[-195,554,-101],"r":110,"h":1100,"segments":3,"tint":"leaf2","pitch":23549,"yaw":962569,"collide":false},
+        {"kind":"cone","at":[202,264,551],"r":110,"h":1250,"segments":3,"tint":"leaf2","pitch":69958,"yaw":1100079,"collide":false},
+        {"kind":"cone","at":[147,326,-357],"r":110,"h":950,"segments":3,"tint":"leaf","pitch":54488,"yaw":1237589,"collide":false},
+        {"kind":"cone","at":[-313,477,147],"r":110,"h":1100,"segments":3,"tint":"leaf2","pitch":39018,"yaw":1375099,"collide":false},
+        {"kind":"cone","at":[238,623,75],"r":110,"h":1250,"segments":3,"tint":"leaf2","pitch":23549,"yaw":1512609,"collide":false},
+        {"kind":"cone","at":[-224,213,-386],"r":110,"h":950,"segments":3,"tint":"leaf","pitch":69958,"yaw":1650118,"collide":false}
+      ]
+    }
+  },
   "text": {
     "card": "A low dry bush, more twigs than leaves.",
     "plant": "plant",
