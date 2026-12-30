@@ -15867,7 +15867,10 @@ pub fn start<S: Storage + 'static>(
         }
     }
     let ticks = i64::try_from(cfg.tick.as_micros()).unwrap_or(50_000).max(1);
-    if last.zip(asks_at).is_none_or(|(end, at)| (end - at).saturating_mul(ticks) > ASKS_OLD) {
+    if last
+        .zip(asks_at)
+        .is_none_or(|(end, at)| (end - at).saturating_mul(ticks) > ASKS_OLD)
+    {
         asks.clear();
     }
     // souls#7956: timers a checkpoint carried on nodes since gone (a restart once left their index empty, so a later
