@@ -21,6 +21,7 @@
 import * as THREE from 'three';
 import { GRADE_A } from '../../atmosphere/grade.ts';
 import type { Daylight } from '../../daylight.ts';
+import { stillMap } from '../SunShadowCache.ts';
 import { floorSeen, HALL_DEEP, HALL_GLSL, planHall, LOOKS, outline, outlineGlsl, SEEN, onDome, onWalls, SUM_SHELL_GLSL, thickPanes, upFor, WALL_GLSL, WAYS, type HallPlan } from './hall-light.ts';
 import { groundUniforms } from './ground/surface.ts';
 import { plainly, programsThere, type Whole } from './first-picture.ts';
@@ -809,12 +810,12 @@ export class GroundLight {
   /** The tone curve the materials wear, to be undone (groups/tone.ts). */
   tone = { curve: 'page', veil: 0 };
   private relight({ renderer, scene, light, lamps, tuning }: GroundLightNow) {
-    const u = this.shine.uniforms, { x, z } = this.seen.place, { sun, baked, hemi } = light, moving = sun.shadow.map?.depthTexture ?? null, still = baked?.shadow.map?.depthTexture ?? null;
+    const u = this.shine.uniforms, { x, z } = this.seen.place, { sun, baked, hemi } = light, moving = sun.shadow.map?.depthTexture ?? null, kept = stillMap(baked), still = kept?.map?.depthTexture ?? null;
     u.uColour.value = this.seen.colour.texture; u.uGround.value = this.seen.ground.texture; u.uMin.value.set(x - tuning.across / 2, z - tuning.across / 2); u.uAcross.value = tuning.across;
     u.uNeutral.value = this.tone.curve === 'neutral' ? 1 : 0; u.uVeil.value = this.tone.veil;
     const up = toSun.copy(sun.position).sub(sun.target.position).normalize().y;
     (u.uSun.value as THREE.Color).copy(sun.color).multiplyScalar(moving && sun.intensity > 0.01 ? sun.intensity * Math.max(0, up) : 0);
-    u.tMoving.value = moving; u.tStill.value = still ?? moving; u.uMoving.value = sun.shadow.matrix; u.uStill.value = still ? baked!.shadow.matrix : sun.shadow.matrix;
+    u.tMoving.value = moving; u.tStill.value = still ?? moving; u.uMoving.value = sun.shadow.matrix; u.uStill.value = still ? kept!.matrix : sun.shadow.matrix;
     const map = scene.environment as (THREE.CubeTexture & { isPMREMTexture?: boolean }) | null, sky = map?.isPMREMTexture ? map : null;
     u.uSky.value = sky; u.uSkyLod.value = sky ? sky.mipmaps.length - 1 : 0; u.uSkyPower.value = sky ? Math.PI * scene.environmentIntensity : 0;
     (u.uPlainSky.value as THREE.Color).copy(hemi.color).multiplyScalar(hemi.intensity);
