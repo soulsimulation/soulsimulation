@@ -101,6 +101,10 @@ export const bikesReady = (): Promise<void> => bikesAsked ??= import('./bicycle.
 let keysHand: typeof import('./piano-hands.ts').posePianoHand | undefined, keysAsked: Promise<void> | undefined;
 export const keysReady = (): Promise<void> => keysAsked ??= import('./piano-hands.ts').then((m) => { keysHand = m.posePianoHand; }, () => {});
 
+/** #11834: so is the stroke of a rally (stroke.ts), fetched as somebody stands ready for the ball: until it is here they stand at rest. */
+let strokes: typeof import('./stroke.ts') | undefined, strokesAsked: Promise<void> | undefined;
+export const strokeReady = (): Promise<void> => strokesAsked ??= import('./stroke.ts').then((m) => { strokes = m; }, () => {});
+
 /** #11483: how a held guitar or bass is played (held-strum.ts). take-replay.ts fetches it once a body has one in its hand, before
  *  it plays, so no page waits for it to show its first picture. Until it is here the instrument is only held. */
 let strums: typeof import('./held-strum.ts') | undefined;
@@ -280,6 +284,8 @@ export type View = {
   /** The activity an overlay (eat / serve) is layered on (engine human.baseActivity). */
   base: string;
   carryWeight?: number;
+  stroke?: SampledHuman['stroke'];
+  strokeProp?: THREE.Group;
   pedals?: SampledHuman['pedals'];
   rounds?: Rounds;
   under?: Unders;
@@ -476,7 +482,7 @@ export type Diag = {
   handGame?: HandGameDiag;
 };
 /** Where an arm's target came from: the world's hand points, or private frame/balance contacts. */
-type Source = 'hands' | 'frame' | 'expression' | 'water' | 'carry' | null;
+type Source = 'stroke' | 'hands' | 'frame' | 'expression' | 'water' | 'carry' | null;
 /** Seconds a carried thing's hand takes to come up to the carry point once it is held. */
 const CARRY_EASE = 0.4;
 /** #8653: a seated body holds a thing this far above where it took it from, m, while that place is this near, m (a listed
@@ -514,6 +520,8 @@ export type SampledHuman = {
   stoop?: Stoop;
   /** Engine hand points (take field `hands`): arms, posture and held items follow them as in the lab. */
   hands?: Hands;
+  /** Observed exchange. Signed seconds from contact, or empty while ready. */
+  stroke?: { seconds?: number };
   /** #11076: the round thing each hand is on (world m), if it is on one. */
   rounds?: Rounds;
   /** The underside of the flat piece each hand is on in a carry (world m), for a hand that holds it up from below. */
@@ -1073,7 +1081,7 @@ export class HumanViews {
       v.shoreTime = f.shoreTime;
       v.waterTransition = f.waterTransition;
       v.base = base;
-      v.carryWeight = f.carryWeight; v.stoop = f.stoop; v.pedals = f.pedals; v.rounds = f.rounds; v.under = f.under;
+      v.carryWeight = f.carryWeight; v.stoop = f.stoop; v.pedals = f.pedals; v.rounds = f.rounds; v.under = f.under; if (v.stroke = f.stroke) void strokeReady();
       v.on = f.on;
       v.frame = frameCtx(f.on, act, (id) => parts[id], this.climbs);
       v.holdLine = f.holdLine; v.holdTime = f.holdTime;
@@ -1371,7 +1379,7 @@ export class HumanViews {
     // Entry 7 (frisbee clear-v1): the arms lower out of the game on its own recorded clock; idle variety fades in under them
     const gameBlend = v.game?.flightPolicy === 'clear-v1' ? gameArmBlend(v.game, v.gameTick ?? 0, v.gameDt ?? .05) : 1;
     const gameShare = v.activity === 'idle' || v.game?.flightPolicy !== 'clear-v1' ? 1 : 1 - gameBlend;
-    const idleFree = (recordedPress || waveActive || v.activity === 'idle' || gameBlend < 1 || carryIdle || reachOpen > 0 || GAIT_ACTS.has(v.activity) || singFade > 0) && b.sitW === 0 && (!engineHands || carryIdle) && (freeBody || carryIdle) && !lib.cur && !lib.posture && !lib.fromGround;
+    const idleFree = !v.stroke && (recordedPress || waveActive || v.activity === 'idle' || gameBlend < 1 || carryIdle || reachOpen > 0 || GAIT_ACTS.has(v.activity) || singFade > 0) && b.sitW === 0 && (!engineHands || carryIdle) && (freeBody || carryIdle) && !lib.cur && !lib.posture && !lib.fromGround;
     const idleHandoff = singFade > 0 ? singFade : 1;
     v.idleLast = idleHandoff;
     // Idle variety (Idle_Neutral, fold arms, look around) fades in from when the body came to rest: switched on at full
@@ -1543,11 +1551,14 @@ export class HumanViews {
     const lean = Math.min(Math.max(REACH_LEAN_MAX, ...leans.map((l) => l.bend)), Math.max(...SIDES.map((hand) => bendOf(leans, hand)))), leanTurn = leans.reduce((sum, l) => sum + (l.hand === 'left' ? 1 : -1) * l.turns * reachTurn(l.bend), 0);
     // (a walk draws no activity's frame: the reach's own small lean straightens here too)
     const leanLeft = v.activity !== 'reach' && !own && leans.length ? REACH_LEAN * Math.max(...leans.map((l) => l.k)) : 0;
+    if (v.strokeProp) v.strokeProp.visible = false;
     if (!(v.pedals || lean > 0 || down > 0 || leanLeft > 0 || v.formPress || footFit || freeFootFit || runFallback || waterFrom || water || expression || Math.abs(gaze) > 1e-5 || sitW > 0 || warmW > 0 || hasHands || posed || gait || fp || act || lib.cur || lib.prev || lib.talk || wantProp || canonicalHeld || handGame || floorTransition || freeStandingContacts)) return;
     for (const s of v.saved) { s.p.copy(s.o.position); s.q.copy(s.o.quaternion); }
     v.layered = true;
     const faces = () => { _fwd.set(Math.cos(yaw), 0, Math.sin(yaw)); _right.set(-Math.sin(yaw), 0, Math.cos(yaw)); }; // engine yaw 0 faces +x; holder.rotation.y = -yaw
     faces(); // #9684: and again after each pose worked out apart (below), which is of a body that may have faced elsewhere
+    const struck = v.stroke && freeStandingContacts && !canonicalHeld && !act?.hands && !waveActive ? strokes?.drawStroke(v, h, treadOf) : undefined;
+    if (struck) { v.diag = diagOf(v, null, '', { ...pz, ...struck.bent }, struck.targets, 'stroke', null); return; }
     const seatClip = this.libraryBody(v, lib, curW, prevW, talkW, yaw, libShare > 0 && lib.fade < 1 && lib.cur?.pick.body === 'seat');
     const seatHands = seatClip || !!v.seatSample && (lib.cur?.pick.body === 'seat' || lib.prev?.pick.body === 'seat');
     h.updateMatrixWorld(true);

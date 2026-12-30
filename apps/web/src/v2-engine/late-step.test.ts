@@ -2,7 +2,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { setCarryHeading } from './carry-heading.ts';
-import { CATCH_UP, caughtUp, lateStep, toItsLanding, toItsSeat } from './late-step.ts';
+import { CATCH_UP, caughtUp, lateStep } from './late-step.ts';
+import { toItsLanding, toItsSeat } from './seat-ways.ts';
 import { motionAt, positionAt, TICK_US, type Body, type WorldSample } from './takes.ts';
 
 const S = 1_000_000, V = 1400;

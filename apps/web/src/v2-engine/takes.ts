@@ -43,6 +43,7 @@ export type Turn = { at: number; from: number; to: number };
 export type StandingFacing = { at: number; heading: number | null; from: number };
 /** One Soul's body as the chunks need it. */
 export type Body = {
+  exchanges?: { at: number; host: string; other: string; ready: boolean; count: number; yaw: number; contact?: number; arriving?: number }[];
   /** The take's entity id. */
   entity: string;
   /** The v2 body node it draws (an aimed gesture names its target by it). */
@@ -490,7 +491,7 @@ function carryTurns(b: Pick<Body, 'entity' | 'samples' | 'heading' | 'turns' | '
 
 /** The newest sample at or before t (its index; -1 where there is none). Some 80 s of samples are kept of a body, and each tick of
  *  a chunk asks this several times: found by halves, never by going through them. */
-export function newestAt(samples: readonly WorldSample[], t: number): number {
+export function newestAt(samples: readonly { at: number }[], t: number): number {
   let lo = 0, hi = samples.length;
   while (lo < hi) { const mid = (lo + hi) >> 1; if (samples[mid].at <= t) lo = mid + 1; else hi = mid; }
   return lo - 1;
@@ -725,6 +726,7 @@ export function chunkOf(bodies: readonly Body[], fromTick: number, frame: Frame,
     const own = arrivals(b), carry = carryTurns(b, carryHeading, own, fromTick * TICK_US, endUs, frame.drawnTo), arriving = carry.begun.length ? [...own, ...carry.begun] : own;
     const handoffAt = facingHandoffs(b.samples, b.heading, b.turns, b.standing, b.seatMoves, fromTick * TICK_US, arriving, b.holdClimbs ? [...carry.ended, ...standsAfter(b.holdClimbs)] : carry.ended);
     const lows = lowsOf(b, fromTick * TICK_US, endUs, frame.drawnTo); let lowKey = 'null';
+    let exchangeAt: number | undefined;
     let baseActivity: string | null | undefined;
     let activity = '', speedQ: number | null = -1, heading = b.heading, p: [number, number, number] = b.samples[0].p;
     let pressKey: string | undefined, pointKey: string | undefined, touchKey: string | undefined, otherKey: string | undefined, takenKey: string | undefined, reachKey: string | undefined, seatMoveKey: string | undefined, spanKey: string | undefined, gestureHand: 'left' | 'right' | null | undefined, loopHand: 'left' | 'right' | null | undefined, moveHand: 'left' | 'right' | null | undefined;
@@ -773,7 +775,13 @@ export function chunkOf(bodies: readonly Body[], fromTick: number, frame: Frame,
       // never a guess from ids. Dancers on one beat need none to stay in step: each is drawn on the world's beat (`onBeat`).
       const nextPartner = g && !g.hold && other ? other.entity : null;
       if (k < ticks && nextPartner !== (partner ?? null)) { changes.push([k, b.entity, 'partner', nextPartner]); partner = nextPartner; }
-      const press = pressAt(b.gestures, t), nextPress = JSON.stringify(press);
+      const rec = b.exchanges?.[newestAt(b.exchanges, t)];
+      const exchange = rec?.other && atSlotAt(b.samples,t) && !walking && !holdLineAt(b.holdClimbs,t) ? rec : undefined;
+      // A swing without a fixed hand target uses the recorded stroke. Other presses
+      // and any explicit world contacts retain ownership of the arm.
+      const presses = pressAt(b.gestures, t);
+      const keep = exchange ? presses?.filter(p => p.at || !b.gestures?.some(m => m.swing && m.start === p.start)) : presses;
+      const press = keep?.length ? keep : null, nextPress = JSON.stringify(press);
       const point = pointAimAt(b.gestures, t), nextPoint = JSON.stringify(point);
       if (k < ticks && nextPoint !== pointKey) { changes.push([k, b.entity, 'pointAim', point]); pointKey = nextPoint; }
       if (k < ticks && nextPress !== pressKey) { changes.push([k, b.entity, 'formPress', press]); pressKey = nextPress; }
@@ -808,13 +816,17 @@ export function chunkOf(bodies: readonly Body[], fromTick: number, frame: Frame,
       const own = seatMoveRec(b.seatMoves, t), move = holdLine && !own?.climbed ? null : seatOf(b, own), nextMove = JSON.stringify(move);
       if (k < ticks && nextMove !== seatMoveKey && (move !== null || seatMoveKey !== undefined)) { changes.push([k, b.entity, 'seatMove', move]); seatMoveKey = nextMove; }
       // #5624: the newest one-off gesture, so the page draws its age and its return from the record and the clock only
-      const span = gestureSpanRec(b.gestures, t, (node) => byNode.get(node)?.entity), nextSpan = JSON.stringify(span);
+      const span = gestureSpanRec(exchange ? b.gestures?.filter((x) => !x.swing || x.press?.at) : b.gestures, t, (node) => byNode.get(node)?.entity), nextSpan = JSON.stringify(span);
       if (k < ticks && nextSpan !== spanKey && (span !== null || spanKey !== undefined)) { changes.push([k, b.entity, 'gestureSpan', span]); spanKey = nextSpan; }
       const held = holdState(b, byNode, t), nextHold = held ? JSON.stringify(held) : null;
       if (k < ticks && nextHold !== (hold ?? null)) { changes.push([k, b.entity, 'handHold', held]); hold = nextHold; }
       // E205: on a ladder and just off it, the drawing turns to face it and back (climbHeading)
       const climbed = turned.length && !seatHere ? climbHeading(turned, b.samples, t, b.heading, drawn) : null;
-      track.push([k, Math.round(p[0]), Math.round(p[1]), Math.round(p[2]), Math.round((climbed ?? drawn) * ANG_Q)]);
+      if (k < ticks && exchangeAt !== exchange?.at) {
+        exchangeAt = exchange?.at;
+        changes.push([k, b.entity, 'exchange', exchange ? { host: exchange.host, count: exchange.count, ready: exchange.ready, contact: exchange.contact ?? null, arriving: exchange.arriving ?? null } : null]);
+      }
+      track.push([k, Math.round(p[0]), Math.round(p[1]), Math.round(p[2]), Math.round((climbed ?? exchange?.yaw ?? drawn) * ANG_Q)]);
       if (k === 0) { changes.push([0, b.entity, 'present', true], [0, b.entity, 'level', 0]); if (b.look) changes.push([0, b.entity, 'body', b.look]); if (b.size) changes.push([0, b.entity, 'bodySize', b.size]); }
       // #5064: a juggle is one record on the body from its start until its hands are down (juggle.ts draws the balls
       // and the hands from it and the clock); while its balls are in the air the set is not also drawn in the hand.
@@ -868,7 +880,7 @@ export function chunkOf(bodies: readonly Body[], fromTick: number, frame: Frame,
       // #11931: whoever plays an instrument alone has no move for it: the thing says that it sounds, and who plays it. A move of
       // its own, a thing in the hand, a step, or getting on or off the seat comes first
       const solo = walking || g || rest || nextProp || nextHeldSet?.entries.length || posture && posture !== 'sit' || move && (move.kind !== 'sit' || t < move.land) ? null : soloAt(b.plays, t);
-      const nextActivity = climb ? way > 0 ? 'climb-up' : 'climb-down' : onHolds ? onHolds.up ? 'climb-up' : 'climb-down' : walking && !reaching ? 'walk' : inPosture(posture, solo ? 'play-music' : g?.activity) ?? rest ?? 'idle';
+      const nextActivity = exchange && g?.swing && !g.press?.at ? 'idle' : climb ? way > 0 ? 'climb-up' : 'climb-down' : onHolds ? onHolds.up ? 'climb-up' : 'climb-down' : walking && !reaching ? 'walk' : inPosture(posture, solo ? 'play-music' : g?.activity) ?? rest ?? 'idle';
       if (nextActivity !== activity && k < ticks) { changes.push([k, b.entity, 'activity', nextActivity]); activity = nextActivity; }
       // #12035: whether the world has an act under way on it that lasts and that is drawn: for the camera, whatever the act is called
       const nextActs = !walking && (!!juggle || nextActivity === 'play-music' || !!g?.activity && g.activity === nextActivity && g.end - g.start >= ACT_LASTS);
