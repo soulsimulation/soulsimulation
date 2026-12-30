@@ -10,7 +10,7 @@ use replica::encode::Name;
 use replica::history::DayIndex;
 use replica::ids::Id;
 use std::cell::RefCell;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
 const PREFIX: &str = "worlds/test/";
@@ -116,8 +116,7 @@ impl World {
             unsure.push(says(&index(store), truth));
         }
         if to == self.parts.len() {
-            assert!(a.caught_up().unwrap());
-            a.flush().unwrap();
+            ends(&mut a);
             assert_eq!(index(store).unsure, []);
         }
         unsure
@@ -131,9 +130,22 @@ impl World {
             a.push(n as u64, p.clone()).unwrap();
             a.publish_open().unwrap();
         }
-        a.caught_up().unwrap();
-        a.flush().unwrap();
+        ends(&mut a);
     }
+}
+
+/// Every part is fed, and the run ends in order. The open minute was published when all was taken, under its hash, and
+/// that copy goes once the finished one is named, as in a world that is served.
+fn ends(a: &mut Archiver<&Served>) {
+    assert!(a.caught_up().unwrap());
+    a.flush().unwrap();
+    let now = std::time::Instant::now();
+    let mut go = || {
+        let grace = std::time::Duration::ZERO;
+        a.shelf.let_go(now, grace, |_| BTreeSet::new(), |_| Ok(()))
+    };
+    assert_eq!(go().unwrap(), 0, "it is seen first");
+    assert!(go().unwrap() <= 1, "one minute was open");
 }
 
 fn index(store: &Served) -> DayIndex {
@@ -321,7 +333,6 @@ fn i12168_what_a_day_has_thinned_stays_said_until_the_run_has_come_so_far() {
         "{until} of {said:?}"
     );
     assert!(said[until..].iter().all(Option::is_none), "{said:?}");
-    a.caught_up().unwrap();
-    a.flush().unwrap();
+    ends(&mut a);
     assert!(public(&store) == whole, "what this run says of it");
 }
