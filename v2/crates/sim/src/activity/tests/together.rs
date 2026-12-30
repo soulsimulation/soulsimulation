@@ -1106,3 +1106,34 @@ fn i11547_one_cut_short_waits_for_the_next_start() {
     let more = w.begun_moves().split_off(made);
     assert_eq!(more.len(), 2, "both on beat 12: {more:?}");
 }
+
+/// #11547: one whose hands are full leaves its starts out, told once, while the other goes on; once they are free it
+/// makes the next start, in step again.
+#[test]
+fn i11547_full_hands_leave_starts_out_and_free_ones_come_in_again() {
+    let mut w = in_a_round(2, 0x81, &["souls:nod"], &[0]);
+    let (b0, b1) = (w.bodies[0], w.bodies[1]);
+    w.paired_up();
+    assert!(w.begin(2_000).is_empty());
+    let one_hand = replica::bodies::SkillShape {
+        name: n("test:holds"),
+        claims: vec![Want::One(Class::Manipulator)],
+        blocks: Vec::new(),
+        cancelled_by: Vec::new(),
+    };
+    let both = [0, 1].map(|_| w.c.claim(b0, &one_hand).expect("a free hand"));
+    let (refused, _) = w.round(50_000, 13_000_000);
+    let whose: Vec<Id> = refused.iter().map(|r| r.0).collect();
+    assert_eq!(whose, [b0], "told once in three rounds: {refused:?}");
+    for hand in both {
+        w.c.release(b0, hand).expect("let go");
+    }
+    let (refused, _) = w.round(13_000_000, 21_000_000);
+    assert!(refused.is_empty(), "{refused:?}");
+    let beats = |b: Id| -> Vec<u64> {
+        let of = w.begun_moves().into_iter().filter(|m| m.0 == b);
+        of.map(|m| m.3 / 500_000).collect()
+    };
+    assert_eq!(beats(b0), [32, 40], "in step again");
+    assert_eq!(beats(b1), [8, 16, 24, 32, 40], "the other went on");
+}
