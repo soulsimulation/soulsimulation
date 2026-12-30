@@ -127,8 +127,8 @@ function addBlocks(model: WorldModel, e: Entity, pad: number, cells: BlockCells,
     // #11096, #11475: a deck laid along a line has only its rails as footprint. Its boards lie where the world laid them (`planks`),
     // which is how it is drawn (planks.ts); one without them at the height its bake says, stretch by stretch
     const laid = (e.params as { planks?: Plank[] } | undefined)?.planks;
-    const board = (p: [number, number][], y: number) => { const b = shapeBox({ kind: 'poly', p, id: e.id }); put(b[0], b[1], b[2], b[3], { kind: 'poly', p, id: e.id, low: [y - BOARD_THICK, y] }); };
-    if (laid) for (const k of laid) board(k.ring, k.y);
+    const board = (s: BlockShape) => { const b = shapeBox(s); put(b[0], b[1], b[2], b[3], s); };
+    if (laid) for (const k of laid) board(boardShape(e.id, k.ring, k.y));
     if (gen === 'scatter/1' || gen === 'scatter/2' || gen === 'landform/1' || gen === 'lake/1' || gen === 'river/1' || gen.startsWith('cliff') || gen.startsWith('terrace') || gen.startsWith('brush') || gen.startsWith('channel') || gen === 'lawn/1' || gen === 'shore/1') return;
     if ((gen === 'road/1' || gen === 'path/1') && e.shape && 'path' in e.shape) {
       const c = centreLine(e.shape), w = num(e.params?.width, gen === 'road/1' ? 6 : 1.6) + 2 * (num(e.params?.shoulder, gen === 'road/1' ? 0.6 : 0)) + pad * 2;
@@ -145,7 +145,7 @@ function addBlocks(model: WorldModel, e: Entity, pad: number, cells: BlockCells,
       for (const o of fp) { const oc = Math.cos(o.yaw), os = Math.sin(o.yaw); for (const [i, j] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) { const x = o.c[0] + i * o.half[0] * oc + j * o.half[1] * os - cx, z = o.c[1] - i * o.half[0] * os + j * o.half[1] * oc - cz, a = x * co - z * si, b = x * si + z * co; a0 = Math.min(a0, a); a1 = Math.max(a1, a); b0 = Math.min(b0, b); b1 = Math.max(b1, b); } }
       if (fp.length) { const ma = (a0 + a1) / 2, mb = (b0 + b1) / 2, c: [number, number] = [cx + ma * co + mb * si, cz - ma * si + mb * co], h: [number, number] = [(a1 - a0) / 2 + pad, (b1 - b0) / 2 + pad]; own(c, h, 0, { kind: 'obb', c, h, yaw, id: e.id }); }
     }
-    if (e.shape && !laid) for (const q of model.bake(d, e.params ?? {}, e.seed ?? 0, e.shape).surfaces ?? []) if (q.abs && Number.isFinite(q.y)) board(q.polygon as [number, number][], q.y);
+    if (e.shape && !laid) for (const q of model.bake(d, e.params ?? {}, e.seed ?? 0, e.shape).surfaces ?? []) if (q.abs && Number.isFinite(q.y)) board(boardShape(e.id, q.polygon as [number, number][], q.y));
     for (const o of model.footprint(e, d)) own(o.c, o.half, pad, { kind: 'obb', c: o.c, h: [o.half[0] + pad, o.half[1] + pad], yaw: o.yaw, id: e.id });
     // #8249: a kit thing's floor lying on the ground (a dance floor's tiles, a rug) is too low to be a collider (kit.ts:
     // under 0.3 m), so it has no footprint, but nothing grows through it either: each such shape is blocked, padded as a
@@ -176,6 +176,8 @@ function addBlocks(model: WorldModel, e: Entity, pad: number, cells: BlockCells,
  *  with its height (`low`): the ground under its ends need not be the ground under its middle. */
 const BOARD_PAD = 0.15;   // a blade leans so far
 const BOARD_THICK = 0.2;  // boards and the beams under them
+/** A board of a deck, its top at `y`: what would stand through it does not grow. */
+export const boardShape = (id: string, p: [number, number][], y: number): BlockShape => ({ kind: 'poly', p, id, low: [y - BOARD_THICK, y] });
 const BOARD_UP = 1.8;     // no plant that asks for boards is taller, the reeds of a bank neither: a board higher above its thing's foot is left out
 function groundShapes(model: WorldModel, e: Entity, args: unknown): GroundShape[] {
   const shapes = flatShapesOf(args, (e.params ?? {}) as Record<string, unknown>); if (!shapes.length) return [];

@@ -149,7 +149,7 @@ test('something comes before the rider as the shot begins: it stands its least t
   const all = shown(() => [0, 0, 0], 8, root, bike, undefined, (t, eye) => { if (eye && !begun) begun = t; if (t >= 1 && !cart.parent) { root.add(cart); cart.position.set(eye![0]! / 2, 1.25, eye![2]! / 2); } }), cut = all.find((r) => r.cut);
   assert.ok(cut && cut.t - begun >= NEAR.shot - .4 && cut.t - begun < NEAR.shot + 1.5, `${cut?.t} after ${begun}`);
 });
-type Halts = { ride: unknown; halt: unknown; reset(): void; gotOff(p: number[] | undefined, carriers: { p: number[]; yaw: number; id: string }[]): void; rideFrom: number; halted(c: { p: number[]; yaw: number; id: string }, who: string, now: number, staying: boolean): boolean };
+type Halts = { ride: unknown; halt: unknown; reset(): void; gotOff(e: { p: number[] } | undefined, carriers: { p: number[]; yaw: number; id: string }[]): void; rideFrom: number; halted(c: { p: number[]; yaw: number; id: string }, who: string, now: number, staying: boolean): boolean };
 const at = (x: number, id = 'b') => ({ p: [x, 0, 0], yaw: 0, id });
 test('Broadcast: a small ride that stands for three seconds is a ride no more, until it goes on', () => {
   const cam = new WorldBroadcast() as unknown as Halts, on = { small: {}, of: 'b' };
@@ -171,8 +171,8 @@ test('Broadcast: two rides beside one another each have the shot of their own si
 });
 test('Broadcast: who gets off and on again rides anew; a picture without them, or without the ride, says nothing', () => {
   const cam = new WorldBroadcast() as unknown as Halts, stood = () => { cam.halt = null; cam.ride = { small: {}, of: 'b' }; cam.rideFrom = 10; cam.halted(at(0), 'a', 10, false); cam.halted(at(0), 'a', 14, false); cam.ride = null; };
-  stood(); cam.gotOff([0, 0, 0], [at(0)]); cam.gotOff(undefined, [at(0)]); cam.gotOff([0, 0, 0], []); assert.equal(cam.halted(at(0), 'a', 20, false), true);
-  stood(); cam.gotOff([5, 0, 0], [at(0)]); assert.equal(cam.halted(at(0), 'a', 20, false), false, 'off, and on again');
+  stood(); cam.gotOff({ p: [0, 0, 0] }, [at(0)]); cam.gotOff(undefined, [at(0)]); cam.gotOff({ p: [0, 0, 0] }, []); assert.equal(cam.halted(at(0), 'a', 20, false), true);
+  stood(); cam.gotOff({ p: [5, 0, 0] }, [at(0)]); assert.equal(cam.halted(at(0), 'a', 20, false), false, 'off, and on again');
   stood(); cam.reset(); assert.equal(cam.halt, null);
 });
 test('of two rides in reach the rider is on the nearer one, whichever comes first', () => {

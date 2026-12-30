@@ -326,3 +326,43 @@ test('#11563: what a bundle leaves is what the next is read against, but for hou
   setKindEntries(new Map([['eden:car_lift', bytes({ looks: { table: [{ part: 'deck', over_us: 8e6 }] } })]]));
   try { assert.deepEqual([slowestKind([node('l', 'eden:car_lift@3', [0, 0, 0]), kind(4e6)]), slowestKind([node('l', 'eden:car_lift@3', [0, 0, 0]), kind(24e6)]), slowestKind([root])], [8e6, 24e6, 0], 'the library\'s kinds too'); } finally { setKindEntries(new Map()); }
 });
+
+test('#11518: a pier laid, taken away and another laid: each moment has the planks of then', () => {
+  const planks = (half: number): [number, number[][]][] => Array.from({ length: 3 }, (_, i) => [i * 50, [[half, i * 1500], [-half, i * 1500], [-half, i * 1500 + 1500], [half, i * 1500 + 1500]]]);
+  const pier = (id: string, x: number, half: number) => [
+    node(`${id}.1`, 'eden:pier', [0, 0, 0], { line: [[x * 1000, 0], [x * 1000, 4500]], lineWidth: half * 2 }),
+    node(`${id}.2`, 'eden:floor', [x, 0.15, 0], { parent: `${id}.1`, fields: { 173: 1 }, surfaces: planks(half) })];
+  const first = pier('a', 10, 4500), second = pier('b', 20, 1000), now = world(...second), eid = (id: string) => entityId(`${id}.1`);
+  const window = { changes: [5e6, 8e6], parts: { recorded: { *nodesAt(us: number) { yield root; if (us < 5e6) yield* first; if (us >= 8e6) yield* second; }, hasSamples: () => false } } } as unknown as PastWindow;
+  const model = new WorldModel({ constants: { ground: 'land' }, seed: 'then' }), pictures: Picture[] = [];
+  const host: ThenHost = { worldNow: () => model as never, draws: (id) => id === eid('b'), near: () => true, pictureThen: (p) => { pictures.push(p); return { object: { userData: { laid: true } } as never, dispose() {} }; } };
+  const past = new ThingsPast(() => now), at = (us: number) => past.at(us, host, window, {}, {}, () => 0);
+  const one = at(1e6);
+  assert.equal(one[eid('b')].pose, null, 'today\'s pier did not stand yet');
+  const laid = one[`${eid('a')}@then`].e!.params?.planks as unknown as { y: number; ring: number[][] }[];
+  assert.deepEqual(laid?.map((k) => k.y), [0.15, 0.2, 0.25], 'as the world had laid it');
+  assert.deepEqual(laid[0].ring, [[14.5, 0], [5.5, 0], [5.5, 1.5], [14.5, 1.5]], '9 m wide');
+  assert.deepEqual(at(6e6), { [eid('b')]: { pose: null } }, 'between the two: none');
+  assert.deepEqual([at(9e6), past.at(null, host, null), pictures.length], [{}, {}, 1], 'then today\'s own');
+});
+
+test('#12178: a thing a creator placed is drawn like the world\'s own of its kind only where that one stood then; one taken away and back since does not lend its look', () => {
+  const placed = node('new', 'eden:carousel@1', [0, 0, 0]), own = node('old', 'eden:carousel@1', [0, 0, 0], { origin: 'round' });
+  const model = new WorldModel({ constants: { ground: 'land' }, seed: 'then' });
+  model.entities.set('round', { id: 'round', def: 'mine-round@1', in: { parent: 'world' }, p: [0, 0], r: 0 } as never);
+  const def = (then: ReturnType<typeof world>) => picturesOf(new Set(['new']), then, world(own), model as never).get(entityId('new'))?.e.def;
+  assert.equal(def(world(placed, own)), 'mine-round@1', 'both stood there');
+  assert.equal(def(world(placed)), 'core-carousel@1', 'the world\'s own was away then: as the library has it');
+  assert.equal(def(world(placed, { ...own, gone: true } as never)), 'core-carousel@1', 'or out of the world for that time');
+});
+
+test('#11518: the ground is raised under a pier that is gone today: each moment has the planks laid then', () => {
+  const pier = (up: number) => [node('a.1', 'eden:pier', [0, 0, 0], { line: [[10_000, 0], [10_000, 1500]], lineWidth: 2_000 }),
+    node('a.2', 'eden:floor', [10, 0.15, 0], { parent: 'a.1', fields: { 173: 1 }, surfaces: [[up, [[1000, 0], [-1000, 0], [-1000, 1500], [1000, 1500]]]] })];
+  const window = { changes: [5e6], parts: { recorded: { *nodesAt(us: number) { yield root; yield* pier(us < 5e6 ? 0 : 700); }, hasSamples: () => false } } } as unknown as PastWindow;
+  const model = new WorldModel({ constants: { ground: 'land' }, seed: 'then' }), pictures: Picture[] = [];
+  const host: ThenHost = { worldNow: () => model as never, draws: () => false, near: () => true, pictureThen: (p) => { pictures.push(p); return { object: { userData: { laid: true } } as never, dispose() {} }; } };
+  const past = new ThingsPast(() => world()), height = (us: number) => (past.at(us, host, window, {}, {}, () => 0)[`${entityId('a.1')}@then`].e!.params?.planks as unknown as { y: number }[])[0].y;
+  assert.deepEqual([height(1e6), height(6e6), height(2e6)], [0.15, 0.85, 0.15]);
+  assert.equal(pictures.length, 2, 'and each is made once');
+});

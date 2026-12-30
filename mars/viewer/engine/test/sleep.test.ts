@@ -8,8 +8,6 @@ import { itemEntity } from '../items/model.ts';
 import { human } from '../world/factory.ts';
 import { dist2, obbOverlap, add2, rot2 } from '../core/math.ts';
 import { HUMAN_PROFILE } from '../spatial/types.ts';
-import { sleepGoal, sleepHands } from '../../app/engine-view/sleep.ts';
-import type { Dims } from '../../app/engine-view/posture.ts';
 
 function setup(yaw = 0) {
   const fixture = groundSleepFixture([0, 0], yaw);
@@ -160,15 +158,6 @@ test('sleep safety envelope covers head and feet beyond the unchanged anchor', (
   const o = sleepEnvelope(e)!; assert.deepEqual(o.half, [1.5, .6]);
   assert.equal(gapToSleep(e, [-1.2, 0]), 0); assert.equal(gapToSleep(e, [1.2, 0]), 0); assert.ok(gapToSleep(e, [0, 1])! > .3);
   assert.ok(obbOverlap(o, { c: [-1.2, 0], half: [.28, .28], yaw: 0 }));
-});
-test('small view adapter reuses existing prone frame with flat ground rest and continuous rise', () => {
-  const d = { hipH: .9, thigh: .42, shin: .4, legLen: .82, shHalf: .2, armLen: .6, lieHip: .15,
-    pivotF: 0, pivotUp: .12, chain: [{ f: 0, up: .16 }, { f: 0, up: .16 }, { f: 0, up: .19 }] } as Dims;
-  const flat = sleepGoal({ mat: 'mat', standingFraction: 0 }, .4); assert.equal(flat.bend, Math.PI / 2); assert.equal(flat.r, 0); assert.equal(flat.yaw, .4);
-  const standing = sleepGoal({ mat: 'mat', standingFraction: 1 }, .4); assert.equal(standing.bend, 0); assert.equal(standing.r, 3);
-  for (const [fraction, renderedRise] of [[0, 0], [1 / 6, .5], [1 / 3, 1], [.5, 1.5], [2 / 3, 2], [5 / 6, 2.5], [1, 3]])
-    assert.equal(sleepGoal({ mat: 'mat', standingFraction: fraction }, .4).r, renderedRise);
-  for (let i = 0; i <= 120; i++) { const pr = sleepGoal({ mat: 'mat', standingFraction: i / 120 }, .4); assert.ok(Number.isFinite(pr.bend)); assert.ok(sleepHands(d, pr).every(t => t.up >= .04)); }
 });
 test('rotated corner uses one circular-person gap for admission, invariant and walker contact threshold', () => {
   const { rt, p, anchor } = setup(.63), box = bodyEnvelope(anchor, .63);

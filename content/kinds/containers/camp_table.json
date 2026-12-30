@@ -2,7 +2,13 @@
   "format": "souls-entry/1",
   "kind": "eden:camp_table",
   "owner": "thing",
-  "state": {},
+  "state": {
+    "carry_crew": { "n": 29, "type": "int", "unit": "count", "default": 2, "audience": { "rule": "everyone" } }
+  },
+  "points": {
+    "grip_left": { "role": "grip", "at_mm": [-575, 715, 0], "hand_offsets_mm": [[0, 0, -200], [0, 0, 200]] },
+    "grip_right": { "role": "grip", "at_mm": [575, 715, 0], "hand_offsets_mm": [[0, 0, -200], [0, 0, 200]] }
+  },
   "geometry": {
     "bounds_mm": [
       1170,
@@ -145,7 +151,7 @@
     }
   },
   "text": {
-    "card": "A camp table carried in both hands; set bowls and lanterns on its top.",
+    "card": "A camp table, carried by one or by two; bowls and lanterns go on its top.",
     "furniture": "furniture",
     "camping": "camping",
     "howto_set_up": "Carry the table in both hands to clear ground, set it down, then put things on it."

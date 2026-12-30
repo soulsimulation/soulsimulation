@@ -1,4 +1,4 @@
 ---
 type: fix
 ---
-Where Souls live in one part of a world and nobody in another, Broadcast stays with the part they live in (#12120)
+On a computer, in a world where no place has a name, Broadcast no longer goes over to a part where nobody lives while Souls live in another (#12120)

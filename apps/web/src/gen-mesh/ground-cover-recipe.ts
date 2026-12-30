@@ -79,6 +79,11 @@ export function coverIndex(model: WorldModel, blockedCells: BlockCells, blockCel
   for (const l of areas.values()) l.sort((a, b) => a.size - b.size);   // the smallest area that holds a point speaks for it
   return { model, palette: madeOf(palette)!, realism: groundRealismFor(palette), base: model.constants.base ?? 0, blocked: blockTest(blockedCells, blockCell, '\u0000cover'), blockedIn: (x0, z0, x1, z1) => narrowBlock(blockedCells, blockCell, x0, z0, x1, z1), areas, colour: growthColorFor(palette) };
 }
+/** #11518: the same cover with these boards over the ground too: decks of the moment the page looks back to. */
+export const withBoards = (ix: CoverIndex, boards: readonly BlockShape[]): CoverIndex => ({ ...ix, blockedIn: (x0, z0, x1, z1) => {
+  const today = ix.blockedIn(x0, z0, x1, z1), near = boards.filter((s) => { const b = shapeBox(s); return b[0] <= x1 && b[2] >= x0 && b[1] <= z1 && b[3] >= z0; });
+  return near.length ? (x, z, y, h) => today(x, z, y, h) || (h !== undefined && near.some((s) => throughBoard(s.low!, y!, h) && shapeHits(s, x, z))) : today;
+} });
 function narrowBlock(cells: BlockCells, C: number, x0: number, z0: number, x1: number, z1: number) {
   const hit = new Set<BlockShape>();
   for (let gz = Math.floor(z0 / C); gz <= Math.floor(z1 / C); gz++) for (let gx = Math.floor(x0 / C); gx <= Math.floor(x1 / C); gx++) for (const s of cells.get(`${gx},${gz}`) ?? []) {

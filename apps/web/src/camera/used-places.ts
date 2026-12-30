@@ -1,7 +1,7 @@
 // #10945: where in a room Broadcast films from. A place from which a face shows (turned to the lens within `turn`, in the picture, nobody before it) comes
-// before any other. Of these, one a picture was taken from within `again` s (`near` m from it or less, looking the same way within `like`) comes after the
-// others, one left less than `just` s ago after all; each time it was used in the last `long` s costs `cost`, and as much again a place about as far off
-// (`size` times) as the last. Never where somebody stands; while somebody walks about in the room it is filmed as without all this.
+// before any other. Of these, one a picture was taken from in the last `long` s (`near` m from it or less, looking the same way within `like`) comes after the
+// others, one left less than `just` s ago after all; until `long` s are over it costs up to `old` of `OLD`, the less the longer ago, so of those used the one
+// longest ago comes first (#12125); a place beside it (within `about` of the room's width, 3 m at the most) that shows much the same costs up to `alike`; each time it was used in that time costs `cost`, and as much again a place about as far off (`size` times) as the last. Never where somebody stands; while somebody walks about in the room it is filmed as without all this.
 // Interior asks it (`Interior.direct`); only Broadcast's sequences hold one, so Follow never downloads it.
 import type { RoomPlan, RoomPlans, Shows, Spotted } from './interior.ts';
 import { OLD } from './interior-numbers.ts';
@@ -11,12 +11,13 @@ import { inRing } from './space-map/space-map.ts';
 
 export { OtherSides } from './other-side.ts';
 
-export const PLACES = { turn: 75 * DEG, again: 60, just: 20, within: 4, long: 300, most: 40, near: 1, like: 30 * DEG, cost: 1.5, size: 1.4, in: 0.85, wide: 0.3, some: 0.5, by: 5, floor: 1.5, body: 0.9, round: 12 };
+/** (`again`: how long a room counts as just filmed, so that its doors are looked from too.) */
+export const PLACES = { turn: 75 * DEG, again: 60, just: 20, within: 4, long: 300, most: 40, near: 1, few: 8, like: 30 * DEG, cost: 1.5, size: 1.4, old: 0.5, about: 0.2, alike: 0.3, in: 0.85, wide: 0.3, some: 0.5, by: 5, floor: 1.5, body: 0.9, round: 12 };
 const P = PLACES;
 const WALKS = /^(walk|jog|run)/;
 /** Drawn doing nothing, or at rest on a seat. */
 const NOTHING = /^((idle|stand|walk|jog|run|turn).*|sit|lie|lean)$/;
-type Use = { eye: Vec3; dx: number; dz: number; far: number; at: number };
+type Use = { eye: Vec3; dx: number; dz: number; far: number; at: number; lead: readonly number[]; from: Vec3 };
 type Drawn = Readonly<Record<string, { p?: readonly number[]; yaw?: unknown; activity?: unknown } | undefined>>;
 
 export class UsedPlaces implements Shows {
@@ -26,18 +27,31 @@ export class UsedPlaces implements Shows {
     if (now < this.now) this.uses = this.vain = [];
     this.now = now; this.everybody = everybody; this.drawn = drawn; this.lead = lead; this.about = about; return this;
   }
-  /** The picture shown this frame, from `eye` toward `look`; one that moves is one place, where it is now. It outlives a leave of the stage. */
-  stood(eye: Vec3, look: Vec3): void {
+  /** The picture shown this frame, from `eye` toward `look`; one that moves is one place, where it is now (`goes`: known to be the shot of a picture ago,
+   *  however fast: a ride's). It outlives a leave of the stage. */
+  stood(eye: Vec3, look: Vec3, goes = false): void {
     const x = look[0] - eye[0], z = look[2] - eye[2], l = Math.hypot(x, z) || 1, on = this.uses.at(-1), t = this.now;
-    if (on && t - on.at < 1 && Math.hypot(on.eye[0] - eye[0], on.eye[2] - eye[2]) < 0.5 && (on.dx * x + on.dz * z) / l > 0.94) { on.at = t; on.eye = [eye[0], eye[1], eye[2]]; on.dx = x / l; on.dz = z / l; return; }
+    if (on && (goes || t - on.at < 1 && Math.hypot(on.eye[0] - eye[0], on.eye[2] - eye[2]) < 0.5 && (on.dx * x + on.dz * z) / l > 0.94)) { on.at = t; on.eye = [eye[0], eye[1], eye[2]]; on.dx = x / l; on.dz = z / l; return; }
     this.uses = this.uses.filter((u) => t - u.at < P.long).slice(1 - P.most);
-    this.uses.push({ eye: [eye[0], eye[1], eye[2]], dx: x / l, dz: z / l, far: Math.hypot(this.lead[0] - eye[0], this.lead[2] - eye[2]), at: t });
+    this.uses.push({ eye: [eye[0], eye[1], eye[2]], dx: x / l, dz: z / l, far: Math.hypot(this.lead[0] - eye[0], this.lead[2] - eye[2]), at: t, lead: this.lead, from: [eye[0], eye[1], eye[2]] });
+  }
+  /** In the open: where whoever stands (or sits) at `lead` was filmed from in the last `long` s, the last `few` places (of a picture that moved its start and its end), but not where the camera is now: the
+   *  planner takes none of them for its next picture (#12125: the same best place each time it came back to somebody). */
+  left(lead: readonly number[], eye: readonly number[], t: number): Vec3[] {
+    const out: Vec3[] = [], off = (a: readonly number[], b: readonly number[]) => Math.hypot(a[0] - b[0], a[2] - b[2]);
+    for (let k = this.uses.length - 1; k >= 0 && out.length < P.few; k--) { const u = this.uses[k]; if (t - u.at < P.long && t - u.at > 1 && off(u.lead, lead) < P.near) for (const p of [u.from, u.eye]) if (off(p, eye) > 2 * P.near && !out.some((e) => off(e, p) < P.near)) out.push(p); }
+    return out;
+  }
+  /** How long ago the camera was within 3 m of `eye` (s): Infinity, not in the last `long` s. */
+  ago(eye: readonly number[], t: number): number {
+    return t - Math.max(-Infinity, ...this.uses.filter((u) => t - u.at < P.long && [u.from, u.eye].some((e) => Math.hypot(e[0] - eye[0], e[1] - eye[1], e[2] - eye[2]) < 3)).map((u) => u.at));
   }
   /** The room filmed last, once `within` pictures in a row were taken in it: then one from outside through a door that shows a face comes first. */
   private out: RoomPlan['ring'] | null = null;
   /** Whether somebody walks in the room a place is looked for in. */
-  private walked = false;
+  private walked = false; private aside = 0;
   doors(p: RoomPlan): [number, number, number][] {
+    this.aside = Math.min(3, P.about * Math.sqrt(p.area));
     this.walked = this.near().by.some((b) => b.walks && Math.abs(b.p[1] - p.y0) < P.floor && inRing(p.ring, b.p[0], b.p[2]));
     if (this.walked) { this.out = null; return []; }
     const last = this.uses.slice(-P.within); this.out = last.length === P.within && last.every((u) => inRing(p.ring, u.eye[0], u.eye[2])) ? p.ring : null;
@@ -54,9 +68,12 @@ export class UsedPlaces implements Shows {
     const e = s.e, d = Math.hypot(e[0] - lead[0], e[2] - lead[2]) || 1, was = this.uses.at(-1)?.far, faces = this.faces(e, lead, lens, aspect, all);
     const uses = this.uses.filter((u) => Math.hypot(u.eye[0] - e[0], u.eye[2] - e[2]) <= P.near && ((lead[0] - e[0]) * u.dx + (lead[2] - e[2]) * u.dz) / d > Math.cos(P.like));
     const ago = this.now - Math.max(-Infinity, ...uses.map((u) => u.at));
+    // (and a place beside it, from which the picture is much the same: about as far off, the same way)
+    let like = Infinity; for (const u of this.uses) if (Math.hypot(u.eye[0] - e[0], u.eye[2] - e[2]) <= this.aside && ((lead[0] - e[0]) * u.dx + (lead[2] - e[2]) * u.dz) / d > Math.cos(P.like) && Math.max(u.far / d, d / u.far) < P.size) like = Math.min(like, this.now - u.at);
+    const back = (ago < P.just ? 2 * OLD : ago < P.long ? OLD * P.old * (1 - ago / P.long) : 0) + (like < P.long ? OLD * P.alike * (1 - like / P.long) : 0) + P.cost * uses.length;
     // (somebody who walks about in the room comes by every place in it: filmed as without this rule, from its edges)
     if (this.walked) return;
-    s.score -= (this.beside(e) ? 6 * OLD : 0) + (this.inVain(e) ? 3 * OLD : 0) + (ago < P.just ? 2 * OLD : ago < P.again ? OLD * 0.4 : 0) + (!faces.length ? OLD * (this.hides ? 1.1 : 0.8) : this.out && !inRing(this.out, e[0], e[2]) ? -OLD * 0.2 : 0) + P.cost * (uses.length + (was && Math.max(was / d, d / was) < P.size ? 1 : 0)) - P.some * Math.min(1, Math.max(0, faces.length - 1)); s.faces = faces;
+    s.score -= (this.beside(e) ? 6 * OLD : 0) + (this.inVain(e) ? 3 * OLD : 0) + back + (!faces.length ? OLD * (this.hides ? 1.1 : 0.8) : this.out && !inRing(this.out, e[0], e[2]) ? -OLD * 0.2 : 0) + (was && Math.max(was / d, d / was) < P.size ? P.cost : 0) - P.some * Math.min(1, Math.max(0, faces.length - 1)); s.faces = faces;
     // (a back over somebody's face counts as a Soul that fills the picture: after every other place, however few of those hold)
     if (!faces.length && this.hides) s.share = Math.max(s.share, 1);
   }

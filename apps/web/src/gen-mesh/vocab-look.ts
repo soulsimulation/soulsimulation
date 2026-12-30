@@ -19,6 +19,7 @@ import { keepNightWindows } from './building-windows.ts';
 import { fitOutline, type OnOutline } from './on-outline.ts';
 import { declaredState, isTimed, looks as tableLooks, TIME_OF_DAY, type LookRow, type Placement } from '../../../../packages/form-rules/src/looks.ts';
 import { glowOut } from './light-on.ts';
+import { throwRole } from './thrown.ts';
 import { HOUSE_PARTS } from './building-buffers.ts';
 
 const num = (v: unknown, d: number) => (typeof v === 'number' && Number.isFinite(v) ? v : d);
@@ -79,8 +80,8 @@ export const looksNow = (): number | bigint | null => looksClock();
 /** Things with a part that changes by itself (a clock's hand, a lamp that comes and goes). They are placed before each picture, for the moment it is made
  *  from: placed while they are drawn, the first picture of a still or of a jump back would show where the hand was before. */
 const looksDay = (): number | undefined => { const h = dayHour(); return h === null ? undefined : Math.floor(h * 3600 + 1e-3) % 86_400; };
-/** What a row only notes and other code draws from there (plumes, plants, the sounds): it is no change of the part itself. */
-const OTHERS: ReadonlySet<string> = new Set(['sound', 'steam', 'grow', 'wilt']), GLOW_STEP = 1000 / 32;
+/** What a row only notes and other code draws from there (plumes, plants, the sounds, what is thrown): it is no change of the part itself. */
+const OTHERS: ReadonlySet<string> = new Set(['sound', 'steam', 'grow', 'wilt', 'throw']), GLOW_STEP = 1000 / 32;
 /** What the layer keeps of a thing it refused rest because a part of it changes, by the thing's object: how such a thing lets itself rest
  *  again. Not in `userData`: a copy of the object would take it along, and the record holds the object. A thing taken away is let go of. */
 export const keptAwake = new WeakMap<THREE.Object3D, { thaw?: boolean; noFreeze?: boolean }>();
@@ -105,6 +106,7 @@ export function placeGoing(): void {
 }
 function tableRoles(root: THREE.Object3D, look: Look, ctx: MeshCtx) {
   const table = tableOf(ctx); if (!table.length) return;
+  throwRole(root, table, ctx);
   const state = declaredState(look.state, (ctx.args?.looks_units ?? {}) as Record<string, string>);
   const fields = (ctx.def.state ?? {}) as Record<string, { min?: number; max?: number }>;
   const slow = slowest(table), span_ms = slow / 1000, key = JSON.stringify(state);

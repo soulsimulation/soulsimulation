@@ -10641,6 +10641,7 @@ impl Engine {
         let mut tree = None;
         self.count_in_the_air(live, &mut tree, now);
         self.let_down(live, c, now);
+        self.activities.walk_up_again(now);
         self.start_member_moves(live, c, now, &mut tree);
         while let Some(t) = self.due.fire(now) {
             let tr = tree.get_or_insert_with(|| live.frozen());
@@ -16609,6 +16610,11 @@ impl Engine {
         }
         self.collect(None);
         done
+    }
+
+    /// `body`'s own agent has begun something that is no word ([`Activities::begins_itself`], #12188).
+    pub fn begins_itself(&mut self, body: Id) {
+        self.activities.begins_itself(body);
     }
 
     /// A move `body` started for `intent` (a walk, a sit) at `now` (0.134 T2): if `body` holds hands, or dances on the

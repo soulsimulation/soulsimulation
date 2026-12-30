@@ -106,7 +106,7 @@ a store path inside a value is a byte string, since text in v2 is always a name.
 | `archive/head` | The **head**: `{1: format, 2: root id, 3: root kind, 4: newest manifest}` | When a new day's first object is written |
 | `bundles/<day>/<start µs>` | A **bundle**, deflated (RFC 1951): `{1: format, 2: header hash, 3: start µs, 4: length µs, 5: snapshot, 6: view}` | Once, create-only, when its window closes |
 | `history/f/<hash>` | A file of a large ground ([viewer-cache.md](viewer-cache.md), rule 7): a sheet or a square, by the hash of what it holds | Once, before the first bundle that names it; kept as long as the world's archive |
-| `bundles/<day>/index` | A **day index**: `{1: format, 2: day, 3: [[start µs, key, SHA-256 before deflate], ...]}` | When the day closes, and at shutdown; empty, ahead of its first bundle, when the day before is first written, so the day after a day with a bundle has an index from its first minute, still or not. A day after a still day has none until its first bundle |
+| `bundles/<day>/index` | A **day index**: `{1: format, 2: day, 3: [[start µs, key, SHA-256 before deflate], ...]}` (4: rule 6, thinned; 6: rule 6, unsure) | When the day closes, and at shutdown; empty, ahead of its first bundle, when the day before is first written, so the day after a day with a bundle has an index from its first minute, still or not. A day after a still day has none until its first bundle |
 | `history/everyone/events/<day>` | A **day of the event index** (V4): `{1: format, 2: day, 4: [kind, ...], 5: [[at µs, kind number, node, actor], ...], 6: [split hour, ...]}`, the rows of its hours that have no object of their own | When a later day's event arrives, and at shutdown |
 | `history/everyone/events/<day>/<hour>` | An **hour of the event index** (V4), an hour of 1,000 events or more: as a day's, with `3: hour` | When a later hour's event arrives, and at shutdown |
 | `history/everyone/counts/day/<day>` | A **day's counts** (V4): `{1: format, 2: 1, 3: day, 4: [kind, ...], 5: [[ten-minute slot, kind number, count], ...]}` | When a later day's event arrives, and at shutdown |
@@ -178,6 +178,17 @@ a store path inside a value is a byte string, since text in v2 is always a name.
    16th start or a week after it last did. They go only with the minutes that need them (below), or with the world's
    whole archive. Every other world's bundles are as they were, byte for byte, and a bundle from before, its ground in
    it, is read as ever.
+   **What a day's index says while a start makes the history again (#12168).** It keeps the rows that are there, each until
+   it is made again or the run has passed it, so a moment is answered as it was before the start. Where rows may be
+   missing, its key 6 says so, `[[from µs, to µs], ...]`, or `[from µs]` for on without an end: from each minute that the
+   store has and no row names to the next row, until the run has passed it; and on the last day from its last row on, for
+   a world that was killed had more in its log than it had saved. A reader asked for such a time says that it is not
+   there yet, never the row before it. Until the run has taken all that the world had saved, no open minute is
+   published: half made, it would take the place of the whole one. Then no index has key 6, and each is what a run on an
+   empty store writes. A build that does not know the key reads the rows as ever.
+   The world listens before its archiver has the claim and the store's answers, and until then nobody knows what the
+   indexes lack. So before it listens it writes key 6 into the copies in its `history/` folder, for every time they name
+   no minute for and for their last minute, and each is the store's again once that says what is missing.
    **The oldest hours may be thinned (#10378).** Without a limit every minute stays for good. A world given one
    (`WORLDD_HISTORY_MOST_BYTES`, [operations](../../docs/operations.md)) keeps every minute until its bundles and its
    ground's files weigh more than it, each file counted as 16 KiB at least; then the oldest hour keeps its first
@@ -213,7 +224,7 @@ a store path inside a value is a byte string, since text in v2 is always a name.
    state at world time `t`: it reads the day's bundle index, takes the last bundle that starts at or before `t` (a
    day with none, or with no index after a still day, sends it to the day before, back to the newest day that has
    one: a year at most, never before day 0; in a thinned hour that is the hour's first minute, and the index's key 4
-   says that more happened after it), inflates it, checks it by the SHA-256 the index names,
+   says that more happened after it; a time its key 6 names is refused), inflates it, checks it by the SHA-256 the index names,
    and applies the bundle's records up to `t` on its snapshot. Two requests, nothing kept between seeks. The state is
    the history level's: motion samples less than a second apart are thinned (rule 5).
 9. **The event index** is a view, keyed by audience; only the public audience's (`everyone`) is built. Each public

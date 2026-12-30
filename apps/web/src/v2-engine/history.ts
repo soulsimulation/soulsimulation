@@ -7,7 +7,7 @@ import { decode } from 'cborg';
 import type {CarriedParts} from './take-parts.ts';
 import type {thingsHeld,weatherIn} from './history-feed.ts';
 import type {activitiesOf} from './past-activities.ts';
-import { BEHIND_US, V2Bridge } from './bridge.ts';
+import { BEHIND_US, ralliesReady, V2Bridge, waysReady } from './bridge.ts';
 import { MovedBodies, type MovedBody } from './moved-bodies.ts';
 import { seededLooksReady, type CatalogueBody } from './take-bodies.ts';
 import { TICK_US, TICKS, type Frame, type RecordedChunk } from './takes.ts';
@@ -17,6 +17,7 @@ import { facingAt, facingKey, keepPlaces, placeAt, seatKey } from './course-samp
 import { ringTurn, setPastTurns, type SeatTurn } from './seat-turns.ts';
 import type { GesturesAt } from './history-nodes.ts';
 import { DAY_US, dayIndexKey, headerKey, yearCountsKey } from './history-keys.ts';
+import { notYet, notYetError } from './not-yet.ts';
 import { once } from './history-keep.ts';
 import { keepHistory, v2History } from './history-now.ts';
 import { groundTime } from './ground-time.ts';
@@ -195,8 +196,9 @@ export class V2History {
 
   /** The recorded chunks from take tick `from` to `to`, at most `limit`, as the old server's `/v1/takes` gives them.
    *  `nowTick` is the world's tick now, as the page has it (its live head); unknown, the window's end, which is then
-   *  taken to be no later than now. It is the world's own clock, which for a world made through New world began at 0. */
-  async chunks(from: number, to: number, limit: number, signal?: AbortSignal, nowTick?: number | null): Promise<RecordedChunk[]> {
+   *  taken to be no later than now. It is the world's own clock, which for a world made through New world began at 0.
+   *  `holds`: the moment the window is asked for; one that ends before it, as the time from there on is not there yet, is `notYet` (#12168). */
+  async chunks(from: number, to: number, limit: number, signal?: AbortSignal, nowTick?: number | null, holds = from): Promise<RecordedChunk[]> {
     // one-second chunks, as the old /v1/takes gives a past window (B3-4: the live page plays half-second ones)
     // the bundle feed (native carry playback, history-feed.ts) is loaded on the first past window, not with the page
     const [{ feedBundle, pastCarries, thingsHeld, underWay, weatherIn }, { activitiesOf }, { GroundPast }, { ThingsPast, changesIn, fieldsSet, slowestKind }, { strucksIn }] = await this.code(), changes: number[] = [], sets: FieldSet[] = [], known: Parameters<typeof fieldsSet>[1] = new Map(), places = new Map<string, number[]>();
@@ -212,6 +214,7 @@ export class V2History {
     bridge.listsSouls = false;
     bridge.movers = new MovedBodies(Infinity); // #10179
     await seededLooksReady().catch(() => {}); // the looks of Souls with none of their own: a past chunk is made once and kept
+    await Promise.all([ralliesReady(), waysReady()]); // and the turns of its rallies, the ways onto its seats, for the same reason
     const weather:ReturnType<typeof weatherIn>=[],spans:{at:number;span:GroundSpan}[]=[],played:Seeked[]=[];
     const now = (nowTick ?? to) * TICK_US;
     let at = await this.start(from * TICK_US, endUs), first = true, next: number | null = null, read: Seeked | null = null, before: Seeked | null = null;
@@ -221,9 +224,11 @@ export class V2History {
     while (at < endUs + STEP_US && got.size < limit) {
       if (signal?.aborted) throw new Error('aborted');
       // K3: a window that begins before the world's first moment (a link to its first minute) is read from that moment
-      const s: Seeked = read ?? await this.seek(at, now, last, signal).catch(async (e) => { const f = first ? await this.first(endUs).catch(() => null) : null; if (f === null || f <= at) throw e; at = f; return this.seek(f, now, last, signal); });
+      const s: Seeked = read ?? await this.seek(at, now, last, signal).catch(async (e) => { const f = first && !notYet(e) ? await this.first(endUs).catch(() => null) : null; if (f === null || f <= at) throw e; at = f; return this.seek(f, now, last, signal); });
       // #10161: a bundle the window goes on into is read before this one is played: who walks at this one's end takes the next step in it
-      read = s.next !== null && s.next > at && s.next < last && !signal?.aborted ? await this.seek(s.next, now, last, signal) : null;
+      // #12168: what comes next may not be there yet: the window ends before it
+      const goesOn = s.next !== null && s.next > at && s.next < last && !signal?.aborted;
+      read = goesOn ? await this.seek(s.next!, now, last, signal).catch((e) => { if (notYet(e)) return null; throw e; }) : null;
       // the bundle's time, and the quiet after it until the next bundle: a world with no records writes no bundle, so
       // past the newest one (no next yet) the world is as that bundle left it, and a minute ago is played from there
       const until = Math.min(s.next ?? Infinity, endUs + 2 * STEP_US);
@@ -247,6 +252,7 @@ export class V2History {
         take();
       }
       next = s.next;
+      if (goesOn && !read) { if (![...got.values()].some((c) => c.toTick > holds)) throw notYetError(); break; }
       if (s.next === null || s.next <= at) break;
       at = s.next;
     }

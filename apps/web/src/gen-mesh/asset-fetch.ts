@@ -7,6 +7,7 @@
 // caller keeps FileLoader.
 import { assetBytes } from '../asset-bytes.ts';
 import { cdnRoute, onCdnByte, type CdnRoute } from '../cdn-assets.ts';
+import { modelLoads } from './model-loads.ts';
 
 const OFF = typeof location !== 'undefined' && new URLSearchParams(location.search).get('assetworker') === '0';
 const NO_IMAGES = typeof location !== 'undefined' && new URLSearchParams(location.search).get('workerImages') === '0';   // A/B: images decoded by GLTFLoader
@@ -14,7 +15,24 @@ export const SRC = `
 // Phone arrival round 2 (lane L3): a GLB's embedded PNG/JPEG/WebP images are decoded here as GLTFLoader's
 // ImageBitmapLoader would (same bytes, premultiplyAlpha 'none', colorSpaceConversion 'none'). On the main thread each one
 // first cost a Blob copy of its bytes (~0.15 s of a 4x phone on Mars) and a decode scheduled behind the parse.
-async function decodeImages(buf, n) {
+// #8120: with \`cap\` (a phone) one picture of the page at a time, shrunk to it before the next is unpacked: a 2048 picture is 16 MB unpacked, and a
+// world's models came with all of theirs at once.
+let turn = Promise.resolve();
+async function oneByOne(jobs, cap) {
+  const mine = turn, out = []; let done; turn = new Promise((r) => { done = r; });
+  try {
+    await mine;
+    for (const job of jobs) {
+      const got = await job(); if (!got) continue;
+      const [i, b] = got, k = cap / Math.max(b.width, b.height);
+      if (k >= 1) { out.push(got); continue; }
+      const small = await createImageBitmap(b, { resizeWidth: Math.max(1, Math.round(b.width * k)), resizeHeight: Math.max(1, Math.round(b.height * k)), resizeQuality: 'high', premultiplyAlpha: 'none', colorSpaceConversion: 'none' }).catch(() => null);
+      if (small) { b.close(); out.push([i, small]); } else out.push(got);
+    }
+    return out;
+  } finally { done(); }
+}
+async function decodeImages(buf, n, cap) {
   try {
     if (typeof createImageBitmap !== 'function' || n < 28) return [];
     const dv = new DataView(buf);
@@ -27,9 +45,10 @@ async function decodeImages(buf, n) {
       const bv = im && im.bufferView !== undefined && json.bufferViews ? json.bufferViews[im.bufferView] : null;
       if (!bv || (bv.buffer || 0) !== 0 || !/^image\\/(png|jpeg|webp)$/.test(im.mimeType || '')) return null;
       const off = b0 + (bv.byteOffset || 0); if (off + bv.byteLength > b1) return null;
-      return createImageBitmap(new Blob([new Uint8Array(buf, off, bv.byteLength)], { type: im.mimeType }), { premultiplyAlpha: 'none', colorSpaceConversion: 'none' }).then((b) => [i, b], () => null);
+      return () => createImageBitmap(new Blob([new Uint8Array(buf, off, bv.byteLength)], { type: im.mimeType }), { premultiplyAlpha: 'none', colorSpaceConversion: 'none' }).then((b) => [i, b], () => null);
     }).filter(Boolean);
-    return (await Promise.all(jobs)).filter(Boolean);
+    if (cap) return await oneByOne(jobs, cap);
+    return (await Promise.all(jobs.map((job) => job()))).filter(Boolean);
   } catch (e) { return []; }
 }
 // Header waits include the native connection queue shared with page asset downloads; allow a finite minute.
@@ -133,7 +152,7 @@ async function fromCdn(id, cdn, got, job) {
 }
 self.onmessage = async (ev) => {
   if (ev.data.cdnSends) { cdnSends = true; return; }   // the page's own CDN fetches (cdn-assets.ts)
-  const { id, url, cdn, images: decode, cancel } = ev.data;
+  const { id, url, cdn, images: decode, cap, cancel } = ev.data;
   if (cancel) {
     const job = running.get(id); if (!job) return;
     job.cancelled = true; running.delete(id);
@@ -143,7 +162,7 @@ self.onmessage = async (ev) => {
   const job = { cancelled: false, requests: new Set() }; running.set(id, job);
   const send = async (out, viaCdn) => {
     if (job.cancelled) return;
-    const images = decode ? await decodeImages(out.buffer, out.byteLength) : [];
+    const images = decode ? await decodeImages(out.buffer, out.byteLength, cap) : [];
     if (job.cancelled) { for (const [, bitmap] of images) bitmap.close(); return; }
     try { self.postMessage({ id, loaded: out.byteLength, buffer: out.buffer, images, ...(viaCdn ? { cdn: true } : {}) }, [out.buffer, ...images.map((x) => x[1])]); }
     catch (e) { for (const [, bitmap] of images) bitmap.close(); throw e; }
@@ -230,7 +249,7 @@ export function fetchInWorker(url: string, signal?: AbortSignal, early?: (bytes:
     if (signal?.aborted) { cancel(); return; }
     void cdnRoute(abs).catch(() => null).then((cdn: CdnRoute | null) => {
       if (jobs.get(id) !== job) return;   // cancelled or the worker failed while the manifest was loading
-      try { job.posted = true; w.postMessage({ id, url: abs, ...(cdn ? { cdn } : {}), images: !NO_IMAGES && !early }); }
+      try { job.posted = true; w.postMessage({ id, url: abs, ...(cdn ? { cdn } : {}), images: !NO_IMAGES && !early, ...(modelLoads.cap ? { cap: modelLoads.cap } : {}) }); }
       catch {
         jobs.delete(id); cleanup(); assetBytes.done(abs, false);
         reject(Object.assign(new Error(`asset worker unavailable (${abs})`), { unavailable: true }));

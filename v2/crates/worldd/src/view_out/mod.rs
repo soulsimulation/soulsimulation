@@ -864,6 +864,16 @@ pub fn write_text(path: &Path, bytes: &[u8]) -> R<()> {
     whole_via(path, &PathBuf::from(tmp), bytes)
 }
 
+/// As [`write_whole`], whole for every reader but not synced: only for what the next start writes again whatever a power
+/// cut left of it.
+pub fn write_unsynced(path: &Path, bytes: &[u8]) -> R<()> {
+    let mut tmp = path.as_os_str().to_owned();
+    tmp.push(".tmp");
+    fs::write(&tmp, bytes).map_err(io)?;
+    self::io::wrote(bytes.len());
+    fs::rename(&tmp, path).map_err(io)
+}
+
 fn whole_via(path: &Path, tmp: &Path, bytes: &[u8]) -> R<()> {
     let mut f = fs::File::create(tmp).map_err(io)?;
     f.write_all(bytes).map_err(io)?;

@@ -41,6 +41,7 @@
     "eden:carousel": ["horse_1", "horse_2", "horse_3", "horse_4", "horse_5", "horse_6"],
     "eden:carry_course": ["rack"],
     "eden:chair": ["seat"],
+    "eden:checkers_table": ["dark_seat", "light_seat"],
     "eden:chess_table": ["white_seat", "black_seat"],
     "eden:chest": ["inside"],
     "eden:climbing_frame": ["top"],

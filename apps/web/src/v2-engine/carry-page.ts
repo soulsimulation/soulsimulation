@@ -107,3 +107,7 @@ export function pastLoad(past:{carry(at:number):{parts:CarriedParts;bodies:Reado
 const heldAs=new WeakMap<object,Map<string|undefined,string>>();
 
 export function carryOwnerBetween(entity:string,fromSeconds:number,toSeconds:number,byBody:ReadonlyMap<string,string>,source:CarriedParts|null=current){if(!source)return false;for(const[body,id]of byBody)if(id===entity)return source.recorded.ownedBetween(body,Math.round(fromSeconds*1e6),Math.round(toSeconds*1e6));return false;}
+/** #12105: the things in Souls' hands at a moment, by the ids the page draws them under. */
+export function heldLoads(at:number,source:CarriedParts|null=current):string[]{
+ if(!source)return[];return[...new Set([...source.recorded.loadsAt(at).values()].map(g=>g.load))].flatMap(id=>{const n=source.recorded.nodeAt(id,at);return n?[layerDraws(n)&&n.origin?n.origin:entityId(id)]:[];});
+}

@@ -204,7 +204,7 @@ test('#8139: a role near the activity may be given a place to stand as it joins:
   assert.deepEqual(join_.steps, [{step: 'walk_to', point: {arg: 'place'}}]);
   assert.deepEqual(join_.effects.map((x) => x.change), ['link', 'reparent']);
   assert.deepEqual(e.forms.leave_player.steps, [], 'it may be elsewhere by then: its leave moves nothing');
-  assert.deepEqual(e.forms.leave_player.effects.map((x) => x.change), ['unlink']);
+  assert.deepEqual(e.forms.leave_player.effects.map((x) => x.change), ['unlink', 'transfer', 'remove'], 'it gives back what it was lent (#12224), and is not moved');
   assert.deepEqual(Object.keys(e.slots), ['in_front', 'beside', 'at_the_stand'], 'the places a join gives come first');
   const at = join_.takes.place.of.map((n) => e.points[e.slots[n].stand].at_mm);
   assert.ok(Math.hypot(at[0][0] - at[1][0], at[0][2] - at[1][2]) >= 1000, 'two players stand a metre or more apart');

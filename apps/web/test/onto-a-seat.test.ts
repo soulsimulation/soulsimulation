@@ -11,13 +11,14 @@ import { TakePeople } from '../../../mars/viewer/app/engine-view/take-replay.ts'
 import { RecordedGaitContinuity } from '../../../mars/viewer/app/engine-view/recorded-gait-continuity.ts';
 import type { Take } from '../../../mars/viewer/engine/take/types.ts';
 import { HumanoidKit } from '../src/humanoid/compose.ts';
-import { V2Bridge } from '../src/v2-engine/bridge.ts';
+import { V2Bridge, waysReady } from '../src/v2-engine/bridge.ts';
 import { seededLooksReady } from '../src/v2-engine/take-bodies.ts';
 import { TICK_US } from '../src/v2-engine/takes.ts';
 
 const Q = 2 ** 30, T0 = 1_000_000_000_000, PART = 500_000, IN = 2;
 const files = process.env.HUMANOID_DIR ? new URL(`file://${process.env.HUMANOID_DIR}/`) : new URL('../../../mars/viewer/public/modular/humanoid/', import.meta.url);
 const kit = new HumanoidKit(new GLTFLoader(), '/', async (url) => { const b = readFileSync(new URL(url.slice(1), files)); return b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength) as ArrayBuffer; });
+await waysReady(); // (the page has them by the time somebody is at the seat)
 await seededLooksReady(); // (else the first body's record names no look, and the later ones' do)
 const us = (t: number) => T0 + Math.round(t * 1e6), um = (p: readonly number[]) => p.map((v) => Math.round(v * 1e6)), ease = (u: number) => u * u * (3 - 2 * u);
 const turn = (rad: number) => [Math.round(Math.cos(rad / 2) * Q), 0, Math.round(Math.sin(rad / 2) * Q), 0];

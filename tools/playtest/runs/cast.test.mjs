@@ -12,7 +12,7 @@ import { fakeDirectModules } from '../director/swarm/test/fakes.mjs';
 
 const REPO_CAST = new URL('../scenarios/casts/hamlet-trio-scripted.json', import.meta.url).pathname;
 const REPO_SPEC = new URL('./specs/hamlet-trio-direct.json', import.meta.url).pathname;
-let nextPort = 43340;
+let nextPort = 23340; // see runs.test.mjs
 function fixture({ seats = null, planner = null, consoleScript = [] } = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'soul-cast-'));
   const serverRoot = join(dir, 'root');

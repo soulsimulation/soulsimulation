@@ -159,6 +159,7 @@ jobs:
           .github/scripts/ci-main.test.mjs
           .github/scripts/gate-renames.test.mjs
           .github/scripts/guards.test.mjs
+          v2/addons/check.test.mjs
           .github/scripts/client-copy-gone.test.mjs
           .github/scripts/old-server-gone.test.mjs
           tools/test-harness/browser-channel.test.mjs
