@@ -220,11 +220,15 @@ export class FollowPlanner {
   private used: readonly Vec3[] = [];
   private unused(s: Subject, list: { shot: Shot; v: Verdict }[]): { shot: Shot; v: Verdict }[] {
     if (!this.used.length || !list.length) return list;
-    // (#12162: `used` begins with the last one: while no other place is good enough, the one used longest ago is let go of)
-    const c = s.centre, by = list.map((x) => { const e = eyeOf(x.shot, c[0], c[1], c[2], tmp2); return this.used.findIndex((u) => Math.hypot(e[0] - u[0], e[1] - u[1], e[2] - u[2]) < TUNING.distrustRadius); });
-    const enough = list.reduce((q, x) => Math.max(q, x.v.quality), 0) - USED.worse;
-    for (let n = this.used.length; n > 0; n--) { const l = list.filter((_, k) => by[k] < 0 || by[k] >= n); if (l.some((x) => x.v.quality >= enough)) return l; }
-    return list;
+    // (#12162: `used` begins with the last one: while no other place is good enough, the one used longest ago is let go of; closes among themselves, so that places used never take the last close away)
+    const c = s.centre, by = new Map(list.map((x) => { const e = eyeOf(x.shot, c[0], c[1], c[2], tmp2); return [x, this.used.findIndex((u) => Math.hypot(e[0] - u[0], e[1] - u[1], e[2] - u[2]) < TUNING.distrustRadius)]; }));
+    const free = (of: typeof list) => {
+      const enough = of.reduce((q, x) => Math.max(q, x.v.quality), 0) - USED.worse;
+      for (let n = this.used.length; n > 0; n--) { const l = of.filter((x) => by.get(x)! < 0 || by.get(x)! >= n); if (l.some((x) => x.v.quality >= enough)) return l; }
+      return of;
+    };
+    const close = (x: typeof list[number]) => x.shot.kind === 'close';
+    return [...free(list.filter((x) => !close(x))), ...free(list.filter(close))];
   }
   private get distrusted(): readonly Distrust[] { return this.avoid.length ? [...this.distrust, ...this.avoid] : this.distrust; }
   private pendingCut = false;
