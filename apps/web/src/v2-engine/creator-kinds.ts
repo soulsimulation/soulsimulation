@@ -945,7 +945,7 @@ export class CreatorKinds {
         if (send) give(shaped);
         // #8371: what its kind says it is as ground cover (the content kind's entry), for the page's ground cover
         const fact = KIND_COVER[plain(n.kind)];
-        upserts.push({ id: eid, def: ref, in: { parent: 'world' }, shape, ...(params ? { params } : {}), ...(paint ? { state: { ...paint } } : {}), ...(fact ? { cover: fact } : {}) });
+        upserts.push({ id: eid, def: ref, in: { parent: 'world' }, by: 'v2', shape, ...(params ? { params } : {}), ...(paint ? { state: { ...paint } } : {}), ...(fact ? { cover: fact } : {}) });
         this.sent.set(eid, key);
         return;
       }
@@ -988,7 +988,8 @@ export class CreatorKinds {
       if (to.tilt) this.tilted.add(eid); else this.tilted.delete(eid);
       // #8371: a thing of a kind whose entry says it is ground cover, placed on an outline, covers it (ground-cover-recipe.ts)
       const cover = outline ? (d && 'cover' in d ? d.cover : KIND_COVER[plain(n.kind)]) : undefined;
-      upserts.push({ id: eid, def: ref, in: { parent: 'world' }, p: [...to.p], r, ...(size === 1 ? {} : { s: size }), ...(shown !== undefined ? { state: shown } : {}), ...(params ? { params } : {}), ...(cover ? { cover } : {}) });
+      // (`by`: from the stream, as the first scene's own (source/stream-scene.ts): a saved scene that lacks it says nothing of it, world-state.ts `gone`)
+      upserts.push({ id: eid, def: ref, in: { parent: 'world' }, by: 'v2', p: [...to.p], r, ...(size === 1 ? {} : { s: size }), ...(shown !== undefined ? { state: shown } : {}), ...(params ? { params } : {}), ...(cover ? { cover } : {}) });
       if ((this.borne.size || this.confirmed.size) && m.entities.has(eid) && (within(this.nodes, id, this.borne) || within(this.nodes, id, this.confirmed))) glides.push(eid);
       this.sent.set(eid, key);
     };
