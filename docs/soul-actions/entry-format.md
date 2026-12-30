@@ -716,7 +716,10 @@ names, its world's map's included): it waits a minute at its stop each lap, a ri
 form asked while it is away is refused `boarding-frame-away` saying in how many seconds it is back, and its trip ends
 when it is home again (below). A ride whose stops differ moves its seats, never the thing (N14, `sim::courses::rides::seat_runs`):
 across and back (`returns` true, a cable car) each seat waits at the stop its `stand` names, then runs to each other stop
-keeping its offset from the stop's stand point and its height over the floor there; round a ring (`returns` false, three
+keeping its offset from the stop's stand point and its height over the floor there. Where the way between two stops is not
+straight, `way_mm` names the points it passes, `[x, y, z]` each, from the first stop to the last (a cable car's rope, a
+rope ferry's bend): where one would stand if it stopped there. It passes them without a stop, as far from each as from its
+stop's stand point and never lower than over the ground there (#11661). Round a ring (`returns` false, three
 or more seats) the seats of an upright one (a big wheel) turn one step at a time between their declared points; a level
 one (a carousel) stands for 30 seconds with every seat where it is declared, then goes twice round without a stop
 (#11280). Every other seat waits
@@ -728,9 +731,10 @@ seats, never `stops`, which would carry the seats out through its side (#10108).
 The page draws a cabin at a seat that moves where the thing itself has nothing under the rider there: a ride whose `ground` is
 `air`, one there and back between stops more than 5 m apart, and a ring that turns over, unless the ride's def has cars of its
 own (a big wheel's gondolas); none in a cab or on a carousel's horse (#10093). A rider
-boards only at its seat's own stop, gets off at any stop within reach, and is carried on between them (a rise there is
-refused `boarding-frame-away`; a form that sits is refused before any walk while no cabin waits at its stop, saying
-when the next with a free place is back, or that no place in them is free). Where its places come to the platform one after
+boards and gets off at any stop within reach, and is carried on between them (a rise there is
+refused `boarding-frame-away`). Whoever asks is walked to the stop nearest to them (#12107); a form that sits is refused
+before any walk while no cabin waits there, saying when the next with a free place is back, or that no place in them is
+free. So a ride's forms need no field that says it is under way. Where its places come to the platform one after
 another, a form that sits is given the one that is there when its Soul is, not the one there as it is asked; a Soul whose
 place is not there yet, or has just left, waits for it at the platform, up to 4 minutes, told once in how many seconds it
 comes (#11813). What a Soul that leaves the world held on such a seat stays on the seat, rides on with it, and
@@ -2252,6 +2256,10 @@ under the rule they break; the rest are checked on top (`tools/entry/check.mjs`,
 
 An entry that passes may also have `warnings`, of the same shape: true of a correct entry, worth a look, never a refusal
 (`WARNINGS`). **`place-names-larger`** names a slot whose `kinds` include one larger than its `fits_mm`.
+**`place-holds-one`** names a place for several bodies (`most`) on a thing taller than a body reaches (2060 mm) with no
+`fits_mm`: a gondola of a big wheel is not the wheel's whole box, so without a room of its own it lets one in. The room is
+centred on the place's point, where the first one sits, and the next one sits 560 mm beside it: two side by side need
+1680 mm across and 560 deep (`[1680, 1200, 560]`).
 **`slot-renumbered`** names a kind whose slots a release did renumber (the band, below).
 **`stands-still`** names an act that leaves a Soul standing for ten seconds or more with no move of its own: everybody
 sees it do nothing. Give the time to a move that lasts (`craft` with `for_s`, at a contact point), and end with a short
@@ -2309,8 +2317,8 @@ or removed: correct the kind's line in the list by hand. No test can check that 
 A shipped slot that is removed or renamed is held in the same way (`entries.slot-removed`): a world where somebody sits
 in it, a thing lies in it, a crew is on its way to it, or a thing stands with a list of its own places that names it,
 keeps its old entry and gets none of its later changes. Somebody who sits there holds it until the first release after
-they are up; a thing's own list holds it for good. A world made from a template also keeps its entry when the kind's
-hash changes (`entries.pin-changed`), but for slots added at the end, for things and for Souls: those reach it. `worldd entries plan` says who holds what. So leave the slot in, or give the
+they are up; a thing's own list holds it for good. In a world made from a template it is the same: a change that gives
+the kind another hash reaches it too. `worldd entries plan` says who holds what. So leave the slot in, or give the
 changed thing a kind of its own. If the removal is meant all the same, correct the line by hand and say in the pull
 request which worlds stay behind.
 

@@ -112,6 +112,12 @@ pub fn at_size(entry: &Json, ppm: u64) -> Option<Json> {
             }
         }
     }
+    // The way its ride's seats go is the thing's own (#11661).
+    if let Some((_, Json::Obj(ride))) = sections.iter_mut().find(|(k, _)| k == "ride")
+        && let Some((_, way)) = ride.iter_mut().find(|(k, _)| k == "way_mm")
+    {
+        lengths(way, ppm);
+    }
     Some(out)
 }
 

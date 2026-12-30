@@ -282,7 +282,7 @@ fn seat_reach<'b, R: Reach>(
     // middle: its hand-off's contact and its rise.
     let mine = slots
         .spot_of(body)
-        .zip(slots.held_stand(body))
+        .zip(slots.held_stand(c, body))
         .map(|((thing, slot, _), to)| (thing, slot, to));
     let at = |p: &PlaceAt| match mine {
         Some((thing, slot, to)) if thing == p.thing && slot == p.place.slot => Some(to),
@@ -799,10 +799,11 @@ fn arrival<G: Geometry, R>(w: &World<'_, G, R>, fr: &FormRun) -> Option<replica:
         on: place,
     }) = fr.runner.next_step()
         && *place == on
-        && let Some(place_at) = w
-            .places
-            .as_ref()
-            .and_then(|p| p.slots.place_in(place.unwrap_or(fr.node), *slot))
+        && let Some(place_at) = w.places.as_ref().and_then(|p| {
+            let on = place.unwrap_or(fr.node);
+            let stands = p.slots.asks_by(w.controller, fr.body, on);
+            p.slots.place_by(on, *slot, stands)
+        })
     {
         return place_at.sat_facing().ok();
     }
@@ -4921,7 +4922,9 @@ impl Forms {
                 else {
                     return self.wake(w, run, Woke::Moved(name("place-unknown")), now);
                 };
-                let place = places.slots.place_in(node, slot);
+                // (of one that moves with its cabin, at the stop the body was walked to: #12107)
+                let stands = places.slots.asks_by(w.controller, body, node);
+                let place = places.slots.place_by(node, slot, stands);
                 if place.is_none() {
                     return self.wake(w, run, Woke::Moved(name("place-unknown")), now);
                 }
@@ -4965,7 +4968,7 @@ impl Forms {
                     .map(|(_, r)| r);
                 // #11813: its cabin is not at the platform: who walked there waits for it, when it comes soon.
                 let comes = matches!(&taken, Some(Err(r)) if r.name == "boarding-frame-away")
-                    .then(|| places.slots.cabin_comes(node, slot, now))
+                    .then(|| places.slots.cabin_comes(node, slot, stands, now))
                     .flatten();
                 if let Some(comes) = comes {
                     self.seat_way.insert(run, (node, slot, lie, stand));
@@ -6211,7 +6214,7 @@ impl Forms {
                     w.controller,
                     s.slots,
                     t.node,
-                    s.slots.held_place(t.node),
+                    s.slots.held_from(w.controller, t.node),
                 );
                 s.slots
                     .fire(w.controller, w.due, w.mint, w.moves, &geo, s.floors, t)

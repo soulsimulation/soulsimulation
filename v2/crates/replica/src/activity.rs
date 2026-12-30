@@ -759,6 +759,11 @@ pub const OFFER_DECLINED: &str = "souls:offer-declined";
 /// answer the offer, or those whose accepted pair waited past its own expiry (then 4 is that pair's activity).
 pub const OFFER_LAPSED: &str = "souls:offer-lapsed";
 
+/// A yes to an offer by one who is in the activity already, or in another one with the asker, who said yes to that
+/// instead (#12146): `souls:already-together {1: activity, 2: offer}`, in the receipt of that yes. Nothing else changes.
+/// (`souls:activity-joined` names in field 3 the offers of the one who joins that end with it.)
+pub const ALREADY: &str = "souls:already-together";
+
 /// The bodies an offer's event is addressed to, for the queue of events addressed to a Soul (R4): an offer goes to
 /// each body asked, a refusal to the asker, and a lapse to the asker and to the bodies it names (those that did not
 /// answer, or those whose accepted pair never started), so no one is left waiting on an offer that is gone.

@@ -1814,6 +1814,9 @@ pub const UNREAD_END: &str = "entries-unread ";
 /// What `worldd entries unread` says of a world made from a template that this build would start with the entries it has
 /// (#10234). A build that knows no entry of such a world but those it was made with has no such word.
 pub const ENTRIES_FIT: &str = "entries-fit";
+/// What it says besides where the build also starts such a world with entries whose roles a release changed (#12025):
+/// its header names the old activity by a hash those no longer give. A build from before does not start with them.
+pub const ROLES_FIT: &str = "entries-fit-roles";
 
 /// What a rollback does about the world's entries (#9512).
 #[derive(Clone, Copy, Debug)]
@@ -1927,6 +1930,8 @@ pub struct Asked {
     pub left_out: BTreeMap<String, String>,
     /// It said of a world made from a template that it would start with these entries ([`ENTRIES_FIT`]).
     pub fits: bool,
+    /// It said it would also where the roles of one are others than its header names ([`ROLES_FIT`]).
+    pub roles: bool,
 }
 
 /// [`asked`], the kinds alone.
@@ -1975,6 +1980,7 @@ pub fn asked(
                         .map(|(k, why)| (k.to_owned(), why.to_owned()))
                         .collect(),
                     fits: said.lines().any(|l| l == ENTRIES_FIT),
+                    roles: said.lines().any(|l| l == ROLES_FIT),
                 });
             }
         }
@@ -2022,6 +2028,7 @@ pub fn asked(
     Ok(Asked {
         left_out: left_out_said(&said),
         fits: false,
+        roles: false,
     })
 }
 

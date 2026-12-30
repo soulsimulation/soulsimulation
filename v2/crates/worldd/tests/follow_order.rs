@@ -13,6 +13,7 @@ use replica::ids::{Hash, Id, Purpose, Scope};
 use replica::intents::{Intent, Target};
 use replica::kinds::sizes::{Build, Size};
 use replica::pose::{Frame, Quat, Vec3};
+use replica::rules::json::{Value as Json, parse};
 use sim::links::Doors;
 use sim::walk::town::Town;
 use worldd::bodies::{Ask, Asked, Bodies};
@@ -53,8 +54,42 @@ fn family() -> Family {
 /// N2's test world: its town, the open ground and the hall's floor (the hall's front door, 2.4 m, shut, at world
 /// (0, 41.85 m); its floor's frame is centred at world (0, 62 m)).
 fn town() -> (Town, Id, Id) {
-    let generated = testworld::generate(1, 0).unwrap();
-    let im = import_eden::load(&generated.text).unwrap();
+    town_of(&testworld::generate(1, 0).unwrap().text)
+}
+
+/// [`town`] with a thing that stands still at the middle of its open ground, made of `boxes`: each its middle's x and
+/// z, its half sizes and its height, mm.
+fn town_with(boxes: &[[i64; 5]]) -> (Town, Id, Id) {
+    let mut facts = parse(&testworld::generate(1, 0).unwrap().text).unwrap();
+    let Json::Obj(top) = &mut facts else {
+        panic!("facts")
+    };
+    let kind = format!(
+        r#"{{"ref": "core-wall@1", "hash": "{}", "name": "core:wall", "form": "point", "layer": "solid",
+            "door": false, "mesh": false, "slots": 0}}"#,
+        "cd".repeat(32)
+    );
+    let solids: Vec<String> = boxes
+        .iter()
+        .map(|[x, z, hx, hz, up]| format!("[{x}, {z}, {hx}, {hz}, 0, 0, {up}, 0, 0]"))
+        .collect();
+    let thing = format!(
+        r#"{{"id": "wall", "def": "core-wall@1", "ref": "core-wall@1", "parent": null, "pose": [0, 0, 0, 0],
+            "world": [0, 0, 0, 0], "scale_ppm": 1000000, "name": "wall", "solids": [{}]}}"#,
+        solids.join(", ")
+    );
+    for (k, v) in top.iter_mut() {
+        match (k.as_str(), v) {
+            ("kinds", Json::Arr(a)) => a.push(parse(&kind).unwrap()),
+            ("things", Json::Arr(a)) => a.push(parse(&thing).unwrap()),
+            _ => {}
+        }
+    }
+    town_of(&facts.to_json())
+}
+
+fn town_of(facts: &str) -> (Town, Id, Id) {
+    let im = import_eden::load(facts).unwrap();
     let (root, ground, hall) = (
         im.nodes["world"],
         im.nodes["ground"],
@@ -938,4 +973,328 @@ fn a_follower_stays_on_a_leader_that_crosses_one_doorway_after_another() {
         "near its leader: {} µm",
         apart(l.1, f.1)
     );
+}
+
+// --- #12134: a thing stands between a follower and its leader ----------------------------------------------------
+
+/// A table, 1.8 m by 0.9 m and 0.75 m high, its middle at (0, 7.5 m) of the open ground.
+const TABLE: [i64; 5] = [0, 7_500, 900, 450, 750];
+/// A fence 1.5 m high along z 7.5 m, 12 m long, with a way through it 1.2 m wide at x 3 m.
+const FENCE: [[i64; 5]; 2] = [
+    [-1_800, 7_500, 4_200, 40, 1_500],
+    [4_800, 7_500, 1_200, 40, 1_500],
+];
+/// A fence 1.5 m high round the ground 2.5 m to each side of (0, 10 m), all of it shut.
+const SHUT: [[i64; 5]; 4] = [
+    [0, 7_500, 2_540, 40, 1_500],
+    [0, 12_500, 2_540, 40, 1_500],
+    [-2_500, 10_000, 40, 2_540, 1_500],
+    [2_500, 10_000, 40, 2_540, 1_500],
+];
+/// [`SHUT`] with a way in at the middle of its near side, 0.4 m wide: narrower than a body.
+const NARROW: [[i64; 5]; 5] = [
+    [-1_370, 7_500, 1_170, 40, 1_500],
+    [1_370, 7_500, 1_170, 40, 1_500],
+    [0, 12_500, 2_540, 40, 1_500],
+    [-2_500, 10_000, 40, 2_540, 1_500],
+    [2_500, 10_000, 40, 2_540, 1_500],
+];
+
+/// A world with `boxes` ([`town_with`]), a leader standing at the first of `at` on its open ground and one follower at
+/// each of the others, bodies 1, 2 and on, each follower with its own standing follow of the leader.
+fn parted(boxes: &[[i64; 5]], at: &[Vec3]) -> (Bodies, Id) {
+    let (town, ground, _) = town_with(boxes);
+    let frame = Frame {
+        node: ground,
+        slot: None,
+    };
+    let placed: Vec<_> = (1..)
+        .zip(at)
+        .map(|(n, p)| {
+            town.surfaces[&ground]
+                .place(id(n), frame, *p, Quat::IDENTITY)
+                .unwrap()
+        })
+        .collect();
+    let mut b = Bodies::new(town, TICK).unwrap();
+    for p in placed {
+        b.add_body(family(), p).unwrap();
+    }
+    for n in 2..=at.len() as u64 {
+        own_follow(&mut b, n, 100 + n, 0);
+    }
+    (b, ground)
+}
+
+/// Body `n` sends its own standing follow of body 1, as intent `order`, at `now`; one it has is replaced.
+fn own_follow(b: &mut Bodies, n: u64, order: u64, now: i64) {
+    let own = Intent {
+        actor: Actor::Soul(id(n)),
+        body: Some(id(n)),
+        basis: Value::Array(vec![
+            Value::Bytes(vec![0; 16]),
+            id(n).to_value(),
+            Value::Uint(0),
+            Value::Uint(0),
+        ]),
+        ..follow(BTreeMap::new())
+    };
+    worldd::orders::accept(b, &own, id(n), id(order), now).unwrap();
+}
+
+/// `boxes` between a leader at (0, 10 m) and its followers, the leader standing for `stands` µs, then walking to
+/// `on` and standing there. Each follower comes to its gap while its leader stands, by its own walk, stands there, and
+/// goes on with its leader to its gap again; no follow ends. Returns each follower's track while its leader stood.
+fn round(case: &str, boxes: &[[i64; 5]], from: &[Vec3], stands: i64, on: Vec3) -> Vec<Vec<Vec3>> {
+    let mut at_first = vec![Vec3::new(0, 0, 10 * M)];
+    at_first.extend(from);
+    let followers: Vec<Id> = (2..=at_first.len() as u64).map(id).collect();
+    let (mut b, ground) = parted(boxes, &at_first);
+    let mut walks = Walks::default();
+    let (mut now, mut next) = (0, 1_000);
+    let mut tracks: Vec<Vec<Vec3>> = from.iter().map(|p| vec![*p]).collect();
+    while now < stands {
+        tick(&mut b, &mut walks, &mut now, &mut next);
+        for (track, f) in tracks.iter_mut().zip(&followers) {
+            let p = at(&b, *f).1;
+            let step = apart(track[track.len() - 1], p);
+            assert!(step <= 200_000, "walked, never placed: {step} µm in a tick");
+            track.push(p);
+        }
+        assert_eq!(ended(&b), None, "{case}: it follows at {} ms", now / 1000);
+    }
+    let gaps = |b: &Bodies| -> Vec<i64> {
+        let l = at(b, id(1)).1;
+        (followers.iter().map(|f| apart(l, at(b, *f).1))).collect()
+    };
+    println!(
+        "#12134 {case}: its leader standing, {:?} µm from it",
+        gaps(&b)
+    );
+    for gap in gaps(&b) {
+        assert!(gap <= 1_500_000, "{case}: at its gap: {gap} µm");
+    }
+    walk(&mut b, 11, ground, on);
+    while now < stands + 60_000_000 && b.moving(id(1)).is_some() {
+        tick(&mut b, &mut walks, &mut now, &mut next);
+        assert_eq!(ended(&b), None, "{case}: it follows at {} ms", now / 1000);
+    }
+    assert!(apart(at(&b, id(1)).1, on) <= 100_000, "the leader arrived");
+    for _ in 0..200 {
+        tick(&mut b, &mut walks, &mut now, &mut next);
+    }
+    println!(
+        "#12134 {case}: its leader gone on, {:?} µm from it",
+        gaps(&b)
+    );
+    assert_eq!(ended(&b), None, "{case}: it still follows");
+    for (gap, f) in gaps(&b).into_iter().zip(&followers) {
+        assert!(gap <= 1_500_000, "{case}: at its gap again: {gap} µm");
+        assert!(b.orders.open(*f).is_some_and(|_| !b.orders.paused(*f)));
+        assert_eq!(b.moving(*f), None, "{case}: the follow is its own again");
+    }
+    tracks
+}
+
+/// #12134: a table between a follower and a leader who stands. The follower walks round the table to its gap within
+/// the 8 s its leader stands there, and goes on with it afterwards. Before, it pushed against the table for 3.5 s and
+/// its follow ended `souls:no-way`.
+#[test]
+fn i12134_a_follower_goes_round_a_table_to_a_leader_who_stands() {
+    let tracks = round(
+        "a table",
+        &[TABLE],
+        &[Vec3::new(0, 0, 5 * M)],
+        8 * M,
+        Vec3::new(9 * M, 0, 4 * M),
+    );
+    // Round it, and by no more than a body needs: never farther aside than 2 m from the table's end.
+    let widest = tracks[0].iter().map(|p| p.x.abs()).max().unwrap();
+    assert!((900_000..2_900_000).contains(&widest), "{widest} µm aside");
+}
+
+/// #12134: a fence between them with a way through it. The follower goes through that way to its gap.
+#[test]
+fn i12134_a_follower_goes_through_a_fence_where_it_is_open() {
+    let tracks = round(
+        "a fence",
+        &FENCE,
+        &[Vec3::new(0, 0, 5 * M)],
+        12 * M,
+        Vec3::new(-6 * M, 0, 12 * M),
+    );
+    let through = (tracks[0].windows(2))
+        .find(|w| w[0].z < 7_500_000 && w[1].z >= 7_500_000)
+        .expect("it came past the fence")[1];
+    assert!(
+        (2_400_000..3_600_000).contains(&through.x),
+        "through the way: {through:?}"
+    );
+}
+
+/// #12134: two followers of one leader, a table between. Both come round to their gap and neither stands in the
+/// other.
+#[test]
+fn i12134_two_followers_of_one_leader_both_come_round_a_table() {
+    let from = [Vec3::new(-400_000, 0, 5 * M), Vec3::new(400_000, 0, 4 * M)];
+    let tracks = round(
+        "two followers",
+        &[TABLE],
+        &from,
+        12 * M,
+        Vec3::new(9 * M, 0, 4 * M),
+    );
+    let [a, b] = [0, 1].map(|n| tracks[n][tracks[n].len() - 1]);
+    assert!(apart(a, b) >= 500_000, "beside each other: {a:?}, {b:?}");
+}
+
+/// #12134, #7183: a leader there is no way to: fenced in all round, or behind a gap narrower than its follower. The
+/// follow ends `souls:no-way`, the follower standing where the fence held it, its legs free; its leader is not touched.
+#[test]
+fn i12134_a_follower_of_a_leader_it_cannot_reach_ends_by_name() {
+    for (case, boxes) in [("shut in", &SHUT[..]), ("a gap too narrow", &NARROW[..])] {
+        let leader = Vec3::new(0, 0, 10 * M);
+        let (mut b, _) = parted(boxes, &[leader, Vec3::new(0, 0, 5 * M)]);
+        let mut walks = Walks::default();
+        let (mut now, mut next) = (0, 1_000);
+        while now < 30 * M && ended(&b).is_none() {
+            tick(&mut b, &mut walks, &mut now, &mut next);
+        }
+        let why = ended(&b).unwrap_or_else(|| panic!("{case}: it ends"));
+        let stood = at(&b, id(2)).1;
+        println!(
+            "#12134 {case}: ended `{why}` at {} ms, at {stood:?}",
+            now / 1000
+        );
+        assert_eq!(why, sim::orders::NO_WAY, "{case}");
+        assert!(now <= 10 * M, "{case}: told in time: {} ms", now / 1000);
+        for _ in 0..40 {
+            tick(&mut b, &mut walks, &mut now, &mut next);
+        }
+        assert!(b.orders.open(id(2)).is_none());
+        let claims = b.runner.controller.claims(id(2)).unwrap();
+        assert!(claims.running().is_empty(), "{case}: its legs are free");
+        let f = at(&b, id(2)).1;
+        assert!(apart(stood, f) <= 50_000, "{case}: it stands");
+        assert!((7_000_000..7_400_000).contains(&f.z), "{case}: {f:?}");
+        assert_eq!(at(&b, id(1)).1, leader, "{case}: its leader stands");
+    }
+}
+
+/// #12134: a leader deep in a crowd that stands close all round it, the ground free. The follower comes to the crowd's
+/// edge and waits there, standing, for as long as its leader stands (a minute): that is no end of its follow.
+#[test]
+fn i12134_a_follower_waits_at_the_edge_of_a_standing_crowd() {
+    let leader = Vec3::new(0, 0, 10 * M);
+    let (mut b, ground) = parted(&[], &[leader, Vec3::new(0, 0, 4 * M)]);
+    let frame = Frame {
+        node: ground,
+        slot: None,
+    };
+    let mut n = 40;
+    for (r, count) in [(3_000_000.0, 32), (3_600_000.0, 38)] {
+        for i in 0..count {
+            let a = f64::from(i) * std::f64::consts::TAU / f64::from(count);
+            let p = Vec3::new((a.sin() * r) as i64, 0, 10 * M + (a.cos() * r) as i64);
+            let placed = b.town.surfaces[&ground]
+                .place(id(n), frame, p, Quat::IDENTITY)
+                .unwrap();
+            b.add_body(family(), placed).unwrap();
+            n += 1;
+        }
+    }
+    let mut walks = Walks::default();
+    let (mut now, mut next) = (0, 1_000);
+    let mut there = None;
+    while now < 60 * M {
+        tick(&mut b, &mut walks, &mut now, &mut next);
+        assert_eq!(ended(&b), None, "it follows at {} ms", now / 1000);
+        if now == 40 * M {
+            there = Some(at(&b, id(2)).1);
+        }
+    }
+    let stood = at(&b, id(2)).1;
+    let gap = apart(stood, leader);
+    println!("#12134 a standing crowd: {gap} µm from its leader after a minute");
+    assert!(
+        (3_600_000..4_600_000).contains(&gap),
+        "at its edge: {gap} µm"
+    );
+    assert!(
+        there.is_some_and(|p| apart(p, stood) <= 50_000),
+        "it stands"
+    );
+}
+
+/// #12134: a leader fenced in all round, and a follower that asks again while its follow still runs, after two of the
+/// three tries that end one. The new follow has its whole try: it ends as long after it was sent as a follow begun where
+/// it stands does, not at its first hold.
+#[test]
+fn i12134_a_follow_sent_in_place_of_another_has_its_whole_try() {
+    // How long a follow lasts whose follower was sent a new one at `again`, from when its last one was sent.
+    let lasts = |again: Option<i64>| -> i64 {
+        let at_first = [Vec3::new(0, 0, 10 * M), Vec3::new(0, 0, 7_100_000)];
+        let (mut b, _) = parted(&SHUT, &at_first);
+        let mut walks = Walks::default();
+        let (mut now, mut next, mut sent) = (0, 1_000, 0);
+        let over =
+            |b: &Bodies, order: u64| b.orders.open(id(2)).is_none_or(|o| o.intent != id(order));
+        while again.is_some_and(|t| now < t) {
+            tick(&mut b, &mut walks, &mut now, &mut next);
+            assert!(!over(&b, 102), "the first runs at {} ms", now / 1000);
+        }
+        let order = if again.is_some() { 500 } else { 102 };
+        if again.is_some() {
+            own_follow(&mut b, 2, order, now);
+            sent = now;
+        }
+        while now < sent + 30 * M && !over(&b, order) {
+            tick(&mut b, &mut walks, &mut now, &mut next);
+        }
+        now - sent
+    };
+    let whole = lasts(None);
+    let second = lasts(Some(whole - 500_000));
+    println!(
+        "#12134 shut in, from the fence: a follow lasts {} ms, one sent in its place {} ms",
+        whole / 1000,
+        second / 1000
+    );
+    assert!((5 * M..=10 * M).contains(&whole), "{whole} µs");
+    assert!((second - whole).abs() <= 500_000, "{second} of {whole} µs");
+}
+
+/// #12134: a leader on the other side of the table, nearer than the follow's bound (2.5 m). The follower may wait
+/// where it is: standing, not walking against the table, for as long as its leader stands (20 s), and it takes the
+/// walk up when its leader goes on.
+#[test]
+fn i12134_a_follower_across_a_table_waits_and_goes_on_with_its_leader() {
+    let near = Vec3::new(0, 0, 8_300_000);
+    let (mut b, ground) = parted(&[TABLE], &[near, Vec3::new(0, 0, 6_700_000)]);
+    let mut walks = Walks::default();
+    let (mut now, mut next) = (0, 1_000);
+    while now < 20 * M {
+        tick(&mut b, &mut walks, &mut now, &mut next);
+        assert_eq!(ended(&b), None, "it follows at {} ms", now / 1000);
+    }
+    let gap = apart(near, at(&b, id(2)).1);
+    println!("#12134 across a table: {gap} µm from its leader after 20 s");
+    assert!(gap <= 2_500_000, "within its bound: {gap} µm");
+    let mut events = b.orders.log.iter().flat_map(|e| e.events.iter().flatten());
+    let last = events.rfind(|ev| ev.name.as_str() == sim::orders::INPUT);
+    assert_eq!(
+        last.and_then(|ev| ev.fields.get(&2)),
+        Some(&Value::Array(vec![Value::Uint(0); 3])),
+        "it stands, and does not walk against the table"
+    );
+    walk(&mut b, 11, ground, Vec3::new(-M, 0, 20 * M));
+    while now < 60 * M && b.moving(id(1)).is_some() {
+        tick(&mut b, &mut walks, &mut now, &mut next);
+    }
+    for _ in 0..200 {
+        tick(&mut b, &mut walks, &mut now, &mut next);
+    }
+    assert_eq!(ended(&b), None, "it still follows");
+    let gap = apart(at(&b, id(1)).1, at(&b, id(2)).1);
+    assert!(gap <= 1_500_000, "at its gap again: {gap} µm");
 }

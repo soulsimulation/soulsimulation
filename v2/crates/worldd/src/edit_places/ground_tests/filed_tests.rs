@@ -234,9 +234,7 @@ impl Field {
             slots.set_grips(t, slot, grips);
         }
         for (t, r) in &runs {
-            slots
-                .run(*t, r.slot, &r.course, r.stops.clone(), &r.own)
-                .unwrap();
+            slots.run(*t, r.slot, &r.course, r.stops.clone()).unwrap();
         }
         let ends = trips.into_iter().filter(|(t, _)| *t == thing);
         let beside = (

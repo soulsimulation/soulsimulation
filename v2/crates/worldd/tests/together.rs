@@ -47,6 +47,9 @@ use worldd::answers::{self, BODIES, Config};
 use worldd::bodies::{Bodies, read_row};
 use worldd::checkers::Rules;
 
+#[path = "together/crossed.rs"]
+mod crossed;
+
 const LINEAGE: Scope = Scope([0x71; 16]);
 const PLACE: &str = "souls:place";
 const WALKER: &str = "test:walker";

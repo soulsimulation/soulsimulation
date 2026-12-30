@@ -245,7 +245,7 @@ hatch (F8) is rule 11. The controller (B1) is summarised under [The controller](
    sealed pocket, at least a body's room from every other body and from where another walk-out or step aside is
    going, by a straight line that leaves only the cut it stands in and never crosses ground it may stand on into
    another; with none within 5 m it waits, held, and is asked again a second later, #7145); else, near a seat, seated again in the seat it was
-   climbing out of when that seat is free and, moving with a cabin, at its own stop (`resume-seated`,
+   climbing out of when that seat is free and, moving with a cabin, at the stop it is by (`resume-seated`,
    `resume-seated-other`); else, still near a seat, placed at once at its floor's nearest legal point at least a body's width from every
    other body there (`resume-placed`). A body logged seated whose seat is still there sits in it again; with its seat
    taken it stands at the seat's stand point, or the nearest legal point to it (`resume-stood`). A body that cannot be
@@ -571,7 +571,7 @@ within it behind or beside the seat's place is in the way too. A crossing alone 
   climb's own rule from where it is, over water or the boxes of the thing it is over (both `climb-out`); else to the floor's nearest
   legal point when that line is as clean (`resume-nearest`); else it is never carried through a cut: it is seated
   again in the seat it was climbing out of, so its next rise climbs out or is refused by name, or, with no such seat
-  free (a seat moving with its cabin counts only at its own stop, `Slots::at_own_stop`), placed at the floor's nearest
+  free (a seat moving with its cabin counts only at the stop the body is by, `Slots::at_stop`), placed at the floor's nearest
   legal point (`resume-placed`), where its next walk is answered. Rule 9 above has the whole restart rule. A thing's
   boxes are refreshed when an edit changes anything under it.
 - **A taken stand point.** A rise never lands on a standing body (P4e): `slots::rise_point` passes over each point

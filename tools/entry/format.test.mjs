@@ -578,7 +578,7 @@ test('#10434: every number of a kind lies within the range the world takes', () 
   for (const n of [2 ** 53, -(2 ** 53)]) assert.ok(asks(n).includes(`forms.${form}.needs.${at}.at_least`));
 });
 
-test('#10440: a length, a speed, a wait and a time have a most each, the world\'s, and no shipped kind comes near one: ten times below, its bounds twice', () => {
+test('#10440: a length, a speed, a wait and a time have a most each, the world\'s, and no shipped kind comes near one: ten times below, its bounds and where a ride goes twice', () => {
   const rust = read('v2/crates/replica/src/kinds/defined.rs');
   const has = (name, value) => assert.match(rust, new RegExp(`const ${name}: i128 = ${value};`));
   has('LENGTH_MOST_MM', '100_000_000'); has('SPEED_MOST_MM_S', '100_000'); has('TIME_MOST_US', '365 \\* DAY_S \\* 1_000_000'); has('DAY_S', '24 \\* 60 \\* 60'); has('OWN_LENGTH_MOST_MM', 'BOUNDS_MOST_MM as i128');
@@ -603,13 +603,19 @@ test('#10440: a length, a speed, a wait and a time have a most each, the world\'
   const chest = (far, own) => { const e = load('content/kinds/storage/chest.json'); e.links.looker.within_mm = far; e.points.stand.at_mm = [0, 0, -own]; return F.validateEntry(e).filter(f => f.reason.includes('at most, from')).map(f => f.path).sort(); };
   assert.deepEqual(chest(F.LENGTH_MOST_MM, F.OWN_LENGTH_MOST_MM), []);
   assert.deepEqual(chest(F.LENGTH_MOST_MM + 1, F.OWN_LENGTH_MOST_MM + 1), ['links.looker.within_mm', 'points.stand.at_mm.2']);
-  const near = [], walk = (v, key, step, at, part = 'whole') => {
-    if (typeof v === 'number') { const [most] = F.mostOf(key, step, part); if (most < Number.MAX_SAFE_INTEGER && Math.abs(v) * (key === 'bounds_mm' || part === 'drawn' ? 2 : 10) > most && key !== 'for_s') near.push(`${at} ${v}`); }
+  // Where a ride stops and what it passes say how far the thing reaches in the world, not how large a thing on it is: as its bounds (#11661).
+  const far = (f, e) => [...(e.ride?.stops ?? []).map(n => `${f}.points.${n}.at_mm`), `${f}.ride.way_mm`];
+  let near = [], reaches = [];
+  const walk = (v, key, step, at, part = 'whole') => {
+    if (typeof v === 'number') { const [most] = F.mostOf(key, step, part); if (most < Number.MAX_SAFE_INTEGER && Math.abs(v) * (key === 'bounds_mm' || part === 'drawn' || reaches.some(p => at.startsWith(p)) ? 2 : 10) > most && key !== 'for_s') near.push(`${at} ${v}`); }
     else if (Array.isArray(v)) v.forEach((x, i) => walk(x, key, step, `${at}.${i}`, part));
     else if (v && typeof v === 'object') for (const [k, x] of Object.entries(v)) walk(x, k, 'step' in v, `${at}.${k}`, F.partOf(part, k));
   };
   const files = readdirSync(root + 'content/kinds', {recursive: true}).filter(f => f.endsWith('.json'));
   assert.ok(files.length > 400);
-  for (const f of files) walk(JSON.parse(read(`content/kinds/${f}`)), '', false, f);
-  assert.deepEqual(near, []);
+  const tight = (f, e) => { near = []; reaches = far(f, e); walk(e, '', false, f); return near; };
+  assert.deepEqual(files.flatMap(f => tight(f, JSON.parse(read(`content/kinds/${f}`)))), []);
+  const moved = change => { const e = load('content/kinds/rides/cable_car.json'); change(e); return tight('car', e); };
+  assert.deepEqual(moved(e => { e.slots.red_cabin.at_mm[2] = -117_500; }), ['car.slots.red_cabin.at_mm.2 -117500'], 'a seat as far out is too far');
+  assert.deepEqual(moved(e => { e.geometry.solids_mm[0][3] = 117_500; }), ['car.geometry.solids_mm.0.3 117500'], 'a part as large is too large');
 });

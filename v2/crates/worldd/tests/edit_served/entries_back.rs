@@ -67,8 +67,8 @@ pub(super) fn old_build(at: &Path, serves: bool) -> PathBuf {
 }
 
 /// The hashes of the old build and of the one that replaced it, as a deploy's record of the kept set names them.
-const OLD: &[u8] = b"the old build";
-const NEW: &[u8] = b"the build being left";
+pub(super) const OLD: &[u8] = b"the old build";
+pub(super) const NEW: &[u8] = b"the build being left";
 
 pub(super) fn back(dir: &Path, old: &Path, scratch: &Path) -> Command {
     let mut c = Command::new(env!("CARGO_BIN_EXE_worldd"));
