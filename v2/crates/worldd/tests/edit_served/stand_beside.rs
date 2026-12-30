@@ -21,10 +21,68 @@ fn i12027_nobody_comes_to_stand_in_one_who_lay_down() {
     beside_one_who("downbeside", "eden:lie_down", [-570, 570]);
 }
 
+/// The room two standard bodies at rest keep, µm.
+const ROOM: i64 = 2_000 * replica::kinds::sizes::Size::Standard.radius_mm();
+
+/// #11992: two lie side by side, 0.8 m from one to the other, and a third is sent in between them: they end beside the two,
+/// no nearer to the head or the feet of either than anybody stands to anybody.
+#[test]
+fn i11992_nobody_comes_to_stand_between_two_who_lie_side_by_side() {
+    let (w, socket) = lawn_of("betweentwo", 3);
+    let s = serve_with(&w, &socket, None);
+    s.line("listening ", 120);
+    let mut hands: Vec<Hand> = w.souls.iter().map(|s| Hand::new(&socket, &w, *s)).collect();
+    let mut to = |k: usize, at: Vec3| {
+        hands[k].walk_to(w.ground, at);
+        let got = socket_end(&mut hands[k].s);
+        assert_eq!(got.kind, 1, "Soul {k} to {at:?}: {got:?}");
+        body_at(&w, body_of(&w, w.souls[k]))
+    };
+    let lawn = v3(-37 * M, 0, 30 * M);
+    let away = to(2, v3(lawn.x + 4 * M, 0, lawn.z + 3 * M));
+    // Both come from the same side, so they lie the same way.
+    for (k, z) in [(0, 0), (1, 800_000)] {
+        to(k, v3(lawn.x - 3 * M, 0, lawn.z + z));
+        to(k, v3(lawn.x, 0, lawn.z + z));
+    }
+    let bodies: Vec<Id> = w.souls.iter().map(|s| body_of(&w, *s)).collect();
+    for k in [0, 1] {
+        let got = hands[k].act("eden:lie_down", bodies[k], BTreeMap::new());
+        assert_eq!(got.kind, 1, "lies: {got:?}");
+    }
+    let lines = [0, 1].map(|k| {
+        let lies = free_ground::pose_now(&w, bodies[k]);
+        let ahead = lies.orientation.rotate(v3(570_000, 0, 0)).unwrap();
+        let at = lies.position;
+        [-1, 1].map(|s| v3(at.x + s * ahead.x, 0, at.z + s * ahead.z))
+    });
+    println!("#11992 | they lie from and to {lines:?}");
+    let mut to = |at: Vec3| {
+        hands[2].walk_to(w.ground, at);
+        let got = socket_end(&mut hands[2].s);
+        assert_eq!(got.kind, 1, "to {at:?}: {got:?}");
+        body_at(&w, bodies[2])
+    };
+    let middle = |k: usize| {
+        let [a, b] = [lines[0][k], lines[1][k]];
+        v3((a.x + b.x) / 2, 0, (a.z + b.z) / 2)
+    };
+    let ([a, b], part) = ([middle(0), middle(1)], [0, 1, 2, 3, 4]);
+    for k in part {
+        let into = v3(a.x + (b.x - a.x) * k / 4, 0, a.z + (b.z - a.z) * k / 4);
+        let ends = to(into);
+        let off = lines.map(|[a, b]| sim::spots::to_segment(ends, a, b));
+        println!("#11992 | sent to {into:?}, they end at {ends:?}, {off:?} um from the two");
+        assert!(off.iter().all(|&d| d >= ROOM - 60_000), "in them: {off:?}");
+        assert!(sim::spots::flat(ends, into) < 1_600_000, "beside them");
+        to(away);
+    }
+}
+
 /// Whoever lay, walked off and came back to the same spot stands there: another comes as near as to anybody who stands.
 #[test]
 fn i12027_who_got_up_and_came_back_lies_there_no_more() {
-    let (w, socket) = lawn_of_two("upagain");
+    let (w, socket) = lawn_of("upagain", 2);
     let s = serve_with(&w, &socket, None);
     s.line("listening ", 120);
     let mut hands: Vec<Hand> = w.souls.iter().map(|s| Hand::new(&socket, &w, *s)).collect();
@@ -59,7 +117,7 @@ fn i12027_who_got_up_and_came_back_lies_there_no_more() {
 }
 
 /// The test world with the shipped body and two Souls by its lawn, and the socket to serve it at.
-pub(super) fn lawn_of_two(tag: &str) -> (Seeded, PathBuf) {
+pub(super) fn lawn_of(tag: &str, souls: u64) -> (Seeded, PathBuf) {
     let d = scratch(tag);
     let entries = d.join("entries");
     std::fs::create_dir_all(&entries).unwrap();
@@ -70,13 +128,13 @@ pub(super) fn lawn_of_two(tag: &str) -> (Seeded, PathBuf) {
     )
     .unwrap();
     let text = testworld::generate(1, 0).unwrap().text;
-    let w = seed_entries(&d, &text, 2, (-40, 30), Some(&entries));
+    let w = seed_entries(&d, &text, souls, (-40, 30), Some(&entries));
     (w, d.join("s"))
 }
 
 /// `verb` is what they do, who lie from `ends[0]` to `ends[1]` mm along the way they face.
 fn beside_one_who(tag: &str, verb: &str, [from, till]: [i64; 2]) {
-    let (w, socket) = lawn_of_two(tag);
+    let (w, socket) = lawn_of(tag, 2);
     let s = serve_with(&w, &socket, None);
     s.line("listening ", 120);
     let mut hands: Vec<Hand> = w.souls.iter().map(|s| Hand::new(&socket, &w, *s)).collect();
@@ -131,10 +189,7 @@ fn beside_one_who(tag: &str, verb: &str, [from, till]: [i64; 2]) {
     for mm in [from, (from + till) / 2, till, till - 270] {
         let ends = to(1, along(mm));
         let gap = sim::spots::to_segment(ends, along(from), along(till));
-        assert!(
-            gap >= sim::spots::IN_ONE_DOWN - 60_000,
-            "{gap} µm from who lies"
-        );
+        assert!(gap >= ROOM - 60_000, "{gap} µm from who lies");
         assert!(
             sim::spots::flat(ends, along(mm)) < M,
             "beside them: {ends:?}"
