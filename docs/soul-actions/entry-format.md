@@ -627,8 +627,8 @@ goes on after it. Movements in order are made off the beat: no role says `on_bea
 move. The world says each role's movements, in order and which of them touch, in its list of activities
 (`activities.json`, `moves`), so whoever is asked knows them before it says yes; a changed list is another activity.
 `"on_beat": true` (0.134 T3) puts the move on the world's beat: each member's begins on one beat, at its own body, and
-again on the next beat after it ends, until the member leaves. One begun by an offer (a dance, a round of applause, a story
-circle) goes on while two are in it: when one of the last two leaves, it is over for the other too (#12053). The role's link `most` is how many take it, so a dance
+again on the next beat after it ends, until the member leaves. One that is not joined at a thing of its own (a dance, a round of
+applause, a story circle) goes on while two are in it: when one of the last two leaves, it is over for the other too (#12053). The role's link `most` is how many take it, so a dance
 (`dance_together`) offered to several takes up to thirty, standing in a ring sized by who joined (#7534).
 An activity whose moves take the legs (a dance, a bow), or that stands its members in pairs, is not taken up from a chair
 or a bed (#11933): the yes, or the join, is refused `together.not-standing`, which says who has to stand up first, and is

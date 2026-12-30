@@ -3439,9 +3439,9 @@ impl Activities {
         // #6491: in pairs, a hold is the pair's own: the partner's is let go and the partner stays, waiting for another.
         // #10932: nobody goes on alone with movements in order that two began; before they begin, whoever stays waits.
         // #11409: a touch of two is over for both while its moves run: the other's hand would be out to nobody.
-        // #12053: what goes on with the beat and began by an offer (a dance, a story circle) is over for the last one,
-        // too: its body would be held for nobody. Not what is joined at a thing of its own (a dance floor, a band), nor
-        // an offer that nobody has taken up yet.
+        // #12053: what goes on with the beat (a dance, a story circle) is over for the last one, too: its body would be
+        // held for nobody. Not what is joined at a thing of its own (a dance floor, a band), nor an offer that nobody
+        // has taken up yet.
         let touching = self.touching(moves, activity);
         let holds = self.live.get(&activity).is_some_and(|l| {
             let kind = &self.kinds[&l.kind];

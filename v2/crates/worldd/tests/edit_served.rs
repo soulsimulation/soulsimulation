@@ -13115,9 +13115,9 @@ async fn a_group_gesture_added_by_the_release_starts_in_a_world_seeded_before_it
         .set_read_timeout(Some(Duration::from_secs(120)))
         .unwrap();
     let (a, b) = (w.souls[0], w.souls[1]);
-    // The gesture open across the restart is of the world's revision, whose rules this start took: its members leave
-    // it, each with a receipt, and the last one's leave takes it out.
-    for soul in [b, a] {
+    // The gesture open across the restart is of the world's revision, whose rules this start took: one of its two
+    // members leaves it with a receipt, which takes it out for the other as well (#12053).
+    for (soul, kind) in [(b, 1), (a, 2)] {
         let left = intent_on(
             &mut souls,
             &w,
@@ -13128,7 +13128,7 @@ async fn a_group_gesture_added_by_the_release_starts_in_a_world_seeded_before_it
             BTreeMap::new(),
         );
         println!("leave the open gesture: {left:?}");
-        assert_eq!(left.kind, 1, "left at the world's revision: {left:?}");
+        assert_eq!(left.kind, kind, "left at the world's revision: {left:?}");
     }
     let body_b = body_of(&w, b);
     let pinned = pinned_activity(&w, &activity);
@@ -13330,21 +13330,20 @@ fn eden_gesture_parts_on_the_public_stream() {
     drop(copy);
     let pinned = pinned_activity(&w, &activity);
     let mut seq = 3;
-    let leave = |souls: &mut UnixStream, seq: u64, (a, b): (Id, Id), gesture: Id| {
-        for soul in [b, a] {
-            let left = intent_on(
-                souls,
-                &w,
-                soul,
-                seq,
-                "activity:leave",
-                gesture,
-                BTreeMap::new(),
-            );
-            assert_eq!(left.kind, 1, "left: {left:?}");
-        }
+    // (one leave ends it for both, #12053)
+    let leave = |souls: &mut UnixStream, seq: u64, soul: Id, gesture: Id| {
+        let left = intent_on(
+            souls,
+            &w,
+            soul,
+            seq,
+            "activity:leave",
+            gesture,
+            BTreeMap::new(),
+        );
+        assert_eq!(left.kind, 1, "left: {left:?}");
     };
-    leave(&mut souls, seq, (crowd[0].0, crowd[0].1), open);
+    leave(&mut souls, seq, crowd[0].1, open);
     let t = Instant::now();
     for _ in 0..times {
         seq += 1;
@@ -13381,8 +13380,8 @@ fn eden_gesture_parts_on_the_public_stream() {
         }
         std::thread::sleep(pause);
         seq += 1;
-        for (&(a, b, _), &gesture) in crowd.iter().zip(&gestures) {
-            leave(&mut souls, seq, (a, b), gesture);
+        for (&(_, b, _), &gesture) in crowd.iter().zip(&gestures) {
+            leave(&mut souls, seq, b, gesture);
         }
     }
     println!(
