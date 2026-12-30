@@ -758,6 +758,9 @@ fn given_boxes(
         false
     });
     let more = |n: usize| format!("{n} more stay open until the next start");
+    let wait = |n: usize| {
+        format!("{n} more stay as they were until a start that gives something else its kind's boxes for the first time")
+    };
     let mut boxes = 0;
     let fits = given.iter().take_while(|(_, rows)| {
         boxes += match rows {
@@ -829,7 +832,7 @@ fn given_boxes(
                 break guards;
             }
             if ground_looks == 0 {
-                open.push(more(first.len()));
+                open.push(wait(first.len()));
                 left.extend(first.drain(..).map(|f| (f.0, sim::borders::SHUTS)));
                 continue;
             }
@@ -870,19 +873,19 @@ fn given_boxes(
                 true => (
                     "was laid before its kind stood in the way",
                     sim::borders::HOME,
-                    "an opening made in it",
+                    "a start that finds an opening made in it",
                 ),
                 false => (
                     "would have its kind's boxes for the first time",
                     sim::borders::SHUTS,
-                    "another way there",
+                    "a Soul has taken it away from there",
                 ),
             };
             let (mark, why) = match at_home {
                 Some(what) => (
                     home,
                     format!(
-                        "{} would be shut in: it stays open until a start that finds {free}",
+                        "{} would be shut in: it stays open until {free}",
                         called(tree, what)
                     ),
                 ),
@@ -895,7 +898,12 @@ fn given_boxes(
             left.insert(id, mark);
         }
     }
-    open.push(more(given.len() + first.len()));
+    if !given.is_empty() {
+        open.push(more(given.len()));
+    }
+    if !first.is_empty() {
+        open.push(wait(first.len()));
+    }
     left.extend(first.iter().map(|f| (f.0, sim::borders::SHUTS)));
     Ok(([Vec::new(), Vec::new()], left))
 }
