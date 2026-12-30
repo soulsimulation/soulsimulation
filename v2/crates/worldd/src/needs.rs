@@ -1382,6 +1382,32 @@ pub(crate) fn legs_held(slots: &sim::slots::Slots, body: Id, now: Micros) -> Opt
     })
 }
 
+/// What a Soul is told who asks to sit or lie while a place holds it already (`place-already-held`, #12048): where it
+/// is, and, unless that is the very thing and posture it asked for, the rise that lets it ask again. None for a body in
+/// no place.
+pub(crate) fn place_held(
+    slots: &sim::slots::Slots,
+    body: Id,
+    (asked, lies): (Id, bool),
+    now: Micros,
+) -> Option<String> {
+    use sim::controller::Stance;
+    let thing = slots.held_by(body)?;
+    let (how, same) = match slots.stance(body) {
+        Some(Stance::Lie) => ("lie", lies),
+        Some(Stance::Stand) => ("stand", false),
+        _ => ("sit", !lies),
+    };
+    let held = format!("you already {how} in {}", replica::world_model::show(thing));
+    if thing == asked && same {
+        return Some(held);
+    }
+    Some(match slots.rise_waits(body, now) {
+        Some(why) => format!("{held}; {why}"),
+        None => format!("{held}; next: rise, then ask again"),
+    })
+}
+
 /// #8867: a hand on a crew's load, or on a part held up (`on`), is freed by leaving the crew, never by a put: a need of
 /// a free hand, or of every hand empty (#8935), refused while it is so is said with the crew's way out
 /// ([`sim::slots::hands::hands_on_load`]) in place of R2's `put`. Any other refusal, or a body on no load: `None`.
