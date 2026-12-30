@@ -102,10 +102,12 @@ export const riderAzimuths = (yaw: number) => [.5, -.5, .25, -.25, .75, -.75, 0,
 /** #6977: the side a ride shot opens on. Each time the ride is shown again it starts from the next side of
  *  `riderAzimuths` after the one it last opened on (`from`), so coming back to a ride is not the same shot again; the
  *  first clear side from there. `next` is where the following entry starts. */
-export function rideEntry(yaw: number, from: number, clear: (azimuth: number) => boolean, ago?: (azimuth: number) => number): { azimuth: number; next: number } {
+export function rideEntry(yaw: number, from: number, clear: (azimuth: number) => boolean, ago?: (azimuth: number) => number, soon?: (azimuth: number) => boolean): { azimuth: number; next: number } {
   const sides = riderAzimuths(yaw), n = sides.length, order = sides.map((_, k) => (from + k) % n);
   // (#12140: with the memory of places, whichever was not filmed from for the longest time comes first)
   if (ago) { const left = sides.map(ago); order.sort((a, b) => left[a] === left[b] ? 0 : left[b] - left[a]); }
+  // (`soon`: free where the ride has carried the camera a second later, too; with none such, one that is free now)
+  if (soon) for (const i of order) if (clear(sides[i]) && soon(sides[i])) return { azimuth: sides[i], next: (i + 1) % n };
   for (const i of order) if (clear(sides[i])) return { azimuth: sides[i], next: (i + 1) % n };
   return { azimuth: sides[from % n], next: (from + 1) % n };
 }
@@ -961,8 +963,13 @@ export class WorldBroadcast {
       const free = () => this.rendered.clear(eye, .8) && this.rendered.reach(eye, head) >= length - .6 && this.indoors(rider, head, eye) === Infinity;
       // (#10946: looking for another side asks for many places in one picture: no walk of the scene for each)
       return anew ? this.rendered.drawn(free) : this.rendered.evaluate(free); };
+    // (#12140: the camera goes along with the ride: whether it would stand in something, or in a house, by the next look at its place)
+    let way: readonly number[] | null = null;
+    const soon = (azimuth: number) => { if (!way) { const f = future(), k = 4 * Math.min(f.length / 4 - 1, 10); way = k >= 0 ? [1, 2, 3].map(i => f[k + i] - rider[i - 1]) : [0, 0, 0]; }
+      const go = (p: readonly number[]) => p.map((v, i) => v + way![i]), eye = go(riderPose(c, azimuth, this.ride?.near ?? 1).position);
+      return this.rendered.evaluate(() => this.rendered.clear(eye, .8)) && this.indoors(rider, go(head), eye) === Infinity; };
     const ago = (azimuth: number) => this.stage?.ago?.(riderPose(c, azimuth).position as Vec3, wallSeconds) ?? Infinity;
-    if (!this.ride || !same) { const cut = !!this.ride, e = rideEntry(c.yaw, this.rideSide, clear, ago); this.rideSide = e.next; this.ride = { azimuth: e.azimuth, checked: wallSeconds, at: c.p, of: c.id, ...(cut ? { cut } : {}) }; }
+    if (!this.ride || !same) { const cut = !!this.ride, e = rideEntry(c.yaw, this.rideSide, clear, ago, soon); this.rideSide = e.next; this.ride = { azimuth: e.azimuth, checked: wallSeconds, at: c.p, of: c.id, ...(cut ? { cut } : {}) }; }
     else {
       const staying = !!this.stay?.staying; anew = true; if (staying) this.stay!.rideAnew(this.ride, wallSeconds, s => clear(s.azimuth, s.near), (a, b) => { const p = riderPose(c, a.azimuth, a.near).position, q = riderPose(c, b.azimuth, b.near).position; return this.rendered.drawn(() => this.rendered.reach(p, q)) >= Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2]) - .05; });
       // (#10946: left in the middle of such a move, or nearer: automatic has its ordinary ride again, from a side that is clear)
@@ -970,11 +977,11 @@ export class WorldBroadcast {
       anew = false;
       if (!this.ride.move) this.ride.azimuth += RIDER_DRIFT * Math.max(0, Math.min(.1, step));
       if (wallSeconds - this.ride.checked >= 1) { this.ride.checked = wallSeconds;
-        const free = clear(this.ride.azimuth);
+        const free = clear(this.ride.azimuth), on = free && (staying || soon(this.ride.azimuth));
         // (#10946: stayed on, a post before the rider for a moment is no reason; for 3 s it is, and it goes to another side its own way)
         if (staying) this.stay!.rideBlocked(this.ride, wallSeconds, !free);
         // (#11457: the picture jumps to the other side: a cut)
-        else if (!free) { const to = riderAzimuths(this.ride.azimuth - Math.PI / 2).find(a => clear(a)); if (to !== undefined) { this.ride.azimuth = to; this.ride.cut = true; } } }
+        else if (!on) { const sides = riderAzimuths(this.ride.azimuth - Math.PI / 2), to = sides.find(a => clear(a) && soon(a)) ?? (free ? undefined : sides.find(a => clear(a))); if (to !== undefined) { this.ride.azimuth = to; this.ride.cut = true; } } }
     }
     return riderPose(c, this.ride.azimuth, this.ride.near);
   }
