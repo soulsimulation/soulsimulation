@@ -44,9 +44,11 @@
 //!   added kind (`serve`'s fork check) and defines it in its history (`serve::added_kinds`). The rehearsal below holds
 //!   for it too, and any pin of its header the build would leave with no definition, and the world keeps none of (#7715),
 //!   refuses it (`entries.kind-unpaired`): a fork serves only under every pin its header holds.
-//! - A change is held, by name, where the world's state may no longer fit it: a state field gone that a thing of the
-//!   world carries, an entry it keeps may read or not everyone may see (`entries.state-removed`, as
-//!   [`crate::held_entries`] reads them from the world; any field gone from a body's entry, or from one with roles),
+//! - A change is held, by name, where the world's state may no longer fit it: a state field gone that an entry the world
+//!   keeps may read or not everyone may see (`entries.state-removed`, as [`crate::held_entries`] reads them from the
+//!   world; any field gone from a body's entry), or, until they have left, that somebody may still go by who is in a
+//!   thing with a value of it or in an open activity of the kind (a value nobody uses is no reason, #12205: it stays in
+//!   its thing under a number no entry names, and the log says so),
 //!   one given another number or type (`entries.state-retyped`), a new one whose number a thing of the kind has a
 //!   value under already (`entries.state-number-held`) or another owner (`entries.owner-changed`). And, only while
 //!   somebody or something in the world uses what goes, whom the line names: an enum value gone
@@ -147,7 +149,7 @@ pub(crate) struct Plan {
     pub held: Vec<String>,
     /// Every kind the release has an entry of.
     pub offered: BTreeSet<String>,
-    /// The state fields a change drops that nothing in the world holds: each `<kind>: <field>`.
+    /// The state fields a change drops: each whether things keep a value of it, `: <kind>: <field>` ([`gone`]).
     pub dropped: Vec<String>,
     /// `entries.<name>: <kind>: <why>` each: nothing of the world is staged.
     pub refused: Vec<String>,
@@ -282,42 +284,45 @@ pub(crate) struct World<'a> {
 }
 
 impl World<'_> {
-    /// Why state field `field` (`was`) of `kind` may not go, if it may not. A body's never goes: a Soul may write it at
-    /// any moment. Nor does one of a kind with an activity open, which goes on over the restart by the new entry's forms
-    /// from what the old one's left; nor one not everyone may see; nor any while the world cannot be read.
-    fn holds(&self, kind: &str, old: &Json, field: &str, was: &Json) -> Option<String> {
+    /// State field `field` (`was`) of `kind` goes: which things a value of it stays in, that nobody reads any more
+    /// (#12205); or why it may not go. A body's never goes: a Soul may write it at any moment. Nor does one of a kind with
+    /// an activity open, which goes on over the restart by the new entry's forms from what the old one's left, nor one
+    /// somebody sits or lies in a thing with a value of, until they have left; nor one not everyone may see; nor any while
+    /// the world cannot be read. For a rollback any value holds.
+    fn goes(&self, kind: &str, old: &Json, field: &str, was: &Json) -> R<Vec<Id>> {
         let n = int(was, "n").and_then(|n| u64::try_from(n).ok());
         let (Some(n), false) = (n, old.get("owner").and_then(Json::str) == Some("family")) else {
-            return Some("things may hold it".into());
+            return Err("things may hold it".into());
         };
         if !self.again && old.get("roles").is_some() {
-            return Some("an open activity of it may go by it".into());
+            return Err("an open activity of it may go by it".into());
         }
         if !open(old, field, was) {
-            return Some("things may hold it, for not everyone to see".into());
+            return Err("things may hold it, for not everyone to see".into());
         }
         let things = match (self.things)() {
             Ok(t) => t,
             Err(e) => {
-                return Some(format!("things may hold it (the world was not read: {e})"));
+                return Err(format!("things may hold it (the world was not read: {e})"));
             }
         };
-        if let (Some(_), [open, ..]) = (old.get("roles"), things.opened(kind)) {
-            return Some(format!(
-                "the activity {} is open and may go by it",
-                show(*open)
-            ));
-        }
-        match things.carrying(kind, n) {
-            0 => {}
-            1 => return Some("1 thing of this kind holds a value of it".into()),
-            c => return Some(format!("{c} things of this kind hold a value of it")),
-        }
         let made = things.made().iter().map(|(k, e)| (k.as_str(), e));
-        let kept = self.kept.iter().map(|(k, e)| (*k, *e));
-        kept.chain(made)
-            .find(|(k, e)| *k != kind && reads(e, field))
-            .map(|(k, _)| format!("{k}, which the world keeps, may read it"))
+        let mut kept = self.kept.iter().map(|(k, e)| (*k, *e)).chain(made);
+        if let Some((k, _)) = kept.find(|(k, e)| *k != kind && reads(e, field)) {
+            return Err(format!("{k}, which the world keeps, may read it"));
+        }
+        let having: Vec<Id> = things.values(kind, n).iter().map(|(id, _)| *id).collect();
+        if !self.again && !having.is_empty() {
+            return Err(format!("a value of it is in {}", count(having.len())));
+        }
+        // What ends by itself comes last: the reason says so ([`passes`]).
+        if let (Some(_), [open, ..]) = (old.get("roles"), things.opened(kind)) {
+            return Err(format!("the activity {} {OPEN}", show(*open)));
+        }
+        match things.bodies_in(kind, &having).first() {
+            Some(sits) => Err(format!("{}, {HAS_ONE}", sits.said())),
+            None => Ok(having),
+        }
     }
 
     /// Who in the world uses what goes from the kind of entry `old`, if anybody does, as `users` tells it. Of a body's
@@ -347,8 +352,20 @@ impl World<'_> {
 /// What holds an entry whatever the world does now: no waiting ends it.
 const ALWAYS: &str = "somebody may use it";
 
-/// How many users of what goes a held entry's reason names.
+/// What holds a state field that goes only until the activity is over (after its id), or the body has left the thing.
+const OPEN: &str = "is open and may go by it";
+const HAS_ONE: &str = "which has a value of it";
+
+/// How many users of what goes a held entry's reason names, and things a value stays in.
 const NAMED: usize = 3;
+
+/// `n` things, for the log.
+fn count(n: usize) -> String {
+    match n {
+        1 => "1 thing".into(),
+        n => format!("{n} things"),
+    }
+}
 
 /// Whether a held entry's reason ends by itself once who it names is gone: the next release's stage asks again.
 fn passes(held: &str) -> bool {
@@ -361,7 +378,10 @@ fn passes(held: &str) -> bool {
         "entries.state-value-removed",
         "entries.state-narrowed",
     ];
-    by_use.contains(&name) && ![ALWAYS, OWN_LIST].iter().any(|l| held.contains(l))
+    match name {
+        "entries.state-removed" => [OPEN, HAS_ONE].iter().any(|l| held.ends_with(l)),
+        _ => by_use.contains(&name) && ![ALWAYS, OWN_LIST].iter().any(|l| held.contains(l)),
+    }
 }
 
 /// Why the world's state may no longer fit `new` where it fitted `old`, each `entries.<name>: <kind>: <why>`.
@@ -387,11 +407,11 @@ pub(crate) fn unfit(
     let new_state = obj(new, "state");
     for (field, was) in obj(old, "state") {
         let Some((_, now)) = new_state.iter().find(|(f, _)| f == field) else {
-            match world.holds(kind, old, field, was) {
-                Some(why) => out.push(format!(
+            match world.goes(kind, old, field, was) {
+                Err(why) => out.push(format!(
                     "entries.state-removed: {kind}: state field {field} is gone, and {why}"
                 )),
-                None => dropped.push(format!("{kind}: {field}")),
+                Ok(having) => dropped.push(gone(kind, field, &having)),
             }
             continue;
         };
@@ -463,15 +483,13 @@ pub(crate) fn unfit(
         let old_state = obj(old, "state");
         for (field, now) in new_state {
             let n = int(now, "n").and_then(|n| u64::try_from(n).ok());
-            // The number of a field gone in this same change is that field's to hold, above, by the same count.
-            let known = old_state
-                .iter()
-                .any(|(f, was)| f == field || int(was, "n") == int(now, "n"));
+            // Nor as that of a field gone in this same change: its values stay where they are (#12205).
+            let known = old_state.iter().any(|(f, _)| f == field);
             let Some(n) = n.filter(|_| !known) else {
                 continue;
             };
             let why = match (world.things)() {
-                Ok(t) => match t.carrying(kind, n) {
+                Ok(t) => match t.values(kind, n).len() {
                     0 => continue,
                     1 => "1 thing of this kind holds an older value under it".into(),
                     c => format!("{c} things of this kind hold an older value under it"),
@@ -542,6 +560,23 @@ pub(crate) fn unfit(
         }
     }
     out
+}
+
+/// The log's words for state field `field` of `kind` that goes: held by nothing, or its value left in the things `having`.
+fn gone(kind: &str, field: &str, having: &[Id]) -> String {
+    if having.is_empty() {
+        return format!("held by nothing in the world: {kind}: {field}");
+    }
+    let first: Vec<String> = having.iter().take(NAMED).map(|t| show(*t)).collect();
+    let more = match having.len().saturating_sub(NAMED) {
+        0 => String::new(),
+        n => format!(" and {n} more"),
+    };
+    format!(
+        "its value stays in {} and nobody reads it any more ({}{more}): {kind}: {field}",
+        count(having.len()),
+        first.join(", ")
+    )
 }
 
 /// [`unfit`] of a fork's entry `old`, the one it was made with, which came back in place of a release's, `left` (#10234).
@@ -1741,7 +1776,7 @@ fn plan_or_stage(
         );
     }
     for f in &p.dropped {
-        println!("entries: {world}: state field gone, held by nothing in the world: {f}");
+        println!("entries: {world}: state field gone, {f}");
     }
     for h in &p.held {
         let (name, why) = h.split_once(": ").unwrap_or((h, ""));
@@ -2100,7 +2135,7 @@ mod tests {
         assert!(said.contains("1 thing of this kind"), "{said}");
         assert!(why(&unread, 62).contains("not read: no log"));
 
-        // The number of a field gone in the same change: the gone field holds the entry, by the same count.
+        // The number of a field gone in the same change: its values are no values of the new one (#12205).
         let gone = |things: &R<Things>| {
             let of = |field: &str| {
                 json::parse(&format!(
@@ -2117,8 +2152,77 @@ mod tests {
         };
         assert_eq!(gone(&empty), "");
         let said = gone(&one);
-        assert!(said.starts_with("entries.state-removed: a:b: "), "{said}");
+        assert!(
+            said.starts_with("entries.state-number-held: a:b: "),
+            "{said}"
+        );
         assert!(said.contains("1 thing of this kind"), "{said}");
+    }
+
+    /// #12205: a value of a field that goes holds the entry only while somebody is on the thing that has it, or an activity
+    /// of the kind is open, and says so as something that ends; else it stays in its thing and the log names both.
+    #[test]
+    fn i12205_a_value_nobody_uses_does_not_hold_the_entry() {
+        let field =
+            r#""state": {"gone": {"n": 62, "type": "int", "audience": {"rule": "everyone"}}}"#;
+        let asked = |things: &R<Things>, again: bool, more: &str| {
+            let old = of_thing(format!("{field}{more}"));
+            let new = of_thing(format!(r#""state": {{}}{more}"#));
+            let world = World {
+                things: &|| things,
+                kept: Vec::new(),
+                again,
+            };
+            let mut dropped = Vec::new();
+            let why = unfit("a:b", &old, &new, &world, &mut dropped);
+            assert_eq!(why.len() + dropped.len(), 1, "one or the other");
+            (why.concat(), dropped.concat())
+        };
+        let has = || node("a:b", &[(62, Cbor::Uint(7))]);
+        let on = |kind: &str| replica::effects::NodeState {
+            parent: Some(id(1)),
+            slot: Some(1),
+            ..node(kind, &[])
+        };
+        let (why, dropped) = asked(&world_of(vec![has()]), true, "");
+        assert_eq!(why, "");
+        let named = format!(
+            "its value stays in 1 thing and nobody reads it any more ({}): a:b: gone",
+            show(id(1))
+        );
+        assert_eq!(dropped, named);
+        let five = world_of((0..5).map(|_| has()).collect());
+        let (_, dropped) = asked(&five, true, "");
+        assert!(dropped.contains("stays in 5 things"), "{dropped}");
+        assert!(dropped.contains(" and 2 more)"), "{dropped}");
+        // A thing lying on it, or somebody on another one that has no value.
+        assert_eq!(asked(&world_of(vec![has(), on("a:small")]), true, "").0, "");
+        let other = world_of(vec![node("a:b", &[]), on("souls:body"), has()]);
+        assert_eq!(asked(&other, true, "").0, "");
+        let (why, _) = asked(&world_of(vec![has(), on("souls:body")]), true, "");
+        assert!(
+            why.starts_with("entries.state-removed: a:b: state field gone is gone, and "),
+            "{why}"
+        );
+        assert!(
+            why.contains("(souls:body) is in it at ") && passes(&why),
+            "{why}"
+        );
+        // An open activity of the kind, whatever has a value.
+        let meal = r#", "roles": {"diner": {"most": 4}}"#;
+        let (why, _) = asked(&Ok(dining()), true, meal);
+        assert!(
+            why.contains("is open and may go by it") && passes(&why),
+            "{why}"
+        );
+        // On the way back, whose start does not ask again, any value holds, and no waiting ends the others.
+        let (why, _) = asked(&world_of(vec![has()]), false, "");
+        assert!(
+            why.ends_with("a value of it is in 1 thing") && !passes(&why),
+            "{why}"
+        );
+        let (why, _) = asked(&Err("no log".to_owned()), true, "");
+        assert!(why.contains("not read: no log") && !passes(&why), "{why}");
     }
 
     /// #7616: the module an entry names is taken from the release by its hash and installed in the world's hatches
@@ -2609,11 +2713,11 @@ mod tests {
         assert_eq!(why(Some(&left), &left), "");
         let more = format!(r#"{}, "more": {{"n": 63, "type": "int"}}"#, turn("int", 9));
         assert_eq!(why(Some(&left), &entry(&more)), "");
+        assert_eq!(why(Some(&left), &old), "", "nobody reads it any more");
         for (new, name) in [
-            (old.clone(), "entries.state-removed: "),
             (
                 entry(r#""tilt": {"n": 62, "type": "int"}"#),
-                "entries.state-removed: ",
+                "entries.state-number-held: ",
             ),
             (entry(&turn("bool", 9)), "entries.state-retyped: "),
             (entry(&turn("int", 5)), "entries.state-narrowed: "),

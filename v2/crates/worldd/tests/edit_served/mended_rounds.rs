@@ -165,7 +165,7 @@ pub(super) fn from_its_first_record(d: &Path, w: &Seeded, first: &Seeded, name: 
 }
 
 /// Starts `w` over and over, each time killed a few lines further on, until one would have listened.
-fn killed_on_its_way(d: &Path, w: &Seeded) -> usize {
+pub(super) fn killed_on_its_way(d: &Path, w: &Seeded) -> usize {
     for n in 1.. {
         let served = serve_args(w, &d.join("k"), None, &["--checkpoint-every", "1"], &[]);
         for _ in 0..n * 2 {
@@ -195,13 +195,20 @@ fn text(sides: &[&str], parts: &[&str]) -> [(&'static str, String); 2] {
 }
 
 /// A world seeded with `old` that has been open, as `worldd fork` makes one from a template; and its creator.
-fn made_with(d: &Path, old: &Path, build: &Path) -> (Seeded, (Id, Actor)) {
+pub(super) fn made_with(d: &Path, old: &Path, build: &Path) -> (Seeded, (Id, Actor)) {
+    let made = been_open(d, old, build);
+    as_made_from_a_template(&made.0.dir);
+    made
+}
+
+/// A world seeded with `old` that has been open, and its creator.
+pub(super) fn been_open(d: &Path, old: &Path, build: &Path) -> (Seeded, (Id, Actor)) {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
     let facts = std::fs::read_to_string(root.join("worlds/templates/empty/facts.json")).unwrap();
     let w = seed_by(build, d, &facts, 4, (0, 6), Some(old));
     let author = creator(0xc7);
     static_creator(&w, author.0);
-    // A world made from a template has a checkpoint from its first moment.
+    // One made from a template has a checkpoint from its first moment.
     let s = serve_by(
         build,
         &w,
@@ -213,7 +220,6 @@ fn made_with(d: &Path, old: &Path, build: &Path) -> (Seeded, (Id, Actor)) {
     s.line("listening ", 120);
     checkpoint_holds(&w.dir, &[w.ground]);
     drop(s);
-    as_made_from_a_template(&w.dir);
     (w, author)
 }
 

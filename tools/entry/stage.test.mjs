@@ -46,7 +46,7 @@ test('#9535 the stage a thing tells is taken back when whoever began it leaves',
 test('#9535 #9938 the panels and the card table keep the field their stage was, told to the creator alone and touched by nothing', () => {
   for (const [kind, n] of [['eden:panel_table', 28], ['eden:hall_panel', 28], ['eden:card_table', 29]]) {
     const e = all.find((x) => x.kind === kind);
-    // Taken out, it holds the whole entry back in every world that has the kind (`entries.state-removed`).
+    // Taken out, it holds the whole entry back in every world with a round of it open (`entries.state-removed`).
     assert.deepEqual([e.state.phase?.n, e.state.phase?.audience], [n, {rule: 'creator'}], kind);
     // One act that reads or sets it would leave every act of the kind unnamed to those who look on (`open_to_all`).
     assert.ok(!JSON.stringify(e.forms).includes('"phase"'), kind);

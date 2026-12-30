@@ -2,13 +2,16 @@
 //! the world itself.
 //!
 //! An entry declares a state field and its default; a thing carries the field only once something wrote it: a form, a
-//! maker, an edit, or the seed. So a field that is gone holds the change only when
+//! maker, an edit, or the seed. A value that nobody uses is no reason to keep an old entry for good (#12205): it stays in
+//! its thing, under a number that no entry names, so nobody finds it, the past reads as it did, and an older entry that
+//! comes back finds it again. No later field gets it either (`entries.state-number-held`). So a field that is gone holds
+//! the change only when
 //!
 //! - not everyone may see it (`open`): what says who may goes with the field, and a value may be written until the
 //!   restart that reads the new entry; or
 //! - the kind has roles: its open activity goes on over the restart, by the new entry's forms, from what the old one's
 //!   left in it; or
-//! - a thing of the kind carries it ([`Things`]). The value is never taken from the thing; or
+//! - a body is in one of the places of a thing that carries it ([`Things::bodies_in`]), until it has left; or
 //! - an entry the world keeps may read it ([`reads`]): the world's own, one held itself, or a creator's.
 //!
 //! What is read is every node of the world, whatever it is in: its newest checkpoint, then the log's whole records after
@@ -49,6 +52,9 @@ pub(crate) enum Use {
     /// It stands with a list of its own places, by number (`sim::ground::scene::F_SLOTS`).
     Listed,
 }
+
+/// The kind of a Soul's body.
+const BODY: &str = "souls:body";
 
 /// How a thing uses a slot of its own ([`Use::Listed`]), for the log.
 pub(crate) const OWN_LIST: &str = "stands with a list of its own places";
@@ -223,9 +229,12 @@ impl Things {
         }
     }
 
-    /// How many things of `kind` carry field `n`.
-    pub fn carrying(&self, kind: &str, n: u64) -> usize {
-        self.values(kind, n).len()
+    /// The bodies in a slot of one of `things`, each of `kind`.
+    pub fn bodies_in(&self, kind: &str, things: &[Id]) -> Vec<&User> {
+        let all = self.users.get(kind).into_iter().flat_map(BTreeMap::values);
+        all.flatten()
+            .filter(|u| u.how == Use::In && u.kinds.contains(BODY) && things.contains(&u.on))
+            .collect()
     }
 
     /// How many links of the tree's type `ty` are at things of `kind`.
@@ -461,10 +470,10 @@ mod tests {
             &BTreeMap::from([(62, Value::Uint(5))]),
         );
         t.add(id(3), "test:stool_activity@22", &BTreeMap::new());
-        assert_eq!(t.carrying("test:stool", 62), 2);
-        assert_eq!(t.carrying("test:sofa", 62), 1);
-        assert_eq!(t.carrying("test:stool", 63), 0);
-        assert_eq!(t.carrying("test:bench", 62), 0);
+        assert_eq!(t.values("test:stool", 62).len(), 2);
+        assert_eq!(t.values("test:sofa", 62).len(), 1);
+        assert_eq!(t.values("test:stool", 63).len(), 0);
+        assert_eq!(t.values("test:bench", 62).len(), 0);
     }
 
     /// #9512: a link counts at each end's kind, a thing in a slot for the kind it is in and its slot's number.
