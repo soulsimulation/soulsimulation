@@ -911,8 +911,8 @@ fn i9248_a_step_back_keeps_off_the_ground_where_a_stairs_queue_stands() {
 
 /// #12038: one refused at the blind end of a lane, another in its room on the only way out: it has no step back, and the
 /// other steps out instead, by the same rule. Not one with an order to stay, nor a crew's member, nor one at a place of
-/// the same thing. In a lane whose walkable middle is 0.2 m wide, where the two stand askew, too: no way 30° from
-/// another keeps to it.
+/// the same thing. In a lane whose walkable middle is a hand wide, where the two stand askew, too: no way 30° from
+/// another holds to it.
 #[test]
 fn i12038_who_stands_on_the_only_way_out_steps_out_instead() {
     let (w, other) = (id(300), id(301));
@@ -922,7 +922,7 @@ fn i12038_who_stands_on_the_only_way_out_steps_out_instead() {
     let straight = [v(3_740_000, 0), v(3_440_000, 0)];
     for (case, half, [end, near]) in [
         ("still", 420, straight),
-        ("askew", 380, askew),
+        ("askew", 400, askew),
         ("stays", 420, straight),
         ("crew", 420, straight),
         ("one thing", 420, straight),
@@ -962,6 +962,14 @@ fn i12038_who_stands_on_the_only_way_out_steps_out_instead() {
         let own =
             s.l.step_back(&mut s.c, &s.t, w, id(10_300), SPEED, goal, same);
         assert_eq!(own, None, "{case}: no way out for it");
+        if case == "askew" {
+            let (b, taken) = (*body_of(&s, other), [(end, Size::Standard)]);
+            let near = (b.pose.position, Size::Standard);
+            let by_30 = sim::unstick::back_out(&s.t, g, near, end, &taken, |to| {
+                s.t.walk_spot(&b, g, to).is_some() && s.t.walks_straight(&b, to)
+            });
+            assert_eq!(by_30, None, "SETUP: no way 30 degrees apart holds");
+        }
         let moved = s.l.others_step_back(&mut s.c, &s.t, order, same);
         let at = landed(&mut s, &[w, other]);
         println!("#12038 {case}: {moved:?}, they stand at {at:?}");
