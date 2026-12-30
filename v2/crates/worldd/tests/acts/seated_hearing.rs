@@ -179,6 +179,8 @@ pub(super) struct Served {
     /// Each Soul by the number it is subscribed under.
     souls: Vec<Id>,
     tick: i64,
+    /// How many ticks go by from one act to the next.
+    each: i64,
     sequence: u64,
     /// The number the last read's marker was subscribed under ([`Served::heard`]).
     marker: u64,
@@ -208,13 +210,24 @@ impl Served {
         kinds: Vec<(&'static str, Json)>,
         souls: Vec<Id>,
     ) -> Self {
+        Self::start_timed(replica, bodies, kinds, souls, None)
+    }
+
+    /// [`Served::start_in`]; with `each`, that many ticks from one act to the next, and the ticks' phases measured.
+    pub(super) fn start_timed(
+        replica: Replica,
+        bodies: impl Fn() -> Result<Bodies, replica::effects::Refusal> + Send + 'static,
+        kinds: Vec<(&'static str, Json)>,
+        souls: Vec<Id>,
+        each: Option<i64>,
+    ) -> Self {
         let text = Arc::new(worldd::words::in_memory(LINEAGE).unwrap());
         let mut hub = Hub::with_words(Arc::clone(&text));
         hub.seed(replica.tree());
         let feed = served::start_with(hub).unwrap();
         let mut cfg = Config::new(LINEAGE, 1);
         cfg.lockstep = true;
-        cfg.measures = false;
+        cfg.measures = each.is_some();
         cfg.tick = Duration::from_millis(50);
         cfg.served = Some(feed.clone());
         cfg.text = Some(text);
@@ -247,6 +260,7 @@ impl Served {
             gateway,
             souls,
             tick: 1,
+            each: each.unwrap_or(100),
             sequence: 0,
             marker: MARKERS,
         };
@@ -328,7 +342,14 @@ impl Served {
         heard.into_iter().map(|(b, _)| b).collect()
     }
 
-    /// `soul` does `verb`, which the world takes, and five seconds go by: a line is long over before the next is said.
+    /// What its ticks took so far, as `health.json` tells it.
+    pub(super) fn health(&self) -> Json {
+        let m = self.world.measures.as_ref().expect("measured");
+        parse(&m.health(worldd::measures::steady_us())).expect("its health")
+    }
+
+    /// `soul` does `verb`, which the world takes, and five seconds go by, or what the world was started with
+    /// ([`Served::start_timed`]): a line is long over before that Soul says the next.
     pub(super) fn act(
         &mut self,
         soul: Id,
@@ -340,7 +361,7 @@ impl Served {
         let bytes = intent_bytes(soul, self.sequence, verb, to, parameters);
         let (reply, rx) = channel();
         let tick = self.tick;
-        self.tick += 100;
+        self.tick += self.each;
         self.world
             .events
             .send(answers::Event::ArrivalAt { tick, bytes, reply })

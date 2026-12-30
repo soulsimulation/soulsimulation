@@ -8,23 +8,30 @@
 //!   laid round a fire faces it, a stool of a table the table. Whoever sits beside it with their back to it has something
 //!   else in front, or nothing.
 //! - **Not in front**: what lies on the floor and is looked over ([`LOW`]), and a small thing somebody put down
-//!   ([`SMALL`]). A building, a door and what nobody sitting sees over ([`HIGH`]) end the look: two who face one wall
-//!   from its two sides sit round nothing.
+//!   ([`SMALL`]). A building, with the walls between its rooms, a door and what nobody sitting sees over ([`HIGH`]) end
+//!   the look: two who face one wall from its two sides sit round nothing.
+//! - **What holds the seat is not sat round.** A larger thing the seat is a part of or stands on (a pavilion, a
+//!   terrace) ends the look where it is first in front, and what else it holds is told apart from it: two on benches of
+//!   one pavilion hear each other over its table, never because the pavilion is the same.
 //! - **Only while it sits.** One who gets up, or stands or walks by, hears and is heard as far as anybody
 //!   ([`sim::speech::LEAVE`]), from the next line on. A place that moves (a ride, a boat) is not asked.
 //! - **When.** Worked out for the tick a line is said in, beside where its places are ([`crate::views::placed`]), and
 //!   told to the view tier with that tick's record: the log says nothing of it, and no form of it is stored.
 //! - **Cost.** Nothing for a speaker on its feet, or with nobody who sits between talk's own reach and [`ROUND`] from
-//!   it; else one look at the boxes that stand near it.
+//!   it; else one look at what stands ahead of it, and one at what stands ahead of those who face the same thing.
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use replica::effects::{Effect, Event};
+use replica::encode::Value;
 use replica::ids::Id;
+use replica::kinds::solid::{F_SOLIDS, Solid, now};
+use replica::pose::{Quat, Vec3};
 use replica::speech::{SAID, Said};
-use replica::world_model::Audience;
+use replica::tree::{Handle, Tree};
+use replica::world_model::{Audience, plain};
 use sim::controller::Stance;
-use sim::ground::scene::{F_SOLIDS, Solid, solids_under};
+use sim::ground::scene::{FLOOR, Xform, carried, xform_to};
 use sim::slots::slot_front;
 use sim::walk::town::Town;
 
@@ -55,6 +62,8 @@ struct Sitter {
     body: Id,
     /// The thing it sits on.
     on: Id,
+    /// The larger things that one is a part of or stands on.
+    over: Vec<Id>,
     /// The floor's height there, µm.
     level: i64,
     /// Its place's point on the floor, x and z µm.
@@ -107,12 +116,11 @@ impl Sitter {
         (hi > 0).then_some((0, hi))
     }
 
-    /// The first thing in front of it among `boxes`; `None` when nothing is, or something it cannot see over.
-    fn faces(&self, boxes: &[(Id, Solid)], small: &BTreeSet<Id>) -> Option<Id> {
+    /// The first thing in front of it among `boxes`; `None` when nothing is, or something it cannot see over, or that
+    /// holds its seat.
+    fn faces(&self, boxes: &[(Id, Solid)]) -> Option<Id> {
         let first = (boxes.iter())
-            .filter(|(t, b)| {
-                b.y1 > self.level + LOW && b.y0 < self.level + HIGH && !small.contains(t)
-            })
+            .filter(|(_, b)| b.y1 > self.level + LOW && b.y0 < self.level + HIGH)
             .filter_map(|(t, b)| {
                 let (lo, hi) = self.before(b)?;
                 let own = *t == self.on && (lo == 0 || hi < OWN);
@@ -120,49 +128,247 @@ impl Sitter {
             })
             .min()?;
         let (_, thing, top) = first;
-        (top < self.level + HIGH).then_some(thing)
+        (top < self.level + HIGH && !self.over.contains(&thing)).then_some(thing)
+    }
+
+    /// The part of the floor it looks over for that.
+    fn looks(&self) -> Bounds {
+        let [(x, u), (z, v)] =
+            [0, 1].map(|i| (self.at[i], self.at[i] + self.front[i] * (AHEAD / 1_000_000)));
+        let (least, most) = ([x.min(u), z.min(v)], [x.max(u), z.max(v)]);
+        [
+            least[0] - HALF,
+            least[1] - HALF,
+            most[0] + HALF,
+            most[1] + HALF,
+        ]
     }
 }
 
-/// The boxes that stand on `floor` near `bb` (x and z, µm: least, then most), in its frame, each with its thing: of the
-/// open ground those near it, of a floor of a building all that stand in its rooms.
-fn standing_on(town: &Town, floor: Id, bb: [i64; 4]) -> Vec<(Id, Solid)> {
-    if floor == town.ground {
-        let near = town.boxes_near(bb, floor);
-        return near.map(|(t, b)| (t, b.clone())).collect();
+/// A part of a floor: its least x and z, then its most, µm.
+type Bounds = [i64; 4];
+
+/// Holds nothing; what [`joined`] starts from.
+const NOWHERE: Bounds = [i64::MAX, i64::MAX, i64::MIN, i64::MIN];
+
+fn joined(a: Bounds, b: Bounds) -> Bounds {
+    [
+        a[0].min(b[0]),
+        a[1].min(b[1]),
+        a[2].max(b[2]),
+        a[3].max(b[3]),
+    ]
+}
+
+fn meet(a: Bounds, b: Bounds) -> bool {
+    a[0] <= b[2] && b[0] <= a[2] && a[1] <= b[3] && b[1] <= a[3]
+}
+
+fn bounds(boxes: &[Solid]) -> Bounds {
+    let corners = boxes.iter().flat_map(|b| b.ring);
+    corners.fold(NOWHERE, |w, [x, z]| joined(w, [x, z, x, z]))
+}
+
+/// The larger things on `floor` that `thing` is a part of or stands on.
+fn holders(tree: &Tree, thing: Id, floor: Id) -> Vec<Id> {
+    let up = |id: Id| tree.node(tree.handle(id)?)?.parent();
+    let below = |id: &Id| *id != floor;
+    std::iter::successors(up(thing).filter(below), |id| up(*id).filter(below)).collect()
+}
+
+/// A box's numbers as its thing's record lists them, µm: its middle, its half sizes, its turn, its foot and top.
+fn numbers(row: &Value) -> [i64; 7] {
+    let mut n = [0_i64; 7];
+    if let Value::Array(row) = row {
+        for (n, v) in n.iter_mut().zip(row) {
+            let mm = match v {
+                Value::Uint(u) => i64::try_from(*u).unwrap_or(0),
+                Value::Nint(u) => -1 - i64::try_from(*u).unwrap_or(0),
+                _ => 0,
+            };
+            *n = mm.saturating_mul(1_000);
+        }
     }
+    n
+}
+
+/// How far from its middle a box of these numbers reaches at most, however it and its thing are turned.
+fn reach([_, _, hx, hz, _, y0, y1]: [i64; 7]) -> i64 {
+    let high = y0.saturating_abs().max(y1.saturating_abs());
+    [hz, high].into_iter().fold(hx, i64::saturating_add)
+}
+
+/// Where the frame of `child`, which `h` holds, lies when that of `h` lies at `x`.
+fn within(tree: &Tree, child: Handle, h: Handle, x: &Xform) -> Option<Xform> {
+    let c = xform_to(tree, child, h).ok()?;
+    Some(Xform {
+        pos: x.point(c.pos).ok()?,
+        rot: x.rot.then(c.rot).ok()?,
+    })
+}
+
+/// The boxes that stand on a floor near a part of it, in its frame, each with its thing.
+struct Near<'a> {
+    tree: &'a Tree,
+    /// The things that hold the seat of somebody who is asked about: what each of them holds is a thing of its own.
+    over: &'a BTreeSet<Id>,
+    bb: Bounds,
+    out: Vec<(Id, Solid)>,
+}
+
+impl Near<'_> {
+    fn far(&self, at: Vec3, reach: i64) -> bool {
+        let [least, most] = [-reach, reach].map(|r| [at.x, at.z].map(|v| v.saturating_add(r)));
+        !meet([least[0], least[1], most[0], most[1]], self.bb)
+    }
+
+    /// What `h` holds, whose frame lies at `x`.
+    fn held(&mut self, h: Handle, x: &Xform) {
+        let tree = self.tree;
+        for &k in tree.children(h).unwrap_or(&[]) {
+            // A floor of a building is asked about by itself.
+            let floor = (tree.node(k)).is_some_and(|n| plain(n.kind().as_str()) == FLOOR);
+            if !floor
+                && !carried(tree, k)
+                && let Some(x) = within(tree, k, h, x)
+            {
+                self.look(k, &x);
+            }
+        }
+    }
+
+    /// `h`, whose frame lies at `x`: a thing with what it holds, or, of one that holds a seat, a room or another frame
+    /// that is nothing to look at itself, each of the things it holds.
+    fn look(&mut self, h: Handle, x: &Xform) {
+        let Some(n) = self.tree.node(h) else { return };
+        let (id, fields) = (n.id(), n.fields());
+        let solid = fields.contains_key(&F_SOLIDS);
+        if solid && !self.over.contains(&id) {
+            let alone = self.tree.children(h).unwrap_or(&[]).is_empty();
+            if !(alone && self.far(x.pos, widest(fields))) {
+                let mut boxes = Vec::new();
+                self.whole(h, x, &mut boxes);
+                self.thing(id, boxes);
+            }
+            return;
+        }
+        if solid {
+            let boxes = now(fields, x.pos, x.rot).unwrap_or_default();
+            self.out.extend(boxes.into_iter().map(|b| (id, b)));
+        }
+        self.held(h, x);
+    }
+
+    /// The boxes of `h`, whose frame lies at `x`, and of all it holds.
+    fn whole(&self, h: Handle, x: &Xform, out: &mut Vec<Solid>) {
+        let tree = self.tree;
+        if let Some(n) = tree.node(h) {
+            out.extend(now(n.fields(), x.pos, x.rot).unwrap_or_default());
+        }
+        for &k in tree.children(h).unwrap_or(&[]) {
+            if !carried(tree, k)
+                && let Some(x) = within(tree, k, h, x)
+            {
+                self.whole(k, &x, out);
+            }
+        }
+    }
+
+    /// Takes thing `id` with all its `boxes`, if it is near and wider than what somebody put down there.
+    fn thing(&mut self, id: Id, boxes: Vec<Solid>) {
+        let w = bounds(&boxes);
+        if meet(w, self.bb) && (w[2] - w[0] > SMALL || w[3] - w[1] > SMALL) {
+            self.out.extend(boxes.into_iter().map(|b| (id, b)));
+        }
+    }
+
+    /// The own boxes of building `h`, whose frame lies at `x`: its walls, only those near.
+    fn walls(&mut self, h: Handle, x: &Xform) {
+        let Some(n) = self.tree.node(h) else { return };
+        let Some(Value::Array(rows)) = n.fields().get(&F_SOLIDS) else {
+            return;
+        };
+        let near = |row: &&Value| {
+            let n = numbers(row);
+            (x.point(Vec3::new(n[0], 0, n[1]))).is_ok_and(|at| !self.far(at, reach(n)))
+        };
+        let near = rows.iter().filter(near).cloned().collect();
+        let fields = BTreeMap::from([(F_SOLIDS, Value::Array(near))]);
+        let boxes = now(&fields, x.pos, x.rot).unwrap_or_default();
+        self.out.extend(boxes.into_iter().map(|b| (n.id(), b)));
+    }
+}
+
+/// How far from its own middle a thing with these fields reaches at most, µm.
+fn widest(fields: &BTreeMap<u64, Value>) -> i64 {
+    let Some(Value::Array(rows)) = fields.get(&F_SOLIDS) else {
+        return 0;
+    };
+    let far = rows.iter().map(numbers).map(|n| {
+        let off = n[0].saturating_abs().saturating_add(n[1].saturating_abs());
+        off.saturating_add(reach(n))
+    });
+    far.max().unwrap_or(0)
+}
+
+/// The boxes that stand on `floor` near `bb`, in its frame, each with its thing: a floor of a building with the
+/// building's walls, which hang on it and not on the floor.
+fn standing_on(town: &Town, floor: Id, over: &BTreeSet<Id>, bb: Bounds) -> Vec<(Id, Solid)> {
     let tree = &town.tree;
     let Some(on) = tree.handle(floor) else {
         return Vec::new();
     };
-    let mut out = Vec::new();
-    let mut next = tree.children(on).unwrap_or(&[]).to_vec();
-    while let Some(h) = next.pop() {
-        let Some(n) = tree.node(h) else { continue };
-        if n.fields().contains_key(&F_SOLIDS) {
-            let boxes = solids_under(tree, h, on).unwrap_or_default();
-            out.extend(boxes.into_iter().map(|b| (n.id(), b)));
-        } else {
-            // A room, or another frame that is nothing to look at itself.
-            next.extend(tree.children(h).unwrap_or(&[]).iter().copied());
+    let mut near = Near {
+        tree,
+        over,
+        bb,
+        out: Vec::new(),
+    };
+    if floor == town.ground {
+        let mut things: BTreeMap<Id, Vec<Solid>> = BTreeMap::new();
+        for (t, b) in town.boxes_near(bb, floor) {
+            let boxes = things.entry(t).or_default();
+            if !over.contains(&t) {
+                boxes.push(Solid {
+                    ring: b.ring,
+                    y0: b.y0,
+                    y1: b.y1,
+                });
+            }
         }
+        for (t, boxes) in things {
+            if !over.contains(&t) {
+                near.thing(t, boxes);
+            } else if let Some(h) = tree.handle(t)
+                && let Some(x) = within(tree, h, on, &Xform::IDENTITY)
+            {
+                near.look(h, &x);
+            }
+        }
+        return near.out;
     }
-    out
+    near.held(on, &Xform::IDENTITY);
+    let of = (town.buildings.iter()).find(|b| b.floors.contains_key(&floor));
+    if let Some(h) = of.and_then(|b| tree.handle(b.thing))
+        && let Some(x) = back(tree, on, h)
+    {
+        near.walls(h, &x);
+        near.held(h, &x);
+    }
+    near.out
 }
 
-/// The things among `boxes` that are no wider than [`SMALL`] either way.
-fn small(boxes: &[(Id, Solid)]) -> BTreeSet<Id> {
-    let mut wide: BTreeMap<Id, [i64; 4]> = BTreeMap::new();
-    for (t, b) in boxes {
-        let w = wide
-            .entry(*t)
-            .or_insert([i64::MAX, i64::MAX, i64::MIN, i64::MIN]);
-        for [x, z] in b.ring {
-            *w = [w[0].min(x), w[1].min(z), w[2].max(x), w[3].max(z)];
-        }
-    }
-    wide.retain(|_, w| w[2] - w[0] <= SMALL && w[3] - w[1] <= SMALL);
-    wide.into_keys().collect()
+/// Where the frame of building `h` lies in that of its floor `on`.
+fn back(tree: &Tree, on: Handle, h: Handle) -> Option<Xform> {
+    let x = xform_to(tree, on, h).ok()?;
+    let [qw, qx, qy, qz] = x.rot.parts();
+    Some(Xform {
+        pos: x.back(Vec3::ZERO).ok()?,
+        // A half turn is its own way back, and one of the two is not how a turn is written.
+        rot: (Quat::new(qw, -qx, -qy, -qz))
+            .or_else(|_| Quat::new(-qw, qx, qy, qz))
+            .ok()?,
+    })
 }
 
 /// Whether `thing` is a building or stands in a doorway of one.
@@ -186,6 +392,7 @@ impl Bodies {
         Some(Sitter {
             body,
             on: at.thing,
+            over: holders(&self.town.tree, at.thing, at.floor),
             level: at.point.y - at.place.height,
             at: [at.point.x + off.x, at.point.z + off.z],
             front: [front.x, front.z],
@@ -219,18 +426,29 @@ impl Bodies {
         if others.is_empty() {
             return none();
         }
-        let far = ROUND + AHEAD;
-        let [x, z] = me.at;
-        let boxes = standing_on(&self.town, floor, [x - far, z - far, x + far, z + far]);
-        let small = small(&boxes);
-        let Some(thing) = me.faces(&boxes, &small) else {
+        let over: BTreeSet<Id> = (others.iter().chain([&me]))
+            .flat_map(|s| s.over.iter().copied())
+            .collect();
+        let mut its = standing_on(&self.town, floor, &over, me.looks());
+        let Some(thing) = me.faces(&its) else {
             return none();
         };
         if built(&self.town, thing) {
             return none();
         }
+        // Of those who sit near most have something else ahead (in a hall the seats of the next row): the thing's own
+        // boxes tell it, before anybody asks what stands between.
+        its.retain(|(t, _)| *t == thing);
+        let others: Vec<Sitter> = (others.into_iter())
+            .filter(|o| o.faces(&its) == Some(thing))
+            .collect();
+        if others.is_empty() {
+            return none();
+        }
+        let bb = (others.iter()).fold(NOWHERE, |bb, o| joined(bb, o.looks()));
+        let boxes = standing_on(&self.town, floor, &over, bb);
         (others.iter())
-            .filter(|o| o.faces(&boxes, &small) == Some(thing))
+            .filter(|o| o.faces(&boxes) == Some(thing))
             .map(|o| o.body)
             .collect()
     }
