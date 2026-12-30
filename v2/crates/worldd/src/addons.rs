@@ -54,6 +54,10 @@ const TEST_MOST: u64 = 64 << 10;
 const SAID_MOST: usize = 400;
 /// The seed of the world a rule is tried for.
 pub const SEED_TRIED: u64 = 1;
+/// The seeds of the worlds a rule is asked for its days ahead in ([`ahead`]).
+const SEEDS_AHEAD: [u64; 3] = [SEED_TRIED, 2, 987_654_321];
+/// The most days ahead a rule is asked for.
+const AHEAD_MOST: i64 = 400;
 /// The most steps a rule may take for one day.
 const STEPS_MOST: u64 = 100_000;
 /// How old `health.json` may be, in seconds, for a world that runs: it is written every [`crate::measures::EVERY`].
@@ -503,7 +507,8 @@ pub fn run(args: &[String]) -> i32 {
 
 fn set(args: &[String]) -> R<String> {
     let usage = "usage: worldd addon --dir <world folder> (--weather <file.wasm> | --pace <file.wasm> | --act \
-                 <file.wasm> | --clear [weather | pace | act] | --state), or worldd addon --check <add-on's folder>";
+                 <file.wasm> | --clear [weather | pace | act] | --state), or worldd addon --check <add-on's folder>, or \
+                 worldd addon --ahead <a weather's file.wasm> --from <2027-03-04> --days <n>";
     let arg = |name: &str| {
         let at = args.iter().position(|a| a == name)?;
         args.get(at + 1)
@@ -511,6 +516,13 @@ fn set(args: &[String]) -> R<String> {
     let has = |name: &str| args.iter().any(|a| a == name);
     if let Some(folder) = arg("--check") {
         return check(Path::new(folder)).map(|tried| tried.said());
+    }
+    if let Some(file) = arg("--ahead") {
+        let days = arg("--days").and_then(|n| n.parse().ok());
+        let (Some(from), Some(days)) = (arg("--from").and_then(|d| day_of(d)), days) else {
+            return Err(usage.to_owned());
+        };
+        return ahead(Path::new(file), from, days);
     }
     let dir = Path::new(arg("--dir").ok_or(usage)?);
     let files: Vec<(Question, &String)> = (Question::ALL.into_iter())
@@ -692,6 +704,39 @@ fn day_of(text: &str) -> Option<i64> {
     (date(sky::civil_from_days(day).0) == text).then_some(day)
 }
 
+/// A day's twelve kinds as `days.json` has them, null for a day left to the core.
+fn kinds_json(kinds: Option<[u8; SLOTS]>) -> Json {
+    kinds.map_or(Json::Null, |kinds| {
+        Json::Arr(kinds.iter().map(|k| Json::Int(i128::from(*k))).collect())
+    })
+}
+
+/// What the weather rule of the file at `path` answers for `days` days from day `from` on (#11578), for the host's own
+/// command: `{"by_chance": false, "days": {"2027-03-04": …}}`. A day has its twelve kinds; null when the rule leaves it to
+/// the core; the reason when the rule fails on it, a day of the core's weather too. `by_chance`: worlds of other seeds have
+/// other days, so these are not to be told as this world's. It needs no world and sets nothing. The rule is one a world
+/// takes, asked as a world asks it: nobody has to run a stranger's file anywhere else to know what it will do.
+fn ahead(path: &Path, from: i64, days: i64) -> R<String> {
+    if !(1..=AHEAD_MOST).contains(&days) {
+        return Err(format!("--days: 1 to {AHEAD_MOST}"));
+    }
+    let tried = checked(path, Question::Weather)?;
+    let mut by_chance = false;
+    let all = (from..from + days).map(|day| {
+        let [first, others @ ..] =
+            SEEDS_AHEAD.map(|seed| tried.answer(day, seed).map(|(kinds, _)| kinds));
+        by_chance |= others.iter().any(|other| *other != first);
+        let said = first.map_or_else(|e| Json::s(&one_line(&e)), kinds_json);
+        (date(sky::civil_from_days(day).0), said)
+    });
+    let all = Json::Obj(all.collect());
+    Ok(Json::Obj(vec![
+        ("by_chance".to_owned(), Json::Bool(by_chance)),
+        ("days".to_owned(), all),
+    ])
+    .to_json())
+}
+
 /// The file beside a rule that is its own test for `question`.
 fn test_of(question: Question) -> &'static str {
     match question {
@@ -752,9 +797,7 @@ fn as_its_days_say(tried: &mut Tried, days: &Json) -> R<()> {
             .ok_or_else(|| format!("days.json: \"{on}\" is no day; one is written 2027-03-04"))?;
         let (kinds, _) =
             (tried.answer(day, SEED_TRIED)).map_err(|e| format!("days.json: {on}: {e}"))?;
-        let got = kinds.map_or(Json::Null, |kinds| {
-            Json::Arr(kinds.iter().map(|k| Json::Int(i128::from(*k))).collect())
-        });
+        let got = kinds_json(kinds);
         if got != *want {
             let (want, got) = (want.to_json(), got.to_json());
             return Err(format!(

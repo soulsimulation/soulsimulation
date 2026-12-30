@@ -138,13 +138,27 @@ A world you run yourself may have its weather from a small program of yours, a r
 rain every evening from 18:00 to 20:00, clear otherwise.
 
 ```sh
-worldd addon --dir <run>/world --weather v2/addons/evening-rain/evening_rain.wasm
-worldd addon --dir <run>/world --state                         # used, or skipped since when and why
-worldd addon --dir <run>/world --clear                         # the engine's own again: weather, pace and acts
+<folder>/rule on evening-rain          # its name in v2/addons, its folder, or a .wasm file somebody gave you
+<folder>/rule                          # used since when, or skipped since when and why; and what comes next
+<folder>/rule off                      # the engine's own again: weather, pace and acts
+<folder>/rule look storm.wasm          # somebody else's: what it may do and will do, nothing switched on
 ```
 
-It counts from the world's next start (`kill -USR1 <run.sh's process>`), and there from the moment the world had stopped:
-a start runs through the time a world missed. To make your own, copy the folder beside it in `v2/addons`, change `weather`
+A world that stays (`--dir <folder>`) has this command beside `soul` and `god`. `on` checks the rule first and sets nothing
+when a check does not hold: it says which, and what to do. Then it starts the world again, waits until the world goes by the
+rule, and says in one line what the weather is now and when it is next another. The engine asks the rule for that, by the
+world's clock (`worldd addon --ahead`). A rule whose days hang on the world's seed is not guessed at. A creator's weather
+goes before a rule while it lasts.
+
+**To pass a rule on, send its `.wasm` file and say what it is for**: weather, pace or act. Another world needs no more.
+Often the file alone does not tell; the command says so, and takes the word after the file (`rule on storm.wasm
+weather`). A pack never carries a rule, for a pack holds no code. The file does not say who made it, so the command says
+so before it switches one on, with all the rule may decide and its mark, letters and digits that you and whoever sent it
+can compare. It is checked apart from your world first; one that does not pass is never run there.
+
+By hand, and for a throwaway copy, it is `worldd addon --dir <run>/world --weather <file.wasm>`, `--state` or `--clear`. That
+counts from the world's next start (`kill -USR1 <run.sh's process>`), and there from the moment the world had stopped: a
+start runs through the time a world missed. To make your own, copy the folder beside it in `v2/addons`, change `weather`
 in `rule.rs` and run `v2/addons/build.sh <folder>`; the head of `rule.rs` says what a rule is asked and what it answers.
 A rule is called as its folder is, with `_` for `-`. It is a WebAssembly module of at most 1 MiB that imports nothing and
 uses no floating-point numbers. The command tries it for every day of a year and says why it does not take one.
@@ -156,7 +170,7 @@ uses no floating-point numbers. The command tries it for every day of a year and
 - The world writes on its root which rule it goes by and since when, so its history says so, and the page tells a visitor:
   the time panel has a line with the rule's name.
 - A copy leaves the rule off: a fork, `run.sh --copy <file>` and `god import` alike. It has the engine's own weather, says
-  which rule stayed behind, and has it again once you give it the rule's file with the command above. So a program somebody
+  which rule stayed behind, and has it again once you give it the rule with the command above. So a program somebody
   else wrote never starts by itself in your world.
 - A world's whole folder is another matter: copied by hand or unpacked from an archive, it brings its `world.json` along,
   and with it the wish for the rule. Run `worldd addon --dir <the folder> --clear` first if you do not want that program.
