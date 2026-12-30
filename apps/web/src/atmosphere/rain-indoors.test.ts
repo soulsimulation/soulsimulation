@@ -103,10 +103,13 @@ test('#9934 a roof that was never drawn, so without its sphere, is a roof', () =
   assert.equal(big.geometry.boundingSphere, null); assert.equal(covered(root, 2, 1, 1), true);
 });
 
-test('#11832 the rain further off has its own drops and is told what roofs shelter; leaves and motes keep their places in the draw', () => {
-  const rain = new Rain(), kind = rain.lines.geometry.getAttribute('aKind'), count = (k: number) => { let n = 0; for (let i = 0; i < kind.count; i += 6) if (kind.getX(i) === k) n++; return n; };
-  assert.deepEqual([count(-1), count(0), count(1), count(2)], [RAIN_FAR, RAIN_DROPS - RAIN_FAR, LEAVES, MOTES]);
+test('#11832 the drops further off are made when it first rains, know what roofs shelter, and go when it stops; leaves and motes stay as they were', () => {
+  const rain = new Rain(), cam = new THREE.PerspectiveCamera(), kinds = (g: THREE.BufferGeometry) => { const k = g.getAttribute('aKind'), n: Record<number, number> = {}; for (let i = 0; i < k.count; i += 6) n[k.getX(i)] = (n[k.getX(i)] ?? 0) + 1; return n; };
+  assert.deepEqual(kinds(rain.lines.geometry), { 0: RAIN_DROPS, 1: LEAVES, 2: MOTES });
+  rain.update2(50, 0, 1, 1, cam, 1, 0, 1, 1); assert.equal(rain.lines.visible, true); assert.equal(rain.far, null, 'no rain, none of them in memory');
+  rain.update2(50, 1, 0, 1, cam, 1, 0, 0); const far = rain.far!; assert.deepEqual(kinds(far.geometry), { [-1]: RAIN_FAR }); assert.equal(far.parent, rain.lines); assert.equal(far.material, rain.lines.material, 'one program draws both');
+  assert.deepEqual({ ...rain.lines.geometry.drawRange }, { start: 0, count: RAIN_DROPS * 6 });
   assert.ok(rain.uniforms.uEdenCoverMap === COVER_MAP && rain.uniforms.uEdenCoverA === COVER_A && rain.uniforms.uEdenCoverB === COVER_B);
-  rain.update2(50, 1, 0, 1, new THREE.PerspectiveCamera(), 1, 0, 0); assert.deepEqual({ ...rain.lines.geometry.drawRange }, { start: 0, count: RAIN_DROPS * 6 });
-  rain.dispose();
+  rain.update2(50, 0, 1, 1, cam, 1, 0, 1, 1); assert.equal(far.visible, false); rain.update2(50, 1, 0, 1, cam, 1, 0, 0); assert.equal(rain.far, far); assert.equal(far.visible, true);
+  let gone = 0; far.geometry.addEventListener('dispose', () => gone++); rain.dispose(); assert.equal(gone, 1);
 });

@@ -80,18 +80,25 @@ varying vec3 vUv;
 void main(){if(vUv.z>1.5){if(dot(vUv.xy,vUv.xy)>1.0)discard;}else if(vUv.z>.5&&abs(vUv.x)>(1.0-vUv.y*vUv.y)*.95)discard;gl_FragColor=vec4(vC,vUv.z<.5?vA*(1.0-vUv.x*vUv.x):vA);
  #include <colorspace_fragment>
 }`;
-export const RAIN_FAR=9000,RAIN_DROPS=4200+RAIN_FAR,LEAVES=280,MOTES=700;
+export const RAIN_DROPS=4200,LEAVES=280,MOTES=700,RAIN_FAR=9000;
+/** `n` drops as two triangles each, the `i`th of the kind `kind` says; `seed`: where their numbers begin. */
+function drops(n:number,kind:(i:number)=>number,seed=0):THREE.BufferGeometry{
+ const g=new THREE.BufferGeometry(),S=new Float32Array(n*24),A=new Float32Array(n*6),K=new Float32Array(n*6),P=new Float32Array(n*18);
+ // (top,-1)(top,+1)(tail,+1) (top,-1)(tail,+1)(tail,-1)
+ const corners=[[0,-1],[0,1],[1,1],[0,-1],[1,1],[1,-1]];
+ for(let i=0;i<n;i++){const a=hash01(seed+i,11),b=hash01(seed+i,12),c=hash01(seed+i,13);corners.forEach(([w,side],k)=>{S.set([a,b,c,w],(i*6+k)*4);A[i*6+k]=side;K[i*6+k]=kind(i);});}
+ g.setAttribute('position',new THREE.BufferAttribute(P,3));g.setAttribute('aSeed',new THREE.BufferAttribute(S,4));g.setAttribute('aSide',new THREE.BufferAttribute(A,1));g.setAttribute('aKind',new THREE.BufferAttribute(K,1));
+ return g;
+}
 export class Rain{
  readonly lines:THREE.Mesh<THREE.BufferGeometry,THREE.ShaderMaterial>;
  readonly uniforms={uMotes:{value:new THREE.Vector4()},uRain:{value:new THREE.Vector4()},uCam:{value:new THREE.Vector3()},uWind:{value:new THREE.Vector3()},uEdenCoverMap:COVER_MAP,uEdenCoverA:COVER_A,uEdenCoverB:COVER_B};
+ /** The drops further off, made when it first rains: a world without rain holds none of them. */
+ far:THREE.Mesh|null=null;
+ private mesh(name:string,g:THREE.BufferGeometry,m:THREE.ShaderMaterial){const o=new THREE.Mesh(g,m);o.name=name;o.frustumCulled=false;o.userData.cameraTransparent=true;o.raycast=()=>{};o.renderOrder=6;return o;}
  constructor(){
-  const N=RAIN_DROPS+LEAVES+MOTES,g=new THREE.BufferGeometry(),S=new Float32Array(N*24),A=new Float32Array(N*6),K=new Float32Array(N*6),P=new Float32Array(N*18);
-  // two triangles per drop: (top,-1)(top,+1)(tail,+1) (top,-1)(tail,+1)(tail,-1)
-  const corners=[[0,-1],[0,1],[1,1],[0,-1],[1,1],[1,-1]];
-  for(let i=0;i<N;i++){const a=hash01(i,11),b=hash01(i,12),c=hash01(i,13);corners.forEach(([w,side],k)=>{S.set([a,b,c,w],(i*6+k)*4);A[i*6+k]=side;K[i*6+k]=i<RAIN_FAR?-1:i<RAIN_DROPS?0:i<RAIN_DROPS+LEAVES?1:2;});}
-  g.setAttribute('position',new THREE.BufferAttribute(P,3));g.setAttribute('aSeed',new THREE.BufferAttribute(S,4));g.setAttribute('aSide',new THREE.BufferAttribute(A,1));g.setAttribute('aKind',new THREE.BufferAttribute(K,1));
   const m=new THREE.ShaderMaterial({vertexShader:VERT,fragmentShader:FRAG,uniforms:this.uniforms,transparent:true,depthWrite:false,side:THREE.DoubleSide});
-  this.lines=new THREE.Mesh(g,m);this.lines.name='atmosphere: rain';this.lines.frustumCulled=false;this.lines.userData.cameraTransparent=true;this.lines.raycast=()=>{};this.lines.renderOrder=6;
+  this.lines=this.mesh('atmosphere: rain',drops(RAIN_DROPS+LEAVES+MOTES,i=>i<RAIN_DROPS?0:i<RAIN_DROPS+LEAVES?1:2),m);
  }
  update(seconds:number,intensity:number,daylight:number,camera:THREE.Camera,windX:number,windZ:number,wind:number){
   this.update2(seconds,intensity,0,daylight,camera,windX,windZ,wind);
@@ -99,12 +106,13 @@ export class Rain{
  /** Rain and leaves together: the draw range covers only the populations that are on. */
  update2(seconds:number,intensity:number,leaves:number,daylight:number,camera:THREE.Camera,windX:number,windZ:number,wind:number,motes=0,dust=0){
   leaves*=leafSpell(seconds,wind);
-  const rainOn=intensity>.01,leavesOn=leaves>.01,motesOn=motes>.01;this.lines.visible=rainOn||leavesOn||motesOn;if(!this.lines.visible)return;
+  const rainOn=intensity>.01,leavesOn=leaves>.01,motesOn=motes>.01;this.lines.visible=rainOn||leavesOn||motesOn;if(this.far)this.far.visible=rainOn;if(!this.lines.visible)return;
+  if(rainOn&&!this.far){this.far=this.mesh('atmosphere: rain further off',drops(RAIN_FAR,()=>-1,RAIN_DROPS),this.lines.material);this.lines.add(this.far);}
   // contiguous ranges: [rain][leaves][motes]; start at the first one on, end after the last one on
   const start=rainOn?0:leavesOn?RAIN_DROPS:RAIN_DROPS+LEAVES,end=motesOn?RAIN_DROPS+LEAVES+MOTES:leavesOn?RAIN_DROPS+LEAVES:RAIN_DROPS;
   this.lines.geometry.setDrawRange(start*6,(end-start)*6);this.uniforms.uMotes.value.x=motes;this.uniforms.uMotes.value.y=dust;
   this.uniforms.uRain.value.set(seconds%7200,intensity,daylight,leaves);camera.getWorldPosition(this.uniforms.uCam.value);
   const side=1.5+wind*5.5;this.uniforms.uWind.value.set(windX*side,0,windZ*side);
  }
- dispose(){this.lines.removeFromParent();this.lines.geometry.dispose();this.lines.material.dispose();}
+ dispose(){this.lines.removeFromParent();this.lines.geometry.dispose();this.far?.geometry.dispose();this.lines.material.dispose();}
 }
