@@ -2150,11 +2150,17 @@ fn g3_a_leave_while_taking_places_ends_the_walk() {
     assert!(steps > 8, "a walk to leave from: {steps} steps");
     for after in [1, steps / 2, steps - 3] {
         let (at, left) = walk_and_leave(Some(after));
-        println!("g3: left {after} of {steps} steps on, at tick {left}: {:?}", at[left]);
+        println!(
+            "g3: left {after} of {steps} steps on, at tick {left}: {:?}",
+            at[left]
+        );
         assert_ne!(at[left], whole[whole.len() - 1], "still on its way");
         let stands = at[left + STANDS];
         for (n, p) in at.iter().enumerate().skip(left + STANDS) {
-            assert_eq!(*p, stands, "tick {n}: the walk to its place ended with the leave");
+            assert_eq!(
+                *p, stands,
+                "tick {n}: the walk to its place ended with the leave"
+            );
         }
     }
 }
