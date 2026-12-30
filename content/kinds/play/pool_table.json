@@ -41,7 +41,8 @@
         { "change": "link", "link": "player", "from": "actor", "event": "joined_the_game" },
         { "change": "reparent", "what": "actor", "into": { "arg": "place" }, "event": "took_a_place" },
         { "change": "set", "field": "cues", "by": -1, "event": "took_a_cue" },
-        { "change": "create", "kind": "eden:pool_cue", "into": "actor_hand", "event": "took_a_cue" }
+        { "change": "create", "kind": "eden:pool_cue", "into": "actor_hand", "event": "took_a_cue" },
+        { "change": "timer", "form": "set_out_cues", "after_us": 600000000, "keep_pending": true, "event": "cues_due" }
       ]
     },
     "leave": {
@@ -53,8 +54,7 @@
         { "change": "unlink", "link": "player", "from": "actor", "event": "left_the_game" },
         { "change": "reparent", "what": "actor", "into": "here", "event": "stepped_away" },
         { "change": "transfer", "field": "cues", "from": { "held": "eden:pool_cue" }, "into": "this", "amount": "room", "event": "put_the_cue_back" },
-        { "change": "remove", "what": { "held": "eden:pool_cue" }, "event": "put_the_cue_back" },
-        { "change": "timer", "form": "set_out_cues", "after_us": 120000000, "keep_pending": true, "event": "cues_due" }
+        { "change": "remove", "what": { "held": "eden:pool_cue" }, "event": "put_the_cue_back" }
       ]
     },
     "give_back": {
@@ -100,7 +100,7 @@
     "set_out_cues": {
       "who": "world",
       "starts": "timer",
-      "needs": [{ "need": "unlinked", "link": "player", "says": "cues_in_play" }],
+      "needs": [{ "need": "state", "field": "cues", "at_most": 0, "says": "cues_enough" }],
       "steps": [],
       "effects": [{ "change": "set", "field": "cues", "to": 2, "event": "cues_set_out" }]
     }
@@ -148,10 +148,10 @@
     "a_cue_already": "you hold a cue already: give it back first",
     "leave_gives_it_back": "you play: leave the game, and the cue goes back with you",
     "hand_for_the_cue": "a cue comes with the place: free one hand first",
-    "no_cue_left": "both cues are out: they are back two minutes after the last player has left",
+    "no_cue_left": "both cues are out: others are set out within ten minutes",
     "cue_put_down": "your cue is not in your hand: pick it up, or leave and join again",
     "rack_first": "every ball is down: rack them first",
-    "cues_in_play": "somebody still plays",
+    "cues_enough": "a cue still lies on the table",
     "cue_ball": "cue ball",
     "break_end": "break end"
   },

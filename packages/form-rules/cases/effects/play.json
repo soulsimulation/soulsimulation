@@ -1589,9 +1589,21 @@
                 "changes": [
                   3
                 ]
+              },
+              {
+                "event": "eden:cues_due",
+                "node": "t1",
+                "changes": []
               }
             ],
-            "timers": []
+            "timers": [
+              {
+                "node": "t1",
+                "form": "set_out_cues",
+                "after_us": 600000000,
+                "event": 4
+              }
+            ]
           }
         },
         {
@@ -1667,9 +1679,21 @@
                 "changes": [
                   3
                 ]
+              },
+              {
+                "event": "eden:cues_due",
+                "node": "t1",
+                "changes": []
               }
             ],
-            "timers": []
+            "timers": [
+              {
+                "node": "t1",
+                "form": "set_out_cues",
+                "after_us": 600000000,
+                "event": 4
+              }
+            ]
           }
         },
         {
@@ -1892,21 +1916,9 @@
                 "changes": [
                   4
                 ]
-              },
-              {
-                "event": "eden:cues_due",
-                "node": "t1",
-                "changes": []
               }
             ],
-            "timers": [
-              {
-                "node": "t1",
-                "form": "set_out_cues",
-                "after_us": 120000000,
-                "event": 4
-              }
-            ]
+            "timers": []
           }
         },
         {

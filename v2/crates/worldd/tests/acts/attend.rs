@@ -2192,6 +2192,19 @@ fn a5774_a_speaker_held_across_a_restart_and_away_too_long_frees_the_lectern() {
     world.stop();
 }
 
+/// How many cues `body` holds, and the count of those on the pool table.
+fn cues(r: &Replica, body: Id) -> (usize, Option<Value>) {
+    let t = r.tree();
+    let held = t.children(t.handle(body).expect("the body"));
+    let is_cue = |n: &replica::tree::Node| n.kind().as_str().starts_with(CUE);
+    let holds = held.unwrap_or(&[]).iter().filter_map(|h| t.node(*h));
+    let table = t.handle(pool()).and_then(|h| t.node(h)).expect("a table");
+    (
+        holds.filter(|n| is_cue(n)).count(),
+        table.fields().get(&31).cloned(),
+    )
+}
+
 /// A pool player held in the table's `side` by `play`, present throughout, steps off it by its own rise, an act that
 /// is not the table's: its `player` link ends with its place, in the same tick, so the table's `leave` (which needs
 /// the link) has nothing to take down and is refused. It plays again, one player once more (never two links for one
@@ -2218,6 +2231,7 @@ fn a5774_a_present_pool_player_off_its_place_by_its_own_rise_leaves_the_game() {
     assert!(matches!(done, Some(Ok(_))), "playing: {done:?}");
     assert_eq!(seated, vec![(w2(), pool())]);
     assert_eq!(linked(&r, pool(), "player"), 1);
+    assert_eq!(cues(&r, w2()), (1, Some(Value::Uint(1))), "a cue in its hand");
 
     let rise = intent_bytes(w2(), 2, "eden:rise", None, BTreeMap::new());
     let (done, t, seated) = run_to(&world, t + 300, Some((t + 1, rise)));
@@ -2245,12 +2259,10 @@ fn a5774_a_present_pool_player_off_its_place_by_its_own_rise_leaves_the_game() {
     println!("pool leave after the rise: {done:?} by tick {t}");
     assert!(matches!(done, Some(Err(_))), "nothing to leave: {done:?}");
 
-    // #12214: its cue is still in its hand; it goes back to the table before another is taken.
-    let back = intent_bytes(w2(), 4, "eden:give_back", Some(pool()), BTreeMap::new());
-    let (done, t, _) = run_to(&world, t + 400, Some((t + 1, back)));
-    assert!(matches!(done, Some(Ok(_))), "the cue is back: {done:?}");
+    // #12214: the cue the table lent it went back as by its own leave: none in its hand, both on the table.
+    assert_eq!(cues(&r, w2()), (0, Some(Value::Uint(2))), "the cue is back");
 
-    let play = intent_bytes(w2(), 5, "eden:play", Some(pool()), BTreeMap::new());
+    let play = intent_bytes(w2(), 4, "eden:play", Some(pool()), BTreeMap::new());
     let (done, t, seated) = run_to(&world, t + 400, Some((t + 1, play)));
     let r = replay(&initial, &store);
     println!(
@@ -2261,7 +2273,7 @@ fn a5774_a_present_pool_player_off_its_place_by_its_own_rise_leaves_the_game() {
     assert_eq!(seated, vec![(w2(), pool())]);
     assert_eq!(linked(&r, pool(), "player"), 1, "one player, one link");
 
-    let leave = intent_bytes(w2(), 6, "eden:leave", Some(pool()), BTreeMap::new());
+    let leave = intent_bytes(w2(), 5, "eden:leave", Some(pool()), BTreeMap::new());
     let (done, t, _) = run_to(&world, t + 300, Some((t + 1, leave)));
     let r = replay(&initial, &store);
     println!(
