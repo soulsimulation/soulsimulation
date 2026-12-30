@@ -1005,3 +1005,105 @@ fn i9344_a_walk_cut_short_while_it_walks_blames_nobody() {
         }
     }
 }
+
+/// Trial, never lands: what one build writes another opens. L5_STEP=write|read, L5_IN, L5_OUT: folders.
+mod l5_back {
+    use super::*;
+    fn crowd() -> Vec<(Id, Vec3)> {
+        let p = circle_at();
+        (0..49)
+            .map(|k| {
+                let (x, z) = (k % 7 - 3, k / 7 - 3);
+                (id(200 + k as u64), Vec3::new(p.x + 12_000_000 + 400_000 * x, 0, p.z + 400_000 * z))
+            })
+            .collect()
+    }
+    fn on(store: Mem, ck: Option<std::path::PathBuf>) -> Result<Run, replica::effects::Refusal> {
+        let mut built = vec![create(ground(), OPEN_GROUND, zone_place(), Vec3::ZERO)];
+        built.extend((crowd().into_iter()).map(|(b, p)| create(b, WALKER, ground(), p)));
+        let mut cfg = Config::new(LINEAGE, 1);
+        cfg.lockstep = true;
+        cfg.checkpoints = ck.map(|d| (d, 1));
+        cfg.bodies = Some(Box::new(|placed: &worldd::bodies::Placed| {
+            let at = |(b, p)| (b, placed.get(&b).map_or(p, |(pose, _)| pose.position));
+            let who: Vec<_> = crowd().into_iter().map(at).collect();
+            let mut b = standing(town(), &who, &[])?;
+            if placed.is_empty() {
+                for (body, p) in who {
+                    let _ = b.step_out_blocked(body, Vec3::new(p.x + 6_000_000, 0, p.z), &[]);
+                }
+            }
+            Ok(b)
+        }));
+        let rules = Rules { kinds: entries().into(), moves: Json::Obj(Vec::new()) };
+        let world = answers::start(world_of(zone_place(), built), rules, store.clone(), cfg)?;
+        Ok(Run { world, store, path: std::path::PathBuf::new() })
+    }
+    fn fields(bytes: &[u8]) -> (usize, usize) {
+        let parts: Vec<Part> = (recover(bytes).unwrap().records.iter())
+            .filter(|r| !sim::recorder::is_input(r))
+            .map(|r| Part::read(r).unwrap())
+            .collect();
+        (parts.len(), parts.iter().filter(|p| p.rest.contains_key(&9)).count())
+    }
+    fn copy(from: &std::path::Path, to: &std::path::Path) {
+        std::fs::create_dir_all(to).unwrap();
+        for f in std::fs::read_dir(from).unwrap() {
+            let f = f.unwrap();
+            if f.file_type().unwrap().is_file() {
+                std::fs::copy(f.path(), to.join(f.file_name())).unwrap();
+            }
+        }
+    }
+    #[test]
+    fn l5_back() {
+        let var = |k: &str| std::env::var_os(k).map(std::path::PathBuf::from);
+        let Some(out) = var("L5_OUT") else { return };
+        std::fs::create_dir_all(&out).unwrap();
+        for tick in [0_i64, 1, 4, 14] {
+            for kept in [false, true] {
+                let name = format!("{tick}-{}", if kept { "ck" } else { "kill" });
+                let (log, dir) = (out.join(format!("{name}.log")), out.join(format!("{name}.d")));
+                let ck = kept.then(|| dir.clone());
+                let (store, to) = match var("L5_IN") {
+                    None => (Mem::with(Vec::new()), tick),
+                    Some(from) => {
+                        if kept {
+                            copy(&from.join(format!("{name}.d")), &dir);
+                        }
+                        let bytes = std::fs::read(from.join(format!("{name}.log"))).unwrap();
+                        println!("l5 {name}: opens a log of (parts, with field 9) {:?}", fields(&bytes));
+                        (Mem::with(bytes), 400 + 400 * i64::from(var("L5_LAST").is_some()))
+                    }
+                };
+                let was = stood(&store);
+                let run = match on(store, ck) {
+                    Ok(run) => run,
+                    Err(e) => {
+                        println!("l5 {name}: REFUSED {} {}", e.name, e.detail);
+                        continue;
+                    }
+                };
+                let from = run.world.restart.clone();
+                run_to(&run, to);
+                let at = stood(&run.store);
+                if !kept {
+                    std::fs::write(&log, &run.store.0.lock().unwrap().bytes).unwrap();
+                }
+                let store = run.store.clone();
+                run.stop();
+                let bytes = store.0.lock().unwrap().bytes.clone();
+                if kept {
+                    std::fs::write(&log, &bytes).unwrap();
+                }
+                let moved = at.iter().filter(|(b, p)| was.get(b).is_some_and(|w| w != *p)).count();
+                let who: Vec<Id> = at.keys().copied().collect();
+                let sum: i64 = at.values().map(|p| (p.x % 1_000_003) * 7 + p.z % 1_000_003).sum();
+                println!(
+                    "l5 {name}: {from:?}, to tick {to}: {} bodies, {moved} moved, nearest two {} um, places {sum}; log now {:?}",
+                    who.len(), nearest(&at, &who), fields(&bytes)
+                );
+            }
+        }
+    }
+}
