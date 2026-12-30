@@ -245,7 +245,9 @@ function attachInteriorView(root: THREE.Object3D, L: BuildingLayout) {
   // PERF-BATCH: `decide(camera)` runs the cut decision for a camera and says whether it hides anything; the static batcher
   // (StaticBatchOwner) merges a building's storey meshes only while nothing is cut, and the entity layer re-decides every
   // frame before the draw (WorldEntityLayer.decideCuts). `rangeHook` on each mesh: its hooks only ever narrow the draw range.
-  root.userData.interior = { cut: () => hideAbove, floorOf, decide: (camera: THREE.Camera) => { decide(camera); return hideRoof || hideAbove !== Infinity || keepSlab !== -1; } };
+  // what stands in none of its rooms and on none of its floors (a roof, a spire, a clock on its front) is outdoors: seen from any distance
+  const rooms = new Set(['ground', ...L.rooms.map((r) => r.id)]); for (let k = 1; k < L.floors; k++) rooms.add(`floor-${k}`);
+  root.userData.interior = { cut: () => hideAbove, floorOf, outside: (slot: string) => slot !== '' && !rooms.has(slot), decide: (camera: THREE.Camera) => { decide(camera); return hideRoof || hideAbove !== Infinity || keepSlab !== -1; } };
   // lane PERF-MATERIALS: the whole building casts as its proxy while nothing of it is hidden; a cut (roof off, storeys
   // above the camera) hands the shadow back to the meshes, whose onBeforeShadow below hides the cut parts
   const proxies: THREE.Object3D[] = []; inner.traverse((o) => { if (o.userData.shadowProxy) proxies.push(o); });
