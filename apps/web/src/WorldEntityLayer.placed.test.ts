@@ -65,7 +65,7 @@ async function opens(order: Order, messages: object[][], souls: [number, number]
       const log = look(); for (const d of log.filter((x) => !sent.includes(x)) as typeof later) flips.push(...d.diff.removes as string[], ...(d.diff.upserts as { id: string }[]).map((e) => e.id));
       sent = log; layer.applyEdge(log as never);
     }
-    return { view: view as readonly number[] | null, after: worldArrivalPose(layer, 1280 / 720).target, drawn, at, later, flips, had, has: new Set(model.entities.keys()) };
+    return { view: view as readonly number[] | null, after: worldArrivalPose(layer, 1280 / 720).target, drawn, at, later, flips, had, has: new Set(model.entities.keys()), place: (id: string) => { const m = own.model as { entities: Map<string, unknown>; worldPose(e: unknown): { x: number; z: number } }, e = m.entities.get(id); return e ? m.worldPose(e) : null; } };
   } finally { stop.abort(); setHandStep(null); setFirstStep(null); }
 }
 
@@ -128,4 +128,15 @@ test('a creator places one, takes one away, and takes one away and puts it back,
     assert.ok(page.has.has(entityId('c.99')), `${order}, ${when}: the new one`); assert.ok(!page.has.has(entityId(first.id)), `${order}, ${when}: the one taken away`); assert.ok(page.has.has(entityId(second.id)), `${order}, ${when}: the one put back`);
     assert.equal(placedIn(page.has), 11, `${order}, ${when}`); assert.deepEqual(twice(page.flips), [], `${order}, ${when}: no more than once`);
   }
+});
+test('#12270: a house of the world\'s own, taken away while the page loads and put back, there or elsewhere, is drawn again; one taken away for good is not in the first picture', async () => {
+  const [house] = TOWN as { id: string; origin: string }[], away: Said = { nodes: [], removed: [house.id] };
+  for (const order of ORDERS) for (const [where, x] of [['where it was', -400], ['elsewhere', -380]] as const) {
+    const back: Said = { nodes: [{ ...house, pos: um(x, 0) }] };
+    for (const [name, saved] of [['both while it loads', { during: [away, back] }], ['back once it is up', { during: [away], after: [back] }], ['both once it is up', { after: [away, back] }]] as const) {
+      const page = await opens(order, [world], [], undefined, saved), at = page.place(house.origin);
+      assert.ok(at && Math.abs(at.x - x) < .01, `${order}, ${name}, ${where}: ${at?.x}`); assert.deepEqual(twice(page.flips), [], `${order}, ${name}, ${where}: no more than once`);
+    }
+  }
+  for (const order of ORDERS) { const page = await opens(order, [world], [], undefined, { during: [away] }); assert.ok(!page.has.has(house.origin), order); assert.ok(!page.drawn.includes(house.origin), `${order}: nor drawn first`); }
 });

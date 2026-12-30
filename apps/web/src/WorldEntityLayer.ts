@@ -884,7 +884,7 @@ export class WorldEntityLayer {
     // lane PERF: nearest the arrival target (entity-arrival.ts frames the centre of what was built; ?at= for shots), not the origin
     const m0 = this.model, q = new URLSearchParams(location.search), at = q.get('at')?.split(',').map(Number), eyeQ = q.get('eye')?.split(',').map(Number);
     // #12113: what creators placed is in the model before anything is chosen: a camp made of nothing else is where its world opens, whichever came first
-    const scene = snap, placed = this.takePlaced(scene); if (placed) snap = { ...scene, entities: placed.entities };
+    const scene = snap, placed = this.takePlaced(scene); snap = { ...scene, entities: placed.entities };
     // #11376: a page that opens on the heart of its world builds and asks for what stands in that picture first; any other, for the framing of all of it
     const own = at?.length === 3 && eyeQ?.length === 3 && [...at, ...eyeQ].every(Number.isFinite) ? { target: at, eye: eyeQ } : null, first = !own && this.travels?.() ? this.opensOn?.(this, innerWidth / Math.max(1, innerHeight)) : null, heart = first?.opening && !('tour' in first.opening) ? first : null;
     const pose = own ?? heart ?? entityArrivalPose(this.arrivalBox(), this.entityCount, this.groundAt, 45, innerWidth / Math.max(1, innerHeight), 1, this.arrivalAt());
@@ -894,7 +894,7 @@ export class WorldEntityLayer {
     // the poster waits for the models whose bodies it shows; the first build also draws what casts a shadow into view
     const keyOf0 = byId0 && nearKeyOf(byId0), seen = view && keyOf0 && byId0 ? arrivalSeen(m0, view, keyOf0, byId0, false) : undefined;
     const eagerSizes = m0.readPass(() => planEager(scene, (r) => m0.resolvedDef(r), (e) => { try { const p = m0.worldPose(e); return [p.x, p.z]; } catch { return null; } }, [pose.target[0], pose.target[2]], [pose.eye[0], pose.eye[2]], seen));   // t4-phone: slots remembered per parent
-    if (placed && !this.elsewhere) this.planLater(placed.upserts, pose);
+    if (placed.upserts.length && !this.elsewhere) this.planLater(placed.upserts, pose);
     const wait = waitingThings(), waits = new Set(wait.length ? snap.entities.flatMap((e) => { const d = m0.resolvedDef(e.def); return d?.make.kind === 'mesh' && wait.includes(d.name) ? [d.make.asset] : []; }) : []);   // #10653: mesh.mesh.ts asks for these, if need be; the loading bar does not count on them
     assetBytes.expect(Object.fromEntries(Object.entries(eagerSizes).filter(([sha]) => !waits.has(sha)).map(([sha, n]) => [assetUrl(sha), n])));
     // Phone arrival (lane d3): start the eager GLBs now, nearest first, so they download while the terrain and every
@@ -970,17 +970,17 @@ export class WorldEntityLayer {
   /** What a building is made from; null for anything else. */
   private buildingOf(m: WorldModel, e: Entity) { const def = m.resolvedDef(e.def); return !def || def.make.kind !== 'gen' || meshFor(def)?.gen !== 'building/1' ? null : { def, entity: e, params: paramsOf(e, def), args: (def.make.args ?? {}) as Record<string, unknown> }; }
   /** What creators placed, as the page's stream has it (hand-step.ts `firstStep`), taken into the model as a diff is, but
-   *  drawn with the rest by the first build: all things to build then, and those that came. Null when there is none. */
-  private takePlaced(scene: EntitySnapshot): { entities: Entity[]; upserts: readonly Entity[] } | null {
+   *  drawn with the rest by the first build: all things to build then, as the model has them by now (#12270: a change that came
+   *  before may have taken some away), and those that came. */
+  private takePlaced(scene: EntitySnapshot): { entities: Entity[]; upserts: readonly Entity[] } {
     this.seq = scene.seq; const m = this.model!; let d: DiffMsg | null = null;
     if (!this.immutable) try { d = firstStep(this as unknown as LayerLike) as DiffMsg | null; } catch (e) { console.warn('what creators placed', e); }   // (it comes as a diff then)
-    if (!d) return null;
-    this.seq = d.seq; this.takeDefs(d.diff.defs);
-    for (const id of d.diff.removes) m.delete(id);
-    for (const e of d.diff.upserts) { if (m.entities.has(e.id)) m.delete(e.id); m.insert(e); }
-    if (m.hasIndex) for (const e of d.diff.upserts) { const def = m.resolvedDef(e.def); if (def?.layer === 'solid') { try { m.index(e.id, m.footprint(e, def)); } catch { /* best effort */ } } }
+    const upserts = d?.diff.upserts ?? [];
+    if (d) { this.seq = d.seq; this.takeDefs(d.diff.defs); for (const id of d.diff.removes) m.delete(id); }
+    for (const e of upserts) { if (m.entities.has(e.id)) m.delete(e.id); m.insert(e); }
+    if (m.hasIndex) for (const e of upserts) { const def = m.resolvedDef(e.def); if (def?.layer === 'solid') { try { m.index(e.id, m.footprint(e, def)); } catch { /* best effort */ } } }
     // (what was there keeps its turn)
-    return { entities: [...new Set([...scene.entities, ...d.diff.upserts].map((e) => e.id))].flatMap((id) => m.entities.get(id) ?? []), upserts: d.diff.upserts };
+    return { entities: [...new Set([...scene.entities, ...upserts].map((e) => e.id))].flatMap((id) => m.entities.get(id) ?? []), upserts };
   }
   private takeDefs(defs: Iterable<StoredDef>) { for (const def of defs) { this.model!.defs.set('sha:' + def.hash, def); this.model!.defs.set(def.ref, def); if (def.ref.startsWith('core-')) this.model!.defs.set('core/' + def.ref.slice(5), def); } }
   /** The models among these things that the first view shows: the card waits for them a little (lazy-assets.ts). */
