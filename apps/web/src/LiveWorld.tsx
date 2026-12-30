@@ -230,9 +230,9 @@ type Label = { obj: CSS2DObject; head: THREE.Vector3; /** The speech bubble, anc
    *  bubble holds a shown pop-up or speaking dot. Page FPS: a faded-out tag and an empty bubble are not CSS2D-drawn. */
   live: boolean; bubbleBusy: boolean };  // obj sits under the body (C2); head is where speech anchors
 
-async function fetchChunks(from: number, to: number, limit: number, signal: AbortSignal, now?: number | null): Promise<Chunk[]> {
+async function fetchChunks(from: number, to: number, limit: number, signal: AbortSignal, now?: number | null, holds?: number): Promise<Chunk[]> {
   const v2 = v2History(); // R2: a world the new engine runs answers its past from its history export (`now`: the live head)
-  if (v2) return validChunks(await v2.chunks(from, to, Math.min(MAX_PAST_CHUNKS, limit), signal, now) as Chunk[]);
+  if (v2) return validChunks(await v2.chunks(from, to, Math.min(MAX_PAST_CHUNKS, limit), signal, now, holds) as Chunk[]);
   let out: Chunk[] = [], cursor = from;
   for (let page = 0; page < 4 && out.length < limit; page++) {
     const res = await fetch(apiPath(historyTakePath(cursor,to,limit-out.length)), { signal });
@@ -1716,7 +1716,7 @@ if(entityBatchEnabled&&entityLayer.active&&entityLayer.freezeSettled)entityLayer
   const shownTick = p ? p.tick : (now ?? 0);
   const lo = Math.max(0, Math.floor((now ?? 0) - hour)), hi = Math.max(lo + 1, Math.floor(now ?? 0));
   const goLive = () => { controlsApi.current?.releaseInput(); seeking.current?.abort(); seeking.current = null; setLoading(false); past.current = null; setDraft(null); setNote(null); setMode('live'); };
-  const seek = async (wanted: number, knownNow?: number) => {
+  const seek = async (wanted: number, knownNow?: number, ctl = new AbortController()) => {
     controlsApi.current?.releaseInput();
     const s = context.current.sim, dts = dtOf(s);
     // a now the caller knows better than the stream (a moment link's) holds for later seeks too, unless this one finds nothing
@@ -1733,7 +1733,6 @@ if(entityBatchEnabled&&entityLayer.active&&entityLayer.freezeSettled)entityLayer
     seeking.current?.abort(); seeking.current = null;
     const cur = past.current;
     if (cur && cur.chunks[0].fromTick <= tick && tick <= cur.chunks.at(-1)!.toTick) { cur.tick = tick; setLoading(false); setDraft(null); setNote(null); refreshPlayback(n=>n+1); return; }
-    const ctl = new AbortController();
     seeking.current = ctl;
     setLoading(true); setNote(null);
     let waits = false;
@@ -1744,7 +1743,7 @@ if(entityBatchEnabled&&entityLayer.active&&entityLayer.freezeSettled)entityLayer
       // minutes (a day-old moment: one bundle, not three, about 1.5 s less). The rest is read as it plays (the frame
       // loop extends a playing recording 20 s before its end).
       const to = v2History() ? Math.min(whole, Math.ceil(tick + V2_FIRST_WINDOW_S / dts)) : whole;
-      const got = await fetchChunks(from, to, MAX_PAST_CHUNKS, ctl.signal, at);
+      const got = await fetchChunks(from, to, MAX_PAST_CHUNKS, ctl.signal, at, tick);
       if (ctl.signal.aborted) return;
       if (!got.length) { ungive(); setNote('Nothing was recorded at that moment. Try a later time.'); return; }
       past.current = { tick: Math.max(got[0].fromTick, Math.min(got.at(-1)!.toTick, tick)), playing: cur?.playing ?? true, chunks: got, extending: false, retryAt: 0, ended: false };
@@ -1758,7 +1757,10 @@ if(entityBatchEnabled&&entityLayer.active&&entityLayer.freezeSettled)entityLayer
     } finally {
       if (seeking.current === ctl) { if (!waits) seeking.current = null; setLoading(false); setDraft(null); }
     }
-    if (waits) awaitMoment(() => fetchChunks(tick, tick + 1 / dts, 1, ctl.signal, at), async () => { const before = past.current; await seek(wanted, knownNow); return past.current !== before; }, ctl.signal);
+    if (waits) awaitMoment(() => fetchChunks(tick, tick + 1 / dts, 1, ctl.signal, at), async () => {
+      const before = past.current, next = new AbortController(); await seek(wanted, knownNow, next); const p = past.current;
+      return p && (p !== before || (p.chunks[0].fromTick <= tick && tick <= p.chunks.at(-1)!.toTick)) ? true : next.signal.aborted ? null : false;
+    }, ctl.signal);
   };
   const commit = (v: number) => { if (commitTimer.current) clearTimeout(commitTimer.current); commitTimer.current = null; void seek(v); };
   const onSlide = (v: number) => {

@@ -1,6 +1,7 @@
 // #12168: a moment whose minute the world has not made again yet after a start is never drawn as an older one.
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { rewindWindow } from '../WorldGeometry.ts';
 import { DAY_US, dayIndexOf, walk, type DayIndex } from './history-keys.ts';
 import type { Seeked } from './history-worker.ts';
 import { V2History } from './history.ts';
@@ -44,20 +45,38 @@ test('#12168: a list without the mark, as every older world writes it, is read a
   assert.equal(await f!.later(), at(6));
 });
 
-test('#12168: a window plays up to where the past is known, and one that begins later fails by name', async () => {
+/** A world whose history says what `list` says now. */
+const world = (list: () => DayIndex) => {
   (globalThis as { location?: unknown }).location ??= { href: 'http://fixture.invalid/w/x/' };
   const place = { id: 'w.0', kind: 'souls:place@1', parent: null, slot: null, pos: [0, 0, 0], rot: [0, 0, 0, 1], at: null };
-  const ix = index(day0, [0, 1], [[2]]);
   const w = { onmessage: null as null | ((e: MessageEvent) => void), postMessage(m: { seq: number; at: number }) {
-    void walk(m.at, now, T, days({ [day0]: ix })).then(async (f) => {
+    void walk(m.at, now, T, async (day) => (day === day0 ? list() : null)).then(async (f) => {
       w.onmessage?.({ data: { t: 'seeked', s: { seq: m.seq, at: m.at, start: f!.start, length: MIN, next: await f!.later(), nodes: [place], samples: [] } as unknown as Seeked } } as MessageEvent);
     }, (e: Error) => w.onmessage?.({ data: { t: 'error', seq: m.seq, message: e.message } } as MessageEvent));
   }, terminate() {} };
-  const h = new V2History('/s/x/history/', () => w as unknown as Worker, { rulesVersion: 'test/1' });
-  const from = at(1.5) / TICK_US, got = await h.chunks(from, from + 60 * TICKS, 60);
-  assert.ok(got.length >= 28 && got.length <= 30, `half a minute, not a whole one: ${got.length} s`);
-  assert.ok(got.at(-1)!.toTick * TICK_US <= at(2));
-  await assert.rejects(h.chunks(at(3) / TICK_US, at(3) / TICK_US + 4 * TICKS, 4), notYet);
+  return new V2History('/s/x/history/', () => w as unknown as Worker, { rulesVersion: 'test/1' });
+};
+const short = index(day0, [0, 1], [[2]]), unknown = at(2) / TICK_US;
+
+for (const s of [30, 30.4, 37.35]) test(`#12168: a past played from ${s} s before the unknown stops at it, and goes on once it is known`, async () => {
+  let ix = short; const h = world(() => ix), from = Math.round(unknown - s * TICKS);
+  const got = await h.chunks(from, from + 60 * TICKS, 60), end = got.at(-1)!.toTick;
+  assert.ok(end <= unknown && end > unknown - 3 * TICKS, `ends ${(unknown - end) / TICKS} s before it`);
+  await assert.rejects(h.chunks(end, end + 60 * TICKS, 60), notYet, 'not an empty window, which would be the end of the recording');
+  ix = index(day0, [0, 1, 2, 3]);
+  const more = await h.chunks(end, end + 60 * TICKS, 60);
+  assert.equal(more[0].fromTick, end); assert.ok(more.length > 50);
+});
+
+for (const s of [0, 0.5, 2, 5, 9, 10, 12]) test(`#12168: a jump to ${s} s into the unknown is not yet there, though its window begins before`, async () => {
+  const tick = unknown + s * TICKS, { from, to } = rewindWindow(tick, TICKS);
+  await assert.rejects(world(() => short).chunks(from, Math.min(to, tick + 30 * TICKS), 60, undefined, undefined, tick), notYet);
+});
+
+test('#12168: a jump to 20 s before the unknown shows its moment', async () => {
+  const tick = unknown - 20 * TICKS, { from, to } = rewindWindow(tick, TICKS);
+  const got = await world(() => short).chunks(from, Math.min(to, tick + 30 * TICKS), 60, undefined, undefined, tick);
+  assert.ok(got[0].fromTick <= tick && got.at(-1)!.toTick > tick && got.at(-1)!.toTick <= unknown);
 });
 
 test('#12168: the wait ends once the moment is there, and when the viewer goes elsewhere', async () => {
@@ -69,6 +88,7 @@ test('#12168: the wait ends once the moment is there, and when the viewer goes e
   const gone = new AbortController();
   awaitMoment(() => walk(at(4), now, T, days({ [day0]: index(day0, [0], [[3]]) })), async () => { went++; return true; }, gone.signal, 1);
   const wait = awaitedMoment(); gone.abort();
+  assert.equal(awaitedMoment(), null, 'given up at once: what fails next is not this');
   assert.equal(await wait, null);
   assert.equal(went, 1, 'nobody is taken along who has gone elsewhere');
   assert.equal(await onceThere(later, gone.signal, 1), false);

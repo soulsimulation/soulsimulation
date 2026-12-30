@@ -218,9 +218,10 @@ fn i12168_a_list_cut_short_says_what_it_may_not_tell_of() {
     assert_eq!(asked.err().map(|e| e.name), Some("history-not-yet"));
     assert_eq!(unsure[0] as i64, MINUTES * 2 - after / (MINUTE / 2));
     assert!(unsure.windows(2).all(|n| n[1] <= n[0]), "ever fewer");
-    // The last record taken, the start not yet through: the last minute it names and the one still open.
-    let last = *unsure.last().unwrap();
-    assert!(last <= 4, "unsure of {last} half minutes at the end");
+    // Fewer on the way, and at the last record only what the list has still to be written for; `starts` says that the end
+    // leaves none.
+    assert!(unsure[unsure.len() / 2] < unsure[0] * 3 / 4);
+    assert!(*unsure.last().unwrap() < 20);
     assert!(public(&store) == whole);
 }
 
@@ -286,4 +287,29 @@ fn i12168_a_minute_that_is_not_made_again_still_goes() {
     w.starts_unasked(&store);
     assert!(store.get(&gone).unwrap().is_none());
     assert!(public(&store) == whole);
+}
+
+/// The hours that the day's index says are thinned stay said while the rows of the last run stand there.
+#[test]
+fn i12168_what_a_day_has_thinned_stays_said_until_the_run_has_come_so_far() {
+    let w = World::new();
+    let store = w.saved(w.parts.len());
+    let (truth, whole) = (index(&store), public(&store));
+    let mut thinned = truth.clone();
+    thinned.thinned = Some(240 * MINUTE);
+    let etag = store.get(INDEX).unwrap().unwrap().etag;
+    let bytes = thinned.to_bytes().unwrap();
+    store.put(INDEX, &bytes, When::Is(&etag)).unwrap();
+    let mut a = w.open(&store);
+    a.catching_up().unwrap();
+    for (n, p) in w.parts.iter().enumerate() {
+        a.push(n as u64, p.clone()).unwrap();
+        if n % 50 == 0 {
+            a.publish_open().unwrap();
+            assert_eq!(index(&store).thinned, Some(240 * MINUTE), "part {n}");
+        }
+    }
+    a.caught_up().unwrap();
+    a.flush().unwrap();
+    assert!(public(&store) == whole, "what this run says of it");
 }

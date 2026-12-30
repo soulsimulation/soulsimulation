@@ -21,16 +21,18 @@ export async function onceThere(look: () => Promise<unknown>, signal: AbortSigna
   return false;
 }
 
-let awaited: Promise<boolean | null> | null = null;
-/** The wait for a moment that is not there yet, for whoever says so (the time panel): true once it is shown; false when the
- *  world has made that time again and there is nothing to show, or it cannot be read; null when the viewer went elsewhere. */
-export const awaitedMoment = () => awaited;
-/** Waits until `look` no longer finds the moment missing, then goes there: `go` says whether it is shown. */
-export function awaitMoment(look: () => Promise<unknown>, go: () => Promise<boolean>, signal: AbortSignal, ms?: number): void {
-  const mine: Promise<boolean | null> = onceThere(look, signal, ms).then(async (there) => {
+let awaited: { signal: AbortSignal; shown: Promise<boolean | null> } | null = null;
+/** The wait for a moment that is not there yet, for whoever says so (the time panel, a link's landing): true once it is shown;
+ *  false when the world has made that time again and there is nothing to show, or it cannot be read; null when the viewer went elsewhere. */
+export const awaitedMoment = () => (awaited && !awaited.signal.aborted ? awaited.shown : null);
+/** Waits until `look` no longer finds the moment missing, then goes there: `go` says whether it is shown (null: the viewer went elsewhere meanwhile). */
+export function awaitMoment(look: () => Promise<unknown>, go: () => Promise<boolean | null>, signal: AbortSignal, ms?: number): void {
+  const mine: NonNullable<typeof awaited> = { signal, shown: onceThere(look, signal, ms).then(async (there) => {
     if (!there) return null;
-    const shown = await go();
-    return awaited !== mine ? awaited : shown; // going there found another part of it missing: that wait's answer
-  }).finally(() => { if (awaited === mine) awaited = null; });
+    const shown = await go(), next = awaited;
+    if (next && next !== mine) return next.shown; // going there found another part of it missing: that wait's answer
+    if (next === mine) awaited = null;
+    return shown;
+  }) };
   awaited = mine;
 }

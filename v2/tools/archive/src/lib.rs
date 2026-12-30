@@ -1864,7 +1864,9 @@ impl<S: Store> Shelf<S> {
         let Some((ix, etag)) = &mut self.day else {
             return Ok(());
         };
-        ix.thinned = self.kept.thinned(day);
+        ix.thinned = self
+            .kept
+            .thinned_from(day, ix.thinned.filter(|_| self.catching));
         ix.unsure = unsure;
         let e = put(&self.store, &key, &ix.to_bytes()?, etag.as_deref())?;
         self.writes.indexes += 1;

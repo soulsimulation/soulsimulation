@@ -22,6 +22,7 @@ import { TouchHints } from './touch/hints.tsx';
 import { v2History } from './v2-engine/history.ts';
 import { TICK_US } from './v2-engine/takes.ts';
 import { landingNow, linkOpening, momentTick } from './v2-engine/moment-link.ts';
+import { awaitedMoment } from './v2-engine/not-yet.ts';
 import { TimePanel, fetchTimePanel } from './time-panel-part.tsx';
 import { quietly } from './quietly.ts';
 import { loadScenes, scenesPiece } from './scenes-load.ts';
@@ -124,6 +125,9 @@ export function ViewerFrame({ handle, state, dt, navigationOpen, onNavigationCha
   useEffect(() => {
     if (!landing) return;
     if (seeked && state?.presentation === 'history') { setLanding(false); return; }
+    // #12168: a moment that is not there yet comes by itself: the world opens meanwhile, and this note is for one that never comes
+    const coming = seeked ? awaitedMoment() : null;
+    if (coming) { setLanding(false); void coming.then((shown) => { if (shown === false) sayLinkNote(LINK_NOTES.noHistory); }); return; }
     const id = setTimeout(() => { if (seeked) sayLinkNote(LINK_NOTES.noHistory); setLanding(false); }, seeked ? 2000 : 60_000);
     return () => clearTimeout(id);
   }, [landing, seeked, state?.presentation]);

@@ -17,7 +17,7 @@ import { facingAt, facingKey, keepPlaces, placeAt, seatKey } from './course-samp
 import { ringTurn, setPastTurns, type SeatTurn } from './seat-turns.ts';
 import type { GesturesAt } from './history-nodes.ts';
 import { DAY_US, dayIndexKey, headerKey, yearCountsKey } from './history-keys.ts';
-import { notYet } from './not-yet.ts';
+import { notYet, notYetError } from './not-yet.ts';
 import { once } from './history-keep.ts';
 import { keepHistory, v2History } from './history-now.ts';
 import { groundTime } from './ground-time.ts';
@@ -196,8 +196,9 @@ export class V2History {
 
   /** The recorded chunks from take tick `from` to `to`, at most `limit`, as the old server's `/v1/takes` gives them.
    *  `nowTick` is the world's tick now, as the page has it (its live head); unknown, the window's end, which is then
-   *  taken to be no later than now. It is the world's own clock, which for a world made through New world began at 0. */
-  async chunks(from: number, to: number, limit: number, signal?: AbortSignal, nowTick?: number | null): Promise<RecordedChunk[]> {
+   *  taken to be no later than now. It is the world's own clock, which for a world made through New world began at 0.
+   *  `holds`: the moment the window is asked for; one that ends before it, as the time from there on is not there yet, is `notYet` (#12168). */
+  async chunks(from: number, to: number, limit: number, signal?: AbortSignal, nowTick?: number | null, holds = from): Promise<RecordedChunk[]> {
     // one-second chunks, as the old /v1/takes gives a past window (B3-4: the live page plays half-second ones)
     // the bundle feed (native carry playback, history-feed.ts) is loaded on the first past window, not with the page
     const [{ feedBundle, pastCarries, thingsHeld, underWay, weatherIn }, { activitiesOf }, { GroundPast }, { ThingsPast, changesIn }, { strucksIn }] = await this.code(), changes: number[] = [], places = new Map<string, number[]>();
@@ -245,7 +246,8 @@ export class V2History {
         take();
       }
       next = s.next;
-      if (s.next === null || s.next <= at || (goesOn && !read)) break;
+      if (goesOn && !read) { if (![...got.values()].some((c) => c.toTick > holds)) throw notYetError(); break; }
+      if (s.next === null || s.next <= at) break;
       at = s.next;
     }
     // K3: a window in a gap (the world was stopped, or before its first served moment) has no chunks: the window as

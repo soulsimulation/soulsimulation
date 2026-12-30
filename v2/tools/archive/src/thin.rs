@@ -104,6 +104,12 @@ impl Kept {
         self.thinned.get(&day).copied()
     }
 
+    /// [`Kept::thinned`], or `said` where the day's index said more of it: a start that has not come so far yet keeps the
+    /// rows there, so also what they leave out (#12168).
+    pub(super) fn thinned_from(&self, day: i64, said: Option<i64>) -> Option<i64> {
+        self.thinned(day).max(said)
+    }
+
     fn weight(&self) -> Weight {
         let files = self
             .files
@@ -257,7 +263,7 @@ impl<S: Store> Shelf<S> {
         let was = DayIndex::read(&old.bytes)?;
         let mut now = without(&was);
         if now != was {
-            now.thinned = self.kept.thinned(day);
+            now.thinned = (self.kept).thinned_from(day, now.thinned.filter(|_| self.catching));
             now.unsure = self.unsure_of(&now);
             self.notes_unsure(day, &now.unsure);
             put(&self.store, &key, &now.to_bytes()?, Some(&old.etag))?;

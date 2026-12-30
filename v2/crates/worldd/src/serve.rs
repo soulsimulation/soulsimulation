@@ -4669,6 +4669,9 @@ struct Place {
     /// The number after the last part it took since it began, and the furthest it ever took one.
     at: u64,
     furthest: u64,
+    /// #12168: one of them had taken all that the world had saved when it started: one that begins anew has made that
+    /// again once it passes `furthest`. Ended before, it has not, however far it comes.
+    caught: bool,
 }
 
 impl Place {
@@ -4874,10 +4877,10 @@ fn archive_parts(
             0 => viewed.elapsed() >= VIEWS_EVERY,
             _ => feed.place.at >= feed.place.furthest,
         };
-        // One that began anew has caught up where the last one ended.
-        let again = feed.place.ended > 0 && due;
+        // One that began anew has caught up where the last one ended, if that one had.
+        let again = feed.place.ended > 0 && due && feed.place.caught;
         if catching && (again || feed.handover.taken_to().is_some()) {
-            catching = false;
+            (catching, feed.place.caught) = (false, true);
             fresh |= a.caught_up()?;
         }
         if fresh && due {
@@ -9200,6 +9203,69 @@ mod tests {
             assert_eq!(copied, named, "fork {fork}: all but the one that went");
             let _ = std::fs::remove_dir_all(&world.dir);
         }
+    }
+
+    /// #12168: a world starts again: until every part it had saved is taken, the day's index names what it named before
+    /// and says from when on it may not tell, also when the archiver ends meanwhile and begins anew; then it is whole.
+    #[test]
+    fn i12168_an_index_keeps_its_minutes_and_says_what_is_missing_until_a_start_is_through() {
+        let _one = ONE_ARCHIVER.lock().unwrap_or_else(|e| e.into_inner());
+        let world = Staged::new("archiver-started-again", false);
+        let s = directoryd::directory::stand_in::StandIn::start(1000).unwrap();
+        let public = world.dir.join("w").join("history");
+        let index = || {
+            let bytes = std::fs::read(public.join("bundles/00000000/index")).unwrap();
+            replica::history::DayIndex::read(&bytes).unwrap()
+        };
+        let taken = |work: &AtWork| {
+            until("it has taken what it was handed", || {
+                let waits = work.off.handover.lock();
+                let none = waits.queued == 0 && waits.left.is_none();
+                none && measures::ARCHIVE.said() == "{\"state\":\"current\"}"
+            });
+        };
+        let mut first = world.at_work(&s, "w");
+        for (n, p) in world.parts.iter().enumerate() {
+            first.off.take(n as u64, p, false);
+        }
+        first.ends().1.unwrap();
+        let whole = index();
+        assert!(whole.bundles.len() >= 8 && whole.unsure.is_empty());
+        let last = whole.bundles.last().unwrap().0;
+
+        let mut work = world.at_work(&s, "w");
+        let hand = |work: &mut AtWork, parts: std::ops::Range<usize>| {
+            for n in parts {
+                work.off.take(n as u64, &world.parts[n], false);
+            }
+            taken(work);
+        };
+        // What the world had saved, a third at a time; the archiver ends in the second one. As it is written each time,
+        // the index names every minute it named, and may not tell what came after the last.
+        let third = world.parts.len() / 3;
+        hand(&mut work, 0..third);
+        until("the index says so", || index().unsure == [(last, None)]);
+        assert_eq!(index().bundles, whole.bundles);
+        STAGED_PANICS.lock().unwrap().insert(public.clone(), 0);
+        hand(&mut work, third..2 * third);
+        until("it began anew", || work.opens() == 2);
+        taken(&work);
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        assert_eq!(index().unsure, [(last, None)], "it is not through yet");
+        assert_eq!(index().bundles, whole.bundles);
+        hand(&mut work, 2 * third..world.parts.len());
+        assert_eq!(
+            index().unsure,
+            [(last, None)],
+            "the world has not said that this is all"
+        );
+        work.off.handover.handed_to(540_000_000);
+        until("it is through", || index().unsure.is_empty());
+        let (again, ended) = work.ends();
+        ended.unwrap();
+        assert_eq!(index().bundles, whole.bundles);
+        world.is_whole(&again, "started again");
+        let _ = std::fs::remove_dir_all(&world.dir);
     }
 
     /// #10008: a fork is started in a new folder, as after a restore, and its store has the minutes it makes again: they
