@@ -825,6 +825,13 @@ impl Sender<'_> {
                     continue;
                 }
                 let (_, a) = answer_in(&f);
+                if a.is_err() && std::env::var("CROWD_GATE_TRACE").ok().as_deref() == Some("slow") {
+                    println!(
+                        "slow answer to body {} at tick {t}: {:?}",
+                        o.body,
+                        decode(&f).map(|d| d.value)
+                    );
+                }
                 o.answered = Some((t, a.map(|_| ())));
                 now.push(k);
             }
@@ -1222,6 +1229,12 @@ fn run_scene(e: &Eden, scene: &str, seed: u64) -> Measured {
                     .or_else(|| rings(ground_here).find(ground))
                     .map(|p| (s.ground, p))
             });
+        if std::env::var("CROWD_GATE_TRACE").ok().as_deref() == Some("slow") {
+            println!(
+                "slow away {k}: from {local:?} on {node:?} to {to:?}, way {:?}",
+                to.and_then(|(on, p)| way_len(&mut check, &s.tree, s.ground, size, (node, local), on, p))
+            );
+        }
         drop(check);
         if let Some((on, p)) = to {
             sent_to.push((on, p, size));
@@ -1378,6 +1391,11 @@ fn trace_slow(s: &Served, orders: &[Order], m: &Measured, t_away: i64) {
             walked / 1000,
             walked as f64 / (SPEED_MM_S * 1000) as f64
         );
+        let way: Vec<(i64, i64)> = (sent..=stop)
+            .step_by(10)
+            .map(|t| (at(k, t).0.x / 1000, at(k, t).0.z / 1000))
+            .collect();
+        println!("slow seed {} body {k}: each half second at {way:?}", m.seed);
         for (t, name, fields) in events_on(s, k, sent, stop) {
             let fields: String = fields.chars().take(260).collect();
             println!("slow seed {} body {k}: tick {t} {name} {fields}", m.seed);
