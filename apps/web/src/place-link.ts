@@ -63,5 +63,11 @@ export function sayLinkNote(text: string): void {
   said.add(text); note = text;
   for (const f of listeners) f(note);
 }
+/** Takes the note `text` back, once what it says is no longer so (#12168). */
+export function endLinkNote(text: string): void {
+  if (note !== text) return;
+  note = null;
+  for (const f of listeners) f(note);
+}
 export function linkNote(): string | null { return note; }
 export function onLinkNote(f: (n: string | null) => void): () => void { listeners.add(f); return () => { listeners.delete(f); }; }

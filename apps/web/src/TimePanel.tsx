@@ -7,6 +7,7 @@ import { DAY_US } from './v2-engine/history-keys.ts';
 import { playSpeed, setPlaySpeed, v2History, v2HistoryBase } from './v2-engine/history.ts';
 import { TICK_US } from './v2-engine/takes.ts';
 import { momentLink } from './v2-engine/moment-link.ts';
+import { NOT_YET_SAID, awaitedMoment } from './v2-engine/not-yet.ts';
 import { ruleLine, subscribeWeatherRule, weatherRule } from './v2-engine/weather-rule.ts';
 import { MomentLinkButton } from './MomentLinkButton.tsx';
 
@@ -58,7 +59,11 @@ export function TimePanel({ handle, state, zone, dt, worldClock, was, nowUs, sty
       const come = () => comeTo(tick, latest.current.state?.shownTick ?? null, before, !!latest.current.state?.loading, slack());
       for (let i = 0; i < 20 && mine === asked.current && !come(); i++) await new Promise((ok) => setTimeout(ok, 50));
       if (mine !== asked.current) return;
-      if (!come()) setNote('That moment could not be loaded. Try another one.');
+      if (!come()) { // #12168: one that is not there yet comes by itself, or turns out not to be there
+        const coming = awaitedMoment(), gone = 'That moment could not be loaded. Try another one.';
+        setNote(coming ? NOT_YET_SAID : gone);
+        void coming?.then((shown) => { if (mine === asked.current) setNote(shown === false ? gone : ''); });
+      }
       setWanted(null);
     };
     if (wait) timer.current = setTimeout(() => void go(), wait); else void go();

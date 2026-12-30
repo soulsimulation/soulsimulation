@@ -144,7 +144,9 @@
 .viewer-follow-hint{position:absolute;z-index:6;bottom:calc(24px + var(--sa-b));left:50%;transform:translateX(-50%);max-width:calc(100% - 32px);box-sizing:border-box;padding:7px 14px;border-radius:999px;border:1px solid var(--glass-line,rgba(0,0,0,.12));background:var(--glass,var(--panel));-webkit-backdrop-filter:blur(12px);backdrop-filter:blur(12px);box-shadow:var(--glass-shadow,0 4px 18px rgba(0,0,0,.18));color:var(--fg);font:500 12.5px/1.35 system-ui,sans-serif;text-align:center;pointer-events:none;animation:viewer-follow-hint-in .25s ease-out}
 .viewer-follow-hint kbd{display:inline-block;min-width:1.35em;margin:0 1px;padding:0 3px;border:1px solid var(--glass-line,rgba(0,0,0,.18));border-radius:4px;font:600 11px/1.45 ui-monospace,monospace;text-align:center}
 @keyframes viewer-follow-hint-in{from{opacity:0;transform:translate(-50%,-4px)}to{opacity:1;transform:translate(-50%,0)}}
-@media (max-width:700px){.viewer-follow-hint{bottom:auto;top:calc(var(--app-hud-bottom,50px) + 10px);font-size:11.5px;padding:6px 12px;border-radius:14px}}
+@media (max-width:700px){.viewer-follow-hint{bottom:auto;top:calc(var(--app-hud-bottom,50px) + 10px);font-size:11.5px;padding:6px 12px;border-radius:14px}
+ /* #12168: a link's own note stands in that place, and is what its viewer has to read */
+ .human-world:has(.world-link-note) .viewer-follow-hint{visibility:hidden}}
 @media (prefers-reduced-motion:reduce){.viewer-follow-hint{animation:none}}
 /* #6517: the stranger line (StrangerLine.tsx) wears the Follow hint's box; only its link takes pointer input */
 .viewer-follow-hint.stranger-line{width:max-content}.viewer-follow-hint.stranger-line a{pointer-events:auto;color:var(--accent,inherit);font-weight:600;text-decoration:underline}

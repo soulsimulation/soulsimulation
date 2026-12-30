@@ -13,6 +13,7 @@ import { bodyMove, carry, carryPoint, rideOf } from './v2-engine/carried-body.ts
 import { TICK_US } from './v2-engine/takes.ts';
 import { aimAt, installCapture, wideOf, type CaptureNode } from './v2-engine/capture.ts';
 import { mayListOpening, momentTick, openingGivesUp, seekTick } from './v2-engine/moment-link.ts';
+import { NOT_YET_SAID, awaitMoment, notYet } from './v2-engine/not-yet.ts';
 import {WorldAuthoredBoundaries} from './WorldAuthoredBoundaries.ts';
 import {WorldTouchFree} from './touch/WorldTouchFree.ts';
 import {SoulSwipe,swipeStep,soulRing,interestScores} from './touch/soul-swipe.ts';
@@ -215,7 +216,7 @@ const HOUR_SECONDS = 3600;
 /** How far past a sought moment a moved world's first window reads, s (seek, below). */
 const V2_FIRST_WINDOW_S = 30;
 
-type Past = { tick: number; playing: boolean; chunks: Chunk[]; extending: boolean; retryAt: number; ended: boolean };
+type Past = { tick: number; playing: boolean; chunks: Chunk[]; extending: boolean; retryAt: number; ended: boolean; /** #12168: what comes next is not there yet; the viewer reads so where the replay stands. */ unready?: boolean };
 /** What is on screen, for the panels (written by the frame loop, read on React renders). */
 type Shown = { tick: number; datetime: string | null; take: Take | null; entities: Record<string, SampledEntity> };
 type Label = { obj: CSS2DObject; head: THREE.Vector3; /** The speech bubble, anchored above the head, apart from the name tag. */ bubble: CSS2DObject; name: HTMLElement; line: HTMLElement; card: HTMLElement; offset: LabelOffset; text: string;
@@ -229,9 +230,9 @@ type Label = { obj: CSS2DObject; head: THREE.Vector3; /** The speech bubble, anc
    *  bubble holds a shown pop-up or speaking dot. Page FPS: a faded-out tag and an empty bubble are not CSS2D-drawn. */
   live: boolean; bubbleBusy: boolean };  // obj sits under the body (C2); head is where speech anchors
 
-async function fetchChunks(from: number, to: number, limit: number, signal: AbortSignal, now?: number | null): Promise<Chunk[]> {
+async function fetchChunks(from: number, to: number, limit: number, signal: AbortSignal, now?: number | null, holds?: number): Promise<Chunk[]> {
   const v2 = v2History(); // R2: a world the new engine runs answers its past from its history export (`now`: the live head)
-  if (v2) return validChunks(await v2.chunks(from, to, Math.min(MAX_PAST_CHUNKS, limit), signal, now) as Chunk[]);
+  if (v2) return validChunks(await v2.chunks(from, to, Math.min(MAX_PAST_CHUNKS, limit), signal, now, holds) as Chunk[]);
   let out: Chunk[] = [], cursor = from;
   for (let page = 0; page < 4 && out.length < limit; page++) {
     const res = await fetch(apiPath(historyTakePath(cursor,to,limit-out.length)), { signal });
@@ -1054,8 +1055,10 @@ export function LiveWorld({ sim, selected, onSelect, onThing, onChipNote, onView
             const before = p.chunks.at(-1)!.toTick;
             p.chunks = mergeWindow(p.chunks, got, p.tick);
             if (p.chunks.at(-1)!.toTick <= before) p.ended = true;
-          }).catch(() => { p.retryAt = performance.now() + 5000; }).finally(() => { p.extending = false; });
+            if (p.unready) { p.unready = false; setNote((n) => n === NOT_YET_SAID ? null : n); }
+          }).catch((e) => { p.retryAt = performance.now() + 5000; p.unready ||= notYet(e); }).finally(() => { p.extending = false; });
         }
+        if (p.unready && p.tick >= end.toTick && p.playing) setNote(NOT_YET_SAID);
         if (p.ended && p.tick >= end.toTick && p.playing) {
           const at = headNow(s, nowFloor);
           if (at !== null && at - end.toTick < 120 / dt) { goLive(); return; } // only the last moments are missing: they are live
@@ -1715,7 +1718,7 @@ if(entityBatchEnabled&&entityLayer.active&&entityLayer.freezeSettled)entityLayer
   const shownTick = p ? p.tick : (now ?? 0);
   const lo = Math.max(0, Math.floor((now ?? 0) - hour)), hi = Math.max(lo + 1, Math.floor(now ?? 0));
   const goLive = () => { controlsApi.current?.releaseInput(); seeking.current?.abort(); seeking.current = null; setLoading(false); past.current = null; setDraft(null); setNote(null); setMode('live'); };
-  const seek = async (wanted: number, knownNow?: number) => {
+  const seek = async (wanted: number, knownNow?: number, ctl = new AbortController()) => {
     controlsApi.current?.releaseInput();
     const s = context.current.sim, dts = dtOf(s);
     // a now the caller knows better than the stream (a moment link's) holds for later seeks too, unless this one finds nothing
@@ -1732,9 +1735,9 @@ if(entityBatchEnabled&&entityLayer.active&&entityLayer.freezeSettled)entityLayer
     seeking.current?.abort(); seeking.current = null;
     const cur = past.current;
     if (cur && cur.chunks[0].fromTick <= tick && tick <= cur.chunks.at(-1)!.toTick) { cur.tick = tick; setLoading(false); setDraft(null); setNote(null); refreshPlayback(n=>n+1); return; }
-    const ctl = new AbortController();
     seeking.current = ctl;
     setLoading(true); setNote(null);
+    let waits = false;
     try {
       const { from, to: whole } = rewindWindow(tick, 1 / dts);
       // A moved world's past is read a bundle at a time, each the world whole (Eden on soul.game: about 1.8 MB for a
@@ -1742,18 +1745,24 @@ if(entityBatchEnabled&&entityLayer.active&&entityLayer.freezeSettled)entityLayer
       // minutes (a day-old moment: one bundle, not three, about 1.5 s less). The rest is read as it plays (the frame
       // loop extends a playing recording 20 s before its end).
       const to = v2History() ? Math.min(whole, Math.ceil(tick + V2_FIRST_WINDOW_S / dts)) : whole;
-      const got = await fetchChunks(from, to, MAX_PAST_CHUNKS, ctl.signal, at);
+      const got = await fetchChunks(from, to, MAX_PAST_CHUNKS, ctl.signal, at, tick);
       if (ctl.signal.aborted) return;
       if (!got.length) { ungive(); setNote('Nothing was recorded at that moment. Try a later time.'); return; }
       past.current = { tick: Math.max(got[0].fromTick, Math.min(got.at(-1)!.toTick, tick)), playing: cur?.playing ?? true, chunks: got, extending: false, retryAt: 0, ended: false };
       setMode('past');
       if (got[0].fromTick > tick + 5 / dts) setNote('The recording starts later than that, so this is the earliest moment kept.');
-    } catch {
+    } catch (e) {
       ungive();
-      if (!ctl.signal.aborted) setNote('That moment could not be loaded. Check the connection and try again.');
+      if (!ctl.signal.aborted) setNote(notYet(e) ? NOT_YET_SAID : 'That moment could not be loaded. Check the connection and try again.');
+      // #12168: the picture and the clock stay as they are until the moment is there; another seek or Live ends the wait
+      if (notYet(e) && !ctl.signal.aborted) waits = true;
     } finally {
-      if (seeking.current === ctl) { seeking.current = null; setLoading(false); setDraft(null); }
+      if (seeking.current === ctl) { if (!waits) seeking.current = null; setLoading(false); setDraft(null); }
     }
+    if (waits) awaitMoment(() => fetchChunks(tick, tick + 1 / dts, 1, ctl.signal, at), async () => {
+      const before = past.current, next = new AbortController(); await seek(wanted, knownNow, next); const p = past.current;
+      return p && (p !== before || (p.chunks[0].fromTick <= tick && tick <= p.chunks.at(-1)!.toTick)) ? true : next.signal.aborted ? null : false;
+    }, ctl.signal);
   };
   const commit = (v: number) => { if (commitTimer.current) clearTimeout(commitTimer.current); commitTimer.current = null; void seek(v); };
   const onSlide = (v: number) => {
@@ -1844,7 +1853,7 @@ if(entityBatchEnabled&&entityLayer.active&&entityLayer.freezeSettled)entityLayer
         {initialProgress.stage!=='ready'&&(!earlyShown||initialProgress.stage==='failed')&&<div role={initialProgress.stage==='failed'?'alert':progressInCard?undefined:'status'} aria-live={progressInCard?undefined:'polite'} data-initial-stage={initialProgress.stage} data-initial-generation={initialProgress.generation} className="world-initial-loading" style={{position:'absolute',inset:0,display:'grid',placeContent:'center',gap:12,background:'var(--bg, #d3c4aa)',textAlign:'center',padding:24}}>{!progressInCard&&<><strong>{initialProgress.stage==='failed'?'The world could not be prepared':initialProgress.stage==='preparing'||initialProgress.stage==='first-frame'?'Preparing the world…':'Arriving in '+'your world'+'…'}</strong>{initialProgress.stage==='failed'?<><span>{initialProgress.failed.join(', ')} could not be prepared.</span><button onClick={()=>retryInitial.current?.()}>Retry</button></>:<><progress aria-label={initialProgress.bytesTotal!==null?"Initial assets downloaded":"Initial assets prepared"} max={initialProgress.bytesTotal??(initialProgress.required||1)} value={initialProgress.stage==='downloading'?(initialProgress.bytesTotal!==null?initialProgress.bytesLoaded:initialProgress.required?initialProgress.completed:undefined):undefined} style={{width:240}}/><span>{initialProgress.bytesLoaded>0?(initialProgress.bytesLoaded/1048576).toFixed(1)+' MB downloaded · ':''}{initialProgress.completed} of {initialProgress.required||'…'} world parts prepared</span></>}</>}</div>}
 
         {placeCard&&<article className="world-place-card" aria-label="Selected place"><button className="panel-close" aria-label="Close place" onClick={()=>setPlaceCard(null)}>×</button><h2>{placeCard.name}</h2>{placeCard.detail&&<p>{placeCard.detail}</p>}<p>{[...sim.conn.replica.souls.values()].filter(soul=>{const e=shown.current.entities[soul.entityId];return e&&Math.hypot(e.p[0]-placeCard.point.x,e.p[2]-placeCard.point.z)<placeCard.radius;}).map(soul=>soul.name).join(', ')||'No Souls nearby in the current frame.'}</p><button onClick={()=>{controlsApi.current?.framePoint(placeCard.point,placeCard.radius);setPlaceCard(null);}}>Go to</button></article>}
-        {linkNotice&&<div role="status" className="world-link-note" style={{position:'absolute',left:'50%',top:'calc(var(--app-hud-bottom, 56px) + 8px)',transform:'translateX(-50%)',maxWidth:'min(420px, calc(100% - 24px))',padding:'8px 12px',background:'rgba(238,233,221,.94)',color:'#463f32',borderRadius:6,display:'flex',gap:8,alignItems:'baseline',zIndex:5}}><span>{linkNotice}</span><button type="button" aria-label="Dismiss" onClick={()=>setLinkNotice(null)} style={{background:'none',border:0,color:'inherit',cursor:'pointer',padding:0}}>×</button></div>}
+        {linkNotice&&<div role="status" className="world-link-note" style={{position:'absolute',left:'50%',top:'calc(var(--app-hud-bottom, 56px) + 8px)',transform:'translateX(-50%)',width:'max-content',maxWidth:'min(420px, calc(100% - 24px))',padding:'8px 12px',background:'rgba(238,233,221,.94)',color:'#463f32',borderRadius:6,display:'flex',gap:8,alignItems:'baseline',zIndex:5}}><span>{linkNotice}</span><button type="button" aria-label="Dismiss" onClick={()=>setLinkNotice(null)} style={{background:'none',border:0,color:'inherit',cursor:'pointer',padding:0}}>×</button></div>}
         {sceneryNotice&&<div role="status" className="world-scenery-note" style={{position:'absolute',left:12,bottom:12,maxWidth:'min(420px, calc(100% - 24px))',padding:'8px 12px',background:'rgba(238,233,221,.94)',color:'#463f32',borderRadius:6,pointerEvents:'none'}}>{sceneryNotice}</div>}
         {(soul ? !hideSoulInfo : !!thing && !(onThing && thingTarget(thing))) && <InfoPanel sim={sim} soul={soul ?? null} thing={thing} shown={s} card={soul ? cardText(cards.get(soul.id)) : ''} past={!!p} close={() => { setThing(null); if (soul) onSelect(null); }} />}
       </div>
@@ -1861,7 +1870,7 @@ if(entityBatchEnabled&&entityLayer.active&&entityLayer.freezeSettled)entityLayer
       </div>}
       {loading ? <p className="dim">Loading that moment…</p> : null}
       {draft !== null && !loading && now !== null ? <p className="dim">Release to watch from {agoText((now - draft) * dt)}.</p> : null}
-      {note ? <p className="warn">{note}</p> : null}
+      {note && note !== linkNotice ? <p className="warn">{note}</p> : null}
       {problems.map((x) => <p key={x} className="warn">{x}</p>)}
       {!hideControls && <p className="dim">Drag to look around, scroll to zoom, click a person or an object to see what it is. The slider looks back over the last hour; “back to live” returns to now.</p>}
     </section>
