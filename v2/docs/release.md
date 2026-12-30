@@ -223,9 +223,8 @@ gh workflow run release-v2.yml --ref main -f version=<v> -f sha=<full sha> -f dr
    name only as such an added kind's (`served-fork-support-mismatch` otherwise, as for a changed or missing entry, a
    changed header or `boot`), and defines it at its first tick as above. A creator's own kind
    of the same name (`namespace:name`) stays the world's: the release's is not defined beside it, and the start says
-   `kinds.added-clash: <kind>: the world's creator defined it`. A later `rollback-v2.yml` moves code only: the
-   release's entries stay, the world's earlier ones are in `entries.before` for a hand put-back while the world is
-   stopped.
+   `kinds.added-clash: <kind>: the world's creator defined it`. A later `rollback-v2.yml` first
+   puts back the entries the old build cannot read or start with ("A rollback" below); the release's others stay.
    **New world** (`release.sh placement`, #5047, #5051): the placement initializer forks a template of the catalogue
    (`/usr/local/lib/souls/templates`) with the library's `worldd`, which must hash to `/etc/souls/placement.json`'s
    `build`, and `worldd` forks only a template published on its own build. So after the move, each template there (a
