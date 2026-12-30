@@ -284,6 +284,14 @@ function stateBytes(entry) {
   return n;
 }
 
+const looks = s => s?.step === 'move' && s.move === 'look';
+/** Whether over the wait `steps[i]` the Soul has in its hand what it chose from the thing's stock: it looked at the place where that is
+ *  kept, its hand went there, and goes there again after the wait (#11938: the page draws a book taken out, read and put back so). */
+const hasOut = (entry, steps, i) => {
+  const [look, out, back] = [steps[i - 2], steps[i - 1], steps[i + 1]], there = s => s?.step === 'move' && !looks(s) && s.at === look.at;
+  return Object.keys(entry.stock ?? {}).length > 0 && looks(look) && there(out) && there(back);
+};
+
 /**
  * #9210: the acts that give the body a place on the thing and do more to it than that. The world holds only the place
  * for an act that takes a place and nothing else, so several Souls come to one thing at once; for one that does more
@@ -302,8 +310,8 @@ export function warnings(entry) {
       fix: 'list the places that fit in "of"',
     });
     const steps = f.steps ?? [], effects = f.effects ?? [];
-    // standing still is meant where the Soul sits or lies, and where it looks at something first
-    const still = steps.findIndex((s, i) => s.step === 'wait' && s.us >= STILL_US && !steps.slice(0, i).some(b => b.step === 'settle' || b.step === 'sit') && !(steps[i - 1]?.step === 'move' && steps[i - 1].move === 'look'));
+    // standing still is meant where the Soul sits or lies, where it looks at something first, and where it has out what it chose
+    const still = steps.findIndex((s, i) => s.step === 'wait' && s.us >= STILL_US && !steps.slice(0, i).some(b => b.step === 'settle' || b.step === 'sit') && !looks(steps[i - 1]) && !hasOut(entry, steps, i));
     if ((f.starts ?? 'act') === 'act' && still >= 0 && !STILL_LISTED.has(`${entry.kind} ${fn}`)) out.push({
       rule: 'stands-still', form: fn, field: 'steps', path: `forms.${fn}.steps[${still}]`,
       reason: `a Soul stands still for ${steps[still].us / 1_000_000} s here: nothing shows that it does "${fn}"`,

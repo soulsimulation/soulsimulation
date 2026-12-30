@@ -3,7 +3,8 @@
 // others, one left less than `just` s ago after all; each time it was used in the last `long` s costs `cost`, and as much again a place about as far off
 // (`size` times) as the last. Never where somebody stands; while somebody walks about in the room it is filmed as without all this.
 // Interior asks it (`Interior.direct`); only Broadcast's sequences hold one, so Follow never downloads it.
-import { OLD, type RoomPlan, type RoomPlans, type Shows, type Spotted } from './interior.ts';
+import type { RoomPlan, RoomPlans, Shows, Spotted } from './interior.ts';
+import { OLD } from './interior-numbers.ts';
 import { DEG } from './planner/shots.ts';
 import type { Vec3 } from './planner/subject.ts';
 import { inRing } from './space-map/space-map.ts';

@@ -21,6 +21,7 @@ use sim::walk::town::Town;
 use std::sync::Arc;
 
 mod borders;
+mod first;
 mod gateways;
 mod locks;
 mod on_decks;
@@ -91,6 +92,8 @@ struct W {
     ground: Id,
     world: World,
     entries: Arc<Json>,
+    /// How often its last start cut the ground to look at what gets boxes (#12015).
+    looks: u64,
     history: History,
     ids: Minter,
     intents: Minter,
@@ -120,6 +123,7 @@ impl W {
             },
             rules: im.rules,
             entries: Arc::new(Json::Obj(Vec::new())),
+            looks: 0,
             history: History::default(),
             ids: Minter::new(Scope([0x95; 16])),
             intents: Minter::new(Scope([0x11; 16])),

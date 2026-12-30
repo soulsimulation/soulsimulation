@@ -330,7 +330,7 @@ them, "Run facts" lists the agent's local lookups (`find`, `query`) that found n
 took, and the world's own times from its per-request record.
 
 `scenarios/session-1724-owner.json` is the shown run: #1724's five instructions, sent word for word by the
-`owner-1724` persona, on a fresh Eden 2026 world, one Sonnet seat, passive observer, deterministic review.
+`owner-1724` persona, on a fresh world from Eden's template, one Sonnet seat, passive observer, deterministic review.
 
 ### Personas
 
@@ -421,10 +421,10 @@ screenshots or transcripts. Machines without the original run folders can then r
 - **Use a quiet machine.** The machine gate requires a 1-minute load under 10 and at least 6 GB of reclaimable memory.
   A loaded machine produces slow client calls and false failures. `replay-set` waits for the gate (`--gate-wait-min`,
   default 30) and stops if it never clears. `--force-machine` continues and records the breach.
-- **On a busy machine, use the hamlet battery.** Eden 2026 takes minutes to boot on a loaded host, so the m4-v1 score
+- **On a busy machine, use the hamlet battery.** Eden takes minutes to boot on a loaded host, so the m4-v1 score
   then measures the host. `soul-eval.mjs run --battery m4-hamlet-v1 --seat <seat>` runs the m4-v1 items that have a
   place of their kind in `hello-hamlet`, which boots in seconds; the battery file lists the items it leaves out and
-  why. Each episode's world boot time is in the report. Use m4-v1 on Eden 2026 for the full score on a quiet host.
+  why. Each episode's world boot time is in the report. Use m4-v1 on Eden for the full score on a quiet host.
   `--battery harder-hamlet-v1` is the same port of harder-v1 (errands, a greeting, a refusal to recover from);
   `harder-hamlet-v2` (#2477) has the same checks, with the cottage bench's wording and the 3600 s cap fixed.
   On Eden, `harder-v2` (#2498) is harder-v1 with the errand's timeout at 600 s and the 3600 s cap; v1 stays as scored.
@@ -471,7 +471,7 @@ from `v2/` once per repeat, on the runner's own cores as `walk` does. Each repea
 job summary, and the artifact `timed-run-v2-bench-<run>` holds `v2-bench-build.log`, `v2-bench-r<k>.log` and
 `timed-run.json` (each repeat's exit code, wall time, CPU count and the 1- and 5-minute load at its start and end).
 A bench that reads generated inputs names a prep after the bin: `--prep eden-facts` (#3185) installs the ref's
-packages (no media), then, before the build and untimed, writes N1's export of Eden 2026 into the per-run directory; the bench's
+packages (no media), then, before the build and untimed, writes N1's export of Eden into the per-run directory; the bench's
 arguments name it `@facts` (the walkers take their places from it; N18's labels of the old engine went with it, #7135). The prep's log is `v2-bench-prep.log`, and `timed-run.json` records each
 input's size and SHA-256. N15's scene:
 `gh workflow run timed-run.yml -f ref=<branch> -f command=v2-bench -f args='--bin walkers --prep eden-facts -- @facts uniform 1 1000 600'`.

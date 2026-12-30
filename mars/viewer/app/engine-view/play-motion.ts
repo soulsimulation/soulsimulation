@@ -5,6 +5,8 @@ import * as THREE from 'three';
 // (eden-regions/south.ts); a rider elsewhere only leans. The see-saw is the world's thing: its plank follows the kind's
 // `low_end` and its riders ride the plank (gen-mesh/vocab-look.ts, WorldEntityLayer.drawnMoveAt; #8444).
 
+/** Saddle top above the ground (m): the rider's seat height on the old engine's bicycle (bicycle.ts, which is fetched as somebody rides one). */
+export const BIKE_SADDLE = 0.8;
 /** [left swing, right swing, unused, bicycles out] this frame; read by the scenery shader. */
 export const PLAY_MOTION = { value: new THREE.Vector4(0, 0, 0, 0) };
 export type PlaySeat = { kind: 'swing'; slot: 0 | 1;

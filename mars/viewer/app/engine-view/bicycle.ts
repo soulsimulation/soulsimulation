@@ -1,10 +1,9 @@
 import * as THREE from 'three';
+import { BIKE_SADDLE } from './play-motion.ts';
 // todo (leisure): a dock bicycle under a cycling body (engine gait 'cycle', 4.5 m/s). The engine moves the body point; the
 // viewer seats the rider on the saddle, turns the cranks with the distance covered, and draws the bicycle along the heading.
 // Local frame: +x forward, +y up, +z right (holder convention: engine yaw 0 faces +x).
 
-/** Saddle top above the ground (m): the rider's seat height while cycling. */
-export const BIKE_SADDLE = 0.8;
 /** Crank centre (forward, up) from the body point and crank radius (m). */
 export const CRANK: readonly [number, number] = [0.2, 0.3], CRANK_R = 0.17;
 const WHEEL_R = 0.33, WHEEL_BASE = [-0.42, 0.62] as const;

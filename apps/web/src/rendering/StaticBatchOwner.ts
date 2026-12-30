@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import {mergeGeometries} from 'three/addons/utils/BufferGeometryUtils.js';
 import {StaticBatchSnapshot} from './StaticBatchSnapshot.ts';
 import {takesPlace,unseen} from './newly-come.ts';
+import {isPackedColour,isPackedNormal,packedColour} from '../gen-mesh/packed.ts';
 // A look patch (rendering/look) reads nothing per object, so hooks, keys and versions are compared as they are beneath it.
 import {dressedByName,compileUnderLook,keyUnderLook,keyValueUnderLook,versionUnderLook} from './look/first-load.ts';
 
@@ -41,8 +42,10 @@ export type StaticBatchPreparation={generation:number;signal?:AbortSignal;budget
 // callbacks/getters, material/attribute dictionary cardinality, source storage, callback allocations and GC retention.
 // Three's final owner-group removal can also scan scene siblings; preparation never walks unselected subtrees.
 type AttributeStamp={name:string;attribute:THREE.BufferAttribute;version:number;array:THREE.BufferAttribute['array'];byteLength:number;itemSize:number;normalized:boolean;count:number};
-const attributeStamp=(name:string,a:THREE.BufferAttribute):AttributeStamp=>({name,attribute:a,version:a.version,array:a.array,byteLength:a.array.byteLength,itemSize:a.itemSize,normalized:a.normalized,count:a.count});
-const attributeCurrent=(s:AttributeStamp)=>s.attribute.version===s.version&&s.attribute.array===s.array&&s.attribute.array.byteLength===s.byteLength&&s.attribute.itemSize===s.itemSize&&s.attribute.normalized===s.normalized&&s.attribute.count===s.count;
+/** Who holds an attribute's numbers, their version and the upload: a packed colour's buffer (gen-mesh/packed.ts), else the attribute. */
+const holderOf=(a:THREE.BufferAttribute)=>((a as unknown as THREE.InterleavedBufferAttribute).isInterleavedBufferAttribute?(a as unknown as THREE.InterleavedBufferAttribute).data as unknown as THREE.BufferAttribute:a);
+const attributeStamp=(name:string,a:THREE.BufferAttribute):AttributeStamp=>({name,attribute:a,version:holderOf(a).version,array:a.array,byteLength:a.array.byteLength,itemSize:a.itemSize,normalized:a.normalized,count:a.count});
+const attributeCurrent=(s:AttributeStamp)=>holderOf(s.attribute).version===s.version&&s.attribute.array===s.array&&s.attribute.array.byteLength===s.byteLength&&s.attribute.itemSize===s.itemSize&&s.attribute.normalized===s.normalized&&s.attribute.count===s.count;
 type MaterialProgram={compile:THREE.Material['onBeforeCompile'];key:THREE.Material['customProgramCacheKey'];value:string};
 type MergedMaterial=THREE.Material|null|false;  // false: a custom material factory threw
 type Source={mesh:THREE.Mesh;root:THREE.Object3D;geometry:THREE.BufferGeometry;material:THREE.Material;matrix:number[];attributes:AttributeStamp[];index:THREE.BufferAttribute|null;indexVersion:number;indexStamp:AttributeStamp|null;plainColor:number[]|null;materialVersion:number;program:MaterialProgram;layers:number;cast:boolean;receive:boolean;order:number;frustum:boolean;bounds:readonly number[];plain:string|null};
@@ -93,8 +96,8 @@ function eligible(mesh:THREE.Mesh,materials?:Map<THREE.Material,boolean>,geometr
 }
 function geometryEligible(g:THREE.BufferGeometry){const pos=g.attributes.position;
  if(!pos||pos.itemSize!==3||!(pos.array instanceof Float32Array)||g.drawRange.start!==0||g.drawRange.count!==Infinity||Object.keys(g.morphAttributes).length)return false;
- for(const a of Object.values(g.attributes))if((a as THREE.InterleavedBufferAttribute).isInterleavedBufferAttribute)return false;
- return !(g.attributes.normal&&!(g.attributes.normal.array instanceof Float32Array)||g.attributes.tangent&&!(g.attributes.tangent.array instanceof Float32Array));
+ for(const a of Object.values(g.attributes))if((a as THREE.InterleavedBufferAttribute).isInterleavedBufferAttribute&&!(a===g.attributes.color&&isPackedColour(a)))return false;
+ return !(g.attributes.normal&&!(g.attributes.normal.array instanceof Float32Array||isPackedNormal(g.attributes.normal))||g.attributes.tangent&&!(g.attributes.tangent.array instanceof Float32Array));
 }
 const geometryBytes=(g:THREE.BufferGeometry)=>Object.values(g.attributes).reduce((n,a)=>n+a.array.byteLength,0)+(g.index?.array.byteLength??0);
 /** `indexed`: its piece has an index, so one without gets one of 32 bits per corner. */
@@ -125,7 +128,7 @@ function candidateCurrent(b:Batch,parent:THREE.Object3D){const m=b.mesh,g=b.geom
 function releaseAfterUpload(b:Batch,released:{bytes:number}){
  if((b.material as THREE.MeshBasicMaterial).wireframe)return;
  for(const s of [...b.geometryStamp.attributes,...(b.geometryStamp.indexStamp?[b.geometryStamp.indexStamp]:[])]){
-  const a=s.attribute;a.onUpload(function(){if(a.array!==s.array||!s.byteLength)return;const empty=new (a.array.constructor as new(n:number)=>typeof a.array)(0);released.bytes+=s.byteLength;a.array=empty;s.array=empty;s.byteLength=0;});
+  const a=holderOf(s.attribute);a.onUpload(function(){if(a.array!==s.array||!s.byteLength)return;const empty=new (a.array.constructor as new(n:number)=>typeof a.array)(0);released.bytes+=s.byteLength;a.array=empty;s.array=empty;s.byteLength=0;});
  }
 }
 const identityMatrix=new THREE.Matrix4();
@@ -155,11 +158,14 @@ function derivedPlainMaterial(from:THREE.MeshStandardMaterial){
 /** For a thing without an index in a piece where others have one: an index that counts its corners. Two pieces of one material
  * would be drawn in the order of their distance, and of things at one height (painted grounds) not the last made be seen. */
 function countCorners(g:THREE.BufferGeometry){const index=new Uint32Array(g.attributes.position.count);for(let i=0;i<index.length;i++)index[i]=i;g.setIndex(new THREE.BufferAttribute(index,1));}
+/** Packed colours (gen-mesh/packed.ts) merge as plain fours, bytes after bytes, and are read as three of every four again. */
+function wholeColour(g:THREE.BufferGeometry){const c=g.attributes.color;if(c&&isPackedColour(c))g.setAttribute('color',new THREE.BufferAttribute(c.data.array as Uint16Array,4,true));}
 /** The source geometry with only position, normal (computed when absent) and the material colour × its vertex colour. */
 function plainCopy(s:Source,copy:THREE.BufferGeometry){
  const g=s.geometry,n=g.attributes.position.count;
  copy.setAttribute('position',g.attributes.position.clone());
- if(g.attributes.normal)copy.setAttribute('normal',g.attributes.normal.clone());else copy.computeVertexNormals();
+ const normal=g.attributes.normal;
+ if(normal)copy.setAttribute('normal',isPackedNormal(normal)?new THREE.BufferAttribute(Float32Array.from({length:n*3},(_,i)=>normal.getComponent(Math.floor(i/3),i%3)),3):normal.clone());else copy.computeVertexNormals();
  const base=(s.material as THREE.MeshStandardMaterial).color,vc=(s.material as THREE.MeshStandardMaterial).vertexColors?g.attributes.color:undefined,color=new Float32Array(n*3);
  for(let i=0;i<n;i++){const o=i*3;if(vc&&vc.itemSize>=3){color[o]=base.r*vc.getX(i);color[o+1]=base.g*vc.getY(i);color[o+2]=base.b*vc.getZ(i);}else{color[o]=base.r;color[o+1]=base.g;color[o+2]=base.b;}}
  copy.setAttribute('color',new THREE.BufferAttribute(color,3));
@@ -268,12 +274,12 @@ export class StaticBatchOwner{
     const workingBytes=acceptedBytes+builtBytes+2*estimate;
     if(retained+estimate>options.maxMergedBytes||workingBytes>options.maxWorkingBytes){if(budgetPolicy==='partial-cells/1'){budgetSkippedMeshes+=part.length;budgetSkippedBatches++;continue;}throw Error('static-batches.geometry-budget');}workingGeometryPeakBytes=Math.max(workingGeometryPeakBytes,workingBytes);const copies:THREE.BufferGeometry[]=[];let merged:THREE.BufferGeometry|null=null,workspaceExceeded=false,copyBytes=0,mergeEstimate=0;const plain=part[0].plain;
     const derived=plain?null:mergedMaterial(part[0].material,shaderMerge,window.derived);if(derived===false)continue;
-    try{for(const s of part){if(sliced){const pause=breathe();if(pause)await pause;}if(!unchanged(s,window,derived??s.material,shaderMerge))throw Error('static-batches.source-changed');const copy=plain?new THREE.BufferGeometry():s.geometry.clone();copies.push(copy);if(plain)plainCopy(s,copy);if(indexed&&!copy.index)countCorners(copy);const toBatch=new THREE.Matrix4().multiplyMatrices(inverseScene,s.mesh.matrixWorld);if(derived)shaderMerge!.attributes(copy,s.mesh,toBatch,derived);copy.applyMatrix4(toBatch);
+    try{for(const s of part){if(sliced){const pause=breathe();if(pause)await pause;}if(!unchanged(s,window,derived??s.material,shaderMerge))throw Error('static-batches.source-changed');const copy=plain?new THREE.BufferGeometry():s.geometry.clone();copies.push(copy);if(plain)plainCopy(s,copy);else wholeColour(copy);if(indexed&&!copy.index)countCorners(copy);const toBatch=new THREE.Matrix4().multiplyMatrices(inverseScene,s.mesh.matrixWorld);if(derived)shaderMerge!.attributes(copy,s.mesh,toBatch,derived);copy.applyMatrix4(toBatch);
      // An adapter can append attributes beyond the source estimate. Account its returned copy before admitting
      // the merged allocation. Arbitrary allocations inside the callback are not a bound on total JS heap.
      copyBytes+=geometryBytes(copy);mergeEstimate+=estimatedBytes(copy);const allocated=acceptedBytes+builtBytes+copyBytes;workingGeometryPeakBytes=Math.max(workingGeometryPeakBytes,allocated);
      if(retained+mergeEstimate>options.maxMergedBytes||allocated+mergeEstimate>options.maxWorkingBytes){workspaceExceeded=true;break;}workingGeometryPeakBytes=Math.max(workingGeometryPeakBytes,allocated+mergeEstimate);
-    }if(!workspaceExceeded){if(sliced){const pause=breathe();if(pause)await pause;}merged=mergeGeometries(copies,false);}}finally{for(const g of copies)this.cleanup(()=>g.dispose());}
+    }if(!workspaceExceeded){if(sliced){const pause=breathe();if(pause)await pause;}merged=mergeGeometries(copies,false);const c=part[0].geometry.attributes.color;if(merged&&!plain&&c&&isPackedColour(c))merged.setAttribute('color',packedColour(merged.attributes.color.array as Uint16Array));}}finally{for(const g of copies)this.cleanup(()=>g.dispose());}
     if(workspaceExceeded){if(budgetPolicy==='partial-cells/1'){budgetSkippedMeshes+=part.length;budgetSkippedBatches++;continue;}throw Error('static-batches.geometry-budget');}
     if(!merged)continue;
     try{const bytes=geometryBytes(merged);if(retained+bytes>options.maxMergedBytes)throw Error('static-batches.geometry-budget');merged.computeBoundingBox();merged.computeBoundingSphere();const first=part[0];let material=derived??first.material;if(plain){let shared=newMaterials.get(plain)??this.sharedMaterials.get(plain);if(!shared){shared=derivedPlainMaterial(first.material as THREE.MeshStandardMaterial);newMaterials.set(plain,shared);}material=shared;}const mesh=new THREE.Mesh(merged,material);mesh.name='Derived static cell';mesh.castShadow=first.cast;mesh.receiveShadow=first.receive;mesh.renderOrder=first.order;mesh.frustumCulled=first.frustum;mesh.layers.mask=first.layers;const batch:Batch={mesh,geometry:merged,geometryStamp:geometryStamp(merged),material,sources:part,bytes,key,okay:false};releaseAfterUpload(batch,this.released);next.push(batch);built.push(batch);retained+=bytes;builtBytes+=bytes;}catch(error){this.cleanup(()=>merged!.dispose());throw error;}
