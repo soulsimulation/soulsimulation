@@ -1192,10 +1192,8 @@ fn i12134_a_follower_across_a_table_waits_and_goes_on_with_its_leader() {
     let gap = apart(near, at(&b, id(2)).1);
     println!("#12134 across a table: {gap} µm from its leader after 20 s");
     assert!(gap <= 2_500_000, "within its bound: {gap} µm");
-    let events = b.orders.log.iter().flat_map(|e| e.events.iter().flatten());
-    let last = events
-        .filter(|ev| ev.name.as_str() == sim::orders::INPUT)
-        .next_back();
+    let mut events = b.orders.log.iter().flat_map(|e| e.events.iter().flatten());
+    let last = events.rfind(|ev| ev.name.as_str() == sim::orders::INPUT);
     assert_eq!(
         last.and_then(|ev| ev.fields.get(&2)),
         Some(&Value::Array(vec![Value::Uint(0); 3])),
