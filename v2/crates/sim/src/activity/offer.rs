@@ -429,16 +429,17 @@ impl Activities {
 
     /// Whether `id` is an activity or an offer these rules know, with a node in the world or without: a live activity,
     /// an open offer (one has no node of its own until a pair is made of it), or an offer that ended because its kind
-    /// was withdrawn (#7343). What is asked of one has an answer of its own here (`kind-withdrawn`, `offer-expired`),
-    /// which a Soul needs; an id none of these know is one that never was.
+    /// was withdrawn (#7343) or its asker joined another instead (#12146). What is asked of one has an answer of its
+    /// own here (`kind-withdrawn`, `offer-expired`), which a Soul needs; an id none of these know is one that never was.
     pub fn knows(&self, id: Id) -> bool {
         self.live.contains_key(&id)
             || self.offers.open.contains_key(&id)
             || self.offers.withdrawn.contains_key(&id)
+            || self.offers.instead.contains_key(&id)
     }
 
     /// #8969: whether `body` has a part in activity or offer `id`: a member of it, the body that made the offer, or
-    /// one it asks or (ended with its withdrawn kind) asked. Such a body may always let go of it.
+    /// one it asks or (ended with its withdrawn kind, or for another) asked. Such a body may always let go of it.
     pub fn has_part(&self, id: Id, body: Id) -> bool {
         self.live
             .get(&id)
@@ -453,6 +454,11 @@ impl Activities {
                 .withdrawn
                 .get(&id)
                 .is_some_and(|asked| asked.contains(&body))
+            || self
+                .offers
+                .instead
+                .get(&id)
+                .is_some_and(|(_, asked)| asked.contains(&body))
     }
 
     /// #8969: the place an open offer was made at: where it is, for one with no node of its own.

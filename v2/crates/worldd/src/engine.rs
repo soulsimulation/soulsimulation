@@ -15393,8 +15393,8 @@ impl Engine {
     }
 
     /// #8920: whether `id` is an activity or an offer the engine knows though it has no node in the world: an open
-    /// offer without a node of its own, or one ended with its withdrawn kind. A join, a start or an accept of one is
-    /// answered by the engine's own rules (`kind-withdrawn`), never as a thing that is not there.
+    /// offer without a node of its own, or one ended with its withdrawn kind or for another (#12146). A join, a start or
+    /// an accept of one is answered by the engine's own rules (`kind-withdrawn`), never as a thing that is not there.
     pub fn knows_activity(&self, id: Id) -> bool {
         self.activities.knows(id)
     }
