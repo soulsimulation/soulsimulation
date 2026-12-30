@@ -877,7 +877,7 @@ quick() {
   no_kind_names
   local base all= f d name seen=' ' args=()
   # No such commit here (a clone of a clone has no origin/main): compared with itself, everything looks unchanged and green.
-  base=$(git merge-base HEAD "${V2_QUICK_BASE:-origin/main}" 2>/dev/null) || { echo "ci.sh quick: nothing to compare with: this checkout has no ${V2_QUICK_BASE:-origin/main}. Fetch it, or name main's commit in V2_QUICK_BASE" >&2; exit 2; }
+  base=$(git merge-base HEAD "${V2_QUICK_BASE:-origin/main}" 2>/dev/null) || { echo "ci.sh quick: nothing to compare with: this checkout has no ${V2_QUICK_BASE:-origin/main}, or no commit in common with it. Fetch it (with its past), or name main's commit in V2_QUICK_BASE" >&2; exit 2; }
   while IFS= read -r f; do
     [[ -n $f ]] || continue
     case "$f" in Cargo.toml | Cargo.lock | clippy.toml | rust-toolchain.toml) all=1; continue ;; esac
