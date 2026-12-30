@@ -129,8 +129,8 @@
     "howto_ride": "Two get on, one at each end, and an end goes down as somebody sits on it. Whoever is down pushes off and goes up, then the other does. Alone you sit there with your end down until somebody sits opposite.",
     "nobody_opposite": "Nobody sits at the other end yet: it takes two to go up and down.",
     "you_are_up": "Your end is up: whoever sits at the end that is down pushes off.",
-    "end_1_taken": "Somebody sits at this end already. If that is you, get_off_end_1 lets you down.",
-    "end_2_taken": "Somebody sits at this end already. If that is you, get_off_end_2 lets you down.",
+    "end_1_taken": "Somebody sits at this end already: ask for the other, ride_end_2. If that is you, get_off_end_1 lets you down.",
+    "end_2_taken": "Somebody sits at this end already: ask for the other, ride_end_1. If that is you, get_off_end_2 lets you down.",
     "you_sit_at_end_1": "You sit at the other end: get_off_end_1 first.",
     "you_sit_at_end_2": "You sit at the other end: get_off_end_2 first."
   },
