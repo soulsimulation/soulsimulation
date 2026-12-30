@@ -3419,6 +3419,17 @@ impl Slots {
             .map(|(_, p)| p)
     }
 
+    /// [`Slots::places_of`], one that moves with its cabin at each stop where one gets on it (N14).
+    pub fn stands_of(&self, thing: Id) -> impl Iterator<Item = &PlaceAt> {
+        self.places_of(thing).flat_map(move |p| {
+            let run = self.runs.get(&(thing, p.place.slot));
+            let still = run.is_none_or(|r| r.stops.is_empty()).then_some(p);
+            still
+                .into_iter()
+                .chain(run.into_iter().flat_map(|r| r.stops.values()))
+        })
+    }
+
     /// Who holds a seat of `thing`, its lowest held slot first.
     pub fn holder(&self, thing: Id) -> Option<Id> {
         self.holders(thing).first().copied()

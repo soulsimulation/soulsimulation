@@ -1178,6 +1178,8 @@ struct Planning {
     queued: BTreeMap<FormKey, FormQuestion>,
     /// How many maps in a row went by before the answer (#10418). None: not one.
     lost: BTreeMap<FormKey, usize>,
+    /// The places of its thing that no way led to for a walk that goes there ([`Sight::place_ring`]): the next one is tried.
+    tried: BTreeMap<FormKey, Vec<Vec3>>,
 }
 
 /// How many maps in a row may go by before a way is found, at most, before the next one waits for it (#10418).
@@ -1190,6 +1192,14 @@ impl Planning {
         self.answers.retain(|k, _| self.current.contains_key(k));
         self.queued.retain(|k, _| self.current.contains_key(k));
         self.lost.retain(|k, _| self.current.contains_key(k));
+        self.tried
+            .retain(|k, _| context.get(&k.body) == Some(&(k.intent, k.stage, k.step)));
+    }
+
+    /// The places tried in vain for the walk of `body` in progress.
+    fn tried(&self, body: Id) -> &[Vec3] {
+        let of = self.tried.iter().find(|(k, _)| k.body == body);
+        of.map_or(&[], |(_, t)| t)
     }
 
     fn receive(&mut self, answers: BTreeMap<FormKey, FormAnswer>) {
@@ -1459,8 +1469,10 @@ type SeatApproach = (usize, Id, Vec3, Option<(Id, Vec3)>);
 const AT_HAND: i64 = 4_000_000;
 /// A walk's step, the thing it goes to, and where one stands for the place of it that it ends by: its floor, the point.
 type ByPlace = (usize, Id, (Id, Vec3));
-/// How far round such a place its walk's end lies, µm: beside where one gets in, which is left free.
+/// How far round such a place its walk's end lies, µm: beside the point where one gets in, not on it.
 const BY_PLACE: i64 = 500_000;
+/// How many places of one thing are tried when no way leads to them, before its outline is.
+const PLACES_TRIED: usize = 4;
 
 /// What the runner sees: the bodies as the controller had them at the call, the town's corners and the tree.
 struct Sight<'a> {
@@ -2291,7 +2303,8 @@ impl Sight<'_> {
 
     /// For a walk to be at a thing far larger than what one gets into (a cable car's box reaches from the valley to the
     /// top), `ring` its outline on `floor`: the ground about the nearest of its places, that place's floor and where one
-    /// stands for it. `None` where the outline is right as it is: a walk that comes before a move, a thing one walks onto
+    /// stands for it; with no way there, the next one ([`Planning::tried`]), at last the outline. `None` where the outline is
+    /// right as it is: a walk that comes before a move or ends in a lean, a thing one walks onto
     /// (`on`), one with no place, one that is at hand from any side ([`AT_HAND`]), and one whose place is not by it.
     fn place_ring(
         &self,
@@ -2712,6 +2725,10 @@ impl Geometry for Sight<'_> {
             .then(|| self.footprint_walk(body, step, node, reach))
             .flatten();
         let at = shape.unwrap_or(at);
+        // The place of its thing that it ends by, if it does.
+        let by_place = (self.by_place.get(&body))
+            .filter(|(s, _, by)| *s == step && foot.is_some_and(|(f, _, m, ..)| (f, m) == *by))
+            .map(|(.., (_, stand))| *stand);
         let (node, at, ring, reach) = match foot {
             Some((floor, ring, middle, on, near)) => (floor, middle, Some((ring, on)), near),
             None => (node, at, None, reach),
@@ -2863,6 +2880,12 @@ impl Geometry for Sight<'_> {
                 planning.current.remove(&key);
                 planning.answers.remove(&key);
                 planning.queued.remove(&key);
+                if walk.is_err()
+                    && let Some(stand) = by_place
+                {
+                    planning.tried.entry(key).or_default().push(stand);
+                    return WalkPlan::Pending;
+                }
                 match walk {
                     Ok(legs) => WalkPlan::Legs(legs.into_iter().map(|l| (l.to, l.link)).collect()),
                     // The planner's refusal reaches the form by its own name and words (S13d, #7192): no way says
@@ -8556,14 +8579,21 @@ impl Acts {
                     }
                 }
                 // (fixed for the whole walk, however it winds: the one nearest as it began)
-                by_place = (self.forms.goal_walks().into_iter())
+                let planning = self.planning.borrow();
+                by_place = (self.forms.goes_there(tree).into_iter())
                     .filter_map(|body| {
                         let &(step, thing, _) = walks.get(&body)?;
                         let was = self.by_place.get(&body);
                         let kept = was.filter(|w| (w.0, w.1) == (step, thing)).map(|w| w.2.1);
-                        Some((body, (step, thing, b.nearest_place(body, thing, kept)?)))
+                        let tried = planning.tried(body);
+                        if tried.len() >= PLACES_TRIED {
+                            return None;
+                        }
+                        let by = b.nearest_place((body, thing), kept, (tried, AT_HAND))?;
+                        Some((body, (step, thing, by)))
                     })
                     .collect();
+                drop(planning);
                 self.by_place.clone_from(&by_place);
                 self.planning
                     .borrow_mut()
