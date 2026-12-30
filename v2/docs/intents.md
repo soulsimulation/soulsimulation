@@ -227,10 +227,10 @@ prove interrupted pending operations or crash replay.
    thing, and where in `parent` (left out on the open ground) its origin would stand clear, in micrometres. It is the
    nearest spot found, not one the asker meant: a client that takes it says so. The edit is judged anew when it is sent
    with it. Left out when no spot was found, when the thing is in a slot or was put there by no operation of its own
-   (what holds it moved, or the other thing did), when the edit makes its parent itself, and for a door or a window in a
+   (what holds it moved, or the other thing did), when the edit makes its parent itself, and for a door in a
    wall of its building: it belongs in an opening, and the spot is in front of the wall.
    To the world's own creator the same field says that the thing may be meant to stand so (#11654): `11: operation`, alone
-   or beside 7 to 9, is the operation to name in the edit's parameter 12 for it (rule 15). Left out for a door, a window
+   or beside 7 to 9, is the operation to name in the edit's parameter 12 for it (rule 15). Left out for a door
    and a build's parts, and where that would not make it stand. And `10: [w, x, y, z]` beside 7 to 9 is how the thing is
    turned in `parent`, given where that is another node than the operation has: then 8 to 10 are where the thing would be
    already, as a thing of the building on whose floor it would stand or past whose outer wall it goes, and not a free

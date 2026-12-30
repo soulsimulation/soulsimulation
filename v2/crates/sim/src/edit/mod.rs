@@ -204,7 +204,7 @@ impl Planned {
 
     /// What can be sent instead when it is refused for that pair, as a fact beside the refusal's words. That is the free
     /// spot they name (#11587): none where there is no spot, where the edit doesn't give what would stand there a position
-    /// itself, or puts it in something it makes, and for a door or a window, which belongs in an opening. And that it is
+    /// itself, or puts it in something it makes, and for a door, which belongs in an opening. And that it is
     /// meant so (#11654), or where it is in the building on a floor of which it would stand.
     pub fn instead(&self, structure: &Structure) -> Option<NextStep> {
         let o = self.through(structure)?;
@@ -317,7 +317,7 @@ impl Planned {
 
     /// The operation whose sender may say that it puts through on purpose what it is refused for with the pair `o`: the one
     /// that puts there the whole of what goes through. None where nobody may ([`replica::edit::Through`]), where it is said
-    /// already or nothing sent puts it there, for a build, and for a door or a window.
+    /// already or nothing sent puts it there, for a build, and for a door in its wall.
     fn may_mean(&self, o: &safety::Overlap, structure: &Structure) -> Option<u64> {
         let said = self.checked.through.as_ref()?;
         let shapes = |op: &Op| matches!(op, Op::Set { node: Ref::Node(id), .. } if *id == o.whole);
