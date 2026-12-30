@@ -657,6 +657,27 @@ fn a_worlds_own_rule_names_its_weather_and_a_day_it_fails_on_is_the_tables() {
     }
 }
 
+/// #11832: snow is the seventh kind. A world's own rule may name it, with the levels it falls at; the table never draws it, so
+/// no world has snow that nobody asked for.
+#[test]
+fn i11832_it_snows_where_a_rule_says_so_and_never_by_the_table() {
+    let mut evening = EVENING;
+    evening[9] = 6;
+    let mut w = ruled(move |_| Ok(Some(evening)));
+    w.jump(19 * HOUR);
+    let now = World::sky(&w.tree).expect("the sky");
+    assert_eq!(now.weather.as_str(), "souls:snow");
+    assert_eq!(now.levels, [85, 60, 10]);
+    w.jump(21 * HOUR);
+    assert_eq!(weathers(&w).last(), Some(&(20, "souls:clear".to_owned())));
+
+    for seed in 0..40 {
+        let cfg = Config::today(calendar(86_400, [2026, 11, 18], -5, &[]), seed);
+        let snows = (0..3 * 365 * 12).any(|slot| cfg.weather(slot * 2 * HOUR) == 6);
+        assert!(!snows, "seed {seed}");
+    }
+}
+
 #[test]
 fn a_rule_that_never_changes_the_weather_is_asked_once_a_day() {
     let asked = Arc::new(AtomicUsize::new(0));

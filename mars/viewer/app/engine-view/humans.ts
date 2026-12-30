@@ -753,8 +753,6 @@ function neutralWeight(id: string, t: number) { const ph = (hashId(id) % 997) / 
 const handList = (h: Hands): Vec3[] => [h.left, h.right].filter((q): q is Vec3 => !!q);
 export const copyHands = (h?: Hands): Hands => ({ ...(h?.left ? { left: [...h.left] as Vec3 } : {}), ...(h?.right ? { right: [...h.right] as Vec3 } : {}) });
 
-/** #12055: where the bone that carries both arms is in the world, brought up to date (a copy). */
-const chestOf = (v: View): THREE.Matrix4 => { const chest = v.arms[0].upper.parent!; chest.updateWorldMatrix(true, false); return chest.matrixWorld.clone(); };
 
 /** PERF-EDEN (2026-11-01): the eye, its view and the pose-rate distances (quality-tier.ts bodies). Null: every body is
  *  posed every frame, as before. */
@@ -803,6 +801,8 @@ export class HumanViews {
    *  this frame nor in the view is held: three's matrix walk and bone upload skip its rig (holdable), so its drawn pose
    *  and its shadow stay exactly what they were. */
   viewer: HumanViewer | null = null;
+  /** #12055: how what is in the hands follows them, in a file of its own: take-replay.ts gives it to the bodies the page draws. */
+  hands?: typeof import('./hands-follow.ts');
   private poseFrame = 0;
   /** Last render(): bodies posed / skipped by the pose-rate throttle, in the view, come into view, held (diagnostics). */
   readonly poseStats = { posed: 0, skipped: 0, shown: 0, entered: 0, held: 0, /** Posed by catchUp() besides. */ late: 0 };
@@ -2156,7 +2156,7 @@ export class HumanViews {
         strums.strumArms(play, pose, v.arms, (i) => armSide(v, i), h, _fwd, _right, openFingers).forEach((at, i) => { targets[i] = at; });
       }
     }
-    if (v.prop) v.prop.on = v.prop.obj.visible && !v.prop.arm && v.arms.length ? chestOf(v).invert().multiply(h.matrixWorld).multiply(v.prop.obj.matrix) : undefined;
+    this.hands?.posed(v);
     this.drawHeld(v);
     // The readout is for tests, the lab and the proof tools: worked out when one asks. What the page moves after this (a rider with the boat, its legs)
     // and what the next frame sets anew on the body is kept here, so it is this pose's all the same.
@@ -2191,19 +2191,8 @@ export class HumanViews {
     return v.hug.how;
   }
 
-  /** #8876: puts every thing in a hand at the hand again, where the hand is drawn now. The page moves the bodies after
-   *  they are posed (idle life turns a body to its neighbour and shifts its weight; zombie arms, a sleeper's float) and
-   *  puts them back after the draw; a held thing placed at the pose went the other way. Called after those, before the draw.
-   *  Only bodies that hold something in view are moved; what stands in for a thing in one hand goes along too. #12055: and what is in both,
-   *  with the chest: a book slipped 7 cm in them as somebody came near. */
-  followHands() {
-    for (const v of this.views.values()) {
-      const h = v.rig.holder, { obj, arm, on } = v.prop ?? {}; if (!h.visible) continue;
-      if (this.heldPictures.get(h.name)?.size) this.drawHeld(v);
-      else if (obj?.visible && arm) { h.updateMatrixWorld(true); obj.matrix.setPosition(h.worldToLocal(palm(arm, V()))); obj.matrixWorldNeedsUpdate = true; }
-      else if (obj?.visible && on) { const chest = chestOf(v); obj.matrix.copy(h.matrixWorld).invert().multiply(chest).multiply(on); obj.matrixWorldNeedsUpdate = true; }
-    }
-  }
+  /** #8876: what is in the hands goes where they are drawn, after the page's own moves of the bodies and before the draw (hands-follow.ts). */
+  followHands() { this.hands?.followHands(this.views.values(), this.heldPictures, (v) => this.drawHeld(v)); }
 
   /** #8653: asks once more, in the same frame, for what a hand holds and got no picture of. The page poses the people before
    *  its world layer gives up the copy it drew at the place, and while that is there no second is made: at every take the

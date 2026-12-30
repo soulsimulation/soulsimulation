@@ -4,6 +4,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { CHARACTER_WIRE } from '../../../../mars/viewer/app/engine-view/character-wire.ts';
+import * as handsFollow from '../../../../mars/viewer/app/engine-view/hands-follow.ts';
 import { HumanViews, setHumanGround } from '../../../../mars/viewer/app/engine-view/humans.ts';
 import { palm, type Arm } from '../../../../mars/viewer/app/engine-view/rig.ts';
 import { handsAtPlace, WorldIdleLife, type IdleSoul } from '../WorldIdleLife.ts';
@@ -13,7 +14,7 @@ type Seen = { arms: Arm[]; prop?: { kind: string; obj: THREE.Object3D } };
 const SIT = { baseActivity: 'sit', seatHeight: 0.45 }, NEAR = [1.8, 0, 1.6] as [number, number, number];
 /** The farthest, m, over 20 s with somebody near: each palm from where it was posed; each palm from its place on what both hands hold; and how far the head turned. */
 async function looksRound(wire: string, more: Record<string, unknown>, handContact = handsAtPlace(more)) {
-  const views = new HumanViews(), life = new WorldIdleLife(), far = { hand: 0, slip: 0, head: 0, kind: '' }; views.setTemplates([await template(wire)]);
+  const views = new HumanViews(), life = new WorldIdleLife(), far = { hand: 0, slip: 0, head: 0, kind: '' }; views.hands = handsFollow; views.setTemplates([await template(wire)]);
   for (let i = 0; i < 400; i++) {
     const t = 40 + i / 20, state = { activity: 'idle', baseActivity: 'idle', ...more }; views.setFrame([{ id: 'b.7', p: [0, 0, 0], yaw: 0, walk: 0, walkDist: 0, ...state } as never], t); views.render(1);
     const root = views.bodyObject('b.7')!, v = [...(views as unknown as { views: Map<string, Seen> }).views.values()][0], head = root.getObjectByName('Head')!;
