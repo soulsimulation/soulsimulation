@@ -21,8 +21,10 @@ const RIM = 0.8;
 
 /** One grip: that. Two or more: the two that lie most evenly about its middle, closer together where no arms span them. None: its
  *  middle, and a broad thing by its two sides. `box`: its size; without it one that names no grip is held where it stands. A grip
- *  far outside it is another picture's (a library's beam lies along another side than its kind's). */
-export function holdOf(named: readonly HoldPoint[], box?: { min: HoldPoint; max: HoldPoint } | null): Hold {
+ *  far outside it is another picture's (a library's beam lies along another side than its kind's). `times`: how many times its
+ *  kind's own size it is drawn: whether two grips are a crew's goes by the kind, so a small sofa is held as a large one. */
+export function holdOf(named: readonly HoldPoint[], box?: { min: HoldPoint; max: HoldPoint } | null, times = 1): Hold {
+  const small = Math.min(1, times);
   const grips = box ? named.filter((g) => g.every((v, k) => v > box.min[k] - OUTSIDE && v < box.max[k] + OUTSIDE)) : named;
   if (grips.length === 1) return { grip: grips[0] };
   if (!grips.length && !box) return { grip: [0, 0, 0] };
@@ -39,9 +41,9 @@ export function holdOf(named: readonly HoldPoint[], box?: { min: HoldPoint; max:
     best = { left: left ? a : b, right: left ? b : a, off, apart };
   } });
   // #12181: two in the middle of a broad thing that no arms span are for two, one at each end: one alone has it as if it named neither
-  if (best && box && best.apart > APART && best.off * 0.05 < BROAD / 2 && Math.min(box.max[0] - box.min[0], box.max[2] - box.min[2]) > BROAD) {
+  if (best && box && best.apart > APART * small && best.off * 0.05 < BROAD / 2 && Math.min(box.max[0] - box.min[0], box.max[2] - box.min[2]) > BROAD * small) {
     const { left, right } = best;
-    return holdOf(grips.filter((g) => g !== left && g !== right), box);
+    return holdOf(grips.filter((g) => g !== left && g !== right), box, times);
   }
   if (best) {
     const { left, right, apart } = best, part = (p: HoldPoint, q: HoldPoint, k: number): HoldPoint => [p[0] + (q[0] - p[0]) * k, p[1] + (q[1] - p[1]) * k, p[2] + (q[2] - p[2]) * k];
