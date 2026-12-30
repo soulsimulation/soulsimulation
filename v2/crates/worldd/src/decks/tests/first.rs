@@ -134,7 +134,7 @@ fn in_a_garden(up: i32) {
     let across = w.old_one(&clipped, GAP);
     let [clear, beside] = [[-80_000, 60_000], [-60_000, 52_000]].map(|at| w.old_one(&clipped, at));
     let (given, left, said) = w.looked(&[across, clear, beside], &[]);
-    assert_eq!(given, [clear, beside]);
+    assert_eq!(given, [clear, beside], "{up} mm up: {said:?}");
     assert_eq!(left, BTreeMap::from([(across, sim::borders::SHUTS)]));
     let [said] = &said[..] else {
         panic!("{said:?}")
@@ -188,11 +188,12 @@ fn a_start_leaves_a_way_off_a_bridge() {
     let mut w = W::new();
     let block = br#"{"format":"souls-entry/1","kind":"way:block","owner":"thing","geometry":{"bounds_mm":[2000,2000,5000],"solids_mm":[[0,0,1000,2500,0,0,2000]]}}"#;
     let block = w.define_as(block.to_vec());
-    w.edit(vec![w.earth([-62, 40, -58, 80], -3_000)]).unwrap();
-    w.edit(vec![w.lay(&w.humped, &OVER)]).unwrap();
+    w.edit(vec![w.earth([-80, 40, -50, 80], -3_000)]).unwrap();
+    let over = [[-85_000, 60_000], [-45_000, 60_000]];
+    w.edit(vec![w.lay(&w.humped, &over)]).unwrap();
     let under = w.way([-60_000, 46_000], [-60_000, 74_000]);
     assert_eq!(under, Ok(Vec::new()), "one walks under it");
-    let two = [OVER[0], OVER[OVER.len() - 1]].map(|at| w.old_one(&block, at));
+    let two = over.map(|at| w.old_one(&block, at));
     w.begin();
     let without = two.iter().filter(|id| w.boxes(**id).is_none());
     assert_eq!(without.count(), 1);

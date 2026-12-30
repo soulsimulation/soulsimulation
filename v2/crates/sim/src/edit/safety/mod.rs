@@ -791,8 +791,7 @@ impl Unlisted {
         let stops = |b: &Solid, (p, plan): &([i64; 3], bool), aside: i64| {
             let radius = Size::Standard.radius_mm() + aside;
             let foot = if *plan { under(b, tops) } else { p[1] * 1000 };
-            blocks(b.y0, b.y1, true, foot)
-                && cut_round(&b.ring, [p[0] * 1000, p[2] * 1000], radius)
+            blocks(b.y0, b.y1, true, foot) && cut_round(&b.ring, [p[0] * 1000, p[2] * 1000], radius)
         };
         for aside in ASIDE {
             let near = |b: &Solid| points.iter().any(|p| stops(b, p, aside));
