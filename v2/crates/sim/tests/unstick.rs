@@ -922,7 +922,7 @@ fn i12038_who_stands_on_the_only_way_out_steps_out_instead() {
     let straight = [v(3_740_000, 0), v(3_440_000, 0)];
     for (case, half, [end, near]) in [
         ("still", 420, straight),
-        ("askew", 330, askew),
+        ("askew", 380, askew),
         ("stays", 420, straight),
         ("crew", 420, straight),
         ("one thing", 420, straight),
@@ -984,7 +984,7 @@ fn i12038_who_stands_on_the_only_way_out_steps_out_instead() {
 /// one leaves down the stair, or two, or one comes up, or one each way: all arrive, each at most 5 s later than with
 /// nobody standing there.
 #[test]
-fn i12038_who_stands_on_a_stairs_queue_ground_gives_way_to_those_who_use_the_stair() {
+fn i12038_who_stands_on_a_stairs_queue_ground_holds_up_nobody_on_the_stair() {
     let (w, second, other) = (id(300), id(302), id(301));
     // The stair's head is at x -3.259 m, z 0; its passage opens into the room at z 0.9 m.
     let two = [

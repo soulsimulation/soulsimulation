@@ -1594,47 +1594,6 @@ impl Ladder {
         self.step_out(runner, town, (who, order, speed), goal, &taken, |_| true)
     }
 
-    /// Trial, never lands: whether it is being stepped.
-    pub fn led(&self, who: Id) -> bool {
-        self.stepping.contains_key(&who)
-    }
-
-    /// Trial, never lands: the ground about `who`, 100 mm a sign: # no place, x in a room, q a queue's ground, o free
-    /// and straight there, s free and straight but past somebody nearer than allowed, O free with a bend.
-    pub fn l5_places(&self, runner: &Runner, town: &Town, who: Id) {
-        let Some(body) = runner.controller.body(who).copied() else {
-            return;
-        };
-        let (node, at, size) = (node_of(&body), body.pose.position, size_of(runner, who));
-        let taken = self.rooms_about(runner, who, None, 2_600_000);
-        for z in -25..=25i64 {
-            let mut row = String::new();
-            for x in -25..=25i64 {
-                let to = Vec3::new(at.x + x * 100_000, at.y, at.z + z * 100_000);
-                let apart = |s: Size| size.apart_mm(s) * 1000;
-                row.push(if (x, z) == (0, 0) {
-                    '@'
-                } else if town.walk_spot(&body, node, to).is_none() {
-                    '#'
-                } else if taken.iter().any(|&(t, s)| len(t, to) < apart(s)) {
-                    'x'
-                } else if !rests_at(town, &body, (node, to), None) {
-                    'q'
-                } else if !town.walks_straight(&body, to) {
-                    'O'
-                } else if taken
-                    .iter()
-                    .any(|&(t, _)| to_segment(at, to, t) < len(t, at).min(BACK_SQUEEZE))
-                {
-                    's'
-                } else {
-                    'o'
-                });
-            }
-            println!("L5MAP {row}");
-        }
-    }
-
     /// Whether `who` stands in the room of anybody [`Ladder::step_back`] would step it out of.
     pub fn in_a_room(&self, runner: &Runner, who: Id) -> bool {
         let Some(at) = runner.controller.body(who).map(|b| b.pose.position) else {
@@ -1766,8 +1725,8 @@ impl Ladder {
     /// out instead, by the same rule, away from it. Asked of those a make-way moves ([`Ladder::make_way`]): still, no order
     /// to stay, nothing in their hands, in no crew, and none at a place of the same `thing`; the nearest first. One with no
     /// other place looks every 5°, and then steps onto the ground where a link's queue stands: an aisle is narrow, and
-    /// can be that ground from end to end, and standing there is better than standing in somebody. Each is recorded on `who`, as a make-way's step. Returns who
-    /// steps, from where to where.
+    /// can be that ground from end to end, and standing there is better than standing in somebody. Each is recorded on
+    /// `who`, as a make-way's step. Returns who steps, from where to where.
     pub fn others_step_back(
         &mut self,
         runner: &mut Runner,
@@ -1796,52 +1755,6 @@ impl Ladder {
             })
             .collect();
         inside.sort_unstable();
-        if std::env::var_os("L5_STEP").is_some() {
-            println!("L5WHO of {who:?} at {at:?}, thing {thing:?}: {inside:?}");
-            for b in runner.controller.bodies() {
-                let d = len(b.pose.position, at);
-                if b.id != who && node_of(b) == node && d < 600_000 {
-                    println!(
-                        "L5WHO {:?} {d} still {} holds {} crew {} running {} support {:?} staying {} in place {} out {} carried {}",
-                        b.id,
-                        stands_still(runner, &running, &self.outs, b),
-                        holds(runner, b.id),
-                        runner.in_crew(b.id),
-                        running.contains(&b.id),
-                        b.pose.support,
-                        runner.staying.contains(&b.id),
-                        runner.in_place.contains(&b.id),
-                        self.outs.contains(&b.id),
-                        runner.controller.carried(b.id)
-                    );
-                    let taken = self.rooms_about(runner, b.id, None, BACK_MAX);
-                    let from = b.pose.position;
-                    let n = d.max(1);
-                    for k in 1..=10i64 {
-                        let far = k * 100_000;
-                        let to = Vec3::new(
-                            from.x + (from.x - at.x) * (far / 1000) / (n / 1000).max(1),
-                            from.y,
-                            from.z + (from.z - at.z) * (far / 1000) / (n / 1000).max(1),
-                        );
-                        let room = |&(t, s): &(Vec3, Size)| {
-                            len(t, to) >= size_of(runner, b.id).apart_mm(s) * 1000
-                        };
-                        println!(
-                            "L5TO {far} {to:?}: room {} squeeze {} legal {} may {} spot {} rests {} straight {}",
-                            taken.iter().all(room),
-                            taken.iter().all(|&(t, _)| to_segment(from, to, t)
-                                >= len(t, from).min(BACK_SQUEEZE)),
-                            town.legal(node, to),
-                            town.may_walk_to(b, to),
-                            town.walk_spot(b, node, to).is_some(),
-                            rests_at(town, b, (node, to), Some(at)),
-                            town.walks_straight(b, to)
-                        );
-                    }
-                }
-            }
-        }
         let mut moved = Vec::new();
         for (_, id) in inside {
             let taken = self.rooms_about(runner, id, None, BACK_MAX);

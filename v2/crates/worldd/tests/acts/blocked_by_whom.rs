@@ -410,7 +410,10 @@ fn i12038_who_shuts_another_in_at_a_blind_end_steps_out_instead() {
         walk_out(&mut b);
         assert!(!b.runner.controller.carried(w2()), "it stands");
         let (p, q) = (place(&b, w1()), place(&b, w2()));
-        println!("#12038 stays {stays}: {} um apart, the other at {q:?}", apart(p, q));
+        println!(
+            "#12038 stays {stays}: {} um apart, the other at {q:?}",
+            apart(p, q)
+        );
         assert_eq!(p, off(0, 0), "the one shut in stays");
         if stays {
             assert_eq!(q, off(300, 0));
