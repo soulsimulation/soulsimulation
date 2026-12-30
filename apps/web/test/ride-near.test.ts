@@ -79,6 +79,22 @@ test('its first place is looked for one direction a picture, for a third of a se
 test('while the viewer stays, a long ride is shown from another side after its time', () => {
   const got = ride(scene(box(0, 60, 4, 4)), () => [0, 0, 0], NEAR.anew + 4, true); assert.equal(got.cuts.length, 1); assert.ok(got.cuts[0] >= NEAR.anew);
 });
+test('#12194: a talk aboard is filmed from one side for 15 s at the most, the first side and every next one shows a face; with no other such side it is over', () => {
+  // a boat goes straight on at .3 m a second, or lies there; who talks looks aft, or two look at each other
+  const talk = (speed: number, faces: number[] | undefined, free: (a: number) => boolean, secs = 50) => { let r: NearRide | null = null, over = Infinity; const sides: { t: number; a: number }[] = [];
+    for (let i = 0; i < secs * 30 && over === Infinity; i++) { const t = i / 30, p = [speed * t, 0, 0], future = Array.from({ length: 10 }, (_, k) => [(k + 1) / 10, p[0] + speed * (k + 1) / 10, 0, 0]).flat();
+      const open = (q: readonly number[]) => Math.hypot(q[0] - p[0], q[2]) < 2 || free(Math.atan2(q[2], q[0] - p[0])), see: Checks = { clear: open, sees: (a, b) => open(a) && open(b), reach: (a, b) => open(a) && open(b) ? Infinity : 0 };
+      r = rideNear(r, { long: 3, half: .6 }, wayOf(p, p, speed ? future : []), 0, t, t, false, 0, see, !i, faces);
+      if (r.over) over = t; if (!i || r.cut) { const eye = nearShot(r, p).position; sides.push({ t, a: Math.atan2(eye[2], eye[0] - p[0]) }); } }
+    return { sides, over }; };
+  const apart = (a: number, b: number) => Math.abs(Math.atan2(Math.sin(a - b), Math.cos(a - b)));
+  for (const speed of [0, .3]) for (const faces of [[Math.PI], [0, Math.PI], [1]]) { const { sides, over } = talk(speed, faces, () => true); assert.equal(over, Infinity, `${speed} ${faces} ${JSON.stringify(sides)}`); assert.equal(sides.length, 4, `${speed} ${faces}`);
+    sides.forEach(({ t, a }, i) => { assert.ok(faces.some((f) => apart(a, f) < NEAR.face), `no face at ${t}`); if (i) { const for_ = t - sides[i - 1].t; assert.ok(for_ >= NEAR.talk && for_ < NEAR.talk + 1, `${for_} s`); assert.ok(apart(a, sides[i - 1].a) > 1); } }); }
+  // (land on every side but one: over to somebody else, soon after its time)
+  const shut = talk(0, [Math.PI], (a) => apart(a, 2.4) < .5); assert.equal(shut.sides.length, 1); assert.ok(shut.over >= NEAR.talk && shut.over < NEAR.talk + 1.5, `${shut.over}`);
+  // (one alone in it: as ever, from one side)
+  assert.equal(talk(0, undefined, () => true).sides.length, 1);
+});
 test('Broadcast: a balloon keeps its shot from far off, a bicycle has the near one', () => {
   for (const [size, near] of [[[8, 12.9, 8], false], [[.5, 1.1, 1.75], true]] as const) {
     const cam = new WorldBroadcast() as unknown as { riderShot(c: { p: number[]; yaw: number }, rider: number[], now: number, step: number, roots: THREE.Object3D[], clock: number, future: () => number[]): { position: number[] }; rendered: WorldRenderedVisibility };
