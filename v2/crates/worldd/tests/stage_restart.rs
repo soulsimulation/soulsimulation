@@ -1100,7 +1100,7 @@ fn i8849_a_rider_under_way_is_told_its_next_stop_and_leaves_what_it_holds_there(
         things["cable_car"],
         things["bowl_2"],
         run,
-        1,
+        10,
         [CABLE[0] + mountain[0], CABLE[1] + mountain[2]],
     ));
 
@@ -1763,7 +1763,7 @@ fn i9207_a_thing_left_in_a_catch_up_is_not_put_down_at_the_stop_the_ride_has_lef
 #[test]
 fn i9010_a_thing_whose_next_stop_has_no_room_rides_on_to_the_stop_after() {
     let up = left_on_the_way_up("i9010-no-room", &["bowl_far"]);
-    let valley = [CABLE[0] - 5_000, CABLE[1] + 59_800];
+    let valley = [CABLE[0] + 500, CABLE[1] - 4_200];
     let (stood, on, far) = put_off(&up, &up.run, 600, valley);
     let LeftUp {
         d, served, ride, ..
