@@ -6220,3 +6220,73 @@ fn i11408_a_house_in_a_hollow_put_down_and_dug_under_is_cut_alone_and_equals_the
         step(&mut t, what, &p, open);
     }
 }
+
+/// #11675: what one reading of a point takes ([`View::beside_thing`]), and how much of it is the look for free ground
+/// within a walker's goal tolerance: at the plan point of every thing on the ground and in or on one there, for a walker on the open ground.
+#[test]
+#[ignore = "a measure: needs an exported facts file (EDEN_FACTS names another world's); release build"]
+fn a_reading_beside_each_thing_of_a_whole_world_takes() {
+    let path_of = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../../.local/import-eden/eden-2026.facts.json"
+    );
+    let text = std::fs::read_to_string(std::env::var("EDEN_FACTS").unwrap_or(path_of.into()))
+        .expect("run v2/tools/import-eden/export/export.ts first");
+    let t = town_of(&text);
+    let who = Id::new(Scope([0x77; 16]), 1).unwrap();
+    let q = (0..t.map.counts().0 as u32)
+        .find(|&q| t.map.patch_of(q).node == t.ground && !t.map.standing(q).is_empty())
+        .expect("open ground to stand on");
+    let at = t.map.standing(q)[0];
+    let at = Vec3::new(at[0] * 1000, at[1] * 1000, at[2] * 1000);
+    let f = Frame {
+        node: t.ground,
+        slot: None,
+    };
+    let body = t.surfaces[&t.ground]
+        .place(who, f, at, Quat::IDENTITY)
+        .ok()
+        .expect("a walker there");
+    let ground = t.tree.handle(t.ground).unwrap();
+    let under = |h| t.tree.children(h).unwrap_or(&[]).to_vec();
+    let tops = under(ground);
+    let inside: Vec<_> = tops.iter().flat_map(|&h| under(h)).collect();
+    let points: Vec<Vec3> = (tops.into_iter().chain(inside))
+        .filter(|&h| t.tree.node(h).is_some_and(|n| n.place().is_some()))
+        .filter_map(|h| crate::ground::scene::xform_to(&t.tree, h, ground).ok())
+        .filter_map(|x| x.point(Vec3::new(0, 0, 0)).ok())
+        .map(|p| Vec3::new(p.x, 0, p.z))
+        .collect();
+    let view = t.view_for(who).unwrap();
+    let (near, radius) = (400_000, Size::Standard.radius_mm());
+    for round in 1..=3 {
+        let (mut whole, mut look, mut beside) = (Vec::new(), Vec::new(), 0);
+        for &p in &points {
+            let t0 = Instant::now();
+            let found = view.beside_thing(&body, radius, p, near);
+            let took = t0.elapsed().as_micros();
+            let t0 = Instant::now();
+            let _ = std::hint::black_box(view.ring_near(&body, p, near));
+            let ring = t0.elapsed().as_micros();
+            if found.is_some() {
+                beside += 1;
+                whole.push(took);
+                look.push(ring);
+            }
+        }
+        let say = |of: &mut Vec<u128>| {
+            of.sort_unstable();
+            let n = of.len().max(1);
+            let mean = of.iter().sum::<u128>() as f64 / n as f64 / 1000.0;
+            let (p99, max) = (of.get(n * 99 / 100), of.last());
+            format!("mean {mean:.2} ms, p99 {p99:?} us, longest {max:?} us")
+        };
+        println!(
+            "round {round}: {} points, {beside} go beside a thing: a reading {}; the look within 0.4 m {}",
+            points.len(),
+            say(&mut whole),
+            say(&mut look)
+        );
+        assert!(beside > 0);
+    }
+}
