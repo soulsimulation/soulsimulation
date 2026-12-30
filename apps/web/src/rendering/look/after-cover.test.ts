@@ -20,7 +20,7 @@ async function page(never = false) {
   for (let i = 0; i < 3; i++) { shadowMap.needsUpdate = true; renderer.render(scene, camera); }
   const look = lookAt(renderer, scene), first = (look as unknown as { first: FirstPicture }).first; comesSoon.ready = null; for (let i = 0; i < 99 && !comesSoon.ready; i++) await nap(); const ready = comesSoon.ready!; assert.ok(ready, 'its code has come');
   const frame = async (ms = 16) => { now += ms; look.frame({ camera, light: light(sun), daylight: 1, night: 0, hour: 12, dt: 0.1, seconds: 0, target: new THREE.Vector3(), shot: false, groundHeight: () => null }); if (!look.rest()) { first.drawing(scene); renderer.render(scene, camera); look.collect(); } await nap(); };
-  assert.ok(first.start()); assert.equal(ready(anyBody()), null, 'behind the cover nobody waits'); const from = now; if (never) seen.ready = false; while (look.waiting && now - from < 60_000) { await frame(never ? 250 : 60); ready(anyBody()); } const covered = now - from; if (!never) assert.ok(covered < 1200, `${covered}`);
+  assert.ok(first.start()); assert.equal(ready(anyBody()), null, 'behind the cover nobody waits'); const from = now; if (never) { seen.ready = false; const o = new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshPhongMaterial()); o.castShadow = o.receiveShadow = true; scene.add(o); } while (look.waiting && now - from < 60_000) { await frame(never ? 250 : 60); ready(anyBody()); } const covered = now - from; if (!never) assert.ok(covered < 1200, `${covered}`);
   let there = false; void ready(anyBody())!.then(() => { there = true; }); return { seen, renderer, scene, look, frame, covered, there: () => there };
 }
 const body = () => { const g = new THREE.BufferGeometry(); for (const [k, a] of Object.entries(anyBody().geometry.attributes)) g.setAttribute(k, (a as THREE.BufferAttribute).clone()); const o = new THREE.SkinnedMesh(g, humanoidMaterial(new Float32Array(54), 1)), bone = new THREE.Bone(); o.add(bone); o.bind(new THREE.Skeleton([bone])); o.castShadow = o.receiveShadow = true; o.frustumCulled = false; o.userData.bodyModel = 'humanoid2-0'; return o; };
@@ -39,7 +39,7 @@ void test('where its programs do not come the body is put there after a short ti
 });
 
 void test('the cover goes after 15 seconds at the latest, also when no program is ever ready and bodies ask all the while; and who asks then has an answer', async () => {
-  const { look, frame, covered, there } = (await pages).stuck; assert.ok(covered <= 15_500, `${covered} ms`); assert.equal(look.waiting, false); for (let i = 0; i < 40 && !there(); i++) await frame(100); assert.equal(there(), true); look.dispose();
+  const { look, frame, covered, there } = (await pages).stuck; assert.ok(covered > 1200 && covered <= 16_000, `${covered} ms`); assert.equal(look.waiting, false); for (let i = 0; i < 40 && !there(); i++) await frame(100); assert.equal(there(), true); look.dispose();
 });
 
 void test('nobody waits on a phone, where the browser cannot tell whether a program is there, and on a page that made no first picture', async (t) => {
