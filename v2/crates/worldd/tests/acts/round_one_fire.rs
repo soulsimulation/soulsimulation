@@ -266,10 +266,6 @@ fn round_the_fire() -> Scene {
     }
 }
 
-fn all_but(all: &[Id], one: Id) -> BTreeSet<Id> {
-    all.iter().copied().filter(|b| *b != one).collect()
-}
-
 /// The whole way: each of the four hears every line said there. A Soul that stands by the fire is heard, and hears,
 /// as far as talk carries; and so is one of the four, once it has got up.
 #[test]
@@ -432,6 +428,8 @@ fn i12145_nothing_a_thing_each_and_a_wall_join_nobody() {
 /// all at once. `cargo test --release -p worldd --test acts i12145_cost -- --ignored --nocapture` prints it.
 #[test]
 #[ignore = "prints times"]
+// It measures what the work takes on the machine: real time.
+#[allow(clippy::disallowed_methods)]
 fn i12145_cost() {
     let mut scene = Scene::default();
     // Six to a fire, ten fires in two rows 5.5 m apart: more boxes near each than Eden's commons has.
