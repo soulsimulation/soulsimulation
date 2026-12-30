@@ -250,6 +250,7 @@ fn stand_in(kind: &Name, roles: &BTreeSet<Name>) -> ActivityKind {
                 claims: Vec::new(),
                 mv: None,
                 then: Vec::new(),
+                round: None,
                 stands: Vec::new(),
                 shape: None,
                 within: None,
@@ -320,6 +321,12 @@ fn on_beat(line: &Timeline, t: Micros) -> Micros {
         Ok(b) if b >= t => b,
         _ => line.beat_time(k + 1).unwrap_or(t),
     }
+}
+
+/// How long a tick is at `t`, µs; 0 where the line cannot say.
+fn tick_at(line: &Timeline, t: Micros) -> Micros {
+    let long = |k: i64| Some(line.tick_start(k + 1).ok()? - line.tick_start(k).ok()?);
+    line.tick_of(t).ok().and_then(long).unwrap_or(0)
 }
 
 /// How far ahead a dance's first beat may be, µs (0.134 T3).
@@ -593,6 +600,11 @@ pub struct Activities {
     /// #12188: the members whose own agent has begun something since they dance with their partner: the two are not
     /// walked up to each other again ([`Activities::begins_itself`]). After a restart all of them: nobody knows any more.
     own: BTreeSet<(Id, Id)>,
+    /// #11547: the last start of its round each member was given or refused, by the world's beat, and whether it was
+    /// refused: a start is tried once, and a row of refusals is told once.
+    tried: BTreeMap<(Id, Id), (i64, bool)>,
+    /// When the next start of any round is to be given, µs, read by [`Activities::start_due`].
+    next_start: Option<Micros>,
     /// A restart brought back an activity whose moves go on the beat (#11349), read once ([`Activities::resumed`]).
     resumed: bool,
     /// Touches that end when their moves end (0.134 T1: a handshake, a hug, a high-five), by activity.
@@ -817,6 +829,8 @@ impl Activities {
             stalled: BTreeSet::new(),
             far: BTreeMap::new(),
             own: BTreeSet::new(),
+            tried: BTreeMap::new(),
+            next_start: None,
             resumed: false,
             ending: BTreeSet::new(),
             step: BTreeMap::new(),
@@ -999,7 +1013,7 @@ impl Activities {
             let role = kind.role(&member.role)?;
             let of = |n: &Name| library.iter().find(|m| m.name == *n);
             let mut all = role.moves().filter_map(of);
-            let near = all.any(|m| touches(m, role.listed()));
+            let near = all.any(|m| touches(m, role.at_own_place()));
             near.then(|| l.move_target(kind, who)).flatten()
         };
         let partner = contact(body)?;
@@ -2345,6 +2359,7 @@ impl Activities {
         self.stalled.retain(|(a, _)| *a != activity);
         self.far.retain(|(a, _), _| *a != activity);
         self.own.retain(|(a, _)| *a != activity);
+        self.tried.retain(|(a, _), _| *a != activity);
         self.placing.remove(&activity);
         self.again.retain(|(a, _)| *a != activity);
         self.frames.remove(&activity);
@@ -2789,6 +2804,26 @@ impl Activities {
         std::mem::take(&mut self.resumed)
     }
 
+    /// Whether a start of a round is to be given by `now` (#11547), read once: the next [`Activities::begin_moves`] gives
+    /// it and works out the one after it. One compare, so a rest costs a world nothing.
+    pub fn start_due(&mut self, now: Micros) -> bool {
+        self.next_start.take_if(|t| *t <= now).is_some()
+    }
+
+    /// When the next start of any round is given, tried at `at` just now: one beat before it. None: nobody is in a round.
+    fn after_rests(&self, line: &Timeline, at: Micros) -> Option<Micros> {
+        // Those up to the beat after this one have been tried.
+        let from = line.beat_of(at).ok()?.saturating_add(2);
+        let started = self.live.values();
+        started
+            .filter(|l| l.node.state == State::Started)
+            .flat_map(|l| self.kinds[&l.kind].roles.iter())
+            .filter_map(|r| r.round.as_ref()?.next(from))
+            .map(|(beat, _)| beat)
+            .min()
+            .and_then(|beat| line.beat_time(beat - 1).ok())
+    }
+
     /// Who turns to face its activity's middle (#423), read once. The members of an activity whose
     /// roles say nowhere to stand (a conversation; a follow apart) turn as it begins, and again whenever
     /// another joins it (a group's later accept), so two face each other (trial of 25 Nov: two Souls talking faced
@@ -2979,14 +3014,31 @@ impl Activities {
                 .or_insert_with(|| first_beat(line, at));
             // A move that has ended is no longer the member's (#6481: a member of a shape waits for its own to end
             // before it takes its place again, `pending_places`).
+            // #11547: nor does a role with a round keep a hand between its movements: in a rest both are the Soul's own.
             if let Some(l) = self.live.get_mut(&activity) {
                 l.moves.retain(|_, n| moves.record(*n).is_some());
+                let (kind, members) = (&self.kinds[&l.kind], &l.node.members);
+                l.drivers.retain(|body, d| {
+                    let role = members.iter().find(|m| m.body == *body);
+                    let round = role.and_then(|m| kind.role(&m.role)?.round.as_ref());
+                    if round.is_some() {
+                        let _ = c.release(*body, *d);
+                    }
+                    round.is_none()
+                });
             }
             let l = &self.live[&activity];
             let (kind, audience) = (&self.kinds[&l.kind], l.audience);
             // #6491: in pairs, a member's move is aimed at its partner once both have taken their places; one with no
             // partner waits for the next to join. Otherwise it is aimed at its own body.
-            let due_now: Vec<(Member, Name, Id)> = l
+            // #11547: a member of a role with a round makes the movement that starts on this beat or the next, once: one
+            // still in a movement, or on its way to its place, leaves that start out, and nothing is put off.
+            // A beat that passed up to a tick ago still counts: a movement exactly as long as the beats to the next start ends
+            // on that beat, and the world sees it on the tick after.
+            let from = on_beat(line, at - tick_at(line, at));
+            let from = line.beat_of(from).ok();
+            let last = line.beat_of(at).map_or(i64::MIN, |k| k.saturating_add(1));
+            let due_now: Vec<(Member, Name, Id, Option<i64>)> = l
                 .node
                 .members
                 .iter()
@@ -2998,11 +3050,19 @@ impl Activities {
                         && !placing.contains(&m.body)
                 })
                 .filter_map(|m| {
-                    let mv = kind.role(&m.role)?.mv.clone()?;
-                    let target = l
-                        .move_target(kind, m.body)
-                        .filter(|p| !placing.contains(p))?;
-                    Some((m.clone(), mv, target))
+                    let role = kind.role(&m.role)?;
+                    let target = l.move_target(kind, m.body);
+                    let target = target.filter(|p| !placing.contains(p));
+                    let Some(round) = &role.round else {
+                        return Some((m.clone(), role.mv.clone()?, target?, None));
+                    };
+                    let (beat, nth) = round.next(from?)?;
+                    let tried = self.tried.get(&(activity, m.body));
+                    if beat > last || tried.is_some_and(|(b, _)| *b >= beat) {
+                        return None;
+                    }
+                    let mv = role.moves().nth(nth)?.clone();
+                    Some((m.clone(), mv, target.unwrap_or(m.body), Some(beat)))
                 })
                 .collect();
             let start = if at <= first {
@@ -3010,13 +3070,18 @@ impl Activities {
             } else {
                 on_beat(line, at)
             };
-            for (m, mv, target) in due_now {
+            for (m, mv, target, beat) in due_now {
+                let start = beat.map_or(start, |k| line.beat_time(k).unwrap_or(start));
                 if let Some(l) = self.live.get_mut(&activity) {
                     l.moves.remove(&m.body);
                 }
                 let aimed = match named(library, tree, &mv) {
+                    // A kind defined by its pin alone never passed the check that refuses this.
+                    Some(f) if beat.is_some() && touches(&f, true) => {
+                        refuse("move-touches", "a round is made by each at their own place")
+                    }
                     Some(f) => {
-                        let target = made_at(&f, false, m.body, target);
+                        let target = made_at(&f, beat.is_some(), m.body, target);
                         let empty = hands::empty_for(tree, &self.rules, c, m.body, &f);
                         empty.and_then(|empty| {
                             let written = hands::as_written(tree, c, m.body, &f, &empty);
@@ -3028,6 +3093,17 @@ impl Activities {
                     }
                     None => refuse("move-unknown", mv.as_str()),
                 };
+                if let Some(beat) = beat {
+                    let was = self
+                        .tried
+                        .insert((activity, m.body), (beat, aimed.is_err()));
+                    if let Err(r) = &aimed {
+                        if !was.is_some_and(|(_, refused)| refused) {
+                            refused.push((m.body, r.clone()));
+                        }
+                        continue;
+                    }
+                }
                 let key = (activity, m.body);
                 let n = match aimed {
                     Ok(n) => n,
@@ -3064,6 +3140,7 @@ impl Activities {
                 }
             }
         }
+        self.next_start = self.after_rests(line, at);
         refused
     }
 
@@ -3534,7 +3611,7 @@ impl Activities {
                 && (kind.follows.is_some()
                     || l.node.state == State::Started
                         && l.node.members.len() == 2
-                        && kind.roles.iter().any(|r| r.listed())
+                        && kind.roles.iter().any(|r| r.listed() && r.round.is_none())
                     || touching
                     || kind.paired().is_none() && l.moves.values().any(|n| held(moves, *n)))
         });
@@ -3631,6 +3708,7 @@ impl Activities {
             out.remove(&body);
         }
         self.unstall(activity, body);
+        self.tried.remove(&(activity, body));
         self.again.remove(&(activity, body));
         if let Some(p) = self.placing.get_mut(&activity) {
             p.remove(&body);
@@ -3860,7 +3938,8 @@ impl Activities {
     }
 
     /// After moves have fired: each member whose move inside the activity has ended has its role's claims taken
-    /// again, and a leaving body whose move ended first is let go then (its timer cleared). Returns the bodies whose
+    /// again (#11547: not in a role with a round, whose rests are the Soul's own), and a leaving body whose move ended
+    /// first is let go then (its timer cleared). Returns the bodies whose
     /// role claims could not be taken again, each with T9's refusal.
     pub fn settle(
         &mut self,
@@ -3885,8 +3964,11 @@ impl Activities {
                 let Some(m) = l.node.members.iter().find(|m| m.body == body) else {
                     continue;
                 };
-                let shape = shape_of(kind, kind.role(&m.role).expect("a member's role"), l.bound);
-                match c.claim(body, &shape) {
+                let role = kind.role(&m.role).expect("a member's role");
+                if role.round.is_some() {
+                    continue;
+                }
+                match c.claim(body, &shape_of(kind, role, l.bound)) {
                     Ok(d) => {
                         l.drivers.insert(body, d);
                     }

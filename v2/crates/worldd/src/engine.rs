@@ -4276,7 +4276,7 @@ fn stands_on(tree: &Tree, c: &Controller, ground: Id, body: Id) -> R<Vec3> {
 fn step_of(library: &[Move], kind: &ActivityKind) -> Option<i64> {
     let roles = kind.roles.iter().filter(|_| !kind.beat);
     roles
-        .flat_map(|r| r.moves().map(|m| (m, r.listed())))
+        .flat_map(|r| r.moves().map(|m| (m, r.at_own_place())))
         .filter_map(|(mv, listed)| {
             (library.iter()).find(|m| m.name == *mv && sim::moves::at_other(m, listed))
         })
@@ -6247,7 +6247,7 @@ impl Engine {
                         }
                     }
                     let all = kind.roles.iter();
-                    for (mv, listed) in all.flat_map(|r| r.moves().map(|m| (m, r.listed()))) {
+                    for (mv, listed) in all.flat_map(|r| r.moves().map(|m| (m, r.at_own_place()))) {
                         let of = |m: &&Move| m.name == *mv && sim::moves::at_other(m, listed);
                         let Some(m) = self.library.iter().find(of) else {
                             continue;
@@ -10683,8 +10683,10 @@ impl Engine {
                 let _ = self.activities.lapse(tr, c, &mut self.due, &t);
             }
         }
-        // #11349: a dance goes on by itself after a restart, from the next beat.
-        if self.activities.resumed() {
+        // #11349: a dance goes on by itself after a restart, from the next beat. #11547: after a rest in a round, its next
+        // movement starts, though nothing else happens now.
+        let (resumed, due) = (self.activities.resumed(), self.activities.start_due(now));
+        if resumed || due {
             let tr = tree.get_or_insert_with(|| live.frozen());
             self.activities.next = tr.next();
         }

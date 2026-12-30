@@ -169,6 +169,48 @@ function inOrderWrong(roles) {
   return null;
 }
 
+/** On which beats of its round a role starts its movements, each with how many beats there are to its next start: `[[beat,
+ *  beats to the next], ...]`, over the end of the round too (#11547). */
+const starts = ({beats, at}) => at.map((b, i) => [b, (at[i + 1] ?? at[0] + beats) - b]);
+
+/** What is wrong with the rounds of the roles (#11547), the movements in them apart: `"round": {"beats": 8, "at": [0, 4]}`
+ *  has the first movement start on beat 0 of eight and the second on beat 4, by the world's own beat. */
+function roundWrong(roles) {
+  const {beats: most, apart} = RULES.round, some = keysOf(roles).some(r => roles[r]?.round !== undefined);
+  for (const r of keysOf(roles)) {
+    const role = roles[r], p = `roles.${r}.round`, moves = role?.move !== undefined || role?.moves !== undefined;
+    if (!isObj(role)) continue;
+    if (role.round === undefined) {
+      if (some && moves) return `roles.${r}: another role moves in a round, so this one says its round too`;
+      continue;
+    }
+    const {round: q} = role;
+    if (!moves) return `${p}: name what is made, "move" or "moves"`;
+    if (role.on_beat !== undefined) return `roles.${r}.on_beat: a round is on the beat already; leave it out`;
+    if (keysOf(q).join() !== 'at,beats') return `${p}: {"beats": how many beats, "at": on which of them each movement starts}`;
+    if (!whole(q.beats, most)) return `${p}.beats: a whole number, ${most[0]} to ${most[1]}; the world has two beats a second`;
+    if (!(Array.isArray(q.at) && q.at.length > 0 && q.at.every((b, i) => whole(b, [i ? q.at[i - 1] + 1 : 0, q.beats - 1])))) return `${p}.at: beats of the round, counted from 0, each later than the one before, below ${q.beats}`;
+    const n = role.moves !== undefined ? listed(role).length : 1;
+    if (q.at.length !== n) return `${p}.at: a beat for each movement: ${n}, not ${q.at.length}`;
+    for (const [b, gap] of starts(q)) {
+      if (gap < apart[0]) return `${p}.at: from beat ${b} to the next start is less than a second; at least ${apart[0]} beats`;
+      if (gap > apart[1]) return `${p}.at: from beat ${b} to the next start are ${gap} beats; at most ${apart[1]}`;
+    }
+  }
+  return null;
+}
+
+/** What is wrong with movement `nth` (from 1) of a role as part of its round, `us` how long it lasts: undefined for one
+ *  this record alone does not know, a movement of another kind. */
+function inRoundWrong(named, role, nth, bare, us) {
+  if (role.round === undefined) return null;
+  if (RULES.holds.includes(bare)) return `${named}: ${bare} lasts until somebody leaves, so it stands in no round`;
+  if (RULES.engine.includes(bare)) return `${named}: ${bare} is how a body stays, so it stands in no round`;
+  if (RULES.touches.includes(bare)) return `${named}: ${bare} touches another Soul; a round is made by each at their own place`;
+  const [, gap] = starts(role.round)[nth - 1], beat = RULES.round.beat_us;
+  return us > gap * beat ? `${named}: this movement takes ${Math.ceil(us / beat)} beats and the next one starts after ${gap}; give it more, or a shorter one` : null;
+}
+
 /** Whether a step's `at` is a place of the kind's own thing (#11060): a name, or an argument that chooses among them. */
 const ownPlace = (at, takes) => !isObj(at) || at.arg === undefined || (typeof at.arg === 'string' && isObj(takes) && Object.hasOwn(takes, at.arg) && ['part', 'field'].includes(takes[at.arg]?.type));
 
@@ -179,13 +221,16 @@ export function ownMovesWrong(entry) {
   if (table !== undefined && !(isObj(table) && keysOf(table).length >= 1 && keysOf(table).length <= L.moves)) return `moves: a table of 1 to ${L.moves} movements`;
   if (table !== undefined && typeof entry.kind === 'string' && [...entry.kind].length > L.kind) return `kind: a kind with movements of its own has a name of at most ${L.kind} letters`;
   for (const n of keysOf(table)) { const why = movementWrong(n, table[n]); if (why) return why; }
-  const wrong = inOrderWrong(entry.roles);
+  const wrong = inOrderWrong(entry.roles) ?? roundWrong(entry.roles);
   if (wrong) return wrong;
   const longest = Math.max(0, ...keysOf(entry.roles).map(r => listed(entry.roles[r]).length));
   for (const [named, n, p, s, nth, takes] of namings(entry)) {
     const role = nth > 0;
     if (typeof n !== 'string') return `${named}: names a movement`;
     const bare = n.replace(/^souls:/, '');
+    const lasts = isObj(table) && Object.hasOwn(table, n) ? Object.values(table[n].phases).reduce((a, b) => a + b, 0) : RULES.common_us[bare];
+    const off = role ? inRoundWrong(named, s, nth, bare, lasts) : null;
+    if (off) return off;
     if (role && nth < longest && RULES.holds.includes(bare)) return `${named}: ${bare} lasts until somebody leaves, so no role has a movement after it`;
     if (n.includes(':')) {
       if (!FULL.test(n) && !(n.startsWith('souls:') && known(n.slice(6)))) return `${named}: ${shown(n)} names no movement; one of another kind is written with that kind's full name, <namespace>:<kind>@<hash>/<movement>`;

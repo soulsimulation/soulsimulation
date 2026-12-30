@@ -500,6 +500,7 @@ fn role_kinds(kinds: &J) -> BTreeMap<String, ActivityKind> {
                 claims: vec![Want::One(Class::Manipulator)],
                 mv: None,
                 then: Vec::new(),
+                round: None,
                 stands: Vec::new(),
                 shape: None,
                 within: None,
