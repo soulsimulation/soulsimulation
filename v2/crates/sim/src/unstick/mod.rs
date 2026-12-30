@@ -584,6 +584,16 @@ pub fn back_out(
     })
 }
 
+/// Whether the way from `a` to `b` passes `p` no nearer than `least`, which `a` is not nearer than ([`to_segment`]; asked of
+/// many ways, most of which pass it far off or lead away from it, and those take no division).
+fn passes_by(a: Vec3, b: Vec3, p: Vec3, least: i64) -> bool {
+    let (dx, dz) = (i128::from(b.x - a.x), i128::from(b.z - a.z));
+    let (px, pz) = (i128::from(p.x - a.x), i128::from(p.z - a.z));
+    let (along, across) = (px * dx + pz * dz, px * dz - pz * dx);
+    let (l2, far) = (dx * dx + dz * dz, i128::from(least) + 2);
+    along <= 0 || across * across >= far * far * l2 || to_segment(a, b, p) >= least
+}
+
 /// What a point on a way out is for the one who steps ([`back_out_within`]).
 #[derive(PartialEq)]
 enum On {
@@ -643,21 +653,17 @@ fn back_out_within(
         .collect();
     near.sort_unstable_by_key(|&(d, t, _)| (d, t.x, t.z));
     let room = near.iter().map(|&(.., apart)| apart).max().unwrap_or(0);
-    let about = |to: Vec3| {
-        let within = len(at, to) + room + 1;
-        near.iter().take_while(move |&&(d, ..)| d <= within)
-    };
-    let passes =
-        |to: Vec3| about(to).all(|&(d, t, _)| to_segment(at, to, t) >= d.min(BACK_SQUEEZE));
     let look = |to: Vec3| {
-        if !passes(to) {
+        let within = len(at, to) + room + 1;
+        let about = || near.iter().take_while(|&&(d, ..)| d <= within);
+        if !about().all(|&(d, t, _)| passes_by(at, to, t, d.min(BACK_SQUEEZE))) {
             return On::Shut;
         }
         // The integer length above rounds down. A last step based on it
         // must still stay in the radius covered by the room scan.
         let clear = i128::from(to.x - at.x).pow(2) + i128::from(to.z - at.z).pow(2)
             <= i128::from(limit).pow(2)
-            && about(to).all(|&(_, t, apart)| len(t, to) >= apart)
+            && about().all(|&(_, t, apart)| len(t, to) >= apart)
             && world.legal(node, to);
         if clear { on(to) } else { On::No }
     };
@@ -699,7 +705,8 @@ fn back_out_within(
 
 /// The point `who` steps straight out of the rooms in `taken` to ([`back_out`]), away from `goal` first, of those `may`
 /// allows: on its own walkable surface all the way, and where a walk may end ([`rests_at`]), in one of the directions
-/// `turns` gives. The first on the ground where a link's queue stands is kept in `queue`, if asked for.
+/// `turns` gives. Of one asked to step for another the first on the ground where a link's queue stands is kept in
+/// `queue`, and its way leaves legal ground nowhere, as a step aside ([`legal_way`]).
 fn way_out(
     runner: &Runner,
     town: &Town,
@@ -713,7 +720,7 @@ fn way_out(
     let (node, at, size) = (node_of(&body), body.pose.position, size_of(runner, who));
     let how = (BACK_MAX, turns);
     back_out_within(town, node, (at, size), goal, taken, how, |to| {
-        if !town.walks_straight(&body, to) {
+        if (queue.is_some() && !legal_way(town, node, at, to)) || !town.walks_straight(&body, to) {
             return On::Shut;
         }
         if !(may(to) && town.may_walk_to(&body, to)) {
