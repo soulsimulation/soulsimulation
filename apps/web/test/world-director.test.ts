@@ -455,6 +455,25 @@ test('#11099: by day, everybody asleep: a sleeper first and again now and then, 
   const e=new WorldDirector(1,{cast:true}),self=run(e,by(far),0,8)[0];assert.deepEqual(run(e,by(far.map(b=>'soul:'+b.id===self?{...b,activity:'idle'}:b),all.filter(k=>'soul:'+k!==self)),8,16),[self]);
 });
 
+// #12119: a quiet night: Broadcast went by turns between a sleeper and a dark view.
+test('#12119: by night, everybody asleep: the lit sights, all of them; a sleeper seldom and briefly, never two in a row; somebody awake comes first', () => {
+  const lit=Array.from({length:7},(_,k)=>({id:'lit'+k,label:'Lit place',p:[k*60,8,20] as const,target:[k*60,2,0] as const,rank:0})),dark=[{id:'dark',label:'Hall',p:[-100,8,20] as const,target:[-100,2,0] as const,rank:1}];
+  const sleepers=[body('a',-120,90,'sleep'),body('b',-102,3,'sleep'),body('c',185,3,'sleep')],all=['a','b','c'];
+  const by=(landmarks:DirectorInput['landmarks'],bodies=sleepers)=>(t:number):DirectorInput=>({bodies,speaking:new Map(),now:t,landmarks,daylight:.05,asleep:new Set(all)});
+  for(let seed=1;seed<=20;seed++){
+    const d=new WorldDirector(seed,{cast:true}),shots:{key:string;at:number}[]=[];let slept=0;
+    for(let t=0;t<600;t+=.25){const c=d.choose(by([...dark,...lit])(t));if(c&&shots.at(-1)?.key!==c.key)shots.push({key:c.key,at:t});if(c?.key.startsWith('soul:'))slept+=.25;}
+    const keys=shots.map(s=>s.key),say='seed '+seed+': '+keys.join(' ');
+    assert.ok(slept>0&&slept<600*.15,slept+' s of sleepers, '+say);assert.ok(new Set(keys.filter(k=>k.startsWith('soul:'))).size>=2,say);
+    shots.forEach((s,k)=>{if(s.key.startsWith('soul:'))assert.ok(!shots[k+1]?.key.startsWith('soul:')&&(shots[k+1]?.at??600)-s.at<=10,say);});
+    assert.equal(new Set(keys.filter(k=>k.startsWith('landmark:lit'))).size,7,say);assert.ok(!keys.slice(1).includes('landmark:dark'),say);
+    // somebody up, even one who stands idle in the dark: the camera is with them, no sleeper
+    const up=run(new WorldDirector(seed,{cast:true}),by([...dark,...lit],[...sleepers,body('up',-104,-4,'read')]),0,120);assert.equal(up[0],'soul:up',up.join());assert.ok(!up.some(k=>/^soul:[abc]$/.test(k)),up.join());
+  }
+  // too little light for a show: as it was
+  assert.ok(run(new WorldDirector(3,{cast:true}),by([...dark,lit[0]]),0,120).filter(k=>k.startsWith('soul:')).length>=3);
+});
+
 // #11098: a Soul filmed for its walk came to rest and the director chose nothing: the page kept a dead picture until somebody moved.
 test('#11098: while somebody awake is there the director always has something to show, and holding on is no new cut', () => {
   const legs=(k:number,t:number,n:number)=>{const u=t%n<n*.4?t%n:n*.4;return [k*30+u,k*10] as const;};
