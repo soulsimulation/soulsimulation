@@ -22,22 +22,28 @@ const ONTO_PACE = 1.4 / 1.5;
  *  where it is every 0.2 s, its history only once a second (`thinned`); from its last word to the moment it is handed in the body was held where it was,
  *  sat down in the air before the seat and was put onto it in one picture. The way is the world's own: from its last word, by the glide's law, to the
  *  seat at the contact. Told nothing since the glide began, the live copy leaves the body where it is (one with no way in is not glided); the history
- *  left it out, so there it walks on to where a glide of that length begins. */
+ *  left it out, so there it walks on to where a glide of that length begins. On a deck, a cabin or a litter under way the glide is the deck's: both
+ *  ends of it go along (`on`). Onto a seat that moves from ground that does not, the world has no glide: left as it is. */
 export function toItsSeat(s: WorldSample[], moves: readonly SeatMove[] | undefined, climbs: Body['holdClimbs'], thinned: boolean): WorldSample[] {
   let out = s;
   for (const m of moves ?? []) {
     if (m.kind !== 'sit' || m.cut !== undefined && m.cut < m.contact) continue;
     const from = m.from ?? m.start, i = lastBy(out, m.contact - 1), last = out[i], next = out[i + 1], to = next && next.at <= m.contact + TICK_US ? next : m.goes;
-    if (!last || last.seat || last.on?.(last.at) || !to?.seat || to.on?.(m.contact) || climbs?.some((c) => c.start === from)) continue;
+    const aboard = !!last?.on?.(last.at);
+    if (!last || last.seat || !to?.seat || aboard !== !!to.on?.(m.contact) || climbs?.some((c) => c.start === from)) continue;
     if (last.at < from && (!thinned || from - last.at > THINNED_US)) continue;
-    const way = to.p.map((v, n) => v - last.p[n]!), long = Math.hypot(way[0]!, way[2]!), begins = Math.max(last.at, from);
+    const [stood, seat] = aboard ? [(t: number) => last.on!(t) ?? last.p, (t: number) => to.on!(t) ?? to.p] : [() => last.p, () => to.p];
+    const way = seat(m.contact).map((v, n) => v - stood(m.contact)[n]!), long = Math.hypot(way[0]!, way[2]!), begins = Math.max(last.at, from);
     const eased = (t: number) => { const u = (t - from) / (m.contact - from); return u * u * (3 - 2 * u); }, had = eased(begins);
     // (how much of the way was walked before the glide)
     const walked = last.at < from && long > 0 ? Math.max(0, 1 - ONTO_PACE * (m.contact - from) / 1000 / long) : 0, more: WorldSample[] = [];
-    const step = (at: number, k: number) => more.push({ at, p: last.p.map((v, n) => v + way[n]! * k) as WorldSample['p'] });
-    if (last.at < from) step(from, walked);
-    for (let at = (Math.floor(begins / TICK_US) + 1) * TICK_US; at < m.contact; at += TICK_US) step(at, walked + (1 - walked) * (eased(at) - had) / (1 - had));
-    if (more.length) out = [...out.slice(0, i + 1), ...more, ...out.slice(i + 1)];
+    const share = (t: number) => t < from ? walked * (t - last.at) / (from - last.at) : walked + (1 - walked) * (eased(Math.min(t, m.contact)) - had) / (1 - had);
+    const there = (t: number) => { const a = stood(t), b = seat(t), k = share(t); return a.map((v, n) => v + (b[n]! - v) * k) as WorldSample['p']; };
+    const step = (at: number) => more.push({ at, p: there(at), ...(aboard ? { on: there } : {}) });
+    if (last.at < from) step(from);
+    for (let at = (Math.floor(begins / TICK_US) + 1) * TICK_US; at < m.contact; at += TICK_US) step(at);
+    // (aboard, a word holds until the next one: the last one goes this way by itself)
+    if (more.length) out = [...out.slice(0, i), aboard ? { ...last, on: there } : last, ...more, ...out.slice(i + 1)];
   }
   return out;
 }
