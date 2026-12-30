@@ -67,6 +67,8 @@
 //! 7. **A creator's change near a followed body** (#8824, [`edited`]): one notice an edit to each subscriber whose
 //!    followed body is near a thing it moved, added or removed, naming at most [`edited::NAMED_MOST`] and counting the
 //!    rest; urgent, as an addressed event. Hidden things name nothing. Nothing is written: the log is unchanged.
+//!    A Soul's own body that a creator moved, or took out of the world, is no thing near it: the entry that did it is
+//!    addressed to that body (5, as an activity's news is to its members), and to no other (#11585).
 //!
 //! Every item is a map whose field 1 names it ([`Kind`]). The hub reads only the log's parts; the view tier's thread
 //! runs it, never the clock thread (`served.rs`, fed by the world's committed parts once they are on the disk).
@@ -208,6 +210,18 @@ fn for_one(e: &Effect) -> Option<Option<Id>> {
 /// Whether entry `e` removes node `n`.
 fn removes(e: &Effect, n: Id) -> bool {
     matches!(&e.body, Body::Changes(cs) if cs.iter().any(|c| matches!(c.change, Change::Remove { node } if node == n)))
+}
+
+/// The nodes that entry `e` moves or removes, when a creator wrote it.
+fn moved_by_a_creator(e: &Effect) -> impl Iterator<Item = Id> + '_ {
+    let changes = match (&e.envelope.actor, &e.body) {
+        (Actor::Creator(_), Body::Changes(cs)) => cs.as_slice(),
+        _ => &[],
+    };
+    changes.iter().filter_map(|c| match c.change {
+        Change::Reparent { node, .. } | Change::Remove { node } => Some(node),
+        _ => None,
+    })
 }
 
 /// What a client holds a scope of.
@@ -1284,14 +1298,28 @@ impl Hub {
         let mut orders: Vec<Told> = Vec::new();
         // A creator's edits of this part (#8824): told to the subscribers whose followed body is near what they changed.
         let mut edits = Edits::default();
+        // The Souls' bodies a creator moves or takes out in this part (#11585), by who they were as it began: an edit
+        // may let go of a body's Soul before it takes the body out.
+        let of_souls: BTreeSet<Id> = part
+            .effects
+            .iter()
+            .flat_map(moved_by_a_creator)
+            .filter(|n| self.body_owners.contains_key(n))
+            .collect();
         for (index, e) in (0u32..).zip(&part.effects) {
             // Where what a creator's entry moves or removes was, read before it applies.
             let creator = match e.envelope.actor {
                 Actor::Creator(c) => Some((c, edited::before(&self.places, &self.private, e))),
                 _ => None,
             };
+            let mut own: Vec<(Id, _)> = moved_by_a_creator(e)
+                .filter(|n| of_souls.contains(n))
+                .map(|n| (n, self.places.on_floor(n)))
+                .collect();
             self.places.apply(e);
             self.private.apply(e);
+            // One turned round where it stands is not told.
+            own.retain(|(n, was)| removes(e, *n) || self.places.on_floor(*n) != *was);
             // 0.135: an activity's join, start, leave, end and carry set-down go to its members wherever they stand:
             // those it held as the entry was written (one who leaves hears its own leave) and those the entry joins.
             let told = self.told_activity(e);
@@ -1371,6 +1399,8 @@ impl Hub {
             if e.envelope.audience == Audience::Everyone && kept_inside.is_none() {
                 members.extend(self.in_loads_way(e));
             }
+            // #11585: a body that a creator moved or took out hears it, wherever it is now.
+            members.extend(own.iter().map(|(n, _)| *n));
             if let Some((c, was)) = &creator {
                 // A private thing's entry, or one kept to its actor in a closed container, names nothing (#8824).
                 let shown = e.envelope.audience == Audience::Everyone && kept_inside.is_none();
