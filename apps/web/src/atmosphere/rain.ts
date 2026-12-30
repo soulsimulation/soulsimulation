@@ -62,6 +62,7 @@ void main(){
  vec3 p=vec3(uCam.x+mod(base.x-uCam.x,box)-box*.5,uCam.y-high*.45+y,uCam.z+mod(base.z-uCam.z,box)-box*.5);
  vec3 vel=normalize(vec3(side.x,-speed,side.y));
  p.xz+=side*(y/speed);
+ bool dry=far>.5&&sheltered(p);  // asked once for the whole drop
  p-=vel*aSeed.w*(.25+.5*own);vUv=vec3(aSide,aSeed.w,0.0);
  float on=step(fract(aSeed.x*13.7+aSeed.z*7.9),uRain.y);
  vec3 toCam=uCam-p;float dist=length(toCam);
@@ -69,7 +70,7 @@ void main(){
  vec4 mv=viewMatrix*vec4(p,1.0);
  vA=on*mix(smoothstep(.8,3.0,dist),smoothstep(3.5,7.0,dist)*.8,far)*(1.0-smoothstep(box*.3,box*.5,length(p.xz-uCam.xz)))*(.17+.33*uRain.z)*(1.0-aSeed.w*.85)*1.35;
  gl_Position=projectionMatrix*mv;
- if(on<.5||(far>.5&&sheltered(p)))gl_Position=vec4(2.0,2.0,2.0,1.0);
+ if(on<.5||dry)gl_Position=vec4(2.0,2.0,2.0,1.0);
 }`;
 const FRAG=/* glsl */`
 uniform vec4 uRain;
