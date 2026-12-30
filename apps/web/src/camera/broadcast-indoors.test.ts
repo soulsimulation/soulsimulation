@@ -522,6 +522,20 @@ test('#12125: three at one table: the camera goes round them; a place beside the
   const soon = back.filter((g) => g < 120).length; assert.ok(soon <= 4, `${soon} of ${taken.length} pictures were much like one of the last two minutes: ${back.map(Math.round)}`); assert.ok(taken.every((a) => a.off <= 75), 'and each shows a face');
 });
 
+test('#12125: in the open, somebody who stands there and is come back to is filmed from another place each time', async () => {
+  const { stage, roots } = await stageIn(new SpaceMap(), [], false), entities = { a: { p: [900, 0, 900], yaw: 0.5, activity: 'idle' }, b: { p: [960, 0, 910], yaw: 2, activity: 'idle' } }, first: Vec3[] = [];
+  // (the rows of this file share one world: far from its rooms)
+  let eye: Vec3 = [891, 3, 909], look: Vec3 = [900, 1, 900], cutAt = -Infinity;
+  for (let i = 0; i < 240 * 30; i++) {
+    const t = i / 30, turn = Math.floor(t / 12), lead = 'ab'[turn % 2];
+    const out = stage.shot({ key: `soul:${lead}`, focus: lead, members: [lead] }, { id: lead, entities, nearby: entities, chunks: [], tick: i, dt: 1 / 30, step: 1 / 30, fov: 45, aspect: 16 / 9, roots }, eye, look, t, cutAt, () => true);
+    assert.notEqual(out, 'reject', `${t} s: nobody is left out for it`); if (!out || out === 'reject' || 'round' in out) continue;
+    eye = out.pose.eye; look = out.pose.look; if (out.pose.cut) cutAt = t; if (i % 360 === 60 && lead === 'a') first.push(eye);
+  }
+  const again = first.map((e, k) => first.slice(Math.max(0, k - 4), k).filter((q) => Math.hypot(q[0] - e[0], q[2] - e[2]) < 1.5).length);
+  assert.ok(again.filter((n) => n).length <= 1, `${again}`);
+});
+
 test('#12075: in a room with an angle no place is taken outside its walls, though the drawn scene shows the way clear', () => {
   // (a wall whose level of detail has just changed is on no list of the drawn scene for a moment: the room's outline is the word on it)
   const map = new SpaceMap(), L: [number, number][] = [[0, 0], [12, 0], [12, 5], [5, 5], [5, 12], [0, 12]], out: string[] = [];

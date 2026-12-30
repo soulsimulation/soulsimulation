@@ -12,12 +12,12 @@ import { inRing } from './space-map/space-map.ts';
 export { OtherSides } from './other-side.ts';
 
 /** (`again`: how long a room counts as just filmed, so that its doors are looked from too.) */
-export const PLACES = { turn: 75 * DEG, again: 60, just: 20, within: 4, long: 300, most: 40, near: 1, like: 30 * DEG, cost: 1.5, size: 1.4, old: 0.5, about: 0.2, alike: 0.3, voice: 0.5, roomy: 60, wall: 1, midst: 1.5, in: 0.85, wide: 0.3, some: 0.5, by: 5, floor: 1.5, body: 0.9, round: 12 };
+export const PLACES = { turn: 75 * DEG, again: 60, just: 20, within: 4, long: 300, most: 40, near: 1, few: 8, like: 30 * DEG, cost: 1.5, size: 1.4, old: 0.5, about: 0.2, alike: 0.3, voice: 0.5, roomy: 60, wall: 1, midst: 1.5, in: 0.85, wide: 0.3, some: 0.5, by: 5, floor: 1.5, body: 0.9, round: 12 };
 const P = PLACES;
 const WALKS = /^(walk|jog|run)/;
 /** Drawn doing nothing, or at rest on a seat. */
 const NOTHING = /^((idle|stand|walk|jog|run|turn).*|sit|lie|lean)$/;
-type Use = { eye: Vec3; dx: number; dz: number; far: number; at: number };
+type Use = { eye: Vec3; dx: number; dz: number; far: number; at: number; lead: readonly number[]; from: Vec3 };
 type Drawn = Readonly<Record<string, { p?: readonly number[]; yaw?: unknown; activity?: unknown } | undefined>>;
 
 export class UsedPlaces implements Shows {
@@ -32,7 +32,14 @@ export class UsedPlaces implements Shows {
     const x = look[0] - eye[0], z = look[2] - eye[2], l = Math.hypot(x, z) || 1, on = this.uses.at(-1), t = this.now;
     if (on && t - on.at < 1 && Math.hypot(on.eye[0] - eye[0], on.eye[2] - eye[2]) < 0.5 && (on.dx * x + on.dz * z) / l > 0.94) { on.at = t; on.eye = [eye[0], eye[1], eye[2]]; on.dx = x / l; on.dz = z / l; return; }
     this.uses = this.uses.filter((u) => t - u.at < P.long).slice(1 - P.most);
-    this.uses.push({ eye: [eye[0], eye[1], eye[2]], dx: x / l, dz: z / l, far: Math.hypot(this.lead[0] - eye[0], this.lead[2] - eye[2]), at: t });
+    this.uses.push({ eye: [eye[0], eye[1], eye[2]], dx: x / l, dz: z / l, far: Math.hypot(this.lead[0] - eye[0], this.lead[2] - eye[2]), at: t, lead: this.lead, from: [eye[0], eye[1], eye[2]] });
+  }
+  /** In the open: where whoever stands (or sits) at `lead` was filmed from in the last `long` s, the last `few` places (of a picture that moved its start and its end), but not where the camera is now: the
+   *  planner takes none of them for its next picture (#12125: the same best place each time it came back to somebody). */
+  left(lead: readonly number[], eye: readonly number[], t: number): Vec3[] {
+    const out: Vec3[] = [], off = (a: readonly number[], b: readonly number[]) => Math.hypot(a[0] - b[0], a[2] - b[2]);
+    for (let k = this.uses.length - 1; k >= 0 && out.length < P.few; k--) { const u = this.uses[k]; if (t - u.at < P.long && t - u.at > 1 && off(u.lead, lead) < P.near) for (const p of [u.from, u.eye]) if (off(p, eye) > 2 * P.near && !out.some((e) => off(e, p) < P.near)) out.push(p); }
+    return out;
   }
   /** The room filmed last, once `within` pictures in a row were taken in it: then one from outside through a door that shows a face comes first. */
   private out: RoomPlan['ring'] | null = null;
