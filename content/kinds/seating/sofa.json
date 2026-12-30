@@ -154,7 +154,7 @@
     "table": [{ "part": "fill", "field": "cushions", "do": "scale", "axis": "y", "at": { "plump": 1000, "squashed": 350 } }]
   },
   "text": {
-    "card": "A three-seat sofa to sit, lie or perch on; one pushes it, two carry it.",
+    "card": "A three-seat sofa to sit, lie or perch on; one alone pushes it.",
     "furniture": "furniture",
     "couch": "couch",
     "settee": "settee"
