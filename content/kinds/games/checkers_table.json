@@ -82,8 +82,7 @@
       "steps": [{ "step": "rise" }],
       "effects": [
         { "change": "unlink", "link": "dark", "from": "actor", "event": "left_dark" },
-        { "change": "reparent", "what": "actor", "into": "here", "event": "stood_up" },
-        { "change": "set", "field": "phase", "to": "waiting", "event": "waiting_for_players" }
+        { "change": "reparent", "what": "actor", "into": "here", "event": "stood_up" }
       ]
     },
     "leave_light": {
@@ -93,8 +92,7 @@
       "steps": [{ "step": "rise" }],
       "effects": [
         { "change": "unlink", "link": "light", "from": "actor", "event": "left_light" },
-        { "change": "reparent", "what": "actor", "into": "here", "event": "stood_up" },
-        { "change": "set", "field": "phase", "to": "waiting", "event": "waiting_for_players" }
+        { "change": "reparent", "what": "actor", "into": "here", "event": "stood_up" }
       ]
     },
     "pack_up": {

@@ -989,7 +989,11 @@ fn i12211_a_piste_is_new_again_once_the_last_player_has_gone() {
     let (a, b, _) = count();
     assert_eq!((a, b), (1, 0), "a game of its own");
     // The third is there, and then its client is away: within two minutes nothing is wiped, after them all is new.
-    for (here, whole, ticks, left) in [(true, true, 20, 1), (false, false, 2_300, 1), (false, false, 300, 0)] {
+    for (here, whole, ticks, left) in [
+        (true, true, 20, 1),
+        (false, false, 2_300, 1),
+        (false, false, 300, 0),
+    ] {
         let word = answers::Event::Presence(1, vec![(dancer(2), here)], whole);
         run.world.events.send(word).unwrap();
         ran_on(ticks);

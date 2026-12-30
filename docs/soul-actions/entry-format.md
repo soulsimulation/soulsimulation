@@ -1578,7 +1578,7 @@ of its own, and has the same needs and changes as a form:
   |---|---|---|
   | `body_entered` | somebody comes within `within_mm`, once for each who comes; with `at_least`, once as so many are there | `within_mm` 500 to 20000, `at_least` 2 to 100 |
   | `body_left` | the last of those who were that near has gone (0.5 m farther) | `within_mm` |
-  | `unlinked` | the last who was tied to it by one of these links is tied no more, however that came: left, walked off, was away two minutes (whoever sits in a seat of the thing itself keeps it), is gone from the world | `links`: names of its own links |
+  | `unlinked` | the last who was tied to it by one of these links is tied no more, however that came: left, walked off, was away two minutes, is gone from the world | `links`: names of its own links |
   | `gestured` | somebody that near makes this gesture, at it or at nothing | `gesture` (`wave`), `within_mm` |
   | `changed` | a field of its own changes | `field` |
   | `linked_changed` | a field of the thing it is tied to by this link changes, however far that stands | `link`, `field` |
@@ -1651,6 +1651,9 @@ not prove visible contact.
   roles it needs are filled.
 - **open** (`true` or `false`, #6592) says whether a plain `join` may take the role. Left out, it is `true` only for
   an `optional` role, so a game's player roles say `"open": true` for a Soul's client to take one without naming it.
+  Others wait for a seat of a role that is `required` and `open`, so whoever holds one in the thing itself and whose
+  client has been away for two minutes gets up from it, once there is free ground beside it (#12211). Never on a thing
+  that carries who sits in it (`ride`, `vehicle`). Any other seat of the thing itself is kept: a sleeper's, a diner's.
 - **handed** (`{"kinds", "by"}`, #10932) says what an act may offer whoever holds this role, and which role's member
   offers it (`offer`, above). Left out, no act ever offers anything here.
 - **part** (#6592) says what a member does while it holds the role: `{"act", "while", "on_beat", "on", "hands_at"}`. `act` is a form of

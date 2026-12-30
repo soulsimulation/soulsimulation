@@ -285,7 +285,9 @@ fn when(name: &str, w: &Json, entry: &Json) -> Result<Reaction, String> {
                 .map(|(k, _)| k.as_str())
                 .collect();
             let links = list(w, "links");
-            if links.is_empty() || words(links).iter().filter(|l| known.contains(l)).count() != links.len() {
+            if links.is_empty()
+                || words(links).iter().filter(|l| known.contains(l)).count() != links.len()
+            {
                 return Err(format!(
                     "{at}.links: a list of links of this kind: {}",
                     known.join(", ")
@@ -563,11 +565,7 @@ impl Rule<'_> {
             On::Changed => *across || self.kind == other.kind,
             On::Linked(_) => true,
             On::Near(kind, _) => *across || plain(self.kind) == kind,
-            On::Comes(..)
-            | On::Leaves(_)
-            | On::Unlinked(_)
-            | On::Gesture(..)
-            | On::World => false,
+            On::Comes(..) | On::Leaves(_) | On::Unlinked(_) | On::Gesture(..) | On::World => false,
         };
         sees && to.as_ref().is_none_or(|v| on.takes(v))
     }

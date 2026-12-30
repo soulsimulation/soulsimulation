@@ -675,15 +675,25 @@ fn counts_ends(words: &str) -> Json {
         )
     };
     let tie = |change: &str, link: &str, from: &str| {
-        format!(r#"{{ "change": "{change}", "link": "{link}", "from": "{from}", "event": "said" }}"#)
+        format!(
+            r#"{{ "change": "{change}", "link": "{link}", "from": "{from}", "event": "said" }}"#
+        )
     };
     let anyone = r#""anyone""#;
     let forms = [
         act("visit", anyone, &tie("link", "guest", "actor")),
         act("host", anyone, &tie("link", "host", "actor")),
         act("watch", anyone, &tie("link", "watcher", "actor")),
-        act("go", r#"{ "link": "guest" }"#, &tie("unlink", "guest", "actor")),
-        act("stop", r#"{ "link": "host" }"#, &tie("unlink", "host", "actor")),
+        act(
+            "go",
+            r#"{ "link": "guest" }"#,
+            &tie("unlink", "guest", "actor"),
+        ),
+        act(
+            "stop",
+            r#"{ "link": "host" }"#,
+            &tie("unlink", "host", "actor"),
+        ),
         act(
             "close",
             anyone,
@@ -739,8 +749,15 @@ fn i12211_the_last_who_goes_is_one_end_and_only_the_last() {
         }
         value(w, pegs(), N)
     };
-    assert_eq!(does(&mut w, 10, &[(w1(), "test:visit"), (w2(), "test:host")]), 0);
-    assert_eq!(does(&mut w, 30, &[(w1(), "test:go")]), 0, "the host is there");
+    assert_eq!(
+        does(&mut w, 10, &[(w1(), "test:visit"), (w2(), "test:host")]),
+        0
+    );
+    assert_eq!(
+        does(&mut w, 30, &[(w1(), "test:go")]),
+        0,
+        "the host is there"
+    );
     let sent = w.sent;
     w.run.stop();
     let mut w = served(&made, &store, &kinds);
@@ -748,7 +765,11 @@ fn i12211_the_last_who_goes_is_one_end_and_only_the_last() {
     ran_to(&w, 60);
     assert_eq!(value(&w, pegs(), N), 0, "a start is nobody's end");
     assert_eq!(does(&mut w, 70, &[(w1(), "test:watch")]), 0);
-    assert_eq!(does(&mut w, 90, &[(w2(), "test:stop")]), 1, "one looks on: over");
+    assert_eq!(
+        does(&mut w, 90, &[(w2(), "test:stop")]),
+        1,
+        "one looks on: over"
+    );
     let said = ends_said(&w);
     assert_eq!(said.last(), Some(&true), "begun in the tick the tie goes");
     assert_eq!(said.iter().filter(|x| **x).count(), 1, "and only then");
@@ -763,7 +784,11 @@ fn i12211_the_last_who_goes_is_one_end_and_only_the_last() {
     assert_eq!(does(&mut w, 170, &[(w1(), "test:close")]), 3, "one end");
     // One comes in the tick the last goes, in one act and in two, whichever is done first.
     does(&mut w, 190, &[(w1(), "test:visit")]);
-    assert_eq!(does(&mut w, 210, &[(w2(), "test:take_over")]), 3, "another is there");
+    assert_eq!(
+        does(&mut w, 210, &[(w2(), "test:take_over")]),
+        3,
+        "another is there"
+    );
     assert_eq!(
         does(&mut w, 230, &[(w1(), "test:visit"), (w2(), "test:stop")]),
         3
@@ -783,7 +808,11 @@ fn i12211_the_last_who_goes_is_one_end_and_only_the_last() {
     w.run.stop();
     let again = served(&made, &store, &kinds);
     ran_to(&again, 320);
-    assert_eq!(value(&again, pegs(), N), 4, "over a restart with nobody there");
+    assert_eq!(
+        value(&again, pegs(), N),
+        4,
+        "over a restart with nobody there"
+    );
     assert_eq!(lived.tree().timers_on(pegs()).count(), 0, "nothing is due");
     again.run.stop();
 
@@ -906,7 +935,11 @@ fn i12211_who_is_gone_from_the_world_has_gone_and_a_thing_that_is_gone_begins_no
     let mut w = Watched::new();
     assert_eq!(w.tick(vec![ends(190)]), 0, "one, in the first tick");
     let mut w = Watched::new();
-    assert_eq!(w.tick(vec![ends(190), ends(191)]), 1, "both, in the first tick");
+    assert_eq!(
+        w.tick(vec![ends(190), ends(191)]),
+        1,
+        "both, in the first tick"
+    );
 
     // One who comes in the tick the last goes, whichever is written first.
     for comes_first in [true, false] {

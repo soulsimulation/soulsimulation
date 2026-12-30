@@ -118,6 +118,8 @@ pub struct Away {
     since: BTreeMap<Id, Micros>,
     /// When each away Soul next loses the place it keeps, and the Soul.
     due: BTreeSet<(Micros, Id)>,
+    /// When each away Soul that was asked to leave its place is asked again, and the Soul ([`Away::later`]).
+    later: BTreeSet<(Micros, Id)>,
     /// When each away Soul next leaves its activities, and the Soul.
     leaves: BTreeSet<(Micros, Id)>,
     /// This start's first tick, and the newest tick due as it ran. None before.
@@ -140,6 +142,7 @@ impl Away {
             here: BTreeSet::new(),
             since: BTreeMap::new(),
             due: BTreeSet::new(),
+            later: BTreeSet::new(),
             leaves: BTreeSet::new(),
             began: None,
         }
@@ -162,6 +165,7 @@ impl Away {
         let due = souls().map(|(s, t)| (self.place_until(*t), *s)).collect();
         let leaves = souls().map(|(s, t)| (self.member_until(*t), *s)).collect();
         (self.due, self.leaves) = (due, leaves);
+        self.later.clear();
     }
 
     /// A presence frame on gateway connection `conn`: the input to record and apply at the next tick, or `None` when
@@ -243,6 +247,7 @@ impl Away {
             }
         }
         self.due.retain(|(_, s)| self.since.contains_key(s));
+        self.later.retain(|(_, s)| self.since.contains_key(s));
         self.leaves.retain(|(_, s)| self.since.contains_key(s));
     }
 
@@ -324,6 +329,12 @@ impl Away {
         if !self.known {
             return Vec::new();
         }
+        while let Some(&(at, soul)) = self.later.first()
+            && at <= now
+        {
+            self.later.pop_first();
+            self.due.insert((at, soul));
+        }
         let mut out = Vec::new();
         while out.len() < EACH_TICK
             && let Some(&(at, soul)) = self.due.first()
@@ -341,6 +352,14 @@ impl Away {
     pub fn again(&mut self, soul: Id, now: Micros) {
         if self.since.contains_key(&soul) {
             self.due.insert((now + AGAIN, soul));
+        }
+    }
+
+    /// `soul`, still away, was asked to leave its place and may not be able to: asked again [`AGAIN`] after `now` while the
+    /// world runs. Unlike [`Away::again`] it keeps no world awake: there may never be room for it to stand.
+    pub fn later(&mut self, soul: Id, now: Micros) {
+        if self.since.contains_key(&soul) {
+            self.later.insert((now + AGAIN, soul));
         }
     }
 
@@ -567,5 +586,28 @@ mod tests {
         assert_eq!(w.leaving(2 * GONE_AFTER), vec![(b, 0)]);
         assert_eq!(w.gone(2 * GONE_AFTER), vec![(a, 0), (b, 0)]);
         assert_eq!(w.next_due(), None);
+    }
+
+    /// #12211: one asked to leave its place is asked again each [`AGAIN`] while it is away, which keeps no world awake,
+    /// and no more once it is back.
+    #[test]
+    fn i12211_one_who_may_not_get_up_is_asked_again_and_keeps_no_world_awake() {
+        let a = id(1);
+        let mut w = Away::default();
+        let i = w.told(1, vec![(a, false)], true);
+        w.apply(&i.expect("a whole word"), 0);
+        let mut at = GONE_AFTER;
+        for _ in 0..3 {
+            assert_eq!(w.gone(at), vec![(a, 0)]);
+            w.later(a, at);
+            assert!(w.gone(at + AGAIN - 1).is_empty(), "not every tick");
+            assert_eq!(w.next_due(), None, "the world may sleep");
+            at += AGAIN;
+        }
+        let i = w.told(1, vec![(a, true)], false).expect("the gateway's");
+        w.apply(&i, at - 1);
+        assert!(w.gone(at).is_empty(), "back");
+        w.later(a, at);
+        assert!(w.gone(at + AGAIN).is_empty());
     }
 }

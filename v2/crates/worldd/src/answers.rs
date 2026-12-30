@@ -14854,10 +14854,13 @@ impl Clock {
                 && self
                     .forms
                     .still_seated(self.replica.tree(), Some(&*b), body)
-                && self.forms.stands_when_away(body)
+                && self.forms.stands_when_away(self.replica.tree(), body)
             {
                 self.forms.stood_away(body);
                 started.extend(b.stand_away(self.replica.tree(), body));
+                // #12211: with no free ground beside it, or its thing in somebody's hands, it keeps its seat and is
+                // asked again later; once off it, that finds nothing to do.
+                self.away.later(soul, now);
             } else if let Some(body) = body
                 && (self.forms.held_near(self.replica.tree(), Some(&*b), body)
                     || self.forms.held_about(body))
