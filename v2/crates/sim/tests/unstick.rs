@@ -1488,3 +1488,58 @@ fn a_walk_a_long_way_round_is_walked_to_its_end() {
     assert!(log.is_empty(), "never taken for one who is stuck");
     assert!(walked > 70_000_000, "a long way round: {walked} µm");
 }
+
+/// Trial, never lands: what one ask costs in the middle of fifty who stand crowded, and how many step.
+#[test]
+fn i12038_l5_cost() {
+    for (apart, walls) in [(300, false), (300, true), (400, true), (500, true)] {
+        let around = [
+            [-1_500, 1_900, 1_500, 2_200],
+            [-1_500, -2_200, 1_500, -1_900],
+        ];
+        let (t, n) = walled(if walls { &around } else { &around[..0] });
+        let mut s = Scene {
+            name: "fifty crowded",
+            t,
+            c: Runner::new(TICK),
+            l: Ladder::new(),
+            walkers: Vec::new(),
+            refused: Vec::new(),
+        };
+        let g = n["ground"];
+        for k in 0..49i64 {
+            let at = v((k % 7 - 3) * apart * 1000, (k / 7 - 3) * apart * 1000);
+            let b = stand(&s.t, id(500 + k as u64), g, at);
+            s.c.add_body(common::humanoid(), b).expect("a body at rest");
+        }
+        let w = id(524);
+        let goal = v(6_000_000, 0);
+        let (mut own, mut others, mut moved) = (Vec::new(), Vec::new(), 0);
+        for _ in 0..200 {
+            let a = std::time::Instant::now();
+            let _ = s.l.step_back(&mut s.c, &s.t, w, id(10_300), SPEED, goal, None);
+            own.push(a.elapsed().as_micros());
+            if s.c.controller.carried(w) {
+                break;
+            }
+            let a = std::time::Instant::now();
+            moved = (s.l.others_step_back(&mut s.c, &s.t, (w, id(10_300), SPEED), None)).len();
+            others.push(a.elapsed().as_micros());
+            if moved > 0 {
+                break;
+            }
+        }
+        for t in [&mut own, &mut others] {
+            t.sort_unstable();
+        }
+        let mid = |t: &Vec<u128>| t.get(t.len() / 2).copied();
+        println!(
+            "#12038 cost {apart} mm, walls {walls}: asked {} times, {moved} step; own search {:?} us (most {:?}), the others' {:?} us (most {:?})",
+            others.len(),
+            mid(&own),
+            own.last(),
+            mid(&others),
+            others.last()
+        );
+    }
+}
