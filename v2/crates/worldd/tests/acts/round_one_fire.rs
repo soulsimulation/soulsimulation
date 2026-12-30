@@ -31,7 +31,11 @@ const FIRE: [Row; 9] = [
     [-1_767, 937, 700, 200, 297_938, 0, 400],
 ];
 /// The middle of the ground the things stand on, µm.
-const MIDDLE: Vec3 = Vec3::new(-45_000_000, 0, 30_000_000);
+const MIDDLE: Vec3 = Vec3 {
+    x: -45_000_000,
+    y: 0,
+    z: 30_000_000,
+};
 
 /// `x` and `z` mm from the middle.
 fn off(x: i64, z: i64) -> Vec3 {
