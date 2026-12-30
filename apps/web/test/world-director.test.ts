@@ -398,6 +398,33 @@ test('#11377: after the opening on the heart, everybody asleep: two views first,
   }
 });
 
+// #12020: live, Broadcast opened on a Soul who stood there labelled "Asleep" while three others were awake.
+test('#12020: while anybody is awake no Soul the world calls asleep is shown alone, also one who stands; a world with no view shows somebody all the same', () => {
+  const stands=[body('z1',-160,60,'idle'),body('z2',200,-90,'idle'),body('z3',150,150,'idle')],up=body('up',-120,90,'idle'),asleep=new Set(['z1','z2','z3']);
+  const by=(bodies:DirectorInput['bodies'],landmarks=L3,daylight=.8)=>(t:number):DirectorInput=>({bodies,speaking:new Map(),now:t,landmarks,daylight,asleep});
+  for(const daylight of [.8,.05])for(const stories of [false,true])for(let seed=1;seed<=20;seed++){
+    const say=`seed ${seed}, daylight ${daylight}, stories ${stories}`,keys=run(new WorldDirector(seed,{cast:true,stories}),t=>({...by([...stands,up],L3,daylight)(t),...(stories?{stories:[]}:{})}),0,120);
+    assert.equal(keys[0],'soul:up',say);assert.ok(!keys.some(k=>/^soul:z/.test(k)),say+': '+keys);
+  }
+  // one asleep beside the first view is nobody to open an empty town for
+  const beside=new WorldDirector(1,{cast:true});assert.equal(beside.choose(by([body('z1',10,5,'idle'),up])(0))?.key,'soul:up');
+  // whoever falls asleep on screen is not cut away from before the shot's least time
+  const d=new WorldDirector(1,{cast:true}),both=[up,body('z1',-60,130,'idle')],first=(t:number):DirectorInput=>({...by(both)(t),asleep:new Set()});const on=d.choose(first(0))!.key;
+  for(let t=.25;t<MIN_HOLD;t+=.25)assert.equal(d.choose({...first(t),asleep:t<1?new Set():new Set([on.slice(5)])})?.key,on,`${t} s`);
+  assert.ok(new WorldDirector(1).choose(by([...stands,up],[])(0)),'no view: somebody');
+});
+
+// #12020: 45 s and more into a shot of somebody at work, the view that came was only a wish: the tour showed an empty house instead.
+test('#12020: every view that comes while somebody is at something is itself on screen, also one far from them', () => {
+  let views=0;
+  for(let seed=1;seed<=10;seed++){
+    const d=new WorldDirector(seed,{cast:true});let last:unknown=null;
+    for(let t=0;t<240;t+=.25){const c=d.choose({bodies:[body('w',-120,90,'cook'),body('i',-118,91,'idle')],speaking:new Map(),now:t,landmarks:L3,daylight:.8,asleep:new Set()});
+      if(t>20&&c?.kind==='landmark'&&c!==last){views++;assert.equal(c.near,true,`seed ${seed}, ${t} s: ${c.key}`);}last=c;}
+  }
+  assert.ok(views>=10,'views looked at: '+views);
+});
+
 // #11099: the page took most sleepers for awake; told the truth, Broadcast showed nobody by day in a world asleep.
 test('#11099: by day, everybody asleep: a sleeper first and again now and then, never one in the water; somebody awake: as before', () => {
   const far=[body('a',-120,90,'sleep'),body('b',-140,60,'sleep'),body('c',-90,120,'lie')],floater={...body('f',-70,-70,'idle',-2),inWater:true},all=['a','b','c','f'];

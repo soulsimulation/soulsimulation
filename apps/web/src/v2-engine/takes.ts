@@ -7,8 +7,8 @@
 // body is sampled at every tick between its own samples (never past its newest, as the v2 page draws it: no
 // extrapolation), faces the way it moves (the old take's yaw: atan2(dz, dx)), and walks while it moves.
 
-import { playedAt } from './played-at.ts';
-import { heldAt, heldEntriesAt, instrumentOf, postureOf, soloAt, type Held, type Plays, type Seat } from './take-bodies.ts';
+import { playedAt, soloAt } from './played-at.ts';
+import { heldAt, heldEntriesAt, instrumentOf, postureOf, type Held, type Plays, type Seat } from './take-bodies.ts';
 import type { LieIn } from '../../../../mars/viewer/app/engine-view/lie-in.ts';
 import { STAYS, type Hangs } from '../../../../mars/viewer/app/engine-view/hanging.ts';
 import { LYING } from '../../../../mars/viewer/app/engine-view/activity-poses.ts';

@@ -62,6 +62,14 @@ globalThis.fetch = (async (input: string | URL) => {
   return new Response(bytes);
 }) as typeof fetch;
 
+test('#11615: an intent carries bytes as {"hex"}, also none of them: a join with a look and no body', () => {
+  const params = JSON.stringify({ 3: { 23: '{}' }, 4: { hex: '' }, 5: { hex: '0aff' } });
+  const sent = (p: string) => decode(replica.wireIntent(new Uint8Array(16), 1n, 'life:join', 1n, new Uint8Array(), 1n, '', 'Ada', undefined, p), { useMaps: true }) as Map<number, Map<number, unknown>>;
+  const got = sent(params).get(4)!;
+  assert.deepEqual([got.get(3), got.get(4), got.get(5)], [new Map([[23, new TextEncoder().encode('{}')]]), new Uint8Array(), new Uint8Array([10, 255])]);
+  assert.throws(() => sent('{"4":{"hex":"0"}}'), /param-unsupported/);
+});
+
 test('a said sentence, and a name and description, reach the page through the worker in the part of their moment', async () => {
   const sock = join(work, 'w.sock');
   const lineage = 'ab'.repeat(16);

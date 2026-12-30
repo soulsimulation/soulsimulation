@@ -38,7 +38,7 @@
 // S7b is `not measured`, with why.
 // Everything goes to .local/first-day/<UTC stamp>/ (report.md, report.json, shots/, video/, agent/).
 import { spawn } from 'node:child_process';
-import { mkdirSync, mkdtempSync, writeFileSync, appendFileSync, readdirSync, rmSync } from 'node:fs';
+import { copyFileSync, mkdirSync, mkdtempSync, writeFileSync, appendFileSync, readdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { isMain } from '../lib/is-main.mjs';
@@ -47,7 +47,7 @@ import { readJsonl } from '../playtest/lib/jsonl.mjs';
 import { SeatRefused, refusedLine } from '../lib/seat-refusal.mjs';
 import { naiveFolder, walkHome, personEnv, hideSignIn, signInRoute, agentFlags, say, liveSession, contamination, turnSummary, stopAgentProcesses, tally, measureFetches, readBytes, handLog } from './agent.mjs';
 import { pairToApproval } from './pairing.mjs';
-import { openBrowser, watchConsole, pageState, waitLive, shot, publicShot, accountShown, openTimed, readCard, approveCard, thingIds, godConnected, cameraOnThings, clearSide, settingsMissing, thingsOnPage, openGod, closeGod, followSoul } from './page.mjs';
+import { openBrowser, watchConsole, pageState, waitLive, restPage, wayToLive, shot, publicShot, accountShown, openTimed, readCard, approveCard, thingIds, godConnected, cameraOnThings, clearSide, settingsMissing, thingsOnPage, openGod, closeGod, followSoul } from './page.mjs';
 import { checkStep, arrivalChecks, mine, soulClocks, seenDone, placedChecks } from './checks.mjs';
 import { judgeAll } from './judge.mjs';
 import { company } from './company.mjs';
@@ -88,12 +88,20 @@ const def = (id) => ({ ...PLAYBOOK.find((s) => s.id === id) });
  *  bound (a runner's GPU took 16.8 s for Eden). A step's `limitSec` stays its target, a minor check; its still is taken
  *  once Live, never of the loading screen, and a page never Live is not shown to the judge. */
 export const LIVE_BOUND_SEC = LOOK_LIMITS.world;
-/** The checks of a step whose still needs the world Live: `liveSec` (null: never Live within LIVE_BOUND_SEC). */
-export function liveChecks(s, liveSec, severity = 'blocker') {
+/** The checks of a step whose still needs the world Live: `liveSec` (null: never Live within LIVE_BOUND_SEC). `way`: the
+ *  page's own marks on its way there (page.mjs `wayToLive`), told with a check that fails. */
+export function liveChecks(s, liveSec, severity = 'blocker', way = '') {
   if (liveSec == null) s.judged = false;   // the loading screen is not judged by eye
-  return [{ check: 'live', ok: liveSec != null, detail: liveSec != null ? `Live in ${liveSec.toFixed(1)} s` : `not Live in ${LIVE_BOUND_SEC} s`, severity },
-    ...(liveSec != null && s.limitSec ? [{ check: 'live-in-time', ok: liveSec <= s.limitSec, detail: `Live in ${liveSec.toFixed(1)} s (target ${s.limitSec} s)`, severity: 'minor' }] : [])];
+  const more = way ? { more: way } : {};
+  return [{ check: 'live', ok: liveSec != null, detail: liveSec != null ? `Live in ${liveSec.toFixed(1)} s` : `not Live in ${LIVE_BOUND_SEC} s`, severity, ...more },
+    ...(liveSec != null && s.limitSec ? [{ check: 'live-in-time', ok: liveSec <= s.limitSec, detail: `Live in ${liveSec.toFixed(1)} s (target ${s.limitSec} s)`, severity: 'minor', ...more }] : [])];
 }
+
+/** The signed-out steps, filmed in a browser of their own: no account shows in it, so its film may leave the run. */
+export const SIGNED_OUT = ['S1', 'S2', 'S3a'];
+/** Whether that film is kept: one of its steps failed, by eye or by a check of any weight; console errors alone (nearly
+ *  every run has a part of the stream asked for too early) don't keep it. */
+export const keepsFilm = (steps) => steps.some((s) => SIGNED_OUT.includes(s.id) && (s.pass === false || (s.checks ?? []).some((c) => !c.ok && c.check !== 'no-console-errors')));
 
 /** Step 7, one plain ask at a time (`ask(def)`). Someone is near before S7b (#8225): `friend` (company.mjs) comes first,
  *  then the person's camera goes back to their own Soul (`back()`). When it cannot come it leaves at once, and S7b is
@@ -276,7 +284,7 @@ export async function firstDay(opts) {
   for (const d of [shots, agentOut, join(out, 'state')]) mkdirSync(d, { recursive: true });
   const rep = { target: target.site ? target.site : 'local', stamp: opts.stamp, mode, startedAt: new Date().toISOString(), build: opts.build ?? null, steps: [], turns: [], findings: [], videos: [], paths: {}, agent: { transcript: join(agentOut, 'transcript.jsonl') } };
   const steps = rep.steps;
-  let stack = null, worldStack = null, browser = null, soul = null, archiveMade = null, closeSoul = null, retireAtEnd = null, companyLeaves = null, pairCode = null, accountLabel = null;
+  let stack = null, worldStack = null, browser = null, soul = null, archiveMade = null, closeSoul = null, retireAtEnd = null, companyLeaves = null, pairCode = null, accountLabel = null, outFilm = null;
   const transcript = (e) => appendFileSync(rep.agent.transcript, hideSignIn(JSON.stringify(e)) + '\n');
   const agents = [];
   // A naive agent of the person's, one per path: its own home (so `~/.souls` is the walk's, never the tester's), its folder
@@ -385,6 +393,7 @@ export async function firstDay(opts) {
       await keeper.goto(home, { waitUntil: 'domcontentloaded', timeout: 30_000 }).catch(() => {});
       // signed out, the account can make no world (the run stops at its sign-in check below)
       const before = await ownWorlds(keeper).catch((e) => { log(`worlds before the run: ${e.message}`); return null; });
+      await restPage(keeper);
       if (before) {
         archiveMade = endStep(async () => {
           await keeper.goto(home, { waitUntil: 'domcontentloaded', timeout: 30_000 }).catch(() => {});
@@ -398,7 +407,7 @@ export async function firstDay(opts) {
 
     // The Watch path, signed out (a site run's own profile is signed in: its signed-out look is a separate fresh browser)
     let outPage = page, outBrowser = null;
-    if (target.site) { outBrowser = await openBrowser({ out: join(out, 'signed-out'), headed, ownSignals: true }); outPage = await outBrowser.context.newPage(); }
+    if (target.site) { await restPage(page); outBrowser = await openBrowser({ out: join(out, 'signed-out'), headed, ownSignals: true }); outPage = await outBrowser.context.newPage(); }
     const outCon = outPage === page ? con : watchConsole(outPage);
     // S1 home page: tLanding, the first frame that differs from the one before
     let s = def('S1'), n = outCon.errors.length, t0 = Date.now();
@@ -422,12 +431,13 @@ export async function firstDay(opts) {
     else await outPage.goto(worldPage ?? home);
     if (!worldPage) worldPage = outPage.url().replace(/#.*$/, '');
     if (worldLink && target.attach && !outPage.url().startsWith(worldPage.replace(/\/$/, ''))) s.notes = [`the home page's first world link went to ${outPage.url()}, not the world under test`];
-    const liveSec = await waitLive(outPage, LIVE_BOUND_SEC);
-    await sleep(3000);
+    const liveSec = await waitLive(outPage, LIVE_BOUND_SEC), way = await wayToLive(outPage), liveAt = Date.now();
     s.seconds = liveSec ?? `>${LIVE_BOUND_SEC}`;
-    s.shots = [await capture(outPage, 'S2', 'after')];
+    // a world opens on its whole town and the camera then goes to a Soul: one still of each
+    s.shots = [];
+    for (const sec of liveSec == null ? [3] : [3, 10]) { await sleep(Math.max(0, sec * 1000 - (Date.now() - liveAt))); s.shots.push(await capture(outPage, 'S2', `after-${sec}s`)); }
     st = await pageState(outPage);
-    s.checks = [...checkStep(s, { after: st, consoleErrors: outCon.since(n) }), ...liveChecks(s, liveSec),
+    s.checks = [...checkStep(s, { after: st, consoleErrors: outCon.since(n) }), ...liveChecks(s, liveSec, 'blocker', way),
       { check: 'souls-in-world', ok: st.souls.length > 0, detail: `${st.souls.length} Souls in the page's picture`, severity: 'major' }];
     s.consoleErrors = outCon.since(n); steps.push(s);
     worldPage = outPage.url().replace(/#.*$/, '');
@@ -448,7 +458,7 @@ export async function firstDay(opts) {
     await outPage.keyboard.press('Escape').catch(() => {});
     await outPage.locator('button.bring-agent-close').click({ timeout: 1000 }).catch(() => {});
     if (outBrowser) {
-      rep.videos.push(await outPage.video()?.path()); await outBrowser.close();
+      const film = await outPage.video()?.path(); await outBrowser.close(); outFilm = film ?? null;
       // the signed-in person's own page, on the same world
       await page.goto(worldPage).catch(() => {}); await waitLive(page, LIVE_BOUND_SEC); await sleep(3000);
     }
@@ -607,14 +617,14 @@ export async function firstDay(opts) {
       const p3 = await browser.context.newPage(), c3 = watchConsole(p3);
       t0 = Date.now();
       await p3.goto(`${worldPage}#soul/${encodeURIComponent(soul.id)}`).catch(() => {});
-      const live3 = await waitLive(p3, LIVE_BOUND_SEC), t1 = Date.now();
+      const live3 = await waitLive(p3, LIVE_BOUND_SEC), way3 = await wayToLive(p3), t1 = Date.now();
       let on = null;
       for (; live3 != null && Date.now() - t1 < s.limitSec * 1000 + 5000; await sleep(1000)) { const x = await pageState(p3); if (arrivalChecks(x, soul).find((c) => c.check === 'camera-on-soul')?.ok) { on = x; break; } }
       s.seconds = on ? Math.round((Date.now() - t0) / 100) / 10 : `>${s.limitSec}`;
       await sleep(5000);   // the arrival light fades before the person looks
       s.shots = [await capture(p3, 'S6b', 'after')];
       const x3 = on ?? await pageState(p3);
-      s.checks = [...liveChecks(s, live3, 'major'), arrivalChecks(x3, soul).find((c) => c.check === 'camera-on-soul'), { check: 'card-open', ok: x3.card?.name === soul.name, detail: x3.card ? `card: ${x3.card.name}` : 'no card', severity: 'major' }];
+      s.checks = [...liveChecks(s, live3, 'major', way3), arrivalChecks(x3, soul).find((c) => c.check === 'camera-on-soul'), { check: 'card-open', ok: x3.card?.name === soul.name, detail: x3.card ? `card: ${x3.card.name}` : 'no card', severity: 'major' }];
       s.consoleErrors = c3.errors.slice(); steps.push(s);
       rep.videos.push(await p3.video()?.path());
       await p3.close();
@@ -800,6 +810,10 @@ export async function firstDay(opts) {
     toJudge.forEach((x, i) => Object.assign(x, verdicts[i]));
     for (const x of steps) x.pass = x.notMeasured ? null : stepPassed(x);
     rep.passed = steps.filter((x) => x.pass).length;
+    if (outFilm && keepsFilm(steps)) {
+      try { mkdirSync(join(out, 'public'), { recursive: true }); copyFileSync(outFilm, join(out, 'public', 'signed-out.webm')); rep.keptFilm = 'signed-out.webm'; }
+      catch (e) { log(`the signed-out film could not be kept: ${e.message}`); }   // the report is worth more than its film
+    }
     const repro = (x) => `${x.ask ? `Pair a fresh agent from Eden's New Soul prompt, then tell it "${x.ask}" and watch the Soul on the page.` : `Walk the first day to step ${x.id} (${x.title}) on a fresh Eden.`} Rerun: node tools/first-day/first-day.mjs --local${x.id.startsWith('E') ? ` --explore ${x.id}` : ''}`;
     rep.findings = findingsOf(steps, { repro });
     rep.confusing = confusingOf(rep.turns);
