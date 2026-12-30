@@ -33,7 +33,7 @@
           "side_a_4": { "at_mm": [-1000, 0, 700], "yaw_mdeg": 180000 }
         }
       },
-      "howto": { "quiz": "Join a side in front of the board; anyone votes a point to the side that answered right, one vote for each Soul and question, and a vote stands. Then ask_next_question, which anyone sends once there is a vote, opens the vote again; the Soul that asks a question does not vote on it. The first side to 5 wins, and the board says so by itself; a new game clears the count, and ask_next_question opens its first vote." }
+      "howto": { "quiz": "Join a side in front of the board; anyone votes a point to the side that answered right, one vote for each Soul and question, and a vote stands. Then ask_next_question, which anyone sends once there is a vote, opens the vote again; the Soul that asks a question does not vote on it. The first side to 5 wins, and the board says so by itself; a new game clears the count and the votes, so everybody may vote on its first question. When the last player has left, the board is ready for a new game by itself." }
     },
     "side_b": {
       "need": "required",
@@ -98,7 +98,32 @@
         { "change": "set", "field": "side_a_score", "to": 0, "event": "new_game" },
         { "change": "set", "field": "side_b_score", "to": 0, "event": "new_game" },
         { "change": "set", "field": "winner", "to": "none", "event": "new_game" },
-        { "change": "set", "field": "phase", "to": "playing", "event": "new_game" }
+        { "change": "set", "field": "phase", "to": "playing", "event": "new_game" },
+        { "change": "set", "field": "question", "to": 1, "event": "new_game" },
+        { "change": "timer", "form": "clear_the_votes", "after_us": 50000, "event": "new_game" }
+      ]
+    },
+    "clear_the_votes": {
+      "who": "world",
+      "starts": "timer",
+      "needs": [],
+      "steps": [],
+      "effects": [
+        { "change": "unlink", "link": "voter", "from": "all", "event": "votes_cleared" },
+        { "change": "unlink", "link": "asker", "from": "all", "event": "asker_done" }
+      ]
+    }
+  },
+  "reactions": {
+    "everybody_left": {
+      "when": { "on": "unlinked", "links": ["side_a", "side_b"] },
+      "do": [
+        { "change": "set", "field": "side_a_score", "to": 0, "event": "new_game" },
+        { "change": "set", "field": "side_b_score", "to": 0, "event": "new_game" },
+        { "change": "set", "field": "winner", "to": "none", "event": "new_game" },
+        { "change": "set", "field": "phase", "to": "playing", "event": "new_game" },
+        { "change": "set", "field": "question", "to": 1, "event": "new_game" },
+        { "change": "timer", "form": "clear_the_votes", "after_us": 50000, "event": "new_game" }
       ]
     }
   },
