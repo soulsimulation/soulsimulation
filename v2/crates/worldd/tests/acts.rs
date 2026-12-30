@@ -2181,6 +2181,8 @@ mod hands_full;
 mod held_by_another;
 #[path = "acts/held_select.rs"]
 mod held_select;
+#[path = "acts/held_word.rs"]
+mod held_word;
 #[path = "acts/hemmed_in_swing.rs"]
 mod hemmed_in_swing;
 #[path = "acts/hosted_stand.rs"]
