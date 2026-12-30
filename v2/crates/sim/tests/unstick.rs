@@ -1255,7 +1255,10 @@ fn i11875_a_door_with_a_doorstep_lies_level_and_a_stair_does_not() {
         let hall = common::hall(&[(0, 900)]);
         let floor = r#""floors": [{"level": 0, "y": 0,"#;
         assert!(hall.contains(floor), "the hall's floor");
-        let raised = hall.replace(floor, &floor.replace(r#""y": 0"#, &format!(r#""y": {step}"#)));
+        let raised = hall.replace(
+            floor,
+            &floor.replace(r#""y": 0"#, &format!(r#""y": {step}"#)),
+        );
         let (t, _) = common::town_of(import_eden::load(&raised).unwrap(), b"souls/unstick-test/1");
         let doors: Vec<_> = t.buildings.iter().flat_map(|b| b.links.iter()).collect();
         assert!(!doors.is_empty(), "{step} mm: the hall's door");
