@@ -58,5 +58,5 @@
       { "do": "sound", "sound": "tune", "field": "playing", "at": { "true": 700, "false": 0 }, "tune_from": "tune", "link": "seated_player", "reach_mm": 24000 } ]
   },
   "text": { "end_the_tune_first": "end the tune first", "already_playing": "the band is playing already", "not_playing": "the band is not playing", "call_a_tune_first": "call a tune first",
-    "hands_empty_for_the_guitar": "you hold something already: a guitar takes both hands", "no_guitar_left": "both guitars are out: one is back when its player leaves", "leave_gives_it_back": "you play: leave the band, and the guitar goes back with you" }
+    "hands_empty_for_the_guitar": "you hold something already: a guitar takes both hands", "no_guitar_left": "both guitars are out: one is back when its player leaves, or when somebody brings it back", "leave_gives_it_back": "you play: leave the band, and the guitar goes back with you" }
 }
