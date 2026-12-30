@@ -9,6 +9,7 @@ import { hearLeftOut, loudCopy, marked, ofDrawing, withLeft } from './src/v2-eng
 import { strikesOf } from './src/gen-mesh/struck.ts';
 import { kindDef } from './src/v2-engine/creator-kinds.ts';
 import { rideFacts, turningParts } from './src/v2-engine/seat-turns.ts';
+import { rolesIn, Together, joinedAt, type Joined } from './src/v2-engine/source/acts-together.ts';
 
 // #8653: 145 kinds declare the one point a hand holds them by; the page's copy dropped it, so a hand went to a thing's foot
 // and the thing was drawn its grip's height inside the table it was taken from or put on.
@@ -39,6 +40,21 @@ test('#10093: what an entry says of its ride goes with its looks', () => {
     assert.deepEqual(looks[e.kind].ride, e.ride && JSON.parse(JSON.stringify({ ground: e.ride.ground, returns: e.ride.returns, stops: e.ride.stops, ...(e.ride.seats?.length ? { seats_mm: e.ride.seats.map((s) => e.slots![s].at_mm) } : {}) })), e.kind);
     for (const s of e.ride?.stops ?? []) assert.deepEqual(looks[e.kind].points?.[s], e.points![s], `${e.kind}: where its stop ${s} is`); if (e.ride) rides.push(e.kind); }
   assert.ok(rides.length >= 4 && rides.includes('eden:open_bus'), `the rides: ${rides}`);
+});
+
+test('#12191: who has a role at a thing goes with its looks, so that a real band, party or card table is one act on the page', () => {
+  const plugin = kindBounds(), emitted = new Map<string, string>(), read: string[] = [];
+  const context = { addWatchFile(f: string) { read.push(f); }, emitFile(a: { name: string; source: string }) { emitted.set(a.name, a.source); return a.name; } };
+  (plugin.configResolved as (c: { command: string }) => void)({ command: 'build' });
+  (plugin.transform as (this: typeof context, code: string, id: string) => unknown).call(context, '', '/src/v2-engine/source/kind-bounds.ts');
+  const looks = JSON.parse(emitted.get('kind-looks.json')!) as Record<string, object>, shared: string[] = [];
+  for (const f of read) { const e = JSON.parse(readFileSync(f, 'utf8')) as { kind: string; roles?: object; links?: Record<string, { most?: number }> }; if (!looks[e.kind]) continue;
+    const roles = Object.keys(e.roles ?? {}).filter((k) => e.links?.[k]); if (roles.reduce((n, k) => n + (e.links![k]!.most ?? 2), 0) < 2) continue; shared.push(e.kind);
+    for (const [a, b] of roles.length > 1 ? roles.map((r, i) => [r, roles[(i + 1) % roles.length]!]) : [[roles[0]!, roles[0]!]]) {
+      const together = new Together((kind) => (looks[kind] ? new TextEncoder().encode(JSON.stringify(looks[kind])) : undefined)), tracks = new Map(['x', 'y', 'z'].map((id) => [id, { node: null } as { node: null; joined?: Joined[] }]));
+      together.see({ id: 't', kind: e.kind, links: [[`${e.kind.split(':')[0]}:${a}@1`, 'x'], [`${e.kind.split(':')[0]}:${b}`, 'y'], ['souls:reserves', 'z']] }); together.observe(1, tracks);
+      assert.deepEqual([...tracks.values()].map((t) => joinedAt(t.joined, 1)), ['t', 't', null], `${e.kind}: ${a} and ${b}`); } }
+  for (const k of ['eden:band', 'eden:party', 'eden:card_table', 'eden:dance_floor', 'eden:piano', 'eden:tennis_court']) assert.ok(shared.includes(k), k);
 });
 
 test('#10758: from which place a thing is driven goes with its looks', () => {
@@ -169,7 +185,7 @@ test('what the page reads of an entry is the same in the build\'s copy of it', (
   };
   const readers: Record<string, (e: Entry) => unknown> = { drawn, strikes: (e) => strikesOf(e as never), front: (e) => thingFront(e as never, 0), ride: (e) => rideFacts(e as never),
     turning: (e) => { const t = turningParts(e as never); return t && { ...t, parts: [...t.parts] }; },
-    drive: (e) => typeof e.vehicle?.drive === 'string', moved: (e) => movedLook(e.kind, new TextEncoder().encode(JSON.stringify(e))).size_mm, grips: (e) => points(e, 'grip'), contacts: (e) => points(e, 'contact') };
+    drive: (e) => typeof e.vehicle?.drive === 'string', moved: (e) => movedLook(e.kind, new TextEncoder().encode(JSON.stringify(e))).size_mm, grips: (e) => points(e, 'grip'), contacts: (e) => points(e, 'contact'), roles: (e) => rolesIn(e) };
   const looks = JSON.parse(emitted.get('kind-looks.json')!) as Record<string, Entry>, lost: Record<string, string[]> = {};
   for (const f of read) { const e = JSON.parse(readFileSync(f, 'utf8')) as Entry, copy = looks[e.kind]; if (!copy) continue;
     for (const [name, ask] of Object.entries(readers)) if (JSON.stringify(ask(e)) !== JSON.stringify(ask(copy))) (lost[name] ??= []).push(e.kind); }
@@ -191,7 +207,7 @@ test('whatever reads the build\'s copy of an entry is among the readers asked ab
   const src = new URL('./src/', import.meta.url), found: Record<string, number> = {};
   for (const f of readdirSync(src, { recursive: true }) as string[]) { if (!/(?<!\.test)\.tsx?$/.test(f)) continue;
     const n = readFileSync(new URL(f, src), 'utf8').match(/\bkindEntry\(/g)?.length; if (n) found[f] = n; }
-  assert.deepEqual(found, { 'LiveWorld.tsx': 1 /* front */, 'camera/world-facts.ts': 2 /* tune, strikes */, 'v2-engine/bridge.ts': 5 /* contacts and grips, ride, drive, moved; whether there is one (#11542) */, 'v2-engine/creator-kinds.ts': 4 /* drawn, three times (its own; a stand without its thing, #11483; for a scene's own copy, #12009); whether there is one (#11542) */, 'v2-engine/struck-then.ts': 1 /* strikes */ },
+  assert.deepEqual(found, { 'LiveWorld.tsx': 1 /* front */, 'camera/world-facts.ts': 2 /* tune, strikes */, 'v2-engine/bridge.ts': 6 /* contacts and grips, ride, drive, moved, roles; whether there is one (#11542) */, 'v2-engine/creator-kinds.ts': 4 /* drawn, three times (its own; a stand without its thing, #11483; for a scene's own copy, #12009); whether there is one (#11542) */, 'v2-engine/struck-then.ts': 1 /* strikes */ },
     'a new one goes into `readers` of the test above, then here');
 });
 

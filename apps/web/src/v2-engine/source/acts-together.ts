@@ -17,11 +17,15 @@ export function crewPairs(v: unknown): (string | null)[][] | undefined {
   try { return v.map((pair) => { if (!Array.isArray(pair) || pair.length !== 2) throw Error('pair'); return pair.map((id) => (Array.isArray(id) ? nativeId(id) : null)); }); } catch { return undefined; }
 }
 
+/** The names of the roles a kind's entry gives, in a creator's own whole entry and in the build's short copy of the library's (vite.config.ts). */
+export const rolesIn = (entry: { roles?: unknown }): string[] => Object.keys((entry.roles ?? {}) as object);
+
 export class Together {
   private readonly acts = new Map<string, Act>();
   private readonly roles = new Map<string, ReadonlySet<string>>();
-  /** `entryOf`: a kind's own record, as the page has it. */
-  constructor(private readonly entryOf: (kind: string) => Uint8Array | undefined) {}
+  /** A kind's own record, as the page has it. */
+  private readonly entryOf: (kind: string) => Uint8Array | undefined;
+  constructor(entryOf: (kind: string) => Uint8Array | undefined) { this.entryOf = entryOf; }
   /** (A talk is judged by its lines, not by who is in it.) A kind's record may come anew: its roles are read again. */
   see(n: Act & { defines?: string }): void {
     if (n.defines) this.roles.delete(n.defines);
@@ -31,7 +35,7 @@ export class Together {
   /** The names of the roles a kind's entry gives; asked for until the entry is there (it can come after the thing). */
   private rolesOf(kind: string): ReadonlySet<string> | undefined {
     let roles = this.roles.get(kind); const bytes = roles ? undefined : this.entryOf(kind); if (!bytes) return roles;
-    try { roles = new Set(Object.keys((JSON.parse(new TextDecoder().decode(bytes)) as { roles?: object }).roles ?? {})); } catch { roles = new Set(); /* a malformed entry has none */ }
+    try { roles = new Set(rolesIn(JSON.parse(new TextDecoder().decode(bytes)))); } catch { roles = new Set(); /* a malformed entry has none */ }
     this.roles.set(kind, roles); return roles;
   }
   /** What each body is in from `at` on; an act comes before a thing's role (who hugs at the card table hugs). */
