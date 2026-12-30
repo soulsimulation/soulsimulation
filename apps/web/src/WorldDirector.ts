@@ -80,7 +80,9 @@ export type DirectorInput = {
 export type SubjectChoice = { kind: 'subjects'; key: string; label: string; score: number; focus: string; members: string[]; phase: string; twoShot: boolean;
   tier?: 1 | 2 | 3 | 4; why?: string; story?: Story;
   /** #6507: these Souls were on screen in the last MEMORY seconds and are back (the planner opens clearly unlike). */
-  returning?: true };
+  returning?: true;
+  /** #12191: of an act: who is at it, and everybody of it who is there; `members` are at most ACT_CAST of them. */
+  act?: { busy: string[]; here: string[] } };
 /** #6507: one shot as the rundown closed it, on the director's clock: its choice's key, its Souls (the subject first),
  *  start and end, scale (A/W/M/C), move, view id (a town view) and 20 m place, tier and whether a Soul of the viewer's
  *  was in it. */
@@ -97,8 +99,8 @@ export class Memory {
 export type LandmarkChoice = { kind: 'landmark'; key: string; label: string; score: number; landmark: Landmark; since: number; bridge?: true; near?: true };
 export type DirectorChoice = SubjectChoice | LandmarkChoice;
 
-/** #12191, seconds: a Soul who is here and was not on screen for the first has a turn; the second lies between two such turns. */
-export const PASSED_OVER = 400, PASSED_EVERY = 45;
+/** #12191, seconds: a Soul who is here and was not on screen for the first has a turn; the second lies from one such turn to the next: a tenth of the time at most. */
+export const PASSED_OVER = 300, PASSED_EVERY = 80;
 /** DIRECTOR2: never two cuts within MIN_CUT seconds; an event is "fresh" (worth a visit) for FRESH seconds; arrivals score for ARRIVAL. */
 export const MIN_CUT = 6, FRESH = 10, ARRIVAL = 12, PAIR_LINGER = MIN_CUT;
 export const MIN_HOLD = 8, CONVERSATION_MIN_HOLD = 12, MAX_HOLD = 24, CONVERSATION_MAX_HOLD = 36, LANDMARK_HOLD = 14, DULL_HOLD = 8, OPENING = 7;
@@ -283,9 +285,10 @@ export function candidates(input: DirectorInput): SubjectChoice[] {
     const mid = (k: 0 | 2) => { const v = all.map(b => b.p[k]).sort((x, y) => x - y), h = v.length >> 1; return v.length % 2 ? v[h] : (v[h - 1] + v[h]) / 2; };
     const mx = mid(0), mz = mid(2), here = all.filter(b => Math.hypot(b.p[0] - mx, b.p[2] - mz) <= ACT_WITHIN).sort((a, b) => a.id < b.id ? -1 : 1), busy = here.filter(atIt);
     if (here.length < 2 || !busy.length) continue;
-    const cast = (busy.length > 1 ? busy : [busy[0], ...here.filter(b => b !== busy[0]).sort((a, b) => flat(a.p, busy[0].p) - flat(b.p, busy[0].p))]).slice(0, ACT_CAST).map(b => b.id), two = cast.length === 2;
-    cast.forEach(id => inConversation.add(id));
-    out.push({ kind: 'subjects', key: (two ? 'pair:' : 'game:') + act, label: 'together', score: 8.5 + .3 * (cast.length - 2), focus: cast[0], members: cast, phase: 'working', twoShot: two, tier: 1 });
+    const cast = (busy.length > 1 ? busy : [busy[0], ...here.filter(b => b !== busy[0]).sort((a, b) => flat(a.p, busy[0].p) - flat(b.p, busy[0].p))]).slice(0, ACT_CAST).map(b => b.id);
+    [...cast, ...busy.map(b => b.id)].forEach(id => inConversation.add(id));
+    // (the key is the act's own: it stays the same while they take turns at it)
+    out.push({ kind: 'subjects', key: (all.length === 2 ? 'pair:' : 'game:') + act, label: 'together', score: 8.5 + .3 * Math.max(0, Math.min(busy.length, ACT_CAST) - 2), focus: cast[0], members: cast, phase: 'working', twoShot: cast.length === 2, tier: 1, act: { busy: busy.map(b => b.id), here: here.map(b => b.id) } });
   }
   // Someone riding (in a carrier's basket, from boarding) and someone who just arrived are events of their own.
   for (const b of bodies) {
@@ -603,6 +606,7 @@ export class WorldDirector {
     const raw = candidates({ ...input, arrivals: input.arrivals ?? (input.stories ? new Map() : this.arrivals(input)) });
     // (#10945: nor is a ride nobody is seen on, while there is anything else)
     if (input.shut?.size) { const open = raw.filter(c => !(c.key.startsWith('ride:') && input.shut!.has(c.focus))); if (open.length || views.length) raw.splice(0, raw.length, ...open); }
+    for (const c of raw) if (c.act) this.castAct(c, c.act, now);
     this.normalizeTalk(raw); this.offered = [...raw];
     // (#10945: nor is a Soul asleep alone)
     // (#12020: nor, by the world's word, while anybody is awake; a shot that runs keeps its least time)
@@ -678,6 +682,7 @@ export class WorldDirector {
         if (choice.kind === 'subjects' && this.atItAt.has(choice.focus)) for (const k of ['soul:', 'group:']) this.cooling.set(k + m, now + COOLDOWN);
       }
       this.lastCut = now; this.noise.clear();
+      if (turn) { this.passed = { id: turn.focus, at: now }; this.breath = null; } // (#12191: it counts once it is on screen, not while a line is still heard out)
     }
     this.line.done();
     // (over from one at work to another who is in the picture already: from another side)
@@ -1128,20 +1133,31 @@ export class WorldDirector {
   /** When each was refused last. */
   private refusedFrom = new Map<string, number>();
   /** #6507: a drawn candidate, marked as a waiver of `waived` or as a return of Souls shown in the memory. */
-  /** #12191: of the Souls who are here and were not on screen for PASSED_OVER s, alone or with others, the one it is longest for. */
+  /** #12191: since when a Soul who is here has not been on screen, alone or with others (at first: since it is here). */
+  private unseen(id: string, now: number): number { return Math.max(this.shown.subject.get(id) ?? -Infinity, this.seen.get(id)?.[2] ?? now); }
+  /** #12191: which of an act's Souls are in the picture where they are more than fit: those not on screen for longest, one who is alone at it always.
+   *  While they are on screen they stay, and who begins comes in while there is room. */
+  private castAct(c: SubjectChoice, act: { busy: string[]; here: string[] }, now: number) {
+    const cur = this.current, on = cur?.kind === 'subjects' && cur.key === c.key ? cur.members.filter(id => act.here.includes(id)) : [], alone = act.busy.length === 1;
+    const first = on.length > 1 ? on : alone ? [act.busy[0]] : [], near = (id: string) => { const k = c.members.indexOf(id); return k < 0 ? ACT_CAST : k; };
+    const more = (alone ? on.length > 1 ? [] : act.here : act.busy).filter(id => !first.includes(id)).sort((a, b) => this.unseen(a, now) - this.unseen(b, now) || near(a) - near(b));
+    c.members = [...first, ...more].slice(0, ACT_CAST); c.twoShot = c.members.length === 2;
+    c.focus = alone && c.members.includes(act.busy[0]) ? act.busy[0] : on.length > 1 && c.members.includes((cur as SubjectChoice).focus) ? (cur as SubjectChoice).focus : c.members[0];
+  }
+  /** #12191: the last Soul that had a turn after it was not on screen for PASSED_OVER s, and since when. */
   private passed: { id: string; at: number } = { id: '', at: -Infinity };
-  /** That Soul's turn: MIN_HOLD s in place of the next choice, one such turn in PASSED_EVERY s at most; not in the middle of Souls together, nor in place of
-   *  something that has just begun. Also while others are busy, who only stands, sits or walks (the draw leaves those out). */
+  /** Such a turn, of the one it is longest for: MIN_HOLD s in place of the next choice, one in PASSED_EVERY s at most; not in the middle of Souls together, nor in
+   *  place of something that has just begun. Where many wait, first who is at something, then who walks. Also while others are busy, who only stands, sits or walks (the draw leaves those out). */
   private passedOver(input: DirectorInput, next: DirectorChoice | null, floor: 'only' | 'away' | null): SubjectChoice | null {
     const now = input.now, cur = this.current, held = now - this.shownAt, cut = now - Math.max(this.lastCut, this.screenCut);
     if (!this.cast || cur?.kind !== 'subjects' || floor === 'only' || next?.kind === 'subjects' && EVENT.test(next.key) && next.key !== cur.key && this.fresh(next, now)) return null;
-    const here = (this.offered ?? []).filter(c => c.key === 'soul:' + c.focus && !this.banned.has(c.key) && this.refusedUntil(c) <= now);
+    const here = (this.offered ?? []).filter(c => (c.key === 'soul:' + c.focus || c.key === 'group:' + c.focus) && !this.banned.has(c.key) && this.refusedUntil(c) <= now);
     if (cur.focus === this.passed.id && held < MIN_HOLD) return here.find(c => c.key === cur.key) ?? null;
     if (cur.tier != null && next?.key === cur.key || held < MIN_HOLD || cut < MIN_CUT || now - this.passed.at < PASSED_EVERY) return null;
-    const since = (c: SubjectChoice) => Math.max(this.shown.subject.get(c.focus) ?? -Infinity, this.seen.get(c.focus)?.[2] ?? now);
-    const to = here.filter(c => now - since(c) >= PASSED_OVER && input.bodies.some(b => b.id === c.focus && isUp(b, input))).sort((a, b) => since(a) - since(b) || a.key.localeCompare(b.key))[0] ?? null;
-    if (to) { this.passed = { id: to.focus, at: now }; this.breath = null; }
-    return to;
+    const waits = here.filter(c => now - Math.max(this.unseen(c.focus, now), this.refusedFrom.get(c.focus) ?? -Infinity) >= PASSED_OVER && input.bodies.some(b => b.id === c.focus && isUp(b, input)));
+    // (no more of them than have a turn in ten minutes: it goes by how long they wait alone)
+    const few = waits.length <= 600 / PASSED_EVERY, rank = (c: SubjectChoice) => (few || this.atItAt.has(c.focus) ? 0 : this.walker(input, c.focus) ? 1 : 2);
+    return waits.sort((a, b) => rank(a) - rank(b) || this.unseen(a.focus, now) - this.unseen(b.focus, now) || a.key.localeCompare(b.key))[0] ?? null;
   }
   private marked(c: SubjectChoice | null, waived: number, now: number): SubjectChoice | null {
     if (!c || c.key === this.current?.key) return c;

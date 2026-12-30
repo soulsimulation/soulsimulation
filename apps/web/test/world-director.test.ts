@@ -965,3 +965,25 @@ test('#12191: among ten busy Souls two who do something together get three times
   }
   assert.ok(both>=3*read&&read>0,`${both} against ${read}`);
 });
+
+test('#12191: a turn counts once it is on screen, not while a line is heard out; and who is in a crowd has one too', () => {
+  const busy=[body('reader',60,0,'read'),body('writer',-60,30,'write'),body('gardener',0,80,'garden')].map(b=>({...b,acts:true})),longest=(idle:ReturnType<typeof body>[],lines:boolean)=>{
+    const d=new WorldDirector(3,{cast:true}),last=new Map<string,number>();let worst=0;
+    for(let t=0;t<1800;t+=.25){const c=d.choose({bodies:[...busy,...idle],speaking:new Map(),now:1000+t,landmarks:L,...(lines?{saying:new Map(busy.map(b=>[b.id,1000+Math.floor(t/12)*12] as const))}:{})} as DirectorInput);
+      for(const b of idle){if(c?.kind==='subjects'&&c.members.includes(b.id))last.set(b.id,t);worst=Math.max(worst,t-(last.get(b.id)??0));}}
+    return worst;};
+  assert.ok(longest([0,1,2,3].map(i=>body('i'+i,-90+i*20,-60)),true)<=600,'lines all the time');
+  assert.ok(longest([0,1,2,3].map(i=>body('i'+i,-90+i,-60)),false)<=600,'in a crowd');
+});
+
+test('#12191: more than fit are at one act: every shot has those not seen for longest, a speaker always; one key while they take turns at it', () => {
+  const others=[body('reader',60,0,'read'),body('writer',-60,30,'write')].map(b=>({...b,acts:true}));
+  const film=(n:number,at:(i:number,t:number)=>boolean)=>{const d=new WorldDirector(2,{cast:true}),seen=new Map<string,number>(),keys=new Set<string>();let shot='',same=0,changed=0,with0=0,shots=0;
+    for(let t=0;t<900;t+=.25){const c=d.choose({bodies:[...others,...joined('x',...Array.from({length:n},(_,i)=>body('p'+i,i%5,Math.floor(i/5),at(i,t)?'own-loop:3':'sit')))].map(b=>({...b,acts:b.activity!=='sit'})),speaking:new Map(),now:1000+t,landmarks:L});
+      if(c?.kind!=='subjects'||!/^(pair|game):/.test(c.key)){shot='';continue;}
+      keys.add(c.key);for(const m of c.members)seen.set(m,t);const now=c.members.join();if(!shot)shots++,with0+=+c.members.includes('p0');else shot===now?same++:changed++;shot=now;}
+    return {seen:seen.size,keys:[...keys],same,changed,with0,shots};};
+  const dance=film(20,()=>true),lecture=film(20,i=>i===0),meal=film(12,(i,t)=>(t+i*17)%60<10);
+  assert.equal(dance.seen,20);assert.equal(dance.changed,0,'nobody is exchanged while they are on screen');
+  assert.equal(lecture.seen,20);assert.equal(lecture.with0,lecture.shots);assert.deepEqual(meal.keys,['game:x']);
+});
