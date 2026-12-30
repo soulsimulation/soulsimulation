@@ -2144,7 +2144,8 @@ An entry that passes may also have `warnings`, of the same shape: true of a corr
 (`WARNINGS`). **`place-names-larger`** names a slot whose `kinds` include one larger than its `fits_mm`.
 **`place-holds-one`** names a place for several bodies (`most`) on a thing taller than a body reaches (2060 mm) with no
 `fits_mm`: a gondola of a big wheel is not the wheel's whole box, so without a room of its own it lets one in. The room is
-centred on the place's point, where the first one sits, and each of the others takes 560 mm beside it.
+centred on the place's point, where the first one sits, and the next one sits 560 mm beside it: two side by side need
+1680 mm across and 560 deep (`[1680, 1200, 560]`).
 **`slot-renumbered`** names a kind whose slots a release did renumber (the band, below).
 **`stands-still`** names an act that leaves a Soul standing for ten seconds or more with no move of its own: everybody
 sees it do nothing. Give the time to a move that lasts (`craft` with `for_s`, at a contact point), and end with a short

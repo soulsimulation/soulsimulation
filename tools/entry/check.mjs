@@ -396,7 +396,7 @@ export function holdsOne(entry) {
   return Object.entries(entry.slots ?? {}).filter(([, s]) => s.admits === 'body' && s.most > 1 && s.fits_mm === undefined).map(([name, s]) => ({
     rule: 'place-holds-one', form: null, field: 'slots', path: `slots.${name}.fits_mm`,
     reason: `"${name}" says it holds ${s.most}, but the world lets one in: it is on a thing taller than a body reaches and states no room of its own`,
-    fix: `state "fits_mm": [width, height, depth], the room round its point; each of the ${s.most} takes 560 x 560 mm of it`,
+    fix: `state "fits_mm": [width, height, depth], the room round its point, where the first one sits; two side by side need 1680 mm across and 560 deep`,
   }));
 }
 
