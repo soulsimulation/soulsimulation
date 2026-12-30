@@ -17,7 +17,9 @@ import { V2Bridge } from '../src/v2-engine/bridge.ts';
 import { seededLooksReady } from '../src/v2-engine/take-bodies.ts';
 import { TICK_US } from '../src/v2-engine/takes.ts';
 
-const Q = 2 ** 30, T0 = 1_000_000_000_000, PART = 500_000, START = 3, END = 7, GAP = .6;
+const Q = 2 ** 30, T0 = 1_000_000_000_000, PART = 500_000, START = 3, END = 7;
+/** How far apart the two stand, m: who dances as the entry of the partner dance says, who holds a hand as ever. */
+const APART = JSON.parse(readFileSync(new URL('../../../content/kinds/together/partner_dance.json', import.meta.url), 'utf8')).roles.other.places.row_mm / 1000, HELD = .6;
 /** The most a palm goes in 1/60 s (m): an arm coming down from the head into the dance, as in a dance alone. A cut was .38 to .64. */
 const MOST = .15;
 /** How much farther than in the picture before or after it (m): a sweep grows by 2 cm at most from one to the next. */
@@ -30,7 +32,7 @@ const us = (t: number) => T0 + Math.round(t * 1e6), turned = (rad: number) => [M
 /** Two, face to face, who do `move` from START to END, as the page's windows say it. */
 function windows(ids: [string, string], move: string, pair: boolean): { fromTick: number; toTick: number; take: Take }[] {
   const place = { id: 'w.0', kind: 'souls:place@1', parent: null, slot: null, pos: [0, 0, 0], rot: turned(0), at: null };
-  const body = (i: number) => ({ ...place, id: ids[i], kind: 'souls:body@1', soul: 'soul-' + i, name: 'N' + i, rot: turned(i ? Math.PI / 2 : -Math.PI / 2), pos: [0, 0, i * GAP * 1e6], parent: 'w.0' });
+  const body = (i: number) => ({ ...place, id: ids[i], kind: 'souls:body@1', soul: 'soul-' + i, name: 'N' + i, rot: turned(i ? Math.PI / 2 : -Math.PI / 2), pos: [0, 0, i * Math.round((move.endsWith('dance_hand_in_hand') ? APART : HELD) * 1e6)], parent: 'w.0' });
   const bridge = new V2Bridge({ rulesVersion: 'dance/1' }, undefined, 10), got = new Map<number, { fromTick: number; toTick: number; take: Take }>();
   bridge.receive({ t: 'snapshot', s: { nodes: [place, body(0), body(1)], removed: [] } } as never);
   for (let n = 0; n * PART < (END + 5) * 1e6; n++) {

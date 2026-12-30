@@ -220,7 +220,7 @@ fn ring() -> ActivityKind {
 }
 
 /// #6491: content's partner dance (`together/partner_dance.json`) as `serve::activity_kinds` reads it: a lead and up
-/// to eleven others standing in pairs 0.8 m apart, facing partners 0.6 m away, each dancing on the beat, its partner's hand in its own.
+/// to eleven others standing in pairs 0.8 m apart, facing partners 0.68 m away, each dancing on the beat, its partner's hand in its own.
 fn pairs() -> ActivityKind {
     let mut k = others(ActivityKind {
         most: 12,
@@ -231,7 +231,7 @@ fn pairs() -> ActivityKind {
     k.roles[1].shape = Some(replica::arrange::Arrange {
         shape: replica::arrange::Shape::Pairs,
         apart: Some(800_000),
-        row: Some(600_000),
+        row: Some(680_000),
         facing: replica::arrange::Facing::Partner,
     });
     k
@@ -3582,7 +3582,7 @@ fn i6481_a1_twelve_stand_on_one_ring_and_it_closes_when_four_leave() {
 }
 
 /// #6491 A1 and A2 on a served world: Soul 1 offers the partner dance to Souls 2, 3 and 4, who accept. They stand as
-/// two pairs (1 and 2, 3 and 4, in joining order), partners 0.6 m apart facing each other, and each pair on one beat holds
+/// two pairs (1 and 2, 3 and 4, in joining order), partners 0.68 m apart facing each other, and each pair on one beat holds
 /// its partner's hand (its held move aimed at its partner). Soul 4 leaves: Soul 3's hand is let go at once, Souls 1
 /// and 2 hold on, and Soul 3 stays a member where it stands. Soul 4 walks off and joins again: it walks to the free
 /// place facing Soul 3 and the two hold hands.
@@ -3604,7 +3604,7 @@ fn i6491_two_facing_pairs_hold_hands_and_one_left_waits_for_the_next_to_join() {
             "i6491: Souls {a} and {b} {d} µm apart, off each other by {oa:.1} and {ob:.1} degrees"
         );
         assert!(
-            (d - 600_000).abs() <= 100_000,
+            (d - 680_000).abs() <= 20_000,
             "Souls {a} and {b}: {d} µm apart"
         );
         assert!(

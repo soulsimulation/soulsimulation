@@ -16,6 +16,8 @@ import {HumanoidKit} from '../src/humanoid/compose.ts';
 const RIGS=(process.env.HG_RIGS??'casual,wire-casual,wire-punk,wire-woman,kit-masc,kit-fem').split(',');
 
 const DT=.05;
+/** How far apart the partner dance's entry stands its two, m. */
+const ROW=JSON.parse(readFileSync(new URL('../../../content/kinds/together/partner_dance.json',import.meta.url),'utf8')).roles.other.places.row_mm/1000;
 const tpls:Record<string,Template>={};
 /** A GLB with its textures stripped (node has no image decoder). */
 async function glb(file:string){
@@ -76,7 +78,7 @@ for(const rig of RIGS)test(`holding hands (${rig}): palms meet palm to palm betw
 /** How straight a hand lies: from its wrist to its middle fingertip, as a part of the way along the bones; null where a rig has no fingers. */
 const fingersOf=(v:HumanViews,id:string,side:'left'|'right')=>{const arm=((v as any).views.get(id).arms as any[]).find(a=>(a.side>0?'left':'right')===side)!;if(arm.fingers.length<16)return null;const at=[arm.hand,...arm.fingers.slice(4,8)].map((o:any)=>o.getWorldPosition(new THREE.Vector3()) as THREE.Vector3);return at[0].distanceTo(at[4])/at.slice(1).reduce((n,p,i)=>n+p.distanceTo(at[i]),0);};
 for(const rig of RIGS)for(const up of [0,.2])test(`a dance hand in hand (${rig}${up?', one a step up':''}): two face to face step on the beat and turn, and their joined palms stay on each other`,async()=>{
- const v=await views(rig),since=400,release=since+200,ROW=.6;
+ const v=await views(rig),since=400,release=since+200;
  const hold=(hand:'left'|'right',other:string,k:number):HandHoldState=>({with:other,hand,since,...(k>=release?{release}:{}),facing:true,moves:true});
  let gap=0,reach=0,face=-1,step=0,free=Infinity,open=Infinity,prev:number[][]|null=null;const yaws:number[]=[],feet:number[]=[];
  for(let k=since-20;k<=release+60;k++){

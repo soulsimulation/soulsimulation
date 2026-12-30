@@ -5,15 +5,17 @@ import * as THREE from 'three';
 import { UP, palm, restHand, type Arm } from './rig.ts';
 import { GRIP, OPEN, PALM_HALF, bonesOf, blendArm, facing, fingerCurls, handQuat, holdWeight, mixShape, placeHand, shapeFingers, type HandGameDiag, type HandGameView } from './hand-games.ts';
 
-/** The joined hands' height over the feet, how far to the side of the line between the two, and what they go up and down and
- *  to the side on the beat (s a cycle: one beat, and two) while the two dance. */
-const FACE_Y = 1.12, FACE_ASIDE = 0.27, BOB = 0.035, SWAY = 0.06, BEAT = 0.5;
+/** Where the joined hands are, m: how high over the feet, and how far to the side of the line between the two. Two who dance stand
+ *  farther apart, so that no foot is in the other's: their hands are higher and nearer that line, where every arm reaches them bent. */
+const HELD = [1.12, 0.27], DANCED = [1.18, 0.22];
+/** What the hands go up and down and to the side on the beat (s a cycle: one beat, and two) while the two dance. */
+const BOB = 0.035, SWAY = 0.06, BEAT = 0.5;
 /** How far short of the middle between them the free hand of one who dances stays, m. */
 const OWN_HALF = 0.06;
 /** How far the fingers close there (1: round a hand held side by side): the two palms lie flat on each other, their fingers the other way round. */
 const FACE_CURL = 0.15;
 /** Two who dance hand in hand open towards their joined hands and close again, each by this much either way (rad), eight beats a turn there and back. */
-const OPENS = 0.6;
+const OPENS = 0.5;
 const V = () => new THREE.Vector3();
 
 /** How far (rad) a body that dances hand in hand, face to face, is turned about its own place now, from the clock alone: both turn to the
@@ -33,9 +35,9 @@ export function facingHold(v: HandGameView, arms: Arm[], holder: THREE.Object3D,
   const u = V().set(Q.x - P.x, 0, Q.z - P.z); if (u.lengthSq() < 1e-6) return null; u.normalize();
   // the side the hands are joined on, the same for both; the palms lie on each other, the left hand's under the right's
   const fp = V().set(u.z, 0, -u.x).multiplyScalar(hh.hand === 'left' ? 1 : -1), N = V().copy(UP).multiplyScalar(hh.hand === 'right' ? -1 : 1);
-  const s = tick * dt * Math.PI / BEAT, bob = hh.moves ? BOB * Math.sin(2 * s) : 0, sway = hh.moves ? SWAY * Math.sin(s) : 0;
+  const s = tick * dt * Math.PI / BEAT, bob = hh.moves ? BOB * Math.sin(2 * s) : 0, sway = hh.moves ? SWAY * Math.sin(s) : 0, [high, aside] = hh.moves ? DANCED : HELD;
   // (between the two feet in height too: one of them may stand a step up)
-  const goal = V().set((P.x + Q.x) / 2, (P.y + Q.y) / 2 + FACE_Y + bob, (P.z + Q.z) / 2).addScaledVector(fp, FACE_ASIDE + sway).addScaledVector(N, -PALM_HALF);
+  const goal = V().set((P.x + Q.x) / 2, (P.y + Q.y) / 2 + high + bob, (P.z + Q.z) / 2).addScaledVector(fp, aside + sway).addScaledVector(N, -PALM_HALF);
   const from = bonesOf(arm);
   if (hh.moves) restHand(arm, 1);   // the hand it holds is open first, whatever its pose does with it (a dance closes both)
   placeHand(arm, holder, goal, handQuat(arm, V().copy(u).addScaledVector(fp, 0.35), N), V().copy(fp).multiplyScalar(0.5).addScaledVector(UP, -0.8));
