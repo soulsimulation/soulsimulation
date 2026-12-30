@@ -91,7 +91,7 @@ import { holdRainbow, isRainbowDef } from './atmosphere/rainbow-things.ts';
 import {WorldEntityStairs,pendingStairDiff} from './WorldEntityStairs.ts';
 import { ScatterPools } from './ScatterPools.ts';
 import { MotionInstancer } from './MotionInstancer.ts';
-import { StreamRing } from './StreamRing.ts';
+import { StreamRing, nearestPlaces } from './StreamRing.ts';
 import { groundTime, type Heights } from './v2-engine/ground-time.ts';
 import type { GroundHost, GroundMaker } from './ground-maker.ts';
 import type { Colourer, FarGround } from './FarGround.ts';
@@ -199,7 +199,7 @@ export class WorldEntityLayer {
   streamFrom(eye: THREE.Vector3, souls?: () => readonly (readonly number[])[]) {
     this.streamEye.copy(eye); this.streamEyeSet = true;
     if (!souls || !this.ring || !this.streaming?.phone || performance.now() - this.soulsAt < SOULS_EVERY_MS) return;
-    this.soulsAt = performance.now(); this.ring.keepAround(souls().map((p) => [p[0]!, p[2]!] as const), this.streaming.phone.soulM);   // #8120
+    this.soulsAt = performance.now(); const n = this.streaming.phone; this.ring.keepAround(nearestPlaces(souls(), eye, n.souls), n.soulM);   // #8120
   }
   private soulsAt = -Infinity;
   /** What the ring decided for a thing (tests, probes): wanted, queued, drawn. */

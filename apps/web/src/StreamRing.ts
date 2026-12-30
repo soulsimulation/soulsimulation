@@ -10,6 +10,11 @@ export type RingOptions = { inner: number; outer: number; cell?: number; /** the
 
 const rectDistance = (x: number, z: number, x0: number, z0: number, x1: number, z1: number) => Math.hypot(Math.max(x0 - x, 0, x - x1), Math.max(z0 - z, 0, z - z1));
 
+/** The `most` places nearest to a point on the ground, of places given as [x, y, z]. */
+export function nearestPlaces(at: readonly (readonly number[])[], from: { x: number; z: number }, most: number): (readonly [number, number])[] {
+  const off = (p: readonly [number, number]) => Math.hypot(p[0] - from.x, p[1] - from.z), all = at.map((p) => [p[0]!, p[2]!] as const);
+  return all.length > most ? all.sort((a, b) => off(a) - off(b)).slice(0, most) : all;
+}
 export class StreamRing {
   readonly inner: number;
   readonly outer: number;

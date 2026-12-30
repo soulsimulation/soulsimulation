@@ -1,7 +1,7 @@
 // Lane PERF-STREAM: the distance ring that decides what is built (StreamRing.ts).
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { StreamRing } from './StreamRing.ts';
+import { StreamRing, nearestPlaces } from './StreamRing.ts';
 
 test('things enter within inner, nearest first; leave only beyond outer (hysteresis)', () => {
   const ring = new StreamRing({ inner: 100, outer: 150, cell: 50, step: 0 });
@@ -96,4 +96,11 @@ test('#8120: what is round a Soul is wanted wherever the camera is, and is let g
   assert.deepEqual(ring.update(0, 0), { enter: [], leave: [] }, '30 m: within the margin');
   ring.keepAround([], 25);
   assert.deepEqual(ring.update(0, 0).leave, ['far cup']);
+});
+
+test('#8120: a crowd spread over a town: only the Souls nearest to the camera keep what is round them', () => {
+  const at = [[300, 0, 0], [10, 5, 0], [-200, 0, 0], [0, 0, 20]];
+  assert.deepEqual(nearestPlaces(at, { x: 0, z: 0 }, 2), [[10, 0], [0, 20]]);
+  assert.deepEqual(nearestPlaces(at, { x: 290, z: 0 }, 1), [[300, 0]], 'the camera has gone to another');
+  assert.deepEqual(nearestPlaces(at, { x: 0, z: 0 }, 20).length, 4);
 });

@@ -50,7 +50,7 @@ test('a picture page keeps every thing by itself; with &merged still things free
 });
 
 test('#8120: how near a phone builds a thing goes by its size, between two limits, half as far for what is inside another', () => {
-  const b = { things: 5000, px: 8, minM: 40, maxM: 160, soulM: 25 };
+  const b = { things: 5000, px: 8, minM: 40, maxM: 160, soulM: 25, souls: 20 };
   assert.equal(nearBuildM(b, 0.1, false), 40);
   assert.equal(nearBuildM(b, 1, false), 100);
   assert.equal(nearBuildM(b, 1, true), 50);
