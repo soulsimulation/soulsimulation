@@ -59,17 +59,20 @@ test('#6511 A2: the sun is never within 25° of the lens on any move of an aeria
   assert.ok(sunInLens(first.p, first.target, sun) && !sunInLens(turned.p, turned.target, sun), 'turned away from the sun');
 });
 
-test('#6511 A2: the night order: views with a Soul near (as #5182), then lit things, water and open ground last', () => {
+test('#6511 A2: the night order: views with a Soul near (as #5182), then those with a light that is on by what they look at (#12119), the overview last', () => {
+  // (by the lights the world has, whatever a place is called: a lamp by the plaza, one in a hand by the hill)
+  const lights = [[-204, 0, 5, 'lamp', 1], [500, 0, 2, 'portable', 1]] as unknown as number[][], rank = (x: number) => nightRank({ target: [x, 0, 0] }, lights);
   const L: Landmark[] = [
-    { id: 'lake', label: 'Lake', p: [0, 20, 40], target: [0, 0, 0], rank: nightRank({ id: 'lake', label: 'Lake' }) },
+    { id: 'lake', label: 'Lake', p: [0, 20, 40], target: [0, 0, 0], rank: rank(0) },
     { id: 'world:overview', label: 'Overview', p: [300, 40, 300], target: [260, 0, 260], rank: 2 },
-    { id: 'plaza', label: 'Plaza', p: [-200, 20, 40], target: [-200, 0, 0], rank: nightRank({ id: 'plaza', label: 'Plaza' }) },
-    { id: 'hill', label: 'Hill', p: [500, 20, 40], target: [500, 0, 0], rank: nightRank({ id: 'hill', label: 'Hill' }) }];
-  assert.deepEqual(L.map(l => l.rank), [2, 2, 0, 1]);
+    { id: 'plaza', label: 'Plaza', p: [-200, 20, 40], target: [-200, 0, 0], rank: rank(-200) },
+    { id: 'hill', label: 'Hill', p: [500, 20, 40], target: [500, 0, 0], rank: rank(500) }];
+  assert.deepEqual(L.map(l => l.rank), [1, 2, 0, 1]);
+  assert.equal(nightRank({ target: [-200, 0, 0] }), 1, 'no lights known: none is lit');
   const input = (bodies: DirectorInput['bodies']): DirectorInput => ({ bodies, speaking: new Map(), now: 0, landmarks: L, daylight: .1 });
   for (let s = 0; s < 20; s++) assert.equal(drawLandmark(input([body('a', 1000, 1000)]), [], () => s / 20)?.id, 'plaza', 'nobody near a view: the lit one');
-  const noLit = { ...input([body('a', 1000, 1000)]), landmarks: L.filter(l => l.id !== 'plaza') };
-  for (let s = 0; s < 20; s++) assert.equal(drawLandmark(noLit, [], () => s / 20)?.id, 'hill', 'then the rest, water and open ground last');
+  const noLit = { ...input([body('a', 1000, 1000)]), landmarks: L.filter(l => l.id !== 'plaza' && l.id !== 'lake') };
+  for (let s = 0; s < 20; s++) assert.equal(drawLandmark(noLit, [], () => s / 20)?.id, 'hill', 'then the rest, the overview last');
   assert.equal(drawLandmark(input([body('a', 2, 2)]), [], () => .5)?.id, 'lake', 'a Soul near the lake: #5182 keeps it first');
   const day = { ...input([body('a', 1000, 1000)]), daylight: .8 };
   assert.equal(new Set(Array.from({ length: 40 }, (_, s) => drawLandmark(day, [], () => s / 40)?.id)).size, 4, 'by day, all');

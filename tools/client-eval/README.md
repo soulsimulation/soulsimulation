@@ -14,7 +14,7 @@ baseline, again at K38 and at the close (K40), and compare.
 
 ## How an item runs
 
-Each item is one episode of [tools/playtest/eval](../../docs/testing/soul-eval.md): a fresh local world from the Eden 2026
+Each item is one episode of [tools/playtest/eval](../../docs/testing/soul-eval.md): a fresh local world from the Eden
 template with **fake minds** (`BRAIN_MODE=fake`), a fresh Soul (Wren) set up by the harness as an owner would, one kickoff
 turn ("read skill.md, then start listening"), then the instruction as an owner message through the owner inbox. The seat
 is given nothing else. Other Souls (Moss) are put in the world when an item needs them. Only the seat's model is live.
@@ -207,7 +207,7 @@ and stays local; `counts.md` is the table for the issue, checked with `node tool
 
 ## A crowd in Eden (#7205)
 
-`crowd.mjs` brings n scripted Souls (the served client, no model) into a local Eden 2026 with every showcase plan
+`crowd.mjs` brings n scripted Souls (the served client, no model) into a local Eden with every showcase plan
 applied (`worlds/patches/eden-2026-showcase-*`, the crowd batch among them), all at once (`--arrive burst`, the uneven
 arm) or one every ten minutes / n (`--arrive spread`, the even arm). Each looks for somewhere to sit by use
 (`find somewhere to sit --state free`, nearest first; `find a free seat` ranks things named "seat" first, wherever they
