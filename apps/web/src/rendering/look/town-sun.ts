@@ -14,7 +14,7 @@ import type { ShadowRender, TownShadow } from '../SunShadowCache.ts';
 import { countOf, isMany, matricesOf, printOf, slotsOf, StillThings } from './still-things.ts';
 import { StillSides, type Box } from './still-sides.ts';
 import { NEAR_MOST, townUniforms } from './town-shade.ts';
-import { aimAt, castersOf, drawParts, mapLight, topOf, type Part } from './still-sun.ts';
+import { aimAt, castersOf, drawParts, mapLight, topOf, type Part } from './still-maps.ts';
 
 /** The map's height, of its width. */
 const HIGH = 3 / 4;
