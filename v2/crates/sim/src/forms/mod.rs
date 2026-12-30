@@ -799,10 +799,11 @@ fn arrival<G: Geometry, R>(w: &World<'_, G, R>, fr: &FormRun) -> Option<replica:
         on: place,
     }) = fr.runner.next_step()
         && *place == on
-        && let Some(place_at) = w
-            .places
-            .as_ref()
-            .and_then(|p| p.slots.place_in(place.unwrap_or(fr.node), *slot))
+        && let Some(place_at) = w.places.as_ref().and_then(|p| {
+            let on = place.unwrap_or(fr.node);
+            let stands = p.slots.asks_by(w.controller, fr.body, on);
+            p.slots.place_by(on, *slot, stands)
+        })
     {
         return place_at.sat_facing().ok();
     }

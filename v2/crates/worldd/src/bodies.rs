@@ -1285,7 +1285,7 @@ impl Bodies {
             };
             let Some(gap) = self
                 .slots
-                .place_in(t, s)
+                .place_by(t, s, self.stands_by(body, t))
                 .and_then(|p| self.seat_gap(from, p))
             else {
                 continue;

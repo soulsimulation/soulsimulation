@@ -8445,8 +8445,12 @@ impl Acts {
                 // fixed for its whole walk ([`aim_places`]), so a walk ends where its body will stand and is handed in
                 // there (`Slots` takes the free place nearest it).
                 let mut shared: BTreeMap<(Id, u64), Vec<(Id, usize)>> = BTreeMap::new();
+                // (to a place that moves with its cabin, at the stop its walker is by: #12107)
+                let place = |body: Id, node: Id, slot: u64| {
+                    b.slots.place_by(node, slot, b.stands_by(body, node))
+                };
                 for (body, (step, node, slot, standing)) in self.forms.seat_walks() {
-                    let Some(p) = b.slots.place_in(node, slot) else {
+                    let Some(p) = place(body, node, slot) else {
                         continue;
                     };
                     if standing && p.most() > 1 {
@@ -8459,15 +8463,13 @@ impl Acts {
                 let walking: BTreeSet<(Id, usize)> = shared.values().flatten().copied().collect();
                 self.aims.retain(|w, _| walking.contains(w));
                 for ((node, slot), walkers) in shared {
-                    let (Some(p), free) = (
-                        b.slots.place_in(node, slot),
-                        b.slots.free_places(node, slot),
-                    ) else {
-                        continue;
-                    };
-                    let Ok(stand) = p.walk_end() else {
-                        continue;
-                    };
+                    let free = b.slots.free_places(node, slot);
+                    let ends: BTreeMap<Id, (&sim::slots::PlaceAt, Vec3)> = (walkers.iter())
+                        .filter_map(|(body, _)| {
+                            let p = place(*body, node, slot)?;
+                            Some((*body, (p, p.walk_end().ok()?)))
+                        })
+                        .collect();
                     // a place another body stands on (not held: one stepping off, a passer-by) is given to no new walker,
                     // nor one that would not take it by the hand-in's rule (#8492, `Slots::takes`): its hand-in there is
                     // refused `place-no-stand-point`, so it is sent to the next, as the published place classes judge
@@ -8476,6 +8478,9 @@ impl Acts {
                         (&b.runner.controller, &b.town);
                     // the cheap look at who stands there first, then the entry rule
                     let skip = |k: u32, walker: Id| {
+                        let Some(&(p, stand)) = ends.get(&walker) else {
+                            return true;
+                        };
                         p.facing.rotate(p.spot(k)).is_ok_and(|d| {
                             near.bodies_within(
                                 p.floor,
@@ -8497,7 +8502,9 @@ impl Acts {
                     };
                     let aimed = aim_places(&mut self.aims, (node, slot), &walkers, &free, &skip);
                     for ((body, step), k) in aimed {
-                        if let Ok(end) = p.walk_end_of(k, sim::controller::Stance::Stand) {
+                        if let Some(&(p, _)) = ends.get(&body)
+                            && let Ok(end) = p.walk_end_of(k, sim::controller::Stance::Stand)
+                        {
                             sit_walks.insert(body, (step, p.floor, end, None));
                         }
                     }
