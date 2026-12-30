@@ -150,12 +150,17 @@ export function layPicture(w: number, h: number, pw: number, ph: number): { word
 }
 
 type Picture = { image: CanvasImageSource; w: number; h: number };
+/** The most pixels per metre of a written face: at half a metre from the eye a screen 1080 px high shows about 2600. */
+const PX_PER_M = 2600;
 export function drawSlide(canvas: HTMLCanvasElement, slide: Slide | null, f: Face, picture?: Picture | null): void {
   const ch = 512, full = Math.max(256, Math.min(2048, Math.round(ch * (f.w / Math.max(f.h, 0.05)))));
-  canvas.width = full; canvas.height = ch;
+  // An empty face is one colour: 4 px hold it. A written one gets no more px than can be told apart from close by.
+  const k = Math.min(1, f.h * PX_PER_M / ch);
+  canvas.width = slide ? Math.round(full * k) : 4; canvas.height = slide ? Math.round(ch * k) : 4;
   const placed = slide && picture ? layPicture(full, ch, picture.w, picture.h) : null, cw = placed ? placed.words : full;
   const g = canvas.getContext('2d');
   if (!g) return;
+  if (slide && k < 1) g.scale(canvas.width / full, canvas.height / ch); // laid out as on the full canvas
   g.fillStyle = slide ? f.bg ?? '#f4f1e8' : f.off ?? '#101418';
   g.fillRect(0, 0, full, ch);
   if (!slide) return;
