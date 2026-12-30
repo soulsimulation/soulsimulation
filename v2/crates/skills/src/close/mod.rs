@@ -11,10 +11,13 @@
 //! - **Follow** (leader, band): walks the leader's trail, the points the leader stood on as read each tick (a node
 //!   other than the body is read as of the previous tick, T1), keeping the distance along the trail inside the band,
 //!   at the leader's gait (its pace, up to [`FASTEST`]). The leader walked it, so it is legal ground, and the follower does not aim at the leader through a wall. When the
-//!   follower stops making way on the trail (it lacks an ability the trail needs), it asks for one route toward the
-//!   leader (N5, through the host's `Toward`), walks to the point it is given, says so in an event
-//!   ([`FELL_BACK`]), and goes back to the trail. Once per follow: stalled again past its band's bound for
-//!   [`STALL_END`] ticks, it stops where it stands and ends by name ([`NO_WAY`], #7183).
+//!   follower stops making way (a thing stands between them, or it lacks an ability the trail needs), it asks for a
+//!   route toward the leader (N5, through the host's `Toward`), walks to the point it is given, says so in an event
+//!   ([`FELL_BACK`]), and goes back to the trail; it asks again as often as it is held (#12134: a standing order's
+//!   follower is walked round by the world, which reads that event). Given no point it stands and waits: it tries
+//!   its way again when its leader goes on, or, past its band's bound, after [`TRY_AGAIN`]. Held past that bound for
+//!   [`STALL_END`] ticks while its leader walks on, it stops where it stands and ends by name ([`NO_WAY`], #7183); a
+//!   leader who stands is waited for.
 //!
 //!   A follow may instead keep a place **beside** the leader (0.135 R1, walking hand in hand,
 //!   `v2/docs/moving-group.md` rule 3): a point the given width to the side of the leader's heading, the heading
@@ -77,11 +80,16 @@ pub const REACHED: i64 = 300_000;
 pub const TRAIL_MOST: usize = 2_000;
 /// Ticks a follower may make less than a quarter of the way it asked for before it falls back to a route.
 pub const STALL: u32 = 10;
-/// Ticks a follower past its band's bound may stall again after its one fall-back before it stops, by name ([`NO_WAY`],
-/// #7183): 3 s, as a walk's stall watch (C21).
+/// Ticks in a row a follower past its band's bound may be held while its leader walks on before it stops, by name
+/// ([`NO_WAY`], #7183): 3 s, as a walk's stall watch (C21).
 pub const STALL_END: u32 = 60;
-/// A follower that could not walk its leader's way (stalled past its bound after its fall-back) ends with this name.
+/// A follower that could not walk its leader's way (held past its bound while its leader walked on) ends with this name.
 pub const NO_WAY: &str = "souls:no-way";
+/// #12134: a leader slower than this stands, µm a second.
+pub const STANDS: i64 = 200_000;
+/// #12134: how long a follower held past its band's bound stands before it tries its way again to a leader who stands,
+/// µs.
+pub const TRY_AGAIN: Micros = 3_000_000;
 /// A follower beside its leader (0.135 R1, hand in hand) farther than this from its place, µm, is not keeping it.
 pub const LET_GO: i64 = 1_500_000;
 /// Ticks a follower beside its leader may be farther than [`LET_GO`] from its place before it lets go (2 s).
@@ -425,8 +433,12 @@ pub struct Follow {
     stalled: u32,
     /// The point a fall-back route gave, while it walks there.
     route: Option<Vec3>,
-    /// Route searches asked for: zero, or one after a fall-back.
+    /// Route searches asked for: one for each time it was held.
     pub routes: u32,
+    /// #12134: held, with no route given: it stands since its leader was here, and tries again at this time.
+    waits: Option<(Vec3, Micros)>,
+    /// #12134: ticks in a row it was held while its leader walked on.
+    left: u32,
     /// The width of a place beside the leader, µm (0.135 R1), instead of its trail.
     pub beside: Option<i64>,
     /// Beside: the leader where its heading was last taken, the heading (x, z), and the side (1 right, -1 left).
@@ -468,6 +480,8 @@ impl Follow {
             stalled: 0,
             route: None,
             routes: 0,
+            waits: None,
+            left: 0,
             beside: None,
             heading: None,
             side: 0,
@@ -760,7 +774,7 @@ impl Follow {
         d
     }
 
-    /// One route toward the leader (N5, through the host), said in an event: the follow's one fall-back.
+    /// One route toward the leader (N5, through the host), said in an event: the follow's fall-back when it is held.
     fn fall_back(&mut self, host: &mut dyn Host, body: Id, them: Vec3) {
         self.routes += 1;
         if let Some(Answer::Point(p)) = host.ask(&Ask::Toward {
@@ -833,7 +847,8 @@ impl Skill for Follow {
         while self.trail.len() > 1 && apart(me, self.trail[0]) < REACHED {
             self.trail.remove(0);
         }
-        // Made way? Less than a quarter of what it asked for, STALL ticks running, is a trail it cannot walk.
+        // Made way? Less than a quarter of what it asked for, STALL ticks running, is a way it cannot walk.
+        let mut held = self.waits.is_some();
         if let Some((was, at, speed)) = self.last
             && speed > 0
             && now > at
@@ -841,13 +856,31 @@ impl Skill for Follow {
             let asked = i128::from(speed) * i128::from(now - at) / i128::from(MICROS_PER_SECOND);
             if i128::from(apart(was, me)) * 4 < asked {
                 self.stalled += 1;
+                held = true;
             } else {
                 self.stalled = 0;
+                self.left = 0;
             }
         }
-        if self.stalled >= STALL && self.routes == 0 {
+        // #12134: a leader who stands is not going away from it.
+        if pace < STANDS {
+            self.left = 0;
+        } else if held {
+            self.left += 1;
+        }
+        if self.stalled >= STALL {
             self.stalled = 0;
+            self.route = None;
             self.fall_back(host, body, them);
+            if self.route.is_none() {
+                // Near its leader there is nothing to try for: it stands until its leader goes on.
+                let again = if apart(me, them) <= self.band.1 {
+                    Micros::MAX
+                } else {
+                    now.saturating_add(TRY_AGAIN)
+                };
+                self.waits = Some((them, again));
+            }
         }
         if self.route.is_some_and(|p| apart(me, p) < REACHED) {
             self.route = None;
@@ -855,11 +888,20 @@ impl Skill for Follow {
         let behind = self.behind(me, them);
         let (near, far) = self.band;
         let mid = (near + far) / 2;
-        // #7183: a way it cannot walk (a gate shut between, a gap too narrow for it), its one fall-back tried and its
+        // #7183: a way it cannot walk (a gate shut between, a gap too narrow for it), its fall-back tried and its
         // leader still drawing away: it stops where it stands and says why. Near its leader it only waits.
-        if self.routes > 0 && self.stalled >= STALL_END && behind > far {
+        if self.left >= STALL_END && behind > far {
             go(host, Vec3::ZERO);
             return Progress::Failed(name(NO_WAY));
+        }
+        // #12134: held, it stands, and does not walk against what holds it, until its leader goes on or it tries again.
+        if let Some((was, until)) = self.waits {
+            if apart(was, them) < TRAIL_GAP && now < until {
+                self.last = None;
+                go(host, Vec3::ZERO);
+                return Progress::Going;
+            }
+            self.waits = None;
         }
         // The leader's pace, plus the gap to the band's middle closed in a second and a half; at most the leader's
         // gait (its pace, to the fastest gait), and never under its closing pace while it closes (0.135 G2: the
