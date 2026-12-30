@@ -200,11 +200,18 @@ test('#12020: a view of where Souls are stands as near as most of them allow, an
   const c = clusters(three)[0]; assert.deepEqual(most(c, three), c);
 });
 
-test('#12020, #12060: a group of small bodies is looked at from lower and nearer, the few closest together; people as before', () => {
-  const area = (bodies: { p: number[]; tall?: number }[]) => viewsFor({ ...hamlet, bodies }).find(v => v.kind === 'area')!, up = (bodies: { p: number[]; tall?: number }[]) => { const v = area(bodies); return v.p[1] - v.target[1]; };
-  const small = (at: number[][]) => at.map(([x, z]) => ({ p: [x, 0, z], tall: .7 })), heads = small(three.map(b => [b.p[0], b.p[2]]));
+test('#12020: small bodies close together are looked at from lower down, people as before', () => {
+  const up = (bodies: { p: number[]; tall?: number }[]) => { const v = viewsFor({ ...hamlet, bodies }).find(v => v.kind === 'area')!; return v.p[1] - v.target[1]; };
+  const heads = three.map(b => ({ ...b, tall: .7 })), wide = [[100, 100], [128, 100], [114, 128]].map(([x, z]) => ({ p: [x, 0, z], tall: .7 }));
   assert.equal(up(three), AERIAL_LOW); assert.ok(up(heads) < 8 && up(heads) > 3, `${up(heads)} m`);
   assert.equal(up([...heads.slice(1), three[0]]), AERIAL_LOW, 'a person among them: as for people');
+  assert.ok(up(wide) > up(heads) + 8, 'far apart: higher, as their places ask');
+  // (a head of .7 m is made out from there, .04 of the picture)
+  assert.ok(.7 / (2 * Math.tan(22.5 * DEG) * Math.hypot(up(heads), up(heads) / Math.tan(25 * DEG))) > .04);
+});
+
+test('#12060: a group of small bodies who float apart is looked at from near and low, the few closest together', () => {
+  const area = (bodies: { p: number[]; tall?: number }[]) => viewsFor({ ...hamlet, bodies }).find(v => v.kind === 'area')!, small = (at: number[][]) => at.map(([x, z]) => ({ p: [x, 0, z], tall: .7 }));
   // how much of the picture's height a head has on the view, and whether all of it is in the picture (16:9), at the start of every move the tour makes of it
   const seen = (v: FoundView, b: { p: number[] }, eye: readonly number[] = v.p, to: readonly number[] = v.target) => { const f = [0, 1, 2].map(i => to[i] - eye[i]), l = Math.hypot(...f), d = [0, 1, 2].map(i => b.p[i] + (i === 1 ? 1 : 0) - eye[i]);
     const z = (d[0] * f[0] + d[1] * f[1] + d[2] * f[2]) / l, flat = Math.hypot(f[0], f[2]), x = (d[0] * f[2] - d[2] * f[0]) / flat, y = d[1] * flat / l - (d[0] * f[0] + d[2] * f[2]) / flat * f[1] / l, k = Math.tan(22.5 * DEG) * z; return { size: .35 / k, in: z > 0 && Math.abs(y) + .35 < k && Math.abs(x) + .35 < k * 16 / 9 }; };
