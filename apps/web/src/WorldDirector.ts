@@ -172,12 +172,12 @@ export function nightSights(input: DirectorInput): Landmark[] | null {
   if (!night(input) || !allAsleep(input)) return null;
   const all = input.landmarks.filter(l => l.rank !== 2), lit = all.filter(l => l.rank === 0), of = lit.length >= LIT_ALONE ? lit : all; return of.length >= SIGHTS ? of : null;
 }
-/** #12235: by day with nobody awake so many views (not dull ones) are a show by themselves too: with three one would be back within the minute. None then runs on for longer than SLEEPER_EVERY. */
-export const VIEWS_ALONE = 4;
+/** #12235: by day with nobody awake so many views (not dull ones) are a show by themselves too: none then runs on for longer than AWHILE s, and with fewer one would be back within the minute. */
+export const VIEWS_ALONE = 5, AWHILE = 15;
 const dayAlone = (i: DirectorInput) => !night(i) && allAsleep(i) && i.landmarks.filter(l => !l.dull).length >= VIEWS_ALONE;
 /** Whether a sleeper has a turn seldom and briefly. */
 const viewsAlone = (i: DirectorInput) => !!nightSights(i) || dayAlone(i);
-const longestView = (i: DirectorInput) => dayAlone(i) ? SLEEPER_EVERY : QUIET_RUN;
+const longestView = (i: DirectorInput) => dayAlone(i) ? AWHILE : QUIET_RUN;
 /** The views a night's are drawn from: those sights, else the ones with a Soul near. */
 const nightViews = (input: DirectorInput): Landmark[] => night(input) ? nightSights(input) ?? nearViews(input) : [];
 
@@ -681,7 +681,8 @@ export class WorldDirector {
     // (#10945: any town view whoever is at work is left for, with only silence besides, is a short one)
     if (this.quietThere && !this.breath && choice?.kind === 'landmark' && this.current?.kind === 'subjects' && this.atItAt.has(this.current.focus)) this.breath = { from: this.current.key, of: this.current.members, view: choice.key };
     if (!over && !same && this.stoodLong(input, choice) && !this.silent(input, choice as SubjectChoice)) { this.turns++; this.turnedAt = now; }
-    if (busy && choice?.kind === 'landmark' && choice !== this.current) choice.near = true; // (#12020: also one that comes after CARRY_HOLD s)
+    // (#12235: and in a day nobody is awake in: the tour drew others by itself, and one was back after 17 s)
+    if ((busy || dayAlone(input)) && choice?.kind === 'landmark' && choice !== this.current) choice.near = true; // (#12020: also one that comes after CARRY_HOLD s)
     // Cut discipline: at most one cut per MIN_CUT seconds (a subject the solver rejected before any cut on screen is the only
     // exception, #7069).
     if (choice && choice.key !== this.current?.key) {
