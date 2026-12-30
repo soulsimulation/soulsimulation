@@ -4,6 +4,7 @@ import { entryPrefetchScript } from './src/snapshot-prefetch.ts';
 import { worldListPrefetchScript } from './src/world-list-prefetch.ts';
 import { rewritePhasedHtml } from './src/phased-entry.ts';
 import { bodySlotsOf } from './src/v2-engine/take-bodies.ts';
+import { waysDown } from './src/v2-engine/take-slopes.ts';
 import { kindCard, type KindCard } from './src/v2-engine/kind-card.ts';
 import { planPlaces, type PlanPlaces } from './src/v2-engine/plan-entry.ts';
 import { writtenFields } from './src/v2-engine/written-fields.ts';
@@ -454,7 +455,7 @@ export function kindBounds(): Plugin {
         // #7967: how many bodies may join the thing at once, by its links from bodies (a party's host and 12 guests)
         const together = Object.values(e.links ?? {}).reduce((n, l) => n + (l?.from === 'body' && typeof l.most === 'number' ? l.most : 0), 0);
         if (together > 1 && !place) joins[e.kind] = together;
-        const places = place ? [] : bodySlotsOf(e);
+        const places = place ? [] : waysDown(e, bodySlotsOf(e));
         if (places.length) slots[e.kind] = places;
         // Roles also belong to physical things (a lectern); only geometry distinguishes them from activities here.
         if (!Array.isArray(e.geometry?.bounds_mm)) continue;

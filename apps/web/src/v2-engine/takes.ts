@@ -971,14 +971,17 @@ function seatNow(b: Pick<Body, 'samples' | 'seatMoves'>, t: number): Seat | null
 }
 
 /** #10414: the pedals under a body that sits where its thing is driven from, and when its feet go to them (`since`: it has
- *  sat down) and off them (`until`: it begins to get up, still in the seat until its rise's contact), world µs. Pure. */
+ *  sat down) and off them (`until`: it begins to get up, still in the seat until its rise's contact), world µs. #12076: feet along a slope go there as soon
+ *  as it is in that place, and come off it just before it is in the next one, for it goes there without getting up. Pure. */
 function pedalledBy(b: Pick<Body, 'samples' | 'seatMoves'>, t: number): (NonNullable<Seat['pedals']> & { since: number; until?: number }) | null {
   const seat = seatAt(b.samples, t); if (!seat?.pedals || seat.ride || seat.lie) return null;
-  const m = seatMoveRec(b.seatMoves, t);
-  if (m && t < m.land && m.kind !== 'rise') return null;
-  if (m?.kind === 'rise' && m.cut === undefined && t < m.land) return { ...seat.pedals, since: 0, until: m.start };
-  return { ...seat.pedals, since: m ? m.cut ?? m.land : 0 };
+  const m = seatMoveRec(b.seatMoves, t), lies = !seat.pedals.of;
+  if (m && t < m.land && m.cut === undefined && (m.kind === 'rise' || lies && t < m.contact)) return { ...seat.pedals, since: 0, until: lies && m.kind !== 'rise' ? m.contact - FEET_OFF : m.start };
+  if (m && t < m.land && m.kind !== 'rise' && !lies) return null;
+  return { ...seat.pedals, since: !m ? 0 : lies ? m.cut === undefined ? m.contact : 0 : m.cut ?? m.land };
 }
+/** How long before it is in the next place its feet come off the slope, µs. */
+const FEET_OFF = 400_000;
 
 /** #11068: the levers of a body that sits where its thing is driven from by two, from when the thing sets out (levers.ts). A
  *  move of its own with a hand (a wave), but for the one it steers its thing by, takes the hands off them until it is over, as

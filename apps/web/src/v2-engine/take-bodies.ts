@@ -16,7 +16,7 @@ import { floorUnder } from './take-floor.ts';
 
 /** #10414: the tops of the two pedals of the thing a body drives, as built, and the thing's own middle, m from the body's
  *  ground point: how far ahead of it, (how high,) how far to its right. */
-export type Pedals = { at: [[number, number, number], [number, number, number]]; of: [number, number] };
+export type Pedals = { at: [[number, number, number], [number, number, number]]; /** (none: they stay where they are, #12076) */ of?: [number, number]; /** how high in the world the floor is no foot goes under, m */ floor?: number };
 /** A body's seat while it is in a slot: the slot's height above its thing's base (mm), and whether it lies there. */
 /** `heading` (radians, atan2(dz, dx)): the way a sitter faces, out of the seat (the slot's yaw turning the thing's +z),
  *  and the way the feet of somebody lying point, the head the other way; absent for a ride. */
@@ -118,7 +118,7 @@ const UNDER_PIVOT = 300;
 
 /** A body's place; `line` (#10926): its thing goes along its line while somebody sits there; `by` (#11264): the point its entry has one stand at
  *  beside it, mm in the thing's own frame; `climbed` (#11367): it is reached by a line of holds. */
-export type BodyPlace = BodySlot & { line?: true; by?: number[]; climbed?: true; /** #11741: its ends and its slope, and the edge one gets in over, mm over the floor */ within?: LieIn; edge?: number };
+export type BodyPlace = BodySlot & { line?: true; by?: number[]; climbed?: true; /** #11741: its ends and its slope, and the edge one gets in over, mm over the floor */ within?: LieIn; edge?: number; /** #12076: it slopes away: where the feet go, and how high the next place and its floor are (take-slopes.ts `waysDown`) */ down?: [number, number, number, number] };
 
 /** #11544: a body's place of a thing `k` times as large as its kind. */
 export function placeTimes(p: BodyPlace, k: number): BodyPlace {
@@ -127,7 +127,7 @@ export function placeTimes(p: BodyPlace, k: number): BodyPlace {
   return { ...p, row: [slot, x * k, y * k, z * k, ...rest], ...(p.by ? { by: at(p.by) } : {}), ...(p.holds ? { holds: at(p.holds) } : {}), ...(p.rounds ? { rounds: [round(p.rounds[0]), round(p.rounds[1])] } : {}),
     ...(p.thick !== undefined ? { thick: p.thick * k } : {}), ...(p.pedals ? { pedals: lever(p.pedals) } : {}), ...(p.levers ? { levers: [lever(p.levers[0]), lever(p.levers[1])] } : {}),
     ...(p.hang ? { hang: { ...p.hang, pivot: at(p.hang.pivot), under: p.hang.under * k } } : {}), ...(p.feet !== undefined ? { feet: p.feet * k } : {}),
-    ...(p.within ? { within: [p.within[0] * k, p.within[1] * k, p.within[2]] as LieIn } : {}), ...(p.edge !== undefined ? { edge: p.edge * k } : {}) };
+    ...(p.within ? { within: [p.within[0] * k, p.within[1] * k, p.within[2]] as LieIn } : {}), ...(p.edge !== undefined ? { edge: p.edge * k } : {}), ...(p.down ? { down: [p.down[0], p.down[1], p.down[2] * k, p.down[3] * k] } : {}) };
 }
 
 /** Body places declared by an entry. Their numbers follow the native entry order, including non-body slots. */

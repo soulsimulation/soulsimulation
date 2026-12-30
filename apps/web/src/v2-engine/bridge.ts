@@ -12,6 +12,7 @@ import { overAnEdge } from '../../../../mars/viewer/app/engine-view/seat-transit
 import { activityAt, chunkEnd, chunkOf, laddersOf, motionAt, positionAt, standingFacingAt, facingHandoffs, arrivals, TICK_US, type BeatGesture, heldToBeat, newestAt, type Body, type Frame, type RecordedChunk, type StandingFacing, type Thing, type Turn, type WorldSample } from './takes.ts';
 import { placesOf } from './played-at.ts';
 import { heldEntriesAt, bodySlotsOf, placeTimes, propOf, seatOf, seededLooksReady, SEAT_REACH, Players, type BodyPlace, type CatalogueBody, type Held, type Plays, type Seat } from './take-bodies.ts';
+import { feetDown, waysDown } from './take-slopes.ts';
 import { keptLook, sameFamily, type KeptLook } from './kept-look.ts';
 import type { DefaultFamily } from './source/family-record.ts';
 import type { GroundMsg } from './source/far-ground.ts';
@@ -540,7 +541,7 @@ export class V2Bridge {
       if (n.defines && n.entry) {
         try {
           const entry = JSON.parse(new TextDecoder().decode(n.entry)), bounds = entry?.geometry?.bounds_mm;
-          this.kindSlots.set(n.defines, bodySlotsOf(entry));
+          this.kindSlots.set(n.defines, waysDown(entry, bodySlotsOf(entry)));
           if (Array.isArray(bounds)) this.kindBounds.set(n.defines, bounds);
           this.players.learn(n.defines, entry?.state);
           learnOwn(n.defines, entry?.moves); // #10933: its own movements, before a record names one, now or looking back
@@ -1153,7 +1154,7 @@ export class V2Bridge {
       if (seat && carried !== undefined) seat = { ...seat, height: carried };
       // #6812: a seat above what the seated pose reaches from the floor is drawn from a raised ground point, so the
       // body sits on the world's slot point with its feet off the floor (a carousel's horse), not on the floor under it
-      if (seat && !seat.lie && !seat.ride && seat.height > SEAT_REACH) seat = { ...seat, height: SEAT_REACH };
+      const most = Math.min(SEAT_REACH, said?.down?.[2] ?? SEAT_REACH); if (seat && !seat.lie && !seat.ride && seat.height > most) seat = { ...seat, height: most }; // (#12076: one that slopes away as high as the place it goes on to)
       // #6812: the body is drawn in the drawn frame of the thing it is in (a moored boat's bob and roll)
       if (seat) { seat.in = this.pageKey(thing); seat.of = thing.kind; }
       if (seat) p[1] -= seat.height;
@@ -1176,6 +1177,7 @@ export class V2Bridge {
         }
         // #10414: and has its feet on the pedals, if the thing has any
         if (declared?.pedals && row && !row[4]) seat.pedals = { at: [from(declared.pedals[0]), from(declared.pedals[1])], of: [-row[3] / 1000, row[1] / 1000] };
+        else if (declared?.down) seat.pedals = feetDown(declared.down, high, f.p[1] / 1000); // #12076: or where the slope goes on
         // #11068: and its hands on the two levers it is driven by, while it goes (levers.ts)
         if (declared?.levers && row) {
           const m = (at: readonly number[]) => [at[0] / 1000, at[1] / 1000, at[2] / 1000] as const, [a, b] = declared.levers;
