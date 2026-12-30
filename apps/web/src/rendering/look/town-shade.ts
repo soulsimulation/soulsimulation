@@ -32,17 +32,26 @@ const PUT = /* glsl */`${WHEN}
 	vTown = ( uTownAt * worldPosition ).xyz;
 	vTown.z += uTownMap.z - uTownMap.w / max( abs( dot( shadowWorldNormal, normalize( vec3( uTownAt[ 0 ].z, uTownAt[ 1 ].z, uTownAt[ 2 ].z ) ) ) ), 0.3 );
 #endif`;
+/** `townRead` is the page's own sixteen reads (../WorldLook.ts) at the same places, in fewer words: the page's two maps are 2048 texels wide or more
+ *  wherever this is, so its five reads for small ones are left out, and a turn by the golden angle from read to read takes the place of sixteen sines. */
 const GLSL = /* glsl */`${WHEN}
 #define LOOK_SUN_SHADE townSunShade()
 uniform highp sampler2DShadow tTown; uniform vec4 uTownMap, uTown; varying vec3 vTown;
+float townRead( sampler2DShadow map, DirectionalLightShadow s, vec4 at, vec2 d ) {
+	float lit = 0.0, wide = s.shadowRadius / s.shadowMapSize.x; at.z += s.shadowBias;
+	if ( max( abs( at.x - 0.5 ), abs( at.y - 0.5 ) ) > 0.5 || at.z > 1.0 ) return 1.0;
+	for ( int k = 0; k < 16; k ++ ) { lit += texture( map, vec3( at.xy + d * sqrt( ( float( k ) + 0.5 ) * 0.0625 ) * wide, at.z ) ); d = vec2( - 0.73736888 * d.x - 0.67549029 * d.y, 0.67549029 * d.x - 0.73736888 * d.y ); }
+	return mix( 1.0, lit * 0.0625, s.shadowIntensity );
+}
 float townSunShade() {
 	float away = 2.0 * length( vDirectionalShadowCoord[ 0 ].xy - 0.5 ), fine = 1.0 - uTown.x * ( 1.0 - uTown.y * ( 1.0 - smoothstep( uTown.z - uTown.w, uTown.z, away ) ) );
 	vec3 a = vec3( uTownMap.xy, 0.0 ), b = vec3( - a.x, a.yz );
 	float far = 0.25 * ( texture( tTown, vTown + a ) + texture( tTown, vTown - a ) + texture( tTown, vTown + b ) + texture( tTown, vTown - b ) );
 	far = max( far, step( 0.5, max( abs( vTown.x - 0.5 ), abs( vTown.y - 0.5 ) ) ) );
-	float lit = mix( far, getShadow( directionalShadowMap[ 1 ], directionalLightShadows[ 1 ].shadowMapSize, directionalLightShadows[ 1 ].shadowIntensity, directionalLightShadows[ 1 ].shadowBias, directionalLightShadows[ 1 ].shadowRadius, vDirectionalShadowCoord[ 1 ] ), fine );
 	float held = 1.0 - uTown.x * smoothstep( 0.85, 1.0, max( abs( vDirectionalShadowCoord[ 0 ].x - 0.5 ), abs( vDirectionalShadowCoord[ 0 ].y - 0.5 ) ) * 2.0 );
-	return min( lit, mix( 1.0, getShadow( directionalShadowMap[ 0 ], directionalLightShadows[ 0 ].shadowMapSize, directionalLightShadows[ 0 ].shadowIntensity, directionalLightShadows[ 0 ].shadowBias, directionalLightShadows[ 0 ].shadowRadius, vDirectionalShadowCoord[ 0 ] ), held ) );
+	float phi = interleavedGradientNoise( gl_FragCoord.xy ) * PI2; vec2 d = vec2( cos( phi ), sin( phi ) );
+	float lit = mix( far, townRead( directionalShadowMap[ 1 ], directionalLightShadows[ 1 ], vDirectionalShadowCoord[ 1 ], d ), fine );
+	return min( lit, mix( 1.0, townRead( directionalShadowMap[ 0 ], directionalLightShadows[ 0 ], vDirectionalShadowCoord[ 0 ], d ), held ) );
 }
 #endif`;
 const LIT = new Set(['MeshStandardMaterial', 'MeshPhysicalMaterial', 'MeshLambertMaterial', 'MeshPhongMaterial', 'MeshToonMaterial']);

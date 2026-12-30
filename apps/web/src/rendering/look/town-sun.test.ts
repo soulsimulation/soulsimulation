@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { arrivalMark } from '../../arrival-marks.ts';
+import { pickQualityTier } from '../../quality-tier.ts';
 import { SunShadowCache, stillMap } from '../SunShadowCache.ts';
 import { NEAR_MOST, townShadePatch, townSun, townUniforms } from './town-shade.ts';
 import { builtBox, placesOf, TownSun, turnFor } from './town-sun.ts';
@@ -104,4 +105,12 @@ void test('the maps are drawn by code that comes when the card is gone, once; un
   feature.frame!(ctx); assert.equal(asked, 0, 'behind the card it is not asked for'); arrivalMark('card-done');
   for (let i = 0; i < 3; i++) { feature.frame!(ctx); await new Promise((r) => { setImmediate(r); }); } assert.equal(asked, 1); assert.ok(baked.userData.townShadow, 'then it is at work'); assert.deepEqual(townUniforms.uTown.value.toArray().slice(0, 2), [0, 1]); assert.equal(townUniforms.tTown.value, null);
   const lost = townSun(() => Promise.reject(new Error('offline'))); lost.frame!(ctx); await new Promise((r) => { setImmediate(r); }); lost.frame!(ctx); assert.equal(townUniforms.uTown.value.x, 0, 'the page goes on without it');
+});
+
+void test('the page\'s two maps are read where the page reads them: sixteen places on a disc, each a golden angle further', () => {
+  const shader = { uniforms: {}, vertexShader: THREE.ShaderLib.standard.vertexShader, fragmentShader: THREE.ShaderLib.standard.fragmentShader }; assert.ok(townShadePatch.patch!(shader as never, {} as never)); const text = shader.fragmentShader;
+  const [, c, s] = /d = vec2\( - ([\d.]+) \* d\.x - ([\d.]+) \* d\.y/.exec(text)!.map(Number), golden = 2.399963229728653, phi = 1.234, d = [Math.cos(phi), Math.sin(phi)];
+  assert.ok(THREE.ShaderChunk.shadowmap_pars_fragment.includes(`goldenAngle = ${golden}`)); assert.ok(!/getShadow\(/.test(text.slice(text.indexOf('float townRead'), text.indexOf('#include <', text.indexOf('float townRead')))));
+  for (let k = 0; k < 16; k++) { assert.ok(Math.hypot(d[0] - Math.cos(k * golden + phi), d[1] - Math.sin(k * golden + phi)) < 1e-6, `read ${k}`); [d[0], d[1]] = [-c * d[0] - s * d[1], s * d[0] - c * d[1]]; }
+  assert.ok(pickQualityTier({ search: '', coarsePointer: false, screen: [1600, 900] }).shadowMapSize >= 2048, 'from there on the page itself reads sixteen times');
 });
