@@ -1,6 +1,6 @@
 {
   "format": "souls-form-cases/1",
-  "about": "eden:pool_table. Two players (the activity's required role), each at a place of the table; anyone racks the balls, a player shoots with a hand free, which breaks the rack.",
+  "about": "eden:pool_table. Two players (the activity's required role), each at a place of the table with a cue from it in the hand (#12214); anyone racks the balls, a player shoots with its cue, five times until every ball is down.",
   "cases": [
     {
       "name": "play_at_a_free_place",
@@ -200,8 +200,11 @@
           "b1": {
             "hands": {
               "left": null,
-              "right": null
+              "right": "c1"
             }
+          },
+          "c1": {
+            "kind": "eden:pool_cue"
           }
         }
       },
@@ -243,8 +246,11 @@
           "b1": {
             "hands": {
               "left": null,
-              "right": null
+              "right": "c1"
             }
+          },
+          "c1": {
+            "kind": "eden:pool_cue"
           }
         }
       },
@@ -286,8 +292,11 @@
           "b1": {
             "hands": {
               "left": null,
-              "right": null
+              "right": "c1"
             }
+          },
+          "c1": {
+            "kind": "eden:pool_cue"
           }
         }
       },
@@ -301,7 +310,7 @@
       }
     },
     {
-      "name": "shoot_with_hands_full",
+      "name": "shoot_without_the_cue",
       "act": {
         "this": "t1",
         "form": "shoot"
@@ -339,11 +348,308 @@
       },
       "expect": {
         "verdict": "no",
-        "reason": "no_free_hand",
+        "reason": "not_holding_kind",
         "need": 0,
         "fix": {
-          "step": "put"
+          "step": "take",
+          "kind": "eden:pool_cue"
+        },
+        "says": "cue_put_down"
+      }
+    },
+    {
+      "name": "play_with_hands_full",
+      "act": {
+        "this": "t1",
+        "form": "play",
+        "args": {
+          "place": "break_end"
         }
+      },
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "t1": {
+            "kind": "eden:pool_table"
+          },
+          "b1": {
+            "hands": {
+              "left": "x1",
+              "right": "x2"
+            }
+          },
+          "x1": {
+            "kind": "eden:toy_blocks"
+          },
+          "x2": {
+            "kind": "eden:toy_blocks"
+          }
+        }
+      },
+      "asker": {
+        "sees": [
+          "public"
+        ]
+      },
+      "expect": {
+        "verdict": "no",
+        "reason": "no_free_hand",
+        "need": 2,
+        "fix": {
+          "step": "put"
+        },
+        "says": "hand_for_the_cue"
+      }
+    },
+    {
+      "name": "play_when_no_cue_is_left",
+      "act": {
+        "this": "t1",
+        "form": "play",
+        "args": {
+          "place": "break_end"
+        }
+      },
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "t1": {
+            "kind": "eden:pool_table",
+            "fields": {
+              "cues": 0
+            }
+          },
+          "b1": {
+            "hands": {
+              "left": null,
+              "right": null
+            }
+          }
+        }
+      },
+      "asker": {
+        "sees": [
+          "public"
+        ]
+      },
+      "expect": {
+        "verdict": "no",
+        "reason": "field_differs",
+        "need": 3,
+        "says": "no_cue_left"
+      }
+    },
+    {
+      "name": "shoot_the_last_ball",
+      "act": {
+        "this": "t1",
+        "form": "shoot"
+      },
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "t1": {
+            "kind": "eden:pool_table",
+            "fields": {
+              "racked": false,
+              "shots": 4
+            },
+            "links": {
+              "player": [
+                "b1"
+              ]
+            }
+          },
+          "b1": {
+            "hands": {
+              "left": null,
+              "right": "c1"
+            }
+          },
+          "c1": {
+            "kind": "eden:pool_cue"
+          }
+        }
+      },
+      "asker": {
+        "sees": [
+          "public"
+        ]
+      },
+      "expect": {
+        "verdict": "yes"
+      }
+    },
+    {
+      "name": "shoot_when_every_ball_is_down",
+      "act": {
+        "this": "t1",
+        "form": "shoot"
+      },
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "t1": {
+            "kind": "eden:pool_table",
+            "fields": {
+              "racked": false,
+              "shots": 5
+            },
+            "links": {
+              "player": [
+                "b1"
+              ]
+            }
+          },
+          "b1": {
+            "hands": {
+              "left": null,
+              "right": "c1"
+            }
+          },
+          "c1": {
+            "kind": "eden:pool_cue"
+          }
+        }
+      },
+      "asker": {
+        "sees": [
+          "public"
+        ]
+      },
+      "expect": {
+        "verdict": "no",
+        "reason": "field_differs",
+        "need": 1,
+        "fix": {
+          "form": "rack"
+        },
+        "says": "rack_first"
+      }
+    },
+    {
+      "name": "play_with_a_cue_still_in_the_hand",
+      "act": {
+        "this": "t1",
+        "form": "play",
+        "args": {
+          "place": "break_end"
+        }
+      },
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "t1": {
+            "kind": "eden:pool_table",
+            "fields": {
+              "cues": 1
+            }
+          },
+          "b1": {
+            "hands": {
+              "left": "c1",
+              "right": null
+            }
+          },
+          "c1": {
+            "kind": "eden:pool_cue"
+          }
+        }
+      },
+      "asker": {
+        "sees": [
+          "public"
+        ]
+      },
+      "expect": {
+        "verdict": "no",
+        "reason": "holding_kind",
+        "need": 1,
+        "fix": {
+          "form": "give_back"
+        },
+        "says": "a_cue_already"
+      }
+    },
+    {
+      "name": "give_back",
+      "act": {
+        "this": "t1",
+        "form": "give_back"
+      },
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "t1": {
+            "kind": "eden:pool_table",
+            "fields": {
+              "cues": 1
+            }
+          },
+          "b1": {
+            "hands": {
+              "left": "c1",
+              "right": null
+            }
+          },
+          "c1": {
+            "kind": "eden:pool_cue"
+          }
+        }
+      },
+      "asker": {
+        "sees": [
+          "public"
+        ]
+      },
+      "expect": {
+        "verdict": "yes"
+      }
+    },
+    {
+      "name": "give_back_while_playing",
+      "act": {
+        "this": "t1",
+        "form": "give_back"
+      },
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "t1": {
+            "kind": "eden:pool_table",
+            "fields": {
+              "cues": 1
+            },
+            "links": {
+              "player": [
+                "b1"
+              ]
+            }
+          },
+          "b1": {
+            "hands": {
+              "left": "c1",
+              "right": null
+            }
+          },
+          "c1": {
+            "kind": "eden:pool_cue"
+          }
+        }
+      },
+      "asker": {
+        "sees": [
+          "public"
+        ]
+      },
+      "expect": {
+        "verdict": "no",
+        "reason": "already_linked",
+        "need": 0,
+        "fix": {
+          "form": "leave"
+        },
+        "says": "leave_gives_it_back"
       }
     }
   ]
