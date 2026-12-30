@@ -598,6 +598,7 @@ mod tests {
         w.apply(&i.expect("a whole word"), 0);
         let mut at = GONE_AFTER;
         for _ in 0..3 {
+            w.leaving(at);
             assert_eq!(w.gone(at), vec![(a, 0)]);
             w.later(a, at);
             assert!(w.gone(at + AGAIN - 1).is_empty(), "not every tick");

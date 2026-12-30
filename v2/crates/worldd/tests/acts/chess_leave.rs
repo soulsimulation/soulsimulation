@@ -400,6 +400,9 @@ fn i12211_a_player_who_is_away_gives_the_seat_back_and_finds_the_game_again() {
     // Away for most of it, and the world starts again: the whole time begins anew.
     tell(&world, vec![(w1(), false)], false);
     t = run_to(&world, t + GONE_TICKS - 400, None).1;
+    // A lockstep world goes on from the last tick it logged, and quiet ticks are not logged: a word that is, as it stops.
+    tell(&world, vec![(w2(), true)], false);
+    t = run_to(&world, t + 1, None).1;
     world.stop();
     let (world, store, initial) = chess_world(store);
     tell(&world, vec![(w1(), false), (w2(), true)], true);
