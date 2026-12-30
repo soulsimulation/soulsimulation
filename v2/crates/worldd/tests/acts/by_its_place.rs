@@ -16,7 +16,8 @@ fn shipped(file: &str) -> Json {
 fn walker() -> Json {
     parse(&format!(
         r#"{{ "format": "souls-entry/1", "kind": "{WALKER}", "owner": "thing",
-      "state": {{ "posture": {{ "n": 28, "type": "enum", "values": ["stand", "lean"], "default": "stand" }} }},
+      "state": {{ "posture": {{ "n": 28, "type": "enum", "values": ["stand", "lean"], "default": "stand",
+        "audience": {{ "rule": "everyone" }} }} }},
       "forms": {{ "go_to": {{ "who": "anyone",
       "starts": "act", "takes": {{ "place": {{ "type": "thing" }} }}, "needs": [],
       "steps": [{{ "step": "walk_to", "point": {{ "arg": "place" }} }}],
