@@ -123,7 +123,7 @@ import { clockEaser } from './clock-ease.ts';
 import { SunShadowCache } from './rendering/SunShadowCache.ts';
 import { ShadowTurns } from './rendering/ShadowTurns.ts';
 import { GodWorldLiving, calendarClock, entityWorldState, godTourViews, momentCuts, parseShotHour, shotClockAt, skyDrawn, stagedHours, whenShotClock } from './world-env.ts';
-import { setFleeSources, AFLOAT } from './gen-mesh/motion.ts';import { placeGoing, setLooksClock } from './gen-mesh/vocab-look.ts';
+import { setFleeSources, AFLOAT } from './gen-mesh/motion.ts';import { looksNow, placeGoing, setLooksClock } from './gen-mesh/vocab-look.ts';import { placeThrown } from './gen-mesh/thrown.ts';
 import { WorldLightning } from './WorldLightning.ts';
 import { travels, viewsAtHome, worldArrivalPose } from './arrival-shot.ts';
 import { soulsAt } from './camera/souls-at.ts';
@@ -1198,7 +1198,7 @@ export function LiveWorld({ sim, selected, onSelect, onThing, onChipNote, onView
           // Soul Actions entry 38: posters age by the world day shown (redrawn only when that day changes); #430 chalk fades by it too
           if(dayTicks&&dayOrigin!==null&&setPosterDay(Math.floor(Math.max(0,depictedTick-dayOrigin)/dayTicks))){entityLayer.redrawTagged('posters');entityLayer.redrawTagged('fades');}
           const godLit=!!godLiving&&entityLayer.active;light.setNightLighting(!!expansion||godLit);if(!godLit)setNightLightStrength(expansion?light.daylight:1);houseWindows?.setNight(nightLightStrength());
-          shown.current = { tick: depictedTick, datetime, take, entities: sampled.entities };
+          shown.current = { tick: depictedTick, datetime, take, entities: sampled.entities };placeGoing();
           brokenTake = null;
         } catch (e) {
           entityLayer.clearSupplementalStairs();
@@ -1389,9 +1389,9 @@ export function LiveWorld({ sim, selected, onSelect, onThing, onChipNote, onView
       {const still=quality.freezeStill&&!eyes&&mayFreeze;entityLayer.interiorFrom=still&&quality.tier==='phone'?camera.position:null;entityLayer.freezeSettled=still;}  // P1 phones: far buildings' furniture is not drawn; PERF-EDEN: still things freeze and cull on every tier
       const loadAtUs=Math.round(shown.current.tick*dt*1e6),loadPast=past.current?v2History()?.carry(loadAtUs):null;
       const nativeLoads=carryPageAt(loadAtUs,loadPast?.bodies??nativeBodyEntities(),past.current?loadPast?.parts??null:undefined);
-      entityLayer.followGround(past.current?loadAtUs:null);entityLayer.nativeTransportPoses(nativeLoads?.loads??{});{const held=loadPast?.things(shown.current.entities,loadAtUs),then=v2History()?.things;entityLayer.pastThings(then?then.at(past.current?loadAtUs:null,entityLayer,loadPast,held,nativeLoads?.loads):held,then?.upTo);}placeGoing(); // (the pictures of then are in the scene: #12206)
+      entityLayer.followGround(past.current?loadAtUs:null);entityLayer.nativeTransportPoses(nativeLoads?.loads??{});{const held=loadPast?.things(shown.current.entities,loadAtUs),then=v2History()?.things;entityLayer.pastThings(then?then.at(past.current?loadAtUs:null,entityLayer,loadPast,held,nativeLoads?.loads):held,then?.upTo);}
       (window as unknown as {__soulsCarry?:CarryPageFrame|null}).__soulsCarry=nativeLoads;
-      entityLayer.applyEdge(context.current.sim.edge??[],shown.current?.tick??-Infinity);if(!holdDraw||warmFrame){seeTo(camera,entityLayer.viewEnd);entityLayer.streamFrom(camera.position);entityLayer.itemPoses(shown.current.entities);entityLayer.update(step,now,geometry.group);people?.heldAgain();}
+      entityLayer.applyEdge(context.current.sim.edge??[],shown.current?.tick??-Infinity);if(!holdDraw||warmFrame){seeTo(camera,entityLayer.viewEnd);entityLayer.streamFrom(camera.position);entityLayer.itemPoses(shown.current.entities);entityLayer.update(step,now,geometry.group);people?.heldAgain();}placeThrown(looksNow); // (every picture this frame shows is in the scene now: #12206)
       // PERF-LOAD: the built layer's first update runs under the card and its programs (scatter and kit pools, creatures,
       // atmosphere: ~0.3 s of links on the first drawn frame) link in parallel before any frame draws them
       if(warmLayer===2){warmLayer=0;const done=()=>{programsPending=false;arrivalMark('programs-linked');};void compileInitialPrograms().then(done,done);}else if(warmLayer===1)warmLayer=2;  // compiled on the next frame, not in the update's task  // no-ops unless this is a new (entity) world

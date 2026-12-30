@@ -154,6 +154,18 @@
     {
      "need": "slot_free",
      "slot": "end_a"
+    },
+    {
+     "need": "unlinked",
+     "link": "end_b",
+     "end": "actor",
+     "says": "you_play_end_b"
+    },
+    {
+     "need": "unlinked",
+     "link": "corner",
+     "end": "actor",
+     "says": "you_play_corner"
     }
    ],
    "steps": [
@@ -188,6 +200,18 @@
     {
      "need": "slot_free",
      "slot": "end_b"
+    },
+    {
+     "need": "unlinked",
+     "link": "end_a",
+     "end": "actor",
+     "says": "you_play_end_a"
+    },
+    {
+     "need": "unlinked",
+     "link": "corner",
+     "end": "actor",
+     "says": "you_play_corner"
     }
    ],
    "steps": [
@@ -222,6 +246,18 @@
     {
      "need": "slot_free",
      "slot": "corner"
+    },
+    {
+     "need": "unlinked",
+     "link": "end_a",
+     "end": "actor",
+     "says": "you_play_end_a"
+    },
+    {
+     "need": "unlinked",
+     "link": "end_b",
+     "end": "actor",
+     "says": "you_play_end_b"
     }
    ],
    "steps": [
@@ -960,7 +996,10 @@
   "sport": "sport",
   "disc": "disc",
   "howto_play": "Take an end; whoever has the frisbee throws it to another player; if its end is empty, fetch it.",
-  "in_the_air": "The frisbee is still in the air: wait until it has come down."
+  "in_the_air": "The frisbee is still in the air: wait until it has come down.",
+  "you_play_end_a": "You play at end A: leave that place first.",
+  "you_play_end_b": "You play at end B: leave that place first.",
+  "you_play_corner": "You play at the corner: leave that place first."
  },
  "card": {
   "text": "card",

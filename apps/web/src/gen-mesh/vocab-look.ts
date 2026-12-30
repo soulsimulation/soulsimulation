@@ -18,7 +18,7 @@ import { keepNightWindows } from './building-windows.ts';
 import { fitOutline, type OnOutline } from './on-outline.ts';
 import { declaredState, isTimed, looks as tableLooks, TIME_OF_DAY, type LookRow, type Placement } from '../../../../packages/form-rules/src/looks.ts';
 import { glowOut } from './light-on.ts';
-import { placeThrown, throwRole } from './thrown.ts';
+import { throwRole } from './thrown.ts';
 
 const num = (v: unknown, d: number) => (typeof v === 'number' && Number.isFinite(v) ? v : d);
 const declared = (ctx: MeshCtx, k: string) => Object.hasOwn(ctx.def.params ?? {}, k);
@@ -101,7 +101,6 @@ export function placeGoing(): void {
     if ((top as THREE.Scene).isScene) g.away = 0; else if (++g.away > AWAY) { going.delete(g); continue; }
     g.step();
   }
-  placeThrown(looksClock);
 }
 function tableRoles(root: THREE.Object3D, look: Look, ctx: MeshCtx) {
   const table = tableOf(ctx); if (!table.length) return;

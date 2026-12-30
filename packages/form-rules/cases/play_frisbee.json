@@ -140,6 +140,96 @@
    }
   },
   {
+   "name": "play_at_end_a_when_one_plays_at_end_b",
+   "act": {
+    "this": "f1",
+    "form": "play_at_end_a"
+   },
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "f1": {
+      "kind": "eden:frisbee",
+      "links": {
+       "end_b": [
+        "b1"
+       ]
+      },
+      "slots": {
+       "end_b": [
+        "b1"
+       ]
+      }
+     },
+     "b1": {
+      "hands": {
+       "left": null,
+       "right": null
+      }
+     }
+    }
+   },
+   "asker": {
+    "sees": [
+     "public"
+    ]
+   },
+   "expect": {
+    "verdict": "no",
+    "reason": "already_linked",
+    "need": 2,
+    "fix": {
+     "form": "leave_end_b"
+    },
+    "says": "you_play_end_b"
+   }
+  },
+  {
+   "name": "play_at_end_a_when_one_plays_at_corner",
+   "act": {
+    "this": "f1",
+    "form": "play_at_end_a"
+   },
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "f1": {
+      "kind": "eden:frisbee",
+      "links": {
+       "corner": [
+        "b1"
+       ]
+      },
+      "slots": {
+       "corner": [
+        "b1"
+       ]
+      }
+     },
+     "b1": {
+      "hands": {
+       "left": null,
+       "right": null
+      }
+     }
+    }
+   },
+   "asker": {
+    "sees": [
+     "public"
+    ]
+   },
+   "expect": {
+    "verdict": "no",
+    "reason": "already_linked",
+    "need": 3,
+    "fix": {
+     "form": "leave_corner"
+    },
+    "says": "you_play_corner"
+   }
+  },
+  {
    "name": "leave_end_a",
    "act": {
     "this": "f1",
@@ -328,6 +418,96 @@
    }
   },
   {
+   "name": "play_at_end_b_when_one_plays_at_end_a",
+   "act": {
+    "this": "f1",
+    "form": "play_at_end_b"
+   },
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "f1": {
+      "kind": "eden:frisbee",
+      "links": {
+       "end_a": [
+        "b1"
+       ]
+      },
+      "slots": {
+       "end_a": [
+        "b1"
+       ]
+      }
+     },
+     "b1": {
+      "hands": {
+       "left": null,
+       "right": null
+      }
+     }
+    }
+   },
+   "asker": {
+    "sees": [
+     "public"
+    ]
+   },
+   "expect": {
+    "verdict": "no",
+    "reason": "already_linked",
+    "need": 2,
+    "fix": {
+     "form": "leave_end_a"
+    },
+    "says": "you_play_end_a"
+   }
+  },
+  {
+   "name": "play_at_end_b_when_one_plays_at_corner",
+   "act": {
+    "this": "f1",
+    "form": "play_at_end_b"
+   },
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "f1": {
+      "kind": "eden:frisbee",
+      "links": {
+       "corner": [
+        "b1"
+       ]
+      },
+      "slots": {
+       "corner": [
+        "b1"
+       ]
+      }
+     },
+     "b1": {
+      "hands": {
+       "left": null,
+       "right": null
+      }
+     }
+    }
+   },
+   "asker": {
+    "sees": [
+     "public"
+    ]
+   },
+   "expect": {
+    "verdict": "no",
+    "reason": "already_linked",
+    "need": 3,
+    "fix": {
+     "form": "leave_corner"
+    },
+    "says": "you_play_corner"
+   }
+  },
+  {
    "name": "leave_end_b",
    "act": {
     "this": "f1",
@@ -513,6 +693,96 @@
     "verdict": "no",
     "reason": "slot_taken",
     "need": 1
+   }
+  },
+  {
+   "name": "play_at_corner_when_one_plays_at_end_a",
+   "act": {
+    "this": "f1",
+    "form": "play_at_corner"
+   },
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "f1": {
+      "kind": "eden:frisbee",
+      "links": {
+       "end_a": [
+        "b1"
+       ]
+      },
+      "slots": {
+       "end_a": [
+        "b1"
+       ]
+      }
+     },
+     "b1": {
+      "hands": {
+       "left": null,
+       "right": null
+      }
+     }
+    }
+   },
+   "asker": {
+    "sees": [
+     "public"
+    ]
+   },
+   "expect": {
+    "verdict": "no",
+    "reason": "already_linked",
+    "need": 2,
+    "fix": {
+     "form": "leave_end_a"
+    },
+    "says": "you_play_end_a"
+   }
+  },
+  {
+   "name": "play_at_corner_when_one_plays_at_end_b",
+   "act": {
+    "this": "f1",
+    "form": "play_at_corner"
+   },
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "f1": {
+      "kind": "eden:frisbee",
+      "links": {
+       "end_b": [
+        "b1"
+       ]
+      },
+      "slots": {
+       "end_b": [
+        "b1"
+       ]
+      }
+     },
+     "b1": {
+      "hands": {
+       "left": null,
+       "right": null
+      }
+     }
+    }
+   },
+   "asker": {
+    "sees": [
+     "public"
+    ]
+   },
+   "expect": {
+    "verdict": "no",
+    "reason": "already_linked",
+    "need": 3,
+    "fix": {
+     "form": "leave_end_b"
+    },
+    "says": "you_play_end_b"
    }
   },
   {

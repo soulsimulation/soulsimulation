@@ -1,6 +1,7 @@
 // #12206: a thing thrown from hand to hand is where the hand is drawn, at the moment shown: played through, jumped to, and opened in the middle.
 import test from 'node:test'; import assert from 'node:assert/strict'; import { readFileSync } from 'node:fs'; import * as THREE from 'three';
-import { applyLook, placeGoing, setLooksClock } from './vocab-look.ts';
+import { applyLook, looksNow, setLooksClock } from './vocab-look.ts';
+import { placeThrown } from './thrown.ts';
 import { thrownThings } from '../../../../mars/viewer/app/engine-view/thrown-hands.ts';
 import { steeringHands } from '../../../../mars/viewer/app/engine-view/recorded-games.ts';
 import type { MeshCtx } from './registry.ts';
@@ -29,7 +30,7 @@ type Player = ReturnType<typeof player> & { away?: boolean };
 const picture = (ball: THREE.Object3D, us: number, who: Record<string, Player>) => {
   setLooksClock(() => us);
   const hands = Object.fromEntries(Object.entries(who).map(([k, b]) => [k, steeringHands(b.away ? {} : { inSlot: 1 }, us, b.p, b.yaw)]));
-  placeGoing(); return { at: ball.getWorldPosition(new THREE.Vector3()).toArray() as P3, hands };
+  placeThrown(looksNow); return { at: ball.getWorldPosition(new THREE.Vector3()).toArray() as P3, hands };
 };
 const far = (a: readonly number[], b: readonly number[]) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
 const built: THREE.Object3D[] = [], clean = () => { setLooksClock(() => null); for (const root of built) root.removeFromParent(); };
@@ -73,7 +74,7 @@ test('a picture of another moment that takes the place of the one shown is right
       let next = kept.get(key); if (!next) { const loose = new THREE.Group(); next = game(loose as unknown as THREE.Scene, state, 'game-1', [0, 0, 0], 0); kept.set(key, next); next.root.position.copy(there); next.root.rotation.y = turn; }
       shown.root.removeFromParent(); scene.add(next.root); shown = next;
     };
-    const frame = (swap?: () => void) => { setLooksClock(() => us); const hands = Object.fromEntries(Object.entries(who).map(([k, b]) => [k, steeringHands({ inSlot: 1 }, us, b.p, b.yaw)])); swap?.(); placeGoing(); us += TICK / 3; return { at: shown.ball.getWorldPosition(new THREE.Vector3()).toArray() as P3, hands }; };
+    const frame = (swap?: () => void) => { setLooksClock(() => us); const hands = Object.fromEntries(Object.entries(who).map(([k, b]) => [k, steeringHands({ inSlot: 1 }, us, b.p, b.yaw)])); swap?.(); placeThrown(looksNow); us += TICK / 3; return { at: shown.ball.getWorldPosition(new THREE.Vector3()).toArray() as P3, hands }; };
     for (let i = 0; i < 9; i++) frame();
     const throws: [string, 'west' | 'east', 'west' | 'east', number][] = [['one', 'west', 'east', T], ['two', 'east', 'west', T + 10 * S]];
     for (const round of [1, 2]) for (const [key, from, to, start] of throws) {
@@ -87,9 +88,23 @@ test('a picture of another moment that takes the place of the one shown is right
   } finally { clean(); }
 });
 
-test('the page places what goes by the moment once it has put the pictures of then in the scene', () => {
-  const page = readFileSync(new URL('../LiveWorld.tsx', import.meta.url), 'utf8');
-  assert.equal(page.split('placeGoing();').length, 2); assert.ok(page.indexOf('entityLayer.pastThings(') < page.indexOf('placeGoing();'));
+test('today\'s picture, hidden for long while one looks back and shown again where it is the same as then: no arm lets go', () => {
+  try {
+    const scene = new THREE.Scene(), state = thrown('west', 'east'), today = game(scene, state), who = { west: player(today.root, 'west'), east: player(today.root, 'east') };
+    today.root.visible = false; const then = game(scene, state); let us = T + 3 * S;
+    // as the page does it: the bodies, then the picture of then goes, then the layer shows today's again, then it is placed
+    const frame = (swap?: () => void) => { setLooksClock(() => us); const hand = steeringHands({ inSlot: 1 }, us, who.east.p, who.east.yaw); swap?.(); placeThrown(looksNow); us += TICK / 3; return hand; };
+    for (let i = 0; i < 400; i++) assert.ok(frame(), `picture ${i}`);
+    const hand = frame(() => { scene.remove(then.root); today.root.visible = true; })!, next = frame();
+    const at = today.ball.getWorldPosition(new THREE.Vector3()).toArray();
+    assert.ok(far(at, hand.hands.right) < 0.12, 'it is in the hand in the picture that changes'); assert.ok(next, 'and the arm holds it in the next');
+  } finally { clean(); }
+});
+
+test('the page places what is thrown once every picture its frame shows is settled: of then, of today\'s changes, shown or hidden', () => {
+  const page = readFileSync(new URL('../LiveWorld.tsx', import.meta.url), 'utf8'), placed = page.indexOf('placeThrown(looksNow);');
+  assert.equal(page.split('placeThrown(looksNow);').length, 2);
+  for (const before of ['entityLayer.pastThings(', 'entityLayer.applyEdge(', 'entityLayer.update(']) { const at = page.lastIndexOf(before); assert.ok(at > 0 && at < placed, before); }
 });
 
 test('whoever leaves takes nothing along: it falls and lies on the ground, and the next to come picks it up', () => {
@@ -112,10 +127,10 @@ test('somebody who only walks past, a picture that is not in the scene and a tab
   try {
     const scene = new THREE.Scene(), a = game(scene), west = player(a.root, 'west');
     // the page has the thing before it has its people: they have it in the hand, and pick nothing up
-    setLooksClock(() => T); for (let i = 0; i < 9; i++) placeGoing();
+    setLooksClock(() => T); for (let i = 0; i < 9; i++) placeThrown(looksNow);
     assert.ok(steeringHands({ inSlot: 1 }, T, west.p, west.yaw)); assert.equal(steeringHands({}, T, west.p, west.yaw), null); assert.equal(steeringHands({ inSlot: 0 }, T, west.p, west.yaw), null);
     a.root.visible = false; assert.equal(steeringHands({ inSlot: 1 }, T, west.p, west.yaw), null, 'hidden: another moment\'s picture stands in its place');
     a.root.visible = true; scene.remove(a.root); assert.equal(steeringHands({ inSlot: 1 }, T, west.p, west.yaw), null);
-    for (let i = 0; i < 400; i++) placeGoing(); assert.equal(thrownThings.size, 0, 'and it is let go of');
+    for (let i = 0; i < 400; i++) placeThrown(looksNow); assert.equal(thrownThings.size, 0, 'and it is let go of');
   } finally { clean(); }
 });
