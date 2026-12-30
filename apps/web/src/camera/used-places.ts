@@ -1,7 +1,7 @@
 // #10945: where in a room Broadcast films from. A place from which a face shows (turned to the lens within `turn`, in the picture, nobody before it) comes
-// before any other. Of these, one a picture was taken from within `again` s (`near` m from it or less, looking the same way within `like`) comes after the
-// others, one left less than `just` s ago after all; each time it was used in the last `long` s costs `cost`, and as much again a place about as far off
-// (`size` times) as the last. Never where somebody stands; while somebody walks about in the room it is filmed as without all this.
+// before any other. Of these, one a picture was taken from in the last `long` s (`near` m from it or less, looking the same way within `like`) comes after the
+// others, one left less than `just` s ago after all; until `long` s are over it costs up to `old` of `OLD`, the less the longer ago, so of those used the one
+// longest ago comes first (#12125); each time it was used in that time costs `cost`, and as much again a place about as far off (`size` times) as the last. Never where somebody stands; while somebody walks about in the room it is filmed as without all this.
 // Interior asks it (`Interior.direct`); only Broadcast's sequences hold one, so Follow never downloads it.
 import type { RoomPlan, RoomPlans, Shows, Spotted } from './interior.ts';
 import { OLD } from './interior-numbers.ts';
@@ -11,7 +11,8 @@ import { inRing } from './space-map/space-map.ts';
 
 export { OtherSides } from './other-side.ts';
 
-export const PLACES = { turn: 75 * DEG, again: 60, just: 20, within: 4, long: 300, most: 40, near: 1, like: 30 * DEG, cost: 1.5, size: 1.4, in: 0.85, wide: 0.3, some: 0.5, by: 5, floor: 1.5, body: 0.9, round: 12 };
+/** (`again`: how long a room counts as just filmed, so that its doors are looked from too.) */
+export const PLACES = { turn: 75 * DEG, again: 60, just: 20, within: 4, long: 300, most: 40, near: 1, like: 30 * DEG, cost: 1.5, size: 1.4, old: 0.6, in: 0.85, wide: 0.3, some: 0.5, by: 5, floor: 1.5, body: 0.9, round: 12 };
 const P = PLACES;
 const WALKS = /^(walk|jog|run)/;
 /** Drawn doing nothing, or at rest on a seat. */
@@ -56,7 +57,7 @@ export class UsedPlaces implements Shows {
     const ago = this.now - Math.max(-Infinity, ...uses.map((u) => u.at));
     // (somebody who walks about in the room comes by every place in it: filmed as without this rule, from its edges)
     if (this.walked) return;
-    s.score -= (this.beside(e) ? 6 * OLD : 0) + (this.inVain(e) ? 3 * OLD : 0) + (ago < P.just ? 2 * OLD : ago < P.again ? OLD * 0.4 : 0) + (!faces.length ? OLD * (this.hides ? 1.1 : 0.8) : this.out && !inRing(this.out, e[0], e[2]) ? -OLD * 0.2 : 0) + P.cost * (uses.length + (was && Math.max(was / d, d / was) < P.size ? 1 : 0)) - P.some * Math.min(1, Math.max(0, faces.length - 1)); s.faces = faces;
+    s.score -= (this.beside(e) ? 6 * OLD : 0) + (this.inVain(e) ? 3 * OLD : 0) + (ago < P.just ? 2 * OLD : ago < P.long ? OLD * P.old * (1 - ago / P.long) : 0) + (!faces.length ? OLD * (this.hides ? 1.1 : 0.8) : this.out && !inRing(this.out, e[0], e[2]) ? -OLD * 0.2 : 0) + P.cost * (uses.length + (was && Math.max(was / d, d / was) < P.size ? 1 : 0)) - P.some * Math.min(1, Math.max(0, faces.length - 1)); s.faces = faces;
     // (a back over somebody's face counts as a Soul that fills the picture: after every other place, however few of those hold)
     if (!faces.length && this.hides) s.share = Math.max(s.share, 1);
   }
