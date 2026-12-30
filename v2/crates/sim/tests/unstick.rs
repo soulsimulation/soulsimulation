@@ -970,7 +970,8 @@ fn i12038_who_stands_on_the_only_way_out_steps_out_instead() {
             });
             assert_eq!(by_30, None, "SETUP: no way 30 degrees apart holds");
         }
-        let moved = s.l.others_step_back(&mut s.c, &s.t, order, same);
+        s.l.ask_others(&s.c, order, same);
+        let moved = s.l.step_for_others(&mut s.c, &s.t);
         let at = landed(&mut s, &[w, other]);
         println!("#12038 {case}: {moved:?}, they stand at {at:?}");
         assert_eq!(at[0], end, "{case}");
@@ -1487,4 +1488,60 @@ fn a_walk_a_long_way_round_is_walked_to_its_end() {
     assert!(arrived(&s.c, id(950)).is_some(), "it arrives");
     assert!(log.is_empty(), "never taken for one who is stuck");
     assert!(walked > 70_000_000, "a long way round: {walked} µm");
+}
+
+/// #12038: fifty stand crowded, each inside of others, and all their walks end in one tick. Those asked to step for
+/// another look three a tick, by their ids, so no tick bears all of it; nobody is left out, and the same crowd steps the
+/// same way twice.
+#[test]
+fn i12038_many_asked_in_one_tick_look_one_after_another() {
+    let ran = || {
+        let (t, n) = walled(&[]);
+        let mut s = Scene {
+            name: "fifty crowded",
+            t,
+            c: Runner::new(TICK),
+            l: Ladder::new(),
+            walkers: Vec::new(),
+            refused: Vec::new(),
+        };
+        let all: Vec<Id> = (500..549).map(id).collect();
+        for (k, &who) in (0i64..).zip(&all) {
+            let at = v((k % 7 - 3) * 450_000, (k / 7 - 3) * 450_000);
+            let b = stand(&s.t, who, n["ground"], at);
+            s.c.add_body(common::humanoid(), b).expect("a body at rest");
+        }
+        for &who in &all {
+            s.l.ask_others(&s.c, (who, id(10_300), SPEED), None);
+        }
+        let mut stepped = Vec::new();
+        for tick in 0..400 {
+            let was = s.l.log.len();
+            s.l.step(&mut s.c, &mut s.t).expect("a tick");
+            let moved = s.l.log[was..].iter().filter_map(|r| match r.rung {
+                Rung::StepAside { body, to, .. } => Some((tick, body, to)),
+                _ => None,
+            });
+            let before = stepped.len();
+            stepped.extend(moved);
+            assert!(stepped.len() - before <= 3, "tick {tick}: {stepped:?}");
+        }
+        let at = landed(&mut s, &all);
+        (stepped, at)
+    };
+    let (stepped, at) = ran();
+    let within = |at: &[Vec3]| {
+        let near = |i: usize, j: usize| dist(at[i], at[j]) < 540_000;
+        (0..at.len())
+            .flat_map(|i| (0..i).map(move |j| (i, j)))
+            .filter(|&(i, j)| near(i, j))
+            .count()
+    };
+    println!("#12038 fifty: {} pairs too near after, {stepped:?}", within(&at));
+    assert!(!stepped.is_empty(), "those at the edge have a way");
+    let mut who: Vec<Id> = stepped.iter().map(|s| s.1).collect();
+    who.sort_unstable();
+    who.dedup();
+    assert_eq!(who.len(), stepped.len(), "each is asked once");
+    assert_eq!(ran(), (stepped, at), "the same twice");
 }
