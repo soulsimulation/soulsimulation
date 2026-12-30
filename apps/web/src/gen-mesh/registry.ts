@@ -16,6 +16,9 @@ export type MeshCtx = {
   /** A preview build (God mode's ghost of an edit): drawn once, with no live hooks (#5766: a slide face is not registered), or the picture of a
    *  thing at another moment (#10372). What a builder remembers of the live thing by its id is neither read nor written. */
   preview?: boolean;
+  /** #11563: for a picture of another moment, the state its thing had before that one began (world µs `since`). What places its slow
+   *  parts (`over_us`) by the moment shown is put in `place`. */
+  then?: { prev: Record<string, unknown>; since: number; place: ((us: number) => void)[] };
   def: StoredDef;
   entity: Entity;
   /** Instance params with generator and def defaults filled. */

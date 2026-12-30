@@ -5,10 +5,11 @@ import { WorldModel } from '@souls/world-compiler';
 import { CreatorKinds, entityId } from './creator-kinds.ts';
 import { groundTime } from './ground-time.ts';
 import { nodeRec } from './history-nodes.ts';
+import { setKindEntries } from './kind-entries.ts';
 import type { NodeRec } from './source/source.ts';
 import { CarriedParts } from './take-parts.ts';
 import { setKindFields } from './world-state.ts';
-import { changesIn, picturesOf, ThingsPast, thingsThen, type PastWindow, type Picture, type ThenHost } from './things-then.ts';
+import { changesIn, fieldsSet, picturesOf, slowestKind, ThingsPast, thingsThen, type PastWindow, type Picture, type ThenHost } from './things-then.ts';
 
 const Q = 2 ** 30, bytes = (v: unknown) => new TextEncoder().encode(JSON.stringify(v));
 const node = (id: string, kind: string, pos: number[] = [0, 0, 0], extra = {}) => ({ id, kind, parent: 'root', pos: pos.map((v) => v * 1e6), rot: [Q, 0, 0, 0], slot: null, ...extra }) as unknown as NodeRec;
@@ -278,4 +279,50 @@ test('a thing of a creator’s own kind that had a size of its own is, in the pa
   const then = world(node('k', 'souls:kind', [0, 0, 0], { defines: kind, entry }), node('l', kind, [3, 0, 0], { origin: 'e_abcd1234', scale: 1_500_000 })), now = world(node('k', 'souls:kind', [0, 0, 0], { defines: kind, entry }));
   const model = new WorldModel({ constants: { ground: 'land' }, seed: 'then' }), p = picturesOf(new Set(['l']), then, now, model as never).get('e_abcd1234')!;
   assert.match(p.e.def, /^v2-mine-lantern-/); assert.ok(p.defs.some((d) => d.ref === p.e.def)); assert.equal(p.e.s, 1.5);
+});
+
+/** A gate that takes 4 s to rise, looked back on; field 40 is one its picture does not show. */
+function gateHouse() {
+  const { host, own, eid } = house(), def = { ref: 'gate', state: { open: { type: 'bool' } }, make: { kind: 'gen', args: { looks_table: [{ part: 'bars', field: 'open', do: 'slide', axis: 'y', at: { true: 3000, false: 0 }, over_us: 4e6 }] } } };
+  const id = eid('p.1'), entities = new Map([[id, { id, def: 'gate', in: { parent: 'world' }, p: [1, 0, 1], state: { open: true } }]]), made: Picture[] = [], placed: number[] = [];
+  const h = { ...host, worldNow: () => ({ entities, defs: { has: () => true }, resolvedDef: () => def }), pictureThen: (p: Picture) => { made.push(p); return { object: { userData: {} }, dispose() {}, at: (us: number) => placed.push(us) }; } } as unknown as ThenHost;
+  const rec = (open: number, count = 0) => own('p.1', 'gate', { 6: open, 40: count }), kinds = { stateOf: (n: { fields?: Record<number, number> }) => ({ open: !!n.fields?.[6] }) };
+  const window = (steps: [number, NodeRec][]) => {
+    const at = (us: number) => [...steps].reverse().find(([t]) => t <= us)![1], bundle = { start: 0, nodes: [steps[0][1]], timeline: { from: 0, transitions: steps.slice(1).map(([t, n]) => ({ at: t, nodes: [n], removed: [], samples: [] })) } } as never;
+    return { changes: changesIn(bundle), sets: fieldsSet(bundle, new Map(), false), parts: { recorded: { *nodesAt(us: number) { yield root; yield at(us); }, nodeAt: (_: string, us: number) => at(us), hasSamples: () => false } } } as unknown as PastWindow;
+  };
+  return { h, id, rec, kinds, window, made, placed };
+}
+test('#11563: a gate that was rising is a picture of its own until it is up, though it is open today; it is told each moment shown', () => {
+  const { h, id, rec, kinds, window, made, placed } = gateHouse(), past = new ThingsPast(() => world(rec(1)), () => kinds as never), from = window([[0, rec(0)], [10e6, rec(1)]]);
+  let ms = 0; const show = (us: number) => past.at(us, h, from, {}, {}, () => (ms += 0.01))[`${id}@then`];
+  assert.ok(show(9e6)); assert.deepEqual([made[0].e.state!.open, made[0].before], [false, undefined], 'shut, and nothing before it is known');
+  assert.ok(show(11e6)); assert.deepEqual([made[1].e.state!.open, made[1].before], [true, { state: { open: false }, since: 10e6 }], 'today\'s stands open at once: not it');
+  show(12e6); show(12e6); show(10.5e6);
+  assert.deepEqual([made.length, placed.slice(-4)], [2, [11e6, 12e6, 12e6, 10.5e6]], 'paused and backwards with the one picture');
+  ms += 600; assert.equal(show(15e6), undefined, 'it is up: today\'s picture is the same again');
+});
+test('#11563: a field its picture does not show, set while the gate rises, begins nothing', () => {
+  const { h, rec, kinds, window, made } = gateHouse(), past = new ThingsPast(() => world(rec(1)), () => kinds as never), from = window([[0, rec(0)], [10e6, rec(1)], [11e6, rec(1, 7)]]);
+  past.at(12e6, h, from, {}, {}, () => 0); assert.equal(made[0].before!.since, 10e6);
+});
+test('#11563: a creator\'s gate that is gone today rises as it did', () => {
+  const entry = { format: 'souls-entry/1', kind: 'x:gate', owner: 'thing', geometry: { bounds_mm: [2000, 3000, 200] }, state: { open: { n: 40, type: 'bool', default: false } },
+    looks: { shape: { shapes: [{ kind: 'box', at: [0, 1500, 0], size: [2000, 3000, 100], role: 'gate' }] }, table: [{ part: 'gate', field: 'open', do: 'slide', axis: 'y', at: { true: 3000, false: 0 }, over_us: 4e6 }] } };
+  const kind = node('k', 'souls:kind', [0, 0, 0], { defines: 'x:gate@aa', entry: bytes(entry) }), rec = (open: number) => node('g.7', 'x:gate@aa', [2, 0, -1], { fields: { 40: open } }), made: Picture[] = [];
+  const kinds = new CreatorKinds(); kinds.apply([kind], []);
+  const model = new WorldModel({ constants: { ground: 'land' }, seed: 'then' }), h = { worldNow: () => model, draws: () => false, near: () => true, pictureThen: (p: Picture) => { made.push(p); return { object: { userData: {} }, dispose() {} }; } } as unknown as ThenHost;
+  const from = { changes: [10e6], sets: [{ id: 'g.7', at: 10e6, was: rec(0) }], parts: { recorded: { *nodesAt() { yield root; yield rec(1); }, nodeAt: () => rec(1), hasSamples: () => false } } } as unknown as PastWindow;
+  new ThingsPast(() => world(kind), () => kinds).at(12e6, h, from, {}, {}, () => 0);
+  assert.deepEqual([made.length, made[0]?.e.state?.open, made[0]?.before?.since, made[0]?.before?.state.open], [1, true, 10e6, false]);
+});
+test('#11563: what a bundle leaves is what the next is read against, but for hours that are kept in part; how long the slowest kind takes is read from the kinds', () => {
+  const b = (start: number, open: number) => ({ start, nodes: [node('p', 'x:gate', [0, 0, 0], { fields: { 6: open } }), node('s', 'x:body', [0, 0, 0], { soul: 's', fields: { 6: open } })] }) as never, known = new Map<string, NodeRec>();
+  assert.deepEqual(fieldsSet(b(0, 0), known, false), []);
+  assert.deepEqual(fieldsSet(b(60e6, 1), known, true).map((f) => [f.id, f.at, f.was.fields]), [['p', 60e6, { 6: 0 }]]);
+  assert.deepEqual(fieldsSet(b(120e6, 0), known, false), [], 'nobody knows when');
+  const kind = (over_us: number) => node('k', 'souls:kind', [0, 0, 0], { defines: 'x:gate@a', entry: bytes({ looks: { table: [{ part: 'bars', over_us }] } }) });
+  assert.deepEqual([slowestKind([kind(4e6), kind(24e6), root]), slowestKind([root]), slowestKind([kind(600e6)])], [24e6, 0, 60e6]);
+  setKindEntries(new Map([['eden:car_lift', bytes({ looks: { table: [{ part: 'deck', over_us: 8e6 }] } })]]));
+  try { assert.deepEqual([slowestKind([node('l', 'eden:car_lift@3', [0, 0, 0]), kind(4e6)]), slowestKind([node('l', 'eden:car_lift@3', [0, 0, 0]), kind(24e6)]), slowestKind([root])], [8e6, 24e6, 0], 'the library\'s kinds too'); } finally { setKindEntries(new Map()); }
 });
