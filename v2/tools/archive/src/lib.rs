@@ -1555,7 +1555,7 @@ enum Older {
 
 /// Stores bundles and a day index per day (rule 3).
 pub struct Shelf<S: Store> {
-    store: S,
+    pub store: S,
     prefix: String,
     day: Option<(DayIndex, Option<String>)>,
     /// The day after the newest indexed, whose empty index is written ahead ([`Shelf::write_ahead`]), with that

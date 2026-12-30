@@ -2743,6 +2743,10 @@ fn history_public_key(key: &str) -> bool {
         _ => false,
     }
 }
+/// Whether `key` is a day's list of minutes, its bundle index.
+fn is_days_list(key: &str) -> bool {
+    key.starts_with("bundles/") && key.ends_with("/index")
+}
 fn history_mutable_key(key: &str) -> bool {
     history_public_key(key)
         && key != "header"
@@ -2919,6 +2923,14 @@ impl Pending {
     fn newest(&self, key: &str) -> u64 {
         self.lock().newest.get(key).copied().unwrap_or(0)
     }
+    /// Each of `keys` is about to be placed otherwise than the store has it (#12168): written down first, all at once.
+    fn may_differ(&self, keys: &[String]) {
+        if !keys.is_empty() {
+            let mut s = self.lock();
+            s.failed.extend(keys.iter().cloned());
+            self.rewrite(&mut s);
+        }
+    }
     /// `key`'s store write or copy failed: it stays pending.
     fn failed(&self, key: &str) {
         self.lock().failed.insert(key.to_owned());
@@ -3000,6 +3012,19 @@ struct Again {
     copier: Option<Arc<Copier>>,
     /// Asks whether this world still holds its claim ([`Again::still_ours`]); none in tests that have no claim.
     ours: Option<Arc<std::sync::Mutex<directoryd::backup::May>>>,
+    unknown: Arc<std::sync::Mutex<Unknown>>,
+}
+/// #12168: the days' lists of minutes in the export directory while a world that starts does not know yet what they lack.
+/// Its archiver finds that out on its own thread, after the claim and with the store's answers, and the world listens
+/// before: a list that lacks a minute would have a page show the one before it under that minute's time.
+#[derive(Default)]
+struct Unknown {
+    /// From before the world listens ([`Again::claimed`]) until the store's lists say it ([`Again::known`]): each list is
+    /// placed as unsure of every time it names no minute for.
+    on: bool,
+    /// The lists placed so, until they are placed as the store has them. Each stays pending ([`Pending`]) as long, so a
+    /// start after this one copies it, whichever build it is of.
+    lists: std::collections::BTreeSet<String>,
 }
 impl Again {
     fn new(store: Under<Bucket>, public: PathBuf, header: Vec<u8>) -> Again {
@@ -3013,12 +3038,47 @@ impl Again {
             pending,
             copier: None,
             ours: None,
+            unknown: Arc::default(),
         }
     }
-    /// One that asks `ours` ([`Again::still_ours`]).
+    /// A served world's, before it listens: it asks `ours` ([`Again::still_ours`]), and the lists that are there say that
+    /// it is not known yet what they lack ([`Unknown`]).
     fn claimed(mut self, ours: directoryd::backup::May) -> Again {
         self.ours = Some(Arc::new(std::sync::Mutex::new(ours)));
+        let lists = self.exported(|name| name == "index");
+        self.pending.may_differ(&lists);
+        self.unknown().on = true;
+        for key in lists {
+            // One that cannot be read or written stays as it is, and pending: the store's is copied.
+            if let Ok(bytes) = std::fs::read(self.public_path(&key)) {
+                let _ = self.place(&key, &bytes);
+            }
+        }
         self
+    }
+    fn unknown(&self) -> std::sync::MutexGuard<'_, Unknown> {
+        self.unknown.lock().unwrap_or_else(|e| e.into_inner())
+    }
+    /// The store's lists say now what they lack: those in the export directory are placed as the store has them, the last
+    /// day's first.
+    fn known(&self) -> Result<(), Refusal> {
+        let lists: Vec<_> = {
+            let mut unknown = self.unknown();
+            unknown.on = false;
+            unknown.lists.iter().rev().cloned().collect()
+        };
+        for key in lists {
+            let (stored, write) = (self.get(&key)?, self.pending.newest(&key));
+            match (stored, &self.copier) {
+                (Some(o), _) => self.mirrored(&key, &o.bytes, write)?,
+                (None, Some(c)) => c.hand(&key, write, None, &self.pending),
+                (None, None) => {
+                    let removed = self.unplace(&key);
+                    self.settled(&key, write, removed);
+                }
+            }
+        }
+        Ok(())
     }
     /// #8031: the public copies placed on a thread of their own ([`Copier`]), so the archiver's next store write never
     /// waits for the last one's copy (one concern, one thread: `docs/architecture/scaling.md`). Under a busy disk a
@@ -3266,6 +3326,10 @@ impl Again {
     /// #8939: the key of each bundle copy in the export directory (`bundles/<day>/<name>`, not the day indexes),
     /// following no symlink; none when it cannot be read.
     fn exported_bundles(&self) -> Vec<String> {
+        self.exported(|name| name != "index")
+    }
+    /// The key of each copy in the days' folders of the export directory whose name `takes` does.
+    fn exported(&self, takes: impl Fn(&str) -> bool) -> Vec<String> {
         let real_dir = |p: &std::path::Path| {
             std::fs::symlink_metadata(p).is_ok_and(|m| m.is_dir() && !m.file_type().is_symlink())
         };
@@ -3288,7 +3352,7 @@ impl Again {
                 continue;
             }
             for name in names(&bundles.join(&day)) {
-                if name != "index" {
+                if takes(&name) {
                     keys.push(format!("bundles/{day}/{name}"));
                 }
             }
@@ -3350,6 +3414,24 @@ impl Again {
                 };
             }
         }
+        if !is_days_list(key) {
+            return view_out::write_whole(&path, bytes);
+        }
+        let mut unknown = self.unknown();
+        if unknown.on {
+            let mut list = replica::history::DayIndex::read(bytes)?;
+            list.unsure_of_the_rest();
+            view_out::write_unsynced(&path, &list.to_bytes()?)?;
+            unknown.lists.insert(key.to_owned());
+            return Ok(());
+        }
+        // Not synced either: a start copies all of them, and none waits here for a busy disk.
+        if unknown.lists.contains(key) {
+            view_out::write_unsynced(&path, bytes)?;
+            unknown.lists.remove(key);
+            return Ok(());
+        }
+        drop(unknown);
         view_out::write_whole(&path, bytes)
     }
     /// The store's public keys copied into the export directory at the start (#5485): the keys the last run left
@@ -3384,6 +3466,10 @@ impl Again {
             .partition(|k| k.starts_with(archive::GROUNDS));
         for key in grounds.into_iter().chain(rest) {
             if !history_public_key(&key) {
+                continue;
+            }
+            // #12168: it is there, and comes as the store has it once that says what it lacks ([`Again::known`]).
+            if self.unknown().lists.contains(&key) {
                 continue;
             }
             if let Some(pending) = &before
@@ -3504,7 +3590,7 @@ impl Again {
     }
     /// `key`'s copy placed, or skipped: it stays pending, counted in `health.json` and logged once.
     fn settled(&self, key: &str, write: u64, placed: Result<(), Refusal>) {
-        if placed.is_ok() {
+        if placed.is_ok() && !self.unknown().lists.contains(key) {
             self.pending.placed(key, write);
         } else {
             self.pending.failed(key);
@@ -4758,6 +4844,7 @@ fn archive_parts(
 ) -> Result<(), Refusal> {
     // #12168: until all that the world had saved is taken, what the past tells is still being made again.
     a.catching_up()?;
+    a.shelf.store.known()?;
     let mut catching = true;
     // A log cut past part 0 feeds parts from the cut's note (#6761): the public history is first brought there from
     // the archive's closed objects, each store call tried until answered, as the parts after it are.
@@ -9264,6 +9351,71 @@ mod tests {
         let (again, ended) = work.ends();
         ended.unwrap();
         assert_eq!(index().bundles, whole.bundles);
+        world.is_whole(&again, "started again");
+        let _ = std::fs::remove_dir_all(&world.dir);
+    }
+
+    /// #12168: a day's list as an engine left it that was stopped while it made its history again: cut short, and it says so
+    /// nowhere. From before the world listens, its store slow to answer, until the list is whole again no reading of it
+    /// has a minute it lacks told of as if nothing had happened then.
+    #[test]
+    fn i12168_no_list_passes_a_minute_over_from_before_the_world_listens() {
+        let _one = ONE_ARCHIVER.lock().unwrap_or_else(|e| e.into_inner());
+        let world = Staged::new("archiver-cut-list", false);
+        let s = directoryd::directory::stand_in::StandIn::start(1000).unwrap();
+        let public = world.dir.join("w").join("history");
+        let at = public.join("bundles/00000000/index");
+        let index = || replica::history::DayIndex::read(&std::fs::read(&at).unwrap()).unwrap();
+        let pending = || std::fs::read_to_string(world.dir.join("w/history.pending")).unwrap();
+        let mut first = world.at_work(&s, "w");
+        for (n, p) in world.parts.iter().enumerate() {
+            first.off.take(n as u64, p, false);
+        }
+        first.ends().1.unwrap();
+        let whole = index();
+        let mut cut = whole.clone();
+        cut.bundles.truncate(3);
+        let store = Staged::store(&s, "w");
+        let key = "bundles/00000000/index";
+        let etag = store.get(key).unwrap().unwrap().etag;
+        let cut = cut.to_bytes().unwrap();
+        store.put(key, &cut, When::Is(&etag)).unwrap();
+        std::fs::write(&at, &cut).unwrap();
+
+        // Every minute that it had and the list does not name, and the time between two.
+        let told = |what: &str| {
+            let now = index();
+            for (start, ..) in &whole.bundles {
+                let there = now.bundles.iter().any(|(named, ..)| named == start);
+                let last = now.bundles.last().is_some_and(|(named, ..)| named == start);
+                assert!(there || !now.tells_of(*start), "{what}: {start} is lost");
+                assert!(!there || last || now.tells_of(*start), "{what}: {start}");
+            }
+            now
+        };
+        s.stall_calls(1, std::time::Duration::from_millis(1_500), "");
+        let mut work = world.at_work(&s, "w");
+        for _ in 0..20 {
+            assert_eq!(told("as it starts").bundles.len(), 3);
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        let listed = |text: String| text.lines().any(|l| l == key);
+        assert!(listed(pending()), "another build's start copies it");
+        for (n, p) in world.parts.iter().enumerate() {
+            work.off.take(n as u64, p, false);
+            told("as it is made again");
+        }
+        work.off.handover.handed_to(540_000_000);
+        until("it is whole", || told("to its end").unsure.is_empty());
+        let (again, ended) = work.ends();
+        ended.unwrap();
+        assert_eq!(index().bundles, whole.bundles);
+        for day in again.exported(|name| name == "index") {
+            let copy = std::fs::read(public.join(&day)).unwrap();
+            let stored = again.store.get(&day).unwrap().unwrap().bytes;
+            assert!(copy == stored, "{day} is as the store has it");
+        }
+        assert!(!listed(pending()), "and copied");
         world.is_whole(&again, "started again");
         let _ = std::fs::remove_dir_all(&world.dir);
     }

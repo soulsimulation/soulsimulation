@@ -306,6 +306,21 @@ impl DayIndex {
         !unsure.any(|(from, to)| *from <= at && to.is_none_or(|to| at < to))
     }
 
+    /// Nobody knows yet what these rows lack (#12168): unsure of every time that no row is known to tell of, the last
+    /// row's own minute too, for it may be half of one.
+    pub fn unsure_of_the_rest(&mut self) {
+        self.unsure.clear();
+        let mut told = self.day.saturating_mul(DAY);
+        for (start, _, _) in &self.bundles {
+            if told < *start {
+                self.unsure.push((told, Some(*start)));
+            }
+            told = start.saturating_add(WINDOW_LEAST);
+        }
+        let last = self.bundles.last().map_or(told, |(start, _, _)| *start);
+        self.unsure.push((last, None));
+    }
+
     pub fn to_bytes(&self) -> R<Vec<u8>> {
         let rows = self
             .bundles

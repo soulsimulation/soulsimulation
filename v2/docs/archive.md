@@ -186,6 +186,9 @@ a store path inside a value is a byte string, since text in v2 is always a name.
    there yet, never the row before it. Until the run has taken all that the world had saved, no open minute is
    published: half made, it would take the place of the whole one. Then no index has key 6, and each is what a run on an
    empty store writes. A build that does not know the key reads the rows as ever.
+   The world listens before its archiver has the claim and the store's answers, and until then nobody knows what the
+   indexes lack. So before it listens it writes key 6 into the copies in its `history/` folder, for every time they name
+   no minute for and for their last minute, and each is the store's again once that says what is missing.
    **The oldest hours may be thinned (#10378).** Without a limit every minute stays for good. A world given one
    (`WORLDD_HISTORY_MOST_BYTES`, [operations](../../docs/operations.md)) keeps every minute until its bundles and its
    ground's files weigh more than it, each file counted as 16 KiB at least; then the oldest hour keeps its first
