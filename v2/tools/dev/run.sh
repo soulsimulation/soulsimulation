@@ -221,6 +221,10 @@ if [ -n "$CLIENT" ]; then
   for f in soul-client.json soul.mjs eden.mjs replica.js replica_bg.wasm; do
     [ -f "$CLIENT/$f" ] || die "--client folder has no $f"
   done
+  # Served from a copy that names the release this page is of (#12143), as the pinned client's folder does.
+  node "$V2/client/pin.mjs" given --from "$CLIENT" --out "$DIR/client" > "$DIR/logs/client.log" 2>&1 ||
+    die "the client folder could not be prepared: $(tail -n 3 "$DIR/logs/client.log")"
+  CLIENT="$DIR/client"
 elif [ "$PUBLIC" = "$BASE" ]; then
   CLIENT="$DIR/client"
   node "$V2/client/pin.mjs" served --out "$CLIENT" > "$DIR/logs/client.log" 2>&1 ||

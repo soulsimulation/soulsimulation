@@ -13,6 +13,8 @@
 //                                                 the served set the pin names, into <dir>, with the pin's copy naming
 //                                                 Souls release <n> (release.sh bundle); without it the one this
 //                                                 checkout's page is of (`releaseHere`)
+//   node v2/client/pin.mjs given --from <dir> --out <dir>   a served client folder of one's own (run.sh --client), with
+//                                                 the same release named beside it
 //   node v2/client/pin.mjs check                  the pick-up check: the pinned release and each supported one fetched
 //                                                 and verified by hash, unpacked and checked file by file, and the
 //                                                 kit's protocol the world's
@@ -37,7 +39,7 @@
 
 import { spawnSync } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
-import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { isMain } from '../../tools/lib/is-main.mjs';
@@ -196,6 +198,14 @@ export function releaseHere(root = resolve(here, '../..'), env = process.env) {
   } catch { return null; }
 }
 
+/** A client folder somebody gives (run.sh --client) into `out`, naming the release its world's page is of, as the pinned set does. */
+export function given({ from, out, protocol = worldProtocol(), release = releaseHere() }) {
+  if (resolve(from) !== resolve(out)) { rmSync(out, { recursive: true, force: true }); cpSync(from, out, { recursive: true, dereference: true }); }
+  const file = join(out, SERVED_PIN), pin = existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : {};
+  writeFileSync(file, JSON.stringify({ ...pin, world: { release, protocol, kit: pin.kit?.version ?? null } }, null, 2) + '\n');
+  return pin;
+}
+
 /** The pick-up check: every release the pin names fetched by hash, unpacked and checked; the kit's protocol the world's. */
 export async function check({ pin = readPin(), scratch = join(CACHE, 'check'), ...opts } = {}) {
   checkProtocol(pin, opts.protocol ?? worldProtocol());
@@ -349,7 +359,8 @@ if (isMain(import.meta.url)) {
       const c = await served({ out: resolve(opt('--out')), from, release: rel });
       for (const f of c.files) console.error(`served: ${f.name.padEnd(16)} ${f.version}  ${f.bytes} bytes  ${f.sha256}`);
       out = { ok: true, version: c.version, clientSha256: c.sha256, minVersion: c.minVersion };
-    } else if (cmd === 'check') out = await check({ from });
+    } else if (cmd === 'given' && opt('--from') && opt('--out')) out = { ok: true, ...given({ from: opt('--from'), out: opt('--out') }) };
+    else if (cmd === 'check') out = await check({ from });
     else if (cmd === 'pin' && X_Y_Z.test(args[0] ?? '')) {
       const min = opt('--min-version'), site = opt('--site');
       if ((args.includes('--min-version') && !(X_Y_Z.test(min ?? '') && site)) || (args.includes('--site') && !site)) {
@@ -369,7 +380,7 @@ if (isMain(import.meta.url)) {
         process.exitCode = v.stop ? 1 : 0;
       }
     }
-    else refuse('pin.usage', 'node v2/client/pin.mjs fetch | served --out <dir> [--release <n>] | check | pin <x.y.z> [--min-version <x.y.z> --site <url>] | stale [--site <url>] [--pin <file>] [--release]');
+    else refuse('pin.usage', 'node v2/client/pin.mjs fetch | served --out <dir> [--release <n>] | given --from <dir> --out <dir> | check | pin <x.y.z> [--min-version <x.y.z> --site <url>] | stale [--site <url>] [--pin <file>] [--release]');
     if (out) console.log(JSON.stringify(out));
   } catch (e) {
     console.log(JSON.stringify({ ok: false, code: e.code ?? 'pin.failed', message: e.message }));

@@ -10,7 +10,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSyn
 import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
 import { after, test } from 'node:test';
-import { addressOf, check, checkProtocol, download, downloadPublic, fetchFromRelease, fetchRelease, PIN, pinTo, previousRelease, readPin, releaseHere, releaseVerdict, REPOSITORY, served, signedIn, SOULS, stale, worldProtocol } from './pin.mjs';
+import { addressOf, check, checkProtocol, download, downloadPublic, fetchFromRelease, fetchRelease, given, PIN, pinTo, previousRelease, readPin, releaseHere, releaseVerdict, REPOSITORY, served, signedIn, SOULS, stale, worldProtocol } from './pin.mjs';
 import { answer } from './served/serve.mjs';
 
 const dir = mkdtempSync(join(tmpdir(), 'souls-k36b-pin-'));
@@ -183,6 +183,12 @@ test('#12143: a set prepared from a checkout names the release its page is of', 
   const r = release('4.1.0'), out = join(dir, 'served-here');
   await served({ out, pin: r.pin, from: r.tar, cache: join(dir, 'cache-here'), protocol: 2 });
   assert.match(JSON.parse(answer(out, '/w/dev/v1/config').body).world.release, /^\d+\.\d+(\.\d+)?$/);
+  // a client folder of one's own, which has no pin's copy: left as it is, and served from a copy that names the release
+  const own = join(dir, 'own-client'), copy = join(dir, 'own-served');
+  mkdirSync(own); writeFileSync(join(own, 'soul-client.json'), JSON.stringify({ version: '9.0.0', files: [] }));
+  given({ from: own, out: copy, protocol: 2, release: '0.205' });
+  const said = JSON.parse(answer(copy, '/w/dev/v1/config').body);
+  assert.deepEqual([said.soulClient.version, said.world, readdirSync(own)], ['9.0.0', { release: '0.205', protocol: 2, kit: null }, ['soul-client.json']]);
 });
 
 test('A1: a world\'s /v1/config lays the pin\'s minVersion and supported over soulClient and names the world', async () => {

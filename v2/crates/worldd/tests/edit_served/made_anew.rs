@@ -97,7 +97,7 @@ fn came_home(y: &Yard, thing: Id) -> Option<i64> {
         let Body::Changes(all) = &e.body else {
             return None;
         };
-        all.iter().any(home).then_some(e.envelope.at)
+        all.iter().any(|c| home(&c.change)).then_some(e.envelope.at)
     })
 }
 
