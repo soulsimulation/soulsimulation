@@ -47,13 +47,23 @@ fn wave() -> Move {
     mv
 }
 
-/// A bow of two seconds: four beats of the world.
-fn bow() -> Move {
-    let mut mv = clap();
-    mv.name = n("souls:bow");
-    let long: Micros = mv.phases.iter().map(|p| p.length).sum();
-    mv.phases.last_mut().expect("a phase").length += 2_000_000 - long;
+/// `mv` under the name `name`, lasting `us` in all.
+fn lasting(mut mv: Move, name: &str, us: Micros) -> Move {
+    mv.name = n(name);
+    let each = us / mv.phases.len() as Micros;
+    mv.phases.iter_mut().for_each(|p| p.length = each);
+    mv.phases.last_mut().expect("a phase").length += us % each;
     mv
+}
+
+/// Two for a round (#11547): a nod of one second, turned to another as a wave is, and a bow of two, made with one's own
+/// body.
+fn nod() -> Move {
+    lasting(wave(), "souls:nod", 1_000_000)
+}
+
+fn bow() -> Move {
+    lasting(clap(), "souls:bow", 2_000_000)
 }
 
 /// A clap as content's, half a second longer than the others: with one's own hands, so its entry names no point of another.
@@ -133,7 +143,7 @@ impl World {
             &mut self.moves,
             &mut self.due,
             &mut self.mint,
-            &[handshake(), hold_hand(), wave(), clap(), bow()],
+            &[handshake(), hold_hand(), wave(), clap(), nod(), bow()],
             &Near,
             &Timeline::start(
                 Mapping::new(0, 0, 1, 1).expect("rate one"),
@@ -880,7 +890,7 @@ impl World {
 /// nothing starts any more.
 #[test]
 fn i11547_a_round_goes_by_the_worlds_beat() {
-    let mut w = in_a_round(2, 0x7a, &["souls:wave", "souls:clap"], &[0, 4]);
+    let mut w = in_a_round(2, 0x7a, &["souls:nod", "souls:bow"], &[0, 4]);
     let (b0, b1) = (w.bodies[0], w.bodies[1]);
     let pair = w.paired_up();
     assert!(w.begin(2_000).is_empty());
@@ -893,7 +903,7 @@ fn i11547_a_round_goes_by_the_worlds_beat() {
     let made = w.begun_moves();
     for (i, two) in made.chunks(2).enumerate() {
         let beat = 4 * (i as u64 + 1);
-        let named = if beat.is_multiple_of(8) { "souls:wave" } else { "souls:clap" };
+        let named = if beat.is_multiple_of(8) { "souls:nod" } else { "souls:bow" };
         let of: BTreeSet<Id> = two.iter().map(|m| m.0).collect();
         assert_eq!(of, BTreeSet::from([b0, b1]), "beat {beat}");
         for (body, name, at, start) in two {
@@ -925,17 +935,17 @@ fn i11547_a_round_goes_by_the_worlds_beat() {
 /// #11547: a start that is refused is left out, not put off; the next is tried again, and a row of refusals is told once.
 #[test]
 fn i11547_a_refused_start_is_left_out_and_told_once() {
-    let mut w = in_a_round(2, 0x7b, &["souls:nowhere", "souls:clap"], &[0, 4]);
+    let mut w = in_a_round(2, 0x7b, &["souls:nowhere", "souls:bow"], &[0, 4]);
     let (b0, b1) = (w.bodies[0], w.bodies[1]);
     w.paired_up();
     assert!(w.begin(2_000).is_empty());
     let (refused, _) = w.round(50_000, 20_500_000);
     let of = |b: Id| refused.iter().filter(|(x, _)| *x == b).count();
-    // Beats 8, 16, 24, 32 and 40 are refused; a clap that worked stands between any two of them.
+    // Beats 8, 16, 24, 32 and 40 are refused; a bow that worked stands between any two of them.
     assert_eq!((of(b0), of(b1)), (5, 5), "{refused:?}");
-    let claps = w.begun_moves();
-    assert!(claps.iter().all(|m| m.1 == "souls:clap" && m.3 / 500_000 % 8 == 4));
-    assert_eq!(claps.len(), 2 * 5, "beats 4, 12, 20, 28 and 36");
+    let bows = w.begun_moves();
+    assert!(bows.iter().all(|m| m.1 == "souls:bow" && m.3 / 500_000 % 8 == 4));
+    assert_eq!(bows.len(), 2 * 5, "beats 4, 12, 20, 28 and 36");
 
     let mut w = in_a_round(2, 0x7c, &["souls:nowhere"], &[0]);
     w.paired_up();
@@ -957,5 +967,57 @@ fn i11547_a_movement_as_long_as_its_gap_misses_no_start() {
         let starts: Vec<u64> = w.begun_moves().iter().step_by(2).map(|m| m.3).collect();
         let every: Vec<u64> = (1..=10).map(|i| i * 2_000_000).collect();
         assert_eq!(starts, every, "{late} µs late");
+    }
+}
+
+/// #11547: a choir answers its caller four beats later by its own count: neither moves the other's start, and when the
+/// caller leaves the choir goes on, on the same beats as before.
+#[test]
+fn i11547_an_answer_goes_on_without_its_caller() {
+    let mut w = in_a_round(2, 0x7e, &["souls:nod"], &[0]);
+    let mut kind = pair();
+    kind.beat = true;
+    for (r, (mv, at)) in (kind.roles.iter_mut()).zip([("souls:nod", 0), ("souls:bow", 4)]) {
+        r.mv = Some(n(mv));
+        r.round = Some(replica::activity::Round {
+            beats: 8,
+            at: vec![at],
+        });
+    }
+    w.acts = Activities::new(
+        header(w.root),
+        rules(&w.souls),
+        w.tree.to_state().next,
+        vec![kind],
+    );
+    let (b0, b1) = (w.bodies[0], w.bodies[1]);
+    let act = w.paired_up();
+    assert!(w.begin(2_000).is_empty());
+    let beats = |w: &World, b: Id| -> Vec<u64> {
+        let of = w.begun_moves().into_iter().filter(|m| m.0 == b);
+        of.map(|m| m.3 / 500_000).collect()
+    };
+    let (refused, _) = w.round(50_000, 13_000_000);
+    assert!(refused.is_empty(), "{refused:?}");
+    assert_eq!(beats(&w, b0), [8, 16, 24], "the caller");
+    assert_eq!(beats(&w, b1), [4, 12, 20], "the choir");
+    let ask = w.ask(0, 13_000_000);
+    w.acts
+        .leave(
+            &mut w.tree,
+            &mut w.c,
+            &mut w.moves,
+            &mut w.due,
+            &mut w.mint,
+            ask,
+            b0,
+            act,
+        )
+        .expect("a leave is always accepted");
+    let left = beats(&w, b0).len();
+    let _ = w.round(13_050_000, 23_000_000);
+    assert_eq!(beats(&w, b0).len(), left, "who left makes none");
+    if w.acts.members(act).is_some() {
+        assert_eq!(beats(&w, b1), [4, 12, 20, 28, 36, 44], "the choir goes on");
     }
 }
