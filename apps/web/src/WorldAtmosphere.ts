@@ -400,7 +400,7 @@ export function createWorldAtmosphere(scene:THREE.Scene):{update(frame:Atmospher
    const motes=still?0:smooth(.45,.8,day)*(1-smooth(.35,.7,state.cloud))*(1-smooth(.6,.9,state.wind))*(1-falling())*(1-state.fog);
    // ... and in a real wind the same particles become fine dust skimming low over the ground (desert setting); dry ground only.
    const dust=still?0:smooth(.65,.95,state.wind)*(1-smooth(.15,.4,state.wet))*(1-state.snow);
-   rain.update2(dustScheduled?dustSample.worldMs/1000:seconds,still?0:state.rain*spell,desert?0:leaves,day,frame.camera,WIND.value.z,WIND.value.w,visualWind,desert?(still?0:dustSample.intensity):Math.max(motes,dust),desert?1:dust>motes?1:0);rainWanted=rain.lines.visible;
+   rain.update2(dustScheduled?dustSample.worldMs/1000:seconds,still?0:state.rain*spell,desert?0:leaves,day,frame.camera,WIND.value.z,WIND.value.w,visualWind,desert?(still?0:dustSample.intensity):Math.max(motes,dust),desert?1:dust>motes?1:0,phoneTier());rainWanted=rain.lines.visible;
    if(target.snow>0&&!snow&&seconds>=snowAt){snowAt=seconds+15;loadAlone(()=>import('./atmosphere/snow.ts')).then(m=>{if(!closed&&!snow)root.add((snow=new m.Snow()).points);},()=>{/* asked again above */});}
    if(snow){snow.update(seconds,frame.dt,still?0:state.snow*(.6+.4*spell),day,frame.camera,WIND.value.z,WIND.value.w,visualWind,halos.mesh,1-day);snowWanted=snow.points.visible;}
   },

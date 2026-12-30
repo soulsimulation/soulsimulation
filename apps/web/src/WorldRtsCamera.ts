@@ -32,6 +32,8 @@ export type RtsOptions = {
   pickRoots: () => readonly THREE.Object3D[];
   /** Whether the user is in "your camera" with this module in charge (not Free, not Advanced). */
   enabled?: () => boolean;
+  /** #12052: Broadcast goes on after it was left to show something. */
+  resume?: () => void;
   /** #893: a flyTo glide (double-click, double-tap, ground tap) reached its point. */
   arrived?: () => void;
   /** #10950: the Soul or the thing under the pointer: a thing's middle, half its diagonal and the side one stands to use it. */
@@ -60,6 +62,8 @@ let inside:typeof import('./camera/enter-building.ts')|null=null,insideLoad:Prom
 export const loadInside=()=>insideLoad??=retryImport('Way into buildings',()=>import('./camera/enter-building.ts')).then(m=>{inside=m;},()=>{insideLoad=null;});
 /** #10951: so long before the eye is in a door it looks once more whether that is still open. */
 const LAST_LOOK = .18;
+/** #12052: seconds Broadcast shows a new thing, and after which a view moved by hand is no longer held for its viewer. */
+const SHOWN = 6, HAND = 10;
 /** #10950: a frame's share for choosing a landing (ms), the frames it waits for large models' triangle cells, and the time after which the best so far is taken (ms). */
 const CHOOSE_MS = 8, CHOOSE_FRAMES = 60, CHOOSE_LIMIT = 1500;
 /** C1 zoom. One wheel notch (100 px) moves the eye ZOOM_PER_PIXEL*100 ≈ 12% of the way toward (or away from) the point
@@ -671,6 +675,29 @@ export class WorldRtsCamera {
     const seconds=this.o.reducedMotion?.()?1e-6:lead===null?DIP_SECONDS-DIP_DARK+dark:way?flightSeconds(way.metres)+inside!.turnSeconds(way,this.heading(),to.yaw):flightSeconds(from.distanceTo(eye)),toT=eye.clone().add(off);
     this.flight={fromT:toT,toT,fromP:from,toP:eye,t:0,seconds,land:{from:{yaw:this.heading(),pitch:pitchOf(d)},to,lead:this.o.reducedMotion?.()?1:lead,via,dark,way:way??undefined,look:way?Math.max(0,inside!.gateAt(way)-LAST_LOOK/seconds):undefined}};this.markerAge=0;
   }
+  /** #12052: to a view of `place` that `choose` finds in the drawn world. Who follows a Soul, or moved the view themselves a moment ago,
+   *  keeps their picture, also when they do so before the view is found; so does who looks on where the place is in view already (`seen`).
+   *  Broadcast shows it for `SHOWN` seconds and goes on by itself (they don't run while `hold`: something lies over the picture), unless
+   *  the viewer takes the camera meanwhile. False: it stays. None found: it stays too. */
+  flyToFound(place:THREE.Vector3,choose:(world:LandingWorld,eye:V3)=>Landing|null,{seen=false,hold}:{seen?:boolean;hold?:()=>boolean}={}):boolean{
+    const mode=this.o.mode(),stays=()=>this.o.mode()!==mode||mode==='follow'||mode==='manual'&&(seen||this.sinceHand<HAND);if(stays())return false;
+    const {world,ready}=this.landingWorld(place),eye=this.camera.position.toArray(),next=choosing(world,w=>{const to=choose(w,eye);return to&&{to,lead:wayThere(w,eye,to.eye)};},CHOOSE_MS,ready,CHOOSE_LIMIT);
+    this.finding=()=>{const at=stays()?{chosen:null}:next();if(!at)return;this.finding=null;if(!at.chosen)return;
+      const back=mode==='broadcast'||!!this.showing;this.o.takeOver();this.flyToShot(at.chosen.to,place,at.chosen.lead);this.showing=back?{left:SHOWN,hold}:null;};return true;
+  }
+  private finding:(()=>void)|null=null;
+  private showing:{left:number;hold?:()=>boolean}|null=null;
+  /** Seconds since the viewer's own hand (a drag, the wheel, a key, a stick) moved the view, and the view as the last frame left it. */
+  private sinceHand=Infinity;private leftView:number[]=[];
+  private watchHand(dt:number){
+    const now=[...this.camera.position.toArray(),...this.camera.getWorldDirection(new THREE.Vector3()).multiplyScalar(5).toArray()],was=this.leftView;this.leftView=now;
+    this.sinceHand=this.o.mode()==='manual'&&!this.flight&&this.wasMine&&was.some((v,i)=>Math.abs(v-now[i])>.02)?0:this.sinceHand+dt;this.wasMine=this.o.mode()==='manual'&&!this.flight;
+  }
+  private wasMine=false;
+  private show(dt:number){
+    if(this.o.mode()!=='manual'||!this.sinceHand)this.showing=null;const s=this.showing;if(!s||this.flight||s.hold?.()||(s.left-=dt)>0)return;
+    this.showing=null;this.o.resume?.();
+  }
   /** One frame of a landing: the eye on its way, the view its own (never aimed at a moving pivot, which whips). Through a
    *  door the eye may pass what it will turn round, so there the pivot goes along with it. */
   private stepLanding(f:NonNullable<typeof this.flight>,land:Land){
@@ -699,9 +726,9 @@ export class WorldRtsCamera {
   update(seconds: number): boolean {
     const dt = Number.isFinite(seconds) ? Math.max(0, Math.min(.1, seconds)) : 0;
     if(this.leftAt!==null)this.lifted+=this.camera.position.y-this.leftAt;
-    if(this.flight?.land&&(this.o.mode()!=='manual'||this.written&&(this.camera.position.distanceTo(this.written.eye)>.01||this.o.controls().target.distanceTo(this.written.target)>.01)))this.flight=null;  // #10950: Follow, Broadcast, the overview or a framing took the view
+    if(this.flight?.land&&(this.o.mode()!=='manual'||this.written&&(this.camera.position.distanceTo(this.written.eye)>.01||this.o.controls().target.distanceTo(this.written.target)>.01))){this.flight=this.showing=null;this.sinceHand=0;}  // #10950: Follow, Broadcast, the overview or a framing took the view
     this.aimed=!!this.flight&&!this.flight.land;if(!this.flight&&this.dimmed)this.dim(1);const mode=this.o.mode();let c=this.adopt();const pivot=this.pivot;
-    let changed = false;
+    let changed = false;this.watchHand(dt);if(this.showing)this.show(dt);if(!this.flight)this.finding?.();
     if (mode !== 'manual') { if (this.lookActive()) this.look = { yaw: 0, pitch: 0 }; }
     else if (this.pressed && this.enabledNow() !== false) { const at = this.pressed; this.pressed = null; this.pivotAt(at.x, at.y); }  // the drag took Broadcast over
     if (this.flight) {
@@ -829,7 +856,7 @@ export class WorldRtsCamera {
     const m=farLimit(e);return [e[0]-m,e[1]-m,e[2]+m,e[3]+m];
   }
   private pivotInBounds(p:THREE.Vector3){const r=this.pivotRect();return !r||(p.x>=r[0]&&p.x<=r[2]&&p.z>=r[1]&&p.z<=r[3]);}
-  release(){this.clearInput();this.flight=null;}
+  release(){this.clearInput();this.flight=this.finding=this.showing=null;}
   dispose() {
     this.clearInput(); this.dim(1);
     for (const [t, name, cb, opt] of this.listeners) t.removeEventListener(name, cb, opt);
