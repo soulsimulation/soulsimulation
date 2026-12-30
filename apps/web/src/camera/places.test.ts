@@ -57,7 +57,7 @@ test('one settlement: the views are those of before, to the last digit', () => {
 });
 
 test('#12243: where only things far off are named, the place where most is built is shown too; where one of them stands in it, or many are named, as before', () => {
-  const w = world('littlemartians-two'), alone = viewsFor(look(w)), named = (id: string, x: number, z: number) => ({ id, label: id, p: [x + 12, 6, z + 12], target: [x, 1, z] }), out = w.all[2] + 200;
+  const w = world('littlemartians-two'), alone = viewsFor(look(w)), named = (id: string, x: number, z: number) => ({ id, label: id, p: [x + 12, 6, z + 12] as const, target: [x, 1, z] as const }), out = w.all[2] + 200;
   const far = [named('mast', out, 0), named('hut', out + 40, 0)], ids = (n: typeof far) => viewsFor(look(w, { named: n })).map(v => v.id);
   assert.ok(alone.length >= 2); assert.deepEqual(ids(far), ['mast', 'hut', ...alone.map(v => v.id)]);
   assert.deepEqual(viewsFor(look(w, { named: far })).slice(2), alone, 'the same views as where nothing is named');

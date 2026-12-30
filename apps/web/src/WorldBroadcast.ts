@@ -527,7 +527,7 @@ export class WorldBroadcast {
     if (!s.all) {
       const built = m.builtOf(d.scene);
       // (where things are built: the drawn scene's obstacles, else the space map's; only a world with nothing or little named asks)
-      if ((!named || m.fewNamed(named.views) || m.astray(s.bodies)) && !built.things.length && client?.map?.tiles) { const things = m.builtFromMap(client.map.tiles.values(), until); if (!things) return; built.things = things; }
+      if ((!named || named.views.length <= m.NAMED_FEW || m.astray(s.bodies)) && !built.things.length && client?.map?.tiles) { const things = m.builtFromMap(client.map.tiles.values(), until); if (!things) return; built.things = things; }
       if (!built.built && built.things.length) { const xs = built.things.map(t => t.p[0]), zs = built.things.map(t => t.p[2]); built.bounds = [Math.min(...xs) - 4, Math.min(...zs) - 4, Math.max(...xs) + 4, Math.max(...zs) + 4]; built.built = built.things.length; }
       const space = (this.stage?.follow as { space?: { backdrop?: Backdrop } } | undefined)?.space;
       s.all = m.viewsFor({ named: named?.views ?? [], bodies: s.bodies, bounds: built.bounds, built: built.built, things: built.things, daylight: hints.daylight ?? null,
