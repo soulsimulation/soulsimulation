@@ -41,6 +41,10 @@ export class UsedPlaces implements Shows {
     for (let k = this.uses.length - 1; k >= 0 && out.length < P.few; k--) { const u = this.uses[k]; if (t - u.at < P.long && t - u.at > 1 && off(u.lead, lead) < P.near) for (const p of [u.from, u.eye]) if (off(p, eye) > 2 * P.near && !out.some((e) => off(e, p) < P.near)) out.push(p); }
     return out;
   }
+  /** How long ago the camera was within 3 m of `eye` (s): Infinity, not in the last `long` s. */
+  ago(eye: readonly number[], t: number): number {
+    return t - Math.max(-Infinity, ...this.uses.filter((u) => t - u.at < P.long && [u.from, u.eye].some((e) => Math.hypot(e[0] - eye[0], e[1] - eye[1], e[2] - eye[2]) < 3)).map((u) => u.at));
+  }
   /** The room filmed last, once `within` pictures in a row were taken in it: then one from outside through a door that shows a face comes first. */
   private out: RoomPlan['ring'] | null = null;
   /** Whether somebody walks in the room a place is looked for in. */

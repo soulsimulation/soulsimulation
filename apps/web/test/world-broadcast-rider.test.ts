@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { WorldBroadcast, subjectFraction, ridingCarrier, riderPose, riderAzimuths, RIDER_EYE_MAX } from '../src/WorldBroadcast.ts';
+import { WorldBroadcast, rideEntry, subjectFraction, ridingCarrier, riderPose, riderAzimuths, RIDER_EYE_MAX } from '../src/WorldBroadcast.ts';
 import { BALLOON } from '../src/WorldBalloonRide.ts';
 import type { Entity } from '../../../mars/viewer/engine/world/types.ts';
 import type { SampledEntity } from '../../../mars/viewer/engine/take/replay.ts';
@@ -80,4 +80,32 @@ test('#11457: something comes before the side a ride is filmed from: the picture
     if (i >= 60) { if (Math.hypot(...p.map((x, k) => x - last![k]!)) > 1) jumps.push(i); if (inner.framing!.cut) cuts.push(i); }
     if (i === 200) shut = [...p]; last = [...p]; }
   assert.equal(jumps.length, 1); assert.deepEqual(cuts, jumps);
+});
+
+for (const known of ['drawn', 'map']) test(`#12140: from one rider to the next: no picture begins behind a house, nor inside it (known by the ${known === 'drawn' ? 'drawn scene' : 'map of rooms'})`, () => {
+  // three on a merry-go-round, a house beside it: from the side one of them is seen from, it stands before the next
+  const at: Record<string, [number, number]> = { a: [-4, 0], b: [0, 3], c: [4, 0] }, house = [0.2, 0, 8, 16, 7, 18], who = Object.fromEntries(Object.keys(at).map((id) => [id, { kind: 'human' }])) as unknown as Record<string, Entity>;
+  const frame = Object.fromEntries(Object.entries(at).map(([id, [x, z]]) => [id, { p: [x, 0, z], yaw: 0, pitch: 0, roll: 0, activity: 'ride', state: {} }])) as unknown as Record<string, SampledEntity>;
+  const carriers = Object.entries(at).map(([id, [x, z]]) => ({ id: `horse-${id}`, p: [x, 0, z], yaw: 0 }));
+  const inside = (p: readonly number[]) => [0, 1, 2].every((k) => p[k]! > house[k]! && p[k]! < house[k + 3]!), reach = (a: readonly number[], b: readonly number[]) => { const d = Math.hypot(...a.map((v, k) => b[k]! - v)); for (let u = 0; u <= 1; u += .01) if (inside(a.map((v, k) => v + (b[k]! - v) * u))) return d * u; return Infinity; };
+  const cam = new WorldBroadcast({ load: () => new Promise(() => {}) }, 7); cam.hints = () => ({ soulEntity: () => null, eden: false, carriers });
+  const rendered = (cam as unknown as { rendered: { clear(p: readonly number[]): boolean; reach(a: readonly number[], b: readonly number[]): number; prepare(): void } }).rendered; rendered.prepare = () => {}; rendered.clear = (p) => known === 'map' || !inside(p); rendered.reach = known === 'map' ? () => Infinity : reach;
+  if (known === 'map') (cam as unknown as { space: unknown }).space = { map: { roomAt: (...p: number[]) => inside(p) ? 1 : 0 } };
+  const behind: string[] = [], seen = new Set<string>();
+  // (the director goes from one to the next while all of them ride, between two of the camera's looks once a second)
+  let now = 0; (cam as unknown as { picker: { choose(): unknown } }).picker.choose = () => { const id = 'abc'[Math.floor(now / 3.5) % 3]!; return { kind: 'subjects', key: `ride:${id}`, label: 'riding', score: 8.5, focus: id, members: [id], phase: 'working', twoShot: false, since: Math.floor(now / 3.5) * 3.5 }; };
+  for (let i = 0; i < 180 * 10; i++) { now = i / 10; const r = cam.sample(frame, who, scene, 100 + i, .05, 16 / 9, i / 10, .1), f = (cam as unknown as { framing: { path: string; souls: string[] } | null }).framing;
+    if (!r?.pose || f?.path !== 'ride') continue; const id = f.souls[0]!; seen.add(id); if (reach(r.pose.position, [at[id]![0], 1.6, at[id]![1]]) < Infinity) behind.push(`${id} at ${(i / 10).toFixed(1)}`); }
+  assert.equal(seen.size, 3, 'each of them is filmed'); assert.deepEqual(behind, []);
+});
+
+test('#12140: come back to after a town view, a ride is filmed from another place; of the free ones first the one used longest ago', () => {
+  const frame = { a: ride(0).a! }, cam = new WorldBroadcast({ load: () => new Promise(() => {}) }, 7); cam.hints = () => ({ soulEntity: () => null, eden: false, carriers: [{ id: 'horse', p: [10, 0, 5], yaw: 0 }] });
+  const rendered = (cam as unknown as { rendered: { clear(): boolean; reach(): number; prepare(): void } }).rendered; rendered.prepare = () => {}; rendered.clear = () => true; rendered.reach = () => Infinity;
+  let now = 0; (cam as unknown as { picker: { choose(): unknown } }).picker.choose = () => now % 12 < 6 ? { kind: 'subjects', key: 'ride:a', label: 'riding', score: 8.5, focus: 'a', members: ['a'], phase: 'working', twoShot: false, since: 0 } : null;
+  const from: number[][] = [];
+  for (let i = 0; i < 48 * 10; i++) { now = i / 10; const r = cam.sample(frame, records, scene, 100 + i, .05, 16 / 9, now, .1); if (i % 120 === 30) from.push([...r!.pose!.position]); }
+  for (let k = 1; k < from.length; k++) for (const q of from.slice(0, k)) assert.ok(Math.hypot(from[k]![0]! - q[0]!, from[k]![2]! - q[2]!) > 5, `${from.map((p) => p.map((v) => v.toFixed(1)))}`);
+  const sides = riderAzimuths(0), left = [10, 200, 30, Infinity, 5, 60, 70, 80], ago = (a: number) => left[sides.indexOf(a)]!;
+  assert.equal(rideEntry(0, 0, () => true, ago).azimuth, sides[3]); assert.equal(rideEntry(0, 0, (a) => a !== sides[3], ago).azimuth, sides[1]);
 });
