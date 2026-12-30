@@ -1373,6 +1373,9 @@ impl Ladder {
     }
 
     fn record(&mut self, at: Micros, who: Id, order: Id, rung: Rung) {
+        if std::env::var_os("L5_LADDER").is_some() {
+            println!("L5 {} {who:?} {rung:?}", at / 50_000);
+        }
         self.log.push(Record {
             at,
             who,
@@ -2453,6 +2456,13 @@ impl Ladder {
             let mut step = None;
             if let Some(way) = way_aside(town, sn, (sp, size), line, &taken, straight) {
                 step = self.led_along(runner, (who, order, speed), s, way);
+            }
+            if std::env::var_os("L5_LADDER").is_some() {
+                println!(
+                    "L5 {} asks {who:?} at {p:?} -> {s:?} at {sp:?} line {line:?} blocks {blocks} step {step:?} any {:?} taken {taken:?}",
+                    runner.now / 50_000,
+                    aside(town, sn, (sp, size), line, &taken, |_| true)
+                );
             }
             out.push((s, step));
         }
