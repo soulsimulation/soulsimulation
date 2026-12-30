@@ -1058,6 +1058,53 @@ fn a_walk_from_the_first_aim_to_the_second_stays_on_its_piece() {
     );
 }
 
+/// A walker a step from where its way crosses a square's edge goes on over it there, also when no straight way leads on
+/// from it over the next square: not back to the edge's middle, from where none leads on either. A pond 6 m wide lies
+/// across the corner of that next square; the way is over the edge x = 16 m beside it, round its corner, and
+/// south along its west side.
+#[test]
+fn a_walker_by_its_crossing_is_not_led_back_to_the_edges_middle() {
+    let tile = |tx: i64, tz: i64| {
+        format!(
+            r#"{{"tx": {tx}, "tz": {tz}, "heights": "AAAAAAAAAAAAAAAAAAAAAA==", "classes": "AA=="}}"#
+        )
+    };
+    let pond = r#"{"id": "pond", "kind": "pond", "level": 0, "name": "a pond", "of": "water",
+        "polygon": [[10000, -14000], [15900, -14000], [15900, 5400], [10000, 5400]]}"#;
+    let text = format!(
+        r#"{{"format": "souls/import-eden/1", "kinds": [], "things": [], "doors": [], "places": [{pond}], "bake": {{}},
+          "byRef": {{}}, "ground": {{"tileM": 32, "tiles": [{}]}}}}"#,
+        [tile(-1, -1), tile(0, -1), tile(-1, 0), tile(0, 0)].join(", ")
+    );
+    let im = import_eden::load(&text).expect("the world loads");
+    let ground = im.nodes["ground"];
+    let mut map = Map::build(&im.tree, ground, &version_of).expect("the map");
+    let spot = |map: &Map, p: [i64; 2]| {
+        map.spot(ground, Vec3::new(p[0] * 1000, 0, p[1] * 1000))
+            .expect("on the open ground")
+    };
+    let (a, b) = ([16_800, 6_000], [8_000, -6_000]);
+    let (from, to) = (spot(&map, a), spot(&map, b));
+    let r = map.route(&im.tree, from, to, DRY).expect("a route");
+    let aims: Vec<[i64; 2]> = r.waypoints.iter().map(|w| [w[0], w[2]]).collect();
+    println!(
+        "aims {aims:?}, crossed {:?}, length {}",
+        r.crossed, r.length
+    );
+    assert_eq!(aims.len(), 2, "over x = 16 m, then over z = 0");
+    let piece = r.crossed[1].1;
+    let middles = map.line(piece, [16_000, 8_000], [5_000, 0]);
+    assert!(
+        middles.len() > 2,
+        "no straight way between the edges' middles either: {middles:?}"
+    );
+    assert_eq!(aims[0][0], 16_000, "the first aim lies on x = 16 m");
+    assert!(
+        (4_000..=6_500).contains(&aims[0][1]),
+        "the first aim is by the walker, not back at the edge's middle: {aims:?}"
+    );
+}
+
 /// #6717: the coarse search weighs the start's leg to a portal of its piece, and a portal's leg to the goal on the
 /// goal's piece, by the line inside the piece, never straight through what stands on it. A pond across the edge
 /// z = 16 m leaves two stretches of that edge open, west and east of it; it reaches 14.5 m into the square south of

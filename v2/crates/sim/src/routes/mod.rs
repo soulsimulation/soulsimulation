@@ -3306,7 +3306,8 @@ impl Map {
     /// one or two crossings exactly as `walked_in` weighs it, on a longer one over its first two pieces. Where the
     /// walker's straight stretch from its first aim to its second would leave the piece, the second aim moves along its
     /// portal to where that stretch stays on the piece (#6183). Otherwise, across a link (the goal lies on another
-    /// frame), and where no such second aim is found, each portal's middle.
+    /// frame), and where no such second aim is found and the stretch between the two middles stays on it, each portal's
+    /// middle.
     fn aims(
         &self,
         sc: &mut Scratch,
@@ -3360,7 +3361,10 @@ impl Map {
         // The walker goes on from its first aim straight to the second (or the goal), whatever stands on that piece
         // (#5650): where a straight walk to the second aim leaves the piece (its own line bends), the stretch would run
         // into what the line bends round, so the second aim moves (#6183): to where a straight walk past the line's
-        // first corner meets its portal, else to its middle. Where neither stays on the piece, the middles are kept.
+        // first corner meets its portal, else to its middle. Where neither stays on the piece, the middles are kept if
+        // the stretch between them does. If that leaves the piece too, they are no surer and the shorter way counts: a
+        // walker 1 m from a square's corner turned round and went 8 m back to the edge's middle, to be led round the
+        // same thing from there.
         // The goal is not moved: a walker refused on the way to it follows the piece's own line (#5650).
         const AHEAD: usize = 2;
         let bent = |l: &[[i64; 2]]| l.windows(2).filter(|w| w[0] != w[1]).count() > 1;
@@ -3399,6 +3403,10 @@ impl Map {
             let p = chain[k - 1].0;
             u64::from(sc.seen[p as usize].1) + len2(self.portals[p as usize].mid(), end) as u64
         };
+        if bends {
+            let mid = |j: usize| self.portals[chain[j].0 as usize].mid();
+            bends = !bent(&self.line_in(sc, chain[1].1, mid(0), mid(1)));
+        }
         if !bends && by_aims < by_middles {
             aims
         } else {
