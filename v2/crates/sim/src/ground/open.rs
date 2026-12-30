@@ -297,6 +297,14 @@ impl Index {
             .flat_map(|(k, p)| p.scene.solids.iter().map(move |s| (*k, s)))
     }
 
+    /// The boxes of the child `k` of the ground, where its part of the scene meets `bb` as in [`Self::boxes_near`]:
+    /// asked for by name, so nothing else that stands on the ground is gone through (#12145).
+    pub fn boxes_of(&self, k: Id, bb: [i64; 4]) -> &[super::scene::Solid] {
+        (self.parts.get(&k))
+            .filter(|p| p.bb.is_some_and(|b| meets(&b, &bb)))
+            .map_or(&[], |p| &p.scene.solids)
+    }
+
     /// What stands on the ground in the box `bb` (x and z, µm: least, then most), for bodies that keep `room` from it.
     pub fn built_near(&self, bb: [i64; 4], room: i64) -> Built {
         let mut built = Built::default();

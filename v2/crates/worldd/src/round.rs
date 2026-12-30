@@ -13,8 +13,8 @@
 //! - **When.** Worked out for the tick a line is said in, beside where its places are ([`crate::views::placed`]), and
 //!   told to the view tier with that tick's record: the log says nothing of it, no form of it is stored and nothing is
 //!   kept from one line to the next.
-//! - **Cost.** Nothing for a speaker on its feet, or with nobody who sits facing it between talk's own reach and
-//!   [`ROUND`]; else one look at the walls near them.
+//! - **Cost.** Nothing for a speaker on its feet. For one who sits, one pass over those who sit, the far ones put aside
+//!   first; and if somebody faces it there, one look at the buildings near them.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -25,10 +25,9 @@ use replica::kinds::solid::{F_SOLIDS, now};
 use replica::pose::{Quat, Vec3};
 use replica::speech::{SAID, Said};
 use replica::world_model::Audience;
-use sim::controller::Stance;
 use sim::ground::scene::xform_to;
 use sim::reach::crosses;
-use sim::slots::slot_front;
+use sim::slots::{PlaceAt, slot_front};
 use sim::walk::town::Town;
 
 use crate::bodies::Bodies;
@@ -53,9 +52,46 @@ struct Sitter {
     front: Vec3,
 }
 
+/// Where the head of one who sits in spot `k` of its place `at` is.
+fn head(at: &PlaceAt, k: u32) -> Option<Vec3> {
+    let off = match k {
+        0 => Vec3::ZERO,
+        _ => at.facing.rotate(at.spot(k)).ok()?,
+    };
+    let over = Vec3::new(off.x, off.y + HEAD, off.z);
+    at.point.plus(over).ok()
+}
+
+/// How one who sits in spot `k` of its place `at` is turned: its thing on the floor, and its place on the thing.
+fn turned(at: &PlaceAt, k: u32) -> (Quat, i64) {
+    let more = at.turns.get(k as usize).copied().unwrap_or(0);
+    let yaw = at.yaw.rem_euclid(360_000) + more.rem_euclid(360_000);
+    (at.facing, yaw)
+}
+
+/// The way one who is turned so faces, on the floor.
+fn front((facing, yaw): (Quat, i64)) -> Option<Vec3> {
+    facing.rotate(slot_front(yaw).ok()?).ok()
+}
+
+/// Whether nobody in spot `k` of `at` is within [`ROUND`] of `head`, seen without turning anything: a spot is no
+/// farther from its place's point than its three offsets together.
+fn far_off(head: Vec3, at: &PlaceAt, k: u32) -> bool {
+    let off = at.spot(k);
+    let most = i128::from(ROUND)
+        + [off.x, off.y, off.z]
+            .map(|v| i128::from(v).abs())
+            .iter()
+            .sum::<i128>();
+    over_the_floor(head, at.point)
+        .iter()
+        .any(|d| d.abs() > most)
+}
+
 impl Sitter {
-    fn faces(&self, other: &Sitter) -> bool {
-        let to = over_the_floor(self.head, other.head);
+    /// Whether it has `head` in front.
+    fn faces(&self, head: Vec3) -> bool {
+        let to = over_the_floor(self.head, head);
         let front = over_the_floor(Vec3::ZERO, self.front);
         let ahead = front[0] * to[0] + front[1] * to[1];
         let far = |v: [i128; 2]| v[0] * v[0] + v[1] * v[1];
@@ -71,9 +107,8 @@ fn over_the_floor(a: Vec3, b: Vec3) -> [i128; 2] {
     ]
 }
 
-/// A box that may stand between two heads: whose it is, its corners over the floor, its foot and its top, µm.
+/// A box of a building that may stand between two heads: its corners over the floor, its foot and its top, µm.
 struct Stands {
-    of: Id,
     ring: [[i64; 2]; 4],
     foot: i64,
     top: i64,
@@ -96,24 +131,20 @@ fn bounds(heads: &[Vec3]) -> [i64; 4] {
     })
 }
 
-/// The boxes near `heads`, points of `floor`, and those points, all in one frame: on the open ground those of all that
-/// stands there, on a floor of a building its building's own, in its frame. `None` on any other floor.
+/// The boxes near `heads`, points of `floor`, and those points, all in one frame: on the open ground those of the
+/// buildings there, on a floor of a building its building's own, in its frame. `None` on any other floor.
 fn boxes(town: &Town, floor: Id, heads: Vec<Vec3>) -> Option<(Vec<Stands>, Vec<Vec3>)> {
     if floor == town.ground {
-        let near = town
-            .boxes_near(bounds(&heads), floor)
-            .map(|(of, b)| Stands {
-                of,
-                ring: b.ring,
-                foot: b.y0,
-                top: b.y1,
-            });
+        let near = town.walls_near(bounds(&heads)).map(|b| Stands {
+            ring: b.ring,
+            foot: b.y0,
+            top: b.y1,
+        });
         return Some((near.collect(), heads));
     }
     let tree = &town.tree;
     let of = (town.buildings.iter()).find(|b| b.floors.contains_key(&floor))?;
-    let of = of.thing;
-    let building = tree.handle(of)?;
+    let building = tree.handle(of.thing)?;
     let x = xform_to(tree, tree.handle(floor)?, building).ok()?;
     let heads: Vec<Vec3> = (heads.into_iter())
         .map(|h| x.point(h).ok())
@@ -131,7 +162,6 @@ fn boxes(town: &Town, floor: Id, heads: Vec<Vec3>) -> Option<(Vec<Stands>, Vec<V
     let near = BTreeMap::from([(F_SOLIDS, Value::Array(rows))]);
     let near = now(&near, Vec3::ZERO, Quat::IDENTITY).ok()?.into_iter();
     let near = near.map(|b| Stands {
-        of,
         ring: b.ring,
         foot: b.y0,
         top: b.y1,
@@ -156,54 +186,68 @@ fn numbers(row: &Value) -> [i64; 4] {
 }
 
 impl Bodies {
-    /// `body`, if it sits: not on its way into its place or out of it, and not in one that moves.
-    fn sitter(&self, body: Id, seated: &BTreeSet<Id>) -> Option<Sitter> {
-        let at = self.slots.held_place(body)?;
-        if !seated.contains(&body) || self.slots.moves(at.thing) {
-            return None;
-        }
-        let (_, _, k) = self.slots.spot_of(body)?;
-        let turned = at.turns.get(k as usize).copied().unwrap_or(0);
-        let yaw = at.yaw.rem_euclid(360_000) + turned.rem_euclid(360_000);
-        let off = at.facing.rotate(at.spot(k)).ok()?;
-        let over = Vec3::new(off.x, off.y + HEAD, off.z);
-        Some(Sitter {
-            body,
-            head: at.point.plus(over).ok()?,
-            front: at.facing.rotate(slot_front(yaw).ok()?).ok()?,
-        })
-    }
-
     /// Who hears the ordinary talk of `speaker` because the two sit facing each other, farther off than talk is sure to
     /// carry by itself: nobody when it does not sit.
     pub fn round(&self, speaker: Id) -> BTreeSet<Id> {
-        let seated: BTreeSet<Id> = (self.slots.seated().into_iter())
-            .filter(|(.., stance)| *stance == Stance::Sit)
-            .map(|(body, ..)| body)
-            .collect();
-        let me = self.sitter(speaker, &seated);
-        let Some((me, place)) = me.zip(self.slots.held_place(speaker)) else {
+        let place = |(thing, slot, k): (Id, u64, u32)| Some((self.slots.place_in(thing, slot)?, k));
+        let still = |at: &PlaceAt| !self.slots.moves(at.thing);
+        let me = self.slots.sitting().find(|(body, _)| *body == speaker);
+        let Some((at, k)) = me
+            .and_then(|(_, spot)| place(spot))
+            .filter(|(at, _)| still(at))
+        else {
             return BTreeSet::new();
         };
+        let (floor, way) = (at.floor, turned(at, k));
+        let Some((my_head, my_front)) = head(at, k).zip(front(way)) else {
+            return BTreeSet::new();
+        };
+        let me = Sitter {
+            body: speaker,
+            head: my_head,
+            front: my_front,
+        };
         let far = |r: i64| i128::from(r) * i128::from(r);
-        let apart = |at: [i64; 2]| {
-            let [x, z] = over_the_floor(me.head, Vec3::new(at[0], 0, at[1]));
+        let apart = |head: Vec3| {
+            let [x, z] = over_the_floor(me.head, head);
             (far(sim::speech::ENTER)..=far(ROUND)).contains(&(x * x + z * z))
         };
-        let facing: Vec<Sitter> = (self.slots.in_places_on(place.floor, speaker).into_iter())
-            .filter(|(_, at)| apart(*at))
-            .filter_map(|(body, _)| self.sitter(body, &seated))
-            .filter(|o| me.faces(o) && o.faces(&me))
-            .collect();
+        // Whoever sits in one row is turned the same way: worked out once for all of them.
+        let mut last = (way, me.front);
+        let mut facing = Vec::new();
+        for (body, spot) in self.slots.sitting() {
+            let Some((at, k)) =
+                place(spot).filter(|(at, k)| at.floor == floor && !far_off(me.head, at, *k))
+            else {
+                continue;
+            };
+            let Some(head) = head(at, k).filter(|h| apart(*h) && me.faces(*h)) else {
+                continue;
+            };
+            let way = turned(at, k);
+            if way != last.0 {
+                let Some(front) = front(way) else {
+                    continue;
+                };
+                last = (way, front);
+            }
+            let other = Sitter {
+                body,
+                head,
+                front: last.1,
+            };
+            if other.faces(me.head) && still(at) {
+                facing.push(other);
+            }
+        }
         if facing.is_empty() {
             return BTreeSet::new();
         }
         let heads = [&me].into_iter().chain(&facing).map(|s| s.head).collect();
-        let Some((boxes, heads)) = boxes(&self.town, place.floor, heads) else {
+        let Some((walls, heads)) = boxes(&self.town, floor, heads) else {
             return BTreeSet::new();
         };
-        let building = |of: Id| self.town.buildings.iter().any(|b| b.thing == of);
-        let wall = |b: Vec3| (boxes.iter()).any(|w| w.parts(heads[0], b) && building(w.of));
+        let wall = |b: Vec3| walls.iter().any(|w| w.parts(heads[0], b));
         (facing.iter().zip(&heads[1..]))
             .filter(|(_, head)| !wall(**head))
             .map(|(o, _)| o.body)

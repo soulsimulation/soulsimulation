@@ -1599,6 +1599,12 @@ impl Town {
         self.basis.index.boxes_near(bb, skip)
     }
 
+    /// The boxes of each building whose part of the scene meets `bb` (as [`Town::boxes_near`]), of the buildings on the
+    /// open ground alone (#12145).
+    pub fn walls_near(&self, bb: [i64; 4]) -> impl Iterator<Item = &crate::ground::scene::Solid> {
+        (self.buildings.iter()).flat_map(move |b| self.basis.index.boxes_of(b.thing, bb))
+    }
+
     /// As [`View::deck_under`], in the town's own tree: for whoever asks of many things in one tick and has no view.
     pub fn deck_under(&self, thing: Id) -> Option<crate::ground::stands::Deck> {
         deck_in(
