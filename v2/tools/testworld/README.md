@@ -2,7 +2,7 @@
 
 Engine v2 N2 (#2650): a small world of known numbers, generated from a seed, for N3, N4, N6, N7, N8, N9, N10, N13
 and N16 to state their outcomes on. It is written as N1's facts file (`souls/import-eden/1`) and loaded by N1's loader
-into K2's tree through `Tree::commit`, so it takes the same road as Eden 2026.
+into K2's tree through `Tree::commit`, so it takes the same road as Eden.
 
 From `v2/`:
 

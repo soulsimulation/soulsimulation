@@ -4426,7 +4426,7 @@ pub struct Acts {
     evenly: BTreeMap<Id, (Id, u64)>,
     /// #11276: the acts just started that are a vehicle's own steer, by intent: the vehicle and where to, as the
     /// engine's steer reads it ([`Acts::steers`]).
-    steers: BTreeMap<Id, (Id, BTreeMap<u64, replica::encode::Value>)>,
+    steers: BTreeMap<Id, Steered>,
     /// Whether all the acts of a kind are everyone's ([`everyones`]), by the kind's full name and its entry's.
     everyones: BTreeMap<(String, String), bool>,
     /// The thing argument each body's run moves at or toward (C23).
@@ -4624,8 +4624,17 @@ struct Tie {
     near: Option<i64>,
 }
 
+/// #11276: the vehicle an act steers and the way it is asked; #11936: or, for one that names no place, its form and its
+/// place argument.
+pub type Steered = (
+    Id,
+    BTreeMap<u64, replica::encode::Value>,
+    Option<(String, String)>,
+);
+
 mod free_ground;
 mod leads;
+pub(crate) use leads::told as told_where;
 mod membership;
 mod ways;
 
@@ -5652,6 +5661,18 @@ fn writes_on_a_body(tree: &Tree, node: Id, entry: &Json, form: &str) -> bool {
 
 /// How near a body stands to a thing to be within a form's reach of it, mm, beyond the thing's own half size.
 const NEAR_MM: i64 = 1_500;
+
+/// The distance [`Acts::offering`] gives a thing in the asker's own hand: before every other.
+pub(crate) const IN_HAND: i128 = -1;
+
+/// Whether the form `f` of an entry needs its own thing in the actor's hand (`held_by_actor`, naming no other thing).
+fn needs_itself_in_hand(f: &Json) -> bool {
+    f.get("needs").and_then(Json::arr).is_some_and(|needs| {
+        needs.iter().any(|n| {
+            n.get("need").and_then(Json::str) == Some("held_by_actor") && n.get("thing").is_none()
+        })
+    })
+}
 
 /// A node's place in the zone's frame, µm: its position from its slot's point ([`slot_at`]), carried up the tree
 /// through each parent's place, turns included.
@@ -7436,16 +7457,19 @@ impl Acts {
 
     /// The things of `tree` that offer `form` by the entry each goes by and `may` allows (not a body, not another's
     /// private thing), nearest the point `from` (in the root's frame) first, ties by id, each with its kind and its
-    /// distance squared, µm²: where a bare act word goes (#7290). One pass over the tree, each entry read once.
+    /// distance squared, µm²: where a bare act word goes (#7290). One pass over the tree, each entry read once. What
+    /// `body` has in its hand comes before all ([`IN_HAND`]) for a form that needs its thing there, as a cup's `sip`
+    /// does (#12045); for any other form it is passed over, so a bare `take` never means what is held already.
     pub(crate) fn offering(
         &self,
         tree: &Tree,
         form: &str,
-        from: Vec3,
+        (body, from): (Id, Vec3),
         may: &dyn Fn(Id) -> bool,
     ) -> Vec<(i128, Id, String)> {
         let root = tree.root();
-        let mut offers: BTreeMap<(String, String), bool> = BTreeMap::new();
+        // By entry and kind: whether it offers the form, and if so, whether the form needs its thing in the hand.
+        let mut offers: BTreeMap<(String, String), Option<bool>> = BTreeMap::new();
         let mut out = Vec::new();
         let mut stack = vec![root];
         while let Some(h) = stack.pop() {
@@ -7455,13 +7479,24 @@ impl Acts {
             let offered = match offers.get(&key) {
                 Some(o) => *o,
                 None => {
-                    let o = entry_in(&self.kinds, tree, &n)
-                        .is_some_and(|e| e.get("forms").and_then(|f| f.get(form)).is_some());
+                    let o = entry_in(&self.kinds, tree, &n).and_then(|e| {
+                        e.get("forms")
+                            .and_then(|f| f.get(form))
+                            .map(needs_itself_in_hand)
+                    });
                     offers.insert(key, o);
                     o
                 }
             };
-            if !offered || !may(n.id()) {
+            let Some(by_hand) = offered else { continue };
+            if !may(n.id()) {
+                continue;
+            }
+            // A hand is no slot of the body's own fields, so what is in it has no point in the root's frame.
+            if n.parent() == Some(body) {
+                if by_hand {
+                    out.push((IN_HAND, n.id(), plain(n.kind()).to_owned()));
+                }
                 continue;
             }
             let Some(at) = xform_to(tree, h, root)
@@ -7499,7 +7534,7 @@ impl Acts {
     }
 
     /// #11276: the vehicle and the way the act of `intent`, just started, steers it, for the engine to drive: once.
-    pub fn steers(&mut self, intent: Id) -> Option<(Id, BTreeMap<u64, replica::encode::Value>)> {
+    pub fn steers(&mut self, intent: Id) -> Option<Steered> {
         self.steers.remove(&intent)
     }
 
@@ -9304,6 +9339,21 @@ impl Acts {
                 first.get_or_insert(told.refusal);
                 continue;
             }
+            // The same on level ground, where the engine searches the ways: its refusal is this act's.
+            if let Some((key, ..)) = &none_selected
+                && steers_to(entry, form) == Some(key.as_str())
+                && sim::forms::may(tree, &BTreeMap::new(), &|_| None, body, *node, entry, form)
+                    .is_ok()
+                && crate::engine::driven::drives(entry)
+            {
+                let said = (form.to_owned(), key.clone());
+                self.steers
+                    .insert(intent.id, (*node, BTreeMap::new(), Some(said)));
+                return Ok(Asked::Applied(sim::forms::Receipt {
+                    intent: intent.id,
+                    entries: Vec::new(),
+                }));
+            }
             // Nothing selected is told only to one who may do the form and stands within its reach, so a far act
             // is never a way to learn what a hiding place holds; what the body itself holds hides nothing (#8185).
             // Either says what the selector looked for, where, and the next step ([`sought`]).
@@ -9876,6 +9926,16 @@ impl Acts {
             // #11276: the form its kind's vehicle names as its steer drives it. It has no run of its own: who may and
             // what it needs are asked above, and the rest is the engine's steer, whose answer is this act's.
             if permitted && let Some(key) = steers_to(&entry, form) {
+                // #11936: one that names no place, on level ground: the engine searches where it can go and refuses it so.
+                if !args.things.contains_key(key) && crate::engine::driven::drives(&entry) {
+                    let said = (form.to_owned(), key.to_owned());
+                    self.steers
+                        .insert(intent.id, (*node, BTreeMap::new(), Some(said)));
+                    return Ok(Asked::Applied(sim::forms::Receipt {
+                        intent: intent.id,
+                        entries: Vec::new(),
+                    }));
+                }
                 let at = match args.things.get(key) {
                     // #11936: with where it can go, for a thing steered on water.
                     None => match self.steer_where(tree, body, (*node, &entry), (form, key), now) {
@@ -9900,7 +9960,7 @@ impl Acts {
                 };
                 match at {
                     Ok(params) => {
-                        self.steers.insert(intent.id, (*node, params));
+                        self.steers.insert(intent.id, (*node, params, None));
                         return Ok(Asked::Applied(sim::forms::Receipt {
                             intent: intent.id,
                             entries: Vec::new(),

@@ -48,6 +48,9 @@ import { doingOf, nameOf, WOUND, type Doing, type Load, type Wound } from './doi
 import { heldValue, type HeldEntry, type HeldSet, type ConsumeMove } from '../../../../mars/viewer/app/engine-view/held-entry.ts';
 import { learnOwn } from '../../../../mars/viewer/app/engine-view/own-drawings.ts';
 
+/** Since Souls 0.199 a body that stops has the way of its last step in its record; in what was recorded before, the way it faced before its walk. World µs. */
+const STOPS_SAY_THE_WAY = Date.UTC(2026, 11, 27) * 1000;
+
 /** What the reader's worker posts (v2/web/src/source/source.ts: NodeRec, PartRec, Pointer; only the fields read here). */
 type NodeRec = { id: string; kind: string; parent: string | null; slot: number | null; pos: [number, number, number]; rot: [number, number, number, number];
   at: number | null; origin?: string; soul?: string | null; name?: string | null; description?: string | null; sky?: Record<number, unknown>;
@@ -582,7 +585,8 @@ export class V2Bridge {
         // The world turned it where it stands (a walk to a thing ends facing it): the take turns it then, from its old
         // facing to its new one (takes.ts turnedAt). A turn into or in a seat is the seat's.
         const was = t.node;
-        if (was && was.parent === n.parent && was.slot === null && n.slot === null && was.rot.some((v, i) => v !== n.rot[i])) {
+        // #12039: so it is when it has come to rest with the turn it had before it moved: a stop writes the way of the last step, unless the world turned it back.
+        if (was && was.parent === n.parent && was.slot === null && n.slot === null && (was.rot.some((v, i) => v !== n.rot[i]) || n.at === null && at >= STOPS_SAY_THE_WAY && (was.at !== null || sampleTimes?.has(n.id)))) {
           const up = this.world(n.parent);
           const yaw = (r: NodeRec['rot']) => { const q = mul(up!.q, [r[0] / Q, r[1] / Q, r[2] / Q, r[3] / Q]); return -2 * Math.atan2(q[2], q[0]); };
           // A completed motion clears the node's `at`; its part still carries the actual final body sample.
@@ -740,7 +744,7 @@ export class V2Bridge {
     const lent = n.fields?.[27], kind = typeof lent === 'string' && !this.kindEntryBytes.has(n.kind) && !kindEntry(n.kind.split('@')[0]) ? lent : n.kind;
     const m = 1000 / timesOf(n), grips = [...this.pointsOf(kind).values()].filter((p) => p.role === 'grip').map((p): HoldPoint => [p.at[0] / m, p.at[1] / m, p.at[2] / m]);
     const size = this.measured(n, kind), [w, h, d] = (size ?? []).map((v) => v / 1000);
-    const box = size && { min: [-w / 2, 0, -d / 2] as const, max: [w / 2, h, d / 2] as const }, hold = holdOf(kind === n.kind ? grips : lentGrips(grips, box), box), hand = handIn(this.tracks.get(holder)?.drawn?.drawn.look, slot);
+    const box = size && { min: [-w / 2, 0, -d / 2] as const, max: [w / 2, h, d / 2] as const }, hold = holdOf(kind === n.kind ? grips : lentGrips(grips, box), box, timesOf(n)), hand = handIn(this.tracks.get(holder)?.drawn?.drawn.look, slot);
     const g = (hold.pair && hand ? hold.pair[hand === 'left' ? 0 : 1] : hold.grip).map((v) => v * 1000);
     const at = this.worldMm(id, [g[0] * 1000, g[1] * 1000, g[2] * 1000], t), off = rotate(b.q, inHand);
     return at ? [at[0] - off[0] / 1000, at[1] - off[2] / 1000, at[2] - off[1] / 1000] : null;

@@ -95,6 +95,20 @@ test('standing retargets begin at the previous drawn heading, including immediat
 });
 
 
+test('#12088: two who speak to one one after the other: it is never drawn turning faster than a body turns', () => {
+  const samples = [{ at: t0, p: [0, 0, 0] as [number, number, number] }];
+  for (const gap of [.05, .1, .2, .3, .45]) {
+    const turns = [{ at: t0 + 1e6, from: 0, to: Math.PI * .95 }, { at: t0 + (1 + gap) * 1e6, from: Math.PI * .95, to: -.4 }];
+    const at = (t: number) => motionAt(samples, t0 + t * 1e6, 0, turns).heading;
+    for (let t = .9; t < 2.2; t += 1 / 60) {
+      const by = Math.abs(Math.atan2(Math.sin(at(t + 1 / 60) - at(t)), Math.cos(at(t + 1 / 60) - at(t)))) * 60;
+      assert.ok(by <= TURN_RATE * 1.5 + 1e-6, `${gap} s apart: ${by.toFixed(1)} rad/s at ${t.toFixed(2)} s`);
+    }
+    assert.ok(Math.abs(Math.atan2(Math.sin(at(2.2) + .4), Math.cos(at(2.2) + .4))) < 1e-9, 'it ends turned to the second');
+  }
+});
+
+
 test('an unfinished turn keeps its origin through movement, retargets at the stop and samples without mutable history', () => {
   const samples = [{ at: t0, p: [0, 0, 0] as [number, number, number] },
     { at: t0 + 950_000, p: [0, 0, 0] as [number, number, number] },

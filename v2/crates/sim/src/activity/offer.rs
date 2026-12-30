@@ -61,13 +61,13 @@ use replica::activity::{
 use replica::effects::{Actor, Cause, Change, Refusal};
 use replica::encode::{Name, Value};
 use replica::ids::{Id, Minter};
-use replica::pose::Frame;
+use replica::pose::{Frame, Quat, Vec3};
 use replica::time::Micros;
 use replica::tree::Tree;
 use replica::world_model::{Audience, End, plain, show};
 
 use super::{Activities, Ask, Bound, Live, R, Turn, create, minted, name, refuse};
-use crate::controller::Controller;
+use crate::controller::{Controller, facing_toward};
 use crate::slots::hands::{free_hands, hands, transfer};
 use crate::timers::{DueList, Timer};
 
@@ -75,6 +75,9 @@ use crate::timers::{DueList, Timer};
 pub const GIVEN: &str = "souls:given";
 /// How far apart, µm, two bodies may stand on one floor for a give: an arm's length each.
 pub const GIVE_REACH: i64 = 1_500_000;
+/// The least turn a line makes (#12088): the cosine of half of it, in millionths. Half a radian, about 29 degrees, the
+/// turn from which the page has a body step round; for less only the head turns.
+pub const TURN_LEAST: i128 = 968_912;
 
 /// The give's kind, by its plain name (`replica/fixtures/activities/give.diag`): what a step of an activity offers by.
 const GIVE: &str = "souls:give";
@@ -206,6 +209,13 @@ pub fn present(tree: &Tree, c: &Controller, room: Id) -> BTreeSet<Id> {
         .filter_map(|h| tree.node(*h).map(|n| n.id()))
         .filter(|id| c.claims(*id).is_some())
         .collect()
+}
+
+/// Whether two facings are [`TURN_LEAST`] or more apart.
+fn apart(a: Quat, b: Quat) -> bool {
+    let both = a.parts().into_iter().zip(b.parts());
+    let dot: i128 = both.map(|(a, b)| i128::from(a) * i128::from(b)).sum();
+    dot.abs() * 1_000_000 <= TURN_LEAST << 60
 }
 
 impl Activities {
@@ -1058,6 +1068,41 @@ impl Activities {
                 && l.node.members.iter().any(|m| m.body == body)
                 && (kind.places_anyone() || !super::turners(kind, l).contains(&body))
         })
+    }
+
+    /// `speaker` said a line to `to` by name, on its floor and closer than `reach` µm: `to` turns to who speaks (#12088) as
+    /// the two of a give do, but only with both hands free and in no started activity, and not for less than
+    /// [`TURN_LEAST`]. Of two lines in one tick the first turns it. What drives its legs keeps them.
+    pub fn spoken_to(&mut self, tree: &Tree, c: &Controller, (speaker, to): (Id, Id), reach: i64) {
+        let (Some((a, p)), Some((b, q)), Some(input)) =
+            (c.near().body(speaker), c.near().body(to), c.input(to))
+        else {
+            return;
+        };
+        let d = [p[0] - q[0], p[1] - q[1]].map(|d| i128::from(d).pow(2));
+        if a != b || speaker == to || d[0] + d[1] >= i128::from(reach).pow(2) {
+            return;
+        }
+        let [at, them] = [q, p].map(|p| Vec3::new(p[0], 0, p[1]));
+        if facing_toward(at, them).is_none_or(|f| !apart(input.facing, f))
+            || self.gave.iter().any(|t| t.bodies.contains(&to))
+        {
+            return;
+        }
+        let all = c.claims(to).map(|b| hands(b.family())).unwrap_or_default();
+        let in_one = |l: &Live| {
+            l.node.state == State::Started && l.node.members.iter().any(|m| m.body == to)
+        };
+        if free_hands(tree, &self.rules, to, &all).len() == all.len()
+            && !self.live.values().any(in_one)
+            && !self.at_something(c, to)
+        {
+            self.gave.push(Turn {
+                bodies: vec![to],
+                members: vec![speaker, to],
+                middle: None,
+            });
+        }
     }
 
     /// The gives accepted since the last call are written (#8867): their offers are over, and the two of each turn to

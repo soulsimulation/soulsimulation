@@ -1,6 +1,7 @@
 // #10945: several who are at something in a room are also shown from another side. Only Broadcast does so, so this comes with Broadcast's part of the
 // page and is handed to the rooms of its own camera (`Interior.sides`); Follow neither has it nor downloads it.
-import { INTERIOR, lensFor, spanLens, toEdge, type Direct, type RoomPlan, type RoomPlans, type Side, type Sides } from './interior.ts';
+import type { Direct, RoomPlan, RoomPlans, Side, Sides } from './interior.ts';
+import { INTERIOR, lensFor, spanLens, toEdge } from './interior-numbers.ts';
 import { DEG } from './planner/shots.ts';
 import type { Vec3 } from './planner/subject.ts';
 import { inRing } from './space-map/space-map.ts';
