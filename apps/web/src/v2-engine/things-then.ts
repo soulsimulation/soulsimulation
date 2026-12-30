@@ -9,11 +9,14 @@
 // WorldMovedBodies.ts's: at a moment at which it goes about it is no thing here.
 // #10372: so with a thing's state, as far as its picture shows it (a door that stood open, a lamp that was lit, a full bowl):
 // today's thing stays built and hidden, and a second picture of it, in its state of then, stands in its place. A sign whose
-// words were changed since shows today's: the history holds no words, only what names them.
+// words were changed since shows today's: the history holds no words, only what names them. #12209: a board that says what the
+// world's own values and links are (whose turn, the score) and what lies on a thing are drawn as they were then.
 // #11563: a part that takes its time (a gate that rises, `over_us`) is where it was at the moment shown: its picture is told the state
 // before, and the world's time of the change.
 import type { Water } from '@souls/ground';
 import type { Entity, StoredDef } from '@souls/world-compiler';
+import { laidThen } from '../gen-mesh/kits/laid.ts';
+import { showThen } from '../gen-mesh/kits/slide.ts';
 import { slowestOf } from '../gen-mesh/slow-parts.ts';
 import { buildNodes } from './creator-build.ts';
 import { CreatorKinds, liveKinds } from './creator-kinds.ts';
@@ -196,11 +199,15 @@ function watersThen(then: Nodes): Water[] {
   return w.list.filter((x) => !(x.path && things.has(x.id)));
 }
 
+/** What the page's kinds say of a moment: a thing's state, and what boards showed and what lay on things. */
+type Kinds = Pick<CreatorKinds, 'stateOf'> & Partial<Pick<CreatorKinds, 'saidThen'>>;
 /** A picture made, or null where none could be. */
 type Kept = { made: Made | null; e?: Entity };
 type Shown = { waters: Water[] | null; things: Map<string, Differs>; then: Map<string, NodeRec>; from: PastWindow; asOf: number; pictures: Map<string, Picture>; made: Map<string, Kept>;
   /** #11518: the floor the world had laid under a thing along a line, by that thing: sought once something of then is drawn. */
-  floors?: Map<string, NodeRec> };
+  floors?: Map<string, NodeRec>;
+  /** #12209: what its board showed and what lay on it, by the layer's id. */
+  said?: ReturnType<CreatorKinds['saidThen']> };
 /** A past window (history.ts): its records, and the times (world µs) at which a thing in it changes. */
 export type PastWindow = { parts: { recorded: RecordedCarry; shapeOf?(kind: string): unknown }; changes: readonly number[];
   /** #11563: the fields set in it, and shortly before it, in order of time. */
@@ -252,7 +259,7 @@ const looks = (id: string, n: NodeRec, floor: NodeRec | undefined, state: unknow
 /** The things of the past on the page, one for each world. */
 export class ThingsPast {
   private readonly now: () => Nodes | null;
-  private readonly kinds: () => Pick<CreatorKinds, 'stateOf'> | null;
+  private readonly kinds: () => Kinds | null;
   /** What is drawn, and what is drawn next, once its pictures are made. */
   private shown: Shown | null = null;
   private next: Shown | null = null;
@@ -263,7 +270,7 @@ export class ThingsPast {
   private readonly kept = new Map<string, Kept>();
   /** Which of them a record's is: what a thing's look is worked out from once, not at each look. */
   private readonly known = new Map<string, string>();
-  constructor(now: () => Nodes | null = buildNodes as () => Nodes | null, kinds: () => Pick<CreatorKinds, 'stateOf'> | null = liveKinds) { this.now = now; this.kinds = kinds; }
+  constructor(now: () => Nodes | null = buildNodes as () => Nodes | null, kinds: () => Kinds | null = liveKinds) { this.now = now; this.kinds = kinds; }
   private readonly stateOf = (host: ThenHost): StateOf => { const k = this.kinds(), m = host.worldNow(); return (n, e) => (k && m ? k.stateOf(n as never, e, (ref) => m.resolvedDef(ref)) : null); };
 
   /** For the layer's `pastThings`, each frame: the things not today as they were at world µs `us` (null: the present), with
@@ -274,7 +281,7 @@ export class ThingsPast {
     if (us === null || !now || !host.worldNow()) { if (this.shown || this.next || this.work) this.clear(); return held; }
     const until = clock() + MAKE_MS;
     if (from) this.look(us, from, now, clock(), host);
-    while (this.work && !this.next && clock() < until) { const r = this.work.steps.next(); if (r.done) { this.next = r.value; this.work = null; } }
+    while (this.work && !this.next && clock() < until) { const r = this.work.steps.next(); if (r.done) { this.next = r.value; this.work = null; showThen(r.value.said?.words); laidThen(r.value.said?.laid); } }
     if (this.next && this.make(this.next, host, now, until, clock)) { this.shown = this.next; this.next = null; groundTime.watersThen = this.shown.waters; }
     const s = this.shown;
     if (!s?.things.size) return held;
@@ -308,7 +315,7 @@ export class ThingsPast {
     this.seen = { from, change, size: now.size, at: ms };
     const asOf = Date.now();
     this.next = null;
-    const drawn = (id: string) => host.worldNow()?.entities.get(id), stateOf = this.stateOf(host), set = new Map<string, FieldSet[]>();
+    const drawn = (id: string) => host.worldNow()?.entities.get(id), stateOf = this.stateOf(host), kinds = this.kinds(), set = new Map<string, FieldSet[]>();
     for (const f of from.sets ?? []) if (f.at <= us) { const l = set.get(f.id); if (l) l.push(f); else set.set(f.id, [f]); }
     // whether a thing that is gone has slow parts is seen once its picture is made
     const slow = (id: string, e: Entity | undefined) => {
@@ -321,7 +328,9 @@ export class ThingsPast {
       for (const n of from.parts.recorded.nodesAt(us)) { then.set(n.id, n); if (++k % (STEP * 5) === 0) yield; }
       if (!then.size) return { waters: null, things: new Map(), then, from, asOf, pictures: new Map(), made: new Map() };
       yield;
-      return { waters: watersThen(then), things: yield* thingsThen(then, now, drawn, stateOf, slow), then, from, asOf, pictures: new Map(), made: new Map() };
+      const said = kinds?.saidThen?.(then);
+      yield;
+      return { ...(said ? { said } : {}), waters: watersThen(then), things: yield* thingsThen(then, now, drawn, stateOf, slow), then, from, asOf, pictures: new Map(), made: new Map() };
     })() };
   }
 
@@ -329,10 +338,14 @@ export class ThingsPast {
   private make(s: Shown, host: ThenHost, now: Nodes, until: number, clock: () => number): boolean {
     const need: [string, NodeRec, string][] = [], use = (id: string, key: string, k: Kept) => { this.kept.delete(key); this.kept.set(key, k); s.made.set(id, k); }; // the last used is the last to go
     const under = (id: string) => (s.floors ??= new Map([...s.then.values()].flatMap((n) => (n.parent !== null && isLaid(n as never) ? [[n.parent, n]] : [])))).get(id);
+    // a picture has the words and pieces of its moment on it, so it is another one when they are others
+    const said = new Map<string, unknown[]>(), says = (id: string, v: unknown) => { const l = said.get(id); if (l) l.push(v); else said.set(id, [v]); };
+    for (const [id, field, w] of s.said?.words ?? []) says(id, [field, w]);
+    for (const [id, rows] of s.said?.laid ?? []) says(id, rows);
     for (const [id, t] of s.things) {
       const n = t.pose && s.then.get(t.node);
       if (!n || s.made.has(id) || (t.same && host.draws(id))) continue;
-      const record = looks(id, n, under(n.id), [t.state ?? [n.fields ?? null, n.tint ?? null, n.weathered ?? null], t.sets?.at(-1)!.at ?? null]), key = this.known.get(record), k = key && this.kept.get(key);
+      const record = looks(id, n, under(n.id), [t.state ?? [n.fields ?? null, n.tint ?? null, n.weathered ?? null], t.sets?.at(-1)!.at ?? null, said.get(id) ?? null]), key = this.known.get(record), k = key && this.kept.get(key);
       if (k) { use(id, key!, k); continue; }
       const point = (n.line ?? n.outline)?.[0];
       if ((point && host.near(point[0] / 1000, point[1] / 1000)) || host.near(t.pose!.p[0], t.pose!.p[2])) need.push([id, n, record]);
@@ -356,7 +369,7 @@ export class ThingsPast {
         // what was not said before the change is unsaid
         if (was) p.before = { state: { ...Object.fromEntries(Object.keys(here).map((k) => [k, undefined])), ...was }, since: set.at };
       }
-      const key = looks(id, n, under(n.id), [p?.e.state ?? null, p?.before ?? null]), had = this.kept.get(key); // by what is drawn of its state
+      const key = looks(id, n, under(n.id), [p?.e.state ?? null, p?.before ?? null, said.get(id) ?? null]), had = this.kept.get(key); // by what is drawn of its state
       if (!had && clock() >= until) { all = false; continue; }
       if (this.known.size > KEPT * 20) this.known.clear();
       this.known.set(record, key);
@@ -382,5 +395,6 @@ export class ThingsPast {
     this.kept.clear(); this.known.clear();
     this.shown = this.next = this.seen = this.work = null;
     groundTime.watersThen = null;
+    showThen(); laidThen();
   }
 }

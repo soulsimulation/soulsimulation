@@ -51,6 +51,8 @@ export function pieceAt(l: Laid, p: Piece, now: number): V3 | null {
 
 type View = { redraw(): void; dispose(): void };
 const held = new Map<string, Piece[]>(), views = new Map<string, View>();
+/** #12209: while one looks back, what lay there at that moment: this comes before today's, which is kept beside it. */
+let then = new Map<string, Piece[]>();
 const clock = () => performance.now();
 const same = (a: readonly Piece[], b: readonly LaidRow[]) => { const live = a.filter((p) => p.gone === undefined); return live.length === b.length && b.every((r) => live.some((p) => p.cell === r.cell && p.value === r.value)); };
 
@@ -59,7 +61,14 @@ export function showLaid(entity: string, rows: readonly LaidRow[], now = clock()
   const was = held.get(entity) ?? null;
   if (was && same(was, rows)) return;
   held.set(entity, laidAfter(was, rows, now));
-  views.get(entity)?.redraw();
+  if (!then.has(entity)) views.get(entity)?.redraw();
+}
+/** #12209: what lay on each thing at the moment looked back to; none: the present. From one moment to the next a piece goes its
+ *  way as it does in the present. */
+export function laidThen(rows: ReadonlyMap<string, readonly LaidRow[]> = new Map(), now = clock()): void {
+  const was = then;
+  then = new Map([...rows].map(([entity, r]) => { const p = was.get(entity); return [entity, p && same(p, r) ? p : laidAfter(p ?? null, r, now)]; }));
+  for (const entity of new Set([...was.keys(), ...then.keys()])) if (was.get(entity) !== then.get(entity)) views.get(entity)?.redraw();
 }
 /** The thing is no longer in the page's world. */
 export function forgetLaid(entity: string): void { held.delete(entity); views.get(entity)?.dispose(); views.delete(entity); }
@@ -67,7 +76,7 @@ export function forgetLaid(entity: string): void { held.delete(entity); views.ge
 export const laidHeld = (entity: string): readonly LaidRow[] => (held.get(entity) ?? []).filter((p) => p.gone === undefined).map(({ cell, value }) => ({ cell, value }));
 
 /** Keep the last list across mesh rebuilds. Replace only the drawing that observes it. */
-export const piecesOf = (entity: string): readonly Piece[] => held.get(entity) ?? [];
+export const piecesOf = (entity: string): readonly Piece[] => then.get(entity) ?? held.get(entity) ?? [];
 export function watchLaid(entity: string, view: View): void {
   views.get(entity)?.dispose();
   views.set(entity, view);

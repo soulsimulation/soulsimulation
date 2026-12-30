@@ -196,7 +196,7 @@ export function instrumentOf(kind: string | undefined): string | null {
 /** #11931: whoever a thing is played by: the ends of its kind's own `player` link, while its `music` is not `silent`. */
 export type Plays = { at: number; kind: string | null; /** #12026: the thing */ of?: string; /** and where it is played by hand at `t` (`handsAt`) */ hands?: (t: number) => PlayedAt[] };
 const sounds = (music: unknown) => typeof music === 'string' && !/^(.*:)?silent(@|$)/.test(music);
-type Thing = { id: string; kind: string; fields?: Record<number, unknown>; links?: [string, string][]; players?: string[] };
+type Thing = { id: string; kind: string; fields?: Record<number, unknown>; links?: [string, string][] };
 /** #11931: who plays what as the stream says it, kept for the page (bridge.ts). */
 export class Players {
   /** The things with a player by their kind's own link, and who: a Soul (a kind's link is `from` a Soul), or a body. */
@@ -206,7 +206,7 @@ export class Players {
   learn(kind: string, state?: { music?: { n?: number } }): void { if (state?.music?.n) this.own.set(kind, state.music.n); }
   /** A thing's record came. */
   see(n: Thing): void {
-    const by = n.players ?? n.links?.flatMap(([type, end]) => (isPlayer(type) ? [end] : []));
+    const by = n.links?.flatMap(([type, end]) => (isPlayer(type) ? [end] : []));
     if (by?.length) this.of.set(n.id, by); else this.of.delete(n.id);
   }
   gone(id: string): void { this.of.delete(id); }
