@@ -641,8 +641,9 @@ export function facingHandoffs(samples: readonly WorldSample[], heading: number,
 }
 
 /** How long a let-go hand hold stays in the take after it ends, µs: the old renderer lowers both arms over it
- *  (mars/viewer/engine/social/hand-hold.ts RELEASE_SECONDS, HAND_STATE_TAIL). */
-const HOLD_TAIL = 2_600_000;
+ *  (mars/viewer/engine/social/hand-hold.ts RELEASE_SECONDS), and an idle gesture held off meanwhile is back in full (hand-games.ts
+ *  HOLD_OFF, FADE): 0.9 + 1 + 1.4 s. At 2.6 s a hand jumped by half that gesture (#12068). */
+const HOLD_TAIL = 3_300_000;
 
 /**
  * 0.134 T2 on the old page: body `b`'s hand hold at world time `t`, as the old renderer's `human.handHold` (entry 35),

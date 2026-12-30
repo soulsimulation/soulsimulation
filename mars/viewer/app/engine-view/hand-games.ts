@@ -198,7 +198,7 @@ export function poseHandGames(v: HandGameView, arms: Arm[], side: (i: number) =>
   const tick = v.hgTick, dt = v.hgDt ?? 0.05; if (tick === undefined) return null;
   const P = holder.position;
   // ---- holding hands (and an offered hand)
-  if (v.handHold && v.holdP) {
+  if (v.handHold && v.holdP && !v.handHold.facing) {   // face to face: facing-hold.ts
     const hh = v.handHold, i = arms.findIndex((_, k) => side(k) === hh.hand), arm = arms[i]; if (!arm || arm.fingers.length < 16) return null;
     const { w, mix, grip } = holdWeight(hh, tick, dt); if (w <= 1e-4) return null;
     const Q = v.holdP, u = V().set(Q.x - P.x, 0, Q.z - P.z); if (u.lengthSq() < 1e-6) return null; u.normalize();

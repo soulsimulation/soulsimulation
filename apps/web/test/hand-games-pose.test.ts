@@ -91,7 +91,8 @@ for(const rig of RIGS)for(const up of [0,.2])test(`a dance hand in hand (${rig}$
    const p=palmOf(A,'right'),q=palmOf(Bb,'left');free=Math.min(free,Math.hypot(p[0]-ROW,p[2]),Math.hypot(q[0],q[2]));
    const h=v.group.getObjectByName('hd_a')!;yaws.push(h.rotation.y);feet.push(A.hipY);
   }
-  const now=[...A.arms,...Bb.arms].map(a=>a.palm);if(prev)now.forEach((p,i)=>{const q=d3(p,prev![i]);if(q>.12&&process.env.HG_DEBUG)console.log('dstep',k-since,i,q.toFixed(3));if(k<release+10)step=Math.max(step,q);});prev=now;
+  // (the pictures as it ends: dance-no-cut.test.ts, which has the fade out of the dance; these bodies have none)
+  const now=[...A.arms,...Bb.arms].map(a=>a.palm);if(prev)now.forEach((p,i)=>{const q=d3(p,prev![i]);if(q>.12&&process.env.HG_DEBUG)console.log('dstep',k-since,i,q.toFixed(3));if(k<release)step=Math.max(step,q);});prev=now;
  }
  const turn=Math.max(...yaws)-Math.min(...yaws),hips=Math.max(...feet)-Math.min(...feet);
  if(process.env.HG_DEBUG)console.log(rig,{gap,reach,face,step,free,open,turn,hips});

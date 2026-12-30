@@ -170,10 +170,10 @@ test('two who dance hand in hand face to face: both dance on the beat, each a ha
   assert.deepEqual(at(1).v2_r.state.handHold, { with: 'v2_p', hand: 'right', since: FROM, facing: true, moves: true });
   assert.equal(activityAt(P, t0 + 1_000_000), 'dance', 'so its card says it dances');
   // what draws that hold is fetched for the first pair that needs it (facing-hold.ts)
-  const people = new TakePeople(take), drawn = () => (people as unknown as { humans: { facingHold?: { poseFacingHold: unknown } } }).humans.facingHold; people.show(0, 0);
+  const people = new TakePeople(take), drawn = () => (people as unknown as { humans: { facingHold?: { facingHold: unknown } } }).humans.facingHold; people.show(0, 0);
   assert.equal(drawn(), undefined, 'not fetched before they dance');
   people.show(1, 1); for (let i = 0; i < 200 && !drawn(); i++) await new Promise((r) => setTimeout(r, 5));
-  assert.equal(typeof drawn()?.poseFacingHold, 'function', 'fetched as they do');
+  assert.equal(typeof drawn()?.facingHold, 'function', 'fetched as they do');
 });
 
 test('0.134 T2: a held hand let go (its record again, ended) ends that hold then', () => {

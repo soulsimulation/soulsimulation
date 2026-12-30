@@ -122,6 +122,8 @@ const gestureSpanOf=(state:Record<string,unknown>,timeUs:number):Pick<SampledHum
 /** Shared hand owners suppress both cosmetic origins and native carry; grip/walk and seated/paired exclusions stay at their own call sites. */
 /** What it plays, and (#12026) where on its thing. */
 const playedOf=(s:Readonly<Record<string,unknown>>):Pick<SampledHuman,'instrument'|'playedAt'>=>({...(typeof s.instrument==='string'?{instrument:s.instrument}:{}),...(Array.isArray(s.playedAt)?{playedAt:s.playedAt as unknown as SampledHuman['playedAt']}:{})});
+/** A hand hold that keeps the body as it is. In one whose body moves (a dance hand in hand) the body goes from pose to pose like any other. */
+const holdsStill=(hold:unknown):boolean=>!!hold&&!(hold as HandHoldState).moves;
 const hasHandOwner=(p:SampledHuman):boolean=>!!(p.itemPose||p.handActuator||p.transfer||p.watering||p.cup||p.letGo||p.on||p.prop||p.instrument||p.handHold||p.rps||p.hands?.left||p.hands?.right||p.formPress?.length);
 
 export { takeLog, type LogLine, type TakeStep } from './take-log.ts';
@@ -341,6 +343,8 @@ export class TakePeople {
   private waterHistoryKey='';
   private nativeBoat?:NativeBoatViews;
   private facingHoldAsked=false;
+  /** #12068: how two who face each other hold hands is fetched once a record names such a hold, before it is drawn. */
+  private fetchFacingHold(){if(this.facingHoldAsked)return;this.facingHoldAsked=true;void import('./facing-hold.ts').then(m=>{this.humans.facingHold=m;},()=>{});}
   frame: TakeFrame | null = null;
   /** Wall ms of the last show()'s `sampleTake` (the rest of show() is posing the three.js views). */
   sampleMs = 0;
@@ -795,7 +799,7 @@ export class TakePeople {
 
   private clipOrigin(id: string, tick: number, current: SampledHuman): SampledHuman['clipOrigin'] {
     const seatPlan=seatTransition(current.postureChange,current.activity??'idle',current.baseActivity), seatOwned=postureKind(current.activity??'idle',current.baseActivity)==='seat'||!!seatPlan&&current.postureChange!.age<seatPlan.end+ACT_BLEND;
-    if(current.itemPose||current.handActuator||current.transfer||current.watering||current.cup||current.letGo||current.grip||current.on||!seatOwned&&(current.prop||current.hands?.left||current.hands?.right)||current.instrument||current.handHold||current.rps||!seatOwned&&current.formPress?.length||current.walk>=.01&&postureKind(current.activity??'idle',current.baseActivity)!=='seat')return undefined;
+    if(current.itemPose||current.handActuator||current.transfer||current.watering||current.cup||current.letGo||current.grip||current.on||!seatOwned&&(current.prop||current.hands?.left||current.hands?.right)||current.instrument||current.handHold&&!current.handHold.moves||current.rps||!seatOwned&&current.formPress?.length||current.walk>=.01&&postureKind(current.activity??'idle',current.baseActivity)!=='seat')return undefined;
     const a=this.acts.get(id);if(!a)return undefined;
     const index=this.runAt(a,tick),newest=a.t[index],boundary=(this.take.startTick+newest)*this.take.dt;
     const age=(tick-newest)*this.take.dt;
@@ -819,7 +823,7 @@ export class TakePeople {
       const take=before>=0?this.take:this.history.find(t=>{const offset=t.startTick-this.take.startTick;return before>=offset&&before<offset+t.ticks;});
       if(!take)break;
       const e=sampleOne(take,id,(before+this.take.startTick-take.startTick)*take.dt);
-      if(!e||!seatOwned&&(e.hands?.left||e.hands?.right||e.state.prop)||e.state.grip||e.state.on||e.state.handHold||e.state.rps||e.state.handActuator||e.state.itemTransferV1||e.state.heldItemsV1||e.state.handTransferV1||e.state.carryContactV1||e.state.wateringV1||e.state.letGoV1||e.state.cupV1||!seatOwned&&Array.isArray(e.state.formPress)&&e.state.formPress.length)break;
+      if(!e||!seatOwned&&(e.hands?.left||e.hands?.right||e.state.prop)||e.state.grip||e.state.on||holdsStill(e.state.handHold)||e.state.rps||e.state.handActuator||e.state.itemTransferV1||e.state.heldItemsV1||e.state.handTransferV1||e.state.carryContactV1||e.state.wateringV1||e.state.letGoV1||e.state.cupV1||!seatOwned&&Array.isArray(e.state.formPress)&&e.state.formPress.length)break;
       const track=this.walks.get(id),steps=track?this.gaitSteps(id):null,walk=steps?walkWeightAt(steps,before,this.take.dt):0;
       const pointAim=pointAimOf(e.state.pointAim);
       const body=recordedBody(recordOf(take,id)?.body,e.state),nativeHands=nativeHandsOf(body);
@@ -954,7 +958,8 @@ export class TakePeople {
         owners={ticks:new Map(),first:[],last:new Map()};
         const fields=new Set(['hands','grip','on','prop','instrument','handHold','rps','handActuator','itemTransferV1','heldItemsV1','handTransferV1','carryContactV1','wateringV1','letGoV1','cupV1','formPress']);
         for(const [tick,id,field,value]of take.changes)if(fields.has(field)){
-          const owned=value&&(typeof value!=='object'||Object.keys(value).length),key=id+'|'+field,text=owned?JSON.stringify(value):'';
+          if(field==='handHold'&&(value as HandHoldState|null)?.facing)this.fetchFacingHold();
+          const owned=value&&(field!=='handHold'||holdsStill(value))&&(typeof value!=='object'||Object.keys(value).length),key=id+'|'+field,text=owned?JSON.stringify(value):'';
           owners.last.set(key,text);if(!owned)continue;
           if(tick===0){owners.first.push([id,key,text]);continue;}
           let ticks=owners.ticks.get(id);if(!ticks)owners.ticks.set(id,(ticks=[]));ticks.push(tick);
@@ -1216,8 +1221,6 @@ export class TakePeople {
     this.comps.render(1);
     this.fixtures.onTick({ entities: Object.fromEntries(Object.entries(fixtures).filter(([, e]) => !e.tags?.includes('entity-world'))) });
     this.fixtures.render(clock);
-    // #12068: how two who face each other hold hands comes when the first such pair is drawn; not again if it did not come
-    if(!this.facingHoldAsked&&people.some(p=>p.handHold?.facing)){this.facingHoldAsked=true;void import('./facing-hold.ts').then(m=>{this.humans.facingHold=m;},()=>{});}
     this.humans.setStationBeat(stationBeat);
     this.humans.setFrame(people, clock, { ...comps, ...fixtures },this.humans.viewer?rigBudget:undefined); // seats / fires come from the fixtures; shots/eyes keep immediate random-access creation
     this.humans.setAttention(Object.fromEntries(Object.entries(frame.entities).filter(([,e]) => Array.isArray(e.state.attention)).map(([id,e]) => [id, e.state.attention as [number,number]])));
