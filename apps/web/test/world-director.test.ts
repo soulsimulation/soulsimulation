@@ -470,7 +470,8 @@ test('#12119: by night, everybody asleep: the lit sights, all of them; a sleeper
     // somebody up, even one who stands idle in the dark: the camera is with them, no sleeper
     const up=run(new WorldDirector(seed,{cast:true}),by([...dark,...lit],[...sleepers,body('up',-104,-4,'read')]),0,120);assert.equal(up[0],'soul:up',up.join());assert.ok(!up.some(k=>/^soul:[abc]$/.test(k)),up.join());
   }
-  // too little light for a show: as it was
+  // no light anywhere: the views there are, the same way; with too few of them as it was
+  for(const [n,most] of [[5,.15],[1,1]] as const){let slept=0;const d=new WorldDirector(4,{cast:true}),views=lit.slice(0,n).map(l=>({...l,rank:1}));for(let t=0;t<600;t+=.25)if(d.choose(by([...dark,...views])(t))?.key.startsWith('soul:'))slept+=.25;assert.ok(slept>0&&slept<600*most&&(n>1||slept>150),n+' views, '+slept+' s of sleepers');}
   assert.ok(run(new WorldDirector(3,{cast:true}),by([...dark,lit[0]]),0,120).filter(k=>k.startsWith('soul:')).length>=3);
 });
 

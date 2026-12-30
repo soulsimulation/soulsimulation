@@ -164,15 +164,16 @@ export const SLEEPER_EVERY = 2 * LANDMARK_HOLD;
 const nearView = (l: Landmark, bodies: readonly DirectorBody[]) => bodies.filter(b => Math.hypot(b.p[0] - l.target[0], b.p[2] - l.target[2]) < VIEW_NEAR).length;
 /** #5182: the town views with a Soul within VIEW_NEAR metres of their target (at night a view with nobody in it is dark ground). */
 export function nearViews(input: DirectorInput): Landmark[] { return input.landmarks.filter(l => nearView(l, input.bodies) > 0); }
-/** #12119: with nobody awake at night, this many lit sights are a show by themselves; a sleeper then has a turn once no Soul has been on screen for SLEEPER_NIGHT s, for DULL_HOLD s. */
+/** #12119: with nobody awake at night, this many sights are a show by themselves; a sleeper then has a turn once no Soul has been on screen for SLEEPER_NIGHT s, for DULL_HOLD s. */
 export const SIGHTS = 3, SLEEPER_NIGHT = 5 * LANDMARK_HOLD;
-/** The lit sights of a night nobody is awake in, whoever sleeps near them; null at any other time, and where there are too few. */
-export function litSights(input: DirectorInput): Landmark[] | null {
+/** The sights of a night nobody is awake in: the lit ones, whoever sleeps near them; where those are too few, the views with a Soul near, else all but the overviews. Null at any other
+ *  time, and in a world with fewer. */
+export function nightSights(input: DirectorInput): Landmark[] | null {
   if (!night(input) || !allAsleep(input)) return null;
-  const lit = input.landmarks.filter(l => l.rank === 0); return lit.length >= SIGHTS ? lit : null;
+  const all = input.landmarks; return [all.filter(l => l.rank === 0), nearViews(input), all.filter(l => l.rank !== 2)].find(l => l.length >= SIGHTS) ?? null;
 }
 /** The views a night's are drawn from first: those sights, else the ones with a Soul near. */
-const nightViews = (input: DirectorInput): Landmark[] => night(input) ? litSights(input) ?? nearViews(input) : [];
+const nightViews = (input: DirectorInput): Landmark[] => night(input) ? nightSights(input) ?? nearViews(input) : [];
 
 /** #11994: whether the one on screen does nothing (a walker's turn, or a shot whose key has changed since, too); of a group only one beside who holds something. */
 const standsBy = (on: SubjectChoice, all: readonly SubjectChoice[], bodies: readonly DirectorBody[]) => { const b = /^(soul|group|cast):/.test(on.key) ? bodies.find(o => o.id === on.focus) : undefined;
@@ -1244,7 +1245,7 @@ export class WorldDirector {
       if (up && up.key !== cur?.key) return up;
       if (up) this.turn = null; // (the sleeper itself: it stays on screen, its turn is over)
     }
-    const held = now - this.since, longest = this.turn === 'idle' ? litSights(input) ? DULL_HOLD : LANDMARK_HOLD : MAX_HOLD;
+    const held = now - this.since, longest = this.turn === 'idle' ? nightSights(input) ? DULL_HOLD : LANDMARK_HOLD : MAX_HOLD;
     const effective = (c: SubjectChoice) => this.effective(c, now);
     // Something happening: an event (conversation, game, paired gesture, arrival, ride) or a talk; one Soul busy alone is not.
     const happening = (c: SubjectChoice) => EVENT.test(c.key) || c.key.startsWith('talk:') || c.score >= 9;
@@ -1398,9 +1399,9 @@ export class WorldDirector {
     const phase = label === 'walking' || (b.carries && activityScore(b.activity).label === 'walking') ? 'walking' : label === 'presenting' ? 'presenting' : score >= 4 ? 'working' : 'idle';
     return { kind: 'subjects', key: 'mine:' + b.id, label, score, focus: b.id, members: [b.id], phase, twoShot: false };
   }
-  /** #12119: whether it is time for a sleeper again: by night among lit sights seldom, by day after two views, on a dark night after each. */
+  /** #12119: whether it is time for a sleeper again: by night with sights to go round seldom, by day after two views, on a night with next to none after each. */
   private sleeperDue(input: DirectorInput, now: number): boolean {
-    const wait = litSights(input) ? SLEEPER_NIGHT : night(input) ? 0 : SLEEPER_EVERY;
+    const wait = nightSights(input) ? SLEEPER_NIGHT : night(input) ? 0 : SLEEPER_EVERY;
     return !wait || now - Math.max(-Infinity, ...this.shown.focus.values()) >= wait;
   }
   /** #10939, #11185: with nobody doing anything or walking, the Soul a shot was of longest ago (never first), then the one
