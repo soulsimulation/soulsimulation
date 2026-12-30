@@ -345,3 +345,14 @@ test('#11518: a pier laid, taken away and another laid: each moment has the plan
   assert.deepEqual(at(6e6), { [eid('b')]: { pose: null } }, 'between the two: none');
   assert.deepEqual([at(9e6), past.at(null, host, null), pictures.length], [{}, {}, 1], 'then today\'s own');
 });
+
+test('#11518: the ground is raised under a pier that is gone today: each moment has the planks laid then', () => {
+  const pier = (up: number) => [node('a.1', 'eden:pier', [0, 0, 0], { line: [[10_000, 0], [10_000, 1500]], lineWidth: 2_000 }),
+    node('a.2', 'eden:floor', [10, 0.15, 0], { parent: 'a.1', fields: { 173: 1 }, surfaces: [[up, [[1000, 0], [-1000, 0], [-1000, 1500], [1000, 1500]]]] })];
+  const window = { changes: [5e6], parts: { recorded: { *nodesAt(us: number) { yield root; yield* pier(us < 5e6 ? 0 : 700); }, hasSamples: () => false } } } as unknown as PastWindow;
+  const model = new WorldModel({ constants: { ground: 'land' }, seed: 'then' }), pictures: Picture[] = [];
+  const host: ThenHost = { worldNow: () => model as never, draws: () => false, near: () => true, pictureThen: (p) => { pictures.push(p); return { object: { userData: { laid: true } } as never, dispose() {} }; } };
+  const past = new ThingsPast(() => world()), height = (us: number) => (past.at(us, host, window, {}, {}, () => 0)[`${entityId('a.1')}@then`].e!.params?.planks as unknown as { y: number }[])[0].y;
+  assert.deepEqual([height(1e6), height(6e6), height(2e6)], [0.15, 0.85, 0.15]);
+  assert.equal(pictures.length, 2, 'and each is made once');
+});

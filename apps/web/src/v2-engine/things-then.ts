@@ -198,7 +198,9 @@ function watersThen(then: Nodes): Water[] {
 
 /** A picture made, or null where none could be. */
 type Kept = { made: Made | null; e?: Entity };
-type Shown = { waters: Water[] | null; things: Map<string, Differs>; then: Map<string, NodeRec>; from: PastWindow; asOf: number; pictures: Map<string, Picture>; made: Map<string, Kept> };
+type Shown = { waters: Water[] | null; things: Map<string, Differs>; then: Map<string, NodeRec>; from: PastWindow; asOf: number; pictures: Map<string, Picture>; made: Map<string, Kept>;
+  /** #11518: the floor the world had laid under a thing along a line, by that thing: sought once something of then is drawn. */
+  floors?: Map<string, NodeRec> };
 /** A past window (history.ts): its records, and the times (world µs) at which a thing in it changes. */
 export type PastWindow = { parts: { recorded: RecordedCarry; shapeOf?(kind: string): unknown }; changes: readonly number[];
   /** #11563: the fields set in it, and shortly before it, in order of time. */
@@ -242,8 +244,9 @@ export function slowestKind(nodes: Iterable<NodeRec>): number {
 export const changesIn = (s: Seeked): number[] => [
   ...(s.timeline?.transitions ?? []).filter((t) => t.removed.length || t.nodes.some((n) => !isBody(n as never))).map((t) => t.at),
   ...(s.carryChanges ?? []).filter((c) => c.pose).map((c) => c.at)];
-/** What a picture shows: one laid along a line or an outline is made where it lies, any other is made once and stood anywhere. */
-const looks = (id: string, n: NodeRec, state: unknown) => JSON.stringify([id, plain(n.kind), ...SHAPE.map((k) => n[k] ?? null), n.line || n.outline ? [n.parent, n.pos, n.rot] : null, state ?? null],
+/** What a picture shows: one laid along a line or an outline is made where it lies, any other is made once and stood anywhere.
+ *  `floor`: what the world had laid under it, whose planks it shows and which is laid anew without a change of its own. */
+const looks = (id: string, n: NodeRec, floor: NodeRec | undefined, state: unknown) => JSON.stringify([id, plain(n.kind), ...SHAPE.map((k) => n[k] ?? null), n.line || n.outline ? [n.parent, n.pos, n.rot] : null, floor ? [floor.pos, floor.rot, (floor as { surfaces?: unknown }).surfaces] : null, state ?? null],
   (_, v) => (typeof v === 'bigint' ? String(v) : v));
 
 /** The things of the past on the page, one for each world. */
@@ -325,10 +328,11 @@ export class ThingsPast {
   /** Makes the pictures `s` needs near the camera, until `until`; whether it has them all. */
   private make(s: Shown, host: ThenHost, now: Nodes, until: number, clock: () => number): boolean {
     const need: [string, NodeRec, string][] = [], use = (id: string, key: string, k: Kept) => { this.kept.delete(key); this.kept.set(key, k); s.made.set(id, k); }; // the last used is the last to go
+    const under = (id: string) => (s.floors ??= new Map([...s.then.values()].flatMap((n) => (n.parent !== null && isLaid(n as never) ? [[n.parent, n]] : [])))).get(id);
     for (const [id, t] of s.things) {
       const n = t.pose && s.then.get(t.node);
       if (!n || s.made.has(id) || (t.same && host.draws(id))) continue;
-      const record = looks(id, n, [t.state ?? [n.fields ?? null, n.tint ?? null, n.weathered ?? null], t.sets?.at(-1)!.at ?? null]), key = this.known.get(record), k = key && this.kept.get(key);
+      const record = looks(id, n, under(n.id), [t.state ?? [n.fields ?? null, n.tint ?? null, n.weathered ?? null], t.sets?.at(-1)!.at ?? null]), key = this.known.get(record), k = key && this.kept.get(key);
       if (k) { use(id, key!, k); continue; }
       const point = (n.line ?? n.outline)?.[0];
       if ((point && host.near(point[0] / 1000, point[1] / 1000)) || host.near(t.pose!.p[0], t.pose!.p[2])) need.push([id, n, record]);
@@ -352,7 +356,7 @@ export class ThingsPast {
         // what was not said before the change is unsaid
         if (was) p.before = { state: { ...Object.fromEntries(Object.keys(here).map((k) => [k, undefined])), ...was }, since: set.at };
       }
-      const key = looks(id, n, [p?.e.state ?? null, p?.before ?? null]), had = this.kept.get(key); // by what is drawn of its state
+      const key = looks(id, n, under(n.id), [p?.e.state ?? null, p?.before ?? null]), had = this.kept.get(key); // by what is drawn of its state
       if (!had && clock() >= until) { all = false; continue; }
       if (this.known.size > KEPT * 20) this.known.clear();
       this.known.set(record, key);
