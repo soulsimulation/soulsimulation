@@ -1358,6 +1358,31 @@ impl Bodies {
         })
     }
 
+    /// Where one stands to get into the place of `thing` nearest to `body`, at any stop of a ride ([`Slots::stands_of`]):
+    /// its floor and the point; with `kept`, such a point of before, the nearest to that. Never within `about` of one of
+    /// `tried`, where no way led. None for a thing with no such place that is offered and that one can stand by.
+    pub fn nearest_place(
+        &self,
+        (body, thing): (Id, Id),
+        kept: Option<Vec3>,
+        (tried, about): (&[Vec3], i64),
+    ) -> Option<(Id, Vec3)> {
+        if self.slots.withheld(thing) {
+            return None;
+        }
+        let off = |a: Vec3, b: Vec3| -> i128 {
+            let d = |u: i64, v: i64| i128::from(u - v).pow(2);
+            d(a.x, b.x) + d(a.y, b.y) + d(a.z, b.z)
+        };
+        let open = |p: &Vec3| tried.iter().all(|t| off(*t, *p) > i128::from(about).pow(2));
+        let from = (kept.filter(open)).or_else(|| self.stands_by(body, thing))?;
+        (self.slots.stands_of(thing))
+            .filter(|p| !self.slots.no_ground(thing, p.place.slot))
+            .filter_map(|p| Some((p.floor, p.walk_end().ok()?)))
+            .filter(|(_, p)| open(p))
+            .min_by_key(|(_, p)| (off(*p, from), *p))
+    }
+
     /// Where `body` is: the node of its frame (its floor, or the thing whose slot it sits in) and its position there.
     pub fn pose(&self, body: Id) -> Option<(Id, Vec3)> {
         let p = self.runner.controller.body(body)?.pose;
@@ -2490,8 +2515,12 @@ impl Bodies {
         let taken = offered
             .then(|| {
                 let mut of = self.slots.places_of(node);
-                of.find(|p| !self.slots.no_ground(node, p.place.slot))
-                    .or_else(|| self.slots.place(node))
+                let slot = of
+                    .find(|p| !self.slots.no_ground(node, p.place.slot))
+                    .or_else(|| self.slots.place(node))?
+                    .place
+                    .slot;
+                self.slots.place_by(node, slot, self.stands_by(body, node))
             })
             .flatten();
         if let Some(s) = taken {

@@ -20,6 +20,7 @@ use replica::encode::Value;
 use replica::ids::Id;
 use replica::moves::Move;
 use replica::pose::{Quat, Support, Vec3};
+use replica::tree::Tree;
 use replica::world_model::show;
 use skills::form_runner::{self, Step};
 
@@ -129,15 +130,15 @@ pub(super) fn takes(controller: &mut Controller, body: Id, down: Option<Down>) {
 impl Forms {
     /// The posture on the ground that the act of `fr` puts its own body in as it is done.
     pub(super) fn ends_down<G, R>(&self, w: &World<'_, G, R>, fr: &FormRun) -> Option<Down> {
-        Down::posture(self.leaves_it(w, fr)?)
+        Down::posture(self.leaves_it(w.tree, fr)?)
     }
 
     /// The posture that the act of `fr` writes on its own body as it is done.
-    fn leaves_it<'f, G, R>(&self, w: &World<'_, G, R>, fr: &'f FormRun) -> Option<&'f Value> {
+    pub(super) fn leaves_it<'f>(&self, tree: &Tree, fr: &'f FormRun) -> Option<&'f Value> {
         if fr.node != fr.body || fr.long.is_some() {
             return None;
         }
-        let node = w.tree.node(w.tree.handle(fr.body)?)?;
+        let node = tree.node(tree.handle(fr.body)?)?;
         let field = of_kind(&self.postures, node.kind().as_str())?;
         fr.effects.iter().find_map(|e| match e {
             form_runner::Effect::Set { field: f, to } if f == field => Some(to),
@@ -153,7 +154,7 @@ impl Forms {
         fr: &FormRun,
         done: bool,
     ) -> Option<Down> {
-        if let Some(word) = self.leaves_it(w, fr).filter(|_| done) {
+        if let Some(word) = self.leaves_it(w.tree, fr).filter(|_| done) {
             return Down::posture(word);
         }
         let node = w.tree.node(w.tree.handle(fr.body)?)?;
