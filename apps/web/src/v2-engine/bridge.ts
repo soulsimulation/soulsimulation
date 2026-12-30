@@ -3,9 +3,10 @@
 // public nodes and body samples it hands on, and keeps the page's `takes` and Souls list as the old socket would: the
 // last chunks of every Soul's body (takes.ts) and one PublicSoul a body. Nothing here draws or decides; LiveWorld does.
 import type { PlayDelay } from '../play-delay.ts';
+import { loadAlone } from '../quietly.ts';
 import type { FurtherBack } from '../further-back.ts';
 import { GO_ON_US, STILL_US } from './still-time.ts';
-import { caughtUp, lateStep, toItsLanding, toItsSeat, type Late } from './late-step.ts';
+import { caughtUp, lateStep, type Late } from './late-step.ts';
 import { ownMadeChunk } from '../owned-live-chunks.ts';
 import { inTime, quickTransfers } from './hand-line.ts';
 import { overAnEdge } from '../../../../mars/viewer/app/engine-view/seat-transition.ts';
@@ -201,6 +202,12 @@ const FAR_UM = 12_000_000, LOW_MM = 250;
 /** Where in its beat a place that hangs starts, 0 to 1, from its name: the same on every page, another for the place beside it. */
 const startOf = (name: string) => { let h = 2166136261; for (let i = 0; i < name.length; i++) h = Math.imul(h ^ name.charCodeAt(i), 16777619); h = Math.imul(h ^ h >>> 16, 0x85ebca6b); h = Math.imul(h ^ h >>> 13, 0xc2b2ae35); h ^= h >>> 16; return +((h >>> 0) / 2 ** 32).toFixed(4); };
 type Mat = { p: [number, number, number]; q: [number, number, number, number] };
+/** The ways onto a seat and from it (seat-ways.ts), fetched when somebody first sits down or gets up. */
+let ways: typeof import('./seat-ways.ts') | undefined, waysAsked: Promise<void> | undefined;
+export const waysReady = (): Promise<void> => waysAsked ??= loadAlone(() => import('./seat-ways.ts')).then((m) => { ways = m; }, () => { waysAsked = undefined; });
+/** #11834: the turns of a rally (rally-turns.ts), fetched when a world tells of a thing with places for one. */
+let rallies: typeof import('./rally-turns.ts') | undefined, ralliesAsked: Promise<void> | undefined;
+export const ralliesReady = (): Promise<void> => ralliesAsked ??= loadAlone(() => import('./rally-turns.ts')).then((m) => { rallies = m; }, () => { ralliesAsked = undefined; });
 const samePlace = (a: NodeRec, b: NodeRec) => a.parent === b.parent && a.slot === b.slot && a.pos.every((v, i) => v === b.pos[i]);
 /** World time the page keeps in chunks: 12 s, as useSouls keeps the socket's twelve one-second ones. */
 const KEEP_CHUNKS_US = 12_000_000;
@@ -475,7 +482,7 @@ export class V2Bridge {
       if (seat?.kind === 'rise' && m.land && !m.holds) { const f = this.world(m.land.on, 0, m.land.at); if (f) { const v = rotate(f.q, m.land.position as [number, number, number]); seat.lands = [0, 1, 2].map((i) => (f.p[i] + v[i]) / 1000) as [number, number, number]; } }
       if (seat?.kind === 'sit' && m.target) this.seatAhead(m.body, m.target, seat);
       if (climb) recordHoldClimb(t.holdClimbs ??= [], climb);
-      if (seat) { recordSeatMove(t.seatMoves ??= [], seat); turnAtSeat(t.turns, seat); continue; }
+      if (seat) { void waysReady(); recordSeatMove(t.seatMoves ??= [], seat); turnAtSeat(t.turns, seat); continue; }
       if (m.ended) { endGesture(t.gestures, m.start, m.ended.at, m.run); continue; }
       // a move at a book in its own hand is reading it (the book's read form), drawn as the old read pose to the run's end
       const heldProp = m.target && this.heldBy.get(m.target) === m.body ? propOf(this.nodes.get(m.target)?.kind ?? '') : null;
@@ -543,7 +550,7 @@ export class V2Bridge {
       if (n.defines && n.entry) {
         try {
           const entry = JSON.parse(new TextDecoder().decode(n.entry)), bounds = entry?.geometry?.bounds_mm;
-          this.kindSlots.set(n.defines, bodySlotsOf(entry));
+          const places = bodySlotsOf(entry); this.kindSlots.set(n.defines, places); if (places.some((x) => x.exchange)) void ralliesReady();
           if (Array.isArray(bounds)) this.kindBounds.set(n.defines, bounds);
           this.players.learn(n.defines, entry?.state);
           learnOwn(n.defines, entry?.moves); // #10933: its own movements, before a record names one, now or looking back
@@ -601,7 +608,7 @@ export class V2Bridge {
       const as = own && groundPosture(n.slot, own.placed === undefined ? says : undefined);
       if (own && as !== undefined && own.onGround?.at(-1)?.as !== as) inTime(own.onGround ??= [], { at: observedAt, as });
     }
-    this.observeExchanges(observedAt);
+    rallies?.observeExchanges({ nodes: this.nodes, kindSlots: this.kindSlots, tracks: this.tracks, world: (id) => this.world(id) }, observedAt);
     // All records/body tracks must exist before deriving ownership: transfers are one observation, independent of
     // input order. Live nodes are observed at the part's end; n.at only dates motion, never contents changes.
     if (removed.length || nodes.some(n => !isBody(n)) || [...this.tracks.values()].some(t => !t.heldEntries)) this.observeHeld(observedAt, hands.filter((h) => !removed.includes(h.node)));
@@ -844,60 +851,10 @@ export class V2Bridge {
     return !!n?.parent && !!n.links?.some(([type, thing]) => thing === n.parent && !type.startsWith('souls:'));
   }
 
-  /** The side of a rally a place belongs to, by the entry the thing borrows (field 27) or its own: also where the world has the places' own rows. */
-  private exchangePlace(n: NodeRec, slot: number) {
-    for (const kind of [n.fields?.[27], n.kind]) {
-      const places = typeof kind === 'string' ? this.kindSlots.get(kind) ?? this.kindSlots.get(kind.split('@')[0]) : undefined;
-      if (places) return (places as BodyPlace[]).find((s) => s.row[0] === slot)?.exchange;
-    }
-    return undefined;
-  }
-
-  // Public roles bind the two ends. Never infer a shot from occupying a place.
-  private observeExchanges(at: number) {
-    const pairs = new Map<string, { id: string; role: string; turn: number; count: number }[]>();
-    for (const [id, track] of this.tracks) {
-      const body = track.node;
-      if (!body?.parent || body.slot == null || track.gone != null) continue;
-      const host = this.nodes.get(body.parent), slot = host && this.exchangePlace(host, body.slot);
-      if (!slot || !host?.fields || typeof host.fields[slot.turn] !== 'string') continue;
-      // Others may stand on the same court without a ball: whoever holds a role there that is not this place's own is not in the rally.
-      const roles = body.links?.filter(([, thing]) => thing === body.parent).map(([type]) => type.split('@')[0].split(':').pop());
-      if (roles?.length && !roles.includes(slot.role)) continue;
-      const pair = pairs.get(body.parent) ?? [];
-      pair.push({ id, ...slot });
-      pairs.set(body.parent, pair);
-    }
-    const seen = new Set<string>();
-    for (const [host, pair] of pairs) {
-      if (pair.length !== 2 || pair[0].role === pair[1].role) continue;
-      const fields = this.nodes.get(host)?.fields;
-      const current = fields?.[pair[0].turn], count = fields?.[pair[0].count] ?? 0;
-      if (typeof current !== 'string' || (typeof count !== 'number' && typeof count !== 'bigint')) continue;
-      const state = { turn: current.split('@')[0].split(':').pop(), strokes: Number(count) };
-      if (!Number.isSafeInteger(state.strokes) || state.strokes < 0 || !pair.some(p => p.role === state.turn)) continue;
-      for (const [i, {id, role}] of pair.entries()) {
-        const t = this.tracks.get(id)!, other = pair[1-i].id, a = this.world(id), b = this.world(other);
-        if (!a || !b) continue;
-        seen.add(id);
-        const log = t.exchanges ??= [];
-        let cursor = log.length;
-        while (cursor > 0 && log[cursor - 1].at >= at) cursor--;
-        const prev = log[cursor - 1], ready = role === state.turn;
-        if (log[cursor]?.at === at) log.splice(cursor, 1);
-        if (prev?.other === other && prev.host === host && prev.count === state.strokes && prev.ready === ready) continue;
-        const same = prev && prev.other === other && prev.host === host && prev.at < at;
-        const hit = same && prev.ready && !ready && prev.count + 1 === state.strokes;
-        // The last flight is still arriving during the next player's backswing.
-        // Retain its time only across two consecutive certified strokes.
-        const arriving = same && !prev.ready && ready && prev.count + 1 === state.strokes ? prev.contact : undefined;
-        inTime(log, { at, host, other, count: state.strokes, ready,
-          yaw: Math.atan2(b.p[2] - a.p[2], b.p[0] - a.p[0]), ...(hit ? { contact: at + 550_000 } : {}),
-          ...(arriving !== undefined ? { arriving } : {}) });
-      }
-    }
-    for (const [id,t] of this.tracks) if (!seen.has(id) && t.exchanges?.at(-1)?.other)
-      inTime(t.exchanges, { at, other: '', host: '', count: 0, ready: false, yaw: 0 });
+  /** A body's steps as they are drawn: off the line of holds, onto its seat and from it. */
+  private stepsOf(t: { samples: WorldSample[]; seatMoves?: SeatMove[]; holdClimbs?: HoldClimb[] }): WorldSample[] {
+    const s = offTheLine(t.samples, t.seatMoves);
+    return ways ? ways.toItsLanding(ways.toItsSeat(s, t.seatMoves, t.holdClimbs, this.chunk > CHUNK), t.seatMoves) : s;
   }
 
   /** `t` (world time µs): a node on a course is where its course has it then (K4); without, where it was placed. */
@@ -1398,7 +1355,7 @@ export class V2Bridge {
         if (g.juggle?.slot !== undefined) g.juggle.hand = handIn(look, g.juggle.slot) ?? g.juggle.hand;
       }
       // (nobody's body is one the world has as a thing; a Soul's own kind of body is a Soul's, also while its link is not read)
-      out.push({ node: id, entity, soul, ...(n.soul || /:body$/.test(n.kind.split('@')[0]) ? {} : { empty: true as const }), name: nameOf(id, n), description: n.description ?? '', samples: toItsLanding(toItsSeat(offTheLine(t.samples, t.seatMoves), t.seatMoves, t.holdClimbs, this.chunk > CHUNK), t.seatMoves), heading, ...(t.turns ? { turns: t.turns } : {}), held: t.held, said: t.said, gestures: t.gestures, ...(t.seatMoves ? { seatMoves: t.seatMoves } : {}), ...(t.holdClimbs ? { holdClimbs: t.holdClimbs } : {}),
+      out.push({ node: id, entity, soul, ...(n.soul || /:body$/.test(n.kind.split('@')[0]) ? {} : { empty: true as const }), name: nameOf(id, n), description: n.description ?? '', samples: this.stepsOf(t), heading, ...(t.turns ? { turns: t.turns } : {}), held: t.held, said: t.said, gestures: t.gestures, ...(t.seatMoves ? { seatMoves: t.seatMoves } : {}), ...(t.holdClimbs ? { holdClimbs: t.holdClimbs } : {}),
         ...(t.standing ? { standing: t.standing } : {}), ...(t.onGround ? { onGround: t.onGround } : {}), ...(t.exchanges ? { exchanges: t.exchanges } : {}), ...(t.heldEntries ? { heldEntries: t.heldEntries } : {}), ...(t.plays ? { plays: t.plays } : {}), ...(t.consumes ? { consumes: t.consumes } : {}), ...(look ? { look } : {}), ...(t.gone !== null ? { until: t.gone } : {}), ...(size !== undefined ? { size } : {}) });
     }
     this.sitDown(out);

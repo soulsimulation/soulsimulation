@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { sampleTake, type SampledEntity } from '../../../../mars/viewer/engine/take/replay.ts';
 import type { Take } from '../../../../mars/viewer/engine/take/types.ts';
-import { V2Bridge } from './bridge.ts';
+import { ralliesReady, V2Bridge } from './bridge.ts';
 import { TICK_US, chunkOf, type Body } from './takes.ts';
 import { DT } from './tick.ts';
 import { WorldGames, flightAt } from '../WorldGames.ts';
@@ -16,6 +16,14 @@ function ballAt(seconds: number, other: object = {}, host = 'court') {
   games.update({ a: hit, b: side(6, Math.PI, { host: 'court', count: 3, ready: true, contact: null, arriving: null, ...other }) }, (CONTACT / 1e6 + seconds) / DT);
   return games.group.children.map((m) => m.position.toArray());
 }
+
+test('the turns of a rally are fetched when the world tells of a court: until then nobody plays, and nothing fails', async () => {
+  const early = replay();
+  assert.equal(early(2).objects.length, 0);
+  await ralliesReady();
+  const later = replay(); // (the same world, read again)
+  assert.ok([1.5, 2, 2.5, 3, 3.5].some((t) => later(t).objects.length === 1), 'a ball flies');
+});
 
 test('one ball crosses the middle above the net, comes down on the other side and is gone', () => {
   const [[x, y]] = ballAt(0.875);

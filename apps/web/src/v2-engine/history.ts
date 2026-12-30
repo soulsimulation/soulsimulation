@@ -7,7 +7,7 @@ import { decode } from 'cborg';
 import type {CarriedParts} from './take-parts.ts';
 import type {thingsHeld,weatherIn} from './history-feed.ts';
 import type {activitiesOf} from './past-activities.ts';
-import { BEHIND_US, V2Bridge } from './bridge.ts';
+import { BEHIND_US, ralliesReady, V2Bridge, waysReady } from './bridge.ts';
 import { MovedBodies, type MovedBody } from './moved-bodies.ts';
 import { seededLooksReady, type CatalogueBody } from './take-bodies.ts';
 import { TICK_US, TICKS, type Frame, type RecordedChunk } from './takes.ts';
@@ -212,6 +212,7 @@ export class V2History {
     bridge.listsSouls = false;
     bridge.movers = new MovedBodies(Infinity); // #10179
     await seededLooksReady().catch(() => {}); // the looks of Souls with none of their own: a past chunk is made once and kept
+    await Promise.all([ralliesReady(), waysReady()]); // and the turns of its rallies, the ways onto its seats, for the same reason
     const weather:ReturnType<typeof weatherIn>=[],spans:{at:number;span:GroundSpan}[]=[],played:Seeked[]=[];
     const now = (nowTick ?? to) * TICK_US;
     let at = await this.start(from * TICK_US, endUs), first = true, next: number | null = null, read: Seeked | null = null, before: Seeked | null = null;
