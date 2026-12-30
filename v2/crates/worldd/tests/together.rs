@@ -104,6 +104,7 @@ fn content_touch(plain: &str, file: &str, mv: &str) -> ActivityKind {
         _ => 0,
     };
     let mut k = touch(plain, 60_000_000, mv);
+    k.across = entry.get("roles").and_then(|r| r.get("across")) == Some(&Json::Bool(true));
     for (role, slot) in k.roles.iter_mut().zip(["one", "other"]) {
         let stand = entry
             .get("slots")
@@ -389,6 +390,7 @@ fn touch(plain: &str, lasts: Micros, mv: &str) -> ActivityKind {
         most: 2,
         beat: false,
         follows: None,
+        across: false,
     }
 }
 
@@ -448,6 +450,7 @@ fn greeting(plain: &str, text: &str) -> ActivityKind {
         most: 2,
         beat: false,
         follows: None,
+        across: false,
     }
 }
 

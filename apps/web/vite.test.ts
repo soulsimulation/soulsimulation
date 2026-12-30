@@ -191,7 +191,7 @@ test('whatever reads the build\'s copy of an entry is among the readers asked ab
   const src = new URL('./src/', import.meta.url), found: Record<string, number> = {};
   for (const f of readdirSync(src, { recursive: true }) as string[]) { if (!/(?<!\.test)\.tsx?$/.test(f)) continue;
     const n = readFileSync(new URL(f, src), 'utf8').match(/\bkindEntry\(/g)?.length; if (n) found[f] = n; }
-  assert.deepEqual(found, { 'LiveWorld.tsx': 1 /* front */, 'camera/world-facts.ts': 2 /* tune, strikes */, 'v2-engine/bridge.ts': 5 /* contacts and grips, ride, drive, moved; whether there is one (#11542) */, 'v2-engine/creator-kinds.ts': 2 /* drawn; whether there is one (#11542) */, 'v2-engine/struck-then.ts': 1 /* strikes */ },
+  assert.deepEqual(found, { 'LiveWorld.tsx': 1 /* front */, 'camera/world-facts.ts': 2 /* tune, strikes */, 'v2-engine/bridge.ts': 5 /* contacts and grips, ride, drive, moved; whether there is one (#11542) */, 'v2-engine/creator-kinds.ts': 4 /* drawn, three times (its own; a stand without its thing, #11483; for a scene's own copy, #12009); whether there is one (#11542) */, 'v2-engine/struck-then.ts': 1 /* strikes */ },
     'a new one goes into `readers` of the test above, then here');
 });
 

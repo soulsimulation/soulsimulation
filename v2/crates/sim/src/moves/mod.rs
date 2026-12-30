@@ -37,7 +37,7 @@ use replica::moves::{Effector, Ended, Library, Move, MoveRecord};
 use replica::time::Micros;
 use replica::tree::Tree;
 
-use crate::controller::{Controller, Driver, Part};
+use crate::controller::{Controller, Driver, Part, Stance};
 use crate::timers::{DueList, Key, Timer};
 use replica::world_model::show;
 
@@ -105,6 +105,26 @@ pub trait Reach {
     /// worldd binds it). The record viewers read names it, not the form's own node, so the page turns the body
     /// toward it (#4330).
     fn aimed(&self, _body: Id, _point: &Name) -> Option<Id> {
+        None
+    }
+
+    /// #11808: where point `at` of `node`'s own frame, µm, lies when the thing is drawn in its parent's frame along a line
+    /// or an outline of its own (a bridge laid from bank to bank), in that parent's frame: where a walk to it goes.
+    /// `None` for any other thing: its point is off its own place.
+    fn laid(&self, _node: Id, _at: replica::pose::Vec3) -> Option<replica::pose::Vec3> {
+        None
+    }
+
+    /// #11864: where the body of `mine` may go down as it says, clear of what stands there, of every other body and of
+    /// the ground those of `others` take: where it stands, or the nearest place a few steps off. With `again` it walked
+    /// there for this and stands within a walk's end of the place: only other bodies are asked about. `None`: the world
+    /// knows nothing of the ground it stands on, and it goes down where it is.
+    fn free_ground(
+        &self,
+        _mine: &crate::forms::free_ground::Lain,
+        _others: &[crate::forms::free_ground::Lain],
+        _again: bool,
+    ) -> Option<crate::forms::free_ground::Free> {
         None
     }
 
@@ -518,6 +538,26 @@ pub fn at_other(mv: &Move, listed: bool) -> bool {
 /// Whether a role's move touches the other member: made at it ([`at_other`]), and more than turned to it (a wave).
 pub fn touches(mv: &Move, listed: bool) -> bool {
     mv.effector != Effector::Aim && at_other(mv, listed)
+}
+
+/// Whether a body a slot holds in `stance` makes `mv` with its legs left to the slot (#4143): one held standing makes
+/// any, one that sits a move made from a seat ([`Move::seated`]), one that lies that or a move made lying
+/// ([`Move::lying`]); `rests` once it is in the slot, not on its way there. Any other move that takes the legs waits until
+/// it stands on the floor.
+pub fn legs_left(mv: &Move, rests: bool, stance: Option<Stance>) -> bool {
+    let held = |s: Stance| rests && stance == Some(s);
+    mv.seated || held(Stance::Stand) || (mv.lying && held(Stance::Lie))
+}
+
+/// Whether `mv` takes the legs, by its claims or by what it blocks.
+pub fn takes_legs(mv: &Move) -> bool {
+    let legs = |w: &Want| {
+        matches!(
+            w,
+            Want::All(Class::Locomotion) | Want::One(Class::Locomotion)
+        )
+    };
+    mv.claims.iter().any(legs) || mv.blocks.contains(&Class::Locomotion)
 }
 
 /// The body a role's move is made at, `other` being the member it is aimed at ([`at_other`]).

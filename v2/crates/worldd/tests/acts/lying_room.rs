@@ -352,7 +352,7 @@ fn i10258_nobody_who_stands_is_moved_by_one_who_lies_down_beside_them() {
 }
 
 /// `body` lies down where it is on the ground, in no place, the feet the way it faces.
-fn lies_on_the_ground(b: &mut Bodies, body: Id) {
+pub(super) fn lies_on_the_ground(b: &mut Bodies, body: Id) {
     let shape = replica::bodies::SkillShape {
         name: name("test:lie"),
         claims: vec![replica::bodies::Want::All(Class::Locomotion)],

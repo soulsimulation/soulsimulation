@@ -8,7 +8,7 @@ const { Daylight } = await import('../../../daylight.ts');
 const { createWorldAtmosphere } = await import('../../../WorldAtmosphere.ts');
 const { LookNext } = await import('../index.ts');
 const { SKIES, airNow, luma, readAir } = await import('./air.ts');
-const { drawAir, isFarLand, isSkyDome, lightFar } = await import('./dome.ts');
+const { domeUniforms, drawAir, isFarLand, isSkyDome, lightFar } = await import('./dome.ts');
 const { loadTurning, turning, turnSky } = await import('./moons.ts');
 const { heightFor, readWeather, weatherNow } = await import('./weather-now.ts');
 const { WORLD_LOOKS } = await import('../worlds.ts');
@@ -95,6 +95,20 @@ void test('#11569: a creator who asks for the light alone gets that light under 
   assert.ok(green.zenith.g > green.zenith.r * 1.5 && green.horizon.g > green.horizon.r * 1.5, 'a sky of the creator\'s own');
 });
 
+void test('#11978: this sky has its two small moons, and a creator\'s own moon in their place; the stars\' strength is not taken for fog', async () => {
+  await loadTurning(); const CLOCK = '2026-05-31T23:00:00';   // the page's moon is up, and Mars' two
+  const seen = (rows: [string, number][] | null) => {
+    const p = page(CLOCK), world = new THREE.Group(); Object.assign(world.userData, { edenSkyPalette: 'eden-summer', edenSkyMood: rows }); p.scene.add(world); p.frame(60);
+    const { fog } = p.weather(); p.look.set(true); p.look.values({ sky: { kind: 'mars-held', drawn: true } }); p.frame(60);
+    const out = { small: [domeUniforms.uAirMoonNear.value.w, domeUniforms.uAirMoonFar.value.w], page: p.dome.uMoon.value.w, own: p.dome.uMoonUp.value, stars: p.dome.uBow.value.y, fog }; p.done(); return out;
+  };
+  const plain = seen(null), own = seen([['mood:moon-size', 600]]), few = seen([['mood:stars', 25]]), back = seen(null);
+  assert.ok(Math.min(...plain.small) > 0.5 && plain.page === 0, JSON.stringify(plain));
+  assert.deepEqual(own.small, [0, 0]); assert.ok(own.own > 0.9 && own.page === 0); assert.equal(own.stars, plain.stars);
+  assert.deepEqual(few.small, plain.small); assert.ok(Math.abs(few.stars - plain.stars / 4) < 1e-9); assert.ok(few.fog < 0.05, `${few.fog}`);
+  assert.deepEqual(back, plain);
+});
+
 void test('a creator\'s weather is read back from the page and wins', () => {
   const read = (clock: string, w: Partial<Weather>) => { const p = page(clock, { ...CLEAR, ...w }), out = p.weather(); p.done(); return out; };
   for (const clock of ['2026-12-23T12:00:00', '2026-12-23T22:30:00']) {
@@ -134,6 +148,8 @@ void test('the page\'s dome takes the drawing, and a dome with other text is lef
   const shader = { vertexShader: '', fragmentShader: material.fragmentShader, uniforms: {} } as unknown as LookShader;
   assert.ok(drawAir(shader)); assert.equal(shader.fragmentShader.match(/if\(false&&/g)?.length, 4);
   assert.equal(drawAir({ vertexShader: '', fragmentShader: 'void main(){}', uniforms: {} } as unknown as LookShader), false);
+  const mine = new SkyDome(); mine.wear({ moon: true, aurora: true }, false); const own = { vertexShader: '', fragmentShader: mine.mesh.material.fragmentShader, uniforms: {} } as unknown as LookShader;
+  assert.ok(drawAir(own)); assert.equal(own.fragmentShader.match(/if\(false&&/g)?.length, 3); assert.ok(own.fragmentShader.includes(' if(uMoonUp>0.0){'), 'a moon a creator gave the world is drawn in this sky too');
   const source = readFileSync(new URL('../../../gen-mesh/scenery.mesh.ts', import.meta.url), 'utf8'), far = new THREE.ShaderMaterial({ fragmentShader: source.slice(source.indexOf('PANO_FRAG'), source.indexOf('type Range')) });
   assert.ok(isFarLand(far) && !isFarLand(material)); const land = { vertexShader: '', fragmentShader: far.fragmentShader, uniforms: {} } as unknown as LookShader;
   assert.ok(lightFar(land)); assert.equal(land.fragmentShader.match(/uLight \* uAirFar/g)?.length, 2); assert.equal(lightFar(land), false);

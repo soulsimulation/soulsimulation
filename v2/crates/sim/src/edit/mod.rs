@@ -1014,6 +1014,34 @@ fn effects(
                 groups.push((n, audience(*node), changes));
                 continue;
             }
+            // #11801: the link and its row at its owner in one group, as a door's removal writes them.
+            Op::LinkOut { link, field: on } => {
+                let missing = || Refused {
+                    op: Some(index),
+                    name: replica::edit::openings::MISSING,
+                    detail: replica::edit::openings::not_here(*link),
+                };
+                let (ty, ends, by, _) = tree.link(*link).ok_or_else(missing)?;
+                let owner = ends[usize::from(by == replica::world_model::End::Second)];
+                let now = field(tree, &fields, owner, *on);
+                let to =
+                    replica::edit::openings::taken_out((*link, ty.as_str()), *on, Some(&now), None)
+                        .map_err(|(name, detail)| Refused {
+                            op: Some(index),
+                            name,
+                            detail,
+                        })?;
+                fields.insert((owner, *on), to.clone());
+                let unlink = Change::Unlink { link: *link };
+                let set = Change::Set {
+                    node: owner,
+                    field: *on,
+                    to,
+                    by: None,
+                };
+                groups.push((owner, audience(Ref::Node(owner)), vec![unlink, set]));
+                continue;
+            }
             Op::Remove { node } => {
                 let n = id(*node);
                 use crate::ground::scene::{DOORWAY, F_DOORWAYS, F_OPEN_DOOR_LINK};
@@ -1105,7 +1133,7 @@ fn read_later(after: &[Op], node: Ref, field: u64) -> bool {
         | Op::RowsOut {
             node: n, field: f, ..
         } => (*n, *f) == (node, field),
-        Op::Doorway { .. } | Op::Link { .. } | Op::Remove { .. } => true,
+        Op::Doorway { .. } | Op::Link { .. } | Op::LinkOut { .. } | Op::Remove { .. } => true,
         _ => false,
     })
 }

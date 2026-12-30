@@ -2,8 +2,29 @@
   "format": "souls-entry/1",
   "kind": "eden:yard_hedge",
   "owner": "thing",
+  "geometry": {"bounds_mm": [6500, 2290, 1986], "solids_mm": [[-75, 0, 3000, 600, 0, 0, 1800]]},
   "motion": { "how": "fixed" },
   "loose": { "ever": true },
+  "looks": {
+    "model": "look:yard_hedge",
+    "shape": {
+      "round": 0,
+      "palette": {"leaf":"#6f754a","leaf2":"#85875a"},
+      "tags": ["plant","hedge","bush"],
+      "shapes": [
+        {"kind":"sphere","at":[-2300,800,50],"r":808,"segments":5,"tint":"leaf","scale":[1150,950,1000],"yaw":17189,"pitch":-20626,"roll":-16043,"collide":false},
+        {"kind":"sphere","at":[-800,950,-100],"r":893,"segments":5,"tint":"leaf2","scale":[1100,1050,1000],"yaw":68755,"pitch":13751,"roll":8021,"collide":false},
+        {"kind":"sphere","at":[752,820,92],"r":808,"segments":5,"tint":"leaf","scale":[1200,950,1000],"yaw":126051,"pitch":0,"roll":-8021,"collide":false},
+        {"kind":"sphere","at":[2152,870,-78],"r":808,"segments":5,"tint":"leaf2","scale":[1100,1050,1000],"yaw":40107,"pitch":-13751,"roll":16043,"collide":false},
+        {"kind":"cone","at":[-2800,1200,-300],"r":450,"h":1300,"segments":3,"tint":"leaf2","yaw":0,"pitch":-25783,"roll":-20054,"collide":false},
+        {"kind":"cone","at":[-1700,1420,300],"r":450,"h":1300,"segments":3,"tint":"leaf","yaw":57296,"pitch":25783,"roll":0,"collide":false},
+        {"kind":"cone","at":[-600,1640,-300],"r":450,"h":1300,"segments":3,"tint":"leaf2","yaw":114592,"pitch":-25783,"roll":20054,"collide":false},
+        {"kind":"cone","at":[452,1220,272],"r":450,"h":1300,"segments":3,"tint":"leaf","yaw":171887,"pitch":25783,"roll":-20054,"collide":false},
+        {"kind":"cone","at":[1552,1440,-328],"r":450,"h":1300,"segments":3,"tint":"leaf2","yaw":229183,"pitch":-25783,"roll":0,"collide":false},
+        {"kind":"cone","at":[2452,1660,272],"r":450,"h":1300,"segments":3,"tint":"leaf","yaw":286479,"pitch":25783,"roll":20054,"collide":false}
+      ]
+    }
+  },
   "text": {
     "card": "A shaggy hedge of dusty bushes, as high as a man, along the edge of a yard.",
     "plant": "plant",

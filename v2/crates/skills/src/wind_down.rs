@@ -369,6 +369,13 @@ impl WindDown {
         old.filter(|o| o.wander.is_some())
     }
 
+    /// A body asleep that the world walked out of a way in its sleep (#11528) lies at `spot`: asleep since when it was.
+    pub fn moved(&mut self, body: Id, spot: [i64; 2]) {
+        if let Some((s, _)) = self.souls.get_mut(&body).filter(|(s, _)| s.slept) {
+            s.spot = Some(spot);
+        }
+    }
+
     /// Something was done at `at` in a joint activity that `body` takes part in: it is silent from then at the earliest. One
     /// who wanders or walks out by the rule is Owned again (true: the world lets it go); one asleep sleeps on.
     pub fn took_part(&mut self, body: Id, at: Micros) -> bool {

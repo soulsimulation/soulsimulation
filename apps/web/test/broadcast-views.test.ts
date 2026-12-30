@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { viewsFor, clusters, aerial, worldOrbit, sunInLens, sunClear, nightRank, AERIAL_LOW, AERIAL_HIGH, SUN_CLEAR, type FoundView } from '../src/camera/broadcast-views.ts';
-import { makeMove, type MoveType } from '../src/WorldTour.ts';
-import { WorldDirector, drawLandmark, MEMORY, type DirectorInput, type DirectorChoice, type Landmark } from '../src/WorldDirector.ts';
+import { viewsFor, clusters, aerial, most, worldOrbit, sunInLens, sunClear, nightRank, AERIAL_LOW, AERIAL_HIGH, SUN_CLEAR, type FoundView } from '../src/camera/broadcast-views.ts';
+import { makeMove, WorldTour, type MoveType } from '../src/WorldTour.ts';
+import { WorldDirector, drawLandmark, MEMORY, DULL_HOLD, LANDMARK_HOLD, type DirectorInput, type DirectorChoice, type Landmark } from '../src/WorldDirector.ts';
 import { stories, type Story, type StoryActivity } from '../src/camera/broadcast-interest.ts';
 
 // #6511 (live director 6): vistas and aerials in every world (camera/broadcast-views.ts) and the director's use of them.
@@ -15,7 +15,7 @@ const angle = (eye: readonly number[], target: readonly number[], sun: readonly 
   return Math.acos((v[0] * sun[0] + v[1] * sun[1] + v[2] * sun[2]) / l) / DEG;
 };
 /** Every pose WorldTour can make of a view, sampled finely. */
-const poses = (v: FoundView) => (['flyover', 'crane-up', 'crane-down', 'dolly', 'orbit', 'push', 'glide', 'detail'] as MoveType[])
+const poses = (v: FoundView, types: readonly MoveType[] = ['flyover', 'crane-up', 'crane-down', 'dolly', 'orbit', 'push', 'glide', 'detail']) => types
   .flatMap(t => [1, -1].flatMap(side => { const m = makeMove(v, t, 15, side as 1 | -1); return Array.from({ length: 21 }, (_, i) => m.at(i / 20)); }));
 
 test('#6511 A1: a world with no named thing and three Souls together has at least two views: the world orbit and the area', () => {
@@ -24,7 +24,7 @@ test('#6511 A1: a world with no named thing and three Souls together has at leas
   assert.deepEqual(v.map(x => x.kind), ['world', 'area']);
   const area = v[1], [x, y, z] = area.p, t = area.target;
   assert.equal(area.id, 'area:3,3', 'the 30 m cell holding the middle of the three');
-  assert.ok(y - t[1] >= AERIAL_LOW && y - t[1] <= AERIAL_HIGH, 'the aerial is 35 to 60 m up: ' + (y - t[1]));
+  assert.ok(y - t[1] >= AERIAL_LOW && y - t[1] <= AERIAL_HIGH, 'the aerial is 20 to 60 m up: ' + (y - t[1]));
   const down = Math.atan2(y - t[1], Math.hypot(x - t[0], z - t[2])) / DEG;
   assert.ok(Math.abs(down - 40) < 1, 'looking down about 40°: ' + down);
   // (on main, WorldBroadcast.viewsOf answers null for this world: no named thing, no view at all)
@@ -40,14 +40,18 @@ test('#6511 clusters: a 30 m grid, neighbours merged; three or more', () => {
 });
 
 test('#6511 A2: the sun is never within 25° of the lens on any move of an aerial or the world orbit', () => {
-  const cl = clusters(three)[0];
-  for (let a = 0; a < 360; a += 15) for (const el of [5, 20, 35, 50]) {
+  // (#12020: a tight group is seen from under 30 m, a wide one from above it: each with the moves the tour makes there)
+  const wide = [body('a', 100, 100), body('b', 128, 100), body('c', 114, 128)]; let low = 0, high = 0;
+  for (const cl of [clusters(three)[0], clusters(wide)[0]]) for (let a = 0; a < 360; a += 15) for (const el of [5, 20, 35, 50]) {
     const sun = [Math.cos(el * DEG) * Math.cos(a * DEG), Math.sin(el * DEG), Math.cos(el * DEG) * Math.sin(a * DEG)];
     const v = aerial(cl, .35, sun);
-    if (v) for (const q of poses(v).filter(q => q.position[1] - v.target[1] > 30)) assert.ok(angle(q.position, q.target, sun) >= SUN_CLEAR - 1e-6, `sun ${a}°/${el}°`);
+    const up = v ? v.p[1] - v.target[1] > 30 : false; if (v) up ? high++ : low++;
+    if (v) for (const q of up ? poses(v).filter(q => q.position[1] - v.target[1] > 30) : poses(v, ['orbit', 'crane-up', 'crane-down', 'dolly', 'push', 'detail'])) assert.ok(angle(q.position, q.target, sun) >= SUN_CLEAR - 1e-6, `sun ${a}°/${el}°`);
     assert.ok(sunClear(v ?? worldOrbit(hamlet.bounds, 14, () => 0, sun), sun) || !v, 'a view is offered only with the sun clear');
   }
+  assert.ok(low > 40 && high > 40, `views looked at: ${low} low, ${high} high`);
   // the sun straight down the arrival side's sightline: that side is refused, another taken
+  const cl = clusters(three)[0];
   const first = aerial(cl, .8, null)!, d = [first.target[0] - first.p[0], first.target[1] - first.p[1], first.target[2] - first.p[2]], n = Math.hypot(...d);
   const sun = d.map(x => x / n), turned = aerial(cl, .8, sun)!;
   assert.ok(sunInLens(first.p, first.target, sun) && !sunInLens(turned.p, turned.target, sun), 'turned away from the sun');
@@ -124,6 +128,13 @@ test('#6513: while Souls act, no view at all after the opening, wides of the pla
   assert.deepEqual(views, [], 'views at ' + views.join());
 });
 
+test('#11980: a dull view is left after DULL_HOLD s and does not run on', () => {
+  const views = L3.slice(0, 2).map((l, k) => k ? l : { ...l, dull: true as const }), scene: Scene = t => ({ input: { bodies: [body('i', -900, -900, 'idle')], speaking: new Map(), now: t, landmarks: views }, activities: [] });
+  const all = film(new WorldDirector(3, { cast: true, stories: true }), scene, 0, 300), longest = (id: string) => { let on = 0, most = 0; for (const x of all) { on = x.c?.key === 'landmark:' + id ? on + .25 : 0; most = Math.max(most, on); } return most; };
+  const dull = longest(views[0].id), other = longest(views[1].id);
+  assert.ok(dull > 0 && dull <= DULL_HOLD + 1, `dull ${dull} s`); assert.ok(other >= LANDMARK_HOLD - 1, `the other ${other} s`);
+});
+
 test('#6511 the quiet world with every view shown and nobody walking: a view again, never a Soul standing idle', () => {
   const scene: Scene = t => ({ input: { bodies: [body('i', -80, -80, 'idle'), body('j', -76, -80, 'idle')], speaking: new Map(), now: t, landmarks: L3.slice(0, 2) }, activities: [] });
   // (#7048: near no view, the first choice is one of them; then views only)
@@ -164,4 +175,37 @@ test('#6513: with a story live and nobody else to turn to, the floor\'s turn awa
   const shot = film(new WorldDirector(9, { cast: true, stories: true }), scene, 0, 400);
   assert.deepEqual(shot.filter(x => x.t >= 30 && x.c?.kind === 'landmark').map(x => x.t), []);
   assert.ok(shot.filter(x => x.t >= 30).every(x => x.c?.kind === 'subjects'), 'the Souls, throughout');
+});
+
+test('#12020: a view of where Souls are stands as near as most of them allow, and one who is off alone does not send it away', () => {
+  const area = (bodies: ReturnType<typeof body>[]) => viewsFor({ ...hamlet, bodies }).filter(v => v.kind === 'area');
+  const tall = (v: FoundView, b: { p: number[] }) => { const d = Math.hypot(v.p[0] - b.p[0], v.p[1] - b.p[1], v.p[2] - b.p[2]); return 1.75 / (2 * Math.tan(22.5 * DEG) * d); };
+  const inPicture = (v: FoundView, b: { p: number[] }) => { const f = [0, 1, 2].map(i => v.target[i] - v.p[i]), d = [0, 1, 2].map(i => b.p[i] - v.p[i]), l = Math.hypot(...f), flat = Math.hypot(f[0], f[2]);
+    const z = d.reduce((a, x, i) => a + x * f[i], 0) / l, across = (-f[2] * d[0] + f[0] * d[2]) / flat, k = Math.tan(22.5 * DEG); return z > 0 && Math.abs(across) < z * k * 16 / 9 && Math.sqrt(Math.max(0, d.reduce((a, x) => a + x * x, 0) - z * z - across * across)) < z * k; };
+  // six at work within a few metres, a seventh twenty-eight metres off
+  const six = [0, 1, 2, 3, 4, 5].map(i => body('w' + i, 100 + 3 * (i % 3), 100 + 4 * Math.floor(i / 3))), seventh = body('off', 128, 100), [v, ...more] = area([...six, seventh]);
+  assert.equal(more.length, 0); assert.equal(v.id, 'area:3,3'); assert.equal(v.label, 'Where 7 Souls are');
+  for (const b of six) { assert.ok(tall(v, b) > .05, `${b.id} can be told: ${(100 * tall(v, b)).toFixed(1)} % of the picture`); assert.ok(inPicture(v, b), b.id + ' is in the picture'); }
+  // the wider they stand, the higher; and all it is about are in the picture
+  let last = 0;
+  for (const w of [4, 12, 20, 28]) { const bodies = [body('a', 100, 100), body('b', 100 + w, 100), body('c', 100 + w / 2, 100 + w)], [q] = area(bodies), h = q.p[1] - q.target[1]; assert.ok(h >= last, `${w} m apart: ${h} m up after ${last}`); last = h; for (const b of bodies) assert.ok(inPicture(q, b), `${w} m apart: ${b.id} is in the picture`); }
+  assert.ok(last > AERIAL_LOW + 10, 'far apart is still seen from high up: ' + last);
+  // no move ends close to the middle, where somebody may stand or nobody: a ring of eight, by night too
+  const ring = Array.from({ length: 8 }, (_, i) => body('r' + i, 114 + 12 * Math.cos(i * 45 * DEG), 114 + 12 * Math.sin(i * 45 * DEG))), [of] = area(ring);
+  for (let seed = 1; seed <= 60; seed++) { const tour = new WorldTour([of], seed), daylight = seed % 2 ? .8 : .1; tour.pose(0, { daylight }); assert.notEqual(tour.current!.type, 'detail', `seed ${seed}`); }
+  // four hundred Souls: the tight ones among them
+  const many = Array.from({ length: 400 }, (_, i) => body('m' + i, i < 280 ? 100 + i % 17 : 100 + (i * 7) % 90, i < 280 ? 100 + i % 13 : 100 + (i * 11) % 90)), all = clusters(many)[0]; most(all, many);
+  assert.ok(most(all, many).r < 12, 'the 280 who are together: ' + most(all, many).r);
+  // (nobody left out of so few)
+  const c = clusters(three)[0]; assert.deepEqual(most(c, three), c);
+});
+
+test('#12020: small bodies close together are looked at from lower down, people as before', () => {
+  const up = (bodies: { p: number[]; tall?: number }[]) => { const v = viewsFor({ ...hamlet, bodies }).find(v => v.kind === 'area')!; return v.p[1] - v.target[1]; };
+  const heads = three.map(b => ({ ...b, tall: .7 })), wide = [[100, 100], [128, 100], [114, 128]].map(([x, z]) => ({ p: [x, 0, z], tall: .7 }));
+  assert.equal(up(three), AERIAL_LOW); assert.ok(up(heads) < 12 && up(heads) >= 8, `${up(heads)} m`);
+  assert.equal(up([...heads.slice(1), three[0]]), AERIAL_LOW, 'a person among them: as for people');
+  assert.equal(up(wide), up(wide.map(b => ({ p: b.p }))), 'far apart: as high as their places ask');
+  // (a head of .7 m is made out from there, .04 of the picture)
+  assert.ok(.7 / (2 * Math.tan(22.5 * DEG) * Math.hypot(up(heads), up(heads) / Math.tan(40 * DEG))) > .04);
 });

@@ -9,6 +9,7 @@ import { flameClusters, flameHint, isFlameShape, isSmokeShape, mountFlames, smok
 import { registerMesh, type MeshCtx } from './registry.ts';
 import { shapeFaceMeshes } from './faces.ts'; // XP8 hook
 import { kitClassSurface, kitSurfaceAttribute, kitSurfaceSuffix } from './kit-surfaces.ts'; // Y1 / XP7 hook
+import { isHouseDoor, leafToFrame } from './kit-leaf.ts'; // #11801
 import { addShadowProxy } from './shadow-proxy.ts';
 import { isHome, lightHomeWindows } from './home-windows.ts';
 import { recolourOf } from './vocab-look.ts';
@@ -171,9 +172,9 @@ const classOf = (sh: KitShape, v: number, surfaces = false) => v === 2 ? `${sh.m
 export function kitWhenKey(args: KitArgs | KitProgramArgs, params: Record<string, unknown> = {}, state?: Record<string, unknown>): string {
   return args.shapes.some((s) => s.when) ? args.shapes.map((s) => (s.when ? (kitWhen(s.when, params, state ?? {}) ? '1' : '0') : '')).join('') : '';
 }
-export function buildKit(input: unknown, ctx: Pick<MeshCtx, 'materials' | 'tint'> & { params?: Record<string, unknown>; state?: Record<string, unknown>; flameHint?: boolean; smokeFx?: boolean; args?: Record<string, unknown>; plant?: 'tree' | 'small' | null }): THREE.Group {
+export function buildKit(input: unknown, ctx: Pick<MeshCtx, 'materials' | 'tint'> & { params?: Record<string, unknown>; state?: Record<string, unknown>; flameHint?: boolean; smokeFx?: boolean; args?: Record<string, unknown>; plant?: 'tree' | 'small' | null; houseDoor?: boolean }): THREE.Group {
   // K2 hook: the same expansion runs before physics and before mesh construction.
-  const args = expandKitProgram(input, ctx.params);
+  const kit = expandKitProgram(input, ctx.params), args = ctx.houseDoor ? leafToFrame(kit) : kit;
   const root = new THREE.Group();
   const byClass = new Map<string, THREE.BufferGeometry[]>();
   const byRole = new Map<string, KitShape[]>(), smoke: KitShape[] = [], discs: Disc[] = [];
@@ -265,7 +266,7 @@ registerMesh({
     const key = kitCacheKey(ctx, parsed.data);
     let proto = cache.get(key);
     if (!proto) {
-      proto = buildKit(parsed.data, { ...ctx, state: kitState(ctx.def, ctx.entity.state), flameHint: flameHint(ctx.def), plant: isPlantDef(ctx.def), smokeFx: !ctx.def.components.route && !ctx.def.tags.includes('moving') });
+      proto = buildKit(parsed.data, { ...ctx, houseDoor: isHouseDoor(ctx.def), state: kitState(ctx.def, ctx.entity.state), flameHint: flameHint(ctx.def), plant: isPlantDef(ctx.def), smokeFx: !ctx.def.components.route && !ctx.def.tags.includes('moving') });
       if (isHome(ctx.def)) lightHomeWindows(proto, expandKitProgram(parsed.data, ctx.params), { params: ctx.params, state: kitState(ctx.def, ctx.entity.state) });
       // lane PERF-MATERIALS: a kit of several static casters casts as one proxy (shadow-proxy.ts); role parts keep their own
       try { addShadowProxy(proto, { generated: true }); } catch (e) { console.warn('kit shadow proxy skipped', e); }

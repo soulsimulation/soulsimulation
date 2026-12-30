@@ -3,7 +3,8 @@
 // person approves it on this page; the agent's `approval wait` connects. Only existing endpoints: /v1/me, the public
 // /v1/world/souls, and main's account approvals (/v1/account/approvals/:id[/approve|/cancel]). Who is signed in comes
 // from auth-session.ts, the one place.
-import { apiPath, worldPath } from '../world-path.ts';
+import { apiPath, worldKey, worldPath } from '../world-path.ts';
+import { WINDOW_MARK } from '../auth-ui.ts';
 import { userAuthHeaders } from '../auth-session.ts';
 
 export type MySoul = { id: string; name: string; entityId: string; hasToken: boolean };
@@ -85,12 +86,12 @@ export async function accountRequest(id: string, action?: 'approve' | 'cancel', 
  *  `/v1/account/agents/<id>/revoke`, site-level, which the front door sends there; the world's own path is not served,
  *  24 Nov): the request for `path`, signed in as the view-token exchange signs in (a provider session as the bearer, a
  *  local `dev:<name>` as the directory's test person). Null on a world of the old engine. */
-async function directoryAccount(path: string, authorization: string): Promise<[string, RequestInit] | null> {
+async function directoryAccount(path: string, authorization: string, body: Record<string, unknown> = {}): Promise<[string, RequestInit] | null> {
   const { v2MailboxPlace } = await import('../v2-engine/owner-mailbox.ts');
   const place = v2MailboxPlace(); if (!place) return null;
   const token = authorization.replace(/^Bearer\s+/i, ''), dev = token.startsWith('dev:') ? token.slice(4) : null;
   return [`${place.directory}${path}`, { method: 'POST', headers: { 'content-type': 'application/json', ...(dev ? {} : { authorization: `Bearer ${token}` }) },
-    body: JSON.stringify(dev ? { test_person: dev } : {}), cache: 'no-store', credentials: 'omit', referrerPolicy: 'no-referrer' }];
+    body: JSON.stringify(dev ? { ...body, test_person: dev } : body), cache: 'no-store', credentials: 'omit', referrerPolicy: 'no-referrer' }];
 }
 /** #2245: the agents logged in to this account (its live grants); null when this world has no such list. */
 export async function connectedAgents(): Promise<ConnectedAgent[] | null> {
@@ -110,11 +111,20 @@ export async function disconnectAgent(id: string): Promise<void> {
   const r = await (v2 ? fetch(...v2) : fetch(apiPath(`/v1/account/agents/${encodeURIComponent(id)}/revoke`), { method: 'POST', headers: { ...headers, 'content-type': 'application/json' }, body: '{}', cache: 'no-store' }));
   if (!r.ok) throw new Error(errorMessage(await r.json().catch(() => ({})) as ErrorBody) ?? 'Could not disconnect this agent.');
 }
-/** Lane PUX: this page's window code (ABCD-EFGH), for the New Soul prompt; an agent that passes it reaches this window. */
+/** Lane PUX: this page's window code (ABCD-EFGH; the directory's mark, 16 hex digits, on the new engine), for the New
+ *  Soul prompt; an agent that passes it reaches this window. */
 export async function windowCode(): Promise<string | null> {
   const headers = await userAuthHeaders(); if (!headers.authorization) return null;
-  // A world the new engine runs has no window codes (its world refuses the write, 409 `world.new-engine`): none asked.
-  if ((await import('../v2-engine/owner-mailbox.ts')).v2MailboxPlace()) return null;
+  // #11909: on a world the new engine runs the directory gives the mark, and offers the request that brings it to this
+  // person alone. An older directory has none: the text goes without.
+  const { v2MailboxPlace, v2WorldName } = await import('../v2-engine/owner-mailbox.ts');
+  if (v2MailboxPlace()) {
+    try {
+      const asked = await directoryAccount('/v1/pair/mark', headers.authorization, { world: v2WorldName() ?? worldKey });
+      const r = asked && await fetch(...asked), mark = (r?.ok ? await r.json().catch(() => null) as { mark?: unknown } | null : null)?.mark;
+      return typeof mark === 'string' && WINDOW_MARK.test(mark) ? mark : null;
+    } catch { return null; }
+  }
   try {
     const r = await fetch(apiPath('/v1/account/window-code'), { method: 'POST', headers: { ...headers, 'content-type': 'application/json' }, body: '{}', cache: 'no-store' });
     const d = await r.json().catch(() => ({})) as { code?: string };

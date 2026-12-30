@@ -5,6 +5,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExter
 import {ImportCredits} from './ImportCredits.tsx';
 import { createPortal } from 'react-dom';
 import type { ViewportInsets, WorldViewerHandle, WorldViewerState } from './WorldViewer.ts';
+import { EDGE_OVERLAYS, edgeInsets } from './viewer-insets.ts';
 import { requestBroadcast } from './follow-soul-request.ts';
 import { arrivalMark } from './arrival-marks.ts';
 import { earlyArrival } from './early-arrival.ts';
@@ -37,9 +38,8 @@ export function useViewerInsets(root: RefObject<HTMLDivElement | null>, visible:
   useLayoutEffect(() => {
     const frame = root.current, viewport = frame?.querySelector('.world-viewport');
     if (!frame || !viewport) return;
-    const overlays = [...frame.querySelectorAll<HTMLElement>('.human-panel, .world-hud, .viewer-camera, .viewer-history, .dialogue-dock')];
+    const overlays = [...frame.querySelectorAll<HTMLElement>(EDGE_OVERLAYS)];
     const measure = () => {
-      const v = viewport.getBoundingClientRect();
       const origin = frame.getBoundingClientRect().top;
       const hud = frame.querySelector<HTMLElement>('.world-hud');
       if (hud) {
@@ -51,22 +51,7 @@ export function useViewerInsets(root: RefObject<HTMLDivElement | null>, visible:
         const bottom = `${Math.ceil(camera.getBoundingClientRect().bottom - origin)}px`;
         if (frame.style.getPropertyValue('--app-camera-bottom') !== bottom) frame.style.setProperty('--app-camera-bottom', bottom);
       }
-      const next: ViewportInsets = {};
-      const phone = matchMedia('(max-width: 700px)').matches;
-      if (!frame.classList.contains('has-advanced')) for (const el of overlays) {
-        if (el.hidden || (el.matches('.human-panel') && !visible) || el.dataset.inset === 'none' || (el.matches('.viewer-history') && el.closest('.world-hud'))) continue;
-        const p = el.getBoundingClientRect();
-        if (!p.width || !p.height || p.right <= v.left || p.left >= v.right || p.bottom <= v.top || p.top >= v.bottom) continue;
-        // DLG2: the dialogue dock is a left column (desktop) or bottom sheet (phone); keep Souls out from under it.
-        const edge = el.matches('.human-panel, .dialogue-dock') ? phone ? 'bottom' : el.matches('.dialogue-dock') ? 'left' : 'right'
-          : el.matches('.viewer-history') ? 'bottom'
-          : 'top';
-        const covered = edge === 'bottom' ? v.bottom - Math.max(v.top, p.top)
-          : edge === 'right' ? v.right - Math.max(v.left, p.left)
-          : edge === 'left' ? Math.min(v.right, p.right) - v.left
-          : Math.min(v.bottom, p.bottom) - v.top;
-        next[edge] = Math.max(next[edge] ?? 0, Math.ceil(covered));
-      }
+      const next = frame.classList.contains('has-advanced') ? {} : edgeInsets(viewport, overlays, visible, matchMedia('(max-width: 700px)').matches);
       setInsets(old => JSON.stringify(old) === JSON.stringify(next) ? old : next);
     };
     const observer = new ResizeObserver(measure);

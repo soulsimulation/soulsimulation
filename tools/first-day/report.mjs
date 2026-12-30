@@ -22,6 +22,9 @@ export function stepPassed(s) {
   return s.verdict === 'pass' && !bad && s.ok !== false;
 }
 
+/** A check's detail with what more there is to know of it (the page's own marks on its way to Live). */
+const told = (c) => (c.more ? `${c.detail}. ${c.more}` : c.detail);
+
 /** Findings from the judged steps. `repro(step)` gives the one-line repro. */
 export function findingsOf(steps, { repro }) {
   const out = [];
@@ -30,11 +33,11 @@ export function findingsOf(steps, { repro }) {
     if (!stepPassed(s)) {
       const worst = failed.filter((c) => c.severity !== 'minor').sort((a, b) => RANK[a.severity] - RANK[b.severity])[0];
       const why = s.skipped ? s.skipped : s.notMeasured ? `not measured: ${s.notMeasured}` : worst ? `${worst.check}: ${worst.detail}` : (s.problems?.[0] ?? s.seen ?? 'judged a fail by eye');
-      out.push({ step: s.id, title: `${s.title}: ${why}`.slice(0, 140), expected: s.expect, seen: [s.notMeasured, s.seen, ...failed.map((c) => `${c.check}: ${c.detail}`), ...(s.notes ?? [])].filter(Boolean).join(' '),
+      out.push({ step: s.id, title: `${s.title}: ${why}`.slice(0, 140), expected: s.expect, seen: [s.notMeasured, s.seen, ...failed.map((c) => `${c.check}: ${told(c)}`), ...(s.notes ?? [])].filter(Boolean).join(' '),
         screenshot: s.shots?.at(-1) ?? null, severity: s.severity ?? worst?.severity ?? 'major', repro: repro(s) });
     }
     for (const c of failed.filter((c) => c.severity === 'minor' && c.check !== 'no-console-errors')) {
-      out.push({ step: s.id, title: `${s.title}: ${c.check}: ${c.detail}`.slice(0, 140), expected: s.expect, seen: c.detail, screenshot: s.shots?.at(-1) ?? null, severity: 'minor', repro: repro(s) });
+      out.push({ step: s.id, title: `${s.title}: ${c.check}: ${c.detail}`.slice(0, 140), expected: s.expect, seen: told(c), screenshot: s.shots?.at(-1) ?? null, severity: 'minor', repro: repro(s) });
     }
   }
   const errs = steps.flatMap((s) => (s.consoleErrors ?? []).map((e) => `${s.id}: ${e}`));
@@ -128,6 +131,6 @@ export function markdown(rep, { root }) {
   rep.findings.forEach((f, i) => {
     L.push(`### ${i + 1}. [${f.severity}] ${f.title}`, '', `- **Step:** ${f.step}`, `- **Expected:** ${f.expected}`, `- **Seen:** ${f.seen}`, `- **Screenshot:** ${rel(f.screenshot) || 'none'}`, `- **Repro:** ${f.repro}`, '');
   });
-  L.push('## Files', '', `- Video: ${(rep.videos ?? []).map(rel).join(', ')}`, `- Agent transcript: ${rel(rep.agent?.transcript)}`, `- Report JSON: report.json`, '');
+  L.push('## Files', '', `- Video: ${(rep.videos ?? []).map(rel).join(', ')}`, ...(rep.keptFilm ? [`- Film of the signed-out steps, kept because one failed: stills/${rep.keptFilm}`] : []), `- Agent transcript: ${rel(rep.agent?.transcript)}`, `- Report JSON: report.json`, '');
   return L.join('\n');
 }

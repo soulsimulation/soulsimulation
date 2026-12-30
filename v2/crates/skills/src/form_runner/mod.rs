@@ -141,10 +141,9 @@ pub enum Step {
         at: Vec3,
         on: Option<Id>,
         approach: bool,
-        /// The way the body faces once there (0.135): its stand point's `yaw_mdeg` turning the node's +z, 1 m long,
-        /// in the node's axes and turned with `at` ([`turn`]). None: toward the point, or the thing's origin for a
+        /// The way the body faces once there (0.135, [`Facing`]). None: toward the point, or the thing's origin for a
         /// body standing on the point (the world's turn, `sim::forms`).
-        face: Option<Vec3>,
+        face: Option<Facing>,
     },
     /// A move by name toward a point of the node (or of thing `on`); with no point, the move's own contact. With
     /// `repeat`, µs, the move starts again as each ends, with no pause, until that long has passed since the step
@@ -297,21 +296,32 @@ pub fn point(entry: &Value, p: &str) -> Result<Vec3, Refusal> {
     }
 }
 
-/// The way a body standing at point `p` faces (0.135): the point's `yaw_mdeg` (a slot's: its stand point's) turning
-/// the kind's +z, 1 m long, in the kind's axes; none when the point names no yaw.
-fn facing(entry: &Value, p: &str) -> Result<Option<Vec3>, Refusal> {
+/// The way a body faces at the end of a walk to a stand point (0.135).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Facing {
+    /// The point's written `yaw_mdeg` (0 too) turning the node's +z, 1 m long, in the node's axes and turned with the
+    /// point ([`turn`]).
+    Way(Vec3),
+    /// The point says no yaw: toward the thing, from wherever the walk ended (#11930). A walk is done up to
+    /// [`crate::route::AT_GOAL`] short of its point, so whoever came past the thing stood facing the point, away from it.
+    Thing,
+}
+
+/// The way a body standing at point `p` faces ([`Facing`]; a slot's: its stand point's); none when `p` is no stand point
+/// and names no yaw (an area).
+fn facing(entry: &Value, p: &str) -> Result<Option<Facing>, Refusal> {
     let points = entry.get("points");
     let stand = entry
         .get("slots")
         .and_then(|s| s.get(p))
         .and_then(|s| s.get("stand"))
         .and_then(Value::str);
-    let yaw = points
+    let to = points
         .and_then(|s| s.get(p))
-        .or_else(|| stand.and_then(|s| points.and_then(|x| x.get(s))))
-        .and_then(|x| x.get("yaw_mdeg"));
-    let Some(Value::Int(mdeg)) = yaw else {
-        return Ok(None);
+        .or_else(|| stand.and_then(|s| points.and_then(|x| x.get(s))));
+    let Some(Value::Int(mdeg)) = to.and_then(|x| x.get("yaw_mdeg")) else {
+        let stands = to.and_then(|x| x.get("role")).and_then(Value::str) == Some("stand");
+        return Ok(stands.then_some(Facing::Thing));
     };
     let bad = |e: replica::pose::PoseRefusal| Refusal {
         name: "point-unturnable",
@@ -322,7 +332,8 @@ fn facing(entry: &Value, p: &str) -> Result<Option<Vec3>, Refusal> {
         detail: format!("{p}: yaw_mdeg out of range"),
     })?;
     let q = Quat::from_yaw_mdeg(mdeg).map_err(bad)?;
-    q.rotate(Vec3::new(0, 0, 1_000_000)).map(Some).map_err(bad)
+    let way = q.rotate(Vec3::new(0, 0, 1_000_000)).map_err(bad)?;
+    Ok(Some(Facing::Way(way)))
 }
 
 /// A move named in a form: a bare name is in the `souls` namespace, as the engine's moves are (B2).
@@ -912,7 +923,7 @@ pub fn turn(steps: &mut [Step], q: Quat) -> Result<(), Refusal> {
                 detail: format!("{}: {e:?}", point.as_str()),
             };
             *at = q.rotate(*at).map_err(unturnable)?;
-            if let Some(f) = face {
+            if let Some(Facing::Way(f)) = face {
                 *f = q.rotate(*f).map_err(unturnable)?;
             }
         }
@@ -2612,6 +2623,8 @@ pub enum Woke {
     /// Others keep the body from the place it walks to (#10315): that walk is planned again from where it stands
     /// ([`Runner::place_walk`]).
     Crowded,
+    /// The body walks this step first, then makes the move, or takes the posture, the runner asked for (#11864).
+    First(Step),
     /// The Soul leaves the run.
     Leave,
 }
@@ -2967,6 +2980,16 @@ impl Runner {
         }
     }
 
+    /// Makes the step in progress the run's last: what was to follow it is done already (#11808).
+    pub fn last_is_this(&mut self) {
+        self.steps.truncate(self.at + 1);
+    }
+
+    /// Puts `walk` after the walk in progress (#11864): the run goes on there before it ends.
+    pub fn walk_next(&mut self, walk: Step) {
+        self.steps.insert((self.at + 1).min(self.steps.len()), walk);
+    }
+
     /// The step after the one in progress, if the run has not ended and there is one.
     pub fn next_step(&self) -> Option<&Step> {
         self.step()?;
@@ -3128,7 +3151,10 @@ impl Runner {
                 });
                 if !approach && !self.past {
                     let next = self.steps.get(self.at + 1);
+                    // One told from where the body stood (#11864) is planned once: from where it is by then, it is
+                    // another place.
                     self.goal = stands_in
+                        .filter(|_| on != Some(host.body()))
                         .filter(|_| matches!(next, Some(Step::Move { .. })))
                         .map(|p| (p, to));
                 }
@@ -3372,6 +3398,7 @@ impl Runner {
         }
         let step = self.steps.get(self.at).cloned();
         // A move is left at its next phase boundary; anything else at once. A run left has no effect from then on.
+        // (A hand move repeated for a while is left at once by the world itself: `sim::forms::Forms::leave`.)
         if why == Woke::Leave {
             if matches!(
                 step,
@@ -3423,6 +3450,15 @@ impl Runner {
         match (why, step) {
             (Woke::Planning, Some(Step::WalkTo { .. }) | None) if self.planning => self.begin(host),
             (Woke::Start, _) if self.at == 0 && self.timer.is_none() => self.begin(host),
+            // The world has the body walk to free ground before the step it asked for (#11864).
+            (Woke::First(walk), Some(Step::Move { .. } | Step::Settle { .. })) => {
+                self.steps.insert(self.at, walk);
+                self.hand = self.hand.map(|h| h + usize::from(h >= self.at));
+                if let Some(t) = self.timer.take() {
+                    host.clear_timer(t);
+                }
+                self.begin(host)
+            }
             // The walk again, a whole one: its plan is asked at the next wake, once the world aims it at the place.
             (Woke::Crowded, _) => {
                 let Some(walk) = self.place_walk() else {

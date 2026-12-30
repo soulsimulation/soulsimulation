@@ -111,6 +111,8 @@ pub(super) struct Beside<'a> {
     pub(super) souls: Vec<(i64, i64)>,
     /// They lie there from before the build is proposed.
     pub(super) lie: bool,
+    /// How tall each of them is, mm: [`USUAL`] when it isn't said.
+    pub(super) tall: Option<i64>,
     pub(super) until: Option<i64>,
     /// The world's creator takes the things away then, too.
     pub(super) clears: bool,
@@ -200,7 +202,9 @@ pub(super) fn goes_up_beside(
     );
     let author = creator(0xe7);
     static_creator(&w, author.0);
-    let looks: Vec<String> = (tall.iter().enumerate())
+    let besides = vec![beside.tall.unwrap_or(USUAL); beside.souls.len()];
+    let highs: Vec<i64> = tall.iter().chain(&besides).copied().collect();
+    let looks: Vec<String> = (highs.iter().enumerate())
         .map(|(k, high)| {
             let hash = format!("{:02x}", k + 1).repeat(32);
             format!(r#"{{"preset":"soul-{k}","hash":"{hash}","size":"standard","height":{high},"hover":0}}"#)
@@ -279,7 +283,7 @@ pub(super) fn goes_up_beside(
         h.walk_to(w.ground, v3((x + dx) * 1000, 0, (z + dz) * 1000));
         let got = socket_end(&mut h.s);
         assert_eq!(got.kind, 1, "Soul {k} to its place: {got:?}");
-        if tall.get(k).is_some_and(|high| *high != USUAL) {
+        if highs[k] != USUAL {
             wear_preset(h, &format!("soul-{k}"));
         }
     }
@@ -294,7 +298,7 @@ pub(super) fn goes_up_beside(
     // The heights as the world has them, never as they were asked for.
     let (seen, _) = served_copy(&w);
     let catalogue = Catalogue::read(&looks).unwrap();
-    let high: Vec<i64> = (bodies.iter().take(tall.len()))
+    let high: Vec<i64> = (bodies.iter())
         .map(|b| {
             let body = seen.tree().handle(*b).and_then(|h| seen.tree().node(h));
             built(Some(&catalogue), body.unwrap().fields())
@@ -303,7 +307,7 @@ pub(super) fn goes_up_beside(
         })
         .collect();
     eprintln!("{tag}: the bodies are {high:?} mm high");
-    assert_eq!(&high, tall, "SETUP: heights");
+    assert_eq!(high, highs, "SETUP: heights");
 
     let mut log = std::fs::File::open(w.dir.join("log")).unwrap();
     let mut base = Vec::new();
