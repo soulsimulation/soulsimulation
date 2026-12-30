@@ -2159,8 +2159,8 @@ fn g3_a_leave_while_taking_places_ends_the_walk() {
     }
 }
 
-/// Where Soul 2 is after each tick of a world without a clock, in which it accepts Soul 1's dance and walks to its place;
-/// it leaves `after` ticks after its first step, if it is to. And the tick it left in.
+/// Where Soul 2 is after each tick of a world without a clock, in which it accepts Soul 1's dance and walks to its
+/// place; it leaves `after` ticks after its first step, if it is to. And the tick it left in.
 fn walk_and_leave(after: Option<usize>) -> (Vec<Vec3>, usize) {
     let store = Mem::with(Vec::new());
     let run = Run {
