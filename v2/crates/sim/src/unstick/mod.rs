@@ -504,6 +504,10 @@ const BACK_TURNS: [(i64, i64); 12] = [
     (-866, -500),
     (-1000, 0),
 ];
+/// Of those a Soul with no way out stands inside of, this many are asked to step out instead, the nearest first
+/// ([`Ladder::others_step_back`]): two can shut it in from behind and one beside it. Who stands inside of more is in the
+/// middle of a crowd, where one of them stepping makes no room.
+const SHUT_BY: usize = 3;
 /// Each of [`BACK_TURNS`] alone.
 const AS_THEY_ARE: &[(i64, i64)] = &[(1000, 0)];
 /// Each of [`BACK_TURNS`] and those up to 15° to its sides, so every 5°: for a strip of ground too narrow for steps 30°
@@ -575,7 +579,26 @@ pub fn back_out(
     walks: impl Fn(Vec3) -> bool,
 ) -> Option<Vec3> {
     let how = (BACK_MAX, AS_THEY_ARE);
-    back_out_within(world, node, (at, size), goal, taken, how, walks)
+    back_out_within(world, node, (at, size), goal, taken, how, |to| {
+        On::of(walks(to))
+    })
+}
+
+/// What a point on a way out is for the one who steps ([`back_out_within`]).
+#[derive(PartialEq)]
+enum On {
+    /// It may step there.
+    Place,
+    /// Not there, perhaps farther on.
+    No,
+    /// Not there nor farther on: something stands in the way.
+    Shut,
+}
+
+impl On {
+    fn of(may: bool) -> On {
+        if may { On::Place } else { On::No }
+    }
 }
 
 fn back_out_within(
@@ -585,7 +608,7 @@ fn back_out_within(
     goal: Vec3,
     taken: &[(Vec3, Size)],
     (limit, turns): (i64, &[(i64, i64)]),
-    walks: impl Fn(Vec3) -> bool,
+    on: impl Fn(Vec3) -> On,
 ) -> Option<Vec3> {
     let apart = |other: Size| size.apart_mm(other) * 1000;
     let nearest = taken
@@ -624,16 +647,21 @@ fn back_out_within(
         let within = len(at, to) + room + 1;
         near.iter().take_while(move |&&(d, ..)| d <= within)
     };
-    let passes = |to: Vec3| about(to).all(|&(d, t, _)| to_segment(at, to, t) >= d.min(BACK_SQUEEZE));
-    let clear = |to: Vec3| {
+    let passes =
+        |to: Vec3| about(to).all(|&(d, t, _)| to_segment(at, to, t) >= d.min(BACK_SQUEEZE));
+    let look = |to: Vec3| {
+        if !passes(to) {
+            return On::Shut;
+        }
         // The integer length above rounds down. A last step based on it
         // must still stay in the radius covered by the room scan.
-        i128::from(to.x - at.x).pow(2) + i128::from(to.z - at.z).pow(2) <= i128::from(limit).pow(2)
+        let clear = i128::from(to.x - at.x).pow(2) + i128::from(to.z - at.z).pow(2)
+            <= i128::from(limit).pow(2)
             && about(to).all(|&(_, t, apart)| len(t, to) >= apart)
-            && world.legal(node, to)
-            && walks(to)
+            && world.legal(node, to);
+        if clear { on(to) } else { On::No }
     };
-    // A way that passes somebody too near does so however much farther it goes.
+    // A way that passes somebody too near, or meets a wall, does so however much farther it goes.
     let mut shut = vec![false; BACK_TURNS.len() * turns.len()];
     for k in 1..=limit / BACK_STEP {
         let d = i128::from(k * BACK_STEP);
@@ -647,9 +675,10 @@ fn back_out_within(
                 let (c, s) = (i128::from(c), i128::from(s));
                 let (rx, rz) = ((ux * c - uz * s) / 1000, (ux * s + uz * c) / 1000);
                 let to = Vec3::new(at.x + (rx * d / n) as i64, at.y, at.z + (rz * d / n) as i64);
-                shut[way] = !passes(to);
-                if !shut[way] && clear(to) {
-                    return Some(to);
+                match look(to) {
+                    On::Place => return Some(to),
+                    On::Shut => shut[way] = true,
+                    On::No => {}
                 }
             }
         }
@@ -659,7 +688,7 @@ fn back_out_within(
             let d = k * BACK_STEP;
             for (x, z) in [(d, 0), (-d, 0), (0, d), (0, -d)] {
                 let to = Vec3::new(at.x + x, at.y, at.z + z);
-                if passes(to) && clear(to) {
+                if look(to) == On::Place {
                     return Some(to);
                 }
             }
@@ -684,8 +713,11 @@ fn way_out(
     let (node, at, size) = (node_of(&body), body.pose.position, size_of(runner, who));
     let how = (BACK_MAX, turns);
     back_out_within(town, node, (at, size), goal, taken, how, |to| {
-        if !(may(to) && town.may_walk_to(&body, to) && town.walks_straight(&body, to)) {
-            return false;
+        if !town.walks_straight(&body, to) {
+            return On::Shut;
+        }
+        if !(may(to) && town.may_walk_to(&body, to)) {
+            return On::No;
         }
         let rests = rests_at(town, &body, (node, to), Some(goal));
         if let Some(q) = queue
@@ -695,7 +727,7 @@ fn way_out(
         {
             q.set(Some(to));
         }
-        rests
+        On::of(rests)
     })
 }
 
@@ -1780,6 +1812,7 @@ impl Ladder {
             })
             .collect();
         inside.sort_unstable();
+        inside.truncate(SHUT_BY);
         let mut moved = Vec::new();
         for (_, id) in inside {
             let taken = self.rooms_about(runner, id, None, BACK_MAX);
@@ -2227,10 +2260,12 @@ impl Ladder {
                 &taken,
                 (limit, AS_THEY_ARE),
                 |to| {
-                    town.may_walk_to(&body, to)
-                        && rests_at(town, &body, (node, to), goal)
-                        && town.walks_straight(&body, to)
-                        && legal_way(town, node, at, to)
+                    On::of(
+                        town.may_walk_to(&body, to)
+                            && rests_at(town, &body, (node, to), goal)
+                            && town.walks_straight(&body, to)
+                            && legal_way(town, node, at, to),
+                    )
                 },
             );
             if let Some(to) = to {
@@ -3365,7 +3400,7 @@ mod tests {
                     Vec3::new(1_000_000, 0, 1_000_000),
                     &standard(taken),
                     (max, AS_THEY_ARE),
-                    |p| len(exit, p) < 50_000,
+                    |p| On::of(len(exit, p) < 50_000),
                 )
             };
             assert_eq!(search(&[Vec3::ZERO], BACK_MAX), None);
