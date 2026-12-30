@@ -727,7 +727,7 @@ fn repinned(
     goes: &BTreeMap<&str, &Json>,
     was: &std::cell::OnceCell<R<Vec<Name>>>,
     keep: bool,
-) -> R<(Vec<(String, Vec<String>)>, BTreeSet<String>)> {
+) -> R<(Whys, BTreeSet<String>)> {
     if goes.is_empty() {
         return Ok(Default::default());
     }
@@ -790,8 +790,10 @@ fn repinned(
     Ok((kept, rehashed))
 }
 
+/// Kinds, each with why it is held.
+type Whys = Vec<(String, Vec<String>)>;
 /// What else holds some of the entries that would change, each kind with the release's entry: which, and why.
-type More<'a> = dyn Fn(&BTreeMap<&str, &Json>) -> R<Vec<(String, Vec<String>)>> + 'a;
+type More<'a> = dyn Fn(&BTreeMap<&str, &Json>) -> R<Whys> + 'a;
 
 /// Which kinds of `world` keep their entry though `release` has another, each with why, added to `held`; and in
 /// `dropped` the state fields that go with nobody the worse. `left` is what a rollback took out of a fork ([`Made::left`]).
