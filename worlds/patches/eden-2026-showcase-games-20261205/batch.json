@@ -6,7 +6,7 @@
     {"op": "move", "node": "street-bicycle-bike-6", "from": [99.6, 0, 12.6], "from_r": 1.62, "at": [99.6, 0, 15.2], "r": 1.62},
     {"op": "move", "node": "int-games-room/hall-bench-5", "room": "hall", "from": [0.933, 0, 0.634], "from_r": 3.142, "at": [1.2, 0, 1.33], "r": 3.142},
     {"op": "move", "node": "int-games-room/hall-table", "room": "hall", "from": [0, 0, -0.522], "from_r": 0, "at": [0, 0, -0.2], "r": 0},
-    {"op": "move", "node": "int-games-room/hall-bench-3", "room": "hall", "from": [-0.933, 0, 0.634], "from_r": 3.142, "at": [-1.5, 0, -1.61], "r": 0},
+    {"op": "move", "node": "int-games-room/hall-bench-3", "room": "hall", "from": [-0.933, 0, 0.634], "from_r": 3.142, "at": [-1.36, 0, -1.61], "r": 0},
     {"op": "place", "name": "showcase-games-card-table", "kind": "eden:card_table", "in": "ground", "at": [107.0, 0, 7.0], "title": "Card table"},
     {"op": "place", "name": "showcase-games-dartboard", "kind": "eden:dartboard", "in": "int-games-room/Hall", "at": [1.92, 0, -1.52], "title": "Dartboard"},
     {"op": "place", "name": "showcase-games-jigsaw", "kind": "eden:picture_jigsaw", "in": "int-games-room/hall-table", "at": [0.0, 0.76, 0.0], "title": "Picture jigsaw"},
