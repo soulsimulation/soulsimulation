@@ -632,11 +632,13 @@ With `round` a role's movements go by the world's own beat, two a second, over a
 ([#11547](https://github.com/soulsimulation/soulsimulation/issues/11547)): `"moves": ["bow", "clap"], "round": {"beats": 8, "at": [0, 4]}` starts the bow on beat 0 of eight and the clap
 on beat 4; a role with one `move` has one beat in `at`. Where the round is, is the world's beat number modulo `beats`, so
 whoever joins late is in step from their next start, and so is everybody after a restart. Nobody waits for anybody: a choir
-that answers its caller four beats later says so in its own `at`. A movement that can't be made at its start (the hands are
-full, or the member is still in another) is left out, and nothing is put off. Who leaves is out, and whoever stays goes on. Beats: 2 to 64; from one start to the next, over
-the end of the round too, 2 to 16, and no less than the movement takes (a beat is half a second). If one role has a round,
+that answers its caller four beats later says so in its own `at`. A movement that can't be made (half a second before its
+start the hands are full, or the member is still in another) is left out, and nothing is put off. Who leaves is out, and whoever stays goes on. Beats: 2 to 64; from one start to the next, over
+the end of the round too, 2 to 16, and no less than the movement takes (a beat is half a second). How long a movement of another
+kind takes (one written by its kind's full name) is not checked: if it takes longer, the starts that fall into it are left out. If one role has a round,
 every role that moves has one, and none says `on_beat`. A movement that holds, that touches another (`hug`, `handshake`), or
 that is how a body stays (`sit`) stands in no round. The world lists `round` beside `moves` in `activities.json`.
+`round` needs a Soul client that knows the word. None published so far does: 0.6.44 refuses it as an unknown key.
 `"on_beat": true` (0.134 T3) puts the move on the world's beat: each member's begins on one beat, at its own body, and
 again on the next beat after it ends, until the member leaves. The role's link `most` is how many take it, so a dance
 (`dance_together`) offered to several takes up to thirty, standing in a ring sized by who joined (#7534).
