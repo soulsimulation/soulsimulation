@@ -2953,7 +2953,10 @@ impl Town {
             }));
             needed.retain(|o| !others.contains_key(o));
             let needed: Vec<Id> = needed.into_iter().collect();
-            for (o, b) in needed.iter().zip(crate::pieces::each(&needed, |o| read(*o))) {
+            for (o, b) in needed
+                .iter()
+                .zip(crate::pieces::each(&needed, |o| read(*o)))
+            {
                 others.insert(*o, b.ok_or(ALONE)?);
             }
             // Before the change: one that shared a step with a building within its reach that shared one too.
