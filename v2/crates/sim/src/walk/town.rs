@@ -2951,10 +2951,10 @@ impl Town {
             needed.extend(close.iter().filter(|o| {
                 !group.contains_key(o) && landing.iter().any(|s| overlap(*s, basis.reach[o]))
             }));
-            for o in needed {
-                if let std::collections::btree_map::Entry::Vacant(e) = others.entry(o) {
-                    e.insert(read(o).ok_or(ALONE)?);
-                }
+            needed.retain(|o| !others.contains_key(o));
+            let needed: Vec<Id> = needed.into_iter().collect();
+            for (o, b) in needed.iter().zip(crate::pieces::each(&needed, |o| read(*o))) {
+                others.insert(*o, b.ok_or(ALONE)?);
             }
             // Before the change: one that shared a step with a building within its reach that shared one too.
             let mut with: BTreeSet<Id> = BTreeSet::new();
