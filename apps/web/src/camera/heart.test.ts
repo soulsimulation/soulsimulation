@@ -148,7 +148,7 @@ test('#12120: where Souls live in the smaller of two settlements, every view is 
   const side = (v: { p: readonly number[]; target: readonly number[] }) => Math.atan2(v.p[2] - v.target[2], v.p[0] - v.target[0]) * 180 / Math.PI, open = heartView({ ...i, ground: flat, aspect: 16 / 9 })!, other = views.find(v => v.id === 'home:heart')!;
   assert.ok(Math.abs((side(other) - side(open) + 540) % 360 - 180) >= 70, 'another side');
 });
-test('#12120: with one settlement, Souls in both, none anywhere, or nothing built, Broadcast finds its views itself, as before', () => {
+test('#12120: with one settlement (and a lone hut far from it), Souls in both, none anywhere, or nothing built, Broadcast finds its views itself, as before', () => {
   const town = village(-400, 0, 6), camp = village(300, 40, 4), both = [...town, ...camp];
-  for (const [name, i] of Object.entries({ one: { stands: camp, souls: [[300, 40]] }, both: { stands: both, souls: [[300, 40], [-400, 0]] }, nobody: { stands: both }, far: { stands: both, souls: [[0, 600]] }, bare: { souls: [[0, 0]] } } as Record<string, Partial<HeartIn>>)) assert.equal(atHome(i), null, name);
+  for (const [name, i] of Object.entries({ one: { stands: camp, souls: [[300, 40]] }, both: { stands: both, souls: [[300, 40], [-400, 0]] }, nobody: { stands: both }, far: { stands: both, souls: [[0, 600]] }, hut: { stands: [...camp, house(0, 300)], souls: [[300, 40]] }, bare: { souls: [[0, 0]] } } as Record<string, Partial<HeartIn>>)) assert.equal(atHome(i), null, name);
 });
