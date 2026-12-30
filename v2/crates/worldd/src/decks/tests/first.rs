@@ -8,6 +8,9 @@ use sim::edit::safety::Who;
 /// A clipped hedge, 3 m long and 1 m thick, whose kind has a box by now.
 const CLIPPED: &[u8] = br#"{"format":"souls-entry/1","kind":"way:clipped","owner":"thing","geometry":{"bounds_mm":[3000,1200,1000],"solids_mm":[[0,0,1500,500,0,0,1200]]}}"#;
 
+/// How much the land rises in a metre round a [`garden`] on a hill, mm.
+const STEP: i32 = 400;
+
 /// The middle of the gap in [`garden`]'s hedge.
 const GAP: [i64; 2] = [-60_000, 56_000];
 
@@ -101,16 +104,20 @@ impl W {
     }
 }
 
-/// A garden with a hedge round it that has its boxes, and one gap of 2 m in that, on level land `up` mm high.
+/// A garden with a hedge round it that has its boxes, and one gap of 2 m in that, on level land `up` mm high, with a slope round
+/// it that is walked ([`STEP`] a metre).
 fn garden(up: i32) -> (W, String, Id) {
     let mut w = W::new();
-    if up != 0 {
-        w.edit(vec![w.earth([-100, 36, -36, 90], up)]).unwrap();
+    let steps = up / STEP;
+    for k in 1..=steps.abs() {
+        let out = i64::from(steps.abs() - k);
+        let land = [-84 - out, 46 - out, -52 + out, 68 + out];
+        w.edit(vec![w.earth(land, k * STEP * up.signum())]).unwrap();
     }
     let clipped = w.define_as(CLIPPED.to_vec());
     let ring = w.edit(vec![w.lay(&w.hedged, &RING)]).unwrap()[&1];
     w.set(ring, F_OPENINGS, line(&[[4_000, 2_000]])).unwrap();
-    assert!(w.way(OUTSIDE, MIDDLE).is_ok(), "in by the gap");
+    assert!(w.way([-110_000, 60_000], MIDDLE).is_ok(), "in by the gap");
     (w, clipped, ring)
 }
 
@@ -125,8 +132,8 @@ fn a_start_gives_no_box_that_shuts_off_ground_and_says_which_it_left() {
 /// The same up on a hill and down in a hollow: the open ground's map lies at 0 there too, and the hedges do not.
 #[test]
 fn a_start_gives_no_box_that_shuts_off_ground_on_a_hill_or_in_a_hollow() {
-    in_a_garden(5_000);
-    in_a_garden(-5_000);
+    in_a_garden(4_800);
+    in_a_garden(-4_800);
 }
 
 fn in_a_garden(up: i32) {
