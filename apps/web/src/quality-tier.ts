@@ -49,6 +49,8 @@ export type DistanceDetailOptions = {
  *  Measured there (29 Dec 2026): most of the page's weight is the world itself, not what is built; what is built had to come down to 50 m, with
  *  nothing merged (LiveWorld `plain`) and the camera's map drawn once (space-map/once.ts). */
 export type NearBuild = { things: number; px: number; minM: number; maxM: number; soulM: number };
+/** So many pixels along its shorter side such a phone's picture has at least, however slowly it draws: half of that is a blur, and the pace is held up by what is built, not by the pixels. */
+export const NEAR_BUILD_ACROSS = 500;
 export const PHONE_NEAR_BUILD: NearBuild = Object.freeze({ things: 5000, px: 8, minM: 40, maxM: 50, soulM: 25 });
 /** CSS pixels a metre fills at a metre's distance on a phone held upright (45 degrees over some 660 px). */
 const PHONE_PX_PER_M = 800;

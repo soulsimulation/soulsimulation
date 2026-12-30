@@ -142,3 +142,11 @@ test('with the look the opening is waited for: what goes on behind the card says
   const a = worldResolution(fakeRenderer() as never, 2, true, false)!; let t = performance.now(); assert.ok(t < 19_000, 'the arrival still goes on');
   for (const end = t + 15_000; t < end; t += 300) a.frame(t, true); assert.deepEqual(a.log, []);
 });
+
+test('#8120: a page that says its least ratio never gets softer, however slow it is, and is raised to it at once', () => {
+  const a = worldResolution(fakeRenderer() as never, 1.5, true, false)!, slow = fillBound(a, 45);
+  let t = performance.now(); const go = (s: number, least?: number) => { for (const end = t + s * 1000; t < end; t += slow()) a.frame(t, false, least); };
+  go(90, 500 / 390); assert.equal(a.pixelRatio, 1.29); assert.ok(a.log.every((e) => e.ratio >= 1.29), JSON.stringify(a.log));
+  go(60); assert.ok(a.pixelRatio < 1, `without it ${a.pixelRatio}`);
+  go(0.1, 500 / 390); assert.equal(a.pixelRatio, 1.29); go(0.1, 9); assert.equal(a.pixelRatio, 1.5, 'nor above what the page draws at most');
+});

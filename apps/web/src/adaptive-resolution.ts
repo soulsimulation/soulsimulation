@@ -83,9 +83,10 @@ export class AdaptiveResolution {
 
   /** In place of `frame` when one was not drawn: the time up to the next says nothing of the renderer, neither that it is quick nor that it is slow. */
   undrawn() { this.last = 0; }
-  /** Call once per rendered frame; `look`: the new look is on. */
-  frame(now: number, look = false) {
+  /** Call once per rendered frame; `look`: the new look is on; `least`: the lowest ratio this page may come to. */
+  frame(now: number, look = false, least = MIN_PIXEL_RATIO) {
     if (!this.enabled) return;
+    least = Math.min(this.max, Math.ceil(least * 100) / 100); if (this.ratio < least) this.set(least, now, 0);
     const took = this.last ? now - this.last : 0; this.last = now;
     if (look && this.max > 1.5) {
       this.window = []; this.windowStart = 0; this.look ??= new LookSharpness(this.max, MIN_PIXEL_RATIO);
@@ -108,7 +109,7 @@ export class AdaptiveResolution {
       const d = this.lastDown; this.lastDown = null;
       if (median > d.median * 0.95) {
         this.slowRuns = 0;
-        if (median > HOLDS_30 && !d.again && this.ratio > MIN_PIXEL_RATIO) { this.lastDown = { ...d, again: true }; this.set(Math.max(MIN_PIXEL_RATIO, this.ratio * 0.85), now, median); }
+        if (median > HOLDS_30 && !d.again && this.ratio > least) { this.lastDown = { ...d, again: true }; this.set(Math.max(least, this.ratio * 0.85), now, median); }
         else { this.noDownUntil = now + 120_000; this.set(d.from, now, median); }
         return;
       }
@@ -122,7 +123,7 @@ export class AdaptiveResolution {
         this.set(up!.from, now, median);
       } else if (++this.slowRuns >= 2) {
         this.slowRuns = 0;
-        if (now > this.noDownUntil && this.ratio > MIN_PIXEL_RATIO) { this.lastDown = { from: this.ratio, median }; this.set(Math.max(MIN_PIXEL_RATIO, this.ratio * 0.85), now, median); }
+        if (now > this.noDownUntil && this.ratio > least) { this.lastDown = { from: this.ratio, median }; this.set(Math.max(least, this.ratio * 0.85), now, median); }
       }
       return;
     }
