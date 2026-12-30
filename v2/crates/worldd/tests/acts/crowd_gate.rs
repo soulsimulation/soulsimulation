@@ -1649,7 +1649,11 @@ fn measure(s: &Served, orders: &[Order], seed: u64) -> Measured {
                     }
                     if d < REST_APART_UM {
                         *m.rest_for.entry((a, b)).or_default() += next - t;
-                        let left = doing(a, t).or(doing(b, t)).is_none();
+                        // Neither has had one for as long as makes a body still: whoever's walk has just ended may be
+                        // about to step out.
+                        let left = [t, t.min(next - STILL_TICKS)]
+                            .iter()
+                            .all(|&t| doing(a, t).or(doing(b, t)).is_none());
                         if left && left_seen.insert((a, b)) {
                             m.rest_left.push((a, b, d / 1000, t));
                         }
