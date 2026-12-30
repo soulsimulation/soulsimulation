@@ -14,25 +14,28 @@ const BEHIND_MOST = 1.8, POINTS_MOST = 1;
 const HEEL_MOST = 0.06, TOES = 0.15;
 /** How long (s) a foot takes back to the pose's own place when the body leaves its stand (a walk, a sit); and the longest time between two pictures of one turn. */
 const LEAVE = 0.2, GAP = 0.3;
+/** Faster than this (m/s) the world moves a standing body along: what carries it turns with it, and its feet stay on that (#11091). */
+const ALONG = 0.05;
 
 /** Where the feet of one body stand: `yaw`, `t`: at the last picture; `at`: the heading each foot was set down with; `up`: the foot in
  *  the air, since when, and from where; `going`: it is stepping round; `off`, `lift`: how they were drawn, or, `left` (since when it no
- *  longer stands free), were drawn as it left. */
-export type TurnSteps = { yaw: number; t: number; at: number[]; up?: { i: number; since: number; from: number }; going: boolean; off: number[]; lift: number[]; left?: number };
+ *  longer stands free), were drawn as it left; `x`, `z`: its place. */
+export type TurnSteps = { yaw: number; t: number; at: number[]; up?: { i: number; since: number; from: number }; going: boolean; off: number[]; lift: number[]; left?: number; x?: number; z?: number };
 
 const near = (a: number) => Math.atan2(Math.sin(a), Math.cos(a));
 const within = (a: number, most: number) => Math.max(-most, Math.min(most, a));
 /** Sets off and arrives in a quarter of the way each, and goes evenly between. */
 const ease = (u: number) => u < .25 ? u * u / .375 : u > .75 ? 1 - (1 - u) ** 2 / .375 : (u - .125) / .75;
 
-/** The next picture's feet: how far (rad) each stands from where the pose has it, and how high (m). `sides`: +1 the left foot. */
-export function stepRound(s: TurnSteps | undefined, yaw: number, t: number, free: boolean, sides: readonly number[]): { state?: TurnSteps; off: number[]; lift: number[] } {
+/** The next picture's feet: how far (rad) each stands from where the pose has it, and how high (m). `sides`: +1 the left foot; `place`: the body's. */
+export function stepRound(s: TurnSteps | undefined, yaw: number, t: number, free: boolean, sides: readonly number[], { x, z } = { x: 0, z: 0 }): { state?: TurnSteps; off: number[]; lift: number[] } {
   const still = sides.map(() => 0);
+  if (s && t > s.t && Math.hypot(x - (s.x ?? x), z - (s.z ?? z)) > ALONG * (t - s.t)) free = false;
   if (s?.left !== undefined && t - s.left >= LEAVE) s = undefined;
-  if (!s || t < s.t || t - s.t > GAP) return { state: free ? { yaw, t, at: sides.map(() => yaw), going: false, off: still, lift: still } : undefined, off: still, lift: still };
+  if (!s || t < s.t || t - s.t > GAP) return { state: free ? { yaw, t, x, z, at: sides.map(() => yaw), going: false, off: still, lift: still } : undefined, off: still, lift: still };
   if (!free || s.left !== undefined) { // (free again before its feet were back: they go back first)
     const left = s.left ?? s.t, k = 1 - ease(Math.min(1, (t - left) / LEAVE));
-    return { state: { ...s, yaw, t, left }, off: s.off.map((o) => o * k), lift: s.lift.map((l) => l * k) };
+    return { state: { ...s, yaw, t, x, z, left }, off: s.off.map((o) => o * k), lift: s.lift.map((l) => l * k) };
   }
   if (t === s.t && yaw === s.yaw) return { state: s, off: s.off, lift: s.lift };
   const turned = near(yaw - s.yaw), rate = t > s.t ? turned / (t - s.t) : 0, at = [...s.at], lift = [...still];
@@ -51,7 +54,7 @@ export function stepRound(s: TurnSteps | undefined, yaw: number, t: number, free
     const u = Math.min(1, (t - up.since) / STEP); lift[i] = LIFT * Math.sin(Math.PI * u);
     const from = near(up.from - yaw); return from + (ahead - from) * ease(u);
   });
-  return { state: { yaw, t, at, up, going, off, lift }, off, lift };
+  return { state: { yaw, t, x, z, at, up, going, off, lift }, off, lift };
 }
 
 const TURN = new THREE.Matrix4(), [S, K, E, F, GOAL, POLE, ELBOW, DIR, A, B] = Array.from({ length: 10 }, () => new THREE.Vector3());
