@@ -665,7 +665,7 @@ fn i12038_who_was_on_its_way_round_a_corner_goes_on_round_it_after_a_start() {
             Mem::with(bytes)
         };
         assert!(round(&asks_at(&store, 200)), "stopped before the corner");
-        let stood_at = stood(&store).get(&w1()).copied();
+        let from = (stood(&store).get(&w1()).copied()).unwrap_or(in_corner()[0].1);
         run.stop();
         let again = if wall {
             corner_on(store, checkpoints, walled)
@@ -673,13 +673,17 @@ fn i12038_who_was_on_its_way_round_a_corner_goes_on_round_it_after_a_start() {
             corner_on(store, checkpoints, as_it_was)
         };
         run_to(&again, 200);
-        let after = places_after(&again.store, w1(), stop);
+        let mut after = places_after(&again.store, w1(), stop);
+        // A start says again where everybody stands.
+        if after.first() == Some(&from) {
+            after.remove(0);
+        }
         let end = stood(&again.store)[&w1()];
         again.stop();
         let _ = std::fs::remove_dir_all(&dir);
         println!("#12038 stopped in tick {stop}, checkpoints {kept}, a wall {wall}: {after:?}");
         if wall {
-            assert!(stood_at.is_none_or(|p| p == end), "it stays, {end:?}");
+            assert_eq!(end, from, "it stays");
             continue;
         }
         assert_eq!(after, places_after(&whole, w1(), stop), "round the corner");
