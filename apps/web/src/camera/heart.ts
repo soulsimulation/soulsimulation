@@ -40,7 +40,7 @@ export type HeartIn = {
   /** Width over height, at a 45° vertical field of view. */
   aspect: number;
 };
-export type HeartView = { id: string; label: string; p: Vec3; target: Vec3 };
+export type HeartView = { id: string; label: string; p: Vec3; target: Vec3; /** How far out the thing in its middle reaches (WorldTour.ts goes no nearer to it than that). */ reach?: number };
 export type Judged = { view: HeartView; score: number; bearing: number; up: number; heart: number; built: number; bare: number; water: number; front: number; back: number; cut: number };
 
 /** Its id among Broadcast's views. */
@@ -262,7 +262,7 @@ export function* homeViews(i: HeartIn): Generator<void, HeartView[] | null> {
   const { places, towns, lived, first } = settled(inOrder(i.stands.filter(s => s.weight >= LIGHTEST)), i.arrival, i.souls ?? []);
   if (!lived.size || places.slice(0, towns).every(p => lived.has(p) || p === first)) return null; // (a lone hut far off is no other settlement)
   const home = inOrder([...new Set([first, ...lived])].flat()), out: HeartView[] = [], had: Vec3[] = [], h = heartOf(i.stands, i.arrival, i.souls); if (!h) return null;
-  const add = (v: HeartView | undefined, id: string, label: string) => { if (v) out.push({ ...v, id, label }); };
+  const add = (v: HeartView | undefined, id: string, label: string, reach?: number) => { if (v) out.push({ ...v, id, label, ...(reach ? { reach } : {}) }); };
   const sides = heartViews(i, h), turn = (v: Judged) => Math.abs((v.bearing - sides[0].bearing + 1.5 * BEARINGS) % BEARINGS - BEARINGS / 2);
   add(sides.find(v => turn(v) * 360 / BEARINGS >= OTHER_SIDE)?.view, 'home:heart', 'The heart of the world'); yield;
   // (`home` is in the order of x: only what stands within three SPOTs counts)
@@ -270,8 +270,8 @@ export function* homeViews(i: HeartIn): Generator<void, HeartView[] | null> {
   for (const k of order) {
     const s = home[k]; if (out.length >= HOME_MOST || full[k] < full[order[0]] * SPOT_LEAST) break;
     if (had.some(p => Math.hypot(p[0] - s.x, p[2] - s.z) < SPOT_APART)) continue;
-    had.push([s.x, 0, s.z]); const r = Math.max(LEAST, Math.min(SPOT, Math.hypot(s.a, s.b)));
-    add(heartViews(i, { x: s.x, z: s.z, r })[0]?.view, `home:${Math.round(s.x)},${Math.round(s.z)}`, 'Built place'); yield;
+    had.push([s.x, 0, s.z]); const reach = Math.hypot(s.a, s.b), r = Math.max(LEAST, Math.min(SPOT, reach));
+    add(heartViews(i, { x: s.x, z: s.z, r })[0]?.view, `home:${Math.round(s.x)},${Math.round(s.z)}`, 'Built place', reach); yield;
   }
   return out.length > 1 ? out : null;
 }

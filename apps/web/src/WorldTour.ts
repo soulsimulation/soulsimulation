@@ -8,7 +8,7 @@
  * night prefers lit town streets and close views, dawn/dusk the skylines and panoramas, day everything.
  * A move is checked once against the drawn scenery before it runs (its path stays clear of walls and the view keeps
  * its target in sight); otherwise a safer move on the same view is used. No per-frame cost beyond a pose. */
-export type TourView = { id: string; label: string; p: readonly [number, number, number]; target: readonly [number, number, number]; /** #11980: next to the world's other views there is little in it. */ dull?: true; /** #12020: it is of all that stands there: no move ends close to its middle. */ whole?: true };
+export type TourView = { id: string; label: string; p: readonly [number, number, number]; target: readonly [number, number, number]; /** #11980: next to the world's other views there is little in it. */ dull?: true; /** #12020: it is of all that stands there: no move ends close to its middle. */ whole?: true; /** How far out from its middle the thing it looks at reaches (m), where that is known. */ reach?: number };
 export type TourPose = { position: [number, number, number]; target: [number, number, number]; fov: number };
 export type MoveType = 'flyover' | 'crane-up' | 'crane-down' | 'dolly' | 'orbit' | 'push' | 'glide' | 'detail';
 export type TourMove = { view: TourView; type: MoveType; seconds: number; at: (k: number) => TourPose };
@@ -37,6 +37,11 @@ export function rng(seed: number) { let a = seed >>> 0; return () => { a = (a + 
  *  for one of 50 and a detail's for one of 40: they stand so much farther from, and nearer to, what they look at. */
 export const TOUR_FOV = 45;
 const asBy = (fov: number) => Math.tan(fov * Math.PI / 360) / Math.tan(TOUR_FOV * Math.PI / 360);
+
+/** How far from what it looks at a detail begins (m), and the share of that where it ends. */
+const closeFrom = (r: number) => Math.min(16, r * .5) * asBy(40), CLOSE_END = .7;
+/** Whether a detail of this view ends outside of the thing itself: over a wide one it shows its bare roof and little else. */
+const closeUp = (v: TourView) => !((v.reach ?? 0) > closeFrom(dist(v.p, v.target)) * CLOSE_END);
 
 /** One move of `type` on `view`, as a pose for k in 0..1 (eased inside). */
 export function makeMove(view: TourView, type: MoveType, seconds: number, side: 1 | -1): TourMove {
@@ -70,7 +75,7 @@ export function makeMove(view: TourView, type: MoveType, seconds: number, side: 
         return { position: lerp3(p, t, amount * e), target: [...t], fov };
       }
       case 'detail': { // close: start nearer than the authored view, push in gently
-        const near = Math.min(16, r * .5) * asBy(40), k0 = 1 - near / r, k1 = 1 - near * .7 / r;
+        const near = closeFrom(r), k0 = 1 - near / r, k1 = 1 - near * CLOSE_END / r;
         return { position: lerp3(p, t, k0 + (k1 - k0) * e), target: [...t], fov };
       }
     }
@@ -141,13 +146,13 @@ export class WorldTour {
     return w;
   }
   private types(v: TourView, daylight: number | null): MoveType[] {
-    if (v.dull) return [...DULL_TYPES];
+    if (v.dull) return DULL_TYPES.filter(t => t !== 'detail' || closeUp(v));
     const h = v.p[1] - v.target[1], r = dist(v.p, v.target), night = daylight !== null && daylight < .3;
     const out: MoveType[] = [];
     if (PANORAMA.test(v.label) || h > 30) out.push('flyover', 'flyover', 'crane-down', 'orbit');
     else if (h < 8) out.push(...(v.whole ? [] : ['glide', 'glide'] as MoveType[]), 'dolly', 'orbit', 'push'); // (#12060: a glide ends so near that not all are in the picture)
     else out.push('orbit', 'orbit', 'crane-up', 'crane-down', 'dolly', 'push');
-    if (r > 14 && h < 30 && !v.whole) out.push('detail', ...(night ? ['detail', 'detail'] as MoveType[] : []));
+    if (r > 14 && h < 30 && !v.whole && closeUp(v)) out.push('detail', ...(night ? ['detail', 'detail'] as MoveType[] : []));
     return out.filter(t => t !== this.recentTypes.at(-1));
   }
   private pick<T>(items: readonly T[], weight: (x: T) => number) {
