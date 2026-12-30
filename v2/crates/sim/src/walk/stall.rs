@@ -30,7 +30,7 @@
 //!   a circling or to-and-fro walker comes back no nearer. Only a new leg's end starts the backstop again; a corner
 //!   reached does not, so a walker circling a block is still ended about 30 s after it last came nearer. A real walk
 //!   can head away from its leg's end for longer than that, round a long wall: what is left of its whole way, by every
-//!   corner to come ([`Watch::way`]), then shrinks all the while, and that keeps the backstop off as well.
+//!   corner to come ([`Watch::way`]), then shrinks all the while, and [`WAY_GAIN`] of it keeps the backstop off as well.
 //! - **The blocker** ([`blocker`]): the thing on the walker's ground whose solids are nearest it, within [`NEAR`],
 //!   or else the edge of the walked ground where it stands.
 //!
@@ -54,6 +54,9 @@ pub const WINDOW: Micros = 3_000_000;
 pub const GAIN: i64 = 250_000;
 /// The longest a walk may go without its least way left shrinking by [`GAIN`], world time µs: the backstop.
 pub const LONG: Micros = 10 * WINDOW;
+/// What is left of a walk's whole way must shrink by to keep the backstop off, µm: 3.6 s of walking. A quarter of a metre
+/// is not enough: one who goes to and fro before a gap others stand in gets that much out of another line now and then.
+pub const WAY_GAIN: i64 = 5_000_000;
 /// A thing whose solids are this near the walker is named as what blocks it, µm.
 pub const NEAR: i64 = 1_000_000;
 /// A corner the walker has come this near is reached: the line moves on from it, there or past it, no more than
@@ -78,7 +81,7 @@ struct Track {
     aimed: Micros,
     /// The least way left when it last shrank by [`GAIN`], and when (the backstop).
     mark: (i64, Micros),
-    /// The least left of its whole way when that last shrank by [`GAIN`], where the caller gives it ([`Watch::way`]).
+    /// The least left of its whole way when that last shrank by [`WAY_GAIN`], where the caller gives it ([`Watch::way`]).
     whole: Option<i64>,
     samples: VecDeque<Sample>,
     /// The corners it turned away from, and when, within the last [`WINDOW`]: one aimed at again is no corner reached.
@@ -250,7 +253,7 @@ impl Watch {
             return;
         };
         match t.whole {
-            Some(w) if w.saturating_sub(left) < GAIN => {}
+            Some(w) if w.saturating_sub(left) < WAY_GAIN => {}
             was => {
                 t.whole = Some(left);
                 if was.is_some() {
@@ -897,11 +900,12 @@ mod tests {
     }
 
     /// A way round that leads 52 m away from its leg's end by many corners (37 s) and back: what is left of it shrinks
-    /// all the while. Without that told, the backstop stops it at 30 s; told the same way left for ever, too.
+    /// all the while. Without that told, the backstop stops it at 30 s; told the same way left for ever, or a step
+    /// less now and then, too.
     #[test]
     fn a_long_way_round_is_no_stall_while_less_and_less_of_it_is_left() {
         let to = [0, -2_000_000];
-        let run = |tell: Option<bool>| {
+        let run = |tell: Option<fn(i64) -> i64>| {
             let mut w = Watch::new();
             (0..1_400u32).find(|&t| {
                 let (now, gone) = (Micros::from(t) * TICK, i64::from(t) * 70_000);
@@ -911,15 +915,16 @@ mod tests {
                     0..13 => [0, (k + 1) * 4_000_000],
                     _ => to,
                 };
-                if let Some(shrinks) = tell {
-                    let left = 106_000_000 - if shrinks { gone } else { 0 };
-                    w.way(fixture(9), to, left, now);
+                if let Some(less) = tell {
+                    w.way(fixture(9), to, 106_000_000 - less(gone), now);
                 }
                 w.seen(fixture(9), here, aim, to, now)
             })
         };
-        assert_eq!(run(Some(true)), None);
-        let at = [run(None), run(Some(false))].map(|t| Micros::from(t.expect("stalled")) * TICK);
+        assert_eq!(run(Some(|gone| gone)), None);
+        // Less by a step every 5 s of walking is another line before the same gap, not a way walked.
+        let ends = [run(None), run(Some(|_| 0)), run(Some(|gone| gone / 7_000_000 * 300_000))];
+        let at = ends.map(|t| Micros::from(t.expect("stalled")) * TICK);
         assert!(
             at.iter().all(|&at| (LONG..LONG + 2 * WINDOW).contains(&at)),
             "{at:?}"
