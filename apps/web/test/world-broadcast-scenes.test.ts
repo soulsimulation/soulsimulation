@@ -35,7 +35,7 @@ async function open(stage: FakeStage = { answer: 'shot', calls: 0 }, past = fals
   while (!(b as unknown as { viewsModule: unknown }).viewsModule) await loaded(); // (its town views load by themselves)
   let t = 0, last: ReturnType<WorldBroadcast['sample']> = null; const rows: Row[] = [], inner = b as unknown as { framing: { souls: string[]; path: string; cut: boolean } | null; choice: { key: string } | null };
   const play = (seconds: number, each?: () => void) => { const from = rows.length; for (let i = 0; i < seconds * 20; i++) { t += .05; clock = t; each?.(); const s = last = b.sample(frame, records, ground, 100 + t * 20, .05, 16 / 9, t, .05, drawn); rows.push({ t, key: inner.choice?.key ?? '', souls: inner.framing?.souls ?? [], path: inner.framing?.path ?? '', stay: channels.on, cut: !!inner.framing?.cut, shot: s?.shot ?? '' }); } return rows.slice(from); };
-  return { b, pace, frame, put, play, stage, shot: () => last, close: () => { off(); channels.automatic(); setBuildNodes(null); speakingNow.clear(); }, now: () => t };
+  return { b, pace, frame, put, play, stage, shot: () => last, close: () => { off(); channels.automatic(); setBuildNodes(null); speakingNow.clear(); }, jump: (d: number) => { t += d; clock = t; }, now: () => t };
 }
 /** Broadcast's part of staying (scene-stay.ts), there from the first picture on. */
 const stayOf = (w: Awaited<ReturnType<typeof open>>) => (w.b as unknown as { stay: unknown }).stay;
@@ -169,10 +169,19 @@ test('staying on a ride, something passes before the rider for 2 s: the picture 
   assert.ok(went.length >= 3 && went.every((t, i) => !i || t - went[i - 1]! >= 9.9), `${went}`);
   inner.rendered.clear = () => false; w.play(20); rows = w.play(60); const later = rows.filter((r) => r.cut).length; assert.ok(later <= 1, `${later}`); w.close();
 });
+/** Ada on a ride by herself, stayed on. */
+const onRide = async () => { const w = await onAda(), hints = w.b.hints!; for (const id of Object.keys(w.frame)) if (id !== 'ada') delete w.frame[id]; w.b.hints = () => ({ ...hints()!, carriers: [{ id: 'car', p: [0, 0, 0], yaw: 0 }] as never });
+  type Ride = { azimuth: number; near?: number; move?: object | null }; return { w, inner: w.b as unknown as { ride: Ride | null; choice: unknown; picker: { choose(): unknown } } }; };
 test('leaving a ride for automatic in the middle of a move round it: automatic\'s ride drifts on from there at its ordinary distance, by one cut', async () => {
-  type Ride = { azimuth: number; near?: number; move?: object | null }; const w = await onAda(), hints = w.b.hints!; for (const id of Object.keys(w.frame)) if (id !== 'ada') delete w.frame[id]; w.b.hints = () => ({ ...hints()!, carriers: [{ id: 'car', p: [0, 0, 0], yaw: 0 }] as never });
-  const inner = w.b as unknown as { ride: Ride | null }; for (let i = 0; i < 1400 && !inner.ride?.move; i++) w.play(.05); w.play(3); assert.ok(inner.ride!.move && inner.ride!.near! < 1); const same = inner.ride;
-  channels.automatic(); let rows = w.play(.05); for (let i = 0; i < 4000 && rows[0]!.path !== 'ride'; i++) rows = w.play(.05); assert.equal(rows[0]!.path, 'ride'); assert.equal(inner.ride, same, 'the same ride goes on'); assert.equal(inner.ride!.near ?? 1, 1); assert.ok(!inner.ride!.move); assert.ok(rows[0]!.cut); const from = inner.ride!.azimuth, later = w.play(5); assert.ok(later.every((r) => r.path === 'ride' && !r.cut)); assert.ok(inner.ride!.azimuth > from); w.close();
+  const { w, inner } = await onRide(); for (let i = 0; i < 1400 && !inner.ride?.move; i++) w.play(.05); w.play(3); assert.ok(inner.ride!.move && inner.ride!.near! < 1);
+  // (automatic takes the same ride at once, with nothing in between)
+  const same = inner.ride, choice = inner.choice, side = same!.azimuth; inner.picker.choose = () => choice; channels.automatic(); const rows = w.play(.05); assert.equal(rows[0]!.stay, null);
+  assert.equal(rows[0]!.path, 'ride'); assert.equal(inner.ride, same, 'the same ride goes on'); assert.ok(Math.abs(inner.ride!.azimuth - side) < .05, 'from there'); assert.equal(inner.ride!.near ?? 1, 1); assert.ok(!inner.ride!.move); assert.ok(rows[0]!.cut);
+  const from = inner.ride!.azimuth, later = w.play(5); assert.ok(later.every((r) => r.path === 'ride' && !r.cut)); assert.ok(inner.ride!.azimuth > from); w.close();
+});
+test('#12140: a page that stood still for seconds: the ride a viewer stays on goes on where it was', async () => {
+  for (const gap of [1.5, 5]) { const { w, inner } = await onRide(); w.play(4.95); const before = [...w.shot()!.pose!.position], same = inner.ride; w.jump(gap); const row = w.play(.05)[0]!, now = w.shot()!.pose!.position;
+    assert.ok(row.stay); assert.equal(row.path, 'ride'); assert.equal(inner.ride, same); assert.ok(!row.cut); assert.ok(Math.hypot(now[0]! - before[0]!, now[2]! - before[2]!) < 1, `${gap} s: ${before} to ${now}`); w.close(); }
 });
 test('leaving for another camera ends the stay though the line is gone already', async () => { const w = await onAda(); const inner = stayOf(w) as { staying: unknown }; assert.ok(inner.staying); w.close(); w.b.reset(); assert.equal(inner.staying, null); });
 test('two at work stop and only stand there: the scene stayed on goes on with both', async () => {

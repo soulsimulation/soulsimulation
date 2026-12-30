@@ -27,10 +27,11 @@ export class UsedPlaces implements Shows {
     if (now < this.now) this.uses = this.vain = [];
     this.now = now; this.everybody = everybody; this.drawn = drawn; this.lead = lead; this.about = about; return this;
   }
-  /** The picture shown this frame, from `eye` toward `look`; one that moves is one place, where it is now. It outlives a leave of the stage. */
-  stood(eye: Vec3, look: Vec3): void {
+  /** The picture shown this frame, from `eye` toward `look`; one that moves is one place, where it is now (`goes`: known to be the shot of a picture ago,
+   *  however fast: a ride's). It outlives a leave of the stage. */
+  stood(eye: Vec3, look: Vec3, goes = false): void {
     const x = look[0] - eye[0], z = look[2] - eye[2], l = Math.hypot(x, z) || 1, on = this.uses.at(-1), t = this.now;
-    if (on && t - on.at < 1 && Math.hypot(on.eye[0] - eye[0], on.eye[2] - eye[2]) < 0.5 && (on.dx * x + on.dz * z) / l > 0.94) { on.at = t; on.eye = [eye[0], eye[1], eye[2]]; on.dx = x / l; on.dz = z / l; return; }
+    if (on && (goes || t - on.at < 1 && Math.hypot(on.eye[0] - eye[0], on.eye[2] - eye[2]) < 0.5 && (on.dx * x + on.dz * z) / l > 0.94)) { on.at = t; on.eye = [eye[0], eye[1], eye[2]]; on.dx = x / l; on.dz = z / l; return; }
     this.uses = this.uses.filter((u) => t - u.at < P.long).slice(1 - P.most);
     this.uses.push({ eye: [eye[0], eye[1], eye[2]], dx: x / l, dz: z / l, far: Math.hypot(this.lead[0] - eye[0], this.lead[2] - eye[2]), at: t, lead: this.lead, from: [eye[0], eye[1], eye[2]] });
   }
@@ -40,6 +41,10 @@ export class UsedPlaces implements Shows {
     const out: Vec3[] = [], off = (a: readonly number[], b: readonly number[]) => Math.hypot(a[0] - b[0], a[2] - b[2]);
     for (let k = this.uses.length - 1; k >= 0 && out.length < P.few; k--) { const u = this.uses[k]; if (t - u.at < P.long && t - u.at > 1 && off(u.lead, lead) < P.near) for (const p of [u.from, u.eye]) if (off(p, eye) > 2 * P.near && !out.some((e) => off(e, p) < P.near)) out.push(p); }
     return out;
+  }
+  /** How long ago the camera was within 3 m of `eye` (s): Infinity, not in the last `long` s. */
+  ago(eye: readonly number[], t: number): number {
+    return t - Math.max(-Infinity, ...this.uses.filter((u) => t - u.at < P.long && [u.from, u.eye].some((e) => Math.hypot(e[0] - eye[0], e[1] - eye[1], e[2] - eye[2]) < 3)).map((u) => u.at));
   }
   /** The room filmed last, once `within` pictures in a row were taken in it: then one from outside through a door that shows a face comes first. */
   private out: RoomPlan['ring'] | null = null;

@@ -131,6 +131,9 @@ export class BroadcastStage {
   private nearBy: { of: string; by: Vec3 } | null = null; private nearOff: { by: Vec3; at: number } | null = null;
   /** #11329: whether the picture on screen is covered, or hides one of the Souls it films (Broadcast's look at the drawn scene). */
   spoilt = false;
+  /** #12140: a ride is filmed on a path of its own; its places go into the same memory. `ago`: since when none was filmed from about there (s); `goes`: the same shot as a picture ago. */
+  rode(eye: Vec3, look: Vec3, lead: readonly number[], now: number, goes: boolean): void { const p = 'facts' in this.programme ? this.programme.places : null; p?.at(now, {}, lead, () => false).stood(eye, look, goes); }
+  ago(eye: Vec3, now: number): number { return ('facts' in this.programme ? this.programme.places?.ago(eye, now) : null) ?? Infinity; }
   /** #7991: the places a shot of a subject was left from for a reason about the camera's place (broadcast-empty.ts
    *  `cover`, `near`, `hidden`, `wall`), each until its time (wall seconds). They outlive a leave: the next time the
    *  subject is chosen the planner films it from another place, or rejects it and the director takes another. */
