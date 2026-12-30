@@ -10,6 +10,7 @@
 import { playedAt, soloAt } from './played-at.ts';
 import { heldAt, heldEntriesAt, instrumentOf, postureOf, type Held, type Plays, type Seat } from './take-bodies.ts';
 import type { LieIn } from '../../../../mars/viewer/app/engine-view/lie-in.ts';
+import { feetTimes } from '../../../../mars/viewer/app/engine-view/foot-points.ts';
 import { STAYS, type Hangs } from '../../../../mars/viewer/app/engine-view/hanging.ts';
 import { LYING } from '../../../../mars/viewer/app/engine-view/activity-poses.ts';
 import type { Levers, Pulls } from '../../../../mars/viewer/app/engine-view/levers.ts';
@@ -976,14 +977,9 @@ function seatNow(b: Pick<Body, 'samples' | 'seatMoves'>, t: number): Seat | null
   return sitSeat(b.samples, m!)?.seat ?? null;
 }
 
-/** #10414: the pedals under a body that sits where its thing is driven from, and when its feet go to them (`since`: it has
- *  sat down) and off them (`until`: it begins to get up, still in the seat until its rise's contact), world µs. Pure. */
-function pedalledBy(b: Pick<Body, 'samples' | 'seatMoves'>, t: number): (NonNullable<Seat['pedals']> & { since: number; until?: number }) | null {
-  const seat = seatAt(b.samples, t); if (!seat?.pedals || seat.ride || seat.lie) return null;
-  const m = seatMoveRec(b.seatMoves, t);
-  if (m && t < m.land && m.kind !== 'rise') return null;
-  if (m?.kind === 'rise' && m.cut === undefined && t < m.land) return { ...seat.pedals, since: 0, until: m.start };
-  return { ...seat.pedals, since: m ? m.cut ?? m.land : 0 };
+/** #10414, #12076: the points the feet of a body that sits go to, and when (foot-points.ts `feetTimes`). Pure. */
+function pedalledBy(b: Pick<Body, 'samples' | 'seatMoves'>, t: number) {
+  const seat = seatAt(b.samples, t); return seat?.pedals && !seat.ride && !seat.lie ? feetTimes(seat.pedals, seatMoveRec(b.seatMoves, t), t) : null;
 }
 
 /** #11068: the levers of a body that sits where its thing is driven from by two, from when the thing sets out (levers.ts). A

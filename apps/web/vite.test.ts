@@ -143,6 +143,14 @@ test('#11008: every thing and place whose entry says how it looks reaches the pa
   assert.ok(places.length >= 10, `${places.length} places`);
 });
 
+// #12076: the page has the places of the kinds it is built with from here, not from their entries: without it whoever goes down a slide has the legs through it.
+test('a place that slopes away reaches the page with where the feet go (#12076)', () => {
+  const context = { addWatchFile() {}, emitFile: (a: { name: string }) => a.name }, plugin = kindBounds(); (plugin.configResolved as (c: { command: string }) => void)({ command: 'build' });
+  const { code } = (plugin.transform as unknown as (this: typeof context, code: string, id: string) => { code: string }).call(context, '', '/src/v2-engine/source/kind-bounds.ts');
+  const places = Object.entries(JSON.parse(code.match(/export const KIND_SLOTS = (.*);/)![1]) as Record<string, { row: number[]; down?: number[] }[]>).flatMap(([k, all]) => all.filter((p) => p.down).map((p) => [k, p.row[0], ...p.down!.map(Math.round)]));
+  assert.deepEqual(places, [['eden:slide', 1, 816, -458, 330, -1640]], 'a kind that has come to slope away goes into this list, and is looked at from the side');
+});
+
 test('a kind whose entry names a look of its own is said with it: beside its shape, and to the workers (#10510)', () => {
   const emitted = new Map<string, string>(), context = { addWatchFile() {}, emitFile(a: { name: string; source: string }) { emitted.set(a.name, a.source); return a.name; } };
   const of = (plugin: ReturnType<typeof kindBounds>, id: string) => { (plugin.configResolved as ((c: { command: string }) => void) | undefined)?.({ command: 'build' }); return (plugin.transform as unknown as (this: typeof context, code: string, id: string) => { code: string } | null).call(context, '', id); };

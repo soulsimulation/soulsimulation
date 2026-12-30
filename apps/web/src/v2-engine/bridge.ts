@@ -8,10 +8,11 @@ import { GO_ON_US, STILL_US } from './still-time.ts';
 import { caughtUp, lateStep, toItsLanding, toItsSeat, type Late } from './late-step.ts';
 import { ownMadeChunk } from '../owned-live-chunks.ts';
 import { inTime, quickTransfers } from './hand-line.ts';
-import { overAnEdge } from '../../../../mars/viewer/app/engine-view/seat-transition.ts';
+import { offTheLine, overAnEdge } from '../../../../mars/viewer/app/engine-view/seat-transition.ts';
 import { activityAt, chunkEnd, chunkOf, laddersOf, motionAt, positionAt, standingFacingAt, facingHandoffs, arrivals, TICK_US, type BeatGesture, heldToBeat, newestAt, type Body, type Frame, type RecordedChunk, type StandingFacing, type Thing, type Turn, type WorldSample } from './takes.ts';
 import { placesOf } from './played-at.ts';
 import { heldEntriesAt, bodySlotsOf, placeTimes, propOf, seatOf, seededLooksReady, SEAT_REACH, Players, type BodyPlace, type CatalogueBody, type Held, type Plays, type Seat } from './take-bodies.ts';
+import { seated, waysDown } from '../../../../mars/viewer/app/engine-view/foot-points.ts';
 import { keptLook, sameFamily, type KeptLook } from './kept-look.ts';
 import type { DefaultFamily } from './source/family-record.ts';
 import type { GroundMsg } from './source/far-ground.ts';
@@ -211,20 +212,6 @@ const MOORED = 10_000;
 
 /** #11400: how long after its feet came onto the top hold a body whose climb is given up is still taken for one that has not left it, µs. */
 const LEFT_IT = 400_000;
-
-/** #11367: a body between a climb's top hold and the lying place it leads to is where it is drawn getting in or out: in the place, or on the hold.
- *  The world says where a body is every 0.2 s or so: from the first moment of such a while to its last it is there, and before and after where it was. */
-function offTheLine(samples: WorldSample[], moves: readonly SeatMove[] | undefined): WorldSample[] {
-  const ways = moves?.flatMap((m) => m.climbed?.drawn ?? []).filter((x) => x.from < x.to); if (!ways?.length) return samples;
-  const at = (t: number): WorldSample | null => { // where the world has it, between two of its words
-    const i = samples.findIndex((s) => s.at > t), a = samples[i - 1], b = samples[i]; if (!a || !b || b.seat) return null;
-    if (a.seat) return moves!.some((m) => m.kind === 'rise' && m.climbed?.drawn.some((w) => w.from <= t && t <= w.to)) ? { ...b, at: t } : null; // (out of the place from the contact on, whenever the next word comes)
-    const k = (t - a.at) / (b.at - a.at); return { ...a, at: t, p: a.p.map((v, n) => v + (b.p[n] - v) * k) as WorldSample['p'] };
-  };
-  const there = (s: WorldSample): WorldSample => { const w = s.seat ? undefined : ways.find((x) => x.from <= s.at && s.at < x.to); return w ? { ...s, p: [...w.p] } : s; };
-  const ends = [...new Set(ways.flatMap((w) => [w.from - 1, w.from, w.to - 1, w.to]))].filter((t) => !samples.some((s) => s.at === t)).map(at).filter((s) => s !== null);
-  return [...samples, ...ends].sort((a, b) => a.at - b.at).map(there);
-}
 
 /** A chunk as the page keeps it: frozen, and known as its own, so the page's next look at the list takes it as it is. (#8116:
  *  every look checked each chunk again into a new copy, and all the page had worked out from the old copies was worked out again,
@@ -550,7 +537,7 @@ export class V2Bridge {
       if (n.defines && n.entry) {
         try {
           const entry = JSON.parse(new TextDecoder().decode(n.entry)), bounds = entry?.geometry?.bounds_mm;
-          this.kindSlots.set(n.defines, bodySlotsOf(entry));
+          this.kindSlots.set(n.defines, waysDown(entry, bodySlotsOf(entry)));
           if (Array.isArray(bounds)) this.kindBounds.set(n.defines, bounds);
           this.players.learn(n.defines, entry?.state);
           learnOwn(n.defines, entry?.moves); // #10933: its own movements, before a record names one, now or looking back
@@ -1158,7 +1145,7 @@ export class V2Bridge {
       if (seat && carried !== undefined) seat = { ...seat, height: carried };
       // #6812: a seat above what the seated pose reaches from the floor is drawn from a raised ground point, so the
       // body sits on the world's slot point with its feet off the floor (a carousel's horse), not on the floor under it
-      if (seat && !seat.lie && !seat.ride && seat.height > SEAT_REACH) seat = { ...seat, height: SEAT_REACH };
+      if (seat) seat = seated(seat, SEAT_REACH, said?.down, thing.slots?.length ? timesOf(thing) : 1, f.p[1] / 1000);
       // #6812: the body is drawn in the drawn frame of the thing it is in (a moored boat's bob and roll)
       if (seat) { seat.in = this.pageKey(thing); seat.of = thing.kind; }
       if (seat) p[1] -= seat.height;
