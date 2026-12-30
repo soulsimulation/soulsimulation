@@ -1871,8 +1871,8 @@ impl Ladder {
 
     /// Those asked to step out of somebody's room who have not looked yet, and those on their way.
     pub fn asks(&self) -> Asks {
-        let waiting = (self.for_others.iter())
-            .map(|(&pair, &(order, speed))| (pair, (order, speed, None)));
+        let waiting =
+            (self.for_others.iter()).map(|(&pair, &(order, speed))| (pair, (order, speed, None)));
         let going = (self.gone_for.iter())
             .filter_map(|id| Some((*id, self.stepping.get(id)?)))
             .map(|(id, s)| ((id, s.walker), (s.order, s.speed, Some(s.to))));

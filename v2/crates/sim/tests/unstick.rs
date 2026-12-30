@@ -1545,6 +1545,9 @@ fn i12038_many_asked_in_one_tick_look_one_after_another() {
         stepped.len(),
         within(&at)
     );
-    assert!(stepped.len() >= 24, "all round the edge have a way: {stepped:?}");
+    assert!(
+        stepped.len() >= 24,
+        "all round the edge have a way: {stepped:?}"
+    );
     assert_eq!(ran(), (stepped, at), "the same twice");
 }
