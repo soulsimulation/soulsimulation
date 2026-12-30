@@ -75,6 +75,102 @@
       }
     },
     {
+      "name": "one_at_end_2_asks_for_end_1",
+      "act": {
+        "this": "t1",
+        "form": "ride_end_1"
+      },
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "t1": {
+            "kind": "eden:see_saw",
+            "links": {
+              "rider_2": [
+                "b1"
+              ]
+            },
+            "slots": {
+              "end_2": [
+                "b1"
+              ]
+            },
+            "fields": {
+              "low_end": "end_2"
+            }
+          },
+          "b1": {
+            "hands": {
+              "left": null,
+              "right": null
+            }
+          }
+        }
+      },
+      "asker": {
+        "sees": [
+          "public"
+        ]
+      },
+      "expect": {
+        "verdict": "no",
+        "reason": "already_linked",
+        "need": 2,
+        "says": "you_sit_at_end_2",
+        "fix": {
+          "form": "get_off_end_2"
+        }
+      }
+    },
+    {
+      "name": "one_at_end_1_asks_for_end_2",
+      "act": {
+        "this": "t1",
+        "form": "ride_end_2"
+      },
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "t1": {
+            "kind": "eden:see_saw",
+            "links": {
+              "rider_1": [
+                "b1"
+              ]
+            },
+            "slots": {
+              "end_1": [
+                "b1"
+              ]
+            },
+            "fields": {
+              "low_end": "end_1"
+            }
+          },
+          "b1": {
+            "hands": {
+              "left": null,
+              "right": null
+            }
+          }
+        }
+      },
+      "asker": {
+        "sees": [
+          "public"
+        ]
+      },
+      "expect": {
+        "verdict": "no",
+        "reason": "already_linked",
+        "need": 2,
+        "says": "you_sit_at_end_1",
+        "fix": {
+          "form": "get_off_end_1"
+        }
+      }
+    },
+    {
       "name": "get_off",
       "act": {
         "this": "t1",
@@ -185,9 +281,7 @@
         "reason": "not_linked",
         "need": 0,
         "says": "nobody_opposite",
-        "fix": {
-          "form": "ride_end_2"
-        }
+        "fix": null
       }
     },
     {

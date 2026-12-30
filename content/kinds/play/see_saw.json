@@ -28,7 +28,7 @@
     "ride_end_1": {
       "who": "anyone",
       "starts": "act",
-      "needs": [{ "need": "unlinked", "link": "rider_1", "says": "end_1_taken" }, { "need": "slot_free", "slot": "end_1" }],
+      "needs": [{ "need": "unlinked", "link": "rider_1", "says": "end_1_taken" }, { "need": "slot_free", "slot": "end_1" }, { "need": "unlinked", "link": "rider_2", "end": "actor", "says": "you_sit_at_end_2" }],
       "steps": [{ "step": "walk_to", "point": "end_1" }, { "step": "sit", "slot": "end_1" }],
       "effects": [
         { "change": "link", "link": "rider_1", "from": "actor", "event": "got_on" },
@@ -60,7 +60,7 @@
     "ride_end_2": {
       "who": "anyone",
       "starts": "act",
-      "needs": [{ "need": "unlinked", "link": "rider_2", "says": "end_2_taken" }, { "need": "slot_free", "slot": "end_2" }],
+      "needs": [{ "need": "unlinked", "link": "rider_2", "says": "end_2_taken" }, { "need": "slot_free", "slot": "end_2" }, { "need": "unlinked", "link": "rider_1", "end": "actor", "says": "you_sit_at_end_1" }],
       "steps": [{ "step": "walk_to", "point": "end_2" }, { "step": "sit", "slot": "end_2" }],
       "effects": [
         { "change": "link", "link": "rider_2", "from": "actor", "event": "got_on" },
@@ -130,7 +130,9 @@
     "nobody_opposite": "Nobody sits at the other end yet: it takes two to go up and down.",
     "you_are_up": "Your end is up: whoever sits at the end that is down pushes off.",
     "end_1_taken": "Somebody sits at this end already. If that is you, get_off_end_1 lets you down.",
-    "end_2_taken": "Somebody sits at this end already. If that is you, get_off_end_2 lets you down."
+    "end_2_taken": "Somebody sits at this end already. If that is you, get_off_end_2 lets you down.",
+    "you_sit_at_end_1": "You sit at the other end: get_off_end_1 first.",
+    "you_sit_at_end_2": "You sit at the other end: get_off_end_2 first."
   },
   "card": { "text": "card", "category": "playground", "synonyms": ["seesaw", "teeter_totter", "play"] },
   "howtos": {

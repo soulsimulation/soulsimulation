@@ -7916,8 +7916,8 @@ const SEATS: &[(&str, &str, &str, &str, &str)] = &[
         "see-saw",
         "23.0,106.0",
         "e_a75004f7",
-        "eden:ride",
-        "eden:get_off",
+        "eden:ride_end_1",
+        "eden:get_off_end_1",
     ),
     (
         "swing after",
@@ -8894,7 +8894,12 @@ const AT_THE_PARK: &[Ask] = &[
         "park-climbing-frame",
         "eden:climb",
     ),
-    ask("see-saw", "ride the see-saw", "park-see-saw", "eden:ride"),
+    ask(
+        "see-saw",
+        "ride the see-saw",
+        "park-see-saw",
+        "eden:ride_end_1",
+    ),
     ask(
         "sandpit",
         "build a sandcastle",
