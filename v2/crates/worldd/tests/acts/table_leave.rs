@@ -445,6 +445,9 @@ fn opened(
     rules.push((fullname("eden:ladle"), parse(LADLE).unwrap()));
     const SPOON: &str = include_str!("../../../../../content/kinds/food/spoon.json");
     rules.push((fullname("eden:spoon"), parse(SPOON).unwrap()));
+    // #12207: and what a toast's guests take with their role.
+    const GLASS: &str = include_str!("../../../../../content/kinds/kitchen/glass.json");
+    rules.push((fullname("eden:glass"), parse(GLASS).unwrap()));
     if locker {
         const SHUT: &str = r#"{ "format": "souls-entry/1", "kind": "test:locker", "owner": "thing",
                   "closed": { "audience": { "rule": "owner" }, "fields": [] },
