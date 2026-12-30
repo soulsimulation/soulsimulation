@@ -26,6 +26,7 @@ fn whale(high: i64, sings: bool) -> Defined {
     };
     let text = format!(
         r#"{{"format":"souls-entry/1","kind":"garden:whale","owner":"thing","state":{{"out":{},"sung":{}}},
+        "children":{{"back":{{"kind":"thing","most":2}}}},
         "geometry":{{"bounds_mm":[600,{high},600],"solids_mm":[[0,0,300,300,0,0,{high}]]}},"forms":{{
         "set_out":{{"who":"anyone","starts":"act","needs":[],"steps":[],"effects":[{{"change":"set","field":"out","to":true,"event":"went_out"}},
           {{"change":"timer","form":"come_home","after_us":40000000}}{timer}]}},
