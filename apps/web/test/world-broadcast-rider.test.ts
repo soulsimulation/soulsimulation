@@ -142,3 +142,38 @@ test('#12140: a ride carries its camera along: no picture begins, or goes on, wh
     assert.ok(n > 70); assert.deepEqual(inWall, [], `a wall at ${wall}, ${known / 10} s known`);
   }
 });
+
+/** A page whose director shows who rides, `who(t)`; `free(place, t)`: whether the camera may stand there. Ten pictures a second: what was on screen. */
+function rides(who: (t: number) => string, free: (p: readonly number[], t: number) => boolean, secs = 12, at: (id: string, t: number) => [number, number, number] = (id) => id === 'a' ? [10, 0, 5] : [10, 0, 9]) {
+  const cam = new WorldBroadcast({ load: () => new Promise(() => {}) }, 7), out: { t: number; ride: string | null; p: readonly number[]; ok: boolean }[] = []; let now = 0;
+  cam.hints = () => ({ soulEntity: () => null, eden: false, carriers: ['a', 'b'].map((id) => ({ id: `horse-${id}`, p: at(id, now), yaw: 0 })) });
+  const inner = cam as unknown as { rendered: { clear(p: readonly number[]): boolean; reach(): number; prepare(): void }; picker: { choose(): unknown }; riderShot: (...a: unknown[]) => unknown; framing: { path: string; souls: string[] } | null }, shot = inner.riderShot.bind(cam);
+  // (what the world has told of the way: 1.5 s; the scene is as it is now)
+  inner.riderShot = (...a) => { const id = inner.framing!.souls[0]!; a[6] = () => Array.from({ length: 15 }, (_, i) => [(i + 1) / 10, ...at(id, now + (i + 1) / 10)]).flat(); return shot(...a); };
+  inner.rendered.prepare = () => {}; inner.rendered.reach = () => Infinity; inner.rendered.clear = (q) => free(q, now);
+  inner.picker.choose = () => ({ kind: 'subjects', key: `ride:${who(now)}`, label: 'riding', score: 8.5, focus: who(now), members: [who(now)], phase: 'working', twoShot: false, since: 0 });
+  const two = { a: { kind: 'human' }, b: { kind: 'human' } } as unknown as Record<string, Entity>;
+  for (let i = 0; i < secs * 10; i++) { now = i / 10; const frame = Object.fromEntries(['a', 'b'].map((id) => [id, { p: at(id, now), yaw: 0, pitch: 0, roll: 0, activity: 'ride', state: {} }])) as unknown as Record<string, SampledEntity>;
+    const p = cam.sample(frame, two, scene, 100 + i, .05, 16 / 9, now, .1)?.pose?.position, f = inner.framing; if (p) out.push({ t: now, ride: f?.path === 'ride' ? f.souls[0]! : null, p: [...p], ok: free(p, now) }); }
+  return out;
+}
+
+test('#12140: with no side free, or none that stays so, the picture on screen goes on for a moment until there is one; for a second and a half at the most', () => {
+  // from 3 s on the director wants the other rider, far off, who has no free side until 3.8 s, or never
+  const far = (id: string, t: number): [number, number, number] => id === 'a' ? [200, 0, 5] : [10 + t, 0, 5], who = (t: number) => t < 3 ? 'b' : 'a', by = (until: number) => rides(who, (p, t) => p[0]! < 100 || t >= until, 12, far);
+  const shut = by(3.8), there = (x: { p: readonly number[] }) => x.p[0]! > 100, first = shut.find(there)!; assert.deepEqual(shut.filter((x) => !x.ok), []); assert.ok(first.t >= 3.8 && first.t <= 4, `${first.t}`);
+  // (and the picture of the one before goes along with its own ride meanwhile)
+  const k = shut.indexOf(first); for (let i = 31; i < k; i++) { const d = shut[i]!.p[0]! - shut[i - 1]!.p[0]!; assert.ok(d > .05 && d < .2, `${d} m at ${shut[i]!.t}`); }
+  const never = by(Infinity).find(there)!; assert.ok(never.t >= 4.4 && never.t <= 4.7, `${never.t}`);
+});
+
+test('#12140: a ride\'s picture is left just before its place is blocked, not a second early, and stands two seconds at the least before another ride\'s comes', () => {
+  // the ride goes by at 2 m a second; its first side runs into a wall about two seconds after it is taken
+  const go = (_: string, t: number): [number, number, number] => [10 + 2 * t, 0, 5], from = rides(() => 'a', () => true, 6, go).find((x) => x.ride)!, side = from.p[2]! > 5 ? 1 : -1, wall = from.p[0]! + 3.6;
+  const by = rides(() => 'a', (p) => (p[2]! - 5) * side < 1 || p[0]! < wall, 12, go).filter((x) => x.ride); assert.deepEqual(by.filter((x) => !x.ok), []);
+  const cut = by.findIndex((x, i) => i > 0 && Math.hypot(x.p[0]! - by[i - 1]!.p[0]!, x.p[2]! - by[i - 1]!.p[2]!) > 1); assert.ok(by[cut]!.t - by[0]!.t >= 1.5 && by[cut]!.t - by[0]!.t < 2.4, `${by[cut]?.t}`);
+  // the director goes on to another rider every .7 s
+  const both = rides((t) => 'ab'[Math.floor(t / .7) % 2]!, () => true, 20); let since = 0; const lasted: number[] = [];
+  both.forEach((x, i) => { if (i && Math.hypot(x.p[0]! - both[i - 1]!.p[0]!, x.p[2]! - both[i - 1]!.p[2]!) > 1) { lasted.push(x.t - since); since = x.t; } });
+  assert.ok(lasted.length > 4, `${lasted}`); assert.ok(lasted.slice(1).every((s) => s >= 1.95), `${lasted.map((s) => s.toFixed(1))}`);
+});
