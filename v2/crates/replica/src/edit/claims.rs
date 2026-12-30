@@ -303,7 +303,7 @@ pub fn read_districts(v: &Value) -> Result<(), String> {
                     ROAD_POINTS_MOST * 2
                 ));
             }
-            if pts.len() < 4 || pts.len() % 2 != 0 {
+            if pts.len() < 4 || !pts.len().is_multiple_of(2) {
                 return Err("a road's path is at least two x, z points".into());
             }
             for v in pts {
