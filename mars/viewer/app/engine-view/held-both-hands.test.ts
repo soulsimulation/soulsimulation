@@ -132,3 +132,14 @@ test('a borrowed grip holds for the borrower too, but for one at the rim of a br
   assert.deepEqual(lent(0.44, 0.915, 0.418, [0, 0.765, -0.2]), [], 'not a chair by its back');
   assert.deepEqual(lentGrips([[0, 0.765, -0.2]]), [[0, 0.765, -0.2]], 'nothing known of its size: as it is');
 });
+
+test('one alone has a broad thing with a grip at each end, for two, as if it named neither (#12181)', () => {
+  const box = (w: number, h: number, d: number) => ({ min: [-w / 2, 0, -d / 2] as const, max: [w / 2, h, d / 2] as const });
+  const ends = (x: number): HoldPoint[] => [[-x, 0.44, 0], [x, 0.44, 0]], bench = box(1.37, 0.45, 0.31), sofa = box(2.1, 0.895, 0.88);
+  assert.deepEqual(holdOf(ends(0.665), bench), holdOf([], bench), 'a bench: by its near side, not from its middle');
+  assert.deepEqual(holdOf([[0, 0.7, -0.33], ...ends(1.035)], sofa), { grip: [0, 0.7, -0.33] }, 'a sofa: by its back');
+  const thin = holdOf([[-0.86, 0.044, 0], [0.86, 0.044, 0]], box(1.829, 0.089, 0.038)); // a plank: from above, its hands nearer together
+  assert.deepEqual(thin.pair?.map((p) => p.map((v) => +v.toFixed(3) + 0)), [[-0.35, 0.044, 0], [0.35, 0.044, 0]]);
+  const handles = holdOf([[-0.3, 0.5, 0], [0.3, 0.5, 0]], box(0.7, 0.6, 0.4)); // within one's arms: held by both
+  assert.deepEqual(handles.pair, [[-0.3, 0.5, 0], [0.3, 0.5, 0]]);
+});

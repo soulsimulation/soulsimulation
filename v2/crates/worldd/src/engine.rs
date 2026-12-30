@@ -13092,6 +13092,18 @@ impl Engine {
                 )
             }
             _ => {
+                // #12181: what one alone may carry too is carried one way at a time.
+                if let Some(one) = sim::slots::hands::holder_of(c, tree, board) {
+                    let (it, one) = (show(board), show(one));
+                    return Err(refusal(
+                        "carry-held-by-one",
+                        format!(
+                            "{one} has {it} in hand alone; next: {one} sets it down first (set-down {it} here), then \
+                             both lift it"
+                        ),
+                    )
+                    .into());
+                }
                 return Err(refusal(
                     "carry-grip-out-of-reach",
                     format!("{} is not on the floor its carriers stand on", show(board)),

@@ -38,6 +38,11 @@ export function holdOf(named: readonly HoldPoint[], box?: { min: HoldPoint; max:
     const left = Math.abs(x) >= Math.abs(z) ? x > 0 : z > 0; // the thing's own left, as one stands before it (its front is +z)
     best = { left: left ? a : b, right: left ? b : a, off, apart };
   } });
+  // #12181: two in the middle of a broad thing that no arms span are for two, one at each end: one alone has it as if it named neither
+  if (best && box && best.apart > APART && best.off * 0.05 < BROAD / 2 && Math.min(box.max[0] - box.min[0], box.max[2] - box.min[2]) > BROAD) {
+    const { left, right } = best;
+    return holdOf(grips.filter((g) => g !== left && g !== right), box);
+  }
   if (best) {
     const { left, right, apart } = best, part = (p: HoldPoint, q: HoldPoint, k: number): HoldPoint => [p[0] + (q[0] - p[0]) * k, p[1] + (q[1] - p[1]) * k, p[2] + (q[2] - p[2]) * k];
     const grip = part(left, right, 0.5), k = apart > APART ? 2 * HALF / apart : 1;

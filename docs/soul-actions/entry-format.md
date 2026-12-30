@@ -369,7 +369,9 @@ width is the larger of its other two sides, its two outermost `grip` points alon
 hold it (each stands beyond its grip, off that end of the load: below), and `state.carry_crew`'s default is how many must carry it (else
 `state.hold_crew`'s, how many hold it standing: 0.135 C6, so a part one holds standing can take four to carry). A kind
 whose `motion.how` is `two_souls` gives that crew a grip each, the outermost at most 0.36 m in from its ends: the check
-gate refuses one that does not (rule `crew`, #8802). Before the
+gate refuses one that does not (rule `crew`, #8802). A kind that one alone carries or pushes may state grips and a crew
+as well (#12181: a bench, a sofa): then one alone or a crew moves it, one way at a time, and a lift of what somebody has in
+hand is refused `carry-held-by-one`, naming them. Before the
 lift, a crew too small, a carrier more than 0.7 m from its grip, and (when the lift names where the front goes) a way
 too narrow for the load are refused by name (`carry-crew-too-small`, `carry-grip-out-of-reach`, `carry-load-blocked`).
 A load that lies is lifted through none of its own carriers (an overlap it has where it lies may stay, never grow): one they stand in
