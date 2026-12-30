@@ -899,10 +899,13 @@ fn i11547_a_round_goes_by_the_worlds_beat() {
         assert!(!w.acts.start_due(at), "a rest: {at}");
     }
     assert!(w.free(b0) && w.free(b1), "in a rest both hands are its own");
-    let (refused, first) = w.round(1_500_000, 5_600_000);
+    let (refused, first) = w.round(1_500_000, 5_400_000);
     assert!(refused.is_empty(), "{refused:?}");
-    assert!(w.free(b0) && w.free(b1), "and again in the rest after a nod");
-    let (refused, looks) = w.round(5_600_000, 41_000_000);
+    assert!(
+        w.free(b0) && w.free(b1),
+        "and again after a nod, until half a second before the next start"
+    );
+    let (refused, looks) = w.round(5_400_000, 41_000_000);
     assert!(refused.is_empty(), "{refused:?}");
     let looks = first + looks;
     let made = w.begun_moves();
@@ -1093,20 +1096,21 @@ fn i11547_a_third_comes_in_at_the_next_start() {
 /// #11547: a movement cut short is not made again on the same beat; the next start is made as ever.
 #[test]
 fn i11547_one_cut_short_waits_for_the_next_start() {
-    let mut w = in_a_round(2, 0x80, &["souls:nod", "souls:bow"], &[0, 4]);
+    let mut w = in_a_round(2, 0x80, &["souls:nod", "souls:nod"], &[0, 4]);
     let b0 = w.bodies[0];
     let act = w.paired_up();
     assert!(w.begin(2_000).is_empty());
     let _ = w.round(50_000, 4_050_000);
     let made = w.begun_moves().len();
+    assert_eq!(made, 4, "both on beats 4 and 8");
     let nod = w.acts.live[&act].moves[&b0];
     w.moves
         .cancel(&mut w.c, &mut w.due, nod, 4_030_000, n("claim-taken"))
         .expect("it was making it");
     assert!(w.begin(4_030_000).is_empty());
-    let _ = w.round(4_050_000, 5_950_000);
+    let _ = w.round(4_050_000, 5_450_000);
     assert_eq!(w.begun_moves().len(), made, "not twice on beat 8");
-    let (refused, _) = w.round(5_950_000, 6_200_000);
+    let (refused, _) = w.round(5_450_000, 6_200_000);
     assert!(refused.is_empty(), "{refused:?}");
     let more = w.begun_moves().split_off(made);
     assert_eq!(more.len(), 2, "both on beat 12: {more:?}");
