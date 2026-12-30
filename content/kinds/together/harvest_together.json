@@ -28,7 +28,7 @@
         { "need": "state", "field": "picked", "at_most": 11, "says": "basket_full" },
         { "need": "hand", "free": true }
       ],
-      "steps": [{ "step": "move", "move": "press", "at": "rim_one" }],
+      "steps": [{ "step": "walk_to", "point": "by_one" }, { "step": "move", "move": "press", "at": "rim_one" }],
       "effects": [{ "change": "set", "field": "picked", "by": 1, "event": "picked_into_basket" }]
     },
     "pick_too": {
@@ -38,7 +38,7 @@
         { "need": "state", "field": "picked", "at_most": 11, "says": "basket_full" },
         { "need": "hand", "free": true }
       ],
-      "steps": [{ "step": "move", "move": "press", "at": "rim_other" }],
+      "steps": [{ "step": "walk_to", "point": "by_other" }, { "step": "move", "move": "press", "at": "rim_other" }],
       "effects": [{ "change": "set", "field": "picked", "by": 1, "event": "picked_into_basket" }]
     },
     "empty_basket": {
@@ -48,7 +48,7 @@
         { "need": "state", "field": "picked", "at_least": 1, "says": "nothing_picked" },
         { "need": "hand", "free": true }
       ],
-      "steps": [{ "step": "move", "move": "tug", "at": "rim_one" }],
+      "steps": [{ "step": "walk_to", "point": "by_one" }, { "step": "move", "move": "tug", "at": "rim_one" }],
       "effects": [{ "change": "set", "field": "picked", "to": 0, "event": "basket_emptied" }]
     }
   },
