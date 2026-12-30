@@ -505,9 +505,12 @@ const BACK_TURNS: [(i64, i64); 12] = [
     (-1000, 0),
 ];
 /// Of those a Soul with no way out stands inside of, this many are asked to step out instead, the nearest first
-/// ([`Ladder::others_step_back`]): two can shut it in from behind and one beside it. Who stands inside of more is in the
+/// ([`Ladder::ask_others`]): two can shut it in from behind and one beside it. Who stands inside of more is in the
 /// middle of a crowd, where one of them stepping makes no room.
 const SHUT_BY: usize = 3;
+/// Of those asked to step for another this many look for a place in one tick ([`Ladder::step_for_others`]): one look
+/// among fifty who stand crowded takes up to a quarter of a millisecond.
+const LOOKS: usize = 3;
 /// Each of [`BACK_TURNS`] alone.
 const AS_THEY_ARE: &[(i64, i64)] = &[(1000, 0)];
 /// Each of [`BACK_TURNS`] and those up to 15° to its sides, so every 5°: for a strip of ground too narrow for steps 30°
@@ -600,7 +603,7 @@ const BACK: How = How {
     turns: AS_THEY_ARE,
     legal: false,
 };
-/// How one steps out for another who has no way out ([`Ladder::others_step_back`]).
+/// How one steps out for another who has no way out ([`Ladder::step_for_others`]).
 const FOR_ANOTHER: How = How {
     limit: BACK_MAX,
     turns: EVERY_FIVE,
@@ -778,6 +781,15 @@ fn rests_at(
 ) -> bool {
     let queue = |p| town.in_passage_by(body, node, p, skills::route::QUEUE_GROUND);
     town.walk_spot(body, node, to).is_some() && (!queue(to) || goal.is_some_and(queue))
+}
+
+/// How far `who` stands from `other`, µm, where it stands inside of their room: nearer than both bodies' radii, on one node.
+fn stands_inside(runner: &Runner, who: Id, other: Id) -> Option<i64> {
+    let (a, b) = (runner.controller.body(who)?, runner.controller.body(other)?);
+    let (p, q) = (a.pose.position, b.pose.position);
+    let room = size_of(runner, who).apart_mm(size_of(runner, other)) * 1000;
+    let near = node_of(a) == node_of(b) && (p.x - q.x).abs() < room && (p.z - q.z).abs() < room;
+    near.then(|| len(p, q)).filter(|&d| d < room)
 }
 
 /// Whether `b` stands still with no walk, no move the host keeps in place, no seat and no order to stay, is not carried,
@@ -1298,6 +1310,9 @@ pub struct Ladder {
     aside: Vec<(Id, Vec3, Size)>,
     /// The still bodies being stepped aside ([`Stepping`]).
     stepping: BTreeMap<Id, Stepping>,
+    /// Who is asked to step out of whose room, with that one's order and speed, until they have looked
+    /// ([`Ladder::ask_others`]).
+    for_others: BTreeMap<(Id, Id), (Id, i64)>,
     /// Who stood on the line of each walk this ended `goal-unreachable`, by its order, read before the ending let the line
     /// go: those who could step aside ([`Ladder::closers`], #9344) and those in their places
     /// ([`Ladder::placed_closers`]). The caller takes them as it answers the walk.
@@ -1814,52 +1829,68 @@ impl Ladder {
     }
 
     /// `who` stopped inside others' room and has no way out of it ([`Ladder::step_back`]: at the blind end of a lane, say,
-    /// or in an aisle between rows of seats where somebody got up behind it): whoever it stands inside of and can steps
-    /// out instead, by the same rule, away from it. Asked of those a make-way moves ([`Ladder::make_way`]): still, no order
-    /// to stay, nothing in their hands, in no crew, and none at a place of the same `thing`; the nearest first. Each
-    /// looks every 5°, and with no other place steps onto the ground where a link's queue stands: an aisle is narrow,
-    /// and can be that ground from end to end, and standing there is better than standing in somebody. Each is recorded
-    /// on `who`, as a make-way's step. Returns who steps, from where to where.
-    pub fn others_step_back(
+    /// or in an aisle between rows of seats where somebody got up behind it): whoever it stands inside of is asked to
+    /// step out instead ([`Ladder::step_for_others`]), the nearest [`SHUT_BY`] of those [`Ladder::may_step`] allows, and
+    /// none at a place of the same `thing`.
+    pub fn ask_others(
         &mut self,
-        runner: &mut Runner,
-        town: &Town,
+        runner: &Runner,
         (who, order, speed): (Id, Id, i64),
         thing: Option<Id>,
-    ) -> Vec<(Id, Vec3, Vec3)> {
-        let Some(body) = runner.controller.body(who).copied() else {
-            return Vec::new();
-        };
-        let (node, at, size) = (node_of(&body), body.pose.position, size_of(runner, who));
+    ) {
         if runner.in_crew(who) {
-            return Vec::new();
+            return;
         }
         let running = runner.running_bodies();
         let mut inside: Vec<(i64, Id)> = (runner.controller.bodies())
-            .filter(|b| b.id != who && node_of(b) == node)
-            .map(|b| (len(b.pose.position, at), b.id))
-            .filter(|&(d, id)| d < size.apart_mm(size_of(runner, id)) * 1000)
-            .filter(|&(_, id)| {
-                let b = runner.controller.body(id);
-                b.is_some_and(|b| stands_still(runner, &running, &self.outs, b))
-                    && !holds(runner, id)
-                    && !runner.in_crew(id)
-                    && (thing.is_none() || runner.thing_of(id) != thing)
-            })
+            .filter(|b| b.id != who && (thing.is_none() || runner.thing_of(b.id) != thing))
+            .filter_map(|b| Some((stands_inside(runner, who, b.id)?, b.id)))
+            .filter(|&(_, id)| self.may_step(runner, &running, id))
             .collect();
         inside.sort_unstable();
         inside.truncate(SHUT_BY);
-        let mut moved = Vec::new();
-        for (_, id) in inside {
+        let asks = inside.into_iter().map(|(_, id)| ((id, who), (order, speed)));
+        self.for_others.extend(asks);
+    }
+
+    /// Whether `id` may be asked to step for another, as a make-way asks ([`Ladder::make_way`]): still, no order to stay,
+    /// nothing in its hands, in no crew.
+    fn may_step(&self, runner: &Runner, running: &BTreeSet<Id>, id: Id) -> bool {
+        let still = |b| stands_still(runner, running, &self.outs, b);
+        runner.controller.body(id).is_some_and(still) && !holds(runner, id) && !runner.in_crew(id)
+    }
+
+    /// Those asked to step out of somebody's room ([`Ladder::ask_others`]) look for a place, [`LOOKS`] of them a tick, by
+    /// their ids: when a crowd arrives together, many are asked at once. One steps away from the one it stands inside of,
+    /// if it still does and may, by the rule of a step back. Each looks every 5°, and with no other place steps onto the
+    /// ground where a link's queue stands: an aisle is narrow, and can be that ground from end to end, and standing there
+    /// is better than standing in somebody. Each is recorded on that one, as a make-way's step. Returns who steps, from
+    /// where to where.
+    pub fn step_for_others(&mut self, runner: &mut Runner, town: &Town) -> Vec<(Id, Vec3, Vec3)> {
+        let (mut moved, mut looks) = (Vec::new(), 0);
+        if self.for_others.is_empty() {
+            return moved;
+        }
+        let running = runner.running_bodies();
+        while looks < LOOKS
+            && let Some(((id, who), (order, speed))) = self.for_others.pop_first()
+        {
+            if stands_inside(runner, who, id).is_none() || !self.may_step(runner, &running, id) {
+                continue;
+            }
+            let Some(at) = runner.controller.body(who).map(|b| b.pose.position) else {
+                continue;
+            };
+            looks += 1;
             let taken = self.rooms_about(runner, id, None, BACK_MAX);
             let queue = Cell::new(None);
             let how = (FOR_ANOTHER, Some(&queue));
             let out = way_out(runner, town, id, at, &taken, how, |_| true);
-            let Some(to) = out.or(queue.get()) else {
-                continue;
-            };
-            let Some((node, from, to)) = self.led_along(runner, (who, order, speed), id, vec![to])
-            else {
+            let step = (out.or(queue.get()))
+                .and_then(|to| self.led_along(runner, (who, order, speed), id, vec![to]));
+            // It looked all round: whoever else asked it gets the same answer.
+            self.for_others.retain(|&(asked, _), _| asked != id);
+            let Some((node, from, to)) = step else {
                 continue;
             };
             self.guard_step(runner, town, id);
@@ -2509,7 +2540,7 @@ impl Ladder {
                 // With no way out of it, whoever it stands inside of and can steps out instead.
                 let goal = leg.to;
                 if (self.step_back(runner, town, who, order, speed, goal, thing)).is_none() {
-                    self.others_step_back(runner, town, (who, order, speed), thing);
+                    self.ask_others(runner, (who, order, speed), thing);
                 }
                 continue;
             }
@@ -2610,6 +2641,7 @@ impl Ladder {
                 }
             }
         }
+        self.step_for_others(runner, town);
         // The next tick's step of each still body being stepped aside, those begun this tick too (#6178).
         self.guard_steps(runner, town);
     }

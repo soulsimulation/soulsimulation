@@ -4690,7 +4690,7 @@ impl Bodies {
             });
         // No way out for it: whoever it stands inside of and can steps out instead.
         if to.is_none() {
-            ladder.others_step_back(&mut self.runner, &self.town, (body, body, WALK), None);
+            ladder.ask_others(&self.runner, (body, body, WALK), None);
         }
         Some((from, to?))
     }

@@ -970,7 +970,8 @@ fn i12038_who_stands_on_the_only_way_out_steps_out_instead() {
             });
             assert_eq!(by_30, None, "SETUP: no way 30 degrees apart holds");
         }
-        let moved = s.l.others_step_back(&mut s.c, &s.t, order, same);
+        s.l.ask_others(&s.c, order, same);
+        let moved = s.l.step_for_others(&mut s.c, &s.t);
         let at = landed(&mut s, &[w, other]);
         println!("#12038 {case}: {moved:?}, they stand at {at:?}");
         assert_eq!(at[0], end, "{case}");
@@ -1489,18 +1490,13 @@ fn a_walk_a_long_way_round_is_walked_to_its_end() {
     assert!(walked > 70_000_000, "a long way round: {walked} µm");
 }
 
-/// Trial, never lands: what one ask costs in the middle of fifty who stand crowded, and how many step.
+/// #12038: fifty stand crowded, each inside of others, and all their walks end in one tick. Those asked to step for
+/// another look three a tick, by their ids, so no tick bears all of it; nobody is left out, and the same crowd steps the
+/// same way twice.
 #[test]
-fn i12038_l5_cost() {
-    // The last: a lane 0.84 m wide and 4 m long, shut at both ends, seven in a row in it.
-    for (apart, walls) in [(300, false), (400, false), (500, false), (400, true)] {
-        let around = [
-            [-2_000, 420, 2_000, 720],
-            [-2_000, -720, 2_000, -420],
-            [2_000, -720, 2_300, 720],
-            [-2_300, -720, -2_000, 720],
-        ];
-        let (t, n) = walled(if walls { &around } else { &around[..0] });
+fn i12038_many_asked_in_one_tick_look_one_after_another() {
+    let ran = || {
+        let (t, n) = walled(&[]);
         let mut s = Scene {
             name: "fifty crowded",
             t,
@@ -1509,43 +1505,118 @@ fn i12038_l5_cost() {
             walkers: Vec::new(),
             refused: Vec::new(),
         };
-        let g = n["ground"];
-        for k in 0..49i64 {
-            if walls && k / 7 != 3 {
-                continue;
-            }
-            let at = v((k % 7 - 3) * apart * 1000, (k / 7 - 3) * apart * 1000);
-            let b = stand(&s.t, id(500 + k as u64), g, at);
+        let all: Vec<Id> = (500..549).map(id).collect();
+        for (k, &who) in (0i64..).zip(&all) {
+            let at = v((k % 7 - 3) * 450_000, (k / 7 - 3) * 450_000);
+            let b = stand(&s.t, who, n["ground"], at);
             s.c.add_body(common::humanoid(), b).expect("a body at rest");
         }
-        let w = id(524);
-        let goal = v(6_000_000, 0);
-        let (mut own, mut others, mut moved) = (Vec::new(), Vec::new(), 0);
-        for _ in 0..200 {
-            let a = std::time::Instant::now();
-            let _ = s.l.step_back(&mut s.c, &s.t, w, id(10_300), SPEED, goal, None);
-            own.push(a.elapsed().as_micros());
-            if s.c.controller.carried(w) {
-                break;
+        for &who in &all {
+            s.l.ask_others(&s.c, (who, id(10_300), SPEED), None);
+        }
+        let mut stepped = Vec::new();
+        for tick in 0..400 {
+            let was = s.l.log.len();
+            s.l.step(&mut s.c, &mut s.t).expect("a tick");
+            let moved = s.l.log[was..].iter().filter_map(|r| match r.rung {
+                Rung::StepAside { body, to, .. } => Some((tick, body, to)),
+                _ => None,
+            });
+            let before = stepped.len();
+            stepped.extend(moved);
+            assert!(stepped.len() - before <= 3, "tick {tick}: {stepped:?}");
+        }
+        let at = landed(&mut s, &all);
+        (stepped, at)
+    };
+    let (stepped, at) = ran();
+    let within = |at: &[Vec3]| {
+        let near = |i: usize, j: usize| dist(at[i], at[j]) < 540_000;
+        (0..at.len())
+            .flat_map(|i| (0..i).map(move |j| (i, j)))
+            .filter(|&(i, j)| near(i, j))
+            .count()
+    };
+    println!("#12038 fifty: {} pairs too near after, {stepped:?}", within(&at));
+    assert!(!stepped.is_empty(), "those at the edge have a way");
+    let mut who: Vec<Id> = stepped.iter().map(|s| s.1).collect();
+    who.sort_unstable();
+    who.dedup();
+    assert_eq!(who.len(), stepped.len(), "each is asked once");
+    assert_eq!(ran(), (stepped, at), "the same twice");
+}
+
+/// Trial, never lands: fifty walks end crowded in one tick, nobody has a way: what each tick takes.
+#[test]
+fn i12038_l5_cost() {
+    for (apart, rows) in [(300, 7), (400, 7), (500, 7), (400, 1)] {
+        let lane = [
+            [-2_000, 420, 2_000, 720],
+            [-2_000, -720, 2_000, -420],
+            [2_000, -720, 2_300, 720],
+            [-2_300, -720, -2_000, 720],
+        ];
+        let mut per: Vec<Vec<u128>> = Vec::new();
+        for round in 0..40 {
+            let (t, n) = walled(if rows == 1 { &lane } else { &lane[..0] });
+            let mut s = Scene {
+                name: "fifty crowded",
+                t,
+                c: Runner::new(TICK),
+                l: Ladder::new(),
+                walkers: Vec::new(),
+                refused: Vec::new(),
+            };
+            let mut all = Vec::new();
+            for k in 0..7 * rows {
+                let row = if rows == 1 { 0 } else { k / 7 - 3 };
+                let at = v((k % 7 - 3) * apart * 1000, row * apart * 1000);
+                let who = id(500 + k as u64);
+                let b = stand(&s.t, who, n["ground"], at);
+                s.c.add_body(common::humanoid(), b).expect("a body at rest");
+                all.push(who);
+            }
+            // Those round the edge stay by their own order, so nobody has a way out; the plain ticks first.
+            for k in 0..7 * rows {
+                if rows == 7 && [0, 6].contains(&(k % 7)) || rows == 7 && [0, 6].contains(&(k / 7)) {
+                    s.c.staying.insert(id(500 + k as u64));
+                }
+            }
+            let mut took = Vec::new();
+            for _ in 0..5 {
+                let a = std::time::Instant::now();
+                s.l.step(&mut s.c, &mut s.t).expect("a tick");
+                took.push(a.elapsed().as_micros());
             }
             let a = std::time::Instant::now();
-            moved = (s.l.others_step_back(&mut s.c, &s.t, (w, id(10_300), SPEED), None)).len();
-            others.push(a.elapsed().as_micros());
-            if moved > 0 {
-                break;
+            let mut none = 0;
+            for &who in &all {
+                let own = s.l.step_back(&mut s.c, &s.t, who, id(10_300), SPEED, v(6_000_000, 0), None);
+                none += usize::from(own.is_none());
             }
+            took.push(a.elapsed().as_micros());
+            let a = std::time::Instant::now();
+            for &who in &all {
+                s.l.ask_others(&s.c, (who, id(10_300), SPEED), None);
+            }
+            took.push(a.elapsed().as_micros());
+            for _ in 0..25 {
+                let a = std::time::Instant::now();
+                s.l.step(&mut s.c, &mut s.t).expect("a tick");
+                took.push(a.elapsed().as_micros());
+            }
+            if round == 0 {
+                let steps = s.l.log.iter().filter(|r| matches!(r.rung, Rung::StepAside { .. })).count();
+                println!("#12038 cost {apart} mm, {rows} rows: {none} of {} have no way, {steps} step", all.len());
+            }
+            per.push(took);
         }
-        for t in [&mut own, &mut others] {
-            t.sort_unstable();
-        }
-        let mid = |t: &Vec<u128>| t.get(t.len() / 2).copied();
-        println!(
-            "#12038 cost {apart} mm, walls {walls}: asked {} times, {moved} step; own search {:?} us (most {:?}), the others' {:?} us (most {:?})",
-            others.len(),
-            mid(&own),
-            own.last(),
-            mid(&others),
-            others.last()
-        );
+        let mid = |k: usize| {
+            let mut x: Vec<u128> = per.iter().map(|t| t[k]).collect();
+            x.sort_unstable();
+            x[x.len() / 2]
+        };
+        let all: Vec<u128> = (0..32).map(mid).collect();
+        println!("#12038 cost {apart} mm, {rows} rows, us (middle of 40): plain ticks {:?}, all own looks {}, all asks {}, the ticks after {:?}", &all[..5], all[5], all[6], &all[7..]);
     }
 }
