@@ -33,7 +33,7 @@ function plain<T extends object>(p: T): T {
 }
 const BODY = 'souls:humanoid@1', APPLE = 'fixture:apple@1', family = { kind: BODY, resources: [{ name: 'souls:hand-left', class: 2 as const, slot: 1 }, { name: 'souls:hand-right', class: 2 as const, slot: 2 }] };
 const APPLE_ENTRY = new TextEncoder().encode(JSON.stringify({ owner: 'thing', points: { grip: { role: 'grip', at_mm: [0, 40, 0] } } }));
-type Says = { posture?: string; word?: string; nods?: true; walks?: true; stops?: true; path?: true; gazes?: number };
+type Says = { posture?: string; word?: string; nods?: true; walks?: true; stops?: true; path?: true; gazes?: number; does?: string };
 /** Every picture, 60 a second, of a body of which the world says this at these seconds; `holds`: the hand it has a thing in. */
 function play(tpl: Awaited<ReturnType<typeof template>>, says: [number, Says][], seconds: number, phase: number, holds: number | undefined, each: (s: number, activity: string, views: HumanViews, id: string) => void) {
   const b = new V2Bridge({ rulesVersion: 'on-the-ground/1' }), rot = [Q, 0, 0, 0]; const kept = new Map<number, { take: Take }>(); let posture = 'souls:stand', windDown: object | undefined, walks = Infinity, stops = Infinity; const along = (t: number) => Math.max(0, Math.round((Math.min(t, stops) - walks) * 1.3));
@@ -41,7 +41,7 @@ function play(tpl: Awaited<ReturnType<typeof template>>, says: [number, Says][],
   b.receive({ t: 'snapshot', s: { nodes: [{ id: 'w.0', kind: 'souls:place@1', parent: null, slot: null, pos: [0, 0, 0], rot, at: null, family }, body(), ...(says.some(([, x]) => x.path) ? [{ id: 'p.1', kind: 'fixture:footpath@1', parent: 'w.0', slot: null, pos: [0, 0, 0], rot, at: null, outline: [[-3000, -3000], [3000, -3000], [3000, 3000], [-3000, 3000]] }] : []), ...(holds ? [{ id: 'k.1', kind: 'souls:kind@1', parent: null, slot: null, pos: [0, 0, 0], rot, at: null, defines: APPLE, entry: APPLE_ENTRY }, { id: 'c.1', kind: APPLE, parent: 'b.7', slot: holds, pos: [0, 0, 0], rot, at: T0 }] : [])], removed: [] } } as never);
   for (let n = 0; n < seconds * 2 + 8; n++) {
     const from = T0 + n * PART, moves: object[] = [], samples: unknown[] = []; let told = false;
-    for (const [s, x] of says) if (s * 2 === n) { if (x.posture) [posture, told] = [x.posture, true]; if (x.word) [windDown, told] = [{ at: from, word: x.word }, true]; if (x.walks) walks = from; if (x.stops) stops = from; if (x.nods) moves.push({ body: 'b.7', name: 'souls:nod', start: from, ends: [from + 500_000, from + 1_500_000], target: null, run: 'n' }); if (x.gazes) moves.push({ body: 'b.7', name: 'souls:stargaze', start: from, ends: [from + 900_000, from + x.gazes * 1e6], target: null, run: 'g' }); }
+    for (const [s, x] of says) if (s * 2 === n) { if (x.posture) [posture, told] = [x.posture, true]; if (x.word) [windDown, told] = [{ at: from, word: x.word }, true]; if (x.walks) walks = from; if (x.stops) stops = from; if (x.nods) moves.push({ body: 'b.7', name: 'souls:nod', start: from, ends: [from + 500_000, from + 1_500_000], target: null, run: 'n' }); if (x.does) moves.push({ body: 'b.7', name: x.does, start: from, ends: [from + 600_000, from + 3_000_000], target: null, run: 'd' }); if (x.gazes) moves.push({ body: 'b.7', name: 'souls:stargaze', start: from, ends: [from + 900_000, from + x.gazes * 1e6], target: null, run: 'g' }); }
     for (let t = from; t < from + PART; t += 50_000) if (t >= walks && t <= stops) samples.push(['b.7', 'w.0', null, t, along(t), 0, 0]);
     b.receive({ t: 'part', p: { number: n, from, to: from + PART, nodes: told && (walks > from || stops < Infinity) ? [body()] : [], removed: [], samples, moves, runEnds: [] } } as never);
     for (const c of b.view.takes.chunks as unknown as { take: Take }[]) kept.set(c.take.startTick, c); // (the page keeps the last seconds)
@@ -176,6 +176,19 @@ test('#11883: one who falls asleep on a path stands there with the head hanging 
           if (s > 7 && s < 30) { low = Math.min(low, head); for (const [n, p] of now) if (/^(Wrist|Head|LowerArm)/.test(n)) { if (!was.has(n)) was.set(n, p); moved = Math.max(moved, p.distanceTo(was.get(n)!)); } }
         });
         console.log(name, phase, 'head', low.toFixed(2), 'hands go', (moved * 100).toFixed(1), 'cm'); assert.deepEqual(far, []); assert.ok(moved < .06, `its hands go ${(moved * 100).toFixed(0)} cm asleep`); assert.ok(low < -.4, 'its head hangs');
+      }); }
+  } finally { setHumanGround(null); }
+});
+test('#11883: one who slept standing wakes and at once does something, or waves asleep: the head hangs once, and turns without a jump', async (t) => {
+  setHumanGround(() => 0);
+  try {
+    for (const name of Object.keys(CHARACTER_WIRE) as (keyof typeof CHARACTER_WIRE)[]) { const tpl = await template(name);
+      for (const [what, then] of [['waves on waking', { word: 'awake', does: 'souls:wave' }], ['waves asleep', { does: 'souls:wave' }], ['sits down on waking', { word: 'awake', posture: 'souls:sit' }], ['walks off on waking', { word: 'awake', walks: true }]] as [string, Says][]) await t.test(`${name} ${what}`, () => {
+        let last: THREE.Quaternion | undefined, most = 0, when = 0; const acts = new Set<string>();
+        play(tpl, [[0, { path: true }], [3, { word: 'asleep' }], [8, then]], 11, 2.5, undefined, (s, activity, views, id) => { acts.add(activity);
+          const body = views.bodyObject(id)!; body.updateMatrixWorld(true); const q = body.getObjectByName('Head')!.getWorldQuaternion(new THREE.Quaternion()), turned = (last?.angleTo(q) ?? 0) * 180 / Math.PI; if (turned > most) [most, when] = [turned, s]; last = q; });
+        if (!then.walks) assert.ok(acts.size > 1, `it does it: ${[...acts]}`);
+        assert.ok(most < 6, `the head turns ${most.toFixed(1)} degrees in one picture, at ${when.toFixed(2)} s`);
       }); }
   } finally { setHumanGround(null); }
 });
