@@ -8,8 +8,9 @@
 type Exports = { __wbindgen_malloc(bytes: number, align: number): number; __wbindgen_free(at: number, bytes: number, align: number): void };
 
 /** The room a world takes in the replica, from its first file: that file's size and how many records it holds. It covers the second file too,
- *  read while the first world is still held. A world is read out a few hundred records at a time (changed.ts), so it never stands there a
- *  second time as one picture. */
+ *  read while the first world is still held: three worlds of 0.8 to 11 thousand records then lie at 92 to 96 % of it, and at half of it before
+ *  (Eden 58 of 123 MB). What isn't used is length, not memory: nothing is written there. A world is read out a few hundred records at a time
+ *  (changed.ts), so it never stands there a second time as one picture. */
 export const roomFor = (fileBytes: number, records: number) => Math.round(fileBytes * 6.5 + records * 5_600);
 
 /** Has the replica's memory grow by `bytes` in one step (its allocator takes the room and gives it back to itself, untouched). Refused, or a

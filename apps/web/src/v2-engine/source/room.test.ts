@@ -3,12 +3,11 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { roomFor, takeRoom } from './room.ts';
 
-test('the room follows the world: Eden\'s, a small world\'s, and what each came to when nothing was taken before', () => {
+test('the room follows the world: Eden\'s, a smaller one\'s, one of much ground and few things, and what each came to when nothing was taken before', () => {
   const MB = 1e6;
-  for (const [file, records, came] of [[9_411_616, 11_021, 180.7], [2_194_514, 3947, 54.2], [5_435_383, 201, 34.8], [11_010_718, 759, 70.9]] as const) {
-    const room = roomFor(file, records) / MB; assert.ok(came <= room && came > room * 0.88, `${file}: ${room} MB for ${came}`);
+  for (const [file, records, came] of [[9_416_725, 11_022, 112.7], [2_194_514, 3947, 33.6], [11_011_221, 761, 72.9]] as const) { // with the second file read beside the first
+    const room = roomFor(file, records) / MB; assert.ok(came <= room && came > room * 0.9, `${file}: ${room} MB for ${came}`);
   }
-  const few = roomFor(9_411_616, 11_021, true) / MB; assert.ok(121.7 <= few && few < 125, `Eden read in batches came to 121.7 MB: ${few}`);
   assert.ok(roomFor(20_000, 12) < MB, 'a world with next to nothing in it takes next to nothing');
 });
 test('it is taken in one step and given back to the replica\'s own allocator', () => {

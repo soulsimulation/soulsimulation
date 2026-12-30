@@ -4125,58 +4125,100 @@ mod gone_in_place_tests {
         }
         let root = header.zone.to_value();
         let damages: Vec<Damage> = vec![
-            ("a node without its kind", Box::new(|s| {
-                node(s, 1).remove(&1);
-            })),
-            ("a field no node has", Box::new(|s| {
-                node(s, 1).insert(99, Value::Uint(1));
-            })),
-            ("a kind nobody pins", Box::new(|s| {
-                let k = Name::new(&format!("eden:none@1220{}", "cd".repeat(32))).unwrap();
-                node(s, 1).insert(1, Value::Text(k));
-            })),
-            ("the definition gone", Box::new(|s| {
-                rows(s, 2).retain(|r| arr(r).unwrap()[0] != id(90).to_value());
-            })),
-            ("the definition not at the root", Box::new(|s| {
-                node(s, 90).insert(2, id(1).to_value());
-            })),
-            ("no parent", Box::new(|s| {
-                node(s, 1).remove(&2);
-            })),
-            ("no place", Box::new(|s| {
-                node(s, 1).remove(&6);
-            })),
-            ("a place that is none", Box::new(|s| {
-                node(s, 1).insert(6, Value::Map(BTreeMap::new()));
-            })),
-            ("a motion that is none", Box::new(|s| {
-                node(s, 1).insert(7, Value::Map(BTreeMap::new()));
-            })),
-            ("its own parent", Box::new(|s| {
-                node(s, 1).insert(2, id(1).to_value());
-            })),
-            ("two under each other", Box::new(|s| {
-                node(s, 80).insert(2, id(1).to_value());
-                node(s, 1).insert(2, id(80).to_value());
-            })),
-            ("the same node twice", Box::new(|s| {
-                let r = rows(s, 2).last().unwrap().clone();
-                rows(s, 2).push(r);
-            })),
-            ("the root gone", Box::new(move |s| {
-                rows(s, 2).retain(|r| arr(r).unwrap()[0] != root);
-            })),
-            ("a timer of nobody", Box::new(|s| {
-                rows(s, 6).push(Value::Array(vec![
-                    id(70).to_value(),
-                    Value::Map(BTreeMap::from([
-                        (1, id(71).to_value()),
-                        (2, Value::Uint(1)),
-                        (3, Value::Text(Name::new("x").unwrap())),
-                    ])),
-                ]));
-            })),
+            (
+                "a node without its kind",
+                Box::new(|s| {
+                    node(s, 1).remove(&1);
+                }),
+            ),
+            (
+                "a field no node has",
+                Box::new(|s| {
+                    node(s, 1).insert(99, Value::Uint(1));
+                }),
+            ),
+            (
+                "a kind nobody pins",
+                Box::new(|s| {
+                    let k = Name::new(&format!("eden:none@1220{}", "cd".repeat(32))).unwrap();
+                    node(s, 1).insert(1, Value::Text(k));
+                }),
+            ),
+            (
+                "the definition gone",
+                Box::new(|s| {
+                    rows(s, 2).retain(|r| arr(r).unwrap()[0] != id(90).to_value());
+                }),
+            ),
+            (
+                "the definition not at the root",
+                Box::new(|s| {
+                    node(s, 90).insert(2, id(1).to_value());
+                }),
+            ),
+            (
+                "no parent",
+                Box::new(|s| {
+                    node(s, 1).remove(&2);
+                }),
+            ),
+            (
+                "no place",
+                Box::new(|s| {
+                    node(s, 1).remove(&6);
+                }),
+            ),
+            (
+                "a place that is none",
+                Box::new(|s| {
+                    node(s, 1).insert(6, Value::Map(BTreeMap::new()));
+                }),
+            ),
+            (
+                "a motion that is none",
+                Box::new(|s| {
+                    node(s, 1).insert(7, Value::Map(BTreeMap::new()));
+                }),
+            ),
+            (
+                "its own parent",
+                Box::new(|s| {
+                    node(s, 1).insert(2, id(1).to_value());
+                }),
+            ),
+            (
+                "two under each other",
+                Box::new(|s| {
+                    node(s, 80).insert(2, id(1).to_value());
+                    node(s, 1).insert(2, id(80).to_value());
+                }),
+            ),
+            (
+                "the same node twice",
+                Box::new(|s| {
+                    let r = rows(s, 2).last().unwrap().clone();
+                    rows(s, 2).push(r);
+                }),
+            ),
+            (
+                "the root gone",
+                Box::new(move |s| {
+                    rows(s, 2).retain(|r| arr(r).unwrap()[0] != root);
+                }),
+            ),
+            (
+                "a timer of nobody",
+                Box::new(|s| {
+                    rows(s, 6).push(Value::Array(vec![
+                        id(70).to_value(),
+                        Value::Map(BTreeMap::from([
+                            (1, id(71).to_value()),
+                            (2, Value::Uint(1)),
+                            (3, Value::Text(Name::new("x").unwrap())),
+                        ])),
+                    ]));
+                }),
+            ),
         ];
         let refusal = |s: &Value| {
             let (old, new) = (validate_kept(&header, s), validate(&header, s));
@@ -4636,10 +4678,7 @@ mod deferred_effect_tests {
         let ids = Value::Map(BTreeMap::from([(1, Value::Uint(8)), (2, Value::Uint(0))]));
         let ids = encoded(&ids).unwrap();
         assert!(ordered.query(&ids).is_ok());
-        assert_eq!(
-            player.query(&ids).unwrap_err().name,
-            "nodes-out-of-order"
-        );
+        assert_eq!(player.query(&ids).unwrap_err().name, "nodes-out-of-order");
         assert_ne!(
             player.digest(),
             ordered.digest(),
