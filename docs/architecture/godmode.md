@@ -115,9 +115,26 @@ opening is cut in the same edit is not there. It is asked of a creator's edit an
 What stood through its building before the edit is nobody's fault, and that goes by pairs: a thing sunk more than 1 cm into
 the slab of its floor is not told of a wall either when it is moved.
 
-The free spot is a fact of the refusal too, with the operation it is for (not for a door or a window, which belongs in an
+The free spot is a fact of the refusal too, with the operation it is for (not for a door, which belongs in an
 opening and not in front of the wall), and an edit that takes something away says in
 its receipt how many things went with it and which were a Soul's own ([intents](../../v2/docs/intents.md), rule 8).
+
+The world's own creator can say that an operation's thing is meant to stand through others (parameter 12, #11654,
+`sim::edit::safety::overlap::meant`): half a ship in a house, a rock through a wall. It then stands through whatever is
+there, with all it holds. The refusal without it says so, and names the operation. It is said of one edit and stored
+nowhere: moved into something else, the thing is asked about anew, and an undo puts it back as it stood. Nothing goes
+through a build or a part of one, and nothing else an edit is refused for changes: nobody is buried or shut in. A doorway
+or a stair that it shuts off is said and not refused, as for any edit, with the nearest spot that is clear of it.
+What stands on a floor of a building in a body's height has to be in that building, for its floors are cut by its own
+things alone: anything else there would be walked through, and would bury nobody. What is in a room or on a floor of it and
+goes past its outer wall has to be in the building itself, for the open ground is cut by nothing that a floor holds. Such a
+thing is refused with its place and turn in the building, which the client sends by itself; on the floors of two buildings
+at once it is refused, unless one is in the other, a stage in a house: then it is the inner one's. A floor that covers the
+ground (a terrace, a lawn) is no building's, and a part of something is never taken out of it for this. From a Soul, a
+helper or an operator the parameter is refused `edit.not-through`.
+Two limits: whether a thing goes past the wall is asked of the corners of its boxes, so one long box over a yard between
+two wings, with every corner in the house, is not seen; and a cellar that reaches out under the open ground counts as the
+house there. In both, people outside walk through the part that is over the ground.
 
 The world's own creator can say of an edit which things of the same file already stand here (parameter 10 of the edit
 intent, [intents](../../v2/docs/intents.md)). A pair of the file's things that stood through each other there may stand so

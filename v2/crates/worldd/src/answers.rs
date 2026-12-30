@@ -2991,10 +2991,12 @@ impl CheckJob {
     }
 }
 
-/// An edit as it was sent, and what it says stands here already of the file it brings in (#11065).
+/// An edit as it was sent, what it says stands here already of the file it brings in (#11065), and what it puts through
+/// other things on purpose (#11654).
 struct Sent {
     edit: Edit,
     stood: Option<edit::Stood>,
+    through: edit::Through,
 }
 
 impl std::ops::Deref for Sent {
@@ -3129,8 +3131,8 @@ type Checked = (
     Option<crate::undo::said::Said>,
 );
 
-/// An edit back from the checker: checked, or refused; and the free spot of one refused for a thing that would stand
-/// through another ([`Planned::free_spot`], #11587).
+/// An edit back from the checker: checked, or refused; and what can be sent instead of one refused for a thing that would
+/// stand through another ([`Planned::instead`], #11587).
 type EditBack = (Id, Result<Checked, Refused>, Option<NextStep>);
 
 /// The receipt of an edit, an undo or a redo that made `entries` and `names`: with what is `said` of it beside, when there
@@ -3152,6 +3154,7 @@ fn edit_receipt(
             words: said.words,
             stays: said.stays,
             went: said.went,
+            next: said.next,
         },
         None => Answer::Receipt {
             actor,
@@ -5629,9 +5632,15 @@ impl Clock {
                             Some(edit) => {
                                 named_step = step;
                                 let stood = edit::wire::stood(&intent.parameters);
+                                let through = edit::Through {
+                                    ops: edit::wire::through(&intent.parameters)
+                                        .unwrap_or_default(),
+                                    sent: edit.ops.len() as u64,
+                                };
                                 Ok(Taken::Edit(Sent {
                                     edit,
                                     stood: stood.unwrap_or_default(),
+                                    through,
                                 }))
                             }
                             None => Err("intent.not-an-edit"),
@@ -6666,6 +6675,7 @@ impl Clock {
                     words,
                     stays: Vec::new(),
                     went: None,
+                    next: None,
                 },
                 None => Answer::Receipt {
                     actor,
@@ -17641,9 +17651,10 @@ fn edit_checker(
                 // The creator whose test is told when this job's result is on the clock's queue ([`tests::sent`]).
                 #[cfg(test)]
                 let sent_for = world.as_ref().map(|w| w.creator);
-                let (id, (e, stood), reserved, reserved_end) = match job {
+                let (id, (e, stood, through), reserved, reserved_end) = match job {
                     CheckJob::Edit(id, e, reserved, end) => {
-                        (id, (e.edit.clone(), e.stood.clone()), reserved, end)
+                        let e = (e.edit.clone(), e.stood.clone(), e.through.clone());
+                        (id, e, reserved, end)
                     }
                     // An undo or a redo (#3694): the creator, G2's rule and the maps on its previewed part.
                     CheckJob::Undo(job) => {
@@ -18295,6 +18306,7 @@ fn edit_checker(
                                     crate::follows::with_follows(&mut e, &entries, copy.tree())?;
                                     let checked = edit::check(e, &copy, world)?;
                                     let checked = checked.with_stood(stood, c)?;
+                                    let checked = checked.with_through(through, c)?;
                                     check_reservation(&checked.edit, &reserved, reserved_end)?;
                                     Ok(checked)
                                 })
@@ -18346,7 +18358,8 @@ fn edit_checker(
                                 return Err(crate::edit_places::ended());
                             }
                             let kept = p.take_map();
-                            // #11642: joined parts may stand into each other, before the clock as on it.
+                            // #11642: joined parts may stand into each other, before the clock as on it; #11654: nothing goes
+                            // through a build on purpose.
                             if let Some((_, current)) = &catalog {
                                 p = p.joined_by(&update.as_ref().unwrap_or(current).structure);
                             }
@@ -18359,7 +18372,7 @@ fn edit_checker(
                                 )
                                 .inspect_err(|r| {
                                     if r.name == sim::edit::safety::OVERLAPS {
-                                        spot = p.free_spot(&sim::structure::Structure::default());
+                                        spot = p.instead(&sim::structure::Structure::default());
                                     }
                                 })?;
                             let tree = buildsafe::souls(&copy, &world.kinds);
@@ -18429,7 +18442,19 @@ fn edit_checker(
                                 after.enter_anew(entry);
                                 let guard = p.guard();
                                 let shuts = crate::shuts::of(t, after, &guard, &entries, &mut points);
-                                let shuts = crate::shuts::said(&shuts, (&*t, &*after), &guard, &hidden);
+                                let ways = crate::shuts::ways(&shuts, t);
+                                // #11654: where the one thing it puts would leave them open.
+                                let clear = match ways.is_empty() {
+                                    true => None,
+                                    false => p.clear_of(&after.tree, after.ground, &ways),
+                                };
+                                let shuts = crate::shuts::said(
+                                    &shuts,
+                                    (&*t, &*after),
+                                    &guard,
+                                    &hidden,
+                                    clear.as_ref(),
+                                );
                                 t.enter(None);
                                 said = crate::undo::said::and(said, shuts);
                                 // #11801: a window it puts where the wall stays shut: said, and never refused.
@@ -18437,6 +18462,9 @@ fn edit_checker(
                                 let nothing = crate::opens_nothing::of(is, after.ground, &places_part, &entries);
                                 let nothing = crate::opens_nothing::said(&nothing, (was, is), after.ground, &hidden);
                                 said = crate::undo::said::and(said, nothing);
+                                if let Some(said) = &mut said {
+                                    said.next = clear;
+                                }
                             }
                             stages.end(measures::EDIT_SHUTS);
                             Ok((
@@ -22248,7 +22276,11 @@ mod tests {
         };
         CheckJob::Edit(
             id,
-            Arc::new(Sent { edit, stood: None }),
+            Arc::new(Sent {
+                edit,
+                stood: None,
+                through: edit::Through::default(),
+            }),
             Minter::new(id.scope()),
             0,
         )

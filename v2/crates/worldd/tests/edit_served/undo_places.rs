@@ -67,7 +67,7 @@ impl Seats {
         member_bay::edit_from(&self.w, &self.socket, self.author, self.seq(), ops, true)
     }
 
-    fn asks(&self, asked: &Asked) -> Got {
+    pub(super) fn asks(&self, asked: &Asked) -> Got {
         member_bay::asks_from(&self.w, &self.socket, self.author, self.seq(), asked)
     }
 

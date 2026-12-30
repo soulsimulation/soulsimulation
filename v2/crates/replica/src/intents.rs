@@ -11,6 +11,7 @@ use wasm_bindgen::prelude::wasm_bindgen;
 use crate::effects::{Actor, Refusal, read_id};
 use crate::encode::{Name, Value, decode, encode, to_hex};
 use crate::ids::{Id, sha256};
+use crate::pose::Quat;
 use crate::time::Micros;
 
 type R<T> = Result<T, Refusal>;
@@ -736,12 +737,19 @@ pub enum NextStep {
     Find { kinds: Vec<Name>, set: FindIn },
     /// Of an edit refused for a thing that would stand through another (`edit.overlaps-thing`, #11587): the same edit with
     /// its operation `op`, which places or moves something, putting that at `at` instead, where nothing is in its way. `at`:
-    /// its origin in `parent`'s frame, µm, as the operation gives it; none where that is the open ground.
+    /// its origin in `parent`'s frame, µm, as the operation gives it; none where that is the open ground. `turn`: how it is
+    /// turned there, given where `parent` is not what the operation puts it in (#11654); then nothing says it is free there.
+    /// `meant`: as [`NextStep::Meant`], the other way to send it.
     Put {
         op: u64,
         parent: Option<Id>,
         at: [i64; 3],
+        turn: Option<Quat>,
+        meant: Option<u64>,
     },
+    /// Of such an edit too: the same edit, saying of its operation `op` that it puts its thing through others on purpose
+    /// (`crate::edit::wire::THROUGH`, #11654), for who may say so.
+    Meant { op: u64 },
 }
 
 /// The most facts that a receipt says an undo or a redo left ([`Stayed`]); its words count the rest.
@@ -858,12 +866,22 @@ impl NextStep {
                 let set = Name::new(set.as_str()).expect("a plain word");
                 return map(vec![(5, Value::Array(kinds)), (6, Value::Text(set))]);
             }
-            NextStep::Put { op, parent, at } => {
+            NextStep::Put {
+                op,
+                parent,
+                at,
+                turn,
+                meant,
+            } => {
+                let numbers = |of: &[i64]| Value::Array(of.iter().map(|n| int(*n)).collect());
                 let mut m = vec![(7, Value::Uint(*op))];
                 m.extend(parent.map(|p| (8, p.to_value())));
-                m.push((9, Value::Array(at.iter().map(|n| int(*n)).collect())));
+                m.push((9, numbers(at)));
+                m.extend(turn.map(|q| (10, numbers(&q.parts()))));
+                m.extend(meant.map(|op| (11, Value::Uint(op))));
                 return map(m);
             }
+            NextStep::Meant { op } => return map(vec![(11, Value::Uint(*op))]),
             NextStep::Act { act, this, args } => (act, this, args),
         };
         let mut m = vec![(1, Value::Text(act.clone())), (2, this.to_value())];
@@ -886,7 +904,7 @@ impl NextStep {
         let (this, args) = match self {
             NextStep::Act { this, args, .. } => (Some(*this), Some(args)),
             NextStep::Put { parent, .. } => (*parent, None),
-            NextStep::Wait { .. } | NextStep::Find { .. } => (None, None),
+            NextStep::Wait { .. } | NextStep::Find { .. } | NextStep::Meant { .. } => (None, None),
         };
         let given = args.into_iter().flatten().filter_map(|(_, v)| match v {
             StepArg::Thing(id) => Some(*id),
@@ -923,8 +941,9 @@ pub enum Answer {
     /// else's now (`souls:counts-as`); the edit an undo or a redo turned was an operator's of the site
     /// (`souls:operators-edit`), or to an operator the creator's (`souls:creators-edit`); a Soul that joined could not
     /// have what it wears (`souls:worn-gone`, #11034); an edit took more away than it named, for that was in what it named
-    /// (`souls:went-with`, #11587), and `14: {...}` says how much and whose as a fact ([`WentWith`]). A reader that knows
-    /// none of these reads a receipt.
+    /// (`souls:went-with`, #11587), and `14: {...}` says how much and whose as a fact ([`WentWith`]). `10: {...}` is what
+    /// can be sent next for it, in the form a refusal has ([`NextStep`]): where what an edit put into a way would stand
+    /// clear of it (#11654). A reader that knows none of these reads a receipt.
     ReceiptLeft {
         actor: Actor,
         sequence: u64,
@@ -935,6 +954,7 @@ pub enum Answer {
         words: String,
         stays: Vec<Stayed>,
         went: Option<WentWith>,
+        next: Option<NextStep>,
     },
     /// `{1: actor, 2: sequence, 3: 2, 4: reason, 5: version now, 6: [node, ...] changed since the basis, 7: the
     /// failing operation, 8: detail}`: 6 left out when empty; 7, an edit's operation by its place in the batch (rule
@@ -1026,6 +1046,7 @@ impl Answer {
                 words,
                 stays,
                 went,
+                next,
             } => {
                 let mut m = head(a, sequence, 1);
                 let entries = entries.iter().map(|e| Value::Uint(*e));
@@ -1037,6 +1058,7 @@ impl Answer {
                     m.push((6, Value::Map(names.collect())));
                 }
                 m.push((8, Value::Bytes(words.as_bytes().to_vec())));
+                m.extend(next.as_ref().map(|n| (10, n.to_value())));
                 m.push((11, Value::Array(left.collect())));
                 if !stays.is_empty() {
                     m.push((
