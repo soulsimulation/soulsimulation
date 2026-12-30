@@ -823,11 +823,12 @@ fn switched_on_at(store: &Mem) -> Micros {
 
 /// #6487 A3 and A4: Eden's toast (`content/kinds/celebration/toast.json`, its own entry, read as written) on a counter,
 /// with 2 and with 20 members, close round it (a small room's 4 m square, two of them on a sofa by it) and spread over a
-/// hall's span (up to 14 m from it, two on the sofa). The walker's own `toast` is a two-second wait, as the body's
-/// `raise_glass` takes two seconds. The proposer raises; within a second each member's part runs, the timer lowers it
+/// hall's span (up to 14 m from it, two on the sofa). All but the proposer, who stands beside the tray, are its seated
+/// guests, the role that stays where it is (#12207; the others are walked to the tray). The walker's own `toast` is a
+/// two-second wait, as the body's `raise_glass` takes two seconds. The proposer raises; within a second each member's part runs, the timer lowers it
 /// after six seconds and every part ends with it, and no member moves: each body's pose (its frame and its point) after
-/// the raise is the one it had before it. Then the proposer leaves its role, a guest takes it and raises, and the parts
-/// run again for everyone but the one who left. Lockstep, 50 ms a tick.
+/// the raise is the one it had before it. Then the proposer leaves its role, a guest leaves its own and takes it (it
+/// walks to the tray for that) and raises, and the parts run again for everyone but the one who left. Lockstep, 50 ms a tick.
 #[test]
 fn a_toast_raises_two_and_twenty_close_and_spread_and_moves_nobody() {
     for (n, spread) in [(2, false), (20, false), (2, true), (20, true)] {
@@ -840,8 +841,9 @@ fn toast_with(n: usize, spread: bool) {
     let label = format!("{n} {}", if spread { "spread" } else { "close" });
     let member = |k: usize| id(700 + k as u64);
     let counter_at = Vec3::new(sofa_at().x, 0, sofa_at().z + 4_000_000);
-    // Two of twenty sit (one of two); the rest stand.
+    // Members 1 and 2 of twenty sit (member 1 of two); the rest stand, the proposer (member 0) within reach of the tray.
     let seated = if n == 2 { 1 } else { 2 };
+    let beside = Vec3::new(counter_at.x - 1_100_000, 0, counter_at.z);
     let fronts = [
         Vec3::new(sofa_at().x - 500_000, 0, sofa_at().z + 740_000),
         Vec3::new(sofa_at().x + 500_000, 0, sofa_at().z + 740_000),
@@ -870,12 +872,11 @@ fn toast_with(n: usize, spread: bool) {
         }
         out
     };
-    let at = move |k: usize| {
-        if k < seated {
-            fronts[k]
-        } else {
-            standing[k - seated]
-        }
+    let standing: Vec<Vec3> = standing.into_iter().filter(|p| *p != beside).collect();
+    let at = move |k: usize| match k {
+        0 => beside,
+        k if k <= seated => fronts[k - 1],
+        k => standing[k - 1 - seated],
     };
     let toast = parse(&TOAST.replace("\"eden:toast\"", "\"test:circle\"")).unwrap();
     let walker = parse(
@@ -893,6 +894,9 @@ fn toast_with(n: usize, spread: bool) {
             *entry = walker.clone();
         }
     }
+    // The glass each member takes with its role.
+    const GLASS: &str = include_str!("../../../../../content/kinds/kitchen/glass.json");
+    rules.push((fullname("eden:glass"), parse(GLASS).unwrap()));
     let (g, counter) = (ground(), bar());
     let mut built = vec![
         create(g, OPEN_GROUND, zone_place(), Vec3::ZERO),
@@ -966,7 +970,7 @@ fn toast_with(n: usize, spread: bool) {
             assert!(a.is_ok(), "{label}: {what}: {a:?}");
         }
     };
-    let sits = (0..seated)
+    let sits = (1..=seated)
         .map(|k| intent_bytes(member(k), 1, "test:sit", Some(sofa()), BTreeMap::new()))
         .collect();
     ok(all(sits, 1, 200), "sat");
@@ -975,7 +979,7 @@ fn toast_with(n: usize, spread: bool) {
             let form = if k == 0 {
                 "test:join_proposer"
             } else {
-                "test:join_guest"
+                "test:join_seated_guest"
             };
             intent_bytes(member(k), 2, form, Some(circle()), BTreeMap::new())
         })
@@ -984,7 +988,11 @@ fn toast_with(n: usize, spread: bool) {
     let r = replay(&initial, &store);
     let links: Vec<Id> = (0..n)
         .map(|k| {
-            let role = if k == 0 { "proposer" } else { "guest" };
+            let role = if k == 0 {
+                "proposer"
+            } else {
+                "seated_guest"
+            };
             link_of(&r, circle(), role, member(k)).expect("the member's role link")
         })
         .collect();
@@ -1059,7 +1067,7 @@ fn toast_with(n: usize, spread: bool) {
     assert!(moved.is_empty(), "{label}: nobody moved: {moved:?}");
     // The world writes a body's pose when it changes (the sits wrote theirs: those members' frame is the sofa); none
     // written after the raise, or each the same, is nobody moved.
-    for k in 0..seated {
+    for k in 1..=seated {
         assert_eq!(
             last[&member(k)].0,
             sofa(),
@@ -1076,20 +1084,29 @@ fn toast_with(n: usize, spread: bool) {
         BTreeMap::new(),
     );
     ok(all(vec![leave], t + 1, t + 20), "the proposer left");
-    let take = intent_bytes(
+    let leave = intent_bytes(
         member(1),
         3,
+        "test:leave_seated_guest",
+        Some(circle()),
+        BTreeMap::new(),
+    );
+    ok(all(vec![leave], t + 21, t + 40), "a guest left its role");
+    let take = intent_bytes(
+        member(1),
+        4,
         "test:join_proposer",
         Some(circle()),
         BTreeMap::new(),
     );
     ok(
-        all(vec![take], t + 21, t + 40),
-        "a guest took the proposer's role",
+        all(vec![take], t + 41, t + 41 + 15 * SECOND),
+        "it took the proposer's role",
     );
-    let again = intent_bytes(member(1), 4, "test:raise", Some(circle()), BTreeMap::new());
+    let t = t + 42 + 15 * SECOND;
+    let again = intent_bytes(member(1), 5, "test:raise", Some(circle()), BTreeMap::new());
     ok(
-        all(vec![again], t + 41, t + 41 + 2 * SECOND),
+        all(vec![again], t, t + 2 * SECOND),
         "the new proposer raised",
     );
     let r = replay(&initial, &store);

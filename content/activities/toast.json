@@ -1,28 +1,94 @@
 {
   "format": "souls-activity/1",
   "kind": "eden:toast",
-  "card": "A bottle on a tray: one proposes a toast and everyone joined raises a glass.",
+  "card": "A bottle and glasses on a tray: join, take a glass, and drink a toast together.",
   "category": "celebration",
   "synonyms": ["toast", "cheers", "glass", "celebrate"],
   "geometry": { "bounds_mm": [360, 340, 360] },
   "motion": { "how": "one_hand" },
   "loose": { "ever": true },
   "state": {
-    "raised": { "n": 28, "type": "bool", "default": false, "audience": { "rule": "everyone" } }
+    "raised": { "n": 28, "type": "bool", "default": false, "audience": { "rule": "everyone" } },
+    "glasses": { "n": 29, "type": "int", "unit": "count", "default": 30, "min": 0, "max": 30, "audience": { "rule": "everyone" } }
   },
   "links": {
-    "mic": { "n": 3, "from": "thing", "most": 1, "audience": { "rule": "everyone" } }
+    "mic": { "n": 4, "from": "thing", "most": 1, "audience": { "rule": "everyone" } }
   },
   "roles": {
     "proposer": {
       "need": "replaceable", "most": 1,
-      "places": { "in": "here", "within_mm": 15000 },
-      "part": { "act": "toast", "while": { "field": "raised", "is": true } }
+      "places": { "in": "here", "within_mm": 2000 },
+      "part": { "act": "toast", "while": { "field": "raised", "is": true } },
+      "join": {
+        "needs": [
+          { "need": "hand", "free": true, "says": "hand_for_the_glass" },
+          { "need": "state", "field": "glasses", "at_least": 1, "says": "no_glass_left" },
+          { "need": "unlinked", "link": "guest", "end": "actor", "says": "not_while_a_guest" },
+          { "need": "unlinked", "link": "seated_guest", "end": "actor", "says": "not_while_a_seated_guest" }
+        ],
+        "effects": [
+          { "change": "set", "field": "glasses", "by": -1, "event": "took_a_glass" },
+          { "change": "create", "kind": "eden:glass", "into": "actor_hand", "event": "took_a_glass" },
+          { "change": "timer", "form": "set_out_glasses", "after_us": 120000000, "keep_pending": true, "event": "glasses_due" }
+        ]
+      },
+      "leave": {
+        "effects": [
+          { "change": "transfer", "field": "glasses", "from": { "held": "eden:glass" }, "into": "this", "amount": "room", "event": "put_the_glass_back" },
+          { "change": "remove", "what": { "held": "eden:glass" }, "event": "put_the_glass_back" }
+        ]
+      },
+      "howto": { "propose": "Come to the tray, take a glass and raise the toast; everyone who joined raises theirs with you. Leave the role to go." }
     },
     "guest": {
       "need": "optional", "open": true, "most": 30,
+      "places": { "in": "here", "within_mm": 2000 },
+      "part": { "act": "toast", "while": { "field": "raised", "is": true } },
+      "join": {
+        "needs": [
+          { "need": "hand", "free": true, "says": "hand_for_the_glass" },
+          { "need": "state", "field": "glasses", "at_least": 1, "says": "no_glass_left" },
+          { "need": "unlinked", "link": "proposer", "end": "actor", "says": "not_while_proposing" },
+          { "need": "unlinked", "link": "seated_guest", "end": "actor", "says": "not_while_a_seated_guest" }
+        ],
+        "effects": [
+          { "change": "set", "field": "glasses", "by": -1, "event": "took_a_glass" },
+          { "change": "create", "kind": "eden:glass", "into": "actor_hand", "event": "took_a_glass" },
+          { "change": "timer", "form": "set_out_glasses", "after_us": 120000000, "keep_pending": true, "event": "glasses_due" }
+        ]
+      },
+      "leave": {
+        "effects": [
+          { "change": "transfer", "field": "glasses", "from": { "held": "eden:glass" }, "into": "this", "amount": "room", "event": "put_the_glass_back" },
+          { "change": "remove", "what": { "held": "eden:glass" }, "event": "put_the_glass_back" }
+        ]
+      },
+      "howto": { "drink_along": "Join as a guest: you walk to the tray and take a glass. Leave to give it back and go." }
+    },
+    "seated_guest": {
+      "need": "optional", "open": false, "most": 30,
       "places": { "in": "here", "within_mm": 15000 },
-      "part": { "act": "toast", "while": { "field": "raised", "is": true } }
+      "part": { "act": "toast", "while": { "field": "raised", "is": true } },
+      "join": {
+        "needs": [
+          { "need": "hand", "free": true, "says": "hand_for_the_glass" },
+          { "need": "state", "field": "glasses", "at_least": 1, "says": "no_glass_left" },
+          { "need": "unlinked", "link": "proposer", "end": "actor", "says": "not_while_proposing" },
+          { "need": "unlinked", "link": "guest", "end": "actor", "says": "not_while_a_guest" }
+        ],
+        "effects": [
+          { "change": "set", "field": "glasses", "by": -1, "event": "took_a_glass" },
+          { "change": "create", "kind": "eden:glass", "into": "actor_hand", "event": "took_a_glass" },
+          { "change": "timer", "form": "set_out_glasses", "after_us": 120000000, "keep_pending": true, "event": "glasses_due" }
+        ]
+      },
+      "leave": {
+        "effects": [
+          { "change": "transfer", "field": "glasses", "from": { "held": "eden:glass" }, "into": "this", "amount": "room", "event": "put_the_glass_back" },
+          { "change": "remove", "what": { "held": "eden:glass" }, "event": "put_the_glass_back" }
+        ]
+      },
+      "howto": { "drink_from_a_seat": "Join as a seated guest: you stay where you are, at a table or on a sofa, and a glass is handed to you. Leave to give it back." }
     },
     "now": { "floor": { "held": "mic" } }
   },
@@ -41,6 +107,12 @@
       "needs": [{ "need": "state", "field": "raised", "is": true }],
       "steps": [],
       "effects": [{ "change": "set", "field": "raised", "to": false, "event": "toast_lowered" }]
+    },
+    "set_out_glasses": {
+      "who": "world", "starts": "timer",
+      "needs": [{ "need": "state", "field": "glasses", "at_most": 10, "says": "glasses_enough" }],
+      "steps": [],
+      "effects": [{ "change": "set", "field": "glasses", "by": 20, "event": "glasses_set_out" }]
     }
   },
   "looks": {
@@ -58,5 +130,13 @@
       "palette": { "tray": "#b8bcc0", "rim": "#8e9396", "bottle": "#2f5a32", "cork": "#b58a55", "glass": "#d8ecf2" },
       "tags": ["celebration", "item", "toast", "bottle", "object"]
     }
+  },
+  "text": {
+    "hand_for_the_glass": "a glass comes with the toast: free one hand first",
+    "no_glass_left": "no glass is left on the tray: more are set out within two minutes",
+    "not_while_proposing": "you propose this toast: leave as its proposer first",
+    "not_while_a_guest": "you drink along already: leave as a guest first",
+    "not_while_a_seated_guest": "you drink along from your seat already: leave as a seated guest first",
+    "glasses_enough": "enough glasses stand on the tray"
   }
 }
