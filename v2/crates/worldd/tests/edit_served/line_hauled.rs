@@ -437,23 +437,36 @@ fn i12047_whoever_lets_the_narrow_ones_by_is_not_in_the_way_of_the_wide_one() {
     );
 }
 
-/// #12047: she stands on the rails, it stands before her, and she walks on straight towards it. Neither can go on before the
-/// other does: she steps back beside the rails, it goes by, and she comes to where she was going.
+/// #12047: she walks along the rails straight towards it as it comes, and it stands before her: neither can go on before the
+/// other does. She steps back beside the rails, it goes by, and she comes to where she was going. Without that each waits
+/// for the other until her walk gives up and goes round, 43 s in all.
 #[test]
-fn i12047_whoever_walks_into_one_that_stands_for_them_steps_back_and_goes_on() {
+fn i12047_whoever_walks_towards_one_that_comes_steps_back_and_goes_on() {
     let l = seeded("line-head-on");
     let (_server, _) = l.serve(&[]);
     let mut bea = Hand::new(&l.socket, &l.w, l.w.souls[1]);
     goes(&l, &mut bea, [0, -108_000]);
     l.at("near");
     let b = goes(&l, &mut bea, [0, -100_000]);
-    steps_back(&l, &mut bea, b, [-25_000, -100_000]);
+    l.between(0);
+    let first = l.table();
+    let from = l.now();
+    while first.at(l.now()).expect("where it is").0.x < -14 * M {
+        assert!(l.now() - from < 60 * M, "it comes");
+        pass(&l.w, Duration::from_millis(100));
+    }
+    let from = l.now();
+    goes(&l, &mut bea, [-25_000, -100_000]);
+    let took = l.now() - from;
+    println!("#12047 she is there after {} ms", took / 1000);
+    l.until("it has gone on", |c| c.waits.is_none());
     let near = all(&l).map(|id| l.near_of(id, if id == l.bus { FIRST } else { CAR }, b));
     println!("#12047 they went by {near:?} um from her");
     assert!(
         near.iter().all(|&n| n >= 280_000),
         "none touched her: {near:?}"
     );
+    assert!(took < 33 * M, "each waited for the other: {took} us");
 }
 
 /// A creator takes the first one away while it is under way with a rider behind it: those it hauled stand where they are,
