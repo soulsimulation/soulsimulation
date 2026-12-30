@@ -11,11 +11,14 @@
       "min": 0,
       "max": 50,
       "audience": { "rule": "everyone" }
-    }
+    },
+    "carry_crew": { "n": 29, "type": "int", "unit": "count", "default": 2, "audience": { "rule": "everyone" } }
   },
   "points": {
     "front": { "role": "stand", "at_mm": [-750, 0, 700], "yaw_mdeg": 180000 },
-    "top": { "role": "contact", "at_mm": [-480, 760, 150] }
+    "top": { "role": "contact", "at_mm": [-480, 760, 150] },
+    "grip_left": { "role": "grip", "at_mm": [-625, 735, 0], "hand_offsets_mm": [[0, 0, -200], [0, 0, 200]] },
+    "grip_right": { "role": "grip", "at_mm": [625, 735, 0], "hand_offsets_mm": [[0, 0, -200], [0, 0, 200]] }
   },
   "geometry": { "bounds_mm": [1300, 960, 625], "tops": [{ "top_mm": 760, "size_mm": [770, 600], "at_mm": [-240, 15] }], "solids_mm": [[0, 0, 650, 312, 0, 0, 760]] },
   "forms": {

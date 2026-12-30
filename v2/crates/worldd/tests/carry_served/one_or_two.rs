@@ -1,5 +1,6 @@
 //! #12181: what one alone carries or pushes, two carry together, on a served world by their own intents through a real
-//! gateway. The bench (one alone carries it in two hands) and the sofa (one alone pushes it) stand before the hall.
+//! gateway. A bench is one alone's to carry in two hands, a sofa, a table or a desk to push; each stands before the
+//! hall.
 //!
 //! - One alone takes it in hand and puts it down again, as before.
 //! - While one alone has it, a lift of the two is refused, whoever of them asks: who has it, and to set it down first.
@@ -15,7 +16,7 @@ const BEFORE: Vec3 = Vec3::new(12 * M, 0, 36 * M);
 /// Beside the hall, round that corner: the straight way there goes through the hall.
 const BESIDE: Vec3 = Vec3::new(18 * M, 0, 54 * M);
 
-/// What differs between the two: the entry's file and kind, how one alone takes it, and the two bodies' heights.
+/// What differs between the two: the entry's file (under `content/kinds`) and kind, how one alone takes it, and the two bodies' heights.
 struct Piece {
     file: &'static str,
     kind: &'static str,
@@ -25,7 +26,7 @@ struct Piece {
 
 fn entry_path(file: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../../content/kinds/seating")
+        .join("../../../content/kinds")
         .join(file)
 }
 
@@ -33,7 +34,7 @@ fn entry_path(file: &str) -> PathBuf {
 fn with_piece(d: &Path, piece: &Piece) -> String {
     const DEF: &str = "testworld-piece@1";
     let mut f = json::parse(&world(d)).unwrap();
-    std::fs::copy(entry_path(piece.file), d.join("entries").join(piece.file)).unwrap();
+    std::fs::copy(entry_path(piece.file), d.join("entries").join("piece.json")).unwrap();
     let json::Value::Obj(top) = &mut f else {
         panic!("facts")
     };
@@ -263,7 +264,7 @@ fn east(p: Vec3, by: i64) -> Vec3 {
 #[tokio::test(flavor = "multi_thread")]
 async fn i12181_a_bench_is_carried_by_one_or_by_two() {
     let piece = Piece {
-        file: "bench_seat.json",
+        file: "seating/bench_seat.json",
         kind: "eden:bench_seat",
         alone: "eden:pick_up",
         heights: None,
@@ -275,10 +276,44 @@ async fn i12181_a_bench_is_carried_by_one_or_by_two() {
 #[tokio::test(flavor = "multi_thread")]
 async fn i12181_a_sofa_is_pushed_by_one_or_carried_by_two() {
     let piece = Piece {
-        file: "sofa.json",
+        file: "seating/sofa.json",
         kind: "eden:sofa",
         alone: "eden:push",
         heights: Some([1_900, 1_400]),
     };
     one_or_two("i12181b", piece).await;
+}
+
+/// The shortest of them: 1.15 m between a tall front's hands and a short back's.
+#[tokio::test(flavor = "multi_thread")]
+async fn i12181_a_table_is_pushed_by_one_or_carried_by_two() {
+    let piece = Piece {
+        file: "furniture/table.json",
+        kind: "eden:table",
+        alone: "eden:push",
+        heights: Some([1_900, 1_400]),
+    };
+    one_or_two("i12181c", piece).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn i12181_a_desk_is_pushed_by_one_or_carried_by_two() {
+    let piece = Piece {
+        file: "furniture/desk.json",
+        kind: "eden:desk",
+        alone: "eden:push",
+        heights: None,
+    };
+    one_or_two("i12181d", piece).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn i12181_a_camp_bench_is_carried_by_one_or_by_two() {
+    let piece = Piece {
+        file: "containers/camp_bench.json",
+        kind: "eden:camp_bench",
+        alone: "eden:pick_up",
+        heights: None,
+    };
+    one_or_two("i12181e", piece).await;
 }
