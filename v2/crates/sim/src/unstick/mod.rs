@@ -94,6 +94,7 @@ use replica::ids::Id;
 use replica::kinds::sizes::Size;
 use replica::pose::{Support, Vec3};
 use replica::time::Micros;
+use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet};
 
 /// Progress is judged once a second, µs.
@@ -612,25 +613,42 @@ fn back_out_within(
     // A queue can end at a narrow strip along the edge of a stairwell.
     // If the ordinary directions miss it, also try the floor axes. The
     // ordinary step's range and directions are unchanged.
+    // The nearest first, each with how far it is: a step of a length meets nobody farther off than that and a room, so
+    // it is held against the few about it and not against a whole crowd.
+    let mut near: Vec<(i64, Vec3, i64)> = (taken.iter())
+        .map(|&(t, other)| (len(t, at), t, apart(other)))
+        .collect();
+    near.sort_unstable_by_key(|&(d, t, _)| (d, t.x, t.z));
+    let room = near.iter().map(|&(.., apart)| apart).max().unwrap_or(0);
+    let about = |to: Vec3| {
+        let within = len(at, to) + room + 1;
+        near.iter().take_while(move |&&(d, ..)| d <= within)
+    };
+    let passes = |to: Vec3| about(to).all(|&(d, t, _)| to_segment(at, to, t) >= d.min(BACK_SQUEEZE));
     let clear = |to: Vec3| {
         // The integer length above rounds down. A last step based on it
         // must still stay in the radius covered by the room scan.
         i128::from(to.x - at.x).pow(2) + i128::from(to.z - at.z).pow(2) <= i128::from(limit).pow(2)
-            && taken.iter().all(|&(t, other)| {
-                len(t, to) >= apart(other) && to_segment(at, to, t) >= len(t, at).min(BACK_SQUEEZE)
-            })
+            && about(to).all(|&(_, t, apart)| len(t, to) >= apart)
             && world.legal(node, to)
             && walks(to)
     };
+    // A way that passes somebody too near does so however much farther it goes.
+    let mut shut = vec![false; BACK_TURNS.len() * turns.len()];
     for k in 1..=limit / BACK_STEP {
         let d = i128::from(k * BACK_STEP);
-        for (c, s) in BACK_TURNS {
-            for &(tc, ts) in turns {
+        for (i, (c, s)) in BACK_TURNS.into_iter().enumerate() {
+            for (j, &(tc, ts)) in turns.iter().enumerate() {
+                let way = i * turns.len() + j;
+                if shut[way] {
+                    continue;
+                }
                 let (c, s) = ((c * tc - s * ts) / 1000, (c * ts + s * tc) / 1000);
                 let (c, s) = (i128::from(c), i128::from(s));
                 let (rx, rz) = ((ux * c - uz * s) / 1000, (ux * s + uz * c) / 1000);
                 let to = Vec3::new(at.x + (rx * d / n) as i64, at.y, at.z + (rz * d / n) as i64);
-                if clear(to) {
+                shut[way] = !passes(to);
+                if !shut[way] && clear(to) {
                     return Some(to);
                 }
             }
@@ -641,7 +659,7 @@ fn back_out_within(
             let d = k * BACK_STEP;
             for (x, z) in [(d, 0), (-d, 0), (0, d), (0, -d)] {
                 let to = Vec3::new(at.x + x, at.y, at.z + z);
-                if clear(to) {
+                if passes(to) && clear(to) {
                     return Some(to);
                 }
             }
@@ -652,25 +670,32 @@ fn back_out_within(
 
 /// The point `who` steps straight out of the rooms in `taken` to ([`back_out`]), away from `goal` first, of those `may`
 /// allows: on its own walkable surface all the way, and where a walk may end ([`rests_at`]), in one of the directions
-/// `turns` gives; with `queue`, also on the ground where a link's queue stands.
+/// `turns` gives. The first on the ground where a link's queue stands is kept in `queue`, if asked for.
 fn way_out(
     runner: &Runner,
     town: &Town,
     who: Id,
     goal: Vec3,
     taken: &[(Vec3, Size)],
-    (turns, queue): (&[(i64, i64)], bool),
+    (turns, queue): (&[(i64, i64)], Option<&Cell<Option<Vec3>>>),
     may: impl Fn(Vec3) -> bool,
 ) -> Option<Vec3> {
     let body = *runner.controller.body(who)?;
     let (node, at, size) = (node_of(&body), body.pose.position, size_of(runner, who));
     let how = (BACK_MAX, turns);
     back_out_within(town, node, (at, size), goal, taken, how, |to| {
-        may(to)
-            && town.may_walk_to(&body, to)
-            && (rests_at(town, &body, (node, to), Some(goal))
-                || (queue && town.walk_spot(&body, node, to).is_some()))
-            && town.walks_straight(&body, to)
+        if !(may(to) && town.may_walk_to(&body, to) && town.walks_straight(&body, to)) {
+            return false;
+        }
+        let rests = rests_at(town, &body, (node, to), Some(goal));
+        if let Some(q) = queue
+            && !rests
+            && q.get().is_none()
+            && town.walk_spot(&body, node, to).is_some()
+        {
+            q.set(Some(to));
+        }
+        rests
     })
 }
 
@@ -1716,17 +1741,17 @@ impl Ladder {
         taken: &[(Vec3, Size)],
         may: impl Fn(Vec3) -> bool,
     ) -> Option<Vec3> {
-        let to = way_out(runner, town, who, goal, taken, (AS_THEY_ARE, false), may)?;
+        let to = way_out(runner, town, who, goal, taken, (AS_THEY_ARE, None), may)?;
         self.carry_out(runner, (who, order, speed), vec![to])
     }
 
     /// `who` stopped inside others' room and has no way out of it ([`Ladder::step_back`]: at the blind end of a lane, say,
     /// or in an aisle between rows of seats where somebody got up behind it): whoever it stands inside of and can steps
     /// out instead, by the same rule, away from it. Asked of those a make-way moves ([`Ladder::make_way`]): still, no order
-    /// to stay, nothing in their hands, in no crew, and none at a place of the same `thing`; the nearest first. One with no
-    /// other place looks every 5°, and then steps onto the ground where a link's queue stands: an aisle is narrow, and
-    /// can be that ground from end to end, and standing there is better than standing in somebody. Each is recorded on
-    /// `who`, as a make-way's step. Returns who steps, from where to where.
+    /// to stay, nothing in their hands, in no crew, and none at a place of the same `thing`; the nearest first. Each
+    /// looks every 5°, and with no other place steps onto the ground where a link's queue stands: an aisle is narrow,
+    /// and can be that ground from end to end, and standing there is better than standing in somebody. Each is recorded
+    /// on `who`, as a make-way's step. Returns who steps, from where to where.
     pub fn others_step_back(
         &mut self,
         runner: &mut Runner,
@@ -1758,13 +1783,10 @@ impl Ladder {
         let mut moved = Vec::new();
         for (_, id) in inside {
             let taken = self.rooms_about(runner, id, None, BACK_MAX);
-            let ways = [
-                (AS_THEY_ARE, false),
-                (EVERY_FIVE, false),
-                (EVERY_FIVE, true),
-            ];
-            let out = |how| way_out(runner, town, id, at, &taken, how, |_| true);
-            let Some(to) = ways.into_iter().find_map(out) else {
+            let queue = Cell::new(None);
+            let how = (EVERY_FIVE, Some(&queue));
+            let out = way_out(runner, town, id, at, &taken, how, |_| true);
+            let Some(to) = out.or(queue.get()) else {
                 continue;
             };
             let Some((node, from, to)) = self.led_along(runner, (who, order, speed), id, vec![to])
