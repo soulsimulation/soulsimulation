@@ -100,9 +100,10 @@ ready().catch(() => null);
  *  bundles written since, and one just after a read ahead asks nothing again. */
 const days = dayKeeper((day: number, base: URL): Promise<DayIndex | null> => get(new URL(dayIndexKey(day), base)).then((b) => b && dayIndexOf(decode(b) as Map<number, unknown>)), Date.now);
 /** An older copy of today's does when it names a bundle that starts after `at`: the one that holds `at` is whole then. */
-const dayIndex = (base: URL, day: number, today: number, at: number) => {
-  const old = day === today ? days.kept(day, (ix) => (ix?.at(-1)?.[0] ?? -Infinity) > at) : undefined;
-  return old ? Promise.resolve(old) : days(day, today, base);
+const dayIndex = async (base: URL, day: number, today: number, at: number) => {
+  const old = day === today ? days.kept(day, (ix) => (ix?.at(-1)?.[0] ?? -Infinity) > at) : undefined, ix = old ?? await days(day, today, base);
+  if (ix?.unsure) days.forget(day); // #12168: it is written again as the world makes that day again
+  return ix;
 };
 /** #3358: the stored bytes of the bundles read last (a bundle's key names it for good), so a bundle read ahead, or
  *  read by the seek before, is not fetched again. A failed read is not kept. `from` to `to`: the moments it is read for;

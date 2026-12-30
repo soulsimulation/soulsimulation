@@ -1570,6 +1570,12 @@ pub struct Shelf<S: Store> {
     /// #8939: the bundle objects a start found that this run has not made again. Once the run has passed a window it did
     /// not make, its object is gone from its day's index and the store ([`Shelf::drop_stale`]).
     stale: BTreeMap<String, Found>,
+    /// #12168: where the newest bundle that a start found begins, how far this run has come, whether it is still making
+    /// again what was there ([`Archiver::catching_up`]), and the days whose stored index says so.
+    newest_found: Option<i64>,
+    reached: Option<i64>,
+    catching: bool,
+    unsure: BTreeSet<i64>,
     /// The files of large grounds in the store, by key, once it was asked for them.
     grounds: Option<BTreeSet<String>>,
     /// #10267: the bundles under their hash that a newer one of the same minute took the place of ([`Shelf::let_go`]).
@@ -1596,6 +1602,10 @@ impl<S: Store> Shelf<S> {
             found: 0,
             based: false,
             stale: BTreeMap::new(),
+            newest_found: None,
+            reached: None,
+            catching: false,
+            unsure: BTreeSet::new(),
             grounds: None,
             older: BTreeMap::new(),
             kept: thin::Kept::new(i64::MIN),
@@ -1615,6 +1625,103 @@ impl<S: Store> Shelf<S> {
                 Some((key, Found { start, tag }))
             })
             .collect())
+    }
+
+    /// #8939: notes every bundle that is there now, for the remake that begins ([`Shelf::drop_stale`]).
+    fn find_bundles(&mut self) -> R<()> {
+        self.stale = self.bundle_objects()?;
+        self.newest_found = self.stale.values().map(|f| f.start).max();
+        Ok(())
+    }
+
+    /// #12168: the times of the index `ix` that its rows may not tell of yet, while the run makes again what was there: from
+    /// each minute the store has and no row names to the next row, until the run has passed it; and from the last row of
+    /// the last day on, for a world that was killed had more to save than it had saved.
+    fn unsure_of(&self, ix: &DayIndex) -> Vec<(i64, Option<i64>)> {
+        if !self.catching {
+            return Vec::new();
+        }
+        let named: BTreeSet<i64> = ix.bundles.iter().map(|(start, _, _)| *start).collect();
+        let passed = |start: i64| {
+            self.reached
+                .is_some_and(|r| start.saturating_add(WINDOW) <= r)
+        };
+        let of_day = format!("{}bundles/{:08}/", self.prefix, ix.day);
+        let there = self.stale.range(of_day.clone()..);
+        let there = there.take_while(|(key, _)| key.starts_with(&of_day));
+        let mut lacks: BTreeSet<i64> = there
+            .map(|(_, found)| found.start)
+            .filter(|s| !named.contains(s) && !passed(*s) && !self.thins(*s))
+            .collect();
+        let last_day = self.newest_found.max(self.reached).map(day_of);
+        if last_day == Some(ix.day) {
+            lacks.extend(named.last());
+        }
+        let mut out: Vec<(i64, Option<i64>)> = Vec::new();
+        for from in lacks {
+            let to = named.range(from.saturating_add(1)..).next().copied();
+            if out.last().is_none_or(|(_, before)| *before != to) {
+                out.push((from, to));
+            }
+        }
+        out
+    }
+
+    /// #12168: the run begins to make again what was there: each day's index says from now on which times it may not tell
+    /// of yet. One read for each day, and a write only where that says something new.
+    fn catching_up(&mut self) -> R<()> {
+        if self.newest_found.is_none() {
+            return Ok(());
+        }
+        self.catching = true;
+        let days = self.stale.values().map(|f| f.start);
+        let days: BTreeSet<i64> = days.chain(self.newest_found).map(day_of).collect();
+        for day in days {
+            self.say_unsure(day)?;
+        }
+        Ok(())
+    }
+
+    /// #12168: the run has taken all that the world had saved: no index is unsure of anything any more. Whether it was
+    /// catching up until now.
+    fn caught_up(&mut self) -> R<bool> {
+        let was = std::mem::take(&mut self.catching);
+        for day in std::mem::take(&mut self.unsure) {
+            self.say_unsure(day)?;
+        }
+        Ok(was)
+    }
+
+    /// Writes the stored index of `day` again where what it is unsure of has changed. One that cannot be read is left to the
+    /// run, which writes it over.
+    fn say_unsure(&mut self, day: i64) -> R<()> {
+        if self.day.as_ref().is_some_and(|(ix, _)| ix.day == day) {
+            return self.write_index();
+        }
+        let key = self.index_key(day);
+        let stored = self.store.get(&key)?;
+        let etag = stored.as_ref().map(|o| o.etag.clone());
+        let read = stored.map(|o| DayIndex::read(&o.bytes)).transpose();
+        let Ok(was) = read else { return Ok(()) };
+        let mut ix = was.unwrap_or_else(|| DayIndex {
+            day,
+            ..DayIndex::default()
+        });
+        let unsure = self.unsure_of(&ix);
+        self.notes_unsure(day, &unsure);
+        if ix.unsure != unsure {
+            ix.unsure = unsure;
+            put(&self.store, &key, &ix.to_bytes()?, etag.as_deref())?;
+            self.writes.indexes += 1;
+        }
+        Ok(())
+    }
+
+    fn notes_unsure(&mut self, day: i64, unsure: &[(i64, Option<i64>)]) {
+        match unsure {
+            [] => self.unsure.remove(&day),
+            _ => self.unsure.insert(day),
+        };
     }
 
     /// #10267: removes the older copies of open minutes that the stored index has not named for `grace` at `now` (the
@@ -1752,10 +1859,13 @@ impl<S: Store> Shelf<S> {
             return Ok(());
         };
         let key = self.index_key(day);
+        let unsure = (self.day.as_ref()).map_or(Vec::new(), |(ix, _)| self.unsure_of(ix));
+        self.notes_unsure(day, &unsure);
         let Some((ix, etag)) = &mut self.day else {
             return Ok(());
         };
         ix.thinned = self.kept.thinned(day);
+        ix.unsure = unsure;
         let e = put(&self.store, &key, &ix.to_bytes()?, etag.as_deref())?;
         self.writes.indexes += 1;
         if let Some((_, etag)) = &mut self.day {
@@ -1875,11 +1985,7 @@ impl<S: Store> Shelf<S> {
             self.day = None;
         }
         if self.day.is_none() {
-            let existing = if self.based {
-                self.store.get(&self.index_key(day))?
-            } else {
-                None
-            };
+            let existing = self.store.get(&self.index_key(day))?;
             // The empty index written ahead for this day is written over by its ETag.
             let ahead = self
                 .ahead
@@ -1887,7 +1993,16 @@ impl<S: Store> Shelf<S> {
                 .filter(|(d, _)| *d == day)
                 .and_then(|(_, e)| e.clone());
             self.day = Some(match existing {
-                Some(object) => (DayIndex::read(&object.bytes)?, Some(object.etag)),
+                Some(object) if self.based => (DayIndex::read(&object.bytes)?, Some(object.etag)),
+                // #12168: a remake goes on from the rows that are there, each until it is made again or the run has passed
+                // it ([`Shelf::drop_stale`]): begun empty, a day's index named an older minute than the one asked for until
+                // the remake had come to it. One that cannot be read is written over.
+                Some(object) => {
+                    let mut ix = DayIndex::read(&object.bytes).unwrap_or_default();
+                    ix.day = day;
+                    ix.bundles.retain(|(_, k, _)| self.stale.contains_key(k));
+                    (ix, Some(object.etag))
+                }
                 None => (
                     DayIndex {
                         day,
@@ -1910,9 +2025,7 @@ impl<S: Store> Shelf<S> {
         }
         ix.bundles.retain(|(s, _, _)| *s != start);
         ix.bundles.push((start, key, hash));
-        if self.based {
-            ix.bundles.sort_by_key(|(start, _, _)| *start);
-        }
+        ix.bundles.sort_by_key(|(start, _, _)| *start);
         Ok(())
     }
 
@@ -1961,7 +2074,7 @@ impl<S: Store + Clone> Archiver<S> {
             .collect();
         let mut shelf = Shelf::new(store.clone(), prefix);
         shelf.read_mark()?;
-        shelf.stale = shelf.bundle_objects()?;
+        shelf.find_bundles()?;
         Ok(Archiver {
             packer: Packer::open(store, prefix, header.stored(), root, kind.clone())?,
             shelf,
@@ -2134,7 +2247,7 @@ impl<S: Store> Archiver<S> {
         let mut indexer = Indexer::new(redactions, self.closed.clone());
         let mut past = past::PastUploads::of_base(bundler.world());
         // #8939: every bundle there now, which a window this remake does not write again leaves.
-        self.shelf.stale = self.shelf.bundle_objects()?;
+        self.shelf.find_bundles()?;
         self.shelf.made_again();
         let mut reached = None;
         // #7722: each bundle is written as it is made, under its content hash, and only its row is kept; no index names
@@ -2281,9 +2394,21 @@ impl<S: Store> Archiver<S> {
         }
         Ok(())
     }
+    /// #12168: from here to [`Archiver::caught_up`] the parts fed are those the world had saved before it started: each
+    /// day's index says which times it may not tell of yet, and no open minute is published.
+    pub fn catching_up(&mut self) -> R<()> {
+        self.shelf.catching_up()
+    }
+    /// Every part that the world had saved before it started is fed; whether there was any to make again.
+    pub fn caught_up(&mut self) -> R<bool> {
+        self.shelf.caught_up()
+    }
     /// Publish the existing open public window/index without inventing effects or forcing a private packing cut.
     pub fn publish_open(&mut self) -> R<()> {
-        if let Some(bundle) = self.bundler.open_bundle()? {
+        // #12168: half made, a minute of the last run would take the place of the whole one.
+        if !self.shelf.catching
+            && let Some(bundle) = self.bundler.open_bundle()?
+        {
             self.take_files(bundle.start)?;
             self.shelf.put_open(&bundle)?;
         }
@@ -2348,6 +2473,7 @@ impl<S: Store> Archiver<S> {
         self.past.feed(&part.effects);
         let at = part.effects.iter().map(|e| e.envelope.at).max();
         self.reached = self.reached.max(at).or(Some(i64::MIN));
+        self.shelf.reached = self.reached;
         let unseen = self.indexer.unseen(&part.effects, self.bundler.world());
         let bundles = if self.bundler.based.is_some() {
             self.bundler.feed_based(&self.header, n, bytes)?
@@ -2402,6 +2528,7 @@ impl<S: Store> Archiver<S> {
     /// Closes what is open: the object, the window and the day's index.
     pub fn flush(&mut self) -> R<()> {
         self.packer.flush()?;
+        self.caught_up()?;
         if let Some(b) = self.bundler.finish()? {
             self.take_files(b.start)?;
             self.shelf.put(&b)?;
@@ -2836,6 +2963,10 @@ pub fn seek<S: Store>(store: &S, prefix: &str, header: &Header, at: i64) -> R<Se
         keys.push(k);
         bytes += o.bytes.len() as u64;
         let ix = DayIndex::read(&o.bytes)?;
+        if !ix.tells_of(at) {
+            let still = format!("the start has not made the minute of {at} µs again yet");
+            return refuse("history-not-yet", still);
+        }
         let Some((_, key, hash)) = replica::history::seek::nearest(&ix, at) else {
             continue;
         };

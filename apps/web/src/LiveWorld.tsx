@@ -13,6 +13,7 @@ import { bodyMove, carry, carryPoint, rideOf } from './v2-engine/carried-body.ts
 import { TICK_US } from './v2-engine/takes.ts';
 import { aimAt, installCapture, wideOf, type CaptureNode } from './v2-engine/capture.ts';
 import { mayListOpening, momentTick, openingGivesUp, seekTick } from './v2-engine/moment-link.ts';
+import { NOT_YET_SAID, awaitMoment, notYet } from './v2-engine/not-yet.ts';
 import {WorldAuthoredBoundaries} from './WorldAuthoredBoundaries.ts';
 import {WorldTouchFree} from './touch/WorldTouchFree.ts';
 import {SoulSwipe,swipeStep,soulRing,interestScores} from './touch/soul-swipe.ts';
@@ -1735,6 +1736,7 @@ if(entityBatchEnabled&&entityLayer.active&&entityLayer.freezeSettled)entityLayer
     const ctl = new AbortController();
     seeking.current = ctl;
     setLoading(true); setNote(null);
+    let waits = false;
     try {
       const { from, to: whole } = rewindWindow(tick, 1 / dts);
       // A moved world's past is read a bundle at a time, each the world whole (Eden on soul.game: about 1.8 MB for a
@@ -1748,12 +1750,15 @@ if(entityBatchEnabled&&entityLayer.active&&entityLayer.freezeSettled)entityLayer
       past.current = { tick: Math.max(got[0].fromTick, Math.min(got.at(-1)!.toTick, tick)), playing: cur?.playing ?? true, chunks: got, extending: false, retryAt: 0, ended: false };
       setMode('past');
       if (got[0].fromTick > tick + 5 / dts) setNote('The recording starts later than that, so this is the earliest moment kept.');
-    } catch {
+    } catch (e) {
       ungive();
-      if (!ctl.signal.aborted) setNote('That moment could not be loaded. Check the connection and try again.');
+      if (!ctl.signal.aborted) setNote(notYet(e) ? NOT_YET_SAID : 'That moment could not be loaded. Check the connection and try again.');
+      // #12168: the picture and the clock stay as they are until the moment is there; another seek or Live ends the wait
+      if (notYet(e) && !ctl.signal.aborted) waits = true;
     } finally {
-      if (seeking.current === ctl) { seeking.current = null; setLoading(false); setDraft(null); }
+      if (seeking.current === ctl) { if (!waits) seeking.current = null; setLoading(false); setDraft(null); }
     }
+    if (waits) awaitMoment(() => fetchChunks(tick, tick + 1 / dts, 1, ctl.signal, at), async () => { const before = past.current; await seek(wanted, knownNow); return past.current !== before; }, ctl.signal);
   };
   const commit = (v: number) => { if (commitTimer.current) clearTimeout(commitTimer.current); commitTimer.current = null; void seek(v); };
   const onSlide = (v: number) => {

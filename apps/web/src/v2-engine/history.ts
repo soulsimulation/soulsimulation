@@ -17,6 +17,7 @@ import { facingAt, facingKey, keepPlaces, placeAt, seatKey } from './course-samp
 import { ringTurn, setPastTurns, type SeatTurn } from './seat-turns.ts';
 import type { GesturesAt } from './history-nodes.ts';
 import { DAY_US, dayIndexKey, headerKey, yearCountsKey } from './history-keys.ts';
+import { notYet } from './not-yet.ts';
 import { once } from './history-keep.ts';
 import { keepHistory, v2History } from './history-now.ts';
 import { groundTime } from './ground-time.ts';
@@ -221,9 +222,11 @@ export class V2History {
     while (at < endUs + STEP_US && got.size < limit) {
       if (signal?.aborted) throw new Error('aborted');
       // K3: a window that begins before the world's first moment (a link to its first minute) is read from that moment
-      const s: Seeked = read ?? await this.seek(at, now, last, signal).catch(async (e) => { const f = first ? await this.first(endUs).catch(() => null) : null; if (f === null || f <= at) throw e; at = f; return this.seek(f, now, last, signal); });
+      const s: Seeked = read ?? await this.seek(at, now, last, signal).catch(async (e) => { const f = first && !notYet(e) ? await this.first(endUs).catch(() => null) : null; if (f === null || f <= at) throw e; at = f; return this.seek(f, now, last, signal); });
       // #10161: a bundle the window goes on into is read before this one is played: who walks at this one's end takes the next step in it
-      read = s.next !== null && s.next > at && s.next < last && !signal?.aborted ? await this.seek(s.next, now, last, signal) : null;
+      // #12168: what comes next may not be there yet: the window ends before it
+      const goesOn = s.next !== null && s.next > at && s.next < last && !signal?.aborted;
+      read = goesOn ? await this.seek(s.next!, now, last, signal).catch((e) => { if (notYet(e)) return null; throw e; }) : null;
       // the bundle's time, and the quiet after it until the next bundle: a world with no records writes no bundle, so
       // past the newest one (no next yet) the world is as that bundle left it, and a minute ago is played from there
       const until = Math.min(s.next ?? Infinity, endUs + 2 * STEP_US);
@@ -242,7 +245,7 @@ export class V2History {
         take();
       }
       next = s.next;
-      if (s.next === null || s.next <= at) break;
+      if (s.next === null || s.next <= at || (goesOn && !read)) break;
       at = s.next;
     }
     // K3: a window in a gap (the world was stopped, or before its first served moment) has no chunks: the window as

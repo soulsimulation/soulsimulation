@@ -258,6 +258,8 @@ impl<S: Store> Shelf<S> {
         let mut now = without(&was);
         if now != was {
             now.thinned = self.kept.thinned(day);
+            now.unsure = self.unsure_of(&now);
+            self.notes_unsure(day, &now.unsure);
             put(&self.store, &key, &now.to_bytes()?, Some(&old.etag))?;
             self.writes.indexes += 1;
         }

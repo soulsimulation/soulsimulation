@@ -294,9 +294,18 @@ pub struct DayIndex {
     /// Before this world time only the first minute of each hour is kept (#10378): the day has more than these rows say.
     /// None: a minute without a row is one in which nothing happened.
     pub thinned: Option<i64>,
+    /// While a start makes the history again (#12168): the times, each from a world time to one or on without an end, whose
+    /// minutes these rows may lack still. The last row before such a time is not what the world was like then.
+    pub unsure: Vec<(i64, Option<i64>)>,
 }
 
 impl DayIndex {
+    /// Whether the rows may be gone by for `at` (#12168).
+    pub fn tells_of(&self, at: i64) -> bool {
+        let mut unsure = self.unsure.iter();
+        !unsure.any(|(from, to)| *from <= at && to.is_none_or(|to| at < to))
+    }
+
     pub fn to_bytes(&self) -> R<Vec<u8>> {
         let rows = self
             .bundles
@@ -315,6 +324,13 @@ impl DayIndex {
             (3, Value::Array(rows)),
         ]);
         index.extend(self.thinned.map(|at| (4, int(at))));
+        if !self.unsure.is_empty() {
+            let times = self.unsure.iter();
+            let times = times.map(|(from, to)| {
+                Value::Array(std::iter::once(*from).chain(*to).map(int).collect())
+            });
+            index.insert(6, Value::Array(times.collect()));
+        }
         enc(&Value::Map(index))
     }
 
@@ -322,7 +338,7 @@ impl DayIndex {
         fn bad<T>() -> R<T> {
             refuse(
                 "history-bad",
-                "a day index is {1: format, 2: day, 3: rows, 4: thinned}",
+                "a day index is {1: format, 2: day, 3: rows, 4: thinned, 6: unsure}",
             )
         }
         let Value::Map(m) = dec(bytes)? else {
@@ -337,7 +353,21 @@ impl DayIndex {
             day: read_int(day, "a day")?,
             bundles: Vec::new(),
             thinned: m.get(&4).map(|at| read_int(at, "a time")).transpose()?,
+            unsure: Vec::new(),
         };
+        if let Some(times) = m.get(&6) {
+            let Value::Array(times) = times else {
+                return bad();
+            };
+            for t in times {
+                let Value::Array(t) = t else { return bad() };
+                out.unsure.push(match t.as_slice() {
+                    [from] => (read_int(from, "a time")?, None),
+                    [from, to] => (read_int(from, "a time")?, Some(read_int(to, "a time")?)),
+                    _ => return bad(),
+                });
+            }
+        }
         for r in rows {
             let Value::Array(r) = r else { return bad() };
             let [s, Value::Bytes(k), Value::Bytes(h)] = r.as_slice() else {

@@ -1,0 +1,289 @@
+//! #12168: a world that starts makes its public history again from its first record. Until it is through, what the days'
+//! indexes answer for a moment is what they answered before, or they say that they may not tell of it yet: never an older
+//! minute as if it were the one asked for.
+
+use archive::Archiver;
+use archive::script;
+use directoryd::directory::store::{Memory, Object, Store, Tag, When, md5};
+use replica::effects::Header;
+use replica::encode::Name;
+use replica::history::DayIndex;
+use replica::ids::Id;
+use std::cell::RefCell;
+use std::collections::BTreeMap;
+use std::rc::Rc;
+
+const PREFIX: &str = "worlds/test/";
+const INDEX: &str = "worlds/test/bundles/00000000/index";
+const SECOND: i64 = 1_000_000;
+const MINUTE: i64 = 60 * SECOND;
+/// The minutes of the world's day: a step each 20 s, but for five still minutes in each fifty.
+const MINUTES: i64 = 500;
+
+/// A store that answers as a served world's does: its list says each object's MD5, and a public object that has no hash
+/// in its key is written over.
+#[derive(Default)]
+struct Served(Memory);
+
+impl Store for Served {
+    fn get(&self, key: &str) -> archive::R<Option<Object>> {
+        self.0.get(key)
+    }
+    fn put(&self, key: &str, bytes: &[u8], when: When) -> archive::R<String> {
+        match self.0.put(key, bytes, when) {
+            Err(e)
+                if e.name == "precondition-failed"
+                    && when == When::Absent
+                    && !key.contains("/archive/")
+                    && !key.contains('-') =>
+            {
+                let there = self.0.get(key)?.expect("it is there");
+                self.0.put(key, bytes, When::Is(&there.etag))
+            }
+            done => done,
+        }
+    }
+    fn list(&self, prefix: &str) -> archive::R<Vec<String>> {
+        self.0.list(prefix)
+    }
+    fn listed(&self, prefix: &str) -> archive::R<Vec<(String, Tag)>> {
+        let one = |k: String| {
+            let bytes = self.0.get(&k)?.expect("listed").bytes;
+            Ok((k, Tag(Some((bytes.len() as u64, md5(&bytes))))))
+        };
+        self.0.list(prefix)?.into_iter().map(one).collect()
+    }
+    fn delete(&self, key: &str) -> archive::R<()> {
+        self.0.delete(key)
+    }
+}
+
+struct World {
+    header: Header,
+    root: Id,
+    kind: Name,
+    parts: Vec<Vec<u8>>,
+}
+
+impl World {
+    fn new() -> World {
+        let made = Rc::new(RefCell::new(Vec::<Vec<u8>>::new()));
+        let logged = Rc::clone(&made);
+        let logger = Box::new(move |b: &[u8]| logged.borrow_mut().push(b.to_vec()));
+        let mut w = script::world(1, 2, Some(logger));
+        let steps = 0..MINUTES as u64 * 3;
+        for t in steps.filter(|t| !(40..45).contains(&(t / 3 % 50))) {
+            script::tick(&mut w, t * 400, 2, 30 * 400);
+        }
+        let node = w.tree.node(w.tree.root()).expect("a root");
+        let parts = made.borrow().clone();
+        World {
+            header: w.header.clone(),
+            root: node.id(),
+            kind: node.kind().clone(),
+            parts,
+        }
+    }
+
+    fn open<'a>(&self, store: &'a Served) -> Archiver<&'a Served> {
+        Archiver::open(store, PREFIX, &self.header, self.root, self.kind.clone()).expect("opens")
+    }
+
+    /// The history of a run on an empty store that took the first `parts` parts and was ended in order.
+    fn saved(&self, parts: usize) -> Served {
+        let store = Served::default();
+        let mut a = self.open(&store);
+        for (n, p) in self.parts[..parts].iter().enumerate() {
+            a.push(n as u64, p.clone()).unwrap();
+        }
+        a.flush().unwrap();
+        store
+    }
+
+    /// The world starts on `store` and makes its history again, as it is served, up to part `to`. After every part, what the
+    /// day's index answers for any moment is what `truth` answers, or it says that it may not tell of it; how many
+    /// moments it was unsure of, by part.
+    fn starts(&self, store: &Served, to: usize, truth: &DayIndex) -> Vec<usize> {
+        let mut a = self.open(store);
+        a.catching_up().unwrap();
+        let mut unsure = vec![says(&index(store), truth)];
+        for (n, p) in self.parts[..to].iter().enumerate() {
+            a.push(n as u64, p.clone()).unwrap();
+            // Published now and then, between two steps of one minute too.
+            if n % 7 == 0 {
+                a.publish_open().unwrap();
+            }
+            unsure.push(says(&index(store), truth));
+        }
+        if to == self.parts.len() {
+            assert!(a.caught_up().unwrap());
+            a.flush().unwrap();
+            assert_eq!(index(store).unsure, []);
+        }
+        unsure
+    }
+
+    /// [`World::starts`], its answers on the way not asked.
+    fn starts_unasked(&self, store: &Served) {
+        let mut a = self.open(store);
+        a.catching_up().unwrap();
+        for (n, p) in self.parts.iter().enumerate() {
+            a.push(n as u64, p.clone()).unwrap();
+            a.publish_open().unwrap();
+        }
+        a.caught_up().unwrap();
+        a.flush().unwrap();
+    }
+}
+
+fn index(store: &Served) -> DayIndex {
+    DayIndex::read(&store.get(INDEX).unwrap().expect("the day's index").bytes).unwrap()
+}
+
+/// The minute a reader takes for `at`: the last that starts at or before it.
+fn minute(ix: &DayIndex, at: i64) -> Option<(i64, &str)> {
+    let mut rows = ix.bundles.iter().rev();
+    let row = rows.find(|(start, _, _)| *start <= at);
+    row.map(|(start, key, _)| (*start, key.as_str()))
+}
+
+/// Every half minute of the day asked of `ix`; how many it is unsure of.
+fn says(ix: &DayIndex, truth: &DayIndex) -> usize {
+    let mut unsure = 0;
+    for at in (0..MINUTES * 2).map(|n| n * MINUTE / 2) {
+        if !ix.tells_of(at) {
+            unsure += 1;
+        } else {
+            let minutes = at / MINUTE;
+            assert_eq!(minute(ix, at), minute(truth, at), "at minute {minutes}");
+        }
+    }
+    unsure
+}
+
+fn public(store: &Served) -> BTreeMap<String, Vec<u8>> {
+    let keys = store.list(PREFIX).unwrap().into_iter();
+    let keys = keys.filter(|k| !k.starts_with(&format!("{PREFIX}archive/")));
+    keys.map(|k| (k.clone(), store.get(&k).unwrap().unwrap().bytes))
+        .collect()
+}
+
+#[test]
+fn i12168_a_day_of_500_minutes_answers_as_before_all_through_a_start() {
+    let w = World::new();
+    let store = w.saved(w.parts.len());
+    let (truth, whole) = (index(&store), public(&store));
+    assert_eq!(truth.bundles.len(), 450);
+
+    // Stopped half way, and started again.
+    for to in [w.parts.len() / 3, w.parts.len() / 2, w.parts.len()] {
+        let unsure = w.starts(&store, to, &truth);
+        assert!(unsure.iter().all(|n| *n <= 2), "only of the last minute");
+    }
+    assert!(
+        public(&store) == whole,
+        "as a run on an empty store leaves it"
+    );
+}
+
+/// The world's store with the day's index `bytes`, just as a start has marked it.
+fn short_store(w: &World, bytes: &[u8]) -> Served {
+    let store = w.saved(w.parts.len());
+    store.put(INDEX, bytes, When::Absent).unwrap();
+    w.open(&store).catching_up().unwrap();
+    store
+}
+
+/// What an older engine left when it was stopped before it was through: a list that names the first minutes only.
+#[test]
+fn i12168_a_list_cut_short_says_what_it_may_not_tell_of() {
+    let w = World::new();
+    let store = w.saved(w.parts.len());
+    let (truth, whole) = (index(&store), public(&store));
+    let mut short = truth.clone();
+    short.bundles.truncate(100);
+    let etag = store.get(INDEX).unwrap().unwrap().etag;
+    let bytes = short.to_bytes().unwrap();
+    store.put(INDEX, &bytes, When::Is(&etag)).unwrap();
+
+    let unsure = w.starts(&store, w.parts.len(), &truth);
+    // From the last minute it names on: that one may be half made.
+    let after = truth.bundles[99].0;
+    let asked = archive::seek(
+        &short_store(&w, &bytes),
+        PREFIX,
+        &w.header,
+        after + 5 * MINUTE,
+    );
+    assert_eq!(asked.err().map(|e| e.name), Some("history-not-yet"));
+    assert_eq!(unsure[0] as i64, MINUTES * 2 - after / (MINUTE / 2));
+    assert!(unsure.windows(2).all(|n| n[1] <= n[0]), "ever fewer");
+    // The last record taken, the start not yet through: the last minute it names and the one still open.
+    let last = *unsure.last().unwrap();
+    assert!(last <= 4, "unsure of {last} half minutes at the end");
+    assert!(public(&store) == whole);
+}
+
+/// A world that was killed: its log goes on after what it had saved, its last minute there half made.
+#[test]
+fn i12168_what_a_killed_world_had_not_saved_is_not_told_as_still() {
+    let w = World::new();
+    let truth = index(&w.saved(w.parts.len()));
+    let store = Served::default();
+    let mut a = w.open(&store);
+    let to = w.parts.len() * 2 / 3;
+    for (n, p) in w.parts[..to].iter().enumerate() {
+        a.push(n as u64, p.clone()).unwrap();
+    }
+    a.publish_open().unwrap();
+    drop(a);
+
+    let unsure = w.starts(&store, w.parts.len(), &truth);
+    assert!(
+        unsure[0] > 300,
+        "all from its last minute on: {}",
+        unsure[0]
+    );
+    assert_eq!(index(&store).bundles, truth.bundles);
+}
+
+/// The minutes made again are published while one is half made: the whole one of the last run keeps its place.
+#[test]
+fn i12168_a_minute_half_made_again_never_takes_the_place_of_the_whole_one() {
+    let w = World::new();
+    let store = w.saved(w.parts.len());
+    let truth = index(&store);
+    let mut a = w.open(&store);
+    a.catching_up().unwrap();
+    for (n, p) in w.parts.iter().enumerate() {
+        a.push(n as u64, p.clone()).unwrap();
+        a.publish_open().unwrap();
+        assert_eq!(index(&store).bundles, truth.bundles, "after part {n}");
+    }
+}
+
+/// A minute that the remake has no more (a rule changed) leaves the list and the store once the run has passed it.
+#[test]
+fn i12168_a_minute_that_is_not_made_again_still_goes() {
+    let w = World::new();
+    let store = w.saved(w.parts.len());
+    let whole = public(&store);
+    // In a still minute, by the first run's own bytes of another one.
+    let mut with = index(&store);
+    let (_, key, hash) = with.bundles[0].clone();
+    let (start, gone) = (
+        42 * MINUTE,
+        format!("{PREFIX}bundles/00000000/{:020}", 42 * MINUTE),
+    );
+    let bytes = store.get(&key).unwrap().unwrap().bytes;
+    store.put(&gone, &bytes, When::Absent).unwrap();
+    with.bundles.push((start, gone.clone(), hash));
+    with.bundles.sort();
+    let etag = store.get(INDEX).unwrap().unwrap().etag;
+    let bytes = with.to_bytes().unwrap();
+    store.put(INDEX, &bytes, When::Is(&etag)).unwrap();
+
+    w.starts_unasked(&store);
+    assert!(store.get(&gone).unwrap().is_none());
+    assert!(public(&store) == whole);
+}

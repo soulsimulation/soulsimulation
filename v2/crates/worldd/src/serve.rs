@@ -4753,6 +4753,9 @@ fn archive_parts(
     closed: &impl Fn(u64),
     last: &LastWindow,
 ) -> Result<(), Refusal> {
+    // #12168: until all that the world had saved is taken, what the past tells is still being made again.
+    a.catching_up()?;
+    let mut catching = true;
     // A log cut past part 0 feeds parts from the cut's note (#6761): the public history is first brought there from
     // the archive's closed objects, each store call tried until answered, as the parts after it are.
     if !a.is_based() && feed.cut > 0 {
@@ -4815,6 +4818,7 @@ fn archive_parts(
             if a.is_based() {
                 a.refresh_redactions(text.redactions())?;
             }
+            a.caught_up()?;
             a.publish_open()?;
             a.shelf.flush()?;
             say_left_out(&mut a);
@@ -4870,6 +4874,12 @@ fn archive_parts(
             0 => viewed.elapsed() >= VIEWS_EVERY,
             _ => feed.place.at >= feed.place.furthest,
         };
+        // One that began anew has caught up where the last one ended.
+        let again = feed.place.ended > 0 && due;
+        if catching && (again || feed.handover.taken_to().is_some()) {
+            catching = false;
+            fresh |= a.caught_up()?;
+        }
         if fresh && due {
             a.publish_open()?;
             feed.place.published();
@@ -11346,6 +11356,7 @@ mod tests {
                     .map(|(start, key)| (*start, (*key).to_owned(), [0; 32]))
                     .collect(),
                 thinned: None,
+                unsure: Vec::new(),
             }
             .to_bytes()
             .unwrap()
@@ -12015,6 +12026,7 @@ mod tests {
             day: 0,
             bundles: vec![(bundle.start, key.clone(), bundle.hash())],
             thinned: None,
+            unsure: Vec::new(),
         };
         adapter
             .put(
