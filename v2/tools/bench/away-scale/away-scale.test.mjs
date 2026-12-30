@@ -31,11 +31,11 @@ test('the stub reads the client path and the claimed wakes from the real turn pr
   const prompt = turnPrompt({ souls }, script);
   assert.deepEqual(claimedOf(prompt), { script, souls: [{ soul: 's_as0', wakeIds: ['m-1', 'm-2'] }, { soul: 's_as1', wakeIds: ['m-3'] }] });
   assert.throws(() => claimedOf('hello'), /not an away turn prompt/);
-  // the expected prompt size holds a real prompt with uuid-length ids within a tenth
+  // the expected prompt size holds a real prompt with uuid-length ids within 100 bytes, whatever the number of Souls: a tenth hid a text that had grown
   const ids = (n, k) => Array.from({ length: n }, (_, i) => ({ soul: `s_as${i}`, pending: Array.from({ length: k }, () => ({ wakeId: '0'.repeat(36) })) }));
   for (const [n, k] of [[1, 1], [20, 2], [50, 3]]) {
     const bytes = Buffer.byteLength(turnPrompt({ souls: ids(n, k) }, `/${'x'.repeat(61)}/src/cli/souls.mjs`)), exp = EXPECTED.promptBytes(n, n * k);
-    assert.ok(Math.abs(bytes - exp) / bytes < 0.1, `${n} Souls, ${k} wakes each: ${bytes} bytes against ${exp}`);
+    assert.ok(Math.abs(bytes - exp) <= 100, `${n} Souls, ${k} wakes each: ${bytes} bytes against ${exp}`);
   }
 });
 
