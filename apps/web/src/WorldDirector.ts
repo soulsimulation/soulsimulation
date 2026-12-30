@@ -172,10 +172,12 @@ export function nightSights(input: DirectorInput): Landmark[] | null {
   if (!night(input) || !allAsleep(input)) return null;
   const all = input.landmarks.filter(l => l.rank !== 2), lit = all.filter(l => l.rank === 0), of = lit.length >= LIT_ALONE ? lit : all; return of.length >= SIGHTS ? of : null;
 }
-/** Whether the views are a show by themselves with nobody awake, and a sleeper has a turn seldom and briefly: on a night with sights to go round, and (#12235) by day with so
- *  many views that none is drawn again within VIEW_APART s (drawLandmark leaves out half of them, at most the last VIEWS_BACK shown: one less lies between). */
-const VIEW_APART = 60, VIEWS_BACK = 6, viewsAlone = (i: DirectorInput) => !!nightSights(i) || (!night(i) && allAsleep(i) &&
-  i.landmarks.map(l => l.dull ? DULL_HOLD : LANDMARK_HOLD).sort((a, b) => a - b).slice(0, Math.max(0, Math.min(VIEWS_BACK, Math.floor(i.landmarks.length / 2)) - 1)).reduce((t, s) => t + s, 0) >= VIEW_APART);
+/** #12235: by day with nobody awake so many views (not dull ones) are a show by themselves too: with three one would be back within the minute. None then runs on for longer than SLEEPER_EVERY. */
+export const VIEWS_ALONE = 4;
+const dayAlone = (i: DirectorInput) => !night(i) && allAsleep(i) && i.landmarks.filter(l => !l.dull).length >= VIEWS_ALONE;
+/** Whether a sleeper has a turn seldom and briefly. */
+const viewsAlone = (i: DirectorInput) => !!nightSights(i) || dayAlone(i);
+const longestView = (i: DirectorInput) => dayAlone(i) ? SLEEPER_EVERY : QUIET_RUN;
 /** The views a night's are drawn from: those sights, else the ones with a Soul near. */
 const nightViews = (input: DirectorInput): Landmark[] => night(input) ? nightSights(input) ?? nearViews(input) : [];
 
@@ -860,12 +862,12 @@ export class WorldDirector {
   private spent(input: DirectorInput, now: number, floor: 'only' | 'away' | null): DirectorChoice | null {
     if (!this.quiet(now) || !input.landmarks.length || this.resting(input)) return null;
     const turn = this.cast ? this.castTurn(input, floor) : null; if (turn) return turn;
-    const cur = this.current; if (cur?.kind === 'landmark' && cur.key.startsWith('landmark:') && (now - this.since < (cur.landmark.dull ? DULL_HOLD : QUIET_RUN) || input.landmarks.length < 2)) return cur;
+    const cur = this.current; if (cur?.kind === 'landmark' && cur.key.startsWith('landmark:') && (now - this.since < (cur.landmark.dull ? DULL_HOLD : longestView(input)) || input.landmarks.length < 2)) return cur;
     // (#5182: at night one with a Soul near, when any has)
     let l: Landmark | null = null, at = Infinity; const near = nightViews(input);
     for (const x of near.length ? near : input.landmarks) { const t = cur?.kind === 'landmark' && cur.landmark.id === x.id ? Infinity : this.viewAt.get(x.id) ?? -Infinity; if (t < at) { at = t; l = x; } }
     if (!l || (cur && now - this.lastCut < MIN_CUT)) return cur;
-    this.recentLandmarks = [...this.recentLandmarks, l.id].slice(-VIEWS_BACK); this.viewAt.set(l.id, now); this.lastView = now;
+    this.recentLandmarks = [...this.recentLandmarks, l.id].slice(-6); this.viewAt.set(l.id, now); this.lastView = now;
     return { kind: 'landmark', key: 'landmark:' + l.id, label: l.label, score: LANDMARK_SCORE, landmark: l, since: now };
   }
   /** #11098: until when a Soul filmed alone is refused, under whatever name it was (its walk, its arrival, a look at the viewer's own). */
@@ -1371,7 +1373,7 @@ export class WorldDirector {
       // day in a world with one view, or (#11099) now and then while nobody is awake
       if (cur?.kind === 'landmark' && held >= LANDMARK_HOLD && (!allAsleep(input) || now - this.viewsFrom >= SLEEPER_EVERY && this.sleeperDue(input, now))) { const turn = this.idleTurn(input, all, floor, cur.landmark); if (turn) return turn; }
       // #6511: in the quiet world a view runs on (the tour's next move) while views have had under QUIET_SHARE
-      if (cur?.kind === 'landmark' && cur.key.startsWith('landmark:') && this.quiet(now) && held < QUIET_RUN && !cur.landmark.dull && this.viewShare(now - QUIET_WINDOW, false) < QUIET_SHARE) return cur;
+      if (cur?.kind === 'landmark' && cur.key.startsWith('landmark:') && this.quiet(now) && held < longestView(input) && !cur.landmark.dull && this.viewShare(now - QUIET_WINDOW, false) < QUIET_SHARE) return cur;
       if (this.cast && cur?.kind === 'landmark' && held >= LANDMARK_HOLD) { const turn = this.castTurn(input, floor); if (turn) return turn; }
       // (#7964: while views rest, the best Soul there is)
       return this.landmark(input, now, false) ?? this.spent(input, now, floor) ?? (this.resting(input) ? best ?? this.castTurn(input, floor) ?? all.find(c => c.key !== cur?.key) ?? cur : null);
@@ -1470,7 +1472,7 @@ export class WorldDirector {
     const l = opening ? input.landmarks[0] : drawLandmark(input, this.recentLandmarks, this.random, shown, next, quiet);
     if (!l) return null;
     if (cur && now - this.lastCut < MIN_CUT) return cur;
-    this.recentLandmarks = [...this.recentLandmarks, l.id].slice(-VIEWS_BACK); this.viewAt.set(l.id, now);
+    this.recentLandmarks = [...this.recentLandmarks, l.id].slice(-6); this.viewAt.set(l.id, now);
     this.landmarkRun = cur?.kind === 'landmark' ? this.landmarkRun + 1 : 1;
     this.lastView = now; if (next || (this.stories && this.acting)) this.viewGap = VIEW_EVERY[0] + (VIEW_EVERY[1] - VIEW_EVERY[0]) * this.random();
     return { kind: 'landmark', key: 'landmark:' + l.id, label: l.label, score: LANDMARK_SCORE, landmark: l, since: now, ...(next ? { bridge: true as const } : {}) };
