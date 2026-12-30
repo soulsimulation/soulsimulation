@@ -478,6 +478,23 @@ test('#12119: by night, everybody asleep: the lit sights, all of them; a sleeper
   assert.ok(run(new WorldDirector(3,{cast:true}),by([...dark,lit[0]]),0,120).filter(k=>k.startsWith('soul:')).length>=3);
 });
 
+// #12235: by day in a world asleep a lone sleeper had every third turn, for as long as a view.
+test('#12235: by day, everybody asleep, views enough to go round: a sleeper seldom and briefly, no view again within 60 s; with fewer views, or somebody awake, as before', () => {
+  const views=(n:number,dull=0)=>Array.from({length:n},(_,k)=>({id:'v'+k,label:'Place',p:[k*60,8,20] as const,target:[k*60,2,0] as const,rank:1,...(k<dull&&{dull:true})}));
+  const sleepers=[body('a',-120,90,'sleep'),body('b',-102,3,'sleep'),body('c',185,3,'sleep')],all=['a','b','c'];
+  const watch=(seed:number,landmarks:DirectorInput['landmarks'],bodies=sleepers,stories=false)=>{const d=new WorldDirector(seed,{cast:true,stories}),shots:{key:string;at:number;to:number}[]=[];
+    for(let t=0;t<600;t+=.25){const c=d.choose({bodies,speaking:new Map(),now:t,landmarks,daylight:.8,asleep:new Set(all),...(stories&&{stories:[]})});if(c&&shots.at(-1)?.key!==c.key)shots.push({key:c.key,at:t,to:t});if(shots.length)shots.at(-1)!.to=t+.25;}
+    return {shots,slept:shots.filter(s=>s.key.startsWith('soul:')).reduce((n,s)=>n+s.to-s.at,0),say:'seed '+seed+': '+shots.map(s=>s.key+' '+s.at).join(', ')};};
+  for(const stories of [false,true])for(let seed=1;seed<=20;seed++)for(const [n,dull] of [[12,0],[14,1],[24,1]] as const){
+    const {shots,slept,say}=watch(seed,views(n,dull),sleepers,stories);
+    assert.ok(slept>0&&slept<=600*.15,slept+' s of sleepers, '+say);assert.equal(new Set(shots.filter(s=>s.key.startsWith('soul:')).map(s=>s.key)).size,3,say);
+    shots.forEach((s,k)=>{if(s.key.startsWith('soul:'))return assert.ok(s.to-s.at<=10,say);const again=shots.slice(k+1).find(x=>x.key===s.key);assert.ok(!again||again.at-s.to>=60,say);assert.ok(s.to-s.at<=40,say);});
+  }
+  // too few views to go round for so long: a sleeper after two, as before
+  for(const v of [views(3),views(9),views(11)]){const {slept}=watch(3,v);assert.ok(slept>600*.2,v.length+' views, '+slept+' s');}
+  assert.ok(!watch(3,views(12),[...sleepers,body('up',-104,-4,'read')]).shots.some(s=>/^soul:[abc]$/.test(s.key)),'somebody awake');
+});
+
 // #11098: a Soul filmed for its walk came to rest and the director chose nothing: the page kept a dead picture until somebody moved.
 test('#11098: while somebody awake is there the director always has something to show, and holding on is no new cut', () => {
   const legs=(k:number,t:number,n:number)=>{const u=t%n<n*.4?t%n:n*.4;return [k*30+u,k*10] as const;};
