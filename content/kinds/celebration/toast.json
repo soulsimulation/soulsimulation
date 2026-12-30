@@ -471,7 +471,7 @@
         "do": "slide",
         "axis": "y",
         "at": {
-          "true": 60,
+          "true": 12,
           "false": 0
         },
         "over_us": 300000

@@ -116,7 +116,7 @@
     }
   },
   "looks": {
-    "table": [{ "part": "lid", "field": "raised", "do": "slide", "axis": "y", "at": { "true": 60, "false": 0 }, "over_us": 300000 }],
+    "table": [{ "part": "lid", "field": "raised", "do": "slide", "axis": "y", "at": { "true": 12, "false": 0 }, "over_us": 300000 }],
     "shape": {
       "round": 4,
       "shapes": [
