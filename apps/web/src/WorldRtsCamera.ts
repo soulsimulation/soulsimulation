@@ -671,6 +671,14 @@ export class WorldRtsCamera {
     const seconds=this.o.reducedMotion?.()?1e-6:lead===null?DIP_SECONDS-DIP_DARK+dark:way?flightSeconds(way.metres)+inside!.turnSeconds(way,this.heading(),to.yaw):flightSeconds(from.distanceTo(eye)),toT=eye.clone().add(off);
     this.flight={fromT:toT,toT,fromP:from,toP:eye,t:0,seconds,land:{from:{yaw:this.heading(),pitch:pitchOf(d)},to,lead:this.o.reducedMotion?.()?1:lead,via,dark,way:way??undefined,look:way?Math.max(0,inside!.gateAt(way)-LAST_LOOK/seconds):undefined}};this.markerAge=0;
   }
+  /** To a view of `place` that `choose` finds in the drawn world, while the camera is the viewer's own; Follow and Broadcast are left
+   *  alone, also when the viewer goes there before the view is found. False: not now. None found: the camera stays. */
+  flyToFound(place:THREE.Vector3,choose:(world:LandingWorld,eye:V3)=>Landing|null):boolean{
+    if(this.o.mode()!=='manual')return false;const {world,ready}=this.landingWorld(place),eye=this.camera.position.toArray();
+    const next=choosing(world,w=>{const to=choose(w,eye);return to&&{to,lead:wayThere(w,eye,to.eye)};},CHOOSE_MS,ready,CHOOSE_LIMIT);
+    this.finding=()=>{const at=next();if(!at)return;this.finding=null;if(at.chosen){this.o.takeOver();this.flyToShot(at.chosen.to,place,at.chosen.lead);}};return true;
+  }
+  private finding:(()=>void)|null=null;
   /** One frame of a landing: the eye on its way, the view its own (never aimed at a moving pivot, which whips). Through a
    *  door the eye may pass what it will turn round, so there the pivot goes along with it. */
   private stepLanding(f:NonNullable<typeof this.flight>,land:Land){
@@ -701,7 +709,7 @@ export class WorldRtsCamera {
     if(this.leftAt!==null)this.lifted+=this.camera.position.y-this.leftAt;
     if(this.flight?.land&&(this.o.mode()!=='manual'||this.written&&(this.camera.position.distanceTo(this.written.eye)>.01||this.o.controls().target.distanceTo(this.written.target)>.01)))this.flight=null;  // #10950: Follow, Broadcast, the overview or a framing took the view
     this.aimed=!!this.flight&&!this.flight.land;if(!this.flight&&this.dimmed)this.dim(1);const mode=this.o.mode();let c=this.adopt();const pivot=this.pivot;
-    let changed = false;
+    let changed = false;if(mode!=='manual')this.finding=null;else if(!this.flight)this.finding?.();
     if (mode !== 'manual') { if (this.lookActive()) this.look = { yaw: 0, pitch: 0 }; }
     else if (this.pressed && this.enabledNow() !== false) { const at = this.pressed; this.pressed = null; this.pivotAt(at.x, at.y); }  // the drag took Broadcast over
     if (this.flight) {
