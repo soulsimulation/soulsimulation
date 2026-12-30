@@ -124,7 +124,7 @@ export const OVER_HOLD = 15;
  *  framing HOLD_LIMIT seconds after the last cut gives way to something else (the planner's own 25 s fresh angle comes
  *  first). A ride takes at most RIDE_SHARE of any RIDE_WINDOW seconds of air time (so of any 10 minutes too), and is
  *  started only with room for MIN_HOLD of it. */
-export const HOLD_LIMIT = 28, RIDE_SHARE = .25, RIDE_WINDOW = 60;
+export const ACT_HOLD = 50, HOLD_LIMIT = 28, RIDE_SHARE = .25, RIDE_WINDOW = 60;
 const NEAR = 3.2, GROUP = 6, CONVERSATION_RECENT = 40, BAN_SECONDS = 40, COOLDOWN = 30;
 /** #2202: novelty decays over NOVELTY seconds; the draw is among candidates within BAND of the best priority; a place is a
  *  PLACE_CELL-metre grid cell; activity changes count as motion for MOTION_WINDOW seconds. */
@@ -482,7 +482,7 @@ export class WorldDirector {
   private wasLive = false;
   private ledgerAt: number | null = null;
   private liveSince: number | null = null;
-  reset() { this.offered = null; this.passed = { id: '', at: -Infinity }; this.over = null; this.work.clear(); this.loadedAt.clear(); this.atItAt.clear(); this.refusedFrom.clear(); this.hushed.clear(); this.breath = null; this.breathAt = -Infinity; this.scene = this.sceneOf = null; this.viewOn = -Infinity; this.thingAt = -Infinity; this.memory.clear(); this.mineAir = []; this.mineLast = null; this.mineSeen.clear(); this.lean = () => 1; this.ledger = []; this.ledgerAt = null; this.liveSince = null; this.wasLive = false; this.air = []; this.lastNow = null; this.shown.subject.clear(); this.shown.focus.clear(); this.shown.place.clear(); this.shown.type.clear(); this.noise.clear(); this.motion.clear(); this.pairs.clear(); this.current = null; this.since = -Infinity; this.started = null; this.banned.clear(); this.refusedSoul.clear(); this.cooling.clear(); this.recentLandmarks = []; this.landmarkRun = 0; this.seen.clear(); this.eventSeen.clear(); this.lastCut = this.screenCut = this.freshAt = -Infinity; this.turn = null; this.together = null; this.waited = this.away = false; this.shownAt = -Infinity; this.talkScenes = []; this.nextTalkScene = 0; this.talkRaw.clear(); this.talkBanned.clear(); this.talkCooling.clear(); this.heldTalk = null; this.soulFirst = false; this.lastView = -Infinity; this.viewGap = VIEW_EVERY[0]; this.lastLive = -Infinity; this.bridgeTo = null; this.viewAt.clear(); this.acting = false; this.actSince = null; this.viewsRest = -Infinity; }
+  reset() { this.actOn = null; this.rested.clear(); this.offered = null; this.passed = { id: '', at: -Infinity }; this.over = null; this.work.clear(); this.loadedAt.clear(); this.atItAt.clear(); this.refusedFrom.clear(); this.hushed.clear(); this.breath = null; this.breathAt = -Infinity; this.scene = this.sceneOf = null; this.viewOn = -Infinity; this.thingAt = -Infinity; this.memory.clear(); this.mineAir = []; this.mineLast = null; this.mineSeen.clear(); this.lean = () => 1; this.ledger = []; this.ledgerAt = null; this.liveSince = null; this.wasLive = false; this.air = []; this.lastNow = null; this.shown.subject.clear(); this.shown.focus.clear(); this.shown.place.clear(); this.shown.type.clear(); this.noise.clear(); this.motion.clear(); this.pairs.clear(); this.current = null; this.since = -Infinity; this.started = null; this.banned.clear(); this.refusedSoul.clear(); this.cooling.clear(); this.recentLandmarks = []; this.landmarkRun = 0; this.seen.clear(); this.eventSeen.clear(); this.lastCut = this.screenCut = this.freshAt = -Infinity; this.turn = null; this.together = null; this.waited = this.away = false; this.shownAt = -Infinity; this.talkScenes = []; this.nextTalkScene = 0; this.talkRaw.clear(); this.talkBanned.clear(); this.talkCooling.clear(); this.heldTalk = null; this.soulFirst = false; this.lastView = -Infinity; this.viewGap = VIEW_EVERY[0]; this.lastLive = -Infinity; this.bridgeTo = null; this.viewAt.clear(); this.acting = false; this.actSince = null; this.viewsRest = -Infinity; }
   /** The solver could only frame this choice small or not at all: leave it alone for a while. `atOnce` (#7924): the shot
    *  on screen has had nothing to see for a while: it is left at once, not held to MIN_CUT after its cut. */
   reject(key: string, now: number, atOnce = false) {
@@ -625,7 +625,7 @@ export class WorldDirector {
     for (const c of all) if (EVENT.test(c.key)) { const e = this.eventSeen.get(c.key); if (!e || now - e[1] > 5) this.eventSeen.set(c.key, [now, now]); else e[1] = now; }
     this.together = this.togetherOn(now, all);
     const offered = [...all];
-    if (this.cast) this.share(input, all);
+    if (this.cast) { this.share(input, all); this.restActs(input, all); }
     this.quietThere = this.cast && offered.some(c => this.silent(input, c));
     for (const [id, until] of this.hushed) if (until <= now) this.hushed.delete(id);
     // (one of the silent refused is all of them left: the next at the same table is no other scene)
@@ -753,6 +753,18 @@ export class WorldDirector {
     this.current = own ? { ...own, focus: own.members.includes(cur.focus) ? cur.focus : own.focus } : null;
     this.since = input.now - MAX_HOLD; this.rememberTalk();
   }
+  /** #12191 (`cast` only): Souls together, whatever they do, are left after ACT_HOLD s on screen and then rest for as long as they were shown: never
+   *  more than half the time, while anybody else is at something (a ride has its own share). */
+  private restActs(input: DirectorInput, all: SubjectChoice[]) {
+    if (this.stories) return;
+    const now = input.now, cur = this.current, on = cur?.kind === 'subjects' && cur.tier === 1 ? cur.key : null;
+    if (this.actOn && this.actOn.key !== on) { this.rested.set(this.actOn.key, now + now - this.actOn.from); this.actOn = null; }
+    if (on) this.actOn ??= { key: on, from: now };
+    for (const [k, until] of this.rested) if (until <= now || k === on) this.rested.delete(k);
+    const out = (c: SubjectChoice) => this.rested.has(c.key) || c.key === on && now - this.actOn!.from >= ACT_HOLD, of = new Set(all.filter(out).flatMap(c => c.members));
+    if (of.size && all.some(c => !out(c) && !c.key.startsWith('ride:') && this.atItAt.has(c.focus) && !of.has(c.focus))) all.splice(0, all.length, ...all.filter(c => !out(c)));
+  }
+  private actOn: { key: string; from: number } | null = null; private rested = new Map<string, number>();
   /** #5708 (`cast` only): a ride's air time. The time since the last call counts for a ride when the choice on screen
    *  is a rider; a ride is then dropped from `all` once it has had RIDE_SHARE of the last RIDE_WINDOW seconds, and not
    *  started without room for MIN_HOLD more. One attraction for every ride: stricter than one per carrier. */

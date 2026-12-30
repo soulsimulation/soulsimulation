@@ -987,3 +987,13 @@ test('#12191: more than fit are at one act: every shot has those not seen for lo
   assert.equal(dance.seen,20);assert.equal(dance.changed,0,'nobody is exchanged while they are on screen');
   assert.equal(lecture.seen,20);assert.equal(lecture.with0,lecture.shots);assert.deepEqual(meal.keys,['game:x']);
 });
+test('#12191: Souls together get half the time at most and 50 s at a stretch while anybody else is at something, whatever they do and however many new pictures of them there are; with nobody else the camera stays', () => {
+  const run = (activity: string, others: number) => { let share = 0, longest = 0; const d = new WorldDirector(1, { cast: true }); let from = 0;
+    for (let t = 0; t < 900; t += .25) {
+      const bodies = [...[0, 1, 2].map((k) => ({ id: 'abc'[k]!, p: [97 + k * 1.5, 0, 58], activity, acts: true, together: 'one' })), ...['read', 'paint', 'build', 'garden'].slice(0, others).map((a, i) => ({ id: 'other' + i, p: [20 + i * 25, 0, 0], activity: a, acts: true }))];
+      const c = d.choose({ bodies, speaking: new Map(), now: 1000 + t, landmarks: [{ id: 'v', label: 'v', p: [0, 20, 90], target: [0, 0, 60] }] } as unknown as Parameters<WorldDirector['choose']>[0]);
+      if (c?.kind === 'subjects' && c.members.includes('a')) { share += .25 / 900; longest = Math.max(longest, t - from); if ((t - from) % 9 === 0) d.noteFresh(1000 + t); } else from = t; }
+    return { share, longest }; };
+  for (const activity of ['dance', 'play-music', 'own-loop:3']) { const busy = run(activity, 4), alone = run(activity, 0);
+    assert.ok(busy.share > .35 && busy.share < .55 && busy.longest <= 56, `${activity}: ${JSON.stringify(busy)}`); assert.ok(alone.longest > 600, `${activity} alone: ${JSON.stringify(alone)}`); }
+});
