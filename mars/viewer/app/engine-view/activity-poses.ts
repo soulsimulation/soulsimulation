@@ -404,7 +404,7 @@ function frameOf(activity: string, base: string, seconds: number, id: string, op
       f.hands = [[0.42, -0.06, -0.62 + 0.02 * k], [0.46 + 0.08 * dig, 0.05, -0.64 + 0.06 * Math.abs(dig)]]; f.lean = 0.62 + 0.06 * dig; f.feetOut = 0.17; f.look = 0.2; return f; }
     // leisure: holding the swing's chains at shoulder height, leaning back as it goes forward; the see-saw's handle in
     // front; a picnic is eating sat low on the blanket; lying in a hammock
-    // with the head propped, or flat on the grass with the hands behind the head, looking up
+    // with the head propped, or flat on the grass, looking up
     // cycling (engine gait 'cycle'): hands on the bars, leaning forward a little; humans.ts puts the feet on the pedals
     case 'cycle': f.hands = [[0.34, 0.06, -0.36], [0.34, 0.06, -0.36]]; f.lean = 0.32; f.look = -0.12; return f;
     case 'tell-story': return Object.assign(f, storytellingPose(t));

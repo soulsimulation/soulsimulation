@@ -8,7 +8,7 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { templateFromGltf } from './people.ts';
 import { HumanViews, setHumanGround, type SampledHuman } from './humans.ts';
-import { ACT_BLEND } from './posture-transition.ts';
+import { ACT_BLEND, LIE_DOWN } from './posture-transition.ts';
 
 const root = process.env.HUMAN_RIG_DIR ?? fileURLToPath(new URL('../../public/modular/environment/', import.meta.url));
 const loader = new GLTFLoader();
@@ -56,11 +56,11 @@ for (const next of ['lie', 'nap', 'stargaze']) for (const bench of [0, .1]) test
   const sample = (o: Partial<SampledHuman>): SampledHuman => ({ id: 'Wren', p: [3, 0, -2], yaw: 0, walk: 0, walkDist: 0, activity: 'idle', activityAge: 60, ...(bench ? { seatHeight: bench } : {}), ...o });
   views.setFrame([sample({})], 99.999); views.render(1);
   let up = 0;
-  for (let k = 0; k <= 150; k++) {
+  for (let k = 0; k <= (LIE_DOWN + 1.6) * 60; k++) {
     const t = k / 60;
     views.setFrame([sample({ activity: next, activityAge: t, prevActivity: 'idle', prevActivityDuration: 30, postureChange: { from: 'idle', to: next, age: t, fromAge: 30 } })], 100 + t);
     views.render(1); views.bodyObject('Wren')!.updateMatrixWorld(true);
-    if (t > .8) views.bodyObject('Wren')!.traverse((o) => { if (HIPS.includes(o.name)) up = Math.max(up, o.getWorldPosition(new THREE.Vector3()).y); });
+    if (t > LIE_DOWN - .1) views.bodyObject('Wren')!.traverse((o) => { if (HIPS.includes(o.name)) up = Math.max(up, o.getWorldPosition(new THREE.Vector3()).y); });
   }
   assert.ok(up < bench + .3, `its hips come up again to ${(up * 100).toFixed(1)} cm`);
   views.clear();

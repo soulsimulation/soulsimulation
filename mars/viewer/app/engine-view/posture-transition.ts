@@ -6,7 +6,7 @@
 // a procedural activity frame eases in after it, or crossfades from the one before. It observes the record only:
 // where the body is stays the engine's; only how it is posed over the next second follows the change.
 import { activityFrame, ACTIVITY_OVERLAYS, FACE_DOWN, LYING, type ActivityFrame, type HandGoal, type OwnShare } from './activity-poses.ts';
-import { CLIP_BODY } from './clip-library.ts';
+import { ASLEEP_DOWN, CLIP_BODY } from './clip-library.ts';
 
 /** The posture an activity holds the body in. */
 export type PostureKind = 'stand' | 'back' | 'front' | 'seat' | 'ground';
@@ -17,13 +17,13 @@ const MOVING: ReadonlySet<string> = new Set(['walk', 'wade', 'jog', 'run']);
 
 /** Seconds: a lying frame flattening out (sit-up raise and arms down) before getting up, getting up from the back,
  *  lying down on it, a plank tilting up or down, an activity frame easing in or crossfading. */
-export const FLATTEN = 0.25, GET_UP = 1.0, LIE_DOWN = 0.9, TILT = 0.6, ACT_BLEND = 0.3;
+export const FLATTEN = 0.25, GET_UP = 1.0, LIE_DOWN = ASLEEP_DOWN, TILT = 0.6, ACT_BLEND = 0.3;
 /** Back to face down (and back): up off the back, then down onto the hands. */
 const TURN_RISE = 0.55, TURN_TILT = 0.45;
 /** The old engine's seat transitions' own lengths (clip-library.ts Sitting_Enter / Sitting_Exit fits). */
 export const SIT_DOWN = 0.9, STAND_UP = 0.8;
 /** Legacy live-engine transition horizon. Recorded replay retains immutable origins across adjacent windows. */
-export const ACT_HISTORY = 1.8;
+export const ACT_HISTORY = 2.4;
 
 export function postureKind(activity: string, base?: string): PostureKind {
   const a = ACTIVITY_OVERLAYS.has(activity) ? base ?? 'idle' : activity;

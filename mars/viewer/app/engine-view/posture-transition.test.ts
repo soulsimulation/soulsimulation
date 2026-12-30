@@ -25,7 +25,7 @@ test('sit-ups to jumping jacks: the sit-up flattens, the body gets up from its b
   assert.equal(s.rise, undefined);
   assert.ok(s.settle > 0 && s.settle < 1);
   assert.equal(at(FLATTEN + GET_UP + ACT_BLEND + 0.01), null);
-  assert.ok(FLATTEN + GET_UP + ACT_BLEND < ACT_HISTORY, 'the whole change stays within the history the replay keeps');
+  assert.ok(Math.max(FLATTEN + GET_UP, LIE_DOWN) + ACT_BLEND < ACT_HISTORY, 'the whole change stays within the history the replay keeps');
 });
 
 test('standing to sit-ups lies down, then the sit-up eases in; standing to push-ups tilts the plank down from the feet', () => {

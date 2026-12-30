@@ -308,6 +308,12 @@ export function floatsDown(b: Body, t: number): { from: number; to?: number } | 
   const r = b.rests?.filter((x) => x.sits && x.from <= t).at(-1);
   return !r || t >= r.to + RISEN_US ? null : { from: r.from, ...(t >= r.to ? { to: r.to } : {}) };
 }
+/** #11883: its sleep at world time t, for the eyes that are shut then, and whether it sleeps on its feet; null: awake. */
+export function dozesAt(b: Body, t: number, stands: boolean): { from: number; to?: number; stands: boolean } | null {
+  if (b.look?.family === 'floater') return null;
+  const r = b.rests?.filter((x) => x.from <= t).at(-1);
+  return !r || t >= r.to + RISEN_US ? null : { from: r.from, ...(t >= r.to ? { to: r.to } : {}), stands: !r.sits && stands };
+}
 /** By then it is up again, µs. */
 const RISEN_US = 2_000_000;
 
@@ -736,7 +742,7 @@ export function chunkOf(bodies: readonly Body[], fromTick: number, frame: Frame,
     let steersKey: string | undefined, pedalsKey: string | undefined, leversKey: string | undefined, hangsKey: string | undefined, juggleKey: string | undefined, acts = false, onBeat: string | null | undefined, instrument: string | null | undefined, heardAtThing = false, playedKey: string | undefined;
     let heldSet: HeldSet | undefined;
     let consume: ConsumeMove | undefined;
-    let seatH: number | null | undefined, beside: string | null | undefined, prop: string | null | undefined, partner: string | null | undefined, hold: string | null | undefined, layIn: LieIn | null | undefined, seatIn: string | null | undefined, inSlot: number | undefined, downKey: string | undefined;
+    let seatH: number | null | undefined, beside: string | null | undefined, prop: string | null | undefined, partner: string | null | undefined, hold: string | null | undefined, layIn: LieIn | null | undefined, seatIn: string | null | undefined, inSlot: number | undefined, dozesKey: string | undefined, downKey: string | undefined;
     // E205: its climbs, drawn on the rungs (frame-gait.ts) while its place is on a ladder's line
     // #5563: where the world gives the ladder's rungs and what is on them, they are drawn as every line of holds is; the
     // body turns to the ladder and back the same way in both.
@@ -853,6 +859,8 @@ export function chunkOf(bodies: readonly Body[], fromTick: number, frame: Frame,
       if (k < ticks && (nowIn !== inSlot || nextIn !== nowIn)) { changes.push([k, b.entity, 'inSlot', nowIn]); inSlot = nowIn; }
       const down = floatsDown(b, t), nextDown = JSON.stringify(down);
       if (k < ticks && nextDown !== (downKey ?? 'null')) { changes.push([k, b.entity, 'floatsDown', down]); downKey = nextDown; }
+      const dozes = dozesAt(b, t, !seatHere), nextDozes = JSON.stringify(dozes);
+      if (k < ticks && nextDozes !== (dozesKey ?? 'null')) { changes.push([k, b.entity, 'dozes', dozes]); dozesKey = nextDozes; }
       if (k < ticks && nextProp !== prop && (nextProp !== null || prop !== undefined)) { changes.push([k, b.entity, 'prop', nextProp]); prop = nextProp; }
       const nextConsume = consumeAt(b.consumes, t);
       if (k < ticks && nextConsume !== consume) { changes.push([k, b.entity, 'consumeMove', nextConsume]); consume = nextConsume; }

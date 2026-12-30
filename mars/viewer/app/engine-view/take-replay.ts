@@ -7,6 +7,7 @@ import {WAVE_BLEND_SECONDS,type WaveSample} from './wave-blend.ts';
 // and whether the engine camera is on can never change what is shown at a
 // given t (spec §18: the take plays identically with any camera).
 import { LIES, ONCE_DOWN } from './asleep-pose.ts';
+import { asleepShare } from './floaters.ts';
 import { KNEELS } from './kneels.ts';
 import {CLIP_BODY,CLIP_FADE} from './clip-library.ts';
 import {LYING,PIANO_FADE,RETURNS,activityFrame,formPresses} from './activity-poses.ts';
@@ -106,6 +107,8 @@ const gestureHandOf=(state:Record<string,unknown>,timeUs:number):Pick<SampledHum
 };
 /** #8127: the activity the take records this body doing on the world's beat as a member of one (v2 takes.ts `onBeat`), verbatim. */
 const onBeatOf=(state:Record<string,unknown>):Pick<SampledHuman,'onBeat'>=>typeof state.onBeat==='string'?{onBeat:state.onBeat}:{};
+/** #11883: how far it is asleep at that time, by the take's `dozes` and the clock only. */
+const dozesOf=(state:Record<string,unknown>,timeUs:number):Pick<SampledHuman,'dozes'>=>{const share=asleepShare(state.dozes,timeUs);return share>0?{dozes:{share,stands:!!(state.dozes as {stands?:boolean}).stands}}:{};};
 /** #5624: the take's newest one-off gesture (v2 takes.ts `gestureSpan`) and the world µs it is drawn at, verbatim. */
 const gestureSpanOf=(state:Record<string,unknown>,timeUs:number):Pick<SampledHuman,'gestureSpan'|'gestureSpanTime'>=>{const g=state.gestureSpan as SampledHuman['gestureSpan']|null|undefined;return g&&typeof g.activity==='string'&&Number.isFinite(g.start)&&Number.isFinite(g.end)?{gestureSpan:g,gestureSpanTime:timeUs}:{};};
 /** What it plays, and (#12026) where on its thing. */
@@ -554,7 +557,7 @@ export class TakePeople {
         sample = { id, p: [...current.p], yaw: current.yaw, ...originWalk(phase, pc, current), activity: e.activity, hands: e.hands, ...(Array.isArray(e.state.formPress) ? { formPress: e.state.formPress as SampledHuman['formPress'] } : {}), ...(heldEntries?.entries.length !== 0 && typeof e.state.prop === 'string' ? { prop: e.state.prop } : {}),
           ...(body?.modelUrl ? { bodyModel: admittedBodyUrl(body.modelUrl) ?? body.modelUrl } : body?.params && typeof body.model === 'string' ? { bodyModel: body.model } : {}),
           ...(nativeHands ? { nativeHands } : {}), ...(heldEntries ? { heldEntries } : {}), ...(consumeMove ? { consumeMove } : {}),
-          ...(pointAim ? { pointAim, pointAimTime: (this.take.startTick + before) * this.take.dt * 1e6 } : {}), ...this.handsOf(id,before,e.state), ...onBeatOf(e.state), ...gestureSpanOf(e.state, (this.take.startTick + before) * this.take.dt * 1e6),
+          ...(pointAim ? { pointAim, pointAimTime: (this.take.startTick + before) * this.take.dt * 1e6 } : {}), ...this.handsOf(id,before,e.state), ...onBeatOf(e.state), ...gestureSpanOf(e.state, (this.take.startTick + before) * this.take.dt * 1e6), ...dozesOf(e.state, (this.take.startTick + before) * this.take.dt * 1e6),
           baseActivity: typeof e.state.baseActivity === 'string' ? e.state.baseActivity : undefined,
           ...(typeof e.state.seatHeight === 'number' ? { seatHeight: e.state.seatHeight } : {}),
           ...playedOf(e.state),
@@ -648,7 +651,7 @@ export class TakePeople {
     const sample:SampledHuman={id,p:stood?[e.p[0],e.p[1],e.p[2]]:current.p,yaw:stood?e.yaw:current.yaw,...(stood?{stood}:{}),walk:walk>=.01?walk:0,walkDist:walk>=.01?this.distanceAt(id,tick)??0:0,activity,nativeHands,heldEntries,
       ...(pointAim?{pointAim,pointAimTime:(this.take.startTick+tick)*this.take.dt*1e6}:{}),...(consumeMove?{consumeMove}:{}),
       // #8439: a reach's own hand and the point the world says it touches, as the live frame has them (line 897)
-      ...this.handsOf(id,tick,st),...onBeatOf(st),...gestureSpanOf(st,(this.take.startTick+tick)*this.take.dt*1e6),
+      ...this.handsOf(id,tick,st),...onBeatOf(st),...gestureSpanOf(st,(this.take.startTick+tick)*this.take.dt*1e6),...dozesOf(st,(this.take.startTick+tick)*this.take.dt*1e6),
       ...(bodyModel?{bodyModel}:{}),...(heldEntries?.entries.length!==0&&typeof st.prop==='string'?{prop:st.prop}:{}),
       ...(typeof st.partner==='string'?{partner:st.partner}:{}),...(typeof st.baseActivity==='string'?{baseActivity:st.baseActivity}:{}),...(typeof st.seatHeight==='number'?{seatHeight:st.seatHeight}:{}),
       ...this.activityHistory(id,tick,activity,walk>=.01?walk:0)};
@@ -830,7 +833,7 @@ export class TakePeople {
         ...playedOf(e.state),
         ...(typeof e.state.partner==='string'?{partner:e.state.partner}:{}),
         ...(typeof e.state.seatHeight==='number'?{seatHeight:e.state.seatHeight}:{}),
-        ...(pointAim?{pointAim,pointAimTime:(this.take.startTick+before)*this.take.dt*1e6}:{}),...this.handsOf(id,before,e.state),...onBeatOf(e.state),...gestureSpanOf(e.state,(this.take.startTick+before)*this.take.dt*1e6),
+        ...(pointAim?{pointAim,pointAimTime:(this.take.startTick+before)*this.take.dt*1e6}:{}),...this.handsOf(id,before,e.state),...onBeatOf(e.state),...gestureSpanOf(e.state,(this.take.startTick+before)*this.take.dt*1e6),...dozesOf(e.state,(this.take.startTick+before)*this.take.dt*1e6),
         ...this.activityHistory(id,before,activity,walk)};
       Object.assign(sample,this.drivingHands(e.state,before,current),this.heldOrigin(id,before,sample));
       sample.seatOrigin=this.seatOrigin(id,before,sample);
@@ -1175,7 +1178,7 @@ export class TakePeople {
       const person:SampledHuman={...(nativeHands?{nativeHands}:{}),...(heldEntries?{heldEntries}:{}),...(consumeMove?{consumeMove}:{}),...(body?.modelUrl?{bodyModel:admittedBodyUrl(body.modelUrl)??body.modelUrl}:body?.params&&typeof body.model==='string'?{bodyModel:body.model}:{}),...(typeof publicSoulKey==='string'?{publicSoulKey}:{}), ...(seatHeight!==undefined?{seatHeight}:{}), layIn:lieInOf(e.state.layIn), ...(Array.isArray(e.state.layBeside)?{layBeside:e.state.layBeside as [number,number]}:{}), ...(shore.status==='recorded'?{shore:shore.contact}:{}), shoreTime:(this.take.startTick+t/this.take.dt)*this.take.dt,waterTransition:this.waterTransition(id,t), ...(Array.isArray(e.state.formPress)?{formPress:e.state.formPress as SampledHuman['formPress']}:{}), id, p: e.p, yaw: e.yaw, walk, walkDist: dist, activity: e.activity, hands: e.hands, baseActivity: st.baseActivity ?? undefined, ...this.activityHistory(id, frame.tick, e.activity ?? 'idle', climbing ? 0 : walk), ...(typeof (st as {partner?: unknown}).partner==='string'?{partner:(st as {partner:string}).partner}:{}), ...(e.state.handHold?{handHold:e.state.handHold as HandHoldState,handGameTick:this.take.startTick+frame.tick,handGameDt:this.take.dt}:{}), ...(heldEntries?.entries.length!==0&&typeof st.prop==='string'?{prop:st.prop}:{}), ...playedOf(e.state),...(game?{game,gameTick:this.take.startTick+frame.tick,gameDt:this.take.dt}:{}),...(Number.isFinite(speed)?{speed:Math.abs(speed)}:{}), on: st.on ?? undefined, ...(e.state.holdLine?{holdLine:e.state.holdLine as HoldLineTake,holdTime:(this.take.startTick+t/this.take.dt)*this.take.dt*1e6}:{}) };
       const pointAim=pointAimOf(e.state.pointAim);
       if(pointAim){person.pointAim=pointAim;person.pointAimTime=(this.take.startTick+frame.tick)*this.take.dt*1e6;}
-      Object.assign(person,this.handsOf(id,frame.tick,e.state),onBeatOf(e.state),gestureSpanOf(e.state,(this.take.startTick+frame.tick)*this.take.dt*1e6));
+      Object.assign(person,this.handsOf(id,frame.tick,e.state),onBeatOf(e.state),gestureSpanOf(e.state,(this.take.startTick+frame.tick)*this.take.dt*1e6),dozesOf(e.state,(this.take.startTick+frame.tick)*this.take.dt*1e6));
       const hit = e.state.exchange as {contact?: number} | undefined;
       if (hit && !person.hands && !game && !heldEntries?.entries.length && person.activity === 'idle') {
         person.stroke = typeof hit.contact === 'number' ? { seconds: ((this.take.startTick + frame.tick)*this.take.dt*1e6-hit.contact)/1e6 } : {};

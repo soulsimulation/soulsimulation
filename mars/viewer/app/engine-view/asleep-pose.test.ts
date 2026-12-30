@@ -152,3 +152,24 @@ test('asleep, whatever its build, its knees are up before its chest: before its 
     assert.ok(wide('LowerLeg') < wide('UpperArm') + .1, say(`its knees ${cm(wide('LowerLeg'))} apart`)); assert.ok(low.get('seat')! > -.045 && low.get('seat')! < .01, say(`its seat at ${cm(low.get('seat')!)}`));
   }
 });
+
+// a pack set down beside who lies stood there with its straps stiff in the air, 20 cm before it, like the legs of a stool
+test('the straps of a pack stand round the shoulders while it is worn, and lie against its front while it is off', async () => {
+  setHumanGround(() => 0);
+  for (const frame of ['masc', 'fem']) {
+    const v = new HumanViews(); v.setTemplates([await kit.template({ bag: 'backpack', frame } as never)]);
+    const out = () => { // how far the straps reach before the front of the pack, m, and whether the pack itself is as it was
+      const by: Record<string, THREE.Vector3[]> = {}, body = v.bodyObject('Mina')!; let m: THREE.SkinnedMesh | undefined; body.updateMatrixWorld(true);
+      body.traverse((o) => { const x = o as THREE.SkinnedMesh; if (x.isSkinnedMesh && !x.userData.bodyDraw) m = x; });
+      const { bones: all } = m!.skeleton, pack = all.find((b) => b.name === 'Pack')!, at = m!.geometry.attributes.skinIndex, inv = new THREE.Matrix4().copy(pack.matrixWorld).multiply(new THREE.Matrix4().fromArray(pack.userData.rest.bind).invert()).invert();
+      for (let i = 0; i < at.count; i++) { const n = all[at.getX(i)].name; if (n.startsWith('Pack')) (by[n] ??= []).push(m!.getVertexPosition(i, new THREE.Vector3()).applyMatrix4(m!.matrixWorld).applyMatrix4(inv)); }
+      const box = (n: string) => new THREE.Box3().setFromPoints(by[n]); return { reach: box('PackStraps').max.z - pack.userData.rest.front, low: box('PackStraps').min.y, bottom: box('Pack').min.y };
+    };
+    v.setFrame([sample('Mina', 'idle', 20, 'idle')], 100); v.render(1); const worn = out();
+    v.setFrame([sample('Mina', 'stargaze', 20, 'idle')], 200); v.render(1); const off = out();
+    if (process.env.WIDE) console.log(frame, worn, off);
+    assert.ok(worn.reach > .15, `${frame}, worn: ${(worn.reach * 100).toFixed(1)} cm before it`);
+    assert.ok(off.reach > .01 && off.reach < .04, `${frame}, off: ${(off.reach * 100).toFixed(1)} cm before it`);
+    assert.ok(off.low > off.bottom, 'above the ground it stands on'); v.clear();
+  }
+});

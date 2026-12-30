@@ -93,6 +93,8 @@ import {BIKE_SADDLE, PLAY_MOTION, playSeatAt, rideSeat} from './play-motion.ts';
 let hugs: typeof import('./hug-pose.ts') | undefined, hugsAsked: Promise<void> | undefined;
 export const hugReady = (): Promise<void> => hugsAsked ??= import('./hug-pose.ts').then((m) => { hugs = m; }, () => {});
 /** #11419, #11690: so is how idle hands lie on the thighs, fetched with the first body. Until it is here they stay where the clip has them. */
+let naps: typeof import('./asleep-standing.ts') | undefined, napsAsked: Promise<void> | undefined;
+export const napReady = (): Promise<void> => napsAsked ??= import('./asleep-standing.ts').then((m) => { naps = m; }, () => {});
 let laps: typeof import('./hands-on-lap.ts') | undefined, lapsAsked: Promise<void> | undefined;
 export const lapReady = (): Promise<void> => lapsAsked ??= import('./hands-on-lap.ts').then((m) => { laps = m; }, () => {});
 
@@ -416,6 +418,8 @@ export type View = {
   grips?: { [hand in 'left' | 'right']?: { w: number; rest: number; /** of one with no handle only the way it points there (`rest`) */ lean?: number; at?: THREE.Vector3 } };
   /** #8127: the activity this body does on the world's beat as a member of one (v2 takes.ts `onBeat`); absent: its own phase. */
   onBeat?: string;
+  /** #11883: how far it is asleep, 0 to 1, and whether on its feet; absent: awake. */
+  dozes?: { share: number; stands: boolean };
   prevAct?: string;
   /** posture-transition.ts: the latest change of posture (activity before it, its base, the activity after) and its age. */
   postureChange?: PostureChange;
@@ -438,6 +442,8 @@ export type View = {
   restFrom?: number;
   /** Idle variety weight drawn at the last render (Idle_Neutral + variant; diagnostics only). */
   variety?: number;
+  /** #11883: its eyes were shut at the last picture. */
+  shut?: boolean;
   /** Entry 36: the idle-variety onset level when the body last stood idle (a singer's gesture fades out from it). */
   singOnset?: number;
   /** Seconds since the current walk began (its weight left 0), and the rest clock then; undefined: not walking / long ago. */
@@ -605,6 +611,8 @@ export type SampledHuman = {
   lows?: readonly { hand: 'left' | 'right'; f: number; lat: number; up: number; t: number; has: number; stood: number; off?: number }[];
   /** #8127: the activity this body does on the world's beat as a member of one (v2 takes.ts `onBeat`); absent: its own phase. */
   onBeat?: string;
+  /** #11883: how far it is asleep, 0 to 1, and whether on its feet; absent: awake. */
+  dozes?: { share: number; stands: boolean };
   /** #5624: the newest one-off gesture as the take records it (v2 takes.ts `gestureSpan`, world µs), from its start until
    *  its return is over, and the world µs this sample is drawn at: a bow's or a point's age and return come from these. */
   gestureSpan?: GestureSpan;
@@ -1080,7 +1088,7 @@ export class HumanViews {
       if(!f.bodyModel&&v.rig.template===wanted)this.syncAppearance(v,f.publicSoulKey);
       const walkDur = v.rig.walk.getClip().duration, idleDur = v.rig.idle.getClip().duration;
       v.activity = act;
-      v.formPress=formPresses(f.formPress); v.pointAim=pointAimOf(f.pointAim); v.pointAimTime=f.pointAimTime; v.gestureHand=f.gestureHand; v.loopHand=f.loopHand; v.moveHand=f.moveHand; v.handAt=f.handAt; v.otherAt=f.otherAt; v.takenAt=f.takenAt; v.given=f.given; v.reaches=f.reaches; v.lows=f.lows; v.onBeat=f.onBeat; v.gestureSpan=f.gestureSpan; v.gestureSpanTime=f.gestureSpanTime;
+      v.formPress=formPresses(f.formPress); v.pointAim=pointAimOf(f.pointAim); v.pointAimTime=f.pointAimTime; v.gestureHand=f.gestureHand; v.dozes=f.dozes; v.loopHand=f.loopHand; v.moveHand=f.moveHand; v.handAt=f.handAt; v.otherAt=f.otherAt; v.takenAt=f.takenAt; v.given=f.given; v.reaches=f.reaches; v.lows=f.lows; v.onBeat=f.onBeat; v.gestureSpan=f.gestureSpan; v.gestureSpanTime=f.gestureSpanTime;
       v.shore = f.shore;
       v.shoreTime = f.shoreTime;
       v.waterTransition = f.waterTransition;
@@ -1384,7 +1392,7 @@ export class HumanViews {
     const gameBlend = v.game?.flightPolicy === 'clear-v1' ? gameArmBlend(v.game, v.gameTick ?? 0, v.gameDt ?? .05) : 1;
     const gameShare = v.activity === 'idle' || v.game?.flightPolicy !== 'clear-v1' ? 1 : 1 - gameBlend;
     const idleFree = !v.stroke && (recordedPress || waveActive || v.activity === 'idle' || gameBlend < 1 || carryIdle || reachOpen > 0 || GAIT_ACTS.has(v.activity) || singFade > 0) && b.sitW === 0 && (!engineHands || carryIdle) && (freeBody || carryIdle) && !lib.cur && !lib.posture && !lib.fromGround;
-    const idleHandoff = singFade > 0 ? singFade : 1;
+    const idleHandoff = (1 - (v.dozes?.share ?? 0)) * (singFade > 0 ? singFade : 1);
     v.idleLast = idleHandoff;
     // Idle variety (Idle_Neutral, fold arms, look around) fades in from when the body came to rest: switched on at full
     // weight it raised or crossed the arms in one frame whenever a walk ended inside a person's variety window
@@ -2148,6 +2156,7 @@ export class HumanViews {
       const age = v.since ?? Infinity, deep = asleep ? asleepWeight(age) : woken ? asleepWeight(age, true) * asleepWeight(v.prevDuration ?? Infinity) : 0, floor = v.cur.p[1];
       asleepPose({ spine: v.spine, legs: v.legs, arms: v.arms, holder: h, facing: new THREE.Quaternion().setFromAxisAngle(UP, -yaw), flat: v.footRest, ankle: v.dims.ankleH, shins: v.ankle, ground: (x, z) => groundUnder(x, z, floor), made: v.made!, tall: v.rig.template.bodyScale ?? 1 }, h.name, tSec, deep, v.groundSeat || asleep && onGround(v.prevAct ?? '', v.prevBase) ? 1 : lib.up !== undefined ? 1 - lib.up : groundedWeight(v.activity, age), (part) => groundNeed(v, floor, part, deep >= 1 || !!v.groundSeat && age > 1, LAYS.has(v.activity) || LAYS.has(v.prevAct ?? '')), solesWeight(v.activity, age), laidBy(lib, curW, prevW));
     }
+    if (v.dozes || v.shut) { void napReady(); v.shut = !!v.dozes; naps?.shutEyes(v.rig.model, v.dozes?.share ?? 0); if (v.dozes?.stands && v.spine?.head) naps?.hangHead(v.spine.head, _right, v.dozes.share); }
     // one that kneels: its hands on its thighs, those that have nothing to do
     const rests = freeBody ? handsShare(v) : 0;
     if (rests > 1e-3) { h.updateMatrixWorld(true); laps?.kneelingHands(v.arms, v.legs, v.surf.leg, v.surf.hand, _fwd, v.rig.template.bodyScale ?? 1, h, (arm) => rests * idleHand(arm)); }
@@ -3009,7 +3018,7 @@ function partOf(bone: string): BodyPart {
   if (/^(Neck|Head)/.test(bone)) return 'head';
   if (/^(UpperLeg|LowerLeg)/.test(bone)) return 'leg';
   if (/^(Foot|Toe)/.test(bone)) return 'foot';
-  if (bone === PACK_BONE) return 'pack';
+  if (bone.startsWith(PACK_BONE)) return 'pack';
   return 'torso';
 }
 
