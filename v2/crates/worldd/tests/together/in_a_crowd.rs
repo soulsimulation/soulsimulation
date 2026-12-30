@@ -1,0 +1,163 @@
+//! #12188: two who accept a partner dance with others in their way. Whoever can't get to its place, or ends too far
+//! from its partner for the hand, walks up again after a while, for as long as both stay.
+//! `cargo test -p worldd --test together in_a_crowd -- --nocapture`.
+use super::*;
+
+/// One second in ticks.
+const SECOND: i64 = 20;
+
+/// A lockstep world with Souls 1 to `souls` where [`at`] has them, and what its Souls send.
+struct Crowd {
+    run: Run,
+    sent: BTreeMap<u64, u64>,
+    tick: i64,
+}
+
+impl Crowd {
+    fn of(souls: u64) -> Crowd {
+        let store = Mem::with(Vec::new());
+        let world = lockstep_of(store.clone(), souls, worldd::away::GONE_AFTER);
+        let run = Run {
+            world,
+            store,
+            path: std::path::PathBuf::new(),
+        };
+        Crowd {
+            run,
+            sent: BTreeMap::new(),
+            tick: 1,
+        }
+    }
+
+    /// Soul `n` sends `verb` at `target` in the next tick.
+    fn send(&mut self, n: u64, verb: &str, target: Id, p: &[(u64, Value)]) {
+        let sequence = self.sent.entry(n).or_default();
+        *sequence += 1;
+        let bytes = intent_bytes(n, *sequence, verb, target, p);
+        let tick = self.tick + 1;
+        let (reply, _) = std::sync::mpsc::channel();
+        self.run
+            .world
+            .events
+            .send(answers::Event::ArrivalAt { tick, bytes, reply })
+            .unwrap();
+    }
+
+    fn walk(&mut self, n: u64, (x, z): (i64, i64)) {
+        self.send(n, "eden:walk", ground(), &[(1, walk_to(x, z))]);
+    }
+
+    fn pass(&mut self, ticks: i64) {
+        self.tick += ticks;
+        run_to(&self.run.world, self.tick);
+    }
+
+    /// Soul 1 offers the partner dance to Soul 3, 2.6 m west of it, who accepts; as the two set out for the middle
+    /// between them, eight others close in on it (places are laid clear of whoever stands there already).
+    fn closing_in() -> Crowd {
+        let mut c = Crowd::of(12);
+        c.walk(2, (at(2).x + 6_000_000, at(2).z));
+        c.pass(8 * SECOND);
+        c.dance();
+        for (k, n) in (5..=12).enumerate() {
+            c.walk(n, round_the_middle(k as u64));
+        }
+        c
+    }
+
+    fn dance(&mut self) {
+        let offer = [
+            (1, Value::Text(name(&full(PAIRS)))),
+            (2, Value::Text(name(GIVER))),
+            (3, Value::Array(vec![soul(3).to_value()])),
+        ];
+        self.send(1, "activity:offer", ground(), &offer);
+        self.pass(2);
+        let made = self.run.entries().into_iter().find_map(|e| match e.body {
+            Body::Changes(cs) => cs.iter().find_map(|c| match &c.change {
+                Change::Create { node, kind, .. } if kind.as_str() == full(PAIRS) => Some(*node),
+                _ => None,
+            }),
+            _ => None,
+        });
+        self.send(3, "activity:accept", made.expect("offered"), &[]);
+    }
+
+    /// How far apart the two stand, and who of them has the other's hand.
+    fn two(&self) -> (i64, BTreeSet<Id>) {
+        let two = [soul(1), soul(3)];
+        let holds = (self.run.touches().iter())
+            .filter(|t| two.contains(&t.0) && two.contains(&t.2) && t.0 != t.2)
+            .map(|t| t.0)
+            .collect();
+        (apart(self.run.last(1).0, self.run.last(3).0), holds)
+    }
+
+    /// Goes on second by second until both have the other's hand, for at most `most` seconds: how many, and who has.
+    fn until_they_hold(&mut self, most: i64) -> (i64, BTreeSet<Id>) {
+        let mut waited = 0;
+        while self.two().1.len() < 2 && waited < most {
+            self.pass(SECOND);
+            waited += 1;
+        }
+        (waited, self.two().1)
+    }
+}
+
+/// Where eight close in on the middle between Souls 1 and 3: round it, a body's room from each other, so that neither
+/// of the two comes near the other.
+fn round_the_middle(k: u64) -> (i64, i64) {
+    let (dx, dz) = [
+        (-330, -330),
+        (330, -330),
+        (330, 330),
+        (-330, 330),
+        (-950, 0),
+        (950, 0),
+        (0, -950),
+        (0, 950),
+    ][k as usize];
+    (-41_300_000 + dx * 1_000, 30_000_000 + dz * 1_000)
+}
+
+/// Eight others are on their way to the middle as the two accept, stand there for fifteen seconds and walk off. The
+/// two then come together and dance hand in hand, though nobody joins or leaves.
+#[test]
+fn i12188_two_kept_apart_by_a_crowd_dance_once_it_has_gone() {
+    let mut c = Crowd::closing_in();
+    c.pass(15 * SECOND);
+    let (far, holds) = c.two();
+    println!(
+        "i12188: with the crowd between them {far} µm apart, {} hold hands",
+        holds.len()
+    );
+    assert!(holds.is_empty(), "kept apart: {far} µm");
+    for n in 5..=12 {
+        c.walk(n, (at(n).x, at(n).z + 6_000_000));
+    }
+    let (waited, _) = c.until_they_hold(40);
+    let (near, holds) = c.two();
+    println!(
+        "i12188: {waited} s after it left {near} µm apart, {} hold hands",
+        holds.len()
+    );
+    assert_eq!(holds.len(), 2, "both hand in hand, {near} µm apart");
+    assert!(waited <= 35, "{waited} s after the crowd left");
+    c.run.stop();
+}
+
+/// The eight stay where they are: the two are given a free spot beside them and hold hands there within a minute.
+#[test]
+fn i12188_two_kept_apart_by_a_crowd_that_stays_dance_beside_it() {
+    let mut c = Crowd::closing_in();
+    c.pass(10 * SECOND);
+    assert!(c.two().1.is_empty(), "kept apart at first");
+    let (waited, holds) = c.until_they_hold(50);
+    println!(
+        "i12188: {} s with the crowd there, {} hold hands",
+        10 + waited,
+        holds.len()
+    );
+    assert_eq!(holds.len(), 2, "both hand in hand beside the eight");
+    c.run.stop();
+}

@@ -325,6 +325,11 @@ fn on_beat(line: &Timeline, t: Micros) -> Micros {
 /// How far ahead a dance's first beat may be, µs (0.134 T3).
 const BEAT_AHEAD: Micros = 2_000_000;
 
+/// How long after a member was refused for standing too far from its partner the two walk up to each other again, µs
+/// (#12188), and the longest between two such times.
+const WALK_UP_AFTER: Micros = 4_000_000;
+const WALK_UP_MOST: Micros = 30_000_000;
+
 /// Whether move `n` is live and has a phase that holds until released (0.134 T2): its record ends it never.
 fn held(moves: &Moves, n: Instance) -> bool {
     moves
@@ -582,6 +587,9 @@ pub struct Activities {
     /// again.
     beats: BTreeMap<Id, Micros>,
     stalled: BTreeSet<(Id, Id)>,
+    /// #12188: of those, the ones who stood too far from their partner: when they walk up to each other again, and how
+    /// many times in a row that has not been enough ([`Activities::walk_up_again`]).
+    far: BTreeMap<(Id, Id), (Micros, u32)>,
     /// A restart brought back an activity whose moves go on the beat (#11349), read once ([`Activities::resumed`]).
     resumed: bool,
     /// Touches that end when their moves end (0.134 T1: a handshake, a hug, a high-five), by activity.
@@ -804,6 +812,7 @@ impl Activities {
             begun: Vec::new(),
             beats: BTreeMap::new(),
             stalled: BTreeSet::new(),
+            far: BTreeMap::new(),
             resumed: false,
             ending: BTreeSet::new(),
             step: BTreeMap::new(),
@@ -1625,7 +1634,7 @@ impl Activities {
         let k = &self.kinds[&kind];
         let only = (!k.shaped() || k.paired().is_some()).then_some(body);
         if let Some(p) = self.live.get(&activity).and_then(|l| l.node.partner(body)) {
-            self.stalled.remove(&(activity, p));
+            self.unstall(activity, p);
         }
         self.mark_places(activity, only);
         self.to_face.push(activity);
@@ -2330,6 +2339,7 @@ impl Activities {
         self.holding.retain(|_, a| *a != activity);
         self.talking.retain(|_, a| *a != activity);
         self.stalled.retain(|(a, _)| *a != activity);
+        self.far.retain(|(a, _), _| *a != activity);
         self.placing.remove(&activity);
         self.again.retain(|(a, _)| *a != activity);
         self.frames.remove(&activity);
@@ -3012,14 +3022,21 @@ impl Activities {
                     }
                     None => refuse("move-unknown", mv.as_str()),
                 };
+                let key = (activity, m.body);
                 let n = match aimed {
                     Ok(n) => n,
                     Err(r) => {
-                        self.stalled.insert((activity, m.body));
+                        self.stalled.insert(key);
+                        if r.name == "out-of-reach" && target != m.body {
+                            let times = self.far.get(&key).map_or(0, |(_, n)| n.saturating_add(1));
+                            let wait = (WALK_UP_AFTER << times.min(3)).min(WALK_UP_MOST);
+                            self.far.insert(key, (at.saturating_add(wait), times));
+                        }
                         refused.push((m.body, r));
                         continue;
                     }
                 };
+                self.far.remove(&key);
                 let Some(r) = moves.record(n) else {
                     continue;
                 };
@@ -3095,6 +3112,43 @@ impl Activities {
             }
         }
         refused
+    }
+
+    /// `body`'s move in `activity`, refused before, is tried again with the next [`Activities::begin_moves`].
+    fn unstall(&mut self, activity: Id, body: Id) {
+        self.stalled.remove(&(activity, body));
+        self.far.remove(&(activity, body));
+    }
+
+    /// #12188: who was too far from its partner for its move takes its place again, and so does the partner, once
+    /// [`WALK_UP_AFTER`] has gone by, then after twice as long each time, at most [`WALK_UP_MOST`]: whoever stood in
+    /// their way may have left. The move is tried again when both have, as after any walk to a place. While no member's
+    /// move runs, the places are laid anew from where the members stand, clear of whoever stands there now (#11932).
+    pub fn walk_up_again(&mut self, now: Micros) {
+        let mut up = BTreeSet::new();
+        for (&(activity, body), _) in self.far.iter().filter(|(_, (when, _))| *when <= now) {
+            if !self.stalled.remove(&(activity, body)) {
+                continue;
+            }
+            let Some(l) = self.live.get(&activity) else {
+                continue;
+            };
+            let placing = self.placing.get(&activity);
+            up.extend(
+                std::iter::once(body)
+                    .chain(l.node.partner(body))
+                    .filter(|b| !l.moves.contains_key(b))
+                    .filter(|b| placing.is_none_or(|p| !p.contains(b)))
+                    .map(|b| (activity, b)),
+            );
+        }
+        for (activity, body) in up {
+            if self.live.get(&activity).is_some_and(|l| l.moves.is_empty()) {
+                self.frames.remove(&activity);
+                self.shifted.remove(&activity);
+            }
+            self.mark_places(activity, Some(body));
+        }
     }
 
     /// Whether an activity whose roles name several movements is to begin its next one (#10932).
@@ -3535,7 +3589,7 @@ impl Activities {
         if let Some(out) = self.unclaimed.get_mut(&activity) {
             out.remove(&body);
         }
-        self.stalled.remove(&(activity, body));
+        self.unstall(activity, body);
         self.again.remove(&(activity, body));
         if let Some(p) = self.placing.get_mut(&activity) {
             p.remove(&body);
@@ -3570,7 +3624,7 @@ impl Activities {
             for b in closed {
                 let partner = self.live.get(&activity).and_then(|l| l.node.partner(b));
                 for x in std::iter::once(b).chain(partner) {
-                    self.stalled.remove(&(activity, x));
+                    self.unstall(activity, x);
                 }
                 self.mark_places(activity, Some(b));
             }

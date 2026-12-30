@@ -10622,6 +10622,7 @@ impl Engine {
         let mut tree = None;
         self.count_in_the_air(live, &mut tree, now);
         self.let_down(live, c, now);
+        self.activities.walk_up_again(now);
         self.start_member_moves(live, c, now, &mut tree);
         while let Some(t) = self.due.fire(now) {
             let tr = tree.get_or_insert_with(|| live.frozen());

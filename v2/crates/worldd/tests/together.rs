@@ -47,6 +47,10 @@ use worldd::answers::{self, BODIES, Config};
 use worldd::bodies::{Bodies, read_row};
 use worldd::checkers::Rules;
 
+/// #12188: two who accept a partner dance with others in their way.
+#[path = "together/in_a_crowd.rs"]
+mod in_a_crowd;
+
 const LINEAGE: Scope = Scope([0x71; 16]);
 const PLACE: &str = "souls:place";
 const WALKER: &str = "test:walker";
@@ -226,8 +230,12 @@ fn pairs() -> ActivityKind {
         most: 12,
         beat: true,
         proposal_lasts: 180_000_000,
+        across: true,
         ..touch(PAIRS, 60_000_000, "souls:hold_hand")
     });
+    for r in &mut k.roles {
+        r.within = Some(3_000_000);
+    }
     k.roles[1].shape = Some(replica::arrange::Arrange {
         shape: replica::arrange::Shape::Pairs,
         apart: Some(800_000),
