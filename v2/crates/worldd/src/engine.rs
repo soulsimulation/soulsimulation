@@ -684,6 +684,7 @@ impl sim::controller::Joint for CarryJoint<'_> {
         let e = &mut *self.e;
         // #4932: a thing on its way brakes or goes on by where the bodies stand now, before they step.
         e.drive_on(self.live, c, at);
+        e.steps_back(c, controls, at);
         // A catch-up can include several movement samples before the
         // engine tick. Do not revive contacts if either body walks back.
         e.offset_contacts.retain(|_, pair| pair.still_here(c));
