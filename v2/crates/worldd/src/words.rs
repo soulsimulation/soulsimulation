@@ -324,7 +324,7 @@ pub fn something_said(form: Form, intent: &Intent) -> R<()> {
 }
 
 /// The body a logged `say`'s or `shout`'s parameter [`TO`] names (`{4: {2: id}}`), which [`to_a_body`] let in.
-fn addressee(value: &Value) -> Option<Id> {
+pub fn addressee(value: &Value) -> Option<Id> {
     let Value::Map(m) = value else { return None };
     let Some(Value::Map(p)) = m.get(&4) else {
         return None;

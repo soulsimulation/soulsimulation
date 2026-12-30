@@ -48,14 +48,11 @@ const SMALL = 1, SMALL_UP = .56;
 /** Between these daylights the light is low: a view with the sun to its side is chosen (golden skylines). */
 export const LOW_LIGHT: readonly [number, number] = [.2, .5];
 const DEG = Math.PI / 180, DIRS = 16;
-const LIT = /night|town|street|plaza|square|canal|homes|house|courtyard|market|fountain|tea|tower|kiosk|bandstand|caf|bar|hall|library|shop|stall|lamp|light/i;
-const WATER = /lake|sea|pier|harbour|harbor|river|beach|pond|shore|water|pool|bay|canal-side|ocean/i;
 
-/** The night order of a named view: lit things 0, water 2, the rest 1. */
-export function nightRank(v: { id: string; label: string }): number {
-  const s = `${v.label} ${v.id}`;
-  return WATER.test(s) ? 2 : LIT.test(s) ? 0 : 1;
-}
+/** The night order of a named view: 0 where a light that is on (a lamp, a fire, a room with one) is within SHINES m of what it looks at, else 1. */
+export const nightRank = (v: { target: readonly number[] }, lights: ViewsIn['lights'] = []): number =>
+  lights!.some(l => (l as readonly unknown[])[3] !== 'portable' && Math.hypot(l[0] - v.target[0], l[2] - v.target[2]) <= SHINES) ? 0 : 1;
+const SHINES = 14;
 
 /** Whether the sun is within `deg` of the line from `eye` to `target`. */
 export function sunInLens(eye: readonly number[], target: readonly number[], sun: readonly number[] | null, deg = SUN_CLEAR): boolean {
@@ -261,7 +258,7 @@ export function gathered(cl: Cluster, bodies: readonly { p: readonly number[] }[
  *  nothing is named. */
 export function viewsFor(i: ViewsIn): FoundView[] {
   // (the world orbit before the areas: with nothing named it is the world's opening view)
-  const out: FoundView[] = i.named.map(v => ({ ...v, kind: 'named' as const, rank: nightRank(v) }));
+  const out: FoundView[] = i.named.map(v => ({ ...v, kind: 'named' as const, rank: nightRank(v, i.lights) }));
   if (!i.named.length) out.push(...worldViews(i));
   // (#10979: `cl` itself where its middle holds something; else the Souls of it who are together)
   for (const cl of clusters(i.bodies).flatMap(c => gathered(c, i.bodies, i.things))) {
@@ -308,7 +305,7 @@ export function sunOf(roots: readonly NodeLike[]): [number, number, number] | nu
 export function lightsOf(roots: readonly NodeLike[]): readonly (readonly number[])[] {
   let top: NodeLike | null = roots[0] ?? null;
   while (top?.parent) top = top.parent;
-  for (const c of top?.children ?? []) { const l = (c as { userData?: { edenLightSources?: unknown } }).userData?.edenLightSources; if (Array.isArray(l)) return l as number[][]; }
+  for (const c of top?.children ?? []) { const l = (c as { userData?: { litPlaces?: unknown } }).userData?.litPlaces; if (Array.isArray(l)) return l as number[][]; }
   return [];
 }
 

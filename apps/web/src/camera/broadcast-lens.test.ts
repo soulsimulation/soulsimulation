@@ -9,7 +9,11 @@ import type { MapNode } from './space-map/inputs.ts';
 import type { Vec3 } from './planner/subject.ts';
 import { bustInView, headInView, onScreen, type MoveIn } from './broadcast-moves.ts';
 import { Lens, ZOOM } from './broadcast-sequences.ts';
-import { INTERIOR } from './interior.ts';
+import { INTERIOR } from './interior-numbers.ts';
+import { loadIndoors } from './interior-load.ts';
+
+// (as on a page whose indoor camera has come)
+await loadIndoors();
 
 /** The page's stage, in a test. */
 const page = () => {
