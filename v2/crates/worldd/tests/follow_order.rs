@@ -1021,20 +1021,25 @@ fn parted(boxes: &[[i64; 5]], at: &[Vec3]) -> (Bodies, Id) {
         b.add_body(family(), p).unwrap();
     }
     for n in 2..=at.len() as u64 {
-        let own = Intent {
-            actor: Actor::Soul(id(n)),
-            body: Some(id(n)),
-            basis: Value::Array(vec![
-                Value::Bytes(vec![0; 16]),
-                id(n).to_value(),
-                Value::Uint(0),
-                Value::Uint(0),
-            ]),
-            ..follow(BTreeMap::new())
-        };
-        worldd::orders::accept(&mut b, &own, id(n), id(100 + n), 0).unwrap();
+        own_follow(&mut b, n, 100 + n, 0);
     }
     (b, ground)
+}
+
+/// Body `n` sends its own standing follow of body 1, as intent `order`, at `now`; one it has is replaced.
+fn own_follow(b: &mut Bodies, n: u64, order: u64, now: i64) {
+    let own = Intent {
+        actor: Actor::Soul(id(n)),
+        body: Some(id(n)),
+        basis: Value::Array(vec![
+            Value::Bytes(vec![0; 16]),
+            id(n).to_value(),
+            Value::Uint(0),
+            Value::Uint(0),
+        ]),
+        ..follow(BTreeMap::new())
+    };
+    worldd::orders::accept(b, &own, id(n), id(order), now).unwrap();
 }
 
 /// `boxes` between a leader at (0, 10 m) and its followers, the leader standing for `stands` µs, then walking to
@@ -1174,6 +1179,89 @@ fn i12134_a_follower_of_a_leader_it_cannot_reach_ends_by_name() {
         assert!((7_000_000..7_400_000).contains(&f.z), "{case}: {f:?}");
         assert_eq!(at(&b, id(1)).1, leader, "{case}: its leader stands");
     }
+}
+
+/// #12134: a leader deep in a crowd that stands close all round it, the ground free. The follower comes to the crowd's
+/// edge and waits there, standing, for as long as its leader stands (a minute): that is no end of its follow.
+#[test]
+fn i12134_a_follower_waits_at_the_edge_of_a_standing_crowd() {
+    let leader = Vec3::new(0, 0, 10 * M);
+    let (mut b, ground) = parted(&[], &[leader, Vec3::new(0, 0, 4 * M)]);
+    let frame = Frame {
+        node: ground,
+        slot: None,
+    };
+    let mut n = 40;
+    for (r, count) in [(3_000_000.0, 32), (3_600_000.0, 38)] {
+        for i in 0..count {
+            let a = f64::from(i) * std::f64::consts::TAU / f64::from(count);
+            let p = Vec3::new((a.sin() * r) as i64, 0, 10 * M + (a.cos() * r) as i64);
+            let placed = b.town.surfaces[&ground]
+                .place(id(n), frame, p, Quat::IDENTITY)
+                .unwrap();
+            b.add_body(family(), placed).unwrap();
+            n += 1;
+        }
+    }
+    let mut walks = Walks::default();
+    let (mut now, mut next) = (0, 1_000);
+    let mut there = None;
+    while now < 60 * M {
+        tick(&mut b, &mut walks, &mut now, &mut next);
+        assert_eq!(ended(&b), None, "it follows at {} ms", now / 1000);
+        if now == 40 * M {
+            there = Some(at(&b, id(2)).1);
+        }
+    }
+    let stood = at(&b, id(2)).1;
+    let gap = apart(stood, leader);
+    println!("#12134 a standing crowd: {gap} µm from its leader after a minute");
+    assert!(
+        (3_600_000..4_600_000).contains(&gap),
+        "at its edge: {gap} µm"
+    );
+    assert!(
+        there.is_some_and(|p| apart(p, stood) <= 50_000),
+        "it stands"
+    );
+}
+
+/// #12134: a leader fenced in all round, and a follower that asks again while its follow still runs, after two of the
+/// three tries that end one. The new follow has its whole try: it ends as long after it was sent as a follow begun where
+/// it stands does, not at its first hold.
+#[test]
+fn i12134_a_follow_sent_in_place_of_another_has_its_whole_try() {
+    // How long a follow lasts whose follower was sent a new one at `again`, from when its last one was sent.
+    let lasts = |again: Option<i64>| -> i64 {
+        let at_first = [Vec3::new(0, 0, 10 * M), Vec3::new(0, 0, 7_100_000)];
+        let (mut b, _) = parted(&SHUT, &at_first);
+        let mut walks = Walks::default();
+        let (mut now, mut next, mut sent) = (0, 1_000, 0);
+        let over =
+            |b: &Bodies, order: u64| b.orders.open(id(2)).is_none_or(|o| o.intent != id(order));
+        while again.is_some_and(|t| now < t) {
+            tick(&mut b, &mut walks, &mut now, &mut next);
+            assert!(!over(&b, 102), "the first runs at {} ms", now / 1000);
+        }
+        let order = if again.is_some() { 500 } else { 102 };
+        if again.is_some() {
+            own_follow(&mut b, 2, order, now);
+            sent = now;
+        }
+        while now < sent + 30 * M && !over(&b, order) {
+            tick(&mut b, &mut walks, &mut now, &mut next);
+        }
+        now - sent
+    };
+    let whole = lasts(None);
+    let second = lasts(Some(whole - 500_000));
+    println!(
+        "#12134 shut in, from the fence: a follow lasts {} ms, one sent in its place {} ms",
+        whole / 1000,
+        second / 1000
+    );
+    assert!((5 * M..=10 * M).contains(&whole), "{whole} µs");
+    assert!((second - whole).abs() <= 500_000, "{second} of {whole} µs");
 }
 
 /// #12134: a leader on the other side of the table, nearer than the follow's bound (2.5 m). The follower may wait

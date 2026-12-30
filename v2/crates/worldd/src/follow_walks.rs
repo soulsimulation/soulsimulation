@@ -57,6 +57,8 @@ pub struct Walks {
     /// follow ends as its skill would end it (`skills::close::LOST_PLACE`): there is no way to its leader on that
     /// floor. By follower along a trail: the times in a row there was no way ([`Walks::no_way`]).
     lost: BTreeMap<Id, (u32, i64)>,
+    /// By follower: its order's intent, whose `short` and `lost` those are. A new follow begins with neither.
+    whose: BTreeMap<Id, Id>,
 }
 
 /// A walk after a leader, as it was sent.
@@ -411,8 +413,14 @@ impl Walks {
             .retain(|f, _| open.iter().any(|k| k.follower == *f) || self.going.contains_key(f));
         self.lost
             .retain(|f, _| open.iter().any(|k| k.follower == *f) || self.going.contains_key(f));
+        self.whose
+            .retain(|f, _| open.iter().any(|k| k.follower == *f) || self.going.contains_key(f));
         for k in open {
             let (follower, leader, order, beside) = (k.follower, k.leader, k.order, k.beside);
+            // A follow sent in place of another has its whole try, whatever the one before it met (#12134).
+            if self.whose.insert(follower, order) != Some(order) {
+                self.within(follower);
+            }
             let paused = b.orders.paused(follower);
             // Paused with no walk of the world's: any move or skill of its own ends the follow.
             if paused && !done.contains(&follower) && own_act(b, follower, None) {
