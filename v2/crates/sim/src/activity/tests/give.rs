@@ -585,7 +585,10 @@ fn i12088_who_is_spoken_to_by_name_turns_to_who_speaks() {
         cancelled_by: Vec::new(),
     };
     w.c.claim(b[3], &waves).expect("its hand is free");
-    assert!(said(&mut w, b[0], b[3], 0).is_empty(), "its hand is at work");
+    assert!(
+        said(&mut w, b[0], b[3], 0).is_empty(),
+        "its hand is at work"
+    );
 
     w.pair(5, 6, 1_000);
     turning(&mut w);

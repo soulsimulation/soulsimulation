@@ -78,7 +78,7 @@ pub const GIVE_REACH: i64 = 1_500_000;
 /// How long one who turned to who spoke to them stays turned so before somebody else's line turns them (#12088).
 pub const TURNED_FOR: Micros = 3_000_000;
 /// The least turn a line makes (#12088): the cosine of half of it, in millionths. Half a radian, about 29 degrees, the
-/// turn from which the page has a body step round; for less only the head turns.
+/// turn from which the page has a body step round; less is left to the head, which looks at who one talks with.
 pub const TURN_LEAST: i128 = 968_912;
 
 /// The give's kind, by its plain name (`replica/fixtures/activities/give.diag`): what a step of an activity offers by.
