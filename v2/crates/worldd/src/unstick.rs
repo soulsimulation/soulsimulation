@@ -66,6 +66,7 @@ impl Default for Unstuck {
 impl Unstuck {
     /// Keeps each walk the planner placed this tick, the first time it is placed for its order.
     pub fn planned(&mut self, runner: &Runner, planned: &Planned) {
+        self.ladder.ways_found(&planned.lines);
         for (who, (order, placed)) in &planned.places {
             let Ok((place, legs, _)) = placed else {
                 continue;

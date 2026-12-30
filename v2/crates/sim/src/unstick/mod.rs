@@ -83,7 +83,7 @@ use crate::host::{Runner, lies_on_floor, named, waiting};
 use crate::links::turns::ROOM;
 use crate::routes::Mask;
 use crate::walk::stall::OnLine;
-use crate::walk::town::{LYING_NEAR, Town};
+use crate::walk::town::{Found, LYING_NEAR, Town};
 use crate::walk::{Leg, World, node_of};
 use lying::{LYING_BY, Past};
 use replica::effects::Refusal;
@@ -259,6 +259,51 @@ pub fn way_aside(
         }
     }
     through(world, node, (at, size), line, taken, &walks)
+}
+
+/// How far off a place is looked for to one who stands where a walker comes off a link, and how far apart the places tried
+/// are, µm ([`beyond_aside`]).
+const BEYOND_REACH: i64 = 2_100_000;
+const BEYOND_STEP: i64 = 150_000;
+
+/// [`way_aside`] for a still body where a walker comes off a link: `on` are the corners of the walker's way from there on,
+/// the link's end first. A step that clears the `line` up to that end alone may lead right into the way on (down an aisle,
+/// say, where the walker then stands before it). So its place is off all of that way: a [`CLEAR`] off, or [`APART`] where
+/// there is no such place; the one [`way_aside`] finds if it is, else the nearest about it with a straight way there.
+/// None with neither: it stays, and the walker waits on its own side.
+fn beyond_aside(
+    world: &impl Unstick,
+    node: Id,
+    (at, size): (Vec3, Size),
+    (line, on): ((Vec3, Vec3), &[Vec3]),
+    taken: &[(Vec3, Size)],
+    walks: impl Fn(Vec3, Vec3) -> bool,
+) -> Option<Vec<Vec3>> {
+    let off = |q: Vec3| {
+        let on = on.windows(2).map(|w| to_segment(w[0], w[1], q)).min();
+        on.map_or(i64::MAX, |on| on.min(to_segment(line.0, line.1, q)))
+    };
+    let way = way_aside(world, node, (at, size), line, taken, &walks);
+    if let Some(way) = way.filter(|way| way.last().is_some_and(|&to| off(to) >= CLEAR)) {
+        return Some(way);
+    }
+    let n = BEYOND_REACH / BEYOND_STEP;
+    let mut about: Vec<(bool, i64, Vec3)> = (-n..=n)
+        .flat_map(|x| (-n..=n).map(move |z| (x * BEYOND_STEP, z * BEYOND_STEP)))
+        .map(|(x, z)| Vec3::new(at.x + x, at.y, at.z + z))
+        .filter(|&to| len(at, to) <= BEYOND_REACH && len(to, line.1) >= turns::ROOM)
+        .map(|to| (off(to), to))
+        .filter(|&(off, to)| off >= APART && free(to, size, taken))
+        .map(|(off, to)| (off < CLEAR, len(at, to), to))
+        .collect();
+    about.sort_by_key(|&(near, d, _)| (near, d));
+    let to = about.into_iter().map(|(_, _, to)| to).find(|&to| {
+        passes(at, to, at, taken)
+            && guarded(at, to, taken)
+            && legal_way(world, node, at, to)
+            && walks(at, to)
+    })?;
+    Some(vec![to])
 }
 
 /// The way through a wide step a still body stands at the end of, when no way aside stays on its own tread (#6179): a
@@ -1051,13 +1096,14 @@ struct Stepping {
 }
 
 /// The walker a make-way is for ([`Ladder::make_way`]): it (id, order, speed), where it stands (node, point), the line
-/// it must clear (from where it stands to its leg's end, or to the corner it aims at), and the link's far end it waits
-/// at, if any (node, point).
+/// it must clear (from where it stands to its leg's end, or to the corner it aims at), the link's far end it waits at, if
+/// any (node, point), and the corners of its way from there on, that end first, where they are known.
 struct Way {
     walker: (Id, Id, i64),
     at: (Id, Vec3),
     line: (Vec3, Vec3),
     far: Option<(Id, Vec3)>,
+    on: Vec<Vec3>,
 }
 
 /// A step aside a make-way began: the body's node, from, to.
@@ -1071,6 +1117,13 @@ struct Reads {
     still: Option<Vec<(Id, Id, Vec3, bool)>>,
     /// Every body's place and class by node: what a step aside keeps apart from.
     placed: Option<PlacesByNode>,
+}
+
+/// A walker's way beyond the link it waits at: its leg's end there, when the planner was asked, and its corners once known.
+struct WayOn {
+    to: Vec3,
+    asked: Micros,
+    way: Option<Vec<Vec3>>,
 }
 
 /// The ladder over one runner's walkers.
@@ -1107,6 +1160,11 @@ pub struct Ladder {
     /// Whether the caller answers [`Ladder::lie_before`]: the world walks one who sleeps out of a way. Else such a walk
     /// ends.
     pub asks_who_lies: bool,
+    /// The way each walker takes beyond the link it waits at, as a served world's planner was asked for it.
+    ways_on: BTreeMap<Id, WayOn>,
+    /// What to ask the planner for that, with this tick's other questions: the body as it will stand off the link, and its
+    /// leg's end there. The caller takes them, and gives the answers to [`Ladder::ways_found`].
+    pub way_asks: Vec<(crate::mover::Body, Vec3)>,
     /// A served world's ladder (`worldd`, 0.133 N1): no route search on the clock thread; the reroute rung asks the
     /// world's planner again ([`Ladder::served`]).
     served: bool,
@@ -1240,6 +1298,7 @@ impl Ladder {
             .retain(|who, _| running.contains(who) || outs.contains(who));
         let walkers = &self.walkers;
         self.clocks.retain(|who, _| walkers.contains_key(who));
+        self.ways_on.retain(|who, _| walkers.contains_key(who));
         let walks = |who: &Id, order: Id| walkers.get(who).is_some_and(|w| w.order == order);
         self.lying.retain(|who, l| walks(who, l.order));
         self.shut
@@ -1282,6 +1341,65 @@ impl Ladder {
                 .filter(|_| len(p, leg.to) <= skills::route::NEAR_LINK)
         };
         town.far_end(waits.or_else(at_link)?, node, p)
+    }
+
+    /// Where `body`'s walk goes on floor `floor` once it is off the link that ends there at `end`: it as it will stand
+    /// there, and its next leg's end. None on the open ground, where a walk goes round whoever stands there, and on a last
+    /// leg.
+    fn next_leg(
+        &self,
+        town: &Town,
+        body: &crate::mover::Body,
+        far: (Id, Vec3),
+    ) -> Option<(crate::mover::Body, Vec3)> {
+        let w = self.walkers.get(&body.id)?;
+        let leg = w.legs.get(w.leg + 1).filter(|_| far.0 != town.ground)?;
+        Some((town.stood_at(body, far)?, leg.to))
+    }
+
+    /// Asks for the way of `body`'s walk beyond the link it waits at ([`Ladder::next_leg`]), when it is not asked for or has
+    /// gone a [`SECOND`] with no answer.
+    fn ask_way_on(
+        &mut self,
+        now: Micros,
+        body: &crate::mover::Body,
+        next: (crate::mover::Body, Vec3),
+    ) {
+        let known = self.ways_on.get(&body.id).filter(|w| w.to == next.1);
+        if known.is_none_or(|w| w.way.is_none() && now - w.asked >= SECOND) {
+            let way = WayOn {
+                to: next.1,
+                asked: now,
+                way: None,
+            };
+            self.ways_on.insert(body.id, way);
+            self.way_asks.push(next);
+        }
+    }
+
+    /// The lines a served world's planner found, by walker ([`Ladder::way_asks`]): each that answers a question of the
+    /// ladder's is kept for the walker's make-way.
+    pub fn ways_found(&mut self, found: &Found) {
+        for (who, w) in &mut self.ways_on {
+            if let Some((to, Ok(line))) = found.get(who)
+                && *to == w.to
+            {
+                w.way = Some(line.corners());
+            }
+        }
+    }
+
+    /// The corners of the way of `body`'s walk beyond the link that ends at `far`, that end first: none where it is not
+    /// known. A served world's was asked of its planner while the walker waited; another searches it here.
+    fn way_on(&self, town: &mut Town, body: &crate::mover::Body, far: (Id, Vec3)) -> Vec<Vec3> {
+        let Some((there, to)) = self.next_leg(town, body, far) else {
+            return Vec::new();
+        };
+        if self.served {
+            let known = self.ways_on.get(&body.id).filter(|w| w.to == to);
+            return known.and_then(|w| w.way.clone()).unwrap_or_default();
+        }
+        town.line(&there, to).map_or(Vec::new(), |l| l.corners())
     }
 
     /// [`Ladder::closers`] of those at the far end of the link `who` is at, those in a place of a thing or the others.
@@ -2201,9 +2319,14 @@ impl Ladder {
             // this side (#11875), and nobody squeezes past one there.
             let turns = idle >= SHOULDER && was < 3;
             let asks = (MAKE_WAY..SHOULDER).contains(&idle) && was < 2;
-            let far = (asks || turns)
+            let soon = self.served && (REROUTE..SHOULDER).contains(&idle);
+            let far = (asks || turns || soon)
                 .then(|| self.beyond(runner, town, who, (node_of(&body), p)))
                 .flatten();
+            // The way on beyond is the planner's to find: asked for while it waits, known by the time of the make-way.
+            if soon && let Some(next) = far.and_then(|far| self.next_leg(town, &body, far)) {
+                self.ask_way_on(now, &body, next);
+            }
             if asks || turns && far.is_some() {
                 if asks && let Some(c) = self.clocks.get_mut(&who) {
                     c.rung = 2;
@@ -2214,6 +2337,7 @@ impl Ladder {
                     at: (node, p),
                     line: (p, leg.to),
                     far,
+                    on: far.map_or(Vec::new(), |far| self.way_on(town, &body, far)),
                 };
                 for (s, step) in self.make_way(runner, town, way, &mut once) {
                     self.record(now, who, order, Rung::MakeWay { to: s });
@@ -2284,6 +2408,7 @@ impl Ladder {
             at: (node_of(&body), body.pose.position),
             line,
             far: None,
+            on: Vec::new(),
         };
         let moved: Vec<(Id, Vec3, Vec3)> = self
             .make_way(runner, town, way, &mut Reads::default())
@@ -2362,6 +2487,7 @@ impl Ladder {
             at: (node, p),
             line,
             far,
+            on,
         } = way;
         let outs = &self.outs;
         let still = reads.still.get_or_insert_with(|| {
@@ -2413,7 +2539,11 @@ impl Ladder {
             // Only the places `aside` could find too near ([`away`], by each pair's least distance): with 1,000 bodies
             // on a node, a crowd's step asides each read every one, and a tick ran over its budget.
             let size = size_of(runner, s);
-            let reach = away(sp, line, 0);
+            let on: &[Vec3] = if blocks { &on } else { &[] };
+            let reach = match on {
+                [] => away(sp, line, 0),
+                _ => away(sp, line, 0).max(BEYOND_REACH + APART),
+            };
             let taken = placed
                 .get(&sn)
                 .into_iter()
@@ -2451,7 +2581,11 @@ impl Ladder {
                 })
             };
             let mut step = None;
-            if let Some(way) = way_aside(town, sn, (sp, size), line, &taken, straight) {
+            let way = match on {
+                [] => way_aside(town, sn, (sp, size), line, &taken, straight),
+                _ => beyond_aside(town, sn, (sp, size), (line, on), &taken, straight),
+            };
+            if let Some(way) = way {
                 step = self.led_along(runner, (who, order, speed), s, way);
             }
             out.push((s, step));

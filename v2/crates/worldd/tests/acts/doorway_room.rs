@@ -199,3 +199,91 @@ fn i11875_who_is_to_stay_in_a_doorway_stays() {
     }
     assert!(refused > 0, "one of them closes the way");
 }
+
+/// Who stands beside the door inside, on the way the walker takes from there on along the wall, is not sent a step further
+/// down that way (#11875): it was cleared of the way through the door only, and the walker, let in, stood before it until
+/// its walk ended there, inside its room. It goes where all of the walk passes it.
+#[test]
+fn i11875_who_stands_on_the_way_on_inside_clears_that_too() {
+    let two = 2_000 * replica::kinds::sizes::Size::Standard.radius_mm();
+    for side in [1, -1] {
+        let (town, nodes) = town_named();
+        let [ground, floor] = ["ground", "building/floor-0"].map(|n| nodes[n]);
+        let kind = sim::links::Kind::Doorway;
+        let d = way(&town, kind, [ground, floor], [4_000, 2_500]);
+        let (end, straight) = (d.ends[1], d.off[1]);
+        // `along` mm down the wall from the door's end inside, and `into` mm further in.
+        let long = flat(end, straight) / 1000;
+        let (ux, uz) = (straight.x - end.x, straight.z - end.z);
+        let at = |along: i64, into: i64| {
+            Vec3::new(
+                end.x + (ux * into - uz * along * side) / long,
+                end.y,
+                end.z + (uz * into + ux * along * side) / long,
+            )
+        };
+        let (idle, goal) = (at(566, 0), at(2_000, 0));
+        let place = |who: u64, node: Id, at: Vec3| {
+            let there = &town.surfaces[&node];
+            let (_, on) = there.nearest(at).expect("ground there");
+            assert!(
+                flat(on, at) < 50_000,
+                "side {side}: {who} stands where it is put"
+            );
+            let frame = Frame { node, slot: None };
+            (there.place(id(who), frame, on, Quat::IDENTITY)).expect("it stands")
+        };
+        let placed = [place(100, ground, d.off[0]), place(102, floor, idle)];
+        let mut b = Bodies::new(town, TICK).expect("the bodies");
+        for p in placed {
+            b.add_body(humanoid(), p).expect("a body");
+        }
+        let begun = b.start(vec![(
+            id(1),
+            Asked {
+                body: id(100),
+                actor: Actor::Soul(id(100)),
+                ask: Ask::Walk {
+                    node: floor,
+                    point: Some(goal),
+                    gait: None,
+                },
+                fallbacks: Vec::new(),
+            },
+        )]);
+        assert!(begun.iter().all(|(_, r)| r.is_ok()), "{begun:?}");
+        let (from, mut least) = (b.runner.now, i64::MAX);
+        let how = loop {
+            let ended = b.step(b.runner.now + TICK);
+            b.start(Vec::new());
+            let body = |n| b.runner.controller.body(id(n)).expect("a body").pose;
+            let (walker, other) = (body(100), body(102));
+            if walker.frame.node == other.frame.node {
+                least = least.min(flat(walker.position, other.position));
+            }
+            if let Some((_, how)) = ended.into_iter().find(|(i, _)| *i == id(1)) {
+                break how;
+            }
+            assert!(b.runner.now - from < LONG, "the walk ends");
+        };
+        let other = b.runner.controller.body(id(102)).expect("a body").pose;
+        let took = (b.runner.now - from) / 1000;
+        println!(
+            "#11875 side {side}: {how:?} after {took} ms, the other stands {} mm off the door, never nearer than {} mm",
+            flat(other.position, end) / 1000,
+            least / 1000
+        );
+        assert_eq!(how, Ok(()), "side {side}");
+        assert!(
+            least >= two,
+            "side {side}: they came to {} mm",
+            least / 1000
+        );
+        let off = sim::spots::to_segment(other.position, end, goal);
+        assert!(
+            off >= two,
+            "side {side}: it stands {} mm off the way on",
+            off / 1000
+        );
+    }
+}
