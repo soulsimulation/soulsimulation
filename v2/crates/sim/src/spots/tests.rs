@@ -2843,7 +2843,8 @@ fn a_place_by_a_doorway_is_not_left_by_one_who_got_none() {
         let one = |(n, walks): (usize, &bool)| {
             let mut g = Full {
                 free: vec![
-                    [-3_550_000, -300_000, -3_450_000, 300_000],
+                    // (at the doorway's mouth, beside the point they are sent to, which nobody can stand on)
+                    [-3_300_000, -300_000, -3_100_000, 300_000],
                     [-1_500_000, -300_000, -1_400_000, 300_000],
                     // (where they ask from)
                     [-9_050_000, -50_000, -8_950_000, 50_000],
