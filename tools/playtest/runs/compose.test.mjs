@@ -10,7 +10,7 @@ import { applySetup, batchEntities } from './setup.mjs';
 import { startRun, RECEIPT } from './lifecycle.mjs';
 import { REPO_ROOT } from '../../lib/paths.mjs';
 
-let nextPort = 43270;
+let nextPort = 23270; // see runs.test.mjs
 const SCRIPT = { rules: [{ match: 'pond', do: [['act', 'walk to the pond', '--wait', '60']] }] };
 const seat = (id) => ({ id, adapter: 'scripted-owner', soulName: id[0].toUpperCase() + id.slice(1), script: SCRIPT });
 function fixture() {
