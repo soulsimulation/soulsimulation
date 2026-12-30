@@ -1492,10 +1492,13 @@ fn a_walk_a_long_way_round_is_walked_to_its_end() {
 /// Trial, never lands: what one ask costs in the middle of fifty who stand crowded, and how many step.
 #[test]
 fn i12038_l5_cost() {
-    for (apart, walls) in [(300, false), (300, true), (400, true), (500, true)] {
+    // The last: a lane 0.84 m wide and 4 m long, shut at both ends, seven in a row in it.
+    for (apart, walls) in [(300, false), (400, false), (500, false), (400, true)] {
         let around = [
-            [-1_500, 1_900, 1_500, 2_200],
-            [-1_500, -2_200, 1_500, -1_900],
+            [-2_000, 420, 2_000, 720],
+            [-2_000, -720, 2_000, -420],
+            [2_000, -720, 2_300, 720],
+            [-2_300, -720, -2_000, 720],
         ];
         let (t, n) = walled(if walls { &around } else { &around[..0] });
         let mut s = Scene {
@@ -1508,6 +1511,9 @@ fn i12038_l5_cost() {
         };
         let g = n["ground"];
         for k in 0..49i64 {
+            if walls && k / 7 != 3 {
+                continue;
+            }
             let at = v((k % 7 - 3) * apart * 1000, (k / 7 - 3) * apart * 1000);
             let b = stand(&s.t, id(500 + k as u64), g, at);
             s.c.add_body(common::humanoid(), b).expect("a body at rest");
