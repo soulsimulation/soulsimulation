@@ -923,7 +923,11 @@ mod tests {
         };
         assert_eq!(run(Some(|gone| gone)), None);
         // Less by a step every 5 s of walking is another line before the same gap, not a way walked.
-        let ends = [run(None), run(Some(|_| 0)), run(Some(|gone| gone / 7_000_000 * 300_000))];
+        let ends = [
+            run(None),
+            run(Some(|_| 0)),
+            run(Some(|gone| gone / 7_000_000 * 300_000)),
+        ];
         let at = ends.map(|t| Micros::from(t.expect("stalled")) * TICK);
         assert!(
             at.iter().all(|&at| (LONG..LONG + 2 * WINDOW).contains(&at)),
