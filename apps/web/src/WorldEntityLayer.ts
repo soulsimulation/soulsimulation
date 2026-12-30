@@ -1292,9 +1292,12 @@ export class WorldEntityLayer {
    *  the part its looks table moves (gen-mesh/vocab-look.ts: a see-saw's plank) when the seat lies on that part as it
    *  was built, so a rider goes up and down with the end it sits on. No kind is named: any part a looks row moves
    *  carries what sits on it. Null when neither moves. #11206: looking back, that is the picture of the thing as it was then
-   *  (`pastThings`), where one stands in its place: today's is hidden, and its parts are where they are now. */
+   *  (`pastThings`), where one stands in its place: today's is hidden, and its parts are where they are now.
+   *  A thing that shares its picture with others in its state has no parts of its own: those of the picture, put where it stands. */
   drawnMoveAt(id: string, seat: readonly number[]): THREE.Matrix4 | null {
-    const then = this.past.get(`${id}@then`), whole = this.carriers.get(id) ?? null, obj = then?.pose && then.made ? then.made.object : this.drawn.get(id)?.obj;
+    const then = this.past.get(`${id}@then`), whole = this.carriers.get(id) ?? null, now = this.drawn.get(id), shared = now?.inst ? this.sharedPictures.get(now.inst) : undefined;
+    if (shared) { shared.position.copy(now!.obj.position); shared.quaternion.copy(now!.obj.quaternion); shared.scale.copy(now!.obj.scale); shared.updateMatrixWorld(true); }
+    const obj = then?.pose && then.made ? then.made.object : shared ?? now?.obj;
     if (!obj) return whole;
     const p = this.seatPoint.set(seat[0], seat[1], seat[2]);
     if (whole) p.applyMatrix4(whole);   // where the seat is on the thing as it is drawn now, like its parts below
@@ -1320,6 +1323,8 @@ export class WorldEntityLayer {
     if (still(move)) return whole;
     return whole ? move.multiply(whole) : move;
   }
+  /** By the key of its copies, a picture with parts that a looks table moves: only looked at (`drawnMoveAt`), never drawn. */
+  private readonly sharedPictures = new Map<string, THREE.Object3D>();
   private readonly thingInv = new THREE.Matrix4(); private readonly seatPoint = new THREE.Vector3(); private readonly invMove = new THREE.Matrix4(); private readonly partRest = new THREE.Matrix4();
   private readonly partMove = new THREE.Matrix4(); private readonly partBox = new THREE.Box3(); private readonly restPos = new THREE.Vector3();
   private readonly restQuat = new THREE.Quaternion(); private readonly restEuler = new THREE.Euler(); private readonly restScale = new THREE.Vector3();
@@ -2452,6 +2457,7 @@ export class WorldEntityLayer {
     // a rainbow thing is weather: hidden until the atmosphere shows it after rain (its own meshes, never instanced)
     if (rainbow) holdRainbow(built);
     const instKey = pools ? built.userData.instanceKey as string : undefined;
+    if (instKey && !this.sharedPictures.has(instKey)) { let moves = false; built.traverse((o) => { moves ||= !!o.userData.looksRest; }); if (moves) this.sharedPictures.set(instKey, built); }
     if (instKey) { this.instancer.ensure(instKey, built, def); if (built.userData.ofCopy) this.instancer.own(instKey, e.id, built.userData.ofCopy as number[]); if (seen) this.instancer.takesPlace(instKey); this.releaseGeometry(built); built = new THREE.Object3D(); }
     if (!isWorld) { built.rotation.set(0, wp.yaw, 0); applyTilt(built, e); }
     const fresh = !existing;

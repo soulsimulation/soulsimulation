@@ -10,12 +10,14 @@ import { buildKit } from './gen-mesh/kit.mesh.ts';
 import { MaterialLib } from './gen-mesh/materials.ts';
 import { hangRoles } from './gen-mesh/hanging.ts';
 import { applyLook } from './gen-mesh/vocab-look.ts';
+import { meshFor } from './gen-mesh/registry.ts';
+import { instanceable } from './EntityInstancer.ts';
 import { drawnMove, still } from './v2-engine/drawn-frame.ts';
 
 type Moved = { by: string; mm: number[] };
 const kinds = new URL('../../../content/kinds/', import.meta.url), materials = new MaterialLib(), V = () => new THREE.Vector3(), M = () => new THREE.Matrix4();
 /** A layer that draws `obj` as thing `x`, no more than `drawnMoveAt` reads. */
-const layerOf = (obj: THREE.Object3D, carriers: Map<string, THREE.Matrix4 | null>) => Object.assign(Object.create(WorldEntityLayer.prototype), { past: new Map(), carriers, drawn: new Map([['x', { obj }]]), seatPoint: V(), thingInv: M(), invMove: M(), partRest: M(), partMove: M(), partBox: new THREE.Box3(), restPos: V(), restQuat: new THREE.Quaternion(), restEuler: new THREE.Euler(), restScale: V() }) as WorldEntityLayer;
+const layerOf = (obj: THREE.Object3D, carriers: Map<string, THREE.Matrix4 | null>) => Object.assign(Object.create(WorldEntityLayer.prototype), { sharedPictures: new Map(), past: new Map(), carriers, drawn: new Map([['x', { obj }]]), seatPoint: V(), thingInv: M(), invMove: M(), partRest: M(), partMove: M(), partBox: new THREE.Box3(), restPos: V(), restQuat: new THREE.Quaternion(), restEuler: new THREE.Euler(), restScale: V() }) as WorldEntityLayer;
 /** Every place whose body is drawn elsewhere than the world has it, by `kind place, state`: the part whose move that is, and how far, mm. */
 const carried = (): Map<string, Moved> => {
   const out = new Map<string, Moved>();
@@ -101,6 +103,27 @@ test('#8444: whoever rides a part goes with it in the same frame in which the wh
   const drawn = V().fromArray(at).applyMatrix4(now), right = V().fromArray(at).applyMatrix4(layer.drawnMoveAt('x', at)!);
   assert.ok(right.distanceTo(V().fromArray(at).applyMatrix4(carriers.get('x')!)) > .2, 'its end has gone up or down');
   assert.ok(drawn.distanceTo(right) < 1e-6, `${Math.round(drawn.distanceTo(right) * 1000)} mm behind`);
+});
+
+test('#12267: whoever sits on a thing that shares its picture with others in its state goes with the part, as on one with a picture of its own', () => {
+  let shared = 0; const off = new Map<string, number>();
+  for (const file of (readdirSync(kinds, { recursive: true }) as string[]).filter((f) => f.endsWith('.json')).sort()) {
+    const e = JSON.parse(readFileSync(new URL(file, kinds), 'utf8')), def = defOf(e), places = Object.entries((e.slots ?? {}) as Record<string, { admits: string; at_mm?: number[] }>).filter(([, s]) => s.admits === 'body' && s.at_mm);
+    if (!def || !places.length) continue;
+    for (const { label, state } of framesOf(e)) {
+      const ctx = (preview: boolean) => ({ entity: { id: `s ${def.name} ${label}`, def: def.name, state, params: {} }, def: { ...def, hash: def.name, tags: def.tags ?? [], components: def.components ?? {} }, params: {}, args: def.make.args, baked: def.size, state, materials, preview, tint: (_k: unknown, c: string) => c }) as never;
+      const b = meshFor({ ...def, hash: def.name, tags: def.tags ?? [] } as never)!, key = b.instanceKey?.(ctx(false)), obj = b.build(ctx(false)); if (!key || !obj || !instanceable(obj)) continue;
+      shared++;
+      const its = b.build(ctx(true))!, place = (o: THREE.Object3D) => { o.position.set(13.4, 1.2, 99); o.rotation.set(0, .6, 0); o.updateMatrixWorld(true); return o; };
+      const alone = layerOf(place(its), new Map([['x', null]])), many = layerOf(new THREE.Object3D(), new Map([['x', null]]));
+      Object.assign(many, { sharedPictures: new Map([[key, obj]]), drawn: new Map([['x', { obj: place(new THREE.Object3D()), inst: key }]]) });
+      for (const [name, s] of places) {
+        const at = V().fromArray(s.at_mm!.map((x) => x / 1000)).applyMatrix4(its.matrixWorld), to = (l: WorldEntityLayer) => at.clone().applyMatrix4(l.drawnMoveAt('x', at.toArray()) ?? M()), d = to(alone).distanceTo(to(many));
+        if (d > 1e-4) off.set(`${def.name} ${name}, ${label}`, Math.round(d * 1000));
+      }
+    }
+  }
+  assert.ok(shared > 40, `${shared} pictures that things share`); assert.deepEqual([...off], []);
 });
 
 test('#11206: looking back, whoever is on a see-saw goes with the plank as it lay then, not as it lies now', () => {
