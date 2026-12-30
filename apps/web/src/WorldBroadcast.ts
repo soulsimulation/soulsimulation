@@ -43,6 +43,8 @@ const ROUTE = { soul: 'new', scene: 'new', ride: 'old', view: 'old' } as const;
 const PLANNER_FOV = 45;
 /** #6511: how far (m) a found view (an aerial over Souls who walk on) moves before its kept tour is remade. */
 const VIEW_MOVED = 15;
+/** Whether what a view looks at has moved on from `was`: by VIEW_MOVED m, or less for a view from low down (#12060: 15 m are out of its picture). */
+export const viewLeft = (was: readonly number[], v: { p: readonly number[]; target: readonly number[] }) => Math.hypot(was[0] - v.target[0], was[2] - v.target[2]) > Math.min(VIEW_MOVED, Math.max(1, .75 * (v.p[1] - v.target[1])));
 /** What the camera log is told of a planner shot (camera/log.ts `mark`). */
 export type PlannedMark = { shot: string; reason: string; high: boolean; cut: boolean };
 
@@ -798,7 +800,7 @@ export class WorldBroadcast {
       // view while somebody does something: the tour would draw an empty place
       if ((choice.bridge || choice.near || this.storiesFirst) && prefer) {
         const kept = this.viewTours.get(prefer.id), on = this.viewOn === choice.since;
-        const moved = !kept || Math.hypot(kept.at[0] - prefer.target[0], kept.at[2] - prefer.target[2]) > VIEW_MOVED;
+        const moved = !kept || viewLeft(kept.at, prefer);
         const t = kept && (on || !moved) ? kept.tour : new WorldTour([prefer], Math.floor(wallSeconds * 1000));
         if (kept?.tour !== t) this.viewTours.set(prefer.id, { at: prefer.target, tour: t });
         this.viewOn = choice.since;
