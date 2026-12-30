@@ -868,3 +868,17 @@ test('#12035: the only one at an act stays on screen, from other sides, with a s
     assert.ok(lone.some(r => r[0] === 'view'), say); assert.ok(to >= 0 && to <= MIN_CUT, `${to} s, ${say}`);
   }
 });
+
+test('#12035: while an act goes on, to begin something calls the camera, to stop does not; it goes to who began, and not to and fro', () => {
+  for (const seed of [1, 2, 3]) {
+    const run = (bodies: (t: number) => DirectorInput['bodies'], to = 900) => { const d = new WorldDirector(seed, { cast: true }), on: string[] = [];
+      for (let t = 0; t < to; t += .25) { const c = d.choose({ bodies: bodies(t), speaking: new Map(), now: t, landmarks: L, daylight: .8 }); on.push(c?.kind === 'subjects' ? c.focus : 'view'); } return on; };
+    const eats = (n: number) => Array.from({ length: n }, (_, i) => ({ ...body('e' + i, i * 40, 0, 'eat'), acts: true }));
+    // fourteen at a meal, one far off who works sixty seconds of every hundred: gone to as they begin, not as they stop
+    const many = run(t => [...eats(14), body('w', 700, 0, t % 100 < 60 ? 'operate' : 'idle')]), first = (from: number, to: number) => many.slice(from * 4, to * 4).findIndex((k, i, a) => k === 'w' && a[i - 1] !== 'w') / 4;
+    for (const t of [200, 300, 400, 500, 600, 700, 800]) { const at = many.slice(t * 4, (t + 7) * 4).includes('w'), stop = first(t + 60, t + 75); assert.ok(at, `${seed}: at ${t} s not gone to`); assert.ok(stop < 0, `${seed}: ${stop} s after they stopped at ${t + 60} s`); }
+    let turn = 0, most = 0; many.forEach((k, i) => { turn = i && k === many[i - 1] ? turn + .25 : .25; if (i > 280) most = Math.max(most, turn); }); assert.ok(most <= STILL_HOLD + .5, `${seed}: one for ${most} s`);
+    // one at a meal, one who touches something every twelve seconds
+    const two = run(t => [...eats(1), body('w', 80, 0, t % 12 < 1.5 ? 'touch' : 'idle')]), cuts = two.slice(400).filter((k, i, a) => i && k !== a[i - 1]).length / (two.length - 400) * 240; assert.ok(cuts <= 5, `${seed}: ${cuts} times a minute to and fro`);
+  }
+});
