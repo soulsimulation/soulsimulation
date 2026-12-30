@@ -143,15 +143,17 @@ test('#12140: a ride carries its camera along: no picture begins, or goes on, wh
   }
 });
 
-/** A page whose director shows who rides, `who(t)`; `free(place, t)`: whether the camera may stand there. Ten pictures a second: what was on screen. */
-function rides(who: (t: number) => string, free: (p: readonly number[], t: number) => boolean, secs = 12, at: (id: string, t: number) => [number, number, number] = (id) => id === 'a' ? [10, 0, 5] : [10, 0, 9]) {
+/** A page whose director shows who rides, `who(t)`, or a view of a thing (null); `free(place, t)`: whether the camera may stand there. Ten pictures a second: what was on screen. */
+function rides(who: (t: number) => string | null, free: (p: readonly number[], t: number) => boolean, secs = 12, at: (id: string, t: number) => [number, number, number] = (id) => id === 'a' ? [10, 0, 5] : [10, 0, 9]) {
   const cam = new WorldBroadcast({ load: () => new Promise(() => {}) }, 7), out: { t: number; ride: string | null; p: readonly number[]; ok: boolean }[] = []; let now = 0;
   cam.hints = () => ({ soulEntity: () => null, eden: false, carriers: ['a', 'b'].map((id) => ({ id: `horse-${id}`, p: at(id, now), yaw: 0 })) });
   const inner = cam as unknown as { rendered: { clear(p: readonly number[]): boolean; reach(): number; prepare(): void }; picker: { choose(): unknown }; riderShot: (...a: unknown[]) => unknown; framing: { path: string; souls: string[] } | null }, shot = inner.riderShot.bind(cam);
   // (what the world has told of the way: 1.5 s; the scene is as it is now)
   inner.riderShot = (...a) => { const id = inner.framing!.souls[0]!; a[6] = () => Array.from({ length: 15 }, (_, i) => [(i + 1) / 10, ...at(id, now + (i + 1) / 10)]).flat(); return shot(...a); };
   inner.rendered.prepare = () => {}; inner.rendered.reach = () => Infinity; inner.rendered.clear = (q) => free(q, now);
-  inner.picker.choose = () => ({ kind: 'subjects', key: `ride:${who(now)}`, label: 'riding', score: 8.5, focus: who(now), members: [who(now)], phase: 'working', twoShot: false, since: 0 });
+  const thing = { id: 'x', label: 'x', p: [-60, 0, -60], target: [-60, 1, -60], eye: [-50, 5, -50], position: [-50, 5, -50], radius: 10, height: 4, azimuth: 0, distance: 12 };
+  inner.picker.choose = () => who(now) ? { kind: 'subjects', key: `ride:${who(now)}`, label: 'riding', score: 8.5, focus: who(now), members: [who(now)], phase: 'working', twoShot: false, since: 0 }
+    : { kind: 'landmark', key: 'thing:x', label: 'x', score: 1, focus: 'x', members: [], phase: 'x', twoShot: false, since: 0, landmark: thing };
   const two = { a: { kind: 'human' }, b: { kind: 'human' } } as unknown as Record<string, Entity>;
   for (let i = 0; i < secs * 10; i++) { now = i / 10; const frame = Object.fromEntries(['a', 'b'].map((id) => [id, { p: at(id, now), yaw: 0, pitch: 0, roll: 0, activity: 'ride', state: {} }])) as unknown as Record<string, SampledEntity>;
     const p = cam.sample(frame, two, scene, 100 + i, .05, 16 / 9, now, .1)?.pose?.position, f = inner.framing; if (p) out.push({ t: now, ride: f?.path === 'ride' ? f.souls[0]! : null, p: [...p], ok: free(p, now) }); }
@@ -176,4 +178,19 @@ test('#12140: a ride\'s picture is left just before its place is blocked, not a 
   const both = rides((t) => 'ab'[Math.floor(t / .7) % 2]!, () => true, 20); let since = 0; const lasted: number[] = [];
   both.forEach((x, i) => { if (i && Math.hypot(x.p[0]! - both[i - 1]!.p[0]!, x.p[2]! - both[i - 1]!.p[2]!) > 1) { lasted.push(x.t - since); since = x.t; } });
   assert.ok(lasted.length > 4, `${lasted}`); assert.ok(lasted.slice(1).every((s) => s >= 1.95), `${lasted.map((s) => s.toFixed(1))}`);
+});
+
+test('#12140: a view in between: it goes on until the next ride has a side, the ride before it does not come back; and the view being empty is nothing against the ride', () => {
+  // a ride, a view from 3 to 6 s, then the other ride, far off, that has no side until 6.6 s, or none at all (the view has shown nobody for four seconds before the wait is over)
+  const far = (id: string, t: number): [number, number, number] => id === 'a' ? [200, 0, 5] : [10 + t, 0, 5];
+  for (const until of [6.6, Infinity]) { const by = rides((t) => t < 3 ? 'b' : t < 6 ? null : 'a', (p, t) => p[0]! < 100 || t >= until, 10, far).filter((x) => x.t >= 3.1), first = by.findIndex((x) => x.p[0]! > 100);
+    assert.ok(by[first]!.t >= 7 - .4 && by[first]!.t <= 7.6, `${by[first]?.t}`); assert.ok(by.slice(0, first).every((x) => x.p[0]! < 0), 'the view, until then'); assert.ok(by.slice(first).every((x) => x.p[0]! > 100)); }
+});
+
+test('#12140: the ride on screen while another is waited for: once its own place is not free the wait is over, its two seconds too', () => {
+  const fast = (id: string, t: number): [number, number, number] => id === 'a' ? [200, 0, 5] : [10 + 4 * t, 0, 5];
+  // it runs into a wall at 4 m/s, the other asked for at .5 s and free
+  for (const wall of [12, 14, 16, 18, 20]) { const by = rides((t) => t < .5 ? 'b' : 'a', (p) => p[0]! > 100 || p[0]! < wall, 6, fast); assert.deepEqual(by.filter((x) => !x.ok).map((x) => x.t), [], `a wall at ${wall}`); assert.ok(by.at(-1)!.p[0]! > 100); }
+  // something comes before it at 3.4 s, and the other has no side at all: over to it at once
+  const by = rides((t) => t < 3 ? 'b' : 'a', (p, t) => p[0]! < 100 && t < 3.4, 8, fast), over = by.find((x) => x.p[0]! > 100)!; assert.ok(over.t >= 3.4 && over.t <= 3.6, `${over.t}`);
 });
