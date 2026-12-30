@@ -2157,8 +2157,9 @@ type Out = (Vec<Reply>, Vec<u8>, Stamps);
 struct Tick {
     inputs: Option<Vec<u8>>,
     record: Option<Vec<u8>>,
-    /// Where the places bodies are held in are, for a tick whose record the view tier measures from bodies in (#9150).
-    placed: Option<Arc<crate::views::placed::PlacesAt>>,
+    /// Where the places bodies are held in are, for a tick whose record the view tier measures from bodies in (#9150),
+    /// and who hears a sitter besides those near it (#12145).
+    placed: Option<(Arc<crate::views::placed::PlacesAt>, crate::round::Round)>,
     replies: Vec<Out>,
     started: Option<u64>,
     handed: Option<u64>,
@@ -14512,13 +14513,15 @@ impl Clock {
             let engine = self.engine.as_ref();
             let points = engine.map(Engine::slot_points);
             let bodies = self.bodies.iter().flat_map(|b| b.runner.controller.ids());
-            self.placed.read(
+            let at = self.placed.read(
                 self.replica.tree(),
                 bodies,
                 engine.map(Engine::place_entries).as_ref(),
                 points.as_deref(),
                 now,
-            )
+            );
+            let round = self.bodies.as_ref().map(|b| b.rounds(&self.effects));
+            (at, round.unwrap_or_default())
         });
         let states = self.stated.is_none_or(|at| n - at >= self.state_every);
         let says = !self.rows.is_empty()

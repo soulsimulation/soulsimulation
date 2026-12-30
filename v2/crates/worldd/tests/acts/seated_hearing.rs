@@ -173,7 +173,7 @@ fn bodies(held: &Held, standing: &[(Id, i64)]) -> Result<Bodies, replica::effect
 }
 
 /// The world served to a gateway that follows every Soul in it, each as its own audience.
-struct Served {
+pub(super) struct Served {
     world: answers::World,
     gateway: UnixStream,
     /// Each Soul by the number it is subscribed under.
@@ -189,8 +189,26 @@ const MARKERS: u64 = 1_000;
 
 impl Served {
     fn start(held: &Held, standing: &[(Id, i64)]) -> Self {
+        let mut souls = sitters().to_vec();
+        souls.extend(standing.iter().map(|(b, _)| *b));
+        let (h, s) = (held.clone(), standing.to_vec());
+        Self::start_in(
+            seated_world(held, standing),
+            move || bodies(&h, &s),
+            vec![(held.kind, held.entry.clone())],
+            souls,
+        )
+    }
+
+    /// The world `replica`, its bodies made by `bodies`, its things of `kinds` besides the acts world's own, and a
+    /// gateway that follows each of `souls`.
+    pub(super) fn start_in(
+        replica: Replica,
+        bodies: impl Fn() -> Result<Bodies, replica::effects::Refusal> + Send + 'static,
+        kinds: Vec<(&'static str, Json)>,
+        souls: Vec<Id>,
+    ) -> Self {
         let text = Arc::new(worldd::words::in_memory(LINEAGE).unwrap());
-        let replica = seated_world(held, standing);
         let mut hub = Hub::with_words(Arc::clone(&text));
         hub.seed(replica.tree());
         let feed = served::start_with(hub).unwrap();
@@ -200,18 +218,22 @@ impl Served {
         cfg.tick = Duration::from_millis(50);
         cfg.served = Some(feed.clone());
         cfg.text = Some(text);
-        let (h, s) = (held.clone(), standing.to_vec());
-        cfg.bodies = Some(Box::new(move |_| bodies(&h, &s)));
+        cfg.bodies = Some(Box::new(move |_| bodies()));
         cfg.engine = Some((
             tree_rules(),
             vec![activity(CARRY, ["test:front", "test:back"])],
         ));
-        let Json::Obj(mut kinds) = entries() else {
+        let Json::Obj(mut all) = entries() else {
             unreachable!()
         };
-        kinds.iter_mut().find(|(k, _)| k == held.kind).unwrap().1 = held.entry.clone();
+        for (kind, entry) in kinds {
+            match all.iter_mut().find(|(k, _)| k == kind) {
+                Some((_, own)) => *own = entry,
+                None => all.push((kind.to_owned(), entry)),
+            }
+        }
         let rules = Rules {
-            kinds: Json::Obj(kinds).into(),
+            kinds: Json::Obj(all).into(),
             moves: Json::Obj(Vec::new()),
         };
         let world = answers::start(replica, rules, Mem::default(), cfg).unwrap();
@@ -220,8 +242,6 @@ impl Served {
             .set_read_timeout(Some(Duration::from_secs(20)))
             .unwrap();
         std::thread::spawn(move || served::serve(&feed, 1, ours));
-        let mut souls = sitters().to_vec();
-        souls.extend(standing.iter().map(|(b, _)| *b));
         let mut s = Self {
             world,
             gateway,
@@ -296,17 +316,30 @@ impl Served {
     }
 
     /// `soul` speaks by `verb` (to `to`), and who heard it.
-    fn speak(&mut self, soul: Id, verb: &str, to: Option<Id>) -> BTreeSet<Id> {
-        self.sequence += 1;
-        let words = format!("line {}", self.sequence);
+    pub(super) fn speak(&mut self, soul: Id, verb: &str, to: Option<Id>) -> BTreeSet<Id> {
+        let words = format!("line {}", self.sequence + 1);
         let p = Value::Map(BTreeMap::from([(
             23,
             Value::Bytes(words.as_bytes().to_vec()),
         )]));
-        let bytes = intent_bytes(soul, self.sequence, verb, to, BTreeMap::from([(1, p)]));
+        self.act(soul, verb, to, BTreeMap::from([(1, p)]));
+        let heard = self.heard();
+        assert!(heard.iter().all(|(_, w)| *w == words), "{heard:?}");
+        heard.into_iter().map(|(b, _)| b).collect()
+    }
+
+    /// `soul` does `verb`, which the world takes, and five seconds go by: a line is long over before the next is said.
+    pub(super) fn act(
+        &mut self,
+        soul: Id,
+        verb: &str,
+        to: Option<Id>,
+        parameters: BTreeMap<u64, Value>,
+    ) {
+        self.sequence += 1;
+        let bytes = intent_bytes(soul, self.sequence, verb, to, parameters);
         let (reply, rx) = channel();
         let tick = self.tick;
-        // Its line is long over before the next is said.
         self.tick += 100;
         self.world
             .events
@@ -329,9 +362,6 @@ impl Served {
         answer_in(&answer)
             .1
             .unwrap_or_else(|why| panic!("{verb}: {why}"));
-        let heard = self.heard();
-        assert!(heard.iter().all(|(_, w)| *w == words), "{heard:?}");
-        heard.into_iter().map(|(b, _)| b).collect()
     }
 }
 
