@@ -1460,3 +1460,29 @@ fn a_walk_a_long_way_round_is_walked_to_its_end() {
     assert!(log.is_empty(), "never taken for one who is stuck");
     assert!(walked > 70_000_000, "a long way round: {walked} µm");
 }
+
+/// Trial, never lands: the upper floor, 200 mm a sign: # no ground, d ground where no walk ends, q where a stair's queue
+/// stands, o free.
+#[test]
+fn i12038_l5_map() {
+    let (s, f1) = step_back_scene("building/floor-1", &[(300, v(3_440_000, 0))]);
+    let b = *body_of(&s, id(300));
+    for z in -40..=40i64 {
+        let row: String = (-50..=50i64)
+            .map(|x| {
+                let to = Vec3::new(x * 200_000, b.pose.position.y, z * 200_000);
+                let spot = s.t.walk_spot(&b, f1, to).is_some();
+                if !s.t.may_walk_to(&b, to) {
+                    '#'
+                } else if !spot {
+                    'd'
+                } else if s.t.in_passage_by(&b, f1, to, skills::route::QUEUE_GROUND) {
+                    'q'
+                } else {
+                    'o'
+                }
+            })
+            .collect();
+        println!("#12038 {:>5} {row}", z * 200);
+    }
+}
