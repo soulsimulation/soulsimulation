@@ -73,6 +73,12 @@ test('several filmed one at a time take turns', async () => {
   const w = await open(); w.play(5); channels.step(1); const rows = w.play(MAX_HOLD * 4);
   assert.equal(new Set(rows.map((r) => r.souls[0])).size, 2); w.close();
 });
+test('#12203: a drawbridge comes down beside somebody: one short picture of both; with nobody near, or where no place is free, none', async () => {
+  const run = async (x: number, free = true) => { const w = await open(), inner = w.b as unknown as { stage: { follow?: object }; rendered: { clear(): boolean } }, all: object[] = []; if (!free) inner.rendered.clear = () => false;
+    inner.stage.follow = { world: { facts: { moving: () => all } } }; w.play(40); const tick = 100 + w.now() * 20; all.push({ id: 'b', at: (tick + 40) * 50_000, secs: 8, place: [x, 0, -4], reach: 3, tall: 3 }); const rows = w.play(60), on = rows.filter((r) => r.key === 'thing:b'); w.close(); return { on, seconds: on.length / 20 }; };
+  const near = await run(3); assert.ok(near.seconds >= 5.5 && near.seconds <= 9, `${near.seconds} s`); assert.ok(near.on.every((r) => r.souls.length === 1 && (r.souls[0] === 'bo' || r.souls[0] === 'ada')), JSON.stringify(near.on[0])); assert.ok(near.on[0]!.t < 47);
+  assert.equal((await run(150)).seconds, 0); assert.equal((await run(3, false)).seconds, 0);
+});
 test('a refused shot, or none at all, never leaves the scene: it is shown plainly', async () => {
   for (const answer of ['reject', null] as const) {
     const w = await open(); w.play(5); channels.step(1); w.play(5); const id = channels.on; w.stage.answer = answer; const rows = w.play(60);

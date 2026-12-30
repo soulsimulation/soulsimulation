@@ -43,6 +43,8 @@ export type DirectorInput = {
   bodies: readonly DirectorBody[];
   /** entity id → conversation thread and when it last spoke, and until when that line can be read over its head (seconds, same clock as `now`). */
   speaking: ReadonlyMap<string, { thread: string; at: number; until?: number }>;
+  /** #12203: something near a Soul moves for a while now (a drawbridge comes down): the picture of both, until when it is worth going there, and when it is still again. */
+  opens?: Landmark & { until: number; still: number };
   /** Who is in the middle of a spoken line, and since when: nobody is left in it for less than twice what they are worth. */
   saying?: ReadonlyMap<string, number>;
   now: number;
@@ -132,6 +134,8 @@ export const NIGHT = .2, VIEW_NEAR = 30;
  *  after it was last on screen, for MINE_HOLD to MINE_HOLD + MINE_HOLD_MORE s; no check-in when they own over MINE_MOST of
  *  the Souls present; the lean and the check-ins stop while shots with theirs had MINE_CAP of the last MINE_WINDOW s. */
 export const MINE_LEAN = 1, MINE_FIRST = 20, MINE_EVERY = 180, MINE_HOLD = 8, MINE_HOLD_MORE = 4, MINE_MOST = .5, MINE_CAP = .35, MINE_WINDOW = 180;
+/** #12203: the scene of something that opens or moves for a while: how often at most, how often of the same thing, and how long at most, s. */
+const OPENS_EVERY = 60, OPENS_AGAIN = 300, OPENS_HOLD = 15;
 /** #6507: the memory's length; the Souls of a shot do not return within RETURN seconds of leaving the screen
  *  (MINE_RETURN when one of them is the viewer's own); at most PLACE_RUN shots in a row in one 20 m place. */
 export const MEMORY = 300, RETURN = 120, MINE_RETURN = 60, PLACE_RUN = 2;
@@ -491,7 +495,7 @@ export class WorldDirector {
   private wasLive = false;
   private ledgerAt: number | null = null;
   private liveSince: number | null = null;
-  reset() { this.offered = null; this.over = null; this.work.clear(); this.loadedAt.clear(); this.atItAt.clear(); this.refusedFrom.clear(); this.hushed.clear(); this.breath = null; this.breathAt = -Infinity; this.scene = this.sceneOf = null; this.viewOn = -Infinity; this.thingAt = -Infinity; this.memory.clear(); this.mineAir = []; this.mineLast = null; this.mineSeen.clear(); this.lean = () => 1; this.ledger = []; this.ledgerAt = null; this.liveSince = null; this.wasLive = false; this.air = []; this.lastNow = null; this.shown.subject.clear(); this.shown.focus.clear(); this.shown.place.clear(); this.shown.type.clear(); this.noise.clear(); this.motion.clear(); this.pairs.clear(); this.current = null; this.since = -Infinity; this.started = null; this.banned.clear(); this.refusedSoul.clear(); this.cooling.clear(); this.recentLandmarks = []; this.landmarkRun = 0; this.seen.clear(); this.eventSeen.clear(); this.lastCut = this.screenCut = this.freshAt = -Infinity; this.turn = null; this.together = null; this.waited = this.away = false; this.shownAt = -Infinity; this.talkScenes = []; this.nextTalkScene = 0; this.talkRaw.clear(); this.talkBanned.clear(); this.talkCooling.clear(); this.heldTalk = null; this.soulFirst = false; this.lastView = -Infinity; this.viewGap = VIEW_EVERY[0]; this.lastLive = -Infinity; this.bridgeTo = null; this.viewAt.clear(); this.acting = false; this.actSince = null; this.viewsRest = -Infinity; }
+  reset() { this.openWant = null; this.openedAt = -Infinity; this.opened.clear(); this.offered = null; this.over = null; this.work.clear(); this.loadedAt.clear(); this.atItAt.clear(); this.refusedFrom.clear(); this.hushed.clear(); this.breath = null; this.breathAt = -Infinity; this.scene = this.sceneOf = null; this.viewOn = -Infinity; this.thingAt = -Infinity; this.memory.clear(); this.mineAir = []; this.mineLast = null; this.mineSeen.clear(); this.lean = () => 1; this.ledger = []; this.ledgerAt = null; this.liveSince = null; this.wasLive = false; this.air = []; this.lastNow = null; this.shown.subject.clear(); this.shown.focus.clear(); this.shown.place.clear(); this.shown.type.clear(); this.noise.clear(); this.motion.clear(); this.pairs.clear(); this.current = null; this.since = -Infinity; this.started = null; this.banned.clear(); this.refusedSoul.clear(); this.cooling.clear(); this.recentLandmarks = []; this.landmarkRun = 0; this.seen.clear(); this.eventSeen.clear(); this.lastCut = this.screenCut = this.freshAt = -Infinity; this.turn = null; this.together = null; this.waited = this.away = false; this.shownAt = -Infinity; this.talkScenes = []; this.nextTalkScene = 0; this.talkRaw.clear(); this.talkBanned.clear(); this.talkCooling.clear(); this.heldTalk = null; this.soulFirst = false; this.lastView = -Infinity; this.viewGap = VIEW_EVERY[0]; this.lastLive = -Infinity; this.bridgeTo = null; this.viewAt.clear(); this.acting = false; this.actSince = null; this.viewsRest = -Infinity; }
   /** The solver could only frame this choice small or not at all: leave it alone for a while. `atOnce` (#7924): the shot
    *  on screen has had nothing to see for a while: it is left at once, not held to MIN_CUT after its cut. */
   reject(key: string, now: number, atOnce = false) {
@@ -670,7 +674,7 @@ export class WorldDirector {
     // (#12035: nobody else is at anything: from another side, which begins its time on screen anew; the short look that is due now and then stays)
     if (same) { this.turns++; this.turnedAt = this.since = this.lastCut = now; }
     if (!over && !same && !begun.length) this.still(input, settled);
-    const choice = over ?? this.breathe({ ...input, landmarks: input.landmarks.length || this.breath?.look ? input.landmarks : views }, offered) ?? settled;
+    const choice = this.openingNow(input) ?? over ?? this.breathe({ ...input, landmarks: input.landmarks.length || this.breath?.look ? input.landmarks : views }, offered) ?? settled;
     if (choice) this.soulFirst = false;
     // (#10945: any town view whoever is at work is left for, with only silence besides, is a short one)
     if (this.quietThere && !this.breath && choice?.kind === 'landmark' && this.current?.kind === 'subjects' && this.atItAt.has(this.current.focus)) this.breath = { from: this.current.key, of: this.current.members, view: choice.key };
@@ -1400,6 +1404,17 @@ export class WorldDirector {
     this.thingAt = now; this.thingHold = THING_HOLD + THING_MORE * this.random();
     return { kind: 'landmark', key: s.key, label: 'thing', score: LANDMARK_SCORE, landmark: { id: s.key, label: 'thing', p: s.aim.eye, target: s.aim.target }, since: now };
   }
+  /** #12203: what opens or moves for a while has one short scene, at most once in OPENS_EVERY s and the same thing at most once in OPENS_AGAIN s; what is said is heard out first. */
+  private openingNow(input: DirectorInput): LandmarkChoice | null {
+    const now = input.now, cur = this.current, o = input.opens;
+    if (!this.cast || this.stories) return null;
+    if (cur?.kind === 'landmark' && this.opened.get(cur.key) === this.since) return now - this.since < Math.min(OPENS_HOLD, Math.max(MIN_CUT, this.openStill - this.since)) ? cur : null;
+    if (cur?.kind === 'landmark' && cur === this.openWant) { this.opened.set(cur.key, this.since); this.openWant = null; this.openedAt = now; return cur; }
+    if (!o || now >= o.until || this.started === null || now - this.started < OPENING || now - this.openedAt < OPENS_EVERY || now - (this.opened.get(o.id) ?? -Infinity) < OPENS_AGAIN || now - Math.max(this.lastCut, this.screenCut) < MIN_CUT) return null;
+    this.openStill = o.still;
+    return this.openWant = { kind: 'landmark', key: o.id, label: 'thing', score: LANDMARK_SCORE, landmark: { id: o.id, label: 'thing', p: o.p, target: o.target }, since: now };
+  }
+  private opened = new Map<string, number>(); private openedAt = -Infinity; private openStill = 0; private openWant: LandmarkChoice | null = null;
   /** #6510: how long a view is held: a town view LANDMARK_HOLD (#11980: one with little in it DULL_HOLD, and it never runs on), a thing alone its drawn length. */
   private viewHold(c: LandmarkChoice): number { return c.key.startsWith('thing:') ? this.thingHold : c.landmark.dull ? DULL_HOLD : LANDMARK_HOLD; }
   /** #6508: a Soul of the viewer's alone, labelled and scored as `candidates` gives a lone Soul. */

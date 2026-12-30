@@ -51,6 +51,7 @@ import { kindEntriesGeneration, kindEntry } from '../v2-engine/kind-entries.ts';
 import type { LookRow } from '../../../../packages/form-rules/src/looks.ts';
 import { strikesOf, type Strike, type Struck } from '../gen-mesh/struck.ts';
 import { Happenings } from './happenings.ts';
+import { longMoves, type LongMove, type Moving } from './long-moves.ts';
 
 /** Whom a line said aloud reaches (v2/crates/worldd/src/words.rs): a `say`, mm, by one in an activity with others reaches its members
  *  so far, mm, and nobody else. */
@@ -281,7 +282,7 @@ export class WorldFacts {
       if (toldOf(n) && (!was || restated(was, n))) added.push([n.id, was ? 'state' : 'added']);
       this.nodes.set(n.id, n);
       this.byEntity.set(entityOfNode(n), n.id);
-      if (rec.defines && rec.entry) { this.defined.set(rec.defines, rec.entry); this.sounding.delete(rec.defines); this.strikesBy.delete(rec.defines); }
+      if (rec.defines && rec.entry) { this.defined.set(rec.defines, rec.entry); this.sounding.delete(rec.defines); this.strikesBy.delete(rec.defines); this.longsBy.delete(rec.defines); }
       if (n.soul) this.bodyBySoul.set(n.soul, n.id);
       if (n.links) this.linked.add(n.id);
       if (n.crew) this.crews.add(n.id);
@@ -296,8 +297,11 @@ export class WorldFacts {
       const n = h.field !== undefined ? this.nodes.get(h.node) : undefined;
       const hit = n && this.strikes(entryOf(n)).find((s) => s.field === h.field && (s.to === null || s.to === h.to)), place = hit?.sounds.length ? this.pose(h.node)?.p : null;
       if (hit && place) this.strucks.push({ at: h.at, place, sounds: hit.sounds });
+      const long = n && this.longs(entryOf(n)).find((m) => m.field === h.field), where = long && this.pose(h.node)?.p, box = long ? boxOf(n!.solids) : null; // (#12203)
+      if (long && where) this.movings.push({ id: h.node, at: h.at, secs: long.secs, place: where, reach: box ? Math.max(Math.abs(box.cx) + box.hx, Math.abs(box.cz) + box.hz) / 1000 : 1, tall: box ? box.y1 / 1000 : 1.5 });
     }
     if (this.strucks.length > STRUCK_MOST) this.strucks = this.strucks.slice(-STRUCK_MOST);
+    if (this.movings.length > STRUCK_MOST) this.movings = this.movings.slice(-STRUCK_MOST);
     // (placed once every record of the part is in: a thing added with its parent)
     for (const [id, what] of added) tell(id, what);
     if (told.length) {
@@ -437,6 +441,17 @@ export class WorldFacts {
   private strikesGen = -1;
   private strucks: Struck[] = [];
   struck(): readonly Struck[] { return this.strucks; }
+  /** #12203: the things a part of which moves for long, lately, oldest first (long-moves.ts). */
+  moving(): readonly Moving[] { return this.movings; }
+  private movings: Moving[] = [];
+  private longsBy = new Map<string, readonly LongMove[]>();
+  private longsGen = -1;
+  private longs(kind: string): readonly LongMove[] {
+    if (this.longsGen !== kindEntriesGeneration()) { this.longsGen = kindEntriesGeneration(); this.longsBy.clear(); }
+    let k = this.longsBy.get(kind);
+    if (!k) { const bytes = this.defined.get(kind) ?? kindEntry(kind.split('@')[0]); try { k = bytes ? longMoves(JSON.parse(new TextDecoder().decode(bytes))) : []; } catch { k = []; } this.longsBy.set(kind, k); }
+    return k;
+  }
 
   /** #6832: the looks table of the thing the page draws as `entity`, as its kind's published entry has it, its state by
    *  field name from its node's fields, each enum field's values, and where it is (metres); null when the page holds no

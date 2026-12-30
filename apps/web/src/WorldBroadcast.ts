@@ -9,6 +9,7 @@ import type { CameraPose } from '../../../mars/viewer/engine/camera/shots.ts';
 import type { RideSide } from './scene-hold.ts';
 import type { SceneStay } from './scene-stay.ts';
 import { scenesPiece } from './scenes-load.ts';
+import { goesUntil, MovingNow, viewOfBoth, type Moving } from './camera/long-moves.ts';
 import { WorldDirector, BREATH_EVERY, MIN_CUT, MAX_HOLD, activityScore, candidates, placeOf, landmarkPose, type DirectorBody, type DirectorChoice, type Landmark } from './WorldDirector.ts';
 import { WORLD_PLACE_VIEWS, REGION_PLACE_VIEWS } from './WorldPlaces.ts';
 import { WorldTour, openingMove, type TourView } from './WorldTour.ts';
@@ -247,6 +248,8 @@ const rundownList = () => ((globalThis as unknown as { __soulsRundown?: RundownR
 /** The camera's cost per frame is kept for this many frames; with `?camera-log=1` (the reel) a five-minute take whole. */
 const costKeep = () => typeof location !== 'undefined' && new URLSearchParams(location.search).get('camera-log') === '1' ? 20_000 : 600;
 
+/** #12203: so near to a thing that moves for a while, beyond its own reach, m, somebody belongs to its scene. */
+const OPENS_NEAR = 10;
 /** A presentation-only camera over the same public take frame the viewer draws.
  * Recorded activities nominate shots; selection/private intention never does.
  * WorldDirector chooses; the planner (camera/broadcast-page.ts) films Souls and scenes; rides and town views have their
@@ -773,8 +776,9 @@ export class WorldBroadcast {
       const stay = scenes?.wanted ? scenes.scenes({ bodies: film, speaking, now: wallSeconds, landmarks: [], stories: told }, frame, records, tick, dt, !!hints?.past) : null;
       const go = wallSeconds < this.owed && here.some(id => awake(frame[id]));
       for (const [id, until] of this.shut) if (until <= wallSeconds) this.shut.delete(id);
+      const opens = to || stay || hints?.past ? null : this.opensNow(film.filter(b => !asleep?.has(b.id)), frame, tick * dt * 1e6, wallSeconds, aspect, renderRoots);
       const pick = (landmarks: readonly TourView[]) => this.picker.choose({ mine: this.mine, shut: new Set(this.shut.keys()), waited: this.waiting.waited, asleep, awakeUnseen: [...wait].some(id => !asleep?.has(id)), bodies: to ? film.filter(b => to.has(b.id)) : film, speaking, saying: this.speaking, now: wallSeconds, landmarks, ...(to ? { behind: true } : {}), daylight: hints?.daylight ?? null, stories, ...(stay ? { stay } : {}),
-        ...(this.stage && this.choice?.kind === 'subjects' && this.stage.closedOn?.(this.choice.key) ? { closed: true } : {}) });
+        ...(opens ? { opens } : {}), ...(this.stage && this.choice?.kind === 'subjects' && this.stage.closedOn?.(this.choice.key) ? { closed: true } : {}) });
       if (to) for (const id of speaking.keys()) if (!to.has(id)) speaking.delete(id);
       // (it is chosen once more when the overview has stood a second and the world is known better, and then kept)
       const once = !!this.overview?.since && !this.chosen && wallSeconds - this.overview.since >= 1; if (once) { this.chosen = true; this.picker.reset(); }
@@ -788,7 +792,7 @@ export class WorldBroadcast {
     if (choice.kind === 'landmark' && choice.key.startsWith('thing:')) { // #6510: a thing alone, from the page's camera for it
       this.lastTick = tick; this.opening = null; this.blank = null;
       const at = landmarkPose(choice.landmark, wallSeconds - choice.since);
-      this.framing = { path: 'view', id: choice.key, cut: this.shownKey !== choice.key, key: choice.key, why: 'thing', tier: 4, souls: [], move: 'drift' };
+      this.framing = { path: 'view', id: choice.key, cut: this.shownKey !== choice.key, key: choice.key, why: 'thing', tier: 4, souls: this.opens?.id === choice.key ? [this.opens.who] : [], move: 'drift' };
       return { pose: { position: at.position, target: at.target, fov: at.fov } as CameraPose, shot: 'thing:' + choice.landmark.id };
     }
     if (choice.kind === 'landmark') { // nothing interesting: the cinematic town tour (now and then where the people are)
@@ -945,6 +949,19 @@ export class WorldBroadcast {
       scale: first && moving.pose.position[1] - first[1] >= AERIAL_ABOVE ? 'A' : 'W' };
     return { pose: moving.pose, shot: `${choice.label}:round-${moving.type}`, round: true as const };
   }
+  /** #12203: what moves for a while since a moment ago with somebody awake within OPENS_NEAR m, and a picture of both; null: nothing, or no free place. */
+  private opensNow(bodies: readonly DirectorBody[], frame: Record<string, SampledEntity>, worldUs: number, now: number, aspect: number, roots: readonly THREE.Object3D[]) {
+    const all = (this.stage?.follow as { world?: { facts?: { moving?(): readonly Moving[] } } } | undefined)?.world?.facts?.moving?.() ?? [];
+    for (const m of this.movingNow.due(all, worldUs)) {
+      const who = bodies.map(b => ({ b, d: Math.hypot(b.p[0] - m.place[0], b.p[2] - m.place[2]) })).filter(x => x.d <= OPENS_NEAR + m.reach).sort((a, b) => a.d - b.d)[0]?.b; if (!who) continue;
+      this.rendered.prepare(roots);
+      const v = this.rendered.evaluate(() => viewOfBoth(m, { p: who.p, yaw: frame[who.id]?.yaw }, aspect, (eye, sees) => this.rendered.clear(eye, .8) && sees.every(p => this.rendered.reach(eye, p) >= Math.hypot(p[0] - eye[0], p[1] - eye[1], p[2] - eye[2]) - Math.max(.6, p === sees[0] ? .6 : m.reach))));
+      broadcastLog(v ? 'opens' : 'opens-unseen', m.id);
+      if (v) this.opens = { id: 'thing:' + m.id, label: 'thing', p: v.eye, target: v.target, who: who.id, until: now + goesUntil(m.secs), still: now + m.secs };
+    }
+    return this.opens && now < this.opens.until ? this.opens : null;
+  }
+  private movingNow = new MovingNow(); private opens: (Landmark & { who: string; until: number; still: number }) | null = null;
   /** #6505: a held view is the framing already open (no record of its own). */
   rundownHeld(): Framing | null { return this.rundown.current; }
   /** The ride shot (see riderPose): a clear side is picked on entry and re-checked once a second against the drawn
