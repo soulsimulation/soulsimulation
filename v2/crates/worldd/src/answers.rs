@@ -406,6 +406,9 @@ const OPENED: u64 = 8;
 /// The field of a tick's part saying who was asked to step out of whose room in it, who set off out of one and who is
 /// done ([`crate::unstick::asks_changed`]): those asked look over the following ticks, and a restart takes up the rest.
 const ASKS: u64 = 9;
+/// While anybody is asked or on their way the log says so again within this, µs: a look each tick, a step of a
+/// metre or two. Asks older than this at the log's end are of a build that knew the field before one that did not.
+const ASKS_OLD: Micros = 10_000_000;
 
 pub enum Event {
     /// An intent's bytes as they came off the gateway's socket: taken at the start of the next tick.
@@ -15649,7 +15652,7 @@ pub fn start<S: Storage + 'static>(
     let mut turns = LiftHistory::default();
     let mut order_records = Vec::new();
     // Who was asked to step out of whose room and has not yet.
-    let mut asks = sim::unstick::Asks::new();
+    let (mut asks, mut asks_at) = (sim::unstick::Asks::new(), None);
     // B16: the wind-down's records and the Souls' acts replayed, to rebuild it.
     let mut wind_records: Vec<Effect> = Vec::new();
     // And what was done in the joint activities.
@@ -15723,7 +15726,7 @@ pub fn start<S: Storage + 'static>(
                 // S6: the wind-down as it was, before the records after the checkpoint.
                 if !c.wind.is_empty() {
                     wind_records = carried_effects(world.header(), c.wind)?;
-                    asks = crate::unstick::asks_carried(&wind_records);
+                    (asks, asks_at) = (crate::unstick::asks_carried(&wind_records), last);
                 }
                 carried_since = c.wind_since;
                 carried_away = c.away;
@@ -15784,9 +15787,6 @@ pub fn start<S: Storage + 'static>(
                 reopened.insert((r.key.clone(), r.sequence), r);
             }
         }
-        if let Some(change) = part.rest.get(&ASKS) {
-            crate::unstick::asks_read(&mut asks, change);
-        }
         receipts.index(&part.effects);
         remember_orders(&mut order_records, &part.effects);
         wind_records.extend(
@@ -15810,6 +15810,10 @@ pub fn start<S: Storage + 'static>(
             }
         }
         read_back(&part, &mut placed, &mut held, &mut last);
+        if let Some(change) = part.rest.get(&ASKS) {
+            crate::unstick::asks_read(&mut asks, change);
+            asks_at = last;
+        }
         // Nodes an edit placed took their ids on the intents' counter (G1b): never give one out again.
         for e in &part.effects {
             if let Body::Changes(cs) = &e.body {
@@ -15861,6 +15865,10 @@ pub fn start<S: Storage + 'static>(
                 receipts.ended(id);
             }
         }
+    }
+    let ticks = i64::try_from(cfg.tick.as_micros()).unwrap_or(50_000).max(1);
+    if last.zip(asks_at).is_none_or(|(end, at)| (end - at).saturating_mul(ticks) > ASKS_OLD) {
+        asks.clear();
     }
     // souls#7956: timers a checkpoint carried on nodes since gone (a restart once left their index empty, so a later
     // remove left them behind) are cleared once, named, as the world starts; the audit then finds none.

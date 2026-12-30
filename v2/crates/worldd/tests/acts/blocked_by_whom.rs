@@ -542,6 +542,37 @@ fn i12038_who_was_still_asked_when_the_world_stopped_steps_after_its_next_start(
     }
 }
 
+/// #12038: a build from before the field went on with such a log: its parts after tick 4 say nothing of who is asked. The
+/// next start of this one, minutes later, moves nobody for what was asked then.
+#[test]
+fn i12038_what_was_asked_before_an_older_build_went_on_is_forgotten() {
+    let run = crowd_on(Mem::with(Vec::new()), None);
+    run_to(&run, 400);
+    let (stands, bytes) = (
+        stood(&run.store),
+        run.store.0.lock().unwrap().bytes.clone(),
+    );
+    run.stop();
+    let (mut log, _) = sim::log::Log::open(Mem::with(Vec::new()), 1).unwrap();
+    for record in recover(&bytes).unwrap().records {
+        let mut v = decode(&record).unwrap().value;
+        if !sim::recorder::is_input(&record)
+            && let Value::Map(m) = &mut v
+            && matches!(m.get(&answers::TICK), Some(Value::Uint(t)) if *t > 4)
+        {
+            m.remove(&9);
+        }
+        log.append(encode(&v).unwrap()).unwrap();
+    }
+    let store = log.close();
+    assert!(asks_by_tick(&store)[&4] > 0, "somebody was asked then");
+    let again = crowd_on(store, None);
+    run_to(&again, 800);
+    let at = stood(&again.store);
+    again.stop();
+    assert_eq!(at, stands, "nobody moves");
+}
+
 #[test]
 fn i9248_a_walk_that_arrived_steps_apart_and_where_no_place_is_free_says_who_is_there() {
     // In the open, by one other: apart, and still within its role's reach of the thing.
