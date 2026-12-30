@@ -4566,6 +4566,7 @@ impl Bodies {
                 self.aimed.remove(&id);
                 self.walked_again.remove(&id);
                 self.live.remove(&body);
+                self.steps_out_refused(world, id, body, &how);
                 // 0.133: its target goes however it ended; a done walk keeps how far from it it ended, for its end,
                 // and ends facing it (0.135)
                 if let Some((t, point)) = self.walked_to.remove(&id).filter(|_| how.is_ok()) {
@@ -4687,6 +4688,29 @@ impl Bodies {
                 ladder.step_back_along(&mut self.runner, &self.town, (body, body, WALK), goal, way)
             })?;
         Some((from, to))
+    }
+
+    /// #12038: `body`, whose walk `id` just ended as `how`, steps back out of every body's room it stopped in when the
+    /// world refused it by a name (every place full, no ground, no way), as one refused `goal-unreachable` does, which the
+    /// ladder has stepped back already ([`Bodies::step_out_blocked`]): away from where it was going, one straight step,
+    /// and there it stands. A walk something else took the legs of (`claim-taken`) leaves it where it is (#5774).
+    fn steps_out_refused(
+        &mut self,
+        world: Option<&World<'_>>,
+        id: Id,
+        body: Id,
+        how: &Result<(), String>,
+    ) {
+        if !matches!(how, Err(n) if n != "claim-taken" && n != "goal-unreachable") {
+            return;
+        }
+        let Some((on, at)) = self.pose(body) else {
+            return;
+        };
+        let to = self.walked_to.get(&id).copied();
+        let to = to.and_then(|(t, p)| self.goal(world, body, t, p).ok());
+        let goal = to.filter(|t| t.node == on).map_or(at, |t| t.point());
+        let _ = self.step_out_blocked(body, goal, &[]);
     }
 
     /// #9248: `body`, whose form's last walk got there, comes to rest with both bodies' room from every other, near

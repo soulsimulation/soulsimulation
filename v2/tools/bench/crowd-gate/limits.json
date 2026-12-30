@@ -71,6 +71,14 @@
      "limit": [
       0
      ]
+    },
+    "9": {
+     "main": [
+      0
+     ],
+     "limit": [
+      0
+     ]
     }
    }
   },
@@ -146,6 +154,16 @@
      "limit": [
       0
      ]
+    },
+    "9": {
+     "main": [
+      0
+     ],
+     "limit": [
+      0
+     ],
+     "seeds": 20,
+     "why": "nobody is to stay inside another with no order left: 0.203 gave none over seeds 0 to 19; 6b4ed164a gave 3, whose walks had ended with no free place (#12038)"
     }
    }
   },
@@ -218,6 +236,14 @@
      "limit": [
       0
      ]
+    },
+    "9": {
+     "main": [
+      0
+     ],
+     "limit": [
+      0
+     ]
     }
    }
   },
@@ -284,6 +310,14 @@
      ]
     },
     "8": {
+     "main": [
+      0
+     ],
+     "limit": [
+      0
+     ]
+    },
+    "9": {
      "main": [
       0
      ],

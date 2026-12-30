@@ -117,7 +117,9 @@ It fails when the run did not finish, a scene or a bar is missing, the world had
 give together on one commit of main: the run is deterministic, but any change to the walk sends every body another way,
 as another seed does. Bodies too close at rest in `event-60` are rare, about one pair in two seeds, so three seeds say
 little of them: that bar is counted over twenty, and its limit is set by hand with its reason beside it, not from the
-three worst. How long such pairs stood so is reported, with no limit yet. The leg's runs go side by side, four at a time.
+three worst. How long such pairs stood so is reported, with no limit yet. Most of them are a pause in passing. Those
+where neither has an order left stay so until the next one, so they have a bar of their own from the same runs, and none
+is allowed. The leg's runs go side by side, four at a time.
 A limit is never under the bar itself, so a bar main meets fails the leg only when it is missed.
 A change that makes a figure better records new limits in the same pull request (`check.mjs --record`). Every bar is
 read in world time from the log, so the machine's speed moves none of them; the tick's wall time (`tick p99`) does

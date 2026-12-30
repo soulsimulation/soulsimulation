@@ -904,6 +904,8 @@ struct Measured {
     /// Reported (#8114): bar 4's pairs with a body still under an order when they are first seen: one that waits on
     /// its way, not one whose walk ended there.
     rest_waiting: usize,
+    /// Bar 9 (#12038): bar 4's pairs once neither has an order left: (a, b, mm, tick). They stand so until the next one.
+    rest_left: Vec<(usize, usize, i64, i64)>,
     /// Reported: how long each of bar 4's pairs stood so in the whole run, ticks, from when it is first counted (both
     /// still for [`STILL_TICKS`]): a pause in passing is a second or two, two who stand in each other are minutes.
     rest_for: BTreeMap<(usize, usize), i64>,
@@ -1612,6 +1614,7 @@ fn measure(s: &Served, orders: &[Order], seed: u64) -> Measured {
     let mut frame: Vec<Option<Id>> = vec![None; n];
     let mut moved_at = vec![0i64; n];
     let mut rest_seen: BTreeSet<(usize, usize)> = BTreeSet::new();
+    let mut left_seen: BTreeSet<(usize, usize)> = BTreeSet::new();
     let mut radii_rest: BTreeSet<(usize, usize)> = BTreeSet::new();
     for &t in &ticks {
         // What holds at `t` holds until the next tick read here.
@@ -1646,6 +1649,10 @@ fn measure(s: &Served, orders: &[Order], seed: u64) -> Measured {
                     }
                     if d < REST_APART_UM {
                         *m.rest_for.entry((a, b)).or_default() += next - t;
+                        let left = doing(a, t).or(doing(b, t)).is_none();
+                        if left && left_seen.insert((a, b)) {
+                            m.rest_left.push((a, b, d / 1000, t));
+                        }
                     }
                     if d < radii {
                         let o = m.overlaps.entry(pair).or_default();
@@ -2131,6 +2138,22 @@ fn judge(scene: &str, runs: &[Measured], digests: &[(u64, String, String)]) -> V
         },
         figures: vec![fails.len() as f64],
         limit: "same".into(),
+        pass: fails.is_empty(),
+        fails,
+    });
+    // 9
+    let fails: Vec<String> = (runs.iter())
+        .flat_map(|m| m.rest_left.iter().map(move |p| (m.seed, p)))
+        .map(|(seed, (a, c, mm, t))| {
+            format!("bodies {a} and {c} stay {mm} mm apart: seed {seed}, tick {t}")
+        })
+        .collect();
+    lines.push(Line {
+        bar: 9,
+        what: "pairs at rest with centres under 540 mm, neither under an order",
+        value: fails.len().to_string(),
+        figures: vec![fails.len() as f64],
+        limit: "0".into(),
         pass: fails.is_empty(),
         fails,
     });
