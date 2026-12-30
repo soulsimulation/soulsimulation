@@ -726,3 +726,74 @@ fn a_soul_is_told_when_a_creator_moves_its_body_or_takes_it_out() {
     let n = w.seq;
     assert_eq!(told(&mut w), [vec![n], vec![], vec![n]]);
 }
+
+/// #11585: a world that starts again reads its log from the last checkpoint on, also the entry that moved a body. Its
+/// Soul heard it before, so a client that comes back is told nothing; one that asks for what it missed since then is
+/// told it once; and what a creator does after the start is told as ever, once.
+#[test]
+fn a_start_does_not_tell_a_soul_twice_what_a_creator_did_to_its_body() {
+    let follows = |w: &mut World| {
+        let r = Request {
+            scopes: vec![Scope::Follow(id(10))],
+            level: Level::Full,
+            budget: 1_000_000,
+        };
+        w.hub.subscribe(r).unwrap()
+    };
+    let everyone = |c: Change| vec![(Audience::Everyone, vec![c])];
+    // Twenty entries to a second.
+    let second = |w: &World| i64::try_from(w.seq).unwrap() / 20;
+    let mut w = World::new(Hub::new());
+    let mut log = Vec::new();
+    let link = Change::Link {
+        link: id(30),
+        ty: Name::new("souls:body-of").unwrap(),
+        ends: [id(10), id(40)],
+        owner: End::First,
+        audience: Audience::Everyone,
+    };
+    for c in [create(id(10), "souls:body", 0, Audience::Everyone), link] {
+        let e = w.effect(Actor::World, Cause::World, Audience::Everyone, vec![c]);
+        log.push(w.tick(vec![e]));
+    }
+    let s = follows(&mut w);
+    w.seq += 60;
+    log.push(w.edit(intent(1), everyone(moved(id(10), 5 * M))));
+    let at = second(&w);
+    assert_eq!(w.notices_of(s, Kind::Addressed).len(), 1, "told as it was");
+    w.seq += 60;
+    let own = vec![moved(id(10), 6 * M)];
+    let e = w.effect(Actor::Soul(id(40)), intent(2), Audience::Everyone, own);
+    log.push(w.tick(vec![e]));
+    let last = second(&w);
+
+    let mut w = World {
+        hub: Hub::new(),
+        seq: w.seq,
+    };
+    for part in &log {
+        w.hub.tick(part).unwrap();
+    }
+    w.hub.log_ends();
+    let s = follows(&mut w);
+    w.seq += 20;
+    let e = w.effect(
+        Actor::World,
+        Cause::World,
+        Audience::Everyone,
+        vec![create(id(20), "eden:chair", 50 * M, Audience::Everyone)],
+    );
+    w.tick(vec![e]);
+    assert!(w.notices_of(s, Kind::Addressed).is_empty(), "told twice");
+    // Asked for from the second it was, and from the last one heard.
+    for (since, times) in [(at, 1), (last, 0)] {
+        let missed = follows(&mut w);
+        w.hub.again(missed, since).unwrap();
+        let got = w.notices_of(missed, Kind::Addressed).len();
+        assert_eq!(got, times, "asked for from second {since}");
+        w.hub.unsubscribe(missed);
+    }
+    w.seq += 20;
+    w.edit(intent(3), everyone(moved(id(10), 9 * M)));
+    assert_eq!(w.notices_of(s, Kind::Addressed).len(), 1, "after the start");
+}
