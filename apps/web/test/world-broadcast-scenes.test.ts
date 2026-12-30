@@ -26,7 +26,7 @@ await loadScenes(async () => ({ SceneStay, channels, SceneLine: null as never })
 const drawn = [new Group()];
 async function open(stage: FakeStage = { answer: 'shot', calls: 0 }, past = false) {
   const b = new WorldBroadcast(fakeStage(stage), 1), frame: Record<string, SampledEntity> = {}, records: Record<string, Entity> = {};
-  const put = (id: string, x: number, activity: string) => { frame[id] = { p: [x, 0, 0], yaw: 0, pitch: 0, roll: 0, activity, state: {} } as SampledEntity; records[id] = { kind: 'human', human: { soul: 's_' + id } } as Entity; };
+  const put = (id: string, x: number, activity: string) => { frame[id] = { p: [x, 0, 0], yaw: 0, pitch: 0, roll: 0, activity, state: activity === 'dance' ? { together: 'dance' } : {} } as unknown as SampledEntity; records[id] = { kind: 'human', human: { soul: 's_' + id } } as Entity; };
   for (const [id, [x, a]] of Object.entries(PLACE)) put(id, x, a);
   b.hints = () => ({ soulEntity: (s) => (frame[s.slice(2)] ? s.slice(2) : null), eden: false, past });
   // (these pictures are 50 ms apart; the page keeps time all the same, till a test says it does not)
