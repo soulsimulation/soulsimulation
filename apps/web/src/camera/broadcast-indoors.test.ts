@@ -559,6 +559,25 @@ test('#12125: a place that was not used comes first only where it is nearly as g
   assert.deepEqual(names([[4, 1.5, 0]], [at(4, 0.95)]), [4]);
 });
 
+test('#12162: where every good place was used, the one used longest ago comes first', () => {
+  const at = (x: number, quality: number) => ({ shot: { kind: 'hold', az: 0, frame: 0, dist: 4, height: 1.5, fov: 45, anchor: [x, 1.5, 0] }, v: { quality } }), list = [at(4, 0.95), at(8, 0.9), at(12, 0.9), at(40, 0.5)];
+  const names = (...used: number[]) => (FollowPlanner.prototype as unknown as { unused(s: unknown, l: unknown): typeof list }).unused.call({ used: used.map((x) => [x, 1.5, 0]) }, { centre: [0, 0, 0] }, list).map((c) => c.shot.anchor[0]);
+  assert.deepEqual(names(4, 8, 12), [12, 40]); assert.deepEqual(names(12, 4, 8), [8, 40]); assert.deepEqual(names(8, 12, 4), [4, 40]);
+});
+
+test('#12162: somebody who plays for minutes in the open, shown for 12 s again and again: no place comes back while there is one used longer ago', async () => {
+  const { stage, roots } = await stageIn(new SpaceMap(), [], false), entities = { a: { p: [900, 0, 900], yaw: 0.5, activity: 'play-music' }, b: { p: [960, 0, 910], yaw: 2, activity: 'idle' } }, first: Vec3[] = [];
+  let eye: Vec3 = [891, 3, 909], look: Vec3 = [900, 1, 900], cutAt = -Infinity;
+  for (let i = 0; i < 480 * 30; i++) {
+    const t = i / 30, lead = 'ab'[Math.floor(t / 12) % 2];
+    const out = stage.shot({ key: `soul:${lead}`, focus: lead, members: [lead] }, { id: lead, entities, nearby: entities, chunks: [], tick: i, dt: 1 / 30, step: 1 / 30, fov: 45, aspect: 16 / 9, roots }, eye, look, t, cutAt, () => true);
+    if (!out || out === 'reject' || 'round' in out) continue;
+    eye = out.pose.eye; look = out.pose.look; if (out.pose.cut) cutAt = t; if (i % 720 === 60) first.push(eye);
+  }
+  const back = first.map((e, k) => first.slice(0, k).reduce((q, p, j) => Math.hypot(...p.map((v, n) => v - e[n])) < 1.5 ? k - j : q, Infinity));
+  assert.ok(first.length >= 19); assert.ok(back.every((n) => n > 10), `${back}`);
+});
+
 test('#12075: in a room with an angle no place is taken outside its walls, though the drawn scene shows the way clear', () => {
   // (a wall whose level of detail has just changed is on no list of the drawn scene for a moment: the room's outline is the word on it)
   const map = new SpaceMap(), L: [number, number][] = [[0, 0], [12, 0], [12, 5], [5, 5], [5, 12], [0, 12]], out: string[] = [];

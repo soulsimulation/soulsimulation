@@ -971,10 +971,11 @@ export class WorldDirector {
   }
   /** #2202: activity changes and speed of every body, for motion energy. */
   private track(input: DirectorInput) {
-    const now = input.now;
+    // (#12162: what somebody is at when the page opens began before, nobody knows when: that is no news)
+    const now = input.now, first = !this.motion.size || this.started !== null && now - this.started < OPENING;
     for (const b of input.bodies) {
       const a = b.acts && PLAIN.test(b.activity || 'idle') ? 'act' : b.activity ?? '', m = this.motion.get(b.id);
-      if (!m) { this.motion.set(b.id, { activity: a, seen: now, changed: -Infinity, p: b.p, at: now, speed: 0 }); continue; }
+      if (!m) { this.motion.set(b.id, { activity: a, seen: first ? -Infinity : now, changed: -Infinity, p: b.p, at: now, speed: 0 }); continue; }
       if (m.activity !== a) { m.activity = a; m.changed = now; }
       const dt = now - m.at;
       if (dt >= .2) { m.speed = Math.min(5, Math.hypot(b.p[0] - m.p[0], b.p[2] - m.p[2]) / dt); m.p = b.p; m.at = now; }

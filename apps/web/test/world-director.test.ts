@@ -892,6 +892,18 @@ test('#12035: the only one at an act stays on screen, from other sides, with a s
   }
 });
 
+test('#12162: an act that went on when the page opened is a still scene from the first picture; one that begins later has its longer time first', () => {
+  for (const seed of [1, 2, 3, 4, 5]) for (const begins of [0, 100]) {
+    const d = new WorldDirector(seed, { cast: true }), runs: [string, number, number][] = [];
+    for (let t = 0; t < 200; t += .25) {
+      const c = d.choose({ bodies: [{ ...body('one', 0, 0, t >= begins ? 'play-music' : 'idle'), acts: t >= begins }, body('s', 60, 0)], speaking: new Map(), now: t, landmarks: L, daylight: .8 });
+      const k = c?.kind === 'subjects' && c.focus === 'one' ? 'one ' + d.turns : 'else'; if (runs.at(-1)?.[0] !== k) runs.push([k, 0, t]); runs.at(-1)![1] += .25;
+    }
+    const longest = Math.max(...runs.filter(r => r[0] !== 'else' && r[2] + r[1] >= begins).map(r => r[1])), say = `${seed}, from ${begins} s: ${runs.map(r => `${r[0]} ${r[1]}`).join(', ')}`;
+    if (begins) assert.ok(longest >= 20 && longest <= MAX_HOLD + .5, say); else assert.ok(longest <= STILL_HOLD + .5, say);
+  }
+});
+
 test('#12035: while an act goes on, to begin something calls the camera, to stop does not; it goes to who began, and not to and fro', () => {
   for (const seed of [1, 2, 3]) {
     const run = (bodies: (t: number) => DirectorInput['bodies'], to = 900) => { const d = new WorldDirector(seed, { cast: true }), on: string[] = [];

@@ -12,7 +12,7 @@ import { inRing } from './space-map/space-map.ts';
 export { OtherSides } from './other-side.ts';
 
 /** (`again`: how long a room counts as just filmed, so that its doors are looked from too.) */
-export const PLACES = { turn: 75 * DEG, again: 60, just: 20, within: 4, long: 300, most: 40, near: 1, few: 8, like: 30 * DEG, cost: 1.5, size: 1.4, old: 0.5, about: 0.2, alike: 0.3, in: 0.85, wide: 0.3, some: 0.5, by: 5, floor: 1.5, body: 0.9, round: 12 };
+export const PLACES = { turn: 75 * DEG, again: 60, just: 20, within: 4, long: 300, most: 40, near: 1, few: 24, like: 30 * DEG, cost: 1.5, size: 1.4, old: 0.5, about: 0.2, alike: 0.3, in: 0.85, wide: 0.3, some: 0.5, by: 5, floor: 1.5, body: 0.9, round: 12 };
 const P = PLACES;
 const WALKS = /^(walk|jog|run)/;
 /** Drawn doing nothing, or at rest on a seat. */
