@@ -140,6 +140,8 @@ fn kinds() -> Vec<(&'static str, String)> {
         // #9134: the ladle a meal's cook takes with the pot, and the spoon a diner takes with its place.
         "eden:ladle",
         "eden:spoon",
+        // #12207: the glass a toast's members take with their role.
+        "eden:glass",
     ]
     .iter()
     .enumerate()
@@ -2179,6 +2181,8 @@ mod hands_full;
 mod held_by_another;
 #[path = "acts/held_select.rs"]
 mod held_select;
+#[path = "acts/held_word.rs"]
+mod held_word;
 #[path = "acts/hemmed_in_swing.rs"]
 mod hemmed_in_swing;
 #[path = "acts/hosted_stand.rs"]
@@ -2209,6 +2213,8 @@ mod reopened;
 mod round_a_holder;
 #[path = "acts/round_on_a_slope.rs"]
 mod round_on_a_slope;
+#[path = "acts/round_one_fire.rs"]
+mod round_one_fire;
 // Its worlds are set up through hooks that only a debug build has.
 #[cfg(debug_assertions)]
 #[path = "acts/same_moment.rs"]

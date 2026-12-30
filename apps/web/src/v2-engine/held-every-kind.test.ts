@@ -48,7 +48,8 @@ test('every kind a body can take is drawn as itself in the hand, and held by its
       if (!kind || (isBox(kind.def) && e.looks?.shape?.shapes?.length)) lost.push(`${e.kind}${first ? ' (first scene)' : ''}`);
       if (grips.length !== named.length) held.push(`${e.kind}: ${grips.length} of its ${named.length} grips`);
       const [w, h, d] = bounds[e.kind].map((v) => v / 1000), hold = holdOf(grips.map((p) => p.at), { min: [-w / 2, 0, -d / 2], max: [w / 2, h, d / 2] });
-      if (![hold.grip, ...(hold.pair ?? [])].every((p) => p.every(Number.isFinite)) || (named.length !== 1 && hold.turn === undefined)) held.push(`${e.kind}: held nowhere`);
+      const byOne = grips.some((p) => p.at.every((v, k) => v === hold.grip[k])); // the one it names, or the one left beside the two ends that a crew holds (#12181)
+      if (![hold.grip, ...(hold.pair ?? [])].every((p) => p.every(Number.isFinite)) || (!byOne && hold.turn === undefined)) held.push(`${e.kind}: held nowhere`);
       if (hold.pair && Math.hypot(...hold.pair[0].map((v, k) => v - hold.pair![1][k])) > 1.01) held.push(`${e.kind}: no arms are that wide`);
     } finally { release(); }
   }

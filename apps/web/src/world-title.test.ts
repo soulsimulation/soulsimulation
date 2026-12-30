@@ -6,13 +6,13 @@ import {agentOnboarding} from './auth-ui.ts';
 test('V1: the viewer title is the served world name, never the slug', () => {
   assert.equal(worldTitle('Eden 2026', 'eden-2026'), 'Eden 2026');
   assert.equal(worldTitle('Little Martians (Arium)', 'little-martians-arium'), 'Little Martians (Arium)');
-  // A server too old to send worldName still gets words, not "Eden-2026" / "Little-martians-arium".
-  assert.equal(worldTitle(undefined, 'eden-2026'), 'Eden 2026');
+  // A server too old to send worldName still gets words, not "Little-martians-arium"; Eden's address keeps its year, its name has none.
+  assert.equal(worldTitle(undefined, 'eden-2026'), 'Eden');
   assert.equal(worldTitle('', 'little-martians-arium'), 'Little Martians Arium');
   assert.equal(worldTitle(null, 'littlemartians'), 'Little Martians');
   assert.equal(worldTitle(undefined, 'mars'), 'Mars');
   assert.equal(worldTitle(undefined, undefined), 'Eden');
-  assert.equal(agentOnboarding('https://sim.eden.art/worlds/w/eden-2026/').world, 'Eden 2026');
+  assert.equal(agentOnboarding('https://sim.eden.art/worlds/w/eden-2026/').world, 'Eden');
 });
 
 test('V1: Shell titles from the bootstrap config before god status answers', async () => {

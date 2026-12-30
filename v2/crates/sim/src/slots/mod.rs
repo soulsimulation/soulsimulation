@@ -3643,6 +3643,21 @@ impl Slots {
             .collect()
     }
 
+    /// Every body that sits in its place (not on its way into it or out of it): who, and the place's thing, its slot and
+    /// which of the slot's places it has (#12145). In the order of the places.
+    pub fn sitting(&self) -> impl Iterator<Item = (Id, (Id, u64, u32))> {
+        let sits = |h: &Hold| {
+            let in_it = matches!(
+                h.state,
+                State::Seated(_) | State::Lowering { in_slot: true, .. }
+            );
+            in_it && h.stance == Stance::Sit
+        };
+        (self.held.iter())
+            .filter(move |(_, h)| sits(h))
+            .map(|(spot, h)| (h.body, *spot))
+    }
+
     /// The thing whose seat `body` holds, if any.
     pub fn held_by(&self, body: Id) -> Option<Id> {
         self.by_body.get(&body).map(|k| k.0)

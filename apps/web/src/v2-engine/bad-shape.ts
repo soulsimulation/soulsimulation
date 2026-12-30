@@ -24,10 +24,10 @@ function why(e: unknown): string {
 }
 
 const said = new Set<string>();
-/** Says once for each kind that it is drawn as a box, and why. */
-export function tellBox(full: string, e: unknown): void {
+/** Says once for each kind that it is drawn as a box, or (`nothing`) not at all, and why. */
+export function tellBox(full: string, e: unknown, nothing = false): void {
   const kind = full.replace(/@.*$/, '');
   if (said.has(kind) || said.size > 200) return;
   said.add(kind);
-  console.warn(`${kind} is drawn as a plain box, its shape cannot be built: ${why(e).slice(0, 300)}`);
+  console.warn(`${kind} is ${nothing ? 'not drawn, its record cannot be read' : 'drawn as a plain box, its shape cannot be built'}: ${why(e).slice(0, 300)}`);
 }

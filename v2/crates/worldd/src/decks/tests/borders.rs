@@ -203,8 +203,8 @@ fn a_start_gives_the_old_ones_their_boxes_but_shuts_nobody_in() {
         let (tree, header) = (w.live.tree(), w.live.header());
         let mut open = Vec::new();
         let bodies = (bodies, &BTreeMap::new());
-        let given = given_boxes((tree, header), &w.entries, bodies, &mut open).unwrap();
-        let ids: Vec<Id> = given.0.iter().map(|g| g.0).collect();
+        let given = given_boxes((tree, header), &w.entries, bodies, Vec::new(), &mut open).unwrap();
+        let ids: Vec<Id> = given.0[0].iter().map(|g| g.0).collect();
         assert_eq!(given.1.len(), open.len());
         (ids, open)
     };
@@ -214,7 +214,7 @@ fn a_start_gives_the_old_ones_their_boxes_but_shuts_nobody_in() {
             (w.live.tree(), w.live.header(), 9),
             (bodies, &BTreeMap::new()),
         );
-        let mut effects = stand_up(at, &w.entries, bodies);
+        let mut effects = stand_up(at, &w.entries, bodies, Vec::new(), &Once::new()).0;
         for (k, e) in effects.iter_mut().enumerate() {
             e.envelope.sequence = w.live.version() + k as u64;
         }
@@ -283,7 +283,7 @@ fn a_start_leaves_one_open_that_a_gate_stands_in_until_it_has_an_opening() {
     let started = |w: &mut W| {
         let at = (w.live.tree(), w.live.header(), 9);
         let (nobody, sizes): (&[Who], _) = (&[], BTreeMap::new());
-        let mut effects = stand_up(at, &w.entries, (nobody, &sizes));
+        let mut effects = stand_up(at, &w.entries, (nobody, &sizes), Vec::new(), &Once::new()).0;
         for (k, e) in effects.iter_mut().enumerate() {
             e.envelope.sequence = w.live.version() + k as u64;
         }
@@ -321,7 +321,8 @@ fn a_start_leaves_one_open_that_a_gate_stands_in_until_it_has_an_opening() {
 fn starts(w: &W, bodies: &[Who]) -> (Vec<Id>, BTreeMap<Id, u64>, Vec<String>) {
     let (world, sizes) = ((w.live.tree(), w.live.header()), BTreeMap::new());
     let mut said = Vec::new();
-    let (given, left) = given_boxes(world, &w.entries, (bodies, &sizes), &mut said).unwrap();
+    let given = given_boxes(world, &w.entries, (bodies, &sizes), Vec::new(), &mut said);
+    let ([given, _], left) = given.unwrap();
     (given.into_iter().map(|g| g.0).collect(), left, said)
 }
 
@@ -510,8 +511,9 @@ fn a_start_judges_each_body_at_its_own_size() {
         for (size, stands) in [(Size::Standard, usual), (Size::Giant, giant)] {
             let bodies = (&who[..], &BTreeMap::from([(soul(), size)]));
             let world = (w.live.tree(), w.live.header());
-            let given = given_boxes(world, &w.entries, bodies, &mut Vec::new()).unwrap();
-            assert_eq!(given.0.len() == 1, stands, "{size:?} at {at:?}");
+            let given =
+                given_boxes(world, &w.entries, bodies, Vec::new(), &mut Vec::new()).unwrap();
+            assert_eq!(given.0[0].len() == 1, stands, "{size:?} at {at:?}");
             assert_eq!(given.1.len() == 1, !stands, "{size:?} at {at:?}");
         }
     }
@@ -576,7 +578,7 @@ fn a_start_reads_how_wide_a_body_is_from_what_it_wears() {
     let engine = Engine::new(header.clone(), w.rules.clone(), vec![], Scope([98; 16]))
         .with_loads(&w.entries);
     let stands = |catalogue: Option<&Catalogue>| {
-        let effects = at_start(&engine, (tree, header, 0), catalogue).unwrap();
+        let effects = at_start(&engine, (tree, header, 0), catalogue, &Once::new()).unwrap();
         let boxed = |c: &ChangeRec| match &c.change {
             Change::Set { node, field, .. } => (*node, *field) == (row, F_SOLIDS),
             _ => false,

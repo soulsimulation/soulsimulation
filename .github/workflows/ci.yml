@@ -159,6 +159,7 @@ jobs:
           .github/scripts/ci-main.test.mjs
           .github/scripts/gate-renames.test.mjs
           .github/scripts/guards.test.mjs
+          v2/addons/check.test.mjs
           .github/scripts/client-copy-gone.test.mjs
           .github/scripts/old-server-gone.test.mjs
           tools/test-harness/browser-channel.test.mjs
@@ -524,14 +525,14 @@ jobs:
             playtest)
               # tools/playtest's unit tests (#6669), picked by tools/playtest changes (ci-scope.mjs) and the full runs; the
               # slow ones are playtest-nightly's, and the files left out, with why, are in .github/scripts/playtest-tests.mjs.
-              # The story and shot tests make JPEGs with ImageMagick or ffmpeg (tools/playtest/lib/platform.mjs imageTool);
-              # the hosted image has neither.
-              if ! command -v magick >/dev/null && ! command -v convert >/dev/null && ! command -v ffmpeg >/dev/null; then
-                sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends imagemagick >/dev/null
-              fi
-              # ffmpeg and ffprobe for the recordings' tests, tools/playtest's and the media tools' (playtest-tests.mjs MEDIA), which skip without them (#7684).
+              # The story and shot tests make JPEGs with ImageMagick or ffmpeg (tools/playtest/lib/platform.mjs imageTool), and the
+              # recordings' tests, tools/playtest's and the media tools' (playtest-tests.mjs MEDIA), skip without ffmpeg and ffprobe
+              # (#7684); the hosted image has none of them. One install for both, and the downloads apart from it with a limit of
+              # their own and one more try: a second install once hung until the job's end, before any test (#12128).
               if ! command -v ffmpeg >/dev/null || ! command -v ffprobe >/dev/null; then
-                sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends ffmpeg >/dev/null
+                fetch() { sudo timeout -k 5 90 bash -c 'apt-get -qq "$@" update && apt-get -qq -y --no-install-recommends --download-only "$@" install imagemagick ffmpeg >/dev/null' _ -o Acquire::Retries=2 -o Acquire::http::Timeout=20; }
+                fetch || { echo "the packages did not come within 90 s: once more"; fetch; }
+                sudo env DEBIAN_FRONTEND=noninteractive NEEDRESTART_SUSPEND=1 apt-get -qq -y --no-install-recommends --no-download install imagemagick ffmpeg >/dev/null
               fi
               ffmpeg -version | head -1 && ffprobe -version | head -1
               # Playwright's Chromium for the proof tools' tests that read a real page (playtest-tests.mjs BROWSER, #6497).

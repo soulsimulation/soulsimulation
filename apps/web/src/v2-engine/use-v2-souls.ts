@@ -13,7 +13,7 @@ import type { V2Bridge } from './bridge.ts';
 import { followsConnection, PlayDelay } from '../play-delay.ts';
 import { FurtherBack } from '../further-back.ts';
 import { framesAt, handOver } from './hand-over.ts';
-import { setHandStep } from './hand-step.ts';
+import { setFirstStep, setHandStep } from './hand-step.ts';
 import { wireHands } from './picture-hands.ts';
 import { StreamLife, streamNotice } from './stream-health.ts';
 import { pictureLag } from '../live-target.ts';
@@ -76,7 +76,7 @@ export function useV2Souls(stream: string, worldId: string | undefined): Souls {
       .then(value => { if (!stopped && value) kinds.appearances(value.rows); })
       .catch(error => console.warn('v2 canonical appearance:', error));
     setBuildNodes(() => kinds.seen); // 0.133 item 6: the creator panel's Build places, moves and removes from what the stream shows
-    const found = new WorldFound(); setBuildFound(() => found.found); // #8060: a fresh build is one after the world as found
+    const found = new WorldFound(); setBuildFound(found); // #8060: a fresh build is one after the world as found
     // K1 (0.135): a carried load moves with its carry's samples; construction parts draw from their own entries
     // W2: every content kind's bounds, for a placed thing no library def draws (stream-scene.ts entryLooks)
     const looks = entryLooks(KIND_BOUNDS, KIND_PLANS);
@@ -203,7 +203,7 @@ export function useV2Souls(stream: string, worldId: string | undefined): Souls {
       const now = [st.takes, said, st.ticker, st.edge, st.streamNotice, lastSouls, lastEntities, st.kernel];
       if (now.some((x, i) => x !== shown[i])) { shown = now; force((n) => n + 1); }
     });
-    return () => { stopped = true; look.stop(); hearEdits(null); unwatchHidden?.(); setCarryPage(null); setHandStep(null); setNativeBodyEntities(new Map()); bridge?.stop(); members?.stop(); setV2History(null); setBuildNodes(null); setBuildFound(null); releaseHeldKinds(); forgetAllText(); };
+    return () => { stopped = true; look.stop(); hearEdits(null); unwatchHidden?.(); setCarryPage(null); setHandStep(null); setFirstStep(null); setNativeBodyEntities(new Map()); bridge?.stop(); members?.stop(); setV2History(null); setBuildNodes(null); setBuildFound(null); releaseHeldKinds(); forgetAllText(); };
   }, [stream]);
   return s.current;
 }

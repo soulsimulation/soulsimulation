@@ -60,3 +60,15 @@ test('a thing of it, and those placed before and after it, reach the picture: th
     assert.deepEqual(got.sort(), ['aa11.1', 'aa11.2', 'aa11.3'].map(entityId).sort(), `${what}, ${later ? 'later' : 'from the start'}`);
   }
 });
+
+test('a kind is drawn whatever the length of its name, and two whose long names begin alike stay two; one that cannot be drawn is named', () => {
+  const at = '@1220' + '7'.repeat(12), long = 'mine:painters_house_with_a_wide_window_to_the_north_', drawn = (kind: string, e: object = GOOD) => quiet(() => kindDef(kind + at, bytes({ ...e, kind })));
+  for (let n = 1; n <= 64; n++) { const { got, said } = drawn(`mine:${'a'.repeat(n)}`); assert.deepEqual([got?.def.name.endsWith('-box'), said], [false, []], `${n} letters`); }
+  assert.equal(drawn('mine:good').got!.def.name, 'v2-mine-good-777777777777', 'a short one keeps its name');
+  const two = ['garden', 'street'].map((end) => drawn(long + end).got!.def), m = new WorldModel({ constants: { ground: 'land' }, seed: 'long-names' });
+  for (const d of two) { m.defs.set(d.ref, d); assert.ok(m.bake(m.resolvedDef(d.ref)!, {}, 0).colliders.length); }
+  assert.equal(m.defs.size, 2, two.map((d) => d.ref).join());
+  assert.equal(drawn(`${long}box`, BAD['too many shapes'] as object).got!.def.name.endsWith('-box'), true, 'its box has room for its name too');
+  const none = quiet(() => kindDef(`mine:torn${at}`, new TextEncoder().encode('{torn')));
+  assert.equal(none.got, null); assert.match(none.said.join(), /^mine:torn is not drawn, its record cannot be read: ./);
+});
