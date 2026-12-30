@@ -3708,6 +3708,16 @@ impl Slots {
         self.places.get(&seat_of(*self.by_body.get(&body)?))
     }
 
+    /// The seat `body` holds, as its way into it is measured: for one that moves with its cabin at the stop where the body
+    /// gets on ([`Slots::place_by`], #12107), told by where it stood as the world began to glide it in.
+    pub fn held_from(&self, c: &Controller, body: Id) -> Option<&PlaceAt> {
+        let p = self.held_place(body)?;
+        let from = self
+            .sit_from(body)
+            .or_else(|| self.asks_by(c, body, p.thing));
+        self.place_by(p.thing, p.place.slot, from)
+    }
+
     /// Releases the seat `body` holds (a retirement, K10 #2673): the seat's thing, and the sit or rise under way.
     pub fn release_body(&mut self, body: Id) -> Option<(Id, Option<Instance>)> {
         let key = self.by_body.remove(&body)?;
@@ -5510,7 +5520,7 @@ impl Slots {
             self.held.get(&key).copied()?,
             match self.rising.get(&key) {
                 Some(p) => p.clone(),
-                None => self.places.get(&seat_of(key))?.clone(),
+                None => self.held_from(c, t.node)?.clone(),
             },
         );
         let instance = match hold.state {

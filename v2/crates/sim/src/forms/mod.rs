@@ -6189,7 +6189,7 @@ impl Forms {
                     w.controller,
                     s.slots,
                     t.node,
-                    s.slots.held_place(t.node),
+                    s.slots.held_from(w.controller, t.node),
                 );
                 s.slots
                     .fire(w.controller, w.due, w.mint, w.moves, &geo, s.floors, t)
