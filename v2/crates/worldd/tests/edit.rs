@@ -3343,6 +3343,80 @@ fn a1_a2_plans_and_claims_are_checked_before_they_are_recorded() {
     w.close();
 }
 
+/// #12248: a road's points stand in its own row; a plan that holds them as one list, as before, stays beside it.
+#[test]
+fn i12248_a_plan_with_two_roads_is_recorded_beside_one_from_before() {
+    use replica::edit::claims::{F_DISTRICTS, ROAD_POINTS_MOST};
+    let mut w = W::new();
+    let plan = |id: &str, roads: Vec<Value>| {
+        Value::Array(vec![
+            text(id),
+            text("title:market-quarter"),
+            Value::Array(vec![Value::Array(vec![
+                text("p:a"),
+                mm(0),
+                mm(0),
+                mm(20_000),
+                mm(15_000),
+                mm(0),
+            ])]),
+            Value::Array(roads),
+            Value::Array(vec![]),
+        ])
+    };
+    let points = |n: usize| -> Vec<Value> { (0..n).map(|_| mm(-7_000)).collect() };
+    let road = |id: &str, own: Vec<Value>| {
+        let mut row = vec![text(id), mm(6_000)];
+        row.extend(own);
+        Value::Array(row)
+    };
+    let before = plan(
+        "d:before",
+        vec![road("road:main", vec![Value::Array(points(4))])],
+    );
+    let v = w.live.version();
+    let old = Value::Array(vec![before.clone()]);
+    w.edit(w.creator(), v, vec![set_root(w.root, F_DISTRICTS, old)])
+        .expect("a plan from before");
+    let new = plan(
+        "d:new",
+        vec![
+            road("road:north", points(4)),
+            road("road:east", points(ROAD_POINTS_MOST * 2)),
+        ],
+    );
+    let both = Value::Array(vec![before.clone(), new]);
+    let v = w.live.version();
+    w.edit(
+        w.creator(),
+        v,
+        vec![set_root(w.root, F_DISTRICTS, both.clone())],
+    )
+    .expect("a plan with two roads");
+    let tree = w.live.tree();
+    let held = tree
+        .node(tree.root())
+        .and_then(|n| n.fields().get(&F_DISTRICTS).cloned());
+    assert_eq!(held, Some(both), "both plans, each as it was written");
+    let v = w.live.version();
+    for (own, why) in [
+        (vec![], "at least two"),
+        (points(2), "at least two"),
+        (points(5), "at least two"),
+        (points(ROAD_POINTS_MOST * 2 + 2), "over 64"),
+        (vec![Value::Array(points(4)); 4], "whole number of mm"),
+    ] {
+        let plans = vec![before.clone(), plan("d:bad", vec![road("road:main", own)])];
+        let bad = Value::Array(plans);
+        let r = w
+            .edit(w.creator(), v, vec![set_root(w.root, F_DISTRICTS, bad)])
+            .expect_err("malformed");
+        assert_eq!(r.name, "edit.district-malformed", "{r:?}");
+        assert!(r.detail.contains(why), "{}", r.detail);
+    }
+    w.close();
+}
+
 #[test]
 fn the_worlds_own_lists_are_checked_as_one_edit_makes_them_step_by_step() {
     use replica::edit::claims::{F_CLAIMS, F_ZONES};
