@@ -20,7 +20,7 @@ use replica::tree::Tree;
 use replica::world_model::Audience;
 
 use super::amounts::of_kind;
-use super::{Forms, plain, sets_of};
+use super::{Forms, sets_of};
 
 /// The value of a `posture` field that says its body stands.
 const STAND: &str = "stand";
@@ -34,7 +34,7 @@ impl Forms {
     pub fn goes_there(&self, tree: &Tree) -> BTreeSet<Id> {
         let goals = self.goal_walks();
         let stands = |fr: &&super::FormRun| match self.leaves_it(tree, fr) {
-            Some(Value::Text(word)) => plain(word.as_str()) == STAND,
+            Some(Value::Text(word)) => word.as_str().rsplit(':').next() == Some(STAND),
             _ => true,
         };
         (self.runs.values())
