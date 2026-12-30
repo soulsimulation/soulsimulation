@@ -23,10 +23,13 @@
 //!   ([`replica::schedule::course::Shape::Once`]) from now, and its steer ([`replica::schedule::F_STEER`]: who steers,
 //!   the loop it left and when, the wake). A replay or a restart reads the same course; [`restore`] hands each course
 //!   to the slots again. Its riders are carried because their frame is its slot; nothing is written per tick.
+//! - **Handing over** (#12171). Whoever steers or lands it does so until it first stands: out where it was steered to, or
+//!   at its home. From then on, and from a stop on, nobody does, and any rider's steer, land or stop is taken: they are
+//!   the one who steers from there. That moment is read from the course, so it is the same after a restart.
 //! - **Refusals** keep today's names: `not-aboard` (the body is not seated in it), `steered` (another rider still
-//!   aboard steers it), `out-of-bounds` (more than 1200 m from its home), `no-water-route` (no open water that way),
-//!   `no-landing-spot`, `not-aloft`, `on-its-course`, and `steer-needs-a-point` for a steer with no point. Nothing
-//!   moves on a refusal.
+//!   aboard has a steer or a landing under way: who, for how long and what helps), `out-of-bounds` (more than 1200 m
+//!   from its home), `no-water-route` (no open water that way), `no-landing-spot`, `not-aloft`, `on-its-course`, and
+//!   `steer-needs-a-point` for a steer with no point. Nothing moves on a refusal.
 //! - **Home again.** A steered thing standing at its home with nobody aboard takes up its own loop again from that
 //!   moment ([`settle`]), its boarding stop first: an entry of the world's. A course logged before holds were written
 //!   into it (standing away from home for good) is still sent home after [`HOLD`] by [`settle`].
@@ -276,6 +279,13 @@ fn home(course: &Course, steering: Option<&Steer>) -> Vec3 {
     )
 }
 
+/// Until when the order that set `course` going is under way (#12171): the thing first stands then, where it was steered
+/// to or at its home. For a stop that is at once.
+fn under_way_until(course: &Course) -> R<Option<Micros>> {
+    let stops = course.load()?.next(course.t0, None, 1);
+    Ok(stops.first().map(|s| s.arrives))
+}
+
 /// `body` steers or lands `punt` at `now` on `live`, the seats in `slots`: the punt's entry, its new course handed to
 /// the slots. `None` for `punt` is refused `steer-needs-a-boat`.
 #[allow(clippy::too_many_arguments)]
@@ -330,10 +340,17 @@ pub fn act(
     if let Some(s) = &steering
         && s.by != body
         && slots.holders(punt).contains(&s.by)
+        && let Some(until) = under_way_until(&course)?.filter(|t| *t > now)
     {
         return Err(refusal(
             "steered",
-            format!("{} is steering {}", show(s.by), show(punt)),
+            format!(
+                "{} is steering {on} and it is under way for another {} s; next: ask them to send carrier:stop on {on}, \
+                 or wait until it stands, then send this again",
+                show(s.by),
+                (until - now + 999_999) / 1_000_000,
+                on = show(punt),
+            ),
         ));
     }
     let placed = node.place().map_or(Vec3::ZERO, |p| p.position);
