@@ -3535,8 +3535,9 @@ impl Slots {
 
     /// Where `body` stands to be handed standing into the seat of `thing` in `slot` when it has several places (#5883):
     /// the stand point of the free place it would take ([`Slots::take`]: the one nearest it), the seat's stand point
-    /// moved by that place's offset, as a walk to it aims. None for a seat of one place, or with no place free. On
-    /// `floors`, as the hand-in picks ([`Slots::takes`], #8492).
+    /// moved by that place's offset, as a walk to it aims; for one that moves with its cabin, at the stop `body` is by
+    /// ([`Slots::place_by`], #12107). None for a seat of one place, or with no place free. On `floors`, as the hand-in
+    /// picks ([`Slots::takes`], #8492).
     pub fn place_stand(
         &self,
         c: &Controller,
@@ -3545,7 +3546,9 @@ impl Slots {
         thing: Id,
         slot: u64,
     ) -> Option<Vec3> {
-        let at = self.places.get(&(thing, slot)).filter(|p| p.most() > 1)?;
+        let at = self
+            .place_by(thing, slot, self.asks_by(c, body, thing))
+            .filter(|p| p.most() > 1)?;
         let ok = self.taking(c, floors, at, Stance::Stand, body);
         spot_stand(at, self.nearest_free_spot((thing, slot), at, c, body, &ok)?)
     }
@@ -3564,17 +3567,14 @@ impl Slots {
     }
 
     /// The stand point of the place `body` holds standing in a seat of several places (#5883): the seat's stand point
-    /// moved by its place's offset, where it was handed in and where its hand-off and rise are measured. None for a
-    /// body seated, lying, in a seat of one place or in none.
-    pub fn held_stand(&self, body: Id) -> Option<Vec3> {
+    /// moved by its place's offset, where it was handed in ([`Slots::held_from`]) and where its hand-off and rise are
+    /// measured. None for a body seated, lying, in a seat of one place or in none.
+    pub fn held_stand(&self, c: &Controller, body: Id) -> Option<Vec3> {
         let key = self.by_body.get(&body)?;
         if self.held.get(key)?.stance != Stance::Stand {
             return None;
         }
-        spot_stand(
-            self.places.get(&(key.0, key.1)).filter(|p| p.most() > 1)?,
-            key.2,
-        )
+        spot_stand(self.held_from(c, body).filter(|p| p.most() > 1)?, key.2)
     }
 
     /// The free slot of `thing` whose stand point is nearest where `body` stands (x and z), ties by slot number: the
