@@ -903,7 +903,11 @@ fn i11547_a_round_goes_by_the_worlds_beat() {
     let made = w.begun_moves();
     for (i, two) in made.chunks(2).enumerate() {
         let beat = 4 * (i as u64 + 1);
-        let named = if beat.is_multiple_of(8) { "souls:nod" } else { "souls:bow" };
+        let named = if beat.is_multiple_of(8) {
+            "souls:nod"
+        } else {
+            "souls:bow"
+        };
         let of: BTreeSet<Id> = two.iter().map(|m| m.0).collect();
         assert_eq!(of, BTreeSet::from([b0, b1]), "beat {beat}");
         for (body, name, at, start) in two {
@@ -945,14 +949,21 @@ fn i11547_a_refused_start_is_left_out_and_told_once() {
     // Beats 8, 16, 24, 32 and 40 are refused; a bow that worked stands between any two of them.
     assert_eq!((of(b0), of(b1)), (5, 5), "{refused:?}");
     let bows = w.begun_moves();
-    assert!(bows.iter().all(|m| m.1 == "souls:bow" && m.3 / 500_000 % 8 == 4));
+    assert!(
+        bows.iter()
+            .all(|m| m.1 == "souls:bow" && m.3 / 500_000 % 8 == 4)
+    );
     assert_eq!(bows.len(), 2 * 5, "beats 4, 12, 20, 28 and 36");
 
     let mut w = in_a_round(2, 0x7c, &["souls:nowhere"], &[0]);
     w.paired_up();
     assert!(w.begin(2_000).is_empty());
     let (refused, _) = w.round(50_000, 20_500_000);
-    assert_eq!(refused.len(), 2, "five starts refused in a row, told once to each");
+    assert_eq!(
+        refused.len(),
+        2,
+        "five starts refused in a row, told once to each"
+    );
 }
 
 /// #11547: a movement exactly as long as the beats to its next start is made at every start, also where each tick comes a

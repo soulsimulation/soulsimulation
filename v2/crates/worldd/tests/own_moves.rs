@@ -790,15 +790,28 @@ async fn two_in_a_round_move_by_the_worlds_beat_and_again_after_a_restart() {
         of_two("mine:drill", &table, &does)
     };
     for (l, at, path, why) in [
-        (r#""bow","salute""#, "0,1", "roles.one.round.at", "less than a second"),
-        (r#""sing","salute""#, "0,6", "roles.one.moves.0", "takes 8 beats"),
-        (r#""hug","salute""#, "0,6", "roles.one.moves.0", "touches another Soul"),
+        (
+            r#""bow","salute""#,
+            "0,1",
+            "roles.one.round.at",
+            "less than a second",
+        ),
+        (
+            r#""sing","salute""#,
+            "0,6",
+            "roles.one.moves.0",
+            "takes 8 beats",
+        ),
+        (
+            r#""hug","salute""#,
+            "0,6",
+            "roles.one.moves.0",
+            "touches another Soul",
+        ),
     ] {
         god.refused(&w, &round(l, at), [path, why]).await;
     }
-    let full = god
-        .defines(&w, &round(r#""bow","salute""#, "0,6"))
-        .await;
+    let full = god.defines(&w, &round(r#""bow","salute""#, "0,6")).await;
     let own = format!("{full}/salute");
     let hands = |sequences: [u64; 2]| -> Vec<Hand> {
         (1..=2)
@@ -861,7 +874,11 @@ async fn two_in_a_round_move_by_the_worlds_beat_and_again_after_a_restart() {
     let mut two = hands(sequences);
     let before = starts(bodies[0]).len();
     let (one, other) = of_both(before + 3);
-    println!("started again: {:?}, {:?}", &one[before..], &other[before..]);
+    println!(
+        "started again: {:?}, {:?}",
+        &one[before..],
+        &other[before..]
+    );
     let after = &one[before..before + 3];
     assert!(after.windows(2).all(|b| b[1] == b[0] + 6), "{after:?}");
     over(&w, &mut two, "mine:drill", true);

@@ -2999,15 +2999,8 @@ impl Activities {
                 .or_insert_with(|| first_beat(line, at));
             // A move that has ended is no longer the member's (#6481: a member of a shape waits for its own to end
             // before it takes its place again, `pending_places`).
-            let mut ended = BTreeSet::new();
             if let Some(l) = self.live.get_mut(&activity) {
-                l.moves.retain(|body, n| {
-                    let runs = moves.record(*n).is_some();
-                    if !runs {
-                        ended.insert(*body);
-                    }
-                    runs
-                });
+                l.moves.retain(|_, n| moves.record(*n).is_some());
             }
             let l = &self.live[&activity];
             let (kind, audience) = (&self.kinds[&l.kind], l.audience);
@@ -3015,10 +3008,10 @@ impl Activities {
             // partner waits for the next to join. Otherwise it is aimed at its own body.
             // #11547: a member of a role with a round makes the movement that starts on this beat or the next, once: one
             // still in a movement, or on its way to its place, leaves that start out, and nothing is put off.
-            // One whose movement just ended may start on a beat that passed up to a tick ago: a movement exactly as long as
-            // the beats to the next start ends on that beat, and the world sees it on the tick after.
-            let beat_from = |t: Micros| line.beat_of(on_beat(line, t)).ok();
-            let (now_or_next, just_past) = (beat_from(at), beat_from(at - tick_at(line, at)));
+            // A beat that passed up to a tick ago still counts: a movement exactly as long as the beats to the next start ends
+            // on that beat, and the world sees it on the tick after.
+            let from = on_beat(line, at - tick_at(line, at));
+            let from = line.beat_of(from).ok();
             let last = line.beat_of(at).map_or(i64::MIN, |k| k.saturating_add(1));
             let due_now: Vec<(Member, Name, Id, Option<i64>)> = l
                 .node
@@ -3038,7 +3031,6 @@ impl Activities {
                     let Some(round) = &role.round else {
                         return Some((m.clone(), role.mv.clone()?, target?, None));
                     };
-                    let from = if ended.contains(&m.body) { just_past } else { now_or_next };
                     let (beat, nth) = round.next(from?)?;
                     let tried = self.tried.get(&(activity, m.body));
                     if beat > last || tried.is_some_and(|(b, _)| *b >= beat) {
@@ -3077,7 +3069,9 @@ impl Activities {
                     None => refuse("move-unknown", mv.as_str()),
                 };
                 if let Some(beat) = beat {
-                    let was = self.tried.insert((activity, m.body), (beat, aimed.is_err()));
+                    let was = self
+                        .tried
+                        .insert((activity, m.body), (beat, aimed.is_err()));
                     if let Err(r) = &aimed {
                         if !was.is_some_and(|(_, refused)| refused) {
                             refused.push((m.body, r.clone()));
