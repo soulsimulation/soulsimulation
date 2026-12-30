@@ -205,7 +205,7 @@ fn requeued_key(head_key: &str) -> String {
 impl Spool {
     /// The spool in `dir`, backed up to the store whose identity is `store` (a digest of its address: a store moved to
     /// another bucket is another store, whose head the backup learns again).
-    pub(super) fn new(dir: PathBuf, store: String) -> Spool {
+    pub fn new(dir: PathBuf, store: String) -> Spool {
         Spool {
             dir,
             store,
