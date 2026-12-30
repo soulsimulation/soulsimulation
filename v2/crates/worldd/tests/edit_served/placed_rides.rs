@@ -521,12 +521,13 @@ fn i12171_the_oars_are_handed_over_once_nobody_rows() {
         h
     };
     let (mut ada, mut bo) = (hand(0, 0), hand(1, 0));
-    let [a, b] = [0, 1].map(|k| body_of(&y.w, y.w.souls[k]));
     let boat = y.place(1, "eden:rowing_boat", MOORED);
     for (soul, form) in [(&mut ada, "eden:ride"), (&mut bo, "eden:board")] {
         let got = soul.act(form, boat, BTreeMap::new());
         assert_eq!(got.kind, 1, "{form}: {got:?}");
     }
+    // (a Soul has its body from its first act on)
+    let [a, b] = [0, 1].map(|k| body_of(&y.w, y.w.souls[k]));
 
     // Ada rows out: Bo waits as long as he is told, then the boat stands there and he rows on.
     let got = steer(&mut ada, boat, OUT);
@@ -582,13 +583,13 @@ fn i12171_a_balloon_one_stopped_is_landed_by_the_other() {
     let y = seeded_for("hand-over-aloft", 2);
     let _server = y.serve();
     let [mut ada, mut bo] = [0, 1].map(|k| Hand::new(&y.socket, &y.w, y.w.souls[k]));
-    let b = body_of(&y.w, y.w.souls[1]);
     let home = [0, -112_000];
     let balloon = y.place(1, "eden:balloon", home);
     for (soul, form) in [(&mut bo, "eden:board"), (&mut ada, "eden:ride")] {
         let got = soul.act(form, balloon, BTreeMap::new());
         assert_eq!(got.kind, 1, "{form}: {got:?}");
     }
+    let b = body_of(&y.w, y.w.souls[1]);
     y.until(balloon, home, false);
     pass(&y.w, Duration::from_secs(20));
     let got = ada.act("carrier:stop", balloon, BTreeMap::new());
