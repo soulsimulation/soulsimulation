@@ -94,7 +94,7 @@ import { ASLEEP, GETS_DOWN, GETS_UP, LIES, LIES_DOWN, LIES_UP, LAYS, ONCE_DOWN, 
 import { ACT_BLEND, ACT_HISTORY, OWN_FADE, blendFrames, postureKind, postureNow, posturePhaseEnds, type PostureChange, type PostureNow } from './posture-transition.ts';
 import { alongside } from './hanging.ts';
 import type { Hug, Hugger, Trunk } from './hug-pose.ts';
-import { closeFist, handGameActive, handGameGestureClock, handGameSuppress, poseHandGames, type HandGameDiag } from './hand-games.ts';
+import { closeFist, danceTurn, handGameActive, handGameGestureClock, handGameSuppress, poseHandGames, type HandGameDiag } from './hand-games.ts';
 import type { HandHoldState } from '../../engine/social/hand-hold.ts';
 import type { RpsState } from '../../engine/social/rps.ts';
 import {recordedGame,type RecordedGame} from './recorded-games.ts';
@@ -1578,7 +1578,7 @@ export class HumanViews {
       clipsAnew(v.rig.mixer,v.rig.idle,v.rig.walk,v.clipReference??[]);v.layered=false;v.mixOrder=undefined;
     }
     h.position.set(a.p[0] + (b.p[0] - a.p[0]) * alpha, a.p[1] + (b.p[1] - a.p[1]) * alpha, a.p[2] + (b.p[2] - a.p[2]) * alpha);
-    let yaw = lerpAngle(a.yaw, b.yaw, alpha);
+    let yaw = lerpAngle(a.yaw, b.yaw, alpha) + danceTurn(v);
     const engineYaw = yaw;
     // prone receiver (prone.ts): the lying / rising body may be turned about S toward the hands
     const pr = lerpProne(a.pr, b.pr, alpha);

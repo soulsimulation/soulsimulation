@@ -138,7 +138,8 @@ export function validateDraw(d, name, move, poses, reaching = new Set(), clips =
   for (const k of Object.keys(d)) if (!DRAW_KEYS.includes(k)) err(k, `unknown key; expected ${DRAW_KEYS.join(', ')}`);
   for (const k of DRAW_FLAGS) if (d[k] !== undefined && typeof d[k] !== 'boolean') err(k, 'true or false');
   const ways = ['pose', 'keys', 'hold', 'toss', 'clip'].filter(k => d[k] !== undefined);
-  if (ways.length !== 1) err('', 'a drawing names a pose, or is made of keys, or is a hold, or a toss, or names a clip: exactly one');
+  // a hold beside a pose: the body does the pose, the hand stays with the member it reaches (a dance hand in hand)
+  if (ways.length !== 1 && ways.join() !== 'pose,hold') err('', 'a drawing names a pose (and may be a hold beside it), or is made of keys, or is a hold, or a toss, or names a clip: exactly one');
   if (d.clip === undefined) { for (const k of CLIP_KEYS) if (d[k] !== undefined) err(k, 'only a drawing that names a clip'); }
   else {
     // A clip yields to the world's contacts on the page (a published hand point is drawn there); so does any drawing.
@@ -152,7 +153,7 @@ export function validateDraw(d, name, move, poses, reaching = new Set(), clips =
   if (d.toss !== undefined && d.toss !== true) err('toss', 'true, or left out');
   if (d.toss !== undefined && DRAW_FLAGS.some(k => d[k] !== undefined)) err('toss', 'a toss is drawn from the held thing and the clock: no pose flags');
   if (d.hold !== undefined && d.hold !== true) err('hold', 'true, or left out');
-  if (d.hold !== undefined && DRAW_FLAGS.some(k => d[k] !== undefined)) err('hold', 'a hold is drawn with the member it reaches: no pose flags');
+  if (d.hold !== undefined && d.pose === undefined && DRAW_FLAGS.some(k => d[k] !== undefined)) err('hold', 'a hold is drawn with the member it reaches: no pose flags without a pose');
   if (d.pose !== undefined && !poses.has(d.pose)) err('pose', `"${d.pose}" is not a pose the page has (activity-poses.ts)`);
   if (d.keys !== undefined) {
     // A drawing never overrides a published contact: a move the world puts a hand on a point with (its `contact`, a

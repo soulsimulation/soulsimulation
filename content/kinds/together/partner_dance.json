@@ -36,7 +36,7 @@
     "in": "here",
     "within_mm": 3000
    },
-   "move": "hold_hand",
+   "move": "dance_hand_in_hand",
    "on_beat": true
   },
   "other": {
@@ -49,7 +49,7 @@
     "row_mm": 600,
     "facing": "partner"
    },
-   "move": "hold_hand",
+   "move": "dance_hand_in_hand",
    "on_beat": true
   }
  },
@@ -60,11 +60,11 @@
   "ever": true
  },
  "text": {
-  "card": "A partner dance for two to twelve: hold your partner's hand; leave any time.",
+  "card": "A partner dance for two to twelve, hand in hand on the beat; leave any time.",
   "dance": "dance",
   "partner_dance": "partner dance",
   "couples_dance": "couples dance",
-  "rules": "Offer the dance, then accepted members pair in the order they joined and walk to their places in pairs, partners facing. On the beat each holds its partner's hand. When one leaves, its partner's hand is let go and it waits in its place; the next to join takes the place facing it."
+  "rules": "Offer the dance, then accepted members pair in the order they joined and walk to their places in pairs, partners facing. On the beat each dances, holding its partner's hand. When one leaves, its partner's hand is let go and it waits in its place; the next to join takes the place facing it."
  },
  "card": {
   "text": "card",

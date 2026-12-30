@@ -220,13 +220,13 @@ fn ring() -> ActivityKind {
 }
 
 /// #6491: content's partner dance (`together/partner_dance.json`) as `serve::activity_kinds` reads it: a lead and up
-/// to eleven others standing in pairs 0.8 m apart, facing partners 0.6 m away, each holding its partner's hand on the beat.
+/// to eleven others standing in pairs 0.8 m apart, facing partners 0.6 m away, each dancing on the beat, its partner's hand in its own.
 fn pairs() -> ActivityKind {
     let mut k = others(ActivityKind {
         most: 12,
         beat: true,
         proposal_lasts: 180_000_000,
-        ..touch(PAIRS, 60_000_000, "souls:hold_hand")
+        ..touch(PAIRS, 60_000_000, "souls:dance_hand_in_hand")
     });
     k.roles[1].shape = Some(replica::arrange::Arrange {
         shape: replica::arrange::Shape::Pairs,
@@ -3617,7 +3617,7 @@ fn i6491_two_facing_pairs_hold_hands_and_one_left_waits_for_the_next_to_join() {
     let holds = |run: &Run| -> BTreeSet<(Id, Id)> {
         run.touches()
             .iter()
-            .filter(|t| t.1 == "souls:hold_hand")
+            .filter(|t| t.1 == "souls:dance_hand_in_hand")
             .map(|t| (t.0, t.2))
             .collect()
     };

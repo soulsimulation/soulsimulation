@@ -73,6 +73,28 @@ for(const rig of RIGS)test(`holding hands (${rig}): palms meet palm to palm betw
  assert.ok(worstWalkStep<=.12,`walking palm step ${worstWalkStep.toFixed(3)} m per 50 ms`);
 });
 
+for(const rig of RIGS)test(`a dance hand in hand (${rig}): two face to face step on the beat and turn, and their joined palms stay on each other`,async()=>{
+ const v=await views(rig),since=400,release=since+200,ROW=.6;
+ const hold=(hand:'left'|'right',other:string,k:number):HandHoldState=>({with:other,hand,since,...(k>=release?{release}:{}),facing:true,moves:true});
+ let gap=0,reach=0,face=-1,step=0,free=Infinity,prev:number[][]|null=null;const yaws:number[]=[],feet:number[]=[];
+ for(let k=since-20;k<=release+60;k++){
+  const on=k>=since,dances=on&&k<release+14;
+  const f=(id:string,x:number,yaw:number,hand:'left'|'right',other:string):SampledHuman=>({id,p:[x,0,0],yaw,walk:0,walkDist:0,activity:dances?'dance':'idle',...(dances?{activityAge:(k-since)*DT,prevActivity:'idle',onBeat:'dance'}:on?{activityAge:(k-release-14)*DT,prevActivity:'dance'}:{restAge:30}),...(on?{handHold:hold(hand,other,k)}:{}),handGameTick:k,handGameDt:DT});
+  const B=draw(v,[f('hd_a',0,0,'left','hd_b'),f('hd_b',ROW,Math.PI,'right','hd_a')],k),A=B.hd_a,Bb=B.hd_b;
+  if(k>=since+JOIN_SECONDS/DT&&k<release){
+   gap=Math.max(gap,d3(palmOf(A,'left'),palmOf(Bb,'right')));const n=(b:Bones)=>(b.handGame as unknown as {normal:number[]}).normal;face=Math.max(face,n(A)[0]*n(Bb)[0]+n(A)[1]*n(Bb)[1]+n(A)[2]*n(Bb)[2]);
+   for(const [b,side] of [[A,'left'],[Bb,'right']] as const){const arm=b.arms.find(a=>a.side===side)!;reach=Math.max(reach,d3(arm.palm,arm.shoulder)/arm.len);}
+   const p=palmOf(A,'right'),q=palmOf(Bb,'left');free=Math.min(free,Math.hypot(p[0]-ROW,p[2]),Math.hypot(q[0],q[2]));
+   const h=v.group.getObjectByName('hd_a')!;yaws.push(h.rotation.y);feet.push(A.hipY);
+  }
+  const now=[...A.arms,...Bb.arms].map(a=>a.palm);if(prev)now.forEach((p,i)=>{const q=d3(p,prev![i]);if(q>.12&&process.env.HG_DEBUG)console.log('dstep',k-since,i,q.toFixed(3));if(k<release+10)step=Math.max(step,q);});prev=now;
+ }
+ const turn=Math.max(...yaws)-Math.min(...yaws),hips=Math.max(...feet)-Math.min(...feet);
+ if(process.env.HG_DEBUG)console.log(rig,{gap,reach,face,step,free,turn,hips});
+ assert.ok(gap<=.06,`joined palm centres ${gap.toFixed(3)} m apart`);assert.ok(face<=-.8,`palms face each other (${face.toFixed(3)})`);assert.ok(free>=.24,`the free hand stays ${free.toFixed(3)} m from the partner's middle`);assert.ok(reach<=.95,`reach ${reach.toFixed(3)} arm lengths`);
+ assert.ok(turn>=1,`each turns there and back by ${turn.toFixed(2)} rad`);assert.ok(hips>.01,`the hips go with the steps (${hips.toFixed(3)} m)`);assert.ok(step<=.13,`palm step ${step.toFixed(3)} m per 50 ms, no more than a dance alone as it begins`);
+});
+
 for(const rig of RIGS)for(const shape of ['rock','paper','scissors'] as RpsShape[])test(`rock-paper-scissors (${rig}, ${shape}): three pumps in step, the throw on the fourth beat, ${shape} on the finger bones`,async()=>{
  const v=await views(rig),start=100,shoot=start+Math.round(RPS.SHOOT/DT);
  let worstBoundary=0,worstInterior=0,prev:{q:number[];r:number[]}|null=null;const lows:number[][]=[[],[]];let held:number[]|null=null,heldPrev=Infinity,facingAt:{normal:number[];curlSide:number;knuckles:number[]}|null=null;

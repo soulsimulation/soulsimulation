@@ -638,7 +638,8 @@ two places, partners facing across `row_mm` (else `apart_mm`; within the held mo
 from the next, filled from the middle outward;
 on the beat each member's move is aimed at its partner instead of its own body. A held move then lasts while both stay:
 when one leaves, only its partner's hold is let go, the partner keeps its place and waits, and the next to join takes
-the free place facing it (`together/partner_dance.json`).
+the free place facing it (`together/partner_dance.json`, whose move is `dance_hand_in_hand`: it takes the legs as a dance does
+and ends in `hold_us` as `hold_hand` does).
 `"follows": true` (0.135 G2) marks the role whose member follows the other's: once the offer is accepted, the follower's
 own `souls:follow` order (`v2/docs/intents.md` rule 5) walks it along the leader's trail, 1.2 to 2.5 m behind (through a doorway by a planned walk), until either
 leaves, the follower acts on its own, or the order ends (`follow`).
@@ -1914,7 +1915,8 @@ page data beside the catalog, read by no engine, so it changes without a new mov
   goal for the right hand alone is drawn on the hand the world records. Keys are refused for a move that touches a
   point the world publishes (its `contact`, a `held_point`, or a form that makes it `at` a point of a thing): that
   move is drawn by a pose that goes there;
-- `{"hold": true}`: drawn as a hand hold with the member it reaches (`hold_hand`);
+- `{"hold": true}`: drawn as a hand hold with the member it reaches (`hold_hand`). Beside a `pose` and its flags the body does
+  the pose and the one hand stays with that member's (`dance_hand_in_hand`);
 - `{"clip": "<name>", "mode": "loop" | "once", "fit_us": n, "body": "stand" | "seat"}`
   ([#8128](https://github.com/soulsimulation/soulsimulation/issues/8128)): a library clip the rig carries, a whole-body
   animation as data. `clip` must be one the humanoid kit's manifest lists for every frame
