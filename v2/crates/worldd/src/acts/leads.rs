@@ -5,10 +5,10 @@
 //! - On water ([`crate::carrier::Leads`]) the landings and the shores: a thing with a deck to walk on, and one drawn as a
 //!   line or an outline on the ground.
 //! - On level ground the buildings, and the things as large as one ([`LARGE`]) with an area of their own to do something in.
-//!   A way there takes a search off the clock, so the engine asks one after the other ([`Where`]).
+//!   A way there takes a search off the clock, so the engine asks one after the other ([`crate::engine::driven::Where`]).
 use super::{Acts, Json, nearest_on_drawn_shape, refusal, steer_point};
 use crate::carrier::Leads;
-use crate::engine::driven::{Near, Where};
+use crate::engine::driven::Near;
 use replica::effects::Told;
 use replica::encode::Name;
 use replica::ids::Id;
@@ -16,7 +16,7 @@ use replica::intents::{NextStep, StepArg};
 use replica::time::Micros;
 use replica::tree::{NodeRef, Tree};
 use replica::world_model::{plain, show};
-use sim::courses::punts::SHORT_OF_SHORE;
+use sim::courses::punts::{SHORT_OF_SHORE, STEER_RANGE};
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -35,8 +35,6 @@ const MOVES: i64 = 2_000_000;
 const SEARCHED: usize = 8;
 /// How far off a place is at least to be named to who drives there, µm: nearer it is there already.
 const OFF: i64 = 10_000_000;
-/// How far off a place is at most to be asked about by who drives there, µm.
-const AROUND: i64 = 400_000_000;
 /// Half the longer side of the smallest thing that is a place to drive to for the area it has, µm.
 const LARGE: i64 = 2_000_000;
 
@@ -101,45 +99,39 @@ impl Acts {
     }
 
     /// The same for `vehicle` driven on level ground: what the engine asks a way to, one after the other, nearest first.
-    /// None for a thing that is not driven so, or with no such place about.
-    pub(super) fn drive_where(
-        &self,
-        tree: &Tree,
-        body: Id,
-        (vehicle, entry): (Id, &Json),
-        (form, key): (&str, &str),
-        now: Micros,
-    ) -> Option<Where> {
-        crate::engine::driven::drives(entry).then_some(())?;
-        // This is asked of every thing of the world, on its clock: first how far off it is, then of its entry as it is
-        // written whether it can be a place at all, once for each entry. Only one that can has its own size read.
+    /// Asked on the world's clock, of every thing on the ground: so of each only what its entry as it is written says of
+    /// all that have it, and where it is; the rest of the nearest alone.
+    pub fn drive_places(&self, tree: &Tree, body: Id, vehicle: Id, now: Micros) -> Vec<Near> {
+        let node = tree.handle(vehicle).and_then(|h| tree.node(h));
+        let Some(entry) = node.and_then(|n| super::entry_in(&self.kinds, tree, &n)) else {
+            return Vec::new();
+        };
         let can = RefCell::new(BTreeMap::<String, bool>::new());
-        let place = |n: &NodeRef<'_>, here: [i64; 2]| {
-            let about = n.place().is_some_and(|p| {
-                let off = [p.position.x - here[0], p.position.z - here[1]];
-                off.iter().all(|d| d.abs() <= AROUND)
-            });
-            if !about {
-                return false;
-            }
+        let about = |n: &NodeRef<'_>, here: [i64; 2]| {
             let name = super::entry_of(n);
             let known = can.borrow().get(name).copied();
-            let can = known.unwrap_or_else(|| {
-                let entry = super::entry_as_written(&self.kinds, tree, n);
-                let is =
-                    entry.is_some_and(|e| ["building", "areas"].iter().any(|k| e.get(k).is_some()));
+            let is = known.unwrap_or_else(|| {
+                let written = super::entry_as_written(&self.kinds, tree, n);
+                let says = |k: &&str| written.as_ref().is_some_and(|e| e.get(k).is_some());
+                let is = ["building", "areas"].iter().any(says);
                 can.borrow_mut().insert(name.to_owned(), is);
                 is
             });
-            can && super::entry_in(&self.kinds, tree, n).is_some_and(|e| {
+            is.then(|| match nearest_on_drawn_shape(n, here) {
+                Some(p) => Some([p.x, p.z]),
+                None => n.place().map(|p| [p.position.x, p.position.z]),
+            })?
+        };
+        let place = |n: &NodeRef<'_>| {
+            super::entry_in(&self.kinds, tree, n).is_some_and(|e| {
                 let large = e.get("areas").is_some() && super::half_um(&e) >= LARGE;
                 e.get("building").is_some() || large
             })
         };
-        let about = self.places_about(tree, body, (vehicle, entry), place, now);
         // Two places at one spot are searched and named as one.
         let mut spots: Vec<[i64; 2]> = Vec::new();
-        let asks: Vec<Near> = (about.into_iter())
+        self.places_about(tree, body, (vehicle, &entry), (about, place), now)
+            .take_while(|p| p.far <= STEER_RANGE)
             .filter(|p| p.far >= OFF)
             .filter(|p| {
                 let off = |q: &[i64; 2]| (p.to[0] - q[0]).abs().max((p.to[1] - q[1]).abs());
@@ -150,8 +142,7 @@ impl Acts {
                 new
             })
             .take(SEARCHED)
-            .collect();
-        (!asks.is_empty()).then(|| Where::new((form, key), asks))
+            .collect()
     }
 
     /// The landings and the shores on the vehicle's ground that `leads` takes it to, nearest first, each with how far it
@@ -169,17 +160,19 @@ impl Acts {
             .filter(|(_, e)| e.get("geometry").and_then(|g| g.get("deck")).is_some())
             .map(|(k, _)| k.as_str())
             .collect();
-        let place = |n: &NodeRef<'_>, here: [i64; 2]| match nearest_on_drawn_shape(n, here) {
-            Some(p) => [p.x, p.z] != here,
+        let about = |n: &NodeRef<'_>, here: [i64; 2]| match nearest_on_drawn_shape(n, here) {
+            Some(p) => Some([p.x, p.z]).filter(|p| *p != here),
             None => {
                 let own = super::entry_of(n);
                 let own = own.split_once('@').map_or(own, |(k, _)| k);
-                decks.contains(plain(n.kind().as_str())) || decks.contains(own)
+                let deck = decks.contains(plain(n.kind().as_str())) || decks.contains(own);
+                let at = n.place().filter(|_| deck)?.position;
+                Some([at.x, at.z])
             }
         };
-        let about = self.places_about(tree, body, (vehicle, entry), place, now);
         let mut ends = vec![[leads.here.x, leads.here.z]];
-        (about.iter().take(ASKED))
+        self.places_about(tree, body, (vehicle, entry), (about, |_: &_| true), now)
+            .take(ASKED)
             .filter(|p| {
                 let Ok(end) = leads.to(p.to) else {
                     return false;
@@ -196,42 +189,50 @@ impl Acts {
             .collect()
     }
 
-    /// The things on the vehicle's ground that are a `place`, asked with where the vehicle is, each with the point a steer
-    /// to it goes to ([`steer_point`]), nearest first: none kept from `body`.
-    fn places_about(
-        &self,
-        tree: &Tree,
+    /// The things on the vehicle's ground that are a place to go to, each with the point a steer to it goes to
+    /// ([`steer_point`]), nearest first: none kept from `body`. `about` says where one is that may be such a place, asked of
+    /// all of them with where the vehicle is; `place`, whether it is one, asked only as far as whoever reads on needs it.
+    fn places_about<'a>(
+        &'a self,
+        tree: &'a Tree,
         body: Id,
-        (vehicle, entry): (Id, &Json),
-        place: impl Fn(&NodeRef<'_>, [i64; 2]) -> bool,
+        (vehicle, entry): (Id, &'a Json),
+        (about, place): (
+            impl Fn(&NodeRef<'_>, [i64; 2]) -> Option<[i64; 2]>,
+            impl Fn(&NodeRef<'_>) -> bool + 'a,
+        ),
         now: Micros,
-    ) -> Vec<Near> {
+    ) -> impl Iterator<Item = Near> + 'a {
         let who = (super::soul_of(tree, body), body);
         let ground = (tree.handle(vehicle).and_then(|h| tree.node(h))).and_then(|n| n.parent());
         let here = super::node_where(tree, &self.kinds, vehicle, now)
             .and_then(|p| super::into_frame(tree, ground?, p, now))
             .map(|p| [p.x, p.z]);
-        let Some(here) = here else {
-            return Vec::new();
-        };
         let on_ground = ground
             .and_then(|g| tree.children(tree.handle(g)?))
             .unwrap_or(&[]);
-        let mut about: Vec<Near> = (on_ground.iter())
-            .filter_map(|&h| tree.node(h))
-            .filter(|n| n.id() != vehicle && place(n, here))
-            .filter_map(|n| {
-                let to = (n.id(), None);
-                let asked = steer_point(tree, &self.kinds, (vehicle, entry), to, now)?;
-                Near::new(n.id(), here, &asked)
-            })
-            .filter(|p| {
-                replica::who_may::kept_from(tree, p.id, who).is_none()
-                    && self.closed.tells_of(tree, p.id, Some(body))
+        let far = |here: [i64; 2], p: [i64; 2]| {
+            let square = |k: usize| i128::from(p[k] - here[k]) * i128::from(p[k] - here[k]);
+            square(0) + square(1)
+        };
+        let mut all: Vec<(i128, Id)> = (here.iter())
+            .flat_map(|&here| on_ground.iter().map(move |&h| (h, here)))
+            .filter_map(|(h, here)| {
+                let n = tree.node(h).filter(|n| n.id() != vehicle)?;
+                Some((far(here, about(&n, here)?), n.id()))
             })
             .collect();
-        about.sort_unstable_by_key(|p| (p.far, p.id));
-        about
+        all.sort_unstable();
+        all.into_iter().filter_map(move |(_, id)| {
+            let n = tree.node(tree.handle(id)?)?;
+            let told = replica::who_may::kept_from(tree, id, who).is_none()
+                && self.closed.tells_of(tree, id, Some(body));
+            if !told || !place(&n) {
+                return None;
+            }
+            let asked = steer_point(tree, &self.kinds, (vehicle, entry), (id, None), now)?;
+            Near::new(id, here?, &asked)
+        })
     }
 }
 
@@ -269,12 +270,16 @@ mod tests {
             if crate::engine::driven::drives(&entry) {
                 driven += 1;
                 let from = std::time::Instant::now();
-                let form = ("steer", "toward");
-                let asked = acts.drive_where(tree, body, (id, &entry), form, 0);
+                let asked = acts.drive_places(tree, body, id, 0);
                 let all = from.elapsed();
                 longest = longest.max(all);
-                println!("i11936 | driven {name} | {all:?} | {}", asked.is_some());
+                println!("i11936 | driven {name} | {all:?} | {} places", asked.len());
                 driven_longest = driven_longest.max(all);
+                // Read once for each question, in the step of the world after that one.
+                let from = std::time::Instant::now();
+                let ground = node.parent().expect("it stands on something");
+                let roads = crate::engine::driven::roads_on(tree, ground).len();
+                println!("i11936 | {roads} roads read in {:?}", from.elapsed());
                 continue;
             }
             if crate::courses::boat_speed(&entry).is_none() {

@@ -301,28 +301,37 @@ impl Near {
 
 /// #11936: a steer that names no place, on level ground: which places a way is still to be searched to, nearest first, and
 /// those one was found to. It never sets the thing off: it is refused with what was found.
-#[derive(Clone, Debug)]
 pub struct Where {
     /// The steer's form and its place argument, for the words.
     said: (String, String),
     asks: VecDeque<Near>,
     there: Vec<(Id, i64)>,
-    /// When it is answered with what is found by then, once it is asked.
+    /// Whether there may be a way to one it is not told of: its search ran out of time, or never began.
+    unsure: bool,
+    /// When it is answered with what is found by then, once it is asked; and when the search under way says what it knows.
     by: Option<Micros>,
+    says: Micros,
+    /// The roads of the ground, read once for all its searches.
+    roads: Option<Arc<[way::Road]>>,
 }
 
 impl Where {
     /// The most places named.
     const NAMED: usize = 3;
-    /// How long it is searched at most once one place is found, µs.
-    const LONG: Micros = 5_000_000;
+    /// How long is searched at most, µs: to all of them, and to one, so that a long search to the nearest leaves the
+    /// others their time.
+    const LONG: Micros = 6_000_000;
+    const SHARE: Micros = 1_500_000;
 
-    pub fn new((form, key): (&str, &str), asks: Vec<Near>) -> Where {
+    pub fn new(said: (String, String), asks: Vec<Near>) -> Where {
         Where {
-            said: (form.to_owned(), key.to_owned()),
+            said,
             asks: asks.into(),
             there: Vec::new(),
+            unsure: false,
             by: None,
+            says: Micros::MAX,
+            roads: None,
         }
     }
 }
@@ -571,7 +580,7 @@ fn boxes_on(tree: &Tree, ground: Id, id: Id) -> Vec<Solid> {
 }
 
 /// The ways on `ground` that say they are roads ([`replica::road`]).
-fn roads_on(tree: &Tree, ground: Id) -> Vec<way::Road> {
+pub(crate) fn roads_on(tree: &Tree, ground: Id) -> Vec<way::Road> {
     let Some(g) = tree.handle(ground) else {
         return Vec::new();
     };
@@ -775,9 +784,12 @@ impl Engine {
             .is_some_and(|a| a.verb == super::Verb::Steer)
     }
 
-    /// The searches for the ways of steers that are `nearly_late` say what they know by now.
-    pub(crate) fn steers_say(&self, nearly_late: impl Fn(Id) -> bool) {
-        for (_, (_, ends)) in self.road.searched.iter().filter(|(i, _)| nearly_late(**i)) {
+    /// The searches for the ways of steers that are `nearly_late` say what they know by now, and those whose share of a
+    /// question for places is over ([`Where::SHARE`]).
+    pub(crate) fn steers_say(&self, now: Micros, nearly_late: impl Fn(Id) -> bool) {
+        let over = |i: &Id| self.road.wheres.get(i).is_some_and(|w| w.says <= now);
+        let says = |i: &Id| nearly_late(*i) || over(i);
+        for (_, (_, ends)) in self.road.searched.iter().filter(|(i, _)| says(i)) {
             ends.now.store(true, Ordering::Relaxed);
         }
     }
@@ -2510,6 +2522,11 @@ impl Engine {
         })
     }
 
+    /// Whether thing `id` is not on its way.
+    pub fn drive_stands(&self, id: Id) -> bool {
+        !self.road.on.contains_key(&id)
+    }
+
     /// #11936: the steer `intent` names no place: it is answered with where the thing can go.
     pub fn steers_nowhere(&mut self, intent: Id, asked: Where) {
         self.road.wheres.insert(intent, asked);
@@ -2535,37 +2552,42 @@ impl Engine {
         now: Micros,
     ) -> R<()> {
         let from = driven.at;
+        let nowhere = found.is_none() && asked.asks.is_empty();
         let by = *asked.by.get_or_insert(now.saturating_add(Where::LONG));
         if let Some((was, found)) = found
             && let Some(place) = asked.asks.pop_front()
-            && was == from
-            && let Found::Way(poses) = &found
         {
-            let order = Order {
-                by: a.body,
-                to: place.to,
-                does: Does::Goes,
-                ways: 0,
-                near: place.near,
-                stands: None,
-            };
-            let ground = self.ground_for(town, id, &driven.make, from)?;
-            let goes = way::course(poses, &driven.make, |p| ground.height(p), now).is_ok();
-            if goes && self.leaves_room(live, slots, town, (id, &driven.make, order), poses, now) {
-                asked.there.push((place.id, place.metres()));
+            asked.unsure |= was != from || matches!(found, Found::Unsure(_));
+            if was == from
+                && let Found::Way(poses) = &found
+            {
+                let order = Order {
+                    by: a.body,
+                    to: place.to,
+                    does: Does::Goes,
+                    ways: 0,
+                    near: place.near,
+                    stands: None,
+                };
+                let ground = self.ground_for(town, id, &driven.make, from)?;
+                let goes = way::course(poses, &driven.make, |p| ground.height(p), now).is_ok();
+                if goes
+                    && self.leaves_room(live, slots, town, (id, &driven.make, order), poses, now)
+                {
+                    asked.there.push((place.id, place.metres()));
+                }
             }
         }
         // Under way it would be asked from where it then stands, which nobody knows yet.
-        let moving = self.road.on.contains_key(&id);
-        let enough = asked.there.len() >= Where::NAMED || now >= by && !asked.there.is_empty();
-        let next = asked
-            .asks
-            .front()
-            .filter(|_| !moving && !enough && !self.road.off);
-        if let Some(place) = next.cloned() {
+        let moving = !self.drive_stands(id);
+        let enough = asked.there.len() >= Where::NAMED || now >= by;
+        let next = (asked.asks.front()).filter(|_| !moving && !self.road.off);
+        if let Some(place) = next.filter(|_| !enough).cloned() {
             let mut ground = self.ground_for(town, id, &driven.make, from)?;
             ground.about = self.standing_about(live, c, id, town, now);
-            ground.roads = roads_on(&town.tree, town.ground).into();
+            let roads = || roads_on(&town.tree, town.ground).into();
+            ground.roads = asked.roads.get_or_insert_with(roads).clone();
+            asked.says = by.min(now.saturating_add(Where::SHARE));
             let mut seek = Search::new(ground, driven.make.clone(), from, place.to);
             if place.near > 0 {
                 let parked = self.parked_about(live, slots, town, (id, place.to), now);
@@ -2576,11 +2598,17 @@ impl Engine {
             self.waiting.insert(a.id, a.clone());
             return Ok(());
         }
-        let none = match moving {
-            true => "it is on its way now; next: name a place, or ask again once it stands",
-            false => {
-                "no way was found to any of the nearest places about; next: name a place, as find names it"
-            }
+        if self.road.off && !moving && asked.there.is_empty() {
+            return Err(refusal("way-search-off", "no way can be searched for now"));
+        }
+        let none = if moving {
+            "it is on its way now; next: name a place, or ask again once it stands"
+        } else if asked.unsure || next.is_some() {
+            "no way to any of the nearest places about was found in time; there may be one all the same; next: name a place, as find names it"
+        } else if nowhere {
+            "no place to drive to was found about; next: name a thing, as find names it"
+        } else {
+            "no way was found to any of the nearest places about; next: name a place, as find names it"
         };
         let (form, key) = &asked.said;
         let told = crate::acts::told_where(id, (form, key), &asked.there, none);

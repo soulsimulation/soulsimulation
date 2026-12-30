@@ -11623,8 +11623,17 @@ impl Clock {
             };
             // #11276: a vehicle's own steer is the engine's to drive and to answer, with the steers of this tick below.
             if let Some((vehicle, params, nowhere)) = self.forms.steers(id) {
-                if let Some((e, asked)) = self.engine.as_mut().zip(nowhere) {
-                    e.steers_nowhere(id, asked);
+                if let Some((e, said)) = self.engine.as_mut().zip(nowhere) {
+                    // #11936: gathered only for one who sits in it while it stands: anybody else is refused all the same.
+                    let sits = self.bodies.as_ref().is_some_and(|b| {
+                        let seated = b.slots.seated();
+                        (seated.iter()).any(|&(who, thing, _)| who == body && thing == vehicle)
+                    });
+                    let asks = match sits && e.drive_stands(vehicle) {
+                        true => (self.forms).drive_places(self.replica.tree(), body, vehicle, now),
+                        false => Vec::new(),
+                    };
+                    e.steers_nowhere(id, engine::driven::Where::new(said, asks));
                 }
                 self.engine_acts.push(engine::Act {
                     id,
@@ -14153,7 +14162,7 @@ impl Clock {
         // #11434: a steer whose way is still searched is answered while it waits, with what is known by then.
         if let Some(e) = self.engine.as_ref() {
             let by = now.saturating_add(engine::driven::SAYS);
-            e.steers_say(|id| self.deadlines.of(id).is_some_and(|due| due <= by));
+            e.steers_say(now, |id| self.deadlines.of(id).is_some_and(|due| due <= by));
         }
         // 1. Due timers: acts whose deadline passed. A walk going for one stops in this tick and its end is written
         // by the deadline's name; a sit, a lie or a rise runs to its end, and the act ends with it, as it ended: a body
