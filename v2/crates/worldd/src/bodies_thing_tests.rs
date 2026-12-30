@@ -1731,11 +1731,16 @@ fn i12038_a_walk_refused_beside_somebody_steps_out_of_their_room() {
             };
             let started = b.start_committed_in(&live.tree, vec![(order(2), ask)]);
             assert!(started.iter().all(|(_, r)| r.is_ok()), "{started:?}");
-            // The walk it was on gives way to the new order first.
-            let first = until_ended(&mut b, &live.tree, 400);
-            assert_eq!(first, Some((order(1), Err("claim-taken".to_owned()))));
-            let ended = until_ended(&mut b, &live.tree, 400);
-            assert_eq!(ended, Some((order(2), Err(name.to_owned()))));
+            // The walk it was on gives way to the new order first; both can end in one tick.
+            let mut ended = Vec::new();
+            for _ in 0..400 {
+                ended.extend(step(&mut b));
+                if ended.len() >= 2 {
+                    break;
+                }
+            }
+            let gave_way = (order(1), Err("claim-taken".to_owned()));
+            assert_eq!(ended, vec![gave_way, (order(2), Err(name.to_owned()))]);
         }
         let mut asides = 0;
         for _ in 0..200 {
