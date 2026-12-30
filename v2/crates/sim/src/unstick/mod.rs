@@ -13,8 +13,8 @@
 //!   the leg (the planner's answer pending) measures nothing. A new leg starts the clock again, and so does, while it
 //!   waits for a link taken in turns (N8), that link's owner letting someone in or turning it (the queue moves). The
 //!   rungs go by this time, so a walker circling a goal it cannot reach, or nudged forward now and then, still climbs
-//!   them: coming nearer a corner counts only while its least way left, or what is left of its whole way by every
-//!   corner to come ([`Town::way_left`]), has shrunk by [`GAIN`] within [`LONG`] (the backstop, as the stall watch's: a
+//!   them: coming nearer a corner counts only while its least way left has shrunk by [`GAIN`], or what is left of its
+//!   whole way by every corner to come ([`Town::way_left`]) by [`WAY_GAIN`], within [`LONG`] (the backstop, as the stall watch's: a
 //!   way round that leads away from the leg's end for longer than that is walked to its end). A new route to the same leg's end (the reroute rung) keeps its least way left,
 //!   so one going to and fro climbs too; a new leg's end is measured again once a clock and keeps the backstop's time,
 //!   so one routed again and again still ends.
@@ -120,6 +120,8 @@ const _: () = assert!(crate::links::turns::HELD > END);
 pub const LONG: Micros = crate::walk::stall::LONG;
 /// What the least way left must shrink by to keep the backstop off, µm (`crate::walk::stall::GAIN`).
 pub const GAIN: i64 = crate::walk::stall::GAIN;
+/// What is left of the whole way must shrink by to keep the backstop off, µm (`crate::walk::stall::WAY_GAIN`).
+pub const WAY_GAIN: i64 = crate::walk::stall::WAY_GAIN;
 /// A still body this near a walker is in its way, µm: the walk's push range (`skills::route::RANGE`).
 pub const NEAR: i64 = 1_200_000;
 /// A still body stepped aside stands at least this far across the walker's line, µm: two standard bodies' radii and
@@ -869,7 +871,8 @@ struct Clock {
     /// The least way left when it last shrank by [`GAIN`], and when (the backstop): the way left through the corner aimed
     /// at, or the whole way's.
     long: (i64, Micros),
-    /// The least left of its whole way, by every corner to come, when that last shrank by [`GAIN`] ([`UNSET`]: not measured).
+    /// The least left of its whole way, by every corner to come, when that last shrank by [`WAY_GAIN`]
+    /// ([`UNSET`]: not measured).
     whole: i64,
     /// A reroute has given this clock a new leg's end.
     moved: bool,
@@ -962,10 +965,12 @@ impl Clock {
     /// where it had stood, which is neither. `whole` is what is left of its whole way, by every corner to come: a way
     /// round something can lead away from the leg's end for longer than [`LONG`], and one who walks it has less and
     /// less of it left, which keeps the backstop off. One who circles has not: each time round it is as long again.
+    /// Nor has one who goes to and fro before others who stand in its way: another line there is shorter by a step, not
+    /// by [`WAY_GAIN`].
     fn second(&mut self, now: Micros, here: [i64; 2], speed: i64, whole: Option<i64>) {
         let span = now - self.at;
         if let Some(w) = whole
-            && (self.whole == UNSET || w.saturating_add(GAIN) <= self.whole)
+            && (self.whole == UNSET || w.saturating_add(WAY_GAIN) <= self.whole)
         {
             if self.whole != UNSET {
                 self.long.1 = now;
