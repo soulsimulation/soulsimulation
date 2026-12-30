@@ -34,7 +34,7 @@
 import { clearlyUnlike, MOTION, Rig, visibleLens, type Safe } from '../executor.ts';
 import { HORIZON, SAMPLES, STEP, SubjectModel, type Prefer, type SceneIn, type Subject, type SubjectIn, type Vec3 } from './subject.ts';
 import type { Interior } from '../interior.ts';
-import { INTERIOR, lensFor, spanLens } from '../interior-numbers.ts';
+import { INTERIOR, lensFor, spanLens, VOICE } from '../interior-numbers.ts';
 import { onScreen } from '../broadcast-moves.ts';
 import { BLOCKED } from '../space-map/space-map.ts';
 import { aimHeight, arriving, BAND, BEAT, candidates, CLOSE, DEG, eyeOf, inFront, judge, kindOf, nearHand, NEVER, ROOM, SCENE, sideAlong, sideOf, typeOf, wrap, type Distrust, type Scene, type Shot, type Space, type Verdict } from './shots.ts';
@@ -155,8 +155,9 @@ export const PREFER = { step: 0.5, arcs: [30, 25, 35, 20, 40], push: 0.75, settl
  *  shows its back, and half its width (metres).
  *  A picture that has shown no face for `gone` s is left for one that does, `again` s after the last cut
  *  (`lively` s while something goes on); one of a scene in
- *  which something goes on, with two faces or more in it, is not left for a beat's wish before `stay` s. */
-export const FACES = { most: 3, turn: 75 * DEG, back: 105 * DEG, wide: 0.3, gone: 4, again: 11, lively: 20, stay: 45 };
+ *  which something goes on, with two faces or more in it, is not left for a beat's wish before `stay` s.
+ *  The face of whoever speaks, or did just now, counts `said` more where a place is chosen (#12126); it is no reason to cut. */
+export const FACES = { most: 3, turn: 75 * DEG, back: 105 * DEG, wide: 0.3, gone: 4, again: 11, lively: 20, stay: 45, said: 0.4 };
 /** #11369: a shot of one Soul of a scene, another body nearer to the camera: half its width (metres); it is in the way as far as
  *  `mid` from the middle of the frame (in its half width), or `side` where it is `larger` times the Soul the shot is about.
  *  Of two, the camera's side of the line between them counts from `line` off it. */
@@ -779,7 +780,7 @@ export class FollowPlanner {
    *  nobody in front; half a face less where the nearest of them has its back to it. */
   private facesFrom(s: Subject, eye: Vec3, aspect: number, all = false): number {
     // (one member filmed closer: its own face counts half as much again, the others' where the picture reaches them)
-    const f = this.facesOf(s), one = s.faces.length === 4, y = s.centre[1] + 1.4; let n = 0, near = Infinity, back = false;
+    const f = this.facesOf(s), one = s.faces.length === 4, y = s.centre[1] + 1.4; let n = 0, near = Infinity, back = false, said = 0;
     for (let i = 0; i < f.length; i += 4) {
       const d = Math.hypot(eye[0] - f[i], eye[2] - f[i + 1]), off = Math.abs(wrap(Math.atan2(eye[2] - f[i + 1], eye[0] - f[i]) - f[i + 2]));
       if (d < near) { near = d; back = off > FACES.back; }
@@ -790,9 +791,9 @@ export class FollowPlanner {
         if (u > 0 && u < 0.97 && Math.hypot(eye[0] + dx * u - f[k], eye[2] + dz * u - f[k + 1]) < FACES.wide) free = false;
       }
       if (free && one && i) { const ax = f[0] - eye[0], az = f[1] - eye[2], a = Math.hypot(ax, az); free = Math.abs(wrap(Math.atan2(f[i + 1] - eye[2], f[i] - eye[0]) - Math.atan2(az, ax))) < Math.atan((0.8 * aspect) / Math.max(this.asks, 0.2) / a); }
-      if (free) n += one && !i ? 1.5 : 1;
+      if (free) { n += one && !i ? 1.5 : 1; said += f[i + 3] >= VOICE.now ? FACES.said : f[i + 3] >= VOICE.last ? FACES.said * 0.8 : 0; }
     }
-    return all ? Math.floor(n) : Math.min(FACES.most, n) - (back ? 0.5 : 0);
+    return all ? Math.floor(n) : Math.min(FACES.most, n) + said - (back ? 0.5 : 0);
   }
 
   /** C21 fix round: whether `shot` frames the subject clearly differently from a camera at `eye`, by the executor's
