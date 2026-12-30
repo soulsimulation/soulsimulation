@@ -47,9 +47,11 @@ function sees(w: LandingWorld, box: Box, eye: V3, p: V3): boolean {
   return w.solid(eye, u, far) === null && w.solid([eye[0] + u[0] * far, eye[1] + u[1] * far, eye[2] + u[2] * far], back(u), far) === null;
 }
 
-/** A view of what stands in `box`, for an eye now at `eye`; `half`: the tangent of half the picture's height, `aspect`: its
+/** Null too once the page's time for choosing is over (`world.cut` rays asked): the rest would all be asked in one frame.
+ *  A view of what stands in `box`, for an eye now at `eye`; `half`: the tangent of half the picture's height, `aspect`: its
  *  width over its height. Null: there is no free one. */
-export function freshView(w: LandingWorld, box: Box, eye: V3, half: number, aspect: number): Landing | null {
+export function freshView(world: LandingWorld, box: Box, eye: V3, half: number, aspect: number): Landing | null {
+  let asked = 0; const late = () => world.cut !== undefined && asked > world.cut, w: LandingWorld = { ...world, solid: (from, u, far) => { asked++; return world.solid(from, u, far); } };
   const c: V3 = [(box.min[0] + box.max[0]) / 2, (box.min[1] + box.max[1]) / 2, (box.min[2] + box.max[2]) / 2];
   const size: V3 = [box.max[0] - box.min[0], box.max[1] - box.min[1], box.max[2] - box.min[2]], r = Math.max(0.5, Math.hypot(...size) / 2);
   const fits = r / (half * Math.min(1, aspect)), most = Math.max(F.near, Math.min(fits / F.share, Math.max(45, fits * 1.2)));
@@ -57,6 +59,7 @@ export function freshView(w: LandingWorld, box: Box, eye: V3, half: number, aspe
   for (const part of F.far) {
     const far = Math.max(F.near, r + 2, most * part);
     for (const down of F.down) for (const turn of F.turns) {
+      if (late()) return null;
       const a = from + turn * DEG, flat = Math.cos(down * DEG) * far, at: V3 = [c[0] + Math.sin(a) * flat, c[1] + Math.sin(down * DEG) * far, c[2] + Math.cos(a) * flat], g = w.ground(at[0], at[2]);
       if (g !== null && at[1] < g + F.over) continue;
       // open sky over it, asked from above too: a roof's inside is not drawn

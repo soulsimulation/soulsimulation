@@ -57,6 +57,11 @@ test('a thing in a closed house, or walled in, has no free view', () => {
   assert.equal(freshView(yard([duck, [0, 5, 0, 60, 0.2, 60]]).world, boxOf(duck), [0, 8, 20], HALF, 16 / 9), null, 'a hall over all of it');
 });
 
+test("a search that has used up the page's time ends there: the rest is never asked in one frame", () => {
+  const { world } = yard([duck, [0, 5, 0, 60, 0.2, 60]]), asks = (cut?: number) => { let n = 0; assert.equal(freshView({ ...world, cut, solid: (f, u, far) => { n++; return world.solid(f, u, far); } }, boxOf(duck), [0, 8, 20], HALF, 16 / 9), null); return n; };
+  const all = asks(), some = asks(20); assert.ok(all > 60 && some > 20 && some < 45, `${some} of ${all} rays`);
+});
+
 type Mode = { now: 'manual' | 'follow' | 'broadcast' };
 function camera(all: THREE.Object3D, mode: Mode) {
   const doc = Object.assign(new EventTarget(), { defaultView: new EventTarget(), activeElement: null, hidden: false, querySelector: () => null });
