@@ -5,6 +5,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { sampleTake } from '../../../../mars/viewer/engine/take/replay.ts';
 import type { Take } from '../../../../mars/viewer/engine/take/types.ts';
+import type { HumanViews } from '../../../../mars/viewer/app/engine-view/humans.ts';
 import { pedallingFeet, steeringHands } from '../../../../mars/viewer/app/engine-view/recorded-games.ts';
 import { recordedTakeChunkSchema } from '@souls/protocol';
 import { entityOf, V2Bridge, type CourseAt } from './bridge.ts';
@@ -559,4 +560,28 @@ test('#10758: a rowed boat is drawn where the world has it, once it leaves its m
     assert.equal(who.activity, 'sit', `seated at ${s} s`); assert.ok(high, 'on a seat');
     assert.deepEqual([who.p[0], who.p[1] + high!, who.p[2]].map((x) => +x.toFixed(2)), [16, -.16, +(166.1 + gone).toFixed(2)], `at the oars at ${s} s`);
   }
+});
+
+// #11938: the page fetches the old engine's bicycle only for the old engine's own act. Nobody of the new engine is drawn by it or without it.
+test('#11938: a rider on the library\'s bicycle sits in its saddle with the feet on its own pedals, drawn the same whether the old engine\'s bicycle is here or not', async () => {
+  const { coursePlaces } = await import('./course-samples.ts'), { TakePeople } = await import('../../../../mars/viewer/app/engine-view/take-replay.ts'), { bikesReady, setHumanGround } = await import('../../../../mars/viewer/app/engine-view/humans.ts'), { template } = await import('./hand-reach-fixture.ts');
+  const goes: CourseAt = (_f, t) => [0n, 0n, BigInt(Math.round((Number(t) - T0) * 2)), 0n, 0n, 2_000_000n, 0n];
+  const bicycle = { id: 'w.80', kind: 'eden:bicycle@1', parent: 'w.0', slot: null, pos: [0, 0, 0] as [number, number, number], rot, at: null, course: new Uint8Array([3]), turns: true as const };
+  const b = new V2Bridge({ rulesVersion: 'test/1' }); b.receive({ t: 'snapshot', s: { nodes: [world, said(bicycle.kind, 'vehicles/bicycle.json'), bicycle, { ...body, parent: 'w.80', slot: 1 }], removed: [] } } as never);
+  for (let n = 0; n < 8; n++) { const p = part(n).p; b.receive({ t: 'part', p: { ...p, courses: coursePlaces(goes, [bicycle] as never, p.from, p.to) } } as never); }
+  const takes = b.view.takes.chunks.map((c) => c.take as unknown as Take).sort((x, y) => x.startTick - y.startTick), people = new TakePeople(takes[0], { heldPicture: () => null }); people.setTemplates([await template('casual')]);
+  const views = (people as unknown as { humans: HumanViews }).humans, set = views.setFrame.bind(views); views.setFrame = (s, ...more) => set(s.map(({ bodyModel: _, ...p }) => p as never), ...more); setHumanGround(() => 0);
+  try {
+    const drawn = () => takes.flatMap((take) => { people.setTake(take); return Array.from({ length: take.ticks }, (_, i) => {
+      people.show(i * DT, (take.startTick + i) * DT); people.group.updateMatrixWorld(true);
+      const e = people.frame!.entities[E], h = views.bodyObject(E)!, bones: number[] = []; let old = 0;
+      h.traverse((o) => { if ((o as { isBone?: boolean }).isBone) bones.push(...o.matrixWorld.elements); }); people.group.traverse((o) => { if (o.name === 'crank') old++; });
+      assert.equal(e.activity, 'sit'); assert.equal(old, 0, 'no bicycle of the old engine');
+      const [l, r] = ['FootL', 'FootR'].map((n) => h.getObjectByName(n)!.matrixWorld.elements.slice(12, 15)); return { bones, l, r, z: e.p[2] };
+    }); });
+    const before = drawn(); assert.ok(before.at(-1)!.z - before[0].z > 1.5, 'it is under way');
+    // the ankle is a little over and behind its pedal: left one behind, right one ahead, as the entry has them
+    for (const d of before.slice(10)) for (const [at, [x, y, z]] of [[d.l, [0.15, 0.345, -0.23]], [d.r, [-0.15, 0.345, 0.11]]] as const) assert.ok(Math.hypot(at[0] - x, at[1] - y, at[2] - (d.z + 0.2 + z)) < 0.15, `a foot on its pedal: ${at}, ${d.z}`);
+    await bikesReady(); assert.deepEqual(drawn(), before);
+  } finally { people.dispose(); setHumanGround(null); }
 });

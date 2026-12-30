@@ -73,7 +73,8 @@ enum For {
 /// The looks so far: since when something has waited with nothing written, and whether that was said.
 #[derive(Debug)]
 pub struct Watch {
-    /// Parts handed before the watch and never out (a recovery refused half way): nobody waits for those.
+    /// Parts handed and never out: before the watch (a recovery refused half way), or when the stream stopped and was
+    /// opened again. Nobody waits for those.
     lost: u64,
     last: Seen,
     looked: u64,
@@ -107,7 +108,15 @@ impl Watch {
             self.since = self.since.map(|s| s.saturating_add(gap));
         }
         let (handed, out) = seen.parts;
-        let waits = match handed.saturating_sub(out).saturating_sub(self.lost) {
+        let missing = handed.saturating_sub(out);
+        // What a stream that does not serve has under way is lost with it. A look may take a part for lost that is only
+        // on its way: once it is out, fewer are missing than that.
+        self.lost = if seen.serves {
+            self.lost.min(missing)
+        } else {
+            missing
+        };
+        let waits = match missing.saturating_sub(self.lost) {
             _ if !seen.serves => None,
             0 if seen.records == 0 => None,
             0 => Some(For::Records(seen.records)),
@@ -236,6 +245,25 @@ mod tests {
     fn nothing_is_said_of_a_still_world_nor_of_a_part_lost_before_the_watch() {
         assert_eq!(lines(60_000, |_| seen(7, 7, 0)).0, []);
         assert_eq!(lines(60_000, |_| seen(8, 7, 0)).0, []);
+    }
+
+    #[test]
+    fn a_part_lost_when_the_stream_stopped_is_waited_for_by_nobody_once_it_is_back() {
+        // Part 11 is refused at 5 s; the stream is back at 9 s, still, and from 20 s to 27 s its writer is held.
+        let at = |ms: u64| Seen {
+            serves: !(5_000..9_000).contains(&ms),
+            ..match ms {
+                0..5_000 => seen(ms / 500, ms / 500, 0),
+                5_000..20_000 => seen(11, 10, 0),
+                20_000..27_000 => seen(12, 10, 0),
+                _ => seen(12, 11, 0),
+            }
+        };
+        let (said, _) = lines(40_000, at);
+        assert_eq!(said.len(), 2, "{said:?}");
+        assert_eq!(said[0].0, 25_000);
+        assert!(said[0].1.contains("part writer (1 "), "{}", said[0].1);
+        assert_eq!(said[1].0, 27_000);
     }
 
     #[test]

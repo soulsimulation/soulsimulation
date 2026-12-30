@@ -2310,6 +2310,120 @@ fn r12_a_world_whose_stream_store_refuses_stays_up_degraded_and_recovers_when_it
     let _ = std::fs::remove_dir_all(&d);
 }
 
+/// The folders under `at`, `at` too, made to refuse new files and names, or to take them again.
+fn i12077_shut(at: &Path, shut: bool) {
+    use std::os::unix::fs::PermissionsExt;
+    let mode = if shut { 0o555 } else { 0o755 };
+    std::fs::set_permissions(at, std::fs::Permissions::from_mode(mode)).expect("its mode");
+    for e in std::fs::read_dir(at).expect("a folder").flatten() {
+        if e.file_type().is_ok_and(|t| t.is_dir()) {
+            i12077_shut(&e.path(), shut);
+        }
+    }
+}
+
+/// #12077: a public stream whose write is refused after it served (a disk full for a minute; here folders that take no
+/// file) is opened again by the same world once writing works, twice over, and no restart is needed. Meanwhile the
+/// world answers, `health.json` says `degraded` with the fault, and what was published stays where viewers find it. What
+/// happened in between is in the stream: its parts follow one another, each with the state the world had, and a restart
+/// goes on after them. A stop during such a wait ends the world at once.
+// A real process on the real clock: the waits between tries and the health file's writes are real time.
+#[allow(clippy::disallowed_methods)]
+#[test]
+fn i12077_a_stream_refused_a_write_comes_back_without_a_restart() {
+    let d = scratch("i12077");
+    let (dir, body, root, ground) = seeded(&d);
+    let socket = d.join("s");
+    let folders = [dir.join("views"), dir.join("stream-backup")];
+    let shut = |shut: bool| folders.iter().for_each(|f| i12077_shut(f, shut));
+    let stream_says = |state: &str| {
+        let want = format!("\"stream\":{{\"state\":\"{state}\"");
+        let end = Instant::now() + Duration::from_secs(30);
+        loop {
+            let h = std::fs::read_to_string(dir.join("health.json")).unwrap_or_default();
+            if h.contains(&want) {
+                return h;
+            }
+            assert!(Instant::now() < end, "no stream {state}: {h}");
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    };
+    let mut w = serve(&dir, &socket);
+    w.line("listening");
+    stream_says("serving");
+    let mut c = connect(&socket);
+    let mut n = 0;
+    let mut walks = |c: &mut UnixStream, x: i64| {
+        n += 1;
+        walk(c, body, root.scope(), ground, n, x, 30);
+        assert_eq!(answer(c), (1, String::new()), "walk {n} is answered");
+    };
+    walks(&mut c, -38);
+    std::thread::sleep(Duration::from_millis(1_500));
+    let (mut parts, mut files) = served_stream(&dir);
+    for round in 1..=2 {
+        shut(true);
+        assert!(
+            std::fs::write(dir.join("views/probe"), b"").is_err(),
+            "not run: this user writes into a folder that takes no file (root)"
+        );
+        // The world goes on, and answers.
+        walks(&mut c, -36);
+        let said = w.line("worldd: the public stream stopped, the world goes on: ");
+        assert!(said.contains("stream-write: "), "{said}");
+        let h = stream_says("degraded");
+        assert!(h.contains("\"fault\":\"stream-write: "), "{h}");
+        w.line("worldd: the public stream is degraded, its viewers see the world stand still: ");
+        walks(&mut c, -34);
+        assert!(dir.join("views/world.json").is_file(), "its pointer stays");
+        shut(false);
+        let back = w.line("worldd: the public stream is back after ");
+        println!("round {round}: {said}\nround {round}: {back}");
+        stream_says("serving");
+        walks(&mut c, -38);
+        std::thread::sleep(Duration::from_millis(2_500));
+        // Every part from the first on is read as a viewer reads it, against the state each one names.
+        let (now, held) = served_stream(&dir);
+        assert!(now > parts, "round {round}: {now} parts after {parts}");
+        for (path, bytes) in &files {
+            assert_eq!(held.get(path), Some(bytes), "published bytes stay");
+        }
+        (parts, files) = (now, held);
+    }
+    assert!(w.child.try_wait().expect("its state").is_none(), "one run");
+    // Refused once more, and stopped while it waits.
+    shut(true);
+    walks(&mut c, -36);
+    w.line("worldd: the public stream stopped, the world goes on: ");
+    let asked = Instant::now();
+    let pid = rustix::process::Pid::from_child(&w.child);
+    rustix::process::kill_process(pid, rustix::process::Signal::TERM).expect("asked to stop");
+    w.child.wait().expect("it ends");
+    println!(
+        "a stop while it waits took {} ms",
+        asked.elapsed().as_millis()
+    );
+    assert!(
+        asked.elapsed() < Duration::from_secs(10),
+        "inside its unit's"
+    );
+    shut(false);
+    // The next start finds a stream it goes on with: none of it was left half written.
+    let w = serve(&dir, &socket);
+    w.line("listening");
+    stream_says("serving");
+    let mut c = connect(&socket);
+    walks(&mut c, -34);
+    std::thread::sleep(Duration::from_millis(1_500));
+    let (now, held) = served_stream(&dir);
+    assert!(now > parts, "{now} parts after {parts}");
+    for (path, bytes) in &files {
+        assert_eq!(held.get(path), Some(bytes), "published bytes stay");
+    }
+    w.kill();
+    let _ = std::fs::remove_dir_all(&d);
+}
+
 /// #9486: the spool of the world in `dir`, given a recovery chain this build does not read: one manifest whose seed
 /// is the chain's own first seed with its baseline in format 99, as a build with a later format would have left it.
 fn i9486_unread(dir: &Path) {

@@ -73,18 +73,17 @@ mod overlap;
 pub(crate) use overlap::through;
 pub use overlap::{
     Free, LOW, OVERLAPS, Overlap, SEARCH_TESTS, SPOT_REACH, Search, Stood, TOUCH, from_under,
-    overlaps, overlaps_only, refused, spot_near, stood,
+    overlaps, overlaps_of_edit, overlaps_only, refused, spot_near, stood,
 };
 #[cfg(test)]
 pub(crate) use overlap::{overlaps_read, reads_in_part};
 
 use crate::activity::carry::grips::{F_GRIPS, Holds, RELEASED};
-use crate::ground::Solid;
-use crate::ground::Versions;
 use crate::ground::scene::{Terrain, slot_points, solids_under, within, xform_to};
+use crate::ground::{Solid, Versions, blocks, cut_round, under};
 use crate::links::locks::Locks;
 use crate::links::{Building, Link};
-use crate::routes::{ALL, GroundIn, LAST_NOW, Map, Mask, Past, SWIM, Spot, WADE};
+use crate::routes::{ALL, GroundIn, LAST_NOW, Map, Mask, Past, SWIM, Scratch, Spot, WADE};
 use crate::slots::{CLIMB_BOUND, Footing, Rise, find_rise, rise_bound};
 use crate::walk::town::{Basis, Fresh, Rebuilt, Town};
 use replica::edit::{BURIES, CUTS_OFF, IN_USE, Unsafe, Use};
@@ -115,6 +114,20 @@ const ROOM: i128 = 500_000;
 /// judged, mm (#8544): a stand point lies within about a metre of its thing, and a box covers or closes off ground
 /// within a body's width of it. Bounds the work: only the things near the change are read.
 pub const FREE_NEAR: i64 = 2_500;
+
+/// Ground the change takes the way out from ([`Guard::shut_off`]): a point a body stands at in it, in the open ground's
+/// frame, µm, and the things whose new boxes stand in the way out there was.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ShutOff {
+    pub at: Vec3,
+    pub by: BTreeSet<Id>,
+}
+
+/// How far apart the points of a way are asked for a box in it, mm; and how much further off it than a body's room a box is
+/// looked for when none stands there: the way is known where it goes from one piece to the next, not round a bend within
+/// one.
+const ALONG: i64 = 100;
+const ASIDE: [i64; 4] = [0, 500, 1_000, 2_000];
 
 /// A Soul's body as the rule judges it: the Soul, its body's node, its pose, its abilities (N5's bits), and the link
 /// it is partway across, if it is crossing one.
@@ -755,6 +768,49 @@ struct Unlisted {
     frames: BTreeMap<Id, Option<crate::ground::scene::Xform>>,
 }
 
+impl Unlisted {
+    /// The things whose new boxes stand in the way `way`, points in the open ground's frame, mm: so near it that a body on
+    /// it has no room, and neither stepped over nor passed under; else those nearest to it ([`ASIDE`]). On the open ground,
+    /// whose plan lies at 0 ([`on_plan`]), a box is measured from the ground `tops` under it, as the cut does.
+    fn in_way(&self, way: &[[i64; 3]], tops: Option<&Terrain>) -> BTreeSet<Id> {
+        let land = |p: [i64; 3]| {
+            let h = tops.and_then(|t| t.height_at(p[0] * 1000, p[2] * 1000));
+            [p[0], h.unwrap_or(0) / 1000, p[2]]
+        };
+        // Each point, and whether it is on the plan.
+        let mut points = Vec::new();
+        for s in way.windows(2) {
+            let plan = s.iter().all(on_plan);
+            // From the ground up to a floor, or down from one: from the ground as high as it lies there.
+            let raise = |p: [i64; 3]| if !plan && on_plan(&p) { land(p) } else { p };
+            let [a, b] = [raise(s[0]), raise(s[1])];
+            let d = [0, 1, 2].map(|k| b[k] - a[k]);
+            let n = ((d[0] * d[0] + d[2] * d[2]).isqrt() / ALONG).max(1);
+            points.extend((0..=n).map(|i| ([0, 1, 2].map(|k| a[k] + d[k] * i / n), plan)));
+        }
+        let stops = |b: &Solid, (p, plan): &([i64; 3], bool), aside: i64| {
+            let radius = Size::Standard.radius_mm() + aside;
+            let foot = if *plan { under(b, tops) } else { p[1] * 1000 };
+            blocks(b.y0, b.y1, true, foot) && cut_round(&b.ring, [p[0] * 1000, p[2] * 1000], radius)
+        };
+        for aside in ASIDE {
+            let near = |b: &Solid| points.iter().any(|p| stops(b, p, aside));
+            let by = self.new.iter().zip(&self.of).filter(|(b, _)| near(b));
+            let by: BTreeSet<Id> = by.map(|(_, id)| *id).collect();
+            if !by.is_empty() {
+                return by;
+            }
+        }
+        BTreeSet::new()
+    }
+}
+
+/// Whether a point of a way is on the open ground, whose map lies at 0, its plan (`crate::ground`, "Height"): a floor's has
+/// the floor's own height.
+fn on_plan(p: &[i64; 3]) -> bool {
+    p[1] == 0
+}
+
 /// Whether a box of `new` meets a body sitting or lying at `p` (the open ground's frame, µm): within its radius of the
 /// point, from it up to [`SEATED`] above it.
 fn meets(new: &[Solid], p: Vec3) -> bool {
@@ -918,7 +974,9 @@ fn filled_near(
         let these: &mut BTreeSet<u64> = listed.entry(thing).or_default();
         for (slot, p) in slots {
             these.insert(slot);
-            if meets(&new, p) {
+            // Only the boxes about it: a start may stand hundreds up at once.
+            let mut about = new.iter().zip(&boxes);
+            if about.any(|(s, b)| within_box(b, p, far) && meets(std::slice::from_ref(s), p)) {
                 out.insert((thing, slot));
             }
         }
@@ -1189,6 +1247,75 @@ impl Guard {
             slot: None,
             place_unknown: false,
         })
+    }
+
+    /// The ground of tree `before` that had a way out for a body with abilities `has` and has none after the change, each
+    /// part of it once, that has room to stand in ([`ROOM`]), with the things whose new boxes stand in its way out
+    /// (#12015): whether or not anybody is there. It searches for that way: never on the clock thread.
+    pub fn shut_off(&self, before: &Tree, ground: Id, has: Mask) -> Vec<ShutOff> {
+        let Some(s) = self.sides.as_ref() else {
+            return Vec::new();
+        };
+        let (was, now, m) = (&s.before.map, &s.after.map, usize::from(has & ALL));
+        // Where a body stood on piece `q` of the map after the change, with its way out then: the spot, and the point on
+        // the open ground's plan.
+        let stood = |q: u32| {
+            let node = now.patch_of(q).node;
+            now.standing(q).into_iter().find_map(|p| {
+                let at = Vec3::new(p[0] * 1000, p[1] * 1000, p[2] * 1000);
+                let spot = was.spot_near(node, at, AT_EDGE)?;
+                (s.before.out(spot, has)).then(|| (spot, now.world(q, p)))
+            })
+        };
+        // The largest piece of each part that is shut off, by the part.
+        let mut shut: BTreeMap<u32, (i128, Spot, [i64; 3])> = BTreeMap::new();
+        for q in 0..now.counts().0 as u32 {
+            if s.after.out_piece(q, has) {
+                continue;
+            }
+            let (part, room) = (s.after.parts[m][q as usize], area2(now, q));
+            if room < ROOM || shut.get(&part).is_some_and(|l| l.0 >= room) {
+                continue;
+            }
+            if let Some((spot, at)) = stood(q) {
+                shut.insert(part, (room, spot, at));
+            }
+        }
+        if shut.is_empty() {
+            return Vec::new();
+        }
+        let away = |a: [i64; 3], b: [i64; 3]| {
+            let d = [a[0] - b[0], a[2] - b[2]];
+            d[0] * d[0] + d[1] * d[1]
+        };
+        let open: Vec<([i64; 3], u32)> = (0..now.counts().0 as u32)
+            .filter(|q| now.patch_of(*q).square.is_some() && s.after.out_piece(*q, has))
+            .filter_map(|q| Some((now.world(q, now.standing(q).into_iter().next()?), q)))
+            .collect();
+        let mut scratch = Scratch::default();
+        let mut one = |(_, from, at): (i128, Spot, [i64; 3])| {
+            // The way there was to the nearest open ground that still is out, as far as the first such ground on it.
+            let near = open.iter().map(|(p, q)| (away(*p, at), *q)).min();
+            let to = near.and_then(|(_, q)| stood(q));
+            let mut way = vec![at];
+            if let Some((to, end)) = to {
+                let found = was.route_in(&mut scratch, before, from, to, has);
+                let points = found.map(|r| r.waypoints).unwrap_or_default();
+                for p in points.into_iter().chain([end]) {
+                    way.push(p);
+                    // On a floor over ground that is out one is not out yet.
+                    let at = Vec3::new(p[0] * 1000, p[1] * 1000, p[2] * 1000);
+                    if on_plan(&p) && self.out_after(ground, at, has) == Some(true) {
+                        break;
+                    }
+                }
+            }
+            ShutOff {
+                at: Vec3::new(at[0] * 1000, at[1] * 1000, at[2] * 1000),
+                by: s.unlisted.in_way(&way, s.before.tops.as_deref()),
+            }
+        };
+        shut.into_values().map(&mut one).collect()
     }
 
     /// The verdict for `bodies` as they stand now: each body the change would leave unsafe, in the order given (see
