@@ -74,8 +74,9 @@ import { assetBytes } from './asset-bytes.ts';
 import { noteUploadSizes } from './cdn-assets.ts';
 import { covered, dropLate, eagerShas, lateModels, planEager, planLate } from './gen-mesh/lazy-assets.ts';
 import { waitingThings } from './rendering/look/first-names.ts';
-import { browserNearBuild, nearBuildM, progressiveNearM, type NearBuild } from './quality-tier.ts';
-import { HeldBudget } from './held-budget.ts';
+import { browserNearBuild, progressiveNearM, type NearBuild } from './quality-tier.ts';
+import type { HeldBudget } from './held-budget.ts';
+import type { AheadLayer } from './near-part.ts';
 import { contextStamp } from './context-stamp.ts';
 import { arrivalMark, arrivalOver, liveOver } from './arrival-marks.ts';
 import { computeVertexNormals } from './gen-mesh/fast-geometry.ts';
@@ -92,7 +93,7 @@ import { holdRainbow, isRainbowDef } from './atmosphere/rainbow-things.ts';
 import {WorldEntityStairs,pendingStairDiff} from './WorldEntityStairs.ts';
 import { ScatterPools } from './ScatterPools.ts';
 import { MotionInstancer } from './MotionInstancer.ts';
-import { StreamRing, nearestPlaces } from './StreamRing.ts';
+import type { StreamRing } from './StreamRing.ts';
 import { groundTime, type Heights } from './v2-engine/ground-time.ts';
 import type { GroundHost, GroundMaker } from './ground-maker.ts';
 import type { Colourer, FarGround } from './FarGround.ts';
@@ -159,6 +160,10 @@ const LAND_FIRST_MS = 1500;
 /** #10191: the simple ground's own file, which only a large world's page loads; null where it does not come (the ground is
  *  then drawn whole, and the next change of the ground asks again). */
 export async function loadFarGround() { return farGround ??= await loadAlone(() => import('./FarGround.ts')).catch(() => null); }
+let nearPart: typeof import('./near-part.ts') | null = null;
+/** #12105: what a page needs that draws by distance (near-part.ts): a phone in a world with very many things, or `?stream`. Null where it does not come:
+ *  the world is then drawn whole, as on a computer. */
+export async function loadNearPart() { return nearPart ??= await loadAlone(() => import('./near-part.ts')).catch(() => null); }
 
 const NONE: ReadonlySet<string> = new Set();
 /** How large a thing in a hand is, times its kind's own size. */
@@ -200,21 +205,8 @@ export class WorldEntityLayer {
   streamFrom(eye: THREE.Vector3, souls?: () => readonly (readonly number[])[], theirs?: () => Iterable<string>) {
     this.streamEye.copy(eye); this.streamEyeSet = true;
     if (!souls || !this.ring || !this.streaming?.phone || performance.now() - this.soulsAt < SOULS_EVERY_MS) return;
-    this.soulsAt = performance.now(); const n = this.streaming.phone; this.ring.keepAround(nearestPlaces(souls(), eye, n.souls), n.soulM);   // #8120
-    if (theirs) this.ring.hold(this.withAllUnder(theirs()));
-  }
-  /** #12105: things with all they stand in or on, and what is built onto that: a chair with its house, the house with its roof. */
-  private withAllUnder(ids: Iterable<string>): Set<string> {
-    const m = this.model!, out = new Set<string>();
-    for (const id of ids) {
-      let e = m.entities.get(id); for (let depth = 0; e && !out.has(e.id) && depth < 8; depth++) {
-        out.add(e.id); if (e.in.parent !== 'world') { e = m.entities.get(e.in.parent); continue; }
-        const def = m.resolvedDef(e.def), own = def ? sizeOf(e, def) : null; if (own === null) break;
-        for (const c of m.children.get(e.id) ?? []) { const on = m.entities.get(c), cdef = on && m.resolvedDef(on.def); if (on && cdef && (sizeOf(on, cdef) ?? 0) * BUILT_ON >= own) out.add(c); }
-        break;
-      }
-    }
-    return out;
+    this.soulsAt = performance.now(); const n = this.streaming.phone; this.ring.keepAround(nearPart!.nearestPlaces(souls(), eye, n.souls), n.soulM);   // #8120
+    if (theirs) this.ring.hold(nearPart!.withAllUnder(this.model!, theirs()));
   }
   private soulsAt = -Infinity;
   /** What the ring decided for a thing (tests, probes): wanted, queued, drawn. */
@@ -227,33 +219,9 @@ export class WorldEntityLayer {
     const phone = browserNearBuild();
     return phone && things >= phone.things ? { inner: phone.maxM, outer: phone.maxM * STREAM_OUTER_RATIO, step: PHONE_RING_STEP_M, phone } : null;
   }
-  /** A thing's ring entry from its root's stored pose or shape (no slot bakes: a building's furniture goes with its building).
-   *  Pinned (always built): Souls' bodies and what they carry, things without a pose (world-wide landforms), the horizon
-   *  and the arrival spot. */
-  private ringSet(e: Entity, def: StoredDef) {
-    const ring = this.ring!, m = this.model!;
-    let r = e, rdef = def;
-    for (let depth = 0; r.in.parent !== 'world' && depth < 8; depth++) { const up = m.entities.get(r.in.parent); if (!up) break; r = up; rdef = m.resolvedDef(r.def) ?? rdef; }
-    const pinned = !!def.components.body || !!rdef.components.body || r.name === 'arrival' || def.tags.includes('horizon');
-    const shape = (r as { shape?: { path?: unknown; area?: unknown } }).shape, pts = shape && (Array.isArray(shape.path) ? shape.path : Array.isArray(shape.area) ? shape.area : null) as number[][] | null;
-    if (pts && pts.length) {
-      let x0 = Infinity, z0 = Infinity, x1 = -Infinity, z1 = -Infinity;
-      for (const p of pts) { if (p[0] < x0) x0 = p[0]; if (p[0] > x1) x1 = p[0]; if (p[1] < z0) z0 = p[1]; if (p[1] > z1) z1 = p[1]; }
-      const half = Math.hypot(x1 - x0, z1 - z0) / 2, phone = this.streaming?.phone; ring.set(e.id, (x0 + x1) / 2, (z0 + z1) / 2, half + 8, pinned, phone && nearBuildM(phone, half, false)); return;
-    }
-    const p = (r as { p?: unknown }).p;
-    if (!Array.isArray(p) || p.length < 3 || !Number.isFinite(p[0]) || !Number.isFinite(p[2])) { ring.set(e.id, 0, 0, 0, true); return; }
-    const box = (rdef as { size?: { box?: unknown } }).size?.box, sc = Math.max(1, Math.abs(Number((r as { s?: unknown }).s)) || 1);
-    const reach = Array.isArray(box) && box.length === 3 ? Math.hypot(Number(box[0]) || 0, Number(box[2]) || 0) / 2 * sc + 4 : 8;
-    const phone = this.streaming?.phone, own = phone ? sizeOf(e, def) : null, root = own === null ? 0 : sizeOf(r, rdef) ?? 0;   // #8120: by its size in the picture; what is built onto another (a hall's roof) comes and goes with it
-    ring.set(e.id, p[0] as number, p[2] as number, reach, pinned, phone && own !== null ? r === e || own * BUILT_ON >= root ? nearBuildM(phone, Math.max(root, this.wholes.get(r.id) ?? 0), false) : nearBuildM(phone, own, true) : undefined);
-  }
+  private ringSet(e: Entity, def: StoredDef) { nearPart!.ringSet(this.model!, this.ring!, this.streaming?.phone, this.wholes, e, def); }
   /** #12105: half the size of what is built onto a thing in the world, where that is larger than itself: a roof wider than its walls is seen from as far as it shows. */
   private readonly wholes = new Map<string, number>();
-  private wholeOf(e: Entity, def: StoredDef) {
-    const m = this.model!, up = e.in.parent === 'world' ? undefined : m.entities.get(e.in.parent), udef = up?.in.parent === 'world' ? m.resolvedDef(up.def) : undefined, own = sizeOf(e, def); if (!up || !udef || own === null) return;
-    const under = sizeOf(up, udef) ?? 0; if (own > under && own > (this.wholes.get(up.id) ?? 0)) this.wholes.set(up.id, own);
-  }
   /** Take a drawn thing out of the picture now (it left the ring): its instance slot, pool instances, batch membership and
    *  scene object; its geometry when nothing else drawn shares it. Built again by draw() when it comes back. */
   private unload(id: string) {
@@ -276,7 +244,7 @@ export class WorldEntityLayer {
       const geometry = (c as THREE.Mesh).geometry;
       if (!geometry || owner.geometries.has(geometry)) return;
       owner.geometries.add(geometry); const refs = this.geoRefs.get(geometry) ?? 0; this.geoRefs.set(geometry, refs + 1);
-      if (!refs && this.budget) { const n = shapeBytes(geometry); this.shapeSizes.set(geometry, n); this.heldShapes += n; }
+      if (!refs && this.budget) { const n = nearPart!.shapeBytes(geometry); this.shapeSizes.set(geometry, n); this.heldShapes += n; }
     });
   }
   private releaseGeometry(o: THREE.Object3D) {
@@ -304,18 +272,6 @@ export class WorldEntityLayer {
   }
   /** #12105: the buildings asked of the workers and not drawn yet, and those of the queue looked at for it. */
   private readonly askedAhead = new Set<string>(); private readonly lookedAhead = new Set<string>(); private workersBusy = false;
-  /** On a phone a few buildings ahead of the one drawn, never all that came into reach: what is made waits in memory for its turn. What was
-   *  made for one no longer wanted goes, and once nothing is left to draw the workers go too. */
-  private askAhead(m: WorldModel) {
-    for (const id of this.askedAhead) if (!this.streamPending.has(id) && !(this.streamQueued.has(id) && this.ring!.isWanted(id))) { this.askedAhead.delete(id); const e = m.entities.get(id), c = e && this.buildingOf(m, e); if (c) dropBuilt(c); }
-    for (const id of this.streamQueue) {
-      if (this.askedAhead.size >= BUILDINGS_AHEAD) break;
-      if (this.lookedAhead.has(id) || !this.ring!.isWanted(id)) continue;
-      this.lookedAhead.add(id); const e = m.entities.get(id); if (!e) continue;
-      this.prefetchBuildings(m, [e], this.streamPending); if (this.streamPending.has(id)) { this.askedAhead.add(id); this.workersBusy = true; }
-    }
-    if (this.workersBusy && !this.streamQueue.length && !this.askedAhead.size && !this.filling) { this.workersBusy = false; this.lookedAhead.clear(); releaseBuildingWorkersWhenIdle(); }
-  }
   /** Per frame under streaming: re-evaluate the ring when the camera moved, unload what left and draw what entered (nearest
    *  first), within STREAM_SLICE_MS so no frame grows a long task. */
   private streamStep() {
@@ -330,7 +286,7 @@ export class WorldEntityLayer {
       for (const id of enter) if (!this.streamQueued.has(id)) { this.streamQueued.add(id); this.lookedAhead.delete(id); this.streamQueue.push(id); const e = m.entities.get(id); if (e) fresh.push(e); }
       if (!this.budget) this.prefetchBuildings(m, fresh, this.streamPending);   // their geometry starts in the building workers now
     }
-    if (this.budget) this.askAhead(m);
+    if (this.budget) nearPart!.askAhead(this as unknown as AheadLayer, m, dropBuilt, releaseBuildingWorkersWhenIdle);
     // unloads first (they free what the builds need), then builds to their own budget
     let k = 0;
     while (k < this.unloadQueue.length && performance.now() < until) { const id = this.unloadQueue[k++]; if (!ring.isWanted(id)) this.unload(id); }
@@ -904,16 +860,17 @@ export class WorldEntityLayer {
     if (signal.aborted || snap.contract !== 'world/1') return;
     noteUploadSizes(snap.assetBytes);   // CDN4
     if (snap.ground && largeGround(snap.ground.extent)) void loadFarGround();
+    const streaming = this.immutable ? null : this.streamOption(snap.entities.length), nearComes = streaming && loadNearPart(); let near: typeof nearPart = null;   // it comes while the model is made, behind the loading card
     // Keep the old model visible until all new records exist; aborting a sliced load cannot publish half a world.
-    try { this.model = await snapshotModel({ constants: snap.constants, state: snap.state, seed: snap.seed ?? 'viewer', seq: snap.counter ?? 0, editSeq: snap.seq, defs: snap.defs, entities: snap.entities, ground: snap.ground }, signal, nextTask); } catch (error) { if (signal.aborted) return; throw error; }
+    try { const model = await snapshotModel({ constants: snap.constants, state: snap.state, seed: snap.seed ?? 'viewer', seq: snap.counter ?? 0, editSeq: snap.seq, defs: snap.defs, entities: snap.entities, ground: snap.ground }, signal, nextTask); near = await nearComes; if (signal.aborted) return; this.model = model; } catch (error) { if (signal.aborted) return; throw error; }
     // the ground: all of it at once, followed by ground-maker.ts; or a large world's, which says itself what changed (landFrom)
     if (this.fromStream) { const { heights } = snap as unknown as StreamSnapshot, land = 'want' in heights ? heights : null; fixTerrain(this.model.terrain, heights); this.groundShown = land ? null : heights as Heights; this.landFrom(land); this.boxTaken = null; this.formNext = null; }
     arrivalMark('snapshot-model-ready');
     { const m = this.model; this.instancer.coming = () => [...new Set([...m.entities.values()].map((e) => e.def))].map((ref) => m.resolvedDef(ref)); }
     // PERF-STREAM: by distance from here on (a frozen context capture is never streamed: it draws the whole world once)
-    this.streaming = this.immutable ? null : this.streamOption(snap.entities.length); { const few = !!this.streaming?.phone; keepFewBuildings(few); keepFewSignPictures(few); keepFewFacePictures(few); } if (this.streaming?.phone) modelLoads.tighten(PHONE_TIGHT_LOADS);   // #8120
-    this.ring = this.streaming ? new StreamRing(this.streaming) : null;
-    this.budget = this.streaming?.phone ? new HeldBudget(this.streaming.phone.shapes) : null; this.wholes.clear(); if (this.streaming?.phone) this.ring!.reachTo(1, this.streaming.phone.minM);   // #12105
+    this.streaming = near ? streaming : null; { const few = !!this.streaming?.phone; keepFewBuildings(few); keepFewSignPictures(few); keepFewFacePictures(few); } if (this.streaming?.phone) modelLoads.tighten(PHONE_TIGHT_LOADS);   // #8120
+    this.ring = near ? new near.StreamRing(streaming!) : null;
+    this.budget = near && streaming!.phone ? new near.HeldBudget(streaming!.phone.shapes) : null; this.wholes.clear(); if (this.streaming?.phone) this.ring!.reachTo(1, this.streaming.phone.minM);   // #12105
     if (this.farGroundOn()) { await loadFarGround(); if (signal.aborted) return; }   // #10191: under way since the snapshot came
     // lane PERF-SNAPSHOT: the snapshot's arrival used to be one main-thread task of ~0.4 s on Eden 2026 (parse, model, the
     // eager plan, the building prefetch and the whole terrain bake); it is now a few, with the main thread free between
@@ -979,7 +936,7 @@ export class WorldEntityLayer {
       if (this.ring) {
         // PERF-STREAM: every thing into the ring (slices: 50,000 records), then only the arrival camera's ring is built now
         let until = performance.now() + buildSliceMs(0), n = 0;
-        if (this.streaming?.phone) for (const e of snap.entities) { const def = m.resolvedDef(e.def); if (def) this.wholeOf(e, def); }
+        if (this.streaming?.phone) for (const e of snap.entities) { const def = m.resolvedDef(e.def); if (def) nearPart!.wholeOf(m, this.wholes, e, def); }
         for (const e of snap.entities) { const def = m.resolvedDef(e.def); if (def) this.ringSet(e, def); if ((++n & 1023) === 0 && performance.now() >= until) { const waited = await nextTask(); if (signal.aborted || this.model !== m) return; until = performance.now() + buildSliceMs(waited); } }
         this.streamEye.set(pose.eye[0], pose.eye[1], pose.eye[2]); this.streamEyeSet = true;
         const { enter } = this.ring.update(pose.eye[0], pose.eye[2], true);
@@ -1057,7 +1014,7 @@ export class WorldEntityLayer {
       const askAhead = (i: number) => {
         if (!workersNow || !this.streaming?.phone) return;
         while (ahead.length && ahead[0]! < i) ahead.shift();
-        for (ask = Math.max(ask, i); ask < all.length && ahead.length < BUILDINGS_AHEAD; ask++) { if (this.budget && !this.ring!.isWanted(all[ask]!.id)) continue; this.prefetchBuildings(m, [all[ask]!], pending); if (pending.has(all[ask]!.id)) ahead.push(ask); }
+        for (ask = Math.max(ask, i); ask < all.length && ahead.length < nearPart!.BUILDINGS_AHEAD; ask++) { if (this.budget && !this.ring!.isWanted(all[ask]!.id)) continue; this.prefetchBuildings(m, [all[ask]!], pending); if (pending.has(all[ask]!.id)) ahead.push(ask); }
       };
       const arrival = this.coarse.size ? this.arrivalAt() : null;
       for (let i = from; i < all.length || this.coarse.size;) {
@@ -1415,10 +1372,10 @@ export class WorldEntityLayer {
   idNamed(name: string): string | undefined { return this.entityNamed(name)?.id; }
   /** #12105: every lamp of the world, drawn or not: on a phone a town far off keeps its light where its lamp posts are left out. Listed anew when a lamp changes. */
   private allLamps(): Entity[] {
-    const m = this.model!, l = this.lamps; if (l && l.model === m && l.seq === this.lightSeq) return l.ids.flatMap((id) => m.entities.get(id) ?? []);
-    const all = [...m.entities.values()].filter((e) => this.lampOf(e)); this.lamps = { model: m, seq: this.lightSeq, ids: all.map((e) => e.id) }; return all;
+    const m = this.model!, l = this.lampList; if (l && l.model === m && l.seq === this.lightSeq) return l.ids.flatMap((id) => m.entities.get(id) ?? []);
+    const all = [...m.entities.values()].filter((e) => this.lampOf(e)); this.lampList = { model: m, seq: this.lightSeq, ids: all.map((e) => e.id) }; return all;
   }
-  private lamps: { model: WorldModel; seq: number; ids: string[] } | null = null;
+  private lampList: { model: WorldModel; seq: number; ids: string[] } | null = null;
   /** PERF-STREAM: the records a scan of the world's lights should visit: under streaming only the drawn things (a lamp beyond
    *  the ring lights nothing anyone sees); else null (every record, as before). world-env.ts. #10372: looking back, what is not as it
    *  is today is read as it was then: in its state, where it stood, or not at all. */
@@ -2438,7 +2395,7 @@ export class WorldEntityLayer {
     if (!def) return;
     // PERF-STREAM: a thing beyond the ring is not built (its record is kept; it is drawn when the camera comes); one that
     // is drawn and now beyond it is unloaded. A new thing near the camera (a diff) is built at once (probe).
-    if (this.ring) { if (this.streaming?.phone) this.wholeOf(e, def); this.ringSet(e, def); if (!this.ring.isWanted(e.id) && !this.ring.probe(e.id)) { if (this.drawn.has(e.id)) this.unload(e.id); return; } }
+    if (this.ring) { if (this.streaming?.phone) nearPart!.wholeOf(this.model!, this.wholes, e, def); this.ringSet(e, def); if (!this.ring.isWanted(e.id) && !this.ring.probe(e.id)) { if (this.drawn.has(e.id)) this.unload(e.id); return; } }
     if(def.components.carryable&&(def.components.light||def.components.lights))this.lightMoves.add(e.id);
     if (def.tags.includes('horizon')) this.horizonBy.add(e.id); else this.horizonBy.delete(e.id);
     const parent = e.in.parent !== 'world' ? m.entities.get(e.in.parent) : undefined;
@@ -2720,13 +2677,8 @@ function groundColours(palette: string | undefined, base: number, at: Float64Arr
   done(out); if (mottled.length) mottleSector(rgb as Float64Array, xz as Float64Array, Uint32Array.from(mottled), out, done, palette);
 }
 /** Experimental `?stream=<m>` ring hysteresis and per-frame time slices. */
-/** Half the diagonal of a thing's box, as large as it stands, m. */
 /** How far (m) the camera goes before a phone looks again at what to draw: its distances go by each thing's size, not by the ring's. */
 const PHONE_RING_STEP_M = 4;
-/** A thing this large beside what it is on (a third of its size) is built onto it, not a thing inside. */
-const BUILT_ON = 3;
-const sizeOf = (e: Entity, def: StoredDef): number | null => { const box = (def as { size?: { box?: unknown } }).size?.box; return Array.isArray(box) && box.length === 3 ? halfSize(e, box) : null; };
-const halfSize = (e: Entity, box: readonly unknown[]) => Math.hypot(Number(box[0]) || 0, Number(box[1]) || 0, Number(box[2]) || 0) / 2 * Math.max(1, Math.abs(Number((e as { s?: unknown }).s)) || 1);
 /** #8120: how often a phone looks where the Souls are, to keep what is round them built. */
 const SOULS_EVERY_MS = 1000;
 const STREAM_OUTER_RATIO = 1.3, STREAM_SLICE_MS = 6, STREAM_SECTOR_MS = 4;
@@ -2750,8 +2702,6 @@ function coarseHeights(g: Ground, x0: number, z0: number, nx: number, nz: number
   const at = (i: number, j: number) => h[Math.min(nz, Math.max(0, j)) * (nx + 1) + Math.min(nx, Math.max(0, i))];
   return { h, slope: (i, j) => Math.hypot((at(i + 1, j) - at(i - 1, j)) / (2 * step), (at(i, j + 1) - at(i, j - 1)) / (2 * step)) };
 }
-/** #8120: how many buildings a phone's workers make ahead of the one being drawn. */
-const BUILDINGS_AHEAD = 6;
 /** P1 phones: the fill's slices run between frames, so they are short. */
 const FILL_SLICE_MS = 25;
 /** #7047: the fill's slices for the things in the arrival's view: longer, so they are drawn about as soon as when a big
@@ -2934,5 +2884,3 @@ class DrawnMap extends Map<string, Drawn> {
 }
 export type { Def };
 export { TILE_N, waterLevel };
-/** The bytes of a shape's arrays. */
-function shapeBytes(g: THREE.BufferGeometry): number { let n = g.index ? g.index.array.byteLength : 0; for (const a of Object.values(g.attributes)) n += (a as THREE.BufferAttribute).array?.byteLength ?? 0; return n; }

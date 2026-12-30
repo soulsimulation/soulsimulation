@@ -16,7 +16,7 @@ async function fixture(inner = 50, outer = 80) {
   (globalThis as { location?: unknown }).location ??= new URL('http://offline.invalid/w/fixture');
   const index = new URL('./gen-mesh/index.ts', import.meta.url).href;
   const hook = registerHooks({ load(url, ctx, next) { return url === index ? { format: 'module', shortCircuit: true, source: "export { meshFor } from './registry.ts';" } : next(url, ctx); } });
-  const { WorldEntityLayer } = await import('./WorldEntityLayer.ts').finally(() => hook.deregister()); await import('./gen-mesh/kit.mesh.ts');
+  const { WorldEntityLayer, loadNearPart } = await import('./WorldEntityLayer.ts').finally(() => hook.deregister()); await loadNearPart(); await import('./gen-mesh/kit.mesh.ts');
   const model = new WorldModel({ constants: { ground: 'land', extent: 1000 }, seed: 'stream' }); model.library = coreLibrary();
   const r = applyBatch(model, { ops: [{ op: 'place', def: 'core/floor-lamp@2', name: 'near', p: [3, 0] }, { op: 'place', def: 'core/floor-lamp@2', name: 'mid', p: [60, 0] }, { op: 'place', def: 'core/floor-lamp@2', name: 'far', p: [300, 0] }] }, 'god', 1);
   assert.equal(r.result.accepted, true, JSON.stringify(r.result));

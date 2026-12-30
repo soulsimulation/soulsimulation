@@ -16,7 +16,7 @@ let asked = 0, answered = 0, ended = 0, one = 0;
 g.Worker = class { onmessage?: (e: { data: { id: number; out: BuildingBuffers } }) => void; terminate() { ended++; } postMessage({ id, job }: { id: number; job: Parameters<typeof buildingBuffers>[0] }) { asked++; setTimeout(() => { const out = buildingBuffers(job); answered++; one = Math.max(one, out.raw.reduce((n, r) => n + Object.values(r).reduce((q: number, v) => q + (ArrayBuffer.isView(v) ? v.byteLength : 0), 0), 0)); this.onmessage?.({ data: { id, out } }); }, 0); } };
 const index = new URL('./gen-mesh/index.ts', import.meta.url).href;
 const hook = registerHooks({ load(url, ctx, next) { return url === index ? { format: 'module', shortCircuit: true, source: "export { meshFor } from './registry.ts';" } : next(url, ctx); } });
-const { WorldEntityLayer } = await import('./WorldEntityLayer.ts').finally(() => hook.deregister());
+const { WorldEntityLayer, loadNearPart } = await import('./WorldEntityLayer.ts').finally(() => hook.deregister()); await loadNearPart();
 const { builtWaiting, keepFewBuildings } = await import('./gen-mesh/building.mesh.ts');
 
 test('a cut into a town asks for a few houses ahead, counts what waits, and leaves nothing behind', async (t) => {

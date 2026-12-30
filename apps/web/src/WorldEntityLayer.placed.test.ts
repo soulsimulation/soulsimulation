@@ -73,3 +73,12 @@ test('the first build draws each of them once, after what was there, and the nex
 test('a creator\'s kind that cannot be read ends no page: it opens on what it has', async () => {
   const page = await opens('the build first', [world], [], () => setFirstStep(() => { throw new Error('unread'); })); assert.ok(near(page.view, -376)); assert.equal(page.at, TOWN.length, 'and what creators placed comes as a diff');
 });
+test('#12105: a phone in a very large world has what it draws by before anybody can see the world, and wants what is near; a smaller world asks for none of it', async () => {
+  const seen: unknown[] = [], was = g.location, start = WorldEntityLayer.prototype.start, town = [...GROUND, ...TOWN, ...CAMP];
+  WorldEntityLayer.prototype.start = function (this: InstanceType<typeof WorldEntityLayer>, ...a) { const own = this as unknown as { model: unknown; ring: unknown }; let m = own.model; Object.defineProperty(own, 'model', { get: () => m, set: (v) => { m = v; queueMicrotask(() => seen.push(own.ring)); } }); return start.apply(this, a); };
+  try {
+    g.location = new URL('http://offline.invalid/w/fixture?quality=phone&phoneNear=200'); await opens('the build first', [town]); const ring = seen[0] as { size: number; isWanted(id: string): boolean }; assert.ok(ring, 'the ring is there with the model');
+    assert.ok(ring.size >= 20); assert.ok(ring.isWanted('e_town0'), 'near where a phone opens, over the middle of it all'); assert.ok(!ring.isWanted(entityId('c.0')), 'not the camp beyond');
+    g.location = new URL('http://offline.invalid/w/fixture?quality=phone'); await opens('the build first', [town]); assert.equal(seen[1], null, 'twenty things: none');
+  } finally { WorldEntityLayer.prototype.start = start; g.location = was; }
+});
