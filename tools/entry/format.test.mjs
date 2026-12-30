@@ -1,7 +1,7 @@
 // Tests for the entry format (Soul Actions SA-F1, #2842). Each test is one acceptance item of the issue.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {readFileSync, readdirSync} from 'node:fs';
+import {existsSync, readFileSync, readdirSync} from 'node:fs';
 import {fileURLToPath} from 'node:url';
 import * as F from './format.mjs';
 
@@ -374,6 +374,16 @@ test('souls#7921: a role may say its `turn`, a field and its value or an enum fi
   refused(unnamed, 'roles.white.turn.is', 'one of whose values is "white"');
   const extra = copy(checkers); extra.roles.dark.turn.when = 'now';
   refused(extra, 'roles.dark.turn.when', 'unknown key');
+});
+
+test('#12224: a role may say what its members do it `with`: kinds, each once; anything else is refused by name', () => {
+  const band = load('content/kinds/music/band.json');
+  for (const role of ['player', 'seated_player']) for (const k of band.roles[role].with) assert.ok(['music', 'rest'].some((d) => existsSync(new URL(`../../content/kinds/${d}/${k.split(':')[1]}.json`, import.meta.url))), k);
+  assert.deepEqual(F.validateEntry(band), []);
+  for (const [bad, at, why] of [['eden:guitar', 'with', 'never empty'], [[], 'with', 'never empty'], [['guitar'], 'with.0', 'a kind'], [['eden:guitar', 'eden:guitar'], 'with.1', 'once']]) {
+    const e = copy(band); e.roles.player.with = bad;
+    refused(e, `roles.player.${at}`, why);
+  }
 });
 
 test('souls#7922: a role may say which of the kind\'s other roles it `leads`; anything else is refused by name', () => {

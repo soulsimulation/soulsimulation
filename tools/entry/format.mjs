@@ -1524,7 +1524,7 @@ function roles(entry, err) {
     const p = `roles.${name}`;
     if (!(isObj(links[name]) && (links[name].from === 'body' || links[name].from === 'soul'))) err(p, 'a role is a link type of this kind whose from end is a body or a Soul');
     if (!isObj(r)) { err(p, 'a role is an object: {"need", "places"}'); continue; }
-    only(r, ['need', 'least', 'turns', 'crew', 'places', 'move', 'moves', 'on_beat', 'follows', 'open', 'part', 'turn', 'leads', 'handed'], p, err);
+    only(r, ['need', 'least', 'turns', 'crew', 'places', 'move', 'moves', 'on_beat', 'follows', 'open', 'part', 'turn', 'leads', 'handed', 'with'], p, err);
     // #6373: how many members the role needs before the activity starts (absent: none when optional, else one), and
     // `turns: false` when its members are never turned to face the others (hands on a load).
     if (r.least !== undefined && !(isInt(r.least) && r.least >= 0)) err(`${p}.least`, 'a whole number, zero or more, or left out');
@@ -1545,6 +1545,14 @@ function roles(entry, err) {
       if (!Array.isArray(r.leads) || !r.leads.length) err(`${p}.leads`, 'a list of this kind\'s other roles, never empty');
       else r.leads.forEach((n, i) => {
         if (typeof n !== 'string' || n === name || n === 'now' || n === 'lasts_s' || isAcross(n) || !(n in table) || r.leads.indexOf(n) < i) err(`${p}.leads.${i}`, 'names another role of this kind, once');
+      });
+    }
+    // #12224: what a member of this role does it with: kinds, one of which it should have in hand or be at. Nobody is turned
+    // away without: a member's client names the nearest free one with its command.
+    if (r.with !== undefined) {
+      if (!(Array.isArray(r.with) && r.with.length)) err(`${p}.with`, 'a list of kinds, never empty');
+      else r.with.forEach((k, i) => {
+        if (!(typeof k === 'string' && /^[a-z][a-z0-9_]*:[a-z][a-z0-9_]*$/.test(k)) || r.with.indexOf(k) < i) err(`${p}.with.${i}`, 'a kind, "namespace:name", once');
       });
     }
     // #10932: what an act's step may offer whoever holds this role, and whose; without it nothing is ever offered here.

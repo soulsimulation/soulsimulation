@@ -387,7 +387,7 @@ fn activity_checked(entry: &Json, newer: Option<&RefCell<Vec<String>>>) -> Resul
                 o,
                 &[
                     "need", "least", "turns", "crew", "places", "move", "moves", "on_beat",
-                    "follows", "open", "part", "turn", "leads", "handed",
+                    "follows", "open", "part", "turn", "leads", "handed", "with",
                 ],
                 &p,
             )?;
@@ -403,6 +403,20 @@ fn activity_checked(entry: &Json, newer: Option<&RefCell<Vec<String>>>) -> Resul
                 }
                 if let Err((under, why)) = super::handed::role_checked(entry, &h) {
                     return at(format!("{p}.handed{under}"), &why);
+                }
+            }
+            // #12224: what a member of it does it with: kinds, one of which it should have in hand or be at. Only the list
+            // is checked: nobody is turned away without one, and a member's client names the nearest free one.
+            if let Some(l) = v.get("with") {
+                let lp = format!("{p}.with");
+                let Some(list) = l.arr().filter(|l| !l.is_empty()) else {
+                    return at(lp, "a list of kinds, never empty");
+                };
+                for (i, k) in list.iter().enumerate() {
+                    let ok = k.str().is_some_and(|k| k.contains(':'));
+                    if !ok || list[..i].contains(k) {
+                        return at(format!("{lp}.{i}"), "a kind, \"namespace:name\", once");
+                    }
                 }
             }
             // #5434: a role whose members are apart from the activity's crew says `crew: false`.
@@ -4103,6 +4117,36 @@ mod tests {
                 .err()
                 .map(|(n, why)| (n, why.split(':').next().unwrap_or("").to_owned()));
             assert_eq!(why, Some(("kind.invalid", path.to_owned())), "{leads}");
+        }
+    }
+
+    /// #12224: a role's `with` is a list of kinds, each once; anything else is refused by its path.
+    #[test]
+    fn a_role_says_what_its_members_do_it_with() {
+        let kitchen = |with: &str| {
+            format!(
+                r#"{{"format": "souls-entry/1", "kind": "yard:kitchen", "owner": "thing",
+                    "links": {{"cook": {{"n": 1, "from": "body", "most": 4}}}},
+                    "geometry": {{"bounds_mm": [1000, 800, 1000]}},
+                    "forms": {{"wave": {{"who": "anyone", "starts": "act", "needs": [], "steps": [], "effects": []}}}},
+                    "roles": {{"cook": {{"need": "optional", "with": {with}, "places": {{"in": "here", "within_mm": 1500}}}}}}}}"#
+            )
+        };
+        let r = read(kitchen(r#"["eden:ladle", "yard:pan"]"#).as_bytes(), &|_| {
+            false
+        });
+        assert!(r.is_ok(), "{:?}", r.err());
+        for (with, path) in [
+            (r#""eden:ladle""#, "roles.cook.with"),
+            ("[]", "roles.cook.with"),
+            (r#"["ladle"]"#, "roles.cook.with.0"),
+            ("[4]", "roles.cook.with.0"),
+            (r#"["eden:ladle", "eden:ladle"]"#, "roles.cook.with.1"),
+        ] {
+            let why = read(kitchen(with).as_bytes(), &|_| false)
+                .err()
+                .map(|(n, why)| (n, why.split(':').next().unwrap_or("").to_owned()));
+            assert_eq!(why, Some(("kind.invalid", path.to_owned())), "{with}");
         }
     }
 

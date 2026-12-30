@@ -169,6 +169,14 @@
         },
         "on_beat": true
       },
+      "with": [
+        "eden:guitar",
+        "eden:bass_guitar",
+        "eden:keyboard_stand",
+        "eden:music_stand_violin",
+        "eden:music_stand_viola",
+        "eden:music_stand_cello"
+      ],
       "places": {
         "in": "here",
         "within_mm": 12000
@@ -185,6 +193,13 @@
         },
         "on_beat": true
       },
+      "with": [
+        "eden:drum_kit",
+        "eden:piano",
+        "eden:guitar_stool",
+        "eden:guitar",
+        "eden:bass_guitar"
+      ],
       "places": {
         "in": "here",
         "within_mm": 12000

@@ -1684,6 +1684,10 @@ not prove visible contact.
   lecture's speaker its listeners. A list of the entry's other roles, each once. The world only checks the names. While
   nobody holds the lead, a member's Soul client names it with its join in the join answer and `look`, whatever its
   `need`; a plain `join <id> --told` (the owner told the Soul to go and do it) takes it when its join is open to anyone.
+- **with** (#12224) says what a member of the role does it with: a list of kinds, each once, one of which it should have
+  in hand, sit at or stand at (a band's player: `"with": ["eden:guitar", "eden:bass_guitar"]`). The world only checks the
+  list and turns nobody away without one: a member's Soul client names the nearest free one, with its command, in the
+  answer to the join.
 - **places** say where a member of the role may be, in a fixed order. `in: "this"`: the activity's own `slots`, in
   the order listed, so a body becomes the activity's child. `in: "here"`: the slots of things in the same place as
   the activity whose origin is within `within_mm` of the activity's, nearest first, then by node id, then in the
@@ -1770,7 +1774,8 @@ reads only the full entry. The short file has `format` (`"souls-activity/1"`), `
 `category` and `synonyms` (words of the card), `geometry`, `roles`, and optionally `owner`, `state`, `links` (beyond the
 roles'), `points` (beyond the stands), `forms` (beyond join and leave), `motion`, `loose`, `looks` and `text`, each as an entry writes it. Any
 other key is refused by name. A role has `need`, `most` (its link's most) and `places`, the keys of a role above
-(`open`, `part`, `least`, `turns`, `crew`, `turn`, `leads`, `move`, `moves`, `on_beat`, `follows`, `handed`), and:
+(`open`, `part`, `least`, `turns`, `crew`, `turn`, `leads`, `move`, `moves`, `on_beat`, `follows`, `handed`, `with`),
+and:
 
 - `places`: `{"in": "this", "slots": {"<slot>": {"at_mm", "stand", "yaw_mdeg"}}}` writes the slots and their stand
   points (`stand` left out is `by_<slot>`); `{"in": "this", "posture": "sit", "slots": {"<slot>": {"at_mm", "stand",
