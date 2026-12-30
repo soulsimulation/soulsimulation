@@ -302,13 +302,25 @@ fn i12168_what_a_day_has_thinned_stays_said_until_the_run_has_come_so_far() {
     store.put(INDEX, &bytes, When::Is(&etag)).unwrap();
     let mut a = w.open(&store);
     a.catching_up().unwrap();
+    let mut said = Vec::new();
     for (n, p) in w.parts.iter().enumerate() {
         a.push(n as u64, p.clone()).unwrap();
         if n % 50 == 0 {
             a.publish_open().unwrap();
-            assert_eq!(index(&store).thinned, Some(240 * MINUTE), "part {n}");
+            said.push(index(&store).thinned);
         }
     }
+    // Said for the first half of the day, no longer once this run has made those hours again.
+    let until = said
+        .iter()
+        .take_while(|t| **t == Some(240 * MINUTE))
+        .count();
+    let half = said.len() / 2;
+    assert!(
+        (half - 3..=half + 1).contains(&until),
+        "{until} of {said:?}"
+    );
+    assert!(said[until..].iter().all(Option::is_none), "{said:?}");
     a.caught_up().unwrap();
     a.flush().unwrap();
     assert!(public(&store) == whole, "what this run says of it");

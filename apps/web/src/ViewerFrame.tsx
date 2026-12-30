@@ -22,11 +22,11 @@ import { TouchHints } from './touch/hints.tsx';
 import { v2History } from './v2-engine/history.ts';
 import { TICK_US } from './v2-engine/takes.ts';
 import { landingNow, linkOpening, momentTick } from './v2-engine/moment-link.ts';
-import { awaitedMoment } from './v2-engine/not-yet.ts';
+import { NOT_YET_SAID, awaitedMoment } from './v2-engine/not-yet.ts';
 import { TimePanel, fetchTimePanel } from './time-panel-part.tsx';
 import { quietly } from './quietly.ts';
 import { loadScenes, scenesPiece } from './scenes-load.ts';
-import { LINK_NOTES, linkPlace, linkTimeVerdict, sayLinkNote } from './place-link.ts';
+import { LINK_NOTES, endLinkNote, linkPlace, linkTimeVerdict, sayLinkNote } from './place-link.ts';
 // X3: read at module load: Shell rewrites the landing fragment to its tab (#watch) before the scene is ready.
 const landingMoment = typeof location === 'undefined' ? null : momentTick(location.hash);
 /** A world time later than this (2001) is a real date: a world made on the page counts from its own beginning. */
@@ -125,9 +125,13 @@ export function ViewerFrame({ handle, state, dt, navigationOpen, onNavigationCha
   useEffect(() => {
     if (!landing) return;
     if (seeked && state?.presentation === 'history') { setLanding(false); return; }
-    // #12168: a moment that is not there yet comes by itself: the world opens meanwhile, and this note is for one that never comes
+    // #12168: a moment that is not there yet comes by itself: the world opens meanwhile and says so until then
     const coming = seeked ? awaitedMoment() : null;
-    if (coming) { setLanding(false); void coming.then((shown) => { if (shown === false) sayLinkNote(LINK_NOTES.noHistory); }); return; }
+    if (coming) {
+      setLanding(false); sayLinkNote(NOT_YET_SAID);
+      void coming.then((shown) => { endLinkNote(NOT_YET_SAID); if (shown === false) sayLinkNote(LINK_NOTES.noHistory); });
+      return;
+    }
     const id = setTimeout(() => { if (seeked) sayLinkNote(LINK_NOTES.noHistory); setLanding(false); }, seeked ? 2000 : 60_000);
     return () => clearTimeout(id);
   }, [landing, seeked, state?.presentation]);

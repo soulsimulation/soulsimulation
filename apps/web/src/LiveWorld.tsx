@@ -1868,7 +1868,7 @@ if(entityBatchEnabled&&entityLayer.active&&entityLayer.freezeSettled)entityLayer
       </div>}
       {loading ? <p className="dim">Loading that moment…</p> : null}
       {draft !== null && !loading && now !== null ? <p className="dim">Release to watch from {agoText((now - draft) * dt)}.</p> : null}
-      {note ? <p className="warn">{note}</p> : null}
+      {note && note !== linkNotice ? <p className="warn">{note}</p> : null}
       {problems.map((x) => <p key={x} className="warn">{x}</p>)}
       {!hideControls && <p className="dim">Drag to look around, scroll to zoom, click a person or an object to see what it is. The slider looks back over the last hour; “back to live” returns to now.</p>}
     </section>

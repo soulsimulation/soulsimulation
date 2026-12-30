@@ -1860,13 +1860,13 @@ impl<S: Store> Shelf<S> {
         };
         let key = self.index_key(day);
         let unsure = (self.day.as_ref()).map_or(Vec::new(), |(ix, _)| self.unsure_of(ix));
+        let said = self.day.as_ref().and_then(|(ix, _)| ix.thinned);
+        let thinned = self.thinned_of(day, said);
         self.notes_unsure(day, &unsure);
         let Some((ix, etag)) = &mut self.day else {
             return Ok(());
         };
-        ix.thinned = self
-            .kept
-            .thinned_from(day, ix.thinned.filter(|_| self.catching));
+        ix.thinned = thinned;
         ix.unsure = unsure;
         let e = put(&self.store, &key, &ix.to_bytes()?, etag.as_deref())?;
         self.writes.indexes += 1;
