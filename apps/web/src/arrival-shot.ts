@@ -10,7 +10,7 @@ import type { FirstTour } from './camera/broadcast-opening.ts';
 import { liftHorizon } from './broadcast-horizon.ts';
 import { opensOnHeart } from './quality-tier.ts';
 import { entryWorldSouls, godTourViews } from './world-env.ts';
-import type { Heart, HeartView, Stand, standsOf, Vec3 } from './camera/heart.ts';
+import type { Heart, HeartIn, HeartView, Stand, standsOf, Vec3 } from './camera/heart.ts';
 import { heartPiece } from './camera/heart-load.ts';
 import type { Spot } from './camera/souls-at.ts';
 
@@ -34,13 +34,18 @@ function livesAt(layer: ArrivalLayer): readonly Spot[] {
   let l = lives.get(layer); if (!l) { try { l = layer.souls?.() ?? []; } catch (e) { console.warn('who is where', e); l = []; } lives.set(layer, l); }
   return l;
 }
+/** What a view of this world is chosen by. */
+function seenIn(layer: ArrivalLayer, stands: Stand[], m: Model, piece: NonNullable<ReturnType<typeof heartPiece>>, souls: readonly Spot[], aspect: number): HeartIn {
+  // PERF-ARRIVAL (#1481): groundPeek is groundAt's height without baking a tile of terrain for each far point
+  const ground = layer.groundPeek ?? layer.groundAt;
+  return { stands, arrival: layer.arrivalAt(), souls, woods: piece.woodsOf(m), ranges: piece.rangesOf(m), ground, water: (x, z) => { const y = ground(x, z), bed = m.terrain?.peek(x, z); return y !== null && bed !== undefined && y > bed + .02; }, aspect };
+}
 function heart(layer: ArrivalLayer, aspect: number): HeartView | null {
   const w = standing(layer), m = w?.model as Model | undefined, shape = aspect.toFixed(2), piece = heartPiece(); if (!w || !m || !piece) return null;
   if (w.view?.aspect === shape) return w.view.is;
-  // PERF-ARRIVAL (#1481): groundPeek is groundAt's height without baking a tile of terrain for each far point
-  const ground = layer.groundPeek ?? layer.groundAt, at = performance.now();
+  const at = performance.now();
   let view: HeartView | null = null;
-  try { view = piece.heartView({ stands: w.stands, arrival: layer.arrivalAt(), souls: livesAt(layer), woods: piece.woodsOf(m), ranges: piece.rangesOf(m), ground, water: (x, z) => { const y = ground(x, z), bed = m.terrain?.peek(x, z); return y !== null && bed !== undefined && y > bed + .02; }, aspect }); } catch (e) { console.warn('the opening view', e); }
+  try { view = piece.heartView(seenIn(layer, w.stands, m, piece, livesAt(layer), aspect)); } catch (e) { console.warn('the opening view', e); }
   Object.assign(probe(), { ms: performance.now() - at, view });
   w.view = { aspect: shape, is: view }; return view;
 }
@@ -79,4 +84,24 @@ export function worldArrivalPose(layer: ArrivalLayer, aspect: number): WorldArri
   if (view) return { target: [...view.target], eye: [...view.p], fov: 45, opening: view };
   const a = framed(layer, aspect);
   return { target: a.target, eye: a.eye, fov: 45, opening: linked ? null : { id: heartPiece()!.HEART, label: 'The world', p: a.eye, target: a.target } };
+}
+
+type Named = ReturnType<typeof godTourViews>;
+let home: { model: object; key: string; at: number; steps: Generator<void, HeartView[] | null> | null; views: Named } | null = null;
+const HOME_STEP_MS = 100, HOME_ANEW_MS = 300_000;
+/** #12120: the views Broadcast has of a world by itself. The named ones (`named`); where nothing is named, and Souls live in one part of it and not in another, those of
+ *  the part they live in (heart.ts `homeViews`), or Broadcast makes views of every settlement alike. Asked on each frame: one view is looked for every HOME_STEP_MS, and until all are
+ *  there, there is none; a world that changed is looked at anew after HOME_ANEW_MS at the soonest, and keeps its views meanwhile. */
+export function viewsAtHome(layer: ArrivalLayer & { active?: boolean }, named: Named, now = performance.now()): Named {
+  const m = (layer as unknown as { model?: (Model & object) | null }).model, piece = heartPiece(); if (named.length || !m || !piece || layer.active === false) return named;
+  const key = `${m.editSeq ?? ''}:${m.entities.size}`;
+  try {
+  if (home?.model !== m || !home.steps && home.key !== key && now - home.at >= HOME_ANEW_MS) {
+    const first = home?.model !== m; home = { model: m, key, at: now, steps: null, views: first ? named : home!.views };
+    home.steps = piece.homeViews(seenIn(layer, first && last?.model === m ? last.stands : piece.standsOf(m), m, piece, first ? livesAt(layer) : layer.souls?.() ?? [], 16 / 9));
+  } else if (home.steps && now - home.at >= HOME_STEP_MS) {
+    home.at = now; const step = home.steps.next(); if (step.done) { home.steps = null; home.views = step.value ?? named; }
+  }
+  } catch (e) { console.warn('views at home', e); if (home) home.steps = null; }
+  return home?.views ?? named;
 }
