@@ -214,7 +214,7 @@ fn a_start_gives_the_old_ones_their_boxes_but_shuts_nobody_in() {
             (w.live.tree(), w.live.header(), 9),
             (bodies, &BTreeMap::new()),
         );
-        let mut effects = stand_up(at, &w.entries, bodies, Vec::new()).0;
+        let mut effects = stand_up(at, &w.entries, bodies, Vec::new(), &Once::new()).0;
         for (k, e) in effects.iter_mut().enumerate() {
             e.envelope.sequence = w.live.version() + k as u64;
         }
@@ -283,7 +283,7 @@ fn a_start_leaves_one_open_that_a_gate_stands_in_until_it_has_an_opening() {
     let started = |w: &mut W| {
         let at = (w.live.tree(), w.live.header(), 9);
         let (nobody, sizes): (&[Who], _) = (&[], BTreeMap::new());
-        let mut effects = stand_up(at, &w.entries, (nobody, &sizes), Vec::new()).0;
+        let mut effects = stand_up(at, &w.entries, (nobody, &sizes), Vec::new(), &Once::new()).0;
         for (k, e) in effects.iter_mut().enumerate() {
             e.envelope.sequence = w.live.version() + k as u64;
         }
@@ -578,7 +578,7 @@ fn a_start_reads_how_wide_a_body_is_from_what_it_wears() {
     let engine = Engine::new(header.clone(), w.rules.clone(), vec![], Scope([98; 16]))
         .with_loads(&w.entries);
     let stands = |catalogue: Option<&Catalogue>| {
-        let effects = at_start(&engine, (tree, header, 0), catalogue).unwrap();
+        let effects = at_start(&engine, (tree, header, 0), catalogue, &Once::new()).unwrap();
         let boxed = |c: &ChangeRec| match &c.change {
             Change::Set { node, field, .. } => (*node, *field) == (row, F_SOLIDS),
             _ => false,

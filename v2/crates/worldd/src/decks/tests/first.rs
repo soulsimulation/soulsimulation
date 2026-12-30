@@ -72,11 +72,20 @@ impl W {
         n
     }
 
-    /// The whole of what a start writes, written; how many entries.
+    /// The whole of what a start writes, written; how many entries. Its maps ask first, and its log is told what they
+    /// found.
     fn begin(&mut self) -> usize {
-        let at = (self.live.tree(), self.live.header(), 9);
-        let effects = at_start(&self.engine(), at, None).expect("it starts");
-        self.write(effects)
+        let (engine, once) = (self.engine(), Once::new());
+        let ask = |now| {
+            let at = (self.live.tree(), self.live.header(), now);
+            let cuts = safety::cuts();
+            let effects = at_start(&engine, at, None, &once).expect("it starts");
+            (effects, safety::cuts() - cuts)
+        };
+        let (maps, (log, again)) = (ask(0), ask(9));
+        assert_eq!((maps.0.len(), 0), (log.len(), again), "looked at once");
+        self.looks = maps.1;
+        self.write(log)
     }
 
     /// What the world gives at a take or a lift while it runs.
@@ -123,7 +132,8 @@ fn garden(up: i32) -> (W, String, Id) {
 
 /// A hedge that everybody walked through stands across the only way into a garden, and by a release its kind has a box. A
 /// start gives every other one its box, leaves that one as it was, and says which it is. So it stays while the world
-/// runs. Once there is another way in, a start gives it its box too.
+/// runs. Once there is another way in, the next start that gives another its first box gives it its own too; one that gives
+/// none looks at nothing.
 #[test]
 fn a_start_gives_no_box_that_shuts_off_ground_and_says_which_it_left() {
     in_a_garden(0);
@@ -156,13 +166,16 @@ fn in_a_garden(up: i32) {
         assert!(w.boxes(id).is_some() && w.mark(id).is_none());
     }
     assert!(w.way(OUTSIDE, MIDDLE).is_ok() && w.way(MIDDLE, OUTSIDE).is_ok());
-    assert_eq!(w.begin(), 0, "nothing new to write");
+    assert_eq!((w.begin(), w.looks), (0, 0), "nothing new, and nothing looked at");
     assert_eq!(w.running(), [], "a take somewhere else");
     // Another gap, on the other side.
     let gaps = line(&[[4_000, 2_000], [20_000, 2_000]]);
     w.set(ring, F_OPENINGS, gaps).unwrap();
     assert_eq!(w.running(), [], "not while the world runs");
-    assert_eq!(w.begin(), 2, "its box, and its mark taken off");
+    assert_eq!((w.begin(), w.looks), (0, 0), "nor while nothing else gets a first box");
+    let other = w.old_one(&clipped, [-80_000, 56_000]);
+    assert_eq!(w.begin(), 3, "the other's box, its own, and its mark taken off");
+    assert!(w.boxes(other).is_some());
     assert_eq!(w.mark(across), Some(int(0)));
     assert_eq!(w.boxes(across).unwrap().len(), 1);
     assert!(w.way(OUTSIDE, MIDDLE).is_ok(), "round by the other gap");

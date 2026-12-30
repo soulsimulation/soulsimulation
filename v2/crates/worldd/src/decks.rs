@@ -25,7 +25,7 @@ use replica::apply::Replica;
 use replica::edit::{self, Edit, Op, Ref, Refused, Spot, Unsafe, World};
 use replica::effects::{Actor, Body, Cause, Change, ChangeRec, Effect, Header, Part, Refusal};
 use replica::encode::{Name, Value};
-use replica::ids::{Id, Minter};
+use replica::ids::{Hash, Id, Minter};
 use replica::kinds::defined;
 use replica::kinds::sizes::Size;
 use replica::kinds::ways::{Border, Deck};
@@ -452,11 +452,12 @@ pub fn left_off(before: &Tree, after: &Tree, ground: Id, entries: &Json) -> Vec<
 /// What a world records at its start, before its clock runs: the geometry its things lack ([`Engine::starting_geometry`]),
 /// what [`gateways::stand_in`] gives, and what [`stand_up`] does. The maps and the log both ask this, so they agree. Each
 /// body is as wide as what its record says it wears, by the world's `catalogue` of bodies; one that says nothing known
-/// counts as the widest.
+/// counts as the widest. What the first of them finds is kept in `once` for the other.
 pub fn at_start(
     engine: &Engine,
     (tree, header, now): (&Tree, &Header, Micros),
     catalogue: Option<&Catalogue>,
+    once: &Once,
 ) -> Result<Vec<Effect>, Refusal> {
     let mut effects = engine.starting_geometry(tree, now)?;
     let first = first_boxes(tree, &effects);
@@ -473,7 +474,7 @@ pub fn at_start(
     // The gates first: what stands in an opening is a way through it by the time the rest is judged.
     let (gates, after) = gateways::stand_in((tree, header, now), &entries, bodies);
     let tree = after.as_ref().unwrap_or(tree);
-    let (laid, open) = stand_up((tree, header, now), &entries, bodies, first);
+    let (laid, open) = stand_up((tree, header, now), &entries, bodies, first, once);
     without_boxes(&mut effects, &open);
     effects.extend(gates);
     effects.extend(laid);
@@ -516,6 +517,19 @@ fn without_boxes(effects: &mut Vec<Effect>, open: &BTreeSet<Id>) {
         !changes.is_empty()
     });
 }
+
+/// What [`given_boxes`] found at a start, and the lines it says: looking costs seconds in a large world, and a start asks
+/// twice, for its maps and for its log (#12015).
+#[derive(Clone, Debug)]
+pub struct Judged {
+    /// The world it was found for: its header and how far its tree was; and what was asked.
+    of: (Hash, u64, Vec<(Id, Value)>),
+    given: Result<Given, String>,
+    said: Vec<String>,
+}
+
+/// One start's [`Judged`], empty until it is asked for.
+pub type Once = OnceLock<Judged>;
 
 /// The Souls of a world as a start finds them, and the size of each body that is not of the usual one.
 type Bodies<'a> = (&'a [Who], &'a BTreeMap<Id, Size>);
@@ -584,15 +598,32 @@ const GIVEN_MOST: usize = 20_000;
 /// a release gave their kind boxes since they were put down. The same rule holds for them, and one more, since nobody put
 /// them there as a wall: ground that had a way out keeps it, whoever is there. Each that is to stay as it was, walked
 /// through, is marked and said too, and given back beside the entries. Where it cannot be looked at, they all get them.
+/// One left so is looked at again with the next others that get their first boxes, not at each start.
 pub fn stand_up(
     (tree, header, now): (&Tree, &Header, Micros),
     entries: &Json,
     bodies: Bodies<'_>,
     first: Vec<(Id, Value)>,
+    once: &Once,
 ) -> (Vec<Effect>, BTreeSet<Id>) {
-    let mut open = Vec::new();
     let mut stay: BTreeSet<Id> = first.iter().map(|f| f.0).collect();
-    let given = given_boxes((tree, header), entries, bodies, first, &mut open);
+    let of = (header.hash(), tree.next(), first);
+    let look = || {
+        let mut said = Vec::new();
+        let given = given_boxes((tree, header), entries, bodies, of.2.clone(), &mut said);
+        let of = of.clone();
+        Judged { of, given, said }
+    };
+    let judged = once.get_or_init(look).clone();
+    // The other asked about another world: this one is looked at by itself.
+    let Judged {
+        given,
+        said: mut open,
+        ..
+    } = match judged.of == of {
+        true => judged,
+        false => look(),
+    };
     let mut written = |([boxes, first], mut left): Given| {
         let mut out = standing(tree, &boxes, now)?;
         for (id, _) in first {
@@ -737,8 +768,13 @@ fn given_boxes(
     if !rest.is_empty() {
         open.push(more(rest.len()));
     }
-    if given.is_empty() && first.is_empty() {
-        return Ok(([given, first], left));
+    // What an earlier start left without its boxes stays so while nothing else here gets any: nothing is looked at.
+    let stays = |id: Id| {
+        let n = tree.handle(id).and_then(|h| tree.node(h));
+        n.is_some_and(|n| n.fields().get(&F_LAID) == Some(&Value::Uint(sim::borders::SHUTS)))
+    };
+    if given.is_empty() && first.iter().all(|f| stays(f.0)) {
+        return Ok(([given, Vec::new()], left));
     }
     // Those at home are asked for as a body of the usual size: whether they are shut in, not what fills their place.
     // A bed that has its boxes for the first time is not asked: the ground beside it is another by its own boxes.
@@ -800,8 +836,7 @@ fn given_boxes(
             for (id, at) in out {
                 open.push(format!(
                     "{} would have its kind's boxes for the first time, and would shut off the ground at {}: it stays \
-                     as it was, walked through, until a Soul has taken it away from there or a start finds another way \
-                     to that ground",
+                     as it was, walked through, until a Soul has taken it away from there",
                     called(tree, id),
                     shown(at)
                 ));

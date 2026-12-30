@@ -342,7 +342,7 @@ pub const HOME: u64 = 4;
 
 /// [`F_LAID`] of a thing laid along no line that a world's start left without the boxes its kind has by now: they would
 /// shut off ground that has a way out, or a home (#12015). It gets them once a Soul has taken it away from there, or from
-/// a start that finds the way free.
+/// the next start that gives others their first boxes and finds the way free.
 pub const SHUTS: u64 = 5;
 
 /// Whether a start left the thing with `fields`, laid along no line, without its boxes ([`OPEN`], [`SHUTS`]).

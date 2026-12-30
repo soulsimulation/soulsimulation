@@ -635,6 +635,8 @@ pub(crate) struct Built {
     pub(crate) laid: Arc<import_eden::FactPlaces>,
     /// The bodies the world admits, by which the start's geometry knows how wide each Soul is: set by `serve` (#11141).
     catalogue: skills::wear::Catalogue,
+    /// What this start found of the boxes its things get for the first time, for its maps and its log alike (#12015).
+    pub(crate) judged: Arc<worldd::decks::Once>,
 }
 
 /// The conversation's kind (E26, #3329), as its fixture writes it.
@@ -1019,6 +1021,7 @@ fn build_from(
         carried,
         laid: Arc::new(im.laid),
         catalogue: Default::default(),
+        judged: Arc::default(),
     })
 }
 
@@ -1467,7 +1470,8 @@ fn project_resting(built: &Built, live: &mut Replica, entries: &[(String, Json)]
     .with_laid(&built.laid);
     let at = (live.tree(), &built.header, 0);
     let mut geometry =
-        worldd::decks::at_start(&engine, at, Some(&built.catalogue)).map_err(refusal)?;
+        worldd::decks::at_start(&engine, at, Some(&built.catalogue), &built.judged)
+            .map_err(refusal)?;
     for (offset, effect) in geometry.iter_mut().enumerate() {
         effect.envelope.sequence = live.version() + offset as u64;
     }
@@ -6449,6 +6453,7 @@ fn serve(args: &[String]) -> R<()> {
     // The engine's own acts (C2) and the activities they run (C30).
     cfg.engine = Some((built.rules.clone(), built.activities.clone()));
     cfg.laid = Arc::clone(&built.laid);
+    cfg.judged = Arc::clone(&built.judged);
     cfg.define = define;
     if let Some((turn, watch)) = turn {
         cfg.turn = Some(turn);
