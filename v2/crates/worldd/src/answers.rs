@@ -3990,10 +3990,14 @@ fn edited(sequences: &Sequences) -> BTreeSet<Id> {
     out
 }
 
-/// Whether a value holds words (T8's field 23) anywhere.
+/// Whether a value holds words (T8's field 23) anywhere. A number there is a thing's size of its own
+/// (`tree::F_SCALE`), as [`words::keep`] takes it: an edit with one is judged beforehand as any other.
 fn has_words(v: &Value) -> bool {
     match v {
-        Value::Map(m) => m.contains_key(&23) || m.values().any(has_words),
+        Value::Map(m) => {
+            let words = |v: &Value| !matches!(v, Value::Uint(_) | Value::Nint(_));
+            m.get(&23).is_some_and(words) || m.values().any(has_words)
+        }
         Value::Array(a) => a.iter().any(has_words),
         _ => false,
     }
