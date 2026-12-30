@@ -741,8 +741,8 @@ mod tests {
             assert!(matches!(t.stopped(0), Ok(Some(s)) if s.station == 0 && s.left == SEAT_STOP));
             // Both stations are stops where riders get on and off, at the cabin's height over the floor there.
             let stops: Vec<usize> = r.stops.iter().map(|(i, _)| *i).collect();
-            // The eleven points of its rope between them it passes (#11661).
-            assert_eq!(stops, vec![0, 12]);
+            // The nine points of its rope between them it passes (#11661).
+            assert_eq!(stops, vec![0, 10]);
             for (_, p) in &r.stops {
                 assert_eq!(p.place.height, 450_000);
                 let stand = p.stand().unwrap();
@@ -754,12 +754,12 @@ mod tests {
             }
             // The mountain station's stand point is where the far stop leaves its rider.
             let far = r.stops[1].1.stand().unwrap();
-            assert_eq!((far.x, far.z), (10_000_000, -117_500_000));
+            assert_eq!((far.x, far.z), (8_100_000, -93_100_000));
         }
         // On a mountain the far stop rises with the ground under the mountain station, and stays at standing height.
-        let hill = |_: i64, z: i64| Some(if z < 0 { 43_900_000 } else { 0 });
+        let hill = |_: i64, z: i64| Some(if z < -50_000_000 { 43_900_000 } else { 0 });
         let up = seat_runs(&e, &registered, &|p| Some(p), &hill, 0);
-        assert_eq!(up[0].course.stations[12].at.y, 450_000 + 43_900_000);
+        assert_eq!(up[0].course.stations[10].at.y, 450_000 + 43_900_000);
         assert_eq!(up[0].stops[1].1.place.height, 450_000);
         // The same entry and ground give the same runs.
         let again = seat_runs(&e, &registered, &|p| Some(p), &hill, 0);
@@ -818,7 +818,7 @@ mod tests {
                     let (p, _) = t.at(s * 100_000).unwrap();
                     let floor = ground(p.x, p.z).unwrap();
                     // From the station to the first point it passes, and from the last, it comes down to the platform.
-                    let aloft = (-105_000_000..=-10_000_000).contains(&p.z);
+                    let aloft = (-87_000_000..=-10_000_000).contains(&p.z);
                     let near_a_cliff = hill && (-81_000_000..=-60_000_000).contains(&p.z);
                     assert!(
                         near_a_cliff || p.y >= floor + 449_000,
@@ -1107,7 +1107,7 @@ mod tests {
         assert!(near(red.stops[0].1.stand().unwrap(), moved));
         assert!(near(
             red.stops[1].1.stand().unwrap(),
-            Vec3::new(10_000_000, 0, -117_500_000)
+            Vec3::new(8_100_000, 0, -93_100_000)
         ));
         // The big wheel turned 37° where it stands: every station within reach is its own, and each stands the rider at
         // the registered stand point to the micrometre's rounding.

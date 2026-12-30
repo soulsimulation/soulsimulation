@@ -2585,7 +2585,7 @@ mod tests {
                     height: 450_000,
                     stand: [1_793_000, 1_300_000],
                 },
-                point: Vec3::new(at.x - 1_793_000, 450_000, at.z + 500_000),
+                point: Vec3::new(at.x - 1_293_000, 450_000, at.z - 5_500_000),
                 facing: Quat::IDENTITY,
                 floor: ground,
                 more: Vec::new(),
