@@ -1,6 +1,6 @@
 {
  "format": "souls-effect-cases/1",
- "about": "Leaving eden:checkers_table: dark leaves on its own turn, light leaves on dark's turn, and a player leaves before the game begins. Each stands up from its stool, frees the side and sets the table waiting, said as waiting_for_players, which is true whether or not a game was on (#7984: it said game_over, false before a game). Only pack_up, which needs a game, says game_over.",
+ "about": "Leaving eden:checkers_table: dark leaves on its own turn, light leaves on dark's turn, and a player leaves before the game begins. Each stands up from its stool and frees the side; the game stays as it stood for whoever comes back while the other keeps theirs (#12210; the table is new once both have left, by its reaction). Only pack_up, which needs a game, says game_over.",
  "cases": [
   {
    "name": "dark_leaves_on_its_turn",
@@ -72,13 +72,6 @@
         "to": {
          "node": "room"
         }
-       },
-       {
-        "change": "set",
-        "node": "c1",
-        "field": "phase",
-        "n": 28,
-        "to": "waiting"
        }
       ],
       "events": [
@@ -95,13 +88,6 @@
         "changes": [
          1
         ]
-       },
-       {
-        "event": "eden:waiting_for_players",
-        "node": "c1",
-        "changes": [
-         2
-        ]
        }
       ]
      }
@@ -117,7 +103,7 @@
       ]
      },
      "fields": {
-      "phase": "waiting",
+      "phase": "playing",
       "turn": "dark"
      },
      "slots": {
@@ -200,13 +186,6 @@
         "to": {
          "node": "room"
         }
-       },
-       {
-        "change": "set",
-        "node": "c1",
-        "field": "phase",
-        "n": 28,
-        "to": "waiting"
        }
       ],
       "events": [
@@ -223,13 +202,6 @@
         "changes": [
          1
         ]
-       },
-       {
-        "event": "eden:waiting_for_players",
-        "node": "c1",
-        "changes": [
-         2
-        ]
        }
       ]
      }
@@ -245,7 +217,7 @@
       "light": []
      },
      "fields": {
-      "phase": "waiting",
+      "phase": "playing",
       "turn": "dark"
      },
      "slots": {
@@ -328,13 +300,6 @@
         "to": {
          "node": "room"
         }
-       },
-       {
-        "change": "set",
-        "node": "c1",
-        "field": "phase",
-        "n": 28,
-        "to": "waiting"
        }
       ],
       "events": [
@@ -350,13 +315,6 @@
         "node": "c1",
         "changes": [
          1
-        ]
-       },
-       {
-        "event": "eden:waiting_for_players",
-        "node": "c1",
-        "changes": [
-         2
         ]
        }
       ]

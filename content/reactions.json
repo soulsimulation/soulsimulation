@@ -10,11 +10,12 @@
     "left": { "means": "something resting on it leaves", "takes": [], "carries_value": false },
     "body_entered": { "means": "a body enters the place it is in; with within_mm, somebody comes that near it: once for each who comes, or with at_least once so many are there", "takes": [], "may": ["within_mm", "at_least"], "carries_value": false },
     "body_left": { "means": "a body leaves the place it is in; with within_mm, the last of those that near it has gone", "takes": [], "may": ["within_mm"], "carries_value": false },
+    "unlinked": { "means": "the last who was tied to it by one of these links is tied no more, however that came: left, walked off, away, gone from the world; decided as the tick ends, so one who comes in the tick the last goes is there", "takes": ["links"], "carries_value": false },
     "gestured": { "means": "somebody within within_mm of it begins this gesture (a move, as wave), at it or at nothing", "takes": ["gesture", "within_mm"], "carries_value": false },
     "due": { "means": "a time it scheduled comes due: a timer one of its forms set, by name", "takes": ["timer"], "carries_value": false },
     "world": { "means": "the world announces a change of light or weather (Engine v2 E6, #2755), or a new hour of its local day begins (0 to 23)", "takes": ["field"], "carries_value": true, "fields": ["light", "weather", "hour"], "values": { "light": ["dawn", "day", "evening", "dusk", "night"], "weather": ["clear", "cloudy", "rain", "wind", "fog", "storm"] } }
   },
-  "world_runs": ["changed", "linked_changed", "near_changed", "body_entered", "body_left", "gestured", "world"],
+  "world_runs": ["changed", "linked_changed", "near_changed", "body_entered", "body_left", "unlinked", "gestured", "world"],
   "within_mm": [500, 20000],
   "at_least": [2, 100],
   "filters": ["is", "not"],

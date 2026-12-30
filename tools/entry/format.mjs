@@ -1157,6 +1157,7 @@ function begins(w, p, ctx, err) {
   if (w.on === 'gestured' && !(typeof w.gesture === 'string' && w.gesture)) err(`${p}.gesture`, 'the move somebody makes, as "wave"');
   if (w.on === 'near_changed' && !(typeof w.kind === 'string' && KIND.test(w.kind.split('@')[0]))) err(`${p}.kind`, 'a kind, "namespace:name"');
   if (w.on === 'linked_changed' && ctx.links[w.link]?.from !== 'thing') err(`${p}.link`, 'names a link of this kind declared "from": "thing"');
+  if (w.on === 'unlinked' && !(Array.isArray(w.links) && w.links.length > 0 && w.links.every((l) => typeof l === 'string' && Object.hasOwn(ctx.links, l)))) err(`${p}.links`, `a list of links of this kind: ${Object.keys(ctx.links).join(', ')}`);
   if (!def.carries_value) return;
   const own = w.on === 'changed', plain = ['bool', 'enum', 'int', 'duration'];
   const looks = own ? Object.keys(ctx.state).filter((f) => plain.includes(ctx.state[f]?.type)) : def.fields;

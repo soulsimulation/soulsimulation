@@ -207,7 +207,8 @@ function rules(entry) {
 
 /** Every chain of needs has a way out. A form is reachable when the state its needs ask for can be reached from the
  *  defaults through reachable forms (a timer form also needs a reachable form to arm it). A field something outside
- *  must set (no form sets it, or a declared value no form of this kind sets) is open: any value can come. */
+ *  must set (no form sets it, or a declared value no form of this kind sets) is open: any value can come. What the kind
+ *  begins by itself (`reactions`) counts as a timer form that is armed. */
 function wayOut(entry, add) {
   const state = entry.state ?? {}, forms = entry.forms ?? {}, links = entry.links ?? {};
   const setters = {}, linkers = {};
@@ -215,7 +216,9 @@ function wayOut(entry, add) {
   const choices = (f, v) => isArg(v) && Array.isArray(f.takes?.[v.arg]?.of) ? f.takes[v.arg].of : null;
   const fieldsOf = (f, v) => choices(f, v) ?? [v];
   const valuesOf = (f, v) => choices(f, v)?.map(x => JSON.stringify(x)) ?? [isArg(v) ? '*' : JSON.stringify(v)];
-  for (const f of Object.values(forms)) for (const e of f.effects ?? []) {
+  const reactions = Object.entries(entry.reactions ?? {}).map(([n, r]) => [n, {who: 'world', starts: 'timer', needs: r?.needs, effects: r?.do}]);
+  const acts = {...forms, ...Object.fromEntries(reactions)};
+  for (const f of Object.values(acts)) for (const e of f.effects ?? []) {
     if (e.change === 'set') for (const x of fieldsOf(f, e.field)) for (const v of valuesOf(f, e.to)) (setters[x] ??= new Set()).add(v);
     if (e.change === 'link') linkers[e.link] = true;
   }
@@ -226,7 +229,7 @@ function wayOut(entry, add) {
     if (!s || s.has('*') || (fd.type === 'enum' && fd.values.some(v => !s.has(JSON.stringify(v)) && v !== fd.default))) open.add(n);
   }
   const linked = new Set(Object.keys(links).filter(l => !linkers[l]));
-  const armed = new Set(), on = new Set();
+  const armed = new Set(reactions.map(([n]) => n)), on = new Set();
   const ok = (n, f) => {
     if (n.need === 'state' && (n.link || n.of)) return true; // another node's field (its place, a named thing) is set from outside
     if (n.need === 'state') return fieldsOf(f, n.field).some(field => {
@@ -242,7 +245,7 @@ function wayOut(entry, add) {
   };
   for (let changed = true; changed;) {
     changed = false;
-    for (const [fn, f] of Object.entries(forms)) {
+    for (const [fn, f] of Object.entries(acts)) {
       if (on.has(fn) || (f.starts === 'timer' && !armed.has(fn)) || (isObj(f.who) && !linked.has(f.who.link)) || !(f.needs ?? []).every(n => ok(n, f))) continue;
       on.add(fn); changed = true;
       for (const e of f.effects ?? []) {

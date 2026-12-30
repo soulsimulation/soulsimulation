@@ -7779,7 +7779,8 @@ impl Acts {
                     .collect();
                 let stand = held.iter().any(|t| t.stand);
                 // A seat of the form's own thing (a sleeper in its tent, a pianist at its bench) is a tie as another
-                // thing's is (#6608), never one it stands up from when away ([`Acts::stands_when_away`]).
+                // thing's is (#6608), one it stands up from when away only where others need it
+                // ([`Acts::stands_when_away`]).
                 let Some((sets, near)) = held.into_iter().map(|t| (t.sets, t.near)).next() else {
                     continue;
                 };
@@ -8379,11 +8380,36 @@ impl Acts {
 
     /// #5759, #5774: whether `body`'s form holds it where it stands up when its Soul is away: a seat of another thing (a
     /// lecture's listener on the hall's bench), or a standing slot it was handed into (a speaker at its lectern, a
-    /// dealer at the deck), never a seat or bed of the form's own thing (a sleeper in its tent).
-    pub fn stands_when_away(&self, body: Id) -> bool {
+    /// dealer at the deck), never a seat or bed of the form's own thing (a sleeper in its tent), but one that others
+    /// need free ([`Acts::seat_others_need`]).
+    pub fn stands_when_away(&self, tree: &Tree, body: Id) -> bool {
         self.ties
             .get(&body)
-            .is_some_and(|t| t.on != t.node || t.stand)
+            .is_some_and(|t| t.on != t.node || t.stand || self.seat_others_need(tree, t))
+    }
+
+    /// #12211: whether tie `t` holds a role its thing cannot go on without (`need: required`) and anybody may take
+    /// (`open`): a player at a table for two. Whoever else would play there waits for that very seat. Never on a thing
+    /// that carries who sits in it (`ride`, `vehicle`): nobody is put off a boat because their client has gone.
+    fn seat_others_need(&self, tree: &Tree, t: &Tie) -> bool {
+        let Some(n) = tree.handle(t.node).and_then(|h| tree.node(h)) else {
+            return false;
+        };
+        let Some(entry) = entry_in(&self.kinds, tree, &n) else {
+            return false;
+        };
+        if entry.get("ride").is_some() || entry.get("vehicle").is_some() {
+            return false;
+        }
+        let Some(kind) = entry.get("kind").and_then(Json::str) else {
+            return false;
+        };
+        let roles = entry.get("roles").and_then(Json::obj).unwrap_or(&[]);
+        roles.iter().any(|(role, r)| {
+            r.get("need").and_then(Json::str) == Some("required")
+                && r.get("open") == Some(&Json::Bool(true))
+                && t.links.contains(&replica::audience::link_type(kind, role))
+        })
     }
 
     /// N2 (0.133): the forms read back from the log at a restart at `now` (`Forms::recover`): every run the log shows

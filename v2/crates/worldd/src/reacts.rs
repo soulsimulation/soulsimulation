@@ -2,9 +2,9 @@
 //!
 //! After each tick's commits [`Reacts::due`] looks at what they changed: a field of the thing itself, of one tied to it or
 //! of one near it, the world's light and weather; and at the bodies: somebody came near, made a gesture there, the last
-//! one left. Where a reaction begins and its needs hold, the timer of its act is set, due in the next tick, and the forms
-//! do the act as any other of the world's (`Acts::timer_fired`). So one begun is in the log and is still to come after a
-//! restart.
+//! one left, or the last tie to it by the links it names went. Where a reaction begins and its needs hold, the timer of
+//! its act is set, due in the next tick, and the forms do the act as any other of the world's (`Acts::timer_fired`). So
+//! one begun is in the log and is still to come after a restart.
 //!
 //! - **It costs where it happens.** A world without such things looks at nothing. Else only the fields that something
 //!   looks at and the bodies that moved are read, each against the things round it (`cells`).
@@ -167,6 +167,25 @@ impl Known {
         replica::audience::link_type(text(&self.entry, "kind").unwrap_or(""), link) == ty
     }
 
+    /// Which of its rules begin as the last tie to it by certain links goes, `ty` being the type of one of these.
+    fn ends_with<'a>(&'a self, ty: &'a str) -> impl Iterator<Item = usize> + 'a {
+        let of = text(&self.entry, "kind").unwrap_or("");
+        let one = move |on: &On| match on {
+            On::Unlinked(links) => links
+                .iter()
+                .any(|l| replica::audience::link_type(of, l) == ty),
+            _ => false,
+        };
+        let rules = self.rules.iter().enumerate();
+        rules.filter(move |(_, r)| one(&r.of.on)).map(|(i, _)| i)
+    }
+
+    /// Whether it has a rule that begins as the last tie by certain links goes.
+    fn ends(&self) -> bool {
+        let mut rules = self.rules.iter();
+        rules.any(|r| matches!(r.of.on, On::Unlinked(_)))
+    }
+
     fn at_hours(&self) -> impl Iterator<Item = &Rule> {
         (self.rules.iter())
             .filter(|r| r.of.on == On::World && r.of.field.as_deref() == Some("hour"))
@@ -325,6 +344,11 @@ pub struct Reacts {
     gestures: BTreeSet<Id>,
     /// Who looks at what is tied to them, and who at the world.
     tied: BTreeSet<Id>,
+    /// Who looks at the end of their ties; each of these ties, with its thing and its type; and the rules, by thing,
+    /// that lost one of theirs in this tick, with why.
+    ended: BTreeSet<Id>,
+    held: BTreeMap<Id, (Id, Name)>,
+    loose: BTreeMap<(Id, usize), (Cause, u8)>,
     world: BTreeSet<Id>,
     /// What each field somebody looks at last held.
     seen: BTreeMap<(Id, String), Json>,
@@ -356,6 +380,10 @@ impl Reacts {
         for e in effects {
             self.follow(w, e, &mut begun, &mut hours);
         }
+        if first {
+            self.ended_at_start(effects);
+        }
+        self.unlinked(w, &mut begun);
         self.look(w, first, &mut begun);
         if first {
             // Who was near when the world stopped may be gone: a field that is still to be set as nobody is there says
@@ -403,6 +431,63 @@ impl Reacts {
         }
     }
 
+    /// The ties that the first tick itself took down: the tree has them no more, and what took them down is written at
+    /// their thing.
+    fn ended_at_start(&mut self, effects: &[Effect]) {
+        for e in effects {
+            let Some(t) = self.things.get(&e.envelope.node).filter(|t| t.known.ends()) else {
+                continue;
+            };
+            if changes(e).any(|c| matches!(c, Change::Unlink { .. })) {
+                let rules = t.known.rules.iter().enumerate();
+                for (rule, _) in rules.filter(|(_, r)| matches!(r.of.on, On::Unlinked(_))) {
+                    let why = (Cause::Effect(e.envelope.sequence), 0);
+                    self.loose.insert((e.envelope.node, rule), why);
+                }
+            }
+        }
+    }
+
+    /// Tie `link` is gone, for `why`.
+    fn lost(&mut self, link: Id, why: (Cause, u8)) {
+        let Some((thing, ty)) = self.held.remove(&link) else {
+            return;
+        };
+        if let Some(t) = self.things.get(&thing) {
+            let rules = t.known.ends_with(ty.as_str());
+            self.loose.extend(rules.map(|rule| ((thing, rule), why)));
+        }
+    }
+
+    /// The ties that went with something that is gone from the world: no entry says so of each.
+    fn lost_with(&mut self, w: &Now<'_>, why: (Cause, u8)) {
+        let gone = |l: &&Id| w.tree.link(**l).is_none();
+        let gone: Vec<Id> = self.held.keys().filter(gone).copied().collect();
+        for link in gone {
+            self.lost(link, why);
+        }
+    }
+
+    /// What begins as the last tie by the links it names has gone. As the tick has left the world: two that go in one
+    /// tick are one end, and where somebody else came to be tied in it nothing has ended.
+    fn unlinked(&mut self, w: &Now<'_>, begun: &mut Vec<Begun>) {
+        for ((thing, rule), (cause, chain)) in std::mem::take(&mut self.loose) {
+            let Some(t) = self.things.get(&thing) else {
+                continue;
+            };
+            let mut left = w.tree.links_at(thing).iter();
+            let tied = |ty: &str| t.known.ends_with(ty).any(|r| r == rule);
+            if !left.any(|l| tied(w.tree.ty(l).as_str())) {
+                begun.push(Begun {
+                    thing,
+                    rule,
+                    cause,
+                    chain,
+                });
+            }
+        }
+    }
+
     fn known(&mut self, w: &Now<'_>, n: &NodeRef<'_>) -> Arc<Known> {
         let kind = n.kind().as_str();
         let name = format!("{} {kind}", import_eden::entry_name(kind, n.fields()));
@@ -437,7 +522,18 @@ impl Reacts {
                 On::Gesture(..) => {
                     self.gestures.insert(id);
                 }
+                On::Unlinked(_) => {
+                    self.ended.insert(id);
+                }
                 _ => {}
+            }
+        }
+        if known.ends() {
+            for l in w.tree.links_at(id) {
+                let ty = w.tree.ty(l);
+                if known.ends_with(ty.as_str()).next().is_some() {
+                    self.held.insert(l.link, (id, ty.clone()));
+                }
             }
         }
         if was.is_none() && known.at_hours().next().is_some() {
@@ -472,11 +568,14 @@ impl Reacts {
             self.let_go(id);
         }
         (self.seen).retain(|(id, _), _| w.tree.handle(*id).is_some());
+        let things = &self.things;
+        self.held.retain(|_, (id, _)| things.contains_key(id));
     }
 
     fn let_go(&mut self, id: Id) -> Option<Thing> {
         let t = self.things.remove(&id)?;
         self.tied.remove(&id);
+        self.ended.remove(&id);
         self.world.remove(&id);
         self.gestures.remove(&id);
         self.fresh.remove(&id);
@@ -624,9 +723,16 @@ impl Reacts {
         {
             self.take_up(w, *node, hours);
         }
+        if matches!(e.body, Rec::Transfer(_)) && !self.held.is_empty() {
+            self.lost_with(w, (cause, chain));
+        }
         let root = w.tree.node(w.tree.root()).map(|n| n.id());
         for c in changes(e) {
             match c {
+                Change::Unlink { link } => self.lost(*link, (cause, chain)),
+                Change::Remove { .. } if !self.held.is_empty() => {
+                    self.lost_with(w, (cause, chain));
+                }
                 Change::Create { node, .. } => {
                     self.take_up(w, *node, hours);
                     self.remember(w, *node);
@@ -653,7 +759,15 @@ impl Reacts {
                     }
                 }
                 // (a tie that nothing looks through, as an act's hold of what it is done to, is none here)
-                Change::Link { ty, ends, .. } if !self.tied.is_empty() => {
+                Change::Link { link, ty, ends, .. }
+                    if !(self.tied.is_empty() && self.ended.is_empty()) =>
+                {
+                    for thing in ends.iter().filter(|id| self.ended.contains(id)) {
+                        let t = self.things.get(thing);
+                        if t.is_some_and(|t| t.known.ends_with(ty.as_str()).next().is_some()) {
+                            self.held.insert(*link, (*thing, ty.clone()));
+                        }
+                    }
                     for (id, by) in [(ends[0], ends[1]), (ends[1], ends[0])] {
                         let looks = |t: &Thing| {
                             let mut rules = t.known.rules.iter();

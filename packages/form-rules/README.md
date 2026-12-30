@@ -303,7 +303,7 @@ format](../../docs/soul-actions/entry-format.md), "Things that begin something b
   end of a `link`), `support_changed` (a `field` of the thing it rests on, or it comes to rest on a thing where that
   field differs), `rested` and `left` (something comes to rest on it or leaves), `body_entered` and `body_left` (a
   body enters or leaves the place it is in; with `within_mm`, somebody comes that near it, `at_least` so many, or the last
-  has gone), `near_changed` (a `field` of a thing of a `kind` within `within_mm`), `gestured` (somebody that near makes a
+  has gone), `unlinked` (the last tie to it by any of its `links` has gone), `near_changed` (a `field` of a thing of a `kind` within `within_mm`), `gestured` (somebody that near makes a
   `gesture`), `due` (a `timer` one of its forms set comes due) and `world` (the world
   announces a change of `light` or `weather`, or an `hour` of its day begins). A trigger that carries a new value may filter on it
   with `is` or `not`.

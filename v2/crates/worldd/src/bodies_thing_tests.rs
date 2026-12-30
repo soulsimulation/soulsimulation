@@ -1571,6 +1571,54 @@ fn a_walk_to_a_low_thing_beside_a_wall_ends_on_the_things_side_of_it() {
     assert!(level(to.point(), middle) < 1_000, "{to:?}");
 }
 
+/// #12211: one whose Soul is away is not put through a wall. Seated with walls on every side it keeps its seat, however
+/// often it is asked; on open ground the same seat lets it go.
+#[test]
+fn i12211_one_who_is_away_keeps_a_seat_with_no_way_out_of_it() {
+    let panel = |id: &str, x: i64, z: i64, half: (i64, i64)| solid(id, (x, z), half, 2_000);
+    let walled = [
+        solid("stool", (0, 12_000), (150, 150), 450),
+        panel("north", 0, 11_550, (500, 50)),
+        panel("south", 0, 12_450, (500, 50)),
+        panel("west", -450, 12_000, (50, 500)),
+        panel("east", 450, 12_000, (50, 500)),
+    ];
+    for (more, shut) in [(&walled[..1], false), (&walled[..], true)] {
+        let (mut b, live, closed) = bench_with(more);
+        b.closed = Arc::new(closed);
+        let (walker, stool, ground) = (
+            live.nodes["walker"],
+            live.nodes["stool"],
+            live.nodes["ground"],
+        );
+        b.add_place(place_at(stool, ground, (0, 12_000)))
+            .expect("its place");
+        let now = b.runner.now;
+        b.slots
+            .restore(
+                &mut b.runner.controller,
+                walker,
+                (stool, Some(1)),
+                None,
+                None,
+                Stance::Sit,
+                now,
+            )
+            .expect("held seated in it");
+        for asked in 0..3 {
+            let started = b.stand_away(&live.tree, walker);
+            println!("#12211: walled in {shut}, asked {asked}: {started:?}");
+            for _ in 0..200 {
+                let now = b.runner.now + 50_000;
+                b.step_jointly_in(&live.tree, now, &mut sim::controller::Alone);
+                b.start_committed_in(&live.tree, Vec::new());
+            }
+            let held = b.slots.held_by(walker);
+            assert_eq!(held, shut.then_some(stool), "walled in {shut}: {asked}");
+        }
+    }
+}
+
 /// #8812: a low thing wide enough to stand on, as the ground measures it (a mat 700 by 1800 mm, 50 mm high), is walked
 /// onto as before; one narrower than a body's footprint is walked up to.
 #[test]
