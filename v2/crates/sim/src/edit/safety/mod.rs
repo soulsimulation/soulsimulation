@@ -80,7 +80,7 @@ pub(crate) use overlap::{overlaps_read, reads_in_part};
 
 use crate::activity::carry::grips::{F_GRIPS, Holds, RELEASED};
 use crate::ground::scene::{Terrain, slot_points, solids_under, within, xform_to};
-use crate::ground::{Solid, Versions, blocks, cut_round};
+use crate::ground::{Solid, Versions, blocks, cut_round, under};
 use crate::links::locks::Locks;
 use crate::links::{Building, Link};
 use crate::routes::{ALL, GroundIn, LAST_NOW, Map, Mask, Past, SWIM, Scratch, Spot, WADE};
@@ -770,17 +770,28 @@ struct Unlisted {
 
 impl Unlisted {
     /// The things whose new boxes stand in the way `way`, points in the open ground's frame, mm: so near it that a body on
-    /// it has no room, and neither stepped over nor passed under; else those nearest to it ([`ASIDE`]).
-    fn in_way(&self, way: &[[i64; 3]]) -> BTreeSet<Id> {
+    /// it has no room, and neither stepped over nor passed under; else those nearest to it ([`ASIDE`]). On the open ground,
+    /// whose plan lies at 0 ([`on_plan`]), a box is measured from the ground `tops` under it, as the cut does.
+    fn in_way(&self, way: &[[i64; 3]], tops: Option<&Terrain>) -> BTreeSet<Id> {
+        let land = |p: [i64; 3]| {
+            let h = tops.and_then(|t| t.height_at(p[0] * 1000, p[2] * 1000));
+            [p[0], h.unwrap_or(0) / 1000, p[2]]
+        };
+        // Each point, and whether it is on the plan.
         let mut points = Vec::new();
         for s in way.windows(2) {
-            let d = [0, 1, 2].map(|k| s[1][k] - s[0][k]);
+            let plan = s.iter().all(on_plan);
+            // From the ground up to a floor, or down from one: from the ground as high as it lies there.
+            let raise = |p: [i64; 3]| if !plan && on_plan(&p) { land(p) } else { p };
+            let [a, b] = [raise(s[0]), raise(s[1])];
+            let d = [0, 1, 2].map(|k| b[k] - a[k]);
             let n = ((d[0] * d[0] + d[2] * d[2]).isqrt() / ALONG).max(1);
-            points.extend((0..=n).map(|i| [0, 1, 2].map(|k| s[0][k] + d[k] * i / n)));
+            points.extend((0..=n).map(|i| ([0, 1, 2].map(|k| a[k] + d[k] * i / n), plan)));
         }
-        let stops = |b: &Solid, p: &[i64; 3], aside: i64| {
+        let stops = |b: &Solid, (p, plan): &([i64; 3], bool), aside: i64| {
             let radius = Size::Standard.radius_mm() + aside;
-            blocks(b.y0, b.y1, true, p[1] * 1000)
+            let foot = if *plan { under(b, tops) } else { p[1] * 1000 };
+            blocks(b.y0, b.y1, true, foot)
                 && cut_round(&b.ring, [p[0] * 1000, p[2] * 1000], radius)
         };
         for aside in ASIDE {
@@ -793,6 +804,12 @@ impl Unlisted {
         }
         BTreeSet::new()
     }
+}
+
+/// Whether a point of a way is on the open ground, whose map lies at 0, its plan (`crate::ground`, "Height"): a floor's has
+/// the floor's own height.
+fn on_plan(p: &[i64; 3]) -> bool {
+    p[1] == 0
 }
 
 /// Whether a box of `new` meets a body sitting or lying at `p` (the open ground's frame, µm): within its radius of the
@@ -1285,15 +1302,16 @@ impl Guard {
                 let points = found.map(|r| r.waypoints).unwrap_or_default();
                 for p in points.into_iter().chain([end]) {
                     way.push(p);
-                    let p = Vec3::new(p[0] * 1000, p[1] * 1000, p[2] * 1000);
-                    if self.out_after(ground, p, has) == Some(true) {
+                    // On a floor over ground that is out one is not out yet.
+                    let at = Vec3::new(p[0] * 1000, p[1] * 1000, p[2] * 1000);
+                    if on_plan(&p) && self.out_after(ground, at, has) == Some(true) {
                         break;
                     }
                 }
             }
             ShutOff {
                 at: Vec3::new(at[0] * 1000, at[1] * 1000, at[2] * 1000),
-                by: s.unlisted.in_way(&way),
+                by: s.unlisted.in_way(&way, s.before.tops.as_deref()),
             }
         };
         shut.into_values().map(&mut one).collect()

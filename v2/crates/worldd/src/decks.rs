@@ -777,6 +777,17 @@ fn given_boxes(
                 });
             }
             if out.is_empty() {
+                // Said once, however often it is looked at from here on.
+                for s in shut.iter().filter(|s| s.by.is_empty()) {
+                    let why = format!(
+                        "what has its kind's boxes for the first time shuts off the ground at {}, and none of it was \
+                         found in the way there: they all get them",
+                        shown(s.at)
+                    );
+                    if !open.contains(&why) {
+                        open.push(why);
+                    }
+                }
                 break guards;
             }
             if ground_looks == 0 {
@@ -787,12 +798,12 @@ fn given_boxes(
             ground_looks -= 1;
             first.retain(|f| !out.contains_key(&f.0));
             for (id, at) in out {
-                let [x, z] = [at.x, at.z].map(|v| v as f64 / 1e6);
                 open.push(format!(
-                    "{} would have its kind's boxes for the first time, and would shut off the ground at ({x:.1}, \
-                     {z:.1}) m: it stays as it was, walked through, until a Soul has taken it away from there or a \
-                     start finds another way to that ground",
-                    called(tree, id)
+                    "{} would have its kind's boxes for the first time, and would shut off the ground at {}: it stays \
+                     as it was, walked through, until a Soul has taken it away from there or a start finds another way \
+                     to that ground",
+                    called(tree, id),
+                    shown(at)
                 ));
                 left.insert(id, sim::borders::SHUTS);
             }
@@ -895,6 +906,12 @@ fn leave_open(
         stay.extend(near.into_iter().take(most).map(|id| (id, s.soul)));
     }
     stay
+}
+
+/// Where `at`, µm, is on the plan, as a world's log says it.
+fn shown(at: Vec3) -> String {
+    let [x, z] = [at.x, at.z].map(|v| v as f64 / 1e6);
+    format!("({x:.1}, {z:.1}) m")
 }
 
 /// How far the point `at`, mm, is from the box whose corners are `ring`, µm: in mm, 0 within it.

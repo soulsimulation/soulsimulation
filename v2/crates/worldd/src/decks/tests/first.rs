@@ -21,7 +21,12 @@ impl W {
     /// it that.
     fn old_one(&mut self, kind: &str, at: [i64; 2]) -> Id {
         let node = self.ids.mint().unwrap();
-        self.create(node, kind, on(self.ground, at), BTreeMap::new());
+        let land = sim::ground::scene::Terrain::of(self.live.tree(), self.ground).unwrap();
+        let mut pose = on(self.ground, at);
+        pose.position.y = land
+            .and_then(|t| t.height_at(pose.position.x, pose.position.z))
+            .unwrap_or(0);
+        self.create(node, kind, pose, BTreeMap::new());
         node
     }
 
@@ -96,9 +101,12 @@ impl W {
     }
 }
 
-/// A garden with a hedge round it that has its boxes, and one gap of 2 m in that.
-fn garden() -> (W, String, Id) {
+/// A garden with a hedge round it that has its boxes, and one gap of 2 m in that, on level land `up` mm high.
+fn garden(up: i32) -> (W, String, Id) {
     let mut w = W::new();
+    if up != 0 {
+        w.edit(vec![w.earth([-100, 36, -36, 90], up)]).unwrap();
+    }
     let clipped = w.define_as(CLIPPED.to_vec());
     let ring = w.edit(vec![w.lay(&w.hedged, &RING)]).unwrap()[&1];
     w.set(ring, F_OPENINGS, line(&[[4_000, 2_000]])).unwrap();
@@ -111,7 +119,18 @@ fn garden() -> (W, String, Id) {
 /// runs. Once there is another way in, a start gives it its box too.
 #[test]
 fn a_start_gives_no_box_that_shuts_off_ground_and_says_which_it_left() {
-    let (mut w, clipped, ring) = garden();
+    in_a_garden(0);
+}
+
+/// The same up on a hill and down in a hollow: the open ground's map lies at 0 there too, and the hedges do not.
+#[test]
+fn a_start_gives_no_box_that_shuts_off_ground_on_a_hill_or_in_a_hollow() {
+    in_a_garden(5_000);
+    in_a_garden(-5_000);
+}
+
+fn in_a_garden(up: i32) {
+    let (mut w, clipped, ring) = garden(up);
     let across = w.old_one(&clipped, GAP);
     let [clear, beside] = [[-80_000, 60_000], [-60_000, 52_000]].map(|at| w.old_one(&clipped, at));
     let (given, left, said) = w.looked(&[across, clear, beside], &[]);
@@ -146,20 +165,38 @@ fn a_start_gives_no_box_that_shuts_off_ground_and_says_which_it_left() {
 /// Two in a row across the one gap, and one across each of two gaps: whichever get their boxes, the garden is reached.
 #[test]
 fn a_start_leaves_a_way_through_several() {
-    let (mut w, clipped, _) = garden();
+    let (mut w, clipped, _) = garden(0);
     let row = [[-60_000, 55_000], GAP].map(|at| w.old_one(&clipped, at));
     let (_, left, said) = w.looked(&row, &[]);
     assert!(!left.is_empty() && said.len() == left.len(), "{said:?}");
     w.begin();
     assert!(w.way(OUTSIDE, MIDDLE).is_ok());
 
-    let (mut w, clipped, ring) = garden();
+    let (mut w, clipped, ring) = garden(0);
     let gaps = line(&[[4_000, 2_000], [20_000, 2_000]]);
     w.set(ring, F_OPENINGS, gaps).unwrap();
     let two = [GAP, [-60_000, 64_000]].map(|at| w.old_one(&clipped, at));
     w.begin();
     assert!(w.way(OUTSIDE, MIDDLE).is_ok());
     assert!(two.iter().any(|id| w.boxes(*id).is_none()));
+}
+
+/// A block at either end of a bridge that one walks under: the way off the bridge ends at one of them, not on the ground
+/// under it, so one of them stays without its box.
+#[test]
+fn a_start_leaves_a_way_off_a_bridge() {
+    let mut w = W::new();
+    let block = br#"{"format":"souls-entry/1","kind":"way:block","owner":"thing","geometry":{"bounds_mm":[2000,2000,5000],"solids_mm":[[0,0,1000,2500,0,0,2000]]}}"#;
+    let block = w.define_as(block.to_vec());
+    w.edit(vec![w.earth([-62, 40, -58, 80], -3_000)]).unwrap();
+    w.edit(vec![w.lay(&w.humped, &OVER)]).unwrap();
+    let under = w.way([-60_000, 46_000], [-60_000, 74_000]);
+    assert_eq!(under, Ok(Vec::new()), "one walks under it");
+    let two = [OVER[0], OVER[OVER.len() - 1]].map(|at| w.old_one(&block, at));
+    w.begin();
+    let without = two.iter().filter(|id| w.boxes(**id).is_none());
+    assert_eq!(without.count(), 1);
+    assert!(two.iter().any(|id| w.mark(*id) == Some(int(5))));
 }
 
 /// Whoever stands where its box would be is in its way as in anything's: it stays open until a start that finds nobody
