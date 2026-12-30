@@ -976,12 +976,7 @@ impl Activities {
 
     /// The ends of the offers `over`, each at its own node, for the entry of the yes they end with, whose `fields` name
     /// them (3).
-    fn ended_too(
-        &self,
-        tree: &Tree,
-        over: &[Id],
-        fields: &mut BTreeMap<u64, Value>,
-    ) -> Vec<Bound> {
+    fn ended_too(&self, tree: &Tree, over: &[Id], fields: &mut BTreeMap<u64, Value>) -> Vec<Bound> {
         if over.is_empty() {
             return Vec::new();
         }
