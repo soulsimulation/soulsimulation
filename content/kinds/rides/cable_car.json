@@ -110,7 +110,7 @@
     "gondola_lift": "gondola lift",
     "aerial_tramway": "aerial tramway",
     "cableway": "cableway",
-    "howto_ride": "Step into a cabin at the valley station while it waits; it carries you to the mountain station, waits there and comes back. Get off at either station."
+    "howto_ride": "Step into a cabin at the station you are by while it waits there; it carries you to the other station, waits there and comes back. Get on and off at either station."
   },
   "card": {"text":"card","category":"getting_around","synonyms":["gondola_lift","aerial_tramway","cableway"]},
   "howtos": {"ride":{"text":"howto_ride","steps":[{"form":"ride"}]}}

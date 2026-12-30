@@ -6287,7 +6287,7 @@ struct Run {
 
 impl Run {
     /// The stops where one who stands at `from` (their floor's frame, µm) gets on: those at the stand point nearest to
-    /// it across x and z, ties by the course's order; every stop for a `from` nobody knows (#12107).
+    /// it, its height too (a lift stops above itself), ties by the course's order; every stop for a `from` nobody knows (#12107).
     fn stops_by(&self, from: Option<Vec3>) -> impl Iterator<Item = usize> + '_ {
         let near = from.and_then(|from| {
             (self.stops.values())
@@ -6303,10 +6303,10 @@ impl Run {
     }
 }
 
-/// The square of the distance from `a` to `b` across x and z, µm².
+/// The square of the distance from `a` to `b`, µm².
 fn off(a: Vec3, b: Vec3) -> i128 {
     let d = |u: i64, v: i64| i128::from(u - v) * i128::from(u - v);
-    d(a.x, b.x) + d(a.z, b.z)
+    d(a.x, b.x) + d(a.y, b.y) + d(a.z, b.z)
 }
 
 /// When run `r` next stands with `left` of its stop to spare where one at `from` gets on ([`Run::stops_by`]): `now` when
