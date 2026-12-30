@@ -728,9 +728,10 @@ seats, never `stops`, which would carry the seats out through its side (#10108).
 The page draws a cabin at a seat that moves where the thing itself has nothing under the rider there: a ride whose `ground` is
 `air`, one there and back between stops more than 5 m apart, and a ring that turns over, unless the ride's def has cars of its
 own (a big wheel's gondolas); none in a cab or on a carousel's horse (#10093). A rider
-boards only at its seat's own stop, gets off at any stop within reach, and is carried on between them (a rise there is
-refused `boarding-frame-away`; a form that sits is refused before any walk while no cabin waits at its stop, saying
-when the next with a free place is back, or that no place in them is free). Where its places come to the platform one after
+boards and gets off at any stop within reach, and is carried on between them (a rise there is
+refused `boarding-frame-away`). Whoever asks is walked to the stop nearest to them (#12107); a form that sits is refused
+before any walk while no cabin waits there, saying when the next with a free place is back, or that no place in them is
+free. So a ride's forms need no field that says it is under way. Where its places come to the platform one after
 another, a form that sits is given the one that is there when its Soul is, not the one there as it is asked; a Soul whose
 place is not there yet, or has just left, waits for it at the platform, up to 4 minutes, told once in how many seconds it
 comes (#11813). What a Soul that leaves the world held on such a seat stays on the seat, rides on with it, and

@@ -31,9 +31,9 @@
 //! - **Where riders get on and off.** A station is a stop of the seat's run where its height over the floor under its
 //!   stand point (the ride's stop there across and back; the seat's own round a ring, the platform) is within the
 //!   standard body's reach ([`crate::slots::STANDARD_REACH`]); a rider stands up there at that stand point. A seat is
-//!   boarded only at a station whose stand point is its own (where a form walks its rider), and left at any. Everywhere
-//!   else the seat is aloft: nobody boards and nobody leaves (`boarding-frame-away`, `crate::slots`), and a rider is
-//!   carried on to the next such stop.
+//!   boarded and left at each of them (#12107): whoever asks for it is walked to the one nearest to them
+//!   ([`crate::slots::Slots::place_by`]). Everywhere else the seat is aloft: nobody boards and nobody leaves
+//!   (`boarding-frame-away`, `crate::slots`), and a rider is carried on to the next such stop.
 //!
 //! Integer arithmetic only (T4): the ring's 16 directions are the punts' fixed table, no platform `sin` or `cos`.
 
@@ -160,8 +160,8 @@ pub struct SeatRun {
     pub slot: u64,
     pub course: Course,
     pub stops: Vec<(usize, PlaceAt)>,
-    /// The stations where it is boarded, its own stop: across and back the one its stand point names, round a ring
-    /// every station within reach. Their places stand the rider at the registered place's stand point.
+    /// Those of its stops at its own stand point: across and back the one its place names, round a ring every one. Their
+    /// places stand the rider at the registered place's stand point.
     pub own: std::collections::BTreeSet<usize>,
     /// What a trip's end sets back ([`trip_ends`]): the same for every seat of a ride.
     pub ends: Vec<(u64, replica::encode::Value)>,

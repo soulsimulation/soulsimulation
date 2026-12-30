@@ -1345,6 +1345,19 @@ impl Bodies {
         Some(d(at.x, from.1.x) + d(at.z, from.1.z))
     }
 
+    /// Where `body` stands in the frame of the floor `thing`'s places are on, from wherever it is (indoors, seated), for
+    /// [`sim::slots::Slots::place_by`]: the stop of a ride nearest to it (#12107). None for a thing with no place.
+    pub fn stands_by(&self, body: Id, thing: Id) -> Option<Vec3> {
+        let c = &self.runner.controller;
+        self.slots.from_of(c, body, thing).or_else(|| {
+            let floor = self.slots.place(thing)?.floor;
+            let (frame, at) = self.pose(body)?;
+            let t = &self.town.tree;
+            let (f, to) = (t.handle(frame)?, t.handle(floor)?);
+            sim::ground::scene::xform_to(t, f, to).ok()?.point(at).ok()
+        })
+    }
+
     /// Where `body` is: the node of its frame (its floor, or the thing whose slot it sits in) and its position there.
     pub fn pose(&self, body: Id) -> Option<(Id, Vec3)> {
         let p = self.runner.controller.body(body)?.pose;
@@ -1543,8 +1556,8 @@ impl Bodies {
     /// out of. A climb starts at its place and goes straight away from it, so that is the place of the things the body
     /// was over nearest where the log had it (ties by thing, slot, place); held there by the place's own position
     /// (`restore`'s `was`), else, taken, another free place of that thing, named. Its next rise climbs out or is
-    /// refused by name. A place that moves with its cabin (N14) is never taken while the cabin is away from its own
-    /// stop: the body would ride off with it. With none free the body stands where it was placed, `resume-placed`,
+    /// refused by name. A place that moves with its cabin (N14) is never taken while the cabin is away from the
+    /// stop the body is by: the body would ride off with it. With none free the body stands where it was placed, `resume-placed`,
     /// and its next walk is answered from there.
     fn reseat_held(&mut self, now: Micros) {
         for (id, floor, at, build) in std::mem::take(&mut self.held_off) {
@@ -1575,7 +1588,7 @@ impl Bodies {
                         .collect::<Vec<_>>(),
                 );
                 for s in slots {
-                    if !self.slots.at_own_stop(thing, s, now) {
+                    if !self.slots.at_stop(thing, s, Some(at), now) {
                         continue;
                     }
                     if self
@@ -2215,7 +2228,10 @@ impl Bodies {
                 // A body the world glides onto its seat is measured from where it stood (P4d).
                 _ => self.slots.sit_from(body).unwrap_or(p.position),
             };
+            let from = self.slots.from_of(c, body, thing);
             for s in self.slots.places_of(thing) {
+                // (of one that moves with its cabin, at the stop the body is by: #12107)
+                let s = self.slots.place_by(thing, s.place.slot, from).unwrap_or(s);
                 let Ok(stand) = s.stand() else { continue };
                 let stand = Vec3::new(stand.x, 0, stand.z);
                 questions.push(ReachQuestion {
@@ -2462,7 +2478,11 @@ impl Bodies {
         let free = offered
             .then(|| self.slots.free(&self.runner.controller, body, node))
             .flatten()
-            .and_then(|slot| self.slots.place_in(node, slot));
+            .and_then(|slot| {
+                // (of one that moves with its cabin, at the stop nearest to the body: #12107)
+                let from = self.stands_by(body, node);
+                self.slots.place_by(node, slot, from)
+            });
         if let Some(s) = free {
             return s.stand().map(|p| Target::new(s.floor, p));
         }
@@ -3843,10 +3863,11 @@ impl Bodies {
                 out.push((id, Err(r)));
                 continue;
             }
-            // A slot whose cabin is away from its own stop is not free now (N14).
+            // A slot whose cabin is away from the stop the body is by is not free now (N14).
             let slots = &self.slots;
+            let stands = self.stands_by(body, thing);
             let slot = slots.free_unless(&self.runner.controller, body, thing, &|s| {
-                !slots.at_own_stop(thing, s, now)
+                !slots.at_stop(thing, s, stands, now)
             });
             let reach = Reached {
                 cache: &self.reached,
@@ -3984,10 +4005,12 @@ impl Bodies {
     /// #7253: sends `body` under intent `id` to the stand point of `thing`'s place `slot` (its first place when none is
     /// bound), a walk as an intent's to a point. Whether it was sent.
     fn walk_to_place(&mut self, id: Id, body: Id, thing: Id, slot: Option<u64>) -> bool {
+        let from = self.stands_by(body, thing);
         let Some((floor, to)) = self
             .slots
             .places_of(thing)
             .find(|p| slot.is_none_or(|s| p.place.slot == s))
+            .and_then(|p| self.slots.place_by(thing, p.place.slot, from))
             .and_then(|p| Some((p.floor, p.stand().ok()?)))
         else {
             return false;

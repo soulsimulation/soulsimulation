@@ -1427,13 +1427,8 @@ fn cabin_config(open: i64, planned: BTreeMap<u64, u64>, late: BTreeMap<u64, u64>
             ..at.clone()
         };
         let slot = at.place.slot;
-        b.slots.run(
-            chair(),
-            slot,
-            &course,
-            vec![(0, at), (1, there)],
-            &std::collections::BTreeSet::from([0]),
-        )?;
+        b.slots
+            .run(chair(), slot, &course, vec![(0, at), (1, there)])?;
         Ok(b)
     }));
     cfg

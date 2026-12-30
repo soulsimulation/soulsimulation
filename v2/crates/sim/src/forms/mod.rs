@@ -4896,7 +4896,9 @@ impl Forms {
                 else {
                     return self.wake(w, run, Woke::Moved(name("place-unknown")), now);
                 };
-                let place = places.slots.place_in(node, slot);
+                // (of one that moves with its cabin, at the stop the body was walked to: #12107)
+                let stands = places.slots.from_of(w.controller, body, node);
+                let place = places.slots.place_by(node, slot, stands);
                 if place.is_none() {
                     return self.wake(w, run, Woke::Moved(name("place-unknown")), now);
                 }
@@ -4940,7 +4942,7 @@ impl Forms {
                     .map(|(_, r)| r);
                 // #11813: its cabin is not at the platform: who walked there waits for it, when it comes soon.
                 let comes = matches!(&taken, Some(Err(r)) if r.name == "boarding-frame-away")
-                    .then(|| places.slots.cabin_comes(node, slot, now))
+                    .then(|| places.slots.cabin_comes(node, slot, stands, now))
                     .flatten();
                 if let Some(comes) = comes {
                     self.seat_way.insert(run, (node, slot, lie, stand));
