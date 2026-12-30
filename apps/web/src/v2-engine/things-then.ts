@@ -24,6 +24,7 @@ import { isLaid } from './laid-planks.ts';
 import { isFrame, layerDraws } from './layer-draws.ts';
 import type { Seeked } from './history-worker.ts';
 import type { NativePose, RecordedCarry } from './recorded-carry.ts';
+import { seatTurnAt } from './seat-turns.ts';
 import { same } from './source/same-record.ts';
 import type { NodeRec } from './source/source.ts';
 import { streamSnapshot } from './source/stream-scene.ts';
@@ -160,7 +161,7 @@ export function picturesOf(ids: ReadonlySet<string>, then: Nodes, now: Nodes, mo
     // what defines the kinds asked for, and one of the world's own things of each, by whose def they are drawn
     const like = new Map<string, NodeRec>(), defines: NodeRec[] = [];
     for (const nodes of [then, now]) for (const n of nodes.values()) {
-      if (n.defines) { if (kinds.has(plain(n.defines))) defines.push(n); } else if (nodes === now && n.origin && !n.origin.includes('/') && kinds.has(plain(n.kind)) && model.entities.has(n.origin)) like.set(plain(n.kind), n);
+      if (n.defines) { if (kinds.has(plain(n.defines))) defines.push(n); } else if (nodes === now && there(then.get(n.id)) && n.origin && !n.origin.includes('/') && kinds.has(plain(n.kind)) && model.entities.has(n.origin)) like.set(plain(n.kind), n);
     }
     if (shapeOf) for (const kind of new Set([...made].map((id) => then.get(id)!.kind))) if (!defines.some((n) => plain(n.defines!) === plain(kind) && n.entry?.length)) { const d = shapeOf(kind) as NodeRec | null; if (d) defines.push(d); }
     // #11518: a deck laid along a line is drawn as its planks (#11070), which are the floor the world laid under it then
@@ -282,7 +283,7 @@ export class ThingsPast {
       // what moves in the window (a cart pushed along) is where its steps have it; a load is where its hands do
       const recorded = from && from === s.from ? from.parts.recorded : null;
       const pose = t.pose && (loads[id] ?? (recorded?.hasSamples(t.node) ? recorded.pose(t.node, us) : null) ?? (t.way ? wayOf(s.then, t, us, (from ?? s.from).way) : null) ?? t.pose), { made, e } = s.made.get(id) ?? {};
-      if (pose) made?.at?.(us);
+      if (pose) { made?.at?.(us); made?.ring?.(seatTurnAt(id, us)); } // #12178: a ride goes round with its riders of then
       if (t.state && pose && !made && host.draws(id)) { if (!t.still) out[id] = { pose }; continue; } // no picture of it then: today's stays
       if (t.same && pose && host.draws(id)) out[id] = { pose };
       else { out[id] = { pose: null }; if (pose && made) out[`${id}@then`] = { pose: made.object.userData.laid ? { p: [0, 0, 0], q: [1, 0, 0, 0] } : pose, made, ...(e ? { e } : {}), ...(t.still ? { inPlaceOf: id } : {}) }; }

@@ -3,6 +3,7 @@ import { heldMeshBounds, type HeldPicture } from '../../../mars/viewer/app/engin
 import { holdOf } from '../../../mars/viewer/app/engine-view/held-hold.ts';
 import { heldKindOf, entityId, isBox, type HeldKind } from './v2-engine/held-kind.ts';
 import { kindEntriesGeneration } from './v2-engine/kind-entries.ts';
+import type { SeatTurn } from './v2-engine/seat-turns.ts';
 import type { Made, PastThings } from './v2-engine/history-feed.ts';
 import {handActuatorFrame,knockContacts,opPoint,HAND_REACH_SECONDS,LOCK_TURN_SECONDS,type HandActuatorMotion} from '../../../mars/viewer/engine/social/hand-motion.ts';
 import {lockPose, paletteTint, applyLook, looksNow, keptAwake} from './gen-mesh/vocab-look.ts';
@@ -1197,12 +1198,14 @@ export class WorldEntityLayer {
     const c=def.components,runs=hasMotion(def)&&(hasFlames(def)||!hasMotion({...def,components:{...c,light:undefined,lights:undefined,spin:undefined}} as StoredDef));
     // of one that moves otherwise (a car) its lamps alone: lit as they were then (#11079)
     const step=runs?(t:number)=>animate(object,e,def,t,{y:0,yaw:0}):c.light||c.lights?(t:number)=>syncLightGlow(object,e,def,m,t):undefined;step?.(this.now/1000);
+    // #12178: a ring whose seats the world moves goes round with them; of one that moves otherwise too (`runs` is false) its ring alone
+    const ring=c.spin&&((t:SeatTurn|null)=>{object.userData.seatTurn=t??undefined;if(t&&!runs&&!object.userData.tick)animate(object,e,{...def,components:{spin:c.spin}} as StoredDef,0,{y:0,yaw:0});});
     weather(object,e,e.s??1);
     this.retainGeometry(object);
     // what it gave off then, in puffs of its own time; only while the picture stands in the scene
     const gave=(def as GivesOffDef).gives_off?`then ${this.picturesThen++}`:null;if(gave)this.givesOff().put(gave,def as GivesOffDef,e.state,()=>{for(let o:THREE.Object3D|null=object;o;o=o.parent)if(o===this.thingsGroup)return object;return null;},object,e.id);
     const stand=new THREE.Group();stand.name=object.name;stand.userData.laid=!!meshFor(def)?.world;stand.add(object);
-    return{object:stand,...(step?{step}:{}),...(then?{at:(us:number)=>{for(const f of then.place)f(us);}}:{}),dispose:()=>{stand.removeFromParent();if(gave)this.givenOff?.drop(gave);disposeObject(object);
+    return{object:stand,...(step?{step}:{}),...(ring?{ring}:{}),...(then?{at:(us:number)=>{for(const f of then.place)f(us);}}:{}),dispose:()=>{stand.removeFromParent();if(gave)this.givenOff?.drop(gave);disposeObject(object);
       if(!this.ring)object.traverse(o=>{const g=(o as THREE.Mesh).geometry;if(g)this.loose.add(g);});
       stand.remove(object);this.releaseGeometry(object);}};
   }

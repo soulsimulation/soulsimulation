@@ -345,3 +345,13 @@ test('#11518: a pier laid, taken away and another laid: each moment has the plan
   assert.deepEqual(at(6e6), { [eid('b')]: { pose: null } }, 'between the two: none');
   assert.deepEqual([at(9e6), past.at(null, host, null), pictures.length], [{}, {}, 1], 'then today\'s own');
 });
+
+test('#12178: a thing a creator placed is drawn like the world\'s own of its kind only where that one stood then; one taken away and back since does not lend its look', () => {
+  const placed = node('new', 'eden:carousel@1', [0, 0, 0]), own = node('old', 'eden:carousel@1', [0, 0, 0], { origin: 'round' });
+  const model = new WorldModel({ constants: { ground: 'land' }, seed: 'then' });
+  model.entities.set('round', { id: 'round', def: 'mine-round@1', in: { parent: 'world' }, p: [0, 0], r: 0 } as never);
+  const def = (then: ReturnType<typeof world>) => picturesOf(new Set(['new']), then, world(own), model as never).get(entityId('new'))?.e.def;
+  assert.equal(def(world(placed, own)), 'mine-round@1', 'both stood there');
+  assert.equal(def(world(placed)), 'core-carousel@1', 'the world\'s own was away then: as the library has it');
+  assert.equal(def(world(placed, { ...own, gone: true } as never)), 'core-carousel@1', 'or out of the world for that time');
+});
