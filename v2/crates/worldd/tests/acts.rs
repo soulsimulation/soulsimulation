@@ -2227,6 +2227,8 @@ mod seated_hearing;
 mod shipped_hatch;
 #[path = "acts/sloped_ground.rs"]
 mod sloped_ground;
+#[path = "acts/small_room.rs"]
+mod small_room;
 #[path = "acts/spoken_as_one_rises.rs"]
 mod spoken_as_one_rises;
 #[path = "acts/stand_covered.rs"]
