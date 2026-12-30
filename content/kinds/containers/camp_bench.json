@@ -2,8 +2,12 @@
   "format": "souls-entry/1",
   "kind": "eden:camp_bench",
   "owner": "thing",
-  "state": {},
+  "state": {
+    "carry_crew": { "n": 29, "type": "int", "unit": "count", "default": 2, "audience": { "rule": "everyone" } }
+  },
   "points": {
+    "grip_left": { "role": "grip", "at_mm": [-785, 440, 0], "hand_offsets_mm": [[0, 0, -160], [0, 0, 160]] },
+    "grip_right": { "role": "grip", "at_mm": [785, 440, 0], "hand_offsets_mm": [[0, 0, -160], [0, 0, 160]] },
     "front_left": {
       "role": "stand",
       "at_mm": [
@@ -368,7 +372,7 @@
     }
   },
   "text": {
-    "card": "A two-seat camp bench carried in both hands; set it down and sit.",
+    "card": "A two-seat camp bench, carried by one or by two; set it down and sit.",
     "seating": "seating",
     "camping": "camping"
   },

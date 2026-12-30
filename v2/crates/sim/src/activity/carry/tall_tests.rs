@@ -539,9 +539,9 @@ fn a_lift_whose_advice_fails_keeps_its_refusal() {
     );
 }
 
-/// The loads the library has, 43: the 31 before #8885, the nine tall kinds, the camp's lectern (#11683), and the bench
-/// seat and the sofa, which one alone moves too (#12181). A kind that newly reads as a load is a decision, so it is
-/// added here by name.
+/// The loads the library has, 47: the 31 before #8885, the nine tall kinds, the camp's lectern (#11683), and the six
+/// that one alone moves too: benches, tables, a desk, a sofa (#12181). A kind that newly reads as a load is a decision,
+/// so it is added here by name.
 const LOADS: &[&str] = &[
     "eden:arcade_cabinet",
     "eden:bed",
@@ -550,9 +550,12 @@ const LOADS: &[&str] = &[
     "eden:bookcase",
     "eden:bookshelf",
     "eden:bunk",
+    "eden:camp_bench",
     "eden:camp_lectern",
+    "eden:camp_table",
     "eden:canoe",
     "eden:conference_question",
+    "eden:desk",
     "eden:fridge",
     "eden:gravel_sieve",
     "eden:log",
@@ -569,6 +572,7 @@ const LOADS: &[&str] = &[
     "eden:screen",
     "eden:shop_shelving",
     "eden:sofa",
+    "eden:table",
     "eden:wall_board",
     "eden:wardrobe",
     "eden:workbench",
