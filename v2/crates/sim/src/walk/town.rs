@@ -4743,7 +4743,8 @@ fn in_passage_by(
 /// [`CLEAR`] of a doorway's end on `node`, on the room's side of that end (not between its ends), off every link's
 /// line and off every end but a doorway's (#5003's Eden audit). A cottage kitchen whose table, chairs and counter leave floor
 /// only by its doorway has every place there; a body walking to act at a thing for a moment may stand there when it
-/// reaches no place clear of every passage ([`crate::spots::within`]). The spot tables never give one.
+/// reaches no place clear of every passage ([`crate::spots::within`]). The spot tables give one only in a room with no
+/// other floor to stand on (#12085).
 pub fn in_mouth_indexed(
     buildings: &[Building],
     passages: &Passages,

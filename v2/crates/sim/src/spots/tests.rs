@@ -1561,7 +1561,7 @@ fn a_thing_whose_room_has_floor_only_by_its_doorway_is_acted_at_from_the_doorway
     let mut g = Kitchen { room: true };
     let p = within_footprint(&mut g, t, &ring, false, REACH, from).expect("a place");
     assert!(!g.passage(node(), p), "clear of the doorway: {p:?}");
-    // The spot tables never give a mouth: a plain walk there is granted a place clear of every passage.
+    // The spot tables give no mouth while there is a place: a plain walk there is granted one clear of every passage.
     let mut g = Kitchen { room: false };
     let mut spots = Spots::new();
     let ask = Ask {
@@ -1575,6 +1575,90 @@ fn a_thing_whose_room_has_floor_only_by_its_doorway_is_acted_at_from_the_doorway
     spots.write(&mut g, &[ask], 0).unwrap();
     let granted = spots.of(node(), &t).expect("answered").expect("granted");
     assert!(!g.passage(node(), granted), "{granted:?}");
+}
+
+/// A room 8 m by 4 m round the origin, floor to stand on only in the strips `free` (x and z, least and most, µm), of which
+/// those nearer its west end than a metre are a doorway's mouth. All else is open ground out of the room.
+struct Full {
+    free: Vec<[i64; 4]>,
+}
+
+const IN: [i64; 2] = [4_000_000, 2_000_000];
+
+impl Ground for Full {
+    fn stand(&self, _: Id, p: Vec3) -> Option<(Vec3, Vec3)> {
+        let free = |r: &[i64; 4]| p.x >= r[0] && p.z >= r[1] && p.x <= r[2] && p.z <= r[3];
+        (self.room(node(), p).is_none() || self.free.iter().any(free)).then_some((p, p))
+    }
+    fn passage(&self, _: Id, p: Vec3) -> bool {
+        self.room(node(), p).is_some() && p.x < 1_000_000 - IN[0]
+    }
+    fn mouth(&self, n: Id, p: Vec3) -> bool {
+        self.passage(n, p)
+    }
+    fn walls(&self, _: Id, _: Vec3, _: i64) -> Vec<[[i64; 2]; 4]> {
+        // The room's own, and a cupboard in it between its middle and its east end.
+        let wall = |x: i64, z: i64, hx: i64, hz: i64| box_ring(hx, hz).map(|p| [p.x + x, p.z + z]);
+        vec![
+            wall(2_000_000, 0, 100_000, 1_000_000),
+            wall(0, IN[1] + 100_000, IN[0], 50_000),
+            wall(0, -IN[1] - 100_000, IN[0], 50_000),
+            wall(IN[0] + 100_000, 0, 50_000, IN[1]),
+            wall(-IN[0] - 100_000, 0, 50_000, IN[1]),
+        ]
+    }
+    fn room(&self, _: Id, p: Vec3) -> Option<Id> {
+        (p.x.abs() <= IN[0] && p.z.abs() <= IN[1]).then(node)
+    }
+    fn walk(&mut self, _: Id, a: Vec3, _: Id, b: Vec3) -> Option<i64> {
+        Some(flat(a, b))
+    }
+}
+
+/// #12085: a room's only free floor is a strip 0.1 m wide at its end, behind a cupboard; then one by its doorway alone. A
+/// walk to its middle ends there, by the doorway only where there is no other; with neither, none is in the room.
+#[test]
+fn a_room_is_entered_where_a_body_can_stand_in_it_at_all() {
+    let (east, mouth) = (
+        [3_450_000, -300_000, 3_550_000, 300_000],
+        [-3_550_000, -300_000, -3_450_000, 300_000],
+    );
+    let sent = |free: &[[i64; 4]], many: u64| {
+        let mut g = Full {
+            free: free.to_vec(),
+        };
+        let mut spots = Spots::new();
+        let id = |n| Id::new(replica::ids::Scope([0x85; 16]), n).unwrap();
+        let asks: Vec<Ask> = (1..=many)
+            .map(|n| Ask {
+                who: id(n),
+                order: id(n + 100),
+                node: node(),
+                from: Vec3::new(-9_000_000, 0, 0),
+                target: target(0),
+                carried: false,
+            })
+            .collect();
+        for _ in 0..many {
+            spots.write(&mut g, &asks, 0).unwrap();
+        }
+        let got = asks.iter().map(|a| spots.granted(a.who, &target(0)));
+        got.map(|a| a.expect("answered").expect("granted"))
+            .collect::<Vec<_>>()
+    };
+    let inside = |p: Vec3| p.x.abs() <= IN[0] && p.z.abs() <= IN[1];
+    for free in [&[east][..], &[mouth, east]] {
+        let p = sent(free, 1)[0];
+        assert!(inside(p.at) && p.at.x > 0 && !p.behind, "{p:?}");
+    }
+    let p = sent(&[mouth], 1)[0];
+    assert!(inside(p.at) && !p.behind, "{p:?}");
+    let p = sent(&[], 1)[0];
+    assert!(!inside(p.at), "{p:?}");
+    // The strip takes two; the third does not stop in the doorway for the crowd's sake.
+    let all = sent(&[mouth, east], 3);
+    let by_the_door = all.iter().filter(|p| inside(p.at) && p.at.x < 0);
+    assert_eq!(by_the_door.count(), 0, "{all:?}");
 }
 
 /// world-memory-growth: Souls walking about for ten minutes of world time keep only the tables of the last minute and
