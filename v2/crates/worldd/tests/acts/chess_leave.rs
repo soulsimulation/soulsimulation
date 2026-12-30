@@ -397,18 +397,22 @@ fn i12211_a_player_who_is_away_gives_the_seat_back_and_finds_the_game_again() {
         assert!(seated.contains(&(w1(), table())), "in its seat: {seated:?}");
     }
     assert_eq!(sides(&initial, &store), (true, true, 32, playing()));
-    // Away for most of it, and the world starts again: the whole time begins anew.
+    // Away for most of it, and the world starts again: the whole time begins anew. Meanwhile black gets up and sits down
+    // again: the game stays, and a lockstep world, which goes on from its last record, goes on from then.
     tell(&world, vec![(w1(), false)], false);
-    t = run_to(&world, t + GONE_TICKS - 400, None).1;
-    // A lockstep world goes on from the last tick it logged, and quiet ticks are not logged: a word that is, as it stops.
-    tell(&world, vec![(w2(), true)], false);
-    t = run_to(&world, t + 1, None).1;
+    t = run_to(&world, t + GONE_TICKS - 1_000, None).1;
+    for (n, form) in [(2, "eden:leave_black"), (3, "eden:play_black")] {
+        let (done, at, _) = at_table(&world, w2(), n, form, t, 400);
+        assert!(matches!(done, Some(Ok(_))), "{form}: {done:?}");
+        t = at;
+    }
+    assert_eq!(sides(&initial, &store), (true, true, 32, playing()));
     world.stop();
     let (world, store, initial) = chess_world(store);
     tell(&world, vec![(w1(), false), (w2(), true)], true);
-    t = run_to(&world, t + GONE_TICKS - 50, None).1;
+    t = run_to(&world, t + GONE_TICKS - 450, None).1;
     assert_eq!(sides(&initial, &store), (true, true, 32, playing()));
-    let (_, at, seated) = run_to(&world, t + 250, None);
+    let (_, at, seated) = run_to(&world, t + 650, None);
     t = at;
     assert!(
         seated.contains(&(w2(), table())) && !seated.iter().any(|s| s.0 == w1()),
