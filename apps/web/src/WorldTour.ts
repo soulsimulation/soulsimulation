@@ -196,9 +196,11 @@ export class WorldTour {
       }
       // The authored view itself is clear: a gentle push along its sightline is always safe.
       const fallback = makeMove(view, 'push', view.dull ? DULL_S : 14, 1);
-      if (this.safe(fallback, ctx) || attempt === 5) return fallback;
+      if (this.safe(fallback, ctx)) return fallback;
     }
-    return makeMove(this.views[0], 'push', 14, 1);
+    // (#12239: none of those tried: the one seen longest ago whose own push is safe, before one that isn't)
+    const pushes = [...this.views].sort((a, b) => this.recentViews.lastIndexOf(a.id) - this.recentViews.lastIndexOf(b.id)).map(v => makeMove(v, 'push', v.dull ? DULL_S : 14, 1));
+    return pushes.find(m => this.safe(m, ctx)) ?? pushes[0];
   }
   /** The tour's pose at `now` (seconds). Starts a new move when the last one has run its course. */
   pose(now: number, ctx: TourContext): TourPose & { id: string; cut: boolean } {

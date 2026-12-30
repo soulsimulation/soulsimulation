@@ -881,13 +881,13 @@ export class WorldBroadcast {
         out = film();
       }
       // (#10945: a cut to a picture with something right before the lens isn't shown: from another place at once, twice at most)
-      // (#12239: nor is somebody asleep whom the picture doesn't show, as a rider isn't: they stay where they are, and so does what hides them)
+      // (#12239: nor is somebody asleep whom the picture doesn't show, as a rider isn't: they stay where they are, and so does what hides them or stands before them)
       const rides = choice.key.startsWith('ride:'), seen = rides || this.souls?.get(focus) === true;
       for (let n = 0, was: Vec3 | null = null; n < 2 && out && out !== 'reject' && 'pose' in out && out.pose.cut; n++) {
         const q = out.pose; if (!seen && was && Math.hypot(q.eye[0] - was[0], q.eye[1] - was[1], q.eye[2] - was[2]) < 1) break;
         const why = this.blocked(q, out.souls.length ? out.souls : [out.lead], frame, aspect, wallSeconds, renderRoots, seen); if (!why) break;
         // (nor one of a rider nobody sees: from no other place either, and the ride isn't shown for a while)
-        if (why === 'hidden' && n) { broadcastLog('shut', choice.key); this.lost(focus, wallSeconds); out = 'reject'; break; }
+        if (n && (why === 'hidden' || !rides && seen)) { broadcastLog('shut', choice.key); this.lost(focus, wallSeconds); out = 'reject'; break; }
         broadcastLog('blocked', choice.key); was = [q.eye[0], q.eye[1], q.eye[2]]; this.stage.screen(choice.focus, was, wallSeconds + EMPTY.rest); this.stage.leave(); out = film();
       }
       if (out === 'reject' && on()) { broadcastLog('reject', choice.key); scenes!.elsewhere(wallSeconds); }
