@@ -341,7 +341,8 @@ export const WEIGHTS = { seen: 3, lasts: 3, free: 1, near: 2.5, pref: 3.2 };
 export type Distrust = { x: number; y: number; z: number; r: number; until: number };
 
 const eye: Vec3 = [0, 0, 0], rose = [0, 0, 0];
-const TERMS = ['face', 'level', 'size', 'fits', 'back', 'thing', 'variety', 'dir', 'company'] as const;
+/** What `judge` answers without `whole` for a shot that fails now: only that is asked of it. One for all: a decision turns down hundreds. */
+const FAILS: Readonly<Verdict> = { ok: false, score: 0, quality: 0, now: 0, blocked: false, lasts: 0, clears: Infinity, parts: { seen: 0, lasts: 0, free: 0, near: 0, pref: 0 } };
 /** #5389: how much a shot near the viewer's hand gains, in score and quality, and how near counts: a bearing within
  *  `az` of the hand's and a distance within a factor of `dist` (both fall to nothing there). The gain is larger than
  *  any margin a better shot needs, so the hand's shot is kept while it works, and one near it is taken when it fails. */
@@ -426,7 +427,7 @@ export function judge(space: Space, s: Subject, shot: Shot, from: Vec3 | null, t
       if (close && v < 1) { v = 0; good = false; }
     }
     if (i === 0) { now = v; okNow = good && v >= 0.5; }
-    if (i === 0 && !okNow && !whole) return { ok: false, score: 0, quality: 0, now, blocked: false, lasts: 0, clears: Infinity, parts: { seen: 0, lasts: 0, free: 0, near: 0, pref: 0 } };
+    if (i === 0 && !okNow && !whole) return FAILS;
     else if (!okNow && v >= 0.5 && good && clears === Infinity) clears = at;
     // (C17: a thing that only crosses the line for a moment is no failure of the shot. A sight line cut at one of the
     // near samples (or two: the map draws a post half a metre wide) and clear again after is a post or a trunk going
@@ -512,10 +513,10 @@ export function judge(space: Space, s: Subject, shot: Shot, from: Vec3 | null, t
     }
     company = sum / w;
   }
-  const terms = { face, level, size, fits, back, thing, variety, dir, company };
-  let prefScore = 0, weight = 0;
-  for (const k of TERMS) { const v = terms[k]; if (v === null) continue; const w = k === 'face' ? faceW : k === 'thing' ? thingW : profile[k]; prefScore += w * v; weight += w; }
-  prefScore /= weight || 1;
+  // (a term that has nothing to say, null, counts nothing and weighs nothing)
+  const some = (v: number | null, w: number) => v === null ? 0 : w, { level: lw, size: sw, fits: fw } = profile, bw = some(back, profile.back), tw = some(thing, thingW), vw = some(variety, profile.variety), dw = some(dir, profile.dir), cw = some(company, profile.company);
+  let prefScore = faceW * face + lw * level + sw * size + fw * fits + bw * back! + tw * thing! + vw * variety! + dw * dir! + cw * company!;
+  prefScore /= faceW + lw + sw + fw + bw + tw + vw + dw + cw || 1;
   // the seeded tie-break: of two mirror shots, the favourite side's
   if (ctx.favour) prefScore = Math.min(1, prefScore + 0.01 * (Math.sin(wrap(bearing - s.front)) * ctx.favour > 0 ? 1 : 0));
   const near = from ? 1 - Math.min(1, Math.hypot(eye[0] - from[0], eye[1] - from[1], eye[2] - from[2]) / (2.5 * shot.dist)) : 0.5;
@@ -525,5 +526,5 @@ export function judge(space: Space, s: Subject, shot: Shot, from: Vec3 | null, t
   // (#5389: the viewer's hand, in Follow: a shot near it is ranked highest)
   const lean = ctx.hand ? HAND.gain * nearHand(s, ctx.hand, bearing, flat) : 0;
   const quality = (w.seen * parts.seen + w.lasts * parts.lasts + w.free * parts.free + w.pref * parts.pref) / sum + lean;
-  return { ok: okNow, score: (quality * sum + w.near * near) / (sum + w.near), quality, now, blocked, lasts, clears, parts, terms };
+  return { ok: okNow, score: (quality * sum + w.near * near) / (sum + w.near), quality, now, blocked, lasts, clears, parts, terms: whole ? { face, level, size, fits, back, thing, variety, dir, company } : undefined };
 }

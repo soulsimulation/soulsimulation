@@ -208,7 +208,7 @@ node tools/camera-reel/sheet.mjs --run .local/camera-reel/runs/<stamp> --scene w
   nothing is encoded while the world runs. The steps run on the recording's clock; at `length_s` every Soul gets
   `stop` and the takes end. A world that does not start is tried once more; if it still does not, its
   scenes are reported not staged and the run goes on. The launcher waits up to 9 minutes for a world's page shell
-  (`shellWaitMs`, its own default 90 s), as Eden 2026 is slow to start on a busy machine. One world at a time, fake
+  (`shellWaitMs`, its own default 90 s), as Eden is slow to start on a busy machine. One world at a time, fake
   minds, ports from `--port` (default 7440) to 19 above it.
 - **Aligned frame by frame on the world tick.** Every page is opened with `?camera-log=1`; `take.mjs` drains the
   page's camera log (`window.__soulsCameraLog`, C03) every 20 s and at the end into `<variant>.camera-log.json` (with

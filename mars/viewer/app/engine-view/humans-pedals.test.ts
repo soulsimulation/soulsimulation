@@ -6,7 +6,7 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { CHARACTER_WIRE, CHARACTER_CLIPS } from './character-wire.ts';
 import { templateFromGltf, type Template } from './people.ts';
-import { HumanViews, setHumanGround, type SampledHuman } from './humans.ts';
+import { HumanViews, bikesReady, setHumanGround, type SampledHuman } from './humans.ts';
 import { pedallingFeet } from './recorded-games.ts';
 import { CRANK_TURN_M, crankTurn, goneAt } from './way-gone.ts';
 
@@ -87,4 +87,19 @@ test('#10414: a rider of any body and size has its feet on the pedals or as near
       assert.ok(step < 0.03 && jerk < 0.07, `${who}: no step on the way round (${step}), nor getting on and off (${jerk})`);
     } finally { views.clear(); }
   } } finally { setHumanGround(null); }
+});
+
+test("#11938: an old recording's bicycle is fetched as somebody rides one: until then the rider is drawn at the same height without it", async () => {
+  setHumanGround(() => 0);
+  const views = new HumanViews(); views.setTemplates([await template('casual', 1.75)]);
+  try {
+    const draw = (activity: string, t: number) => { views.setFrame([{ id: 'rider', p: [0, 0, t], yaw: Math.PI / 2, walk: 0, walkDist: t, activity }], t); views.render(1); return views.bodyObject('rider')!; };
+    const crank = () => { let on: THREE.Object3D | undefined; views.group.traverse((o) => { if (o.name === 'crank' && o.parent!.visible) on = o; }); return on; };
+    const hips = (h: THREE.Object3D) => joints(h, 'L')[0].y;
+    const before = hips(draw('cycle', 9)); assert.equal(crank(), undefined); assert.ok(before > .7 && before < 1.1, `sits ${before} m up`);
+    await bikesReady();
+    const h = draw('cycle', 9); assert.ok(crank(), 'the bicycle is under the rider'); assert.ok(Math.abs(hips(h) - before) < .02, 'who sits no higher than before');
+    const [, , l] = joints(h, 'L'), [, , r] = joints(h, 'R'); assert.ok(Math.abs(l.y - r.y) > .05 || Math.abs(l.z - r.z) > .05, 'a foot on each pedal');
+    draw('idle', 20); assert.equal(crank(), undefined, 'and gone after the ride');
+  } finally { views.clear(); }
 });

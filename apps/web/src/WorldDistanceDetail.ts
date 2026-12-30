@@ -207,6 +207,11 @@ export class WorldDistanceDetail{
   for(let i=0;i<this.noShadowCount;i++){noShadow[i]!.castShadow=true;noShadow[i]=null;}
   this.hiddenCount=0;this.noShadowCount=0;
  }
+ /** Between `apply` and `restore`: all drawn and casting again until the function that comes back is called, for a shadow map that outlasts this picture (#11785). */
+ uncover():()=>void{
+  const set=(on:boolean)=>{for(let i=0;i<this.hiddenCount;i++)this.hidden[i]!.visible=on;for(let i=0;i<this.noShadowCount;i++)this.noShadow[i]!.castShadow=on;};
+  set(true);return()=>set(false);
+ }
  private release(){
   this.root?.traverse(o=>o.removeEventListener('childadded',this.onChild));this.root=null;
   this.loose=[];this.still=[];this.bodies=[];this.known=new WeakMap();this.knownBodies=new WeakMap();this.ancestors=new WeakMap();this.arrived.clear();this.toVisit=[];this.all=true;

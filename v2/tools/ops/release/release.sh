@@ -239,7 +239,7 @@ artifact() { entries "$1" | awk -v n="$2" '$1 == n {print $2}'; }
 # its own head, which needs every v2 leg its paths select, and the queue's run checks that the combined code
 # compiles. Main's own push run is often cancelled by the next merge, and runs no leg its paths do not select.
 checks() {
-  local sha=$1 doc=${RELEASE_DOC:-$(dirname "$0")/../../../docs/release.md} names passed n queued missing=()
+  local sha=$1 doc=${RELEASE_DOC:-$(dirname "$0")/../../../docs/release.md} names passed n queued counted='' missing=()
   [[ $sha =~ ^[0-9a-f]{40}$ ]] || die "checks <full 40-hex sha>"
   names=$(sed -n '/<!-- release-checks -->/,/<!-- \/release-checks -->/s/^- `\([^`]*\)`.*/\1/p' "$doc")
   [ -n "$names" ] || die "no checks listed in $doc"
@@ -248,8 +248,9 @@ checks() {
   queued=$(gh api "repos/${GITHUB_REPOSITORY:?}/actions/runs?head_sha=$sha&event=merge_group&per_page=100" --jq \
     '[.workflow_runs[] | select(.name == "ci" and .conclusion == "success")] | length')
   if [ "${queued:-0}" -gt 0 ]; then
-    echo "checks: the merge queue's ci run passed at ${sha:0:12}, so ci-ok and the v2 legs count as passed"
-    passed=$(printf '%s\n' "$passed" "$(grep -xE 'ci-ok|v2-.+' <<< "$names")" | sort -u)
+    counted=$(grep -xE 'ci-ok|v2-.+' <<< "$names" | grep -vxF -- "$passed" || true)
+    echo "checks: the merge queue's ci run passed at ${sha:0:12}: that proves the combined code compiles, not that a v2 test passes on it"
+    passed=$(printf '%s\n' "$passed" "$counted" | sort -u)
   fi
   while IFS= read -r n; do
     grep -qxF -- "$n" <<< "$passed" || missing+=("$n")
@@ -258,7 +259,9 @@ checks() {
     for n in "${missing[@]}"; do echo "refused: release.missing-check: $n has not passed at ${sha:0:12}"; done
     exit 3
   fi
-  echo "checks: every listed check passed at ${sha:0:12}: $(tr '\n' ' ' <<< "$names")"
+  # one line, the last: release.yml's summary shows only that one
+  [ -z "$counted" ] || counted="; only counted by the merge queue's run, their tests not run at this commit (a full ci run there runs them): $(tr '\n' ' ' <<< "$counted")"
+  echo "checks: every listed check passed or counts at ${sha:0:12}: $(tr '\n' ' ' <<< "$names")$counted"
 }
 
 # launcher_bundle <bundle> <sha> <version> <cargo release dir>: launcher/ with its files.json, in manifest.json's form
