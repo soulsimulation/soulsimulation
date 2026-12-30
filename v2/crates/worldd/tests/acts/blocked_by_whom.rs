@@ -340,7 +340,10 @@ fn in_corner() -> [(Id, Vec3); 3] {
 fn way_in() -> [Vec3; 3] {
     [off(414, 1_805), off(256, 1_111), off(93, 1_111)]
 }
-fn cornered_by(walls: &[[i64; 4]], who: &[(Id, Vec3)]) -> Result<Bodies, replica::effects::Refusal> {
+fn cornered_by(
+    walls: &[[i64; 4]],
+    who: &[(Id, Vec3)],
+) -> Result<Bodies, replica::effects::Refusal> {
     standing(town_walled(corner(), walls), who, &[w2(), id(60)])
 }
 fn cornered() -> Bodies {
@@ -602,9 +605,10 @@ fn places_after(store: &Mem, who: Id, after: u64) -> Vec<Vec3> {
             continue;
         }
         let part = Part::read(&record).unwrap();
-        let (Some(Value::Uint(tick)), Some(Value::Array(rows))) =
-            (part.rest.get(&answers::TICK), part.rest.get(&answers::BODIES))
-        else {
+        let (Some(Value::Uint(tick)), Some(Value::Array(rows))) = (
+            part.rest.get(&answers::TICK),
+            part.rest.get(&answers::BODIES),
+        ) else {
             continue;
         };
         let rows = rows.iter().filter_map(worldd::bodies::read_row);
@@ -631,12 +635,21 @@ fn i12038_who_was_on_its_way_round_a_corner_goes_on_round_it_after_a_start() {
     run_to(&run, 200);
     let asks = asks_by_tick(&run.store);
     let round = |a: &sim::unstick::Asks| a.values().any(|a| a.way.len() > 1);
-    let before: Vec<u64> = (0..200).filter(|&t| round(&asks_at(&run.store, t))).collect();
+    let before: Vec<u64> = (0..200)
+        .filter(|&t| round(&asks_at(&run.store, t)))
+        .collect();
     let whole = run.store.clone();
     run.stop();
-    println!("#12038 before the corner in ticks {before:?}, {} changes", asks.len());
+    println!(
+        "#12038 before the corner in ticks {before:?}, {} changes",
+        asks.len()
+    );
     assert!(before.len() >= 3, "{before:?}");
-    let stops = [before[0], before[before.len() / 2], before[before.len() - 1]];
+    let stops = [
+        before[0],
+        before[before.len() / 2],
+        before[before.len() - 1],
+    ];
     for (stop, kept, wall) in stops
         .into_iter()
         .flat_map(|k| [(k, false, false), (k, true, false), (k, false, true)])
@@ -644,7 +657,7 @@ fn i12038_who_was_on_its_way_round_a_corner_goes_on_round_it_after_a_start() {
         let dir = std::env::temp_dir().join(format!("i12038-round-{stop}-{}", std::process::id()));
         let checkpoints = kept.then(|| dir.clone());
         let run = corner_on(Mem::with(Vec::new()), checkpoints.clone(), as_it_was);
-        run_to(&run, stop);
+        run_to(&run, stop as i64);
         let bytes = run.store.0.lock().unwrap().bytes.clone();
         let store = if kept {
             run.store.clone()
