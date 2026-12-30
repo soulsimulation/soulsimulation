@@ -80,6 +80,12 @@ test('a time that jumps or goes back begins anew, with the feet where the pose h
   for (const t of [.1, 5]) assert.deepEqual(stepRound(s, 1, t, true, [1, -1]).off, [0, 0]);
 });
 
+test('who stands in a basket that turns takes no step: the floor goes round with them', async () => {
+  const [on, off] = [await turned('masc', 90, () => ({ activity: 'ride' })), await turned('masc', 90)], from = (p: Picture, i: number) => p.feet[i].clone().sub(p.hips).applyAxisAngle(new THREE.Vector3(0, 1, 0), p.yaw);
+  const drift = (all: Picture[]) => Math.max(...all.flatMap((p) => [0, 1].map((i) => from(p, i).distanceTo(from(all[0], i)))));
+  assert.ok(drift(on) < .05, `${drift(on)} m in the basket`); assert.ok(drift(off) > .1, `${drift(off)} m on the ground`);
+});
+
 test('small in the picture it turns without steps, by the measure that poses it less often (`nearM`); nearer it steps', () => {
   for (const [away, steps] of [[39, true], [41, false]] as const) {
     const people = new HumanViews(); people.setTemplates([masc]); const eye = new THREE.PerspectiveCamera(40, 1, .1, 200); eye.position.set(away, 0, 0); eye.lookAt(0, 0, 0); eye.updateMatrixWorld();
