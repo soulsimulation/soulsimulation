@@ -12,10 +12,10 @@ const SHOULDERS_MM: [i128; 2] = [1340, 500];
 const PLAYS_WITHIN_MM: i128 = 750;
 const STICK_MM: i128 = 250;
 
-/// The three whole numbers of an `at_mm`.
+/// The three whole numbers of an `at_mm`; one beyond a thousand kilometres counts as that, so that its square is a number.
 fn at(v: &Json) -> Option<[i128; 3]> {
     let row = v.get("at_mm")?.arr()?.iter().map(|n| match n {
-        Json::Int(n) => Some(*n),
+        Json::Int(n) => Some((*n).clamp(-1_000_000_000, 1_000_000_000)),
         _ => None,
     });
     row.collect::<Option<Vec<_>>>()?.try_into().ok()
@@ -121,6 +121,10 @@ mod tests {
             let said = super::checked(&entry).unwrap_err();
             assert!(said.contains(why), "{now}: {said}");
         }
+        // a number past all counting is far, and nothing falls over it
+        let beyond = harp.replacen("[0, 1150, 80]", &format!("[0, {}, 80]", i128::MAX), 1);
+        let entry = crate::rules::json::parse(&beyond).unwrap();
+        assert!(super::checked(&entry).unwrap_err().contains("out of reach"));
         // told to whoever defines it, by name; one a world holds is still read
         let far = harp.replacen("[0, 1150, 80]", "[0, 1150, -330]", 1);
         let (name, detail) = read_new(far.as_bytes(), &|_| false).unwrap_err();
