@@ -4702,6 +4702,22 @@ impl Bodies {
         body: Id,
         how: &Result<(), String>,
     ) {
+        if std::env::var("L5_STEP").is_ok() && matches!(how, Err(n) if n == "goal-unreachable") {
+            let inside = self.unstuck.ladder.in_a_room(&self.runner, body);
+            let held = self.runner.held_to_others(body);
+            let stepping = self.unstuck.ladder.led(body);
+            println!("L5STEP {body:?} inside {inside} held {held} led {stepping}");
+            if inside && !stepping && let Some((on, at)) = self.pose(body) {
+                println!("L5AT {on:?} {at:?}");
+                for b in self.runner.controller.bodies() {
+                    let d = ((b.pose.position.x - at.x).pow(2) + (b.pose.position.z - at.z).pow(2)).isqrt();
+                    if b.id != body && sim::walk::node_of(b) == on && d < 2_600_000 {
+                        println!("L5BY {:?} {d} at {:?}", b.id, b.pose.position);
+                    }
+                }
+                self.unstuck.ladder.l5_places(&self.runner, &self.town, body);
+            }
+        }
         if !matches!(how, Err(n) if n != "claim-taken" && n != "goal-unreachable") {
             return;
         }
