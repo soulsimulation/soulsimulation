@@ -34,7 +34,10 @@ import {buildKit} from './gen-mesh/kit.mesh.ts';
 import {isSprayShape} from './fx/water.ts';
 import { meshFor, type MeshBuilder, type MeshCtx } from './gen-mesh/index.ts';
 import { makeRoom } from './gen-mesh/ecology.mesh.ts';
-import { clearBuildingPrefetch, prefetchBuilding } from './gen-mesh/building.mesh.ts';
+import { letGoFaces } from './gen-mesh/kits/slide.ts';
+import { keepFewSignPictures, letGoPictures } from './gen-mesh/kits/sign.mesh.ts';
+import { keepFewFacePictures } from './gen-mesh/faces.ts';
+import { builtWaiting, clearBuildingPrefetch, dropBuilt, keepFewBuildings, prefetchBuilding, releaseBuildingWorkersWhenIdle } from './gen-mesh/building.mesh.ts';
 import { buildSliceMs, nextTask } from './next-task.ts';
 import { MaterialLib } from './gen-mesh/materials.ts';
 import { roll, type Rolled } from './gen-mesh/rolling.ts';
@@ -44,7 +47,7 @@ import { letGo, type LetGo } from './gen-mesh/afloat.ts';
 import { hasFlames } from './fx/flames.ts';
 import {lightDiffAhead} from './light-diff-clock.ts';
 import {wateringDiffAhead} from './watering-diff-clock.ts';
-import {defLights} from './WorldNightLights.ts';import {lampLights} from './v2-engine/own-lights.ts';
+import {defLights,isStrand} from './WorldNightLights.ts';import {lampLights} from './v2-engine/own-lights.ts';
 import {pourJets, spoutJets, waterJets} from './fx/water-jets.ts';
 import {setSteam, steam} from './fx/steam.ts';
 import {LateGivenOff} from './fx/given-off-late.ts';
@@ -67,11 +70,14 @@ import { applyWorldRealism } from './WorldEdenRealism.ts';
 import { stepSurfaceKit } from './WorldEdenSurfaceKit.ts';
 import { seaMurk, waterMaterial, waterMesh } from './gen-mesh/water.ts';
 import { assetUrl, loadAsset } from './gen-mesh/gltf-assets.ts';
+import { modelLoads, PHONE_TIGHT_LOADS } from './gen-mesh/model-loads.ts';
 import { assetBytes } from './asset-bytes.ts';
 import { noteUploadSizes } from './cdn-assets.ts';
 import { covered, dropLate, eagerShas, lateModels, planEager, planLate } from './gen-mesh/lazy-assets.ts';
 import { waitingThings } from './rendering/look/first-names.ts';
-import { progressiveNearM } from './quality-tier.ts';
+import { browserNearBuild, progressiveNearM, type NearBuild } from './quality-tier.ts';
+import type { HeldBudget } from './held-budget.ts';
+import type { AheadLayer } from './near-part.ts';
 import { contextStamp } from './context-stamp.ts';
 import { arrivalMark, arrivalOver, liveOver } from './arrival-marks.ts';
 import { computeVertexNormals } from './gen-mesh/fast-geometry.ts';
@@ -88,7 +94,7 @@ import { holdRainbow, isRainbowDef } from './atmosphere/rainbow-things.ts';
 import {WorldEntityStairs,pendingStairDiff} from './WorldEntityStairs.ts';
 import { ScatterPools } from './ScatterPools.ts';
 import { MotionInstancer } from './MotionInstancer.ts';
-import { StreamRing } from './StreamRing.ts';
+import type { StreamRing } from './StreamRing.ts';
 import { groundTime, type Heights } from './v2-engine/ground-time.ts';
 import type { GroundHost, GroundMaker } from './ground-maker.ts';
 import type { Colourer, FarGround } from './FarGround.ts';
@@ -155,6 +161,10 @@ const LAND_FIRST_MS = 1500;
 /** #10191: the simple ground's own file, which only a large world's page loads; null where it does not come (the ground is
  *  then drawn whole, and the next change of the ground asks again). */
 export async function loadFarGround() { return farGround ??= await loadAlone(() => import('./FarGround.ts')).catch(() => null); }
+let nearPart: typeof import('./near-part.ts') | null = null;
+/** #12105: what a page needs that draws by distance (near-part.ts): a phone in a world with very many things, or `?stream`. Null where it does not come:
+ *  the world is then drawn whole, as on a computer. */
+export async function loadNearPart() { return nearPart ??= await loadAlone(() => import('./near-part.ts')).catch(() => null); }
 
 const NONE: ReadonlySet<string> = new Set();
 /** How large a thing in a hand is, times its kind's own size. */
@@ -184,44 +194,35 @@ export class WorldEntityLayer {
    *  streams in what the camera approaches and unloads what it left beyond `outer` (removed from its batch, pool or
    *  instance slot at once; built again when it comes back). The ground is then drawn as a large world's is (`far`). Opt in with `?stream=<m>`; off by default at every world size.
    *  Distance alone is not a visibility bound: far geometry, shadows and offset children can still be visible. */
-  streaming: { inner: number; outer: number } | null = null;
+  streaming: { inner: number; outer: number; step?: number; /** #8120: not asked for in the address: a phone in a world with very many things. The ground stays as it is. */ phone?: NearBuild } | null = null;
   private ring: StreamRing | null = null;
   private readonly streamEye = new THREE.Vector3(); private streamEyeSet = false;
   private streamQueue: string[] = []; private readonly streamQueued = new Set<string>();
   private unloadQueue: string[] = [];
   private readonly streamPending = new Map<string, Promise<void>>();
   /** Probes and tests: what streaming did. */
-  readonly streamStats = { built: 0, unloaded: 0, queued: 0, sectors: 0, sectorsDropped: 0, stepMs: 0, maxStepMs: 0, updates: 0 };
+  readonly streamStats = { held: 0, reach: 1, built: 0, unloaded: 0, queued: 0, sectors: 0, sectorsDropped: 0, stepMs: 0, maxStepMs: 0, updates: 0 };
   /** The camera this frame (LiveWorld, before update): what the ring is evaluated around. */
-  streamFrom(eye: THREE.Vector3) { this.streamEye.copy(eye); this.streamEyeSet = true; }
+  streamFrom(eye: THREE.Vector3, souls?: () => readonly (readonly number[])[], theirs?: () => Iterable<string>) {
+    this.streamEye.copy(eye); this.streamEyeSet = true;
+    if (!souls || !this.ring || !this.streaming?.phone || performance.now() - this.soulsAt < SOULS_EVERY_MS) return;
+    this.soulsAt = performance.now(); const n = this.streaming.phone; this.ring.keepAround(nearPart!.nearestPlaces(souls(), eye, n.souls), n.soulM);   // #8120
+    if (theirs) this.ring.hold(nearPart!.withAllUnder(this.model!, theirs()));
+  }
+  private soulsAt = -Infinity;
   /** What the ring decided for a thing (tests, probes): wanted, queued, drawn. */
   streamState(id: string) { return this.ring ? { wanted: this.ring.isWanted(id), queued: this.streamQueued.has(id), drawn: this.drawn.has(id), ringed: this.ring.has(id) } : null; }
-  private streamOption(): { inner: number; outer: number } | null {
+  private streamOption(things = 0): WorldEntityLayer['streaming'] {
     const q = typeof location === 'undefined' ? null : new URLSearchParams(location.search).get('stream');
     if (q === '0' || q === 'off') return null;
     const inner = q !== null && Number.isFinite(Number(q)) && Number(q) > 0 ? Number(q) : 0;
-    return inner > 0 ? { inner, outer: inner * STREAM_OUTER_RATIO } : null;
+    if (inner > 0) return { inner, outer: inner * STREAM_OUTER_RATIO };
+    const phone = browserNearBuild();
+    return phone && things >= phone.things ? { inner: phone.maxM, outer: phone.maxM * STREAM_OUTER_RATIO, step: PHONE_RING_STEP_M, phone } : null;
   }
-  /** A thing's ring entry from its root's stored pose or shape (no slot bakes: a building's furniture goes with its building).
-   *  Pinned (always built): Souls' bodies and what they carry, things without a pose (world-wide landforms), the horizon
-   *  and the arrival spot. */
-  private ringSet(e: Entity, def: StoredDef) {
-    const ring = this.ring!, m = this.model!;
-    let r = e, rdef = def;
-    for (let depth = 0; r.in.parent !== 'world' && depth < 8; depth++) { const up = m.entities.get(r.in.parent); if (!up) break; r = up; rdef = m.resolvedDef(r.def) ?? rdef; }
-    const pinned = !!def.components.body || !!rdef.components.body || r.name === 'arrival' || def.tags.includes('horizon');
-    const shape = (r as { shape?: { path?: unknown; area?: unknown } }).shape, pts = shape && (Array.isArray(shape.path) ? shape.path : Array.isArray(shape.area) ? shape.area : null) as number[][] | null;
-    if (pts && pts.length) {
-      let x0 = Infinity, z0 = Infinity, x1 = -Infinity, z1 = -Infinity;
-      for (const p of pts) { if (p[0] < x0) x0 = p[0]; if (p[0] > x1) x1 = p[0]; if (p[1] < z0) z0 = p[1]; if (p[1] > z1) z1 = p[1]; }
-      ring.set(e.id, (x0 + x1) / 2, (z0 + z1) / 2, Math.hypot(x1 - x0, z1 - z0) / 2 + 8, pinned); return;
-    }
-    const p = (r as { p?: unknown }).p;
-    if (!Array.isArray(p) || p.length < 3 || !Number.isFinite(p[0]) || !Number.isFinite(p[2])) { ring.set(e.id, 0, 0, 0, true); return; }
-    const box = (rdef as { size?: { box?: unknown } }).size?.box, sc = Math.max(1, Math.abs(Number((r as { s?: unknown }).s)) || 1);
-    const reach = Array.isArray(box) && box.length === 3 ? Math.hypot(Number(box[0]) || 0, Number(box[2]) || 0) / 2 * sc + 4 : 8;
-    ring.set(e.id, p[0] as number, p[2] as number, reach, pinned);
-  }
+  private ringSet(e: Entity, def: StoredDef) { nearPart!.ringSet(this.model!, this.ring!, this.streaming?.phone, this.wholes, e, def); }
+  /** #12105: half the size of what is built onto a thing in the world, where that is larger than itself: a roof wider than its walls is seen from as far as it shows. */
+  private readonly wholes = new Map<string, number>();
   /** Take a drawn thing out of the picture now (it left the ring): its instance slot, pool instances, batch membership and
    *  scene object; its geometry when nothing else drawn shares it. Built again by draw() when it comes back. */
   private unload(id: string) {
@@ -229,7 +230,7 @@ export class WorldEntityLayer {
     this.forget(id);
     if (d.inst) this.instancer.remove(d.inst, id);
     else this.takeDown(d);
-    this.drawn.delete(id); this.left(id); this.staticRevision++; this.streamStats.unloaded++;
+    this.drawn.delete(id); this.left(id); this.staticRevision++; this.streamStats.unloaded++; if (this.streaming?.phone) { letGoFaces(id); letGoPictures(d.obj); }
   }
   /** Distinct picture/pool owners of geometry, including children attached after a lazy asset arrives. Pool prototypes
    * remain owners even when their last instance unloads. A replacement is retained before the previous owner leaves. */
@@ -243,7 +244,8 @@ export class WorldEntityLayer {
       if (!owner.nodes.has(c)) { owner.nodes.add(c); c.addEventListener('childadded', owner.added); }
       const geometry = (c as THREE.Mesh).geometry;
       if (!geometry || owner.geometries.has(geometry)) return;
-      owner.geometries.add(geometry); this.geoRefs.set(geometry, (this.geoRefs.get(geometry) ?? 0) + 1);
+      owner.geometries.add(geometry); const refs = this.geoRefs.get(geometry) ?? 0; this.geoRefs.set(geometry, refs + 1);
+      if (!refs && this.budget) { const n = nearPart!.shapeBytes(geometry); this.shapeSizes.set(geometry, n); this.heldShapes += n; }
     });
   }
   private releaseGeometry(o: THREE.Object3D) {
@@ -253,7 +255,7 @@ export class WorldEntityLayer {
     for (const geometry of owner.geometries) {
       const remaining = this.geoRefs.get(geometry)! - 1;
       if (remaining > 0) this.geoRefs.set(geometry, remaining);
-      else { this.geoRefs.delete(geometry); geometry.dispose(); }
+      else { this.geoRefs.delete(geometry); this.heldShapes -= this.shapeSizes.get(geometry) ?? 0; this.shapeSizes.delete(geometry); geometry.dispose(); }
     }
   }
   /** Pools add/grow their own meshes, including engine fixtures tracked outside draw(). Watch the group from its first
@@ -261,39 +263,51 @@ export class WorldEntityLayer {
   private readonly onPoolGeometryAdded = (event: { target: THREE.Object3D }) => {
     if (!this.geometryOwners.has(event.target)) this.retainGeometry(event.target);
   };
+  /** #12105: on a phone in a world with very many things: how far it draws, by the bytes of all shapes held (each once, however many share it). */
+  private budget: HeldBudget | null = null;
+  private heldShapes = 0; private readonly shapeSizes = new Map<THREE.BufferGeometry, number>();
+  private keepToBudget() {
+    const b = this.budget, phone = this.streaming?.phone; if (!b || !phone || !this.ring) return;
+    const held = this.heldShapes + builtWaiting();   // what the workers have made and nobody has drawn yet is held too
+    this.ring.reachTo(b.step(held, !this.unloadQueue.length && (held > b.bytes || !this.streamQueue.length && !this.filling), this.streamEye.x, this.streamEye.z, performance.now()), phone.minM);
+  }
+  /** #12105: the buildings asked of the workers and not drawn yet, and those of the queue looked at for it. */
+  private readonly askedAhead = new Set<string>(); private readonly lookedAhead = new Set<string>(); private workersBusy = false;
   /** Per frame under streaming: re-evaluate the ring when the camera moved, unload what left and draw what entered (nearest
    *  first), within STREAM_SLICE_MS so no frame grows a long task. */
   private streamStep() {
     const ring = this.ring, m = this.model; if (!ring || !m || !this.streamEyeSet) return;
     const t0 = performance.now(), until = t0 + STREAM_SLICE_MS, x = this.streamEye.x, z = this.streamEye.z;
+    this.keepToBudget();
     const { enter, leave } = ring.update(x, z);
     if (enter.length || leave.length) {
       this.streamStats.updates++;
       for (const id of leave) this.unloadQueue.push(id);
       const fresh: Entity[] = [];
-      for (const id of enter) if (!this.streamQueued.has(id)) { this.streamQueued.add(id); this.streamQueue.push(id); const e = m.entities.get(id); if (e) fresh.push(e); }
-      this.prefetchBuildings(m, fresh, this.streamPending);   // their geometry starts in the building workers now
+      for (const id of enter) if (!this.streamQueued.has(id)) { this.streamQueued.add(id); this.lookedAhead.delete(id); this.streamQueue.push(id); const e = m.entities.get(id); if (e) fresh.push(e); }
+      if (!this.budget) this.prefetchBuildings(m, fresh, this.streamPending);   // their geometry starts in the building workers now
     }
+    if (this.budget) nearPart!.askAhead(this as unknown as AheadLayer, m, dropBuilt, releaseBuildingWorkersWhenIdle);
     // unloads first (they free what the builds need), then builds to their own budget
     let k = 0;
     while (k < this.unloadQueue.length && performance.now() < until) { const id = this.unloadQueue[k++]; if (!ring.isWanted(id)) this.unload(id); }
     if (k) this.unloadQueue.splice(0, k);
     if (this.streamQueue.length) {
       const until = performance.now() + STREAM_SLICE_MS;
-      let i = 0, deferred = 0; const n = this.streamQueue.length;
+      let i = 0, deferred = 0; const n = this.streamQueue.length, first: string[] = [];
       m.readPass(() => {
         while (i < n && performance.now() < until) {
           const id = this.streamQueue[i++];
           if (!ring.isWanted(id)) { this.streamQueued.delete(id); continue; }
           const e = m.entities.get(id); if (!e) { this.streamQueued.delete(id); continue; }
-          if (this.streamPending.has(id)) { this.streamQueue.push(id); if (++deferred >= n) break; continue; }   // its workers are not done: later
+          if (this.streamPending.has(id) || this.budget && !this.lookedAhead.has(id) && this.buildingOf(m, e)) { (this.budget ? first : this.streamQueue).push(id); if (++deferred >= n) break; continue; }   // its workers are not done: later
           if (!this.groundReady(e, until) || !this.partsReady(e, until, 'streamParts')) { i--; break; }   // goes on with it in the next frame
           this.streamQueued.delete(id); this.draw(e, false); this.dropParts('streamParts'); this.streamStats.built++;
         }
       });
-      if (i) this.streamQueue.splice(0, i);
+      if (i) this.streamQueue.splice(0, i, ...first);   // on a phone it keeps its place: the largest in the picture first
     }
-    this.streamStats.queued = this.streamQueue.length;
+    this.streamStats.queued = this.streamQueue.length; if (this.budget) { this.streamStats.held = this.heldShapes; this.streamStats.reach = this.budget.reach; }
     const ms = performance.now() - t0; this.streamStats.stepMs = ms; if (ms > this.streamStats.maxStepMs) this.streamStats.maxStepMs = ms;
   }
   /** #10191: the simple ground of a large world (FarGround.ts); its real ground is drawn near the camera only. Null where the
@@ -313,7 +327,7 @@ export class WorldEntityLayer {
   private farGroundOn(): boolean {
     const q = typeof location === 'undefined' ? null : new URLSearchParams(location.search).get('stream');
     // a ground that comes in sheets has no other full tiles than those near the camera, whatever its size
-    return !!this.land || !this.immutable && q !== '0' && q !== 'off' && (!!this.ring || largeGround(this.model!.ground().extent));
+    return !!this.land || !this.immutable && q !== '0' && q !== 'off' && (!!this.ring && !this.streaming?.phone || largeGround(this.model!.ground().extent));
   }
   /** Until `until`: gives back the real ground of squares the camera left, then goes on with the nearest one missing. */
   private groundStep(until: number) {
@@ -666,7 +680,8 @@ export class WorldEntityLayer {
   redrawTagged(tag:string){const m=this.model;if(!m)return;for(const id of [...this.drawn.keys()]){   // a copy: draw() deletes and re-adds the key (a live Map iterator would visit it again, forever)
     const e=m.entities.get(id),def=e&&m.resolvedDef(e.def);if(e&&def?.tags.includes(tag))this.draw(e,false,true);}}
   /** Does this placed thing publish a lamp pool or a lighthouse beam (world-env's scan)? */
-  private lit(id:string){const e=this.model?.entities.get(id);return !!e&&this.shines(e);}
+  private lit(id:string){const e=this.model?.entities.get(id);return !!e&&(this.budget?this.lampOf(e):this.shines(e));}
+  private lampOf(e:Entity){return this.shines(e)||isStrand(e.def,this.model?.resolvedDef(e.def)?.tags);}
   private shines(e:Entity,def=this.model?.resolvedDef(e.def)){return !!def&&(defLights(def.components).length>0||!!lampLights(def)||!!def.tags?.includes('lighthouse'));}
   /** M01: bumped only by a diff, or a moment of the past (`pastThings`), that can change a lamp pool (world-env's immediate repaint); other diffs keep its 2 Hz gate. */
   lightSeq = 0;
@@ -846,15 +861,17 @@ export class WorldEntityLayer {
     if (signal.aborted || snap.contract !== 'world/1') return;
     noteUploadSizes(snap.assetBytes);   // CDN4
     if (snap.ground && largeGround(snap.ground.extent)) void loadFarGround();
+    const streaming = this.immutable ? null : this.streamOption(snap.entities.length), nearComes = streaming && loadNearPart(); let near: typeof nearPart = null;   // it comes while the model is made, behind the loading card
     // Keep the old model visible until all new records exist; aborting a sliced load cannot publish half a world.
-    try { this.model = await snapshotModel({ constants: snap.constants, state: snap.state, seed: snap.seed ?? 'viewer', seq: snap.counter ?? 0, editSeq: snap.seq, defs: snap.defs, entities: snap.entities, ground: snap.ground }, signal, nextTask); } catch (error) { if (signal.aborted) return; throw error; }
+    try { const model = await snapshotModel({ constants: snap.constants, state: snap.state, seed: snap.seed ?? 'viewer', seq: snap.counter ?? 0, editSeq: snap.seq, defs: snap.defs, entities: snap.entities, ground: snap.ground }, signal, nextTask); near = await nearComes; if (signal.aborted) return; this.model = model; } catch (error) { if (signal.aborted) return; throw error; }
     // the ground: all of it at once, followed by ground-maker.ts; or a large world's, which says itself what changed (landFrom)
     if (this.fromStream) { const { heights } = snap as unknown as StreamSnapshot, land = 'want' in heights ? heights : null; fixTerrain(this.model.terrain, heights); this.groundShown = land ? null : heights as Heights; this.landFrom(land); this.boxTaken = null; this.formNext = null; }
     arrivalMark('snapshot-model-ready');
     { const m = this.model; this.instancer.coming = () => [...new Set([...m.entities.values()].map((e) => e.def))].map((ref) => m.resolvedDef(ref)); }
     // PERF-STREAM: by distance from here on (a frozen context capture is never streamed: it draws the whole world once)
-    this.streaming = this.immutable ? null : this.streamOption();
-    this.ring = this.streaming ? new StreamRing(this.streaming) : null;
+    this.streaming = near ? streaming : null; { const few = !!this.streaming?.phone; keepFewBuildings(few); keepFewSignPictures(few); keepFewFacePictures(few); } if (this.streaming?.phone) modelLoads.tighten(PHONE_TIGHT_LOADS);   // #8120
+    this.ring = near ? new near.StreamRing(streaming!) : null;
+    this.budget = near && streaming!.phone ? new near.HeldBudget(streaming!.phone.shapes) : null; this.wholes.clear(); if (this.streaming?.phone) this.ring!.reachTo(1, this.streaming.phone.minM);   // #12105
     if (this.farGroundOn()) { await loadFarGround(); if (signal.aborted) return; }   // #10191: under way since the snapshot came
     // lane PERF-SNAPSHOT: the snapshot's arrival used to be one main-thread task of ~0.4 s on Eden 2026 (parse, model, the
     // eager plan, the building prefetch and the whole terrain bake); it is now a few, with the main thread free between
@@ -920,10 +937,12 @@ export class WorldEntityLayer {
       if (this.ring) {
         // PERF-STREAM: every thing into the ring (slices: 50,000 records), then only the arrival camera's ring is built now
         let until = performance.now() + buildSliceMs(0), n = 0;
+        if (this.streaming?.phone) for (const e of snap.entities) { const def = m.resolvedDef(e.def); if (def) nearPart!.wholeOf(m, this.wholes, e, def); }
         for (const e of snap.entities) { const def = m.resolvedDef(e.def); if (def) this.ringSet(e, def); if ((++n & 1023) === 0 && performance.now() >= until) { const waited = await nextTask(); if (signal.aborted || this.model !== m) return; until = performance.now() + buildSliceMs(waited); } }
         this.streamEye.set(pose.eye[0], pose.eye[1], pose.eye[2]); this.streamEyeSet = true;
         const { enter } = this.ring.update(pose.eye[0], pose.eye[2], true);
-        sorted = enter.flatMap((id) => { const e = m.entities.get(id); return e ? [e] : []; }); far = -1;
+        if (near === null || !this.streaming?.phone) { sorted = enter.flatMap((id) => { const e = m.entities.get(id); return e ? [e] : []; }); far = -1; }
+        else { const dist: number[] = [], kept = sorted.filter((e, i) => this.ring!.isWanted(e.id) && dist.push(sorted.dist![i]!)); sorted = Object.assign(kept, { dist }); far = dist.findIndex((d) => d > near); if (far >= 0) { const at = this.streamEye, rest = kept.splice(far).map((e) => [this.ring!.rank(e.id, at.x, at.z), e] as const).sort((a, b) => a[0] - b[0]); kept.push(...rest.map(([, e]) => e)); } }   // #8120: the nearest before the card, as ever; then what is largest in the picture
         if (!workersLater) { this.prefetchBuildings(m, sorted, pending); await nextTask(); if (signal.aborted || this.model !== m) return; }
         (window as unknown as { __soulsStream?: unknown }).__soulsStream = { inner: this.ring.inner, outer: this.ring.outer, things: this.ring.size, ring: sorted.length, stats: this.streamStats };   // probes
       }
@@ -944,10 +963,12 @@ export class WorldEntityLayer {
         if (signal.aborted || this.model !== m) return;
       }
       this.active = true;
-      if (this.coarse.size && !this.filling && !this.ring) { this.filling = true; this.fill = this.fillRest(m, all, all.length, pending, signal, false); }   // P7: refine the coarse terrain
+      if (this.coarse.size && !this.filling && (!this.ring || this.streaming?.phone)) { this.filling = true; this.fill = this.fillRest(m, all, all.length, pending, signal, false); }   // P7: refine the coarse terrain
     }
     } finally { this.building = false; if (!this.filling) clearBuildingPrefetch(); }
   }
+  /** What a building is made from; null for anything else. */
+  private buildingOf(m: WorldModel, e: Entity) { const def = m.resolvedDef(e.def); return !def || def.make.kind !== 'gen' || meshFor(def)?.gen !== 'building/1' ? null : { def, entity: e, params: paramsOf(e, def), args: (def.make.args ?? {}) as Record<string, unknown> }; }
   /** What creators placed, as the page's stream has it (hand-step.ts `firstStep`), taken into the model as a diff is, but
    *  drawn with the rest by the first build: all things to build then, and those that came. Null when there is none. */
   private takePlaced(scene: EntitySnapshot): { entities: Entity[]; upserts: readonly Entity[] } | null {
@@ -968,8 +989,8 @@ export class WorldEntityLayer {
   }
   private prefetchBuildings(m: WorldModel, entities: readonly Entity[], pending: Map<string, Promise<void>>) {
     for (const e of entities) {
-      const def = m.resolvedDef(e.def); if (!def || def.make.kind !== 'gen' || meshFor(def)?.gen !== 'building/1') continue;
-      try { const p = prefetchBuilding({ def, entity: e, params: paramsOf(e, def), args: (def.make.args ?? {}) as Record<string, unknown> }); if (p) { pending.set(e.id, p); void p.then(() => pending.delete(e.id)); } } catch { /* built in place */ }
+      const c = this.buildingOf(m, e); if (!c) continue;
+      try { const p = prefetchBuilding(c); if (p) { pending.set(e.id, p); void p.then(() => pending.delete(e.id)); } } catch { /* built in place */ }
     }
   }
   /** The fill after a progressive first build (resolves when it is done or given up). */
@@ -987,24 +1008,34 @@ export class WorldEntityLayer {
       // the arrival's own last steps (first frame, shaders, the card, the Live pill's preparation) go first: the fill starts
       // at the first live frame, not when the card goes (it took the 4x phone's main thread from Live's preparation)
       while (!liveOver()) { await new Promise((r) => setTimeout(r, 100)); if (signal.aborted || this.model !== m) return; }
-      if (workersNow) this.prefetchBuildings(m, all.slice(from), pending);   // P7b: phones start the building workers now
+      if (workersNow && !this.streaming?.phone) this.prefetchBuildings(m, all.slice(from), pending);   // P7b: phones start the building workers now
+      // #8120: in a world with very many things a few buildings ahead of the one drawn, not the whole world's: what a
+      // worker has made waits in memory for its turn, 80 MB of it at once in a big world, which ended the page on an iPhone 12
+      const ahead: number[] = []; let ask = from;
+      const askAhead = (i: number) => {
+        if (!workersNow || !this.streaming?.phone) return;
+        while (ahead.length && ahead[0]! < i) ahead.shift();
+        for (ask = Math.max(ask, i); ask < all.length && ahead.length < nearPart!.BUILDINGS_AHEAD; ask++) { if (this.budget && !this.ring!.isWanted(all[ask]!.id)) continue; this.prefetchBuildings(m, [all[ask]!], pending); if (pending.has(all[ask]!.id)) ahead.push(ask); }
+      };
       const arrival = this.coarse.size ? this.arrivalAt() : null;
       for (let i = from; i < all.length || this.coarse.size;) {
         await nextTask('user-visible'); if (signal.aborted || this.model !== m) return;  // background tasks starve between busy phone frames
+        askAhead(i);
         // P7: one coarse terrain sector at full detail, then a slice of things
         const viewing = i < inView;
         if (!viewing && this.refineCoarseSector(arrival, performance.now() + FILL_SLICE_MS)) { await nextTask('user-visible'); if (signal.aborted || this.model !== m) return; }
         if (i >= all.length) continue;
         const until = performance.now() + (viewing ? VIEW_FILL_SLICE_MS : FILL_SLICE_MS);
         m.readPass(() => { while (i < all.length && !pending.has(all[i].id)) {
-          const { id } = all[i], e = left.has(id) ? m.entities.get(id) : undefined;   // as the world has it by now: gone, or drawn already
+          const { id } = all[i], e = left.has(id) && (!this.budget || this.ring!.isWanted(id)) ? m.entities.get(id) : undefined;   // as the world has it by now: gone, or drawn already, or past the budget
           if (e) { if (!this.groundReady(e, until) || !this.partsReady(e, until)) break; this.tryDraw(e, false); this.dropParts(); }
+          else if (this.budget) { const c = this.buildingOf(m, all[i]); if (c) dropBuilt(c); }
           left.delete(id); i++; if (performance.now() >= until) break;
         } });
         const wait = i < all.length ? pending.get(all[i].id) : undefined;
         if (wait) await Promise.race([wait, new Promise((r) => setTimeout(r, 3000))]).then(() => pending.delete(all[i].id));
       }
-    } finally { this.filling = false; left.clear(); clearBuildingPrefetch(); try { performance.mark('sim:entity-filled'); } catch { /* no User Timing */ } }
+    } finally { this.filling = false; left.clear(); clearBuildingPrefetch(); if (this.streaming?.phone) releaseBuildingWorkersWhenIdle(); try { performance.mark('sim:entity-filled'); } catch { /* no User Timing */ } }
   }
 
   /** Consume hub messages (the viewer keeps the last 300 edge messages; we only act on newer diffs). */
@@ -1348,14 +1379,21 @@ export class WorldEntityLayer {
   }
   /** K4 (0.135): the id of the top-level thing named `name` (a new-engine world records a ride under its thing's id). */
   idNamed(name: string): string | undefined { return this.entityNamed(name)?.id; }
+  /** #12105: every lamp of the world, drawn or not: on a phone a town far off keeps its light where its lamp posts are left out. Listed anew when a lamp changes. */
+  private allLamps(): Entity[] {
+    const m = this.model!, l = this.lampList; if (l && l.model === m && l.seq === this.lightSeq) return l.ids.flatMap((id) => m.entities.get(id) ?? []);
+    const all = [...m.entities.values()].filter((e) => this.lampOf(e)); this.lampList = { model: m, seq: this.lightSeq, ids: all.map((e) => e.id) }; return all;
+  }
+  private lampList: { model: WorldModel; seq: number; ids: string[] } | null = null;
   /** PERF-STREAM: the records a scan of the world's lights should visit: under streaming only the drawn things (a lamp beyond
    *  the ring lights nothing anyone sees); else null (every record, as before). world-env.ts. #10372: looking back, what is not as it
    *  is today is read as it was then: in its state, where it stood, or not at all. */
   lightCandidates(): Iterable<Entity> | null {
+    if (this.budget && !this.past.size) return this.allLamps();
     const m = this.model; if (!m || (!this.ring && !this.past.size)) return null;
     const out: Entity[] = [], then = (e: Entity, { p, q: [w, x, y, z] }: NonNullable<PastThings[string]['pose']>): Entity => e.shape ? e
       : { ...e, in: { parent: 'world' }, p: [...p], r: Math.atan2(2 * (w * y + x * z), 1 - 2 * (x * x + y * y)), s: e.in.parent === 'world' ? e.s : m.worldPose(e).s } as Entity;
-    for (const id of (this.ring ? this.drawn : m.entities).keys()) {
+    for (const id of (this.ring && !this.budget ? this.drawn : m.entities).keys()) {
       const e = m.entities.get(id), past = this.past.get(id);
       if (e && past?.pose !== null) out.push(past ? then(e, past.pose) : e);
     }
@@ -2041,7 +2079,7 @@ export class WorldEntityLayer {
     for (const owner of this.geometryOwners.keys()) this.releaseGeometry(owner);
     for(const p of this.past.values())this.noPast(p);this.past.clear();
     this.drawn.clear();this.lain.clear();this.tugged.clear();this.live.clear();this.visDirty.clear();this.openings.clear();this.dependents.clear();this.interiors.clear();this.hostState.clear();this.glowSteady.clear();this.glowAnim.clear();
-    this.ring?.clear(); this.ring = null; this.streaming = null; this.streamQueue = []; this.streamQueued.clear(); this.unloadQueue = []; this.streamPending.clear(); this.dropFar(); this.landFrom(null);
+    this.ring?.clear(); this.ring = null; this.streaming = null; this.streamQueue = []; this.streamQueued.clear(); this.unloadQueue = []; this.streamPending.clear(); this.askedAhead.clear(); this.lookedAhead.clear(); this.dropFar(); this.landFrom(null);
     this.recordedItems.clear();this.missingItemAt.clear();this.lightMoves.clear();this.keptIn.clear();this.movingBoxes.clear();
     for (const m of this.materials.values()) m.dispose();
     this.materials.clear();
@@ -2366,7 +2404,7 @@ export class WorldEntityLayer {
     if (!def) return;
     // PERF-STREAM: a thing beyond the ring is not built (its record is kept; it is drawn when the camera comes); one that
     // is drawn and now beyond it is unloaded. A new thing near the camera (a diff) is built at once (probe).
-    if (this.ring) { this.ringSet(e, def); if (!this.ring.isWanted(e.id) && !this.ring.probe(e.id)) { if (this.drawn.has(e.id)) this.unload(e.id); return; } }
+    if (this.ring) { if (this.streaming?.phone) nearPart!.wholeOf(this.model!, this.wholes, e, def); this.ringSet(e, def); if (!this.ring.isWanted(e.id) && !this.ring.probe(e.id)) { if (this.drawn.has(e.id)) this.unload(e.id); return; } }
     if(def.components.carryable&&(def.components.light||def.components.lights))this.lightMoves.add(e.id);
     if (def.tags.includes('horizon')) this.horizonBy.add(e.id); else this.horizonBy.delete(e.id);
     const parent = e.in.parent !== 'world' ? m.entities.get(e.in.parent) : undefined;
@@ -2649,6 +2687,10 @@ function groundColours(palette: string | undefined, base: number, at: Float64Arr
   done(out); if (mottled.length) mottleSector(rgb as Float64Array, xz as Float64Array, Uint32Array.from(mottled), out, done, palette);
 }
 /** Experimental `?stream=<m>` ring hysteresis and per-frame time slices. */
+/** How far (m) the camera goes before a phone looks again at what to draw: its distances go by each thing's size, not by the ring's. */
+const PHONE_RING_STEP_M = 4;
+/** #8120: how often a phone looks where the Souls are, to keep what is round them built. */
+const SOULS_EVERY_MS = 1000;
 const STREAM_OUTER_RATIO = 1.3, STREAM_SLICE_MS = 6, STREAM_SECTOR_MS = 4;
 /** A resync's draws run during play: short slices, the main thread free between them (applyDelta). */
 const RESYNC_SLICE_MS = 6;

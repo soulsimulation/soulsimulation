@@ -3,7 +3,7 @@
 // full Eden's first part changes about ten thousand nodes and the page never drew).
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { BULK, readChanged } from './changed.ts';
+import { BULK, everyNode, readChanged, WORLD_BATCH } from './changed.ts';
 
 const world = (n: number) => new Map(Array.from({ length: n }, (_, i) => [`n${i}`, { id: `n${i}` }]));
 
@@ -59,4 +59,18 @@ test('#4684: a replica that reads several nodes at once is asked once, whatever 
   const { calls, one, snapshot } = counted(live);
   readChanged([...live.keys()], (id) => id, one, snapshot, (v) => v.id, () => null);
   assert.deepEqual(calls, { one: 0, snapshot: 1 });
+});
+
+test('#8120: a whole world is read a batch at a time, in id order, and never as one snapshot where the replica answers', () => {
+  const N = WORLD_BATCH * 2 + 3, node = (n: number) => new Map<number, unknown>([[1, [new Uint8Array([0]), n]], [2, `k${n}`]]);
+  const asked: number[] = [];
+  const query = (which: number, arg: unknown) => which === 5
+    ? [...Array(N).keys(), N].reverse().map((n) => [[new Uint8Array([0]), n], 1]) // N was removed: listed as changed, not there
+    : (asked.push((arg as unknown[]).length), (arg as [Uint8Array, number][]).filter(([, n]) => n < N).map(([, n]) => node(n)));
+  const all = everyNode(query, () => { throw new Error('a snapshot was taken'); }, (v) => v.get(2));
+  assert.deepEqual(all, [...Array(N).keys()].map((n) => `k${n}`));
+  assert.ok(Math.max(...asked) <= WORLD_BATCH);
+});
+test('#8120: an older replica, which refuses the queries, is read by its snapshot', () => {
+  assert.deepEqual(everyNode(() => { throw new Error('unknown query'); }, () => [new Map([[2, 'a']]), new Map([[2, 'b']])], (v) => v.get(2)), ['a', 'b']);
 });

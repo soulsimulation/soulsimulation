@@ -242,6 +242,12 @@ export function faceGone(entity: string, field: string, index: number): void {
   shown.get(key)?.dispose(); shown.delete(key);
 }
 
+/** A thing left the part that is drawn: its faces let go of their pictures; its words stay, and its next build paints them again. */
+export function letGoFaces(entity: string): void {
+  const prefix = `${entity}\u0000`;
+  for (const [k, s] of [...shown]) if (k.startsWith(prefix)) { shown.delete(k); s.dispose(); }
+}
+
 /** A thing left the world (the stream no longer holds it): its words go, and its faces let go of their pictures. */
 export function forgetText(entity: string): void {
   const prefix = `${entity}\u0000`;
