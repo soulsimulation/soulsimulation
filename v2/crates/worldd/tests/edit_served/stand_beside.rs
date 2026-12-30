@@ -59,7 +59,7 @@ fn i12027_who_got_up_and_came_back_lies_there_no_more() {
 }
 
 /// The test world with the shipped body and two Souls by its lawn, and the socket to serve it at.
-pub(super) fn lawn_of(tag: &str, souls: usize) -> (Seeded, PathBuf) {
+pub(super) fn lawn_of(tag: &str, souls: u64) -> (Seeded, PathBuf) {
     let d = scratch(tag);
     let entries = d.join("entries");
     std::fs::create_dir_all(&entries).unwrap();
