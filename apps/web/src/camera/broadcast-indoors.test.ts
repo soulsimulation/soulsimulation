@@ -536,6 +536,22 @@ test('#12125: in the open, somebody who stands there and is come back to is film
   assert.ok(again.filter((n) => n).length <= 1, `${again}`);
 });
 
+test('#12125: with no other place to choose, somebody in the open is filmed from the used one again, at once', async () => {
+  const { stage, roots } = await stageIn(new SpaceMap(), [], false), entities = { a: { p: [900, 0, 900], yaw: 0.5, activity: 'idle' }, b: { p: [960, 0, 910], yaw: 2, activity: 'idle' } };
+  // (every place near the first of them was used a short while ago; those far off are no picture of it)
+  const all: Vec3[] = []; for (let x = -17; x <= 17; x += 1.7) for (let z = -17; z <= 17; z += 1.7) for (let y = 0; y <= 6.8; y += 1.7) all.push([900 + x, y, 900 + z]);
+  const places = (stage as unknown as { programme: { places: UsedPlaces } }).programme.places, left = places.left.bind(places); places.left = (lead, e, t) => (lead[0] === 900 ? all : left(lead, e, t));
+  let eye: Vec3 = [891, 3, 909], look: Vec3 = [900, 1, 900], cutAt = -Infinity, seen = 0; const lost: number[] = [];
+  for (let i = 0; i < 48 * 30; i++) {
+    const t = i / 30, lead = 'ab'[Math.floor(t / 12) % 2];
+    const out = stage.shot({ key: `soul:${lead}`, focus: lead, members: [lead] }, { id: lead, entities, nearby: entities, chunks: [], tick: i, dt: 1 / 30, step: 1 / 30, fov: 45, aspect: 16 / 9, roots }, eye, look, t, cutAt, () => true);
+    if (!out || out === 'reject' || 'round' in out) { if (out === 'reject') lost.push(t); continue; }
+    eye = out.pose.eye; look = out.pose.look; if (out.pose.cut) cutAt = t;
+    if (lead === 'a' && i % 360 > 30) { seen++; if (out.pose.reason === 'stuck' || Math.hypot(eye[0] - 900, eye[2] - 900) > 16 || !soulInView(eye, look, out.pose.fov, 16 / 9, [900, 0, 900])) lost.push(t); }
+  }
+  assert.ok(seen > 600, `${seen} pictures`); assert.deepEqual(lost, []);
+});
+
 test('#12075: in a room with an angle no place is taken outside its walls, though the drawn scene shows the way clear', () => {
   // (a wall whose level of detail has just changed is on no list of the drawn scene for a moment: the room's outline is the word on it)
   const map = new SpaceMap(), L: [number, number][] = [[0, 0], [12, 0], [12, 5], [5, 5], [5, 12], [0, 12]], out: string[] = [];
