@@ -23,7 +23,7 @@ test('weather varies across days and every kind occurs, clear most often', () =>
   for (let d = 0; d < 400; d++) for (let s = 0; s < 8; s++) {
     const k = weatherKindAt(T0 + d * DAY + (s * 3 + 1) * HOUR); counts[k] = (counts[k] ?? 0) + 1;
   }
-  for (const k of WEATHER_KINDS) assert.ok((counts[k] ?? 0) > 40, `${k} occurs (${counts[k]})`);
+  for (const k of WEATHER_KINDS) assert.ok(k === 'snow' ? counts[k] === undefined : (counts[k] ?? 0) > 40, `${k} occurs (${counts[k]})`);   // snow only where a world says so (#11832)
   assert.ok(counts.clear > counts.rain && counts.clear > counts.fog, JSON.stringify(counts));
   const regimes = new Set(Array.from({length: 60}, (_, d) => regimeOf(20000 + d)));
   assert.ok(regimes.size >= 3);
@@ -38,7 +38,7 @@ test('rain is rare (~5% of the time), storms rarer still (Gene 2026-10-07)', () 
 });
 
 test('rendered weather eases gradually (minutes) and never jumps', () => {
-  const state: WeatherState = copyWeather({cloud:0,rain:0,wind:0,fog:0,mist:0,wet:0}, targetFor('clear', 12));
+  const state: WeatherState = copyWeather({cloud:0,rain:0,wind:0,fog:0,mist:0,wet:0,snow:0}, targetFor('clear', 12));
   const rain = targetFor('rain', 12);
   let worstStep = 0, t = 0, reached = -1;
   while (t < 900) {
@@ -52,7 +52,7 @@ test('rendered weather eases gradually (minutes) and never jumps', () => {
   easeWeather(state, targetFor('clear', 12), 1e6);
   assert.ok(Object.values(state).every(v => Number.isFinite(v) && v >= 0 && v <= 1));
   // Ground dries much more slowly than rain stops.
-  const wet = copyWeather({cloud:0,rain:0,wind:0,fog:0,mist:0,wet:0}, rain);
+  const wet = copyWeather({cloud:0,rain:0,wind:0,fog:0,mist:0,wet:0,snow:0}, rain);
   for (let i = 0; i < 60; i++) easeWeather(wet, targetFor('clear', 12), 1);
   assert.ok(wet.rain < .25 && wet.wet > .75, JSON.stringify(wet));
 });
