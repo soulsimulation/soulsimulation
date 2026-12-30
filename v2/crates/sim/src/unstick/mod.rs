@@ -503,6 +503,18 @@ const BACK_TURNS: [(i64, i64); 12] = [
     (-866, -500),
     (-1000, 0),
 ];
+/// Each of [`BACK_TURNS`] alone.
+const AS_THEY_ARE: &[(i64, i64)] = &[(1000, 0)];
+/// Each of [`BACK_TURNS`] and those up to 15° to its sides, so every 5°: for a strip of ground too narrow for steps 30°
+/// apart, an aisle between rows of seats say, whose walkable middle is a hand wide.
+const EVERY_FIVE: &[(i64, i64)] = &[
+    (1000, 0),
+    (996, 87),
+    (996, -87),
+    (985, 174),
+    (985, -174),
+    (966, 259),
+];
 
 /// How near a body [`back_out`]'s way passes another, µm: one radius and slack, as the shoulder turn squeezes past
 /// still bodies (`skills::route`, E16). A walker refused in the middle of a crowd (#5605's probe) is ringed by bodies
@@ -561,7 +573,8 @@ pub fn back_out(
     taken: &[(Vec3, Size)],
     walks: impl Fn(Vec3) -> bool,
 ) -> Option<Vec3> {
-    back_out_within(world, node, (at, size), goal, taken, BACK_MAX, walks)
+    let how = (BACK_MAX, AS_THEY_ARE);
+    back_out_within(world, node, (at, size), goal, taken, how, walks)
 }
 
 fn back_out_within(
@@ -570,7 +583,7 @@ fn back_out_within(
     (at, size): (Vec3, Size),
     goal: Vec3,
     taken: &[(Vec3, Size)],
-    limit: i64,
+    (limit, turns): (i64, &[(i64, i64)]),
     walks: impl Fn(Vec3) -> bool,
 ) -> Option<Vec3> {
     let apart = |other: Size| size.apart_mm(other) * 1000;
@@ -612,11 +625,14 @@ fn back_out_within(
     for k in 1..=limit / BACK_STEP {
         let d = i128::from(k * BACK_STEP);
         for (c, s) in BACK_TURNS {
-            let (c, s) = (i128::from(c), i128::from(s));
-            let (rx, rz) = ((ux * c - uz * s) / 1000, (ux * s + uz * c) / 1000);
-            let to = Vec3::new(at.x + (rx * d / n) as i64, at.y, at.z + (rz * d / n) as i64);
-            if clear(to) {
-                return Some(to);
+            for &(tc, ts) in turns {
+                let (c, s) = ((c * tc - s * ts) / 1000, (c * ts + s * tc) / 1000);
+                let (c, s) = (i128::from(c), i128::from(s));
+                let (rx, rz) = ((ux * c - uz * s) / 1000, (ux * s + uz * c) / 1000);
+                let to = Vec3::new(at.x + (rx * d / n) as i64, at.y, at.z + (rz * d / n) as i64);
+                if clear(to) {
+                    return Some(to);
+                }
             }
         }
     }
@@ -635,19 +651,21 @@ fn back_out_within(
 }
 
 /// The point `who` steps straight out of the rooms in `taken` to ([`back_out`]), away from `goal` first, of those `may`
-/// allows: on its own walkable surface all the way, and where a walk may end ([`rests_at`]); with `queue`, also on the
-/// ground where a link's queue stands.
+/// allows: on its own walkable surface all the way, and where a walk may end ([`rests_at`]), in one of the directions
+/// `turns` gives; with `queue`, also on the ground where a link's queue stands.
 fn way_out(
     runner: &Runner,
     town: &Town,
     who: Id,
     goal: Vec3,
-    (taken, queue): (&[(Vec3, Size)], bool),
+    taken: &[(Vec3, Size)],
+    (turns, queue): (&[(i64, i64)], bool),
     may: impl Fn(Vec3) -> bool,
 ) -> Option<Vec3> {
     let body = *runner.controller.body(who)?;
     let (node, at, size) = (node_of(&body), body.pose.position, size_of(runner, who));
-    back_out(town, node, (at, size), goal, taken, |to| {
+    let how = (BACK_MAX, turns);
+    back_out_within(town, node, (at, size), goal, taken, how, |to| {
         may(to)
             && town.may_walk_to(&body, to)
             && (rests_at(town, &body, (node, to), Some(goal))
@@ -1739,7 +1757,7 @@ impl Ladder {
         taken: &[(Vec3, Size)],
         may: impl Fn(Vec3) -> bool,
     ) -> Option<Vec3> {
-        let to = way_out(runner, town, who, goal, (taken, false), may)?;
+        let to = way_out(runner, town, who, goal, taken, (AS_THEY_ARE, false), may)?;
         self.carry_out(runner, (who, order, speed), vec![to])
     }
 
@@ -1747,8 +1765,8 @@ impl Ladder {
     /// or in an aisle between rows of seats where somebody got up behind it): whoever it stands inside of and can steps
     /// out instead, by the same rule, away from it. Asked of those a make-way moves ([`Ladder::make_way`]): still, no order
     /// to stay, nothing in their hands, in no crew, and none at a place of the same `thing`; the nearest first. One with no
-    /// other place steps onto the ground where a link's queue stands: an aisle can be that ground from end to end, and
-    /// standing there is better than standing in somebody. Each is recorded on `who`, as a make-way's step. Returns who
+    /// other place looks every 5°, and then steps onto the ground where a link's queue stands: an aisle is narrow, and
+    /// can be that ground from end to end, and standing there is better than standing in somebody. Each is recorded on `who`, as a make-way's step. Returns who
     /// steps, from where to where.
     pub fn others_step_back(
         &mut self,
@@ -1827,8 +1845,13 @@ impl Ladder {
         let mut moved = Vec::new();
         for (_, id) in inside {
             let taken = self.rooms_about(runner, id, None, BACK_MAX);
-            let out = |queue| way_out(runner, town, id, at, (&taken, queue), |_| true);
-            let Some(to) = out(false).or_else(|| out(true)) else {
+            let ways = [
+                (AS_THEY_ARE, false),
+                (EVERY_FIVE, false),
+                (EVERY_FIVE, true),
+            ];
+            let out = |how| way_out(runner, town, id, at, &taken, how, |_| true);
+            let Some(to) = ways.into_iter().find_map(out) else {
                 continue;
             };
             let Some((node, from, to)) = self.led_along(runner, (who, order, speed), id, vec![to])
@@ -2267,7 +2290,7 @@ impl Ladder {
                 (at, size),
                 goal.unwrap_or(at),
                 &taken,
-                limit,
+                (limit, AS_THEY_ARE),
                 |to| {
                     town.may_walk_to(&body, to)
                         && rests_at(town, &body, (node, to), goal)
@@ -3406,7 +3429,7 @@ mod tests {
                     (Vec3::ZERO, Size::Standard),
                     Vec3::new(1_000_000, 0, 1_000_000),
                     &standard(taken),
-                    max,
+                    (max, AS_THEY_ARE),
                     |p| len(exit, p) < 50_000,
                 )
             };
