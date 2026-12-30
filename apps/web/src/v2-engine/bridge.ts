@@ -17,7 +17,7 @@ import type { DefaultFamily } from './source/family-record.ts';
 import type { GroundMsg } from './source/far-ground.ts';
 import type { Change } from './source/early-rows.ts';
 import { earshotOf, hearersOf, isPublic, saidKey, speechOf, talkOf, type Said, type Talk } from './take-speech.ts';
-import { addGesture, REACH, reachAt, cut as cutGestures, endGesture, endReading, gestureFrom, readingFrom, isConsume, recordConsume, endConsumes, seatMoveFrom, recordSeatMove, turnAtSeat, cutSeatMoves, glideOf, riseLand, type Gesture, type SeatMove, type Shape } from './take-gestures.ts';
+import { addGesture, REACH, reachAt, cut as cutGestures, endGesture, endReading, gestureFrom, readingFrom, READ_LONGEST, isConsume, recordConsume, endConsumes, seatMoveFrom, recordSeatMove, turnAtSeat, cutSeatMoves, glideOf, riseLand, type Gesture, type SeatMove, type Shape } from './take-gestures.ts';
 import { facingAt, facingKey, goesAt, keepPlaces, lastWay, placeAt, seatKey, type CourseAt, type CoursePlaces } from './course-samples.ts';
 import { isDriven } from './driven-things.ts';
 import { layerId } from './entity-id.ts';
@@ -34,7 +34,7 @@ import type { CarryChange } from './source/carry-fields.ts';
 import { reloadForFormat } from './stream-format.ts';
 import { givenUp, holdClimbFrom, isLadderClimb, recordHoldClimb, toTopHold, type HoldClimb } from './take-holds.ts';
 import { entrySays, kindEntry, pointsIn, type EntryPoint } from './kind-entries.ts';
-import { drinkingAt, readsAt } from '../../../../mars/viewer/app/engine-view/at-a-thing.ts';
+import { bookOf, drinkingAt, readsAt, type Choice } from '../../../../mars/viewer/app/engine-view/at-a-thing.ts';
 import { inTheWay, roomAngle, ROCKED, SWUNG, type Alongside } from '../../../../mars/viewer/app/engine-view/hanging.ts';
 import type { Round } from '../../../../mars/viewer/app/engine-view/round-thing.ts';
 import { holdOf, lentGrips, type HoldPoint } from '../../../../mars/viewer/app/engine-view/held-hold.ts';
@@ -259,7 +259,7 @@ export class V2Bridge {
   private readonly kindDrives = new Map<string, boolean>();
   /** Each body's samples, its last record and, while the public copy cannot draw it (a frame that is not public, or it
    *  left), since when: it is not drawn from then until it is back. */
-  private readonly tracks = new Map<string, { samples: WorldSample[]; node: NodeRec | null; gone: number | null; held: Held[]; heldEntries?: HeldSet[]; plays?: Plays[]; consumes?: ConsumeMove[]; said: Talk[]; gestures: BeatGesture[]; seatMoves?: SeatMove[]; holdClimbs?: HoldClimb[]; turns?: Turn[]; standing?: StandingFacing[]; /** #11275: how it was on the ground, by its own posture. */ onGround?: OnGround[]; /** The posture a place held it in, until its record says another. */ placed?: unknown; /** Its look, until what it is read from changes (#9681). */ drawn?: KeptLook }>();
+  private readonly tracks = new Map<string, { samples: WorldSample[]; node: NodeRec | null; gone: number | null; held: Held[]; heldEntries?: HeldSet[]; plays?: Plays[]; consumes?: ConsumeMove[]; said: Talk[]; gestures: BeatGesture[]; seatMoves?: SeatMove[]; /** #11938: whose books it looks along. */ chose?: Choice; holdClimbs?: HoldClimb[]; turns?: Turn[]; standing?: StandingFacing[]; /** #11275: how it was on the ground, by its own posture. */ onGround?: OnGround[]; /** The posture a place held it in, until its record says another. */ placed?: unknown; /** Its look, until what it is read from changes (#9681). */ drawn?: KeptLook }>();
   /** Each held thing's holder (a body node id). */
   private readonly heldBy = new Map<string, string>();
   /** Saids kept (saidKey, with when each was said: the last SAID_KEEP_US only, so a part played again is said once), and
@@ -478,10 +478,11 @@ export class V2Bridge {
       if (climb) recordHoldClimb(t.holdClimbs ??= [], climb);
       if (seat) { recordSeatMove(t.seatMoves ??= [], seat); turnAtSeat(t.turns, seat); continue; }
       if (m.ended) { endGesture(t.gestures, m.start, m.ended.at, m.run); continue; }
-      // a move at a book in its own hand is reading it (the book's read form), drawn as the old read pose to the run's end; so is,
-      // with nothing in its hands, a look where a thing keeps its books (#11938)
-      const heldProp = own ? propOf(kind) : readsAt(m, () => this.entryOf(kind), propOf) && ![...this.heldBy.values()].includes(m.body) ? 'book' : null;
-      const toward = m.target === m.body ? null : this.toward(m.target), g = outlet ? drinkingAt(m, outlet) : readingFrom(m, heldProp, own ? null : toward) ?? gestureFrom(m, toward);
+      // a move at a book in its own hand is reading it (the book's read form), drawn as the old read pose to the run's end
+      const g = outlet ? drinkingAt(m, outlet) : readingFrom(m, own ? propOf(kind) : null) ?? gestureFrom(m, m.target === m.body ? null : this.toward(m.target));
+      // #11938: who looks where a thing keeps its books, with nothing in its hands, has one of them out from its next hand there to the one after
+      if (readsAt(m, () => this.entryOf(kind), propOf)) t.chose = [...this.heldBy.values()].includes(m.body) ? undefined : { run: m.run, target: m.target, contact: m.contact };
+      const reads = bookOf(t.chose, m, g, READ_LONGEST);
       // #10386: a juggled set is in the hand whose slot the world has it in as the move begins, whichever hand its record names
       if (g?.juggle) {
         const n = this.nodes.get(m.target!), slot = heldEntriesAt(t.heldEntries, m.start)?.entries.find((e) => e.id === m.target)?.slot ?? (n?.parent === m.body ? n.slot : null);
@@ -504,6 +505,7 @@ export class V2Bridge {
       if (g?.press && m.touch) { const w = this.world(m.touch.on, 0, m.start); if (w) { const v = rotate(w.q, m.touch.at); g.press.at = [(w.p[0] + v[0]) / 1e6, (w.p[1] + v[1]) / 1e6, (w.p[2] + v[2]) / 1e6]; } }
       else if (g?.press && touch && !this.tracks.has(this.nodes.get(m.target!)?.parent ?? '') && !this.onCourseFrame(m.target!)) { g.press.at = [touch[0] / 1000, touch[2] / 1000, touch[1] / 1000]; g.press.declared = true; const along = g.press.second !== undefined && this.alongOf(m.target!, m.contact!); if (along) { g.press.along = along; g.toward = [touch[0], touch[1]]; } } // #10973: a contact no part carries is where the thing's kind declares it (`touchOf`), world mm [x, z, y]; none for a thing in a hand or under way: the point would stay behind
       if (g) addGesture(t.gestures, this.memberMove(m, t.gestures) ? heldToBeat(g) : g); // (a reach of this part is in the list already)
+      if (reads) addGesture(t.gestures, reads);
     }
     // #8127: a member's move held to the beat (takes.ts `heldToBeat`) is cut only by a run that ends before its record does
     // #8364: a reach is dated by the world's moment of its take or put, which a run's end (often on that tick) never moves

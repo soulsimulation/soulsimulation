@@ -1,8 +1,9 @@
 // #11938: what a body does at a thing that it does not hold, drawn as what it is. The world has one move for every bite and every sip
 // (`consume`). Of a thing in the hand, or of one that is a bite itself, the hand goes to the mouth (`consumePress`). Where the world names an
 // outlet (a point the water comes out of) it is the other way round: the mouth goes to it, and the back bends for that. And who looks at the
-// place where a thing keeps its books is reading one of them, for as long as that act runs: no act takes a book out and puts it back within
-// itself, so the open book is the page's own and is gone with the act. No kind is named here: the points and the stock of its entry say it.
+// place where a thing keeps its books, and then puts a hand there, takes one out, reads it, and has it back in its place as the hand is there
+// again: no act takes a book out and puts it back within itself, so that book is the page's own and is gone with the act. No kind is named
+// here: the points and the stock of its entry say it.
 
 import type { Gesture } from '../../../../apps/web/src/v2-engine/take-gestures.ts';
 import { commonMove } from './own-drawings.ts';
@@ -25,6 +26,19 @@ export function readsAt(move: { name: string; contact?: string }, entry: () => {
   if (!move.contact || commonMove(move.name) !== 'look') return false;
   const e = entry(); // no entry, or a malformed one, keeps nothing
   return move.contact in Object(e?.points) && Object.values(Object(e?.stock)).some((s) => propOf((s as { kind?: string } | null)?.kind ?? '') === 'book');
+}
+
+/** Who has looked along the books of a thing, and their reading of the one they have out; null once it is back in. */
+export type Choice = { run?: string; target?: string | null; contact?: string; out?: Gesture | null };
+type Hand = { run?: string; target?: string | null; contact?: string };
+/** The hand of the act that `chose` at the very place it looked at: the first time a book comes out in it and is read from then on (the
+ *  gesture this gives), the next time it goes back in, and the reading is over. What a hand does anywhere else changes nothing. */
+export function bookOf(chose: Choice | undefined, move: Hand, g: Gesture | null, longest: number): Gesture | null {
+  const p = g?.press;
+  if (!p || !chose || chose.run !== move.run || chose.target !== move.target || chose.contact !== move.contact || chose.out === null) return null;
+  if (chose.out) { p.brings = [p.start, p.contact]; chose.out.end = Math.min(chose.out.end, p.start); chose.out = null; return null; }
+  const from = p.second ?? p.contact; p.brings = [from, p.end];
+  return chose.out = { start: from, end: from + longest, activity: 'read', ...(move.run ? { run: move.run } : {}), ...(g.toward ? { toward: g.toward } : {}) };
 }
 
 const S = (x: number) => { const k = Math.max(0, Math.min(1, x)); return k * k * (3 - 2 * k); };
