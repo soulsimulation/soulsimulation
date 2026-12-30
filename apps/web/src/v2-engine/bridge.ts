@@ -34,7 +34,7 @@ import type { CarryChange } from './source/carry-fields.ts';
 import { reloadForFormat } from './stream-format.ts';
 import { givenUp, holdClimbFrom, isLadderClimb, recordHoldClimb, toTopHold, type HoldClimb } from './take-holds.ts';
 import { entrySays, kindEntry, pointsIn, type EntryPoint } from './kind-entries.ts';
-import { bookOf, drinkingAt, readsAt, type Choice } from '../../../../mars/viewer/app/engine-view/at-a-thing.ts';
+import { bookOf, drinkingAt, readsAt, unread, type Choice } from '../../../../mars/viewer/app/engine-view/at-a-thing.ts';
 import { inTheWay, roomAngle, ROCKED, SWUNG, type Alongside } from '../../../../mars/viewer/app/engine-view/hanging.ts';
 import type { Round } from '../../../../mars/viewer/app/engine-view/round-thing.ts';
 import { holdOf, lentGrips, type HoldPoint } from '../../../../mars/viewer/app/engine-view/held-hold.ts';
@@ -477,7 +477,7 @@ export class V2Bridge {
       if (seat?.kind === 'sit' && m.target) this.seatAhead(m.body, m.target, seat);
       if (climb) recordHoldClimb(t.holdClimbs ??= [], climb);
       if (seat) { recordSeatMove(t.seatMoves ??= [], seat); turnAtSeat(t.turns, seat); continue; }
-      if (m.ended) { endGesture(t.gestures, m.start, m.ended.at, m.run); continue; }
+      if (m.ended) { endGesture(t.gestures, m.start, m.ended.at, m.run); unread(t.chose, t.gestures, m.ended.at, m.run); continue; }
       // a move at a book in its own hand is reading it (the book's read form), drawn as the old read pose to the run's end
       const g = outlet ? drinkingAt(m, outlet) : readingFrom(m, own ? propOf(kind) : null) ?? gestureFrom(m, m.target === m.body ? null : this.toward(m.target));
       // #11938: who looks where a thing keeps its books, with nothing in its hands, has one of them out from its next hand there to the one after
@@ -509,7 +509,7 @@ export class V2Bridge {
     }
     // #8127: a member's move held to the beat (takes.ts `heldToBeat`) is cut only by a run that ends before its record does
     // #8364: a reach is dated by the world's moment of its take or put, which a run's end (often on that tick) never moves
-    for (const e of p.runEnds ?? []) { const t = this.tracks.get(e.body); if (t) { cutGestures(t.gestures.filter((g) => g.activity !== REACH && !(g.recorded !== undefined && e.at >= g.recorded)), e.at, e.run); if (t.seatMoves) cutSeatMoves(t.seatMoves, e.at, e.run); t.consumes = endConsumes(t.consumes, e); } }
+    for (const e of p.runEnds ?? []) { const t = this.tracks.get(e.body); if (t) { unread(t.chose, t.gestures, e.at, e.run); cutGestures(t.gestures.filter((g) => g.activity !== REACH && !(g.recorded !== undefined && e.at >= g.recorded)), e.at, e.run); if (t.seatMoves) cutSeatMoves(t.seatMoves, e.at, e.run); t.consumes = endConsumes(t.consumes, e); } }
     for (const h of p.happened ?? []) {
       const word = h.name === undefined ? undefined : WOUND.get(h.name);
       if (word) this.winds(h.node, { at: h.at, word });

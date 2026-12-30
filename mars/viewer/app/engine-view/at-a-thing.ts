@@ -40,6 +40,11 @@ export function bookOf(chose: Choice | undefined, move: Hand, g: Gesture | null,
   const from = p.second ?? p.contact; p.brings = [from, p.end];
   return chose.out = { start: from, end: from + longest, activity: 'read', ...(move.run ? { run: move.run } : {}), ...(g.toward ? { toward: g.toward } : {}) };
 }
+/** That act, or a move of it, ended at `at`: a reading that had not begun by then never does (it is known ahead, from the hand's own times). */
+export function unread(chose: Choice | undefined, gestures: Gesture[], at: number, run?: string): void {
+  const reading = chose?.out;
+  if (reading && chose.run === run && at < reading.start) { gestures.splice(gestures.indexOf(reading), 1); chose.out = null; }
+}
 
 const S = (x: number) => { const k = Math.max(0, Math.min(1, x)); return k * k * (3 - 2 * k); };
 /** How far the back bends, rad, for the lips to be `up` high, in heights of the body's own shoulders: measured on the rig (at-a-thing.test.ts).

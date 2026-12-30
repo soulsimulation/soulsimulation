@@ -34,7 +34,7 @@ function drawn(moves: Move[], over: number, holds = false, lost?: number) {
   return (at: number) => {
     const tick = (T0 + at * S) / TICK_US, c = [...chunks.values()].reverse().find((x) => x.fromTick <= tick && tick < x.toTick)!; assert.ok(c, `a take holds ${at} s`);
     const e = Object.entries(sampleTake(c.take as Take, at - (c.fromTick * TICK_US - T0) / S).entities).find(([k]) => k.startsWith(entityOf('one')))![1] as unknown as { activity: string; yaw: number; state: Record<string, unknown> };
-    return { activity: e.activity, yaw: e.yaw, prop: propFor(e.activity, (e.state.prop ?? undefined) as string | undefined), sips: !!e.state.consumeMove, broken: (e.state.consumeMove as { ended?: { at: number } } | undefined)?.ended?.at, presses: e.state.formPress as { brings?: number[] }[] | null | undefined, span: e.state.gestureSpan as { activity: string; meets?: { contact: number; leaves: number; end: number; at?: number[] } } | undefined };
+    return { activity: e.activity, yaw: e.yaw, prop: propFor(e.activity, (e.state.prop ?? undefined) as string | undefined), sips: !!e.state.consumeMove, broken: (e.state.consumeMove as { ended?: { at: number } } | undefined)?.ended?.at, presses: e.state.formPress as { brings?: number[]; cut?: number }[] | null | undefined, span: e.state.gestureSpan as { activity: string; meets?: { contact: number; leaves: number; end: number; at?: number[] } } | undefined };
   };
 }
 const sip = (o: Partial<Move> = {}): Move => ({ name: 'souls:consume@1', target: 'spring', contact: 'mouth', from: 2, ends: [2.8, 4, 4.6], ...o });
@@ -64,6 +64,9 @@ test('who looks where a thing keeps its books takes one out by the hand it puts 
   assert.ok(Math.abs(Math.sin(at(8).yaw) + 1) < 1e-3, `it reads before the shelf, which is that way: ${at(8).yaw}`);
   // broken off, the book is gone with the act
   const off = drawn([look, hand(2)], 6); assert.deepEqual([off(5).activity, off(7).activity, off(7).prop], ['read', 'idle', null]);
+  // called away as the hand first goes there, it never has one, wherever it then is
+  for (const over of [2.2, 2.6, 2.9]) for (const [says, of] of [['the act ends', drawn([look, hand(2)], over)], ['the hand is called back', drawn([look, hand(2, { ended: over }), hand(13)], 14.8)]] as const)
+    for (const s of [3.2, 4, 12, 15]) { const { activity, prop, presses } = of(s); assert.deepEqual([activity, prop, (presses ?? []).some((p) => p.brings && !(p.cut! < p.brings[0]))], ['idle', null, false], `${says} at ${over} s: ${s} s`); }
   // no book for a hand that holds something, for one that has not looked, nor for one that goes to another place or in another act
   for (const [says, of] of [['a mug in the hand', drawn([look, hand(2)], 13, true)], ['no look', drawn([hand(2)], 13)], ['another place', drawn([look, hand(2, { contact: 'end' })], 13)], ['another act', drawn([{ ...look, run: 'before' }, hand(2)], 13)]] as const) {
     assert.notEqual(of(8).activity, 'read', says); assert.deepEqual(book(2.5, of), [null], says); }
