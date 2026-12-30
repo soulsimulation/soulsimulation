@@ -488,7 +488,8 @@ pub(crate) fn unfit(
         let at = new_slots.iter().position(|(s, _)| s == slot);
         let now = at.map(|at| (at as u64 + 1, &new_slots[at].1));
         if let Some((_, is)) = now.filter(|(n, _)| *n == number) {
-            for (why, unfit) in slot_narrowed(was, is) {
+            let fewer = fewer_bodies(kind, old, new, number);
+            for (why, unfit) in slot_narrowed(was, is).into_iter().chain(fewer) {
                 if let Some(who) = world.used(old, &|t| unfit.whom(t.users(kind, number))) {
                     out.push(format!(
                         "entries.slot-narrowed: {kind}: slot {slot} {why}, and {who}"
@@ -697,7 +698,10 @@ fn slot_narrowed(was: &Json, now: &Json) -> Vec<(String, Unfit)> {
             })
             .collect()
     };
+    // What a body's slot states is no size to fit but the room its places lie in ([`fewer_bodies`]).
+    let body = |v: &Json| v.get("admits").and_then(Json::str) == Some("body");
     match (size(was), size(now)) {
+        _ if body(was) && body(now) => {}
         (None, Some(_)) => out.push(("now fits only a size".into(), Unfit::All)),
         (Some(a), Some(b)) if a.len() != b.len() || a.iter().zip(&b).any(|(x, y)| y < x) => {
             out.push(("fits a smaller size".into(), Unfit::All));
@@ -705,6 +709,22 @@ fn slot_narrowed(was: &Json, now: &Json) -> Vec<(String, Unfit)> {
         _ => {}
     }
     out
+}
+
+/// That place `number` of `kind` has room for fewer bodies by entry `new` than by `old` (#12096).
+fn fewer_bodies(kind: &str, old: &Json, new: &Json, number: u64) -> Option<(String, Unfit)> {
+    let id = Id::new(replica::ids::Scope([0; 16]), 1)?;
+    let holds = |entry: &Json| -> Option<i128> {
+        let entries = [(kind.to_owned(), entry.clone())];
+        let all = import_eden::body_slots_of(id, kind, &BTreeMap::new(), &entries);
+        let slot = all.into_iter().find(|s| s.slot == number)?;
+        Some(slot.more.len() as i128 + 1)
+    };
+    let (was, now) = (holds(old)?, holds(new)?);
+    (now < was).then(|| {
+        let said = format!("has room for {now}, had for {was}");
+        (said, Unfit::All)
+    })
 }
 
 /// The entry `old` with the places `new` has after all of `old`'s, or none where it has no such place, or one of `old`'s
@@ -2275,6 +2295,24 @@ mod tests {
             [r#"arranged as a grid, now {"shape":"rows"}"#]
         );
         assert_eq!(said(&rows, &line).len(), 1);
+    }
+
+    /// #12096: a place for bodies is held when it has room for fewer of them; the room it states, with no fewer, holds none.
+    #[test]
+    fn a_place_with_room_for_fewer_bodies_is_narrowed() {
+        let wheel = |most: u8, fits: &str| {
+            json::parse(&format!(
+                r#"{{"points": {{"by": {{"at_mm": [0, 0, 900]}}}}, "geometry": {{"bounds_mm": [9000, 9000, 9000]}},
+                "slots": {{"car": {{"admits": "body", "most": {most}, "at_mm": [0, 0, 0], "stand": "by"{fits}}}}}}}"#
+            ))
+            .unwrap()
+        };
+        let (none, two) = (wheel(2, ""), wheel(2, r#", "fits_mm": [1680, 1200, 820]"#));
+        let slot = |e: &Json| obj(e, "slots")[0].1.clone();
+        assert!(slot_narrowed(&slot(&none), &slot(&two)).is_empty());
+        let said = |a: &Json, b: &Json| fewer_bodies("a:wheel", a, b, 1).map(|(why, _)| why);
+        assert_eq!(said(&none, &two), None);
+        assert_eq!(said(&two, &none).unwrap(), "has room for 1, had for 2");
     }
 
     /// #6802: a fork whose release brings one new kind with no roles and one new group Soul Action takes both. A group

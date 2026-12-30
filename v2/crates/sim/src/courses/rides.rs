@@ -907,8 +907,10 @@ mod tests {
         let w = entry("big_wheel.json");
         let places = places_of(&w);
         let runs = seat_runs(&w, &places, &|p| Some(p), &|_, _| Some(0), 0);
-        // The middle of the seats' circle, 13 m over the lowest one.
-        let mid = Vec3::new(0, places[&1].point.y + 13_000_000, 0);
+        // The middle of the seats' circle, 13 m over the lowest one: beside the hub, as each seat is beside its gondola's
+        // middle (#12096).
+        let low = places[&1].point;
+        let mid = Vec3::new(low.x, low.y + 13_000_000, 0);
         let mut inside = 0;
         for r in &runs {
             assert!(r.course.going.ways.is_empty());
