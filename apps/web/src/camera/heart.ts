@@ -282,9 +282,17 @@ const OTHER_SIDE = 75, SPOT = 14, SPOT_APART = 26, SPOT_LEAST = .12, HOME_MOST =
  *  other at the least, those where Souls live before any other. As `homeViews`, one view a step. */
 export function* litViews(i: HeartIn, lights: readonly (readonly unknown[])[]): Generator<void, HeartView[]> {
   const { places, lived, first } = settled(inOrder(i.stands.filter(s => s.weight >= LIGHTEST)), i.arrival, i.souls ?? []), here = new Set<Stand>([...(lived.size ? lived : places), first].flat());
-  const near = (x: number, z: number) => { let best: Stand | null = null, off = PLACE_GAP; for (const s of i.stands) { const d = Math.hypot(s.x - x, s.z - z); if (d < off && s.weight >= LIGHTEST) { off = d; best = s; } } return !!best && here.has(best); };
-  const on = lights.filter(l => l[3] !== 'portable').map(l => ({ x: l[0] as number, z: l[2] as number, w: Math.max(.2, Math.min(2, Number(l[4]) || 1)) })).filter(l => near(l.x, l.z)).sort((a, b) => a.x - b.x || a.z - b.z);
-  const full = on.map(l => on.reduce((a, o) => a + o.w * Math.exp(-((o.x - l.x) ** 2 + (o.z - l.z) ** 2) / (2 * LIT_ROUND * LIT_ROUND)), 0)), order = on.map((_, k) => k).sort((a, b) => full[b] - full[a] || a - b), out: HeartView[] = [], had: { x: number; z: number }[] = [];
+  // (what stands about, by squares; then the lights, those of one small square as one: a string has hundreds of bulbs. A step each)
+  const G = PLACE_GAP, by = new Map<string, Stand[]>(), at = (x: number, z: number, g: number) => `${Math.floor(x / g)},${Math.floor(z / g)}`;
+  for (const s of i.stands) if (s.weight >= LIGHTEST) { const k = at(s.x, s.z, G), l = by.get(k); if (l) l.push(s); else by.set(k, [s]); }
+  yield;
+  const near = (x: number, z: number) => { let best: Stand | null = null, off = G; for (let a = -G; a <= G; a += G) for (let b = -G; b <= G; b += G) for (const s of by.get(at(x + a, z + b, G)) ?? []) { const d = Math.hypot(s.x - x, s.z - z); if (d < off) { off = d; best = s; } } return !!best && here.has(best); };
+  const lit = new Map<string, { x: number; z: number; w: number }>();
+  for (const l of lights) if (l[3] !== 'portable') { const x = l[0] as number, z = l[2] as number, w = Math.max(.2, Math.min(2, Number(l[4]) || 1)), k = at(x, z, LIT_ROUND / 2), had = lit.get(k); if (had) { had.x += (x - had.x) * w / (had.w + w); had.z += (z - had.z) * w / (had.w + w); had.w += w; } else lit.set(k, { x, z, w }); }
+  const on = [...lit.values()].filter(l => near(l.x, l.z)).sort((a, b) => a.x - b.x || a.z - b.z);
+  yield;
+  let from = 0; const full = on.map(l => { while (on[from].x < l.x - 3 * LIT_ROUND) from++; let n = 0; for (let k = from; k < on.length && on[k].x <= l.x + 3 * LIT_ROUND; k++) n += on[k].w * Math.exp(-((on[k].x - l.x) ** 2 + (on[k].z - l.z) ** 2) / (2 * LIT_ROUND * LIT_ROUND)); return n; });
+  const order = on.map((_, k) => k).sort((a, b) => full[b] - full[a] || a - b), out: HeartView[] = [], had: { x: number; z: number }[] = [];
   yield;
   for (const k of order) {
     const l = on[k]; if (out.length >= LIT_MOST) break;
