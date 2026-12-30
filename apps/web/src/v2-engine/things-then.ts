@@ -14,7 +14,7 @@
 // before, and the world's time of the change.
 import type { Water } from '@souls/ground';
 import type { Entity, StoredDef } from '@souls/world-compiler';
-import { slowestOf } from '../gen-mesh/vocab-look.ts';
+import { slowestOf } from '../gen-mesh/slow-parts.ts';
 import { buildNodes } from './creator-build.ts';
 import { CreatorKinds, liveKinds } from './creator-kinds.ts';
 import { layerId } from './entity-id.ts';
