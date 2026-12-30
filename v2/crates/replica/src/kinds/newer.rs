@@ -174,7 +174,7 @@ const VALUES: [(&str, &str, &[&str]); 13] = [
 ];
 /// The words of a slot, a link, a state field and an audience. One that isn't here refuses nothing, as this version
 /// goes on without it, but it is written down ([`words`]), so that the world names the kind at its start.
-const SLOT: [&str; 23] = [
+const SLOT: [&str; 26] = [
     "admits",
     "posture",
     "most",
@@ -198,6 +198,9 @@ const SLOT: [&str; 23] = [
     "hang",
     "hands_at",
     "by_name",
+    "edge_mm",
+    "length_mm",
+    "slope_mdeg",
 ];
 const LINK: [&str; 9] = [
     "n",

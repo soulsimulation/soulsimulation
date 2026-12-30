@@ -17,7 +17,8 @@ use std::collections::BTreeMap;
 /// is `<namespace>:<role>`, standing at its entry's first slot (`souls:here` when it has none) and claiming one hand,
 /// so a member walks, sits and talks while it plays; an offer lapses after the kind's `lasts_s`, else a minute (three
 /// for a kind whose members stand in a shape, #6481), and a leave takes at most 0.4 s, as a conversation's. A role's `move` (0.134 T1) names a content move, `souls:<move>`, its member aims at the other
-/// member when the activity starts. The `now` line (SA-G1b) and `lasts_s` are not roles.
+/// member when the activity starts. The `now` line (SA-G1b), `lasts_s` and
+/// `across` (#11932) are not roles, and no part of the pin.
 pub fn activity_kinds(entries: &[(String, Json)]) -> Result<Vec<ActivityKind>, String> {
     let mut by_kind = BTreeMap::new();
     for (kind, entry) in entries {
@@ -226,6 +227,7 @@ pub fn activity_kinds(entries: &[(String, Json)]) -> Result<Vec<ActivityKind>, S
             None if out.iter().any(|r| r.shape.is_some()) => 180,
             None => 60,
         };
+        let across = entry.get("roles").and_then(|r| r.get("across"));
         by_kind.insert(
             kind.clone(),
             ActivityKind {
@@ -237,6 +239,7 @@ pub fn activity_kinds(entries: &[(String, Json)]) -> Result<Vec<ActivityKind>, S
                 most,
                 beat,
                 follows,
+                across: across == Some(&Json::Bool(true)),
             },
         );
     }

@@ -338,18 +338,27 @@ pub fn area2(tree: &Tree, id: Id) -> R<i128> {
 }
 
 /// How far `at` (a point in `frame`'s own frame) lies from `target`'s shape, on the level, µm: 0 inside its area, else
-/// to its outline, its line or its point (0.133: a walk's end says how far from its target it stood).
+/// to its outline, its line or its point (0.133: a walk's end says how far from its target it stood); a floor's to the
+/// nearest of its surfaces ([`View::shape_from`]).
 pub fn gap(tree: &Tree, target: Id, frame: Id, at: Vec3) -> R<i64> {
     let v = View { tree };
     let p = v.to_root(frame)?.xz([at.x, at.z])?;
-    Ok(gap_to(&v.shape(target)?, p))
+    Ok(gap_to(&v.shape_from(target, p)?, p))
 }
 
 /// Whether each of `at` lies within `half` (µm) of `target` ([`gap`]): for a search over many points. The target's shape
-/// is read once, and a point that far outside its bounds is told by these alone.
+/// is read once, but for a floor's, and a point that far outside its bounds is told by these alone.
 pub fn points_within(tree: &Tree, target: Id, frame: Id, at: &[Vec3], half: i64) -> R<Vec<bool>> {
     let v = View { tree };
     let (x, own) = (v.to_root(frame)?, v.shape(target)?);
+    if let Shape::Point(_) = own {
+        // Of a floor's surfaces another may be nearest to each point.
+        let near = |at: &Vec3| {
+            let p = x.xz([at.x, at.z])?;
+            Ok(gap_to(&v.shape_from(target, p)?, p) <= half)
+        };
+        return at.iter().map(near).collect();
+    }
     let mut bb = [i64::MAX, i64::MAX, i64::MIN, i64::MIN];
     for c in corners(&own) {
         bb = [
@@ -387,8 +396,8 @@ pub fn farthest(tree: &Tree, target: Id, frame: Id, at: Vec3) -> R<Option<i64>> 
 pub fn nearest_in(tree: &Tree, target: Id, frame: Id, at: Vec3) -> R<(Vec3, Vec3)> {
     let v = View { tree };
     let x = v.to_root(frame)?;
-    let s = v.shape(target)?;
     let p = x.xz([at.x, at.z])?;
+    let s = v.shape_from(target, p)?;
     Ok((x.inverse_xz(nearest_on(&s, p))?, x.inverse_xz(middle(&s))?))
 }
 
@@ -469,6 +478,13 @@ fn gap_to(s: &Shape, p: Xz) -> i64 {
             }
         }
     }
+}
+
+/// The area of `rings` nearest `p`, the first on a tie. One of fewer than three points is no ground and is left out: an
+/// edit may write a floor with an empty one.
+fn nearest_ring(rings: Vec<Vec<Xz>>, p: Xz) -> Option<Shape> {
+    let areas = rings.into_iter().filter(|r| r.len() > 2).map(Shape::Area);
+    areas.min_by_key(|a| gap_to(a, p))
 }
 
 /// The node a body standing at `id`'s origin stands in (as [`Resolved::frame`]) and that origin in its frame.
@@ -870,6 +886,33 @@ impl<'a> View<'a> {
         Ok(Shape::Point([x.pos.x, x.pos.z]))
     }
 
+    /// The shape of node `id` that a distance from `p` (the root's frame) is measured to: its own, but of a node with
+    /// no shape of its own and surfaces to stand on (a floor) the surface nearest `p`. Its record may stand anywhere:
+    /// an imported floor's stands at the world's origin.
+    fn shape_from(&self, id: Id, p: Xz) -> R<Shape> {
+        let own = self.shape(id)?;
+        let surfaces = match own {
+            Shape::Point(_) => self.fields(id)?.get(&F_SURFACES).map(row),
+            _ => None,
+        };
+        let Some(surfaces) = surfaces else {
+            return Ok(own);
+        };
+        // They are written in the frame of the thing the floor is of.
+        let thing = (self.tree.handle(id))
+            .and_then(|h| self.tree.node(h))
+            .and_then(|n| n.parent())
+            .unwrap_or(id);
+        let x = self.to_root(thing)?;
+        let rings = (surfaces.iter())
+            .filter_map(|s| match row(s) {
+                [_, ring] => Some(self.points(ring, &x)),
+                _ => None,
+            })
+            .collect::<R<Vec<_>>>()?;
+        Ok(nearest_ring(rings, p).unwrap_or(own))
+    }
+
     /// The footprint of centred square boxes.
     fn square(&self, boxes: &[Value]) -> R<(Xz, Xz)> {
         let mut h = 0;
@@ -1042,6 +1085,19 @@ mod tests {
             gap_to(&Shape::Point([0, 0]), [3_000_000, 4_000_000]),
             5_000_000
         );
+    }
+
+    /// #11708: a floor's distance is to the nearest of its surfaces; an empty one, or one of two points, is none.
+    #[test]
+    fn a_floors_nearest_surface_is_one_with_an_area() {
+        let m = |x: i64, z: i64| [x * 1_000_000, z * 1_000_000];
+        let far = vec![m(20, 0), m(24, 0), m(24, 4), m(20, 4)];
+        let near = vec![m(8, 0), m(12, 0), m(12, 4), m(8, 4)];
+        let rings = vec![vec![], vec![m(0, 0), m(1, 0)], far, near];
+        let s = nearest_ring(rings, m(2, 2)).expect("a surface");
+        assert_eq!(gap_to(&s, m(2, 2)), 6_000_000);
+        assert_eq!(nearest_on(&s, m(2, 2)), m(8, 2));
+        assert!(nearest_ring(vec![vec![], vec![m(0, 0)]], m(2, 2)).is_none());
     }
 
     /// First-day round 2: an area is within another when its corners are inside it and no side of it crosses the

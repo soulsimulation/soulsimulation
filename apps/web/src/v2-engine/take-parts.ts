@@ -249,11 +249,17 @@ export class CarriedParts {
   }
 
   private define(n: PartNode): void {
-    if (layerDraws(n)) return;
-    const k = plain(n.kind), own = this.partKinds.get(k), seen = own ? undefined : this.entries.get(k), entry = own ?? (seen && (this.holders.get(k) ?? this.looks.get(k) ?? seen));
-    if (!entry || this.defined.has(n.kind)) return;
+    if (layerDraws(n) || this.defined.has(n.kind)) return;
+    const d = this.shapeOf(n.kind);
+    if (!d) return;
     this.defined.add(n.kind);
-    this.kinds.apply([{ id: `${own ? 'part' : 'entry'}:${n.kind}`, kind: 'souls:kind', parent: null, defines: n.kind, entry }], []);
+    this.kinds.apply([d], []);
+  }
+  /** What defines a content kind (its full name) for the page: the build's own entry of it; null when the build has none. Also
+   *  for a thing of the past whose kind no thing of today has (things-then.ts, #11865). */
+  shapeOf(kind: string): PartNode | null {
+    const k = plain(kind), own = this.partKinds.get(k), seen = own ? undefined : this.entries.get(k), entry = own ?? (seen && (this.holders.get(k) ?? this.looks.get(k) ?? seen));
+    return entry ? { id: `${own ? 'part' : 'entry'}:${kind}`, kind: 'souls:kind', parent: null, defines: kind, entry } : null;
   }
 
   /** Listens to the reader's worker, as WorldState.watch does; returns it. */

@@ -95,7 +95,7 @@ registerLookFrame({
     const band = air.glow * low * open;
     // a phone has no such shape: there the page's own is kept faint, or it is a pale patch in a grey sky
     dome.uDusk.value.set(air.around.r, air.around.g, air.around.b, k.drawn ? band : band * 0.4);
-    dome.uSunColor.value.copy(mine ? light.sun.color : air.near).multiplyScalar(k.drawn || mine ? 1 : 1 - 0.65 * low); dome.uMoon.value.w = 0; dome.uBow.value.y = w.stars;
+    dome.uSunColor.value.copy(mine ? light.sun.color : air.near).multiplyScalar(k.drawn || mine ? 1 : 1 - 0.65 * low); dome.uMoon.value.w = 0; const stars = w.stars * dome.uStars.value.y; dome.uBow.value.y = stars;
 
     // the lights, each as bright as the page has it; one a creator gave a colour keeps it
     const asked = scene.userData.lightMine as { sun: boolean; light: boolean } | null | undefined;
@@ -110,8 +110,8 @@ registerLookFrame({
     const { uAirAround: around, uAirNear: near, uAirSun: disc, uAirIce: ice, uAirDust: dust, uAirMoonNear: m1, uAirMoonFar: m2 } = drawn;
     around.value.set(air.around.r * air.glow * open, air.around.g * air.glow * open, air.around.b * air.glow * open, 1 / air.reach);
     near.value.set(air.near.r, air.near.g, air.near.b, (0.9 + 0.5 * low) * open * smooth(-6, 0, height));
-    const ms = clockMs(light.clock), sky = ms !== null && turnSky(ms, h.turning, dome.uStarRot.value) ? heavens * (0.2 + 0.8 * (1 - day)) : 0;
-    disc.value.set(low, 0.0098, ms === null ? 0 : k.ice * iceAt(ms, k.iceTime) * open, w.stars);
+    const ms = clockMs(light.clock), sky = ms !== null && turnSky(ms, h.turning, dome.uStarRot.value) && !scene.userData.moonMine ? heavens * (0.2 + 0.8 * (1 - day)) : 0;   // not beside a moon a creator gave this world
+    disc.value.set(low, 0.0098, ms === null ? 0 : k.ice * iceAt(ms, k.iceTime) * open, stars);
     // round the sky once in 18 and in 27 hours: nobody sees that move, and no two hours are alike
     const hours = (ms ?? 0) / 3600e3; dust.value.set((hours / 18) % 1 * TURN, (hours / 27) % 1 * TURN, k.dust * open * (1 - w.dust) * smooth(-4, 8, height), 0);
     ice.value.copy(ICE).multiplyScalar(Math.min(1, 1.25 * luma(air.horizon) + 0.02));

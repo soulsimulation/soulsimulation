@@ -398,6 +398,8 @@ fn serve(dir: &Path, socket: &Path) -> Served {
         .arg("--socket")
         .arg(socket)
         .args(["--checkpoint-every", "2048"])
+        // The restart here is held against the state of the log's last tick (#11928).
+        .env("WORLDD_STATE_EVERY_TICK", "1")
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn_world()

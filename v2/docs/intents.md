@@ -123,7 +123,8 @@ prove interrupted pending operations or crash replay.
    an undo or a redo that put something down where nobody can board it says so too (`souls:no-ground`, #10384: a boat
    with no ground to stand on near enough), and an edit, and its check, that shuts something off that was open
    (`souls:shuts-off`, #11342: a thing or a place nobody gets to any more, a doorway or stair nobody passes, a floor no
-   walk reaches). So do an edit, and its check, that takes away something with things in it or on it (`souls:went-with`,
+   walk reaches), or that puts a window where the wall that holds it is shut (`souls:opens-nothing`, #11801: it stands
+   there, and nobody sees out by it). So do an edit, and its check, that takes away something with things in it or on it (`souls:went-with`,
    #11587), with `14: {1: how many went, 2: [[thing, Soul], ...], 3: how many of them are a Soul's own}` as a fact: 2
    names those that are a Soul's own, by a mark on them or on what they are in, at most 32, left out when there are
    none; 3 is left out where 2 has them all. Counted is every thing under those that the edit names, at any depth, as
@@ -253,7 +254,7 @@ prove interrupted pending operations or crash replay.
     posture in progress ends (never half seated). A walk replaces it at any point: in the run's walk the walk's
     claim on the legs ends the run (`claim-taken`); in a hand move the run is left (`left`) at that move's next phase
     end, its contact or its end, never mid-contact, and the walk goes on (an effect landed at the contact stays; 0.134
-    I4). Only a walk sent after the run does: a hand move sent while its Soul walks (a point, a look, a wave) is made
+    I4); work of the hands a form repeats for a while (`for_s`) is left at once, in any phase. Only a walk sent after the run does: a hand move sent while its Soul walks (a point, a look, a wave) is made
     as the walk goes on, and both end by their own receipts (#4171). A walk whose legs a newer claim takes ends `claim-taken`:
     a newer move of its Soul's (a jump, a bow), or any other driver the controller lets cancel it. `form-running` is left only for a run of another actor (#4187).
     An answer's frame `{1: version, 2: answer}` may carry one optional field, 3: where the act's time went, in µs
@@ -419,7 +420,15 @@ where it stepped off.
     before the world's last start. All of them go or none: `edit.rows-changed` names one that is another by now or not
     there. Of the open ground's tiles none goes from under what is on it: `edit.terrain-stands-on` names each thing and
     the tiles it stands on, a line for each, `edit.terrain-under-soul` each Soul. In the JSON batch its `op` is
-    `rows-out`. A node is an id, or the
+    `rows-out`. Link out `{1: 9, 2: link, 3: field}` (#11801) takes a link that stands away together with its row in
+    its owner's `field`, what a link operation made: an opening of a fence, a kerb or a room's wall (field 22). Refused
+    `edit.link-missing` for a link that is not here, `edit.link` for the engine's own, `edit.doorway-row` for one with no
+    row there, and `edit.door-in-it` while a door hangs in it: the door's removal takes both. It moves no wall: the
+    wall's boxes are written in the same batch, and BUILDSAFE judges both as one. An opening is moved, turned or made
+    wider by writing its row anew under its own link (rows or a set of field 22); a batch that leaves a link without
+    its row or a row without its link is refused `edit.doorway-row`, and one that moves an opening from its door
+    `edit.door-in-it`. In the JSON batch its `op` is `link-out`, with `link` an id's text and `field`; inside a field an
+    id is its two values, `[{"hex": "<32 hex>"}, <counter>]`. A node is an id, or the
     temporary name of one placed earlier in the batch (an integer). A spot is
     `{1: position, 2: orientation, 3: support, 4: slot}` as T4's pose writes them (4 left out when none). The kind is
     split so no text is over the text limit. Any actor's edit reads; the world refuses one from anyone but its
@@ -448,6 +457,13 @@ where it stepped off.
     changes, undoes nor redoes (`operator.not-in-the-open`), and an id kept from it gets what an id that never was gets;
     nor the claims (`operator.claims`). Its refusals say "somebody" or "something you cannot see" for what is hidden. An undo's or
     redo's receipt lists its own entries (rule 8), and the edit it turned is the one whose `first` is among them.
+    With `11: [[act, ...], times]` and nothing else it is a question too (#11555): the acts, each a Soul's intent as its
+    bytes, are done in turn by a stand-in in a throwaway copy of what stands within 15 m of the first one's target, at most
+    24 in all, by this same program in a process of its own (`worldd::tryout`). The answer is `{1: actor, 2: sequence, 3: 7, 4:
+    told}`: for each act the receipt or the refusal a Soul would get and what changed, then what began by itself in the ten
+    minutes after, or a refusal `try.<why>` (`try.busy`: ask again). Nothing is written, and an operator is told a field kept from it as if never set.
+    It looks no longer than a minute at a copy where nothing is under way, due in those ten minutes or changing, and says how
+    long it looked and why it stopped (`tryout::stopped`).
     An undo takes back what its edit wrote and still reads as the edit left it; what has changed since stays and is
     named (rule 8, #10401). A removed thing comes back with its pending timers, due when they were. An undo is in the
     log as the changes it wrote, so a replay never works it out again. For the question, nothing is written: no part,

@@ -15,6 +15,7 @@ import { floatOf } from './afloat.ts';
 import { variantOf } from './material-variants.ts';
 import { pose, RouteCache, rand, seedOf, type BehaviorKind, type Plan, type Pose, type Surroundings, type V2 } from './creatures/behavior.ts';
 import { clearFor, giveWay, giveWayState, lookFor, peopleNear, peopleNow, setPeopleSource, type GiveWayState } from './creatures/give-way.ts';
+import { lightOn } from './light-on.ts';
 
 /** True if this entity needs per-frame motion (the layer only calls `animate` for these). */
 export function hasMotion(def: StoredDef): boolean {
@@ -685,7 +686,7 @@ export function syncLightGlow(obj: THREE.Object3D, e: Entity, def: StoredDef, mo
     obj.traverse((c) => { const m = (c as THREE.Mesh).material as THREE.MeshStandardMaterial | undefined; if (m && (m as { emissive?: THREE.Color }).emissive && m.emissive.getHex() !== 0 && m.emissiveIntensity > 0 && !c.userData.shadowProxy) { parts.push({ mesh: c as THREE.Mesh, base: m, flame: isFlamePart(c), gain: m.userData.kitGlowIntensity ?? 1 }); } });  // PERF-BATCH: steadyPart decides whether a part merges or stays dynamic
     ud.glow = parts;
   }
-  const lights=defLights(def.components),off = e.state?.on === false || e.state?.lit === false || lights.every(l=>l.on===false);
+  const lights=defLights(def.components),off = !lightOn(e.state) || lights.every(l=>l.on===false);
   if (off) { for (const p of ud.glow) { steadyPart(p, false, !p.flame); setGlow(p, 0); } return; }
   const reduced=!!reducedLightMotion?.matches;
   const patterned=lights.some(l=>l.pattern&&l.pattern!=='steady'),flame=!patterned&&flickers(e.def); // W2: a flame's own glow flickers with its pool
@@ -705,7 +706,7 @@ function steadyWobble(t: number): number { return 0.03 * Math.sin((Math.floor(t 
  *  steadyGlowAt × its gain), or by its own pattern (a blink, a twinkle, a flame's flicker). */
 export function glowKind(obj: THREE.Object3D, e: Entity, def: StoredDef): 'off' | 'steady' | 'patterned' {
   const lights = defLights(def.components);
-  if (e.state?.on === false || e.state?.lit === false || lights.every((l) => l.on === false)) return 'off';   // a fire put out: `lit`
+  if (!lightOn(e.state) || lights.every((l) => l.on === false)) return 'off';   // a fire put out: `lit`
   void obj;
   return lights.some((l) => l.pattern && l.pattern !== 'steady') || flickers(e.def) ? 'patterned' : 'steady';
 }

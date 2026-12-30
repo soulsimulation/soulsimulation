@@ -3,7 +3,7 @@
 //! The world calls `run` once for each day, with the day at `input`: a count of six little-endian i64 words, then the
 //! day's number since 1 Jan 1970, its weekday (1 Monday to 7 Sunday), its year, month and day, and the world's seed. The
 //! rule answers 0 to leave the day to the world's own weather, or 1 with twelve kinds at `output`, one for each two
-//! hours from midnight: 0 clear, 1 cloudy, 2 rain, 3 wind, 4 fog, 5 storm.
+//! hours from midnight: 0 clear, 1 cloudy, 2 rain, 3 wind, 4 fog, 5 storm, 6 snow.
 #![no_std]
 
 #[panic_handler]

@@ -443,6 +443,10 @@ test('a cup already on the other table in the first state the page receives is d
   assert.ok(near((l.model.entities.get('e_cup') as unknown as { p: number[] }).p, [1, 0.75, 2]), 'put back on table A');
 });
 
+test('#11832: snow is a weather of its own name, and its level is how much of it falls', () => {
+  assert.deepEqual(weatherOf({ ...SKY, 75: 'souls:snow', 76: 85, 77: 60, 78: 10, 79: 7_200_000_000 }), { kind: 'snow', clouds: 0.85, rain: 0.6, wind: 0.1, fog: 0, intensity: 1 });
+});
+
 test('#5006 row 13: the creator\'s strike (field 69) is the old page\'s god strike, drawn once at its tick; a stream that repeats it makes no diff', () => {
   const ws = new WorldState(), { l, apply } = layer([]);
   const storm = { ...SKY, 75: 'souls:storm', 76: 100, 77: 90, 78: 80, 79: 7_200_000_000 };

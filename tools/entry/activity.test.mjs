@@ -163,6 +163,12 @@ test('#6760: standing places on open ground expand to their hand-written entries
   assert.deepEqual(validateEntry(lasting), []);
   assert.deepEqual(casesOf(lasting), casesOf(e));
   assert.ok(validateEntry({...lasting, roles: {...lasting.roles, lasts_s: 0}}).some((x) => x.path === 'roles.lasts_s'));
+  // #11932: and that two of its members need the ground between them free.
+  const across = expand({...s, roles: {...s.roles, across: true}});
+  assert.equal(across.roles.across, true);
+  assert.deepEqual(validateEntry(across), []);
+  assert.deepEqual(casesOf(across), casesOf(e));
+  for (const bad of [false, 1, 'yes']) assert.ok(validateEntry({...across, roles: {...across.roles, across: bad}}).some((x) => x.path === 'roles.across'));
   // A standing place takes no join, leave or how-to, and needs its distance.
   s.roles.starter.join = {};
   s.roles.starter.howto = {lead: 'Lead.'};

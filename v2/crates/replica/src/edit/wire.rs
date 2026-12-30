@@ -69,6 +69,14 @@ pub const OF: u64 = 9;
 /// `{10: [[id, n], ...]}`, the things of the same file that stand in this world already, `n` ids from `id` on
 /// ([`super::Stood`]). A batch only, and only of the world's own creator ([`super::Checked::with_stood`]).
 pub const STOOD: u64 = 10;
+
+/// The parameter that asks for acts to be tried by a stand-in in a throwaway copy of what stands round a thing (#11555):
+/// `{11: [[act, ...], again]}`, each act the bytes of a Soul's own intent, done in that order, the whole list `again`
+/// times. Alone, of the world's creator only. Nothing of it is written, and the answer goes to the asker alone
+/// ([`crate::intents::Answer::Tried`]).
+pub const TRY: u64 = 11;
+/// The most acts one try holds, its repeats counted.
+pub const TRY_MOST: usize = 24;
 /// The most rows of [`STOOD`].
 pub const STOOD_MOST: usize = 4096;
 
@@ -90,6 +98,8 @@ pub enum Asked {
     RedoOf(u64),
     /// The edits kept for undo, before this one's `first` (none: the newest).
     Kept(Option<u64>),
+    /// Acts to try in a throwaway copy, and how many times over ([`TRY`]).
+    Try(Vec<Vec<u8>>, u64),
 }
 
 type R<T> = Result<T, String>;
@@ -286,6 +296,11 @@ fn op(o: &Op) -> Value {
             (3, Value::Uint(*field)),
             (4, Value::Array(rows.clone())),
         ]),
+        Op::LinkOut { link, field } => map(vec![
+            (1, Value::Uint(9)),
+            (2, link.to_value()),
+            (3, Value::Uint(*field)),
+        ]),
     }
 }
 
@@ -423,9 +438,17 @@ fn read_op(v: &Value) -> R<Op> {
                 _ => Op::RowsOut { node, field, rows },
             })
         }
+        9 => {
+            only(&[1, 2, 3], "a link out")?;
+            let link = m.get(&2).ok_or("the link to take out")?;
+            Ok(Op::LinkOut {
+                link: read_id(link).map_err(|r| r.to_string())?,
+                field: uint(m.get(&3), "the field of its row")?,
+            })
+        }
         n => Err(format!(
             "operation kind {n}: 1 place, 2 move, 3 set, 4 remove, 5 doorway, 6 link, 7 rows, \
-             8 rows out"
+             8 rows out, 9 link out"
         )),
     }
 }
@@ -461,6 +484,13 @@ pub fn parameters_of(asked: &Asked) -> BTreeMap<u64, Value> {
         Asked::Kept(before) => BTreeMap::from([(
             KEPT,
             Value::Array(before.iter().map(|f| Value::Uint(*f)).collect()),
+        )]),
+        Asked::Try(acts, again) => BTreeMap::from([(
+            TRY,
+            Value::Array(vec![
+                Value::Array(acts.iter().cloned().map(Value::Bytes).collect()),
+                Value::Uint(*again),
+            ]),
         )]),
         Asked::Batch(ops, step) => {
             let mut p = parameters(ops);
@@ -579,8 +609,19 @@ pub fn through(parameters: &BTreeMap<u64, Value>) -> R<BTreeSet<u64>> {
 /// The page of kept edits the parameters ask for, when they ask that ([`KEPT`]): before which edit's `first`, or none
 /// for the newest.
 pub fn kept_asked(parameters: &BTreeMap<u64, Value>) -> Option<Option<u64>> {
+    // Asked of every edit: a batch is not read for it.
+    parameters.get(&KEPT)?;
     match asked(parameters) {
         Ok(Asked::Kept(before)) => Some(before),
+        _ => None,
+    }
+}
+
+/// The acts the parameters ask to be tried, and how many times over, when they ask that ([`TRY`]).
+pub fn try_asked(parameters: &BTreeMap<u64, Value>) -> Option<(Vec<Vec<u8>>, u64)> {
+    parameters.get(&TRY)?;
+    match asked(parameters) {
+        Ok(Asked::Try(acts, again)) => Some((acts, again)),
         _ => None,
     }
 }
@@ -618,6 +659,30 @@ fn step_name(b: &[u8]) -> Option<String> {
 /// edit alone, `{8: []}` or `{8: [first]}` the kept edits, else a batch (`{1: [...]}`, with `{3: build, 4: step}` both
 /// or neither).
 pub fn asked(parameters: &BTreeMap<u64, Value>) -> R<Asked> {
+    if let Some(v) = parameters.get(&TRY) {
+        let not = || {
+            format!(
+                "acts are tried with {{11: [[act, ...], times]}}, alone, {TRY_MOST} acts at most"
+            )
+        };
+        let Value::Array(a) = v else {
+            return Err(not());
+        };
+        let (1, [Value::Array(acts), Value::Uint(again @ 1..)]) = (parameters.len(), a.as_slice())
+        else {
+            return Err(not());
+        };
+        let acts = acts.iter().map(|a| match a {
+            Value::Bytes(b) => Some(b.clone()),
+            _ => None,
+        });
+        let acts: Vec<Vec<u8>> = acts.collect::<Option<_>>().ok_or_else(not)?;
+        let all = (acts.len() as u64).saturating_mul(*again);
+        if acts.is_empty() || all > TRY_MOST as u64 {
+            return Err(not());
+        }
+        return Ok(Asked::Try(acts, *again));
+    }
     if let Some(v) = parameters.get(&KEPT) {
         return match (v, parameters.len()) {
             (Value::Array(a), 1) => match a.as_slice() {
@@ -712,6 +777,20 @@ pub fn edit_of(intent: &Intent, id: Id) -> Option<Edit> {
 mod tests {
     use super::*;
 
+    /// #11555: so does the question of what comes of some acts.
+    #[test]
+    fn acts_to_try_are_asked_alone() {
+        let acts = vec![vec![1, 2], vec![3]];
+        let p = parameters_of(&Asked::Try(acts.clone(), 4));
+        assert_eq!(try_asked(&p), Some((acts, 4)));
+        assert!(kept_asked(&p).is_none() && read(&p).is_err(), "no batch");
+        let mut undo = p;
+        undo.insert(UNDO, Value::Uint(UNDO_ONE));
+        assert!(asked(&undo).is_err(), "nor an undo");
+        assert_eq!(try_asked(&parameters_of(&Asked::Kept(None))), None);
+        assert!(asked(&BTreeMap::from([(TRY, Value::Uint(1))])).is_err());
+    }
+
     /// #8862: the question for the kept edits goes alone, and reads as nothing else. #8936: the newest is asked with no
     /// `first`, so the edit whose `first` is 0 (the world's very first effect) can be paged back from.
     #[test]
@@ -756,7 +835,10 @@ mod tests {
             rows: rows.clone(),
         };
         let out = Op::RowsOut { node, field, rows };
-        let batch = Asked::Batch(vec![put, out], None);
+        // #11801: and a link with its row.
+        let link = Id::new(crate::ids::Scope([7; 16]), 4).unwrap();
+        let link_out = Op::LinkOut { link, field: 22 };
+        let batch = Asked::Batch(vec![put, out, link_out], None);
         assert_eq!(asked(&parameters_of(&batch)), Ok(batch));
     }
 

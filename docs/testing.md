@@ -95,8 +95,7 @@ It needs cargo and the workspace's packages (the facts are the repository's own 
 request that changes a file under `worlds/templates/` (job `v2-walk`, about 7 minutes), on the nightly's `facts-sim-2`
 leg (`v2/tools/ci.sh`, step `walk-gate`) and as the release gate's V3-walk. A baseline change, better or
 worse, is in the same pull request as the change that moves it, with one line saying why. A change of Eden's own template
-also runs two of its facts tests (job `v2-eden-uses`, about 10 minutes): each water has its punt at its landing, and a medium body
-can use what a standard one can.
+also runs every test that reads its facts (the jobs `v2-facts-*`, up to half an hour side by side).
 
 ## Crowd gate
 
@@ -115,7 +114,10 @@ the run's artifact `crowd-gate-<run>`. The leg does not fail for a bar that main
 It fails when the run did not finish, a scene or a bar is missing, the world had a fault, or a figure is over its limit in
 `v2/tools/bench/crowd-gate/limits.json` (`check.mjs`). A limit is what the three worst of many recorded seeds
 give together on one commit of main: the run is deterministic, but any change to the walk sends every body another way,
-as another seed does. It is never under the bar itself, so a bar main meets fails the leg only when it is missed.
+as another seed does. Bodies too close at rest in `event-60` are rare, about one pair in two seeds, so three seeds say
+little of them: that bar is counted over twenty, and its limit is set by hand with its reason beside it, not from the
+three worst. How long such pairs stood so is reported, with no limit yet. The leg's runs go side by side, four at a time.
+A limit is never under the bar itself, so a bar main meets fails the leg only when it is missed.
 A change that makes a figure better records new limits in the same pull request (`check.mjs --record`). Every bar is
 read in world time from the log, so the machine's speed moves none of them; the tick's wall time (`tick p99`) does
 depend on the machine, and nothing judges it.
@@ -126,7 +128,7 @@ depend on the machine, and nothing judges it.
 ## Going back to the live release
 
 A release that goes wrong is taken back by putting the engine before it back; the worlds stay as the new one wrote them.
-So every night `v2-goes-back-0` to `-3` (`v2/tools/ci.sh goes-back-<k>`, #11651) run the served tests and keep each world
+So every night `v2-goes-back-0` to `-4` (`v2/tools/ci.sh goes-back-<k>`, #11651) run the served tests and keep each world
 they leave, and start every one of them on the live release's engine, from its world kit (`v2/tools/live-worldd.sh`: the
 repository's latest release, no version in the code). A world has to start, run on for two seconds and let somebody walk
 0.4 m, or get up where everybody sits or lies. One that engine refuses and this build goes on with is red, by the name of
@@ -418,7 +420,7 @@ leaves, longest stop with no reason published, ticks with a body over loose stoc
 run, to the "Nightly battery" comment. An edit_served test marked `#[ignore = "gap: #n"]` fails for that open issue and
 does not run; it has a row there too, NOT PROVED with the issue's number, so a green leg is not every build proved. No test
 only reports: a leg that runs a test fails with it, and a red full run comments on the "Nightly battery" issue, naming each
-job that failed or was cut off at its time limit (`.github/scripts/nightly-report.mjs`, #9136). Thirteen more legs only those runs have, `v2-facts-sim-0` to `-4`, `v2-facts-worldd-0` to `-6` (`ci.sh facts-<crate>-<k>`:
+job that failed or was cut off at its time limit (`.github/scripts/nightly-report.mjs`, #9136). Thirteen more legs only those runs have, and a pull request that changes Eden's template (#10448), `v2-facts-sim-0` to `-4`, `v2-facts-worldd-0` to `-6` (`ci.sh facts-<crate>-<k>`:
 sim's each every fifth chosen test, worldd's first five each every fifth of `tests/eden.rs`, its last two the other test programs; each builds only the
 programs it runs, #11154) and `v2-facts-tools` (the tools' crates' facts tests, #7648), so each leg keeps about 15 minutes under the 45-minute limit on a hosted runner;
 #6365), export Eden's (with Eden's map for worldd's, so each thing names its entry), the Mars camp's and the Mars campus's facts files with

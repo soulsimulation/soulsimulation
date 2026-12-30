@@ -1000,6 +1000,13 @@ pub enum Answer {
         edits: Vec<crate::edit::kept::Edit>,
         older: u64,
     },
+    /// `{1: actor, 2: sequence, 3: 7, 4: what came of it}`: acts tried in a throwaway copy (#11555), as the copy's own
+    /// process told it (`worldd::tryout`). To the world's creator alone, neither logged nor kept.
+    Tried {
+        actor: Actor,
+        sequence: u64,
+        told: Value,
+    },
 }
 
 impl Answer {
@@ -1125,6 +1132,15 @@ impl Answer {
                 let edits = edits.iter().map(crate::edit::kept::Edit::to_value);
                 m.push((4, Value::Array(edits.collect())));
                 m.push((5, Value::Uint(*older)));
+                map(m)
+            }
+            Answer::Tried {
+                actor: a,
+                sequence,
+                told,
+            } => {
+                let mut m = head(a, sequence, 7);
+                m.push((4, told.clone()));
                 map(m)
             }
         }

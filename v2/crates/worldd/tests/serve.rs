@@ -94,6 +94,8 @@ fn serve_env(dir: &Path, socket: &Path, more: &[&std::ffi::OsStr], env: &[(&str,
         .args(more)
         .env_remove("SOULS_BACKUP_URL")
         .env_remove("SOULS_BACKUP_KEY_FILE")
+        // The restarts here are held against the state of the log's last tick (#11928).
+        .env("WORLDD_STATE_EVERY_TICK", "1")
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
     for (k, v) in env {
@@ -543,6 +545,47 @@ fn a1_a2_a5_seeded_world_serves_walks_and_restarts_after_sigkill() {
     println!("A1: {first}");
     // No store named (O3b A1): this test is C1's, unchanged.
     serves_walks_and_restarts(w, &d, &dir, body, root, ground);
+}
+
+/// #11928: a served world writes its state once a second; one stopped in between, a Soul on its way, has it in the log's
+/// last part, and starts again with it.
+#[test]
+// A real process on the real clock: the stop comes at a moment of its own.
+#[allow(clippy::disallowed_methods)]
+fn i11928_a_world_stopped_mid_walk_has_its_state_in_the_last_part() {
+    let d = scratch("stated");
+    let (dir, body, root, ground) = seeded(&d);
+    let socket = d.join("s");
+    let once_a_second = [("WORLDD_STATE_EVERY_TICK", "0")];
+    let mut w = serve_env(&dir, &socket, &[], &once_a_second);
+    w.line("worldd: started at tick");
+    let mut s = connect(&socket);
+    walk(&mut s, body, root.scope(), ground, 1, -34, 30);
+    std::thread::sleep(Duration::from_millis(2_300));
+    let pid = w.child.id().to_string();
+    let stop = Command::new("kill").args(["-TERM", &pid]).status();
+    assert!(stop.expect("kill runs").success());
+    w.child.wait().expect("its end");
+
+    let (l, found) = Log::open(FileStore::open(&dir.join("log")).unwrap(), 1).expect("opens");
+    drop(l.close());
+    let stated: Vec<bool> = (found.records.iter())
+        .filter(|r| !sim::recorder::is_input(r))
+        .map(|r| Part::read(r).unwrap().rest.contains_key(&STATE))
+        .collect();
+    // The walk's two seconds and more; what follows the stop's word has it in every part.
+    let walked = &stated[..stated.len().min(40)];
+    let with = walked.iter().filter(|s| **s).count();
+    println!("{with} of the first {} parts with the state", walked.len());
+    assert!(with < 5 && with < walked.len());
+    assert_eq!(stated.last(), Some(&true));
+    let before = last_state(&dir.join("log"));
+    let w = serve_env(&dir, &socket, &[], &once_a_second);
+    let started = w.line("worldd: started at tick");
+    assert!(
+        started.ends_with(&format!("state {before}")),
+        "{started}, not {before}"
+    );
 }
 
 /// K16 (0.133): a world seeded by an older build is served by today's, under the header its log names. The older

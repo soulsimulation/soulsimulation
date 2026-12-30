@@ -38,6 +38,7 @@
 //! still loads, as "unknown kind", keeping its generic state; the store keeps why each refused kind was refused.
 
 pub mod act_words;
+pub mod at_size;
 pub mod body;
 pub mod building;
 pub mod crew;
@@ -45,6 +46,7 @@ pub mod defined;
 pub mod entry;
 pub mod follows;
 pub mod handed;
+pub mod never;
 pub mod newer;
 pub mod own_moves;
 pub mod parts;

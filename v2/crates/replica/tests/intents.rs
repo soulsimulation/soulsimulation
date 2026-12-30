@@ -268,6 +268,7 @@ fn g1b_an_edit_reads_to_its_batch_and_other_answers_keep_their_bytes() {
             Op::Link { .. } => "link",
             Op::Rows { .. } => "rows",
             Op::RowsOut { .. } => "rows-out",
+            Op::LinkOut { .. } => "link-out",
         })
         .collect();
     println!(

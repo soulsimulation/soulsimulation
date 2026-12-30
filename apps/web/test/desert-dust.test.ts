@@ -58,7 +58,7 @@ function setup(palette='mars-desert'){
 test('opted-in world gets dust and dry clear skies with no Eden fauna; reloads agree',()=>{
  const a=setup();a.update(49,0);const first=a.atmosphere.inspect();
  assert.equal(first.dust?.kind,'heavy');assert.ok(first.dust!.intensity>=.3);
- assert.deepEqual({...first.state,wind:0},{cloud:0,rain:0,wind:0,fog:0,mist:0,wet:0});
+ assert.deepEqual({...first.state,wind:0},{cloud:0,rain:0,wind:0,fog:0,mist:0,wet:0,snow:0});
  assert.ok(DUST.value.x>=.3);assert.ok(a.sun.intensity<2);assert.equal(MIST.value.x,0);
  const decor=a.scene.children.find(o=>o.name.startsWith('atmosphere'))!;
  assert.equal(decor.children.find(o=>/birds|fauna/.test(o.name))?.visible??false,false);

@@ -41,6 +41,7 @@ use worldd::engine::driven::{Does, order_of};
 
 mod body_steps;
 use body_steps::{Row, flat, jumps, parts, rows};
+mod in_time;
 mod one_place;
 mod world_child;
 use world_child::SpawnWorld;
@@ -57,6 +58,17 @@ impl Client {
     }
 
     fn send(&mut self, verb: &str, target: Option<Id>, parameters: BTreeMap<u64, Value>) {
+        self.send_by(answers::now() + 300_000_000, verb, target, parameters);
+    }
+
+    /// The same, of an act that is to be answered by the world's time `expiry`.
+    fn send_by(
+        &mut self,
+        expiry: Micros,
+        verb: &str,
+        target: Option<Id>,
+        parameters: BTreeMap<u64, Value>,
+    ) {
         self.2 += 1;
         let i = Intent {
             actor: Actor::Soul(self.1),
@@ -71,7 +83,7 @@ impl Client {
                 sequence: 0,
             }
             .to_value(),
-            expiry: answers::now() + 300_000_000,
+            expiry,
             resources: Vec::new(),
             fallbacks: Vec::new(),
             replaces: None,
@@ -199,6 +211,18 @@ const HUTS: [(&str, [i64; 2], [i64; 2]); 3] = [
     ("hut-north", [40_000, -20_000], [1_000, 1_000]),
     ("hut-long", [70_000, -50_000], [1_500, 1_000]),
     ("hut-far", [25_000, -80_000], [800, 1_200]),
+];
+
+/// A yard 18 m a side with three gates 2.7 m wide, in a world with a [`in_time::YARD_CAR`]: it fits through each, and has no
+/// room there beside it for whoever steps off, so no way into the yard is found.
+const YARD: [(&str, [i64; 2], [i64; 2]); 7] = [
+    ("yard-north", [55_000, -31_000], [9_200, 200]),
+    ("yard-south-west", [49_725, -49_000], [3_925, 200]),
+    ("yard-south-east", [60_275, -49_000], [3_925, 200]),
+    ("yard-west-north", [46_000, -34_725], [200, 3_925]),
+    ("yard-west-south", [46_000, -45_275], [200, 3_925]),
+    ("yard-east-north", [64_000, -34_725], [200, 3_925]),
+    ("yard-east-south", [64_000, -45_275], [200, 3_925]),
 ];
 
 /// Two roads 8 m wide that meet, in a world with [`ROAD_CAR`]: their lines, mm. Both are driven in both directions, on the
@@ -387,7 +411,21 @@ fn world(driven: &[Thing]) -> String {
                 let street = driven.iter().any(|d| d.name == STREET_CARS[0].name);
                 let street = STREET.into_iter().filter(|_| street);
                 let huts = HUTS.into_iter().filter(|_| by_huts(driven[0].name));
-                for (id, at, half) in BOXES.into_iter().chain(far).chain(street).chain(huts) {
+                let yard = driven.iter().any(|d| d.name == in_time::YARD_CAR.name);
+                let yard = YARD.into_iter().filter(|_| yard);
+                let boxes = BOXES.into_iter().chain(far).chain(street).chain(huts);
+                if driven.iter().any(|d| d.name == in_time::YARD_CAR.name) {
+                    for (k, at) in in_time::posts().enumerate() {
+                        let solid = "[0, 0, 100, 100, 0, 0, 1000, 5, 0]";
+                        a.push(on_ground(
+                            &format!("yard-post-{k}"),
+                            "testworld-box",
+                            (at, 0),
+                            solid,
+                        ));
+                    }
+                }
+                for (id, at, half) in boxes.chain(yard) {
                     let solid = format!("[0, 0, {}, {}, 0, 0, 2000, 5, 0]", half[0], half[1]);
                     a.push(on_ground(id, "testworld-box", (at, 0), &solid));
                 }
@@ -809,6 +847,57 @@ fn a_bicycle_goes_300_m_round_a_wall_and_round_whoever_steps_in_its_way() {
     let start = START.map(|v| v * 1_000);
     assert!(beside(last_at(&rows), start, 300), "where it had stood");
     assert_eq!(place.ride().now(), end, "it stays there");
+    drop(served);
+    place.end();
+}
+
+/// #11276: the steer its entry names drives it: the car comes to stand by the thing named. A passenger's is refused by
+/// its own words, and one that names nothing where nothing is near is told so; neither moves it.
+#[test]
+fn i11276_the_steer_a_car_s_entry_names_drives_it_to_the_thing_named() {
+    let place = Place::with("steered-by-its-form", &[CAR]);
+    let served = serve(&place.dir);
+    let (mut a, _) = place.join(1);
+    let (mut b, _) = place.join(2);
+    a.form("ride", place.thing);
+    b.form("board", place.thing);
+    let toward = |thing: Id| {
+        let arg = Value::Array(vec![Value::Bytes(b"toward".to_vec()), thing.to_value()]);
+        BTreeMap::from([(1, Value::Array(vec![arg]))])
+    };
+    let load = toward(place.im.nodes[LOAD.0]);
+    let not = b.act("eden:steer", Some(place.thing), load.clone());
+    assert!(
+        not.is_err_and(|e| e.starts_with("not-permitted: who may: whoever sits in its driver"))
+    );
+    let nowhere = a.act("eden:steer", Some(place.thing), BTreeMap::new());
+    assert!(nowhere.is_err_and(|e| e.starts_with("thing.none-selected: toward")));
+    let start = START.map(|v| v * 1_000);
+    assert!(beside(place.ride().now().at, start, 10), "it stands");
+    let load_again = load.clone();
+    a.done("eden:steer", place.thing, load);
+    // Accepted is under way: it is on a course, not only its driver's hands at the wheel.
+    until(&place, Duration::from_secs(20), |r| !r.stands());
+    // Steered once more on its way: its driver sits in it, so nobody waits for it to be back at a stop.
+    a.done("eden:steer", place.thing, load_again.clone());
+    let ride = place.stands(Duration::from_secs(120));
+    ride.check(&[]);
+    let end = ride.now().at;
+    println!(
+        "steered to the thing at {:?} mm it stands at {end:?}",
+        LOAD.1
+    );
+    // Beside it, not on its spot: half its own length and a metre short of it, on the side it came from.
+    let (load_at, half) = (LOAD.1.map(|v| v * 1_000), CAR.half[1] * 1_000);
+    assert!(beside(end, load_at, 8_100), "{end:?}");
+    assert!(!beside(end, load_at, CAR.half[1] + 900), "{end:?}");
+    assert!(end[1] > load_at[1] + half, "{end:?}");
+    // Steered to it once more it says that it stands there already, and does not creep nearer.
+    let again = a.act("eden:steer", Some(place.thing), load_again);
+    assert!(again.is_err_and(|e| e.starts_with("way-too-short: it stands there already")));
+    // Named nothing with something near: it is not driven to whatever is nearest.
+    let nearest = a.act("eden:steer", Some(place.thing), BTreeMap::new());
+    assert!(nearest.is_err_and(|e| e.starts_with("steer-needs-a-point: toward")));
     drop(served);
     place.end();
 }

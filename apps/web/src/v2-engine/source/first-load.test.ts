@@ -12,13 +12,14 @@ import { after, test } from 'node:test';
 import { pathToFileURL } from 'node:url';
 import { encode } from 'cborg';
 import { PERIOD_US } from './clock.ts';
+import { roomFor } from './room.ts';
 
 const work = mkdtempSync(join(tmpdir(), 'v2-first-load-'));
 after(() => rmSync(work, { recursive: true, force: true }));
 const fake = join(work, 'replica.mjs');
 writeFileSync(fake, `
 const text = (b) => new TextDecoder().decode(b);
-export default async function init() {}
+export default async function init() { return { __wbindgen_malloc: (n) => { (globalThis.__rooms ??= []).push([n, (globalThis.__every ?? []).length]); return 8; }, __wbindgen_free() {} }; }
 export const readPointer = (b) => text(b);
 export class StreamPlayer {
   static fromBaseline(h, b) { if (text(h) !== 'header') throw new Error('header-bytes'); globalThis.__shown = b; (globalThis.__every ??= []).push(b); return new StreamPlayer(); }
@@ -99,6 +100,14 @@ test('A1: a header refused once at page start is said, tried again, and the read
   assert.match(r.errors[0], /no header/);
   assert.equal(r.seen.get('/a/headers/h'), 2, 'the header is asked for again');
   assert.ok((r.seen.get('/a/b/c/d/pointer') ?? 0) >= 2, 'the pointer is read again before the next try');
+});
+
+test('#11962: the room for the first world is asked for once, by its size and records, before the replica reads it', async () => {
+  const g = globalThis as { __rooms?: [number, number][]; __every?: unknown[] }, read = g.__every?.length ?? 0; g.__rooms = [];
+  const baseline = encode(new Map([[3, new Map<number, unknown>([[1, 0], [2, [[1], [2], [3]]]])]]));
+  const r = await firstLoad('room', (_read, _n, plain) => plain(), { baseline });
+  assert.ok(r.posted.some((m) => m.t === 'snapshot'));
+  assert.deepEqual(g.__rooms, [[roomFor(baseline.length, 3), read]]); assert.equal(g.__every!.length, read + 1);
 });
 
 test('A2: a baseline refused once is said as refused, not as a bad hash, and the next try loads', async () => {

@@ -8,7 +8,7 @@ use replica::world_model::show;
 
 impl Seats {
     /// `ops` checked and then sent: both take them, in the same words, which are given with the new things' ids.
-    fn says(&self, what: &str, ops: &[Op]) -> (String, BTreeMap<u64, Id>) {
+    pub(super) fn says(&self, what: &str, ops: &[Op]) -> (String, BTreeMap<u64, Id>) {
         let got = self.answers(what, ops, &[]);
         assert_eq!(got.kind, 1, "{what}: {got:?}");
         (got.detail, got.names)
