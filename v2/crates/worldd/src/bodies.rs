@@ -4237,6 +4237,7 @@ impl Bodies {
             self.keep_in_place();
             let rungs = self.unstuck.after(&mut self.runner, &mut self.town);
             self.wind_log.extend(rungs);
+            wants.lines.append(&mut self.unstuck.ladder.way_asks);
             // A body on a ladder link: its line of holds, once as it steps on (#5563).
             let climbed = self.climbs.after(&self.runner, &self.town);
             let at = self.runner.now;
