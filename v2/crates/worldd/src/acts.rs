@@ -2880,7 +2880,8 @@ impl Geometry for Sight<'_> {
                 planning.current.remove(&key);
                 planning.answers.remove(&key);
                 planning.queued.remove(&key);
-                if walk.is_err()
+                let no_way = |r: &Refusal| r.name == sim::planner::NO_WAY;
+                if walk.as_ref().is_err_and(no_way)
                     && let Some(stand) = by_place
                 {
                     planning.tried.entry(key).or_default().push(stand);
