@@ -1391,6 +1391,8 @@ pub struct Config {
     /// What the world's facts say of the points their things list: a smaller one of its kind is given no place a release
     /// adds, and a point that is no place gives its number up ([`crate::engine::added_slot_rows`]). Empty, none is known.
     pub laid: Arc<import_eden::FactPlaces>,
+    /// What the start's maps found of the boxes its things get for the first time; empty, the log looks by itself (#12015).
+    pub judged: Arc<crate::decks::Once>,
     /// Joins and leaves (C3, #3367): a Soul's first intent births its body here; none, the Souls' bodies are the
     /// ones [`Config::bodies`] makes.
     pub join: Option<Join>,
@@ -1766,6 +1768,7 @@ impl Config {
             rate: None,
             engine: None,
             laid: Arc::default(),
+            judged: Arc::default(),
             join: None,
             paces: None,
             addons: None,
@@ -16282,7 +16285,7 @@ pub fn start<S: Storage + 'static>(
             .with_laid(&cfg.laid);
             let catalogue = cfg.wear.as_ref().map(|w| &w.catalogue);
             let at = (world.tree(), &engine_header, body_start);
-            let mut effects = crate::decks::at_start(&engine, at, catalogue)?;
+            let mut effects = crate::decks::at_start(&engine, at, catalogue, &cfg.judged)?;
             for (k, effect) in effects.iter_mut().enumerate() {
                 effect.envelope.sequence = world.version() + k as u64;
             }

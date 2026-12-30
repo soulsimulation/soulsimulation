@@ -4711,9 +4711,13 @@ impl Engine {
             });
             let Some(rest) = rest else { continue };
             let mut sets = Vec::new();
+            // #12015: one that a start left without boxes, since they would shut something in, stays so where it stands
+            // while the world runs. Taken away from there it gets them, and is marked no more.
+            let held_back = !start && sim::borders::held_back(fields);
             // #7101: as a placement reads it: a thing walked by its own stair (its entry's, or the one its facts
             // seeded), shaped, or holding parts rests with no box from its entry.
             if !has_solids
+                && (!held_back || self.in_hands(tree, *h))
                 && let Some(solids) = rest
                     .solids
                     .as_ref()
@@ -4726,6 +4730,9 @@ impl Engine {
                 && !crate::buildsafe::walked_by_own_stair(tree, *h, &rest.entry)
             {
                 sets.push((F_SOLIDS, solids.clone()));
+                if held_back {
+                    sets.push((sim::decks::F_LAID, Value::Uint(0)));
+                }
             }
             if !has_slots
                 && let Some(rows) = &rest.slots
@@ -4793,6 +4800,17 @@ impl Engine {
             effects.extend(self.seated_apart(tree, &given, now)?);
         }
         Ok(effects)
+    }
+
+    /// Whether a body holds the node `h`, itself or in what it holds.
+    fn in_hands(&self, tree: &Tree, h: Handle) -> bool {
+        let up = |h: &Handle| tree.node(*h)?.parent().and_then(|p| tree.handle(p));
+        std::iter::successors(up(&h), up).any(|h| {
+            let kind = tree
+                .node(h)
+                .and_then(|n| self.rules.kinds.get(n.kind().as_str()));
+            kind.is_some_and(|k| k.owner == "family")
+        })
     }
 
     /// #7748: what a slot of several holds at its one point (seeded so, or held before the slot named its places)
