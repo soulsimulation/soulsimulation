@@ -4,12 +4,12 @@
   "owner": "thing",
   "state": {"under_way":{"n":28,"type":"bool","default":false,"audience":{"rule":"everyone"}}},
   "points": {
-    "valley_station": {"role":"stand","at_mm":[0,0,1800],"yaw_mdeg":180000},
-    "mountain_station": {"role":"stand","at_mm":[10000,48500,-117500],"yaw_mdeg":0}
+    "valley_station": {"role":"stand","at_mm":[500,0,-4200],"yaw_mdeg":180000},
+    "mountain_station": {"role":"stand","at_mm":[8100,34000,-93100],"yaw_mdeg":0}
   },
   "slots": {
-    "red_cabin": {"admits":"body","posture":"sit","most":6,"at_mm":[-1793,450,500],"fits_mm":[1900,2000,2300],"stand":"valley_station"},
-    "yellow_cabin": {"admits":"body","posture":"sit","most":6,"at_mm":[1793,450,500],"fits_mm":[1900,2000,2300],"stand":"valley_station"}
+    "red_cabin": {"admits":"body","posture":"sit","most":6,"at_mm":[-1293,450,-5500],"fits_mm":[1900,2000,2300],"stand":"valley_station"},
+    "yellow_cabin": {"admits":"body","posture":"sit","most":6,"at_mm":[2293,450,-5500],"fits_mm":[1900,2000,2300],"stand":"valley_station"}
   },
   "geometry": {"bounds_mm":[27600,49900,236400],"solids_mm":[[1667,-19333,700,700,0,0,710],[1667,-19333,340,340,0,0,12000],[3333,-38667,700,700,0,1860,2460]]},
   "forms": {
@@ -40,7 +40,7 @@
   "ride": {
     "seats": ["red_cabin","yellow_cabin"],
     "stops": ["valley_station","mountain_station"],
-    "way_mm": [[833,5275,-8367],[1666,9167,-18034],[2500,12592,-27700],[3333,16483,-37367],[4166,19909,-47034],[5000,23800,-56700],[5833,27225,-66367],[6666,31117,-76034],[7500,34980,-85700],[8333,39310,-95367],[9166,42297,-105034]],
+    "way_mm": [[833,5275,-8367],[1666,9167,-18034],[2500,12592,-27700],[3333,16483,-37367],[4166,19909,-47034],[5000,23800,-56700],[5833,27225,-66367],[6666,31117,-76034],[7500,34980,-85700]],
     "returns": true,
     "start": "ride",
     "speed_mm_s": 5000,
@@ -91,14 +91,14 @@
         {"kind":"box","at":[10000,48500,-116000],"size":[4800,1200,1400],"yaw":-4927,"color":"#5a5f66","collide":false},
         {"kind":"sweep","at":[0,0,0],"path":[[-1793,5450,-155],[-960,8875,-9821],[-127,12767,-19488],[707,16192,-29155],[1540,20083,-38821],[2373,23509,-48488],[3207,27400,-58155],[4040,30825,-67821],[4873,34717,-77488],[5707,38580,-87155],[6540,42910,-96821],[7373,45897,-106488],[8207,49350,-116155]],"r":45,"segments":5,"color":"#2a2a2a","collide":false},
         {"kind":"sweep","at":[0,0,0],"path":[[1793,5450,155],[2627,8875,-9512],[3460,12767,-19179],[4293,16192,-28845],[5127,20083,-38512],[5960,23509,-48179],[6793,27400,-57845],[7627,30825,-67512],[8460,34717,-77179],[9293,38580,-86845],[10127,42910,-96512],[10960,45897,-106179],[11793,49350,-115845]],"r":45,"segments":5,"color":"#2a2a2a","collide":false},
-        {"kind":"box","at":[-1793,3650,500],"size":[80,3000,80],"color":"#3a3d40","collide":false,"role":"gondola"},
-        {"kind":"box","at":[-1793,2150,500],"size":[2000,140,2400],"yaw":-4927,"color":"#3a3a3a","collide":false,"role":"gondola"},
-        {"kind":"box","at":[-1793,1050,500],"size":[1900,2000,2300],"yaw":-4927,"round":120,"color":"#c43a2a","collide":false,"role":"gondola"},
-        {"kind":"box","at":[-1793,1350,500],"size":[1940,750,2100],"yaw":-4927,"color":"#3b4a52","collide":false,"role":"gondola"},
-        {"kind":"box","at":[1793,3650,500],"size":[80,3000,80],"color":"#3a3d40","collide":false,"role":"gondola"},
-        {"kind":"box","at":[1793,2150,500],"size":[2000,140,2400],"yaw":-4927,"color":"#3a3a3a","collide":false,"role":"gondola"},
-        {"kind":"box","at":[1793,1050,500],"size":[1900,2000,2300],"yaw":-4927,"round":120,"color":"#f0c040","collide":false,"role":"gondola"},
-        {"kind":"box","at":[1793,1350,500],"size":[1940,750,2100],"yaw":-4927,"color":"#3b4a52","collide":false,"role":"gondola"}
+        {"kind":"box","at":[-1293,3650,-5500],"size":[80,3000,80],"color":"#3a3d40","collide":false,"role":"gondola"},
+        {"kind":"box","at":[-1293,2150,-5500],"size":[2000,140,2400],"yaw":-4927,"color":"#3a3a3a","collide":false,"role":"gondola"},
+        {"kind":"box","at":[-1293,1050,-5500],"size":[1900,2000,2300],"yaw":-4927,"round":120,"color":"#c43a2a","collide":false,"role":"gondola"},
+        {"kind":"box","at":[-1293,1350,-5500],"size":[1940,750,2100],"yaw":-4927,"color":"#3b4a52","collide":false,"role":"gondola"},
+        {"kind":"box","at":[2293,3650,-5500],"size":[80,3000,80],"color":"#3a3d40","collide":false,"role":"gondola"},
+        {"kind":"box","at":[2293,2150,-5500],"size":[2000,140,2400],"yaw":-4927,"color":"#3a3a3a","collide":false,"role":"gondola"},
+        {"kind":"box","at":[2293,1050,-5500],"size":[1900,2000,2300],"yaw":-4927,"round":120,"color":"#f0c040","collide":false,"role":"gondola"},
+        {"kind":"box","at":[2293,1350,-5500],"size":[1940,750,2100],"yaw":-4927,"color":"#3b4a52","collide":false,"role":"gondola"}
       ],
       "palette": {},
       "tags": ["scenery","cable-car","transport"]

@@ -20,9 +20,10 @@ test('#11661: Eden draws each ride where its entry has it', () => {
       const drawn = shapesOf(own.get(row.def.split('@')[0])).flatMap(points);
       if (!drawn.length || !at.length) continue; // drawn by the library's own look
       seen++;
-      // No part of the library's is farther than 5 m from one drawn there: Eden's cable car has its cabins on their way.
+      // No part of the library's is farther than 7 m from one drawn there: Eden's cable car has its cabins in the station,
+      // the library's before its door, where they are boarded.
       const far = Math.max(...at.map(p => Math.min(...drawn.map(q => Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2])))));
-      assert.ok(far <= 5, `${row.def}: ${entry.kind} has a part ${far.toFixed(1)} m from anything drawn there`);
+      assert.ok(far <= 7, `${row.def}: ${entry.kind} has a part ${far.toFixed(1)} m from anything drawn there`);
     }
   }
   assert.ok(seen >= 3, 'its cable car, its wheel and its balloon');
