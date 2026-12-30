@@ -27,7 +27,7 @@ console.log('a world takes it');
 function checkout(t) {
   const root = mkdtempSync(join(tmpdir(), 'addon-check-')); t.after(() => rmSync(root, { recursive: true, force: true }));
   const put = (file, text, mode) => { mkdirSync(dirname(join(root, file)), { recursive: true }); writeFileSync(join(root, file), text); if (mode) chmodSync(join(root, file), mode); };
-  const git = (...args) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', '-c', 'commit.gpgsign=false', '-c', 'core.hooksPath=/dev/null', ...args], { cwd: root, encoding: 'utf8', stdio: 'pipe' });
+  const git = (...args) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', '-c', 'commit.gpgsign=false', ...args], { cwd: root, encoding: 'utf8', stdio: 'pipe' });
   for (const file of ['v2/addons/check.mjs', 'v2/addons/build.sh', '.github/scripts/guards.mjs', '.github/guards/media-allowlist.txt']) { mkdirSync(dirname(join(root, file)), { recursive: true }); cpSync(join(REPO, file), join(root, file)); }
   put('bin/package.json', '{"type":"commonjs"}'); put('bin/rustc', RUSTC, 0o755); put('bin/worldd', WORLDD, 0o755); put('.gitignore', 'bin/\n'); put('v2/engine.rs', 'the engine'); put('v2/rust-toolchain.toml', '[toolchain]\nchannel = "1.2.3"\n');
   git('init', '-q', '-b', 'main'); git('remote', 'add', 'origin', 'https://github.com/soulsimulation/soulsimulation.git'); git('add', '-A'); git('commit', '-qm', 'main'); git('update-ref', 'refs/remotes/origin/main', 'HEAD'); git('switch', '-qc', 'mine');
