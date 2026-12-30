@@ -90,7 +90,7 @@ for (const known of ['drawn', 'map']) test(`#12140: from one rider to the next: 
   const inside = (p: readonly number[]) => [0, 1, 2].every((k) => p[k]! > house[k]! && p[k]! < house[k + 3]!), reach = (a: readonly number[], b: readonly number[]) => { const d = Math.hypot(...a.map((v, k) => b[k]! - v)); for (let u = 0; u <= 1; u += .01) if (inside(a.map((v, k) => v + (b[k]! - v) * u))) return d * u; return Infinity; };
   const cam = new WorldBroadcast({ load: () => new Promise(() => {}) }, 7); cam.hints = () => ({ soulEntity: () => null, eden: false, carriers });
   const rendered = (cam as unknown as { rendered: { clear(p: readonly number[]): boolean; reach(a: readonly number[], b: readonly number[]): number; prepare(): void } }).rendered; rendered.prepare = () => {}; rendered.clear = (p) => known === 'map' || !inside(p); rendered.reach = known === 'map' ? () => Infinity : reach;
-  if (known === 'map') (cam as unknown as { space: unknown }).space = { map: { roomAt: (...p: number[]) => inside(p) ? 1 : 0 } };
+  if (known === 'map') Object.defineProperty(cam, 'space', { value: { map: { roomAt: (...p: number[]) => inside(p) ? 1 : 0 } } });
   const behind: string[] = [], seen = new Set<string>();
   // (the director goes from one to the next while all of them ride, between two of the camera's looks once a second)
   let now = 0; (cam as unknown as { picker: { choose(): unknown } }).picker.choose = () => { const id = 'abc'[Math.floor(now / 3.5) % 3]!; return { kind: 'subjects', key: `ride:${id}`, label: 'riding', score: 8.5, focus: id, members: [id], phase: 'working', twoShot: false, since: Math.floor(now / 3.5) * 3.5 }; };
