@@ -130,15 +130,15 @@ test('#12140: one shot of a ride is one place in the memory, however fast it goe
 });
 
 test('#12140: a ride carries its camera along: no picture begins, or goes on, where that takes it into a wall within a second', () => {
-  // the ride goes by at 2 m a second; on one side of its way a wall begins, .5 s ahead of where the first picture would stand, or 3 s ahead
-  for (const wall of [11, 16]) {
+  // the ride goes by at 2 m a second; on one side of its way a wall begins, under a second ahead of where the first picture would stand, or 3 s ahead; the world has told 3 s of its way, or .6 s as it does live
+  for (const wall of [11, 11.8, 16]) for (const known of [30, 6]) {
     const cam = new WorldBroadcast({ load: () => new Promise(() => {}) }, 7), p = (t: number): [number, number, number] => [10 + 2 * t, 0, 5]; let now = 0; cam.hints = () => ({ soulEntity: () => null, eden: false, carriers: [{ id: 'car', p: p(now), yaw: 0 }] });
     const inner = cam as unknown as { rendered: { clear(p: readonly number[]): boolean; reach(): number; prepare(): void }; picker: { choose(): unknown }; riderShot: (...a: unknown[]) => unknown }, shot = inner.riderShot.bind(cam);
-    inner.riderShot = (...a) => { a[6] = () => Array.from({ length: 30 }, (_, i) => [(i + 1) / 10, ...p(now + (i + 1) / 10)]).flat(); return shot(...a); };
+    inner.riderShot = (...a) => { a[6] = () => Array.from({ length: known }, (_, i) => [(i + 1) / 10, ...p(now + (i + 1) / 10)]).flat(); return shot(...a); };
     inner.rendered.prepare = () => {}; inner.rendered.reach = () => Infinity; inner.rendered.clear = (q) => q[2]! < 6 || q[0]! < wall;
     inner.picker.choose = () => ({ kind: 'subjects', key: 'ride:a', label: 'riding', score: 8.5, focus: 'a', members: ['a'], phase: 'working', twoShot: false, since: 0 });
     const inWall: string[] = []; let n = 0;
     for (let i = 0; i < 80; i++) { now = i / 10; const frame = { a: { p: p(now), yaw: 0, pitch: 0, roll: 0, activity: 'ride', state: {} } } as unknown as Record<string, SampledEntity>, q = cam.sample(frame, records, scene, 100 + i, .05, 16 / 9, now, .1)?.pose?.position; if (q) { n++; if (!inner.rendered.clear(q)) inWall.push(now.toFixed(1)); } }
-    assert.ok(n > 70); assert.deepEqual(inWall, [], `a wall at ${wall}`);
+    assert.ok(n > 70); assert.deepEqual(inWall, [], `a wall at ${wall}, ${known / 10} s known`);
   }
 });

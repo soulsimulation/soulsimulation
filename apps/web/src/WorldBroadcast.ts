@@ -963,9 +963,9 @@ export class WorldBroadcast {
       const free = () => this.rendered.clear(eye, .8) && this.rendered.reach(eye, head) >= length - .6 && this.indoors(rider, head, eye) === Infinity;
       // (#10946: looking for another side asks for many places in one picture: no walk of the scene for each)
       return anew ? this.rendered.drawn(free) : this.rendered.evaluate(free); };
-    // (#12140: the camera goes along with the ride: whether it would stand in something, or in a house, by the next look at its place)
+    // (#12140: the camera goes along with the ride: whether it would stand in something, or in a house, by the next look at its place; live the world has told about .6 s of its way, the rest is straight on)
     let way: readonly number[] | null = null;
-    const soon = (azimuth: number) => { if (!way) { const f = future(), k = 4 * Math.min(f.length / 4 - 1, 10); way = k >= 0 ? [1, 2, 3].map(i => f[k + i] - rider[i - 1]) : [0, 0, 0]; }
+    const soon = (azimuth: number) => { if (!way) { const f = future(), k = 4 * Math.min(f.length / 4 - 1, 10); way = k >= 0 ? [1, 2, 3].map(i => (f[k + i] - rider[i - 1]) * 1.1 / f[k]) : [0, 0, 0]; }
       const go = (p: readonly number[]) => p.map((v, i) => v + way![i]), eye = go(riderPose(c, azimuth, this.ride?.near ?? 1).position);
       return this.rendered.evaluate(() => this.rendered.clear(eye, .8)) && this.indoors(rider, go(head), eye) === Infinity; };
     const ago = (azimuth: number) => this.stage?.ago?.(riderPose(c, azimuth).position as Vec3, wallSeconds) ?? Infinity;
