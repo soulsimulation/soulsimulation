@@ -157,6 +157,11 @@
         {
           "step": "wait",
           "us": 10000000
+        },
+        {
+          "step": "move",
+          "move": "slide",
+          "at": "shelves"
         }
       ],
       "effects": [

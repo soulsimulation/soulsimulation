@@ -139,11 +139,12 @@
         {
           "step": "move",
           "move": "touch",
-          "at": "spout"
+          "at": "button"
         },
         {
-          "step": "wait",
-          "us": 3000000
+          "step": "move",
+          "move": "consume",
+          "at": "spout"
         }
       ],
       "effects": [
