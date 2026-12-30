@@ -485,6 +485,7 @@ export class GodWorldLiving {
       // floor), or standing that high on a floor or thing drawn just under it; a light high up with nothing under it
       // lights the ground as before. An upper light's pool goes on its storey's layer, from its floor up (#6678).
       const ground = (this.layer.groundPeek ? this.layer.groundPeek(p.x, p.z) : this.layer.groundAt(p.x, p.z)) ?? 0;
+      if (lamp && !moving && p.y - ground > UPPER_STOREY) continue; // #12091: a small lamp upstairs is seen and lights nothing, or one candle there would take every roof out of the rule (`storeys`)
       const holder = e.in && e.in.parent !== 'world' ? m.entities.get(e.in.parent) : undefined;
       const held = !moving && holder ? m.worldPose(holder).y : null;
       const floor = moving ? null : held !== null && held - ground > UPPER_STOREY ? held
@@ -510,7 +511,7 @@ export class GodWorldLiving {
     // the first scan also lists the lights it passed over (undrawn or unlit), for the roof rule: once, and never again
     const listRest = () => { for (const e of m.entities.values()) {
       if (visited.has(e.id)) continue;
-      const def = m.resolvedDef(e.def); if ((!defLights(def?.components).length && !(def && lampLights(def))) || isStrand(e.def, def?.tags) || def?.tags?.includes('recorded-item')) continue;
+      const def = m.resolvedDef(e.def); if (!defLights(def?.components).length || isStrand(e.def, def?.tags) || def?.tags?.includes('recorded-item')) continue;
       const p = m.worldPose(e), ground = this.peek(p.x, p.z) ?? 0, holder = e.in && e.in.parent !== 'world' ? m.entities.get(e.in.parent) : undefined;
       if (holder && m.worldPose(holder).y - ground > UPPER_STOREY) { this.storeys = true; return; }
       if (p.y - ground > UPPER_STOREY) waiting!.add(e.id);
