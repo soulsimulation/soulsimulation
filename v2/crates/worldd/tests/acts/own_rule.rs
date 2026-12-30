@@ -23,7 +23,7 @@ const ALL_BUT_SIT: &[u8] = &[
 
 /// Against every act, in the words of row `row` of what it is told (the third is the kind of the thing the act is done to,
 /// the fifth that of the thing whose act it is); but for one whose second letter is a, `take`.
-fn says_back(row: usize) -> Vec<u8> {
+pub(super) fn says_back(row: usize) -> Vec<u8> {
     // The second row, the act's name, is at byte 120; each is a count and that many words.
     let mut body = vec![0x41, 0xf8, 0, 0x21, 0];
     for _ in 2..row {
@@ -117,11 +117,6 @@ pub(super) fn kept(tag: &str, rule: Option<&[u8]>) -> Start {
         asked.insert(Question::Act, Some(Named { name, module }));
     }
     Start { dir, asked }
-}
-
-/// A rule against every act.
-pub(super) fn never() -> Vec<u8> {
-    says(b"not in here!", ANSWERS)
 }
 
 /// The test world served, its rule for acts `rule`.
@@ -377,7 +372,8 @@ fn i11558_a_refusal_names_no_act_the_rule_is_against() {
         detail
     };
     assert!(throws("i11558-way", None).contains("play_at_end_a"));
-    let told = throws("i11558-no-way", Some(&never()));
+    let never = says(b"not in here!", ANSWERS);
+    let told = throws("i11558-no-way", Some(&never));
     assert!(!told.contains("next: play_at_end_a") && !told.contains("not in here"));
     assert!(told.contains("one_each is against it; next: choose another act"));
 }
