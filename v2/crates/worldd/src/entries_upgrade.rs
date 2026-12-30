@@ -281,6 +281,8 @@ pub(crate) struct World<'a> {
     /// Whether the first start on the new entries asks once more who uses what goes ([`again`]). A rollback's starts a
     /// build that may not: there whatever goes is taken to be used.
     pub again: bool,
+    /// Whether the new entry is the one the world had right before the old: a rollback's.
+    pub had: bool,
 }
 
 impl World<'_> {
@@ -478,13 +480,19 @@ pub(crate) fn unfit(
         }
     }
     // A value a thing kept under a number no entry had for a while is never read as a new field's. A body needs no such
-    // look: an entry of a body that loses a field is always held ([`World::holds`]), so no number of one is ever free.
+    // look: an entry of a body that loses a field is always held ([`World::goes`]), so no number of one is ever free.
     if no != Some("family") {
         let old_state = obj(old, "state");
         for (field, now) in new_state {
             let n = int(now, "n").and_then(|n| u64::try_from(n).ok());
             // Nor as that of a field gone in this same change: its values stay where they are (#12205).
-            let known = old_state.iter().any(|(f, _)| f == field);
+            // An entry the world had right before finds the values it left when it went, where the old one names nothing
+            // by their number.
+            let left = world.had
+                && old_state
+                    .iter()
+                    .all(|(_, was)| int(was, "n") != int(now, "n"));
+            let known = left || old_state.iter().any(|(f, _)| f == field);
             let Some(n) = n.filter(|_| !known) else {
                 continue;
             };
@@ -852,6 +860,7 @@ fn judge<'a>(
                 .map(|(k, (_, e))| (k.as_str(), e))
                 .collect(),
             again: true,
+            had: false,
         };
         let mut more = Vec::new();
         dropped.clear();
@@ -1929,6 +1938,7 @@ mod tests {
             things: &|| things,
             kept: Vec::new(),
             again: true,
+            had: false,
         };
         unfit("a:b", &old, &new, &world, &mut Vec::new())
     }
@@ -1993,6 +2003,7 @@ mod tests {
             things: &|| unreachable!("the world is not read"),
             kept: Vec::new(),
             again: false,
+            had: false,
         };
         let said = unfit("a:b", &old, &new, &world, &mut Vec::new()).concat();
         assert!(
@@ -2078,6 +2089,7 @@ mod tests {
                 things: &|| things,
                 kept: Vec::new(),
                 again: true,
+                had: false,
             };
             let mut dropped = Vec::new();
             let why = unfit("a:b", &old, &new, &world, &mut dropped);
@@ -2122,6 +2134,7 @@ mod tests {
                 things: &|| things,
                 kept: Vec::new(),
                 again: true,
+                had: false,
             };
             unfit("a:b", &old, &new, &world, &mut Vec::new()).concat()
         };
@@ -2147,6 +2160,7 @@ mod tests {
                 things: &|| things,
                 kept: Vec::new(),
                 again: true,
+                had: false,
             };
             unfit("a:b", &of("level"), &of("tilt"), &world, &mut Vec::new()).concat()
         };
@@ -2172,6 +2186,7 @@ mod tests {
                 things: &|| things,
                 kept: Vec::new(),
                 again,
+                had: false,
             };
             let mut dropped = Vec::new();
             let why = unfit("a:b", &old, &new, &world, &mut dropped);
@@ -2223,6 +2238,33 @@ mod tests {
         );
         let (why, _) = asked(&Err("no log".to_owned()), true, "");
         assert!(why.contains("not read: no log") && !passes(&why), "{why}");
+    }
+
+    /// #12205: an entry that comes back on a rollback finds the values it left when it went, but none of a field that the
+    /// entry between gave the same number.
+    #[test]
+    fn i12205_an_entry_that_comes_back_finds_its_own_values_only() {
+        let field = |name: &str| {
+            of_thing(format!(
+                r#""state": {{"{name}": {{"n": 62, "type": "int", "audience": {{"rule": "everyone"}}}}}}"#
+            ))
+        };
+        let one = world_of(vec![node("a:b", &[(62, Cbor::Uint(7))])]);
+        let why = |now: &Json, had: bool| {
+            let world = World {
+                things: &|| &one,
+                kept: Vec::new(),
+                again: false,
+                had,
+            };
+            unfit("a:b", now, &field("level"), &world, &mut Vec::new()).concat()
+        };
+        let none = of_thing(r#""state": {}"#.into());
+        assert_eq!(why(&none, true), "");
+        // One from a library, which the world may never have had.
+        let held = "entries.state-number-held: a:b: ";
+        assert!(why(&none, false).starts_with(held));
+        assert!(why(&field("tilt"), true).contains(held));
     }
 
     /// #7616: the module an entry names is taken from the release by its hash and installed in the world's hatches
@@ -2702,6 +2744,7 @@ mod tests {
                 things: &|| &one,
                 kept: Vec::new(),
                 again: true,
+                had: false,
             };
             unfit_after("a:b", &old, left, new, &world, &mut Vec::new()).join("\n")
         };

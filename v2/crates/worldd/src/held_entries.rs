@@ -3,9 +3,9 @@
 //!
 //! An entry declares a state field and its default; a thing carries the field only once something wrote it: a form, a
 //! maker, an edit, or the seed. A value that nobody uses is no reason to keep an old entry for good (#12205): it stays in
-//! its thing, under a number that no entry names, so nobody finds it, the past reads as it did, and an older entry that
-//! comes back finds it again. No later field gets it either (`entries.state-number-held`). So a field that is gone holds
-//! the change only when
+//! its thing, under a number that no entry names, so nobody finds it, the past reads as it did, and the entry
+//! that a rollback brings back finds it again. No later field gets it either (`entries.state-number-held`). So a field
+//! that is gone holds the change only when
 //!
 //! - not everyone may see it (`open`): what says who may goes with the field, and a value may be written until the
 //!   restart that reads the new entry; or

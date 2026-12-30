@@ -22,7 +22,8 @@
 //!    too.
 //! 3. The world's state must fit the earlier entry, by the rules of an upgrade the other way round
 //!    ([`super::unfit`], from the release's entry to the earlier one): a state field, slot or role only the release's
-//!    entry has, a narrowed range and the rest hold the kind, by the same names. A kind with no earlier entry is
+//!    entry has, a narrowed range and the rest hold the kind, by the same names. A value that the earlier entry left when it
+//!    went (#12205) is its own again where it comes from `entries.before`, and holds nothing. A kind with no earlier entry is
 //!    named with the number of its things. A kind the old build reads as it is (the last case of 2) is held too while
 //!    the world uses what only the release's entry has ([`in_use`]): a link of a type the earlier one lacks
 //!    (`entries.link-removed`), or a thing in a slot that only the release's forms take things out of
@@ -482,7 +483,7 @@ fn mix(
     let read = std::cell::OnceCell::new();
     let things = || read.get_or_init(|| Things::read(dir));
     loop {
-        let of = World {
+        let of = |had: bool| World {
             things: &things,
             kept: world
                 .iter()
@@ -490,10 +491,17 @@ fn mix(
                 .map(|(k, (_, _, e))| (k.as_str(), e))
                 .collect(),
             again: false,
+            had,
         };
         let mut more = Vec::new();
         for (kind, e) in out.back.iter().filter(|(_, e)| !e.made) {
-            let mut why = unfit(kind, &e.now, &e.entry, &of, &mut Vec::new());
+            let mut why = unfit(
+                kind,
+                &e.now,
+                &e.entry,
+                &of(e.from == ENTRIES_BEFORE),
+                &mut Vec::new(),
+            );
             if e.lacks.is_some() {
                 why.extend(in_use(kind, &e.now, &e.entry, &things));
             }
@@ -515,6 +523,7 @@ fn mix(
                 things: &things,
                 kept: Vec::new(),
                 again: false,
+                had: true,
             };
             out.lost
                 .extend(unfit(kind, &e.now, &e.entry, &of, &mut Vec::new()));

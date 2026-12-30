@@ -1,10 +1,13 @@
 //! #12205: a hall where somebody has lectured gets the release's lecture. The lecture it was made with counts down an hour
 //! in a field of its own, which the release's no longer has; each one put down has a value of it for good. That value stays
-//! in its thing, read by nobody, once nobody stands at the lectern; what the new entry still has stays as it was.
+//! in its thing, read by nobody, once nobody stands at the lectern; what the new entry still has stays as it was. On the way
+//! back to the build before, the old lecture finds it again.
 
 use super::member_bay::edit_from;
-use super::mended_fork::{files, library};
-use super::mended_rounds::{been_open, from_its_first_record, killed_on_its_way, made_with, opens};
+use super::mended_fork::{files, goes_back, library};
+use super::mended_rounds::{
+    Lives, been_open, from_its_first_record, killed_on_its_way, made_with, opens,
+};
 use super::turned::{same, state, twin};
 use super::*;
 
@@ -221,4 +224,61 @@ fn i12205_a_lecture_somebody_gave_gets_the_releases_entry() {
 #[test]
 fn i12205_so_does_one_in_a_world_made_from_a_template() {
     a_lecture_moves("r12205fork", true);
+}
+
+/// A release whose lecture lost the field and has a section the build before cannot read: on the way back that lecture is
+/// the old one again, though one that was given has a value of the field, and somebody gives the next.
+#[test]
+fn i12205_a_lecture_that_moved_goes_back_and_is_given_again() {
+    let d = scratch("r12205back");
+    let [_, new] = lectures();
+    let text = |sections: &str| new[0].1.replacen('{', &format!("{{ {sections}"), 1);
+    let left_us = r#""state": {
+    "left_us": { "n": 29, "type": "timed", "unit": "us", "default": { "value": 3600000000, "per_s": -1000000, "set_us": 0 }, "min": 0, "audience": { "rule": "everyone" } },"#;
+    let had = text("").replacen(r#""state": {"#, left_us, 1);
+    assert_ne!(had, text(""));
+    let old = library(&d.join("old"), &[("lecture.json", had)]);
+    let newer = text(r#""from": "a newer release", "#);
+    let release = library(&d.join("release"), &[("lecture.json", newer)]);
+    let (w, author) = been_open(&d, &old, this_build());
+    let made = files(&w.dir.join("entries"));
+    let at_rest = || bodies_settled(&w, &[body_of(&w, w.souls[0])], "back");
+    let given = |l: &mut Lives, hall: Id| {
+        l.goes(&w, &[0], AT_HALL);
+        l.ok(0, "eden:take_the_lectern", hall);
+        l.ok(0, "eden:step_down", hall);
+    };
+
+    let (mut l, _) = opens(&d, &w, "s0", 20);
+    let (_, rules) = served_copy(&w);
+    let op = on_ground(&w, &rules, HALL, (0, 0));
+    let named = edit_from(&w, &d.join("s0"), author, 1, &[op], false);
+    let hall = *named.values().next().unwrap();
+    given(&mut l, hall);
+    let (code, said) = entries_cmd("stage", &w.dir, &release);
+    assert_eq!(code, 0, "{said}");
+    assert!(said.contains("its value stays in 1 thing"), "{said}");
+    at_rest();
+    l.stops();
+    supervisor::deploy::swap_entries(&w.dir, true).unwrap();
+    supervisor::deploy::note_kept(&w.dir, entries_back::OLD, entries_back::NEW).unwrap();
+    let (mut l, _) = opens(&d, &w, "s1", 200);
+    given(&mut l, hall);
+    at_rest();
+    l.stops();
+    let was = state(&w);
+
+    let before = entries_back::old_build(&d.join("before"), true);
+    let (code, said) = entries_back::done(entries_back::back(&w.dir, &before, &d.join("room")));
+    assert_eq!(code, 0, "{said}");
+    assert!(said.contains(&format!(": put back {HALL} ")), "{said}");
+    assert!(!said.contains("kept: "), "{said}");
+    goes_back(&w.dir);
+    assert_eq!(files(&w.dir.join("entries")), made);
+    let (mut l, said) = opens(&d, &w, "s2", 300);
+    same(&w, &said.join("\n"), &was, &state(&w));
+    assert!(state(&w).nodes[&hall].fields.contains_key(&LEFT_US));
+    given(&mut l, hall);
+    l.stops();
+    let _ = std::fs::remove_dir_all(&d);
 }

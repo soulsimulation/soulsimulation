@@ -1720,7 +1720,7 @@ not prove visible contact.
   no form can say "the last one", and the links already tell who is there and who has the floor
   (`tools/entry/stage.test.mjs`, #9535). A field that a kind with roles no longer uses stays declared under its number,
   told to the world's `creator` alone and named by no form. Taken out, it would hold the whole entry back in every
-  world where the kind has a round open, until that is over (`entries.state-removed`); a form that still set it or asked for it would leave every act of
+  world that has the kind (`entries.state-removed`); a form that still set it or asked for it would leave every act of
   the kind unnamed to those who look on.
   The check gate takes a role or a link of the kind for `floor` (or a held thing's, below), an enum field
   for `stage` and a timed field for `ends`. A link that is no role is a floor held by one member at a time: the
