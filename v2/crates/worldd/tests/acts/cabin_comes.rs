@@ -6,13 +6,13 @@
 use super::listed::{arrive, ended, run_to};
 use super::*;
 
-const WHEEL: &str = "eden:big_wheel";
+pub(super) const WHEEL: &str = "eden:big_wheel";
 const S: i64 = 20;
 
-fn ride() -> Id {
+pub(super) fn ride() -> Id {
     id(430)
 }
-fn ride_at() -> Vec3 {
+pub(super) fn ride_at() -> Vec3 {
     south(30_000_000)
 }
 fn shipped() -> Json {
@@ -32,13 +32,13 @@ fn mm(v: Option<&Json>) -> Vec3 {
     Vec3::new(n(0), n(1), n(2))
 }
 
-/// The places of the ride `entry` as a served world registers them, and their runs.
-fn seats(entry: &Json, ground: Id) -> Vec<(sim::slots::PlaceAt, sim::courses::rides::SeatRun)> {
+/// The places of a thing of `entry`, every slot of it a body's, as a served world registers them.
+pub(super) fn places(entry: &Json, ground: Id) -> BTreeMap<u64, sim::slots::PlaceAt> {
     let at = ride_at();
-    let slots = entry.get("slots").and_then(Json::obj).unwrap();
+    let slots = entry.get("slots").and_then(Json::obj).unwrap_or(&[]);
     let entries = [(WHEEL.to_owned(), entry.clone())];
     let laid = import_eden::body_slots_of(ride(), WHEEL, &Default::default(), &entries);
-    let places: BTreeMap<u64, sim::slots::PlaceAt> = (1..)
+    (1..)
         .zip(slots)
         .map(|(n, (_, slot))| {
             let p = mm(slot.get("at_mm"));
@@ -65,7 +65,15 @@ fn seats(entry: &Json, ground: Id) -> Vec<(sim::slots::PlaceAt, sim::courses::ri
             };
             (n, place)
         })
-        .collect();
+        .collect()
+}
+
+/// The places of the ride `entry`, and their runs.
+pub(super) fn seats(
+    entry: &Json,
+    ground: Id,
+) -> Vec<(sim::slots::PlaceAt, sim::courses::rides::SeatRun)> {
+    let (at, places) = (ride_at(), places(entry, ground));
     let floor = |p: Vec3| p.plus(at).ok();
     sim::courses::rides::seat_runs(entry, &places, &floor, &|_, _| Some(0), 0)
         .into_iter()
@@ -315,7 +323,7 @@ fn i12096_two_ride_in_one_gondola_and_a_third_does_not() {
 }
 
 /// A ride there and back between two stops 30 m apart: two cabins for six, which stand 20 s at each and go 6 s between.
-fn ropeway() -> Json {
+pub(super) fn ropeway() -> Json {
     let seat = r#"{ "admits": "body", "posture": "sit", "most": 6, "fits_mm": [1900, 2000, 2300], "stand": "low","#;
     parse(&format!(
         r#"{{ "format": "souls-entry/1", "kind": "{WHEEL}", "owner": "thing",

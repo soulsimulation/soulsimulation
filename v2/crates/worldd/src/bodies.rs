@@ -1358,6 +1358,22 @@ impl Bodies {
         })
     }
 
+    /// Where one stands to get into the place of `thing` nearest to `body`, each at the stop nearest to it
+    /// ([`Slots::place_by`]): its floor and the point; with `kept`, such a point of before, the nearest to that. None for a
+    /// thing with no place that is offered and that one can stand by.
+    pub fn nearest_place(&self, body: Id, thing: Id, kept: Option<Vec3>) -> Option<(Id, Vec3)> {
+        if self.slots.withheld(thing) {
+            return None;
+        }
+        let from = kept.or_else(|| self.stands_by(body, thing))?;
+        let off = |p: Vec3| (i128::from(p.x - from.x)).pow(2) + i128::from(p.z - from.z).pow(2);
+        (self.slots.places_of(thing))
+            .filter(|p| !self.slots.no_ground(thing, p.place.slot))
+            .filter_map(|p| self.slots.place_by(thing, p.place.slot, Some(from)))
+            .filter_map(|p| Some((p.floor, p.walk_end().ok()?)))
+            .min_by_key(|(_, p)| (off(*p), *p))
+    }
+
     /// Where `body` is: the node of its frame (its floor, or the thing whose slot it sits in) and its position there.
     pub fn pose(&self, body: Id) -> Option<(Id, Vec3)> {
         let p = self.runner.controller.body(body)?.pose;
@@ -2490,8 +2506,12 @@ impl Bodies {
         let taken = offered
             .then(|| {
                 let mut of = self.slots.places_of(node);
-                of.find(|p| !self.slots.no_ground(node, p.place.slot))
-                    .or_else(|| self.slots.place(node))
+                let slot = of
+                    .find(|p| !self.slots.no_ground(node, p.place.slot))
+                    .or_else(|| self.slots.place(node))?
+                    .place
+                    .slot;
+                self.slots.place_by(node, slot, self.stands_by(body, node))
             })
             .flatten();
         if let Some(s) = taken {

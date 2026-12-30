@@ -1454,6 +1454,14 @@ struct MoveNext {
 /// where that stood ([`Forms::walk_around`]).
 type SeatApproach = (usize, Id, Vec3, Option<(Id, Vec3)>);
 
+/// #12142: a thing none of whose corners is farther than this from one of its places, µm, is at hand wherever one stands by it: a
+/// walk to it ends by its outline. One to a larger thing with places (a ride, a long boat) ends by the nearest of them.
+const AT_HAND: i64 = 4_000_000;
+/// A walk's step, the thing it goes to, and where one stands for the place of it that it ends by: its floor, the point.
+type ByPlace = (usize, Id, (Id, Vec3));
+/// How far round such a place its walk's end lies, µm: beside where one gets in, which is left free.
+const BY_PLACE: i64 = 500_000;
+
 /// What the runner sees: the bodies as the controller had them at the call, the town's corners and the tree.
 struct Sight<'a> {
     bodies: Arc<BTreeMap<Id, Moved>>,
@@ -1485,6 +1493,8 @@ struct Sight<'a> {
     sit_walks: BTreeMap<Id, SeatApproach>,
     /// The bodies whose walk in progress is to be there, not to act from there ([`Forms::goal_walks`]).
     goals: BTreeSet<Id>,
+    /// Of those, to a thing with places: where one stands for the nearest of them ([`Bodies::nearest_place`]).
+    by_place: BTreeMap<Id, ByPlace>,
     /// Of those, the ones going out at the far end of a way they cross ([`Forms::walks_over`], #11970).
     over: BTreeSet<Id>,
     /// The move each walk in progress comes right before ([`Forms::walk_moves`]).
@@ -2273,7 +2283,39 @@ impl Sight<'_> {
             }
             Some((floor, ring, middle))
         })??;
-        Some((floor, ring, middle, on, reach))
+        Some(match self.place_ring(body, floor, &ring, on) {
+            Some((floor, ring, stand)) => (floor, ring, stand, false, reach),
+            None => (floor, ring, middle, on, reach),
+        })
+    }
+
+    /// For a walk to be at a thing far larger than what one gets into (a cable car's box reaches from the valley to the
+    /// top), `ring` its outline on `floor`: the ground about the nearest of its places, that place's floor and where one
+    /// stands for it. `None` where the outline is right as it is: a walk that comes before a move, a thing one walks onto
+    /// (`on`), one with no place, one that is at hand from any side ([`AT_HAND`]), and one whose place is not by it.
+    fn place_ring(
+        &self,
+        body: Id,
+        floor: Id,
+        ring: &[Vec3; 4],
+        on: bool,
+    ) -> Option<(Id, [Vec3; 4], Vec3)> {
+        if on || self.walk_moves.contains_key(&body) {
+            return None;
+        }
+        let &(.., (its, stand)) = self.by_place.get(&body)?;
+        let by = crate::swing::into_frame(self.tree, its, stand, floor)?;
+        let far = |p: &Vec3| (p.x - by.x).abs().max((p.z - by.z).abs()) > AT_HAND;
+        if !ring.iter().any(far) || sim::spots::to_outline(by, ring) > AT_HAND {
+            return None;
+        }
+        let corner = |x: i64, z: i64| Vec3::new(stand.x + x, stand.y, stand.z + z);
+        let (a, b) = (BY_PLACE, -BY_PLACE);
+        Some((
+            its,
+            [corner(b, b), corner(a, b), corner(a, a), corner(b, a)],
+            stand,
+        ))
     }
 }
 
@@ -4467,6 +4509,8 @@ pub struct Acts {
     /// #5883 review: the place of a standing slot of several places each walker to it is given ([`aim_places`]), by
     /// the walker and its run's step: the seat (thing, slot) and the place, kept for the whole walk.
     aims: BTreeMap<(Id, usize), (Id, u64, u32)>,
+    /// The place each walk to be at a large thing ends by ([`Sight::place_ring`]).
+    by_place: BTreeMap<Id, ByPlace>,
     /// The code hatches' modules this world ships (F8, #3713), loaded and checked once, by their SHA-256 multihash.
     hatches: BTreeMap<Vec<u8>, replica::hatch::Loaded>,
     /// The zone's header, which the forms write a take or a put under: given again to forms read back at a restart.
@@ -7590,6 +7634,7 @@ impl Acts {
             planning: RefCell::new(Planning::default()),
             makes: RefCell::new(Makes::default()),
             aims: BTreeMap::new(),
+            by_place: BTreeMap::new(),
             hatches: BTreeMap::new(),
             zone: header,
             held: None,
@@ -8427,6 +8472,7 @@ impl Acts {
             on
         });
         let walking = Arc::new(walking.unwrap_or_default());
+        let mut by_place = BTreeMap::new();
         let (controller, split, slots, map, questions) = match lent.as_deref_mut() {
             Some(b) => {
                 // #7261: the near bodies of each body with a run open (a walk may begin and step in this call),
@@ -8509,6 +8555,16 @@ impl Acts {
                         }
                     }
                 }
+                // (fixed for the whole walk, however it winds: the one nearest as it began)
+                by_place = (self.forms.goal_walks().into_iter())
+                    .filter_map(|body| {
+                        let &(step, thing, _) = walks.get(&body)?;
+                        let was = self.by_place.get(&body);
+                        let kept = was.filter(|w| (w.0, w.1) == (step, thing)).map(|w| w.2.1);
+                        Some((body, (step, thing, b.nearest_place(body, thing, kept)?)))
+                    })
+                    .collect();
+                self.by_place.clone_from(&by_place);
                 self.planning
                     .borrow_mut()
                     .receive(std::mem::take(&mut b.form_answers));
@@ -8562,6 +8618,7 @@ impl Acts {
             swing_sets,
             sit_walks,
             goals: self.forms.goal_walks(),
+            by_place,
             over: self.forms.walks_over(),
             walk_moves: next
                 .into_iter()
