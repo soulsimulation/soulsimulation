@@ -54,6 +54,11 @@ void test('near by the fine square holds small things too, along the same light;
   state.half = 24; assert.deepEqual(drawn(frame(100), 'near'), ['chair', 'house', 'mill'], 'back at the ground, with the new light');
 });
 
+void test('when somebody sets the clock the near shadows go with the sun and do not wait for the town\'s map', () => {
+  const { frame, drawn, state, sun, baked } = rig(), along = () => baked.position.clone().sub(baked.target.position).angleTo(sun.position.clone().sub(sun.target.position)); frame(0); frame(40);
+  for (const up of [58, 55, 51]) { state.up = up; assert.deepEqual(drawn(frame(60 + 60 - up), 'near'), ['chair', 'house', 'mill'], `${up}`); assert.ok(along() < 1e-6, `${up}: in the picture that has the new sun`); }
+  assert.deepEqual(drawn(frame(90), 'near'), [], 'the town\'s map has come after: nothing to draw again');
+});
 void test('what comes is taken up once it has been quiet for a while; what stands still but is not enabled yet waits', () => {
   const { frame, drawn, state, still, mesh, town } = rig(); state.enabled = false; assert.deepEqual(drawn(frame(0), 'town'), []); assert.equal(town.ready, false);
   state.enabled = true; frame(3000); still.push(mesh('barn', -30, 0)); state.revision++;

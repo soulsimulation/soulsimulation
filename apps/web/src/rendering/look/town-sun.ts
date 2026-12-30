@@ -10,7 +10,7 @@
  *  The page's square then takes the same direction of the sun, so that both throw every shadow to the same place. Until the
  *  first map is complete the page has its shadows as without it, and the change is a fade. What moves is in the sun's own map. */
 import * as THREE from 'three';
-import type { ShadowRender, TownShadow } from '../SunShadowCache.ts';
+import { AHEAD, type ShadowRender, type TownShadow } from '../SunShadowCache.ts';
 import { countOf, isMany, matricesOf, printOf, slotsOf, StillThings } from './still-things.ts';
 import { StillSides, type Box } from './still-sides.ts';
 import { NEAR_MOST, townUniforms } from './town-shade.ts';
@@ -18,8 +18,8 @@ import { aimAt, castersOf, drawParts, mapLight, topOf, type Part } from './still
 
 /** The map's height, of its width. */
 const HIGH = 3 / 4;
-/** Triangles and meshes a picture; how many times that for the first map, and when the clock was set and the sun is further ahead than JUMP, radians. */
-const PORTION = 60_000, MESHES = 30, HURRY = 4, JUMP = 0.02;
+/** Triangles and meshes a picture; how many times that for the first map, and when the clock was set and the sun has run AHEAD. */
+const PORTION = 60_000, MESHES = 30, HURRY = 4;
 /** What reaches less far from its middle than this, metres, is lost between the map's texels and is not drawn. */
 const LEAST = 0.15;
 /** Still things come and go all day: the map takes them up this long after the last time, ms. Near by the page's square has them at once. */
@@ -138,7 +138,7 @@ export class TownSun implements TownShadow {
       const { wide } = this, high = wide * HIGH, l = this.spare ??= mapLight(wide, high, 'sun (the town)', this.shown); this.stats.texel = aimAt(l, this.box, this.now); this.stats.megabytes = Math.round(wide * high * (this.shown ? 5 : 3) / 1e6);   // two of 16 bits, and one byte of colour for both
       this.drawnFor.copy(this.now); this.round = this.parts; this.roundRoots = this.roots; this.at = 0; this.stale = false;
     }
-    this.hurry = atOnce ? Infinity : behind > JUMP ? HURRY : 1;
+    this.hurry = atOnce ? Infinity : behind > AHEAD ? HURRY : 1;
   }
   /** Begins to look for all that casts and stands still. */
   private begin(top: THREE.Object3D, roots: readonly THREE.Object3D[], now: number) {

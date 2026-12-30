@@ -58,8 +58,12 @@ export type ShadowRender = THREE.WebGLRenderer['shadowMap']['render'];
 export type StillShadow = { readonly ready: boolean; /** Nothing of his map is still to be drawn. */ readonly settled?: boolean; draw(render: ShadowRender, camera: THREE.Camera): readonly THREE.Object3D[] | undefined; outside(scene: THREE.Scene): () => void };
 /** Someone who keeps a coarse map of all still things beside the cached one (`userData.townShadow` of the cached light;
  *  rendering/look/town-sun.ts, #11785). Once it is `ready` the cached box takes that map's direction of the sun, so that the two
- *  agree, and is drawn no more while the sun's box is larger than `nearMost`, half its side: there the coarse map answers alone. */
+ *  agree, and is drawn no more while the sun's box is larger than `nearMost`, half its side: there the coarse map answers alone.
+ *  When the clock was set and the sun has run further ahead of that map than AHEAD, the cached box goes with the sun: near by its
+ *  small steps are seen, and the coarse map comes after. */
 export type TownShadow = { readonly ready: boolean; readonly dir: THREE.Vector3; readonly nearMost: number; /** Its map. */ readonly shadow: THREE.DirectionalLightShadow | undefined; /** Its map holds this still thing: what it doesn't hold yet stays in the sun's own, where the cached one isn't drawn. */ holds(root: THREE.Object3D): boolean; draw(render: ShadowRender, camera: THREE.Camera): void };
+/** Radians; a day that runs by itself, an hour long or longer, never gets so far ahead. */
+export const AHEAD = 0.02;
 const townOf = (baked: THREE.DirectionalLight | null | undefined) => { const t = baked?.userData.townShadow as TownShadow | undefined; return t?.ready ? t : undefined; };
 /** The map that knows most of the still things: a town's, else the cached one. For who asks from far off, or once a point. */
 export const stillMap = (baked: THREE.DirectionalLight | null): THREE.DirectionalLightShadow | undefined => townOf(baked)?.shadow ?? baked?.shadow;
@@ -124,8 +128,8 @@ export class SunShadowCache {
     const cam = this.sun.shadow.camera, t = this.sun.target.position, p = this.sun.position;
     const dx = p.x - t.x, dy = p.y - t.y, dz = p.z - t.z, l = Math.hypot(dx, dy, dz);
     if (!(l > 0) || !(cam.right > 0)) return null;
-    const town = this.town;
-    return { half: cam.right, mapSize: this.sun.shadow.mapSize.x, cx: t.x, cy: t.y, cz: t.z, dir: town ? [town.dir.x, town.dir.y, town.dir.z] : [dx / l, dy / l, dz / l], town: !!town, revision: this.source.revision() + ((this.baked.userData.stillChanged as number | undefined) ?? 0) };
+    const town = this.town, d = town?.dir, along = d && (d.x * dx + d.y * dy + d.z * dz) / l >= Math.cos(AHEAD) ? d : undefined;
+    return { half: cam.right, mapSize: this.sun.shadow.mapSize.x, cx: t.x, cy: t.y, cz: t.z, dir: along ? [along.x, along.y, along.z] : [dx / l, dy / l, dz / l], town: !!town, revision: this.source.revision() + ((this.baked.userData.stillChanged as number | undefined) ?? 0) };
   }
 
   /** The cached light on the sun's box centre and direction, the box widened by the margin at the same texel size. */
