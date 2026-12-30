@@ -45,7 +45,7 @@
 //!   stepped one by one, each with its booking.
 
 use std::borrow::Cow;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
@@ -270,6 +270,77 @@ struct Ends {
     now: AtomicBool,
 }
 
+/// #11936: a place a steer that names none could go to: the point asked for it and how near there will do, as the steer to
+/// it asks them, and how far off that is, µm.
+#[derive(Clone, Debug)]
+pub struct Near {
+    pub id: Id,
+    pub to: Xz,
+    near: i64,
+    pub far: i64,
+}
+
+impl Near {
+    /// Thing `id`, asked for with `params` ([`crate::carrier::point`]) from `here`.
+    pub fn new(id: Id, here: Xz, params: &BTreeMap<u64, Value>) -> Option<Near> {
+        let to = crate::carrier::point(params).ok()?;
+        let square = |k: usize| i128::from(to[k] - here[k]) * i128::from(to[k] - here[k]);
+        Some(Near {
+            id,
+            to,
+            near: near(params).ok()?,
+            far: i64::try_from((square(0) + square(1)).isqrt()).ok()?,
+        })
+    }
+
+    /// How far off it is, whole metres.
+    pub fn metres(&self) -> i64 {
+        ((self.far + 500_000) / 1_000_000).max(1)
+    }
+}
+
+/// #11936: a steer that names no place, on level ground: which places a way is still to be searched to, nearest first, and
+/// those one was found to. It never sets the thing off: it is refused with what was found.
+pub struct Where {
+    /// The steer's form and its place argument, for the words.
+    said: (String, String),
+    asks: VecDeque<Near>,
+    there: Vec<(Id, i64)>,
+    /// Whether there may be a way to one it is not told of: its search ran out of time, or never began.
+    unsure: bool,
+    /// When it is answered with what is found by then, once it is asked; and when the search under way says what it knows.
+    by: Option<Micros>,
+    says: Micros,
+    /// The roads of the ground, read once for all its searches.
+    roads: Option<Arc<[way::Road]>>,
+}
+
+impl Where {
+    /// The most places named.
+    const NAMED: usize = 3;
+    /// How long is searched at most, µs: to all of them, and to one, so that a long search to the nearest leaves the
+    /// others their time.
+    const LONG: Micros = 6_000_000;
+    const SHARE: Micros = 1_500_000;
+
+    pub fn new(said: (String, String), asks: Vec<Near>) -> Where {
+        Where {
+            said,
+            asks: asks.into(),
+            there: Vec::new(),
+            unsure: false,
+            by: None,
+            says: Micros::MAX,
+            roads: None,
+        }
+    }
+}
+
+/// Whether a thing of entry `entry` is driven on level ground, as [`Engine::drive_act`] drives it.
+pub fn drives(entry: &Json) -> bool {
+    says(entry).is_some()
+}
+
 /// How many poses the way thread tries, each with its share of the ground read, before it turns to what else is asked
 /// of it.
 const SLICE: usize = 8;
@@ -401,6 +472,9 @@ pub(super) struct Road {
     searched: BTreeMap<Id, (Id, Arc<Ends>)>,
     /// The ways come back, by the steer that asked, with where the thing stood; and those the world asked for.
     found: BTreeMap<Id, (Pose, Found)>,
+    /// #11936: the steers that name no place, and the next act the refusal of one named.
+    wheres: BTreeMap<Id, Where>,
+    where_next: Option<(Id, Box<replica::intents::NextStep>)>,
     /// How often another place near the point was looked for for a steer whose way is searched ([`AGAIN`]).
     again: BTreeMap<Id, u32>,
     /// The steers waiting for their way that a stop or a later steer overtook: refused when it comes.
@@ -506,7 +580,7 @@ fn boxes_on(tree: &Tree, ground: Id, id: Id) -> Vec<Solid> {
 }
 
 /// The ways on `ground` that say they are roads ([`replica::road`]).
-fn roads_on(tree: &Tree, ground: Id) -> Vec<way::Road> {
+pub(crate) fn roads_on(tree: &Tree, ground: Id) -> Vec<way::Road> {
     let Some(g) = tree.handle(ground) else {
         return Vec::new();
     };
@@ -710,9 +784,12 @@ impl Engine {
             .is_some_and(|a| a.verb == super::Verb::Steer)
     }
 
-    /// The searches for the ways of steers that are `nearly_late` say what they know by now.
-    pub(crate) fn steers_say(&self, nearly_late: impl Fn(Id) -> bool) {
-        for (_, (_, ends)) in self.road.searched.iter().filter(|(i, _)| nearly_late(**i)) {
+    /// The searches for the ways of steers that are `nearly_late` say what they know by now, and those whose share of a
+    /// question for places is over ([`Where::SHARE`]).
+    pub(crate) fn steers_say(&self, now: Micros, nearly_late: impl Fn(Id) -> bool) {
+        let over = |i: &Id| self.road.wheres.get(i).is_some_and(|w| w.says <= now);
+        let says = |i: &Id| nearly_late(*i) || over(i);
+        for (_, (_, ends)) in self.road.searched.iter().filter(|(i, _)| says(i)) {
             ends.now.store(true, Ordering::Relaxed);
         }
     }
@@ -2160,6 +2237,7 @@ impl Engine {
     ) -> R<()> {
         let mut found = self.road.found.remove(&a.id);
         let again = self.road.again.remove(&a.id).unwrap_or(0);
+        let nowhere = self.road.wheres.remove(&a.id);
         if self.road.over.remove(&a.id) {
             return Err(refusal(
                 "steer-overtaken",
@@ -2208,6 +2286,9 @@ impl Engine {
                     show(id)
                 ),
             ));
+        }
+        if let Some(asked) = nowhere {
+            return self.drive_where(live, c, slots, town, (a, id, &driven), (asked, found), now);
         }
         let to = crate::carrier::point(&a.params)?;
         let near = near(&a.params)?;
@@ -2441,6 +2522,100 @@ impl Engine {
         })
     }
 
+    /// Whether thing `id` is not on its way.
+    pub fn drive_stands(&self, id: Id) -> bool {
+        !self.road.on.contains_key(&id)
+    }
+
+    /// #11936: the steer `intent` names no place: it is answered with where the thing can go.
+    pub fn steers_nowhere(&mut self, intent: Id, asked: Where) {
+        self.road.wheres.insert(intent, asked);
+    }
+
+    /// The next act the refusal of steer `intent` named, once.
+    pub fn where_next(&mut self, intent: Id) -> Option<Box<replica::intents::NextStep>> {
+        (self.road.where_next.take_if(|(id, _)| *id == intent)).map(|(_, next)| next)
+    }
+
+    /// #11936: `a`, a steer of thing `id` that names no place: asks a way to the next place, or refuses it with those one
+    /// was found to. Each is searched and judged as the steer to it is ([`Engine::drive_act`]); nothing is set off, and no
+    /// other steer is overtaken.
+    #[allow(clippy::too_many_arguments)]
+    fn drive_where(
+        &mut self,
+        live: &Tree,
+        c: &Controller,
+        slots: &Slots,
+        town: &Town,
+        (a, id, driven): (&Act, Id, &Driven),
+        (mut asked, found): (Where, Option<(Pose, Found)>),
+        now: Micros,
+    ) -> R<()> {
+        let from = driven.at;
+        let nowhere = found.is_none() && asked.asks.is_empty();
+        let by = *asked.by.get_or_insert(now.saturating_add(Where::LONG));
+        if let Some((was, found)) = found
+            && let Some(place) = asked.asks.pop_front()
+        {
+            asked.unsure |= was != from || matches!(found, Found::Unsure(_));
+            if was == from
+                && let Found::Way(poses) = &found
+            {
+                let order = Order {
+                    by: a.body,
+                    to: place.to,
+                    does: Does::Goes,
+                    ways: 0,
+                    near: place.near,
+                    stands: None,
+                };
+                let ground = self.ground_for(town, id, &driven.make, from)?;
+                let goes = way::course(poses, &driven.make, |p| ground.height(p), now).is_ok();
+                if goes
+                    && self.leaves_room(live, slots, town, (id, &driven.make, order), poses, now)
+                {
+                    asked.there.push((place.id, place.metres()));
+                }
+            }
+        }
+        // Under way it would be asked from where it then stands, which nobody knows yet.
+        let moving = !self.drive_stands(id);
+        let enough = asked.there.len() >= Where::NAMED || now >= by;
+        let next = (asked.asks.front()).filter(|_| !moving && !self.road.off);
+        if let Some(place) = next.filter(|_| !enough).cloned() {
+            let mut ground = self.ground_for(town, id, &driven.make, from)?;
+            ground.about = self.standing_about(live, c, id, town, now);
+            let roads = || roads_on(&town.tree, town.ground).into();
+            ground.roads = asked.roads.get_or_insert_with(roads).clone();
+            asked.says = by.min(now.saturating_add(Where::SHARE));
+            let mut seek = Search::new(ground, driven.make.clone(), from, place.to);
+            if place.near > 0 {
+                let parked = self.parked_about(live, slots, town, (id, place.to), now);
+                seek = seek.near(place.near, parked);
+            }
+            self.road.ask(id, Some(a.id), (from, place.to), seek);
+            self.road.wheres.insert(a.id, asked);
+            self.waiting.insert(a.id, a.clone());
+            return Ok(());
+        }
+        if self.road.off && !moving && asked.there.is_empty() {
+            return Err(refusal("way-search-off", "no way can be searched for now"));
+        }
+        let none = if moving {
+            "it is on its way now; next: name a place, or ask again once it stands"
+        } else if asked.unsure || next.is_some() {
+            "no way to any of the nearest places about was found in time; there may be one all the same; next: name a place, as find names it"
+        } else if nowhere {
+            "no place to drive to was found about; next: name a thing, as find names it"
+        } else {
+            "no way was found to any of the nearest places about; next: name a place, as find names it"
+        };
+        let (form, key) = &asked.said;
+        let told = crate::acts::told_where(id, (form, key), &asked.there, none);
+        self.road.where_next = told.next.map(|next| (a.id, next));
+        Err(told.refusal)
+    }
+
     /// The ways asked for since the last call, to be searched off the clock.
     pub fn drives_asked(&mut self) -> Vec<DriveAsk> {
         std::mem::take(&mut self.road.asked)
@@ -2573,6 +2748,7 @@ impl Road {
     /// The steer `intent` waits no longer: nor does the way come back for it.
     pub(super) fn late(&mut self, intent: Id) {
         self.found.remove(&intent);
+        self.wheres.remove(&intent);
         self.again.remove(&intent);
         self.over.remove(&intent);
         if let Some((_, ends)) = self.searched.remove(&intent) {
