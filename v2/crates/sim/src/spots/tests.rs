@@ -1643,22 +1643,27 @@ fn a_room_is_entered_where_a_body_can_stand_in_it_at_all() {
             spots.write(&mut g, &asks, 0).unwrap();
         }
         let got = asks.iter().map(|a| spots.granted(a.who, &target(0)));
-        got.map(|a| a.expect("answered").expect("granted"))
-            .collect::<Vec<_>>()
+        let got: Vec<_> = got.map(|a| a.expect("answered")).collect();
+        println!("#12085 {many} into {free:?}: {got:?}");
+        got
     };
+    let one = |free: &[[i64; 4]]| sent(free, 1).remove(0).expect("granted");
     let inside = |p: Vec3| p.x.abs() <= IN[0] && p.z.abs() <= IN[1];
     for free in [&[east][..], &[mouth, east]] {
-        let p = sent(free, 1)[0];
+        let p = one(free);
         assert!(inside(p.at) && p.at.x > 0 && !p.behind, "{p:?}");
     }
-    let p = sent(&[mouth], 1)[0];
+    let p = one(&[mouth]);
     assert!(inside(p.at) && !p.behind, "{p:?}");
-    let p = sent(&[], 1)[0];
+    let p = one(&[]);
     assert!(!inside(p.at) && p.behind, "no arrival: {p:?}");
-    // The strip takes two; the third does not stop in the doorway for the crowd's sake.
+    // The strip takes two; the third is told that no place is free, and does not stop in the doorway.
     let all = sent(&[mouth, east], 3);
-    let by_the_door = all.iter().filter(|p| inside(p.at) && p.at.x < 0);
-    assert_eq!(by_the_door.count(), 0, "{all:?}");
+    let at_the_end = |p: &Granted| inside(p.at) && p.at.x > 0 && !p.behind;
+    let two = all.iter().flatten().filter(|p| at_the_end(p)).count();
+    assert_eq!(two, 2, "{all:?}");
+    let told: Vec<_> = all.iter().filter_map(|a| a.as_ref().err()).collect();
+    assert_eq!(told, [&"spot-none-free"], "{all:?}");
 }
 
 /// world-memory-growth: Souls walking about for ten minutes of world time keep only the tables of the last minute and
