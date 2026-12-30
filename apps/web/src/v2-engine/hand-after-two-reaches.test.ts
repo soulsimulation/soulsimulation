@@ -4,6 +4,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { CHARACTER_WIRE } from '../../../../mars/viewer/app/engine-view/character-wire.ts';
+import * as handsFollow from '../../../../mars/viewer/app/engine-view/hands-follow.ts';
 import { HumanViews, setHumanGround } from '../../../../mars/viewer/app/engine-view/humans.ts';
 import { palm, type Arm } from '../../../../mars/viewer/app/engine-view/rig.ts';
 import { WorldIdleLife } from '../WorldIdleLife.ts';
@@ -232,7 +233,7 @@ test('#8876: what lies across both hands of a musician goes with neither of them
       const tpl = await template(name);
       for (const [what, plays] of [['violin', { activity: 'play-music', instrument: 'violin' }], ['guitar', { activity: 'play-music', instrument: 'guitar' }], ['cup', { activity: 'idle', prop: 'cup' }]] as const) await t.test(`${name}: ${what}`, () => {
         const views = new HumanViews(), life = new WorldIdleLife(), m = most[what] ??= [0, 0, 0];
-        views.setTemplates([tpl]);
+        views.hands = handsFollow; views.setTemplates([tpl]);
         try {
           for (let k = 0; k < 240; k++) {
             const seconds = 40 + k / 60;
