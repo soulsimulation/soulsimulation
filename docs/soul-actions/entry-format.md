@@ -1209,6 +1209,8 @@ what they do there, the entry says with `contact` points that have a word `plays
 - A hand gets 750 mm from the middle between the shoulders, a stick 1000 mm. The shoulders are 1340 mm over the feet of one who
   stands and 500 mm over the slot of one who sits. A point nobody gets to from a `stand` point or a `sit` slot is refused, and so
   is `plays` on a kind without `player` and `music`.
+- Whoever stands to play needs a `move` right after the `walk_to`, at a point straight before them (the harp's `touch`): a walk may
+  end 300 mm from its point, and no arm makes up for that; one before a `move` ends on the point. Whoever sits is in the slot.
 - A kind without `plays` is drawn as before. The page draws an instrument of its own in the hands only for a kind whose name has
   a word such as `guitar`; hide the one your shape draws meanwhile (`when`, as the library's guitar stool does), or use another name.
 
@@ -1230,7 +1232,7 @@ A harp one stands at, whole:
     "play": {
       "who": "anyone", "starts": "act",
       "needs": [{"need": "state", "field": "music", "is": "silent"}, {"need": "unlinked", "link": "player"}],
-      "steps": [{"step": "walk_to", "point": "player"}],
+      "steps": [{"step": "walk_to", "point": "player"}, {"step": "move", "move": "touch", "at": "strings"}],
       "effects": [
         {"change": "link", "link": "player", "from": "actor", "event": "took_up_playing"},
         {"change": "set", "field": "music", "to": "calm", "event": "played_calm"}
