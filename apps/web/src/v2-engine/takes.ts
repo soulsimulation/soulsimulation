@@ -14,6 +14,7 @@ import { STAYS, type Hangs } from '../../../../mars/viewer/app/engine-view/hangi
 import { LYING } from '../../../../mars/viewer/app/engine-view/activity-poses.ts';
 import type { Levers, Pulls } from '../../../../mars/viewer/app/engine-view/levers.ts';
 import type { HeldSet, ConsumeMove } from '../../../../mars/viewer/app/engine-view/held-entry.ts';
+import { DRINK_AT } from '../../../../mars/viewer/app/engine-view/at-a-thing.ts';
 import { GESTURES, LOOPS, SEATED_GESTURES, riseLand, consumeAt, glideOf, gestureHandAt, loopHandAt, moveHandAt, juggleAt, pointAimAt, gestureNow, pressAt, touchAt, otherTouchAt, takenAt, reachesAt, reachesCut, REACH, REACH_IN, REACH_HOLD, REACH_OUT, type Gesture, type SeatMove } from './take-gestures.ts';
 import { juggleBallsOut } from '../../../../mars/viewer/engine/items/juggle-pattern.ts';
 import { markOf, type Talk } from './take-speech.ts';
@@ -1028,7 +1029,7 @@ function seatOf<M extends NonNullable<ReturnType<typeof seatMoveRec>>>(b: Pick<B
 /** #5624: how long a one-off gesture's record stays in the take after its end, µs: its return to rest
  *  (activity-poses.ts GESTURE_RETURN, 0.5 s). */
 export const GESTURE_SPAN_TAIL = 500_000;
-const ONE_OFF: ReadonlySet<string> = new Set(Object.values(GESTURES).filter((a) => !LOOPS.has(a)));
+const ONE_OFF: ReadonlySet<string> = new Set([...Object.values(GESTURES).filter((a) => !LOOPS.has(a)), DRINK_AT]);
 /** #5624: the newest one-off gesture begun by t (a drawn move that does not loop), world µs: its activity, its start and
  *  its end (cut where it was interrupted), from its start until GESTURE_SPAN_TAIL after its end; else null. Pure. */
 export function gestureSpanRec(gestures: readonly Gesture[] | undefined, t: number, who?: (node: string) => string | undefined): { activity: string; start: number; end: number; meets?: Gesture['meets']; with?: string } | null {

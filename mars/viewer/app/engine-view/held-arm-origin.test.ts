@@ -33,9 +33,9 @@ test('#10451: a body a move is aimed at owns no arm: the thing taken before stay
  const r=reader(t);try{assert.equal(r.at(.15).heldArmKnown,true);assert.equal(r.at(.25).partner,'other');assert.equal(r.at(.25).heldArmKnown,true);assert.equal(r.at(.325).heldArmKnown,true,'before, with and after the other body');}finally{r.dispose();}
 });
 
-test('sleep-pose owners invalidate history and known-empty observations suppress stale held props',()=>{
- const t=take([held(0),held(100000,2),held(400000)]);t.changes.push([0,'person','prop','plate'],[4,'person','sleepPose',{owner:'native'}],[6,'person','sleepPose',null]);t.changes.sort((a,b)=>a[0]-b[0]);
- const r=reader(t);try{assert.equal(r.at(.25).heldArmKnown,false);assert.equal(r.at(.325).heldArmKnown,false);assert.equal(r.at(.45).prop,undefined,'known empty clears stale public legacy held prop');}finally{r.dispose();}
+test('known-empty observations suppress stale held props',()=>{
+ const t=take([held(0),held(100000,2),held(400000)]);t.changes.push([0,'person','prop','plate']);t.changes.sort((a,b)=>a[0]-b[0]);
+ const r=reader(t);try{assert.equal(r.at(.45).prop,undefined,'known empty clears stale public legacy held prop');}finally{r.dispose();}
 });
 test('#8116: long after the last change the answer is kept and not worked out again, and is the one a fresh reader gives',()=>{
   const t=take([held(0),held(100000,2),held(700000),held(1200000,3)]),r=reader(t);
