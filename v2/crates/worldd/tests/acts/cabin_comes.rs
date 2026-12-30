@@ -378,6 +378,8 @@ fn i12107_whoever_rides_somewhere_can_ride_back() {
         assert!(z(k) < -25_000_000, "off at the far stop: {}", z(k));
     }
     // At the low stop again from 52 s to 72 s: the two by the far one are told so (78 s), and the third gets on.
+    // (each has stepped clear of the stand point by then, for the next)
+    run_to(&run, 53_000 / 50);
     let there = [z(0), z(1)];
     away(act(0, "eden:ride", 54_000, 55_000), 24);
     assert_eq!(z(2), was, "walked nowhere");
