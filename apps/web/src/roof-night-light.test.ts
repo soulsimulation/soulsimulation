@@ -5,7 +5,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { GodWorldLiving } from './world-env.ts';
-import { installNightLighting, poolBase, UNDER_ROOF_GLSL, underRoofs } from './WorldNightLights.ts';
+import { installNightLighting, poolBase, storeyLayers, UNDER_ROOF_GLSL, underRoofs, type NightSource } from './WorldNightLights.ts';
 
 const [, args, body] = /float edenUnderRoof\(([^)]*)\)\s*\{([\s\S]*?)\n\}/.exec(UNDER_ROOF_GLSL)!;
 const fn = new Function('smoothstep', ...args.split(',').map((a) => a.trim().split(' ')[1]), body) as (s: (a: number, b: number, x: number) => number, rise: number, up: number) => number;
@@ -19,9 +19,17 @@ test('a roof over a lamp keeps none of its light; floors, tables, walls and ceil
 });
 test('the shader asks it with the way the surface faces in the world, and only where the rule is on', () => {
   installNightLighting(); const end = THREE.ShaderChunk.lights_fragment_end;
-  assert.equal(end.match(/edenUnderRoof\(/g)?.length, 1);
+  assert.equal(end.match(/edenUnderRoof\(/g)?.length, 2, 'the ground\'s lamps, and the upper share of small ones (#12091)'); assert.match(end, /if\(uEdenLightMap\.roofs>0\.5\)edenUpper\.rgb\*=edenUnderRoof\(edenRise,/);
   assert.match(end, /if\(uEdenLightMap\.roofs>0\.5\)edenSum\*=edenUnderRoof\(vEdenNightWorld\.y-edenLight\.a,dot\(geometryNormal,viewMatrix\[1\]\.xyz\)\);/);
   assert.match(THREE.ShaderChunk.lights_pars_begin, /float edenUnderRoof\(/); assert.match(THREE.ShaderChunk.lights_fragment_begin, /vec3 geometryNormal = /);
+});
+test('#12091: the upper share of a small lamp grows from the ground to its foot; a floor\'s light still ends at the floor', () => {
+  const line = /edenUpper\.rgb\*=(edenFoot<[^;]+);/.exec(THREE.ShaderChunk.lights_fragment_end)![1], on = new Function('clamp', 'max', 'edenRise', 'edenFoot', `return ${line}`) as (c: typeof THREE.MathUtils.clamp, m: typeof Math.max, rise: number, foot: number) => number;
+  const lit = (y: number, foot: number) => on(THREE.MathUtils.clamp, Math.max, y - foot, foot);
+  assert.deepEqual([0, 0.4, 0.8, 1.4].map((y) => +lit(y, 0.8).toFixed(2)), [0, 0.5, 1, 1], 'the grass, half way up, the table, a face');
+  assert.deepEqual([0, 2.8, 3, 4].map((y) => lit(y, 3)), [0, 0, 1, 1], 'a floor 3 m up');
+  const floors = [3, 6].map((base) => ({ x: 0, z: 0, radius: 3, intensity: 1, color: '#ffffff', base })), low = (x: number): NightSource => ({ x, z: 0, radius: 1, intensity: 1, color: '#ffffff', base: 0.8, over: true }), near = low(1), far = low(40);
+  storeyLayers(floors, undefined, [near, far]); assert.deepEqual([near.intensity, near.layer, far.intensity, far.layer], [0, undefined, 1, 1], 'under two lit storeys there is no room for it: its ground pool stays');
 });
 test('ground stays lit on a hill however steep; on ground that climbs little a pool keeps its height', () => {
   assert.equal(poolBase(() => 0, 0, 0, 0, 3.2), 0); assert.equal(poolBase((x) => x * 0.2, 0, 0, 0, 3.2), 0, 'a gentle slope as before');
@@ -31,7 +39,7 @@ test('ground stays lit on a hill however steep; on ground that climbs little a p
   }
   assert.equal(kept(3.2 - poolBase(() => 0, 0, 0, 0, 3.2, 5.5), 1), 1, 'a bridge or balcony under a lamp 5.5 m high');
 });
-type Pool = { base: number; layer?: number };
+type Pool = { base: number; layer?: number; over?: boolean };
 /** A world's pools as the scan finds them and as the map gets them, and how often the ground was asked. */
 const world = (things: { def: object; pose?: object; id?: string; in?: object }[], groundAt: (x: number, z: number) => number, daylight = 0) => {
   let asked = 0; const defs = new Map<string, object>(), poses = new Map<string, object>();
@@ -59,10 +67,10 @@ test('#12091: a small lamp whose def names no light is no reason to leave the ro
   const desk = { def: {}, pose: { y: 3 } }, below = { def: small(), pose: { y: 0.8 } }, up = (def: object) => ({ def, pose: { y: 3.75 }, in: { parent: 'e1' } });
   for (const lit of [true, false]) {
     const w = world([{ def: lamp }, desk, up(small(lit)), below], () => 0);
-    assert.deepEqual(w.found.map((p) => p.layer ?? 0), [0, 0], 'the street lamp and the one below'); assert.deepEqual(w.bases(), [0, 0], 'the rule stands'); assert.equal(w.marks(), lit ? 3 : 2, 'each lit one glows');
+    assert.deepEqual(w.found.map((p) => [p.layer ?? 0, p.base, !!p.over]), [[0, 0, false], [1, 0.8, true], [0, 0, false]], 'the street lamp and the one below, which has two shares'); assert.deepEqual(w.bases(), [0, 0.8, 0], 'the rule stands'); assert.equal(w.marks(), lit ? 3 : 2, 'each lit one glows');
   }
   assert.deepEqual(world([{ def: lamp }, desk, up(small()), up(lamp)], () => 0).found.map((p) => [p.layer ?? 0, p.base]), [[0, 0], [1, 3], [1, 3]], 'with a large one upstairs both light its floor');
-  assert.deepEqual(world([{ def: small(), pose: { y: 2.6 } }], () => 0).found.map((p) => [p.layer ?? 0, p.base]), [[0, 0]], 'hung over open ground it lights the ground');
+  assert.deepEqual(world([{ def: small(), pose: { y: 2.6 } }], () => 0).found.map((p) => [p.layer ?? 0, p.base]), [[1, 1.2], [0, 0]], 'hung over open ground it lights the ground');
 });
 test('a carried lantern set down on a deck 3 m up lights that deck, found there or brought there; the roof over it stays dark', () => {
   const lantern = { tags: ['recorded-item'], components: { light: { at: [0, 0.17, 0], range: 4 } } }, obj = new THREE.Group(), moving = new Set(['l']);

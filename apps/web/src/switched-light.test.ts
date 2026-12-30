@@ -9,7 +9,7 @@ function world(entities:E[],floors:THREE.Object3D[]=[]){
   worldPose:(e:E)=>{let x=0,y=0,z=0;for(let c:E|undefined=e;c;c=map.get(c.in.parent)){x+=c.p[0];y+=c.p[1];z+=c.p[2];}return{x,y,z,yaw:0,s:1};}};
  const layer={active:true,seq:0,group:new THREE.Group(),model,groundAt:()=>0};for(const f of floors)layer.group.add(f);layer.group.updateMatrixWorld(true);
  const living=new GodWorldLiving(layer);
- const pools=()=>(living as unknown as {sourcePools:{x:number;z:number;base?:number;layer?:number}[]}).sourcePools;
+ const pools=()=>(living as unknown as {sourcePools:{x:number;z:number;base?:number;layer?:number;over?:boolean;intensity:number}[]}).sourcePools;
  const halos=()=>living.group.userData.edenLightSources as unknown[]|undefined;
  let now=1000;const step=()=>{layer.seq++;now+=600;living.update(now,0);};
  return {map,layer,living,pools,halos,step};
@@ -110,15 +110,16 @@ test('#7613: many lights standing high over heavy ground are probed for their fl
 
 test('#12091: a lantern whose def names no light gives that of its flame while it is lit, after all street lamps; in a hand it goes along',()=>{
  const lantern=(id:string,x:number):E=>({id,def:'lantern',in:{parent:'world'},p:[x,.8,0]}),lamp:E={id:'lamp',def:'lamp',state:{on:true},in:{parent:'world'},p:[9,0,0]},one=lantern('l1',0);
- const w=world([one,lantern('l2',5),lamp]),at=()=>w.pools().map(s=>+s.x.toFixed(2));w.step();
- assert.deepEqual(at(),[9,0,5],'the street lamp first, though it was put there last');
+ const w=world([one,lantern('l2',5),lamp]),at=()=>w.pools().filter(s=>!s.over).map(s=>+s.x.toFixed(2)),up=()=>w.pools().filter(s=>s.over).map(s=>[+s.x.toFixed(2),+s.base!.toFixed(2)]);w.step();
+ assert.deepEqual(at(),[9,0,5],'the street lamp first, though it was put there last');assert.deepEqual(up(),[[0,.8],[5,.8]],'each has its larger share from its foot up');
+ {const [street,over,under]=w.pools();assert.ok(under.intensity<over.intensity*.4&&under.intensity<street.intensity*.4,'and little for the ground');}
  one.state={lit:false};w.step();assert.deepEqual(at(),[9,5],'put out');
  one.state={lit:true};w.step();assert.deepEqual(at(),[9,0,5]);
  const hand=new THREE.Object3D();hand.position.set(-3,1.1,0);hand.updateMatrixWorld(true);w.map.delete('l1');
  let held=[{e:one,def:{tags:[],components:{},make:{args:{shapes:[{kind:'cone',at:[0,.12,0],r:.02,h:.06,role:'flame'}]}}}}];
  Object.assign(w.layer,{heldLamps:()=>held,movingLights:()=>held.map(h=>h.e.id),lightObject:(id:string)=>id==='l1'?hand:undefined});
  w.step();assert.deepEqual(at(),[9,5,-3],'taken in a hand');
- hand.position.x=-7;hand.updateMatrixWorld(true);w.living.update(9e6,0);assert.deepEqual(at(),[9,5,-7],'carried along, with no change of the world');
+ hand.position.x=-7;hand.updateMatrixWorld(true);w.living.update(9e6,0);assert.deepEqual(at(),[9,5,-7],'carried along, with no change of the world');assert.deepEqual(up(),[[5,.8],[-7,1.1]],'with both its shares');
  held=[];w.step();assert.deepEqual(at(),[9,5],'gone with its hand');
  w.living.dispose();
 });

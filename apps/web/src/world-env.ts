@@ -4,7 +4,7 @@ import * as THREE from 'three';
 import type { SetWeather } from './WorldAtmosphere.ts';
 import { setWeatherInForce } from '@souls/world-compiler/weather-rules';
 import { nightOf, setClockNight, setSkyPalette, worldSeconds } from './gen-mesh/motion.ts';
-import { bulbSpacing, defLights, flickers, isStrand, lightPhase, nightLightStrength, PatternNightMap, poolBase, storeyLayers, strandBulbs, lightKey, paintOnlySources, publishedLights, setNightLightStrength, setUnderRoofs, sharedNightLights, worldNightBounds, type AuthoredLight, type NightBounds, type NightShare, type NightSource } from './WorldNightLights.ts';
+import { bulbSpacing, defLights, flickers, isStrand, lightPhase, nightLightStrength, PatternNightMap, OVER_MOST, poolBase, storeyLayers, strandBulbs, lightKey, paintOnlySources, publishedLights, setNightLightStrength, setUnderRoofs, sharedNightLights, worldNightBounds, type AuthoredLight, type NightBounds, type NightShare, type NightSource } from './WorldNightLights.ts';
 import type { HaloSource } from './atmosphere/halos.ts';
 import { WorldVisibilityInstances } from './WorldVisibilityInstances.ts';
 import { isWorldNode, pinnedHour } from './v2-engine/pinned-hour.ts';
@@ -210,6 +210,10 @@ const STRAND_RADIUS = 0.75, STRAND_HALO = 1.6, STRAND_PEAK = 1.4, STRAND_LIGHT: 
  *  its floor, never the rooms below through their ceilings. A light standing high with nothing under it (a tall street
  *  lamp, a pendant over open ground) lights the ground. */
 const UPPER_STOREY = 2;
+/** #12091: a small lamp lights the table it stands on and who sits there. The ground under it gets BELOW of that, and all of
+ *  them together at most BELOW_MOST of a street lamp there: less than a metre from a campfire. */
+const BELOW = 0.35, BELOW_MOST = 0.17;
+const overBase = (foot: number, ground: number) => ground + Math.min(OVER_MOST, Math.max(0.4, foot - ground));
 /** #6678: the floor is the lowest surface this far under where a light stands (a desk lamp's desk stands on it). */
 const FLOOR_REACH = 1.2;
 const STOREY_PROBE = new THREE.Raycaster(), DOWN = new THREE.Vector3(0, -1, 0);
@@ -272,7 +276,7 @@ export class GodWorldLiving {
   private scanned: { model: unknown; seq: number; light: unknown; at: number } | null = null;
   private patterns: PatternNightMap | null = null;
   private patterned = false;
-  private portable = new Map<string,{index:number;halo:number;at:readonly number[]}[]>();
+  private portable = new Map<string,{index:number;over?:number;halo:number;at:readonly number[]}[]>();
   private sourcePools:NightSource[]=[];
   private readonly houses=new WeakMap<object,House|null>();
   private sourceHalos:HaloSource[]=[];
@@ -328,7 +332,7 @@ export class GodWorldLiving {
   private get roofed() { return nightLightStrength() > 0 && this.storeys === false; }
   /** Answers `storeys` once no light standing high waits for its floor any more; a strand never paints a storey's layer. */
   private judgeStoreys(m: ModelLike) {
-    if (this.sourcePools.some((s) => s.layer)) this.storeys = true;
+    if (this.sourcePools.some((s) => s.layer && !s.over)) this.storeys = true;
     if (this.storeys !== null || !this.waiting) return;
     for (const key of this.floors.keys()) this.waiting.delete(key.slice(0, key.lastIndexOf('|', key.lastIndexOf('|', key.lastIndexOf('|') - 1) - 1)));
     for (const id of this.waiting) if (!m.entities.has(id)) this.waiting.delete(id);
@@ -337,7 +341,7 @@ export class GodWorldLiving {
   }
   /** Each pool's base for the roof rule, or null where it doesn't run. */
   private roofBases(): number[] | null {
-    return this.roofed ? this.sourcePools.map((s, i) => poolBase(this.peek, s.x, s.z, s.base ?? 0, s.halo ?? s.radius, this.poolTops[i])) : null;
+    return this.roofed ? this.sourcePools.map((s, i) => s.over ? s.base! : poolBase(this.peek, s.x, s.z, s.base ?? 0, s.halo ?? s.radius, this.poolTops[i])) : null;
   }
   private get model(): ModelLike | null { return (this.layer as unknown as { model?: ModelLike | null }).model ?? null; }
   private portablePose(id:string){const o=this.layer.lightObject?.(id);return o?{x:o.position.x,y:o.position.y,z:o.position.z,yaw:o.rotation.y,s:o.scale.x}:null;}
@@ -350,6 +354,7 @@ export class GodWorldLiving {
         const base=(this.layer.groundPeek?.(x,z)??this.layer.groundAt(x,z))??0;
         const top=Math.max(y,p.y+1);pool.x=x;pool.z=z;pool.base=base;this.poolTops[e.index]=top;roofed??=this.roofed;
         this.patterns?.moveSource(this.paintedAt[e.index]??-1,x,z,roofed?poolBase(this.peek,x,z,base,pool.halo??pool.radius,top):base);
+        const up=e.over===undefined?undefined:this.sourcePools[e.over];if(up){up.x=x;up.z=z;up.base=overBase(p.y,base);this.patterns?.moveSource(this.paintedAt[e.over!]??-1,x,z,up.base);}
         const at:HaloSource=[x,y,z,old[3],old[4],old[5],old[6],old[7]];this.sourceHalos[e.halo]=at;moves.push({index:e.halo,at});
       }
     }
@@ -435,7 +440,7 @@ export class GodWorldLiving {
     this.scans++;
     const sources: NightSource[] = [], tops: number[] = [], poolLights: number[] = [], upperPools: NightSource[] = [], marks: HaloSource[] = [], beacons: [number, number, number][] = [];
     this.sourceScans++;
-    const portable=new Map<string,{index:number;halo:number;at:readonly number[]}[]>();
+    const portable=new Map<string,{index:number;over?:number;halo:number;at:readonly number[]}[]>();
     const candidates = (this.layer.lightCandidates?.() as Iterable<ModelLike['entities'] extends Map<string, infer E> ? E : never> | null | undefined) ?? m.entities.values();   // PERF-STREAM: the drawn things only under streaming
     const waiting = this.waiting ? null : new Set<string>(), visited = new Set<string>();
     // #12091: the small lamps (whose def names no light), and those lit in a hand, come last: where places are few
@@ -445,7 +450,7 @@ export class GodWorldLiving {
     for (const e of candidates) { const def = m.resolvedDef(e.def); (def && lampLights(def) ? small : large).push([e, def]); }
     for (const { e, def } of this.layer.heldLamps?.() ?? []) { inHand.add(e.id); small.push([e, def as (typeof large)[number][1]]); }
     this.floorUntil = performance.now() + FLOOR_BUDGET_MS;
-    const few: NightSource[] = [], scan = () => { for (const [e, def] of large.concat(small)) {
+    const few: NightSource[] = [], over: NightSource[] = [], below: NightSource[] = [], scan = () => { for (const [e, def] of large.concat(small)) {
       if (!lightOn(e.state)) continue; // switched off, or a fire or candle put out
       if (waiting) visited.add(e.id);
       const components = def?.components, lamp = def && lampLights(def), lights: readonly AuthoredLight[] = lamp ? lampLit(def, lamp, e.state) ? lamp.lights : [] : defLights(components);
@@ -498,12 +503,15 @@ export class GodWorldLiving {
         const base = (this.layer.groundPeek ? this.layer.groundPeek(x, z) : this.layer.groundAt(x, z)) ?? 0, range = Math.max(2, Math.min(14, light.range ?? 8));
         const pattern = light.pattern ?? (flame ? 'flicker' as const : undefined);
         const phase = lightPhase(e.id, i, lights.length, pattern);
-        if (!strand && !seen) { const pool: NightSource = { x, z, base: upper ? floor : base, radius: range * (open ? FIRE_RADIUS : fire ? 0.4 : POOL_RADIUS) * this.pools.radius, intensity: open ? FIRE_PEAK : fire ? 1.1 : POOL_LAMP, color: open ? firelight(light.color) : light.color ?? '#ffe9c4', halo: range * (open ? FIRE_HALO : POOL_HALO) * this.pools.radius, pattern, phase }; if (lamp || (components?.lights && range < 5)) few.push(pool); sources.push(pool); tops.push(p.y + Math.max(1, (at?.length === 3 ? at[1] : 0.9 * (def?.size?.box?.[1] ?? 0)) * scale)); poolLights.push(def?.tags?.includes('neon') ? -1 : marks.length); if (upper) upperPools.push(pool); }
+        if (!strand && !seen) { const pool: NightSource = { x, z, base: upper ? floor : base, radius: range * (open ? FIRE_RADIUS : fire ? 0.4 : POOL_RADIUS) * this.pools.radius, intensity: open ? FIRE_PEAK : fire ? 1.1 : POOL_LAMP, color: open ? firelight(light.color) : light.color ?? '#ffe9c4', halo: range * (open ? FIRE_HALO : POOL_HALO) * this.pools.radius, pattern, phase }; const put = (s: NightSource) => { sources.push(s); tops.push(p.y + Math.max(1, (at?.length === 3 ? at[1] : 0.9 * (def?.size?.box?.[1] ?? 0)) * scale)); poolLights.push(def?.tags?.includes('neon') ? -1 : marks.length); };
+          if (lamp && !upper) { const s: NightSource = { ...pool, base: overBase(p.y, base), over: true }; over.push(s); few.push(s); put(s); pool.intensity *= BELOW; below.push(pool); }
+          else if (lamp || (components?.lights && range < 5)) few.push(pool);
+          put(pool); if (upper) upperPools.push(pool); }
         // Soul Actions entry 33: a neon sign draws its own bloom, following each tube as it strikes (fx/neon.ts); its
         // lights are only the coloured pools on the ground
         if (!def?.tags?.includes('neon')) {
           marks.push([x, at ? p.y + (at.length === 3 ? at[1] * scale : 0) : upper ? floor : base, z, moving ? 'portable' : at ? (/torch/.test(e.def) ? 'torch' : 'festoon') : fire ? 'fire' : 'lamp', range / 8, pattern, phase, at || light.pattern || components?.lights ? light.color : undefined]);
-          if(moving){const entries=portable.get(e.id)??[];entries.push({index:sources.length-1,halo:marks.length-1,at:[at?.[0]??0,at?.length===3?at[1]:0,at?.[at.length-1]??0]});portable.set(e.id,entries);}
+          if(moving){const entries=portable.get(e.id)??[];entries.push({index:sources.length-1,...(lamp&&!upper?{over:sources.length-2}:{}),halo:marks.length-1,at:[at?.[0]??0,at?.length===3?at[1]:0,at?.[at.length-1]??0]});portable.set(e.id,entries);}
         }
       }
     } };
@@ -522,7 +530,7 @@ export class GodWorldLiving {
     if (m.readPass) m.readPass(read); else read();
     if (waiting) this.waiting = waiting;
     for (const key of this.floors.keys()) if (!usedFloors.has(key)) { this.floors.delete(key); this.floorSpots.delete(key); this.floorQueue.delete(key); }
-    storeyLayers(upperPools); shareSpots(few, 0.75 * POOL_LAMP); // #12091: a heap of lanterns is no floodlight
+    storeyLayers(upperPools, undefined, over); shareSpots(few, 0.75 * POOL_LAMP); shareSpots(below, BELOW_MOST * POOL_LAMP); // #12091: a heap of lanterns is no floodlight
     const bounds = worldNightBounds(m.constants?.extent, m.ground?.().extent);
     const sig = JSON.stringify([sources, marks, bounds, beacons]);
     this.portable=portable;
