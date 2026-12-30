@@ -95,7 +95,8 @@ it. Before the pin moves, the build being left (it reads both sets) runs `worldd
    A world made from a template, where a release changed entries it was made with (#10234), needs those on a build from
    before that: it starts with no other. So they are made ready as `entries.back` before the old build is asked anything,
    and go in however the asking ends, late or not at all; nothing holds these, and only the other kinds wait for the old
-   build. One that says it starts with the release's (`entries-fit`, from `worldd entries unread`) is given them: the
+   build. One that says it starts with the release's (`entries-fit`, from `worldd entries unread`; where a
+   release changed an entry's roles also `entries-fit-roles`, #12025) is given them: the
    set that was ready goes again, and this world is as any other. Nothing is put back in such a world that its start
    would refuse: a kind with no such entry is `entries.no-earlier`.
 4. After the pin and before the restart the mix takes the name `entries.before` and is swapped in, in one step

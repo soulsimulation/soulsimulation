@@ -203,11 +203,15 @@ gh workflow run release-v2.yml --ref main -f version=<v> -f sha=<full sha> -f dr
    as before or stays unmade. The library's names are every world's: a world's own entry of the same name in its own
    namespace overrides one, which is then not added. **A fork** (a world made from a template, below) has its
    `boot` and its header written once, at the fork, and they name what it was made with: each entry file by its hash, each
-   kind by the hash of its definition (#6802). It takes the release's changes too (#10234), but for two, each a `kept:`
-   line of the plan: `entries.pin-changed`, where the kind would get another hash (its places' numbers and what they
-   admit, what it may hold, its roles; not its sizes, points, forms, words or looks), and `entries.changed-here`, where the
-   entry in the world is neither the one it was made with nor one a release put there. No kind gets another hash, so the
-   log before replays unchanged. The stage first keeps each entry the world was made with in `<world>/entries.made/` and
+   kind by the hash of its definition (#6802). It takes the release's changes too (#10234), but for one, a `kept:`
+   line of the plan: `entries.changed-here`, where the entry in the world is neither the one it was made with nor one a
+   release put there. A change may give a kind another hash (its places' numbers and what they admit, what it may hold,
+   its roles; not its sizes, points, forms, words or looks): its line then ends `; its kind gets another hash` (#12025).
+   The log goes on naming the old one, which each start takes from the world's `world.kinds` (an activity, whose hash is
+   its roles', by the pin that text names it by) and reads by the entry the world has, so the log before replays
+   unchanged. A world whose `world.kinds` lacks it keeps its entry, `entries.pin-changed`. Where a world's rehearsal fails and such entries were staged, the move stages it again with
+   `--keep-hashes`, on its own entries of these and the release's others, says so (`once more on its own entries of ...`)
+   and deploys it once more. The stage first keeps each entry the world was made with in `<world>/entries.made/` and
    lists there (`changes`) the hash of what it puts in its place; a start takes a file by `boot`'s hash or by that
    list. A kind added since the fork is mended the same way once a stage has found it byte for byte a release's own; that
    stage writes the list even where it changes nothing. In any world a change of who is told what is in a thing (an entry's
@@ -417,7 +421,8 @@ library, within 300 s; what is put back, what is held and why is in the rollback
 rollback ([deploy-and-roll-back.md](runbook/deploy-and-roll-back.md)), but for one case in a fork, below.
 
 A fork whose entries a release changed (#10234) keeps them on the way back to a build that starts with them (it says so
-itself: `worldd entries unread` prints `entries-fit`), but for the kinds that build cannot read, as any world. A build from
+itself: `worldd entries unread` prints `entries-fit`, and `entries-fit-roles` where it also starts with entries whose roles
+a release changed, #12025), but for the kinds that build cannot read, as any world. A build from
 before that knows no entries of a fork but those it was made with and would not start (`served-fork-support-mismatch`): the
 fork gets all of those back, from its `entries.made/`, whatever that build says or does. They are ready before it is
 asked anything, so nothing it does, and no limit, can keep them back. If they cannot be made ready (a full disk, a lost

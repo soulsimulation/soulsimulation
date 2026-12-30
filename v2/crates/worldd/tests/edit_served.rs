@@ -4478,6 +4478,8 @@ mod goes_back;
 mod helper_area;
 #[path = "edit_served/kinds_shown.rs"]
 mod kinds_shown;
+#[path = "edit_served/leftover_value.rs"]
+mod leftover_value;
 #[path = "edit_served/library_use.rs"]
 mod library_use;
 #[path = "edit_served/lines.rs"]
@@ -4514,6 +4516,8 @@ mod member_variants;
 mod member_wait;
 #[path = "edit_served/mended_fork.rs"]
 mod mended_fork;
+#[path = "edit_served/mended_rounds.rs"]
+mod mended_rounds;
 #[path = "edit_served/panel_stage.rs"]
 mod panel_stage;
 #[path = "edit_served/parts_anywhere.rs"]

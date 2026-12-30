@@ -1608,6 +1608,10 @@ const KEPT_LINE: &str = "# souls-kind-kept ";
 /// A pin whose plain name this build makes by no other revision, or by several, has no one reading of this build: its
 /// rules are its kept line's, with what this build adds to a line of that name (the activities on it, a body on the
 /// ground), and its line is put in `built`'s kinds text in place of this build's other revisions of it (#7715).
+///
+/// #12025: an activity (`<kind>_activity`, pinned by the hash of its entry's roles) has no kind line. The text names it
+/// by its pin on its `# souls-boot-activity` line, and that is the proof here. It is this build's activity of the name,
+/// made under the header's pin, as [`adopt`] gives a resumed world's; its boot line goes on naming the pin.
 pub(crate) fn kept_revisions(kept: &str, header: &Header, built: &mut Built) -> Vec<Name> {
     let missing: Vec<&Name> = header
         .kinds
@@ -1626,12 +1630,33 @@ pub(crate) fn kept_revisions(kept: &str, header: &Header, built: &mut Built) -> 
             })
             .collect()
     };
+    // #12025: the activities the text names, each by its pin: an activity has no line of its own.
+    let played: std::collections::BTreeSet<&str> = kept
+        .lines()
+        .filter_map(|l| l.strip_prefix("# souls-boot-activity "))
+        .filter_map(|l| l.split_whitespace().nth(1))
+        .collect();
     let (kept, today) = (lines(kept), lines(&built.kinds_text));
+    let mut renames = BTreeMap::new();
     let mut taken = Vec::new();
     let mut replacing = Vec::new();
     let mut added = String::new();
     for pin in &missing {
         let Some((line, kind)) = kept.get(pin.as_str()) else {
+            let of_name = |k: &&Name| plain(k.as_str()) == plain(pin.as_str());
+            let made: Vec<&Name> = (built.activities.iter().map(|a| &a.name))
+                .filter(of_name)
+                .collect();
+            if played.contains(pin.as_str())
+                && missing.iter().copied().filter(of_name).count() == 1
+                && let [ours] = made.as_slice()
+                && !header.kinds.contains(ours)
+                && let Some(now) = built.rules.kinds.get(ours.as_str()).cloned()
+            {
+                renames.insert(ours.as_str().to_owned(), pin.as_str().to_owned());
+                built.rules.kinds.insert(pin.as_str().to_owned(), now);
+                taken.push((*pin).clone());
+            }
             continue;
         };
         // This build's other revisions of the pin's plain name, the header pinning none of them.
@@ -1700,6 +1725,7 @@ pub(crate) fn kept_revisions(kept: &str, header: &Header, built: &mut Built) -> 
         .collect();
     text.push_str(&added);
     built.kinds_text = text;
+    renamed(built, &renames);
     taken
 }
 
@@ -13759,6 +13785,38 @@ mod header_tests {
         );
         // Everything else, kind lines and boot targets included, is as this build wrote it.
         assert_eq!(b.kinds_text, text.replace(&ours, &theirs));
+    }
+
+    /// #12025: a fork's start takes an activity whose roles changed since by the pin its kinds text names, and by no
+    /// other: the start after it finds the same.
+    #[test]
+    fn i12025_a_changed_activity_is_a_forks_by_the_pin_its_kinds_text_names() {
+        let ours = built().activities[0].name.as_str().to_owned();
+        let theirs = pin(plain(&ours), 7);
+        let world = kinds_of(&built().header, |k| {
+            for n in k.iter_mut().filter(|n| **n == ours) {
+                *n = theirs.clone();
+            }
+        });
+        let kept = built().kinds_text.replace(&ours, &theirs);
+        let mut text = kept.clone();
+        for start in ["the first start", "the next"] {
+            let mut b = built();
+            let taken = kept_revisions(&text, &world, &mut b);
+            assert_eq!(
+                taken.iter().map(Name::as_str).collect::<Vec<_>>(),
+                [&theirs],
+                "{start}"
+            );
+            assert_eq!(b.activities[0].name.as_str(), theirs, "{start}");
+            assert_eq!(b.rules.kinds[&theirs], b.rules.kinds[&ours], "{start}");
+            assert_eq!(b.kinds_text, kept, "{start}: only the pin is another");
+            text = b.kinds_text;
+        }
+        // A text that does not name it proves nothing.
+        let mut b = built();
+        assert!(kept_revisions(&built().kinds_text, &world, &mut b).is_empty());
+        assert_eq!(b.activities[0].name.as_str(), ours);
     }
 
     /// #4954: a kind the release added (the header pins no revision of it) is defined; a new revision of a kind the
