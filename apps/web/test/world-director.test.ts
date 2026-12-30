@@ -895,3 +895,17 @@ test('#12035: no picture of the same long act stands on screen for more than abo
     assert.ok(most <= 26, `${sides} ${n} ${seed}: ${most} s`); assert.ok(soul / all >= .7, `${sides} ${n} ${seed}: only ${soul / all} of the time them`);
   }
 });
+
+test('#12035: a page that is slow to cut and refuses every view still gets to another side of the act', () => {
+  for (const slow of [0, 1.5, 2.5, 4]) for (const seed of [1, 2, 3]) {
+    const d = new WorldDirector(seed, { cast: true }); let want = '', due = -1, cut = 0, most = 0, asked = 0;
+    for (let t = 0; t < 900; t += .25) {
+      const c = d.choose({ bodies: [{ ...body('j0', 0, 0, 'juggle'), acts: true }], speaking: new Map(), now: t, landmarks: L, daylight: .8 });
+      if (c?.kind === 'landmark' && t > 10) { asked++; d.reject(c.key, t); want = ''; due = -1; continue; } // (and what it was about to cut to is off)
+      const on = `${c?.key} ${d.turns}`; if (on !== want) { want = on; due = t + slow; }
+      if (due >= 0 && t >= due) { d.noteCut(t); cut = t; due = -1; }
+      if (t > 60) most = Math.max(most, t - cut);
+    }
+    assert.ok(most <= 32, `${slow} ${seed}: one picture for ${most} s`); assert.ok(asked <= 90, `${slow} ${seed}: ${asked} views asked for`);
+  }
+});

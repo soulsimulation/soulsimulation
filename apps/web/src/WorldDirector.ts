@@ -979,11 +979,13 @@ export class WorldDirector {
   /** #12035: the picture of an act with nothing new to it has stood on screen for MAX_HOLD s, whatever was chosen since (somebody who is in it already
    *  changes nothing): from another side, and when the page finds none, a short look elsewhere. */
   private still(input: DirectorInput, c: DirectorChoice | null) {
-    const now = input.now; if (c?.kind !== 'subjects' || c.key !== this.current?.key || this.breath || this.screenCut === -Infinity || now - this.screenCut < MAX_HOLD || this.sameFor(c, input) <= 0) return;
-    if (this.stillFor !== this.screenCut) { if (now - this.since >= .5) { this.stillFor = this.screenCut; this.turns++; this.turnedAt = now; } }
-    else if (now - this.turnedAt >= 1.5) { this.lastCut = this.screenCut; this.viewOn = -Infinity; this.breath = { from: c.key, of: c.members, view: null, look: true }; } // (a turn that never came to the screen was no cut; and this look need not wait for VIEW_AGAIN)
+    const now = input.now, from = Math.max(this.screenCut, this.lookedAt);
+    if (c?.kind !== 'subjects' || c.key !== this.current?.key || this.breath || this.screenCut === -Infinity || now - from < MAX_HOLD || this.sameFor(c, input) <= 0) return;
+    if (this.stillFor !== from) { if (now - this.since >= .5) { this.stillFor = from; this.turns++; this.turnedAt = now; } }
+    // (a turn that never came to the screen was no cut, and this look need not wait for VIEW_AGAIN; one look, or a page slow to cut would be asked anew each time before it has)
+    else if (now - Math.max(this.turnedAt, this.since) >= 1.5) { this.lookedAt = now; this.lastCut = this.screenCut; this.viewOn = -Infinity; this.breath = { from: c.key, of: c.members, view: null, look: true }; }
   }
-  private stillFor = -Infinity;
+  private stillFor = -Infinity; private lookedAt = -Infinity;
   /** Who has just begun something while nothing new comes to the act on screen: the camera goes to them as soon as it may cut, but not back at once to
    *  one it has just left. (To stop, walk or sit down is no beginning.) */
   private newer(input: DirectorInput, c: DirectorChoice | null, offered: readonly SubjectChoice[]): SubjectChoice[] {
