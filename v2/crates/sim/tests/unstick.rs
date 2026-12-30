@@ -909,39 +909,55 @@ fn i9248_a_step_back_keeps_off_the_ground_where_a_stairs_queue_stands() {
     assert!(dist(to, head(z + 325_000)) >= 560_000 - 1_000, "{to:?}");
 }
 
-/// #12038: one refused at the blind end of the 0.9 m corridor upstairs, another in its room on the only way out: it has
-/// no step back, and the other steps out instead, by the same rule. Not one with an order to stay, nor a crew's member,
-/// nor one at a place of the same thing.
+/// #12038: one refused at the blind end of a lane, another in its room on the only way out: it has no step back, and the
+/// other steps out instead, by the same rule. Not one with an order to stay, nor a crew's member, nor one at a place of
+/// the same thing. In a lane whose walkable middle is 0.2 m wide, where the two stand askew, too: no way 30° from
+/// another keeps to it.
 #[test]
 fn i12038_who_stands_on_the_only_way_out_steps_out_instead() {
-    // The corridor ends at x 4.1 m.
     let (w, other) = (id(300), id(301));
-    let (end, near) = (v(3_740_000, 0), v(3_440_000, 0));
     let thing = id(9_000);
     let order = (w, id(10_300), SPEED);
-    for case in ["still", "stays", "crew", "one thing"] {
-        let (mut s, f1) = step_back_scene("building/floor-1", &[(300, end), (301, near)]);
+    let askew = [v(3_740_000, -55_000), v(3_625_000, 54_000)];
+    let straight = [v(3_740_000, 0), v(3_440_000, 0)];
+    for (case, half, [end, near]) in [
+        ("still", 420, straight),
+        ("askew", 330, askew),
+        ("stays", 420, straight),
+        ("crew", 420, straight),
+        ("one thing", 420, straight),
+    ] {
+        // The lane runs from x -1 m to its end at 4.1 m, `half` mm to either side.
+        let (t, n) = walled(&[
+            [-1_000, half, 4_100, half + 300],
+            [-1_000, -half - 300, 4_100, -half],
+            [4_100, -half - 300, 4_400, half + 300],
+        ]);
+        let mut s = Scene {
+            name: "shut in at a lane's end",
+            t,
+            c: Runner::new(TICK),
+            l: Ladder::new(),
+            walkers: Vec::new(),
+            refused: Vec::new(),
+        };
+        let g = n["ground"];
+        for (who, at) in [(w, end), (other, near)] {
+            let b = stand(&s.t, who, g, at);
+            s.c.add_body(common::humanoid(), b).expect("a body at rest");
+        }
         let mut same = None;
         match case {
             "stays" => drop(s.c.staying.insert(other)),
             "crew" => s.c.crews([other].into()),
             "one thing" => {
-                let ask = (sim::spots::Target::new(f1, near), id(10_301));
+                let ask = (sim::spots::Target::new(g, near), id(10_301));
                 s.c.asks.insert(other, ask);
                 s.c.places_of([(id(10_301), thing)]);
                 same = Some(thing);
             }
             _ => {}
         }
-        // All of it is ground where a link's queue stands: there is no other for either.
-        let b = *body_of(&s, other);
-        let queue = |x| {
-            s.t.in_passage_by(&b, f1, v(x, 0), skills::route::QUEUE_GROUND)
-        };
-        println!(
-            "#12038 queue ground at {:?}",
-            [3_740_000, 3_440_000, 3_180_000, 2_900_000].map(queue)
-        );
         let goal = v(6_000_000, 0);
         let own =
             s.l.step_back(&mut s.c, &s.t, w, id(10_300), SPEED, goal, same);
@@ -950,28 +966,34 @@ fn i12038_who_stands_on_the_only_way_out_steps_out_instead() {
         let at = landed(&mut s, &[w, other]);
         println!("#12038 {case}: {moved:?}, they stand at {at:?}");
         assert_eq!(at[0], end, "{case}");
-        if case != "still" {
+        if !["still", "askew"].contains(&case) {
             assert!(moved.is_empty() && at[1] == near, "{case}: {moved:?}");
             continue;
         }
         assert!(matches!(moved[..], [(who, from, _)] if who == other && from == near));
-        assert!(dist(at[0], at[1]) >= 560_000 - 1_000, "apart: {at:?}");
-        assert!(at[1].x < near.x && at[1].z.abs() < 450_000, "along it");
+        assert!(
+            dist(at[0], at[1]) >= 560_000 - 1_000,
+            "{case}: apart: {at:?}"
+        );
+        assert!(at[1].x < near.x, "{case}: along it");
     }
 }
 
-/// #12038: who stepped onto the ground where a stair's queue stands, there being no other, never blocks that stair. In
-/// the mouth of the corridor upstairs, by the stair's head, it steps out of the way of one shut in behind it; then that
-/// one leaves down the stair, or both behind it do, or one comes up, or one each way: all arrive, each at most 5 s later
-/// than with nobody standing there.
+/// #12038: whoever has no other place steps onto the ground where a stair's queue stands, and never blocks that stair.
+/// One stands there with nothing to do, right before the mouth of the passage at the stair's head or in it at its edge;
+/// one leaves down the stair, or two, or one comes up, or one each way: all arrive, each at most 5 s later than with
+/// nobody standing there.
 #[test]
-fn i12038_who_stepped_onto_a_stairs_queue_ground_gives_way_to_those_who_use_it() {
-    let (w, other, behind) = (id(300), id(301), id(302));
-    // The corridor's mouth is at x -1.9 m, the stair's head at x -3.259 m.
-    let still = [
-        (300, v(-1_060_000, 0)),
-        (301, v(-1_360_000, 0)),
-        (302, v(-500_000, 0)),
+fn i12038_who_stands_on_a_stairs_queue_ground_gives_way_to_those_who_use_the_stair() {
+    let (w, second, other) = (id(300), id(302), id(301));
+    // The stair's head is at x -3.259 m, z 0; its passage opens into the room at z 0.9 m.
+    let two = [
+        (300, v(-3_000_000, 3_000_000)),
+        (302, v(-3_000_000, 3_700_000)),
+    ];
+    let leave = [
+        (w, v(-6_000_000, 2_000_000)),
+        (second, v(-6_000_000, 800_000)),
     ];
     for (case, down, up) in [
         ("one down", 1, false),
@@ -979,26 +1001,22 @@ fn i12038_who_stepped_onto_a_stairs_queue_ground_gives_way_to_those_who_use_it()
         ("one up", 0, true),
         ("one each way", 1, true),
     ] {
-        let mut took = Vec::new();
-        for there in [false, true] {
-            let (mut s, f1) = step_back_scene("building/floor-1", &still);
+        let mut took: Vec<Vec<i64>> = Vec::new();
+        for there in [
+            None,
+            Some(v(-3_000_000, 1_000_000)),
+            Some(v(-2_800_000, 800_000)),
+        ] {
+            let (mut s, f1) = step_back_scene("building/floor-1", &two);
             let f0 = town().1["building/floor-0"];
-            s.c.staying.insert(behind);
-            let order = (w, id(10_300), SPEED);
-            let goal = v(6_000_000, 0);
-            let own = s.l.step_back(&mut s.c, &s.t, w, id(10_300), SPEED, goal, None);
-            assert_eq!(own, None, "{case}: no way out for it");
-            let moved = s.l.others_step_back(&mut s.c, &s.t, order, None);
-            assert_eq!(moved.len(), 1, "{case}: the other steps: {moved:?}");
-            let at = landed(&mut s, &[other])[0];
-            let b = *body_of(&s, other);
-            let queue = s.t.in_passage_by(&b, f1, at, skills::route::QUEUE_GROUND);
-            assert!(queue, "SETUP: {at:?} is where the stair's queue stands");
-            s.c.staying.clear();
-            if !there {
-                assert!(s.c.controller.remove(other));
+            if let Some(at) = there {
+                let b = stand(&s.t, other, f1, at);
+                let at = b.pose.position;
+                assert!(s.t.walk_spot(&b, f1, at).is_some(), "SETUP: it may stand");
+                let queue = s.t.in_passage_by(&b, f1, at, skills::route::QUEUE_GROUND);
+                assert!(queue, "SETUP: {at:?} is where the stair's queue stands");
+                s.c.add_body(common::humanoid(), b).expect("a body at rest");
             }
-            let leave = [(w, v(-6_000_000, 2_000_000)), (behind, v(-6_000_000, 800_000))];
             for &(who, to) in &leave[..down] {
                 let b = *body_of(&s, who);
                 let legs = walk(&mut s.c, &mut s.t, b, SPEED, f0, to).expect("a way down");
@@ -1006,24 +1024,26 @@ fn i12038_who_stepped_onto_a_stairs_queue_ground_gives_way_to_those_who_use_it()
                 s.walkers.push(who);
             }
             if up {
-                s.walker(1, f0, v(-6_000_000, 3_000_000), f1, v(-3_259_000, 2_300_000));
+                let from = v(-6_000_000, 3_000_000);
+                s.walker(1, f0, from, f1, v(-5_000_000, 3_000_000));
             }
             assert!(s.refused.is_empty(), "planned: {:?}", s.refused);
-            let from = s.c.now;
             let (ends, _) = run(&mut s, true);
-            let stands = there.then(|| body_of(&s, other).pose.position);
-            println!("#12038 {case}, somebody there {there}: {ends:?} from {from}, it stands at {at:?}, then {stands:?}");
+            let now = there.map(|_| body_of(&s, other).pose.position);
+            println!("#12038 {case}, one at {there:?}: {ends:?}, it stands at {now:?}");
             took.push(
-                ends.iter()
+                (ends.iter())
                     .map(|(who, e)| match e {
-                        End::Arrived(t) => t - from,
-                        e => panic!("{case}, somebody there {there}: {who:?} {e:?}"),
+                        End::Arrived(t) => *t,
+                        e => panic!("{case}, one at {there:?}: {who:?} {e:?}"),
                     })
-                    .collect::<Vec<_>>(),
+                    .collect(),
             );
         }
-        for (alone, with) in took[0].iter().zip(&took[1]) {
-            assert!(with - alone <= 5_000_000, "{case}: {with} us, not {alone}");
+        for with in &took[1..] {
+            for (alone, with) in took[0].iter().zip(with) {
+                assert!(with - alone <= 5_000_000, "{case}: {with} us, not {alone}");
+            }
         }
     }
 }
@@ -1459,30 +1479,4 @@ fn a_walk_a_long_way_round_is_walked_to_its_end() {
     assert!(arrived(&s.c, id(950)).is_some(), "it arrives");
     assert!(log.is_empty(), "never taken for one who is stuck");
     assert!(walked > 70_000_000, "a long way round: {walked} µm");
-}
-
-/// Trial, never lands: the upper floor, 200 mm a sign: # no ground, d ground where no walk ends, q where a stair's queue
-/// stands, o free.
-#[test]
-fn i12038_l5_map() {
-    let (s, f1) = step_back_scene("building/floor-1", &[(300, v(3_440_000, 0))]);
-    let b = *body_of(&s, id(300));
-    for z in -40..=40i64 {
-        let row: String = (-50..=50i64)
-            .map(|x| {
-                let to = Vec3::new(x * 200_000, b.pose.position.y, z * 200_000);
-                let spot = s.t.walk_spot(&b, f1, to).is_some();
-                if !s.t.may_walk_to(&b, to) {
-                    '#'
-                } else if !spot {
-                    'd'
-                } else if s.t.in_passage_by(&b, f1, to, skills::route::QUEUE_GROUND) {
-                    'q'
-                } else {
-                    'o'
-                }
-            })
-            .collect();
-        println!("#12038 {:>5} {row}", z * 200);
-    }
 }
