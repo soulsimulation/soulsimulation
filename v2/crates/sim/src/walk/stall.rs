@@ -920,7 +920,10 @@ mod tests {
         };
         assert_eq!(run(Some(true)), None);
         let at = [run(None), run(Some(false))].map(|t| Micros::from(t.expect("stalled")) * TICK);
-        assert!(at.iter().all(|&at| (LONG..LONG + 2 * WINDOW).contains(&at)), "{at:?}");
+        assert!(
+            at.iter().all(|&at| (LONG..LONG + 2 * WINDOW).contains(&at)),
+            "{at:?}"
+        );
     }
 
     /// #7686: a walk that stops asking its way (it waits its turn at a link) and goes on along the same leg resumes its

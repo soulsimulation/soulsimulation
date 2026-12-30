@@ -2577,7 +2577,13 @@ impl Geometry for Sight<'_> {
                 let here = [me.pose.position.x, me.pose.position.z];
                 // A tick spent waiting for the planner is no tick of walking: the stall watch starts again (C21).
                 if !waiting.get() {
-                    let way = (sim::walk::node_of(me), here, [x, z], [to.x, to.z], left.get());
+                    let way = (
+                        sim::walk::node_of(me),
+                        here,
+                        [x, z],
+                        [to.x, to.z],
+                        left.get(),
+                    );
                     self.asked.borrow_mut().insert(body, way);
                 }
                 Some(Answer::Point(Vec3::new(x, y, z)))
