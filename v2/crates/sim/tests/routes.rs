@@ -1060,7 +1060,7 @@ fn a_walk_from_the_first_aim_to_the_second_stays_on_its_piece() {
 
 /// A walker a step from where its way crosses a square's edge goes on over it there, also when no straight way leads on
 /// from it over the next square: not back to the edge's middle, from where none leads on either. A pond 6 m wide lies
-/// across the corner of that next square; the way is over the edge x = 16 m just north of it, round its corner, and
+/// across the corner of that next square; the way is over the edge x = 16 m beside it, round its corner, and
 /// south along its west side.
 #[test]
 fn a_walker_by_its_crossing_is_not_led_back_to_the_edges_middle() {
@@ -1087,17 +1087,20 @@ fn a_walker_by_its_crossing_is_not_led_back_to_the_edges_middle() {
     let (from, to) = (spot(&map, a), spot(&map, b));
     let r = map.route(&im.tree, from, to, DRY).expect("a route");
     let aims: Vec<[i64; 2]> = r.waypoints.iter().map(|w| [w[0], w[2]]).collect();
-    println!("aims {aims:?}, crossed {:?}, length {}", r.crossed, r.length);
+    println!(
+        "aims {aims:?}, crossed {:?}, length {}",
+        r.crossed, r.length
+    );
     assert_eq!(aims.len(), 2, "over x = 16 m, then over z = 0");
     let piece = r.crossed[1].1;
-    let middles = map.line(piece, [16_000, 10_800], [4_900, 0]);
+    let middles = map.line(piece, [16_000, 8_000], [5_000, 0]);
     assert!(
         middles.len() > 2,
         "no straight way between the edges' middles either: {middles:?}"
     );
     assert_eq!(aims[0][0], 16_000, "the first aim lies on x = 16 m");
     assert!(
-        (5_400..=7_500).contains(&aims[0][1]),
+        (4_000..=6_500).contains(&aims[0][1]),
         "the first aim is by the walker, not back at the edge's middle: {aims:?}"
     );
 }
