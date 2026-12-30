@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { viewsFor, clusters, aerial, most, worldOrbit, sunInLens, sunClear, nightRank, AERIAL_LOW, AERIAL_HIGH, SUN_CLEAR, type FoundView } from '../src/camera/broadcast-views.ts';
+import { liftHorizon } from '../src/broadcast-horizon.ts';
 import { viewLeft } from '../src/WorldBroadcast.ts';
 import { makeMove, WorldTour, type MoveType } from '../src/WorldTour.ts';
 import { WorldDirector, drawLandmark, MEMORY, DULL_HOLD, LANDMARK_HOLD, type DirectorInput, type DirectorChoice, type Landmark } from '../src/WorldDirector.ts';
@@ -214,12 +215,12 @@ test('#12020: small bodies close together are looked at from lower down, people 
 test('#12060: a group of small bodies who float apart is looked at from near and low, the few closest together', () => {
   const area = (bodies: { p: number[]; tall?: number }[]) => viewsFor({ ...hamlet, bodies }).find(v => v.kind === 'area')!, small = (at: number[][]) => at.map(([x, z]) => ({ p: [x, 0, z], tall: .7 }));
   // how much of the picture's height a head has on the view, and whether all of it is in the picture (16:9), at the start of every move the tour makes of it
-  const seen = (v: FoundView, b: { p: number[] }, eye: readonly number[] = v.p, to: readonly number[] = v.target) => { const f = [0, 1, 2].map(i => to[i] - eye[i]), l = Math.hypot(...f), d = [0, 1, 2].map(i => b.p[i] + (i === 1 ? 1 : 0) - eye[i]);
-    const z = (d[0] * f[0] + d[1] * f[1] + d[2] * f[2]) / l, flat = Math.hypot(f[0], f[2]), x = (d[0] * f[2] - d[2] * f[0]) / flat, y = d[1] * flat / l - (d[0] * f[0] + d[2] * f[2]) / flat * f[1] / l, k = Math.tan(22.5 * DEG) * z; return { size: .35 / k, in: z > 0 && Math.abs(y) + .35 < k && Math.abs(x) + .35 < k * 16 / 9 }; };
+  const seen = (v: FoundView, b: { p: number[] }, eye: readonly number[] = v.p, at: readonly number[] = v.target) => { const to = liftHorizon(eye, at), f = [0, 1, 2].map(i => to[i] - eye[i]), l = Math.hypot(...f), d = [0, 1, 2].map(i => b.p[i] + (i === 1 ? 1.45 : 0) - eye[i]);
+    const z = (d[0] * f[0] + d[1] * f[1] + d[2] * f[2]) / l, flat = Math.hypot(f[0], f[2]), x = (d[0] * f[2] - d[2] * f[0]) / flat, y = d[1] * flat / l - (d[0] * f[0] + d[2] * f[2]) / flat * f[1] / l, k = Math.tan(22.5 * DEG) * z; return { size: .35 / k, in: z > 0 && Math.abs(y) + .35 < k * .95 && Math.abs(x) + .35 < k * 16 / 9 * .95 }; };
   // six who float 7 m and more apart, three of them near each other: those three, each .06 of the picture and more; today's view of the six had .03
   const six = small([[100, 100], [103, 104], [106, 99], [118, 112], [92, 118], [121, 95]]), v = area(six);
   for (const b of six.slice(0, 3)) { const q = seen(v, b); assert.ok(q.in, 'in the picture'); assert.ok(q.size > .06, `${(100 * q.size).toFixed(1)} % of the picture`); }
-  assert.ok(Math.atan2(v.p[1] - v.target[1], Math.hypot(v.p[0] - v.target[0], v.p[2] - v.target[2])) / DEG < 30, 'their faces, not their crowns');
+  assert.ok(Math.atan2(v.p[1] - 1.45, Math.hypot(v.p[0] - 103, v.p[2] - 101)) / DEG < 30, 'their faces, not their crowns');
   // at the start and through every move the tour makes of it (a push goes so near in its second half that of three far apart the nearest leaves the picture; farther apart than 12 m the view itself)
   for (const w of [1, 4, 8, 12, 20, 28]) { const bodies = small([[100, 100], [100 + w, 100], [100 + w / 2, 100 + w]]), q = area(bodies), out: string[] = [];
     for (const b of bodies) assert.ok(seen(q, b).in, `${w} m apart: in the picture`);
