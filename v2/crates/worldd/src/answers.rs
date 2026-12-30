@@ -403,6 +403,9 @@ const PENDING_SETDOWNS: u64 = 7;
 /// does is logged in a part, which lists the act first. A row in [`ANSWERED`] with its key and sequence retires one.
 /// An act a restart finds still open was never answered: sent again, it is taken under the id it had ([`Reopened`]).
 const OPENED: u64 = 8;
+/// The field of a tick's part saying who was asked to step out of whose room in it, who set off and who is done
+/// ([`crate::unstick::asks_changed`]): they look over the following ticks, and a restart between them asks the rest again.
+const ASKS: u64 = 9;
 
 pub enum Event {
     /// An intent's bytes as they came off the gateway's socket: taken at the start of the next tick.
@@ -2437,6 +2440,8 @@ struct Clock {
     turns: LiftHistory,
     /// Active order starts for the next checkpoint.
     order_records: Vec<Effect>,
+    /// The asks as the log has them ([`ASKS`]).
+    asks: sim::unstick::Asks,
     /// Each body's row of the state hash as last encoded, with the pose it encodes ([`state_hash_kept`]).
     pose_rows: PoseRows,
     /// Intents arrived since the last tick, taken at the start of the next; and those a script set for a tick.
@@ -14521,7 +14526,12 @@ impl Clock {
             )
         });
         let states = self.stated.is_none_or(|at| n - at >= self.state_every);
+        let asks = (self.bodies.as_ref()).map(|b| b.unstuck.ladder.asks());
+        let asks = asks.unwrap_or_default();
+        let asked = crate::unstick::asks_changed(&self.asks, &asks);
+        self.asks = asks;
         let says = !self.rows.is_empty()
+            || asked.is_some()
             || !self.effects.is_empty()
             || !moved.is_empty()
             || !self.new_setdown_answers.is_empty()
@@ -14555,6 +14565,7 @@ impl Clock {
             if !opened.is_empty() {
                 fields.insert(OPENED, Value::Array(opened));
             }
+            fields.extend(asked.map(|asked| (ASKS, asked)));
             encode(&Value::Map(fields)).unwrap_or_default()
         });
         // The next tick's writes start with a whole record's room.
@@ -14932,11 +14943,10 @@ impl Clock {
             self.bodies.as_ref().map(Bodies::placed).unwrap_or_default(),
             self.tick,
             &self.order_records,
-            &self
-                .bodies
-                .as_ref()
-                .map(|b| b.wind.carried())
-                .unwrap_or_default(),
+            &(self.bodies.iter())
+                .flat_map(|b| b.wind.carried())
+                .chain(crate::unstick::asks_kept(&self.asks, 0))
+                .collect::<Vec<_>>(),
         );
         carry.away = Some(self.away.to_value());
         carry.turns = self.turns.clone();
@@ -15638,6 +15648,8 @@ pub fn start<S: Storage + 'static>(
     let mut blobs = Blobs::default();
     let mut turns = LiftHistory::default();
     let mut order_records = Vec::new();
+    // Who was asked to step out of whose room and has not yet.
+    let mut asks = sim::unstick::Asks::new();
     // B16: the wind-down's records and the Souls' acts replayed, to rebuild it.
     let mut wind_records: Vec<Effect> = Vec::new();
     // And what was done in the joint activities.
@@ -15711,6 +15723,7 @@ pub fn start<S: Storage + 'static>(
                 // S6: the wind-down as it was, before the records after the checkpoint.
                 if !c.wind.is_empty() {
                     wind_records = carried_effects(world.header(), c.wind)?;
+                    asks = crate::unstick::asks_carried(&wind_records);
                 }
                 carried_since = c.wind_since;
                 carried_away = c.away;
@@ -15770,6 +15783,9 @@ pub fn start<S: Storage + 'static>(
             for r in read_each_opened(&mut restart, value) {
                 reopened.insert((r.key.clone(), r.sequence), r);
             }
+        }
+        if let Some(change) = part.rest.get(&ASKS) {
+            crate::unstick::asks_read(&mut asks, change);
         }
         receipts.index(&part.effects);
         remember_orders(&mut order_records, &part.effects);
@@ -16070,6 +16086,7 @@ pub fn start<S: Storage + 'static>(
                     .iter()
                     .map(|(&b, &at)| skills::wind_down::WindDown::born(b, wind_since.max(at)))
                     .chain(wind_carry(&wind_records))
+                    .chain(crate::unstick::asks_kept(&asks, 0))
                     .collect::<Vec<_>>(),
             );
             carry.wind_since = Some(wind_since);
@@ -16598,6 +16615,7 @@ pub fn start<S: Storage + 'static>(
         arriving: None,
         turns,
         order_records,
+        asks,
         pose_rows: PoseRows::new(),
         pending: Vec::new(),
         scheduled: BTreeMap::new(),
@@ -16791,6 +16809,9 @@ pub fn start<S: Storage + 'static>(
                                     .map(|q| (p.name.clone(), q.build.size))
                             })
                         }));
+                        // Who was asked to step out of another's room and had not yet looks in turn, and who was on its
+                        // way goes on.
+                        (b.unstuck.ladder).asked_before(&mut b.runner, &c.asks);
                         c.bodies = Some(b);
                         if let Some(e) = c.engine.as_mut() {
                             c.turns.install(e);
