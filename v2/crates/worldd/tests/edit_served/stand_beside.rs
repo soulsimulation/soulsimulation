@@ -22,7 +22,7 @@ fn i12027_nobody_comes_to_stand_in_one_who_lay_down() {
 }
 
 /// The room two standard bodies at rest keep, µm.
-const ROOM: i64 = 500_000;
+const ROOM: i64 = 2_000 * replica::kinds::sizes::Size::Standard.radius_mm();
 
 /// #11992: two lie side by side, 0.8 m from one to the other, and a third is sent in between them: they end beside the two,
 /// no nearer to the head or the feet of either than anybody stands to anybody.
@@ -32,12 +32,11 @@ fn i11992_nobody_comes_to_stand_between_two_who_lie_side_by_side() {
     let s = serve_with(&w, &socket, None);
     s.line("listening ", 120);
     let mut hands: Vec<Hand> = w.souls.iter().map(|s| Hand::new(&socket, &w, *s)).collect();
-    let bodies: Vec<Id> = w.souls.iter().map(|s| body_of(&w, *s)).collect();
     let mut to = |k: usize, at: Vec3| {
         hands[k].walk_to(w.ground, at);
         let got = socket_end(&mut hands[k].s);
         assert_eq!(got.kind, 1, "Soul {k} to {at:?}: {got:?}");
-        body_at(&w, bodies[k])
+        body_at(&w, body_of(&w, w.souls[k]))
     };
     let lawn = v3(-37 * M, 0, 30 * M);
     let away = to(2, v3(lawn.x + 4 * M, 0, lawn.z + 3 * M));
@@ -46,6 +45,7 @@ fn i11992_nobody_comes_to_stand_between_two_who_lie_side_by_side() {
         to(k, v3(lawn.x - 3 * M, 0, lawn.z + z));
         to(k, v3(lawn.x, 0, lawn.z + z));
     }
+    let bodies: Vec<Id> = w.souls.iter().map(|s| body_of(&w, *s)).collect();
     for k in [0, 1] {
         let got = hands[k].act("eden:lie_down", bodies[k], BTreeMap::new());
         assert_eq!(got.kind, 1, "lies: {got:?}");

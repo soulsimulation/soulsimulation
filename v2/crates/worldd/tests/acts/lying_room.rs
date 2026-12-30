@@ -641,7 +641,7 @@ fn i10258_a_goal_by_the_head_or_the_feet_of_one_on_the_ground_is_reached() {
                         let on = x.clamp(-570, 570);
                         let gap = ((x - on).pow(2) + z * z).isqrt();
                         let within = match by {
-                            _ if gap < 500 => 700,
+                            _ if gap < 2 * replica::kinds::sizes::Size::Standard.radius_mm() => 700,
                             By::Order => 60,
                             By::Act => 300,
                         };
