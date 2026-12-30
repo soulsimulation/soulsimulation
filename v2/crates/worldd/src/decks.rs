@@ -759,7 +759,9 @@ fn given_boxes(
     });
     let more = |n: usize| format!("{n} more stay open until the next start");
     let wait = |n: usize| {
-        format!("{n} more stay as they were until a start that gives something else its kind's boxes for the first time")
+        format!(
+            "{n} more stay as they were until a start that gives something else its kind's boxes for the first time"
+        )
     };
     let mut boxes = 0;
     let fits = given.iter().take_while(|(_, rows)| {
