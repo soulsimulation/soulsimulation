@@ -603,8 +603,8 @@ fn i10258_one_lying_across_a_passage_does_not_shut_it() {
     assert!(wrong.is_empty(), "{wrong:#?}");
 }
 
-/// #10258: a goal by the head or the feet of somebody lying on the ground is reached as before, from either side: only
-/// the middle keeps a body's whole room at rest.
+/// #10258: a goal by the head or the feet of somebody lying on the ground is reached, from either side. #11992: one nearer
+/// to them than two bodies stand to each other is somewhere in them: the walk to it ends beside.
 #[test]
 fn i10258_a_goal_by_the_head_or_the_feet_of_one_on_the_ground_is_reached() {
     let beds = [bed(0, 0, 1)];
@@ -638,7 +638,13 @@ fn i10258_a_goal_by_the_head_or_the_feet_of_one_on_the_ground_is_reached() {
                             "#10258 to {off} mm from the end at {end}, ({x}, {z}), {by:?}: {how:?} ms, {short} mm short"
                         );
                         println!("{line}");
-                        let within = if by == By::Order { 60 } else { 300 };
+                        let on = x.clamp(-570, 570);
+                        let gap = ((x - on).pow(2) + z * z).isqrt();
+                        let within = match by {
+                            _ if gap < 500 => 700,
+                            By::Order => 60,
+                            By::Act => 300,
+                        };
                         if !(how.is_ok_and(|ms| ms <= 8_000) && short <= within) {
                             wrong.push(line);
                         }

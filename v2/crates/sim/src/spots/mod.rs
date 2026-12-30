@@ -47,8 +47,9 @@
 //!   overflow that can leave none free. One seated or lying (the controller's rested bodies, which have no mark),
 //!   carried or on its way keeps none. Read from the marks the tables already take, at the first ask a pass answers.
 //! - **Whoever is down on the floor** (#11884): who sits or lies there, with an act running or none, takes up the floor
-//!   it is on, one that lies all along its length ([`Spots::down`]). No place in it is granted ([`IN_ONE_DOWN`]), the
-//!   target's own spot neither, but to a crew's member, placed by its load, and to one walking to a thing's own place (a
+//!   it is on, one that lies all along its length ([`Spots::down`]). It keeps from that line the room one that stands
+//!   keeps from its point (#11992), so nobody is granted a place in it or between two that lie side by side, the target's
+//!   own spot neither, but to a crew's member, placed by its load, and to one walking to a thing's own place (a
 //!   bed's stand point at a sleeper's feet), which has no other.
 //! - **A crew's member holding a claim** (#6940). A crew's member keeps no rest room (#5605), but one at rest with a
 //!   hand on what it holds is never stepped aside by the world. No place within [`HOLDER_ROOM`] of where it stands,
@@ -224,21 +225,17 @@ struct Stay<'a> {
     holders: &'a [(Id, Vec3)],
     /// Those down on the floor, each with the line it takes (#11884); empty for an asker in a crew or on its way to a
     /// thing's own place.
-    down: &'a [(Id, [Vec3; 2])],
+    down: &'a [(Id, [Vec3; 2], Size)],
     /// Per body, the thing or activity whose places it stands among ([`Spots::places_of`]).
     places_of: &'a BTreeMap<Id, Id>,
 }
-
-/// Nearer than this to the line somebody down on the floor takes, a body stands in them, µm: half as wide as one lies,
-/// and a foot. A place asked for 330 mm from their head or feet is still given (#10258).
-pub const IN_ONE_DOWN: i64 = 320_000;
 
 /// Where `asker` (of class `size`) may stand for place `p` of a table on `node`, by every body the world will not move
 /// (`stay`); `None` when one keeps the place from the asker. One room for each, sized by what the body is to the asker:
 ///
 /// - a body at rest keeps both radii (and 140 mm more for any pair but two standard bodies, or a fine place, #5617);
 /// - a crew's member holding a claim keeps the walk's room for two bodies ([`HOLDER_ROOM`], #6940);
-/// - one down on the floor keeps [`IN_ONE_DOWN`] from the line it takes (#11884);
+/// - one down on the floor keeps the room of a body at rest from all of the line it takes (#11884, #11992);
 /// - a member at rest of the asker's own activity keeps a body's room too, but the place is stepped straight off it,
 ///   by at most [`NUDGE`] in all, when that leaves the point clear of every room above and on ground the asker stands
 ///   on (#6950): its shape's place, as near as the members allow, never inside one. A place on another node's frame
@@ -259,8 +256,8 @@ fn stand(stay: Stay, asker: Id, size: Size, p: &Place, g: &dyn Ground, node: Id)
                 .holders
                 .iter()
                 .any(|&(who, w)| who != asker && level(w, q) && flat(w, q) < HOLDER_ROOM)
-            && !(stay.down.iter()).any(|&(who, [a, b])| {
-                who != asker && level(a, q) && to_segment(q, a, b) < IN_ONE_DOWN
+            && !(stay.down.iter()).any(|&(who, [a, b], s)| {
+                who != asker && level(a, q) && to_segment(q, a, b) < room(s)
             })
     };
     let mut q = p.world;
@@ -2293,7 +2290,7 @@ impl Spots {
         let mut still: Option<Vec<(Id, Vec3, Size)>> = None;
         // Where each crew's member holding a claim stands, in the ground's frame (#6940), read the same way.
         let mut holders: Option<Vec<(Id, Vec3)>> = None;
-        let mut down: Option<Vec<(Id, [Vec3; 2])>> = None;
+        let mut down: Option<Vec<(Id, [Vec3; 2], Size)>> = None;
         if self.invalid_geometry {
             let holders: Vec<_> = self.held.iter().map(|(&id, &h)| (id, h)).collect();
             for (who, h) in holders {
@@ -2556,13 +2553,13 @@ impl Spots {
             };
             // An end that lies where nobody stands (a head over a kerb) counts as far as the other.
             let sent = self.crews.contains(&a.who) || self.places_of.contains_key(&a.who);
-            let down: &[(Id, [Vec3; 2])] = match sent {
+            let down: &[(Id, [Vec3; 2], Size)] = match sent {
                 true => &[],
                 false => down.get_or_insert_with(|| {
                     let line = |&(who, node, ends, size): &(Id, Id, [Vec3; 2], Size)| {
                         let on = ends.map(|p| grounds.start(size, node, p).map(|(_, w)| w));
                         let one = on[0].or(on[1])?;
-                        Some((who, on.map(|w| w.unwrap_or(one))))
+                        Some((who, on.map(|w| w.unwrap_or(one)), size))
                     };
                     self.down.iter().filter_map(line).collect()
                 }),
@@ -2840,9 +2837,13 @@ impl Spots {
                             .filter(|(w, _)| flat(*w, round.centre_world) <= reach)
                             .map(|(w, s)| (w, (r + s.radius_mm() + 140) * 1000))
                             .chain((down.iter()).filter(|d| d.0 != a.who).flat_map(
-                                |&(_, [a, b])| {
-                                    let middle = Vec3::new((a.x + b.x) / 2, a.y, (a.z + b.z) / 2);
-                                    [a, middle, b].map(|p| (p, IN_ONE_DOWN))
+                                |&(_, [a, b], s)| {
+                                    let part = |k: i64| {
+                                        let on = |a: i64, b: i64| a + (b - a) * k / 4;
+                                        Vec3::new(on(a.x, b.x), a.y, on(a.z, b.z))
+                                    };
+                                    let room = (r + s.radius_mm() + 140) * 1000;
+                                    [0, 1, 2, 3, 4].map(|k| (part(k), room))
                                 },
                             ))
                             .collect();
