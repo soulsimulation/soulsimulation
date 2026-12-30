@@ -37,7 +37,11 @@ const BRAKE = 2.4;
 /** A held pair farther apart than this has let go (m). */
 const BREAK_GAP = 0.95;
 
-export type HandHoldState = { with: string; hand: 'left' | 'right'; offered?: number; since?: number; release?: number; why?: string };
+export type HandHoldState = { with: string; hand: 'left' | 'right'; offered?: number; since?: number; release?: number; why?: string;
+  /** The two stand face to face, not side by side: their hands meet beside the line between them. */
+  facing?: true;
+  /** The body does a pose of its own meanwhile, on the world's beat (a dance hand in hand): the joined hands go with it. */
+  moves?: true };
 const schema = z.object({
   actor: z.string().min(1).max(80),
   mode: z.enum(['join', 'release', 'turn']),

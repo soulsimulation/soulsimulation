@@ -1,0 +1,11 @@
+{
+  "format": "souls-move/1",
+  "move": "dance_hand_in_hand",
+  "claims": ["locomotion", "manipulator"],
+  "blocks": ["locomotion", "manipulator"],
+  "cancels_on": ["claim_taken", "out_of_reach"],
+  "effector": "hand",
+  "reach_mm": 700,
+  "contact": "hand_left",
+  "phases": { "start_up_us": 600000, "hold_us": 400000 }
+}

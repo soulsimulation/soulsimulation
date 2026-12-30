@@ -219,19 +219,27 @@ fn ring() -> ActivityKind {
     k
 }
 
+/// #12188: two who accept a partner dance with others in their way.
+#[path = "together/in_a_crowd.rs"]
+mod in_a_crowd;
+
 /// #6491: content's partner dance (`together/partner_dance.json`) as `serve::activity_kinds` reads it: a lead and up
-/// to eleven others standing in pairs 0.8 m apart, facing partners 0.6 m away, each holding its partner's hand on the beat.
+/// to eleven others standing in pairs 0.8 m apart, facing partners 0.67 m away, each dancing on the beat, its partner's hand in its own.
 fn pairs() -> ActivityKind {
     let mut k = others(ActivityKind {
         most: 12,
         beat: true,
         proposal_lasts: 180_000_000,
-        ..touch(PAIRS, 60_000_000, "souls:hold_hand")
+        across: true,
+        ..touch(PAIRS, 60_000_000, "souls:dance_hand_in_hand")
     });
+    for r in &mut k.roles {
+        r.within = Some(3_000_000);
+    }
     k.roles[1].shape = Some(replica::arrange::Arrange {
         shape: replica::arrange::Shape::Pairs,
         apart: Some(800_000),
-        row: Some(600_000),
+        row: Some(670_000),
         facing: replica::arrange::Facing::Partner,
     });
     k
@@ -668,6 +676,11 @@ fn tree_rules() -> TreeRules {
 
 /// The world as built: Souls 1 to `souls`, walkers on the ground.
 fn world_of(souls: u64) -> Replica {
+    world_at(souls, at)
+}
+
+/// [`world_of`] with Soul n at `at(n)`.
+fn world_at(souls: u64, at: impl Fn(u64) -> Vec3) -> Replica {
     let g = ground();
     let h = header(g);
     let mut r = Replica::start(h.stored()).expect("a replica");
@@ -3582,7 +3595,7 @@ fn i6481_a1_twelve_stand_on_one_ring_and_it_closes_when_four_leave() {
 }
 
 /// #6491 A1 and A2 on a served world: Soul 1 offers the partner dance to Souls 2, 3 and 4, who accept. They stand as
-/// two pairs (1 and 2, 3 and 4, in joining order), partners 0.6 m apart facing each other, and each pair on one beat holds
+/// two pairs (1 and 2, 3 and 4, in joining order), partners 0.67 m apart facing each other, and each pair on one beat holds
 /// its partner's hand (its held move aimed at its partner). Soul 4 leaves: Soul 3's hand is let go at once, Souls 1
 /// and 2 hold on, and Soul 3 stays a member where it stands. Soul 4 walks off and joins again: it walks to the free
 /// place facing Soul 3 and the two hold hands.
@@ -3604,7 +3617,7 @@ fn i6491_two_facing_pairs_hold_hands_and_one_left_waits_for_the_next_to_join() {
             "i6491: Souls {a} and {b} {d} µm apart, off each other by {oa:.1} and {ob:.1} degrees"
         );
         assert!(
-            (d - 600_000).abs() <= 100_000,
+            (d - 670_000).abs() <= 20_000,
             "Souls {a} and {b}: {d} µm apart"
         );
         assert!(
@@ -3617,7 +3630,7 @@ fn i6491_two_facing_pairs_hold_hands_and_one_left_waits_for_the_next_to_join() {
     let holds = |run: &Run| -> BTreeSet<(Id, Id)> {
         run.touches()
             .iter()
-            .filter(|t| t.1 == "souls:hold_hand")
+            .filter(|t| t.1 == "souls:dance_hand_in_hand")
             .map(|t| (t.0, t.2))
             .collect()
     };
@@ -3863,6 +3876,82 @@ fn twenty_in_rows(plain: &str, spacing: i64, accept_at: impl Fn(u64) -> i64) {
         *near >= spacing - 50_000 && *far <= spacing + 50_000,
         "{spacing} µm apart: nearest neighbour {near} to {far} µm"
     );
+    run.stop();
+}
+
+/// #12068: a walk to a place ends within 1 cm of it ([`skills::route::ON_SPOT`]), so the two of a pair may stand 2 cm
+/// farther apart than their entry says, and the hand of each still reaches the other's. Ten pairs, each another way
+/// round and in whole millimetres, stand that far apart from the start: all dance hand in hand, nobody is let go for
+/// being too far off, and the hold ends as one of the two leaves.
+#[test]
+fn i12068_two_who_each_stand_a_centimetre_too_far_out_dance_to_the_end() {
+    const N: u64 = MOST_SOULS;
+    let spot = |n: u64| {
+        let (pair, side) = ((n - 1) / 2, if n % 2 == 1 { -345.0 } else { 345.0 });
+        let turn = pair as f64 * std::f64::consts::TAU / 10.0;
+        let mm = |v: f64| v.round() as i64 * 1_000;
+        let (x, z) = ((pair % 5) as i64 * 12 - 24, (pair / 5) as i64 * 20 - 10);
+        Vec3::new(
+            x * 1_000_000 + mm(turn.cos() * side),
+            0,
+            z * 1_000_000 + mm(turn.sin() * side),
+        )
+    };
+    let (mut cfg, rules) = config(false, worldd::away::GONE_AFTER);
+    let g = ground();
+    let standing = move |n: u64| Pose {
+        frame: Frame {
+            node: g,
+            slot: None,
+        },
+        position: spot(n),
+        orientation: Quat::IDENTITY,
+        support: Support::Surface {
+            surface: g,
+            height: 0,
+        },
+    };
+    cfg.bodies = Some(Box::new(move |_: &worldd::bodies::Placed| {
+        let placed = (1..=N).map(|n| (soul(n), (standing(n), None))).collect();
+        bodies_of(false, &placed, N)
+    }));
+    let store = Mem::with(Vec::new());
+    let world =
+        answers::start(world_at(N, spot), rules, store.clone(), cfg).expect("the world starts");
+    let run = at_its_socket("a-centimetre-out", store, world);
+    let mut c: Vec<Client> = (1..=N).map(|n| run.client(n)).collect();
+    let mut dances = Vec::new();
+    for two in c.chunks_mut(2) {
+        let to = two[1].1.counter();
+        let dance = run.created(&two[0].offer(PAIRS, to).expect("offered"));
+        two[1]
+            .act("activity:accept", Some(dance), &[])
+            .expect("accepted");
+        dances.push(dance);
+    }
+    std::thread::sleep(Duration::from_millis(8_000));
+    let between = |n: u64| apart(run.last(n).0, run.last(n + 1).0);
+    let far: Vec<i64> = (1..=N).step_by(2).map(between).collect();
+    println!("i12068: the ten pairs stand {far:?} µm apart");
+    assert!(
+        far.iter().any(|d| *d >= 690_000),
+        "two a whole centimetre out each: {far:?}"
+    );
+    let holds: BTreeSet<Id> = (run.touches().iter())
+        .filter(|t| t.1 == "souls:dance_hand_in_hand")
+        .map(|t| t.0)
+        .collect();
+    assert_eq!(holds, (1..=N).map(soul).collect(), "all hand in hand");
+    assert_eq!(run.ended(), [], "nobody is let go");
+    for (two, dance) in c.chunks_mut(2).zip(dances) {
+        two[1]
+            .act("activity:leave", Some(dance), &[])
+            .expect("one of the two leaves");
+    }
+    std::thread::sleep(Duration::from_millis(1_000));
+    let ended = run.ended();
+    assert_eq!(ended.len(), N as usize, "every hold is over: {ended:?}");
+    assert!(ended.iter().all(|(_, how)| how == "released"), "{ended:?}");
     run.stop();
 }
 

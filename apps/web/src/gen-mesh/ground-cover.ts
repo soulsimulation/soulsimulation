@@ -13,10 +13,12 @@
 // there, cached cells are re-dealt in the background (nearest first) while the old ones stay drawn.
 import * as THREE from 'three';
 import type { Entity, WorldModel } from '@souls/world-compiler';
-import { blockCellsSteps, BLOCK_CELL } from './ecology.mesh.ts';
+import { blockCellsSteps, boardShape, BLOCK_CELL } from './ecology.mesh.ts';
+import type { BlockShape } from './block-test.ts';
+import type { Plank } from './planks.ts';
 import { browserQuality } from '../quality-tier.ts';
 import { comesNew } from '../rendering/newly-come.ts';
-import { COVER_CELL, KINDS, REC, cellKind, cellSites, areaKind, coverIndex, coverOf, coverOutline, coverPalette, prefix, type CellSites, type CoverIndex } from './ground-cover-recipe.ts';
+import { COVER_CELL, KINDS, REC, cellKind, cellSites, areaKind, coverIndex, coverOf, coverOutline, coverPalette, prefix, withBoards, type CellSites, type CoverIndex } from './ground-cover-recipe.ts';
 
 /** Per kind: full density within d0 (m), thinning as (d0/d)^exp, gone by dmax; survivors grow by up to maxScale. */
 const LOD: Record<(typeof KINDS)[number], { d0: number; dmax: number; exp: number; maxScale: number; cap: number }> = {
@@ -183,6 +185,14 @@ export class GroundCover {
   }
   /** The water's edge is another: the grass is dealt again, a few cells a frame. */
   dealAgain() { this.gen++; this.dirty = true; }
+  /** #11518: looking back, the decks laid along a line that stood then and are not today's (none in the present): what grows
+   *  goes from under them, and comes back with the present. */
+  underDecks(decks: readonly Entity[] = []) {
+    if (decks.length === this.decks.length && decks.every((e, i) => e === this.decks[i])) return;
+    this.decks = decks; this.boards = decks.flatMap((e) => (e.params!.planks as unknown as Plank[]).map((k) => boardShape(e.id, k.ring, k.y))); this.dealAgain();
+  }
+  private decks: readonly Entity[] = [];
+  private boards: readonly BlockShape[] = [];
   private unbindScene() {
     const binding = this.sceneBinding;
     if (binding && binding.scene.onBeforeRender === binding.hook) binding.scene.onBeforeRender = binding.previous;
@@ -238,7 +248,7 @@ export class GroundCover {
     if (!this.enabled || !(camera as THREE.PerspectiveCamera).isPerspectiveCamera) return;
     const model = this.getModel(); this.frame++;
     if (!model || !this.ensureIndex(model)) { this.clear(); return; }
-    const ix = this.index!; camera.getWorldPosition(this.v);
+    const ix = this.boards.length ? withBoards(this.index!, this.boards) : this.index!; camera.getWorldPosition(this.v);
     const gy = model.terrain.sample(this.v.x, this.v.z), above = this.v.y - (Number.isFinite(gy) ? gy : 0);
     if (above > MAX_D) { this.clear(); return; }
     // nothing to do on most frames: only when the camera has moved a few metres, the world changed or cells are owed

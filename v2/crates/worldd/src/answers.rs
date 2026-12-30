@@ -4002,10 +4002,14 @@ fn edited(sequences: &Sequences) -> BTreeSet<Id> {
     out
 }
 
-/// Whether a value holds words (T8's field 23) anywhere.
+/// Whether a value holds words (T8's field 23) anywhere. A number there is a thing's size of its own
+/// (`tree::F_SCALE`), as [`words::keep`] takes it: an edit with one is judged beforehand as any other.
 fn has_words(v: &Value) -> bool {
     match v {
-        Value::Map(m) => m.contains_key(&23) || m.values().any(has_words),
+        Value::Map(m) => {
+            let words = |v: &Value| !matches!(v, Value::Uint(_) | Value::Nint(_));
+            m.get(&23).is_some_and(words) || m.values().any(has_words)
+        }
         Value::Array(a) => a.iter().any(has_words),
         _ => false,
     }
@@ -5201,9 +5205,11 @@ impl Clock {
             && let Some(b) = self.bodies.as_mut()
         {
             b.agent_acted(body, now);
-            // #11082: a word goes with a walk. Anything else it does ends one that the world has it take.
+            // #11082: a word goes with a walk. Anything else it does ends one that the world has it take, and the world's
+            // tries to bring the two of a dance together (#12188).
             if crate::words::form(&intent) == crate::words::Form::Other {
                 b.ends_lead(body);
+                (self.engine.iter_mut()).for_each(|e| e.begins_itself(body));
             }
             // #5774: and ends the away step off's hold on its links (its step back is dropped in `agent_acted`).
             self.forms.acted(body);
@@ -8103,6 +8109,7 @@ impl Clock {
                     self.closed.holds(t, parent)
                 })
                 .through(c.stood.clone());
+                let running = (self.forms).running(self.replica.tree(), &c.checked.edit.ops);
                 let mut commit = || {
                     sim::edit::commit_guarded_classes_with(
                         &mut self.replica,
@@ -8134,14 +8141,14 @@ impl Clock {
                     }),
                     (None, _) => commit().map(|c| (c, None)),
                 };
-                done.map(|(c, mine)| (c, mine, places, before, update, said))
+                done.map(|(c, mine)| (c, mine, places, (before, running), update, said))
             });
             if let Some(over) = held {
                 spent.push(Box::new(over));
             }
             let step = self.steps.remove(&id);
             match committed {
-                Ok((c, mine, places, before, update, mut said)) => {
+                Ok((c, mine, places, (before, running), update, mut said)) => {
                     let part = Arc::clone(&c.part);
                     let replaced = places.things(&c.names);
                     if let Some(b) = &mut self.bodies {
@@ -8185,6 +8192,11 @@ impl Clock {
                     if let Some(w) = weather {
                         self.put_weather(now, w);
                     }
+                    // What ran on a thing it made anew runs on (#12143), written before its undo is kept too.
+                    let tree = self.replica.tree();
+                    let (timers, ended) = self.forms.runs_on(tree, running, &c.names, now);
+                    self.set_timers(timers, "what runs on in a thing made anew");
+                    said = crate::undo::said::and(said, ended);
                     // Kept for its undo after E6's write, so its inverse sets the weather's next change back too and
                     // the world node's hash it left is the one that write left (#5073 follow-up).
                     let closes = |t: &replica::tree::Tree, parent| self.closed.holds(t, parent);

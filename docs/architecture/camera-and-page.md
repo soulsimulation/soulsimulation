@@ -124,6 +124,12 @@ v2 adapter turns the engine's public stream into that frame's input.
    up, and the near hand is drawn on it as it goes down and up.
    **A stand-in:** it is part of the look, and the world knows neither of it nor of where it stands, so it may stand in something
    that is close to that side of a bed.
+   A thing that is thrown from hand to hand is in the hand of whoever has it, then in the air, then in the hand of the next
+   (`mars/viewer/app/engine-view/thrown-hands.ts`; the entry says which part it is with a `throw` row of its looks table). **A
+   stand-in:** the world says who threw it, who has it and since when it is on its way, not which hand or how the arm goes.
+   Holding it at the side, drawing back, letting go, reaching for it, picking it up in 0.9 s where it lies and letting it fall when
+   its holder leaves are the page's own, and so is the arc, as high as the entry says. All of it follows from the record and
+   the moment shown, so a replay and a page opened late draw the same throw.
 5. **The frame.** `LiveWorld.tsx` reads the chunks (`liveChunks`, line 763) and samples them at the depicted
    tick (`sampleTake` in `mars/viewer/engine/take/replay.ts`). It keeps the result as
    `shown.current.entities` (line 951): a position `p` and heading `yaw` for each take entity.

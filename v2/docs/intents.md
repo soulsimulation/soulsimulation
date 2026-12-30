@@ -119,7 +119,9 @@ prove interrupted pending operations or crash replay.
    taken away and is back at rest; #10415: `souls:put-beside`, what stands beside its place, for another thing stands
    there by now),
    and so does an edit's whose state values were brought to ones their fields take (rule 15: `souls:state-value`,
-   #9928), and a set-down's whose thing counts as somebody else's from then on (rule 16: `souls:counts-as`). An edit,
+   #9928), and one's that put a thing in another's place whose timers the new one's kind has no form for
+   (`souls:timer-ended`, #12143: which, and the time each had left; all others run on in the new one, due when they
+   were), and a set-down's whose thing counts as somebody else's from then on (rule 16: `souls:counts-as`). An edit,
    an undo or a redo that put something down where nobody can board it says so too (`souls:no-ground`, #10384: a boat
    with no ground to stand on near enough), and an edit, and its check, that shuts something off that was open
    (`souls:shuts-off`, #11342: a thing or a place nobody gets to any more, a doorway or stair nobody passes, a floor no

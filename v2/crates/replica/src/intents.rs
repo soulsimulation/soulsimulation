@@ -933,7 +933,8 @@ pub enum Answer {
     /// A receipt of something that went otherwise than it was asked: `{.., 8: words, 11: [name, ...]}` beside a
     /// receipt's own fields. 11 names what, 8 says it in words, UTF-8 bytes. An undo or a redo left something the edit
     /// had set as it is now, since the world has changed it by itself (`souls:weather`, #9771); an edit's state values
-    /// were brought to ones that their fields take (`souls:state-value`, #9928); nobody can board something an edit or an
+    /// were brought to ones that their fields take (`souls:state-value`, #9928); a timer ended with the thing that an edit
+    /// put another in the place of (`souls:timer-ended`, #12143); nobody can board something an edit or an
     /// undo put down where it lies (`souls:no-ground`, #10384); an edit shut off what was open (`souls:shuts-off`,
     /// #11342); an undo or a redo left what somebody has changed since as
     /// it is now (`souls:changed-since`), or what went behind another on a line goes with it no more (`souls:gone-on`),

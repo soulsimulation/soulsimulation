@@ -156,3 +156,9 @@ test('drawn, nobody who sits on a deck has a leg through it', async () => {
     assert.ok(Math.min(...knees) > hips + .2, `${name}, ${height} m: the knees are drawn up`);
   }
 });
+
+test('what a sitter plays low before them is no footrest (#12041)', () => {
+  const drum = { role: 'contact', at_mm: [0, 200, 400] }, seat: { admits: string; posture: string; at_mm: number[] } = { admits: 'body', posture: 'sit', at_mm: [0, 450, 0] };
+  const of = (points: object) => bodySlotsOf({ owner: 'thing', points, slots: { a: seat }, looks: { shape: { shapes: [] } } })[0].feet;
+  assert.equal(of({ rest: drum }), 200); assert.equal(of({ drum: { ...drum, plays: 'beat' } }), undefined);
+});

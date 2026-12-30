@@ -16,7 +16,7 @@ import { floorUnder } from './take-floor.ts';
 
 /** #10414: the tops of the two pedals of the thing a body drives, as built, and the thing's own middle, m from the body's
  *  ground point: how far ahead of it, (how high,) how far to its right. */
-export type Pedals = { at: [[number, number, number], [number, number, number]]; of: [number, number] };
+export type Pedals = { at: [[number, number, number], [number, number, number]]; /** (none: they stay where they are, #12076) */ of?: [number, number]; /** how high in the world the floor is no foot goes under, m */ floor?: number };
 /** A body's seat while it is in a slot: the slot's height above its thing's base (mm), and whether it lies there. */
 /** `heading` (radians, atan2(dz, dx)): the way a sitter faces, out of the seat (the slot's yaw turning the thing's +z),
  *  and the way the feet of somebody lying point, the head the other way; absent for a ride. */
@@ -87,10 +87,10 @@ function leversOf(entry: unknown): BodySlot['levers'] | null {
  *  that place and lower down, where a sitter's feet come to (a car's floor, a footrest), else on the floor drawn there (#11278,
  *  `floorUnder`). What is pedalled has its cranks (`pedalsOf`). */
 function feetOf(entry: unknown, at: readonly number[], yawMdeg: number): number | undefined {
-  const e = entry as { points?: Record<string, { role?: unknown; at_mm?: unknown }>; looks?: { shape?: { shapes?: { role?: unknown }[] } } };
+  const e = entry as { points?: Record<string, { role?: unknown; at_mm?: unknown; plays?: unknown }>; looks?: { shape?: { shapes?: { role?: unknown }[] } } };
   if (e.looks?.shape?.shapes?.some?.((s) => s?.role === 'crank')) return undefined;
   const a = yawMdeg / 1000 * Math.PI / 180, on = Object.values(e.points ?? {}).flatMap((p) => {
-    if (p?.role !== 'contact' || !Array.isArray(p.at_mm) || p.at_mm.length !== 3 || !p.at_mm.every(Number.isFinite)) return [];
+    if (p?.role !== 'contact' || p.plays /* a low drum is no footrest */ || !Array.isArray(p.at_mm) || p.at_mm.length !== 3 || !p.at_mm.every(Number.isFinite)) return [];
     const [x, high, z] = [p.at_mm[0] - at[0], p.at_mm[1], p.at_mm[2] - at[2]], ahead = x * Math.sin(a) + z * Math.cos(a), aside = x * Math.cos(a) - z * Math.sin(a);
     return high > 0 && at[1] - high > 200 && ahead > 0 && ahead < 700 && Math.abs(aside) < 250 ? [high] : [];
   });
@@ -118,7 +118,7 @@ const UNDER_PIVOT = 300;
 
 /** A body's place; `line` (#10926): its thing goes along its line while somebody sits there; `by` (#11264): the point its entry has one stand at
  *  beside it, mm in the thing's own frame; `climbed` (#11367): it is reached by a line of holds. */
-export type BodyPlace = BodySlot & { line?: true; by?: number[]; climbed?: true; /** #11741: its ends and its slope, and the edge one gets in over, mm over the floor */ within?: LieIn; edge?: number };
+export type BodyPlace = BodySlot & { line?: true; by?: number[]; climbed?: true; /** #11741: its ends and its slope, and the edge one gets in over, mm over the floor */ within?: LieIn; edge?: number; /** #12076: it slopes away (foot-points.ts `waysDown`) */ down?: [number, number, number, number] };
 
 /** #11544: a body's place of a thing `k` times as large as its kind. */
 export function placeTimes(p: BodyPlace, k: number): BodyPlace {
@@ -196,7 +196,7 @@ export function instrumentOf(kind: string | undefined): string | null {
 /** #11931: whoever a thing is played by: the ends of its kind's own `player` link, while its `music` is not `silent`. */
 export type Plays = { at: number; kind: string | null; /** #12026: the thing */ of?: string; /** and where it is played by hand at `t` (`handsAt`) */ hands?: (t: number) => PlayedAt[] };
 const sounds = (music: unknown) => typeof music === 'string' && !/^(.*:)?silent(@|$)/.test(music);
-type Thing = { id: string; kind: string; fields?: Record<number, unknown>; links?: [string, string][]; players?: string[] };
+type Thing = { id: string; kind: string; fields?: Record<number, unknown>; links?: [string, string][] };
 /** #11931: who plays what as the stream says it, kept for the page (bridge.ts). */
 export class Players {
   /** The things with a player by their kind's own link, and who: a Soul (a kind's link is `from` a Soul), or a body. */
@@ -206,7 +206,7 @@ export class Players {
   learn(kind: string, state?: { music?: { n?: number } }): void { if (state?.music?.n) this.own.set(kind, state.music.n); }
   /** A thing's record came. */
   see(n: Thing): void {
-    const by = n.players ?? n.links?.flatMap(([type, end]) => (isPlayer(type) ? [end] : []));
+    const by = n.links?.flatMap(([type, end]) => (isPlayer(type) ? [end] : []));
     if (by?.length) this.of.set(n.id, by); else this.of.delete(n.id);
   }
   gone(id: string): void { this.of.delete(id); }

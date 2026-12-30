@@ -209,6 +209,25 @@ test('settled, the Soul is given one close view from its face side, by a cut, an
   assert.deepEqual(last!.eye.map((n) => +n.toFixed(3)), e.map((n) => +n.toFixed(3)));
 });
 
+// #12237: the map holds neither door leaves nor lamps: Follow stood behind an open door for as long as the Soul sat.
+test('at rest in a room the Soul is followed from where the drawn scene shows it: behind a door leaf no close view, and one that comes before the lens is left by one cut', () => {
+  for (const from of [0, 18]) for (const [ax, az, bx, bz] of [[2.2, 3.3, 3.8, 3.3], [2.6, 3.2, 4.2, 3.7]]) {
+    // (the leaf from a to b, in plan; there from the start, or once the camera has its close view)
+    let now = 0; const cross = (px: number, pz: number, qx: number, qz: number, rx: number, rz: number) => (qx - px) * (rz - pz) - (qz - pz) * (rx - px);
+    const open = (x: number, _y: number, z: number, u: number, _v: number, w: number) => now < from || cross(x, z, u, w, ax, az) * cross(x, z, u, w, bx, bz) > 0 || cross(ax, az, bx, bz, x, z) * cross(ax, az, bx, bz, u, w) > 0;
+    const map = house(), planner = new FollowPlanner(map, open, new Interior(map)), dt = 1 / 60, say = `leaf ${ax},${az} from ${from} s`;
+    const at = (t: number): Vec3 => { const d = Math.min(t, 11) * 1.4; return d < 13 ? [-10 + d, 0, 1.5] : [3, 0, Math.min(2.5, 1.5 + (d - 13))]; };
+    const inp = (t: number): SubjectIn => { const f: number[] = []; for (let s = 0.1; s <= 1 + 1e-9; s += 0.1) f.push(s, ...at(t + s)); return { kind: 'soul', members: [{ id: 'a', p: at(t), future: f, facing: Math.PI / 2 }] }; };
+    let view: View = { eye: [-14, 2, 6], look: [-10, 1, 1.5], fov: 45, aspect: 16 / 9 }, hidden = 0; const cuts: number[] = [];
+    for (let i = 0; i < 40 * 60; i++) {
+      now = i * dt; const pose = planner.update(now, dt, inp(now), view);
+      if (pose.cut) cuts.push(now); if (now > 17 && !open(...pose.eye, 3, 1.5, 2.5)) hidden += dt;
+      view = { ...view, eye: pose.eye, look: pose.look };
+    }
+    assert.ok(hidden < (from ? 5 : 1), `${say}: hidden for ${hidden.toFixed(1)} s`); assert.ok(cuts.filter((t) => t > 11).length <= (from ? 2 : 1), `${say}: cuts at ${cuts}`);
+  }
+});
+
 test('going in and out are cuts; the camera stands in the room while the Soul is in it and never crosses a wall', () => {
   const map = house(), planner = new FollowPlanner(map, null, new Interior(map)), dt = 1 / 60;
   let view: View = { eye: [-14, 2, 6], look: [-10, 1, 1.5], fov: 45, aspect: 16 / 9 };

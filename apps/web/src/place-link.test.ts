@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { LINK_NOTES, linkNote, linkPlace, linkTimeVerdict, onLinkNote, pointPose, sayLinkNote } from './place-link.ts';
+import { LINK_NOTES, endLinkNote, linkNote, linkPlace, linkTimeVerdict, onLinkNote, pointPose, sayLinkNote } from './place-link.ts';
 import { TICK_US } from './v2-engine/takes.ts';
 import { Terrain } from '@souls/ground';
 import { WorldModel } from '@souls/world-compiler';
@@ -67,6 +67,14 @@ test('L2/L3: a time is sought where it is kept; one not kept or not reached open
   assert.equal(linkTimeVerdict(wallTick - 1000 * hour, wallTick - hour, wallUs, true, 0), 'seek');
   assert.equal(linkTimeVerdict(wallTick - 10, wallTick - hour, wallUs, true, 0), 'seek');
   assert.equal(linkTimeVerdict(wallTick + hour, wallTick, wallUs, true, 0), 'future');
+});
+
+test('#12168: a note goes once it is no longer so, and never another one', () => {
+  const heard: (string | null)[] = [], off = onLinkNote((n) => heard.push(n));
+  sayLinkNote('not yet'); endLinkNote(LINK_NOTES.noHistory); endLinkNote('not yet'); endLinkNote('not yet');
+  off();
+  assert.deepEqual(heard, ['not yet', null]);
+  assert.equal(linkNote(), null);
 });
 
 test('L2/L3: each note is said once', () => {

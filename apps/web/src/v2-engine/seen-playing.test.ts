@@ -11,7 +11,7 @@ import type { LayerLike } from './world-state.ts';
 import { sampleTake } from '../../../../mars/viewer/engine/take/replay.ts';
 import type { Take } from '../../../../mars/viewer/engine/take/types.ts';
 import { V2Bridge, entityOf } from './bridge.ts';
-import { nodeRec, playersIn, withPlayers } from './history-nodes.ts';
+import { nodeRec, linksIn, withLinks } from './history-nodes.ts';
 import { publicLinks, type NodeRec } from './source/source.ts';
 import { nativeId } from './source/carry-fields.ts';
 import { V2History } from './history.ts';
@@ -122,14 +122,21 @@ const bundle = (written: boolean, off = 6, l = link()) => new Map<number, unknow
   ...(written ? [] : [new Map<number, unknown>([[2, T0 + 2 * S], [7, [new Map<number, unknown>([[1, 5], [2, id(9)], [3, l.get(1)], [4, l.get(2)], [5, 0], [6, l.get(4)]])]]])]),
   new Map<number, unknown>([[2, T0 + off * S], [7, [new Map<number, unknown>([[1, 6], [2, id(9)]])]]])]]])]]);
 
-test('who plays is read from a bundle\'s public links, as the live page reads a record\'s', () => {
-  assert.deepEqual(playersIn(bundle(false)), [[T0 + 2 * S, name(THING), [name(SOUL)]], [T0 + 6 * S, name(THING), []]]);
-  assert.deepEqual(playersIn(bundle(true)), [[0, name(THING), [name(SOUL)]], [T0 + 6 * S, name(THING), []]]);
-  for (const l of [link('eden:listener@1'), link('souls:player@1'), link('eden:player@1', new Map([[1, 2]]))]) assert.deepEqual(playersIn(bundle(true, 6, l)), []);
-  assert.deepEqual(publicLinks([[null, 'eden:player@1', id(SOUL), everyone]], nativeId), [['eden:player', name(SOUL)]]);
-  const gone = bundle(true), change = ((gone.get(6) as Map<number, unknown[]>).get(8)![0] as Map<number, unknown[]>).get(7)![0] as Map<number, unknown>; change.set(1, 2); change.set(2, id(SOUL));
-  assert.deepEqual(playersIn(gone), [[0, name(THING), [name(SOUL)]], [T0 + 6 * S, name(THING), []]], 'a player taken away');
-  assert.deepEqual([playersIn(null), playersIn(new Map())], [[], []]);
+/** The links of the thing alone, over a bundle. */
+const ofThing = (b: unknown) => linksIn(b).filter(([, node]) => node === name(THING)).map(([at, , l]) => [at, l]);
+
+test('a kind\'s own links are read from a bundle\'s public ones, at both ends, as the live page reads a record\'s', () => {
+  const plays = [['eden:player', name(SOUL)]];
+  assert.deepEqual(ofThing(bundle(false)), [[T0 + 2 * S, plays], [T0 + 6 * S, []]]);
+  assert.deepEqual(ofThing(bundle(true)), [[0, plays], [T0 + 6 * S, []]]);
+  assert.deepEqual(linksIn(bundle(true)).filter(([, node]) => node === name(SOUL)), [[0, name(SOUL), [['eden:player', name(THING)]]], [T0 + 6 * S, name(SOUL), []]], 'the other end');
+  for (const l of [link('souls:player@1'), link('souls:member@1'), link('eden:player@1', new Map([[1, 2]]))]) assert.deepEqual(linksIn(bundle(true, 6, l)), [], 'the world\'s own, and one not for everyone');
+  assert.deepEqual(publicLinks([[null, 'eden:player@1', id(SOUL), everyone]], nativeId), plays);
+  for (const end of [SOUL, THING]) {
+    const gone = bundle(true), change = ((gone.get(6) as Map<number, unknown[]>).get(8)![0] as Map<number, unknown[]>).get(7)![0] as Map<number, unknown>; change.set(1, 2); change.set(2, id(end));
+    assert.deepEqual(ofThing(gone), [[0, plays], [T0 + 6 * S, []]], 'one end taken away');
+  }
+  assert.deepEqual([linksIn(null), linksIn(new Map())], [[], []]);
 });
 
 /** A look back over the ten seconds of a bundle in which the music begins at 2 s and never says that it stops. */
@@ -137,7 +144,7 @@ async function past(written: boolean) {
   (globalThis as { location?: unknown }).location ??= { href: 'http://fixture.invalid/w/history/' };
   const nodes = [nodeRec(raw(PLACE, 'souls:place@1', null, [0, 0, 0])), body(), nodeRec(thing('eden:drum_kit@1', written ? 'calm' : 'silent'))];
   const told = written ? [] : [{ at: T0 + 2 * S, nodes: [nodeRec(thing('eden:drum_kit@1', 'calm'))], removed: [], samples: [] }];
-  const with_ = withPlayers(playersIn(bundle(written)), T0, nodes, told, (at, list) => ({ at, nodes: list, removed: [], samples: [] }));
+  const with_ = withLinks(linksIn(bundle(written)), T0, nodes, told, (at, list) => ({ at, nodes: list, removed: [], samples: [] }));
   const w = { onmessage: null as null | ((e: MessageEvent) => void), postMessage(m: { seq: number; at: number }) {
     const s: Seeked = { seq: m.seq, at: m.at, start: T0, length: 10 * S, next: null, nodes: with_.nodes, samples: [], timeline: { from: T0, transitions: with_.transitions } };
     queueMicrotask(() => w.onmessage?.({ data: { t: 'seeked', s } } as MessageEvent));

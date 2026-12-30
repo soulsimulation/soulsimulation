@@ -1,6 +1,7 @@
 import type { Hug } from './hug-pose.ts';
 import type { Work } from './at-work.ts';
 import type { Alongside } from './hanging.ts';
+import type { PlayedHands } from './played-hands.ts';
 import * as THREE from 'three';
 import { FLUTE_FADE, PIANO_FADE, PIANO_STEP, drumHands, pianoHands, pianoLanes, voiceAt, type Accompanist } from './piano-score.ts';
 import {gameContact,type RecordedGame} from './recorded-games.ts';
@@ -160,7 +161,7 @@ export const PIANO_KEY_HEIGHT = .805;
 /** #12026: the middle of the keys whoever plays has before it, m from its ground point (how far ahead, how high, how far to its right, looked at
  *  square to the keys), how many times its kind's size the thing is, and how far square is to the right of the way the body faces, radians: as the
  *  world says it (takes.ts `playedAt`), else the usual ones, from their bench. */
-export type PlayedAt=readonly [number,number,number,number,number];
+export type PlayedAt=readonly [number,number,number,number,number,/** #12041: or where each hand goes, where the thing's entry says that */PlayedHands?];
 const USUAL:PlayedAt=[.55,.78,0,1,0];
 /** Who stands at keys lower than this, m, bends to them: from there down the arms alone are too short. */
 const STANDS_TO=.8;
@@ -168,6 +169,9 @@ const STANDS_TO=.8;
 const KEYS_OVER=PIANO_KEY_HEIGHT-USUAL[1],PALM_SHORT=.13,KEYS_ASIDE=.6;
 /** Ease free piano arms in/out on recorded activity age; explicit engine hand targets still win. */
 export { PIANO_FADE };
+/** #12041: the hands on a thing whose entry says where they go (played-hands.ts), fetched as somebody plays one. */
+let playedFrame:typeof import('./played-hands.ts').playedFrame|undefined,playedAsked:Promise<void>|undefined;
+export const playedReady=():Promise<void>=>playedAsked??=import('./played-hands.ts').then((m)=>{playedFrame=m.playedFrame;},()=>{});
 
 /** One hand goal relative to that arm's shoulder: [forward, outward (+ away from the body midline), up] metres. */
 export type HandGoal = readonly [number, number, number];
@@ -180,6 +184,9 @@ export type ActivityFrame = {
   /** Piano contact plane and per-hand lift above it, from the shared audible score. */
   piano?:{height:number;lift:[number,number];weight:number;at:PlayedAt};
   flute?:{weight:number};
+  /** #12041: whether the left and the right hand has a stick; and where the neck and the strings of what lies across the body are, m from its ground
+   *  point (ahead, to its right, up), and how many times its usual size that is. */
+  sticks?:readonly [boolean,boolean];across?:{neck:HandGoal;body:HandGoal;size:number};
   /** #2197: 0–1, how far the right hand has brought the food up to this rig's own mouth (humans.ts places it from the head). */
   mouth?: number;
   /** Where the hands of one at work are about the point the world names (at-work.ts); without a point they are where `hands` has them. */
@@ -348,6 +355,7 @@ function frameOf(activity: string, base: string, seconds: number, id: string, op
   if (keys) return keyed(f, keys, since);
   if (own || CLIPPED.has(activity)) return f;
   const down = seated ? -0.36 : -0.34;
+  if(opts.playedAt?.[5]&&(activity==='play-music'||activity==='play-piano')){if(playedFrame)return playedFrame(f,opts.playedAt[5],opts.playedAt[3],{seated,seconds,t,id:opts.actorId??id,since:opts.since,released:opts.released,priorAge:opts.priorAge});void playedReady();opts={...opts,playedAt:undefined};}
   if(opts.game&&['play-frisbee','play-petanque','play-volleyball'].includes(activity)){
     const g=opts.game,shownTick=opts.gameTick??0,tick=g.releaseFrameTick??shownTick,dt=opts.gameDt??.05;
     f.feetOut=g.flightPolicy==='clear-v1'?.12*gameArmBlend(g,shownTick,dt):.12;
