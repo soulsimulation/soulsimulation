@@ -76,7 +76,7 @@ export function useV2Souls(stream: string, worldId: string | undefined): Souls {
       .then(value => { if (!stopped && value) kinds.appearances(value.rows); })
       .catch(error => console.warn('v2 canonical appearance:', error));
     setBuildNodes(() => kinds.seen); // 0.133 item 6: the creator panel's Build places, moves and removes from what the stream shows
-    const found = new WorldFound(); setBuildFound(() => found.found); // #8060: a fresh build is one after the world as found
+    const found = new WorldFound(); setBuildFound(found); // #8060: a fresh build is one after the world as found
     // K1 (0.135): a carried load moves with its carry's samples; construction parts draw from their own entries
     // W2: every content kind's bounds, for a placed thing no library def draws (stream-scene.ts entryLooks)
     const looks = entryLooks(KIND_BOUNDS, KIND_PLANS);

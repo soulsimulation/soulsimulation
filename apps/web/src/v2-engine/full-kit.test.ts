@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { kindDef } from './creator-kinds.ts';
-import { drawnFull, fullKit } from './full-kit.ts';
+import { drawnFull, fullKit, plainOutline } from './full-kit.ts';
 import { solidsDef } from './source/stream-scene.ts';
 import { ownLights, saidLights, shines } from './own-lights.ts';
 import { buildKit } from '../gen-mesh/kit.mesh.ts';
@@ -117,4 +117,27 @@ test('two shapes of one part that name two pivots are drawn in the full look, ab
   const leaf = (x: number) => ({ kind: 'cyl', at: [x, 500, 0], r: 200, h: 100, role: 'lid', pivot: [x, 500, 0] });
   const d = args(looked({ shapes: [leaf(-300), leaf(300), { kind: 'extrude', at: [0, 0, 0], polygon: [[-400, -400], [400, -400], [0, 400]], h: 100, holes: [[[-50, -200], [50, -200], [0, -100]]] }] }));
   assert.equal(d.v, 2); assert.deepEqual(d.shapes.map((s: { pivot?: number[] }) => s.pivot), [[-0.3, 0.5, 0], undefined, undefined]);
+});
+test('#12100: a ring drawn in one line, or a first point said twice, does not put a whole thing back to the old look', () => {
+  const round = (r: number, n = 12, from = 0): [number, number][] => Array.from({ length: n }, (_, i) => [r * Math.cos(from + (i * 2 * Math.PI) / n), r * Math.sin(from + (i * 2 * Math.PI) / n)]);
+  const out = round(0.23), hole = round(0.12), ring = [...out, out[0], hole[0], ...hole.slice(1).reverse(), hole[0]];
+  // wherever the line begins: on the outside, at the cut, or inside the hole
+  for (const k of [0, 1, 7, 12, 13, 14, 20, 25]) {
+    const cut = plainOutline([...ring.slice(k), ...ring.slice(0, k)]);
+    assert.equal(cut.polygon.length, 12, `from ${k}`); assert.equal(cut.holes.length, 1); assert.equal(cut.holes[0].length, 12);
+    assert.ok(cut.polygon.every((p) => Math.hypot(...p) > 0.2) && cut.holes[0].every((p) => Math.hypot(...p) < 0.13));
+  }
+  assert.deepEqual(plainOutline([[0, 0], [1, 0], [1, 1], [0, 0]]), { polygon: [[0, 0], [1, 0], [1, 1]], holes: [] });
+  const a = fullKit({ shapes: [{ kind: 'extrude', at: [0, 1, 0], h: 0.05, polygon: ring, color: '#d9a441', glow: 0.1 }, { kind: 'extrude', at: [0, 2, 0], h: 0.1, polygon: [[0, 0], [1, 0], [1, 1], [0, 0]] }] }) as { v?: number; shapes: { holes?: unknown[] }[] };
+  assert.equal(a.v, 2); assert.equal(a.shapes[0].holes?.length, 1); assert.equal(a.shapes[1].holes, undefined);
+  // a line that truly crosses itself is no outline: that thing keeps the old look
+  const eight = { shapes: [{ kind: 'extrude', at: [0, 1, 0], h: 0.1, polygon: [[0, 0], [1, 1], [1, 0], [0, 1]] }] }; assert.equal(fullKit(eight), eight);
+});
+test('#12100: in the old look a lit eye does not make the whole moving body shine', () => {
+  const body = { kind: 'sphere', at: [0, 1, 0], r: 1, color: '#2f78b0', role: 'wheel' }, eye = { kind: 'sphere', at: [0.9, 1.2, 0], r: 0.1, color: '#ffcc66', role: 'wheel', glow: 0.6 };
+  const lit = (m: THREE.Mesh) => (m.material as THREE.MeshStandardMaterial).emissiveIntensity > 0 && (m.material as THREE.MeshStandardMaterial).emissive.getHex() > 0;
+  const two = meshes({ v: 1, shapes: [body, eye] }); assert.equal(two.length, 2);
+  assert.deepEqual(two.map((m) => [lit(m), m.geometry.boundingSphere ?? (m.geometry.computeBoundingSphere(), m.geometry.boundingSphere!)].map((x) => (typeof x === 'boolean' ? x : (x as THREE.Sphere).radius < 0.5))), [[true, true], [false, false]]);
+  // one paint, one mesh, as before, where all of it glows or none does; a flame and a screen stay whole
+  for (const all of [[body, body], [eye, eye], [{ ...body, role: 'flame' }, { ...eye, role: 'flame' }], [{ ...body, role: 'screen' }, { ...eye, role: 'screen' }]]) assert.equal(meshes({ v: 1, shapes: all }).length, 1);
 });
