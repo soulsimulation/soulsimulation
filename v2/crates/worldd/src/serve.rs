@@ -1469,9 +1469,8 @@ fn project_resting(built: &Built, live: &mut Replica, entries: &[(String, Json)]
     )
     .with_laid(&built.laid);
     let at = (live.tree(), &built.header, 0);
-    let mut geometry =
-        worldd::decks::at_start(&engine, at, Some(&built.catalogue), &built.judged)
-            .map_err(refusal)?;
+    let mut geometry = worldd::decks::at_start(&engine, at, Some(&built.catalogue), &built.judged)
+        .map_err(refusal)?;
     for (offset, effect) in geometry.iter_mut().enumerate() {
         effect.envelope.sequence = live.version() + offset as u64;
     }

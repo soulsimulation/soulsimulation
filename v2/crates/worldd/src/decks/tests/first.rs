@@ -172,15 +172,27 @@ fn in_a_garden(up: i32) {
         assert!(w.boxes(id).is_some() && w.mark(id).is_none());
     }
     assert!(w.way(OUTSIDE, MIDDLE).is_ok() && w.way(MIDDLE, OUTSIDE).is_ok());
-    assert_eq!((w.begin(), w.looks), (0, 0), "nothing new, and nothing looked at");
+    assert_eq!(
+        (w.begin(), w.looks),
+        (0, 0),
+        "nothing new, and nothing looked at"
+    );
     assert_eq!(w.running(), [], "a take somewhere else");
     // Another gap, on the other side.
     let gaps = line(&[[4_000, 2_000], [20_000, 2_000]]);
     w.set(ring, F_OPENINGS, gaps).unwrap();
     assert_eq!(w.running(), [], "not while the world runs");
-    assert_eq!((w.begin(), w.looks), (0, 0), "nor while nothing else gets a first box");
+    assert_eq!(
+        (w.begin(), w.looks),
+        (0, 0),
+        "nor while nothing else gets a first box"
+    );
     let other = w.old_one(&clipped, [-80_000, 56_000]);
-    assert_eq!(w.begin(), 3, "the other's box, its own, and its mark taken off");
+    assert_eq!(
+        w.begin(),
+        3,
+        "the other's box, its own, and its mark taken off"
+    );
     assert!(w.boxes(other).is_some());
     assert_eq!(w.mark(across), Some(int(0)));
     assert_eq!(w.boxes(across).unwrap().len(), 1);

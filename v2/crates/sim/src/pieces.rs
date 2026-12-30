@@ -84,7 +84,10 @@ mod tests {
         let on = || std::thread::current().id();
         let ask = || each(&all, |n| (n * n, on()));
         let (alone, spread) = (ask(), spread(4, ask));
-        assert!(alone.iter().all(|a| a.1 == on()), "an edit's are its own thread's");
+        assert!(
+            alone.iter().all(|a| a.1 == on()),
+            "an edit's are its own thread's"
+        );
         assert!(spread.iter().all(|a| a.1 != on()));
         let of = |v: &[(u64, _)]| v.iter().map(|a| a.0).collect::<Vec<_>>();
         assert_eq!(of(&alone), of(&spread));
