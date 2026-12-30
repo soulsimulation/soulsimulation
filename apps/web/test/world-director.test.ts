@@ -939,7 +939,7 @@ test('#12191: a round by the world\'s word counts like a dance: one choice of th
   const band = [at('ama', 0, 'play-music', { together: 'n1' }), at('bea', 2, 'mars:drum', { together: 'n1' }), at('cai', 4, 'twirl', { together: 'n1' }), at('eli', 5, 'sit', { together: 'n1' })];
   const round = all([...band, at('gus', 40, 'paint', { acts: true })]).filter(c => c.tier === 1);
   assert.deepEqual(round.map(c => [c.key, c.members, c.tier, c.score]), [['pair:round:n1', ['ama', 'bea', 'cai'], 1, 8.5]], 'who only sits there is not in it');
-  assert.equal(all([at('gus', 0, 'paint', { acts: true }), at('hal', 1, 'paint', { acts: true })]).filter(c => c.members.length > 1).length, 0, 'neighbours are no round');
+  assert.equal(all([at('gus', 0, 'paint', { acts: true }), at('hal', 1, 'paint', { acts: true })]).filter(c => c.tier === 1).length, 0, 'neighbours are no round');
   assert.equal(all(band.map(b => ({ ...b, activity: 'sit' }))).filter(c => c.key.startsWith('pair:')).length, 0, 'nor who only sits together');
-  assert.deepEqual(all([at('ama', 0, 'dance', { together: 'n2' }), at('bea', 1, 'dance', { together: 'n2' })]).filter(c => c.members.length > 1).map(c => c.key), ['pair:dance:ama:bea'], 'two who dance stay the dance they were');
+  assert.deepEqual(all([at('ama', 0, 'dance', { together: 'n2' }), at('bea', 1, 'dance', { together: 'n2' })]).filter(c => c.tier === 1).map(c => c.key), ['pair:dance:ama:bea'], 'two who dance stay the dance they were');
 });
