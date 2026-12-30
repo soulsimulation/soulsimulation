@@ -87,21 +87,33 @@ export function worldArrivalPose(layer: ArrivalLayer, aspect: number): WorldArri
 }
 
 type Named = ReturnType<typeof godTourViews>;
-let home: { model: object; key: string; at: number; steps: Generator<void, HeartView[] | null> | null; views: Named } | null = null;
-const HOME_STEP_MS = 100, HOME_ANEW_MS = 300_000;
-/** #12120: the views Broadcast has of a world by itself. The named ones (`named`); where nothing is named, and Souls live in one part of it and not in another, those of
- *  the part they live in (heart.ts `homeViews`), or Broadcast makes views of every settlement alike. Asked on each frame: one view is looked for every HOME_STEP_MS, and until all are
- *  there, there is none; a world that changed is looked at anew after HOME_ANEW_MS at the soonest, and keeps its views meanwhile. */
-export function viewsAtHome(layer: ArrivalLayer & { active?: boolean }, named: Named, now = performance.now()): Named {
-  const m = (layer as unknown as { model?: (Model & object) | null }).model, piece = heartPiece(); if (named.length || !m || !piece || layer.active === false) return named;
-  const key = `${m.editSeq ?? ''}:${m.entities.size}`;
-  try {
-  if (home?.model !== m || !home.steps && home.key !== key && now - home.at >= HOME_ANEW_MS) {
-    const first = home?.model !== m; home = { model: m, key, at: now, steps: null, views: first ? named : home!.views };
-    home.steps = piece.homeViews(seenIn(layer, first && last?.model === m ? last.stands : piece.standsOf(m), m, piece, first ? livesAt(layer) : layer.souls?.() ?? [], 16 / 9));
-  } else if (home.steps && now - home.at >= HOME_STEP_MS) {
-    home.at = now; const step = home.steps.next(); if (step.done) { home.steps = null; home.views = step.value ?? named; }
+type Looked = ArrivalLayer & { active?: boolean };
+type Piece = NonNullable<ReturnType<typeof heartPiece>>;
+/** Views looked for a step at a time, one every STEP_MS: none until all are there; a world that changed (`key`) is looked at anew after `anew` ms at the soonest, and keeps its views meanwhile. */
+class Finder {
+  private had: { model: object; key: string; at: number; steps: Generator<void, HeartView[] | null> | null; views: readonly HeartView[] } | null = null;
+  constructor(private readonly anew: number, private readonly begin: (i: HeartIn, piece: Piece, lights: readonly (readonly unknown[])[]) => Generator<void, HeartView[] | null>) {}
+  of(layer: Looked, lights: readonly (readonly unknown[])[], now: number): readonly HeartView[] {
+    const m = (layer as unknown as { model?: (Model & object) | null }).model, piece = heartPiece(); if (!m || !piece || layer.active === false) return [];
+    const key = `${m.editSeq ?? ''}:${m.entities.size}:${lights.length}`, first = this.had?.model !== m; let h = this.had;
+    try {
+      if (!h || first || !h.steps && h.key !== key && now - h.at >= this.anew) {
+        h = this.had = { model: m, key, at: now, steps: null, views: first ? [] : h!.views };
+        h.steps = this.begin(seenIn(layer, first && last?.model === m ? last.stands : piece.standsOf(m), m, piece, first ? livesAt(layer) : layer.souls?.() ?? [], 16 / 9), piece, lights);
+      } else if (h.steps && now - h.at >= STEP_MS) { h.at = now; const step = h.steps.next(); if (step.done) { h.steps = null; h.views = step.value ?? []; } }
+    } catch (e) { console.warn('views of a world', e); if (h) h.steps = null; }
+    return h?.views ?? [];
   }
-  } catch (e) { console.warn('views at home', e); if (home) home.steps = null; }
-  return home?.views ?? named;
+}
+const STEP_MS = 100, HOME_ANEW_MS = 300_000, LIT_ANEW_MS = 60_000, SIGHTS_LEAST = 3, NIGHT = .2, DARK: readonly (readonly unknown[])[] = [];
+const home = new Finder(HOME_ANEW_MS, (i, piece) => piece.homeViews(i)), lit = new Finder(LIT_ANEW_MS, (i, piece, lights) => piece.litViews(i, lights));
+let joined: { a: readonly HeartView[] | Named; b: readonly HeartView[]; views: Named } | null = null;
+/** #12120, #12119: the views Broadcast has of a world by itself, asked on each frame. The named ones (`named`); where nothing is named, and Souls live in one part of it and not in
+ *  another, those of the part they live in (heart.ts `homeViews`), or Broadcast makes views of every settlement alike. At night the places with light come with them (`litViews`; `lights` as
+ *  world-env.ts lists them): in a world with no other view only where there are some, or Broadcast's own overview would go for a single lamp. */
+export function viewsAtHome(layer: Looked, named: Named, daylight: number | null = null, lights: readonly (readonly unknown[])[] = DARK, now = performance.now()): Named {
+  const found = named.length ? named : home.of(layer, DARK, now), a = found.length ? found : named, b = daylight !== null && daylight < NIGHT && lights.length ? lit.of(layer, lights, now) : [];
+  if (!b.length || !a.length && b.length < SIGHTS_LEAST) return a as Named;
+  if (joined?.a !== a || joined.b !== b) joined = { a, b, views: [...a, ...b] };
+  return joined.views;
 }

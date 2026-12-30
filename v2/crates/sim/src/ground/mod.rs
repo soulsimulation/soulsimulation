@@ -640,7 +640,7 @@ fn box_on(
 }
 
 /// The open ground's height under the middle of box `b`, µm.
-fn under(b: &Solid, terrain: Option<&Terrain>) -> i64 {
+pub(crate) fn under(b: &Solid, terrain: Option<&Terrain>) -> i64 {
     let (x, z) = b
         .ring
         .iter()

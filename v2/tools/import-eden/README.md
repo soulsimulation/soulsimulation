@@ -1,6 +1,6 @@
 # import-eden
 
-Engine v2 N1 (#2649): Eden 2026's built content as a tree of nodes and links (K2's `replica::tree`), for the walkers of
+Engine v2 N1 (#2649): Eden's built content as a tree of nodes and links (K2's `replica::tree`), for the walkers of
 win 1 and the named places of win 3. Two steps, both run by hand:
 
 1. **Export** (TypeScript, `export/export.ts`), from the repository root:
@@ -132,5 +132,5 @@ place, standing on it, and the load prints it under "left out of a full slot" wi
 has one slot of that kind (a desk's, a table's or a counter's top, a building's roof). The 8 on a top stay on it
 where they were. The 21 on a roof are put on the roof's floor by C27 below, like the thing that holds the slot.
 
-Tests: `cargo test -p import-eden` runs a small world written in the test. The Eden 2026 test needs the exported file:
+Tests: `cargo test -p import-eden` runs a small world written in the test. The Eden test needs the exported file:
 `cargo test -p import-eden --release -- --ignored --nocapture`.

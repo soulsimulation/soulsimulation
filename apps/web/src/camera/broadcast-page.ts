@@ -14,7 +14,7 @@ import { NewFollow, groupsIn, nodeFor, type Entity, type PlanFrame } from './fol
 import { freshOpening, inView, Programme, Trajectories, type Beat, type ProgrammeChoice } from './broadcast-programme.ts';
 import type { Beat as Step, Lens, Scale, Sequences } from './broadcast-sequences.ts';
 import { bustInView, Moves, onScreen, want, type MoveIn, type MoveKind, SHARES } from './broadcast-moves.ts';
-import { INTERIOR, sizeFor, spanLens } from './interior.ts';
+import { INTERIOR, sizeFor, spanLens } from './interior-numbers.ts';
 import { stories, type Story } from './broadcast-interest.ts';
 import type { Events, EventBody } from './broadcast-events.ts';
 import { loadAlone } from '../quietly.ts';
@@ -68,7 +68,7 @@ export class BroadcastStage {
 
   /** `sequences` (#6509, unless `?shots=timetable`): a choice is covered by sequences of scales and moves
    *  (broadcast-sequences.ts), not the programme's timetable. */
-  constructor(seed: number, sequences?: Sequences) { this.traj = new Trajectories(seed); this.programme = sequences ?? new Programme(seed); this.moves = sequences?.lens() ?? new Moves(); this.follow.interior.sides = sequences?.sides ?? null; this.follow.interior.plans.lately = sequences?.places ?? null; }
+  constructor(seed: number, sequences?: Sequences) { this.traj = new Trajectories(seed); this.programme = sequences ?? new Programme(seed); this.moves = sequences?.lens() ?? new Moves(); this.follow.indoors((it) => { it.sides = sequences?.sides ?? null; it.plans.lately = sequences?.places ?? null; }); }
   /** #6507: the choice the last beat filmed. */
   private shownKey: string | null = null;
   /** #6510: the choice whose close beat was filmed (a close, or the closing wide), while it stays on screen. */
@@ -246,7 +246,7 @@ export class BroadcastStage {
     const at = ids.flatMap((id) => { const e = f.entities[id]; return e?.p ? [e.activity === ASLEEP ? [e.p[0], e.p[1] - HUDDLED, e.p[2]] : e.p] : []; });
     // #11164: a place in a room taken because somebody sat down right by the lens shows that Soul too, while both
     // fit: until the next cut, for the lens stands till then, so a close asked meanwhile is a medium of the two
-    const near = this.follow.interior.beside; this.follow.interior.beside = null;
+    const rooms = this.follow.interior, near = rooms?.beside; if (rooms) rooms.beside = null;
     if (out.cut || b.kind === 'scene' || this.with?.lead !== b.lead) {
       const id = near && b.kind !== 'scene' ? Object.keys(f.entities).find((x) => x !== b.lead && Math.hypot(f.entities[x]!.p[0] - near[0], f.entities[x]!.p[1] - near[1], f.entities[x]!.p[2] - near[2]) < 0.3) : undefined;
       this.with = id ? { id, lead: b.lead } : null;

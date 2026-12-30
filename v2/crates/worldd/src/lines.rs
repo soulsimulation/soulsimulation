@@ -427,6 +427,19 @@ impl Under {
         self.goings().flat_map(|(g, _)| laps(g, span)).collect()
     }
 
+    /// The same as walkers keep off it, each with how much farther than from that one alone, µm (#12047). Between two stops
+    /// that is as far as from the widest of them: whoever let a narrow one by would else stand in the way of a wider one
+    /// behind it, and each would wait for the other. At a stop it is nothing: there they step up to each to get on.
+    fn kept_off(&self, span: [Micros; 2]) -> Vec<(Swept, i64)> {
+        let wide = |going: &Moving| going.make.half[0];
+        let widest = self.goings().map(|(g, _)| wide(g)).max().unwrap_or(0);
+        let between = self.stand(span[0]).is_none();
+        let more = |going: &Moving| if between { widest - wide(going) } else { 0 };
+        self.goings()
+            .flat_map(|(g, _)| laps(g, span).into_iter().map(move |(_, s)| (s, more(g))))
+            .collect()
+    }
+
     /// The first thing in its way in a span of its course's own time, beyond the stop it stands at, and by when of that
     /// time it has to stand.
     fn first(&self, [from, to]: [Micros; 2], met: &dyn Fn(&Swept) -> Met) -> Option<(Micros, Id)> {
@@ -1340,6 +1353,29 @@ impl Lines {
                     .map(move |(_, s)| (id, s))
             })
             .collect()
+    }
+
+    /// The ground each one with somebody near has booked at `at`, as walkers keep off it: with how much farther than from
+    /// that one alone, µm ([`Under::kept_off`]).
+    pub(crate) fn kept_off(&self, at: Micros) -> Vec<(Id, Swept, i64)> {
+        let near = self.under_way().filter(|(_, u)| u.near);
+        near.flat_map(|(id, u)| {
+            let ways = u.kept_off(u.going.span(at));
+            ways.into_iter().map(move |(s, more)| (id, s, more))
+        })
+        .collect()
+    }
+
+    /// The ground the line of `thing` goes over next at full speed, as walkers keep off it, and whether it stands before
+    /// that for somebody or something. None at a stop, and where it runs no line.
+    pub(crate) fn wants(&self, thing: Id, at: Micros) -> Option<(bool, Vec<(Swept, i64)>)> {
+        let u = self.kept.get(&thing)?.under.as_ref()?;
+        let phase = u.going.span(at)[0];
+        if u.line.waiting.is_some() || u.stand(phase).is_some() {
+            return None;
+        }
+        let stands = u.held.is_some() && u.stood().is_some_and(|stood| at >= stood);
+        Some((stands, u.kept_off(u.going.wants(phase))))
     }
 
     /// The place `thing` is driven from, where nobody drives it now; none of one that goes by itself, or runs no line.
