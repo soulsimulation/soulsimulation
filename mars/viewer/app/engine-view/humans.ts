@@ -1576,10 +1576,11 @@ export class HumanViews {
     }
     // #12132: whoever stands and turns steps round, whatever else it does (turn-steps.ts); not where the world or an act has the feet
     const stands = freeBody && !seatClip && sitW <= 0 && pz.kneel <= 1e-4 && !gait && !runFallback && !water && !waterFrom && !lib.water && !expression && !lib.posture && !lib.still && lib.rise === undefined && !clipBody && !pn?.flat && !pn?.tilt
-      && !act?.lying && !act?.ride && !act?.pitch && !act?.hop && !act?.feetOut && v.speed < .05 && !GAIT_ACTS.has(v.activity) && v.legs.length === 2;
+      && !act?.lying && !act?.ride && !act?.pitch && !act?.hop && !act?.feetOut && v.speed < .05 && !GAIT_ACTS.has(v.activity) && v.legs.length === 2
+      && !(this.viewer && this.viewer.eye.distanceTo(h.position) >= this.viewer.nearM); // (small in the picture, where it is not posed every draw either: it turns without steps)
     if (stands || v.steps) {
       const { state, off, lift } = stepRound(v.steps, yaw, tSec, stands, v.legs.map((l) => l.side)); v.steps = state;
-      if (off.some(Math.abs) || lift.some(Math.abs)) { h.updateMatrixWorld(true); placeSteps(v.legs, v.ankle, h, off, lift); }
+      if (off.some(Math.abs) || lift.some(Math.abs)) placeSteps(v.legs, v.ankle, h, off, lift);
     }
     // Free upright clips/overlays share ground support. Dedicated owners and authored
     // kneeling/floor layouts retain their contacts; aimed partners alone do not own one.

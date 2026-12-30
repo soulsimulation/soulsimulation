@@ -12,7 +12,7 @@ import { HumanoidKit } from '../src/humanoid/compose.ts';
 const files = process.env.HUMANOID_DIR ? new URL(`file://${process.env.HUMANOID_DIR}/`) : new URL('../../../mars/viewer/public/modular/humanoid/', import.meta.url);
 const kit = new HumanoidKit(new GLTFLoader(), '/', async (url) => { const b = readFileSync(new URL(url.slice(1), files)); return b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength) as ArrayBuffer; });
 await keysReady();
-const RAD = Math.PI / 180, BEGINS = .3;
+const RAD = Math.PI / 180, BEGINS = .3, masc = await kit.template({ frame: 'masc', height: 1.8 } as never);
 /** The world's turn as the page draws it: half a turn in 0.6 s, eased (takes.ts). */
 const heading = (deg: number, t: number) => { if (!deg) return 0; const u = Math.min(1, Math.max(0, (t - BEGINS) / (Math.abs(deg) / 180 * .6))); return deg * RAD * u * u * (3 - 2 * u); };
 type Picture = { t: number; feet: THREE.Vector3[]; toes: THREE.Vector3[]; hips: THREE.Vector3; yaw: number };
@@ -78,6 +78,16 @@ test('a body that stops standing free in the middle of a step, for good or for a
 test('a time that jumps or goes back begins anew, with the feet where the pose has them', () => {
   let s: TurnSteps | undefined; for (let k = 0; k <= 32; k++) s = stepRound(s, heading(180, k / 60), k / 60, true, [1, -1]).state;
   for (const t of [.1, 5]) assert.deepEqual(stepRound(s, 1, t, true, [1, -1]).off, [0, 0]);
+});
+
+test('small in the picture it turns without steps, by the measure that poses it less often (`nearM`); nearer it steps', () => {
+  for (const [away, steps] of [[39, true], [41, false]] as const) {
+    const people = new HumanViews(); people.setTemplates([masc]); const eye = new THREE.PerspectiveCamera(40, 1, .1, 200); eye.position.set(away, 0, 0); eye.lookAt(0, 0, 0); eye.updateMatrixWorld();
+    people.viewer = { eye: eye.position, frustum: new THREE.Frustum().setFromProjectionMatrix(new THREE.Matrix4().multiplyMatrices(eye.projectionMatrix, eye.matrixWorldInverse)), nearM: 40, farM: 90 }; let lifted = 0;
+    for (let k = 0; k <= 72; k++) { const t = k / 60; people.setFrame([{ id: 'a', p: [0, 0, 0], yaw: heading(180, t), walk: 0, walkDist: 0, activity: 'idle', activityAge: 10 + t } as SampledHuman], t); people.render(1);
+      const v = (people as unknown as { views: Map<string, { steps?: TurnSteps }> }).views.get('a')!; lifted = Math.max(lifted, ...v.steps?.lift ?? [0]); }
+    assert.equal(lifted > .03, steps, `${away} m away`);
+  }
 });
 
 test('sixty bodies turning at once: what the steps cost', async (ctx) => {
