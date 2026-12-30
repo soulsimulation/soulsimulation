@@ -1185,10 +1185,10 @@ export class WorldEntityLayer {
   near(x:number,z:number){const c=this.ring?.centre;return !c||Math.hypot(x-c.x,z-c.z)<=this.ring!.inner;}
   /** It comes on a stand of its own, and only the stand enters and leaves the scene: what a builder lets go of when its picture
    *  is `removed` (a loaded model, a fire, a tube) stays until the picture itself is let go of, shown before or not. */
-  pictureThen({e,defs}:{e:Entity;defs:StoredDef[]}):Made|null{
+  pictureThen({e,defs,before}:{e:Entity;defs:StoredDef[];before?:{state:Record<string,unknown>;since:number}}):Made|null{
     const m=this.model;if(!m)return null;
     for(const d of defs)if(!m.defs.has(d.ref)){m.defs.set('sha:'+d.hash,d);m.defs.set(d.ref,d);}
-    const def=m.resolvedDef(e.def),object=def&&this.build(e,def,true);if(!object)return null;
+    const def=m.resolvedDef(e.def),then=before&&{prev:before.state,since:before.since,place:[] as((us:number)=>void)[]},object=def&&this.build(e,def,{preview:true,...(then?{then}:{})});if(!object)return null;
     if(e.s!==undefined)object.scale.setScalar(e.s);
     // what `draw` adds by a thing's state: running water, plants, and each frame its glow, its flame and what turns while it runs
     {const jets=waterJets(def as never,e.state,e.params??{});if(jets)object.add(jets);}
@@ -1201,7 +1201,7 @@ export class WorldEntityLayer {
     // what it gave off then, in puffs of its own time; only while the picture stands in the scene
     const gave=(def as GivesOffDef).gives_off?`then ${this.picturesThen++}`:null;if(gave)this.givesOff().put(gave,def as GivesOffDef,e.state,()=>{for(let o:THREE.Object3D|null=object;o;o=o.parent)if(o===this.thingsGroup)return object;return null;},object,e.id);
     const stand=new THREE.Group();stand.name=object.name;stand.userData.laid=!!meshFor(def)?.world;stand.add(object);
-    return{object:stand,...(step?{step}:{}),dispose:()=>{stand.removeFromParent();if(gave)this.givenOff?.drop(gave);disposeObject(object);
+    return{object:stand,...(step?{step}:{}),...(then?{at:(us:number)=>{for(const f of then.place)f(us);}}:{}),dispose:()=>{stand.removeFromParent();if(gave)this.givenOff?.drop(gave);disposeObject(object);
       if(!this.ring)object.traverse(o=>{const g=(o as THREE.Mesh).geometry;if(g)this.loose.add(g);});
       stand.remove(object);this.releaseGeometry(object);}};
   }
@@ -2551,14 +2551,14 @@ export class WorldEntityLayer {
   }
 
   /** One Object3D for an entity, from its def's mesh half (gen-mesh registry). Null when it has no picture (landforms, prefab roots, bodies). */
-  private build(e: Entity, def: StoredDef, preview = false): THREE.Object3D | null {
+  private build(e: Entity, def: StoredDef, past?: Pick<MeshCtx, 'preview' | 'then'>): THREE.Object3D | null {
     const builder = this.builderFor(e, def);
     if (!builder) return null;
     // #7047: a picture built in parts between tasks (partsReady) is taken as it was finished
     const fits = (q: Part | null | undefined): q is Part => !!q?.done && q.m === this.model && q.e === e, ahead = this.ahead.get(e.id), p = fits(ahead) && (ahead.laidOn === this.laidOn(e, builder) || this.rightHere(ahead.laidOn, e, builder)) ? ahead : fits(this.parts) ? this.parts : this.streamParts;
     let made: { obj: THREE.Object3D | null; error?: unknown } | null = null, ctx: MeshCtx;
     this.builtLaidOn = this.laidOn(e, builder);
-    if (fits(p)) { if (p === ahead) this.ahead.delete(e.id); else if (p === this.parts) this.parts = null; else this.streamParts = null; made = p; ctx = p.ctx; this.builtLaidOn = p.laidOn; } else ctx = { ...this.ctxFor(e, def), ...(preview ? { preview } : {}) };
+    if (fits(p)) { if (p === ahead) this.ahead.delete(e.id); else if (p === this.parts) this.parts = null; else this.streamParts = null; made = p; ctx = p.ctx; this.builtLaidOn = p.laidOn; } else ctx = { ...this.ctxFor(e, def), ...past };
     try { if (made?.error !== undefined) throw made.error; const obj = made ? made.obj : builder.build(ctx); if (obj) { obj.name ||= `entity ${e.name ?? e.id}`; obj.userData.entity ??= e.id; /* K4: a click on it names its entity (the camera follows one the takes carry) */ const k = builder.instanceKey?.(ctx); if (k) obj.userData.instanceKey = `${def.make.kind === 'gen' ? def.make.gen : def.make.kind}|${k}`; } return obj; } catch (err) { this.stats.lastError = `${def.ref}: ${String(err)}`; return null; }
   }
   /** The builder that draws a thing, or none (landforms, prefab roots, bodies; flags while they are switched off). */
