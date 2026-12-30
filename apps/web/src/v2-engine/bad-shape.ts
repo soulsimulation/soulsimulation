@@ -24,6 +24,13 @@ function why(e: unknown): string {
 }
 
 const said = new Set<string>();
+const unread = new Map<string, unknown>();
+/** #12109: a record gave no picture, or (`e` null) one after all. Nothing is said yet: a library kind needs none, one the
+ *  page doesn't know has the box of its solids. */
+export function noPicture(full: string, e: unknown): void { if (e === null) unread.delete(full); else unread.set(full, e); }
+/** Says once for each kind that things of it stand there and nothing is drawn of them, where its record is why. */
+export function tellNothing(full: string): void { if (unread.has(full)) tellBox(full, unread.get(full), true); }
+
 /** Says once for each kind that it is drawn as a box, or (`nothing`) not at all, and why. */
 export function tellBox(full: string, e: unknown, nothing = false): void {
   const kind = full.replace(/@.*$/, '');

@@ -70,5 +70,18 @@ test('a kind is drawn whatever the length of its name, and two whose long names 
   assert.equal(m.defs.size, 2, two.map((d) => d.ref).join());
   assert.equal(drawn(`${long}box`, BAD['too many shapes'] as object).got!.def.name.endsWith('-box'), true, 'its box has room for its name too');
   const none = quiet(() => kindDef(`mine:torn${at}`, new TextEncoder().encode('{torn')));
-  assert.equal(none.got, null); assert.match(none.said.join(), /^mine:torn is not drawn, its record cannot be read: ./);
+  assert.deepEqual([none.got, none.said], [null, []], 'its record alone says nothing yet');
+});
+
+test('#12109: a thing with nothing to draw is named, once for its kind; one the library or its solids draw is not, whatever its record', () => {
+  const k = new CreatorKinds((h) => `/v2/uploads/${h}`), layer = { seq: 1, model: { entities: new Map<string, { id: string }>(), defs: new Map<string, unknown>() } };
+  const kind = (id: string, name: string, entry: Uint8Array) => node(id, 'souls:kind', { defines: `${name}@bb`, entry }), none = new Uint8Array(0), torn = new TextEncoder().encode('{torn');
+  const { got, said } = quiet(() => {
+    k.apply([root, kind('k1', 'eden:birdbath', none), kind('k2', 'mine:lost', torn), kind('k3', 'mine:solid', none), kind('k4', 'mine:late', none), kind('k5', 'mine:unused', torn),
+      node('aa11.1', 'eden:birdbath@bb'), node('aa11.2', 'mine:lost@bb'), node('aa11.3', 'mine:lost@bb'), node('aa11.4', 'mine:solid@bb', { solids: [[0, 0, 300, 300, 0, 0, 900]] })], []);
+    k.apply([kind('k4', 'mine:late', bytes(GOOD)), node('aa11.5', 'mine:late@bb')], []);
+    return (k.next(layer, 2)?.diff.upserts ?? []) as { id: string }[];
+  });
+  assert.deepEqual(got.map((e) => e.id).sort(), ['aa11.1', 'aa11.4', 'aa11.5'].map(entityId).sort());
+  assert.equal(said.length, 1, said.join('\n')); assert.match(said[0], /^mine:lost is not drawn, its record cannot be read: ./);
 });
