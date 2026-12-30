@@ -93,7 +93,7 @@ function drops(n:number,kind:(i:number)=>number,seed=0):THREE.BufferGeometry{
 export class Rain{
  readonly lines:THREE.Mesh<THREE.BufferGeometry,THREE.ShaderMaterial>;
  readonly uniforms={uMotes:{value:new THREE.Vector4()},uRain:{value:new THREE.Vector4()},uCam:{value:new THREE.Vector3()},uWind:{value:new THREE.Vector3()},uEdenCoverMap:COVER_MAP,uEdenCoverA:COVER_A,uEdenCoverB:COVER_B};
- /** The drops further off, made when it first rains: a world without rain holds none of them. */
+ /** The drops further off, made when it first rains: a world without rain holds none of them, nor does a phone. */
  far:THREE.Mesh|null=null;
  private mesh(name:string,g:THREE.BufferGeometry,m:THREE.ShaderMaterial){const o=new THREE.Mesh(g,m);o.name=name;o.frustumCulled=false;o.userData.cameraTransparent=true;o.raycast=()=>{};o.renderOrder=6;return o;}
  constructor(){
@@ -104,10 +104,10 @@ export class Rain{
   this.update2(seconds,intensity,0,daylight,camera,windX,windZ,wind);
  }
  /** Rain and leaves together: the draw range covers only the populations that are on. */
- update2(seconds:number,intensity:number,leaves:number,daylight:number,camera:THREE.Camera,windX:number,windZ:number,wind:number,motes=0,dust=0){
+ update2(seconds:number,intensity:number,leaves:number,daylight:number,camera:THREE.Camera,windX:number,windZ:number,wind:number,motes=0,dust=0,phone=false){
   leaves*=leafSpell(seconds,wind);
   const rainOn=intensity>.01,leavesOn=leaves>.01,motesOn=motes>.01;this.lines.visible=rainOn||leavesOn||motesOn;if(this.far)this.far.visible=rainOn;if(!this.lines.visible)return;
-  if(rainOn&&!this.far){this.far=this.mesh('atmosphere: rain further off',drops(RAIN_FAR,()=>-1,RAIN_DROPS),this.lines.material);this.lines.add(this.far);}
+  if(rainOn&&!phone&&!this.far){this.far=this.mesh('atmosphere: rain further off',drops(RAIN_FAR,()=>-1,RAIN_DROPS),this.lines.material);this.lines.add(this.far);}
   // contiguous ranges: [rain][leaves][motes]; start at the first one on, end after the last one on
   const start=rainOn?0:leavesOn?RAIN_DROPS:RAIN_DROPS+LEAVES,end=motesOn?RAIN_DROPS+LEAVES+MOTES:leavesOn?RAIN_DROPS+LEAVES:RAIN_DROPS;
   this.lines.geometry.setDrawRange(start*6,(end-start)*6);this.uniforms.uMotes.value.x=motes;this.uniforms.uMotes.value.y=dust;

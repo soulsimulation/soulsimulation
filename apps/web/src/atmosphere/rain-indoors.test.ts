@@ -111,5 +111,6 @@ test('#11832 the drops further off are made when it first rains, know what roofs
   assert.deepEqual({ ...rain.lines.geometry.drawRange }, { start: 0, count: RAIN_DROPS * 6 });
   assert.ok(rain.uniforms.uEdenCoverMap === COVER_MAP && rain.uniforms.uEdenCoverA === COVER_A && rain.uniforms.uEdenCoverB === COVER_B);
   rain.update2(50, 0, 1, 1, cam, 1, 0, 1, 1); assert.equal(far.visible, false); rain.update2(50, 1, 0, 1, cam, 1, 0, 0); assert.equal(rain.far, far); assert.equal(far.visible, true);
+  const hand = new Rain(); hand.update2(50, 1, 0, 1, cam, 1, 0, 0, 0, 0, true); assert.equal(hand.lines.visible, true); assert.equal(hand.far, null, 'a phone draws the near ones only'); hand.dispose();
   let gone = 0; far.geometry.addEventListener('dispose', () => gone++); rain.dispose(); assert.equal(gone, 1);
 });
