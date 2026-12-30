@@ -1,4 +1,4 @@
 ---
 type: fix
 ---
-Eden's cable car carries its riders under its rope, from the valley station up to the mountain station, and no longer along the ground beside it. (#11661)
+Eden's cable car carries its riders under its rope, no longer along the ground beside it. They get on before the valley station and off by the restaurant's terrace. (#11661)
