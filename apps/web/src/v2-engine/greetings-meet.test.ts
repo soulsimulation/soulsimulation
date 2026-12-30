@@ -14,7 +14,7 @@ import { appearanceFromSeed } from '../humanoid/look-seeded.ts';
 import { BODIES } from '../humanoid/look.ts';
 import type { Take } from '../../../../mars/viewer/engine/take/types.ts';
 import { CHARACTER_WIRE } from '../../../../mars/viewer/app/engine-view/character-wire.ts';
-import { type HumanViews, hugReady, setHumanGround } from '../../../../mars/viewer/app/engine-view/humans.ts';
+import { type HumanViews, hugReady, lapReady, setHumanGround } from '../../../../mars/viewer/app/engine-view/humans.ts';
 import { templateFromGltf } from '../../../../mars/viewer/app/engine-view/people.ts';
 import { type Hugger, hugOf as hugPose } from '../../../../mars/viewer/app/engine-view/hug-pose.ts';
 import type { Arm } from '../../../../mars/viewer/app/engine-view/rig.ts';
@@ -23,6 +23,7 @@ import { TakePeople } from '../../../../mars/viewer/app/engine-view/take-replay.
 
 await seededLooksReady();
 await hugReady();
+await lapReady();
 const Q = 2 ** 30, T0 = 1_000_000_000_000, PART = 500_000, AT = T0 + 6_000_000, S = 1_000_000;
 const BODY = 'souls:humanoid@1', SEAT = 'fixture:seat@1', RIDE = 'fixture:ride@1', enc = (v: unknown) => new TextEncoder().encode(JSON.stringify(v));
 const family = { kind: BODY, resources: [{ name: 'souls:hand-left', class: 2 as const, slot: 1 }, { name: 'souls:hand-right', class: 2 as const, slot: 2 }] };

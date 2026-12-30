@@ -66,7 +66,6 @@ import { BODY_MODEL, UP, ankleLocal, armLen, armTo, armWay, armsOf, byTheFront, 
 import { BEND_SHARE, KNEE_Y, KNEEL_SIDE, NEUTRAL, approach, downTime, kneelDrop, loadPosture, farIn, reachBend, reachDown, reachFar, reachTurn, shoulderAt, SQUAT_HIP, solvePosture, styleFor, type Dims, type Posture, type Target } from './posture.ts';
 import { LOAD_REACH, stoopPosture, type Stoop } from './stoop.ts';
 import { groundFootLift } from './ground-foot-fit.ts';
-import { handsOnLap, handsShown, kneelingHands } from './hands-on-lap.ts';
 import { lowestOf } from './lowest-point.ts';
 import { flightOf, gaitAt, stairFootTarget, type Flight, type Gait } from './stair-gait.ts';
 import {measureStairRigContact,stairContactEnvelope,stairBearingRotation,type StairRigContact} from './stair-rig-contact.ts';
@@ -105,6 +104,9 @@ import {BIKE_SADDLE, crankAngle, makeBicycle, pedalLocal, poseBicycle} from './b
  *  waits for it to show its first picture. Until it is here, or if it cannot be had, two who hug are drawn by the pose in activity-poses.ts. */
 let hugs: typeof import('./hug-pose.ts') | undefined, hugsAsked: Promise<void> | undefined;
 export const hugReady = (): Promise<void> => hugsAsked ??= import('./hug-pose.ts').then((m) => { hugs = m; }, () => {});
+/** #11419, #11690: so is how idle hands lie on the thighs, fetched with the first body. Until it is here they stay where the clip has them. */
+let laps: typeof import('./hands-on-lap.ts') | undefined, lapsAsked: Promise<void> | undefined;
+export const lapReady = (): Promise<void> => lapsAsked ??= import('./hands-on-lap.ts').then((m) => { laps = m; }, () => {});
 
 /** #8653: the display moment a fade began, to the microsecond. */
 const displayBoundaryOf=(time:number,age:number)=>Math.round((time-age)*1e6)/1e6;
@@ -1093,7 +1095,7 @@ export class HumanViews {
     for(const s of v.clipReference){const r=rest.get(s.o.name);if(r){s.p.copy(r.position);s.q.copy(r.quaternion);s.s.copy(r.scale);}}
     measure(v);
     holdable(v);
-    this.views.set(id, v); if (this.views.size > 1) void hugReady();
+    this.views.set(id, v); void lapReady(); if (this.views.size > 1) void hugReady();
     if(!bodyModel)this.syncAppearance(v,publicSoulKey);
     return v;
   }
@@ -1957,7 +1959,7 @@ export class HumanViews {
     const talks = Math.min(1, talkW + ([[lib.cur, curW], [lib.prev, prevW]] as const).reduce((sum, [one, share]) => one?.clip === 'Sitting_Talking_Loop' ? sum + share : sum, 0));
     // (#11419: by how much each hand has nothing to do: one that talks, holds, reaches, presses or has its place in what the body does is not laid down first)
     // (and not at all where nobody can see its fingers: laying it down is most of what one who sits costs)
-    const shown = !seatClip || !this.viewer || v.speaking ? 1 : handsShown(this.viewer, _bodyAt.set(v.cur.p[0], v.cur.p[1] + 0.9, v.cur.p[2]), (v.out ?? 0) > BODY_R);
+    const shown = !seatClip || !this.viewer || v.speaking || !laps ? 1 : laps.handsShown(this.viewer, _bodyAt.set(v.cur.p[0], v.cur.p[1] + 0.9, v.cur.p[2]), (v.out ?? 0) > BODY_R);
     const idleHand = (arm: Arm) => {
       if (!shown) return 0;
       const side = armSide(v, v.arms.indexOf(arm)), k = side === 'left' ? 0 : 1;
@@ -1965,7 +1967,7 @@ export class HumanViews {
       const goal = act?.hands?.[k] || act?.rootHands?.[k] ? (act.handWeights?.[k] ?? 1) * (act.handW?.[k] ?? 1) : 0;
       return shown * (1 - talks) * (1 - Math.max(goal, carried && !canonicalHeld && side === (namedHand ?? carrySide(wantProp!)) ? carryW : 0, ...(v.formPress ?? []).map((press) => press.hand === side ? pressWeight(press, tSec) : 0)));
     };
-    if (seatClip) handsOnLap(v.arms, v.legs, v.surf.leg, v.seatShare ?? 0, h, v.surf.hand, idleHand);
+    if (seatClip) laps?.handsOnLap(v.arms, v.legs, v.surf.leg, v.seatShare ?? 0, h, v.surf.hand, idleHand);
     let waterStart:{p:THREE.Vector3;q:THREE.Quaternion}[]|null=null;
     if(waterFrom){
       let total=0;const poses=new Map<string,{p:THREE.Vector3;q:THREE.Quaternion}[]>();
@@ -2636,7 +2638,7 @@ export class HumanViews {
     }
     // one that kneels: its hands on its thighs, those that have nothing to do
     const rests = freeBody ? handsShare(v) : 0;
-    if (rests > 1e-3) { h.updateMatrixWorld(true); kneelingHands(v.arms, v.legs, v.surf.leg, v.surf.hand, _fwd, v.rig.template.bodyScale ?? 1, h, (arm) => rests * idleHand(arm)); }
+    if (rests > 1e-3) { h.updateMatrixWorld(true); laps?.kneelingHands(v.arms, v.legs, v.surf.leg, v.surf.hand, _fwd, v.rig.template.bodyScale ?? 1, h, (arm) => rests * idleHand(arm)); }
     // #8856: after a reach at the world's place both arms go from it to what comes next, whatever that draws them with
     const afterReach=!!v.heldArmOrigin&&!act?.lying&&[v.heldArmOrigin,...v.heldArmOrigin.history??[]].some(o=>o.sample.activity==='reach'&&o.sample.stood);
     // (what the hands take or give while a wave or a grasp is drawn by its clip changes nothing: the clip has the arms. #9684: they do go over into it as it begins)
