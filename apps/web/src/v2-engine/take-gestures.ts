@@ -40,7 +40,7 @@ export const LOOP_HOLD = 700_000;
 /** #8129: a move with a phase between its contact and its last (a slide, a turn, a tug) gives its press a `second` point:
  *  the hand stays on the thing and reaches the second point at that phase's end, then lowers over the last phase. */
 /** #8300: `at`, where the world says the hand touches (its record's touch as contact begins), world metres [x, y, z]. */
-export type FormPress = { hand: 'left' | 'right'; start: number; contact: number; second?: number; end: number; cut?: number; current?: boolean; at?: [number, number, number]; /** #10973: `at` is the point the thing's kind declares, not the record's own touch */ declared?: boolean; /** #11060: the hand rests on the point until `second` */ rests?: boolean; /** #11213: the point goes to and fro with whoever is in the thing */ along?: Alongside };
+export type FormPress = { hand: 'left' | 'right'; start: number; contact: number; second?: number; end: number; cut?: number; current?: boolean; /** #11938: from when to when it has a book of the thing's own in it. */ brings?: readonly [number, number]; at?: [number, number, number]; /** #10973: `at` is the point the thing's kind declares, not the record's own touch */ declared?: boolean; /** #11060: the hand rests on the point until `second` */ rests?: boolean; /** #11213: the point goes to and fro with whoever is in the thing */ along?: Alongside };
 /** #11415: the middle (world mm), how far the side is from it, and the top of a thing whose handle a hand goes to; side 0: it has none there, and its middle says only which way it stands. */
 export type Shape = readonly [x: number, z: number, side: number, top: number];
 export type Gesture = { press?: FormPress; point?: { hand: 'left' | 'right'; ends: readonly number[]; contact?: string }; hand?: 'left' | 'right'; start: number; end: number; activity: string | null; target?: string | null; toward?: [number, number] | [number, number, number]; hold?: boolean; run?: string; juggle?: Juggle;
@@ -229,10 +229,9 @@ export function pointAimAt(gestures: readonly Gesture[] | undefined, t: number) 
 export const READ_LONGEST = 600_000_000;
 /** A move aimed at a book the body holds (a book's `read` form looks at its spine, then waits) as the old renderer's
  *  `read` pose, the book open in both hands, until the run ends (`cut`) or the book leaves the hand (`endReading`).
- *  `heldProp`: the prop of the move's target when this body holds it, else null. `toward`: where the thing stands that keeps the book, for one
- *  who reads before it (#11938). Null when it is not a reading. */
-export function readingFrom(move: { start: number; run?: string }, heldProp: string | null, toward?: [number, number, number] | null): Gesture | null {
-  return heldProp === 'book' ? { start: move.start, end: move.start + READ_LONGEST, activity: 'read', ...(move.run ? { run: move.run } : {}), ...(toward ? { toward } : {}) } : null;
+ *  `heldProp`: the prop of the move's target when this body holds it, else null. Null when it is not a reading. */
+export function readingFrom(move: { start: number; run?: string }, heldProp: string | null): Gesture | null {
+  return heldProp === 'book' ? { start: move.start, end: move.start + READ_LONGEST, activity: 'read', ...(move.run ? { run: move.run } : {}) } : null;
 }
 /** Ends the reading running at `at`: the book left the body's hand. */
 export function endReading(gestures: Gesture[], at: number): void {
