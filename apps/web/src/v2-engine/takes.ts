@@ -14,6 +14,7 @@ import { STAYS, type Hangs } from '../../../../mars/viewer/app/engine-view/hangi
 import { LYING } from '../../../../mars/viewer/app/engine-view/activity-poses.ts';
 import type { Levers, Pulls } from '../../../../mars/viewer/app/engine-view/levers.ts';
 import type { HeldSet, ConsumeMove } from '../../../../mars/viewer/app/engine-view/held-entry.ts';
+import { DRINK_AT } from '../../../../mars/viewer/app/engine-view/at-a-thing.ts';
 import { GESTURES, LOOPS, SEATED_GESTURES, riseLand, consumeAt, glideOf, gestureHandAt, loopHandAt, moveHandAt, juggleAt, pointAimAt, gestureNow, pressAt, touchAt, otherTouchAt, takenAt, reachesAt, reachesCut, REACH, REACH_IN, REACH_HOLD, REACH_OUT, type Gesture, type SeatMove } from './take-gestures.ts';
 import { juggleBallsOut } from '../../../../mars/viewer/engine/items/juggle-pattern.ts';
 import { markOf, type Talk } from './take-speech.ts';
@@ -323,6 +324,8 @@ function drawnGestures(b: Pick<Body, 'gestures' | 'seatMoves'>): Body['gestures'
   return cut ? out : list;
 }
 
+/** #12035: an act planned for this long is something a body is at, µs; a nod or a look is over before anybody turns to it. */
+const ACT_LASTS = 5_000_000;
 /** The activity the body is drawn with at world time t, by `chunkOf`'s rule: climbing on a line of holds (or up it,
  *  holding on), walking, its seat's posture (sit, lie, ride), the pose of the gesture playing (dance, read, jumping-jacks, …), else idle.
  *  The card's words go by it (doing.ts): a gesture in the seat that has no word there (a clap) is the posture, so nobody who sits is said to stand. */
@@ -720,7 +723,7 @@ export function chunkOf(bodies: readonly Body[], fromTick: number, frame: Frame,
     let baseActivity: string | null | undefined;
     let activity = '', speedQ: number | null = -1, heading = b.heading, p: [number, number, number] = b.samples[0].p;
     let pressKey: string | undefined, pointKey: string | undefined, touchKey: string | undefined, otherKey: string | undefined, takenKey: string | undefined, reachKey: string | undefined, seatMoveKey: string | undefined, spanKey: string | undefined, gestureHand: 'left' | 'right' | null | undefined, loopHand: 'left' | 'right' | null | undefined, moveHand: 'left' | 'right' | null | undefined;
-    let steersKey: string | undefined, pedalsKey: string | undefined, leversKey: string | undefined, hangsKey: string | undefined, juggleKey: string | undefined, onBeat: string | null | undefined, instrument: string | null | undefined, heardAtThing = false, playedKey: string | undefined;
+    let steersKey: string | undefined, pedalsKey: string | undefined, leversKey: string | undefined, hangsKey: string | undefined, juggleKey: string | undefined, acts = false, onBeat: string | null | undefined, instrument: string | null | undefined, heardAtThing = false, playedKey: string | undefined;
     let heldSet: HeldSet | undefined;
     let consume: ConsumeMove | undefined;
     let seatH: number | null | undefined, beside: string | null | undefined, prop: string | null | undefined, partner: string | null | undefined, hold: string | null | undefined, layIn: LieIn | null | undefined, seatIn: string | null | undefined, inSlot: number | undefined, downKey: string | undefined;
@@ -862,6 +865,9 @@ export function chunkOf(bodies: readonly Body[], fromTick: number, frame: Frame,
       const solo = walking || g || rest || nextProp || nextHeldSet?.entries.length || posture && posture !== 'sit' || move && (move.kind !== 'sit' || t < move.land) ? null : soloAt(b.plays, t);
       const nextActivity = climb ? way > 0 ? 'climb-up' : 'climb-down' : onHolds ? onHolds.up ? 'climb-up' : 'climb-down' : walking && !reaching ? 'walk' : inPosture(posture, solo ? 'play-music' : g?.activity) ?? rest ?? 'idle';
       if (nextActivity !== activity && k < ticks) { changes.push([k, b.entity, 'activity', nextActivity]); activity = nextActivity; }
+      // #12035: whether the world has an act under way on it that lasts and that is drawn: for the camera, whatever the act is called
+      const nextActs = !walking && (!!juggle || nextActivity === 'play-music' || !!g?.activity && g.activity === nextActivity && g.end - g.start >= ACT_LASTS);
+      if (k < ticks && nextActs !== acts) { changes.push([k, b.entity, 'acts', nextActs]); acts = nextActs; }
       // #9685: a body that reaches with both hands: each hand's own place and start
       const reaches = nextActivity === REACH ? reachesAt(b.gestures, t) : null, nextReach = JSON.stringify(reaches);
       if (k < ticks && nextReach !== (reachKey ?? 'null')) { changes.push([k, b.entity, 'reaches', reaches]); reachKey = nextReach; }
@@ -1024,7 +1030,7 @@ function seatOf<M extends NonNullable<ReturnType<typeof seatMoveRec>>>(b: Pick<B
 /** #5624: how long a one-off gesture's record stays in the take after its end, µs: its return to rest
  *  (activity-poses.ts GESTURE_RETURN, 0.5 s). */
 export const GESTURE_SPAN_TAIL = 500_000;
-const ONE_OFF: ReadonlySet<string> = new Set(Object.values(GESTURES).filter((a) => !LOOPS.has(a)));
+const ONE_OFF: ReadonlySet<string> = new Set([...Object.values(GESTURES).filter((a) => !LOOPS.has(a)), DRINK_AT]);
 /** #5624: the newest one-off gesture begun by t (a drawn move that does not loop), world µs: its activity, its start and
  *  its end (cut where it was interrupted), from its start until GESTURE_SPAN_TAIL after its end; else null. Pure. */
 export function gestureSpanRec(gestures: readonly Gesture[] | undefined, t: number, who?: (node: string) => string | undefined): { activity: string; start: number; end: number; meets?: Gesture['meets']; with?: string } | null {

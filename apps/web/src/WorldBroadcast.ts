@@ -43,6 +43,8 @@ const ROUTE = { soul: 'new', scene: 'new', ride: 'old', view: 'old' } as const;
 const PLANNER_FOV = 45;
 /** #6511: how far (m) a found view (an aerial over Souls who walk on) moves before its kept tour is remade. */
 const VIEW_MOVED = 15;
+/** Whether what a view looks at has moved on from `was`: by VIEW_MOVED m, or less for a view from low down (#12060: 15 m are out of its picture). */
+export const viewLeft = (was: readonly number[], v: { p: readonly number[]; target: readonly number[] }) => Math.hypot(was[0] - v.target[0], was[2] - v.target[2]) > Math.min(VIEW_MOVED, Math.max(1, .75 * (v.p[1] - v.target[1])));
 /** What the camera log is told of a planner shot (camera/log.ts `mark`). */
 export type PlannedMark = { shot: string; reason: string; high: boolean; cut: boolean };
 
@@ -85,7 +87,7 @@ export function directed(id: string, e: SampledEntity, record: Entity | undefine
   const floats = record?.body?.family === 'floater';
   // (one who sits in a boat and reads, eats or waves has that activity: the seat is its base. A swimmer has none under it)
   const seated = e.state?.baseActivity === 'sit' && !/swim|tread/.test(e.activity ?? '');
-  return { id, p: e.p, activity: e.activity, riding: !floats && !!ridingCarrier(e.p, carriers), inWater: !floats && !seated && inDeepWater(e.p, e.activity, water), ...(holding?.has(id) ? { carries: true } : {}) };
+  return { id, p: e.p, activity: e.activity, riding: !floats && !!ridingCarrier(e.p, carriers), inWater: !floats && !seated && inDeepWater(e.p, e.activity, water), ...(holding?.has(id) ? { carries: true } : {}), ...(e.state?.acts ? { acts: true } : {}) };
 }
 /** V1 (3.2 walk): a rider's shot. A ridden carrier gets its own side-on shot: the eye a little above the
  * basket floor (under the envelope mouth), RIDER_DISTANCE out, looking at the basket and lower envelope. It holds for
@@ -545,7 +547,7 @@ export class WorldBroadcast {
     }
     this.search = null;
     const rank = new Map(all.map(v => [v.id, v.rank]));
-    const landmarks: Landmark[] = [...(named?.landmarks ?? []).map(l => ({ ...l, rank: rank.get(l.id) ?? m.nightRank(l) })), ...s.ok.map(v => ({ id: v.id, label: v.label, p: v.p, target: v.target, rank: v.rank, ...(v.dull && { dull: v.dull }) }))];
+    const landmarks: Landmark[] = [...(named?.landmarks ?? []).map(l => ({ ...l, rank: rank.get(l.id) ?? 1 })), ...s.ok.map(v => ({ id: v.id, label: v.label, p: v.p, target: v.target, rank: v.rank, ...(v.dull && { dull: v.dull }) }))];
     const views = [...(named?.views ?? []), ...s.ok];
     const tour = named?.tour ?? (s.ok.length ? this.foundTour ??= new WorldTour(views) : null);
     tour?.setViews(views);
@@ -798,7 +800,7 @@ export class WorldBroadcast {
       // view while somebody does something: the tour would draw an empty place
       if ((choice.bridge || choice.near || this.storiesFirst) && prefer) {
         const kept = this.viewTours.get(prefer.id), on = this.viewOn === choice.since;
-        const moved = !kept || Math.hypot(kept.at[0] - prefer.target[0], kept.at[2] - prefer.target[2]) > VIEW_MOVED;
+        const moved = !kept || viewLeft(kept.at, prefer);
         const t = kept && (on || !moved) ? kept.tour : new WorldTour([prefer], Math.floor(wallSeconds * 1000));
         if (kept?.tour !== t) this.viewTours.set(prefer.id, { at: prefer.target, tour: t });
         this.viewOn = choice.since;

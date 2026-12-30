@@ -11,8 +11,9 @@ import * as THREE from 'three';
 import { GENERATORS, type Value } from '@souls/generators';
 import { buildingFacadeSlots, type BuildingLayout } from '../../../../packages/generators/src/building.ts';
 import { Builder, hashStr, type Finish } from './building-kit.ts';
-import { buildingBuffers, beam, col, FACADE, FLOOR0, SLAB, type BuildingJob, type BuildingBuffers } from './building-buffers.ts';
+import { buildingBuffers, beam, col, FACADE, FLOOR0, SLAB, HOUSE_PARTS, type BuildingJob, type BuildingBuffers, type HouseColours } from './building-buffers.ts';
 export { buildingBuffers, type BuildingJob, type BuildingBuffers } from './building-buffers.ts';
+import { recolourOf } from './vocab-look.ts';
 import { groundRealismFor } from './ground-palette.ts';
 import { registerMesh, type MeshCtx } from './registry.ts';
 import { decalGroups } from './faces.ts'; // XP8 hook
@@ -43,6 +44,7 @@ registerMesh({
       const finish = buildingFinish(mat, paint, col(ctx.params.roofColor, '#8a3b2a'), job.seed, groundRealismFor((ctx.model.state as { ground?: { palette?: string } }).ground?.palette), houseWear(ctx.params.wear)); // how it is drawn only: its colours fade by its own `wear` alone (building-buffers.ts)
       const built = emitBuilding(L, takeBuilt(key) ?? buildingBuffers(job), ctx.materials, finish);
       tpl = built.group;
+      if (job.over) tpl.traverse((o) => { if ((o as THREE.Mesh).isMesh) o.userData.partsMixed = true; }); // #12090: its colours are all in (vocab-look.ts)
       for (const group of decalGroups(ctx.params.decals, ctx.baked?.slots, L.yaw)) tpl.children[0].add(group); // XP8 hook: wall decals
       tpl.userData.tris = built!.tris;
       // lane PERF-MATERIALS: the building's ~10 casters cast as one position-only proxy (shadow-proxy.ts); every clone
@@ -133,7 +135,15 @@ function paintOf(ctx: Pick<MeshCtx, 'def' | 'entity' | 'params'>): string {
   const painted = ctx.entity.state?.paint !== undefined && ctx.entity.state.paint !== paintDefault;
   return painted ? col(ctx.entity.state!.paint, '#f1e7d2') : col(ctx.params.wall, col(paintDefault, '#f1e7d2'));
 }
-const templateKey = (ctx: Pick<MeshCtx, 'def' | 'params' | 'args'>, paint: string) => `${ctx.def.hash}|${JSON.stringify(ctx.params)}|${paint}|${JSON.stringify(ctx.args)}`;
+/** #12090: the colours its creator gave parts of the house by name, or none; with them, `over`, what lies on the rest of it: the whole's colour
+ *  (`*`) and those of its storeys and slabs by name, which a part named is not to be mixed with. */
+function coloursOf(ctx: Partial<Pick<MeshCtx, 'entity'>>): Pick<BuildingJob, 'colours' | 'over'> | undefined {
+  const tint = recolourOf(ctx.entity?.state?.tint), own = HOUSE_PARTS.filter((p) => tint?.parts[p]);
+  if (!tint || !own.length) return undefined;
+  const over = { ...(tint.all ? { '*': tint.all } : {}), ...Object.fromEntries(Object.entries(tint.parts).filter(([p]) => /^(?:level|slab)-\d+$/.test(p))) };
+  return { colours: Object.fromEntries(own.map((p) => [p, tint.parts[p]])) as HouseColours, ...(Object.keys(over).length ? { over } : {}) };
+}
+const templateKey = (ctx: Pick<MeshCtx, 'def' | 'entity' | 'params' | 'args'>, paint: string) => { const own = coloursOf(ctx); return `${ctx.def.hash}|${JSON.stringify(ctx.params)}|${paint}|${JSON.stringify(ctx.args)}${own ? `|${JSON.stringify(own)}` : ''}`; };
 
 /** Templates kept (Eden 2026 has 233 distinct ones; the old cap of 64 disposed every live building's geometry three times during its build). */
 const TEMPLATE_CAP = 512;
@@ -159,7 +169,7 @@ export function buildingFinish(mat: string, paint: string, roofCol: string, seed
   return { wall, roof, ...(wear >= 0.1 ? { wear: Math.min(3, Math.floor(wear * 10 + 1e-6)) / 10 } : {}) };
 }
 
-export function buildingJob(ctx: Pick<MeshCtx, 'def' | 'params' | 'args'>, L: BuildingLayout, paint: string): BuildingJob {
+export function buildingJob(ctx: Pick<MeshCtx, 'def' | 'params' | 'args'> & Partial<Pick<MeshCtx, 'entity'>>, L: BuildingLayout, paint: string): BuildingJob {
   // New switch defaults must not reshuffle the legacy random facade details; nor may `wear` (colours only) or decals (XP8 hook: a sign edit
   // must leave the shutters, flower boxes and chimney where they were). Nor an opening its creator changed (#11801).
   const legacyParams = Object.fromEntries(Object.entries(ctx.params).filter(([k]) => !ORNAMENTS.has(k) && k !== 'decals' && k !== 'wear' && k !== 'openings'));
@@ -177,7 +187,8 @@ export function buildingJob(ctx: Pick<MeshCtx, 'def' | 'params' | 'args'>, L: Bu
   const seed = hashStr(`${look}|${JSON.stringify(legacyParams)}|${paint}|${JSON.stringify(legacyArgs)}`);
   // Keep the library's original sill palette at its preset trim (drawBuilding)
   const presetTrim = (ctx.def.params.trim as { default?: unknown } | undefined)?.default ?? '#6b4a2b';
-  return { L, params: ctx.params as Record<string, Value>, presetTrim, paint, seed };
+  // `colours` and `over` only where a part is named
+  return { L, params: ctx.params as Record<string, Value>, presetTrim, paint, seed, ...coloursOf(ctx) };
 }
 function emitBuilding(L: BuildingLayout, made: BuildingBuffers, materials: MeshCtx['materials'], finish: Finish | null): { group: THREE.Group; tris: number } {
   const b = Builder.fromRaw(made.raw); b.finish = finish; // W2b: the building's surface finish (materials only)
@@ -234,7 +245,9 @@ function attachInteriorView(root: THREE.Object3D, L: BuildingLayout) {
   // PERF-BATCH: `decide(camera)` runs the cut decision for a camera and says whether it hides anything; the static batcher
   // (StaticBatchOwner) merges a building's storey meshes only while nothing is cut, and the entity layer re-decides every
   // frame before the draw (WorldEntityLayer.decideCuts). `rangeHook` on each mesh: its hooks only ever narrow the draw range.
-  root.userData.interior = { cut: () => hideAbove, floorOf, decide: (camera: THREE.Camera) => { decide(camera); return hideRoof || hideAbove !== Infinity || keepSlab !== -1; } };
+  // what stands in none of its rooms and on none of its floors (a roof, a spire, a clock on its front) is outdoors: seen from any distance
+  const rooms = new Set(['ground', ...L.rooms.map((r) => r.id)]); for (let k = 1; k < L.floors; k++) rooms.add(`floor-${k}`);
+  root.userData.interior = { cut: () => hideAbove, floorOf, outside: (slot: string) => slot !== '' && !rooms.has(slot), decide: (camera: THREE.Camera) => { decide(camera); return hideRoof || hideAbove !== Infinity || keepSlab !== -1; } };
   // lane PERF-MATERIALS: the whole building casts as its proxy while nothing of it is hidden; a cut (roof off, storeys
   // above the camera) hands the shadow back to the meshes, whose onBeforeShadow below hides the cut parts
   const proxies: THREE.Object3D[] = []; inner.traverse((o) => { if (o.userData.shadowProxy) proxies.push(o); });

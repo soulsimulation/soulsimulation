@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { viewsFor, clusters, aerial, most, worldOrbit, sunInLens, sunClear, nightRank, AERIAL_LOW, AERIAL_HIGH, SUN_CLEAR, type FoundView } from '../src/camera/broadcast-views.ts';
+import { liftHorizon } from '../src/broadcast-horizon.ts';
+import { viewLeft } from '../src/WorldBroadcast.ts';
 import { makeMove, WorldTour, type MoveType } from '../src/WorldTour.ts';
 import { WorldDirector, drawLandmark, MEMORY, DULL_HOLD, LANDMARK_HOLD, type DirectorInput, type DirectorChoice, type Landmark } from '../src/WorldDirector.ts';
 import { stories, type Story, type StoryActivity } from '../src/camera/broadcast-interest.ts';
@@ -57,17 +59,20 @@ test('#6511 A2: the sun is never within 25° of the lens on any move of an aeria
   assert.ok(sunInLens(first.p, first.target, sun) && !sunInLens(turned.p, turned.target, sun), 'turned away from the sun');
 });
 
-test('#6511 A2: the night order: views with a Soul near (as #5182), then lit things, water and open ground last', () => {
+test('#6511 A2: the night order: views with a Soul near (as #5182), then those with a light that is on by what they look at (#12119), the overview last', () => {
+  // (by the lights the world has, whatever a place is called: a lamp by the plaza, one in a hand by the hill)
+  const lights = [[-204, 0, 5, 'lamp', 1], [500, 0, 2, 'portable', 1]] as unknown as number[][], rank = (x: number) => nightRank({ target: [x, 0, 0] }, lights);
   const L: Landmark[] = [
-    { id: 'lake', label: 'Lake', p: [0, 20, 40], target: [0, 0, 0], rank: nightRank({ id: 'lake', label: 'Lake' }) },
+    { id: 'lake', label: 'Lake', p: [0, 20, 40], target: [0, 0, 0], rank: rank(0) },
     { id: 'world:overview', label: 'Overview', p: [300, 40, 300], target: [260, 0, 260], rank: 2 },
-    { id: 'plaza', label: 'Plaza', p: [-200, 20, 40], target: [-200, 0, 0], rank: nightRank({ id: 'plaza', label: 'Plaza' }) },
-    { id: 'hill', label: 'Hill', p: [500, 20, 40], target: [500, 0, 0], rank: nightRank({ id: 'hill', label: 'Hill' }) }];
-  assert.deepEqual(L.map(l => l.rank), [2, 2, 0, 1]);
+    { id: 'plaza', label: 'Plaza', p: [-200, 20, 40], target: [-200, 0, 0], rank: rank(-200) },
+    { id: 'hill', label: 'Hill', p: [500, 20, 40], target: [500, 0, 0], rank: rank(500) }];
+  assert.deepEqual(L.map(l => l.rank), [1, 2, 0, 1]);
+  assert.equal(nightRank({ target: [-200, 0, 0] }), 1, 'no lights known: none is lit');
   const input = (bodies: DirectorInput['bodies']): DirectorInput => ({ bodies, speaking: new Map(), now: 0, landmarks: L, daylight: .1 });
   for (let s = 0; s < 20; s++) assert.equal(drawLandmark(input([body('a', 1000, 1000)]), [], () => s / 20)?.id, 'plaza', 'nobody near a view: the lit one');
-  const noLit = { ...input([body('a', 1000, 1000)]), landmarks: L.filter(l => l.id !== 'plaza') };
-  for (let s = 0; s < 20; s++) assert.equal(drawLandmark(noLit, [], () => s / 20)?.id, 'hill', 'then the rest, water and open ground last');
+  const noLit = { ...input([body('a', 1000, 1000)]), landmarks: L.filter(l => l.id !== 'plaza' && l.id !== 'lake') };
+  for (let s = 0; s < 20; s++) assert.equal(drawLandmark(noLit, [], () => s / 20)?.id, 'hill', 'then the rest, the overview last');
   assert.equal(drawLandmark(input([body('a', 2, 2)]), [], () => .5)?.id, 'lake', 'a Soul near the lake: #5182 keeps it first');
   const day = { ...input([body('a', 1000, 1000)]), daylight: .8 };
   assert.equal(new Set(Array.from({ length: 40 }, (_, s) => drawLandmark(day, [], () => s / 40)?.id)).size, 4, 'by day, all');
@@ -203,9 +208,28 @@ test('#12020: a view of where Souls are stands as near as most of them allow, an
 test('#12020: small bodies close together are looked at from lower down, people as before', () => {
   const up = (bodies: { p: number[]; tall?: number }[]) => { const v = viewsFor({ ...hamlet, bodies }).find(v => v.kind === 'area')!; return v.p[1] - v.target[1]; };
   const heads = three.map(b => ({ ...b, tall: .7 })), wide = [[100, 100], [128, 100], [114, 128]].map(([x, z]) => ({ p: [x, 0, z], tall: .7 }));
-  assert.equal(up(three), AERIAL_LOW); assert.ok(up(heads) < 12 && up(heads) >= 8, `${up(heads)} m`);
+  assert.equal(up(three), AERIAL_LOW); assert.ok(up(heads) < 8 && up(heads) > 3, `${up(heads)} m`);
   assert.equal(up([...heads.slice(1), three[0]]), AERIAL_LOW, 'a person among them: as for people');
-  assert.equal(up(wide), up(wide.map(b => ({ p: b.p }))), 'far apart: as high as their places ask');
+  assert.ok(up(wide) > up(heads) + 8, 'far apart: higher, as their places ask');
   // (a head of .7 m is made out from there, .04 of the picture)
-  assert.ok(.7 / (2 * Math.tan(22.5 * DEG) * Math.hypot(up(heads), up(heads) / Math.tan(40 * DEG))) > .04);
+  assert.ok(.7 / (2 * Math.tan(22.5 * DEG) * Math.hypot(up(heads), up(heads) / Math.tan(25 * DEG))) > .04);
+});
+
+test('#12060: a group of small bodies who float apart is looked at from near and low, the few closest together', () => {
+  const area = (bodies: { p: number[]; tall?: number }[]) => viewsFor({ ...hamlet, bodies }).find(v => v.kind === 'area')!, small = (at: number[][]) => at.map(([x, z]) => ({ p: [x, 0, z], tall: .7 }));
+  // how much of the picture's height a head has on the view, and whether all of it is in the picture (16:9), at the start of every move the tour makes of it
+  const seen = (v: FoundView, b: { p: number[] }, eye: readonly number[] = v.p, at: readonly number[] = v.target) => { const to = liftHorizon(eye, at), f = [0, 1, 2].map(i => to[i] - eye[i]), l = Math.hypot(...f), d = [0, 1, 2].map(i => b.p[i] + (i === 1 ? 1.45 : 0) - eye[i]);
+    const z = (d[0] * f[0] + d[1] * f[1] + d[2] * f[2]) / l, flat = Math.hypot(f[0], f[2]), x = (d[0] * f[2] - d[2] * f[0]) / flat, y = d[1] * flat / l - (d[0] * f[0] + d[2] * f[2]) / flat * f[1] / l, k = Math.tan(22.5 * DEG) * z; return { size: .35 / k, in: z > 0 && Math.abs(y) + .35 < k * .95 && Math.abs(x) + .35 < k * 16 / 9 * .95 }; };
+  // six who float 7 m and more apart, three of them near each other: those three, each .06 of the picture and more; today's view of the six had .03
+  const six = small([[100, 100], [103, 104], [106, 99], [118, 112], [92, 118], [121, 95]]), v = area(six);
+  for (const b of six.slice(0, 3)) { const q = seen(v, b); assert.ok(q.in, 'in the picture'); assert.ok(q.size > .06, `${(100 * q.size).toFixed(1)} % of the picture`); }
+  assert.ok(Math.atan2(v.p[1] - 1.45, Math.hypot(v.p[0] - 103, v.p[2] - 101)) / DEG < 30, 'their faces, not their crowns');
+  // at the start and through every move the tour makes of it (a push goes so near in its second half that of three far apart the nearest leaves the picture; farther apart than 12 m the view itself)
+  for (const w of [1, 4, 8, 12, 20, 28]) { const bodies = small([[100, 100], [100 + w, 100], [100 + w / 2, 100 + w]]), q = area(bodies), out: string[] = [];
+    for (const b of bodies) assert.ok(seen(q, b).in, `${w} m apart: in the picture`);
+    if (w <= 12) for (let seed = 1; seed <= 40; seed++) { const tour = new WorldTour([q], seed); tour.pose(0, { daylight: .8 }); const m = tour.current!; for (const k of w > 8 && m.type === 'push' ? [0, .5] : [0, .5, 1]) { const at = m.at(k); for (const [i, b] of bodies.entries()) if (!seen(q, b, at.position, at.target).in) out.push(`${m.type} ${k} head ${i}`); } }
+    assert.deepEqual([...new Set(out)], [], `${w} m apart`); }
+  // they float on: the view goes along before they are out of it; one of people, from high up, stays for 15 m as before
+  const on = (v: FoundView, m: number) => viewLeft(v.target, { p: [v.p[0] + m, v.p[1], v.p[2]], target: [v.target[0] + m, v.target[1], v.target[2]] });
+  assert.ok(on(v, 6) && !on(v, 1), 'small ones 6 m on'); assert.ok(!on(area(three), 14) && on(area(three), 16), 'people');
 });

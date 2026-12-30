@@ -145,7 +145,7 @@ export class WorldTour {
     const h = v.p[1] - v.target[1], r = dist(v.p, v.target), night = daylight !== null && daylight < .3;
     const out: MoveType[] = [];
     if (PANORAMA.test(v.label) || h > 30) out.push('flyover', 'flyover', 'crane-down', 'orbit');
-    else if (h < 8) out.push('glide', 'glide', 'dolly', 'orbit', 'push');
+    else if (h < 8) out.push(...(v.whole ? [] : ['glide', 'glide'] as MoveType[]), 'dolly', 'orbit', 'push'); // (#12060: a glide ends so near that not all are in the picture)
     else out.push('orbit', 'orbit', 'crane-up', 'crane-down', 'dolly', 'push');
     if (r > 14 && h < 30 && !v.whole) out.push('detail', ...(night ? ['detail', 'detail'] as MoveType[] : []));
     return out.filter(t => t !== this.recentTypes.at(-1));
