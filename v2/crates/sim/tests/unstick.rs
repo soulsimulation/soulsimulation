@@ -960,6 +960,74 @@ fn i12038_who_stands_on_the_only_way_out_steps_out_instead() {
     }
 }
 
+/// #12038: who stepped onto the ground where a stair's queue stands, there being no other, never blocks that stair. In
+/// the mouth of the corridor upstairs, by the stair's head, it steps out of the way of one shut in behind it; then that
+/// one leaves down the stair, or both behind it do, or one comes up, or one each way: all arrive, each at most 5 s later
+/// than with nobody standing there.
+#[test]
+fn i12038_who_stepped_onto_a_stairs_queue_ground_gives_way_to_those_who_use_it() {
+    let (w, other, behind) = (id(300), id(301), id(302));
+    // The corridor's mouth is at x -1.9 m, the stair's head at x -3.259 m.
+    let still = [
+        (300, v(-1_060_000, 0)),
+        (301, v(-1_360_000, 0)),
+        (302, v(-500_000, 0)),
+    ];
+    for (case, down, up) in [
+        ("one down", 1, false),
+        ("two down", 2, false),
+        ("one up", 0, true),
+        ("one each way", 1, true),
+    ] {
+        let mut took = Vec::new();
+        for there in [false, true] {
+            let (mut s, f1) = step_back_scene("building/floor-1", &still);
+            let f0 = town().1["building/floor-0"];
+            s.c.staying.insert(behind);
+            let order = (w, id(10_300), SPEED);
+            let goal = v(6_000_000, 0);
+            let own = s.l.step_back(&mut s.c, &s.t, w, id(10_300), SPEED, goal, None);
+            assert_eq!(own, None, "{case}: no way out for it");
+            let moved = s.l.others_step_back(&mut s.c, &s.t, order, None);
+            assert_eq!(moved.len(), 1, "{case}: the other steps: {moved:?}");
+            let at = landed(&mut s, &[other])[0];
+            let b = *body_of(&s, other);
+            let queue = s.t.in_passage_by(&b, f1, at, skills::route::QUEUE_GROUND);
+            assert!(queue, "SETUP: {at:?} is where the stair's queue stands");
+            s.c.staying.clear();
+            if !there {
+                assert!(s.c.controller.remove(other));
+            }
+            let leave = [(w, v(-6_000_000, 2_000_000)), (behind, v(-6_000_000, 800_000))];
+            for &(who, to) in &leave[..down] {
+                let b = *body_of(&s, who);
+                let legs = walk(&mut s.c, &mut s.t, b, SPEED, f0, to).expect("a way down");
+                s.l.add(who, id(10_400), SPEED, f0, to, legs);
+                s.walkers.push(who);
+            }
+            if up {
+                s.walker(1, f0, v(-6_000_000, 3_000_000), f1, v(-3_259_000, 2_300_000));
+            }
+            assert!(s.refused.is_empty(), "planned: {:?}", s.refused);
+            let from = s.c.now;
+            let (ends, _) = run(&mut s, true);
+            let stands = there.then(|| body_of(&s, other).pose.position);
+            println!("#12038 {case}, somebody there {there}: {ends:?} from {from}, it stands at {at:?}, then {stands:?}");
+            took.push(
+                ends.iter()
+                    .map(|(who, e)| match e {
+                        End::Arrived(t) => t - from,
+                        e => panic!("{case}, somebody there {there}: {who:?} {e:?}"),
+                    })
+                    .collect::<Vec<_>>(),
+            );
+        }
+        for (alone, with) in took[0].iter().zip(&took[1]) {
+            assert!(with - alone <= 5_000_000, "{case}: {with} us, not {alone}");
+        }
+    }
+}
+
 /// #6376: the ladder's step back reads each body's class from the controller. A medium walker refused 325 mm short
 /// of a medium body, its goal beyond it, steps straight back to both medium radii from it (780 mm; two standard bodies'
 /// 560 mm left it inside), and stands there.
