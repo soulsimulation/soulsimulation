@@ -1152,3 +1152,14 @@ test('#7926: in an upright frame a group spread across the ground is framed clos
   assert.deepEqual([...new Set(flat.map((c) => c.dist))].sort(), [...new Set([1.35, 1, 0.72].map((k) => old(0.44 * k)))].sort());
 });
 const SCALES_UPRIGHT = 0.2;
+
+test('#12086: a decision that asks only which shots work gets the same answer, and the same score, as the whole one', () => {
+  const s = subjectOf(still, 2), space = mapOf(box('wall', 2.2, 2.5, 1.6, 0.1, 4)), from: Vec3 = [6, 2, 1];
+  let works = 0, fails = 0;
+  for (const shot of candidates(s, 45, 16 / 9, { close: true, wide: true, vista: true })) {
+    const whole = judge(space, s, shot, from), quick = judge(space, s, shot, from, 0, [], false);
+    assert.equal(quick.ok, whole.ok);
+    if (whole.ok) { works++; assert.ok(whole.terms); assert.deepEqual(quick, { ...whole, terms: undefined }); } else fails++;
+  }
+  assert.ok(works > 20 && fails > 5, `${works} work, ${fails} do not`);
+});
