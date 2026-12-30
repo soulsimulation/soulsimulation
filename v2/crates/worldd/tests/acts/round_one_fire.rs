@@ -11,12 +11,28 @@ use worldd::bodies::Placed;
 /// One box of a thing: its middle, half sizes, turn, foot and top, as a thing's record lists them, mm.
 type Row = [i64; 7];
 
-/// Eden's bench: its four legs' ends and its back, which stand a little before and behind who sits on it.
-const BENCH: [Row; 4] = [
+/// Eden's bench: its two ends, which are its legs and hold its back; seat and back are too thin to be boxes.
+const BENCH: [Row; 6] = [
     [-720, 0, 20, 235, 0, 15, 425],
     [720, 0, 20, 235, 0, 15, 425],
-    [0, -218, 750, 52, 0, 369, 625],
-    [0, -262, 750, 52, 0, 615, 871],
+    [-720, -218, 30, 52, 0, 369, 625],
+    [-720, -262, 30, 52, 0, 615, 871],
+    [720, -218, 30, 52, 0, 369, 625],
+    [720, -262, 30, 52, 0, 615, 871],
+];
+/// Eden's table: its four legs, and nothing between them.
+const TABLE: [Row; 4] = [
+    [-520, -320, 30, 30, 0, 0, 700],
+    [520, -320, 30, 30, 0, 0, 700],
+    [-520, 320, 30, 30, 0, 0, 700],
+    [520, 320, 30, 30, 0, 0, 700],
+];
+/// Eden's festival stage: its deck, the two posts at the back and the wall between them.
+const STAGE: [Row; 4] = [
+    [0, 0, 3_970, 2_470, 0, 30, 870],
+    [-3_900, -2_300, 120, 120, 0, 900, 4_900],
+    [3_900, -2_300, 120, 120, 0, 900, 4_900],
+    [0, -2_400, 3_800, 20, 0, 1_000, 4_800],
 ];
 /// Eden's campfire: its sticks and the three logs laid round it.
 const FIRE: [Row; 9] = [
@@ -422,25 +438,69 @@ fn i12145_nothing_a_thing_each_and_a_wall_join_nobody() {
     );
     assert!(!two(vec![boxed(0, 2_400)]), "a wall");
     assert!(two(vec![boxed(0, 700)]), "one low thing");
+    let table = Other {
+        at: [0, 0],
+        rows: TABLE.to_vec(),
+    };
+    assert!(two(vec![table]), "Eden's table");
+}
+
+/// Two benches side by side before Eden's stage, 6 m from one sitter to the other: both have the stage in front, and hear
+/// each other. One who sits on a bench behind them has that one in front, and is heard as far as talk carries.
+#[test]
+fn i12145_two_before_one_stage_hear_each_other() {
+    let (left, right, behind) = (w1(), w2(), id(131));
+    let scene = Scene {
+        seats: vec![
+            bench([-2_600, 0], 0, [Some(left), None]),
+            bench([2_600, 0], 0, [None, Some(right)]),
+            bench([2_600, -1_500], 0, [None, Some(behind)]),
+        ],
+        // Its front is toward them.
+        others: vec![Other {
+            at: [0, 4_800],
+            rows: (STAGE.iter())
+                .map(|[x, z, hx, hz, yaw, y0, y1]| [*x, -z, *hx, *hz, *yaw, *y0, *y1])
+                .collect(),
+        }],
+        standing: Vec::new(),
+    };
+    let [a, b, c] = scene.round([left, right, behind]);
+    assert_eq!((a, b), (BTreeSet::from([right]), BTreeSet::from([left])));
+    assert!(c.is_empty(), "{c:?}");
 }
 
 /// A thing of the test world's facts: under `under` (the facts' own words for what holds it), at `at` in its frame
-/// (mm), turned by `yaw` (degrees), with `rows` for boxes.
-fn fact(id: &str, under: &str, [x, z]: [i64; 2], yaw: i64, rows: &[Row]) -> String {
-    let (pose, rows): (_, Vec<String>) = (
-        format!("[{x}, 0, {z}, {}]", yaw * 1000),
-        rows.iter()
-            .map(|r| format!("{r:?}").replace(']', ", 0, 0]"))
-            .collect(),
-    );
+/// (mm), turned by `yaw` (degrees), with `boxes`; Eden's bench and table with the places their facts give them.
+fn fact(id: &str, under: &str, [x, z]: [i64; 2], yaw: i64, boxes: &[Row]) -> String {
+    let pose = format!("[{x}, 0, {z}, {}]", yaw * 1000);
+    let rows: Vec<String> = (boxes.iter())
+        .map(|r| format!("{r:?}").replace(']', ", 0, 0]"))
+        .collect();
     let world = match under {
         ON_THE_GROUND => format!(r#""world": {pose},"#),
         _ => String::new(),
     };
+    let place = |n: u8, kind: &str, x: i64, y: i64, z: i64| {
+        format!(
+            r#"{{"n": {n}, "id": "{kind}-{n}", "kind": "{kind}", "at": [{x}, {y}, {z}], "yaw": 0, "capacity": 1}}"#
+        )
+    };
+    let places = if *boxes == BENCH {
+        vec![
+            place(1, "seat", -400, 465, 20),
+            place(2, "seat", 400, 465, 20),
+        ]
+    } else if *boxes == TABLE {
+        vec![place(1, "surface", 0, 750, 0)]
+    } else {
+        Vec::new()
+    };
     format!(
         r#"{{"id": "{id}", "def": "core-table@1", "ref": "core-table@1", {under}, "pose": {pose}, {world}
-            "scale_ppm": 1000000, "name": "{id}", "solids": [{}]}}"#,
-        rows.join(", ")
+            "scale_ppm": 1000000, "name": "{id}", "solids": [{}], "slots": [{}]}}"#,
+        rows.join(", "),
+        places.join(", ")
     )
 }
 
@@ -541,7 +601,6 @@ fn i12145_a_larger_thing_that_holds_the_seats_is_not_sat_round() {
         [3_900, 3_900, 100, 100, 0, 0, 2_500],
     ];
     let (x, z) = (-40_000, 20_000);
-    let table: [Row; 1] = [[0, 0, 400, 400, 0, 0, 750]];
     let heard = |out: bool, more: Option<String>| {
         let (south, north) = if out { (180, 0) } else { (0, 180) };
         let mut things = vec![
@@ -570,13 +629,60 @@ fn i12145_a_larger_thing_that_holds_the_seats_is_not_sat_round() {
     };
     assert!(!heard(true, None), "each looks out over a rail");
     assert!(!heard(false, None), "nothing between them but the floor");
-    let own = fact("table", IN_THE_PAVILION, [0, 0], 0, &table);
+    let own = fact("table", IN_THE_PAVILION, [0, 0], 0, &TABLE);
     assert!(heard(false, Some(own)), "round the pavilion's own table");
-    let stands = fact("table", ON_THE_GROUND, [x, z], 0, &table);
+    let stands = fact("table", ON_THE_GROUND, [x, z], 0, &TABLE);
     assert!(
         heard(false, Some(stands)),
         "round a table that stands in it"
     );
+}
+
+/// Two on Eden's benches in Eden's market pavilion, 5.6 m apart, which has a floor of its own: over that floor they hear
+/// each other as far as talk carries, round Eden's table in it both hear every line.
+#[test]
+fn i12145_a_table_in_edens_pavilion_is_sat_round_and_its_floor_is_not() {
+    let post = |n: i64| {
+        let (x, z) = (-5_850 + (n % 5) * 2_925, if n < 5 { -2_850 } else { 2_850 });
+        format!("[{x}, {z}, 120, 120, 0, 0, 3200, 4, 0]")
+    };
+    let posts: Vec<String> = (0..10).map(post).collect();
+    let floor = "[[-5890, -2890], [5890, -2890], [5890, 2890], [-5890, 2890]]";
+    let pavilion = format!(
+        r#"{{"id": "pavilion", "def": "core-table@1", "ref": "core-table@1", "parent": null,
+            "pose": [-40000, 0, 20000, 0], "world": [-40000, 0, 20000, 0], "scale_ppm": 1000000, "name": "pavilion",
+            "solids": [{}], "floors": [{{"level": 0, "y": 100, "polygon": {floor}}}],
+            "rooms": [{{"id": "pavilion", "name": "Pavilion", "floor": 0, "pose": [0, 100, 0, 0], "height": 3020,
+                "polygon": {floor}}}]}}"#,
+        posts.join(", ")
+    );
+    let inside = r#""parent": "pavilion", "slot": {"room": "pavilion"}"#;
+    let heard = |table: bool| {
+        let mut things = vec![
+            pavilion.clone(),
+            fact("one", inside, [-2_800, 0], 90, &BENCH),
+            fact("two", inside, [2_800, 0], 270, &BENCH),
+        ];
+        if table {
+            things.push(fact("table", inside, [0, 0], 0, &TABLE));
+        }
+        let sits = |who, on, x, yaw| Sits {
+            who,
+            on,
+            floor: "pavilion/floor-0",
+            at: [x, 0],
+            yaw,
+        };
+        let b = among(
+            &things,
+            &[sits(w1(), "one", -2_800, 90), sits(w2(), "two", 2_800, 270)],
+        );
+        let (a, c) = (b.round(w1()), b.round(w2()));
+        assert_eq!(a.contains(&w2()), c.contains(&w1()), "both or neither");
+        a.contains(&w2())
+    };
+    assert!(!heard(false), "nothing between them but the floor");
+    assert!(heard(true), "round the table");
 }
 
 /// Two in one house. In one room, a table between them: they hear each other 6 m apart. The table in the next room, the
@@ -584,7 +690,6 @@ fn i12145_a_larger_thing_that_holds_the_seats_is_not_sat_round() {
 /// both.
 #[test]
 fn i12145_a_wall_between_two_rooms_ends_it() {
-    let table: [Row; 1] = [[0, 0, 400, 400, 0, 0, 750]];
     // The building's own frame, mm; the north room's middle is at (500, 3000) in it, the east room's at (5500, 0).
     let north = r#""parent": "building", "slot": {"room": "r0c"}"#;
     let east = r#""parent": "building", "slot": {"room": "r0d"}"#;
@@ -603,7 +708,7 @@ fn i12145_a_wall_between_two_rooms_ends_it() {
             fact(id, under, at, yaw, rows)
         };
         let things = [
-            put("table", table_at, 0, &table),
+            put("table", table_at, 0, &TABLE),
             put("one", one.0, one.1, &BENCH),
             put("two", two.0, two.1, &BENCH),
         ];
@@ -664,7 +769,7 @@ fn one_stage() -> Scene {
     }
     scene.others.push(Other {
         at: [0, 10_600],
-        rows: vec![[0, 0, 7_000, 1_000, 0, 0, 600]],
+        rows: vec![[0, 0, 7_000, 1_000, 0, 30, 870]],
     });
     scene
 }
@@ -683,8 +788,8 @@ const CHAIR: [Row; 3] = [
 fn one_hall(rows: &[Row], step: i64) -> Bodies {
     let on_the_floor = r#""parent": "hall", "slot": {"room": "hall"}"#;
     let names: Vec<String> = (0..40).map(|n| format!("sits-{n}")).collect();
-    let stage = [[0, 0, 4_000, 1_000, 0, 0, 600]];
-    let mut things = vec![fact("stage", on_the_floor, [0, 13_000], 0, &stage)];
+    let stage = [[0, 0, 3_970, 2_470, 0, 30, 870]];
+    let mut things = vec![fact("stage", on_the_floor, [0, 14_470], 180, &stage)];
     let at = |n: usize| {
         let n = i64::try_from(n).unwrap();
         [-3_150 + (n % 10) * 700, 10_800 - (n / 10) * step]
@@ -694,8 +799,7 @@ fn one_hall(rows: &[Row], step: i64) -> Bodies {
     }
     for n in 0..100_i64 {
         let at = [-13_000 + (n % 20) * 1_300, -18_000 + (n / 20) * 1_500];
-        let table = [[0, 0, 300, 300, 0, 0, 750]];
-        things.push(fact(&format!("stands-{n}"), on_the_floor, at, 0, &table));
+        things.push(fact(&format!("stands-{n}"), on_the_floor, at, 0, &TABLE));
     }
     let sits: Vec<Sits> = (names.iter().enumerate())
         .map(|(n, on)| Sits {

@@ -25,13 +25,13 @@ use std::collections::{BTreeMap, BTreeSet};
 use replica::effects::{Effect, Event};
 use replica::encode::Value;
 use replica::ids::Id;
-use replica::kinds::solid::{F_SOLIDS, Solid, now};
+use replica::kinds::solid::{F_SOLIDS, Solid, now, tilted};
 use replica::pose::{Quat, Vec3};
 use replica::speech::{SAID, Said};
 use replica::tree::{Handle, Tree};
 use replica::world_model::{Audience, plain};
 use sim::controller::Stance;
-use sim::ground::scene::{FLOOR, Xform, carried, xform_to};
+use sim::ground::scene::{FLOOR, Xform, carried, under_top, xform_to};
 use sim::slots::slot_front;
 use sim::walk::town::Town;
 
@@ -244,8 +244,7 @@ impl Near<'_> {
         let (id, fields) = (n.id(), n.fields());
         let solid = fields.contains_key(&F_SOLIDS);
         if solid && !self.over.contains(&id) {
-            let alone = self.tree.children(h).unwrap_or(&[]).is_empty();
-            if !(alone && self.far(x.pos, widest(fields))) {
+            if !self.far(x.pos, widest(self.tree, h)) {
                 let mut boxes = Vec::new();
                 self.whole(h, x, &mut boxes);
                 self.thing(id, boxes);
@@ -253,8 +252,8 @@ impl Near<'_> {
             return;
         }
         if solid {
-            let boxes = now(fields, x.pos, x.rot).unwrap_or_default();
-            self.out.extend(boxes.into_iter().map(|b| (id, b)));
+            self.out
+                .extend(own(self.tree, h, x).into_iter().map(|b| (id, b)));
         }
         self.held(h, x);
     }
@@ -262,9 +261,7 @@ impl Near<'_> {
     /// The boxes of `h`, whose frame lies at `x`, and of all it holds.
     fn whole(&self, h: Handle, x: &Xform, out: &mut Vec<Solid>) {
         let tree = self.tree;
-        if let Some(n) = tree.node(h) {
-            out.extend(now(n.fields(), x.pos, x.rot).unwrap_or_default());
-        }
+        out.extend(own(tree, h, x));
         for &k in tree.children(h).unwrap_or(&[]) {
             if !carried(tree, k)
                 && let Some(x) = within(tree, k, h, x)
@@ -299,16 +296,49 @@ impl Near<'_> {
     }
 }
 
-/// How far from its own middle a thing with these fields reaches at most, µm.
-fn widest(fields: &BTreeMap<u64, Value>) -> i64 {
-    let Some(Value::Array(rows)) = fields.get(&F_SOLIDS) else {
-        return 0;
+/// The boxes of `h` alone, whose frame lies at `x`: those its record lists, and, as the ground has it
+/// ([`under_top`]), the one under what its legs hold up. A table lists its four legs and nothing between them.
+fn own(tree: &Tree, h: Handle, x: &Xform) -> Vec<Solid> {
+    let Some(n) = tree.node(h) else {
+        return Vec::new();
     };
-    let far = rows.iter().map(numbers).map(|n| {
-        let off = n[0].saturating_abs().saturating_add(n[1].saturating_abs());
-        off.saturating_add(reach(n))
-    });
-    far.max().unwrap_or(0)
+    let mut boxes = now(n.fields(), x.pos, x.rot).unwrap_or_default();
+    if !boxes.is_empty()
+        && !tilted(x.rot).unwrap_or(true)
+        && let Some(([x0, z0, x1, z1], y0, y1)) = under_top(tree, h)
+    {
+        let corner = |[u, v]: [i64; 2]| x.point(Vec3::new(u, 0, v)).ok().map(|p| [p.x, p.z]);
+        let corners = [[x0, z0], [x1, z0], [x1, z1], [x0, z1]].map(corner);
+        if let [Some(a), Some(b), Some(c), Some(d)] = corners {
+            boxes.push(Solid {
+                ring: [a, b, c, d],
+                y0: y0 + x.pos.y,
+                y1: y1 + x.pos.y,
+            });
+        }
+    }
+    boxes
+}
+
+/// How far from its own middle thing `h` reaches at most with all it holds, however they are turned, µm.
+fn widest(tree: &Tree, h: Handle) -> i64 {
+    let Some(n) = tree.node(h) else { return 0 };
+    let across = |x: i64, z: i64| x.saturating_abs().saturating_add(z.saturating_abs());
+    let mut most = 0;
+    if let Some(Value::Array(rows)) = n.fields().get(&F_SOLIDS) {
+        for n in rows.iter().map(numbers) {
+            most = most.max(across(n[0], n[1]).saturating_add(reach(n)));
+        }
+    }
+    for &k in tree.children(h).unwrap_or(&[]) {
+        if !carried(tree, k)
+            && let Ok(x) = xform_to(tree, k, h)
+        {
+            let off = across(x.pos.x, x.pos.z).saturating_add(x.pos.y.saturating_abs());
+            most = most.max(off.saturating_add(widest(tree, k)));
+        }
+    }
+    most
 }
 
 /// The boxes that stand on `floor` near `bb`, in its frame, each with its thing: a floor of a building with the
