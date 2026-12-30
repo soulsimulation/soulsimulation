@@ -3,6 +3,8 @@
 // where the world has it, with its head on its knees (asleep-pose.ts), facing as it faced, or, where there is no room for that,
 // turned to where there is; and only where there is room. On a road, a path, a flight of stairs, in water or in a doorway it stays standing, and so it does where sitting would put it
 // through a thing, a wall or somebody else: the page never draws it at a place where the world does not have it.
+import { KNEELS } from '../../../../mars/viewer/app/engine-view/kneels.ts';
+import { commonMove, ownActivity, ownDrawing } from '../../../../mars/viewer/app/engine-view/own-drawings.ts';
 import type { WindDown } from './source/wind-down.ts';
 
 type P = readonly [number, number];
@@ -76,16 +78,27 @@ export function restAt(rests: readonly Rest[] | undefined, t: number): 'sleep' |
 
 /** #11275: how a body has itself on the ground, from when on, in time order: its own posture (the state `posture` of its entry) while it is in no
  *  slot, by the activity it is drawn with; null: it stands. */
-export type OnGround = { at: number; as: 'sit-ground' | 'lie-ground' | null };
-/** That posture in the words of a body's record (#11290: it lies there too); one that kneels has no drawing of its own yet. */
-export const groundPosture = (slot: number | null, posture: unknown): OnGround['as'] => slot !== null || typeof posture !== 'string' ? null : /^(souls:)?sit$/.test(posture) ? 'sit-ground' : /^(souls:)?lie$/.test(posture) ? 'lie-ground' : null;
+export type OnGround = { at: number; as: string | null };
+/** The postures every world has, by the activity each is drawn with (#11290: it lies there too; it kneels: kneels.ts). */
+const COMMON: Readonly<Record<string, string>> = { sit: 'sit-ground', lie: 'lie-ground', kneel: KNEELS };
+/** That posture in the words of a body's record: one that every world has, or one that a definition has drawn itself: its posture then has the
+ *  name of a movement that goes on in a loop, of its own (`kind`: the body's) or, by the full name, of any other. Null: it stands, or nobody has said how it looks. */
+export function groundPosture(slot: number | null, posture: unknown, kind = ''): string | null {
+  if (slot !== null || typeof posture !== 'string') return null;
+  const own = ownActivity(posture) ?? ownActivity(`${kind}/${posture}`); if (own && ownDrawing(own)!.loop) return own;
+  const word = commonMove(posture); return word !== null && Object.hasOwn(COMMON, word) ? COMMON[word] : null;
+}
+/** The postures that have a drawing of the way down into them and of the way up again; the others are gone into and left as they are drawn. */
+const WAYS: Readonly<Record<string, readonly [down: string, up: string]>> = { 'sit-ground': ['get-down', 'get-up'], 'lie-ground': ['lay-down', 'lay-up'] };
+/** Whether it is down on the ground then, on its way there or up from it: how one wakes there is told by that, else by `restAt`. */
+export const downThere = (activity: string) => Object.entries(WAYS).some(([as, ways]) => as === activity || ways.includes(activity));
 /** How it is on the ground at world time `t`; for as long as it takes, that it sits or lies down there or gets up from it. */
-export function groundAt(on: readonly OnGround[] | undefined, t: number): 'sit-ground' | 'get-down' | 'get-up' | 'lie-ground' | 'lay-down' | 'lay-up' | null {
+export function groundAt(on: readonly OnGround[] | undefined, t: number): string | null {
   let k = (on?.length ?? 0) - 1; while (k >= 0 && on![k].at > t) k--;
   if (k < 0) return null;
-  const now = on![k], was = on![k - 1];
-  if (now.as) return was?.as === null && t < now.at + SITS_US ? now.as === 'sit-ground' ? 'get-down' : 'lay-down' : now.as;
-  return was?.as && now.at - was.at >= DOWN_US && t < now.at + UP_US ? was.as === 'sit-ground' ? 'get-up' : 'lay-up' : null;
+  const now = on![k], was = on![k - 1], down = WAYS[now.as ?? ''], up = WAYS[was?.as ?? ''];
+  if (down) return was && !up && t < now.at + SITS_US ? down[0] : now.as;
+  return up && now.at - was.at >= DOWN_US && t < now.at + UP_US ? up[1] : now.as;
 }
 
 /** The kinds nobody sleeps on, by the words of their names. */

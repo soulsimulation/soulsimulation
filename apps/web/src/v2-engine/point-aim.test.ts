@@ -73,7 +73,7 @@ test('real bridge to TakePeople aims the recorded arm at the named target while 
       const plain=new HumanViews();plain.setTemplates([source]);plain.setBodyTemplates(presenterTemplates(source));
       try {plain.setFrame([{...sample,pointAim:undefined,pointAimTime:undefined,clipOrigin:undefined}],1.6);plain.render(1);
         const legs=(p:typeof points)=>p.filter(x=>x.part==='leg'||x.part==='foot');assert(maxDelta(legs(points),legs(plain.meshPoints(E,1)))<1e-5,'every indexed lower-body point stays unchanged');
-        assert.deepEqual(root,plain.bodyObject(E)!.matrixWorld.toArray(),'no root movement or yaw');assert.deepEqual(lengths,plain.bones(E)[E].arms.map(a=>a.len),'fixed arm lengths');
+        assert.deepEqual(root,plain.bodyObject(E)!.matrixWorld.toArray(),'no root movement or yaw');for(const [i,a] of plain.bones(E)[E].arms.entries())assert(Math.abs(a.len-lengths[i])<.008,'fixed arm lengths'); // (to the palm: a hand that lies on the thigh is turned at the wrist, #11419)
       }finally{plain.clear();}
       const settled=r.show(2.4);assert.equal(settled.pointAim,undefined,'normal return metadata expires');
     }finally{r.clear();}
