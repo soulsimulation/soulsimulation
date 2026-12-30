@@ -17521,6 +17521,11 @@ impl Engine {
         self.activities.gives_written(acting);
     }
 
+    /// The first of `both` said a line to the second by name: who is free for it turns to who speaks (#12088).
+    pub fn spoken_to(&mut self, live: &Tree, c: &Controller, both: (Id, Id)) {
+        (self.activities).spoken_to(live, c, both, sim::speech::LEAVE);
+    }
+
     /// The give accepted by `intent` was refused where it is written (#8867): its offer stands as it was.
     pub fn give_unwritten(&mut self, intent: Id) {
         if let Err(r) = self.activities.give_unwritten(&mut self.due, intent) {
