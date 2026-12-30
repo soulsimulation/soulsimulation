@@ -504,7 +504,7 @@ fn i12038_who_was_still_asked_when_the_world_stopped_steps_after_its_next_start(
     let first = *asks.keys().next().expect("somebody is asked");
     let (last, open) = asks.iter().next_back().expect("somebody is asked");
     assert!(*open == 0 && *last >= first + 10, "over many ticks, and all are done");
-    let moved = (crowd().iter()).filter(|(b, p)| stands.get(b).is_some_and(|at| at != p));
+    let moved = (crowd().into_iter()).filter(|(b, p)| stands.get(b).is_some_and(|at| at != p));
     assert!(moved.count() >= 24, "those round the edge step");
     for (after, kept) in [0, 1, 2, 5, 9, 14].into_iter().flat_map(|k| [(k, false), (k, true)]) {
         let dir = std::env::temp_dir().join(format!("i12038-{after}-{}", std::process::id()));
