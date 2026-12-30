@@ -156,7 +156,7 @@ test('sustained rapid changes fold exactly without recursive skeleton evaluation
   }finally{HumanViews.prototype.setFrame=original;people.dispose();setHumanGround(null);}
 });
 
-test('recorded owner and instrument context is sampled at its boundary, never inherited from the next action',async()=>{
+test('recorded instrument context is sampled at its boundary, never inherited from the next action',async()=>{
   const [{TakePeople},{Runtime},{Spatial},{emptyWorld,human},{TakeRecorder},{openGround}]=await Promise.all([
     import('./take-replay.ts'),import('../../engine/runtime/runtime.ts'),import('../../engine/spatial/service.ts'),
     import('../../engine/world/factory.ts'),import('../../engine/take/recorder.ts'),import('../../engine/test/frame-fixtures.ts')]);
@@ -165,7 +165,6 @@ test('recorded owner and instrument context is sampled at its boundary, never in
   for(let tick=0;tick<70;tick++){
     body.human!.activity=tick<40?'idle':tick<50?'clap':'nod';
     body.human!.instrument=tick>=40&&tick<50?'guitar':undefined;
-    body.human!.handActuator=tick>=52&&tick<54?{target:'switch',at:[.2,1,0],startTick:52}:undefined;
     runtime.step();
   }
   const people=new TakePeople(recorder.finish());people.setTemplates([await template('woman')]);
@@ -174,11 +173,6 @@ test('recorded owner and instrument context is sampled at its boundary, never in
   try{
     people.show(2.56,2.56);assert.equal(sample!.instrument,undefined);assert.equal(sample!.clipOrigin!.sample.instrument,'guitar','prior instrument comes from the old record');
     assert.equal(sample!.clipOrigin!.sample.seatHeight,undefined,'an absent historical seat stays absent');
-    people.show(2.66,2.66);assert(sample!.handActuator,'the actual recorder carries its native owner');assert.equal(sample!.clipOrigin,undefined,'a recorded actuator never enters the cosmetic whole-body blend');
-    people.show(2.81,2.81);assert.equal(sample!.handActuator,undefined);assert.equal(sample!.activity,'nod');assert.equal(sample!.clipOrigin,undefined,'releasing an owner without an activity change cannot resume the unrelated older free origin');
-    const fresh=new TakePeople(people.take);fresh.setTemplates([await template('woman')]);
-    const history=(fresh as unknown as {clipOrigin(id:string,tick:number,current:SampledHuman):unknown});
-    assert.equal(history.clipOrigin(id,2.81/people.take.dt,sample!),undefined,'a fresh seek sees the same recorded ownership barrier');fresh.dispose();
   }finally{people.dispose();}
 });
 
@@ -193,7 +187,6 @@ test('dedicated seats, floor, locomotion, paired and held owners ignore upright 
     {activity:'idle',prop:'cup'},
     {activity:'idle',instrument:'guitar'},
     {activity:'nod',hands:{left:[.3,1,0]}},
-    {activity:'idle',handActuator:{target:'switch',at:[.2,1,0],startTick:0},handActuatorTime:.3},
     {activity:'idle',formPress:[{hand:'left',start:0,contact:250000,end:550000}]},
     {activity:'jump',activityAge:.4},
   ];

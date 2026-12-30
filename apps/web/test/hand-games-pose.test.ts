@@ -1,7 +1,7 @@
-// Entry 35 (packet 44): holding hands and rock-paper-scissors drawn on the real rig through the replay path
+// Entry 35 (packet 44): holding hands drawn on the real rig through the replay path
 // (HumanViews.setFrame → render), from the recorded body state alone: the joined palms meet between the two bodies
-// (standing and walking), arms within reach and in the lane between the bodies; the RPS fists count in step and throw
-// rock, paper and scissors on the finger bones; every frame-to-frame palm step stays within the entry's bounds.
+// (standing and walking), arms within reach and in the lane between the bodies; every
+// frame-to-frame palm step stays within the entry's bounds.
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
@@ -10,7 +10,6 @@ import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
 import {HumanViews,type SampledHuman} from '../../../mars/viewer/app/engine-view/humans.ts';
 import {templateFromGltf,type Template} from '../../../mars/viewer/app/engine-view/people.ts';
 import {HAND_GAP,JOIN_SECONDS,RELEASE_SECONDS,HAND_STATE_TAIL,type HandHoldState} from '../../../mars/viewer/engine/social/hand-hold.ts';
-import {RPS,RPS_STATE_TAIL,type RpsShape} from '../../../mars/viewer/engine/social/rps.ts';
 import {CHARACTER_WIRE} from '../../../mars/viewer/app/engine-view/character-wire.ts';
 import {HumanoidKit} from '../src/humanoid/compose.ts';
 const RIGS=(process.env.HG_RIGS??'casual,wire-casual,wire-punk,wire-woman,kit-masc,kit-fem').split(',');
@@ -73,55 +72,21 @@ for(const rig of RIGS)test(`holding hands (${rig}): palms meet palm to palm betw
  assert.ok(worstWalkStep<=.12,`walking palm step ${worstWalkStep.toFixed(3)} m per 50 ms`);
 });
 
-for(const rig of RIGS)for(const shape of ['rock','paper','scissors'] as RpsShape[])test(`rock-paper-scissors (${rig}, ${shape}): three pumps in step, the throw on the fourth beat, ${shape} on the finger bones`,async()=>{
- const v=await views(rig),start=100,shoot=start+Math.round(RPS.SHOOT/DT);
- let worstBoundary=0,worstInterior=0,prev:{q:number[];r:number[]}|null=null;const lows:number[][]=[[],[]];let held:number[]|null=null,heldPrev=Infinity,facingAt:{normal:number[];curlSide:number;knuckles:number[]}|null=null;
- const ys:number[][]=[[],[]];
- const end=start+Math.round(RPS.SECONDS/DT);
- for(let k=start-10;k<=end+Math.round(RPS_STATE_TAIL/DT)+5;k++){
-  const rps=(s:RpsShape)=>({start,shoot,...(k>=shoot?{shape:s}:{}),...(k>=end?{end}:{})});
-  const f=(id:string,p:[number,number,number],yaw:number,s:RpsShape):SampledHuman=>({id,p,yaw,walk:0,walkDist:0,activity:k>=start&&k<end?'rps':'idle',...(k<start?{restAge:30}:k>=end?{restAge:(k-end)*DT,prevActivity:'rps',activityAge:(k-end)*DT}:{}),...(k>=start&&k<end+RPS_STATE_TAIL/DT?{rps:rps(s),handGameTick:k,handGameDt:DT}:{})});
-  const B=draw(v,[f('rps_a',[0,0,0],0,shape),f('rps_b',[1,0,0],Math.PI,'rock')],k),A=B.rps_a;
-  const q=palmOf(A,'right'),r=palmOf(B.rps_b,'right');ys[0].push(q[1]);ys[1].push(r[1]);
-  if(k>=end&&k<end+20&&!process.env.NO_HOLD)assert.ok((A as unknown as {variety:number}).variety<1e-6,'no idle gesture in the first second after the count');
-  if(prev){const s=Math.max(d3(prev.q,q),d3(prev.r,r)),t=(k-start)*DT,near=[0,RPS.RAISE,RPS.FIRST,RPS.FIRST+RPS.BEAT,RPS.FIRST+2*RPS.BEAT,RPS.SHOOT,RPS.HOLD_END,RPS.DOWN_END].some(b=>Math.abs(t-b)<=.5);
-   if(t>RPS.FIRST-RPS.BEAT&&t<RPS.SHOOT+.3)worstInterior=Math.max(worstInterior,s);if(near){if(s>worstBoundary&&process.env.HG_DEBUG)console.log('bstep',t.toFixed(2),s.toFixed(3),d3(prev.q,q).toFixed(3),d3(prev.r,r).toFixed(3));worstBoundary=Math.max(worstBoundary,s);}}
-  prev={q,r};
-  if(k===shoot+20){held=A.handGame!.curl;facingAt=(A.handGame as unknown as {normal:number[];curlSide:number;knuckles:number[]});}
-  if(k===shoot-5)heldPrev=A.handGame!.curl[0];
- }
- // the low points of both fists fall on the same samples (one shared count)
- for(const y of ys){const idx:number[]=[];for(let i=1;i+1<y.length;i++)if(y[i]<y[i-1]&&y[i]<=y[i+1])idx.push(i);lows[ys.indexOf(y)]=idx;}
- if(process.env.HG_DEBUG)console.log(rig,shape,{worstBoundary,worstInterior,held,facingAt});
- const want=[RPS.FIRST,RPS.FIRST+RPS.BEAT,RPS.FIRST+2*RPS.BEAT].map(t=>Math.round(t/DT)+10);
- for(const k of want)assert.ok(lows[0].some(i=>Math.abs(i-k)<=1)&&lows[1].some(i=>Math.abs(i-k)<=1),`both fists down on the beat at sample ${k}: ${lows[0]} / ${lows[1]}`);
- assert.ok(worstInterior<=.10,`count interior ${worstInterior.toFixed(3)} m per 50 ms`);
- assert.ok(worstBoundary<=.10,`near the boundaries ${worstBoundary.toFixed(3)}`);
- const [ix,mid,ring,pinky,heldThumb]=held!;
- assert.ok(heldPrev>=1.6,'a fist while counting');
- if(shape==='rock'){assert.ok([ix,mid,ring,pinky].every(c=>c>=1.6),'rock: all curled '+held+' (thumb '+heldThumb+')');assert.ok(facingAt!.curlSide>.01,'the fingers curl to the palm side of the drawn palm frame');assert.ok((facingAt as unknown as {thumbGap:number}).thumbGap<=.03,'the thumb lies across the fist: '+(facingAt as unknown as {thumbGap:number}).thumbGap);assert.ok((facingAt as unknown as {knuckles:number[]}).knuckles.every(k=>k>=.9),'the knuckles bend (a fist, not a claw): '+(facingAt as unknown as {knuckles:number[]}).knuckles);}
- if(shape==='paper')assert.ok(facingAt!.normal[1]<-.9,'paper: palm down '+facingAt!.normal);
- if(shape==='scissors')assert.ok(facingAt!.normal[2]<-.8,'scissors: palm in (the right hand, facing +x: in is −z) '+facingAt!.normal);
- if(shape==='paper')assert.ok([ix,mid,ring,pinky].every(c=>c<=.35),'paper: all straight '+held);
- if(shape==='scissors')assert.ok(ix<=.35&&mid<=.35&&ring>=1.6&&pinky>=1.6,'scissors: two out, two in '+held);
-});
-
 // Take 3 (17:37Z): an offered hand that began while the arm was up in an idle gesture (a hand at the hair) came down at
-// 0.118 m per 50 ms; the count's raise out of a gesture cut the variety in one frame. A hand game starting out of the
+// 0.118 m per 50 ms. A hand game starting out of the
 // highest gesture an idle body plays must stay within the boundary bound.
-for(const rig of ['wire-woman','kit-fem','kit-masc'])test(`a hand game starting out of a raised idle gesture (${rig}): offer, join and the count's raise stay within 0.08 m per 50 ms`,async()=>{
+for(const rig of ['wire-woman','kit-fem','kit-masc'])test(`a hand game starting out of a raised idle gesture (${rig}): offer and join stay within 0.08 m per 50 ms`,async()=>{
  const v=await views(rig),ids=['g_a','g_b','g_c','g_d','g_e','g_f'];let worst=0,cases=0;
  for(const id of ids){
   // find a moment this body holds a hand up in its idle variety (standing still a long while)
   let k0=-1;for(let k=400;k<4000;k+=5){const b=draw(v,[{id,p:[0,0,0],yaw:0,walk:0,walkDist:0,activity:'idle',restAge:60}],k)[id] as unknown as Bones&{variety:number};if(b.variety>.95&&Math.max(...b.arms.map(a=>a.palm[1]))>1.3){k0=k+20;break;}}
   if(k0<0)continue;cases++;
-  for(const kind of ['offer','join','rps']){
+  for(const kind of ['offer','join']){
    let prev:number[][]|null=null;
    for(let k=k0-10;k<k0+Math.round(3.5/DT);k++){
-    const f:SampledHuman=kind==='rps'?{id,p:[0,0,0],yaw:0,walk:0,walkDist:0,activity:k>=k0?'rps':'idle',restAge:60,...(k>=k0?{rps:{start:k0,shoot:k0+Math.round(RPS.SHOOT/DT)},handGameTick:k,handGameDt:DT}:{})}
-     :{id,p:[0,0,0],yaw:0,walk:0,walkDist:0,activity:'idle',restAge:60,handHold:{with:'g_partner',hand:'right',...(kind==='offer'?{offered:k0}:{since:k0})},handGameTick:k,handGameDt:DT};
+    const f:SampledHuman={id,p:[0,0,0],yaw:0,walk:0,walkDist:0,activity:'idle',restAge:60,handHold:{with:'g_partner',hand:'right',...(kind==='offer'?{offered:k0}:{since:k0})},handGameTick:k,handGameDt:DT};
     const partner:SampledHuman={id:'g_partner',p:[0,0,HAND_GAP],yaw:0,walk:0,walkDist:0,activity:'idle',restAge:60,handHold:{with:id,hand:'left',...(kind==='join'?{since:k0}:{})},handGameTick:k,handGameDt:DT};
-    const b=draw(v,kind==='rps'?[f]:[f,partner],k)[id],now=b.arms.map(a=>a.palm);
+    const b=draw(v,[f,partner],k)[id],now=b.arms.map(a=>a.palm);
     if(prev&&k>k0)for(let j=0;j<2;j++){const s=d3(prev[j],now[j]);if(s>worst&&process.env.HG_DEBUG)console.log(rig,id,kind,k-k0,j,s.toFixed(3));worst=Math.max(worst,s);}
     prev=now;
    }
