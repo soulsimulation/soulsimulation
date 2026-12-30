@@ -907,6 +907,8 @@ function holdable(v: View) {
 }
 export class HumanViews {
   readonly group = new THREE.Group();
+  /** #12068: how two who face each other hold hands: take-replay.ts fetches it for the first such pair. */
+  facingHold?: typeof import('./facing-hold.ts');
   /** Render-time pose rate only: a body further from the eye, or outside the view, keeps its last pose for a few frames
    *  (every 2nd frame to `farM`, every 4th beyond, every 8th off screen, every 64th where its shadow does not come
    *  near the view either; the skinned mesh itself is still drawn). Speaking
@@ -916,8 +918,6 @@ export class HumanViews {
    *  this frame nor in the view is held: three's matrix walk and bone upload skip its rig (holdable), so its drawn pose
    *  and its shadow stay exactly what they were. */
   viewer: HumanViewer | null = null;
-  /** #12068: how two who face each other hold hands: take-replay.ts fetches it for the first such pair. */
-  facingHold?: typeof import('./facing-hold.ts');
   private poseFrame = 0;
   /** Last render(): bodies posed / skipped by the pose-rate throttle, in the view, come into view, held (diagnostics). */
   readonly poseStats = { posed: 0, skipped: 0, shown: 0, entered: 0, held: 0, /** Posed by catchUp() besides. */ late: 0 };
