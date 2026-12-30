@@ -24,7 +24,9 @@ const room = new SpaceWorkerState().receive({ t: 'snapshot', s: { nodes: [node('
 
 test('code that did not come is tried twice, and asked for again by the next camera', async () => {
   let asked = 0;
-  assert.equal(await loadIndoors(() => { asked++; return Promise.reject(new Error('no net')); }), null);
+  // (the wait before the second try holds no process open: retry-import.ts)
+  const open = setInterval(() => {}, 1000);
+  try { assert.equal(await loadIndoors(() => { asked++; return Promise.reject(new Error('no net')); }), null); } finally { clearInterval(open); }
   assert.equal(asked, 2);
 });
 
