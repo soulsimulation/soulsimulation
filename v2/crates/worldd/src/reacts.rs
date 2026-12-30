@@ -2,9 +2,9 @@
 //!
 //! After each tick's commits [`Reacts::due`] looks at what they changed: a field of the thing itself, of one tied to it or
 //! of one near it, the world's light and weather; and at the bodies: somebody came near, made a gesture there, the last
-//! one left, or the last tie to it by the links it names went. Where a reaction begins and its needs hold, the timer of its act is set, due in the next tick, and the forms
-//! do the act as any other of the world's (`Acts::timer_fired`). So one begun is in the log and is still to come after a
-//! restart.
+//! one left, or the last tie to it by the links it names went. Where a reaction begins and its needs hold, the timer of
+//! its act is set, due in the next tick, and the forms do the act as any other of the world's (`Acts::timer_fired`). So
+//! one begun is in the log and is still to come after a restart.
 //!
 //! - **It costs where it happens.** A world without such things looks at nothing. Else only the fields that something
 //!   looks at and the bodies that moved are read, each against the things round it (`cells`).
