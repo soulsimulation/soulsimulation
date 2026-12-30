@@ -5,9 +5,9 @@
 import type * as THREE from 'three';
 import type { LookRecord, LookValues } from './record.ts';
 import type { LookNext, LookNextOptions } from './runtime.ts';
-import { LOOK_WORLDS, holdOwn, letOwn, lookHere, manyIn, ownMayWait, ownModels } from './first-names.ts';
+import { LOOK_WORLDS, compileUnderLook, holdOwn, keyUnderLook, keyValue, letOwn, lookBumps, lookHere, manyIn, ownMayWait, ownModels } from './first-names.ts';
 import { siteLook } from '../../inline-config.ts';
-export { lookNextWanted } from './first-names.ts';
+export { beneathCompile, beneathKey, compileUnderLook, keyUnderLook, keyValue, lookBumps, lookNextWanted } from './first-names.ts';
 
 /** One live view's look, there or not. `look` is null while nobody wants it, until its code is here, and if that fails. */
 export class LookSwitch {
@@ -69,16 +69,7 @@ export const dressedByName = new WeakMap<THREE.Object3D, (m: THREE.Material, o: 
 /** Goes up whenever such an answer may have changed. */
 export const dressing = { count: 0 };
 
-type Compile = THREE.Material['onBeforeCompile'];
-type Key = THREE.Material['customProgramCacheKey'];
-/** What the look put on materials (material-hooks.ts): the hook and the key beneath each of its own, and how many of a
- *  material's versions are its doing. Empty until the look has run. */
-export const beneathCompile = new WeakMap<Compile, Compile>(), beneathKey = new WeakMap<Key, Key>(), lookBumps = new WeakMap<THREE.Material, number>();
 /** The material's own hooks, cache key and version, as if the look had never touched it. The batcher compares these, so a
  *  patched material stays in its merged batch. */
-export function compileUnderLook(m: THREE.Material): Compile { let c = m.onBeforeCompile, b; while ((b = beneathCompile.get(c))) c = b; return c; }
-export function keyUnderLook(m: THREE.Material): Key { let k = m.customProgramCacheKey, b; while ((b = beneathKey.get(k))) k = b; return k; }
 export const versionUnderLook = (m: THREE.Material) => m.version - (lookBumps.get(m) ?? 0);
 export function keyValueUnderLook(m: THREE.Material): string { return keyValue(m, compileUnderLook(m), keyUnderLook(m)); }
-/** three's default key is the text of `this.onBeforeCompile`, so the original key needs the original hook in its place. */
-export const keyValue = (m: THREE.Material, compile: Compile, key: Key): string => m.onBeforeCompile === compile ? key.call(m) : key.call(Object.create(m, { onBeforeCompile: { value: compile } }) as THREE.Material);

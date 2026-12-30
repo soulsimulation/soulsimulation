@@ -219,7 +219,8 @@ hatch (F8) is rule 11. The controller (B1) is summarised under [The controller](
    mm, field 9 the thing, field 10 `thing`. **A point too close to a wall or to a floor's edge for the walker's size
    (#11757)** is walked to in the same way on the storey the point is on, never on a roof or a floor over it, through
    the wall or over the edge; its end says how far from the point (field 7) and names no thing. A walk that names its
-   floor goes to that floor. Any other point with no such
+   floor goes to that floor. **A walk whose goal is known to be on the open ground (#11941)** ends on the ground, however
+   high the walker stands: after one it follows, to its place in an activity or at a seat. Any other point with no such
    ground under it and none within 0.4 m is refused `walk.no-ground-there`, naming the nearest point the walker may
    stand on and reach on the spot tables' rings out to 7 m, or that there is none; a point in a doorway's or a
    stair's clearance is moved out of it as above.
@@ -579,11 +580,17 @@ within it behind or beside the seat's place is in the way too. A crossing alone 
   held.
   `slots::clear_spot` finds the nearest clear point for a body that walks there. It never appears there.
 
+**A place on a thing that has fallen over is not offered** (#11559). Where a thing is turned so far that its top points
+more to the side, or down, than up (more than 45 degrees off level, `PlaceAt::overturned`), none of its places is offered,
+counted free or chosen; named, it is refused `place-overturned`, and so is a queue for it. A thing that only leans is
+used as it is. Read from the thing's turn as its places are filed, so one set upright again offers them at once; a body
+in such a place keeps it and leaves it as any. A place on a course (a wheel's cabin, a boat) is never judged so.
+
 **A place nobody can stand at is not offered** (#8794). Where no body the world has a walk map for finds ground that a
 walk reaches within a sit's reach of a place's stand point (`places::ground_at`: that point already stepped clear,
 moved to its own side of a doorway or to ground it is boarded from), the place is not offered, not counted free and not
 chosen (`Slots::set_ground`); its thing's other places stay as they are. Named, it is refused at once
-`place-no-ground`, with the next step: move the thing away from what stands next to it (a wall, a door, other
+`place-no-ground`, with the next step: move the thing away from what is next to it (water, a wall, a door, other
 furniture). Ground counts only where the step from it onto the place crosses nothing solid but the thing itself (#8852): a
 seat against a thin wall is not taken from the wall's far side, and one whose own step a wall built since stands across
 is taken from other clear ground. Ground with room for half a body beside the whole step goes first; where there is none
@@ -703,6 +710,20 @@ before the field; an hour that ran out while the world was down); one already as
 lie down. The world alone writes it: an edit that sets it is refused `edit.wind-down`. A restart rebuilds it from the records after its checkpoint; a body the checkpoint has lying on the ground
 sleeps on, and one wandering or walking out starts its hour again.
 
+**Out of the way in one's sleep (#11528).** Whoever sleeps on a floor before the only way of somebody's walk (a doorway, a
+step or stairs, at its near end or its far one, with no room beside) is walked aside by the world. Once that walk has come
+no nearer for 3 s it is planned again round the shut way (`Town::plan_off`), so a second way out is taken first; with none,
+the ladder names who lies there (`sim::unstick::lying`), and `Bodies::sleepers_aside` has the sleeper rise, walk a few steps
+in a straight line and lie down again. The place is the nearest on that floor whose middle, head and feet are clear of every
+way's end near it, and never ground others build on (#11441), so whoever is moved is moved once; nobody goes twice for one walk, and a second walk that waits meanwhile
+waits for the same sleeper. The walk's clock stands while it waits, 20 s at most, and its act is timed anew from there. The
+sleeper stays `asleep` since when it was and keeps what it holds; its agent's next act has the body at once, and a restart
+on the way leaves it lying where it is. Written on the sleeper as `souls:step-aside`: 1 the walker, 2 its order, 3 the
+sleeper, 4 from, 5 to, and 7 the way it slept before. Never moved: one awake, in a place of a thing, held by an act, an order
+or a carry, or who takes part in an activity or holds somebody. With one of those in the way, or nowhere to lie, the walk ends
+`goal-unreachable` and says who is there. The wind-down lays nobody down before a way either: one whose time runs out there
+walks those few steps first.
+
 ## The code hatch, shape only
 
 10. **The hatch is one pure function named by the hash of its module** (SA-F9, #3000): `{1: module (its SHA-256
@@ -802,6 +823,10 @@ is one), then that record, then what a new Soul is born in. The join the world r
 never keeps it out: with a body that is no longer among the world's it is born as a new Soul, with one too large for
 where Souls arrive in the usual size with its look, and the join's receipt says so (`souls:worn-gone`). Retiring a Soul
 for good erases its records; a fork reads none of its parent's.
+
+So a Soul gets out of a body it wears by leaving and joining with a look and a body of no bytes (#11615; the client's
+`look set <look> --rejoin`): it is born a person, also where the world names a body for it, and its new body never had
+field 32. A field 32 of no bytes reads as none (`skills::wear::worn`, and on the page); no world writes it yet.
 
 A humanoid look made in today's editor (core/humanoid@2 params: hair, skin, top, ...) rides on the default body as the
 body node's field 33 (`skills::wear::LOOK`, engine-reserved on bodies in `replica::fields`), the params as UTF-8 JSON.

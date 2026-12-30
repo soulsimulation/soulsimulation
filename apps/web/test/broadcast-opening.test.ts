@@ -1,10 +1,14 @@
 import assert from 'node:assert/strict';
-import { test } from 'node:test';
+import { afterEach, beforeEach, test } from 'node:test';
 import { WorldBroadcast } from '../src/WorldBroadcast.ts';
 import { WorldDirector } from '../src/WorldDirector.ts';
 import { FIGURE_ALONE, FIGURE_WAIT, FIRST, OVERVIEW_LATE, OVERVIEW_STANDS, staysOnArrival, Waiting } from '../src/camera/broadcast-opening.ts';
 import { arrivalMark } from '../src/arrival-marks.ts';
 import { fakeStage, loaded } from './broadcast-stage-fake.ts';
+
+// The page thinks for a few milliseconds a picture. Here each look at the clock is 0.05 ms later: every picture does the same share on a fast machine and on a busy one.
+const machine = performance.now; let ms = 0;
+beforeEach(() => { ms = 0; performance.now = () => ms += .05; }); afterEach(() => { performance.now = machine; });
 
 // #10979: a Soul whose figure isn't drawn yet waits while there is something else to film; and while a phone builds the
 // rest of the world, the camera is at work on the page's first picture.

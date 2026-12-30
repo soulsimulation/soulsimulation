@@ -77,6 +77,49 @@ test('things of a defined kind become entities at their world pose, once; a remo
   assert.deepEqual(gone.diff.defs, []);
 });
 
+test('#11801: a thing that is shown as another kind of this world (field 179) is drawn as that one, as itself again without it, and as itself while the page has no such kind', () => {
+  const k = new CreatorKinds(), layer = { seq: 7, model: { entities: new Map<string, { id: string; def: string }>(), defs: new Map<string, unknown>() } };
+  const wide = { ...KIT, geometry: { ...KIT.geometry, bounds_mm: [900, 900, 600] } }, at: [number, number, number] = [2_000_000, 0, 0];
+  const drawn = (at: number) => {
+    const d = k.next(layer, at);
+    for (const f of (d?.diff.defs ?? []) as { ref: string }[]) layer.model.defs.set(f.ref, f);
+    for (const e of (d?.diff.upserts ?? []) as { id: string; def: string }[]) layer.model.entities.set(e.id, e);
+    assert.equal(layer.model.entities.size, 1, 'one thing, the same all along');
+    return (layer.model.defs.get(layer.model.entities.get(entityId('aa11.3'))!.def) as { size: { box: number[] } }).size.box[0];
+  };
+  k.apply([root, node('kb', 'souls:kind', [0, 0, 0], { defines: 'atelier:birdbath@aa', entry: bytes(KIT) }), node('aa11.3', 'atelier:birdbath@aa', at)], []);
+  assert.equal(drawn(1), 0.6);
+  k.apply([node('aa11.3', 'atelier:birdbath@aa', at, { fields: { 179: 'atelier:birdbath_wide' } })], []);
+  assert.equal(drawn(2), 0.6, 'the page has not heard of it yet');
+  k.apply([node('kw', 'souls:kind', [0, 0, 0], { defines: 'atelier:birdbath_wide@bb', entry: bytes(wide) })], []);
+  assert.equal(drawn(3), 0.9);
+  k.apply([node('aa11.3', 'atelier:birdbath@aa', at)], []);
+  assert.equal(drawn(4), 0.6, 'and back');
+});
+
+test('#11801: a house of the library is drawn by its own numbers, anew when they change, and by its def when it says none', () => {
+  const k = new CreatorKinds(), entities = new Map<string, { id: string; def: string }>(), layer = { seq: 7, model: { entities, defs: new Map<string, unknown>() } }, id = 'aa11.6';
+  const wide = { openings: [{ of: [-2.665, -2.89], floor: 0, width: 1.7 }] }, shut = { openings: [{ of: [-2.665, -2.89], floor: 0, shut: true }] };
+  const drawn = (params?: object) => {
+    k.apply([root, node(id, 'eden:cottage@1220ab', [0, 0, 0], params ? { params } : {})], []);
+    const diff = k.next(layer, 1)?.diff, e = (diff?.upserts as { id: string; def: string; params?: object }[] | undefined)?.find((x) => x.id === entityId(id));
+    if (e) entities.set(e.id, e);
+    for (const d of (diff?.defs ?? []) as { ref: string; hash: string }[]) for (const key of [d.ref, d.hash]) layer.model.defs.set(key, d); // as the layer keeps them
+    return e;
+  };
+  assert.match(drawn()!.def, /cottage/); assert.equal(entities.get(entityId(id))!.hasOwnProperty('params'), false);
+  assert.deepEqual(drawn(wide)?.params, wide); assert.equal(drawn(wide), undefined, 'nothing new, nothing sent');
+  assert.deepEqual(drawn(shut)?.params, shut); assert.equal(drawn({})?.params, undefined, 'as its def has it, after an undo');
+});
+
+test('#11801: a window a creator puts into a wall is an opening its house shows, never a block of its own; one that states no sill is a thing', () => {
+  const k = new CreatorKinds(), layer = { seq: 7, model: { entities: new Map<string, { id: string; def: string }>(), defs: new Map<string, unknown>() } };
+  const pane = { ...KIT, kind: 'atelier:pane' }, at: [number, number, number] = [0, 0, 0];
+  k.apply([root, node('entry:p', 'souls:kind', [0, 0, 0], { defines: 'atelier:pane@aa', entry: bytes(pane) }),
+    node('aa11.4', 'atelier:pane@aa', at, { fields: { 8: 1600, 9: 1330, 10: 900 } }), node('aa11.5', 'atelier:pane@aa', at)], []);
+  assert.deepEqual((k.next(layer, 1)!.diff.upserts as { id: string }[]).map((e) => e.id), [entityId('aa11.5')]);
+});
+
 test('a thing its creator has just placed is drawn before its part (source/early-rows.ts); the part that holds it moves nothing, and one from before the edit does not put it back', () => {
   const k = new CreatorKinds((h) => `/v2/uploads/${h}`), parts = new CarriedParts(k), layer = { seq: 7, model: { entities: new Map<string, { id: string; p?: number[] }>(), defs: new Map<string, unknown>() } };
   const page = k.watch(parts.watch(new EventTarget() as unknown as Worker)), says = (data: unknown) => page.dispatchEvent(Object.assign(new Event('message'), { data }));

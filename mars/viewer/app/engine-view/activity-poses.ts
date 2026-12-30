@@ -418,7 +418,8 @@ function frameOf(activity: string, base: string, seconds: number, id: string, op
       // Entry 26: the sticks meet the drums at the drum part's own hits (the sound the visitor hears), lifting between them
       if(opts.instrument==='drums'){const [l,r]=drumHands(opts.actorId ?? id,seconds);f.hands=[[.38,.05,-.26+l.lift*.16],[.38+r.reach*.06,.05+r.reach*.1,-.26+r.lift*.16+r.reach*.04]];f.look=.18;}
       else if(opts.instrument==='keyboard'||opts.instrument==='piano')return activityFrame('play-piano',base,seconds,id,opts);
-      else if(['violin','viola'].includes(opts.instrument??'')){f.hands=[[.24,.1,.12],[.25,.2+s*2,-.05]];f.look=.14;}
+      // #11931: the violin lies from under the chin out to the left hand, and the right hand draws the bow across it (placeProp)
+      else if(['violin','viola'].includes(opts.instrument??'')){f.hands=[[.36,.19,.01],[.42+s*1.6,-.15+s*1.3,.11]];f.look=.14;}
       else if(opts.instrument==='cello'){f.hands=[[.3,-.02,-.14],[.38,.12+s*2,-.4]];f.look=.2;}
       else if(opts.instrument==='flute'){
         const k=S(Math.max(0,Math.min(1,(opts.released??opts.since??FLUTE_FADE)/FLUTE_FADE))),weight=opts.released===undefined?k:S(Math.max(0,Math.min(1,(opts.priorAge??FLUTE_FADE)/FLUTE_FADE)))*(1-k);
@@ -628,7 +629,7 @@ export function makeProp(kind: PropKind): THREE.Group {
       g.add(part(k.sphere,M.wood,.03*scale,.09*scale,.07*scale,0,.12*scale));
       g.add(part(k.box,M.cover,.025,.28*scale,.03,0,.24*scale));
       g.add(part(k.sphere,M.wood,.024,.04,.025,0,.4*scale));
-      g.add(part(k.cyl,M.wood,.005,.55*scale,.005,.055,0,0,Math.PI/2));
+      const bow=part(k.cyl,M.wood,.005,.55*scale,.005,.055,0,0,Math.PI/2);bow.name='bow';g.add(bow);
       if(kind==='cello')g.add(part(k.cyl,M.metal,.005,.18,.005,0,-.47));break;
     }
     case 'flute': g.add(part(k.cyl,M.metal,.012,.58,.012,0,0,0,Math.PI/2));for(let i=0;i<7;i++)g.add(part(k.sphere,M.cover,.014,.005,.014,i*.055-.16,.012));break;
@@ -647,6 +648,17 @@ export function placeProp(obj: THREE.Object3D, kind: PropKind, left: THREE.Vecto
   }
   const two = kind === 'book' || kind === 'cards', at = two && left && right ? _a.copy(left).add(right).multiplyScalar(0.5) : kind === 'plate' ? (left ?? right) : (right ?? left);
   if (!at) { obj.visible = false; return; }
+  if((kind==='violin'||kind==='viola')&&left&&right){
+    // the neck's far end in the left hand, the broad end back under the chin, the strings up; the bow from the right hand over them
+    const size=kind==='viola'?1.15:1,side=new THREE.Vector3().crossVectors(_up,fwd).normalize(),neck=fwd.clone().multiplyScalar(.65).addScaledVector(side,.75).addScaledVector(_up,-.08).normalize();
+    const over=_up.clone().addScaledVector(neck,-neck.y).normalize();_rgt.crossVectors(over,neck).normalize();
+    _m.makeBasis(over,neck,_rgt).setPosition(_a.copy(left).addScaledVector(neck,-.3*size).addScaledVector(over,.03));
+    obj.matrixAutoUpdate=false;obj.matrix.copy(_m);obj.matrixWorldNeedsUpdate=true;obj.visible=true;
+    const bow=obj.getObjectByName('bow');
+    if(bow){const hand=right.clone().applyMatrix4(_m.invert()),way=new THREE.Vector3(.05,.06,0).sub(hand).normalize();
+      bow.quaternion.setFromUnitVectors(_up,way);bow.position.copy(hand).addScaledVector(way,.25*size);bow.updateMatrix();}
+    return;
+  }
   if(ACROSS.has(kind)&&left&&right){
     const neck=new THREE.Vector3().subVectors(left,right).normalize();
     const face=fwd.clone().addScaledVector(neck,-fwd.dot(neck)).normalize();

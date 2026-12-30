@@ -303,6 +303,13 @@ fn activity_checked(entry: &Json, newer: Option<&RefCell<Vec<String>>>) -> Resul
                 return at(p, "a name in lower_snake_case");
             }
             match role.as_str() {
+                // #11932: two of its members need the ground between them free. A role may have the name.
+                "across" if v.obj().is_none() => {
+                    if *v != Json::Bool(true) {
+                        return at(p, "true, or left out");
+                    }
+                    continue;
+                }
                 "lasts_s" => {
                     if !whole(Some(v), 1) {
                         return at(
@@ -506,7 +513,7 @@ fn activity_checked(entry: &Json, newer: Option<&RefCell<Vec<String>>>) -> Resul
                     let ok = n.str().is_some_and(|n| {
                         n != role.as_str()
                             && !matches!(n, "now" | "lasts_s")
-                            && table.iter().any(|(k, _)| k == n)
+                            && table.iter().any(|(k, v)| k == n && v.obj().is_some())
                     });
                     if !ok || list[..i].contains(n) {
                         return at(format!("{lp}.{i}"), "names another role of this kind, once");
@@ -1335,8 +1342,13 @@ fn not_too_many(entry: &Json) -> Result<(), Why> {
         ));
     }
     let roles = entry.get("roles").and_then(Json::obj).unwrap_or(&[]).iter();
-    let named = roles.map(|(n, _)| n.as_str());
-    let roles: Vec<&str> = named.filter(|n| *n != "now" && *n != "lasts_s").collect();
+    let line = |n: &str, v: &Json| match n {
+        "now" | "lasts_s" => true,
+        "across" => v.obj().is_none(),
+        _ => false,
+    };
+    let named = roles.filter(|(n, v)| !line(n, v));
+    let roles: Vec<&str> = named.map(|(n, _)| n.as_str()).collect();
     if roles.len() > ROLES_MOST {
         return no(format!(
             "roles has {} roles; an activity has at most {ROLES_MOST}",
@@ -2188,6 +2200,25 @@ pub fn effects_checked(
 /// placed live.
 pub const F_UNDER_OPEN: u64 = 105;
 
+/// The field that names the kind a thing is shown as, by its plain name: one a creator defined in the same world (#11801).
+/// A house whose wall was opened stays the thing it is, with all that is in it, and shows the walls it has now. It is
+/// only a picture: what the thing is, does and stands on comes from its own kind and its own fields. Unset it is
+/// `Uint(0)`: the thing's own kind. An edit that names a kind this world does not define is refused `edit.shown-as`, and
+/// a definition that a thing is shown as is in use as one that a thing is of (`kind.in-use`), while no other revision of
+/// its name stays.
+pub const F_SHOWN_AS: u64 = 179;
+
+/// What a value of [`F_SHOWN_AS`] that is none is answered.
+pub const SHOWN_AS_MEANT: &str = "a thing is shown as a kind defined in this world, by its plain name with no @revision; 0 is its own kind";
+
+/// The kind that `fields` say a thing is shown as, by its plain name.
+pub fn shown_as(v: Option<&Value>) -> Option<&str> {
+    match v {
+        Some(Value::Text(n)) => Some(n.as_str()),
+        _ => None,
+    }
+}
+
 /// Whether `entry` says the ground under its slots stays open (`geometry.under: "open"`); `"boxed"`, the default, is
 /// what an entry that says nothing gets.
 pub fn under_open(entry: &Json) -> bool {
@@ -2585,6 +2616,9 @@ pub fn slots_of(entry: &Json) -> Option<Value> {
 /// How slot `n` of a thing with `fields` is turned in the thing's axes, millidegrees about +y: as the thing's own slots
 /// field ([`slots_of`]) has it, else its `yaw_mdeg` in the `entry` it reads its slots from, else 0. The page faces a body
 /// in a slot by the same row, so a thing keeps the turn it was placed with when its entry changes.
+///
+/// A place to lie on whose row says 0 is one from before its kind said which way one lies there (#11741): the entry says
+/// it, as it says where the place is. A row laid on an outline, or borrowed with a definition, is that thing's own.
 pub fn slot_yaw(fields: &BTreeMap<u64, Value>, entry: &Json, n: u64) -> i64 {
     let int = |v: &Value| match v {
         Value::Uint(u) => i64::try_from(*u).ok(),
@@ -2600,14 +2634,21 @@ pub fn slot_yaw(fields: &BTreeMap<u64, Value>, entry: &Json, n: u64) -> i64 {
         }),
         _ => None,
     };
-    let written = || {
+    let slot = || {
         let k = usize::try_from(n).ok()?.checked_sub(1)?;
-        match entry.get("slots")?.obj()?.get(k)?.1.get("yaw_mdeg")? {
-            Json::Int(m) => i64::try_from(*m).ok(),
-            _ => None,
-        }
+        Some(&entry.get("slots")?.obj()?.get(k)?.1)
     };
-    own.or_else(written).unwrap_or(0)
+    let written = || match slot()?.get("yaw_mdeg")? {
+        Json::Int(m) => i64::try_from(*m).ok(),
+        _ => None,
+    };
+    let laid = [crate::select::F_OUTLINE, crate::tree::F_BORROWS];
+    let unsaid = |yaw: &i64| {
+        *yaw == 0
+            && !laid.iter().any(|f| fields.contains_key(f))
+            && slot().and_then(|s| s.get("posture")).and_then(Json::str) == Some("lie")
+    };
+    own.filter(|yaw| !unsaid(yaw)).or_else(written).unwrap_or(0)
 }
 
 /// The places of slot `n` (numbered 1, 2, ... in the entry's order, as [`slots_of`] numbers them) of an entry, `[x, y, z]`
@@ -3809,6 +3850,30 @@ mod tests {
         assert_eq!(turns(&with(Some(old))), [-90_000, 0, 0]);
     }
 
+    /// #11741: a place to lie on that was put down before its kind said which way one lies there is turned as the entry
+    /// says; one turned by its own row, laid on an outline or borrowed with a definition keeps its own.
+    #[test]
+    fn i11741_a_lying_place_from_before_its_turn_was_said_is_turned_as_the_entry_says() {
+        let entry = json::parse(
+            r#"{"slots": {"soak": {"at_mm": [0, 100, 230], "posture": "lie", "yaw_mdeg": 180000}, "sit": {"at_mm": [0, 460, 620], "posture": "sit", "yaw_mdeg": 180000}}}"#,
+        )
+        .unwrap();
+        let rows = |yaw: u64| {
+            let row = |n: u64| Value::Array([n, 0, 350, 0, yaw, 1].map(Value::Uint).to_vec());
+            Value::Array(vec![row(1), row(2)])
+        };
+        let mut f = BTreeMap::from([(crate::select::F_SLOTS, rows(0))]);
+        let turns = |f: &BTreeMap<u64, Value>| [1, 2].map(|n| slot_yaw(f, &entry, n));
+        assert_eq!(turns(&f), [180_000, 0]);
+        for own in [crate::select::F_OUTLINE, crate::tree::F_BORROWS] {
+            let mut f = f.clone();
+            f.insert(own, Value::Uint(1));
+            assert_eq!(turns(&f), [0, 0]);
+        }
+        f.insert(crate::select::F_SLOTS, rows(90_000));
+        assert_eq!(turns(&f), [90_000, 90_000]);
+    }
+
     /// #7748 (review): the engine's definition check refuses what the entry check does: a thing slot of several at one
     /// point (`kind.slot-one-point`), places on a body's place or not one each (`kind.slot-places`), and a hang on a
     /// body's place or with no size (`kind.slot-hang`); a body's place never gets places or a hang in its row.
@@ -4057,7 +4122,7 @@ mod tests {
             )
         };
         let good = r#"{"host": {"need": "required", "places": {"in": "this", "slots": ["head"]}},
-            "guest": {"need": "optional", "places": {"in": "here", "within_mm": 3000}}, "lasts_s": 90}"#;
+            "guest": {"need": "optional", "places": {"in": "here", "within_mm": 3000}}, "lasts_s": 90, "across": true}"#;
         assert!(
             read(toast(good, "").as_bytes(), &|_| false).is_ok(),
             "{:?}",
@@ -4120,6 +4185,8 @@ mod tests {
                 "roles.guest.part.while.field",
             ),
             (r#"{"lasts_s": 0}"#, "roles.lasts_s"),
+            (r#"{"across": false}"#, "roles.across"),
+            (r#"{"across": 1}"#, "roles.across"),
             (r#"{"now": {"floor": "nobody"}}"#, "roles.now.floor"),
             // #8648: a floor that goes with a held thing names one link of most 1 from a thing, and nothing else
             (r#"{"now": {"floor": {"held": "none"}}}"#, "roles.now.floor"),

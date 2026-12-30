@@ -610,3 +610,155 @@ fn a_body_risen_between_two_seated_bodies_lands_in_neither_ones_way() {
         assert_eq!(b.slots.held_by(who), Some(places[k].thing), "still seated");
     }
 }
+
+/// Sends the next body to `node` (a Soul or a thing) and lets that walk end: where it then stands.
+fn walks_to(b: &mut Bodies, node: Id, now: &mut i64) -> P {
+    let walk = Ask::Walk {
+        node,
+        point: None,
+        gait: None,
+    };
+    ask(b, next(), 2, walk, now).expect("the walk starts");
+    assert_eq!(until_ended(b, 2, now), Ok(()), "never refused");
+    at(b, next())
+}
+
+/// `who` stands two bodies' room from each of `from` and no farther than `most` from the first.
+fn beside(who: P, from: &[P], most: i64) {
+    let gaps: Vec<i64> = from.iter().map(|p| dist(who, *p)).collect();
+    println!("stands at {who:?}, {gaps:?} µm from {from:?}");
+    assert!(gaps.iter().all(|g| *g >= ROOM), "clear of each: {gaps:?}");
+    assert!(gaps[0] <= most, "beside it: {gaps:?}");
+}
+
+/// #11914: a place as the drum kit's stool, its stand point 0.3 m before it. Who walks to the Soul that sits in it, or
+/// to the thing itself, ends beside the sitter; it ended on that stand point, inside it. The one who then sits down
+/// there, once it is free, still goes by the stand point.
+#[test]
+fn i11914_a_walk_to_a_soul_that_sits_ends_beside_it() {
+    for to_the_thing in [false, true] {
+        let (town, ground, _) = town();
+        let place = bare_place(id(10), 450_000, ground);
+        let others = [(next(), Vec3::new(-40_000_000, 0, 34_000_000))];
+        let mut b = world(
+            town,
+            ground,
+            std::slice::from_ref(&place),
+            Stance::Sit,
+            &others,
+        );
+        let mut now = 4 * TICK;
+        let to = if to_the_thing { place.thing } else { leaver() };
+        let stood = walks_to(&mut b, to, &mut now);
+        beside(stood, &[ends(&place).0], 1_000_000);
+    }
+}
+
+/// #11914: three chairs of one side of a table, each with somebody in it. Who walks to the middle one ends clear of
+/// all three.
+#[test]
+fn i11914_a_walk_to_a_full_table_ends_clear_of_everybody_at_it() {
+    let (town, ground, chairs) = town();
+    let places: Vec<_> = (0..3).map(|k| chair_place(chairs[k], k, ground)).collect();
+    let others = [(next(), Vec3::new(18_500_000, 0, 7_000_000))];
+    let sat = [
+        (third(), 0, Vec3::new(26_500_000, 0, 8_000_000)),
+        (id(4), 2, Vec3::new(28_000_000, 0, 8_000_000)),
+    ];
+    // The leaver is in the first place given: the middle chair.
+    let order = [places[1].clone(), places[0].clone(), places[2].clone()];
+    let sat = [(sat[0].0, 1, sat[0].2), (sat[1].0, 2, sat[1].2)];
+    let mut b = world_seated(town, ground, &order, Stance::Sit, &others, &sat);
+    let mut now = 4 * TICK;
+    let stood = walks_to(&mut b, places[1].thing, &mut now);
+    let seats: Vec<P> = order.iter().map(|p| ends(p).0).collect();
+    beside(stood, &seats, 1_500_000);
+}
+
+/// #11914: somebody sits down in the place while another is on the way to the thing: that walk ends beside it too.
+#[test]
+fn i11914_a_walk_to_a_place_taken_meanwhile_ends_beside_who_took_it() {
+    let (town, ground, _) = town();
+    let place = bare_place(id(10), 450_000, ground);
+    // The leaver sits elsewhere, so the place is free as the walk starts.
+    let mut away = bare_place(id(11), 450_000, ground);
+    away.point.x += 6_000_000;
+    let (_, stand) = ends(&place);
+    let others = [
+        (next(), Vec3::new(-40_000_000, 0, 38_000_000)),
+        (third(), Vec3::new(stand.0, 0, stand.1 + 600_000)),
+    ];
+    let mut b = world(town, ground, &[away, place.clone()], Stance::Sit, &others);
+    let mut now = 4 * TICK;
+    let walk = Ask::Walk {
+        node: place.thing,
+        point: None,
+        gait: None,
+    };
+    ask(&mut b, next(), 2, walk, &mut now).expect("the walk starts");
+    let sit = Ask::Sit { thing: place.thing };
+    assert_eq!(ask(&mut b, third(), 3, sit, &mut now), Ok(()));
+    assert_eq!(until_ended(&mut b, 2, &mut now), Ok(()));
+    assert_eq!(b.slots.holder(place.thing), Some(third()), "it sat first");
+    beside(at(&b, next()), &[ends(&place).0], 1_500_000);
+}
+
+/// #11914: the one who sits gets up while the other is on the way: the walk ends, and the two stand apart.
+#[test]
+fn i11914_a_walk_to_a_soul_that_gets_up_meanwhile_ends_apart_from_it() {
+    let (town, ground, _) = town();
+    let place = bare_place(id(10), 450_000, ground);
+    let others = [(next(), Vec3::new(-39_000_000, 0, 32_500_000))];
+    let mut b = world(
+        town,
+        ground,
+        std::slice::from_ref(&place),
+        Stance::Sit,
+        &others,
+    );
+    let mut now = 4 * TICK;
+    let walk = Ask::Walk {
+        node: leaver(),
+        point: None,
+        gait: None,
+    };
+    ask(&mut b, next(), 2, walk, &mut now).expect("the walk starts");
+    ask(&mut b, leaver(), 1, Ask::Rise, &mut now).expect("the rise starts");
+    assert_eq!(until_ended(&mut b, 2, &mut now), Ok(()));
+    for _ in 0..60 {
+        now += TICK;
+        b.step(now);
+    }
+    assert!(!held(&b, leaver()), "it is up");
+    beside(at(&b, next()), &[at(&b, leaver())], 2_000_000);
+}
+
+/// #11914: with others standing all round the one who sits, there is no point beside it: the walk is not refused, and
+/// ends clear of everybody, as near as they allow.
+#[test]
+fn i11914_a_walk_to_a_soul_with_a_crowd_round_it_ends_as_near_as_they_allow() {
+    let (town, ground, _) = town();
+    let place = bare_place(id(10), 450_000, ground);
+    let (seat, stand) = ends(&place);
+    let mut others = vec![(next(), Vec3::new(-40_000_000, 0, 38_000_000))];
+    for i in -3..=3 {
+        for j in -3..=3 {
+            let p = (stand.0 + i * 600_000, stand.1 + j * 600_000);
+            if dist(p, seat) >= ROOM {
+                others.push((id(20 + others.len() as u64), Vec3::new(p.0, 0, p.1)));
+            }
+        }
+    }
+    let mut b = world(
+        town,
+        ground,
+        std::slice::from_ref(&place),
+        Stance::Sit,
+        &others,
+    );
+    let mut now = 4 * TICK;
+    let stood = walks_to(&mut b, leaver(), &mut now);
+    let mut all = vec![seat];
+    all.extend(others[1..].iter().map(|(who, _)| at(&b, *who)));
+    beside(stood, &all, 4_000_000);
+}

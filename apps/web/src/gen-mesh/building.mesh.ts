@@ -166,8 +166,8 @@ export function buildingFinish(mat: string, paint: string, roofCol: string, seed
 
 export function buildingJob(ctx: Pick<MeshCtx, 'def' | 'params' | 'args'>, L: BuildingLayout, paint: string): BuildingJob {
   // New switch defaults must not reshuffle the legacy random facade details; nor may `wear` (colours only) or decals (XP8 hook: a sign edit
-  // must leave the shutters, flower boxes and chimney where they were).
-  const legacyParams = Object.fromEntries(Object.entries(ctx.params).filter(([k]) => !ORNAMENTS.has(k) && k !== 'decals' && k !== 'wear'));
+  // must leave the shutters, flower boxes and chimney where they were). Nor an opening its creator changed (#11801).
+  const legacyParams = Object.fromEntries(Object.entries(ctx.params).filter(([k]) => !ORNAMENTS.has(k) && k !== 'decals' && k !== 'wear' && k !== 'openings'));
   // Nor may an authored plan's footprint annotation (plan.size: rooms resize with the building) or its landing strip
   // (plan.landing: two facing flights narrow, lane BSGEN 2026-10-21).
   const plan = legacyParams.plan as Record<string, unknown> | undefined;

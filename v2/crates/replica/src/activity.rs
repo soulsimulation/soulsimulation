@@ -165,6 +165,9 @@ pub struct ActivityKind {
     /// The role whose member follows the other's (0.135 G2), if any: while the activity runs, the follower's own
     /// `souls:follow` order on the leader (`v2/docs/intents.md` rule 5) walks it along the leader's trail.
     pub follows: Option<Name>,
+    /// Whether two of its members need the ground between them free (#11932, the entry's `roles.across`: a dance of two, a
+    /// hold, a touch). False where they may stand round something.
+    pub across: bool,
 }
 
 fn uint(v: Option<&Value>, what: &str) -> R<u64> {
@@ -397,6 +400,7 @@ impl ActivityKind {
             most,
             beat,
             follows,
+            across: false,
         })
     }
 

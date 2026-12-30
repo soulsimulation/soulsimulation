@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import { readFileSync } from 'node:fs';
 import { coreLibrary } from '@souls/world-compiler';
 import { placeBox, placesOf, bareAt, PLACE_LEAST, type Box, type Spot } from './places.ts';
-import { viewsFor, worldOrbit, builtPlaces, clusters, aerial, astray, fills, AREA_MIN, EMPTY_BESIDE, type ViewsIn } from './broadcast-views.ts';
+import { viewsFor, worldOrbit, builtPlaces, clusters, aerial, most, astray, fills, AREA_MIN, EMPTY_BESIDE, type ViewsIn } from './broadcast-views.ts';
 
 type Op = { op: string; def: string & { name: string }; p?: number[]; in?: unknown };
 /** What stands in a template (placed on the ground, 1.5 m or higher, as `standing` reads the page's world), and the box round all of it. */
@@ -51,7 +51,7 @@ test('one settlement: the views are those of before, to the last digit', () => {
   const sun = [.5, .7, .5];
   for (const name of ['eden-2026', 'littlemartians-two']) for (const light of [null, sun]) {
     const w = world(name), c = w.spots[40], d = w.spots[90], bodies = [0, 4, 9].flatMap(k => [at(c.x + k, c.z + 3), at(d.x - k, d.z + 6)]);
-    const before = [worldOrbit(w.all, w.spots.length, () => null, light), ...builtPlaces(things(w.spots), light), ...clusters(bodies).flatMap(cl => aerial(cl, .1, light) ?? [])];
+    const before = [worldOrbit(w.all, w.spots.length, () => null, light), ...builtPlaces(things(w.spots), light), ...clusters(bodies).flatMap(cl => aerial(most(cl, bodies), .1, light) ?? [])];
     assert.ok(before.length >= 5); assert.deepEqual(viewsFor(look(w, { bodies, sun: light })), before, name);
   }
 });
@@ -94,6 +94,18 @@ test('what is built is looked at once for each state of it, however often the vi
   assert.ok(first > 4 * seen.length); assert.equal(again, seen.length, 'read once, to see that nothing changed'); assert.equal(a.length, b.length);
   // one house more: the new state
   const [, c] = reads({ things: [...seen, ...things(village(3000, 0, 8, 15))] }); assert.equal(c.filter(v => v.label === 'Overview').length, 3);
+});
+
+test('#11980: a lone house beside a town is one view, a dull one; with a Soul in it, tall, a village or a hamlet it keeps its views, and so does the town', () => {
+  type T = { p: number[]; top: number }; const row = (x: number, z: number, n: number, high: number): T[] => Array.from({ length: n }, (_, k) => ({ p: [x + k * 8, 0, z], top: high }));
+  // (the town is all one cluster too: its lanes are narrow)
+  const town = Array.from({ length: 8 }, (_, k) => row(0, k * 8, 8, 8)).flat(), house = row(600, 0, 7, 3), camp = [...row(600, 0, 4, 3), ...row(600, 40, 4, 3)];
+  const views = (things: T[], bodies: { p: number[] }[] = []) => viewsFor({ named: [], bodies, bounds: [-50, -50, 1300, 100], built: things.length, things, daylight: .8, sun: null }), far = (list: ReturnType<typeof views>) => list.filter(v => v.target[0] > 500);
+  const all = views([...town, ...house]), lone = far(all); assert.deepEqual(lone.map(v => v.dull), [true]);
+  assert.equal(fills(lone[0], [...town, ...house]), Math.max(...far(views([...town, ...house], [at(620, 5)])).map(v => fills(v, [...town, ...house]))), 'its fullest');
+  assert.deepEqual(all.filter(v => v.target[0] < 500).map(v => [v.label, v.dull]), [['Overview', undefined], ['Built place', undefined]], 'the town keeps both');
+  const village = Array.from({ length: 5 }, (_, k) => row(600, k * 8, 5, 8)).flat(), high = town.map(t => ({ ...t, top: 30 }));
+  for (const [why, list] of [['a village beside a much fuller town', views([...high, ...village])], ['a Soul in it', views([...town, ...house], [at(620, 5)])], ['tall', views([...town, ...row(600, 0, 7, 40)])], ['a hamlet', views([...town, ...camp])]] as const) assert.ok(far(list).length > 1 && far(list).every(v => !v.dull), why);
 });
 
 test('#10945: a view with next to nothing standing in it is none while the world has fuller ones, whatever lies there', () => {

@@ -5,7 +5,8 @@ import assert from 'node:assert/strict';
 import { SpaceMap } from './space-map/space-map.ts';
 import { SpaceWorkerState } from './space-map/space-map.worker.ts';
 import type { MapNode } from './space-map/inputs.ts';
-import { Interior, INTERIOR, RoomPlans, type Vantage } from './interior.ts';
+import { Interior, INTERIOR, RoomPlans, type Spotted, type Vantage } from './interior.ts';
+import { PLACES, UsedPlaces } from './used-places.ts';
 import { before, OTHER, OtherSides } from './other-side.ts';
 import { FollowPlanner, type Pose, type View } from './planner/planner.ts';
 import type { SubjectIn, Vec3 } from './planner/subject.ts';
@@ -463,6 +464,87 @@ test('a place left because somebody came too near (#11164): not for one where an
   }
 });
 
+test('#10945: a place in a room is one that shows a face: of the other of two, when the lead looks at the wall; with that face hidden the lead is filmed all the same', () => {
+  const plans = new RoomPlans(room(6, 5)), lead: Vec3 = [0.6, 0, 2.5], other: Vec3 = [1.6, 0, 3.2], i = plans.map.roomAt(3, 1, 2.5), turned = (e: Vec3) => Math.cos(Math.atan2(e[2] - other[2], e[0] - other[0]));
+  const places = (two: string) => new UsedPlaces().at(0, { a: { p: lead, yaw: Math.PI, activity: 'play-music' }, b: { p: other, yaw: 0, activity: two } }, lead, (id) => id === 'a');
+  const place = (look: ReturnType<typeof drawn>, two = 'play-music') => { plans.look = look; plans.most = Infinity; plans.lately = places(two); const out: { best: Vantage | null } = { best: null }; for (const _ of plans.bodyView(i, [lead], null, Math.PI, [], other, out, null, null, 16 / 9, null)) { /* all in one go */ } return out.best!.shot.anchor! as Vec3; };
+  const e = place(drawn([])); assert.ok(turned(e) > Math.cos(75 * Math.PI / 180), `${e}`);
+  assert.ok(place(drawn([[other[0] + 0.35, 1.2, other[2] - 0.4, other[0] + 0.4, 1.9, other[2] + 0.4]])));
+  const faces = (two: string) => { const s: Spotted = { e, score: 0, share: 0 }; places(two).rate(s, lead, 58, 16 / 9, []); return s.faces; };
+  assert.deepEqual([faces('sit'), faces('play-music')], [[], [[other[0], other[2]]]], 'one who only sits there is none of them');
+});
+test('#10945: of two who go on for five minutes in a small room none that shows a face comes again within twenty seconds, and none over and over', () => {
+  const plans = new RoomPlans(room(6, 5)), lead: Vec3 = [3, 0, 2.5], other: Vec3 = [3.8, 0, 2.9], i = plans.map.roomAt(3, 1, 2.5), taken: { eye: Vec3; t: number }[] = [], places = new UsedPlaces(); plans.look = drawn([]); plans.most = Infinity;
+  const drawnTwo = { a: { p: lead, yaw: 0, activity: 'play-music' }, b: { p: other, yaw: 1, activity: 'play-music' } };
+  for (let t = 0; t < 300; t += 7.5) {
+    const out: { best: Vantage | null } = { best: null };
+    plans.lately = places.at(t, drawnTwo, lead, () => false);
+    for (const _ of plans.bodyView(i, [lead], null, 0, [], other, out, null, null, 16 / 9, null)) { /* all in one go */ }
+    const eye = out.best!.shot.anchor! as Vec3; taken.push({ eye, t });
+    for (let u = 0; u <= 7.4; u += 0.1) places.at(t + u, drawnTwo, lead, () => false).stood(eye, [lead[0], 1.2, lead[2]]);
+  }
+  const like = (a: typeof taken[0], b: typeof taken[0]) => Math.hypot(a.eye[0] - b.eye[0], a.eye[2] - b.eye[2]) < 0.8, times = taken.map((a) => taken.filter((b) => like(a, b)).length);
+  taken.forEach((a, k) => taken.slice(k + 1).forEach((b) => { if (b.t - 7.5 - a.t < PLACES.just) assert.ok(!like(a, b), `${a.eye} at ${a.t} and ${b.t} s`); }));
+  assert.ok(Math.max(...times) <= 7, `${times}`); // (forty pictures: the room holds six or seven such places)
+});
+
+test('#10945: after four pictures in a row from inside a small room one is taken from outside, through its door', () => {
+  const lead: Vec3 = [3, 0, 2.5], places = new UsedPlaces(), two = { a: { p: lead, yaw: Math.PI, activity: 'play-music' } }, plans = new RoomPlans(room(6, 5)), p = plans.of(plans.map.roomAt(3, 1, 2.5))!, e: Vec3 = [-2, 1.55, 2.5];
+  const door = { ...p, spots: [...p.spots.filter((s) => s.kind !== 'door'), { x: e[0], z: e[2], kind: 'door' as const, floor: 1, clear: 1, leaf: 1 }] };
+  const less = () => { places.doors(door); const s: Spotted = { e, score: 0, share: 0 }, i: Spotted = { e: [1, 1.55, 2.3], score: 0, share: 0 }; for (const x of [s, i]) places.rate(x, lead, 58, 16 / 9, []); return s.score - i.score > 5; };
+  const seen: boolean[] = []; for (const [k, at] of ([[0.6, 0.6], [5.4, 0.6], [0.6, 4.4], [5.4, 4.4], [e[0], e[2]]] as const).entries()) { places.at(k * 10, two, lead, () => false).stood([at[0], 1.55, at[1]], lead); seen.push(less()); }
+  assert.deepEqual(seen.slice(2), [false, true, false]);
+  // (one shot that moves through the room is one picture)
+  places.at(200, two, lead, () => false).stood([0.6, 1.55, 0.6], lead); for (let k = 0; k <= 90; k++) places.at(210 + k / 10, two, lead, () => false).stood([0.6 + k * 0.05, 1.55, 4.4], lead);
+  assert.equal(less(), false);
+  // (from there only a back shows: the room's faces come first)
+  two.a.yaw = 0; for (const [k, at] of ([[0.6, 0.6], [5.4, 0.6], [0.6, 4.4], [5.4, 4.4]] as const).entries()) places.at(300 + k * 10, two, lead, () => false).stood([at[0], 1.55, at[1]], lead);
+  assert.equal(less(), false);
+});
+
+test('#10945: where no face shows, a place that shows a back over somebody else\'s face comes last', () => {
+  const lead: Vec3 = [3, 0, 2.5], places = new UsedPlaces(), two = { a: { p: lead, yaw: 0, activity: 'play-music' }, b: { p: [3.4, 0, 2.5], yaw: Math.PI, activity: 'play-music' } };
+  const rated = (e: Vec3) => { const s: Spotted = { e, score: 0, share: 0 }; places.at(1, two, lead, () => true).rate(s, lead, 58, 16 / 9, [...lead, 3.4, 0, 2.5]); return s; };
+  const over = rated([5.6, 1.55, 2.5]), beside = rated([3.2, 1.55, 0.4]); assert.ok(over.score < beside.score - 10, `${over.score}, ${beside.score}`);
+  // (as one a Soul fills: with tries of its own, after all others had theirs, however low those are rated)
+  assert.ok(over.share >= 1); assert.equal(beside.share, 0);
+});
+
+test('#10945: no place is taken where somebody stands', () => {
+  const lead: Vec3 = [3, 0, 2.5], e: Vec3 = [5.2, 1.55, 2.9], score = (c: Vec3) => { const s: Spotted = { e, score: 0, share: 0 }, places = new UsedPlaces(); places.at(1, { a: { p: lead, yaw: 0, activity: 'idle' }, c: { p: c, yaw: 0, activity: 'idle' } }, lead, () => true); places.rate(s, lead, 58, 16 / 9, []); return s.score; };
+  assert.ok(score([5.3, 0, 2.8]) < score([9, 0, 9]) - 2 * 50);
+});
+
+test('#10945: in a room somebody walks about in, they do not pass through the lens', async () => {
+  let n = 3, least = 9; const rnd = () => (n = (n * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff;
+  for (let k = 0; k < 20; k++) {
+    const w = 4 + rnd() * 3, d = 4 + rnd() * 3, { stage, roots } = await stageIn(room(w, d), [], false), rest = Array.from({ length: 3 }, () => ({ p: [0.9 + rnd() * (w - 1.8), 0, 0.9 + rnd() * (d - 1.8)], yaw: rnd() * 6 }));
+    let eye: Vec3 = [-4, 3, 9], look: Vec3 = [3, 1, 2.5], cutAt = -Infinity;
+    for (let i = 0; i < 90 * 30; i++) {
+      const t = i / 30, lead = 'abcd'[Math.floor(t / 9) % 4], pair = Math.floor(t / 9) % 3 === 2, turn = t * 0.3;
+      const entities = { a: { ...rest[0], activity: 'talk' }, b: { ...rest[1], activity: 'idle' }, c: { ...rest[2], activity: 'wave' }, d: { p: [w / 2 + (w / 2 - 1) * Math.cos(turn), 0, d / 2 + (d / 2 - 1) * Math.sin(turn)], yaw: turn + Math.PI / 2, activity: 'walk' } };
+      const out = stage.shot({ key: `${pair ? 'scene' : 'soul'}:${lead}`, focus: lead, members: pair ? [lead, lead === 'a' ? 'b' : 'a'] : [lead] }, { id: lead, entities, nearby: entities, chunks: [], tick: i, dt: 1 / 30, step: 1 / 30, fov: 45, aspect: 16 / 9, roots }, eye, look, t, cutAt, () => true);
+      if (!out || out === 'reject' || 'round' in out) continue;
+      eye = out.pose.eye; look = out.pose.look; if (out.pose.cut) cutAt = t;
+      least = Math.min(least, Math.hypot(entities.d.p[0] - eye[0], entities.d.p[2] - eye[2]));
+    }
+  }
+  assert.ok(least > 0.4, `${least.toFixed(2)} m from the lens`);
+});
+
+test('#10945: somebody who walks in the room counts though the scene stayed on holds only its own Souls', () => {
+  const lead: Vec3 = [3, 0, 2.5], places = new UsedPlaces(), p = new RoomPlans(room(6, 5)), plan = p.of(p.map.roomAt(3, 1, 2.5))!, own = { a: { p: lead, yaw: 0, activity: 'play-music' } }, e: Vec3 = [1, 1.55, 2.3];
+  const rated = (walker: Vec3) => { places.at(1, own, lead, () => true, { ...own, d: { p: walker, yaw: 0, activity: 'walk' } }); places.doors(plan); const s: Spotted = { e, score: 0, share: 0 }; places.rate(s, lead, 58, 16 / 9, []); return s.score; };
+  assert.equal(rated([4, 0, 4]), 0, 'as without the rule'); assert.notEqual(rated([4, 0, 9]), 0, 'one who walks outside does not count');
+});
+
+test('#10945: a place tried in vain is not tried again before the others, until the one filmed is somewhere else', () => {
+  const lead: Vec3 = [3, 0, 2.5], places = new UsedPlaces(), e: Vec3 = [5.4, 1.55, 4.4];
+  const score = (now: number, at: Vec3) => { places.at(now, {}, at, () => false); const s: Spotted = { e, score: 0, share: 0 }; places.rate(s, at, 58, 16 / 9, []); return s.score; };
+  const before = score(1, lead); places.missed(e);
+  assert.ok(score(2, lead) < before - 2 * 50); assert.equal(score(3, [2, 0, 2.5]), before); assert.equal(score(2 + PLACES.long, lead), before);
+});
+
 test('the one who sat down by the camera is in the next picture too (#11164): both whole while both fit, the lead alone when the other has gone, and no jump then', async () => {
   // (the lead stays; the other walks in, sits down 1.45 m from the lens, and 11 s after the camera has left goes out along the wall)
   let both = 0, frames = 0, left = 0; const bad: string[] = [];
@@ -547,7 +629,8 @@ test('the whole stage in a room: every scale under the cap at eye height, and a 
     }
     assert.ok(timetable || scales.size >= 2, `${[...scales]}`);
     assert.ok(Math.hypot(eye[0] - from![0], eye[2] - from![2]) > 1, `still behind the loudspeaker: ${eye}`);
-    assert.equal(after.length, 1, `cuts at ${after}`);
+    // (#10945: when a wide is asked and the Soul fills the picture from the place in hand, it is left for one not used lately; it was looked for before too, and the same one taken)
+    assert.ok(after.length === 1 || (after.length === 2 && after[1] - after[0] > 30), `cuts at ${after}`);
   }
 });
 

@@ -524,6 +524,8 @@ fn serve_by(
     if NO_MINUTE.get() {
         command.env("WORLDD_TEST_NO_MINUTE", "1");
     }
+    // The logs here are replayed and held against the state of their last tick, on either clock (#11928).
+    command.env("WORLDD_STATE_EVERY_TICK", "1");
     command.envs(envs.iter().copied());
     command
         .args(["serve", "--dir"])
@@ -4335,6 +4337,8 @@ async fn a_seated_soul_stretches_and_slumps_from_its_seat_and_its_jump_is_refuse
     assert_eq!(rose.kind, 1, "still seated, so it rises: {rose:?}");
 }
 
+#[path = "edit_served/across_a_table.rs"]
+mod across_a_table;
 #[path = "edit_served/added_kind_made.rs"]
 mod added_kind_made;
 #[path = "edit_served/added_place.rs"]
@@ -4385,12 +4389,18 @@ mod named_things;
 mod offered_build;
 #[path = "edit_served/one_place.rs"]
 mod one_place;
+#[path = "edit_served/openings.rs"]
+mod openings;
 #[path = "edit_served/operator.rs"]
 mod operator;
+#[path = "edit_served/overturned.rs"]
+mod overturned;
 #[path = "edit_served/room_in_a_place.rs"]
 mod room_in_a_place;
 #[path = "edit_served/tied_to_hidden.rs"]
 mod tied_to_hidden;
+#[path = "edit_served/to_a_floor.rs"]
+mod to_a_floor;
 
 #[path = "edit_served/deck_kinds.rs"]
 mod deck_kinds;
@@ -4524,6 +4534,8 @@ mod roams;
 mod set_clear;
 #[path = "edit_served/sleepers.rs"]
 mod sleepers;
+#[path = "edit_served/stand_beside.rs"]
+mod stand_beside;
 #[path = "edit_served/stands_back.rs"]
 mod stands_back;
 #[path = "edit_served/stands_still.rs"]

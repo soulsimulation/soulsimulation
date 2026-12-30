@@ -337,7 +337,7 @@ tests_worldd_slots() {
 # under the 45-minute limit on a hosted runner (8 Dec: worldd's 84 tests took 24 to 31 minutes a leg in six, about 13 of
 # them the cache and the release build). A measure or a timing over the same files starts its reason "a measure:" and is left out;
 # a test that fails on its first run is set aside as `fails: #<issue>, <why>` until that issue is fixed.
-# The three files the tests read by default, made by the repository's own export from the committed templates
+# The four files the tests read by default, made by the repository's own export from the committed templates
 # (v2/tools/import-eden/README.md); it imports the workspace's packages, so these legs run the pnpm install.
 # Arguments go to Eden's export: worldd's tests/eden.rs refuses Eden's facts unless exported with Eden's map, so each
 # thing names its entry (#6818); sim's Eden tests have not been checked on that export yet and keep the plain one.
@@ -347,7 +347,9 @@ export_facts() {
     node v2/tools/import-eden/export/export.ts --template worlds/templates/mars-camp.json \
       --map content/worlds/mars/map.json --out .local/import-eden/mars-camp.facts.json &&
     node v2/tools/import-eden/export/export.ts --template worlds/templates/mars-two.json \
-      --map content/worlds/mars/map.json --out .local/import-eden/mars-two.facts.json)
+      --map content/worlds/mars/map.json --out .local/import-eden/mars-two.facts.json &&
+    node v2/tools/import-eden/export/export.ts --template worlds/templates/mars-bombay-beach.json \
+      --map content/worlds/mars/map.json --out .local/import-eden/mars-bombay-beach.facts.json)
 }
 # A crate's folder: crates/<crate>, or tools/<crate> for the tools' crates.
 crate_dir() { if [[ -d crates/$1 ]]; then echo "crates/$1"; else echo "tools/$1"; fi; }
@@ -452,7 +454,7 @@ stair_seeds() {
 crowd_gate() {
   step export-eden-facts bash -c 'cd .. && node v2/tools/import-eden/export/export.ts --map content/worlds/eden/map.json'
   step crowd-gate bash -c 'tools/bench/crowd-gate/run.sh || echo "v2: run.sh ended with $?"'
-  node tools/bench/crowd-gate/check.mjs ../.local/crowd-gate/crowd-gate.json --commit "$(git rev-parse HEAD)" \
+  node tools/bench/crowd-gate/check.mjs ../.local/crowd-gate/{,part-{1,2,3,4}/}crowd-gate.json --commit "$(git rev-parse HEAD)" \
     ${GITHUB_STEP_SUMMARY:+--summary "$GITHUB_STEP_SUMMARY"}
 }
 
@@ -660,7 +662,7 @@ step edit-check-resyncs node --input-type=module -e '
   r.initSync({ module: readFileSync("target/wasm-load/pkg/replica_bg.wasm") });
   const rows = r.editCheckResyncs().trim().split("\n"), wrong = rows.filter((l) => !/ same ok$/.test(l));
   console.log(`edit-check-resyncs: WASM in Node ${process.version}, ${rows.length} checks, ${wrong.length} wrong`, wrong);
-  if (wrong.length || rows.length !== 80) process.exit(1);'
+  if (wrong.length || rows.length !== 120) process.exit(1);'
 # #9050: editCheck takes a place into a slot its parent borrows (field 27) as the world's edit check, write and commit do.
 step edit-check-borrowed node --input-type=module -e '
   import { readFileSync } from "node:fs"; import { pathToFileURL } from "node:url";
@@ -669,6 +671,14 @@ step edit-check-borrowed node --input-type=module -e '
   const rows = r.editCheckBorrowed().trim().split("\n"), wrong = rows.filter((l) => !/ ok$/.test(l));
   console.log(`edit-check-borrowed: WASM in Node ${process.version}, ${rows.length} checks, ${wrong.length} wrong`, wrong);
   if (wrong.length || rows.length !== 5) process.exit(1);'
+# #11801: editCheck judges the openings of a wall (moved, added, taken away, with a door in them) as the world does.
+step edit-check-openings node --input-type=module -e '
+  import { readFileSync } from "node:fs"; import { pathToFileURL } from "node:url";
+  const r = await import(pathToFileURL("target/wasm-load/pkg/replica.js").href);
+  r.initSync({ module: readFileSync("target/wasm-load/pkg/replica_bg.wasm") });
+  const rows = r.editCheckOpenings().trim().split("\n"), wrong = rows.filter((l) => !/ ok$/.test(l));
+  console.log(`edit-check-openings: WASM in Node ${process.version}, ${rows.length} checks, ${wrong.length} wrong`, wrong);
+  if (wrong.length || rows.length !== 19) process.exit(1);'
 # #9078: the browser's edit check on a fork's kinds text as the start serves it (a kept entry read as this build's
 # revision) takes and refuses as the world's judges do, and on the text a fork served before reads the kept reading.
 step edit-check-forked node --input-type=module -e '

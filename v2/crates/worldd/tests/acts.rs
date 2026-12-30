@@ -2157,8 +2157,12 @@ mod crowded_take;
 mod display_follows;
 #[path = "acts/door_swing.rs"]
 mod door_swing;
+#[path = "acts/doorway_room.rs"]
+mod doorway_room;
 #[path = "acts/effect_refused.rs"]
 mod effect_refused;
+#[path = "acts/either_way.rs"]
+mod either_way;
 #[path = "acts/entry_limits.rs"]
 mod entry_limits;
 #[path = "acts/form_walk_bodies.rs"]

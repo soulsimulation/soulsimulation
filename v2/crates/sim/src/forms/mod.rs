@@ -112,6 +112,7 @@
 pub mod ahead;
 pub mod amounts;
 mod chance;
+mod either_way;
 pub mod free_ground;
 mod links;
 mod posture;
@@ -753,6 +754,8 @@ struct Noted {
     leave: bool,
     /// It lets go of its own thing ([`lets_go`]), which is not asked again for whose it is.
     lets_go: bool,
+    /// Its two walks go to the ends of a way, whichever comes first ([`either_way`], #11808).
+    either_way: bool,
 }
 
 /// A body whose walk brought it to the place its act takes (#9214): the host decides whether what the act needs of the
@@ -773,8 +776,9 @@ pub struct Arrival {
 }
 
 /// 0.135: the facing a run's body takes when its walk step is done, by [`crate::controller::facing_toward`] (the one
-/// rule a walk to a thing keeps too): the way the step's stand point says (its `face`), else toward the walk's point,
-/// else (on the point) toward the thing's origin. The node is read as the runner read it (the world's geometry, else
+/// rule a walk to a thing keeps too): the way the step's stand point says (its `face`), for one that says none toward the
+/// thing's origin (#11930). For a walk to no stand point, or one with another walk right after it (a lap's corner), toward
+/// the walk's point, else (on the point) the origin. The node is read as the runner read it (the world's geometry, else
 /// the tree), the point in its parent's frame; a body standing in another frame has it carried over through the tree.
 /// None for a body in a slot, a node gone, or nothing to turn to. A walk right before a `sit` (not a `lie`, not a
 /// standing slot) into a slot of the thing it walked to ends with the body's back to the seat (P4d D4): the way the
@@ -806,13 +810,18 @@ fn arrival<G: Geometry, R>(w: &World<'_, G, R>, fr: &FormRun) -> Option<replica:
     let toward =
         |off: Vec3| here(off).and_then(|to| crate::controller::facing_toward(b.pose.position, to));
     match face {
-        Some(f) => {
+        Some(form_runner::Facing::Way(f)) => {
             // the stand point's way, from wherever the walk ended (a body cannot stand there: the nearest place)
             let to = here(add(*at, *f))?;
             let from = here(*at)?;
             crate::controller::facing_toward(from, to)
         }
-        None => toward(*at).or_else(|| toward(Vec3::ZERO)),
+        Some(form_runner::Facing::Thing)
+            if !matches!(fr.runner.next_step(), Some(Step::WalkTo { .. })) =>
+        {
+            toward(Vec3::ZERO).or_else(|| toward(*at))
+        }
+        Some(form_runner::Facing::Thing) | None => toward(*at).or_else(|| toward(Vec3::ZERO)),
     }
 }
 
@@ -832,7 +841,11 @@ fn off_thing<G: Geometry, R>(
     on: Option<Id>,
     off: Vec3,
 ) -> Option<Vec3> {
-    let node = on.unwrap_or(fr.node);
+    point_off(w, fr.body, on.unwrap_or(fr.node), off)
+}
+
+/// The point `off` from the origin of `node`, in the frame `body` stands in ([`off_thing`]).
+fn point_off<G: Geometry, R>(w: &World<'_, G, R>, body: Id, node: Id, off: Vec3) -> Option<Vec3> {
     let (parent, origin) = match w.geometry.read(node) {
         Some(s) => (s.parent?, s.position),
         None => {
@@ -840,10 +853,7 @@ fn off_thing<G: Geometry, R>(
             (n.parent()?, n.place().map_or(Vec3::ZERO, |p| p.position))
         }
     };
-    let (p, frame) = (
-        add(origin, off),
-        w.controller.body(fr.body)?.pose.frame.node,
-    );
+    let (p, frame) = (add(origin, off), w.controller.body(body)?.pose.frame.node);
     if parent == frame {
         Some(p)
     } else {
@@ -2083,6 +2093,16 @@ impl Forms {
             .collect()
     }
 
+    /// The bodies that go out at the far end of a way they cross ([`either_way`], #11970): the last walk of the act.
+    pub fn walks_over(&self) -> BTreeSet<Id> {
+        let over = |fr: &&FormRun| {
+            fr.noted.either_way
+                && matches!(fr.runner.step(), Some(Step::WalkTo { .. }))
+                && fr.runner.next_step().is_none()
+        };
+        self.runs.values().filter(over).map(|fr| fr.body).collect()
+    }
+
     /// Each body whose step in progress is a walk right before a `move`: the move's name, the thing it is made at and
     /// the point of it, if it names one, so the world can end the walk within that move's own reach of the thing
     /// (#4072: a `touch` on a long bench).
@@ -2789,6 +2809,9 @@ impl Forms {
             && let Some(p) = w.tree.handle(node).and_then(|h| w.tree.node(h)?.place())
         {
             form_runner::turn(&mut steps, p.orientation)?;
+        }
+        if noted.either_way {
+            either_way::nearer_first(w, body, node, &mut steps);
         }
         // A move on the body itself (a wave, a stretch) is made where it stands: no approach walk to its own point,
         // which a seated body's legs would refuse (`resource-held`, #4143). So is a move on the thing whose seat or
@@ -3779,6 +3802,11 @@ impl Forms {
                 named: BTreeSet::new(),
                 leave,
                 lets_go,
+                either_way: act
+                    .entry
+                    .get("forms")
+                    .and_then(|f| f.get(act.form)?.get("either_way"))
+                    == Some(&replica::rules::json::Value::Bool(true)),
             },
         );
     }
@@ -5358,14 +5386,17 @@ impl Forms {
                         return;
                     }
                 }
+                // #11884: others keep off the ground its body takes, for as long as it is there.
+                if let Some(down) = free_ground::Down::of(&found).filter(|_| !in_slot) {
+                    free_ground::takes(w.controller, body, Some(down));
+                }
                 let Some(fr) = self.runs.get_mut(&run) else {
                     return;
                 };
                 // A move that is made lying on a thing too (`Move::lying`: sit-ups on a bench, the sky from a hammock)
                 // by a body lying in a slot, whatever thing that is: the same, its legs stay the slot's. One who sits
                 // there gets nothing by it.
-                let lies = in_slot && held == Some(Some(crate::controller::Stance::Lie));
-                if standing || (found.seated && held.is_some()) || (found.lying && lies) {
+                if held.is_some_and(|stance| crate::moves::legs_left(&found, in_slot, stance)) {
                     use replica::bodies::{Class, Want};
                     found.claims.retain(|c| {
                         !matches!(
@@ -5724,6 +5755,8 @@ impl Forms {
         let Some(fr) = self.runs.remove(&run) else {
             return;
         };
+        let down = self.stays_down(w, &fr, how.as_str() == "done");
+        free_ground::takes(w.controller, fr.body, down);
         self.by_body.remove(&fr.body);
         self.by_intent.remove(&fr.intent.id);
         let mine: Vec<Id> = self
@@ -5935,6 +5968,11 @@ impl Forms {
         }
         if self.walks.is_empty() {
             return;
+        }
+        for fr in self.runs.values_mut().filter(|fr| fr.walk.is_some()) {
+            if either_way::in_by_the_other(w, fr) {
+                fr.runner.last_is_this();
+            }
         }
         let staged = step(w.tree, w.geometry, now, w.seed, w.mint, &mut self.walks);
         // #7273: each walk's own entries (its marks) and its end go to its body as a body's own walk's do.

@@ -6340,6 +6340,10 @@ fn serve(args: &[String]) -> R<()> {
     if test_clock {
         eprintln!("worldd: on a test clock (WORLDD_TEST_CLOCK=1): ticks run only when a test asks");
     }
+    // #11928: a free-running test that compares states tick by tick asks for every tick's.
+    if std::env::var_os("WORLDD_STATE_EVERY_TICK").is_some_and(|v| v == "1") {
+        cfg.state_every = 0;
+    }
     // #5378: how long a Soul's client is away before it leaves its activities, ms (a test shortens it; 1 s at least).
     if let Some(ms) = std::env::var("WORLDD_GONE_AFTER_MS")
         .ok()
@@ -6671,6 +6675,16 @@ fn serve(args: &[String]) -> R<()> {
     #[cfg(feature = "log-stall")]
     let store = crate::log_stall::Stalling::new(store);
     let world = answers::start(initial.frozen(), rules, store, cfg).map_err(refusal)?;
+    // #11928: a stop leaves the world's state in the log's last part.
+    {
+        let events = world.events.clone();
+        crate::stopped::on_stop(move |_| {
+            let (done, said) = std::sync::mpsc::channel();
+            if events.send(answers::Event::Ending(done)).is_ok() {
+                let _ = said.recv_timeout(std::time::Duration::from_millis(500));
+            }
+        });
+    }
     // On a served test's clock the first tick runs now, as a world on the machine's clock runs it at once: the public
     // stream's first flush, which "listening" waits for, is its records (#6999).
     if test_clock {
