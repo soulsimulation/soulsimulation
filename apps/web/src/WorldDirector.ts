@@ -36,7 +36,7 @@ import { WholeLine } from './camera/whole-line.ts';
  *  `inWater`: in water too deep to wade (WorldBroadcast asks the world's ground and waters); absent where that is not known.
  *  How high a body stands says neither: people live on hills, on upper floors and in valleys. */
 /** `carries` (#10945): it has its hands on a load, as the world's record of the holds says: it carries, lifts or places it. */
-export type DirectorBody = { id: string; p: readonly number[]; activity?: string; riding?: boolean; inWater?: boolean; carries?: boolean };
+export type DirectorBody = { id: string; p: readonly number[]; activity?: string; riding?: boolean; inWater?: boolean; carries?: boolean; /** #12035: the world has an act under way on it that lasts, and it is drawn */ acts?: boolean };
 /** `rank` (#6511, camera/broadcast-views.ts): the night order, 0 lit, 1 the rest, 2 water and open ground; absent 1. */
 export type Landmark = { id: string; label: string; p: readonly [number, number, number]; target: readonly [number, number, number]; rank?: number; dull?: true };
 export type DirectorInput = {
@@ -200,6 +200,8 @@ const TIER2: Record<string, { label: string; why: string; phase: string }> = {
  *  them counted in. */
 const AT_LENGTH = /^(clip:.+|own-loop:\d+|row|lift-weights)$/, HANDS = /^(operate|touch|reach|climb-up|climb-down|keys:.+|own-once:\d+)$/;
 export const HANDS_LINGER = 5;
+/** #12035: an act that has gone on so long with nothing new to it is on screen as long as a still scene (LANDMARK_HOLD), s. */
+export const NEWS = 60;
 /** #10945: after somebody awake did something, so long no Soul asleep alone and no view without one of those near it is a scene, s:
  *  as long as builders wait between two parts. One who carries is not left in the middle of it, for up to CARRY_HOLD s of one carry. */
 export const SOMEBODY_AT_IT = 40, CARRY_HOLD = 45;
@@ -219,8 +221,8 @@ export function activityScore(activity = ''): { score: number; label: string } {
   if (/walk|run|stroll/.test(a)) return { score: 1.5, label: 'walking' };
   return { score: 0.5, label: 'idle' };
 }
-/** What a body does, for its score: one who carries is busy, whatever its legs do. */
-const doing = (b: DirectorBody) => { const a = activityScore(b.activity); return b.carries && !b.inWater && a.score < 6 ? { score: 6, label: 'busy' } : a; };
+/** What a body does, for its score: one who carries is busy, whatever its legs do; so is one whose act has no name here (#12035). */
+const doing = (b: DirectorBody) => { const a = activityScore(b.activity); return (b.carries && a.score < 6 || b.acts && /idle|resting/.test(a.label)) && !b.inWater ? { score: 6, label: 'busy' } : a; };
 /** Awake, by the world's word where it is known, and out of the water. */
 const isUp = (b: DirectorBody, i: DirectorInput) => !b.inWater && !i.asleep?.has(b.id) && !/sleeping|swimming/.test(doing(b).label);
 const flat = (a: readonly number[], b: readonly number[]) => Math.hypot(a[0] - b[0], a[2] - b[2]);
@@ -380,7 +382,7 @@ export class WorldDirector {
   /** #2202: one Gumbel draw per candidate key, kept until the next cut, so the choice is stable between cuts. */
   private noise = new Map<string, number>();
   /** #2202: entity → last activity, when it changed, last position and speed (motion energy). */
-  private motion = new Map<string, { activity: string; changed: number; p: readonly number[]; at: number; speed: number }>();
+  private motion = new Map<string, { activity: string; seen: number; changed: number; p: readonly number[]; at: number; speed: number }>();
   current: DirectorChoice | null = null;
   /** #10946: every candidate of the last call, before anything is left out: what goes on (scene-channels.ts). */
   offered: readonly SubjectChoice[] | null = null;
@@ -683,12 +685,13 @@ export class WorldDirector {
       const a = b.activity ?? '';
       if (b.carries) { if (!this.loadedAt.has(b.id)) this.loadedAt.set(b.id, now); this.work.set(b.id, { activity: 'operate', until: now + HANDS_LINGER }); return b; }
       if (HANDS.test(a) || AT_LENGTH.test(a)) { this.work.set(b.id, { activity: a, until: now + HANDS_LINGER }); return b; }
+      if (b.acts) { this.work.set(b.id, { activity: a, acts: true, until: now + HANDS_LINGER }); return b; }
       const was = this.work.get(b.id); if (!was) return b;
-      if (a === '' || a === 'idle' || RESTING.test(a)) return { ...b, activity: was.activity };
+      if (a === '' || a === 'idle' || RESTING.test(a)) return { ...b, activity: was.activity, ...(was.acts ? { acts: true } : {}) };
       this.work.delete(b.id); return b;
     });
   }
-  private work = new Map<string, { activity: string; until: number }>();
+  private work = new Map<string, { activity: string; acts?: true; until: number }>();
   /** #10945: since when each of those with a load in hand has it. */
   private loadedAt = new Map<string, number>();
   /** #10945: whether somebody awake does something, or did up to SOMEBODY_AT_IT s ago: moves something, carries, dances, rides, talks. */
@@ -953,12 +956,20 @@ export class WorldDirector {
   private track(input: DirectorInput) {
     const now = input.now;
     for (const b of input.bodies) {
-      const a = b.activity ?? '', m = this.motion.get(b.id);
-      if (!m) { this.motion.set(b.id, { activity: a, changed: -Infinity, p: b.p, at: now, speed: 0 }); continue; }
+      const a = b.acts && PLAIN.test(b.activity || 'idle') ? 'act' : b.activity ?? '', m = this.motion.get(b.id);
+      if (!m) { this.motion.set(b.id, { activity: a, seen: now, changed: -Infinity, p: b.p, at: now, speed: 0 }); continue; }
       if (m.activity !== a) { m.activity = a; m.changed = now; }
       const dt = now - m.at;
       if (dt >= .2) { m.speed = Math.min(5, Math.hypot(b.p[0] - m.p[0], b.p[2] - m.p[2]) / dt); m.p = b.p; m.at = now; }
     }
+  }
+  /** #12035: whether all of them have been at the same act for NEWS s, and nothing new came to it: nobody began, spoke, moved off or has a load. */
+  private old(c: SubjectChoice, input: DirectorInput): boolean {
+    const now = input.now;
+    return this.cast && c.phase === 'working' && !EVENT.test(c.key) && c.members.every(id => {
+      const b = input.bodies.find(x => x.id === id), m = this.motion.get(id), s = input.speaking.get(id);
+      return !!b?.acts && !b.carries && !!m && now - Math.max(m.seen, m.changed) >= NEWS && !(s && now - s.at < NEWS);
+    });
   }
   /** #2202: what is on screen now counts as shown (subject members, the focus's place, the shot type). */
   private mark(c: DirectorChoice, input: DirectorInput) {
@@ -1196,7 +1207,7 @@ export class WorldDirector {
       if (up && up.key !== cur?.key) return up;
       if (up) this.turn = null; // (the sleeper itself: it stays on screen, its turn is over)
     }
-    const held = now - this.since, longest = this.turn === 'idle' ? LANDMARK_HOLD : MAX_HOLD;
+    const held = now - this.since, longest = this.turn === 'idle' || (curNow && this.old(curNow, input)) ? LANDMARK_HOLD : MAX_HOLD;
     const effective = (c: SubjectChoice) => this.effective(c, now);
     // Something happening: an event (conversation, game, paired gesture, arrival, ride) or a talk; one Soul busy alone is not.
     const happening = (c: SubjectChoice) => EVENT.test(c.key) || c.key.startsWith('talk:') || c.score >= 9;
