@@ -95,6 +95,21 @@ test('a bar counted over more seeds than a night\'s three takes them from the pa
   assert.ok(stood([report(3), rested]).includes('event-60: 12 pairs at rest too near over 6 seeds, 3.75 s in all'));
 });
 
+test('of the first bar\'s figures over many seeds the third is the latest walk alone, the others add up', () => {
+  const own = structuredClone(limits), part = (from) => ({ scenes: [report(0, from).scenes[1]] });
+  own.scenes['event-60'].bars[1] = { main: [0, 6, 4, 2], limit: [0, 20, 8, 3], seeds: 6, why: 'by hand' };
+  const [a, b] = [part(0), part(3)], others = report(0); others.scenes = others.scenes.filter((x) => x.scene !== 'event-60');
+  const late = (latest) => {
+    for (const p of [a, b]) for (const e of p.scenes[0].by_seed) e.figures[0] = [0, 0, 0, 0];
+    for (const p of [a, b]) bar({ scenes: p.scenes }, 'event-60', 1).figures = [0, 0, 0, 0];
+    a.scenes[0].by_seed[0].figures[0] = [0, 5, 5, 1];
+    b.scenes[0].by_seed[2].figures[0] = [0, latest, latest, 1];
+    return check(others, own, [a, b]).faults;
+  };
+  assert.deepEqual(late(8), []);
+  assert.match(late(9).join(), /^event-60 bar 1 .*: 0 \/ 14 \/ 9 \/ 2, over the limit 0 \/ 20 \/ 8 \/ 3/);
+});
+
 test('the command: exit 0 and no `not ok` within the limits; exit 1 and a `not ok` line when worse or with no report', () => {
   const dir = mkdtempSync(join(tmpdir(), 'crowd-gate-check-'));
   try {
