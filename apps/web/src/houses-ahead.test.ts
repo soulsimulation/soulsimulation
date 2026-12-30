@@ -39,7 +39,7 @@ test('a cut into a town asks for a few houses ahead, counts what waits, and leav
   await frame(0, 150); assert.ok(asked <= 6, `${asked} asked for at once`);
   await settle(0, 150); assert.ok(self.drawn.size > 5); const stand = [...self.drawn.keys()].filter((id) => { const m = model.resolvedDef(model.entities.get(id)!.def)!.make as { kind: string; gen?: string }; return m.kind === 'gen' && m.gen === 'building/1'; });
   // the budget goes by the real clock: on a slow machine one house may be made and then lie outside the reach again, so more may be asked for than stand
-  assert.deepEqual(stand.filter((id) => !ever.has(id)), [], 'every house that stands was made by a worker, none on the page itself'); assert.ok(asked >= stand.length); assert.ok(asked > 6, 'the workers made the rest one after another');
+  assert.deepEqual(stand.filter((id) => !ever.has(id)), [], 'every house that stands was made by a worker, none on the page itself'); assert.ok(asked >= stand.length && asked <= stand.length + 6, `${asked} asked for, ${stand.length} stand`); assert.equal(asked, ever.size, 'no house was made twice'); assert.ok(asked > 6, 'the workers made the rest one after another');
   await settle(0, 90_000); for (let k = 0; k < 24; k++) for (let i = 0; i < 3; i++) await frame(0, k % 2 ? 2700 : 150);   // from one town to the other and back before either is finished
   assert.ok(bytes <= 6 * one, `${bytes} bytes waited, the largest house has ${one}`);
   await settle(0, 90_000);
