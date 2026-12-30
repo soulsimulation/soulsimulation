@@ -4032,7 +4032,8 @@ mod gone_in_place_tests {
         );
     }
 
-    /// [`validate`] as it was before #12166: every node read once and kept until the end.
+    /// What [`validate`] did with a world's live nodes, links and timers before #12166: every node read once and kept until
+    /// the end. Flying nodes, flights, flying links and times are left out: the worlds below have none.
     fn validate_kept(header: &Header, value: &Value) -> R<()> {
         let m = map(value)?;
         if m.keys().any(|k| ![1, 2, 3, 4, 6, 7, 8, 9].contains(k)) || m.len() != 8 {
