@@ -10513,8 +10513,8 @@ impl Clock {
     /// again at once. A world never given a rule writes none.
     fn put_addon(&mut self, now: Micros) {
         use replica::addons::{F_ADDONS, Question, read, value};
-        let crate::addons::Sets { weather, pace } = std::mem::take(&mut self.addon_next);
-        if weather.is_none() && pace.is_none() {
+        let crate::addons::Sets { weather, pace, act } = std::mem::take(&mut self.addon_next);
+        if weather.is_none() && pace.is_none() && act.is_none() {
             return;
         }
         let tree = self.replica.tree();
@@ -10523,11 +10523,15 @@ impl Clock {
         };
         let mut held = read(root.fields()).unwrap_or_default();
         let (weather, pace) = (weather.map(Option::unzip), pace.map(Option::unzip));
+        let act = act.map(Option::unzip);
         if let Some((named, _)) = &weather {
             held.set(Question::Weather, named.clone(), now);
         }
         if let Some((named, _)) = &pace {
             held.set(Question::Pace, named.clone(), now);
+        }
+        if let Some((named, _)) = &act {
+            held.set(Question::Act, named.clone(), now);
         }
         let world = root.id();
         let set = Effect {
@@ -10555,6 +10559,12 @@ impl Clock {
                 b.pace_rule = rule;
             }
         }
+        if let Some((named, rule)) = act {
+            self.addon.set(Question::Act, named, now, cal.as_ref());
+            let unloaded = rule.as_ref().and_then(|r| r.unloaded());
+            self.addon.tell(Question::Act, None, unloaded);
+            self.forms.rule = rule;
+        }
         if let Some((named, rule)) = weather
             && let Some(h) = self.sky.as_mut()
         {
@@ -10574,14 +10584,36 @@ impl Clock {
         }
     }
 
-    /// After walks were asked of the world's own rule for paces (#11543): why it failed for one, if it did.
-    fn tell_pace(&mut self, b: &crate::bodies::Bodies, now: Micros) {
-        if let Some(why) = b.pace_rule.as_ref().and_then(|r| r.failed()) {
+    /// After the world's own rule for `question` was asked for walks (#11543) or acts (#11558): why it failed for one, if
+    /// it did.
+    fn tell_failed(
+        &mut self,
+        question: replica::addons::Question,
+        failed: Option<String>,
+        now: Micros,
+    ) {
+        if let Some(why) = failed {
             let cal = self.sky.as_ref().map(|h| &h.daylight.cfg.cal);
             let day = cal.and_then(|c| c.local(now).ok());
             let day = day.map(|l| l.div_euclid(sky::DAY_US));
-            (self.addon).tell(replica::addons::Question::Pace, day, Some(&why));
+            self.addon.tell(question, day, Some(&why));
         }
+    }
+
+    /// #11558: what a rule of the world's own has against the thing that the Soul of `a` says yes to as somebody hands it
+    /// over: it comes into its hands as one it takes does.
+    fn gift_ruled_out(
+        &self,
+        tree: &replica::tree::Tree,
+        a: &engine::Act,
+        now: Micros,
+    ) -> Option<Told> {
+        if a.verb != engine::Verb::Accept || self.forms.rule.is_none() {
+            return None;
+        }
+        let thing = self.engine.as_ref()?.gives_to(a.target?, a.body, now)?;
+        let bodies = self.bodies.as_ref();
+        (self.forms).rule_says(tree, bodies, (a.body, thing, thing), ("accept", 1), now)
     }
 
     /// Step 1, at this start's first tick (#5068): what the world's default body is made of, on the world's root
@@ -11876,6 +11908,10 @@ impl Clock {
                     detail: acts::gone_words(gone),
                 };
                 self.end(a.id, |c| c.refused(actor, sequence, &r));
+                continue;
+            }
+            if let Some(t) = self.gift_ruled_out(tree, &a, now) {
+                self.end(a.id, |c| c.told(actor, sequence, a.body, &t));
                 continue;
             }
             let r = match (self.engine.as_mut(), self.bodies.as_mut()) {
@@ -13658,7 +13694,8 @@ impl Clock {
                     });
                 b.ask_pace(self.replica.tree(), (*id, a.body), gait.flatten(), now);
             }
-            self.tell_pace(&b, now);
+            let failed = b.pace_rule.as_ref().and_then(|r| r.failed());
+            self.tell_failed(replica::addons::Question::Pace, failed, now);
         }
         // Each walk's gait, so its deadline is its route at that gait's speed (trial 0.137): the slowest of its ask
         // and its fallbacks, whichever of them starts.
@@ -14495,6 +14532,8 @@ impl Clock {
         self.holders_there(now);
         self.follow_orders(now);
         self.take_parts(now);
+        let failed = self.forms.rule.as_ref().and_then(|r| r.failed());
+        self.tell_failed(replica::addons::Question::Act, failed, now);
         self.end_entries(now);
         self.write_forms(now);
         // 4d. Forms' things made where the body stands, asked this tick, to the edit checker's thread (#6520).
@@ -16682,6 +16721,7 @@ pub fn start<S: Storage + 'static>(
             acts.no_reach(Arc::clone(&cfg.no_reach));
             // Checked at boot by `serve` (`Acts::hatches` refuses a module by name); a refused one is not loaded.
             let _ = acts.hatches(&hatches);
+            acts.rule = own.act;
             acts
         },
         forming: Vec::new(),

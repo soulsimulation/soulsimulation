@@ -2247,6 +2247,9 @@ mod stand_covered;
 mod timer_world_form;
 #[path = "acts/turns_to_the_giver.rs"]
 mod turns_to_the_giver;
+
+#[path = "acts/own_rule.rs"]
+mod own_rule;
 #[path = "acts/walk_behind_a_wall.rs"]
 mod walk_behind_a_wall;
 #[path = "acts/way_to_ones_place.rs"]

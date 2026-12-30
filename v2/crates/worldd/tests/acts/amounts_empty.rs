@@ -246,6 +246,11 @@ struct Round {
 
 impl Round {
     fn new(things: Vec<Thing>) -> Self {
+        Round::on(things, None)
+    }
+
+    /// [`Round::new`], on a server started with `addons`.
+    fn on(things: Vec<Thing>, addons: Option<worldd::addons::Start>) -> Self {
         let old = world();
         let header = header_of(&old, &things);
         let mut initial = Replica::restored(header.clone(), old.tree().frozen(), old.version());
@@ -281,6 +286,7 @@ impl Round {
         let store = Mem::default();
         let mut cfg = Config::new(LINEAGE, 1);
         cfg.lockstep = true;
+        cfg.addons = addons;
         cfg.text = Some(std::sync::Arc::new(
             worldd::words::in_memory(LINEAGE).unwrap(),
         ));
@@ -1055,6 +1061,55 @@ fn i11935_a_grill_with_no_charcoal_names_its_own_act() {
         ["light: field_differs", "lay_charcoal: yes", "light: yes"]
     );
     r.world.stop();
+}
+
+/// #11558: an empty cup beside a full kettle, taken and drunk from, on a server started with `addons`.
+fn drinks_empty(addons: Option<worldd::addons::Start>) -> Round {
+    let mut r = Round::on(
+        vec![
+            (it(), "eden:cup", it_at(), count(28, 0), None),
+            (beside(), "eden:kettle", beside_at(), count(28, 500), None),
+        ],
+        addons,
+    );
+    r.act(it(), "take", &[], 10).act(it(), "sip", &[], 10);
+    r
+}
+
+/// #11558: the acts a refusal of the core's names there are not asked of a world's own rule, so where there is one it
+/// names none; where there is none the kettle is named.
+#[test]
+fn i11558_an_empty_cup_names_no_act_where_a_rule_may_say_no() {
+    let own = |rule| Some(super::own_rule::kept("cup", rule));
+    let free = drinks_empty(own(None));
+    assert_eq!(free.ends(), ["take: yes", "sip: field_differs"]);
+    assert!(free.why.contains("next: pour on "), "{}", free.why);
+    free.world.stop();
+    // It lets the cup be taken, and is against all else.
+    let ruled = drinks_empty(own(Some(super::own_rule::says_back(3).as_slice())));
+    assert_eq!(ruled.ends(), ["take: yes", "sip: field_differs"]);
+    assert_eq!(ruled.why, "its water is 0; it must be at least 50");
+    ruled.world.stop();
+}
+
+/// #11558: a world with no rule writes the same, whether or not its server runs rules. Its events are held by their names:
+/// they carry the clock's time at which each of the two worlds ran.
+#[test]
+fn i11558_a_world_without_a_rule_writes_the_same_on_a_server_that_runs_them() {
+    let [plain, runs] = [None, Some(super::own_rule::kept("none", None))].map(|addons| {
+        let r = drinks_empty(addons);
+        let wrote: Vec<_> = (logged(&r.store).into_iter())
+            .map(|e| {
+                let events = e.events.iter().flatten();
+                let names: Vec<_> = events.map(|e| e.name.as_str().to_owned()).collect();
+                (e.envelope, e.body, names)
+            })
+            .collect();
+        r.world.stop();
+        wrote
+    });
+    assert!(!plain.is_empty());
+    assert_eq!(plain, runs);
 }
 
 #[path = "ask_first.rs"]

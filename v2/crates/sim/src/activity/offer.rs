@@ -586,6 +586,11 @@ impl Activities {
         }
     }
 
+    /// The thing that `body` is handed when it says yes to `offer` at `now`, if it may.
+    pub fn gives_to(&self, offer: Id, body: Id, now: Micros) -> Option<Id> {
+        self.answerable(offer, body, now).ok()?.given
+    }
+
     fn answerable(&self, offer: Id, body: Id, now: Micros) -> R<Open> {
         // #8969: only a body it asked is told an offer ended with its kind; to anyone else it is not there.
         if self
