@@ -94,16 +94,3 @@ test('a book comes out of its place in the hand and goes back in it, and nothing
   let was: THREE.Vector3 | null = null;
   for (let t = 101.001; t < 110.399; t += t > 101.6 && t < 109.9 ? .5 : 1 / 60) { const {book} = draw(t, 'read'); assert.ok(book && book.y > .85, `${t.toFixed(2)} s: the book is ${book?.y.toFixed(2)} m up`); assert.ok(!was || book!.distanceTo(was) < .1, `${t.toFixed(2)} s: the book goes ${was && book!.distanceTo(was).toFixed(3)} m in one picture`); was = book; }
 });
-
-test('who drinks from the hand while standing idle leaves the other one down: it does not come to the face as the body looks round', async () => {
-  setHumanGround(() => 0);
-  const views = new HumanViews(); views.setTemplates([await template()]);
-  const draw = (t: number, sip?: number) => {
-    views.setFrame([{id: 'one', p: [0, 0, 0], yaw: 0, walk: 0, walkDist: 0, activity: 'idle', activityAge: t, heldEntries: {observedAt: 0, entries: []}, ...(sip === undefined ? {} : {consumeMove: {start: sip * 1e6, ends: [(sip + .8) * 1e6, (sip + 2) * 1e6, (sip + 2.6) * 1e6], limbs: ['souls:hand-left', 'souls:voice']}})} as unknown as SampledHuman], t); views.render(1);
-    return views.bones('one').one.arms.find((a) => a.side === 'right')!.palm[1];
-  };
-  let up = 0, when = 0; for (let t = 20; t < 120; t += .5) { const y = draw(t); if (y > up) [up, when] = [y, t]; }
-  assert.ok(up > 1.3, `standing idle it lifts that hand now and then: ${up.toFixed(2)} m`);
-  assert.ok(draw(when, when - 1.4) < 1.1, `while it drinks the hand is down: ${draw(when, when - 1.4).toFixed(2)} m`);
-  let was = draw(when - 1.5, when - 1.4); for (let t = when - 1.5; t < when + 1.6; t += 1 / 30) { const y = draw(t, when - 1.4); assert.ok(Math.abs(y - was) < .2, `${(t - when).toFixed(2)} s: ${(y - was).toFixed(3)} m in one picture`); was = y; }
-});

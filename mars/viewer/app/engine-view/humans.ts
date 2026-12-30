@@ -1793,10 +1793,7 @@ export class HumanViews {
     // the idle handoff fading in after it ends, instead of switching idle variety on at full weight (a 0.31 m palm jump, take 5)
     const after = !handoff && v.lastHandActuator ? handActuatorFrame(v.lastHandActuator, (v.handActuatorTime ?? tSec) - v.lastHandActuator.startTick * DT).idleBlend : 1;
     if (after >= 1) v.lastHandActuator = undefined;
-    // #10373: a bite or a sip takes the hand that holds the thing to the mouth, wherever the body is and whatever its other hand does;
-    // #11938: standing idle, that one does nothing of its own then: looking round, it came to the face the cup is at
-    const bite = consumePress(v.consumeMove), biteK = bite ? pressWeight(bite,tSec) : 0;
-    const idleHandoff = (1 - biteK) * Math.min(putReturn, letGoing ? letIdle : v.itemPose ? (letGone && v.itemPose.take ? 0 : v.itemPose.idleBlend) : (handoff ? (reachS < 0 ? 1 : Math.max(handoff.idleBlend, fadeOut)) : v.transfer?.endTick !== undefined ? smooth(((v.transferTime ?? tSec) - v.transfer.endTick * DT) / TRANSFER_HANDOFF) : v.transfer && transferS >= 0 ? fadeOut : singFade > 0 ? singFade : after));
+    const idleHandoff = Math.min(putReturn, letGoing ? letIdle : v.itemPose ? (letGone && v.itemPose.take ? 0 : v.itemPose.idleBlend) : (handoff ? (reachS < 0 ? 1 : Math.max(handoff.idleBlend, fadeOut)) : v.transfer?.endTick !== undefined ? smooth(((v.transferTime ?? tSec) - v.transfer.endTick * DT) / TRANSFER_HANDOFF) : v.transfer && transferS >= 0 ? fadeOut : singFade > 0 ? singFade : after));
     v.idleLast = idleHandoff;
     // Idle variety (Idle_Neutral, fold arms, look around) fades in from when the body came to rest: switched on at full
     // weight it raised or crossed the arms in one frame whenever a walk ended inside a person's variety window
@@ -2061,7 +2058,8 @@ export class HumanViews {
     const workAt = v.activity === 'reach' ? v.otherAt : act0?.mouth !== undefined ? v.handAt : undefined;
     // Getting up or sitting down, both go with how high the drawn hips are, to none standing: `sitW` is one half all the way.
     let lapTop: number | undefined, seated = 0;
-    v.sip = bite && biteK > 0 ? {hand:bite.hand,k:biteK} : undefined;
+    // #10373: a bite or a sip takes the hand that holds the thing to the mouth, wherever the body is and whatever its other hand does
+    const bite = consumePress(v.consumeMove), biteK = bite ? pressWeight(bite,tSec) : 0; v.sip = bite && biteK > 0 ? {hand:bite.hand,k:biteK} : undefined;
     const holdPoint = (i: number, current: {picture: HeldPicture}, entry: Parameters<typeof heldGripBounds>[1]) => {
       const t = carryPoint(i,current,entry);
       if (!(biteK > 0 && armSide(v,i) === bite!.hand && v.spine?.head)) return t;

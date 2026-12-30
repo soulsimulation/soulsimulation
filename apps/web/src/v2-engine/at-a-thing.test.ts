@@ -67,6 +67,7 @@ test('who looks where a thing keeps its books takes one out by the hand it puts 
   // called away as the hand first goes there, it never has one, wherever it then is
   for (const over of [2.2, 2.6, 2.9]) for (const [says, of] of [['the act ends', drawn([look, hand(2)], over)], ['the hand is called back', drawn([look, hand(2, { ended: over }), hand(13)], 14.8)]] as const)
     for (const s of [3.2, 4, 12, 15]) { const { activity, prop, presses } = of(s); assert.deepEqual([activity, prop, (presses ?? []).some((p) => p.brings && !(p.cut! < p.brings[0]))], ['idle', null, false], `${says} at ${over} s: ${s} s`); }
+  assert.equal(drawn([look, hand(2), { ...look, run: 'next', from: 2.7, ends: [3.1, 3.7] }], 2.6)(8).activity, 'idle', 'nor where its next act begins with a look in the same breath');
   // no book for a hand that holds something, for one that has not looked, nor for one that goes to another place or in another act
   for (const [says, of] of [['a mug in the hand', drawn([look, hand(2)], 13, true)], ['no look', drawn([hand(2)], 13)], ['another place', drawn([look, hand(2, { contact: 'end' })], 13)], ['another act', drawn([{ ...look, run: 'before' }, hand(2)], 13)]] as const) {
     assert.notEqual(of(8).activity, 'read', says); assert.deepEqual(book(2.5, of), [null], says); }

@@ -481,7 +481,7 @@ export class V2Bridge {
       // a move at a book in its own hand is reading it (the book's read form), drawn as the old read pose to the run's end
       const g = outlet ? drinkingAt(m, outlet) : readingFrom(m, own ? propOf(kind) : null) ?? gestureFrom(m, m.target === m.body ? null : this.toward(m.target));
       // #11938: who looks where a thing keeps its books, with nothing in its hands, has one of them out from its next hand there to the one after
-      if (readsAt(m, () => this.entryOf(kind), propOf)) t.chose = [...this.heldBy.values()].includes(m.body) ? undefined : { run: m.run, target: m.target, contact: m.contact };
+      if (readsAt(m, () => this.entryOf(kind), propOf)) { unread(t.chose, t.gestures, m.start, t.chose?.run); t.chose = [...this.heldBy.values()].includes(m.body) ? undefined : { run: m.run, target: m.target, contact: m.contact }; }
       const reads = bookOf(t.chose, m, g, READ_LONGEST);
       // #10386: a juggled set is in the hand whose slot the world has it in as the move begins, whichever hand its record names
       if (g?.juggle) {
