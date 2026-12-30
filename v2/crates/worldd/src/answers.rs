@@ -11384,6 +11384,7 @@ impl Clock {
                 && (replica::who_may::in_hand(tree, t, body)
                     || replica::who_may::kept_from(tree, t, (soul, body)).is_none())
                 && !self.forms.hides_from(tree, t, body)
+                && !self.forms.lacks_place(tree, &b.slots, t, form)
         };
         // What offers the form is said first: a world where nothing does refuses it so, wherever the body stands.
         let all = self
