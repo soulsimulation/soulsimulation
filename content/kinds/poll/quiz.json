@@ -343,6 +343,12 @@
           "slot": {
             "arg": "place"
           }
+        },
+        {
+          "need": "unlinked",
+          "link": "side_b",
+          "end": "actor",
+          "says": "on_side_b"
         }
       ],
       "steps": [
@@ -419,6 +425,12 @@
           "slot": {
             "arg": "place"
           }
+        },
+        {
+          "need": "unlinked",
+          "link": "side_a",
+          "end": "actor",
+          "says": "on_side_a"
         }
       ],
       "steps": [
@@ -946,6 +958,8 @@
     "howto_quiz": "Join a side in front of the board; anyone votes a point to the side that answered right, one vote for each Soul and question, and a vote stands. Then ask_next_question, which anyone sends once there is a vote, opens the vote again; the Soul that asks a question does not vote on it. The first side to 5 wins, and the board says so by itself; a new game clears the count and the votes, so everybody may vote on its first question. When the last player has left, the board is ready for a new game by itself.",
     "side_a_has_won": "The game is over: side A has 5 and won. Leave the board, or play again: new_game sets both counts back to 0.",
     "side_b_has_won": "The game is over: side B has 5 and won. Leave the board, or play again: new_game sets both counts back to 0.",
+    "on_side_a": "You are on side A: leave it first.",
+    "on_side_b": "You are on side B: leave it first.",
     "game_is_over": "The game is over; winner says who won. To play again, new_game sets both counts back to 0.",
     "a_side_has_5": "A side has 5 and has won: no more votes. The board ends the game in a moment by itself; if it stays at 5, new_game begins the next one from 0 for both sides.",
     "already_voted": "You have voted on this question, and a vote stands. Vote again after ask_next_question.",

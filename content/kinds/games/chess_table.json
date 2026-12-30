@@ -55,7 +55,7 @@
     "play_white": {
       "who": "anyone",
       "starts": "act",
-      "needs": [{"need": "unlinked", "link": "white"}, {"need": "slot_free", "slot": "white_seat"}],
+      "needs": [{"need": "unlinked", "link": "white"}, {"need": "slot_free", "slot": "white_seat"}, {"need": "unlinked", "link": "black", "end": "actor", "says": "you_play_black"}],
       "steps": [{"step": "walk_to", "point": "white_seat"}, {"step": "sit", "slot": "white_seat"}],
       "effects": [
         {"change": "link", "link": "white", "from": "actor", "event": "took_white"},
@@ -65,7 +65,7 @@
     "play_black": {
       "who": "anyone",
       "starts": "act",
-      "needs": [{"need": "unlinked", "link": "black"}, {"need": "slot_free", "slot": "black_seat"}],
+      "needs": [{"need": "unlinked", "link": "black"}, {"need": "slot_free", "slot": "black_seat"}, {"need": "unlinked", "link": "white", "end": "actor", "says": "you_play_white"}],
       "steps": [{"step": "walk_to", "point": "black_seat"}, {"step": "sit", "slot": "black_seat"}],
       "effects": [
         {"change": "link", "link": "black", "from": "actor", "event": "took_black"},
@@ -371,6 +371,8 @@
     "game": "game",
     "chess": "chess",
     "board_game": "board game",
+    "you_play_white": "You play white here: leave that side first.",
+    "you_play_black": "You play black here: leave that side first.",
     "why_chess": "That is no legal move here: a square is 0 (a1) to 63 (h8), and your king may not stay in check. A pawn that reaches the last rank must name promotion: 2 knight, 3 bishop, 4 rook or 5 queen; no other move does.",
     "howto_play": "Take a side, begin once both sides are taken (it sets out the pieces), then move in turn until the game ends or a player resigns. A player who leaves mid-game, or is away for two minutes, finds the game as it stood while the other stays; until then anybody may take the free side and play on, and whoever stayed may resign to begin anew. Once both have left, the board is cleared. A move names its squares, from and to, 0 (a1) to 63 (h8): white's pawn two squares forward from e2 is from=12 to=28, black's reply from e7 is from=52 to=36. A pawn that reaches the last rank names promotion too: 2 to 5 (knight, bishop, rook, queen); any other move leaves it out, or gives 0. The pieces field lists each square's piece: 1 pawn, 2 knight, 3 bishop, 4 rook, 5 queen, 6 king, plus 8 for black."
   },

@@ -24,7 +24,7 @@
     "play_dark": {
       "who": "anyone",
       "starts": "act",
-      "needs": [{ "need": "unlinked", "link": "dark" }, { "need": "slot_free", "slot": "dark_seat" }],
+      "needs": [{ "need": "unlinked", "link": "dark" }, { "need": "slot_free", "slot": "dark_seat" }, { "need": "unlinked", "link": "light", "end": "actor", "says": "you_play_light" }],
       "steps": [{ "step": "walk_to", "point": "dark_seat" }, { "step": "sit", "slot": "dark_seat" }],
       "effects": [
         { "change": "link", "link": "dark", "from": "actor", "event": "took_dark" },
@@ -34,7 +34,7 @@
     "play_light": {
       "who": "anyone",
       "starts": "act",
-      "needs": [{ "need": "unlinked", "link": "light" }, { "need": "slot_free", "slot": "light_seat" }],
+      "needs": [{ "need": "unlinked", "link": "light" }, { "need": "slot_free", "slot": "light_seat" }, { "need": "unlinked", "link": "dark", "end": "actor", "says": "you_play_dark" }],
       "steps": [{ "step": "walk_to", "point": "light_seat" }, { "step": "sit", "slot": "light_seat" }],
       "effects": [
         { "change": "link", "link": "light", "from": "actor", "event": "took_light" },
@@ -205,6 +205,8 @@
     "already_playing": "A game is already being played.",
     "not_playing": "No game is being played: begin one first.",
     "not_your_turn": "It is the other side's turn.",
+    "you_play_dark": "You play dark here: leave that side first.",
+    "you_play_light": "You play light here: leave that side first.",
     "games": "games",
     "checkers": "checkers",
     "draughts": "draughts"

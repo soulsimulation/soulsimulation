@@ -15,7 +15,7 @@
         }
       },
       "asker": {"sees": ["public"]},
-      "expect": {"verdict": "yes", "read": [["c1/link/1", 0], ["c1/slot/white_seat", 0]]}
+      "expect": {"verdict": "yes", "read": [["c1/link/1", 0], ["c1/slot/white_seat", 0], ["c1/link/2", 0]]}
     },
     {
       "name": "play_white_when_someone_plays_white",
@@ -62,6 +62,26 @@
       }
     },
     {
+      "name": "play_white_when_one_plays_black",
+      "act": {"this": "c1", "form": "play_white"},
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "c1": {"kind": "eden:chess_table", "links": {"black": ["b1"]}, "slots": {"black_seat": ["b1"]}},
+          "b1": {"hands": {"left": null, "right": null}, "links": {"soul": ["s1"]}}
+        }
+      },
+      "asker": {"sees": ["public"]},
+      "expect": {
+        "verdict": "no",
+        "reason": "already_linked",
+        "need": 2,
+        "detail": {"link": "black", "count": 1},
+        "fix": {"form": "leave_black"},
+        "read": [["c1/link/1", 0], ["c1/slot/white_seat", 0], ["c1/link/2", 1]]
+      }
+    },
+    {
       "name": "play_black_when_black_is_free",
       "act": {"this": "c1", "form": "play_black"},
       "state": {
@@ -74,7 +94,7 @@
         }
       },
       "asker": {"sees": ["public"]},
-      "expect": {"verdict": "yes", "read": [["c1/link/2", 0], ["c1/slot/black_seat", 0]]}
+      "expect": {"verdict": "yes", "read": [["c1/link/2", 0], ["c1/slot/black_seat", 0], ["c1/link/1", 1]]}
     },
     {
       "name": "play_black_when_someone_plays_black",
@@ -118,6 +138,26 @@
         "detail": {"node": "c1", "slot": "black_seat"},
         "fix": null,
         "read": [["c1/link/2", 0], ["c1/slot/black_seat", 1]]
+      }
+    },
+    {
+      "name": "play_black_when_one_plays_white",
+      "act": {"this": "c1", "form": "play_black"},
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "c1": {"kind": "eden:chess_table", "links": {"white": ["b1"]}, "slots": {"white_seat": ["b1"]}},
+          "b1": {"hands": {"left": null, "right": null}, "links": {"soul": ["s1"]}}
+        }
+      },
+      "asker": {"sees": ["public"]},
+      "expect": {
+        "verdict": "no",
+        "reason": "already_linked",
+        "need": 2,
+        "detail": {"link": "white", "count": 1},
+        "fix": {"form": "leave_white"},
+        "read": [["c1/link/2", 0], ["c1/slot/black_seat", 0], ["c1/link/1", 1]]
       }
     },
     {
@@ -222,7 +262,7 @@
         "reason": "not_linked",
         "need": 2,
         "detail": {"link": "black", "count": 0},
-        "fix": {"form": "play_black"},
+        "fix": null,
         "read": [["c1/field/29", "waiting"], ["c1/link/1", 1], ["c1/link/2", 0]]
       }
     },
