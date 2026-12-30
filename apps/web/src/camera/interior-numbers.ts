@@ -90,6 +90,9 @@ export const INTERIOR = {
 
 /** What a place in a room costs when a picture was taken there a short while ago (used-places.ts), at least. */
 export const OLD = 50;
+/** #12126: what a face counts in a picture of several: whose line is on the screen now (`now`), who had one less than `turn` s ago (`last`: of two who talk by turns a side that shows both
+ *  is worth more than one that shows the speaker alone), everybody else 1. */
+export const VOICE = { now: 3, last: 2, turn: 20 };
 /** The lens for a Soul `dist` metres away (degrees): it takes `fill` of the frame's height, between `tightFov` and
  *  `most` (`fov` without). */
 export const lensFor = (dist: number, fill = INTERIOR.fill, most = INTERIOR.fov) => Math.max(INTERIOR.tightFov, Math.min(most, (2 * Math.atan(1.75 / (2 * fill * Math.max(0.6, dist)))) / DEG));

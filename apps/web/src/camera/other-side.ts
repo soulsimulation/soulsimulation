@@ -1,7 +1,7 @@
 // #10945: several who are at something in a room are also shown from another side. Only Broadcast does so, so this comes with Broadcast's part of the
 // page and is handed to the rooms of its own camera (`Interior.sides`); Follow neither has it nor downloads it.
 import type { Direct, RoomPlan, RoomPlans, Side, Sides } from './interior.ts';
-import { INTERIOR, lensFor, spanLens, toEdge } from './interior-numbers.ts';
+import { INTERIOR, lensFor, spanLens, toEdge, VOICE } from './interior-numbers.ts';
 import { DEG } from './planner/shots.ts';
 import type { Vec3 } from './planner/subject.ts';
 import { inRing } from './space-map/space-map.ts';
@@ -11,18 +11,20 @@ import { inRing } from './space-map/space-map.ts';
  *  round them; of `tries` places, `step` m from each other, that show the lead the one with the most faces (`faces`) and the least before it (`cost`
  *  for a whole picture of it); one with more than `much` in the nearer `half` of the way, and no less than now, is none, and the camera stays. A
  *  new lead in the picture already is not cut to for a place less than `like` round them and less than `size` times as far or as near: that would
- *  be the same picture again. */
-export const OTHER = { after: 20, soon: 8, much: 0.12, apart: 60 * DEG, faces: 1.5, cost: 8, tries: 8, step: 1.5, reach: 0.8, half: 0.5, rows: [-0.7, 0, 0.7], columns: [-0.9, -0.6, -0.3, 0, 0.3, 0.6, 0.9], like: 30 * DEG, size: 1.4 };
+ *  be the same picture again. #12126: after `voice` s already where less than `back` of the face of whoever speaks shows, and then only to a side that shows `more` of the faces, that one's
+ *  too; so with two who talk by turns not at each sentence. */
+export const OTHER = { after: 20, soon: 8, voice: 5, more: 0.25, back: 0.4, much: 0.12, apart: 60 * DEG, faces: 1.5, cost: 8, tries: 8, step: 1.5, reach: 0.8, half: 0.5, rows: [-0.7, 0, 0.7], columns: [-0.9, -0.6, -0.3, 0, 0.3, 0.6, 0.9], like: 30 * DEG, size: 1.4 };
 const O = OTHER, D = INTERIOR.direct;
 
-/** Of `faces` (flat x, z, yaw, weight; feet at `y`) the share a camera at `e` sees from three-quarter front on, one in profile a half, one hidden not at all. */
+/** Of `faces` (flat x, z, yaw, weight; feet at `y`) the share a camera at `e` sees from three-quarter front on, one in profile a half, one hidden not at all; each counts by its weight. */
 function facesSeen(P: RoomPlans, e: Vec3, y: number, faces: readonly number[]): number {
-  let n = 0;
+  let n = 0, all = 0;
   for (let k = 0; k < faces.length; k += 4) {
+    all += faces[k + 3];
     const x = faces[k], z = faces[k + 1], u = Math.max(0.1, 1 - 0.3 / (Math.hypot(x - e[0], z - e[2]) || 1)), on = Math.max(0, Math.min(1, 0.5 + 0.8 * Math.cos(Math.atan2(e[2] - z, e[0] - x) - faces[k + 2])));
-    if (on && P.line(e, e[0] + (x - e[0]) * u, e[1] + (y + 1.5 - e[1]) * u, e[2] + (z - e[2]) * u)) n += on;
+    if (on && P.line(e, e[0] + (x - e[0]) * u, e[1] + (y + 1.5 - e[1]) * u, e[2] + (z - e[2]) * u)) n += on * faces[k + 3];
   }
-  return (4 * n) / faces.length;
+  return n / all;
 }
 /** The lens for `bodies` from `e`, the lead filling `fill`. */
 const glass = (e: Vec3, bodies: readonly Vec3[], fill: number, aspect: number) => Math.min(D.fov, Math.max(lensFor(Math.hypot(e[0] - bodies[0][0], e[2] - bodies[0][2]), fill, D.fov), spanLens(e, bodies, aspect)));
@@ -52,10 +54,13 @@ export class OtherSides implements Sides {
     if (stood < 1) this.beforeIt = this.near = null;
     const much = this.beforeIt, near = this.near, lens = () => Math.min(d.lens ?? D.fov, glass(e, d.bodies, fill, aspect));
     if (much === null || near === null) {
-      if (stood >= O.soon && P.spent === 0) { if (much === null) this.beforeIt = before(P, p, e, lead, lens(), aspect); else this.near = before(P, p, e, lead, lens(), aspect, O.half); }
+      if (stood >= O.voice && P.spent === 0) { if (much === null) this.beforeIt = before(P, p, e, lead, lens(), aspect); else this.near = before(P, p, e, lead, lens(), aspect, O.half); }
       return null;
     }
-    if (stood < (hidden || much > O.much ? O.soon : O.after) || !may || t - this.asked < O.after) return null;
+    // (#12126: whoever's line is on the screen has been seen from behind for some seconds)
+    let says = -1; for (let k = 0; k < faces.length; k += 4) if (faces[k + 3] >= VOICE.now) says = k;
+    const face = says < 0 ? [] : faces.slice(says, says + 4), behind = says >= 0 && stood >= O.voice && may && t - this.asked >= O.after && facesSeen(P, e, lead[1], face) < O.back, mine = behind ? facesSeen(P, e, lead[1], faces) : 0;
+    if (!behind && (stood < (hidden || much > O.much ? O.soon : O.after) || !may || t - this.asked < O.after)) return null;
     let x = 0, z = 0; const n = faces.length / 4; for (let k = 0; k < faces.length; k += 4) { x += faces[k] / n; z += faces[k + 1] / n; }
     const from = Math.atan2(e[2] - z, e[0] - x);
     return {
@@ -71,8 +76,8 @@ export class OtherSides implements Sides {
           // (a covered place only in exchange for another: from a clear one it would be left again as hidden)
           if (!P.open(p, at, to, undefined, !hidden)) continue;
           while (P.spent + O.rows.length * O.columns.length + n > P.most) yield;
-          const lens = glass(at, bodies, tall, shape), m = before(P, p, at, to, lens, shape), worth = score + O.faces * facesSeen(P, at, to[1], faces) - O.cost * m;
-          if (worth <= top) continue;
+          const lens = glass(at, bodies, tall, shape), m = before(P, p, at, to, lens, shape), seen = facesSeen(P, at, to[1], faces), worth = score + O.faces * seen * (behind ? 4 : 1) - O.cost * m;
+          if (worth <= top || behind && (seen < mine + O.more || facesSeen(P, at, to[1], face) < O.back)) continue;
           // (refused only for what stands in the nearer half: in a room full of things every side has some farther off)
           if (m > O.much) { while (P.spent + O.rows.length * O.columns.length > P.most) yield; const h = before(P, p, at, to, lens, shape, O.half); if (h > O.much && h >= near) continue; }
           top = worth; best = at;

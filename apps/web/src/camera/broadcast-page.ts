@@ -14,7 +14,7 @@ import { NewFollow, groupsIn, nodeFor, type Entity, type PlanFrame } from './fol
 import { freshOpening, inView, Programme, Trajectories, type Beat, type ProgrammeChoice } from './broadcast-programme.ts';
 import type { Beat as Step, Lens, Scale, Sequences } from './broadcast-sequences.ts';
 import { bustInView, Moves, onScreen, want, type MoveIn, type MoveKind, SHARES } from './broadcast-moves.ts';
-import { INTERIOR, sizeFor, spanLens } from './interior-numbers.ts';
+import { INTERIOR, sizeFor, spanLens, VOICE } from './interior-numbers.ts';
 import { stories, type Story } from './broadcast-interest.ts';
 import type { Events, EventBody } from './broadcast-events.ts';
 import { loadAlone } from '../quietly.ts';
@@ -61,6 +61,8 @@ export class BroadcastStage {
   private cueLead: string | null = null; private wasActing = false; private wasSpeaking = false;
   /** #6577: the last beat was a move round the story: the next planned beat starts from the planner's own last view. */
   private rounded = false;
+  /** #12126: when each Soul last had a line on the screen. */
+  private readonly lines = new Map<string, number>();
   /** The frame (the caller's `now`) last played. */
   private frameAt = NaN;
   /** #6512: the trajectories asked of the planner, beat by beat. */
@@ -193,7 +195,8 @@ export class BroadcastStage {
     }
     this.rounded = false;
     let input: SubjectIn | null;
-    const faces = (g: { members: readonly { id: string }[] }, first: string) => g.members.map((m) => m.id).sort((x, y) => +(y === first) - +(x === first)).flatMap((id) => { const o = f.entities[id]; return o?.p && typeof o.yaw === 'number' ? [o.p[0], o.p[2], o.yaw, 1] : []; });
+    const faces = (g: { members: readonly { id: string }[] }, first: string) => g.members.map((m) => m.id).sort((x, y) => +(y === first) - +(x === first)).flatMap((id) => { const o = f.entities[id]; return o?.p && typeof o.yaw === 'number' ? [o.p[0], o.p[2], o.yaw, speaking.has(id) ? VOICE.now : now - (this.lines.get(id) ?? -Infinity) < VOICE.turn ? VOICE.last : 1] : []; });
+    for (const id of speaking.keys()) this.lines.set(id, now);
     if (b.kind === 'scene') {
       if (scene) { this.follow.asScene(); input = { ...scene.input, direct: true, scene: { ...scene.scene, faces: faces(scene, choice.focus), ...(b.wide ? { wide: true } : {}) } }; }
       else input = null;
@@ -218,7 +221,7 @@ export class BroadcastStage {
     const lost = !!on && ((b.kind === 'scene' && input.members.some((m) => !bustInView(on.eye, on.look, on.fov, f.aspect, m.p)))
       || (!!first && asked?.scale !== 'C' && typeof does === 'string' && WHOLE.test(does) && !onScreen(on.eye, on.look, on.fov, f.aspect, [first[0], first[1] + 0.05, first[2]], 1)));
     // (what goes on is stayed on: the planner cuts a still scene sooner; one Soul's beat is part of its scene's talk)
-    if (first) seq?.places?.at(now, f.entities, first, (id) => id === choice.focus || id === b.lead || speaking.has(id), f.nearby);
+    if (first) seq?.places?.at(now, f.entities, first, (id) => id === choice.focus || id === b.lead || speaking.has(id), f.nearby, (id) => speaking.has(id));
     const busy = (scene?.members ?? input.members).some((m) => { const a = f.entities[m.id]?.activity; return speaking.has(m.id) || (typeof a === 'string' && (WHOLE.test(a) || TALKS.test(a))); });
     // (a wide of several, or of one who does something, is about people; one of a place, or of a Soul at rest, keeps its size)
     const going = asked?.scale === 'W' && asked.why !== 'place' && (busy || input.members.length > 1);
