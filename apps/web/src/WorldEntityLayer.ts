@@ -1166,7 +1166,8 @@ export class WorldEntityLayer {
     for(const[id,was]of this.past)if(!things[id]){lamps||=lamp(id,was.e);this.noPast(was);this.past.delete(id);
       // back in the present it lies as it does now, turned as it is
       const d=this.drawn.get(id),e=this.model?.entities.get(id);if(d&&e){d.obj.rotation.set(0,this.model!.worldPose(e).yaw,0);applyTilt(d.obj,e);d.settled=false;this.live.add(id);}}
-    for(const[id,{entry,pose,made,e,inPlaceOf}]of Object.entries(things)){
+    const decks:Entity[]=[];
+    for(const[id,{entry,pose,made,e,inPlaceOf}]of Object.entries(things)){if(pose&&made&&e?.params?.planks)decks.push(e);
       let p=this.past.get(id);const at=p?.pose;if(!p||p.e!==e||!at!==!pose)lamps||=lamp(id,p?.e)||lamp(id,e);
       else if(at&&pose&&at!==pose&&Math.hypot(at.p[0]-pose.p[0],at.p[1]-pose.p[1],at.p[2]-pose.p[2])>.01&&lamp(id,e))this.lampMoves=true;
       if(p)p.pose=pose;else this.past.set(id,p={pose});p.e=e;
@@ -1176,7 +1177,7 @@ export class WorldEntityLayer {
       else if(entry&&this.model&&p.made===undefined&&pose&&this.heldKind(entry)&&(p.made=this.heldPicture(entry)))this.thingsGroup.add(p.made.object); // (one asked for before there is a world is no refusal)
       if(p.made){const o=p.made.object,there=inPlaceOf===undefined?undefined:this.drawn.get(inPlaceOf);o.visible=!!pose&&(!there||this.storeySeen(inPlaceOf!,there));if(pose){o.position.fromArray(pose.p);o.quaternion.set(pose.q[1],pose.q[2],pose.q[3],pose.q[0]);p.made.step?.(this.now/1000);}}
     }
-    if(this.loose.size)this.letGo();
+    this.cover.underDecks(decks);if(this.loose.size)this.letGo();
     if(lamps||(this.lampMoves&&this.now-this.lampMovedAt>=500)){this.lampMoves=false;this.lampMovedAt=this.now;this.lightSeq++;}
   }
   /** For things-then.ts: what it asks of the page's picture, and one picture of a thing as it was, made as today's are. */
