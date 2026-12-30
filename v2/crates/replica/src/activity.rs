@@ -148,6 +148,12 @@ impl Role {
         self.mv.iter().chain(&self.then)
     }
 
+    /// Whether a movement of it that names no point of another's body is made at the member's own place: one of several in
+    /// order (#10932), and each of a round (#11547).
+    pub fn at_own_place(&self) -> bool {
+        self.listed() || self.round.is_some()
+    }
+
     /// Whether it makes several, one after the other.
     pub fn listed(&self) -> bool {
         !self.then.is_empty()

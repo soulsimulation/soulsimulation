@@ -497,7 +497,7 @@ pub fn served_activities(
             .roles
             .iter()
             .filter(|_| !a.beat)
-            .flat_map(|r| r.moves().map(|mv| (mv, r.listed())))
+            .flat_map(|r| r.moves().map(|mv| (mv, r.at_own_place())))
             .filter_map(|(mv, listed)| match moves.iter().find(|m| m.name == *mv) {
                 Some(m) => at_other(m, listed).then_some(m.reach),
                 None => own_reach(mv.as_str()),
@@ -548,7 +548,14 @@ pub fn served_activities(
                             let crew = apart.then_some(("crew", Json::Bool(false)));
                             let moves = Some(made(n)).filter(|l| !l.is_empty());
                             let moves = moves.map(|l| ("moves", Json::Arr(l)));
-                            let all = said.into_iter().chain(crew).chain(moves);
+                            // #11547: over and over, on these beats of the world's.
+                            let role = a.roles.iter().find(|r| r.name.as_str() == n);
+                            let round = role.and_then(|r| r.round.as_ref()).map(|r| {
+                                let at = r.at.iter().map(|b| Json::Int(i128::from(*b)));
+                                let beats = ("beats", Json::Int(i128::from(r.beats)));
+                                ("round", Json::object([beats, ("at", Json::Arr(at.collect()))]))
+                            });
+                            let all = said.into_iter().chain(crew).chain(moves).chain(round);
                             Json::Obj(all.map(|(k, v)| (k.to_owned(), v)).collect())
                         })
                         .collect(),
