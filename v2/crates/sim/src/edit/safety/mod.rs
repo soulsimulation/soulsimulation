@@ -974,7 +974,9 @@ fn filled_near(
         let these: &mut BTreeSet<u64> = listed.entry(thing).or_default();
         for (slot, p) in slots {
             these.insert(slot);
-            if meets(&new, p) {
+            // Only the boxes about it: a start may stand hundreds up at once.
+            let mut about = new.iter().zip(&boxes);
+            if about.any(|(s, b)| within_box(b, p, far) && meets(std::slice::from_ref(s), p)) {
                 out.insert((thing, slot));
             }
         }
