@@ -404,8 +404,8 @@ type View = {
   gait?: GaitChoice;
   /** todo (leisure): the dock bicycle under a cycling body, metres ridden (turns the cranks), when it last cycled (s). */
   bike?: THREE.Group; ridden?: number; bikeAt?: number;
-  /** `arm`: whose palm it was put at, if it is in one hand (what lies across both goes with neither). */
-  prop?: { kind: PropKind; obj: THREE.Object3D; arm?: Arm };
+  /** `arm`: whose palm it was put at, if it is in one hand (what lies across both goes with neither alone: `on`). */
+  prop?: { kind: PropKind; obj: THREE.Object3D; arm?: Arm; /** #12055: in both hands: where it is on the chest that carries the arms */ on?: THREE.Matrix4 };
   /** Soul Actions entry 38: the poster in the hands while it goes up or comes down (sheet on the wall, roll between the palms). */
   sheet?: { key: string; group: THREE.Group; flat: THREE.Mesh; roll: THREE.Mesh; tapes: THREE.Mesh[] };
   /** Library clip layer (clip-library.ts): seconds since `activity` began (undefined: before the record), the activity
@@ -866,6 +866,9 @@ const WALK_FULL_LIVE = 0.98;
 function neutralWeight(id: string, t: number) { const ph = (hashId(id) % 997) / 997, u = ((t / 25 + ph) % 1) * 25; return u < 1 ? smooth(u) : u < 6 ? 1 : u < 7 ? 1 - smooth(u - 6) : 0; }
 const handList = (h: Hands): Vec3[] => [h.left, h.right].filter((q): q is Vec3 => !!q);
 const copyHands = (h?: Hands): Hands => ({ ...(h?.left ? { left: [...h.left] as Vec3 } : {}), ...(h?.right ? { right: [...h.right] as Vec3 } : {}) });
+
+/** #12055: where the bone that carries both arms is in the world, brought up to date (a copy). */
+const chestOf = (v: View): THREE.Matrix4 => { const chest = v.arms[0].upper.parent!; chest.updateWorldMatrix(true, false); return chest.matrixWorld.clone(); };
 
 /** Entry 42: clip time advanced under a fade-out of length f, r s in: ∫0^r (1 − smoothstep(u/f)) du (f/2 once the fade is over). */
 const heldClip = (r: number, f: number) => { const x = Math.min(1, Math.max(0, r / f)); return Math.max(0, Math.min(r, f)) - f * (x * x * x - x * x * x * x / 2); };
@@ -2700,6 +2703,7 @@ export class HumanViews {
         strums.strumArms(play, pose, v.arms, (i) => armSide(v, i), h, _fwd, _right, openFingers).forEach((at, i) => { targets[i] = at; });
       }
     }
+    if (v.prop) v.prop.on = v.prop.obj.visible && !v.prop.arm && v.arms.length ? chestOf(v).invert().multiply(h.matrixWorld).multiply(v.prop.obj.matrix) : undefined;
     this.drawHeld(v);
     // The readout is for tests, the lab and the proof tools: worked out when one asks. What the page moves after this (a rider with the boat, its legs)
     // and what the next frame sets anew on the body is kept here, so it is this pose's all the same.
@@ -2737,12 +2741,14 @@ export class HumanViews {
   /** #8876: puts every thing in a hand at the hand again, where the hand is drawn now. The page moves the bodies after
    *  they are posed (idle life turns a body to its neighbour and shifts its weight; zombie arms, a sleeper's float) and
    *  puts them back after the draw; a held thing placed at the pose went the other way. Called after those, before the draw.
-   *  Only bodies that hold something in view are moved; what stands in for a thing in one hand goes along too. */
+   *  Only bodies that hold something in view are moved; what stands in for a thing in one hand goes along too. #12055: and what is in both,
+   *  with the chest: a book slipped 7 cm in them as somebody came near. */
   followHands() {
     for (const v of this.views.values()) {
-      const h = v.rig.holder, { obj, arm } = v.prop ?? {}; if (!h.visible) continue;
+      const h = v.rig.holder, { obj, arm, on } = v.prop ?? {}; if (!h.visible) continue;
       if (this.heldPictures.get(h.name)?.size) this.drawHeld(v);
       else if (obj?.visible && arm) { h.updateMatrixWorld(true); obj.matrix.setPosition(h.worldToLocal(palm(arm, V()))); obj.matrixWorldNeedsUpdate = true; }
+      else if (obj?.visible && on) { const chest = chestOf(v); obj.matrix.copy(h.matrixWorld).invert().multiply(chest).multiply(on); obj.matrixWorldNeedsUpdate = true; }
     }
   }
 
