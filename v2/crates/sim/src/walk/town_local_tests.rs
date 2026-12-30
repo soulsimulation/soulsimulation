@@ -6232,7 +6232,7 @@ fn a_reading_beside_each_thing_of_a_whole_world_takes() {
     );
     let text = std::fs::read_to_string(std::env::var("EDEN_FACTS").unwrap_or(path_of.into()))
         .expect("run v2/tools/import-eden/export/export.ts first");
-    let t = town_of(&text);
+    let mut t = town_of(&text);
     let who = Id::new(Scope([0x77; 16]), 1).unwrap();
     let q = (0..t.map.counts().0 as u32)
         .find(|&q| t.map.patch_of(q).node == t.ground && !t.map.standing(q).is_empty())
