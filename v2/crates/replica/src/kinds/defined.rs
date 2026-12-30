@@ -987,7 +987,8 @@ fn cover_in(entry: &Json, name: &str) -> Result<Option<crate::world_model::Cover
 /// [`not_too_many`]: no more places and boxes than a kind may have; #10434, #10440,
 /// [`numbers_within`]: no number past the most of its kind; [`acts_spelled`]: its acts and their arguments by names an
 /// act is sent with; [`texts_plain`]: every other text of it is a plain word;
-/// [`super::act_words`]: each made of words the world reads, and doing something; #10933,
+/// [`super::act_words`]: each made of words the world reads, and doing something; #12143,
+/// [`super::newer::places_known`]: no place with a word it does not know; #10933,
 /// [`super::own_moves::check`]: its own movements within their limits, and every movement it names one there is). A
 /// stored record is read by [`read`] alone, so a revision kept before keeps its bytes and is still found (`stored`,
 /// [`kinds_in`], [`entry_named`]).
@@ -998,6 +999,7 @@ pub fn read_new(sent: &[u8], boot: &dyn Fn(&str) -> bool) -> Result<Defined, Why
     super::act_words::acts_worded(&d.entry)?;
     effect_words_checked(&d.entry)?;
     super::newer::acts_known(&d.entry)?;
+    super::newer::places_known(&d.entry)?;
     super::reactions::no_ring(&[(&d.full, &d.entry)], &d.full)?;
     not_too_many(&d.entry)?;
     slot_places_within(&d.entry)?;
