@@ -1744,6 +1744,36 @@ fn i4932_whoever_lets_it_by_says_for_what_and_until_when() {
     assert!(near >= 280_000, "it touched her");
 }
 
+/// `soul`, whose `body` stands on the line's way, waits until it stands before them, and walks to `to` on its far side: they
+/// come there, and it has gone on (#12047).
+fn steps_back(l: &Line, soul: &mut Hand, body: Id, to: [i64; 2]) {
+    let stands = |c: &Calls| c.at.is_none() && c.waits.is_some_and(|(w, _)| w == Some(body));
+    l.until("it waits for them", stands);
+    pass(&l.w, Duration::from_secs(5));
+    let from = l.now();
+    goes(l, soul, to);
+    let took = l.now() - from;
+    println!(
+        "#12047 it stood before them, and they are there after {} ms",
+        took / 1_000
+    );
+    assert!(took < 60 * M, "each waited for the other");
+    l.until("it has gone on", |c| c.waits.is_none());
+}
+
+/// #12047: the same as on rails of one that goes on a road, with nothing behind it.
+#[test]
+fn i12047_whoever_walks_into_one_on_a_road_steps_back_and_goes_on() {
+    let l = seeded("line-head-on-road", &ALL);
+    let (_server, _) = l.serve(&[]);
+    let mut bea = Hand::new(&l.socket, &l.w, l.w.souls[1]);
+    let b = goes(&l, &mut bea, [12_000, EDGES[2]]);
+    steps_back(&l, &mut bea, b, [34_000, EDGES[2]]);
+    let near = l.nearest(b);
+    println!("#12047 it went by {near} um from her");
+    assert!(near >= 280_000, "it touched her");
+}
+
 /// How far beside the line's thing two low walls stand along its way, with a gap a body does not get through between
 /// them, and a bicycle in that gap whose place to step off is on the side of the way, mm: between the walls and the thing
 /// a body has room, as the walkers' map has it, and does not have it beside ground that is booked.

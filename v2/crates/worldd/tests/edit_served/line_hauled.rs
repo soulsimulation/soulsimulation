@@ -408,6 +408,54 @@ fn i4932_whoever_lets_it_by_waits_for_the_last_of_them() {
     );
 }
 
+/// #12047: on the way back the narrow ones come first and the wide one last. Whoever lets them by stands clear of the wide
+/// one from the start: it goes by without a stop, and she walks on.
+#[test]
+fn i12047_whoever_lets_the_narrow_ones_by_is_not_in_the_way_of_the_wide_one() {
+    let l = seeded("line-wide-last");
+    let (_server, _) = l.serve(&[]);
+    let mut bea = Hand::new(&l.socket, &l.w, l.w.souls[1]);
+    let b = goes(&l, &mut bea, [0, -97_400]);
+    l.at("far");
+    l.between(0);
+    let on = tables(&l);
+    let x = |k: usize, t: i64| on[k].at(t).expect("where it is").0.x;
+    let from = l.now();
+    while x(2, l.now()) > 16 * M {
+        assert!(l.now() - from < 90 * M, "it comes back");
+        pass(&l.w, Duration::from_millis(100));
+    }
+    assert!(x(0, l.now()) > x(2, l.now()), "the wide one is the last");
+    goes(&l, &mut bea, [0, -104_000]);
+    let [at, _, gone] = lets_by(&l, b);
+    println!("#12047 she let them by for {} ms", (gone - at) / 1000);
+    let near = all(&l).map(|id| l.near_of(id, if id == l.bus { FIRST } else { CAR }, b));
+    println!("#12047 they went by {near:?} um from her");
+    assert!(
+        near.iter().all(|&n| n >= 280_000),
+        "none touched her: {near:?}"
+    );
+}
+
+/// #12047: she stands on the rails, it stands before her, and she walks on straight towards it. Neither can go on before the
+/// other does: she steps back beside the rails, it goes by, and she comes to where she was going.
+#[test]
+fn i12047_whoever_walks_into_one_that_stands_for_them_steps_back_and_goes_on() {
+    let l = seeded("line-head-on");
+    let (_server, _) = l.serve(&[]);
+    let mut bea = Hand::new(&l.socket, &l.w, l.w.souls[1]);
+    goes(&l, &mut bea, [0, -108_000]);
+    l.at("near");
+    let b = goes(&l, &mut bea, [0, -100_000]);
+    steps_back(&l, &mut bea, b, [-25_000, -100_000]);
+    let near = all(&l).map(|id| l.near_of(id, if id == l.bus { FIRST } else { CAR }, b));
+    println!("#12047 they went by {near:?} um from her");
+    assert!(
+        near.iter().all(|&n| n >= 280_000),
+        "none touched her: {near:?}"
+    );
+}
+
 /// A creator takes the first one away while it is under way with a rider behind it: those it hauled stand where they are,
 /// say nothing of a line any more, their rider gets off, and walkers go round them where they stand.
 #[test]

@@ -28,6 +28,9 @@
 //!   [`WAITS`] it looks for a way round, later where another drives by or goes first ([`Engine::waits_on`]); after
 //!   [`WAYS_MOST`] of those it is put down there. No walker steps onto booked ground ([`Booked`]), and a thing that waits
 //!   has booked only what it stands on.
+//! - **Whoever lets it by does not keep it** (#12047). One on a walk who is held by ground it has booked while it stands and
+//!   they are in its way themselves, steps back by their own feet to the nearest free ground clear of it, waits there until
+//!   it has gone by, and walks on ([`Engine::steps_back`]). Nobody else is moved.
 //! - **`carrier:stop`** (or `carrier:land`) from any rider, always taken: it brakes and is put down. So it is at its
 //!   way's end, and when nobody drives it any more. A steer whose way is still searched is overtaken by a stop, and by a
 //!   later steer, whether it stands or goes ([`Road::overtaken`]).
@@ -413,6 +416,8 @@ pub(super) struct Road {
     tries: BTreeMap<Id, u32>,
     /// The bodies kept where they stand by ground a thing on its way has booked.
     holds: BTreeMap<Id, Hold>,
+    /// #12047: those of them who step back, or have: for which thing, and where to.
+    backs: BTreeMap<Id, (Id, Xz)>,
     /// Nobody searches ways any more.
     off: bool,
     /// Who is on the way into the thing steered now ([`Engine::steer_leaves`]), and since when the driver of each thing has
@@ -1510,15 +1515,113 @@ impl Engine {
     /// The ground each thing on its way has booked at `at`, and each just put down stands on.
     pub(super) fn booked(&self, at: Micros) -> Booked {
         let on = self.road.on.iter();
-        let on = on.map(|(&id, d)| (id, self.span_of(id, d, at).into_owned()));
-        let parked = self.road.parked.iter().map(|(&id, s)| (id, s.clone()));
+        let on = on.map(|(&id, d)| (id, self.span_of(id, d, at).into_owned(), 0));
+        let parked = self.road.parked.iter().map(|(&id, s)| (id, s.clone(), 0));
+        let next = |(&body, &(by, _)): (&Id, &(Id, Xz))| {
+            let (_, ways) = self.wants(by, at)?;
+            Some((
+                body,
+                ways.into_iter().map(|(s, more)| (by, s, more)).collect(),
+            ))
+        };
         Booked {
             ground: self.road.ground.as_ref().map(|g| g.0),
-            by: on
-                .chain(parked)
-                .chain(self.lines.booked(at, None))
-                .collect(),
+            by: on.chain(parked).chain(self.lines.kept_off(at)).collect(),
+            next: self.road.backs.iter().filter_map(next).collect(),
         }
+    }
+
+    /// The ground thing `by`, on its way, goes over next at full speed, as walkers keep off it, and whether it stands before
+    /// that for somebody or something. None of one that goes no farther.
+    fn wants(&self, by: Id, at: Micros) -> Option<(bool, Vec<(Swept, i64)>)> {
+        let Some(d) = self.road.on.get(&by) else {
+            return self.lines.wants(by, at);
+        };
+        if d.ends || matches!(d.order.does, Does::Stops { .. }) {
+            return None;
+        }
+        let [from, to] = d.going.wants(d.going.span(at)[0]);
+        let way = d.going.over([from, to.min(d.course.within)]);
+        Some((d.still(at), vec![(way, 0)]))
+    }
+
+    /// #12047: whoever is held on a walk by a thing that stands, and is in its way themselves, steps back: that thing waits
+    /// for them, and they for it. They go by their own walk's pace to the nearest point clear of the ground it goes over
+    /// next, and keep off that ground until it has gone by ([`Booked::next`]).
+    pub(super) fn steps_back(
+        &mut self,
+        c: &Controller,
+        controls: &mut [(Id, sim::controller::Driver, replica::pose::ControllerInput)],
+        at: Micros,
+    ) {
+        if self.road.holds.is_empty() && self.road.backs.is_empty() {
+            return;
+        }
+        let mut backs = std::mem::take(&mut self.road.backs);
+        let Some((ground, _, surface, _)) = self.road.ground.as_ref() else {
+            return;
+        };
+        let here = |body: Id| {
+            let (node, q) = sim::index::place_of(c.body(body)?);
+            (node == *ground).then_some(q)
+        };
+        let near = |ways: &[(Swept, i64)], q: Xz, room: i64| {
+            ways.iter()
+                .any(|(s, more)| s.nearer(q, room + more).is_some())
+        };
+        let clear = |ways: &[(Swept, i64)], body: Id, q: Xz| {
+            let room = radius(c, body) + KEEPS + CLEARLY;
+            // Nor does the way there lead nearer to anything that stands or comes: no step would be taken there.
+            let booked = self.booked(at).by;
+            let open = |p| surface.holds(p) && nears(&booked, [q, p], room).is_none();
+            back_to(q, |p| !near(ways, p, room), open)
+        };
+        backs.retain(|&body, (by, _)| {
+            let q = here(body).filter(|_| controls.iter().any(|v| v.0 == body));
+            let ways = self.wants(*by, at);
+            let far = radius(c, body) + KEEPS + STEP;
+            q.zip(ways)
+                .is_some_and(|(q, (_, ways))| near(&ways, q, far))
+        });
+        for (&body, hold) in &self.road.holds {
+            if at - hold.since < LOOKS || backs.contains_key(&body) {
+                continue;
+            }
+            let (Some(q), Some((true, ways))) = (here(body), self.wants(hold.by, at)) else {
+                continue;
+            };
+            let room = radius(c, body) + ROOM;
+            if ways.iter().any(|(s, _)| s.nearer(q, room).is_some())
+                && let Some(to) = clear(&ways, body, q)
+            {
+                backs.insert(body, (hold.by, to));
+            }
+        }
+        for (body, _, input) in controls {
+            let Some((by, to)) = backs.get_mut(body) else {
+                continue;
+            };
+            let (Some(q), Some((_, ways))) = (here(*body), self.wants(*by, at)) else {
+                continue;
+            };
+            if !near(&ways, q, radius(c, *body) + KEEPS) {
+                continue;
+            }
+            // There, and still not clear: its way has changed meanwhile.
+            if apart(q, *to) < CLEARLY / 2
+                && let Some(anew) = clear(&ways, *body, q)
+            {
+                *to = anew;
+            }
+            let (pace, d) = (
+                apart([input.velocity.x, input.velocity.z], [0, 0]),
+                apart(q, *to).max(1),
+            );
+            let on =
+                |k: usize| (i128::from(to[k] - q[k]) * i128::from(pace) / i128::from(d)) as i64;
+            input.velocity = Vec3::new(on(0), 0, on(1));
+        }
+        self.road.backs = backs;
     }
 
     /// Whom something that goes by keeps where they stand, as long as an end of that is known: their walks do not stall
@@ -1535,10 +1638,20 @@ impl Engine {
     fn drives_hold(&mut self, live: &Tree, c: &Controller, now: Micros) {
         let mut held: BTreeMap<Id, (Id, Xz, i64)> = BTreeMap::new();
         if let Some(ground) = self.road.ground.as_ref().map(|g| g.0) {
-            let lines = self.lines.booked(now, None);
+            // Whoever has stepped back for a thing lets it by until it has gone, whatever it has booked till then.
+            for (&body, &(by, _)) in &self.road.backs {
+                if let Some(b) = c.body(body) {
+                    let q = sim::index::place_of(b).1;
+                    held.insert(body, (by, q, radius(c, body) + KEEPS + STEP));
+                }
+            }
+            let lines = self.lines.kept_off(now);
             let on = self.road.on.iter();
-            let on = on.map(|(&id, d)| (id, self.span_of(id, d, now)));
-            for (id, way) in on.chain(lines.iter().map(|(id, s)| (*id, Cow::Borrowed(s)))) {
+            let on = on.map(|(&id, d)| (id, self.span_of(id, d, now), 0));
+            let lines = lines
+                .iter()
+                .map(|(id, s, more)| (*id, Cow::Borrowed(s), *more));
+            for (id, way, more) in on.chain(lines) {
                 for b in near_way(c, ground, &way) {
                     let wants = c.input(b.id).is_some_and(|i| i.velocity != Vec3::ZERO);
                     let (node, q) = sim::index::place_of(b);
@@ -1547,7 +1660,7 @@ impl Engine {
                         && self.activities.works_in(b.id).is_none()
                         && node == ground
                         && b.linear == Vec3::ZERO
-                        && way.nearer(q, room).is_some()
+                        && way.nearer(q, room + more).is_some()
                     {
                         held.entry(b.id).or_insert((id, q, room));
                     }
@@ -1680,8 +1793,8 @@ impl Engine {
             its.contains(&line) || its.iter().any(|&thing| self.lines.hauls(line, thing))
         };
         let needed = on.any(|b| {
-            let mut others = booked.by.iter().filter(|(k, _)| !own(*k));
-            others.any(|(_, s)| s.needs(&b.ring)) || self.line_needs(&b.ring, own, now)
+            let mut others = booked.by.iter().filter(|(k, ..)| !own(*k));
+            others.any(|(_, s, _)| s.needs(&b.ring)) || self.line_needs(&b.ring, own, now)
         });
         if needed { Err(in_use()) } else { Ok(()) }
     }
@@ -2630,22 +2743,55 @@ impl Road {
 pub(super) struct Booked {
     /// The open ground they all lie on.
     ground: Option<Id>,
-    by: Vec<(Id, Swept)>,
+    /// Each with how much farther than from it alone walkers keep off it, µm.
+    by: Vec<(Id, Swept, i64)>,
+    /// #12047: what else those who have stepped back keep off, each by the body: the ground the thing they let by goes over
+    /// next.
+    next: BTreeMap<Id, Vec<(Id, Swept, i64)>>,
+}
+
+/// The thing in `by` whose ground something `room` across from its middle would come nearer to by going from `from` to
+/// `to`: none where it stays clear of it all, or goes away from it.
+fn nears(by: &[(Id, Swept, i64)], [from, to]: [Xz; 2], room: i64) -> Option<Id> {
+    by.iter().find_map(|(id, s, more)| {
+        let off = s.nearer(to, room + more)?;
+        let was = s.nearer(from, i64::MAX / 4)?;
+        (off < was).then_some(*id)
+    })
+}
+
+fn apart(a: Xz, b: Xz) -> i64 {
+    let d = [0, 1].map(|k| i128::from(a[k]) - i128::from(b[k]));
+    (d[0] * d[0] + d[1] * d[1]).isqrt() as i64
+}
+
+/// How much farther than walkers keep from booked ground one who steps back from it goes, µm.
+const CLEARLY: i64 = 50_000;
+
+/// The nearest point to `q` that is `clear`, on a straight way over ground one may stand on (`open`), in one of sixteen
+/// directions; none within [`BACK_MOST`].
+fn back_to(q: Xz, clear: impl Fn(Xz) -> bool, open: impl Fn(Xz) -> bool) -> Option<Xz> {
+    /// How far one steps back at most, and how much farther each point asked about is, µm.
+    const BACK_MOST: i64 = 4_000_000;
+    const BY: i64 = 50_000;
+    /// The first quarter of the sixteen directions, parts per thousand along and across.
+    const QUARTER: [Xz; 4] = [[1_000, 0], [924, 383], [707, 707], [383, 924]];
+    let mut ways: Vec<Xz> = (QUARTER.iter())
+        .flat_map(|&[a, b]| [[a, b], [-b, a], [-a, -b], [b, -a]])
+        .collect();
+    for k in 1..=BACK_MOST / BY {
+        let on = |d: &Xz| [0, 1].map(|i| q[i] + d[i] * k * (BY / 1_000));
+        ways.retain(|d| open(on(d)));
+        if let Some(to) = ways.iter().map(on).find(|&p| clear(p)) {
+            return Some(to);
+        }
+    }
+    None
 }
 
 impl Booked {
     pub(super) fn any(&self) -> bool {
         !self.by.is_empty()
-    }
-
-    /// The thing whose booked ground something `room` across from its middle would come nearer to by going from `from` to
-    /// `to`: none where it stays clear of it all, or goes away from it.
-    fn nears(&self, [from, to]: [Xz; 2], room: i64) -> Option<Id> {
-        self.by.iter().find_map(|(id, s)| {
-            let off = s.nearer(to, room)?;
-            let was = s.nearer(from, i64::MAX / 4)?;
-            (off < was).then_some(*id)
-        })
     }
 
     /// The thing whose booked ground a body's step on the open ground would bring it nearer to: it stands instead.
@@ -2659,7 +2805,9 @@ impl Booked {
         if !on(from.0) || !on(to.0) {
             return None;
         }
-        self.nears([from.1, to.1], radius(c, after.id) + KEEPS)
+        let room = radius(c, after.id) + KEEPS;
+        let steps = [from.1, to.1];
+        nears(&self.by, steps, room).or_else(|| nears(self.next.get(&after.id)?, steps, room))
     }
 
     /// The same of a crew on `ground`: of each of its bodies, by its `steps`, and of its load, `reach` about the middle
@@ -2682,7 +2830,7 @@ impl Booked {
             let (p, q) = (sim::index::place_of(&a[k]).1, sim::index::place_of(&b[k]).1);
             [0, 1].map(|i| p[i] + (q[i] - p[i]) / 2)
         };
-        self.nears([middle(0), middle(1)], reach + KEEPS)
+        nears(&self.by, [middle(0), middle(1)], reach + KEEPS)
     }
 }
 
