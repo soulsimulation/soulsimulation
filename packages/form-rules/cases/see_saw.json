@@ -70,7 +70,8 @@
         "verdict": "no",
         "reason": "already_linked",
         "need": 0,
-        "fix": null
+        "fix": null,
+        "says": "end_1_taken"
       }
     },
     {
