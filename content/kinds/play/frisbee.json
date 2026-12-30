@@ -50,7 +50,8 @@
     -12000,
     0,
     0
-   ]
+   ],
+   "yaw_mdeg": 90000
   },
   "by_end_b": {
    "role": "stand",
@@ -58,7 +59,8 @@
     12000,
     0,
     0
-   ]
+   ],
+   "yaw_mdeg": 270000
   },
   "by_corner": {
    "role": "stand",
@@ -66,7 +68,8 @@
     0,
     0,
     10400
-   ]
+   ],
+   "yaw_mdeg": 180000
   }
  },
  "slots": {
@@ -78,6 +81,7 @@
     0,
     0
    ],
+   "yaw_mdeg": 90000,
    "stand": "by_end_a"
   },
   "end_b": {
@@ -88,6 +92,7 @@
     0,
     0
    ],
+   "yaw_mdeg": 270000,
    "stand": "by_end_b"
   },
   "corner": {
@@ -98,6 +103,7 @@
     0,
     10400
    ],
+   "yaw_mdeg": 180000,
    "stand": "by_corner"
   }
  },

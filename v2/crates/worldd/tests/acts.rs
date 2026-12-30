@@ -140,6 +140,8 @@ fn kinds() -> Vec<(&'static str, String)> {
         // #9134: the ladle a meal's cook takes with the pot, and the spoon a diner takes with its place.
         "eden:ladle",
         "eden:spoon",
+        // #12207: the glass a toast's members take with their role.
+        "eden:glass",
     ]
     .iter()
     .enumerate()

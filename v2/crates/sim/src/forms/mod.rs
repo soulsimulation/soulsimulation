@@ -1080,20 +1080,26 @@ fn moves_only(steps: &[Step], effects: &[form_runner::Effect], long: bool) -> bo
 /// So does a removal of what the actor itself holds of a kind (#8219: a hand of cards laid down as its player leaves),
 /// and the amount it gives back to the thing first (#8854).
 fn rise_out_only(steps: &[Step], effects: &[form_runner::Effect], long: bool) -> bool {
-    use form_runner::Effect as E;
     !long
         && !steps.is_empty()
         && steps.iter().all(|s| matches!(s, Step::Rise))
-        && effects.iter().all(|e| {
-            matches!(
-                e,
-                E::Link { next: None, .. }
-                    | E::Unlink { all: false, .. }
-                    | E::Here
-                    | E::RemoveHeld { .. }
-                    | E::TransferHeld { .. }
-            )
-        })
+        && own_ends_only(effects)
+}
+
+/// Whether `effects` change only what is the actor's own at the thing: its links, where it stands, and what it holds,
+/// given back to the thing or removed.
+fn own_ends_only(effects: &[form_runner::Effect]) -> bool {
+    use form_runner::Effect as E;
+    effects.iter().all(|e| {
+        matches!(
+            e,
+            E::Link { next: None, .. }
+                | E::Unlink { all: false, .. }
+                | E::Here
+                | E::RemoveHeld { .. }
+                | E::TransferHeld { .. }
+        )
+    })
 }
 
 /// A leave's rise that waits because every exit spot of its standing place is taken (#7472): the leave is taken at once
@@ -1267,10 +1273,18 @@ fn on_its_way(fr: &FormRun) -> bool {
 /// (#9214: a band's player that stays where it is with its instrument): it uses nothing of the thing, so it holds the
 /// thing shared, as a seat's form does, and two take such a role at once. A body seated elsewhere stands up before that
 /// walk (a drummer at drums across the town), which is nothing of the thing's either. How many may hold a link is asked
-/// as it is written, and before the walk while others are on theirs ([`Forms::last_place`]).
-fn own_links_only(steps: &[Step], effects: &[form_runner::Effect], long: bool) -> bool {
+/// as it is written, and before the walk while others are on theirs ([`Forms::last_place`]). Whoever takes such a role
+/// may also be given something of a count of the thing's, made into its own hand (#12207: a glass off a tray), with the
+/// count and its timer kept true as where a place is taken ([`slots_taken`], #10388).
+fn own_links_only(
+    steps: &[Step],
+    effects: &[form_runner::Effect],
+    long: bool,
+    touch: Option<&touch::Touch>,
+) -> bool {
     use form_runner::Effect as E;
     let walks = steps.iter().any(|s| matches!(s, Step::WalkTo { .. }));
+    let links = effects.iter().any(|e| matches!(e, E::Link { .. }));
     !long
         && !effects.is_empty()
         && steps.iter().all(|s| match s {
@@ -1278,8 +1292,14 @@ fn own_links_only(steps: &[Step], effects: &[form_runner::Effect], long: bool) -
             Step::Rise => walks,
             _ => false,
         })
-        && effects.iter().all(|e| {
-            matches!(
+        && effects.iter().all(|e| match e {
+            E::Add { field, by } => links && *by < 0 && touch.is_some_and(|t| t.keeps(*field)),
+            E::Make {
+                into: form_runner::Place::Hand,
+                ..
+            }
+            | E::Timer { keep: true, .. } => links,
+            _ => matches!(
                 e,
                 E::Link { next: None, .. }
                     | E::Unlink {
@@ -1287,7 +1307,7 @@ fn own_links_only(steps: &[Step], effects: &[form_runner::Effect], long: bool) -
                         to: None,
                         ..
                     }
-            )
+            ),
         })
 }
 
@@ -3156,12 +3176,17 @@ impl Forms {
                 .iter()
                 .any(|e| matches!(e, form_runner::Effect::Here))
                 || (ends_role && steps.iter().all(|s| matches!(s, Step::Rise))));
-        let leaves = hands_out
-            && (ends_role
-                || w.places
-                    .as_ref()
-                    .and_then(|p| p.slots.held_place(body))
-                    .is_some_and(|p| p.thing == node));
+        // So is one of a role with no place at all (#12207: a toast's guest, who stands), which has no step: it takes the
+        // role down and gives back what it was lent. Whoever is on the way there asks again as its own act lands.
+        let gives_back =
+            long.is_none() && steps.is_empty() && noted.leave && own_ends_only(&effects);
+        let leaves = gives_back
+            || hands_out
+                && (ends_role
+                    || w.places
+                        .as_ref()
+                        .and_then(|p| p.slots.held_place(body))
+                        .is_some_and(|p| p.thing == node));
         // A leave of a place alone (#7485): one that writes no link holds the actor by nothing but the place it hands
         // it out of. Asked by a body that holds no place of the thing, it has nothing to leave, and is refused by name
         // before it writes anything else (a door it opens on its way). A leave that also unlinks a role is its role's.
@@ -3245,7 +3270,7 @@ impl Forms {
         // #11315: one that only moves there holds its spots.
         let moves = reserves && taken.is_empty() && moves_there(there, &effects, long.is_some());
         let goes_to = spots(node, there);
-        let links_only = own_links_only(&steps, &effects, long.is_some());
+        let links_only = own_links_only(&steps, &effects, long.is_some(), touch);
         let shares = !taken.is_empty() || links_only;
         // #8941: a run that waits on a still body in its way holds its thing at most to that wait's end
         // ([`WAY_WAIT`]); the words say for how many seconds more, at most.
