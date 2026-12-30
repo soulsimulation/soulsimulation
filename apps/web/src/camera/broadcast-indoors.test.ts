@@ -552,6 +552,14 @@ test('#12125: with no other place to choose, somebody in the open is filmed from
   assert.ok(seen > 600, `${seen} pictures`); assert.deepEqual(lost, []);
 });
 
+test('#12125: a place that was not used comes first only where it is nearly as good as the best', () => {
+  const at = (x: number, quality: number) => ({ shot: { kind: 'hold', az: 0, frame: 0, dist: 4, height: 1.5, fov: 45, anchor: [x, 1.5, 0] }, v: { quality } });
+  const names = (used: Vec3[], list: ReturnType<typeof at>[]) => (FollowPlanner.prototype as unknown as { unused(s: unknown, l: unknown): typeof list }).unused.call({ used }, { centre: [0, 0, 0] }, list).map((c) => c.shot.anchor[0]);
+  assert.deepEqual(names([[4, 1.5, 0]], [at(4, 0.95), at(8, 0.9), at(40, 0.5)]), [8, 40]);
+  assert.deepEqual(names([[4, 1.5, 0]], [at(4, 0.95), at(40, 0.5)]), [4, 40], 'a poor one is no reason to leave a good one');
+  assert.deepEqual(names([[4, 1.5, 0]], [at(4, 0.95)]), [4]);
+});
+
 test('#12075: in a room with an angle no place is taken outside its walls, though the drawn scene shows the way clear', () => {
   // (a wall whose level of detail has just changed is on no list of the drawn scene for a moment: the room's outline is the word on it)
   const map = new SpaceMap(), L: [number, number][] = [[0, 0], [12, 0], [12, 5], [5, 5], [5, 12], [0, 12]], out: string[] = [];
