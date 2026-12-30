@@ -289,7 +289,7 @@ export function ViewerFrame({ handle, state, dt, navigationOpen, onNavigationCha
         {settledReason && GRAPHICS_LOST.test(settledReason) && <button type="button" className="graphics-reload" data-graphics-reload onClick={() => location.reload()}>Graphics were reset · Reload</button>}
       </div>
       {/* #6333: the art note hangs under the pill, out of the row, so its coming and going moves nothing in the top bar */}
-      {!arriving&&!!state?.assetDownloads?.pending&&<span className="asset-download-note" role="status" title="Actual asset downloads; the world stays usable while art arrives.">Art loading · {state.assetDownloads.loaded}/{state.assetDownloads.total}</span>}
+      {!arriving&&!!state?.assetDownloads?.pending&&<span className="asset-download-note" role="status" title="Actual asset downloads; the world stays usable while art arrives.">Art {state.assetDownloads.loaded}/{state.assetDownloads.total}</span>}
     </div>;
   // #893: phones get the camera menu as a bottom sheet; Follow appears when a Soul is selected.
   const phoneSheet = coarse || (() => { try { return matchMedia('(max-width: 700px)').matches; } catch { return false; } })();
