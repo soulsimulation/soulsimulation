@@ -1195,13 +1195,13 @@ fn i12134_a_follower_across_a_table_waits_and_goes_on_with_its_leader() {
     let events = b.orders.log.iter().flat_map(|e| e.events.iter().flatten());
     let last = events
         .filter(|ev| ev.name.as_str() == sim::orders::INPUT)
-        .last();
+        .next_back();
     assert_eq!(
         last.and_then(|ev| ev.fields.get(&2)),
         Some(&Value::Array(vec![Value::Uint(0); 3])),
         "it stands, and does not walk against the table"
     );
-    walk(&mut b, 11, ground, Vec3::new(-1 * M, 0, 20 * M));
+    walk(&mut b, 11, ground, Vec3::new(-M, 0, 20 * M));
     while now < 60 * M && b.moving(id(1)).is_some() {
         tick(&mut b, &mut walks, &mut now, &mut next);
     }
