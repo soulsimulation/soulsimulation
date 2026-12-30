@@ -2,6 +2,12 @@
 // in a look back, whose links are read from the bundle.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { kitWhen } from '../../../../packages/generators/src/kit.ts';
+import { CreatorKinds, kindDef } from './creator-kinds.ts';
+import { entityId } from './entity-id.ts';
+import { setKindEntries } from './kind-entries.ts';
+import type { LayerLike } from './world-state.ts';
 import { sampleTake } from '../../../../mars/viewer/engine/take/replay.ts';
 import type { Take } from '../../../../mars/viewer/engine/take/types.ts';
 import { V2Bridge, entityOf } from './bridge.ts';
@@ -51,9 +57,55 @@ test('a player is drawn playing while the music sounds, and rests when it stops'
   assert.deepEqual(live('eden:drum_kit@1', 2, 6, undefined, undefined, 8)(4), ['idle', null], 'somebody else plays');
 });
 
-test('a guitar is drawn in the hand that holds it, and another link is no player', () => {
-  assert.deepEqual(live('eden:guitar_stool@1')(4), ['idle', null]);
+test('whoever sits down to an instrument plays it, one the page has no pose for with both hands at it; another link is no player', () => {
+  // (a creator's own kinds come with their entry, which says which field is their music)
+  const own = (kind: string) => [{ ...nodeRec(raw(8, 'souls:kind@1', null, [0, 0, 0])), defines: kind, entry: new TextEncoder().encode(JSON.stringify({ state: { music: { n: MUSIC } } })) }];
+  for (const [kind, instrument] of [['eden:guitar_stool@1', 'guitar'], ['town:moon_guitar@a1', 'guitar'], ['town:grandmothers_harp@a1', 'piano']]) {
+    const at = live(kind, 2, 6, (s) => (s === 0 && kind.startsWith('town:') ? { nodes: own(kind) } : {}), kind.replace(/:.*/, ':player'));
+    assert.deepEqual([at(1), at(4), at(8)], [['idle', null], ['play-music', instrument], ['idle', null]], kind);
+  }
   assert.deepEqual(live('eden:piano@1', 2, 6, undefined, 'eden:listener')(4), ['idle', null]);
+});
+
+const atRoot = (path: string) => readFileSync(new URL('../../../../' + path, import.meta.url));
+type Kit = { name: string; ref: string; make: { args: { shapes: { when?: string }[] } } };
+const there = (def: unknown, state?: Record<string, unknown>) => (def as Kit).make.args.shapes.filter((x) => kitWhen(x.when, {}, state)).length;
+
+test('there is one guitar: the one that leans at the stool is not there while it is played', () => {
+  const d = kindDef('eden:guitar_stool@1', readFileSync(new URL('../../../../content/kinds/music/guitar_stool.json', import.meta.url)), true)!;
+  const parts = (state?: Record<string, unknown>) => there(d.def, state);
+  assert.deepEqual([undefined, {}, { music: 'silent' }, { music: 'calm' }, { music: 'happy' }, { music: 'sad' }].map(parts), [10, 10, 10, 5, 5, 5]);
+});
+
+test('and in a scene of before, whose copy of the thing knows no such change; a copy that differs stays as it is', () => {
+  const template = JSON.parse(String(atRoot('worlds/templates/eden-2026.json'))) as { batches: { ops: { op: string; def?: Kit }[] }[] };
+  const old = template.batches.flatMap((b) => b.ops).find((o) => o.op === 'define' && o.def?.name === 'eden-guitar-stool')!.def!;
+  const ref = old.name + '@1', other = structuredClone(old); (other.make.args.shapes[0] as { r?: number }).r = 0.2;
+  setKindEntries(new Map([['eden:guitar_stool', atRoot('content/kinds/music/guitar_stool.json')]]));
+  try {
+    for (const [copy, playing] of [[old, 5], [other, 10]] as const) {
+      const k = new CreatorKinds(), models = new Map<string, unknown>([[ref, copy]]), entities = new Map<string, { id: string; def: string; state?: Record<string, unknown> }>([['e_0001', { id: 'e_0001', def: ref }]]);
+      const layer = { seq: 1, model: { entities, defs: models, resolvedDef: (r: string) => models.get(r) } };
+      const seen = (music: string) => {
+        // (the scene's own stool, and one a creator put there since, which has no copy of its own and borrows the scene's)
+        const own = { ...nodeRec(thing('eden:guitar_stool@1', music)), origin: 'e_0001', def: ref }, put = nodeRec(raw(4, 'eden:guitar_stool@1', PLACE, [3_000_000, 0, 0], music));
+        k.apply([nodeRec(raw(PLACE, 'souls:place@1', null, [0, 0, 0])), own, put] as never, []);
+        const d = k.next(layer as unknown as LayerLike, 0);
+        for (const m of (d?.diff.defs ?? []) as Kit[]) models.set(m.ref, m);
+        for (const e of (d?.diff.upserts ?? []) as { id: string; def: string }[]) entities.set(e.id, e);
+        if (d) layer.seq = d.seq;
+        return [own, put].flatMap((n, i) => { const e = entities.get(i ? entityId(n.id) : 'e_0001')!; return [there(models.get(e.def), e.state ?? {}), there(models.get(e.def), k.stateOf(n as never, e, (x) => models.get(x)))]; });
+      };
+      // (each as it is drawn now, and as a look back draws it)
+      assert.deepEqual([seen('silent'), seen('calm'), seen('silent')], [10, playing, 10].map((n) => [n, n, n, n]));
+    }
+  } finally { setKindEntries(new Map()); }
+});
+
+test('a guitar in the hand is drawn there, also when it names its player', () => {
+  const held = { ...nodeRec(raw(3, 'eden:guitar@1', BODY, [0, 0, 0], 'calm')), links: [['eden:player', name(SOUL)]] };
+  const at = live('eden:stool@1', 1, 9, (s) => (s === 4 ? { nodes: [held] } : s === 6 ? { removed: [held.id] } : {}), 'eden:listener');
+  assert.deepEqual([at(3), at(5), at(8)], [['idle', null], ['idle', null], ['idle', null]]);
 });
 
 test('a step, a move of its own and a thing in its hand come first, and it plays on after them', () => {

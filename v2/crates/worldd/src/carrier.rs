@@ -191,6 +191,91 @@ pub(crate) fn point(params: &BTreeMap<u64, Value>) -> R<[i64; 2]> {
     }
 }
 
+/// Where a thing on a course can be steered to from where it is: what judges its steer, and what names the places it can
+/// go to when a steer names none (#11936), so that a place named is one the steer takes it to.
+pub struct Leads {
+    /// Where it is, in the frame it moves in.
+    pub here: Vec3,
+    home: Vec3,
+    punt: Id,
+    /// The waters of its ground; none where it has no ground or they cannot be read.
+    water: Option<(Vec<sim::ground::Water>, Option<sim::ground::Terrain>)>,
+}
+
+impl Leads {
+    /// Of `punt` at `now`; none for a thing on no course, and for one that goes from stop to stop, which nobody steers.
+    pub fn of(live: &Tree, punt: Id, now: Micros) -> Option<Leads> {
+        let node = live.node(live.handle(punt)?)?;
+        let fields = node.fields();
+        if fields.get(&F_CALLS).and_then(Calls::read).is_some() {
+            return None;
+        }
+        let course = fields.get(&F_COURSE).and_then(Course::read)?;
+        let steering = fields.get(&F_STEER).and_then(Steer::read);
+        let placed = node.place().map_or(Vec3::ZERO, |p| p.position);
+        let (here, _) = place_at(fields, placed, now);
+        Some(Leads::from(
+            live,
+            punt,
+            here,
+            home(&course, steering.as_ref()),
+        ))
+    }
+
+    /// As [`Leads::of`] gives them for one that lies at `here`, its home, for a test on a tree with no courses.
+    #[cfg(test)]
+    pub(crate) fn lying(live: &Tree, punt: Id, here: Vec3) -> Leads {
+        Leads::from(live, punt, here, here)
+    }
+
+    fn from(live: &Tree, punt: Id, here: Vec3, home: Vec3) -> Leads {
+        let ground = (live.handle(punt).and_then(|h| live.node(h))).and_then(|n| n.parent());
+        Leads {
+            here,
+            home,
+            punt,
+            water: ground.and_then(|g| punts::waters_of(live, g).ok()),
+        }
+    }
+
+    /// Where a steer toward `to` ends: there, or short of the first shore on the way; or why it goes nowhere.
+    pub fn to(&self, to: [i64; 2]) -> R<Vec3> {
+        let m = |v: i64| v as f64 / 1e6;
+        let far = |d: i64| i128::from(d) * i128::from(d);
+        if far(to[0] - self.home.x) + far(to[1] - self.home.z) > far(STEER_RANGE) {
+            return Err(refusal(
+                "out-of-bounds",
+                format!(
+                    "({:.0}, {:.0}) m is outside the world {} can travel",
+                    m(to[0]),
+                    m(to[1]),
+                    show(self.punt)
+                ),
+            ));
+        }
+        (self.water.as_ref())
+            .and_then(|(waters, terrain)| punts::reach(waters, terrain.as_ref(), self.here, to))
+            .ok_or_else(|| {
+                refusal(
+                    "no-water-route",
+                    format!(
+                        "there is no open water from here toward ({:.0}, {:.0}) m",
+                        m(to[0]),
+                        m(to[1])
+                    ),
+                )
+            })
+    }
+}
+
+/// The stop a thing on `course`, steered by `steering` when it is, goes back to.
+fn home(course: &Course, steering: Option<&Steer>) -> Vec3 {
+    steering.map_or_else(
+        || course.stations.first().map_or(Vec3::ZERO, |s| s.at),
+        Steer::home,
+    )
+}
+
 /// `body` steers or lands `punt` at `now` on `live`, the seats in `slots`: the punt's entry, its new course handed to
 /// the slots. `None` for `punt` is refused `steer-needs-a-boat`.
 #[allow(clippy::too_many_arguments)]
@@ -253,39 +338,10 @@ pub fn act(
     }
     let placed = node.place().map_or(Vec3::ZERO, |p| p.position);
     let (here, _) = place_at(fields, placed, now);
-    let home = steering.as_ref().map_or_else(
-        || course.stations.first().map_or(Vec3::ZERO, |s| s.at),
-        Steer::home,
-    );
+    let home = home(&course, steering.as_ref());
     let far = |d: i64| i128::from(d) * i128::from(d);
     let reached = match ask {
-        Ask::Steer => {
-            let to = point(params)?;
-            if far(to[0] - home.x) + far(to[1] - home.z) > far(STEER_RANGE) {
-                return Err(refusal(
-                    "out-of-bounds",
-                    format!(
-                        "({:.0}, {:.0}) m is outside the world {} can travel",
-                        to[0] as f64 / 1e6,
-                        to[1] as f64 / 1e6,
-                        show(punt)
-                    ),
-                ));
-            }
-            let no_route = || {
-                refusal(
-                    "no-water-route",
-                    format!(
-                        "there is no open water from here toward ({:.0}, {:.0}) m",
-                        to[0] as f64 / 1e6,
-                        to[1] as f64 / 1e6
-                    ),
-                )
-            };
-            let ground = node.parent().ok_or_else(no_route)?;
-            let (waters, terrain) = punts::waters_of(live, ground).map_err(|_| no_route())?;
-            Some(punts::reach(&waters, terrain.as_ref(), here, to).ok_or_else(no_route)?)
-        }
+        Ask::Steer => Some(Leads::from(live, punt, here, home).to(point(params)?)?),
         Ask::Land => {
             if params.contains_key(&1) {
                 let to = point(params)?;

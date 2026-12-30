@@ -194,12 +194,15 @@ export function instrumentOf(kind: string | undefined): string | null {
 
 /** #11931: whoever a thing is played by: the ends of its kind's own `player` link, while its `music` is not `silent`. */
 export type Plays = { at: number; kind: string | null };
-const sounds = (state: Record<string, unknown> | null) => typeof state?.music === 'string' && state.music !== 'silent';
-type Thing = { id: string; kind: string; links?: [string, string][]; players?: string[] };
+const sounds = (music: unknown) => typeof music === 'string' && !/^(.*:)?silent(@|$)/.test(music);
+type Thing = { id: string; kind: string; fields?: Record<number, unknown>; links?: [string, string][]; players?: string[] };
 /** #11931: who plays what as the stream says it, kept for the page (bridge.ts). */
 export class Players {
   /** The things with a player by their kind's own link, and who: a Soul (a kind's link is `from` a Soul), or a body. */
   private readonly of = new Map<string, string[]>();
+  /** #12009: the number of a creator's own kind's `music`: the page's table of fields has the library's kinds only. */
+  private readonly own = new Map<string, number>();
+  learn(kind: string, state?: { music?: { n?: number } }): void { if (state?.music?.n) this.own.set(kind, state.music.n); }
   /** A thing's record came. */
   see(n: Thing): void {
     const by = n.players ?? n.links?.flatMap(([type, end]) => (isPlayer(type) ? [end] : []));
@@ -209,18 +212,18 @@ export class Players {
   /** What each body plays from `at` on: the kind of the thing that has it for its player, while its music sounds. */
   observe<N extends Thing>(at: number, nodes: ReadonlyMap<string, N>, tracks: ReadonlyMap<string, { node: { soul?: string | null } | null; plays?: Plays[] }>, state: (n: N) => Record<string, unknown> | null): void {
     const plays = new Map<string, string>();
-    for (const [id, bodies] of this.of) { const n = nodes.get(id); if (n && sounds(state(n))) for (const b of bodies) plays.set(b, n.kind); }
+    for (const [id, bodies] of this.of) { const n = nodes.get(id); if (n && sounds(state(n)?.music ?? n.fields?.[this.own.get(n.kind)!])) for (const b of bodies) plays.set(b, n.kind); }
     for (const [id, t] of tracks) { const kind = plays.get(id) ?? plays.get(t.node?.soul?.replace(/^soul-(\w+)-(\d+)$/, '$1.$2') ?? '') ?? null; if ((t.plays?.at(-1)?.kind ?? null) !== kind) (t.plays ??= []).push({ at, kind }); }
   }
   /** Keeps the last word before `cut` and what came after it. */
   forget(plays: Plays[] | undefined, cut: number): void { while (plays && plays.length > 1 && plays[1].at < cut) plays.shift(); }
 }
-/** The instrument the body plays by the world's record at `t`, or null. A guitar or a bass is held, and drawn in the hand that holds it (#11483). */
+/** The instrument the body plays by the world's record at `t`, or null. What is in its hand comes first (takes.ts): that is drawn there
+ *  (#11483). One the page has no pose for (a creator's harp) is played with both hands at it, as keys are (#12009). */
 export function soloAt(plays: readonly Plays[] | undefined, t: number): string | null {
   let kind: string | null = null;
   for (const p of plays ?? []) { if (p.at > t) break; kind = p.kind; }
-  const instrument = kind && instrumentOf(kind);
-  return instrument === 'guitar' || instrument === 'bass' ? null : instrument;
+  return kind && (instrumentOf(kind) ?? 'piano');
 }
 
 /** A change of what a body holds: world time (µs) and the prop, null when its hands are empty again. */

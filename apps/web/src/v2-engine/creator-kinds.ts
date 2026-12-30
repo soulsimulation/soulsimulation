@@ -731,6 +731,22 @@ export class CreatorKinds {
     }
     return this.selfs.get(key) ?? undefined;
   }
+  /** #12009: a scene of before has its own copy of a thing's picture, which knows no change with the thing's state. Where that is the
+   *  kind's picture, shape for shape, but for when each is there, the kind's is drawn. */
+  private changing(kind: string, ref: string, m: NonNullable<LayerLike['model']>): Drawn | undefined {
+    const key = `${kind} as ${ref}`;
+    if (!this.selfs.has(key)) {
+      const copy = m.resolvedDef?.(ref) as StoredDef | undefined, entry = kindEntry(plain(kind));
+      if (!copy || !entry) return undefined; // (not here yet)
+      const parts = (d: StoredDef) => (obj((d.make as Json | undefined)?.args)?.shapes ?? []) as Json[], comes = (d: StoredDef) => parts(d).some((x) => x.when);
+      const bare = (d: StoredDef) => JSON.stringify(parts(d).map(({ when: _w, role: _r, ...x }) => Object.entries(x).sort(([a], [b]) => (a < b ? -1 : 1))), (_k, v) => (typeof v === 'number' ? +v.toFixed(9) : v));
+      const own = !comes(copy) && new TextDecoder().decode(entry).includes('"when"') ? kindDef(kind, entry, true) : null;
+      this.selfs.set(key, own && comes(own.def) && bare(own.def) === bare(copy) ? own : null);
+    }
+    return this.selfs.get(key) ?? undefined;
+  }
+  /** Whose copy that is: the thing's own, or for one put there since that of the scene's things of its kind. */
+  private copyOf(n: NodeLike): string | undefined { return layerDraws(n) ? n.def : this.oldDefs.get(plain(n.kind)); }
   private selfDrawn(kind: string): Drawn | undefined {
     const d = this.defined(kind);
     if (d) return d.follow?.laid || hasTextFaces(d.def as SignDef) || hangs(d.def) ? d : undefined;
@@ -743,7 +759,7 @@ export class CreatorKinds {
   /** #10372: the state a thing of this record, today's or another moment's, is drawn by as the layer's `e` (`look` gives a
    *  thing its state so); its words are not in it. */
   stateOf(n: NodeLike, e: { def?: string }, resolvedDef: (ref: string) => unknown): Record<string, Shown> {
-    const by = this.drawnAs(n), d = [this.defs.get(by), this.selfDrawn(by), this.shapes.get(by)].find((x) => x?.def.ref === e.def);
+    const by = this.drawnAs(n), d = [this.defs.get(by), this.selfDrawn(by), this.selfs.get(`${by} as ${this.copyOf(n)}`), this.shapes.get(by)].find((x) => x?.def.ref === e.def);
     // without its origin: `thingState` hands on the words of a thing that has one
     const state = d ? (d.fields ? Object.fromEntries(Object.entries(shownState(n.fields as Fields | undefined, d)).filter(([k]) => reads(d, k))) : {}) : drawnState(thingState({ ...n, origin: undefined }) ?? {}, (e.def ? resolvedDef(e.def) : null) as Parameters<typeof drawnState>[1]);
     return { ...state, tint: '', ...paintState(n) };
@@ -846,7 +862,8 @@ export class CreatorKinds {
       if (n.roam) return; // #10179: the world itself moves it, and the page draws it where it goes (WorldMovedBodies.ts)
       if (n.fields?.[F_SILL] !== undefined && !layerDraws(n)) return; // #11801: a window a creator put in
       const by = this.drawnAs(n);
-      let self = this.selfDrawn(by);
+      const copy = this.copyOf(n);
+      let self = this.selfDrawn(by) ?? (copy && !this.defs.has(by) ? this.changing(by, copy, m) : undefined);
       // #11612: a model that has a part that hangs itself is kept, unless the thing is shown as another kind
       if (self && by === n.kind && !self.follow?.laid && !hasTextFaces(self.def as SignDef)) {
         const eid = layerDraws(n) ? n.origin : undefined, ref = eid ? this.replaced.get(eid)?.original ?? m.entities.get(eid)?.def : this.oldDefs.get(plain(n.kind));

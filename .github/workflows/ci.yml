@@ -307,7 +307,7 @@ jobs:
       # of, and its 9 GB took them 3 to 7 minutes to restore for nothing (#7648).
       - name: Restore cargo cache
         id: cargo-cache
-        if: (matrix.kind == 'v2' && !startsWith(matrix.leg, 'facts-worldd-') && matrix.leg != 'facts-tools' && matrix.leg != 'speed-bars' && matrix.leg != 'crowd-gate' && matrix.leg != 'walk' && matrix.leg != 'eden-uses') || matrix.kind == 'decoder' || matrix.kind == 'ops-tools'
+        if: (matrix.kind == 'v2' && !startsWith(matrix.leg, 'facts-worldd-') && matrix.leg != 'facts-tools' && matrix.leg != 'speed-bars' && matrix.leg != 'crowd-gate' && matrix.leg != 'walk') || matrix.kind == 'decoder' || matrix.kind == 'ops-tools'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
@@ -381,8 +381,8 @@ jobs:
           TEST_LEG: ${{ matrix.shard }}
           TESTS: ${{ matrix.tests }}
           # The v2 legs' full-run steps (v2/tools/ci.sh `full`: the nightly tests, the speed bars) on a manual full run
-          # too; the daily run sets them by its event.
-          V2_FULL: ${{ github.event_name == 'workflow_dispatch' && inputs.pr == '' && '1' || '' }}
+          # too; the daily run sets them by its event. The facts legs are nothing without them, whichever run has them.
+          V2_FULL: ${{ (github.event_name == 'workflow_dispatch' && inputs.pr == '' || startsWith(matrix.leg, 'facts-')) && '1' || '' }}
           # The rust leg, on the run that saves the cargo cache below, also builds what the other legs find in it (ci.sh).
           V2_SAVES_CACHE: ${{ matrix.kind == 'v2' && matrix.leg == 'rust' && github.ref == 'refs/heads/main' && steps.cargo-cache.outputs.cache-hit != 'true' && '1' || '' }}
           # The pick-up's and the v2-client leg's download of a `soul` release (v2/client/pin.mjs; the served set's A2
