@@ -17490,10 +17490,10 @@ impl Engine {
         self.activities.gives_written(acting);
     }
 
-    /// `speaker` said a line to `to` by name: who is free for it turns to who speaks (#12088).
-    pub fn spoken_to(&mut self, live: &Tree, c: &Controller, speaker: Id, to: Id) {
+    /// The first of `both` said a line to the second by name at `now`: who is free for it turns to who speaks (#12088).
+    pub fn spoken_to(&mut self, live: &Tree, c: &Controller, both: (Id, Id), now: Micros) {
         self.activities
-            .spoken_to(live, c, speaker, to, sim::speech::LEAVE);
+            .spoken_to(live, c, both, sim::speech::LEAVE, now);
     }
 
     /// The give accepted by `intent` was refused where it is written (#8867): its offer stands as it was.

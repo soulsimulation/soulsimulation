@@ -627,6 +627,9 @@ pub struct Activities {
     unplaced: Vec<(Id, Id)>,
     /// #11243: who turns for a give since written ([`Activities::gives_written`]). Read once, by the same.
     gave: Vec<Turn>,
+    /// #12088: who turned to somebody who spoke to them, by body: to whom, to which facing and when. Kept for
+    /// [`offer::TURNED_FOR`], and not over a restart: the next line may then turn them a little sooner.
+    spoken: BTreeMap<Id, (Id, Quat, Micros)>,
     /// What a restart did not bring back whole ([`Activities::restore`]): each activity node, its kind and why. Read
     /// once by [`Activities::take_unrestored`].
     unrestored: Vec<(Id, Name, Refusal)>,
@@ -823,6 +826,7 @@ impl Activities {
             to_face: Vec::new(),
             unplaced: Vec::new(),
             gave: Vec::new(),
+            spoken: BTreeMap::new(),
             unrestored: Vec::new(),
             withdrawn: BTreeSet::new(),
             unreadable: BTreeSet::new(),
