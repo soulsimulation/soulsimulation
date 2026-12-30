@@ -155,7 +155,7 @@ test('0.134 T2: holding hands side by side, the left one holds with its right ha
   assert.deepEqual(at(0.5).v2_c.state.handHold, { with: 'v2_d', hand: 'right', since: FROM });
   assert.deepEqual(at(0.5).v2_d.state.handHold, { with: 'v2_c', hand: 'left', since: FROM });
   assert.deepEqual(at(1.5).v2_c.state.handHold, { with: 'v2_d', hand: 'right', since: FROM, release: FROM + 20 }, 'let go at 1 s');
-  assert.equal(at(4).v2_c.state.handHold ?? null, null, 'gone once the arms are down');
+  assert.equal(at(4.5).v2_c.state.handHold ?? null, null, 'gone once the arms are down and an idle gesture is back in full (3.3 s after)');
 });
 
 test('two who dance hand in hand face to face: both dance on the beat, each a hand in the other\'s on one side of them; the one left behind stops', async () => {
