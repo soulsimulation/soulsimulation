@@ -1682,14 +1682,13 @@ impl<S: Store> Shelf<S> {
         Ok(())
     }
 
-    /// #12168: the run has taken all that the world had saved: no index is unsure of anything any more. Whether it was
-    /// catching up until now.
-    fn caught_up(&mut self) -> R<bool> {
-        let was = std::mem::take(&mut self.catching);
+    /// #12168: the run has taken all that the world had saved: no index is unsure of anything any more.
+    fn caught_up(&mut self) -> R<()> {
+        self.catching = false;
         for day in std::mem::take(&mut self.unsure) {
             self.say_unsure(day)?;
         }
-        Ok(was)
+        Ok(())
     }
 
     /// Writes the stored index of `day` again where what it is unsure of has changed. One that cannot be read is left to the
@@ -2401,9 +2400,15 @@ impl<S: Store> Archiver<S> {
     pub fn catching_up(&mut self) -> R<()> {
         self.shelf.catching_up()
     }
-    /// Every part that the world had saved before it started is fed; whether there was any to make again.
+    /// Every part that the world had saved before it started is fed; whether there was any to make again. The open minute
+    /// is named in the same write that says no more that it may be missing.
     pub fn caught_up(&mut self) -> R<bool> {
-        self.shelf.caught_up()
+        let was = std::mem::take(&mut self.shelf.catching);
+        if was {
+            self.publish_open()?;
+        }
+        self.shelf.caught_up()?;
+        Ok(was)
     }
     /// Publish the existing open public window/index without inventing effects or forcing a private packing cut.
     pub fn publish_open(&mut self) -> R<()> {

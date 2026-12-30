@@ -3060,7 +3060,7 @@ impl Again {
         self.unknown.lock().unwrap_or_else(|e| e.into_inner())
     }
     /// The store's lists say now what they lack: those in the export directory are placed as the store has them, the last
-    /// day's first.
+    /// day's first. One that is damaged there stays as it is, pending, until the run has written it over.
     fn known(&self) -> Result<(), Refusal> {
         let lists: Vec<_> = {
             let mut unknown = self.unknown();
@@ -3070,11 +3070,17 @@ impl Again {
         for key in lists {
             let (stored, write) = (self.get(&key)?, self.pending.newest(&key));
             match (stored, &self.copier) {
-                (Some(o), _) => self.mirrored(&key, &o.bytes, write)?,
-                (None, Some(c)) => c.hand(&key, write, None, &self.pending),
-                (None, None) => {
-                    let removed = self.unplace(&key);
-                    self.settled(&key, write, removed);
+                (Some(o), _) => {
+                    let _ = self.mirrored(&key, &o.bytes, write);
+                }
+                (None, copier) => {
+                    self.unknown().lists.remove(&key);
+                    if let Some(c) = copier {
+                        c.hand(&key, write, None, &self.pending);
+                    } else {
+                        let removed = self.unplace(&key);
+                        self.settled(&key, write, removed);
+                    }
                 }
             }
         }
@@ -9401,8 +9407,8 @@ mod tests {
             assert_eq!(told("as it starts").bundles.len(), 3);
             std::thread::sleep(std::time::Duration::from_millis(50));
         }
-        let listed = |text: String| text.lines().any(|l| l == key);
-        assert!(listed(pending()), "another build's start copies it");
+        let listed = pending().lines().any(|l| l == key);
+        assert!(listed, "another build's start copies it");
         for (n, p) in world.parts.iter().enumerate() {
             work.off.take(n as u64, p, false);
             told("as it is made again");
@@ -9417,7 +9423,8 @@ mod tests {
             let stored = again.store.get(&day).unwrap().unwrap().bytes;
             assert!(copy == stored, "{day} is as the store has it");
         }
-        assert!(!listed(pending()), "and copied");
+        assert!(again.pending.lock().failed.is_empty(), "and copied");
+        assert!(again.unknown().lists.is_empty(), "each as the store has it");
         world.is_whole(&again, "started again");
         let _ = std::fs::remove_dir_all(&world.dir);
     }
