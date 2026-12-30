@@ -27,7 +27,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 export const FORMAT = 'souls-crowd-gate-limits/1';
 export const BARS = [1, 2, 3, 4, 5, 6, 7, 8];
 /** Short names for the row's head; the report holds each bar's full text. */
-const NAMES = ['no answer', 'stall s', 'stuck %', 'rest < 540 mm', 'walk < 300 mm', 'way p99 / max', 'off ground', 'same digest'];
+const NAMES = ['no answer / late s / not away', 'stall s', 'stuck %', 'rest < 540 mm', 'walk < 300 mm', 'way p99 / max', 'off ground', 'same digest'];
 
 /** How a night's figure comes from its seeds': counts add up, a share is the mean, the rest is the worst seed's. */
 const OVER_SEEDS = { 1: 'sum', 2: 'worst', 3: 'mean', 4: 'sum', 5: 'sum', 6: 'worst', 7: 'sum', 8: 'sum' };

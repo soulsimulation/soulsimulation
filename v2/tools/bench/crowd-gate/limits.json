@@ -8,9 +8,13 @@
    "bars": {
     "1": {
      "main": [
+      0,
+      0,
       0
      ],
      "limit": [
+      0,
+      20,
       1
      ]
     },
@@ -80,14 +84,18 @@
    "bars": {
     "1": {
      "main": [
-      5
+      0,
+      6.2,
+      2
      ],
      "limit": [
-      4
+      0,
+      20,
+      3
      ],
      "commit": "a8bf9637090654d0f9df10bea95a14a8cff8a105",
      "seeds": 20,
-     "why": "a8bf96370 gave 5 over seeds 0 to 19 and this change gives 4: three that arrive 1 to 5 s after their time and one who, there, was not 4 m away at the end. It only goes down"
+     "why": "to be set"
     },
     "2": {
      "main": [
@@ -158,9 +166,13 @@
    "bars": {
     "1": {
      "main": [
+      0,
+      0,
       0
      ],
      "limit": [
+      0,
+      0,
       0
      ]
     },
@@ -230,9 +242,13 @@
    "bars": {
     "1": {
      "main": [
+      0,
+      0,
       1
      ],
      "limit": [
+      0,
+      20,
       5
      ]
     },

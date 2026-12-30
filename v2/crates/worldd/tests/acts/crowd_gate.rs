@@ -892,9 +892,11 @@ struct Measured {
     /// Each body's class.
     sizes: Vec<Size>,
     orders: usize,
-    /// Bar 1: Souls with an order unanswered 20 s past its expected end, and Souls that could not walk 5 m away.
-    unanswered: Vec<(usize, String, i64)>,
-    not_away: Vec<(usize, String, i64)>,
+    /// Bar 1: walks without an answer [`ANSWER_GRACE_TICKS`] past their expected end: (body, place, tick, and how much
+    /// later than that the answer came, ticks; none for one that never came).
+    unanswered: Vec<(usize, String, i64, Option<i64>)>,
+    /// Bar 1: Souls sent 5 m away at the end that did not get there: (body, why, tick, whether they had an answer).
+    not_away: Vec<(usize, String, i64, bool)>,
     /// Bar 2: the longest stall under a live order, ticks, its body, place and tick.
     stall: (i64, usize, String, i64),
     /// Bar 3: stuck endings, by place: (place, word, body, tick).
@@ -1272,7 +1274,8 @@ fn run_scene(e: &Eden, scene: &str, seed: u64) -> Measured {
                 Some(Some((_, Err(w)))) => w.clone(),
                 Some(Some((_, Ok(())))) => format!("done, moved {} mm", moved / 1000),
             };
-            m.not_away.push((k, why, t_away));
+            let answered = away_orders[k].is_none_or(|o| tx.orders[o].answered.is_some());
+            m.not_away.push((k, why, t_away, answered));
         }
     }
     tick_ns.sort_unstable();
@@ -1533,6 +1536,7 @@ fn measure(s: &Served, orders: &[Order], seed: u64) -> Measured {
                         o.expected_us.map(|u| u / 1_000_000)
                     ),
                     o.sent,
+                    o.answered.as_ref().map(|(t, _)| t - due),
                 ));
             }
         }
@@ -1952,27 +1956,36 @@ fn judge(scene: &str, runs: &[Measured], digests: &[(u64, String, String)]) -> V
     };
     let mut lines = Vec::new();
     // 1
+    // Three figures, for they are not equally bad: who gets no word at all, how much too late the late ones are in all
+    // (one 2 s late is 2 s, not a case), and who is told but does not get 5 m away.
     let mut fails = Vec::new();
+    let (mut never, mut late, mut not_away) = (0usize, 0i64, 0usize);
     for m in runs {
-        let mut souls = BTreeSet::new();
-        for (k, place, t) in &m.unanswered {
-            if souls.insert(*k) {
-                fails.push(format!("no answer: {}", at(m, *k, place, *t)));
-            }
+        for (k, place, t, by) in &m.unanswered {
+            let place = at(m, *k, place, *t);
+            fails.push(match by {
+                Some(by) => format!("late by {:.1} s: {place}", *by as f64 / TPS as f64),
+                None => format!("no answer: {place}"),
+            });
+            never += usize::from(by.is_none());
+            late += by.unwrap_or(0);
         }
-        for (k, why, t) in &m.not_away {
+        for (k, why, t, answered) in &m.not_away {
             fails.push(format!(
                 "not 5 m away ({why}): {}",
                 at(m, *k, "its end", *t)
             ));
+            never += usize::from(!answered);
+            not_away += usize::from(*answered);
         }
     }
+    let late = late as f64 / TPS as f64;
     lines.push(Line {
         bar: 1,
-        what: "Souls unanswered 20 s past the walk's end, or not walked 5 m away",
-        value: fails.len().to_string(),
-        figures: vec![fails.len() as f64],
-        limit: "0".into(),
+        what: "walks never answered / s past 20 s after their time, all late ones together / Souls told, but not walked 5 m away",
+        value: format!("{never} / {late:.1} / {not_away}"),
+        figures: vec![never as f64, late, not_away as f64],
+        limit: "0 / 0 / 0".into(),
         pass: fails.is_empty(),
         fails,
     });
