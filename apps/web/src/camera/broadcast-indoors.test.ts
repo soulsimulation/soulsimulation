@@ -509,6 +509,19 @@ for (const walks of [false, true]) test(`#12125: ${walks ? 'while somebody walks
   assert.ok(soon <= 1, `${soon} of ${taken.length} pictures came back within two minutes: ${back.map(Math.round)}`);
 });
 
+test('#12125: three at one table: the camera goes round them; a place beside the last ones is no new picture', () => {
+  const at: Vec3[] = [[7.5, 0, 6.3], [6.1, 0, 6.3], [6.8, 0, 4.4]], ways = [Math.PI, 0, Math.PI / 2], bodies = Object.fromEntries(at.map((p, k) => ['abc'[k], { p, yaw: ways[k], activity: 'eat' }]));
+  const plans = new RoomPlans(room(14, 12)), i = plans.map.roomAt(5, 1, 4), places = new UsedPlaces(), taken: { eye: Vec3; dir: number; off: number }[] = [], each = 11.5; plans.look = drawn([]); plans.most = Infinity;
+  for (let k = 0; k < 52; k++) {
+    const t = k * each, n = k % 5 === 4 ? 2 : k % 2, lead = at[n], out: { best: Vantage | null } = { best: null }; plans.lately = places.at(t, bodies, lead, () => false);
+    for (const _ of plans.bodyView(i, [lead], null, ways[n], [], at.filter((_, q) => q !== n).flat(), out, null, null, 16 / 9, null)) { /* all in one go */ }
+    const eye = out.best!.shot.anchor! as Vec3, dir = Math.atan2(lead[2] - eye[2], lead[0] - eye[0]), off = Math.min(...at.map((p, q) => { const a = Math.atan2(eye[2] - p[2], eye[0] - p[0]) - ways[q]; return Math.abs(Math.atan2(Math.sin(a), Math.cos(a))) * 180 / Math.PI; })); taken.push({ eye, dir, off });
+    for (let u = 0; u <= each - 0.1; u += 0.1) places.at(t + u, bodies, lead, () => false).stood(eye, [lead[0], 1.2, lead[2]]);
+  }
+  const back = taken.map((a, k) => Math.min(Infinity, ...taken.slice(0, k).map((b, j) => Math.hypot(a.eye[0] - b.eye[0], a.eye[2] - b.eye[2]) < 1.5 && Math.cos(a.dir - b.dir) > Math.cos(PLACES.like) ? (k - j - 1) * each : Infinity)));
+  const soon = back.filter((g) => g < 120).length; assert.ok(soon <= 4, `${soon} of ${taken.length} pictures were much like one of the last two minutes: ${back.map(Math.round)}`); assert.ok(taken.every((a) => a.off <= 75), 'and each shows a face');
+});
+
 test('#12075: in a room with an angle no place is taken outside its walls, though the drawn scene shows the way clear', () => {
   // (a wall whose level of detail has just changed is on no list of the drawn scene for a moment: the room's outline is the word on it)
   const map = new SpaceMap(), L: [number, number][] = [[0, 0], [12, 0], [12, 5], [5, 5], [5, 12], [0, 12]], out: string[] = [];
