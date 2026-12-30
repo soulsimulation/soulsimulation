@@ -783,6 +783,16 @@ fn rests_at(
     town.walk_spot(body, node, to).is_some() && (!queue(to) || goal.is_some_and(queue))
 }
 
+/// Whether `way` leads `body` on from where it stands, each stretch of it straight on its own walkable ground.
+fn holds_straight(town: &Town, mut body: crate::mover::Body, way: &[Vec3]) -> bool {
+    way.iter().all(|&p| {
+        let leads = p == body.pose.position
+            || (town.may_walk_to(&body, p) && town.walks_straight(&body, p));
+        body.pose.position = p;
+        leads
+    })
+}
+
 /// How far `who` stands from `other`, µm, where it stands inside of their room: nearer than both bodies' radii, on one node.
 fn stands_inside(runner: &Runner, who: Id, other: Id) -> Option<i64> {
     let (a, b) = (runner.controller.body(who)?, runner.controller.body(other)?);
@@ -1292,13 +1302,13 @@ struct WayOn {
 }
 
 /// One asked to step out of another's room ([`Ladder::ask_others`]), as a world keeps it for its next start
-/// ([`Ladder::asks`]): that one's order and speed, and where to, once it has looked and steps. One who steps back out of a
-/// room itself is its own asker.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// ([`Ladder::asks`]): that one's order and speed, and the points left of its way, once it has looked and steps. One who
+/// steps back out of a room itself is its own asker.
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Asked {
     pub order: Id,
     pub speed: i64,
-    pub to: Option<Vec3>,
+    pub way: Vec<Vec3>,
 }
 
 /// Who is asked, and for whom.
@@ -1873,37 +1883,55 @@ impl Ladder {
     /// Those asked to step out of somebody's room who have not looked yet, and those on their way out of one: asked so,
     /// or stepping back themselves ([`Ladder::step_back`]).
     pub fn asks(&self, runner: &Runner) -> Asks {
-        let waiting =
-            (self.for_others.iter()).map(|(&pair, &(order, speed))| (pair, (order, speed, None)));
+        let asked = |order, speed, way| Asked { order, speed, way };
+        let waiting = (self.for_others.iter())
+            .map(|(&pair, &(order, speed))| (pair, asked(order, speed, Vec::new())));
         let going = (self.stepping.iter())
             .filter(|&(id, s)| s.walker == *id || self.gone_for.contains(id))
-            .filter(|&(id, s)| {
-                (runner.controller.track_line(*id)).is_some_and(|l| l.last() == Some(&s.to))
-            })
-            .map(|(&id, s)| ((id, s.walker), (s.order, s.speed, Some(s.to))));
-        waiting
-            .chain(going)
-            .map(|(pair, (order, speed, to))| (pair, Asked { order, speed, to }))
-            .collect()
+            .filter_map(|(&id, s)| {
+                let way = runner.controller.track_line(id)?;
+                (way.last() == Some(&s.to))
+                    .then(|| ((id, s.walker), asked(s.order, s.speed, way.to_vec())))
+            });
+        waiting.chain(going).collect()
     }
 
     /// The asks a world had when it stopped, at its next start: each who had not looked yet looks when its turn comes, and
-    /// each who was on its way goes on to where it was going, if it still stands free.
-    pub fn asked_before(&mut self, runner: &mut Runner, asks: &Asks) {
+    /// each who was on its way goes on along the rest of it. Where that no longer holds on the ground as it is now, it
+    /// stays where it is and looks anew.
+    pub fn asked_before(&mut self, runner: &mut Runner, town: &Town, asks: &Asks) {
         let running = runner.running_bodies();
-        for (&(id, who), &Asked { order, speed, to }) in asks {
-            let Some(to) = to else {
-                self.for_others.insert((id, who), (order, speed));
+        let mut anew = Vec::new();
+        for (&(id, who), Asked { order, speed, way }) in asks {
+            let by = (who, *order, *speed);
+            let Some(to) = way.last() else {
+                self.for_others.insert((id, who), (*order, *speed));
                 continue;
             };
-            let on_its_way = runner.controller.body(id).is_some_and(|b| {
-                b.pose.position != to && stands_still(runner, &running, &self.outs, b)
-            });
-            if on_its_way
-                && (self.led_along(runner, (who, order, speed), id, vec![to])).is_some()
-                && id != who
-            {
+            let Some(body) = runner.controller.body(id).copied() else {
+                continue;
+            };
+            if body.pose.position == *to || !stands_still(runner, &running, &self.outs, &body) {
+                continue;
+            }
+            if !holds_straight(town, body, way) {
+                anew.push((id, by));
+            } else if self.led_along(runner, by, id, way.clone()).is_some() && id != who {
                 self.gone_for.insert(id);
+            }
+        }
+        // Once all the others are on their way: a look keeps clear of where they go.
+        for (id, (who, order, speed)) in anew {
+            if id != who {
+                self.for_others.insert((id, who), (order, speed));
+                continue;
+            }
+            let Some(at) = runner.controller.body(id).map(|b| b.pose.position) else {
+                continue;
+            };
+            let out = self.step_back(runner, town, id, order, speed, at, None);
+            if out.is_none() {
+                self.ask_others(runner, (id, order, speed), None);
             }
         }
     }

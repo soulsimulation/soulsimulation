@@ -130,7 +130,8 @@ and rolling builds (O1, O7) are not here.
     `carry.lift-source-missing`. There is no automatic repair for that older checkpoint.
     Who was asked to step out of another's room, and who is on their way out of one, stands in the tick's part (field 9,
     `answers::ASKS`) as it changes, and in a checkpoint as one entry of the world's own among the wind-down's: a start
-    takes it up where it was (#12038). It is no new key: a build from before it passes over both, so those few steps are not
+    takes it up where it was (#12038): who was on their way goes on over the rest of it, or, where that no longer holds on
+    the ground as it is now, stays and looks anew. It is no new key: a build from before it passes over both, so those few steps are not
     taken, and a start after such a build forgets what was asked more than five seconds before the log's end.
 
 **Step 0, the paused writer as a timeline** (`a2_...`): a holds epoch 1, writes 0 to 2 and ships them (mark 2); a

@@ -171,13 +171,14 @@ fn read_point(v: &Value) -> Option<Vec3> {
 const ASKS: &str = "souls:asks";
 
 /// How the asks changed from `was` to `now` ([`Ladder::asks`]), as a tick's part keeps it (`answers::ASKS`):
-/// `[[[asked, for whom, that one's order, speed µm/s, where to µm (once it steps)], ...], [[asked, for whom], ...]]`,
+/// `[[[asked, for whom, that one's order, speed µm/s, each point left of its way µm (once it steps)], ...],
+/// [[asked, for whom], ...]]`,
 /// those new or changed and those over; `None` for no change.
 pub fn asks_changed(was: &Asks, now: &Asks) -> Option<Value> {
     let row = |(&(id, who), a): (&(Id, Id), &Asked)| {
         let speed = Value::Uint(u64::try_from(a.speed).unwrap_or(0));
         let mut row = vec![id.to_value(), who.to_value(), a.order.to_value(), speed];
-        row.extend(a.to.map(point));
+        row.extend(a.way.iter().copied().map(point));
         Value::Array(row)
     };
     let new = now.iter().filter(|(pair, a)| was.get(pair) != Some(a));
@@ -208,8 +209,10 @@ pub fn asks_read(asks: &mut Asks, change: &Value) {
             continue;
         };
         let speed = i64::try_from(*speed).unwrap_or(0);
-        let to = row.get(4).and_then(read_point);
-        asks.insert((asked, who), Asked { order, speed, to });
+        let Some(way) = row.iter().skip(4).map(read_point).collect() else {
+            continue;
+        };
+        asks.insert((asked, who), Asked { order, speed, way });
     }
     for row in rows(both.get(1)) {
         let row = rows(Some(&row));

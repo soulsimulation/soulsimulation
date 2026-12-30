@@ -16839,7 +16839,8 @@ pub fn start<S: Storage + 'static>(
                         // Who was asked to step out of another's room and had not yet looks in turn, and who was on its
                         // way goes on.
                         if let Some(b) = c.bodies.as_mut() {
-                            (b.unstuck.ladder).asked_before(&mut b.runner, &c.asks);
+                            let ladder = &mut b.unstuck.ladder;
+                            ladder.asked_before(&mut b.runner, &b.town, &c.asks);
                         }
                         c.send_drives();
                     }
