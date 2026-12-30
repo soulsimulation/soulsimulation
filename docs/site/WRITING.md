@@ -32,9 +32,8 @@ Write for a capable reader who has never heard of Souls and arrived on this exac
 - The stage is **alpha**: "Souls is in alpha". Not pre-alpha, beta, pre-beta or early access. (Away mode's own label
   is "a beta"; it names that one feature.)
 - One world, one name: a world is called what its own record calls it, the name on its page and in the world list.
-  The Eden world is **Eden 2026**, at `/w/eden`; never "Eden" alone, never "an Eden world", never the product. Its
-  address key (`eden`) and its template's id (`eden-2026`) are not names. "Verdelis Eden" is another world. "Sim"
-  is retired.
+  The world at `/w/eden` is **Eden**; never "Eden 2026" (its name until December 2026), never "an Eden world", never
+  the product. Its template's id (`eden-2026`) is not a name. "Verdelis Eden" is another world. "Sim" is retired.
 - Code names stay as they are where the reader must type them: `soul.mjs`, `eden-god.mjs`, `eden_*` tools,
   `X-Sim-*` headers. Put them in code spans and do not explain the old name.
 

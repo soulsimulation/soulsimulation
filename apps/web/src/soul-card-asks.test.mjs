@@ -56,8 +56,8 @@ test('A2: a tap calls the box\'s own send with that exact text; after three send
  tapButton(el,ASKS[1]);
  el=box();assert.deepEqual(el.props.asks,[],'hidden while it is being sent');assert.equal(el.props.sending,true);
  await new Promise(r=>setImmediate(r));
- el=box();assert.deepEqual(sent,['Go and say hello to Wren.']);assert.deepEqual(el.props.asks,ASKS,'back after one send');
- tapButton(el,ASKS[0]);await new Promise(r=>setImmediate(r));el=box();assert.deepEqual(el.props.asks,ASKS);
+ el=box();assert.deepEqual(sent,['Go and say hello to Wren.']);assert.deepEqual(el.props.asks,[ASKS[0],ASKS[2]],'the two others are back; the one that was sent is not');
+ tapButton(el,ASKS[0]);await new Promise(r=>setImmediate(r));el=box();assert.deepEqual(el.props.asks,[ASKS[2]]);
  // a typed message counts as well: the third send
  el.props.onText('hello');el=box();assert.deepEqual(el.props.asks,[],'hidden while the box has a draft');
  await el.props.onSend({preventDefault(){}});el=box();

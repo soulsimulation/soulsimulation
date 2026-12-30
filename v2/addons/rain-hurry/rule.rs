@@ -4,7 +4,7 @@
 //! The world calls `run` once for each act of a Soul's that starts with a walk, with the walk at `input`: a count of
 //! fourteen little-endian i64 words, then the gait (1 walk, 2 jog, 3 run); the local day's number since 1 Jan 1970, its
 //! weekday (1 Monday to 7 Sunday), its year, month and day; the minutes since local midnight; the weather (0 clear,
-//! 1 cloudy, 2 rain, 3 wind, 4 fog, 5 storm); where the body stands, millimetres along x, y (up) and z; how many things
+//! 1 cloudy, 2 rain, 3 wind, 4 fog, 5 storm, 6 snow); where the body stands, millimetres along x, y (up) and z; how many things
 //! its hands hold; the number of its body; and the world's seed. The rule answers 0 to leave the walk to the world's own
 //! pace, or that pace in per cent, 50 to 200. What it answers holds until the act ends.
 #![no_std]

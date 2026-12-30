@@ -79,6 +79,7 @@ export function phasedLoaderScript(early: Phase, main: Phase): string {
     + `fill=function(){if(!done&&!fe){fe=true;var l=add(M.entry);l.onload=l.onerror=function(){ml=true;so();};}},`
     + `two=function(hold){if(!pre){pre=true;var left=M.preloads.length,got=function(){if(--left===0&&hold===true)near();};M.preloads.forEach(function(u){var l=add(u);l.onload=l.onerror=got;});if(!left&&hold===true)near();}`
     + `if(hold===${JSON.stringify(PHASE2_FILL)})fill();if(hold!==true&&hold!==${JSON.stringify(PHASE2_FILL)}&&!done){done=true;var e=add(M.entry,true);if(!fe||ml)so();else e.onload=e.onerror=so;}};`
+    + `if(W.__soulsHeld)return;`   // #12010: this opening builds nothing (index.html `ended-once`)
     + `if(SW){SW.prototype=NW.prototype;W.Worker=SW;}`
     // #5604: the main entry's file name: index.html's boot watch reads only this script's load and failure as the page's start
     + `W.__soulsMain=M.entry.slice(M.entry.lastIndexOf('/')+1);`

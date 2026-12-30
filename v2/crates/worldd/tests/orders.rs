@@ -533,3 +533,73 @@ fn i8871_a_queue_for_a_thing_nobody_can_stand_at_is_told_so() {
     worldd::orders::accept(&mut b, &queue(id(2), chair), id(2), id(103), now).unwrap();
     assert!(b.orders.open(id(2)).is_some());
 }
+
+/// #11559: a line behind a seat that falls over ends by that name, whether somebody still sits in it or not, and one
+/// asked for while it lies there is refused by it at once; upright again, a line is taken as before.
+#[test]
+fn i11559_a_line_for_a_seat_that_falls_over_is_told_so() {
+    for held in [false, true] {
+        let (town, ground, chair) = town();
+        let at = |x: i64, z: i64, n: u64| {
+            let frame = Frame {
+                node: ground,
+                slot: None,
+            };
+            town.surfaces[&ground]
+                .place(id(n), frame, Vec3::new(x, 0, z), Quat::IDENTITY)
+                .unwrap()
+        };
+        let (first, second) = (at(22_900_000, 8_000_000, 1), at(23_900_000, 8_000_000, 2));
+        let mut b = Bodies::new(town, TICK).unwrap();
+        b.add_body(family(), first).unwrap();
+        b.add_body(family(), second).unwrap();
+        let upright = PlaceAt {
+            thing: chair,
+            place: Place {
+                slot: 1,
+                height: 470_000,
+                stand: [0, 600_000],
+            },
+            point: Vec3::new(21_900_000, 470_000, 4_620_000),
+            facing: Quat::IDENTITY,
+            floor: ground,
+            more: Vec::new(),
+            turns: Vec::new(),
+            yaw: 0,
+        };
+        b.add_place(upright.clone()).unwrap();
+        let mut now = 0;
+        if held {
+            let c = &mut b.runner.controller;
+            let sits = sim::controller::Stance::Sit;
+            b.slots
+                .restore(c, id(1), (chair, Some(1)), None, None, sits, now)
+                .unwrap();
+            assert_eq!(b.slots.holder_in(chair, 1), Some(id(1)));
+        }
+        worldd::orders::accept(&mut b, &queue(id(2), chair), id(2), id(101), now).unwrap();
+        assert!(b.orders.open(id(2)).is_some());
+
+        let [w, _, side, _] = Quat::from_yaw_mdeg(80_000).unwrap().parts();
+        let fallen = PlaceAt {
+            facing: Quat::new(w, side, 0, 0).unwrap(),
+            ..upright.clone()
+        };
+        assert!(b.slots.follow(chair, vec![fallen]));
+        tick(&mut b, &mut now);
+        let ended = b.orders.log.iter().find_map(|e| {
+            let mut events = e.events.iter().flatten();
+            events.find_map(sim::orders::end_reason).map(str::to_owned)
+        });
+        let told = format!("souls:{}", sim::slots::PLACE_OVERTURNED);
+        assert_eq!(ended, Some(told), "somebody in it: {held}");
+        assert!(b.orders.open(id(2)).is_none(), "not left to wait");
+
+        let refused = worldd::orders::accept(&mut b, &queue(id(2), chair), id(2), id(102), now)
+            .expect_err("refused at once");
+        assert_eq!(refused.name, sim::slots::PLACE_OVERTURNED);
+        assert!(b.slots.follow(chair, vec![upright]));
+        worldd::orders::accept(&mut b, &queue(id(2), chair), id(2), id(103), now).unwrap();
+        assert!(b.orders.open(id(2)).is_some());
+    }
+}

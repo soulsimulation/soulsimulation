@@ -4,7 +4,8 @@ import assert from 'node:assert/strict';
 import type {Body} from './soul-state.ts';
 // soul-state.ts reaches the page's world path through agent-presence.ts, which reads `location` when it loads
 Object.assign(globalThis,{location:{origin:'https://example.test',pathname:'/',search:'',hash:''}});
-const {ASK_LOOK,ASK_TRY,ASK_WALK,awakeOthers,soulAsks}=await import('./soul-asks.ts');
+const {privateTurnOf}=await import('./v2-engine/take-talk.ts');
+const {ASK_LOOK,ASK_TRY,ASK_WALK,awakeOthers,metBy,soulAsks}=await import('./soul-asks.ts');
 
 const awake:Body={state:'awake',doing:null,since:1},idle:Body={state:'idle',doing:'sitting',since:1},asleep:Body={state:'asleep',doing:null,since:1},zombie:Body={state:'zombie',doing:null,since:1};
 
@@ -17,6 +18,25 @@ test('A1: with another awake Soul the second ask names it; with none it is the w
  // a blank or control-character name is no name; a long one is clipped
  assert.deepEqual(soulAsks({others:[{name:'  \u0007 '},{name:'Ada'}]})[1],'Go and say hello to Ada.');
  assert.ok(soulAsks({others:[{name:'x'.repeat(300)}]})[1].length<=80+'Go and say hello to .'.length);
+});
+
+test('a Soul it has spoken to is no longer one to say hello to: the next one is, else the walk ask',()=>{
+ const others=[{id:'wren',name:'Wren'},{id:'ada',name:'Ada'}],ask=(lines:readonly unknown[],self='me')=>{const met=metBy(self,lines,others);return soulAsks({others:others.map(o=>({name:o.name,met:met.has(o.id)}))})[1];};
+ const said=(text:string,heardBy:string[],from='me')=>({type:'edge',kind:'speech',from:{soulId:from,name:from},text,heardBy});
+ assert.equal(ask([]),'Go and say hello to Wren.');
+ assert.equal(ask([said('Hello Mickey!',['me'],'wren')]),'Go and say hello to Wren.','spoken to by Wren, not yet answered');
+ assert.equal(ask([said('What a day!',['wren','ada'])]),'Go and say hello to Wren.','said to nobody in particular');
+ assert.equal(ask([said('Hello Wren!',[])]),'Go and say hello to Wren.','too far away to hear');
+ assert.equal(ask([said('Hello wren!',['wren','ada'])]),'Go and say hello to Ada.');
+ assert.equal(ask([]),'Go and say hello to Ada.','the line has rolled away, the greeting is not asked for again');
+ const turn=(speaker:string)=>privateTurnOf({speaker,at:0,length:0,ref:'x',private:{conversation:'c1',members:['me','ada']}} as never,0,0,id=>({soulId:id,name:id}))!;
+ assert.equal(ask(turn('ada')),'Go and say hello to Ada.','spoken to in a conversation, not yet answered');
+ assert.equal(ask(turn('me')),ASK_WALK,'said something in a conversation with Ada');
+ const al=[{id:'al',name:'Al'},{id:'x',name:'X'}];
+ assert.equal(metBy('walker',[said('I like walking.',['al','x'],'walker')],al).size,0,'a name inside a word is no name');
+ assert.deepEqual([...metBy('walker',[said('Hi, Al!',['al','x'],'walker')],al)],['al']);
+ assert.equal(ask([said('Lovely.',['wren'])],'other'),'Go and say hello to Wren.','heard, but another Soul\'s words');
+ assert.equal(ask([said('Lovely.',['wren'],'other')],'other'),'Go and say hello to Ada.','with nobody else by');
 });
 
 test('A1: no ask names a thing or a place: only a Soul\'s name is ever filled in',()=>{

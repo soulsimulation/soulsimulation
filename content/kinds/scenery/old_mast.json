@@ -2,8 +2,38 @@
   "format": "souls-entry/1",
   "kind": "eden:old_mast",
   "owner": "thing",
+  "geometry": {"bounds_mm": [2950, 18670, 2950], "solids_mm": [[0, 0, 420, 420, 0, 0, 18600], [-1450, 0, 25, 1450, 0, 200, 1800], [1450, 0, 25, 1450, 0, 200, 1800], [0, -1450, 1450, 25, 0, 200, 1800], [900, -900, 300, 300, 0, 0, 1300]]},
   "motion": { "how": "fixed" },
   "loose": { "ever": true },
+  "looks": {
+    "model": "look:old_mast",
+    "shape": {
+      "round": 0,
+      "palette": {"pad":"#a9a49a","steel":"#b0b4b8","panel":"#e8e4dc","lamp":"#ff3a2a","fence":"#9aa2a6","cabinet":"#8a958a"},
+      "tags": ["utility","comms","telecom"],
+      "shapes": [
+        {"kind":"extrude","at":[0,30,0],"polygon":[[-1470,-1470],[1470,-1470],[1470,1470],[-1470,1470]],"h":140,"tint":"pad"},
+        {"kind":"cyl","at":[-304,8850,-304],"r":60,"h":17305,"segments":4,"tint":"steel","pitch":1375,"yaw":44977},
+        {"kind":"cyl","at":[304,8850,-304],"r":60,"h":17305,"segments":4,"tint":"steel","pitch":1375,"yaw":-44977},
+        {"kind":"cyl","at":[0,8850,338],"r":60,"h":17303,"segments":4,"tint":"steel","pitch":1089,"yaw":180023},
+        {"kind":"torus","at":[0,3000,0],"r":600,"r2":30,"segments":3,"tint":"steel","pitch":90000},
+        {"kind":"torus","at":[0,6000,0],"r":543,"r2":30,"segments":3,"tint":"steel","pitch":90000},
+        {"kind":"torus","at":[0,9000,0],"r":402,"r2":30,"segments":3,"tint":"steel","pitch":90000},
+        {"kind":"torus","at":[0,12000,0],"r":351,"r2":30,"segments":3,"tint":"steel","pitch":90000},
+        {"kind":"torus","at":[0,15000,0],"r":210,"r2":30,"segments":3,"tint":"steel","pitch":90000},
+        {"kind":"extrude","at":[0,15130,335],"polygon":[[-120,-30],[120,-30],[120,30],[-120,30]],"h":1340,"tint":"panel","yaw":0},
+        {"kind":"extrude","at":[336,15130,-188],"polygon":[[-120,-30],[120,-30],[120,30],[-120,30]],"h":1340,"tint":"panel","yaw":120321},
+        {"kind":"extrude","at":[-337,15130,-187],"polygon":[[-120,-30],[120,-30],[120,30],[-120,30]],"h":1340,"tint":"panel","yaw":240642},
+        {"kind":"cyl","at":[350,12500,200],"r":400,"h":120,"segments":10,"tint":"panel","pitch":90000},
+        {"kind":"cyl","at":[104,17930,-52],"r":30,"h":1160,"segments":4,"tint":"steel"},
+        {"kind":"sphere","at":[104,18550,-52],"r":120,"segments":5,"tint":"lamp","glow":1000},
+        {"kind":"box","at":[-1450,1000,0],"size":[50,1600,2900],"round":0,"tint":"fence"},
+        {"kind":"box","at":[1450,1000,0],"size":[50,1600,2900],"round":0,"tint":"fence"},
+        {"kind":"box","at":[0,1000,-1450],"size":[2900,1600,50],"round":0,"tint":"fence"},
+        {"kind":"extrude","at":[900,30,-900],"polygon":[[-370,-270],[370,-270],[370,270],[-370,270]],"h":1140,"tint":"cabinet"}
+      ]
+    }
+  },
   "text": {
     "card": "A slim old lattice mast on a base whose fence has lost its front.",
     "tower": "tower",

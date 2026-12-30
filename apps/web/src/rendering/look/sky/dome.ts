@@ -104,12 +104,14 @@ ${AIR_BEHIND}vec3 airSky( vec3 col, vec3 d, float up ) {
 }
 `;
 const BASE = 'vec3 col=mix(uHorizon,uZenith,pow(up,.55));';
-/** The page's own dusk, stars, sun and moon are not drawn; its clouds only while there are any. */
-const PAGE = ['if(uDusk.w>0.0){', 'if(night>0.0&&d.y>-.02){', 'if(uSun.w>0.0){', 'if(uMoon.w>0.0){'] as const, CLOUDS = 'if(d.y>0.015){';
+/** The page's own dusk, stars, sun and moon are not drawn; its clouds only while there are any. A moon a creator gave the world is
+ *  (#11978, atmosphere/sky.ts): its text asks for `uMoonUp`. */
+const PAGE = ['if(uDusk.w>0.0){', 'if(night>0.0&&d.y>-.02){', 'if(uSun.w>0.0){'] as const, MOON = 'if(uMoon.w>0.0){', OWN_MOON = 'if(uMoonUp>0.0){', CLOUDS = 'if(d.y>0.015){';
 export const isSkyDome = (m: THREE.Material) => { const s = m as THREE.ShaderMaterial; return s.isShaderMaterial === true && !!s.uniforms.uZenith && !!s.uniforms.uStarRot; };
 export function drawAir(shader: LookShader): boolean {
-  for (const text of [...PAGE, CLOUDS]) if (!shader.fragmentShader.includes(text)) return false;
-  for (const text of PAGE) shader.fragmentShader = shader.fragmentShader.replace(text, () => text.replace('if(', 'if(false&&'));
+  const own = shader.fragmentShader.includes(OWN_MOON), page = own ? PAGE : [...PAGE, MOON];
+  for (const text of [...page, CLOUDS]) if (!shader.fragmentShader.includes(text)) return false;
+  for (const text of page) shader.fragmentShader = shader.fragmentShader.replace(text, () => text.replace('if(', 'if(false&&'));
   shader.fragmentShader = shader.fragmentShader.replace(CLOUDS, () => CLOUDS.replace('if(', 'if(uCloud.x>0.0&&'));
   return insertShaderText(shader, 'fragmentShader', 'void main(){', PARS, 'before') && insertShaderText(shader, 'fragmentShader', BASE, 'col = airSky( col, d, up );')
     // the page's grade (atmosphere/grade.ts) warms what is light toward evening, as the Earth's air does; these colours are

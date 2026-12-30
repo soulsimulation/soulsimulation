@@ -262,8 +262,8 @@ fn i10401_removed_while_it_spins() {
     drop(y.served);
 }
 
-/// Before `door` on the side of the room that a node of a building is, up to 2.5 m from it: µm on its floor.
-fn before_door(room: &replica::tree::NodeRef<'_>, door: &replica::tree::NodeRef<'_>) -> Vec3 {
+/// The middle of the room that a node of a building is: µm on its floor.
+fn middle_of(room: &replica::tree::NodeRef<'_>) -> Vec3 {
     let Some(Value::Array(outline)) = room.fields().get(&import_eden::F_OUTLINE) else {
         panic!("a room has an outline");
     };
@@ -274,11 +274,23 @@ fn before_door(room: &replica::tree::NodeRef<'_>, door: &replica::tree::NodeRef<
         };
         outline.iter().map(of).sum::<i64>() / outline.len() as i64 * 1_000
     };
+    // Its outline is in the room's own frame.
+    let at = room.place().expect("it stands");
+    let mid = at
+        .orientation
+        .rotate(v3(mid(0), 0, mid(1)))
+        .expect("a turn");
+    v3(at.position.x + mid.x, 0, at.position.z + mid.z)
+}
+
+/// Before `door` on the side of the room that a node of a building is, up to 2.5 m from it: µm on its floor.
+fn before_door(room: &replica::tree::NodeRef<'_>, door: &replica::tree::NodeRef<'_>) -> Vec3 {
+    let mid = middle_of(room);
     let at = door.place().expect("it stands");
     let across = at.orientation.rotate(v3(0, 0, M)).expect("a turn");
     let p = at.position;
     let off = |d: i64, of: i64| i128::from(d) * i128::from(of);
-    let away = (off(mid(0) - p.x, across.x) + off(mid(1) - p.z, across.z)) / i128::from(M);
+    let away = (off(mid.x - p.x, across.x) + off(mid.z - p.z, across.z)) / i128::from(M);
     let away = i64::try_from(away).unwrap().clamp(-2_500_000, 2_500_000);
     let to = |of: i64| (off(away, of) / i128::from(M)) as i64;
     v3(p.x + to(across.x), 0, p.z + to(across.z))
@@ -318,10 +330,18 @@ fn i10422_a_door_in_its_doorway_comes_back_with_the_passage() {
     let (door, link, ends, only) = leaf.expect("a room with one door");
     let of = |id: Id| tree.node(tree.handle(id).expect("it stands")).unwrap();
     let floor = of(only).parent().expect("on a floor");
-    let [inside, outside] = [true, false].map(|inside| {
-        let room = ends.into_iter().find(|id| (*id == only) == inside);
-        before_door(&of(room.expect("two rooms")), &of(door))
-    });
+    let inside = before_door(&of(only), &of(door));
+    // The door opens on a corridor with doors all along, where nobody ends a walk: she starts from the middle of the
+    // room next to it, whose own door is another.
+    let far = |p: Vec3| sim::spots::flat(p, of(door).place().expect("it stands").position);
+    let rooms = tree.children(tree.handle(floor).expect("the floor"));
+    let outside = (rooms.unwrap_or(&[]).iter())
+        .map(|&h| tree.node(h).expect("a node"))
+        .filter(|n| replica::world_model::plain(n.kind().as_str()) == sim::ground::scene::ROOM)
+        .filter(|n| !ends.contains(&n.id()))
+        .map(|n| middle_of(&n))
+        .min_by_key(|p| far(*p))
+        .expect("another room");
     let leaf = of(door).place().expect("it stands").position;
     let mut ada = Hand::new(&y.socket, &y.w, y.w.souls[0]);
     // Whether a walk to there ends near it, on that side of the door.
@@ -343,7 +363,7 @@ fn i10422_a_door_in_its_doorway_comes_back_with_the_passage() {
         );
         there
     };
-    assert!(walks(outside), "she stands before the door");
+    assert!(walks(outside), "she stands in another room");
     let now = || {
         let (copy, _) = served_copy(&y.w);
         let tree = copy.tree();

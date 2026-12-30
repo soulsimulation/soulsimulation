@@ -853,7 +853,8 @@
   {
    "def": "mars-water-tank@1",
    "placed": 1,
-   "waiting": "none: scenery, a building or a vehicle, or no entry fits yet"
+   "entry": "eden:mars_water_tank",
+   "forms": "own"
   },
   {
    "def": "mars-watering-can@1",

@@ -24,7 +24,7 @@ import { TICK_US } from './takes.ts';
 const Q = 2 ** 30, T0 = 1_000_000_000_000, PART = 500_000, rot = [Q, 0, 0, 0], ent = (b: string) => entityWithLook(`v2_${b.replace('.', '_')}`, defaultLookOf(b));
 const world = { id: 'w.0', kind: 'souls:place@1', parent: null, slot: null, pos: [0, 0, 0], rot, at: null };
 const read = (f: string) => JSON.parse(readFileSync(new URL(`../../../../content/kinds/${f}.json`, import.meta.url), 'utf8'));
-const swings = read('play/swings'), hammock = read('rest/hammock'), lib = new MaterialLib();
+const swings = read('play/swings'), hammock = read('rest/hammock'), sea = read('scenery/sea_swing'), lib = new MaterialLib();
 type V3 = [number, number, number];
 
 /** The thing as the page builds it, and the page's own look-up of what a body on it is moved by. */
@@ -37,12 +37,12 @@ function drawn(entry: { looks: { shape: object } }) {
 }
 /** What the takes have of bodies that sit down (at s) and get up again (at s) in a place each, contact half a second later; `more`: what else
  *  stands about. `from`: a page opened then, which is told only who sits where. */
-function page(entry: { kind: string }, sitters: { id: string; slot: number; sit: number; up?: number }[], { more = [] as object[], defs = [] as { kind: string }[], from = 0, last = 20, then = {} as Record<number, object[]> } = {}) {
+function page(entry: { kind: string }, sitters: { id: string; slot: number; sit: number; up?: number }[], { more = [] as object[], defs = [] as { kind: string }[], from = 0, last = 20, then = {} as Record<number, object[]>, thing = {} as object } = {}) {
   const kind = entry.kind + '@1', b = new V2Bridge({ rulesVersion: 'hanging/1' }), got = new Map<number, (typeof b.view.takes.chunks)[number]>();
   const body = (s: (typeof sitters)[number], on: boolean, at: number | null) => ({ ...world, id: s.id, kind: 'souls:body@1', soul: `soul-${s.id}`, name: s.id, at, ...(on ? { parent: 'w.5', slot: s.slot } : { parent: 'w.0', pos: [s.slot * 1_400_000 - 2_100_000, 0, 700_000] }) });
   const def = (e: { kind: string }, i: number) => ({ ...world, id: `w.k${i}`, kind: 'souls:kind', defines: e.kind + '@1', entry: Buffer.from(JSON.stringify(e)) });
   const on = (s: (typeof sitters)[number], t: number) => t >= s.sit + .5 && t < (s.up ?? Infinity) + .5;
-  b.receive({ t: 'snapshot', s: { nodes: [world, ...[entry, ...defs].map(def), { ...world, id: 'w.5', kind, parent: 'w.0', origin: 'e_thing' }, ...more, ...sitters.map((s) => body(s, on(s, from), null))], removed: [] } } as never);
+  b.receive({ t: 'snapshot', s: { nodes: [world, ...[entry, ...defs].map(def), { ...world, id: 'w.5', kind, parent: 'w.0', origin: 'e_thing', ...thing }, ...more, ...sitters.map((s) => body(s, on(s, from), null))], removed: [] } } as never);
   const us = (s: number) => T0 + Math.round(s * 1e6);
   for (let n = from * 2; n < 2 * last; n++) {
     const here = (s: number) => us(s) >= T0 + n * PART && us(s) < T0 + (n + 1) * PART, ends = sitters.flatMap((s) => [[s, 'souls:sit', s.sit], ...(s.up === undefined ? [] : [[s, 'souls:rise', s.up]])] as [typeof s, string, number][]);
@@ -81,6 +81,27 @@ test('a swing goes to and fro with its sitter, from rest to rest, without a jump
     }
   }
   assert.ok(most > .9 * SWUNG && most <= SWUNG, `it goes ${most} rad`); assert.ok(gone < .003, `the body ${gone} m off the seat`); assert.ok(hands < .003, `a hand ${hands} m off its rope`); assert.ok(low > 0, `a foot ${low} m over the ground`);
+});
+
+test('#11544: on a swing made larger or smaller too the body is on the drawn seat and its hands on the drawn ropes', () => {
+  for (const k of [.8, 1.25]) {
+    const slots = Object.values(swings.slots as Record<string, { at_mm: number[]; yaw_mdeg?: number; most?: number }>).map((x, i) => [i + 1, ...x.at_mm.map((v) => Math.round(v * k)), x.yaw_mdeg ?? 0, x.most ?? 1]);
+    const d = drawn(swings); d.obj.scale.setScalar(k); d.obj.updateMatrixWorld(true);
+    const at = page(swings, [{ id: 'b.7', slot: 1, sit: 2 }], { thing: { scale: k * 1e6, slots } }), hanging = new Hanging(), mine = d.hung.find((o) => o.position.x < 0)!;
+    const local = (v: number[]) => new THREE.Vector3(...v.map((x) => x / 1000) as V3), ropes = ['ropes_1_left', 'ropes_1_right'].map((n) => local(swings.points[n].at_mm)), seat = local(swings.slots.swing_1.at_mm);
+    let gone = 0, hands = 0, most = 0;
+    for (let s = 3; s < 15; s += 1 / 30) {
+      const [f] = draw(d, at(s), hanging, s, ['b.7']), onPart = (v: THREE.Vector3) => mine.localToWorld(v.clone().sub(mine.position)); d.obj.updateMatrixWorld(true); most = Math.max(most, Math.abs(turn(mine)));
+      gone = Math.max(gone, new THREE.Vector3(f.e.p[0], f.e.p[1] + (f.e.state.seatHeight as number), f.e.p[2]).applyMatrix4(f.m).distanceTo(onPart(seat)));
+      for (const r of ropes) hands = Math.max(hands, Math.min(...f.hands!.map((h) => h.distanceTo(onPart(r)))));
+    }
+    assert.ok(most > .5 * SWUNG, `${k}: it goes ${most} rad`); assert.ok(gone < .003, `${k}: the body ${gone} m off the seat`); assert.ok(hands < .003, `${k}: a hand ${hands} m off its rope`);
+  }
+});
+
+test('#11544: a sized thing with no rows of its own (a balloon on its course) has its entry\'s places as they are, as the world boards it', () => {
+  const sat = (thing: object) => { const e = page(swings, [{ id: 'b.7', slot: 1, sit: 2 }], { thing })(8)[ent('b.7')]; return [e.p, e.state.seatHeight, (e.state.hangs as { pivot: number[] }).pivot]; };
+  assert.deepEqual(sat({ scale: 1_300_000 }), sat({}));
 });
 
 test('two on it keep a beat each, and a page opened late has the same angles as one that saw them sit down', () => {
@@ -134,9 +155,9 @@ test('it swings smaller where a wall, another swing or somebody is in its way, a
   for (let t = 0; t < 6; t += 1 / 60) { hanging.update({ me: { p: [-.7, 0, -.06], yaw: Math.PI / 2, state: { seatIn: 'e_thing', hangs: h } }, other: { p: [-4 + 1.4 * t, 0, 1.2], yaw: 0, state: {} } }, T0 + t * 1e6); const a = turn(mine); if (was !== null) assert.ok(Math.abs(a - was) < .04, `${Math.abs(a - was)} at ${t.toFixed(2)} s`); was = a; }
 });
 
-test('#11213: whoever pushes a friend stands behind them, clear of the way: it swings its full way on, and comes to their hands', () => {
-  const push = (n: number) => { const [walk, move] = swings.forms[n === 1 ? 'push_red' : 'push_blue'].steps; return { stand: swings.points[walk.point].at_mm.map((x: number) => x / 1000) as V3, hands: swings.points[move.at].at_mm.map((x: number) => x / 1000) as V3 }; };
-  const run = (n: number, there: boolean, p = push(n).stand) => { const d = drawn(swings), at = page(swings, [{ id: 'b.7', slot: n, sit: 1 }]), hanging = new Hanging(), seat = d.hung.find((o) => Math.sign(o.position.x) === Math.sign(swings.slots[`swing_${n}`].at_mm[0]))!;
+for (const [what, entry, forms] of [['the swings', swings, ['push_red', 'push_blue']], ['#11612: the swing in the sea', sea, ['push_right', 'push_left']]] as const) test(`#11213: whoever pushes a friend on ${what} stands behind them, clear of the way: it swings its full way on, and comes to their hands`, () => {
+  const push = (n: number) => { const [walk, move] = entry.forms[forms[n - 1]].steps; return { stand: entry.points[walk.point].at_mm.map((x: number) => x / 1000) as V3, hands: entry.points[move.at].at_mm.map((x: number) => x / 1000) as V3 }; };
+  const run = (n: number, there: boolean, p = push(n).stand) => { const d = drawn(entry), at = page(entry, [{ id: 'b.7', slot: n, sit: 1 }]), hanging = new Hanging(), seat = d.hung.find((o) => Math.sign(o.position.x) === Math.sign(entry.slots[`swing_${n}`].at_mm[0]))!;
     let most = 0, near = Infinity, reach = Infinity; const back = new THREE.Vector3();
     for (let s = 10; s < 16; s += 1 / 60) { const [f] = draw(d, { ...at(s), ...(there ? { friend: { p, yaw: Math.PI / 2, state: {} } } : {}) } as never, hanging, s, ['b.7']); most = Math.max(most, Math.abs(turn(seat)));
       // the sitter's back, from the seat to their shoulders, 20 cm behind the middle of them
@@ -145,5 +166,5 @@ test('#11213: whoever pushes a friend stands behind them, clear of the way: it s
   for (const n of [1, 2]) { const alone = run(n, false), pushed = run(n, true);
     assert.ok(alone.most > .9 * SWUNG && Math.abs(pushed.most - alone.most) < 1e-6, `swing ${n}: ${pushed.most} rad, alone ${alone.most}`);
     assert.ok(pushed.near > .25, `their back comes within ${pushed.near} m of the middle of whoever pushes`); assert.ok(pushed.reach < .15, `and ${pushed.reach} m from where the hands push`); }
-  assert.ok(run(1, true, [-.7, 0, .7]).most < 1e-6, 'before them they would stand in its way');
+  assert.ok(run(1, true, [entry.slots.swing_1.at_mm[0] / 1000, 0, .7]).most < 1e-6, 'before them they would stand in its way');
 });

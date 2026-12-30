@@ -20,6 +20,8 @@ struct Node {
     parent: Option<u64>,
     fields: BTreeMap<u64, Value>,
     big: BTreeMap<u64, Value>,
+    /// The links it owns, each with its type and its ends.
+    owned: Vec<(u64, &'static str, [u64; 2])>,
 }
 
 /// A world's nodes, sealed into records the way the copy reads them, with some records withheld.
@@ -46,6 +48,7 @@ impl World {
             parent,
             fields: BTreeMap::new(),
             big: BTreeMap::new(),
+            owned: Vec::new(),
         };
         self.nodes.insert(n, node);
     }
@@ -89,6 +92,15 @@ impl World {
         ]);
         if let Some(p) = parent {
             m.insert(3, id(p).to_value());
+        }
+        let owned = self.nodes[&n].owned.iter().map(|(link, ty, ends)| {
+            let ends = Value::Array(ends.iter().map(|e| id(*e).to_value()).collect());
+            let link_of = Value::Map(BTreeMap::from([(1, text(ty)), (2, ends)]));
+            Value::Array(vec![id(*link).to_value(), link_of])
+        });
+        let owned: Vec<Value> = owned.collect();
+        if !owned.is_empty() {
+            m.insert(9, Value::Array(owned));
         }
         if !children.is_empty() {
             m.insert(10, Value::Array(children));
@@ -299,6 +311,22 @@ pub fn edit_check_resyncs() -> String {
         ("set-on-1", "edit.node-missing"),
     ];
     checks("node-removed", &w, &mut live, all, &gone);
+    // #11801: nothing is an `own` any more, and 6 is shown as one: the definition stays, until 6 is itself again.
+    w.nodes.remove(&5);
+    let six = w.nodes.get_mut(&6).expect("put");
+    six.fields.insert(defined::F_SHOWN_AS, text("t:own"));
+    w.seal();
+    checks("only-shown", &w, &mut live, all, &gone);
+    let six = w.nodes.get_mut(&6).expect("put");
+    six.fields.insert(defined::F_SHOWN_AS, Value::Uint(0));
+    w.seal();
+    checks(
+        "shown-no-more",
+        &w,
+        &mut live,
+        all,
+        &[gone[0], gone[2], gone[3]],
+    );
     out
 }
 
@@ -387,6 +415,124 @@ pub fn edit_check_borrowed() -> String {
         ));
     }
     out
+}
+
+/// #11801: [`edit_check`] judges what a batch does to the openings of a wall as the world's own check does (worldd's
+/// `i11801` test), by the same functions (`edit::openings`): moved, added and taken away; a link left without its row or
+/// a row without its link; a door that hangs in one. One line a check, `<case> <code> <ok|WRONG: wanted ..>`.
+/// `v2/tools/ci.sh`'s `edit-check-openings` step runs it in Node.
+#[wasm_bindgen(js_name = editCheckOpenings)]
+pub fn edit_check_openings() -> String {
+    let kinds = "{1: \"t:yard\", 2: \"place\", 11: [\"t:wall\", \"t:door\"]}\n{1: \"t:wall\", 2: \"thing\"}\n\
+                 {1: \"t:door\", 2: \"thing\"}\n";
+    let pinned = parse_kinds(kinds).expect("kinds text");
+    let full = |plain: &str| {
+        let at = format!("{plain}@");
+        let mut names = pinned.keys();
+        names.find(|k| k.starts_with(&at)).expect("pinned").clone()
+    };
+    let mut w = World::default();
+    w.put(0, &full("t:yard"), None);
+    // A wall with two openings, a door in the second.
+    w.put(1, &full("t:wall"), Some(0));
+    w.put(2, &full("t:door"), Some(0));
+    let row = |link: u64, x: u64| {
+        let mut row = vec![id(link).to_value(), text("t:gate")];
+        row.extend([x, 0, 0, 900, 2000].map(Value::Uint));
+        Value::Array(row)
+    };
+    let wall = w.nodes.get_mut(&1).expect("put");
+    let rows = Value::Array(vec![row(11, 0), row(12, 5000)]);
+    wall.fields.insert(crate::edit::openings::F_DOORWAYS, rows);
+    wall.owned = [11, 12].map(|l| (l, "eden:doorway", [1, 0])).to_vec();
+    let door = w.nodes.get_mut(&2).expect("put");
+    door.fields.insert(7, id(12).to_value());
+    w.seal();
+    let mut live = WasmCopy::default();
+    w.sync(&mut live);
+    let (zero, one, two) = (id_text(id(0)), id_text(id(1)), id_text(id(2)));
+    let link = |n: u64| {
+        let (scope, n) = (crate::encode::to_hex(&id(n).scope().0), id(n).counter());
+        format!(r#"[{{"hex":"{scope}"}},{n}]"#)
+    };
+    let row =
+        |l: u64, x: i64, width: i64| format!(r#"[{},"t:gate",{x},0,0,{width},2000]"#, link(l));
+    let rows = |r: &str| format!(r#"{{"op":"rows","node":"{one}","field":22,"rows":[{r}]}}"#);
+    let set = |r: &str| format!(r#"{{"op":"set","node":"{one}","field":22,"value":[{r}]}}"#);
+    let out = |n: u64| {
+        let link = id_text(id(n));
+        format!(r#"{{"op":"link-out","link":"{link}","field":22}}"#)
+    };
+    let add = format!(
+        r#"{{"op":"link","name":1,"type":"eden:doorway","ends":["{one}","{zero}"],"owner":0,"field":22,"row":["t:gate",2000,0,0,900,2000]}}"#
+    );
+    let gone = format!(r#"{{"op":"remove","node":"{two}"}}"#);
+    let moved = format!(r#"{{"op":"move","node":"{two}","at":[1000,0,0]}}"#);
+    let unhung = format!(r#"{{"op":"set","node":"{two}","field":7,"value":0}}"#);
+    let (both, name) = (format!("{},{}", row(11, 0, 900), row(12, 5000, 900)), "ok");
+    let (lost, bad, door) = ("edit.link-missing", "edit.doorway-row", "edit.door-in-it");
+    let cases: Vec<(&str, Vec<String>, &str)> = vec![
+        ("moved", vec![rows(&row(11, 700, 900))], name),
+        ("made-wider", vec![rows(&row(11, 0, 1500))], name),
+        ("made-of-no-width", vec![rows(&row(11, 0, 0))], bad),
+        ("added", vec![add.clone()], name),
+        ("taken-away", vec![out(11)], name),
+        ("taken-away-twice", vec![out(11), out(11)], lost),
+        ("one-that-is-not-there", vec![out(13)], lost),
+        ("set-to-none", vec![set("")], bad),
+        ("set-to-what-it-was", vec![set(&both)], name),
+        ("set-after-a-new-one", vec![add, set(&both)], bad),
+        ("a-row-of-no-link", vec![rows(&row(13, 700, 900))], bad),
+        (
+            "a-row-of-one-that-went",
+            vec![out(11), rows(&row(11, 0, 900))],
+            bad,
+        ),
+        ("away-from-its-door", vec![out(12)], door),
+        ("moved-from-its-door", vec![rows(&row(12, 6000, 900))], door),
+        (
+            "moved-with-its-door",
+            vec![moved, rows(&row(12, 6000, 900))],
+            name,
+        ),
+        (
+            "gone-with-its-door",
+            vec![gone.clone(), rows(&row(11, 700, 900))],
+            name,
+        ),
+        (
+            "gone-with-its-door-and-again",
+            vec![gone.clone(), out(12)],
+            lost,
+        ),
+        // The door taken out of it first: the opening stays, to be moved or taken away.
+        (
+            "left-by-its-door-and-moved",
+            vec![unhung.clone(), gone.clone(), rows(&row(12, 6000, 900))],
+            name,
+        ),
+        (
+            "left-by-its-door-and-taken-away",
+            vec![unhung, gone, out(12)],
+            name,
+        ),
+    ];
+    let code = |v: &str| {
+        let at = v.find(r#""code":""#).map(|i| i + 8);
+        let of = at.and_then(|i| v[i..].split('"').next());
+        of.unwrap_or("ok").to_owned()
+    };
+    let mut said = String::new();
+    for (name, batch, wanted) in cases {
+        let got = edit_check(&live, &format!("[{}]", batch.join(",")), kinds);
+        let c = code(&got);
+        let how = match c == wanted {
+            true => "ok".to_owned(),
+            false => format!("WRONG: wanted {wanted}: {got}"),
+        };
+        said.push_str(&format!("{name} {c} {how}\n"));
+    }
+    said
 }
 
 /// #9078: [`edit_check`] on a fork's kinds text as `worldd`'s start serves it when this build reads a kept entry

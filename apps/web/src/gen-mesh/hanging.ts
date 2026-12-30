@@ -24,8 +24,9 @@ export function hangRoles(root: THREE.Object3D, id: string): void {
   };
   const hang: Hanger = (turns) => {
     if (goes !== turns.length > 0) wake(!goes);
+    const k = root.scale.x || 1; // the thing may be larger or smaller than its kind (#11544): a turn's pivot is where it is, a part's where it was built
     for (const o of parts) {
-      const rest = (o.userData.looksRest as { rot: number[]; pos: number[] }), t = turns.find((x) => Math.hypot(rest.pos[0] - x.pivot[0], rest.pos[1] - x.pivot[1], rest.pos[2] - x.pivot[2]) < 0.005);
+      const rest = (o.userData.looksRest as { rot: number[]; pos: number[] }), t = turns.find((x) => Math.hypot(rest.pos[0] - x.pivot[0] / k, rest.pos[1] - x.pivot[1] / k, rest.pos[2] - x.pivot[2] / k) < 0.005);
       const x = rest.rot[0] + (t?.axis === 'x' ? t.angle : 0), z = rest.rot[2] + (t?.axis === 'z' ? t.angle : 0);
       if (o.rotation.x === x && o.rotation.z === z) continue;
       o.rotation.x = x; o.rotation.z = z; o.updateMatrix(); o.updateMatrixWorld(true);

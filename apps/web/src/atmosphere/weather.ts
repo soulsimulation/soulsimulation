@@ -6,10 +6,12 @@
  * jumps: it eases toward the scheduled target with time constants of a minute
  * or more of viewing time, and wetness lags rain (soaks in fast, dries slowly).
  * Pure functions; no three.js, no DOM except the optional URL override. */
-export const WEATHER_KINDS=['clear','cloudy','rain','wind','fog','storm'] as const;
+export const WEATHER_KINDS=['clear','cloudy','rain','wind','fog','storm','snow'] as const;
 export type WeatherKind=typeof WEATHER_KINDS[number];
+/** The schedule's kinds: snow (#11832) falls only where a world says so. */
+type Scheduled=Exclude<WeatherKind,'snow'>;
 /** Continuous rendered weather. All in 0..1. */
-export type WeatherState={cloud:number;rain:number;wind:number;fog:number;mist:number;wet:number};
+export type WeatherState={cloud:number;rain:number;wind:number;fog:number;mist:number;wet:number;snow:number};
 export const SLOT_HOURS=2;
 const DAY_MS=86_400_000;
 
@@ -21,7 +23,7 @@ const REGIMES:[Regime,number][]=[['fair',.34],['unsettled',.26],['misty',.2],['b
 // Gene 2026-10-07: rain about 5% of the time, storms rarer still (was ~16% rain+storm).
 // WEATHER-RULES ("too long + too often"): unsettled rain/storm lower, a few breezy storms, so every kind still occurs under the
 // one-slot shower cap while rain and storms are rarer than before (20-year: wet 4.1% vs 5.2%, storm 1.04% vs 1.13%).
-const WEIGHTS:Record<Regime,Record<WeatherKind,number>>={
+const WEIGHTS:Record<Regime,Record<Scheduled,number>>={
  fair:{clear:.64,cloudy:.24,rain:.005,wind:.115,fog:0,storm:0},
  unsettled:{clear:.22,cloudy:.42,rain:.09,wind:.21,fog:0,storm:.03},
  misty:{clear:.33,cloudy:.3,rain:.015,wind:0,fog:.355,storm:0},
@@ -44,7 +46,7 @@ function slotKind(day:number,slot:number,dry=false):WeatherKind{
  if(slot===2||slot===3)w.fog*=2.2;else if(slot>=5&&slot<=8)w.fog*=.25;
  if(slot>=6&&slot<=8){w.rain*=1.3;w.storm*=1.8;}
  if(dry)w.rain=w.storm=0;
- return pick(Object.entries(w) as [WeatherKind,number][],hash01(day,slot*131+17));
+ return pick(Object.entries(w) as [Scheduled,number][],hash01(day,slot*131+17));
 }
 /** Hour of day (0..24) at a world time. */
 export function hourOf(epochMs:number){const d=Math.floor(epochMs/DAY_MS);return(epochMs-d*DAY_MS)/3_600_000;}
@@ -53,15 +55,15 @@ export function morningMist(hour:number){return Math.max(0,1-Math.abs(hour-6.5)/
 /** Target rendered state for a kind (wet is the rain-driven lagging channel; its target is rain). */
 function setState(t:WeatherState,cloud:number,rain:number,wind:number,fog:number,mist:number,wet:number){t.cloud=cloud;t.rain=rain;t.wind=wind;t.fog=fog;t.mist=mist;t.wet=wet;return t;}
 export function targetFor(kind:WeatherKind,hour:number|null,out?:WeatherState):WeatherState{
- const t=out??{cloud:0,rain:0,wind:0,fog:0,mist:0,wet:0};
+ const t=out??{cloud:0,rain:0,wind:0,fog:0,mist:0,wet:0,snow:0};t.snow=+(kind==='snow');
  if(kind==='clear')setState(t,.15,0,.28,0,0,0);else if(kind==='cloudy')setState(t,.72,0,.4,.03,0,0);else if(kind==='rain')setState(t,.95,1,.55,.25,0,1);
- else if(kind==='wind')setState(t,.38,0,1,0,0,0);else if(kind==='storm')setState(t,1,1,.85,.3,0,1);else setState(t,.5,0,.06,1,.8,.25);
+ else if(kind==='wind')setState(t,.38,0,1,0,0,0);else if(kind==='storm')setState(t,1,1,.85,.3,0,1);else if(kind==='snow')setState(t,.85,0,.15,.1,0,0);else setState(t,.5,0,.06,1,.8,.25);
  const m=hour===null?0:morningMist(hour);
  t.mist=Math.min(1,Math.max(t.mist,m*(kind==='clear'?.45:kind==='cloudy'?.35:kind==='fog'?1:.1)));
  return t;
 }
 /** Seconds to cover ~63% of the way to a new target, per channel. */
-export const TAU:Record<keyof WeatherState,number>={cloud:70,rain:35,wind:45,fog:80,mist:90,wet:45};
+export const TAU:Record<keyof WeatherState,number>={cloud:70,rain:35,wind:45,fog:80,mist:90,wet:45,snow:35};
 /** Ground dries slowly; a shower, though, stops within about half a minute rather than tapering for minutes
  * (E2 #8: with rain's 35 s build-up constant it was still visibly falling 2–3 minutes after the sky cleared). */
 const DRY_TAU=300,RAIN_STOP_TAU=8,KEYS=Object.keys(TAU) as (keyof WeatherState)[];
@@ -81,13 +83,13 @@ export function setWeatherChanged(a:SetChannels|null,b:SetChannels|null){
 export function easeWeather(state:WeatherState,target:WeatherState,dt:number){
  if(!(dt>0))return state;dt=Math.min(dt,5);
  for(const k of KEYS){
-  const tau=k==='wet'&&target.wet<state.wet?DRY_TAU:k==='rain'&&target.rain<state.rain?RAIN_STOP_TAU:TAU[k];
+  const tau=k==='wet'&&target.wet<state.wet?DRY_TAU:(k==='rain'||k==='snow')&&target[k]<state[k]?RAIN_STOP_TAU:TAU[k];
   state[k]+=(target[k]-state[k])*(1-Math.exp(-dt/tau));
  }
  return state;
 }
-export function copyWeather(into:WeatherState,from:WeatherState){into.cloud=from.cloud;into.rain=from.rain;into.wind=from.wind;into.fog=from.fog;into.mist=from.mist;into.wet=from.wet;return into;}
-/** Parse a `?weather=` override (clear|cloudy|rain|wind|fog|cycle|off|afterrain). `from` starts the
+export function copyWeather(into:WeatherState,from:WeatherState){into.cloud=from.cloud;into.rain=from.rain;into.wind=from.wind;into.fog=from.fog;into.mist=from.mist;into.wet=from.wet;into.snow=from.snow;return into;}
+/** Parse a `?weather=` override (clear|cloudy|rain|wind|fog|storm|snow|cycle|off|afterrain). `from` starts the
  * rendered state at another kind so the transition itself can be reviewed (afterrain = rain clearing). */
 export type WeatherOverride={kind:WeatherKind|'cycle'|'off';from?:WeatherKind}|null;
 export function parseWeatherOverride(search:string):WeatherOverride{

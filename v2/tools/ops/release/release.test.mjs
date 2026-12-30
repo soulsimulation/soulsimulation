@@ -1332,12 +1332,16 @@ echo "$$" > "$o/$n/lineage"; echo "$(cat "$s/boot") lineage $$" > "$o/$n/templat
   assert.equal(bundled.status, 0, bundled.stdout + bundled.stderr);
   // #9562: Eden's facts too, exported from the repository, every def's settings in them (without, the page draws each wood
   // with trees the world does not have). A release without them comes first here, and one with small ones after it.
-  assert.deepEqual(readdirSync(join(out, 'templates')).sort(), ['eden-2026', 'empty', 'pond-village']);
+  assert.deepEqual(readdirSync(join(out, 'templates')).sort(), ['eden-2026', 'empty', 'mars-camp', 'pond-village']);
   const eden = JSON.parse(readFileSync(join(out, 'templates/eden-2026/facts.json'), 'utf8'));
   const woods = eden.things.filter((x) => x.entry === 'eden:woodland');
   assert.ok(woods.length > 100 && woods.every((x) => JSON.parse(x.params).density > 0), `${woods.length} woods, each with its settings`);
   assert.ok(eden.things.filter((x) => x.params !== undefined).length > 4000);
-  rmSync(join(out, 'templates/eden-2026'), { recursive: true });
+  // #11825: the Mars camp's too, its map read with it: what lies on its tables names what it is, or no Soul can take it.
+  const camp = JSON.parse(readFileSync(join(out, 'templates/mars-camp/facts.json'), 'utf8'));
+  const named = (entry) => camp.things.filter((x) => x.entry === entry).length;
+  assert.deepEqual(['eden:spoon', 'mars:paperback', 'mars:sketch_pad', 'mars:drawing_pencil'].map(named), [5, 1, 1, 1]);
+  for (const t of ['eden-2026', 'mars-camp']) rmSync(join(out, 'templates', t), { recursive: true });
   const env = { RELEASE_DATA: data, WORLDS_ROOT: join(data, 'worlds'), RELEASE_ETC: etc, RELEASE_LIB: lib, RELEASE_SERVICES: 'directory',
     RELEASE_HEALTH_S: '1', RELEASE_DIRECTORY_URL: 'http://directory.test', RELEASE_UNITS: units, PATH: `${shim}:${process.env.PATH}` };
   assert.equal(run(['stage', out], env).status, 0);
@@ -1508,7 +1512,7 @@ esac`);
   assert.equal(JSON.parse(readFileSync(join(etc, '.placement.json.prev'), 'utf8')).build, config.build);
   // Only the three templates beside the aside folder: nothing stray the directory would list.
   assert.deepEqual(readdirSync(tpl).sort(), ['.aside', 'eden-2026', 'empty', 'mars-camp', 'pond-village']);
-  assert.deepEqual(readdirSync(join(tpl, '.aside')).sort(), ['eden-2026', 'eden-2026.own', 'mars-camp', 'mars-camp.20261126']);
+  assert.deepEqual(readdirSync(join(tpl, '.aside')).sort(), ['eden-2026', 'eden-2026.own', 'mars-camp', 'mars-camp.20261126', 'mars-camp.own']);
   assert.equal(existsSync(join(lib, '.templates.next')), false);
   for (const n of ['eden-2026', 'mars-camp']) {
     assert.match(readFileSync(join(tpl, n, 'template'), 'utf8'), /^pins new lineage \d+$/m, n);

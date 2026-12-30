@@ -1,5 +1,6 @@
-/** Which worlds have their look on, and which of their things may be drawn from many files (#10653): what gen-mesh/ must know as well as
- *  first-load.ts. It names no other code of the look: a page that only draws a thing would then be cut into more files for it. */
+/** Which worlds have their look on, which of their things may be drawn from many files (#10653), and what lies beneath the look on a
+ *  material (#11553): what gen-mesh/ must know as well as first-load.ts. It names no other code of the look: a page that only draws a
+ *  thing would then be cut into more files for it. */
 import type * as THREE from 'three';
 import { browserQuality } from '../../quality-tier.ts';
 import { pageWorldId, siteLook } from '../../inline-config.ts';
@@ -75,3 +76,14 @@ export function letOwn(o: OwnModel) { clearTimeout(o.timer); if (!o.own.parent) 
 export function addOwn(o: OwnModel) {
   const before = ownModels.get(o.entity); if (before) clearTimeout(before.timer); ownModels.set(o.entity, o);
   if (many.hold && !before?.asked /* drawn anew while its own model was in the picture: no waiting */ && many.names?.includes(o.name)) o.timer = setTimeout(() => void letOwn(o), HOLD_MS); else void letOwn(o); }
+
+type Compile = THREE.Material['onBeforeCompile'];
+type Key = THREE.Material['customProgramCacheKey'];
+/** What the look put on materials (material-hooks.ts): the hook and the key beneath each of its own, and how many of a
+ *  material's versions are its doing. Empty until the look has run. */
+export const beneathCompile = new WeakMap<Compile, Compile>(), beneathKey = new WeakMap<Key, Key>(), lookBumps = new WeakMap<THREE.Material, number>();
+/** The material's own hook and cache key, as if the look had never touched it. */
+export function compileUnderLook(m: THREE.Material): Compile { let c = m.onBeforeCompile, b; while ((b = beneathCompile.get(c))) c = b; return c; }
+export function keyUnderLook(m: THREE.Material): Key { let k = m.customProgramCacheKey, b; while ((b = beneathKey.get(k))) k = b; return k; }
+/** three's default key is the text of `this.onBeforeCompile`, so the original key needs the original hook in its place. */
+export const keyValue = (m: THREE.Material, compile: Compile, key: Key): string => m.onBeforeCompile === compile ? key.call(m) : key.call(Object.create(m, { onBeforeCompile: { value: compile } }) as THREE.Material);
