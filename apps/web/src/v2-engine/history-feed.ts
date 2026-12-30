@@ -13,6 +13,7 @@ import { entityId } from './entity-id.ts';
 import { layerDraws } from './layer-draws.ts';
 import { TICK_US } from './tick.ts';
 import { ROW, STEP_US, type MovedRows } from './source/moving.ts';
+import { stoodBefore, waysIn, withWays } from './past-way-in.ts';
 import { TICKS, type RecordedChunk } from './takes.ts';
 import { isBody, weatherOf, type OldWeather } from './world-state.ts';
 export { pastCarries } from './carry-page.ts';
@@ -81,11 +82,12 @@ function leftSince(s: Seeked, nodes: Seeked['nodes']): string[] {
 /** Feeds bundle `s` to `bridge` (and `parts`), calling `take` after each change and each `step` µs of quiet between a
  *  timeline's transitions. A validated timeline starts with an as-at baseline, then exact source-ordered replacements
  *  and removals: future births, frames or membership are not applied to the baseline; bridge chunks are collected as
- *  each change lands. `first`: the window's first bundle, which plays from the moment asked for. `later`: the bundle after it,
+ *  each change lands. `first`: the window's first bundle, which plays from the moment asked for. `after`: the bundle after it,
  *  once that is read. `before`: the one played before it: where the world kept nothing between the two (#10378), nothing says who left
  *  in that time, so who is not in this one goes as it begins. `parts` has the whole bundle before the bridge makes a second of it: a
  *  body turns to its hold before it has it. */
-export function feedBundle(s: Seeked, bridge: V2Bridge, parts: CarriedParts | undefined, take: () => void, first: boolean, step: number, later: Seeked | null = null, before: Seeked | null = null): void {
+export function feedBundle(kept: Seeked, bridge: V2Bridge, parts: CarriedParts | undefined, take: () => void, first: boolean, step: number, after: Seeked | null = null, before: Seeked | null = null): void {
+  const ways = waysIn(kept, after, before), s = withWays(kept, ways), later = after && withWays(after, ways);
   const left = before?.thinned ? leftSince(before, s.nodes) : [];
   // #10161: a second of the past is made a moment after its end, but a walker's next step may be stored up to a second later. So the
   // next step is handed on with whatever comes after the one before it: without it the body stood still, and jumped as the next second
@@ -133,6 +135,7 @@ export function feedBundle(s: Seeked, bridge: V2Bridge, parts: CarriedParts | un
     // has the time of its last step before that
     const walking = first ? [] : s.nodes.filter((n) => n.at !== null && n.at < origin && isBody(n) && bridge.hasIn(n)), since = Math.min(...walking.map((n) => n.at!));
     if (walking.length) bridge.receive({ t: 'part', p: { number: 0, from: since, to: since, nodes: walking, removed: [], samples: [] } });
+    if (first) for (const x of stoodBefore(s, ways)) bridge.receive({ t: 'part', p: { number: 0, from: x.at, to: x.at, nodes: x.nodes, removed: [], samples: [] } });
     // Initial nodes already include every effect <= origin. Earlier carry events retain assignment provenance only.
     feed(origin, s.nodes, left, s.samples, changes.filter((c) => c.at <= origin && !c.pose), next.get(-1), gestures.filter((g) => g.at <= origin));
     let last = origin;

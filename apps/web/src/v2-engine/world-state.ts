@@ -14,6 +14,7 @@
 // held (a book picked up from a table is not also drawn on the table), and drawn again, where v2 has it, once it is
 // set down. A thing the stream no longer holds (eaten, put away) is removed from the layer too.
 import { TICK_US } from './takes.ts';
+import { isBody } from './body-kind.ts';
 import { earlyIn } from './source/early-rows.ts';
 import { KIND_COVER, KIND_SLOTS } from './source/kind-bounds.ts';
 import type { BodyPlace } from './take-bodies.ts';
@@ -191,8 +192,7 @@ export const rotate = (q: Q4, v: [number, number, number]): [number, number, num
 };
 export const mul = (a: Q4, b: Q4): Q4 => [a[0] * b[0] - a[1] * b[1] - a[2] * b[2] - a[3] * b[3], a[0] * b[1] + a[1] * b[0] + a[2] * b[3] - a[3] * b[2],
   a[0] * b[2] - a[1] * b[3] + a[2] * b[0] + a[3] * b[1], a[0] * b[3] + a[1] * b[2] - a[2] * b[1] + a[3] * b[0]];
-/** A body (bridge.ts isBody): a node with a public Soul, or one of a body kind. */
-export const isBody = (n: Pick<NodeLike, 'soul' | 'kind'>) => !!n.soul || /:(humanoid|body)$/.test(n.kind.split('@')[0]);
+export { isBody };
 /** A thing's own size (field 23, parts per million of its kind's), one with none as large as its kind. */
 const WHOLE = 1_000_000, sizeOf = (n: NodeLike) => (n.scale ?? WHOLE) / WHOLE;
 const placeOf = (n: NodeLike) => JSON.stringify([n.parent, n.slot ?? null, n.pos, n.rot, n.scale ?? WHOLE]);

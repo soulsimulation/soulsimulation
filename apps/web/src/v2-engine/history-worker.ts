@@ -18,7 +18,8 @@ import { dayKeeper, lastKept, named, once } from './history-keep.ts';
 import { GroundSender, buffersOf, groundsOf, type GroundNews } from './ground-versions.ts';
 
 /** A node record, the fields the bridge reads (v2/web/src/source/source.ts NodeRec). */
-export type HistoryNode = NodeRec;
+/** `speed`: how fast a body went at its newest step, µm/s in its frame (past-way-in.ts). */
+export type HistoryNode = NodeRec & { speed?: [number, number, number] };
 export type HistoryTransition = {at:number;nodes:HistoryNode[];removed:string[];samples:HistorySample[]};
 /** The unchanged motion prefix plus complete Q30 orientation (source.ts SampleRec). */
 export type HistorySample = [string, string, number | null, number, number, number, number, [number,number,number,number]?];

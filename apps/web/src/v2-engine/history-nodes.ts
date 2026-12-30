@@ -7,6 +7,7 @@ import {nodeRecord,type Row} from './source/node-record.ts';
 import {isPlayer,publicLinks,publicSoul,type NodeRec} from './source/source.ts';
 import {gestureEvent,type Gestures} from './source/move-record.ts';
 import {ifRead,type RoamAt} from './source/moving.ts';
+import {isBody} from './body-kind.ts';
 
 const num = (v: unknown): number => (typeof v === 'bigint' ? Number(v) : (v as number));
 
@@ -93,9 +94,11 @@ export function withPlayers<T extends { at: number; nodes: NodeRec[]; removed: s
 
 /** Reads the timeline nodes of a decoded bundle: each by `nodeRec`, a Soul's body with its Soul, as the live page has it.
  *  `roamAt`: the replica's, which says where a thing the world itself moves is. */
-export function nodesOf(bundle: unknown, roamAt?: RoamAt): (n: Map<number, unknown>) => ReturnType<typeof nodeRec> {
+export function nodesOf(bundle: unknown, roamAt?: RoamAt): (n: Map<number, unknown>) => ReturnType<typeof nodeRec> & { speed?: [number, number, number] } {
   const souls = bundleSouls(bundle);
-  return (n) => { const rec = ifRead(nodeRec(n), roamAt), soul = souls.get(rec.id); return soul ? { ...rec, soul } : rec; };
+  const speed = (n: Map<number, unknown>) => { const m = n.get(8), v = isMap(m) ? list(m.get(2)).map(num) : []; return v.length === 3 && v.some((x) => x !== 0) && v.every(Number.isFinite) ? v as [number, number, number] : null; };
+  // how fast a body went at its newest step: past-way-in.ts
+  return (n) => { const rec = ifRead(nodeRec(n), roamAt), soul = souls.get(rec.id), went = isBody({ ...rec, soul }) ? speed(n) : null; return soul || went ? { ...rec, ...(soul ? { soul } : {}), ...(went ? { speed: went } : {}) } : rec; };
 }
 
 /** #10286: what the bodies did with themselves over a decoded bundle (a nod, a wave, a sit; a run cut short), at each time a record
