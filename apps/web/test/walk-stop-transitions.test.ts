@@ -46,22 +46,21 @@ function arrival(stopAt:number,t0:number){
  return {track,kr};
 }
 /** Replay frames around the stop as take-replay gives them: walk weight, metres walked, the onset clock (restAge from the
- *  last full stride's eased-out tick), walking until the weight has left and idle after. `reach`: a hand actuator on the
- *  right hand from that many ticks after the rest. */
-function frames(id:string,stopAt:number,to=40,reach?:number){
+ *  last full stride's eased-out tick), walking until the weight has left and idle after. */
+function frames(id:string,stopAt:number,to=40){
  const {track,kr}=arrival(stopAt,40),seg=gaitSegments([{track,offset:0}],DT);
  const xAt=(k:number)=>{const i=track.findIndex(s=>s[0]>k);if(i<0)return track.at(-1)![1]/POS_Q;const a=track[i-1],b=track[i];return (a[1]+(b[1]-a[1])*(k-a[0])/(b[0]-a[0]))/POS_Q;};
  const out:{k:number;f:SampledHuman}[]=[];
  for(let k=kr-30;k<=kr+to;k++){
   const x=xAt(k),w=walkWeightAt(seg,k,DT),full=lastFullStride(seg,0,k,DT),e=full===null?null:easedOut(seg,full,k,DT);
-  const restAge=full===null?30+k*DT:Math.max(0,k-(e??k))*DT,at:[number,number,number]=[x+.5,1.14,.2];
-  const r=reach!==undefined&&k>=kr+reach?{activity:'operate',hands:{right:at},handActuator:{target:'tap',at,startTick:kr+reach},handActuatorTime:k*DT}:{activity:w>.02&&k<kr?'walk':'idle'};
+  const restAge=full===null?30+k*DT:Math.max(0,k-(e??k))*DT;
+  const r={activity:w>.02&&k<kr?'walk':'idle'};
   out.push({k,f:{id,p:[x,0,0],yaw:0,walk:w,walkDist:x,restAge,speed:Math.abs(xAt(k+3)-xAt(k-3))/(6*DT),...r}});
  }
  return {out,kr};
 }
-async function measure(id:string,stopAt:number,to=40,reach?:number){
- const v=await views(),{out,kr}=frames(id,stopAt,to,reach);
+async function measure(id:string,stopAt:number,to=40){
+ const v=await views(),{out,kr}=frames(id,stopAt,to);
  const rows=out.map(({k,f})=>{v.setFrame([f],k*DT);v.render(1);const b=v.bones(id)[id] as unknown as {arms:{palm:number[]}[];feet:number[][];variety:number};return {k,x:f.p[0],w:f.walk,variety:b.variety,palms:b.arms.map(a=>a.palm),feet:b.feet};});
  let palm=0,at=0,slide=0,standSlide=0;
  for(let i=1;i<rows.length;i++){const a=rows[i-1],b=rows[i];
@@ -90,13 +89,4 @@ test('a stop inside a fold-arms window: the walk eases out first, then the arms 
   assert.ok(r.standSlide<1e-3,`the feet stay put while the arms fold (standing slide ${r.standSlide.toFixed(4)} m per tick)`);
   if(process.env.M04_DEBUG)console.log('fold stop',i,'palm',r.palm.toFixed(3),'@',r.at,'stand slide',r.standSlide.toFixed(4));}
  assert.ok(worst<=.08,`palm step ${worst.toFixed(3)}`);
-});
-
-test('a reach out of folded arms right after a stop: the arms unfold over the reach, the feet stay in the Idle stance',async()=>{
- const id=idWith(true,5.5,12),{rows,palm,standSlide}=await measure(id,6,80,45);
- const feet=rows.at(-1)!.feet.map(f=>[f[0]-rows.at(-1)!.x,f[2]]);
- if(process.env.M04_DEBUG)console.log('reach palm',palm.toFixed(3),'stand slide',standSlide.toFixed(4),'feet',JSON.stringify(feet));
- assert.ok(rows.find(r=>r.k===rows[0].k+30+45)!.variety>.5,'folded arms are playing when the reach starts');
- assert.ok(standSlide<1e-3,`no foot moves while she stands, folds and reaches (${standSlide.toFixed(4)} m per tick)`);
- assert.ok(palm<=.08,`palm step ${palm.toFixed(3)} m per 50 ms from 1.5 s before the stop to 2 s after the reach`);
 });
