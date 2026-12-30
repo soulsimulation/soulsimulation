@@ -43,6 +43,8 @@ export type ViewsIn = {
 
 export const BUILT_MIN = 2, BUILT_MOST = 3, BUILT_CELL = 12;
 export const AREA_CELL = 30, AREA_MIN = 3, AERIAL_LOW = 20, AERIAL_HIGH = 60, AERIAL_DOWN = 40, SUN_CLEAR = 25, PERSON = 1.75;
+/** #12060: small bodies (up to SMALL m, floating heads) are looked down at less steeply, or only their crowns show. */
+const SMALL = 1, SMALL_DOWN = 25;
 /** Between these daylights the light is low: a view with the sun to its side is chosen (golden skylines). */
 export const LOW_LIGHT: readonly [number, number] = [.2, .5];
 const DEG = Math.PI / 180, DIRS = 16;
@@ -101,9 +103,9 @@ export function clusters(bodies: readonly { p: readonly number[] }[], min = AREA
 const sideLight = (vx: number, vz: number, sun: readonly number[] | null) => { if (!sun) return 0; const l = Math.hypot(vx, vz) || 1, s = Math.hypot(sun[0], sun[2]); return s < 1e-6 ? 0 : 1 - Math.abs((vx * sun[0] + vz * sun[2]) / (l * s)); };
 
 /** #12020: where most of a cluster stand: the tightest two thirds of its Souls, AREA_MIN at least. One who is off on their own does not
- *  send the camera up and away from the others. Its cell stays the cluster's: the view keeps its id. */
-export function most(cl: Cluster, bodies: readonly { p: readonly number[] }[]): Cluster {
-  const of = bodies.map(b => b.p).filter(p => off(p, cl.c) <= cl.r + 1e-6), k = Math.max(AREA_MIN, Math.ceil(of.length * 2 / 3)); if (of.length <= k) return cl;
+ *  send the camera up and away from the others. Its cell stays the cluster's: the view keeps its id. `few`: AREA_MIN of them, the closest together. */
+export function most(cl: Cluster, bodies: readonly { p: readonly number[] }[], few = false): Cluster {
+  const of = bodies.map(b => b.p).filter(p => off(p, cl.c) <= cl.r + 1e-6), k = few ? AREA_MIN : Math.max(AREA_MIN, Math.ceil(of.length * 2 / 3)); if (of.length <= k) return cl;
   // (looked for from two dozen of them at most: the views are remade once a second)
   const step = Math.ceil(of.length / 24), at = of.filter((_, i) => i % step === 0).map(p => ({ p, d: of.map(q => off(q, p)).sort((x, y) => x - y)[k - 1] })).reduce((a, x) => x.d < a.d ? x : a).p;
   return { ...round([...of].sort((x, y) => off(x, at) - off(y, at)).slice(0, k)), cell: cl.cell, n: cl.n };
@@ -111,9 +113,12 @@ export function most(cl: Cluster, bodies: readonly { p: readonly number[] }[]): 
 
 /** An aerial over a cluster: the eye AERIAL_LOW to AERIAL_HIGH up, just high enough to have all of it in the picture (#12020), about AERIAL_DOWN below
  *  level, from the side with the lowest skyline and deepest background (the rose) whose moves keep the sun out of the
- *  lens; with the light low, the side with the sun across the view. Null when no side keeps the sun out. */
-export function aerial(cl: Cluster, daylight: number | null, sun: readonly number[] | null, backdrop?: Backdrop | null, least = AERIAL_LOW): FoundView | null {
-  const h = Math.min(AERIAL_HIGH, Math.max(least, 1.5 * (cl.r + 3))), flat = h / Math.tan(AERIAL_DOWN * DEG);
+ *  lens; with the light low, the side with the sun across the view. Null when no side keeps the sun out. `tall`: how high
+ *  its tallest body is: around small ones there is less room, and the eye stands lower and nearer (#12060). */
+export function aerial(cl: Cluster, daylight: number | null, sun: readonly number[] | null, backdrop?: Backdrop | null, tall = PERSON): FoundView | null {
+  const size = Math.min(1, tall / PERSON), small = tall <= SMALL, up = Math.min(AERIAL_HIGH, Math.max(AERIAL_LOW * size, 1.5 * (cl.r + 3 * (small ? size : 1)))), flat = up / Math.tan(AERIAL_DOWN * DEG);
+  // (as far away on the ground, lower: nearer to them, and still all of them in the picture)
+  const h = small ? flat * Math.tan(SMALL_DOWN * DEG) : up;
   const target: [number, number, number] = [cl.c[0], cl.c[1] + 1, cl.c[2]];
   const low = daylight !== null && daylight >= LOW_LIGHT[0] && daylight < LOW_LIGHT[1], rose = [0, 0, 0];
   let best: FoundView | null = null, bestScore = -Infinity;
@@ -258,8 +263,10 @@ export function viewsFor(i: ViewsIn): FoundView[] {
   // (#10979: `cl` itself where its middle holds something; else the Souls of it who are together)
   for (const cl of clusters(i.bodies).flatMap(c => gathered(c, i.bodies, i.things))) {
     // (small ones are looked at from lower down)
-    const near = most(cl, i.bodies), tall = Math.max(...i.bodies.filter(b => off(b.p, near.c) <= near.r + 1e-6).map(b => b.tall ?? PERSON), 0) || PERSON;
-    const a = aerial(near, i.daylight, i.sun, i.backdrop, AERIAL_LOW * Math.min(1, tall / PERSON)); if (a) out.push(a);
+    const tallest = (c: Cluster) => Math.max(...i.bodies.filter(b => off(b.p, c.c) <= c.r + 1e-6).map(b => b.tall ?? PERSON), 0) || PERSON;
+    // (of small ones who float apart, the few who are closest together: all of them would be specks)
+    const small = tallest(cl) <= SMALL, near = most(cl, i.bodies, small);
+    const a = aerial(near, i.daylight, i.sun, i.backdrop, tallest(near)); if (a) out.push(a);
   }
   return out;
 }
