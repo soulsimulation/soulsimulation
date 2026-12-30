@@ -323,6 +323,13 @@ fn on_beat(line: &Timeline, t: Micros) -> Micros {
     }
 }
 
+/// One µs less than a tick is long at `t`, µs; 0 where the line cannot say.
+fn tick_before(line: &Timeline, t: Micros) -> Micros {
+    let long = |k: i64| Some(line.tick_start(k + 1).ok()? - line.tick_start(k).ok()?);
+    let long = line.tick_of(t).ok().and_then(long);
+    long.map_or(0, |l| (l - 1).max(0))
+}
+
 /// How far ahead a dance's first beat may be, µs (0.134 T3).
 const BEAT_AHEAD: Micros = 2_000_000;
 
@@ -2993,8 +3000,15 @@ impl Activities {
                 .or_insert_with(|| first_beat(line, at));
             // A move that has ended is no longer the member's (#6481: a member of a shape waits for its own to end
             // before it takes its place again, `pending_places`).
+            let mut ended = BTreeSet::new();
             if let Some(l) = self.live.get_mut(&activity) {
-                l.moves.retain(|_, n| moves.record(*n).is_some());
+                l.moves.retain(|body, n| {
+                    let runs = moves.record(*n).is_some();
+                    if !runs {
+                        ended.insert(*body);
+                    }
+                    runs
+                });
             }
             let l = &self.live[&activity];
             let (kind, audience) = (&self.kinds[&l.kind], l.audience);
@@ -3002,7 +3016,10 @@ impl Activities {
             // partner waits for the next to join. Otherwise it is aimed at its own body.
             // #11547: a member of a role with a round makes the movement that starts on this beat or the next, once: one
             // still in a movement, or on its way to its place, leaves that start out, and nothing is put off.
-            let now_or_next = line.beat_of(on_beat(line, at)).ok();
+            // One whose movement just ended may start on a beat that passed less than a tick ago: a movement exactly as long
+            // as the beats to the next start ends on that beat, and the world sees it on the tick after.
+            let beat_from = |t: Micros| line.beat_of(on_beat(line, t)).ok();
+            let (now_or_next, just_past) = (beat_from(at), beat_from(at - tick_before(line, at)));
             let last = line.beat_of(at).map_or(i64::MIN, |k| k.saturating_add(1));
             let due_now: Vec<(Member, Name, Id, Option<i64>)> = l
                 .node
@@ -3022,7 +3039,8 @@ impl Activities {
                     let Some(round) = &role.round else {
                         return Some((m.clone(), role.mv.clone()?, target?, None));
                     };
-                    let (beat, nth) = round.next(now_or_next?)?;
+                    let from = if ended.contains(&m.body) { just_past } else { now_or_next };
+                    let (beat, nth) = round.next(from?)?;
                     let tried = self.tried.get(&(activity, m.body));
                     if beat > last || tried.is_some_and(|(b, _)| *b >= beat) {
                         return None;

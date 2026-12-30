@@ -47,6 +47,15 @@ fn wave() -> Move {
     mv
 }
 
+/// A bow of two seconds: four beats of the world.
+fn bow() -> Move {
+    let mut mv = clap();
+    mv.name = n("souls:bow");
+    let long: Micros = mv.phases.iter().map(|p| p.length).sum();
+    mv.phases.last_mut().expect("a phase").length += 2_000_000 - long;
+    mv
+}
+
 /// A clap as content's, half a second longer than the others: with one's own hands, so its entry names no point of another.
 fn clap() -> Move {
     let mut mv = hand_handshake();
@@ -124,7 +133,7 @@ impl World {
             &mut self.moves,
             &mut self.due,
             &mut self.mint,
-            &[handshake(), hold_hand(), wave(), clap()],
+            &[handshake(), hold_hand(), wave(), clap(), bow()],
             &Near,
             &Timeline::start(
                 Mapping::new(0, 0, 1, 1).expect("rate one"),
@@ -933,4 +942,20 @@ fn i11547_a_refused_start_is_left_out_and_told_once() {
     assert!(w.begin(2_000).is_empty());
     let (refused, _) = w.round(50_000, 20_500_000);
     assert_eq!(refused.len(), 2, "five starts refused in a row, told once to each");
+}
+
+/// #11547: a movement exactly as long as the beats to its next start is made at every start, also where each tick comes a
+/// little after the beat.
+#[test]
+fn i11547_a_movement_as_long_as_its_gap_misses_no_start() {
+    for late in [0, 20_000, 49_000] {
+        let mut w = in_a_round(2, 0x7d, &["souls:bow", "souls:bow"], &[0, 4]);
+        w.paired_up();
+        assert!(w.begin(2_000).is_empty());
+        let (refused, _) = w.round(50_000 + late, 20_500_000);
+        assert!(refused.is_empty(), "{refused:?}");
+        let starts: Vec<u64> = w.begun_moves().iter().step_by(2).map(|m| m.3).collect();
+        let every: Vec<u64> = (1..=10).map(|i| i * 2_000_000).collect();
+        assert_eq!(starts, every, "{late} µs late");
+    }
 }
