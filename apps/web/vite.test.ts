@@ -172,7 +172,7 @@ test('what the page reads of an entry is the same in the build\'s copy of it', (
   const readers: Record<string, (e: Entry) => unknown> = { drawn, strikes: (e) => strikesOf(e as never), front: (e) => thingFront(e as never, 0), ride: (e) => rideFacts(e as never),
     turning: (e) => { const t = turningParts(e as never); return t && { ...t, parts: [...t.parts] }; },
     drive: (e) => typeof e.vehicle?.drive === 'string', moved: (e) => movedLook(e.kind, new TextEncoder().encode(JSON.stringify(e))).size_mm, grips: (e) => points(e, 'grip'), contacts: (e) => points(e, 'contact'), outlets: (e) => points(e, 'outlet'),
-    reads: (e) => Object.keys(e.points ?? {}).map((contact) => readsAt({ name: 'souls:look@1', contact }, () => new TextEncoder().encode(JSON.stringify(e)), propOf)).filter(Boolean).length > 0 };
+    reads: (e) => Object.keys(e.points ?? {}).map((contact) => readsAt({ name: 'souls:look@1', contact }, () => JSON.parse(JSON.stringify(e)), propOf)).filter(Boolean).length > 0 };
   const looks = JSON.parse(emitted.get('kind-looks.json')!) as Record<string, Entry>, lost: Record<string, string[]> = {};
   for (const f of read) { const e = JSON.parse(readFileSync(f, 'utf8')) as Entry, copy = looks[e.kind]; if (!copy) continue;
     for (const [name, ask] of Object.entries(readers)) if (JSON.stringify(ask(e)) !== JSON.stringify(ask(copy))) (lost[name] ??= []).push(e.kind); }
