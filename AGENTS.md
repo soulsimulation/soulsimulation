@@ -10,7 +10,7 @@ This repository is `soulsimulation/soulsimulation` (renamed from `soulsimulation
 Souls, the engine and web app behind soul.game: persistent worlds, Souls driven by their owners' own agents at the
 edge, and god mode for world creators. The engine is `v2/` (`worldd`, `gatewayd`, `directoryd`); the site is the
 launcher (`tools/world-launcher`). `mars/` still holds the page's renderer (its invariants:
-[mars/AGENTS.md](mars/AGENTS.md)); `apps/server` and `packages/engine-mars` are the old engine, leaving. **Code wins
+[mars/AGENTS.md](mars/AGENTS.md)). The old engine is gone from the tree. **Code wins
 over docs**; fix a doc you find wrong. Start at [docs/README.md](docs/README.md). Checkout placement and recovery:
 [workspace relocation](docs/process/workspace-relocation.md).
 
