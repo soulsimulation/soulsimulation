@@ -86,8 +86,8 @@ const trace=(cast:boolean,landmarks:Landmark[],mine?:ReadonlySet<string>)=>{
 test('#6508 A5: no set, an empty set and a set with no body here give exactly main\'s choices for the same seed', () => {
   // (#12191: recorded anew in Broadcast's own mode: the dance and the game are one choice each by the world's word, and an act rests as long as it was shown)
   // (#10945: in Broadcast's own mode a short look elsewhere after forty seconds with the same Souls)
-  const main:[boolean,Landmark[],string][]=[[false,L,'0ea899306943'],[false,[],'feabb5538b35'],[true,L,'72adbc40debb'],[true,[],'fd2ff0a36a10']];
+  const main:[boolean,Landmark[],string][]=[[false,L,'0ea899306943'],[false,[],'feabb5538b35'],[true,L,'af6560ad8343'],[true,[],'ce91b0d4eef4']];
   for(const [cast,l,want] of main)for(const mine of [undefined,new Set<string>(),new Set(['elsewhere'])])
     assert.equal(trace(cast,l,mine),want,`cast ${cast}, ${l.length} views, mine ${mine?`{${[...mine]}}`:'absent'}`);
-  assert.notEqual(trace(true,L,new Set(['c'])),'72adbc40debb','a Soul of mine here changes them');
+  assert.notEqual(trace(true,L,new Set(['c'])),'af6560ad8343','a Soul of mine here changes them');
 });

@@ -624,8 +624,9 @@ export class WorldDirector {
     // comes back into the draw is the ride already shown, not a fresh event that takes the camera from Souls together)
     for (const c of all) if (EVENT.test(c.key)) { const e = this.eventSeen.get(c.key); if (!e || now - e[1] > 5) this.eventSeen.set(c.key, [now, now]); else e[1] = now; }
     this.together = this.togetherOn(now, all);
+    if (this.cast) this.restActs(input, all);
     const offered = [...all];
-    if (this.cast) { this.share(input, all); this.restActs(input, all); }
+    if (this.cast) this.share(input, all);
     this.quietThere = this.cast && offered.some(c => this.silent(input, c));
     for (const [id, until] of this.hushed) if (until <= now) this.hushed.delete(id);
     // (one of the silent refused is all of them left: the next at the same table is no other scene)
@@ -754,11 +755,11 @@ export class WorldDirector {
     this.since = input.now - MAX_HOLD; this.rememberTalk();
   }
   /** #12191 (`cast` only): Souls together, whatever they do, are left after ACT_HOLD s on screen and then rest for as long as they were shown: never
-   *  more than half the time, while anybody else is at something (a ride has its own share). */
+   *  more than half the time, while anybody else is at something or talks (a ride has its own share; for who only walks by a talk is not left, #5708). */
   private restActs(input: DirectorInput, all: SubjectChoice[]) {
     if (this.stories) return;
     const now = input.now, cur = this.current, on = cur?.kind === 'subjects' && cur.tier === 1 ? cur.key : null;
-    if (this.actOn && this.actOn.key !== on) { this.rested.set(this.actOn.key, now + now - this.actOn.from); this.actOn = null; }
+    if (this.actOn && this.actOn.key !== on) { this.rested.set(this.actOn.key, now + Math.min(ACT_HOLD, now - this.actOn.from)); this.actOn = null; }
     if (on) this.actOn ??= { key: on, from: now };
     for (const [k, until] of this.rested) if (until <= now || k === on) this.rested.delete(k);
     const out = (c: SubjectChoice) => this.rested.has(c.key) || c.key === on && now - this.actOn!.from >= ACT_HOLD, of = new Set(all.filter(out).flatMap(c => c.members));
