@@ -1367,6 +1367,16 @@ impl Ladder {
         self.step_out(runner, town, (who, order, speed), goal, &taken, |_| true)
     }
 
+    /// Whether `who` stands in the room of anybody [`Ladder::step_back`] would step it out of.
+    pub fn in_a_room(&self, runner: &Runner, who: Id) -> bool {
+        let Some(at) = runner.controller.body(who).map(|b| b.pose.position) else {
+            return false;
+        };
+        let size = size_of(runner, who);
+        (self.rooms_about(runner, who, None, 0).iter())
+            .any(|&(p, s)| len(p, at) < size.apart_mm(s) * 1000)
+    }
+
     /// Who fills the ground within `within` of `about` (a point in `who`'s node's frame) for `who` (#9248): none where
     /// nobody is, or it has a place there with both bodies' room, of those a walk of it may end at and has a way to
     /// ([`Town::walk_spot`]), looked for all round the point and not from where it stands. Else those whose room

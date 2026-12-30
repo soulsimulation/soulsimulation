@@ -47,7 +47,7 @@ test('a run within the limits passes, and its missed bars are listed as missed',
   assert.equal(r.missed.length, 8);
   assert.match(page(r, { commit: 'b'.repeat(40) }), /Bars not met: 8/);
   assert.equal(r.rows.length, 4);
-  assert.ok(r.rows.every((row) => row.length === 9 && row[4].endsWith('✗')));
+  assert.ok(r.rows.every((row) => row.length === 10 && row[4].endsWith('✗')));
 });
 
 test('one figure over its limit, a bar met or not, is a fault that names the scene and the bar', () => {
@@ -64,7 +64,7 @@ test('a missing scene, a missing bar, a figure that is no number, other seeds, a
   const without = report(3); without.scenes = without.scenes.filter((s) => s.scene !== 'gather-50');
   assert.match(check(without, limits).faults[0], /gather-50: the scene is missing/);
   const noBar = report(3); noBar.scenes[0].bars.pop();
-  assert.match(check(noBar, limits).faults[0], /mingle-24 bar 8: no figure/);
+  assert.match(check(noBar, limits).faults[0], /mingle-24 bar 9: no figure/);
   const nan = report(3); bar(nan, 'event-60', 5).figures = [null];
   assert.match(check(nan, limits).faults[0], /event-60 bar 5: no figure/);
   const seeds = report(3); seeds.scenes[1].seeds = 1;
@@ -129,5 +129,7 @@ test('the committed limits hold every scene the gate runs and every bar', () => 
   assert.deepEqual(parts[0], [0, seeds]);
   assert.equal(bars[1].seeds, bars[4].seeds);
   assert.deepEqual(parts.flatMap(([from, n]) => Array.from({ length: n }, (_, i) => from + i)), Array.from({ length: bars[4].seeds }, (_, i) => i));
+  assert.equal(bars[9].seeds, bars[4].seeds, 'both bars of bodies too close at rest are read from the same runs');
+  for (const s of Object.values(kept.scenes)) assert.deepEqual(s.bars[9].limit, [0], 'nobody stays inside another');
   assert.deepEqual([...sh.match(/gate \. 0 3 CROWD_GATE_SCENES=(\S+)/)[1].split(','), 'event-60'].sort(), Object.keys(kept.scenes).sort());
 });
