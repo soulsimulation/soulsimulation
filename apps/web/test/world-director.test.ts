@@ -882,3 +882,16 @@ test('#12035: while an act goes on, to begin something calls the camera, to stop
     const two = run(t => [...eats(1), body('w', 80, 0, t % 12 < 1.5 ? 'touch' : 'idle')]), cuts = two.slice(400).filter((k, i, a) => i && k !== a[i - 1]).length / (two.length - 400) * 240; assert.ok(cuts <= 5, `${seed}: ${cuts} times a minute to and fro`);
   }
 });
+
+test('#12035: no picture of the same long act stands on screen for more than about 25 s, whoever in it is meant and whatever the page finds', () => {
+  // the page: `sides`: a turn brings a cut; without, only a view or somebody outside the picture does (two who juggle side by side are in one picture)
+  for (const sides of [true, false]) for (const n of [1, 2]) for (const seed of [1, 2, 3]) {
+    const d = new WorldDirector(seed, { cast: true }); let shown = '', turns = 0, cut = 0, most = 0, soul = 0, all = 0;
+    for (let t = 0; t < 600; t += .25) {
+      const c = d.choose({ bodies: Array.from({ length: n }, (_, i) => ({ ...body('j' + i, i * 2, 0, 'juggle'), acts: true })), speaking: new Map(), now: t, landmarks: L, daylight: .8 }), on = c?.kind === 'subjects' ? 'them' : c?.key ?? '';
+      if (on !== shown || sides && d.turns > turns) { d.noteCut(t); cut = t; } shown = on; turns = d.turns;
+      if (t > 60) { all++; if (on === 'them') { soul++; most = Math.max(most, t - cut); } }
+    }
+    assert.ok(most <= 26, `${sides} ${n} ${seed}: ${most} s`); assert.ok(soul / all >= .7, `${sides} ${n} ${seed}: only ${soul / all} of the time them`);
+  }
+});

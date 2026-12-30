@@ -650,6 +650,7 @@ export class WorldDirector {
     const begun = this.newer(input, settled, offered), long = !begun.length && this.stoodLong(input, settled), over = begun.length || long ? this.goesOver(input, begun.length ? begun : offered, settled as SubjectChoice) : null, same = long && !over && !this.breath && this.sameFor(settled as SubjectChoice, input) > 0;
     // (#12035: nobody else is at anything: from another side, which begins its time on screen anew; the short look that is due now and then stays)
     if (same) { this.turns++; this.turnedAt = this.since = this.lastCut = now; }
+    if (!over && !same && !begun.length) this.still(input, settled);
     const choice = over ?? this.breathe({ ...input, landmarks: input.landmarks.length || this.breath?.look ? input.landmarks : views }, offered) ?? settled;
     if (choice) this.soulFirst = false;
     // (#10945: any town view whoever is at work is left for, with only silence besides, is a short one)
@@ -975,6 +976,14 @@ export class WorldDirector {
       return b?.acts && !b.carries && m ? input.now - Math.max(m.seen, m.changed, input.speaking.get(id)?.at ?? -Infinity) : 0;
     }));
   }
+  /** #12035: the picture of an act with nothing new to it has stood on screen for MAX_HOLD s, whatever was chosen since (somebody who is in it already
+   *  changes nothing): from another side, and when the page finds none, a short look elsewhere. */
+  private still(input: DirectorInput, c: DirectorChoice | null) {
+    const now = input.now; if (c?.kind !== 'subjects' || c.key !== this.current?.key || this.breath || this.screenCut === -Infinity || now - this.screenCut < MAX_HOLD || this.sameFor(c, input) <= 0) return;
+    if (this.stillFor !== this.screenCut) { if (now - this.since >= .5) { this.stillFor = this.screenCut; this.turns++; this.turnedAt = now; } }
+    else if (now - this.turnedAt >= 1.5) { this.lastCut = this.screenCut; this.viewOn = -Infinity; this.breath = { from: c.key, of: c.members, view: null, look: true }; } // (a turn that never came to the screen was no cut; and this look need not wait for VIEW_AGAIN)
+  }
+  private stillFor = -Infinity;
   /** Who has just begun something while nothing new comes to the act on screen: the camera goes to them as soon as it may cut, but not back at once to
    *  one it has just left. (To stop, walk or sit down is no beginning.) */
   private newer(input: DirectorInput, c: DirectorChoice | null, offered: readonly SubjectChoice[]): SubjectChoice[] {
