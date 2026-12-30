@@ -561,7 +561,7 @@ fn i12038_what_was_asked_before_an_older_build_went_on_is_forgotten() {
         .expect("one on its way");
     let away = Vec3::new(circle_at().x + 6_000_000, 0, circle_at().z);
     let walk = intent_bytes(*who, 1, "eden:walk", Some(ground()), point(away));
-    let walk = arrive(&run, 100, walk);
+    let walk = arrive(&run, 200, walk);
     run_to(&run, 600);
     assert_eq!(ended(&walk).1, Ok(()));
     let bytes = run.store.0.lock().unwrap().bytes.clone();

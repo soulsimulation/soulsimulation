@@ -408,7 +408,7 @@ const OPENED: u64 = 8;
 const ASKS: u64 = 9;
 /// While anybody is asked or on their way the log says so again within this, µs: a look each tick, a step of a
 /// metre or two. Asks older than this at the log's end are of a build that knew the field before one that did not.
-const ASKS_OLD: Micros = 10_000_000;
+const ASKS_OLD: Micros = 5_000_000;
 
 pub enum Event {
     /// An intent's bytes as they came off the gateway's socket: taken at the start of the next tick.
