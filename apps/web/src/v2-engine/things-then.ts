@@ -20,6 +20,7 @@ import { CreatorKinds, liveKinds } from './creator-kinds.ts';
 import { layerId } from './entity-id.ts';
 import type { Made, PastThings } from './history-feed.ts';
 import { kindEntry } from './kind-entries.ts';
+import { isLaid } from './laid-planks.ts';
 import { isFrame, layerDraws } from './layer-draws.ts';
 import type { Seeked } from './history-worker.ts';
 import type { NativePose, RecordedCarry } from './recorded-carry.ts';
@@ -162,7 +163,9 @@ export function picturesOf(ids: ReadonlySet<string>, then: Nodes, now: Nodes, mo
       if (n.defines) { if (kinds.has(plain(n.defines))) defines.push(n); } else if (nodes === now && n.origin && !n.origin.includes('/') && kinds.has(plain(n.kind)) && model.entities.has(n.origin)) like.set(plain(n.kind), n);
     }
     if (shapeOf) for (const kind of new Set([...made].map((id) => then.get(id)!.kind))) if (!defines.some((n) => plain(n.defines!) === plain(kind) && n.entry?.length)) { const d = shapeOf(kind) as NodeRec | null; if (d) defines.push(d); }
-    reader.apply([...defines, ...like.values(), ...[...frames, ...made].flatMap((id) => { const n = then.get(id); return n ? as(n) : []; })] as never, []);
+    // #11518: a deck laid along a line is drawn as its planks (#11070), which are the floor the world laid under it then
+    const floors = [...then.values()].filter((n) => n.parent !== null && made.has(n.parent) && isLaid(n as never)).map((n) => n.id);
+    reader.apply([...defines, ...like.values(), ...[...frames, ...made, ...floors].flatMap((id) => { const n = then.get(id); return n ? as(n) : []; })] as never, []);
     const d = reader.next({ seq: 0, model: { entities: new Map([...like.values()].map((n) => [n.origin!, model.entities.get(n.origin!)!])), defs: { has: () => false }, resolvedDef: (ref: string) => model.resolvedDef(ref) } } as never, 0, undefined, made);
     const defs = new Map(((d?.diff.defs ?? []) as StoredDef[]).map((x) => [x.ref, x]));
     for (const e of (d?.diff.upserts ?? []) as Entity[]) out.set(e.id, { e, defs: defs.has(e.def) ? [defs.get(e.def)!] : [] });
