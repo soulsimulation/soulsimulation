@@ -5,8 +5,10 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { WorldModel } from '@souls/world-compiler';
 import { faceShows, forgetText, wordsOf, type Slide } from '../gen-mesh/kits/slide.ts';
-import { forgetLaid, piecesOf, watchLaid } from '../gen-mesh/kits/laid.ts';
-import { CreatorKinds, entityId } from './creator-kinds.ts';
+import * as THREE from 'three';
+import { forgetLaid, laidThen, piecesOf, watchLaid } from '../gen-mesh/kits/laid.ts';
+import { laidGroup } from '../gen-mesh/kits/laid.mesh.ts';
+import { CreatorKinds, entityId, laidOf } from './creator-kinds.ts';
 import { ThingsPast, type PastWindow, type ThenHost } from './things-then.ts';
 
 const read = (f: string) => JSON.parse(readFileSync(new URL(f, import.meta.url), 'utf8'));
@@ -85,6 +87,17 @@ test('pieces lie where they lay, and a move of then goes its way', (t) => {
   p.at(1e6); assert.deepEqual(cells(), [[12, 1, null], [52, 9, null]]);
   p.at(6e6); assert.deepEqual(cells().sort((a, b) => a[0]! - b[0]!), [[28, 1, 12], [52, 9, null]], 'from e2 to e4');
   p.at(null); assert.deepEqual([cells(), drawn], [today, 3]);
+});
+
+test('a picture made in the very frame of a move has each piece where it lay, and none that was taken', (t) => {
+  t.after(() => laidThen());
+  const l = laidOf(read('../../../../content/kinds/games/chess_table.json'))!.laid;
+  const ctx = { materials: { get: () => new THREE.MeshStandardMaterial(), colorOf: () => '#ffffff' }, tint: (_k: string | undefined, d: string) => d } as never;
+  const lies = (rows: [number, number][]) => { laidThen(new Map([[CHESS, rows.map(([cell, value]) => ({ cell, value }))]]));
+    return laidGroup(CHESS, l, ctx, false).children.map((o) => [o.userData.cell, ...o.position.toArray().map((x) => Math.round(x * 1000))]); };
+  const before = lies([[12, 1], [35, 9]]), after = lies([[35, 1]]);
+  assert.equal(before.length, 2);
+  assert.deepEqual(after, before.filter(([cell]) => cell === 35), 'the one that took it stands in its cell, alone');
 });
 
 test('a display that follows a board shows the board of then; one that shows words of its own is left alone', () => {

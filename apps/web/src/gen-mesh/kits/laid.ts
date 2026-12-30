@@ -72,6 +72,8 @@ export function laidThen(rows: ReadonlyMap<string, readonly LaidRow[]> = new Map
 }
 /** The thing is no longer in the page's world. */
 export function forgetLaid(entity: string): void { held.delete(entity); views.get(entity)?.dispose(); views.delete(entity); }
+/** The page left the world: nothing of then is kept for the next one. */
+export function forgetLaidThen(): void { then = new Map(); }
 /** For checks: what is held for a thing. */
 export const laidHeld = (entity: string): readonly LaidRow[] => (held.get(entity) ?? []).filter((p) => p.gone === undefined).map(({ cell, value }) => ({ cell, value }));
 

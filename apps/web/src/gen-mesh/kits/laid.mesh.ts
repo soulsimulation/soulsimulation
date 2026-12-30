@@ -5,7 +5,7 @@ import type { MeshCtx } from '../registry.ts';
 import { piecesOf, watchLaid, pieceAt, SLIDE_MS, type Laid, type Piece } from './laid.ts';
 
 /** The group of `entity`'s pieces, kept as the world has them while it is drawn. `live` false (a preview, a recorded
- *  capture): as they are now, once. */
+ *  capture): once, each where its way ends. */
 export function laidGroup(entity: string, l: Laid, ctx: Pick<MeshCtx, 'materials' | 'tint'>, live = true): THREE.Group {
   const root = new THREE.Group(), made = new Map<string, THREE.Object3D | null>(), drawn = new Map<Piece, THREE.Object3D>();
   root.name = 'laid';
@@ -20,7 +20,7 @@ export function laidGroup(entity: string, l: Laid, ctx: Pick<MeshCtx, 'materials
   let frame = 0;
   const draw = () => {
     frame = 0;
-    const now = performance.now(), pieces = piecesOf(entity);
+    const now = live ? performance.now() : Infinity, pieces = piecesOf(entity); // a picture is kept: no piece on its way, none that was taken
     let moving = false;
     for (const [p, o] of drawn) if (!pieces.includes(p)) { root.remove(o); drawn.delete(p); }
     for (const p of pieces) {

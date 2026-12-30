@@ -33,6 +33,7 @@ import { nearHost, streamReadUrl } from './stream-cdn.ts';
 import { arrivalMark, arrivalOver } from '../arrival-marks.ts';
 import { earlyArrival } from '../early-arrival.ts';
 import { forgetAllText } from '../gen-mesh/kits/slide.ts';
+import { forgetLaidThen } from '../gen-mesh/kits/laid.ts';
 import { claimEarlyReader, replicaUrl, takeEarlyScene, v2Stream } from './early-stream.ts';
 import { pausesWhenHidden, watchHidden } from './hidden-pause.ts';
 import { lookClock } from './look-clock.ts';
@@ -203,7 +204,7 @@ export function useV2Souls(stream: string, worldId: string | undefined): Souls {
       const now = [st.takes, said, st.ticker, st.edge, st.streamNotice, lastSouls, lastEntities, st.kernel];
       if (now.some((x, i) => x !== shown[i])) { shown = now; force((n) => n + 1); }
     });
-    return () => { stopped = true; look.stop(); hearEdits(null); unwatchHidden?.(); setCarryPage(null); setHandStep(null); setFirstStep(null); setNativeBodyEntities(new Map()); bridge?.stop(); members?.stop(); setV2History(null); setBuildNodes(null); setBuildFound(null); releaseHeldKinds(); forgetAllText(); };
+    return () => { stopped = true; look.stop(); hearEdits(null); unwatchHidden?.(); setCarryPage(null); setHandStep(null); setFirstStep(null); setNativeBodyEntities(new Map()); bridge?.stop(); members?.stop(); setV2History(null); setBuildNodes(null); setBuildFound(null); releaseHeldKinds(); forgetAllText(); forgetLaidThen(); };
   }, [stream]);
   return s.current;
 }
