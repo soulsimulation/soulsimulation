@@ -4,7 +4,8 @@
   "Reviewed web bundle baseline for the release-gate step V3-bundle (tools/test-harness/bundle-budget/budget.mjs has the rules).",
   "Update ONLY as its own reviewed commit: node tools/test-harness/bundle-budget/budget.mjs --build --write (or --from <gate>/candidate/out/suite/bundle/current.json --write).",
   "The gate never writes this file. Sizes are of a plain `pnpm --filter @souls/web build`, as the gate builds it.",
-  "2026-10-22 (lane BUDGET): written from main 41a5b530e (live 3.62). Lane DEPS is removing the ~460 KB viem chunk (assets/toViemAccount-moo9TJem.js) in parallel; the integrator (STACK) re-runs --write as its own reviewed commit after DEPS merges, so the smaller sizes become the budget."
+  "2026-10-22 (lane BUDGET): written from main 41a5b530e (live 3.62). Lane DEPS is removing the ~460 KB viem chunk (assets/toViemAccount-moo9TJem.js) in parallel; the integrator (STACK) re-runs --write as its own reviewed commit after DEPS merges, so the smaller sizes become the budget.",
+  "2026-12-30: only the row assets/core-kit.js, measured at f5dd938dd: 252,078 to 277,347 bytes zipped (+10.0 % since 10 Dec). About 18 KB are five files of the kit that #10261 took out of the first load on purpose; the rest is new house parts and more detailed things. Nothing is in it twice. Every other row and the total stay as they were."
  ],
  "source": {
   "sha": "1e0d04484f32e11f9796a60a182cf97b0b84124c",
@@ -51,7 +52,7 @@
   "assets/compile.js": {"files":1,"bytes":72803,"gzip":25629},
   "assets/compose.js": {"files":1,"bytes":83182,"gzip":31034},
   "assets/contextView.js": {"files":1,"bytes":1929,"gzip":1048},
-  "assets/core-kit.js": {"files":1,"bytes":1596096,"gzip":252078},
+  "assets/core-kit.js": {"files":1,"bytes":1738515,"gzip":277347},
   "assets/creator-build.js": {"files":1,"bytes":55366,"gzip":16896},
   "assets/creator-socket.js": {"files":1,"bytes":14376,"gzip":5730},
   "assets/daylight.js": {"files":1,"bytes":27790,"gzip":10837},
