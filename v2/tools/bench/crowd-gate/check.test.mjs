@@ -122,11 +122,12 @@ test('the committed limits hold every scene the gate runs and every bar', () => 
   const kept = JSON.parse(readFileSync(here('limits.json'), 'utf8'));
   assert.deepEqual(Object.keys(kept.scenes).sort(), scenes.sort());
   for (const s of Object.values(kept.scenes)) assert.deepEqual(Object.keys(s.bars).map(Number), BARS);
-  // run.sh's parts run the seeds the one bar is counted over, the first part those its other bars are for, and what the
+  // run.sh's parts run the seeds two bars are counted over, the first part those its other bars are for, and what the
   // parts leave are the other scenes.
   const sh = readFileSync(here('run.sh'), 'utf8'), { seeds, bars } = kept.scenes['event-60'];
   const parts = [...sh.matchAll(/gate part-\d (\d+) (\d+) \$event/g)].map((m) => [Number(m[1]), Number(m[2])]);
   assert.deepEqual(parts[0], [0, seeds]);
+  assert.equal(bars[1].seeds, bars[4].seeds);
   assert.deepEqual(parts.flatMap(([from, n]) => Array.from({ length: n }, (_, i) => from + i)), Array.from({ length: bars[4].seeds }, (_, i) => i));
   assert.deepEqual([...sh.match(/gate \. 0 3 CROWD_GATE_SCENES=(\S+)/)[1].split(','), 'event-60'].sort(), Object.keys(kept.scenes).sort());
 });

@@ -1369,7 +1369,7 @@ fn way_len(
 
 /// The length, µm, of the way `body` walks to `to` on the node it stands on: from corner to corner, as a walker asks for
 /// them. None when it is refused one, or is not there after 200 (a hedge's lane has a few dozen).
-fn corners_len(town: &mut Town, size: Size, mut body: Body, to: Vec3) -> Option<i64> {
+fn corners_len(town: &mut Town, size: Size, mut body: sim::mover::Body, to: Vec3) -> Option<i64> {
     let mut len = 0;
     for _ in 0..200 {
         let [x, z] = town.view_for_size(size).ok()?.corner(&body, to).ok()?;
