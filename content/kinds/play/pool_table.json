@@ -5,7 +5,7 @@
   "state": { "racked": { "n": 28, "type": "bool", "default": true, "audience": { "rule": "everyone" } },
     "carry_crew": { "n": 29, "type": "int", "unit": "count", "default": 2, "audience": { "rule": "everyone" } },
     "shots": { "n": 30, "type": "int", "unit": "count", "default": 0, "min": 0, "max": 5, "audience": { "rule": "everyone" } },
-    "cues": { "n": 31, "type": "int", "unit": "count", "default": 2, "min": 0, "max": 2, "audience": { "rule": "everyone" } }
+    "cues": { "n": 31, "type": "int", "unit": "count", "default": 2, "min": 0, "max": 10, "audience": { "rule": "everyone" } }
   },
   "links": { "player": { "n": 1, "from": "body", "most": 2, "audience": { "rule": "everyone" } } },
   "points": {
