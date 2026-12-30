@@ -136,4 +136,6 @@ fn i11642_joined_parts_that_stand_into_each_other_are_placed_and_moved() {
     let got = live.edit(vec![live.loose(1, &leg, 0, 1000)]);
     println!("#11642: a leg through the rails: {got:?}");
     assert_eq!(got.reason, "edit.overlaps-thing", "{got:?}");
+    // Nor can it be meant so (#11654): nothing goes through a build.
+    assert!(!got.detail.contains("if meant so"), "{got:?}");
 }

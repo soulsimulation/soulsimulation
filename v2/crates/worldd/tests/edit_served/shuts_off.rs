@@ -9,6 +9,14 @@ use replica::world_model::show;
 impl Seats {
     /// `ops` checked and then sent: both take them, in the same words, which are given with the new things' ids.
     pub(super) fn says(&self, what: &str, ops: &[Op]) -> (String, BTreeMap<u64, Id>) {
+        let got = self.answers(what, ops, &[]);
+        assert_eq!(got.kind, 1, "{what}: {got:?}");
+        (got.detail, got.names)
+    }
+
+    /// What `ops` are answered, checked and sent alike, when those at `through` are said to be meant so.
+    fn answers(&self, what: &str, ops: &[Op], through: &[u64]) -> Got {
+        let through = through.iter().copied().collect();
         let send = |check: bool| {
             let mut link = connect_socket(&self.socket);
             let wait = Some(Duration::from_secs(60));
@@ -17,14 +25,13 @@ impl Seats {
             let bytes =
                 edit_batch_intent(&self.w, self.author.1, self.seq(), planned, ops.to_vec());
             let mut i = Intent::read(&bytes).unwrap();
-            i.parameters = replica::edit::wire::with_check(i.parameters, check);
+            let meant = replica::edit::wire::with_through(i.parameters, &through);
+            i.parameters = replica::edit::wire::with_check(meant, check);
             let bytes = encode(&i.to_value()).unwrap();
             let length = u32::try_from(bytes.len()).unwrap().to_be_bytes();
             link.write_all(&length).unwrap();
             link.write_all(&bytes).unwrap();
-            let got = socket_end(&mut link);
-            assert_eq!(got.kind, 1, "{what}, check {check}: {got:?}");
-            got
+            socket_end(&mut link)
         };
         let checked = send(true);
         assert!(checked.names.is_empty(), "a check writes nothing");
@@ -35,8 +42,10 @@ impl Seats {
         for id in sent.names.values() {
             said = said.replace(&format!(" {},", show(*id)), ",");
         }
-        assert_eq!(checked.detail, said, "{what}: the check says it too");
-        (sent.detail, sent.names)
+        let checked = (checked.kind, checked.reason, checked.detail);
+        let told = (sent.kind, sent.reason.clone(), said);
+        assert_eq!(checked, told, "{what}: the check says it too");
+        sent
     }
 
     fn removes(&self, what: &str, node: Id) {
@@ -143,6 +152,59 @@ fn i11342_a_wall_before_a_door_says_what_is_behind_it() {
     s.removes("that wall taken away", made[&1]);
     // The board taken away is not shut off.
     s.removes("the board taken away", board);
+}
+
+/// A wall put right through a doorway and what is on both sides of it (#11654): refused, unless the creator says that it is
+/// meant so. Then it stands there, the answer says that the doorway is shut, and with the wall where it says, nothing is.
+/// Taken away and undone, it stands there again, through what it stood through.
+#[test]
+fn i11654_what_is_put_through_a_doorway_on_purpose_stands_and_says_where_the_way_stays_open() {
+    let (text, chair) = seat_world();
+    let wall = "[0,0,900,100,0,0,2500]";
+    let text = with_thing(&text, "wall", "white_screen", [-20_000, 25_000], wall);
+    let s = Seats::of("i11654-door", &text, chair, clear_row(&text));
+    let _served = s.serve();
+    let up = s.im.nodes["building/floor-1"];
+    let h = s.im.tree.handle(s.im.nodes["wall"]).unwrap();
+    let n = s.im.tree.node(h).unwrap();
+    let (kind, fields) = (n.kind().clone(), n.fields().clone());
+    let put = |[x, z]: [i64; 2]| {
+        let at = Vec3::new(x * 1_000, UP, z * 1_000);
+        let (kind, fields) = (kind.clone(), fields.clone());
+        [place(1, kind, Ref::Node(up), at, on(up), fields)]
+    };
+    let there = put([2_800, 550]);
+    let got = s.answers("through the doorway", &there, &[]);
+    let refused = (got.kind, got.reason.as_str());
+    assert_eq!(refused, (2, "edit.overlaps-thing"), "{got:?}");
+    assert!(
+        got.detail.contains("if meant so, say \"through\""),
+        "{got:?}"
+    );
+    let got = s.answers("through the doorway, meant", &there, &[0]);
+    assert_eq!(got.kind, 1, "{got:?}");
+    assert!(got.detail.contains("the doorway of the room "), "{got:?}");
+    // Taken away, and that undone.
+    let made = got.names[&1];
+    let stood = where_is(&s.w, made);
+    s.removes("taken away", made);
+    let back = s.asks(&Asked::Undo);
+    assert_eq!((back.kind, back.left.len()), (1, 0), "{back:?}");
+    assert_eq!(where_is(&s.w, made), stood, "as it stood");
+    s.removes("and taken away again", made);
+    // Where it says.
+    let next = got.detail.split("; next: put it at (").nth(1);
+    let spot = next.and_then(|n| n.strip_suffix(") m, or leave it"));
+    let spot = spot.unwrap_or_else(|| panic!("a spot: {got:?}"));
+    let mm = |v: &str| (v.parse::<f64>().expect("metres") * 1_000.0).round() as i64;
+    let spot: Vec<i64> = spot.split(", ").map(mm).collect();
+    assert_eq!(spot[1] * 1_000, UP, "on the same floor");
+    let got = s.answers("where it says", &put([spot[0], spot[2]]), &[0]);
+    assert_eq!(
+        (got.kind, got.detail.as_str()),
+        (1, ""),
+        "{spot:?}: {got:?}"
+    );
 }
 
 /// Not only what stands in rooms: a boat lies 3 m off the shore, boarded from there. Others pulled up on the shore just

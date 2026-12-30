@@ -62,7 +62,7 @@ test('#11070: a laid bridge is drawn as its planks; again when the world lays th
 test('#11070: a bridge that has no floor is sent as it always was, and a creator\'s own kind that is walked is drawn', () => {
   const { k, draw } = page();
   k.apply([root, bridge()], []);
-  assert.deepEqual(draw().map((u) => Object.keys(u).sort()), [['def', 'id', 'in', 'shape']]);
+  assert.deepEqual(draw().map((u) => Object.keys(u).sort()), [['by', 'def', 'id', 'in', 'shape']]);
   const own = page(), entry = new TextEncoder().encode(JSON.stringify({ format: 'souls-entry/1', kind: 'way:planks', owner: 'thing', geometry: { bounds_mm: [2000, 500, 3000], deck: { width_mm: 3000 } } }));
   own.k.apply([root, { id: 'k.1', kind: 'souls:kind@1220ab', parent: 'r.1', ...still, defines: 'way:planks@1220cd', entry }, bridge('way:planks@1220cd'), laid()], []);
   const up = own.draw().find((u) => u.shape);

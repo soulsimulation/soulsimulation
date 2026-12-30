@@ -2,18 +2,22 @@
 // it, never the world, and gives it to anyone who asks (`POST /v1/account/now`, v2/crates/directoryd/src/accounts/now.rs),
 // signed in or not. Asked for the one Soul whose card is open, while it is open, and never in a look back.
 import { useEffect, useState } from 'react';
+import { eitherSignal } from '../either-signal.ts';
 import { v2MailboxPlace, whenVisible } from './owner-mailbox.ts';
 
 /** How often an open card asks again. */
 export const LINE_MS = 20_000;
+/** How long a read may take: a directory that takes it and never answers must not end the asking. */
+export const ANSWER_MS = 5_000;
 /** The directory's name of the Soul with this page's id (bridge.ts `soulIdOf`, the other way), or null. */
 export const grantOf = (id: string): string | null => /^s_[0-9a-f]{32}-\d+$/.test(id) ? `soul-${id.slice(2)}` : null;
 
 /** The Soul's line as the card reads it (soul-state.ts `readNow`: `at` in ms); null: it has none. Throws when the
  *  directory did not say. */
 export async function readLine(directory: string, grant: string, post: typeof fetch = fetch, signal?: AbortSignal): Promise<{ text: unknown; at: number } | null> {
+  const late = AbortSignal.timeout(ANSWER_MS);
   const r = await post(`${directory}/v1/account/now`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ souls: [grant] }),
-    signal, cache: 'no-store', credentials: 'omit', referrerPolicy: 'no-referrer' });
+    signal: signal ? eitherSignal(signal, late) : late, cache: 'no-store', credentials: 'omit', referrerPolicy: 'no-referrer' });
   if (!r.ok) throw Error(`now ${r.status}`);
   const line = (await r.json() as { now?: Record<string, { text?: unknown; at?: unknown }> } | null)?.now?.[grant];
   return line ? { text: line.text, at: Number(line.at) * 1000 } : null;

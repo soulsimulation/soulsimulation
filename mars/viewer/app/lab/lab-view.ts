@@ -27,7 +27,7 @@ import { labCameraDiagnostic } from './camera-observation.ts';
 import type { Runtime } from '../../engine/runtime/runtime.ts';
 import { LabSim } from './sim.ts';
 import { StaticScene } from './scene.ts';
-import { HumanViews } from '../engine-view/humans.ts';
+import { TickedHumans } from './ticked-humans.ts';
 import { ComponentViews } from '../engine-view/components.ts';
 import { FixtureViews } from '../engine-view/fixtures.ts';
 import { loadTemplates, type Template } from '../engine-view/people.ts';
@@ -50,7 +50,7 @@ export class LabView {
   readonly sleepMat = new SleepMatView();
   private css = new CSS2DRenderer();
   private orbit: OrbitControls;
-  readonly humans = new HumanViews();
+  readonly humans = new TickedHumans();
   readonly components = new ComponentViews();
   readonly fixtures = new FixtureViews();
   private hemi = new THREE.HemisphereLight('#dfefff', '#8a7355', 1.3);
@@ -72,7 +72,6 @@ export class LabView {
   private violationCount = -1;
   private routeTick = -1;
   private stairEpoch = -1;
-  private reach = (id: string, from: THREE.Vector3, out: THREE.Vector3) => this.components.nearestPoint(id, from, out);
   overlays = new Set<OverlayName>();
   /** The loaded people templates (the hook's take-replay check poses its own rigs from them). */
   templates: Template[] = [];
@@ -337,7 +336,7 @@ export class LabView {
     this.syncStairs();
     this.components.render(1);
     this.fixtures.render(this.sim.rt.time, 1);
-    this.humans.render(1, this.reach);
+    this.humans.render(1);
     this.components.attachHeld(this.humans);
     return this.humans;
   }
@@ -348,7 +347,7 @@ export class LabView {
     this.syncStairs();
     this.components.render(alpha);
     this.fixtures.render(this.sim.rt.time, alpha);
-    this.humans.render(alpha, this.reach);
+    this.humans.render(alpha);
     for(const e of Object.values(this.sim.rt.world.entities))if(e.body?.family==='floater')this.floaters.setPose(e.id,{p:e.pose.p,yaw:e.pose.yaw,pitch:e.pose.pitch??0,roll:e.pose.roll??0,state:{},activity:e.human?.activity??'idle',speed:e.human?.speed??0},this.sim.rt.tick,0.05);
     this.kin.update(this.sim.rt.tick,0.05);
     this.components.attachHeld(this.humans);

@@ -413,6 +413,73 @@ fn selects_body_slot(f: &Json, key: &str) -> bool {
         }))
 }
 
+/// Whether `node`, which goes by `entry`, has slot `name` of that entry for a body (#12050). A thing that borrows another
+/// kind's entry has only the places of its own ([`import_eden::body_slots_of`]): a fire in a bowl has none of a
+/// campfire's logs. Read from the places the world has (`slots`: a ride's are given it at the start), else from what the
+/// thing declares. True for any slot that is no body's, or whose entry gives it no point.
+fn has_place(
+    tree: &Tree,
+    kinds: &Json,
+    slots: &sim::slots::Slots,
+    (node, entry): (Id, &Json),
+    name: &str,
+) -> bool {
+    let all = entry.get("slots").and_then(Json::obj).unwrap_or(&[]);
+    let Some(i) = all.iter().position(|(n, _)| n == name) else {
+        return true;
+    };
+    if all[i].1.get("admits").and_then(Json::str) != Some("body")
+        || place_stand(entry, name).is_none()
+    {
+        return true;
+    }
+    let slot = i as u64 + 1;
+    slots.place_in(node, slot).is_some()
+        || crate::edit_places::entry_and_slots(tree, kinds, node)
+            .is_none_or(|(_, own)| own.iter().any(|s| s.slot == slot))
+}
+
+/// #12050: whether `form` of `entry` puts whoever asks into a place that `node` does not have ([`has_place`]): one the
+/// form names, or one the world chooses among the thing's own, none of which it has. Such a form can only be refused, so
+/// the thing does not offer it; its other forms stay.
+fn lacks_its_place(
+    tree: &Tree,
+    kinds: &Json,
+    slots: &sim::slots::Slots,
+    (node, entry): (Id, &Json),
+    form: &str,
+) -> bool {
+    let Some(f) = entry.get("forms").and_then(|f| f.get(form)) else {
+        return false;
+    };
+    let has = |name: &str| has_place(tree, kinds, slots, (node, entry), name);
+    let list = |key: &str| f.get(key).and_then(Json::arr).unwrap_or(&[]);
+    let sits = list("steps").iter().filter_map(|s| {
+        matches!(s.get("step").and_then(Json::str), Some("sit" | "lie")).then(|| s.get("slot"))?
+    });
+    let puts = list("effects").iter().filter_map(|e| {
+        let is = |key: &str, v: &str| e.get(key).and_then(Json::str) == Some(v);
+        (is("change", "reparent") && is("what", "actor")).then(|| e.get("into"))?
+    });
+    if sits.chain(puts).filter_map(Json::str).any(|n| !has(n)) {
+        return true;
+    }
+    let names = entry.get("slots").and_then(Json::obj).unwrap_or(&[]);
+    let takes = f.get("takes").and_then(Json::obj).unwrap_or(&[]);
+    takes.iter().any(|(key, take)| {
+        let mut may = (names.iter().zip(1u64..))
+            .filter(|((_, s), n)| {
+                s.get("admits").and_then(Json::str) == Some("body") && a_choice(take, names, *n)
+            })
+            .map(|((name, _), _)| name.as_str())
+            .peekable();
+        selects_body_slot(f, key)
+            && selects_thing_slot(take)
+            && may.peek().is_some()
+            && !may.any(has)
+    })
+}
+
 /// #11452: a place of `node` itself given as the thing and its number (`<id>/upper`, as the look lists it) is that place
 /// by its name from here on, in every slot argument of `form`: held in its own posture, one of the form's choices, free
 /// while one of its places is, as when the name alone is given. One of another thing stays ([`not_its_own`] refuses it
@@ -4635,6 +4702,7 @@ pub type Steered = (
 mod free_ground;
 mod leads;
 pub(crate) use leads::told as told_where;
+pub mod made_anew;
 mod membership;
 mod ways;
 
@@ -5661,6 +5729,18 @@ fn writes_on_a_body(tree: &Tree, node: Id, entry: &Json, form: &str) -> bool {
 
 /// How near a body stands to a thing to be within a form's reach of it, mm, beyond the thing's own half size.
 const NEAR_MM: i64 = 1_500;
+
+/// The distance [`Acts::offering`] gives a thing in the asker's own hand: before every other.
+pub(crate) const IN_HAND: i128 = -1;
+
+/// Whether the form `f` of an entry needs its own thing in the actor's hand (`held_by_actor`, naming no other thing).
+fn needs_itself_in_hand(f: &Json) -> bool {
+    f.get("needs").and_then(Json::arr).is_some_and(|needs| {
+        needs.iter().any(|n| {
+            n.get("need").and_then(Json::str) == Some("held_by_actor") && n.get("thing").is_none()
+        })
+    })
+}
 
 /// A node's place in the zone's frame, µm: its position from its slot's point ([`slot_at`]), carried up the tree
 /// through each parent's place, turns included.
@@ -7445,16 +7525,19 @@ impl Acts {
 
     /// The things of `tree` that offer `form` by the entry each goes by and `may` allows (not a body, not another's
     /// private thing), nearest the point `from` (in the root's frame) first, ties by id, each with its kind and its
-    /// distance squared, µm²: where a bare act word goes (#7290). One pass over the tree, each entry read once.
+    /// distance squared, µm²: where a bare act word goes (#7290). One pass over the tree, each entry read once. What
+    /// `body` has in its hand comes before all ([`IN_HAND`]) for a form that needs its thing there, as a cup's `sip`
+    /// does (#12045); for any other form it is passed over, so a bare `take` never means what is held already.
     pub(crate) fn offering(
         &self,
         tree: &Tree,
         form: &str,
-        from: Vec3,
+        (body, from): (Id, Vec3),
         may: &dyn Fn(Id) -> bool,
     ) -> Vec<(i128, Id, String)> {
         let root = tree.root();
-        let mut offers: BTreeMap<(String, String), bool> = BTreeMap::new();
+        // By entry and kind: whether it offers the form, and if so, whether the form needs its thing in the hand.
+        let mut offers: BTreeMap<(String, String), Option<bool>> = BTreeMap::new();
         let mut out = Vec::new();
         let mut stack = vec![root];
         while let Some(h) = stack.pop() {
@@ -7464,13 +7547,24 @@ impl Acts {
             let offered = match offers.get(&key) {
                 Some(o) => *o,
                 None => {
-                    let o = entry_in(&self.kinds, tree, &n)
-                        .is_some_and(|e| e.get("forms").and_then(|f| f.get(form)).is_some());
+                    let o = entry_in(&self.kinds, tree, &n).and_then(|e| {
+                        e.get("forms")
+                            .and_then(|f| f.get(form))
+                            .map(needs_itself_in_hand)
+                    });
                     offers.insert(key, o);
                     o
                 }
             };
-            if !offered || !may(n.id()) {
+            let Some(by_hand) = offered else { continue };
+            if !may(n.id()) {
+                continue;
+            }
+            // A hand is no slot of the body's own fields, so what is in it has no point in the root's frame.
+            if n.parent() == Some(body) {
+                if by_hand {
+                    out.push((IN_HAND, n.id(), plain(n.kind()).to_owned()));
+                }
                 continue;
             }
             let Some(at) = xform_to(tree, h, root)
@@ -7485,6 +7579,20 @@ impl Acts {
         }
         out.sort_by(|a, b| (a.0, a.1).cmp(&(b.0, b.1)));
         out
+    }
+
+    /// Whether `node` lacks the place its form `form` puts whoever asks into (#12050, [`lacks_its_place`]).
+    pub(crate) fn lacks_place(
+        &self,
+        tree: &Tree,
+        slots: &sim::slots::Slots,
+        node: Id,
+        form: &str,
+    ) -> bool {
+        tree.handle(node)
+            .and_then(|h| tree.node(h))
+            .and_then(|n| entry_in(&self.kinds, tree, &n))
+            .is_some_and(|e| lacks_its_place(tree, &self.kinds, slots, (node, &e), form))
     }
 
     /// A bare fixture sit or lie uses its actual entry's approach (a lie in a bed walks to it first, as its sleep does);
@@ -8803,6 +8911,21 @@ impl Acts {
             // #11180: an act with a word this version doesn't know is refused before anybody walks to it.
             if let Some(word) = newer::of_act(entry, form) {
                 first.get_or_insert(refusal(newer::REFUSED, newer::says(form, word)));
+                continue;
+            }
+            // #12050: nor is one offered that needs a place the thing does not have.
+            if bodies
+                .as_deref()
+                .is_some_and(|b| lacks_its_place(tree, &self.kinds, &b.slots, (*node, entry), form))
+            {
+                let shown = replica::world_model::show(*node);
+                first.get_or_insert(refusal(
+                    "form-not-offered",
+                    format!(
+                        "{shown} offers no {form}: it has no place of its own for that; next: choose a thing that has \
+                         one, then ask again"
+                    ),
+                ));
                 continue;
             }
             // What an act of a body's own kind writes on that body (its posture) is its own Soul's to say: refused by
@@ -10630,6 +10753,17 @@ impl Acts {
         });
     }
 
+    /// The name a timer of `form` has on `node`: the form's, in the namespace of the node's kind; none where the node's entry
+    /// has no such form.
+    fn timer_named(&self, tree: &Tree, node: Id, form: &str) -> Option<Name> {
+        let n = tree.handle(node).and_then(|h| tree.node(h))?;
+        let e = entry_as_written(&self.kinds, tree, &n)?;
+        e.get("forms").and_then(|fs| fs.get(form))?;
+        let kind = e.get("kind").and_then(Json::str);
+        let ns = kind.and_then(|k| k.split_once(':'));
+        Name::new(&format!("{}:{form}", ns.map_or("souls", |(ns, _)| ns)))
+    }
+
     /// The forms' timers the tree holds (#3991): each pending timer whose node's entry has the form it names goes on
     /// the due list, as [`Acts::out`] puts one there when it is written. The tree carries them over a restart (a
     /// deploy, a sleeping world woken, effects.md rule 15) and the due list did not, so a timer pending then never fired
@@ -10640,22 +10774,10 @@ impl Acts {
             if self.timers.contains_key(id) {
                 continue;
             }
-            let Some((ns, form)) = t.name.as_str().split_once(':') else {
+            let Some((_, form)) = t.name.as_str().split_once(':') else {
                 continue;
             };
-            let named = tree
-                .handle(t.node)
-                .and_then(|h| tree.node(h))
-                .and_then(|n| entry_in(&self.kinds, tree, &n))
-                .is_some_and(|e| {
-                    let kind = e
-                        .get("kind")
-                        .and_then(Json::str)
-                        .and_then(|k| k.split_once(':'));
-                    kind.map_or("souls", |(k, _)| k) == ns
-                        && e.get("forms").and_then(|fs| fs.get(form)).is_some()
-                });
-            if !named {
+            if self.timer_named(tree, t.node, form).as_ref() != Some(&t.name) {
                 continue;
             }
             let timer = Timer {

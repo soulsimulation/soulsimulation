@@ -14,7 +14,7 @@ async function fixture() {
   (globalThis as { location?: unknown }).location ??= new URL('http://offline.invalid/w/fixture');  // world-path.ts reads it on import
   const index = new URL('./gen-mesh/index.ts', import.meta.url).href;
   const hook = registerHooks({ load(url, context, next) { return url === index ? { format: 'module', shortCircuit: true, source: "export { meshFor } from './registry.ts';" } : next(url, context); } });
-  const { WorldEntityLayer } = await import('./WorldEntityLayer.ts').finally(() => hook.deregister());
+  const { WorldEntityLayer, loadNearPart } = await import('./WorldEntityLayer.ts').finally(() => hook.deregister()); await loadNearPart();
   const layer = new WorldEntityLayer(p => p), inner = layer as unknown as Inner;
   const model = inner.model = new WorldModel({ constants: { ground: 'land', extent: 1000 }, seed: 'geometry' }); model.library = coreLibrary();
   inner.ring = new StreamRing({ inner: 100, outer: 150 }); inner.ring.update(0, 0); inner.now = 1000;

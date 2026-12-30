@@ -685,9 +685,17 @@ impl Acts {
     /// What argument `key` of `act` takes, by its entry `take`.
     fn takes(&self, on: On<'_>, act: Act<'_>, key: &str, take: &Json) -> Takes {
         let f = form_of(act.entry, act.form).unwrap_or(&Json::Null);
+        // #12050: a place of the thing's own is named only where the thing has it.
+        let there = |n: &&str| {
+            !super::selects_body_slot(f, key)
+                || !super::takes_its_own(take)
+                || on.bodies.is_none_or(|b| {
+                    super::has_place(on.tree, &self.kinds, &b.slots, (act.node, act.entry), n)
+                })
+        };
         let of = list(take, "of");
         if !of.is_empty() {
-            return Takes::names("", of.iter().filter_map(Json::str));
+            return Takes::names("", of.iter().filter_map(Json::str).filter(there));
         }
         let one = |sort: &str, shown: String, arg: Arg| Takes {
             sort: sort.to_owned(),
@@ -724,7 +732,10 @@ impl Acts {
                     bind_with(act.entry, act.form, &args)
                         .is_ok_and(|_| bind_effects_args(act.entry, act.form, &args).is_ok())
                 };
-                Takes::names(sort, all.map(|(n, _)| n.as_str()).filter(binds))
+                Takes::names(
+                    sort,
+                    all.map(|(n, _)| n.as_str()).filter(binds).filter(there),
+                )
             }
             Some("thing") => self.things(on, act, f, key),
             _ => Takes::number(act.entry, f, key),

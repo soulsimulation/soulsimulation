@@ -443,6 +443,7 @@ pub fn settle(
                     within: REACH,
                     by: &way.through,
                     tests: &tests,
+                    clear_of: &[],
                 };
                 let at = elsewhere(&after, ground, (id, &pose, &tried[..]), search)?;
                 let is_new = !tried.contains(&at) && stands(&mut after, copy, &effects, id, at);

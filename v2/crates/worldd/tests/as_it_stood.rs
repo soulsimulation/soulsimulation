@@ -5,10 +5,11 @@
 use std::collections::BTreeMap;
 
 use replica::apply::Replica;
-use replica::edit::{Checked, Edit, Op, Ref, Refused, Spot, Stood, World, check};
+use replica::edit::{Checked, Edit, Op, Ref, Refused, Spot, Stood, Through, World, check};
 use replica::effects::Actor;
 use replica::encode::{Name, Value};
 use replica::ids::{Id, Minter, Scope};
+use replica::intents::NextStep;
 use replica::pose::{Frame, Pose, Quat, Support, Vec3};
 use replica::rules::json;
 use replica::world_model::{Audience, plain};
@@ -258,6 +259,40 @@ fn only_the_worlds_own_creator_says_as_it_stood() {
         "taken",
         "an edit without it is as before"
     );
+}
+
+/// #11654: only the world's own creator puts a thing through others on purpose, too; and it lets that thing stand through
+/// what is there, of all that an edit is judged for.
+#[test]
+fn only_the_worlds_own_creator_puts_a_thing_through_others() {
+    let mut v = Village::new();
+    v.edit(vec![v.block(1, [0, 0], 500)], None, &[])
+        .expect("the first");
+    let through = |ops: &[u64]| Through {
+        ops: ops.iter().copied().collect(),
+        sent: 1,
+    };
+    let by = |v: &Village, change: &dyn Fn(&mut Edit), ops: &[u64]| {
+        let mut c = v.checked(vec![v.block(1, [0, 0], 500)]);
+        change(&mut c.edit);
+        c.with_through(through(ops), v.world.creator)
+    };
+    assert!(by(&v, &|_| (), &[0]).is_ok());
+    let claimed = |e: &mut Edit| e.claim = Name::new("c:house");
+    let helper = |e: &mut Edit| e.actor = Actor::Creator(id(0xc1, 3));
+    let soul = |e: &mut Edit| e.actor = Actor::Soul(v.world.creator);
+    let others: [&dyn Fn(&mut Edit); 3] = [&claimed, &helper, &soul];
+    for change in others {
+        assert_eq!(name_of(by(&v, change, &[0])), "edit.not-through");
+        // An edit without it is as before, and is not told that he may mean it.
+        let c = by(&v, change, &[]).expect("without it");
+        let plan = sim::edit::plan(c, &v.live, Some(v.ground)).expect("a plan");
+        let next = plan.instead(&sim::structure::Structure::default());
+        assert!(
+            matches!(next, Some(NextStep::Put { meant: None, .. })),
+            "{next:?}"
+        );
+    }
 }
 
 /// A mountain at the land's middle as a file has it: its walk boxes (field 12), if it says any, and its parameters

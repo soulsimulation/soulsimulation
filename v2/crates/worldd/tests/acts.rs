@@ -142,6 +142,8 @@ fn kinds() -> Vec<(&'static str, String)> {
         "eden:spoon",
         // #12207: the glass a toast's members take with their role.
         "eden:glass",
+        // #12224: the guitar a band's player takes from beside the stand.
+        "eden:band_guitar",
     ]
     .iter()
     .enumerate()
@@ -2181,6 +2183,8 @@ mod hands_full;
 mod held_by_another;
 #[path = "acts/held_select.rs"]
 mod held_select;
+#[path = "acts/held_word.rs"]
+mod held_word;
 #[path = "acts/hemmed_in_swing.rs"]
 mod hemmed_in_swing;
 #[path = "acts/hosted_stand.rs"]
@@ -2201,6 +2205,8 @@ mod named_args;
 mod no_reach;
 #[path = "acts/one_standing_point.rs"]
 mod one_standing_point;
+#[path = "acts/place_of_its_own.rs"]
+mod place_of_its_own;
 #[path = "acts/place_on_another.rs"]
 mod place_on_another;
 #[path = "acts/put_reach.rs"]

@@ -256,10 +256,19 @@ export function gathered(cl: Cluster, bodies: readonly { p: readonly number[] }[
 
 /** The list Broadcast draws views from: the named ones, an aerial for each cluster of Souls, and the world orbit where
  *  nothing is named. */
+/** #12243: a world with more named views than this is shown by them. */
+export const NAMED_FEW = 3;
+/** What stands this near (m) to where a named view looks is shown by it. */
+const NEAR_NAMED = 25;
+/** #12243: whether there are settlements and no named view shows any (two things out on the sand were named, not the dome everybody lives in). */
+function unshown(i: ViewsIn): boolean {
+  const t = i.things ?? [], built = settled(t, i.lights ?? [], i.bounds).places.flatMap(p => p.things);
+  return built.length > 0 && !built.some(k => i.named.some(v => off(v.target, t[k].p) < NEAR_NAMED));
+}
 export function viewsFor(i: ViewsIn): FoundView[] {
   // (the world orbit before the areas: with nothing named it is the world's opening view)
   const out: FoundView[] = i.named.map(v => ({ ...v, kind: 'named' as const, rank: nightRank(v, i.lights) }));
-  if (!i.named.length) out.push(...worldViews(i));
+  if (!i.named.length || i.named.length <= NAMED_FEW && unshown(i)) out.push(...worldViews(i));
   // (#10979: `cl` itself where its middle holds something; else the Souls of it who are together)
   for (const cl of clusters(i.bodies).flatMap(c => gathered(c, i.bodies, i.things))) {
     // (small ones are looked at from lower down)

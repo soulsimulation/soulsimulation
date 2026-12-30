@@ -1,6 +1,6 @@
 {
   "format": "souls-form-cases/1",
-  "about": "eden:tennis_court. Up to four players (the required role), one or two a side, each at a place on a baseline; they leave again.",
+  "about": "eden:tennis_court. Up to four players (the required role), one or two a side, each at a place on a baseline; they leave again. Beside it a rally of two, side_a and side_b: a side is joined by one Soul who is in neither the other side nor the old game; a hit needs somebody opposite, the ball in play (a serve: not in play), this side's turn and empty hands.",
   "cases": [
     {
       "name": "play_at_a_free_place",
@@ -116,6 +116,1497 @@
       },
       "expect": {
         "verdict": "yes"
+      }
+    },
+    {
+      "name": "join_side_a_on_an_empty_court",
+      "act": {
+        "this": "t1",
+        "form": "join_side_a",
+        "args": {
+          "place": "side_a_1"
+        }
+      },
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "t1": {
+            "kind": "eden:tennis_court"
+          },
+          "b1": {
+            "hands": {
+              "left": null,
+              "right": null
+            }
+          },
+          "b2": {
+            "hands": {
+              "left": null,
+              "right": null
+            }
+          }
+        }
+      },
+      "asker": {
+        "sees": [
+          "public"
+        ]
+      },
+      "expect": {
+        "verdict": "yes"
+      }
+    },
+    {
+      "name": "join_side_a_beside_players_of_the_old_game",
+      "act": {
+        "this": "t1",
+        "form": "join_side_a",
+        "args": {
+          "place": "side_a_1"
+        }
+      },
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "t1": {
+            "kind": "eden:tennis_court",
+            "slots": {
+              "side_a_2": [
+                "b2"
+              ]
+            },
+            "links": {
+              "player": [
+                "b2"
+              ]
+            }
+          },
+          "b1": {
+            "hands": {
+              "left": null,
+              "right": null
+            }
+          },
+          "b2": {
+            "hands": {
+              "left": null,
+              "right": null
+            }
+          }
+        }
+      },
+      "asker": {
+        "sees": [
+          "public"
+        ]
+      },
+      "expect": {
+        "verdict": "yes"
+      }
+    },
+    {
+      "name": "join_side_a_when_that_side_has_its_player",
+      "act": {
+        "this": "t1",
+        "form": "join_side_a",
+        "args": {
+          "place": "side_a_1"
+        }
+      },
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "t1": {
+            "kind": "eden:tennis_court",
+            "slots": {
+              "side_a_2": [
+                "b2"
+              ]
+            },
+            "links": {
+              "side_a": [
+                "b2"
+              ]
+            }
+          },
+          "b1": {
+            "hands": {
+              "left": null,
+              "right": null
+            }
+          },
+          "b2": {
+            "hands": {
+              "left": null,
+              "right": null
+            }
+          }
+        }
+      },
+      "asker": {
+        "sees": [
+          "public"
+        ]
+      },
+      "expect": {
+        "verdict": "no",
+        "reason": "already_linked",
+        "need": 0
+      }
+    },
+    {
+      "name": "join_side_a_from_the_other_side",
+      "act": {
+        "this": "t1",
+        "form": "join_side_a",
+        "args": {
+          "place": "side_a_1"
+        }
+      },
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "t1": {
+            "kind": "eden:tennis_court",
+            "slots": {
+              "side_b_1": [
+                "b1"
+              ]
+            },
+            "links": {
+              "side_b": [
+                "b1"
+              ]
+            }
+          },
+          "b1": {
+            "hands": {
+              "left": null,
+              "right": null
+            }
+          },
+          "b2": {
+            "hands": {
+              "left": null,
+              "right": null
+            }
+          }
+        }
+      },
+      "asker": {
+        "sees": [
+          "public"
+        ]
+      },
+      "expect": {
+        "verdict": "no",
+        "reason": "already_linked",
+        "need": 1
+      }
+    },
+    {
+      "name": "join_side_a_as_a_player_of_the_old_game",
+      "act": {
+        "this": "t1",
+        "form": "join_side_a",
+        "args": {
+          "place": "side_a_1"
+        }
+      },
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "t1": {
+            "kind": "eden:tennis_court",
+            "slots": {
+              "side_b_1": [
+                "b1"
+              ]
+            },
+            "links": {
+              "player": [
+                "b1"
+              ]
+            }
+          },
+          "b1": {
+            "hands": {
+              "left": null,
+              "right": null
+            }
+          },
+          "b2": {
+            "hands": {
+              "left": null,
+              "right": null
+            }
+          }
+        }
+      },
+      "asker": {
+        "sees": [
+          "public"
+        ]
+      },
+      "expect": {
+        "verdict": "no",
+        "reason": "already_linked",
+        "need": 2
+      }
+    },
+    {
+      "name": "join_side_a_at_a_taken_place",
+      "act": {
+        "this": "t1",
+        "form": "join_side_a",
+        "args": {
+          "place": "side_a_1"
+        }
+      },
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "t1": {
+            "kind": "eden:tennis_court",
+            "slots": {
+              "side_a_1": [
+                "b2"
+              ]
+            },
+            "links": {
+              "player": [
+                "b2"
+              ]
+            }
+          },
+          "b1": {
+            "hands": {
+              "left": null,
+              "right": null
+            }
+          },
+          "b2": {
+            "hands": {
+              "left": null,
+              "right": null
+            }
+          }
+        }
+      },
+      "asker": {
+        "sees": [
+          "public"
+        ]
+      },
+      "expect": {
+        "verdict": "no",
+        "reason": "slot_taken",
+        "need": 3
+      }
+    },
+    {
+      "name": "play_while_on_side_a_of_the_rally",
+      "act": {
+        "this": "t1",
+        "form": "play",
+        "args": {
+          "place": "side_b_2"
+        }
+      },
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "t1": {
+            "kind": "eden:tennis_court",
+            "slots": {
+              "side_a_1": [
+                "b1"
+              ]
+            },
+            "links": {
+              "side_a": [
+                "b1"
+              ]
+            }
+          },
+          "b1": {
+            "hands": {
+              "left": null,
+              "right": null
+            }
+          },
+          "b2": {
+            "hands": {
+              "left": null,
+              "right": null
+            }
+          }
+        }
+      },
+      "asker": {
+        "sees": [
+          "public"
+        ]
+      },
+      "expect": {
+        "verdict": "no",
+        "reason": "already_linked",
+        "need": 1
+      }
+    },
+    {
+      "name": "leave_side_a",
+      "act": {
+        "this": "t1",
+        "form": "leave_side_a"
+      },
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "t1": {
+            "kind": "eden:tennis_court",
+            "slots": {
+              "side_a_1": [
+                "b1"
+              ]
+            },
+            "links": {
+              "side_a": [
+                "b1"
+              ]
+            }
+          },
+          "b1": {
+            "hands": {
+              "left": null,
+              "right": null
+            }
+          },
+          "b2": {
+            "hands": {
+              "left": null,
+              "right": null
+            }
+          }
+        }
+      },
+      "asker": {
+        "sees": [
+          "public"
+        ]
+      },
+      "expect": {
+        "verdict": "yes"
+      }
+    },
+    {
+      "name": "join_side_b_on_an_empty_court",
+      "act": {
+        "this": "t1",
+        "form": "join_side_b",
+        "args": {
+          "place": "side_b_1"
+        }
+      },
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "t1": {
+            "kind": "eden:tennis_court"
+          },
+          "b1": {
+            "hands": {
+              "left": null,
+              "right": null
+            }
+          },
+          "b2": {
+            "hands": {
+              "left": null,
+              "right": null
+            }
+          }
+        }
+      },
+      "asker": {
+        "sees": [
+          "public"
+        ]
+      },
+      "expect": {
+        "verdict": "yes"
+      }
+    },
+    {
+      "name": "join_side_b_beside_players_of_the_old_game",
+      "act": {
+        "this": "t1",
+        "form": "join_side_b",
+        "args": {
+          "place": "side_b_1"
+        }
+      },
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "t1": {
+            "kind": "eden:tennis_court",
+            "slots": {
+              "side_b_2": [
+                "b2"
+              ]
+            },
+            "links": {
+              "player": [
+                "b2"
+              ]
+            }
+          },
+          "b1": {
+            "hands": {
+              "left": null,
+              "right": null
+            }
+          },
+          "b2": {
+            "hands": {
+              "left": null,
+              "right": null
+            }
+          }
+        }
+      },
+      "asker": {
+        "sees": [
+          "public"
+        ]
+      },
+      "expect": {
+        "verdict": "yes"
+      }
+    },
+    {
+      "name": "join_side_b_when_that_side_has_its_player",
+      "act": {
+        "this": "t1",
+        "form": "join_side_b",
+        "args": {
+          "place": "side_b_1"
+        }
+      },
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "t1": {
+            "kind": "eden:tennis_court",
+            "slots": {
+              "side_b_2": [
+                "b2"
+              ]
+            },
+            "links": {
+              "side_b": [
+                "b2"
+              ]
+            }
+          },
+          "b1": {
+            "hands": {
+              "left": null,
+              "right": null
+            }
+          },
+          "b2": {
+            "hands": {
+              "left": null,
+              "right": null
+            }
+          }
+        }
+      },
+      "asker": {
+        "sees": [
+          "public"
+        ]
+      },
+      "expect": {
+        "verdict": "no",
+        "reason": "already_linked",
+        "need": 0
+      }
+    },
+    {
+      "name": "join_side_b_from_the_other_side",
+      "act": {
+        "this": "t1",
+        "form": "join_side_b",
+        "args": {
+          "place": "side_b_1"
+        }
+      },
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "t1": {
+            "kind": "eden:tennis_court",
+            "slots": {
+              "side_a_1": [
+                "b1"
+              ]
+            },
+            "links": {
+              "side_a": [
+                "b1"
+              ]
+            }
+          },
+          "b1": {
+            "hands": {
+              "left": null,
+              "right": null
+            }
+          },
+          "b2": {
+            "hands": {
+              "left": null,
+              "right": null
+            }
+          }
+        }
+      },
+      "asker": {
+        "sees": [
+          "public"
+        ]
+      },
+      "expect": {
+        "verdict": "no",
+        "reason": "already_linked",
+        "need": 1
+      }
+    },
+    {
+      "name": "join_side_b_as_a_player_of_the_old_game",
+      "act": {
+        "this": "t1",
+        "form": "join_side_b",
+        "args": {
+          "place": "side_b_1"
+        }
+      },
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "t1": {
+            "kind": "eden:tennis_court",
+            "slots": {
+              "side_a_1": [
+                "b1"
+              ]
+            },
+            "links": {
+              "player": [
+                "b1"
+              ]
+            }
+          },
+          "b1": {
+            "hands": {
+              "left": null,
+              "right": null
+            }
+          },
+          "b2": {
+            "hands": {
+              "left": null,
+              "right": null
+            }
+          }
+        }
+      },
+      "asker": {
+        "sees": [
+          "public"
+        ]
+      },
+      "expect": {
+        "verdict": "no",
+        "reason": "already_linked",
+        "need": 2
+      }
+    },
+    {
+      "name": "join_side_b_at_a_taken_place",
+      "act": {
+        "this": "t1",
+        "form": "join_side_b",
+        "args": {
+          "place": "side_b_1"
+        }
+      },
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "t1": {
+            "kind": "eden:tennis_court",
+            "slots": {
+              "side_b_1": [
+                "b2"
+              ]
+            },
+            "links": {
+              "player": [
+                "b2"
+              ]
+            }
+          },
+          "b1": {
+            "hands": {
+              "left": null,
+              "right": null
+            }
+          },
+          "b2": {
+            "hands": {
+              "left": null,
+              "right": null
+            }
+          }
+        }
+      },
+      "asker": {
+        "sees": [
+          "public"
+        ]
+      },
+      "expect": {
+        "verdict": "no",
+        "reason": "slot_taken",
+        "need": 3
+      }
+    },
+    {
+      "name": "play_while_on_side_b_of_the_rally",
+      "act": {
+        "this": "t1",
+        "form": "play",
+        "args": {
+          "place": "side_a_2"
+        }
+      },
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "t1": {
+            "kind": "eden:tennis_court",
+            "slots": {
+              "side_b_1": [
+                "b1"
+              ]
+            },
+            "links": {
+              "side_b": [
+                "b1"
+              ]
+            }
+          },
+          "b1": {
+            "hands": {
+              "left": null,
+              "right": null
+            }
+          },
+          "b2": {
+            "hands": {
+              "left": null,
+              "right": null
+            }
+          }
+        }
+      },
+      "asker": {
+        "sees": [
+          "public"
+        ]
+      },
+      "expect": {
+        "verdict": "no",
+        "reason": "already_linked",
+        "need": 2
+      }
+    },
+    {
+      "name": "leave_side_b",
+      "act": {
+        "this": "t1",
+        "form": "leave_side_b"
+      },
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "t1": {
+            "kind": "eden:tennis_court",
+            "slots": {
+              "side_b_1": [
+                "b1"
+              ]
+            },
+            "links": {
+              "side_b": [
+                "b1"
+              ]
+            }
+          },
+          "b1": {
+            "hands": {
+              "left": null,
+              "right": null
+            }
+          },
+          "b2": {
+            "hands": {
+              "left": null,
+              "right": null
+            }
+          }
+        }
+      },
+      "asker": {
+        "sees": [
+          "public"
+        ]
+      },
+      "expect": {
+        "verdict": "yes"
+      }
+    },
+    {
+      "name": "serve_side_a_in_turn",
+      "act": {
+        "this": "t1",
+        "form": "serve_side_a"
+      },
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "t1": {
+            "kind": "eden:tennis_court",
+            "fields": {
+              "turn": "side_a",
+              "strokes": 0
+            },
+            "links": {
+              "side_a": [
+                "b1"
+              ],
+              "side_b": [
+                "b2"
+              ]
+            }
+          },
+          "b1": {
+            "hands": {
+              "left": null,
+              "right": null
+            }
+          },
+          "b2": {
+            "hands": {
+              "left": null,
+              "right": null
+            }
+          }
+        }
+      },
+      "asker": {
+        "sees": [
+          "public"
+        ]
+      },
+      "expect": {
+        "verdict": "yes"
+      }
+    },
+    {
+      "name": "serve_side_a_with_nobody_opposite",
+      "act": {
+        "this": "t1",
+        "form": "serve_side_a"
+      },
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "t1": {
+            "kind": "eden:tennis_court",
+            "fields": {
+              "turn": "side_a",
+              "strokes": 0
+            },
+            "links": {
+              "side_a": [
+                "b1"
+              ]
+            }
+          },
+          "b1": {
+            "hands": {
+              "left": null,
+              "right": null
+            }
+          },
+          "b2": {
+            "hands": {
+              "left": null,
+              "right": null
+            }
+          }
+        }
+      },
+      "asker": {
+        "sees": [
+          "public"
+        ]
+      },
+      "expect": {
+        "verdict": "no",
+        "reason": "not_linked",
+        "need": 0
+      }
+    },
+    {
+      "name": "serve_side_a_with_the_ball_in_play",
+      "act": {
+        "this": "t1",
+        "form": "serve_side_a"
+      },
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "t1": {
+            "kind": "eden:tennis_court",
+            "fields": {
+              "turn": "side_a",
+              "strokes": 2
+            },
+            "links": {
+              "side_a": [
+                "b1"
+              ],
+              "side_b": [
+                "b2"
+              ]
+            }
+          },
+          "b1": {
+            "hands": {
+              "left": null,
+              "right": null
+            }
+          },
+          "b2": {
+            "hands": {
+              "left": null,
+              "right": null
+            }
+          }
+        }
+      },
+      "asker": {
+        "sees": [
+          "public"
+        ]
+      },
+      "expect": {
+        "verdict": "no",
+        "reason": "field_differs",
+        "need": 1
+      }
+    },
+    {
+      "name": "serve_side_a_out_of_turn",
+      "act": {
+        "this": "t1",
+        "form": "serve_side_a"
+      },
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "t1": {
+            "kind": "eden:tennis_court",
+            "fields": {
+              "turn": "side_b",
+              "strokes": 0
+            },
+            "links": {
+              "side_a": [
+                "b1"
+              ],
+              "side_b": [
+                "b2"
+              ]
+            }
+          },
+          "b1": {
+            "hands": {
+              "left": null,
+              "right": null
+            }
+          },
+          "b2": {
+            "hands": {
+              "left": null,
+              "right": null
+            }
+          }
+        }
+      },
+      "asker": {
+        "sees": [
+          "public"
+        ]
+      },
+      "expect": {
+        "verdict": "no",
+        "reason": "field_differs",
+        "need": 2
+      }
+    },
+    {
+      "name": "serve_side_a_with_a_full_hand",
+      "act": {
+        "this": "t1",
+        "form": "serve_side_a"
+      },
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "t1": {
+            "kind": "eden:tennis_court",
+            "fields": {
+              "turn": "side_a",
+              "strokes": 0
+            },
+            "links": {
+              "side_a": [
+                "b1"
+              ],
+              "side_b": [
+                "b2"
+              ]
+            }
+          },
+          "b1": {
+            "hands": {
+              "left": null,
+              "right": "umbrella"
+            }
+          },
+          "b2": {
+            "hands": {
+              "left": null,
+              "right": null
+            }
+          },
+          "umbrella": {
+            "kind": "eden:umbrella"
+          }
+        }
+      },
+      "asker": {
+        "sees": [
+          "public"
+        ]
+      },
+      "expect": {
+        "verdict": "no",
+        "reason": "hand_not_empty",
+        "need": 3
+      }
+    },
+    {
+      "name": "return_side_a_in_turn",
+      "act": {
+        "this": "t1",
+        "form": "return_side_a"
+      },
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "t1": {
+            "kind": "eden:tennis_court",
+            "fields": {
+              "turn": "side_a",
+              "strokes": 2
+            },
+            "links": {
+              "side_a": [
+                "b1"
+              ],
+              "side_b": [
+                "b2"
+              ]
+            }
+          },
+          "b1": {
+            "hands": {
+              "left": null,
+              "right": null
+            }
+          },
+          "b2": {
+            "hands": {
+              "left": null,
+              "right": null
+            }
+          }
+        }
+      },
+      "asker": {
+        "sees": [
+          "public"
+        ]
+      },
+      "expect": {
+        "verdict": "yes"
+      }
+    },
+    {
+      "name": "return_side_a_with_nobody_opposite",
+      "act": {
+        "this": "t1",
+        "form": "return_side_a"
+      },
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "t1": {
+            "kind": "eden:tennis_court",
+            "fields": {
+              "turn": "side_a",
+              "strokes": 2
+            },
+            "links": {
+              "side_a": [
+                "b1"
+              ]
+            }
+          },
+          "b1": {
+            "hands": {
+              "left": null,
+              "right": null
+            }
+          },
+          "b2": {
+            "hands": {
+              "left": null,
+              "right": null
+            }
+          }
+        }
+      },
+      "asker": {
+        "sees": [
+          "public"
+        ]
+      },
+      "expect": {
+        "verdict": "no",
+        "reason": "not_linked",
+        "need": 0
+      }
+    },
+    {
+      "name": "return_side_a_before_the_serve",
+      "act": {
+        "this": "t1",
+        "form": "return_side_a"
+      },
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "t1": {
+            "kind": "eden:tennis_court",
+            "fields": {
+              "turn": "side_a",
+              "strokes": 0
+            },
+            "links": {
+              "side_a": [
+                "b1"
+              ],
+              "side_b": [
+                "b2"
+              ]
+            }
+          },
+          "b1": {
+            "hands": {
+              "left": null,
+              "right": null
+            }
+          },
+          "b2": {
+            "hands": {
+              "left": null,
+              "right": null
+            }
+          }
+        }
+      },
+      "asker": {
+        "sees": [
+          "public"
+        ]
+      },
+      "expect": {
+        "verdict": "no",
+        "reason": "field_differs",
+        "need": 1
+      }
+    },
+    {
+      "name": "return_side_a_out_of_turn",
+      "act": {
+        "this": "t1",
+        "form": "return_side_a"
+      },
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "t1": {
+            "kind": "eden:tennis_court",
+            "fields": {
+              "turn": "side_b",
+              "strokes": 2
+            },
+            "links": {
+              "side_a": [
+                "b1"
+              ],
+              "side_b": [
+                "b2"
+              ]
+            }
+          },
+          "b1": {
+            "hands": {
+              "left": null,
+              "right": null
+            }
+          },
+          "b2": {
+            "hands": {
+              "left": null,
+              "right": null
+            }
+          }
+        }
+      },
+      "asker": {
+        "sees": [
+          "public"
+        ]
+      },
+      "expect": {
+        "verdict": "no",
+        "reason": "field_differs",
+        "need": 2
+      }
+    },
+    {
+      "name": "return_side_a_with_a_full_hand",
+      "act": {
+        "this": "t1",
+        "form": "return_side_a"
+      },
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "t1": {
+            "kind": "eden:tennis_court",
+            "fields": {
+              "turn": "side_a",
+              "strokes": 2
+            },
+            "links": {
+              "side_a": [
+                "b1"
+              ],
+              "side_b": [
+                "b2"
+              ]
+            }
+          },
+          "b1": {
+            "hands": {
+              "left": null,
+              "right": "umbrella"
+            }
+          },
+          "b2": {
+            "hands": {
+              "left": null,
+              "right": null
+            }
+          },
+          "umbrella": {
+            "kind": "eden:umbrella"
+          }
+        }
+      },
+      "asker": {
+        "sees": [
+          "public"
+        ]
+      },
+      "expect": {
+        "verdict": "no",
+        "reason": "hand_not_empty",
+        "need": 3
+      }
+    },
+    {
+      "name": "return_side_b_in_turn",
+      "act": {
+        "this": "t1",
+        "form": "return_side_b"
+      },
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "t1": {
+            "kind": "eden:tennis_court",
+            "fields": {
+              "turn": "side_b",
+              "strokes": 1
+            },
+            "links": {
+              "side_b": [
+                "b1"
+              ],
+              "side_a": [
+                "b2"
+              ]
+            }
+          },
+          "b1": {
+            "hands": {
+              "left": null,
+              "right": null
+            }
+          },
+          "b2": {
+            "hands": {
+              "left": null,
+              "right": null
+            }
+          }
+        }
+      },
+      "asker": {
+        "sees": [
+          "public"
+        ]
+      },
+      "expect": {
+        "verdict": "yes"
+      }
+    },
+    {
+      "name": "return_side_b_with_nobody_opposite",
+      "act": {
+        "this": "t1",
+        "form": "return_side_b"
+      },
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "t1": {
+            "kind": "eden:tennis_court",
+            "fields": {
+              "turn": "side_b",
+              "strokes": 1
+            },
+            "links": {
+              "side_b": [
+                "b1"
+              ]
+            }
+          },
+          "b1": {
+            "hands": {
+              "left": null,
+              "right": null
+            }
+          },
+          "b2": {
+            "hands": {
+              "left": null,
+              "right": null
+            }
+          }
+        }
+      },
+      "asker": {
+        "sees": [
+          "public"
+        ]
+      },
+      "expect": {
+        "verdict": "no",
+        "reason": "not_linked",
+        "need": 0
+      }
+    },
+    {
+      "name": "return_side_b_before_the_serve",
+      "act": {
+        "this": "t1",
+        "form": "return_side_b"
+      },
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "t1": {
+            "kind": "eden:tennis_court",
+            "fields": {
+              "turn": "side_b",
+              "strokes": 0
+            },
+            "links": {
+              "side_b": [
+                "b1"
+              ],
+              "side_a": [
+                "b2"
+              ]
+            }
+          },
+          "b1": {
+            "hands": {
+              "left": null,
+              "right": null
+            }
+          },
+          "b2": {
+            "hands": {
+              "left": null,
+              "right": null
+            }
+          }
+        }
+      },
+      "asker": {
+        "sees": [
+          "public"
+        ]
+      },
+      "expect": {
+        "verdict": "no",
+        "reason": "field_differs",
+        "need": 1
+      }
+    },
+    {
+      "name": "return_side_b_out_of_turn",
+      "act": {
+        "this": "t1",
+        "form": "return_side_b"
+      },
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "t1": {
+            "kind": "eden:tennis_court",
+            "fields": {
+              "turn": "side_a",
+              "strokes": 1
+            },
+            "links": {
+              "side_b": [
+                "b1"
+              ],
+              "side_a": [
+                "b2"
+              ]
+            }
+          },
+          "b1": {
+            "hands": {
+              "left": null,
+              "right": null
+            }
+          },
+          "b2": {
+            "hands": {
+              "left": null,
+              "right": null
+            }
+          }
+        }
+      },
+      "asker": {
+        "sees": [
+          "public"
+        ]
+      },
+      "expect": {
+        "verdict": "no",
+        "reason": "field_differs",
+        "need": 2
+      }
+    },
+    {
+      "name": "return_side_b_with_a_full_hand",
+      "act": {
+        "this": "t1",
+        "form": "return_side_b"
+      },
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "t1": {
+            "kind": "eden:tennis_court",
+            "fields": {
+              "turn": "side_b",
+              "strokes": 1
+            },
+            "links": {
+              "side_b": [
+                "b1"
+              ],
+              "side_a": [
+                "b2"
+              ]
+            }
+          },
+          "b1": {
+            "hands": {
+              "left": null,
+              "right": "umbrella"
+            }
+          },
+          "b2": {
+            "hands": {
+              "left": null,
+              "right": null
+            }
+          },
+          "umbrella": {
+            "kind": "eden:umbrella"
+          }
+        }
+      },
+      "asker": {
+        "sees": [
+          "public"
+        ]
+      },
+      "expect": {
+        "verdict": "no",
+        "reason": "hand_not_empty",
+        "need": 3
       }
     }
   ]

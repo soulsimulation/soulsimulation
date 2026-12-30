@@ -530,9 +530,9 @@ test('#4932: the hands of whoever sits where a thing is driven from are on what 
   const bicycle = drawn('eden:bicycle@1', 'vehicles/bicycle.json', 1);
   // its bar is 0.42 m ahead of its middle and 0.95 m up; whoever faces +z has the right hand toward -x
   const still = bicycle(0.8);
-  near(still.hands.left, [0.2, 0.95, 0.42]); near(still.hands.right, [-0.2, 0.95, 0.42]);
+  near(still.hands.left!, [0.2, 0.95, 0.42]); near(still.hands.right, [-0.2, 0.95, 0.42]);
   const goesOn = bicycle(3);
-  near(goesOn.hands.left, [0.42, 0.95, 4 - 0.2]); near(goesOn.hands.right, [0.42, 0.95, 4 + 0.2]);
+  near(goesOn.hands.left!, [0.42, 0.95, 4 - 0.2]); near(goesOn.hands.right, [0.42, 0.95, 4 + 0.2]);
   assert.equal(goesOn.carryWeight, 1);
   // #10414: its feet are on the pedals its entry has on its cranks, each foot on its own side
   near(still.feet!.left, [0.15, 0.345, -0.23]); near(still.feet!.right, [-0.15, 0.345, 0.11]);

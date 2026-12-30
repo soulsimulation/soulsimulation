@@ -500,6 +500,24 @@ test('#9849: looking back, a thing taken and laid down elsewhere is where it was
   assert(seen.before > 500 && seen.hand > 500 && seen.after > 500, JSON.stringify(seen)); h.stop();
 });
 
+test('#11563: a gate that began to rise in the bundle before the window is known to be on its way; with no slow kind that bundle is not read', async () => {
+  const { CarriedParts } = await import('./take-parts.ts'); (globalThis as { location?: unknown }).location ??= { href: 'http://fixture.invalid/w/history/' };
+  const opened = T0 + 58e6, gate = (open: number) => ({ ...place, id: 'gate', kind: 'x:gate@a', parent: 'w.0', fields: { 40: open } });
+  for (const slow of [true, false]) {
+    const kind = { ...place, id: 'k', kind: 'souls:kind@1', parent: 'w.0', fields: {}, defines: 'x:gate@a', entry: new TextEncoder().encode(JSON.stringify({ looks: { table: [{ part: 'bars', field: 'open', ...(slow && { over_us: 4_000_000 }) }] } })) }, asked: number[] = [];
+    const w = { onmessage: null as null | ((e: MessageEvent) => void), postMessage(m: { seq: number; at: number }) {
+      const start = T0 + Math.floor((m.at - T0) / BUNDLE) * BUNDLE, first = start === T0; asked.push(start);
+      const s = { seq: m.seq, at: m.at, start, length: BUNDLE, next: start + BUNDLE < T0 + 3 * BUNDLE ? start + BUNDLE : null, nodes: [place, body(0), kind, gate(first ? 0 : 1)], samples: [], carryChanges: [],
+        timeline: { from: start, transitions: first ? [{ at: opened, nodes: [gate(1)], removed: [], samples: [] }] : [] } } as unknown as Seeked;
+      queueMicrotask(() => w.onmessage?.({ data: { t: 'seeked', s } } as MessageEvent));
+    }, terminate() {} };
+    const h = new V2History('/history/', () => w as unknown as Worker, { rulesVersion: 'fixture' }, undefined, new CarriedParts({ apply: () => {} })), from = (T0 + BUNDLE + 1e6) / TICK_US;
+    await h.chunks(from, from + 3 * TICKS, 3);
+    const sets = h.carry(T0 + BUNDLE + 2e6)!.sets.filter((x) => x.id === 'gate');
+    assert.deepEqual([asked.includes(T0), sets.map((x) => [x.at, x.was.fields?.[40]])], slow ? [true, [[opened, 0]]] : [false, []], slow ? 'slow' : 'at once'); h.stop();
+  }
+});
+
 test('#6357: a worker that fails (its script would not load) rejects the waiting seek, and the next seek makes a new worker', async () => {
   const realFetch = globalThis.fetch, realLocation = (globalThis as { location?: unknown }).location;
   (globalThis as { location?: unknown }).location = { href: 'http://example.invalid/w/a/' };

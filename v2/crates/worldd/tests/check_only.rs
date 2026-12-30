@@ -270,6 +270,18 @@ async fn a_check_only_edit_is_refused_as_the_edit_is_and_writes_nothing() {
     assert_eq!(before.version(), after.version(), "the check wrote nothing");
     assert_eq!(before.tree().to_state(), after.tree().to_state());
     assert_eq!(log, logged(&c.w), "the check logged nothing");
+    // A thing at a size of its own is judged as any other: its field 23 is a number, no words.
+    let half = BTreeMap::from([(replica::tree::F_SCALE, Value::Uint(500_000))]);
+    let (free, taken) = (c.crate_at(-44, 40, half.clone()), c.crate_at(-36, 38, half));
+    let got = c.send(vec![free], true).await;
+    assert_eq!(got.kind, 1, "a crate of half the size, checked: {got:?}");
+    assert_eq!(log, logged(&c.w), "nor did this check");
+    c.refused_alike(
+        vec![taken],
+        "edit.overlaps-thing",
+        "a crate of half the size through the crate",
+    )
+    .await;
     let placed = c.send(vec![table], false).await;
     assert_eq!(placed.kind, 1, "the table, sent: {placed:?}");
     assert!(!placed.entries.is_empty(), "the edit writes its entries");

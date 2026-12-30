@@ -762,6 +762,16 @@ pub struct Checked {
     pub geometry: BTreeMap<usize, DoorGeometry>,
     /// Given for an edit that brings things in as they stood in another world (#11065); none for any other.
     pub stood: Option<Stood>,
+    /// What it puts through other things on purpose (#11654); none of one whose sender may not say so.
+    pub through: Option<Through>,
+}
+
+/// What an edit of the world's own creator puts through other things on purpose ([`wire::THROUGH`], #11654): these of its
+/// first `sent` operations, by their places in the batch. The rest the world has added to what was sent.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Through {
+    pub ops: BTreeSet<u64>,
+    pub sent: u64,
 }
 
 /// The things of a file that stand in this world already, as runs of ids (`[first, how many]`): an edit that brings in
@@ -783,11 +793,7 @@ impl Checked {
     /// This edit as it stood in another world, given what `stood` says is here of it: only the world's own `creator` may
     /// say so of an edit. A helper under a claim, an operator of the site and a Soul are refused by name.
     pub fn with_stood(self, stood: Option<Stood>, creator: Id) -> Result<Checked, Refused> {
-        let own = Actor::Creator(creator);
-        let e = &self.edit;
-        if stood.is_some()
-            && (e.actor != own || e.claim.is_some() || crate::operator::acts(e.actor))
-        {
+        if stood.is_some() && !self.by_its_own(creator) {
             return refuse(
                 None,
                 "edit.not-as-it-stood",
@@ -795,6 +801,27 @@ impl Checked {
             );
         }
         Ok(Checked { stood, ..self })
+    }
+
+    /// This edit with what it puts through other things on purpose: only the world's own `creator` may say so of an edit,
+    /// as in [`Checked::with_stood`].
+    pub fn with_through(self, through: Through, creator: Id) -> Result<Checked, Refused> {
+        let own = self.by_its_own(creator);
+        if !own && !through.ops.is_empty() {
+            return refuse(
+                None,
+                "edit.not-through",
+                "only the world's own creator puts a thing through others on purpose; next: send it without that",
+            );
+        }
+        let through = own.then_some(through);
+        Ok(Checked { through, ..self })
+    }
+
+    /// Whether it is the world's own `creator`'s, and not a helper's under a claim or an operator's of the site.
+    fn by_its_own(&self, creator: Id) -> bool {
+        let e = &self.edit;
+        e.actor == Actor::Creator(creator) && e.claim.is_none() && !crate::operator::acts(e.actor)
     }
 }
 
@@ -2051,6 +2078,7 @@ pub fn check(mut edit: Edit, copy: &Replica, world: &World) -> Result<Checked, R
         parents,
         geometry,
         stood: None,
+        through: None,
     })
 }
 

@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { WebGLObjects } from 'three/src/renderers/webgl/WebGLObjects.js';
-import { CORE_KIT, WorldModel, applyBatch, type DefInput } from '@souls/world-compiler';
+import { CORE_KIT, WorldModel, applyBatch, type DefInput, type Entity } from '@souls/world-compiler';
 import terrainKit from '../../../../packages/world-compiler/src/core-kit/terrain.json' with { type: 'json' };
 import { GroundCover, coverMaterial } from './ground-cover.ts';
 import { BLOCK_CELL, blockCellsOf } from './ecology.mesh.ts';
@@ -152,6 +152,25 @@ for (const thing of ['table', 'meadow']) test(`a ${thing} moved there, on, and b
       open.cover.dispose(); later.cover.dispose();
     }
   } finally { performance.now = real; }
+});
+
+test('#11518: nothing stands through a deck of the moment looked back to, and it is all there again in the present', () => {
+  const model = fixture(), cover = new GroundCover(() => model, { enabled: true, reason: 'test' }), scene = new THREE.Scene(); cover.bindScene(scene);
+  const camera = new THREE.PerspectiveCamera(); camera.position.set(-12, 5.7, 0); camera.updateMatrixWorld();
+  const y = model.terrain.sample(-20, 14), ring = [[-24, 10], [-16, 10], [-16, 18], [-24, 18]];
+  const deck = (id: string, up: number) => ({ id, def: 'core-pier@1', in: { parent: 'world' }, params: { planks: [{ y: y + up, ring }] } }) as unknown as Entity;
+  const on = () => {
+    do scene.onBeforeRender({} as never, scene, camera, null as never, null as never, null as never); while (cover.stats.pending);
+    let n = 0; for (const m of cover.group.children as THREE.InstancedMesh[]) for (let i = 0; i < m.count; i++) { const [x, z] = [m.instanceMatrix.array[i * 16 + 12], m.instanceMatrix.array[i * 16 + 14]]; if (x > -24 && x < -16 && z > 10 && z < 18) n++; }
+    return n;
+  };
+  try {
+    const today = on(), low = [deck('e_low', 0.12)]; assert.ok(today > 20, `${today} there today`);
+    cover.underDecks(low); assert.equal(on(), 0, 'none through its boards');
+    const { rebuilds } = cover.stats; cover.underDecks([...low]); on(); assert.equal(cover.stats.rebuilds, rebuilds, 'the same decks in the next picture: nothing is dealt again');
+    cover.underDecks([deck('e_high', 3)]); assert.equal(on(), today, 'under a high one they grow');
+    cover.underDecks(low); on(); cover.underDecks(); assert.equal(on(), today, 'the present');
+  } finally { cover.dispose(); }
 });
 
 test('scene binding chains the prior callback, is idempotent, and restores on rebind and disposal', () => {

@@ -36,10 +36,8 @@ export type NodeRec = {
   windDown?: WindDown;
   /** C05 (#5345): its public links the camera reads (`WORLD_LINKS`), each `[type, other end]`: a body's `souls:member`
    *  to its activity's node and `souls:reserves` or `souls:moves-at` to the thing it is using; and (#6484) its kinds'
-   *  own links (a band's `eden:player`), which the soundscape reads. Absent when it has none. */
+   *  own links (a band's `eden:player`), which the soundscape reads. Absent when it has none. In a look back only the kinds' own (history-nodes.ts `withLinks`). */
   links?: [string, string][];
-  /** #11931: who plays it, in a look back, whose records come without their links (history-nodes.ts `withPlayers`). */
-  players?: string[];
   /** Solids `[cx, cz, hx, hz, yaw mdeg, y0, y1, tag, abs]` mm in its own frame (import-eden's field 12). */
   solids?: number[][];
   /** Slots `[n, x, y, z, yaw mdeg, capacity]` mm (field 13). */

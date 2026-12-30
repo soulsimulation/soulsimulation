@@ -207,7 +207,7 @@ impl Client {
     }
 
     /// The next answer: a receipt's intent id and entries, or a refusal's reason.
-    fn answer(&mut self) -> Result<(Id, Vec<u64>), String> {
+    fn answer_in_words(&mut self) -> (Answered, Option<String>) {
         // A progress answer (C20, sent as a run starts) is read past.
         let frame = loop {
             let mut len = [0u8; 4];
@@ -218,7 +218,21 @@ impl Client {
                 break frame;
             }
         };
-        read_answer(&frame)
+        let Value::Map(m) = decode(&frame).unwrap().value else {
+            panic!("a frame")
+        };
+        let words = match m.get(&2) {
+            Some(Value::Map(a)) => match a.get(&8) {
+                Some(Value::Bytes(b)) => String::from_utf8(b.clone()).ok(),
+                _ => None,
+            },
+            _ => None,
+        };
+        (read_answer(&frame), words)
+    }
+
+    fn answer(&mut self) -> Result<(Id, Vec<u64>), String> {
+        self.answer_in_words().0
     }
 }
 
@@ -2945,4 +2959,61 @@ fn i8933_a_seat_whose_old_answer_says_no_ground_is_sat_on_before_its_turn_comes(
             .any(|a| a.starts_with(sim::slots::PLACE_NO_GROUND)),
         "{seen:?}"
     );
+}
+
+/// #12048: whoever has a place and asks for one is told where it is already, and, unless that is the very thing and
+/// posture it asked for, to rise first. Before, the words were the asked thing's name alone, as if somebody else had it.
+/// A place that somebody else has stays `place-taken`, and now names who has it.
+#[test]
+fn i12048_whoever_has_a_place_is_told_so() {
+    let store = Mem::with(Vec::new());
+    let mut cfg = Config::new(LINEAGE, 1);
+    cfg.tick = Duration::from_millis(50);
+    cfg.bodies = Some(Box::new(|_: &worldd::bodies::Placed| c14_bodies()));
+    let made = toggles::World::build(0, 0, 0).replica;
+    let world = answers::start(made, toggles::rules(), store, cfg).expect("the world starts");
+    let path = std::env::temp_dir().join(format!("i12048-{}.sock", std::process::id()));
+    let _ = std::fs::remove_file(&path);
+    let listener = UnixListener::bind(&path).unwrap();
+    let door = world.door();
+    std::thread::spawn(move || {
+        let (stream, _) = listener.accept().unwrap();
+        answers::serve(door, stream);
+    });
+    let stream = UnixStream::connect(&path).unwrap();
+    let wait = Some(Duration::from_secs(30));
+    stream.set_read_timeout(wait).unwrap();
+    let mut c = Client(stream);
+    let mut sent = 0;
+    let mut go = |who: Id, verb: &str, on: Id| {
+        sent += 1;
+        c.send_as(who, sent, verb, Some(Target::Node(on)), &[]);
+        let (got, words) = c.answer_in_words();
+        println!("#12048 {verb}: {got:?} {words:?}");
+        (got.err(), words.unwrap_or_default())
+    };
+    let chairs: Vec<Id> = worldd::testbodies::chairs().iter().map(|c| c.1).collect();
+    let (west, middle) = (chairs[0], chairs[2]);
+    let (a, other) = (body_id(), soul(9_011));
+    let there = go(a, "eden:walk", west);
+    let first = go(a, "eden:sit", west);
+    let again = [
+        go(a, "eden:sit", west),
+        go(a, "eden:lie", west),
+        go(a, "eden:sit", middle),
+    ];
+    let taken = go(other, "eden:sit", west);
+    world.stop();
+    let _ = std::fs::remove_file(&path);
+    assert_eq!((there.0, first.0), (None, None), "there and seated");
+    let sits = format!("you already sit in {}", replica::world_model::show(west));
+    let rise = format!("{sits}; next: rise, then ask again");
+    let held = || Some("place-already-held".to_owned());
+    assert_eq!(
+        again,
+        [(held(), sits), (held(), rise.clone()), (held(), rise)]
+    );
+    let show = replica::world_model::show;
+    let who = format!("{}: held by {}", show(west), show(a));
+    assert_eq!(taken, (Some("place-taken".to_owned()), who));
 }

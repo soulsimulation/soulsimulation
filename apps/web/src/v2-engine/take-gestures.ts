@@ -14,9 +14,9 @@ import { DRAWS } from './draws.generated.ts';
 
 /** #6486: the activity each drawn move plays, by content move name (`content/moves`), read from its drawing file
  *  (`content/draws/<move>.json`, `draws.generated.ts`): the old renderer's pose its `pose` names, or, for a drawing made of
- *  keys, `keys:<move>` (activity-poses.ts plays the keys). A move with no drawing, or a hold, plays none.
+ *  keys, `keys:<move>` (activity-poses.ts plays the keys). A move with no drawing, or a hold without a pose, plays none.
  *  #10933: after them the ids kept for a world's own movements, which `gestureOf` finds by their full name. */
-const DRAWN = Object.entries(DRAWS).filter(([, d]) => !d.hold && d.activity);
+const DRAWN = Object.entries(DRAWS).filter(([, d]) => d.activity);
 export const GESTURES: Readonly<Record<string, string>> = Object.fromEntries([...DRAWN.map(([move, d]) => [move, d.activity!]), ...[...OWN_ONCE, ...OWN_LOOPS].map((id) => [id, id])]);
 /** Only moves whose drawing is not whole-body (`seated_ok`) may overlay an authoritative seat; and a reading. */
 const SEATED = new Set([...DRAWN.filter(([, d]) => d.seated_ok).map(([m]) => GESTURES[m]), 'read', 'reach']);
@@ -43,7 +43,7 @@ export const LOOP_HOLD = 700_000;
 export type FormPress = { hand: 'left' | 'right'; start: number; contact: number; second?: number; end: number; cut?: number; current?: boolean; /** #11938: from when to when it has a book of the thing's own in it. */ brings?: readonly [number, number]; at?: [number, number, number]; /** #10973: `at` is the point the thing's kind declares, not the record's own touch */ declared?: boolean; /** #11060: the hand rests on the point until `second` */ rests?: boolean; /** #11213: the point goes to and fro with whoever is in the thing */ along?: Alongside };
 /** #11415: the middle (world mm), how far the side is from it, and the top of a thing whose handle a hand goes to; side 0: it has none there, and its middle says only which way it stands. */
 export type Shape = readonly [x: number, z: number, side: number, top: number];
-export type Gesture = { press?: FormPress; point?: { hand: 'left' | 'right'; ends: readonly number[]; contact?: string }; hand?: 'left' | 'right'; start: number; end: number; activity: string | null; target?: string | null; toward?: [number, number] | [number, number, number]; hold?: boolean; run?: string; juggle?: Juggle;
+export type Gesture = { /** The move is a swing (a racket's stroke, where a rally is on). */ swing?: true; press?: FormPress; point?: { hand: 'left' | 'right'; ends: readonly number[]; contact?: string }; hand?: 'left' | 'right'; start: number; end: number; activity: string | null; target?: string | null; toward?: [number, number] | [number, number, number]; hold?: boolean; run?: string; juggle?: Juggle;
   /** #8301: where the world says the hand touches (its record's contact, a point of the target's kind), world mm `[x, z, y]`. */
   touch?: [number, number, number];
   /** #11263: two who greet each other: when the world has them touch, begin to let go and be done (as planned: `end` may be cut), world µs, and where the hands
@@ -169,8 +169,8 @@ export function gestureFrom(move: { name: string; start: number; ends: readonly 
   const point: Gesture['point'] = activity === 'point' && hands.length === 1 && move.target && toward?.every(Number.isFinite)
     ? { hand: hands[0] === 'souls:hand-left' ? 'left' : 'right', ends: [...move.ends], ...(move.contact ? { contact: move.contact } : {}) } : undefined;
   const hand = hands.length === 1 ? hands[0] === 'souls:hand-left' ? 'left' : 'right' : undefined;
-  const meets: Gesture['meets'] = activity && PAIRED.has(activity) && move.target ? { contact: move.ends[0], leaves: secondOf(move.ends) ?? move.ends[0], end: last } : undefined;
-  return { ...(press ? { press } : {}), ...(point ? { point } : {}), ...(meets ? { meets } : {}), ...(hand ? { hand } : {}), start: move.start, end, activity: hold ? null : activity, ...(move.target ? { target: move.target } : {}), ...(toward ? { toward: [...toward] as [number, number] | [number, number, number] } : {}), ...(hold ? { hold } : {}), ...(move.run ? { run: move.run } : {}) };
+  const meets: Gesture['meets'] = activity && !hold && PAIRED.has(activity) && move.target ? { contact: move.ends[0], leaves: secondOf(move.ends) ?? move.ends[0], end: last } : undefined;
+  return { ...(move.name.split(':').at(-1)?.split('@')[0] === 'swing' ? { swing: true as const } : {}), ...(press ? { press } : {}), ...(point ? { point } : {}), ...(meets ? { meets } : {}), ...(hand ? { hand } : {}), start: move.start, end, activity, ...(move.target ? { target: move.target } : {}), ...(toward ? { toward: [...toward] as [number, number] | [number, number, number] } : {}), ...(hold ? { hold } : {}), ...(move.run ? { run: move.run } : {}) };
 }
 
 /** #8364: a take or a put has no move of its own: the world hands the thing into the hand, or out of it, in one tick. The

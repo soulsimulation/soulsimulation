@@ -107,23 +107,23 @@ test('a run with diagnostics links its trace from the receipt; diagnostics off w
   const root = toolsRoot(), out = mkdtempSync(join(tmpdir(), 'sr-diag-life-')), serverRoot = join(out, 'root');
   for (const f of ['v2/tools/dev/run.sh', 'v2/client/release.json', 'g.json']) { mkdirSync(join(serverRoot, f, '..'), { recursive: true }); writeFileSync(join(serverRoot, f), '{}'); }
   const scenarioFile = join(out, 'scenario.json');
-  writeFileSync(scenarioFile, JSON.stringify({ name: 'diag-fixture', version: 1, seed: 1, providers: { allowed: [] }, world: { kind: 'dev', genesis: 'g.json', slug: 'pt-diag', port: 43391 }, durationSec: 10,
+  writeFileSync(scenarioFile, JSON.stringify({ name: 'diag-fixture', version: 1, seed: 1, providers: { allowed: [] }, world: { kind: 'dev', genesis: 'g.json', slug: 'pt-diag', port: 23391 }, durationSec: 10,
     seats: [{ id: 'bo', adapter: 'scripted-owner', soulName: 'Bo', script: { rules: [{ match: 'x', do: [['here']] }] } }], god: null, director: { mode: 'scripted', sequential: false, script: [{ seat: 'bo', atSec: 1, channel: 'card', text: 'x', budgetSec: 5 }] },
     observer: { cameras: [], viewport: [1280, 800] }, review: { mode: 'deterministic', developer: false }, rails: {} }));
   let seen = null;
   const execute = async ({ scenarioFile: f }) => { seen = JSON.parse(readFileSync(f, 'utf8')); const t = seen.seats[0].diagnostics?.trace; if (t) writeFileSync(t.file, JSON.stringify({ v: 1, kind: 'proc.start', proc: 'p', seq: 1, command: 'here', run: t.run, seat: t.seat }) + '\n'); return 0; };
   const base = { soulRun: 1, scenario: scenarioFile, observer: { check: false } };
-  const on = await startRun({ spec: { ...base, world: { port: 43392 }, diagnostics: { trace: ['bo'] } }, serverRoot, outDir: join(out, 'on'), execute, toolsRoot: root, tapCheck: async () => ({ ok: true, ms: 1 }) });
+  const on = await startRun({ spec: { ...base, world: { port: 23392 }, diagnostics: { trace: ['bo'] } }, serverRoot, outDir: join(out, 'on'), execute, toolsRoot: root, tapCheck: async () => ({ ok: true, ms: 1 }) });
   assert.equal(on.status, 'completed', JSON.stringify(on.errors ?? on.reason));
   assert.equal(seen.seats[0].diagnostics.trace.run, on.runId);
   assert.equal(on.diagnostics.capture.seats.bo.file, 'diagnostics/bo.trace.jsonl');
   assert.equal(on.diagnostics.capture.result.bo.records, 1);
   assert.equal(on.preflight.diagnostics.ok, true);
-  const off = await startRun({ spec: { ...base, world: { port: 43393 } }, serverRoot, outDir: join(out, 'off'), execute, toolsRoot: root, tapCheck: async () => assert.fail('off never checks the tap') });
+  const off = await startRun({ spec: { ...base, world: { port: 23393 } }, serverRoot, outDir: join(out, 'off'), execute, toolsRoot: root, tapCheck: async () => assert.fail('off never checks the tap') });
   assert.equal(off.status, 'completed');
   assert.equal(off.diagnostics, undefined); assert.equal(seen.seats[0].diagnostics, undefined); assert.equal(off.preflight.diagnostics, undefined);
   assert.equal(existsSync(join(out, 'off', 'diagnostics')), false);
-  const refused = await startRun({ spec: { ...base, world: { port: 43394 }, diagnostics: { trace: ['bo'] } }, serverRoot, outDir: join(out, 'bad'), execute, toolsRoot: root, tapCheck: async () => ({ ok: false, error: 'SyntaxError' }) });
+  const refused = await startRun({ spec: { ...base, world: { port: 23394 }, diagnostics: { trace: ['bo'] } }, serverRoot, outDir: join(out, 'bad'), execute, toolsRoot: root, tapCheck: async () => ({ ok: false, error: 'SyntaxError' }) });
   assert.equal(refused.status, 'refused'); assert.deepEqual(refused.errors.map((e) => e.code), ['diagnostics.tap']);
   assert.equal(existsSync(join(out, 'bad')), false, 'refused before anything was created');
 });
