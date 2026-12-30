@@ -63,13 +63,14 @@ const v2Paths = extra => new RegExp(`^(?:${V2_EVERY}${extra ? `|${extra}` : ''})
 // The client pin (v2/client/release.json, K36b #6094, with the kit it carries) names a `soul` release, which the pick-up
 // job checks (PICKUP_PATHS). The client leg walks the pinned release against this checkout's world (#6399), so a pin
 // runs it too (#7969: a pin once merged with its walk unrun), and the optimised leg, whose showcase plans are applied
-// with that client; the other legs never read the pin.
+// with that client. The rust leg reads it too: its small Node tests measure the pinned release's turn prompt (ci.sh
+// away-scale), and a pin once merged with that row red (#12128). The other legs never read the pin.
 // rust and sim also read the Soul Actions cases (packages/form-rules/cases): replica's rules and who-may tests and
 // sim's who-may test check each case on the Rust rules (#6364).
 const FORM_CASES = String.raw`packages/form-rules/cases/`;
 export const V2_PATHS = {
-  rust: v2Paths(String.raw`v2/(?:client/(?!release\.json$)|web/)|${FORM_CASES}`),
-  // sim runs whenever rust does (#9490): Clippy and the form rules in WASM moved to it from there.
+  rust: v2Paths(String.raw`v2/(?:client|web)/|${FORM_CASES}`),
+  // sim runs whenever rust does, but for the client pin alone (#9490): Clippy and the form rules in WASM moved to it from there.
   sim: v2Paths(String.raw`v2/(?:client/(?!release\.json$)|web/)|${FORM_CASES}`),
   // worldd also reads the slides' library: it serves it to its clients and tests that at its start it can (worldd/src/slides.rs, #9218).
   worldd: v2Paths(String.raw`content/library/pictures\.json$`),
