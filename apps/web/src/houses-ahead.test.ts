@@ -32,13 +32,14 @@ test('a cut into a town asks for a few houses ahead, counts what waits, and leav
   self.ring.reachTo(1, phone.minM); self.budget = new HeldBudget(20e6);
   const given: [number, number][] = [], step = self.budget.step.bind(self.budget); self.budget.step = (held, ...rest) => { given.push([held, self.heldShapes + builtWaiting()]); return step(held, ...rest); };
   for (const e of model.entities.values()) { const def = model.resolvedDef(e.def); if (def) self.ringSet(e, def); }
-  let now = 1000, most = 0, bytes = 0;
-  const frame = async (x: number, z: number) => { now += 33; self.now = now; layer.streamFrom(new THREE.Vector3(x, 2, z)); layer.update(0.033, now); await new Promise((r) => setTimeout(r, 1)); most = Math.max(most, self.askedAhead.size); bytes = Math.max(bytes, builtWaiting()); };
+  let now = 1000, most = 0, bytes = 0; const ever = new Set<string>();
+  const frame = async (x: number, z: number) => { now += 33; self.now = now; layer.streamFrom(new THREE.Vector3(x, 2, z)); layer.update(0.033, now); await new Promise((r) => setTimeout(r, 1)); most = Math.max(most, self.askedAhead.size); for (const id of self.askedAhead) ever.add(id); bytes = Math.max(bytes, builtWaiting()); };
   const settle = async (x: number, z: number) => { for (let i = 0; i < 3000; i++) { await frame(x, z); if (i > 20 && !self.streamQueue.length && !self.unloadQueue.length && !self.askedAhead.size) return; } assert.fail('it never settled'); };
   await settle(0, 90_000); assert.equal(self.drawn.size, 0);
   await frame(0, 150); assert.ok(asked <= 6, `${asked} asked for at once`);
-  await settle(0, 150); assert.ok(self.drawn.size > 5); const stand = [...self.drawn.keys()].filter((id) => { const m = model.resolvedDef(model.entities.get(id)!.def)!.make as { kind: string; gen?: string }; return m.kind === 'gen' && m.gen === 'building/1'; }).length;
-  assert.equal(asked, stand, 'every house that stands was made by a worker, none on the page itself'); assert.ok(asked > 6, 'the workers made the rest one after another');
+  await settle(0, 150); assert.ok(self.drawn.size > 5); const stand = [...self.drawn.keys()].filter((id) => { const m = model.resolvedDef(model.entities.get(id)!.def)!.make as { kind: string; gen?: string }; return m.kind === 'gen' && m.gen === 'building/1'; });
+  // the budget goes by the real clock: on a slow machine one house may be made and then lie outside the reach again, so more may be asked for than stand
+  assert.deepEqual(stand.filter((id) => !ever.has(id)), [], 'every house that stands was made by a worker, none on the page itself'); assert.ok(asked >= stand.length); assert.ok(asked > 6, 'the workers made the rest one after another');
   await settle(0, 90_000); for (let k = 0; k < 24; k++) for (let i = 0; i < 3; i++) await frame(0, k % 2 ? 2700 : 150);   // from one town to the other and back before either is finished
   assert.ok(bytes <= 6 * one, `${bytes} bytes waited, the largest house has ${one}`);
   await settle(0, 90_000);
