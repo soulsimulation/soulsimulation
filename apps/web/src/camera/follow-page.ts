@@ -173,7 +173,7 @@ export function handOf(before: Offset, after: Offset): { daz: number; ddist: num
 export class NewFollow {
   readonly world = world();
   readonly planner: FollowPlanner;
-  /** The last frame's answer, for the camera log and a readout. */
+  /** The last frame's answer, for the camera log. */
   pose: Pose | null = null;
   private readonly visibility = new WorldRenderedVisibility();
   private roots: readonly THREE.Object3D[] = [];
@@ -207,8 +207,6 @@ export class NewFollow {
     this.sun[0] = dx / len; this.sun[1] = dy / len; this.sun[2] = dz / len;
     return this.sun;
   }
-  /** The planner's own time: ms in all, frames, and the worst frame. */
-  private spent = 0; private frames = 0; private worst = 0;
 
   /** Rooms and their vantages (interior.ts); told each frame where the followed Soul is headed. */
   readonly interior: Interior;
@@ -229,7 +227,7 @@ export class NewFollow {
         return rideSight((a, b) => this.visibility.reach(a, b), this.own, this.through, [ax, ay, az], [bx, by, bz]);
       } catch { return true; }
     }, { together: <T>(run: () => T): T => { try { gather(); } catch { return run(); } return this.visibility.drawn(run); } }), this.interior, seed);
-    // (C21: Broadcast makes a second one; the readout stays Follow's)
+    // (C21: Broadcast makes a second one; the camera log reads Follow's world, log.ts)
     const g = window as unknown as { __soulsNewFollow?: unknown };
     g.__soulsNewFollow ??= this;
   }
@@ -308,19 +306,6 @@ export class NewFollow {
     return { kind, members, things, company, others, goal, doing, ...(carrier ? { carrier } : {}), ...(rider ? { rider } : {}) };
   }
 
-  /** For a check or a proof: the running shot, what changed it so far, and what the world says of the followed body. */
-  readout(): Record<string, unknown> {
-    const w = this.world, node = nodeFor(w, this.id), facts = node ? w.facts.of(node) : null, p = this.planner, eye = this.pose?.eye;
-    return {
-      shot: this.pose?.shot ?? null, reason: this.pose?.reason ?? null, successor: !!p.next,
-      // (#5389: the viewer's hand, and whether the running shot is still the one it chose)
-      hand: p.hand ? { az: p.hand.az, dist: p.hand.dist, holds: p.handHolds } : null, changes: { ...p.stats.changes }, moves: { ...p.stats.moves }, scored: p.stats.scored, decisions: p.stats.decisions,
-      frameMs: this.frames ? this.spent / this.frames : 0, worstMs: this.worst, probes: this.visibility.work,
-      facts, partners: node ? w.facts.partners(node) : [],
-      map: { tiles: w.space.map.tiles.size, updates: w.space.stats.updates, room: eye ? w.space.map.roomAt(eye[0], eye[1], eye[2]) : 0 },
-    };
-  }
-
   /** The camera's step for this frame, on the shown world's clock: once a frame, before `subject`. */
   advance(f: PlanFrame): void { this.played = this.clock.step(f.tick * f.dt, f.step); }
 
@@ -342,10 +327,7 @@ export class NewFollow {
     const step = this.played;
     this.t += step; this.live = true;
     this.id = f.id;
-    const t0 = performance.now();
-    const pose = this.pose = this.planner.update(this.t, step, input, { eye, look, fov: f.fov, aspect: f.aspect, safe: f.box ? safeArea(f.box.width, f.box.height, f.box.insets) : null, sun: this.sunDir() });
-    const ms = performance.now() - t0; this.spent += ms; this.frames++; this.worst = Math.max(this.worst, ms);
-    return pose;
+    return this.pose = this.planner.update(this.t, step, input, { eye, look, fov: f.fov, aspect: f.aspect, safe: f.box ? safeArea(f.box.width, f.box.height, f.box.insets) : null, sun: this.sunDir() });
   }
 
   /** One frame: plan, and set the camera and the pivot. False when the followed body is not drawn (nothing is set). */
