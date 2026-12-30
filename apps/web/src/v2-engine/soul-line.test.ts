@@ -35,16 +35,21 @@ const { publishSession } = await import('../auth-session.ts');
 const { createRoot } = await import('react-dom/client');
 const { SoulFocus } = await import('../SoulFocus.tsx');
 const { soulIdOf } = await import('./bridge.ts');
-const { grantOf, LINE_MS } = await import('./soul-line.ts');
+const { grantOf, ANSWER_MS, LINE_MS } = await import('./soul-line.ts');
 const grant = `soul-${'ab'.repeat(16)}-1`, id = soulIdOf(grant);
 
-/** A visitor's page that follows the Soul; `answer` is the directory's to each read of its line. */
-async function visitorsPage(answer: () => Response, past?: () => string | null) {
+/** A visitor's page that follows the Soul; `answer` is the directory's to each read of its line (null: it takes the read
+ *  and never answers), and `hung`: neither does anybody else. */
+async function visitorsPage(answer: () => Response | null, past?: () => string | null, hung = false) {
   const saved = globalThis.fetch, asked: { body: unknown; auth: string | null; credentials: unknown }[] = [];
+  let open = 0;
+  const never = (init?: RequestInit) => new Promise<Response>((_, no) => { open++; init?.signal?.addEventListener('abort', () => { open--; no(init.signal!.reason); }, { once: true }); });
+  const others: string[] = [];
   globalThis.fetch = async (input, init) => {
-    if (new URL(String(input), 'http://localhost:5960').pathname !== '/v1/account/now') return Response.json({}, { status: 404 });
+    const path = new URL(String(input), 'http://localhost:5960').pathname;
+    if (path !== '/v1/account/now') { others.push(path); return hung ? never(init) : Response.json({}, { status: 404 }); }
     asked.push({ body: JSON.parse(String(init!.body)), auth: new Headers(init!.headers).get('authorization'), credentials: init!.credentials });
-    return answer();
+    return answer() ?? never(init);
   };
   const session = { mode: 'clerk' as const, ready: true, authed: false, scope: null, label: null, getToken: async () => null, login() {}, logout() {} };
   publishSession(session);
@@ -55,10 +60,26 @@ async function visitorsPage(answer: () => Response, past?: () => string | null) 
   const shared = { sim, api: async () => ({ status: 503, data: {} }), auth: { ...session, debug: { accountIdentity: null, privyUserId: null, wallet: null, linked: [] } } } as never as Parameters<typeof SoulFocus>[0];
   await act(async () => { root.render(h(SoulFocus, { ...shared, selected: id, select: () => {}, manage: () => {}, ...(past ? { past } : {}) })); });
   await settle();
-  return { asked, line: () => box.line(), text: () => box.textContent, later: async () => { await act(async () => { mock.timers.tick(LINE_MS); }); await settle(); },
+  const tick = async (ms: number) => { await act(async () => { mock.timers.tick(ms); }); await settle(); };
+  return { asked, others, open: () => open, tick, line: () => box.line(), text: () => box.textContent, later: () => tick(LINE_MS),
     close: async () => { await act(async () => { root.unmount(); }); globalThis.fetch = saved; } };
 }
 const at = Math.floor(Date.now() / 1000) - 180, says = (text: string | null) => Response.json({ now: text === null ? {} : { [grant]: { text, at } } });
+
+// First: a card that has had an answer about visitors and worlds does not ask for them again.
+test('nobody answers: each read of the card ends after five seconds, and the line is asked for again', async () => {
+  mock.timers.enable({ apis: ['setTimeout', 'setInterval'] });
+  const limit = mock.method(AbortSignal, 'timeout', (ms: number) => { const c = new AbortController(); setTimeout(() => c.abort(new DOMException('too late', 'TimeoutError')), ms); return c.signal; });
+  let up = false;
+  const p = await visitorsPage(() => up ? says('Mending the nets') : null, undefined, true);
+  try {
+    assert.deepEqual([p.asked.length, p.others.toSorted(), p.open()], [1, ['/__sim/worlds.json', '/w/eden/v1/world/visitors'], 3]);
+    await p.tick(ANSWER_MS - 1); assert.equal(p.open(), 3);
+    await p.tick(1); assert.equal(p.open(), 0, 'none is left open');
+    up = true; await p.tick(LINE_MS);
+    assert.equal(p.asked.length, 2); assert.match(p.line() ?? '', /^Mending the nets/);
+  } finally { await p.close(); limit.mock.restore(); mock.timers.reset(); }
+});
 
 test('a visitor reads the line on the card, with its age; changed it changes, cleared it goes', async () => {
   mock.timers.enable({ apis: ['setTimeout'] });
