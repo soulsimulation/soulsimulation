@@ -2196,7 +2196,7 @@ fn a5774_a_speaker_held_across_a_restart_and_away_too_long_frees_the_lectern() {
 fn cues(r: &Replica, body: Id) -> (usize, Option<Value>) {
     let t = r.tree();
     let held = t.children(t.handle(body).expect("the body"));
-    let is_cue = |n: &replica::tree::Node| n.kind().as_str().starts_with(CUE);
+    let is_cue = |n: &replica::tree::NodeRef<'_>| n.kind().as_str().starts_with(CUE);
     let holds = held.unwrap_or(&[]).iter().filter_map(|h| t.node(*h));
     let table = t.handle(pool()).and_then(|h| t.node(h)).expect("a table");
     (
