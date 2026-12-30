@@ -250,6 +250,7 @@ fn stand_in(kind: &Name, roles: &BTreeSet<Name>) -> ActivityKind {
                 claims: Vec::new(),
                 mv: None,
                 then: Vec::new(),
+                round: None,
                 stands: Vec::new(),
                 shape: None,
                 within: None,

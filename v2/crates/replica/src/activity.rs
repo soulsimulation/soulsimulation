@@ -98,6 +98,9 @@ pub struct Role {
     /// The movements after `mv`, in order (#10932, the entry's `moves`): each begins for every member when the one before
     /// it has ended for all. Empty: `mv` is the only one.
     pub then: Vec<Name>,
+    /// On which beats of a round its movements start (#11547, the entry's `round`). None: they are made at the start, or
+    /// by the kind's beat, one after the other.
+    pub round: Option<Round>,
     /// Where its members stand, in the activity's own frame, in order (0.135 G3): each a point (µm) and a facing
     /// (millidegrees of yaw); its k-th member takes the k-th. None: its members stay where they are.
     pub stands: Vec<(Vec3, i64)>,
@@ -118,6 +121,25 @@ pub struct Role {
     /// Whether its members are turned to face the others (#423); false when they must not be (#6373, the entry's
     /// `turns: false`: hands on a load).
     pub turns: bool,
+}
+
+/// A role's round (#11547): its movements by the world's own beat, over and over. Where the round is, is the world's beat
+/// number modulo `beats`, so whoever comes late, and a world that starts again, is in step by counting; nothing is stored.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Round {
+    /// How many beats it lasts.
+    pub beats: i64,
+    /// On which of them each movement starts, rising; the i-th is the start of the role's i-th movement.
+    pub at: Vec<i64>,
+}
+
+impl Round {
+    /// The first start on beat `from` or after it: its beat, counted as the world counts, and which movement it is.
+    pub fn next(&self, from: i64) -> Option<(i64, usize)> {
+        let here = from.rem_euclid(self.beats);
+        let to = |(i, b): (usize, &i64)| (from + (b - here).rem_euclid(self.beats), i);
+        self.at.iter().enumerate().map(to).min()
+    }
 }
 
 impl Role {
@@ -336,6 +358,7 @@ impl ActivityKind {
                 claims,
                 mv,
                 then: Vec::new(),
+                round: None,
                 stands,
                 shape,
                 within,

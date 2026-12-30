@@ -386,8 +386,8 @@ fn activity_checked(entry: &Json, newer: Option<&RefCell<Vec<String>>>) -> Resul
             only(
                 o,
                 &[
-                    "need", "least", "turns", "crew", "places", "move", "moves", "on_beat",
-                    "follows", "open", "part", "turn", "leads", "handed",
+                    "need", "least", "turns", "crew", "places", "move", "moves", "round",
+                    "on_beat", "follows", "open", "part", "turn", "leads", "handed",
                 ],
                 &p,
             )?;
