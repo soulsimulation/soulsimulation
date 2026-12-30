@@ -1654,7 +1654,7 @@ fn a_room_is_entered_where_a_body_can_stand_in_it_at_all() {
     let p = sent(&[mouth], 1)[0];
     assert!(inside(p.at) && !p.behind, "{p:?}");
     let p = sent(&[], 1)[0];
-    assert!(!inside(p.at), "{p:?}");
+    assert!(!inside(p.at) && p.behind, "no arrival: {p:?}");
     // The strip takes two; the third does not stop in the doorway for the crowd's sake.
     let all = sent(&[mouth, east], 3);
     let by_the_door = all.iter().filter(|p| inside(p.at) && p.at.x < 0);

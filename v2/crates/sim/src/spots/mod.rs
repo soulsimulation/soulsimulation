@@ -1332,7 +1332,7 @@ impl Table {
             self.rooms(&*g, t);
             found = self.nearest_by(g, ask, a, blocked, Some(false), &mut walks);
         }
-        // Not one of them can be walked to, for no crowd's sake: anywhere in its room, then.
+        // Not one of them can be walked to, and for no crowd's sake: anywhere in its room, then.
         for mouths in [false, true] {
             let shut = |(i, p): (usize, &Place)| p.stood || p.off() || walks.get(&i) == Some(&None);
             if found.is_ok()
@@ -1483,20 +1483,27 @@ impl Table {
     }
 
     /// Marks each place a wall divides from the target `t` ([`Ground::walls`]), once a table. Where walls divide every
-    /// place from it (a target inside a thing of several boxes), they say nothing of its side, and none is marked.
+    /// place from it (a target inside a thing of several boxes, a full room), they say nothing of its side: then its room
+    /// does, if it is in one, and a place out of that room farther off than [`CLOSE`] is marked.
     fn sides(&mut self, g: &dyn Ground, t: Target) {
         if std::mem::replace(&mut self.sided, true) {
             return;
         }
-        let walls = self.dividing(g, t);
-        // Where they were none the walls told nothing: every place may be in the next room.
-        self.divided = walls.is_empty()
-            && Table::own_room(g, t).is_some_and(|room| {
-                let laid = || self.places.iter().filter(|p| !p.stood);
-                !laid().any(|p| g.in_room(room, t.node, p.at)) && !self.walls(g, t, 0).is_empty()
-            });
+        let walls = self.walls(g, t, 0);
+        let cut = |p: &Place| !p.inside && through(&walls, p.at, t.point());
+        let laid = || self.places.iter().filter(|p| !p.stood);
+        let all = laid().all(cut);
+        let room = (all && !walls.is_empty())
+            .then(|| Table::own_room(g, t))
+            .flatten();
+        let out = |p: &Place| room.is_some_and(|r| !g.in_room(r, t.node, p.at));
+        let divided = room.is_some() && laid().all(out);
+        self.divided = divided;
         for p in &mut self.places {
-            p.behind = !p.inside && through(&walls, p.at, t.point());
+            p.behind = match all {
+                true => out(p) && flat(p.at, t.point()) > CLOSE,
+                false => cut(p),
+            };
         }
     }
 
