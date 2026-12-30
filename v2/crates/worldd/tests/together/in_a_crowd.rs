@@ -6,6 +6,19 @@ use super::*;
 /// One second in ticks.
 const SECOND: i64 = 20;
 
+/// [`lockstep_of`], each body with the acts of content's own body entry.
+fn with_acts(store: Mem, souls: u64) -> answers::World {
+    let (mut cfg, mut rules) = config(false, worldd::away::GONE_AFTER);
+    cfg.bodies = Some(Box::new(move |placed: &worldd::bodies::Placed| {
+        bodies_of(false, placed, souls)
+    }));
+    cfg.lockstep = true;
+    cfg.measures = false;
+    let entry = include_str!("../../../../../content/kinds/body/humanoid.json");
+    rules.kinds = Json::Obj(vec![(WALKER.to_owned(), parse(entry).unwrap())]).into();
+    answers::start(world_of(souls), rules, store, cfg).expect("the world starts")
+}
+
 /// A lockstep world with Souls 1 to `souls` where [`at`] has them, and what its Souls send.
 struct Crowd {
     run: Run,
@@ -16,7 +29,7 @@ struct Crowd {
 impl Crowd {
     fn of(souls: u64) -> Crowd {
         let store = Mem::with(Vec::new());
-        let world = lockstep_of(store.clone(), souls, worldd::away::GONE_AFTER);
+        let world = with_acts(store.clone(), souls);
         let run = Run {
             world,
             store,
@@ -160,4 +173,65 @@ fn i12188_two_kept_apart_by_a_crowd_that_stays_dance_beside_it() {
     );
     assert_eq!(holds.len(), 2, "both hand in hand beside the eight");
     c.run.stop();
+}
+
+/// The two are kept apart, then Soul 3 begins `verb`, which is no word, on `on`, and the eight leave. A minute later
+/// the two have not come together, for forty seconds nobody has moved them, and how its act ended is as `ends` says
+/// (none: it is still at it).
+fn left_to(verb: &str, arg: &str, on: Value, ends: Option<&str>) {
+    let mut c = Crowd::closing_in();
+    c.pass(10 * SECOND);
+    assert!(c.two().1.is_empty(), "kept apart at first");
+    let arg = Value::Array(vec![Value::Bytes(arg.as_bytes().to_vec()), on]);
+    c.send(3, verb, soul(3), &[(1, Value::Array(vec![arg]))]);
+    c.pass(SECOND);
+    for n in 5..=12 {
+        c.walk(n, (at(n).x, at(n).z + 6_000_000));
+    }
+    c.pass(20 * SECOND);
+    let stand = |c: &Crowd| [c.run.last(1).0, c.run.last(3).0];
+    let was = stand(&c);
+    c.pass(40 * SECOND);
+    let ended = (c.run.entries().into_iter())
+        .filter(|e| e.envelope.node == soul(3))
+        .flat_map(|e| e.events.into_iter().flatten())
+        .filter(|ev| ev.name.as_str() == "souls:form-ended")
+        .find_map(|ev| match ev.fields.get(&3) {
+            Some(Value::Bytes(how)) => String::from_utf8(how.clone()).ok(),
+            _ => None,
+        });
+    let (far, holds) = c.two();
+    println!(
+        "i12188: {verb}: {far} µm apart, {} hold hands, ended: {ended:?}",
+        holds.len()
+    );
+    assert_eq!(ended.as_deref(), ends, "{verb}");
+    assert_eq!(stand(&c), was, "nobody walks either of them anywhere");
+    assert!(holds.is_empty());
+    c.run.stop();
+}
+
+#[test]
+fn i12188_one_who_watches_the_stars_is_left_to_it() {
+    left_to("eden:stargaze", "for", Value::Uint(3_600), None);
+}
+
+#[test]
+fn i12188_one_who_has_lain_down_is_not_got_up() {
+    left_to(
+        "eden:lie_down",
+        "spot",
+        soul(3).to_value(),
+        Some("souls:done"),
+    );
+}
+
+#[test]
+fn i12188_one_who_has_gone_elsewhere_is_not_fetched_back() {
+    left_to(
+        "eden:go_to",
+        "place",
+        soul(2).to_value(),
+        Some("souls:done"),
+    );
 }

@@ -16581,6 +16581,11 @@ impl Engine {
         done
     }
 
+    /// `body`'s own agent has begun something that is no word ([`Activities::begins_itself`], #12188).
+    pub fn begins_itself(&mut self, body: Id) {
+        self.activities.begins_itself(body);
+    }
+
     /// A move `body` started for `intent` (a walk, a sit) at `now` (0.134 T2): if `body` holds hands, or dances on the
     /// beat (T3), it leaves that activity as `activity:leave` does, and both hands come free. Its entries wait in [`Engine::out`].
     /// The walk of a hold's leader (0.135 R1: the first of the two to walk) leads instead: the other walks beside it.

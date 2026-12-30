@@ -5171,9 +5171,11 @@ impl Clock {
             && let Some(b) = self.bodies.as_mut()
         {
             b.agent_acted(body, now);
-            // #11082: a word goes with a walk. Anything else it does ends one that the world has it take.
+            // #11082: a word goes with a walk. Anything else it does ends one that the world has it take, and the world's
+            // tries to bring the two of a dance together (#12188).
             if crate::words::form(&intent) == crate::words::Form::Other {
                 b.ends_lead(body);
+                (self.engine.iter_mut()).for_each(|e| e.begins_itself(body));
             }
             // #5774: and ends the away step off's hold on its links (its step back is dropped in `agent_acted`).
             self.forms.acted(body);

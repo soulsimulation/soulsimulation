@@ -590,6 +590,9 @@ pub struct Activities {
     /// #12188: of those, the ones who stood too far from their partner: when they walk up to each other again, and how
     /// many times in a row that has not been enough ([`Activities::walk_up_again`]).
     far: BTreeMap<(Id, Id), (Micros, u32)>,
+    /// #12188: the members whose own agent has begun something since they dance with their partner: the two are not
+    /// walked up to each other again ([`Activities::begins_itself`]).
+    own: BTreeSet<(Id, Id)>,
     /// A restart brought back an activity whose moves go on the beat (#11349), read once ([`Activities::resumed`]).
     resumed: bool,
     /// Touches that end when their moves end (0.134 T1: a handshake, a hug, a high-five), by activity.
@@ -813,6 +816,7 @@ impl Activities {
             beats: BTreeMap::new(),
             stalled: BTreeSet::new(),
             far: BTreeMap::new(),
+            own: BTreeSet::new(),
             resumed: false,
             ending: BTreeSet::new(),
             step: BTreeMap::new(),
@@ -2340,6 +2344,7 @@ impl Activities {
         self.talking.retain(|_, a| *a != activity);
         self.stalled.retain(|(a, _)| *a != activity);
         self.far.retain(|(a, _), _| *a != activity);
+        self.own.retain(|(a, _)| *a != activity);
         self.placing.remove(&activity);
         self.again.retain(|(a, _)| *a != activity);
         self.frames.remove(&activity);
@@ -3027,7 +3032,12 @@ impl Activities {
                     Ok(n) => n,
                     Err(r) => {
                         self.stalled.insert(key);
-                        if r.name == "out-of-reach" && target != m.body {
+                        let own = |b: Id| self.own.contains(&(activity, b));
+                        if r.name == "out-of-reach"
+                            && target != m.body
+                            && !own(m.body)
+                            && !own(target)
+                        {
                             let times = self.far.get(&key).map_or(0, |(_, n)| n.saturating_add(1));
                             let wait = (WALK_UP_AFTER << times.min(3)).min(WALK_UP_MOST);
                             self.far.insert(key, (at.saturating_add(wait), times));
@@ -3114,16 +3124,45 @@ impl Activities {
         refused
     }
 
-    /// `body`'s move in `activity`, refused before, is tried again with the next [`Activities::begin_moves`].
+    /// `body`'s move in `activity`, refused before, is tried again with the next [`Activities::begin_moves`], as with a
+    /// new partner.
     fn unstall(&mut self, activity: Id, body: Id) {
         self.stalled.remove(&(activity, body));
         self.far.remove(&(activity, body));
+        self.own.remove(&(activity, body));
+    }
+
+    /// #12188: `body`'s own agent has begun something. In a dance the two of its pair are from now on not walked up to
+    /// each other again ([`Activities::walk_up_again`]), and a walk that does so already ends: whoever sits, lies, does
+    /// an exercise or has gone elsewhere is left to it, and so is its partner.
+    pub fn begins_itself(&mut self, body: Id) {
+        let Some(&activity) = self.holding.get(&body) else {
+            return;
+        };
+        let Some(l) = (self.live.get(&activity)).filter(|l| self.kinds[&l.kind].beat) else {
+            return;
+        };
+        self.own.insert((activity, body));
+        let pair: Vec<Id> = std::iter::once(body).chain(l.node.partner(body)).collect();
+        if !(pair.iter()).any(|b| self.far.contains_key(&(activity, *b))) {
+            return;
+        }
+        let free = pair.iter().filter(|b| !l.moves.contains_key(b));
+        self.stalled.extend(free.map(|b| (activity, *b)));
+        for b in pair {
+            self.far.remove(&(activity, b));
+            self.again.remove(&(activity, b));
+            if let Some(p) = self.placing.get_mut(&activity) {
+                p.remove(&b);
+            }
+        }
     }
 
     /// #12188: who was too far from its partner for its move takes its place again, and so does the partner, once
     /// [`WALK_UP_AFTER`] has gone by, then after twice as long each time, at most [`WALK_UP_MOST`]: whoever stood in
-    /// their way may have left. The move is tried again when both have, as after any walk to a place. While no member's
-    /// move runs, the places are laid anew from where the members stand, clear of whoever stands there now (#11932).
+    /// their way may have left. The move is tried again when both have, as after any walk to a place. While the two are
+    /// alone in it and neither's move runs, the places are laid anew from where they stand, clear of whoever stands
+    /// there now (#11932). It ends when either begins something of its own ([`Activities::begins_itself`]).
     pub fn walk_up_again(&mut self, now: Micros) {
         let mut up = BTreeSet::new();
         for (&(activity, body), _) in self.far.iter().filter(|(_, (when, _))| *when <= now) {
@@ -3143,7 +3182,8 @@ impl Activities {
             );
         }
         for (activity, body) in up {
-            if self.live.get(&activity).is_some_and(|l| l.moves.is_empty()) {
+            let alone = |l: &Live| l.moves.is_empty() && l.node.members.len() == 2;
+            if self.live.get(&activity).is_some_and(alone) {
                 self.frames.remove(&activity);
                 self.shifted.remove(&activity);
             }
