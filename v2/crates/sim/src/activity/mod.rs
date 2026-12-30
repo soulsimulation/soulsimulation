@@ -591,7 +591,7 @@ pub struct Activities {
     /// many times in a row that has not been enough ([`Activities::walk_up_again`]).
     far: BTreeMap<(Id, Id), (Micros, u32)>,
     /// #12188: the members whose own agent has begun something since they dance with their partner: the two are not
-    /// walked up to each other again ([`Activities::begins_itself`]).
+    /// walked up to each other again ([`Activities::begins_itself`]). After a restart all of them: nobody knows any more.
     own: BTreeSet<(Id, Id)>,
     /// A restart brought back an activity whose moves go on the beat (#11349), read once ([`Activities::resumed`]).
     resumed: bool,
@@ -4222,7 +4222,12 @@ impl Activities {
                 },
             );
         }
-        a.resumed = !a.dancing().is_empty();
+        let dancing = a.dancing();
+        a.resumed = !dancing.is_empty();
+        // #12188: what their members have begun since they dance is not in the log, so none is walked up to its partner.
+        a.own = (dancing.iter())
+            .flat_map(|d| a.live[d].node.members.iter().map(|m| (*d, m.body)))
+            .collect();
         Ok(a)
     }
 

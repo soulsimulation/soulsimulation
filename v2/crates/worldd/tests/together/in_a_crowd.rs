@@ -42,6 +42,19 @@ impl Crowd {
         }
     }
 
+    /// The world stopped and started again from its log.
+    fn started_again(self) -> Crowd {
+        let Crowd { run, sent, tick } = self;
+        let store = run.store.clone();
+        run.stop();
+        let run = Run {
+            world: with_acts(store.clone(), 12),
+            store,
+            path: std::path::PathBuf::new(),
+        };
+        Crowd { run, sent, tick }
+    }
+
     /// Soul `n` sends `verb` at `target` in the next tick.
     fn send(&mut self, n: u64, verb: &str, target: Id, p: &[(u64, Value)]) {
         let sequence = self.sent.entry(n).or_default();
@@ -175,10 +188,9 @@ fn i12188_two_kept_apart_by_a_crowd_that_stays_dance_beside_it() {
     c.run.stop();
 }
 
-/// The two are kept apart, then Soul 3 begins `verb`, which is no word, on `on`, and the eight leave. A minute later
-/// the two have not come together, for forty seconds nobody has moved them, and how its act ended is as `ends` says
-/// (none: it is still at it).
-fn left_to(verb: &str, arg: &str, on: Value, ends: Option<&str>) {
+/// The two are kept apart, then Soul 3 begins `verb`, which is no word, on `on`, and the eight leave: the world twenty
+/// seconds later.
+fn begun(verb: &str, arg: &str, on: Value) -> Crowd {
     let mut c = Crowd::closing_in();
     c.pass(10 * SECOND);
     assert!(c.two().1.is_empty(), "kept apart at first");
@@ -189,6 +201,12 @@ fn left_to(verb: &str, arg: &str, on: Value, ends: Option<&str>) {
         c.walk(n, (at(n).x, at(n).z + 6_000_000));
     }
     c.pass(20 * SECOND);
+    c
+}
+
+/// For forty seconds more the two are not brought together and nobody moves them, and how Soul 3's act ended is as
+/// `ends` says (none: it is still at it).
+fn left_to_it(mut c: Crowd, ends: Option<&str>) {
     let stand = |c: &Crowd| [c.run.last(1).0, c.run.last(3).0];
     let was = stand(&c);
     c.pass(40 * SECOND);
@@ -202,10 +220,10 @@ fn left_to(verb: &str, arg: &str, on: Value, ends: Option<&str>) {
         });
     let (far, holds) = c.two();
     println!(
-        "i12188: {verb}: {far} µm apart, {} hold hands, ended: {ended:?}",
+        "i12188: {far} µm apart, {} hold hands, ended: {ended:?}",
         holds.len()
     );
-    assert_eq!(ended.as_deref(), ends, "{verb}");
+    assert_eq!(ended.as_deref(), ends);
     assert_eq!(stand(&c), was, "nobody walks either of them anywhere");
     assert!(holds.is_empty());
     c.run.stop();
@@ -213,25 +231,23 @@ fn left_to(verb: &str, arg: &str, on: Value, ends: Option<&str>) {
 
 #[test]
 fn i12188_one_who_watches_the_stars_is_left_to_it() {
-    left_to("eden:stargaze", "for", Value::Uint(3_600), None);
+    left_to_it(begun("eden:stargaze", "for", Value::Uint(3_600)), None);
 }
 
 #[test]
 fn i12188_one_who_has_lain_down_is_not_got_up() {
-    left_to(
-        "eden:lie_down",
-        "spot",
-        soul(3).to_value(),
-        Some("souls:done"),
-    );
+    let c = begun("eden:lie_down", "spot", soul(3).to_value());
+    left_to_it(c, Some("souls:done"));
 }
 
 #[test]
 fn i12188_one_who_has_gone_elsewhere_is_not_fetched_back() {
-    left_to(
-        "eden:go_to",
-        "place",
-        soul(2).to_value(),
-        Some("souls:done"),
-    );
+    let c = begun("eden:go_to", "place", soul(2).to_value());
+    left_to_it(c, Some("souls:done"));
+}
+
+#[test]
+fn i12188_one_who_has_lain_down_is_not_got_up_when_the_world_starts_again() {
+    let c = begun("eden:lie_down", "spot", soul(3).to_value());
+    left_to_it(c.started_again(), Some("souls:done"));
 }
