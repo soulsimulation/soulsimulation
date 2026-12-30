@@ -12,8 +12,9 @@ thread_local! {
     static THREADS: Cell<usize> = const { Cell::new(1) };
 }
 
-/// `f`, with what an edit cuts and reads again on this thread, a group of squares or a building at a time, done on at most
-/// `threads` threads: only a world's start asks it, as a running world leaves its other cores alone ([`crate::ground::START_THREADS`]).
+/// `f`, with what an edit cuts and reads again on this thread, a group of squares or a building at a time, done on at
+/// most `threads` threads: only a world's start asks it, as a running world leaves its other cores alone
+/// ([`crate::ground::START_THREADS`]).
 pub fn spread<T>(threads: usize, f: impl FnOnce() -> T) -> T {
     let before = THREADS.replace(threads);
     let out = f();
