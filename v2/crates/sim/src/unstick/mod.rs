@@ -1938,10 +1938,9 @@ impl Ladder {
     }
 
     /// Whether `id` may be asked to step for another, as a make-way asks ([`Ladder::make_way`]): still, no order to stay,
-    /// nothing in its hands, in no crew. And on its feet: one who sits or lies on the ground is never slid along it.
+    /// nothing in its hands, in no crew. One who sits or lies on the ground gets up for it.
     fn may_step(&self, runner: &Runner, running: &BTreeSet<Id>, id: Id) -> bool {
-        let up = |b| runner.controller.lies(b).is_none();
-        let still = |b| stands_still(runner, running, &self.outs, b) && up(b);
+        let still = |b| stands_still(runner, running, &self.outs, b);
         runner.controller.body(id).is_some_and(still) && !holds(runner, id) && !runner.in_crew(id)
     }
 
