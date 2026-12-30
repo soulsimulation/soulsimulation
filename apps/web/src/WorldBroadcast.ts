@@ -244,6 +244,11 @@ const rundownList = () => ((globalThis as unknown as { __soulsRundown?: RundownR
 /** The camera's cost per frame is kept for this many frames; with `?camera-log=1` (the reel) a five-minute take whole. */
 const costKeep = () => typeof location !== 'undefined' && new URLSearchParams(location.search).get('camera-log') === '1' ? 20_000 : 600;
 
+/** Whether a viewer would call `q` another picture than `was`: from clearly elsewhere for its distance, or looking 15 degrees another way. */
+function otherPicture(was: CameraPose, q: { eye: readonly number[]; look: readonly number[] }): boolean {
+  const a = was.target.map((x, i) => x - was.position[i]!), b = q.look.map((x, i) => x - q.eye[i]!), far = Math.hypot(...a);
+  return Math.hypot(...q.eye.map((x, i) => x - was.position[i]!)) > Math.max(.5, far * .15) || a.reduce((n, x, i) => n + x * b[i]!, 0) < Math.cos(Math.PI / 12) * far * Math.hypot(...b);
+}
 /** A presentation-only camera over the same public take frame the viewer draws.
  * Recorded activities nominate shots; selection/private intention never does.
  * WorldDirector chooses; the planner (camera/broadcast-page.ts) films Souls and scenes; rides and town views have their
@@ -405,6 +410,8 @@ export class WorldBroadcast {
   private rideSide = 0; private rideListed = -Infinity; /** When its shot began; when its size was last asked for in vain (null: it is known). */ private rideFrom = -Infinity; private unsized: number | null = null;
   /** C21: the planner's beat last frame, for the cut log. */
   lastBeat: { kind: string; lead: string; wide: boolean } | null = null;
+  /** The picture a fresh beat began from, until the one on screen is clearly another. */
+  private freshFrom: CameraPose | null = null;
   /** C21 fix round: the one cut clock, the wall second of the last cut on screen whatever made it (the planner's own,
    *  a switch between the planner and a ride or a view); the director, the programme and the planner's limiter all
    *  keep their spacing from it. And whether the last frame was the planner's (null before any), and the choice it
@@ -886,9 +893,11 @@ export class WorldBroadcast {
         }
         // #6883: a fresh beat (a new framing of the Souls on screen, glided to) restarts the director's hold count: before,
         // only cuts did, so Souls together were cut away from at HOLD_LIMIT and, tier 1, came straight back (a return)
-        if (b.fresh && b !== last) this.picker.noteFresh(wallSeconds);
+        // (#12191: once the picture has become another one: in a small room, where the camera finds no other place, a band stood in one picture for minutes)
+        if (b !== last) this.freshFrom = b.fresh ? this.onScreen : null;
         this.lastBeat = b;
         const q = out.pose;
+        if (this.freshFrom && otherPicture(this.freshFrom, q)) { this.freshFrom = null; this.picker.noteFresh(wallSeconds); }
         this.framing = { path: 'planner', id: `${choice.key}|${b.kind}|${b.lead}|${b.wide}${out.scale ? '|' + out.scale : ''}`, cut: !!q.cut, key: choice.key, why: choice.why ?? b.why, tier: choice.tier ?? null, ask: out.scale, ...(out.wide ? { scale: 'W' as const } : {}), beat: b.why,
           souls: out.souls.length ? out.souls : [out.lead],
           move: out.move ?? (q.shot === 'track' || q.shot === 'lead' || q.shot === 'trail' ? q.shot : 'still') };
