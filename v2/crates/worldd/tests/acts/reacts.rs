@@ -1,7 +1,8 @@
 //! Things that begin something by themselves (`worldd::reacts`, #11548), on a served world (lockstep, 50 ms a tick): a
 //! fountain that wakes as somebody comes near and sleeps after the last has gone, a gate that opens to three bells in
 //! their order, a thing that answers the one it is tied to, a statue that answers a wave, a store that counts who is
-//! there, one that draws, a clock, and a chain that ends; what is kept from people begins nothing. And 770 lamps at
+//! there, one that draws, one that sees the last of its ties go, a clock, and a chain that ends; what is kept from people
+//! begins nothing. And 770 lamps at
 //! dusk, looked at alone.
 //! `cargo test -p worldd --test acts reacts -- --nocapture`.
 use super::*;
@@ -659,4 +660,261 @@ fn i11548_770_lamps_light_at_dusk_a_few_a_tick() {
     println!(
         "#11548 {LAMPS} lamps: taken up in {first:?}, begun at dusk in {all:?}, a still tick {idle:?}"
     );
+}
+
+/// A thing that counts how often the last of its guests and its hosts has gone, `words` being its reaction (or none).
+fn counts_ends(words: &str) -> Json {
+    let link = |name: &str, n: u64| {
+        format!(
+            r#""{name}": {{ "n": {n}, "from": "body", "most": 4, "audience": {{ "rule": "everyone" }} }}"#
+        )
+    };
+    let act = |name: &str, who: &str, effects: &str| {
+        format!(
+            r#""{name}": {{ "who": {who}, "starts": "act", "needs": [], "steps": [], "effects": [{effects}] }}"#
+        )
+    };
+    let tie = |change: &str, link: &str, from: &str| {
+        format!(r#"{{ "change": "{change}", "link": "{link}", "from": "{from}", "event": "said" }}"#)
+    };
+    let anyone = r#""anyone""#;
+    let forms = [
+        act("visit", anyone, &tie("link", "guest", "actor")),
+        act("host", anyone, &tie("link", "host", "actor")),
+        act("watch", anyone, &tie("link", "watcher", "actor")),
+        act("go", r#"{ "link": "guest" }"#, &tie("unlink", "guest", "actor")),
+        act("stop", r#"{ "link": "host" }"#, &tie("unlink", "host", "actor")),
+        act(
+            "close",
+            anyone,
+            &[tie("unlink", "guest", "all"), tie("unlink", "host", "all")].join(", "),
+        ),
+        act(
+            "take_over",
+            anyone,
+            &[tie("unlink", "guest", "all"), tie("link", "host", "actor")].join(", "),
+        ),
+    ]
+    .join(", ");
+    let links = [link("guest", 1), link("host", 2), link("watcher", 3)].join(", ");
+    let more = format!(r#""links": {{ {links} }}, "forms": {{ {forms} }}{words}"#);
+    kinds_with(vec![entry(PEGS, &count("ends", N), &more)])
+}
+
+const ENDS: &str = r#", "reactions": { "over": { "when": { "on": "unlinked", "links": ["guest", "host"] },
+    "do": [{ "change": "add", "field": "ends", "by": 1, "event": "ended" }] } }"#;
+
+/// Each part of the log that ends a tie, and whether the timer it begins stands in it too.
+fn ends_said(w: &Laid) -> Vec<bool> {
+    let log = w.run.store.0.lock().unwrap().bytes.clone();
+    let records = recover(&log).unwrap().records;
+    let of = records.iter().filter(|r| !sim::recorder::is_input(r));
+    let has = |p: &Part, f: &dyn Fn(&Effect) -> bool| p.effects.iter().any(f);
+    let unlinks = |e: &Effect| match &e.body {
+        Body::Changes(all) => (all.iter()).any(|c| matches!(c.change, Change::Unlink { .. })),
+        _ => false,
+    };
+    let sets = |e: &Effect| matches!(&e.body, Body::Timers(t) if !t.is_empty());
+    of.map(|r| Part::read(r).unwrap())
+        .filter(|p| has(p, &unlinks))
+        .map(|p| has(&p, &sets))
+        .collect()
+}
+
+/// #12210, #12211: what begins as the last one tied to a thing goes begins once, in the tick in which that tie goes: not
+/// while another stays, once for two who go in one tick, and not where somebody else came in the tick the last went.
+/// Who is tied by another link counts for nothing. A start of the world is nobody's end; the log read again from its
+/// first record gives the same; and the same entry without the word begins nothing.
+#[test]
+fn i12211_the_last_who_goes_is_one_end_and_only_the_last() {
+    let (made, store) = (laid_out(false, &[], Vec::new()), Mem::with(Vec::new()));
+    let kinds = counts_ends(ENDS);
+    let mut w = served(&made, &store, &kinds);
+    let does = |w: &mut Laid, at: i64, all: &[(Id, &str)]| {
+        let all: Vec<_> = (all.iter())
+            .map(|(who, act)| (*who, *act, pegs(), none()))
+            .collect();
+        for said in w.acts(at, at + 10, &all) {
+            said.expect("done");
+        }
+        value(w, pegs(), N)
+    };
+    assert_eq!(does(&mut w, 10, &[(w1(), "test:visit"), (w2(), "test:host")]), 0);
+    assert_eq!(does(&mut w, 30, &[(w1(), "test:go")]), 0, "the host is there");
+    let sent = w.sent;
+    w.run.stop();
+    let mut w = served(&made, &store, &kinds);
+    w.sent = sent;
+    ran_to(&w, 60);
+    assert_eq!(value(&w, pegs(), N), 0, "a start is nobody's end");
+    assert_eq!(does(&mut w, 70, &[(w1(), "test:watch")]), 0);
+    assert_eq!(does(&mut w, 90, &[(w2(), "test:stop")]), 1, "one looks on: over");
+    assert_eq!(ends_said(&w), [false, true], "begun in the tick the tie goes");
+    // Two who go in one tick, by their own acts and by one that lets both go.
+    does(&mut w, 110, &[(w1(), "test:visit"), (w2(), "test:host")]);
+    assert_eq!(
+        does(&mut w, 130, &[(w1(), "test:go"), (w2(), "test:stop")]),
+        2,
+        "one end"
+    );
+    does(&mut w, 150, &[(w1(), "test:visit"), (w2(), "test:host")]);
+    assert_eq!(does(&mut w, 170, &[(w1(), "test:close")]), 3, "one end");
+    // One comes in the tick the last goes, in one act and in two, whichever is done first.
+    does(&mut w, 190, &[(w1(), "test:visit")]);
+    assert_eq!(does(&mut w, 210, &[(w2(), "test:take_over")]), 3, "another is there");
+    assert_eq!(
+        does(&mut w, 230, &[(w1(), "test:visit"), (w2(), "test:stop")]),
+        3
+    );
+    assert_eq!(
+        does(&mut w, 250, &[(w1(), "test:go"), (w2(), "test:visit")]),
+        3
+    );
+    let sent = w.sent;
+    w.run.stop();
+    let mut w = served(&made, &store, &kinds);
+    w.sent = sent;
+    ran_to(&w, 280);
+    assert_eq!(value(&w, pegs(), N), 3, "over a restart with one there");
+    assert_eq!(does(&mut w, 290, &[(w2(), "test:go")]), 4);
+    let lived = w.now();
+    w.run.stop();
+    let again = served(&made, &store, &kinds);
+    ran_to(&again, 320);
+    assert_eq!(value(&again, pegs(), N), 4, "over a restart with nobody there");
+    assert_eq!(lived.tree().timers_on(pegs()).count(), 0, "nothing is due");
+    again.run.stop();
+
+    let mut w = served(&made, &Mem::with(Vec::new()), &counts_ends(""));
+    does(&mut w, 10, &[(w1(), "test:visit")]);
+    assert_eq!(does(&mut w, 30, &[(w1(), "test:go")]), 0);
+    assert_eq!(ends_said(&w), [false], "without the word: no timer");
+    w.run.stop();
+}
+
+/// What the watcher makes of a world's ticks, each handed to it as the changes it wrote.
+struct Watched {
+    r: Replica,
+    reacts: worldd::reacts::Reacts,
+    entry: Json,
+    mint: replica::ids::Minter,
+}
+
+impl Watched {
+    /// The laid-out world with a guest and a host tied to the pegs.
+    fn new() -> Watched {
+        let tie = |link: Id, ty: &str, who: Id| (pegs(), tied(link, ty, who));
+        let more = vec![tie(id(190), "guest", w1()), tie(id(191), "host", w2())];
+        let kinds = counts_ends(ENDS);
+        let mut entry = (kinds.obj().unwrap().iter())
+            .find(|(k, _)| k == PEGS)
+            .map(|(_, e)| e.clone())
+            .unwrap();
+        assert!(replica::kinds::reactions::take_in(&mut entry).is_empty());
+        Watched {
+            r: laid_out(false, &[], more),
+            reacts: Default::default(),
+            entry,
+            mint: replica::ids::Minter::new(replica::ids::FIXTURE_SCOPE_A),
+        }
+    }
+
+    /// How many timers one tick of these changes begins, each change an entry of its own at its node.
+    fn tick(&mut self, changes: Vec<(Id, Change)>) -> usize {
+        let from = self.r.version();
+        let effects: Vec<Effect> = (changes.into_iter().zip(from..))
+            .map(|((node, change), sequence)| Effect {
+                envelope: Envelope {
+                    sequence,
+                    at: 0,
+                    cause: Cause::World,
+                    actor: Actor::World,
+                    audience: Audience::Everyone,
+                    node,
+                },
+                body: Body::Changes(vec![ChangeRec {
+                    change,
+                    rest: Rest::new(),
+                }]),
+                events: None,
+                rest: Rest::new(),
+            })
+            .collect();
+        if !effects.is_empty() {
+            sim::commit::write(&mut self.r, &effects).expect("written");
+        }
+        let entry = |n: &replica::tree::NodeRef<'_>| {
+            Some(match n.id() == pegs() {
+                true => self.entry.clone(),
+                false => Json::Null,
+            })
+        };
+        let now = worldd::reacts::Now {
+            tree: self.r.tree(),
+            bodies: None,
+            closed: &worldd::closed::Closed::of(&[]),
+            entry: &entry,
+            ready: &|_, _, _| true,
+            at: 0,
+        };
+        self.reacts.due(&now, &effects, &mut self.mint).len()
+    }
+}
+
+fn tied(link: Id, ty: &str, who: Id) -> Change {
+    Change::Link {
+        link,
+        ty: name(&format!("test:{ty}")),
+        ends: [who, pegs()],
+        owner: replica::world_model::End::Second,
+        audience: Audience::Everyone,
+    }
+}
+
+/// #12211: who is gone from the world is tied to nothing in it, though no entry says so of each tie: that is an end as
+/// any other. Of a thing that is taken away itself nothing begins. What the first tick of a start takes down counts too.
+#[test]
+fn i12211_who_is_gone_from_the_world_has_gone_and_a_thing_that_is_gone_begins_nothing() {
+    let gone = |node: Id| (node, Change::Remove { node });
+    let ends = |link: u64| (pegs(), Change::Unlink { link: id(link) });
+
+    let mut w = Watched::new();
+    assert_eq!(w.tick(vec![]), 0, "the start");
+    assert_eq!(w.tick(vec![gone(w1())]), 0, "the host is there");
+    assert_eq!(w.tick(vec![gone(w2())]), 1, "the last is gone");
+    assert_eq!(w.tick(vec![]), 0, "once");
+
+    let mut w = Watched::new();
+    w.tick(vec![]);
+    assert_eq!(w.tick(vec![gone(w1()), gone(w2())]), 1, "both in one tick");
+
+    let mut w = Watched::new();
+    w.tick(vec![]);
+    assert_eq!(w.tick(vec![gone(pegs())]), 0, "the thing itself");
+    assert_eq!(w.tick(vec![gone(w1()), gone(w2())]), 0);
+
+    let mut w = Watched::new();
+    w.tick(vec![]);
+    assert_eq!(
+        w.tick(vec![ends(190), ends(191), gone(pegs())]),
+        0,
+        "all let go of it, and it is taken away"
+    );
+
+    let mut w = Watched::new();
+    assert_eq!(w.tick(vec![ends(190)]), 0, "one, in the first tick");
+    let mut w = Watched::new();
+    assert_eq!(w.tick(vec![ends(190), ends(191)]), 1, "both, in the first tick");
+
+    // One who comes in the tick the last goes, whichever is written first.
+    for comes_first in [true, false] {
+        let mut w = Watched::new();
+        w.tick(vec![ends(191)]);
+        let mut both = vec![ends(190), (pegs(), tied(id(192), "host", w2()))];
+        if comes_first {
+            both.reverse();
+        }
+        assert_eq!(w.tick(both), 0, "somebody is there");
+        assert_eq!(w.tick(vec![ends(192)]), 1);
+    }
 }

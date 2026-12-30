@@ -272,3 +272,85 @@ fn i8315_an_event_tied_to_a_chess_table_ends_a_game_in_play_and_both_players_are
     );
     world.stop();
 }
+
+/// How a player goes.
+#[derive(Clone, Copy, Debug)]
+enum Goes {
+    Leaves,
+    WalksOff,
+    /// Its Soul's client is away two minutes.
+    Away,
+}
+
+/// How many pieces stand on the table, and its phase.
+fn on_the_table(initial: &Replica, store: &Mem) -> (usize, Option<Value>) {
+    let r = replay(initial, store);
+    let pieces = match field_of(&r, table(), 31) {
+        Some(Value::Array(all)) => all.len(),
+        _ => 0,
+    };
+    (pieces, field_of(&r, table(), PHASE))
+}
+
+/// #12210: once both players have gone, however each went, the table is a new one: no pieces, waiting. While one of
+/// them stays the pieces stay, also when the world is started again in between.
+#[test]
+fn i12210_the_chess_table_is_cleared_once_both_have_gone_however_they_went() {
+    let waiting = Some(Value::Text(name("eden:waiting")));
+    for how in [Goes::Leaves, Goes::WalksOff, Goes::Away] {
+        let (world, store, initial) = chess_world(Mem::default());
+        tell(&world, vec![(w1(), true), (w2(), true)], true);
+        let mut t = 0;
+        for (who, n, form) in [
+            (w1(), 1, "eden:play_white"),
+            (w2(), 1, "eden:play_black"),
+            (w1(), 2, "eden:begin"),
+        ] {
+            let (done, at, _) = at_table(&world, who, n, form, t, 400);
+            assert!(matches!(done, Some(Ok(_))), "{form}: {done:?}");
+            t = at;
+        }
+        assert_eq!(on_the_table(&initial, &store).0, 32, "a game is on");
+        let goes = |world: &answers::World, who: Id, side: &str, t: i64| {
+            let act = |verb: &str, on: Id, args| {
+                let sent = intent_bytes(who, 3, verb, Some(on), args);
+                let (done, t, _) = run_to(world, t + 400, Some((t + 1, sent)));
+                assert!(matches!(done, Some(Ok(_))), "{how:?} {side}: {done:?}");
+                t
+            };
+            match how {
+                Goes::Leaves => act(&format!("eden:leave_{side}"), table(), BTreeMap::new()),
+                Goes::WalksOff => {
+                    let (at, dz) = (table_at(), if side == "white" { 2 } else { 4 });
+                    let off = Vec3::new(at.x + 6_000_000, 0, at.z + dz * 1_000_000);
+                    act("eden:walk", ground(), point(off))
+                }
+                Goes::Away => {
+                    tell(world, vec![(who, false)], false);
+                    run_to(world, t + 2_600, None).1
+                }
+            }
+        };
+        t = goes(&world, w1(), "white", t);
+        let r = replay(&initial, &store);
+        assert!(link_on(&r, table(), "white", w1()).is_none(), "{how:?}");
+        assert!(link_on(&r, table(), "black", w2()).is_some(), "{how:?}");
+        assert_eq!(on_the_table(&initial, &store).0, 32, "{how:?}: one is there");
+        world.stop();
+
+        let (world, store, initial) = chess_world(store);
+        tell(&world, vec![(w1(), false), (w2(), true)], true);
+        t = run_to(&world, t + 100, None).1;
+        assert_eq!(on_the_table(&initial, &store).0, 32, "{how:?}: a restart");
+        t = goes(&world, w2(), "black", t);
+        run_to(&world, t + 20, None);
+        let r = replay(&initial, &store);
+        assert!(link_on(&r, table(), "black", w2()).is_none(), "{how:?}");
+        assert_eq!(
+            on_the_table(&initial, &store),
+            (0, waiting.clone()),
+            "{how:?}: a new table"
+        );
+        world.stop();
+    }
+}

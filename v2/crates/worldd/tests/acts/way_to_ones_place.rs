@@ -917,3 +917,68 @@ fn a_free_place_is_come_to_from_its_other_side_when_one_stands_on_the_way() {
     }
     assert!(late.is_empty(), "{late:?}");
 }
+
+/// #12211: two come to a piste, some points are made, and they go one by one, by the leave and by walking off: the count
+/// stands while one of them is there and is nil after the last. The next one plays a game of its own.
+#[test]
+fn i12211_a_piste_is_new_again_once_the_last_player_has_gone() {
+    let what = petanque();
+    let comers: Vec<Comer> = [[-2_000, -7_000], [2_000, -7_000], [0, -8_500]]
+        .into_iter()
+        .map(|from| (from, None))
+        .collect();
+    let run = begun(&what, &comers, Mem::with(Vec::new()));
+    let mut tick = 0;
+    let mut does = |bytes: Vec<u8>, ticks: i64| {
+        let (reply, rx) = std::sync::mpsc::channel();
+        let (done, ran) = std::sync::mpsc::channel();
+        let events = &run.world.events;
+        let arrival = answers::Event::ArrivalAt {
+            tick: tick + 1,
+            bytes,
+            reply,
+        };
+        events.send(arrival).unwrap();
+        tick += ticks;
+        events.send(answers::Event::RunTo { tick, done }).unwrap();
+        ran.recv().unwrap();
+        let end = (rx.try_iter()).find(|f| answers::progress_of(f).is_none());
+        answer_in(&end.expect("answered")).1.expect("done");
+    };
+    let act = |k: usize, n: u64, verb: &str| {
+        intent_bytes(dancer(k), n, verb, Some(reel()), BTreeMap::new())
+    };
+    // The two counts and whose turn it is.
+    let count = || {
+        let r = run.replay_on(built(&comers));
+        let t = r.tree();
+        let piste = t.handle(reel()).and_then(|h| t.node(h)).expect("the piste");
+        let n = |f: u64| (piste.fields().get(&f)).and_then(replica::sky::as_int);
+        let turn = piste.fields().get(&33).cloned();
+        (n(31).unwrap_or(0), n(32).unwrap_or(0), turn)
+    };
+    does(join_bytes(&what, 0, 1, 1), 400);
+    does(join_bytes(&what, 1, 1, 4), 400);
+    for (k, n, verb) in [
+        (0, 2, "test:score_side_a"),
+        (1, 2, "test:score_side_b"),
+        (0, 3, "test:score_side_a"),
+    ] {
+        does(act(k, n, verb), 200);
+    }
+    let on = count();
+    assert_eq!((on.0, on.1), (2, 1), "a game is on");
+    does(act(0, 4, "test:leave_side_a"), 100);
+    assert_eq!(count(), on, "side B is there");
+    let off = point(about([6_000, -9_000]));
+    does(intent_bytes(dancer(1), 3, "test:walk", Some(ground()), off), 400);
+    let (a, b, turn) = count();
+    println!("#12211: after the last: {a} to {b}, {turn:?}");
+    assert_eq!((a, b), (0, 0), "nobody is left");
+    assert_eq!(turn, Some(Value::Text(name("test:side_a"))));
+    does(join_bytes(&what, 2, 1, 1), 400);
+    does(act(2, 2, "test:score_side_a"), 200);
+    let (a, b, _) = count();
+    assert_eq!((a, b), (1, 0), "a game of its own");
+    run.stop();
+}

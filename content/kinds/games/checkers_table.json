@@ -109,6 +109,15 @@
       ]
     }
   },
+  "reactions": {
+    "everybody_left": {
+      "when": { "on": "unlinked", "links": ["dark", "light"] },
+      "do": [
+        { "change": "set", "field": "phase", "to": "waiting", "event": "new_game" },
+        { "change": "set", "field": "turn", "to": "dark", "event": "new_game" }
+      ]
+    }
+  },
   "roles": {
     "dark": { "need": "required", "open": true, "turn": { "field": "turn", "is": "dark" }, "places": { "in": "this", "slots": ["dark_seat"], "posture": "sit" } },
     "light": { "need": "required", "open": true, "turn": { "field": "turn", "is": "light" }, "places": { "in": "this", "slots": ["light_seat"], "posture": "sit" } }

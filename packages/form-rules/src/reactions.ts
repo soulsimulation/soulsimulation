@@ -23,12 +23,12 @@ const LISTS = loadReactionLists();
 export const TRIGGERS = Object.freeze(Object.keys(LISTS.triggers));
 export const REACTION_EFFECTS = Object.freeze(Object.keys(LISTS.effects));
 
-export type Trigger = { on: string; field?: string; link?: string; timer?: string; kind?: string; gesture?: string; within_mm?: number; at_least?: number; is?: unknown; not?: unknown };
+export type Trigger = { on: string; field?: string; link?: string; links?: string[]; timer?: string; kind?: string; gesture?: string; within_mm?: number; at_least?: number; is?: unknown; not?: unknown };
 /** A `timer` names a `form` of its own kind that a timer starts; every other effect a `field`. */
 export type ReactionEffect = { change: string; field?: string; to?: unknown; by?: number; per_s?: number; form?: string; after_us?: number; keep_pending?: boolean; target?: 'this' | { link: string }; event?: string };
 export type Reaction = { when: Trigger; needs?: Need[]; do: ReactionEffect[] };
 export type Kinds = Record<string, Omit<Entry, 'reactions'> & { reactions?: Record<string, Reaction> }>;
-/** What happened: a generic `set` or `reparent` change, or a timer of `node` coming due. */
+/** What happened: a generic `set`, `reparent` or `unlink` change, or a timer of `node` coming due. */
 export type Cause = Change | { due: string; node: string };
 export type ReactState = { nodes: Record<string, Node>; now_us?: number; world?: string };
 export type Reacted = Done & { fired: [string, string][] };
@@ -140,6 +140,12 @@ export function react(input: { kinds: Kinds; state: ReactState; cause: Cause; re
         all.push({ node: c.node, rule, r, value: after });
       }
     }
+  } else if ((cause as Change).change === 'unlink') {
+    const c = cause as Extract<Change, { change: 'unlink' }>;
+    if (typeof c.node !== 'string' || !has(nodes, c.node) || typeof c.link !== 'string') return bad('malformed_cause');
+    // The last tie by any of the links it names goes, and it was one. (An end taken away with its ties is the engine's.)
+    const others = (l: string) => (nodes[c.node].links?.[l] ?? []).filter((end) => !(l === c.link && end === c.end));
+    if ((nodes[c.node].links?.[c.link] ?? []).includes(c.end)) fire(c.node, 'unlinked', (t) => !!t.links?.includes(c.link) && t.links.every((l) => others(l).length === 0));
   } else return bad('unknown_cause');
 
   const fires = all.filter((f) => met(f.node, f.rule, f.r));
@@ -268,7 +274,7 @@ export function checkReactions(kinds: Kinds): CheckError[] {
       const allowed = ['on', ...def.takes, ...(def.may ?? []), ...(def.carries_value ? LISTS.filters : [])];
       for (const k of Object.keys(when!)) if (!allowed.includes(k)) err(`.when.${k}`, 'unknown_key');
       const said = when as unknown as Record<string, unknown>;
-      for (const k of def.takes) if (!has(RANGES, k) && typeof said[k] !== 'string') err(`.when.${k}`, 'missing');
+      for (const k of def.takes) if (!has(RANGES, k) && (k === 'links' ? !Array.isArray(said[k]) || (said[k] as unknown[]).length === 0 : typeof said[k] !== 'string')) err(`.when.${k}`, 'missing');
       for (const [k, [least, most]] of Object.entries(RANGES)) {
         const n = said[k];
         if (!has(said, k) ? def.takes.includes(k) : allowed.includes(k) && !(whole(n) && n >= least && n <= most)) err(`.when.${k}`, 'out_of_range', { least, most });
@@ -277,6 +283,8 @@ export function checkReactions(kinds: Kinds): CheckError[] {
       if (def.fields && !def.fields.includes(when!.field!)) err('.when.field', 'not_announced', { field: when!.field ?? null });
       if (when!.on === 'changed' && !has(fieldsOf(kind), when!.field!)) err('.when.field', 'no_such_field');
       if (when!.on === 'linked_changed' && !has(kinds[kind].links, when!.link!)) err('.when.link', 'no_such_link');
+
+      if (when!.on === 'unlinked' && Array.isArray(when!.links) && when!.links.some((l) => typeof l !== 'string' || !has(kinds[kind].links, l))) err('.when.links', 'no_such_link');
 
       // What it watches, as (kind, field) graph nodes.
       const watched: string[] = [];

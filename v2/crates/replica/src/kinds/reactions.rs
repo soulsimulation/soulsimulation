@@ -73,6 +73,8 @@ pub enum On {
     Comes(i64, Option<usize>),
     /// The last of those this near has gone, mm.
     Leaves(i64),
+    /// The last tie to it by any of these links has gone, however it went (#12211).
+    Unlinked(Vec<String>),
     /// Somebody this near, mm, begins this gesture ([`gesture`]), at the thing or at nothing.
     Gesture(String, i64),
     /// The world's light, its weather or its hour is.
@@ -84,7 +86,7 @@ impl On {
     pub fn near_mm(&self) -> Option<i64> {
         match self {
             On::Near(_, mm) | On::Comes(mm, _) | On::Leaves(mm) | On::Gesture(_, mm) => Some(*mm),
-            On::Changed | On::Linked(_) | On::World => None,
+            On::Changed | On::Linked(_) | On::Unlinked(_) | On::World => None,
         }
     }
 }
@@ -278,6 +280,19 @@ fn when(name: &str, w: &Json, entry: &Json) -> Result<Reaction, String> {
             On::Comes(ranged(w, "within_mm", &at)?, least)
         }
         "body_left" => On::Leaves(ranged(w, "within_mm", &at)?),
+        "unlinked" => {
+            let known: Vec<&str> = (fields(entry, "links").iter())
+                .map(|(k, _)| k.as_str())
+                .collect();
+            let links = list(w, "links");
+            if links.is_empty() || words(links).iter().filter(|l| known.contains(l)).count() != links.len() {
+                return Err(format!(
+                    "{at}.links: a list of links of this kind: {}",
+                    known.join(", ")
+                ));
+            }
+            On::Unlinked(words(links).into_iter().map(str::to_owned).collect())
+        }
         "gestured" => {
             let made = text(w, "gesture").filter(|g| !g.is_empty()).map(gesture);
             let made =
@@ -548,7 +563,11 @@ impl Rule<'_> {
             On::Changed => *across || self.kind == other.kind,
             On::Linked(_) => true,
             On::Near(kind, _) => *across || plain(self.kind) == kind,
-            On::Comes(..) | On::Leaves(_) | On::Gesture(..) | On::World => false,
+            On::Comes(..)
+            | On::Leaves(_)
+            | On::Unlinked(_)
+            | On::Gesture(..)
+            | On::World => false,
         };
         sees && to.as_ref().is_none_or(|v| on.takes(v))
     }

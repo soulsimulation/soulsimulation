@@ -1578,6 +1578,7 @@ of its own, and has the same needs and changes as a form:
   |---|---|---|
   | `body_entered` | somebody comes within `within_mm`, once for each who comes; with `at_least`, once as so many are there | `within_mm` 500 to 20000, `at_least` 2 to 100 |
   | `body_left` | the last of those who were that near has gone (0.5 m farther) | `within_mm` |
+  | `unlinked` | the last who was tied to it by one of these links is tied no more, however that came: left, walked off, was away two minutes, is gone from the world | `links`: names of its own links |
   | `gestured` | somebody that near makes this gesture, at it or at nothing | `gesture` (`wave`), `within_mm` |
   | `changed` | a field of its own changes | `field` |
   | `linked_changed` | a field of the thing it is tied to by this link changes, however far that stands | `link`, `field` |
@@ -1602,6 +1603,10 @@ of its own, and has the same needs and changes as a form:
 - **It lasts.** A reaction is due on the thing as it begins, in the same tick's record, and is done in the next one. A
   world started again goes on with what was due, and holds what was changed. `body_left` begins at a start only where
   nobody is near and a plain `set` of it is not so yet: that field tells that somebody was there.
+- **The last has gone** (`unlinked`) is decided as the tick ends: two who go in one tick are one end, and where somebody
+  else is tied by then nothing has ended. A start of the world ends no tie. A game that is new again for the next
+  players (`content/kinds/play/petanque_piste.json`) is `{"when": {"on": "unlinked", "links": ["side_a", "side_b"]}, "do":
+  [...]}` with a `set` for each field; what a `set` can't write (a list, links) goes into an act a `timer` starts.
 - **Its name** is its own: not one of the thing's acts', and not `take`, for a thing with an act of that name can be
   carried (`names_taken` in [`content/reactions.json`](../../content/reactions.json)).
 - **Its limits.** 32 to a kind. At most 1000 things of a world look at what is near; one more is refused
