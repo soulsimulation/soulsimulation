@@ -5,6 +5,8 @@
 //!   sofa's lowest box is its back, a bed's its headboard. What hangs on the wall, or is let into it, is on none.
 //! - **A wall** is a box of the holder's own that rises more than a [`STEP`] over that floor and begins under a standing
 //!   body's height ([`BODY_HIGH`]) over it: not the floor's slab, a kerb, a roof, or a wall of the storey above.
+//! - **No window.** One at a wall that is shut opens nothing, and the edit's answer says so (#11801); it is no thing that
+//!   stands in the wall's way.
 //! - **In no slot** on the way up to the holder: a slot is where its holder has it, in a wall too.
 //!
 //! The rule asks it only of a wall that stood there before the change: a building set down or moved with what is in it, and
@@ -40,7 +42,7 @@ impl Inside {
             at = n.parent()?;
         }
         let floors = floors_held(tree, holder, ground);
-        if thing == holder || floors.is_empty() {
+        if thing == holder || floors.is_empty() || is(tree, thing, WINDOW) {
             return None;
         }
         let (h, ga) = (tree.handle(thing)?, tree.handle(ground)?);
@@ -75,10 +77,15 @@ impl Inside {
     }
 }
 
-/// Whether `thing` belongs in an opening of a wall: the world's own door or window.
-pub(super) fn for_an_opening(tree: &Tree, thing: Id) -> bool {
+/// Whether `thing` is of the world's own `kind`.
+fn is(tree: &Tree, thing: Id, kind: &str) -> bool {
     let node = tree.handle(thing).and_then(|h| tree.node(h));
-    node.is_some_and(|n| [DOOR, WINDOW].contains(&plain(n.kind().as_str())))
+    node.is_some_and(|n| plain(n.kind().as_str()) == kind)
+}
+
+/// Whether `thing` belongs in an opening of a wall: the world's own door.
+pub(super) fn for_an_opening(tree: &Tree, thing: Id) -> bool {
+    is(tree, thing, DOOR)
 }
 
 /// Whether one of two things on `tree` stands in the other and through a wall of it.

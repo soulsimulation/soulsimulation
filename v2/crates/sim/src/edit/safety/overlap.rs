@@ -90,7 +90,7 @@ pub const SEARCH_TESTS: u64 = 2_000_000;
 /// one parent, the types of the links between them (a joint, when the kinds declare one: [`Overlap::joined`]). `free`:
 /// where one of the two could stand instead, when a spot is near. `stopped`: the search for one reached
 /// [`SEARCH_TESTS`] first. `inside`: the thing is in the other, and goes through a wall of it ([`walls`]). `opening`: it is
-/// a door or a window of that wall, which belongs in an opening and not where the free spot is.
+/// a door of that wall, which belongs in an opening and not where the free spot is.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Overlap {
     pub thing: Id,

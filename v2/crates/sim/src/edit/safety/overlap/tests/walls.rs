@@ -239,8 +239,8 @@ fn i11587_an_opening_cut_in_the_same_edit_lets_its_door_in_and_nothing_else() {
     h.placed("a door in its opening", ops);
 }
 
-/// A door or a window that misses its opening is told as anything is, but the spot in front of the wall is no fact for it:
-/// nobody means it to stand there.
+/// A door that misses its opening is told as anything is, but the spot in front of the wall is no fact for it: nobody means
+/// it to stand there. A window is taken there, as one that opens nothing (#11801).
 #[test]
 fn i11587_a_door_beside_its_opening_is_given_no_spot_as_a_fact() {
     let mut h = house();
@@ -254,9 +254,11 @@ fn i11587_a_door_beside_its_opening_is_given_no_spot_as_a_fact() {
     h.copy = Replica::restored(header, tree, version);
     let frame = fields(&[&[0, 0, 120, 495, 0, 0, 2_100]], &[]);
     let room = Ref::Node(h.id("building/r0d"));
-    for (kind, a_fact) in [(&h.kind, true), (&door, false), (&window, false)] {
-        let at = [FACE + 100, 0, 3_000];
-        let ops = vec![place(1, kind, room, None, at, frame.clone())];
+    let at = [FACE + 100, 0, 3_000];
+    let of = |kind: &Name| vec![place(1, kind, room, None, at, frame.clone())];
+    h.placed("a window at a shut wall", of(&window));
+    for (kind, a_fact) in [(&h.kind, true), (&door, false)] {
+        let ops = of(kind);
         let p = plan(checked(ops), &h.copy, Some(h.ground)).expect("a plan");
         let words = p.overlaps[0].text();
         assert!(words.contains("; free spot: ("), "{kind:?}: {words}");
