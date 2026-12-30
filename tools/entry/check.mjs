@@ -58,6 +58,7 @@ export const WARNINGS = Object.freeze({
   'seat-holds-thing': 'an act that seats a Soul and also changes its thing keeps every other act off the whole thing from the walk to it on',
   'part-any-place': 'an act\'s "part" that lists no choices offers every place of the thing: its seats, points and areas alike',
   'place-names-larger': 'a place names a kind larger than the room it states: it takes that kind all the same',
+  'place-holds-one': 'a place that says it holds several has no room of its own on a tall thing, so the world lets one in',
   'stands-still': 'an act that keeps a Soul standing for ten seconds or more with no move of its own: it is seen to do nothing',
   'slot-renumbered': 'a release gave a slot of this kind another number, so worlds made before it keep the kind\'s old entry',
 });
@@ -386,6 +387,19 @@ export function largerKinds(entry, loaded) {
   return out;
 }
 
+/** The world's `BODY_REACH` (v2/tools/import-eden/src/lib.rs), mm: only a thing no taller than this is itself the room its places lie in. */
+const BODY_REACH_MM = 2060;
+/** Each place for several bodies that has no room for a second (#12096): on a taller thing (a big wheel, a cable car) the room is the
+ *  place's own `fits_mm`, and with none the world lets one in, whatever `most` says. */
+export function holdsOne(entry) {
+  if (!(entry.geometry?.bounds_mm?.[1] > BODY_REACH_MM)) return [];
+  return Object.entries(entry.slots ?? {}).filter(([, s]) => s.admits === 'body' && s.most > 1 && s.fits_mm === undefined).map(([name, s]) => ({
+    rule: 'place-holds-one', form: null, field: 'slots', path: `slots.${name}.fits_mm`,
+    reason: `"${name}" says it holds ${s.most}, but the world lets one in: it is on a thing taller than a body reaches and states no room of its own`,
+    fix: `state "fits_mm": [width, height, depth], the room round its point; each of the ${s.most} takes 560 x 560 mm of it`,
+  }));
+}
+
 /** The body's own kind: a role's part is one of its forms (#6592). */
 export const BODY_KIND = 'eden:humanoid';
 
@@ -452,7 +466,7 @@ export function checkFiles(files, all = files) {
     r.findings.push(...listedKinds(r.entry, loaded));
     r.findings.push(...madeFields(r.entry, loaded));
     r.findings.push(...roleParts(r.entry, loaded));
-    if (!r.findings.length) r.warnings.push(...largerKinds(r.entry, loaded));
+    if (!r.findings.length) r.warnings.push(...largerKinds(r.entry, loaded), ...holdsOne(r.entry));
   }
   try { F.hashKinds([...loaded.values()].filter(e => F.kindRefs(e).every(k => loaded.has(k)))); } catch (e) {
     const names = new Set(e.message.match(/[a-z][a-z0-9-]*:[a-z][a-z0-9_]*/g) ?? []);

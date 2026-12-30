@@ -41,6 +41,8 @@ fn gondolas(ground: Id) -> Vec<(sim::slots::PlaceAt, sim::courses::rides::SeatRu
         .get("boarding")
         .unwrap()
         .get("at_mm"));
+    let entries = [(WHEEL.to_owned(), entry.clone())];
+    let laid = import_eden::body_slots_of(ride(), WHEEL, &Default::default(), &entries);
     let places: BTreeMap<u64, sim::slots::PlaceAt> = (1..)
         .zip(slots)
         .map(|(n, (_, slot))| {
@@ -55,8 +57,8 @@ fn gondolas(ground: Id) -> Vec<(sim::slots::PlaceAt, sim::courses::rides::SeatRu
                 point: p.plus(at).unwrap(),
                 facing: Quat::IDENTITY,
                 floor: ground,
-                more: Vec::new(),
-                turns: Vec::new(),
+                more: laid[n as usize - 1].more.clone(),
+                turns: laid[n as usize - 1].turns.clone(),
                 yaw: 0,
             };
             (n, place)
@@ -238,5 +240,69 @@ fn i11813_a_gondola_asked_for_by_name_is_waited_for() {
     assert_eq!(how, Ok(()), "{words}");
     assert_eq!(sits(&run, &from, 0), Some(9));
     assert!((60..180).contains(&at), "half a round: {at} s");
+    run.stop();
+}
+
+/// #12096: a gondola says it takes two, and lets two in: asked in the same moment they get into the same one, side by
+/// side, a third who names it is told it is taken and gets into the next, and both get off at the platform.
+#[test]
+fn i12096_two_ride_in_one_gondola_and_a_third_does_not() {
+    let from = [[-2_600, 3_000], [-2_600, 3_800], [-3_400, 3_000]];
+    let run = world(&from);
+    let two = [0, 1].map(|k| asks(&run, k, "eden:ride", None, 1));
+    for (k, rx) in two.iter().enumerate() {
+        let got = answered(&run, rx, 1, 60 * S);
+        println!("#12096 rider {k}: {got:?}, in {:?}", sits(&run, &from, k));
+        assert_eq!(got.expect("answered").1, Ok(()));
+    }
+    let slot = sits(&run, &from, 0).expect("in a gondola");
+    assert_eq!(sits(&run, &from, 1), Some(slot), "beside the first");
+    let r = run.replay_on(built(&from));
+    let mut across = [0, 1].map(|k| {
+        let t = r.tree();
+        t.node(t.handle(rider(k)).unwrap())
+            .unwrap()
+            .place()
+            .unwrap()
+            .position
+            .x
+    });
+    across.sort();
+    println!("#12096 across the gondola: {across:?} um");
+    assert_eq!(across, [-560_000, 0]);
+    // A third names the gondola the two are in.
+    let name = format!("gondola_{slot}");
+    let third = asks(&run, 2, "eden:ride", Some(&name), 60 * S + 1);
+    let (_, how, words) = answered(&run, &third, 60 * S, 70 * S).expect("answered at once");
+    println!("#12096 the third: {how:?}: {words}");
+    assert_eq!(how, Err("place-taken".into()));
+    let bytes = intent_bytes(rider(2), 2, "eden:ride", Some(ride()), BTreeMap::new());
+    let other = arrive(&run, 70 * S + 1, bytes);
+    let (_, how, words) = answered(&run, &other, 70 * S, 200 * S).expect("answered");
+    assert_eq!(how, Ok(()), "{words}");
+    assert!(sits(&run, &from, 2).is_some_and(|s| s != slot));
+    // Both ask to get off, again and again: aloft they are told no, at the platform both do, in one stop.
+    let mut off: [Option<i64>; 2] = [None, None];
+    for (n, t) in (2u64..).zip((200..330).step_by(4)) {
+        let open: Vec<usize> = (0..2).filter(|k| off[*k].is_none()).collect();
+        let asked: Vec<_> = (open.iter())
+            .map(|k| {
+                let bytes = intent_bytes(rider(*k), n, "eden:rise", None, BTreeMap::new());
+                arrive(&run, t * S + 1 + *k as i64, bytes)
+            })
+            .collect();
+        for (k, rx) in open.into_iter().zip(&asked) {
+            match answered(&run, rx, t * S, (t + 4) * S).expect("answered") {
+                (at, Ok(()), _) => off[k] = Some(at),
+                (_, Err(why), _) => assert_eq!(why, "boarding-frame-away"),
+            }
+        }
+    }
+    println!("#12096 off at {off:?} s");
+    let [Some(a), Some(b)] = off else {
+        panic!("both off: {off:?}")
+    };
+    assert!((a - b).abs() < 10, "in one stop of ten seconds");
+    assert!((0..2).all(|k| sits(&run, &from, k).is_none()));
     run.stop();
 }

@@ -925,6 +925,55 @@ fn e16_a_slot_of_several_bodies_has_a_place_for_each_inside_its_thing() {
     }
 }
 
+/// #12096: every place of the library has room for as many bodies as its entry says it holds. The big wheel's gondolas said
+/// two and the cable car's cabins six, and each let one in.
+#[test]
+fn i12096_every_place_holds_as_many_as_it_says() {
+    use replica::rules::json::Value as J;
+    let root = format!("{}/../../../content/kinds", env!("CARGO_MANIFEST_DIR"));
+    let mut several = Vec::new();
+    for dir in std::fs::read_dir(root).unwrap() {
+        let Ok(files) = std::fs::read_dir(dir.unwrap().path()) else {
+            continue;
+        };
+        for file in files {
+            let file = file.unwrap().path();
+            if file.extension().is_none_or(|x| x != "json") {
+                continue;
+            }
+            let e = replica::rules::json::parse(&std::fs::read_to_string(&file).unwrap()).unwrap();
+            let Some(kind) = e.get("kind").and_then(J::str).map(str::to_owned) else {
+                continue;
+            };
+            let said: Vec<i128> = e
+                .get("slots")
+                .and_then(J::obj)
+                .unwrap_or(&[])
+                .iter()
+                .map(|(_, s)| match s.get("most") {
+                    Some(J::Int(n)) => *n,
+                    _ => 1,
+                })
+                .collect();
+            let id = replica::ids::Id::new(replica::ids::Scope([1; 16]), 1).unwrap();
+            let entries = [(kind.clone(), e)];
+            for s in import_eden::body_slots_of(id, &kind, &Default::default(), &entries) {
+                let most = said[s.slot as usize - 1];
+                assert_eq!(s.more.len() as i128 + 1, most, "{kind} place {}", s.slot);
+                if most > 1 {
+                    several.push((kind.clone(), s));
+                }
+            }
+        }
+    }
+    let of = |kind: &str| several.iter().filter(|(k, _)| k == kind).count();
+    assert_eq!((of("eden:big_wheel"), of("eden:cable_car")), (16, 2));
+    // Two to a gondola, side by side, either side of its middle (the lowest one hangs at x 0): it is 1.48 m wide inside.
+    let (_, low) = several.iter().find(|(k, _)| k == "eden:big_wheel").unwrap();
+    assert_eq!(low.at.x, 280_000);
+    assert_eq!(low.more, [replica::pose::Vec3::new(-560_000, 0, 0)]);
+}
+
 /// #5883: a slot of more than 37 bodies looks out past three rings, and its `apart_mm` spaces its places. The dance
 /// floor's one dancer slot (`most: 120`, 900 mm apart in a 10 m square) has a place for each of 120 dancers, every one
 /// inside its space and at least 900 mm from every other; the deck's slot holds one.
