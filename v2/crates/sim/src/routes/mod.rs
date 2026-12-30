@@ -3399,6 +3399,14 @@ impl Map {
             let p = chain[k - 1].0;
             u64::from(sc.seen[p as usize].1) + len2(self.portals[p as usize].mid(), end) as u64
         };
+        if std::env::var_os("ZZ_TURN").is_some() {
+            eprintln!("aims from {start:?} to {end:?}: bends {bends} by_aims {by_aims} by_middles {by_middles} length {length}");
+            for (j, &(p, via)) in chain.iter().enumerate().take(5) {
+                if let Some(por) = self.portals.get(p as usize) {
+                    eprintln!("  {j}: portal {:?} to {:?} via {via} seen {} aim {:?}", por.a, por.b, sc.seen[p as usize].1, aims.get(j).map(|a| a.1));
+                }
+            }
+        }
         if !bends && by_aims < by_middles {
             aims
         } else {
