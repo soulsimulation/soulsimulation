@@ -6,7 +6,7 @@ import { sampleTake } from '../../../../mars/viewer/engine/take/replay.ts';
 import { propFor } from '../../../../mars/viewer/app/engine-view/activity-poses.ts';
 import type { Take } from '../../../../mars/viewer/engine/take/types.ts';
 import { V2Bridge, entityOf } from './bridge.ts';
-import { setKindEntries } from './kind-entries.ts';
+import { entrySays, pointsIn, setKindEntries } from './kind-entries.ts';
 import { TICK_US } from './takes.ts';
 
 const T0 = 1_000_000_000_000, S = 1_000_000, Q = 2 ** 30;
@@ -71,4 +71,13 @@ test('a look at a thing that keeps none, or one that names no place of it, is a 
   for (const o of [{ target: 'rack', contact: 'row' }, { target: 'shelf' }, { target: 'shelf', contact: '$arg' }]) {
     const at = drawn([{ name: 'souls:look@1', from: 2, ends: [2.4, 3.5], ...o }], 13); assert.deepEqual([at(3).activity, at(3).prop, at(8).activity], ['look', null, 'idle'], JSON.stringify(o));
   }
+});
+
+test('#11938: what a kind\'s entry says is read in one place: nothing while the page has none, empty from a malformed one', () => {
+  const says = (text: string) => entrySays(new TextEncoder().encode(text));
+  assert.equal(entrySays(undefined), undefined);
+  for (const text of ['', '{"points":', 'null']) assert.deepEqual(says(text), {}, text);
+  assert.deepEqual([...pointsIn(undefined)], []);
+  for (const points of [null, 5, 'x', []]) assert.deepEqual([...pointsIn({ points })], [], String(points));
+  assert.deepEqual([...pointsIn(says('{"points":{"a":{"role":"grip","at_mm":[1,2,3]},"b":null,"c":{"role":"grip","at_mm":[1,2]},"d":{"at_mm":[1,2,3]},"e":{"role":"grip","at_mm":[1,"2",3]}}}'))], [['a', { role: 'grip', at: [1, 2, 3] }]]);
 });

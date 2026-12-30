@@ -106,6 +106,8 @@ const gestureHandOf=(state:Record<string,unknown>,timeUs:number):Pick<SampledHum
 const onBeatOf=(state:Record<string,unknown>):Pick<SampledHuman,'onBeat'>=>typeof state.onBeat==='string'?{onBeat:state.onBeat}:{};
 /** #5624: the take's newest one-off gesture (v2 takes.ts `gestureSpan`) and the world µs it is drawn at, verbatim. */
 const gestureSpanOf=(state:Record<string,unknown>,timeUs:number):Pick<SampledHuman,'gestureSpan'|'gestureSpanTime'>=>{const g=state.gestureSpan as SampledHuman['gestureSpan']|null|undefined;return g&&typeof g.activity==='string'&&Number.isFinite(g.start)&&Number.isFinite(g.end)?{gestureSpan:g,gestureSpanTime:timeUs}:{};};
+/** What it plays, and (#12026) where on its thing. */
+const playedOf=(s:Readonly<Record<string,unknown>>):Pick<SampledHuman,'instrument'|'playedAt'>=>({...(typeof s.instrument==='string'?{instrument:s.instrument}:{}),...(Array.isArray(s.playedAt)?{playedAt:s.playedAt as unknown as SampledHuman['playedAt']}:{})});
 /** Shared hand owners suppress both cosmetic origins and native carry; walk and seated/paired exclusions stay at their own call sites. */
 const hasHandOwner=(p:SampledHuman):boolean=>!!(p.on||p.prop||p.instrument||p.handHold||p.hands?.left||p.hands?.right||p.formPress?.length);
 
@@ -547,7 +549,7 @@ export class TakePeople {
           ...(pointAim ? { pointAim, pointAimTime: (this.take.startTick + before) * this.take.dt * 1e6 } : {}), ...this.handsOf(id,before,e.state), ...onBeatOf(e.state), ...gestureSpanOf(e.state, (this.take.startTick + before) * this.take.dt * 1e6),
           baseActivity: typeof e.state.baseActivity === 'string' ? e.state.baseActivity : undefined,
           ...(typeof e.state.seatHeight === 'number' ? { seatHeight: e.state.seatHeight } : {}),
-          ...(typeof e.state.instrument === 'string' ? { instrument: e.state.instrument } : {}),
+          ...playedOf(e.state),
           ...(typeof e.state.partner === 'string' ? { partner: e.state.partner } : {}),
           ...this.activityHistory(id, before, e.activity ?? 'idle', 0), ...(result.height === undefined ? {} : { seatOrigin: { height: result.height, tick: result.tick } }) };
         Object.assign(sample,this.drivingHands(e.state,before,current),this.heldOrigin(id,before,sample));
@@ -811,7 +813,7 @@ export class TakePeople {
         ...(body?.modelUrl?{bodyModel:admittedBodyUrl(body.modelUrl)??body.modelUrl}:body?.params&&typeof body.model==='string'?{bodyModel:body.model}:{}),
         ...(nativeHands?{nativeHands}:{}),...(heldEntries?{heldEntries}:{}),...(consumeMove?{consumeMove}:{}),
         baseActivity:typeof e.state.baseActivity==='string'?e.state.baseActivity:undefined,
-        ...(typeof e.state.instrument==='string'?{instrument:e.state.instrument}:{}),
+        ...playedOf(e.state),
         ...(typeof e.state.partner==='string'?{partner:e.state.partner}:{}),
         ...(typeof e.state.seatHeight==='number'?{seatHeight:e.state.seatHeight}:{}),
         ...(pointAim?{pointAim,pointAimTime:(this.take.startTick+before)*this.take.dt*1e6}:{}),...this.handsOf(id,before,e.state),...onBeatOf(e.state),...gestureSpanOf(e.state,(this.take.startTick+before)*this.take.dt*1e6),
@@ -1155,7 +1157,7 @@ export class TakePeople {
       const game=recordedGame(e.state.game);
       const nativeHands = nativeHandsOf(body);
       const heldEntries=recordedHeldSet(e.state.heldEntries), consumeMove=recordedConsumeMove(e.state.consumeMove);
-      const person:SampledHuman={...(nativeHands?{nativeHands}:{}),...(heldEntries?{heldEntries}:{}),...(consumeMove?{consumeMove}:{}),...(body?.modelUrl?{bodyModel:admittedBodyUrl(body.modelUrl)??body.modelUrl}:body?.params&&typeof body.model==='string'?{bodyModel:body.model}:{}),...(typeof publicSoulKey==='string'?{publicSoulKey}:{}), ...(seatHeight!==undefined?{seatHeight}:{}), layIn:lieInOf(e.state.layIn), ...(Array.isArray(e.state.layBeside)?{layBeside:e.state.layBeside as [number,number]}:{}), ...(shore.status==='recorded'?{shore:shore.contact}:{}), shoreTime:(this.take.startTick+t/this.take.dt)*this.take.dt,waterTransition:this.waterTransition(id,t), ...(Array.isArray(e.state.formPress)?{formPress:e.state.formPress as SampledHuman['formPress']}:{}), id, p: e.p, yaw: e.yaw, walk, walkDist: dist, activity: e.activity, hands: e.hands, baseActivity: st.baseActivity ?? undefined, ...this.activityHistory(id, frame.tick, e.activity ?? 'idle', climbing ? 0 : walk), ...(typeof (st as {partner?: unknown}).partner==='string'?{partner:(st as {partner:string}).partner}:{}), ...(e.state.handHold?{handHold:e.state.handHold as HandHoldState,handGameTick:this.take.startTick+frame.tick,handGameDt:this.take.dt}:{}), ...(heldEntries?.entries.length!==0&&typeof st.prop==='string'?{prop:st.prop}:{}), ...(typeof e.state.instrument==='string'?{instrument:e.state.instrument}:{}),...(game?{game,gameTick:this.take.startTick+frame.tick,gameDt:this.take.dt}:{}),...(Number.isFinite(speed)?{speed:Math.abs(speed)}:{}), on: st.on ?? undefined, ...(e.state.holdLine?{holdLine:e.state.holdLine as HoldLineTake,holdTime:(this.take.startTick+t/this.take.dt)*this.take.dt*1e6}:{}) };
+      const person:SampledHuman={...(nativeHands?{nativeHands}:{}),...(heldEntries?{heldEntries}:{}),...(consumeMove?{consumeMove}:{}),...(body?.modelUrl?{bodyModel:admittedBodyUrl(body.modelUrl)??body.modelUrl}:body?.params&&typeof body.model==='string'?{bodyModel:body.model}:{}),...(typeof publicSoulKey==='string'?{publicSoulKey}:{}), ...(seatHeight!==undefined?{seatHeight}:{}), layIn:lieInOf(e.state.layIn), ...(Array.isArray(e.state.layBeside)?{layBeside:e.state.layBeside as [number,number]}:{}), ...(shore.status==='recorded'?{shore:shore.contact}:{}), shoreTime:(this.take.startTick+t/this.take.dt)*this.take.dt,waterTransition:this.waterTransition(id,t), ...(Array.isArray(e.state.formPress)?{formPress:e.state.formPress as SampledHuman['formPress']}:{}), id, p: e.p, yaw: e.yaw, walk, walkDist: dist, activity: e.activity, hands: e.hands, baseActivity: st.baseActivity ?? undefined, ...this.activityHistory(id, frame.tick, e.activity ?? 'idle', climbing ? 0 : walk), ...(typeof (st as {partner?: unknown}).partner==='string'?{partner:(st as {partner:string}).partner}:{}), ...(e.state.handHold?{handHold:e.state.handHold as HandHoldState,handGameTick:this.take.startTick+frame.tick,handGameDt:this.take.dt}:{}), ...(heldEntries?.entries.length!==0&&typeof st.prop==='string'?{prop:st.prop}:{}), ...playedOf(e.state),...(game?{game,gameTick:this.take.startTick+frame.tick,gameDt:this.take.dt}:{}),...(Number.isFinite(speed)?{speed:Math.abs(speed)}:{}), on: st.on ?? undefined, ...(e.state.holdLine?{holdLine:e.state.holdLine as HoldLineTake,holdTime:(this.take.startTick+t/this.take.dt)*this.take.dt*1e6}:{}) };
       const pointAim=pointAimOf(e.state.pointAim);
       if(pointAim){person.pointAim=pointAim;person.pointAimTime=(this.take.startTick+frame.tick)*this.take.dt*1e6;}
       Object.assign(person,this.handsOf(id,frame.tick,e.state),onBeatOf(e.state),gestureSpanOf(e.state,(this.take.startTick+frame.tick)*this.take.dt*1e6));

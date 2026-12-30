@@ -5,7 +5,7 @@ import { CATALOG } from '../../engine/world/catalog.ts';
 import { DT } from '../../engine/runtime/runtime.ts';
 import type { WorldState } from '../../engine/world/types.ts';
 import { disposeSkeletons } from '../../lib/three-resources.ts';
-import { BIKE_SADDLE } from '../engine-view/bicycle.ts';
+import { BIKE_SADDLE } from '../engine-view/play-motion.ts';
 import { seatHeight } from '../engine-view/fixtures.ts';
 import { frameCtx } from '../engine-view/frame-gait.ts';
 import { chooseGait } from '../engine-view/gait-choice.ts';

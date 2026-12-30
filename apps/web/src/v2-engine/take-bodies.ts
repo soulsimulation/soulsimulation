@@ -2,6 +2,7 @@
 // (or lies, on a bed); a thing whose frame is a body is held by it. Pure: the bridge records these as parts arrive and
 // takes.ts writes them into each chunk as the old server's changes (`activity`, `seatHeight`, `prop`).
 
+import type { PlayedAt } from './played-at.ts';
 import { lookBody, seedOf } from '../humanoid/look.ts';
 import type { BodySlot } from './source/kind-bounds.ts';
 import { insideReady, laidIn, type LieIn } from '../../../../mars/viewer/app/engine-view/lie-in.ts';
@@ -193,7 +194,7 @@ export function instrumentOf(kind: string | undefined): string | null {
 }
 
 /** #11931: whoever a thing is played by: the ends of its kind's own `player` link, while its `music` is not `silent`. */
-export type Plays = { at: number; kind: string | null };
+export type Plays = { at: number; kind: string | null; /** #12026: the thing */ of?: string; /** and where it is played by hand at `t` (`handsAt`) */ hands?: (t: number) => PlayedAt[] };
 const sounds = (state: Record<string, unknown> | null) => typeof state?.music === 'string' && state.music !== 'silent';
 type Thing = { id: string; kind: string; links?: [string, string][]; players?: string[] };
 /** #11931: who plays what as the stream says it, kept for the page (bridge.ts). */
@@ -207,10 +208,10 @@ export class Players {
   }
   gone(id: string): void { this.of.delete(id); }
   /** What each body plays from `at` on: the kind of the thing that has it for its player, while its music sounds. */
-  observe<N extends Thing>(at: number, nodes: ReadonlyMap<string, N>, tracks: ReadonlyMap<string, { node: { soul?: string | null } | null; plays?: Plays[] }>, state: (n: N) => Record<string, unknown> | null): void {
-    const plays = new Map<string, string>();
-    for (const [id, bodies] of this.of) { const n = nodes.get(id); if (n && sounds(state(n))) for (const b of bodies) plays.set(b, n.kind); }
-    for (const [id, t] of tracks) { const kind = plays.get(id) ?? plays.get(t.node?.soul?.replace(/^soul-(\w+)-(\d+)$/, '$1.$2') ?? '') ?? null; if ((t.plays?.at(-1)?.kind ?? null) !== kind) (t.plays ??= []).push({ at, kind }); }
+  observe<N extends Thing>(at: number, nodes: ReadonlyMap<string, N>, tracks: ReadonlyMap<string, { node: { soul?: string | null } | null; plays?: Plays[] }>, state: (n: N) => Record<string, unknown> | null, hands?: (id: string, t: number) => PlayedAt[]): void {
+    const plays = new Map<string, N>();
+    for (const [id, bodies] of this.of) { const n = nodes.get(id); if (n && sounds(state(n))) for (const b of bodies) plays.set(b, n); }
+    for (const [id, t] of tracks) { const n = plays.get(id) ?? plays.get(t.node?.soul?.replace(/^soul-(\w+)-(\d+)$/, '$1.$2') ?? ''), last = t.plays?.at(-1); if ((last?.kind ?? null) !== (n?.kind ?? null) || last?.of !== n?.id) (t.plays ??= []).push({ at, kind: n?.kind ?? null, ...(n ? { of: n.id, ...(hands ? { hands: (t: number) => hands(n.id, t) } : {}) } : {}) }); }
   }
   /** Keeps the last word before `cut` and what came after it. */
   forget(plays: Plays[] | undefined, cut: number): void { while (plays && plays.length > 1 && plays[1].at < cut) plays.shift(); }

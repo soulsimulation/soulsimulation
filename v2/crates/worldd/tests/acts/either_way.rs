@@ -12,11 +12,19 @@ const HALF: i64 = 6_000;
 const EACH: i64 = 900;
 
 /// A way from its west end to its east end, `word` in its one act.
-fn entry(word: &str) -> Json {
+fn entry(word: &str, to_areas: bool) -> Json {
+    let ends = format!(
+        r#""points": {{ "west": {{ "role": "stand", "at_mm": [-{HALF}, 0, 0] }},
+            "east": {{ "role": "stand", "at_mm": [{HALF}, 0, 0] }} }}"#
+    );
+    // (a bridge's ends are areas, 1 m round)
+    let areas = format!(
+        r#""areas": {{ "west": {{ "at_mm": [-{HALF}, 0, 0], "radius_mm": 1000 }},
+            "east": {{ "at_mm": [{HALF}, 0, 0], "radius_mm": 1000 }} }}"#
+    );
+    let ends = if to_areas { areas } else { ends };
     parse(&format!(
-        r#"{{ "format": "souls-entry/1", "kind": "{WAY}", "owner": "place",
-          "points": {{ "west": {{ "role": "stand", "at_mm": [-{HALF}, 0, 0] }},
-            "east": {{ "role": "stand", "at_mm": [{HALF}, 0, 0] }} }},
+        r#"{{ "format": "souls-entry/1", "kind": "{WAY}", "owner": "place", {ends},
           "geometry": {{ "bounds_mm": [12000, 100, 2000] }},
           "forms": {{ "cross": {{ "who": "anyone", "starts": "act", {word} "needs": [],
             "steps": [{{ "step": "walk_to", "point": "west" }}, {{ "step": "walk_to", "point": "east" }}],
@@ -35,14 +43,22 @@ fn way_at() -> Vec3 {
 /// One who stands at `from` (mm from the way's middle) crosses `times` times: where they are after each, and how often
 /// they came past its middle.
 fn crossed(word: &str, walls: &[[i64; 4]], from: [i64; 2], times: i64) -> Vec<([i64; 2], usize)> {
-    let borrowed = borrowing(create(way(), "test:borrower", ground(), way_at()), WAY, &[]);
-    crossed_on(borrowed, word, walls, from, times)
+    crossed_on(borrowed(), entry(word, false), walls, from, times)
+}
+
+/// The same of a way whose ends are areas, as a bridge's are.
+fn crossed_over(walls: &[[i64; 4]], from: [i64; 2], times: i64) -> Vec<([i64; 2], usize)> {
+    crossed_on(borrowed(), entry(EITHER, true), walls, from, times)
+}
+
+fn borrowed() -> (Id, Change) {
+    borrowing(create(way(), "test:borrower", ground(), way_at()), WAY, &[])
 }
 
 /// The same on the way `laid`, whose middle is at [`way_at`].
 fn crossed_on(
     laid: (Id, Change),
-    word: &str,
+    entry: Json,
     walls: &[[i64; 4]],
     from: [i64; 2],
     times: i64,
@@ -63,7 +79,7 @@ fn crossed_on(
         let town = super::blocked_by_whom::town_walled(at, &all);
         super::blocked_by_whom::standing(town, &[(who, start)], &[])
     };
-    let kinds = Json::Obj(vec![(WAY.into(), entry(word))]);
+    let kinds = Json::Obj(vec![(WAY.into(), entry)]);
     let run = lockstep_kinds(built, make, Mem::with(Vec::new()), kinds);
     for k in 0..times {
         let bytes = intent_bytes(
@@ -113,7 +129,7 @@ fn crossed_on(
         }
         each.push((before, past));
     }
-    println!("{word} from {from:?}: {each:?}");
+    println!("#11808 from {from:?}, walls {walls:?}: {each:?}");
     each
 }
 
@@ -178,11 +194,40 @@ fn i11808_a_way_drawn_along_a_line_is_crossed_once_from_either_end() {
     for (from, first) in [([-8_000, 1_500], HALF), ([8_000, 1_500], -HALF)] {
         let drawn = create(way(), "test:borrower", ground(), Vec3::ZERO);
         let laid = borrowing(drawn, WAY, &[(import_eden::F_LINE, line.clone())]);
-        let went = crossed_on(laid, EITHER, &[], from, 2);
+        let went = crossed_on(laid, entry(EITHER, false), &[], from, 2);
         for (k, (at, past)) in went.iter().enumerate() {
             let end = if k % 2 == 0 { first } else { -first };
             assert!(is_at(*at, end), "from {from:?}, act {k}: {at:?}");
             assert_eq!(*past, 1, "from {from:?}, act {k}: past the middle");
         }
+    }
+}
+
+/// #11970: between two areas, as a bridge's ends are, whoever crosses stands past the far end when the act is done. Before,
+/// it ended on the near side of that area, 1.6 m before the end, on the planks. Where a wall right behind the far end
+/// leaves no ground past it, it ends by the end, as before: also behind a thin one with open ground on its other side,
+/// round which it would have to go.
+#[test]
+fn i11970_who_crosses_stands_on_the_other_side() {
+    for (from, side) in [([-8_000, 1_500], 1), ([8_000, 1_500], -1)] {
+        let went = crossed_over(&[], from, 2);
+        for (k, (at, past)) in went.iter().enumerate() {
+            let out = at[0] * if k % 2 == 0 { side } else { -side } - HALF;
+            assert!(
+                (300..1_500).contains(&out),
+                "from {from:?}, act {k}: {at:?}"
+            );
+            assert_eq!(*past, 1, "from {from:?}, act {k}: past the middle");
+        }
+    }
+    // Half their width along the way: 3.4 m from 0.3 m past the end, and 0.2 m from 1.5 m, then from 0.5 m past it.
+    for (middle, half) in [(2_000, 1_700), (1_600, 100), (600, 100)] {
+        let wall = [[HALF + middle, 0, half, 4_000]];
+        let (at, past) = crossed_over(&wall, [-8_000, 1_500], 1)[0];
+        assert!(
+            (HALF - 1_800..HALF + middle - half).contains(&at[0]),
+            "a wall {middle} mm past the end: {at:?}"
+        );
+        assert_eq!(past, 1);
     }
 }
