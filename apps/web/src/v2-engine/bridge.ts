@@ -10,6 +10,7 @@ import { ownMadeChunk } from '../owned-live-chunks.ts';
 import { inTime, quickTransfers } from './hand-line.ts';
 import { overAnEdge } from '../../../../mars/viewer/app/engine-view/seat-transition.ts';
 import { activityAt, chunkEnd, chunkOf, laddersOf, motionAt, positionAt, standingFacingAt, facingHandoffs, arrivals, TICK_US, type BeatGesture, heldToBeat, newestAt, type Body, type Frame, type RecordedChunk, type StandingFacing, type Thing, type Turn, type WorldSample } from './takes.ts';
+import { placesOf } from './played-at.ts';
 import { heldEntriesAt, bodySlotsOf, placeTimes, propOf, seatOf, seededLooksReady, SEAT_REACH, Players, type BodyPlace, type CatalogueBody, type Held, type Plays, type Seat } from './take-bodies.ts';
 import { keptLook, sameFamily, type KeptLook } from './kept-look.ts';
 import type { DefaultFamily } from './source/family-record.ts';
@@ -45,6 +46,9 @@ import { isBody, mul, rotate, thingState } from './world-state.ts'; // (#8874: o
 import { doingOf, nameOf, WOUND, type Doing, type Load, type Wound } from './doing.ts';
 import { heldValue, type HeldEntry, type HeldSet, type ConsumeMove } from '../../../../mars/viewer/app/engine-view/held-entry.ts';
 import { learnOwn } from '../../../../mars/viewer/app/engine-view/own-drawings.ts';
+
+/** Since Souls 0.199 a body that stops has the way of its last step in its record; in what was recorded before, the way it faced before its walk. World µs. */
+const STOPS_SAY_THE_WAY = Date.UTC(2026, 11, 27) * 1000;
 
 /** What the reader's worker posts (v2/web/src/source/source.ts: NodeRec, PartRec, Pointer; only the fields read here). */
 type NodeRec = { id: string; kind: string; parent: string | null; slot: number | null; pos: [number, number, number]; rot: [number, number, number, number];
@@ -574,7 +578,8 @@ export class V2Bridge {
         // The world turned it where it stands (a walk to a thing ends facing it): the take turns it then, from its old
         // facing to its new one (takes.ts turnedAt). A turn into or in a seat is the seat's.
         const was = t.node;
-        if (was && was.parent === n.parent && was.slot === null && n.slot === null && was.rot.some((v, i) => v !== n.rot[i])) {
+        // #12039: so it is when it has come to rest with the turn it had before it moved: a stop writes the way of the last step, unless the world turned it back.
+        if (was && was.parent === n.parent && was.slot === null && n.slot === null && (was.rot.some((v, i) => v !== n.rot[i]) || n.at === null && at >= STOPS_SAY_THE_WAY && (was.at !== null || sampleTimes?.has(n.id)))) {
           const up = this.world(n.parent);
           const yaw = (r: NodeRec['rot']) => { const q = mul(up!.q, [r[0] / Q, r[1] / Q, r[2] / Q, r[3] / Q]); return -2 * Math.atan2(q[2], q[0]); };
           // A completed motion clears the node's `at`; its part still carries the actual final body sample.
@@ -599,7 +604,7 @@ export class V2Bridge {
     // All records/body tracks must exist before deriving ownership: transfers are one observation, independent of
     // input order. Live nodes are observed at the part's end; n.at only dates motion, never contents changes.
     if (removed.length || nodes.some(n => !isBody(n)) || [...this.tracks.values()].some(t => !t.heldEntries)) this.observeHeld(observedAt, hands.filter((h) => !removed.includes(h.node)));
-    this.players.observe(observedAt, this.nodes, this.tracks, thingState);
+    this.players.observe(observedAt, this.nodes, this.tracks, thingState, (id, t) => { const n = this.nodes.get(id); return placesOf(n && this.world(id, 0, t), rotate, n ? timesOf(n) : 1, n ? this.pointsOf(n.kind).values() : []); });
     return moved;
   }
 

@@ -769,9 +769,9 @@ fn c6263_a_held_carry_climbs_the_ladder() {
     }
 }
 
-/// #9344: the next in the queue is not named as closing the way of a walk that waits for a stair taken in turns, nor of
-/// one held at the stair's end: what it waits for is at the far end. A body stays where the first walker lands, and it
-/// alone is named (#11875); two more come after the first.
+/// #9344: nobody is named as closing the way of a walk that waits for a stair taken in turns, nor of one held at the
+/// stair's end: what it waits for is at the far end, and the next in the queue is no help. A body stays where the first
+/// walker lands; two more come after it.
 #[test]
 fn i9344_a_walk_that_waits_for_a_stair_is_not_told_of_the_next_in_the_queue() {
     let (mut t, nodes) = town();
@@ -786,7 +786,7 @@ fn i9344_a_walk_that_waits_for_a_stair_is_not_told_of_the_next_in_the_queue() {
         ladder.add(w, w, SPEED, f1, up[20 + k], legs);
     }
     let mut lands = None;
-    let (mut waited, mut held, mut on_line, mut named) = (0, 0, 0, 0);
+    let (mut waited, mut held, mut on_line) = (0, 0, 0);
     for _ in 0..1_200 {
         ladder.step(&mut c, &mut t).expect("a step");
         if lands.is_none()
@@ -805,10 +805,7 @@ fn i9344_a_walk_that_waits_for_a_stair_is_not_told_of_the_next_in_the_queue() {
             if !waits && !c.controller.held(w) {
                 continue;
             }
-            for (by, ..) in ladder.closers(&c, &t, w).into_iter().flatten() {
-                assert_eq!(by, blocker, "{} waits: who stands where it lands", show(w));
-                named += 1;
-            }
+            assert_eq!(ladder.closers(&c, &t, w), None, "{} waits", show(w));
             (waited, held) = (waited + i64::from(waits), held + i64::from(!waits));
             let b = c.controller.body(w).expect("a walker");
             let (node, p) = (sim::walk::node_of(b), b.pose.position);
@@ -827,7 +824,6 @@ fn i9344_a_walk_that_waits_for_a_stair_is_not_told_of_the_next_in_the_queue() {
     );
     assert!(held * TICK > 5_000_000, "one is held at its end: {held}");
     assert!(on_line > 0, "the next in the queue stands on a line");
-    assert!(named > 0, "who stands where it lands is named (#11875)");
 }
 
 /// How a walk of #11357 ends while it waits for a narrow place.

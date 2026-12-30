@@ -62,7 +62,8 @@ const F_WEATHER = 75, F_CLOUD = 76, F_RAIN = 77, F_WIND = 78, F_WEATHER_NEXT = 7
 const F_MOOD = 176, F_FOG = 178;
 /** #3695: the creator's last lightning strike, `[x mm, z mm, world µs]` (the panel's Lightning, the agent's `strike`). */
 const F_STRIKE = 69;
-const KINDS = new Set(['clear', 'cloudy', 'rain', 'wind', 'fog', 'storm']);
+/** While it snows (#11832) `rain` is how much snow falls. */
+const KINDS = new Set(['clear', 'cloudy', 'rain', 'wind', 'fog', 'storm', 'snow']);
 
 const whole = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) ? v : typeof v === 'bigint' ? Number(v) : typeof v === 'boolean' ? (v ? 1 : 0) : null);
 const plainName = (k: string) => k.split('@')[0].split(':').pop() ?? '';

@@ -86,13 +86,12 @@ import type {ShoreContactV1} from '../../../../packages/engine-contract/src/shor
 import type { DepictionBeat } from './station-depiction.ts';
 import { sleepGoal, sleepHands, sleepHeadPitch, sleepRestWeight, sleepHeadRestLift } from './sleep.ts';
 import { handAtWork } from './at-work.ts';
-import { ACTIVITY_OVERLAYS, CARRY_HAND, type HandGoal, GESTURE_RETURN, GROUND_SEAT, LOOPED, ONE_HAND_GESTURES, RETURNS, WAVE_CLIP_HAND, onRecordedHand, LYING, spansHands, PIANO_FADE, SING_LET_GO, activityFrame, carriedProp, carrySide, gameArmBlend, makeProp, placeProp, propFor, danceStyle, formPresses, consumePress, pressAlong, pressWeight, type FormPress, type ActivityFrame, type PropKind } from './activity-poses.ts';
+import { ACTIVITY_OVERLAYS, CARRY_HAND, type HandGoal, GESTURE_RETURN, GROUND_SEAT, LOOPED, ONE_HAND_GESTURES, RETURNS, WAVE_CLIP_HAND, onRecordedHand, LYING, spansHands, PIANO_FADE, SING_LET_GO, activityFrame, carriedProp, carrySide, gameArmBlend, makeProp, placeProp, propFor, danceStyle, formPresses, consumePress, pressAlong, pressWeight, type FormPress, type ActivityFrame, type PlayedAt, type PropKind } from './activity-poses.ts';
 import type { HeldSet, ConsumeMove } from './held-entry.ts';
 import { seatTurn, type SeatTurn } from './seat-turn.ts';
 import { accompanistOf } from './piano-score.ts';
 import { ASLEEP, GETS_DOWN, GETS_UP, LIES, LIES_DOWN, LIES_UP, LAYS, ONCE_DOWN, asleepPose, asleepWeight, groundedWeight, settle, solesWeight, tipped, type AsleepPart } from './asleep-pose.ts';
 import { ACT_BLEND, ACT_HISTORY, OWN_FADE, blendFrames, postureKind, postureNow, posturePhaseEnds, type PostureChange, type PostureNow } from './posture-transition.ts';
-import {posePianoHand} from './piano-hands.ts';
 import { alongside } from './hanging.ts';
 import type { Hug, Hugger, Trunk } from './hug-pose.ts';
 import { closeFist, handGameActive, handGameGestureClock, handGameSuppress, poseHandGames, type HandGameDiag } from './hand-games.ts';
@@ -108,6 +107,10 @@ import {BIKE_SADDLE, crankAngle, makeBicycle, pedalLocal, poseBicycle} from './b
  *  waits for it to show its first picture. Until it is here, or if it cannot be had, two who hug are drawn by the pose in activity-poses.ts. */
 let hugs: typeof import('./hug-pose.ts') | undefined, hugsAsked: Promise<void> | undefined;
 export const hugReady = (): Promise<void> => hugsAsked ??= import('./hug-pose.ts').then((m) => { hugs = m; }, () => {});
+
+/** #12026: so is the hand on the keys (piano-hands.ts), fetched as somebody begins to play: until it is here the arms are at rest. */
+let keysHand: typeof import('./piano-hands.ts').posePianoHand | undefined, keysAsked: Promise<void> | undefined;
+export const keysReady = (): Promise<void> => keysAsked ??= import('./piano-hands.ts').then((m) => { keysHand = m.posePianoHand; }, () => {});
 
 /** #11483: how a held guitar or bass is played (held-strum.ts). take-replay.ts fetches it once a body has one in its hand, before
  *  it plays, so no page waits for it to show its first picture. Until it is here the instrument is only held. */
@@ -391,6 +394,7 @@ type View = {
   heldRefused?:boolean;
   sip?: { hand: 'left' | 'right'; k: number }; // #11345: the hand that is on its way to the mouth with what it holds, and how far
   instrument?:string;
+  /** #12026: where on its thing it plays */ playedAt?: PlayedAt;
   game?:RecordedGame;
   gameTick?:number;
   gameDt?:number;
@@ -596,6 +600,7 @@ export type SampledHuman = {
   /** Small object in the hands for a body activity (engine human.prop, ACTIVITIES-v1). */
   prop?: string;
   instrument?:string;
+  /** #12026: where on its thing it plays */ playedAt?: PlayedAt;
   game?:RecordedGame;
   gameTick?:number;
   gameDt?:number;
@@ -1448,7 +1453,7 @@ export class HumanViews {
       v.heldEntries = f.heldEntries; v.strum = f.strum;
       v.nativeHands = f.nativeHands;
       v.consumeMove = f.consumeMove;
-      v.instrument=f.instrument;v.game=f.game;v.gameTick=f.gameTick;v.gameDt=f.gameDt;
+      v.instrument=f.instrument;v.playedAt=f.playedAt;v.game=f.game;v.gameTick=f.gameTick;v.gameDt=f.gameDt;
       v.speed = typeof f.speed === 'number' ? f.speed : 0;
       v.gait = chooseGait(v.gait, v.speed, t, act === 'jog' || act === 'run'); v.running = v.gait.running;
       // #6912: a one-off gesture's age is the clock less the take's record of its start (`gestureSpan`), never the take
@@ -1655,8 +1660,8 @@ export class HumanViews {
       ? letGo ? activityFrame('sing', 'idle', tSec, pairPhase, { since: 9, released: v.since, accompanist: null })
       : fluteRelease ? activityFrame('play-music','idle',tSec-v.since!,pairPhase,{instrument:'flute',actorId:h.name,released:v.since,priorAge:v.prevDuration})
       : pointFrame ?? (gestureBack ? handed(activityFrame(span!.activity,v.base,tSec,phaseOf(span!.activity),{released:back,priorAge:(span!.end-span!.start)/1e6,...hug,...meets}),span!.activity)
-      : pianoRelease ? activityFrame('play-piano',v.prevBase??'sit',tSec-v.since!,pairPhase,{actorId:h.name,released:v.since,priorAge:v.prevDuration})
-      : handed(activityFrame(waveReturn?'wave':drawnAct, v.base, waveActive?waveTime:tSec, phaseOf(waveReturn?'wave':drawnAct), { overClip: styled, groundSeat: v.groundSeat, since: v.since, gap: v.partnerP ? Math.hypot(v.partnerP.x - h.position.x, v.partnerP.z - h.position.z) : undefined,...this.meetOf(v),...hug,...(span?.activity===v.activity?meets:{}),instrument:v.instrument,game:v.game,gameTick:v.gameTick,gameDt:v.gameDt,actorId:h.name, ...(v.activity === 'sing' ? { accompanist: accompanistOf(v.cur.p, this.players) } : {}) }),waveReturn?'wave':v.activity)) : null;
+      : pianoRelease ? activityFrame('play-piano',v.prevBase??'sit',tSec-v.since!,pairPhase,{actorId:h.name,playedAt:v.playedAt,released:v.since,priorAge:v.prevDuration})
+      : handed(activityFrame(waveReturn?'wave':drawnAct, v.base, waveActive?waveTime:tSec, phaseOf(waveReturn?'wave':drawnAct), { overClip: styled, groundSeat: v.groundSeat, since: v.since, gap: v.partnerP ? Math.hypot(v.partnerP.x - h.position.x, v.partnerP.z - h.position.z) : undefined,...this.meetOf(v),...hug,...(span?.activity===v.activity?meets:{}),instrument:v.instrument,playedAt:v.playedAt,game:v.game,gameTick:v.gameTick,gameDt:v.gameDt,actorId:h.name, ...(v.activity === 'sing' ? { accompanist: accompanistOf(v.cur.p, this.players) } : {}) }),waveReturn?'wave':v.activity)) : null;
     // #9685: hands that reach at once go each to its own place by its own clock. The arm that begins later comes in from what it
     // did, and an empty one that is back first goes over to it, as an activity's frame does (no sooner than the other sets out:
     // almost back by then, it was there in one frame); one that holds a thing holds on.
@@ -2396,7 +2401,8 @@ export class HumanViews {
           h.updateMatrixWorld(true);
         }
       });
-      if(act.piano)v.arms.forEach((arm,i)=>{if(targets[i])posePianoHand(arm,h.position,targets[i]!,_fwd,_right,h.position.y+act.piano!.height,act.piano!.lift[armSide(v,i)==='left'?0:1],act.piano!.weight,visit=>eachSkinnedWorld(v.surf.hand.get(arm.side),V(),visit));});
+      if(act.piano&&!keysHand)void keysReady();
+      if(act.piano&&keysHand)v.arms.forEach((arm,i)=>{if(targets[i])keysHand!(arm,h.position,targets[i]!,_fwd,_right,h.position.y+act.piano!.height,act.piano!.at,act.piano!.lift[armSide(v,i)==='left'?0:1],act.piano!.weight,visit=>eachSkinnedWorld(v.surf.hand.get(arm.side),V(),visit));});
     } else if (carried && carryW > 0 && !canonicalHeld) {
       // a carried thing: its hand at the carry point from its own shoulder (forearm forward, elbow bent), walking or
       // standing; the other arm keeps the clip (its walk swing, its idle). The prop follows the drawn palm (below).

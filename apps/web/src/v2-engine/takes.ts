@@ -7,7 +7,8 @@
 // body is sampled at every tick between its own samples (never past its newest, as the v2 page draws it: no
 // extrapolation), faces the way it moves (the old take's yaw: atan2(dz, dx)), and walks while it moves.
 
-import { heldAt, heldEntriesAt, instrumentOf, postureOf, soloAt, type Held, type Plays, type Seat } from './take-bodies.ts';
+import { playedAt, soloAt } from './played-at.ts';
+import { heldAt, heldEntriesAt, instrumentOf, postureOf, type Held, type Plays, type Seat } from './take-bodies.ts';
 import type { LieIn } from '../../../../mars/viewer/app/engine-view/lie-in.ts';
 import { STAYS, type Hangs } from '../../../../mars/viewer/app/engine-view/hanging.ts';
 import { LYING } from '../../../../mars/viewer/app/engine-view/activity-poses.ts';
@@ -719,7 +720,7 @@ export function chunkOf(bodies: readonly Body[], fromTick: number, frame: Frame,
     let baseActivity: string | null | undefined;
     let activity = '', speedQ: number | null = -1, heading = b.heading, p: [number, number, number] = b.samples[0].p;
     let pressKey: string | undefined, pointKey: string | undefined, touchKey: string | undefined, otherKey: string | undefined, takenKey: string | undefined, reachKey: string | undefined, seatMoveKey: string | undefined, spanKey: string | undefined, gestureHand: 'left' | 'right' | null | undefined, loopHand: 'left' | 'right' | null | undefined, moveHand: 'left' | 'right' | null | undefined;
-    let steersKey: string | undefined, pedalsKey: string | undefined, leversKey: string | undefined, hangsKey: string | undefined, juggleKey: string | undefined, onBeat: string | null | undefined, instrument: string | null | undefined, heardAtThing = false;
+    let steersKey: string | undefined, pedalsKey: string | undefined, leversKey: string | undefined, hangsKey: string | undefined, juggleKey: string | undefined, onBeat: string | null | undefined, instrument: string | null | undefined, heardAtThing = false, playedKey: string | undefined;
     let heldSet: HeldSet | undefined;
     let consume: ConsumeMove | undefined;
     let seatH: number | null | undefined, beside: string | null | undefined, prop: string | null | undefined, partner: string | null | undefined, hold: string | null | undefined, layIn: LieIn | null | undefined, seatIn: string | null | undefined, inSlot: number | undefined, downKey: string | undefined;
@@ -868,6 +869,9 @@ export function chunkOf(bodies: readonly Body[], fromTick: number, frame: Frame,
       // A card player's cards are the hand the world puts in its hand (#8219), drawn from heldEntries like any held thing.
       const nextInstrument = nextActivity === 'play-music' ? solo ?? instrumentOf(seat?.of) ?? instrumentOf(prop ?? undefined) : null;
       if (k < ticks && nextInstrument !== (instrument ?? null) && (nextInstrument !== null || instrument !== undefined)) { changes.push([k, b.entity, 'instrument', nextInstrument]); instrument = nextInstrument; }
+      // #12026: and where its hands go on that thing. It is still said just after the playing: the hands come away from there
+      const at = nextActivity !== 'play-music' ? playedAt(b.plays, t, p, heading) ?? undefined : solo ? playedAt(b.plays, t, p, heading) : null, playedNow = JSON.stringify(at ?? null);
+      if (k < ticks && at !== undefined && playedNow !== (playedKey ?? 'null')) { changes.push([k, b.entity, 'playedAt', at]); playedKey = playedNow; }
       const nextHeard = !!solo && nextActivity === 'play-music'; // #11931: that music is the thing's own: the page adds none (sound-plan.ts `scoredFor`)
       if (k < ticks && nextHeard !== heardAtThing) { changes.push([k, b.entity, 'heardAtThing', nextHeard]); heardAtThing = nextHeard; }
       const q = walking ? Math.round(m.speed * SPEED_Q) : null;
