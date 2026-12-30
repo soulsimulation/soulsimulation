@@ -1686,8 +1686,7 @@ not prove visible contact.
   `need`; a plain `join <id> --told` (the owner told the Soul to go and do it) takes it when its join is open to anyone.
 - **with** (#12224) says what a member of the role does it with: a list of kinds, each once, one of which it should have
   in hand, sit at or stand at (a band's player: `"with": ["eden:guitar", "eden:bass_guitar"]`). The world only checks the
-  list and turns nobody away without one: a member's Soul client names the nearest free one, with its command, in the
-  answer to the join.
+  list and publishes it with the kind; it turns nobody away without one.
 - **places** say where a member of the role may be, in a fixed order. `in: "this"`: the activity's own `slots`, in
   the order listed, so a body becomes the activity's child. `in: "here"`: the slots of things in the same place as
   the activity whose origin is within `within_mm` of the activity's, nearest first, then by node id, then in the

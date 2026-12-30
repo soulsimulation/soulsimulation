@@ -1548,7 +1548,7 @@ function roles(entry, err) {
       });
     }
     // #12224: what a member of this role does it with: kinds, one of which it should have in hand or be at. Nobody is turned
-    // away without: a member's client names the nearest free one with its command.
+    // away without one.
     if (r.with !== undefined) {
       if (!(Array.isArray(r.with) && r.with.length)) err(`${p}.with`, 'a list of kinds, never empty');
       else r.with.forEach((k, i) => {

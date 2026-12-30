@@ -406,7 +406,7 @@ fn activity_checked(entry: &Json, newer: Option<&RefCell<Vec<String>>>) -> Resul
                 }
             }
             // #12224: what a member of it does it with: kinds, one of which it should have in hand or be at. Only the list
-            // is checked: nobody is turned away without one, and a member's client names the nearest free one.
+            // is checked: nobody is turned away without one.
             if let Some(l) = v.get("with") {
                 let lp = format!("{p}.with");
                 let Some(list) = l.arr().filter(|l| !l.is_empty()) else {
