@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { viewsFor, clusters, aerial, most, worldOrbit, sunInLens, sunClear, nightRank, AERIAL_LOW, AERIAL_HIGH, SUN_CLEAR, type FoundView } from '../src/camera/broadcast-views.ts';
+import { viewLeft } from '../src/WorldBroadcast.ts';
 import { makeMove, WorldTour, type MoveType } from '../src/WorldTour.ts';
 import { WorldDirector, drawLandmark, MEMORY, DULL_HOLD, LANDMARK_HOLD, type DirectorInput, type DirectorChoice, type Landmark } from '../src/WorldDirector.ts';
 import { stories, type Story, type StoryActivity } from '../src/camera/broadcast-interest.ts';
@@ -219,5 +220,12 @@ test('#12060: a group of small bodies who float apart is looked at from near and
   const six = small([[100, 100], [103, 104], [106, 99], [118, 112], [92, 118], [121, 95]]), v = area(six);
   for (const b of six.slice(0, 3)) { const q = seen(v, b); assert.ok(q.in, 'in the picture'); assert.ok(q.size > .06, `${(100 * q.size).toFixed(1)} % of the picture`); }
   assert.ok(Math.atan2(v.p[1] - v.target[1], Math.hypot(v.p[0] - v.target[0], v.p[2] - v.target[2])) / DEG < 30, 'their faces, not their crowns');
-  for (const w of [1, 4, 12, 20, 28]) { const bodies = small([[100, 100], [100 + w, 100], [100 + w / 2, 100 + w]]), q = area(bodies); for (const b of bodies) assert.ok(seen(q, b).in, `${w} m apart: in the picture`); }
+  // at the start and through every move the tour makes of it (a push goes so near in its second half that of three far apart the nearest leaves the picture; farther apart than 12 m the view itself)
+  for (const w of [1, 4, 8, 12, 20, 28]) { const bodies = small([[100, 100], [100 + w, 100], [100 + w / 2, 100 + w]]), q = area(bodies), out: string[] = [];
+    for (const b of bodies) assert.ok(seen(q, b).in, `${w} m apart: in the picture`);
+    if (w <= 12) for (let seed = 1; seed <= 40; seed++) { const tour = new WorldTour([q], seed); tour.pose(0, { daylight: .8 }); const m = tour.current!; for (const k of w > 8 && m.type === 'push' ? [0, .5] : [0, .5, 1]) { const at = m.at(k); for (const [i, b] of bodies.entries()) if (!seen(q, b, at.position, at.target).in) out.push(`${m.type} ${k} head ${i}`); } }
+    assert.deepEqual([...new Set(out)], [], `${w} m apart`); }
+  // they float on: the view goes along before they are out of it; one of people, from high up, stays for 15 m as before
+  const on = (v: FoundView, m: number) => viewLeft(v.target, { p: [v.p[0] + m, v.p[1], v.p[2]], target: [v.target[0] + m, v.target[1], v.target[2]] });
+  assert.ok(on(v, 6) && !on(v, 1), 'small ones 6 m on'); assert.ok(!on(area(three), 14) && on(area(three), 16), 'people');
 });
