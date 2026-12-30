@@ -56,7 +56,7 @@ test('a scene\'s words: things, bodies and captured values', () => {
   assert.equal(takeoffIn({ aboard: 'you are aboard; it takes off in 42 s' }), 42);
   assert.equal(takeoffIn({ ok: true }), null);
   // (#7704: a ride away from its stop names when it is back, and boarding waits that long)
-  assert.equal(backIn({ reason: 'boarding-frame-away', detail: 'eden-balloon (x-5740) is not at its stop; back at its stop at 1796904844067707 us, in 172 s' }), 172);
+  assert.equal(backIn({ reason: 'boarding-frame-away', detail: 'eden-balloon (x-5740) is not at its stop; back at its stop in 172 s' }), 172);
   assert.equal(backIn({ reason: 'boarding-frame-away', detail: 'not at its station' }), null);
   assert.deepEqual(matchThing([{ id: 1, name: 'bench', in: 'garden' }, { id: 2, name: 'bench', in: 'cottage, hamlet' }, { id: 3, name: 'bench', kind: 'souls:body' }], { name: 'bench', in: 'cottage' }).map((r) => r.id), [2]);
 });

@@ -91,7 +91,7 @@ export function gestureOf(move: string): string | null {
  *  the seat over [S, C]; a rise glides it off over [C, L]. #11264: `by`: the
  *  point beside a lying place, world m, over whose edge one gets in or out; `goes`: the place somebody lies down in over its edge, as they will lie there, before the world hands them in at C (#11264);
  *  `faces`: the way that place lies, rad, for any place one lies down in, known as early (#11366). */
-export type SeatMove = { kind: 'sit' | 'lie' | 'rise'; start: number; contact: number; end: number; cut?: number; run?: string; land?: number; /** where a rise's landing is, world mm */ lands?: [number, number, number]; by?: [number, number, number]; goes?: WorldSample; faces?: number;
+export type SeatMove = { kind: 'sit' | 'lie' | 'rise'; start: number; contact: number; end: number; cut?: number; run?: string; /** #11662: when the world began it, for a sit whose way in is walked first (`SITS`) */ from?: number; /** #11662: how high the feet of whoever sits in its thing rest, world mm, where that is the same at all its seats: known before the world says which */ floor?: number; land?: number; /** where a rise's landing is, world mm */ lands?: [number, number, number]; by?: [number, number, number]; goes?: WorldSample; faces?: number;
   /** #11367: a place climbed into by holds: the world's own start of the move, and from when to when the body is between the top hold and the
    *  place, and where it is drawn then, world mm. */
   climbed?: { said: number; drawn: { from: number; to: number; p: [number, number, number] }[] } };
@@ -100,13 +100,18 @@ export type SeatMove = { kind: 'sit' | 'lie' | 'rise'; start: number; contact: n
 export const RISE_GLIDE = 600_000;
 /** When a rise's step off lands, world µs: the world's landing, else contact + [`RISE_GLIDE`]. */
 export const riseLand = (m: SeatMove): number => m.land ?? m.contact + RISE_GLIDE;
+/** #11662: the longest a body is on its way down onto a seat before its contact, µs: a chair's sit from its stand point. Where the world takes it
+ *  farther (into a boat from a pier, into a car), what comes before is a walk like any other: on its feet, forward, over the edge and down. */
+export const SITS = 600_000;
 const SEAT_MOVES: Readonly<Record<string, SeatMove['kind']>> = { sit: 'sit', lie: 'lie', rise: 'rise' };
 
 /** A sit, lie or rise record as a seat move (`souls:sit@1` and `sit` alike), or null. */
-export function seatMoveFrom(move: { name: string; start: number; ends: readonly number[]; ended?: { at: number }; run?: string; land?: { at: number } }): SeatMove | null {
+export function seatMoveFrom(move: { name: string; start: number; ends: readonly number[]; ended?: { at: number }; run?: string; land?: { at: number }; holds?: unknown }): SeatMove | null {
   const kind = SEAT_MOVES[commonMove(move.name) ?? ''], contact = move.ends[0], end = move.ends[move.ends.length - 1];
   if (!kind || !(contact >= move.start) || !(end >= contact)) return null;
-  return { kind, start: move.start, contact, end, ...(move.ended && move.ended.at < end ? { cut: Math.max(move.start, move.ended.at) } : {}), ...(move.run !== undefined ? { run: move.run } : {}), ...(move.land && move.land.at >= contact ? { land: move.land.at } : {}) };
+  // (up a line of holds it climbs until its contact)
+  const start = kind === 'sit' && !move.holds ? Math.max(move.start, contact - SITS) : move.start;
+  return { kind, start, contact, end, ...(start > move.start ? { from: move.start } : {}), ...(move.ended && move.ended.at < end ? { cut: Math.max(start, move.ended.at) } : {}), ...(move.run !== undefined ? { run: move.run } : {}), ...(move.land && move.land.at >= contact ? { land: move.land.at } : {}) };
 }
 
 /** Adds a seat move, or (the same move again, `ended` or landed) its cut or its landing; a run's end cuts the moves it
@@ -120,9 +125,14 @@ export function recordSeatMove(moves: SeatMove[], m: SeatMove): void {
   if (m.by) same.by = m.by;
   if (m.climbed) same.climbed = m.climbed;
 }
+/** #11662: the world turns whoever sits down to the way the seat faces as it begins. Where the way in is walked first, that turn waits until they sit
+ *  down (or give it up): one goes forward to a seat, and round at it. */
+export function turnAtSeat(turns: { at: number }[] | undefined, m: SeatMove): void {
+  if (m.from !== undefined) for (const r of turns ?? []) if (r.at >= m.from && r.at < m.start) r.at = m.start;
+}
 /** A run's end cuts the seat moves of that run it interrupts (as `cut` does a gesture's): another run's end does not. */
 export function cutSeatMoves(moves: SeatMove[], at: number, run?: string): void {
-  for (const m of moves) if ((run === undefined || m.run === undefined || m.run === run) && m.start <= at && at < m.end && (m.cut === undefined || at < m.cut)) m.cut = at;
+  for (const m of moves) if ((run === undefined || m.run === undefined || m.run === run) && (m.from ?? m.start) <= at && at < m.end && (m.cut === undefined || at < m.cut)) m.cut = Math.max(m.start, at);
 }
 
 /** The glide a seat move gives its body, world µs: [S, C] for a sit or lie; one cut before its contact glides back for

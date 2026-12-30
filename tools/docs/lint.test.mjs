@@ -68,7 +68,8 @@ test('frontmatter edge cases and the writing rules the lint enforces', () => {
   assert.deepEqual(codes(page(FM, '# A page\n\nCode `[x](/docs/nowhere)` is not a link.\n\n~~~\n[y](/docs/nowhere)\n~~~')), []);
   assert.ok(codes(page(FM, '# A page\n\nWelcome to Sim.')).includes('name.retired'));
   assert.ok(codes(page(FM, '# A page\n\nAll Eden worlds.')).includes('name.eden'));
-  assert.deepEqual(codes(page(FM, '# A page\n\nVisit Eden 2026.')), [], 'Eden 2026 is a world');
+  assert.ok(codes(page(FM, '# A page\n\nVisit Eden 2026.')).includes('name.eden'), 'its old name');
+  assert.deepEqual(codes(page(FM, '# A page\n\nVisit Eden, and make a Soul in Eden. Its template is `eden-2026`.')), [], 'Eden is a world');
   assert.ok(codes(page(FM, '# A page\n\nIt works — mostly.')).includes('style.em-dash'));
   assert.ok(codes(page(FM, '# A page\n\nFixed in #890.')).includes('text.issue-number'));
   assert.ok(codes(page(FM, '# A page\n\nSee path=/Users/you/y.')).includes('private.local-path'));   // a placeholder user: the lint refuses any /Users/ path

@@ -13,7 +13,8 @@
 //   status   `node soul.mjs status`, asked again each second until it says connected, synced and in the world: the
 //            seconds from start to here are `signin_s`; the client's version and the world's build are read here
 //   act      `node soul.mjs act wave --wait`: a gesture that changes nothing lasting; the seconds from the command to
-//            its receipt's end are `receipt_s`
+//            its receipt's end are `receipt_s`. Refused as `intent.stale-seq` (AGAIN_FOR) and nothing else, it is sent
+//            once more, as the client tells a person to; the line keeps the first one's refusal (`first`)
 //   quit     `node soul.mjs quit` (the client's name for ending its background process; `stop` only ends an act),
 //            always, so every run measures a fresh connection
 //
@@ -21,14 +22,19 @@
 // own limit ends leaves no line.
 //
 // One JSON line a run is appended to `--out` (canary.jsonl; lines older than KEEP_DAYS are dropped): `at`, `ok`, `step`
-// (the step that failed) and `refusal` (its refusal's name), `signin_s`, `receipt_s`, `client` and `served` (the
+// (the step that failed) and `refusal` (its refusal's name), `first` (the refusal of a first act whose number was too
+// low, #11824), `signin_s`, `receipt_s`, `client` and `served` (the
 // client's version, and the one the world serves), `world` (the world's build), and `woke: true` when the look
 // (`--look`, the watcher's GET /ops/watch) said the world was asleep at the start. Nothing secret is in it: the
 // client's answers are read as JSON and only those fields are taken; no answer's text is kept or printed.
 //
-// Two failed runs in a row send one message through the watcher's sink (watch.mjs `sink`); the first good run after
-// that sends one. Nothing in between. A message not delivered is tried again on the next run (the change is only
-// recorded once delivered). The state (`--state`) is two numbers. It reports; it restarts nothing.
+// Two failed runs in a row send one message through the watcher's sink (watch.mjs `sink`), and while it lasts one more
+// each day (AGAIN_MS), so a failure of weeks is never only its first message; the first good run after that sends one.
+// A message not delivered is tried again on the next run (the change is only recorded once delivered). The state
+// (`--state`): the failed runs in a row, and when it was told. It reports; it restarts nothing.
+//
+// The printed line names the step that failed and its refusal. `--last` then ends with 1 when the newest line is not
+// ok: the job asks it last, once its lines are saved, so a failed run is a red job.
 //
 // The Soul's credentials come from the environment variable CANARY_SOUL (the repository secret; `--pack` makes its
 // value) and are written into the Souls folder beside the client for the run, never printed, cached or uploaded.
@@ -36,6 +42,7 @@
 //   node canary.mjs --client <souls folder>/soul.mjs --world <world url> --state <state.json> --out <canary.jsonl>
 //                   --sink <sink> [--look <instances.json>]
 //       one run; prints one line of counts. With CANARY_SOUL unset: `canary: not configured`, exit 0.
+//   node canary.mjs --last --out <canary.jsonl>                  ends with 1, named, when the newest run failed
 //   node canary.mjs --day <YYYY-MM-DD> --out <canary.jsonl>      that day's summary (daySummary), one JSON line
 //   node canary.mjs --pack <paired Souls home (.souls)>          the secret's value on stdout, which must not be a
 //                                                                terminal: pipe it into `gh secret set CANARY_SOUL`
@@ -52,6 +59,11 @@ export const RUN_MS = 240_000;
 export const POLL_MS = 1_000;
 export const ALERT_AFTER = 2;
 export const KEEP_DAYS = 8;
+/** How often a failure that lasts is told again. */
+export const AGAIN_MS = 86_400_000;
+/** The one refusal after which the act is sent again, once: the client numbered it below what the world has seen, says so
+ *  and has put it right (#11824). Any other refusal ends the run. */
+export const AGAIN_FOR = 'intent.stale-seq';
 /** The files of a Souls home the secret carries: the world's address and the Soul's token. */
 export const HOME_FILES = ['config.json', 'credentials.json'];
 
@@ -102,8 +114,19 @@ export async function runOnce({ exec, fetchClient = null, asleep = null, now = D
     line.client = version(st.daemonClient?.version ?? st.client?.local);
     line.served = version(st.client?.served);
     line.world = /^[0-9a-f]{8,128}$/.test(st.build ?? '') ? st.build : null;
-    const acted = now(), a = await exec(['act', 'wave', '--wait'], limit()), aa = answerOf(a.stdout);
-    if (a.timedOut || aa?.ok !== true || aa.stillRunning === true || !['done', 'resolved'].includes(aa.phase)) return fail('act', refusalOf(a, aa));
+    // The refusal of one wave, or null when it is done.
+    let acted = now();
+    const wave = async () => {
+      acted = now();
+      const a = await exec(['act', 'wave', '--wait'], limit()), aa = answerOf(a.stdout);
+      return a.timedOut || aa?.ok !== true || aa.stillRunning === true || !['done', 'resolved'].includes(aa.phase) ? refusalOf(a, aa) : null;
+    };
+    let refused = await wave();
+    if (refused === AGAIN_FOR) {
+      line.first = refused;
+      refused = await wave();
+    }
+    if (refused) return fail('act', refused);
     line.receipt_s = secs(now() - acted);
     line.ok = true;
     return line;
@@ -114,32 +137,36 @@ export async function runOnce({ exec, fetchClient = null, asleep = null, now = D
 }
 
 /**
- * The two-in-a-row rule. `state` is `{ failed, told }`: failed runs in a row, and whether the owner was told so.
+ * The two-in-a-row rule. `state` is `{ failed, told, at }`: failed runs in a row, whether the owner was told so, and the
+ * time of the run that last told it (none in a state from before it was kept: such a failure is told again at once).
  * Returns the message to send, if any; `state` to keep when it is delivered (or there is none), `kept` when it is not
  * (the change is recorded only once delivered, so it is sent again on the next run).
  */
 export function decide(state, line) {
-  const failed = line.ok ? 0 : (state?.failed ?? 0) + 1, told = state?.told === true;
-  let message = null, next = told;
-  if (!line.ok && failed >= ALERT_AFTER && !told) {
-    message = `Souls alert: the canary Soul cannot act on production (${failed} runs in a row; the last failed at ${line.step}: ${line.refusal}). A reason to look, not to restart: v2/docs/runbook/alerts.md, "The canary".`;
+  const failed = line.ok ? 0 : (state?.failed ?? 0) + 1, told = state?.told === true, at = told ? state.at ?? null : null;
+  const due = told && !(Date.parse(line.at) - Date.parse(at) < AGAIN_MS);
+  let message = null, next = told, when = at;
+  if (!line.ok && failed >= ALERT_AFTER && (!told || due)) {
+    message = `Souls alert: the canary Soul ${told ? 'still ' : ''}cannot act on production (${failed} runs in a row; the last failed at ${line.step}: ${line.refusal}). A reason to look, not to restart: v2/docs/runbook/alerts.md, "The canary".`;
     next = true;
+    when = line.at;
   } else if (line.ok && told) {
-    message = `Souls recovered: the canary Soul acts on production again (signed in in ${line.signin_s} s, receipt in ${line.receipt_s} s).`;
+    message = `Souls recovered: the canary Soul acts on production again (signed in in ${line.signin_s} s, receipt in ${line.receipt_s} s)${line.first ? `, but only at the second try: its first act was refused (${line.first})` : ''}.`;
     next = false;
+    when = null;
   }
-  return { message, state: { failed, told: next }, kept: { failed, told } };
+  return { message, state: { failed, told: next, at: when }, kept: { failed, told, at } };
 }
 
 const median = (xs) => { const s = [...xs].sort((a, b) => a - b), m = s.length >> 1; return s.length ? (s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2) : null; };
 
-/** One UTC day's runs (`day` is YYYY-MM-DD): runs, failures, the median and worst seconds to the receipt, the share of
- *  runs that woke the world. The daily health line (#6527) calls it. */
+/** One UTC day's runs (`day` is YYYY-MM-DD): runs, failures, first acts refused for their number (#11824), the median
+ *  and worst seconds to the receipt, the share of runs that woke the world. The daily health line (#6527) calls it. */
 export function daySummary(lines, day) {
   const of = lines.filter((l) => typeof l?.at === 'string' && l.at.startsWith(day));
   const r = of.map((l) => l.receipt_s).filter((x) => typeof x === 'number');
   return {
-    day, runs: of.length, failures: of.filter((l) => !l.ok).length,
+    day, runs: of.length, failures: of.filter((l) => !l.ok).length, first_acts_refused: of.filter((l) => l.first).length,
     receipt_median_s: median(r), receipt_worst_s: r.length ? Math.max(...r) : null,
     woke_share: of.length ? Math.round((of.filter((l) => l.woke === true).length / of.length) * 100) / 100 : null,
   };
@@ -232,6 +259,12 @@ if (isMain(import.meta.url)) {
     console.log(JSON.stringify(daySummary(readLines(opt('out'), Date.parse(`${opt('day')}T23:59:59Z`) || Date.now()), opt('day'))));
     process.exit(0);
   }
+  if (argv.includes('--last')) {
+    const l = readLines(opt('out')).at(-1);
+    if (l && !l.ok) { console.log(`::error title=The test Soul cannot act::the last run failed at ${l.step}: ${l.refusal}. What it means: v2/docs/runbook/alerts.md, "The canary"`); process.exit(1); }
+    if (l?.first) { console.log(`::error title=The test Soul's first act was refused::first act refused (${l.first}), second taken: a person is told to send it again. What it means: v2/docs/runbook/alerts.md, "The canary"`); process.exit(1); }
+    process.exit(0);
+  }
   const secret = process.env.CANARY_SOUL;
   delete process.env.CANARY_SOUL; // the client never sees it
   if (!secret) { console.log('canary: not configured'); process.exit(0); }
@@ -250,6 +283,6 @@ if (isMain(import.meta.url)) {
   const delivered = d.message ? await sink(opt('sink'))(d.message) : true;
   writeFileSync(`${statePath}.tmp`, JSON.stringify(delivered ? d.state : d.kept));
   renameSync(`${statePath}.tmp`, statePath);
-  // Counts only: the log is public.
-  console.log(JSON.stringify({ at: line.at, ok: line.ok, step: line.step, signin_s: line.signin_s, receipt_s: line.receipt_s, sent: d.message && delivered ? 1 : 0 }));
+  // Counts and names only: the log is public.
+  console.log(JSON.stringify({ at: line.at, ok: line.ok, step: line.step, refusal: line.refusal, ...(line.first ? { first: line.first } : {}), signin_s: line.signin_s, receipt_s: line.receipt_s, sent: d.message && delivered ? 1 : 0 }));
 }

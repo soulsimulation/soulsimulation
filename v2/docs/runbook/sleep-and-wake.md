@@ -165,7 +165,7 @@ bash v2/tools/ops/sleep-rollout.sh undo release-probe        # always on again
 ```
 
 - **apply** installs the alarm daemon when it is not installed: given `--from` and the release's bundle after the
-  world, it runs that bundle's `install.sh apply` (once a machine), else it stops there, changing nothing. Then it refuses, changing nothing, unless the daemon is healthy: active, not restarting, its socket group-writable and
+  world, it runs that bundle's `install.sh apply --machine-has-worlds` (once a machine; every program of the bundle goes in, not the daemon alone), else it stops there, changing nothing. Then it refuses, changing nothing, unless the daemon is healthy: active, not restarting, its socket group-writable and
   answering. It backs up the world's gateway settings under `/etc/souls/sleep-rollout/<world>/<time>/`, writes the
   drop-in, adds `--wake <alarm socket> --world-name <world>` to `GATEWAYD_ARGS`, and restarts the gateway, then the
   world (it resumes from its checkpoint and catches up), checking each stays up. A failed step puts the settings back

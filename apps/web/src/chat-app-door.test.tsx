@@ -62,7 +62,8 @@ test('the door: closed at first; open, Claude by its install link, the world\'s 
     assert.match(open, new RegExp(`aria-pressed="true"[^>]*>${{ claude: 'Claude', chatgpt: 'ChatGPT', other: 'Another app' }[app]}<`));
     const steps = new RegExp(`<ol class="bring-agent-chat-steps" data-chat-app="${app}">([\\s\\S]*?)</ol>`).exec(open)?.[1] ?? '';
     assert.equal(steps.match(/<li>/g)?.length, 3, `${app}: three steps`);
-    assert.match(steps, /Approve[\s\S]*use Souls/, `${app}: approve on soul.game, then "use Souls" in a new chat`);
+    assert.match(steps, /<b>Add my Soul<\/b>[\s\S]*use Souls/, `${app}: the button on soul.game, then "use Souls" in a new chat`);
+    assert.match(readFileSync(new URL('./pairing/card.ts', import.meta.url), 'utf8'), /'one-add'\)\.textContent = `Add my Soul to /, 'the words that button carries');
     assert.match(open, /Your Soul acts only when you write to it\./);
     assert.doesNotMatch(open, /download|node |soul\.mjs/i, `${app}: no download and no command`);
   }

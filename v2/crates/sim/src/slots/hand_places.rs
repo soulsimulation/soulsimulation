@@ -421,7 +421,7 @@ pub fn aim_walk(
     build: Build,
     steps: &mut [skills::form_runner::Step],
 ) -> R<()> {
-    use skills::form_runner::Step;
+    use skills::form_runner::{Facing, Step};
     let Some(hp) = hand_places(world, node, entry, effects, grips)
         .into_iter()
         .next()
@@ -470,7 +470,8 @@ pub fn aim_walk(
             _ => None,
         })
         .and_then(|m| replica::pose::Quat::from_yaw_mdeg(m).ok())
-        .and_then(|q| q.rotate(Vec3::new(0, 0, 1_000_000)).ok());
+        .and_then(|q| q.rotate(Vec3::new(0, 0, 1_000_000)).ok())
+        .map_or(Facing::Thing, Facing::Way);
     let Some(name) = replica::encode::Name::new(&to) else {
         return Ok(());
     };
@@ -479,7 +480,7 @@ pub fn aim_walk(
         at,
         on: None,
         approach: false,
-        face,
+        face: Some(face),
     };
     Ok(())
 }

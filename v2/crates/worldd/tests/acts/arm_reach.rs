@@ -1793,8 +1793,8 @@ fn i9075_a_thing_on_a_vessel_away_that_comes_back_is_waited_for() {
         "{answer:?}: {words}"
     );
     assert!(
-        words.contains("on a thing under way: at rest at a stop at ")
-            && words.ends_with(" us, in 1 s; next: wait 1 s, then ask again")
+        words.contains("on a thing under way: at rest at a stop in 1 s")
+            && words.ends_with(" in 1 s; next: wait 1 s, then ask again")
             && !words.contains("walk to it first"),
         "{words}"
     );
@@ -1902,9 +1902,9 @@ fn i9075_a_walking_take_of_a_thing_under_way_is_refused_as_away() {
     );
     assert!(
         words.contains(&format!(
-            "{} is under way; at rest at a stop at ",
+            "{} is under way; at rest at a stop in ",
             replica::world_model::show(vessel())
-        )) && words.ends_with(" us, in 1 s; next: wait 1 s, then ask again"),
+        )) && words.ends_with(" in 1 s; next: wait 1 s, then ask again"),
         "{words}"
     );
     assert_eq!(after, (Some(vessel()), None), "still in the vessel");
@@ -1993,7 +1993,7 @@ fn i9075_a_move_toward_a_thing_on_a_vessel_under_way_is_refused_as_away() {
     );
     assert!(
         words.contains(&format!(
-            "{} is under way; at rest at a stop at ",
+            "{} is under way; at rest at a stop in ",
             replica::world_model::show(vessel())
         )),
         "{words}"

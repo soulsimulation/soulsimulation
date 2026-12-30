@@ -2,8 +2,38 @@
   "format": "souls-entry/1",
   "kind": "eden:desert_trailer",
   "owner": "thing",
+  "geometry": {"bounds_mm": [9200, 3100, 11500], "solids_mm": [[0, -5440, 1900, 60, 0, 0, 2400], [0, 5440, 1900, 60, 0, 0, 2400], [1840, -2127, 60, 3253, 0, 0, 2400], [1840, 3728, 60, 1653, 0, 0, 2400], [1840, 1600, 60, 475, 0, 2080, 2400], [-1840, 0, 60, 5380, 0, 0, 2400], [-1500, -600, 275, 1100, 0, 0, 900]]},
   "motion": { "how": "fixed" },
   "loose": { "ever": true },
+  "looks": {
+    "model": "look:desert_trailer",
+    "shape": {
+      "round": 0,
+      "palette": {"wall":"#e6e3da","roof":"#d5d4ce","trim":"#8d9a98","glass":"#3a444a","floor":"#8a7a66","post":"#7a6a58","cloth":"#8fa3ad"},
+      "tags": ["building","home","trailer"],
+      "shapes": [
+        {"kind":"box","at":[0,1200,-5440],"size":[3800,2400,120],"tint":"wall"},
+        {"kind":"box","at":[0,1200,5440],"size":[3800,2400,120],"tint":"wall"},
+        {"kind":"box","at":[1840,1200,-2127],"size":[120,2400,6505],"tint":"wall"},
+        {"kind":"box","at":[1840,1200,3728],"size":[120,2400,3305],"tint":"wall"},
+        {"kind":"box","at":[1840,2240,1600],"size":[120,320,950],"tint":"wall"},
+        {"kind":"box","at":[-1840,1200,0],"size":[120,2400,10760],"tint":"wall"},
+        {"kind":"box","at":[0,1500,5510],"size":[1700,900,30],"tint":"glass","collide":false},
+        {"kind":"box","at":[-1910,1450,3400],"size":[30,750,1400],"tint":"glass","collide":false},
+        {"kind":"box","at":[-1910,1450,0],"size":[30,750,1000],"tint":"glass","collide":false},
+        {"kind":"box","at":[-1910,1450,-3400],"size":[30,750,1200],"tint":"glass","collide":false},
+        {"kind":"box","at":[1910,1450,4000],"size":[30,750,1300],"tint":"glass","collide":false},
+        {"kind":"box","at":[1910,1450,-2800],"size":[30,750,1200],"tint":"glass","collide":false},
+        {"kind":"box","at":[0,15,0],"size":[3780,30,10980],"tint":"floor","collide":false},
+        {"kind":"box","at":[0,2470,0],"size":[4300,140,11500],"tint":"roof"},
+        {"kind":"box","at":[-1500,450,-600],"size":[550,900,2200],"tint":"trim"},
+        {"kind":"box","at":[300,2800,-2200],"size":[750,600,750],"tint":"trim","collide":false},
+        {"kind":"box","at":[-1930,550,0],"size":[30,160,10800],"tint":"trim","collide":false},
+        {"kind":"box","at":[1930,550,-2400],"size":[30,160,5800],"tint":"trim","collide":false},
+        {"kind":"box","at":[1950,1040,2550],"size":[50,2000,900],"tint":"trim","collide":false}
+      ]
+    }
+  },
   "text": {
     "card": "An old house trailer: thin pale walls, a flat roof, one room with a counter.",
     "caravan": "caravan",

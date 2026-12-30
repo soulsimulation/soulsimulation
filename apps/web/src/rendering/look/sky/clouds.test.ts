@@ -23,6 +23,7 @@ void test('the clouds are written over the page\'s own, for two lookups more', (
   assert.equal((now.match(/texture2D\(/g) ?? []).length, 7);
   assert.ok(!shader.fragmentShader.includes('vec2 p=d.xz/(d.y+.06)'), 'the flat ones are gone');
   assert.ok(shader.fragmentShader.includes('uniform sampler2D uCloudMap;'));
+  const mine = new SkyDome(); mine.wear({ moon: true, aurora: true }, false); assert.ok(drawClouds({ fragmentShader: mine.mesh.material.fragmentShader, vertexShader: '', uniforms: {} } as unknown as LookShader), 'and over a sky with a moon and lights of a creator\'s own');
   assert.equal(drawClouds({ fragmentShader: 'void main(){}', vertexShader: '', uniforms: {} } as unknown as LookShader), false, 'another text is left alone');
 });
 

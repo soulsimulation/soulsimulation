@@ -43,17 +43,20 @@ import { previewedAt } from './previewed.ts';
 /** A link's Soul end as the stream writes it (`<scope>.<n>`), as a body names its Soul (`soul-<scope>-<n>`). */
 const soulKey = (end: string) => `soul-${end.replace('.', '-')}`;
 import { followedText, type Follow, type FollowKind } from './followed-text.ts';
-import { borrowedSign, hasTextFaces, otherLook, panelFaces, saysAlready, signState, type SignDef } from './sign-words.ts';
+import { borrowedSign, hasPrintedWords, hasTextFaces, otherLook, panelFaces, saysAlready, signState, type SignDef } from './sign-words.ts';
 import { writtenFields } from './written-fields.ts';
 import { boxOnly, built, tellBox } from './bad-shape.ts';
 import { drawnFull, fullKit } from './full-kit.ts';
 import { ownLights, saidLights, shines } from './own-lights.ts';
+import { drawable } from '../../../../packages/form-rules/src/gives-off.ts';
+import { doesAs } from './does-as.ts';
+import { LIGHT } from '../gen-mesh/light-on.ts';
 export { heldKindOf } from './held-kind.ts';
 
 /** The reader's node record, the fields read here (v2/web/src/source/source.ts NodeRec). */
-type NodeLike = { id: string; kind: string; parent: string | null; pos?: [number, number, number]; rot?: [number, number, number, number];
+type NodeLike = { id: string; kind: string; parent: string | null; scale?: number; pos?: [number, number, number]; rot?: [number, number, number, number];
   def?: string; defBodies?: [string,string][]; slot?: number | null; slots?: number[][]; soul?: string | null; origin?: string; defines?: string; entry?: Uint8Array; tint?: [string, number][]; weathered?: number[];
-  line?: number[][]; lineWidth?: number; openings?: number[][]; outline?: number[][]; fields?: Record<number, unknown>; texts?: Record<number, string | null>; links?: [string, string][]; solids?: number[][]; surfaces?: [number, number[][]][]; gone?: true; name?: string | null; roam?: object };
+  line?: number[][]; lineWidth?: number; /** #11801: the numbers a library thing is drawn by (field 19). */ params?: unknown; openings?: number[][]; outline?: number[][]; fields?: Record<number, unknown>; texts?: Record<number, string | null>; links?: [string, string][]; solids?: number[][]; surfaces?: [number, number[][]][]; gone?: true; name?: string | null; roam?: object };
 type Msg = { t: 'part'; p: { nodes: NodeLike[]; removed: string[] } } | { t: 'snapshot'; s: { nodes: NodeLike[]; removed: string[] } } | { t: string };
 type Json = Record<string, unknown>;
 
@@ -68,6 +71,13 @@ const UPLOAD = /^upload:(1220([0-9a-f]{64}))$/;
 const isBody = (n: NodeLike) => !!n.soul || /:(humanoid|body)$/.test(plain(n.kind));
 /** A kind's plain name: `ns:name`, without its revision. */
 const plain = (k: string) => k.split('@')[0];
+/** Whether a def's picture has a part that hangs and goes to and fro with whoever is in it (gen-mesh/hanging.ts). */
+const hangs = (def: unknown): boolean => { const shapes = obj(obj(obj(def)?.make)?.args)?.shapes; return Array.isArray(shapes) && shapes.some((s) => obj(s)?.role === 'hang'); };
+/** #11801: the kind of this world a thing is shown as (`replica::kinds::defined::F_SHOWN_AS`). */
+const F_SHOWN_AS = 179;
+/** #11801: how high the sill of an opening is (import-eden's `F_SILL`): what states it is an opening in the wall of the
+ *  thing it is in, whose own picture shows it, and no thing to draw. */
+const F_SILL = 10;
 /** The namespaces of the library's own kinds (content/kinds): they keep the look they were made with. */
 const LIBRARY: ReadonlySet<string> = new Set(['eden', 'mars']);
 
@@ -189,8 +199,9 @@ export function followKind(entry: Json): FollowKind {
 }
 /** What a look's tags (`looks.shape.tags`) say the thing is; an entry drawn by an uploaded model or by parts may have them too. */
 const tagsOf = (entry: Json): string[] => { const tags = obj(obj(entry.looks)?.shape)?.tags; return Array.isArray(tags) ? tags.filter((t): t is string => typeof t === 'string') : []; };
-/** The def's make, palette and state from the entry's `looks.shape`, with its looks table; null when it has none. */
-function shapeLook(entry: Json): { make: Json; palette: Record<string, string>; state: Json; tags: string[]; components?: Json } | null {
+/** The def's make, palette and state from the entry's `looks.shape`, with its looks table; null when it has none.
+ *  `goes`: its picture follows the values that change with time (`KindDef.goes`). */
+function shapeLook(entry: Json, goes: boolean): { make: Json; palette: Record<string, string>; state: Json; tags: string[]; components?: Json } | null {
   const looks = obj(entry.looks), shape = obj(looks?.shape);
   if (!shape || !Array.isArray(shape.shapes) || !shape.shapes.length) return null;
   let args: Json;
@@ -207,7 +218,7 @@ function shapeLook(entry: Json): { make: Json; palette: Record<string, string>; 
   const ring = turningParts(entry as Parameters<typeof turningParts>[0]), rides = (r: unknown) => { const a = obj(r as Json); return a?.do === 'rotate' && !!ring?.parts.has(String(a.part)); };
   if (Array.isArray(looks!.table)) args = { ...args, looks_table: looks!.table.filter((r) => !kept(r) && !rides(r)), looks_units: Object.fromEntries(fields.filter(([, f]) => f.unit).map(([k, f]) => [k, f.unit])) };
   const state = Object.fromEntries(fields.map(([k, f]) => [k, f.type === 'bool' ? { type: 'bool', default: f.default }
-    : f.type === 'enum' ? { type: 'enum', values: f.values, default: f.default } : { type: 'number', default: drawnValue(f, defaultOf(f)) }]));
+    : f.type === 'enum' ? { type: 'enum', values: f.values, default: f.default } : { type: 'number', default: drawnValue(f, defaultOf(f)), ...(goes && f.type === 'timed' ? Object.fromEntries((['min', 'max'] as const).flatMap((k) => (typeof (f as Json)[k] === 'number' ? [[k, (f as Json)[k]]] : []))) : {}) }]));
   const palette = Object.fromEntries(Object.entries(obj(shape.palette) ?? {}).filter(([, v]) => typeof v === 'string' && /^#[0-9a-fA-F]{6}$/.test(v))) as Record<string, string>;
   const tags = tagsOf(entry);
   // #5766: text faces draw through the sign mesh (`tag:sign-text`), which reads them from the args' `faces`
@@ -230,27 +241,32 @@ function shapeLook(entry: Json): { make: Json; palette: Record<string, string>; 
  *  it (bad-shape.ts). `ours`: an entry of the page's own build, whose shapes its checks have built: not built here again. */
 export function kindDef(full: string, bytes: Uint8Array, ours = false): KindDef | null {
   try { return readKind(full, bytes, ours); }
-  catch (e) { tellBox(full, e); try { return readKind(full, boxOnly(bytes)); } catch { return null; } }
+  catch (e) { let d = null; try { d = readKind(full, boxOnly(bytes)); } catch { /* said below: nothing is drawn */ } tellBox(full, e, !d); return d; }
 }
-type KindDef = { def: StoredDef; model: string | null; plan?: true; fields?: Record<string, EntryField>; texts?: Record<string, number>; follow?: FollowKind; border?: Border; points?: Record<string, { role: string; at: [number, number, number] }> ; cover?: CoverFact; /** The parts whose glow is the kind's own light (own-lights.ts). */ shine?: (string | null)[] };
+type KindDef = { def: StoredDef; model: string | null; plan?: true; fields?: Record<string, EntryField>; texts?: Record<string, number>; follow?: FollowKind; border?: Border; points?: Record<string, { role: string; at: [number, number, number] }> ; cover?: CoverFact; /** The parts whose glow is the kind's own light (own-lights.ts). */ shine?: (string | null)[];
+  /** #11731: the library thing its record says it was made like, whose doings it has (does-as.ts). */ like?: StoredDef;
+  /** Its picture follows its values that change with time: a creator's kind does; the library's are drawn by the default. */ goes?: true };
+/** The library's definition of the kind a record names, if it is one. */
+const likeOf = (kind: unknown): StoredDef | undefined => (typeof kind === 'string' && LIBRARY.has(kind.split(':')[0]) ? libraryDef(kind) : undefined);
 function readKind(full: string, bytes: Uint8Array, ours = false): KindDef | null {
-  let entry: Json | null;
-  try { entry = obj(JSON.parse(new TextDecoder().decode(bytes))); } catch { return null; }
+  const entry = obj(JSON.parse(new TextDecoder().decode(bytes)));
   if (!entry || entry.format !== 'souls-entry/1') return null;
-  const m = /^([a-z0-9_-]+):([a-z0-9_-]+)@([0-9a-f]+)/i.exec(full);
+  const m = /^([^:@]+):([^@]+)@([0-9a-f]+)/i.exec(full);
   if (!m) return null;
-  const name = `v2-${m[1]}-${m[2]}-${m[3].slice(-12)}`.toLowerCase().replace(/_/g, '-');
+  // a def's name has 48 characters at most, `-box` among them; a kind's may be longer: its beginning, then a hash of all of it
+  const long = `v2-${m[1]}-${m[2]}-${m[3].slice(-12)}`.toLowerCase().replace(/[^a-z0-9-]/g, '-'), name = long.length <= 44 ? long : `${long.slice(0, 27)}-${hashOf(full).slice(0, 16)}`;
   const g = obj(entry.geometry) ?? {}, b = Array.isArray(g.bounds_mm) && point(g.bounds_mm) ? g.bounds_mm : [1000, 1000, 1000];
   const box = b.map((x) => Math.max(0.01, mm(x))) as [number, number, number];
   const palette = Object.fromEntries(Object.entries(obj(g.palette) ?? {}).filter(([, v]) => typeof v === 'string' && /^#[0-9a-fA-F]{6}$/.test(v)));
   const shapes = (Array.isArray(g.parts) ? g.parts : []).map((p) => (obj(p) ? kitShape(p as Json) : null)).filter((s): s is Json => !!s);
   const upload = UPLOAD.exec(String(obj(entry.looks)?.model ?? ''));
-  const own = upload || shapes.length ? null : shapeLook(entry), boxed = !upload && !shapes.length && !own;
+  const goes = !ours && !LIBRARY.has(m[1]);
+  const own = upload || shapes.length ? null : shapeLook(entry, goes), boxed = !upload && !shapes.length && !own;
   const make = upload ? { kind: 'mesh' as const, asset: upload[2] } : own ? own.make
     : { kind: 'gen' as const, gen: 'kit/2', args: { shapes: shapes.length ? shapes : [{ kind: 'box', at: [0, box[1] / 2, 0], size: box, color: '#b8a58a' }] } };
   const colours = own ? { ...palette, ...own.palette } : palette;
   // a creator's own shapes with all the kit can do, and the light their glow throws (full-kit.ts says for which)
-  const whole = make.kind === 'gen' && !boxed && !ours && !LIBRARY.has(m[1]) && drawnFull(own ? obj(obj(entry.looks)?.shape)?.v : g.v);
+  const whole = make.kind === 'gen' && !boxed && goes && drawnFull(own ? obj(obj(entry.looks)?.shape)?.v : g.v);
   if (whole) make.args = fullKit(make.args as Parameters<typeof fullKit>[0]);
   const shine = whole ? ownLights((make.args as { shapes: unknown[] }).shapes, colours as Record<string, string>, (make.args as Json).looks_table) : null;
   if (shine && shine.gain > 1) make.args = { ...(make.args as Json), glow_gain: shine.gain };
@@ -263,20 +279,23 @@ function readKind(full: string, bytes: Uint8Array, ours = false): KindDef | null
   // #11074: a kind whose look's tags say `boat` lies in the water and moves with it as the library's boats do
   // (gen-mesh/motion.ts isBoat), whatever draws it: its shape, its parts or an uploaded model; its box alone does not
   const boat = !boxed && tagsOf(entry).includes('boat'), tags = own?.tags ?? (boat ? ['boat'] : []);
-  let def;
-  try {
-    def = defSchema.parse({ schema: 'def/1', name: named, version: 1, description: typeof card === 'string' ? card.slice(0, 4000) : '', form: 'point', make,
-      size: { box }, ...(Object.keys(colours).length ? { palette: colours } : {}), ...(own && Object.keys(own.state).length ? { state: own.state } : {}),
-      ...(tags.length ? { tags } : {}), ...(boat ? { anchor: 'float' } : {}), ...(own?.components || lights.length ? { components: { ...own?.components, ...(lights.length ? { lights } : {}) } } : {}) });
-  } catch (e) { if (boxed) return null; throw e; }
+  const def = defSchema.parse({ schema: 'def/1', name: named, version: 1, description: typeof card === 'string' ? card.slice(0, 4000) : '', form: 'point', make,
+    size: { box }, ...(Object.keys(colours).length ? { palette: colours } : {}), ...(own && Object.keys(own.state).length ? { state: own.state } : {}),
+    ...(tags.length ? { tags } : {}), ...(boat ? { anchor: 'float' } : {}), ...(own?.components || lights.length ? { components: { ...own?.components, ...(lights.length ? { lights } : {}) } } : {}) });
+  // what it gives off (steam, smoke, sparks, drops: fx/given-off.ts), with the state its rows read, for a model of its own too
+  const gives = boxed ? [] : drawable(obj(entry.looks)?.gives_off, obj(entry.geometry)?.bounds_mm), told = pictured(entry.state), asked = new Set(gives.map((r) => r.field));
+  if (gives.length) Object.assign(def, { gives_off: { rows: gives, units: Object.fromEntries(told.filter(([, f]) => f.unit).map(([k, f]) => [k, f.unit])) } }, own ? {} : { state: Object.fromEntries(told.filter(([k]) => asked.has(k)).map(([k, f]) => [k, { default: drawnValue(f, defaultOf(f)), ...(f.type === 'timed' ? { min: (f as Json).min, max: (f as Json).max } : {}) }])) });
+  // #11731: made like a library thing, it does by itself what that does, in the state that thing would be in
+  const like = own && goes ? likeOf(obj(entry.looks)!.like) : undefined;
+  if (like) Object.assign(def, { like: like.name, components: doesAs(def, own!.make.args as Json, like), state: { ...like.state, ...def.state } });
   const { budget: _b, ...hashable } = def;
-  const fields = own ? Object.fromEntries(pictured(entry.state)) : undefined;
+  const fields = own ? Object.fromEntries(told) : asked.size ? Object.fromEntries(told.filter(([k]) => asked.has(k))) : undefined;
   // #5766: the text fields its faces show, by name, with their numbers (a node's `texts` are by number)
   const followed = followKind(entry), following = new Set((followed.follows ?? []).map((f) => f.key));
   const texts = own ? Object.fromEntries(textFaces(entry).filter((f) => !following.has(f.shows) && f.shows !== 'board').map((f) => [f.shows, Number((obj(entry.state)![f.shows] as Json).n)])) : {};
   const plan = !upload && (!shapes.length || g.frame === true) && planPlaces(entry) !== null;
   const cover = coverFact(entry.ground), border = borderOf(g); // #11141: how a thing of it stands along its line
-  return { def: { ...def, budget: { tris: 0, bytes: 0, textures: 0 }, hash: hashOf(hashable), ref: `${named}@1`, by: 'v2', born: 0 }, model: upload ? upload[1] : null, ...(plan ? { plan: true as const } : {}),
+  return { def: { ...def, budget: { tris: 0, bytes: 0, textures: 0 }, hash: hashOf(hashable), ref: `${named}@1`, by: 'v2', born: 0 }, model: upload ? upload[1] : null, ...(plan ? { plan: true as const } : {}), ...(goes ? { goes: true as const } : {}), ...(like ? { like } : {}),
     ...(shine?.lights.length ? { shine: shine.parts } : {}), ...(cover ? { cover } : {}), ...(border ? { border } : {}),
     ...(fields && Object.keys(fields).length ? { fields } : {}), ...(Object.keys(texts).length ? { texts } : {}), ...(followed.textFields || followed.follows || followed.decks || followed.board || followed.laid ? { follow: followed } : {}),
     points: Object.fromEntries(Object.entries(obj(entry.points) ?? {}).flatMap(([name, value]) => { const p = obj(value); return p && typeof p.role === 'string' && point(p.at_mm) ? [[name, { role: p.role, at: p.at_mm.map(mm) as [number, number, number] }]] : []; })) };
@@ -316,13 +335,17 @@ function wayWidth(def: StoredDef, w = 0): { width: number } {
 }
 const holds = (has: unknown, sent: unknown): boolean => has === sent || JSON.stringify(has ?? null) === JSON.stringify(sent ?? null);
 const same = (a: Uint8Array | undefined, b: Uint8Array) => a === b || (!!a && a.length === b.length && a.every((x, i) => x === b[i]));
-/** A thing's state as its def's picture reads it, from its node's fields: plain values only (a timed value's is read
- *  where it is drawn, so it is left out here), a permille as a fraction. */
-export function lookState(fields: Fields | undefined, defs: Record<string, EntryField>): Record<string, boolean | number | string> {
-  const out: Record<string, boolean | number | string> = {};
+/** A value of a thing's state as its picture reads it. A timed one goes as its three stored numbers: what it is at the
+ *  moment shown is worked out where it is drawn (gen-mesh/vocab-look.ts), with nothing sent. */
+type Shown = boolean | number | string | { value: number; per_s: number; set_us: number };
+/** A thing's state as its def's picture reads it, from its node's fields: a permille as a fraction. A timed value goes
+ *  only where the kind's picture follows it (`KindDef.goes`). */
+export function lookState(fields: Fields | undefined, defs: Record<string, EntryField>, goes = false): Record<string, Shown> {
+  const out: Record<string, Shown> = {};
   for (const [k, v] of Object.entries(kindState(fields, defs))) {
     if (typeof v === 'boolean' || typeof v === 'string') out[k] = v;
     else if (typeof v === 'number' || typeof v === 'bigint') out[k] = drawnValue(defs[k], Number(v)) as number;
+    else if (goes) out[k] = { value: Number(v.value), per_s: Number(v.per_s), set_us: Number(v.set_us) };
   }
   return out;
 }
@@ -335,20 +358,21 @@ function lit(d: Drawn | null, was: { light?: unknown; lights?: unknown } | undef
   return { ...d, def: { ...d.def, components, ref: d.def.ref.replace(/@1$/, '-lit@1'), name: `${d.def.name}-lit`, hash: hashOf([d.def.hash, components]) } };
 }
 /** `lookState`, and for a kind that lights the room, whether it runs: `on`, from its field that can be `off`. */
-function shownState(fields: Fields | undefined, d: Drawn): Record<string, boolean | number | string> {
-  const out = lookState(fields, d.fields!), c = d.def.components as { light?: unknown; lights?: unknown } | undefined;
+export function shownState(fields: Fields | undefined, d: Drawn): Record<string, Shown> {
+  const has = lookState(fields, d.fields!, d.goes), out = d.like ? { ...drawnState(has as Parameters<typeof drawnState>[0], d.like), ...has } : has, c = d.def.components as { light?: unknown; lights?: unknown } | undefined;
   if (d.shine) {
     const args = (d.def.make as { args?: Json }).args ?? {}, held = { ...Object.fromEntries(Object.entries(d.def.state ?? {}).map(([k, f]) => [k, (f as { default?: unknown }).default])), ...out };
-    return shines(d.shine, args.looks_table, held, args.looks_units as Record<string, string>) ? out : { ...out, on: false };
+    const lit = shines(d.shine, args.looks_table, held, args.looks_units as Record<string, string>);
+    return d.like ? { ...out, [LIGHT]: lit } : lit ? out : { ...out, on: false }; // light-on.ts
   }
   const power = c?.light || c?.lights ? Object.keys(d.fields!).find((k) => d.fields![k].values?.includes('off')) : undefined;
   return power && !('on' in out) ? { ...out, on: out[power] !== 'off' } : out;
 }
 
 /** A thing in a hand, its paint and its state as its kind's own shape shows them. A large whole number is kept there as `{big}`
- *  (held-entry.ts); a value the shape cannot show (one that changes with time, #10528) is left out, as where the thing stands. */
+ *  (held-entry.ts). */
 const heldPaint = (entry: HeldEntry) => ({ ...paintState({ tint: entry.tint?.map(([name, colour]) => [name, colour]) }), ...(entry.state?.weathered !== undefined ? { weathered: entry.state.weathered } : {}) });
-function heldState(entry: HeldEntry, d: Drawn): Record<string, boolean | number | string> {
+function heldState(entry: HeldEntry, d: Drawn): Record<string, Shown> {
   const fields = Object.fromEntries(Object.entries(entry.fields ?? {}).map(([n, v]) => { const big = obj(v)?.big; return [n, typeof big === 'string' && /^-?\d+$/.test(big) ? BigInt(big) : v]; }));
   return { ...(d.fields ? shownState(fields as Fields, d) : entry.state ?? {}), ...heldPaint(entry) };
 }
@@ -358,17 +382,56 @@ const looksText = new WeakMap<object, string>();
 const reads = (d: Drawn, k: string): boolean => {
   const make = d.def.make as unknown as { args?: Record<string, unknown> };
   let text = looksText.get(make);
-  if (text === undefined) { const { looks_units: _u, ...args } = make.args ?? {}; looksText.set(make, text = JSON.stringify(args)); }
-  return !!d.def.tags?.length || k === 'on' || k === 'lit' || new RegExp(`(?<![\\w-])${k}(?![\\w-])`).test(text); // `"field":"full"` in a table, `@full&!open` in a `when`
+  if (text === undefined) { const { looks_units: _u, ...args } = make.args ?? {}; looksText.set(make, text = JSON.stringify([args, (d.def as { gives_off?: unknown }).gives_off])); }
+  return !!d.def.tags?.length || k === 'on' || k === 'lit' || k === LIGHT || new RegExp(`(?<![\\w-])${k}(?![\\w-])`).test(text); // `"field":"full"` in a table, `@full&!open` in a `when`
 };
 
 /** What the look of a thing reads of a frame it is in or on, at any depth: where that stands (`placedOf`), whether it is a
  *  body (`inHand`), and the layer's thing it is (`entityOf`). */
 const UNDER = ['parent', 'slot', 'slots', 'pos', 'rot', 'kind', 'soul', 'origin'] as const satisfies readonly (keyof NodeLike)[];
 
+/** Older kits can picture a holder and its contents together. Only split a literal copy:
+ *  every shape of the frame, then every shape of the item at one common vertical offset. */
+function picturesBoth(whole: StoredDef | undefined, frame: StoredDef, item: StoredDef): boolean {
+  const kit = (d?: StoredDef): unknown[] => {
+    const m = d?.make;
+    const shapes = m?.kind === 'gen' && m.gen === 'kit/2' ? obj(m.args)?.shapes : null;
+    return Array.isArray(shapes) ? shapes : [];
+  };
+  const a = kit(whole), b = kit(frame), c = kit(item);
+  if (!b.length || !c.length || a.length !== b.length + c.length || !sameRecord(a.slice(0, b.length), b)) return false;
+  let offset: number | undefined;
+  return c.every((part, i) => {
+    const p = obj(part), q = obj(a[b.length + i]);
+    if (!p || !q || !point(p.at) || !point(q.at)) return false;
+    const dy = q.at[1] - p.at[1];
+    offset ??= dy;
+    const { role: _role, ...shape } = p;
+    // An imported radian angle and one converted from millidegrees can differ in the last bit.
+    if (typeof shape.pitch === 'number' && typeof q.pitch === 'number' && Math.abs(shape.pitch - q.pitch) < 1e-12) shape.pitch = q.pitch;
+    return Math.abs(dy - offset) < 1e-6 && sameRecord({ ...shape, at: [p.at[0], q.at[1], p.at[2]] }, q);
+  });
+}
+
 /** What the stream says of the creator's kinds and the things of them, kept as parts arrive; `next` makes the diff. */
 export class CreatorKinds {
   private nodes = new Map<string, NodeLike>();
+  /** import-eden's first companion keeps this origin in a hand and after being put down. */
+  private readonly companions = new Map<string, string>();
+  private companion(was?: NodeLike, now?: NodeLike): void {
+    if (was?.origin === now?.origin && was?.gone === now?.gone && was?.kind === now?.kind && was?.def === now?.def) return;
+    if (was?.origin?.endsWith('-with-1')) { this.companions.delete(was.origin); this.due = null; }
+    if (now?.origin?.endsWith('-with-1') && !now.gone) { this.companions.set(now.origin, now.id); this.due = null; }
+  }
+  private frameOnly(n: NodeLike, original: string, model: NonNullable<LayerLike['model']>): Drawn | undefined {
+    if (!n.origin || n.def !== original || n.slots?.length !== 1 || n.slots[0][0] !== 1 || this.defs.has(n.kind)) return;
+    const id = this.companions.get(n.origin + '-with-1'), child = id && this.nodes.get(id);
+    if (!child || child.def !== plain(child.kind) || this.defs.has(child.kind)) return;
+    const item = this.shapes.get(child.kind), bytes = kindEntry(plain(n.kind));
+    if (!item || !bytes || isBox(item.def)) return;
+    const frame = this.shapes.get(n.kind) ?? kindDef(n.kind, bytes, true);
+    if (frame && picturesBoth(model.resolvedDef?.(original) as StoredDef | undefined, frame.def, item.def)) return frame;
+  }
   /** Defs by the full kind name they draw, and each definition node's full name. */
   private defs = new Map<string, Drawn>();
   private definers = new Map<string, string>();
@@ -531,7 +594,8 @@ export class CreatorKinds {
     if (n.kind.startsWith('souls:') || isFrame(n.kind) || !n.solids?.length) return null;
     let d = this.boxes.get(n.kind);
     if (d === undefined) {
-      const s = n.solids.filter((r) => r.length >= 7 && r.slice(0, 7).every(Number.isFinite));
+      const size = (n.scale || 1_000_000) / 1_000_000; // #11544: its solids are as large as it is, the kind's picture is drawn at its size
+      const s = n.solids.filter((r) => r.length >= 7 && r.slice(0, 7).every(Number.isFinite)).map((r) => r.map((v, i) => (i < 7 && i !== 4 ? v / size : v)));
       const bounds = [Math.max(0, ...s.map((r) => 2 * (Math.abs(r[0]) + r[2]))), Math.max(0, ...s.map((r) => r[6])), Math.max(0, ...s.map((r) => 2 * (Math.abs(r[1]) + r[3])))];
       d = s.length && bounds.every((x) => x > 0) ? kindDef(n.kind, new TextEncoder().encode(JSON.stringify({ format: 'souls-entry/1', kind: plain(n.kind), geometry: { bounds_mm: bounds } }))) : null;
       this.boxes.set(n.kind, d);
@@ -543,6 +607,13 @@ export class CreatorKinds {
    * lack the list, or keep it private, even if the page build has a public one. */
   private defined(kind: string): Drawn | undefined {
     return this.defs.get(kind) ?? this.shapes.get(kind) ?? this.defs.get(plain(kind)) ?? this.shapes.get(plain(kind));
+  }
+  /** #11801: the kind a thing is drawn as: the one defined in this world that it is shown as (field 179, by its plain
+   *  name: an edit's value has no room for the full one), else its own. So a house whose walls were opened keeps its
+   *  node and all that is in it, and shows the walls it has now. What the thing is and does stays its own kind's. */
+  private drawnAs(n: Pick<NodeLike, 'kind' | 'fields'>): string {
+    const by = n.fields?.[F_SHOWN_AS];
+    return typeof by === 'string' && this.defs.has(by) ? by : n.kind;
   }
   /** #9130: what a kind's entry says of faces that follow (its text fields, its following faces), by the kind a node names. */
   private followOf(kind: string): FollowKind | undefined {
@@ -577,11 +648,13 @@ export class CreatorKinds {
       if (!obj(e)) continue;
       const f = followKind(e as Json);
       this.looked.set(kind, f);
-      if (f.laid || textFaces(e as Json).some((x) => x.shows !== 'board')) this.showing.set(kind, new TextEncoder().encode(JSON.stringify(e)));
+      if (f.laid || textFaces(e as Json).some((x) => x.shows !== 'board') || hangs({ make: { args: obj(obj((e as Json).looks)?.shape) } })) this.showing.set(kind, new TextEncoder().encode(JSON.stringify(e)));
     }
   }
   /** A laid list, or (#9330) a face that shows words, needs the entry's own shape in preference to a matching library
-   *  model, which has no such list or face: an act that wrote the words would change nothing a viewer sees. */
+   *  model, which has no such list or face: an act that wrote the words would change nothing a viewer sees.
+   *  #11612: and so does a part that hangs, where the older model has none (a town's swing of plain boxes): whoever sits in it
+   *  goes to and fro, and its ropes would stand still. */
   private readonly showing = new Map<string, Uint8Array>();
   private readonly selfs = new Map<string, Drawn | null>();
   private readonly replaced = new Map<string, { original: string; state?: Json; shown: string }>();
@@ -621,6 +694,7 @@ export class CreatorKinds {
     const was = this.nodes.get(n.id);
     this.nodes.set(n.id, n);
     if (alike(was, n) || sameRecord(was, n)) return;
+    this.companion(was, n);
     if (!was) this.order.set(n.id, this.count++);
     if (was?.parent !== n.parent) {
       this.leave(was?.parent, n.id);
@@ -639,6 +713,7 @@ export class CreatorKinds {
     const eid = entityId(id);
     if (this.sent.has(eid)) this.loose.set(eid, id);
     this.leave(n.parent, id);
+    this.companion(n);
     this.nodes.delete(id); this.order.delete(id); this.settled.delete(id); this.unnamed.delete(id); this.due?.delete(id);
   }
   /** #9330: a thing of the scene in another of its model's looks (a blackboard, not the whiteboard) is drawn by that
@@ -653,9 +728,25 @@ export class CreatorKinds {
     }
     return this.selfs.get(key) ?? undefined;
   }
+  /** #12009: a scene of before has its own copy of a thing's picture, which knows no change with the thing's state. Where that is the
+   *  kind's picture, shape for shape, but for when each is there, the kind's is drawn. */
+  private changing(kind: string, ref: string, m: NonNullable<LayerLike['model']>): Drawn | undefined {
+    const key = `${kind} as ${ref}`;
+    if (!this.selfs.has(key)) {
+      const copy = m.resolvedDef?.(ref) as StoredDef | undefined, entry = kindEntry(plain(kind));
+      if (!copy || !entry) return undefined; // (not here yet)
+      const parts = (d: StoredDef) => (obj((d.make as Json | undefined)?.args)?.shapes ?? []) as Json[], comes = (d: StoredDef) => parts(d).some((x) => x.when);
+      const bare = (d: StoredDef) => JSON.stringify(parts(d).map(({ when: _w, role: _r, ...x }) => Object.entries(x).sort(([a], [b]) => (a < b ? -1 : 1))), (_k, v) => (typeof v === 'number' ? +v.toFixed(9) : v));
+      const own = !comes(copy) && new TextDecoder().decode(entry).includes('"when"') ? kindDef(kind, entry, true) : null;
+      this.selfs.set(key, own && comes(own.def) && bare(own.def) === bare(copy) ? own : null);
+    }
+    return this.selfs.get(key) ?? undefined;
+  }
+  /** Whose copy that is: the thing's own, or for one put there since that of the scene's things of its kind. */
+  private copyOf(n: NodeLike): string | undefined { return layerDraws(n) ? n.def : this.oldDefs.get(plain(n.kind)); }
   private selfDrawn(kind: string): Drawn | undefined {
     const d = this.defined(kind);
-    if (d) return d.follow?.laid || hasTextFaces(d.def as SignDef) ? d : undefined;
+    if (d) return d.follow?.laid || hasTextFaces(d.def as SignDef) || hangs(d.def) ? d : undefined;
     const entry = this.showing.get(plain(kind));
     if (!entry) return undefined;
     if (!this.selfs.has(kind)) this.selfs.set(kind, lit(kindDef(kind, entry), placedDef(kind)?.components));
@@ -664,8 +755,8 @@ export class CreatorKinds {
 
   /** #10372: the state a thing of this record, today's or another moment's, is drawn by as the layer's `e` (`look` gives a
    *  thing its state so); its words are not in it. */
-  stateOf(n: NodeLike, e: { def?: string }, resolvedDef: (ref: string) => unknown): Record<string, boolean | number | string> {
-    const d = [this.defs.get(n.kind), this.selfDrawn(n.kind), this.shapes.get(n.kind)].find((x) => x?.def.ref === e.def);
+  stateOf(n: NodeLike, e: { def?: string }, resolvedDef: (ref: string) => unknown): Record<string, Shown> {
+    const by = this.drawnAs(n), d = [this.defs.get(by), this.selfDrawn(by), this.selfs.get(`${by} as ${this.copyOf(n)}`), this.shapes.get(by)].find((x) => x?.def.ref === e.def);
     // without its origin: `thingState` hands on the words of a thing that has one
     const state = d ? (d.fields ? Object.fromEntries(Object.entries(shownState(n.fields as Fields | undefined, d)).filter(([k]) => reads(d, k))) : {}) : drawnState(thingState({ ...n, origin: undefined }) ?? {}, (e.def ? resolvedDef(e.def) : null) as Parameters<typeof drawnState>[1]);
     return { ...state, tint: '', ...paintState(n) };
@@ -766,16 +857,27 @@ export class CreatorKinds {
     const look = (id: string, n: NodeLike): void => {
       if (n.gone) return; // #8850: out of the world for now (take-parts.ts)
       if (n.roam) return; // #10179: the world itself moves it, and the page draws it where it goes (WorldMovedBodies.ts)
-      let self = this.selfDrawn(n.kind);
+      if (n.fields?.[F_SILL] !== undefined && !layerDraws(n)) return; // #11801: a window a creator put in
+      const by = this.drawnAs(n);
+      const copy = this.copyOf(n);
+      let self = this.selfDrawn(by) ?? (copy && !this.defs.has(by) ? this.changing(by, copy, m) : undefined);
+      // #11612: a model that has a part that hangs itself is kept, unless the thing is shown as another kind
+      if (self && by === n.kind && !self.follow?.laid && !hasTextFaces(self.def as SignDef)) {
+        const eid = layerDraws(n) ? n.origin : undefined, ref = eid ? this.replaced.get(eid)?.original ?? m.entities.get(eid)?.def : this.oldDefs.get(plain(n.kind));
+        if (hangs((ref ? m.resolvedDef?.(ref) : undefined) ?? placedDef(n.kind))) self = undefined;
+      }
       if (layerDraws(n)) { // the world's own scene: the layer has it, and world-state.ts moves it
         const eid = n.origin, e = eid ? m.entities.get(eid) : undefined;
         if (!eid || !e?.def) return;
         const prior = this.replaced.get(eid);
+        self ??= this.frameOnly(n, prior?.original ?? e.def, m);
         // one of the creator's own kind (it says where it came from once it has a size of its own): by its definition, in its state
-        const mine = this.defs.get(n.kind);
+        const mine = this.defs.get(by);
         if (!self && mine && !('plan' in mine) && !n.def && e.def.startsWith('v2-')) self = mine;
         // #9330: a def of the world's own that has the faces already is kept
         if (self && e.def !== self.def.ref && !self.follow?.laid && !prior && hasTextFaces(m.resolvedDef?.(e.def) as SignDef | undefined)) self = undefined;
+        // #11624: and one with words printed on it, until somebody writes others on the thing
+        if (self && !self.follow?.laid && hasPrintedWords(m.resolvedDef?.(prior?.original ?? e.def) as SignDef | undefined) && !Object.values(self.texts ?? {}).some((k) => n.texts?.[k]?.trim())) self = undefined;
         const model = self && !self.follow?.laid ? m.resolvedDef?.(prior?.original ?? e.def) as StoredDef | undefined : undefined;
         const params = obj((e as Json).params) ?? undefined;
         if (self && otherLook(model as SignDef, params)) self = this.onPanel(model!, params, self, n);
@@ -791,7 +893,7 @@ export class CreatorKinds {
         else prior.shown = self.def.ref;
         faces(eid, n, self);
         const state = self.fields ? shownState(n.fields as Fields | undefined, self) : {};
-        if (e.def !== self.def.ref || need(self.def) || Object.keys(state).some(k => e.state?.[k] !== state[k])) {
+        if (e.def !== self.def.ref || need(self.def) || Object.keys(state).some(k => !holds(e.state?.[k], state[k]))) {
           if (need(self.def)) defs.push(self.def);
           upserts.push({ ...e, id: eid, def: self.def.ref, state: { ...e.state, ...state } });
         }
@@ -799,7 +901,7 @@ export class CreatorKinds {
       }
       // W2 (0.135): a kind neither defined by a creator nor shown by the world's own things draws by its library def,
       // else by its content entry's own shape
-      const own = this.defs.get(n.kind) ?? self, scenes = own ? undefined : this.oldDefs.get(plain(n.kind));
+      const own = this.defs.get(by) ?? self, scenes = own ? undefined : this.oldDefs.get(plain(n.kind));
       // #11008: the scene's def of a way or an area draws nothing without its line or outline: a bridge a creator puts at a
       // point in a world that has some is drawn by its entry's shape, as in a world that has none
       const form = scenes && ((m.resolvedDef?.(scenes) as StoredDef | undefined) ?? libraryDef(n.kind))?.form;
@@ -840,14 +942,18 @@ export class CreatorKinds {
       const shown = state && Object.keys(state).length ? state : undefined;
       // #6895: a thing placed on an outline (`place --rect`, `--size`) is drawn on it, as the world lays its places
       const outline = outlineParam(n);
+      // #11801: a library thing's own numbers, as a cottage's one wider window, are its def's params
+      const says = own || (d && !lib) ? null : obj(n.params), params = outline || (says && Object.keys(says).length) ? { ...says, ...(outline ? { outline } : {}) } : undefined;
       const ref = d ? d.def.ref : old!, mm = (p: readonly number[]) => p.map((v) => Math.round(v * 1000)).join();
-      const key = JSON.stringify([ref, mm(to.p), [to.yaw, ...(to.tilt ?? [])].map((v) => Math.round(v * 1000)), shown ?? null, outline ?? null]), e = m.entities.get(eid);
+      // #11544: its own size, of its kind's; one laid on an outline is as large as that
+      const size = outline || !n.scale ? 1 : n.scale / 1_000_000;
+      const key = JSON.stringify([ref, mm(to.p), [to.yaw, ...(to.tilt ?? [])].map((v) => Math.round(v * 1000)), shown ?? null, params ?? null, ...(size === 1 ? [] : [size])]), e = m.entities.get(eid);
       live.add(eid);
       // #8874: and the layer draws it so: of two diffs with one sequence it applies the first, which may be an older one (a
       // thing painted, turned or switched right after it was placed, with no picture of the page in between)
       const turn = (v?: number | number[]) => { const [y = 0, x = 0, z = 0] = [v ?? 0].flat(); return mm([y, x, z]); };
-      if (this.sent.get(eid) === key && e?.def === ref && mm(e.p ?? []) === mm(to.p) && turn(e.r) === turn([to.yaw, ...(to.tilt ?? [])])
-        && holds(e.state, shown) && holds(obj((e as Json).params)?.outline, outline) && !(d && need(d.def))) return;
+      if (this.sent.get(eid) === key && e?.def === ref && mm(e.p ?? []) === mm(to.p) && turn(e.r) === turn([to.yaw, ...(to.tilt ?? [])]) && ((e as Json).s ?? 1) === size
+        && holds(e.state, shown) && holds((e as Json).params, params) && !(d && need(d.def))) return;
       if (d && need(d.def)) give(d.def);
       if (this.inHands.delete(eid) && !m.entities.has(eid)) hand(eid);
       // #8653: a thing made in a place of a thing already there (a roll laid on a table) appears in that place: the drop
@@ -859,7 +965,7 @@ export class CreatorKinds {
       if (to.tilt) this.tilted.add(eid); else this.tilted.delete(eid);
       // #8371: a thing of a kind whose entry says it is ground cover, placed on an outline, covers it (ground-cover-recipe.ts)
       const cover = outline ? (d && 'cover' in d ? d.cover : KIND_COVER[plain(n.kind)]) : undefined;
-      upserts.push({ id: eid, def: ref, in: { parent: 'world' }, p: [...to.p], r, ...(shown !== undefined ? { state: shown } : {}), ...(outline ? { params: { outline } } : {}), ...(cover ? { cover } : {}) });
+      upserts.push({ id: eid, def: ref, in: { parent: 'world' }, p: [...to.p], r, ...(size === 1 ? {} : { s: size }), ...(shown !== undefined ? { state: shown } : {}), ...(params ? { params } : {}), ...(cover ? { cover } : {}) });
       if ((this.borne.size || this.confirmed.size) && m.entities.has(eid) && (within(this.nodes, id, this.borne) || within(this.nodes, id, this.confirmed))) glides.push(eid);
       this.sent.set(eid, key);
     };

@@ -33,8 +33,8 @@
       "needs": [{ "need": "state", "field": "on", "is": true }, { "need": "hand", "free": true }],
       "steps": [
         { "step": "walk_to", "point": "player" },
-        { "step": "move", "move": "press", "at": "joystick" },
-        { "step": "wait", "us": 60000000 }
+        { "step": "move", "move": "craft", "at": "joystick", "for_s": 57 },
+        { "step": "wait", "us": 2400000 }
       ],
       "effects": []
     }
