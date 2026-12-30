@@ -10,7 +10,7 @@ import type { FirstTour } from './camera/broadcast-opening.ts';
 import { liftHorizon } from './broadcast-horizon.ts';
 import { opensOnHeart } from './quality-tier.ts';
 import { entryWorldSouls, godTourViews } from './world-env.ts';
-import type { Heart, HeartView, Stand, standsOf, Vec3 } from './camera/heart.ts';
+import type { Heart, HeartIn, HeartView, Stand, standsOf, Vec3 } from './camera/heart.ts';
 import { heartPiece } from './camera/heart-load.ts';
 import type { Spot } from './camera/souls-at.ts';
 
@@ -34,13 +34,18 @@ function livesAt(layer: ArrivalLayer): readonly Spot[] {
   let l = lives.get(layer); if (!l) { try { l = layer.souls?.() ?? []; } catch (e) { console.warn('who is where', e); l = []; } lives.set(layer, l); }
   return l;
 }
+/** What a view of this world is chosen by. */
+function seenIn(layer: ArrivalLayer, stands: Stand[], m: Model, piece: NonNullable<ReturnType<typeof heartPiece>>, souls: readonly Spot[], aspect: number): HeartIn {
+  // PERF-ARRIVAL (#1481): groundPeek is groundAt's height without baking a tile of terrain for each far point
+  const ground = layer.groundPeek ?? layer.groundAt;
+  return { stands, arrival: layer.arrivalAt(), souls, woods: piece.woodsOf(m), ranges: piece.rangesOf(m), ground, water: (x, z) => { const y = ground(x, z), bed = m.terrain?.peek(x, z); return y !== null && bed !== undefined && y > bed + .02; }, aspect };
+}
 function heart(layer: ArrivalLayer, aspect: number): HeartView | null {
   const w = standing(layer), m = w?.model as Model | undefined, shape = aspect.toFixed(2), piece = heartPiece(); if (!w || !m || !piece) return null;
   if (w.view?.aspect === shape) return w.view.is;
-  // PERF-ARRIVAL (#1481): groundPeek is groundAt's height without baking a tile of terrain for each far point
-  const ground = layer.groundPeek ?? layer.groundAt, at = performance.now();
+  const at = performance.now();
   let view: HeartView | null = null;
-  try { view = piece.heartView({ stands: w.stands, arrival: layer.arrivalAt(), souls: livesAt(layer), woods: piece.woodsOf(m), ranges: piece.rangesOf(m), ground, water: (x, z) => { const y = ground(x, z), bed = m.terrain?.peek(x, z); return y !== null && bed !== undefined && y > bed + .02; }, aspect }); } catch (e) { console.warn('the opening view', e); }
+  try { view = piece.heartView(seenIn(layer, w.stands, m, piece, livesAt(layer), aspect)); } catch (e) { console.warn('the opening view', e); }
   Object.assign(probe(), { ms: performance.now() - at, view });
   w.view = { aspect: shape, is: view }; return view;
 }
@@ -79,4 +84,36 @@ export function worldArrivalPose(layer: ArrivalLayer, aspect: number): WorldArri
   if (view) return { target: [...view.target], eye: [...view.p], fov: 45, opening: view };
   const a = framed(layer, aspect);
   return { target: a.target, eye: a.eye, fov: 45, opening: linked ? null : { id: heartPiece()!.HEART, label: 'The world', p: a.eye, target: a.target } };
+}
+
+type Named = ReturnType<typeof godTourViews>;
+type Looked = ArrivalLayer & { active?: boolean };
+type Piece = NonNullable<ReturnType<typeof heartPiece>>;
+/** Views looked for a step at a time, one every STEP_MS: none until all are there; a world that changed (`key`) is looked at anew after `anew` ms at the soonest, and keeps its views meanwhile. */
+class Finder {
+  private had: { model: object; key: string; at: number; steps: Generator<void, HeartView[] | null> | null; views: readonly HeartView[] } | null = null;
+  constructor(private readonly anew: number, private readonly begin: (i: HeartIn, piece: Piece, lights: readonly (readonly unknown[])[]) => Generator<void, HeartView[] | null>) {}
+  of(layer: Looked, lights: readonly (readonly unknown[])[], now: number): readonly HeartView[] {
+    const m = (layer as unknown as { model?: (Model & object) | null }).model, piece = heartPiece(); if (!m || !piece || layer.active === false) return [];
+    const key = `${m.editSeq ?? ''}:${m.entities.size}:${lights.length}`, first = this.had?.model !== m; let h = this.had;
+    try {
+      if (!h || first || !h.steps && h.key !== key && now - h.at >= this.anew) {
+        h = this.had = { model: m, key, at: now, steps: null, views: first ? [] : h!.views };
+        h.steps = this.begin(seenIn(layer, first && last?.model === m ? last.stands : piece.standsOf(m), m, piece, first ? livesAt(layer) : layer.souls?.() ?? [], 16 / 9), piece, lights);
+      } else if (h.steps && now - h.at >= STEP_MS) { h.at = now; const step = h.steps.next(); if (step.done) { h.steps = null; h.views = step.value ?? []; } }
+    } catch (e) { console.warn('views of a world', e); if (h) h.steps = null; }
+    return h?.views ?? [];
+  }
+}
+const STEP_MS = 100, HOME_ANEW_MS = 300_000, LIT_ANEW_MS = 60_000, SIGHTS_LEAST = 3, NIGHT = .2, DARK: readonly (readonly unknown[])[] = [];
+const home = new Finder(HOME_ANEW_MS, (i, piece) => piece.homeViews(i)), lit = new Finder(LIT_ANEW_MS, (i, piece, lights) => piece.litViews(i, lights));
+let joined: { a: readonly HeartView[] | Named; b: readonly HeartView[]; views: Named } | null = null;
+/** #12120, #12119: the views Broadcast has of a world by itself, asked on each frame. The named ones (`named`); where nothing is named, and Souls live in one part of it and not in
+ *  another, those of the part they live in (heart.ts `homeViews`), or Broadcast makes views of every settlement alike. At night the places with light come with them (`litViews`; `lights` as
+ *  world-env.ts lists them): in a world with no other view only where there are some, or Broadcast's own overview would go for a single lamp. */
+export function viewsAtHome(layer: Looked, named: Named, daylight: number | null = null, lights: readonly (readonly unknown[])[] = DARK, now = performance.now()): Named {
+  const found = named.length ? named : home.of(layer, DARK, now), a = found.length ? found : named, b = daylight !== null && daylight < NIGHT && lights.length ? lit.of(layer, lights, now) : [];
+  if (!b.length || !a.length && b.length < SIGHTS_LEAST) return a as Named;
+  if (joined?.a !== a || joined.b !== b) joined = { a, b, views: [...a, ...b] };
+  return joined.views;
 }

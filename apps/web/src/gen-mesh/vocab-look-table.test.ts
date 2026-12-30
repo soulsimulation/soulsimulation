@@ -1,6 +1,6 @@
 // A role the def's looks table names is posed once, by the table; a role it does not name keeps the legacy state pose.
 import test from 'node:test'; import assert from 'node:assert/strict'; import * as THREE from 'three';
-import { applyLook } from './vocab-look.ts';
+import { applyLook, setLooksClock } from './vocab-look.ts';
 import type { MeshCtx } from './registry.ts';
 
 const part = (role: string) => { const m = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshStandardMaterial()); m.userData.role = role; return m; };
@@ -50,4 +50,29 @@ test('#8444: a row with over_us goes from the state the thing last drew to the n
   // #10372: a picture of it at another moment stands in its own state at once, and today's does not ease from it
   assert.equal(deg(draw('end_1', true).boom.rotation.x), -9);
   assert.equal(deg(draw('end_2').boom.rotation.x), 9, 'nor from a picture of the past');
+});
+
+test('#11563: a slow part in a picture of the past is where it was at the moment shown, forwards and backwards', () => {
+  const root = new THREE.Group(), gate = part('gate'); root.add(gate);
+  const then = { prev: { open: false }, since: 5_000_000, place: [] as ((us: number) => void)[] };
+  applyLook(root, { def: { params: {}, state: { open: { type: 'bool', default: false } }, components: {} }, params: {}, entity: { id: 'gate-11563', state: { open: true } }, preview: true, then,
+    args: { looks_table: [{ part: 'gate', field: 'open', do: 'slide', axis: 'y', at: { true: 3000, false: 0 }, over_us: 24_000_000 }] }, baked: { box: [1, 1, 1] } } as unknown as MeshCtx);
+  assert.equal(gate.position.y, 3, 'with no moment said: its state');
+  const at = (s: number) => { for (const f of then.place) f(s * 1e6); return gate.position.y; };
+  assert.deepEqual([5, 11, 17, 17, 29, 40, 11, 5, 4].map(at), [0, 0.75, 1.5, 1.5, 3, 3, 0.75, 0, 0]);
+});
+
+test('#11563: beside a value that runs by the world\'s time, a slow part of the past keeps its place, whatever the live thing under that id does', () => {
+  const root = new THREE.Group(), gate = part('gate'), hand = part('hand'), post = part('post'); root.add(gate, hand, post);
+  const table = [{ part: 'gate', field: 'open', do: 'slide', axis: 'y', at: { true: 3000, false: 0 }, over_us: 24_000_000 }, { part: 'hand', field: 'run', do: 'rotate', axis: 'z', range: [0, 360], to: [0, 360_000] }];
+  const state = { open: true, run: { value: 0, set_us: 0, per_s: 6 } }, def = { params: {}, state: { open: { type: 'bool', default: false }, run: { type: 'int', default: 0, min: 0, max: 360 } }, components: {} };
+  const ctx = (open: boolean, more: object) => ({ def, params: {}, entity: { id: 'gate-and-hand', state: { ...state, open } }, args: { looks_table: table }, baked: { box: [1, 1, 1] }, ...more }) as unknown as MeshCtx;
+  let now = 0; setLooksClock(() => now);
+  try {
+    for (const open of [false, true]) { const live = new THREE.Group(); live.add(part('gate'), part('hand'), part('post')); applyLook(live, ctx(open, {})); } // the live one has just begun to open
+    const then = { prev: { ...state, open: false }, since: 5_000_000, place: [] as ((us: number) => void)[] };
+    applyLook(root, ctx(true, { preview: true, then }));
+    const at = (s: number) => { now = s * 1e6; for (const f of then.place) f(now); post.onBeforeRender(...([] as unknown as Parameters<typeof post.onBeforeRender>)); return [gate.position.y, Math.abs(deg(hand.rotation.z))]; };
+    assert.deepEqual([5, 11, 17, 11].map(at), [[0, 30], [0.75, 66], [1.5, 102], [0.75, 66]]);
+  } finally { setLooksClock(() => null); }
 });

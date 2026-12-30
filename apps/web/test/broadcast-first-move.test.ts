@@ -6,6 +6,10 @@ import { BOWS, FIRST_MOVE, FirstMove, measure, Opener, OPENS, Search, wayBy, typ
 import { Lens, NEAR, Sequences, SEQUENCES, type Beat } from '../src/camera/broadcast-sequences.ts';
 import { onScreen, SHARES, type MoveIn } from '../src/camera/broadcast-moves.ts';
 import { fakeStage, loaded } from './broadcast-stage-fake.ts';
+import { loadIndoors } from '../src/camera/interior-load.ts';
+
+// (as on a page whose indoor camera has come)
+await loadIndoors();
 
 // #11377: once an opening the camera travels from the overview to the first scene, then only cuts.
 // The page looks for a way for a few milliseconds a picture. Here each look at the clock is 0.05 ms later, so every picture does the same share of the search on a fast machine and on a busy one.

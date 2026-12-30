@@ -157,7 +157,7 @@ export function afterIdleLife(f: Frame, life: WorldIdleLife, seconds: number, r:
     if (view.prop?.obj.visible) { root.updateMatrixWorld(true); most = Math.min(...view.arms.filter((a) => r.then || sideOf(a) === (r.hand === 1 ? 'left' : 'right')).map((a) => view.prop!.obj.getWorldPosition(new THREE.Vector3()).distanceTo(palm(a, new THREE.Vector3())))); }
     return most;
   };
-  const posed = view.arms.map((a) => palm(a, new THREE.Vector3()));
+  const posed = view.arms.map((a) => palm(a, new THREE.Vector3())), was = off();
   life.apply(near ? [self, other] : [self], seconds, 1 / 60);
   root.updateMatrixWorld(true);
   const moved = Object.fromEntries(view.arms.map((a, i) => [sideOf(a), palm(a, new THREE.Vector3()).sub(posed[i])])) as Record<'left' | 'right', THREE.Vector3>;
@@ -166,7 +166,7 @@ export function afterIdleLife(f: Frame, life: WorldIdleLife, seconds: number, r:
   const after = off();
   life.restore();
   root.updateMatrixWorld(true);
-  return { before, after, moved, handContact };
+  return { was, before, after, moved, handContact };
 }
 /** #11345: the points of the drawn body that go with the wrist, the fingers or the thumb more than with any other bone. */
 export function skinOf(root: THREE.Object3D, arm: Arm): { mesh: THREE.SkinnedMesh; points: number[] }[] {

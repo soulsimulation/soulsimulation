@@ -73,7 +73,7 @@ complete, and the key carries a "labels complete" bit the clock checks against i
 
 ### (c) Proving the worker's answer equals the clock's
 
-1. **Key purity:** over every Eden 2026 seat approach and a sample of walks, the same key gives byte-equal routes on a
+1. **Key purity:** over every seat approach in Eden and a sample of walks, the same key gives byte-equal routes on a
    cold service and on one warmed in another order.
 2. **Shadow oracle:** with `SIM_PLANNER_ORACLE=1`, the clock still plans each walk and compares whenever the keys
    match. The bar is zero differences at 24 and 50 Souls and on m4-v1.
