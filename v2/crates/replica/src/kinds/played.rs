@@ -105,14 +105,14 @@ mod tests {
                 "points.strings.plays: on a contact point only",
             ),
             (
-                r#""at_mm": [0, 0, 480]"#,
-                r#""at_mm": [0, 0, 480], "plays": "pluck""#,
+                r#""at_mm": [0, 0, 700]"#,
+                r#""at_mm": [0, 0, 700], "plays": "pluck""#,
                 "points.player.plays: on a contact point only",
             ),
             (
                 "[0, 1150, 80]",
                 "[0, 2300, 80]",
-                "points.strings.at_mm: out of reach: 1040 mm from the shoulders of whoever stands at points.player",
+                "points.strings.at_mm: out of reach: 1143 mm from the shoulders of whoever stands at points.player",
             ),
             (
                 r#""music": {"n""#,
@@ -131,11 +131,11 @@ mod tests {
         let entry = crate::rules::json::parse(&beyond).unwrap();
         assert!(super::checked(&entry).unwrap_err().contains("out of reach"));
         // told to whoever defines it, by name; one a world holds is still read
-        let far = harp.replacen("[0, 1150, 80]", "[0, 1150, -330]", 1);
+        let far = harp.replacen("[0, 1150, 80]", "[0, 1150, -230]", 1);
         let (name, detail) = read_new(far.as_bytes(), &|_| false).unwrap_err();
         assert_eq!(name, "kind.invalid");
         assert!(
-            detail.starts_with("points.strings.at_mm: out of reach: 8"),
+            detail.starts_with("points.strings.at_mm: out of reach: 949"),
             "{detail}"
         );
         read(far.as_bytes(), &|_| false).expect("a stored record is read");

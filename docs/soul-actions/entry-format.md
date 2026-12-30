@@ -1209,8 +1209,10 @@ what they do there, the entry says with `contact` points that have a word `plays
 - A hand gets 750 mm from the middle between the shoulders, a stick 1000 mm. The shoulders are 1340 mm over the feet of one who
   stands and 500 mm over the slot of one who sits. A point nobody gets to from a `stand` point or a `sit` slot is refused, and so
   is `plays` on a kind without `player` and `music`.
-- Whoever stands to play needs a `move` right after the `walk_to`, at a point straight before them (the harp's `touch`): a walk may
-  end 300 mm from its point, and no arm makes up for that; one before a `move` ends on the point. Whoever sits is in the slot.
+- Whoever stands to play has to get to the `stand` point, or their hands miss: no arm makes up for 300 mm. It takes two things.
+  A body fits there: 400 mm of free ground before the thing's box (the harp: 300 to the box's front and 400 more); nearer, the
+  world puts them on the next free place, often to one side. And a `move` follows right after the `walk_to`, at a point straight
+  before them (the harp's `touch`): the walk then ends within 50 mm of the point, without it within 300. Whoever sits is in the slot.
 - A kind without `plays` is drawn as before. The page draws an instrument of its own in the hands only for a kind whose name has
   a word such as `guitar`; hide the one your shape draws meanwhile (`when`, as the library's guitar stool does), or use another name.
 
@@ -1224,10 +1226,10 @@ A harp one stands at, whole:
   "state": {"music": {"n": 28, "type": "enum", "values": ["silent", "calm"], "default": "silent", "audience": {"rule": "everyone"}}},
   "links": {"player": {"n": 1, "from": "soul", "most": 1, "within_mm": 1000, "audience": {"rule": "everyone"}}},
   "points": {
-    "player": {"role": "stand", "at_mm": [0, 0, 480]},
+    "player": {"role": "stand", "at_mm": [0, 0, 700]},
     "strings": {"role": "contact", "at_mm": [0, 1150, 80], "plays": "pluck"}
   },
-  "geometry": {"bounds_mm": [300, 1700, 800]},
+  "geometry": {"bounds_mm": [300, 1700, 600]},
   "forms": {
     "play": {
       "who": "anyone", "starts": "act",
@@ -1255,14 +1257,14 @@ A harp one stands at, whole:
     "table": [{"do": "sound", "sound": "tune", "mood": "calm", "mode": "loop", "field": "music", "at": {"calm": 700}, "reach_mm": 12000}],
     "shape": {
       "shapes": [
-        {"kind": "box", "at": [0, 60, 0], "size": [300, 120, 740], "tint": "wood"},
-        {"kind": "box", "at": [0, 890, -350], "size": [70, 1560, 70], "tint": "wood"},
-        {"kind": "box", "at": [0, 1650, -30], "size": [60, 80, 700], "tint": "wood"},
-        {"kind": "box", "at": [0, 870, 100], "size": [5, 1500, 5], "tint": "string"},
+        {"kind": "box", "at": [0, 60, 0], "size": [300, 120, 560], "tint": "wood"},
+        {"kind": "box", "at": [0, 890, -240], "size": [70, 1560, 70], "tint": "wood"},
+        {"kind": "box", "at": [0, 1650, -60], "size": [60, 80, 430], "tint": "wood"},
+        {"kind": "box", "at": [0, 870, 80], "size": [5, 1500, 5], "tint": "string"},
         {"kind": "box", "at": [0, 870, 20], "size": [5, 1500, 5], "tint": "string"},
-        {"kind": "box", "at": [0, 870, -60], "size": [5, 1500, 5], "tint": "string"},
-        {"kind": "box", "at": [0, 870, -140], "size": [5, 1500, 5], "tint": "string"},
-        {"kind": "box", "at": [0, 870, -220], "size": [5, 1500, 5], "tint": "string"}
+        {"kind": "box", "at": [0, 870, -40], "size": [5, 1500, 5], "tint": "string"},
+        {"kind": "box", "at": [0, 870, -100], "size": [5, 1500, 5], "tint": "string"},
+        {"kind": "box", "at": [0, 870, -160], "size": [5, 1500, 5], "tint": "string"}
       ],
       "round": 0, "palette": {"wood": "#8a5a33", "string": "#e6d9a8"}, "tags": ["music"]
     }

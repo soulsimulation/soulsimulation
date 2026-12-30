@@ -22,7 +22,7 @@ test('a word that is none, and one on a point nobody touches, are refused', () =
 test('a point no hand gets to is refused, with how far it is and from where; a stick gets further', () => {
   const high = refused((e) => { e.geometry.bounds_mm[1] = 2400; e.points.strings.at_mm[1] = 2300; });
   assert.deepEqual(high.map((x) => x.path), ['points.strings.at_mm']);
-  assert.match(high[0].reason, /^out of reach: 1040 mm from the shoulders of whoever stands at points\.player, .* a hand gets 750 mm$/);
+  assert.match(high[0].reason, /^out of reach: 1143 mm from the shoulders of whoever stands at points\.player, .* a hand gets 750 mm$/);
   const far = (plays) => refused((e) => { e.points.player.at_mm[2] = 900; e.points.strings.plays = plays; }).length;
   assert.deepEqual([far('strike'), far('beat')], [1, 0]);
   // who sits has their shoulders lower
