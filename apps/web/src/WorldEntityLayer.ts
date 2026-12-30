@@ -1308,13 +1308,22 @@ export class WorldEntityLayer {
       o.updateWorldMatrix(true, true);   // the frame has moved the thing, not yet its parts
       const r = o.userData.looksRest as { rot: number[]; pos: number[]; scale: number[] };
       this.partRest.compose(this.restPos.fromArray(r.pos), this.restQuat.setFromEuler(this.restEuler.set(r.rot[0], r.rot[1], r.rot[2], o.rotation.order)), this.restScale.fromArray(r.scale)).premultiply(o.parent.matrixWorld);
-      this.partBox.makeEmpty();   // drawn now; brought back to how it was built below
-      o.traverse((m) => { const at = (m as THREE.Mesh).geometry?.getAttribute('position'); if (!at) return; this.partMove.multiplyMatrices(this.thingInv, m.matrixWorld); for (let i = 0; i < at.count; i++) this.partBox.expandByPoint(this.restPos.fromBufferAttribute(at, i).applyMatrix4(this.partMove)); });
-      if (this.partBox.isEmpty()) return;
-      this.partBox.applyMatrix4(this.invMove.multiplyMatrices(this.thingInv, o.matrixWorld).invert()).applyMatrix4(this.partMove.multiplyMatrices(this.thingInv, this.partRest)).expandByScalar(SEAT_ON_PART_M); this.partBox.min.y += SEAT_ON_PART_M + SEAT_OVER_UNDERSIDE_M;
+      const known = obj === shared ? this.partBoxes.get(o) : undefined;   // the parts of a picture kept only to look at never move
+      if (known) this.partBox.copy(known.on);
+      else {
+        this.partBox.makeEmpty();   // drawn now; brought back to how it was built below
+        o.traverse((m) => { const at = (m as THREE.Mesh).geometry?.getAttribute('position'); if (!at) return; this.partMove.multiplyMatrices(this.thingInv, m.matrixWorld); for (let i = 0; i < at.count; i++) this.partBox.expandByPoint(this.restPos.fromBufferAttribute(at, i).applyMatrix4(this.partMove)); });
+        if (this.partBox.isEmpty()) return;
+        this.partBox.applyMatrix4(this.invMove.multiplyMatrices(this.thingInv, o.matrixWorld).invert()).applyMatrix4(this.partMove.multiplyMatrices(this.thingInv, this.partRest)).expandByScalar(SEAT_ON_PART_M); this.partBox.min.y += SEAT_ON_PART_M + SEAT_OVER_UNDERSIDE_M;
+      }
+      if (obj === shared && !known) this.partBoxes.set(o, { on: this.partBox.clone(), at: null });
       if (!this.partBox.containsPoint(p)) return;
-      this.partBox.makeEmpty(); this.invMove.copy(o.matrixWorld).invert().premultiply(this.partRest).premultiply(this.thingInv);
-      o.traverse((m) => { const at = (m as THREE.Mesh).geometry?.getAttribute('position'); if (!at) return; this.partMove.multiplyMatrices(this.invMove, m.matrixWorld); for (let i = 0; i < at.count; i++) this.partBox.expandByPoint(this.restPos.fromBufferAttribute(at, i).applyMatrix4(this.partMove)); });
+      if (known?.at) this.partBox.copy(known.at);
+      else {
+        this.partBox.makeEmpty(); this.invMove.copy(o.matrixWorld).invert().premultiply(this.partRest).premultiply(this.thingInv);
+        o.traverse((m) => { const at = (m as THREE.Mesh).geometry?.getAttribute('position'); if (!at) return; this.partMove.multiplyMatrices(this.invMove, m.matrixWorld); for (let i = 0; i < at.count; i++) this.partBox.expandByPoint(this.restPos.fromBufferAttribute(at, i).applyMatrix4(this.partMove)); });
+        const its = obj === shared && this.partBoxes.get(o); if (its) its.at = this.partBox.clone();
+      }
       const { min, max } = this.partBox;
       if (Math.max(min.x - p.x, p.x - max.x, min.z - p.z, p.z - max.z) <= SEAT_BESIDE_PART_M) part = o;
     });
@@ -1325,6 +1334,8 @@ export class WorldEntityLayer {
   }
   /** By the key of its copies, a picture with parts that a looks table moves: only looked at (`drawnMoveAt`), never drawn. */
   private readonly sharedPictures = new Map<string, THREE.Object3D>();
+  /** Of its parts, in the thing's frame: the box a seat on the part lies in, and the part's own as it was built. */
+  private readonly partBoxes = new WeakMap<THREE.Object3D, { on: THREE.Box3; at: THREE.Box3 | null }>();
   private readonly thingInv = new THREE.Matrix4(); private readonly seatPoint = new THREE.Vector3(); private readonly invMove = new THREE.Matrix4(); private readonly partRest = new THREE.Matrix4();
   private readonly partMove = new THREE.Matrix4(); private readonly partBox = new THREE.Box3(); private readonly restPos = new THREE.Vector3();
   private readonly restQuat = new THREE.Quaternion(); private readonly restEuler = new THREE.Euler(); private readonly restScale = new THREE.Vector3();

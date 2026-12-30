@@ -17,7 +17,7 @@ import { drawnMove, still } from './v2-engine/drawn-frame.ts';
 type Moved = { by: string; mm: number[] };
 const kinds = new URL('../../../content/kinds/', import.meta.url), materials = new MaterialLib(), V = () => new THREE.Vector3(), M = () => new THREE.Matrix4();
 /** A layer that draws `obj` as thing `x`, no more than `drawnMoveAt` reads. */
-const layerOf = (obj: THREE.Object3D, carriers: Map<string, THREE.Matrix4 | null>) => Object.assign(Object.create(WorldEntityLayer.prototype), { sharedPictures: new Map(), past: new Map(), carriers, drawn: new Map([['x', { obj }]]), seatPoint: V(), thingInv: M(), invMove: M(), partRest: M(), partMove: M(), partBox: new THREE.Box3(), restPos: V(), restQuat: new THREE.Quaternion(), restEuler: new THREE.Euler(), restScale: V() }) as WorldEntityLayer;
+const layerOf = (obj: THREE.Object3D, carriers: Map<string, THREE.Matrix4 | null>) => Object.assign(Object.create(WorldEntityLayer.prototype), { sharedPictures: new Map(), partBoxes: new WeakMap(), past: new Map(), carriers, drawn: new Map([['x', { obj }]]), seatPoint: V(), thingInv: M(), invMove: M(), partRest: M(), partMove: M(), partBox: new THREE.Box3(), restPos: V(), restQuat: new THREE.Quaternion(), restEuler: new THREE.Euler(), restScale: V() }) as WorldEntityLayer;
 /** Every place whose body is drawn elsewhere than the world has it, by `kind place, state`: the part whose move that is, and how far, mm. */
 const carried = (): Map<string, Moved> => {
   const out = new Map<string, Moved>();
@@ -118,7 +118,7 @@ test('#12267: whoever sits on a thing that shares its picture with others in its
       const alone = layerOf(place(its), new Map([['x', null]])), many = layerOf(new THREE.Object3D(), new Map([['x', null]]));
       Object.assign(many, { sharedPictures: new Map([[key, obj]]), drawn: new Map([['x', { obj: place(new THREE.Object3D()), inst: key }]]) });
       for (const [name, s] of places) {
-        const at = V().fromArray(s.at_mm!.map((x) => x / 1000)).applyMatrix4(its.matrixWorld), to = (l: WorldEntityLayer) => at.clone().applyMatrix4(l.drawnMoveAt('x', at.toArray()) ?? M()), d = to(alone).distanceTo(to(many));
+        const at = V().fromArray(s.at_mm!.map((x) => x / 1000)).applyMatrix4(its.matrixWorld), to = (l: WorldEntityLayer) => at.clone().applyMatrix4(l.drawnMoveAt('x', at.toArray()) ?? M()), d = Math.max(to(alone).distanceTo(to(many)), to(alone).distanceTo(to(many)));   // (asked twice: the second time by the boxes it has kept)
         if (d > 1e-4) off.set(`${def.name} ${name}, ${label}`, Math.round(d * 1000));
       }
     }
