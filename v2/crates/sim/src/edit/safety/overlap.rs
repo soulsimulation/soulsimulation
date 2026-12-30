@@ -92,7 +92,7 @@ pub const SEARCH_TESTS: u64 = 2_000_000;
 /// one parent, the types of the links between them (a joint, when the kinds declare one: [`Overlap::joined`]). `free`:
 /// where one of the two could stand instead, when a spot is near. `stopped`: the search for one reached
 /// [`SEARCH_TESTS`] first. `inside`: the thing is in the other, and goes through a wall of it ([`walls`]). `opening`: it is
-/// a door or a window of that wall, which belongs in an opening and not where the free spot is. `whole`: the outermost
+/// a door of that wall, which belongs in an opening and not where the free spot is. `whole`: the outermost
 /// that the change places or moves with the thing in it, or the thing. `meant`: the edit puts one of the two through the
 /// other on purpose ([`meant`]). `apart`: it can't, for one would stand on a floor of a building that it is not in.
 /// `built`: nor can it, for the world's structure rule has one for an assembly or a part ([`Overlap::judged_in`]).
