@@ -37,9 +37,9 @@ const world = (things: { def: object; pose?: object; id?: string; in?: object }[
   let asked = 0; const defs = new Map<string, object>(), poses = new Map<string, object>();
   const entities = new Map(things.map((t, i) => { const def = `${t.id ?? 'lamp'}-${i}`; defs.set(def, t.def); poses.set(`e${i}`, t.pose ?? {}); return [`e${i}`, { id: `e${i}`, def, ...(t.in ? { in: t.in } : {}) }]; }));
   const model = { entities, state: {}, constants: { extent: 100 }, ground: () => ({ extent: [-100, -100, 100, 100] }), resolvedDef: (d: string) => defs.get(d), worldPose: (e: { id: string }) => ({ x: 0, y: 0, z: 0, yaw: 0, s: 1, ...poses.get(e.id) }) };
-  const living = new GodWorldLiving({ active: true, seq: 1, group: new THREE.Group(), model, groundAt: (x: number, z: number) => { asked++; return groundAt(x, z); } } as never), l = living as unknown as { sourcePools: Pool[]; roofBases(): number[] | null };
+  const living = new GodWorldLiving({ active: true, seq: 1, group: new THREE.Group(), model, groundAt: (x: number, z: number) => { asked++; return groundAt(x, z); } } as never), l = living as unknown as { sourcePools: Pool[]; sourceHalos: unknown[]; roofBases(): number[] | null };
   living.update(1000, daylight); const n = asked;
-  return { found: l.sourcePools, bases: () => l.roofBases(), asked: n, night: () => { asked = 0; living.update(1100, 0); return asked; } };
+  return { found: l.sourcePools, marks: () => l.sourceHalos.length, bases: () => l.roofBases(), asked: n, night: () => { asked = 0; living.update(1100, 0); return asked; } };
 };
 const lamp = { components: { light: { range: 8 } } }, strand = { size: { box: [7, 0.4, 0.2] } };
 test('the world\'s lamps and strings of bulbs are painted from those heights', () => {
@@ -54,10 +54,15 @@ test('a world with a light on an upper storey is left as it was, and by day noth
   assert.deepEqual(w.found.map((s) => [s.layer ?? 0, s.base]), [[0, 0], [1, 3]]); assert.equal(w.bases(), null, 'no base is lifted'); assert.ok(w.asked < 8, `${w.asked} ground questions`);
   const day = world([{ def: lamp }], (x) => x, 1); assert.ok(day.asked < 8, `${day.asked} by day`); assert.ok(day.night() >= 16, 'asked when night falls'); assert.equal(day.night(), 0, 'and once');
 });
-test('#12091: a small lamp whose def names no light lights the ground floor; upstairs it changes nothing, lit or put out', () => {
-  const small = (more: object = {}) => ({ make: { args: { shapes: [{ kind: 'cone', at: [0, 0.1, 0], r: 0.02, h: 0.06, role: 'flame' }], looks_table: [{ part: 'flame', field: 'lit', do: 'flame', at: { true: 1000, false: 0 } }] } }, state: { lit: { default: true } }, ...more });
-  const desk = { def: {}, pose: { y: 3 } }, below = { def: small(), pose: { y: 0.8 } }, w = (def: object) => world([{ def: lamp }, desk, { def, pose: { y: 3.75 }, in: { parent: 'e1' } }, below], () => 0);
-  for (const up of [small(), small({ state: { lit: { default: false } } })]) { const it = w(up); assert.equal(it.found.length, 2, 'the street lamp and the one below'); assert.ok(it.found.every((p) => !p.layer)); assert.deepEqual(it.bases(), [0, 0], 'the roofs keep their rule'); }
+test('#12091: a small lamp whose def names no light is no reason to leave the roofs lit: upstairs it glows, and lights once a large one does', () => {
+  const small = (lit = true) => ({ make: { args: { shapes: [{ kind: 'cone', at: [0, 0.1, 0], r: 0.02, h: 0.06, role: 'flame' }], looks_table: [{ part: 'flame', field: 'lit', do: 'flame', at: { true: 1000, false: 0 } }] } }, state: { lit: { default: lit } } });
+  const desk = { def: {}, pose: { y: 3 } }, below = { def: small(), pose: { y: 0.8 } }, up = (def: object) => ({ def, pose: { y: 3.75 }, in: { parent: 'e1' } });
+  for (const lit of [true, false]) {
+    const w = world([{ def: lamp }, desk, up(small(lit)), below], () => 0);
+    assert.deepEqual(w.found.map((p) => p.layer ?? 0), [0, 0], 'the street lamp and the one below'); assert.deepEqual(w.bases(), [0, 0], 'the rule stands'); assert.equal(w.marks(), lit ? 3 : 2, 'each lit one glows');
+  }
+  assert.deepEqual(world([{ def: lamp }, desk, up(small()), up(lamp)], () => 0).found.map((p) => [p.layer ?? 0, p.base]), [[0, 0], [1, 3], [1, 3]], 'with a large one upstairs both light its floor');
+  assert.deepEqual(world([{ def: small(), pose: { y: 2.6 } }], () => 0).found.map((p) => [p.layer ?? 0, p.base]), [[0, 0]], 'hung over open ground it lights the ground');
 });
 test('a carried lantern set down on a deck 3 m up lights that deck, found there or brought there; the roof over it stays dark', () => {
   const lantern = { tags: ['recorded-item'], components: { light: { at: [0, 0.17, 0], range: 4 } } }, obj = new THREE.Group(), moving = new Set(['l']);

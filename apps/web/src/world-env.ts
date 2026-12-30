@@ -448,7 +448,7 @@ export class GodWorldLiving {
     const few: NightSource[] = [], scan = () => { for (const [e, def] of large.concat(small)) {
       if (!lightOn(e.state)) continue; // switched off, or a fire or candle put out
       if (waiting) visited.add(e.id);
-      const components = def?.components, lamp = def && lampLights(def), lights = lamp ? lampLit(def, lamp, e.state) ? lamp.lights : [] : defLights(components);
+      const components = def?.components, lamp = def && lampLights(def), lights: readonly AuthoredLight[] = lamp ? lampLit(def, lamp, e.state) ? lamp.lights : [] : defLights(components);
       // W2: any lighthouse sweeps its beams at night from its lantern room (near the top of its box)
       if (def?.tags?.includes('lighthouse')) { const p = m.worldPose(e), h = (def.size?.box?.[1] ?? 16) * (p.s ?? 1); beacons.push([p.x, p.y + h * 0.83, p.z]); }
       const moving=inHand.has(e.id)||def?.tags?.includes('recorded-item')===true;
@@ -485,12 +485,11 @@ export class GodWorldLiving {
       // floor), or standing that high on a floor or thing drawn just under it; a light high up with nothing under it
       // lights the ground as before. An upper light's pool goes on its storey's layer, from its floor up (#6678).
       const ground = (this.layer.groundPeek ? this.layer.groundPeek(p.x, p.z) : this.layer.groundAt(p.x, p.z)) ?? 0;
-      if (lamp && !moving && p.y - ground > UPPER_STOREY) continue; // #12091: a small lamp upstairs is seen and lights nothing, or one candle there would take every roof out of the rule (`storeys`)
       const holder = e.in && e.in.parent !== 'world' ? m.entities.get(e.in.parent) : undefined;
       const held = !moving && holder ? m.worldPose(holder).y : null;
       const floor = moving ? null : held !== null && held - ground > UPPER_STOREY ? held
         : p.y - ground > UPPER_STOREY ? this.floorAt(e.id, p.x, p.y, p.z, usedFloors) : null;
-      const upper = floor !== null;
+      const upper = floor !== null, seen = lamp && upper && !this.storeys && !upperPools.length; // #12091: a small lamp is no reason to take every roof out of the rule (`storeys`): upstairs it glows, and lights where the large ones do
       if (waiting && !upper && !moving && !strandDef && p.y - ground > UPPER_STOREY) waiting.add(e.id);
       for (const [i, light] of lights.entries()) {
         if (light.on === false) continue;
@@ -499,7 +498,7 @@ export class GodWorldLiving {
         const base = (this.layer.groundPeek ? this.layer.groundPeek(x, z) : this.layer.groundAt(x, z)) ?? 0, range = Math.max(2, Math.min(14, light.range ?? 8));
         const pattern = light.pattern ?? (flame ? 'flicker' as const : undefined);
         const phase = lightPhase(e.id, i, lights.length, pattern);
-        if (!strand) { const pool: NightSource = { x, z, base: upper ? floor : base, radius: range * (open ? FIRE_RADIUS : fire ? 0.4 : POOL_RADIUS) * this.pools.radius, intensity: open ? FIRE_PEAK : fire ? 1.1 : POOL_LAMP, color: open ? firelight(light.color) : light.color ?? '#ffe9c4', halo: range * (open ? FIRE_HALO : POOL_HALO) * this.pools.radius, pattern, phase }; if (lamp || (components?.lights && range < 5)) few.push(pool); sources.push(pool); tops.push(p.y + Math.max(1, (at?.length === 3 ? at[1] : 0.9 * (def?.size?.box?.[1] ?? 0)) * scale)); poolLights.push(def?.tags?.includes('neon') ? -1 : marks.length); if (upper) upperPools.push(pool); }
+        if (!strand && !seen) { const pool: NightSource = { x, z, base: upper ? floor : base, radius: range * (open ? FIRE_RADIUS : fire ? 0.4 : POOL_RADIUS) * this.pools.radius, intensity: open ? FIRE_PEAK : fire ? 1.1 : POOL_LAMP, color: open ? firelight(light.color) : light.color ?? '#ffe9c4', halo: range * (open ? FIRE_HALO : POOL_HALO) * this.pools.radius, pattern, phase }; if (lamp || (components?.lights && range < 5)) few.push(pool); sources.push(pool); tops.push(p.y + Math.max(1, (at?.length === 3 ? at[1] : 0.9 * (def?.size?.box?.[1] ?? 0)) * scale)); poolLights.push(def?.tags?.includes('neon') ? -1 : marks.length); if (upper) upperPools.push(pool); }
         // Soul Actions entry 33: a neon sign draws its own bloom, following each tube as it strikes (fx/neon.ts); its
         // lights are only the coloured pools on the ground
         if (!def?.tags?.includes('neon')) {
