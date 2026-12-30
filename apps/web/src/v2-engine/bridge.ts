@@ -70,8 +70,6 @@ type NodeRec = { id: string; kind: string; parent: string | null; slot: number |
   family?: DefaultFamily;
   /** #8127: its public links, `[type, other end]` (source.ts): an activity's member, a role on a thing. */
   links?: [string, string][];
-  /** #11931: who plays it, in a look back (source.ts). */
-  players?: string[];
   /** A moving node's course (field 80, #3603), its canonical bytes, for the replica's `courseAt`. */
   course?: Uint8Array;
   /** #11544: field 23, how large it is, parts per million of its kind's own size (source/shape-fields.ts). */

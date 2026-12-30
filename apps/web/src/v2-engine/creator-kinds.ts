@@ -1,4 +1,4 @@
-import {entityId} from './entity-id.ts';
+import {entityId,layerId} from './entity-id.ts';
 // 0.133 V1: kinds that exist only in the new format, drawn on the old page by its own kind layer. A creator's kind is a
 // `souls:kind` node of the v2 world (replica::kinds::defined): its full name `ns:name@<hash>` (field 1) and its
 // canonical `souls-entry/1` record (field 2), which the stream reader hands on as `defines` and `entry`. This module
@@ -41,6 +41,8 @@ import { isLaid, planksOf } from './laid-planks.ts';
 import { borderOf, borderParams, type Border } from './laid-borders.ts';
 import { previewedAt } from './previewed.ts';
 /** A link's Soul end as the stream writes it (`<scope>.<n>`), as a body names its Soul (`soul-<scope>-<n>`). */
+/** #9293: the records a thing's laid list holds, each its cell and its look. */
+const laidRows = (n: NodeLike, { field, cell, look }: NonNullable<FollowKind['laid']>): LaidRow[] => listOf(n.fields as Fields | undefined, field).map((r) => ({ cell: Number(r[cell]), value: Number(r[look]) }));
 const soulKey = (end: string) => `soul-${end.replace('.', '-')}`;
 import { followedText, type Follow, type FollowKind } from './followed-text.ts';
 import { borrowedSign, hasPrintedWords, hasTextFaces, otherLook, panelFaces, saysAlready, signState, type SignDef } from './sign-words.ts';
@@ -616,6 +618,30 @@ export class CreatorKinds {
     return typeof by === 'string' && this.defs.has(by) ? by : n.kind;
   }
   /** #9130: what a kind's entry says of faces that follow (its text fields, its following faces), by the kind a node names. */
+  /** Who a link's other end is, by the name its body has on the page (null: this stream holds no body of it). */
+  private holders(): (end: string) => string | null {
+    let names: Map<string, string> | null = null;
+    return (end) => { if (!names) { names = new Map(); for (const b of this.nodes.values()) if (b.soul && !b.gone) names.set(b.soul, nameOf(b.id, b)); } return names.get(soulKey(end)) ?? names.get(this.nodes.get(end)?.soul ?? '') ?? null; };
+  }
+  /** #12209: what the boards showed (and the displays that follow one) and what lay on the things at another moment, by that
+   *  moment's nodes. Names are today's page's. The words of a text field are not told: the past has only what names them. */
+  saidThen(then: ReadonlyMap<string, NodeLike>): { words: [string, string, string | null][]; laid: Map<string, LaidRow[]> } {
+    const words: [string, string, string | null][] = [], laid = new Map<string, LaidRow[]>(), holder = this.holders(), kinds = new Map<string, FollowKind | undefined>();
+    const kindOf = (k: string) => { if (!kinds.has(k)) kinds.set(k, this.followOf(k)); return kinds.get(k); };
+    for (const n of then.values()) {
+      const kind = n.gone ? undefined : kindOf(n.kind);
+      if (!kind) continue;
+      const eid = layerId(n);
+      for (const f of kind.follows ?? []) if (f.field === 'board') {
+        const w = followedText(n, f, (o) => then.get(o), kindOf, holder), source = w.source && then.get(w.source);
+        if (w.why !== 'shown' && (f.else !== undefined || (source && kindOf(source.kind)?.textFields?.board))) continue; // words of a text field
+        words.push([eid, f.key, w.words ?? null]);
+      }
+      if (kind.board) words.push([eid, 'board', boardWords(n, kind.board, holder) ?? null]);
+      if (kind.laid) laid.set(eid, laidRows(n, kind.laid));
+    }
+    return { words, laid };
+  }
   private followOf(kind: string): FollowKind | undefined {
     const d = this.defined(kind);
     return d ? d.follow : this.looked.get(plain(kind));
@@ -831,18 +857,15 @@ export class CreatorKinds {
     // #9130: a face that follows another thing (a foyer screen, a talk) draws that thing's words as this stream holds
     // them, whichever of the two the layer draws; one lookup a thing a pass, one redraw a face whose words changed
     // #8654: and a board draws what the stream holds of its own thing: its links' holders by their bodies' names
-    let names: Map<string, string> | null = null;
-    const holder = (end: string) => { if (!names) { names = new Map(); for (const b of this.nodes.values()) if (b.soul && !b.gone) names.set(b.soul, nameOf(b.id, b)); } return names.get(soulKey(end)) ?? names.get(this.nodes.get(end)?.soul ?? '') ?? null; };
+    const holder = this.holders();
     const boards = new Set<string>();
     for (const id of this.followers ??= new Set([...this.nodes].flatMap(([i, n]) => { const k = this.followOf(n.kind); return k?.follows || k?.board || k?.laid ? [i] : []; }))) {
       const n = this.nodes.get(id), kind = !n || n.gone ? undefined : this.followOf(n.kind);
-      if (n && kind?.follows) for (const f of kind.follows) this.onWords(this.entityOf(id), f.key, followedText(n, f, (o) => this.nodes.get(o), (k) => this.followOf(k), holder).words);
-      if (n && kind?.board) this.onWords(this.entityOf(id), 'board', boardWords(n, kind.board, holder));
-      if (n && kind?.laid) {
-        const eid = this.entityOf(id), { field, cell, look } = kind.laid;
-        boards.add(eid);
-        this.onLaid(eid, listOf(n.fields as Fields | undefined, field).map((r) => ({ cell: Number(r[cell]), value: Number(r[look]) })));
-      }
+      if (!n || !kind) continue;
+      const eid = this.entityOf(id);
+      for (const f of kind.follows ?? []) this.onWords(eid, f.key, followedText(n, f, (o) => this.nodes.get(o), (k) => this.followOf(k), holder).words);
+      if (kind.board) this.onWords(eid, 'board', boardWords(n, kind.board, holder));
+      if (kind.laid) { boards.add(eid); this.onLaid(eid, laidRows(n, kind.laid)); }
     }
     // A hidden or superseded board can leave the follower set without a removal.
     for (const eid of this.onBoard) if (!boards.has(eid)) this.onLaid(eid, []);

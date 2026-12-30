@@ -7,7 +7,7 @@ import { eitherSignal } from '../either-signal.ts';
 import init, { historyTimeline } from 'replica';
 import * as replica from 'replica';
 import { decode } from './source/profile.ts';
-import { gesturesOf, lateWords, nodesOf, playersIn, withPlayers, type GesturesAt } from './history-nodes.ts';
+import { gesturesOf, lateWords, linksIn, nodesOf, withLinks, type GesturesAt } from './history-nodes.ts';
 import { coursesOn, coursesOver, type CoursePlaces } from './course-samples.ts';
 import { rowsKept, type MovedRows } from './source/moving.ts';
 import { happenedIn, type Happened } from './source/sound-record.ts';
@@ -175,7 +175,7 @@ async function readMinute(found: { key: string; sha: Uint8Array }, stored: Uint8
   const read=nodesOf(extent,replica.roamAt),stood=(out.get(2) as Map<number,unknown>[]).map(read);
   const motion=(nodes:HistoryNode[],at:number):HistorySample[]=>nodes.flatMap(n=>n.parent&&n.at===at?[[n.id,n.parent,n.slot,at,...n.pos,n.rot] as HistorySample]:[]);
   const told:HistoryTransition[]=(out.get(3) as Map<number,unknown>[]).map(t=>{const at=num(t.get(1)),nodes=(t.get(2) as Map<number,unknown>[]).map(read);return{at,nodes,removed:(t.get(3) as IdValue[]).map(key),samples:motion(nodes,at)};});
-  const {nodes,transitions}=withPlayers(playersIn(extent),num(out.get(1)),stood,told,(at,nodes)=>({at,nodes,removed:[],samples:[]}));
+  const {nodes,transitions}=withLinks(linksIn(extent),num(out.get(1)),stood,told,(at,nodes)=>({at,nodes,removed:[],samples:[]}));
   const start=num(out.get(4)),length=num(out.get(5)),view=extent.get(6);
   const happened=view instanceof Map?happenedIn((view.get(8) as unknown[]|undefined)??[]).filter(h=>h.field!==undefined&&h.at>=start):[];
   const courses=replica.courseAt?coursesOver(replica.courseAt,nodes,transitions,start,start+length):{};
