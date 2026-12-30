@@ -220,10 +220,11 @@ function beatRoles(root: THREE.Object3D, ctx: MeshCtx) {
   const roleOf = (o: THREE.Object3D | null): THREE.Object3D | null => { for (let x = o; x; x = x === root ? null : x.parent) if (x.userData.role === 'wheel' || x.userData.role === 'light') return x; return null; };
   // each moving mesh keeps its own part in time as it is drawn (a mesh out of view needs nothing)
   const hook = (mesh: THREE.Mesh, step: () => void) => { const before = mesh.onBeforeRender; mesh.onBeforeRender = function (...a) { before.apply(this, a); step(); }; step(); };
+  const rests = new Map<THREE.Object3D, number>(); // a part's own, read before its first mesh turns it (#12100: it may have two)
   root.traverse((o) => {
     const mesh = o as THREE.Mesh, part = mesh.isMesh ? roleOf(mesh) : null; if (!part) return;
     // animates: a turning part's thing never freezes its matrices (WorldEntityLayer.freeze), or the turn would never show
-    if (part.userData.role === 'wheel') { const rest = part.rotation.y; part.userData.animates = true; hook(mesh, () => { part.rotation.y = rest + beatAt(beatSeconds()).turn; }); }
+    if (part.userData.role === 'wheel') { const rest = rests.get(part) ?? part.rotation.y; rests.set(part, rest); part.userData.animates = true; hook(mesh, () => { part.rotation.y = rest + beatAt(beatSeconds()).turn; }); }
     else if (!Array.isArray(mesh.material)) {
       // a level is a shared variant of the light's own material (material-variants.ts), BEAT_LEVELS of them at most
       const base = mesh.material as THREE.MeshStandardMaterial;
