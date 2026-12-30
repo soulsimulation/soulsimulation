@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { WorldBroadcast, rideEntry, subjectFraction, ridingCarrier, riderPose, riderAzimuths, RIDER_EYE_MAX } from '../src/WorldBroadcast.ts';
+import { UsedPlaces } from '../src/camera/used-places.ts';
 import { BALLOON } from '../src/WorldBalloonRide.ts';
 import type { Entity } from '../../../mars/viewer/engine/world/types.ts';
 import type { SampledEntity } from '../../../mars/viewer/engine/take/replay.ts';
@@ -108,4 +109,22 @@ test('#12140: come back to after a town view, a ride is filmed from another plac
   for (let k = 1; k < from.length; k++) for (const q of from.slice(0, k)) assert.ok(Math.hypot(from[k]![0]! - q[0]!, from[k]![2]! - q[2]!) > 5, `${from.map((p) => p.map((v) => v.toFixed(1)))}`);
   const sides = riderAzimuths(0), left = [10, 200, 30, Infinity, 5, 60, 70, 80], ago = (a: number) => left[sides.indexOf(a)]!;
   assert.equal(rideEntry(0, 0, () => true, ago).azimuth, sides[3]); assert.equal(rideEntry(0, 0, (a) => a !== sides[3], ago).azimuth, sides[1]);
+});
+
+test('#12140: a page that stood still for seconds cuts nothing: the shot of a ride goes on where it was', () => {
+  for (const gap of [1.1, 1.9, 3, 30]) for (let k = 0; k < 10; k++) {
+    const frame = { a: ride(0).a! }, cam = new WorldBroadcast({ load: () => new Promise(() => {}) }, 7); cam.hints = () => ({ soulEntity: () => null, eden: false, carriers: [{ id: 'horse', p: [10, 0, 5], yaw: 0 }] });
+    const rendered = (cam as unknown as { rendered: { clear(): boolean; reach(): number; prepare(): void } }).rendered; rendered.prepare = () => {}; rendered.clear = () => true; rendered.reach = () => Infinity;
+    (cam as unknown as { picker: { choose(): unknown } }).picker.choose = () => ({ kind: 'subjects', key: 'ride:a', label: 'riding', score: 8.5, focus: 'a', members: ['a'], phase: 'working', twoShot: false, since: 0 });
+    let now = 0; const at = (d: number) => { now += d; return cam.sample(frame, records, scene, 100 + now, .05, 16 / 9, now, Math.min(d, .1))!.pose!.position; };
+    let last = at(.1); for (let i = 0; i < 60 + k; i++) last = at(.1); const p = at(gap);
+    assert.ok(Math.hypot(p[0] - last[0], p[2] - last[2]) < 1, `${gap} s, ${k}: ${last} to ${p}`); }
+});
+
+test('#12140: one shot of a ride is one place in the memory, however fast it goes; another shot is another', () => {
+  const u = new UsedPlaces(), at = (t: number, x: number, goes: boolean) => u.at(t, {}, [x, 0, 0], () => false).stood([x, 3, 14], [x, 3, 0], goes);
+  u.at(0, {}, [-500, 0, 0], () => false).stood([-500, 2, 5], [-500, 1, 0]);
+  for (let i = 0; i < 200; i++) at(10 + i / 10, i * .9, i > 0);
+  assert.equal(u.ago([-500, 2, 5], 30), 30, 'what was there before is still known'); assert.ok(u.ago([0, 3, 14], 30) < 1, 'where it began'); assert.ok(u.ago([199 * .9, 3, 14], 30) < 1, 'where it is'); assert.equal(u.ago([90, 3, 14], 30), Infinity);
+  at(31, 0, false); assert.ok(u.ago([199 * .9, 3, 14], 32) > 2);
 });
