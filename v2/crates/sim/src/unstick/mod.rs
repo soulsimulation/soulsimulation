@@ -280,8 +280,8 @@ fn beyond_aside(
     walks: impl Fn(Vec3, Vec3) -> bool,
 ) -> Option<Vec<Vec3>> {
     let off = |q: Vec3| {
-        let on = on.windows(2).map(|w| to_segment(w[0], w[1], q)).min();
-        on.map_or(i64::MAX, |on| on.min(to_segment(line.0, line.1, q)))
+        let on = on.windows(2).map(|w| to_segment(w[0], w[1], q));
+        on.fold(to_segment(line.0, line.1, q), i64::min)
     };
     let way = way_aside(world, node, (at, size), line, taken, &walks);
     if let Some(way) = way.filter(|way| way.last().is_some_and(|&to| off(to) >= CLEAR)) {
@@ -291,7 +291,7 @@ fn beyond_aside(
     let mut about: Vec<(bool, i64, Vec3)> = (-n..=n)
         .flat_map(|x| (-n..=n).map(move |z| (x * BEYOND_STEP, z * BEYOND_STEP)))
         .map(|(x, z)| Vec3::new(at.x + x, at.y, at.z + z))
-        .filter(|&to| len(at, to) <= BEYOND_REACH && len(to, line.1) >= turns::ROOM)
+        .filter(|&to| len(at, to) <= BEYOND_REACH && len(to, line.1) >= ROOM)
         .map(|to| (off(to), to))
         .filter(|&(off, to)| off >= APART && free(to, size, taken))
         .map(|(off, to)| (off < CLEAR, len(at, to), to))
