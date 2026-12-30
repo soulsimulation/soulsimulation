@@ -652,7 +652,7 @@ fn serve_eden(e: &Eden, scene: &str, n: usize, seed: u64, tag: &str) -> Served {
         }
         for (thing, r) in runs {
             b.slots.trip_ends(thing, r.ends.clone());
-            let _ = b.slots.run(thing, r.slot, &r.course, r.stops, &r.own);
+            let _ = b.slots.run(thing, r.slot, &r.course, r.stops);
         }
         for (body, build) in placed {
             b.add_body_built(humanoid(), body, build)?;

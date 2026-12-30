@@ -909,10 +909,10 @@ fn bodies_on(
     let (cabin, r) = lift_place(ground);
     b.add_place(cabin)?;
     b.slots.trip_ends(lift(), r.ends.clone());
-    b.slots.run(lift(), r.slot, &r.course, r.stops, &r.own)?;
+    b.slots.run(lift(), r.slot, &r.course, r.stops)?;
     for (p, r) in wheel_places(ground) {
         b.add_place(p)?;
-        b.slots.run(wheel(), r.slot, &r.course, r.stops, &r.own)?;
+        b.slots.run(wheel(), r.slot, &r.course, r.stops)?;
     }
     Ok(b)
 }
@@ -4236,11 +4236,15 @@ fn under_way(r: &Replica) -> Option<Value> {
 fn n14_lift_fixture_refuses_before_start_and_admits_at_its_actual_stop() {
     let b = bodies().expect("the fixture's bodies");
     assert_eq!(
-        b.slots.boardable_seat(lift(), -1).unwrap_err().refusal.name,
+        b.slots
+            .boardable_seat(lift(), None, -1)
+            .unwrap_err()
+            .refusal
+            .name,
         "boarding-frame-away"
     );
     b.slots
-        .boardable_seat(lift(), 0)
+        .boardable_seat(lift(), None, 0)
         .expect("the fixture starts at its actual low stop at simulation time zero");
 }
 
@@ -4300,8 +4304,9 @@ fn n14_act(
 /// under way. The rider is carried in its seat while the cabin is between stops (a rise is refused `boarding-frame-away`
 /// and it stays in the slot), and gets off at the far stop, on its feet at that stop's stand point, 4 m from where it
 /// got on: never set down mid-way, never left aloft. The trip ended at that stop (`under_way` back to false), so the
-/// lift is never stuck under way: while the cabin is away a board is refused before any walk, saying when it is back,
-/// and once it is back the Soul boards it again.
+/// lift is never stuck under way: while the cabin is away from that far stop a board is refused before any walk, and the
+/// Soul is never walked to the other stop, where it stands meanwhile (#12107); once it is back the Soul boards it there
+/// again, and gets off where it first got on.
 #[test]
 fn n14_a_soul_rides_a_cabin_gets_off_at_the_far_stop_and_boards_again_through_the_gateway() {
     let run = lockstep();
@@ -4401,14 +4406,28 @@ fn n14_a_soul_rides_a_cabin_gets_off_at_the_far_stop_and_boards_again_through_th
         p,
         "not walked toward a cabin that is away"
     );
-    // Back at its stop: the Soul boards it again.
+    // It stands at the first stop, 4 m off (24 s to 32 s): the Soul is by the far one, and stays there.
     at(24_500);
-    let again = n14_act(&run, &mut a, "test:board", 31_500);
+    let other = n14_act(&run, &mut a, "test:board", 24_700);
+    assert_eq!(other, Err("boarding-frame-away".to_owned()));
+    // Back at the far stop (36 s, for 8 s): the Soul boards it there.
+    at(36_500);
+    let again = n14_act(&run, &mut a, "test:board", 43_500);
     println!("N14 board again: {again:?} {:?} into the lap", into());
     again.expect("boards again once the cabin is back");
     let r = run.replay();
     assert_eq!(parent(&r, w1()), (Some(lift()), Some(1)), "aboard again");
     assert_eq!(under_way(&r), Some(Value::Uint(1)), "set off again");
+    // And down (48 s): off by the first stop's stand point.
+    at(48_500);
+    n14_act(&run, &mut a, "test:get_off", 52_000).expect("gets off where it first got on");
+    at(52_500);
+    let r = run.replay();
+    let t = r.tree();
+    let p = t.node(t.handle(w1()).unwrap()).unwrap().place().unwrap();
+    let z = p.position.z - lift_at().z;
+    println!("N14 back at {:?}, {z} µm from the lift", p.position);
+    assert!((-2_000_000..0).contains(&z), "by the first stop: {z} µm");
     run.stop();
 }
 

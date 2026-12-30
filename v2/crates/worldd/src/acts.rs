@@ -6998,7 +6998,7 @@ fn other_seat(
             };
             let near = b
                 .slots
-                .place_in(t, s)
+                .place_by(t, s, b.stands_by(body, t))
                 .and_then(|p| p.stand().ok())
                 .zip(me)
                 .map(|(p, m)| d(p.x, m.x) + d(p.z, m.z));
@@ -7375,7 +7375,7 @@ fn fixture_seat<'a>(entry: &'a Json, form: &str) -> Option<&'a str> {
 
 impl Acts {
     /// Whether slot `slot` of `thing` is not `body`'s to pick now, as a form's own pick skips it: held, or another run
-    /// on its way to it (#4575), or its cabin away from its stop (N14). A sit by kind binds by it (#3178).
+    /// on its way to it (#4575), or its cabin away from the stop nearest to it (N14). A sit by kind binds by it (#3178).
     pub(crate) fn seat_reserved(
         &self,
         b: &Bodies,
@@ -7384,7 +7384,8 @@ impl Acts {
         body: Id,
         now: Micros,
     ) -> bool {
-        self.forms.seat_taken(&b.slots, thing, slot, body) || !b.slots.at_own_stop(thing, slot, now)
+        self.forms.seat_taken(&b.slots, thing, slot, body)
+            || !(b.slots).at_stop(thing, slot, b.stands_by(body, thing), now)
     }
 
     /// Whether `id` is kept from the Soul of `body`: the one hiding rule every act asks ([`hidden_from`],
@@ -8452,8 +8453,12 @@ impl Acts {
                 // fixed for its whole walk ([`aim_places`]), so a walk ends where its body will stand and is handed in
                 // there (`Slots` takes the free place nearest it).
                 let mut shared: BTreeMap<(Id, u64), Vec<(Id, usize)>> = BTreeMap::new();
+                // (to a place that moves with its cabin, at the stop its walker is by: #12107)
+                let place = |body: Id, node: Id, slot: u64| {
+                    b.slots.place_by(node, slot, b.stands_by(body, node))
+                };
                 for (body, (step, node, slot, standing)) in self.forms.seat_walks() {
-                    let Some(p) = b.slots.place_in(node, slot) else {
+                    let Some(p) = place(body, node, slot) else {
                         continue;
                     };
                     if standing && p.most() > 1 {
@@ -8466,15 +8471,13 @@ impl Acts {
                 let walking: BTreeSet<(Id, usize)> = shared.values().flatten().copied().collect();
                 self.aims.retain(|w, _| walking.contains(w));
                 for ((node, slot), walkers) in shared {
-                    let (Some(p), free) = (
-                        b.slots.place_in(node, slot),
-                        b.slots.free_places(node, slot),
-                    ) else {
-                        continue;
-                    };
-                    let Ok(stand) = p.walk_end() else {
-                        continue;
-                    };
+                    let free = b.slots.free_places(node, slot);
+                    let ends: BTreeMap<Id, (&sim::slots::PlaceAt, Vec3)> = (walkers.iter())
+                        .filter_map(|(body, _)| {
+                            let p = place(*body, node, slot)?;
+                            Some((*body, (p, p.walk_end().ok()?)))
+                        })
+                        .collect();
                     // a place another body stands on (not held: one stepping off, a passer-by) is given to no new walker,
                     // nor one that would not take it by the hand-in's rule (#8492, `Slots::takes`): its hand-in there is
                     // refused `place-no-stand-point`, so it is sent to the next, as the published place classes judge
@@ -8483,6 +8486,9 @@ impl Acts {
                         (&b.runner.controller, &b.town);
                     // the cheap look at who stands there first, then the entry rule
                     let skip = |k: u32, walker: Id| {
+                        let Some(&(p, stand)) = ends.get(&walker) else {
+                            return true;
+                        };
                         p.facing.rotate(p.spot(k)).is_ok_and(|d| {
                             near.bodies_within(
                                 p.floor,
@@ -8504,7 +8510,9 @@ impl Acts {
                     };
                     let aimed = aim_places(&mut self.aims, (node, slot), &walkers, &free, &skip);
                     for ((body, step), k) in aimed {
-                        if let Ok(end) = p.walk_end_of(k, sim::controller::Stance::Stand) {
+                        if let Some(&(p, _)) = ends.get(&body)
+                            && let Ok(end) = p.walk_end_of(k, sim::controller::Stance::Stand)
+                        {
                             sit_walks.insert(body, (step, p.floor, end, None));
                         }
                     }
@@ -9022,11 +9030,12 @@ impl Acts {
                         let pace = b.paces().walk();
                         (b.slots).free_soonest(&b.runner.controller, body, *node, pace, now, &taken)
                     };
+                    let stands = b.stands_by(body, *node);
                     let free = held.or_else(soonest).or_else(|| {
                         b.slots
                             .free_unless(&b.runner.controller, body, *node, &|s| {
                                 forms.seat_taken(&b.slots, *node, s, body)
-                                    || !b.slots.at_own_stop(*node, s, now)
+                                    || !b.slots.at_stop(*node, s, stands, now)
                                     || unlisted(s)
                             })
                     });
@@ -9052,8 +9061,9 @@ impl Acts {
                         .slots
                         .free_unless(&b.runner.controller, body, *node, &taken);
                     free.and_then(|_| {
+                        let stands = b.stands_by(body, *node);
                         b.slots
-                            .boardable_seat_unless(*node, now, Some(body), &taken)
+                            .boardable_seat_unless(*node, stands, now, Some(body), &taken)
                             .err()
                     })
                 });
@@ -9746,8 +9756,9 @@ impl Acts {
             if sits
                 && let Some(Err(e)) = bodies.as_deref().filter(|b| !comes(b)).map(|b| {
                     let taken = |s| self.forms.seat_taken(&b.slots, *node, s, body);
+                    let stands = b.stands_by(body, *node);
                     b.slots
-                        .boardable_seat_unless(*node, now, Some(body), &taken)
+                        .boardable_seat_unless(*node, stands, now, Some(body), &taken)
                 })
             {
                 if first.is_none() {

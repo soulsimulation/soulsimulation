@@ -2110,7 +2110,6 @@ impl Slots {
         slot: u64,
         course: &crate::courses::Course,
         stops: Vec<(usize, PlaceAt)>,
-        own: &std::collections::BTreeSet<usize>,
     ) -> R<()> {
         let table = course.load()?;
         self.runs.insert(
@@ -2119,7 +2118,6 @@ impl Slots {
                 course: course.clone(),
                 table,
                 stops: stops.into_iter().collect(),
-                own: own.clone(),
             },
         );
         self.runs_changed.insert(thing);
@@ -2232,7 +2230,7 @@ impl Slots {
         let to_stand = crate::links::boarding::CROSSING;
         let r = (self.leavable(key.0, now).err())
             .or_else(|| self.at_rest(key.0).err())
-            .or_else(|| self.stop_now(seat_of(key), now, to_stand).err())?;
+            .or_else(|| self.stop_now(seat_of(key), None, now, to_stand).err())?;
         Some(match r.detail.contains("next: ") {
             true => r.detail,
             false => format!("{}; next: rise there, then ask again", r.detail),
@@ -2258,23 +2256,29 @@ impl Slots {
     }
 
     /// The place `key` as it stands now: `None` when it does not move (its place is its registered one); the place at
-    /// the stop it stands at with `left` of the stop to spare, and whether that stop is its own (where it is boarded);
-    /// else `boarding-frame-away`, saying when it is next back at its own stop.
-    fn stop_now(&self, key: Key, now: Micros, left: Micros) -> R<Option<(&PlaceAt, bool)>> {
+    /// the stop it stands at with `left` of the stop to spare, and whether that stop is where one who stands at `from`
+    /// gets on ([`Run::stops_by`]); else `boarding-frame-away`, saying when it is next back there.
+    fn stop_now(
+        &self,
+        key: Key,
+        from: Option<Vec3>,
+        now: Micros,
+        left: Micros,
+    ) -> R<Option<(&PlaceAt, bool)>> {
         let Some(r) = self.runs.get(&key) else {
             return Ok(None);
         };
         let now = self.judged(now);
         match r.table.stopped(now) {
             Ok(Some(s)) if s.left >= left => match r.stops.get(&s.station) {
-                Some(p) => Ok(Some((p, r.own.contains(&s.station)))),
+                Some(p) => Ok(Some((p, r.stops_by(from).any(|i| i == s.station)))),
                 None => refuse(
                     "boarding-frame-away",
                     format!(
                         "{} slot {}: it stands aloft{}",
                         show(key.0),
                         key.1,
-                        back(r, now)
+                        back(r, from, now)
                     ),
                 ),
             },
@@ -2284,17 +2288,18 @@ impl Slots {
                     "{} slot {}: it is between stops{}",
                     show(key.0),
                     key.1,
-                    back(r, now)
+                    back(r, from, now)
                 ),
             ),
         }
     }
 
-    /// Whether the slot `slot` of `thing` can be boarded at `now`: it does not move, or it stands at its own stop with a
-    /// crossing's time of it left (N14). The free-slot choice skips one that cannot.
-    pub fn at_own_stop(&self, thing: Id, slot: u64, now: Micros) -> bool {
+    /// Whether one who stands at `from` (its floor's frame, µm; `None`: anybody, at any of its stops) can board the slot
+    /// `slot` of `thing` at `now`: it does not move, or it stands at the stop nearest to them with a crossing's time of it
+    /// left (N14, #12107). The free-slot choice skips one that cannot be.
+    pub fn at_stop(&self, thing: Id, slot: u64, from: Option<Vec3>, now: Micros) -> bool {
         matches!(
-            self.stop_now((thing, slot), now, crate::links::boarding::CROSSING),
+            self.stop_now((thing, slot), from, now, crate::links::boarding::CROSSING),
             Ok(None | Some((_, true)))
         )
     }
@@ -2429,6 +2434,22 @@ impl Slots {
         }))
     }
 
+    /// The place of slot `slot` of `thing` where one who stands at `from` (its floor's frame, µm) gets into it: for one
+    /// that moves with its cabin the place at the stop nearest to them ([`Run::stops_by`], #12107), its registered place
+    /// for every other and for a `from` nobody knows. A walk to it ends there.
+    pub fn place_by(&self, thing: Id, slot: u64, from: Option<Vec3>) -> Option<&PlaceAt> {
+        let run = from.and(self.runs.get(&(thing, slot)));
+        run.and_then(|r| r.stops.get(&r.stops_by(from).next()?))
+            .or_else(|| self.place_in(thing, slot))
+    }
+
+    /// Where `body` stands, for [`Slots::place_by`] of `thing`: `None` off the floor its places are on, where a caller
+    /// that knows the world's frames says it.
+    pub fn asks_by(&self, c: &Controller, body: Id, thing: Id) -> Option<Vec3> {
+        let (b, floor) = (c.body(body)?, self.place(thing)?.floor);
+        (crate::walk::node_of(b) == floor).then_some(b.pose.position)
+    }
+
     /// Whether `thing` goes from stop to stop ([`Slots::calls`]): one asks for it from a stop ([`Slots::boardable_from`]).
     pub fn has_stops(&self, thing: Id) -> bool {
         self.calling.contains_key(&thing)
@@ -2465,25 +2486,32 @@ impl Slots {
         self.at_home(thing, now, 0)
     }
 
-    /// `boarding-frame-away` unless a seat of `thing` that moves with its cabin (N14) stands at its own stop at `now`
-    /// with a crossing's time of it left (a thing with none is not asked): asked before a form that sits walks a body to
-    /// it, so nobody is walked to a cabin that is away. The refusal says when the next with a free place is back at its
-    /// stop, world µs, so a client can time itself, and its next step is the wait until then (#9480).
-    pub fn boardable_seat(&self, thing: Id, now: Micros) -> Result<(), Told> {
-        self.boardable_seat_unless(thing, now, None, &|_| false)
+    /// `boarding-frame-away` unless a seat of `thing` that moves with its cabin (N14) stands at `now` at the stop nearest
+    /// to `from` ([`Slots::at_stop`]) with a crossing's time of it left (a thing with none is not asked): asked before a
+    /// form that sits walks a body to it, so nobody is walked to a cabin that is away. The refusal says when the next with
+    /// a free place is back at that stop, world µs, so a client can time itself, and its next step is the wait until then
+    /// (#9480).
+    pub fn boardable_seat(&self, thing: Id, from: Option<Vec3>, now: Micros) -> Result<(), Told> {
+        self.boardable_seat_unless(thing, from, now, None, &|_| false)
     }
 
-    /// When the cabin of `thing` that slot `slot` moves with next stands at its own stop from `from` on, with a crossing's
-    /// time of it left, if it does within [`PLATFORM_WAIT`]: who is there by then waits for it (#11813). Only on a ride
-    /// whose cabins come to the platform one after another (a big wheel): one that stands with all its seats at once and
-    /// then goes with all of them is asked for again when it stands.
-    pub fn cabin_comes(&self, thing: Id, slot: u64, from: Micros) -> Option<Micros> {
-        let from = self.judged(from);
-        let of = |r: &Run| next_own(r, from, crate::links::boarding::CROSSING);
+    /// When the cabin of `thing` that slot `slot` moves with next stands at the stop nearest to `from`
+    /// ([`Slots::at_stop`]), `now` or later, with a crossing's time of it left, if it does within [`PLATFORM_WAIT`]: who is
+    /// there by then waits for it (#11813). Only on a ride whose cabins come to the platform one after another (a big
+    /// wheel): one that stands with all its seats at once and then goes with all of them is asked for again when it stands.
+    pub fn cabin_comes(
+        &self,
+        thing: Id,
+        slot: u64,
+        from: Option<Vec3>,
+        now: Micros,
+    ) -> Option<Micros> {
+        let now = self.judged(now);
+        let of = |r: &Run| next_here(r, from, now, crate::links::boarding::CROSSING);
         let comes = of(self.runs.get(&(thing, slot))?)?;
         let one_by_one =
             (self.runs.range((thing, 0)..=(thing, u64::MAX))).any(|(_, r)| of(r) != Some(comes));
-        (one_by_one && comes.saturating_sub(from) <= PLATFORM_WAIT).then_some(comes)
+        (one_by_one && comes.saturating_sub(now) <= PLATFORM_WAIT).then_some(comes)
     }
 
     /// When `body`, walking at `pace` µm a second from where it is now, is by the stand point of the seat `at`: the
@@ -2497,7 +2525,8 @@ impl Slots {
         now: Micros,
     ) -> Option<Micros> {
         let from = c.body(body)?.pose.position;
-        let stand = self.places.get(&at)?.stand().ok()?;
+        let stand = self.place_by(at.0, at.1, self.asks_by(c, body, at.0))?;
+        let stand = stand.stand().ok()?;
         let d = [stand.x - from.x, stand.z - from.z].map(i128::from);
         let far = (d[0] * d[0] + d[1] * d[1]).isqrt();
         let takes = far * 1_250_000 / i128::from(pace.max(1));
@@ -2514,8 +2543,10 @@ impl Slots {
         pace: i64,
         now: Micros,
     ) -> bool {
-        (self.by_its_stand(c, body, (thing, slot), pace, now))
-            .is_some_and(|there| self.cabin_comes(thing, slot, there).is_some())
+        (self.by_its_stand(c, body, (thing, slot), pace, now)).is_some_and(|there| {
+            self.cabin_comes(thing, slot, self.asks_by(c, body, thing), there)
+                .is_some()
+        })
     }
 
     /// Of the places of `thing` that come to the platform one after another, the free one `body` waits for least once it
@@ -2531,13 +2562,18 @@ impl Slots {
         now: Micros,
         taken: &dyn Fn(u64) -> bool,
     ) -> Option<u64> {
+        let from = self.asks_by(c, body, thing);
         (self.runs.range((thing, 0)..=(thing, u64::MAX)))
             .filter(|(key, _)| self.free_spot(**key).is_some() && !taken(key.1))
             .filter(|(key, _)| !self.by_name.contains_key(*key))
             .filter_map(|(key, r)| {
                 let there = self.by_its_stand(c, body, *key, pace, now)?;
-                let comes = self.cabin_comes(thing, key.1, there)?;
-                Some((comes, std::cmp::Reverse(boards_until(r, comes)), key.1))
+                let comes = self.cabin_comes(thing, key.1, from, there)?;
+                Some((
+                    comes,
+                    std::cmp::Reverse(boards_until(r, from, comes)),
+                    key.1,
+                ))
             })
             .min()
             .map(|(.., slot)| slot)
@@ -2548,24 +2584,26 @@ impl Slots {
     pub fn boardable_seat_unless(
         &self,
         thing: Id,
+        from: Option<Vec3>,
         now: Micros,
         body: Option<Id>,
         taken: &dyn Fn(u64) -> bool,
     ) -> Result<(), Told> {
-        match self.cabins_away(thing, now, body, taken) {
+        match self.cabins_away(thing, from, now, body, taken) {
             None => Ok(()),
             Some((words, wait)) => Err(wait_told("boarding-frame-away", words, wait)),
         }
     }
 
-    /// That no cabin of `thing` can be boarded at `now`, in words, and in how many whole seconds the next with a free
-    /// place can, when one comes back; `None` while a cabin stands at its stop, full or not, or when none of its seats
-    /// moves with a cabin. A cabin whose places are all held, or `taken`, is passed over: a wait for it would end in no
+    /// That no cabin of `thing` can be boarded at `now` where one at `from` gets on, in words, and in how many whole
+    /// seconds the next with a free place can, when one comes back; `None` while a cabin stands there, full or not, or when
+    /// none of its seats moves with a cabin. A cabin whose places are all held, or `taken`, is passed over: a wait for it would end in no
     /// place (#9480). Not so the one `body` itself has a place in: its own place is free to it. With no place free in
     /// any that comes back, the words say that, and no wait.
     fn cabins_away(
         &self,
         thing: Id,
+        from: Option<Vec3>,
         now: Micros,
         body: Option<Id>,
         taken: &dyn Fn(u64) -> bool,
@@ -2577,10 +2615,10 @@ impl Slots {
         let (mut any, mut full) = (false, false);
         for ((_, slot), r) in self.runs.range((thing, 0)..=(thing, u64::MAX)) {
             any = true;
-            match next_own(r, now, crate::links::boarding::CROSSING) {
-                Some(from) if from <= now => return None,
+            match next_here(r, from, now, crate::links::boarding::CROSSING) {
+                Some(at) if at <= now => return None,
                 Some(_) if no_place(*slot) => full = true,
-                Some(from) => back = Some(back.map_or(from, |b| b.min(from))),
+                Some(at) => back = Some(back.map_or(at, |b| b.min(at))),
                 None => {}
             }
         }
@@ -3497,8 +3535,9 @@ impl Slots {
 
     /// Where `body` stands to be handed standing into the seat of `thing` in `slot` when it has several places (#5883):
     /// the stand point of the free place it would take ([`Slots::take`]: the one nearest it), the seat's stand point
-    /// moved by that place's offset, as a walk to it aims. None for a seat of one place, or with no place free. On
-    /// `floors`, as the hand-in picks ([`Slots::takes`], #8492).
+    /// moved by that place's offset, as a walk to it aims; for one that moves with its cabin, at the stop `body` is by
+    /// ([`Slots::place_by`], #12107). None for a seat of one place, or with no place free. On `floors`, as the hand-in
+    /// picks ([`Slots::takes`], #8492).
     pub fn place_stand(
         &self,
         c: &Controller,
@@ -3507,7 +3546,9 @@ impl Slots {
         thing: Id,
         slot: u64,
     ) -> Option<Vec3> {
-        let at = self.places.get(&(thing, slot)).filter(|p| p.most() > 1)?;
+        let at = self
+            .place_by(thing, slot, self.asks_by(c, body, thing))
+            .filter(|p| p.most() > 1)?;
         let ok = self.taking(c, floors, at, Stance::Stand, body);
         spot_stand(at, self.nearest_free_spot((thing, slot), at, c, body, &ok)?)
     }
@@ -3526,17 +3567,14 @@ impl Slots {
     }
 
     /// The stand point of the place `body` holds standing in a seat of several places (#5883): the seat's stand point
-    /// moved by its place's offset, where it was handed in and where its hand-off and rise are measured. None for a
-    /// body seated, lying, in a seat of one place or in none.
-    pub fn held_stand(&self, body: Id) -> Option<Vec3> {
+    /// moved by its place's offset, where it was handed in ([`Slots::held_from`]) and where its hand-off and rise are
+    /// measured. None for a body seated, lying, in a seat of one place or in none.
+    pub fn held_stand(&self, c: &Controller, body: Id) -> Option<Vec3> {
         let key = self.by_body.get(&body)?;
         if self.held.get(key)?.stance != Stance::Stand {
             return None;
         }
-        spot_stand(
-            self.places.get(&(key.0, key.1)).filter(|p| p.most() > 1)?,
-            key.2,
-        )
+        spot_stand(self.held_from(c, body).filter(|p| p.most() > 1)?, key.2)
     }
 
     /// The free slot of `thing` whose stand point is nearest where `body` stands (x and z), ties by slot number: the
@@ -3670,6 +3708,16 @@ impl Slots {
         self.places.get(&seat_of(*self.by_body.get(&body)?))
     }
 
+    /// The seat `body` holds, as its way into it is measured: for one that moves with its cabin at the stop where the body
+    /// gets on ([`Slots::place_by`], #12107), told by where it stood as the world began to glide it in.
+    pub fn held_from(&self, c: &Controller, body: Id) -> Option<&PlaceAt> {
+        let p = self.held_place(body)?;
+        let from = self
+            .sit_from(body)
+            .or_else(|| self.asks_by(c, body, p.thing));
+        self.place_by(p.thing, p.place.slot, from)
+    }
+
     /// Releases the seat `body` holds (a retirement, K10 #2673): the seat's thing, and the sit or rise under way.
     pub fn release_body(&mut self, body: Id) -> Option<(Id, Option<Instance>)> {
         let key = self.by_body.remove(&body)?;
@@ -3740,19 +3788,20 @@ impl Slots {
     ) -> R<Instance> {
         self.at_home(r.thing, now, crate::links::boarding::CROSSING)?;
         self.at_rest(r.thing)?;
+        let stands = self.asks_by(c, r.body, r.thing);
         let slot = match r.slot {
             Some(s) => s,
-            // A slot that moves with its cabin and stands away from its own stop is not free to take now (N14).
-            None => match self
-                .free_unless(c, r.body, r.thing, &|s| !self.at_own_stop(r.thing, s, now))
-            {
+            // A slot whose cabin is not where the body gets on is not free to take now (N14).
+            None => match self.free_unless(c, r.body, r.thing, &|s| {
+                !self.at_stop(r.thing, s, stands, now)
+            }) {
                 Some(s) => s,
                 None if self.place(r.thing).is_none() => return Err(place_unknown(r.thing, None)),
                 // A slot is free but its cabin is away: say when the next is back.
                 None if self.free(c, r.body, r.thing).is_some() => {
                     // A sit under way answers in words alone.
                     if let Some((words, _)) =
-                        self.cabins_away(r.thing, now, Some(r.body), &|_| false)
+                        self.cabins_away(r.thing, stands, now, Some(r.body), &|_| false)
                     {
                         return refuse("boarding-frame-away", words);
                     }
@@ -3787,9 +3836,9 @@ impl Slots {
         // A body handed in standing into a slot of several places takes the free one nearest it (#5883), the place its
         // walk aimed at; every other the lowest free place, as before. #8492: of the places that take it
         // ([`Slots::takes`]), as its walk was aimed; where none does, the place it would have taken, refused below.
-        // Judged where the seat stands now: a slot that moves with its cabin at its own stop, as `can_rise` judges it
-        // below (its refusals by name come there, after `place-taken`).
-        let here = match self.stop_now(key, now, crate::links::boarding::CROSSING) {
+        // Judged where the seat stands now: a slot that moves with its cabin at the stop where the body gets on, as
+        // `can_rise` judges it below (its refusals by name come there, after `place-taken`).
+        let here = match self.stop_now(key, stands, now, crate::links::boarding::CROSSING) {
             Ok(Some((p, true))) => p,
             _ => at,
         };
@@ -3840,18 +3889,20 @@ impl Slots {
             }
             None => None,
         };
-        // A slot that moves with its cabin is boarded where it stands at its own stop, where the body was walked to, and
-        // measured there (N14); at another stop it is left only.
-        let at = match self.stop_now(key, now, crate::links::boarding::CROSSING)? {
+        // A slot that moves with its cabin is boarded where it stands at the stop nearest to the body, where that was
+        // walked to, and measured there (N14, #12107).
+        let at = match self.stop_now(key, stands, now, crate::links::boarding::CROSSING)? {
             Some((_, false)) => {
                 return refuse(
                     "boarding-frame-away",
                     format!(
                         "{} slot {slot}: its cabin stands at another stop{}",
                         show(r.thing),
-                        self.runs
-                            .get(&key)
-                            .map_or(String::new(), |run| back(run, self.judged(now)))
+                        self.runs.get(&key).map_or(String::new(), |run| back(
+                            run,
+                            stands,
+                            self.judged(now)
+                        ))
                     ),
                 );
             }
@@ -3950,7 +4001,7 @@ impl Slots {
         if let Some(run) = self.runs.get(&key) {
             let (from, way) = (self.judged(now), mv.phases.first().map_or(0, |p| p.length));
             let way = way.max(crate::links::boarding::CROSSING);
-            if let Some(t) = next_own(run, from, way).filter(|t| *t > from) {
+            if let Some(t) = next_here(run, stands, from, way).filter(|t| *t > from) {
                 let s = secs_until(t, from);
                 let words = format!(
                     "{} slot {slot}: it leaves its stop before you are in it; back at its stop in {s} s",
@@ -4371,7 +4422,7 @@ impl Slots {
         self.at_rest(key.0)?;
         // From a seat that moves with its cabin, only at a stop, with time to stand up before it leaves (N14).
         let stop = self
-            .stop_now(seat_of(key), now, crate::links::boarding::CROSSING)?
+            .stop_now(seat_of(key), None, now, crate::links::boarding::CROSSING)?
             .map(|(p, _)| p.clone());
         // A body moving across the stand point holds the rise in place, seated (P4e R2, main 28 Nov): refused
         // `place-way-crossing`, which the caller holds and asks again the next tick. A still one there is the step
@@ -5426,7 +5477,7 @@ impl Slots {
         }
         // A seat away from a stop carries its rider on (N14); at a stop the body is set down at that stop's stand point.
         let stop = self
-            .stop_now(seat_of(key), now, 0)
+            .stop_now(seat_of(key), None, now, 0)
             .ok()?
             .map(|(p, _)| p.clone());
         let at = stop.as_ref().unwrap_or(at);
@@ -5469,7 +5520,7 @@ impl Slots {
             self.held.get(&key).copied()?,
             match self.rising.get(&key) {
                 Some(p) => p.clone(),
-                None => self.places.get(&seat_of(key))?.clone(),
+                None => self.held_from(c, t.node)?.clone(),
             },
         );
         let instance = match hold.state {
@@ -6225,28 +6276,52 @@ impl Slots {
     }
 }
 
-/// One slot's run (N14): its course in the thing's frame, loaded; the place at each station where riders get on and
-/// off; and the stations where it is boarded (its own stop).
+/// One slot's run (N14): its course in the thing's frame, loaded; and the place at each station where riders get on and
+/// off.
 #[derive(Clone, Debug)]
 struct Run {
     course: crate::courses::Course,
     table: crate::courses::Table,
     stops: BTreeMap<usize, PlaceAt>,
-    own: std::collections::BTreeSet<usize>,
 }
 
-/// When run `r` next stands at one of its own stops with `left` of it to spare: `now` when it does now.
-fn next_own(r: &Run, now: Micros, left: Micros) -> Option<Micros> {
-    next_stand(r, now, left).map(|(from, _)| from)
+impl Run {
+    /// The stops where one who stands at `from` (their floor's frame, µm) gets on: those whose stand point, at its
+    /// floor's height ([`PlaceAt::walk_end`]: a lift stops above itself), is nearest to it, ties by the course's order;
+    /// every stop for a `from` nobody knows (#12107).
+    fn stops_by(&self, from: Option<Vec3>) -> impl Iterator<Item = usize> + '_ {
+        let near = from.and_then(|from| {
+            (self.stops.values())
+                .filter_map(|p| p.walk_end().ok())
+                .min_by_key(|s| off(*s, from))
+        });
+        // (round a ring the stand point is one, to the rounding of its turn)
+        let at = move |p: &PlaceAt| match near {
+            Some(n) => p.walk_end().is_ok_and(|s| off(s, n) <= 100),
+            None => true,
+        };
+        (self.stops.iter()).filter_map(move |(i, p)| at(p).then_some(*i))
+    }
 }
 
-/// [`next_own`], and until when it stands there.
-fn next_stand(r: &Run, now: Micros, left: Micros) -> Option<(Micros, Micros)> {
-    r.own
-        .iter()
+/// The square of the distance from `a` to `b`, µm².
+fn off(a: Vec3, b: Vec3) -> i128 {
+    let d = |u: i64, v: i64| i128::from(u - v) * i128::from(u - v);
+    d(a.x, b.x) + d(a.y, b.y) + d(a.z, b.z)
+}
+
+/// When run `r` next stands with `left` of its stop to spare where one at `from` gets on ([`Run::stops_by`]): `now` when
+/// it does now.
+fn next_here(r: &Run, from: Option<Vec3>, now: Micros, left: Micros) -> Option<Micros> {
+    next_stand(r, from, now, left).map(|(at, _)| at)
+}
+
+/// [`next_here`], and until when it stands there.
+fn next_stand(r: &Run, from: Option<Vec3>, now: Micros, left: Micros) -> Option<(Micros, Micros)> {
+    r.stops_by(from)
         .filter_map(|station| {
             r.table
-                .next(now, Some(*station), 2)
+                .next(now, Some(station), 2)
                 .into_iter()
                 .map(|stop| (stop.arrives.max(now), stop.leaves))
                 .find(|(from, leaves)| leaves.saturating_sub(*from) >= left)
@@ -6254,13 +6329,13 @@ fn next_stand(r: &Run, now: Micros, left: Micros) -> Option<(Micros, Micros)> {
         .min()
 }
 
-/// Until when run `r`, at one of its own stops at `now`, can be boarded: over the next of them too, where it goes from one
-/// straight to another (the two gondolas a big wheel has at its platform).
-fn boards_until(r: &Run, now: Micros) -> Micros {
+/// Until when run `r`, standing at `now` where one at `from` gets on, can be boarded there: over the next such stop too,
+/// where it goes from one straight to another (the two gondolas a big wheel has at its platform).
+fn boards_until(r: &Run, from: Option<Vec3>, now: Micros) -> Micros {
     use crate::links::boarding::CROSSING;
     let mut until = now;
-    for _ in &r.own {
-        match next_stand(r, until, CROSSING) {
+    for _ in &r.stops {
+        match next_stand(r, from, until, CROSSING) {
             Some((from, leaves)) if from.saturating_sub(until) <= 5 * CROSSING => until = leaves,
             _ => break,
         }
@@ -6361,10 +6436,11 @@ fn held(t: &crate::courses::Table) -> bool {
 /// What is said then of the times of its next stops.
 const HELD: &str = " at the soonest: it stands now for somebody or something, and is later by as long as that lasts";
 
-/// The words a refusal adds for a run away from its own stop: in how many seconds it is back there, the words a Soul waits
-/// by (#8184). Never the world's clock itself: nobody who reads a refusal can tell the time by it (#11937).
-fn back(r: &Run, now: Micros) -> String {
-    next_own(r, now, crate::links::boarding::CROSSING).map_or(String::new(), |t| {
+/// The words a refusal adds for a run away from the stop where one at `from` gets on: in how many seconds it is back
+/// there, the words a Soul waits by (#8184). Never the world's clock itself: nobody who reads a refusal can tell the time
+/// by it (#11937).
+fn back(r: &Run, from: Option<Vec3>, now: Micros) -> String {
+    next_here(r, from, now, crate::links::boarding::CROSSING).map_or(String::new(), |t| {
         format!("; back at its stop in {} s", secs_until(t, now))
     })
 }

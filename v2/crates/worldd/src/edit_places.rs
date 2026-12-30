@@ -1831,7 +1831,7 @@ impl Projection {
                         (i, p)
                     })
                     .collect();
-                slots.run(thing, r.slot, &r.course, stops, &r.own)?;
+                slots.run(thing, r.slot, &r.course, stops)?;
             }
         }
         for (named, course) in self.4 {
@@ -2629,10 +2629,10 @@ mod tests {
             .unwrap();
         assert_eq!(slots.runs_changed(), BTreeSet::from([lift]));
         assert!(slots.runs(lift, 1), "it still moves after the move");
-        assert!(slots.at_own_stop(lift, 1, 0), "boarded at its stop");
+        assert!(slots.at_stop(lift, 1, None, 0), "boarded at its stop");
         let away = sim::courses::rides::SEAT_STOP + 1_000_000;
-        assert!(!slots.at_own_stop(lift, 1, away), "not between stops");
-        assert!(slots.boardable_seat(lift, away).is_err());
+        assert!(!slots.at_stop(lift, 1, None, away), "not between stops");
+        assert!(slots.boardable_seat(lift, None, away).is_err());
         // Its trip still ends at the next stop: never stuck under way.
         assert!(slots.trip_ended(away).is_empty());
         let far = sim::courses::rides::SEAT_STOP + 40_000_000;
