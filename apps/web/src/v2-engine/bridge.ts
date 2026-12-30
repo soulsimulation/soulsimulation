@@ -205,7 +205,7 @@ type Mat = { p: [number, number, number]; q: [number, number, number, number] };
 /** The ways onto a seat and from it (seat-ways.ts), fetched when somebody first sits down or gets up. */
 let ways: typeof import('./seat-ways.ts') | undefined, waysAsked: Promise<void> | undefined;
 export const waysReady = (): Promise<void> => waysAsked ??= loadAlone(() => import('./seat-ways.ts')).then((m) => { ways = m; }, () => { waysAsked = undefined; });
-/** #11834: the turns of a rally (rally-turns.ts), fetched when a world tells of a kind that counts its strokes. */
+/** #11834: the turns of a rally (rally-turns.ts), fetched when a world tells of a kind that counts its strokes, or somebody stands at such a thing. */
 let rallies: typeof import('./rally-turns.ts') | undefined, ralliesAsked: Promise<void> | undefined;
 export const ralliesReady = (): Promise<void> => ralliesAsked ??= loadAlone(() => import('./rally-turns.ts')).then((m) => { rallies = m; }, () => { ralliesAsked = undefined; });
 const samePlace = (a: NodeRec, b: NodeRec) => a.parent === b.parent && a.slot === b.slot && a.pos.every((v, i) => v === b.pos[i]);
@@ -600,6 +600,7 @@ export class V2Bridge {
       const as = own && groundPosture(n.slot, own.placed === undefined ? says : undefined);
       if (own && as !== undefined && own.onGround?.at(-1)?.as !== as) inTime(own.onGround ??= [], { at: observedAt, as });
     }
+    if (!ralliesAsked && this.atACourt()) void ralliesReady();
     rallies?.observeExchanges({ nodes: this.nodes, entries: this.kindEntryBytes, tracks: this.tracks, world: (id) => this.world(id) }, observedAt);
     // All records/body tracks must exist before deriving ownership: transfers are one observation, independent of
     // input order. Live nodes are observed at the part's end; n.at only dates motion, never contents changes.
@@ -697,6 +698,19 @@ export class V2Bridge {
   /** What a kind's entry says: a creator's definition in the stream, else the content kinds' that the page has. Undefined while the page has none
    *  (the content kinds can come after the first take, #8653: it is asked again till then), empty from a malformed one. */
   private entryOf(kind: string): Record<string, any> | undefined { return entrySays(this.kindEntryBytes.get(kind) ?? kindEntry(kind.split('@')[0])); }
+
+  /** #11834: whether a body is in a place of a thing whose kind counts strokes: the content kinds' entries never come from the world. */
+  private atACourt(): boolean {
+    for (const { node, gone } of this.tracks.values()) {
+      const on = gone === null && node?.parent && node.slot !== null ? this.nodes.get(node.parent) : undefined;
+      for (const kind of on ? [on.fields?.[27], on.kind] : []) {
+        if (typeof kind !== 'string' || this.noCourts.has(kind)) continue;
+        const e = this.entryOf(kind); if (e?.state?.strokes) return true; if (e) this.noCourts.add(kind);
+      }
+    }
+    return false;
+  }
+  private readonly noCourts = new Set<string>();
 
   /** The points a kind's entry declares, mm in its frame, by name; none from a malformed entry. */
   private pointsOf(kind: string): Map<string, EntryPoint> {
