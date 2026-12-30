@@ -26,27 +26,46 @@ const rows = (n: number, x: number, make: (k: number, at: [number, number, numbe
 const HOUSE = 'souls:cottage';
 /** A town the world was made with, where nobody lives, and a larger camp that creators placed since. */
 const TOWN = rows(8, -400, (k, at) => node(`t.${k}`, HOUSE, at, { origin: `e_town${k}` })), CAMP = rows(12, 0, (k, at) => node(`c.${k}`, HOUSE, at));
+/** Of the saved scene alone: the world has not had it for long. */
+const OLD = 'e_longgone';
 const GROUND = [node('root', 'souls:world', [0, 0, 0], { parent: null }), node('g', 'souls:ground', [0, 0, 0], { tiles: new Map(), farBox: undefined })];
 
 type Order = 'the diff first' | 'the build first';
+/** What the stream says besides: a part, or the whole copy again. */
+type Said = { whole?: true; nodes: object[]; removed?: string[] };
 /** Opens a page on that world: `order` says which came first. `messages`: what the stream says, one after another. */
-async function opens(order: Order, messages: object[][], souls: [number, number][] = [], before = () => {}) {
+async function opens(order: Order, messages: object[][], souls: [number, number][] = [], before = () => {}, saved: { during?: readonly Said[]; after?: readonly Said[] } | null = null) {
   const world = new WorldState(), kinds = new CreatorKinds(), edges = new EdgeLog(), step = wireHands(new CarriedParts(kinds), world, kinds, edges, () => []);
   const reader = new EventTarget(), from = SceneFromStream.of('fixture', world);
   from.watch(kinds.watch(world.watch(reader as never)));
-  messages.forEach((nodes, k) => { const removed: string[] = []; reader.dispatchEvent(new MessageEvent('message', { data: k ? { t: 'part', p: { nodes, removed } } : { t: 'snapshot', s: { nodes, removed } } })); });
+  const says = ({ whole, nodes, removed = [] }: Said) => { reader.dispatchEvent(new MessageEvent('message', { data: whole ? { t: 'snapshot', s: { nodes, removed } } : { t: 'part', p: { nodes, removed } } })); };
+  messages.forEach((nodes, k) => says({ whole: k ? undefined : true, nodes }));
   const layer = new WorldEntityLayer((p) => p), stop = new AbortController(), drawn: string[] = [];
   const own = layer as unknown as Record<string, unknown>, look = () => step(layer as never, 0, 0, [], false);
   Object.assign(own, { draw: (e: { id: string }) => drawn.push(e.id), terrainSteps: () => [], rebuildWater() {}, buildHorizon() {}, prefetchBuildings() {} });
   // (between the model and the build a page may wait for a file: a look at the stream and a frame fall in there, or not)
-  own.farGroundOn = () => { if (order === 'the diff first') layer.applyEdge(look() as never); return false; };
+  own.farGroundOn = () => {
+    if (saved) {   // a scene saved long ago, not the stream's: the layer goes on alone, and it still has a thing that has left the world since
+      own.fromStream = false; const m = own.model as { entities: Map<string, Record<string, unknown>>; insert(e: unknown): void }, e = m.entities.get('e_town0')!; m.insert({ ...e, id: OLD, by: 'someone', p: [-400, 0, 90] });
+      saved.during?.forEach(says);
+    }
+    if (order === 'the diff first') layer.applyEdge(look() as never);
+    return false;
+  };
   before(); let view: readonly number[] | null = null;
   layer.souls = () => souls; layer.travels = () => travels(layer); layer.opensOn = (...a) => { const v = worldArrivalPose(...a); view ??= v.target; return v; };
   try {
     await layer.start(stop.signal);
     const later = look() as { diff: { upserts: unknown[]; removes: unknown[] } }[], at = (own.model as { entities: Map<string, unknown> }).entities.size;
-    layer.applyEdge(later as never); layer.applyEdge(look() as never);
-    return { view: view as readonly number[] | null, after: worldArrivalPose(layer, 1280 / 720).target, drawn, at, later };
+    layer.applyEdge(later as never); let sent: readonly unknown[] = look(); layer.applyEdge(sent as never);
+    // and a minute of looks, five a second as the page asks: each thing taken away or put (again) in it, by its id
+    const model = own.model as { entities: Map<string, unknown> }, had = new Set(model.entities.keys()), flips: string[] = [];
+    saved?.after?.forEach(says);
+    for (let k = 0; k < 300; k++) {
+      const log = look(); for (const d of log.filter((x) => !sent.includes(x)) as typeof later) flips.push(...d.diff.removes as string[], ...(d.diff.upserts as { id: string }[]).map((e) => e.id));
+      sent = log; layer.applyEdge(log as never);
+    }
+    return { view: view as readonly number[] | null, after: worldArrivalPose(layer, 1280 / 720).target, drawn, at, later, flips, had, has: new Set(model.entities.keys()) };
   } finally { stop.abort(); setHandStep(null); setFirstStep(null); }
 }
 
@@ -72,4 +91,32 @@ test('the first build draws each of them once, after what was there, and the nex
 });
 test('a creator\'s kind that cannot be read ends no page: it opens on what it has', async () => {
   const page = await opens('the build first', [world], [], () => setFirstStep(() => { throw new Error('unread'); })); assert.ok(near(page.view, -376)); assert.equal(page.at, TOWN.length, 'and what creators placed comes as a diff');
+});
+
+// A world with a saved scene of its own (Eden): what creators placed is not in that scene, and nobody took it away.
+const camp = CAMP.map((n) => entityId((n as { id: string }).id)), town = TOWN.map((n) => (n as { origin: string }).origin), placedIn = (has: Set<string>) => camp.filter((id) => has.has(id)).length;
+const twice = (ids: readonly string[]) => [...new Set(ids.filter((id, k) => ids.indexOf(id) !== k))];
+test('over a saved scene, what creators placed stays, whichever came first; what left the world long ago goes, once', async () => {
+  for (const order of ORDERS) {
+    const page = await opens(order, [world], [], undefined, {});
+    assert.ok(near(page.view, 24), `${order}: it opens on the camp too, ${page.view}`);
+    assert.equal(placedIn(page.has), 12, order); assert.deepEqual(town.filter((id) => !page.has.has(id)), [], order); assert.ok(!page.has.has(OLD), order); assert.deepEqual(page.flips, [], `${order}: nothing comes or goes in a minute after`);
+  }
+});
+test('a slow line over a saved scene: the camp in a later message, before or after the scene is up', async () => {
+  for (const order of ORDERS) for (const [name, messages, saved] of [['before', [[...GROUND, ...TOWN], CAMP], {}], ['while it comes', [[...GROUND, ...TOWN]], { during: [{ nodes: CAMP }] }], ['after', [[...GROUND, ...TOWN]], { after: [{ nodes: CAMP }] }]] as const) {
+    const page = await opens(order, messages as unknown as object[][], [], undefined, saved as never);
+    assert.equal(placedIn(page.has), 12, `${order}, ${name}`); assert.deepEqual(twice(page.flips), [], `${order}, ${name}: each comes once`); assert.ok(!page.flips.some((id) => camp.includes(id) && page.had.has(id)), `${order}, ${name}: none that stood there goes`);
+  }
+});
+test('the stream breaks off and comes back with the whole copy: nothing comes or goes', async () => {
+  for (const order of ORDERS) { const page = await opens(order, [world], [], undefined, { after: [{ whole: true, nodes: world }] }); assert.equal(placedIn(page.has), 12, order); assert.deepEqual(page.flips, [], order); }
+});
+test('a creator places one, takes one away, and takes one away and puts it back, while the scene is still coming', async () => {
+  const more = node('c.99', HOUSE, um(8, 60)), [first, second] = CAMP as { id: string }[];
+  for (const order of ORDERS) for (const when of ['during', 'after'] as const) {
+    const page = await opens(order, [world], [], undefined, { [when]: [{ nodes: [more], removed: [first.id, second.id] }, { nodes: [second] }] });
+    assert.ok(page.has.has(entityId('c.99')), `${order}, ${when}: the new one`); assert.ok(!page.has.has(entityId(first.id)), `${order}, ${when}: the one taken away`); assert.ok(page.has.has(entityId(second.id)), `${order}, ${when}: the one put back`);
+    assert.equal(placedIn(page.has), 11, `${order}, ${when}`); assert.deepEqual(twice(page.flips), [], `${order}, ${when}: no more than once`);
+  }
 });
