@@ -18,6 +18,9 @@
 //!   field's range (0 included), a row with no library too ([`World::counts`]); each take lowers it by one (#6369).
 //!   **A row naming none** names copies of a yielded kind placed in the world: each
 //!   carries the top row of its own pile, written into the import when the world is seeded ([`World::placed`]).
+//! - **A container no row names** has the pile its entry gives (#11584): the stock section's own `draw`, as large as the
+//!   count field's default, where there is such a library: the world's own, else the one this program brings. So a world made before a row was written, whose own stock
+//!   file nothing changes, gets it with the entry; and a container that a creator puts down later has one too.
 //! - **The pool** is the library's rows whose tags meet the draw's (all rows with none), in library order. A row's
 //!   carried fields are the yielded kind's text fields the stock names, each a reference (`{21: id}`, T8) to the row's
 //!   words ([`reference`]): made from the library's name, the field's name and the row's place in the library, never
@@ -41,6 +44,8 @@ type R<T> = Result<T, String>;
 /// The stock file in a world's folder, and the folder its libraries are kept in.
 pub const FILE: &str = "stock.json";
 pub const LIBRARIES: &str = "library";
+/// The library every world has that keeps none of its name in its own folder (#11584): one made from a template.
+const BOOKS: &str = include_str!("../../../../content/library/books.json");
 
 /// The reference to the words of field `field` of row `row` (its place in the library, from 0) of library `library`:
 /// a scope of the library and the field, the row's place plus one its counter.
@@ -88,17 +93,24 @@ impl Data {
         Ok(Data { stock, libraries })
     }
 
-    /// The world folder's stock file and libraries (`stock.json`, `library/<name>.json`), or none without the file.
+    /// The world folder's stock file and libraries (`stock.json`, `library/<name>.json`), and the library this program
+    /// brings ([`BOOKS`]) where the world keeps none of that name: a world with no stock file has that one and no row.
+    /// Reads only: nothing is written into the world. Always some data, as the start takes it: it has none only where
+    /// this fails.
     pub fn read(dir: &Path) -> R<Option<Data>> {
         let path = dir.join(FILE);
-        if !path.is_file() {
-            return Ok(None);
-        }
-        let stock = read(&path)?;
+        let stock = match path.is_file() {
+            true => read(&path)?,
+            false => Json::Obj(Vec::new()),
+        };
         let mut libraries = BTreeMap::new();
         for (name, _) in stock.get("libraries").and_then(Json::obj).unwrap_or(&[]) {
             let p = dir.join(LIBRARIES).join(format!("{name}.json"));
             libraries.insert(name.clone(), read(&p)?);
+        }
+        let own = json::parse(BOOKS).map_err(|e| format!("the program's own library: {e}"))?;
+        if let Some(name) = own.get("library").and_then(Json::str).map(str::to_owned) {
+            libraries.entry(name).or_insert(own);
         }
         Ok(Some(Data { stock, libraries }))
     }
@@ -123,7 +135,7 @@ fn read(path: &Path) -> R<Json> {
 /// A world's stock as its start works it out.
 #[derive(Default)]
 pub struct World {
-    /// The stocked containers, by node.
+    /// The stocked containers, by node, and the piles entries give, by entry.
     pub stocks: Arc<Stocks>,
     /// The placed copies of a yielded kind, by node, with the fields each carries.
     pub placed: BTreeMap<Id, BTreeMap<u64, Value>>,
@@ -222,6 +234,95 @@ fn int(v: Option<&Json>) -> Option<i64> {
 /// The number entry `entry` gives its state field `field`.
 fn field_n(entry: &Json, field: &str) -> Option<u64> {
     int(entry.get("state")?.get(field)?.get("n")).and_then(|n| u64::try_from(n).ok())
+}
+
+/// The rows draw `draw` gives a thing of entry `yielded` that carries `carries`: each row's fields as references to its
+/// library's words. None where the draw names no library; why, where the world lacks the library or the kind a field.
+fn pool_of(
+    data: &Data,
+    draw: &Json,
+    yielded: &Json,
+    carries: &[String],
+) -> R<Option<Vec<BTreeMap<u64, Value>>>> {
+    let Some(lib) = draw.get("library").and_then(Json::str) else {
+        return Ok(None);
+    };
+    let l = data
+        .libraries
+        .get(lib)
+        .ok_or_else(|| format!("no library {lib}"))?;
+    let key = l.get("library").and_then(Json::str).unwrap_or(lib);
+    let tags: Vec<&str> = draw
+        .get("tags")
+        .and_then(Json::arr)
+        .unwrap_or(&[])
+        .iter()
+        .filter_map(Json::str)
+        .collect();
+    let fields: Vec<(u64, &str)> = carries
+        .iter()
+        .map(|c| field_n(yielded, c).map(|n| (n, c.as_str())))
+        .collect::<Option<_>>()
+        .ok_or("the kind it yields lacks a carried field")?;
+    let mut pool = Vec::new();
+    for (r, lr) in l
+        .get(key)
+        .and_then(Json::arr)
+        .unwrap_or(&[])
+        .iter()
+        .enumerate()
+    {
+        let has = lr.get("tags").and_then(Json::arr).unwrap_or(&[]);
+        if !tags.is_empty() && !has.iter().filter_map(Json::str).any(|t| tags.contains(&t)) {
+            continue;
+        }
+        let mut f = BTreeMap::new();
+        for (n, c) in &fields {
+            if lr.get(c).and_then(Json::str).is_some() {
+                let id = reference(lib, c, r).ok_or("stock-library-too-long")?;
+                f.insert(*n, Value::Map(BTreeMap::from([(REFERENCE, id.to_value())])));
+            }
+        }
+        pool.push(f);
+    }
+    Ok(Some(pool))
+}
+
+/// The piles the entries themselves give (#11584), by entry: a stock whose section says what it draws from, as large as
+/// its count field's default. A library this world lacks gives none, and its takes carry nothing. The library says how
+/// many of its first rows are dealt so (`dealt`; all without it): a row added later changes no pile.
+fn by_entry(data: &Data, entries: &[(String, Json)]) -> BTreeMap<String, Stocked> {
+    let pile = |e: &Json| -> Option<Stocked> {
+        e.get("stock")?.obj()?.iter().find_map(|(_, s)| {
+            let kind = s.get("kind")?.str()?;
+            let field = s.get("count")?.str()?;
+            let carries: Vec<String> = s
+                .get("carries")?
+                .arr()?
+                .iter()
+                .filter_map(|c| c.str().map(str::to_owned))
+                .collect();
+            let yielded = entries.iter().find(|(k, _)| k == kind).map(|(_, y)| y)?;
+            let draw = s.get("draw")?;
+            let mut pool = pool_of(data, draw, yielded, &carries).ok()??;
+            let library = data.libraries.get(draw.get("library")?.str()?)?;
+            if let Some(n) = int(library.get("dealt")) {
+                pool.truncate(usize::try_from(n).unwrap_or(0));
+            }
+            let start = int(e.get("state")?.get(field)?.get("default"))?.max(1);
+            (!pool.is_empty()).then(|| Stocked {
+                kind: kind.to_owned(),
+                count: field_n(e, field).unwrap_or(0),
+                start,
+                offset: 0,
+                pool: Arc::new(pool),
+            })
+        })
+    };
+    entries
+        .iter()
+        .filter_map(|(k, e)| Some((k.clone(), pile(e)?)))
+        .collect()
 }
 
 impl World {
@@ -324,58 +425,13 @@ impl World {
                 let start = int(row.get("count")).unwrap_or(1).max(1);
                 let carries = carries_of(&kind).unwrap_or_default();
                 let draw = row.get("draw");
-                let pool = match (
-                    draw.and_then(|d| d.get("library")).and_then(Json::str),
-                    carries.is_empty(),
-                ) {
-                    (Some(lib), false) => {
+                let pool = match draw {
+                    Some(d) if !carries.is_empty() => {
                         let yielded =
                             entry(&kind).ok_or(why(format!("{kind} is not an entry here")))?;
-                        let l = data
-                            .libraries
-                            .get(lib)
-                            .ok_or(why(format!("no library {lib}")))?;
-                        let key = l.get("library").and_then(Json::str).unwrap_or(lib);
-                        let tags: Vec<&str> = draw
-                            .and_then(|d| d.get("tags"))
-                            .and_then(Json::arr)
-                            .unwrap_or(&[])
-                            .iter()
-                            .filter_map(Json::str)
-                            .collect();
-                        let fields: Vec<(u64, &str)> = carries
-                            .iter()
-                            .map(|c| field_n(yielded, c).map(|n| (n, c.as_str())))
-                            .collect::<Option<_>>()
-                            .ok_or(why(format!("{kind} lacks a carried field")))?;
-                        let mut pool = Vec::new();
-                        for (r, lr) in l
-                            .get(key)
-                            .and_then(Json::arr)
-                            .unwrap_or(&[])
-                            .iter()
-                            .enumerate()
-                        {
-                            let has = lr.get("tags").and_then(Json::arr).unwrap_or(&[]);
-                            if !tags.is_empty()
-                                && !has.iter().filter_map(Json::str).any(|t| tags.contains(&t))
-                            {
-                                continue;
-                            }
-                            let mut f = BTreeMap::new();
-                            for (n, c) in &fields {
-                                if lr.get(c).and_then(Json::str).is_some() {
-                                    let id =
-                                        reference(lib, c, r).ok_or("stock-library-too-long")?;
-                                    f.insert(
-                                        *n,
-                                        Value::Map(BTreeMap::from([(REFERENCE, id.to_value())])),
-                                    );
-                                }
-                            }
-                            pool.push(f);
-                        }
-                        pool
+                        pool_of(data, d, yielded, &carries)
+                            .map_err(why)?
+                            .unwrap_or_default()
                     }
                     _ => Vec::new(),
                 };
@@ -421,7 +477,8 @@ impl World {
             if let (Some(field), Some(c)) = (row.count, row.seeded) {
                 counts.insert(node, (field, whole(c)));
             }
-            if row.pool.is_empty() {
+            // A stocked copy its row gives no library stays one that carries nothing: its entry's draw is not for it.
+            if row.pool.is_empty() && row.count.is_none() {
                 continue;
             }
             let s = Stocked {
@@ -443,6 +500,9 @@ impl World {
                 }
             }
         }
+        // For every container no row names, in the facts or put down later. Nothing is written for one: its count reads
+        // the entry's default until the first take.
+        stocks.by_entry = by_entry(data, entries);
         Ok(World {
             stocks: Arc::new(stocks),
             placed,
@@ -675,7 +735,11 @@ mod tests {
         )
         .expect("the stock");
         let node = |id: &str| im.nodes[id];
-        assert!(w.stocks.is_empty(), "no library: no pile, as before");
+        assert!(
+            w.stocks.values().all(|s| s.carried(None).is_empty()),
+            "no library: nothing carried, as before"
+        );
+        assert!(w.stocks.by_entry.is_empty());
         assert_eq!(
             w.counts,
             BTreeMap::from([
@@ -709,5 +773,112 @@ mod tests {
             data.libraries["books"].to_json()
         );
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A bookcase that says what it draws from, and the book it yields.
+    fn shelf_and_book() -> Vec<(String, Json)> {
+        vec![
+            (
+                "eden:bookcase".to_owned(),
+                json::parse(
+                    r#"{"kind": "eden:bookcase", "state": {"books": {"n": 28, "default": 6}},
+                        "stock": {"books": {"kind": "eden:book", "count": "books",
+                          "carries": ["title", "first_page"], "draw": {"library": "books"}}}}"#,
+                )
+                .unwrap(),
+            ),
+            (
+                "eden:book".to_owned(),
+                json::parse(
+                    r#"{"kind": "eden:book", "state": {"title": {"n": 29}, "first_page": {"n": 30}}}"#,
+                )
+                .unwrap(),
+            ),
+        ]
+    }
+
+    /// #11584: a world's folder with no stock file has the library this program brings and no row, and nothing is
+    /// written into it; one that keeps a library of that name has its own.
+    #[test]
+    fn a_world_that_keeps_no_library_has_the_programs_own() {
+        let dir = std::env::temp_dir().join(format!("worldd-stock-none-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let entries = shelf_and_book();
+        let im = import_eden::load(TINY).expect("the tiny world imports");
+        let built = || {
+            let data = Data::read(&dir).expect("it reads").expect("some data");
+            let facts = json::parse(TINY).unwrap();
+            World::of(&data, &facts, &im.nodes, &im.tree, &entries).expect("the stock")
+        };
+        let w = built();
+        assert!(w.stocks.is_empty() && w.placed.is_empty() && w.counts.is_empty());
+        assert!(w.notes.is_empty());
+        let own = json::parse(BOOKS).unwrap();
+        let rows = own.get("books").and_then(Json::arr).unwrap().len();
+        let pile = &w.stocks.by_entry["eden:bookcase"];
+        assert_eq!(
+            (pile.kind.as_str(), pile.count, pile.start, pile.pool.len()),
+            ("eden:book", 28, 6, rows)
+        );
+        assert!(pile.pool.iter().all(|r| r.len() == 2), "every row has both");
+        assert_eq!(w.words.len(), 2 * rows);
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 0, "none written");
+        // A world with its own books of that name keeps them.
+        Data {
+            stock: json::parse(r#"{"libraries": {"books": "library/books.json"}, "rows": []}"#)
+                .unwrap(),
+            libraries: BTreeMap::from([(
+                "books".to_owned(),
+                json::parse(
+                    r#"{"library": "books", "books": [{"id": "b0", "title": "Zero", "first_page": "z"}]}"#,
+                )
+                .unwrap(),
+            )]),
+        }
+        .keep(&dir)
+        .unwrap();
+        let w = built();
+        assert_eq!(w.stocks.by_entry["eden:bookcase"].pool.len(), 1);
+        assert_eq!(w.words.len(), 2);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// #11584: books added at the end of a library change nothing that is there: every reference given out opens the
+    /// same words, and a container no row names has the same pile, wherever in the library it starts.
+    #[test]
+    fn books_added_later_change_no_reference_and_no_pile() {
+        let entries = shelf_and_book();
+        let im = import_eden::load(TINY).expect("the tiny world imports");
+        let of = |text: &str| {
+            let library = ("books".to_owned(), json::parse(text).unwrap());
+            let data = Data {
+                stock: Json::Obj(Vec::new()),
+                libraries: BTreeMap::from([library]),
+            };
+            let facts = json::parse(TINY).unwrap();
+            World::of(&data, &facts, &im.nodes, &im.tree, &entries).expect("the stock")
+        };
+        let end = BOOKS
+            .trim_end()
+            .strip_suffix("]\n}")
+            .expect("the rows end the file");
+        let more = format!(
+            "{},\n{{\"id\": \"book:new\", \"title\": \"New\", \"first_page\": \"A page.\"}}]\n}}",
+            end.trim_end()
+        );
+        let (now, later) = (of(BOOKS), of(&more));
+        assert_eq!(later.words.len(), now.words.len() + 2);
+        for (reference, words) in now.words.iter() {
+            assert_eq!(later.words.get(reference), Some(words));
+        }
+        assert_eq!(later.stocks.by_entry, now.stocks.by_entry);
+        for n in 1..2000 {
+            let node = Id::new(replica::ids::FIXTURE_SCOPE_A, n).unwrap();
+            assert_eq!(
+                later.stocks.pile(node, "eden:bookcase"),
+                now.stocks.pile(node, "eden:bookcase")
+            );
+        }
     }
 }

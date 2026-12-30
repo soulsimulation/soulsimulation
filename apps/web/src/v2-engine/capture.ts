@@ -7,6 +7,7 @@
 // thing's id. It reads only what the page already plays (the public stream) and moves nothing in the world; the
 // camera goes where LiveWorld's own `?shot` pin puts it (`shotCamera`: lifted clear of the ground, held until the picture).
 import { placedOf } from './world-state.ts';
+import type { InsideAim, RoomPage } from './rooms.ts';
 
 export type Role = 'soul' | 'place' | 'thing';
 export type Spot = { id: string; name: string; role: Role; origin?: string };
@@ -34,7 +35,10 @@ export type CapturePage = {
   /** Holds the camera at `eye`, looking at `target`, until the picture; answers the camera it set. With `clear`, the
    *  eye first comes in front of anything drawn between it and the target (a wall round a thing indoors). */
   pin(eye: V3, target: V3, clear: boolean): Aim;
+  /** What a picture of the inside of a house needs (#11663): fetched for a page that takes pictures, no part of a visitor's. */
+  rooms?(): Promise<RoomKit>;
 };
+export type RoomKit = Pick<typeof import('./rooms.ts'), 'insideOf' | 'counted'> & { page: RoomPage };
 
 const plainKind = (k: string) => k.replace(/@.*$/, '');
 const counterOf = (id: string) => id.split(/[.-]/).pop() ?? id;
@@ -199,6 +203,8 @@ export function installCapture(host: Host, page: CapturePage): { retire(): void 
     const { also: _, ...spot } = hit, face = frame === 'face' && spot.role === 'soul' && !eyes;
     return { spot, face, over: spot.role === 'place' || !!laidOf(nodes.get(spot.id)), a: aimAt(nodes, page.body, spot, eyes, face ? 'face' : undefined, page.ground) };
   };
+  let views: InsideAim[] = [], kit: RoomKit | null = null;
+  const came = page.rooms?.().then((k) => { kit = k; }, () => {});
   const capture = {
     ready: () => page.ready() && page.t() !== null && (page.nodes()?.size ?? 0) > 0,
     where: list,
@@ -208,9 +214,27 @@ export function installCapture(host: Host, page: CapturePage): { retire(): void 
     aim(name: string, eyes = false, frame?: string): { spot: Spot; aim: Aim; frame?: Frame } | null {
       const hit = find(name, eyes, frame);
       if (!hit?.a) return null;
+      kit?.page.hold(null);
       // a place, and what is laid on the ground, is seen from above; a thing or a Soul from in front of what hides it
       return { spot: hit.spot, aim: page.pin(hit.a.eye, hit.a.target, !hit.over && !eyes), ...(hit.face ? { frame: 'face' as const } : {}) };
     },
+    /** #11663: the pictures of the inside of `name`: a room cut open from above and from its door, a house storey by storey, what stands
+     *  in each room, and `closed` where a house cannot be cut open; null for what has no inside. `view` takes them one by one. */
+    async inside(name: string) {
+      if (!came) return null;
+      await came;
+      const hit = find(name), nodes = page.nodes();
+      if (!hit || !nodes || hit.spot.role === 'soul') return null;
+      if (!kit) return { spot: hit.spot, room: false, closed: 'the page could not load what shows the inside', views: [], storeys: [] };
+      const souls = [...nodes.values()].flatMap((n) => { const b = isBody(n) ? page.body(n) : null; return b ? [{ name: b.name ?? kindName(n), p: b.p }] : []; });
+      const found = kit.insideOf(nodes, hit.spot.id, kit.page, souls);
+      if (!found) return null;
+      views = found.views.map((v) => v.aim);
+      return { spot: hit.spot, room: found.room, ...(found.closed ? { closed: found.closed } : {}), views: found.views.map(({ aim, ...v }) => ({ ...v, camera: aim })),
+        storeys: found.storeys.map((s) => ({ storey: s.storey + 1, rooms: s.rooms.map((r) => ({ id: r.id, name: r.name, holds: kit!.counted(r.holds), ...(r.souls.length ? { souls: r.souls } : {}) })) })) };
+    },
+    /** Puts the camera at the `k`th of the pictures `inside` found last, from 0; whether there is one. With none it lets the camera go. */
+    view(k: number): boolean { const v = views[k] ?? null; kit?.page.hold(v); return !!v; },
     /** Why `aim` answered null for a name something has; null when nothing has it, or when it can be aimed at. */
     why(name: string): string | null {
       const hit = find(name);

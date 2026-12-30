@@ -175,8 +175,46 @@ impl Takes {
 }
 
 impl Acts {
+    /// The refusal of `act` for an amount that is short, with the nearest thing whose act raises it (#11935): decided
+    /// once more, by the same rules, with the world's things to look among. None when the rules do not refuse it for that.
+    fn with_a_source(&self, on: On<'_>, act: Act<'_>, name: &str) -> Option<Told> {
+        let (body, tree) = (act.body, on.tree);
+        let at = super::body_measured(tree, body, self.stand(on, act).0)?;
+        let who = (super::soul_of(tree, body), body);
+        let near = |kinds: &[&str], of: Id| {
+            let may = |id: Id| {
+                id != of
+                    && id != act.node
+                    && !super::in_anothers_hand(tree, on.bodies, id, body)
+                    && replica::who_may::kept_from(tree, id, who).is_none()
+                    && self.closed.tells_of(tree, id, Some(body))
+            };
+            let here = (on.near).get_or_init(|| Here::of(tree, &self.kinds, on.now));
+            let (thing, metres) = here.nearest(tree, kinds, at, &may)?;
+            let held = super::carried_by(tree, thing, body);
+            Some((thing, if held { 0 } else { metres.max(1) }))
+        };
+        let told = crate::needs::check_near(
+            tree,
+            on.bodies,
+            Entries::of(&self.kinds, &self.closed),
+            &self.forms.out,
+            body,
+            act.node,
+            (act.entry, act.form, act.args),
+            &near,
+            on.now,
+        );
+        told.err().filter(|t| t.refusal.name == name)
+    }
+
     /// `told` with its way on, when it is one of these refusals and names none.
     pub(super) fn with_a_way(&self, on: On<'_>, act: Act<'_>, told: Told) -> Told {
+        if told.next.is_none()
+            && let name @ ("field_differs" | "not_enough") = told.refusal.name
+        {
+            return self.with_a_source(on, act, name).unwrap_or(told);
+        }
         if told.next.is_some() || told.refusal.detail.contains(NEXT) {
             return told;
         }

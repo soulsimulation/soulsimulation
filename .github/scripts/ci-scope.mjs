@@ -122,9 +122,9 @@ const KIT_MODULES = SHARE.flatMap(path => {
   return posix.extname(path) ? [] : [String.raw`${quoted(path)}/[^/]*(?<!\.test)\.mjs`];
 }).join('|');
 /** What the ops-tools job tests (#6362): the release tools, the runner setup, v2's release and proxy tools, the world
- * kit's pack and the modules it carries, and the release and kit workflows; the connector's install, its unit and the
- * client pin (0.159). */
-export const OPS_PATHS = new RegExp(String.raw`^(?:tools/(?:release|ci|kit)/|v2/tools/ops/(?:release|proxy|tests)/|v2/tools/ops/(?:install\.sh|units/souls-mcp\.service)$|v2/client/release\.json$|\.github/workflows/(?:release(?:-v2)?|kit)\.yml$|(?:${KIT_MODULES})$)`);
+ * kit's pack and the modules it carries, and the release, client-ship and kit workflows; the connector's install, its
+ * unit, and the client pin (0.159) with the switch client-ship runs (#6099). */
+export const OPS_PATHS = new RegExp(String.raw`^(?:tools/(?:release|ci|kit)/|v2/tools/ops/(?:release|proxy|tests)/|v2/tools/ops/(?:install\.sh|units/souls-mcp\.service)$|v2/client/(?:release\.json|pin\.mjs|served/(?:serve|switch)\.mjs)$|\.github/workflows/(?:release(?:-v2)?|client-ship|kit)\.yml$|(?:${KIT_MODULES})$)`);
 export const PICKUP_PATHS = /^v2\/client\/(?:release\.json$|pin(?:\.test)?\.mjs$|test\/compat\/|served\/(?:switch|serve)\.mjs$)/;
 
 export const JOBS = [
@@ -196,15 +196,12 @@ export const JOBS = [
   // minutes), full runs only like the nightly leg: on the worldd leg they took it past its 45-minute limit on 7 Dec (#6793).
   { name: 'v2-worldd-slots', kind: 'v2', leg: 'worldd-slots', assets: false, steps: [], fullOnly: true },
   // Whether the live release's engine starts on what this build writes (#11651: `ci.sh goes-back-<k>`), full runs only: a
-  // release stands on the last of them. In four parts: in three, one of them took its 45 minutes.
-  ...[0, 1, 2, 3].map(k => ({ name: `v2-goes-back-${k}`, kind: 'v2', leg: `goes-back-${k}`, assets: false, steps: [], fullOnly: true })),
+  // release stands on the last of them. In five parts: in three and in four, one of them took its 45 minutes.
+  ...[0, 1, 2, 3, 4].map(k => ({ name: `v2-goes-back-${k}`, kind: 'v2', leg: `goes-back-${k}`, assets: false, steps: [], fullOnly: true })),
   // The walk of every committed template (#10160: `ci.sh walk`, v2/tools/walk-gate/walk.mjs), when a template changes. Its
   // gate step, V3-walk, is in the `packages` job, which is heavy, so a pull request left it to the daily run: a chalkboard that
   // sealed off a corner of Eden's market was green (#10143). `within`: the full runs' packages leg walks them already.
   { name: 'v2-walk', kind: 'v2', leg: 'walk', pnpm: true, within: 'packages', assets: false, steps: [], pathsOnly: true, paths: /^worlds\/templates\// },
-  // Two of worldd's facts tests on Eden's export (#10448: `ci.sh eden-uses`), when Eden's template changes: about ten
-  // minutes beside the walk. `within`: the full runs' v2-facts-worldd legs run them already.
-  { name: 'v2-eden-uses', kind: 'v2', leg: 'eden-uses', pnpm: true, within: 'v2', assets: false, steps: [], pathsOnly: true, paths: /^worlds\/templates\/eden-2026\.json$/ },
   // The speed bars (`ci.sh speed-bars`), full runs only: their release build of the tests, 11 to 15 minutes, took the
   // client leg to its 45-minute limit on 21 Dec (#5540).
   { name: 'v2-speed-bars', kind: 'v2', leg: 'speed-bars', assets: false, steps: [], fullOnly: true },
@@ -213,8 +210,9 @@ export const JOBS = [
   { name: 'v2-crowd-gate', kind: 'v2', leg: 'crowd-gate', pnpm: true, assets: false, steps: [], fullOnly: true },
   // The tests that read a world's exported facts file (#6365: `ci.sh facts-sim-<k>`, `facts-worldd-<k>`, sim's in five
   // parts and worldd's in seven, and `facts-tools` for the tools' crates (#7648), so each leg keeps about 15 minutes under the 45-minute limit, #11154), each on its own runner. `pnpm`: the leg
-  // exports the facts with the workspace's packages, so it runs the install the v2 legs skip.
-  ...[...[0, 1, 2, 3, 4].map(k => `sim-${k}`), ...[0, 1, 2, 3, 4, 5, 6].map(k => `worldd-${k}`), 'tools'].map(p => ({ name: `v2-facts-${p}`, kind: 'v2', leg: `facts-${p}`, pnpm: true, assets: false, steps: [], fullOnly: true })),
+  // exports the facts with the workspace's packages, so it runs the install the v2 legs skip. `pathsOnly`: the full runs, and
+  // a change of Eden's template, which alone turns them red (#10448).
+  ...[...[0, 1, 2, 3, 4].map(k => `sim-${k}`), ...[0, 1, 2, 3, 4, 5, 6].map(k => `worldd-${k}`), 'tools'].map(p => ({ name: `v2-facts-${p}`, kind: 'v2', leg: `facts-${p}`, pnpm: true, assets: false, steps: [], pathsOnly: true, paths: /^worlds\/templates\/eden-2026\.json$/ })),
 ];
 
 /** The runner a qualify job gets, as ci.yml's runs-on computes it: a heavy job goes to CI_HEAVY_RUNNER (one label, or a

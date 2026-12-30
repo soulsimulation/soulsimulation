@@ -1,9 +1,11 @@
 const clamp = (x: number) => Math.max(0, Math.min(1, x));
 const smooth = (x: number) => { const k = clamp(x); return k * k * (3 - 2 * k); };
 
+/** How far under or over the root ground still counts as the same floor, m. */
+export const NEARBY = .12;
 /** Same nearby-support policy as ground-foot-fit: the recorded root protects slabs above visual terrain. */
 export function seatedSupportY(rootY: number, groundY?: number | null): number {
-  return groundY != null && Number.isFinite(groundY) && Math.abs(groundY - rootY) <= .12 ? Math.max(rootY, groundY) : rootY;
+  return groundY != null && Number.isFinite(groundY) && Math.abs(groundY - rootY) <= NEARBY ? Math.max(rootY, groundY) : rootY;
 }
 
 /** A reachable seated foot can rest on support; an unreachable high seat keeps its authored dangling layout.

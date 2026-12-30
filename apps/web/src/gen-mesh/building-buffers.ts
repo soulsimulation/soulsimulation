@@ -3,6 +3,7 @@
 import * as THREE from 'three';
 import type { Value } from '@souls/generators';
 import type { BuildingLayout } from '../../../../packages/generators/src/building.ts';
+import { doorBeam, DOOR_NARROWEST } from '../../../../packages/generators/src/door-frame.ts';
 import { Builder, hashStr, mix, rng, type Col, type RawSoup } from './building-kit.ts';
 
 type V2 = [number, number];
@@ -74,7 +75,15 @@ function drawBuilding(L: BuildingLayout, p: Record<string, Value>, presetTrim: u
   }
 
   // ---- walls with openings
-  L.walls.forEach((w, wi) => drawWall(b, L, w, L.openings.filter((o) => o.wall === wi), { ext: extOf(w.floor), trim, sillTrim, quoin: F.quoin, roomPaint, glassWalls, shutter, plant: (c) => worn(c, '#8f7f62', 1), r, detail, mat, F, fy }));
+  // #11801: a house whose creator changed an opening keeps the shutters and flowers of all the others, and its facade and
+  // roof: its plan's own walls are dressed first, unseen, for the chances each opening had; a new one comes plain.
+  const wallOpts = (floor: number, chance: WallOpts['chance']): WallOpts => ({ ext: extOf(floor), trim, sillTrim, quoin: F.quoin, roomPaint, glassWalls, shutter, plant: (c) => worn(c, '#8f7f62', 1), chance, detail, mat, F, fy });
+  const had = new Map<string, number[]>(), before = L.before;
+  if (before) before.walls.forEach((w, wi) => drawWall(new Builder(), { ...L, ...before }, w, before.openings.filter((o) => o.wall === wi), wallOpts(w.floor, (op) => (what) => {
+    const key = `${op.id} ${what}`, mine = had.get(key) ?? [], v = r(); had.set(key, mine); mine.push(v); return v;
+  })));
+  const chance: WallOpts['chance'] = before ? (op) => (what) => had.get(`${op.id} ${what}`)?.shift() ?? 1 : () => r;
+  L.walls.forEach((w, wi) => drawWall(b, L, w, L.openings.filter((o) => o.wall === wi), wallOpts(w.floor, chance)));
 
   // ---- facade details: plinth band, string courses, cornice, corners
   if (!L.open) facade(b, L, { trim, quoin: F.quoin, base: F.base, mat, r, detail, ext: paint, lighthouse });
@@ -141,7 +150,7 @@ function drawBuilding(L: BuildingLayout, p: Record<string, Value>, presetTrim: u
   return b;
 }
 
-type WallOpts = { ext: string; trim: string; sillTrim: string; quoin: string; roomPaint: (id: string | null) => string; glassWalls: boolean; shutter: string; plant: (c: string) => string; r: () => number; detail: number; mat: string; F: (typeof FACADE)[string]; fy: (k: number) => number };
+type WallOpts = { ext: string; trim: string; sillTrim: string; quoin: string; roomPaint: (id: string | null) => string; glassWalls: boolean; shutter: string; plant: (c: string) => string; /** The chances an opening is dressed by. */ chance: (op: Opening) => (what: 'shutters' | 'flowers') => number; detail: number; mat: string; F: (typeof FACADE)[string]; fy: (k: number) => number };
 
 /** One wall run: two skins (outside / inside colours, or room paints either side), cut at its openings, then dressed. */
 function drawWall(b: Builder, L: BuildingLayout, w: Wall, ops: Opening[], o: WallOpts) {
@@ -196,11 +205,23 @@ function toCorner(L: BuildingLayout, w: Wall, end: V2): number {
   return floor.some((q) => q.exterior && q.axis === 'x' && Math.sign(q.out?.[1] ?? 0) === away && near(q.thick, w.thick) && near(q.a[1], end[1]) && near(side * Math.max(side * q.a[0], side * q.b[0]), face)) ? w.thick / 2 : 0;
 }
 
+/**
+ * #11801: whether open shutters have room beside an opening its creator changed: clear of the house's corner with its downpipe, and of the
+ * next opening, whose own may stand open too. What the plan made stands as it always did.
+ */
+function shuttersFit(L: BuildingLayout, w: Wall, op: Opening): boolean {
+  if (!L.before) return true;
+  const len = Math.hypot(w.b[0] - w.a[0], w.b[1] - w.a[1]), leaf = Math.min(0.5, op.width / 2) + 0.04, plan = L.before.openings;
+  const moved = (o: Opening) => !plan.some((p) => p.id === o.id && p.s === o.s && p.width === o.width), own = moved(op);
+  return !(own && (op.s - op.width / 2 - leaf < 0.25 || op.s + op.width / 2 + leaf > len - 0.25))
+    && L.openings.every((o) => o === op || o.wall !== op.wall || !(own || moved(o)) || Math.abs(o.s - op.s) - (o.width + op.width) / 2 >= 2 * leaf + 0.02);
+}
+
 /** Frames, glass, sills, lintels, shutters, flower boxes (windows); jambs, a leaf, hood and step (doors). Wall-local frame. */
 function dressOpening(b: Builder, L: BuildingLayout, w: Wall, op: Opening, o: WallOpts & { outSign: number; base: number }) {
   const T = w.thick, sOut = o.outSign, face = sOut * (T / 2 + 0.015);
   const sill = o.base + op.sill, top = sill + op.height, cx = op.s, hw = op.width / 2;
-  const r = o.r, framed = !o.glassWalls || !w.exterior;
+  const r = o.chance(op), framed = !o.glassWalls || !w.exterior;
   if (op.kind === 'window') {
     // E2C: an outside window's pane carries its size and outdoor side, so at night a room shows behind it (building-windows.ts)
     b.pane = w.exterior && framed ? { w: op.width, h: op.height, sill: op.sill, out: sOut } : null;
@@ -219,7 +240,7 @@ function dressOpening(b: Builder, L: BuildingLayout, w: Wall, op: Opening, o: Wa
     b.box(cx, sill - 0.07, sOut * (T / 2 + 0.03), op.width + 0.2, 0.08, 0.16, o.sillTrim);
     b.box(cx, top, sOut * (T / 2 + 0.02), op.width + 0.24, 0.14, 0.08, o.mat === 'wood' ? o.trim : o.sillTrim);
     b.optional(L.params.shutters !== false, () => {
-      if (o.detail >= 1 && L.round === undefined && op.width <= 1.4 && op.height <= 1.9 && o.mat !== 'stone' && o.F.shutters.length && r() < 0.65) {
+      if (o.detail >= 1 && L.round === undefined && op.width <= 1.4 && op.height <= 1.9 && o.mat !== 'stone' && o.F.shutters.length && r('shutters') < 0.65 && shuttersFit(L, w, op)) {
         const sw = Math.min(0.5, op.width / 2);
         for (const sd of [-1, 1]) {
           const x = cx + sd * (hw + sw / 2 + 0.04);
@@ -229,9 +250,9 @@ function dressOpening(b: Builder, L: BuildingLayout, w: Wall, op: Opening, o: Wa
       }
     });
     b.optional(L.params.flowerBoxes !== false, () => {
-      if (o.detail >= 2 && w.floor === 0 && op.sill > 0.4 && op.sill < 1.4 && r() < 0.5) {
+      if (o.detail >= 2 && w.floor === 0 && op.sill > 0.4 && op.sill < 1.4 && r('flowers') < 0.5) {
         b.box(cx, sill - 0.3, sOut * (T / 2 + 0.13), op.width + 0.06, 0.18, 0.2, '#6e4a30');
-        for (let k = 0; k < 4; k++) { const fx = cx - hw + 0.1 + ((op.width - 0.2) * (k + 0.5)) / 4; b.ball(fx, sill - 0.08 + r() * 0.04, sOut * (T / 2 + 0.13), 0.075, 0.06, 0.07, o.plant(k % 2 ? LEAVES[k % LEAVES.length] : FLOWERS[Math.floor(r() * FLOWERS.length)])); }
+        for (let k = 0; k < 4; k++) { const fx = cx - hw + 0.1 + ((op.width - 0.2) * (k + 0.5)) / 4; b.ball(fx, sill - 0.08 + r('flowers') * 0.04, sOut * (T / 2 + 0.13), 0.075, 0.06, 0.07, o.plant(k % 2 ? LEAVES[k % LEAVES.length] : FLOWERS[Math.floor(r('flowers') * FLOWERS.length)])); }
       }
     });
     return;
@@ -239,8 +260,11 @@ function dressOpening(b: Builder, L: BuildingLayout, w: Wall, op: Opening, o: Wa
   if (op.kind !== 'door') return;
   // jambs and head on both faces; they stand a little into the opening: in the plane of the wall's own edge the two flicker
   const jc = w.exterior ? o.trim : '#d8cbb1', into = 0.004;
-  for (const sd of [-1, 1]) b.box(cx + sd * (hw + 0.035 - into), o.base, 0, 0.07, op.height + 0.07, T + 0.04, jc);
-  b.box(cx, o.base + op.height - into, 0, op.width + 0.14, 0.08, T + 0.04, jc);
+  // #11801: over the frame of the door thing that stands in a bare doorway the head comes down to its beam, else there is a gap one sees through;
+  // the jambs then end under it
+  const under = op.height - into, beam = op.leaf === false && op.width >= DOOR_NARROWEST ? doorBeam(op.height, FLOOR0) - into : under, low = under - beam > 0.006, head = low ? beam : under;
+  for (const sd of [-1, 1]) b.box(cx + sd * (hw + 0.035 - into), o.base, 0, 0.07, low ? head : op.height + 0.07, T + 0.04, jc);
+  b.box(cx, o.base + head, 0, op.width + 0.14, under + 0.08 - head, T + 0.04, jc);
   // the leaf, standing open into the room (hinged on the left jamb); a bare doorway (op.leaf false) has none: a door
   // thing set in it is the door (#2282)
   if (op.leaf !== false) {
@@ -268,16 +292,16 @@ function facade(b: Builder, L: BuildingLayout, o: { trim: string; quoin: string;
   }
   const hx = L.W / 2, hz = L.D / 2, top = L.wallTop;
   const sides: { a: V2; b: V2; out: V2 }[] = [{ a: [-hx, hz], b: [hx, hz], out: [0, 1] }, { a: [hx, -hz], b: [-hx, -hz], out: [0, -1] }, { a: [hx, hz], b: [hx, -hz], out: [1, 0] }, { a: [-hx, -hz], b: [-hx, hz], out: [-1, 0] }];
-  const doorsOn = (out: V2, floor: number) => L.openings.filter((op) => op.exterior && op.kind === 'door' && op.floor === floor && L.walls[op.wall]?.out?.[0] === out[0] && L.walls[op.wall]?.out?.[1] === out[1]).map((op) => op.at);
+  const doorsOn = (out: V2, floor: number) => L.openings.filter((op) => op.exterior && op.kind === 'door' && op.floor === floor && L.walls[op.wall]?.out?.[0] === out[0] && L.walls[op.wall]?.out?.[1] === out[1]);
   for (const s of sides) {
     const len = Math.hypot(s.b[0] - s.a[0], s.b[1] - s.a[1]), ux = (s.b[0] - s.a[0]) / len, uz = (s.b[1] - s.a[1]) / len;
     const P = (t: number, d: number): V2 => [s.a[0] + ux * t + s.out[0] * d, s.a[1] + uz * t + s.out[1] * d];
     const yaw = Math.atan2(-uz, ux);
     // plinth band, broken at doors
     b.group = 'level-0';
-    const cuts = doorsOn(s.out, 0).map((d) => (d[0] - s.a[0]) * ux + (d[1] - s.a[1]) * uz).sort((a, c) => a - c);
+    const cuts = doorsOn(s.out, 0).map((d) => { const c = (d.at[0] - s.a[0]) * ux + (d.at[1] - s.a[1]) * uz, half = Math.max(0.62, d.width / 2 + 0.02); return [c - half, c + half]; }).sort((a, c) => a[0] - c[0]); // #11801: a wide door's too
     let t0 = -0.05;
-    for (const c of [...cuts.map((c) => [c - 0.62, c + 0.62]), [len + 0.05, len + 0.05]]) { if (c[0] - t0 > 0.05) { const m = P((t0 + c[0]) / 2, 0.035), w = c[0] - t0; b.foot(() => b.box(m[0], 0, m[1], w, 0.42, 0.07, o.base, 'wall', yaw)); } t0 = c[1]; }
+    for (const c of [...cuts, [len + 0.05, len + 0.05]]) { if (c[0] - t0 > 0.05) { const m = P((t0 + c[0]) / 2, 0.035), w = c[0] - t0; b.foot(() => b.box(m[0], 0, m[1], w, 0.42, 0.07, o.base, 'wall', yaw)); } t0 = c[1]; }
     // string courses and the cornice
     for (let k = 1; k < L.floors; k++) { b.group = `level-${k}`; const m = P(len / 2, 0.03); b.box(m[0], k * L.fh - 0.06, m[1], len + 0.08, 0.12, 0.06, o.trim, 'trim', yaw); }
     b.group = `level-${L.floors - 1}`;

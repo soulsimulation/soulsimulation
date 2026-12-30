@@ -385,7 +385,7 @@ test('D2: a world with only a new-engine route is served at /w/<slug>/ by the ol
     supported: [{ version: '2.9.0', sha256: 'b'.repeat(64), bytes: 1 }], world: { release: '0.159', protocol: 2, kit: '2.2' } }));
   writeFileSync(join(bodies, 'bodies.json'), '{"format":"souls/bodies/1","bodies":[]}');
   writeFileSync(join(web, 'index.html'), '<!doctype html><html><head><title>Souls</title><link rel="canonical" href="https://example.test/"></head><body><div id="root"></div></body></html>');
-  writeFileSync(join(data, 'worlds.json'), JSON.stringify({ schema: 'world-launcher-registry/1', legacyBases: [], worlds: [{ slug: 'eden', name: 'Eden', template: 'empty', createdAt: 1, owner: 'synthetic-owner' }] }));
+  writeFileSync(join(data, 'worlds.json'), JSON.stringify({ schema: 'world-launcher-registry/1', legacyBases: [], worlds: [{ slug: 'eden', name: 'Eden', template: 'eden-2026', createdAt: 1, owner: 'synthetic-owner' }] }));
   const model = Buffer.from('glTF test model'), sha = createHash('sha256').update(model).digest('hex'), release = join(dir, 'release');
   mkdirSync(join(release, 'worlds/core-assets'), { recursive: true }); writeFileSync(join(release, 'worlds/core-assets/oak.glb'), model);
   writeFileSync(join(release, 'worlds/core-assets/index.json'), JSON.stringify({ assets: { [sha]: { ext: 'glb', path: 'worlds/core-assets/oak.glb' } } }));
@@ -402,7 +402,7 @@ test('D2: a world with only a new-engine route is served at /w/<slug>/ by the ol
   // the directory's world list names them; quiet is unlisted
   const { createServer } = await import('node:http');
   const directory = createServer((req, res) => res.writeHead(req.url.split('?')[0] === '/v1/worlds' ? 200 : 404, { 'content-type': 'application/json' })
-    .end(JSON.stringify({ worlds: [{ name: 'fresh', label: 'Fresh Fields', template: 'empty', creator: 'abc:1', made: 1700000000, souls: 3, activities: 1 }, { name: 'quiet', label: 'Quiet', unlisted: true }] })));
+    .end(JSON.stringify({ worlds: [{ name: 'fresh', label: 'Fresh Fields', template: 'eden-2026', creator: 'abc:1', made: 1700000000, souls: 3, activities: 1 }, { name: 'quiet', label: 'Quiet', unlisted: true }] })));
   const D = await testPort(1); await new Promise(r => directory.listen(D, '127.0.0.1', r));
   const P = await testPort(3), base = `http://127.0.0.1:${P}`, fake = new URL('./fake-world.mjs', import.meta.url).pathname, started = [];
   const launcher = await openLauncher({ port: P, range: [P + 1, P + 2], dataDir: data, eager: 0, base: '/', log: () => {}, cutoverBindingFile: file, webDir: web, coreAssetRoot: release, v2DirectoryUrl: `http://127.0.0.1:${D}`,
@@ -422,6 +422,9 @@ test('D2: a world with only a new-engine route is served at /w/<slug>/ by the ol
   const fresh = list.worlds.find(w => w.slug === 'fresh');
   assert.equal(fresh?.name, 'Fresh Fields', 'listed under its directory label'); assert.equal(fresh.engine, 'new'); assert.equal(fresh.url, '/w/fresh/?dev=1');
   assert.deepEqual(list.worlds.map(w => w.slug).sort(), ['eden', 'fresh'], 'the unlisted, previewed and archived routes are not listed');
+  // the template by the title the New world dialog gives it, never its genesis file's ("Eden 2026"), with an old twin (eden) or without
+  assert.deepEqual(list.worlds.map(w => w.templateName), ['Eden village', 'Eden village']);
+  assert.match(await (await get('/w/fresh/llms.txt')).text(), /^- Began as: Eden village: Homes, libraries/m);
   const told = await (await get('/llms.txt')).text(), map = await (await get('/sitemap.xml')).text();
   assert.ok(told.includes('[Fresh Fields]') && map.includes('/w/fresh/'), '#10497: an agent and a crawler are told of it too');
   for (const text of [told, map]) assert.doesNotMatch(text, /w\/(quiet|draft|gone)\//, 'and of no unlisted, previewed or archived one');

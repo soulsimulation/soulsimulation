@@ -2141,6 +2141,8 @@ mod attend;
 mod blocked_by_whom;
 #[path = "acts/borrowed.rs"]
 mod borrowed;
+#[path = "acts/cabin_comes.rs"]
+mod cabin_comes;
 #[path = "acts/crank_lamp.rs"]
 mod crank_lamp;
 #[path = "acts/crowd_5605.rs"]
@@ -2157,12 +2159,16 @@ mod display_follows;
 mod door_swing;
 #[path = "acts/effect_refused.rs"]
 mod effect_refused;
+#[path = "acts/either_way.rs"]
+mod either_way;
 #[path = "acts/entry_limits.rs"]
 mod entry_limits;
 #[path = "acts/form_walk_bodies.rs"]
 mod form_walk_bodies;
 #[path = "acts/form_walk_marks.rs"]
 mod form_walk_marks;
+#[path = "acts/free_ground.rs"]
+mod free_ground;
 #[path = "acts/hand_on.rs"]
 mod hand_on;
 #[path = "acts/hand_place.rs"]
@@ -2221,10 +2227,14 @@ mod shipped_hatch;
 mod sloped_ground;
 #[path = "acts/spoken_as_one_rises.rs"]
 mod spoken_as_one_rises;
+#[path = "acts/stand_covered.rs"]
+mod stand_covered;
 #[path = "acts/timer_world_form.rs"]
 mod timer_world_form;
 #[path = "acts/turns_to_the_giver.rs"]
 mod turns_to_the_giver;
+#[path = "acts/walk_behind_a_wall.rs"]
+mod walk_behind_a_wall;
 #[path = "acts/way_to_ones_place.rs"]
 mod way_to_ones_place;
 

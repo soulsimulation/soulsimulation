@@ -225,6 +225,13 @@ test('E107: a kind says whether the ground under its slots is blocked, "boxed" (
   refused(bad, 'geometry.under', 'open');
 });
 
+test('#11864: a kind says how far round its middle nobody goes down on the ground, 1 to 2500 whole mm', () => {
+  const fire = load('content/kinds/camp/campfire.json');
+  assert.equal(fire.geometry.clear_mm, 900);
+  assert.deepEqual(F.validateEntry(fire), []);
+  for (const clear_mm of [0, -1, 2501, 900.5, '900', null]) { const bad = copy(fire); bad.geometry.clear_mm = clear_mm; refused(bad, 'geometry.clear_mm', '2500'); }
+});
+
 const row0 = kinds => kinds.get('mars:deck_row_2');
 test('E301.4: a place\'s joins, a join point\'s brace and brace_levels are accepted; bad joins are refused by name', () => {
   const kinds = new Map(F.loadDir(root + 'content/kinds').map(p => JSON.parse(readFileSync(p, 'utf8'))).map(e => [e.kind, e]));
@@ -337,6 +344,16 @@ test('#6929: a form may say it ends its activity (`ends`, the words of why, by k
   const kettle = load('content/kinds/kitchen/kettle.json'), form = Object.keys(kettle.forms)[0];
   const lone = copy(kettle); lone.forms[form].ends = 'card'; lone.text.card ??= 'A kettle.';
   refused(lone, `forms.${form}.ends`, 'roles are its links');
+});
+
+test('an act may be walked from either end only when it is two walks to two ends (#11808)', () => {
+  const bridge = JSON.parse(readFileSync(new URL('../../content/kinds/places/bridge.json', import.meta.url), 'utf8'));
+  assert.equal(bridge.forms.cross.either_way, true);
+  assert.deepEqual(F.validateEntry(bridge), []);
+  for (const change of [(f) => { f.either_way = 'yes'; }, (f) => { f.steps.pop(); }, (f) => { f.steps[1].point = f.steps[0].point; }, (f) => { f.steps.splice(1, 0, {step: 'wait', us: 1000000}); }]) {
+    const e = copy(bridge); change(e.forms.cross);
+    refused(e, 'forms.cross.either_way', '');
+  }
 });
 
 test('souls#7921: a role may say its `turn`, a field and its value or an enum field whose values name the role; a wrong shape is refused by name', () => {

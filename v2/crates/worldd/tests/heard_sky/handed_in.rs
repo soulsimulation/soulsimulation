@@ -15,7 +15,7 @@ use worldd::addons::{SEED_TRIED, check};
 
 /// How many days each world runs.
 const DAYS: i64 = 3;
-const KINDS: [&str; 6] = ["clear", "cloudy", "rain", "wind", "fog", "storm"];
+const KINDS: [&str; 7] = ["clear", "cloudy", "rain", "wind", "fog", "storm", "snow"];
 
 /// Everything that happened in the world of `log` but its weather.
 fn others(log: &[u8]) -> Vec<(i64, String, BTreeMap<u64, Value>)> {
@@ -258,7 +258,7 @@ fn a_folder_for_paces_that_is_not_right_is_told_why() {
         ),
         (
             &right,
-            "[{\"weather\": \"snow\", \"pace\": 150}]",
+            "[{\"weather\": \"hail\", \"pace\": 150}]",
             "\"weather\" is one of clear, cloudy, rain",
         ),
         (

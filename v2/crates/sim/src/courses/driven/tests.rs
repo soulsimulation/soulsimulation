@@ -6,6 +6,7 @@ use replica::ids::{Id, Scope};
 
 mod near;
 mod roads;
+mod spots;
 
 const M: i64 = 1_000_000;
 

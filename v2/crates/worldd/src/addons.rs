@@ -746,7 +746,7 @@ fn as_handed_in(dir: &Path) -> R<Tried> {
 
 fn as_its_days_say(tried: &mut Tried, days: &Json) -> R<()> {
     let days = (days.obj().filter(|days| !days.is_empty()))
-        .ok_or("days.json: {\"2027-03-04\": [twelve kinds, 0 to 5], or null}, one day at least")?;
+        .ok_or("days.json: {\"2027-03-04\": [twelve kinds, 0 to 6], or null}, one day at least")?;
     for (on, want) in days {
         let day = day_of(on)
             .ok_or_else(|| format!("days.json: \"{on}\" is no day; one is written 2027-03-04"))?;

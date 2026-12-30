@@ -4,12 +4,13 @@
 export class MergeClock {
   private merged = -1; private tried = -1; private seen = -1;
   private changedAt = 0; private stillAt = 0; private again = 0; private failed = 0; private attempt = 0; private running = false;
-  /** Is it time to merge this state? Asked every frame. */
-  due(state: number, now: number): boolean {
+  /** Is it time to merge this state? Asked every frame. `covered`: nobody sees the page yet, and what is merged now is not drawn piece by piece
+   *  first: it waits for half a second of changes at most. */
+  due(state: number, now: number, covered = false): boolean {
     if (state === this.merged) return false;
     if (state === this.tried) return !this.running && now >= this.again;
     if (state !== this.seen) { if (this.seen === this.tried) this.changedAt = now; this.seen = state; this.stillAt = now; }
-    return now - this.stillAt > 300 || now - this.changedAt > 3000;
+    return now - this.stillAt > 300 || now - this.changedAt > (covered ? 500 : 3000);
   }
   /** Its merge begins. Call what this returns when that has ended; a merge that a newer one has overtaken says nothing any more. */
   start(state: number): (held: boolean, now: number) => void {

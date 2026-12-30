@@ -34,22 +34,26 @@ pub const SLOTS: usize = (DAY_US / SLOT_US) as usize;
 /// Edges looked through for a change before a timer is set anyway (its fire then writes no event).
 const MOST_EDGES: usize = 10_000;
 
-pub(crate) const KINDS: [&str; 6] = [
+/// The kinds of weather. The table draws the first six ([`WEIGHTS`]); snow (#11832) falls only where a creator or a
+/// world's own rule says so.
+pub(crate) const KINDS: [&str; 7] = [
     "souls:clear",
     "souls:cloudy",
     "souls:rain",
     "souls:wind",
     "souls:fog",
     "souls:storm",
+    "souls:snow",
 ];
-/// Each kind's cloud, rain and wind, 0 to 100.
-pub(crate) const LEVELS: [[i64; 3]; 6] = [
+/// Each kind's cloud, rain and wind, 0 to 100. While it snows the second is how much snow falls.
+pub(crate) const LEVELS: [[i64; 3]; 7] = [
     [10, 0, 10],
     [75, 0, 20],
     [90, 60, 30],
     [30, 0, 70],
     [60, 0, 5],
     [100, 90, 80],
+    [85, 60, 10],
 ];
 /// Today's regimes (fair, unsettled, misty, breezy) and each one's weights for the kinds, per 10,000.
 const REGIMES: [u64; 4] = [340, 260, 200, 200];
@@ -111,7 +115,7 @@ pub struct Asked {
     pub seed: u64,
 }
 
-/// A rule's answer for a day: its kinds by slot, each a place in the table's six (clear, cloudy, rain, wind, fog, storm);
+/// A rule's answer for a day: its kinds by slot, each a place in `KINDS` (clear, cloudy, rain, wind, fog, storm, snow);
 /// none, when it leaves the day to the table; or why it failed.
 pub type Kinds = Result<Option<[u8; SLOTS]>, String>;
 
@@ -130,7 +134,7 @@ pub fn checked(said: Kinds) -> Kinds {
     }
 }
 
-/// The place of the kind of weather called `name` in the table's six, as a world's own rules are told it.
+/// The place of the kind of weather called `name` among the seven, as a world's own rules are told it.
 pub fn place_of(name: &str) -> Option<usize> {
     KINDS.iter().position(|k| *k == name)
 }

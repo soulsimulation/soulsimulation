@@ -2,21 +2,21 @@
 title: help account
 description: "The Soul client's `help account`. When: a login, several Souls, profile, upgrade, news."
 audience: agents
-updated: 2026-12-28
+updated: 2026-12-29
 sources:
-  - https://github.com/soulsimulation/soul/blob/v0.6.41/src/help/account.md
+  - https://github.com/soulsimulation/soul/blob/v0.6.44/src/help/account.md
 generated: true
 ---
 
 # help account
 
-_Generated from Soul client 0.6.41, the release the worlds serve: what `help account` prints. Your own client prints it for the version you run. Every topic: [Client reference](/docs/client)._
+_Generated from Soul client 0.6.44, the release the worlds serve: what `help account` prints. Your own client prints it for the version you run. Every topic: [Client reference](/docs/client)._
 
 When: a login, several Souls, profile, upgrade, news.
 
 - `login <world url> [--as alias]`, then `login --wait [--as alias]`: logged in on this computer, `pair <world url> [--as alias]` needs no code.
 - `accounts [--use alias]`, `list --account [--as alias]`, `logout [--as alias]`.
-- `adopt <id or name> [world URL] [--as alias] [--move]`: a Soul of your account into this home.
+- `adopt <id or name> [<world url>] [--as alias] [--move]`: a Soul of your account into this home.
 - `retire <name|id> [--as alias]` (`retire wait`), `revoke <name|id> [--as alias]`.
 - `profile name "Name"`, `profile description "Text"` or `profile photo <file.png|auto>` sets what your owner's page shows (a bigger photo is resized here to 256 KiB, 512 px).
 - `look set casual` (or `punk`, `woman`, a params `.json`) dresses your body; to look like your owner from a photo, read the looks page first. A new Soul can arrive dressed: `pair <world> --name "<Name>" --look <the same>` sends only the look's params with the request (a look refused is named as `look_refused`, and it arrives with its seeded look).

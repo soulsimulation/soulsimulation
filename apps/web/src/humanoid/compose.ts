@@ -300,6 +300,8 @@ export class HumanoidKit {
       return {root, ib: binder.skeleton.boneInverses, clips, names: bones, joints, ends};
     });
   }
+  /** What every look needs before its own parts (the list, both skeletons with their clips), fetched ahead of the first. */
+  warm(): Promise<unknown> { return this.manifest().then(m => Promise.all(Object.keys(m.frames).map(f => this.rig(f)))); }
   part(slot: string, id: string, frame: string): Promise<THREE.BufferGeometry> {
     return this.cache(this.parts, `${slot}-${id}.${frame}`, async () => {
       const key = `${slot}-${id}.${frame}`;
@@ -403,10 +405,11 @@ export class HumanoidKit {
     // Same child order as the shipped GLBs (meshes before the Root bone): people.ts fit() measures its box in
     // traversal order, so this keeps today's placement exactly (the box sees the bind pose, as it does today).
     armature.children.sort((a, b) => Number((a as THREE.Bone).isBone ?? false) - Number((b as THREE.Bone).isBone ?? false));
-    armature.updateMatrixWorld(true);
     // #11303: a backpack hangs on a bone of its own, at the chest, for it is off while its body lies (engine-view/pack.ts)
     const ib = rig.ib.map(b => b.clone()), rest = geos[1].userData.pack as Omit<PackRest, 'bind'> | undefined;
     if (rest) { const chest = m.frames[look.frame].index.chest, pack = new THREE.Bone(); pack.name = PACK_BONE; pack.userData.rest = {...rest, bind: ib[chest].clone().invert().toArray()} satisfies PackRest; bones[chest].add(pack); bones.push(pack); ib.push(ib[chest].clone()); }
+    // #12072: once every bone is in, added ones too: people.ts fit() reads these matrices to set the body's size and its soles on the ground
+    armature.updateMatrixWorld(true);
     const skeleton = new THREE.Skeleton(bones, ib);
     for (const mesh of meshes) mesh.bind(skeleton, mesh.matrixWorld);
     const scene = new THREE.Group(); scene.name = 'Scene'; scene.add(armature);

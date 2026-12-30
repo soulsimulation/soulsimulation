@@ -45,17 +45,38 @@ export function watchGodOpen() {
   }, { capture: true });
 }
 
+/** What came over the page's own host from `from` to `to` (wall ms), its workers' requests too, which the page's own timeline
+ *  leaves out: by the address's first part, how many and how many bytes, and how many were still open at `to`. Many answers
+ *  that all end in one moment, long after the server gave them, waited behind these. */
+export async function besideIt(asked, host, from, to) {
+  const by = new Map();
+  // `at`: when the page asked; the browser's own start time is there only once an answer has begun
+  for (const { r, at: start } of asked) {
+    const at = new URL(r.url()), t = r.timing(), end = t.responseEnd >= 0 ? t.startTime + t.responseEnd : Infinity;
+    if (at.host !== host || start > to || end < from) continue;
+    const part = `/${at.pathname.split('/')[1]}`, sum = by.get(part) ?? { path: part, requests: 0, bytes: 0, open: 0 };
+    sum.requests++;
+    if (end > to) sum.open++;
+    if (end < Infinity) sum.bytes += (await r.sizes().catch(() => null))?.responseBodySize ?? 0;
+    by.set(part, sum);
+  }
+  return [...by.values()].sort((a, b) => b.bytes - a.bytes);
+}
+
 /** Takes on `url` in a browser context `ctx` already signed in as the world's owner (the release look's first day, #7741,
  *  or the command below): a new page, cold first, then each warm take a reload. → [{kind, shownMs, usableMs, usable,
- *  buttonMs, requests, sockets, longTasks}]. A God button not drawn in `waitMs` throws `god-open.no-button`; a throw carries the takes made before it (`.takes`). */
+ *  buttonMs, requests, beside, sockets, longTasks}]. A God button not drawn in `waitMs` throws `god-open.no-button`; a throw carries the takes made before it (`.takes`). */
 export async function godOpenTakes(ctx, url, { repeats = 2, settle = 0, waitMs = 120_000 } = {}) {
   const takes = [];
   await ctx.addInitScript(watchGodOpen);
   const tab = await ctx.newPage();
   const sockets = [];
+  let asks = [];
+  tab.on('request', (r) => asks.push({ r, at: Date.now() }));
   tab.on('websocket', (ws) => sockets.push({ url: ws.url(), at: Date.now() }));
   try {
     for (let k = 0; k < repeats; k++) {
+      asks = [];
       const kind = k === 0 ? 'cold' : 'warm';
       if (k === 0) await tab.goto(url, { waitUntil: 'domcontentloaded', timeout: waitMs }); else await tab.reload({ waitUntil: 'domcontentloaded', timeout: waitMs });
       const god = tab.locator('[data-god-open="owner"]');
@@ -71,10 +92,12 @@ export async function godOpenTakes(ctx, url, { repeats = 2, settle = 0, waitMs =
       // what the page fetched from the click to the usable panel (and anything still open then), against the click
       const asked = await tab.evaluate((t) => performance.getEntriesByType('resource')
         .filter((r) => r.responseEnd >= t.down && r.startTime <= t.down + (t.usable ?? 30_000))
-        .map((r) => ({ path: new URL(r.name).pathname, kind: r.initiatorType, startMs: Math.round(r.startTime - t.down), endMs: Math.round(r.responseEnd - t.down) })), t);
+        .map((r) => ({ path: new URL(r.name).pathname, kind: r.initiatorType, startMs: Math.round(r.startTime - t.down), endMs: Math.round(r.responseEnd - t.down), bytes: r.transferSize })), t);
+      const down = await tab.evaluate((t) => performance.timeOrigin + t.down, t);
+      const beside = await besideIt(asks, new URL(url).host, down, down + (t.usable ?? 30_000));
       const busy = await tab.evaluate((t) => /** @type {any} */ (window).__longTasks.filter(([s, d]) => s + d >= t.down && s <= t.down + (t.usable ?? 30_000)).map(([s, d]) => ({ startMs: Math.round(s - t.down), ms: Math.round(d) })), t);
       takes.push({ kind, longTasks: busy, buttonMs: Math.round(button), shownMs: t?.shown == null ? null : Math.round(t.shown), usableMs: t?.usable == null ? null : Math.round(t.usable), usable: t?.what ?? null,
-        requests: asked, sockets: sockets.slice(before).map((s) => ({ path: new URL(s.url).pathname, openedMs: s.at - wall })) });
+        requests: asked, beside, sockets: sockets.slice(before).map((s) => ({ path: new URL(s.url).pathname, openedMs: s.at - wall })) });
       await tab.keyboard.press('Escape');
       await tab.waitForTimeout(500);
     }
@@ -109,6 +132,7 @@ if (isMain(import.meta.url)) {
   for (const t of takes) {
     console.log(`${t.kind}: God drawn ${t.buttonMs} ms after navigation; click to shown ${t.shownMs} ms, to usable (${t.usable}) ${t.usableMs} ms`);
     for (const r of t.requests) console.log(`  ${String(r.startMs).padStart(6)} → ${String(r.endMs).padStart(6)} ms  ${r.kind.padEnd(6)} ${r.path}`);
+    for (const b of t.beside) console.log(`  ${b.path}: ${b.requests} requests, ${b.bytes} bytes, ${b.open} still open`);
     for (const s of t.sockets) console.log(`  socket opened ${s.openedMs} ms  ${s.path}`);
     for (const b of t.longTasks) console.log(`  main thread busy from ${b.startMs} ms for ${b.ms} ms`);
   }

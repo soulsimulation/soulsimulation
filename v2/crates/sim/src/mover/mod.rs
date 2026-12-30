@@ -149,8 +149,17 @@ fn triangle_height(
     div_round(w[0] * y[0] + w[1] * y[1] + w[2] * y[2], a) as i64
 }
 
+/// How fast a body that stands is raised or let down with its floor (#11410), µm/s: the highest step in half a second.
+pub const WITH_FLOOR: i64 = crate::ground::STEP * 1000 * 2;
+
+/// Whether a floor `off` µm above or below the feet is within what a body steps by itself as it walks (#11410).
+pub fn within_a_step(off: i64) -> bool {
+    off.abs() <= crate::ground::STEP * 1000
+}
+
 impl RebindTriangle {
-    /// Certifies only the current point against this exact prepared triangle and authoritative terrain.
+    /// Certifies only the current point against this exact prepared triangle and authoritative terrain: the triangle may lie
+    /// a step above or below the feet (#11410), for who prepared it has asked whether this body may be moved with its floor.
     pub fn permits(&self, body: &Body) -> bool {
         let Support::Surface { surface, height } = body.pose.support else {
             return false;
@@ -169,9 +178,26 @@ impl RebindTriangle {
         self.headroom
             .permits(self.terrain.as_deref(), body.extent(), xz, xz)
             && (0..3).all(|k| orient(self.vertices[k], self.vertices[(k + 1) % 3], p) >= 0)
-            && triangle_height(&self.vertices, self.heights, self.terrain.as_deref(), p)
-                .checked_add(height)
-                == Some(body.pose.position.y)
+            && self.off(body, height).is_some_and(within_a_step)
+    }
+
+    /// Whether this triangle lies at another height than the body's feet, so that the body would move with it (#11410).
+    pub fn moves(&self, body: &Body) -> bool {
+        match body.pose.support {
+            Support::Surface { height, .. } => self.off(body, height) != Some(0),
+            _ => false,
+        }
+    }
+
+    /// How far this triangle is above the body's feet where it stands, µm.
+    fn off(&self, body: &Body, height: i64) -> Option<i64> {
+        let p = [
+            i128::from(body.pose.position.x),
+            i128::from(body.pose.position.z),
+        ];
+        triangle_height(&self.vertices, self.heights, self.terrain.as_deref(), p)
+            .checked_add(height)?
+            .checked_sub(body.pose.position.y)
     }
     /// Whether the body's current point (x, z) lies in this triangle, its height not judged (B12b: a body that
     /// walked on is told apart from one whose support changed).
@@ -186,7 +212,8 @@ impl RebindTriangle {
     pub(crate) fn numbers(&self) -> (u32, u32) {
         (self.piece, self.tri)
     }
-    /// Returns the unchanged current body with only the certified target indices substituted.
+    /// Returns the unchanged current body with only the certified target indices substituted: one whose floor came out at
+    /// another height stays where it is too, and its next steps bring it to its floor ([`WITH_FLOOR`], #11410).
     pub fn rebind(&self, body: &Body) -> Option<Body> {
         self.permits(body).then_some(Body {
             piece: self.piece,
@@ -1275,6 +1302,14 @@ impl Surface {
             Support::Slot | Support::Volume { .. } | Support::Track | Support::None => 0,
         };
         let mut y = i128::from(self.height(q, t, e)) + offset;
+        // One who stands is brought to a floor that came out at another height a little each tick (#11410).
+        if want == [0, 0] {
+            let (old, most) = (
+                i128::from(body.pose.position.y),
+                i128::from(WITH_FLOOR) * dt / m,
+            );
+            y = y.clamp(old - most, old + most);
+        }
         // Speed is along the surface (N11a, #2735): on a slope the move is walked again, shortened by the cosine of
         // the line just walked (its length on the plan over its length on the surface), once.
         let dy = y - i128::from(body.pose.position.y);
