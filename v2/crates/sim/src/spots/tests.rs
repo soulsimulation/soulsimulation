@@ -1581,6 +1581,8 @@ fn a_thing_whose_room_has_floor_only_by_its_doorway_is_acted_at_from_the_doorway
 /// those nearer its west end than a metre are a doorway's mouth. All else is open ground out of the room.
 struct Full {
     free: Vec<[i64; 4]>,
+    /// Whether nobody can walk anywhere.
+    cut_off: bool,
 }
 
 const IN: [i64; 2] = [4_000_000, 2_000_000];
@@ -1611,7 +1613,7 @@ impl Ground for Full {
         (p.x.abs() <= IN[0] && p.z.abs() <= IN[1]).then(node)
     }
     fn walk(&mut self, _: Id, a: Vec3, _: Id, b: Vec3) -> Option<i64> {
-        Some(flat(a, b))
+        (!self.cut_off).then(|| flat(a, b))
     }
 }
 
@@ -1626,6 +1628,7 @@ fn a_room_is_entered_where_a_body_can_stand_in_it_at_all() {
     let sent = |free: &[[i64; 4]], many: u64| {
         let mut g = Full {
             free: free.to_vec(),
+            cut_off: false,
         };
         let mut spots = Spots::new();
         let id = |n| Id::new(replica::ids::Scope([0x85; 16]), n).unwrap();
@@ -2823,4 +2826,39 @@ fn one_who_stands_by_a_thing_already_is_at_it() {
     // Nobody else there: a place nearer the table is walked to, as before.
     let free = run((1_200_000, 0), &[]).expect("a place");
     assert!(flat(free.at, Vec3::ZERO) < 1_200_000, "{free:?}");
+}
+
+/// #12085: what is looked for in a room because one asker can walk to no place there is not left for the next: sent to a
+/// point by the doorway, whose mouth is free too, a Soul stands in the room, whoever asked before it.
+#[test]
+fn a_place_by_a_doorway_is_not_left_by_one_who_got_none() {
+    let mut g = Full {
+        free: vec![
+            [-3_550_000, -300_000, -3_450_000, 300_000],
+            [-1_500_000, -1_000_000, 1_000_000, 1_000_000],
+        ],
+        cut_off: true,
+    };
+    let id = |n| Id::new(replica::ids::Scope([0x86; 16]), n).unwrap();
+    let to = target(-3_500_000);
+    let mut spots = Spots::new();
+    let mut ask = |g: &mut Full, n: u64| {
+        let ask = Ask {
+            who: id(n),
+            order: id(n + 100),
+            node: node(),
+            from: Vec3::new(-9_000_000, 0, 0),
+            target: to,
+            carried: false,
+        };
+        spots.write(g, &[ask], 0).unwrap();
+        spots.granted(id(n), &to).expect("answered")
+    };
+    let first = ask(&mut g, 1);
+    println!("#12085 one who can walk nowhere: {first:?}");
+    assert!(first.is_err(), "{first:?}");
+    g.cut_off = false;
+    let next = ask(&mut g, 2).expect("granted");
+    println!("#12085 the next: {next:?}");
+    assert!(next.at.x > -1_600_000 && !next.behind, "{next:?}");
 }

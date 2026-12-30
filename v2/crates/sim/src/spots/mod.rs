@@ -758,6 +758,8 @@ pub struct Table {
     /// Whether the target's room was looked over for any place at all ([`Table::anywhere`]): clear of its doorways, and
     /// at their mouths.
     looked: [bool; 2],
+    /// Whether that found any for one asker's sake, since the table was made.
+    grown: bool,
     /// Whether walls divide every place from the target and none is in its room ([`Table::sides`]).
     divided: bool,
 }
@@ -1042,10 +1044,12 @@ impl Table {
             // One in a passage has its fine rings as far out already.
             refined: passage.then_some(false),
             looked: [false; 2],
+            grown: false,
             divided: false,
         };
         if table.places.is_empty() && !table.refine(g, target) {
             let _ = table.anywhere(g, target, false) || table.anywhere(g, target, true);
+            table.grown = false;
         }
         table
     }
@@ -1255,6 +1259,7 @@ impl Table {
             roomed: false,
             refined: Some(false),
             looked: [false; 2],
+            grown: false,
             divided: false,
         }
     }
@@ -1469,6 +1474,7 @@ impl Table {
             }
         }
         let any = !found.is_empty();
+        self.grown |= any;
         self.sided &= !any;
         self.roomed &= !any;
         self.places.append(&mut found);
@@ -2632,9 +2638,9 @@ impl Spots {
                 });
             }
         }
-        // One with closer places that nobody holds any more is made again when it is asked next, as if it had been
-        // dropped ([`Spots::sweep`]): what a pass grants never depends on that.
-        let stays = |tb: &Table| tb.refined != Some(true) || tb.held();
+        // One with closer places, or with more of its room for one asker's sake, that nobody holds any more is made again
+        // when it is asked next, as if it had been dropped ([`Spots::sweep`]): what a pass grants never depends on that.
+        let stays = |tb: &Table| tb.refined != Some(true) && !tb.grown || tb.held();
         for m in self.owners.values_mut() {
             m.retain(|_, tb| stays(tb));
         }
