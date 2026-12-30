@@ -22,21 +22,21 @@ const kit = new HumanoidKit(new GLTFLoader(), '/', async (url) => { const b = re
 await seededLooksReady();
 const us = (t: number) => T0 + Math.round(t * 1e6);
 
-type Act = { move?: string; pair?: boolean; sips?: boolean };
-/** One (or two, hand in hand) who does an act up to END and walks off `after` seconds later (null: stays). `sips`: broken off with the cup at the mouth. */
-function windows({ move, pair, sips }: Act, after: number | null): { fromTick: number; toTick: number; take: Take }[] {
+type Act = { move?: string; pair?: boolean };
+/** One (or two, hand in hand) who does an act up to END and walks off `after` seconds later (null: stays). */
+function windows({ move, pair }: Act, after: number | null): { fromTick: number; toTick: number; take: Take }[] {
   const kind = 'souls:humanoid@1', family = { kind, resources: [{ name: 'souls:hand-left', class: 2, slot: 1 }, { name: 'souls:hand-right', class: 2, slot: 2 }] };
   const place = { id: 'w.0', kind: 'souls:place@1', parent: null, slot: null, pos: [0, 0, 0], rot: [Q, 0, 0, 0], at: null }, quarter = 759250125;
   const body = (id: string, z: number, rot: number[]) => ({ ...place, id, kind, soul: `soul-${id}`, name: id, parent: 'w.0', pos: [0, 0, z], rot });
   const bridge = new V2Bridge({ rulesVersion: 'walk/1' }, undefined, 10), got = new Map<number, { fromTick: number; toTick: number; take: Take }>(), samples: [string, string, null, number, number, number, number][] = [];
   if (after !== null) for (let u = 0; END + after + u < LAST; u += .05) samples.push(['b.7', 'w.0', null, us(END + after + u), 0, 0, -Math.round(PACE * u * 1e6)]);
-  bridge.receive({ t: 'snapshot', s: { nodes: [{ ...place, family }, body('b.7', 0, pair ? [quarter, 0, -quarter, 0] : [Q, 0, 0, 0]), ...(pair ? [body('b.9', 600_000, [quarter, 0, quarter, 0])] : []), ...(sips ? [{ ...place, id: 'c.1', kind: 'eden:cup_of_coffee@1', parent: 'b.7', slot: 2 }] : [])], removed: [] } } as never);
-  const moves = !move ? [] : sips ? [{ body: 'b.7', name: move, target: 'c.1', limbs: ['souls:hand-right', 'souls:voice'], contact: 'rim', start: us(END - 1.4), ends: [us(END - .6), us(END + .6), us(END + 1.2)], run: 'r.1' }]
+  bridge.receive({ t: 'snapshot', s: { nodes: [{ ...place, family }, body('b.7', 0, pair ? [quarter, 0, -quarter, 0] : [Q, 0, 0, 0]), ...(pair ? [body('b.9', 600_000, [quarter, 0, quarter, 0])] : [])], removed: [] } } as never);
+  const moves = !move ? []
     : [['b.7', 'b.9'], ...(pair ? [['b.9', 'b.7']] : [])].map(([who, other], i) => ({ body: who, name: move, start: us(START), ends: [us(START + .6), pair ? Number.MAX_SAFE_INTEGER : us(END)], run: `r.${i}`, ...(pair ? { target: other } : {}) }));
   for (let n = 0; n * PART < LAST * 1e6; n++) {
     const from = T0 + n * PART, to = from + PART, here = (at: number) => at >= from && at < to;
     bridge.receive({ t: 'part', p: { number: n, from, to, removed: [], samples: samples.filter((s) => here(s[3])), nodes: [],
-      moves: [...moves.filter((m) => here(m.start)), ...(pair || sips) && here(us(END)) ? moves.map((m) => ({ ...m, ended: { at: us(END), how: sips ? 'cancelled' : 'done' } })) : []] } } as never);
+      moves: [...moves.filter((m) => here(m.start)), ...pair && here(us(END)) ? moves.map((m) => ({ ...m, ended: { at: us(END), how: 'done' } })) : []] } } as never);
     for (const c of bridge.view.takes.chunks) got.set(c.fromTick, c as never);
   }
   return [...got.values()];
