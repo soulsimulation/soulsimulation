@@ -164,15 +164,15 @@ export const SLEEPER_EVERY = 2 * LANDMARK_HOLD;
 const nearView = (l: Landmark, bodies: readonly DirectorBody[]) => bodies.filter(b => Math.hypot(b.p[0] - l.target[0], b.p[2] - l.target[2]) < VIEW_NEAR).length;
 /** #5182: the town views with a Soul within VIEW_NEAR metres of their target (at night a view with nobody in it is dark ground). */
 export function nearViews(input: DirectorInput): Landmark[] { return input.landmarks.filter(l => nearView(l, input.bodies) > 0); }
-/** #12119: with nobody awake at night, this many sights are a show by themselves; a sleeper then has a turn once no Soul has been on screen for SLEEPER_NIGHT s, for DULL_HOLD s. */
-export const SIGHTS = 3, SLEEPER_NIGHT = 5 * LANDMARK_HOLD;
-/** The sights of a night nobody is awake in: the lit ones, whoever sleeps near them; where those are too few, the views with a Soul near, else all but the overviews. Null at any other
- *  time, and in a world with fewer. */
+/** #12119: with nobody awake at night, this many sights are a show by themselves; a sleeper then has a turn once no Soul has been on screen for SLEEPER_NIGHT s, for DULL_HOLD s.
+ *  LIT_ALONE lit ones are enough without a dark one. */
+export const SIGHTS = 3, LIT_ALONE = 6, SLEEPER_NIGHT = 5 * LANDMARK_HOLD;
+/** The sights of a night nobody is awake in, whoever sleeps near them: the lit ones, with too few of those all but the overviews. Null at any other time, and in a world with fewer. */
 export function nightSights(input: DirectorInput): Landmark[] | null {
   if (!night(input) || !allAsleep(input)) return null;
-  const all = input.landmarks; return [all.filter(l => l.rank === 0), nearViews(input), all.filter(l => l.rank !== 2)].find(l => l.length >= SIGHTS) ?? null;
+  const all = input.landmarks.filter(l => l.rank !== 2), lit = all.filter(l => l.rank === 0), of = lit.length >= LIT_ALONE ? lit : all; return of.length >= SIGHTS ? of : null;
 }
-/** The views a night's are drawn from first: those sights, else the ones with a Soul near. */
+/** The views a night's are drawn from: those sights, else the ones with a Soul near. */
 const nightViews = (input: DirectorInput): Landmark[] => night(input) ? nightSights(input) ?? nearViews(input) : [];
 
 /** #11994: whether the one on screen does nothing (a walker's turn, or a shot whose key has changed since, too); of a group only one beside who holds something. */
@@ -359,7 +359,9 @@ export function drawLandmark(input: DirectorInput, recent: readonly string[], ra
   // #6507 bound 5: a view shown in the memory is not drawn again while others are left
   // (#6511: `fresh`, the quiet world: nor at all; with every view shown, none)
   // #6511: at night, with no view with a Soul near, lit things first, water and open ground last
-  const near = nightViews(input), lowest = Math.min(...input.landmarks.map(l => l.rank ?? 1));
+  const sights = nightSights(input), of = (l: Landmark[]) => l.some(x => !shown.has(x.id) && !recent.includes(x.id)) ? l : null;
+  // (#12119: of the sights of a quiet night the lit ones first, then those somebody sleeps near, then the rest)
+  const near = sights ? of(sights.filter(l => l.rank === 0)) ?? of(sights.filter(l => nearView(l, input.bodies) > 0)) ?? sights : nightViews(input), lowest = Math.min(...input.landmarks.map(l => l.rank ?? 1));
   const every = near.length ? near : night(input) ? input.landmarks.filter(l => (l.rank ?? 1) === lowest) : input.landmarks, unseen = every.filter(l => !shown.has(l.id)), all = unseen.length ? unseen : fresh ? [] : every;
   if (!all.length) return null;
   // #6511: the bridge: the view nearest the next story's place (a wide is followed by what it was a wide of)

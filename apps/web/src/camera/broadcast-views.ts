@@ -305,7 +305,7 @@ export function sunOf(roots: readonly NodeLike[]): [number, number, number] | nu
 export function lightsOf(roots: readonly NodeLike[]): readonly (readonly number[])[] {
   let top: NodeLike | null = roots[0] ?? null;
   while (top?.parent) top = top.parent;
-  for (const c of top?.children ?? []) { const l = (c as { userData?: { edenLightSources?: unknown } }).userData?.edenLightSources; if (Array.isArray(l)) return l as number[][]; }
+  for (const c of top?.children ?? []) { const l = (c as { userData?: { litPlaces?: unknown } }).userData?.litPlaces; if (Array.isArray(l)) return l as number[][]; }
   return [];
 }
 

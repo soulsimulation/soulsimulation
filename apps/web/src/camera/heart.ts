@@ -283,7 +283,7 @@ const OTHER_SIDE = 75, SPOT = 14, SPOT_APART = 26, SPOT_LEAST = .12, HOME_MOST =
 export function* litViews(i: HeartIn, lights: readonly (readonly unknown[])[]): Generator<void, HeartView[]> {
   const { places, lived, first } = settled(inOrder(i.stands.filter(s => s.weight >= LIGHTEST)), i.arrival, i.souls ?? []), here = new Set<Stand>([...(lived.size ? lived : places), first].flat());
   const near = (x: number, z: number) => { let best: Stand | null = null, off = PLACE_GAP; for (const s of i.stands) { const d = Math.hypot(s.x - x, s.z - z); if (d < off && s.weight >= LIGHTEST) { off = d; best = s; } } return !!best && here.has(best); };
-  const on = lights.filter(l => l[3] !== 'portable').map(l => ({ x: l[0] as number, z: l[2] as number, w: Math.max(.3, Math.min(2, Number(l[4]) || 1)) })).filter(l => near(l.x, l.z)).sort((a, b) => a.x - b.x || a.z - b.z);
+  const on = lights.filter(l => l[3] !== 'portable').map(l => ({ x: l[0] as number, z: l[2] as number, w: Math.max(.2, Math.min(2, Number(l[4]) || 1)) })).filter(l => near(l.x, l.z)).sort((a, b) => a.x - b.x || a.z - b.z);
   const full = on.map(l => on.reduce((a, o) => a + o.w * Math.exp(-((o.x - l.x) ** 2 + (o.z - l.z) ** 2) / (2 * LIT_ROUND * LIT_ROUND)), 0)), order = on.map((_, k) => k).sort((a, b) => full[b] - full[a] || a - b), out: HeartView[] = [], had: { x: number; z: number }[] = [];
   yield;
   for (const k of order) {
