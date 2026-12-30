@@ -343,7 +343,7 @@ export class WorldEntityLayer {
           const id = this.streamQueue[i++];
           if (!ring.isWanted(id)) { this.streamQueued.delete(id); continue; }
           const e = m.entities.get(id); if (!e) { this.streamQueued.delete(id); continue; }
-          if (this.streamPending.has(id)) { (this.budget ? first : this.streamQueue).push(id); if (++deferred >= n) break; continue; }   // its workers are not done: later
+          if (this.streamPending.has(id) || this.budget && !this.lookedAhead.has(id) && this.buildingOf(m, e)) { (this.budget ? first : this.streamQueue).push(id); if (++deferred >= n) break; continue; }   // its workers are not done: later
           if (!this.groundReady(e, until) || !this.partsReady(e, until, 'streamParts')) { i--; break; }   // goes on with it in the next frame
           this.streamQueued.delete(id); this.draw(e, false); this.dropParts('streamParts'); this.streamStats.built++;
         }
