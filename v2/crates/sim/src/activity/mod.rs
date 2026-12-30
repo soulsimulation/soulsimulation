@@ -3513,7 +3513,7 @@ impl Activities {
                 && (kind.follows.is_some()
                     || l.node.state == State::Started
                         && l.node.members.len() == 2
-                        && kind.roles.iter().any(|r| r.listed())
+                        && kind.roles.iter().any(|r| r.listed() && r.round.is_none())
                     || touching
                     || kind.paired().is_none() && l.moves.values().any(|n| held(moves, *n)))
         });

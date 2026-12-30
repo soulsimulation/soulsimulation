@@ -633,7 +633,7 @@ With `round` a role's movements go by the world's own beat, two a second, over a
 on beat 4; a role with one `move` has one beat in `at`. Where the round is, is the world's beat number modulo `beats`, so
 whoever joins late is in step from their next start, and so is everybody after a restart. Nobody waits for anybody: a choir
 that answers its caller four beats later says so in its own `at`. A movement that can't be made at its start (the hands are
-full, or the member is still in another) is left out, and nothing is put off. Beats: 2 to 64; from one start to the next, over
+full, or the member is still in another) is left out, and nothing is put off. Who leaves is out, and whoever stays goes on. Beats: 2 to 64; from one start to the next, over
 the end of the round too, 2 to 16, and no less than the movement takes (a beat is half a second). If one role has a round,
 every role that moves has one, and none says `on_beat`. A movement that holds, that touches another (`hug`, `handshake`), or
 that is how a body stays (`sit`) stands in no round. The world lists `round` beside `moves` in `activities.json`.

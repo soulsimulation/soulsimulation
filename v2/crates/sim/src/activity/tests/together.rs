@@ -930,6 +930,7 @@ fn i11547_a_round_goes_by_the_worlds_beat() {
     let _ = w.round(41_050_000, 50_000_000);
     let more = w.begun_moves().split_off(made.len());
     assert!(more.iter().all(|m| m.0 == b1), "who left makes none");
+    assert_eq!(more.len(), 5, "who stays goes on: beats 84 to 100");
 }
 
 /// #11547: a start that is refused is left out, not put off; the next is tried again, and a row of refusals is told once.
@@ -1017,7 +1018,5 @@ fn i11547_an_answer_goes_on_without_its_caller() {
     let left = beats(&w, b0).len();
     let _ = w.round(13_050_000, 23_000_000);
     assert_eq!(beats(&w, b0).len(), left, "who left makes none");
-    if w.acts.members(act).is_some() {
-        assert_eq!(beats(&w, b1), [4, 12, 20, 28, 36, 44], "the choir goes on");
-    }
+    assert_eq!(beats(&w, b1), [4, 12, 20, 28, 36, 44], "the choir goes on");
 }
