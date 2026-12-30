@@ -164,6 +164,15 @@ export const SLEEPER_EVERY = 2 * LANDMARK_HOLD;
 const nearView = (l: Landmark, bodies: readonly DirectorBody[]) => bodies.filter(b => Math.hypot(b.p[0] - l.target[0], b.p[2] - l.target[2]) < VIEW_NEAR).length;
 /** #5182: the town views with a Soul within VIEW_NEAR metres of their target (at night a view with nobody in it is dark ground). */
 export function nearViews(input: DirectorInput): Landmark[] { return input.landmarks.filter(l => nearView(l, input.bodies) > 0); }
+/** #12119: with nobody awake at night, this many lit sights are a show by themselves; a sleeper then has a turn once no Soul has been on screen for SLEEPER_NIGHT s, for DULL_HOLD s. */
+export const SIGHTS = 3, SLEEPER_NIGHT = 5 * LANDMARK_HOLD;
+/** The lit sights of a night nobody is awake in, whoever sleeps near them; null at any other time, and where there are too few. */
+export function litSights(input: DirectorInput): Landmark[] | null {
+  if (!night(input) || !allAsleep(input)) return null;
+  const lit = input.landmarks.filter(l => l.rank === 0); return lit.length >= SIGHTS ? lit : null;
+}
+/** The views a night's are drawn from first: those sights, else the ones with a Soul near. */
+const nightViews = (input: DirectorInput): Landmark[] => night(input) ? litSights(input) ?? nearViews(input) : [];
 
 /** #11994: whether the one on screen does nothing (a walker's turn, or a shot whose key has changed since, too); of a group only one beside who holds something. */
 const standsBy = (on: SubjectChoice, all: readonly SubjectChoice[], bodies: readonly DirectorBody[]) => { const b = /^(soul|group|cast):/.test(on.key) ? bodies.find(o => o.id === on.focus) : undefined;
@@ -349,7 +358,7 @@ export function drawLandmark(input: DirectorInput, recent: readonly string[], ra
   // #6507 bound 5: a view shown in the memory is not drawn again while others are left
   // (#6511: `fresh`, the quiet world: nor at all; with every view shown, none)
   // #6511: at night, with no view with a Soul near, lit things first, water and open ground last
-  const near = night(input) ? nearViews(input) : [], lowest = Math.min(...input.landmarks.map(l => l.rank ?? 1));
+  const near = nightViews(input), lowest = Math.min(...input.landmarks.map(l => l.rank ?? 1));
   const every = near.length ? near : night(input) ? input.landmarks.filter(l => (l.rank ?? 1) === lowest) : input.landmarks, unseen = every.filter(l => !shown.has(l.id)), all = unseen.length ? unseen : fresh ? [] : every;
   if (!all.length) return null;
   // #6511: the bridge: the view nearest the next story's place (a wide is followed by what it was a wide of)
@@ -839,7 +848,7 @@ export class WorldDirector {
     const turn = this.cast ? this.castTurn(input, floor) : null; if (turn) return turn;
     const cur = this.current; if (cur?.kind === 'landmark' && cur.key.startsWith('landmark:') && (now - this.since < (cur.landmark.dull ? DULL_HOLD : QUIET_RUN) || input.landmarks.length < 2)) return cur;
     // (#5182: at night one with a Soul near, when any has)
-    let l: Landmark | null = null, at = Infinity; const near = night(input) ? nearViews(input) : [];
+    let l: Landmark | null = null, at = Infinity; const near = nightViews(input);
     for (const x of near.length ? near : input.landmarks) { const t = cur?.kind === 'landmark' && cur.landmark.id === x.id ? Infinity : this.viewAt.get(x.id) ?? -Infinity; if (t < at) { at = t; l = x; } }
     if (!l || (cur && now - this.lastCut < MIN_CUT)) return cur;
     this.recentLandmarks = [...this.recentLandmarks, l.id].slice(-6); this.viewAt.set(l.id, now); this.lastView = now;
@@ -1235,7 +1244,7 @@ export class WorldDirector {
       if (up && up.key !== cur?.key) return up;
       if (up) this.turn = null; // (the sleeper itself: it stays on screen, its turn is over)
     }
-    const held = now - this.since, longest = this.turn === 'idle' ? LANDMARK_HOLD : MAX_HOLD;
+    const held = now - this.since, longest = this.turn === 'idle' ? litSights(input) ? DULL_HOLD : LANDMARK_HOLD : MAX_HOLD;
     const effective = (c: SubjectChoice) => this.effective(c, now);
     // Something happening: an event (conversation, game, paired gesture, arrival, ride) or a talk; one Soul busy alone is not.
     const happening = (c: SubjectChoice) => EVENT.test(c.key) || c.key.startsWith('talk:') || c.score >= 9;
@@ -1332,7 +1341,7 @@ export class WorldDirector {
       // #5182: the first choice at night, and no view has a Soul near: the best subject there is, whatever its score
       // (#7048: by day, with no awake Soul near the opening view, the same: an idle Soul is still the town's one person)
       // (#11099: nobody awake: a sleeper, never one in the water, whom the draw would take first)
-      if (best && this.soulFirst && (!night(input) || !nearViews(input).length)) return (allAsleep(input) ? this.idleTurn(input, all, floor, input.landmarks[0]) : null) ?? best;
+      if (best && this.soulFirst && (!night(input) || !nightViews(input).length)) return (allAsleep(input) ? this.idleTurn(input, all, floor, input.landmarks[0]) : null) ?? best;
       // #6510: a thing that changed with nobody near, once a minute at most
       const thing = this.thing(input, now); if (thing) return thing;
       // C21: after a town view has had its time, the walker least recently shown (never shown first) takes a turn
@@ -1346,7 +1355,7 @@ export class WorldDirector {
         if (stays) return cur; }
       // #10939, #11185: after a view's hold, a Soul standing idle has a turn: by night, when the views drawn are few, and by
       // day in a world with one view, or (#11099) now and then while nobody is awake
-      if (cur?.kind === 'landmark' && held >= LANDMARK_HOLD && (!allAsleep(input) || now - this.viewsFrom >= SLEEPER_EVERY && (night(input) || now - Math.max(-Infinity, ...this.shown.focus.values()) >= SLEEPER_EVERY))) { const turn = this.idleTurn(input, all, floor, cur.landmark); if (turn) return turn; }
+      if (cur?.kind === 'landmark' && held >= LANDMARK_HOLD && (!allAsleep(input) || now - this.viewsFrom >= SLEEPER_EVERY && this.sleeperDue(input, now))) { const turn = this.idleTurn(input, all, floor, cur.landmark); if (turn) return turn; }
       // #6511: in the quiet world a view runs on (the tour's next move) while views have had under QUIET_SHARE
       if (cur?.kind === 'landmark' && cur.key.startsWith('landmark:') && this.quiet(now) && held < QUIET_RUN && !cur.landmark.dull && this.viewShare(now - QUIET_WINDOW, false) < QUIET_SHARE) return cur;
       if (this.cast && cur?.kind === 'landmark' && held >= LANDMARK_HOLD) { const turn = this.castTurn(input, floor); if (turn) return turn; }
@@ -1388,6 +1397,11 @@ export class WorldDirector {
     const { score, label } = doing(b);
     const phase = label === 'walking' || (b.carries && activityScore(b.activity).label === 'walking') ? 'walking' : label === 'presenting' ? 'presenting' : score >= 4 ? 'working' : 'idle';
     return { kind: 'subjects', key: 'mine:' + b.id, label, score, focus: b.id, members: [b.id], phase, twoShot: false };
+  }
+  /** #12119: whether it is time for a sleeper again: by night among lit sights seldom, by day after two views, on a dark night after each. */
+  private sleeperDue(input: DirectorInput, now: number): boolean {
+    const wait = litSights(input) ? SLEEPER_NIGHT : night(input) ? 0 : SLEEPER_EVERY;
+    return !wait || now - Math.max(-Infinity, ...this.shown.focus.values()) >= wait;
   }
   /** #10939, #11185: with nobody doing anything or walking, the Soul a shot was of longest ago (never first), then the one
    *  nearest `view`: at night only views with a Soul near are drawn, often a single one, and a small world has a single one by

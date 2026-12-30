@@ -276,3 +276,21 @@ export function* homeViews(i: HeartIn): Generator<void, HeartView[] | null> {
 }
 /** How far round a spot counts (m), how far apart two are, how full one is beside the fullest at the least, how many views, and how far round the heart its other side is (°). */
 const OTHER_SIDE = 75, SPOT = 14, SPOT_APART = 26, SPOT_LEAST = .12, HOME_MOST = 8;
+
+/** #12119: the lit sights of a world at night: views of the places with the most light (`lights`: those that are on, [x, y, z, kind, scale]; one in a hand is no place), LIT_APART m from each
+ *  other at the least, those where Souls live before any other. As `homeViews`, one view a step. */
+export function* litViews(i: HeartIn, lights: readonly (readonly unknown[])[]): Generator<void, HeartView[]> {
+  const { places, lived, first } = settled(inOrder(i.stands.filter(s => s.weight >= LIGHTEST)), i.arrival, i.souls ?? []), here = new Set<Stand>([...(lived.size ? lived : places), first].flat());
+  const near = (x: number, z: number) => { let best: Stand | null = null, off = PLACE_GAP; for (const s of i.stands) { const d = Math.hypot(s.x - x, s.z - z); if (d < off && s.weight >= LIGHTEST) { off = d; best = s; } } return !!best && here.has(best); };
+  const on = lights.filter(l => l[3] !== 'portable').map(l => ({ x: l[0] as number, z: l[2] as number, w: Math.max(.3, Math.min(2, Number(l[4]) || 1)) })).filter(l => near(l.x, l.z)).sort((a, b) => a.x - b.x || a.z - b.z);
+  const full = on.map(l => on.reduce((a, o) => a + o.w * Math.exp(-((o.x - l.x) ** 2 + (o.z - l.z) ** 2) / (2 * LIT_ROUND * LIT_ROUND)), 0)), order = on.map((_, k) => k).sort((a, b) => full[b] - full[a] || a - b), out: HeartView[] = [], had: { x: number; z: number }[] = [];
+  yield;
+  for (const k of order) {
+    const l = on[k]; if (out.length >= LIT_MOST) break;
+    if (had.some(p => Math.hypot(p.x - l.x, p.z - l.z) < LIT_APART)) continue;
+    had.push(l); const v = heartViews({ ...i, stands: i.stands.filter(s => Math.hypot(s.x - l.x, s.z - l.z) < LIT_SEES) }, { x: l.x, z: l.z, r: SPOT })[0]?.view; if (v) out.push({ ...v, id: `lit:${Math.round(l.x)},${Math.round(l.z)}`, label: 'Lit place' }); yield;
+  }
+  return out;
+}
+/** How far round a light others count with it (m), how far apart two sights are, how many there are, and how far off a thing counts in the picture of one. */
+const LIT_ROUND = 8, LIT_APART = 30, LIT_MOST = 12, LIT_SEES = 120;
