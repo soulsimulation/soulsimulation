@@ -323,11 +323,10 @@ fn on_beat(line: &Timeline, t: Micros) -> Micros {
     }
 }
 
-/// One µs less than a tick is long at `t`, µs; 0 where the line cannot say.
-fn tick_before(line: &Timeline, t: Micros) -> Micros {
+/// How long a tick is at `t`, µs; 0 where the line cannot say.
+fn tick_at(line: &Timeline, t: Micros) -> Micros {
     let long = |k: i64| Some(line.tick_start(k + 1).ok()? - line.tick_start(k).ok()?);
-    let long = line.tick_of(t).ok().and_then(long);
-    long.map_or(0, |l| (l - 1).max(0))
+    line.tick_of(t).ok().and_then(long).unwrap_or(0)
 }
 
 /// How far ahead a dance's first beat may be, µs (0.134 T3).
@@ -3016,10 +3015,10 @@ impl Activities {
             // partner waits for the next to join. Otherwise it is aimed at its own body.
             // #11547: a member of a role with a round makes the movement that starts on this beat or the next, once: one
             // still in a movement, or on its way to its place, leaves that start out, and nothing is put off.
-            // One whose movement just ended may start on a beat that passed less than a tick ago: a movement exactly as long
-            // as the beats to the next start ends on that beat, and the world sees it on the tick after.
+            // One whose movement just ended may start on a beat that passed up to a tick ago: a movement exactly as long as
+            // the beats to the next start ends on that beat, and the world sees it on the tick after.
             let beat_from = |t: Micros| line.beat_of(on_beat(line, t)).ok();
-            let (now_or_next, just_past) = (beat_from(at), beat_from(at - tick_before(line, at)));
+            let (now_or_next, just_past) = (beat_from(at), beat_from(at - tick_at(line, at)));
             let last = line.beat_of(at).map_or(i64::MIN, |k| k.saturating_add(1));
             let due_now: Vec<(Member, Name, Id, Option<i64>)> = l
                 .node
