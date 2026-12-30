@@ -999,3 +999,12 @@ test('#12191: Souls together get half the time at most and 50 s at a stretch as 
     for (const others of [['read'], ['read', 'paint'], [...some, ...some]]) { const r = run(activity, others); assert.ok(r.share > .35 && r.share < .53 && r.longest <= 56, `${activity}, ${others.length} others: ${JSON.stringify(r)}`); }
     for (const others of [[], ['idle'], ['walk']]) { const r = run(activity, others); assert.ok(r.longest > 900, `${activity}, nobody else: ${JSON.stringify(r)}`); } }
 });
+test('#12191: an act shown for ten minutes while nobody else was at anything rests no longer than any other once somebody is', () => {
+  const d = new WorldDirector(1, { cast: true }), on: number[] = [];
+  for (let t = 0; t < 900; t += .25) {
+    const bodies = [...[0, 1, 2].map((k) => ({ id: 'abc'[k]!, p: [97 + k * 1.5, 0, 58], activity: 'dance', acts: true, together: 'one' })), { id: 'other', p: [20, 0, 0], ...(t < 600 ? { activity: 'idle' } : { activity: 'read', acts: true }) }];
+    const c = d.choose({ bodies, speaking: new Map(), now: 1000 + t, landmarks: [{ id: 'v', label: 'v', p: [0, 20, 90], target: [0, 0, 60] }] } as unknown as Parameters<WorldDirector['choose']>[0]);
+    if (c?.kind === 'subjects' && c.members.includes('a')) { on.push(t); if (t % 9 === 0) d.noteFresh(1000 + t); } }
+  const late = on.filter((t) => t >= 600), gaps = late.slice(1).map((t, i) => t - late[i]!); assert.ok(on.filter((t) => t < 600).length / 2400 > .95);
+  assert.ok(Math.max(...gaps) > 40 && Math.max(...gaps) < 75, `away for ${Math.max(...gaps)} s`); assert.ok(late.length / 1200 > .35, `share ${late.length / 1200}`);
+});
