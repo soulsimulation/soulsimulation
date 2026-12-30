@@ -22,6 +22,7 @@ queue's run checks that the combined code compiles, and the queued commit lands 
 is often cancelled by the next merge and runs no leg its paths do not select, so a merged fix needs no re-run. Plainly:
 the v2 legs' tests ran on each pull request's own head, not on the tree that ships; the merge queue only compiled
 that tree (`cargo check`).
+The check says so itself and names the legs it only counted; a full `ci` run on that commit is what runs their tests.
 `scrub-guard` and `gitleaks` must still pass at the head (the queue runs them).
 
 <!-- release-checks -->

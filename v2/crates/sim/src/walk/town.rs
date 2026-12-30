@@ -2855,6 +2855,12 @@ impl Town {
             };
             Building::read_checked(after, thing, Some(o), basis.size.radius_mm(), basis.room).ok()
         };
+        // Each that is still there is read on its own, at a world's start several side by side ([`crate::pieces::spread`]).
+        let there = |t: &Id| cut.is_none() || *t == ground || is_building(after, *t);
+        let there: Vec<Id> = things.iter().copied().filter(there).collect();
+        let now = crate::pieces::each(&there, |t| read(*t));
+        let mut now: BTreeMap<Id, Option<Building>> = there.into_iter().zip(now).collect();
+        let mut read_now = |t: Id| now.remove(&t).flatten().ok_or(ALONE);
         // Each building of the group as read now, none for one gone.
         let mut group: BTreeMap<Id, Option<Building>> = BTreeMap::new();
         for &thing in things {
@@ -2863,7 +2869,7 @@ impl Town {
                 // Listed neither before nor after: a part that is carried.
                 (None, Some(_)) if !is_building(after, thing) => continue,
                 (None, Some(_)) => {
-                    group.insert(thing, Some(read(thing).ok_or(ALONE)?));
+                    group.insert(thing, Some(read_now(thing)?));
                     continue;
                 }
                 (None, None) => return Err(ALONE),
@@ -2883,7 +2889,7 @@ impl Town {
                 group.insert(thing, None);
                 continue;
             }
-            group.insert(thing, Some(read(thing).ok_or(ALONE)?));
+            group.insert(thing, Some(read_now(thing)?));
         }
         // A building with no reach whose floors hold something for this class to stand on is built whole; one with
         // nothing for this class to stand on shares no step (#7076): a whole build gives it no reach either.
@@ -2945,10 +2951,13 @@ impl Town {
             needed.extend(close.iter().filter(|o| {
                 !group.contains_key(o) && landing.iter().any(|s| overlap(*s, basis.reach[o]))
             }));
-            for o in needed {
-                if let std::collections::btree_map::Entry::Vacant(e) = others.entry(o) {
-                    e.insert(read(o).ok_or(ALONE)?);
-                }
+            needed.retain(|o| !others.contains_key(o));
+            let needed: Vec<Id> = needed.into_iter().collect();
+            for (o, b) in needed
+                .iter()
+                .zip(crate::pieces::each(&needed, |o| read(*o)))
+            {
+                others.insert(*o, b.ok_or(ALONE)?);
             }
             // Before the change: one that shared a step with a building within its reach that shared one too.
             let mut with: BTreeSet<Id> = BTreeSet::new();

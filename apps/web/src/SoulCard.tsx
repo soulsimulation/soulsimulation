@@ -16,6 +16,7 @@ import {ApprovalCard} from './god-ui/ApprovalDialog.tsx';
 import {retireQuestion,retireSoul} from './soul-retire.ts';
 import {doingText} from './place-names.ts';
 import {v2Stream} from './v2-engine/use-v2-souls.ts';
+import {useSoulLine} from './v2-engine/soul-line.ts';
 import {WAITING_PROMPT_MS,ageText,bodyPhrase,bodyWord,holderLine,newest,ownerLink,placeOf,readBody,readNow,reconnectSentence,readSlowed,slowedText,visitorPhrase,whyAway,type Body,type Link,type Now} from './soul-state.ts';
 
 /** LINK (spec SOUL-LINK r3 §4, canvas v5): one Soul card, one frame, the status line changes shape.
@@ -57,7 +58,8 @@ export function SoulCard(props:SoulCardProps){
  // COMMON-LINK §2 addendum: the replica's `now` is optional (present only when set); the record always carries it (or null)
  const x=props.soul as PublicSoul&{body?:unknown;now?:unknown};
  const body=newest(readBody(x.body),r?.body??null,props.bodyEvent??null)??fadeBody(r);
- const now=newest(readNow(x.now),r?.now??null);
+ // #12244: on a world the new engine runs neither has it: the directory does
+ const now=newest(readNow(x.now),r?.now??null,readNow(useSoulLine(props.soul.id,props.past!==undefined)));
  const place=placeOf(r?.self?.placePath);
  return props.owner?<OwnerCard {...props} body={body} now={now} place={place}/>:<SoulCardView soul={props.soul} view="visitor" body={body} now={now} place={place} camera={props.camera} story={r?.timeline} doing={doingNow(props.soul,props.activity)} past={props.past}/>;
 }

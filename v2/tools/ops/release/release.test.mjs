@@ -66,8 +66,12 @@ test('checks: the merge queue\'s green ci run at the head counts for ci-ok and t
   for (const n of ['ci-ok', 'v2-rust', 'v2-sim', 'v2-worldd', 'v2-worldd-long', 'v2-worldd-slow', 'v2-worldd-edit-0', 'v2-worldd-edit-1', 'v2-wasm', 'v2-client']) assert.match(refused.stdout, new RegExp(`release.missing-check: ${n} `));
   const passed = run(['checks', sha], { ...env, QUEUED: '1' });
   assert.equal(passed.status, 0, passed.stdout + passed.stderr);
-  assert.match(passed.stdout, /merge queue's ci run passed/);
-  assert.match(passed.stdout, /every listed check passed/);
+  // and it says what that run proves: the code compiles; the legs it only counts are named, scrub-guard, which ran, is not
+  assert.match(passed.stdout, /merge queue's ci run passed at \w+: that proves the combined code compiles, not that a v2 test passes/);
+  const last = passed.stdout.trimEnd().split('\n').at(-1), counted = /; only counted by the merge queue's run, their tests not run at this commit .*$/.exec(last)?.[0] ?? '';   // the last line: release.yml's summary shows only that
+  assert.match(counted, / v2-rust .*v2-client ci-ok/);
+  assert.doesNotMatch(counted, /scrub-guard|gitleaks/);
+  assert.match(last, /every listed check passed or counts/);
   // the security checks still have to pass at the head itself
   exe(join(bin, 'gh'), 'case "$*" in *check-runs*) printf "gitleaks\\n" ;; *actions/runs*) echo 1 ;; esac');
   const noScrub = run(['checks', sha], env);

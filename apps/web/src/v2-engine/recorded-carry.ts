@@ -2,11 +2,13 @@
 import type {NodeRec,PartRec,SnapshotRec,SampleRec} from './source/source.ts';
 import {same} from './source/same-record.ts';
 import type {CarryChange,CarryGrips,CrewMember,Q4,V3} from './source/carry-record.ts';
-export type NativePose={p:V3;q:Q4}; // world metres, unit quaternion [w,x,y,z]
+export type NativePose={p:V3;q:Q4}; // world metres, unit quaternion [w,x,y,z]; one answer goes to everybody who asks (`pose`): read it, never write to it
 type Timed<T>={at:number;value:T};
 /** A removed frame's last record, and its samples from `start` (the last it had before the part that removed it). */
 type Kept={from:number;until:number;start:number;frame:string;record:Timed<NodeRec|null>;samples:SampleRec[]};
 function putSample(list:SampleRec[],sample:SampleRec){let i=list.findIndex(s=>s[3]>=sample[3]);if(i<0)i=list.length;if(list[i]?.[3]===sample[3])list[i]=sample;else list.splice(i,0,sample);}
+/** Two samples that place a thing alike: between them it doesn't move. */
+const still=(a:SampleRec,b:SampleRec)=>a[4]===b[4]&&a[5]===b[5]&&a[6]===b[6]&&!!a[7]&&!!b[7]&&a[7].every((x,i)=>x===b[7]![i]);
 const Q=2**30;
 const norm=(q:Q4):Q4=>{const n=Math.hypot(...q);if(!Number.isFinite(n)||n<.5)throw Error('carry-pose: invalid quaternion');return q.map(x=>x/n)as Q4;};
 export const rotate=(q:Q4,p:V3):V3=>{const[w,x,y,z]=q,[a,b,c]=p,tx=2*(y*c-z*b),ty=2*(z*a-x*c),tz=2*(x*b-y*a);return[a+w*tx+y*tz-z*ty,b+w*ty+z*tx-x*tz,c+w*tz+x*ty-y*tx];};
@@ -27,6 +29,8 @@ export const EASE_US=300000;
 /** The first record after `time` (their count for none). */
 const firstAfter=<T>(h:readonly Timed<T>[],time:number)=>{let lo=0,hi=h.length;while(lo<hi){const mid=lo+hi>>1;if(h[mid].at<=time)lo=mid+1;else hi=mid;}return lo;};
 export type DrawingAssignment={order:[number,number];source:'historical-boundary'|'current-sample-cosmetic';chosenAt:number};
+/** From when until when an answer holds: narrowed by every record and sample it was read from; empty where it was read between two samples. */
+type Span={from:number;until:number};
 export type CarryObservation={grips:CarryGrips;members:CrewMember[]|null;pose:NativePose|null;at:number};
 export class RecordedCarry{
  error:string|null=null;
@@ -79,7 +83,7 @@ export class RecordedCarry{
  reindex(){this.loadIds.clear();for(const r of this.records.values())for(const x of r)if(x.value)this.index(x.value);}
  receive(m:{t:'part';p:PartRec}|{t:'snapshot';s:SnapshotRec}|{t:string}){
   if(m.t!=='part'&&m.t!=='snapshot')return;
-  this.holdIndex=null;
+  this.holdIndex=null;this.settled.clear();
   if(m.t==='snapshot'){this.drawingOrders=new WeakMap();this.drawingBarriers.clear();this.drawingEpochs.clear();this.drawingGaps=[];this.drawingTo=null;this.error=null;this.floor=-Infinity;this.orders=new WeakMap();this.sampledFrom=new WeakMap();this.poseStarts=new WeakMap();this.kept.clear();this.nodes.clear();this.records.clear();this.loadIds.clear();this.samples.clear();this.members.clear();this.grips.clear();}
   const p='p'in m?m.p as PartRec:null,s='s'in m?m.s as SnapshotRec:p!;
   const time=p?.from??-Infinity;
@@ -127,34 +131,45 @@ export class RecordedCarry{
    const r=this.records.get(c.node)??[],n=at(r,c.at);if(n?.carryField==='absent'){const value:NodeRec={...n,carryField:'valid'},start=this.poseStarts.get(n);if(start!==undefined)this.poseStarts.set(value,start);put(r,c.at,value);}}
   if(c.pose){const n=this.nodes.get(c.node),h=this.records.get(c.node)??[];if(n){const value={...n,...c.pose};this.poseStarts.set(value,c.at);put(h,c.at,value);this.index(value);this.records.set(c.node,h);}}
  }
- private record(id:string,time:number,kept?:Kept):NodeRec|null|undefined{return kept?.frame===id&&time>=kept.from?kept.record.value:at(this.records.get(id),time);}
+ private record(id:string,time:number,kept?:Kept,span?:Span):NodeRec|null|undefined{if(kept?.frame===id&&time>=kept.from)return kept.record.value;
+  const h=this.records.get(id);if(!h)return;for(let i=h.length-1;i>=0;i--)if(h[i].at<=time){if(span){span.from=Math.max(span.from,h[i].at);if(h[i+1])span.until=Math.min(span.until,h[i+1].at);}return h[i].value;}}
  nodeAt(id:string,time:number){return this.record(id,time)??null;}
  *nodesAt(time:number){for(const id of this.records.keys()){const node=this.record(id,time);if(node)yield node;}}
  /** The nodes at `time` that have a load kind, and those of `also` (ids), each once: `nodesAt` narrowed by the index. */
  *loadNodesAt(time:number,also:ReadonlySet<string>=new Set()){for(const id of this.loadIds){const node=this.record(id,time);if(node&&(also.has(id)||this.isLoad(node.kind)))yield node;}
   for(const id of also){if(this.loadIds.has(id))continue;const node=this.record(id,time);if(node)yield node;}}
  hasSamples(id:string){if(this.samples.get(id)?.length)return true;for(const k of this.kept.values())if(k.frame===id&&k.samples.length)return true;return false;}
- localPose(id:string,time:number,kept?:Kept){
-  if(time<this.floor)return null;const n=this.record(id,time,kept);if(!n)return null;
+ localPose(id:string,time:number,kept?:Kept,span?:Span){
+  if(time<this.floor)return null;const n=this.record(id,time,kept,span);if(!n)return null;
   let p=n.pos,q=n.rot,parent=n.parent,slot=n.slot;
   const samples=kept?.frame===id?kept.samples:this.samples.get(id);let before=-1;if(samples)for(let i=samples.length-1;i>=0;i--)if(samples[i][3]<=time){before=i;break;}
+  if(span&&samples){if(before>=0)span.from=Math.max(span.from,samples[before][3]);if(samples[before+1])span.until=Math.min(span.until,samples[before+1][3]);}
   let recordAt=-Infinity;const revisions=this.records.get(id);if(revisions)for(let i=revisions.length-1;i>=0;i--)if(revisions[i].at<=time){recordAt=revisions[i].at;break;}
   recordAt=this.poseStarts.get(n)??(kept?.frame===id?kept.record.at:recordAt);
   if(samples&&before>=0&&samples[before][3]>=recordAt){const a=samples[before],b=samples[before+1];if(!a[7])return null;
    parent=a[1];slot=a[2];p=[a[4],a[5],a[6]];q=a[7];
-   if(b&&b[1]===parent&&b[2]===slot){if(!b[7])return null;const u=(time-a[3])/(b[3]-a[3]);p=p.map((x,i)=>x+([b[4],b[5],b[6]][i]-x)*u)as V3;q=slerp(q,b[7],u).map(x=>x*Q)as Q4;}
+   if(b&&b[1]===parent&&b[2]===slot){if(!b[7])return null;if(span&&!still(a,b))span.until=-Infinity;const u=(time-a[3])/(b[3]-a[3]);p=p.map((x,i)=>x+([b[4],b[5],b[6]][i]-x)*u)as V3;q=slerp(q,b[7],u).map(x=>x*Q)as Q4;}
   }
   try{return{parent,slot,p:p.map(x=>x/1e6)as V3,q:norm(q.map(x=>x/Q)as Q4)};}catch{return null;}
  }
  /** A slot translates in its parent's axes; it does not add the slot metadata's display yaw. */
- pose(id:string,time:number,seen=new Set<string>(),kept=seen.size?undefined:this.placing(id,time)):NativePose|null{
-  if(seen.has(id)||seen.size>=32)return null;seen.add(id);const local=this.localPose(id,time,kept);if(!local)return null;
+ pose(id:string,time:number):NativePose|null{
+  const known=this.settled.get(id);if(known&&(time===known.at||time>=known.from&&time<known.until)&&time>=this.floor)return known.pose;
+  // while a frame that is gone still places it, two histories answer for it: that is worked out each time
+  const kept=this.placing(id,time),span:Span={from:-Infinity,until:Infinity},pose=this.poseIn(id,time,new Set(),kept,span);
+  if(pose&&!this.kept.has(id))this.settled.set(id,{...span,at:time,pose});return pose;
+ }
+ /** #12087: the last answer for a thing, and how long it holds: what lies or stands still was worked out afresh for every picture, a town's
+  *  building parts too. Whatever comes in from the world (`receive`) may change it, so it lasts until then at the most. */
+ private settled=new Map<string,Span&{at:number;pose:NativePose}>();
+ private poseIn(id:string,time:number,seen:Set<string>,kept:Kept|undefined,span:Span):NativePose|null{
+  if(seen.has(id)||seen.size>=32)return null;seen.add(id);const local=this.localPose(id,time,kept,span);if(!local)return null;
   if(local.parent===null)return{p:local.p,q:local.q};
   const up=this.record(local.parent,time,kept);if(!up)return null;
   if(local.slot!==null){const point=up.slots?.find(s=>s[0]===local.slot);if(!point)return null;for(let k=0;k<3;k++)local.p[k]+=point[k+1]/1000;}
-  const base=this.pose(local.parent,time,seen,kept);if(!base)return null;const r=rotate(base.q,local.p);return{p:r.map((x,i)=>x+base.p[i])as V3,q:norm(mul(base.q,local.q))};
+  const base=this.poseIn(local.parent,time,seen,kept,span);if(!base)return null;const r=rotate(base.q,local.p);return{p:r.map((x,i)=>x+base.p[i])as V3,q:norm(mul(base.q,local.q))};
  }
- /** Raw, independently composable native brackets for the final-draw oracle. No drawn matrices enter this value. */
+ /** Raw, independently composable native brackets for a check of the drawn picture (carry-page.ts `evidence`). No drawn matrices enter this value. */
  evidence(id:string,time:number){
   const frames:{id:string;record:NodeRec;recordAt:number;bracket:SampleRec[];slotPoint:number[]|null}[]=[],seen=new Set<string>(),kept=this.placing(id,time);
   for(let key:string|null=id;key!==null;){if(seen.has(key)||seen.size>=32)return null;seen.add(key);

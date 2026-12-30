@@ -8,7 +8,7 @@ never part of CI.
 
 One episode is one instruction to one fresh Soul on its own fresh world:
 
-1. **A fresh world.** A local episode boots a fake-mind world from the battery's template (Eden 2026), on its own data
+1. **A fresh world.** A local episode boots a fake-mind world from the battery's template (Eden's, `eden-2026`), on its own data
    directory. Episodes don't share crowding, context or budget. Each world keeps its own model budget (default $0.50 a
    day).
 2. **Folder setup.** The harness sets the folder up as an owner would. It fetches the world's served `eden.mjs` and

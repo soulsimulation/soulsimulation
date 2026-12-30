@@ -37,6 +37,7 @@ use replica::edit::{Checked, Op, Ref, Refused, confirm};
 use replica::effects::{Body, Cause, Change, ChangeRec, Effect, Envelope, Event, Part, Rest};
 use replica::encode::{Name, Value, encode};
 use replica::ids::{Id, Minter, Scope};
+use replica::intents::NextStep;
 use replica::kinds::defined;
 use replica::kinds::sizes::Size;
 use replica::pose::{Frame, Support};
@@ -169,6 +170,41 @@ impl Planned {
     /// ([`Guard::near`], [`Guard::stand_blocked`]).
     pub fn guard(&self) -> Arc<Guard> {
         Arc::clone(&self.guard)
+    }
+
+    /// The pair it is refused for in a world whose structure rule is `structure`: the first that no joint sets aside.
+    fn through(&self, structure: &Structure) -> Option<&safety::Overlap> {
+        self.overlaps.iter().find(|o| !o.joined_in(structure))
+    }
+
+    /// The free spot that its refusal names for that pair, as a fact (#11587): none where there is no such pair or no spot,
+    /// where the edit doesn't give what would stand there a position itself, or puts it in something it makes, and for a
+    /// door or a window, which belongs in an opening.
+    pub fn free_spot(&self, structure: &Structure) -> Option<NextStep> {
+        let through = self.through(structure).filter(|o| !o.opening)?;
+        let safety::Free { node, parent, at } = through.free.clone()?;
+        let new = self.placed.get(&node);
+        let named = |r: &Ref| match r {
+            Ref::Node(id) => *id == node,
+            Ref::New(n) => new == Some(n),
+        };
+        let puts = |op: &Op| match op {
+            Op::Place { name, at, .. } if new == Some(name) => Some(at.slot.is_none()),
+            Op::Move { node, at } if named(node) => Some(at.slot.is_none()),
+            _ => None,
+        };
+        // The last that says where it goes.
+        let ops = self.checked.edit.ops.iter().enumerate().rev();
+        let (op, _) = ops
+            .filter_map(|(i, op)| Some((i, puts(op)?)))
+            .next()
+            .filter(|(_, free)| *free)?;
+        let made = parent.is_some_and(|p| self.placed.contains_key(&p));
+        (!made).then_some(NextStep::Put {
+            op: op as u64,
+            parent,
+            at,
+        })
     }
 
     /// Off the clock (#11642): takes the pairs that `structure`, the world's as this edit leaves it, says are joined out of
@@ -318,7 +354,7 @@ fn plan_with(
     // A solid through another thing's solid (#8001): found here, off the clock; refused on the commit tick, where the
     // world's joint types set joined parts aside, after the bodies the guard judges there.
     let mut overlaps = match ground {
-        Some(g) => safety::overlaps(copy.tree(), copy.header(), g, &part)
+        Some(g) => safety::overlaps_of_edit(copy.tree(), copy.header(), g, &part)
             .map_err(|e| refused("edit.unchecked", e))?,
         None => Vec::new(),
     };
@@ -614,7 +650,7 @@ fn guarded(
         let detail = unsafe_.iter().map(|u| u.text()).collect::<Vec<_>>();
         return Err(refused(first.name, detail.join("\n")));
     }
-    if let Some(o) = planned.overlaps.iter().find(|o| !o.joined_in(structure)) {
+    if let Some(o) = planned.through(structure) {
         // A thing the edit places has no id until it commits: it is named by its op.
         let new = |id: Id| planned.placed.get(&id).copied();
         // The op that places one of the two, or else the first that moves one of them.
