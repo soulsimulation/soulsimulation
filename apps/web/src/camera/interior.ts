@@ -365,7 +365,7 @@ export class RoomPlans {
     let x0 = Infinity, x1 = -Infinity, z0 = Infinity, z1 = -Infinity;
     for (let k = 0; k < p.ring.length; k += 2) { x0 = Math.min(x0, p.ring[k]); x1 = Math.max(x1, p.ring[k]); z0 = Math.min(z0, p.ring[k + 1]); z1 = Math.max(z1, p.ring[k + 1]); }
     const step = Math.max(0.4, Math.sqrt(p.area / 200)), S = D.size, tall = sizeFor(bodies.length), fill = tall + S.fill;
-    for (let x = x0 + step / 2; x < x1; x += step) for (let z = z0 + step / 2; z < z1; z += step) spots.push([x, z, 0]);
+    for (let x = x0 + step / 2; x < x1; x += step) for (let z = z0 + step / 2; z < z1; z += step) if (inRing(p.ring, x, z)) spots.push([x, z, 0]);
     const held = (e: Vec3) => p.size === 'tiny' ? hold(e, lead, I.fill, 'near', I.nearFov) : hold(e, lead, fill, 'corner');
     // (#10945: and through its doors, once a place in it was used a short while ago)
     spots.push(...this.lately?.doors(p) ?? []);

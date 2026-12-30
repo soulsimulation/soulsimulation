@@ -24,6 +24,7 @@ import { TICK_US } from './v2-engine/takes.ts';
 import { landingNow, linkOpening, momentTick } from './v2-engine/moment-link.ts';
 import { TimePanel, fetchTimePanel } from './time-panel-part.tsx';
 import { quietly } from './quietly.ts';
+import { session } from './browser-storage.ts';
 import { loadScenes, scenesPiece } from './scenes-load.ts';
 import { LINK_NOTES, linkPlace, linkTimeVerdict, sayLinkNote } from './place-link.ts';
 // X3: read at module load: Shell rewrites the landing fragment to its tab (#watch) before the scene is ready.
@@ -64,7 +65,7 @@ export function useViewerInsets(root: RefObject<HTMLDivElement | null>, visible:
 /** #8120: how long the page says that only what is near is drawn. */
 const NEAR_NOTE_MS = 6_000;
 /** Said once a visit: true the first time it is asked in this tab. */
-const firstNote = () => { try { if (sessionStorage.getItem('souls-near-note')) return false; sessionStorage.setItem('souls-near-note', '1'); } catch { /* no storage: once a page */ } return true; };
+const firstNote = () => { try { const kept = session(); if (kept?.getItem('souls-near-note')) return false; kept?.setItem('souls-near-note', '1'); } catch { /* no storage: once a page */ } return true; };
 
 /** VF2 (Gene): one "your camera" (drag orbits, right-drag pans, scroll zooms to the pointer, WASD/QE/RF keys;
  * WorldRtsCamera), and a split camera control beside Live: current state / one-click switching, modes and help. */

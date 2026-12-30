@@ -125,7 +125,7 @@ import { ShadowTurns } from './rendering/ShadowTurns.ts';
 import { GodWorldLiving, calendarClock, entityWorldState, godTourViews, momentCuts, parseShotHour, shotClockAt, skyDrawn, stagedHours, whenShotClock } from './world-env.ts';
 import { setFleeSources, AFLOAT } from './gen-mesh/motion.ts';import { placeGoing, setLooksClock } from './gen-mesh/vocab-look.ts';
 import { WorldLightning } from './WorldLightning.ts';
-import { travels, worldArrivalPose } from './arrival-shot.ts';
+import { travels, viewsAtHome, worldArrivalPose } from './arrival-shot.ts';
 import { soulsAt } from './camera/souls-at.ts';
 import { loadHeart } from './camera/heart-load.ts';
 import { anyPersonInView } from './people-in-view.ts';
@@ -658,7 +658,7 @@ export function LiveWorld({ sim, selected, onSelect, onThing, onChipNote, onView
     let broadcastChunks:readonly Chunk[]=[];  // C21: the chunks shown this frame, for Broadcast's planner (?broadcast=new)
     const soulEntity=(id:string)=>context.current.sim.conn.replica.souls.get(id)?.entityId??null,mineStandIn=broadcastMineStandIn();
     const water:import('./WorldBroadcast.ts').WaterAt=(x,z)=>entityLayer.readGround((_,m)=>{const level=waterLevel(m.ground(),x,z);return level===null?null:{level,ground:m.terrain.peek(x,z)};});  // who stands in deep water is no shot of its own
-    broadcast.hints=()=>({sleep:()=>past.current?null:new Map([...context.current.sim.conn.replica.souls.values()].map(x=>[x.entityId,x.body?.state==='asleep'])),undrawn:()=>new Set(standIns.children.map(x=>x.name)),first:earlyWanted&&entityLayer.filling?firstPicture:null,chunks:broadcastChunks,past:!!past.current,soulEntity,mine:()=>(mineStandIn??context.current.mySoulIds??[]).map(soulEntity).filter((x):x is string=>!!x),eden:!!expansion&&!past.current,daylight:light.daylight,carriers:rideCarriers,holding:()=>holding,water,...(entityLayer.active&&!expansion?{views:godTourViews(entityLayer,entityLayer.groundPeek)}:{})});  // R4-LIVE: a god world's own landmarks  // VF1/VF5: who speaks; Eden town views; time of day
+    broadcast.hints=()=>({sleep:()=>past.current?null:new Map([...context.current.sim.conn.replica.souls.values()].map(x=>[x.entityId,x.body?.state==='asleep'])),undrawn:()=>new Set(standIns.children.map(x=>x.name)),first:earlyWanted&&entityLayer.filling?firstPicture:null,chunks:broadcastChunks,past:!!past.current,soulEntity,mine:()=>(mineStandIn??context.current.mySoulIds??[]).map(soulEntity).filter((x):x is string=>!!x),eden:!!expansion&&!past.current,daylight:light.daylight,carriers:rideCarriers,holding:()=>holding,water,...(entityLayer.active&&!expansion?{views:viewsAtHome(entityLayer,godTourViews(entityLayer,entityLayer.groundPeek))}:{})});  // R4-LIVE: a god world's own landmarks  // VF1/VF5: who speaks; Eden town views; time of day
     // #6515: what a shot's named camera asks of the page: its own Follow, its own Broadcast (seeded), its own framing (aimAt)
     const shotBody=(body:string)=>{const e=body.startsWith('v2_')?body:entityOf(body.replace(/-(\d+)$/,'.$1'));return [...context.current.sim.conn.replica.souls.values()].find(x=>x.id===body||x.entityId===e)??null;};
     const shotPage:import('./WorldShotTrack.ts').NamedCameraPage={

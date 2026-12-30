@@ -488,6 +488,18 @@ test('#10945: of two who go on for five minutes in a small room none that shows 
   assert.ok(Math.max(...times) <= 7, `${times}`); // (forty pictures: the room holds six or seven such places)
 });
 
+test('#12075: in a room with an angle no place is taken outside its walls, though the drawn scene shows the way clear', () => {
+  // (a wall whose level of detail has just changed is on no list of the drawn scene for a moment: the room's outline is the word on it)
+  const map = new SpaceMap(), L: [number, number][] = [[0, 0], [12, 0], [12, 5], [5, 5], [5, 12], [0, 12]], out: string[] = [];
+  map.apply(new SpaceWorkerState().receive({ t: 'snapshot', s: { nodes: [node('world', 'souls:world', [0, 0, 0]), node('r', 'eden:room', [0, 0, 0], { outline: L.map(([x, z]) => [x * 1000, z * 1000]), fields: { 9: 2600 } })], removed: [] } })!);
+  const plans = new RoomPlans(map), i = map.roomAt(2, 1, 2); plans.look = drawn([]); plans.most = Infinity;
+  for (const lead of [[4, 0, 4], [10, 0, 4], [4, 0, 10], [2, 0, 2]] as Vec3[]) for (let front = 0; front < 6.2; front += 0.4) {
+    const found: { best: Vantage | null } = { best: null }; plans.spent = 0; for (const _ of plans.bodyView(i, [lead], null, front, [], [], found)) { /* all in one go */ }
+    const [x, y, z] = found.best!.shot.anchor!; if (map.roomAt(x, y, z) !== i) out.push(`${lead}, front ${front.toFixed(1)}: from ${x}, ${z}`);
+  }
+  assert.deepEqual(out, []);
+});
+
 test('#10945: after four pictures in a row from inside a small room one is taken from outside, through its door', () => {
   const lead: Vec3 = [3, 0, 2.5], places = new UsedPlaces(), two = { a: { p: lead, yaw: Math.PI, activity: 'play-music' } }, plans = new RoomPlans(room(6, 5)), p = plans.of(plans.map.roomAt(3, 1, 2.5))!, e: Vec3 = [-2, 1.55, 2.5];
   const door = { ...p, spots: [...p.spots.filter((s) => s.kind !== 'door'), { x: e[0], z: e[2], kind: 'door' as const, floor: 1, clear: 1, leaf: 1 }] };
