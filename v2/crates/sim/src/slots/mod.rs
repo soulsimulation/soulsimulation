@@ -6286,17 +6286,18 @@ struct Run {
 }
 
 impl Run {
-    /// The stops where one who stands at `from` (their floor's frame, µm) gets on: those at the stand point nearest to
-    /// it, its height too (a lift stops above itself), ties by the course's order; every stop for a `from` nobody knows (#12107).
+    /// The stops where one who stands at `from` (their floor's frame, µm) gets on: those whose stand point, at its
+    /// floor's height ([`PlaceAt::walk_end`]: a lift stops above itself), is nearest to it, ties by the course's order;
+    /// every stop for a `from` nobody knows (#12107).
     fn stops_by(&self, from: Option<Vec3>) -> impl Iterator<Item = usize> + '_ {
         let near = from.and_then(|from| {
             (self.stops.values())
-                .filter_map(|p| p.stand().ok())
+                .filter_map(|p| p.walk_end().ok())
                 .min_by_key(|s| off(*s, from))
         });
         // (round a ring the stand point is one, to the rounding of its turn)
         let at = move |p: &PlaceAt| match near {
-            Some(n) => p.stand().is_ok_and(|s| off(s, n) <= 100),
+            Some(n) => p.walk_end().is_ok_and(|s| off(s, n) <= 100),
             None => true,
         };
         (self.stops.iter()).filter_map(move |(i, p)| at(p).then_some(*i))
