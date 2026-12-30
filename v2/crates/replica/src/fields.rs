@@ -59,6 +59,7 @@ const RESERVED: &[Reserved] = &[
     r(crate::host::F_GIVES_WAY, "host::F_GIVES_WAY", On::Body),
     r(crate::walk::F_MANNER, "walk::F_MANNER", On::Body),
     r(crate::host::F_LETS_BY, "host::F_LETS_BY", On::Body),
+    r(crate::host::F_TURNED_TO, "host::F_TURNED_TO", On::Body),
     // #10989: whether a Soul has wound down, written by the world alone.
     r(crate::wind_down::F_AWAKE, "wind_down::F_AWAKE", On::Body),
     r(crate::sky::F_DAY_S, "sky::F_DAY_S", On::World),

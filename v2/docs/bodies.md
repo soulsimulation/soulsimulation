@@ -138,7 +138,10 @@ hatch (F8) is rule 11. The controller (B1) is summarised under [The controller](
    left out where not everybody may be told of that thing, and 3 where no end is known: the thing stands for something else
    and does not know for how long, or looks for another way. It is written again only when one of them changes, and is empty
    once the walker may go on or no longer wants to. While an end is known the walk does not count as making no progress;
-   after it, or with none, it climbs and ends as any other. Whoever has a part in an activity does not show it. A walk held near its goal by a body at rest nearer it sets field 49 (1)
+   after it, or with none, it climbs and ends as any other. Whoever has a part in an activity does not show it. **Turned to who
+   speaks (#12088).** A body that turns to somebody who spoke to it by name shows field 53: `{1: who spoke, 2: since when}`,
+   world time µs. For 3 s from then nobody else's line turns it while it still faces them. The field stays until the next
+   such turn; an old one means nothing. A walk held near its goal by a body at rest nearer it sets field 49 (1)
    on its own body and is done short of it (a form's walk before a sit, a move or a hand's contact only within 0.3 m of
    its goal, or 0.465 m when a body at rest stands on the goal, so that step still reaches; farther off it stays held, #7261); the world writes its `souls:move-ended` as
    `done.as-near-as-the-crowd-allows` and takes the field off; so does a walk that reached the place it was granted

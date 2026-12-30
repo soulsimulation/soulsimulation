@@ -105,6 +105,11 @@ pub const F_GIVES_WAY: u64 = 51;
 /// else and does not know for how long. Said anew where any of it has changed; empty once the body may go on.
 pub const F_LETS_BY: u64 = 52;
 
+/// A field the world sets on a body as it turns to somebody who spoke to it by name (#12088): `{1: who spoke, 2: since
+/// when}`, world time µs. Whom a body stays turned to for a while is read from it alone, so the world does the same
+/// again from the same state. It stays until the next such turn; an old one means nothing.
+pub const F_TURNED_TO: u64 = 53;
+
 /// How a skill's step ended (rule 7).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Progress {
