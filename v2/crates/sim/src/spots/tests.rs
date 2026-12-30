@@ -1578,9 +1578,10 @@ fn a_thing_whose_room_has_floor_only_by_its_doorway_is_acted_at_from_the_doorway
 }
 
 /// A room 8 m by 4 m round the origin, floor to stand on only in the strips `free` (x and z, least and most, µm), of which
-/// those nearer its west end than a metre are a doorway's mouth. All else is open ground out of the room.
+/// those nearer its west end than a metre are a doorway's mouth. Out of the room all else is open ground, or none.
 struct Full {
     free: Vec<[i64; 4]>,
+    open: bool,
     /// Whether nobody can walk anywhere.
     cut_off: bool,
 }
@@ -1590,7 +1591,8 @@ const IN: [i64; 2] = [4_000_000, 2_000_000];
 impl Ground for Full {
     fn stand(&self, _: Id, p: Vec3) -> Option<(Vec3, Vec3)> {
         let free = |r: &[i64; 4]| p.x >= r[0] && p.z >= r[1] && p.x <= r[2] && p.z <= r[3];
-        (self.room(node(), p).is_none() || self.free.iter().any(free)).then_some((p, p))
+        (self.open && self.room(node(), p).is_none() || self.free.iter().any(free))
+            .then_some((p, p))
     }
     fn passage(&self, _: Id, p: Vec3) -> bool {
         self.room(node(), p).is_some() && p.x < 1_000_000 - IN[0]
@@ -1628,6 +1630,7 @@ fn a_room_is_entered_where_a_body_can_stand_in_it_at_all() {
     let sent = |free: &[[i64; 4]], many: u64| {
         let mut g = Full {
             free: free.to_vec(),
+            open: true,
             cut_off: false,
         };
         let mut spots = Spots::new();
@@ -2829,7 +2832,7 @@ fn one_who_stands_by_a_thing_already_is_at_it() {
 }
 
 /// #12085: what is looked for in a room because one asker can walk to no place there is not left for the next: sent to a
-/// point by the doorway, a Soul stands where it would had it asked alone, and not in the doorway's mouth.
+/// point by the doorway, a Soul stands further in, as it would had it asked alone, and not in the doorway's mouth.
 #[test]
 fn a_place_by_a_doorway_is_not_left_by_one_who_got_none() {
     let id = |n| Id::new(replica::ids::Scope([0x86; 16]), n).unwrap();
@@ -2842,7 +2845,10 @@ fn a_place_by_a_doorway_is_not_left_by_one_who_got_none() {
                 free: vec![
                     [-3_550_000, -300_000, -3_450_000, 300_000],
                     [-1_500_000, -300_000, -1_400_000, 300_000],
+                    // (where they ask from)
+                    [-9_050_000, -50_000, -8_950_000, 50_000],
                 ],
+                open: false,
                 cut_off: !walks,
             };
             let ask = Ask {
@@ -2861,10 +2867,7 @@ fn a_place_by_a_doorway_is_not_left_by_one_who_got_none() {
         told
     };
     let alone = told(&[true]).remove(0).expect("granted");
-    assert!(
-        alone.at.x < -IN[0],
-        "out of the room, on its own side: {alone:?}"
-    );
+    assert!(alone.at.x > -1_600_000, "further in: {alone:?}");
     let after = told(&[false, true]);
     assert!(after[0].is_err(), "{after:?}");
     assert_eq!(after[1].map(|g| (g.at, g.behind)), Ok((alone.at, false)));
