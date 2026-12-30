@@ -1358,7 +1358,9 @@ impl Ladder {
     }
 
     /// Asks for the way of `body`'s walk beyond the link it waits at ([`Ladder::next_leg`]), when it is not asked for or has
-    /// gone a [`SECOND`] with no answer.
+    /// gone a [`SECOND`] with no answer. The planner keeps one answer a body, so this may take the place of one to the
+    /// walk's own question; the walk asks again the next round. It cannot be kept from its line so: this asks at most once a
+    /// second, only between [`REROUTE`] and [`SHOULDER`] without progress, and never again once answered.
     fn ask_way_on(
         &mut self,
         now: Micros,
