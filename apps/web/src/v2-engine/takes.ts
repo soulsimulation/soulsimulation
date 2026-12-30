@@ -642,15 +642,18 @@ export function facingHandoffs(samples: readonly WorldSample[], heading: number,
 }
 
 /** How long a let-go hand hold stays in the take after it ends, µs: the old renderer lowers both arms over it
- *  (mars/viewer/engine/social/hand-hold.ts RELEASE_SECONDS, HAND_STATE_TAIL). */
-const HOLD_TAIL = 2_600_000;
+ *  (mars/viewer/engine/social/hand-hold.ts RELEASE_SECONDS), and an idle gesture held off meanwhile is back in full (hand-games.ts
+ *  HOLD_OFF, FADE): 0.9 + 1 + 1.4 s. At 2.6 s a hand jumped by half that gesture (#12068). */
+const HOLD_TAIL = 3_300_000;
 
 /**
  * 0.134 T2 on the old page: body `b`'s hand hold at world time `t`, as the old renderer's `human.handHold` (entry 35),
  * or null. Its hands join from the held move's start (`since`, an absolute take tick) and part from its end (`release`).
- * The pair stand side by side facing one way: the one on the left holds with its right hand, the other with its left.
+ * The pair stand side by side facing one way: the one on the left holds with its right hand, the other with its left. Two who
+ * stand face to face hold on one side of the line between them: one its left hand, the other its right, by their names, so
+ * that both make the same choice.
  */
-export function holdState(b: Body, byNode: ReadonlyMap<string, Body>, t: number): { with: string; hand: 'left' | 'right'; since: number; release?: number } | null {
+export function holdState(b: Body, byNode: ReadonlyMap<string, Body>, t: number): { with: string; hand: 'left' | 'right'; since: number; release?: number; facing?: true; moves?: true } | null {
   let h: Gesture | undefined;
   for (const g of b.gestures ?? []) if (g.hold && g.target && g.start <= t && t < g.end + HOLD_TAIL) h = g;
   const other = h?.target ? byNode.get(h.target) : undefined;
@@ -659,9 +662,10 @@ export function holdState(b: Body, byNode: ReadonlyMap<string, Body>, t: number)
   if (!p || !q) return null;
   const f = motionAt(b.samples, h.start, b.heading, b.turns).heading;
   // The partner to the right of the way the body faces (+z of a body facing +x) is held with the right hand.
-  const right = Math.cos(f) * (q[2] - p[2]) - Math.sin(f) * (q[0] - p[0]) >= 0;
+  const aside = Math.cos(f) * (q[2] - p[2]) - Math.sin(f) * (q[0] - p[0]), ahead = Math.cos(f) * (q[0] - p[0]) + Math.sin(f) * (q[2] - p[2]);
+  const facing = ahead > Math.abs(aside), right = facing ? b.entity > other.entity : aside >= 0;
   const tick = (us: number) => Math.round(us / TICK_US);
-  return { with: other.entity, hand: right ? 'right' : 'left', since: tick(h.start), ...(t >= h.end ? { release: tick(h.end) } : {}) };
+  return { with: other.entity, hand: right ? 'right' : 'left', since: tick(h.start), ...(t >= h.end ? { release: tick(h.end) } : {}), ...(facing ? { facing } : {}), ...(h.activity ? { moves: true } : {}) };
 }
 
 /** The last whole chunk's end tick at or before world time `t` µs. */

@@ -8,6 +8,7 @@ import {readFileSync} from 'node:fs';
 import * as THREE from 'three';
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
 import {HumanViews,type SampledHuman} from '../../../mars/viewer/app/engine-view/humans.ts';
+import * as facingHold from '../../../mars/viewer/app/engine-view/facing-hold.ts';
 import {templateFromGltf,type Template} from '../../../mars/viewer/app/engine-view/people.ts';
 import {HAND_GAP,JOIN_SECONDS,RELEASE_SECONDS,HAND_STATE_TAIL,type HandHoldState} from '../../../mars/viewer/engine/social/hand-hold.ts';
 import {CHARACTER_WIRE} from '../../../mars/viewer/app/engine-view/character-wire.ts';
@@ -15,6 +16,8 @@ import {HumanoidKit} from '../src/humanoid/compose.ts';
 const RIGS=(process.env.HG_RIGS??'casual,wire-casual,wire-punk,wire-woman,kit-masc,kit-fem').split(',');
 
 const DT=.05;
+/** How far apart the partner dance's entry stands its two, m. */
+const ROW=JSON.parse(readFileSync(new URL('../../../content/kinds/together/partner_dance.json',import.meta.url),'utf8')).roles.other.places.row_mm/1000;
 const tpls:Record<string,Template>={};
 /** A GLB with its textures stripped (node has no image decoder). */
 async function glb(file:string){
@@ -33,7 +36,7 @@ async function views(name='casual'){
   else if(name.startsWith('wire-')){const w=CHARACTER_WIRE[name.slice(5) as keyof typeof CHARACTER_WIRE],g=await glb(w.mesh);g.animations=(await glb(w.clips)).animations.map(c=>c.clone());tpls[name]=templateFromGltf('hg-'+name,g);}
   else tpls[name]=templateFromGltf('hg-'+name,await glb(`animated-${name}.glb`));
  }
- const v=new HumanViews();v.setTemplates([tpls[name]]);return v;
+ const v=new HumanViews();v.facingHold=facingHold;v.setTemplates([tpls[name]]);return v;
 }
 type Bones={arms:{side:string;palm:number[];shoulder:number[];len:number}[];hipY:number;handGame?:{kind:string;w:number;curl:number[];shape?:string}};
 const draw=(v:HumanViews,fs:SampledHuman[],k:number)=>{v.setFrame(fs,k*DT);v.render(1);return v.bones() as unknown as Record<string,Bones>;};
@@ -70,6 +73,32 @@ for(const rig of RIGS)test(`holding hands (${rig}): palms meet palm to palm betw
  assert.ok(minLane>=.17,`joined palms ${minLane.toFixed(3)} m from a body axis (in the lane between them)`);
  assert.ok(worstStep<=.08,`standing palm step ${worstStep.toFixed(3)} m per 50 ms (offer, join, release)`);
  assert.ok(worstWalkStep<=.12,`walking palm step ${worstWalkStep.toFixed(3)} m per 50 ms`);
+});
+
+/** How straight a hand lies: from its wrist to its middle fingertip, as a part of the way along the bones; null where a rig has no fingers. */
+const fingersOf=(v:HumanViews,id:string,side:'left'|'right')=>{const arm=((v as any).views.get(id).arms as any[]).find(a=>(a.side>0?'left':'right')===side)!;if(arm.fingers.length<16)return null;const at=[arm.hand,...arm.fingers.slice(4,8)].map((o:any)=>o.getWorldPosition(new THREE.Vector3()) as THREE.Vector3);return at[0].distanceTo(at[4])/at.slice(1).reduce((n,p,i)=>n+p.distanceTo(at[i]),0);};
+for(const rig of RIGS)for(const up of [0,.2])test(`a dance hand in hand (${rig}${up?', one a step up':''}): two face to face step on the beat and turn, and their joined palms stay on each other`,async()=>{
+ const v=await views(rig),since=400,release=since+200;
+ const hold=(hand:'left'|'right',other:string,k:number):HandHoldState=>({with:other,hand,since,...(k>=release?{release}:{}),facing:true,moves:true});
+ let gap=0,reach=0,face=-1,step=0,free=Infinity,open=Infinity,prev:number[][]|null=null;const yaws:number[]=[],feet:number[]=[];
+ for(let k=since-20;k<=release+60;k++){
+  const on=k>=since,dances=on&&k<release+14;
+  const f=(id:string,x:number,yaw:number,hand:'left'|'right',other:string):SampledHuman=>({id,p:[x,x?up:0,0],yaw,walk:0,walkDist:0,activity:dances?'dance':'idle',...(dances?{activityAge:(k-since)*DT,prevActivity:'idle',onBeat:'dance'}:on?{activityAge:(k-release-14)*DT,prevActivity:'dance'}:{restAge:30}),...(on?{handHold:hold(hand,other,k)}:{}),handGameTick:k,handGameDt:DT});
+  const B=draw(v,[f('hd_a',0,0,'left','hd_b'),f('hd_b',ROW,Math.PI,'right','hd_a')],k),A=B.hd_a,Bb=B.hd_b;
+  if(k>=since+JOIN_SECONDS/DT&&k<release){
+   gap=Math.max(gap,d3(palmOf(A,'left'),palmOf(Bb,'right')));const n=(b:Bones)=>(b.handGame as unknown as {normal:number[]}).normal;face=Math.max(face,n(A)[0]*n(Bb)[0]+n(A)[1]*n(Bb)[1]+n(A)[2]*n(Bb)[2]);
+   for(const [b,side] of [[A,'left'],[Bb,'right']] as const){const arm=b.arms.find(a=>a.side===side)!;reach=Math.max(reach,d3(arm.palm,arm.shoulder)/arm.len);}
+   for(const [id,side] of [['hd_a','left'],['hd_b','right']] as const){const c=fingersOf(v,id,side);if(c)open=Math.min(open,c);}
+   const p=palmOf(A,'right'),q=palmOf(Bb,'left');free=Math.min(free,Math.hypot(p[0]-ROW,p[2]),Math.hypot(q[0],q[2]));
+   const h=v.group.getObjectByName('hd_a')!;yaws.push(h.rotation.y);feet.push(A.hipY);
+  }
+  // (the pictures as it ends: dance-no-cut.test.ts, which has the fade out of the dance; these bodies have none)
+  const now=[...A.arms,...Bb.arms].map(a=>a.palm);if(prev)now.forEach((p,i)=>{const q=d3(p,prev![i]);if(q>.12&&process.env.HG_DEBUG)console.log('dstep',k-since,i,q.toFixed(3));if(k<release)step=Math.max(step,q);});prev=now;
+ }
+ const turn=Math.max(...yaws)-Math.min(...yaws),hips=Math.max(...feet)-Math.min(...feet);
+ if(process.env.HG_DEBUG)console.log(rig,{gap,reach,face,step,free,open,turn,hips});
+ assert.ok(gap<=.06,`joined palm centres ${gap.toFixed(3)} m apart`);assert.ok(face<=-.8,`palms face each other (${face.toFixed(3)})`);assert.ok(open>=.8,`the joined hands lie open: ${open.toFixed(2)} of their length from wrist to fingertip`);assert.ok(free>=.24,`the free hand stays ${free.toFixed(3)} m from the partner's middle`);assert.ok(reach<=.95,`reach ${reach.toFixed(3)} arm lengths`);
+ assert.ok(turn>=1,`each turns there and back by ${turn.toFixed(2)} rad`);assert.ok(hips>.01,`the hips go with the steps (${hips.toFixed(3)} m)`);assert.ok(step<=.13,`palm step ${step.toFixed(3)} m per 50 ms, no more than a dance alone as it begins`);
 });
 
 // Take 3 (17:37Z): an offered hand that began while the arm was up in an idle gesture (a hand at the hair) came down at
