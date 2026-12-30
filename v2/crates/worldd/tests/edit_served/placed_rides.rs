@@ -550,9 +550,14 @@ fn i12171_the_oars_are_handed_over_once_nobody_rows() {
     y.until(boat, ON, true);
     pass(&y.w, Duration::from_secs(5));
 
-    // Started again while the boat waits out there: Bo lands it, and Ada's orders wait for that.
+    // Started again while the boat waits out there: Bo lands it, and Ada's orders wait for that. (On the test clock a
+    // world goes on at the last tick it logged, and it logs nothing while the boat only glides: it may come there anew.)
+    let before = world_tick(&y.w);
     drop((ada, bo, server));
     let _server = y.serve();
+    println!("stopped at tick {before}, goes on at {}", world_tick(&y.w));
+    y.until(boat, ON, true);
+    pass(&y.w, Duration::from_secs(5));
     let (mut ada, mut bo) = (hand(0, 1_000), hand(1, 1_000));
     let got = bo.act("carrier:land", boat, BTreeMap::new());
     assert_eq!(got.kind, 1, "Bo lands it after the start: {got:?}");
