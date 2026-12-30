@@ -114,6 +114,8 @@ fn lies_down_before_one_who(tag: &str, verb: &str) {
     assert!(gap(&stood) < 400_000, "the row asks nothing: {stood:?}");
     let got = hands[1].act("eden:lie_down", bodies[1], BTreeMap::new());
     assert_eq!(got.kind, 1, "lies: {got:?}");
+    // The act is over with the word to turn; the body has turned a tick later.
+    pass(&w, Duration::from_secs(1));
     let lies = pose_now(&w, bodies[1]);
     println!(
         "#12027 | {verb} at {first:?}; the other stood at {stood:?}, {} µm if it lay there; lies at {lies:?}, {} µm off",

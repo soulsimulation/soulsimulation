@@ -28,7 +28,6 @@ fn i12027_who_got_up_and_came_back_lies_there_no_more() {
     let s = serve_with(&w, &socket, None);
     s.line("listening ", 120);
     let mut hands: Vec<Hand> = w.souls.iter().map(|s| Hand::new(&socket, &w, *s)).collect();
-    let bodies: Vec<Id> = w.souls.iter().map(|s| body_of(&w, *s)).collect();
     let to = |hand: &mut Hand, at: Vec3| {
         hand.walk_to(w.ground, at);
         let got = socket_end(&mut hand.s);
@@ -37,6 +36,7 @@ fn i12027_who_got_up_and_came_back_lies_there_no_more() {
     let lawn = v3(-37 * M, 0, 30 * M);
     to(&mut hands[0], lawn);
     to(&mut hands[1], v3(lawn.x + 4 * M, 0, lawn.z + 3 * M));
+    let bodies: Vec<Id> = w.souls.iter().map(|s| body_of(&w, *s)).collect();
     let got = hands[0].act("eden:lie_down", bodies[0], BTreeMap::new());
     assert_eq!(got.kind, 1, "lies: {got:?}");
     let lay = body_at(&w, bodies[0]);
