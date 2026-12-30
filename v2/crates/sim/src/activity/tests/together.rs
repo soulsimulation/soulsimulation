@@ -1031,3 +1031,78 @@ fn i11547_an_answer_goes_on_without_its_caller() {
     assert_eq!(beats(&w, b0).len(), left, "who left makes none");
     assert_eq!(beats(&w, b1), [4, 12, 20, 28, 36, 44], "the choir goes on");
 }
+
+/// #11547: one who joins while the others are in a round comes in at the next start, on their beats, at the movement
+/// that is due; nobody starts anew for it, and it is told nothing.
+#[test]
+fn i11547_a_third_comes_in_at_the_next_start() {
+    let mut w = in_a_round(3, 0x7f, &["souls:nod", "souls:bow"], &[0, 4]);
+    let mut kind = super::crew(3);
+    kind.beat = true;
+    for r in &mut kind.roles {
+        r.mv = Some(n("souls:nod"));
+        r.then = vec![n("souls:bow")];
+        r.round = Some(replica::activity::Round {
+            beats: 8,
+            at: vec![0, 4],
+        });
+    }
+    w.acts = Activities::new(
+        header(w.root),
+        rules(&w.souls),
+        w.tree.to_state().next,
+        vec![kind],
+    );
+    let (b0, b2) = (w.bodies[0], w.bodies[2]);
+    let act = w.paired_up();
+    assert!(w.begin(2_000).is_empty());
+    let (refused, _) = w.round(50_000, 4_300_000);
+    assert!(refused.is_empty(), "{refused:?}");
+    let ask = w.ask(2, 4_300_000);
+    let revision = w.acts.live[&act].node.revision;
+    w.acts
+        .join(
+            &mut w.tree,
+            &mut w.mint,
+            &mut w.c,
+            ask,
+            b2,
+            act,
+            &n("test:side"),
+            revision,
+        )
+        .expect("joined");
+    assert!(w.begin(4_300_000).is_empty());
+    let (refused, _) = w.round(4_350_000, 13_000_000);
+    assert!(refused.is_empty(), "{refused:?}");
+    let of = |b: Id| -> Vec<(String, u64)> {
+        let of = w.begun_moves().into_iter().filter(|m| m.0 == b);
+        of.map(|m| (m.1, m.3 / 500_000)).collect()
+    };
+    let (first, third) = (of(b0), of(b2));
+    let beats: Vec<u64> = first.iter().map(|m| m.1).collect();
+    assert_eq!(beats, [4, 8, 12, 16, 20, 24], "nobody starts anew");
+    assert_eq!(third, first[2..], "in step from beat 12 on");
+}
+
+/// #11547: a movement cut short is not made again on the same beat; the next start is made as ever.
+#[test]
+fn i11547_one_cut_short_waits_for_the_next_start() {
+    let mut w = in_a_round(2, 0x80, &["souls:nod", "souls:bow"], &[0, 4]);
+    let b0 = w.bodies[0];
+    let act = w.paired_up();
+    assert!(w.begin(2_000).is_empty());
+    let _ = w.round(50_000, 4_050_000);
+    let made = w.begun_moves().len();
+    let nod = w.acts.live[&act].moves[&b0];
+    w.moves
+        .cancel(&mut w.c, &mut w.due, nod, 4_030_000, n("claim-taken"))
+        .expect("it was making it");
+    assert!(w.begin(4_030_000).is_empty());
+    let _ = w.round(4_050_000, 5_950_000);
+    assert_eq!(w.begun_moves().len(), made, "not twice on beat 8");
+    let (refused, _) = w.round(5_950_000, 6_200_000);
+    assert!(refused.is_empty(), "{refused:?}");
+    let more = w.begun_moves().split_off(made);
+    assert_eq!(more.len(), 2, "both on beat 12: {more:?}");
+}
