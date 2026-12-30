@@ -2746,13 +2746,13 @@ mod makes {
         let car = std::fs::read_to_string(file).unwrap();
         let entries = parse(&format!(r#"{{ "test:rack": {car} }}"#)).unwrap();
         // The red cabin, its stand point the valley station's, as the entry has them.
-        let at = Vec3::new(-6_793_000, 450_000, 58_500_000);
+        let at = Vec3::new(-1_793_000, 450_000, 500_000);
         let place = sim::slots::PlaceAt {
             thing: id(22),
             place: replica::moves::Place {
                 slot: 1,
                 height: at.y,
-                stand: [-5_000_000, 59_800_000],
+                stand: [1_793_000, 1_300_000],
             },
             point: at,
             facing: Quat::IDENTITY,
@@ -2778,7 +2778,7 @@ mod makes {
         };
         let valley = first(0, &|t| station(t) == Some(0));
         let up = first(valley, &|t| station(t).is_none());
-        let mountain = first(up, &|t| station(t) == Some(1));
+        let mountain = first(up, &|t| station(t) == Some(12));
         let down = first(mountain, &|t| station(t).is_none());
         let back = first(down, &|t| station(t) == Some(0));
         assert_ne!(table.at(up).unwrap().1, Vec3::ZERO, "under way up");
@@ -2811,7 +2811,7 @@ mod makes {
         let f = t.place.as_ref().expect("the next stop as a fact").stand;
         assert_eq!(
             (f.on, f.at[0], f.at[2], f.again, f.carried),
-            (id(22), 5_000_000, -59_500_000, true, true),
+            (id(22), 10_000_000, -117_500_000, true, true),
             "the mountain station, on the cable car"
         );
         let r = t.words_only();
@@ -2820,7 +2820,7 @@ mod makes {
             r.detail
         );
         assert_eq!(r.name, "setdown.frame", "{}", r.detail);
-        let off = format!("by ({}, {}) mm", s.x / 1000 + 5_000, s.z / 1000 - 59_500);
+        let off = format!("by ({}, {}) mm", s.x / 1000 + 10_000, s.z / 1000 - 117_500);
         assert!(r.detail.contains(&off), "{}", r.detail);
     }
 

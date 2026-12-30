@@ -49,7 +49,7 @@ const BALLOON: [i64; 2] = [2_000, 19_000];
 /// origin and 59.8 m north, by the Souls' birth; its mountain station 5 m east and 59.5 m south.
 const CAROUSEL: [i64; 2] = [14_000, 22_000];
 const WHEEL: [i64; 2] = [8_000, -16_000];
-const CABLE: [i64; 2] = [-22_000, -44_000];
+const CABLE: [i64; 2] = [-27_000, 14_000];
 /// The things of this world: each one's name, its kind, where it stands, mm, and its turn, mdeg. Two bowls mark a spot
 /// each, the one where the piste's place is and the one at the piste's own origin, for a Soul north of it.
 /// A last bowl lies south of the cable car's mountain station, so the open ground reaches the station (the ground is
@@ -75,7 +75,7 @@ const THINGS: [(&str, &str, [i64; 2], i64); 13] = [
     (
         "bowl_far",
         "bowl",
-        [CABLE[0] + 5_000, CABLE[1] - 59_500 - 6_000],
+        [CABLE[0] + 10_000, CABLE[1] - 117_500 - 6_000],
         0,
     ),
 ];
@@ -1084,15 +1084,11 @@ fn i8849_a_rider_under_way_is_told_its_next_stop_and_leaves_what_it_holds_there(
     // restart in the middle of the run a set-down is taken from where the rider got on, on main too: #8906.)
     let slot = seat(&cable);
     let run = &runs["cable_car"][&slot];
-    let up = |at: i64| speed(run, at) != Vec3::ZERO && run.next(at, None, 1)[0].station == 1;
+    let up = |at: i64| speed(run, at) != Vec3::ZERO && run.next(at, None, 1)[0].station == 12;
     until("the cable car's run up", &up);
     let [x, y, z] = stand_of("cable_car", slot);
-    let mountain = [5_000, 0, -59_500];
-    assert_eq!(
-        [x, y, z],
-        [-5_000, 0, 59_800],
-        "it got on at the valley station"
-    );
+    let mountain = [10_000, 0, -117_500];
+    assert_eq!([x, y, z], [0, 0, 1_800], "it got on at the valley station");
     faults.extend(check(&mut cable, mountain, CABLE));
     assert!(up(now()), "both answered on its way up");
     faults.extend(landed(
@@ -1337,7 +1333,7 @@ fn i8906_a_rider_is_where_its_ride_has_it_after_a_restart_mid_ride() {
     let (on, slot) = seat(cable_body);
     assert_eq!(on, cable_car, "aboard the cable car");
     let run = &runs["cable_car"][&slot.expect("in a cabin")].1;
-    let up = |at: i64| speed(run, at) != Vec3::ZERO && run.next(at, None, 1)[0].station == 1;
+    let up = |at: i64| speed(run, at) != Vec3::ZERO && run.next(at, None, 1)[0].station == 12;
     until("the cable car's run up", &up);
     let wheel_seat = seat(wheel_body);
     assert_eq!(wheel_seat.0, big_wheel, "aboard the wheel");
@@ -1350,7 +1346,7 @@ fn i8906_a_rider_is_where_its_ride_has_it_after_a_restart_mid_ride() {
         seat(cable_body),
         seat(wheel_body)
     );
-    let mountain = [5_000, 0, -59_500];
+    let mountain = [10_000, 0, -117_500];
     faults.extend(check(
         &mut cable_soul,
         "cable_car",
@@ -1556,7 +1552,7 @@ struct LeftUp {
 
 /// Whether the seat with this run is on its way to the station up the mountain at `at`.
 fn runs_up(run: &sim::courses::Table, at: i64) -> bool {
-    run.at(at).expect("on its run").1 != Vec3::ZERO && run.next(at, None, 1)[0].station == 1
+    run.at(at).expect("on its run").1 != Vec3::ZERO && run.next(at, None, 1)[0].station == 12
 }
 
 /// A Soul boards the cable car at its valley station with a bowl in hand, a minute and more before it leaves there.
@@ -1691,7 +1687,7 @@ fn i9010_a_thing_riding_when_the_world_restarts_is_put_down_at_the_stop_after() 
     // The world stops while the bowl rides, and starts again.
     up.served = None;
     up.served = Some(serve(&up.dir));
-    let mountain = [CABLE[0] + 5_000, CABLE[1] - 59_500];
+    let mountain = [CABLE[0] + 10_000, CABLE[1] - 117_500];
     let (stood, on, far) = put_off(&up, &up.run, 300, mountain);
     let LeftUp {
         d, served, ride, ..
@@ -1701,7 +1697,7 @@ fn i9010_a_thing_riding_when_the_world_restarts_is_put_down_at_the_stop_after() 
     assert_ne!(on, ride, "off the ride");
     assert_eq!(
         stood,
-        Some(1),
+        Some(12),
         "put down while its seat stood at the mountain station"
     );
     assert!(
@@ -1742,13 +1738,13 @@ fn i9207_a_thing_left_in_a_catch_up_is_not_put_down_at_the_stop_the_ride_has_lef
         .find(|put| put.is_none_or(|(on, _)| on != up.ride));
     let far = left
         .is_none()
-        .then(|| put_off(&up, &up.run, 300, [CABLE[0] + 5_000, CABLE[1] - 59_500]));
+        .then(|| put_off(&up, &up.run, 300, [CABLE[0] + 10_000, CABLE[1] - 117_500]));
     let LeftUp { d, served, .. } = up;
     drop(served);
     let _ = std::fs::remove_dir_all(&d);
     assert_eq!(left, None, "put down while the cable car ran up");
     let (stood, _, far) = far.expect("put down");
-    assert_eq!(stood, Some(1), "at the mountain station");
+    assert_eq!(stood, Some(12), "at the mountain station");
     assert!(
         (250..=2_000).contains(&far),
         "{far} mm from the stand point"
@@ -2003,7 +1999,7 @@ fn i9016_a_rise_a_board_and_a_leave_are_judged_where_the_clock_has_the_ride_afte
     let (on, slot) = seat(cable_body);
     assert_eq!(on, cable_car, "aboard the cable car");
     let run = &runs["cable_car"][&slot.expect("in a cabin")].1;
-    let up = |at: i64| speed(run, at) != Vec3::ZERO && run.next(at, None, 1)[0].station == 1;
+    let up = |at: i64| speed(run, at) != Vec3::ZERO && run.next(at, None, 1)[0].station == 12;
     until("the cable car's run up", &up);
     let wheel_seat = seat(wheel_body);
     assert_eq!(wheel_seat.0, big_wheel, "aboard the wheel");

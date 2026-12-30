@@ -1240,6 +1240,8 @@ function vehicle(entry, err) {
 const LINE_STANDS_MS = 5000;
 /** How long any other ride stands at a stop at most, ms. */
 const STANDS_MOST_MS = 600_000;
+/** The most points a ride there and back passes between its two stops (`ride.way_mm`). */
+const WAY_MOST = 64;
 
 /** A ride's line (#10182): its stops lie apart in the world, so the whole thing goes from one to the next with its riders. */
 function line(entry, r, slots, points, err) {
@@ -1271,7 +1273,7 @@ function line(entry, r, slots, points, err) {
 function ride(entry, err) {
   const r = entry.ride, slots = isObj(entry.slots) ? entry.slots : {}, points = isObj(entry.points) ? entry.points : {}, forms = isObj(entry.forms) ? entry.forms : {};
   if (!isObj(r)) { err('ride', 'an object: {"seats", "stops", "returns", "start", "speed_mm_s", "ground"}, or with a "line" for stops that lie apart'); return; }
-  only(r, r.line === undefined ? ['seats', 'stops', 'returns', 'start', 'speed_mm_s', 'stands_ms', 'ground'] : ['seats', 'line', 'returns', 'speed_mm_s', 'turn_mm', 'ground'], 'ride', err);
+  only(r, r.line === undefined ? ['seats', 'stops', 'way_mm', 'returns', 'start', 'speed_mm_s', 'stands_ms', 'ground'] : ['seats', 'line', 'returns', 'speed_mm_s', 'turn_mm', 'ground'], 'ride', err);
   if (entry.owner !== 'thing') err('owner', 'a ride is a thing');
   if (!Array.isArray(entry.geometry?.bounds_mm)) err('geometry.bounds_mm', 'a ride says its size: the bounds');
   speed(r, 'ride', err);
@@ -1280,6 +1282,9 @@ function ride(entry, err) {
   if (r.line !== undefined) { line(entry, r, slots, points, err); return; }
   if (!Array.isArray(r.stops) || r.stops.length < 2) err('ride.stops', 'two or more stand points, in the order of the trip');
   else r.stops.forEach((n, i) => { if (points[n]?.role !== 'stand') err(`ride.stops.${i}`, 'names a point of this kind whose role is stand'); });
+  // #11661: where it goes between its two stops, when not straight (a cable car's rope)
+  if (r.way_mm !== undefined && !(r.returns === true && Array.isArray(r.stops) && r.stops.length === 2 && Array.isArray(r.way_mm) && r.way_mm.length > 0 && r.way_mm.length <= WAY_MOST
+    && r.way_mm.every(q => Array.isArray(q) && q.length === 3 && q.every(isInt)))) err('ride.way_mm', `a ride there and back between two stops only: 1 to ${WAY_MOST} points it passes from the first to the last, each [x, y, z] in whole millimetres in the thing's frame, where one would stand if it stopped there`);
   if (typeof r.returns !== 'boolean') err('ride.returns', 'true if the trip goes back the way it came, false if it ends at the last stop');
   if (r.stands_ms !== undefined && !(isInt(r.stands_ms) && r.stands_ms >= LINE_STANDS_MS && r.stands_ms <= STANDS_MOST_MS)) err('ride.stands_ms', `how long it stands at each stop, whole milliseconds, ${LINE_STANDS_MS} to ${STANDS_MOST_MS}`);
   const f = forms[r.start];
