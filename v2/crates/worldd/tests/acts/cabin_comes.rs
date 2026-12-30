@@ -324,7 +324,21 @@ fn i12096_two_ride_in_one_gondola_and_a_third_does_not() {
 
 /// A ride there and back between two stops 30 m apart: two cabins for six, which stand 20 s at each and go 6 s between.
 pub(super) fn ropeway() -> Json {
-    let seat = r#"{ "admits": "body", "posture": "sit", "most": 6, "fits_mm": [1900, 2000, 2300], "stand": "low","#;
+    ropeway_of(true)
+}
+
+/// [`ropeway`], one sits in its cabins or stands in them.
+fn ropeway_of(sat: bool) -> Json {
+    let (posture, sit) = match sat {
+        true => (
+            r#""posture": "sit","#,
+            r#", { "step": "sit", "slot": { "arg": "seat" } }"#,
+        ),
+        false => ("", ""),
+    };
+    let seat = format!(
+        r#"{{ "admits": "body", {posture} "most": 6, "fits_mm": [1900, 2000, 2300], "stand": "low","#
+    );
     parse(&format!(
         r#"{{ "format": "souls-entry/1", "kind": "{WHEEL}", "owner": "thing",
       "points": {{ "low": {{ "role": "stand", "at_mm": [0, 0, 1800], "yaw_mdeg": 0 }},
@@ -335,7 +349,7 @@ pub(super) fn ropeway() -> Json {
         "takes": {{ "seat": {{ "type": "slot",
           "select": {{ "of": "free_slots", "in": "this", "anchor": "me", "order": "nearest", "rank": 1 }} }} }},
         "needs": [{{ "need": "slot_free", "slot": {{ "arg": "seat" }} }}],
-        "steps": [{{ "step": "walk_to", "point": {{ "arg": "seat" }} }}, {{ "step": "sit", "slot": {{ "arg": "seat" }} }}],
+        "steps": [{{ "step": "walk_to", "point": {{ "arg": "seat" }} }}{sit}],
         "effects": [{{ "change": "reparent", "what": "actor", "into": {{ "arg": "seat" }}, "event": "boarded" }}] }} }},
       "ride": {{ "seats": ["red", "blue"], "stops": ["low", "high"], "returns": true, "start": "ride",
         "speed_mm_s": 5000, "stands_ms": 20000, "ground": "level" }} }}"#
@@ -348,8 +362,18 @@ pub(super) fn ropeway() -> Json {
 /// each of the two, and is walked nowhere; then they get on where they are, and the two come down again.
 #[test]
 fn i12107_whoever_rides_somewhere_can_ride_back() {
+    there_and_back(ropeway());
+}
+
+/// The same in cabins one stands in, each at their own place.
+#[test]
+fn i12107_whoever_rides_somewhere_standing_can_ride_back() {
+    there_and_back(ropeway_of(false));
+}
+
+fn there_and_back(entry: Json) {
     let from = [[-1_000, 4_000], [-2_000, 5_000], [3_000, 5_000]];
-    let run = world_with(ropeway(), &from);
+    let run = world_with(entry, &from);
     let mut number = [1u64; 3];
     // Asks at `ms`; the answer and its words, given by `by`.
     let mut act = |k: usize, form: &str, ms: i64, by: i64| {

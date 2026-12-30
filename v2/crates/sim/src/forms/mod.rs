@@ -282,7 +282,7 @@ fn seat_reach<'b, R: Reach>(
     // middle: its hand-off's contact and its rise.
     let mine = slots
         .spot_of(body)
-        .zip(slots.held_stand(body))
+        .zip(slots.held_stand(c, body))
         .map(|((thing, slot, _), to)| (thing, slot, to));
     let at = |p: &PlaceAt| match mine {
         Some((thing, slot, to)) if thing == p.thing && slot == p.place.slot => Some(to),
