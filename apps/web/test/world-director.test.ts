@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
-import {WorldDirector,activityScore,candidates,landmarkPose,ACTING,BREATH_EVERY,OVER_HOLD,STILL_HOLD,HANDS_LINGER,MIN_HOLD,MAX_HOLD,MIN_CUT,LANDMARK_SCORE,type DirectorInput,type Landmark} from '../src/WorldDirector.ts';
+import {WorldDirector,activityScore,candidates,landmarkPose,ACTING,BREATH_EVERY,OVER_HOLD,LANDMARK_HOLD,STILL_HOLD,HANDS_LINGER,MIN_HOLD,MAX_HOLD,MIN_CUT,LANDMARK_SCORE,type DirectorInput,type Landmark} from '../src/WorldDirector.ts';
 import {WorldBroadcast,subjectFraction} from '../src/WorldBroadcast.ts';
 import {fakeStage,loaded} from './broadcast-stage-fake.ts';
 import {DRAWS} from '../src/v2-engine/draws.generated.ts';
@@ -829,4 +829,83 @@ test('#10945: a rider no picture shows is no choice while anybody else is there,
   assert.ok(run(d(),at(false,true),0,90).includes('ride:r'),'one who is seen has turns');
   assert.ok(!run(d(),at(true,true),0,90).includes('ride:r'),'one who is not has none');
   assert.deepEqual(run(d(),at(true,false),0,30),['ride:r'],'with nobody else there, still that one');
+});
+
+test('#12035: who is at an act the camera has no name for is somebody who does something, also between two of them', () => {
+  for (const seed of [1, 2, 3]) {
+    const d = new WorldDirector(seed, { cast: true }), on = { juggler: 0, stands: 0 };
+    // juggles for 20 s, 3 s to take the balls up again
+    for (let t = 0; t < 240; t += .25) { const c = d.choose({ bodies: [{ ...body('juggler', 0, 0), acts: t % 23 < 20 }, body('stands', 40, 0)], speaking: new Map(), now: t, landmarks: [] }); if (c?.kind === 'subjects') on[c.focus as 'juggler' | 'stands'] += .25; }
+    assert.ok(on.juggler >= 3 * on.stands, `${seed}: ${JSON.stringify(on)}`);
+  }
+});
+
+test('#12035: of several at acts with nothing new each is on screen as long as a still scene, one that is new as long as an eventful one', () => {
+  for (const does of ['eat', 'idle']) for (const seed of [1, 2, 3]) {
+    const d = new WorldDirector(seed, { cast: true }), runs: [string, number, number][] = [], turn = (t: number) => t >= 400;
+    // three at a table each, for ever; from 400 s on each begins something else every 20 s
+    for (let t = 0; t < 800; t += .25) {
+      const bodies = ['p', 'q', 'r'].map((id, i) => ({ ...body(id, i * 30, 0, turn(t) && Math.floor((t + i * 7) / 20) % 2 ? 'read' : does), acts: true }));
+      const c = d.choose({ bodies, speaking: new Map(), now: t, landmarks: [] }), k = c?.kind === 'subjects' ? c.focus : 'none'; if (runs.at(-1)?.[0] !== k) runs.push([k, 0, t]); runs.at(-1)![1] += .25;
+    }
+    const longest = (from: number, to: number) => Math.max(...runs.filter(r => r[2] >= from && r[2] + r[1] <= to).map(r => r[1])), say = `${does} ${seed}: ${runs.map(r => `${r[0]} ${r[1]}`).join(', ')}`;
+    assert.ok(longest(60, 400) <= LANDMARK_HOLD + .5, say); assert.ok(longest(400, 800) >= 20, say);
+  }
+});
+
+test('#12035: the only one at an act stays on screen, from other sides, with a short look elsewhere now and then; who begins something is gone to at once', () => {
+  const views: Landmark[] = Array.from({ length: 6 }, (_, i) => ({ id: 'v' + i, label: 'v' + i, p: [i * 60 - 150, 20, 80], target: [i * 60 - 150, 0, 0] }));
+  for (const [does, night] of [['stargaze', true], ['stargaze', false], ['eat', false], ['play-music', false], ['idle', false]] as const) for (const seed of [1, 2, 3, 4, 5]) {
+    const d = new WorldDirector(seed, { cast: true }), from = 700 + 3 * seed, runs: [string, number, number][] = [], others = ['s', 't'].map((id, i) => body(id, 60 + 30 * i, 0, night ? 'sleep' : 'idle')); let to = -1;
+    for (let t = 0; t < 900; t += .25) {
+      const w = body('w', 80, 20, t >= from && t < from + 60 ? 'operate' : night ? 'sleep' : 'idle');
+      const c = d.choose({ bodies: [{ ...body('one', 0, 0, does), acts: true }, ...others, w], speaking: new Map(), now: t, landmarks: views, daylight: night ? 0 : .8, asleep: new Set(night ? ['s', 't', ...(t < 690 ? ['w'] : [])] : []) });
+      const k = c?.kind !== 'subjects' ? 'view' : c.focus === 'one' ? 'one ' + d.turns : c.focus; if (runs.at(-1)?.[0] !== k) runs.push([k, 0, t]); runs.at(-1)![1] += .25; if (k === 'w' && to < 0) to = t - from;
+    }
+    const lone = runs.filter(r => r[2] + r[1] <= 700), share = lone.filter(r => r[0].startsWith('one')).reduce((a, r) => a + r[1], 0) / 700, say = `${does} ${seed}: ${runs.map(r => `${r[0]} ${r[1]}`).join(', ')}`;
+    assert.ok(share >= .7, say); assert.ok(Math.max(...lone.map(r => r[1])) <= MAX_HOLD + .5, say); assert.ok(Math.max(...lone.filter(r => r[2] >= 60).map(r => r[1])) <= STILL_HOLD + .5, say);
+    lone.forEach((r, i) => { if (r[0] === 'view' && r[2] > 60) { assert.ok(r[1] <= MIN_CUT + .5, say); assert.ok(lone[i - 1][0] !== 'view' && lone[i - 2][0] !== 'view', say); } });
+    assert.ok(lone.some(r => r[0] === 'view'), say); assert.ok(to >= 0 && to <= MIN_CUT, `${to} s, ${say}`);
+  }
+});
+
+test('#12035: while an act goes on, to begin something calls the camera, to stop does not; it goes to who began, and not to and fro', () => {
+  for (const seed of [1, 2, 3]) {
+    const run = (bodies: (t: number) => DirectorInput['bodies'], to = 900) => { const d = new WorldDirector(seed, { cast: true }), on: string[] = [];
+      for (let t = 0; t < to; t += .25) { const c = d.choose({ bodies: bodies(t), speaking: new Map(), now: t, landmarks: L, daylight: .8 }); on.push(c?.kind === 'subjects' ? c.focus : 'view'); } return on; };
+    const eats = (n: number) => Array.from({ length: n }, (_, i) => ({ ...body('e' + i, i * 40, 0, 'eat'), acts: true }));
+    // fourteen at a meal, one far off who works sixty seconds of every hundred: gone to as they begin, not as they stop
+    const many = run(t => [...eats(14), body('w', 700, 0, t % 100 < 60 ? 'operate' : 'idle')]), first = (from: number, to: number) => many.slice(from * 4, to * 4).findIndex((k, i, a) => k === 'w' && a[i - 1] !== 'w') / 4;
+    for (const t of [200, 300, 400, 500, 600, 700, 800]) { const at = many.slice(t * 4, (t + 7) * 4).includes('w'), stop = first(t + 60, t + 75); assert.ok(at, `${seed}: at ${t} s not gone to`); assert.ok(stop < 0, `${seed}: ${stop} s after they stopped at ${t + 60} s`); }
+    let turn = 0, most = 0; many.forEach((k, i) => { turn = i && k === many[i - 1] ? turn + .25 : .25; if (i > 280) most = Math.max(most, turn); }); assert.ok(most <= STILL_HOLD + .5, `${seed}: one for ${most} s`);
+    // one at a meal, one who touches something every twelve seconds
+    const two = run(t => [...eats(1), body('w', 80, 0, t % 12 < 1.5 ? 'touch' : 'idle')]), cuts = two.slice(400).filter((k, i, a) => i && k !== a[i - 1]).length / (two.length - 400) * 240; assert.ok(cuts <= 5, `${seed}: ${cuts} times a minute to and fro`);
+  }
+});
+
+test('#12035: no picture of the same long act stands on screen for more than about 25 s, whoever in it is meant and whatever the page finds', () => {
+  // the page: `sides`: a turn brings a cut; without, only a view or somebody outside the picture does (two who juggle side by side are in one picture)
+  for (const sides of [true, false]) for (const n of [1, 2]) for (const seed of [1, 2, 3]) {
+    const d = new WorldDirector(seed, { cast: true }); let shown = '', turns = 0, cut = 0, most = 0, soul = 0, all = 0;
+    for (let t = 0; t < 600; t += .25) {
+      const c = d.choose({ bodies: Array.from({ length: n }, (_, i) => ({ ...body('j' + i, i * 2, 0, 'juggle'), acts: true })), speaking: new Map(), now: t, landmarks: L, daylight: .8 }), on = c?.kind === 'subjects' ? 'them' : c?.key ?? '';
+      if (on !== shown || sides && d.turns > turns) { d.noteCut(t); cut = t; } shown = on; turns = d.turns;
+      if (t > 60) { all++; if (on === 'them') { soul++; most = Math.max(most, t - cut); } }
+    }
+    assert.ok(most <= 26, `${sides} ${n} ${seed}: ${most} s`); assert.ok(soul / all >= .7, `${sides} ${n} ${seed}: only ${soul / all} of the time them`);
+  }
+});
+
+test('#12035: a page that is slow to cut and refuses every view still gets to another side of the act', () => {
+  for (const slow of [0, 1.5, 2.5, 4]) for (const seed of [1, 2, 3]) {
+    const d = new WorldDirector(seed, { cast: true }); let want = '', due = -1, cut = 0, most = 0, asked = 0;
+    for (let t = 0; t < 900; t += .25) {
+      const c = d.choose({ bodies: [{ ...body('j0', 0, 0, 'juggle'), acts: true }], speaking: new Map(), now: t, landmarks: L, daylight: .8 });
+      if (c?.kind === 'landmark' && t > 10) { asked++; d.reject(c.key, t); want = ''; due = -1; continue; } // (and what it was about to cut to is off)
+      const on = `${c?.key} ${d.turns}`; if (on !== want) { want = on; due = t + slow; }
+      if (due >= 0 && t >= due) { d.noteCut(t); cut = t; due = -1; }
+      if (t > 60) most = Math.max(most, t - cut);
+    }
+    assert.ok(most <= 32, `${slow} ${seed}: one picture for ${most} s`); assert.ok(asked <= 90, `${slow} ${seed}: ${asked} views asked for`);
+  }
 });
