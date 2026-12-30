@@ -12,7 +12,7 @@ use replica::pose::Vec3;
 use sim::host::{Batches, Planned, Runner};
 use sim::planner::{Planner, Thread};
 use sim::spots::Target;
-use sim::walk::town::Town;
+use sim::walk::town::{Found, Plans, Town};
 
 const SPEED: i64 = 1_400_000; // µm a second: today's walking pace
 const TICK: i64 = 50_000; // µs: 20 ticks a second
@@ -642,4 +642,36 @@ fn i4974_a_walk_asked_as_it_is_sent_is_planned_at_the_next_tick_and_asked_once()
         "taken without it: asked again"
     );
     assert_eq!(asked(&mut r, &mut t, &stamped(Planned::default(), 1, 5)), 0);
+}
+
+/// #11875: a walker's ladder asks the planner for its way beyond a door while the walk itself may ask for its line to the
+/// door, and one answer a body is kept. The walk never takes the other question's line as its own: it stands that tick,
+/// asks again, and goes by its own line when that comes.
+#[test]
+fn i11875_a_walk_takes_no_line_but_the_one_to_its_own_end() {
+    let mut t = town();
+    let (b, to) = walker(&t, 0, 20);
+    let here = [b.pose.position.x, b.pose.position.z];
+    let beyond = stand(&t, b.id, t.ground, Vec3::new(20_000_000, 0, 20_000_000));
+    let its_end = Vec3::new(24_000_000, 0, 20_000_000);
+    let other = t.line(&beyond, its_end).expect("a line beyond");
+    let own = t.line(&b, to).expect("its own line");
+    let mut aims = |end: Vec3, line| {
+        let found: Found = [(b.id, (end, Ok(line)))].into();
+        let asked = std::cell::RefCell::new(Vec::new());
+        let plans = Plans {
+            found: &found,
+            asked: &asked,
+        };
+        let view = t.view_for(b.id).expect("a view");
+        let aim = view.corner_planned(&b, to, &plans).expect("an aim");
+        (aim, asked.into_inner())
+    };
+    let (aim, asked) = aims(its_end, other);
+    assert_eq!(aim, here, "it stands");
+    let ends: Vec<Vec3> = asked.iter().map(|(_, end)| *end).collect();
+    assert_eq!(ends, [to], "and asks for its own again");
+    let (aim, asked) = aims(to, own);
+    assert_ne!(aim, here, "it goes by its own");
+    assert!(asked.is_empty());
 }
