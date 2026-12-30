@@ -45,7 +45,7 @@ export class WorldBodyModels{
    const look=(b as {params?:unknown}).params;
    if(look&&typeof b.model==='string'&&LOOK_MODEL.test(b.model)){const key=b.model;if(this.templates.has(key))continue;this.unresolved.add(id);if(this.viewer&&id===this.viewer.followed&&holds(key))alone=true;if(this.held||this.pending.has(key)||this.failed.has(key))continue;
     looks.push({id,p:e.p,key,start:()=>{if(this.pending.has(key))return;this.pending.add(key);this.composing.set(key,performance.now());
-    // #11800: composed, it no longer holds the others back; its marker stays until the page can draw a body without waiting for its programs
+    // #11800: named at once, so that a body's programs are made meanwhile. Composed, it no longer holds the others back; its marker stays until the page can draw it without a wait
     void compose().then(async m=>{void comesSoon.ready?.(m.anyBody());const t=await m.humanoidKit(this.loader).template(look);this.composing.delete(key);await comesSoon.ready?.(m.anyBody());return t;}).then(t=>{if(!this.disposed)this.templates.set(key,t);},()=>{this.failed.add(key);if(!this.disposed)this.problem('A Soul’s chosen look could not be composed; a simple figure marks its position.');}).finally(()=>{this.pending.delete(key);this.composing.delete(key);});}});
     continue;}
    if(!b.modelUrl)continue;

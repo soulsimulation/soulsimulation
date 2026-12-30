@@ -9,8 +9,8 @@ import { Coming, sizeless, WAITS_MS } from './coming.ts';
 import { kindOf } from './first-picture.ts';
 import { StillThings } from './still-things.ts';
 
-const rig = () => {
-  const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(50, 1.6, 0.1, 500), coming = new Coming(), lacking = new Set<THREE.Object3D>(); camera.position.set(0, 2, 10); coming.begin();
+const rig = (after = true) => {
+  const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(50, 1.6, 0.1, 500), coming = new Coming(), lacking = new Set<THREE.Object3D>(); camera.position.set(0, 2, 10); coming.begin(); if (after) coming.open();
   const copies = () => coming.group.children as THREE.InstancedMesh[]; let now = 1000;
   /** One picture; `made`: the driver is through with what it was asked for. */
   const picture = (made: boolean, may = true, ms = 16) => { now += ms; const shade = coming.show(scene, camera, may, now); if (!made) for (const o of copies()) lacking.add(o); else lacking.clear(); coming.drawn({ owes: (o) => lacking.has(o) }); return shade; };
@@ -20,8 +20,8 @@ const pool = (m = new THREE.MeshStandardMaterial({ vertexColors: true, flatShadi
 const stand = (scene: THREE.Scene, visible = true) => { const o = new THREE.Group(); o.visible = visible; scene.add(o); return o; };
 const settled = async (p: Promise<void> | null) => { let there = false; void p?.then(() => { there = true; }); await new Promise((r) => setImmediate(r)); return there; };
 
-void test('whoever has a body waits behind the cover and in the first pictures after it; then until its programs are made; later nobody waits', async () => {
-  const { scene, coming, copies, picture } = rig(), one = comesSoon.ready!(anyBody()), two = comesSoon.ready!(anyBody()); assert.ok(one && two); assert.equal(scene.children.length, 0, 'the cover has nothing to wait for');
+void test('behind the cover a body is put there at once; after it whoever has one waits until its programs are made; later nobody waits', async () => {
+  const { scene, coming, copies, picture } = rig(false); assert.equal(comesSoon.ready!(anyBody()), null); assert.equal(scene.children.length, 0, 'the cover has nothing more to wait for'); coming.open(); const one = comesSoon.ready!(anyBody()), two = comesSoon.ready!(anyBody()); assert.ok(one && two);
   assert.equal(picture(true, false), false); assert.equal(copies().length, 0, 'the first ones are for what comes into view'); assert.equal(picture(false), true, 'its shadow is asked for too');
   assert.equal(coming.group.parent, scene); assert.equal(copies().length, 1, 'once for all of them'); assert.equal(isNew(copies()[0], 0, 1), true, 'it may be left out'); for (let i = 0; i < 5; i++) picture(false); assert.equal(await settled(two), false);
   picture(true); assert.equal(await settled(one), true); assert.equal(await settled(two), true); assert.deepEqual([scene.children.length, copies().length], [0, 0], 'nothing of it is left'); assert.equal(comesSoon.ready!(anyBody()), null); assert.equal(picture(true), false); coming.end();
@@ -37,15 +37,16 @@ void test('when the look goes off nobody waits any more, and nobody is asked; on
 });
 
 void test('a model many share that is not shown yet comes with the body that holds it; one that stands there is drawn itself', async () => {
-  const { scene, coming, copies, picture } = rig(), held = pool(), here = pool(), shade = new THREE.InstancedMesh(new THREE.BoxGeometry(), new THREE.ShaderMaterial({ name: 'shadow-proxy' }), 1);
-  assert.equal(comesSoon.ready!(held, stand(scene, false)), null, 'it waits for nobody'); void comesSoon.ready!(here, stand(scene)); void comesSoon.ready!(shade, stand(scene, false)); const body = comesSoon.ready!(anyBody()); picture(false);
+  const { scene, coming, copies, picture } = rig(false), held = pool(), here = pool(), shade = new THREE.InstancedMesh(new THREE.BoxGeometry(), new THREE.ShaderMaterial({ name: 'shadow-proxy' }), 1);
+  assert.equal(comesSoon.ready!(held, stand(scene, false)), null, 'it waits for nobody'); void comesSoon.ready!(here, stand(scene)); void comesSoon.ready!(shade, stand(scene, false)); coming.open(); const body = comesSoon.ready!(anyBody()); picture(false);
   assert.deepEqual(copies().map((o) => o.material), [held.material, anyBody().material]); assert.deepEqual([copies()[0].count, copies()[0].castShadow, copies()[0].frustumCulled], [1, true, false]); assert.equal(await settled(body), false); picture(true); assert.equal(await settled(body), true);
   void comesSoon.ready!(pool(), stand(scene, false)); picture(false); assert.equal(copies().length, 0, 'after the cover its programs are made before it is drawn'); coming.end();
 });
 
 void test('a model that stands a second time names its copies', () => {
-  const { scene, coming, copies, picture } = rig(), layer = stand(scene), paint = new THREE.MeshStandardMaterial();
+  const { scene, coming, copies, picture } = rig(false), layer = stand(scene), paint = new THREE.MeshStandardMaterial();
   for (let i = 0; i < 2; i++) { const holder = new THREE.Group(), model = new THREE.Group(); model.add(new THREE.Mesh(new THREE.BoxGeometry(), paint)); holder.visible = false; holder.add(model); layer.add(holder); adoptInstance('coming-test', holder, model); }
+  coming.open();
   picture(false); assert.deepEqual(copies().map((o) => [o.material, o.isInstancedMesh]), [[paint, true]]); coming.end();
 });
 

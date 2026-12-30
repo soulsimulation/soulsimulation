@@ -1,8 +1,9 @@
 /** What takes the place of something seen (#11800): the Souls' composed bodies in place of their markers, and with them the models they hold.
  *  Such a thing may not be left out of a picture, and nobody had asked for its programs before that draw, so the page stood for a second just
- *  after its cover. Now whoever has one asks here first (`comesSoon` in ../newly-come.ts) and puts it there when the answer comes. Meanwhile
- *  the pictures after the cover hold one triangle without size for each such material. It counts as new: it is left out of the page's picture
- *  and of the sun's shadows until the driver has made its programs beside the running page. The cover waits for none of it. */
+ *  after its cover. Behind the cover such a thing is put there at once, and the first picture has it. After it whoever has one asks here first
+ *  (`comesSoon` in ../newly-come.ts) and puts it there when the answer comes. Meanwhile the pictures hold one triangle without size for each such
+ *  material. It counts as new: it is left out of the page's picture and of the sun's shadows until the driver has made its programs beside the
+ *  running page. */
 import * as THREE from 'three';
 import { comesNew, comesSoon } from '../newly-come.ts';
 import { isShadowProxyMaterial } from '../../gen-mesh/shadow-proxy.ts';
@@ -22,18 +23,20 @@ export class Coming {
   private opened = false; private since = 0; private frames = 0;
   constructor() { this.group.name = 'look: kinds still to come'; this.group.userData.toCome = true; }
 
-  /** From now until `end` whoever has such a thing is told when to put it there. */
+  /** From now until `end` whoever has such a thing says so; those named behind the cover are the first after it. */
   begin() { comesSoon.ready = this.ready; }
-  /** `on`: a model many share that hangs on this; nobody waits for it alone, whoever asks for a body waits for it too. After the cover such a
+  /** The first picture was whole: from now on they wait. */
+  open() { this.opened = true; }
+  /** `on`: a model many share that hangs on this; nobody waits for it alone, whoever has a body waits for it too. After the cover such a
    *  model has its programs made before it is drawn (gen-mesh/glb-instances.ts). */
   private readonly ready = (mesh: THREE.Mesh, on: THREE.Object3D | null = null): Promise<void> | null => {
     if (on ? !this.opened : this.isNew(mesh)) this.queue.push({ mesh, on });
-    return on || !this.queue.length && !this.group.children.length ? null : new Promise((there) => { this.waits.push(there); });
+    return on || !this.opened || !this.queue.length && !this.group.children.length ? null : new Promise((there) => { this.waits.push(there); });
   };
   private isNew(mesh: THREE.Mesh) { const kind = kindOf(mesh); return [mesh.material].flat().some((m) => !this.had.get(m)?.has(kind)); }
   /** Before each picture after the cover. `may`: the first ones belong to what comes into view in them. True: shadows are wanted in this one. */
   show(scene: THREE.Scene, camera: THREE.Camera, may: boolean, now: number): boolean {
-    this.opened = true; if (!this.queue.length && !this.group.children.length) return false;
+    if (!this.queue.length && !this.group.children.length) return false;
     this.since ||= now; if (now - this.since >= WAITS_MS) { this.queue = []; this.letGo(); return false; }
     if (!may) return false;
     for (const { mesh, on } of this.queue) {
@@ -55,7 +58,7 @@ export class Coming {
   }
   private letGo() { this.since = 0; for (const o of [...this.group.children] as THREE.Mesh[]) drop(o); this.group.removeFromParent(); const { waits } = this; this.waits = []; for (const there of waits) there(); }
   /** Nothing is left out here: everything is put there at once, as without all this. */
-  end() { if (comesSoon.ready === this.ready) comesSoon.ready = null; this.queue = []; this.letGo(); }
+  end() { if (comesSoon.ready === this.ready) comesSoon.ready = null; this.opened = false; this.queue = []; this.letGo(); }
 }
 
 /** The material is the thing's own and stays, and with it the programs. */

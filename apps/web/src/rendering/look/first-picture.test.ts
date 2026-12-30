@@ -12,37 +12,11 @@ import { LookNext } from './runtime.ts';
 import { GroundLight, type GroundLightNow } from './ground-light.ts';
 import { quiet } from './ground/stones.ts';
 import { registerLookFrame } from './registry.ts';
-import { comesNew, comesSoon, takesPlace } from '../newly-come.ts';
-import { anyBody } from '../../humanoid/compose.ts';
-import { humanoidMaterial } from '../../humanoid/material.ts';
+import { comesNew, takesPlace } from '../newly-come.ts';
 import { arrivalMark } from '../../arrival-marks.ts';
 import './index.ts';
 import { compileSceneAsync } from '../../gen-mesh/texture-budget.ts';
-
-/** three's own renderer over a canvas that only keeps count: programs linked, how often the page was held for one that was not ready, draws. */
-function canvas() {
-  const seen = { linked: 0, held: 0, drawn: 0, ready: false, askedGone: 0 }, ready = new WeakSet<object>(), gone = new WeakSet<object>(), PARALLEL = { COMPLETION_STATUS_KHR: 0x91b1 };
-  const known: Record<string, unknown> = {
-    getContextAttributes: () => ({ alpha: true, depth: true }), getExtension: (name: string) => name === 'KHR_parallel_shader_compile' ? PARALLEL : name === 'EXT_color_buffer_float' ? {} : null, getInternalformatParameter: () => new Int32Array([4]), isContextLost: () => false,
-    getParameter: (what: number) => what === 0x1f02 ? 'WebGL 2.0' : what === 0x8b8c ? 'WebGL GLSL ES 3.00' : what === 0x0c10 || what === 0x0ba2 ? new Int32Array(4) : 16,
-    getShaderPrecisionFormat: () => ({ precision: 23, rangeMin: 127, rangeMax: 127 }), getShaderInfoLog: () => '', getProgramInfoLog: () => '', getError: () => 0, checkFramebufferStatus: () => 0x8cd5,
-    linkProgram: () => { seen.linked++; }, getAttribLocation: () => 0,
-    deleteProgram: (p: object) => { gone.add(p); },
-    getProgramParameter: (p: object, what: number) => { if (gone.has(p)) { seen.askedGone++; return null; } if (what === 0x91b1) { if (seen.ready) ready.add(p); return ready.has(p); } if (what === 0x8b82) { if (!ready.has(p) && !seen.ready) seen.held++; ready.add(p); return true; } return 0; },
-    drawElements: () => { seen.drawn++; }, drawArrays: () => { seen.drawn++; }, drawElementsInstanced: () => { seen.drawn++; },
-  };
-  const gl = new Proxy(known, { get: (all, k: string) => k in all ? all[k] : k in GL ? GL[k as keyof typeof GL] : /^[A-Z]/.test(k) ? 0 : /^create/.test(k) ? () => ({}) : () => null, has: () => true });
-  const dom = { width: 64, height: 64, style: {}, addEventListener() {}, removeEventListener() {}, getContext: () => gl };
-  return { seen, renderer: new THREE.WebGLRenderer({ canvas: dom as unknown as HTMLCanvasElement, context: gl as unknown as WebGL2RenderingContext }) };
-}
-const GL = { VERSION: 0x1f02, SHADING_LANGUAGE_VERSION: 0x8b8c, SCISSOR_BOX: 0x0c10, VIEWPORT: 0x0ba2, LINK_STATUS: 0x8b82, FRAMEBUFFER_COMPLETE: 0x8cd5, ACTIVE_UNIFORMS: 0x8b86, ACTIVE_ATTRIBUTES: 0x8b89, TRIANGLES: 4 };
-/** Three things of three makes, one of them seen through and drawn from both sides, in a sun that casts shadows. */
-function world() {
-  const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(50, 1, 0.1, 100), sun = new THREE.DirectionalLight(); camera.position.z = 5; sun.position.set(1, 3, 2); sun.castShadow = true; scene.add(sun, sun.target);
-  const pane = new THREE.MeshStandardMaterial({ transparent: true, side: THREE.DoubleSide }); pane.forceSinglePass = false;
-  for (const m of [new THREE.MeshStandardMaterial(), new THREE.MeshLambertMaterial(), pane]) { const o = new THREE.Mesh(new THREE.BoxGeometry(), m); o.castShadow = o.receiveShadow = true; scene.add(o); }
-  return { scene, camera };
-}
+import { canvas, world } from '../../../test/counting-canvas.ts';
 
 const begin = (first: FirstPicture, renderer: THREE.WebGLRenderer) => first.attach(renderer) && first.start();
 const frames = (first: FirstPicture, renderer: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.Camera) => () => { first.frame(); first.drawing(scene); renderer.render(scene, camera); first.drawing(null); return first.over(); };
@@ -427,32 +401,4 @@ void test('a holder that waits for its model is not the thing: the model may com
   const { seen, renderer } = canvas(), { scene, camera } = world(), first = new FirstPicture(), one = frames(first, renderer, scene, camera), stood = holder(scene); seen.ready = true; begin(first, renderer); for (let i = 0; first.waiting; i++) { assert.ok(i < 9); one(); }
   one(); seen.held = 0; seen.ready = false; stood.add(model()); one(); assert.equal(seen.held, 0); first.detach();
   for (const ms of [1000, 4000]) { const page = uncovered(), came = holder(page.scene), all = page.frame(); page.seen.held = 0; page.seen.ready = false; now += ms; came.add(model()); assert.equal(page.frame(), all); assert.equal(page.seen.held, 0, `${ms} ms later`); page.first.detach(); }
-});
-
-/** A page after its cover, in a sun with shadows; `frame` draws one picture as the page does. */
-async function laterPage(t: TestContext) {
-  let now = 1000; t.mock.method(performance, 'now', () => now);
-  const { seen, renderer } = canvas(), { scene, camera } = world(), sun = scene.children.find((o) => (o as THREE.DirectionalLight).isLight) as THREE.DirectionalLight, { shadowMap } = renderer; seen.ready = true; Object.assign(shadowMap, { enabled: true, autoUpdate: false, needsUpdate: true });
-  const many = new THREE.InstancedMesh(new THREE.BoxGeometry(), new THREE.MeshStandardMaterial(), 2); many.castShadow = many.receiveShadow = true; scene.add(many); // as in every world: copies and single things by turns, so three asks anew which program a shadow needs
-  for (let i = 0; i < 3; i++) { shadowMap.needsUpdate = true; renderer.render(scene, camera); }
-  const look = new LookNext({ worldId: 'w', tier: 'full', search: '?look=next', renderer, scene, available: true, worlds: { w: {} } }), first = (look as unknown as { first: FirstPicture }).first; t.after(() => look.dispose());
-  const frame = async (ms = 16) => { now += ms; look.frame({ camera, light: { sun, hemi: new THREE.HemisphereLight(), baked: null, setSkyShare() {}, setLookScale() {} } as never, daylight: 1, night: 0, hour: 12, dt: 0.1, seconds: 0, target: new THREE.Vector3(), shot: false, groundHeight: () => null }); if (!look.rest()) { first.drawing(scene); renderer.render(scene, camera); look.collect(); } await new Promise((r) => { setImmediate(r); }); };
-  const body = () => { const like = anyBody(), g = new THREE.BufferGeometry(); for (const [k, a] of Object.entries(like.geometry.attributes)) g.setAttribute(k, (a as THREE.BufferAttribute).clone()); const o = new THREE.SkinnedMesh(g, humanoidMaterial(new Float32Array(54), 1)), bone = new THREE.Bone(); o.add(bone); o.bind(new THREE.Skeleton([bone])); o.castShadow = o.receiveShadow = true; o.frustumCulled = false; o.userData.bodyModel = 'humanoid2-0'; return o; };
-  assert.ok(first.start()); const early = comesSoon.ready!(anyBody()); let there = false; void early!.then(() => { there = true; }); let n = 0; while (look.waiting && n < 20) { await frame(60); n++; } assert.ok(n < 20, `${n}`); assert.equal(there, false);
-  return { seen, renderer, scene, look, frame, body, there: () => there };
-}
-void test('a Soul keeps its marker until its body can be drawn without a wait, colour and shadow; the cover waits for neither, and nothing more is on the card', async (t) => {
-  const { seen, renderer, scene, frame, body, there } = await laterPage(t), { memory } = renderer.info, was = { ...memory }, { held, linked } = seen; seen.ready = false;
-  for (let i = 0; i < 12; i++) await frame(); assert.ok(seen.linked >= linked + 2, 'its programs are asked for, the shadow\'s too'); assert.deepEqual([there(), seen.held], [false, held], 'nobody waits');
-  seen.ready = true; for (let i = 0; i < 12 && !there(); i++) await frame(); assert.equal(there(), true); assert.deepEqual({ ...memory }, was, 'pictures and shapes as before'); assert.ok(!scene.children.some((o) => o.userData.toCome));
-  seen.ready = false; const asked = seen.linked; scene.add(body()); renderer.shadowMap.needsUpdate = true; await frame(); assert.deepEqual([seen.linked, seen.held], [asked, held], 'the body itself: no program more, no hold');
-});
-void test('where its programs do not come the body is put there after a short time and the page waits, as without all this; so too without the look, on a phone, and where the browser cannot tell', async (t) => {
-  const { seen, scene, look, frame, body, there } = await laterPage(t), { held } = seen; seen.ready = false; for (let i = 0; i < 22; i++) await frame(100); assert.deepEqual([there(), seen.held], [false, held]); for (let i = 0; i < 4; i++) await frame(100); assert.equal(there(), true, 'after 2.5 s');
-  scene.add(body()); await frame(); assert.ok(seen.held > held); assert.ok(comesSoon.ready); look.set(false); assert.equal(comesSoon.ready, null);
-  for (const [tier, tells] of [['phone', true], ['full', false]] as const) { const { renderer } = canvas(); if (!tells) t.mock.method(renderer.extensions, 'has', () => false); const other = new LookNext({ worldId: 'w', tier, search: '?look=next', renderer, scene: new THREE.Scene(), available: true, worlds: { w: {} } }); assert.equal(comesSoon.ready, null, tier); other.dispose(); }
-});
-void test('a page that made no first picture lets nobody wait', async (t) => {
-  const { renderer } = canvas(), { scene, camera } = world(), look = new LookNext({ worldId: 'w', tier: 'full', search: '?look=next', renderer, scene, available: true, worlds: { w: {} } }); t.after(() => look.dispose()); let there = false; void comesSoon.ready!(anyBody())!.then(() => { there = true; });
-  look.frame({ camera, light: { sun: new THREE.DirectionalLight(), hemi: new THREE.HemisphereLight(), baked: null, setSkyShare() {}, setLookScale() {} } as never, daylight: 1, night: 0, hour: 12, dt: 0.1, seconds: 0, target: new THREE.Vector3(), shot: false, groundHeight: () => null }); await new Promise((r) => { setImmediate(r); }); assert.equal(there, true); assert.equal(comesSoon.ready, null);
 });

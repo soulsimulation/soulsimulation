@@ -3,7 +3,7 @@ import { arrivalOver, whenMarked } from '../../arrival-marks.ts';
 import { beforeLink } from '../../gen-mesh/texture-budget.ts';
 import type { StillShadow } from '../SunShadowCache.ts';
 import { sceneFinish } from '../WorldLook.ts';
-import { Coming } from './coming.ts';
+import type { Coming } from './coming.ts';
 import { FirstPicture, linkRest, plainly, type Whole } from './first-picture.ts';
 import { askAhead } from './ask-ahead.ts';
 import { dressedByName, dressing, lookNextWanted } from './first-load.ts';
@@ -57,7 +57,9 @@ export class LookNext {
   private lists: { of: THREE.WebGLRenderer['renderLists']; undo: () => void } | null = null;
   private drawn: DrawList | null = null; private told = false;
   private gathered = false;
-  private readonly first = new FirstPicture(); private readonly coming = new Coming();
+  private readonly first = new FirstPicture();
+  /** What takes the place of something seen after the first picture. Its code comes by itself, behind the cover; without it such a thing is put there at once. */
+  private coming: Coming | null = null;
   private readonly passes: ScenePasses;
   /** Programs of things beside the first picture are still to come; and which arrival that is about. */
   private behind = false; /** Frames begun since the cover went; 0: it is up. */ private uncovered = 0; private arrival = 0;
@@ -81,8 +83,8 @@ export class LookNext {
     on = on && this.options.available;
     if (on === this.on) return;
     this.on = on;
-    if (on) { beforeLink.ask = this.askLink; if (this.options.tier === 'full' && this.first.attach(this.options.renderer)) this.coming.begin(); } else if (beforeLink.ask === this.askLink) beforeLink.ask = null;
-    if (!on) { this.coming.end(); this.first.detach(); this.behind = this.unseen = false; this.arrival++; this.stopFeatures(); this.lists?.undo(); this.lists = this.drawn = null; }
+    if (on) { beforeLink.ask = this.askLink; if (this.options.tier === 'full' && this.first.attach(this.options.renderer) && !arrivalOver()) this.watchComing(); } else if (beforeLink.ask === this.askLink) beforeLink.ask = null;
+    if (!on) { this.endComing(); this.first.detach(); this.behind = this.unseen = false; this.arrival++; this.stopFeatures(); this.lists?.undo(); this.lists = this.drawn = null; }
     this.reevaluate();
     if (on) { this.scan(this.options.scene); this.askAhead(); }
   }
@@ -133,10 +135,12 @@ export class LookNext {
     of.get = mine; this.lists = { of, undo: () => { if (of.get === mine) of.get = get; for (const one of undo.values()) one(); drawnLists.delete(scene); } };
   }
   /** After a draw: what was not looked at before it (a draw without `frame`) is patched for the next one. */
-  collect() { if (!this.gathered) this.gather(this.drawn ?? drawnList(this.options.renderer, this.options.scene)); this.gathered = false; if (this.first.over(this.shadeAgain, this.shadeSettled)) this.linkRest(); this.coming.drawn(this.first); }
-  /** What takes the place of something seen, once the cover is gone. In a picture for others, and where no first picture was made, nobody waits. */
+  collect() { if (!this.gathered) this.gather(this.drawn ?? drawnList(this.options.renderer, this.options.scene)); this.gathered = false; if (this.first.over(this.shadeAgain, this.shadeSettled)) { this.coming?.open(); this.linkRest(); } this.coming?.drawn(this.first); }
+  private watchComing() { const mine = this.arrival; void import('./coming.ts').then(({ Coming }) => { if (this.on && mine === this.arrival && !this.coming) (this.coming = new Coming()).begin(); }).catch((e: unknown) => lookWarn('coming', e)); }
+  private endComing() { this.coming?.end(); this.coming = null; }
+  /** Once the cover is gone. In a picture for others, and where no first picture was made, nobody waits. */
   private come(scene: THREE.Scene, { camera, shot }: Pick<LookFrameContext, 'camera' | 'shot'>) {
-    if (this.first.leavesOut && !shot) { if (this.coming.show(scene, camera, this.uncovered > FIRST_FRAMES, performance.now())) this.shadeAgain(false); } else if (shot || !this.first.waiting && arrivalOver()) this.coming.end();
+    if (!this.coming) return; if (this.first.leavesOut && !shot) { if (this.coming.show(scene, camera, this.uncovered > FIRST_FRAMES, performance.now())) this.shadeAgain(false); } else if (shot || !this.first.waiting && arrivalOver()) this.endComing();
   }
   /** The first picture lacks shadows, or nobody knows yet: the page draws them in the next frame, those of still things too when `anew` (SunShadowCache.ts). */
   private readonly shadeAgain = (anew: boolean) => {
