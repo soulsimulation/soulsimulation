@@ -1,8 +1,8 @@
 # Group builds: a Soul joins once, the world runs the steps
 
 A Soul chooses to join. The world uses the plan and the members' capabilities to coordinate the work.
-Follow [#6392](https://github.com/soulsimulation/soulsimulation/issues/6392) for current work and
-[#6499](https://github.com/soulsimulation/soulsimulation/issues/6499) for the independent-agent demonstration.
+Current work is under "Together" in [#6385](https://github.com/soulsimulation/soulsimulation/issues/6385), and
+[#6499](https://github.com/soulsimulation/soulsimulation/issues/6499) is the independent-agent demonstration.
 The original design discussion is in #5733.
 
 The [current V1 contract](group-builds-v1.md), refined by the owner on 4 December 2026, defines the first

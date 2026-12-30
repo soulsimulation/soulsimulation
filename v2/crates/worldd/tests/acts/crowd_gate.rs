@@ -904,6 +904,9 @@ struct Measured {
     /// Reported (#8114): bar 4's pairs with a body still under an order when they are first seen: one that waits on
     /// its way, not one whose walk ended there.
     rest_waiting: usize,
+    /// Reported: how long each of bar 4's pairs stood so in the whole run, ticks, from when it is first counted (both
+    /// still for [`STILL_TICKS`]): a pause in passing is a second or two, two who stand in each other are minutes.
+    rest_for: BTreeMap<(usize, usize), i64>,
     /// Bar 5: pair-ticks with a walking body's centre within 300 mm of another's, and the first; not a body under a
     /// sit or rise order, nor a walker squeezing past a still body one radius and slack off (E16, #6719).
     walk_close: usize,
@@ -1611,6 +1614,8 @@ fn measure(s: &Served, orders: &[Order], seed: u64) -> Measured {
     let mut rest_seen: BTreeSet<(usize, usize)> = BTreeSet::new();
     let mut radii_rest: BTreeSet<(usize, usize)> = BTreeSet::new();
     for &t in &ticks {
+        // What holds at `t` holds until the next tick read here.
+        let next = ticks.range(t + 1..).next().copied().unwrap_or(t);
         let mut moving = vec![false; n];
         for k in 0..n {
             while idx[k] < tr[k].len() && tr[k][idx[k]].tick <= t {
@@ -1638,6 +1643,9 @@ fn measure(s: &Served, orders: &[Order], seed: u64) -> Measured {
                     if d < REST_APART_UM && rest_seen.insert((a, b)) {
                         m.rest_pairs.push((a, b, d / 1000, t));
                         m.rest_waiting += usize::from(doing(a, t).or(doing(b, t)).is_some());
+                    }
+                    if d < REST_APART_UM {
+                        *m.rest_for.entry((a, b)).or_default() += next - t;
                     }
                     if d < radii {
                         let o = m.overlaps.entry(pair).or_default();
@@ -2164,6 +2172,16 @@ fn overlaps(runs: &[Measured]) -> Vec<String> {
     out.push(format!(
         "bar 4's pairs: {waiting} of {pairs} with a body still under an order"
     ));
+    let longest = (runs.iter())
+        .flat_map(|m| m.rest_for.iter().map(move |(pair, t)| (*t, m.seed, *pair)))
+        .max();
+    if let Some((t, seed, (a, b))) = longest {
+        out.push(format!(
+            "bar 4's pairs stood so for {:.1} s in all; the longest {:.1} s, bodies {a} and {b} of seed {seed}",
+            runs.iter().map(rest_s).sum::<f64>(),
+            t as f64 / TPS as f64
+        ));
+    }
     for m in runs {
         for (name, done, last) in &m.gathered {
             let last = last.map_or("not all before it broke up".into(), |s| {
@@ -2224,11 +2242,16 @@ fn reported(runs: &[Measured]) -> String {
     )
 }
 
+/// How long bar 4's pairs of one run stood so, all together, s.
+fn rest_s(m: &Measured) -> f64 {
+    m.rest_for.values().sum::<i64>() as f64 / TPS as f64
+}
+
 /// The scenes the gate runs, in order.
 const SCENES: [&str; 4] = ["mingle-24", "event-60", "indoors-12", "gather-50"];
 
 /// The gate: every scene over its seeds (`CROWD_GATE_SEEDS`, 3; `--fast` gives 1; from `CROWD_GATE_SEED_FROM`, 0), the first seed of each run twice
-/// for bar 8. Prints a table per scene and `crowd-gate: PASS` or `crowd-gate: FAIL`; writes JSON to
+/// for bar 8 (not with `CROWD_GATE_ONCE`). Prints a table per scene and `crowd-gate: PASS` or `crowd-gate: FAIL`; writes JSON to
 /// `CROWD_GATE_OUT` (`.local/crowd-gate/`). Run by `v2/tools/bench/crowd-gate/run.sh`.
 #[test]
 #[ignore = "the crowd gate: needs Eden's facts; run by v2/tools/bench/crowd-gate/run.sh"]
@@ -2241,6 +2264,7 @@ fn crowd_gate() {
         .ok()
         .and_then(|s| s.parse().ok())
         .unwrap_or(0);
+    let once = std::env::var("CROWD_GATE_ONCE").is_ok();
     let scenes: Vec<String> = std::env::var("CROWD_GATE_SCENES")
         .map(|s| s.split(',').map(str::to_owned).collect())
         .unwrap_or_else(|_| SCENES.map(str::to_owned).to_vec());
@@ -2272,7 +2296,7 @@ fn crowd_gate() {
                 m.digest,
                 t0.elapsed().as_secs_f64()
             );
-            if seed == from && pair_traced().is_none() {
+            if seed == from && pair_traced().is_none() && !once {
                 let again = run_scene(&e, scene, seed);
                 digests.push((seed, m.digest.clone(), again.digest.clone()));
             }
@@ -2324,7 +2348,11 @@ fn crowd_gate() {
             .map(|m| {
                 let own = judge(scene, std::slice::from_ref(m), &[]);
                 let figures: Vec<&Vec<f64>> = own.iter().map(|l| &l.figures).collect();
-                format!("{{\"seed\": {}, \"figures\": {figures:?}}}", m.seed)
+                format!(
+                    "{{\"seed\": {}, \"figures\": {figures:?}, \"rest_s\": {:?}}}",
+                    m.seed,
+                    rest_s(m)
+                )
             })
             .collect();
         json_scenes.push(format!(

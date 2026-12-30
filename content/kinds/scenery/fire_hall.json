@@ -2,8 +2,33 @@
   "format": "souls-entry/1",
   "kind": "eden:fire_hall",
   "owner": "thing",
+  "geometry": {"bounds_mm": [10500, 3940, 12500], "solids_mm": [[0, -5940, 5000, 60, 0, 0, 3800], [-3100, 5940, 1900, 60, 0, 0, 3800], [3700, 5940, 1300, 60, 0, 0, 3800], [600, 5940, 1800, 60, 0, 3100, 3800], [4940, 0, 60, 5880, 0, 0, 3800], [-4940, 0, 60, 5880, 0, 0, 3800], [3200, -5400, 1500, 250, 0, 0, 440], [-4600, -2000, 225, 1500, 0, 0, 1900]]},
   "motion": { "how": "fixed" },
   "loose": { "ever": true },
+  "looks": {
+    "model": "look:fire_hall",
+    "shape": {
+      "round": 0,
+      "palette": {"wall":"#e2dfd6","roof":"#b5b2a9","trim":"#a83c2e","glass":"#3a444a","floor":"#a39a8c"},
+      "tags": ["building","hall"],
+      "shapes": [
+        {"kind":"box","at":[0,1900,-5940],"size":[10000,3800,120],"tint":"wall"},
+        {"kind":"box","at":[-3100,1900,5940],"size":[3800,3800,120],"tint":"wall"},
+        {"kind":"box","at":[3700,1900,5940],"size":[2600,3800,120],"tint":"wall"},
+        {"kind":"box","at":[600,3450,5940],"size":[3600,700,120],"tint":"wall"},
+        {"kind":"box","at":[4940,1900,0],"size":[120,3800,11760],"tint":"wall"},
+        {"kind":"box","at":[-4940,1900,0],"size":[120,3800,11760],"tint":"wall"},
+        {"kind":"box","at":[-3400,1600,6010],"size":[1400,900,30],"tint":"glass","collide":false},
+        {"kind":"box","at":[5010,2400,-2000],"size":[30,800,1600],"tint":"glass","collide":false},
+        {"kind":"box","at":[-5010,2400,2000],"size":[30,800,1600],"tint":"glass","collide":false},
+        {"kind":"box","at":[0,15,0],"size":[9980,30,11980],"tint":"floor","collide":false},
+        {"kind":"box","at":[0,3870,0],"size":[10500,140,12500],"tint":"roof"},
+        {"kind":"box","at":[0,3450,6030],"size":[10000,300,40],"tint":"trim","collide":false},
+        {"kind":"box","at":[3200,220,-5400],"size":[3000,440,500],"tint":"trim"},
+        {"kind":"box","at":[-4600,950,-2000],"size":[450,1900,3000],"tint":"trim"}
+      ]
+    }
+  },
   "text": {
     "card": "A pale hall of sheet metal with a wide gate, for a fire crew and its truck.",
     "building": "building",

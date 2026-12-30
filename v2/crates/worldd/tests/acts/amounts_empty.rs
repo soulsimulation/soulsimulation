@@ -48,8 +48,14 @@ fn entry_of(kind: &str) -> Json {
         "eden:planter" => {
             include_str!("../../../../../content/kinds/garden/planter.json")
         }
+        "eden:watering_can" => {
+            include_str!("../../../../../content/kinds/garden/watering_can.json")
+        }
         "eden:workbench" => include_str!("../../../../../content/kinds/furniture/workbench.json"),
         "eden:pot" => include_str!("../../../../../content/kinds/kitchen/pot.json"),
+        "eden:cup" => include_str!("../../../../../content/kinds/kitchen/cup.json"),
+        "eden:kettle" => include_str!("../../../../../content/kinds/kitchen/kettle.json"),
+        "eden:tap" => include_str!("../../../../../content/kinds/kitchen/tap.json"),
         "eden:hand_spindle" => include_str!("../../../../../content/kinds/fibre/hand_spindle.json"),
         ask_first::POST => ask_first::POST_ENTRY,
         "eden:notice_board" => {
@@ -62,6 +68,18 @@ fn entry_of(kind: &str) -> Json {
         }
         "eden:wardrobe" => include_str!("../../../../../content/kinds/storage/wardrobe.json"),
         "eden:soup_bowl" => include_str!("../../../../../content/kinds/food/soup_bowl.json"),
+        "eden:dumbbell_kit" => {
+            include_str!("../../../../../content/kinds/exercise/dumbbell_kit.json")
+        }
+        "eden:dumbbell_2kg" => {
+            include_str!("../../../../../content/kinds/exercise/dumbbell_2kg.json")
+        }
+        "eden:dumbbell_6kg" => {
+            include_str!("../../../../../content/kinds/exercise/dumbbell_6kg.json")
+        }
+        "eden:dumbbell_10kg" => {
+            include_str!("../../../../../content/kinds/exercise/dumbbell_10kg.json")
+        }
         _ => benches_refilled::text_of(kind),
     };
     // The planter's three days until its weeds are back are three seconds here, and a board's hour is thirty.
@@ -78,11 +96,14 @@ fn entry_of(kind: &str) -> Json {
 }
 
 /// What the acts here make.
-const MADE: [&str; 4] = [
+const MADE: [&str; 7] = [
     "eden:tomato",
     "eden:weed_bundle",
     "eden:calendar_entry",
     "eden:clay_vase",
+    "eden:dumbbell_2kg",
+    "eden:dumbbell_6kg",
+    "eden:dumbbell_10kg",
 ];
 
 /// The kinds of `things`, and those their acts make.
@@ -523,6 +544,47 @@ fn planter(stage: &str, compost: u64) -> Thing {
     (it(), "eden:planter", it_at(), fields, None)
 }
 
+/// #11954: a bed watered from a can takes what the can has, and the can has that much less.
+#[test]
+fn a_bed_is_watered_with_what_is_in_the_can_and_an_empty_can_is_refused() {
+    println!("a sown planter, a can with 250 g beside it");
+    let still = |value| {
+        replica::timed::Timed {
+            value,
+            per_s: 0,
+            set_us: 0,
+        }
+        .to_value()
+    };
+    let mut bed = planter("seed", 0);
+    bed.3.insert(28, still(398_500));
+    let can = beside();
+    let mut r = Round::new(vec![
+        bed,
+        (can, "eden:watering_can", beside_at(), count(28, 250), None),
+    ]);
+    r.act(it(), "water", &[], 20);
+    assert_eq!(r.field(can, 28), Some(Value::Uint(250)), "not in the hand");
+    r.act(can, "take", &[], 10);
+    r.act(it(), "water", &[], 20);
+    let soil = r.field(it(), 28);
+    let soil = soil.as_ref().and_then(replica::timed::Timed::from_value);
+    assert_eq!(soil.map(|t| t.value), Some(648_500), "250 g more, in mg");
+    assert_eq!(r.field(can, 28), Some(Value::Uint(0)), "out of the can");
+    r.act(it(), "water", &[], 20);
+    assert!(r.why.contains("fill it first"), "it says: {}", r.why);
+    assert_eq!(
+        r.ends(),
+        [
+            "water: thing.none-selected",
+            "take: yes",
+            "water: yes",
+            "water: field_differs"
+        ]
+    );
+    r.world.stop();
+}
+
 #[test]
 fn a_full_basket_gives_up_a_tomato_and_is_picked_into_again() {
     println!("a fruiting planter, a basket with room for two");
@@ -836,6 +898,162 @@ fn a_soup_pot_that_is_served_out_is_filled_and_cooked_again() {
     );
     assert_eq!(r.field(it(), 32), Some(Value::Uint(4)), "two of six served");
     assert_eq!(r.field(bowl, 28), Some(Value::Uint(2)));
+    r.world.stop();
+}
+
+/// #11555: each of the kit's three dumbbells is taken apart from the hand that built it, and the kit has all its parts
+/// again. Before, the act took one that lay on the ground, which the world lets nobody take away (`not-held`).
+#[test]
+fn a_dumbbell_is_built_taken_apart_and_the_next_one_built() {
+    let kit = BTreeMap::from([(28, Value::Uint(1)), (29, Value::Uint(4))]);
+    let mut r = Round::new(vec![(it(), "eden:dumbbell_kit", it_at(), kit, None)]);
+    for kg in ["2kg", "6kg", "10kg"] {
+        r.act(it(), &format!("assemble_{kg}"), &[], 20);
+        assert_eq!(r.field(it(), 28), Some(Value::Uint(0)), "{kg}: its handle");
+        assert_eq!(r.held().len(), 1, "{kg}: in the hand");
+        r.act(it(), &format!("take_apart_{kg}"), &[], 20);
+        assert_eq!(r.held(), [], "{kg}: taken apart");
+        assert_eq!(r.field(it(), 28), Some(Value::Uint(1)), "{kg}: the handle");
+        assert_eq!(r.field(it(), 29), Some(Value::Uint(4)), "{kg}: the plates");
+    }
+    assert!(r.said.iter().all(|(_, end)| end.is_ok()), "{:?}", r.ends());
+    // With none in the hand it says so.
+    r.act(it(), "take_apart_2kg", &[], 20);
+    assert_eq!(
+        r.ends().last().map(String::as_str),
+        Some("take_apart_2kg: thing.none-selected")
+    );
+    r.world.stop();
+}
+
+/// Asks `form` of `thing` as one who knows nothing of the kinds does (#11935): refused, it does what the refusal names
+/// next, word for word, and asks again. The acts it took, in order.
+fn by_refusals_only(r: &mut Round, thing: Id, form: &str) -> Vec<String> {
+    let first = r.said.len();
+    let goal = (thing, form.to_owned(), Vec::<(String, Id)>::new());
+    let mut ask = goal.clone();
+    for _ in 0..16 {
+        let args: Vec<(&str, Value)> = (ask.2.iter())
+            .map(|(k, id)| (k.as_str(), id.to_value()))
+            .collect();
+        r.act(ask.0, &ask.1, &args, 25);
+        let ok = r.said.last().is_some_and(|(_, end)| end.is_ok());
+        if ok && ask == goal {
+            break;
+        }
+        if ok {
+            ask = goal.clone();
+            continue;
+        }
+        // `form [on thing] [with argument thing]`, and what comes after it is for later.
+        let way = r.way();
+        let now = way
+            .split_once(", then ")
+            .map_or(way.as_str(), |(now, _)| now);
+        let words: Vec<&str> = now.split(' ').collect();
+        let named = |s: &str| {
+            [130, 131, 133]
+                .map(id)
+                .into_iter()
+                .find(|i| replica::world_model::show(*i) == s)
+                .unwrap_or_else(|| panic!("a thing of this world: {way}"))
+        };
+        let after = |w: &str| words.iter().position(|x| *x == w).map(|i| i + 1);
+        let on = after("on").map_or(ask.0, |i| named(words[i]));
+        let args = after("with").map(|i| (words[i].to_owned(), named(words[i + 1])));
+        ask = (on, words[0].to_owned(), args.into_iter().collect());
+    }
+    r.ends()[first..].to_vec()
+}
+
+/// #11935: an empty cup says which kettle fills it and how far that is; one who does only what the refusals say
+/// drinks from it.
+#[test]
+fn i11935_an_empty_cup_names_the_nearest_kettle() {
+    let kettle = beside();
+    let mut r = Round::new(vec![
+        (it(), "eden:cup", it_at(), count(28, 0), None),
+        (kettle, "eden:kettle", beside_at(), count(28, 500), None),
+    ]);
+    r.act(it(), "take", &[], 10).act(it(), "sip", &[], 10);
+    let [cup, by] = [it(), kettle].map(replica::world_model::show);
+    assert_eq!(
+        r.why,
+        format!(
+            "its water is 0; it must be at least 50; the nearest that raises it is {by}, 1 m away; next: pour on {by} \
+             with into {cup}"
+        )
+    );
+    let took = by_refusals_only(&mut r, it(), "sip");
+    assert_eq!(
+        took.last().map(String::as_str),
+        Some("sip: yes"),
+        "{took:?}"
+    );
+    assert_eq!(
+        r.field(it(), 28),
+        Some(Value::Uint(200)),
+        "one sip of 250 g"
+    );
+    r.world.stop();
+}
+
+/// #11935: with that kettle empty as well, the cup says so, and that it is filled first; what fills the kettle is the
+/// kettle's own to say.
+#[test]
+fn i11935_an_empty_cup_and_an_empty_kettle_lead_to_the_tap() {
+    let (kettle, tap) = (beside(), id(133));
+    let tap_at = Vec3::new(at1().x + 1_000_000, 0, at1().z + 1_500_000);
+    let mut r = Round::new(vec![
+        (it(), "eden:cup", it_at(), count(28, 0), None),
+        (kettle, "eden:kettle", beside_at(), count(28, 0), None),
+        (tap, "eden:tap", tap_at, BTreeMap::new(), None),
+    ]);
+    r.act(it(), "take", &[], 10).act(it(), "sip", &[], 10);
+    let [cup, by] = [it(), kettle].map(replica::world_model::show);
+    assert_eq!(
+        r.why,
+        format!(
+            "its water is 0; it must be at least 50; the nearest that raises it is {by}, 1 m away, and its water is \
+             out; next: fill on {by}, then pour on {by} with into {cup}"
+        )
+    );
+    let took = by_refusals_only(&mut r, it(), "sip");
+    assert_eq!(
+        took.last().map(String::as_str),
+        Some("sip: yes"),
+        "{took:?}"
+    );
+    assert!(took.contains(&"fill: yes".to_owned()), "{took:?}");
+    r.world.stop();
+}
+
+/// #11935: a kettle shut away in a wardrobe is not told, and that nothing else is there is.
+#[test]
+fn i11935_an_empty_cup_says_when_nothing_fills_it() {
+    let (wardrobe, cup) = (it(), beside());
+    let mut r = Round::new(vec![
+        (wardrobe, "eden:wardrobe", it_at(), BTreeMap::new(), None),
+        (id(133), "eden:kettle", Vec3::ZERO, count(28, 500), Some(1)),
+        (cup, "eden:cup", beside_at(), count(28, 0), None),
+    ]);
+    r.act(cup, "take", &[], 10).act(cup, "sip", &[], 10);
+    assert_eq!(
+        r.why,
+        "its water is 0; it must be at least 50; nothing that raises its water is out in this world for you now"
+    );
+    r.world.stop();
+}
+
+/// #11935, a thing that is no drink: a grill with no charcoal names its own act, as before.
+#[test]
+fn i11935_a_grill_with_no_charcoal_names_its_own_act() {
+    let mut r = Round::new(vec![(it(), "eden:camp_grill", it_at(), count(28, 0), None)]);
+    let took = by_refusals_only(&mut r, it(), "light");
+    assert_eq!(
+        took,
+        ["light: field_differs", "lay_charcoal: yes", "light: yes"]
+    );
     r.world.stop();
 }
 

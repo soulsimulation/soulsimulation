@@ -99,10 +99,19 @@
       "changes": [
        {
         "change": "set",
+        "node": "c1",
+        "field": "water",
+        "n": 28,
+        "to": 0,
+        "by": -2500
+       },
+       {
+        "change": "set",
         "node": "a1",
         "field": "water",
         "n": 28,
-        "to": 3000
+        "to": 2500,
+        "by": 2500
        }
       ],
       "events": [
@@ -110,7 +119,8 @@
         "event": "eden:topped_up",
         "node": "a1",
         "changes": [
-         0
+         0,
+         1
         ]
        }
       ],
@@ -122,10 +132,166 @@
     "a1": {
      "kind": "eden:birdbath",
      "fields": {
-      "water": 3000
+      "water": 2500
      }
     }
    }
+  },
+  {
+   "name": "a_bath_takes_only_what_it_has_room_for",
+   "state": {
+    "actor": "b1",
+    "now_us": 0,
+    "nodes": {
+     "room": {
+      "loose": [
+       "b1",
+       "p1"
+      ]
+     },
+     "b1": {
+      "hands": {
+       "left": null,
+       "right": "c1"
+      },
+      "effector_mm": [
+       0,
+       400,
+       300
+      ]
+     },
+     "p1": {
+      "kind": "eden:birdbath",
+      "fields": {
+       "water": 2000
+      }
+     },
+     "c1": {
+      "kind": "eden:watering_can",
+      "fields": {
+       "water": 2500
+      }
+     }
+    }
+   },
+   "do": [
+    {
+     "act": {
+      "this": "p1",
+      "form": "top_up"
+     },
+     "receipt": "w1",
+     "expect": {
+      "verdict": "yes",
+      "changes": [
+       {
+        "change": "set",
+        "node": "c1",
+        "field": "water",
+        "n": 28,
+        "to": 1500,
+        "by": -1000
+       },
+       {
+        "change": "set",
+        "node": "p1",
+        "field": "water",
+        "n": 28,
+        "to": 3000,
+        "by": 1000
+       }
+      ]
+     }
+    },
+    {
+     "act": {
+      "this": "p1",
+      "form": "top_up"
+     },
+     "receipt": "w2",
+     "expect": {
+      "verdict": "no"
+     }
+    }
+   ]
+  },
+  {
+   "name": "a_can_with_250_g_leaves_250_g_in_the_bath",
+   "state": {
+    "actor": "b1",
+    "now_us": 0,
+    "nodes": {
+     "room": {
+      "loose": [
+       "b1",
+       "p1"
+      ]
+     },
+     "b1": {
+      "hands": {
+       "left": null,
+       "right": "c1"
+      },
+      "effector_mm": [
+       0,
+       400,
+       300
+      ]
+     },
+     "p1": {
+      "kind": "eden:birdbath",
+      "fields": {
+       "water": 2000
+      }
+     },
+     "c1": {
+      "kind": "eden:watering_can",
+      "fields": {
+       "water": 250
+      }
+     }
+    }
+   },
+   "do": [
+    {
+     "act": {
+      "this": "p1",
+      "form": "top_up"
+     },
+     "receipt": "w1",
+     "expect": {
+      "verdict": "yes",
+      "changes": [
+       {
+        "change": "set",
+        "node": "c1",
+        "field": "water",
+        "n": 28,
+        "to": 0,
+        "by": -250
+       },
+       {
+        "change": "set",
+        "node": "p1",
+        "field": "water",
+        "n": 28,
+        "to": 2250,
+        "by": 250
+       }
+      ]
+     }
+    },
+    {
+     "act": {
+      "this": "p1",
+      "form": "top_up"
+     },
+     "receipt": "w2",
+     "expect": {
+      "verdict": "no"
+     }
+    }
+   ]
   }
  ]
 }

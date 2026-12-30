@@ -340,6 +340,8 @@ export async function run(a) {
         approve: async (code) => {
           await op.goto(`${base}/w/${made.slug}/`, { waitUntil: 'domcontentloaded' });
           const approve = op.locator(`[data-pair-approve="${code}"]`);
+          // #11909: nobody pressed New Soul on this page, so the request is a line with its code until its person says so
+          await op.locator(`[data-pair-mine="${code}"]`).click({ timeout: slow });
           await approve.waitFor({ state: 'visible', timeout: slow });
           // the page's own dialogs have come up by now (the God panel mounts once the world is drawn)
           await op.waitForFunction(() => !document.querySelector('.viewer-arrival') && !!document.querySelector('canvas'), null, { timeout: slow });

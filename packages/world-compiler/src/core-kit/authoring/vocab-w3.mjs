@@ -15,6 +15,7 @@ import { fileURLToPath } from 'node:url';
 import { box, cbox, cyl, cone, sph, tor, limb, lathe, seat, stand, surface, shelf, hang, bedSlot, wedge, withRole as dslWithRole } from './dsl.mjs';
 import { vocabDef, setDef } from './vocab-dsl.mjs';
 import { GENERATORS } from '../../../../generators/src/index.ts';
+import { shapeInMetres } from '../../../../../tools/entry/look.mjs';
 import { furnishBatch } from '../../../../../tools/god-skill/lib/furnish.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -29,6 +30,9 @@ const legs4 = (w, d, h, c, r = 0.025) => [[-1, -1], [1, -1], [-1, 1], [1, 1]].ma
 // ======================================================================= 1. FIXTURES
 /** A gable: two wedges back to back, `h` high over `y0` and `half` wide on each side of the middle. */
 const gable = (y0, h, half, z, thick, c, o = {}) => [-1, 1].map((side) => wedge([side * half / 2, y0 + h / 2, z], [thick, h, half], c, { round: 0, yaw: side * PI / 2, ...o }));
+/** The tub's parts as its kind's entry draws them, those that stand on the floor and the others. */
+const TUB = ((shapes) => ({ foot: shapes.filter((s) => s.at[1] < 0.05), rest: shapes.filter((s) => s.at[1] >= 0.05) }))(
+  shapeInMetres(JSON.parse(readFileSync(new URL('../../../../../content/kinds/washing/bathtub.json', import.meta.url), 'utf8')).looks.shape).shapes.map((s) => (s.kind === 'extrude' ? { ...s, round: 0 } : s)));
 const BATH = { category: 'furniture.bath', tags: ['furniture', 'bath'] };
 const fixtures = [
   vocabDef({ ...BATH, name: 'toilet', synonyms: ['loo', 'wc', 'lavatory', 'water closet', 'john', 'commode'],
@@ -40,11 +44,10 @@ const fixtures = [
   vocabDef({ ...BATH, name: 'bathtub', synonyms: ['bath', 'tub', 'clawfoot tub', 'bathing tub', 'soaking tub'],
     description: 'A white bathtub (0.8 × 1.7 m, 0.6 m tall) with chrome taps; fill it and empty it, and lie in it. Variants: built-in, clawfoot.',
     variants: ['built-in', 'clawfoot'], actuators: [['fill', { default: 0 }]], label: 'the bath', ranges: { sx: [0.85, 1.2], sy: [0.9, 1.1], sz: [0.85, 1.25] },
-    shapes: [...when('variant=built-in', [cbox([0, 0.28, 0], [0.8, 0.56, 1.7], 'porcelain')]),
-      ...when('variant=clawfoot', [cbox([0, 0.4, 0], [0.76, 0.42, 1.62], 'porcelain'), ...[[-0.3, -0.65], [0.3, -0.65], [-0.3, 0.65], [0.3, 0.65]].map(([x, z]) => sph([x, 0.1, z], 0.07, 'brass', { seg: 5 }))]),
-      cbox([0, 0.57, 0], [0.62, 0.04, 1.5], 'inside'), ...withRole('fill', [0, 0.3, 0], [box([0, 0.5, 0], [0.6, 0.06, 1.46], 'water')]),
-      cyl([0, 0.7, -0.78], 0.025, 0.25, 'chrome', { seg: 5 }), cyl([0, 0.82, -0.7], 0.02, 0.14, 'chrome', { seg: 5, pitch: PI / 2 })],
-    palette: { porcelain: C.porcelain, inside: '#dfe4e4', water: '#8ec5d6', chrome: C.chrome, brass: C.brass }, slots: [bedSlot('soak', [0, 0.35, 0])], components: { bed: {} } }),
+    // #11741: hollow, as its kind's entry has it; on feet it stands a little off the floor, its rim, its inside and its taps where they were
+    shapes: [...when('variant=built-in', TUB.foot), ...when('variant=clawfoot', [...TUB.foot.map((s) => ({ ...s, at: [s.at[0], 0.09, s.at[2]], h: s.at[1] + s.h - 0.09 })),
+      ...[[-0.26, -0.68], [0.26, -0.68], [-0.26, 0.68], [0.26, 0.68]].map(([x, z]) => sph([x, 0.07, z], 0.06, 'brass', { seg: 5 }))]), ...TUB.rest],
+    palette: { porcelain: C.porcelain, inside: '#dfe4e4', water: '#8ec5d6', chrome: C.chrome, brass: C.brass }, extraArgs: { v: 2 } /* a part that moves is see-through only in the kit's contract 2: the water */, slots: [bedSlot('soak', [0, 0.1, 0.23], PI)], components: { bed: {} } }),
   vocabDef({ ...BATH, name: 'shower', synonyms: ['shower stall', 'shower cubicle', 'walk-in shower', 'shower cabin', 'wet room'],
     description: 'A glass shower cubicle (0.9 × 0.9 m, 2.1 m tall) with a tray, a chrome head and a door; switch it on and the water runs. Stand in it.',
     actuators: [['power', { default: false }]], label: 'the shower', ranges: { sx: [0.9, 1.4], sy: [0.95, 1.1], sz: [0.9, 1.4] },
@@ -138,12 +141,14 @@ fixtures.push(
     description: 'A service counter (2 × 0.7 m, 1 m tall): one Soul serves from behind it, customers stand in front. Variants: shop (a till), bar (beer taps and a foot rail), cafe (a coffee machine and a cake dome), reception (a bell and a raised ledge), bank (a glass screen).',
     variants: ['shop', 'bar', 'cafe', 'reception', 'bank'], ranges: { sx: [0.6, 2], sy: [0.9, 1.15], sz: [0.9, 1.3] },
     shapes: [cbox([0, 0.5, 0], [2.0, 1.0, 0.7], 'body'), cbox([0, 1.02, 0], [2.06, 0.05, 0.76], 'top'), box([0, 0.5, 0.355], [1.9, 0.9, 0.01], 'panel'),
-      ...when('variant=shop', [cbox([-0.55, 1.12, -0.05], [0.4, 0.16, 0.36], 'till'), cbox([-0.55, 1.26, -0.12], [0.3, 0.16, 0.04], 'till', { pitch: -0.4 }), box([-0.55, 1.26, -0.096], [0.24, 0.1, 0.005], 'screen', { pitch: -0.4, glow: 0.6 })]),
+      ...when('variant=shop', [cbox([-0.55, 1.12, -0.05], [0.4, 0.16, 0.36], 'till'), cbox([-0.55, 1.26, -0.12], [0.3, 0.16, 0.04], 'till', { pitch: -0.4 }), box([-0.55, 1.26, -0.096], [0.24, 0.1, 0.005], 'screen', { pitch: -0.4, glow: 0.6 }),
+        // #11005: the apples of the kind's entry, in their bowl; the other counters have none
+        cyl([0.55, 1.06, 0.15], 0.15, 0.06, 'bowl', { r2: 0.11, seg: 12, collide: false }), ...[[0.5, 0.12], [0.6, 0.17], [0.56, 0.09], [0.54, 0.19]].map(([x, z]) => sph([x, 1.12, z], 0.04, 'apple', { seg: 8, collide: false }))]),
       ...when('variant=bar', [box([0, 0.12, 0.42], [1.9, 0.04, 0.04], 'brass'), ...[-0.8, 0.8].map((x) => box([x, 0.12, 0.38], [0.03, 0.03, 0.06], 'brass')), ...[-0.3, 0, 0.3].flatMap((x) => [cyl([x, 1.2, -0.15], 0.03, 0.3, 'brass', { seg: 6 }), box([x, 1.33, -0.1], [0.03, 0.08, 0.1], 'tap')]), ...[0.6, 0.72, 0.84].map((x) => cyl([x, 1.12, 0.05], 0.035, 0.15, 'beer', { seg: 6 }))]),
       ...when('variant=cafe', [cbox([-0.55, 1.25, -0.12], [0.5, 0.42, 0.4], 'machine'), box([-0.55, 1.2, 0.09], [0.3, 0.12, 0.02], 'chrome'), cyl([0.5, 1.07, 0.05], 0.2, 0.04, 'chrome', { seg: 10 }), lathe([0.5, 1.09, 0.05], [[0.18, 0], [0.18, 0.12], [0.12, 0.22], [0, 0.26]], 'glass', { seg: 10 }), cyl([0.5, 1.13, 0.05], 0.12, 0.08, 'cake', { seg: 8 })]),
       ...when('variant=reception', [cbox([0, 1.12, 0.25], [2.0, 0.2, 0.25], 'body'), cbox([0, 1.23, 0.25], [2.06, 0.03, 0.3], 'top'), sph([0.6, 1.27, 0.25], 0.04, 'brass', { seg: 6 })]),
       ...when('variant=bank', [box([0, 1.45, 0.05], [2.0, 0.8, 0.02], 'glass'), ...[-1, 0, 1].map((x) => box([x, 1.45, 0.05], [0.04, 0.82, 0.05], 'brass')), box([0, 1.07, 0.15], [0.4, 0.04, 0.2], 'brass')])],
-    palette: { body: C.walnut, top: '#c9b38a', panel: '#6b4a32', till: '#3a3d42', screen: '#7fe0a0', brass: C.brass, tap: C.soot, beer: '#d9a63a', machine: '#2f3236', chrome: C.chrome, glass: '#d8eef0', cake: '#c47a5a' },
+    palette: { body: C.walnut, top: '#c9b38a', panel: '#6b4a32', till: '#3a3d42', screen: '#7fe0a0', brass: C.brass, tap: C.soot, beer: '#d9a63a', machine: '#2f3236', chrome: C.chrome, glass: '#d8eef0', cake: '#c47a5a', bowl: '#c9b38a', apple: '#b5322a' },
     slots: [surface('top', [0.3, 1.05, 0.15], 6), stand('server', [0, 0, -0.7], 0), stand('customer', [0, 0, 0.75], PI)], components: { surface: { height: 1.04 }, workstation: { kind: 'serve' } } }),
   vocabDef({ category: 'furniture.storage', tags: ['furniture', 'shop'], name: 'shop-shelving', synonyms: ['shelving', 'gondola', 'shop shelves', 'store shelf', 'aisle shelf', 'display shelving', 'shelf unit'],
     description: 'A shop shelving unit (2 × 1.6 × 0.55 m) with four shelves of goods; stand in front to browse, take something. Rows of them make supermarket aisles. Variants: groceries, goods, bottles, books, empty.',

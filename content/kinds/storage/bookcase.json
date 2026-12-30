@@ -150,6 +150,11 @@
           "at": "shelves"
         },
         {
+          "step": "move",
+          "move": "look",
+          "at": "shelves"
+        },
+        {
           "step": "wait",
           "us": 10000000
         }
@@ -267,7 +272,10 @@
       "carries": [
         "title",
         "first_page"
-      ]
+      ],
+      "draw": {
+        "library": "books"
+      }
     }
   },
   "motion": {

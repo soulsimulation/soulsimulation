@@ -34,22 +34,26 @@ pub const SLOTS: usize = (DAY_US / SLOT_US) as usize;
 /// Edges looked through for a change before a timer is set anyway (its fire then writes no event).
 const MOST_EDGES: usize = 10_000;
 
-const KINDS: [&str; 6] = [
+/// The kinds of weather. The table draws the first six ([`WEIGHTS`]); snow (#11832) falls only where a creator or a
+/// world's own rule says so.
+pub(crate) const KINDS: [&str; 7] = [
     "souls:clear",
     "souls:cloudy",
     "souls:rain",
     "souls:wind",
     "souls:fog",
     "souls:storm",
+    "souls:snow",
 ];
-/// Each kind's cloud, rain and wind, 0 to 100.
-const LEVELS: [[i64; 3]; 6] = [
+/// Each kind's cloud, rain and wind, 0 to 100. While it snows the second is how much snow falls.
+pub(crate) const LEVELS: [[i64; 3]; 7] = [
     [10, 0, 10],
     [75, 0, 20],
     [90, 60, 30],
     [30, 0, 70],
     [60, 0, 5],
     [100, 90, 80],
+    [85, 60, 10],
 ];
 /// Today's regimes (fair, unsettled, misty, breezy) and each one's weights for the kinds, per 10,000.
 const REGIMES: [u64; 4] = [340, 260, 200, 200];
@@ -111,7 +115,7 @@ pub struct Asked {
     pub seed: u64,
 }
 
-/// A rule's answer for a day: its kinds by slot, each a place in the table's six (clear, cloudy, rain, wind, fog, storm);
+/// A rule's answer for a day: its kinds by slot, each a place in `KINDS` (clear, cloudy, rain, wind, fog, storm, snow);
 /// none, when it leaves the day to the table; or why it failed.
 pub type Kinds = Result<Option<[u8; SLOTS]>, String>;
 
@@ -128,6 +132,11 @@ pub fn checked(said: Kinds) -> Kinds {
         )),
         None => Ok(kinds),
     }
+}
+
+/// The place of the kind of weather called `name` among the seven, as a world's own rules are told it.
+pub fn place_of(name: &str) -> Option<usize> {
+    KINDS.iter().position(|k| *k == name)
 }
 
 /// A rule and what it answered for the day last asked for and the two after it.
@@ -478,7 +487,9 @@ impl Daylight {
         ))
     }
 
-    fn weather(&mut self, t: Micros, now: Option<&Name>) -> Result<Write, TimeRefusal> {
+    /// The weather from `t` on, written where its kind or its levels are not `now`'s: a creator's weather of the kind
+    /// that comes after it has levels of its own, and they end with it.
+    fn weather(&mut self, t: Micros, now: Option<(&Name, [i64; 3])>) -> Result<Write, TimeRefusal> {
         let local = self.cfg.cal.local(t)?;
         let day = local.div_euclid(DAY_US);
         let ruled = match &mut self.rule {
@@ -514,7 +525,7 @@ impl Daylight {
         )?;
         let kind = name(KINDS[k]);
         let [cloud, rain, wind] = LEVELS[k];
-        let sets = if now == Some(&kind) {
+        let sets = if now == Some((&kind, LEVELS[k])) {
             Vec::new()
         } else {
             vec![
@@ -555,7 +566,7 @@ impl Daylight {
         match timer.as_str() {
             sky::T_LIGHT => self.light(t, Some(&now.light)),
             sky::T_DAY => self.day(t, Some(now.date)),
-            sky::T_WEATHER => self.weather(t, Some(&now.weather)),
+            sky::T_WEATHER => self.weather(t, Some((&now.weather, now.levels))),
             _ => {
                 return Err(Refusal {
                     name: "timer-unknown",

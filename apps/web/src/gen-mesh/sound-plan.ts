@@ -134,6 +134,9 @@ export function entryPlayers(E: LinkEnds | null): Set<string> {
   const looks = E.looks.bind(E), ends = tuneEnds(E.sounders(), (id) => looks(id)?.table ?? [], E);
   return new Set([...ends].map((b) => E.entity?.(b) ?? b));
 }
+/** Who the page's own scores play for: not whoever the world publishes the music of (`published`, `entryPlayers`), nor (#11931) whoever
+ *  is drawn playing a thing that sounds by itself, then as now: that is heard at the thing. */
+export const scoredFor = <R extends Pick<Resident, 'body' | 'heardAtThing'>>(residents: readonly R[], published: ReadonlySet<string>): R[] => residents.filter((r) => !r.heardAtThing && (!r.body || !published.has(r.body)));
 /** A thing held by a body at the end of a tune row's link gives way: its own tune rows are silent, and it is heard
  *  playing that row's piece, from the ends, on the one world clock. An instrument played alone keeps its own. */
 export const givesWay = (thing: string, ends: ReadonlySet<string>, E: LinkEnds) => ends.size > 0 && E.holders(thing).some((b) => ends.has(b));
@@ -173,12 +176,14 @@ export function specsOf(def: Pick<StoredDef, 'components'> | undefined): SoundSp
     if (!s || !isKind(s.kind)) continue;
     out.push({ kind: s.kind, radius: Math.max(1, Math.min(120, num(s.radius, 14))), volume: Math.max(0, Math.min(1, num(s.volume, 0.5))), when: typeof s.when === 'string' ? s.when : undefined, mode: s.mode === 'change' ? 'change' : 'loop', ...(typeof s.variant === 'number' ? { variant: s.variant } : {}) });
   }
-  return [...out, ...tableSpecs(def)].slice(0, 4);
+  // #11731: a copy of a library thing has its sounds and those its own record says: one that is both is heard once, as the record says
+  const said = tableSpecs(def), kinds = new Set(said.map((s) => s.kind));
+  return [...out.filter((s) => !kinds.has(s.kind)), ...said].slice(0, 4);
 }
 
 // ---------------------------------------------------------------- implied sounds (from what a thing is)
 
-type DefLike = Pick<StoredDef, 'components'> & { name?: string; tags?: readonly string[]; form?: string };
+type DefLike = Pick<StoredDef, 'components'> & { name?: string; /** the library thing a creator's copy was made like (#11731) */ like?: string; tags?: readonly string[]; form?: string };
 const S = (kind: SoundKind, radius: number, volume: number, extra: Partial<SoundSpec> = {}): SoundSpec => ({ kind, radius, volume, mode: 'loop', ...extra });
 /** Kinds that many small things make together; one voice per cluster (CLUSTER m cell), not one per thing. */
 export const CLUSTERED = new Set<SoundKind>(['leaves', 'bees']);
@@ -187,7 +192,7 @@ const CLUSTER = 24;
  *  Kept to what a thing honestly sounds like on its own: no phantom people or machines working. */
 export function impliedSpecs(def: DefLike | undefined): SoundSpec[] {
   if (!def) return [];
-  const tags = new Set(def.tags ?? []), name = String(def.name ?? '').replace(/^core[-/]/, '').replace(/@\d+$/, '');
+  const tags = new Set(def.tags ?? []), name = String(def.like ?? def.name ?? '').replace(/^core[-/]/, '').replace(/@\d+$/, '');
   const has = (...t: string[]) => t.some((x) => tags.has(x));
   const own = specsOf(def), kinds = new Set(own.map((s) => s.kind)), out: SoundSpec[] = [];
   if (own.length) {
@@ -365,6 +370,8 @@ export function ambienceAt(L: Listener): Emitter[] {
 
 /** `speaking`: the resident is saying something right now (a speech line shown in the last few seconds). */
 export type Resident = { id: string; p: readonly [number, number, number]; speaking?: boolean; body?: string; activity?: string; instrument?: string;
+  /** #11931: the music it is drawn making is the thing's own (takes.ts `heardAtThing`). */
+  heardAtThing?: boolean;
   /** Seconds the depicted activity has run (absent: began before the known history). */
   activityAge?: number;
   /** Seconds until the depicted activity ends, when the take already records its end. */

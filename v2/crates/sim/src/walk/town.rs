@@ -51,24 +51,29 @@
 //!   the target's node, or within half the link's width and half that of its line (placed on the open ground by its
 //!   building's frame).
 
+mod past;
+pub use past::Bystander;
+
 use super::water::Water;
 use super::{Leg, Mark, World, node_of};
 use crate::controller::{Controller, LANDING_ROOM, Track};
-use crate::ground::open::{Beside, Index, looking};
+use crate::ground::open::{Beside, Edge, Index, looking};
 use crate::ground::scene::{About, FLOOR, xform_to};
 use crate::ground::{
     HUMAN_RADIUS, Meet, OpenGround, Piece, Terrain, Versions, changed, exits, grounds,
 };
 use crate::host::Links;
 use crate::links::climb::{Climb, KindHolds};
+use crate::links::locks::{DOOR_LOCKED, Locks};
 use crate::links::turns::{Facts, ROOM, Turns, narrow};
 use crate::links::{
     Asked, Building, Doors, END_ON_EDGE, End, Kind, Open, SquareMeet, back, door_shut,
     ground_doors, steps_from,
 };
 use crate::mover::{Body, PieceCut, Surface};
+use crate::routes::reach::Reach;
 use crate::routes::{
-    CLIMB, HANDS, Hop, Map, Mask, Ready, Route, Scratch, Spot, nearest_dry, on_pieces,
+    By, CLIMB, HANDS, Hop, Map, Mask, Ready, Route, Scratch, Spot, nearest_dry, on_pieces,
 };
 use crate::spots::{Ask, CLEAR, ClassGround, Granted, Ground, Spots, Target, flat, to_segment};
 use replica::effects::{Actor, Cause, Header, Part, Refusal};
@@ -96,9 +101,15 @@ const AT_EDGE: i64 = 20;
 /// How near its end a straight walk [`Town::walks_straight`] checks must come, µm: the mover's rounding.
 pub const STRAIGHT_WITHIN: i64 = 10_000;
 /// How far a crossing's landing may be moved onto the far surface, µm: less than a body's radius (#3168).
-const LAND: i64 = HUMAN_RADIUS * 1000;
+pub(crate) const LAND: i64 = HUMAN_RADIUS * 1000;
+/// What a landing beside one who lies keeps besides both radii, µm: the ground's rounding (#11528).
+const LANDS_APART: i64 = 20_000;
+/// How near an end's middle those who lie there are looked at, µm: more than half of any end and both radii (#11528).
+pub(crate) const LYING_NEAR: i64 = 5_000_000;
 /// How far from a link's near end a crossing may be asked, µm (the walk asks within 50 mm of it, #3168).
 const REACH: i64 = 1_000_000;
+/// How long a walker stands at a locked door, planned again from there, before its walk ends, µs (#11442).
+const TURNED_AWAY: Micros = 3_000_000;
 
 /// The squared distance across the ground (x and z), µm².
 fn flat2(a: Vec3, b: Vec3) -> i128 {
@@ -143,6 +154,67 @@ fn follower_bound(p: Vec3, want: Vec3, tick: Micros, near: &[(Vec3, i64)], round
         return Vec3::ZERO;
     }
     Vec3::new(v[0] as i64, 0, v[1] as i64)
+}
+
+/// The points to go by from `from` to `to` round `by`, a body that stands still in the short way: eight points about
+/// `to`, twice as far from it as bodies push, each stretch one that `walks` allows and as far from `by` as the two keep at
+/// rest (`apart`). The first may begin nearer, never lead nearer. `None` when nobody is held there, when somebody
+/// stands on the place itself, or with no such way at most six times that far.
+fn around_still(
+    from: Vec3,
+    to: Vec3,
+    by: Vec3,
+    apart: i64,
+    walks: impl Fn([i64; 2], [i64; 2]) -> bool,
+) -> Option<Vec<Leg>> {
+    use skills::route::{AT_GOAL, CROWDED, RANGE};
+    let keep = apart + AT_GOAL;
+    let start = flat(from, by);
+    if start > RANGE
+        || flat(from, to) > CROWDED
+        || flat(by, to) < keep
+        || !way_held(from, to, &[(by, crate::unstick::APART)])
+    {
+        return None;
+    }
+    let here = [from.x, from.z];
+    let end = [to.x, to.z];
+    let v = |[x, z]: [i64; 2]| Vec3::new(x, from.y, z);
+    let r = 2 * RANGE;
+    let via = [
+        [-r, 0],
+        [r, 0],
+        [0, -r],
+        [0, r],
+        [-r, -r],
+        [-r, r],
+        [r, -r],
+        [r, r],
+    ]
+    .map(|[x, z]| [to.x + x, to.z + z]);
+    let edges = |a, b| {
+        // The first leg can begin inside the room at rest. It may only lead away.
+        // At every turn leave the distance at which a way point is passed.
+        let room = if a == here { keep.min(start) } else { keep };
+        flat(v(a), v(b)) > AT_GOAL
+            && flat(v(b), by) >= keep
+            && to_segment(by, v(a), v(b)) >= room
+            && walks(a, b)
+    };
+    let points = super::under::round(here, end, &via, edges)?;
+    let distance: i64 = points.windows(2).map(|w| flat(v(w[0]), v(w[1]))).sum();
+    if points.len() <= 2 || distance > 6 * r {
+        return None;
+    }
+    Some(
+        points[1..points.len() - 1]
+            .iter()
+            .map(|&p| Leg {
+                to: v(p),
+                link: None,
+            })
+            .collect(),
+    )
 }
 
 /// Whether one of `near` stands in the straight way from `p` to `to`: ahead, and nearer the way than its room.
@@ -268,6 +340,9 @@ pub struct Town {
     /// One route search scratch per thread asking (N17b, #3255): the first is [`Town::view`]'s.
     scratches: Vec<ClassScratch>,
     crossings: BTreeMap<Id, Crossing>,
+    /// Who stands at rest on the floors of things, as the last tick had them, while one of them stays there by its own
+    /// order; else none (#11082, [`Town::past`]).
+    pub stood: Vec<Bystander>,
     /// Where each link is in `buildings` (building, link), the first that holds it: read every tick by each walker
     /// with a link ahead, so not searched for (#3213).
     link_at: BTreeMap<Id, (usize, usize)>,
@@ -294,6 +369,12 @@ pub struct Town {
     /// The holds a ladder's kind gives it now, set by the world with its entries (#9283); without it, or where it says
     /// none, those its row was written with.
     pub kind_holds: Option<Arc<KindHolds>>,
+    /// The locked doors, as the world says them after each tick, and the planner by each batch (#11442).
+    pub locks: Arc<Locks>,
+    /// Who came to a locked door that lets them not through: the door, since when and when last ([`Town::may_pass`]).
+    turned_away: BTreeMap<Id, (Id, Micros, Micros)>,
+    /// Those who came to one since the ladder last looked: it asks a way for each again, once.
+    pub turned_back: BTreeSet<Id>,
 }
 
 /// What a rebuild off the clock thread reads besides the tree (#3276): the open ground as cut (each square's pieces,
@@ -328,6 +409,9 @@ pub struct Basis {
     /// Whether the buildings were read with the room check (#8412, [`Building::read_checked`]): a building read
     /// again is read the same way.
     room: bool,
+    /// What a part moved that was written without its ground ([`Town::left_behind`]), each with what held it here: the
+    /// next change cuts the ground about it too, where it was and where it is (#9242).
+    behind: Arc<BTreeMap<Id, Option<Id>>>,
 }
 
 #[derive(Clone, Default)]
@@ -356,6 +440,7 @@ impl Basis {
     pub fn same(&self, other: &Basis) -> bool {
         self.size == other.size
             && self.room == other.room
+            && self.behind == other.behind
             && Arc::ptr_eq(&self.layout, &other.layout)
             && Arc::ptr_eq(&self.floors, &other.floors)
             && Arc::ptr_eq(&self.flags, &other.flags)
@@ -570,8 +655,14 @@ fn crossed_at(after: &Tree, basis: &Basis, filled: &[[i64; 4]]) -> Vec<Id> {
 }
 
 /// Whether `thing` is a building in `tree`, as a whole build lists them (`Map::build_cut`): there, with a floor among
-/// its children. A thing whose last floor was removed (#5216: a deck whose one floor went) is one no longer.
+/// its children. A thing whose last floor was removed (#5216: a deck whose one floor went) is one no longer, nor is one
+/// that is carried, or in a thing that is (`crate::ground::scene::carried`): its floor is none until it is put down.
 fn is_building(tree: &Tree, thing: Id) -> bool {
+    let up = |h: &replica::tree::Handle| tree.node(*h)?.parent().and_then(|p| tree.handle(p));
+    if std::iter::successors(tree.handle(thing), up).any(|h| crate::ground::scene::carried(tree, h))
+    {
+        return false;
+    }
     let floor = |&c| {
         tree.node(c)
             .is_some_and(|n| plain(n.kind().as_str()) == FLOOR)
@@ -651,31 +742,6 @@ fn own_links(b: &Building) -> BTreeSet<Id> {
         .filter(|l| !stepped(l))
         .map(|l| l.id)
         .collect()
-}
-
-/// A box (x and z, µm) that the squares a whole build cuts from the open ground's scene, its children's `parts`, always
-/// cover, whatever the body's radius (`OpenGround::squares`): every box's footprint, each water's outline, the ground
-/// cover and the places' outlines, ungrown, 1 mm in from their edges for rounding onto the millimetre grid.
-fn inner<'s>(parts: impl Iterator<Item = &'s crate::ground::Scene>) -> Option<[i64; 4]> {
-    let mut points: Vec<[i64; 2]> = Vec::new();
-    for s in parts {
-        points.extend(s.solids.iter().flat_map(|b| b.ring));
-        let waters = s.waters.iter().filter(|w| w.ring.len() >= 3);
-        points.extend(waters.flat_map(|w| w.ring.iter().copied()));
-        points.extend(s.covers.iter().flat_map(|c| c.ring.iter().copied()));
-        points.extend(s.areas.iter().flatten().copied());
-    }
-    let b = points.into_iter().fold(None, |b: Option<[i64; 4]>, p| {
-        Some(b.map_or([p[0], p[1], p[0], p[1]], |b| {
-            [
-                b[0].min(p[0]),
-                b[1].min(p[1]),
-                b[2].max(p[0]),
-                b[3].max(p[1]),
-            ]
-        }))
-    })?;
-    Some([b[0] + 1000, b[1] + 1000, b[2] - 1000, b[3] - 1000])
 }
 
 /// How far past a link's points on the open ground what places its end there may look, µm (#6815): a stair's foot is
@@ -948,8 +1014,9 @@ impl RebindSurfaces {
     }
 
     /// Places exactly these bodies on the kept surfaces: their current point, unchanged; refused when a body's
-    /// class or node has no kept surface, or the placing would change its support. A few lookups for each, no rule
-    /// check and no search: the clock places those again who walked on since (#10418).
+    /// class or node has no kept surface, or the placing would change its support, or its height by more than a step
+    /// (#11410). A few lookups for each, no rule check and no search: the clock places those again who walked on since
+    /// (#10418).
     pub fn place(
         &self,
         bases: &[crate::controller::BuildBasis],
@@ -987,7 +1054,12 @@ impl RebindSurfaces {
                 })?;
             moved.linear = before.moved.linear;
             let triangle = surface.rebind_triangle(moved.piece, moved.tri, *offset)?;
-            if moved.pose != pose {
+            // A floor may come out a step higher or lower under one who stands or walks freely (#11410): it is as if they
+            // had walked onto it, and the mover brings them there.
+            let off = moved.pose.position.y - pose.position.y;
+            let with_it = before.free_on_its_feet() && crate::mover::within_a_step(off);
+            moved.pose.position.y = pose.position.y;
+            if moved.pose != pose || (off != 0 && !with_it) {
                 return Err(NotPlaced {
                     name: "edit.body-support-changed",
                     detail: "a floor somebody stands on comes out at another height; next: ask again once nobody is on it"
@@ -1159,15 +1231,8 @@ impl Installing<'_> {
     }
 
     /// The ground `fresh` built put in place: the whole swapped in, or its squares cut again replaced on the route map
-    /// and the open ground's surface and each building read again replaced; `after` its basis, `tree` the tree as the
-    /// part left it.
-    fn put(
-        self,
-        (tree, ground): (&Tree, Id),
-        (fresh, after): (Fresh, Basis),
-        versions: &Versions,
-        left: &mut Left,
-    ) {
+    /// and the open ground's surface and each building read again replaced; `after` its basis.
+    fn put(self, ground: Id, (fresh, after): (Fresh, Basis), versions: &Versions, left: &mut Left) {
         match fresh {
             Fresh::Whole(g) => {
                 let (map, surfaces, buildings, _, square_pieces) = *g;
@@ -1199,6 +1264,10 @@ impl Installing<'_> {
                     s.set_headroom(&after.open.headroom);
                     let mut next = s.replace(&gone, add);
                     for (sq, n) in numbers {
+                        if !after.open.squares.contains_key(&sq) {
+                            self.square_pieces.remove(&sq);
+                            continue;
+                        }
                         self.square_pieces.insert(sq, (next..next + n).collect());
                         next += n;
                     }
@@ -1207,7 +1276,7 @@ impl Installing<'_> {
                     self.map,
                     self.surfaces,
                     self.buildings,
-                    (tree, ground),
+                    (&after.known, ground),
                     bs,
                     versions,
                 );
@@ -1216,7 +1285,7 @@ impl Installing<'_> {
                 self.map,
                 self.surfaces,
                 self.buildings,
-                (tree, ground),
+                (&after.known, ground),
                 bs,
                 versions,
             ),
@@ -1227,13 +1296,14 @@ impl Installing<'_> {
     }
 }
 
-/// Each building read again replaced on the route map, its floors' surfaces with it; `tree` as the part left it, and
-/// its open ground (whose gates are a building of its own, never one that left).
+/// Each building read again replaced on the route map, its floors' surfaces with it; `known` as the rebuild left it,
+/// which has each of them that is one still: this town's own tree may lack what was written without its ground
+/// ([`Town::left_behind`]); and the open ground (whose gates are a building of its own, never one that left).
 fn put_buildings(
     map: &mut Map,
     surfaces: &mut BTreeMap<Id, Surface>,
     buildings: &mut Vec<Building>,
-    (tree, ground): (&Tree, Id),
+    (known, ground): (&BTreeMap<Id, BTreeSet<Id>>, Id),
     bs: Vec<(Building, BTreeMap<Id, Surface>)>,
     versions: &Versions,
 ) {
@@ -1249,7 +1319,7 @@ fn put_buildings(
         surfaces.extend(floors);
         let at = list.get(&b.thing).copied();
         // A building removed (S13), or left with no floor (#5216): it leaves the list, with its floors' surfaces.
-        if b.thing != ground && !is_building(tree, b.thing) {
+        if b.thing != ground && !known.contains_key(&b.thing) {
             if let Some(i) = at {
                 for f in buildings.remove(i).floors.keys() {
                     surfaces.remove(f);
@@ -1355,6 +1425,7 @@ impl Town {
             lines: Vec::new(),
             scratches: vec![ClassScratch::default()],
             crossings: BTreeMap::new(),
+            stood: Vec::new(),
             versions,
             basis,
             square_pieces,
@@ -1364,6 +1435,9 @@ impl Town {
             recut: Recut::default(),
             water: Water::default(),
             kind_holds: None,
+            locks: Arc::default(),
+            turned_away: BTreeMap::new(),
+            turned_back: BTreeSet::new(),
         })
     }
 
@@ -1377,15 +1451,18 @@ impl Town {
             surfaces,
             passages,
             water,
+            basis,
             ..
         } = self;
         let tree: &Tree = tree;
         let mut g = Grounds {
+            walks: Walks::default(),
             tree,
             map: MapRef::Own(map),
             surfaces,
             buildings,
             ground: *ground,
+            index: &basis.index,
             passages,
             door: None,
             mouths: true,
@@ -1411,15 +1488,18 @@ impl Town {
             passages,
             water,
             classes,
+            basis,
             ..
         } = self;
         let tree: &Tree = tree;
         let mut g = Grounds {
+            walks: Walks::default(),
             tree,
             map: MapRef::Own(map),
             surfaces,
             buildings,
             ground: *ground,
+            index: &basis.index,
             passages,
             door: None,
             mouths: true,
@@ -1429,11 +1509,13 @@ impl Town {
             .get_mut(&size)
             .filter(|_| size != Size::Standard)
             .map(|c| Grounds {
+                walks: Walks::default(),
                 tree,
                 map: MapRef::Own(&mut c.map),
                 surfaces: &c.surfaces,
                 buildings: &c.buildings,
                 ground: *ground,
+                index: &basis.index,
                 passages: &c.passages,
                 door: None,
                 mouths: true,
@@ -1515,6 +1597,17 @@ impl Town {
         skip: Id,
     ) -> impl Iterator<Item = (Id, &crate::ground::scene::Solid)> {
         self.basis.index.boxes_near(bb, skip)
+    }
+
+    /// As [`View::deck_under`], in the town's own tree: for whoever asks of many things in one tick and has no view.
+    pub fn deck_under(&self, thing: Id) -> Option<crate::ground::stands::Deck> {
+        deck_in(
+            &self.tree,
+            self.ground,
+            &self.basis.index,
+            &self.surfaces,
+            thing,
+        )
     }
 
     pub fn surfaces_for(&self, size: Size) -> Option<&BTreeMap<Id, Surface>> {
@@ -1613,6 +1706,64 @@ impl Town {
             && !in_passage_indexed(buildings, passages, self.ground, node, p, None)
             && self.head_fits(body, node, p))
         .then_some(p)
+    }
+
+    /// Whether a walk of `body` may end at `at` ([`Town::walk_spot`]) and the ground leads it straight from there to `to`
+    /// (µm, the frame of the node it stands on), so that nothing solid stands on that place or between the two (#11932).
+    pub fn leads_from(&self, body: &Body, at: Vec3, to: Vec3) -> bool {
+        let node = node_of(body);
+        let on = self.surfaces_for(self.size_of(body.id));
+        self.walk_spot(body, node, at)
+            .zip(on.and_then(|s| s.get(&node)))
+            .and_then(|(p, s)| Some((s.land(body, p).ok()?, s)))
+            .is_some_and(|(b, s)| s.leads_to(&b, [to.x, to.z]))
+    }
+
+    /// The thing whose solids stand in `body`'s way on the straight line from `at` to `to` (µm, the frame of the node it
+    /// stands on), the one nearest `to`: on the open ground a thing that stands on it, on a floor what its building is
+    /// made of or holds. None where no thing does (water, a slope).
+    pub fn between(&self, body: &Body, at: Vec3, to: Vec3) -> Option<Id> {
+        use crate::ground::scene::{Solid, carried, solids_of};
+        let (node, size) = (node_of(body), self.size_of(body.id));
+        let reach = size.radius_mm() * 1000;
+        let mut met: Vec<(i64, Id)> = Vec::new();
+        let mut look = |id: Id, s: &Solid| {
+            if !crate::links::swept::clear(&[at, to], std::slice::from_ref(s), reach) {
+                let c = (0..2).map(|i| s.ring.iter().map(|p| p[i]).sum::<i64>() / 4);
+                let c: Vec<i64> = c.collect();
+                let far = dist2_xz([c[0], c[1]], [to.x, to.z]);
+                met.push((i64::try_from(far.isqrt()).unwrap_or(i64::MAX), id));
+            }
+        };
+        if node == self.ground {
+            let bb = [
+                at.x.min(to.x) - reach,
+                at.z.min(to.z) - reach,
+                at.x.max(to.x) + reach,
+                at.z.max(to.z) + reach,
+            ];
+            for (id, s) in self.basis.index.boxes_near(bb, body.id) {
+                look(id, s);
+            }
+        } else {
+            let (_, _, buildings, _) = self.geometry(size).ok()?;
+            let of = buildings.iter().find(|b| b.floors.contains_key(&node))?;
+            let (top, frame) = (self.tree.handle(of.thing)?, self.tree.handle(node)?);
+            let mut stack = vec![top];
+            while let Some(h) = stack.pop() {
+                if h != top && carried(&self.tree, h) {
+                    continue;
+                }
+                let mut own = Vec::new();
+                if let (Some(n), Ok(x)) = (self.tree.node(h), xform_to(&self.tree, h, frame))
+                    && solids_of(&self.tree, h, &x, &mut own).is_ok()
+                {
+                    own.iter().for_each(|s| look(n.id(), s));
+                }
+                stack.extend(self.tree.children(h).unwrap_or(&[]).iter().copied());
+            }
+        }
+        met.into_iter().min().map(|(_, id)| id)
     }
 
     /// The floors a body of `size` walks on to from `floor` in steps alone, `floor` first, and the points where a way that
@@ -1920,6 +2071,7 @@ impl Town {
         }
         self.lines.retain(|(id, _)| *id != body);
         self.planned.remove(&body);
+        self.turned_away.remove(&body);
         self.planned_squares.remove(&body);
     }
 
@@ -1998,7 +2150,18 @@ impl Town {
         // What the part changes is read in the tree before it is applied to it in place: no second copy (G3b).
         let prerequisites = Arc::new(Self::prerequisites(base, part));
         let words = Arc::new(Self::word_sets(base, part));
-        let ids = changed(base, part);
+        let mut ids = changed(base, part);
+        // What an earlier part moved without its ground is cut with this one. It is behind for as long as `base` has it
+        // where this ground does (#9242).
+        let holder = |t: &Tree, n: Id| t.node(t.handle(n)?)?.parent();
+        let mut behind = (*basis.behind).clone();
+        behind.retain(|n, was| !ids.contains(n) && holder(base, *n) == *was);
+        let left = basis.behind.iter().flat_map(|(n, was)| [Some(*n), *was]);
+        for n in left.flatten().filter(|n| *n != ground) {
+            if !ids.contains(&n) {
+                ids.push(n);
+            }
+        }
         // The open ground's squares are cut again alone unless the part changes the ground's own node: a link that
         // only ends on it (a building's front door) changes its doorways, which the cut reads again with the squares
         // about them (`Index::recut`'s gates), not the ground itself (#8150).
@@ -2012,9 +2175,10 @@ impl Town {
                 ids.iter().copied().filter(|&n| n != ground).collect()
             };
         // A part that holds a floor, a stair or a ladder of its own, or a frame whose standing place a joint makes or
-        // unmakes (racks T9, T6), changes what is ground where it is: the ground is built again from the tree, as a
-        // start builds it, never left as it was. A part is in a thing (a bay, a crew) before or after the change; a
-        // building on the open ground before and after is read again where it is, as before (G3b).
+        // unmakes (racks T9, T6), changes what is ground where it is. A part is in a thing (a bay, a crew) before or
+        // after the change: the open ground is cut again about that thing, and the part read again as a building that
+        // comes, goes or stands elsewhere is (#9242), with the floors held beside it there, whose edges may meet its own
+        // (`crate::ground::scene::Scene::seams`).
         let in_thing = |t: &Tree, id: &Id| {
             t.handle(*id)
                 .and_then(|h| t.node(h))
@@ -2034,11 +2198,22 @@ impl Town {
                     })
                 })
         };
-        let part_ways = |t: &Tree| ids.iter().any(|id| holds_ways(t, id) && in_thing(t, id));
-        let mut ways = part_ways(base);
+        let part_ways = |t: &Tree| -> BTreeSet<Id> {
+            let ids = ids.iter().filter(|id| holds_ways(t, id) && in_thing(t, id));
+            ids.filter_map(|id| t.node(t.handle(*id)?)?.parent())
+                .collect()
+        };
+        let mut holders = part_ways(base);
+        holders.extend(basis.behind.values().flatten().filter(|p| **p != ground));
         let mut touched = BTreeSet::new();
         grounds(base, &ids, &mut touched);
-        let kids = basis.index.children(base, &ids);
+        let mut kids = basis.index.children(base, &ids);
+        let old = basis
+            .behind
+            .keys()
+            .filter_map(|n| Some((*n, basis.index.bounds(*n)?)));
+        let old: BTreeMap<Id, Option<[i64; 4]>> = old.collect();
+        kids.extend(old.keys());
         // How far what holds the change may reach, as it was and as it is (#9451).
         let mut beside = Beside::default();
         let reaches = |t: &Tree| (basis.index.fills(t, &ids), basis.index.fills_alone(t, &ids));
@@ -2050,6 +2225,7 @@ impl Town {
             None => Ok(Vec::new()),
         };
         let mut filled = boxes(base)?;
+        filled.extend(old.values().flatten());
         let parent = |t: &Tree, n: Id| t.handle(n).and_then(|h| t.node(h)).and_then(|n| n.parent());
         let parents: BTreeMap<Id, Id> = touched
             .iter()
@@ -2062,11 +2238,21 @@ impl Town {
         // child of the ground is read again even where nothing shows yet, so that the next change beside it is seen.
         let bared = !looking(base, ground, &floors).is_subset(&looked);
         grounds(base, &ids, &mut touched);
-        ways = ways || part_ways(base);
+        holders.extend(part_ways(base));
+        if !holders.is_empty() || !basis.behind.is_empty() {
+            touched.insert(ground);
+        }
+        let beside_it: BTreeSet<Id> = holders
+            .iter()
+            .filter_map(|p| base.children(base.handle(*p)?))
+            .flatten()
+            .filter_map(|h| Some(base.node(*h)?.id()))
+            .filter(|n| is_building(base, *n))
+            .collect();
         // A change on one thing's floor may cut back the treads of the floor beside it, which are the open ground's.
         let is = reaches(base);
         filled.extend(boxes(base)?);
-        if ways || touched.contains(&ground) {
+        if touched.contains(&ground) {
             beside.fills = [was.0, is.0].concat();
         } else {
             beside.fills = [was.1, is.1].concat();
@@ -2075,6 +2261,7 @@ impl Town {
                 touched.insert(ground);
             }
         }
+        beside.fills.extend(old.values().flatten());
         let mut versions = versions.clone();
         versions.bump(&touched);
         let (versions, base): (Versions, &Tree) = (versions, base);
@@ -2085,18 +2272,14 @@ impl Town {
         // its own squares and the same read of its buildings (S13b), each built whole only when it must be.
         let class = |basis: &Basis| -> Result<(Fresh, Basis, Option<&'static str>), String> {
             let (mut why, mut joined) = (None, None);
-            let fresh = if ways {
-                why = Some("a part that holds a floor, a stair or a ladder moved");
-                Fresh::Whole(Box::new(Town::assemble_for(
-                    base, ground, &versions, basis.size, 1, basis.room,
-                )?))
-            } else if touched.contains(&ground) {
+            let fresh = if touched.contains(&ground) {
                 // The buildings whose floors the part touches besides the open ground (a creator's new building, S13):
                 // read again with the squares cut again, not the whole ground built.
                 let things: Option<BTreeSet<Id>> = touched
                     .iter()
                     .filter(|&&f| f != ground)
                     .map(|&f| parent(base, f).or_else(|| parents.get(&f).copied()))
+                    .chain(beside_it.iter().map(|n| Some(*n)))
                     .collect();
                 let r = match things {
                     Some(things) => Town::recut(
@@ -2150,6 +2333,11 @@ impl Town {
                 let buildings = match &fresh {
                     Fresh::Squares(squares, _, bs) => {
                         for s in squares {
+                            if !after.open.squares.contains_key(&s.at) {
+                                layout.squares.remove(&s.at);
+                                flags.remove(&s.at);
+                                continue;
+                            }
                             let end = layout.count + s.surface.len() as u32;
                             layout.squares.insert(s.at, (layout.count..end).collect());
                             layout.count = end;
@@ -2243,6 +2431,7 @@ impl Town {
             (first, rest)
         });
         let (fresh, mut after, why) = first?;
+        after.behind = Arc::new(behind);
         let mut classes = BTreeMap::new();
         for (size, built) in rest {
             let (f, a, w) = built?;
@@ -2291,34 +2480,6 @@ impl Town {
                     .collect(),
             )
         };
-        let r = basis.index.recut(
-            before,
-            beside,
-            after,
-            ids,
-            basis.size.radius_mm(),
-            terrain,
-            &cut,
-        )?;
-        // The open ground is cut over the box of what stands on it (`OpenGround::squares`), so a change on a square at
-        // that box's edge may move the edge in: a whole build would no longer cut the squares past it, and a body
-        // standing there would have no ground (#6290). A change that moves it out already builds whole (a square not
-        // cut before). On each edge the cut reaches, the edge holds when what stands on the open ground after the
-        // change still reaches its square without being grown ([`inner`], from the index's parts, which reads no tree);
-        // else the squares a whole build cuts are read from the scene, read once for every class and prepared, not
-        // cut. A change that moves the edge builds the whole ground.
-        let edge = open
-            .squares
-            .keys()
-            .fold([i32::MAX, i32::MAX, i32::MIN, i32::MIN], |e, &(i, j)| {
-                [e[0].min(i), e[1].min(j), e[2].max(i), e[3].max(j)]
-            });
-        let mut reached = [false; 4];
-        for ((i, j), ..) in &r.squares {
-            for (k, v) in [*i, *j, *i, *j].into_iter().enumerate() {
-                reached[k] |= v == edge[k];
-            }
-        }
         let now = || {
             let scene = edge_scene
                 .get_or_init(|| crate::ground::Scene::of(after, basis.index.ground()).ok())
@@ -2327,7 +2488,43 @@ impl Town {
             OpenGround::of_scene(scene, basis.size.radius_mm())
                 .map_err(|_| "the open ground's edge")
         };
-        if open.apart {
+        let edge = open
+            .squares
+            .keys()
+            .fold([i32::MAX, i32::MAX, i32::MIN, i32::MIN], |e, &(i, j)| {
+                [e[0].min(i), e[1].min(j), e[2].max(i), e[3].max(j)]
+            });
+        let edge_now = || Ok(now()?.edge());
+        let r = basis.index.recut(
+            before,
+            beside,
+            after,
+            ids,
+            basis.size.radius_mm(),
+            terrain,
+            (!open.apart && !open.squares.is_empty()).then_some(Edge {
+                was: edge,
+                now: &edge_now,
+            }),
+            &cut,
+        )?;
+        // The open ground is cut over the box of what stands on it (`OpenGround::squares`), so a change on a square at
+        // that box's edge may move the edge in: a whole build would no longer cut the squares past it, and a body
+        // standing there would have no ground (#6290). A change that moves it out already builds whole (a square not
+        // cut before). On each edge the cut reaches, the edge holds when what stands on the open ground after the
+        // change still reaches its square without being grown ([`Index::inner`], which reads no tree);
+        // else the squares a whole build cuts are read from the scene, read once for every class and prepared, not
+        // cut. A change that moves the edge builds the whole ground; but one that brings tiles, or takes some, was cut
+        // in the squares a whole build cuts ([`crate::ground::open::Recut::tiled`]).
+        let mut reached = [false; 4];
+        for ((i, j), ..) in &r.squares {
+            for (k, v) in [*i, *j, *i, *j].into_iter().enumerate() {
+                reached[k] |= v == edge[k];
+            }
+        }
+        if r.tiled {
+            // The squares are known.
+        } else if open.apart {
             // One cut only near its parts has the squares a whole build cuts, or is built whole: what came between them
             // brought squares of its own, and takes them with it, wherever in the box they lie (#10490).
             let near = now()?.squares();
@@ -2336,7 +2533,7 @@ impl Town {
                 return Err("a change that moves the squares of a ground whose parts lie apart");
             }
         } else if reached.contains(&true) {
-            let inner = inner(r.index.scenes());
+            let inner = r.index.inner();
             let sq = crate::ground::SQUARE * 1000;
             let holds = |k: usize| {
                 inner.is_some_and(|b| {
@@ -2436,6 +2633,22 @@ impl Town {
                 on,
             });
         }
+        // The squares the ground no longer has (#11626), given with nothing on them: they leave the basis here, and the
+        // map and the surface when they are put.
+        for sq in r.gone {
+            Arc::make_mut(&mut cut_open.headroom).update(sq, &Default::default());
+            moved.extend(cut(sq).unwrap_or_default().iter().map(|m| m.link));
+            reshaped.push(box_of(sq));
+            cut_open.squares.remove(&sq);
+            squares.push(Square {
+                at: sq,
+                surface: Vec::new(),
+                map: Ready::of(Vec::new(), Vec::new()),
+                on: Vec::new(),
+            });
+        }
+        let has = &cut_open.squares;
+        cut_open.meets.retain(|(s, _)| has.contains_key(s));
         // In the order a whole cut lists them: by square, z then x, and in each square as cut.
         cut_open.meets.sort_by_key(|(s, _)| (s.1, s.0));
         let basis = Basis {
@@ -2647,6 +2860,8 @@ impl Town {
         for &thing in things {
             let old = match (basis.known.get(&thing), cut) {
                 (Some(old), _) => old,
+                // Listed neither before nor after: a part that is carried.
+                (None, Some(_)) if !is_building(after, thing) => continue,
                 (None, Some(_)) => {
                     group.insert(thing, Some(read(thing).ok_or(ALONE)?));
                     continue;
@@ -3092,6 +3307,20 @@ impl Town {
         !self.recut.is_empty()
     }
 
+    /// The world wrote `part` without its ground: somebody who holds it had no place there. The ground stays as it was
+    /// where the part's things were, and where they are now, until the next change, which cuts it there too (#9242).
+    pub fn left_behind(&mut self, part: &Part) {
+        let behind = Arc::make_mut(&mut self.basis.behind);
+        for n in changed(&self.tree, part) {
+            let held = self
+                .tree
+                .handle(n)
+                .and_then(|h| self.tree.node(h)?.parent());
+            behind.entry(n).or_insert(held);
+        }
+        behind.remove(&self.ground);
+    }
+
     /// `part`, one that was read from its bytes ([`Part::read`]), and the ground made ready for it put in place.
     /// All map and tree input checks precede the paired live write. Its refusal rolls the town tree back;
     /// its success leaves only installation of already checked geometry, with no fallible input check.
@@ -3239,7 +3468,7 @@ impl Town {
             let (Some(g), Some(b)) = (self.classes.get_mut(&size), after.classes.get(&size)) else {
                 unreachable!("check_install matched the prepared classes");
             };
-            Installing::of(g).put((&self.tree, ground), (f, b.clone()), &versions, &mut left);
+            Installing::of(g).put(ground, (f, b.clone()), &versions, &mut left);
         }
         Installing {
             map: &mut self.map,
@@ -3250,7 +3479,7 @@ impl Town {
             passages: &mut self.passages,
             square_pieces: &mut self.square_pieces,
         }
-        .put((&self.tree, ground), (fresh, after), &versions, &mut left);
+        .put(ground, (fresh, after), &versions, &mut left);
         self.versions = versions;
         // The wet surfaces follow the map's wet pieces (#3225).
         if self.water.built {
@@ -3485,6 +3714,7 @@ impl Town {
             crossed: Arc::new(crossed),
             asked: Arc::new(asked),
             joined: Arc::new(joined),
+            behind: Arc::default(),
         };
         Ok((map, surfaces, buildings, basis, square_pieces))
     }
@@ -3705,6 +3935,7 @@ impl Town {
             lines: Vec::new(),
             scratches: vec![ClassScratch::default()],
             crossings: BTreeMap::new(),
+            stood: Vec::new(),
             versions: self.versions.clone(),
             basis: self.basis.clone(),
             square_pieces: self.square_pieces.clone(),
@@ -3714,6 +3945,9 @@ impl Town {
             recut: Recut::default(),
             water: Water::default(),
             kind_holds: None,
+            locks: Arc::default(),
+            turned_away: BTreeMap::new(),
+            turned_back: BTreeSet::new(),
         }
     }
 
@@ -3763,6 +3997,7 @@ impl Town {
             lines: Vec::new(),
             scratches: vec![ClassScratch::default()],
             crossings: BTreeMap::new(),
+            stood: Vec::new(),
             versions: Versions::default(),
             basis,
             square_pieces,
@@ -3772,6 +4007,9 @@ impl Town {
             recut: Recut::default(),
             water: Water::default(),
             kind_holds: None,
+            locks: Arc::default(),
+            turned_away: BTreeMap::new(),
+            turned_back: BTreeSet::new(),
         };
         Ok((town, planner))
     }
@@ -3888,6 +4126,7 @@ impl Town {
                 entry: self.entry,
                 water: &self.water,
                 index: &self.basis.index,
+                locks: &self.locks,
             },
             scratches: &mut self.scratches[..workers],
             lines: &mut self.lines,
@@ -3921,6 +4160,7 @@ pub struct Shared<'a> {
     entry: Option<(Id, Vec3)>,
     water: &'a Water,
     index: &'a Index,
+    locks: &'a Arc<Locks>,
 }
 
 impl crate::mover::Floors for Shared<'_> {
@@ -3958,6 +4198,22 @@ impl crate::mover::Floors for Town {
         self.geometry(build.size)
             .is_ok_and(|(m, ..)| sealed_on(m, self.entry, node, at))
     }
+}
+
+/// The deck `thing`, a child of the open ground `ground` in `tree`, stands on, of those in `surfaces`: the land, read
+/// already, is asked first, and nearly everything stands on it.
+fn deck_in(
+    tree: &Tree,
+    ground: Id,
+    index: &Index,
+    surfaces: &BTreeMap<Id, Surface>,
+    thing: Id,
+) -> Option<crate::ground::stands::Deck> {
+    let land = |x, z| index.land_at(x, z);
+    if crate::ground::stands::on_land(tree, ground, thing, land) {
+        return None;
+    }
+    crate::ground::stands::deck_among(tree, ground, thing, surfaces.keys().copied())
 }
 
 /// Whether `at` on `node` lies on dry ground of `map` (one body size's) that no walk from the world's `entry` reaches
@@ -4046,6 +4302,7 @@ impl<'a> Shared<'a> {
             entry: self.entry,
             water: (size == Size::Standard).then_some(self.water),
             index: self.index,
+            locks: self.locks,
         })
     }
 }
@@ -4133,6 +4390,7 @@ pub struct View<'a> {
     entry: Option<(Id, Vec3)>,
     /// Who may wade or swim and who stands in the water (#3225); none for a class that never leaves dry ground.
     water: Option<&'a Water>,
+    locks: &'a Arc<Locks>,
     /// The open ground's scene by child.
     index: &'a Index,
 }
@@ -4774,6 +5032,26 @@ impl Levels<'_> {
         self.keyed_on(&self.stood(from)?, self.floors(), has, p, terrain)
     }
 
+    /// Whether a walk to point `p` of the open ground's plan goes to a floor by it, though the body may stand on the ground
+    /// there (`gap` µm off its own height): at the edge of a floor of its own storey, in the building it is in, it stays up
+    /// there ([`View::beside_thing`], #11757). By where the map has that floor's places, so a little past its edge counts
+    /// too.
+    fn over_edge(&self, from: (Id, Vec3), gap: i64, p: Vec3) -> bool {
+        if gap < beside::APART / 2 {
+            return false;
+        }
+        let Some(own) = self.stood(from).map(|s| s.own) else {
+            return false;
+        };
+        let near = gap.min(beside::APART);
+        self.floors_near(p, beside::BY_EDGE).into_iter().any(|n| {
+            beside::one_building(self.tree, self.ground, from.0, n)
+                && plan_in(self.tree, self.ground, n, p)
+                    .and_then(|at| self.map.floor_spot(n, at, beside::BY_EDGE / 1_000))
+                    .is_some_and(|s| (self.map.world(s.piece, s.at)[1] * 1_000 - own).abs() < near)
+        })
+    }
+
     /// [`Levels::keyed`] for a walker already read ([`Levels::stood`]), on the open ground and `floors` alone.
     fn keyed_on(
         &self,
@@ -4812,6 +5090,10 @@ impl Levels<'_> {
     }
 }
 
+/// What [`View::why_none_free`] says where a walk could reach a place there, were one free.
+pub const HELD_OR_NO_WAY: &str = "no place there is free to this body: each is held, or no way to it was found; next: \
+                                  look, then walk to something else it lists";
+
 /// The town as the spot tables read it (N9): N5's map for walkable ground and routes, N6's surfaces for a straight
 /// walk, N4's links for doorways and stairs.
 struct Grounds<'a> {
@@ -4820,6 +5102,8 @@ struct Grounds<'a> {
     surfaces: &'a BTreeMap<Id, Surface>,
     buildings: &'a [Building],
     ground: Id,
+    /// The open ground's boxes, by the child of it whose they are ([`Ground::walls`]).
+    index: &'a Index,
     /// The buildings' [`Passages`], kept with them.
     passages: &'a Passages,
     /// A door whose own doorway is not a passage here ([`in_passage_but`]).
@@ -4830,6 +5114,7 @@ struct Grounds<'a> {
     /// Whether a place at a doorway's mouth may be told ([`Ground::mouth`]); off, a form's walk tries only places clear
     /// of every passage (the planner's first passes, [`View::stand_near_shape`]).
     mouths: bool,
+    walks: Walks,
 }
 
 /// N5's map as the spot tables search it: the town's own (its searches keep their caches), or a view's shared map
@@ -4847,10 +5132,16 @@ impl MapRef<'_> {
         }
     }
 
-    fn route(&mut self, tree: &Tree, from: Spot, to: Spot, has: Mask) -> Result<Route, Refusal> {
+    fn route<'b>(
+        &mut self,
+        tree: &Tree,
+        from: Spot,
+        to: Spot,
+        by: impl Into<By<'b>>,
+    ) -> Result<Route, Refusal> {
         match self {
-            MapRef::Own(m) => m.route(tree, from, to, has),
-            MapRef::Shared(m, sc) => m.route_in(sc, tree, from, to, has),
+            MapRef::Own(m) => m.route(tree, from, to, by),
+            MapRef::Shared(m, sc) => m.route_in(sc, tree, from, to, by),
         }
     }
 
@@ -4859,6 +5150,43 @@ impl MapRef<'_> {
             MapRef::Own(m) => m.walked(r, from, to),
             MapRef::Shared(m, sc) => m.walked_in(sc, r, from, to),
         }
+    }
+
+    /// How far a body walks to `to`, mm ([`Map::reached`]).
+    fn reached(&mut self, reach: &mut Reach, tree: &Tree, to: Spot) -> Option<u64> {
+        let found = match self {
+            MapRef::Own(m) => {
+                let mut sc = Scratch::default();
+                let w = m.reached(&mut sc, reach, tree, to);
+                m.keep(&mut sc);
+                w
+            }
+            MapRef::Shared(m, sc) => m.reached(sc, reach, tree, to),
+        };
+        found.map(|(walk, _)| walk)
+    }
+}
+
+/// The walks a [`Grounds`] was asked for (#11751). Many places are weighed by the walk from one asker, so the second walk
+/// from a place begins one search from there, and every later one goes on with it; a place asked from once has a route of its
+/// own, straight to its goal.
+#[derive(Default)]
+struct Walks {
+    once: Vec<Spot>,
+    reach: Option<Reach>,
+}
+
+impl Walks {
+    /// The search from `from`, when a walk from there was asked for before.
+    fn again(&mut self, from: Spot) -> Option<&mut Reach> {
+        if self.reach.as_ref().is_none_or(|r| r.from() != from) {
+            if !self.once.contains(&from) {
+                self.once.push(from);
+                return None;
+            }
+            self.reach = Some(Reach::new(from, HANDS | CLIMB));
+        }
+        self.reach.as_mut()
     }
 }
 
@@ -4895,6 +5223,17 @@ impl ClassGround for ClassGrounds<'_> {
             .get(&size)
             .is_none_or(|g| g.walk_ends_on(body, from, node, p))
     }
+    fn walls(&self, size: Size, node: Id, at: Vec3, far: i64) -> Vec<[[i64; 2]; 4]> {
+        self.0
+            .get(&size)
+            .map_or_else(Vec::new, |g| g.walls(node, at, far))
+    }
+    fn room(&self, size: Size, node: Id, p: Vec3) -> Option<Id> {
+        self.0.get(&size)?.room(node, p)
+    }
+    fn in_room(&self, size: Size, room: Id, node: Id, p: Vec3) -> bool {
+        (self.0.get(&size)).is_none_or(|g| g.in_room(room, node, p))
+    }
     fn start(&self, size: Size, node: Id, p: Vec3) -> Option<(Vec3, Vec3)> {
         self.0.get(&size)?.start(node, p)
     }
@@ -4904,6 +5243,34 @@ impl Grounds<'_> {
     /// `body`'s abilities, as its own walk has them ([`View`]'s `wet`): a walker's where the town keeps none.
     fn has(&self, body: Id) -> Mask {
         self.water.map_or(super::water::WALKER, |w| w.has(body))
+    }
+
+    /// The rings of the boxes `keep` keeps, in `node`'s frame: the open ground's that meet `bb` (x and z, µm: least, then
+    /// most), or all those of the thing whose floor `node` is. `None` when they cannot be read.
+    fn boxes(
+        &self,
+        node: Id,
+        bb: [i64; 4],
+        keep: &dyn Fn(&crate::ground::scene::Solid) -> bool,
+    ) -> Option<Vec<[[i64; 2]; 4]>> {
+        use crate::ground::scene::{solids_under, xform_to};
+        if node == self.ground {
+            let near = self.index.solids_near(bb, node);
+            return Some(near.filter(|s| keep(s)).map(|s| s.ring).collect());
+        }
+        let of = (self.buildings.iter()).find(|b| b.floors.contains_key(&node))?;
+        let (top, floor) = (self.tree.handle(of.thing)?, self.tree.handle(node)?);
+        let mut boxes = solids_under(self.tree, top, top).ok()?;
+        // From the thing's frame into the floor's.
+        let of = xform_to(self.tree, floor, top).ok()?;
+        for b in &mut boxes {
+            for c in &mut b.ring {
+                let q = of.back(Vec3::new(c[0], 0, c[1])).ok()?;
+                *c = [q.x, q.z];
+            }
+            (b.y0, b.y1) = (b.y0 - of.pos.y, b.y1 - of.pos.y);
+        }
+        Some((boxes.iter().filter(|s| keep(s)).map(|s| s.ring)).collect())
     }
 
     /// Whether a body of class `size` standing at `p` (µm, `node`'s frame) would be in a doorway or on a stair: within
@@ -4932,6 +5299,45 @@ impl Ground for Grounds<'_> {
 
     fn local(&self, node: Id, w: Vec3) -> Option<Vec3> {
         self.map.get().local(node, w)
+    }
+
+    /// The open ground's boxes, or those of the thing whose floor `node` is, on that floor's level.
+    fn walls(&self, node: Id, at: Vec3, far: i64) -> Vec<[[i64; 2]; 4]> {
+        use crate::ground::scene::Solid;
+        let (lo, hi) = ([at.x - far, at.z - far], [at.x + far, at.z + far]);
+        let divides = |s: &Solid| {
+            let p = [at.x, at.z];
+            // Strictly inside: a thing that hangs on a wall is on one side of it.
+            let turn = |i: usize| {
+                let (a, b) = (s.ring[i], s.ring[(i + 1) % 4]);
+                i128::from(b[0] - a[0]) * i128::from(p[1] - a[1])
+                    - i128::from(b[1] - a[1]) * i128::from(p[0] - a[0])
+            };
+            let holds = (0..4).all(|i| turn(i) > 0) || (0..4).all(|i| turn(i) < 0);
+            let near = (0..2).all(|i| {
+                s.ring.iter().any(|q| q[i] >= lo[i]) && s.ring.iter().any(|q| q[i] <= hi[i])
+            });
+            let high = s.y1 >= at.y + crate::spots::WALL && s.y0 < at.y + crate::spots::WALL;
+            near && high && !s.loose && !holds
+        };
+        self.boxes(node, [lo[0], lo[1], hi[0], hi[1]], &divides)
+            .unwrap_or_default()
+    }
+
+    /// Of the rooms on the floor `node`, the first by id whose outline holds the point.
+    fn room(&self, node: Id, p: Vec3) -> Option<Id> {
+        let kids = self.tree.children(self.tree.handle(node)?)?;
+        (kids.iter().filter_map(|&h| self.tree.node(h)))
+            .filter(|n| {
+                replica::world_model::plain(n.kind().as_str()) == crate::ground::scene::ROOM
+            })
+            .map(|n| n.id())
+            .filter(|&room| self.in_room(room, node, p))
+            .min()
+    }
+
+    fn in_room(&self, room: Id, node: Id, p: Vec3) -> bool {
+        replica::select::gap(self.tree, room, node, p).is_ok_and(|gap| gap == 0)
     }
 
     /// Where it stands, else the nearest point of the ground within [`AT_EDGE`] of it: the walk's own start
@@ -4987,9 +5393,10 @@ impl Ground for Grounds<'_> {
             surfaces: self.surfaces,
             ground: self.ground,
         };
-        levels
-            .keyed(from, self.has(body), p, terrain)
-            .is_none_or(|(_, _, level, _)| level == node)
+        let Some((_, gap, level, _)) = levels.keyed(from, self.has(body), p, terrain) else {
+            return true;
+        };
+        level == node && !levels.over_edge(from, gap, p)
     }
 
     fn mouth(&self, node: Id, p: Vec3) -> bool {
@@ -5032,6 +5439,9 @@ impl Ground for Grounds<'_> {
         }
         // A place up a ladder is a place (racks T6: a frame's standing place): the walk there is the body's, which
         // still needs the climb.
+        if let Some(reach) = self.walks.again(from) {
+            return Some(self.map.reached(reach, self.tree, to)? as i64 * 1000);
+        }
         let r = self.map.route(self.tree, from, to, HANDS | CLIMB).ok()?;
         // As a body could walk it, not by the coarse search's middles of the squares' edges (#5012's short walk).
         Some(self.map.walked(&r, from, to) as i64 * 1000)
@@ -5104,6 +5514,13 @@ impl World for Town {
             .map(|m| (m.who, m.node, m.at, self.size_of(m.who)))
             .filter(|(_, _, _, size)| self.surfaces_for(*size).is_some())
             .collect::<Vec<_>>();
+        // Whoever is down on the floor (#11884), by an act that runs on or none: nobody is given a place in it.
+        let down = marks
+            .iter()
+            .filter(|m| !m.carried && m.crossing.is_none())
+            .filter_map(|m| Some((m.who, m.node, m.down?, self.size_of(m.who))))
+            .filter(|(_, _, _, size)| self.surfaces_for(*size).is_some())
+            .collect::<Vec<_>>();
         // A crew's member at rest holding a claim, where it stands (#6940): the world never steps it aside, so it keeps
         // the walk's room from the places of walkers in no crew. One carried or crossing stands nowhere yet.
         let holding = marks
@@ -5122,17 +5539,20 @@ impl World for Town {
             classes,
             passages,
             water,
+            basis,
             ..
         } = self;
         let mut gs = BTreeMap::new();
         gs.insert(
             Size::Standard,
             Grounds {
+                walks: Walks::default(),
                 tree,
                 map: MapRef::Own(map),
                 surfaces,
                 buildings,
                 ground: *ground,
+                index: &basis.index,
                 passages,
                 door: None,
                 mouths: false,
@@ -5143,11 +5563,13 @@ impl World for Town {
             gs.insert(
                 size,
                 Grounds {
+                    walks: Walks::default(),
                     tree,
                     map: MapRef::Own(&mut g.map),
                     surfaces: &g.surfaces,
                     buildings: &g.buildings,
                     ground: *ground,
+                    index: &basis.index,
                     passages: &g.passages,
                     door: None,
                     mouths: false,
@@ -5157,6 +5579,7 @@ impl World for Town {
         }
         spots.crews = marks.iter().filter(|m| m.crew).map(|m| m.who).collect();
         spots.holding = holding;
+        spots.down = down;
         spots.places_of = marks
             .iter()
             .filter_map(|m| Some((m.who, m.place_of?)))
@@ -5177,21 +5600,15 @@ impl World for Town {
     }
 
     fn turns(&mut self, marks: &[Mark], at: Micros) -> Result<(), Refusal> {
-        let Town {
-            turns,
-            buildings,
-            crossings,
-            link_at,
-            ..
-        } = self;
         // A crossing ends when the controller no longer carries the body.
         let carried: BTreeSet<Id> = marks
             .iter()
             .filter(|m| m.crossing.is_some())
             .map(|m| m.who)
             .collect();
-        crossings.retain(|who, _| carried.contains(who));
-        let Some(turns) = turns.as_mut() else {
+        self.crossings.retain(|who, _| carried.contains(who));
+        // Out of the town while they are written, which is read beside them.
+        let Some(mut turns) = self.turns.take() else {
             return Ok(());
         };
         // The links waited for, crossed, or with a state already.
@@ -5203,7 +5620,7 @@ impl World for Town {
         ids.extend(turns.owners.values().flat_map(|m| m.keys().copied()));
         let mut refused = None;
         for id in ids {
-            let Some(l) = find_link(link_at, buildings, id) else {
+            let Some(l) = find_link(&self.link_at, &self.buildings, id) else {
                 continue;
             };
             // A wide link is taken in turns while anyone waits for it or is inside it (A2-4; #6719: its line is one
@@ -5232,7 +5649,7 @@ impl World for Town {
                     f.waiting[k].push((gap, m.who));
                 }
                 if m.crossing == Some(id)
-                    && let Some(c) = crossings.get(&m.who)
+                    && let Some(c) = self.crossings.get(&m.who)
                 {
                     f.inside
                         .push((c.from, dist2(c.start, m.at).isqrt() as i64, m.who));
@@ -5242,7 +5659,6 @@ impl World for Town {
             // LANDING_ROOM of the end's middle, the link too narrow for another spot: the narrower of its two ends'
             // half spans, as the spots a landing may take instead are kept (`end_room`). Else none is let in that the
             // landing then holds.
-            let landing = i128::from(LANDING_ROOM) * i128::from(LANDING_ROOM);
             let narrow_end = l
                 .ends
                 .iter()
@@ -5250,25 +5666,34 @@ impl World for Town {
                 .min()
                 .is_some_and(|h| h < LANDING_ROOM);
             for (k, e) in l.ends.iter().enumerate() {
-                f.room[k] = e.is_some_and(|e| {
-                    !marks.iter().any(|m| {
-                        let d = dist2(m.at, e.middle());
-                        m.node == e.floor
-                            && m.crossing.is_none()
-                            && m.waiting.map(|w| w.0) != Some(id)
-                            && if m.staying {
-                                narrow_end && d < landing
-                            } else {
-                                d < i128::from(ROOM) * i128::from(ROOM)
-                            }
-                    })
+                let Some(e) = e else { continue };
+                let near = |m: &Mark, far: i64| {
+                    m.node == e.floor && dist2(m.at, e.middle()) < i128::from(far).pow(2)
+                };
+                f.room[k] = !marks.iter().any(|m| {
+                    m.crossing.is_none()
+                        && m.waiting.map(|w| w.0) != Some(id)
+                        && !m.lies
+                        && match m.staying {
+                            true => narrow_end && near(m, LANDING_ROOM),
+                            false => near(m, ROOM),
+                        }
                 });
+                // Who lies there counts where one who waits at the other end lands nowhere past them (#11528).
+                let lying: Vec<_> = (marks.iter())
+                    .filter(|m| m.lies && near(m, LYING_NEAR))
+                    .map(|m| (m.who, m.at))
+                    .collect();
+                f.room[k] &= lying.is_empty()
+                    || (f.waiting[1 - k].iter())
+                        .all(|&(_, who)| self.lies_before(who, id, k, &lying).is_empty());
             }
             // One link's refusal does not stop the others' writes; the first is returned once all are written.
             if let Err(r) = turns.write(l.owner, l, &f, at) {
                 refused.get_or_insert(r);
             }
         }
+        self.turns = Some(turns);
         refused.map_or(Ok(()), Err)
     }
 
@@ -5290,6 +5715,41 @@ pub struct RouteMetrics {
 }
 
 impl Town {
+    /// [`Town::plan_with_metrics`] by another way than the links `off`, on which somebody lies whom no walk moves
+    /// (#11528); the way over them when there is no other, and whether it is the only one.
+    #[allow(clippy::type_complexity)]
+    pub fn plan_off(
+        &mut self,
+        body: &Body,
+        node: Id,
+        goal: Vec3,
+        off: Option<&BTreeSet<Id>>,
+    ) -> (Result<(Vec<Leg>, RouteMetrics), Refusal>, bool) {
+        let Some(off) = off.filter(|o| !o.is_empty()) else {
+            return (self.plan_with_metrics(body, node, goal), false);
+        };
+        let size = self.size_of(body.id);
+        let other = |t: &mut Town, off: &BTreeSet<Id>| match size {
+            Size::Standard => t.map.keep_off(off),
+            _ => {
+                if let Some(g) = t.classes.get_mut(&size) {
+                    g.map.keep_off(off);
+                }
+            }
+        };
+        other(self, off);
+        let by_another = self.plan_with_metrics(body, node, goal);
+        other(self, &BTreeSet::new());
+        match by_another {
+            Ok(way) => (Ok(way), false),
+            Err(_) => {
+                let way = self.plan_with_metrics(body, node, goal);
+                let only = way.is_ok();
+                (way, only)
+            }
+        }
+    }
+
     /// The existing route search, with its metrics retained. Called by the planner, never by the clock.
     pub fn plan_with_metrics(
         &mut self,
@@ -5319,19 +5779,21 @@ impl Town {
                 .ok_or_else(|| refusal("body-class-unprepared", "no prepared geometry"))?;
             (&mut g.map, &g.link_at, g.buildings.as_slice())
         };
-        let (legs, ground, squares, metrics) = plan_on(
+        let (mut legs, ground, squares, metrics) = plan_on(
             &mut MapRef::Own(map),
             &self.tree,
             link_at,
             buildings,
             self.ground,
             (has, wet),
+            &self.locks,
             body,
             node,
             goal,
         )?;
         self.planned.insert(body.id, ground);
         self.planned_squares.insert(body.id, squares);
+        self.legs_past(body, &mut legs);
         Ok((legs, metrics))
     }
 }
@@ -5393,6 +5855,7 @@ fn plan_on(
     buildings: &[Building],
     open: Id,
     (has, wet): (Mask, Option<Spot>),
+    locks: &Arc<Locks>,
     body: &Body,
     node: Id,
     goal: Vec3,
@@ -5407,7 +5870,15 @@ fn plan_on(
         .spot_for(node, goal, has)
         .ok_or_else(|| refusal("destination-gone", show(node)))?;
     let route = map
-        .route(tree, from, to, has)
+        .route(
+            tree,
+            from,
+            to,
+            By {
+                has,
+                who: Some((body.id, locks)),
+            },
+        )
         .map_err(|e| too_high(map.get(), tree, open, to, e))?;
     let mut ground: Vec<(Id, u64)> = Vec::new();
     let mut squares: Vec<(i32, i32)> = Vec::new();
@@ -5562,6 +6033,22 @@ impl<'a> View<'a> {
         self.surface_of(body).is_some_and(|s| {
             s.land(body, start)
                 .is_ok_and(|b| [b.pose.position.x, b.pose.position.z] == from && s.leads_to(&b, to))
+        })
+    }
+
+    /// Whether the ground of `node` carries a body of `build` straight from `from` to `to` ([`Surface::leads_to`]): one
+    /// look along that line, no route search, so the clock may ask it (#11970).
+    pub fn straight_on(
+        &self,
+        node: Id,
+        from: Vec3,
+        to: Vec3,
+        build: replica::kinds::sizes::Build,
+    ) -> bool {
+        let frame = Frame { node, slot: None };
+        self.surfaces.get(&node).is_some_and(|s| {
+            s.place_built(node, frame, from, Quat::IDENTITY, build)
+                .is_ok_and(|b| s.leads_to(&b, [to.x, to.z]))
         })
     }
 
@@ -5782,6 +6269,18 @@ impl<'a> View<'a> {
         self.index.solids_near(bb, skip).cloned().collect()
     }
 
+    /// What stands on the open ground in the box `bb` (x and z, µm: least, then most), for bodies that keep `room` from
+    /// it: for [`View::built_over`] at many points, read once.
+    pub fn built_near(&self, bb: [i64; 4], room: i64) -> crate::ground::open::Built {
+        self.index.built_near(bb, room)
+    }
+
+    /// Whether a body has no ground to stand on at `at` of the open ground because of what stands there (`built`,
+    /// [`View::built_near`]), and not because the ground there is none: water, a slope too steep.
+    pub fn built_over(&self, at: Vec3, built: &crate::ground::open::Built) -> bool {
+        !self.on_map(self.ground, at) && built.holds([at.x, at.z])
+    }
+
     /// Where a body may stand within `reach` of `at` (µm, `node`'s frame) to act there, for `from` (C15, #3447):
     /// [`crate::spots::within`] over this town's ground.
     pub fn stand_near(&self, node: Id, at: Vec3, reach: i64, from: Option<&Body>) -> Option<Vec3> {
@@ -5839,6 +6338,38 @@ impl<'a> View<'a> {
     /// may stand on lies there (a walk to a point, FOR-FABLE 14).
     pub fn level_under(&self, body: &Body, p: Vec3) -> Option<(Id, Vec3)> {
         self.level_keyed(body, p).map(|(_, _, node, at)| (node, at))
+    }
+
+    /// [`View::level_under`] where the open ground itself is meant (#11941), whatever floors lie over it and however high
+    /// `body` stands: the ground at the very point, if `body` may stand on it there.
+    pub fn ground_under(&self, body: &Body, p: Vec3) -> Option<(Id, Vec3)> {
+        let (has, _) = self.wet(body);
+        let s = (self.map).spot_for(self.ground, Vec3::new(p.x, 0, p.z), has)?;
+        let at = Vec3::new(s.at[0] * 1000, s.at[1] * 1000, s.at[2] * 1000);
+        Some((self.ground, at))
+    }
+
+    /// Whether [`View::ground_under`] has ground for `body` within `out` (µm) of `p`, on the rings of
+    /// [`View::level_near`].
+    pub fn ground_near(&self, body: &Body, p: Vec3, out: i64) -> bool {
+        let pitch = crate::spots::REACH_PITCH;
+        (0..=out / pitch).any(|k| {
+            let n = (6_283 * k / 1_000).max(6);
+            (0..n).any(|j| {
+                let off = Quat::from_yaw_mdeg(j * 360_000 / n)
+                    .and_then(|q| q.rotate(Vec3::new(0, 0, k * pitch)));
+                off.is_ok_and(|o| {
+                    let q = Vec3::new(p.x + o.x, 0, p.z + o.z);
+                    self.ground_under(body, q).is_some()
+                })
+            })
+        })
+    }
+
+    /// [`View::level_under`], only a level the walk may reach.
+    pub fn level_reached(&self, body: &Body, p: Vec3) -> Option<(Id, Vec3)> {
+        let level = self.level_keyed(body, p).filter(|(far, ..)| !far);
+        level.map(|(_, _, node, at)| (node, at))
     }
 
     /// [`View::level_under`] with the key it chose by: whether the walk may not reach it, and its height's gap from
@@ -5902,9 +6433,20 @@ impl<'a> View<'a> {
     /// that is the floor, not the open ground beside the building; from the open ground just outside a raised floor
     /// it is the open ground, `p` itself, as before. `None` with no ground within `out`.
     pub fn level_near(&self, body: &Body, p: Vec3, out: i64) -> Option<(Id, Vec3)> {
+        match self.ring_near(body, p, out)? {
+            (_, _, node, at) if node != self.ground => {
+                let local = self.plan_in(node, p)?;
+                Some((node, Vec3::new(local.x, at.y, local.z)))
+            }
+            _ => Some((self.ground, p)),
+        }
+    }
+
+    /// The level [`View::level_near`] goes by, with its key and the place found on it.
+    fn ring_near(&self, body: &Body, p: Vec3, out: i64) -> Option<Keyed> {
         let pitch = crate::spots::REACH_PITCH;
         let keyed = self.level_keyed_near(body, p, out);
-        let ring = (1..=out / pitch).find_map(|k| {
+        (1..=out / pitch).find_map(|k| {
             let n = (6_283 * k / 1_000).max(6);
             (0..n)
                 .filter_map(|j| {
@@ -5914,14 +6456,7 @@ impl<'a> View<'a> {
                     keyed(Vec3::new(p.x + off.x, 0, p.z + off.z))
                 })
                 .min_by_key(|(far, gap, ..)| (*far, *gap))
-        });
-        match ring? {
-            (_, _, node, at) if node != self.ground => {
-                let local = self.plan_in(node, p)?;
-                Some((node, Vec3::new(local.x, at.y, local.z)))
-            }
-            _ => Some((self.ground, p)),
-        }
+        })
     }
 
     /// The nearest point of the open ground's plan (µm, the ground's frame) round `p` where `body` would stand
@@ -5964,8 +6499,7 @@ impl<'a> View<'a> {
             })
         };
         if (0..=crate::spots::RINGS).any(reached) {
-            "no place there is free to this body: each is held, or no way to it was found; next: look, then walk to \
-             something else it lists"
+            HELD_OR_NO_WAY
         } else {
             "no place to stand within 7 m of it can be reached on foot from where this body stands; next: look, then \
              walk to something else it lists"
@@ -5990,11 +6524,13 @@ impl<'a> View<'a> {
     pub fn stand_beside(&self, node: Id, p: Vec3, to: Vec3) -> Option<Vec3> {
         let mut scratch = self.scratch.borrow_mut();
         let mut g = Grounds {
+            walks: Walks::default(),
             tree: self.tree,
             map: MapRef::Shared(self.map, &mut scratch),
             surfaces: self.surfaces,
             buildings: self.buildings,
             ground: self.ground,
+            index: self.index,
             passages: self.passages,
             door: None,
             mouths: false,
@@ -6023,11 +6559,13 @@ impl<'a> View<'a> {
         let (tree, surfaces, buildings, ground) =
             (self.tree, self.surfaces, self.buildings, self.ground);
         let mut g = Grounds {
+            walks: Walks::default(),
             tree,
             map: MapRef::Shared(self.map, &mut scratch),
             surfaces,
             buildings,
             ground,
+            index: self.index,
             passages: self.passages,
             door,
             mouths,
@@ -6131,11 +6669,13 @@ impl<'a> View<'a> {
     ) -> Option<Vec3> {
         let mut scratch = self.scratch.borrow_mut();
         let mut g = Grounds {
+            walks: Walks::default(),
             tree: self.tree,
             map: MapRef::Shared(self.map, &mut scratch),
             surfaces: self.surfaces,
             buildings: self.buildings,
             ground: self.ground,
+            index: self.index,
             passages: self.passages,
             door: None,
             mouths: true,
@@ -6145,16 +6685,63 @@ impl<'a> View<'a> {
         crate::spots::past_taken(&mut g, Target::new(node, at), taken, from)
     }
 
-    /// [`crate::spots::within_any`] over this town's ground: a place within `reach` of `at` (µm, `node`'s frame) for
-    /// any walker of this view's class, a doorway's mouth included.
-    fn stand_near_any(&self, node: Id, at: Vec3, reach: i64, door: Option<Id>) -> Option<Vec3> {
+    /// [`crate::spots::reached_from`] over this town's ground, for a walk of `from` right before a move whose stand
+    /// point `at` (µm, floor `node`'s frame) something covers. What stands between a place and the thing is any box of
+    /// the ground's, or of the building's on its floor, taller than a step and lower than a body's height, but the
+    /// thing's own.
+    pub fn stand_beyond(
+        &self,
+        node: Id,
+        at: Vec3,
+        taken: &crate::spots::Taken,
+        from: &Body,
+    ) -> Option<Vec3> {
+        let far = taken.about([at.x, at.z]) + taken.within;
+        let (lo, hi) = ([at.x - far, at.z - far], [at.x + far, at.z + far]);
+        let (low, high) = (
+            at.y + crate::ground::STEP * 1000,
+            at.y + crate::ground::BODY_HIGH * 1000,
+        );
+        let between = |s: &crate::ground::scene::Solid| {
+            let near = (0..2).all(|i| {
+                s.ring.iter().any(|p| p[i] >= lo[i]) && s.ring.iter().any(|p| p[i] <= hi[i])
+            });
+            near && s.y1 > low && s.y0 < high && !taken.owns(&s.ring)
+        };
         let mut scratch = self.scratch.borrow_mut();
         let mut g = Grounds {
+            walks: Walks::default(),
             tree: self.tree,
             map: MapRef::Shared(self.map, &mut scratch),
             surfaces: self.surfaces,
             buildings: self.buildings,
             ground: self.ground,
+            index: self.index,
+            passages: self.passages,
+            door: None,
+            mouths: true,
+            water: self.water,
+        };
+        // Boxes that cannot be read are no open way: the move is refused as before.
+        let boxes = g.boxes(node, [lo[0], lo[1], hi[0], hi[1]], &between)?;
+        let open =
+            |a: [i64; 2], b: [i64; 2]| !boxes.iter().any(|ring| crate::reach::crosses(ring, a, b));
+        let from = (node_of(from), from.pose.position);
+        crate::spots::reached_from(&mut g, Target::new(node, at), taken, from, &open)
+    }
+
+    /// [`crate::spots::within_any`] over this town's ground: a place within `reach` of `at` (µm, `node`'s frame) for
+    /// any walker of this view's class, a doorway's mouth included.
+    fn stand_near_any(&self, node: Id, at: Vec3, reach: i64, door: Option<Id>) -> Option<Vec3> {
+        let mut scratch = self.scratch.borrow_mut();
+        let mut g = Grounds {
+            walks: Walks::default(),
+            tree: self.tree,
+            map: MapRef::Shared(self.map, &mut scratch),
+            surfaces: self.surfaces,
+            buildings: self.buildings,
+            ground: self.ground,
+            index: self.index,
             passages: self.passages,
             door,
             mouths: true,
@@ -6214,6 +6801,7 @@ impl<'a> View<'a> {
             self.buildings,
             self.ground,
             self.wet(body),
+            self.locks,
             body,
             node,
             goal,
@@ -6227,13 +6815,17 @@ impl<'a> View<'a> {
     }
 
     /// Point `at` of node `node`'s frame (µm) carried up the tree to the first node a body stands on (the open ground,
-    /// or a building's floor), with the turn from `node`'s axes to that node's (C17, #3453). `None` when no node above
-    /// holds a surface.
+    /// or a building's floor), with the turn from `node`'s axes to that node's (C17, #3453): a deck's floor for what the
+    /// ground holds and stands on the deck ([`crate::ground::stands`]). `None` when no node above holds a surface.
     pub fn on_floor(&self, node: Id, at: Vec3) -> Option<(Id, Vec3, Quat)> {
         let (mut on, mut at, mut turn) = (node, at, Quat::IDENTITY);
+        let mut below = None;
         for _ in 0..64 {
             if self.surfaces.contains_key(&on) {
-                return Some((on, at, turn));
+                let on_deck = below
+                    .and_then(|thing| self.deck_under(self.tree, thing))
+                    .and_then(|d| d.carry(at, turn).map(|(p, t)| (d.floor, p, t)));
+                return on_deck.or(Some((on, at, turn)));
             }
             let n = self.tree.node(self.tree.handle(on)?)?;
             let (place, parent) = (n.place()?, n.parent()?);
@@ -6242,9 +6834,16 @@ impl<'a> View<'a> {
                 .plus(place.orientation.rotate(at).ok()?)
                 .ok()?;
             turn = place.orientation.then(turn).ok()?;
+            below = Some(on);
             on = parent;
         }
         None
+    }
+
+    /// The deck `thing`, a child of the open ground in `tree`, stands on ([`crate::ground::stands::deck_under`]), when
+    /// this view has it as ground to walk.
+    pub fn deck_under(&self, tree: &Tree, thing: Id) -> Option<crate::ground::stands::Deck> {
+        deck_in(tree, self.ground, self.index, self.surfaces, thing)
     }
 
     /// The planning call (#3167): the line from where `body` stands toward `to` on its node, `[here, to]` when a
@@ -6284,9 +6883,13 @@ impl<'a> View<'a> {
         // ground changed, or it was sent where its walk was not planned), the line there is as a whole route gives it.
         let mut scratch = self.scratch.borrow_mut();
         let side = Some(p);
+        let by = By {
+            has,
+            who: Some((body.id, self.locks)),
+        };
         let r = map
-            .route_on_node(&mut scratch, self.tree, from, side, goal, has)
-            .or_else(|_| map.route_from(&mut scratch, self.tree, from, side, goal, has));
+            .route_on_node(&mut scratch, self.tree, from, side, goal, by)
+            .or_else(|_| map.route_from(&mut scratch, self.tree, from, side, goal, by));
         drop(scratch);
         let t1 = self.now();
         self.spend(|s| {
@@ -6510,6 +7113,29 @@ impl<'a> View<'a> {
         Ok(true)
     }
 
+    /// [`around_still`] over this town's ground, for a leg on floor `floor` with no link: every point on dry ground, out
+    /// of every passage. Never on the clock.
+    pub(crate) fn past_still(
+        &self,
+        body: &Body,
+        floor: Id,
+        to: Vec3,
+        by: Vec3,
+        room: i64,
+    ) -> Option<Vec<Leg>> {
+        crate::commit::off_clock();
+        if node_of(body) != floor || self.ground_of(body) != crate::gaits::Ground::Dry {
+            return None;
+        }
+        let from = body.pose.position;
+        around_still(from, to, by, room, |a, b| {
+            let at = Vec3::new(b[0], from.y, b[1]);
+            self.on_map(floor, at)
+                && !self.in_passage_by(floor, at, skills::route::AT_GOAL)
+                && self.walks(body, a, b)
+        })
+    }
+
     /// Whether `body`, were it at `from`, walks straight to `to` on the surface it stands on (x and z, µm): the
     /// controller's dry run, as [`View::straight`] from its own place.
     pub(crate) fn walks(&self, body: &Body, from: [i64; 2], to: [i64; 2]) -> bool {
@@ -6558,7 +7184,7 @@ impl<'a> View<'a> {
         let mut scratch = self.scratch.borrow_mut();
         let inside = self
             .map
-            .route_in(&mut scratch, self.tree, spot(edge), spot(on), 0)
+            .route_in(&mut scratch, self.tree, spot(edge), spot(on), 0u8)
             .ok()?;
         drop(scratch);
         // Its own ends may have been moved onto the piece by the grid's rounding: the stretch's ends are kept.
@@ -6798,12 +7424,17 @@ impl Town {
                     *p = to_here(*p, &b.place).map_err(out)?;
                 }
             }
+            // #11082: beside whoever stays on its middle, as near as may be to where the walker sets out.
+            let [by, off] = self.past(l, near, body, Some(p)).unwrap_or([Vec3::ZERO; 2]);
+            for q in &mut line {
+                *q = Vec3::new(q.x + by.x, q.y, q.z + by.z);
+            }
             if let Some(e) = far {
-                let stand = map
-                    .spot_near(to, e.middle(), AT_EDGE)
-                    .map_or(e.middle(), |s| {
-                        Vec3::new(s.at[0] * 1000, s.at[1] * 1000, s.at[2] * 1000)
-                    });
+                let m = e.middle();
+                let aim = Vec3::new(m.x + off.x, m.y, m.z + off.z);
+                let stand = map.spot_near(to, aim, AT_EDGE).map_or(aim, |s| {
+                    Vec3::new(s.at[0] * 1000, s.at[1] * 1000, s.at[2] * 1000)
+                });
                 let stand = self
                     .landing(body, to, stand)
                     .ok_or_else(|| refusal("link-end-off-ground", show(link)))?;
@@ -6843,6 +7474,23 @@ impl Town {
             if self.tree.handle(door).is_none() {
                 return Err(refusal("node-missing", show(door)));
             }
+            // #11442: whoever a lock keeps out stands, and is planned again from there; one that comes back to it all
+            // the same is told.
+            if self.locks.0.contains_key(&door) && !self.may_pass(body, door) {
+                let old = self.turned_away.get(&body.id).copied();
+                let since = old.filter(|(d, _, last)| *d == door && at - last < TURNED_AWAY);
+                if since.is_none() {
+                    self.turned_back.insert(body.id);
+                }
+                let since = since.map_or(at, |(_, since, _)| since);
+                self.turned_away
+                    .retain(|_, (_, _, last)| at - *last < 20 * TURNED_AWAY);
+                self.turned_away.insert(body.id, (door, since, at));
+                if at - since >= TURNED_AWAY {
+                    return Err(refusal(DOOR_LOCKED, self.locks.words(door)));
+                }
+                return Ok((near as u8, None));
+            }
             // #11383: in a served world it stands at the end until the leaf is drawn open.
             let ready = self.doors.lets(door, body.id, at);
             if door_shut(&self.tree, door) {
@@ -6869,6 +7517,34 @@ impl Town {
             hold,
         };
         Ok((near as u8, Some((track, climb))))
+    }
+
+    /// Whether the locks let `body` through `door` from where it stands (#11442): it may undo the lock, or it goes out.
+    /// Any other door lets everybody through.
+    pub fn may_pass(&self, body: &Body, door: Id) -> bool {
+        if !self.locks.0.contains_key(&door) {
+            return true;
+        }
+        let Ok((map, _, buildings, _)) = self.geometry(self.size_of(body.id)) else {
+            return true;
+        };
+        let (here, p) = (node_of(body), body.pose.position);
+        let links = buildings.iter().flat_map(|b| &b.links);
+        let ends = links.filter(|l| l.door == Some(door)).flat_map(|l| {
+            let ends = l.ends.iter().enumerate();
+            ends.filter_map(|(k, e)| Some((k, e.filter(|e| e.floor == here)?.middle())))
+        });
+        let near = ends.min_by_key(|(k, m)| (dist2(p, *m), *k));
+        near.is_none_or(|(k, _)| map.lets((body.id, &self.locks), door, k))
+    }
+
+    /// What `body` is told of the locked door it last came to and wasn't let through.
+    pub fn turned_away(&self, body: Id) -> Option<String> {
+        let (door, ..) = self.turned_away.get(&body)?;
+        self.locks
+            .0
+            .contains_key(door)
+            .then(|| self.locks.words(*door))
     }
 
     /// The ladder `body` crosses, if the crossing the controller last began for it is one (#5563).
@@ -6935,6 +7611,133 @@ fn link_seen(
     })
 }
 
+/// An end of a way between two floors, in the frame of the floor it is on ([`Town::ends_near`]).
+pub(crate) struct WayEnd {
+    a: Vec3,
+    b: Vec3,
+    /// Square to it, thousandths.
+    square: [i64; 2],
+    inner: Option<Vec3>,
+}
+
+impl WayEnd {
+    /// How far `p` is from it, µm, and from the ground `ahead` µm before it, on either side the way may leave it by.
+    pub(crate) fn far_from(&self, p: Vec3, ahead: i64) -> i64 {
+        let mid = |a: i64, b: i64| a + (b - a) / 2;
+        let m = Vec3::new(mid(self.a.x, self.b.x), p.y, mid(self.a.z, self.b.z));
+        let [sx, sz] = self.square;
+        let out = |side: i64| {
+            Vec3::new(
+                m.x + side * sx * ahead / 1_000,
+                p.y,
+                m.z + side * sz * ahead / 1_000,
+            )
+        };
+        let end = to_segment(p, self.a, self.b);
+        let sides = [1, -1].into_iter().filter(|&side| {
+            // Not the side the way itself is on.
+            (self.inner).is_none_or(|o| {
+                i128::from(o.x - m.x) * i128::from(side * sx)
+                    + i128::from(o.z - m.z) * i128::from(side * sz)
+                    <= 0
+            })
+        });
+        sides
+            .map(|side| to_segment(p, m, out(side)))
+            .fold(end, i64::min)
+    }
+}
+
+impl Town {
+    /// Where a crossing of `link` to its end `k` stands a body of `size` there, as [`Town::track_of`] lands it, and the
+    /// other spots along that end, the nearest first, that a crossing may take instead ([`crate::host::landing_offs`]).
+    fn lands_at(&self, size: Size, link: Id, k: usize) -> Option<(Vec3, Vec<Vec3>)> {
+        let (map, surfaces, buildings, _) = self.geometry(size).ok()?;
+        let (b, l) = (buildings.iter()).find_map(|b| Some((b, b.link(link)?)))?;
+        let e = l.ends[k]?;
+        let own = [l.line.first(), l.line.last()][k];
+        let aim = match own {
+            Some(p) if e.floor == self.ground => b.place.point(*p).ok()?,
+            _ => e.middle(),
+        };
+        let aim = (map.spot_near(e.floor, aim, AT_EDGE)).map_or(aim, |s| {
+            Vec3::new(s.at[0] * 1000, s.at[1] * 1000, s.at[2] * 1000)
+        });
+        let surface = surfaces.get(&e.floor)?;
+        let most = LAND.min(size.radius_mm() * 1000);
+        let (_, at) = surface.nearest_within(aim, most, &|_| true)?;
+        let half = |e: &crate::links::End| flat2(e.a, e.b).isqrt() as i64 / 2;
+        let span = (l.ends.iter()).map(|e| e.as_ref().map_or(0, half)).min()?;
+        let long = (2 * half(&e)).max(1);
+        let along = |off: i64| {
+            let part = |a: i64, b: i64| (b - a) * off / long;
+            Vec3::new(at.x + part(e.a.x, e.b.x), at.y, at.z + part(e.a.z, e.b.z))
+        };
+        let others = (crate::host::landing_offs(span).flat_map(|off| [off, -off]))
+            .map(along)
+            .filter(|&q| {
+                let on = surface.nearest_within(q, 0, &|_| true);
+                on.is_some_and(|(_, p)| (p.x, p.z) == (q.x, q.z))
+            })
+            .collect();
+        Some((at, others))
+    }
+
+    /// Every end on `node` of a way between two floors, within `reach` (µm) of `at`.
+    pub(crate) fn ends_near(&self, node: Id, at: Vec3, reach: i64) -> Vec<WayEnd> {
+        let links = self.buildings.iter().flat_map(|b| &b.links);
+        let ends = links.flat_map(|l| [(l.ends[0], l.ends[1]), (l.ends[1], l.ends[0])]);
+        ends.filter_map(|(e, other)| {
+            let e = e.filter(|e| e.floor == node && flat2(e.middle(), at) <= sq(reach))?;
+            // Square to the end, away from the way: the side the other end isn't on, where that is in one frame.
+            let (dx, dz) = (e.b.x - e.a.x, e.b.z - e.a.z);
+            let long = i64::try_from((sq(dx) + sq(dz)).isqrt()).ok()?.max(1);
+            Some(WayEnd {
+                a: e.a,
+                b: e.b,
+                square: [-dz * 1_000 / long, dx * 1_000 / long],
+                inner: other.filter(|o| o.floor == node).map(|o| o.middle()),
+            })
+        })
+        .collect()
+    }
+
+    /// The far end of `link` for a body on `node` at `at`: which it is, its floor and its middle.
+    pub(crate) fn far_side(&self, link: Id, node: Id, at: Vec3) -> Option<(usize, Id, Vec3)> {
+        let l = self.buildings.iter().find_map(|b| b.link(link))?;
+        let near = (0..2)
+            .filter(|&k| l.ends[k].is_some_and(|e| e.floor == node))
+            .min_by_key(|&k| l.ends[k].map_or(i128::MAX, |e| dist2(at, e.middle())))?;
+        l.ends[1 - near].map(|e| (1 - near, e.floor, e.middle()))
+    }
+
+    /// Who of `lying` (bodies, each where it lies on the floor of end `k` of `link`) keeps `who` from landing there
+    /// (#11528), with how far from its landing each lies: those within [`LANDING_ROOM`] of it, as whoever stands there
+    /// does, when no other spot along the end is clear of them all. None where it lands.
+    pub(crate) fn lies_before(
+        &self,
+        who: Id,
+        link: Id,
+        k: usize,
+        lying: &[(Id, Vec3)],
+    ) -> Vec<(Id, i64)> {
+        let size = self.size_of(who);
+        let Some((at, others)) = self.lands_at(size, link, k) else {
+            return Vec::new();
+        };
+        let far = |p: Vec3, q: Vec3| flat2(p, q).isqrt() as i64;
+        let radii = |o: Id| (size.radius_mm() + self.size_of(o).radius_mm()) * 1000 + LANDS_APART;
+        let by: Vec<_> = (lying.iter().map(|&(o, p)| (o, far(p, at))))
+            .filter(|&(_, d)| d < LANDING_ROOM + LANDS_APART)
+            .collect();
+        let clear = |q: &Vec3| lying.iter().all(|&(o, p)| far(p, *q) >= radii(o));
+        match others.iter().any(clear) {
+            true => Vec::new(),
+            false => by,
+        }
+    }
+}
+
 impl Links for Town {
     fn track(
         &mut self,
@@ -6964,9 +7767,10 @@ impl Links for Town {
     }
 
     fn end_room(&self, body: Id, link: Id) -> Option<i64> {
-        let l = find_link(&self.link_at, &self.buildings, link)?;
+        // Its own class's ends, cut for its radius (#11528: a body of another size was offered no other spot at all).
+        let (_, _, buildings, link_at) = self.geometry(self.size_of(body)).ok()?;
+        let l = find_link(link_at, buildings, link)?;
         let half = |e: &crate::links::End| flat2(e.a, e.b).isqrt() as i64 / 2;
-        (self.size_of(body) == Size::Standard).then_some(())?;
         l.ends.iter().map(|e| e.as_ref().map_or(0, half)).min()
     }
 
@@ -7427,6 +8231,9 @@ mod passage_tests {
     }
 }
 
+#[path = "town_beside.rs"]
+pub mod beside;
+
 #[path = "town_compared.rs"]
 pub mod compared;
 
@@ -7796,5 +8603,60 @@ mod shared_ground_tests {
                 "the routes copied no shared piece"
             );
         }
+    }
+}
+
+#[test]
+fn a_wider_way_keeps_the_blocker_clear_and_falls_back_when_shut() {
+    use std::cell::Cell;
+    let from = Vec3::new(-1_500_000, 0, 0);
+    let to = Vec3::ZERO;
+    let by = Vec3::new(-1_100_000, 0, 0);
+    let room = 560_000;
+    let tries = Cell::new(0);
+    let open = |_, _| {
+        tries.set(tries.get() + 1);
+        true
+    };
+    assert!(around_still(from, to, Vec3::new(100_000, 0, 0), room, open).is_none());
+    assert!(around_still(from, to, Vec3::new(-1_900_000, 0, 0), room, open).is_none());
+    assert_eq!(
+        tries.get(),
+        0,
+        "no search for an occupied goal or somebody behind"
+    );
+    let first = around_still(from, to, by, room, open).expect("open on both sides");
+    assert!(!first.is_empty() && first.len() <= 8 && tries.get() <= 45);
+    assert_eq!(
+        Some(first.clone()),
+        around_still(from, to, by, room, |_, _| true)
+    );
+    let mut p = from;
+    for leg in first {
+        assert!(leg.link.is_none() && leg.to != to);
+        assert!(to_segment(by, p, leg.to) >= flat(from, by));
+        p = leg.to;
+    }
+    assert!(to_segment(by, p, to) >= room + skills::route::AT_GOAL);
+    assert!(around_still(from, to, by, room, |_, _| false).is_none());
+}
+
+#[test]
+fn a_wider_way_can_back_out_of_a_lane_and_enter_the_other_end() {
+    use skills::route::RANGE;
+    let r = 2 * RANGE;
+    for side in [-1, 1] {
+        let from = Vec3::new(-1_500_000, 0, 0);
+        let to = Vec3::ZERO;
+        let by = Vec3::new(-1_100_000, 0, 0);
+        // Only the two ends of this lane give onto a parallel lane.
+        let lanes = |[x, z]: [i64; 2], [u, v]: [i64; 2]| {
+            (z == v && (z == 0 || z == side * r))
+                || (x == u && x.abs() == r && z * side >= 0 && v * side >= 0)
+        };
+        let route = around_still(from, to, by, 560_000, lanes).unwrap();
+        assert_eq!(route.first().unwrap().to.x, -r);
+        assert!(route.iter().any(|leg| leg.to.z == side * r));
+        assert_eq!(route.last().unwrap().to, Vec3::new(r, 0, 0));
     }
 }

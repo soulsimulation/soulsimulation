@@ -41,7 +41,7 @@ export type ThenHost = {
 };
 
 /** A thing's state as it is drawn, by its record of a moment (creator-kinds.ts `stateOf`). */
-type State = Record<string, boolean | number | string | undefined>;
+type State = Record<string, boolean | number | string | { value: number; per_s: number; set_us: number } | undefined>;
 type StateOf = (n: NodeRec, e: Entity) => State | null;
 
 const plain = (kind: string) => kind.split('@')[0];
@@ -66,7 +66,7 @@ const told = (a: NodeRec, b: NodeRec | undefined): NodeRec => (a.fields && b
 
 /** The state a thing was drawn in then, or null where it is drawn as it is now. */
 function stateThen(a: NodeRec, b: NodeRec, e: Entity | undefined, stateOf: StateOf): State | null {
-  if (!e || (same(a.fields, b.fields) && same(a.tint, b.tint))) return null;
+  if (!e || (same(a.fields, b.fields) && same(a.tint, b.tint) && same(a.weathered, b.weathered))) return null;
   const was = stateOf(told(a, b), e), is = was && stateOf(b, e);
   // what is said today and was not then is unsaid, not left as it is
   return was && !same(was, is) ? { ...Object.fromEntries(Object.keys(is!).map((k) => [k, undefined])), ...was } : null;
@@ -122,8 +122,9 @@ export function* thingsThen(then: Nodes, now: Nodes, drawn: (eid: string) => Ent
 }
 
 /** The pictures of these records of another moment, by the layer's id, made as the page makes today's: the world's own things
- *  as its first scene has them, a creator's by their kinds. `now`: today's nodes, which hold what the kinds say. */
-export function picturesOf(ids: ReadonlySet<string>, then: Nodes, now: Nodes, model: NonNullable<ReturnType<ThenHost['worldNow']>>, stateOf: StateOf = () => null): Map<string, Picture> {
+ *  as its first scene has them, a creator's by their kinds. `now`: today's nodes, which hold what the kinds say. `shapeOf`: the
+ *  build's own word for a kind none of them defines, or only by name, as when the last thing of it is gone (#11865). */
+export function picturesOf(ids: ReadonlySet<string>, then: Nodes, now: Nodes, model: NonNullable<ReturnType<ThenHost['worldNow']>>, stateOf: StateOf = () => null, shapeOf?: (kind: string) => unknown): Map<string, Picture> {
   const as = (n: NodeRec) => told(n, there(now.get(n.id)));
   const out = new Map<string, Picture>(), own = new Set<string>(), made = new Set<string>(), frames = new Set<string>(), kinds = new Set<string>();
   for (const id of ids) {
@@ -153,6 +154,7 @@ export function picturesOf(ids: ReadonlySet<string>, then: Nodes, now: Nodes, mo
     for (const nodes of [then, now]) for (const n of nodes.values()) {
       if (n.defines) { if (kinds.has(plain(n.defines))) defines.push(n); } else if (nodes === now && n.origin && !n.origin.includes('/') && kinds.has(plain(n.kind)) && model.entities.has(n.origin)) like.set(plain(n.kind), n);
     }
+    if (shapeOf) for (const kind of new Set([...made].map((id) => then.get(id)!.kind))) if (!defines.some((n) => plain(n.defines!) === plain(kind) && n.entry?.length)) { const d = shapeOf(kind) as NodeRec | null; if (d) defines.push(d); }
     reader.apply([...defines, ...like.values(), ...[...frames, ...made].flatMap((id) => { const n = then.get(id); return n ? as(n) : []; })] as never, []);
     const d = reader.next({ seq: 0, model: { entities: new Map([...like.values()].map((n) => [n.origin!, model.entities.get(n.origin!)!])), defs: { has: () => false }, resolvedDef: (ref: string) => model.resolvedDef(ref) } } as never, 0, undefined, made);
     const defs = new Map(((d?.diff.defs ?? []) as StoredDef[]).map((x) => [x.ref, x]));
@@ -188,7 +190,7 @@ function watersThen(then: Nodes): Water[] {
 type Kept = { made: Made | null; e?: Entity };
 type Shown = { waters: Water[] | null; things: Map<string, Differs>; then: Map<string, NodeRec>; from: PastWindow; asOf: number; pictures: Map<string, Picture>; made: Map<string, Kept> };
 /** A past window (history.ts): its records, and the times (world µs) at which a thing in it changes. */
-export type PastWindow = { parts: { recorded: RecordedCarry }; changes: readonly number[];
+export type PastWindow = { parts: { recorded: RecordedCarry; shapeOf?(kind: string): unknown }; changes: readonly number[];
   /** Where a thing's course had it at a time, in its parent's frame (µm, and its yaw where the course says one); null: on none. */
   way?: (node: string, us: number) => { p: readonly number[]; yaw: number | null } | null };
 /** The times in one bundle at which anything but a body changes. */
@@ -274,7 +276,7 @@ export class ThingsPast {
     for (const [id, t] of s.things) {
       const n = t.pose && s.then.get(t.node);
       if (!n || s.made.has(id) || (t.same && host.draws(id))) continue;
-      const record = looks(id, n, t.state ?? [n.fields ?? null, n.tint ?? null]), key = this.known.get(record), k = key && this.kept.get(key);
+      const record = looks(id, n, t.state ?? [n.fields ?? null, n.tint ?? null, n.weathered ?? null]), key = this.known.get(record), k = key && this.kept.get(key);
       if (k) { use(id, key!, k); continue; }
       const point = (n.line ?? n.outline)?.[0];
       if ((point && host.near(point[0] / 1000, point[1] / 1000)) || host.near(t.pose!.p[0], t.pose!.p[2])) need.push([id, n, record]);
@@ -288,7 +290,7 @@ export class ThingsPast {
       s.pictures.set(id, { e: { ...e, ...away, ...(e.shape ? {} : { p: [...t.pose!.p], r: Math.atan2(2 * (w * y + x * z), 1 - 2 * (x * x + y * y)) }), state: { ...e.state, ...t.state } } as Entity, defs: [] });
       ask.splice(i, 1);
     }
-    if (ask.length) for (const [id, p] of picturesOf(new Set(ask.map(([, n]) => n.id)), s.then, now, m, this.stateOf(host))) s.pictures.set(id, p);
+    if (ask.length) for (const [id, p] of picturesOf(new Set(ask.map(([, n]) => n.id)), s.then, now, m, this.stateOf(host), (kind) => s.from.parts.shapeOf?.(kind) ?? null)) s.pictures.set(id, p);
     let all = true;
     for (const [id, n, record] of need) {
       const p = s.pictures.get(id), key = looks(id, n, p?.e.state), had = this.kept.get(key); // by what is drawn of its state

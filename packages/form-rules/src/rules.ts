@@ -139,6 +139,8 @@ export type Entry = {
   geometry?: { parts?: Record<string, { field: string; axis?: string; pivot_mm: number[]; edge_mm?: number[]; turn_mdeg: Record<string, number> }> };
   slots?: Record<string, { admits: string; most: number; at_mm?: number[]; stand?: string; posture?: string }>;
   forms?: Record<string, Form>;
+  /** What it begins by itself (SA-F15, reactions.ts). */
+  reactions?: Record<string, { when: { on: string } }>;
   /** A closed kind: the fields it names take the container's audience and declare none of their own (SA-F8, #2849). */
   closed?: { audience: Audience; fields?: string[] };
   motion?: { how?: string };
@@ -245,11 +247,12 @@ const UNSURE = 'unsure';
  * `to` and in how many whole seconds from `now_us` (`in_s`, rounded up), and `met_in_s` when `meets` first holds along
  * the way. When it never does but would if every other field were as its forms want, `stops`: the first form whose turn
  * it was (its needs on this field held) that another field refuses, with that field, what it will be then and what was
- * wanted. Null when there is none of these.
+ * wanted. Null when there is none of these, and for a kind that answers its own changes (`reactions`, #11548).
  */
 function changesOf(entry: Entry, self: Node, field: string, value: unknown, meets: (v: unknown) => boolean, now_us: unknown): Record<string, unknown> | null {
   const def = entry.state?.[field];
   if (!int(now_us) || !def || def.type === 'timed') return null;
+  if (Object.values(entry.reactions ?? {}).some((r) => r?.when?.on === 'changed')) return null;
   const forms = entry.forms ?? {};
   type Due = { at: bigint; form: string | null };
   const pending: Due[] = [];
@@ -287,8 +290,13 @@ function changesOf(entry: Entry, self: Node, field: string, value: unknown, meet
         next.push({ at: at + BigInt(e.after_us), form: e.form });
         continue;
       }
-      if (e.change !== 'set' || typeof e.field !== 'string' || !has(entry.state, e.field)) return null;
+      if (!(e.change === 'set' || e.change === 'add') || typeof e.field !== 'string' || !has(entry.state, e.field)) return null;
       const d = entry.state![e.field], v = stored(fields, e.field);
+      if (e.change === 'add') {
+        if (!whole(v) || !whole(e.by)) return null;
+        fields.set(e.field, Math.max(d.min ?? 0, Math.min(d.max ?? Number.MAX_SAFE_INTEGER, v + e.by)));
+        continue;
+      }
       if (d.type === 'timed') {
         const was = valueAt(d, v, at);
         if (typeof was === 'object' || !whole(e.rate) || (e.to !== undefined && !whole(e.to))) return null;
@@ -726,9 +734,10 @@ export function decide(input: Input): Verdict {
       if (taken < def.most) return { ok: true };
       // The place the actor itself sits or lies in is not taken from it by a form that takes one posture and keeps it,
       // the posture it holds the place in (a sleep asked by a Soul lying in the bed, #7193; not a sit asked lying,
-      // #7272): it is where it is.
+      // #7272): it is where it is. So is its place on another thing, when that is the slot the form seats it in (#11308:
+      // a member who takes part from the seat it has); whether it is near enough there is the world's to say.
       const mine = holder.slots?.[at.slot];
-      if (at.node === act.this && heldAsAsked(form, def, nodes[state.actor]) && Array.isArray(mine) && mine.includes(state.actor)) return { ok: true };
+      if ((at.node === act.this || seatsIn(form, n.slot)) && heldAsAsked(form, def, nodes[state.actor]) && Array.isArray(mine) && mine.includes(state.actor)) return { ok: true };
       let fix: Fix | null = null;
       if (argName) {
         // Another of the argument's own choices only, when it lists them (#7036).
@@ -1293,6 +1302,13 @@ export function crossing(def: Bounds, stored: unknown, level: { at_least?: Int; 
 function seatsOnce(form: Form | undefined): string | null {
   const posture = (form?.steps ?? []).map((s) => s?.step).filter((s) => s === 'sit' || s === 'lie' || s === 'rise' || s === 'settle');
   return posture.length === 1 && (posture[0] === 'sit' || posture[0] === 'lie') ? posture[0] : null;
+}
+
+/** Whether the step by which `form` takes one posture and keeps it (`seatsOnce`) takes it in `slot`, as the entry writes
+ *  it (`{"arg": "seat"}`): a need of that slot is then a need of the place it seats the actor in (#11308). */
+export function seatsIn(form: Form | undefined, slot: unknown): boolean {
+  const step = seatsOnce(form);
+  return step !== null && (form!.steps ?? []).some((s) => s?.step === step && sameRef(s.slot, slot));
 }
 
 /** Whether a body in a slot defined `def` is already as `form` would put it there (worldd `Acts` and `sim::forms`,

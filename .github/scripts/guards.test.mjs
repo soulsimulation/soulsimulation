@@ -1,9 +1,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { addedLines, addonOf, checkAddon, checkLedger, checkPaths, checkScrub, groupKills, ledgerEntries, rawChanges, readAllowlist, scrubLine } from './guards.mjs';
+import { addedLines, addonOf, checkAddon, checkLedger, checkPaths, checkScrub, groupKills, ledgerEntries, rawChanges, readAllowlist, scrubLine, sniffModule } from './guards.mjs';
 
 test('path guard flags databases, state files, env files and unlisted media', () => {
   const allow = readAllowlist('# comment\napps/web/pwa/icon-192.png\n');
@@ -27,6 +29,15 @@ test("path guard passes an add-on's own module, and no other module (#10896)", (
   assert.match(checkPaths([good], new Set(), () => true, () => true, name => [`${name}.rs`])[0], /^v2\/addons\/late-fog\/late_fog\.wasm: an add-on's module that late-fog\.rs names/);
 });
 
+test('a module is one by its first bytes and has at most 1 MiB (#10896)', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'guards-module-')), file = join(dir, 'late_fog.wasm');
+  const is = (head, length) => { writeFileSync(file, Buffer.concat([Buffer.from(head, 'latin1'), Buffer.alloc(length - head.length)])); return sniffModule(file); };
+  const head = '\0asm\x01\0\0\0';
+  try {
+    assert.deepEqual([is(head, 1 << 20), is(head, (1 << 20) + 1), is('\x7fELF\x01\0\0\0', 100)], [true, false, false]);
+  } finally { rmSync(dir, { recursive: true }); }
+});
+
 test('an add-on handed in changes its own folder and nothing else (#10896)', () => {
   const plain = (...files) => files.map(file => ({ file, was: '000000', mode: '100644' }));
   const own = plain('v2/addons/late-fog/rule.rs', 'v2/addons/late-fog/days.json', 'v2/addons/late-fog/late_fog.wasm');
@@ -41,11 +52,31 @@ test('an add-on handed in changes its own folder and nothing else (#10896)', () 
     [[...own, ...plain('v2/crates/sim/src/daylight/mod.rs')], /^v2\/crates\/sim\/src\/daylight\/mod\.rs: outside the add-on's own folder v2\/addons\/late-fog\/, so this is an engine change/],
     [[...own, ...plain('.github/workflows/addon.yml', 'v2/addons/build.sh')], /addon\.yml and 1 more: outside/],
     [[...own, ...plain('v2/addons/early-fog/rule.rs')], /late-fog, early-fog: one add-on at a time/],
-    [[...own, ...plain('v2/addons/late-fog/build.rs')], /build\.rs: an add-on is rule\.rs, days\.json, late_fog\.wasm/],
+    [[...own, ...plain('v2/addons/late-fog/build.rs')], /build\.rs: an add-on is rule\.rs, days\.json or paces\.json, late_fog\.wasm/],
     [[...own, ...plain('v2/addons/late-fog/.cargo/config.toml')], /config\.toml: an add-on is/],
     [[...own.slice(1), { file: own[0].file, mode: '120000' }], /rule\.rs: a link/],
     [[...own.slice(1), { file: own[0].file, mode: '000000' }], /rule\.rs: taken away/],
     [plain('v2/addons/build.sh'), /^no add-on/],
+  ]) {
+    const { problems } = checkAddon(changes);
+    assert.equal(problems.length, 1, problems.join('\n'));
+    assert.match(problems[0], why);
+  }
+  // One for paces has `paces.json` in its place, and never both; a change may not turn the one into the other.
+  const paced = plain('v2/addons/late-fog/rule.rs', 'v2/addons/late-fog/paces.json', 'v2/addons/late-fog/late_fog.wasm');
+  assert.deepEqual(checkAddon(paced), { name: 'late-fog', isNew: true, problems: [] });
+  for (const [changes, why] of [
+    [[...own, paced[1]], /late-fog\/paces\.json: an add-on is/],
+    [[{ ...own[1], mode: '000000' }, paced[1]], /late-fog\/days\.json: an add-on is/],
+    [[{ ...paced[1], mode: '000000' }, own[1]], /late-fog\/paces\.json: an add-on is/],
+    [[{ ...paced[1], mode: '000000' }], /late-fog\/paces\.json: an add-on is/],
+    [[...paced, ...plain('v2/addons/late-fog/build.rs')], /build\.rs: an add-on is/],
+    [[...paced, ...plain('v2/addons/late-fog/other.wasm')], /other\.wasm: an add-on is/],
+    [[...paced, ...plain('v2/addons/late-fog/pace.json')], /pace\.json: an add-on is/],
+    [[...paced, ...plain('v2/addons/late-fog/deep/paces.json')], /deep\/paces\.json: an add-on is/],
+    [[paced[0], { ...paced[1], mode: '120000' }, paced[2]], /paces\.json: a link \(mode 120000\)/],
+    [[...paced, ...plain('v2/crates/sim/src/gaits/mod.rs')], /gaits\/mod\.rs: outside the add-on's own folder/],
+    [[...paced, ...plain('v2/addons/early-fog/paces.json')], /one add-on at a time/],
   ]) {
     const { problems } = checkAddon(changes);
     assert.equal(problems.length, 1, problems.join('\n'));

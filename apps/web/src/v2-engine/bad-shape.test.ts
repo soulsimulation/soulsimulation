@@ -44,7 +44,10 @@ test('each is a definition the world model builds, of its own size, and the page
 
 test('what the kit refuses is boxed, and only that', () => {
   const boxed = Object.entries(BAD).filter(([, e]) => quiet(() => kindDef('mine:bad@12200000000000aa', bytes(e))!).got.def.name.endsWith('-box')).map(([what]) => what);
-  assert.deepEqual(boxed.slice(0, 5), Object.keys(BAD).slice(0, 5));
+  // a loft and a hole are drawn (#11565); one that asks for the old look has neither
+  const drawn = ['a loft', 'a hole'], old = (e: any) => ({ ...e, looks: { shape: { ...e.looks.shape, v: 1 } } });
+  assert.deepEqual(boxed.slice(0, 3), Object.keys(BAD).slice(0, 5).filter((what) => !drawn.includes(what)));
+  for (const what of drawn) { assert.ok(!boxed.includes(what), what); assert.ok(quiet(() => kindDef('mine:bad@12200000000000aa', bytes(old(BAD[what])))!).got.def.name.endsWith('-box'), what); }
   assert.ok(!kindDef('mine:good@12200000000000ab', bytes(GOOD))!.def.name.endsWith('-box'));
 });
 
@@ -56,4 +59,16 @@ test('a thing of it, and those placed before and after it, reach the picture: th
     quiet(() => { if (later) { k.apply(good, []); next(); k.apply(bad, []); next(); k.apply(last, []); next(); } else { k.apply([...good, ...bad, ...last], []); next(); } });
     assert.deepEqual(got.sort(), ['aa11.1', 'aa11.2', 'aa11.3'].map(entityId).sort(), `${what}, ${later ? 'later' : 'from the start'}`);
   }
+});
+
+test('a kind is drawn whatever the length of its name, and two whose long names begin alike stay two; one that cannot be drawn is named', () => {
+  const at = '@1220' + '7'.repeat(12), long = 'mine:painters_house_with_a_wide_window_to_the_north_', drawn = (kind: string, e: object = GOOD) => quiet(() => kindDef(kind + at, bytes({ ...e, kind })));
+  for (let n = 1; n <= 64; n++) { const { got, said } = drawn(`mine:${'a'.repeat(n)}`); assert.deepEqual([got?.def.name.endsWith('-box'), said], [false, []], `${n} letters`); }
+  assert.equal(drawn('mine:good').got!.def.name, 'v2-mine-good-777777777777', 'a short one keeps its name');
+  const two = ['garden', 'street'].map((end) => drawn(long + end).got!.def), m = new WorldModel({ constants: { ground: 'land' }, seed: 'long-names' });
+  for (const d of two) { m.defs.set(d.ref, d); assert.ok(m.bake(m.resolvedDef(d.ref)!, {}, 0).colliders.length); }
+  assert.equal(m.defs.size, 2, two.map((d) => d.ref).join());
+  assert.equal(drawn(`${long}box`, BAD['too many shapes'] as object).got!.def.name.endsWith('-box'), true, 'its box has room for its name too');
+  const none = quiet(() => kindDef(`mine:torn${at}`, new TextEncoder().encode('{torn')));
+  assert.equal(none.got, null); assert.match(none.said.join(), /^mine:torn is not drawn, its record cannot be read: ./);
 });

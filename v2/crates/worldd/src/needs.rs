@@ -275,6 +275,17 @@ impl State<'_> {
         }
     }
 
+    /// Whole-number field `name` of thing `id` of entry `entry` as it stands, its first value when none is stated.
+    fn count_of(&self, id: Id, entry: &Value, name: &str) -> Option<i128> {
+        let record = Value::Obj(self.record(id)?);
+        let int = |v: Option<&Value>| match v {
+            Some(Value::Int(n)) => Some(*n),
+            _ => None,
+        };
+        int(record.get("fields").and_then(|f| f.get(name)))
+            .or_else(|| int(entry.get("state")?.get(name)?.get("default")))
+    }
+
     /// Field `name` of node `id` reads as `v`.
     fn set_field(&mut self, id: Id, (name, v): (String, Value)) {
         if let Some(Value::Obj(n)) = self.nodes.get_mut(&key(id))
@@ -405,6 +416,8 @@ impl State<'_> {
                 {
                     self.hidden.borrow_mut().insert((key(id), name.clone()));
                 }
+                let all =
+                    replica::who_may::owner_by_mark(self.tree, id, &entry, &ty).unwrap_or(all);
                 let ends =
                     |ends: Vec<Id>| Value::Arr(ends.into_iter().map(|e| self.end(e)).collect());
                 let made = Name::new(&ty)
@@ -663,6 +676,33 @@ pub fn landing(
     decide(world, body, node, &e, form, args, now).map_err(|r| changed(r, "before you were done"))
 }
 
+/// Whether `body` would meet what form `form` of `entry` needs once `out` is written (#11564), as [`check`], on the fields
+/// and links that `out` leaves. What a body comes to by itself is not asked: to walk there, and to put down what it holds.
+pub fn once_written(
+    (tree, bodies, entries, out): (&Tree, Option<&Bodies>, Entries<'_>, &[Effect]),
+    body: Id,
+    node: Id,
+    (entry, form): (&Value, &str),
+    now: Micros,
+) -> Result<(), Told> {
+    let mut e = entry.clone();
+    if let Value::Obj(o) = &mut e
+        && let Some((_, Value::Obj(fs))) = o.iter_mut().find(|(k, _)| k == "forms")
+        && let Some((_, Value::Obj(f))) = fs.iter_mut().find(|(k, _)| k == form)
+        && let Some((_, Value::Arr(needs))) = f.iter_mut().find(|(k, _)| k == "needs")
+    {
+        needs.retain(|n| match n.get("need").and_then(Value::str) {
+            Some("within_reach") => false,
+            Some("hand") => n.get("holds").is_some(),
+            _ => true,
+        });
+    }
+    let (args, others) = (Args::new(), BTreeMap::new());
+    let world = (tree, bodies, entries, out, Some(&others));
+    source_shown(world, body, (&e, form, &args))?;
+    decide(world, body, node, &e, form, &args, now)
+}
+
 /// Why form `form` may not move the thing's count `field` by `by` now (#9940), as an unmet need of it: the room for the
 /// move, in the words of any other need and with the act that makes it. `None` when there is room, or no such limit.
 #[allow(clippy::too_many_arguments)]
@@ -886,14 +926,49 @@ pub type On<'a> = (
     Option<&'a BTreeMap<u64, Vec<Id>>>,
 );
 
+/// The nearest thing of one of these kinds that is out in the world and that the asker may use, and how far it is, whole
+/// metres: 0 for one in its hand. Never the thing given, whose amount is lacking.
+pub type Nearest<'a> = &'a dyn Fn(&[&str], Id) -> Option<(Id, i64)>;
+
+/// [`check`] once more for an act it refused, with `near` to look for the thing that an act could raise a lacking
+/// amount from (#11935).
+#[allow(clippy::too_many_arguments)]
+pub fn check_near(
+    tree: &Tree,
+    bodies: Option<&Bodies>,
+    entries: Entries<'_>,
+    out: &[Effect],
+    body: Id,
+    node: Id,
+    (entry, form, args): (&Value, &str, &Args),
+    near: Nearest<'_>,
+    now: Micros,
+) -> Result<(), Told> {
+    let world = (tree, bodies, entries, out, None);
+    source_shown(world, body, (entry, form, args))?;
+    decide_near(world, body, node, (entry, form, args), Some(near), now)
+}
+
 /// [`check`], on `world`.
 fn decide(
-    (tree, bodies, Entries { kinds, closed }, out, others): On<'_>,
+    world: On<'_>,
     body: Id,
     node: Id,
     entry: &Value,
     form: &str,
     args: &Args,
+    now: Micros,
+) -> Result<(), Told> {
+    decide_near(world, body, node, (entry, form, args), None, now)
+}
+
+/// [`decide`], looking about for what raises a lacking amount when `near` is given.
+fn decide_near(
+    (tree, bodies, Entries { kinds, closed }, out, others): On<'_>,
+    body: Id,
+    node: Id,
+    (entry, form, args): (&Value, &str, &Args),
+    near: Option<Nearest<'_>>,
     now: Micros,
 ) -> Result<(), Told> {
     let Some(f) = entry.get("forms").and_then(|fs| fs.get(form)) else {
@@ -1076,6 +1151,83 @@ fn decide(
         s.add(*id);
         things.push(*id);
     }
+    // The kinds the world itself defines (#7636), read only for a refused amount, whose way out may be their act, and a
+    // count this entry's acts for one link move, which their act may move too (#8721).
+    let need = i.and_then(|i| needs.get(i));
+    let lacks = near.and_then(|near| Some((near, lacking(reason, &verdict)?)));
+    let own = if matches!(reason, "not_enough" | "no_room")
+        || lacks.is_some()
+        || sole_movers(entry, need, reason, &verdict).is_some()
+    {
+        Value::Obj(
+            replica::kinds::defined::nodes(tree)
+                .into_iter()
+                .filter_map(|(_, full, bytes)| {
+                    let d = replica::kinds::defined::stored(&full, &bytes)?;
+                    Some((plain(&full).to_owned(), d.entry.clone()))
+                })
+                .collect(),
+        )
+    } else {
+        Value::Null
+    };
+    // #11935: what could raise the lacking amount, looked for among the things that are out in the world.
+    let of = need.and_then(|n| n.get("link")).and_then(Value::str);
+    let short = match of {
+        Some(l) => far_ends.get(l).copied(),
+        None => match verdict.get("detail").and_then(|d| d.get("node")) {
+            Some(n) => n.str().and_then(unkey),
+            None => Some(node),
+        },
+    };
+    let raised = lacks.zip(short).and_then(|((near, field), of)| {
+        let kind = |id: Id| {
+            let n = tree.node(tree.handle(id)?)?;
+            Some(plain(import_eden::entry_name(n.kind().as_str(), n.fields())).to_owned())
+        };
+        let all = [&by_kind, kinds, &own];
+        // The nearest thing whose act raises `field` of `of` for sure, and that act.
+        let nearest = |of: Id, field: &str| -> Option<Raises> {
+            let (acts, open) = movers(all, Some(&this_kind), (&kind(of)?, field, true));
+            let acts: Vec<Elsewhere> = acts.into_iter().filter(|a| a.steps).collect();
+            let kinds: Vec<&str> = acts.iter().map(|a| a.of.as_str()).collect();
+            if kinds.is_empty() {
+                return Some(if open { Raises::Unsaid } else { Raises::Never });
+            }
+            let Some((thing, metres)) = near(&kinds, of) else {
+                return Some(Raises::Nowhere);
+            };
+            let of = kind(thing)?;
+            let act = acts.into_iter().find(|a| a.of == of)?;
+            Some(Raises::By(Source { act, thing, metres }))
+        };
+        let first = nearest(of, field)?;
+        // What it comes out of has none left either: then what fills that, and no further. A count that is not the
+        // asker's to read is not told, so neither is that it is out.
+        let next = match &first {
+            Raises::By(Source { act, thing, .. }) => act.from.as_deref().and_then(|from| {
+                let of = kind(*thing)?;
+                let entry = all.iter().find_map(|k| k.get(&of))?;
+                if crate::closed::field_kept(tree, (&of, entry), from, *thing, soul) {
+                    return None;
+                }
+                let has = s.count_of(*thing, entry, from)?;
+                (has <= 0).then(|| nearest(*thing, from)).flatten()
+            }),
+            _ => None,
+        };
+        Some(Raised {
+            of: Value::Str(key(of)),
+            by: first,
+            then: next,
+        })
+    });
+    for r in (raised.iter()).flat_map(|r| [Some(&r.by), r.then.as_ref()]) {
+        if let Some(Raises::By(Source { thing, .. })) = r {
+            s.add(*thing);
+            things.push(*thing);
+        }
+    }
     if let (Value::Obj(o), Value::Obj(by_kind)) = (&mut state, &mut by_kind)
         && let Some((_, Value::Obj(nodes))) = o.iter_mut().find(|(k, _)| k == "nodes")
     {
@@ -1104,24 +1256,6 @@ fn decide(
             sim::slots::hands::holder_other_than(&bodies?.runner.controller, at, body)
         })
         .map(replica::world_model::show);
-    // The kinds the world itself defines (#7636), read only for a refused amount, whose way out may be their act, and a
-    // count this entry's acts for one link move, which their act may move too (#8721).
-    let need = i.and_then(|i| needs.get(i));
-    let own = if matches!(reason, "not_enough" | "no_room")
-        || sole_movers(entry, need, reason, &verdict).is_some()
-    {
-        Value::Obj(
-            replica::kinds::defined::nodes(tree)
-                .into_iter()
-                .filter_map(|(_, full, bytes)| {
-                    let d = replica::kinds::defined::stored(&full, &bytes)?;
-                    Some((plain(&full).to_owned(), d.entry.clone()))
-                })
-                .collect(),
-        )
-    } else {
-        Value::Null
-    };
     // What the asker is told of the refusal: without a value of a field that is not theirs to read ([`kept_out`]).
     // Decided here, once, for every word said below.
     let kept = |at: Option<Id>, field: &str| {
@@ -1158,6 +1292,7 @@ fn decide(
         filling: filling
             .as_ref()
             .map(|(there, take)| (&there[..], &take[..])),
+        raised: raised.as_ref(),
     };
     let (mut parts, step) = words(need, reason, &verdict, &asked);
     // #10067: a kind to hold is looked for: which thing of it is the asker's to choose.
@@ -1344,6 +1479,70 @@ struct Asked<'a> {
     hidden: &'a Hidden,
     /// The things in the taken place, each a node of `state` ([`State::filling`]).
     filling: Option<Filling<'a>>,
+    /// #11935: what raises the lacking amount, and what fills that when it has none itself; none where nobody looked.
+    raised: Option<&'a Raised>,
+}
+
+/// What was found that raises a lacking amount (#11935).
+struct Raised {
+    /// The thing whose amount is lacking, as R2's input keys it.
+    of: Value,
+    by: Raises,
+    /// What fills the thing found, when that has none itself.
+    then: Option<Raises>,
+}
+
+/// What the kinds and the world have to raise an amount that an act lacks (#11935).
+enum Raises {
+    /// The act of the nearest thing that does.
+    By(Source),
+    /// Acts of some kinds do, and no thing of these is out in the world for the asker.
+    Nowhere,
+    /// No act that the kinds offer does.
+    Never,
+    /// It is not said whether one does.
+    Unsaid,
+}
+
+/// The nearest thing whose act `act` raises the amount, and how far it is, whole metres: 0 for one in the asker's hand.
+struct Source {
+    act: Elsewhere,
+    thing: Id,
+    metres: i64,
+}
+
+/// The act of a kind that moves an amount of a thing of another kind ([`movers`]).
+struct Elsewhere {
+    form: String,
+    /// The kind whose act it is, by its plain name.
+    of: String,
+    /// The argument that names the thing whose amount it moves.
+    arg: String,
+    /// The field of its own that the amount comes out of, when it does.
+    from: Option<String>,
+    /// Whether it moves the amount by a step or by what there is, not to a value that may be too low.
+    steps: bool,
+}
+
+/// The field that is short of what a need asks for at least, when R2 names no act that mends it: a whole number of a thing
+/// whose value the asker may read.
+fn lacking<'v>(reason: &str, verdict: &'v Value) -> Option<&'v str> {
+    let d = verdict.get("detail")?;
+    let short = match reason {
+        "not_enough" => true,
+        "field_differs" => {
+            let int = |v: Option<&Value>| match v {
+                Some(Value::Int(n)) => Some(*n),
+                _ => None,
+            };
+            let least = int(d.get("wanted").and_then(|w| w.get("at_least")));
+            matches!(verdict.get("fix"), None | Some(Value::Null))
+                && d.get("changes").is_none()
+                && int(d.get("found")).zip(least).is_some_and(|(f, l)| f < l)
+        }
+        _ => false,
+    };
+    d.get("field").filter(|_| short)?.str()
 }
 
 /// A refusal's way on, one value for its words' `; next:` and, where it is one act the asker sends and the rules take
@@ -1467,6 +1666,7 @@ pub(crate) fn may_start(
         holder: None,
         hidden: &hidden,
         filling: None,
+        raised: None,
     };
     things.push(body);
     let mut step = asked.act_now(form, &Value::Str(key(on)), args)?;
@@ -1688,8 +1888,8 @@ impl Asked<'_> {
     /// (itself, or the thing an argument names, as this act gives that argument or the form selects one of its kind),
     /// or sets its own field by a step that way. Else a form of `node` itself, said with the thing it is done on. Never
     /// the form asked, and only forms an actor starts. `None`: none of these does (another kind's act, a fire's or a
-    /// tap's, is [`Self::moved_elsewhere`]'s to find).
-    fn moves_field(&self, node: &Value, field: &str, up: bool) -> Option<Way> {
+    /// tap's, is [`Self::moved_elsewhere`]'s to find). With `steps`, never one that sets a value: it may be too low.
+    fn moves_field(&self, node: &Value, field: &str, up: bool, steps: bool) -> Option<Way> {
         let this = self.act.get("this")?;
         let asked = self.act.get("form").and_then(Value::str);
         let given = self.act.get("args");
@@ -1747,6 +1947,7 @@ impl Asked<'_> {
                         };
                         let way = match (e.get("by"), e.get("to")) {
                             (Some(Value::Int(b)), _) => *b != 0 && (*b > 0) == up,
+                            _ if steps => false,
                             (_, Some(Value::Int(t))) => {
                                 if up {
                                     *t > 0
@@ -1788,6 +1989,72 @@ impl Asked<'_> {
         })
     }
 
+    /// #11935: what raises field `field` of `node`, as it was found among the things that are out in the world: what is to
+    /// be told of it, after the refusal's own words, and the step. An act of another thing's that is done with `node`; of a
+    /// thing that has none itself, first the act that fills it. None where nobody looked, or it is not said.
+    fn raised(&self, node: &Value, field: &str) -> Option<(String, Option<Way>)> {
+        let Raised { by, then, .. } = self.raised?;
+        let shown = |f: &str| f.replace('_', " ");
+        let away = |s: &Source| match s.metres {
+            0 => "in your hand".to_owned(),
+            m => format!("{m} m away"),
+        };
+        let none = |r: &Raises, field: &str| match r {
+            Raises::Nowhere => Some(format!(
+                "nothing that raises its {} is out in this world for you now",
+                shown(field)
+            )),
+            Raises::Never => Some(format!(
+                "no act the world's kinds offer raises its {}",
+                shown(field)
+            )),
+            Raises::By(_) | Raises::Unsaid => None,
+        };
+        let step = |s: &Source, of: &Value| {
+            let on = Value::Str(key(s.thing));
+            let words = format!(
+                "{} on {} with {} {}",
+                s.act.form,
+                said(&on),
+                s.act.arg,
+                said(of)
+            );
+            let step = self.act_now(&s.act.form, &on, vec![(s.act.arg.clone(), of.clone())]);
+            Way { words, step }
+        };
+        let Raises::By(source) = by else {
+            return Some((format!("; {}", none(by, field)?), None));
+        };
+        let on = Value::Str(key(source.thing));
+        let way = step(source, node);
+        let mut told = format!(
+            "; the nearest that raises it is {}, {}",
+            said(&on),
+            away(source)
+        );
+        let Some((then, from)) = then.as_ref().zip(source.act.from.as_deref()) else {
+            return Some((told, Some(way)));
+        };
+        told.push_str(&format!(", and its {} is out", shown(from)));
+        let fill = match (self.moves_field(&on, from, true, true), then) {
+            (Some(own), _) => own,
+            (None, Raises::By(s)) => {
+                let by = said(&Value::Str(key(s.thing)));
+                told.push_str(&format!(
+                    "; the nearest that fills that is {by}, {}",
+                    away(s)
+                ));
+                step(s, &on)
+            }
+            (None, other) => {
+                let why = none(other, from).unwrap_or_else(|| "no way to fill it is known".into());
+                return Some((format!("{told}: {why}"), None));
+            }
+        };
+        let words = format!("{}, then {}", fill.words, way.words);
+        Some((told, Some(Way { words, ..fill })))
+    }
+
     /// #8721: the acts that move this thing's own count the way the refused need asks ([`sole_movers`]), and whose they
     /// are, as a fact: "rises only by <form>, which is for its <link> (<ends>)". R2 names no fix there. Never that one of
     /// them may start it now, which this input cannot say (it holds no node for a link's other end), nor that asking
@@ -1825,104 +2092,14 @@ impl Asked<'_> {
     /// argument gives, a form no actor starts), or the kinds are not known; only `false` lets the words say that no
     /// act does.
     fn moved_elsewhere(&self, node: &Value, field: &str, up: bool) -> Result<String, bool> {
-        let kind = self
-            .node(Some(node))
-            .and_then(|n| n.get("kind"))
-            .and_then(Value::str);
-        // The world's own kinds are read when given (an object, empty for a world that defines none).
-        let (Some(kind), Some(_), Some(_)) = (kind, self.kinds[1].obj(), self.kinds[2].obj())
-        else {
+        let kind = |id: Option<&Value>| self.node(id)?.get("kind")?.str();
+        let Some(of) = kind(Some(node)) else {
             return Err(true);
         };
-        let mut all: Vec<&(String, Value)> = self
-            .kinds
-            .iter()
-            .flat_map(|k| k.obj().unwrap_or(&[]))
-            .collect();
-        // Every entry is judged, never one per name: the revisions of a kind the world defines share a plain name, and
-        // an act only the newer has is an act the world offers.
-        all.sort_by(|a, b| a.0.cmp(&b.0));
-        // Whether the end `e` of an effect of form `f` of kind `of` is a thing of `kind`, and is an argument's:
-        // `None` where the entry does not say which kinds the end may be.
-        let at = |e: Option<&Value>, of: &str, f: &Value| -> Option<(bool, bool)> {
-            match e {
-                None => Some((of == kind, false)),
-                Some(Value::Str(s)) if s == "this" => Some((of == kind, false)),
-                Some(v) => {
-                    let arg = v.get("arg").and_then(Value::str)?;
-                    let kinds = f.get("takes")?.get(arg)?.get("select")?.get("kind")?;
-                    let is = match kinds {
-                        Value::Str(s) => s == kind,
-                        Value::Arr(a) => a.iter().any(|k| k.str() == Some(kind)),
-                        _ => return None,
-                    };
-                    Some((is, true))
-                }
-            }
-        };
-        // This thing's own forms were [`Self::moves_field`]'s to name: one found here was passed over there (the form
-        // asked, or one refused now), so it is no step, and no ground to say that no act does.
-        let this = self
-            .node(self.act.get("this"))
-            .and_then(|n| n.get("kind"))
-            .and_then(Value::str);
-        let mut open = false;
-        for (of, entry) in all {
-            let forms = entry.get("forms").and_then(Value::obj).unwrap_or(&[]);
-            let mut forms: Vec<&(String, Value)> = forms.iter().collect();
-            forms.sort_by(|a, b| a.0.cmp(&b.0));
-            for (name, f) in forms {
-                let by_actor = f.get("starts").and_then(Value::str) == Some("act");
-                for e in f.get("effects").and_then(Value::arr).unwrap_or(&[]) {
-                    // (the end the amount arrives at or leaves, whether the effect surely moves it that way)
-                    let (end, sure) = match e.get("change").and_then(Value::str) {
-                        Some("transfer") => {
-                            let from = e.get("field").and_then(Value::str);
-                            let into = e.get("into_field").and_then(Value::str).or(from);
-                            let (end, moved) = if up {
-                                (e.get("into"), into)
-                            } else {
-                                (e.get("from"), from)
-                            };
-                            if moved != Some(field) {
-                                continue;
-                            }
-                            (end, true)
-                        }
-                        Some("set") => {
-                            let named = match e.get("field") {
-                                Some(Value::Str(s)) if s == field => true,
-                                Some(Value::Str(_)) | None => continue,
-                                Some(_) => false,
-                            };
-                            let way = match (e.get("by"), e.get("to")) {
-                                (Some(Value::Int(b)), _) => {
-                                    (*b != 0 && (*b > 0) == up).then_some(true)
-                                }
-                                (_, Some(Value::Int(t))) => {
-                                    (if up { *t > 0 } else { *t == 0 }).then_some(true)
-                                }
-                                (_, Some(Value::Bool(_) | Value::Str(_))) => None,
-                                _ => Some(false),
-                            };
-                            let Some(way) = way else { continue };
-                            let end = ["of", "node", "on"].iter().find_map(|k| e.get(k));
-                            (end, named && way && e.get("rate").is_none())
-                        }
-                        _ => continue,
-                    };
-                    match at(end, of, f) {
-                        Some((false, _)) => {}
-                        Some((true, true)) if sure && by_actor && Some(of.as_str()) != this => {
-                            // Whether the world holds a thing of that kind is not read here: said as it is.
-                            return Ok(format!("{name}, an act of {of} (find one)"));
-                        }
-                        _ => open = true,
-                    }
-                }
-            }
-        }
-        Err(open)
+        let (acts, open) = movers(self.kinds, kind(self.act.get("this")), (of, field, up));
+        // Whether the world holds a thing of that kind is not read here: said as it is.
+        let words = |a: &Elsewhere| format!("{}, an act of {} (find one)", a.form, a.of);
+        acts.first().map(words).ok_or(open)
     }
 
     /// #9480: the act that takes one of `things` out of the taken place of `node` into the asker's hand, the first the rules
@@ -1962,6 +2139,7 @@ impl Asked<'_> {
             holder: None,
             hidden: self.hidden,
             filling: None,
+            raised: None,
         };
         match things.iter().find_map(|t| free.taken_out(this, t)) {
             Some((words, _)) => {
@@ -2190,6 +2368,108 @@ impl Asked<'_> {
     }
 }
 
+/// #8531: the acts of the kinds that move field `field` of a thing of kind `kind` up (`up`) or down: of each kind but `this`,
+/// the kind the refused act is of, each act that takes such a thing by an argument it selects by kind and surely moves
+/// the amount into or out of it; by kind, then by act. With them, whether some form may still change that field of such a
+/// thing in a way not judged here ([`Asked::moved_elsewhere`]).
+fn movers(
+    kinds: [&Value; 3],
+    this: Option<&str>,
+    (kind, field, up): (&str, &str, bool),
+) -> (Vec<Elsewhere>, bool) {
+    // The world's own kinds are read when given (an object, empty for a world that defines none).
+    let (Some(_), Some(_)) = (kinds[1].obj(), kinds[2].obj()) else {
+        return (Vec::new(), true);
+    };
+    let mut all: Vec<&(String, Value)> =
+        kinds.iter().flat_map(|k| k.obj().unwrap_or(&[])).collect();
+    // Every entry is judged, never one per name: the revisions of a kind the world defines share a plain name, and
+    // an act only the newer has is an act the world offers.
+    all.sort_by(|a, b| a.0.cmp(&b.0));
+    // Whether the end `e` of an effect of form `f` of kind `of` is a thing of `kind`, and is an argument's:
+    // `None` where the entry does not say which kinds the end may be.
+    let at = |e: Option<&Value>, of: &str, f: &Value| -> Option<(bool, Option<String>)> {
+        match e {
+            None => Some((of == kind, None)),
+            Some(Value::Str(s)) if s == "this" => Some((of == kind, None)),
+            Some(v) => {
+                let arg = v.get("arg").and_then(Value::str)?;
+                let kinds = f.get("takes")?.get(arg)?.get("select")?.get("kind")?;
+                let is = match kinds {
+                    Value::Str(s) => s == kind,
+                    Value::Arr(a) => a.iter().any(|k| k.str() == Some(kind)),
+                    _ => return None,
+                };
+                Some((is, Some(arg.to_owned())))
+            }
+        }
+    };
+    // This thing's own forms were [`Asked::moves_field`]'s to name: one found here was passed over there (the form
+    // asked, or one refused now), so it is no step, and no ground to say that no act does.
+    let (mut found, mut open) = (Vec::new(), false);
+    for (of, entry) in all {
+        let forms = entry.get("forms").and_then(Value::obj).unwrap_or(&[]);
+        let mut forms: Vec<&(String, Value)> = forms.iter().collect();
+        forms.sort_by(|a, b| a.0.cmp(&b.0));
+        for (name, f) in forms {
+            let by_actor = f.get("starts").and_then(Value::str) == Some("act");
+            for e in f.get("effects").and_then(Value::arr).unwrap_or(&[]) {
+                // (the end the amount arrives at or leaves, whether the effect surely moves it that way)
+                let (end, sure) = match e.get("change").and_then(Value::str) {
+                    Some("transfer") => {
+                        let from = e.get("field").and_then(Value::str);
+                        let into = e.get("into_field").and_then(Value::str).or(from);
+                        let (end, moved) = if up {
+                            (e.get("into"), into)
+                        } else {
+                            (e.get("from"), from)
+                        };
+                        if moved != Some(field) {
+                            continue;
+                        }
+                        (end, true)
+                    }
+                    Some("set") => {
+                        let named = match e.get("field") {
+                            Some(Value::Str(s)) if s == field => true,
+                            Some(Value::Str(_)) | None => continue,
+                            Some(_) => false,
+                        };
+                        let way = match (e.get("by"), e.get("to")) {
+                            (Some(Value::Int(b)), _) => (*b != 0 && (*b > 0) == up).then_some(true),
+                            (_, Some(Value::Int(t))) => {
+                                (if up { *t > 0 } else { *t == 0 }).then_some(true)
+                            }
+                            (_, Some(Value::Bool(_) | Value::Str(_))) => None,
+                            _ => Some(false),
+                        };
+                        let Some(way) = way else { continue };
+                        let end = ["of", "node", "on"].iter().find_map(|k| e.get(k));
+                        (end, named && way && e.get("rate").is_none())
+                    }
+                    _ => continue,
+                };
+                match at(end, of, f) {
+                    Some((false, _)) => {}
+                    Some((true, Some(arg))) if sure && by_actor && Some(of.as_str()) != this => {
+                        let from = e.get("from").and_then(Value::str) == Some("this");
+                        let from = e.get("field").filter(|_| from).and_then(Value::str);
+                        found.push(Elsewhere {
+                            form: name.clone(),
+                            of: plain(of).to_owned(),
+                            arg,
+                            from: from.map(str::to_owned),
+                            steps: !matches!(e.get("to"), Some(Value::Int(_))),
+                        });
+                    }
+                    _ => open = true,
+                }
+            }
+        }
+    }
+    (found, open)
+}
+
 /// The forms that alone move a count of a thing's own one way ([`sole_movers`]).
 struct Movers<'a> {
     forms: Vec<String>,
@@ -2367,6 +2647,8 @@ fn words(
         reason == "slot_taken" && asked.is_among(asked.ends(get("node"), "slots", &text("slot")));
     // The act that refills or empties an amount (#8531), when the reason is one.
     let mut way: Option<Way> = None;
+    // What raises an amount, among the things of the world (#11935), told after the kind's own words.
+    let mut source = String::new();
     // A field kept from the asker ([`kept_out`]): what is wanted of it, never what it is.
     let is_kept = matches!(get("kept"), Some(Value::Bool(true)));
     let whose_field = || {
@@ -2630,10 +2912,23 @@ fn words(
             // The act that moves it: of this thing or of that one, else of another kind that takes such a thing. With
             // none, the way on is another thing like it, by its own published field; and that no act does is said
             // only when every form of the kinds was judged and none may (`moved_elsewhere`).
-            let found = asked.moves_field(node, &field, up).map_or_else(
-                || asked.moved_elsewhere(node, &field, up).map(Way::from),
-                Ok,
-            );
+            // Where the world was looked through (#11935), the nearest thing that does is named.
+            let placed =
+                (asked.raised).is_some_and(|r| matches!(r.by, Raises::By(_) | Raises::Nowhere));
+            let found = match asked.moves_field(node, &field, up, false) {
+                Some(way) => Ok(way),
+                None => match asked.raised(node, &field).filter(|_| up && placed) {
+                    Some((told, Some(way))) => {
+                        source = told;
+                        Ok(way)
+                    }
+                    Some((told, None)) => {
+                        source = told;
+                        Err(true)
+                    }
+                    None => asked.moved_elsewhere(node, &field, up).map(Way::from),
+                },
+            };
             let field = field.replace('_', " ");
             let like = if asked.is_this(node) {
                 "it".to_owned()
@@ -2709,7 +3004,21 @@ fn words(
         && let Some(fact) = asked.others_move(&movers)
     {
         out.then = format!("; its {} {fact}", movers.field.replace('_', " "));
+    } else if reason == "field_differs"
+        && way.is_none()
+        && let Some(found) = asked.raised
+    {
+        // #11935: an amount short of what the act needs, which no fix of R2's mends: an act of this thing's own that the
+        // asker may do now, else what was found in the world.
+        let field = text("field");
+        way = (asked.moves_field(&found.of, &field, true, true)).filter(|w| w.step.is_some());
+        if way.is_none()
+            && let Some((told, step)) = asked.raised(&found.of, &field)
+        {
+            (source, way) = (told, step);
+        }
     }
+    out.then.push_str(&source);
     // #8122: a count the fix's act moves one fixed step at a time: how many times it takes from where the count stands.
     let often = way
         .is_none()
@@ -2961,9 +3270,9 @@ pub fn hand_reach(
     if let Some(rest) = back {
         let show = replica::world_model::show(node);
         let words = match rest {
-            Some((t, s)) => format!(
+            Some((_, s)) => format!(
                 "the form's hand step is done where the body stands, and {show} is beyond its reach, on a thing under \
-                 way: at rest at a stop at {t} us, in {s} s"
+                 way: at rest at a stop in {s} s"
             ),
             None => format!(
                 "the form's hand step is done where the body stands, and {show} is beyond its reach, on a thing under \
@@ -3174,6 +3483,7 @@ mod tests {
                 holder: None,
                 hidden: &Hidden::new(),
                 filling: None,
+                raised: None,
             };
             asked.act_now("open", &Value::s("c1"), Vec::new()).is_some()
         };
@@ -3209,6 +3519,7 @@ mod tests {
                 holder: None,
                 hidden: &Hidden::new(),
                 filling: None,
+                raised: None,
             };
             asked.act_now("pin", &Value::s("n1"), Vec::new()).is_some()
         };
@@ -3276,6 +3587,7 @@ mod tests {
             holder: None,
             hidden: &Hidden::new(),
             filling: None,
+            raised: None,
         };
         words(need, reason, verdict, &asked)
     }
@@ -3589,6 +3901,7 @@ mod tests {
                 holder: None,
                 hidden: &Hidden::new(),
                 filling: None,
+                raised: None,
             };
             let reason = verdict
                 .get("reason")
@@ -3670,6 +3983,7 @@ mod tests {
             holder: None,
             hidden: &Hidden::new(),
             filling: None,
+            raised: None,
         };
         assert_eq!(
             words(None, "not_enough", &short, &asked),
@@ -3692,6 +4006,7 @@ mod tests {
                 holder: None,
                 hidden: &Hidden::new(),
                 filling: None,
+                raised: None,
             };
             assert_eq!(
                 words(None, "not_enough", &short, &asked),
@@ -3817,6 +4132,7 @@ mod tests {
                     holder: case.get("holder").map(said),
                     hidden: &hidden,
                     filling: None,
+                    raised: None,
                 },
             );
             let w = parts.words();
@@ -4005,6 +4321,7 @@ mod tests {
                 holder: None,
                 hidden: &hidden,
                 filling: filling.as_deref().map(|f| (f, f)),
+                raised: None,
             };
             let (parts, step) = super::words(need, reason, &verdict, &asked);
             let words = parts.words();
@@ -4369,6 +4686,7 @@ mod tests {
                 holder: None,
                 hidden: &Hidden::new(),
                 filling: None,
+                raised: None,
             };
             words(None, "bad_input", &verdict, &asked)
         };
@@ -5220,5 +5538,28 @@ mod tests {
             assert_eq!(why.refusal.name, name);
             assert!(why.refusal.detail.contains(words), "{}", why.refusal.detail);
         }
+    }
+
+    /// #11937: no refusal of these files tells the world's clock, a long number nobody can read the time by; they say in
+    /// how many seconds. A text with a time in it ends that time in its unit, so the unit of the clock is what is sought.
+    #[test]
+    fn i11937_no_refusal_tells_the_worlds_clock() {
+        let files = [
+            ("needs.rs", include_str!("needs.rs")),
+            ("acts.rs", include_str!("acts.rs")),
+            ("carrier.rs", include_str!("carrier.rs")),
+            ("slots/mod.rs", include_str!("../../sim/src/slots/mod.rs")),
+        ];
+        let clock = ["}", " us"].concat();
+        let told: Vec<String> = files
+            .iter()
+            .flat_map(|(file, text)| text.lines().map(move |l| (file, l.trim())))
+            .filter(|(_, l)| {
+                let mut after = l.split(&clock).skip(1);
+                after.any(|rest| !rest.starts_with(char::is_alphanumeric))
+            })
+            .map(|(file, l)| format!("{file}: {l}"))
+            .collect();
+        assert!(told.is_empty(), "{told:#?}");
     }
 }

@@ -1912,9 +1912,9 @@ fn a_looks_height_sets_the_standing_reach_a_place_is_judged_by() {
 
 /// #7427 review: a preset's own build is the reach its seats are judged by. A short preset that walks (hover 0, the
 /// shape of a small animal's from bodies.json) is refused a place above its own reach and seated at it; the reach a
-/// crew shares is the least of its members', and a retired body's build is forgotten.
+/// crew shares is anybody's (#9242), and a retired body's build is forgotten.
 #[test]
-fn a_short_presets_seat_reach_is_its_own_and_a_crews_is_the_least() {
+fn a_short_presets_seat_reach_is_its_own_and_a_crews_is_anybodys() {
     let sit = mv("souls:sit");
     let short = replica::kinds::sizes::Build {
         size: replica::kinds::sizes::Size::Small,
@@ -1939,11 +1939,11 @@ fn a_short_presets_seat_reach_is_its_own_and_a_crews_is_the_least() {
     let (a, b) = (w.bodies[0], w.bodies[1]);
     w.slots.admit(b, short);
     assert_eq!(w.slots.shared_reach(&[a]), STANDARD_REACH);
-    assert_eq!(w.slots.shared_reach(&[a, b]), reach);
-    assert_eq!(w.slots.shared_reach(&[b, a]), reach);
+    assert_eq!(w.slots.own_reach(b), reach);
+    assert_eq!(w.slots.shared_reach(&[a, b]), STANDARD_REACH);
     assert_eq!(w.slots.shared_reach(&[]), STANDARD_REACH);
     w.slots.forget_build(b);
-    assert_eq!(w.slots.reach_of(b), STANDARD_REACH);
+    assert_eq!(w.slots.own_reach(b), STANDARD_REACH);
 }
 
 /// A floor of one piece from (x0, z0) to (x1, z1), mm: what is left of the chair's floor once it has changed under a
@@ -2974,7 +2974,7 @@ fn n14_a_trip_ends_at_the_next_stop_and_a_board_waits_for_the_cabin() {
         // #8184: and in whole seconds, rounded up, the words a Soul waits by; #9480: that wait its next step, in its
         // words and as the fact.
         let in_s = (26_000_000 - t + 999_999) / 1_000_000;
-        let said = format!("at 26000000 us, in {in_s} s; next: wait {in_s} s, then ask again");
+        let said = format!("at its stop in {in_s} s; next: wait {in_s} s, then ask again");
         assert!(r.refusal.detail.ends_with(&said), "{r}");
         let s = u64::try_from(in_s).expect("ahead");
         let wait = replica::intents::NextStep::Wait { s };
@@ -3162,7 +3162,7 @@ fn i11280_nobody_is_still_on_the_way_to_a_horse_as_it_goes() {
             let s = (back - t + S - 1) / S;
             println!("#11280 asked {left} us before it goes: {no}");
             assert_eq!(no.name, "boarding-frame-away");
-            let said = format!("stop at {back} us, in {s} s; next: wait {s} s, then ask again");
+            let said = format!("stop in {s} s; next: wait {s} s, then ask again");
             assert!(no.detail.ends_with(&said), "{no}");
             assert_eq!(w.c.body(b).expect("a body").pose, stood, "not moved");
             assert_eq!(w.slots.held_by(b), None);
@@ -3307,7 +3307,7 @@ fn i9480_the_wait_for_a_cabin_is_for_the_next_with_a_free_place() {
         let ask = |now| slots.boardable_seat_unless(wheel, now, None, &|s| taken.contains(&s));
         let r = ask(t).expect_err("none at the platform");
         let s = (at - t + S - 1) / S;
-        let said = format!("stop at {at} us, in {s} s; next: wait {s} s, then ask again");
+        let said = format!("stop in {s} s; next: wait {s} s, then ask again");
         assert!(r.refusal.detail.ends_with(&said), "{r}");
         let wait = replica::intents::NextStep::Wait {
             s: u64::try_from(s).expect("ahead"),
@@ -6481,6 +6481,11 @@ mod holds;
 
 /// #11089: the height on the way onto a seat and off it.
 mod seat_height;
+
+/// #11181: the way into a boat and out of it.
+mod over_water;
+/// #11559: a place on a thing that has fallen over.
+mod overturned;
 
 /// #8000: a body held in a place gives BUILDSAFE the rise its seat would give it ([`Slots::rise_of`]): the seat, its
 /// body's own place in it, its thing's boxes and other seats, and whether it stood. A body held in no place has none.

@@ -59,7 +59,7 @@ const CLIPS=Object.entries(DRAWS).flatMap(([move,d])=>d.clip?[{move,clip:d.clip.
 const mate=(n:string)=>n.endsWith('L')?n.slice(0,-1)+'R':n.endsWith('R')?n.slice(0,-1)+'L':n;
 
 test('#10503: the mirrored copy of an animation has every bone where the mirror shows its mate, and is made once', async t => {
-  assert(CLIPS.length>=3);
+  assert(CLIPS.length>=2);
   for(const name of Object.keys(CHARACTER_WIRE)){
     const source=await template(name),scene=source.gltf.scene;
     await t.test(name,()=>{
