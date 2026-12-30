@@ -46,7 +46,8 @@ type Row = { t: number; act: string; hands: THREE.Vector3[]; feet: THREE.Vector3
 async function drawn(act: Act, after: number | null, frame = 'masc', from = END - .5, to = END + 2): Promise<Row[]> {
   const all = windows(act, after), people = new TakePeople(all[0].take), humans = (people as unknown as { humans: HumanViews }).humans, gait = new RecordedGaitContinuity(), set = humans.setFrame.bind(humans), out: Row[] = [];
   people.setTemplates([await kit.template({ frame, height: 1.7 } as never)]); humans.facingHold = facingHold;
-  humans.setFrame = (s, ...rest) => set(s.map((p) => JSON.parse(JSON.stringify(p, (k, v) => k === 'bodyModel' ? undefined : v)) as SampledHuman), ...rest);
+  // (the context is one object for as long as the page keeps what it drew: copied, nothing would be kept)
+  humans.setFrame = (s, ...rest) => set(s.map((p) => { const one = JSON.parse(JSON.stringify(p, (k, v) => k === 'bodyModel' ? undefined : v)) as SampledHuman; if (p.clipOrigin) one.clipOrigin!.context = p.clipOrigin.context; return one; }), ...rest);
   try {
     for (let n = 0, t = from; t < to; t = from + ++n / 60) {
       const tick = us(t) / TICK_US, w = all.find((x) => x.fromTick <= tick && tick < x.toTick); assert.ok(w, `a window at ${t}`);
