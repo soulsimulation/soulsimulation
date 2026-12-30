@@ -35,8 +35,9 @@ export function waysDown<P extends Place>(entry: unknown, places: P[]): P[] {
 
 /** `seat` (`height`: mm over the body's ground point) as it is drawn: at most `most` high, from a raised ground point if the place is higher (#6812). #12076: one that
  *  slopes away as high as the place it goes on to, so that whoever goes there arrives without a jump, and with where the feet go; `k`: how many times as large as its
- *  kind the thing is, `y`: how high the place is in the world, mm. */
-export function seated<S extends { height: number; pedals?: FootPoints }>(seat: S, most: number, down: Down | undefined, k: number, y: number): S {
+ *  kind the thing is, `y`: how high the place is in the world, mm. Who lies there or rides is drawn as they are. */
+export function seated<S extends { height: number; lie?: unknown; ride?: unknown; pedals?: FootPoints }>(seat: S, most: number, down: Down | undefined, k: number, y: number): S {
+  if (seat.lie || seat.ride) return seat;
   const height = Math.min(seat.height, most, down ? down[2] * k : most); if (!down) return height < seat.height ? { ...seat, height } : seat;
   const at = (side: number): [number, number, number] => [down[0] / 1000, (down[1] + height) / 1000, side * APART / 2];
   return { ...seat, height, pedals: { at: [at(-1), at(1)], floor: (y + down[3] * k) / 1000 } };
