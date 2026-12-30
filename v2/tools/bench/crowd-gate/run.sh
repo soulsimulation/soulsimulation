@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # The crowd gate (#6523): one command, one verdict, absolute bars. Eden 2026 served in lockstep in one process
 # (`v2/crates/worldd/tests/acts/crowd_gate.rs`), four scenes of ten world-minutes, three seeds each, the first seed of
-# each run twice, and of `event-60` seeds 3 to 19 once more: its bar 4 is read over 20 seeds (limits.json). Four runs side
+# each run twice, and of `event-60` seeds 3 to 19 once more: its bars 1 and 4 are read over 20 seeds (limits.json). Four runs side
 # by side: the three other scenes, and `event-60`'s seeds in parts. Prints a table per scene and `crowd-gate: PASS` or
 # `crowd-gate: FAIL` for each run (exit 0 when all pass, 1 when one fails), and writes `.local/crowd-gate/crowd-gate.json`
 # and the full log beside it, the parts' in `part-<n>/` there.

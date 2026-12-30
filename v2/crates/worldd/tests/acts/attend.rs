@@ -17,6 +17,8 @@ const BENCH: &str = "eden:bench";
 const TENT: &str = "eden:tent";
 const BED: &str = "eden:bed";
 const POOL: &str = "eden:pool_table";
+/// What the pool table gives into the hand of whoever joins (#12214).
+const CUE: &str = "eden:pool_cue";
 const PETANQUE: &str = "eden:petanque_piste";
 const DANCE_FLOOR: &str = "eden:dance_floor";
 const PIANO: &str = "eden:piano";
@@ -33,7 +35,7 @@ const CHEST: &str = "eden:chest";
 const LOCKERS: &str = "eden:lockers";
 const VIOLIN: &str = "eden:music_stand_violin";
 /// Every kind of the hall world's furniture.
-const KINDS: [&str; 23] = [
+const KINDS: [&str; 24] = [
     HALL_LECTURE,
     LECTURE,
     BENCH,
@@ -57,6 +59,7 @@ const KINDS: [&str; 23] = [
     ones_seat::CHAIR,
     ones_seat::WALL,
     ones_seat::READING,
+    CUE,
 ];
 
 /// #6774: the hall's audience floor (40 standing places in rows of eight facing its stage) 12 m west and 6 m south of
@@ -257,6 +260,7 @@ fn pinned(kind: &str) -> String {
         ones_seat::CHAIR => 0x55,
         ones_seat::WALL => 0x56,
         ones_seat::READING => 0x57,
+        CUE => 0x58,
         _ => 0x42,
     };
     full(kind, n)
@@ -276,6 +280,7 @@ fn entry(kind: &str) -> Json {
         TENT => include_str!("../../../../../content/kinds/containers/tent.json"),
         BED => include_str!("../../../../../content/kinds/rest/bed.json"),
         POOL => include_str!("../../../../../content/kinds/play/pool_table.json"),
+        CUE => include_str!("../../../../../content/kinds/play/pool_cue.json"),
         // #6490: a thing of one standing slot of six bodies, the piste's entry before it had two sides (its live entry
         // has one-body places now); this test is about a slot of several bodies across a restart, not about pétanque.
         PETANQUE => include_str!("one_slot_of_six.json"),
@@ -2187,6 +2192,19 @@ fn a5774_a_speaker_held_across_a_restart_and_away_too_long_frees_the_lectern() {
     world.stop();
 }
 
+/// How many cues `body` holds, and the count of those on the pool table.
+fn cues(r: &Replica, body: Id) -> (usize, Option<Value>) {
+    let t = r.tree();
+    let held = t.children(t.handle(body).expect("the body"));
+    let is_cue = |n: &replica::tree::NodeRef<'_>| n.kind().as_str().starts_with(CUE);
+    let holds = held.unwrap_or(&[]).iter().filter_map(|h| t.node(*h));
+    let table = t.handle(pool()).and_then(|h| t.node(h)).expect("a table");
+    (
+        holds.filter(|n| is_cue(n)).count(),
+        table.fields().get(&31).cloned(),
+    )
+}
+
 /// A pool player held in the table's `side` by `play`, present throughout, steps off it by its own rise, an act that
 /// is not the table's: its `player` link ends with its place, in the same tick, so the table's `leave` (which needs
 /// the link) has nothing to take down and is refused. It plays again, one player once more (never two links for one
@@ -2213,6 +2231,11 @@ fn a5774_a_present_pool_player_off_its_place_by_its_own_rise_leaves_the_game() {
     assert!(matches!(done, Some(Ok(_))), "playing: {done:?}");
     assert_eq!(seated, vec![(w2(), pool())]);
     assert_eq!(linked(&r, pool(), "player"), 1);
+    assert_eq!(
+        cues(&r, w2()),
+        (1, Some(Value::Uint(1))),
+        "a cue in its hand"
+    );
 
     let rise = intent_bytes(w2(), 2, "eden:rise", None, BTreeMap::new());
     let (done, t, seated) = run_to(&world, t + 300, Some((t + 1, rise)));
@@ -2240,6 +2263,9 @@ fn a5774_a_present_pool_player_off_its_place_by_its_own_rise_leaves_the_game() {
     println!("pool leave after the rise: {done:?} by tick {t}");
     assert!(matches!(done, Some(Err(_))), "nothing to leave: {done:?}");
 
+    // #12214: the cue the table lent it went back as by its own leave: none in its hand, both on the table.
+    assert_eq!(cues(&r, w2()), (0, Some(Value::Uint(2))), "the cue is back");
+
     let play = intent_bytes(w2(), 4, "eden:play", Some(pool()), BTreeMap::new());
     let (done, t, seated) = run_to(&world, t + 400, Some((t + 1, play)));
     let r = replay(&initial, &store);
@@ -2263,6 +2289,67 @@ fn a5774_a_present_pool_player_off_its_place_by_its_own_rise_leaves_the_game() {
         "left as the table's player: {done:?}"
     );
     assert_eq!(linked(&r, pool(), "player"), 0, "left the game by its form");
+    let still = ran(&world, t + 20).still;
+    assert!(still, "the world reads still");
+    world.stop();
+}
+
+/// #12214: a pool player who racks the balls does it from its place: it keeps the place, its link and its cue, so a rise
+/// after it still ends its game and the cue goes back. One who does not play racks them too: it walks up to the table,
+/// stays on the ground and takes no place there.
+#[test]
+fn i12214_a_pool_player_racks_from_its_place_and_a_rise_after_it_gives_the_cue_back() {
+    let (world, store, initial, _) = hall_world(
+        "pool-rack",
+        true,
+        Mem::default(),
+        worldd::away::GONE_AFTER,
+        None,
+        true,
+    );
+    tell(&world, vec![(w1(), true), (w2(), true)], true);
+    let form = |who, n, name| intent_bytes(who, n, name, Some(pool()), BTreeMap::new());
+    let play = form(w2(), 1, "eden:play");
+    let (done, t, _) = run_to(&world, 400, Some((1, play)));
+    assert!(matches!(done, Some(Ok(_))), "playing: {done:?}");
+
+    let rack = form(w2(), 2, "eden:rack");
+    let (done, t, seated) = run_to(&world, t + 600, Some((t + 1, rack)));
+    let r = replay(&initial, &store);
+    println!(
+        "pool player racks {done:?} by tick {t}, seated {seated:?}, w2 in {:?} at {:?}",
+        parent(&r, w2()),
+        at(&r, w2())
+    );
+    assert!(matches!(done, Some(Ok(_))), "racked: {done:?}");
+    assert_eq!(seated, vec![(w2(), pool())], "still in its place");
+    assert_eq!(linked(&r, pool(), "player"), 1, "still a player");
+    assert_eq!(cues(&r, w2()), (1, Some(Value::Uint(1))), "its cue in hand");
+
+    let rack = form(w1(), 1, "eden:rack");
+    let (done, t, seated) = run_to(&world, t + 1200, Some((t + 1, rack)));
+    let r = replay(&initial, &store);
+    println!(
+        "one who does not play racks {done:?} by tick {t}, seated {seated:?}, w1 in {:?} at {:?}, the table at {:?}",
+        parent(&r, w1()),
+        at(&r, w1()),
+        pool_at()
+    );
+    assert!(
+        matches!(done, Some(Ok(_))),
+        "racked by a bystander: {done:?}"
+    );
+    assert_eq!(parent(&r, w1()), (Some(ground()), None), "on its feet");
+    assert_eq!(seated, vec![(w2(), pool())], "and the player in its place");
+
+    let rise = intent_bytes(w2(), 3, "eden:rise", None, BTreeMap::new());
+    let (done, t, seated) = run_to(&world, t + 300, Some((t + 1, rise)));
+    let r = replay(&initial, &store);
+    println!("pool rise after the rack {done:?} by tick {t}, seated {seated:?}");
+    assert!(matches!(done, Some(Ok(_))), "risen: {done:?}");
+    assert!(seated.is_empty(), "off its place: {seated:?}");
+    assert_eq!(linked(&r, pool(), "player"), 0, "no longer a player");
+    assert_eq!(cues(&r, w2()), (0, Some(Value::Uint(2))), "the cue is back");
     let still = ran(&world, t + 20).still;
     assert!(still, "the world reads still");
     world.stop();

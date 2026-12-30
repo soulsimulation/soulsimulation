@@ -1,5 +1,6 @@
-//! #7412: a state field a release's entry no longer has holds that entry only in a world where something has the field: a
-//! thing carries a value of it, wherever it is (here shut in a chest), or an entry the world keeps reads it.
+//! #7412: a state field a release's entry no longer has holds that entry only in a world where an entry the world keeps
+//! reads it. A thing that carries a value of it, wherever it is (here shut in a chest), does not (#12205): the value stays
+//! where it is, and the plan names both.
 
 use super::*;
 
@@ -47,7 +48,7 @@ fn folders(d: &Path, kinds: &[&str]) -> (PathBuf, PathBuf) {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn i7412_a_field_that_is_gone_holds_an_entry_only_where_something_has_it() {
+async fn i7412_a_field_that_is_gone_holds_an_entry_only_where_another_reads_it() {
     let d = scratch("gone-field");
     let (old, release) = folders(&d, &["storage/chest", "food/coffee_mug", "seating/bench"]);
     let facts = testworld::generate(1, 0).expect("the test world").text;
@@ -118,9 +119,16 @@ async fn i7412_a_field_that_is_gone_holds_an_entry_only_where_something_has_it()
     let (got, _) = send(&mut ws, edit_intent(&w, actor, 2, got.version, put)).await;
     assert_eq!(got.kind, 1, "a mug in the chest: {got:?}");
     let said = plan();
-    let one = "1 thing of this kind holds a value of it";
-    assert!(said.contains(&kept("eden:coffee_mug", one)), "{said}");
-    assert!(said.contains("2 would change"), "{said}");
+    let left = |kind: &str, thing: Id| {
+        let thing = replica::world_model::show(thing);
+        format!(
+            "state field gone, its value stays in 1 thing and nobody reads it any more ({thing}): {kind}: gone_mm\n"
+        )
+    };
+    let in_the_mug = left("eden:coffee_mug", got.names[&1]);
+    assert!(said.contains(&in_the_mug), "{said}");
+    assert!(!said.contains("kept: "), "{said}");
+    assert!(said.contains("3 would change"), "{said}");
     for free in ["eden:bench", "eden:chest"] {
         assert!(
             said.contains(&format!("entries: {name}: change {free} ")),
@@ -174,8 +182,8 @@ async fn i7412_a_field_that_is_gone_holds_an_entry_only_where_something_has_it()
     log.extend([7; 24]);
     std::fs::write(&at, log).unwrap();
     let said = plan();
-    assert!(said.contains(&kept("eden:bench", one)), "{said}");
-    assert!(said.contains("2 would change"), "{said}");
+    assert!(said.contains(&left("eden:bench", late)), "{said}");
+    assert!(said.contains("3 would change"), "{said}");
 
     // The world starts on the entries without the field: what stood stands, the late value stays on its thing, unread,
     // and the past is as it was.

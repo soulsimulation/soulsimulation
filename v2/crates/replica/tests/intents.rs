@@ -645,6 +645,7 @@ fn a_refusals_own_step_and_the_kinds_words_are_apart() {
         own: Some(own),
         then: "; its rung becomes no in 90 s, by the world's fade".into(),
         step: step.map(str::to_owned),
+        ..Said::default()
     };
     let short = said(own.into(), Some("stop"));
     assert_eq!(
@@ -655,6 +656,20 @@ fn a_refusals_own_step_and_the_kinds_words_are_apart() {
         )
     );
     assert_eq!(short.detail(), Some(short.words()));
+    // #11558: words of somebody else's stand in quotes there, and bare apart.
+    let theirs = Said {
+        what: "this world's own rule one_each says no".into(),
+        own: Some("One each.".into()),
+        quoted: true,
+        step: Some("ask again later".into()),
+        ..Said::default()
+    };
+    let words = "this world's own rule one_each says no: \"One each.\"; next: ask again later";
+    assert_eq!(theirs.detail().as_deref(), Some(words));
+    let Value::Map(apart) = theirs.to_value() else {
+        panic!("a map")
+    };
+    assert_eq!(apart.get(&2), Some(&Value::Bytes(b"One each.".to_vec())));
     assert_eq!(Said::of(Some(&short), &short.words()), Some(&short));
     assert_eq!(Said::of(Some(&short), "other words"), None);
     // Cut: the step is the world's own, or none.

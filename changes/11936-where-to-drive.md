@@ -1,4 +1,4 @@
 ---
 type: fix
 ---
-A Soul that steers a bicycle or a car without saying where is told up to three buildings and larger places it can come to, nearest first, and what to send. A later version of the Soul client asks for these words; until then such a steer is refused as before.
+The world can tell a Soul that steers a bicycle or a car without saying where up to three buildings and larger places it can come to, nearest first, and what to send. Today's Soul client doesn't ask for these words, so such a steer is refused as before.

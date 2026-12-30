@@ -27,7 +27,7 @@ use replica::pose::Vec3;
 use replica::time::Micros;
 use replica::world_model::Audience;
 use sim::host::{Planned, Runner};
-use sim::unstick::{Ladder, Record, Rung};
+use sim::unstick::{Asked, Asks, Ladder, Record, Rung};
 use sim::walk::town::Town;
 
 /// The ladder of a served world, which walks one who sleeps before a way out of it ([`crate::bodies`], #11528).
@@ -66,6 +66,7 @@ impl Default for Unstuck {
 impl Unstuck {
     /// Keeps each walk the planner placed this tick, the first time it is placed for its order.
     pub fn planned(&mut self, runner: &Runner, planned: &Planned) {
+        self.ladder.ways_found(&planned.lines);
         for (who, (order, placed)) in &planned.places {
             let Ok((place, legs, _)) = placed else {
                 continue;
@@ -149,6 +150,114 @@ fn point(p: Vec3) -> Value {
     let i =
         |n: i64| u64::try_from(n).map_or_else(|_| Value::Nint(n.unsigned_abs() - 1), Value::Uint);
     Value::Array(vec![i(p.x), i(p.y), i(p.z)])
+}
+
+fn read_point(v: &Value) -> Option<Vec3> {
+    let i = |v: &Value| match v {
+        Value::Uint(n) => i64::try_from(*n).ok(),
+        Value::Nint(n) => i64::try_from(*n).ok().map(|n| -1 - n),
+        _ => None,
+    };
+    let Value::Array(p) = v else {
+        return None;
+    };
+    let [x, y, z] = p.as_slice() else {
+        return None;
+    };
+    Some(Vec3::new(i(x)?, i(y)?, i(z)?))
+}
+
+/// The event by which a checkpoint keeps the asks ([`asks_kept`]).
+const ASKS: &str = "souls:asks";
+
+/// How the asks changed from `was` to `now` ([`Ladder::asks`]), as a tick's part keeps it (`answers::ASKS`):
+/// `[[[asked, for whom, that one's order, speed µm/s, each point left of its way µm (once it steps)], ...],
+/// [[asked, for whom], ...]]`,
+/// those new or changed and those over; `None` for no change.
+pub fn asks_changed(was: &Asks, now: &Asks) -> Option<Value> {
+    let row = |(&(id, who), a): (&(Id, Id), &Asked)| {
+        let speed = Value::Uint(u64::try_from(a.speed).unwrap_or(0));
+        let mut row = vec![id.to_value(), who.to_value(), a.order.to_value(), speed];
+        row.extend(a.way.iter().copied().map(point));
+        Value::Array(row)
+    };
+    let new = now.iter().filter(|(pair, a)| was.get(pair) != Some(a));
+    let over = was.keys().filter(|pair| !now.contains_key(pair));
+    let new: Vec<Value> = new.map(row).collect();
+    let over: Vec<Value> = over
+        .map(|(id, who)| Value::Array(vec![id.to_value(), who.to_value()]))
+        .collect();
+    (!new.is_empty() || !over.is_empty())
+        .then(|| Value::Array(vec![Value::Array(new), Value::Array(over)]))
+}
+
+/// `asks` with a change [`asks_changed`] wrote; a row this build does not read is passed over, and nobody steps for it.
+pub fn asks_read(asks: &mut Asks, change: &Value) {
+    let rows = |v: Option<&Value>| match v {
+        Some(Value::Array(rows)) => rows.clone(),
+        _ => Vec::new(),
+    };
+    let Value::Array(both) = change else {
+        return;
+    };
+    let id = |v: Option<&Value>| replica::effects::read_id(v?).ok();
+    for row in rows(both.first()) {
+        let row = rows(Some(&row));
+        let (Some(asked), Some(who), Some(order), Some(Value::Uint(speed))) =
+            (id(row.first()), id(row.get(1)), id(row.get(2)), row.get(3))
+        else {
+            continue;
+        };
+        let speed = i64::try_from(*speed).unwrap_or(0);
+        let Some(way) = row.iter().skip(4).map(read_point).collect() else {
+            continue;
+        };
+        asks.insert((asked, who), Asked { order, speed, way });
+    }
+    for row in rows(both.get(1)) {
+        let row = rows(Some(&row));
+        if let (Some(asked), Some(who)) = (id(row.first()), id(row.get(1))) {
+            asks.remove(&(asked, who));
+        }
+    }
+}
+
+/// The asks as a checkpoint carries them, among its records of the wind-down: an entry of the world's own, which a build
+/// before this one passes over. `None` for none.
+pub fn asks_kept(asks: &Asks, at: Micros) -> Option<Effect> {
+    let rows = asks_changed(&Asks::new(), asks)?;
+    let &(node, _) = asks.keys().next()?;
+    Some(Effect {
+        envelope: Envelope {
+            sequence: 0,
+            at,
+            cause: Cause::World,
+            actor: Actor::World,
+            audience: Audience::Everyone,
+            node,
+        },
+        body: Body::Changes(Vec::new()),
+        events: Some(vec![Event {
+            name: Name::new(ASKS).unwrap_or_else(|| unreachable!("a name")),
+            fields: BTreeMap::from([(1, rows)]),
+            changes: Vec::new(),
+            rest: Rest::new(),
+        }]),
+        rest: Rest::new(),
+    })
+}
+
+/// The asks among a checkpoint's records `carried` ([`asks_kept`]).
+pub fn asks_carried(carried: &[Effect]) -> Asks {
+    let mut asks = Asks::new();
+    let events = carried.iter().flat_map(|e| e.events.iter().flatten());
+    for rows in events
+        .filter(|v| v.name.as_str() == ASKS)
+        .filter_map(|v| v.fields.get(&1))
+    {
+        asks_read(&mut asks, rows);
+    }
+    asks
 }
 
 fn text(t: &str) -> Value {

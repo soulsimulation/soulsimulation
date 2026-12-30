@@ -69,6 +69,7 @@ mod asked_way;
 mod carrier_way;
 mod carry_room;
 mod contact;
+mod crossed;
 /// Things driven over the ground (#4932).
 pub mod driven;
 mod fit_return;
@@ -5134,6 +5135,11 @@ impl Engine {
         }
     }
 
+    /// The thing that `body` is handed when it says yes to `offer` at `now`, if it may.
+    pub(crate) fn gives_to(&self, offer: Id, body: Id, now: Micros) -> Option<Id> {
+        self.activities.gives_to(offer, body, now)
+    }
+
     /// Whether act `id` waits for its way (a lift, [`WayAsk`]): it is answered when the way comes back.
     pub fn waits(&self, id: Id) -> bool {
         self.waiting.contains_key(&id)
@@ -5839,6 +5845,11 @@ impl Engine {
         (a, near): (&Act, bool),
         now: Micros,
     ) -> R<()> {
+        // #12146: the same offered back is a yes to the offer that is open already, held to all that a yes is.
+        if let Some(back) = self.offered_back(a, now) {
+            let r = self.act_on(live, c, slots, town, (&back.yes, near), now);
+            return r.map_err(|r| back.refused(r));
+        }
         // A way this act asked for, come back (a lift run again, [`Engine::way_back`]): taken here, so however the act
         // ends (refused before its way is read, say `carry-lifted`) nothing of it is kept.
         let found = self.found.remove(&a.id);
@@ -6155,6 +6166,12 @@ impl Engine {
             }
             Verb::Accept => {
                 let offer = target("accept-needs-an-offer")?;
+                // #12146: said by one who is in it with the asker already, or in what the asker joined instead.
+                if let Some(on) = e.together_already(offer, a.body) {
+                    e.say_already(&mut tree, ask, on, offer)?;
+                    self.collect(Some((a.id, a.soul)));
+                    return Ok(());
+                }
                 // 0.135 C5: nobody joins a crew's carry while its load is lifted; a replacement joins at a set-down.
                 if carrying(
                     &self.carries,
@@ -6277,7 +6294,8 @@ impl Engine {
                         }
                     }
                 }
-                e.accept(
+                let over = crossed::over_with(e, &self.library, offer, a.body);
+                e.accept_instead(
                     &mut tree,
                     &mut self.mint,
                     c,
@@ -6285,6 +6303,7 @@ impl Engine {
                     ask,
                     a.body,
                     offer,
+                    &over,
                 )?;
             }
             Verb::Decline => {
@@ -15411,8 +15430,8 @@ impl Engine {
     }
 
     /// #8920: whether `id` is an activity or an offer the engine knows though it has no node in the world: an open
-    /// offer without a node of its own, or one ended with its withdrawn kind. A join, a start or an accept of one is
-    /// answered by the engine's own rules (`kind-withdrawn`), never as a thing that is not there.
+    /// offer without a node of its own, or one ended with its withdrawn kind or for another (#12146). A join, a start or
+    /// an accept of one is answered by the engine's own rules (`kind-withdrawn`), never as a thing that is not there.
     pub fn knows_activity(&self, id: Id) -> bool {
         self.activities.knows(id)
     }

@@ -640,6 +640,11 @@ export class WorldState {
     for (const e of held) { this.stash.set(e.id, e); if (this.holding.has(e.id)) this.handOut.add(e.id); }
   }
 
+  /** #12270: what the layer takes out before its first build, not by a diff of this: its record is kept all the same (`stash`). */
+  leaves(layer: LayerLike, ids: readonly string[]): void {
+    for (const id of ids) { const e = layer.model?.entities.get(id); if (e && this.hidden.has(id)) this.stash.set(id, e); }
+  }
+
   /** Every thing's state read again from its fields (the kinds' state table has arrived: `setKindFields`). */
   restate(): void {
     this.quiet = null;
