@@ -17,6 +17,7 @@ use replica::time::Micros;
 use replica::tree::{NodeRef, Tree};
 use replica::world_model::{plain, show};
 use sim::courses::punts::SHORT_OF_SHORE;
+use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 
 /// The most places named.
@@ -34,6 +35,8 @@ const MOVES: i64 = 2_000_000;
 const SEARCHED: usize = 8;
 /// How far off a place is at least to be named to who drives there, µm: nearer it is there already.
 const OFF: i64 = 10_000_000;
+/// How far off a place is at most to be asked about by who drives there, µm.
+const AROUND: i64 = 400_000_000;
 /// Half the longer side of the smallest thing that is a place to drive to for the area it has, µm.
 const LARGE: i64 = 2_000_000;
 
@@ -108,8 +111,27 @@ impl Acts {
         now: Micros,
     ) -> Option<Where> {
         crate::engine::driven::drives(entry).then_some(())?;
-        let place = |n: &NodeRef<'_>, _: [i64; 2]| {
-            super::entry_in(&self.kinds, tree, n).is_some_and(|e| {
+        // This is asked of every thing of the world, on its clock: first how far off it is, then of its entry as it is
+        // written whether it can be a place at all, once for each entry. Only one that can has its own size read.
+        let can = RefCell::new(BTreeMap::<String, bool>::new());
+        let place = |n: &NodeRef<'_>, here: [i64; 2]| {
+            let about = n.place().is_some_and(|p| {
+                let off = [p.position.x - here[0], p.position.z - here[1]];
+                off.iter().all(|d| d.abs() <= AROUND)
+            });
+            if !about {
+                return false;
+            }
+            let name = super::entry_of(n);
+            let known = can.borrow().get(name).copied();
+            let can = known.unwrap_or_else(|| {
+                let entry = super::entry_as_written(&self.kinds, tree, n);
+                let is =
+                    entry.is_some_and(|e| ["building", "areas"].iter().any(|k| e.get(k).is_some()));
+                can.borrow_mut().insert(name.to_owned(), is);
+                is
+            });
+            can && super::entry_in(&self.kinds, tree, n).is_some_and(|e| {
                 let large = e.get("areas").is_some() && super::half_um(&e) >= LARGE;
                 e.get("building").is_some() || large
             })
@@ -236,6 +258,7 @@ mod tests {
         let acts = Acts::new(kinds, Vec::new(), header, body.scope());
         let tree = &imported.tree;
         let (mut boats, mut driven, mut longest) = (0, 0, std::time::Duration::ZERO);
+        let mut driven_longest = std::time::Duration::ZERO;
         for (name, &id) in &imported.nodes {
             let Some(node) = tree.handle(id).and_then(|h| tree.node(h)) else {
                 continue;
@@ -251,6 +274,7 @@ mod tests {
                 let all = from.elapsed();
                 longest = longest.max(all);
                 println!("i11936 | driven {name} | {all:?} | {}", asked.is_some());
+                driven_longest = driven_longest.max(all);
                 continue;
             }
             if crate::courses::boat_speed(&entry).is_none() {
@@ -277,7 +301,10 @@ mod tests {
                 there.join(", ")
             );
         }
-        println!("i11936 | {boats} boats, {driven} driven | longest {longest:?}");
+        println!(
+            "i11936 | {boats} boats, {driven} driven of {} things | longest {longest:?}, driven {driven_longest:?}",
+            imported.nodes.len()
+        );
         assert!(boats > 0, "Eden has boats");
     }
 }
