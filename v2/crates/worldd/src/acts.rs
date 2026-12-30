@@ -413,6 +413,73 @@ fn selects_body_slot(f: &Json, key: &str) -> bool {
         }))
 }
 
+/// Whether `node`, which goes by `entry`, has slot `name` of that entry for a body (#12050). A thing that borrows another
+/// kind's entry has only the places of its own ([`import_eden::body_slots_of`]): a fire in a bowl has none of a
+/// campfire's logs. Read from the places the world has (`slots`: a ride's are given it at the start), else from what the
+/// thing declares. True for any slot that is no body's, or whose entry gives it no point.
+fn has_place(
+    tree: &Tree,
+    kinds: &Json,
+    slots: &sim::slots::Slots,
+    (node, entry): (Id, &Json),
+    name: &str,
+) -> bool {
+    let all = entry.get("slots").and_then(Json::obj).unwrap_or(&[]);
+    let Some(i) = all.iter().position(|(n, _)| n == name) else {
+        return true;
+    };
+    if all[i].1.get("admits").and_then(Json::str) != Some("body")
+        || place_stand(entry, name).is_none()
+    {
+        return true;
+    }
+    let slot = i as u64 + 1;
+    slots.place_in(node, slot).is_some()
+        || crate::edit_places::entry_and_slots(tree, kinds, node)
+            .is_none_or(|(_, own)| own.iter().any(|s| s.slot == slot))
+}
+
+/// #12050: whether `form` of `entry` puts whoever asks into a place that `node` does not have ([`has_place`]): one the
+/// form names, or one the world chooses among the thing's own, none of which it has. Such a form can only be refused, so
+/// the thing does not offer it; its other forms stay.
+fn lacks_its_place(
+    tree: &Tree,
+    kinds: &Json,
+    slots: &sim::slots::Slots,
+    (node, entry): (Id, &Json),
+    form: &str,
+) -> bool {
+    let Some(f) = entry.get("forms").and_then(|f| f.get(form)) else {
+        return false;
+    };
+    let has = |name: &str| has_place(tree, kinds, slots, (node, entry), name);
+    let list = |key: &str| f.get(key).and_then(Json::arr).unwrap_or(&[]);
+    let sits = list("steps").iter().filter_map(|s| {
+        matches!(s.get("step").and_then(Json::str), Some("sit" | "lie")).then(|| s.get("slot"))?
+    });
+    let puts = list("effects").iter().filter_map(|e| {
+        let is = |key: &str, v: &str| e.get(key).and_then(Json::str) == Some(v);
+        (is("change", "reparent") && is("what", "actor")).then(|| e.get("into"))?
+    });
+    if sits.chain(puts).filter_map(Json::str).any(|n| !has(n)) {
+        return true;
+    }
+    let names = entry.get("slots").and_then(Json::obj).unwrap_or(&[]);
+    let takes = f.get("takes").and_then(Json::obj).unwrap_or(&[]);
+    takes.iter().any(|(key, take)| {
+        let mut may = (names.iter().zip(1u64..))
+            .filter(|((_, s), n)| {
+                s.get("admits").and_then(Json::str) == Some("body") && a_choice(take, names, *n)
+            })
+            .map(|((name, _), _)| name.as_str())
+            .peekable();
+        selects_body_slot(f, key)
+            && selects_thing_slot(take)
+            && may.peek().is_some()
+            && !may.any(has)
+    })
+}
+
 /// #11452: a place of `node` itself given as the thing and its number (`<id>/upper`, as the look lists it) is that place
 /// by its name from here on, in every slot argument of `form`: held in its own posture, one of the form's choices, free
 /// while one of its places is, as when the name alone is given. One of another thing stays ([`not_its_own`] refuses it
@@ -7513,6 +7580,20 @@ impl Acts {
         out
     }
 
+    /// Whether `node` lacks the place its form `form` puts whoever asks into (#12050, [`lacks_its_place`]).
+    pub(crate) fn lacks_place(
+        &self,
+        tree: &Tree,
+        slots: &sim::slots::Slots,
+        node: Id,
+        form: &str,
+    ) -> bool {
+        tree.handle(node)
+            .and_then(|h| tree.node(h))
+            .and_then(|n| entry_in(&self.kinds, tree, &n))
+            .is_some_and(|e| lacks_its_place(tree, &self.kinds, slots, (node, &e), form))
+    }
+
     /// A bare fixture sit or lie uses its actual entry's approach (a lie in a bed walks to it first, as its sleep does);
     /// explicit arguments and selectors keep their path.
     pub(crate) fn fixture_sit(&self, tree: &Tree, intent: &WireIntent) -> bool {
@@ -8829,6 +8910,21 @@ impl Acts {
             // #11180: an act with a word this version doesn't know is refused before anybody walks to it.
             if let Some(word) = newer::of_act(entry, form) {
                 first.get_or_insert(refusal(newer::REFUSED, newer::says(form, word)));
+                continue;
+            }
+            // #12050: nor is one offered that needs a place the thing does not have.
+            if bodies
+                .as_deref()
+                .is_some_and(|b| lacks_its_place(tree, &self.kinds, &b.slots, (*node, entry), form))
+            {
+                let shown = replica::world_model::show(*node);
+                first.get_or_insert(refusal(
+                    "form-not-offered",
+                    format!(
+                        "{shown} offers no {form}: it has no place of its own for that; next: choose a thing that has \
+                         one, then ask again"
+                    ),
+                ));
                 continue;
             }
             // What an act of a body's own kind writes on that body (its posture) is its own Soul's to say: refused by
