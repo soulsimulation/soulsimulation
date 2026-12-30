@@ -1879,7 +1879,7 @@ second point is the grip). A rope pull is a `tug`. `push_along` (#11213) is for 
 where they come to at that end of their way. `pour` (SA-D5a, [#2858](https://github.com/soulsimulation/soulsimulation/issues/2858)) has the effector
 `held_point`: a named point of the thing in the hand (a spout), so the reach is measured from it. Its `pour_us` is a
 contact window after start-up (a move slides or pours, not both); the record adds `effector_mm`, the point's offset from
-the hand, and the hand is placed so the point stays on `contact_mm` (the target's rim) for the window. `effectorAt` gives that point. `consume` (SA-D5c, [#2860](https://github.com/soulsimulation/soulsimulation/issues/2860)) is a sip or a bite: the same effector, a window `consume_us` per `count` in the record at the body's mouth point (`contact_mm`), claiming the hand and the mouth (`voice`) and leaving the gaze free. `strike` and `pump` (SA-D5b, [#2859](https://github.com/soulsimulation/soulsimulation/issues/2859)) are the same shape with the effector at the tool's head (a hammer's face, a pump's nozzle): a window `strike_us` per blow or `pump_us` per stroke, `count` of them in the record, claiming the hand only. `craft` is hand work at a point in front
+the hand, and the hand is placed so the point stays on `contact_mm` (the target's rim) for the window. `effectorAt` gives that point. `consume` (SA-D5c, [#2860](https://github.com/soulsimulation/soulsimulation/issues/2860)) is a sip or a bite: the same effector, a window `consume_us` per `count` in the record at the body's mouth point (`contact_mm`), claiming the hand and the mouth (`voice`) and leaving the gaze free. At a point of role `outlet` of a thing the body does not hold (a fountain's spout) the page draws it the other way round: the body bends, and its mouth goes to the water (#11938). `strike` and `pump` (SA-D5b, [#2859](https://github.com/soulsimulation/soulsimulation/issues/2859)) are the same shape with the effector at the tool's head (a hammer's face, a pump's nozzle): a window `strike_us` per blow or `pump_us` per stroke, `count` of them in the record, claiming the hand only. `craft` is hand work at a point in front
 of the body (carving, weaving, sewing, drilling, honing): slide-shaped, its `slide_us` is the working spell across a
 small span from `contact_mm` to `to_mm`, claiming the hands by class (`manipulator`). Each hand has its own record; the
 small repeated strokes inside the span are the viewer's to draw, and a longer spell is the step repeated.
@@ -2146,7 +2146,9 @@ An entry that passes may also have `warnings`, of the same shape: true of a corr
 **`stands-still`** names an act that leaves a Soul standing for ten seconds or more with no move of its own: everybody
 sees it do nothing. Give the time to a move that lasts (`craft` with `for_s`, at a contact point), and end with a short
 `wait`, so that the effects still come at the end. Where standing still is what the act is, let the Soul look at
-something first (a `move` `look` before the `wait`); one that sits or lies is not named. The library's own acts that
+something first (a `move` `look` before the `wait`); one that sits or lies is not named. Nor is one that reads: it looks
+at the point where the thing keeps its `stock`, a hand goes there, the `wait`, a hand goes there again. The page draws a
+book taken out, read and put back (of a stock of books; of another it draws the hands alone). The library's own acts that
 still stand are listed in `tools/entry/cases/stands-still.json`; an act that gets its moves leaves the list.
 **`seat-holds-thing`** (#9210): an act that gives the body a place on the thing and also changes the thing (an amount
 moved, a thing made or taken away, a timer, a link passed on) holds the whole thing from the walk to it until it ends,

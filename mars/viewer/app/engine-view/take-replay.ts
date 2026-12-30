@@ -46,6 +46,7 @@ import type { DepictionBeat } from './station-depiction.ts';
 import {shoreDepiction} from './recorded-shore.ts';
 import type {HoldLineTake} from './hold-line-pose.ts';
 import { recordedHeldSet, recordedConsumeMove } from './held-entry.ts';
+import * as handsFollow from './hands-follow.ts';
 import { Hanging } from './hanging.ts';
 import { leverHands, swungLevers } from './levers.ts';
 import { juggledHands, pedallingFeet, steeringHands } from './recorded-games.ts';
@@ -375,6 +376,7 @@ export class TakePeople {
   constructor(take: Take, opts: { heldPicture?: HeldPictureFactory; scene?: SpatialScene; commonsContrast?:boolean; humanPresets?:boolean; /** Makes the first worlds' boat (apps/web old-land.ts). */ nativeBoat?:()=>NativeBoatViews } = {}) {
     this.take = take;
     this.humans=new HumanViews(opts.humanPresets??false);
+    this.humans.hands=handsFollow;
     this.humans.setHeldPictureFactory(opts.heldPicture);
     this.fixtures=new FixtureViews(opts.commonsContrast??false);
     this.base = opts.scene ?? EMPTY_SCENE;

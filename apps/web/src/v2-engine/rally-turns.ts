@@ -18,10 +18,12 @@ const read = new WeakMap<Uint8Array, (Side | undefined)[]>();
 function sidesOf(bytes: Uint8Array): (Side | undefined)[] {
   let sides = read.get(bytes);
   if (!sides) {
-    const e = JSON.parse(new TextDecoder().decode(bytes)) as Entry, count = e.state?.strokes, turn = e.state?.turn;
-    sides = count?.type !== 'int' || turn?.type !== 'enum' ? [] : [undefined, ...Object.entries(e.slots ?? {}).map(([name, s]) => {
+    let e: Entry | null = null;
+    try { e = JSON.parse(new TextDecoder().decode(bytes)) as Entry | null; } catch { /* not an entry: no court */ }
+    const count = e?.state?.strokes, turn = e?.state?.turn, roles = e?.roles;
+    sides = !e || count?.type !== 'int' || turn?.type !== 'enum' || !Array.isArray(turn.values) ? [] : [undefined, ...Object.entries(e.slots ?? {}).map(([name, s]) => {
       if (s?.admits !== 'body' || s.posture === 'sit' || s.posture === 'lie') return undefined;
-      const role = turn.values?.find((r) => { const slots = e.roles?.[r]?.places?.slots; return e.roles?.[r]?.turn?.field === 'turn' && Array.isArray(slots) && slots.includes(name); });
+      const role = turn.values!.find((r) => { const slots = roles?.[r]?.places?.slots; return roles?.[r]?.turn?.field === 'turn' && Array.isArray(slots) && slots.includes(name); });
       return role ? { role, count: count.n, turn: turn.n } : undefined;
     })];
     read.set(bytes, sides);

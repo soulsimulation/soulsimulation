@@ -127,3 +127,14 @@ test('a swing in a rally is the racket stroke alone: no other gesture is drawn o
   assert.deepEqual(said(true), []);
   assert.deepEqual(said(false), ['activity', 'gestureSpan'], 'away from a rally the swing is the gesture it was');
 });
+
+test("a world's own kind that is no entry, or half a court, is no court, and the picture goes on", async () => {
+  const { observeExchanges } = await import('./rally-turns.ts');
+  for (const text of ['{', 'null', '7', '{"state":{"strokes":{"type":"int","n":41},"turn":{"type":"enum","n":40}},"slots":{"left":{"admits":"body"}}}']) {
+    const court = { id: 'w.1', kind: 'own:field@1', parent: null, slot: null, fields: { 40: 'own:a', 41: 1 } };
+    const player = (slot: number) => ({ node: { id: 'b.' + slot, kind: 'souls:body@1', parent: 'w.1', slot }, gone: null, exchanges: undefined });
+    const tracks = new Map([['b.1', player(1)], ['b.2', player(2)]]);
+    observeExchanges({ nodes: new Map([['w.1', court]]), entries: new Map([['own:field@1', new TextEncoder().encode(text)]]), tracks, world: () => ({ p: [0, 0, 0] }) }, 1);
+    assert.ok([...tracks.values()].every((t) => t.exchanges === undefined), text);
+  }
+});
