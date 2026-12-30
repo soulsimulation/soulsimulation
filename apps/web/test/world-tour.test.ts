@@ -46,7 +46,12 @@ test('VF5 tour: night prefers lit streets and town views; unsafe moves are repla
   // (one view, open on one side only: from there, again and again, and never many pictures looked at in one go)
   const one=new WorldTour([views[2]],9),side=(q:{position:readonly number[];target:readonly number[]})=>Math.atan2(q.position[2]-q.target[2],q.position[0]-q.target[0]),free=side({position:views[2].p,target:views[2].target})+Math.PI/2;let looked=0,most=0,wall=0;
   for(let t=0;t<900;t+=1){looked=0;const q=one.pose(t,{daylight:1,shows:x=>{looked++;return Math.cos(side(x)-free)>.8;}});most=Math.max(most,looked);if(t>60&&Math.cos(side(q)-free)<.3)wall++;}
-  assert.equal(wall,0);assert.ok(most<=24,`${most} looks in one frame`);
+  assert.equal(wall,0);assert.ok(most<=8,`${most} looks in one frame`);
+  // (at a page's pace: one look a frame while a move stands, the wait short)
+  const all=[0,1,2,3].map(k=>({...views[2],id:'w'+k,p:[k*90,9,32] as const,target:[k*90,2,0] as const})),fair=(x:{position:readonly number[]})=>Math.sin(Math.round(x.position[0]/9)*12.9898+Math.round(x.position[2]/9)*78.233)>-.6;
+  const paced=new WorldTour(all,4);let held=0,longest=0;most=0;
+  for(let t=0;t<400;t+=1/30){looked=0;paced.pose(t,{daylight:1,shows:x=>{looked++;return fair(x);}});if(t>1)most=Math.max(most,looked);const c=paced.current!;assert.ok(fair(c.at(0))&&fair(c.at(1)),'a wall at '+t);held=looked&&t>1?held+1:0;longest=Math.max(longest,held);}
+  assert.equal(most,1);assert.ok(longest<=25,longest+' frames');
   const m=makeMove(views[2],'orbit',20,1);assert.ok(Math.abs(Math.hypot(m.at(0).position[0]-70,m.at(0).position[2]-29)-Math.hypot(13,13))<.01,'orbit keeps its radius');
 });
 
