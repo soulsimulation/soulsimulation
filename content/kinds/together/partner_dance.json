@@ -46,7 +46,7 @@
     "within_mm": 3000,
     "shape": "pairs",
     "apart_mm": 800,
-    "row_mm": 680,
+    "row_mm": 670,
     "facing": "partner"
    },
    "move": "dance_hand_in_hand",

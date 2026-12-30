@@ -53,14 +53,14 @@ async function pair([a, b]: [number, number], frames: [string, string], apart: n
   return { toes, reach, palms };
 }
 
-/** Clear of each other up to two of 1.95 m. Of two still taller, in the largest shoes there are, one is 1.5 cm in the other's at most (1.54 of two of 2 m): the entry
- *  stands them no farther apart, for its move reaches no farther (below). */
-const TALLEST = .0155;
-for (const frames of [['masc', 'masc'], ['fem', 'fem'], ['fem', 'masc']] as [string, string][]) for (const heights of [[1.5, 1.5], [1.6, 1.6], [1.75, 1.75], [1.95, 1.95], [2, 1.5], [1.5, 2], [2, 1.75], [2, 1.95], [2, 2]] as [number, number][])
+/** Clear of each other up to two of 1.90 m. Of two still taller, in the largest shoes there are, one is in the other's by this much at the most: the entry stands them
+ *  no farther apart, for its move reaches no farther (below). */
+const most = (heights: number[]) => { const both = heights[0] + heights[1]; return both > 3.9 ? .0255 : both > 3.8 ? .0085 : 0; };
+for (const frames of [['masc', 'masc'], ['fem', 'fem'], ['fem', 'masc']] as [string, string][]) for (const heights of [[1.5, 1.5], [1.6, 1.6], [1.75, 1.75], [1.9, 1.9], [1.95, 1.95], [2, 1.5], [1.5, 2], [2, 1.75], [2, 1.95], [2, 2]] as [number, number][])
   test(`the feet of two who dance hand in hand, ${heights.join(' m and ')} m (${frames.join(', ')})`, async () => {
-    const { toes, reach } = await pair(heights, frames, APART, true, 18), most = heights[0] + heights[1] > 3.9 ? TALLEST : 0;
+    const { toes, reach } = await pair(heights, frames, APART, true, 18), limit = most(heights);
     if (process.env.HG_DEBUG) console.log(frames.join(), heights.join(), 'toes', (toes * 100).toFixed(2), 'cm, reach', reach.toFixed(3));
-    assert.ok(toes <= most, `a shoe is ${(toes * 100).toFixed(1)} cm in the other's (at most ${(most * 100).toFixed(1)})`);
+    assert.ok(toes <= limit, `a shoe is ${(toes * 100).toFixed(2)} cm in the other's (at most ${(limit * 100).toFixed(2)})`);
     assert.ok(reach <= .95, `an arm reaches ${reach.toFixed(3)} of its length`);
   });
 

@@ -142,6 +142,8 @@ fn i11932_two_across_a_table_dance_beside_it() {
 /// Half of what a deck like the one on Eden's commons takes up (3 m by 2 m), and how high it is, mm.
 const DECK: [i64; 2] = [1_500, 1_000];
 const DECK_Y: i64 = 400;
+/// How far the step along its one side comes out, mm.
+const STEP: i64 = 700;
 
 /// The test world with such a deck at `(x, z)` m, a step along its +z side.
 fn with_deck((x, z): (i64, i64)) -> String {
@@ -159,7 +161,7 @@ fn with_deck((x, z): (i64, i64)) -> String {
         r#"{{"id":"deck","def":"core-platform@1","ref":"core-platform@1","parent":null,"pose":[{x},0,{z},0],
             "world":[{x},0,{z},0],"scale_ppm":1000000,"name":"deck","solids":[],"floors":[{},{}]}}"#,
         floor(DECK_Y, -l, l),
-        floor(DECK_Y / 2, l, l + 700)
+        floor(DECK_Y / 2, l, l + STEP)
     );
     let mut facts = json::parse(&testworld::generate(1, 0).unwrap().text).unwrap();
     for (key, more) in [("kinds", kind), ("things", thing)] {
@@ -199,9 +201,9 @@ fn dances(w: &Seeded, body: Id) -> bool {
     }
 }
 
-/// #12068: the partner dance as it is shipped, on a deck of 3 m by 2 m: two who stand along its edge, across from it
-/// and in its corner are given places on the deck, as far apart as the entry says, and dance there hand in hand. One
-/// who is still on the ground beside it is told so, walks up, and gets its place as well.
+/// #12068: the partner dance as it is shipped, on a deck of 3 m by 2 m: two who stand along its edge, across from it,
+/// in its corner and with one of them on its step are given places on the deck, as far apart as the entry says, and
+/// dance there hand in hand. One who is still on the ground beside it is told so, walks up, and gets its place as well.
 #[test]
 fn i12068_a_partner_dance_at_a_decks_edge_stays_on_the_deck() {
     let d = scratch("dance-on-a-deck");
@@ -230,18 +232,22 @@ fn i12068_a_partner_dance_at_a_decks_edge_stays_on_the_deck() {
         ("along the edge", [[-400, -700], [200, -700]], false),
         ("across from the edge", [[0, -700], [0, -200]], false),
         ("in the corner", [[1_200, -700], [800, -300]], true),
+        ("one a step down", [[0, 750], [0, 1_300]], false),
     ] {
+        // Both begin on the ground, three metres off.
+        for (h, z) in hands.iter_mut().zip([0, 2]) {
+            h.walk_to(w.ground, v3((TABLE.0 - 3) * M, 0, (TABLE.1 + z) * M));
+            assert_eq!(socket_end(&mut h.s).kind, 1, "{what}: on the ground");
+        }
         walk(&mut hands[0], a);
-        if from_below {
-            hands[1].walk_to(w.ground, v3((TABLE.0 - 3) * M, 0, TABLE.1 * M));
-            assert_eq!(socket_end(&mut hands[1].s).kind, 1, "{what}: down again");
-        } else {
+        if !from_below {
             walk(&mut hands[1], b);
         }
         let bodies = [body_of(&w, w.souls[0]), body_of(&w, w.souls[1])];
+        // Under the open ground, as a Soul's client offers it wherever the two stand.
         let got = hands[0].act(
             "activity:offer",
-            deck,
+            w.ground,
             BTreeMap::from([
                 (1, pinned_activity(&w, "eden:partner_dance_activity")),
                 (2, Value::Text(Name::new("eden:one").unwrap())),
@@ -263,7 +269,8 @@ fn i12068_a_partner_dance_at_a_decks_edge_stays_on_the_deck() {
         println!("i12068: {what}: {at:?}");
         for (node, p) in at {
             assert_eq!(node, deck, "{what}: on the deck");
-            let inside = p.x.abs() <= DECK[0] * 1_000 && p.z.abs() <= DECK[1] * 1_000;
+            let inside = p.x.abs() <= DECK[0] * 1_000
+                && (-DECK[1] * 1_000..=(DECK[1] + STEP) * 1_000).contains(&p.z);
             assert!(inside, "{what}: on its boards: {p:?}");
         }
         let apart = sim::spots::flat(at[0].1, at[1].1);
