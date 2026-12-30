@@ -87,10 +87,10 @@ function leversOf(entry: unknown): BodySlot['levers'] | null {
  *  that place and lower down, where a sitter's feet come to (a car's floor, a footrest), else on the floor drawn there (#11278,
  *  `floorUnder`). What is pedalled has its cranks (`pedalsOf`). */
 function feetOf(entry: unknown, at: readonly number[], yawMdeg: number): number | undefined {
-  const e = entry as { points?: Record<string, { role?: unknown; at_mm?: unknown }>; looks?: { shape?: { shapes?: { role?: unknown }[] } } };
+  const e = entry as { points?: Record<string, { role?: unknown; at_mm?: unknown; plays?: unknown }>; looks?: { shape?: { shapes?: { role?: unknown }[] } } };
   if (e.looks?.shape?.shapes?.some?.((s) => s?.role === 'crank')) return undefined;
   const a = yawMdeg / 1000 * Math.PI / 180, on = Object.values(e.points ?? {}).flatMap((p) => {
-    if (p?.role !== 'contact' || !Array.isArray(p.at_mm) || p.at_mm.length !== 3 || !p.at_mm.every(Number.isFinite)) return [];
+    if (p?.role !== 'contact' || p.plays /* a low drum is no footrest */ || !Array.isArray(p.at_mm) || p.at_mm.length !== 3 || !p.at_mm.every(Number.isFinite)) return [];
     const [x, high, z] = [p.at_mm[0] - at[0], p.at_mm[1], p.at_mm[2] - at[2]], ahead = x * Math.sin(a) + z * Math.cos(a), aside = x * Math.cos(a) - z * Math.sin(a);
     return high > 0 && at[1] - high > 200 && ahead > 0 && ahead < 700 && Math.abs(aside) < 250 ? [high] : [];
   });

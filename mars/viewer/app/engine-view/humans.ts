@@ -755,6 +755,7 @@ function neutralWeight(id: string, t: number) { const ph = (hashId(id) % 997) / 
 const handList = (h: Hands): Vec3[] => [h.left, h.right].filter((q): q is Vec3 => !!q);
 export const copyHands = (h?: Hands): Hands => ({ ...(h?.left ? { left: [...h.left] as Vec3 } : {}), ...(h?.right ? { right: [...h.right] as Vec3 } : {}) });
 
+
 /** PERF-EDEN (2026-11-01): the eye, its view and the pose-rate distances (quality-tier.ts bodies). Null: every body is
  *  posed every frame, as before. */
 export type HumanViewer = { eye: THREE.Vector3; frustum: THREE.Frustum; nearM: number; farM: number; /** The body of the Soul the viewer has chosen, which the camera follows. */ followed?: string | null;
@@ -1243,7 +1244,7 @@ export class HumanViews {
     // singing ends, the singing frame eases out (the hand lets go of the mic) instead of snapping to the base posture
     const letGo = v.activity !== 'sing' && v.prevAct === 'sing' && (v.since ?? 9) < SING_LET_GO && !GAIT_ACTS.has(v.activity);
     const fluteRelease=v.activity==='idle'&&v.prevAct==='play-music'&&v.prevInstrument==='flute'&&v.since!==undefined&&v.since<.8;
-    const pianoRelease=v.activity!=='play-piano'&&(v.prevAct==='play-piano'||v.prevAct==='play-music'&&(v.prevInstrument==='piano'||v.prevInstrument==='keyboard'))&&v.since!==undefined&&v.since<PIANO_FADE;
+    const pianoRelease=v.activity!=='play-piano'&&(v.prevAct==='play-piano'||v.prevAct==='play-music'&&(v.prevInstrument==='piano'||v.prevInstrument==='keyboard'||v.playedAt?.[5]))&&v.since!==undefined&&v.since<PIANO_FADE;
     // #5624: a one-off gesture is drawn from the record and the clock only, never from a frame drawn before: its age
     // (`since`, #6912) is the clock less the take's record of its start (`gestureSpan`); a bow's or a point's return to
     // rest over GESTURE_RETURN is the clock less its end (cut where it was interrupted). A take without that record (an
@@ -1478,7 +1479,7 @@ export class HumanViews {
     // reads one of a thing's own books, before it (#11938, at-a-thing.ts `bookOf`): that open book is drawn, from the thing and back into it.
     const brings = v.formPress?.find((p) => p.brings && tSec * 1e6 >= p.brings[0] && tSec * 1e6 < Math.min(p.brings[1], p.cut ?? Infinity));
     const propActivity=brings ? 'read' : act || clipBody || lib.cur ? v.activity : '';
-    const propKind = !hasHands ? act?.flute ? 'flute'
+    const propKind = !hasHands ? act?.flute ? 'flute' : act?.sticks ? 'drumsticks'
       : v.heldEntries?.entries.length===0&&!v.instrument&&propActivity!=='read' ? null : propFor(propActivity,v.propWanted,v.instrument) : null;
     // a thing the body carries (the engine's prop) with no activity posing the hands is in one hand at the carry point,
     // standing or walking (below); a book is carried closed and read open
@@ -2027,6 +2028,12 @@ export class HumanViews {
         const centre=head.addScaledVector(_fwd,.1).addScaledVector(UP,.02).addScaledVector(_right,.24);
         if(L&&R)centre.lerp(V().copy(L).add(R).multiplyScalar(.5),1-act.flute.weight);
         _m.makeBasis(_right,UP,V().copy(_fwd).negate()).setPosition(centre);v.prop.obj.matrixAutoUpdate=false;v.prop.obj.matrix.copy(_m);v.prop.obj.matrixWorldNeedsUpdate=true;v.prop.obj.visible=true;
+      }else if(act?.across&&(wantProp==='guitar'||wantProp==='bass')){
+        // #12041: it is where the thing says, and the hands come to it
+        const at=(g:HandGoal)=>V().copy(h.position).addScaledVector(_fwd,g[0]).addScaledVector(_right,g[1]).addScaledVector(UP,g[2]);
+        placeProp(v.prop.obj,wantProp,at(act.across.neck),at(act.across.body),V().copy(_fwd));v.prop.obj.matrix.scale(V().setScalar(act.across.size));
+      }else if(act?.sticks){ // (in the fist, under the palm)
+        const [l,r]=[L,R].map((p,i)=>p&&act.sticks![i]?p.addScaledVector(UP,-.03):null);placeProp(v.prop.obj,wantProp,l,r,V().copy(_fwd));
       }else placeProp(v.prop.obj, wantProp, namedHand === 'right' ? null : L, namedHand === 'left' ? null : R, V().copy(_fwd));
       // placeProp wrote a world matrix: express it in the holder's frame (the prop is the holder's child)
       v.prop.obj.matrix.premultiply(_inv.copy(h.matrixWorld).invert());

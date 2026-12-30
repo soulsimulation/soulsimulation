@@ -14,12 +14,12 @@ export const kindEntry = (plain: string): Uint8Array | undefined => entries.get(
 export function entrySays(bytes: Uint8Array | undefined): Record<string, any> | undefined {
   try { return bytes && (JSON.parse(new TextDecoder().decode(bytes)) ?? {}); } catch { return {}; }
 }
-export type EntryPoint = { role: string; at: [number, number, number] };
+export type EntryPoint = { role: string; at: [number, number, number]; /** #12041: what a hand of whoever plays the thing does there */ plays?: string };
 /** The points an entry declares, mm in its frame, by name. */
 export function pointsIn(entry: Record<string, any> | undefined): Map<string, EntryPoint> {
   const points = new Map<string, EntryPoint>();
-  for (const [name, p] of Object.entries((entry?.points ?? {}) as Record<string, { role?: string; at_mm?: unknown } | null>)) {
-    if (typeof p?.role === 'string' && Array.isArray(p.at_mm) && p.at_mm.length === 3 && p.at_mm.every(Number.isFinite)) points.set(name, { role: p.role, at: p.at_mm as [number, number, number] });
+  for (const [name, p] of Object.entries((entry?.points ?? {}) as Record<string, { role?: string; at_mm?: unknown; plays?: string } | null>)) {
+    if (typeof p?.role === 'string' && Array.isArray(p.at_mm) && p.at_mm.length === 3 && p.at_mm.every(Number.isFinite)) points.set(name, { role: p.role, at: p.at_mm as [number, number, number], ...(typeof p.plays === 'string' && { plays: p.plays }) });
   }
   return points;
 }
