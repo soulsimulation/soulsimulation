@@ -32,7 +32,7 @@ export function wireHands(parts: CarriedParts, world: WorldState, kinds: Creator
   world.keeps = kinds.keeps = (id) => parts.keeps(id);
   world.removing = (id, after) => edges.removes(id, after); // #8874: a thing's kept copy goes once no removal in the log can apply
   setHandStep((layer, tick, again) => handsNow(parts, world, kinds, layer, bodiesTick(chunks(), tick), again));
-  setFirstStep((layer) => kinds.next(layer, Date.now()));
+  setFirstStep((layer) => { const d = kinds.next(layer, Date.now()); world.leaves(layer, d?.diff.removes ?? []); return d; });
   return (layer: LayerLike | undefined, at: number, now: number, said: readonly unknown[], plans: boolean): readonly unknown[] => {
     const moving = parts.frames(at);
     kinds.borne = world.frames(moving);
