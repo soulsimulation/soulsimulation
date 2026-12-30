@@ -44,6 +44,7 @@ registerMesh({
       const finish = buildingFinish(mat, paint, col(ctx.params.roofColor, '#8a3b2a'), job.seed, groundRealismFor((ctx.model.state as { ground?: { palette?: string } }).ground?.palette), houseWear(ctx.params.wear)); // how it is drawn only: its colours fade by its own `wear` alone (building-buffers.ts)
       const built = emitBuilding(L, takeBuilt(key) ?? buildingBuffers(job), ctx.materials, finish);
       tpl = built.group;
+      if (job.over) tpl.traverse((o) => { if ((o as THREE.Mesh).isMesh) o.userData.partsMixed = true; }); // #12090: its colours are all in (vocab-look.ts)
       for (const group of decalGroups(ctx.params.decals, ctx.baked?.slots, L.yaw)) tpl.children[0].add(group); // XP8 hook: wall decals
       tpl.userData.tris = built!.tris;
       // lane PERF-MATERIALS: the building's ~10 casters cast as one position-only proxy (shadow-proxy.ts); every clone
@@ -134,10 +135,13 @@ function paintOf(ctx: Pick<MeshCtx, 'def' | 'entity' | 'params'>): string {
   const painted = ctx.entity.state?.paint !== undefined && ctx.entity.state.paint !== paintDefault;
   return painted ? col(ctx.entity.state!.paint, '#f1e7d2') : col(ctx.params.wall, col(paintDefault, '#f1e7d2'));
 }
-/** #12090: the colours its creator gave parts of the house by name, or none. */
-function coloursOf(ctx: Partial<Pick<MeshCtx, 'entity'>>): HouseColours | undefined {
-  const parts = recolourOf(ctx.entity?.state?.tint)?.parts, own = HOUSE_PARTS.filter((p) => parts?.[p]);
-  return own.length ? Object.fromEntries(own.map((p) => [p, parts![p]])) : undefined;
+/** #12090: the colours its creator gave parts of the house by name, or none; with them, `over`, what lies on the rest of it: the whole's colour
+ *  (`*`) and those of its storeys and slabs by name, which a part named is not to be mixed with. */
+function coloursOf(ctx: Partial<Pick<MeshCtx, 'entity'>>): Pick<BuildingJob, 'colours' | 'over'> | undefined {
+  const tint = recolourOf(ctx.entity?.state?.tint), own = HOUSE_PARTS.filter((p) => tint?.parts[p]);
+  if (!tint || !own.length) return undefined;
+  const over = { ...(tint.all ? { '*': tint.all } : {}), ...Object.fromEntries(Object.entries(tint.parts).filter(([p]) => /^(?:level|slab)-\d+$/.test(p))) };
+  return { colours: Object.fromEntries(own.map((p) => [p, tint.parts[p]])) as HouseColours, ...(Object.keys(over).length ? { over } : {}) };
 }
 const templateKey = (ctx: Pick<MeshCtx, 'def' | 'entity' | 'params' | 'args'>, paint: string) => { const own = coloursOf(ctx); return `${ctx.def.hash}|${JSON.stringify(ctx.params)}|${paint}|${JSON.stringify(ctx.args)}${own ? `|${JSON.stringify(own)}` : ''}`; };
 
@@ -183,8 +187,8 @@ export function buildingJob(ctx: Pick<MeshCtx, 'def' | 'params' | 'args'> & Part
   const seed = hashStr(`${look}|${JSON.stringify(legacyParams)}|${paint}|${JSON.stringify(legacyArgs)}`);
   // Keep the library's original sill palette at its preset trim (drawBuilding)
   const presetTrim = (ctx.def.params.trim as { default?: unknown } | undefined)?.default ?? '#6b4a2b';
-  const colours = coloursOf(ctx);
-  return { L, params: ctx.params as Record<string, Value>, presetTrim, paint, seed, ...(colours ? { colours } : {}) };
+  // `colours` and `over` only where a part is named
+  return { L, params: ctx.params as Record<string, Value>, presetTrim, paint, seed, ...coloursOf(ctx) };
 }
 function emitBuilding(L: BuildingLayout, made: BuildingBuffers, materials: MeshCtx['materials'], finish: Finish | null): { group: THREE.Group; tris: number } {
   const b = Builder.fromRaw(made.raw); b.finish = finish; // W2b: the building's surface finish (materials only)

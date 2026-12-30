@@ -264,17 +264,19 @@ function paintSubtree(root: THREE.Object3D, look: Look, ctx: MeshCtx) {
     }
     return null;
   };
-  if (look.condition === 'worn') mul.multiply(new THREE.Color(0.86, 0.83, 0.78));
-  if (look.condition === 'damaged') mul.multiply(new THREE.Color(0.64, 0.6, 0.56));
-  if (look.condition === 'construction') mul.multiply(new THREE.Color(0.93, 0.9, 0.86));
+  // `rest`: without its creator's colours, for a house whose builder laid them round the parts named (building-buffers.ts `over`, #12090)
+  const rest = new THREE.Color(look.tint ?? '#ffffff'), both = (red: number, g: number, b: number) => { for (const c of [mul, rest]) c.multiply(new THREE.Color(red, g, b)); };
+  if (look.condition === 'worn') both(0.86, 0.83, 0.78);
+  if (look.condition === 'damaged') both(0.64, 0.6, 0.56);
+  if (look.condition === 'construction') both(0.93, 0.9, 0.86);
   const dh = look.vary ? (r - 0.5) * 0.08 * look.vary : 0, dl = look.vary ? (hashSeed(String(seed) + 'l') - 0.5) * 0.24 * look.vary : 0;
   const glowOff = glowOut(look.state) && !ctx.def.components.light;
   const key = `${mul.getHexString()}|${dh.toFixed(3)}|${dl.toFixed(3)}|${look.condition}|${glowOff}`;
   if (key === `ffffff|0.000|0.000|new|false` && !partNames.length) return;
   root.traverse((o) => {
     const mesh = o as THREE.Mesh; if (!mesh.isMesh || mesh.name === 'asset frame hook' || mesh.userData.shadowProxy) return;   // (a shadow proxy draws no colour)
-    const part = partNames.length ? partOf(mesh) : null, own = part ? mul.clone().multiply(new THREE.Color(part)) : mul;
-    const meshKey = part ? `${key}|${own.getHexString()}` : key;
+    const mixed = mesh.userData.partsMixed === true, part = partNames.length && !mixed ? partOf(mesh) : null, own = mixed ? rest : part ? mul.clone().multiply(new THREE.Color(part)) : mul;
+    const meshKey = mixed ? key.replace(/^[^|]*/, rest.getHexString()) : part ? `${key}|${own.getHexString()}` : key;
     if (mesh.userData.vocabPainted === meshKey || meshKey === `ffffff|0.000|0.000|new|false`) return;
     const edit = (m: THREE.MeshStandardMaterial) => {
       if (m.color) { m.color.multiply(own); if (dh || dl) m.color.offsetHSL(dh, 0, dl); }

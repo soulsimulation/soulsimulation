@@ -29,17 +29,34 @@ const ROOM_PAINT: Record<string, string> = { kitchen: '#f3e6c4', bath: '#dfe9ea'
 const FLOOR_FINISH: Record<string, string> = { kitchen: '#c79e7a', bath: '#d9dcd6', shop: '#b88d60', barn: '#a08060', loft: '#b08b5a', greenhouse: '#9e968a', entrance: '#b9b3a6', nave: '#c8bfae', pavilion: '#a77c52', reading: '#b49c7c', stacks: '#b49c7c', cafe: '#9f7e5e' };
 
 /** Lane W1: everything a building's geometry depends on, as plain data (it crosses to building.worker.ts). */
-export type BuildingJob = { L: BuildingLayout; params: Record<string, Value>; presetTrim: unknown; paint: string; seed: number; /** #12090: the parts its creator gave a colour of their own (`HOUSE_PARTS`); none: not there at all. */ colours?: HouseColours };
+export type BuildingJob = { L: BuildingLayout; params: Record<string, Value>; presetTrim: unknown; paint: string; seed: number; /** #12090: the parts its creator gave a colour of their own (`HOUSE_PARTS`); none: not there at all. */ colours?: HouseColours;
+  /** Beside `colours` alone: what is laid over the rest of the house (`*`), or over a storey, the roof's group or a slab by its name. */ over?: Record<string, string> };
 /** #12090: what of a house takes a colour by name, each exactly that colour and nothing else of it. All else stays as it was drawn.
  *  Its doors are things of their own. */
 export const HOUSE_PARTS = ['outer-walls', 'inner-walls', 'floor', 'roof', 'trim', 'shutters', 'base'] as const;
 export type HouseColours = { [part in typeof HOUSE_PARTS[number]]?: string };
 export type BuildingBuffers = { raw: RawSoup[]; tris: number; anchors: [number, number, number][] };
+/** #12090: `job.over` on every vertex but those of a part named: they are the ones that change when only the named colours do. */
+function layOver(raw: RawSoup[], job: BuildingJob, drawn: Builder) {
+  const shift = (c: string) => '#' + (parseInt(c.slice(1), 16) ^ 0x808080).toString(16).padStart(6, '0');
+  const other = Object.fromEntries(Object.entries(job.colours!).map(([k, c]) => [k, shift(c)])) as HouseColours;
+  let b = drawn;
+  for (const detail of [2, 1, 0]) { b = drawBuilding(job.L, job.params, job.presetTrim, job.paint, job.seed, detail, other); if (b.tris() <= 6000 || detail === 0) break; }
+  const as = b.raw();
+  for (const [i, { k: key, c }] of raw.entries()) {
+    const over = ['*', key.split('|')[0]].flatMap((g) => (job.over![g] ? [new THREE.Color(job.over![g])] : []));
+    if (!over.length) continue;
+    const d = as[i].c;
+    for (let k = 0; k < c.length; k += 3) if (c[k] === d[k] && c[k + 1] === d[k + 1] && c[k + 2] === d[k + 2]) for (const o of over) { c[k] *= o.r; c[k + 1] *= o.g; c[k + 2] *= o.b; }
+  }
+}
 /** The geometry half of a building: the finest detail level within 6000 triangles. Pure; runs here or in a worker. */
 export function buildingBuffers(job: BuildingJob): BuildingBuffers {
   let b: Builder | null = null;
   for (const detail of [2, 1, 0]) { b = drawBuilding(job.L, job.params, job.presetTrim, job.paint, job.seed, detail, job.colours); if (b.tris() <= 6000 || detail === 0) break; }
-  return { raw: b!.raw(), tris: b!.tris(), anchors: b!.anchors };
+  const raw = b!.raw();
+  if (job.over && job.colours) layOver(raw, job, b!);
+  return { raw, tris: b!.tris(), anchors: b!.anchors };
 }
 function drawBuilding(L: BuildingLayout, p: Record<string, Value>, presetTrim: unknown, wall: string, seed: number, detail: number, own: HouseColours = {}): Builder {
   const b = new Builder(), r = rng(seed);
