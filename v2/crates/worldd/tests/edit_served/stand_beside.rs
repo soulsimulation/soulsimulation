@@ -24,7 +24,7 @@ fn i12027_nobody_comes_to_stand_in_one_who_lay_down() {
 /// Whoever lay, walked off and came back to the same spot stands there: another comes as near as to anybody who stands.
 #[test]
 fn i12027_who_got_up_and_came_back_lies_there_no_more() {
-    let (w, socket) = lawn_of_two("upagain");
+    let (w, socket) = lawn_of("upagain", 2);
     let s = serve_with(&w, &socket, None);
     s.line("listening ", 120);
     let mut hands: Vec<Hand> = w.souls.iter().map(|s| Hand::new(&socket, &w, *s)).collect();
@@ -59,7 +59,7 @@ fn i12027_who_got_up_and_came_back_lies_there_no_more() {
 }
 
 /// The test world with the shipped body and two Souls by its lawn, and the socket to serve it at.
-pub(super) fn lawn_of_two(tag: &str) -> (Seeded, PathBuf) {
+pub(super) fn lawn_of(tag: &str, souls: usize) -> (Seeded, PathBuf) {
     let d = scratch(tag);
     let entries = d.join("entries");
     std::fs::create_dir_all(&entries).unwrap();
@@ -70,13 +70,13 @@ pub(super) fn lawn_of_two(tag: &str) -> (Seeded, PathBuf) {
     )
     .unwrap();
     let text = testworld::generate(1, 0).unwrap().text;
-    let w = seed_entries(&d, &text, 2, (-40, 30), Some(&entries));
+    let w = seed_entries(&d, &text, souls, (-40, 30), Some(&entries));
     (w, d.join("s"))
 }
 
 /// `verb` is what they do, who lie from `ends[0]` to `ends[1]` mm along the way they face.
 fn beside_one_who(tag: &str, verb: &str, [from, till]: [i64; 2]) {
-    let (w, socket) = lawn_of_two(tag);
+    let (w, socket) = lawn_of(tag, 2);
     let s = serve_with(&w, &socket, None);
     s.line("listening ", 120);
     let mut hands: Vec<Hand> = w.souls.iter().map(|s| Hand::new(&socket, &w, *s)).collect();
