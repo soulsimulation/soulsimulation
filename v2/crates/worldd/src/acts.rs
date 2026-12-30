@@ -4626,6 +4626,7 @@ struct Tie {
 
 mod free_ground;
 mod leads;
+pub mod made_anew;
 mod membership;
 mod ways;
 
@@ -10596,6 +10597,17 @@ impl Acts {
         });
     }
 
+    /// The name a timer of `form` has on `node`: the form's, in the namespace of the node's kind; none where the node's entry
+    /// has no such form.
+    fn timer_named(&self, tree: &Tree, node: Id, form: &str) -> Option<Name> {
+        let n = tree.handle(node).and_then(|h| tree.node(h))?;
+        let e = entry_as_written(&self.kinds, tree, &n)?;
+        e.get("forms").and_then(|fs| fs.get(form))?;
+        let kind = e.get("kind").and_then(Json::str);
+        let ns = kind.and_then(|k| k.split_once(':'));
+        Name::new(&format!("{}:{form}", ns.map_or("souls", |(ns, _)| ns)))
+    }
+
     /// The forms' timers the tree holds (#3991): each pending timer whose node's entry has the form it names goes on
     /// the due list, as [`Acts::out`] puts one there when it is written. The tree carries them over a restart (a
     /// deploy, a sleeping world woken, effects.md rule 15) and the due list did not, so a timer pending then never fired
@@ -10606,22 +10618,10 @@ impl Acts {
             if self.timers.contains_key(id) {
                 continue;
             }
-            let Some((ns, form)) = t.name.as_str().split_once(':') else {
+            let Some((_, form)) = t.name.as_str().split_once(':') else {
                 continue;
             };
-            let named = tree
-                .handle(t.node)
-                .and_then(|h| tree.node(h))
-                .and_then(|n| entry_in(&self.kinds, tree, &n))
-                .is_some_and(|e| {
-                    let kind = e
-                        .get("kind")
-                        .and_then(Json::str)
-                        .and_then(|k| k.split_once(':'));
-                    kind.map_or("souls", |(k, _)| k) == ns
-                        && e.get("forms").and_then(|fs| fs.get(form)).is_some()
-                });
-            if !named {
+            if self.timer_named(tree, t.node, form).as_ref() != Some(&t.name) {
                 continue;
             }
             let timer = Timer {
