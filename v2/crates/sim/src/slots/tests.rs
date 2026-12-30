@@ -2984,7 +2984,7 @@ fn i12107_a_lift_is_boarded_on_the_floor_one_is_on() {
         let is = [0, 14].map(|s| w.slots.at_stop(w.chair, slot, Some(at), s * 1_000_000));
         assert_eq!(is, there, "asked from {at:?}");
         let p = w.slots.place_by(w.chair, slot, Some(at)).expect("a place");
-        assert_eq!(p.stand().expect("a stand point"), at);
+        assert_eq!(p.walk_end().expect("a stand point"), at);
     }
 }
 
