@@ -1657,13 +1657,17 @@ fn a_room_is_entered_where_a_body_can_stand_in_it_at_all() {
     assert!(inside(p.at) && !p.behind, "{p:?}");
     let p = one(&[]);
     assert!(!inside(p.at) && p.behind, "no arrival: {p:?}");
-    // The strip takes two; the third is told that no place is free, and does not stop in the doorway.
-    let all = sent(&[mouth, east], 3);
-    let at_the_end = |p: &Granted| inside(p.at) && p.at.x > 0 && !p.behind;
-    let two = all.iter().flatten().filter(|p| at_the_end(p)).count();
-    assert_eq!(two, 2, "{all:?}");
-    let told: Vec<_> = all.iter().filter_map(|a| a.as_ref().err()).collect();
-    assert_eq!(told, [&"spot-none-free"], "{all:?}");
+    // The strip, 0.6 m long, takes one, and one of 1.4 m two, a body's room apart. Whoever finds no room there is told that
+    // no place is free, and does not stop in the doorway.
+    let long = [3_450_000, -700_000, 3_550_000, 700_000];
+    for (strip, takes) in [(east, 1), (long, 2)] {
+        let all = sent(&[mouth, strip], 3);
+        let at_the_end = |p: &Granted| inside(p.at) && p.at.x > 0 && !p.behind;
+        let in_it = all.iter().flatten().filter(|p| at_the_end(p)).count();
+        assert_eq!(in_it, takes, "{all:?}");
+        let told: Vec<_> = all.iter().filter_map(|a| a.as_ref().err()).collect();
+        assert_eq!(told, vec![&"spot-none-free"; 3 - takes], "{all:?}");
+    }
 }
 
 /// world-memory-growth: Souls walking about for ten minutes of world time keep only the tables of the last minute and
