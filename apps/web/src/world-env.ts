@@ -322,8 +322,8 @@ export class GodWorldLiving {
   private layer: LayerLike;
   private renderer?: THREE.WebGLRenderer;
   /** Look pass: pool radius scale and pool brightness at night (1, 1 = the 3.2 look). */
-  private pools: { radius: number; gain: number };
-  constructor(layer: LayerLike, renderer?: THREE.WebGLRenderer, pools: { radius: number; gain: number } = { radius: 1, gain: 1 }) {
+  private pools: { radius: number; gain: number; smallLamps?: boolean };
+  constructor(layer: LayerLike, renderer?: THREE.WebGLRenderer, pools: { radius: number; gain: number; smallLamps?: boolean } = { radius: 1, gain: 1 }) {
     this.layer = layer; this.renderer = renderer; this.pools = pools;
     this.group.name = 'god-world lights (presentation)'; this.group.userData.cameraTransparent = true;
   }
@@ -447,13 +447,15 @@ export class GodWorldLiving {
     // (atmosphere/halos.ts) none takes a street lamp's
     type Lit = ModelLike['entities'] extends Map<string, infer E> ? E : never;
     const large: [Lit, ReturnType<ModelLike['resolvedDef']>][] = [], small: typeof large = [], inHand = new Set<string>();
-    for (const e of candidates) { const def = m.resolvedDef(e.def); (def && lampLights(def) ? small : large).push([e, def]); }
-    for (const { e, def } of this.layer.heldLamps?.() ?? []) { inHand.add(e.id); small.push([e, def as (typeof large)[number][1]]); }
+    // (`smallLamps` false, a phone: they light nothing, as before; their layer would take 12.6 MB of the card's memory)
+    const lampOf = (def: (typeof large)[number][1]) => def && this.pools.smallLamps !== false ? lampLights(def) : null;
+    for (const e of candidates) { const def = m.resolvedDef(e.def); (lampOf(def) ? small : large).push([e, def]); }
+    if (this.pools.smallLamps !== false) for (const { e, def } of this.layer.heldLamps?.() ?? []) { inHand.add(e.id); small.push([e, def as (typeof large)[number][1]]); }
     this.floorUntil = performance.now() + FLOOR_BUDGET_MS;
     const few: NightSource[] = [], over: NightSource[] = [], below: NightSource[] = [], scan = () => { for (const [e, def] of large.concat(small)) {
       if (!lightOn(e.state)) continue; // switched off, or a fire or candle put out
       if (waiting) visited.add(e.id);
-      const components = def?.components, lamp = def && lampLights(def), lights: readonly AuthoredLight[] = lamp ? lampLit(def, lamp, e.state) ? lamp.lights : [] : defLights(components);
+      const components = def?.components, lamp = lampOf(def), lights: readonly AuthoredLight[] = def && lamp ? lampLit(def, lamp, e.state) ? lamp.lights : [] : defLights(components);
       // W2: any lighthouse sweeps its beams at night from its lantern room (near the top of its box)
       if (def?.tags?.includes('lighthouse')) { const p = m.worldPose(e), h = (def.size?.box?.[1] ?? 16) * (p.s ?? 1); beacons.push([p.x, p.y + h * 0.83, p.z]); }
       const moving=inHand.has(e.id)||def?.tags?.includes('recorded-item')===true;

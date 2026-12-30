@@ -48,7 +48,7 @@ const world = (things: { def: object; pose?: object; id?: string; in?: object }[
   const entities = new Map(things.map((t, i) => { const def = `${t.id ?? 'lamp'}-${i}`; defs.set(def, t.def); poses.set(`e${i}`, t.pose ?? {}); return [`e${i}`, { id: `e${i}`, def, ...(t.in ? { in: t.in } : {}) }]; }));
   const model = { entities, state: {}, constants: { extent: 100 }, ground: () => ({ extent: [-100, -100, 100, 100] }), resolvedDef: (d: string) => defs.get(d), worldPose: (e: { id: string }) => ({ x: 0, y: 0, z: 0, yaw: 0, s: 1, ...poses.get(e.id) }) };
   const living = new GodWorldLiving({ active: true, seq: 1, group: new THREE.Group(), model, groundAt: (x: number, z: number) => { asked++; return groundAt(x, z); } } as never), l = living as unknown as { sourcePools: Pool[]; sourceHalos: unknown[]; roofBases(): number[] | null };
-  living.update(1000, daylight); const n = asked;
+  const clock = performance.now; performance.now = () => 0; try { living.update(1000, daylight); } finally { performance.now = clock; } const n = asked; // the scan's 3 ms for floors never run out on a busy machine
   return { found: l.sourcePools, marks: () => l.sourceHalos.length, bases: () => l.roofBases(), asked: n, night: () => { asked = 0; living.update(1100, 0); return asked; } };
 };
 const lamp = { components: { light: { range: 8 } } }, strand = { size: { box: [7, 0.4, 0.2] } };
