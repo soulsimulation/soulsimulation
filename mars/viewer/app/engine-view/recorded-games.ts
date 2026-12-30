@@ -1,4 +1,5 @@
 import type {SampledEntity} from '../../engine/take/replay.ts';
+import {FEET_ON} from './foot-points.ts';
 import {crankTurn,drawnWays,goneAt} from './way-gone.ts';
 import {STEERING_HANDS,type Round} from './round-thing.ts';
 import {juggleBalls,juggleHand,type JuggleV1} from '../../engine/items/juggle-pattern.ts';
@@ -51,8 +52,6 @@ export function steeringHands(state:Readonly<Record<string,unknown>>,timeUs:numb
  const [left,far]=Array.isArray(s.rounds)?[round(s.rounds[0]),round(s.rounds[1])]:[null,null];
  return {hands:{left:left?.at??at(-1),right:far?.at??at(1)},carryWeight:k*k*(3-2*k),...(left||far?{rounds:{left,right:far}}:{})};
 }
-/** How long a foot takes to its pedal, and off it, s. */
-const FEET_ON=.4;
 /** #10414: the two foot targets (world m) of a body that pedals a thing: the points of its pedals the world's entry declares
  *  (`pedals`, each as `steersBy` has its grip, and where the thing's own middle is: how far ahead, how far to the right),
  *  carried round by the turn its cranks are drawn with where the thing now is. A pedal stays level: its top is over its axle

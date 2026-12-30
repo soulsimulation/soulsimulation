@@ -11,8 +11,8 @@ import { RecordedGaitContinuity } from '../../../mars/viewer/app/engine-view/rec
 import type { Take } from '../../../mars/viewer/engine/take/types.ts';
 import { HumanoidKit } from '../src/humanoid/compose.ts';
 import { V2Bridge } from '../src/v2-engine/bridge.ts';
-import { bodySlotsOf, placeTimes, seededLooksReady } from '../src/v2-engine/take-bodies.ts';
-import { waysDown } from '../src/v2-engine/take-slopes.ts';
+import { bodySlotsOf, seededLooksReady } from '../src/v2-engine/take-bodies.ts';
+import { feetTimes, seated, waysDown } from '../../../mars/viewer/app/engine-view/foot-points.ts';
 import { TICK_US } from '../src/v2-engine/takes.ts';
 
 const Q = 2 ** 30, T0 = 1_000_000_000_000, PART = 500_000, SIT = 2, THERE = 2.6, GOES = 3.2;
@@ -83,5 +83,11 @@ test('only a place that a form goes on from, seated and down, slopes away', () =
   for (const kind of ['exercise/exercise_chair', 'seating/chair', 'seating/sofa', 'vehicles/bicycle']) assert.ok(Object.values(down(kind)).every((x) => x === undefined), kind);
 });
 test('one twice as large goes on to a place twice as far down, and a leg is as long as before', () => {
-  const [one] = waysDown(slide, bodySlotsOf(slide)); assert.deepEqual(placeTimes(one, 2).down, [one.down![0], one.down![1], 660, -3280]);
+  const [{ down }] = waysDown(slide, bodySlotsOf(slide)), [once, twice] = [1, 2].map((k) => seated({ height: 1640 * k } as { height: number; pedals?: { at: number[][]; floor?: number } } as never, 1200, down, k, 1640 * k) as { height: number; pedals: { at: number[][]; floor: number } });
+  assert.deepEqual([once.height, twice.height, once.pedals.floor, twice.pedals.floor], [330, 660, 0, 0]);
+  for (const s of [once, twice]) assert.deepEqual(s.pedals.at.map(([ahead, up]) => [ahead, up - s.height / 1000].map((v) => Math.round(v * 1000))), [[816, -458], [816, -458]]);
+});
+test('who is stopped on the way down keeps the feet on the slope', () => {
+  const at: [[number, number, number], [number, number, number]] = [[.8, 0, -.1], [.8, 0, .1]], down = { kind: 'sit', start: 5e6, contact: 7e6, land: 7.6e6 }, when = (m: object, t: number) => { const f = feetTimes({ at }, m as typeof down, t * 1e6)!; return [f.since, f.until]; };
+  assert.deepEqual(when(down, 6), [0, 6.6e6]); assert.deepEqual(when({ ...down, cut: 6e6 }, 6.1), [0, undefined]); assert.deepEqual(when({ ...down, kind: 'rise' }, 6), [0, 5e6]);
 });
