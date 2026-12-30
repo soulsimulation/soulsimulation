@@ -73,7 +73,7 @@ test('nobody answers: each read of the card ends after five seconds, and the lin
   let up = false;
   const p = await visitorsPage(() => up ? says('Mending the nets') : null, undefined, true);
   try {
-    assert.deepEqual([p.asked.length, p.others.toSorted(), p.open()], [1, ['/__sim/worlds.json', '/w/eden/v1/world/visitors'], 3]);
+    assert.deepEqual([p.asked.length, [...p.others].sort(), p.open()], [1, ['/__sim/worlds.json', '/w/eden/v1/world/visitors'], 3]);
     await p.tick(ANSWER_MS - 1); assert.equal(p.open(), 3);
     await p.tick(1); assert.equal(p.open(), 0, 'none is left open');
     up = true; await p.tick(LINE_MS);
