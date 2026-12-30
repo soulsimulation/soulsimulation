@@ -12,6 +12,7 @@
  *
  *  Here is what every page knows of it: the question shaders ask, and when the map is wanted. The map itself is ./still-maps.ts. */
 import * as THREE from 'three';
+import { loadAlone } from '../../quietly.ts';
 import { stillMap } from '../SunShadowCache.ts';
 import { lookWarn } from './material-hooks.ts';
 import { lookProbe, type LookFrame, type LookFrameContext } from './registry.ts';
@@ -36,7 +37,7 @@ export function tellSunAt({ sun, baked }: { sun: THREE.DirectionalLight; baked: 
 
 /** The map's width in texels. */
 export const STILL_WIDE = 3840;
-export function stillSun(load = () => import('./still-maps.ts')): LookFrame {
+export function stillSun(load = () => loadAlone(() => import('./still-maps.ts'))): LookFrame {
   let still: StillSun | null = null, code: Awaited<ReturnType<typeof load>> | null = null, asked = false;
   const stop = () => { still?.dispose(); still = null; };
   return {

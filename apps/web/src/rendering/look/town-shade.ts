@@ -2,6 +2,7 @@
  *  drawn after the first visit's card, by code that comes then (./town-sun.ts); until there is one, nothing is different. */
 import * as THREE from 'three';
 import { cardGone } from '../../arrival-marks.ts';
+import { loadAlone } from '../../quietly.ts';
 import { insertShaderText, lookWarn } from './material-hooks.ts';
 import { lookProbe, type LookFrame, type LookFrameContext, type LookPatch } from './registry.ts';
 import type { TownSun } from './town-sun.ts';
@@ -62,7 +63,7 @@ export const townShadePatch: LookPatch = {
     && insertShaderText(shader, 'fragmentShader', '#include <shadowmap_pars_fragment>', GLSL),
 };
 
-export function townSun(load = () => import('./town-sun.ts')): LookFrame {
+export function townSun(load = () => loadAlone(() => import('./town-sun.ts'))): LookFrame {
   let town: TownSun | null = null, code: Awaited<ReturnType<typeof load>> | null = null, asked = false;
   const { uTown } = townUniforms, stop = () => { town?.dispose(); town = null; uTown.value.set(0, 1, 1, 0.2); townUniforms.tTown.value = null; };
   return {
