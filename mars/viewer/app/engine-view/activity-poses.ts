@@ -71,7 +71,9 @@ export type FormPress = { hand: 'left' | 'right'; start: number; contact: number
   /** #11213: the hand goes along with that point of whoever is in a hanging place, as far as the arm goes. */
   along?: Alongside;
   /** #11060: a creator's own movement: the hand rests on the point until `second`, and there is no press without a point. */
-  rests?: boolean };
+  rests?: boolean;
+  /** #11938: from when to when, world µs, the hand has one of the thing's own books in it, on its way out of the thing or back into it. */
+  brings?: readonly [number, number] };
 export function formPresses(value: unknown): readonly FormPress[] | undefined {
   if (!Array.isArray(value)) return undefined;
   const valid = value.filter((p): p is FormPress => !!p && (p.hand === 'left' || p.hand === 'right') && [p.start,p.contact,p.end,p.cut ?? p.end].every(Number.isFinite) && p.start < p.contact && p.contact < p.end && (p.second === undefined || Number.isFinite(p.second) && p.contact < p.second && p.second < p.end) && (p.cut === undefined || p.cut >= p.start && p.cut <= p.end));
