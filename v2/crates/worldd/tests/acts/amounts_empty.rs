@@ -1085,18 +1085,26 @@ fn i11558_an_empty_cup_names_no_act_where_a_rule_may_say_no() {
     assert_eq!(free.ends(), ["take: yes", "sip: field_differs"]);
     assert!(free.why.contains("next: pour on "), "{}", free.why);
     free.world.stop();
-    let ruled = drinks_empty(own(Some(super::own_rule::never().as_slice())));
-    assert_eq!(ruled.ends(), ["take: rule-said-no", "sip: field_differs"]);
+    // It lets the cup be taken, and is against all else.
+    let ruled = drinks_empty(own(Some(super::own_rule::says_back(3).as_slice())));
+    assert_eq!(ruled.ends(), ["take: yes", "sip: field_differs"]);
     assert_eq!(ruled.why, "its water is 0; it must be at least 50");
     ruled.world.stop();
 }
 
-/// #11558: a world with no rule writes the same, whether or not its server runs rules.
+/// #11558: a world with no rule writes the same, whether or not its server runs rules. Its events are held by their names:
+/// they carry the clock's time at which each of the two worlds ran.
 #[test]
 fn i11558_a_world_without_a_rule_writes_the_same_on_a_server_that_runs_them() {
     let [plain, runs] = [None, Some(super::own_rule::kept("none", None))].map(|addons| {
         let r = drinks_empty(addons);
-        let wrote = logged(&r.store);
+        let wrote: Vec<_> = (logged(&r.store).into_iter())
+            .map(|e| {
+                let events = e.events.iter().flatten();
+                let names: Vec<_> = events.map(|e| e.name.as_str().to_owned()).collect();
+                (e.envelope, e.body, names)
+            })
+            .collect();
         r.world.stop();
         wrote
     });
