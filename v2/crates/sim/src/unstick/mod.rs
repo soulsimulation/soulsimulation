@@ -969,6 +969,12 @@ pub trait Unstick: World {
     fn seen_from(&self, from: Id, p: Vec3, to: Id) -> Option<Vec3> {
         (from == to).then_some(p)
     }
+    /// Whether the two ends of `link` lie level: one apart in height by no more than a body steps over
+    /// ([`crate::ground::STEP`]). Not where that is not known.
+    fn level(&self, link: Id) -> bool {
+        let _ = link;
+        false
+    }
     /// The nearest legal point on `node` to `at` (µm): `at` itself when it is legal.
     fn nearest(&self, node: Id, at: Vec3) -> Option<Vec3>;
     /// [`Unstick::nearest`] for `body` by its own size class's ground (#7129: a medium body walked out to a point
@@ -1528,13 +1534,20 @@ impl Ladder {
         if runner.controller.carrying(who).is_some() {
             return runner.controller.lands_at(who);
         }
-        let waits = waiting(runner.fields.get(&who)).map(|(l, _)| l);
+        town.far_end(self.link_at(runner, who, p)?, node, p)
+    }
+
+    /// The link `who`, at `p`, is carried along, waits for or has come up to.
+    fn link_at(&self, runner: &Runner, who: Id, p: Vec3) -> Option<Id> {
+        let waits = || waiting(runner.fields.get(&who)).map(|(l, _)| l);
         let at_link = || {
             let (_, leg) = self.leg(who)?;
             leg.link
                 .filter(|_| len(p, leg.to) <= skills::route::NEAR_LINK)
         };
-        town.far_end(waits.or_else(at_link)?, node, p)
+        (runner.controller.carrying(who))
+            .or_else(waits)
+            .or_else(at_link)
     }
 
     /// Where `body`'s walk goes on floor `floor` once it is off the link that ends there at `end`: it as it will stand
@@ -2662,11 +2675,15 @@ impl Ladder {
                     .insert(F_SHOULDER, Value::Array(past));
                 self.record(now, who, order, Rung::Shoulder);
             }
-            // At a link it asks again at the shoulder turn: who stands beyond it was not in its way yet when it asked on
-            // this side (#11875), and nobody squeezes past one there.
-            let turns = idle >= SHOULDER && was < 3;
+            // Beyond a link whose two ends lie level, who stands there clears the walker's way on too. Beyond one that
+            // climbs it steps off the end alone: sent on sooner, two who pass meet where a flight ends, nearer to each
+            // other than along it (#8772).
+            let level = (self.link_at(runner, who, p)).is_some_and(|l| town.level(l));
+            // At such a link it asks again at the shoulder turn: who stands beyond it was not in its way yet when it
+            // asked on this side (#11875), and nobody squeezes past one there.
+            let turns = level && idle >= SHOULDER && was < 3;
             let asks = (MAKE_WAY..SHOULDER).contains(&idle) && was < 2;
-            let soon = self.served && (REROUTE..SHOULDER).contains(&idle);
+            let soon = level && self.served && (REROUTE..SHOULDER).contains(&idle);
             let far = (asks || turns || soon)
                 .then(|| self.beyond(runner, town, who, (node_of(&body), p)))
                 .flatten();
@@ -2684,7 +2701,8 @@ impl Ladder {
                     at: (node, p),
                     line: (p, leg.to),
                     far,
-                    on: far.map_or(Vec::new(), |far| self.way_on(town, &body, far)),
+                    on: (far.filter(|_| level))
+                        .map_or(Vec::new(), |far| self.way_on(town, &body, far)),
                 };
                 for (s, step) in self.make_way(runner, town, way, &mut once) {
                     self.record(now, who, order, Rung::MakeWay { to: s });
