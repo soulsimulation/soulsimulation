@@ -43,6 +43,10 @@ test('VF5 tour: night prefers lit streets and town views; unsafe moves are repla
   const walls=new WorldTour(views,9),bad=(q:{position:readonly number[];target:readonly number[]})=>q.position[0]>q.target[0]+2;let seen=0,starts=0,was='';for(let t=0;t<600;t+=1){const q=walls.pose(t,{daylight:1,shows:x=>!bad(x)});if(q.id!==was){starts++;if(bad(q))seen++;was=q.id;}}assert.ok(starts>20&&seen<=starts*.1,`${seen} of ${starts} begin before a wall`);
   // (every side of one view a wall: the others are shown, that one never)
   const shut=new WorldTour(views,9);for(let t=0;t<900;t+=1){const q=shut.pose(t,{daylight:1,shows:x=>Math.hypot(x.target[0]-views[2].target[0],x.target[2]-views[2].target[2])>12});assert.ok(!q.id.endsWith(views[2].id),`${t}: ${q.id}`);}
+  // (one view, open on one side only: from there, again and again, and never many pictures looked at in one go)
+  const one=new WorldTour([views[2]],9),side=(q:{position:readonly number[];target:readonly number[]})=>Math.atan2(q.position[2]-q.target[2],q.position[0]-q.target[0]),free=side({position:views[2].p,target:views[2].target})+Math.PI/2;let looked=0,most=0,wall=0;
+  for(let t=0;t<900;t+=1){looked=0;const q=one.pose(t,{daylight:1,shows:x=>{looked++;return Math.cos(side(x)-free)>.8;}});most=Math.max(most,looked);if(t>60&&Math.cos(side(q)-free)<.3)wall++;}
+  assert.equal(wall,0);assert.ok(most<=24,`${most} looks in one frame`);
   const m=makeMove(views[2],'orbit',20,1);assert.ok(Math.abs(Math.hypot(m.at(0).position[0]-70,m.at(0).position[2]-29)-Math.hypot(13,13))<.01,'orbit keeps its radius');
 });
 
