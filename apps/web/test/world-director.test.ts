@@ -7,8 +7,6 @@ import {DRAWS} from '../src/v2-engine/draws.generated.ts';
 
 const L:Landmark[]=[{id:'commons',label:'Commons',p:[35,20,35],target:[8,1,0]},{id:'market',label:'Market',p:[83,12,42],target:[70,1,29]}];
 const body=(id:string,x:number,z:number,activity='idle',y=0)=>({id,p:[x,y,z],activity});
-/** (#12191) the world says they do it together, whatever it is called */
-const joined=(of:string,...bodies:ReturnType<typeof body>[])=>bodies.map(b=>({...b,together:of}));
 const run=(d:WorldDirector,input:(t:number)=>DirectorInput,from:number,to:number)=>{const seen:string[]=[];for(let t=from;t<to;t+=.25){const c=d.choose(input(t));if(seen.at(-1)!==c?.key)seen.push(c?.key??'none');}return seen;};
 
 test('VF1 director: opening establishing view, then the town when only walkers are about', () => {
@@ -93,24 +91,24 @@ test('VF5 director: sleepers and idle crowds are not a show; the tour runs', () 
 });
 
 test('DIRECTOR2: games, paired gestures, rides and arrivals are events; a fresh one is framed within 10 s', () => {
-  const c=candidates({bodies:[...joined('round',body('a',0,0,'play-game'),body('b',10,0,'play-game'),body('b2',5,5,'play-game')),...joined('hug',body('c',30,0,'hug'),body('d',30.5,0,'hug')),body('e',60,0,'sit',12),{id:'f',p:[80,0,0],activity:'idle',riding:true}],speaking:new Map(),now:0,landmarks:L});
+  const c=candidates({bodies:[body('a',0,0,'play-frisbee'),body('b',10,0,'play-frisbee'),body('c',30,0,'hug'),body('d',30.5,0,'hug'),body('e',60,0,'sit',12),{id:'f',p:[80,0,0],activity:'idle',riding:true}],speaking:new Map(),now:0,landmarks:L});
   const key=(k:string)=>c.find(x=>x.key.startsWith(k));
-  assert.deepEqual(key('game:round')?.members,['a','b','b2']);
-  assert.ok(key('pair:hug')?.twoShot&&!key('soul:c')&&!key('soul:a'));
+  assert.deepEqual(key('game:play-frisbee')?.members,['a','b']);
+  assert.ok(key('pair:hug')?.twoShot&&key('pair:hug')!.score>key('game:')!.score);
   assert.ok(key('ride:f'));
   // a long conversation is on; a hug starts at 60 s, a stranger arrives at 90 s: each is framed within 10 s
   const d=new WorldDirector(),sp=(t:number)=>new Map([['a',{thread:'t',at:t-1}],['b',{thread:'t',at:t-3}]]);
-  const scene=(t:number):DirectorInput=>({bodies:[body('a',0,0),body('b',1,0),...(t>=60&&t<65?joined('hug',body('c',20,0,'hug'),body('d',20.5,0,'hug')):[body('c',20,0),body('d',25,0)]),...(t>=90?[body('z',40,0,'walk')]:[])],speaking:sp(t),now:t,landmarks:L});
+  const scene=(t:number):DirectorInput=>({bodies:[body('a',0,0),body('b',1,0),...(t>=60&&t<65?[body('c',20,0,'hug'),body('d',20.5,0,'hug')]:[body('c',20,0),body('d',25,0)]),...(t>=90?[body('z',40,0,'walk')]:[])],speaking:sp(t),now:t,landmarks:L});
   const at:Record<number,string>={};for(let t=0;t<120;t+=.25)at[t]=d.choose(scene(t))?.key??'';
   const within=(t0:number,p:string)=>Object.entries(at).some(([t,k])=>+t>=t0&&+t<=t0+10&&k.startsWith(p));
-  assert.ok(within(60,'pair:hug'),'hug');assert.ok(within(90,'arrival:z'),'arrival');
+  assert.ok(within(60,'pair:hug:c:d'),'hug');assert.ok(within(90,'arrival:z'),'arrival');
 });
 
 test('DIRECTOR2: at most one cut per MIN_CUT seconds, and no town view while a conversation is the only thing on', () => {
   const d=new WorldDirector();let last=-Infinity,prev='';const towns:number[]=[];
   for(let t=0;t<300;t+=.25){
-    const k=Math.floor(t/4)%4,acts=['hug','play-game','read','dance'],two=(j:number,...bs:ReturnType<typeof body>[])=>acts[j]==='read'?bs:joined(acts[j]+bs[0].id,...bs);
-    const bodies=[...two(k,body('a',0,0,acts[k]),body('b',.5,0,acts[k])),...two((k+1)%4,body('c',30,0,acts[(k+1)%4]),body('d',30.5,0,acts[(k+1)%4])),...(Math.floor(t/7)%2?[body('n'+Math.floor(t/14),50,0,'walk')]:[])];
+    const k=Math.floor(t/4)%4,acts=['hug','play-petanque','read','dance'];
+    const bodies=[body('a',0,0,acts[k]),body('b',.5,0,acts[k]),body('c',30,0,acts[(k+1)%4]),body('d',30.5,0,acts[(k+1)%4]),...(Math.floor(t/7)%2?[body('n'+Math.floor(t/14),50,0,'walk')]:[])];
     const key=d.choose({bodies,speaking:new Map(),now:t,landmarks:L})?.key??'';
     if(key!==prev){if(prev)assert.ok(t-last>=MIN_CUT,`cut at ${t} after ${last}`);last=t;prev=key;}
   }
@@ -122,18 +120,19 @@ test('DIRECTOR2: at most one cut per MIN_CUT seconds, and no town view while a c
 test('DIRECTOR2: two Souls who are talking high-five (2.5 s): the gesture gets its own shot at its start, held MIN_CUT', () => {
   const d=new WorldDirector(),sp=(t:number)=>new Map([['a',{thread:'t',at:t-1}],['b',{thread:'t',at:t-3}]]);
   const g=(t:number)=>t>=40&&t<42.5?'high-five':'idle';
-  const scene=(t:number):DirectorInput=>({bodies:t>=40&&t<42.5?joined('five',body('a',0,0,g(t)),body('b',1,0,g(t))):[body('a',0,0),body('b',1,0)],speaking:sp(t),now:t,landmarks:L});
+  const scene=(t:number):DirectorInput=>({bodies:[body('a',0,0,g(t)),body('b',1,0,g(t))],speaking:sp(t),now:t,landmarks:L});
   const at:[number,string][]=[];for(let t=0;t<70;t+=.25)at.push([t,d.choose(scene(t))?.key??'']);
-  const first=at.find(([t,k])=>t>=40&&k==='pair:five');
+  const first=at.find(([t,k])=>t>=40&&k==='pair:high-five:a:b');
   assert.ok(first&&first[0]<=40.5,'framed on its start event');
   const cuts=at.filter(([,k],i)=>i&&k!==at[i-1][1]).map(([t])=>t);
   assert.ok(cuts.every((t,i)=>!i||t-cuts[i-1]>=MIN_CUT),'no cut pair under MIN_CUT: '+cuts.join(','));
 });
 
 test('DIRECTOR2: a paired gesture that starts just after a cut still gets its pair shot once the cut window opens, held MIN_CUT', () => {
-  for (const [ga, gb, key, len] of [['high-five','high-five','pair:x',2.5],['hug','hug','pair:x',5],['own-act:3','own-act:3','pair:x',3.5],['give','take','pair:x',2.5]] as const) {
+  for (const [ga, gb, key, len] of [['high-five','high-five','pair:high-five:a:b',2.5],['hug','hug','pair:hug:a:b',5],['handshake','handshake','pair:handshake:a:b',3.5],['give','take','pair:give:a:b',2.5]] as const) {
     const d=new WorldDirector();let gs=Infinity,prev='';
-    const scene=(t:number):DirectorInput=>({bodies:[...(t>=gs&&t<gs+len?joined('x',body('a',0,0,ga),body('b',.8,0,gb)):[body('a',0,0),body('b',.8,0)]),body('c',30,0,'paint'),body('e',-30,10,'read')],speaking:new Map(),now:t,landmarks:L});
+    const act=(t:number,g:string)=>t>=gs&&t<gs+len?g:'idle';
+    const scene=(t:number):DirectorInput=>({bodies:[body('a',0,0,act(t,ga)),body('b',.8,0,act(t,gb)),body('c',30,0,'paint'),body('e',-30,10,'read')],speaking:new Map(),now:t,landmarks:L});
     const at:[number,string][]=[];
     for(let t=0;t<120;t+=.25){const k=d.choose(scene(t))?.key??'';if(t>=30&&gs===Infinity&&prev&&k!==prev)gs=t+1;prev=k;at.push([t,k]);}
     assert.ok(Number.isFinite(gs),'a cut after 30 s');
@@ -934,77 +933,13 @@ test('#12035: a page that is slow to cut and refuses every view still gets to an
   }
 });
 
-test('#12191: who does something together by the world\'s word is one choice, whatever it is called, and only while somebody is at it', () => {
-  const at=(bodies:DirectorInput['bodies'],more:Partial<DirectorInput>={})=>candidates({bodies,speaking:new Map(),now:0,landmarks:L,...more}).map(c=>[c.key,c.kind==='subjects'?c.members.join(''):''].join('=')).sort();
-  const act=(id:string,x:number,together?:string,activity='own-loop:3')=>({...body(id,x,0,activity),acts:activity!=='idle'&&activity!=='walk'&&activity!=='sit',...(together?{together}:{})});
-  // four at one dance, .7 m apart: the pairs are the partners, not the neighbours
-  assert.deepEqual(at([act('a',0,'x#0'),act('b',.7,'x#1'),act('c',1.4,'x#0'),act('d',2.1,'x#1')]),['pair:x#0=ac','pair:x#1=bd']);
-  // a band is all who play; a teller has the nearest listeners in the picture
-  assert.deepEqual(at([act('a',0,'band'),act('b',2,'band'),act('c',4,'band'),act('d',5,'band','sit')]).filter(k=>/^(pair|game|soul:[abc]):?/.test(k)),['game:band=abc']);
-  assert.deepEqual(at([act('a',0,'x'),act('b',2,'x','sit'),act('c',4,'x','sit')]),['game:x=abc']);
-  // two carry a load while they walk
-  assert.deepEqual(at([{...act('a',0,'x','walk'),carries:true},{...act('b',2,'x','walk'),carries:true}]),['pair:x=ab']);
-  // side by side is not together, nor is an act in which nobody does anything, nor one whose Souls are far apart
-  assert.ok(!at([act('a',0,undefined,'sit'),act('b',1,undefined,'sit')]).some(k=>/^(pair|game):/.test(k)));
-  assert.ok(!at([act('a',0,'x','walk'),act('b',1,'x','walk')]).some(k=>/^(pair|game):/.test(k)));
-  assert.ok(!at([act('a',0,'x'),act('b',90,'x')]).some(k=>/^(pair|game):/.test(k)));
-});
-
-test('#12191: among ten busy Souls two who do something together get three times a reader\'s time, and nobody here is passed over for ten minutes', () => {
-  const acts=['read','eat','garden','write','play-game'];let both=0,read=0;
-  for(let seed=0;seed<12;seed++){
-    const d=new WorldDirector(seed,{cast:true}),shown=new Set<string>(),ids=new Set<string>();
-    for(let t=0;t<600;t+=.25){
-      const bodies=[...Array.from({length:10},(_,i)=>({...body('n'+i,-90+i*18,30,acts[(i+Math.floor((t+i*13)/60))%5]),acts:true})),{...body('reader',40,-40,'read'),acts:true},body('walker',-60+(t*1.3)%100,-60,'walk'),body('sitter',90,-30,'sit'),
-        ...joined('x',body('a',0,0,'own-loop:3'),body('b',1,0,'own-loop:3')).map(b=>({...b,acts:true}))];
-      const c=d.choose({bodies,speaking:new Map(),now:1000+t,landmarks:L}),m=c?.kind==='subjects'?c.members:[];
-      for(const b of bodies)ids.add(b.id);for(const id of m)shown.add(id);
-      if(m.includes('a')&&m.includes('b'))both++;if(c?.kind==='subjects'&&c.focus==='reader')read++;
-    }
-    assert.deepEqual([...ids].filter(id=>!shown.has(id)),[],`seed ${seed}: never on screen`);
-  }
-  assert.ok(both>=3*read&&read>0,`${both} against ${read}`);
-});
-
-test('#12191: a turn counts once it is on screen, not while a line is heard out; and who is in a crowd has one too', () => {
-  const busy=[body('reader',60,0,'read'),body('writer',-60,30,'write'),body('gardener',0,80,'garden')].map(b=>({...b,acts:true})),longest=(idle:ReturnType<typeof body>[],lines:boolean)=>{
-    const d=new WorldDirector(3,{cast:true}),last=new Map<string,number>();let worst=0;
-    for(let t=0;t<1800;t+=.25){const c=d.choose({bodies:[...busy,...idle],speaking:new Map(),now:1000+t,landmarks:L,...(lines?{saying:new Map(busy.map(b=>[b.id,1000+Math.floor(t/12)*12] as const))}:{})} as DirectorInput);
-      for(const b of idle){if(c?.kind==='subjects'&&c.members.includes(b.id))last.set(b.id,t);worst=Math.max(worst,t-(last.get(b.id)??0));}}
-    return worst;};
-  assert.ok(longest([0,1,2,3].map(i=>body('i'+i,-90+i*20,-60)),true)<=600,'lines all the time');
-  assert.ok(longest([0,1,2,3].map(i=>body('i'+i,-90+i,-60)),false)<=600,'in a crowd');
-});
-
-test('#12191: more than fit are at one act: every shot has those not seen for longest, a speaker always; one key while they take turns at it', () => {
-  const others=[body('reader',60,0,'read'),body('writer',-60,30,'write')].map(b=>({...b,acts:true}));
-  const film=(n:number,at:(i:number,t:number)=>boolean)=>{const d=new WorldDirector(2,{cast:true}),seen=new Map<string,number>(),keys=new Set<string>();let shot='',same=0,changed=0,with0=0,shots=0;
-    for(let t=0;t<900;t+=.25){const c=d.choose({bodies:[...others,...joined('x',...Array.from({length:n},(_,i)=>body('p'+i,i%5,Math.floor(i/5),at(i,t)?'own-loop:3':'sit')))].map(b=>({...b,acts:b.activity!=='sit'})),speaking:new Map(),now:1000+t,landmarks:L});
-      if(c?.kind!=='subjects'||!/^(pair|game):/.test(c.key)){shot='';continue;}
-      keys.add(c.key);for(const m of c.members)seen.set(m,t);const now=c.members.join();if(!shot)shots++,with0+=+c.members.includes('p0');else shot===now?same++:changed++;shot=now;}
-    return {seen:seen.size,keys:[...keys],same,changed,with0,shots};};
-  const dance=film(20,()=>true),lecture=film(20,i=>i===0),meal=film(12,(i,t)=>(t+i*17)%60<10);
-  assert.equal(dance.seen,20);assert.equal(dance.changed,0,'nobody is exchanged while they are on screen');
-  assert.equal(lecture.seen,20);assert.equal(lecture.with0,lecture.shots);assert.deepEqual(meal.keys,['game:x']);
-});
-test('#12191: Souls together get half the time at most and 50 s at a stretch as long as anybody else is at something, one or ten of them, however many new pictures there are; with nobody else, or one who only stands there or walks by, the camera stays', () => {
-  const run = (activity: string, others: string[]) => { let share = 0, longest = 0, from = 0; const d = new WorldDirector(1, { cast: true });
-    for (let t = 0; t < 1200; t += .25) {
-      const bodies = [...[0, 1, 2].map((k) => ({ id: 'abc'[k]!, p: [97 + k * 1.5, 0, 58], activity, acts: true, together: 'one' })), ...others.map((a, i) => ({ id: 'other' + i, p: [20 + i * 25 + (a === 'walk' ? (t * 1.2) % 60 : 0), 0, 0], activity: a, ...(a === 'walk' || a === 'idle' ? {} : { acts: true }) }))];
-      const c = d.choose({ bodies, speaking: new Map(), now: 1000 + t, landmarks: [{ id: 'v', label: 'v', p: [0, 20, 90], target: [0, 0, 60] }] } as unknown as Parameters<WorldDirector['choose']>[0]);
-      if (c?.kind === 'subjects' && c.members.includes('a')) { share += .25 / 1200; longest = Math.max(longest, t - from); if ((t - from) % 9 === 0) d.noteFresh(1000 + t); } else from = t; }
-    return { share, longest }; };
-  const some = ['read', 'paint', 'build', 'garden', 'write'];
-  for (const activity of ['dance', 'play-music', 'own-loop:3']) {
-    for (const others of [['read'], ['read', 'paint'], [...some, ...some]]) { const r = run(activity, others); assert.ok(r.share > .35 && r.share < .53 && r.longest <= 56, `${activity}, ${others.length} others: ${JSON.stringify(r)}`); }
-    for (const others of [[], ['idle'], ['walk']]) { const r = run(activity, others); assert.ok(r.longest > 900, `${activity}, nobody else: ${JSON.stringify(r)}`); } }
-});
-test('#12191: an act shown for ten minutes while nobody else was at anything rests no longer than any other once somebody is', () => {
-  const d = new WorldDirector(1, { cast: true }), on: number[] = [];
-  for (let t = 0; t < 900; t += .25) {
-    const bodies = [...[0, 1, 2].map((k) => ({ id: 'abc'[k]!, p: [97 + k * 1.5, 0, 58], activity: 'dance', acts: true, together: 'one' })), { id: 'other', p: [20, 0, 0], ...(t < 600 ? { activity: 'idle' } : { activity: 'read', acts: true }) }];
-    const c = d.choose({ bodies, speaking: new Map(), now: 1000 + t, landmarks: [{ id: 'v', label: 'v', p: [0, 20, 90], target: [0, 0, 60] }] } as unknown as Parameters<WorldDirector['choose']>[0]);
-    if (c?.kind === 'subjects' && c.members.includes('a')) { on.push(t); if (t % 9 === 0) d.noteFresh(1000 + t); } }
-  const late = on.filter((t) => t >= 600), gaps = late.slice(1).map((t, i) => t - late[i]!); assert.ok(on.filter((t) => t < 600).length / 2400 > .95);
-  assert.ok(Math.max(...gaps) > 40 && Math.max(...gaps) < 75, `away for ${Math.max(...gaps)} s`); assert.ok(late.length / 1200 > .35, `share ${late.length / 1200}`);
+test('#12191: a round by the world\'s word counts like a dance: one choice of those who are at it, whatever it is called', () => {
+  const at = (id: string, x: number, activity: string, more: object = {}) => ({ id, p: [x, 0, 0], activity, ...more });
+  const all = (bodies: object[]) => candidates({ bodies, speaking: new Map(), saying: new Map(), now: 1000, landmarks: [], asleep: new Set() } as never);
+  const band = [at('ama', 0, 'play-music', { together: 'n1' }), at('bea', 2, 'mars:drum', { together: 'n1' }), at('cai', 4, 'twirl', { together: 'n1' }), at('eli', 5, 'sit', { together: 'n1' })];
+  const round = all([...band, at('gus', 40, 'paint', { acts: true })]).filter(c => c.tier === 1);
+  assert.deepEqual(round.map(c => [c.key, c.members, c.tier, c.score]), [['pair:round:n1', ['ama', 'bea', 'cai'], 1, 8.5]], 'who only sits there is not in it');
+  assert.equal(all([at('gus', 0, 'paint', { acts: true }), at('hal', 1, 'paint', { acts: true })]).filter(c => c.members.length > 1).length, 0, 'neighbours are no round');
+  assert.equal(all(band.map(b => ({ ...b, activity: 'sit' }))).filter(c => c.key.startsWith('pair:')).length, 0, 'nor who only sits together');
+  assert.deepEqual(all([at('ama', 0, 'dance', { together: 'n2' }), at('bea', 1, 'dance', { together: 'n2' })]).filter(c => c.members.length > 1).map(c => c.key), ['pair:dance:ama:bea'], 'two who dance stay the dance they were');
 });

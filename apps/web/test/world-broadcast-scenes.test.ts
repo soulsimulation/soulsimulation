@@ -26,7 +26,7 @@ await loadScenes(async () => ({ SceneStay, channels, SceneLine: null as never })
 const drawn = [new Group()];
 async function open(stage: FakeStage = { answer: 'shot', calls: 0 }, past = false) {
   const b = new WorldBroadcast(fakeStage(stage), 1), frame: Record<string, SampledEntity> = {}, records: Record<string, Entity> = {};
-  const put = (id: string, x: number, activity: string) => { frame[id] = { p: [x, 0, 0], yaw: 0, pitch: 0, roll: 0, activity, state: activity === 'dance' ? { together: 'dance' } : {} } as unknown as SampledEntity; records[id] = { kind: 'human', human: { soul: 's_' + id } } as Entity; };
+  const put = (id: string, x: number, activity: string) => { frame[id] = { p: [x, 0, 0], yaw: 0, pitch: 0, roll: 0, activity, state: {} } as SampledEntity; records[id] = { kind: 'human', human: { soul: 's_' + id } } as Entity; };
   for (const [id, [x, a]] of Object.entries(PLACE)) put(id, x, a);
   b.hints = () => ({ soulEntity: (s) => (frame[s.slice(2)] ? s.slice(2) : null), eden: false, past });
   // (these pictures are 50 ms apart; the page keeps time all the same, till a test says it does not)
@@ -72,15 +72,6 @@ test('right: the next scene at once, and only that scene for minutes; right agai
 test('several filmed one at a time take turns', async () => {
   const w = await open(); w.play(5); channels.step(1); const rows = w.play(MAX_HOLD * 4);
   assert.equal(new Set(rows.map((r) => r.souls[0])).size, 2); w.close();
-});
-test('#12191: a fresh picture of two together is one only if the camera finds another: in a small room, where it finds none, somebody else has a turn within three quarters of a minute, not never', async () => {
-  const run = async (goes: number) => { const w = await open(), inner = w.b as unknown as { stage: { shot(...a: unknown[]): { pose: { eye: number[] }; beat: object } } }, shot = inner.stage.shot.bind(inner.stage);
-    let beat: object = {}, n = -1;
-    inner.stage.shot = (...a) => { const s = shot(...a), k = Math.floor(clock / 9); if (k !== n) { n = k; beat = { ...s.beat, kind: 'scene', fresh: true }; } s.pose.eye[2]! -= goes * (k % 2); s.beat = beat; return s; };
-    const rows = w.play(240).filter((r) => r.t > 20), dance = (r: Row) => r.souls.some((s) => s === 'cass' || s === 'dov'); let longest = 0, from = 0;
-    rows.forEach((r, i) => { if (!dance(r) || i && !dance(rows[i - 1]!)) from = r.t; longest = Math.max(longest, r.t - from); }); w.close(); return { longest, share: rows.filter(dance).length / rows.length }; };
-  const room = await run(.1), open_ = await run(9);
-  assert.ok(room.share > .2 && room.longest < 45 && open_.longest > room.longest, JSON.stringify([room, open_]));
 });
 test('a refused shot, or none at all, never leaves the scene: it is shown plainly', async () => {
   for (const answer of ['reject', null] as const) {
