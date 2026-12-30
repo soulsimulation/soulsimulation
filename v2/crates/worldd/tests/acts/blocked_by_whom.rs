@@ -404,7 +404,7 @@ fn i9248_a_walk_ended_round_a_corner_goes_back_the_way_it_came() {
 
 /// #12038: in a blind lane 0.84 m wide between two walls on open ground, one Soul stopped at its end inside the room of
 /// another that came in behind it. It has no way out, straight or back. The other has, and steps out instead; with an
-/// order of its own to stay it does not, and both stay.
+/// order of its own to stay, or sitting or lying on the ground, it does not, and both stay.
 #[test]
 fn i12038_who_shuts_another_in_at_a_blind_end_steps_out_instead() {
     let lane = [
@@ -413,17 +413,21 @@ fn i12038_who_shuts_another_in_at_a_blind_end_steps_out_instead() {
         [-470, 0, 50, 520],
     ];
     let who = [(w1(), off(0, 0)), (w2(), off(300, 0))];
-    for stays in [false, true] {
-        let staying: &[Id] = if stays { &[w2()] } else { &[] };
+    let down = [None, Some([0, 0]), Some([-ROOM, ROOM])];
+    let cases = down.map(|down| (false, down)).into_iter();
+    for (told, down) in cases.chain([(true, None)]) {
+        let stays = told || down.is_some();
+        let staying: &[Id] = if told { &[w2()] } else { &[] };
         let town = town_walled(corner(), &lane);
         let mut b = standing(town, &who, staying).expect("they stand");
+        b.runner.controller.goes_down(w2(), down);
         let way = [off(4_000, 0), off(1_000, 0), off(0, 0)];
         assert_eq!(b.step_out_blocked(w1(), off(-1_000, 0), &way), None);
         walk_out(&mut b);
         assert!(!b.runner.controller.carried(w2()), "it stands");
         let (p, q) = (place(&b, w1()), place(&b, w2()));
         println!(
-            "#12038 stays {stays}: {} um apart, the other at {q:?}",
+            "#12038 told to stay {told}, down {down:?}: {} um apart, the other at {q:?}",
             apart(p, q)
         );
         assert_eq!(p, off(0, 0), "the one shut in stays");
