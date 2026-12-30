@@ -68,10 +68,10 @@ test('checks: the merge queue\'s green ci run at the head counts for ci-ok and t
   assert.equal(passed.status, 0, passed.stdout + passed.stderr);
   // and it says what that run proves: the code compiles; the legs it only counts are named, scrub-guard, which ran, is not
   assert.match(passed.stdout, /merge queue's ci run passed at \w+: that proves the combined code compiles, not that a v2 test passes/);
-  const counted = /^checks: counted by that run, their tests not run at .*$/m.exec(passed.stdout)?.[0] ?? '';
-  assert.match(counted, / v2-rust .*v2-client ci-ok /);
+  const last = passed.stdout.trimEnd().split('\n').at(-1), counted = /; only counted by the merge queue's run, their tests not run at this commit .*$/.exec(last)?.[0] ?? '';   // the last line: release.yml's summary shows only that
+  assert.match(counted, / v2-rust .*v2-client ci-ok/);
   assert.doesNotMatch(counted, /scrub-guard|gitleaks/);
-  assert.match(passed.stdout, /every listed check passed or counts/);
+  assert.match(last, /every listed check passed or counts/);
   // the security checks still have to pass at the head itself
   exe(join(bin, 'gh'), 'case "$*" in *check-runs*) printf "gitleaks\\n" ;; *actions/runs*) echo 1 ;; esac');
   const noScrub = run(['checks', sha], env);

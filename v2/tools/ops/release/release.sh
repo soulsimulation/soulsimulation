@@ -258,8 +258,9 @@ checks() {
     for n in "${missing[@]}"; do echo "refused: release.missing-check: $n has not passed at ${sha:0:12}"; done
     exit 3
   fi
-  [ -z "$counted" ] || echo "checks: counted by that run, their tests not run at ${sha:0:12} (each pull request ran those its paths select; a full ci run at this commit runs them all): $(tr '\n' ' ' <<< "$counted")"
-  echo "checks: every listed check passed or counts at ${sha:0:12}: $(tr '\n' ' ' <<< "$names")"
+  # one line, the last: release.yml's summary shows only that one
+  [ -z "$counted" ] || counted="; only counted by the merge queue's run, their tests not run at this commit (a full ci run there runs them): $(tr '\n' ' ' <<< "$counted")"
+  echo "checks: every listed check passed or counts at ${sha:0:12}: $(tr '\n' ' ' <<< "$names")$counted"
 }
 
 # launcher_bundle <bundle> <sha> <version> <cargo release dir>: launcher/ with its files.json, in manifest.json's form

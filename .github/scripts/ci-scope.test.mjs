@@ -301,13 +301,21 @@ test('#10061: the template check runs on a template, on what its facts come from
   assert.equal(outputsFor(['tools/template-clear/known.json']).unscoped, '');
 });
 
-test('K36b: a pin-only change runs the pick-up check, the pinned client\'s walk and the rust leg, no other leg; the pick-up\'s own files add it', () => {
+const PIN_JOBS = ['client-cli', 'decoder', 'launcher-fast', 'ops-tools', 'pickup', 'playtest', 'soul-tools', 'v2-client', 'v2-optimised', 'v2-rust', 'v2-wasm'];
+test('K36b: a pin-only change runs the pick-up check and every job whose tests read the pinned client, no other; the pick-up\'s own files add it', () => {
   // 0.159: and ops-tools, which starts the pinned release's chat-app connector as the release's move does; #7969: and
   // the client leg, whose walk drives the pinned release (and the kit it carries) against this world
   // #8840: and soul-tools, whose test holds docs/site/client to the client the pin names
-  assert.deepEqual(names(['v2/client/release.json']).sort(), ['ops-tools', 'pickup', 'soul-tools', 'v2-client', 'v2-optimised', 'v2-rust']);
-  assert.deepEqual(names(['v2/client/release.json', 'changes/k36b.md']).sort(), ['ops-tools', 'pickup', 'soul-tools', 'v2-client', 'v2-optimised', 'v2-rust']);
-  // and the rust leg, whose away-scale.test.mjs measures the pinned release's turn prompt; sim never reads the pin
+  assert.deepEqual(names(['v2/client/release.json']).sort(), PIN_JOBS);
+  assert.deepEqual(names(['v2/client/release.json', 'changes/k36b.md']).sort(), PIN_JOBS);
+  // #12128: 0.6.44's pin merged with a row of v2-rust red (away-scale.test.mjs measures the pinned release's turn prompt).
+  // Whoever fetches the pinned client needs the token ci.yml gives by name, so that line is the list of its readers. Left
+  // out: the jobs of the full runs alone, and `web`, whose one reader (creator-build.test.ts) the decoder job runs.
+  const line = readFileSync(new URL('../workflows/ci.yml', import.meta.url), 'utf8').split('\n').find(l => l.includes('GH_TOKEN') && l.includes('"pickup"'));
+  const [kinds, legs] = [...line.matchAll(/fromJSON\('(\[[^']*\])'\)/g)].map(m => JSON.parse(m[1]));
+  const picked = jobsFor(['v2/client/release.json']).include, runs = [...kinds.filter(k => !['web', 'launcher', 'playtest-nightly'].includes(k)), ...legs.filter(l => l !== 'worldd-nightly').map(l => `v2-${l}`)];
+  assert.deepEqual(runs.filter(k => !picked.some(j => (j.leg ? `v2-${j.leg}` : j.kind) === k)), [], 'a job that fetches the pinned client is not picked by a new pin');
+  assert.ok(launcherFastFiles(['v2/client/release.json']).includes('tools/world-launcher/release-item.test.mjs'), 'it runs the pinned client\'s news');
   assert.ok(V2_PATHS.client.test('v2/client/release.json') && V2_PATHS.rust.test('v2/client/release.json') && !V2_PATHS.sim.test('v2/client/release.json'));
   for (const f of ['v2/client/pin.mjs', 'v2/client/pin.test.mjs', 'v2/client/test/compat/upgrade-compat.test.mjs', 'v2/client/test/compat/pinned/pinned.test.mjs', 'v2/client/served/switch.mjs']) assert.ok(names([f]).includes('pickup'), f);
   for (const f of ['v2/client/served/served.test.mjs', 'v2/crates/replica/src/intents.rs', 'pnpm-lock.yaml']) assert.ok(!names([f]).includes('pickup'), f);
