@@ -1,11 +1,12 @@
 // A creator's own shapes in the kit's contract 2 (full-kit.ts) and the light of their glow (own-lights.ts).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import * as THREE from 'three';
 import { kindDef } from './creator-kinds.ts';
 import { drawnFull, fullKit } from './full-kit.ts';
 import { solidsDef } from './source/stream-scene.ts';
-import { ownLights, saidLights, shines } from './own-lights.ts';
+import { lampLights, lampLit, ownLights, saidLights, shines } from './own-lights.ts';
 import { buildKit } from '../gen-mesh/kit.mesh.ts';
 import { MaterialLib } from '../gen-mesh/materials.ts';
 
@@ -96,6 +97,9 @@ test('a lamp that is out lights nothing: its glow, its flame or the lamp itself 
   const reach = (r: number, h: number) => ownLights([{ kind: 'cone', at: [0, 1, 0], r, h, role: 'flame' }])!.lights[0].range;
   assert.ok(reach(0.35, 0.9) < 9 && reach(0.35, 0.9) > 6 && reach(1.5, 3) > 12, `${reach(0.35, 0.9)} ${reach(1.5, 3)}`);
   assert.deepEqual(logs.parts, ['fire']);
+  // #12091: a flame on a wick lights the table it stands on, a glowing pinprick still lights nothing
+  const wick = ownLights([{ kind: 'cone', at: [0, 0.1, 0], r: 0.012, h: 0.05, role: 'flame' }])!.lights[0];
+  assert.ok(wick.range > 3 && wick.range < 4 && parseInt(wick.color.slice(1, 3), 16) > 250, JSON.stringify(wick));
 });
 test('an uploaded model lights the ground as its record says; what is malformed is left out', () => {
   const model = `upload:1220${'b'.repeat(64)}`, lit = looked(undefined as never, { looks: { model, lights: [{ at: [0, 2400, 100], reach_mm: 6000, color: '#FFC566' }, { at: [0, 1], reach_mm: 1 }, null] } });
@@ -117,4 +121,12 @@ test('two shapes of one part that name two pivots are drawn in the full look, ab
   const leaf = (x: number) => ({ kind: 'cyl', at: [x, 500, 0], r: 200, h: 100, role: 'lid', pivot: [x, 500, 0] });
   const d = args(looked({ shapes: [leaf(-300), leaf(300), { kind: 'extrude', at: [0, 0, 0], polygon: [[-400, -400], [400, -400], [0, 400]], h: 100, holes: [[[-50, -200], [50, -200], [0, -100]]] }] }));
   assert.equal(d.v, 2); assert.deepEqual(d.shapes.map((s: { pivot?: number[] }) => s.pivot), [[-0.3, 0.5, 0], undefined, undefined]);
+});
+
+test('#12091: the library\'s lamps whose def names no light light by their flame or bulb, and go out with it', () => {
+  const entry = (name: string) => kindDef(`eden:${name}@${rev}`, readFileSync(new URL(`../../../../content/kinds/lights/${name}.json`, import.meta.url)), true)!.def, lantern = entry('oil_lantern'), l = lampLights(lantern)!;
+  assert.ok(l.lights.length === 1 && l.lights[0].range > 3.5 && l.lights[0].range < 4.5, JSON.stringify(l));
+  assert.deepEqual([{}, { lit: true }, { lit: false }].map((state) => lampLit(lantern, l, state)), [false, true, false], 'as its entry has it: put out until somebody lights it');
+  assert.equal(lampLights({ components: { light: { range: 5 } }, make: { args: { shapes: [{ kind: 'cone', at: [0, 1, 0], r: 0.1, h: 0.2, role: 'flame' }] } } }), null, 'one that names its light keeps it');
+  assert.equal(lampLights({ make: { args: { shapes: [{ kind: 'box', at: [0, 1, 0], size: [0.4, 0.3, 0.02], role: 'screen', glow: 1 }] } } }), null, 'a screen is seen and lights nothing');
 });

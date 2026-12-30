@@ -430,7 +430,7 @@ export class GodWorldLiving {
     // every entity (~4,900 on Eden 2026, ~4% of a phone frame) runs only then (and every 10 s, to be safe)
     const seq = (this.layer as unknown as { seq?: unknown }).seq, s = this.scanned;
     if (typeof seq === 'number' && s && s.model === m && s.seq === seq && s.light === tracked.lightSeq && nowMs - s.at < 10_000) return;
-    const usedFloors = new Set<string>(); this.floorUntil = performance.now() + FLOOR_BUDGET_MS;
+    const usedFloors = new Set<string>();
     this.scanned = typeof seq === 'number' ? { model: m, seq, light: tracked.lightSeq, at: nowMs } : null;
     this.scans++;
     const sources: NightSource[] = [], tops: number[] = [], poolLights: number[] = [], upperPools: NightSource[] = [], marks: HaloSource[] = [], beacons: [number, number, number][] = [];
@@ -438,16 +438,14 @@ export class GodWorldLiving {
     const portable=new Map<string,{index:number;halo:number;at:readonly number[]}[]>();
     const candidates = (this.layer.lightCandidates?.() as Iterable<ModelLike['entities'] extends Map<string, infer E> ? E : never> | null | undefined) ?? m.entities.values();   // PERF-STREAM: the drawn things only under streaming
     const waiting = this.waiting ? null : new Set<string>(), visited = new Set<string>();
-    // #12091: a lit lamp in a hand too; and the small lamps (whose def names no light) last, so that where places are few
+    // #12091: the small lamps (whose def names no light), and those lit in a hand, come last: where places are few
     // (atmosphere/halos.ts) none takes a street lamp's
     type Lit = ModelLike['entities'] extends Map<string, infer E> ? E : never;
-    const hands = [...this.layer.heldLamps?.() ?? []] as { e: Lit; def: NonNullable<ReturnType<ModelLike['resolvedDef']>> }[], inHand = new Set(hands.map((h) => h.e.id));
-    const inOrder = function* () {
-      const small: [Lit, (typeof hands)[number]['def']][] = [];
-      for (const e of candidates) { const def = m.resolvedDef(e.def); if (def && lampLights(def)) small.push([e, def]); else yield [e, def] as const; }
-      yield* small; for (const { e, def } of hands) yield [e, def] as const;
-    };
-    const scan = () => { for (const [e, def] of inOrder()) {
+    const large: [Lit, ReturnType<ModelLike['resolvedDef']>][] = [], small: typeof large = [], inHand = new Set<string>();
+    for (const e of candidates) { const def = m.resolvedDef(e.def); (def && lampLights(def) ? small : large).push([e, def]); }
+    for (const { e, def } of this.layer.heldLamps?.() ?? []) { inHand.add(e.id); small.push([e, def as (typeof large)[number][1]]); }
+    this.floorUntil = performance.now() + FLOOR_BUDGET_MS;
+    const scan = () => { for (const [e, def] of large.concat(small)) {
       if (!lightOn(e.state)) continue; // switched off, or a fire or candle put out
       if (waiting) visited.add(e.id);
       const components = def?.components, lamp = def && lampLights(def), lights = lamp ? lampLit(def, lamp, e.state) ? lamp.lights : [] : defLights(components);
