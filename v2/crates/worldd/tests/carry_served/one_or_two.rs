@@ -11,9 +11,17 @@
 use super::*;
 
 /// Where the thing stands at first, its long side along x: on the open ground before the hall, west of the hall's corner.
-const BEFORE: Vec3 = Vec3::new(12 * M, 0, 36 * M);
+const BEFORE: Vec3 = Vec3 {
+    x: 12 * M,
+    y: 0,
+    z: 36 * M,
+};
 /// Beside the hall, round that corner: the straight way there goes through the hall.
-const BESIDE: Vec3 = Vec3::new(18 * M, 0, 54 * M);
+const BESIDE: Vec3 = Vec3 {
+    x: 18 * M,
+    y: 0,
+    z: 54 * M,
+};
 
 /// What differs between the two: the entry's file and kind, how one alone takes it, and the two bodies' heights.
 struct Piece {
