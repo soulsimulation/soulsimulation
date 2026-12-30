@@ -10,6 +10,7 @@ import { ownMadeChunk } from '../owned-live-chunks.ts';
 import { inTime, quickTransfers } from './hand-line.ts';
 import { overAnEdge } from '../../../../mars/viewer/app/engine-view/seat-transition.ts';
 import { activityAt, chunkEnd, chunkOf, laddersOf, motionAt, positionAt, standingFacingAt, facingHandoffs, arrivals, TICK_US, type BeatGesture, heldToBeat, newestAt, type Body, type Frame, type RecordedChunk, type StandingFacing, type Thing, type Turn, type WorldSample } from './takes.ts';
+import { placesOf } from './played-at.ts';
 import { heldEntriesAt, bodySlotsOf, placeTimes, propOf, seatOf, seededLooksReady, SEAT_REACH, Players, type BodyPlace, type CatalogueBody, type Held, type Plays, type Seat } from './take-bodies.ts';
 import { keptLook, sameFamily, type KeptLook } from './kept-look.ts';
 import type { DefaultFamily } from './source/family-record.ts';
@@ -541,6 +542,7 @@ export class V2Bridge {
           const entry = JSON.parse(new TextDecoder().decode(n.entry)), bounds = entry?.geometry?.bounds_mm;
           this.kindSlots.set(n.defines, bodySlotsOf(entry));
           if (Array.isArray(bounds)) this.kindBounds.set(n.defines, bounds);
+          this.players.learn(n.defines, entry?.state);
           learnOwn(n.defines, entry?.moves); // #10933: its own movements, before a record names one, now or looking back
         } catch { /* malformed entry supplies no metadata */ }
         this.kindEntryBytes.set(n.defines, n.entry); this.kindContacts.delete(n.defines); this.kindRides.delete(n.defines); this.kindDrives.delete(n.defines);
@@ -598,7 +600,7 @@ export class V2Bridge {
     // All records/body tracks must exist before deriving ownership: transfers are one observation, independent of
     // input order. Live nodes are observed at the part's end; n.at only dates motion, never contents changes.
     if (removed.length || nodes.some(n => !isBody(n)) || [...this.tracks.values()].some(t => !t.heldEntries)) this.observeHeld(observedAt, hands.filter((h) => !removed.includes(h.node)));
-    this.players.observe(observedAt, this.nodes, this.tracks, thingState);
+    this.players.observe(observedAt, this.nodes, this.tracks, thingState, (id, t) => { const n = this.nodes.get(id); return placesOf(n && this.world(id, 0, t), rotate, n ? timesOf(n) : 1, n ? this.pointsOf(n.kind).values() : []); });
     return moved;
   }
 
