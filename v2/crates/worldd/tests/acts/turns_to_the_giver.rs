@@ -9,12 +9,12 @@ fn cup() -> Id {
     id(11_243)
 }
 
-/// The test world as built, the two walkers at `at` and the can in the first one's hand.
+/// The test world as built, the two walkers at `at`, as Souls' bodies, and the can in the first one's hand.
 fn made(at: [Vec3; 2]) -> Replica {
     let g = ground();
     let all = built().into_iter().map(|(on, c)| match c {
-        Change::Create { node, .. } if node == w1() => create(node, WALKER, g, at[0]),
-        Change::Create { node, .. } if node == w2() => create(node, WALKER, g, at[1]),
+        Change::Create { node, .. } if node == w1() => create(node, BODY, g, at[0]),
+        Change::Create { node, .. } if node == w2() => create(node, BODY, g, at[1]),
         c => (on, c),
     });
     let (on, mut can) = create(cup(), CAN, w1(), Vec3::ZERO);
