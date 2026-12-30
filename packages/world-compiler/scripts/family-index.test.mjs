@@ -33,7 +33,8 @@ test('checked static index rebuilds without writes and preserves the historical 
   // #11005 gave 33 more (tables, seats, books, washing, garden, storage) theirs; the shop counter's apples lie on its shop form alone, and a drinking fountain's water does not glow.
   // #11804 enclosed the firebox of core-hearth and hid its flame when the fire is out.
   // #11271 adds two shapes supporting the baked loaf above the stove's two hotplates.
-  assert.equal(createHash('sha256').update(JSON.stringify(historical)).digest('hex'), 'ccfa257c8ec57db601d880618fab284e25a7515e2f0d5422444595d71224ddc2');
+  // #11741 made core-bathtub hollow, with walls, a floor and a sloped end.
+  assert.equal(createHash('sha256').update(JSON.stringify(historical)).digest('hex'), '021df99f3825c400adae26be358072d808f8698b48bf93f118cde051d4d07764');
 });
 
 test('new family modules are discovered, ordered and actually imported; stale checks never write', async t => {
