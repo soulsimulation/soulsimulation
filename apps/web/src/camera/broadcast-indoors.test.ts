@@ -493,15 +493,16 @@ test('#10945: of two who go on for five minutes in a small room none that shows 
   assert.ok(Math.max(...times) <= 7, `${times}`); // (forty pictures: the room holds six or seven such places)
 });
 
-test('#12125: of the places in a room that show a face none comes back while one is left that was not used for minutes; then the one longest ago', () => {
+for (const walks of [false, true]) test(`#12125: ${walks ? 'while somebody walks about in the room too' : 'of the places in a room that show a face'} none comes back while one is left that was not used for minutes; then the one longest ago`, () => {
   const lead: Vec3 = [5, 0, 4], other: Vec3 = [5.8, 0, 4.4], third: Vec3 = [5.4, 0, 3.2], bodies = { a: { p: lead, yaw: 0, activity: 'eat' }, b: { p: other, yaw: 3.6, activity: 'eat' }, c: { p: third, yaw: 1.6, activity: 'eat' } };
+  const everybody = walks ? { ...bodies, d: { p: [2, 0, 6.5] as Vec3, yaw: 0, activity: 'walk' } } : bodies;
   const plans = new RoomPlans(room(10, 8)), i = plans.map.roomAt(5, 1, 4), places = new UsedPlaces(), taken: { eye: Vec3; dir: number; t: number }[] = []; plans.look = drawn([]); plans.most = Infinity;
   const all = Object.values(bodies).map((b) => b.p as Vec3), each = 12.5;
   for (let k = 0; k < 48; k++) {
-    const t = k * each, first = k % 2 ? all[(k >> 1) % 3] : lead, out: { best: Vantage | null } = { best: null }; plans.lately = places.at(t, bodies, first, () => false);
+    const t = k * each, first = k % 2 ? all[(k >> 1) % 3] : lead, out: { best: Vantage | null } = { best: null }; plans.lately = places.at(t, bodies, first, () => false, everybody); if (i >= 0) places.doors(plans.of(i)!);
     for (const _ of plans.bodyView(i, k % 2 ? [first] : all, null, 0, [], other, out, null, null, 16 / 9, null)) { /* all in one go */ }
     const eye = out.best!.shot.anchor! as Vec3; taken.push({ eye, dir: Math.atan2(first[2] - eye[2], first[0] - eye[0]), t });
-    for (let u = 0; u <= each - 0.1; u += 0.1) places.at(t + u, bodies, first, () => false).stood(eye, [first[0], 1.2, first[2]]);
+    for (let u = 0; u <= each - 0.1; u += 0.1) places.at(t + u, bodies, first, () => false, everybody).stood(eye, [first[0], 1.2, first[2]]);
   }
   const back = taken.map((a, k) => Math.min(Infinity, ...taken.slice(0, k).filter((b) => Math.hypot(a.eye[0] - b.eye[0], a.eye[2] - b.eye[2]) < 1 && Math.cos(a.dir - b.dir) > Math.cos(PLACES.like)).map((b) => a.t - b.t - each)));
   const soon = back.filter((g) => g < 120).length;
