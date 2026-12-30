@@ -1286,8 +1286,98 @@ fn run_scene(e: &Eden, scene: &str, seed: u64) -> Measured {
     );
     m.faults = last.faults;
     m.panicked = last.panicked;
+    if std::env::var("CROWD_GATE_TRACE").ok().as_deref() == Some("slow") {
+        trace_slow(&s, &tx.orders, &m, t_away);
+    }
     s.run.world.stop();
     m
+}
+
+/// `CROWD_GATE_TRACE=slow`: each order bar 1 counts: every stretch of it in which its body went slower than half its
+/// pace, with who stood nearest and what that one did, and what the world told of the body meanwhile.
+fn trace_slow(s: &Served, orders: &[Order], m: &Measured, t_away: i64) {
+    let tr = tracks(s);
+    let end = t_away + AWAY_TICKS;
+    let at = |k: usize, t: i64| match tr[k].partition_point(|r| r.tick <= t) {
+        0 => (s.at[k], None),
+        i => (tr[k][i - 1].at, Some(tr[k][i - 1].frame)),
+    };
+    let order = |k: usize, t: i64| {
+        orders
+            .iter()
+            .filter(|o| o.body == k && o.sent <= t)
+            .next_back()
+            .filter(|o| o.answered.as_ref().is_none_or(|(u, _)| *u > t))
+    };
+    let missed = (m.unanswered.iter().map(|(k, _, t)| (*k, *t)))
+        .chain(m.not_away.iter().map(|(k, _, t)| (*k, *t)));
+    for (k, sent) in missed {
+        let Some(o) = orders.iter().find(|o| o.body == k && o.sent == sent) else {
+            continue;
+        };
+        let stop = o.answered.as_ref().map_or(end, |(t, _)| *t);
+        println!(
+            "slow seed {} body {k} ({}) {:?} to {} sent {sent} expected {:?} ms, ended {:?}, from {:?} to {:?}",
+            m.seed,
+            s.sizes[k].name(),
+            o.verb,
+            o.place,
+            o.expected_us.map(|u| u / 1000),
+            o.answered,
+            at(k, sent),
+            at(k, stop)
+        );
+        let (mut walked, mut from) = (0, None::<(i64, i64)>);
+        let mut t = sent;
+        while t < stop {
+            let u = (t + TPS).min(stop);
+            let gone: i64 = (t..u).map(|v| dist(at(k, v).0, at(k, v + 1).0)).sum();
+            walked += gone;
+            let slow = gone * TPS < SPEED_MM_S * 1000 * (u - t) / 2;
+            if slow {
+                let f = from.get_or_insert((t, 0));
+                f.1 += gone;
+            }
+            if let Some((t0, gone)) = from.filter(|_| !slow || u == stop) {
+                let here = at(k, t0).0;
+                let mut near: Vec<(i64, usize)> = (0..s.at.len())
+                    .filter(|&b| b != k)
+                    .map(|b| (dist(at(b, t0).0, here), b))
+                    .collect();
+                near.sort_unstable();
+                let who: Vec<String> = (near.iter().take(4))
+                    .map(|&(d, b)| {
+                        let does = order(b, t0).map(|o| format!("{:?} to {}", o.verb, o.place));
+                        let on = dist(at(b, t0).0, at(b, if slow { u } else { t }).0) / 1000;
+                        format!("{b} ({}) {} mm, {does:?}, goes {on} mm", s.sizes[b].name(), d / 1000)
+                    })
+                    .collect();
+                println!(
+                    "slow seed {} body {k}: {:.1} s from tick {t0} at ({}, {}, {}) on {:?}, {} mm gone; near: {who:?}",
+                    m.seed,
+                    (if slow { u } else { t } - t0) as f64 / TPS as f64,
+                    here.x / 1000,
+                    here.y / 1000,
+                    here.z / 1000,
+                    at(k, t0).1,
+                    gone / 1000
+                );
+                from = None;
+            }
+            t = u;
+        }
+        println!(
+            "slow seed {} body {k}: {:.1} s in all, walked {} mm, {:.1} s at its pace",
+            m.seed,
+            (stop - sent) as f64 / TPS as f64,
+            walked / 1000,
+            walked as f64 / (SPEED_MM_S * 1000) as f64
+        );
+        for (t, name, fields) in events_on(s, k, sent, stop) {
+            let fields: String = fields.chars().take(260).collect();
+            println!("slow seed {} body {k}: tick {t} {name} {fields}", m.seed);
+        }
+    }
 }
 
 /// Where each body stands now in the ground's frame: its last row, or where it started.
