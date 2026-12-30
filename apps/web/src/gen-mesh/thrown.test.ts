@@ -1,5 +1,5 @@
 // #12206: a thing thrown from hand to hand is where the hand is drawn, at the moment shown: played through, jumped to, and opened in the middle.
-import test from 'node:test'; import assert from 'node:assert/strict'; import * as THREE from 'three';
+import test from 'node:test'; import assert from 'node:assert/strict'; import { readFileSync } from 'node:fs'; import * as THREE from 'three';
 import { applyLook, placeGoing, setLooksClock } from './vocab-look.ts';
 import { thrownThings } from '../../../../mars/viewer/app/engine-view/thrown-hands.ts';
 import { steeringHands } from '../../../../mars/viewer/app/engine-view/recorded-games.ts';
@@ -10,9 +10,9 @@ const S = 1_000_000, T = 1_798_000_000 * S, TICK = S / 20;
 const table = [{ part: 'ball', do: 'throw', field: 'since', range: [500_000, 2_000_000], thrown_by: 'threw', held_by: 'at', lies_mm: { west: [-11500, 30, 0], east: [11500, 30, 0], south: [0, 30, 9900] }, arc_mm: 600 }];
 const def = { params: {}, tags: [], components: {}, state: { since: { type: 'number', default: 2_000_000 }, threw: { type: 'enum', values: ['west', 'east', 'south'], default: 'west' }, at: { type: 'enum', values: ['west', 'east', 'south'], default: 'west' } } };
 /** A picture of the game in a state, turned and set down somewhere in a scene. */
-function game(scene: THREE.Scene, state: Record<string, unknown> = {}, id = 'game-1') {
+function game(scene: THREE.Scene, state: Record<string, unknown> = {}, id = 'game-1', at: P3 = [50, 2, -30], turn = 0.7) {
   const root = new THREE.Group(), mark = new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshStandardMaterial()), ball = new THREE.Group(); ball.userData.role = 'ball';
-  ball.add(new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshStandardMaterial())); root.add(mark, ball); root.position.set(50, 2, -30); root.rotation.y = 0.7;
+  ball.add(new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshStandardMaterial())); root.add(mark, ball); root.position.set(...at); root.rotation.y = turn;
   scene.add(root); built.push(root);
   applyLook(root, { def, params: {}, entity: { id, state }, args: { looks_table: table }, baked: { box: [1, 1, 1] } } as unknown as MeshCtx);
   return { root, ball };
@@ -62,6 +62,34 @@ test('opened in the middle of a throw, or looked back at, it is where whoever wa
     scene.remove(a.root);
     for (const t of at) { const other = new THREE.Scene(), b = game(other, thrown('south', 'west'), 'game-' + t); assert.ok(far(picture(b.ball, t, who).at, seen.get(t)!) < 1e-6, `opened at ${(t - T) / S} s`); other.remove(b.root); }
   } finally { clean(); }
+});
+
+test('a picture of another moment that takes the place of the one shown is right from its first picture on: the thing in the hand, and no arm lets go', () => {
+  try {
+    // a look back goes over two throws, and then over the first again: the pictures of then are made once and kept
+    const scene = new THREE.Scene(), first = game(scene), who = { west: player(first.root, 'west'), east: player(first.root, 'east') };
+    const kept = new Map([['lies', first]]), there = first.root.position.clone(), turn = first.root.rotation.y; let shown = first, us = T - S;
+    const then = (key: string, state: Record<string, unknown>) => { // as the page does it: made, stood in its place, and only then in the scene
+      let next = kept.get(key); if (!next) { const loose = new THREE.Group(); next = game(loose as unknown as THREE.Scene, state, 'game-1', [0, 0, 0], 0); kept.set(key, next); next.root.position.copy(there); next.root.rotation.y = turn; }
+      shown.root.removeFromParent(); scene.add(next.root); shown = next;
+    };
+    const frame = (swap?: () => void) => { setLooksClock(() => us); const hands = Object.fromEntries(Object.entries(who).map(([k, b]) => [k, steeringHands({ inSlot: 1 }, us, b.p, b.yaw)])); swap?.(); placeGoing(); us += TICK / 3; return { at: shown.ball.getWorldPosition(new THREE.Vector3()).toArray() as P3, hands }; };
+    for (let i = 0; i < 9; i++) frame();
+    const throws: [string, 'west' | 'east', 'west' | 'east', number][] = [['one', 'west', 'east', T], ['two', 'east', 'west', T + 10 * S]];
+    for (const round of [1, 2]) for (const [key, from, to, start] of throws) {
+      us = start - 2 * TICK; frame(key === 'one' ? () => then('lies', {}) : undefined); us = start - TICK; const before = frame(), hand = before.hands[from]!.hands.right; us = start;
+      const now = frame(() => then(key, thrown(from, to, start))), next = frame();
+      assert.ok(far(now.at, hand) < 0.12, `throw ${key}, time ${round}: the first picture has it ${far(now.at, hand)} m from the hand`);
+      assert.ok(next.hands[from], `throw ${key}, time ${round}: the arm lets go in the second picture`);
+      assert.ok(far(next.at, next.hands[from]!.hands.right) < 0.12, 'and the second'); assert.ok(far(next.hands[from]!.hands.right, hand) < 0.1, 'the hand goes on from where it was');
+      for (; us < start + 4 * S;) frame();
+    }
+  } finally { clean(); }
+});
+
+test('the page places what goes by the moment once it has put the pictures of then in the scene', () => {
+  const page = readFileSync(new URL('../LiveWorld.tsx', import.meta.url), 'utf8');
+  assert.equal(page.split('placeGoing();').length, 2); assert.ok(page.indexOf('entityLayer.pastThings(') < page.indexOf('placeGoing();'));
 });
 
 test('whoever leaves takes nothing along: it falls and lies on the ground, and the next to come picks it up', () => {

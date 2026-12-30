@@ -98,8 +98,9 @@ export function thrownAt(t: Thrown, s: number): P3 {
  *  any other. Notes who stands there for the thing, which is drawn after the bodies in the same frame. */
 export function thrownHands(state: Readonly<Record<string, unknown>>, us: number, p: readonly number[], yaw: number, things: Iterable<Thrown> = thrownThings): { hands: { right: P3 }; carryWeight: number } | null {
   for (const t of things) {
+    if (!t.shown()) continue;
     for (const [place, l] of Object.entries(t.lies)) {
-      if (Math.hypot(l[0] - p[0], l[2] - p[2]) > NEAR_M || Math.abs(l[1] - p[1]) > NEAR_M || !t.shown()) continue;
+      if (Math.hypot(l[0] - p[0], l[2] - p[2]) > NEAR_M || Math.abs(l[1] - p[1]) > NEAR_M) continue;
       if (!state.inSlot) { t.came.set(place, us); return null; } // whoever only walks past holds nothing
       const at: P3 = [p[0], p[1], p[2]], was = t.seen.get(place);
       if (!was || was.us <= us) t.seen.set(place, { p: at, yaw, us });
