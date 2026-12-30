@@ -1592,7 +1592,7 @@ fn i12211_one_who_is_away_keeps_a_seat_with_no_way_out_of_it() {
             live.nodes["ground"],
         );
         b.add_place(place_at(stool, ground, (0, 12_000)))
-            .expect("its seat");
+            .expect("its place");
         let now = b.runner.now;
         b.slots
             .restore(
