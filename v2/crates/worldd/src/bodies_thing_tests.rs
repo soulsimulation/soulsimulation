@@ -1745,12 +1745,20 @@ fn i12038_a_walk_refused_beside_somebody_steps_out_of_their_room() {
         }
         let end = at(&b);
         let (was, gap, moved) = (dist(stopped, still), dist(end, still), dist(end, stopped));
-        println!("#12038 {refused:?}: {was} um from the other, then {gap}; moved {moved}, steps {asides}");
+        println!(
+            "#12038 {refused:?}: {was} um from the other, then {gap}; moved {moved}, steps {asides}"
+        );
         if refused.is_none() {
-            assert!(moved <= 1_000 && asides == 0, "it stays where it was stopped");
+            assert!(
+                moved <= 1_000 && asides == 0,
+                "it stays where it was stopped"
+            );
             continue;
         }
-        assert!(gap >= both - 20_000, "{gap} um from the other, inside both radii ({both})");
+        assert!(
+            gap >= both - 20_000,
+            "{gap} um from the other, inside both radii ({both})"
+        );
         assert!(moved <= 1_000_000, "a step, no walk: {moved} um");
         assert_eq!(asides, 1, "one step");
         for _ in 0..200 {
