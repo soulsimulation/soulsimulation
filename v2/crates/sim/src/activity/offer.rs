@@ -1060,6 +1060,33 @@ impl Activities {
         })
     }
 
+    /// `speaker` said a line to `to` by name, on its floor and closer than `reach` µm: `to` turns to who speaks (#12088) as
+    /// the two of a give do, but only with both hands free and in no started activity. What drives its legs keeps them.
+    pub fn spoken_to(&mut self, tree: &Tree, c: &Controller, speaker: Id, to: Id, reach: i64) {
+        let heard = match (c.near().body(speaker), c.near().body(to)) {
+            (Some((a, p)), Some((b, q))) if a == b && speaker != to => {
+                let d = [p[0] - q[0], p[1] - q[1]].map(|d| i128::from(d).pow(2));
+                d[0] + d[1] < i128::from(reach).pow(2)
+            }
+            _ => false,
+        };
+        let all = c.claims(to).map(|b| hands(b.family())).unwrap_or_default();
+        let in_one = |l: &Live| {
+            l.node.state == State::Started && l.node.members.iter().any(|m| m.body == to)
+        };
+        if heard
+            && free_hands(tree, &self.rules, to, &all).len() == all.len()
+            && !self.live.values().any(in_one)
+            && !self.at_something(c, to)
+        {
+            self.gave.push(Turn {
+                bodies: vec![to],
+                members: vec![speaker, to],
+                middle: None,
+            });
+        }
+    }
+
     /// The gives accepted since the last call are written (#8867): their offers are over, and the two of each turn to
     /// each other (#11243), but whoever is `acting`: one who waits in the middle of an act (tea that steeps) has neither
     /// hand nor legs at it, and stays turned to its thing.

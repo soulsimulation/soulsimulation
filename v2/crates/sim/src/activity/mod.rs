@@ -2781,6 +2781,7 @@ impl Activities {
     /// where it stands ([`Activities::pending_places`]) faces the activity's middle. Members given places face as their
     /// stands say (0.135 G3). A member whose role says `turns: false` (#6373: hands on a load) is never turned.
     /// The two of a give turn to each other once it is written (#11243), but one at something else.
+    /// Who is spoken to by name turns to who speaks (#12088, [`Activities::spoken_to`]).
     pub fn turns(&mut self) -> Vec<Turn> {
         let to_face = std::mem::take(&mut self.to_face);
         let unplaced = std::mem::take(&mut self.unplaced);

@@ -5278,6 +5278,9 @@ impl Clock {
                     }
                     Err(r) => Some(r),
                 };
+                if reason.is_none() && form == words::Form::Say {
+                    self.said_to(&intent, &value);
+                }
                 let a = match reason {
                     None => {
                         self.next_intent += 1;
@@ -8686,6 +8689,18 @@ impl Clock {
     ) -> Option<Id> {
         let gone = |t: &Id| tree.handle(*t).is_none() || self.forms.hides_from(tree, *t, body);
         given.into_iter().find(gone).or(aimed.filter(gone))
+    }
+
+    /// A line said to a Soul by name turns that Soul's body to who speaks (#12088), but one in the middle of an act.
+    fn said_to(&mut self, intent: &Intent, value: &Value) {
+        let (Ok(speaker), Some(to)) = (self.body_of(intent), words::addressee(value)) else {
+            return;
+        };
+        if let (Some(e), Some(b)) = (self.engine.as_mut(), self.bodies.as_ref())
+            && !self.forms.acting(to)
+        {
+            e.spoken_to(self.replica.tree(), &b.runner.controller, speaker, to);
+        }
     }
 
     fn body_of(&self, intent: &Intent) -> Result<Id, &'static str> {

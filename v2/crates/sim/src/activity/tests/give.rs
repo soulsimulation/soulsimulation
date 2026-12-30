@@ -555,6 +555,45 @@ fn i11243_one_who_is_at_something_is_not_turned() {
     assert_eq!(turning(&mut w), [(vec![two[1]], two)]);
 }
 
+/// #12088: who is spoken to by name turns to who speaks, once for each line, and the speaker does not. Not one who does not
+/// hear it, with a thing in a hand, whose hand a skill has, or in a started activity.
+#[test]
+fn i12088_who_is_spoken_to_by_name_turns_to_who_speaks() {
+    let reach = crate::speech::LEAVE;
+    let mut w = world(7, 65);
+    let b = w.bodies.clone();
+    let said = |w: &mut World, speaker, to| {
+        w.acts.spoken_to(&w.tree, &w.c, speaker, to, reach);
+        turning(w)
+    };
+    assert_eq!(said(&mut w, b[0], b[1]), [(vec![b[1]], vec![b[0], b[1]])]);
+    assert!(turning(&mut w).is_empty(), "once");
+    assert_eq!(said(&mut w, b[0], b[4]).len(), 1, "4 m away");
+    assert!(said(&mut w, b[0], b[5]).is_empty(), "5 m away: not heard");
+    assert!(said(&mut w, b[0], b[0]).is_empty(), "to itself");
+    let nobody = w.mint.mint().expect("an id");
+    assert!(said(&mut w, b[0], nobody).is_empty(), "to nobody here");
+
+    w.hold(1, 0);
+    assert!(said(&mut w, b[0], b[1]).is_empty(), "it carries");
+    assert_eq!(said(&mut w, b[1], b[0]).len(), 1, "who carries may speak");
+
+    let waves = replica::bodies::SkillShape {
+        name: n("test:waves"),
+        claims: vec![replica::bodies::Want::One(
+            replica::bodies::Class::Manipulator,
+        )],
+        blocks: Vec::new(),
+        cancelled_by: Vec::new(),
+    };
+    w.c.claim(b[2], &waves).expect("its hand is free");
+    assert!(said(&mut w, b[0], b[2]).is_empty(), "its hand is at work");
+
+    w.pair(3, 4, 1_000);
+    turning(&mut w);
+    assert!(said(&mut w, b[2], b[3]).is_empty(), "in an activity");
+}
+
 /// #10932: whom a step of an activity may ask for its actor. Not one with whom a give is open, whichever of the two asked;
 /// not one who said no to that giver, or let its give lapse, for a minute after; another giver may ask it all the same,
 /// and a Soul's own give is never held back.

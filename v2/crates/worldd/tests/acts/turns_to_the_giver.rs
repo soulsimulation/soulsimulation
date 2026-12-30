@@ -1,5 +1,6 @@
 //! #11243: whoever is handed something turns to the giver, and the giver to them, as two who begin to talk do. In
-//! lockstep: the first walker holds a can and gives it to the second.
+//! lockstep: the first walker holds a can and gives it to the second. And #12088: whoever is spoken to by name turns to who
+//! speaks, by the same rule.
 use super::*;
 
 type Params = BTreeMap<u64, Value>;
@@ -280,4 +281,91 @@ fn i11914_who_walks_up_to_one_who_sits_stands_beside_them_and_hands_it_over() {
         }
         assert_eq!(held.0, Some(w2()), "they have the can");
     }
+}
+
+/// The first says a word in tick `from`, to the second by name when `named`, and five ticks go by.
+fn says(run: &Run, sequence: u64, named: bool, from: i64) {
+    let word = Value::Map(BTreeMap::from([(23, Value::Bytes(b"hello".to_vec()))]));
+    let mut p = BTreeMap::from([(1, word)]);
+    if named {
+        p.insert(worldd::words::TO, w2().to_value());
+    }
+    let (reply, rx) = std::sync::mpsc::channel();
+    let bytes = intent_bytes(w1(), sequence, "test:say", None, p);
+    let tick = from;
+    let sent = answers::Event::ArrivalAt { tick, bytes, reply };
+    run.world.events.send(sent).unwrap();
+    runs(run, from + 5);
+    end(&rx).expect("answered").expect("said");
+}
+
+/// #12088: spoken to by name from behind, one who stands turns to who speaks and stays on its spot. A line to nobody by name
+/// turns nobody, nor does one said too far off to be heard.
+#[test]
+fn i12088_who_is_spoken_to_from_behind_turns_to_who_speaks() {
+    let from = Vec3::new(-54_000_000, 0, 40_000_000);
+    for (apart, turns) in [(700_000, true), (4_900_000, true), (5_400_000, false)] {
+        let to = Vec3::new(from.x + apart, 0, from.z);
+        assert!(off(Quat::IDENTITY, to, from) > 179.0, "its back to them");
+        let run = holding([from, to]);
+        let by = |run: &Run| {
+            let p = poses(run).get(&w2()).copied();
+            assert!(p.is_none_or(|p| p.position == to), "on its spot");
+            off(p.map_or(Quat::IDENTITY, |p| p.orientation), to, from)
+        };
+        says(&run, 1, false, 5);
+        assert!(by(&run) > 179.0, "not said to it");
+        says(&run, 2, true, 12);
+        let now = by(&run);
+        run.stop();
+        println!("{apart} µm away: {now:.1} degrees from who speaks");
+        assert_eq!(now < 5.0, turns, "{apart} µm away: {now:.1} degrees off");
+    }
+}
+
+/// #12088: nobody is taken from what they do: one who sits, one in the middle of an act, and one who walks off as the word
+/// is said keep their facing, and the act and the walk go on to their end.
+#[test]
+fn i12088_who_is_at_something_is_not_turned_by_a_word() {
+    let by_sofa = |x, z| Vec3::new(sofa_at().x + x, 0, sofa_at().z + z);
+    let at = [by_sofa(0, 2_200_000), by_sofa(0, 1_200_000)];
+    let facing = |run: &Run| (poses(run).get(&w2())).map_or(Quat::IDENTITY, |p| p.orientation);
+    let far = by_sofa(3_000_000, 1_200_000);
+    let acts = [
+        (("test:sit_first", sofa(), Params::new()), 200),
+        (("test:steep", sofa(), Params::new()), 30),
+        (("eden:walk", ground(), point(far)), 10),
+    ];
+    for ((verb, target, params), wait) in acts {
+        let run = holding(at);
+        let rx = asks(&run, (w2(), 1), (verb, target, params), 1);
+        runs(&run, wait);
+        let before = facing(&run);
+        says(&run, 1, true, wait + 1);
+        let after = facing(&run);
+        runs(&run, wait + 260);
+        let done = end(&rx);
+        run.stop();
+        assert_eq!(after, before, "{verb}: as it was turned");
+        assert!(matches!(done, Some(Ok(_))), "{verb}: done: {done:?}");
+    }
+}
+
+/// #12088: an order that comes in the very tick of the word is done as if nothing had been said.
+#[test]
+fn i12088_an_order_in_the_same_moment_wins() {
+    let from = Vec3::new(-54_000_000, 0, 40_000_000);
+    let to = Vec3::new(from.x + 1_000_000, 0, from.z);
+    let goal = Vec3::new(to.x + 3_000_000, 0, to.z);
+    let run = holding([from, to]);
+    let walks = asks(&run, (w2(), 1), ("eden:walk", ground(), point(goal)), 5);
+    says(&run, 1, true, 5);
+    runs(&run, 200);
+    let (walked, there) = (end(&walks), poses(&run)[&w2()]);
+    run.stop();
+    assert!(matches!(walked, Some(Ok(_))), "it walked: {walked:?}");
+    let left = (goal.x - there.position.x).abs();
+    assert!(left < 500_000, "it is there: {left} µm off");
+    let by = off(there.orientation, there.position, from);
+    assert!(by > 150.0, "facing its way: {by:.1} degrees from the word");
 }
