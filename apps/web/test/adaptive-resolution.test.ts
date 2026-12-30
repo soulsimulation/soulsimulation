@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { AdaptiveResolution, MIN_PIXEL_RATIO, softwareRenderer, worldResolution } from '../src/adaptive-resolution.ts';
+import { AdaptiveResolution, MIN_PIXEL_RATIO, PHONE_PACE, softwareRenderer, worldResolution } from '../src/adaptive-resolution.ts';
 
 const fakeRenderer = () => { const r = { ratio: 0, setPixelRatio(v: number) { r.ratio = v; } }; return r; };
 /** Frames every `ms` (with a little jitter) for `seconds`, from performance.now() as the controller's own clock. */
@@ -149,4 +149,12 @@ test('#8120: a page that says its least ratio never gets softer, however slow it
   go(90, 500 / 390); assert.equal(a.pixelRatio, 1.29); assert.ok(a.log.every((e) => e.ratio >= 1.29), JSON.stringify(a.log));
   go(60); assert.ok(a.pixelRatio < 1, `without it ${a.pixelRatio}`);
   go(0.1, 500 / 390); assert.equal(a.pixelRatio, 1.29); go(0.1, 9); assert.equal(a.pixelRatio, 1.5, 'nor above what the page draws at most');
+});
+
+test('#8120: a phone steers for 24 to 30 a second: it keeps its size while that holds, and goes softer only below', () => {
+  const at = (ms: (r: number) => number, pace?: typeof PHONE_PACE) => { const a = worldResolution(fakeRenderer() as never, 1.5, true, false, false, pace)!; stretches(a, [300, () => ms(a.pixelRatio)]); return a; };
+  // an iPhone 12 in Eden: some 33 ms, of which the pixels take a tenth
+  const eden = (r: number) => 33.3 + (r > 1.2 ? 4 : 0); assert.deepEqual(at(eden, PHONE_PACE).log, []); assert.ok(Math.min(...at(eden).log.map((e) => e.ratio)) < 1.3, 'as it was, it went down for a pace it never reached');
+  const heavy = (r: number) => 10 + 45 * (r / 1.5) ** 2, soft = at(heavy, PHONE_PACE); assert.ok(heavy(soft.pixelRatio) < 1000 / 24 && soft.pixelRatio > 1.1, `${soft.pixelRatio}`);
+  const relieved = worldResolution(fakeRenderer() as never, 1.5, true, false, false, PHONE_PACE)!; stretches(relieved, [60, () => heavy(relieved.pixelRatio)], [150, () => 25]); assert.equal(relieved.pixelRatio, 1.5, 'and back up where there is room');
 });
