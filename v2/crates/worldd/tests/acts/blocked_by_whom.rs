@@ -220,6 +220,81 @@ fn i9248_a_walk_blocked_by_souls_names_them_and_the_same_walk_arrives_once_they_
 /// their own), it names nobody and no distance. In a private house it names them, to a guest and to its owner alike: a
 /// mark says who may use a thing, not who is seen.
 #[test]
+fn l5_gap() {
+    assert!(pen().is_ok(), "they stand");
+    let run = lockstep_on(pen_world(), pen);
+    let sit = |sequence| {
+        intent_bytes(
+            w1(),
+            sequence,
+            "test:sit_first",
+            Some(sofa()),
+            BTreeMap::new(),
+        )
+    };
+    let rx = arrive(&run, 1, sit(1));
+    // It goes to and fro before the gap, so the watch's 30 s of walking with no gain end it (`stall::LONG`).
+    let show = |t: i64| {
+        let at = stood(&run.store);
+        let p = |b: Id| at.get(&b).map(|p| ((p.x - sofa_at().x) / 1000, (p.z - sofa_at().z) / 1000));
+        println!("L5 tick {t}: w1 {:?} w2 {:?} 60 {:?}", p(w1()), p(w2()), p(id(60)));
+    };
+    let mut ended_at = None;
+    for t in (10..=2_400).step_by(10) {
+        run_to(&run, t);
+        show(t);
+        if ended_at.is_none() && run.store.0.lock().unwrap().bytes.windows(12).any(|w| w == b"walk.blocked") {
+            ended_at = Some(t);
+            println!("L5 blocked by tick {t}");
+        }
+    }
+    let (_, how, words) = ended(&rx);
+    println!("#9248 refused: {how:?}: {words}");
+    assert_eq!(how, Err(worldd::acts::BLOCKED.to_owned()));
+    // The nearer of the two in the gap is named first; the one straight behind it only where the walker's line was
+    // aimed past the first.
+    let first = replica::world_model::show(in_gap()[0].0);
+    assert!(words.starts_with(&first), "{words}");
+    let next = ["ask it to step aside", "ask them to step aside"];
+    assert!(
+        next.iter()
+            .any(|n| words.ends_with(&format!("next: {n}, then send this again"))),
+        "{words}"
+    );
+    // They walk off, out of the gap to either side.
+    let gone: Vec<_> = in_gap()
+        .into_iter()
+        .zip([-4_000_000, 4_000_000])
+        .map(|((b, _), dz)| {
+            let to = Vec3::new(at1().x, 0, at1().z + dz);
+            let walk = intent_bytes(b, 1, "test:walk", Some(ground()), point(to));
+            arrive(&run, 2_401, walk)
+        })
+        .collect();
+    for t in (2_410..=2_700).step_by(10) {
+        run_to(&run, t);
+        show(t);
+    }
+    for (k, rx) in gone.iter().enumerate() {
+        let f: Vec<_> = rx.try_iter().map(|f| decode(&f).unwrap().value).collect();
+        println!("L5 gone {k}: {f:?}");
+    }
+    let rx = arrive(&run, 2_701, sit(2));
+    for t in (2_710..=3_400).step_by(20) {
+        run_to(&run, t);
+        show(t);
+    }
+    let (_, how, words) = ended(&rx);
+    let r = run.replay_on(pen_world());
+    run.stop();
+    assert_eq!(how, Ok(()), "{words}");
+    assert_eq!(parent(&r, w1()), (Some(sofa()), Some(1)), "in its seat");
+}
+
+/// #9344: the same refusal in three worlds. Where those in the gap are not shown to the one who asks (their audience is
+/// their own), it names nobody and no distance. In a private house it names them, to a guest and to its owner alike: a
+/// mark says who may use a thing, not who is seen.
+#[test]
 fn i9344_a_walk_blocked_by_souls_not_shown_to_it_says_somebody() {
     for (says, house, shown) in [
         ("apart", None, false),
