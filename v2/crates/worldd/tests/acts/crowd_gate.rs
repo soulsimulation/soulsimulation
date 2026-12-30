@@ -1967,10 +1967,10 @@ fn judge(scene: &str, runs: &[Measured], digests: &[(u64, String, String)]) -> V
     };
     let mut lines = Vec::new();
     // 1
-    // Three figures, for they are not equally bad: who gets no word at all, how much too late the late ones are in all
-    // (one 2 s late is 2 s, not a case), and who is told but does not get 5 m away.
+    // Four figures, for they are not equally bad: who gets no word at all, how much too late the late ones are in all
+    // (one 2 s late is 2 s, not a case) and the latest one alone, and who is told but does not get 5 m away.
     let mut fails = Vec::new();
-    let (mut never, mut late, mut not_away) = (0usize, 0i64, 0usize);
+    let (mut never, mut late, mut latest, mut not_away) = (0usize, 0i64, 0i64, 0usize);
     for m in runs {
         for (k, place, t, by) in &m.unanswered {
             let place = at(m, *k, place, *t);
@@ -1980,6 +1980,7 @@ fn judge(scene: &str, runs: &[Measured], digests: &[(u64, String, String)]) -> V
             });
             never += usize::from(by.is_none());
             late += by.unwrap_or(0);
+            latest = latest.max(by.unwrap_or(0));
         }
         for (k, why, t, answered) in &m.not_away {
             fails.push(format!(
@@ -1990,13 +1991,13 @@ fn judge(scene: &str, runs: &[Measured], digests: &[(u64, String, String)]) -> V
             not_away += usize::from(*answered);
         }
     }
-    let late = late as f64 / TPS as f64;
+    let (late, latest) = (late as f64 / TPS as f64, latest as f64 / TPS as f64);
     lines.push(Line {
         bar: 1,
-        what: "walks never answered / s past 20 s after their time, all late ones together / Souls told, but not walked 5 m away",
-        value: format!("{never} / {late:.1} / {not_away}"),
-        figures: vec![never as f64, late, not_away as f64],
-        limit: "0 / 0 / 0".into(),
+        what: "walks never answered / s past 20 s after their time, all late ones together / the latest one alone / Souls told, but not walked 5 m away",
+        value: format!("{never} / {late:.1} / {latest:.1} / {not_away}"),
+        figures: vec![never as f64, late, latest, not_away as f64],
+        limit: "0 / 0 / 0 / 0".into(),
         pass: fails.is_empty(),
         fails,
     });
