@@ -57,15 +57,16 @@ test('a thing in a closed house, or walled in, has no free view', () => {
   assert.equal(freshView(yard([duck, [0, 5, 0, 60, 0.2, 60]]).world, boxOf(duck), [0, 8, 20], HALF, 16 / 9), null, 'a hall over all of it');
 });
 
-function camera(all: THREE.Object3D, mode: { now: 'manual' | 'follow' | 'broadcast' }) {
+type Mode = { now: 'manual' | 'follow' | 'broadcast' };
+function camera(all: THREE.Object3D, mode: Mode) {
   const doc = Object.assign(new EventTarget(), { defaultView: new EventTarget(), activeElement: null, hidden: false, querySelector: () => null });
   const canvas: any = Object.assign(new EventTarget(), { ownerDocument: doc, style: {}, dataset: {}, clientWidth: 1600, clientHeight: 900, getRootNode: () => doc, focus() {}, blur() {}, setPointerCapture() {}, releasePointerCapture() {}, hasPointerCapture: () => false, getBoundingClientRect: () => ({ left: 0, top: 0, width: 1600, height: 900 }) });
   cameraGround.bindGround(() => 0, () => 0); const cam = new THREE.PerspectiveCamera(45, 16 / 9, 0.1, 2400); cam.position.set(30, 20, 60); cam.lookAt(30, 0, 30); cam.updateMatrixWorld();
-  const controls: OrbitControls = createWorldOrbitControls(cam, canvas, new THREE.Vector3(30, 0, 30), { mode: 'manual', navigation: 'orbit', lifecycle: '' }), root = new THREE.Scene(); root.add(all); let took = 0;
-  const rts = new WorldRtsCamera(canvas, cam, { controls: () => controls, mode: () => mode.now, takeOver() { took++; }, scene: () => root, pickRoots: () => [all], extent: () => [-200, -200, 200, 200] });
-  return { rts, cam, took: () => took, frames: (n: number) => { while (n--) { rts.update(1 / 60); if (mode.now === 'manual') controls.update(); rts.afterControls(); cam.updateMatrixWorld(); } }, end: () => { rts.dispose(); controls.dispose(); cameraGround.bindGround(undefined); } };
+  const controls: OrbitControls = createWorldOrbitControls(cam, canvas, new THREE.Vector3(30, 0, 30), { mode: 'manual', navigation: 'orbit', lifecycle: '' }), root = new THREE.Scene(); root.add(all); let took = 0, back = 0;
+  const rts = new WorldRtsCamera(canvas, cam, { controls: () => controls, mode: () => mode.now, takeOver() { took++; mode.now = 'manual'; }, resume() { back++; mode.now = 'broadcast'; }, scene: () => root, pickRoots: () => [all], extent: () => [-200, -200, 200, 200] });
+  return { rts, cam, controls, took: () => took, back: () => back, frames: (n: number) => { while (n--) { rts.update(1 / 60); if (mode.now === 'manual') controls.update(); rts.afterControls(); cam.updateMatrixWorld(); } }, end: () => { rts.dispose(); controls.dispose(); cameraGround.bindGround(undefined); } };
 }
-const see = (c: ReturnType<typeof camera>, b: Block) => c.rts.flyToFound(new THREE.Vector3(b[0], b[1] + b[4] / 2, b[2]), (w, eye) => freshView(w, boxOf(b), eye, HALF, 16 / 9));
+const see = (c: ReturnType<typeof camera>, b: Block, how = {}) => c.rts.flyToFound(new THREE.Vector3(b[0], b[1] + b[4] / 2, b[2]), (w, eye) => freshView(w, boxOf(b), eye, HALF, 16 / 9), how);
 
 test("the creator's own camera flies there and ends with the thing in the middle", () => {
   const blocks = [duck, ...shed(4, 6)], c = camera(yard(blocks).all, { now: 'manual' }); try {
@@ -73,9 +74,22 @@ test("the creator's own camera flies there and ends with the thing in the middle
     free(blocks, duck, c.cam.position.toArray()); const p = new THREE.Vector3(0, 0.9, 0).project(c.cam); assert.ok(Math.abs(p.x) < 0.02 && Math.abs(p.y) < 0.02 && p.z < 1, `${p.toArray()}`);
   } finally { c.end(); }
 });
-test('who follows a Soul or watches Broadcast stays there, also who goes there while the view is looked for', () => {
-  for (const mode of ['follow', 'broadcast'] as const) { const c = camera(yard([duck]).all, { now: mode }), was = c.cam.position.clone(); try { assert.equal(see(c, duck), false); c.frames(200); assert.equal(c.took(), 0); assert.equal(c.cam.position.distanceTo(was), 0, mode); } finally { c.end(); } }
-  const mode: { now: 'manual' | 'follow' } = { now: 'manual' }, c = camera(yard([duck]).all, mode); try { c.frames(2); see(c, duck); mode.now = 'follow'; c.frames(3); const was = c.cam.position.clone(); mode.now = 'manual'; c.frames(200); assert.equal(c.took(), 0); assert.ok(c.cam.position.distanceTo(was) < 1e-6); } finally { c.end(); }
+test('who follows a Soul stays there, also who goes there while the view is looked for', () => {
+  const f = camera(yard([duck]).all, { now: 'follow' }), here = f.cam.position.clone(); try { assert.equal(see(f, duck), false); f.frames(200); assert.equal(f.took(), 0); assert.equal(f.cam.position.distanceTo(here), 0); } finally { f.end(); }
+  const mode: Mode = { now: 'manual' }, c = camera(yard([duck]).all, mode); try { c.frames(2); see(c, duck); mode.now = 'follow'; c.frames(3); const was = c.cam.position.clone(); mode.now = 'manual'; c.frames(200); assert.equal(c.took(), 0); assert.ok(c.cam.position.distanceTo(was) < 1e-6); } finally { c.end(); }
+});
+test('who has just moved the view keeps it for a while, and who has the thing in view already', () => {
+  const c = camera(yard([duck]).all, { now: 'manual' }); try {
+    c.frames(5); assert.equal(see(c, duck, { seen: true }), false); c.cam.position.x += 1; c.controls.target.x += 1; c.frames(60); assert.equal(see(c, duck), false); c.frames(9 * 60 - 20); assert.equal(see(c, duck), false); c.frames(80); assert.equal(see(c, duck), true); c.frames(200); assert.equal(c.took(), 1);
+  } finally { c.end(); }
+});
+test('Broadcast shows it for six seconds and goes on by itself; a viewer who takes the camera meanwhile keeps it', () => {
+  const mode: Mode = { now: 'broadcast' }, c = camera(yard([duck]).all, mode); try {
+    c.frames(2); let hold = true; assert.equal(see(c, duck, { hold: () => hold }), true); c.frames(300); assert.equal(c.took(), 1); const p = new THREE.Vector3(0, 0.9, 0).project(c.cam); assert.ok(Math.abs(p.x) < 0.02 && Math.abs(p.y) < 0.02, 'in the middle');
+    c.frames(600); assert.equal(c.back(), 0, 'God Mode lies over the picture'); hold = false; c.frames(5.8 * 60); assert.equal(c.back(), 0); c.frames(20); assert.equal(c.back(), 1); assert.equal(mode.now, 'broadcast');
+    see(c, duck); c.frames(300); assert.equal(c.took(), 2); c.cam.position.x += 1; c.controls.target.x += 1; c.frames(900); assert.equal(c.back(), 1, 'moved by hand'); assert.equal(mode.now, 'manual');
+    mode.now = 'broadcast'; c.frames(5); see(c, duck); c.frames(300); assert.equal(c.took(), 3); c.rts.release(); c.frames(900); assert.equal(c.back(), 1, 'Free chosen in the menu');
+  } finally { c.end(); }
 });
 test('no free view: the camera stays', () => {
   const c = camera(yard([duck, [0, 5, 0, 60, 0.2, 60]]).all, { now: 'manual' }); try { c.frames(2); const was = c.cam.position.clone(); see(c, duck); c.frames(300); assert.equal(c.took(), 0); assert.ok(c.cam.position.distanceTo(was) < 1e-6); } finally { c.end(); }

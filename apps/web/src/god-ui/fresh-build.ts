@@ -2,8 +2,8 @@
 // its own chat, so the creator's page may be looking elsewhere or from far above. When the page's stream says that a
 // creator's edit placed things (creator-build.ts, `takeBuilt`: never what Souls start, a dance or a game), and they are not
 // already on screen near enough to see, the camera flies to a free view of them (fresh-view.ts), once for each new batch.
-// It flies only while the camera is the creator's own: who follows a Soul or watches Broadcast stays there, and where no
-// free view is found it stays too. #8254: God Mode is never closed here: open, it stays open over the flight, so the owner
+// Who follows a Soul, or has just moved the view, keeps their picture; Broadcast shows the build for some seconds and goes
+// on by itself; where no free view is found nothing moves (WorldRtsCamera, `flyToFound`). #8254: God Mode is never closed here: open, it stays open over the flight, so the owner
 // who asked for the build sees its ticket reach Done there, and the build stands in view when they close it.
 import * as THREE from 'three';
 import { buildFound, buildNodes, isThing, placedAt, takeBuilt, type BuildNode } from '../v2-engine/creator-build.ts';
@@ -18,8 +18,10 @@ type Nodes = ReadonlyMap<string, BuildNode>;
 export const LOOK_MS = 500;
 /** Nearer than this, a thing about a metre across reads on the page. */
 export const SEEN_M = 45;
-/** So many looks a new thing's drawing is waited for. */
-const DRAWN_LOOKS = 10;
+/** In looks: a batch is whole once nothing was added for so long, at most `most` after its first thing; so long its drawing is
+ *  waited for; and what is built within `series` of the thing before it goes on with the same work (a street, a park), which
+ *  gets one flight. */
+const BATCH = { quiet: 3, most: 16, drawn: 10, series: 40 } as const;
 /** How far in from the picture's edges a thing counts as on screen (a share of the half-width and half-height). */
 const EDGE = 0.85;
 
@@ -48,7 +50,7 @@ export function inView(camera: THREE.Camera, points: readonly [number, number, n
 }
 
 type Drawn = { contextObjects?(id: string): THREE.Object3D[]; instancer?: { boxOf(id: string): THREE.Box3 | null } };
-type Handle = { camera?: THREE.PerspectiveCamera; layer?: Drawn; flyToFound?(place: THREE.Vector3, choose: (w: LandingWorld, eye: V3) => Landing | null): boolean };
+type Handle = { camera?: THREE.PerspectiveCamera; layer?: Drawn; flyToFound?(place: THREE.Vector3, choose: (w: LandingWorld, eye: V3) => Landing | null, how: { seen: boolean; hold(): boolean }): boolean };
 type Host = { __soulsEntity?: Handle };
 
 /** What the page draws of a thing, as a box in the world; null while it draws none. */
@@ -75,24 +77,28 @@ type Stream = { nodes(): Nodes | null; found(): boolean; built(): string[] };
  *  `god`: whether God Mode is open over the picture (god-store.ts), which hides what is in view; `stream`: the page's
  *  nodes, whether the world as found has been shown, and what creators placed since (creator-build.ts). */
 export function watchFreshBuilds(god: { open(): boolean }, stream: Stream = { nodes: buildNodes, found: buildFound, built: takeBuilt }): () => void {
-  let known: Set<string> | null = null, waiting: string[] = [], looks = 0;
+  let known: Set<string> | null = null, waiting: string[] = [], n = 0, first = 0, last = -Infinity, shown = false;
   const look = () => {
-    const nodes = stream.nodes();
+    const nodes = stream.nodes(); n++;
     if (!nodes?.size || !stream.found()) { known = null; waiting = []; return; }
     const built = stream.built();
     if (!known) { known = new Set([...nodes.keys(), ...built]); return; }
-    for (const id of built) if (!known.has(id)) { known.add(id); waiting.push(id); looks = 0; }
-    if (!waiting.length) return;
-    const page = (window as unknown as Host).__soulsEntity, late = ++looks >= DRAWN_LOOKS;
+    for (const id of built) if (!known.has(id)) {
+      known.add(id);
+      if (n - last > BATCH.series) shown = false;
+      if (!waiting.length) first = n;
+      waiting.push(id); last = n;
+    }
+    if (!waiting.length || (n - last < BATCH.quiet && n - first < BATCH.most)) return;
     // a batch is looked at once its things have places and are drawn; what is not drawn after some seconds counts by its place
-    const some = waiting.filter((id) => nodes.has(id));
-    if (!late && (some.length < waiting.length || standing(nodes, some).some((id) => !placedAt(nodes, id) || !drawnBox(page?.layer, nodes.get(id)!)))) return;
+    const page = (window as unknown as Host).__soulsEntity, some = waiting.filter((id) => nodes.has(id));
+    if (n - last < BATCH.drawn && (some.length < waiting.length || standing(nodes, some).some((id) => !placedAt(nodes, id) || !drawnBox(page?.layer, nodes.get(id)!)))) return;
     waiting = [];
     const batch = standing(nodes, some).filter((id) => placedAt(nodes, id)), camera = page?.camera;
-    if (!batch.length || !camera) return;
-    if (!god.open() && inView(camera, batch.map((id) => placedAt(nodes, id)!))) return;
+    if (shown || !batch.length || !camera) return;
     const box = batchBox(page.layer, nodes, batch), middle = new THREE.Vector3(...box.min).add(new THREE.Vector3(...box.max)).multiplyScalar(0.5);
-    page.flyToFound?.(middle, (w, eye) => freshView(w, box, eye, Math.tan((PAGE_LENS * Math.PI) / 360), camera.aspect));
+    const seen = !god.open() && inView(camera, batch.map((id) => placedAt(nodes, id)!));
+    page.flyToFound?.(middle, (w, eye) => { const to = freshView(w, box, eye, Math.tan((PAGE_LENS * Math.PI) / 360), camera.aspect); if (to) shown = true; return to; }, { seen, hold: god.open });
   };
   const t = setInterval(look, LOOK_MS);
   return () => clearInterval(t);

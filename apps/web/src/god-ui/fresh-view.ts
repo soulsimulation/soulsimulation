@@ -62,8 +62,9 @@ export function freshView(w: LandingWorld, box: Box, eye: V3, half: number, aspe
       // open sky over it, asked from above too: a roof's inside is not drawn
       if (w.solid([at[0], at[1] + F.cover, at[2]], DOWN, F.cover) !== null || w.solid(at, UP, F.cover) !== null) continue;
       if (ROUND.some((u) => w.solid(at, u, F.clear) !== null) || w.solid(at, DOWN, F.clear) !== null) continue;
-      const side: V3 = [Math.cos(a), 0, -Math.sin(a)], wide = 0.35 * (Math.abs(side[0]) * size[0] + Math.abs(side[2]) * size[2]);
-      const points: V3[] = [c, [c[0], c[1] + size[1] * 0.4, c[2]], [c[0] + side[0] * wide, c[1], c[2] + side[2] * wide], [c[0] - side[0] * wide, c[1], c[2] - side[2] * wide]];
+      // the middle, near the top, and the two sides as seen from there (points of the box, however thin it lies)
+      const x = 0.35 * size[0] * (Math.cos(a) < 0 ? -1 : 1), z = 0.35 * size[2] * (Math.sin(a) > 0 ? -1 : 1);
+      const points: V3[] = [c, [c[0], c[1] + size[1] * 0.4, c[2]], [c[0] + x, c[1], c[2] + z], [c[0] - x, c[1], c[2] - z]];
       if (!points.every((p) => sees(w, box, at, p))) continue;
       // nothing near fills the picture beside the thing
       const yaw = Math.atan2(c[0] - at[0], at[2] - c[2]), pitch = Math.atan2(c[1] - at[1], flat);
