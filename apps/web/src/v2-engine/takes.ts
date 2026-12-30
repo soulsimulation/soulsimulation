@@ -323,6 +323,8 @@ function drawnGestures(b: Pick<Body, 'gestures' | 'seatMoves'>): Body['gestures'
   return cut ? out : list;
 }
 
+/** #12035: an act planned for this long is something a body is at, µs; a nod or a look is over before anybody turns to it. */
+const ACT_LASTS = 5_000_000;
 /** The activity the body is drawn with at world time t, by `chunkOf`'s rule: climbing on a line of holds (or up it,
  *  holding on), walking, its seat's posture (sit, lie, ride), the pose of the gesture playing (dance, read, jumping-jacks, …), else idle.
  *  The card's words go by it (doing.ts): a gesture in the seat that has no word there (a clap) is the posture, so nobody who sits is said to stand. */
@@ -720,7 +722,7 @@ export function chunkOf(bodies: readonly Body[], fromTick: number, frame: Frame,
     let baseActivity: string | null | undefined;
     let activity = '', speedQ: number | null = -1, heading = b.heading, p: [number, number, number] = b.samples[0].p;
     let pressKey: string | undefined, pointKey: string | undefined, touchKey: string | undefined, otherKey: string | undefined, takenKey: string | undefined, reachKey: string | undefined, seatMoveKey: string | undefined, spanKey: string | undefined, gestureHand: 'left' | 'right' | null | undefined, loopHand: 'left' | 'right' | null | undefined, moveHand: 'left' | 'right' | null | undefined;
-    let steersKey: string | undefined, pedalsKey: string | undefined, leversKey: string | undefined, hangsKey: string | undefined, juggleKey: string | undefined, onBeat: string | null | undefined, instrument: string | null | undefined, heardAtThing = false, playedKey: string | undefined;
+    let steersKey: string | undefined, pedalsKey: string | undefined, leversKey: string | undefined, hangsKey: string | undefined, juggleKey: string | undefined, acts = false, onBeat: string | null | undefined, instrument: string | null | undefined, heardAtThing = false, playedKey: string | undefined;
     let heldSet: HeldSet | undefined;
     let consume: ConsumeMove | undefined;
     let seatH: number | null | undefined, beside: string | null | undefined, prop: string | null | undefined, partner: string | null | undefined, hold: string | null | undefined, layIn: LieIn | null | undefined, seatIn: string | null | undefined, inSlot: number | undefined, downKey: string | undefined;
@@ -862,6 +864,9 @@ export function chunkOf(bodies: readonly Body[], fromTick: number, frame: Frame,
       const solo = walking || g || rest || nextProp || nextHeldSet?.entries.length || posture && posture !== 'sit' || move && (move.kind !== 'sit' || t < move.land) ? null : soloAt(b.plays, t);
       const nextActivity = climb ? way > 0 ? 'climb-up' : 'climb-down' : onHolds ? onHolds.up ? 'climb-up' : 'climb-down' : walking && !reaching ? 'walk' : inPosture(posture, solo ? 'play-music' : g?.activity) ?? rest ?? 'idle';
       if (nextActivity !== activity && k < ticks) { changes.push([k, b.entity, 'activity', nextActivity]); activity = nextActivity; }
+      // #12035: whether the world has an act under way on it that lasts and that is drawn: for the camera, whatever the act is called
+      const nextActs = !walking && (!!juggle || nextActivity === 'play-music' || !!g?.activity && g.activity === nextActivity && g.end - g.start >= ACT_LASTS);
+      if (k < ticks && nextActs !== acts) { changes.push([k, b.entity, 'acts', nextActs]); acts = nextActs; }
       // #9685: a body that reaches with both hands: each hand's own place and start
       const reaches = nextActivity === REACH ? reachesAt(b.gestures, t) : null, nextReach = JSON.stringify(reaches);
       if (k < ticks && nextReach !== (reachKey ?? 'null')) { changes.push([k, b.entity, 'reaches', reaches]); reachKey = nextReach; }

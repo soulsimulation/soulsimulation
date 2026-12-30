@@ -115,3 +115,12 @@ test('#10386: the set is juggled from the hand the world has it in, whether the 
   };
   for (const named of ['left', 'right']) { assert.equal(drawn(1, named), 'left', `in the left hand, ${named} named`); assert.equal(drawn(2, named), 'right', `in the right hand, ${named} named`); }
 });
+
+test('#12035: an act that lasts and is drawn is told as one, whatever it is called; a nod is none, nor a dance recorded on a body that sits', () => {
+  const start = move.start, long = (activity: string): Gesture => ({ start, end: start + 20_000_000, activity }), at = (b: Body, s: number) => stateAt(b, Math.round((start + s * 1e6) / TICK_US)).state.acts ?? false;
+  const seat = { height: 450, facing: 0 } as unknown as Body['samples'][number]['seat'];
+  for (const [name, b] of [['a juggle', body([gestureFrom(move)!])], ['a dance', body([long('dance')])], ['stars', body([long('stargaze')])]] as const) assert.deepEqual([-.5, 3, 15, 22].map((s) => at(b, s)), [false, true, true, false], name);
+  assert.equal(at(body([{ start, end: start + 1_200_000, activity: 'nod' }]), .5), false, 'a nod');
+  const sits = body([long('dance')]); sits.samples[0].seat = seat; assert.equal(stateAt(sits, Math.round((start + 3e6) / TICK_US)).activity, 'sit'); assert.equal(at(sits, 3), false, 'who sits is not drawn dancing');
+  const eats = body([long('eat')]); eats.samples[0].seat = seat; assert.equal(at(eats, 3), true, 'a meal is drawn on who sits');
+});
