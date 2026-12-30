@@ -574,11 +574,130 @@
    },
    "state": {
     "actor": "b1",
+    "now_us": 0,
     "nodes": {
      "f1": {
       "kind": "eden:frisbee",
       "fields": {
        "disc": "end_a"
+      },
+      "links": {
+       "end_a": [
+        "b1"
+       ],
+       "end_b": [
+        "b2"
+       ]
+      }
+     },
+     "b1": {
+      "hands": {
+       "left": null,
+       "right": null
+      }
+     },
+     "b2": {
+      "hands": {
+       "left": null,
+       "right": null
+      }
+     },
+     "b3": {
+      "hands": {
+       "left": null,
+       "right": null
+      }
+     }
+    }
+   },
+   "asker": {
+    "sees": [
+     "public"
+    ]
+   },
+   "expect": {
+    "verdict": "yes"
+   }
+  },
+  {
+   "name": "throw_from_end_a_to_end_b_while_it_is_in_the_air",
+   "act": {
+    "this": "f1",
+    "form": "throw_from_end_a_to_end_b"
+   },
+   "state": {
+    "actor": "b1",
+    "now_us": 11999999,
+    "nodes": {
+     "f1": {
+      "kind": "eden:frisbee",
+      "fields": {
+       "disc": "end_a",
+       "since_throw": {
+        "value": 0,
+        "per_s": 1000000,
+        "set_us": 10000000
+       }
+      },
+      "links": {
+       "end_a": [
+        "b1"
+       ],
+       "end_b": [
+        "b2"
+       ]
+      }
+     },
+     "b1": {
+      "hands": {
+       "left": null,
+       "right": null
+      }
+     },
+     "b2": {
+      "hands": {
+       "left": null,
+       "right": null
+      }
+     },
+     "b3": {
+      "hands": {
+       "left": null,
+       "right": null
+      }
+     }
+    }
+   },
+   "asker": {
+    "sees": [
+     "public"
+    ]
+   },
+   "expect": {
+    "verdict": "no",
+    "reason": "field_differs",
+    "need": 2
+   }
+  },
+  {
+   "name": "throw_from_end_a_to_end_b_as_soon_as_it_is_there",
+   "act": {
+    "this": "f1",
+    "form": "throw_from_end_a_to_end_b"
+   },
+   "state": {
+    "actor": "b1",
+    "now_us": 12000000,
+    "nodes": {
+     "f1": {
+      "kind": "eden:frisbee",
+      "fields": {
+       "disc": "end_a",
+       "since_throw": {
+        "value": 0,
+        "per_s": 1000000,
+        "set_us": 10000000
+       }
       },
       "links": {
        "end_a": [
@@ -731,11 +850,124 @@
    },
    "state": {
     "actor": "b1",
+    "now_us": 0,
     "nodes": {
      "f1": {
       "kind": "eden:frisbee",
       "fields": {
        "disc": "end_b"
+      },
+      "links": {
+       "end_a": [
+        "b1"
+       ]
+      }
+     },
+     "b1": {
+      "hands": {
+       "left": null,
+       "right": null
+      }
+     },
+     "b2": {
+      "hands": {
+       "left": null,
+       "right": null
+      }
+     },
+     "b3": {
+      "hands": {
+       "left": null,
+       "right": null
+      }
+     }
+    }
+   },
+   "asker": {
+    "sees": [
+     "public"
+    ]
+   },
+   "expect": {
+    "verdict": "yes"
+   }
+  },
+  {
+   "name": "fetch_at_end_a_from_end_b_while_it_is_in_the_air",
+   "act": {
+    "this": "f1",
+    "form": "fetch_at_end_a_from_end_b"
+   },
+   "state": {
+    "actor": "b1",
+    "now_us": 11999999,
+    "nodes": {
+     "f1": {
+      "kind": "eden:frisbee",
+      "fields": {
+       "disc": "end_b",
+       "since_throw": {
+        "value": 0,
+        "per_s": 1000000,
+        "set_us": 10000000
+       }
+      },
+      "links": {
+       "end_a": [
+        "b1"
+       ]
+      }
+     },
+     "b1": {
+      "hands": {
+       "left": null,
+       "right": null
+      }
+     },
+     "b2": {
+      "hands": {
+       "left": null,
+       "right": null
+      }
+     },
+     "b3": {
+      "hands": {
+       "left": null,
+       "right": null
+      }
+     }
+    }
+   },
+   "asker": {
+    "sees": [
+     "public"
+    ]
+   },
+   "expect": {
+    "verdict": "no",
+    "reason": "field_differs",
+    "need": 2
+   }
+  },
+  {
+   "name": "fetch_at_end_a_from_end_b_as_soon_as_it_is_there",
+   "act": {
+    "this": "f1",
+    "form": "fetch_at_end_a_from_end_b"
+   },
+   "state": {
+    "actor": "b1",
+    "now_us": 12000000,
+    "nodes": {
+     "f1": {
+      "kind": "eden:frisbee",
+      "fields": {
+       "disc": "end_b",
+       "since_throw": {
+        "value": 0,
+        "per_s": 1000000,
+        "set_us": 10000000
+       }
       },
       "links": {
        "end_a": [
@@ -885,6 +1117,7 @@
    },
    "state": {
     "actor": "b1",
+    "now_us": 0,
     "nodes": {
      "f1": {
       "kind": "eden:frisbee",
@@ -1042,6 +1275,7 @@
    },
    "state": {
     "actor": "b1",
+    "now_us": 0,
     "nodes": {
      "f1": {
       "kind": "eden:frisbee",
@@ -1196,6 +1430,7 @@
    },
    "state": {
     "actor": "b1",
+    "now_us": 0,
     "nodes": {
      "f1": {
       "kind": "eden:frisbee",
@@ -1353,6 +1588,7 @@
    },
    "state": {
     "actor": "b1",
+    "now_us": 0,
     "nodes": {
      "f1": {
       "kind": "eden:frisbee",
@@ -1507,6 +1743,7 @@
    },
    "state": {
     "actor": "b1",
+    "now_us": 0,
     "nodes": {
      "f1": {
       "kind": "eden:frisbee",
@@ -1664,6 +1901,7 @@
    },
    "state": {
     "actor": "b1",
+    "now_us": 0,
     "nodes": {
      "f1": {
       "kind": "eden:frisbee",
@@ -1818,6 +2056,7 @@
    },
    "state": {
     "actor": "b1",
+    "now_us": 0,
     "nodes": {
      "f1": {
       "kind": "eden:frisbee",
@@ -1975,6 +2214,7 @@
    },
    "state": {
     "actor": "b1",
+    "now_us": 0,
     "nodes": {
      "f1": {
       "kind": "eden:frisbee",
@@ -2129,6 +2369,7 @@
    },
    "state": {
     "actor": "b1",
+    "now_us": 0,
     "nodes": {
      "f1": {
       "kind": "eden:frisbee",
@@ -2286,6 +2527,7 @@
    },
    "state": {
     "actor": "b1",
+    "now_us": 0,
     "nodes": {
      "f1": {
       "kind": "eden:frisbee",
