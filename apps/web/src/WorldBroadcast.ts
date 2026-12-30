@@ -405,7 +405,7 @@ export class WorldBroadcast {
     /** A ride that is small as drawn: its own shot (camera/ride-near.ts). */
     small?: NearRide; at?: readonly number[]; /** Which ride it is. */ of?: string } | null = null;
   /** #6977: where the next ride shot starts in `riderAzimuths` (rideEntry). */
-  private rideSide = 0; private rideListed = -Infinity; /** When its shot began; when its size was last asked for in vain (null: it is known). */ private rideFrom = -Infinity; private unsized: number | null = null;
+  private rideSide = 0; /** #12194: which ways they look whom the ride's picture is of, where several are in it. */ private aboard: readonly number[] | undefined; private rideListed = -Infinity; /** When its shot began; when its size was last asked for in vain (null: it is known). */ private rideFrom = -Infinity; private unsized: number | null = null;
   /** C21: the planner's beat last frame, for the cut log. */
   lastBeat: { kind: string; lead: string; wide: boolean } | null = null;
   /** C21 fix round: the one cut clock, the wall second of the last cut on screen whatever made it (the planner's own,
@@ -821,12 +821,15 @@ export class WorldBroadcast {
     // (a small ride that has stood for a while is no ride until it goes on: the planner films who sits on it)
     if (ridden && !this.halted(ridden, focus, wallSeconds, !!on()) && !(this.stage?.filming && !on() && wallSeconds - this.cutClock < MIN_CUT)) { this.lastTick = tick; this.opening = null; this.blank = null;
       this.framing = { path: 'ride', id: choice.key, cut: false, key: choice.key, why: 'ride', tier: choice.tier ?? null, souls: [focus], move: 'drift' };
-      const entered = !this.ride && !on();
+      const entered = !this.ride && !on(), inIt = (id: string) => !!ridden.id && frame[id]?.state?.seatIn === ridden.id && awake(frame[id]);
+      this.aboard = !on() && inIt(focus) && Object.keys(frame).some(id => id !== focus && inIt(id)) ? members.filter(inIt).map(id => frame[id].yaw) : undefined;
       let pose = this.riderShot(ridden, frame[focus].p, wallSeconds, movementDt, renderRoots, tick * dt, () => futureOf(this.hints?.().chunks ?? [], focus, tick, dt));
       // (its first place is still looked for: the picture on screen stands for these few)
       if (!pose) { this.framing = this.rundownHeld(); return { pose: this.onScreen!, shot: `${choice.label}:ride-side`, held: true as const }; }
       // (#10945: from a side the rider is seen from; from none, shut in, the picture on screen stands and somebody else is chosen)
       const ride = this.ride as typeof this.ride;
+      // (#12194: a talk aboard has had its time from this side, and no other shows a face: likewise)
+      if (ride?.small?.over && this.aboard && this.onScreen) { broadcastLog('one-sided', choice.key); this.picker.reject(choice.key, wallSeconds); this.lastPick = -Infinity; this.ride = null; this.framing = this.rundownHeld(); return { pose: this.onScreen, shot: `${choice.label}:one-sided`, held: true as const }; }
       if (entered && ride && !ride.small && this.onScreen) {
         const hides = (p: CameraPose) => this.blocked({ eye: p.position as Vec3, look: p.target as Vec3, fov: p.fov }, [focus], frame, aspect, wallSeconds, renderRoots, true) === 'hidden';
         if (hides(pose)) { const to = riderAzimuths(ride.azimuth).find(a => !hides(riderPose(ridden, a)));
@@ -1007,7 +1010,7 @@ export class WorldBroadcast {
     if (same && !known && now - this.rideFrom < NEAR.cut) { this.unsized = now; return stays(); }
     const was = known ? jumped ? movedOn(known) : known : same || c.id && r?.of ? unplaced(size, now, (r!.n ?? 0) + 1) : null, dr = this.rendered, whole = !this.onScreen, point = (b: readonly number[]) => ({ x: { p: b, points: [b] } });
     const next = () => rideNear(was, size, wayOf(c.p, rider, future()), c.yaw, now, clock, !!this.stay?.staying, this.rideSide,
-      { clear: (p, m) => dr.clear(p, m), reach: (a, b) => dr.reach(a, b), sees: (a, b) => dr.seen({ position: a } as unknown as CameraPose, ['x'], point(b) as never) === 1, indoors: (a, b) => this.indoors(rider, a, b) }, whole);
+      { clear: (p, m) => dr.clear(p, m), reach: (a, b) => dr.reach(a, b), sees: (a, b) => dr.seen({ position: a } as unknown as CameraPose, ['x'], point(b) as never) === 1, indoors: (a, b) => this.indoors(rider, a, b) }, whole, this.aboard);
     // (what is drawn is listed anew once a second, on a picture of its own; the ride waits for that one before its first place is looked for)
     const looks = looksNow(was, now), lists = looks && (!r || jumped || now - this.rideListed >= 1 || now < this.rideListed);
     if (lists) { dr.prepare(roots); this.rideListed = now; if (!whole) { const small = was ?? unplaced(size, now); small.cut = false; this.ride = { azimuth: small.place?.azimuth ?? 0, checked: now, n: small.n, cut: false, small, at: c.p, of: c.id }; return small.place && !jumped ? nearShot(small, c.p) : 'soon'; } }
