@@ -40,16 +40,16 @@ function draw(name: string, extra: Record<string, unknown> = {}, entity?: Entity
 // and 26 alike), which changes exact bytes but no shape.
 const EXACT = process.platform === 'darwin' && process.arch === 'arm64';
 // The builder's own floats: a mesh holds normals and colours in the card's small formats (packed.ts), so the pins are of what went in,
-// and each mesh is held against them: a colour within 1/65535, a normal's parts within 1/254.
+// and each mesh is held against them: each number within half a step of its format.
 const floats = new WeakMap<THREE.BufferGeometry, Map<string, ArrayLike<number>>>(), emit = Builder.prototype.emit;
 Builder.prototype.emit = function (materials) {
   const raw = this.raw(), out = emit.call(this, materials);
-  for (const r of raw) if (r.p.length) { const [group, layer] = r.k.split('|'), m = out.groups.get(group)!.children.find((c) => c.name === `${group} ${layer}`) as THREE.Mesh; floats.set(m.geometry, new Map([['position', r.p], ['normal', r.n], ['color', r.c]])); }
+  for (const r of raw) if (r.p.length) { const [group, layer] = r.k.split('|'), m = out.groups.get(group)!.children.find((c) => c.name === `${group} ${layer}`) as THREE.Mesh; floats.set(m.geometry, new Map<string, ArrayLike<number>>([['position', r.p], ['normal', r.n], ['color', r.c]])); }
   return out;
 };
 const numbers = (a: THREE.BufferAttribute | THREE.InterleavedBufferAttribute, from = 0, to = a.count) => Array.from({ length: (to - from) * 3 }, (_, i) => a.getComponent(from + Math.floor(i / 3), i % 3));
 function builtFloats(m: THREE.Mesh, k: string): Float32Array {
-  const g = m.geometry, own = floats.get(g)?.get(k) as Float32Array, held = numbers(g.attributes[k]), off = k === 'position' ? 0 : (k === 'normal' ? 1 / 254 : 0.5 / 65535) + 1e-7;
+  const g = m.geometry, own = floats.get(g)?.get(k) as Float32Array, held = numbers(g.attributes[k]), off = k === 'position' ? 0 : (k === 'color' ? 0.5 / 65535 : / (wall|floor|roof)$/.test(m.name) ? 0.5 / 32767 : 0.5 / 127) + 1e-7;
   assert.ok(own, `${m.name}: its floats`); assert.equal(held.length, own.length); for (let i = 0; i < own.length; i++) if (Math.abs(held[i] - own[i]) > off) assert.fail(`${m.name} ${k} ${i}: ${held[i]} for ${own[i]}`);
   return own;
 }

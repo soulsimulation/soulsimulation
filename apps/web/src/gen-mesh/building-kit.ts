@@ -49,12 +49,14 @@ export type Finish = { wall: number; roof: number; /** Its `wear`, .1, .2 or .3 
 const WALLS = ['running brick', 'Flemish brick', 'ashlar', 'clapboard', 'limewash'], ROOFS = ['clay tile', 'slate', 'shingle'];
 /** One (group|layer) soup: positions, normals, colours (and W2b's outer-face vertex ranges). Normals and colours are three floats
  *  a corner, or both packed (packRaw). */
-export type RawSoup = { k: string; p: Float32Array; n: Float32Array | Int8Array; c: Float32Array | Uint16Array; face?: number[]; foot?: number[]; pane?: Float32Array; topCeilingVertices?: number };
+export type RawSoup = { k: string; p: Float32Array; n: Float32Array | Packed['n']; c: Float32Array | Uint16Array; face?: number[]; foot?: number[]; pane?: Float32Array; topCeilingVertices?: number };
+/** The layers whose finish lays bricks, boards or tiles along the normal. */
+const patterned = (layer: Layer) => layer === 'wall' || layer === 'floor' || layer === 'roof';
 const f32 = (a: Float32Array) => { const x = new F32(); x.a = a as Float32Array<ArrayBuffer>; x.n = a.length; return x; };
 /** A packed soup as floats again: it is added to, or read. */
 function floats(b: Buf) { const { n, c } = unpack(b.packed!); b.n = f32(n); b.c = f32(c); b.packed = undefined; }
 /** The soups as the card takes them; one the card's small formats cannot hold stays as it is. Pure (building.worker.ts). */
-export const packRaw = (raw: readonly RawSoup[]): RawSoup[] => raw.map((r) => { const p = r.n instanceof Float32Array && r.c instanceof Float32Array ? pack(r.n, r.c) : null; return p ? { ...r, ...p } : r; });
+export const packRaw = (raw: readonly RawSoup[]): RawSoup[] => raw.map((r) => { const p = r.n instanceof Float32Array && r.c instanceof Float32Array ? pack(r.n, r.c, patterned(r.k.split('|')[1] as Layer)) : null; return p ? { ...r, ...p } : r; });
 export class Builder {
   readonly buf = new Map<string, Buf>();
   group = 'level-0';
@@ -198,7 +200,7 @@ export class Builder {
   /** A builder holding soups made elsewhere (raw()), ready to emit exactly as the builder that made them would. */
   static fromRaw(raw: readonly RawSoup[]): Builder {
     const b = new Builder(), f = f32;
-    for (const r of raw) b.buf.set(r.k, { p: f(r.p), ...(r.n instanceof Int8Array && r.c instanceof Uint16Array ? { n: new F32(), c: new F32(), packed: { n: r.n, c: r.c } } : { n: f(r.n as Float32Array), c: f(r.c as Float32Array) }), ...(r.face ? { face: r.face.slice() } : {}), ...(r.foot ? { foot: r.foot.slice() } : {}), ...(r.pane ? { pane: r.pane.slice() } : {}), ...(r.topCeilingVertices !== undefined ? { topCeilingVertices: r.topCeilingVertices } : {}) });
+    for (const r of raw) b.buf.set(r.k, { p: f(r.p), ...(!(r.n instanceof Float32Array) && r.c instanceof Uint16Array ? { n: new F32(), c: new F32(), packed: { n: r.n, c: r.c } } : { n: f(r.n as Float32Array), c: f(r.c as Float32Array) }), ...(r.face ? { face: r.face.slice() } : {}), ...(r.foot ? { foot: r.foot.slice() } : {}), ...(r.pane ? { pane: r.pane.slice() } : {}), ...(r.topCeilingVertices !== undefined ? { topCeilingVertices: r.topCeilingVertices } : {}) });
     return b;
   }
   /** One mesh per (group, layer) under one THREE.Group per group. */
@@ -208,7 +210,7 @@ export class Builder {
       if (!b.p.length) continue;
       const [gname, layer] = k.split('|') as [string, Layer];
       const face = b.face && this.finish ? b.face : null, pane = b.pane && layer === 'glass' ? paneView(b) : null;
-      const small = b.packed ?? pack(b.n.view(), b.c.view());
+      const small = b.packed ?? pack(b.n.view(), b.c.view(), patterned(layer));
       const g = sharedGeometry(soupKey(b, small, face, pane), () => {
         const g = new THREE.BufferGeometry();
         g.setAttribute('position', new THREE.Float32BufferAttribute(b.p.view(), 3));
@@ -241,7 +243,7 @@ export class Builder {
 // self-healing the template cap relied on.
 export const SHARED_GEOMETRY_CAP = 4096;
 const sharedGeometries = new Map<string, THREE.BufferGeometry>();
-function fnv(h: number, a: Float32Array | Int8Array | Uint16Array): number {
+function fnv(h: number, a: Float32Array | Int8Array | Int16Array | Uint16Array): number {
   const u = new Uint32Array(a.buffer, a.byteOffset, a.byteLength / 4);
   for (let i = 0; i < u.length; i++) { const x = u[i]; h = Math.imul(h ^ (x & 0xffff), 16777619); h = Math.imul(h ^ (x >>> 16), 16777619); }
   return h >>> 0;
