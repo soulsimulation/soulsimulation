@@ -891,7 +891,12 @@ fn i11276_the_steer_a_car_s_entry_names_drives_it_to_the_thing_named() {
         not.is_err_and(|e| e.starts_with("not-permitted: who may: whoever sits in its driver"))
     );
     let nowhere = a.act("eden:steer", Some(place.thing), BTreeMap::new());
-    assert!(nowhere.is_err_and(|e| e.starts_with("thing.none-selected: toward")));
+    let why = nowhere.expect_err("nothing is near");
+    assert!(
+        why.starts_with("steer-needs-a-point: toward")
+            && why.contains("no place to drive to was found about"),
+        "{why}"
+    );
     let start = START.map(|v| v * 1_000);
     assert!(beside(place.ride().now().at, start, 10), "it stands");
     let load_again = load.clone();
