@@ -186,6 +186,7 @@ test('a stopped world takes it at its next start, one still starting is not sign
 test('what comes next is read off the days: over midnight, days left to the world, nothing at all', () => {
   const C = Array(12).fill(0), noon = { day: 20_814, minute: 12 * 60 }, storm = [...Array(11).fill(0), 5], on = [5, ...Array(11).fill(0)];   // 27 Dec 2026, a Sunday
   assert.match(ahead([C, storm, on, C], noon, 'Etc/UTC'), /^now clear; next storm, tomorrow 22:00 to Tuesday 29 December 02:00, by the world's clock \(Etc\/UTC\)/);
+  assert.match(ahead([C, Array(12).fill(6), C], noon, 'Etc/UTC'), /^now clear; next snow, tomorrow 00:00 to 24:00/);
   assert.match(ahead([null, null, storm, null], noon, 'Etc/UTC'), /^now the world's own weather; next clear, Tuesday 29 December 00:00 to 22:00/);
   assert.equal(ahead([null, null], noon, 'Etc/UTC'), 'it leaves each of the next 2 days to the world\'s own weather, so nothing of it will be seen');
   assert.equal(ahead([C, C], noon, 'Etc/UTC'), 'clear now, and nothing else for the next 2 days');
