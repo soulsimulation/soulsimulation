@@ -279,7 +279,7 @@ fn i12145_four_round_one_fire_hear_every_line() {
     let entry = seats_entry(scene.seats[0].places);
     let replica = scene.replica();
     let mut s = Served::start_in(replica, move || scene.bodies(), vec![(BAR, entry)], souls);
-    let [south, _, west, _] = four();
+    let [_, _, west, east] = four();
     for who in four() {
         let mut hear = BTreeSet::from(four());
         if who == west {
@@ -292,14 +292,14 @@ fn i12145_four_round_one_fire_hear_every_line() {
         BTreeSet::from([by, west]),
         "who stands by is heard as before"
     );
-    s.act(south, "eden:rise", None, BTreeMap::new());
-    let heard = s.speak(south, "test:say", None);
+    s.act(west, "eden:rise", None, BTreeMap::new());
+    let heard = s.speak(west, "test:say", None);
     assert!(
-        !heard.contains(&four()[1]),
+        !heard.contains(&east),
         "on its feet it is not heard across the fire: {heard:?}"
     );
-    let heard = s.speak(four()[1], "test:say", None);
-    assert!(!heard.contains(&south), "nor does it hear: {heard:?}");
+    let heard = s.speak(east, "test:say", None);
+    assert!(!heard.contains(&west), "nor does it hear: {heard:?}");
 }
 
 /// Both seats of each bench, and what lies between a bench and the fire: a rug and a bag somebody put down.
