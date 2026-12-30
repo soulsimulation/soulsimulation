@@ -1326,8 +1326,8 @@ fn here_rows(s: &Served) -> Vec<Option<(Id, Vec3)>> {
 
 /// The length, µm, of the way a body of `size` standing at `from` (node, point in its frame) walks to `to` (µm,
 /// node `on`'s frame), by the town's own route search ([`sim::walk::town::View::plan`]): each leg's point in the
-/// ground's frame, a leg before the first link in `from`'s node, after it in `on`'s. None when no way reaches it, or
-/// when the body cannot stand at `from` or at `to`.
+/// ground's frame, a leg before the first link in `from`'s node, after it in `on`'s; the first leg by every corner it
+/// is walked by ([`corners_len`]). None when no way reaches it, or when the body cannot stand at `from` or at `to`.
 fn way_len(
     town: &mut Town,
     tree: &replica::tree::Tree,
@@ -1353,15 +1353,34 @@ fn way_len(
     let body = stand(town, from.0, from.1)?;
     let legs = town.view_for_size(size).ok()?.plan(&body, on, to).ok()?;
     let (mut node, mut at, mut len) = (from.0, to_ground(tree, ground, from.0, from.1), 0i64);
-    for leg in legs {
+    for (k, leg) in legs.into_iter().enumerate() {
         let next = to_ground(tree, ground, node, leg.to);
-        len += dist(at, next);
+        len += match k {
+            0 => corners_len(town, size, body, leg.to)?,
+            _ => dist(at, next),
+        };
         at = next;
         if leg.link.is_some() {
             node = on;
         }
     }
     Some(len + dist(at, to_ground(tree, ground, on, to)))
+}
+
+/// The length, µm, of the way `body` walks to `to` on the node it stands on: from corner to corner, as a walker asks for
+/// them. None when it is refused one, or is not there after 200 (a hedge's lane has a few dozen).
+fn corners_len(town: &mut Town, size: Size, mut body: Body, to: Vec3) -> Option<i64> {
+    let mut len = 0;
+    for _ in 0..200 {
+        let [x, z] = town.view_for_size(size).ok()?.corner(&body, to).ok()?;
+        let next = Vec3::new(x, body.pose.position.y, z);
+        len += dist(body.pose.position, next);
+        body.pose.position = next;
+        if [x, z] == [to.x, to.z] {
+            return Some(len);
+        }
+    }
+    None
 }
 
 // ---------------------------------------------------------------------------------------------------------------
