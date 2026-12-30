@@ -47,9 +47,6 @@ use worldd::answers::{self, BODIES, Config};
 use worldd::bodies::{Bodies, read_row};
 use worldd::checkers::Rules;
 
-/// #12188: two who accept a partner dance with others in their way.
-#[path = "together/in_a_crowd.rs"]
-mod in_a_crowd;
 const LINEAGE: Scope = Scope([0x71; 16]);
 const PLACE: &str = "souls:place";
 const WALKER: &str = "test:walker";
@@ -221,6 +218,10 @@ fn ring() -> ActivityKind {
     });
     k
 }
+
+/// #12188: two who accept a partner dance with others in their way.
+#[path = "together/in_a_crowd.rs"]
+mod in_a_crowd;
 
 /// #6491: content's partner dance (`together/partner_dance.json`) as `serve::activity_kinds` reads it: a lead and up
 /// to eleven others standing in pairs 0.8 m apart, facing partners 0.67 m away, each dancing on the beat, its partner's hand in its own.
