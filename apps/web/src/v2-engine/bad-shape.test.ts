@@ -4,6 +4,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { WorldModel } from '@souls/world-compiler';
 import { CreatorKinds, entityId, kindDef } from './creator-kinds.ts';
+import { setKindEntries } from './kind-entries.ts';
 
 const Q = 2 ** 30, bytes = (v: unknown) => new TextEncoder().encode(JSON.stringify(v));
 const root = { id: 'root', kind: 'souls:world', parent: null, pos: [0, 0, 0] as [number, number, number], rot: [Q, 0, 0, 0] as [number, number, number, number], slot: null };
@@ -73,15 +74,20 @@ test('a kind is drawn whatever the length of its name, and two whose long names 
   assert.deepEqual([none.got, none.said], [null, []], 'its record alone says nothing yet');
 });
 
-test('#12109: a thing with nothing to draw is named, once for its kind; one the library or its solids draw is not, whatever its record', () => {
+test('#12109: a thing with nothing to draw is named, once for its kind; one the library or its solids draw, or a kind the page knows, is not', () => {
   const k = new CreatorKinds((h) => `/v2/uploads/${h}`), layer = { seq: 1, model: { entities: new Map<string, { id: string }>(), defs: new Map<string, unknown>() } };
   const kind = (id: string, name: string, entry: Uint8Array) => node(id, 'souls:kind', { defines: `${name}@bb`, entry }), none = new Uint8Array(0), torn = new TextEncoder().encode('{torn');
-  const { got, said } = quiet(() => {
-    k.apply([root, kind('k1', 'eden:birdbath', none), kind('k2', 'mine:lost', torn), kind('k3', 'mine:solid', none), kind('k4', 'mine:late', none), kind('k5', 'mine:unused', torn),
-      node('aa11.1', 'eden:birdbath@bb'), node('aa11.2', 'mine:lost@bb'), node('aa11.3', 'mine:lost@bb'), node('aa11.4', 'mine:solid@bb', { solids: [[0, 0, 300, 300, 0, 0, 900]] })], []);
+  const next = () => (k.next(layer, 2)?.diff.upserts ?? []) as { id: string }[];
+  const early = quiet(() => {
+    k.apply([root, kind('k1', 'eden:birdbath', none), kind('k2', 'mine:lost', torn), kind('k3', 'mine:solid', none), kind('k4', 'mine:late', none), kind('k5', 'mine:unused', torn), kind('k6', 'eden:newer', none), kind('k7', 'eden:spot', none),
+      node('aa11.1', 'eden:birdbath@bb'), node('aa11.2', 'mine:lost@bb'), node('aa11.3', 'mine:lost@bb'), node('aa11.4', 'mine:solid@bb', { solids: [[0, 0, 300, 300, 0, 0, 900]] }), node('aa11.6', 'eden:newer@bb'), node('aa11.7', 'eden:spot@bb')], []);
     k.apply([kind('k4', 'mine:late', bytes(GOOD)), node('aa11.5', 'mine:late@bb')], []);
-    return (k.next(layer, 2)?.diff.upserts ?? []) as { id: string }[];
+    return next();
   });
-  assert.deepEqual(got.map((e) => e.id).sort(), ['aa11.1', 'aa11.4', 'aa11.5'].map(entityId).sort());
-  assert.equal(said.length, 1, said.join('\n')); assert.match(said[0], /^mine:lost is not drawn, its record cannot be read: ./);
+  assert.deepEqual(early.got.map((e) => e.id).sort(), ['aa11.1', 'aa11.4', 'aa11.5'].map(entityId).sort());
+  assert.equal(early.said.length, 1, early.said.join('\n')); assert.match(early.said[0], /^mine:lost is not drawn, its record cannot be read: ./);
+  // the page's own list of kinds is here: what is on it draws nothing on purpose
+  setKindEntries(new Map([['eden:spot', bytes({ format: 'souls-entry/1', kind: 'eden:spot' })]]));
+  const late = quiet(() => { k.apply([kind('entry:eden:spot', 'eden:spot', bytes({ format: 'souls-entry/1', kind: 'eden:spot' }))], []); next(); next(); });
+  assert.deepEqual(late.said, ['eden:newer is not drawn, its record cannot be read: the world sent none']);
 });
