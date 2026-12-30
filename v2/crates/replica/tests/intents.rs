@@ -933,3 +933,62 @@ fn i8833_a_refusals_place_to_stand_is_field_9_and_without_one_the_bytes_are_as_b
     );
     assert_eq!(Stand::from_value(&m[&9]), Some(stand));
 }
+
+/// #11587: the free spot of an edit's operation is field 10 too, by three keys no other step has, its parent left out on
+/// the open ground; and what went with what an edit took away is field 14 of its receipt, each part left out when it says
+/// nothing.
+#[test]
+fn i11587_a_free_spot_and_what_went_along_are_told_as_facts() {
+    use replica::effects::Actor;
+    use replica::encode::Name;
+    use replica::ids::{Id, Scope};
+    use replica::intents::{Answer, NextStep, WentWith};
+    let id = |n| Id::new(Scope([0x94; 16]), n).unwrap();
+    let map = |m: Vec<(u64, Value)>| Value::Map(m.into_iter().collect());
+    let spot = |parent| NextStep::Put {
+        op: 3,
+        parent,
+        at: [2_700_000, 0, -2_000_000],
+    };
+    let at = Value::Array(vec![
+        Value::Uint(2_700_000),
+        Value::Uint(0),
+        Value::Nint(1_999_999),
+    ]);
+    let room = (8, id(4).to_value());
+    let (op, at) = ((7, Value::Uint(3)), (9, at));
+    assert_eq!(spot(None).to_value(), map(vec![op.clone(), at.clone()]));
+    assert_eq!(spot(Some(id(4))).to_value(), map(vec![op, room, at]));
+    assert_eq!(spot(Some(id(4))).ids().collect::<Vec<_>>(), [id(4)]);
+    let receipt = |went| Answer::ReceiptLeft {
+        actor: Actor::World,
+        sequence: 1,
+        intent: id(1),
+        entries: Vec::new(),
+        names: Default::default(),
+        left: vec![Name::new("souls:went-with").unwrap()],
+        words: "with it went 40 things".into(),
+        stays: Vec::new(),
+        went,
+    };
+    let field = |went| match receipt(went).to_value() {
+        Value::Map(m) => m.get(&14).cloned(),
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(field(None), None);
+    let went = |souls: Vec<_>, souls_in_all| {
+        field(Some(WentWith {
+            things: 40,
+            souls,
+            souls_in_all,
+        }))
+    };
+    let things = (1, Value::Uint(40));
+    assert_eq!(went(Vec::new(), 0), Some(map(vec![things.clone()])));
+    let row = Value::Array(vec![id(2).to_value(), id(3).to_value()]);
+    let rows = (2, Value::Array(vec![row]));
+    let one = map(vec![things.clone(), rows.clone()]);
+    assert_eq!(went(vec![(id(2), id(3))], 1), Some(one));
+    let more = map(vec![things, rows, (3, Value::Uint(35))]);
+    assert_eq!(went(vec![(id(2), id(3))], 35), Some(more));
+}

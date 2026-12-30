@@ -8,7 +8,7 @@ type Chunk={sphere:THREE.Sphere;members:number[]};
 // members' spheres (outward pad), so rejecting a node never rejects a member
 // the per-instance test would have kept. Leaves list instance indices.
 type Tree={nodes:Float64Array;left:Int32Array;right:Int32Array;start:Int32Array;count:Int32Array;order:Int32Array};
-type Cache={geometry:THREE.BufferGeometry;array:Float32Array;count:number;world:number[];local:Float32Array;localBits:Uint32Array;sphere:number[];matrices:THREE.Matrix4[];spheres:THREE.Sphere[];chunks:Chunk[];tree:Tree};
+type Cache={geometry:THREE.BufferGeometry;array:Float32Array;count:number;world:number[];local:Float32Array;localBits:Uint32Array;bits:Uint32Array;sphere:number[];matrices:THREE.Matrix4[];spheres:THREE.Sphere[];chunks:Chunk[];tree:Tree};
 const CHUNK=16,CELL=6,LEAF=4,MESH_CAP=65536,TOTAL_CAP=262144,CELL_MIN_TRIANGLES=256,CELL_TRIANGLES=48;
 // Large static single-material meshes are split into local-space cells. Each
 // cell is a subset index over the SAME attributes and is raycast by stock
@@ -62,12 +62,22 @@ function cellsUnder(p:CellPlan,minx:number,minz:number,maxx:number,maxz:number):
  if(++p.gen>=0xffffffff){p.mark.fill(0);p.gen=1;}const gen=p.gen;
  const at=(v:number,o:number,s:number,n:number)=>Math.min(n-1,Math.max(0,Math.floor((v-o)/s)));
  for(let z=at(minz,p.z0,p.sz,p.nz),z2=at(maxz,p.z0,p.sz,p.nz);z<=z2;z++)for(let x=at(minx,p.x0,p.sx,p.nx),x2=at(maxx,p.x0,p.sx,p.nx);x<=x2;x++){const slot=z*p.nx+x;for(let k=p.start[slot],e=p.start[slot+1];k<e;k++){const c=p.items[k];if(p.mark[c]!==gen){p.mark[c]=gen;out.push(c);}}}
- return out.sort((a,b)=>a-b);
+ return ascending(out);
 }
 const sameArray=(a:ArrayLike<number>,b:ArrayLike<number>,n:number)=>{for(let i=0;i<n;i++)if(!Object.is(a[i],b[i]))return false;return true;};
 // Same answer as sameArray for a finite cached copy (no NaN can be cached;
 // +0/-0 differ in both), compared as 32-bit words: several times faster.
-const sameBits=(a:Uint32Array,b:Float32Array,n:number)=>{const w=new Uint32Array(b.buffer,b.byteOffset,n);for(let i=0;i<n;i++)if(a[i]!==w[i])return false;return true;};
+const sameBits=(a:Uint32Array,b:Uint32Array,n:number)=>{for(let i=0;i<n;i++)if(a[i]!==b[i])return false;return true;};
+/** Ascending, in its own place: a ray's list is put in order many times a picture, and the array's own sort copies it. */
+function ascending(a:number[]):number[]{
+ for(let gap=a.length>12?a.length>>1:1;gap>0;gap=gap===2?1:Math.floor(gap/2.2))for(let i=gap;i<a.length;i++){const v=a[i];let k=i;for(;k>=gap&&a[k-gap]>v;k-=gap)a[k]=a[k-gap];a[k]=v;}
+ return a;
+}
+const versionOf=(a:unknown)=>{const x=a as {version?:number;data?:{version?:number}}|null;return x?.data?.version??x?.version??-1;};
+const none=(o:object)=>{for(const k in o)if(Object.hasOwn(o,k))return false;return true;};
+/** Whether cells are still those of this geometry as it is. */
+const holds=(old:Cells,geometry:THREE.BufferGeometry,start:number,count:number)=>{const index=geometry.index,position=geometry.attributes.position;
+ return old.geometry===geometry&&old.index===index&&old.indexVersion===versionOf(index)&&old.position===position&&old.positionVersion===versionOf(position)&&old.start===start&&old.count===count;};
 /** CPU-only read accelerator for stock instanced raycasts. No scene/resource ownership. */
 export class WorldVisibilityInstances {
  private generation=0;
@@ -110,16 +120,17 @@ export class WorldVisibilityInstances {
  private cellsBy(mesh:THREE.Mesh,until:number):Cells|null|undefined{
   const geometry=mesh.geometry,position=geometry.attributes.position,index=geometry.index;
   if(mesh.constructor!==THREE.Mesh||mesh.raycast!==meshRaycast||THREE.Mesh.prototype.raycast!==meshRaycast||THREE.Mesh.prototype.getVertexPosition!==vertexAt||Array.isArray(mesh.material)||!position||
-   mesh.morphTargetInfluences?.length||Object.keys(geometry.morphAttributes).length||!geometry.boundingSphere)return null;
+   mesh.morphTargetInfluences?.length||!none(geometry.morphAttributes)||!geometry.boundingSphere)return null;
   const vertices=index?index.count:position.count,start=Math.max(0,geometry.drawRange.start),end=Math.min(vertices,geometry.drawRange.start+geometry.drawRange.count),count=Math.max(0,end-start);
-  const version=(a:unknown)=>{const x=a as {version?:number;data?:{version?:number}}|null;return x?.data?.version??x?.version??-1;};
-  const good=(old:Cells|null|undefined):old is Cells=>!!old&&old.geometry===geometry&&old.index===index&&old.indexVersion===version(index)&&old.position===position&&old.positionVersion===version(position)&&old.start===start&&old.count===count;
-  const own=this.meshCells.get(mesh);if(good(own))return own;const built=BUILT.get(geometry);if(good(built)){this.meshCells.set(mesh,built);return built;}
+  const own=this.meshCells.get(mesh);if(own&&holds(own,geometry,start,count))return own;const built=BUILT.get(geometry);if(built&&holds(built,geometry,start,count)){this.meshCells.set(mesh,built);return built;}
   if(count/3<CELL_MIN_TRIANGLES){this.meshCells.set(mesh,null);return null;}
-  const facts={geometry,index,indexVersion:version(index),position,positionVersion:version(position),start,count},cells:Cell[]=[],Ids=position.count>65535?Uint32Array:Uint16Array;
+  return this.makeCells(mesh,geometry,position,index,start,end,count,until);
+ }
+ private makeCells(mesh:THREE.Mesh,geometry:THREE.BufferGeometry,position:THREE.BufferAttribute|THREE.InterleavedBufferAttribute,index:THREE.BufferAttribute|null,start:number,end:number,count:number,until:number):Cells|undefined{
+  const facts={geometry,index,indexVersion:versionOf(index),position,positionVersion:versionOf(position),start,count},cells:Cell[]=[],Ids=position.count>65535?Uint32Array:Uint16Array;
   const cell=(box:THREE.Box3,list:Uint32Array|Uint16Array)=>{box.expandByScalar(1e-6);const g=new THREE.BufferGeometry();for(const [name,attr] of Object.entries(geometry.attributes))g.setAttribute(name,attr);
    g.setIndex(new THREE.BufferAttribute(list,1));g.boundingSphere=geometry.boundingSphere;g.boundingBox=geometry.boundingBox;cells.push({box,geometry:g});};// shared bounds: stock tests stay whole-mesh
-  let begun=making.get(geometry);if(begun&&!good(begun.of))begun=undefined;
+  let begun=making.get(geometry);if(begun&&!holds(begun.of,geometry,start,count))begun=undefined;
   if(!begun){
    const box=new THREE.Box3().setFromBufferAttribute(position as THREE.BufferAttribute),size=box.getSize(new THREE.Vector3());
    const per=Math.max(1,Math.cbrt(count/3/CELL_TRIANGLES)),n=[0,1,2].map(k=>Math.max(1,Math.min(32,Math.round(per*size.getComponent(k)/Math.max(size.x,size.y,size.z,1e-9)*3))));
@@ -164,16 +175,16 @@ export class WorldVisibilityInstances {
   // bounds are initialized by that original path, not by this accelerator.
   if(mesh.constructor!==THREE.InstancedMesh||mesh.raycast!==instanceRaycast||mesh.getMatrixAt!==matrixAt||THREE.Mesh.prototype.raycast!==meshRaycast||THREE.Mesh.prototype.getVertexPosition!==vertexAt||
    attribute.constructor!==THREE.InstancedBufferAttribute||array.constructor!==Float32Array||attribute.itemSize!==16||!Number.isSafeInteger(mesh.count)||mesh.count<0||mesh.count>MESH_CAP||array.length<mesh.count*16||
-   mesh.morphTexture||Object.keys(geometry.morphAttributes).length||!s||!mesh.boundingSphere||!Number.isFinite(s.radius)||s.radius<0||!s.center.toArray().every(Number.isFinite)||!mesh.matrixWorld.elements.every(Number.isFinite))return;
-  const count=mesh.count,world=mesh.matrixWorld.elements,sphere=[s.center.x,s.center.y,s.center.z,s.radius];let c=this.cache.get(mesh);
-  const same=c&&c.geometry===geometry&&c.array===array&&c.count===count&&sameArray(world,c.world,16)&&sameArray(sphere,c.sphere,4)&&sameBits(c.localBits,array as Float32Array,count*16);
+   mesh.morphTexture||!none(geometry.morphAttributes)||!s||!mesh.boundingSphere||!Number.isFinite(s.radius)||s.radius<0||!(Number.isFinite(s.center.x)&&Number.isFinite(s.center.y)&&Number.isFinite(s.center.z))||!mesh.matrixWorld.elements.every(Number.isFinite))return;
+  const count=mesh.count,world=mesh.matrixWorld.elements;let c=this.cache.get(mesh);
+  const same=c&&c.geometry===geometry&&c.array===array&&c.count===count&&sameArray(world,c.world,16)&&Object.is(s.center.x,c.sphere[0])&&Object.is(s.center.y,c.sphere[1])&&Object.is(s.center.z,c.sphere[2])&&Object.is(s.radius,c.sphere[3])&&sameBits(c.localBits,c.bits,count*16);
   if(same)return c;
   let total=count;for(const [other,old] of this.cache)if(other!==mesh)total+=old.count;if(total>TOTAL_CAP)return;
   const local=new Float32Array(array.subarray(0,count*16));if(!local.every(Number.isFinite))return;
   const matrices:THREE.Matrix4[]=[],spheres:THREE.Sphere[]=[];
   for(let i=0;i<count;i++){this.local.fromArray(local,i*16);const matrix=new THREE.Matrix4().multiplyMatrices(mesh.matrixWorld,this.local);matrices.push(matrix);spheres.push(s.clone().applyMatrix4(matrix));}
   const chunks=chunksOf(spheres);
-  c={geometry,array:array as Float32Array,count,world:[...world],local,localBits:new Uint32Array(local.buffer,local.byteOffset,count*16),sphere,matrices,spheres,chunks,tree:treeOf(spheres)};this.cache.set(mesh,c);return c;
+  c={geometry,array:array as Float32Array,count,world:[...world],local,localBits:new Uint32Array(local.buffer,local.byteOffset,count*16),bits:new Uint32Array(array.buffer,array.byteOffset,count*16),sphere:[s.center.x,s.center.y,s.center.z,s.radius],matrices,spheres,chunks,tree:treeOf(spheres)};this.cache.set(mesh,c);return c;
  }
  /** Refresh once for a synchronous read-only score, not once per subject ray.
   * Custom raycasts stay on the fully revalidated fallback path. */
@@ -227,7 +238,6 @@ export class WorldVisibilityInstances {
   // (the same test intersect() pre-rejects by). Too many moved and the grid is built again.
   this.lay(kept,objects,Infinity);const g=kept.grid!,moved=kept.moved,now=kept.now;
   if(this.seen.length<objects.length)this.seen=new Uint32Array(objects.length);if(++this.seenGen>=0xffffffff){this.seen.fill(0);this.seenGen=1;}const gen=this.seenGen;
-  const take=(cell:number)=>{for(let k=g.start[cell],e=g.start[cell+1];k<e;k++){const i=now[g.items[k]];if(i>=0&&this.seen[i]!==gen){this.seen[i]=gen;out.push(i);}}};
   for(let k=0;k<g.always.length;k++){const i=now[g.always[k]];if(i>=0){this.seen[i]=gen;out.push(i);}}
   for(let k=0;k<moved.length;k++){const i=moved[k];if(this.seen[i]!==gen&&!segmentMisses(b,i,raycaster)){this.seen[i]=gen;out.push(i);}}
   // The segment's XZ path, column by column along its longer axis; each column's span on the other axis (padded).
@@ -238,10 +248,10 @@ export class WorldVisibilityInstances {
   for(let c=c0;c<=c1;c++){
    const s0=Math.max(lo,uOrg+c*g.size),s1=Math.min(hi,uOrg+(c+1)*g.size),va=hi>lo?v0+(s0-u0)*slope:v0,vb=hi>lo?v0+(s1-u0)*slope:v1;
    const r0=Math.max(0,Math.floor((Math.min(va,vb)-GRID_PAD-vOrg)/g.size)),r1=Math.min(nv-1,Math.floor((Math.max(va,vb)+GRID_PAD-vOrg)/g.size));
-   for(let r=r0;r<=r1;r++)take(xMajor?r*g.nx+c:c*g.nx+r);
+   for(let r=r0;r<=r1;r++){const cell=xMajor?r*g.nx+c:c*g.nx+r;for(let k=g.start[cell],e=g.start[cell+1];k<e;k++){const i=now[g.items[k]];if(i>=0&&this.seen[i]!==gen){this.seen[i]=gen;out.push(i);}}}
   }
   // Ascending, as a loop over every object visits them: a short list is sorted, a long one read back from the marks.
-  if(out.length*8<objects.length)return out.sort((x,y)=>x-y);
+  if(out.length*8<objects.length)return ascending(out);
   out.length=0;for(let i=0;i<objects.length;i++)if(this.seen[i]===gen)out.push(i);return out;
  }
  /** The grid of a query list, when it has none or too much has moved, come or gone since; until `until` (performance.now()).
@@ -324,8 +334,6 @@ export class WorldVisibilityInstances {
   const proxy=this.proxy??(this.proxy=new THREE.Mesh(object.geometry,object.material));proxy.geometry=object.geometry;proxy.material=object.material;
   this.ray.copy(raycaster.ray).recast(raycaster.near);
   const o=raycaster.ray.origin,d=raycaster.ray.direction,near=raycaster.near,far=raycaster.far;
-  // Sound pre-test: a hit lies inside the sphere at a distance in [near,far].
-  const off=(q:THREE.Sphere)=>{const cx=q.center.x-o.x,cy=q.center.y-o.y,cz=q.center.z-o.z,t=Math.min(far,Math.max(near,cx*d.x+cy*d.y+cz*d.z)),dx=cx-d.x*t,dy=cy-d.y*t,dz=cz-d.z*t;return dx*dx+dy*dy+dz*dz>q.radius*q.radius;};
   // Every caller's use of the hits is order-independent (any opaque / nearest).
   if(!c.count)return;const t=c.tree,n=t.nodes,stack=this.stack;let top=0;stack[top++]=0;
   while(top){const k=stack[--top],b=k*4,cx=n[b]-o.x,cy=n[b+1]-o.y,cz=n[b+2]-o.z,u=Math.min(far,Math.max(near,cx*d.x+cy*d.y+cz*d.z)),dx=cx-d.x*u,dy=cy-d.y*u,dz=cz-d.z*u;
@@ -334,7 +342,7 @@ export class WorldVisibilityInstances {
    for(let j=t.start[k],e=j+t.count[k];j<e;j++){const i=t.order[j];
     // Remaining triangles still use stock Mesh.raycast, including
     // groups/material sides/draw range/UVs; a large geometry's by its cells.
-    if(off(c.spheres[i])||this.misses(c.spheres[i],raycaster))continue;
+    if(off(c.spheres[i],o,d,near,far)||this.misses(c.spheres[i],raycaster))continue;
     proxy.matrixWorld=c.matrices[i];const from=target.length;this.ofCopy(proxy,raycaster,target);for(let k=from;k<target.length;k++){target[k]!.object=object;target[k]!.instanceId=i;}
    }
   }
@@ -461,6 +469,10 @@ function treeOf(spheres:readonly THREE.Sphere[]):Tree{
   return k;
  };
  build(0,n);return {nodes,left,right,start,count,order};
+}
+/** Sound pre-test: a hit lies inside the sphere at a distance in [near,far]. */
+function off(q:THREE.Sphere,o:THREE.Vector3,d:THREE.Vector3,near:number,far:number){
+ const cx=q.center.x-o.x,cy=q.center.y-o.y,cz=q.center.z-o.z,t=Math.min(far,Math.max(near,cx*d.x+cy*d.y+cz*d.z)),dx=cx-d.x*t,dy=cy-d.y*t,dz=cz-d.z*t;return dx*dx+dy*dy+dz*dz>q.radius*q.radius;
 }
 function segmentMisses(b:Float64Array,i:number,raycaster:THREE.Raycaster){
  const r=b[i*4+3];if(!(r>=0))return false;const o=raycaster.ray.origin,d=raycaster.ray.direction,cx=b[i*4]-o.x,cy=b[i*4+1]-o.y,cz=b[i*4+2]-o.z;

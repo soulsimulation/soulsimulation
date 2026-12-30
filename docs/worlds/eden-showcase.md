@@ -65,7 +65,7 @@ What the local walk of all seven plans together found (#6234), by body size (#62
 ## Purpose audit
 
 `node tools/worlds/purpose.mjs --md eden-purpose.md --out eden-purpose.json [--acts <every-act table.json>]` reads
-the template (`--template`, Eden 2026 by default), every named batch for its world under `worlds/patches` in folder
+the template (`--template`, Eden's by default), every named batch for its world under `worlds/patches` in folder
 order (`--patches` to choose), the world's map and `content/kinds`, and starts no world (#7200, tracker #7199). It
 writes two tables: by definition (how many are placed, the entry it is bound to or none, the acts of that entry and
 its children a Soul can start, and whether it is scenery, with the reason), and by entry (how many the world places,

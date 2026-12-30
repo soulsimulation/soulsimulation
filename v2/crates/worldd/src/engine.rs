@@ -684,6 +684,7 @@ impl sim::controller::Joint for CarryJoint<'_> {
         let e = &mut *self.e;
         // #4932: a thing on its way brakes or goes on by where the bodies stand now, before they step.
         e.drive_on(self.live, c, at);
+        e.steps_back(c, controls, at);
         // A catch-up can include several movement samples before the
         // engine tick. Do not revive contacts if either body walks back.
         e.offset_contacts.retain(|_, pair| pair.still_here(c));
@@ -4711,9 +4712,13 @@ impl Engine {
             });
             let Some(rest) = rest else { continue };
             let mut sets = Vec::new();
+            // #12015: one that a start left without boxes, since they would shut something in, stays so where it stands
+            // while the world runs. Taken away from there it gets them, and is marked no more.
+            let held_back = !start && sim::borders::held_back(fields);
             // #7101: as a placement reads it: a thing walked by its own stair (its entry's, or the one its facts
             // seeded), shaped, or holding parts rests with no box from its entry.
             if !has_solids
+                && (!held_back || self.in_hands(tree, *h))
                 && let Some(solids) = rest
                     .solids
                     .as_ref()
@@ -4726,6 +4731,9 @@ impl Engine {
                 && !crate::buildsafe::walked_by_own_stair(tree, *h, &rest.entry)
             {
                 sets.push((F_SOLIDS, solids.clone()));
+                if held_back {
+                    sets.push((sim::decks::F_LAID, Value::Uint(0)));
+                }
             }
             if !has_slots
                 && let Some(rows) = &rest.slots
@@ -4793,6 +4801,17 @@ impl Engine {
             effects.extend(self.seated_apart(tree, &given, now)?);
         }
         Ok(effects)
+    }
+
+    /// Whether a body holds the node `h`, itself or in what it holds.
+    fn in_hands(&self, tree: &Tree, h: Handle) -> bool {
+        let up = |h: &Handle| tree.node(*h)?.parent().and_then(|p| tree.handle(p));
+        std::iter::successors(up(&h), up).any(|h| {
+            let kind = tree
+                .node(h)
+                .and_then(|n| self.rules.kinds.get(n.kind().as_str()));
+            kind.is_some_and(|k| k.owner == "family")
+        })
     }
 
     /// #7748: what a slot of several holds at its one point (seeded so, or held before the slot named its places)
@@ -13092,6 +13111,18 @@ impl Engine {
                 )
             }
             _ => {
+                // #12181: what one alone may carry too is carried one way at a time.
+                if let Some(one) = sim::slots::hands::holder_of(c, tree, board) {
+                    let (it, one) = (show(board), show(one));
+                    return Err(refusal(
+                        "carry-held-by-one",
+                        format!(
+                            "{one} has {it} in hand alone; next: {one} sets it down first (set-down {it} here), then \
+                             both lift it"
+                        ),
+                    )
+                    .into());
+                }
                 return Err(refusal(
                     "carry-grip-out-of-reach",
                     format!("{} is not on the floor its carriers stand on", show(board)),
@@ -17488,6 +17519,11 @@ impl Engine {
     /// Whoever is `acting` is not turned to the other (#11243).
     pub fn gives_written(&mut self, acting: impl Fn(Id) -> bool) {
         self.activities.gives_written(acting);
+    }
+
+    /// The first of `both` said a line to the second by name: who is free for it turns to who speaks (#12088).
+    pub fn spoken_to(&mut self, live: &Tree, c: &Controller, both: (Id, Id)) {
+        (self.activities).spoken_to(live, c, both, sim::speech::LEAVE);
     }
 
     /// The give accepted by `intent` was refused where it is written (#8867): its offer stands as it was.
