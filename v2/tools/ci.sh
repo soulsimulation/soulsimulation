@@ -7,7 +7,8 @@
 # CI runs it as parallel legs, one per runner: `ci.sh <leg>` with leg rust, sim, worldd, worldd-long, worldd-slow,
 # worldd-edit-0, worldd-edit-1, worldd-nightly, worldd-nightly-storeys, worldd-slots, goes-back-0 to -4, wasm, client, optimised, speed-bars, facts-sim-0 to -4, facts-worldd-0 to -6,
 # facts-tools, crowd-gate or walk (ci-scope.mjs JOBS, the v2-* names; worldd-nightly, worldd-nightly-storeys, worldd-slots, goes-back, speed-bars, crowd-gate and
-# the facts legs only in the daily and manual full runs, walk only when a world template changes). No argument
+# the facts legs only in the daily and manual full runs, and the facts legs when Eden's template changes too; walk only
+# when a world template changes). No argument
 # (or `all`) runs every leg in turn, the same checks as the legs together.
 # `ci.sh quick` is the pre-push check, not a CI leg: format, no-kind-names and Clippy on the crates the branch changed,
 # about a minute, so a three-second rule never costs a CI run (docs/testing.md#pre-push-quick-check).
@@ -15,7 +16,7 @@
 # tests start, and the Rust test that writes a file a later step reads (rules and hatch: sim leg).
 set -euo pipefail
 leg=${1:-all}
-case "$leg" in all | rust | sim | worldd | worldd-long | worldd-slow | worldd-edit-[01] | worldd-nightly | worldd-nightly-storeys | worldd-slots | goes-back-[0-4] | wasm | client | optimised | speed-bars | facts-sim-[0-4] | facts-worldd-[0-6] | facts-tools | crowd-gate | walk | eden-uses | quick) ;; *) echo "ci.sh: unknown leg '$leg'" >&2; exit 2 ;; esac
+case "$leg" in all | rust | sim | worldd | worldd-long | worldd-slow | worldd-edit-[01] | worldd-nightly | worldd-nightly-storeys | worldd-slots | goes-back-[0-4] | wasm | client | optimised | speed-bars | facts-sim-[0-4] | facts-worldd-[0-6] | facts-tools | crowd-gate | walk | quick) ;; *) echo "ci.sh: unknown leg '$leg'" >&2; exit 2 ;; esac
 # V2_SKIP: steps the change cannot reach, as ci-scope.mjs says (NOT_SIM): `sim-tests` is the sim crate's tests and the hatch.
 skip=${V2_SKIP:-}
 case "$skip" in '' | sim-tests) ;; *) echo "ci.sh: unknown V2_SKIP '$skip'" >&2; exit 2 ;; esac
@@ -842,7 +843,8 @@ hatch() {
 # the same WASM build in Node, the daemon's runtime, and in a headless browser, each giving the world's table exactly.
 step hatch-three-hosts bash -c 'node web/src/hatch/hatch.node.mjs && node web/src/hatch/hatch.browser.mjs'
 }
-# The daily full run on main (schedule) or V2_FULL=1 (ci.yml sets it on a manual run with no `pr`), never per change:
+# The daily full run on main (schedule) or V2_FULL=1 (ci.yml sets it on a manual run with no `pr`, and on the facts legs,
+# which a change of Eden's template runs too, #10448), else never per change:
 # the nightly tests (tests_worldd_nightly) and the speed bars.
 full=
 [[ "${GITHUB_EVENT_NAME:-}" == schedule || "${V2_FULL:-}" == 1 ]] && full=1
@@ -950,14 +952,6 @@ if on crowd-gate && [[ -n $full ]]; then crowd_gate; fi
 # Every committed template walked against its baseline, for a pull request that changes one (#10160). Named by its leg, not
 # `on`: a run of every leg has it above, with the faults it plants (facts-sim-2), and in the gate's V3-walk.
 if [[ $leg == walk ]]; then step walk node tools/walk-gate/walk.mjs; fi
-# Two of worldd's facts tests on Eden's export, for a pull request that changes its template (#10448), which alone
-# turns them red: each water has its punt, and a medium body can use what a standard one can.
-eden_uses() {
-  (cd .. && node v2/tools/import-eden/export/export.ts --map content/worlds/eden/map.json) &&
-    cargo test -p worldd --release --locked --test eden -- --ignored --exact every_punt_lies_at_its_landing uses_by_class |
-    tee /dev/stderr | grep "^test result: ok. 2 passed" >/dev/null
-}
-if [[ $leg == eden-uses ]]; then step eden-uses eden_uses; fi
 if on wasm; then wasm_pkg; wasm_loads; wasm_goldens; replica_equal; facts; fi
 if on client; then
   wasm_pkg; ops_health; web_steps; client_steps; driver_served
