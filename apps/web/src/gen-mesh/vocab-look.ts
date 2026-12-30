@@ -10,6 +10,7 @@
 //                               role:fill rises with level (0..1); station: role:needle slides, role:knob turns
 import * as THREE from 'three';
 import type { MeshCtx } from './registry.ts';
+import { slowest } from './slow-parts.ts';
 import { DRAWER_TRAVEL } from '@souls/world-compiler';
 import { foldCanopy } from '../opening-motion.ts';
 import { variantOf } from './material-variants.ts';
@@ -101,9 +102,6 @@ export function placeGoing(): void {
     g.step();
   }
 }
-const slowest = (table: LookRow[]) => Math.max(0, ...table.map((r) => r.over_us ?? 0));
-/** #11563: how long the slowest part of a thing of this def takes from one state to the next, µs (0: each is there at once). */
-export const slowestOf = (def: MeshCtx['def'] | undefined): number => (def?.make?.kind === 'gen' ? slowest(tableOf({ args: def.make.args ?? {} } as unknown as MeshCtx)) : 0);
 function tableRoles(root: THREE.Object3D, look: Look, ctx: MeshCtx) {
   const table = tableOf(ctx); if (!table.length) return;
   const state = declaredState(look.state, (ctx.args?.looks_units ?? {}) as Record<string, string>);
