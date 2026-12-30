@@ -58,12 +58,10 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use replica::activity::{
     ActivityKind, F_EXPIRES, MEMBER, Member, Node, OFFER, OFFER_DECLINED, OFFER_LAPSED, State,
 };
-use replica::effects::{Actor, Cause, Change, Refusal, read_id};
+use replica::effects::{Actor, Cause, Change, Refusal};
 use replica::encode::{Name, Value};
-use replica::host::F_TURNED_TO;
 use replica::ids::{Id, Minter};
 use replica::pose::{Frame, Quat, Vec3};
-use replica::sky::{as_int, int};
 use replica::time::Micros;
 use replica::tree::Tree;
 use replica::world_model::{Audience, End, plain, show};
@@ -77,8 +75,6 @@ use crate::timers::{DueList, Timer};
 pub const GIVEN: &str = "souls:given";
 /// How far apart, µm, two bodies may stand on one floor for a give: an arm's length each.
 pub const GIVE_REACH: i64 = 1_500_000;
-/// How long one who turned to who spoke to them stays turned so before somebody else's line turns them (#12088).
-pub const TURNED_FOR: Micros = 3_000_000;
 /// The least turn a line makes (#12088): the cosine of half of it, in millionths. Half a radian, about 29 degrees, the
 /// turn from which the page has a body step round; for less only the head turns.
 pub const TURN_LEAST: i128 = 968_912;
@@ -213,14 +209,6 @@ pub fn present(tree: &Tree, c: &Controller, room: Id) -> BTreeSet<Id> {
         .filter_map(|h| tree.node(*h).map(|n| n.id()))
         .filter(|id| c.claims(*id).is_some())
         .collect()
-}
-
-/// Whom `body` turned to last as they spoke to it, and when ([`F_TURNED_TO`]).
-fn turned_to(tree: &Tree, body: Id) -> Option<(Id, Micros)> {
-    let Value::Map(m) = tree.node(tree.handle(body)?)?.fields().get(&F_TURNED_TO)? else {
-        return None;
-    };
-    Some((read_id(m.get(&1)?).ok()?, as_int(m.get(&2)?)?))
 }
 
 /// Whether two facings are [`TURN_LEAST`] or more apart.
@@ -1082,56 +1070,39 @@ impl Activities {
         })
     }
 
-    /// `speaker` said a line to `to` by name at `now`, on its floor and closer than `reach` µm: `to` turns to who speaks
-    /// (#12088) as the two of a give do, but only with both hands free and in no started activity, and not for less than
-    /// [`TURN_LEAST`]. One who turned to somebody so and still faces them stays so for [`TURNED_FOR`], whoever else
-    /// speaks; who they turned to has them turn again at once. What drives its legs keeps them. When it turns, what the
-    /// world is to write on its body with the turn: its [`F_TURNED_TO`], which the next line reads.
-    pub fn spoken_to(
-        &mut self,
-        tree: &Tree,
-        c: &Controller,
-        (speaker, to): (Id, Id),
-        reach: i64,
-        now: Micros,
-    ) -> Option<Value> {
-        let ((a, p), (b, q)) = (c.near().body(speaker)?, c.near().body(to)?);
-        let input = c.input(to)?;
+    /// `speaker` said a line to `to` by name, on its floor and closer than `reach` µm: `to` turns to who speaks (#12088) as
+    /// the two of a give do, but only with both hands free and in no started activity, and not for less than
+    /// [`TURN_LEAST`]. Of two lines in one tick the first turns it. What drives its legs keeps them.
+    pub fn spoken_to(&mut self, tree: &Tree, c: &Controller, (speaker, to): (Id, Id), reach: i64) {
+        let (Some((a, p)), Some((b, q)), Some(input)) =
+            (c.near().body(speaker), c.near().body(to), c.input(to))
+        else {
+            return;
+        };
         let d = [p[0] - q[0], p[1] - q[1]].map(|d| i128::from(d).pow(2));
         if a != b || speaker == to || d[0] + d[1] >= i128::from(reach).pow(2) {
-            return None;
+            return;
         }
-        let faces = |[x, z]: [i64; 2]| {
-            let [at, them] = [[q[0], q[1]], [x, z]].map(|p| Vec3::new(p[0], 0, p[1]));
-            facing_toward(at, them).is_none_or(|f| !apart(input.facing, f))
-        };
-        // One it already turns to in this very tick is not written yet: the first line has it.
-        if faces([p[0], p[1]]) || self.gave.iter().any(|t| t.bodies.contains(&to)) {
-            return None;
-        }
-        let stays = turned_to(tree, to).is_some_and(|(who, since)| {
-            who != speaker
-                && now < since.saturating_add(TURNED_FOR)
-                && (c.near().body(who)).is_some_and(|(on, r)| on == b && faces([r[0], r[1]]))
-        });
-        if stays {
-            return None;
+        let [at, them] = [q, p].map(|p| Vec3::new(p[0], 0, p[1]));
+        if facing_toward(at, them).is_none_or(|f| !apart(input.facing, f))
+            || self.gave.iter().any(|t| t.bodies.contains(&to))
+        {
+            return;
         }
         let all = c.claims(to).map(|b| hands(b.family())).unwrap_or_default();
         let in_one = |l: &Live| {
             l.node.state == State::Started && l.node.members.iter().any(|m| m.body == to)
         };
-        let free = free_hands(tree, &self.rules, to, &all).len() == all.len()
+        if free_hands(tree, &self.rules, to, &all).len() == all.len()
             && !self.live.values().any(in_one)
-            && !self.at_something(c, to);
-        free.then(|| {
+            && !self.at_something(c, to)
+        {
             self.gave.push(Turn {
                 bodies: vec![to],
                 members: vec![speaker, to],
                 middle: None,
             });
-            Value::Map(BTreeMap::from([(1, speaker.to_value()), (2, int(now))]))
-        })
+        }
     }
 
     /// The gives accepted since the last call are written (#8867): their offers are over, and the two of each turn to

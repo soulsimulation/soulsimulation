@@ -7,7 +7,6 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use replica::effects::{Actor, Body, Cause, Change, ChangeRec, Effect, Envelope, Rest};
 use replica::encode::Value;
-use replica::host::F_TURNED_TO;
 use replica::ids::Id;
 use replica::pose::{Frame, Pose, Quat, Support, Vec3};
 use replica::time::Micros;
@@ -16,7 +15,7 @@ use replica::world_model::Audience;
 
 use super::{BOOK, CHAIR, PAIR, World, crew, family, header, n, part, rules, spot, world};
 use crate::activity::Activities;
-use crate::activity::offer::{ASK_AGAIN, GIVEN, TURNED_FOR};
+use crate::activity::offer::{ASK_AGAIN, GIVEN};
 use crate::slots::hands::{hands, transfer};
 
 impl World {
@@ -24,27 +23,6 @@ impl World {
     pub(super) fn hold(&mut self, who: usize, hand: usize) -> Id {
         let book = self.mint.mint().expect("an id");
         let slot = hands(&family())[hand].slot;
-        let change = Change::Create {
-            node: book,
-            kind: n(BOOK),
-            pose: Pose {
-                frame: Frame {
-                    node: self.bodies[who],
-                    slot: Some(slot),
-                },
-                position: Vec3::ZERO,
-                orientation: Quat::IDENTITY,
-                support: Support::Slot,
-            },
-            audience: Audience::Everyone,
-            fields: BTreeMap::new(),
-        };
-        self.write(self.bodies[who], change);
-        book
-    }
-
-    /// `change`, written by the world on `node`.
-    fn write(&mut self, node: Id, change: Change) {
         let at = self.tree.to_state().next;
         let effect = Effect {
             envelope: Envelope {
@@ -53,10 +31,24 @@ impl World {
                 cause: Cause::World,
                 actor: Actor::World,
                 audience: Audience::Everyone,
-                node,
+                node: self.bodies[who],
             },
             body: Body::Changes(vec![ChangeRec {
-                change,
+                change: Change::Create {
+                    node: book,
+                    kind: n(BOOK),
+                    pose: Pose {
+                        frame: Frame {
+                            node: self.bodies[who],
+                            slot: Some(slot),
+                        },
+                        position: Vec3::ZERO,
+                        orientation: Quat::IDENTITY,
+                        support: Support::Slot,
+                    },
+                    audience: Audience::Everyone,
+                    fields: BTreeMap::new(),
+                },
                 rest: Rest::new(),
             }]),
             events: None,
@@ -65,8 +57,9 @@ impl World {
         let header = header(self.root);
         self.tree
             .commit(&header, &part(&header, &[effect]), &rules(&self.souls))
-            .expect("written");
+            .expect("the book held");
         self.acts.next = self.tree.to_state().next;
+        book
     }
 
     /// Soul `who` offers `book` to body `to`, as a give of the pair kind.
@@ -568,20 +561,17 @@ fn i11243_one_who_is_at_something_is_not_turned() {
 fn i12088_who_is_spoken_to_by_name_turns_to_who_speaks() {
     let mut w = world(7, 65);
     let b = w.bodies.clone();
-    assert_eq!(
-        said(&mut w, b[0], b[1], 0),
-        [(vec![b[1]], vec![b[0], b[1]])]
-    );
+    assert_eq!(said(&mut w, b[0], b[1]), [(vec![b[1]], vec![b[0], b[1]])]);
     assert!(turning(&mut w).is_empty(), "once");
-    assert_eq!(said(&mut w, b[0], b[4], 0).len(), 1, "4 m away");
-    assert!(said(&mut w, b[0], b[5], 0).is_empty(), "5 m: not heard");
-    assert!(said(&mut w, b[0], b[0], 0).is_empty(), "to itself");
+    assert_eq!(said(&mut w, b[0], b[4]).len(), 1, "4 m away");
+    assert!(said(&mut w, b[0], b[5]).is_empty(), "5 m: not heard");
+    assert!(said(&mut w, b[0], b[0]).is_empty(), "to itself");
     let nobody = w.mint.mint().expect("an id");
-    assert!(said(&mut w, b[0], nobody, 0).is_empty(), "to nobody here");
+    assert!(said(&mut w, b[0], nobody).is_empty(), "to nobody here");
 
     w.hold(1, 0);
-    assert!(said(&mut w, b[0], b[1], 0).is_empty(), "it carries");
-    assert_eq!(said(&mut w, b[1], b[2], 0).len(), 1, "a carrier speaks");
+    assert!(said(&mut w, b[0], b[1]).is_empty(), "it carries");
+    assert_eq!(said(&mut w, b[1], b[2]).len(), 1, "a carrier speaks");
 
     let waves = replica::bodies::SkillShape {
         name: n("test:waves"),
@@ -592,68 +582,47 @@ fn i12088_who_is_spoken_to_by_name_turns_to_who_speaks() {
         cancelled_by: Vec::new(),
     };
     w.c.claim(b[3], &waves).expect("its hand is free");
-    assert!(
-        said(&mut w, b[0], b[3], 0).is_empty(),
-        "its hand is at work"
-    );
+    assert!(said(&mut w, b[0], b[3]).is_empty(), "its hand is at work");
 
     w.pair(5, 6, 1_000);
     turning(&mut w);
-    assert!(said(&mut w, b[4], b[5], 0).is_empty(), "in an activity");
+    assert!(said(&mut w, b[4], b[5]).is_empty(), "in an activity");
 }
 
-/// `speaker` says a line to `to` by name at `at`: who turns for it.
-fn said(w: &mut World, speaker: Id, to: Id, at: Micros) -> Vec<(Vec<Id>, Vec<Id>)> {
-    word(w, speaker, to, at);
+/// `speaker` says a line to `to` by name.
+fn word(w: &mut World, speaker: Id, to: Id) {
+    let reach = crate::speech::LEAVE;
+    w.acts.spoken_to(&w.tree, &w.c, (speaker, to), reach);
+}
+
+/// [`word`], and who turns for it.
+fn said(w: &mut World, speaker: Id, to: Id) -> Vec<(Vec<Id>, Vec<Id>)> {
+    word(w, speaker, to);
     turning(w)
 }
 
-/// It says it, and what the world is to write with the turn is written.
-fn word(w: &mut World, speaker: Id, to: Id, at: Micros) {
-    let reach = crate::speech::LEAVE;
-    let turned = w.acts.spoken_to(&w.tree, &w.c, (speaker, to), reach, at);
-    if let Some(what) = turned {
-        w.write(
-            to,
-            Change::Set {
-                node: to,
-                field: F_TURNED_TO,
-                to: what,
-                by: None,
-            },
-        );
-    }
-}
-
-/// #12088: nobody spins at every word. Who turned to one who spoke stays so for three seconds, whoever else speaks, unless
-/// they were turned from there; who they turned to has them turn again at once. A turn of less than half a radian is
-/// left to the head.
+/// #12088: two who speak to one by turns: it turns to each as they speak, one turn at a time however many lines a tick
+/// brings, and ends turned to the last. A turn of less than half a radian is left to the head.
 #[test]
-fn i12088_who_turned_to_one_stays_so_for_a_while() {
+fn i12088_two_who_speak_to_one_by_turns_have_it_end_turned_to_the_last() {
     let mut w = world(3, 66);
     let [left, me, right] = [w.bodies[0], w.bodies[1], w.bodies[2]];
     let to = |k: usize| crate::controller::facing_toward(spot(1), spot(k)).expect("a way");
-    let across = Quat::from_yaw_mdeg(90_000).expect("a turn");
     w.c.face(me, to(2)).expect("it stands");
-    assert!(said(&mut w, right, me, 0).is_empty(), "it faces them");
-
-    w.c.face(me, across).expect("it stands");
-    word(&mut w, left, me, 10);
-    word(&mut w, right, me, 10);
-    let both = [(vec![me], vec![left, me])];
-    assert_eq!(turning(&mut w), both, "to the first of one tick");
-    w.c.face(me, to(0)).expect("turned");
-    let last = 10 + TURNED_FOR - 1;
-    assert!(said(&mut w, right, me, last).is_empty(), "it stays so");
-    assert_eq!(said(&mut w, right, me, last + 1).len(), 1, "then not");
-    w.c.face(me, to(2)).expect("turned");
-    let soon = last + 2;
-    assert!(said(&mut w, left, me, soon).is_empty(), "again it stays");
-    w.c.face(me, to(0)).expect("turned by something else");
-    assert_eq!(said(&mut w, right, me, soon).len(), 1, "the one it is with");
-    assert!(said(&mut w, left, me, soon).is_empty(), "it faces them");
-    w.c.face(me, across).expect("turned by something else");
-    assert_eq!(said(&mut w, left, me, soon + 1).len(), 1, "no hold left");
+    assert!(said(&mut w, right, me).is_empty(), "it faces them");
+    w.c.face(me, Quat::from_yaw_mdeg(90_000).expect("a turn"))
+        .expect("it stands");
+    for (who, other, k) in [(left, right, 0), (right, left, 2), (left, right, 0)] {
+        for _ in 0..30 {
+            word(&mut w, who, me);
+            word(&mut w, other, me);
+        }
+        let one = [(vec![me], vec![who, me])];
+        assert_eq!(turning(&mut w), one, "one turn, to the first of the tick");
+        assert!(turning(&mut w).is_empty(), "and nothing left over");
+        w.c.face(me, to(k)).expect("turned");
+        assert!(said(&mut w, who, me).is_empty(), "it faces them");
+    }
 
     let way = to(0);
     for (mdeg, turns) in [(27_000, 0), (30_000, 1), (-27_000, 0), (-30_000, 1)] {
@@ -661,7 +630,7 @@ fn i12088_who_turned_to_one_stays_so_for_a_while() {
         let (from, me) = (w.bodies[0], w.bodies[1]);
         let by = Quat::from_yaw_mdeg(mdeg).expect("a turn");
         w.c.face(me, way.then(by).expect("a facing")).expect("so");
-        assert_eq!(said(&mut w, from, me, 0).len(), turns, "{mdeg} off");
+        assert_eq!(said(&mut w, from, me).len(), turns, "{mdeg} off");
     }
 }
 

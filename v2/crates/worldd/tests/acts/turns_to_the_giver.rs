@@ -289,7 +289,14 @@ fn says(run: &Run, sequence: u64, named: bool, from: i64) {
 }
 
 /// [`says`] as `who`'s act `sequence`.
-fn says_as(run: &Run, (who, sequence): (Id, u64), named: bool, from: i64) {
+fn says_as(run: &Run, who: (Id, u64), named: bool, from: i64) {
+    let rx = sends(run, who, named, from);
+    runs(run, from + 5);
+    end(&rx).expect("answered").expect("said");
+}
+
+/// The word of [`says_as`] on its way: where its answer comes.
+fn sends(run: &Run, (who, sequence): (Id, u64), named: bool, tick: i64) -> Ends {
     let word = Value::Map(BTreeMap::from([(23, Value::Bytes(b"hello".to_vec()))]));
     let mut p = BTreeMap::from([(1, word)]);
     if named {
@@ -297,11 +304,9 @@ fn says_as(run: &Run, (who, sequence): (Id, u64), named: bool, from: i64) {
     }
     let (reply, rx) = std::sync::mpsc::channel();
     let bytes = intent_bytes(who, sequence, "test:say", None, p);
-    let tick = from;
     let sent = answers::Event::ArrivalAt { tick, bytes, reply };
     run.world.events.send(sent).unwrap();
-    runs(run, from + 5);
-    end(&rx).expect("answered").expect("said");
+    rx
 }
 
 /// #12088: spoken to by name from behind, one who stands turns to who speaks and stays on its spot. A line to nobody by name
@@ -356,67 +361,47 @@ fn i12088_who_is_at_something_is_not_turned_by_a_word() {
     }
 }
 
-/// #12088: whom somebody stays turned to is the world's own state: stopped and started again in the middle of it, the world
-/// does with the next lines what it does without. It is said on the body with the turn, and only then.
+/// #12088: two who speak to one by turns, a line every tick or two: it ends turned to the last, on its spot, with nothing
+/// of the earlier turns left to do.
 #[test]
-fn i12088_a_restart_while_one_stays_turned_changes_nothing() {
+fn i12088_two_who_speak_by_turns_have_it_end_turned_to_the_last() {
     let third = id(30);
     let me = Vec3::new(-54_000_000, 0, 40_000_000);
     let by = |x| Vec3::new(me.x + x, 0, me.z);
-    let (left, right) = (by(-1_000_000), by(1_000_000));
-    let who = [(w1(), left), (w2(), me), (third, right)];
-    let built = || {
-        let mut all = vec![create(ground(), OPEN_GROUND, zone_place(), Vec3::ZERO)];
-        all.extend(who.map(|(b, at)| create(b, BODY, ground(), at)));
-        world_of(zone_place(), all)
-    };
-    // Where the log last had them, as a served world's stand after a restart.
-    let make = |placed: worldd::bodies::Placed| {
-        move || {
-            let (town, node) = town();
-            let frame = Frame { node, slot: None };
-            let on = |(b, at)| town.surfaces[&node].place(b, frame, at, Quat::IDENTITY);
-            let stand = who.map(on);
-            let mut b = Bodies::new(town, 50_000)?;
-            for body in stand {
-                b.add_body_at(humanoid(), body?, &placed)?;
-            }
-            Ok(b)
+    let who = [(w1(), by(-1_000_000)), (w2(), me), (third, by(1_000_000))];
+    let mut all = vec![create(ground(), OPEN_GROUND, zone_place(), Vec3::ZERO)];
+    all.extend(who.map(|(b, at)| create(b, BODY, ground(), at)));
+    let make = move || {
+        let (town, node) = town();
+        let frame = Frame { node, slot: None };
+        let on = |(b, at)| town.surfaces[&node].place(b, frame, at, Quat::IDENTITY);
+        let stand = who.map(on);
+        let mut b = Bodies::new(town, 50_000)?;
+        for body in stand {
+            b.add_body(humanoid(), body?)?;
         }
+        Ok(b)
     };
-    let runs_so = |restart: bool| {
-        let mut run = lockstep_from(built(), make(Default::default()), Mem::with(Vec::new()));
-        let looks = |run: &Run| {
-            let p = poses(run).get(&w2()).copied();
-            off(p.map_or(Quat::IDENTITY, |p| p.orientation), me, left)
-        };
-        let said = |run: &Run| {
-            let now = run.replay_on(built());
-            let t = now.tree();
-            let n = t.node(t.handle(w2()).expect("a body")).expect("a node");
-            n.fields().get(&replica::host::F_TURNED_TO).cloned()
-        };
-        assert_eq!(said(&run), None, "nobody spoke yet");
-        says(&run, 1, true, 5);
-        let mut seen = vec![(looks(&run), said(&run))];
-        if restart {
-            let (store, at) = (run.store.clone(), poses(&run));
-            run.stop();
-            let placed = at.into_iter().map(|(b, p)| (b, (p, None))).collect();
-            run = lockstep_from(built(), make(placed), store);
-        }
-        for (sequence, tick) in [(1, 20), (2, 80)] {
-            says_as(&run, (third, sequence), true, tick);
-            seen.push((looks(&run), said(&run)));
-        }
-        run.stop();
-        seen
+    let run = lockstep_from(world_of(zone_place(), all), make, Mem::with(Vec::new()));
+    let looks = |run: &Run, at: Vec3| {
+        let p = poses(run).get(&w2()).copied().expect("it turned");
+        assert_eq!(p.position, me, "on its spot");
+        off(p.orientation, me, at)
     };
-    let (on, again) = (runs_so(false), runs_so(true));
-    assert!(on[0].0 < 5.0 && on[0].1.is_some(), "turned to the first");
-    assert_eq!(on[1], on[0], "it stays so for the second's line");
-    assert!(on[2].0 > 175.0 && on[2].1 != on[0].1, "then it does not");
-    assert_eq!(again, on, "the same with a restart");
+    let mut tick = 5;
+    for n in 1..=6 {
+        for (k, (b, _)) in [who[0], who[2]].into_iter().enumerate() {
+            sends(&run, (b, n), true, tick + k as i64);
+        }
+        tick += 2;
+    }
+    runs(&run, tick + 1);
+    assert!(looks(&run, who[2].1) < 5.0, "to the last");
+    runs(&run, tick + 60);
+    assert!(looks(&run, who[2].1) < 5.0, "and it stays so");
+    says_as(&run, (w1(), 7), true, tick + 61);
+    assert!(looks(&run, who[0].1) < 5.0, "until the next line");
+    run.stop();
 }
 
 /// #12088: an order that comes in the very tick of the word is done as if nothing had been said.

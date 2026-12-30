@@ -48,7 +48,6 @@ use std::sync::Arc;
 use replica::activity::ActivityKind;
 use replica::effects::{Actor, Cause, Effect, Header, Refusal, Told, read_id};
 use replica::encode::{Name, Value};
-use replica::host::F_TURNED_TO;
 use replica::ids::{Id, Minter, Scope};
 use replica::intents::Stand;
 use replica::moves::{Effector, Move};
@@ -17491,14 +17490,9 @@ impl Engine {
         self.activities.gives_written(acting);
     }
 
-    /// The first of `both` said a line to the second by name at `now`: who is free for it turns to who speaks (#12088).
-    pub fn spoken_to(&mut self, live: &Tree, c: &Controller, both: (Id, Id), now: Micros) {
-        let turned = (self.activities).spoken_to(live, c, both, sim::speech::LEAVE, now);
-        if let Some(to_whom) = turned {
-            let what = vec![crate::carrier::set(both.1, F_TURNED_TO, to_whom)];
-            let says = crate::carrier::entry(live, both.1, what, now, Cause::World, Actor::World);
-            self.out.extend(says);
-        }
+    /// The first of `both` said a line to the second by name: who is free for it turns to who speaks (#12088).
+    pub fn spoken_to(&mut self, live: &Tree, c: &Controller, both: (Id, Id)) {
+        (self.activities).spoken_to(live, c, both, sim::speech::LEAVE);
     }
 
     /// The give accepted by `intent` was refused where it is written (#8867): its offer stands as it was.
