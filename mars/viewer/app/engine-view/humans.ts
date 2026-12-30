@@ -55,6 +55,7 @@ import { BODY_MODEL, UP, ankleLocal, armLen, armTo, armWay, armsOf, byTheFront, 
 import { BEND_SHARE, KNEEL_SIDE, NEUTRAL, downTime, kneelDrop, loadPosture, farIn, reachBend, reachDown, reachFar, reachTurn, shoulderAt, SQUAT_HIP, solvePosture, styleFor, type Dims, type Posture, type Target } from './posture.ts';
 import { LOAD_REACH, stoopPosture, type Stoop } from './stoop.ts';
 import { groundFootLift } from './ground-foot-fit.ts';
+import { placeSteps, stepRound, type TurnSteps } from './turn-steps.ts';
 import { handsOnLap } from './hands-on-lap.ts';
 import { PLAIN, inside, insideReady, stageOf, type LieIn } from './lie-in.ts';
 import type { LaidIn } from './lie-within.ts';
@@ -296,6 +297,8 @@ export type View = {
   /** Per leg: ankle in the shin's frame, rest foot rotation relative to the holder, lateral offset (m, + = right). */
   ankle: THREE.Vector3[];
   footRest: THREE.Quaternion[];
+  /** #12132: where its feet stand while it turns on its spot. */
+  steps?: TurnSteps;
   /** #11075: every bone as the figure is made, before any clip. */
   made?: Map<THREE.Object3D, { p: THREE.Vector3; q: THREE.Quaternion }>;
   footLat: number[];
@@ -1570,6 +1573,13 @@ export class HumanViews {
       bendTorso(v.spine,runFallback.lean*w);h.updateMatrixWorld(true);
       v.legs.forEach((leg,i)=>{const f=runFallback.legs[leg.side>0?0:1],target=V().copy(h.position).addScaledVector(_fwd,f.forward).addScaledVector(_right,v.footLat[i]).addScaledVector(UP,v.dims!.ankleH+f.up);
         legTo(leg,v.ankle[i],target,V().copy(_fwd).addScaledVector(UP,.2),.97,footPitch(v,i,0));});
+    }
+    // #12132: whoever stands and turns steps round, whatever else it does (turn-steps.ts); not where the world or an act has the feet
+    const stands = freeBody && !seatClip && sitW <= 0 && pz.kneel <= 1e-4 && !gait && !runFallback && !water && !waterFrom && !lib.water && !expression && !lib.posture && !lib.still && lib.rise === undefined && !clipBody && !pn?.flat && !pn?.tilt
+      && !act?.lying && !act?.ride && !act?.pitch && !act?.hop && !act?.feetOut && v.speed < .05 && !GAIT_ACTS.has(v.activity) && v.legs.length === 2;
+    if (stands || v.steps) {
+      const { state, off, lift } = stepRound(v.steps, yaw, tSec, stands, v.legs.map((l) => l.side)); v.steps = state;
+      if (off.some(Math.abs) || lift.some(Math.abs)) { h.updateMatrixWorld(true); placeSteps(v.legs, v.ankle, h, off, lift); }
     }
     // Free upright clips/overlays share ground support. Dedicated owners and authored
     // kneeling/floor layouts retain their contacts; aimed partners alone do not own one.
