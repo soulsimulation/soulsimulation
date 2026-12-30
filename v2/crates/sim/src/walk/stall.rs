@@ -29,7 +29,8 @@
 //!   (measure 1) must also shrink by [`GAIN`] at least once every [`LONG`] (30 s) on the leg, or the walk is stalled:
 //!   a circling or to-and-fro walker comes back no nearer. Only a new leg's end starts the backstop again; a corner
 //!   reached does not, so a walker circling a block is still ended about 30 s after it last came nearer. A real walk
-//!   that heads away from its leg's end for more than about 30 s at walking speed (about 40 m) would be stopped too.
+//!   can head away from its leg's end for longer than that, round a long wall: what is left of its whole way, by every
+//!   corner to come ([`Watch::way`]), then shrinks all the while, and that keeps the backstop off as well.
 //! - **The blocker** ([`blocker`]): the thing on the walker's ground whose solids are nearest it, within [`NEAR`],
 //!   or else the edge of the walked ground where it stands.
 //!
@@ -77,6 +78,8 @@ struct Track {
     aimed: Micros,
     /// The least way left when it last shrank by [`GAIN`], and when (the backstop).
     mark: (i64, Micros),
+    /// The least left of its whole way when that last shrank by [`GAIN`], where the caller gives it ([`Watch::way`]).
+    whole: Option<i64>,
     samples: VecDeque<Sample>,
     /// The corners it turned away from, and when, within the last [`WINDOW`]: one aimed at again is no corner reached.
     left: VecDeque<([i64; 2], Micros)>,
@@ -162,6 +165,7 @@ impl Watch {
             to,
             aimed: now,
             mark: (left, now),
+            whole: None,
             samples: VecDeque::new(),
             left: VecDeque::new(),
         });
@@ -183,7 +187,7 @@ impl Watch {
                 .back()
                 .is_some_and(|b| b.aim != aim && b.near <= REACHED);
         if t.to != to {
-            t.mark = (left, now);
+            (t.mark, t.whole) = ((left, now), None);
             t.left.clear();
         }
         if t.to != to || reached {
@@ -237,6 +241,23 @@ impl Watch {
         let on_aim =
             t.aimed > first.at && len(first.here, aim).saturating_sub(len(here, aim)) >= GAIN;
         !(on_left || on_corner || on_aim)
+    }
+
+    /// What is left at `now` of walker `who`'s whole way to its leg's end `to`, by every corner to come, µm: told before
+    /// [`Watch::seen`] in a tick it asks its way.
+    pub fn way(&mut self, who: Id, to: [i64; 2], left: i64, now: Micros) {
+        let Some(t) = self.walkers.get_mut(&who).filter(|t| t.to == to) else {
+            return;
+        };
+        match t.whole {
+            Some(w) if w.saturating_sub(left) < GAIN => {}
+            was => {
+                t.whole = Some(left);
+                if was.is_some() {
+                    t.mark.1 = now;
+                }
+            }
+        }
     }
 
     /// Walker `who` is watched again from when it is next seen, its legs set aside forgotten.
@@ -873,6 +894,33 @@ mod tests {
             assert!(!step(&mut w, 3, sofa, z, t), "walk back, tick {t}");
             (z, t) = ((z + 70_000).min(sofa[1]), t + 1);
         }
+    }
+
+    /// A way round that leads 52 m away from its leg's end by many corners (37 s) and back: what is left of it shrinks
+    /// all the while. Without that told, the backstop stops it at 30 s; told the same way left for ever, too.
+    #[test]
+    fn a_long_way_round_is_no_stall_while_less_and_less_of_it_is_left() {
+        let to = [0, -2_000_000];
+        let run = |tell: Option<bool>| {
+            let mut w = Watch::new();
+            (0..1_400u32).find(|&t| {
+                let (now, gone) = (Micros::from(t) * TICK, i64::from(t) * 70_000);
+                let k = gone / 4_000_000;
+                let here = [0, gone.min(104_000_000 - gone)];
+                let aim = match k {
+                    0..13 => [0, (k + 1) * 4_000_000],
+                    _ => to,
+                };
+                if let Some(shrinks) = tell {
+                    let left = 106_000_000 - if shrinks { gone } else { 0 };
+                    w.way(fixture(9), to, left, now);
+                }
+                w.seen(fixture(9), here, aim, to, now)
+            })
+        };
+        assert_eq!(run(Some(true)), None);
+        let at = [run(None), run(Some(false))].map(|t| Micros::from(t.expect("stalled")) * TICK);
+        assert!(at.iter().all(|&at| (LONG..LONG + 2 * WINDOW).contains(&at)), "{at:?}");
     }
 
     /// #7686: a walk that stops asking its way (it waits its turn at a link) and goes on along the same leg resumes its

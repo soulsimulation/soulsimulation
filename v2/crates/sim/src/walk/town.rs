@@ -2120,6 +2120,14 @@ impl Town {
         Some((l.node, left))
     }
 
+    /// How far `body`, standing at `here`, has still to walk to its line's end, µm: by every corner of the line and on
+    /// by the route it was taken from, with that node and that end (x and z µm). None without a line.
+    pub fn way_left(&self, body: Id, here: [i64; 2]) -> Option<(Id, [i64; 2], i64)> {
+        let i = self.lines.binary_search_by_key(&body, |e| e.0).ok()?;
+        let l = &self.lines[i].1;
+        Some((l.node, [l.to.x, l.to.z], l.left(here)?))
+    }
+
     /// Off the clock thread: the ground as `part` leaves the tree `base` (a copy of this town's, as it stands when
     /// the part is checked; `header` is the zone's), with the versions of the nodes it touches bumped from `versions`.
     /// When the open ground is not touched, only the buildings whose floors are touched are read again, on the open
@@ -4423,6 +4431,8 @@ pub struct Line {
     /// The corner aimed at: an index into `points`, from 1.
     next: usize,
     whole: bool,
+    /// The way on from its last point to `to`, by the route's own length, µm: none for a `whole` line.
+    beyond: i64,
     /// Corner calls until the next straight-walk check.
     check: u32,
     /// Its straight stretch past the edge of the piece it was searched on, where it has one with another way.
@@ -4476,12 +4486,35 @@ impl Line {
             points,
             next: 1,
             whole,
+            beyond: 0,
             check: CHECK + (body.id.counter() % u64::from(CHECK)) as u32,
             past: None,
             refused: None,
             led: Vec::new(),
             again: None,
         }
+    }
+
+    /// The way left from `p`, µm: by its corners still ahead, and on by the route to `to`. None of one kept for what it
+    /// remembers alone.
+    fn left(&self, p: [i64; 2]) -> Option<i64> {
+        let ahead = self.points.get(self.next..).filter(|a| !a.is_empty())?;
+        let d = |a: &[i64; 2], b: &[i64; 2]| i64::try_from(dist2_xz(*a, *b).isqrt()).ok();
+        std::iter::once(&p)
+            .chain(ahead)
+            .zip(ahead)
+            .try_fold(self.beyond, |sum, (a, b)| sum.checked_add(d(a, b)?))
+    }
+
+    /// With the way on from its last point as a route `length` mm long from its first gives it, unless it is whole.
+    fn on_by(mut self, length: u64) -> Line {
+        if !self.whole
+            && let Some(points) = self.points.first().and_then(|&p| self.left(p))
+        {
+            let all = i64::try_from(length).unwrap_or(i64::MAX);
+            self.beyond = all.saturating_mul(1000).saturating_sub(points).max(0);
+        }
+        self
     }
 
     /// Takes the next piece's own line in place of its straight stretch past the edge, when that stretch is the one
@@ -6089,6 +6122,13 @@ impl<'a> View<'a> {
         self.corner_in(body, to, Some(plans))
     }
 
+    /// How far `body` has still to walk by the line it keeps toward `to`, µm ([`Town::way_left`]).
+    pub fn way_left(&self, body: &Body, to: Vec3) -> Option<i64> {
+        let mut lines = self.lines.borrow_mut();
+        let l = lines.get_mut(body.id).filter(|l| l.to == to)?;
+        l.left([body.pose.position.x, body.pose.position.z])
+    }
+
     fn corner_in(
         &self,
         body: &Body,
@@ -6910,7 +6950,7 @@ impl<'a> View<'a> {
             if let Some((by, whole)) = self.round_low(body, to, &points) {
                 return Ok(line(by, whole));
             }
-            let mut l = line(points, false);
+            let mut l = line(points, false).on_by(r.length);
             l.check = 1;
             return Ok(l);
         }
@@ -6948,7 +6988,7 @@ impl<'a> View<'a> {
             return Ok(line(by, whole || to_it));
         }
         let (past, led) = self.round_lying(body, &mut points, past);
-        let mut l = line(points, whole);
+        let mut l = line(points, whole).on_by(r.length);
         (l.past, l.led) = (past.map(Box::new), led);
         Ok(l)
     }
