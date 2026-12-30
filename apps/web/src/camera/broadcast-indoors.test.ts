@@ -5,7 +5,9 @@ import assert from 'node:assert/strict';
 import { SpaceMap } from './space-map/space-map.ts';
 import { SpaceWorkerState } from './space-map/space-map.worker.ts';
 import type { MapNode } from './space-map/inputs.ts';
-import { Interior, INTERIOR, RoomPlans, type Spotted, type Vantage } from './interior.ts';
+import { INTERIOR } from './interior-numbers.ts';
+import { loadIndoors } from './interior-load.ts';
+import { Interior, RoomPlans, type Spotted, type Vantage } from './interior.ts';
 import { PLACES, UsedPlaces } from './used-places.ts';
 import { before, OTHER, OtherSides } from './other-side.ts';
 import { FollowPlanner, type Pose, type View } from './planner/planner.ts';
@@ -13,6 +15,9 @@ import type { SubjectIn, Vec3 } from './planner/subject.ts';
 import { headInView, onScreen, soulInView, type Ask } from './broadcast-moves.ts';
 import { Lens } from './broadcast-sequences.ts';
 import { bodyPoints } from '../broadcast-empty.ts';
+
+// (as on a page whose indoor camera has come)
+await loadIndoors();
 
 /** The widest lens a room is drawn with (degrees tall), and what counts as about eye height (metres over the floor). */
 const WIDEST = 60, EYE = [1.4, 1.95];

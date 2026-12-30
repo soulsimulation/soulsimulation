@@ -4426,7 +4426,7 @@ pub struct Acts {
     evenly: BTreeMap<Id, (Id, u64)>,
     /// #11276: the acts just started that are a vehicle's own steer, by intent: the vehicle and where to, as the
     /// engine's steer reads it ([`Acts::steers`]).
-    steers: BTreeMap<Id, (Id, BTreeMap<u64, replica::encode::Value>)>,
+    steers: BTreeMap<Id, Steered>,
     /// Whether all the acts of a kind are everyone's ([`everyones`]), by the kind's full name and its entry's.
     everyones: BTreeMap<(String, String), bool>,
     /// The thing argument each body's run moves at or toward (C23).
@@ -4624,8 +4624,17 @@ struct Tie {
     near: Option<i64>,
 }
 
+/// #11276: the vehicle an act steers and the way it is asked; #11936: or, for one that names no place, its form and its
+/// place argument.
+pub type Steered = (
+    Id,
+    BTreeMap<u64, replica::encode::Value>,
+    Option<(String, String)>,
+);
+
 mod free_ground;
 mod leads;
+pub(crate) use leads::told as told_where;
 mod membership;
 mod ways;
 
@@ -7499,7 +7508,7 @@ impl Acts {
     }
 
     /// #11276: the vehicle and the way the act of `intent`, just started, steers it, for the engine to drive: once.
-    pub fn steers(&mut self, intent: Id) -> Option<(Id, BTreeMap<u64, replica::encode::Value>)> {
+    pub fn steers(&mut self, intent: Id) -> Option<Steered> {
         self.steers.remove(&intent)
     }
 
@@ -9304,6 +9313,21 @@ impl Acts {
                 first.get_or_insert(told.refusal);
                 continue;
             }
+            // The same on level ground, where the engine searches the ways: its refusal is this act's.
+            if let Some((key, ..)) = &none_selected
+                && steers_to(entry, form) == Some(key.as_str())
+                && sim::forms::may(tree, &BTreeMap::new(), &|_| None, body, *node, entry, form)
+                    .is_ok()
+                && crate::engine::driven::drives(entry)
+            {
+                let said = (form.to_owned(), key.clone());
+                self.steers
+                    .insert(intent.id, (*node, BTreeMap::new(), Some(said)));
+                return Ok(Asked::Applied(sim::forms::Receipt {
+                    intent: intent.id,
+                    entries: Vec::new(),
+                }));
+            }
             // Nothing selected is told only to one who may do the form and stands within its reach, so a far act
             // is never a way to learn what a hiding place holds; what the body itself holds hides nothing (#8185).
             // Either says what the selector looked for, where, and the next step ([`sought`]).
@@ -9876,6 +9900,16 @@ impl Acts {
             // #11276: the form its kind's vehicle names as its steer drives it. It has no run of its own: who may and
             // what it needs are asked above, and the rest is the engine's steer, whose answer is this act's.
             if permitted && let Some(key) = steers_to(&entry, form) {
+                // #11936: one that names no place, on level ground: the engine searches where it can go and refuses it so.
+                if !args.things.contains_key(key) && crate::engine::driven::drives(&entry) {
+                    let said = (form.to_owned(), key.to_owned());
+                    self.steers
+                        .insert(intent.id, (*node, BTreeMap::new(), Some(said)));
+                    return Ok(Asked::Applied(sim::forms::Receipt {
+                        intent: intent.id,
+                        entries: Vec::new(),
+                    }));
+                }
                 let at = match args.things.get(key) {
                     // #11936: with where it can go, for a thing steered on water.
                     None => match self.steer_where(tree, body, (*node, &entry), (form, key), now) {
@@ -9900,7 +9934,7 @@ impl Acts {
                 };
                 match at {
                     Ok(params) => {
-                        self.steers.insert(intent.id, (*node, params));
+                        self.steers.insert(intent.id, (*node, params, None));
                         return Ok(Asked::Applied(sim::forms::Receipt {
                             intent: intent.id,
                             entries: Vec::new(),

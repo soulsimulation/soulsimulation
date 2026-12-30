@@ -18,7 +18,7 @@ compact copy, made once, read-only to the bench).
 2. **Fixture** (compact copy only, never a whole DB copy):
    `python3 /srv/sim-bench/compact-copy.py <eden-2026 live sim.db> /srv/sim-bench/fixtures/eden-2026.db`
    (`compact-copy.py` = a private ops script, copied over once; it opens the source read-only in one transaction).
-   Note the world key and world id of the live Eden 2026 world (the bench reads the id from the fixture if not given).
+   Note the world key and world id of the live world Eden (the bench reads the id from the fixture if not given).
 3. **Run** (as root, so `systemd-run --scope --uid` can place only the world in the slice; the driver runs outside it):
 
 ```bash
@@ -308,7 +308,7 @@ node tools/bench/capacity/slopes/slopes.mjs --root <built checkout> --axis inven
 
 ## Viewers on one world (#2308, #2511, #2512)
 
-`viewers/viewers.mjs` measures what anonymous viewers cost one Eden 2026 world (fake minds, behind the checkout's own launcher) while Souls act, from zero viewers up. Each viewer does what the web page's entry does, with no browser: it fetches the world page, the snapshot, the config and the parts the snapshot names, then holds the world's socket open. A closed socket is reopened with the product client's own backoff (`reconnectDelayMs` in `viewers/stats.mjs` mirrors `packages/client`; its test fails if the client changes). Every viewer and every Soul has its own documentation or benchmarking address.
+`viewers/viewers.mjs` measures what anonymous viewers cost one world from Eden's template (fake minds, behind the checkout's own launcher) while Souls act, from zero viewers up. Each viewer does what the web page's entry does, with no browser: it fetches the world page, the snapshot, the config and the parts the snapshot names, then holds the world's socket open. A closed socket is reopened with the product client's own backoff (`reconnectDelayMs` in `viewers/stats.mjs` mirrors `packages/client`; its test fails if the client changes). Every viewer and every Soul has its own documentation or benchmarking address.
 
 The viewers are held by `--drivers` child processes (`viewers/driver.mjs`), each with a share, so the bench reaches 10,000 viewers without one process being the limit. A viewer's socket is a raw one (`viewers/frames.mjs`): the WebSocket upgrade with compression offered, then frame headers only. It counts frames, messages and their payload bytes as sent (compressed), and never inflates or parses them; it answers pings. One viewer in a hundred (the first, then every hundredth) is the product client's own `Connection` (`packages/client`). Those full clients give first motion, the bytes they received inflated, resyncs and failed view-hash checks. Since #2512, **bytes per viewer is the compressed stream** per raw viewer (before, it was the inflated text). The full clients' inflated figure is its own column. The open-file limit and the local port range are checked at the start, and a run that would run out fails at once with what to raise.
 
@@ -344,7 +344,7 @@ readers, and judges each step by the bars in `viewers/v2-stats.mjs`. Its file he
 
 ## Recorded baseline (2026-10-31, before the server-reliability fixes)
 
-Fixture: the compact Eden 2026 copy, sha256 `d0921000a7ef…`, heap cap 768 MB unless noted; two repeats per arm, shown
+Fixture: the compact Eden copy, sha256 `d0921000a7ef…`, heap cap 768 MB unless noted; two repeats per arm, shown
 as ranges. The per-run reports were kept outside the repo.
 
 **eden2 slice (gates; main cdd3eece3, Soul CLI 2.4.0, CPUs 6–7, 4 GB):** every arm FAILS and every arm wedges.

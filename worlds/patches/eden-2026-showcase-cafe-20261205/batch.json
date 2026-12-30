@@ -61,7 +61,7 @@
     {"op": "place", "name": "showcase-cafe-tea-house-censer", "kind": "eden:incense_censer", "in": "showcase-cafe-tea-table", "at": [0.18, 0.75, -0.18], "title": "Incense censer"},
     {"op": "place", "name": "showcase-cafe-tea-house-mug-1", "kind": "eden:coffee_mug", "in": "showcase-cafe-tea-table", "at": [0.25, 0.75, 0.15], "yaw": 3.1416, "title": "Tea mug"},
     {"op": "place", "name": "showcase-cafe-tea-house-mug-2", "kind": "eden:coffee_mug", "in": "showcase-cafe-tea-table", "at": [-0.22, 0.75, 0.2], "title": "Tea mug"},
-    {"op": "place", "name": "showcase-cafe-tea-house-vase", "kind": "eden:arranging_vase", "in": "eden-tea-house/Pavilion", "at": [0, 0, -1.5], "title": "Flower vase"},
+    {"op": "place", "name": "showcase-cafe-tea-house-vase", "kind": "eden:arranging_vase", "in": "eden-tea-house/Pavilion", "at": [0, 0, -1.4], "title": "Flower vase"},
     {"op": "place", "name": "showcase-cafe-tea-house-flower-1", "kind": "eden:cut_flower", "in": "showcase-cafe-tea-house-vase", "slot": 1, "title": "Cut flower"},
     {"op": "place", "name": "showcase-cafe-tea-house-flower-2", "kind": "eden:cut_flower", "in": "showcase-cafe-tea-house-vase", "slot": 2, "title": "Cut flower"},
     {"op": "place", "name": "showcase-cafe-tea-house-mat-1", "kind": "eden:meditation_mat", "in": "eden-tea-house/Pavilion", "at": [-1.75, 0, 0], "title": "Meditation mat"},

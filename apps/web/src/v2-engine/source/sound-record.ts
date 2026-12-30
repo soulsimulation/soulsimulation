@@ -7,8 +7,11 @@
 import { decode } from './profile.ts';
 
 /** One thing in the record that may be heard: world time µs, the node, and a field set (`field`, `to`) or a named
- *  event (`name`). */
-export type Happened = { at: number; node: string; field?: number; to?: number; name?: string };
+ *  event (`name`); `made`: the node a creator's edit placed. */
+export type Happened = { at: number; node: string; field?: number; to?: number; name?: string; made?: string };
+/** What the world's record calls each thing a creator's edit put there (v2/crates/sim/src/edit/mod.rs, `EV_PLACED`). What Souls
+ *  start (a dance, a game) makes its things without it. */
+const PLACED = 'souls:placed';
 
 const num = (v: unknown): number => (typeof v === 'bigint' ? Number(v) : (v as number));
 const hex = (b: Uint8Array) => Array.from(b, (x) => x.toString(16).padStart(2, '0')).join('');
@@ -60,7 +63,10 @@ export function happenedIn(entries: unknown[]): Happened[] {
       const to = c.get(4);
       out.push({ at, node: key(c.get(2)), field: num(c.get(3)), to: typeof to === 'number' || typeof to === 'bigint' ? num(to) : typeof to === 'boolean' ? Number(to) : NaN });
     }
-    if (e.has(6)) for (const ev of (e.get(8) as Map<number, unknown>[] | undefined) ?? []) out.push({ at, node: key(e.get(6)), name: String(ev.get(1)) });
+    if (e.has(6)) for (const ev of (e.get(8) as Map<number, unknown>[] | undefined) ?? []) {
+      const name = String(ev.get(1)), change = name === PLACED ? (e.get(7) as Map<number, unknown>[] | undefined)?.[num((ev.get(3) as unknown[] | undefined)?.[0] ?? NaN)] : undefined;
+      out.push({ at, node: key(e.get(6)), name, ...(change && num(change.get(1)) === 1 ? { made: key(change.get(2)) } : {}) });
+    }
   }
   return out;
 }

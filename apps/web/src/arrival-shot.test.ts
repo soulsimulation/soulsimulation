@@ -155,8 +155,8 @@ test('#11377: as before means Broadcast too: the push of its first town view fro
 test('#12120: Broadcast gets the views of the part Souls live in, found one a step; the named ones stay, and so does a world lived in all over', () => {
   const row = (at: number, n: number) => Array.from({ length: n }, (_, k) => thing(`e_${at}_${k}`, 'house', at + (k % 4) * 15, Math.floor(k / 4) * 15, 4)), all = [...row(-300, 24), ...row(300, 9)];
   let clock = 0; const page = (seq: number, souls: [number, number][], entities = all) => ({ ...layer, active: true, souls: () => souls, model: { ...layer.model, entities: new Map(entities.map((t) => [t.id, t])), editSeq: seq } });
-  const after = (l: ReturnType<typeof page>, ms: number, named: Parameters<typeof viewsAtHome>[1] = []) => { let v = viewsAtHome(l, named, clock); for (const end = clock + ms; clock < end; clock += 20) v = viewsAtHome(l, named, clock); return v; };
-  const w = page(40, [[330, 10]]), none: never[] = []; assert.equal(viewsAtHome(w, none, clock), none, 'nothing is waited for');
+  const after = (l: ReturnType<typeof page>, ms: number, named: Parameters<typeof viewsAtHome>[1] = []) => { let v = viewsAtHome(l, named, null, [], clock); for (const end = clock + ms; clock < end; clock += 20) v = viewsAtHome(l, named, null, [], clock); return v; };
+  const w = page(40, [[330, 10]]), none: never[] = []; assert.equal(viewsAtHome(w, none, null, [], clock), none, 'nothing is waited for');
   const found = after(w, 3000); assert.ok(found.length > 1 && found.every((v) => v.target[0] > 250), JSON.stringify(found.map((v) => v.target)));
   // (a thing more: the same list, until it is looked at anew)
   w.model.entities.set('e_new', thing('e_new', 'house', 360, 0, 4)); assert.equal(after(w, 60_000), found); assert.notEqual(after(w, 300_000), found);
