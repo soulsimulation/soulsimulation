@@ -107,7 +107,7 @@ function change(dir, startedBy) {
 }
 function addon(w, ...words) {
   const r = spawnSync(w.worldd, ['addon', ...words], { encoding: 'utf8', timeout: 120_000 });
-  return { ok: r.status === 0, said: (r.status === 0 ? r.stdout : r.stderr || String(r.error ?? 'worldd gave no answer')).trim().replace(/^worldd addon: /, '') };
+  return { ok: r.status === 0, said: (r.status === 0 ? r.stdout : r.stderr || String(r.error ?? 'worldd gave no answer')).replace(/^<jemalloc>: .*\n/gm, '').trim().replace(/^worldd addon: /, '') };
 }
 const inWorld = (w, ...words) => addon(w, '--dir', join(w.dir, 'world'), ...words);
 /** What the running world said last of the rule it goes by for `question`: undefined for none, and for one a copy left off. */

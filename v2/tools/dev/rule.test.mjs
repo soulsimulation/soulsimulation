@@ -25,7 +25,7 @@ after(() => { for (const p of mine) p.kill('SIGKILL'); for (const d of folders) 
  *  that tells no days ahead. */
 const WORLDD = `#!${process.execPath}
 const { createHash } = require('node:crypto'), fs = require('node:fs'), path = require('node:path');
-const [, ...a] = process.argv.slice(2), of = (w) => a[a.indexOf(w) + 1], fail = (e) => { console.error('worldd addon: ' + e); process.exit(1); };
+const [, ...a] = process.argv.slice(2), of = (w) => a[a.indexOf(w) + 1], fail = (e) => { console.error('<jemalloc>: option background_thread currently supports pthread only\\nworldd addon: ' + e); process.exit(1); };
 const here = (name) => { try { return fs.readFileSync(path.join(__dirname, name), 'utf8'); } catch { return null; } };
 if (!a.length) fail('worldd addon --dir <world folder> (--weather <file.wasm> | --pace <file.wasm> | --clear [weather | pace] | --state)' + (here('old') === null ? ', or --ahead <file> --from <day> --days <n>' : ''));
 if (a[0] === '--ahead') {
@@ -73,7 +73,7 @@ async function world(how = 'well') {
     await new Promise((ok) => p.stdout.once('data', ok));
     writeFileSync(join(dir, 'run'), JSON.stringify({ pid, began: began(pid) }));
   }
-  const say = (...words) => { const r = spawnSync(process.execPath, [RULE, dir, String(pid), ...words], { encoding: 'utf8' }); return { ok: r.status === 0, said: (r.stdout + r.stderr).trim() }; };
+  const say = (...words) => { const r = spawnSync(process.execPath, [RULE, dir, String(pid), ...words], { encoding: 'utf8' }); assert.doesNotMatch(r.stdout + r.stderr, /jemalloc/, 'what a Mac\'s engine says of its memory is no reason'); return { ok: r.status === 0, said: (r.stdout + r.stderr).trim() }; };
   return { dir, pid, say, signals: () => (existsSync(join(dir, 'signals')) ? readFileSync(join(dir, 'signals'), 'utf8').length : 0), wish: () => JSON.parse(readFileSync(join(dir, 'world/world.json'), 'utf8')).addons };
 }
 /** A copy of test-rain in a folder of its own, changed by `change`. */
