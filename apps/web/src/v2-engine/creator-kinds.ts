@@ -30,7 +30,7 @@ import { KIND_COVER } from './source/kind-bounds.ts';
 import type { CoverFact } from '../gen-mesh/ground-cover-recipe.ts';
 import { kindState, listOf, type Fields, type StateDef } from './source/kinds-state.ts';
 import { isBox, setHeldKindResolver, type HeldKind } from './held-kind.ts';
-import { kindEntry } from './kind-entries.ts';
+import { kindEntriesGeneration, kindEntry } from './kind-entries.ts';
 import type { HeldEntry } from '../../../../mars/viewer/app/engine-view/held-entry.ts';
 import { lentGrips } from '../../../../mars/viewer/app/engine-view/held-hold.ts';
 import { deckSlide, forgetText, showText } from '../gen-mesh/kits/slide.ts';
@@ -45,7 +45,7 @@ const soulKey = (end: string) => `soul-${end.replace('.', '-')}`;
 import { followedText, type Follow, type FollowKind } from './followed-text.ts';
 import { borrowedSign, hasPrintedWords, hasTextFaces, otherLook, panelFaces, saysAlready, signState, type SignDef } from './sign-words.ts';
 import { writtenFields } from './written-fields.ts';
-import { boxOnly, built, tellBox } from './bad-shape.ts';
+import { boxOnly, built, recordRead, tellBox, tellNothing } from './bad-shape.ts';
 import { drawnFull, fullKit } from './full-kit.ts';
 import { ownLights, saidLights, shines } from './own-lights.ts';
 import { drawable } from '../../../../packages/form-rules/src/gives-off.ts';
@@ -240,8 +240,8 @@ function shapeLook(entry: Json, goes: boolean): { make: Json; palette: Record<st
 /** #10091: a record whose shape cannot be built, or read, is the box of its size, and nothing else of the world waits for
  *  it (bad-shape.ts). `ours`: an entry of the page's own build, whose shapes its checks have built: not built here again. */
 export function kindDef(full: string, bytes: Uint8Array, ours = false): KindDef | null {
-  try { return readKind(full, bytes, ours); }
-  catch (e) { let d = null; try { d = readKind(full, boxOnly(bytes)); } catch { /* said below: nothing is drawn */ } tellBox(full, e, !d); return d; }
+  try { const d = readKind(full, bytes, ours); recordRead(full, bytes); return d; }
+  catch (e) { let d = null; try { d = readKind(full, boxOnly(bytes)); } catch { /* neither */ } if (d) tellBox(full, e); else recordRead(full, bytes, e); return d; }
 }
 type KindDef = { def: StoredDef; model: string | null; plan?: true; fields?: Record<string, EntryField>; texts?: Record<string, number>; follow?: FollowKind; border?: Border; points?: Record<string, { role: string; at: [number, number, number] }> ; cover?: CoverFact; /** The parts whose glow is the kind's own light (own-lights.ts). */ shine?: (string | null)[];
   /** #11731: the library thing its record says it was made like, whose doings it has (does-as.ts). */ like?: StoredDef;
@@ -928,7 +928,7 @@ export class CreatorKinds {
       }
       const lib = own || old || isBody(n) ? undefined : placedDef(n.kind);
       const d = own ?? (lib ? { def: lib, model: null } : old ? undefined : this.shapes.get(n.kind) ?? this.solidsBox(n));
-      if (!d && !old) return;
+      if (!d && !old) { if (!n.kind.startsWith('souls:') && !kindEntry(plain(n.kind))) tellNothing(n.kind, kindEntriesGeneration() > 0); return; } // a kind the page knows draws nothing on purpose
       if (d && 'plan' in d && !this.showPlans) return; // never sent, or removed below; its parts are placed by its node, not its drawing
       const to = placedOf(this.nodes, id);
       if (!to) { if (inHand(this.nodes, id)) inHandNow.add(eid); return; }
