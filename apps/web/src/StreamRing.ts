@@ -32,6 +32,17 @@ export class StreamRing {
     this.around = places; this.aroundM = m; this.aroundKey = key; this.stale = true;
   }
   private stale = false;
+  /** #12105: things wanted wherever the camera is and however small: what a Soul holds, sits in or rides. A new list is looked at with the next `update`. */
+  private held: ReadonlySet<string> = new Set();
+  hold(ids: ReadonlySet<string>): void { if (ids.size === this.held.size && [...ids].every((id) => this.held.has(id))) return; this.held = ids; this.stale = true; }
+  private stays(e: RingEntry): boolean { return e.pinned || this.held.has(e.id); }
+  /** #12105: the share of its own distance from which each thing is wanted, but never less than `least` metres (held-budget.ts). */
+  private share = 1; private least = 0;
+  reachTo(share: number, least: number): void { if (share !== this.share || least !== this.least) { this.share = share; this.least = least; this.stale = true; } }
+  private from(e: RingEntry): number { return Math.min(e.inner, Math.max(this.least, e.inner * this.share)); }
+  /** Where a thing stands in line: what is near by first, by its distance, then what is largest in the picture. */
+  private place(e: RingEntry, d: number): number { return d <= this.least ? d - this.least : this.least ? d / e.inner : d; }
+  rank(id: string, x: number, z: number): number { const e = this.entries.get(id); return !e ? Infinity : this.stays(e) ? -Infinity : this.place(e, this.distance(e, x, z)); }
   /** Within `slack` times the distance of one of those places? */
   private kept(e: RingEntry, slack = 1): boolean { return this.around.some(([x, z]) => this.distance(e, x, z) <= this.aroundM * slack); }
   /** The last centre `update` evaluated around (null before the first). */
@@ -72,7 +83,7 @@ export class StreamRing {
     const e = this.entries.get(id); if (!e) return false;
     if (e.wanted) return true;
     if (!this.centre) return false;
-    if (e.pinned || this.distance(e, this.centre.x, this.centre.z) <= e.inner || this.kept(e)) { e.wanted = true; this.wantedSet.add(id); return true; }
+    if (this.stays(e) || this.distance(e, this.centre.x, this.centre.z) <= this.from(e) || this.kept(e)) { e.wanted = true; this.wantedSet.add(id); return true; }
     return false;
   }
   /** Things within `distance` of a point, nearest first (diagnostics, tests). */
@@ -96,17 +107,17 @@ export class StreamRing {
     for (const cell of this.cells.values()) {
       const near = rectDistance(x, z, cell.x0, cell.z0, cell.x1, cell.z1) - cell.maxR;
       if (near > this.outer && !this.around.some(([ax, az]) => rectDistance(ax, az, cell.x0, cell.z0, cell.x1, cell.z1) - cell.maxR <= this.aroundM * slack)) {   // the whole cell is out: drop what it had
-        for (const e of cell.entries) { if (e.pinned) { if (!e.wanted) { e.wanted = true; this.wantedSet.add(e.id); enter.push([0, e.id]); } } else if (e.wanted) { e.wanted = false; this.wantedSet.delete(e.id); leave.push(e.id); } }
+        for (const e of cell.entries) { if (this.stays(e)) { if (!e.wanted) { e.wanted = true; this.wantedSet.add(e.id); enter.push([-Infinity, e.id]); } } else if (e.wanted) { e.wanted = false; this.wantedSet.delete(e.id); leave.push(e.id); } }
         continue;
       }
       for (const e of cell.entries) {
-        if (e.pinned) { if (!e.wanted) { e.wanted = true; this.wantedSet.add(e.id); enter.push([0, e.id]); } continue; }
+        if (this.stays(e)) { if (!e.wanted) { e.wanted = true; this.wantedSet.add(e.id); enter.push([-Infinity, e.id]); } continue; }
         const d = this.distance(e, x, z);
-        if (e.wanted) { if (d > e.inner * slack && !this.kept(e, slack)) { e.wanted = false; this.wantedSet.delete(e.id); leave.push(e.id); } }
-        else if (d <= e.inner || this.kept(e)) { e.wanted = true; this.wantedSet.add(e.id); enter.push([d, e.id]); }
+        if (e.wanted) { if (d > this.from(e) * slack && !this.kept(e, slack)) { e.wanted = false; this.wantedSet.delete(e.id); leave.push(e.id); } }
+        else if (d <= this.from(e) || this.kept(e)) { e.wanted = true; this.wantedSet.add(e.id); enter.push([this.place(e, d), e.id]); }
       }
     }
-    enter.sort((a, b) => a[0] - b[0]);
+    enter.sort((a, b) => a[0] === b[0] ? 0 : a[0] - b[0]);
     return { enter: enter.map(([, id]) => id), leave };
   }
 

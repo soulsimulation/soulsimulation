@@ -42,31 +42,27 @@ export type DistanceDetailOptions = {
   /** Rescan the scene for candidates every n frames. */
   rescanFrames: number;
 };
-/** #8120: what a phone builds of a world with very many things. Safari ends a page that holds too much memory: Eden's eleven
- *  thousand things ended it within half a minute on an iPhone 12. A thing is built once the camera is near enough for it to show
- *  `px` CSS pixels of radius (half of that for what is inside another: seen through a window), at the least from `minM` and at the most
- *  from `maxM` metres, and let go again beyond that; and all that is within `soulM` of a Soul, so that a cut to one finds it there; of the `souls` nearest to the camera, for a crowd spread over a town would have it built whole. `things`: worlds with fewer are built whole, as before.
- *  Measured there (29 Dec 2026): most of the page's weight is the world itself, not what is built; what is built had to come down to 50 m, with
- *  nothing merged (LiveWorld `plain`) and the camera's map drawn once (space-map/once.ts). */
-export type NearBuild = { things: number; px: number; minM: number; maxM: number; soulM: number; souls: number };
+/** #8120, #12105: what a phone builds of a world with very many things. Safari ends a page that holds too much memory: Eden's eleven
+ *  thousand things ended it within half a minute on an iPhone 12. A thing is built by its size in the picture: once the camera is near enough for
+ *  it to show `px` CSS pixels of radius (half of that for what is inside another: seen through a window), at the least from `minM` metres, however
+ *  far away that is; and nearer than that once all shapes held come to `shapes` bytes (held-budget.ts), the smallest in the picture first.
+ *  All that is within `soulM` of a Soul is built too, so that a cut to one finds it there; of the `souls` nearest to the camera, for a crowd
+ *  spread over a town would have it built whole. `things`: worlds with fewer are built whole, as before.
+ *  Measured (29 Dec 2026, Chromium): 801 MB with everything built; some 300 MB are the page and the world's records whatever is built, and each
+ *  byte of shape is held twice, by the script and on the card. A world of 2,500 things that a phone keeps open comes to 494 MB. */
+export type NearBuild = { things: number; px: number; minM: number; maxM: number; shapes: number; soulM: number; souls: number };
 /** So many pixels along its shorter side such a phone's picture has at least, however slowly it draws: half of that is a blur, and the pace is held up by what is built, not by the pixels. */
 export const NEAR_BUILD_ACROSS = 500;
-export const PHONE_NEAR_BUILD: NearBuild = Object.freeze({ things: 5000, px: 8, minM: 40, maxM: 50, soulM: 25, souls: 20 });
+export const PHONE_NEAR_BUILD: NearBuild = Object.freeze({ things: 5000, px: 16, minM: 40, maxM: 5000, shapes: 90e6, soulM: 25, souls: 20 });
 /** CSS pixels a metre fills at a metre's distance on a phone held upright (45 degrees over some 660 px). */
 const PHONE_PX_PER_M = 800;
 export const nearBuildM = (b: NearBuild, halfSizeM: number, inside: boolean): number => Math.min(b.maxM, Math.max(b.minM, halfSizeM * PHONE_PX_PER_M / b.px * (inside ? 0.5 : 1)));
-/** What such a phone draws wherever it stands: the sorts of large thing (`halfM` metres of half size) of which the world has at most `most`. They are
- *  what a place is known by from afar, and few, so there is room for them. `things`: each one's sort and half size. */
-export function landmarks(things: Iterable<readonly [sort: string, halfSizeM: number]>, halfM = 8, most = 2): Set<string> {
-  const n = new Map<string, number>(); for (const [sort, half] of things) n.set(sort, half >= halfM ? (n.get(sort) ?? 0) + 1 : Infinity);
-  return new Set([...n].filter(([, k]) => k <= most).map(([sort]) => sort));
-}
-/** This page's, or null where everything is built (computers, pictures). `?phoneNear=<maxM>,<px>` tunes it, `?phoneNear=0` turns it off. */
+/** This page's, or null where everything is built (computers, pictures). `?phoneNear=<maxM>,<px>,<MB>` tunes it, `?phoneNear=0` turns it off. */
 export function browserNearBuild(): NearBuild | null {
   const q = typeof location === 'undefined' ? new URLSearchParams() : new URLSearchParams(location.search), ask = q.get('phoneNear');
   if (ask === '0' || q.has('shot') || browserQuality().tier !== 'phone') return null;
-  const [maxM, px] = (ask ?? '').split(',').map(Number);
-  return { ...PHONE_NEAR_BUILD, ...(maxM > 0 ? { maxM, things: 0 } : {}), ...(px > 0 ? { px } : {}) };
+  const [maxM, px, mb] = (ask ?? '').split(',').map(Number);
+  return { ...PHONE_NEAR_BUILD, ...(maxM > 0 ? { maxM, things: 0 } : {}), ...(px > 0 ? { px } : {}), ...(mb > 0 ? { shapes: mb * 1e6 } : {}) };
 }
 export const PHONE_SHADOW_EVERY = 3;
 /** Preserve the baseline phone drawing-buffer cap; `?phoneDpr=` overrides for measurements. */
