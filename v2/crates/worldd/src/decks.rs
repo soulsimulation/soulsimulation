@@ -570,7 +570,9 @@ impl<'a> Looks<'a> {
         let (tree, header) = self.of;
         let part = part_of(tree, header, effects)?;
         let (known, sizes) = (Known::of(&self.town), self.sizes.iter().copied());
-        let (one, mut all, _) = safety::guard_kept_classes(tree, header, &part, &known, sizes)?;
+        // A start fans out, as the town's own build does; an edit's look, the same code, never.
+        let look = || safety::guard_kept_classes(tree, header, &part, &known, sizes);
+        let (one, mut all, _) = sim::pieces::spread(sim::ground::START_THREADS, look)?;
         all.insert(Size::Standard, one);
         goes_on();
         Ok(all)

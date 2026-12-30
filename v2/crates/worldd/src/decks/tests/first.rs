@@ -201,19 +201,24 @@ fn a_start_leaves_a_way_through_several() {
     assert!(two.iter().any(|id| w.boxes(*id).is_none()));
 }
 
-/// A block at either end of a bridge that one walks under: the way off the bridge ends at one of them, not on the ground
-/// under it, so one of them stays without its box.
+/// A block at either end of a bridge with two bends that one walks under: the way off the bridge ends at one of them, not
+/// at a bend over the ground under it, so one of them stays without its box.
 #[test]
 fn a_start_leaves_a_way_off_a_bridge() {
     let mut w = W::new();
     let block = br#"{"format":"souls-entry/1","kind":"way:block","owner":"thing","geometry":{"bounds_mm":[2000,2000,5000],"solids_mm":[[0,0,1000,2500,0,0,2000]]}}"#;
     let block = w.define_as(block.to_vec());
     w.edit(vec![w.earth([-80, 40, -50, 80], -3_000)]).unwrap();
-    let over = [[-85_000, 60_000], [-45_000, 60_000]];
+    let over = [
+        [-85_000, 50_000],
+        [-74_000, 50_000],
+        [-56_000, 70_000],
+        [-45_000, 70_000],
+    ];
     w.edit(vec![w.lay(&w.humped, &over)]).unwrap();
     let under = w.way([-60_000, 46_000], [-60_000, 74_000]);
     assert_eq!(under, Ok(Vec::new()), "one walks under it");
-    let two = over.map(|at| w.old_one(&block, at));
+    let two = [over[0], over[3]].map(|at| w.old_one(&block, at));
     w.begin();
     let without = two.iter().filter(|id| w.boxes(**id).is_none());
     assert_eq!(without.count(), 1);
