@@ -146,17 +146,22 @@
         },
         {
           "step": "move",
-          "move": "slide",
+          "move": "look",
           "at": "shelves"
         },
         {
           "step": "move",
-          "move": "look",
+          "move": "slide",
           "at": "shelves"
         },
         {
           "step": "wait",
           "us": 10000000
+        },
+        {
+          "step": "move",
+          "move": "slide",
+          "at": "shelves"
         }
       ],
       "effects": [

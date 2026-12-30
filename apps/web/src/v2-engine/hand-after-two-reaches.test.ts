@@ -4,6 +4,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { CHARACTER_WIRE } from '../../../../mars/viewer/app/engine-view/character-wire.ts';
+import * as handsFollow from '../../../../mars/viewer/app/engine-view/hands-follow.ts';
 import { HumanViews, setHumanGround } from '../../../../mars/viewer/app/engine-view/humans.ts';
 import { palm, type Arm } from '../../../../mars/viewer/app/engine-view/rig.ts';
 import { WorldIdleLife } from '../WorldIdleLife.ts';
@@ -223,6 +224,7 @@ test('#8876: from a take to 1.5 s after it what the hand holds is drawn at the p
     }
   } finally { setHumanGround(null); t.diagnostic(`the most mm: ${JSON.stringify(Object.fromEntries(Object.entries(most).map(([k, v]) => [k, Math.round(v * 1000)])))}`); }
 });
+// (#12055: with neither alone, but with both: it stays where it was posed in each)
 test('#8876: what lies across both hands of a musician goes with neither of them alone when idle life moves the body, and what is in one hand goes with it', async (t) => {
   setHumanGround(() => 0);
   const most: Record<string, number[]> = {};
@@ -231,21 +233,21 @@ test('#8876: what lies across both hands of a musician goes with neither of them
       const tpl = await template(name);
       for (const [what, plays] of [['violin', { activity: 'play-music', instrument: 'violin' }], ['guitar', { activity: 'play-music', instrument: 'guitar' }], ['cup', { activity: 'idle', prop: 'cup' }]] as const) await t.test(`${name}: ${what}`, () => {
         const views = new HumanViews(), life = new WorldIdleLife(), m = most[what] ??= [0, 0, 0];
-        views.setTemplates([tpl]);
+        views.hands = handsFollow; views.setTemplates([tpl]);
         try {
           for (let k = 0; k < 240; k++) {
             const seconds = 40 + k / 60;
             views.setFrame([{ id: 'b.7', p: [0, 0, 0], yaw: 0, walk: 0, walkDist: 0, baseActivity: 'idle', ...plays } as never], seconds); views.render(1);
-            const root = views.bodyObject('b.7')!, d = afterIdleLife({ ms: k, activity: plays.activity, palm: {} as Frame['palm'], holds: true, body: views, root }, life, seconds, { mode: 'take', hand: 2 }, true);
-            m[0] = Math.max(m[0], d.moved.right.length()); m[1] = Math.max(m[1], Math.abs(d.after - d.before)); m[2] = Math.max(m[2], d.after);
+            const root = views.bodyObject('b.7')!, d = afterIdleLife({ ms: k, activity: plays.activity, palm: {} as Frame['palm'], holds: true, body: views, root }, life, seconds, { mode: 'take', hand: what === 'cup' || k % 2 ? 2 : 1 }, true);
+            m[0] = Math.max(m[0], d.moved.right.length()); m[1] = Math.max(m[1], Math.abs(d.after - d.was)); m[2] = Math.max(m[2], d.after);
           }
           assert.ok(m[0] > .02, 'idle life moves the hand');
           if (what === 'cup') assert.ok(m[2] < .001, `it is ${(m[2] * 1000).toFixed(0)} mm off the palm`);
-          else assert.ok(m[1] < 1e-6, `it is moved ${(m[1] * 1000).toFixed(0)} mm to one hand, and off the other`);
+          else assert.ok(m[1] < 5e-3, `it slips ${(m[1] * 1000).toFixed(0)} mm in a hand`);
         } finally { views.clear(); }
       });
     }
-  } finally { setHumanGround(null); for (const [what, m] of Object.entries(most)) t.diagnostic(`${what}: the hand moved ${(m[0] * 1000).toFixed(0)} mm, followHands took it ${(m[1] * 1000).toFixed(0)} mm nearer its palm, ${(m[2] * 1000).toFixed(0)} mm off the right palm after`); }
+  } finally { setHumanGround(null); for (const [what, m] of Object.entries(most)) t.diagnostic(`${what}: the hand moved ${(m[0] * 1000).toFixed(0)} mm, in it the thing slipped ${(m[1] * 1000).toFixed(1)} mm`); }
 });
 /** #9658: things a hand takes and lays down again: what each takes up (m), its grip (mm), and whether its body hung behind the hand. */
 const GRIPPED: [string, [number, number, number], { min: [number, number, number]; max: [number, number, number] }, boolean][] = [

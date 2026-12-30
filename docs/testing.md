@@ -99,7 +99,7 @@ also runs every test that reads its facts (the jobs `v2-facts-*`, up to half an 
 
 ## Crowd gate
 
-`v2/tools/bench/crowd-gate/run.sh [--fast]` serves Eden 2026 in lockstep in one process, with standard, medium and
+`v2/tools/bench/crowd-gate/run.sh [--fast]` serves Eden in lockstep in one process, with standard, medium and
 large bodies (5 : 5 : 1), and runs four scenes of ten world-minutes (`mingle-24`, `event-60`, `indoors-12`, and
 `gather-50`: 10, 35 and 5 bodies all called to one place, twice) over three
 seeds (`--fast`: one). It prints a table per scene against absolute bars (answers, stalls, stuck orders, bodies too
