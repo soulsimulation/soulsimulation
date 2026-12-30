@@ -7,6 +7,7 @@ use replica::moves::Place;
 use sim::controller::Stance;
 use sim::slots::PlaceAt;
 use worldd::bodies::Placed;
+use worldd::round::Kept;
 
 /// One box of a thing: its middle, half sizes, turn, foot and top, as a thing's record lists them, mm.
 type Row = [i64; 7];
@@ -255,8 +256,13 @@ impl Scene {
     /// Who hears each of `speakers` for sitting round one thing with it.
     fn round<const N: usize>(&self, speakers: [Id; N]) -> [BTreeSet<Id>; N] {
         let b = self.bodies().unwrap();
-        speakers.map(|s| b.round(s))
+        speakers.map(|s| round(&b, s))
     }
+}
+
+/// Who hears `speaker` for sitting round one thing with it, asked once by itself.
+fn round(b: &Bodies, speaker: Id) -> BTreeSet<Id> {
+    b.round(&mut Kept::default(), speaker)
 }
 
 /// Those on the south, north, west and east bench.
@@ -343,7 +349,7 @@ fn i12145_a_rug_and_a_bag_before_a_bench_are_looked_past() {
             sim::spots::flat(p, q) > sim::speech::LEAVE
         };
         let must: BTreeSet<Id> = all.iter().filter(far).copied().collect();
-        let hear = b.round(*who);
+        let hear = round(&b, *who);
         assert!(
             !must.is_empty() && must.is_subset(&hear),
             "{who:?}: {hear:?} of {must:?}"
@@ -443,6 +449,33 @@ fn i12145_nothing_a_thing_each_and_a_wall_join_nobody() {
         rows: TABLE.to_vec(),
     };
     assert!(two(vec![table]), "Eden's table");
+}
+
+/// The boxes about a speaker are kept from line to line, and read anew once their floor was cut again: a table set down
+/// between two is sat round from the next line on.
+#[test]
+fn i12145_what_stands_about_is_read_anew_when_the_floor_changes() {
+    let world = |others: Vec<Other>| {
+        let scene = Scene {
+            seats: vec![
+                bench([0, -3_000], 0, [Some(w1()), None]),
+                bench([0, 3_000], 180, [None, Some(w2())]),
+            ],
+            others,
+            standing: Vec::new(),
+        };
+        scene.bodies().unwrap()
+    };
+    let table = Other {
+        at: [0, 0],
+        rows: TABLE.to_vec(),
+    };
+    let (bare, mut set) = (world(Vec::new()), world(vec![table]));
+    let mut kept = Kept::default();
+    assert!(bare.round(&mut kept, w1()).is_empty());
+    // As the change that sets it down leaves the floor.
+    set.town.versions.bump([&ground()]);
+    assert_eq!(set.round(&mut kept, w1()), BTreeSet::from([w2()]));
 }
 
 /// Two benches side by side before Eden's stage, 6 m from one sitter to the other: both have the stage in front, and hear
@@ -623,7 +656,7 @@ fn i12145_a_larger_thing_that_holds_the_seats_is_not_sat_round() {
                 sits(w2(), "two", 2_800, north),
             ],
         );
-        let (a, c) = (b.round(w1()), b.round(w2()));
+        let (a, c) = (round(&b, w1()), round(&b, w2()));
         assert_eq!(a.contains(&w2()), c.contains(&w1()), "both or neither");
         a.contains(&w2())
     };
@@ -677,7 +710,7 @@ fn i12145_a_table_in_edens_pavilion_is_sat_round_and_its_floor_is_not() {
             &things,
             &[sits(w1(), "one", -2_800, 90), sits(w2(), "two", 2_800, 270)],
         );
-        let (a, c) = (b.round(w1()), b.round(w2()));
+        let (a, c) = (round(&b, w1()), round(&b, w2()));
         assert_eq!(a.contains(&w2()), c.contains(&w1()), "both or neither");
         a.contains(&w2())
     };
@@ -720,7 +753,7 @@ fn i12145_a_wall_between_two_rooms_ends_it() {
             yaw,
         };
         let b = among(&things, &[sits(w1(), "one", one), sits(w2(), "two", two)]);
-        let (a, c) = (b.round(w1()), b.round(w2()));
+        let (a, c) = (round(&b, w1()), round(&b, w2()));
         assert_eq!(a.contains(&w2()), c.contains(&w1()), "both or neither");
         a.contains(&w2())
     };
@@ -827,20 +860,25 @@ fn i12145_cost() {
         ("a hall with chairs", one_hall(&CHAIR, 1_600), 40),
         ("a hall with mats", one_hall(&[MAT], 700), 40),
     ] {
+        let mut kept = Kept::default();
+        // What the first line after a change of the floor costs: the boxes are read anew for it.
+        let from = std::time::Instant::now();
+        std::hint::black_box(b.round(&mut kept, id(20_000)));
+        let first = from.elapsed().as_nanos();
         let (mut sum, mut most, mut heard) = (0, 0, 0);
         for s in (20_000..20_000 + n).map(id) {
             assert!(b.slots.spot_of(s).is_some(), "{s:?} sits");
-            heard += b.round(s).len();
+            heard += b.round(&mut kept, s).len();
             let from = std::time::Instant::now();
             for _ in 0..200 {
-                std::hint::black_box(b.round(s));
+                std::hint::black_box(b.round(&mut kept, s));
             }
             let ns = from.elapsed().as_nanos() / 200;
             (sum, most) = (sum + ns, ns.max(most));
         }
         let each = sum / u128::from(n);
         println!(
-            "{what}: {n} sit, {each} ns a line, the dearest {most} ns, {heard} hearers in all"
+            "{what}: {n} sit, {each} ns a line, the dearest {most} ns, the first {first} ns, {heard} hearers in all"
         );
     }
 }
