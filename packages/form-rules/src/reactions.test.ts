@@ -96,7 +96,7 @@ test('#11548: a rule waits for what it needs, once its cause is in, and may set 
 });
 
 test('#12210, #12211: a game is new again once the last of its players is tied to it no more, and not before', () => {
-  const games = loadKinds([join(PACKAGE, '../../content/kinds')]);
+  const games = loadKinds([join(PACKAGE, '../../content/kinds')]) as unknown as Kinds;
   assert.deepEqual(checkReactions(Object.fromEntries(Object.entries(games).filter(([, e]) => e.reactions))), []);
   // Each with what a game leaves on it, and what is left to an act of its own right after.
   const left: Record<string, [string[], Record<string, unknown>, string[]]> = {

@@ -141,7 +141,7 @@ export function react(input: { kinds: Kinds; state: ReactState; cause: Cause; re
       }
     }
   } else if ((cause as Change).change === 'unlink') {
-    const c = cause as Extract<Change, { change: 'unlink' }>;
+    const c = cause as Extract<Change, { link: string }>;
     if (typeof c.node !== 'string' || !has(nodes, c.node) || typeof c.link !== 'string') return bad('malformed_cause');
     // The last tie by any of the links it names goes, and it was one. (An end taken away with its ties is the engine's.)
     const others = (l: string) => (nodes[c.node].links?.[l] ?? []).filter((end) => !(l === c.link && end === c.end));
