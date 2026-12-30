@@ -779,7 +779,8 @@ async fn two_make_a_greeting_of_several_movements_in_order_and_together() {
 
 /// #11547: two in a round of twelve beats, a common movement on beat 0 and the creator's own on beat 6, metres apart, each
 /// where it stands: every one starts on its beat of the world's, both at one moment, and none is left out. Started again,
-/// the world goes on with the round on the same beats, from nothing but its count; after they leave nothing starts. A
+/// the world goes on with the round on the same beats, from nothing but its count; after they leave nothing starts. In a
+/// rest one of them cheers with both hands, and its part goes on after it. A
 /// round that cannot be kept is refused as it is defined, by its path.
 #[tokio::test(flavor = "multi_thread")]
 async fn two_in_a_round_move_by_the_worlds_beat_and_again_after_a_restart() {
@@ -813,6 +814,14 @@ async fn two_in_a_round_move_by_the_worlds_beat_and_again_after_a_restart() {
     }
     let full = god.defines(&w, &round(r#""bow","salute""#, "0,6")).await;
     let own = format!("{full}/salute");
+    let cheer = raised("[[180,90,190],[180,90,190]]", "");
+    let cheer = board(
+        "mine:post",
+        &format!(r#"{{"cheer_on":{cheer}}}"#),
+        &step("cheer_on"),
+    );
+    let post_kind = god.defines(&w, &cheer).await;
+    let post = god.places(&w, &post_kind, 6 * M).await;
     let hands = |sequences: [u64; 2]| -> Vec<Hand> {
         (1..=2)
             .map(|n| {
@@ -823,7 +832,7 @@ async fn two_in_a_round_move_by_the_worlds_beat_and_again_after_a_restart() {
             .collect()
     };
     let mut two = hands([0, 0]);
-    for (h, x) in two.iter_mut().zip([5 * M, 8 * M]) {
+    for (h, x) in two.iter_mut().zip([5_600_000, 8 * M]) {
         walked(h, &w, x);
     }
     let bodies: Vec<Id> = two.iter().map(|h| body_of(&w, h.soul)).collect();
@@ -864,6 +873,26 @@ async fn two_in_a_round_move_by_the_worlds_beat_and_again_after_a_restart() {
     println!("one: {one:?}, other: {other:?}");
     assert!(one.windows(2).all(|b| b[1] == b[0] + 6), "none left out");
     assert_eq!(one[..3], other[..3], "both at one moment");
+
+    // In the rest after a salute of 1.4 s, written at most half a second ahead, both hands are its own: what it does with
+    // them is taken at once, and its part goes on after it.
+    let seen = one.len();
+    found("a salute", || {
+        let now = starts(bodies[0]);
+        (now.len() > seen && now.last()? % 12 == 6).then_some(())
+    });
+    std::thread::sleep(Duration::from_secs(2));
+    let got = does(&mut two[0], "mine:greet", post);
+    assert_eq!(got.kind, 1, "both hands in a rest: {got:?}");
+    let cheered = format!("{post_kind}/cheer_on");
+    assert!(names(&made(&w, bodies[0])).contains(&&*cheered));
+    let seen = starts(bodies[0]).len();
+    found("its part goes on", || {
+        (starts(bodies[0]).len() >= seen + 2).then_some(())
+    });
+    let other = starts(bodies[1]);
+    println!("after a cheer: {:?}, {other:?}", starts(bodies[0]));
+    assert!(other.windows(2).all(|b| b[1] == b[0] + 6), "{other:?}");
 
     let sequences = [two[0].sequence, two[1].sequence];
     drop(two);

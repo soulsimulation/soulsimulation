@@ -2999,8 +2999,18 @@ impl Activities {
                 .or_insert_with(|| first_beat(line, at));
             // A move that has ended is no longer the member's (#6481: a member of a shape waits for its own to end
             // before it takes its place again, `pending_places`).
+            // #11547: nor does a role with a round keep a hand between its movements: in a rest both are the Soul's own.
             if let Some(l) = self.live.get_mut(&activity) {
                 l.moves.retain(|_, n| moves.record(*n).is_some());
+                let (kind, members) = (&self.kinds[&l.kind], &l.node.members);
+                l.drivers.retain(|body, d| {
+                    let role = members.iter().find(|m| m.body == *body);
+                    let round = role.and_then(|m| kind.role(&m.role)?.round.as_ref());
+                    if round.is_some() {
+                        let _ = c.release(*body, *d);
+                    }
+                    round.is_none()
+                });
             }
             let l = &self.live[&activity];
             let (kind, audience) = (&self.kinds[&l.kind], l.audience);
@@ -3834,7 +3844,8 @@ impl Activities {
     }
 
     /// After moves have fired: each member whose move inside the activity has ended has its role's claims taken
-    /// again, and a leaving body whose move ended first is let go then (its timer cleared). Returns the bodies whose
+    /// again (#11547: not in a role with a round, whose rests are the Soul's own), and a leaving body whose move ended
+    /// first is let go then (its timer cleared). Returns the bodies whose
     /// role claims could not be taken again, each with T9's refusal.
     pub fn settle(
         &mut self,
@@ -3859,8 +3870,11 @@ impl Activities {
                 let Some(m) = l.node.members.iter().find(|m| m.body == body) else {
                     continue;
                 };
-                let shape = shape_of(kind, kind.role(&m.role).expect("a member's role"), l.bound);
-                match c.claim(body, &shape) {
+                let role = kind.role(&m.role).expect("a member's role");
+                if role.round.is_some() {
+                    continue;
+                }
+                match c.claim(body, &shape_of(kind, role, l.bound)) {
                     Ok(d) => {
                         l.drivers.insert(body, d);
                     }

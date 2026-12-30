@@ -898,8 +898,13 @@ fn i11547_a_round_goes_by_the_worlds_beat() {
     for at in (50_000..1_500_000).step_by(50_000) {
         assert!(!w.acts.start_due(at), "a rest: {at}");
     }
-    let (refused, looks) = w.round(1_500_000, 41_000_000);
+    assert!(w.free(b0) && w.free(b1), "in a rest both hands are its own");
+    let (refused, first) = w.round(1_500_000, 5_600_000);
     assert!(refused.is_empty(), "{refused:?}");
+    assert!(w.free(b0) && w.free(b1), "and again in the rest after a nod");
+    let (refused, looks) = w.round(5_600_000, 41_000_000);
+    assert!(refused.is_empty(), "{refused:?}");
+    let looks = first + looks;
     let made = w.begun_moves();
     for (i, two) in made.chunks(2).enumerate() {
         let beat = 4 * (i as u64 + 1);
