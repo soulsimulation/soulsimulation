@@ -216,7 +216,7 @@ const HOUR_SECONDS = 3600;
 /** How far past a sought moment a moved world's first window reads, s (seek, below). */
 const V2_FIRST_WINDOW_S = 30;
 
-type Past = { tick: number; playing: boolean; chunks: Chunk[]; extending: boolean; retryAt: number; ended: boolean };
+type Past = { tick: number; playing: boolean; chunks: Chunk[]; extending: boolean; retryAt: number; ended: boolean; /** #12168: what comes next is not there yet; the viewer reads so where the replay stands. */ unready?: boolean };
 /** What is on screen, for the panels (written by the frame loop, read on React renders). */
 type Shown = { tick: number; datetime: string | null; take: Take | null; entities: Record<string, SampledEntity> };
 type Label = { obj: CSS2DObject; head: THREE.Vector3; /** The speech bubble, anchored above the head, apart from the name tag. */ bubble: CSS2DObject; name: HTMLElement; line: HTMLElement; card: HTMLElement; offset: LabelOffset; text: string;
@@ -1055,8 +1055,10 @@ export function LiveWorld({ sim, selected, onSelect, onThing, onChipNote, onView
             const before = p.chunks.at(-1)!.toTick;
             p.chunks = mergeWindow(p.chunks, got, p.tick);
             if (p.chunks.at(-1)!.toTick <= before) p.ended = true;
-          }).catch(() => { p.retryAt = performance.now() + 5000; }).finally(() => { p.extending = false; });
+            if (p.unready) { p.unready = false; setNote((n) => n === NOT_YET_SAID ? null : n); }
+          }).catch((e) => { p.retryAt = performance.now() + 5000; p.unready ||= notYet(e); }).finally(() => { p.extending = false; });
         }
+        if (p.unready && p.tick >= end.toTick && p.playing) setNote(NOT_YET_SAID);
         if (p.ended && p.tick >= end.toTick && p.playing) {
           const at = headNow(s, nowFloor);
           if (at !== null && at - end.toTick < 120 / dt) { goLive(); return; } // only the last moments are missing: they are live
