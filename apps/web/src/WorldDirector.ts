@@ -32,11 +32,11 @@ import { freshness, live, FRESH_DEVELOP, type Story } from './camera/broadcast-i
 import { overWide } from './camera/broadcast-wides.ts';
 import { WholeLine } from './camera/whole-line.ts';
 
-/** `riding`: standing in a ride carrier's basket this frame (WorldBroadcast knows the carriers), or sitting in one, from boarding on; `ride` (#12194): which one.
+/** `riding`: standing in a ride carrier's basket this frame (WorldBroadcast knows the carriers), or sitting in one, from boarding on; `ride` (#12194): which one; `basket`: near its middle.
  *  `inWater`: in water too deep to wade (WorldBroadcast asks the world's ground and waters); absent where that is not known.
  *  How high a body stands says neither: people live on hills, on upper floors and in valleys. */
 /** `carries` (#10945): it has its hands on a load, as the world's record of the holds says: it carries, lifts or places it. */
-export type DirectorBody = { id: string; p: readonly number[]; activity?: string; riding?: boolean; ride?: string; inWater?: boolean; carries?: boolean; /** #12035: the world has an act under way on it that lasts, and it is drawn */ acts?: boolean };
+export type DirectorBody = { id: string; p: readonly number[]; activity?: string; riding?: boolean; ride?: string; basket?: boolean; inWater?: boolean; carries?: boolean; /** #12035: the world has an act under way on it that lasts, and it is drawn */ acts?: boolean };
 /** `rank` (#6511, camera/broadcast-views.ts): the night order, 0 lit, 1 the rest, 2 water and open ground; absent 1. */
 export type Landmark = { id: string; label: string; p: readonly [number, number, number]; target: readonly [number, number, number]; rank?: number; dull?: true };
 export type DirectorInput = {
@@ -761,10 +761,10 @@ export class WorldDirector {
     this.since = input.now - MAX_HOLD; this.rememberTalk();
   }
   /** #5708 (`cast` only): a ride's air time. The time since the last call counts for a ride when the choice on screen
-   *  is a ride (#12194: not a talk or an act on board: those are the Souls', wherever they sit); a ride is then dropped from `all` once it has had RIDE_SHARE of the last RIDE_WINDOW seconds, and not
+   *  is a ride, or a talk or an act on board of one near its middle (#12194: whoever sits farther out has the time of anybody who talks, as ever); a ride is then dropped from `all` once it has had RIDE_SHARE of the last RIDE_WINDOW seconds, and not
    *  started without room for MIN_HOLD more. One attraction for every ride: stricter than one per carrier. */
   private share(input: DirectorInput, all: SubjectChoice[]) {
-    const now = input.now, cur = this.current, ride = (c: SubjectChoice) => c.key.startsWith('ride:');
+    const now = input.now, cur = this.current, basket = new Set(input.bodies.filter(b => b.basket).map(b => b.id)), ride = (c: SubjectChoice) => c.key.startsWith('ride:') || basket.has(c.focus);
     if (this.lastNow !== null && cur?.kind === 'subjects' && ride(cur)) this.air.push({ t: now, dt: Math.min(1, Math.max(0, now - this.lastNow)) });
     this.lastNow = now;
     while (this.air.length && this.air[0].t <= now - RIDE_WINDOW) this.air.shift();

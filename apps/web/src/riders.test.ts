@@ -46,13 +46,13 @@ test('two in one boat are one choice, of the one the camera can see; two in two 
   assert.deepEqual(keys([at('x', 'a', 0), at('y', 'b', 9)]), ['ride:a=a', 'ride:b=b']);
 });
 
-test('a talk on board is a talk: it has as much of the time as the same talk on a bench; the ride alone keeps its share', () => {
-  const run = (aboard: boolean, talk: boolean) => { let on = 0; const d = new WorldDirector(4, { cast: true }), seat = aboard ? { riding: true, ride: 'boat' } : {};
+test('a talk on board has the time it had: near the middle of the ride a ride\'s share, farther out that of the same talk on a bench', () => {
+  const run = (seat: object) => { let on = 0; const d = new WorldDirector(4, { cast: true });
     for (let t = 0; t < 900; t += .25) {
       const bodies = [{ id: 'a', p: [0, 0, 0], activity: 'sit', ...seat }, { id: 'b', p: [1, 0, 0], activity: 'sit', ...seat }, { id: 'reader', p: [60, 0, 0], activity: 'read', acts: true }, { id: 'writer', p: [-60, 0, 30], activity: 'write', acts: true }];
-      const c = d.choose({ bodies, speaking: talk ? new Map([['a', { thread: 'c', at: 1000 + Math.floor(t / 8) * 8 }], ['b', { thread: 'c', at: 1000 + Math.floor((t + 4) / 8) * 8 - 4 }]]) : new Map(), now: 1000 + t, landmarks: [{ id: 'v', label: 'v', p: [35, 20, 35], target: [8, 1, 0] }] } as never);
+      const c = d.choose({ bodies, speaking: new Map([['a', { thread: 'c', at: 1000 + Math.floor(t / 8) * 8 }], ['b', { thread: 'c', at: 1000 + Math.floor((t + 4) / 8) * 8 - 4 }]]), now: 1000 + t, landmarks: [{ id: 'v', label: 'v', p: [35, 20, 35], target: [8, 1, 0] }] } as never);
       if (c?.kind === 'subjects' && c.members.includes('a')) on += .25 / 900; }
     return on; };
-  const bench = run(false, true), boat = run(true, true); assert.ok(bench > .4 && Math.abs(boat - bench) < .05, `${boat} aboard, ${bench} on the bench`);
-  const alone = run(true, false); assert.ok(alone < boat - .05, `nobody talks: a ride's smaller share, ${alone}`);
+  const bench = run({}), out = run({ riding: true, ride: 'boat' }), middle = run({ riding: true, ride: 'boat', basket: true });
+  assert.ok(bench > .4 && Math.abs(out - bench) < .05, `${out} aboard, ${bench} on the bench`); assert.ok(middle < bench - .1, `${middle} in the middle`);
 });
