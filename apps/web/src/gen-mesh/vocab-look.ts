@@ -18,6 +18,7 @@ import { keepNightWindows } from './building-windows.ts';
 import { fitOutline, type OnOutline } from './on-outline.ts';
 import { declaredState, isTimed, looks as tableLooks, TIME_OF_DAY, type LookRow, type Placement } from '../../../../packages/form-rules/src/looks.ts';
 import { glowOut } from './light-on.ts';
+import { HOUSE_PARTS } from './building-buffers.ts';
 
 const num = (v: unknown, d: number) => (typeof v === 'number' && Number.isFinite(v) ? v : d);
 const declared = (ctx: MeshCtx, k: string) => Object.hasOwn(ctx.def.params ?? {}, k);
@@ -251,6 +252,8 @@ function paintSubtree(root: THREE.Object3D, look: Look, ctx: MeshCtx) {
   if (look.recolour?.all) mul.multiply(new THREE.Color(look.recolour.all));
   // a part named by a palette key was coloured exactly by the layer's tint (paletteTint): never multiplied again here
   const palette = new Set(Object.keys(ctx.def.palette ?? {}).map((k) => k.toLowerCase()));
+  // nor one of a house its builder has coloured (building-buffers.ts, #12090)
+  if (ctx.def.make?.kind === 'gen' && ctx.def.make.gen === 'building/1') for (const part of HOUSE_PARTS) palette.add(part);
   const parts = Object.fromEntries(Object.entries(look.recolour?.parts ?? {}).filter(([k]) => !palette.has(k))), partNames = Object.keys(parts);
   // a named part's colour: the nearest object at or above the mesh, inside the picture, whose role or name is the part
   const partOf = (o: THREE.Object3D | null): string | null => {
