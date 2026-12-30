@@ -9,7 +9,7 @@ import type { HaloSource } from './atmosphere/halos.ts';
 import { WorldVisibilityInstances } from './WorldVisibilityInstances.ts';
 import { isWorldNode, pinnedHour } from './v2-engine/pinned-hour.ts';
 import { lightOn } from './gen-mesh/light-on.ts';
-import { lampLights, lampLit } from './v2-engine/own-lights.ts';
+import { lampLights, lampLit, shareSpots } from './v2-engine/own-lights.ts';
 
 type WorldStateLike = { weather?: { kind?: string; clouds?: number; rain?: number; wind?: number; fog?: number; intensity?: number; until?: number | null } | null } | null | undefined;
 
@@ -197,9 +197,9 @@ const POOL_RADIUS = (() => { const v = typeof location !== 'undefined' ? Number(
 /** #10850: an open fire's pool (a hearth's and a torch's stay as they were), its size per metre of light range and its peak (was 0.4 / 0.4 / 1.1: a flat disc as bright as
  *  day, lime on grass): strongest within two metres, gone softly by about seven, dark between fires that stand apart.
  *  What a fire lights is a deeper colour than its flames are: with their own yellow, grass by a fire is green. */
-const FIRE_RADIUS = 0.2, FIRE_HALO = 0.5, FIRE_PEAK = 0.7, FIRE_DEPTH = 1.75, WICK_DEPTH = 1.4; // #12091: a wick's less so, or the table under it is orange
-export function firelight(flames = '#ffb060', depth = FIRE_DEPTH): string {
-  const c = new THREE.Color(flames), most = Math.max(c.r, c.g, c.b) || 1, deep = (v: number) => most * (v / most) ** depth;
+const FIRE_RADIUS = 0.2, FIRE_HALO = 0.5, FIRE_PEAK = 0.7, FIRE_DEPTH = 1.75;
+export function firelight(flames = '#ffb060'): string {
+  const c = new THREE.Color(flames), most = Math.max(c.r, c.g, c.b) || 1, deep = (v: number) => most * (v / most) ** FIRE_DEPTH;
   return `#${c.setRGB(deep(c.r), deep(c.g), deep(c.b)).getHexString()}`;
 }
 /** #5904: a strand's per-bulb pool radius per metre its bulb hangs above the ground, its halo per metre of radius, and
@@ -445,7 +445,7 @@ export class GodWorldLiving {
     for (const e of candidates) { const def = m.resolvedDef(e.def); (def && lampLights(def) ? small : large).push([e, def]); }
     for (const { e, def } of this.layer.heldLamps?.() ?? []) { inHand.add(e.id); small.push([e, def as (typeof large)[number][1]]); }
     this.floorUntil = performance.now() + FLOOR_BUDGET_MS;
-    const scan = () => { for (const [e, def] of large.concat(small)) {
+    const few: NightSource[] = [], scan = () => { for (const [e, def] of large.concat(small)) {
       if (!lightOn(e.state)) continue; // switched off, or a fire or candle put out
       if (waiting) visited.add(e.id);
       const components = def?.components, lamp = def && lampLights(def), lights = lamp ? lampLit(def, lamp, e.state) ? lamp.lights : [] : defLights(components);
@@ -498,7 +498,7 @@ export class GodWorldLiving {
         const base = (this.layer.groundPeek ? this.layer.groundPeek(x, z) : this.layer.groundAt(x, z)) ?? 0, range = Math.max(2, Math.min(14, light.range ?? 8));
         const pattern = light.pattern ?? (flame ? 'flicker' as const : undefined);
         const phase = lightPhase(e.id, i, lights.length, pattern);
-        if (!strand) { const pool: NightSource = { x, z, base: upper ? floor : base, radius: range * (open ? FIRE_RADIUS : fire ? 0.4 : POOL_RADIUS) * this.pools.radius, intensity: open ? FIRE_PEAK : fire ? 1.1 : POOL_LAMP, color: open ? firelight(light.color) : lamp && flame ? firelight(light.color, WICK_DEPTH) : light.color ?? '#ffe9c4', halo: range * (open ? FIRE_HALO : POOL_HALO) * this.pools.radius, pattern, phase }; sources.push(pool); tops.push(p.y + Math.max(1, (at?.length === 3 ? at[1] : 0.9 * (def?.size?.box?.[1] ?? 0)) * scale)); poolLights.push(def?.tags?.includes('neon') ? -1 : marks.length); if (upper) upperPools.push(pool); }
+        if (!strand) { const pool: NightSource = { x, z, base: upper ? floor : base, radius: range * (open ? FIRE_RADIUS : fire ? 0.4 : POOL_RADIUS) * this.pools.radius, intensity: open ? FIRE_PEAK : fire ? 1.1 : POOL_LAMP, color: open ? firelight(light.color) : light.color ?? '#ffe9c4', halo: range * (open ? FIRE_HALO : POOL_HALO) * this.pools.radius, pattern, phase }; if (lamp || (components?.lights && range < 5)) few.push(pool); sources.push(pool); tops.push(p.y + Math.max(1, (at?.length === 3 ? at[1] : 0.9 * (def?.size?.box?.[1] ?? 0)) * scale)); poolLights.push(def?.tags?.includes('neon') ? -1 : marks.length); if (upper) upperPools.push(pool); }
         // Soul Actions entry 33: a neon sign draws its own bloom, following each tube as it strikes (fx/neon.ts); its
         // lights are only the coloured pools on the ground
         if (!def?.tags?.includes('neon')) {
@@ -522,7 +522,7 @@ export class GodWorldLiving {
     if (m.readPass) m.readPass(read); else read();
     if (waiting) this.waiting = waiting;
     for (const key of this.floors.keys()) if (!usedFloors.has(key)) { this.floors.delete(key); this.floorSpots.delete(key); this.floorQueue.delete(key); }
-    storeyLayers(upperPools);
+    storeyLayers(upperPools); shareSpots(few, POOL_LAMP);
     const bounds = worldNightBounds(m.constants?.extent, m.ground?.().extent);
     const sig = JSON.stringify([sources, marks, bounds, beacons]);
     this.portable=portable;

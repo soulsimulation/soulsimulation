@@ -18,8 +18,9 @@ const BULB = 0.12;
 /** A light that would reach less than this (metres) lights nothing worth a pool; none reaches further than a tall lamp's. */
 const LEAST = 2.5, FURTHEST = 14;
 /** A flame lights what stands round it however small it is: one on a wick reaches this far (metres) and half as far again as
- *  its size alone says, and is this strong (a street lamp is 1). A larger one's size says more. */
-const WICK = 3, WICK_STRENGTH = 0.65;
+ *  its size alone says, is this strong (a street lamp is 1), and of the tone of the library's lantern: paler than a fire's, or
+ *  the wood and the skin beside it are orange. A larger one's size says more. */
+const WICK = 2.2, WICK_STRENGTH = 0.65, WICK_TONE = [255, 217, 154];
 /** A flame's light, whatever the logs under it are painted; and how much of the shape it plays in shines, so that a fire
  *  reaches as far as the library's do. */
 const FIRE = '#ff9448', FLAMES = 0.25;
@@ -81,12 +82,27 @@ export function ownLights(shapes: readonly unknown[], palette: Readonly<Record<s
     if (range < LEAST) return [];
     // its colour says how strong it is as well: the brightest channel is full for a lamp's bulb and more, less for beads, and
     // less for what shines faintly however large it is
-    const rgb = [0, 1, 2].map((i) => mean((f) => f.rgb[i])), top = Math.max(1, ...rgb), strength = Math.max(flame ? WICK_STRENGTH : 0, Math.min(1, Math.sqrt(sum / BULB)) * Math.min(1, Math.sqrt(sum / of.reduce((n, f) => n + f.side, 0))));
+    const size = Math.min(1, Math.sqrt(sum / BULB)) * Math.min(1, Math.sqrt(sum / of.reduce((n, f) => n + f.side, 0))), wick = flame && size < WICK_STRENGTH;
+    const rgb = wick ? WICK_TONE : [0, 1, 2].map((i) => mean((f) => f.rgb[i])), top = Math.max(1, ...rgb), strength = wick ? WICK_STRENGTH : size;
     // it stands at the shape nearest the middle of them, so that its halo is on something that shines
     const heart = [0, 1, 2].map((i) => mean((f) => f.at[i])), off = (f: (typeof found)[number]) => Math.hypot(...f.at.map((x, i) => x - heart[i])), at = of.reduce((a, f) => (off(f) < off(a) ? f : a)).at;
     return [{ color: `#${rgb.map((v) => Math.round((v / top) * strength * 255).toString(16).padStart(2, '0')).join('')}`, range: Math.round(range * 100) / 100, at: at.map((x) => Math.round(x * 1000) / 1000) as [number, number, number], parts: of.map((f) => f.part) }];
   }).sort((a, b) => b.range - a.range).slice(0, MOST);
   return { gain, lights: lights.map(({ parts: _p, ...l }) => l), parts: [...new Set(lights.flatMap((l) => l.parts))] };
+}
+
+/** #12091: many small lamps give one spot no more than `most`, a street lamp's peak: however many stand on a table they light
+ *  the table, not the street. Each gives way by the fullest spot among its own and its near neighbours', on its own storey. */
+export function shareSpots(pools: readonly { x: number; z: number; base?: number; radius: number; intensity: number; color: string }[], most: number): void {
+  const by = [...pools].sort((a, b) => a.x - b.x), wide = 2 * Math.max(0, ...by.map((p) => p.radius)), c = new THREE.Color();
+  const own = by.map((p) => { c.set(p.color); return p.intensity * Math.max(c.r, c.g, c.b); }), sum = [...own], near: [number, number][] = [];
+  for (let i = 0; i < by.length; i++) for (let j = i + 1; j < by.length && by[j].x - by[i].x < wide; j++) {
+    const a = by[i], b = by[j], d2 = (a.x - b.x) ** 2 + (a.z - b.z) ** 2;
+    if (d2 > wide * wide || Math.abs((a.base ?? 0) - (b.base ?? 0)) > 0.5) continue;
+    sum[i] += own[j] * Math.exp(-d2 / b.radius ** 2); sum[j] += own[i] * Math.exp(-d2 / a.radius ** 2); near.push([i, j]);
+  }
+  const full = [...sum]; for (const [i, j] of near) { full[i] = Math.max(full[i], sum[j]); full[j] = Math.max(full[j], sum[i]); }
+  by.forEach((p, i) => { if (full[i] > most) p.intensity *= most / full[i]; });
 }
 
 type Def = { components?: { light?: unknown; lights?: unknown }; make?: unknown; palette?: unknown };

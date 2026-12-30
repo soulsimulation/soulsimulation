@@ -6,7 +6,7 @@ import * as THREE from 'three';
 import { kindDef } from './creator-kinds.ts';
 import { drawnFull, fullKit } from './full-kit.ts';
 import { solidsDef } from './source/stream-scene.ts';
-import { lampLights, lampLit, ownLights, saidLights, shines } from './own-lights.ts';
+import { lampLights, lampLit, ownLights, saidLights, shareSpots, shines } from './own-lights.ts';
 import { buildKit } from '../gen-mesh/kit.mesh.ts';
 import { MaterialLib } from '../gen-mesh/materials.ts';
 
@@ -99,7 +99,7 @@ test('a lamp that is out lights nothing: its glow, its flame or the lamp itself 
   assert.deepEqual(logs.parts, ['fire']);
   // #12091: a flame on a wick lights the table it stands on, a glowing pinprick still lights nothing
   const wick = ownLights([{ kind: 'cone', at: [0, 0.1, 0], r: 0.012, h: 0.05, role: 'flame' }])!.lights[0];
-  assert.ok(wick.range > 3 && wick.range < 4 && parseInt(wick.color.slice(1, 3), 16) === Math.round(0.65 * 255), JSON.stringify(wick)); // seen in the dark, and four on a table make no day
+  assert.ok(wick.range > 2.5 && wick.range < 3.5, JSON.stringify(wick)); assert.equal(wick.color, '#a68d64'); // the tone of the library's lantern, not a fire's: wood stays wood and skin skin
 });
 test('an uploaded model lights the ground as its record says; what is malformed is left out', () => {
   const model = `upload:1220${'b'.repeat(64)}`, lit = looked(undefined as never, { looks: { model, lights: [{ at: [0, 2400, 100], reach_mm: 6000, color: '#FFC566' }, { at: [0, 1], reach_mm: 1 }, null] } });
@@ -125,8 +125,19 @@ test('two shapes of one part that name two pivots are drawn in the full look, ab
 
 test('#12091: the library\'s lamps whose def names no light light by their flame or bulb, and go out with it', () => {
   const entry = (name: string) => kindDef(`eden:${name}@${rev}`, readFileSync(new URL(`../../../../content/kinds/lights/${name}.json`, import.meta.url)), true)!.def, lantern = entry('oil_lantern'), l = lampLights(lantern)!;
-  assert.ok(l.lights.length === 1 && l.lights[0].range > 3.5 && l.lights[0].range < 4.5, JSON.stringify(l));
+  assert.ok(l.lights.length === 1 && l.lights[0].range > 2.5 && l.lights[0].range < 3.5, JSON.stringify(l));
   assert.deepEqual([{}, { lit: true }, { lit: false }].map((state) => lampLit(lantern, l, state)), [false, true, false], 'as its entry has it: put out until somebody lights it');
   assert.equal(lampLights({ components: { light: { range: 5 } }, make: { args: { shapes: [{ kind: 'cone', at: [0, 1, 0], r: 0.1, h: 0.2, role: 'flame' }] } } }), null, 'one that names its light keeps it');
   assert.equal(lampLights({ make: { args: { shapes: [{ kind: 'box', at: [0, 1, 0], size: [0.4, 0.3, 0.02], role: 'screen', glow: 1 }] } } }), null, 'a screen is seen and lights nothing');
+});
+test('#12091: many small lamps on one spot give no more than one street lamp, and one that stands alone keeps all it has', () => {
+  const lamp = (x: number, z: number, more: object = {}) => ({ x, z, base: 0, radius: 0.9, intensity: 0.8, color: '#a68d64', ...more }), linear = new THREE.Color('#a68d64').r;
+  const at = (pools: ReturnType<typeof lamp>[], x: number, z: number) => pools.reduce((n, p) => n + p.intensity * linear * Math.exp(-((p.x - x) ** 2 + (p.z - z) ** 2) / p.radius ** 2), 0);
+  const alone = [lamp(0, 0), lamp(5, 0)]; shareSpots(alone, 0.8); assert.deepEqual(alone.map((p) => p.intensity), [0.8, 0.8]);
+  const heap = Array.from({ length: 40 }, (_, i) => lamp((i % 8) * 0.3, Math.floor(i / 8) * 0.3)); assert.ok(at(heap, 1, 0.6) > 3); shareSpots(heap, 0.8);
+  for (const p of heap) assert.ok(at(heap, p.x, p.z) <= 0.8001, `${at(heap, p.x, p.z)}`);
+  assert.ok(at(heap, 1, 0.6) > 0.5, 'and together they still light it');
+  // four on a long table give way a little; one upstairs over them, and one full lamp alone, do not
+  const table = [0, 0.7, 1.4, 2.1].map((x) => lamp(x, 0)), up = lamp(0.7, 0, { base: 3 }), full = lamp(9, 9, { color: '#ffffff' }); shareSpots([...table, up, full], 0.8);
+  assert.equal(up.intensity, 0.8); assert.equal(full.intensity, 0.8); assert.ok(table.every((p) => p.intensity > 0.6));
 });
