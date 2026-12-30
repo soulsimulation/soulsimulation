@@ -509,8 +509,8 @@ const BACK_TURNS: [(i64, i64); 12] = [
 /// middle of a crowd, where one of them stepping makes no room.
 const SHUT_BY: usize = 3;
 /// Of those asked to step for another this many look for a place in one tick ([`Ladder::step_for_others`]): one look
-/// among fifty who stand crowded takes up to a quarter of a millisecond.
-const LOOKS: usize = 3;
+/// among fifty who stand crowded takes up to a third of a millisecond.
+const LOOKS: usize = 2;
 /// Each of [`BACK_TURNS`] alone.
 const AS_THEY_ARE: &[(i64, i64)] = &[(1000, 0)];
 /// Each of [`BACK_TURNS`] and those up to 15° to its sides, so every 5°: for a strip of ground too narrow for steps 30°
@@ -1849,7 +1849,9 @@ impl Ladder {
             .collect();
         inside.sort_unstable();
         inside.truncate(SHUT_BY);
-        let asks = inside.into_iter().map(|(_, id)| ((id, who), (order, speed)));
+        let asks = inside
+            .into_iter()
+            .map(|(_, id)| ((id, who), (order, speed)));
         self.for_others.extend(asks);
     }
 
