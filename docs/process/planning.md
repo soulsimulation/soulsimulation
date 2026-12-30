@@ -21,7 +21,7 @@ An aspiration does not need an issue for every imagined feature. Promote it when
 investigation or implementation to assign. Keep speculative alternatives and non-goals in the design doc.
 Roadmap themes are not delivery dates or authorization. Do not maintain a second task-status table in the repo.
 A discovery starts with evidence and the claim it affects. Only a small repair within the original
-acceptance, area and tier belongs in the current patch. Apply the [discovery rules](development-coordinator.md#scope-and-discoveries)
+acceptance, area and tier belongs in the current patch. Apply the [discovery rules](development-coordinator.md#features-and-lanes)
 before widening scope. Keep the cost and displaced work visible.
 
 ## Contributions from play
@@ -44,7 +44,7 @@ permit work and the necessary resources and authority exist. `agent:ready` means
 they become ready. An old failure is a finding to verify, not proof that a rewrite is needed.
 
 Under [#6385](https://github.com/soulsimulation/soulsimulation/issues/6385), the
-[coordinator](development-coordinator.md#dispatch) checks the next candidates against current priorities,
+[coordinator](development-coordinator.md#features-and-lanes) checks the next candidates against current priorities,
 evidence, holds, resources and authority. A planning review carries no implementation mandate.
 Outside the plan, the owner
 selects a few issues by user impact, urgency, cost and what they unblock. Check open PRs and claimed
@@ -62,7 +62,7 @@ contracts are durable; the agents assigned to them need not be.
 An issue worker owns the requested outcome, not an open-ended engineering domain. Record the authorized endpoint
 (for example, a reviewed PR or a released change), acceptance and exclusions before editing. A task carries a ceiling
 in agent-hours, splitting work above four hours by default. Stop and report at the stated limit
-([ceilings](development-coordinator.md#ceilings)). It is not permission to omit evidence. Split larger
+([ceilings](development-coordinator.md#features-and-lanes)). It is not permission to omit evidence. Split larger
 outcomes into useful, independently reviewable slices; do not
 silently narrow the requested result or open every speculative child up front.
 
@@ -91,7 +91,7 @@ self-appointing as release owner. Only the appointed release owner freezes and q
 
 ## Portable execution and handoff
 
-Use the [development coordinator](development-coordinator.md#start-or-resume) rules when entering or transferring a
+Use the [development coordinator](development-coordinator.md#destination-route-position) rules when entering or transferring a
 coordinator. They map the same agenda and evidence to any harness without requiring one provider's tool names or memory.
 
 Claude Code and Codex follow the same AGENTS.md, lifecycle and Markdown skills. Provider memory and local chat
@@ -110,7 +110,7 @@ estimate. Update when new evidence changes the result, blocker or estimate; do n
 unchanged status. The proposed [private project overview](../design/project-visibility.md) renders these checkpoints
 and links existing proof. It is not a second task database or a scheduled agent. The coordinator's board (the
 master view) is a different thing and is kept: the coordinator brings it up to date after every wave
-([the board](development-coordinator.md#the-board)). Keep execution, review and approval
+([the board](development-coordinator.md#the-owners-view)). Keep execution, review and approval
 distinct using [contribution attribution](contribution-attribution.md).
 
 Confirm the outgoing writer has stopped before reusing its workspace. Resume existing jobs and valid evidence;
@@ -122,7 +122,7 @@ Use laptops for required native/browser/audio proof and quiet measurements; use 
 gate. Share read-only assets/caches, isolate mutable data and ports, and serialize scarce measurement resources.
 Clean up a workspace only after its source and evidence are durable and its owner has finished.
 
-Use [approved models](development-coordinator.md#models) and verify actual
+Use [approved models](development-coordinator.md#features-and-lanes) and verify actual
 availability and authentication. Unknown usage is not zero. Cross-provider delegation is optional, bounded and
 recorded; never silently fall back to separately billed API access or start recursive worker pools.
 
