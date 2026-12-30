@@ -2829,36 +2829,43 @@ fn one_who_stands_by_a_thing_already_is_at_it() {
 }
 
 /// #12085: what is looked for in a room because one asker can walk to no place there is not left for the next: sent to a
-/// point by the doorway, whose mouth is free too, a Soul stands in the room, whoever asked before it.
+/// point by the doorway, a Soul stands where it would had it asked alone, and not in the doorway's mouth.
 #[test]
 fn a_place_by_a_doorway_is_not_left_by_one_who_got_none() {
-    let mut g = Full {
-        free: vec![
-            [-3_550_000, -300_000, -3_450_000, 300_000],
-            [-1_500_000, -300_000, -1_400_000, 300_000],
-        ],
-        cut_off: true,
-    };
     let id = |n| Id::new(replica::ids::Scope([0x86; 16]), n).unwrap();
     let to = target(-3_500_000);
-    let mut spots = Spots::new();
-    let mut ask = |g: &mut Full, n: u64| {
-        let ask = Ask {
-            who: id(n),
-            order: id(n + 100),
-            node: node(),
-            from: Vec3::new(-9_000_000, 0, 0),
-            target: to,
-            carried: false,
+    // What each of those who ask one after another is told; `false`, one who can walk nowhere.
+    let told = |walks: &[bool]| {
+        let mut spots = Spots::new();
+        let one = |(n, walks): (usize, &bool)| {
+            let mut g = Full {
+                free: vec![
+                    [-3_550_000, -300_000, -3_450_000, 300_000],
+                    [-1_500_000, -300_000, -1_400_000, 300_000],
+                ],
+                cut_off: !walks,
+            };
+            let ask = Ask {
+                who: id(n as u64 + 1),
+                order: id(n as u64 + 101),
+                node: node(),
+                from: Vec3::new(-9_000_000, 0, 0),
+                target: to,
+                carried: false,
+            };
+            spots.write(&mut g, &[ask], 0).unwrap();
+            spots.granted(ask.who, &to).expect("answered")
         };
-        spots.write(g, &[ask], 0).unwrap();
-        spots.granted(id(n), &to).expect("answered")
+        let told: Vec<_> = walks.iter().enumerate().map(one).collect();
+        println!("#12085 {walks:?} told {told:?}");
+        told
     };
-    let first = ask(&mut g, 1);
-    println!("#12085 one who can walk nowhere: {first:?}");
-    assert!(first.is_err(), "{first:?}");
-    g.cut_off = false;
-    let next = ask(&mut g, 2).expect("granted");
-    println!("#12085 the next: {next:?}");
-    assert!(next.at.x > -1_600_000 && !next.behind, "{next:?}");
+    let alone = told(&[true]).remove(0).expect("granted");
+    assert!(
+        alone.at.x < -IN[0],
+        "out of the room, on its own side: {alone:?}"
+    );
+    let after = told(&[false, true]);
+    assert!(after[0].is_err(), "{after:?}");
+    assert_eq!(after[1].map(|g| (g.at, g.behind)), Ok((alone.at, false)));
 }
