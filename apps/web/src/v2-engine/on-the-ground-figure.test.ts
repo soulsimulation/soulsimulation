@@ -165,6 +165,17 @@ test('one that kneels has a knee on the ground and the other foot planted, and i
   } finally { setHumanGround(null); }
 });
 
+test('one that kneels and waves, cheers or nods takes its hands off its thighs and lays them down again without a jump', async (t) => {
+  setHumanGround(() => 0);
+  try {
+    for (const name of Object.keys(CHARACTER_WIRE) as (keyof typeof CHARACTER_WIRE)[]) { const tpl = await template(name);
+      for (const does of ['souls:wave', 'souls:cheer', 'souls:nod']) await t.test(`${name}: ${does}`, () => { const last = new Map<string, THREE.Quaternion>(), far: string[] = [];
+        play(tpl, [[2, { posture: 'souls:kneel' }], [7, { does }]], 12, 5, undefined, (s, _, views, id) => { views.bodyObject(id)!.updateMatrixWorld(true);
+          for (const arm of (views as unknown as { views: Map<string, { arms: Arm[] }> }).views.get(id)!.arms) for (const [part, o, most] of [['hand', arm.hand, 55], ['lower arm', arm.lower, 35]] as const) { // degrees a picture
+            const k = `${part} ${arm.side}`, q = o.getWorldQuaternion(new THREE.Quaternion()), d = (last.get(k)?.angleTo(q) ?? 0) * 180 / Math.PI; last.set(k, q); if (d > most) far.push(`${k}: ${d.toFixed(0)} degrees at ${s.toFixed(2)} s`); } });
+        assert.deepEqual(far, []); }); }
+  } finally { setHumanGround(null); }
+});
 /** The corners of a body's eyes that are drawn as eyes, and its palms, m. */
 const eyes = (views: HumanViews, id: string) => { let n = 0; views.bodyObject(id)!.traverse((o) => { const m = o as THREE.SkinnedMesh, info = m.isSkinnedMesh && m.visible && m.geometry.getAttribute('hinfo'); if (info) for (let i = 0; i < info.count; i++) n += Number(info.getY(i) === 8); }); return n; };
 test('#11883: one who falls asleep on a path stands there with the head hanging and still arms, and wakes without a jump', async (t) => {

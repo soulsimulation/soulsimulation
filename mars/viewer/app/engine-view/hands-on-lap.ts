@@ -204,12 +204,14 @@ export function handsOnLap(arms: readonly Arm[], legs: readonly Leg[], skin: Rea
 }
 
 /** Turns the palm to what it is laid on (`off`: straight off that), by the share `k`: half in the forearm, half at the wrist. A hanging hand has it at the
- *  leg's side; laid down as it was found, the hand lay on its back. */
-function palmDown(arm: Arm, off: THREE.Vector3, k: number) {
-  if (!arm.curlAxis) return;
+ *  leg's side; laid down as it was found, the hand lay on its back. A hand turns inward only, so the way round is always that one: the shorter one
+ *  changed sides as a hand left the thigh to wave, and the hand jumped. It starts once the arm is on its way, and is done before the arm is there. */
+function palmDown(arm: Arm, off: THREE.Vector3, share: number) {
+  const k = smooth((share - 0.05) / 0.55); if (!arm.curlAxis || k <= 0) return;
   const along = world(arm.hand).sub(world(arm.lower)).normalize(), faces = new THREE.Vector3().crossVectors(arm.curlAxis, arm.palmLocal).applyQuaternion(turned(arm.hand)).projectOnPlane(along), to = off.clone().negate().projectOnPlane(along);
   if (faces.lengthSq() < 1e-8 || to.lengthSq() < 1e-4) return;
-  const angle = Math.atan2(new THREE.Vector3().crossVectors(faces, to).dot(along), faces.dot(to));
+  let inward = Math.atan2(new THREE.Vector3().crossVectors(faces, to).dot(along), faces.dot(to)) * arm.side; if (inward < -1.4) inward += 2 * Math.PI; // (-80 to 280 degrees: no hand crosses that seam while the turn counts)
+  const angle = inward * arm.side;
   turn(arm.lower, along, angle * k / 2); turn(arm.hand, along, angle * k / 2); arm.upper.updateMatrixWorld(true);
 }
 
