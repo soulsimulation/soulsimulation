@@ -3403,7 +3403,7 @@ impl Map {
             let p = chain[k - 1].0;
             u64::from(sc.seen[p as usize].1) + len2(self.portals[p as usize].mid(), end) as u64
         };
-        if bends {
+        if bends && std::env::var_os("ZZ_OLD").is_none() {
             let mid = |j: usize| self.portals[chain[j].0 as usize].mid();
             bends = !bent(&self.line_in(sc, chain[1].1, mid(0), mid(1)));
         }
