@@ -11,7 +11,8 @@
 //   node v2/client/pin.mjs fetch                  the pinned release's file, by hash, into the cache; prints its path
 //   node v2/client/pin.mjs served --out <dir> [--release <n>]
 //                                                 the served set the pin names, into <dir>, with the pin's copy naming
-//                                                 Souls release <n> (release.sh bundle)
+//                                                 Souls release <n> (release.sh bundle); without it the one this
+//                                                 checkout's page is of (`releaseHere`)
 //   node v2/client/pin.mjs check                  the pick-up check: the pinned release and each supported one fetched
 //                                                 and verified by hash, unpacked and checked file by file, and the
 //                                                 kit's protocol the world's
@@ -36,7 +37,7 @@
 
 import { spawnSync } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
-import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { isMain } from '../../tools/lib/is-main.mjs';
@@ -169,15 +170,30 @@ export async function fetchRelease(r, { cache = CACHE, from, get = fetch, fetchF
 /**
  * The served set the pin names, into `out` (replaced): fetched by hash, its kit's protocol the world's, unpacked and
  * checked by K43's switch (served/switch.mjs), the pin's minVersion written into its soul-client.json, and a copy of
- * the pin beside it (SERVED_PIN) naming Souls release `release`. Gives that soul-client.json.
+ * the pin beside it (SERVED_PIN) naming Souls release `release`, a checkout's own (`releaseHere`) when none is given.
+ * Gives that soul-client.json.
  */
-export async function served({ out, pin = readPin(), protocol = worldProtocol(), release = null, ...opts }) {
+export async function served({ out, pin = readPin(), protocol = worldProtocol(), release = releaseHere(), ...opts }) {
   checkProtocol(pin, protocol);
   const file = await fetchRelease(pin, opts);
   rmSync(out, { recursive: true, force: true });
   rmSync(`${out}.previous`, { recursive: true, force: true });
   await switchRelease({ served: out, pin, from: file });
   return dress(out, pin, { release, protocol });
+}
+
+/**
+ * The Souls release whose page this checkout builds (#12143): the newest its CHANGELOG.md names, or the one after it while
+ * changes of the next wait in `changes/`. A world that names none is taken for an old one, and a creator's thing is sent
+ * to it with fewer shapes. null when the page is not this checkout's (V2_WEB), or nothing says it.
+ */
+export function releaseHere(root = resolve(here, '../..'), env = process.env) {
+  if (env.V2_WEB) return null;
+  try {
+    const [, major, minor, patch = ''] = /^## (\d+)\.(\d+)(\.\d+)?\b/m.exec(readFileSync(join(root, 'CHANGELOG.md'), 'utf8'));
+    const waiting = existsSync(join(root, 'changes')) && readdirSync(join(root, 'changes')).some((f) => f.endsWith('.md') && f !== 'README.md');
+    return waiting ? `${major}.${Number(minor) + 1}` : `${major}.${minor}${patch}`;
+  } catch { return null; }
 }
 
 /** The pick-up check: every release the pin names fetched by hash, unpacked and checked; the kit's protocol the world's. */
@@ -328,8 +344,8 @@ if (isMain(import.meta.url)) {
     let out;
     if (cmd === 'fetch') out = { ok: true, file: await fetchRelease(readPin(), { from }) };
     else if (cmd === 'served' && opt('--out')) {
-      const rel = opt('--release') ?? null;
-      if (rel !== null && !/^\d+\.\d+(\.\d+)?$/.test(rel)) refuse('pin.usage', `--release is a Souls release such as 0.158, not ${JSON.stringify(rel)}`);
+      const rel = opt('--release');
+      if (rel !== undefined && !/^\d+\.\d+(\.\d+)?$/.test(rel)) refuse('pin.usage', `--release is a Souls release such as 0.158, not ${JSON.stringify(rel)}`);
       const c = await served({ out: resolve(opt('--out')), from, release: rel });
       for (const f of c.files) console.error(`served: ${f.name.padEnd(16)} ${f.version}  ${f.bytes} bytes  ${f.sha256}`);
       out = { ok: true, version: c.version, clientSha256: c.sha256, minVersion: c.minVersion };
