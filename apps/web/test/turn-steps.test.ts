@@ -86,6 +86,12 @@ test('who stands in a basket that turns takes no step: the floor goes round with
   assert.ok(drift(on) < .05, `${drift(on)} m in the basket`); assert.ok(drift(off) > .1, `${drift(off)} m on the ground`);
 });
 
+test('who stands in a car that goes round a bend takes no step: its floor goes and turns with them', async () => {
+  const bend = (t: number): Partial<SampledHuman> => { const y = heading(90, t); return { p: [Math.sin(y) * 10, 0, 10 - Math.cos(y) * 10] }; }, on = await turned('masc', 90, bend);
+  const from = (p: Picture, i: number) => p.feet[i].clone().sub(p.hips).applyAxisAngle(new THREE.Vector3(0, 1, 0), p.yaw);
+  const drift = Math.max(...on.flatMap((p) => [0, 1].map((i) => flat(from(p, i), from(on[0], i))))); assert.ok(drift < .05, `${drift} m in the car`);
+});
+
 test('small in the picture it turns without steps, by the measure that poses it less often (`nearM`); nearer it steps', () => {
   for (const [away, steps] of [[39, true], [41, false]] as const) {
     const people = new HumanViews(); people.setTemplates([masc]); const eye = new THREE.PerspectiveCamera(40, 1, .1, 200); eye.position.set(away, 0, 0); eye.lookAt(0, 0, 0); eye.updateMatrixWorld();

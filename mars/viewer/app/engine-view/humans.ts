@@ -1579,7 +1579,7 @@ export class HumanViews {
       && !act?.lying && !act?.ride && !act?.pitch && !act?.hop && !act?.feetOut && v.speed < .05 && !GAIT_ACTS.has(v.activity) && v.activity !== 'ride' /* (a basket's floor turns with it) */ && v.legs.length === 2
       && !(this.viewer && this.viewer.eye.distanceTo(h.position) >= this.viewer.nearM); // (small in the picture, where it is not posed every draw either: it turns without steps)
     if (stands || v.steps) {
-      const { state, off, lift } = stepRound(v.steps, yaw, tSec, stands, v.legs.map((l) => l.side)); v.steps = state;
+      const { state, off, lift } = stepRound(v.steps, yaw, tSec, stands, v.legs.map((l) => l.side), h.position); v.steps = state;
       if (off.some(Math.abs) || lift.some(Math.abs)) placeSteps(v.legs, v.ankle, h, off, lift);
     }
     // Free upright clips/overlays share ground support. Dedicated owners and authored
