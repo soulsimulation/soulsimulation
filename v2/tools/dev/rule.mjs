@@ -39,7 +39,7 @@ const QUESTIONS = {
   act: { test: 'acts.json', does: 'may say no to an act', may: 'whether an act of a Soul\'s is refused, and the words of the no, at most 120 bytes; never a walk, steering, rising, leaving or putting down. Those words are the rule\'s own: the refused Soul\'s agent reads them, in quotes, and nobody can list them beforehand', told: `${WHO}, what it stands or sits on, the act and the things in it, so it can treat one Soul otherwise than another, and ${NOR}`, own: 'every act as the world has it',
     fails: (n) => `it fails since ${n.skipped_since}, because ${n.because}; such an act is not refused by it`, next: 'it is asked at each act, by who does what, where and when, so its next no cannot be said: have a Soul try' },
 };
-const KINDS = ['clear', 'cloudy', 'rain', 'wind', 'fog', 'storm'];
+const KINDS = ['clear', 'cloudy', 'rain', 'wind', 'fog', 'storm', 'snow'];
 const DAYS = 400, DAY = 86_400_000, SLOTS = 12;
 const ADDONS = join(import.meta.dirname, '../../addons');
 
