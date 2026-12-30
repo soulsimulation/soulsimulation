@@ -13,8 +13,9 @@
 //!   the leg (the planner's answer pending) measures nothing. A new leg starts the clock again, and so does, while it
 //!   waits for a link taken in turns (N8), that link's owner letting someone in or turning it (the queue moves). The
 //!   rungs go by this time, so a walker circling a goal it cannot reach, or nudged forward now and then, still climbs
-//!   them: coming nearer a corner counts only while its least way left has shrunk by [`GAIN`] within [`LONG`] (the
-//!   backstop, as the stall watch's). A new route to the same leg's end (the reroute rung) keeps its least way left,
+//!   them: coming nearer a corner counts only while its least way left, or what is left of its whole line, corner by
+//!   corner, has shrunk by [`GAIN`] within [`LONG`] (the backstop, as the stall watch's; a way round that leads away
+//!   from the leg's end for longer than that is walked to its end). A new route to the same leg's end (the reroute rung) keeps its least way left,
 //!   so one going to and fro climbs too; a new leg's end is measured again once a clock and keeps the backstop's time,
 //!   so one routed again and again still ends.
 //! - **The rungs** (the declared timings, [`REROUTE`], [`MAKE_WAY`], [`SHOULDER`], [`END`]): at 3 s it is routed
@@ -865,8 +866,11 @@ struct Clock {
     turned: bool,
     /// The last [`GONE`] corners turned away from: each, its least distance then, and when.
     gone: [([i64; 2], i64, Micros); GONE],
-    /// The least way left when it last shrank by [`GAIN`], and when (the backstop).
+    /// The least way left when it last shrank by [`GAIN`], and when (the backstop): the way left through the corner aimed
+    /// at, or the whole line's.
     long: (i64, Micros),
+    /// The least left of its whole line, corner by corner, when that last shrank by [`GAIN`] ([`UNSET`]: not measured).
+    whole: i64,
     /// A reroute has given this clock a new leg's end.
     moved: bool,
     /// Back at a leg's end it had left, and not yet nearer it than it had been ([`Clock::back`]).
@@ -901,6 +905,7 @@ impl Clock {
             turned: false,
             gone: [([0, 0], 0, Micros::MIN); GONE],
             long: (UNSET, now),
+            whole: UNSET,
             moved: false,
             behind: false,
             way: UNSET,
@@ -954,9 +959,19 @@ impl Clock {
     /// whole second, nearer than ever while aimed at; turned to this second, nearer than where it stood at the last
     /// mark. It takes the second off the time without progress (to no less than none); any other second adds itself, but
     /// one that brings a walker back ([`Clock::back`]) as much nearer than at the last mark: it is on its way again to
-    /// where it had stood, which is neither.
-    fn second(&mut self, now: Micros, here: [i64; 2], speed: i64) {
+    /// where it had stood, which is neither. `whole` is what is left of its line, corner by corner: a line round
+    /// something can lead away from the leg's end for longer than [`LONG`], and one who walks it has less and less of
+    /// it left, which keeps the backstop off. One who circles has not, its line's end being no nearer each time round.
+    fn second(&mut self, now: Micros, here: [i64; 2], speed: i64, whole: Option<i64>) {
         let span = now - self.at;
+        if let Some(w) = whole
+            && (self.whole == UNSET || w.saturating_add(GAIN) <= self.whole)
+        {
+            if self.whole != UNSET {
+                self.long.1 = now;
+            }
+            self.whole = w;
+        }
         // At least 1 µm: a walker given no speed still climbs.
         let q = (speed * span / 4_000_000).max(1);
         let on_left = self.mark - self.best >= q;
@@ -1007,6 +1022,13 @@ fn dist(a: [i64; 2], b: [i64; 2]) -> i64 {
         .and_then(|(x, z)| x.checked_add(z))
         .and_then(|s| i64::try_from(s.isqrt()).ok())
         .unwrap_or(i64::MAX)
+}
+
+/// The way from `here` by each corner of `line` in turn (x and z µm), µm.
+fn whole(here: [i64; 2], line: &[[i64; 2]]) -> i64 {
+    let from = std::iter::once(&here).chain(line);
+    from.zip(line)
+        .fold(0i64, |sum, (a, b)| sum.saturating_add(dist(*a, *b)))
 }
 
 /// A walker as the ladder knows it: its order, free speed, goal (node and point, µm) and legs, the leg it walks, and
@@ -2005,7 +2027,12 @@ impl Ladder {
             // holds, so a walker circling a block, rocking between corners or going to and fro still climbs.
             c.seen(now, here, aim, end);
             if now - c.at >= SECOND {
-                c.second(now, here, speed);
+                // What is left of its line, read once a second.
+                let whole = town
+                    .corners_left(who)
+                    .filter(|(n, l)| *n == node_of(&body) && l.last() == Some(&end))
+                    .map(|(_, l)| whole(here, &l));
+                c.second(now, here, speed, whole);
                 if c.idle == 0 {
                     c.rung = 0;
                     if let Some(f) = runner.fields.get_mut(&who) {
@@ -2505,7 +2532,7 @@ mod tests {
             let (here, aim, end) = walk(t, n);
             c.seen(now, here, aim, end);
             if now - c.at >= SECOND {
-                c.second(now, here, SPEED);
+                c.second(now, here, SPEED, None);
                 if c.idle == 0 {
                     c.rung = 0;
                 }
@@ -2667,7 +2694,7 @@ mod tests {
                 now += TICK;
                 c.seen(now, [x, 0], Some(end), end);
                 if now - c.at >= SECOND {
-                    c.second(now, [x, 0], SPEED);
+                    c.second(now, [x, 0], SPEED, None);
                     if c.idle == 0 {
                         c.rung = 0;
                     }
@@ -2724,6 +2751,35 @@ mod tests {
         // Held where its line begins, it is routed again at 3 s and ends at [`END`].
         let held = |_, _| ([0, 0], Some([0, 14_000_000]), to);
         assert_eq!(run(1400, held, |_| false), (Some(END), 1));
+    }
+
+    /// A lane that winds away from the leg's end, 39 m of it before it turns back outside (73 m, 52 s): no corner of it
+    /// is nearer that end than the first was, and what is left of the line is. Before, the backstop took it for circling
+    /// at 30 s and its order ended at 45 s, at full walking speed. Without what is left of the line, it still would.
+    #[test]
+    fn a_long_way_round_by_many_corners_is_progress() {
+        let to = [0, -2_000_000];
+        let mut line = vec![[0, 0]];
+        line.extend((1..=11).map(|k| [(k % 2) * 1_500_000, k * 3_000_000]));
+        line.extend([[4_000_000, 34_000_000], [4_000_000, -2_000_000], to]);
+        let ends = |read: bool| {
+            let mut c = Clock::new(0, 0);
+            (0..1_100).map(|t| t * TICK).find(|&now| {
+                let (here, aim) = along(now / TICK, &line, false);
+                if here == to {
+                    return false;
+                }
+                c.seen(now, here, Some(aim), to);
+                if now - c.at >= SECOND {
+                    let k = line.iter().position(|p| *p == aim).expect("a corner");
+                    let left = whole(here, &line[k..]);
+                    c.second(now, here, SPEED, read.then_some(left));
+                }
+                c.idle >= END
+            })
+        };
+        assert_eq!(ends(true), None);
+        assert!(ends(false).is_some_and(|at| at < 48 * SECOND));
     }
 
     /// Open ground everywhere: every point legal, no links.

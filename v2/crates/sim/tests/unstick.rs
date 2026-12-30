@@ -1263,3 +1263,45 @@ fn i9344_a_body_closes_the_way_only_of_a_walk_that_stands_still_before_it() {
         "nobody behind a wall is blamed"
     );
 }
+
+/// One who stands at the closed end of a winding lane and is sent to the other side of its end wall walks the whole
+/// way, 80 m of it, though no corner of the lane is nearer that place than the first: its order used to end
+/// `goal-unreachable` at 46 s, at full walking speed.
+#[test]
+fn a_walk_a_long_way_round_is_walked_to_its_end() {
+    let (mut s, n) = Scene::new("a long way round");
+    let ground = n["ground"];
+    let (west, east, end) = (-24_000_000, -20_000_000, 12_000_000);
+    let far = end - 36_000_000;
+    let mut walls = vec![
+        solid(west - 300_000, end, east + 300_000, end + 300_000),
+        solid(west - 300_000, far, west, end),
+        solid(east, far, east + 300_000, end),
+    ];
+    walls.extend((1..12).map(|k| {
+        let z = end - k * 3_000_000;
+        let (a, b) = if k % 2 == 0 {
+            (west, east - 1_200_000)
+        } else {
+            (west + 1_200_000, east)
+        };
+        solid(a, z, b, z + 200_000)
+    }));
+    let patch = rebuilt(&s.t, ground, &walls);
+    s.t.surfaces
+        .insert(ground, Surface::new(ground, patch.pieces.clone()));
+    let at = v(-22_000_000, end - 1_500_000);
+    s.walker(950, ground, at, ground, v(-22_000_000, end + 1_500_000));
+    let mut walked = 0;
+    let mut was = body_of(&s, id(950)).pose.position;
+    while !s.l.done(&s.c) && s.c.now < 90_000_000 {
+        s.l.step(&mut s.c, &mut s.t).expect("a tick");
+        let p = body_of(&s, id(950)).pose.position;
+        (walked, was) = (walked + dist(was, p), p);
+    }
+    let ended = s.l.log.iter().find(|r| matches!(r.rung, Rung::Ended { .. }));
+    println!("walked {} mm, {:?} at {} ms", walked / 1000, ended.map(|r| r.at), s.c.now / 1000);
+    assert!(ended.is_none(), "it walks on: {ended:?}");
+    assert!(arrived(&s.c, id(950)).is_some(), "it arrives");
+    assert!(walked > 70_000_000, "a long way round: {walked} µm");
+}
