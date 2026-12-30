@@ -18,6 +18,7 @@ import looks from './building-looks.json' with { type: 'json' };
 import { meshFor, type MeshCtx } from './registry.ts';
 import { MaterialLib } from './materials.ts';
 import './building.mesh.ts';
+import { Builder } from './building-kit.ts';
 
 const flags = { chimney: false, shutters: false, flowerBoxes: false, quoins: false, hood: false, doorLamp: false };
 const world = () => {
@@ -38,11 +39,25 @@ function draw(name: string, extra: Record<string, unknown> = {}, entity?: Entity
 // every platform must match: Linux x64 rounds a few lighthouse trig results one float32 ulp differently (Modal V4, Node 22
 // and 26 alike), which changes exact bytes but no shape.
 const EXACT = process.platform === 'darwin' && process.arch === 'arm64';
+// The builder's own floats: a mesh holds normals and colours in the card's small formats (packed.ts), so the pins are of what went in,
+// and each mesh is held against them: a colour within 1/65535, a normal's parts within 1/254.
+const floats = new WeakMap<THREE.BufferGeometry, Map<string, ArrayLike<number>>>(), emit = Builder.prototype.emit;
+Builder.prototype.emit = function (materials) {
+  const raw = this.raw(), out = emit.call(this, materials);
+  for (const r of raw) if (r.p.length) { const [group, layer] = r.k.split('|'), m = out.groups.get(group)!.children.find((c) => c.name === `${group} ${layer}`) as THREE.Mesh; floats.set(m.geometry, new Map([['position', r.p], ['normal', r.n], ['color', r.c]])); }
+  return out;
+};
+const numbers = (a: THREE.BufferAttribute | THREE.InterleavedBufferAttribute, from = 0, to = a.count) => Array.from({ length: (to - from) * 3 }, (_, i) => a.getComponent(from + Math.floor(i / 3), i % 3));
+function builtFloats(m: THREE.Mesh, k: string): Float32Array {
+  const g = m.geometry, own = floats.get(g)?.get(k) as Float32Array, held = numbers(g.attributes[k]), off = k === 'position' ? 0 : (k === 'normal' ? 1 / 254 : 0.5 / 65535) + 1e-7;
+  assert.ok(own, `${m.name}: its floats`); assert.equal(held.length, own.length); for (let i = 0; i < own.length; i++) if (Math.abs(held[i] - own[i]) > off) assert.fail(`${m.name} ${k} ${i}: ${held[i]} for ${own[i]}`);
+  return own;
+}
 function stats(g: THREE.Object3D) {
   const h = createHash('sha256'), q = createHash('sha256'); let tris = 0, draws = 0;
   g.traverse(o => { const m = o as THREE.Mesh; if (!m.isMesh || m.userData.shadowProxy) return;   // (the shadow proxy is position only: not a drawn part)
     h.update(m.name); q.update(m.name);
-    for (const k of ['position', 'normal', 'color']) { const a = m.geometry.attributes[k].array as Float32Array; h.update(new Uint8Array(a.buffer)); q.update(new Uint8Array(Int32Array.from(a, (v) => Math.round(v * 1000)).buffer)); }
+    for (const k of ['position', 'normal', 'color']) { const a = builtFloats(m, k); h.update(new Uint8Array(a.buffer, a.byteOffset, a.byteLength)); q.update(new Uint8Array(Int32Array.from(a, (v) => Math.round(v * 1000)).buffer)); }
     tris += m.geometry.attributes.position.count / 3; draws++;
   });
   return { hash: h.digest('hex'), grid: q.digest('hex'), tris, draws };
@@ -51,7 +66,7 @@ function triangles(g: THREE.Object3D) {
   const out: string[] = [];
   g.traverse(o => { const m = o as THREE.Mesh; if (!m.isMesh || m.userData.shadowProxy) return;
     const a = m.geometry.attributes;
-    for (let i = 0; i < a.position.count; i += 3) out.push(m.name + ':' + ['position', 'normal', 'color'].map(k => Array.from(a[k].array.slice(i * 3, i * 3 + 9)).join(',')).join('|'));
+    for (let i = 0; i < a.position.count; i += 3) out.push(m.name + ':' + ['position', 'normal', 'color'].map(k => numbers(a[k], i, i + 3).join(',')).join('|'));
   });
   return out;
 }
@@ -111,7 +126,7 @@ test('authored trim recolours the exterior sill and lintel vertices', () => {
         for (let i = 0; i < P.count; i++) {
           const dx = P.getX(i) - op.at[0], dz = P.getZ(i) - op.at[1];
           if (Math.abs(P.getY(i) - base) > 1e-5 || Math.abs(alongX ? dx : dz) > op.width / 2 + 0.13 || Math.abs(alongX ? dz : dx) > wall.thick / 2 + 0.12) continue;
-          assert.ok(Math.abs(C.getX(i) - wanted.r) < 1e-6 && Math.abs(C.getY(i) - wanted.g) < 1e-6 && Math.abs(C.getZ(i) - wanted.b) < 1e-6, `${op.id} trim vertex`); count++;
+          assert.ok(Math.abs(C.getX(i) - wanted.r) < 8e-6 && Math.abs(C.getY(i) - wanted.g) < 8e-6 && Math.abs(C.getZ(i) - wanted.b) < 8e-6, `${op.id} trim vertex`); count++;
         }
       });
       assert.ok(count >= 6, `${op.id} has a coloured sill/lintel`);

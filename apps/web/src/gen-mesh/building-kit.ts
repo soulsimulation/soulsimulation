@@ -9,6 +9,7 @@ import type { MaterialLib } from './materials.ts';
 import { applyBuildingFinish } from '../WorldEdenRealism.ts';
 import { FOOT } from './building-foot.ts';
 import { nightWindows } from './building-windows.ts';
+import { pack, packedColour, packedNormal, unpack, type Packed } from './packed.ts';
 
 /** wall: walls, partitions · floor: slabs, boards, decks · roof · trim: frames, sills, rails, details · glass · glow (lamps, lit lantern). */
 export type Layer = 'wall' | 'floor' | 'roof' | 'trim' | 'glass' | 'glow';
@@ -33,7 +34,7 @@ class F32 {
   view() { return this.a.subarray(0, this.n); }
 }
 /** W2b: vertex ranges [from, to) of a buffer that are a building's outer face (its finish pattern goes there). */
-type Buf = { p: F32; n: F32; c: F32; face?: number[]; /** Vertex ranges [from, to) that are the foot of its walls. */ foot?: number[]; pane?: Float32Array; topCeilingVertices?: number };
+type Buf = { p: F32; n: F32; c: F32; /** Its normals and colours as the card takes them, made in a worker; `n` and `c` are empty then. */ packed?: Packed; face?: number[]; /** Vertex ranges [from, to) that are the foot of its walls. */ foot?: number[]; pane?: Float32Array; topCeilingVertices?: number };
 /** E2C: a glass buffer's per-vertex window pane (u, v metres from the pane's lower left, signed width (sign = which side of the
  *  face is outdoors, 0 = not a window pane), sill height above its storey floor), padded with zeros to the vertex count. */
 function paneOf(b: Buf, verts: number): Float32Array {
@@ -46,8 +47,14 @@ const paneView = (b: { p: F32; pane?: Float32Array }) => { const n = (b.p.length
  *  roof 0 clay tile, 1 slate, 2 shingle. */
 export type Finish = { wall: number; roof: number; /** Its `wear`, .1, .2 or .3 (and more, which is drawn alike); left out: kept up. */ wear?: number };
 const WALLS = ['running brick', 'Flemish brick', 'ashlar', 'clapboard', 'limewash'], ROOFS = ['clay tile', 'slate', 'shingle'];
-/** One (group|layer) soup: positions, normals, colours (and W2b's outer-face vertex ranges). */
-export type RawSoup = { k: string; p: Float32Array; n: Float32Array; c: Float32Array; face?: number[]; foot?: number[]; pane?: Float32Array; topCeilingVertices?: number };
+/** One (group|layer) soup: positions, normals, colours (and W2b's outer-face vertex ranges). Normals and colours are three floats
+ *  a corner, or both packed (packRaw). */
+export type RawSoup = { k: string; p: Float32Array; n: Float32Array | Int8Array; c: Float32Array | Uint16Array; face?: number[]; foot?: number[]; pane?: Float32Array; topCeilingVertices?: number };
+const f32 = (a: Float32Array) => { const x = new F32(); x.a = a as Float32Array<ArrayBuffer>; x.n = a.length; return x; };
+/** A packed soup as floats again: it is added to, or read. */
+function floats(b: Buf) { const { n, c } = unpack(b.packed!); b.n = f32(n); b.c = f32(c); b.packed = undefined; }
+/** The soups as the card takes them; one the card's small formats cannot hold stays as it is. Pure (building.worker.ts). */
+export const packRaw = (raw: readonly RawSoup[]): RawSoup[] => raw.map((r) => { const p = r.n instanceof Float32Array && r.c instanceof Float32Array ? pack(r.n, r.c) : null; return p ? { ...r, ...p } : r; });
 export class Builder {
   readonly buf = new Map<string, Buf>();
   group = 'level-0';
@@ -73,7 +80,7 @@ export class Builder {
   push(x: number, y: number, z: number, yaw = 0) { this.stack.push(this.m.clone()); this.m.multiply(new THREE.Matrix4().makeRotationY(yaw).setPosition(x, y, z)); return this; }
   pop() { this.m = this.stack.pop() ?? new THREE.Matrix4(); return this; }
   at(x: number, y: number, z: number, yaw: number, f: () => void) { this.push(x, y, z, yaw); try { f(); } finally { this.pop(); } return this; }
-  private bufOf(layer: Layer) { const k = `${this.group}|${layer}`; let b = this.buf.get(k); if (!b) { b = { p: new F32(), n: new F32(), c: new F32() }; this.buf.set(k, b); } return b; }
+  private bufOf(layer: Layer) { const k = `${this.group}|${layer}`; let b = this.buf.get(k); if (!b) { b = { p: new F32(), n: new F32(), c: new F32() }; this.buf.set(k, b); } if (b.packed) floats(b); return b; }
   private add(g: THREE.BufferGeometry, cx: number, cy: number, cz: number, sx: number, sy: number, sz: number, col: Col, layer: Layer, rx = 0, ry = 0, rz = 0) {
     if (!this.enabled) return;
     this.q.setFromEuler(this.e.set(rx, ry, rz, 'YXZ')); this.l.compose(this.t.set(cx, cy, cz), this.q, this.s.set(sx, sy, sz)); this.l.premultiply(this.m); this.nm.getNormalMatrix(this.l);
@@ -187,11 +194,11 @@ export class Builder {
   markTopCeiling() { const b = this.buf.get(`${this.group}|wall`); if (b) b.topCeilingVertices = b.p.length / 3; }
   tris(): number { let n = 0; for (const b of this.buf.values()) n += b.p.length / 9; return n; }
   /** Lane W1: the accumulated soups as plain arrays (to cross to or from a worker), in the order emit takes them. */
-  raw(): RawSoup[] { return [...this.buf].map(([k, b]) => ({ k, p: b.p.view().slice(), n: b.n.view().slice(), c: b.c.view().slice(), ...(b.face ? { face: b.face.slice() } : {}), ...(b.foot ? { foot: b.foot.slice() } : {}), ...(b.pane ? { pane: paneView(b).slice() } : {}), ...(b.topCeilingVertices !== undefined ? { topCeilingVertices: b.topCeilingVertices } : {}) })); }
+  raw(): RawSoup[] { return [...this.buf].map(([k, b]) => (b.packed && floats(b), { k, p: b.p.view().slice(), n: b.n.view().slice(), c: b.c.view().slice(), ...(b.face ? { face: b.face.slice() } : {}), ...(b.foot ? { foot: b.foot.slice() } : {}), ...(b.pane ? { pane: paneView(b).slice() } : {}), ...(b.topCeilingVertices !== undefined ? { topCeilingVertices: b.topCeilingVertices } : {}) })); }
   /** A builder holding soups made elsewhere (raw()), ready to emit exactly as the builder that made them would. */
   static fromRaw(raw: readonly RawSoup[]): Builder {
-    const b = new Builder(), f = (a: Float32Array) => { const x = new F32(); x.a = a as Float32Array<ArrayBuffer>; x.n = a.length; return x; };
-    for (const r of raw) b.buf.set(r.k, { p: f(r.p), n: f(r.n), c: f(r.c), ...(r.face ? { face: r.face.slice() } : {}), ...(r.foot ? { foot: r.foot.slice() } : {}), ...(r.pane ? { pane: r.pane.slice() } : {}), ...(r.topCeilingVertices !== undefined ? { topCeilingVertices: r.topCeilingVertices } : {}) });
+    const b = new Builder(), f = f32;
+    for (const r of raw) b.buf.set(r.k, { p: f(r.p), ...(r.n instanceof Int8Array && r.c instanceof Uint16Array ? { n: new F32(), c: new F32(), packed: { n: r.n, c: r.c } } : { n: f(r.n as Float32Array), c: f(r.c as Float32Array) }), ...(r.face ? { face: r.face.slice() } : {}), ...(r.foot ? { foot: r.foot.slice() } : {}), ...(r.pane ? { pane: r.pane.slice() } : {}), ...(r.topCeilingVertices !== undefined ? { topCeilingVertices: r.topCeilingVertices } : {}) });
     return b;
   }
   /** One mesh per (group, layer) under one THREE.Group per group. */
@@ -201,9 +208,11 @@ export class Builder {
       if (!b.p.length) continue;
       const [gname, layer] = k.split('|') as [string, Layer];
       const face = b.face && this.finish ? b.face : null, pane = b.pane && layer === 'glass' ? paneView(b) : null;
-      const g = sharedGeometry(soupKey(b, face, pane), () => {
+      const small = b.packed ?? pack(b.n.view(), b.c.view());
+      const g = sharedGeometry(soupKey(b, small, face, pane), () => {
         const g = new THREE.BufferGeometry();
-        g.setAttribute('position', new THREE.Float32BufferAttribute(b.p.view(), 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute(b.n.view(), 3)); g.setAttribute('color', new THREE.Float32BufferAttribute(b.c.view(), 3));
+        g.setAttribute('position', new THREE.Float32BufferAttribute(b.p.view(), 3));
+        g.setAttribute('normal', small ? packedNormal(small.n) : new THREE.Float32BufferAttribute(b.n.view(), 3)); g.setAttribute('color', small ? packedColour(small.c) : new THREE.Float32BufferAttribute(b.c.view(), 3));
         if (face) { const f = new Float32Array(b.p.length / 3); for (let i = 0; i < face.length; i += 2) f.fill(1, face[i], face[i + 1]); for (let i = 0; i < (b.foot?.length ?? 0); i += 2) f.fill(FOOT, b.foot![i], b.foot![i + 1]); g.setAttribute('edenFace', new THREE.Float32BufferAttribute(f, 1)); }
         if (pane) g.setAttribute('edenPane', new THREE.Float32BufferAttribute(pane, 4));
         g.computeBoundingBox(); g.computeBoundingSphere();
@@ -232,13 +241,13 @@ export class Builder {
 // self-healing the template cap relied on.
 export const SHARED_GEOMETRY_CAP = 4096;
 const sharedGeometries = new Map<string, THREE.BufferGeometry>();
-function fnv(h: number, a: Float32Array): number {
-  const u = new Uint32Array(a.buffer, a.byteOffset, a.length);
+function fnv(h: number, a: Float32Array | Int8Array | Uint16Array): number {
+  const u = new Uint32Array(a.buffer, a.byteOffset, a.byteLength / 4);
   for (let i = 0; i < u.length; i++) { const x = u[i]; h = Math.imul(h ^ (x & 0xffff), 16777619); h = Math.imul(h ^ (x >>> 16), 16777619); }
   return h >>> 0;
 }
-function soupKey(b: Buf, face: number[] | null, pane: Float32Array | null): string {
-  const p = b.p.view(), n = b.n.view(), c = b.c.view();
+function soupKey(b: Buf, small: Packed | null, face: number[] | null, pane: Float32Array | null): string {
+  const p = b.p.view(), n = small?.n ?? b.n.view(), c = small?.c ?? b.c.view();
   let h1 = fnv(fnv(fnv(2166136261, p), n), c), h2 = fnv(fnv(fnv(0x811c9dc5 ^ 0x5bd1e995, c), n), p);
   if (face) for (const f of face) { h1 = Math.imul(h1 ^ f, 16777619) >>> 0; h2 = Math.imul(h2 ^ (f + 7), 16777619) >>> 0; }
   if (pane) { h1 = fnv(h1, pane); h2 = fnv(h2 ^ 0x9e3779b9, pane); }
