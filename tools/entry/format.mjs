@@ -69,6 +69,10 @@ export const ROW_ENDS = Object.freeze(['first', 'last']);
  *  the origin at the centre of its footprint on the ground, x right, y up, z to the front; `bounds_mm` is [width, height,
  *  depth], so x runs from -width/2 to width/2, y from 0 to height, z from -depth/2 to depth/2. */
 export const POINT_MARGIN_MM = 100;
+/** #12041: what a hand of whoever plays the thing does at a `contact` point (`plays`). The page draws by it; the world does not read it. */
+export const PLAYS = Object.freeze(['press', 'pluck', 'hold', 'strike', 'beat']);
+/** How high the shoulders of a standard body are over its feet and over what it sits on, and how far from the middle between them a hand gets, a stick in it too, mm. */
+const SHOULDERS_MM = { stand: 1340, sit: 500 }, PLAYS_WITHIN_MM = 750, STICK_MM = 250;
 export const STAND_MARGIN_MM = 2000;
 export const POSTURES = Object.freeze(['sit', 'lie']);
 export const WHO = Object.freeze(['anyone', 'holder', 'world']);
@@ -476,7 +480,8 @@ export function validateEntry(entry) {
   for (const [name, pt] of Object.entries(points)) {
     const p = `points.${name}`;
     if (!isObj(pt)) { err(p, 'a point is an object'); continue; }
-    only(pt, ['role', 'at_mm', 'yaw_mdeg', 'connector', 'mates', 'brace', 'hand_offsets_mm', 'part'], p, err);
+    only(pt, ['role', 'at_mm', 'yaw_mdeg', 'connector', 'mates', 'brace', 'hand_offsets_mm', 'part', 'plays'], p, err);
+    if (pt.plays !== undefined && !(pt.role === 'contact' && PLAYS.includes(pt.plays))) err(`${p}.plays`, `on a contact point only, what a hand of whoever plays the thing does there: ${PLAYS.join(', ')}`);
     // #8300: a point on a moving part moves with it; the part is one `geometry.parts` declares.
     if (pt.part !== undefined && !(typeof pt.part === 'string' && isObj(entry.geometry?.parts?.[pt.part]))) err(`${p}.part`, 'a moving part geometry.parts declares');
     if (!POINT_ROLES.includes(pt.role)) err(`${p}.role`, `must be one of ${POINT_ROLES.join(', ')}`);
@@ -579,6 +584,7 @@ export function validateEntry(entry) {
   if (boxes > SOLIDS_MOST) err('geometry.solids_mm', `kind.too-many: ${boxes} boxes; a kind has at most ${SOLIDS_MOST}`);
   rows(slots, err);
   places(entry, points, slots, err);
+  played(entry, points, slots, err);
   if (entry.geometry !== undefined) {
     if (!isObj(entry.geometry)) err('geometry', 'an object');
     else {
@@ -1392,6 +1398,19 @@ function places(entry, points, slots, err) {
     if (axis >= 0) err(path.includes('.places_mm.') ? path : `${path}.at_mm`, `${'xyz'[axis]} = ${at[axis]} mm is more than ${margin} mm outside the thing's bounds (${lo[axis]} to ${hi[axis]} mm on ${'xyz'[axis]}, in its own frame)`);
   }
 }
+
+/** #12041: a point a hand plays at is one of a thing the page can tell the player of, and that hand gets there from a place to sit or stand at it. */
+function played(entry, points, slots, err) {
+  const at = Object.entries(points).filter(([, q]) => isObj(q) && PLAYS.includes(q.plays) && vec3(q.at_mm)); if (!at.length) return;
+  if (!isObj(entry.links?.player) || !isObj(entry.state?.music)) err(`points.${at[0][0]}.plays`, 'nobody is seen playing it: the page shows whoever the link "player" names while the state "music" is not "silent", and this kind has not both');
+  const from = [...Object.entries(points).filter(([, q]) => isObj(q) && q.role === 'stand').map(([n, q]) => [`stands at points.${n}`, q.at_mm, SHOULDERS_MM.stand]),
+    ...Object.entries(slots).filter(([, s]) => isObj(s) && s.admits === 'body' && s.posture === 'sit').map(([n, s]) => [`sits in slots.${n}`, s.at_mm, SHOULDERS_MM.sit])].filter(([, q]) => vec3(q));
+  for (const [name, q] of from.length ? at : []) {
+    const most = PLAYS_WITHIN_MM + (q.plays === 'beat' ? STICK_MM : 0), [who, off] = from.map(([who, f, up]) => [who, Math.round(Math.hypot(q.at_mm[0] - f[0], q.at_mm[1] - f[1] - up, q.at_mm[2] - f[2]))]).sort((a, b) => a[1] - b[1])[0];
+    if (off > most) err(`points.${name}.at_mm`, `out of reach: ${off} mm from the shoulders of whoever ${who}, the nearest place to play it from; a hand gets ${most} mm`);
+  }
+}
+const vec3 = q => Array.isArray(q) && q.length === 3 && q.every(isInt);
 
 /** Does this slot of the entry admit a thing of this kind? A slot that names no kinds admits any thing; a body's slot none. */
 export function admits(entry, slotName, kind) {
