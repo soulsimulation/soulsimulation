@@ -1079,20 +1079,26 @@ fn moves_only(steps: &[Step], effects: &[form_runner::Effect], long: bool) -> bo
 /// So does a removal of what the actor itself holds of a kind (#8219: a hand of cards laid down as its player leaves),
 /// and the amount it gives back to the thing first (#8854).
 fn rise_out_only(steps: &[Step], effects: &[form_runner::Effect], long: bool) -> bool {
-    use form_runner::Effect as E;
     !long
         && !steps.is_empty()
         && steps.iter().all(|s| matches!(s, Step::Rise))
-        && effects.iter().all(|e| {
-            matches!(
-                e,
-                E::Link { next: None, .. }
-                    | E::Unlink { all: false, .. }
-                    | E::Here
-                    | E::RemoveHeld { .. }
-                    | E::TransferHeld { .. }
-            )
-        })
+        && own_ends_only(effects)
+}
+
+/// Whether `effects` change only what is the actor's own at the thing: its links, where it stands, and what it holds,
+/// given back to the thing or removed.
+fn own_ends_only(effects: &[form_runner::Effect]) -> bool {
+    use form_runner::Effect as E;
+    effects.iter().all(|e| {
+        matches!(
+            e,
+            E::Link { next: None, .. }
+                | E::Unlink { all: false, .. }
+                | E::Here
+                | E::RemoveHeld { .. }
+                | E::TransferHeld { .. }
+        )
+    })
 }
 
 /// A leave's rise that waits because every exit spot of its standing place is taken (#7472): the leave is taken at once
@@ -3169,12 +3175,17 @@ impl Forms {
                 .iter()
                 .any(|e| matches!(e, form_runner::Effect::Here))
                 || (ends_role && steps.iter().all(|s| matches!(s, Step::Rise))));
-        let leaves = hands_out
-            && (ends_role
-                || w.places
-                    .as_ref()
-                    .and_then(|p| p.slots.held_place(body))
-                    .is_some_and(|p| p.thing == node));
+        // So is one of a role with no place at all (#12207: a toast's guest, who stands), which has no step: it takes the
+        // role down and gives back what it was lent. Whoever is on the way there asks again as its own act lands.
+        let gives_back =
+            long.is_none() && steps.is_empty() && noted.leave && own_ends_only(&effects);
+        let leaves = gives_back
+            || hands_out
+                && (ends_role
+                    || w.places
+                        .as_ref()
+                        .and_then(|p| p.slots.held_place(body))
+                        .is_some_and(|p| p.thing == node));
         // A leave of a place alone (#7485): one that writes no link holds the actor by nothing but the place it hands
         // it out of. Asked by a body that holds no place of the thing, it has nothing to leave, and is refused by name
         // before it writes anything else (a door it opens on its way). A leave that also unlinks a role is its role's.

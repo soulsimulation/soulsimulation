@@ -9,7 +9,7 @@
   "loose": { "ever": true },
   "state": {
     "raised": { "n": 28, "type": "bool", "default": false, "audience": { "rule": "everyone" } },
-    "glasses": { "n": 29, "type": "int", "unit": "count", "default": 30, "min": 0, "max": 30, "audience": { "rule": "everyone" } }
+    "glasses": { "n": 29, "type": "int", "unit": "count", "default": 30, "min": 0, "max": 100, "audience": { "rule": "everyone" } }
   },
   "links": {
     "mic": { "n": 4, "from": "thing", "most": 1, "audience": { "rule": "everyone" } }

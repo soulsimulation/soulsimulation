@@ -24,6 +24,14 @@ const MEAL: One = One {
     ],
 };
 
+/// Eden's toast, whose guests are walked to the tray and stand round it, each with a glass off it: it has no places.
+const TOAST: One = One {
+    entry: include_str!("../../../../../content/kinds/celebration/toast.json"),
+    kind: "eden:toast",
+    swaps: &[],
+    places: &[],
+};
+
 /// The counter's count, and what it is built with.
 const LEFT: u64 = 28;
 const FULL: i64 = 6;
@@ -43,7 +51,7 @@ fn counter(left: i64) -> One {
 /// The counter, its `sit` with or without its need of one that is left.
 fn counter_that_asks(left: i64, asks: bool) -> One {
     let need = match asks {
-        true => r#"{ "need": "state", "field": "left", "at_least": 1, "says": "none_left" }, "#,
+        true => r#"{ "need": "state", "field": "ladles", "at_least": 1, "says": "none_left" }, "#,
         false => "",
     };
     let each = |f: &dyn Fn(i64) -> String| (0..8).map(f).collect::<Vec<_>>().join(", ");
@@ -61,25 +69,30 @@ fn counter_that_asks(left: i64, asks: bool) -> One {
     });
     let entry = format!(
         r#"{{ "format": "souls-entry/1", "kind": "eden:counter", "owner": "thing",
-      "state": {{ "left": {{ "n": {LEFT}, "type": "int", "unit": "count", "default": {left}, "min": 0, "max": {FULL}, "audience": {{ "rule": "everyone" }} }} }},
+      "state": {{ "ladles": {{ "n": {LEFT}, "type": "int", "unit": "count", "default": {left}, "min": 0, "max": {FULL}, "audience": {{ "rule": "everyone" }} }} }},
       "points": {{ {points} }}, "slots": {{ {slots} }}, "geometry": {{ "bounds_mm": [5600, 900, 600] }},
       "links": {{ "in_round": {{ "n": 1, "from": "body", "most": 20, "audience": {{ "rule": "everyone" }} }} }},
       "roles": {{ "in_round": {{ "need": "optional", "open": true, "places": {{ "in": "here", "within_mm": 2000 }} }} }},
       "forms": {{ "join": {{ "who": "anyone", "starts": "act", "needs": [{need}{{ "need": "hand", "free": true }}], "steps": [],
         "effects": [
           {{ "change": "link", "link": "in_round", "from": "actor", "event": "joined" }},
-          {{ "change": "set", "field": "left", "by": -1, "event": "handed_out" }},
+          {{ "change": "set", "field": "ladles", "by": -1, "event": "handed_out" }},
           {{ "change": "create", "kind": "eden:ladle", "into": "actor_hand", "event": "handed_out" }}] }},
+        "leave": {{ "who": {{ "link": "in_round" }}, "starts": "act", "needs": [], "steps": [],
+        "effects": [
+          {{ "change": "unlink", "link": "in_round", "from": "actor", "event": "left_the_round" }},
+          {{ "change": "transfer", "field": "ladles", "from": {{ "held": "eden:ladle" }}, "into": "this", "amount": "room", "event": "gave_back" }},
+          {{ "change": "remove", "what": {{ "held": "eden:ladle" }}, "event": "gave_back" }}] }},
         "sit": {{ "who": "anyone", "starts": "act",
         "takes": {{ "seat": {{ "type": "slot", "select": {{ "of": "free_slots", "in": "this", "anchor": "me", "order": "nearest", "rank": 1 }} }} }},
         "needs": [{need}{{ "need": "slot_free", "slot": {{ "arg": "seat" }} }}],
         "steps": [{{ "step": "walk_to", "point": {{ "arg": "seat" }} }}, {{ "step": "sit", "slot": {{ "arg": "seat" }} }}],
         "effects": [
           {{ "change": "reparent", "what": "actor", "into": {{ "arg": "seat" }}, "event": "sat_down" }},
-          {{ "change": "set", "field": "left", "by": -1, "event": "handed_out" }},
+          {{ "change": "set", "field": "ladles", "by": -1, "event": "handed_out" }},
           {{ "change": "create", "kind": "eden:ladle", "into": "actor_hand", "event": "handed_out" }}] }},
         "fill": {{ "who": "anyone", "starts": "act", "needs": [], "steps": [],
-          "effects": [{{ "change": "set", "field": "left", "by": 3, "event": "filled" }}] }} }},
+          "effects": [{{ "change": "set", "field": "ladles", "by": 3, "event": "filled" }}] }} }},
       "text": {{ "none_left": "none is left to hand out" }} }}"#
     );
     let places: Vec<_> = (0..8)
@@ -285,4 +298,42 @@ fn i12207_where_the_count_is_not_asked_one_joins_at_a_time() {
     assert!(no[0].starts_with("thing-reserved"), "{no:?}");
     assert_eq!(holds(&r, 0) + holds(&r, 1), 1, "one thing made");
     g.world.stop();
+}
+
+/// One leaves the round while another is on its way to it: the leave is done at once, and what the leaver held is back in
+/// the count before the walker is there, who still gets its own.
+fn one_leaves_while_another_walks_up(one: One, [join, leave]: [&str; 2], lent: &str, link: &str) {
+    let mut g = Game::with_one(one, vec![before(3, 2), before(4, 9)]);
+    let (first, r) = at_once(&mut g, 0..1, join);
+    assert!(first[0].is_ok() && held_of(&r, 0, lent) == 1, "{first:?}");
+    let walker = g.sent_to(1, join, Some(band()), BTreeMap::new(), 20);
+    let sent = vec![(0, leave, Some(band()), BTreeMap::new())];
+    let (said, r) = (g.all_said(sent, 10), g.now());
+    println!("#12207 {leave} while another walks up: {said:?}");
+    assert!(said.len() == 1 && said[0].is_ok(), "out at once: {said:?}");
+    let is_in = |r: &Replica, k: usize| link_of(r, band(), link, member(k)).is_some();
+    assert!(
+        !is_in(&r, 0) && held_of(&r, 0, lent) == 0,
+        "and holds nothing"
+    );
+    assert!(
+        walker().is_empty() && !is_in(&r, 1),
+        "the other still walks"
+    );
+    g.all_said(Vec::new(), 500);
+    let r = g.now();
+    assert!(
+        is_in(&r, 1) && held_of(&r, 1, lent) == 1,
+        "and gets its own"
+    );
+    g.world.stop();
+}
+
+/// #12207: a leave is always accepted, also of a role with no place: from a counter's round, and from Eden's toast.
+#[test]
+fn i12207_one_leaves_while_another_is_on_its_way_to_the_count() {
+    let verbs = ["test:join", "test:leave"];
+    one_leaves_while_another_walks_up(counter(2), verbs, "eden:ladle", "in_round");
+    let verbs = ["test:join_guest", "test:leave_guest"];
+    one_leaves_while_another_walks_up(TOAST, verbs, "eden:glass", ":guest");
 }

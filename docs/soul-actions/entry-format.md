@@ -2156,7 +2156,10 @@ hand, with a `keep_pending` timer that fills the count again (#10388: the meal's
 place in a queue), when its own `state` need says `at_least` what it takes: its needs are asked again in the tick it
 takes, so of two at the last one, one gets it and the other is told. Without that need, or in a form that begins with a
 rise, it holds the whole thing. An act that takes no place and only joins (links its actor) may take from a count in the
-same way (#12207: a guest at a toast and its glass), so several who are asked at once walk up together. By decision, a
+same way (#12207: a guest at a toast and its glass), so several who are asked at once walk up together. Its leave has no
+steps, takes the role down and gives back or removes what it was lent (`transfer` and `remove` of `{"held": ...}`): that
+holds nothing and waits for nobody, also while others walk up. Give the count a `max` above its `default`, so that there
+is room for what comes back after the timer has filled it. By decision, a
 counted stock taken from so no longer keeps the whole thing for who is on the way to it. The way out for the rest: let
 the act only seat the Soul, and make the change in an act of its own, offered to whoever sits there (the card table's
 `sit_in`, then `draw_a_hand`).
