@@ -4,7 +4,7 @@
 import type { CarriedParts } from './take-parts.ts';
 import type { CreatorKinds } from './creator-kinds.ts';
 import type { EdgeLog, LayerLike, WorldDiff, WorldState } from './world-state.ts';
-import { setHandStep } from './hand-step.ts';
+import { setFirstStep, setHandStep } from './hand-step.ts';
 import { TICK_US } from './tick.ts';
 
 /** The tick the bodies are drawn at when the picture is at `tick`: the same, but a picture that stands at the end of the
@@ -27,11 +27,12 @@ export function handsNow(parts: CarriedParts, world: WorldState, kinds: CreatorK
 /** Puts the page's pieces together (use-v2-souls.ts, and hands-in-order.test.ts as the page does): a thing taken or set down
  *  changes on the picture's own frame, each change in its turn, and one that leaves the world stays until its last is drawn.
  *  Gives the 200 ms timer's step: the moving frames where the page draws now (`at`, µs) go to the creator's kinds and the
- *  world's own things both, and what each then changes into the one log of diffs. `setHandStep(null)` ends it. */
+ *  world's own things both, and what each then changes into the one log of diffs. `setHandStep(null)` and `setFirstStep(null)` end it. */
 export function wireHands(parts: CarriedParts, world: WorldState, kinds: CreatorKinds, edges: EdgeLog, chunks: () => Parameters<typeof bodiesTick>[0]) {
   world.keeps = kinds.keeps = (id) => parts.keeps(id);
   world.removing = (id, after) => edges.removes(id, after); // #8874: a thing's kept copy goes once no removal in the log can apply
   setHandStep((layer, tick, again) => handsNow(parts, world, kinds, layer, bodiesTick(chunks(), tick), again));
+  setFirstStep((layer) => kinds.next(layer, Date.now()));
   return (layer: LayerLike | undefined, at: number, now: number, said: readonly unknown[], plans: boolean): readonly unknown[] => {
     const moving = parts.frames(at);
     kinds.borne = world.frames(moving);
