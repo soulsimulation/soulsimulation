@@ -11,7 +11,6 @@
 // narrowing to views with a Soul near stays the director's, WorldDirector.drawLandmark). An aerial's id is
 // `area:<cell>` (the 30 m cell holding the cluster's middle), so the memory of #6507 tells areas apart and an area's
 // view keeps its id while its Souls mill about. Pure logic over plain data; its own lazy chunk (WorldBroadcast loads it).
-import { BROADCAST_HORIZON_LIFT } from '../broadcast-horizon.ts';
 import { makeMove, type MoveType, type TourView } from '../WorldTour.ts';
 import { entityArrivalPose } from '../entity-arrival.ts';
 import { cellOf, peopled, placeBox, settle, type Box, type Settlement } from './places.ts';
@@ -44,8 +43,8 @@ export type ViewsIn = {
 
 export const BUILT_MIN = 2, BUILT_MOST = 3, BUILT_CELL = 12;
 export const AREA_CELL = 30, AREA_MIN = 3, AERIAL_LOW = 20, AERIAL_HIGH = 60, AERIAL_DOWN = 40, SUN_CLEAR = 25, PERSON = 1.75;
-/** #12060: small bodies (up to SMALL m, floating heads) are looked down at less steeply, or only their crowns show. */
-const SMALL = 1, SMALL_DOWN = 25, HEAD = 1.45;
+/** #12060: small bodies (up to SMALL m, floating heads) are looked at from SMALL_UP of the height, 25 degrees down and not 40, or only their crowns show. */
+const SMALL = 1, SMALL_UP = .56;
 /** Between these daylights the light is low: a view with the sun to its side is chosen (golden skylines). */
 export const LOW_LIGHT: readonly [number, number] = [.2, .5];
 const DEG = Math.PI / 180, DIRS = 16;
@@ -117,23 +116,23 @@ export function most(cl: Cluster, bodies: readonly { p: readonly number[] }[], f
  *  lens; with the light low, the side with the sun across the view. Null when no side keeps the sun out. `tall`: how high
  *  its tallest body is: around small ones there is less room, and the eye stands lower and nearer (#12060). */
 export function aerial(cl: Cluster, daylight: number | null, sun: readonly number[] | null, backdrop?: Backdrop | null, tall = PERSON): FoundView | null {
-  const size = Math.min(1, tall / PERSON), small = tall <= SMALL, up = Math.min(AERIAL_HIGH, Math.max(AERIAL_LOW * size, 1.5 * (cl.r + 3 * (small ? size : 1)))), flat = up / Math.tan(AERIAL_DOWN * DEG);
+  const size = Math.min(1, tall / PERSON), small = tall <= SMALL, up = Math.min(AERIAL_HIGH, Math.max(AERIAL_LOW * size, 1.5 * (cl.r + (small ? 1 : 3)))), flat = up / Math.tan(AERIAL_DOWN * DEG);
   // (as far away on the ground, lower: nearer to them, and still all of them in the picture)
-  const h = small ? flat * Math.tan(SMALL_DOWN * DEG) : up;
-  // (what it looks at: for small ones a point before their middle, so that the nearest and the farthest are equally far from the
-  //  middle of the picture; HEAD: how high they float; Broadcast shows a look down flatter by its lift, broadcast-horizon.ts)
-  const over = h + 1 - HEAD, before = small ? flat - h / Math.tan(Math.min(60 * DEG, (Math.atan2(over, Math.max(.1, flat - cl.r)) + Math.atan2(over, flat + cl.r)) / 2 / (1 - BROADCAST_HORIZON_LIFT))) : 0;
+  const h = small ? up * SMALL_UP : up;
+  // (what it looks at: for small ones a point before their middle, so that on screen, where Broadcast looks less steeply down
+  //  (broadcast-horizon.ts), the nearest and the farthest are about equally far from the middle of the picture)
+  const before = small ? cl.r * .65 : 0;
   const low = daylight !== null && daylight >= LOW_LIGHT[0] && daylight < LOW_LIGHT[1], rose = [0, 0, 0];
   let best: FoundView | null = null, bestScore = -Infinity;
   for (let d = 0; d < DIRS; d++) {
     // from the south-west first (the arrival's side), then round: ties keep the earlier
-    const bearing = Math.atan2(1.1, -.9) + (d * 2 * Math.PI) / DIRS, ex = cl.c[0] + Math.cos(bearing) * flat, ez = cl.c[2] + Math.sin(bearing) * flat;
-    const target: [number, number, number] = [cl.c[0] + Math.cos(bearing) * before, cl.c[1] + 1, cl.c[2] + Math.sin(bearing) * before];
+    const bearing = Math.atan2(1.1, -.9) + (d * 2 * Math.PI) / DIRS, x = Math.cos(bearing), z = Math.sin(bearing), ex = cl.c[0] + x * flat, ez = cl.c[2] + z * flat;
+    const target: [number, number, number] = [cl.c[0] + x * before, cl.c[1] + 1, cl.c[2] + z * before];
     const view: FoundView = { id: `area:${cl.cell}`, label: `Where ${cl.n} Souls are`, p: [ex, target[1] + h, ez], target, kind: 'area', rank: 1, whole: true };
     if (!sunClear(view, sun)) continue;
     let score = 0;
     if (backdrop?.(cl.c[0], cl.c[2], bearing, rose)) score += Math.min(1, rose[1] / 100) - Math.min(1, rose[2] / 30);
-    if (low) score += sideLight(target[0] - ex, target[2] - ez, sun);
+    if (low) score += sideLight(x, z, sun);
     if (score > bestScore + 1e-9) { bestScore = score; best = view; }
   }
   return best;
