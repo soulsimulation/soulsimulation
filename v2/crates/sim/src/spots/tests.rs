@@ -1601,10 +1601,10 @@ impl Ground for Full {
         let wall = |x: i64, z: i64, hx: i64, hz: i64| box_ring(hx, hz).map(|p| [p.x + x, p.z + z]);
         vec![
             wall(2_000_000, 0, 100_000, 1_000_000),
-            wall(0, IN[1] + 100_000, IN[0], 50_000),
-            wall(0, -IN[1] - 100_000, IN[0], 50_000),
-            wall(IN[0] + 100_000, 0, 50_000, IN[1]),
-            wall(-IN[0] - 100_000, 0, 50_000, IN[1]),
+            wall(0, IN[1] + 50_000, IN[0], 50_000),
+            wall(0, -IN[1] - 50_000, IN[0], 50_000),
+            wall(IN[0] + 50_000, 0, 50_000, IN[1]),
+            wall(-IN[0] - 50_000, 0, 50_000, IN[1]),
         ]
     }
     fn room(&self, _: Id, p: Vec3) -> Option<Id> {
