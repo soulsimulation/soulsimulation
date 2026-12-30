@@ -2,7 +2,8 @@
 //! place while it walks up, on a served world (lockstep, 50 ms a tick). The count is asked again as its walk ends and in
 //! the tick it takes: nobody is kept from the thing by one still on its way, and nobody takes one that is not there. At
 //! the shared meal (content's own) the diners sit down while the cook walks to its place and ladle; at a counter of eight
-//! seats that hands each who sits down one thing, six come at once.
+//! seats that hands each who sits down one thing, six come at once. #12207: so do those who take no place there but join
+//! something, and get one of a count with it.
 //! `cargo test -p worldd --test acts from_a_count -- --nocapture`.
 use super::table_leave::{Game, One, band, band_at, member};
 use super::*;
@@ -34,7 +35,7 @@ fn along(k: i64) -> i64 {
     k * APART - 2_450
 }
 
-/// The counter: eight seats in a row, and `left` things to hand out, one to each who sits down.
+/// The counter: eight seats in a row, and `left` things to hand out, one to each who sits down or joins the round before it.
 fn counter(left: i64) -> One {
     counter_that_asks(left, true)
 }
@@ -62,7 +63,14 @@ fn counter_that_asks(left: i64, asks: bool) -> One {
         r#"{{ "format": "souls-entry/1", "kind": "eden:counter", "owner": "thing",
       "state": {{ "left": {{ "n": {LEFT}, "type": "int", "unit": "count", "default": {left}, "min": 0, "max": {FULL}, "audience": {{ "rule": "everyone" }} }} }},
       "points": {{ {points} }}, "slots": {{ {slots} }}, "geometry": {{ "bounds_mm": [5600, 900, 600] }},
-      "forms": {{ "sit": {{ "who": "anyone", "starts": "act",
+      "links": {{ "in_round": {{ "n": 1, "from": "body", "most": 20, "audience": {{ "rule": "everyone" }} }} }},
+      "roles": {{ "in_round": {{ "need": "optional", "open": true, "places": {{ "in": "here", "within_mm": 2000 }} }} }},
+      "forms": {{ "join": {{ "who": "anyone", "starts": "act", "needs": [{need}{{ "need": "hand", "free": true }}], "steps": [],
+        "effects": [
+          {{ "change": "link", "link": "in_round", "from": "actor", "event": "joined" }},
+          {{ "change": "set", "field": "left", "by": -1, "event": "handed_out" }},
+          {{ "change": "create", "kind": "eden:ladle", "into": "actor_hand", "event": "handed_out" }}] }},
+        "sit": {{ "who": "anyone", "starts": "act",
         "takes": {{ "seat": {{ "type": "slot", "select": {{ "of": "free_slots", "in": "this", "anchor": "me", "order": "nearest", "rank": 1 }} }} }},
         "needs": [{need}{{ "need": "slot_free", "slot": {{ "arg": "seat" }} }}],
         "steps": [{{ "step": "walk_to", "point": {{ "arg": "seat" }} }}, {{ "step": "sit", "slot": {{ "arg": "seat" }} }}],
@@ -247,4 +255,34 @@ fn one_is_told(a: &[Said], ok: usize) -> String {
     assert_eq!(no.len(), 1, "{a:?}");
     assert!(no[0].contains("none is left to hand out; next: "), "{no:?}");
     no[0].clone()
+}
+
+/// #12207: seven join the round in one tick, from 6 m off, and there are six to hand out: nobody's way there keeps another
+/// from joining, six are in it with one each, and the seventh is told why, is not in it and holds nothing.
+#[test]
+fn i12207_of_seven_who_join_at_once_six_get_one_of_six_and_the_seventh_is_told() {
+    let mut g = Game::with_one(counter(6), (0..7).map(|k| before(k, 6)).collect());
+    let (a, r) = at_once(&mut g, 0..7, "test:join");
+    one_is_told(&a, 6);
+    let is_in = |k: usize| link_of(&r, band(), "in_round", member(k)).is_some();
+    assert_eq!((0..7).filter(|k| is_in(*k)).count(), 6, "six in the round");
+    assert!(
+        (0..7).all(|k| is_in(k) == (holds(&r, k) == 1)),
+        "one thing in the hand of each who is in it"
+    );
+    assert_eq!(left(&r), Some(Value::Uint(0)), "and none left");
+    g.world.stop();
+}
+
+/// The same where the act asks nothing of the count: nobody could be told that none is left, so one goes at a time.
+#[test]
+fn i12207_where_the_count_is_not_asked_one_joins_at_a_time() {
+    let one = counter_that_asks(1, false);
+    let mut g = Game::with_one(one, vec![before(0, 6), before(7, 6)]);
+    let (a, r) = at_once(&mut g, 0..2, "test:join");
+    assert_eq!(a.iter().filter(|x| x.is_ok()).count(), 1, "{a:?}");
+    let no: Vec<_> = a.iter().filter_map(|x| x.as_ref().err()).collect();
+    assert!(no[0].starts_with("thing-reserved"), "{no:?}");
+    assert_eq!(holds(&r, 0) + holds(&r, 1), 1, "one thing made");
+    g.world.stop();
 }
