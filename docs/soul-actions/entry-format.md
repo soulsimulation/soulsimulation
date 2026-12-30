@@ -1211,9 +1211,10 @@ what they do there, the entry says with `contact` points that have a word `plays
   stands and 500 mm over the slot of one who sits. A point nobody gets to from a `stand` point or a `sit` slot is refused, and so
   is `plays` on a kind without `player` and `music`.
 - Whoever stands to play has to get to the `stand` point, or their hands miss: no arm makes up for 300 mm. It takes two things.
-  A body fits there: at least 375 mm from the thing's box, as the library's keyboard has (the harp: 400); nearer, the
-  world puts them on the next free place, often to one side. And a `move` follows right after the `walk_to`, at a point straight
-  before them (the harp's `touch`): the walk then ends within 50 mm of the point, without it within 300. Whoever sits is in the slot.
+  A body fits there: at least 375 mm from the thing's box, as the library's keyboard has (the harp: 400), and as far from
+  whatever else stands there; nearer, the world puts them on the next free place, to one side (with a bench 200 mm from the
+  harp's place: 200 mm, once 1000). And a `move` follows right after the `walk_to`, at a point straight before them (the
+  harp's `touch`): the walk then ends within 50 mm of the point, without it within 300. Whoever sits is in the slot.
 - A kind without `plays` is drawn as before. The page draws an instrument of its own in the hands only for a kind whose name has
   a word such as `guitar`; hide the one your shape draws meanwhile (`when`, as the library's guitar stool does), or use another name.
 
