@@ -2231,7 +2231,11 @@ fn a5774_a_present_pool_player_off_its_place_by_its_own_rise_leaves_the_game() {
     assert!(matches!(done, Some(Ok(_))), "playing: {done:?}");
     assert_eq!(seated, vec![(w2(), pool())]);
     assert_eq!(linked(&r, pool(), "player"), 1);
-    assert_eq!(cues(&r, w2()), (1, Some(Value::Uint(1))), "a cue in its hand");
+    assert_eq!(
+        cues(&r, w2()),
+        (1, Some(Value::Uint(1))),
+        "a cue in its hand"
+    );
 
     let rise = intent_bytes(w2(), 2, "eden:rise", None, BTreeMap::new());
     let (done, t, seated) = run_to(&world, t + 300, Some((t + 1, rise)));
