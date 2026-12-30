@@ -146,12 +146,12 @@
         },
         {
           "step": "move",
-          "move": "slide",
+          "move": "look",
           "at": "shelves"
         },
         {
           "step": "move",
-          "move": "look",
+          "move": "slide",
           "at": "shelves"
         },
         {

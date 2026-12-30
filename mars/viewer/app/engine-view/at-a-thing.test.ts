@@ -70,3 +70,27 @@ test('who watches the stars has the arms beside the body or under the head, neve
     for (const p of [...hands, ...arms]) assert.ok(p.y < .3, `a hand or an elbow at ${p.y.toFixed(2)} m over the ground`);
   }
 });
+
+test('a book comes out of its place in the hand and goes back in it, and nothing is there in one picture', async () => {
+  setHumanGround(() => 0);
+  const views = new HumanViews(); views.setTemplates([await template()]);
+  const hand = (from: number, brings?: [number, number]) => ({hand: 'right' as const, start: from * 1e6, contact: (from + .4) * 1e6, second: (from + 1) * 1e6, end: (from + 1.4) * 1e6, at: [.75, 1.1, 0] as [number, number, number], ...(brings ? {brings: brings.map((t) => t * 1e6)} : {})});
+  // the hand goes to the shelf at 100 s and leaves it at 101 s, what it does from then on goes on until the hand goes there again at 110 s, home by 111.4 s
+  const draw = (t: number, does: string) => {
+    const own = does === 'read', from = own ? 101 : 101.4, out = hand(100, own ? [101, 101.4] : undefined), back = hand(110, own ? [110, 110.4] : undefined);
+    const [activity, since, prevActivity, ran] = t < 100 ? ['idle', 80] as const : t < from ? ['operate', 100, 'idle', 20] as const : t < 110 ? [does, from, 'operate', from - 100] as const : t < 111.4 ? ['operate', 110, does, 110 - from] as const : ['idle', 111.4, 'operate', 1.4] as const;
+    const formPress = t < 100 ? undefined : t < 102.2 ? [{...out, current: t < from}] : t < 110 ? undefined : t < 112.2 ? [{...back, current: true}] : undefined;
+    views.setFrame([{id: 'one', p: [0, 0, 0], yaw: 0, walk: 0, walkDist: 0, activity, activityAge: t - since, heldEntries: {observedAt: 0, entries: []}, ...(prevActivity ? {prevActivity, prevActivityDuration: ran} : {}), ...(formPress ? {formPress} : {})} as unknown as SampledHuman], t); views.render(1);
+    const body = views.bodyObject('one')!, prop = body.children.find((o) => o.visible && o.name === 'activity prop: book') ?? null;
+    return {skin: views.meshPoints('one', 1).map((p) => p.p), book: prop && new THREE.Vector3().setFromMatrixPosition(prop.matrixWorld), palm: views.bones('one').one.arms.find((a) => a.side === 'right')!.palm as [number, number, number]};
+  };
+  const moved = (a: number[][], b: number[][]) => Math.max(...a.map((p, i) => Math.hypot(...p.map((x, j) => x - b[i][j]))));
+  for (const does of ['read', 'idle', 'look']) for (const t of [100, 101, 101.4, 110, 111.4]) {
+    const step = moved(draw(t - 1e-6, does).skin, draw(t + 1e-6, does).skin); assert.ok(step < .02, `${does}: at ${t} s the body moves ${step.toFixed(3)} m at once`);
+    let was = draw(t - 1 / 30, does); for (let k = 0; k <= 30; k++) { const now = draw(t + k / 30, does), far = moved(was.skin, now.skin); was = now; assert.ok(far < .25, `${does}: ${(t + k / 30).toFixed(2)} s: ${far.toFixed(3)} m in one picture`); }
+  }
+  assert.equal(draw(100.9, 'read').book, null, 'none before the hand leaves the shelf'); assert.equal(draw(110.5, 'read').book, null, 'none once it is back in');
+  for (const t of [101.001, 110.399]) { const {book, palm} = draw(t, 'read'); assert.ok(book && book.distanceTo(new THREE.Vector3(...palm)) < .12, `at ${t} s the book is in the hand at the shelf`); assert.ok(book!.x > .4 && Math.abs(book!.y - 1.1) < .25, `at ${t} s it is where the shelf is: ${book!.toArray()}`); }
+  let was: THREE.Vector3 | null = null;
+  for (let t = 101.001; t < 110.399; t += t > 101.6 && t < 109.9 ? .5 : 1 / 60) { const {book} = draw(t, 'read'); assert.ok(book && book.y > .85, `${t.toFixed(2)} s: the book is ${book?.y.toFixed(2)} m up`); assert.ok(!was || book!.distanceTo(was) < .1, `${t.toFixed(2)} s: the book goes ${was && book!.distanceTo(was).toFixed(3)} m in one picture`); was = book; }
+});

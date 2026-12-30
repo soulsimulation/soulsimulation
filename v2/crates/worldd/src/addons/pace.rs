@@ -25,7 +25,7 @@ pub const STEPS_MOST: u64 = 20_000;
 /// The gaits as a rule is told them, from 1.
 const GAITS: [gaits::Gait; 3] = [gaits::WALK, gaits::JOG, gaits::RUN];
 /// The weathers as a test beside a rule names them, in the order of their numbers ([`sim::daylight::place_of`]).
-const WEATHERS: [&str; 6] = ["clear", "cloudy", "rain", "wind", "fog", "storm"];
+const WEATHERS: [&str; 7] = ["clear", "cloudy", "rain", "wind", "fog", "storm", "snow"];
 
 /// What a rule is told of a walk that starts, in whole numbers. A world without a time of its own (no sky) has 0 for the
 /// day's, the minute's and the weather's.
@@ -39,7 +39,7 @@ pub struct Asked {
     pub date: [i64; 3],
     /// The minutes since local midnight, 0 to 1439.
     pub minute: i64,
-    /// The weather now: 0 clear, 1 cloudy, 2 rain, 3 wind, 4 fog, 5 storm.
+    /// The weather now: 0 clear, 1 cloudy, 2 rain, 3 wind, 4 fog, 5 storm, 6 snow.
     pub weather: i64,
     /// Where the body stands, mm along the world's x, y (up) and z.
     pub at: [i64; 3],
