@@ -65,3 +65,10 @@ test('#11193: a tour that comes back with under 6 s left begins its next move at
     tour.pose(end - left, ctx); return tour.current !== first; };
   assert.equal(comesBack(5.5, 4), true); assert.equal(comesBack(6.5, 4), false); assert.equal(comesBack(5.5, .5), false);
 });
+
+test('no close look at a thing so wide that the look would end over its roof; at a small one, and where nobody said how wide, as before', () => {
+  const at = (more: Partial<TourView>): TourView[] => ['a', 'b'].map((id, k) => ({ id, label: 'Built place', p: [k * 90 + 14, 7.3, 12], target: [k * 90, 2.4, 0], ...more }));
+  const close = (views: TourView[]) => { let n = 0; for (let seed = 1; seed <= 4; seed++) { const tour = new WorldTour(views, seed); let move = tour.current; for (let t = 0; t < 600; t++) { tour.pose(t, { daylight: .9 }); if (tour.current !== move) { move = tour.current; if (move!.type === 'detail') n++; } } } return n; };
+  const today = close(at({})); assert.ok(today > 10, `${today}`); assert.equal(close(at({ reach: 3.6 })), today); assert.equal(close(at({ reach: 7 })), 0);
+  assert.ok(close(at({ dull: true })) > 10); assert.equal(close(at({ dull: true, reach: 7 })), 0, 'nor of one with little in it');
+});

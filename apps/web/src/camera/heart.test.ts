@@ -144,6 +144,7 @@ test('#12120: where Souls live in the smaller of two settlements, every view is 
   const town = village(-400, 0, 6), camp = village(300, 40, 4), souls = [[260, 0], [420, 60]] as const, i = { stands: [...town, ...camp], souls }, views = atHome(i)!;
   assert.ok(views.length >= 4, `${views.length} views`);
   for (const v of views) { assert.ok(Math.hypot(v.target[0] - 300, v.target[2] - 40) < 80 && v.p[0] > 200, `${v.id} looks at ${v.target}`); assert.ok(camp.every(s => Math.hypot(s.x - v.p[0], s.z - v.p[2]) > 5 || v.p[1] > s.y1), v.id); }
+  for (const v of views) assert.ok(v.id === 'home:heart' ? v.reach === undefined : Math.abs(v.reach! - Math.hypot(5, 5)) < 1e-9, `${v.id} says how far its house reaches: ${v.reach}`);
   assert.equal(new Set(views.map(v => v.id)).size, views.length); assert.deepEqual(atHome({ ...i, stands: [...i.stands].reverse() }), views, 'in whatever order its things come');
   const side = (v: { p: readonly number[]; target: readonly number[] }) => Math.atan2(v.p[2] - v.target[2], v.p[0] - v.target[0]) * 180 / Math.PI, open = heartView({ ...i, ground: flat, aspect: 16 / 9 })!, other = views.find(v => v.id === 'home:heart')!;
   assert.ok(Math.abs((side(other) - side(open) + 540) % 360 - 180) >= 70, 'another side');
