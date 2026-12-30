@@ -28,6 +28,17 @@
       "audience": {
         "rule": "everyone"
       }
+    },
+    "guitars": {
+      "n": 30,
+      "type": "int",
+      "unit": "count",
+      "default": 2,
+      "min": 0,
+      "max": 2,
+      "audience": {
+        "rule": "everyone"
+      }
     }
   },
   "links": {
@@ -91,6 +102,23 @@
         0
       ],
       "yaw_mdeg": 0
+    },
+    "guitars": {
+      "role": "contact",
+      "at_mm": [
+        220,
+        700,
+        430
+      ]
+    },
+    "by_the_guitars": {
+      "role": "stand",
+      "at_mm": [
+        300,
+        0,
+        1000
+      ],
+      "yaw_mdeg": 180000
     }
   },
   "slots": {
@@ -341,6 +369,23 @@
           "link": "player",
           "from": "actor",
           "event": "left_the_band"
+        },
+        {
+          "change": "transfer",
+          "field": "guitars",
+          "from": {
+            "held": "eden:band_guitar"
+          },
+          "into": "this",
+          "amount": "room",
+          "event": "put_the_guitar_back"
+        },
+        {
+          "change": "remove",
+          "what": {
+            "held": "eden:band_guitar"
+          },
+          "event": "put_the_guitar_back"
         }
       ]
     },
@@ -451,6 +496,87 @@
           "what": "actor",
           "into": "here",
           "event": "stood_up"
+        }
+      ]
+    },
+    "take_a_guitar": {
+      "who": {
+        "link": "player"
+      },
+      "starts": "act",
+      "needs": [
+        {
+          "need": "hand",
+          "empty": true,
+          "says": "hands_empty_for_the_guitar"
+        },
+        {
+          "need": "state",
+          "field": "guitars",
+          "at_least": 1,
+          "says": "no_guitar_left"
+        }
+      ],
+      "steps": [
+        {
+          "step": "move",
+          "move": "press",
+          "at": "guitars"
+        }
+      ],
+      "effects": [
+        {
+          "change": "set",
+          "field": "guitars",
+          "by": -1,
+          "event": "took_a_guitar"
+        },
+        {
+          "change": "create",
+          "kind": "eden:band_guitar",
+          "into": "actor_hand",
+          "event": "took_a_guitar"
+        }
+      ]
+    },
+    "give_back": {
+      "who": "anyone",
+      "starts": "act",
+      "needs": [
+        {
+          "need": "unlinked",
+          "link": "player",
+          "end": "actor",
+          "says": "leave_gives_it_back"
+        },
+        {
+          "need": "hand",
+          "holds": "eden:band_guitar"
+        }
+      ],
+      "steps": [
+        {
+          "step": "walk_to",
+          "point": "by_the_guitars"
+        }
+      ],
+      "effects": [
+        {
+          "change": "transfer",
+          "field": "guitars",
+          "from": {
+            "held": "eden:band_guitar"
+          },
+          "into": "this",
+          "amount": "room",
+          "event": "put_the_guitar_back"
+        },
+        {
+          "change": "remove",
+          "what": {
+            "held": "eden:band_guitar"
+          },
+          "event": "put_the_guitar_back"
         }
       ]
     },
@@ -594,7 +720,10 @@
       "round": 4,
       "palette": {
         "metal": "#2f3338",
-        "paper": "#f3efe2"
+        "paper": "#f3efe2",
+        "wood": "#c08a4a",
+        "neck": "#5a3a22",
+        "dark": "#1a1a1a"
       },
       "tags": [
         "music",
@@ -653,10 +782,229 @@
             4
           ],
           "tint": "paper"
+        },
+        {
+          "collide": false,
+          "kind": "box",
+          "at": [
+            220,
+            20,
+            360
+          ],
+          "size": [
+            520,
+            40,
+            60
+          ],
+          "tint": "metal"
+        },
+        {
+          "collide": false,
+          "kind": "box",
+          "at": [
+            220,
+            20,
+            500
+          ],
+          "size": [
+            520,
+            40,
+            60
+          ],
+          "tint": "metal"
+        },
+        {
+          "collide": false,
+          "kind": "box",
+          "at": [
+            220,
+            20,
+            430
+          ],
+          "size": [
+            40,
+            40,
+            200
+          ],
+          "tint": "metal"
+        },
+        {
+          "collide": false,
+          "kind": "cyl",
+          "at": [
+            130,
+            150,
+            360
+          ],
+          "r": 190,
+          "h": 90,
+          "pitch": 90000,
+          "tint": "wood",
+          "role": "shoot.1"
+        },
+        {
+          "collide": false,
+          "kind": "cyl",
+          "at": [
+            130,
+            390,
+            360
+          ],
+          "r": 145,
+          "h": 90,
+          "pitch": 90000,
+          "tint": "wood",
+          "role": "shoot.1"
+        },
+        {
+          "collide": false,
+          "kind": "cyl",
+          "at": [
+            130,
+            230,
+            407
+          ],
+          "r": 50,
+          "h": 10,
+          "pitch": 90000,
+          "tint": "dark",
+          "role": "shoot.1"
+        },
+        {
+          "collide": false,
+          "kind": "box",
+          "at": [
+            130,
+            770,
+            360
+          ],
+          "size": [
+            55,
+            480,
+            30
+          ],
+          "tint": "neck",
+          "role": "shoot.1"
+        },
+        {
+          "collide": false,
+          "kind": "box",
+          "at": [
+            130,
+            1050,
+            360
+          ],
+          "size": [
+            85,
+            160,
+            30
+          ],
+          "tint": "dark",
+          "role": "shoot.1"
+        },
+        {
+          "collide": false,
+          "kind": "cyl",
+          "at": [
+            310,
+            150,
+            500
+          ],
+          "r": 190,
+          "h": 90,
+          "pitch": 90000,
+          "tint": "wood",
+          "role": "shoot.2"
+        },
+        {
+          "collide": false,
+          "kind": "cyl",
+          "at": [
+            310,
+            390,
+            500
+          ],
+          "r": 145,
+          "h": 90,
+          "pitch": 90000,
+          "tint": "wood",
+          "role": "shoot.2"
+        },
+        {
+          "collide": false,
+          "kind": "cyl",
+          "at": [
+            310,
+            230,
+            547
+          ],
+          "r": 50,
+          "h": 10,
+          "pitch": 90000,
+          "tint": "dark",
+          "role": "shoot.2"
+        },
+        {
+          "collide": false,
+          "kind": "box",
+          "at": [
+            310,
+            770,
+            500
+          ],
+          "size": [
+            55,
+            480,
+            30
+          ],
+          "tint": "neck",
+          "role": "shoot.2"
+        },
+        {
+          "collide": false,
+          "kind": "box",
+          "at": [
+            310,
+            1050,
+            500
+          ],
+          "size": [
+            85,
+            160,
+            30
+          ],
+          "tint": "dark",
+          "role": "shoot.2"
         }
       ]
     },
     "table": [
+      {
+        "part": "shoot.1",
+        "field": "guitars",
+        "do": "show",
+        "range": [
+          0,
+          1
+        ],
+        "to": [
+          0,
+          1
+        ]
+      },
+      {
+        "part": "shoot.2",
+        "field": "guitars",
+        "do": "show",
+        "range": [
+          1,
+          2
+        ],
+        "to": [
+          0,
+          1
+        ]
+      },
       {
         "do": "sound",
         "sound": "tune",
@@ -690,13 +1038,16 @@
     "jam": "jam",
     "set_list": "set list",
     "howto_lead": "Take the stand, call a tune, count in; end the tune or give up the lead to go.",
-    "howto_play_along": "Join as a player: you are walked to a place at the stand and play from there. To play sitting at an instrument, join as a seated player. Leave the band to go.",
+    "howto_play_along": "Join as a player: you are walked to a place at the stand and play from there. With no instrument of your own, take a guitar from beside the stand. To play sitting at an instrument, join as a seated player. Leave the band to go: its guitar goes back.",
     "howto_play_from_a_seat": "Sit at an instrument, then join as a seated player: you stay where you are and play along. You may join first and sit down after. Leave the band to go.",
     "howto_listen": "Sit down near the band to listen; stop listening to go.",
     "end_the_tune_first": "end the tune first",
     "already_playing": "the band is playing already",
     "not_playing": "the band is not playing",
-    "call_a_tune_first": "call a tune first"
+    "call_a_tune_first": "call a tune first",
+    "hands_empty_for_the_guitar": "you hold something already: a guitar takes both hands",
+    "no_guitar_left": "both guitars are out: one is back when its player leaves",
+    "leave_gives_it_back": "you play: leave the band, and the guitar goes back with you"
   },
   "card": {
     "text": "card",

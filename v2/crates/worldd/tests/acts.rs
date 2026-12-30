@@ -142,6 +142,8 @@ fn kinds() -> Vec<(&'static str, String)> {
         "eden:spoon",
         // #12207: the glass a toast's members take with their role.
         "eden:glass",
+        // #12224: the guitar a band's player takes from beside the stand.
+        "eden:band_guitar",
     ]
     .iter()
     .enumerate()

@@ -138,15 +138,22 @@ enum More {
     Stored(One),
     /// Nothing, and each member is the body of a Soul of its own, which can leave the world ([`Game::of_souls`]).
     Souls,
+    /// #12224: one, and each member is the body of a Soul of its own ([`Game::with_one_of_souls`]).
+    OneOfSouls(One),
 }
 
 impl More {
     /// The one the test names, read as `test:circle`.
     fn one(self) -> Option<One> {
         match self {
-            More::One(one) | More::Two(one) => Some(one),
+            More::One(one) | More::Two(one) | More::OneOfSouls(one) => Some(one),
             _ => None,
         }
+    }
+
+    /// Whether each member is the body of a Soul of its own.
+    fn souls(self) -> bool {
+        matches!(self, More::Souls | More::OneOfSouls(_))
     }
 }
 
@@ -448,6 +455,9 @@ fn opened(
     // #12207: and what a toast's guests take with their role.
     const GLASS: &str = include_str!("../../../../../content/kinds/kitchen/glass.json");
     rules.push((fullname("eden:glass"), parse(GLASS).unwrap()));
+    // #12224: what a band's player takes from beside the stand.
+    const GUITAR: &str = include_str!("../../../../../content/kinds/music/band_guitar.json");
+    rules.push((fullname("eden:band_guitar"), parse(GUITAR).unwrap()));
     if locker {
         const SHUT: &str = r#"{ "format": "souls-entry/1", "kind": "test:locker", "owner": "thing",
                   "closed": { "audience": { "rule": "owner" }, "fields": [] },
@@ -611,7 +621,7 @@ fn opened(
         Ok(b)
     }));
     let mut trees = tree_rules();
-    if more == More::Souls {
+    if more.souls() {
         trees.souls.extend(souls);
         cfg.join = Some(answers::Join {
             entry: (ground(), table_at()),
@@ -627,9 +637,9 @@ fn opened(
         });
     }
     cfg.engine = Some((trees, Vec::new()));
-    // #9143: the stand's world takes a Soul whose client is away 1 s as gone, once a test tells it who is here (a world
-    // nobody tells takes nobody out).
-    if more == More::Stand {
+    // #9143: the stand's world, and that of one thing and its Souls, takes a Soul whose client is away 1 s as gone, once
+    // a test tells it who is here (a world nobody tells takes nobody out).
+    if matches!(more, More::Stand | More::OneOfSouls(_)) {
         cfg.gone_after = 1_000_000;
     }
     answers::start(
@@ -742,6 +752,22 @@ impl Game {
         Game::built(false, BTreeMap::new(), starts, Shut::Open, More::One(one))
     }
 
+    /// #12224: [`Game::with_one`], each member the body of a Soul of its own ([`soul`]): it can leave the world for good, and
+    /// its client can go away ([`Game::away`]).
+    pub(super) fn with_one_of_souls(one: One, starts: Vec<Vec3>) -> Game {
+        let more = More::OneOfSouls(one);
+        Game::built(false, BTreeMap::new(), starts, Shut::Open, more)
+    }
+
+    /// #12224: the world is told that every member's client is here but `k`'s, and run `ticks` on.
+    pub(super) fn away(&mut self, k: usize, ticks: i64) {
+        let rows = (0..self.starts.len()).map(|n| (self.actor(n), n != k));
+        let report = answers::Event::Presence(1, rows.collect(), true);
+        self.world.events.send(report).unwrap();
+        self.t += ticks;
+        let _ = ran(&self.world, self.t);
+    }
+
     /// #9211: [`Game::with_one`], and a thing ([`question_stand`]) in a closed container the players `owners` own.
     pub(super) fn with_one_shut(one: One, starts: Vec<Vec3>, owners: &'static [usize]) -> Game {
         let shut = Shut::StandIn(owners);
@@ -850,9 +876,9 @@ impl Game {
 
     /// Who acts for member `k`: its Soul, where it has one ([`Game::of_souls`]).
     fn actor(&self, k: usize) -> Id {
-        match self.more {
-            More::Souls => soul(k),
-            _ => member(k),
+        match self.more.souls() {
+            true => soul(k),
+            false => member(k),
         }
     }
 
@@ -933,7 +959,7 @@ impl Game {
         match more {
             More::Nothing | More::Shipped | More::Ballot | More::Souls => {}
             More::Table => built.push(create(second_table(), WHEEL, on, second_at())),
-            More::Band | More::Bed | More::One(_) => {
+            More::Band | More::Bed | More::One(_) | More::OneOfSouls(_) => {
                 built.push(create(band(), CIRCLE, on, band_at()));
             }
             More::Two(_) => {
@@ -955,7 +981,7 @@ impl Game {
         for (k, at) in starts.iter().enumerate() {
             built.push(create(member(k), WALKER, g, *at));
         }
-        if more == More::Souls {
+        if more.souls() {
             built.extend((0..starts.len()).map(|k| {
                 let body_of = Change::Link {
                     link: id(840 + k as u64),
