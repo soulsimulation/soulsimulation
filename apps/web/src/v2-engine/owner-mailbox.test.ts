@@ -83,6 +83,39 @@ test('the gateway\'s word that an edit of this page\'s creator was carried out g
   assert.deepEqual([heard, changes], [[101], 0]);
 });
 
+/** A box with `words` put for the Soul, taken by the mailbox as `id` and read by the agent. */
+const readBy = (box: InstanceType<typeof OwnerBox>, words: string, id: string) => {
+  box.put(GRANT, words);
+  box.text(JSON.stringify({ sent: { id } })); box.text(JSON.stringify({ mail: { id, state: 'read' } }));
+  return box.messages.at(-1)!;
+};
+const closed = (box: InstanceType<typeof OwnerBox>, id: string, state: string, reply?: unknown) => box.text(JSON.stringify({ close: { id, state, outcome: null, reply } }));
+
+test('C15: a close keeps its reply, done or failed; without one, or with a blank or non-string one, it has none; a long one is cut to 1000 characters', () => {
+  const box = new OwnerBox();
+  const [a, b, c, d, e, f] = ['a', 'b', 'c', 'd', 'e', 'f'].map((id) => readBy(box, `message ${id}`, id));
+  assert.equal(a.state, 'thinking');
+  closed(box, 'a', 'done', '  Fine, at the harbour.  '); closed(box, 'b', 'failed', 'I cannot fly.'); closed(box, 'c', 'done');
+  closed(box, 'd', 'done', '   '); closed(box, 'e', 'done', 42); closed(box, 'f', 'done', '😀'.repeat(1005));
+  assert.deepEqual([a, b, c, d, e].map((m) => [m.state, m.reply ?? null]), [['done', 'Fine, at the harbour.'], ['failed', 'I cannot fly.'], ['done', null], ['done', null], ['done', null]]);
+  assert.equal([...f.reply!].length, 1000);
+});
+
+test('#3781: an interim note is kept under its open message, which stays open until its close', () => {
+  const box = new OwnerBox(), note = (id: string, reply: string) => box.text(JSON.stringify({ note: { id, reply } }));
+  const m = readBy(box, 'tidy the shed', 'm1'), other = readBy(box, 'and wave', 'm2');
+  assert.ok(note('m1', '  on my way to the shed  '));
+  assert.deepEqual([m.state, m.notes, other.notes ?? null], ['thinking', ['on my way to the shed'], null]);
+  box.text(JSON.stringify({ doing: { seq: 4, verb: 'tidy', phase: 'accepted' } }));
+  note('m1', 'halfway'); note('m1', '   '); note('m9', 'nobody');
+  assert.deepEqual(m.notes, ['on my way to the shed', 'halfway']);
+  closed(box, 'm1', 'done');
+  note('m1', 'after the close');
+  assert.deepEqual([m.state, m.notes], ['done', ['on my way to the shed', 'halfway']]);
+  for (let k = 0; k < 7; k++) note('m2', `n${k}`);
+  assert.deepEqual(other.notes, ['n2', 'n3', 'n4', 'n5', 'n6'], 'the last five');
+});
+
 test('a failed close reads as "Could not do it"', () => {
   const box = new OwnerBox();
   box.put(GRANT, 'sit');
@@ -589,5 +622,60 @@ test('#8060: an early box socket whose view token is refused closes, and does no
     assert.equal(FakeWs.made.every((w) => w.readyState === 3), true, 'closed');
     s.start(); await settle();
     assert.equal(FakeWs.made.length <= 1, true, 'stopped: start opens nothing');
+  } finally { Object.assign(globalThis, { WebSocket: was }); }
+});
+
+test('V13b A1: the view token reaches no address, log or storage: it goes to the gateway in the sign-in frame alone', async () => {
+  const token = `view.${'t'.repeat(64)}`, seen: unknown[] = [], inits: RequestInit[] = [];
+  const post = (async (url: string, init: RequestInit) => { seen.push(url); inits.push(init); return new Response(JSON.stringify({ token, expires: Date.now() / 1000 + 120, owned: [{ grant: GRANT }] })); }) as typeof fetch;
+  const was = { WebSocket: globalThis.WebSocket, console: { ...console }, local: Object.getOwnPropertyDescriptor(globalThis, 'localStorage'), tab: Object.getOwnPropertyDescriptor(globalThis, 'sessionStorage') };
+  const store = { getItem: () => null, removeItem: () => {}, setItem: (...a: unknown[]) => void seen.push(a) };
+  for (const k of ['log', 'info', 'warn', 'error', 'debug'] as const) console[k] = (...a: unknown[]) => void seen.push(a);
+  for (const k of ['localStorage', 'sessionStorage']) Object.defineProperty(globalThis, k, { value: store, configurable: true, writable: true });
+  Object.assign(globalThis, { WebSocket: FakeWs }); FakeWs.made = [];
+  try {
+    const g = await viewToken({ directory: 'http://127.0.0.1:7100', gateway: 'ws://gw/v2/ws', session: { testName: 'Ada' } }, post, async () => null, null);
+    assert.deepEqual([inits[0].cache, inits[0].credentials, inits[0].referrerPolicy], ['no-store', 'omit', 'no-referrer']);
+    const s = new BoxSocket('ws://gw/v2/ws', g, async () => g);
+    const box = new V2OwnerMailbox(async (self) => { self.attach(new OwnerBox(), s, GRANT); });
+    await box.ready; await settle();
+    const ws = FakeWs.made[0];
+    ws.opened(); ws.said(new Map([[1, 2]])); await settle(); ws.said(new Map([[4, 'view.started']]));
+    void box.send('wave'); await settle();
+    ws.onmessage?.({ data: JSON.stringify({ sent: { id: 'm1' } }) }); await settle();
+    s.stop();
+    assert.deepEqual(ws.sent.slice(1), [new Map([[1, token]]), `put ${GRANT}\nwave`]);
+    assert.ok(!JSON.stringify([seen, ws.url]).includes(token));
+  } finally {
+    Object.assign(globalThis, { WebSocket: was.WebSocket }); Object.assign(console, was.console);
+    for (const [k, d] of [['localStorage', was.local], ['sessionStorage', was.tab]] as const) if (d) Object.defineProperty(globalThis, k, d); else delete (globalThis as Record<string, unknown>)[k];
+  }
+});
+
+test('V13b A3: a token near expiry is renewed on the open socket, with no new socket; a lapsed one is renewed before reconnecting', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 1_900_000_000_000 });
+  const was = globalThis.WebSocket;
+  Object.assign(globalThis, { WebSocket: FakeWs }); FakeWs.made = [];
+  // the module `cborg` is imported when the socket connects: some turns of the real loop, whose timers are stopped here
+  const turns = async () => { for (let i = 0; i < 20; i++) await new Promise((ok) => setImmediate(ok)); };
+  const signIns = (ws: FakeWs) => ws.sent.slice(1).map((m) => (m as Map<number, unknown>).get(1));
+  const signIn = async (ws: FakeWs) => { ws.opened(); ws.said(new Map([[1, 2]])); await turns(); ws.said(new Map([[4, 'view.started']])); };
+  let n = 0;
+  const renew = async () => ({ token: `renewed-${++n}`, expires: Date.now() / 1000 + 120 });
+  try {
+    const s = new BoxSocket('ws://gw', { token: 'first', expires: Date.now() / 1000 + 31 }, renew);
+    const opened: boolean[] = []; s.onOpen = (o) => opened.push(o);
+    s.start(); await turns();
+    await signIn(FakeWs.made[0]);
+    t.mock.timers.tick(1000); await turns(); // 30 s before it expires
+    assert.deepEqual(signIns(FakeWs.made[0]), ['first', 'renewed-1'], 'the fresh token is sent on the same socket');
+    assert.deepEqual([FakeWs.made.length, opened], [1, [true]], 'no second socket, and open throughout');
+    s.stop();
+    // the token has lapsed when the socket is opened: a fresh one is asked for first
+    const again = new BoxSocket('ws://gw', { token: 'lapsed', expires: Date.now() / 1000 - 1 }, renew);
+    again.start(); await turns();
+    await signIn(FakeWs.made[1]);
+    assert.deepEqual(signIns(FakeWs.made[1]), ['renewed-2']);
+    again.stop();
   } finally { Object.assign(globalThis, { WebSocket: was }); }
 });
