@@ -347,6 +347,45 @@ Its own carriers do not see it.
 
 No task needs a seventh idea: each is one of these with its own data (places, outline, speed, region, stops).
 
+## How holds work today
+
+Paths start in `v2/crates`. Creator edit claims play no role.
+
+* **Hand.** In `sim/src/slots/hands.rs`, `Holding::take`, `put` and `contact` transfer a thing
+  into or out of a body slot. A put or accepted give can free it. Another Soul cannot take it.
+  Leaving an activity or restarting leaves that parent and slot intact.
+* **Crew.** In `worldd/src/engine.rs`, `Engine::act_on` admits Take, Lift, Put and SetDown.
+  Naming a goal gives no grip. The carried load rides in the crew's slot. `holds_on` reads the
+  grips. `carrier_leaves` can release a spare side carrier. Losing a required carrier calls for
+  lowering. In `sim/src/activity/carry/mod.rs`, `Carry::set_down`, `release` and `lower` bring
+  the load to rest. A blocked landing can keep it held and Leave pending.
+* **Raised but unseated.** In `worldd/src/engine/raise.rs`, `raise_busy` can park a part
+  standing in its crew's grip when seating stalls. `member_part` in `worldd/src/steps.rs`
+  skips it. A crew member can retry Raise or request Lower through `raise_again`. After restart
+  `raise_resumed` turns a recognized interrupted raise into lowering.
+* **Seated support.** Put can end a carry while `hold_standing` records continuing grips.
+  In `sim/src/structure/mod.rs`, `Assembly::holders` counts started holds and kept shares.
+  A share is kept for a holder who went, and ends as its crew takes the part out or lays it down.
+  `Assembly::held_up` checks required holders or bracing. `Structure::check` checks the proposed
+  change. Only joints declared for that pair count (`Assembly::joint`, `Structure::joint_link`).
+* **Joined work.** In `worldd/src/steps.rs`, `Engine::member_builds` assigns workers per pass.
+  `build_stations` picks stock and stations. `start_work` excludes competing assignments and
+  records the child crew's load and goal under the original joins. Leaving before pickup can
+  clear both. Seating or set-down ends the goal. `release_workers` tries safe departures from
+  completed children. Direct Join or Accept cannot replace a child holder (`member.join-parent`).
+  `holder_leave_step` can try Unseat or Lower under the pending Leave's own intent.
+* **Ground.** `Bodies::take_places_by` in `worldd/src/bodies.rs` walks members under their joins.
+  `Spots::write_sized` in `sim/src/spots/mod.rs` grants standing places. A grant can lapse on a changed
+  or ended order, a blocked route or restart. `Town::spots` in `sim/src/walk/town.rs`
+  still accounts for an idle body there. An approach can wait indefinitely.
+
+After 120 world seconds of reported absence, `Away::gone` in `worldd/src/away.rs` triggers
+`Engine::gone`. It tries to end memberships without moving bodies. A share or necessary holder
+can remain. Online holds have no general deadline. `Engine::restore` rebuilds activities and goals,
+`restore_member_leaves` restores pending requests and `Engine::tick` tries to lower riding loads.
+In `sim/src/activity/offer.rs`, `Activities::offer`, `renewed` and `lapse` limit one proposal
+to five initial lifetimes. Fresh offers get fresh deadlines.
+
 ## What would quietly break this
 
 - **A walker made the group's child.** The group would rewrite its pose each step and its mover would fight it.
