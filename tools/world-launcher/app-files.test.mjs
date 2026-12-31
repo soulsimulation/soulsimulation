@@ -68,8 +68,7 @@ test('the launcher lists its build at /__sim/app-files.json, and names the CDN t
   const edgeFetch = async (url, init) => { asked.push(`${init.method} ${url}`); return new Response(null, marker.there && url.includes('/assets/app/sets/') ? { status: 200, headers: { 'content-type': 'application/json', 'cache-control': 'public, max-age=31536000, immutable' } } : { status: 404 }); };
   const P = await testPort(3), base = `http://127.0.0.1:${P}`;
   const launcher = await openLauncher({ port: P, range: [P + 1, P + 2], dataDir: data, webDir, eager: 0, base: '/', log: () => {}, edgeFetch,
-    cutoverBinding: { oldWorldId: 'eden-original-1', canonicalSlug: 'eden', routesFile, clientDir, firstLoadOrigin: 'https://cdn.soul.game' },
-    command: () => { throw Error('no old process in this test'); } });
+    cutoverBinding: { oldWorldId: 'eden-original-1', canonicalSlug: 'eden', routesFile, clientDir, firstLoadOrigin: 'https://cdn.soul.game' } });
   t.after(async () => { await launcher.close(); rmSync(dir, { recursive: true, force: true }); });
   const listed = await fetch(`${base}/__sim/app-files.json`), list = await listed.json();
   assert.equal(listed.status, 200); assert.equal(listed.headers.get('cache-control'), 'no-store');
@@ -85,7 +84,7 @@ test('the launcher lists its build at /__sim/app-files.json, and names the CDN t
   marker.there = true;
   const P2 = await testPort(3);
   const again = await openLauncher({ port: P2, range: [P2 + 1, P2 + 2], dataDir: data, webDir, eager: 0, base: '/', log: () => {}, edgeFetch,
-    cutoverBinding: { oldWorldId: 'eden-original-1', canonicalSlug: 'eden', routesFile, clientDir, firstLoadOrigin: 'https://cdn.soul.game' }, command: () => { throw Error('no old process in this test'); } });
+    cutoverBinding: { oldWorldId: 'eden-original-1', canonicalSlug: 'eden', routesFile, clientDir, firstLoadOrigin: 'https://cdn.soul.game' } });
   t.after(() => again.close());
   const config2 = async () => JSON.parse(/<script>window\.__simConfig=(\{.*?\})<\/script>/s.exec(await (await fetch(`http://127.0.0.1:${P2}/w/fresh/`, { headers: { accept: 'text/html' } })).text())[1]);
   await config2(); await new Promise((r) => setTimeout(r, 20));

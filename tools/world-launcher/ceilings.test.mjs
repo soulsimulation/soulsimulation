@@ -87,22 +87,6 @@ test('default ceilings (#1949): 100 Souls behind one address and one account, ea
   assert.equal(acts, N * 6); assert.deepEqual(c.refused('room'), {});
 });
 
-test('world budget (lane B-serve): a C2 read for the read workers skips it; chargeWorld takes it (refusing, or forced after the fact); C1 never skips', () => {
-  let t = 0; const c = soulCeilings({ now: () => t, log: () => {}, limitsFor: () => ({ worldBudgetRps: 2, accountHeavyPerMin: 100000 }) });
-  const get = (m = 'GET') => ({ method: m, headers: { authorization: 'Bearer sim_s_z_x' } });
-  for (let i = 0; i < 100; i++) { const r = c.check(get(), 'w', '/v1/edge/here', false, { toWorker: true }); assert.ok(r && !r.refuse && r.worldDeferred); r.release(); }
-  for (let i = 0; i < 4; i++) { const r = c.check(get(), 'w', '/v1/edge/here', false); assert.ok(!r.refuse && !r.worldDeferred, `main read ${i}`); r.release(); }   // the 2 s burst is untouched
-  assert.equal(c.check(get(), 'w', '/v1/edge/here', false).refuse.body.code, 'world.busy');
-  // an act is C1: toWorker never exempts it
-  t += 2000; for (let i = 0; i < 4; i++) c.check(get('POST'), 'w', '/v1/edge/act', false, { toWorker: true }).release();
-  assert.equal(c.check(get('POST'), 'w', '/v1/edge/act', false, { toWorker: true }).refuse.body.code, 'world.busy');
-  // a deferred read that reaches main: charged; refused when spent; forced debits push the next read back
-  t += 2000; assert.equal(c.chargeWorld('w'), null); assert.equal(c.chargeWorld('w'), null); assert.equal(c.chargeWorld('w'), null); assert.equal(c.chargeWorld('w'), null);
-  assert.equal(c.chargeWorld('w').refuse.body.code, 'world.busy');
-  assert.equal(c.chargeWorld('w', { force: true }), null);   // already answered by main: counted, never refused
-  t += 500; assert.ok(c.chargeWorld('w').refuse, 'in debt: the next main read waits');
-  t += 1500; assert.equal(c.chargeWorld('w'), null);
-});
 
 test('god and world routes are not under the Soul ceilings: 200 god calls from one address in 10 s, never client.rate', () => {
   let t = 0; const c = soulCeilings({ now: () => t, log: () => {}, limitsFor: () => ({ ipPer10s: 5 }) });
@@ -134,7 +118,7 @@ test('through the launcher: 200 god calls (50 at a time) from one address are ne
   const dir = mkdtempSync(join(tmpdir(), 'l1-god-'));
   const templatesDir = join(dir, 'templates'); mkdirSync(templatesDir);
   const webDir = join(dir, 'web'); mkdirSync(webDir); writeFileSync(join(webDir, 'index.html'), '<!doctype html>');
-  const L = await openLauncher({ listen: false, dataDir: join(dir, 'data'), webDir, templatesDir, eager: 0, log: () => {}, prewarm: false, publicOrigin: 'http://sim.test', devAuth: true, floodLimits: { godTokenBurst: 150 } });
+  const L = await openLauncher({ listen: false, dataDir: join(dir, 'data'), webDir, templatesDir, eager: 0, log: () => {}, publicOrigin: 'http://sim.test', devAuth: true, floodLimits: { godTokenBurst: 150 } });
   const base = L.url, fetch = asker(L);
   try {
     const slug = addWorld(L, 'Godspeed');
@@ -157,7 +141,7 @@ test('a 200 req/s hammer from one address: the world gets at most its budget, ev
   const webDir = join(dir, 'web'); mkdirSync(webDir); writeFileSync(join(webDir, 'index.html'), '<!doctype html>');
   // the hammer tests the mechanism at tight limits (the release-402 numbers); the shipped defaults are far above a 200 req/s single address
   const tight = { ipPer10s: 120, ipConcurrent: 10, worldBudgetRps: 10 };
-  const L = await openLauncher({ listen: false, dataDir: join(dir, 'data'), webDir, templatesDir, eager: 0, log: () => {}, prewarm: false, publicOrigin: 'http://sim.test', devAuth: true, soulLimits: tight });
+  const L = await openLauncher({ listen: false, dataDir: join(dir, 'data'), webDir, templatesDir, eager: 0, log: () => {}, publicOrigin: 'http://sim.test', devAuth: true, soulLimits: tight });
   const base = L.url, fetch = asker(L);
   try {
     const slug = addWorld(L, 'Anvil'), path = `${base}/w/${slug}/v1/edge/here`;
@@ -193,7 +177,7 @@ test('lane L7 mounts: /__sim/metrics (loopback only) carries the ceilings\' refu
   const dir = mkdtempSync(join(tmpdir(), 'l1-metrics-'));
   const templatesDir = join(dir, 'templates'); mkdirSync(templatesDir);
   const webDir = join(dir, 'web'); mkdirSync(webDir); writeFileSync(join(webDir, 'index.html'), '<!doctype html>');
-  const L = await openLauncher({ listen: false, dataDir: join(dir, 'data'), webDir, templatesDir, eager: 0, log: () => {}, prewarm: false, publicOrigin: 'http://sim.test', devAuth: true });
+  const L = await openLauncher({ listen: false, dataDir: join(dir, 'data'), webDir, templatesDir, eager: 0, log: () => {}, publicOrigin: 'http://sim.test', devAuth: true });
   const base = L.url, fetch = asker(L);
   try {
     const slug = addWorld(L, 'Gauge');

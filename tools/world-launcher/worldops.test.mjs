@@ -44,6 +44,16 @@ test('site admin marks a godless world not claimable: the card stops inviting cl
 const data = join(dir, 'data');
 /** A New world of this name, made as a person makes one. */
 const make = (name) => post('/__sim/worlds', { name, template: 'empty' }, { authorization: 'Bearer dev:ada' });
+test('the operator flags a scratch world as a test world, and unflags it; a product world and an unknown one are refused', async () => {
+  const slug = addWorld(L, 'Scratch', { template: 'plain' }), set = async (body, headers) => { const r = await post('/__sim/op/set-test', body, headers); return [r.status, (await r.json()).code ?? null]; };
+  assert.deepEqual(await set({ slug, test: true }), [200, null]); assert.equal(L.registry.get(slug).test, true);
+  assert.deepEqual(await set({ slug, test: false }), [200, null]); assert.equal(L.registry.get(slug).test, false);
+  assert.deepEqual(await set({ slug, test: 'yes' }), [400, 'invalid']);
+  assert.deepEqual(await set({ slug: 'nobody', test: true }), [404, 'not-found']);
+  assert.deepEqual(await set({ slug, test: true }, { 'x-forwarded-for': '1.2.3.4' }), [403, 'local-only']);
+  assert.deepEqual(await set({ slug: addWorld(L, 'Eden', { template: 'plain', slug: 'eden-2026' }), test: true }), [403, 'op.not-test-world']);
+  L.registry.remove(slug); L.registry.remove('eden-2026');
+});
 test('archive-first delete: the owner archives (via their agent; signed in: the handoff row), nothing is deleted, one command restores it', async () => {
   // the owner's own agent (a god token of this world) may archive it
   const db = godStore(L, addWorld(L, 'Keepsake', { template: 'plain' }), 'dev:gene', 'god_owneragent');

@@ -20,7 +20,7 @@ const code = (n = 18) => randomBytes(n).toString('base64url');
 
 export const COBUILDERS_OFF = { ok: false, code: 'cobuilders-off', message: 'Co-builders are turned off on this site: each world has one god, its owner. To give the world to someone else, the owner hands it over (transfer).' };
 
-export function makeHandoff({ registry, pool, dataDir, wp, publicOrigin, actorOf, isOwner, closing, log, cobuilders = false }) {
+export function makeHandoff({ registry, dataDir, wp, publicOrigin, actorOf, isOwner, closing, log, cobuilders = false }) {
   const pairs = new Map(); // user_code → { slug, agent, poll, expires, token? }
   const db = (slug) => join(registry.worldDir(slug), 'sim.db');
   const live = (w) => (w.offers ?? []).filter((o) => o.expires > Date.now());
@@ -55,12 +55,11 @@ export function makeHandoff({ registry, pool, dataDir, wp, publicOrigin, actorOf
       log(`${w.slug}: ${a.account} is now a co-builder (invited by ${o.by})`);
       return [200, { ok: true, kind: 'cobuild', slug: w.slug, account: a.account }];
     }
-    // transfer: the world is stopped while its owner changes, then wakes on the next visit under the new owner
+    // transfer: no request reaches the world while its owner changes
     const from = o.by;
     if (a.account === from) return [409, { ok: false, code: 'owner', message: 'you already own this world' }];
     closing.add(w.slug);
     try {
-      await pool.stop(w.slug); pool.kids.delete(w.slug);
       setWorldOwner(db(w.slug), worldIdOf(w), a.account);
       const revoked = dropGodTokens(db(w.slug), worldIdOf(w));
       registry.update(w.slug, { offers: [], cobuilders: [], godName: null, god: true, owner: a.account });

@@ -132,15 +132,6 @@ under `/w/<slug>/` to the launcher.
 
 ### Account limits
 
-The launcher counts the worlds each signed-in account owns before allocating anything (`creation-policy.mjs`):
-
-| Flag | Default | Meaning |
-|---|---|---|
-| `--max-worlds-per-account` | 5 | Worlds one account may own |
-| `--new-account-hours` | 24 | How long an account counts as new (from its first sign-in on this launcher) |
-| `--new-account-world-limit` | 2 | Total cap while new |
-| `--new-account-create-limit` | 1 | Worlds created per window while new |
-| `--new-account-window-minutes` | 60 | That window |
-
-Refusals: 409 `account-world-limit`, 429 `new-account-velocity` with `Retry-After`. A god label (`godName`) already
-shown on another account's world is refused with 409 `god-name-taken`.
+The directory counts the worlds each account made before it makes another (`Limits`,
+`v2/crates/directoryd/src/worlds/list/mod.rs`): 5 worlds an account (`world-limit`); in an account's first day 2 worlds
+(`world-limit-new-account`), one an hour (`world-limit-hourly`). The last two say when to try again.

@@ -54,7 +54,7 @@ test('one command switches the old page to the v2 stream and --back switches it 
   assert.equal(snapshot.status, 404); assert.equal((await snapshot.json()).code, 'world.new-engine');
 
   const back = await run('--binding', binding, '--back', '--port', String(P));
-  assert.deepEqual(back.page, { status: 503, v2Stream: null, v2Bodies: null, v2Gateway: null, v2Directory: null }, 'back: no program runs the old world, and the answer names none of them');
+  assert.deepEqual(back.page, { status: 200, v2Stream: null, v2Bodies: null, v2Gateway: null, v2Directory: null }, 'back: the bare page, which names none of them');
   assert.equal(back.engine, 'old');
   assert.equal(existsSync(join(staticDir, 'manifest.json')), false, 'back: the published views are removed');
   const old = await fetch(`${base}/w/eden/v1/world/snapshot`);

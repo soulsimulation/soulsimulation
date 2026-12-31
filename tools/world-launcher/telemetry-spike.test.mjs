@@ -108,7 +108,7 @@ test('A2: a firing rule makes /__sim/healthz report hostOk false with its code; 
   const templatesDir = join(dir, 'templates'); mkdirSync(templatesDir);
   const webDir = join(dir, 'web'); mkdirSync(webDir); writeFileSync(join(webDir, 'index.html'), '<!doctype html>');
   const dataDir = join(dir, 'data');
-  const L = await openLauncher({ listen: false, dataDir, webDir, templatesDir, eager: 0, log: () => {}, prewarm: false, publicOrigin: 'http://sim.test', devAuth: true, ...makingWorlds(t.mock, dir) });
+  const L = await openLauncher({ listen: false, dataDir, webDir, templatesDir, eager: 0, log: () => {}, publicOrigin: 'http://sim.test', devAuth: true, ...makingWorlds(t.mock, dir) });
   const base = L.url, fetch = asker(L);
   t.after(() => L.close());
   const health = async () => (await fetch(`${base}/__sim/healthz`)).json();

@@ -51,7 +51,7 @@ test('A2: through Caddy, a trusted peer is keyed to CF-Connecting-IP whatever X-
   const base = await testPort(3), lp = base, cp = base + 1;
   for (const d of ['web', 'templates']) mkdirSync(join(dir, d), { recursive: true });
   writeFileSync(join(dir, 'web', 'index.html'), '<!doctype html><title>Souls</title>');
-  const L = await openLauncher({ port: lp, range: [base + 2, base + 2], dataDir: join(dir, 'data'), webDir: join(dir, 'web'), templatesDir: join(dir, 'templates'), publicOrigin: 'http://soul.test', eager: 0, prewarm: false, log: () => {} });
+  const L = await openLauncher({ port: lp, range: [base + 2, base + 2], dataDir: join(dir, 'data'), webDir: join(dir, 'web'), templatesDir: join(dir, 'templates'), publicOrigin: 'http://soul.test', eager: 0, log: () => {} });
   // the site file as it is, on loopback: plain http on a test port, listening on 127.0.0.1 and ::1; the snippet with one
   // more trusted range, 127.0.0.1 (the stand-in CDN peer), so ::1 is an untrusted peer reaching the origin directly
   const site = SITE.replaceAll('@@PRODUCTION_PORT@@', String(lp)).replace(/^https:\/\/soul\.game \{$/m, `http://:${cp} {\n\tbind 127.0.0.1 [::1]`);

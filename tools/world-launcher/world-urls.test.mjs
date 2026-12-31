@@ -2,16 +2,12 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync, existsSync } from 'node:fs';
 import { join, resolve } from 'node:path';
-import { connect } from 'node:net';
-import { DatabaseSync } from 'node:sqlite';
 import { Registry, worldIdOf } from './registry.mjs';
 import { migrateRegistry, reslugRegistry } from './reslug.mjs';
 import { canonicalRequest } from './world-urls.mjs';
 import { asker, movedTo } from './ask-launcher.mjs';
 import { openLauncher } from './launcher.mjs';
-import { archiveWorld, restoreWorld, addGodToken } from './worldops.mjs';
-import { notTestWorld } from './op-souls.mjs';
-import { testPort } from '../lib/test-port.ts';
+import { archiveWorld, opSetTest, restoreWorld } from './worldops.mjs';
 
 /** A world's snapshot key file (worldops.mjs): a restore removes it, so the world boots with a new key. */
 const SNAPSHOT_EPOCH_FILE = 'snapshot-epoch';
@@ -37,7 +33,7 @@ test('offline migration changes only registry URLs; stable identity, opaque file
     assert.equal(readFileSync(join(loaded.worldDir(to), 'god', 'token'), 'utf8'), 'synthetic opaque token');
     assert.equal(existsSync(join(data, 'worlds', to)), false);
     assert.equal(worldIdOf(w), from + '-1');
-    assert.equal(notTestWorld({ ...w, test: true }, data)[1], 'op.not-test-world');
+    assert.equal(opSetTest({ body: { slug: to, test: true }, registry: loaded, dataDir: data })[1].code, 'op.not-test-world');
   }
   assert.equal(readFileSync(join(data, 'accounts.sqlite'), 'utf8'), 'synthetic opaque account registry');
   assert.equal(readFileSync(join(data, 'worlds.before-reslug.json'), 'utf8'), original);
@@ -72,8 +68,7 @@ test('canonical routes: old prefix, old slugs, canonical prefix and distinct sec
 test('archive and restore a migrated world keep its original directory and aliases', async () => {
   const data = dir(); writeFileSync(join(data, 'worlds.json'), JSON.stringify(reslugRegistry(fixture(), mappings))); const registry = new Registry(data);
   mkdirSync(registry.worldDir('eden'), { recursive: true }); writeFileSync(join(registry.worldDir('eden'), 'sim.db'), 'opaque');
-  const pool = { state: () => null, stop: async () => {}, kids: new Map() };
-  const out = await archiveWorld({ registry, pool, dataDir: data }, 'eden', 'synthetic-operator');
+  const out = await archiveWorld({ registry, dataDir: data }, 'eden', 'synthetic-operator');
   assert.equal(existsSync(join(data, 'worlds', 'eden-2026')), false);
   assert.equal(restoreWorld({ registry, dataDir: data }, out.id, 'synthetic-operator')[0], 200);
   assert.equal(readFileSync(join(registry.worldDir('eden'), 'sim.db'), 'utf8'), 'opaque'); assert.equal(registry.resolveSlug('eden-2026'), 'eden');
@@ -83,8 +78,7 @@ test('E6: restore-world drops the snapshot epoch, so the restored world boots wi
   const data = dir(); writeFileSync(join(data, 'worlds.json'), JSON.stringify(fixture())); const registry = new Registry(data);
   const world = registry.worldDir('eden-2026'); mkdirSync(world, { recursive: true });
   writeFileSync(join(world, 'sim.db'), 'opaque'); writeFileSync(join(world, SNAPSHOT_EPOCH_FILE), '1234567890\n');
-  const pool = { state: () => null, stop: async () => {}, kids: new Map() };
-  const out = await archiveWorld({ registry, pool, dataDir: data }, 'eden-2026', 'synthetic-operator');
+  const out = await archiveWorld({ registry, dataDir: data }, 'eden-2026', 'synthetic-operator');
   assert.equal(restoreWorld({ registry, dataDir: data }, out.id, 'synthetic-operator')[0], 200);
   assert.equal(readFileSync(join(world, 'sim.db'), 'utf8'), 'opaque', 'the data comes back as it was');
   assert.equal(existsSync(join(world, SNAPSHOT_EPOCH_FILE)), false, 'the epoch does not');
@@ -107,36 +101,3 @@ test('root launcher redirects old page addresses, and every old name of a world 
   const list = await (await ask('/worlds/__sim/worlds.json')).json(); assert.deepEqual(list.worlds.map(w => w.basePath), slugs.map((s) => '/w/' + s));
 });
 
-test('root launcher redirects pages but proxies legacy POST bytes, SSE and websocket upgrades to one child', { timeout: 30000 }, async t => {
-  const data = dir(); writeFileSync(join(data, 'worlds.json'), JSON.stringify(reslugRegistry(fixture(), mappings)));
-  const originalDir = join(data, 'worlds', 'eden-2026'); mkdirSync(originalDir, { recursive: true });
-  const dbFile = join(originalDir, 'sim.db'), db = new DatabaseSync(dbFile);
-  db.exec('CREATE TABLE world_meta_v1 (world_id TEXT PRIMARY KEY, body TEXT); CREATE TABLE god_tokens_v1 (world_id TEXT, token_hash TEXT, label TEXT, created_at INTEGER)');
-  db.prepare('INSERT INTO world_meta_v1 VALUES (?, ?)').run('eden-2026-1', JSON.stringify({ owner: 'synthetic-owner' })); db.close();
-  addGodToken(dbFile, 'eden-2026-1', 'god_synthetic_existing', 'synthetic god');
-  const web = join(data, 'web'); mkdirSync(web); writeFileSync(join(web, 'index.html'), '<head><title>Worlds</title></head>');
-  const fake = new URL('./fake-world.mjs', import.meta.url).pathname;
-  const basePort = Number(process.env.ROOT_URL_TEST_PORT ?? await testPort(4));
-  const launcher = await openLauncher({ port: basePort, range: [basePort + 1, basePort + 3], base: '/', dataDir: data, webDir: web, eager: 0, log: () => {}, command: (w, p) => ({ cmd: process.execPath, args: [fake], env: { WORLD_KEY: w.worldKey, WORLD_SLUG: w.slug, WORLD_ID: worldIdOf(w), WORLD_PATH: `/w/${w.slug}`, PORT: String(p) } }) });
-  t.after(() => launcher.close()); const origin = `http://127.0.0.1:${basePort}`;
-  assert.equal((await fetch(origin + '/')).status, 200);
-  for (const [old, slug] of mappings) {
-    const response = await fetch(`${origin}/worlds/w/${old}?proof=1`, { redirect: 'manual' });
-    assert.equal(response.status, 308); assert.equal(response.headers.get('location'), `/w/${slug}/?proof=1`);
-    for (const path of [`/worlds/w/${old}`, `/worlds/w/${slug}`, `/w/${old}`, `/w/${slug}`]) {
-      const post = await fetch(origin + path + '/echo', { method: 'POST', body: 'unchanged body\nsecond line' });
-      assert.equal(post.status, 200); assert.equal(await post.text(), 'unchanged body\nsecond line');
-      const config = await (await fetch(origin + path + '/v1/config')).json(); assert.equal(config.worldId, old + '-1');
-    }
-  }
-  const owned = await fetch(origin + '/worlds/__sim/worlds/eden-2026/unlisted', { method: 'POST', headers: { authorization: 'Bearer god_synthetic_existing', 'content-type': 'application/json' }, body: JSON.stringify({ unlisted: false }) });
-  assert.equal(owned.status, 200, 'existing god token reaches original identity/owner through old launcher route');
-  const sse = await fetch(origin + '/worlds/w/eden-2026/sse'); assert.match(sse.headers.get('content-type'), /text\/event-stream/); assert.match(await sse.text(), /data: 0[\s\S]*data: 3/);
-  await new Promise((yes, no) => {
-    const socket = connect(basePort, '127.0.0.1'); let result = ''; socket.setTimeout(5000, () => { socket.destroy(); no(Error('upgrade timed out')); });
-    socket.once('connect', () => socket.write('GET /worlds/w/eden-2026/ws?proof=1 HTTP/1.1\r\nHost: localhost\r\nConnection: Upgrade\r\nUpgrade: test\r\n\r\n'));
-    socket.on('data', chunk => { result += chunk; if (result.includes('101') && !result.includes('PING')) socket.write('ping'); if (result.includes('PING')) { socket.destroy(); yes(); } }); socket.on('error', no);
-  });
-  assert.equal(launcher.pool.kids.size, 3, 'aliases did not create another world');
-  const list = await (await fetch(origin + '/worlds/__sim/worlds.json')).json(); assert.deepEqual(list.worlds.map(w => w.basePath), mappings.map(([, s]) => '/w/' + s));
-});
