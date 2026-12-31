@@ -57,7 +57,7 @@ process.stdout.write(JSON.stringify({ type: 'result', subtype: 'success', sessio
   return () => readFileSync(log, 'utf8').trim().split('\n').map((l) => JSON.parse(l));
 }
 
-test('the arena\'s seat (onboard, live battery, conference, director, errands, entry find): its own home, even when the tester\'s configuration is set', async () => {
+test('the arena\'s seat (onboard, live battery, conference, director, errands): its own home, even when the tester\'s configuration is set', async () => {
   const dir = tmp('seat-home-headless-'), saved = { PATH: process.env.PATH, CLAUDE_CONFIG_DIR: process.env.CLAUDE_CONFIG_DIR };
   const seen = recordingClaude(dir);
   process.env.PATH = `${dir}:${saved.PATH}`; process.env.CLAUDE_CONFIG_DIR = join(homedir(), '.claude');

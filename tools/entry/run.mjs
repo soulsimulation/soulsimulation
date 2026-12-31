@@ -1,15 +1,14 @@
 #!/usr/bin/env node
-// The run gate, part 1 (Soul Actions SA-P3a, #2932): an entry's cases driven on a real world from outside, as an agent.
+// The run gate, part 1 (Soul Actions SA-P3a, #2932): an entry's cases driven on a world from outside, as an agent.
 //
-//   node tools/entry/run.mjs <family|folder|file> --world <address> [--repeats 2] [--transport <module>] [--cases <dir>]
-//   pnpm entry run <family> --world <address>                                                         (the same)
+//   node tools/entry/run.mjs <family|folder|file> [--repeats 2] [--transport <module>] [--cases <dir>]
+//   pnpm entry run <family>                                                         (the same)
 //
 // For every form of every kind in the family it runs the entry's cases (packages/form-rules/cases, the same files the
 // rules' own gate runs): the case where every need is met, one per unmet need, then the expected outcomes (effects/).
-// The scene is set through the creator's own commands (place a thing, set its fields, remove it); the case is then
-// played by a Soul exactly as an agent plays it: it sends the act, reads the receipt, and reads the thing again. Nothing
-// here reads a world's insides, a server fixture or a state hash, so Engine v2's gate (F7, #2775) runs this file
-// unchanged against its gateway, with only the transport swapped. Cases are data: this tool never changes one.
+// The scene is set as a creator sets it (place a thing, set its fields, remove it); the case is then played as an agent
+// plays it: it sends the act, reads the receipt, and reads the thing again. Nothing here reads a world's insides, a
+// server fixture or a state hash: what drives the world is the transport's. Cases are data: this tool never changes one.
 //
 // What a case expects, seen from outside:
 // - verdict yes: the receipt completes.
@@ -26,52 +25,43 @@
 //
 // Then the disturbances (part 2, SA-P3b #2933), per form a Soul starts: the Soul leaves as each step begins and in the
 // middle of each step, a creator removes the thing, the world restarts (see "the disturbances" below). Each is a row
-// named `<form>: <what happened when>`, with the stage the act was at when it was sent and how the form ended. A world
-// under a launcher (…/w/<slug>; --launcher <origin> when the launcher is elsewhere) is restarted as a crash restarts
-// it; a world that is not is skipped for that row, with the cause.
+// named `<form>: <what happened when>`, with the stage the act was at when it was sent and how the form ended.
 //
 // Prints one JSON verdict: per repeat, a row per case (pass, fail, skip, why), the table per form, failures by name, and
-// the wall time. Exits 0 when no case failed, 1 when one did, 2 on a bad argument or a world that could not be reached.
+// the wall time. Exits 0 when no case failed, 1 when one did, 2 on a bad argument or a world that could not be started.
 //
 // A transport is a module whose default export makes `{name, timers, events, start(), place(kind, entry), set(id,
-// fields), remove(id), offers(id), fields(id), act(id, form, args)}` from `{world, ...flags}`; for the disturbances also
+// fields), remove(id), offers(id), fields(id), act(id, form, args)}`; for the disturbances also
 // `begin(id, form, args)` → `{verdict: "started", rid, progress}`, `progress(rid)` → `{phase, step, moving}` (step null
 // when the world does not say), `wait(rid)`, `leave(rid)`, `body()` → `{posture, activity, holding, seat}` (`seat`: the
 // id of the thing whose seat the body holds, when the world says), `restart()` and, optionally, `rise()` (the body up
 // from its seat by the world's own rise, answered as `wait` answers). `act` answers `{verdict: "yes"|"no", reason, code,
-// receipt}`: `reason` is the rules' reason when the world names one. The built-in one,
-// `today`, drives today's local world through its adapters (tools/entry/load.mjs, SA-F3a's forms adapter): the god CLI
-// (tools/god-skill/cli.mjs) from the creator's folder (--god <dir>, default here) and the Soul CLI
-// (tools/world-launcher/soul/eden.mjs) for the Soul in SOULS_HOME (--soul <name> when there are several).
-// `act` and `begin` also get `{case, ids}`: the case's act and state, and which world id each of its nodes was placed
-// as (a world that decides on the case's own state reads it; today's ignores it). A transport with `stepped` true runs
-// a world that changes only when asked (tools/entry/v2.mjs, Engine v2's form runner): its reads are final, so the gate
-// never waits on them.
+// receipt}`: `reason` is the rules' reason when the world names one. `act` and `begin` also get `{case, ids}`: the case's
+// act and state, and which world id each of its nodes was placed as. The one the tool uses without `--transport` is
+// tools/entry/v2.mjs, the engine's form runner. It has `stepped` true: its world changes only when asked, so its reads
+// are final and the gate never waits on them.
 import { isMain } from '../lib/is-main.mjs';
-import {spawnSync} from 'node:child_process';
-import {existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
-import {tmpdir} from 'node:os';
+import {existsSync, readFileSync} from 'node:fs';
 import {join, relative, resolve} from 'node:path';
 import {fileURLToPath, pathToFileURL} from 'node:url';
 import {filesOf} from './prove.mjs';
-import {load as loadPlan, NEW_ENGINE_ONLY} from './load.mjs';
+import {loadEntries} from './look.mjs';
+import v2Transport from './v2.mjs';
 import {CASES, loadCases, loadEffectCases, loadKinds, same} from '../../packages/form-rules/src/load.ts';
 import {decide, whoMay} from '../../packages/form-rules/src/rules.ts';
 import {apply, effects} from '../../packages/form-rules/src/effects.ts';
 
 const ROOT = fileURLToPath(new URL('../../', import.meta.url));
-const GOD = join(ROOT, 'tools/god-skill/cli.mjs'), SOUL = join(ROOT, 'tools/world-launcher/soul/eden.mjs');
 const STEP_FIXES = new Set(['walk_to', 'take', 'put']);
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
 // ---------------------------------------------------------------- the cases, from the entry and its case files
 
 /** The family's entries: every file the target names that reads as an entry. */
-async function entriesOf(target) {
-  const files = filesOf(target);
-  if (!files) return null;
-  const rows = await loadPlan(target, {plan: true});
-  return rows.filter(r => r.kind).map(r => ({...r, entry: JSON.parse(readFileSync(join(ROOT, r.file), 'utf8'))}));
+function entriesOf(target) {
+  if (!filesOf(target)) return null;
+  return loadEntries(target, 'content/kinds').filter(r => r.entry && !r.errors.length)
+    .map(r => ({kind: r.entry.kind, file: relative(ROOT, r.file), entry: JSON.parse(readFileSync(r.file, 'utf8'))}));
 }
 
 /** The cases of a family, in run order: per kind, per form, the met case, the unmet ones by need, other rule cases; then
@@ -98,8 +88,8 @@ export function casesFor(kinds, {cases: dir = CASES} = {}) {
 
 // ---------------------------------------------------------------- playing one case through a transport
 
-/** A field's value as today's world holds it: a case writes a bool as 0/1 (effect cases) or true/false, and a text as
- *  a reference `{text: <id>}`, which today's def holds as the id's string (load.mjs). */
+/** A field's value as a world holds it: a case writes a bool as 0/1 (effect cases) or true/false, and a text as a
+ *  reference `{text: <id>}`, which a world holds as the id's string. */
 export function asWorld(entry, field, v) {
   const type = entry?.state?.[field]?.type;
   if (type === 'bool' && (v === 0 || v === 1)) return v === 1;
@@ -108,9 +98,9 @@ export function asWorld(entry, field, v) {
 }
 /** The fields a Soul reads back: a text is set but a Soul's read of the thing leaves it out, so it is never compared. */
 export const seen = (entry, fields) => Object.fromEntries(Object.entries(fields).filter(([k]) => entry?.state?.[k]?.type !== 'text'));
-/** The field types a world does not carry: list, schedule and timed on today's (load.mjs); a transport with `lists`
- *  (tools/entry/v2.mjs) carries lists. */
-export const unbornTypes = t => t?.lists ? NEW_ENGINE_ONLY.filter(x => x !== 'list') : NEW_ENGINE_ONLY;
+/** The field types a transport's world does not carry: schedule and timed, and list unless it has `lists`
+ *  (tools/entry/v2.mjs has). */
+export const unbornTypes = t => t?.lists ? ['schedule', 'timed'] : ['list', 'schedule', 'timed'];
 /** The fields a node starts with: the entry's defaults under the case's own. A field the world `t` does not carry
  *  (unbornTypes) is left out, and a text with nothing written (null) is left unset. */
 export function startFields(entry, node, t) {
@@ -124,7 +114,7 @@ export function startFields(entry, node, t) {
 }
 /** Why a case needs a field the world `t` does not carry (unbornTypes), or null: its start sets one, or a step or its
  *  end expects one. */
-export function newEngineGap(c, kinds, t) {
+export function fieldGap(c, kinds, t) {
   const kindOf = nid => kinds.get(c.state?.nodes?.[nid]?.kind), unborn = unbornTypes(t);
   const needs = (nid, field) => { const f = kindOf(nid)?.state?.[field]; return unborn.includes(f?.type) ? `${field} (a ${f.type} field)` : null; };
   const named = [
@@ -132,10 +122,8 @@ export function newEngineGap(c, kinds, t) {
     ...(c.do ?? []).flatMap(s => (s.expect?.changes ?? []).filter(x => x.change === 'set').map(x => needs(x.node, x.field))),
     ...Object.entries(c.after ?? {}).flatMap(([nid, w]) => Object.keys(w?.fields ?? {}).map(k => needs(nid, k))),
   ].filter(Boolean);
-  return named.length ? `the case needs ${named[0]}: new engine only, today's def does not carry it` : null;
+  return named.length ? `the case needs ${named[0]}, which this transport's world does not carry` : null;
 }
-/** The kinds a row places. */
-const kindsOfRow = row => row.type === 'disturb' || !row.case ? [row.kind] : [...new Set([row.kind, ...Object.values(row.case.state?.nodes ?? {}).map(n => n.kind).filter(Boolean)])];
 let allKinds;
 /** The rules' own fix for a case's refusal, when the case does not state one (a case compares only what it names). */
 export function rulesFix(c) {
@@ -223,7 +211,7 @@ function judge(expect, got, before, after, who = false) {
 async function ruleCase(t, row, kinds, placed) {
   const c = row.case, entry = kinds.get(row.kind), form = entry.forms?.[c.act.form];
   if (form && form.starts !== 'act') return {result: 'skip', why: `${c.act.form} is started by the world (${form.starts}), not by an act`};
-  const unborn = newEngineGap(c, kinds, t); if (unborn) return {result: 'skip', why: unborn};
+  const unborn = fieldGap(c, kinds, t); if (unborn) return {result: 'skip', why: unborn};
   const id = await placed(row.kind);
   const want = startFields(entry, c.state.nodes[c.act.this], t);
   await t.set(id, want);
@@ -246,7 +234,7 @@ async function ruleCase(t, row, kinds, placed) {
 
 async function effectCase(t, row, kinds, placed) {
   const c = row.case;
-  const gap = setupGap(c, kinds, t) ?? newEngineGap(c, kinds, t); if (gap) return {result: 'skip', why: gap};
+  const gap = setupGap(c, kinds, t) ?? fieldGap(c, kinds, t); if (gap) return {result: 'skip', why: gap};
   const ids = {};
   for (const [nid, n] of Object.entries(c.state.nodes)) if (n.kind) { ids[nid] = await placed(n.kind); await t.set(ids[nid], startFields(kinds.get(n.kind), n, t)); }
   for (const [nid, n] of Object.entries(c.state.nodes)) if (n.kind) await readUntil(t, ids[nid], seen(kinds.get(n.kind), startFields(kinds.get(n.kind), n, t)));
@@ -348,9 +336,9 @@ async function disturbCase(t, row, kinds, placed) {
   const c = row.case, entry = kinds.get(row.kind);
   if (!c) return {result: 'skip', why: `${row.form} has no case where every need is met to start from`};
   if (!t.begin || !t.progress || !t.wait || !t.leave || !t.body) return {result: 'skip', why: `the ${t.name} transport cannot follow an act under way`};
-  if (row.how === 'restart' && !t.restart) return {result: 'skip', why: t.noRestart ?? 'this world cannot be restarted from here'};
+  if (row.how === 'restart' && !t.restart) return {result: 'skip', why: 'this world cannot be restarted from here'};
   const scene = async () => {
-    const id = await placed(row.kind, {far: true}), want = startFields(entry, c.state.nodes[c.act.this], t);
+    const id = await placed(row.kind), want = startFields(entry, c.state.nodes[c.act.this], t);
     await t.set(id, want);
     const got = await readUntil(t, id, seen(entry, want));
     if (!sameFields(got, seen(entry, want))) throw new Error(`the scene could not be set: the fields read ${JSON.stringify(got)}, not ${JSON.stringify(seen(entry, want))}`);
@@ -443,12 +431,10 @@ export async function runOnce(t, kinds, rows) {
   const out = [];
   for (const row of rows) {
     const mine = [];
-    const placed = async (kind, how) => { const id = await t.place(kind, kinds.get(kind), how); mine.push(id); return id; };
+    const placed = async kind => { const id = await t.place(kind, kinds.get(kind)); mine.push(id); return id; };
     const t0 = Date.now();
     let r;
-    const unloaded = kindsOfRow(row).map(k => t.unloaded?.get(k) && `${k}: ${t.unloaded.get(k)}`).find(Boolean);
-    if (unloaded) r = {result: 'skip', why: unloaded};
-    else try { r = await {rule: ruleCase, effect: effectCase, disturb: disturbCase}[row.type](t, row, kinds, placed); }
+    try { r = await {rule: ruleCase, effect: effectCase, disturb: disturbCase}[row.type](t, row, kinds, placed); }
     catch (e) { r = {result: 'fail', why: `the run broke: ${String(e.message ?? e).split(ROOT).join('')}`}; }
     // the Soul puts down what a case left in its hands (a take), so the things can be removed and the next case starts
     // with free hands
@@ -466,16 +452,16 @@ function table(rows) {
   return t;
 }
 
-export async function run(target, {world, repeats = 2, transport, cases, ...flags} = {}) {
+export async function run(target, {repeats = 2, transport, cases} = {}) {
   const t0 = Date.now();
-  const loaded = await entriesOf(target);
+  const loaded = entriesOf(target);
   if (!loaded) return {error: `no such family, folder or file: ${target}`};
   const kinds = new Map(loaded.filter(k => k.entry.forms && Object.keys(k.entry.forms).length).map(k => [k.kind, k.entry]));
   const played = casesFor([...kinds].map(([kind, entry]) => ({kind, entry})), {cases: cases && resolve(cases)});
   const rows = [...played, ...disturbancesFor(kinds, played)];
   const family = [...kinds.keys()];
-  const make = transport ? (await import(pathToFileURL(resolve(transport)).href)).default : todayTransport;
-  const t = await make({world, ...flags});
+  const make = transport ? (await import(pathToFileURL(resolve(transport)).href)).default : v2Transport;
+  const t = await make();
   // A world that defines kinds as it starts also places the kinds a case names from outside the family (a flower to
   // hand in, a linen to hang): placed and set, never played.
   const others = t.defines ? kindsNamedOutside(played, kinds) : [];
@@ -488,7 +474,7 @@ export async function run(target, {world, repeats = 2, transport, cases, ...flag
   const failed = [...new Set(runs.flatMap(r => r.cases.filter(c => c.result === 'fail').map(c => c.case)))];
   const skipped = Object.entries(Object.groupBy(runs[0]?.cases.filter(c => c.result === 'skip') ?? [], c => c.why)).map(([why, cs]) => ({why, cases: cs.map(c => c.case)}));
   return {
-    target, world, transport: t.name, repeats, kinds: family, ok: !failed.length, failed,
+    target, transport: t.name, repeats, kinds: family, ok: !failed.length, failed,
     passed_every_repeat: runs.every(r => r.cases.every(c => c.result !== 'fail')),
     table: table(runs[0]?.cases ?? []), skipped, runs, wall_ms: Date.now() - t0,
   };
@@ -502,139 +488,18 @@ function kindsNamedOutside(played, kinds) {
   return [...named].filter(k => all[k] && all[k].owner !== 'family').map(k => ({kind: k, entry: all[k]}));
 }
 
-// ---------------------------------------------------------------- today's world, through its adapters
-
-/** Today's local world: the creator's god CLI sets the scene, the Soul CLI plays the case. */
-export function todayTransport({world, god = process.cwd(), soul, launcher: launcherAt} = {}) {
-  if (!world) throw new Error('--world <url> names the world');
-  const cli = (file, args, opts) => {
-    const r = spawnSync(process.execPath, [file, ...args], {encoding: 'utf8', env: process.env, maxBuffer: 64 << 20, ...opts});
-    return {status: r.status, out: (r.stdout ?? '').trim(), err: (r.stderr ?? '').trim()};
-  };
-  const godCli = args => { const r = cli(GOD, args, {cwd: resolve(god)}); if (r.status !== 0 || /REFUSED/.test(r.out)) throw new Error(`god ${args[0]}: ${r.out || r.err}`); return r.out; };
-  const soulCli = args => { const r = cli(SOUL, soul ? [soul, ...args] : args); let j = null; try { j = JSON.parse(r.out); } catch { /* not json */ } if (!j) throw new Error(`soul ${args[0]}: ${r.err || r.out}`); return j; };
-  const defs = new Map();
-  let n = 0;
-  const thing = id => soulCli(['query', JSON.stringify({thing: id})]).answers?.[0] ?? {};
-  const t = {
-    name: 'today', timers: false, events: false, reads: [], unloaded: new Map(),
-    async start(loaded) {
-      const status = cli(GOD, ['status'], {cwd: resolve(god)});
-      if (!status.out.includes(world.replace(/\/$/, ''))) throw new Error(`the god folder ${relative(process.cwd(), resolve(god)) || '.'} holds no seat for ${world}`);
-      const dir = mkdtempSync(join(tmpdir(), 'entry-run-'));
-      try {
-        // kind by kind: a kind the world refuses (or one with no shape to place) skips its own cases, not the family's
-        for (const r of loaded) {
-          if (!r.entry.forms) continue;
-          if (!r.plan) { t.unloaded.set(r.kind, unloadedWhy(r.errors)); continue; }
-          const file = join(dir, `${r.plan.name}.json`);
-          writeFileSync(file, JSON.stringify(r.plan));
-          try { godCli(['define', file]); defs.set(r.kind, r.def); }
-          catch (e) { t.unloaded.set(r.kind, `the world refused its def: ${String(e.message ?? e).replace(/^god define: /, '').split('\n')[0]}`); }
-        }
-      } finally { rmSync(dir, {recursive: true, force: true}); }
-    },
-    async place(kind, entry, {far = false} = {}) {
-      const def = defs.get(kind); if (!def) throw new Error(`${kind} could not be loaded into this world`);
-      const me = soulCli(['here']).me?.pos ?? [0, 0];
-      // beside the Soul, out of reach of any point on it: the Soul walks there as the form asks; a big thing (a building)
-      // goes further by its own size (placeDistance), so it does not cover the Soul
-      // `far`: a disturbance lands while the Soul walks, so it walks longer (a creator's call takes about a second)
-      const k = placeDistance(entry) / 3 * (far ? 3 : 1);
-      for (const [dx, dz] of [[3, 0], [0, 3], [-3, 0], [0, -3], [4, 4]].map(([x, z]) => [x * k, z * k])) {
-        const r = cli(GOD, ['place', def, '--at', `${(me[0] + dx).toFixed(2)},${(me[1] + dz).toFixed(2)}`, '--name', `run-${kind.split(':')[1]}-${++n}`, '--json'], {cwd: resolve(god)});
-        let j = null; try { j = JSON.parse(r.out); } catch { /* refused in words */ }
-        if (j?.accepted && j.ids) return Object.values(j.ids)[0];
-      }
-      throw new Error(`no room to place ${kind} beside the Soul`);
-    },
-    async set(id, fields) { godCli(['set', id, '--state', JSON.stringify(fields)]); },
-    // a held thing is put down first: today's world does not remove a thing from a hand, so the hand would stay full
-    async reset() { for (let i = 0; i < 2 && soulCli(['here']).me?.holding; i++) soulCli(['act', 'put-down:here', '--wait', '--json']); },
-    async remove(id) { godCli(['remove', id]); },
-    async offers(id) { return (thing(id).acts ?? []).map(a => a.split(':').at(-1)); },
-    async fields(id) { return thing(id).state ?? null; },
-    // today's form actions take no params (forms-adapter.ts `actions`): the adapter chooses each argument thing itself,
-    // the nearest of its kind, so the case's things are placed and its args are not sent
-    async act(id, form) {
-      const j = soulCli(['act', `object:${id}:${form}`, '--wait', '--json']);
-      // the Soul CLI's --wait can end before a form's own long wait does: follow the receipt to its end
-      return j.accepted && ['accepted', 'started'].includes(j.receipt?.phase) && j.receipt?.id ? t.wait(j.receipt.id, 180000) : answer(j);
-    },
-    // following an act under way (part 2): today's receipt shows motion, not which of the entry's steps is under way
-    async begin(id, form) {
-      const j = soulCli(['act', `object:${id}:${form}`, '--json']);
-      return j.accepted && j.receipt?.id ? {verdict: 'started', rid: j.receipt.id, progress: progressOf(j.receipt)} : answer(j);
-    },
-    async progress(rid) { return progressOf(soulCli(['receipt', rid])); },
-    async leave(rid) { soulCli(['stop', rid]); },
-    async wait(rid, ms = 60000) {
-      let rc;
-      for (const end = Date.now() + ms; Date.now() < end; await sleep(500)) { rc = soulCli(['receipt', rid]); if (!['accepted', 'started'].includes(rc.phase)) break; }
-      return {...answer({accepted: true, receipt: rc}), ...(rc?.reason ? {text: rc.reason} : {})};
-    },
-    async body() { const me = soulCli(['here']).me ?? {}; return {posture: me.posture, activity: me.activity?.kind ?? null, holding: me.holding ?? []}; },
-    async restart() {
-      const before = await launcherChild();
-      process.kill(before.pid, 'SIGKILL');
-      for (const end = Date.now() + 120000; Date.now() < end; await sleep(1000)) {
-        const k = await launcherChild().catch(() => null);
-        if (k?.held) throw new Error(`the launcher holds ${slug} after too many restarts: resume it there`);
-        if (k?.status === 'running' && k.pid && k.pid !== before.pid) { try { soulCli(['here']); return; } catch { /* still waking */ } }
-      }
-      throw new Error(`${slug} did not come back within 2 minutes of its restart`);
-    },
-  };
-  // A world under a launcher (…/w/<slug>) is restarted the way a crash restarts it: its process ends and the launcher
-  // starts it again from its store. The launcher's own diagnostics name the process; they answer local requests only.
-  const url = new URL(world), slug = /\/w\/([^/]+)/.exec(url.pathname)?.[1], launcher = launcherAt ?? url.origin;
-  const launcherChild = async () => {
-    const j = await (await fetch(`${launcher}/__sim/launcher`)).json();
-    const k = j.children?.find(c => c.slug === slug);
-    if (!k?.pid) throw new Error(`the launcher runs no ${slug}`);
-    return k;
-  };
-  const start = t.start;
-  t.start = async loaded => {
-    await start(loaded);
-    if (!slug) { t.restart = null; t.noRestart = 'this world is not under a launcher (…/w/<slug>), so it cannot be restarted from here'; return; }
-    try { await launcherChild(); } catch (e) { t.restart = null; t.noRestart = `this world cannot be restarted from here: ${e.message}`; }
-  };
-  return t;
-}
-/** How far from the Soul a thing is placed (m): 3 m, or its own half-diagonal and 1.5 m when that is more. */
-export const placeDistance = entry => { const b = entry?.geometry?.bounds_mm ?? [0, 0, 0]; return Math.max(3, Math.hypot(b[0], b[2]) / 2000 + 1.5); };
-/** Why a kind with forms was not loaded: no shape to place, or the load step's own error. */
-export const unloadedWhy = errors => /looks\.shape/.test(errors?.[0] ?? '') ? 'no thing to place: the kind has no looks.shape' : `not loaded: ${errors?.[0] ?? 'no def'}`;
-/** An act's answer in the rules' terms, from the Soul CLI's act or receipt. */
-function answer(j) {
-  const rc = j.receipt;
-  if (!j.accepted) return {verdict: 'no', code: j.code, reason: reasonOf(j.code)};
-  if (rc?.phase === 'completed') return {verdict: 'yes', receipt: rc.phase};
-  if (['failed', 'cancelled', 'refused'].includes(rc?.phase)) return {verdict: 'no', code: rc.code, reason: reasonOf(rc.code), receipt: rc.phase};
-  return {verdict: 'open', receipt: rc?.phase ?? 'none'};
-}
-const progressOf = rc => ({phase: rc?.phase ?? 'none', step: null, moving: rc?.firstMotionTick != null});
-/** The rules' reason in today's codes: the forms adapter names it `form.<reason>`; an act the world does not offer is bad input. */
-function reasonOf(code) {
-  if (typeof code !== 'string') return null;
-  if (code.startsWith('form.')) return code.slice(5);
-  if (code === 'capability.unknown') return 'bad_input';
-  return code;
-}
-
 // ---------------------------------------------------------------- the command line
 
 export async function main(argv) {
   const args = argv[0] === 'run' ? argv.slice(1) : argv;
   const flag = k => { const i = args.indexOf(`--${k}`); return i >= 0 ? args[i + 1] : undefined; };
   const target = args.find((a, i) => !a.startsWith('--') && !(i > 0 && args[i - 1].startsWith('--')));
-  const usage = 'usage: node tools/entry/run.mjs <family|folder|file> (--world <address> | --transport <module>) [--repeats 2] [--transport <module>] [--cases <dir>] [--god <dir>] [--soul <name>] [--launcher <origin>]';
-  if (!target || (!flag('world') && !flag('transport'))) { console.log(JSON.stringify({error: usage})); return 2; }
+  const usage = 'usage: node tools/entry/run.mjs <family|folder|file> [--repeats 2] [--transport <module>] [--cases <dir>]';
+  if (!target) { console.log(JSON.stringify({error: usage})); return 2; }
   const repeats = Number(flag('repeats') ?? 2);
   if (!Number.isInteger(repeats) || repeats < 1) { console.log(JSON.stringify({error: '--repeats takes a whole number of at least 1'})); return 2; }
   let v;
-  try { v = await run(target, {world: flag('world'), repeats, transport: flag('transport'), cases: flag('cases'), god: flag('god'), soul: flag('soul'), launcher: flag('launcher')}); }
+  try { v = await run(target, {repeats, transport: flag('transport'), cases: flag('cases')}); }
   catch (e) { console.log(JSON.stringify({error: String(e.message ?? e).split(ROOT).join('')})); return 2; }
   console.log(JSON.stringify(v, null, 1));
   return v.error ? 2 : v.ok ? 0 : 1;

@@ -21,7 +21,7 @@ test('inputs: ref, command and repeats are checked before anything runs', () => 
 test('args: only each command\'s own allowlisted flags, with checked values, once each', () => {
   assert.deepEqual(checkArgs('walk', ' --template mars-camp,pond-village '), ['--template', 'mars-camp,pond-village']);
   assert.deepEqual(checkArgs('eval-scripted', '--items bench-sit,music --warm-sec 40'), ['--items', 'bench-sit,music', '--warm-sec', '40']);
-  assert.deepEqual(checkArgs('eval-scripted', '--battery hostile-v1 --seat scripted --items act-spam'), ['--battery', 'hostile-v1', '--seat', 'scripted', '--items', 'act-spam']);
+  assert.deepEqual(checkArgs('eval-scripted', '--battery m4-hamlet-v1 --seat scripted --items bench-sit'), ['--battery', 'm4-hamlet-v1', '--seat', 'scripted', '--items', 'bench-sit']);
   for (const [c, a] of [['eval-scripted', '--seat claude-sonnet'], ['eval-scripted', '--battery ../x'], ['eval-scripted', '--battery tools/playtest/eval/battery/m4-v1.json'], ['eval-scripted', '--battery'],
     ['walk', '--write'], ['walk', '--world fuzz'], ['walk', '--template nowhere'], ['walk', '--template empty,empty'], ['walk', '--template empty --template empty'], ['walk', '--template'],
     ['walk', '--items a'], ['eval-scripted', '--seat tools/playtest/eval/seats/claude-sonnet.json'], ['eval-scripted', '--max-usd 1'], ['eval-scripted', '--out /x'],

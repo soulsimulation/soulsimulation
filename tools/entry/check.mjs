@@ -489,10 +489,8 @@ export function checkFiles(files, all = files) {
 const isMain = isMainModule(import.meta.url);
 // `entry prove <family>` runs every gate that needs no engine (prove.mjs, SA-P8).
 if (isMain && process.argv[2] === 'prove') import('./prove.mjs').then(m => { process.exitCode = m.main(process.argv.slice(3)); });
-// `entry run <family> --world <address>` drives a world from outside through the family's cases (run.mjs, SA-P3a).
+// `entry run <family>` plays the family's cases on the engine's form runner (run.mjs, SA-P3a).
 else if (isMain && process.argv[2] === 'run') import('./run.mjs').then(async m => { process.exitCode = await m.main(process.argv.slice(3)); });
-// `entry find <family> --goal "..."` gives a real model only a goal and reports what it found and did (find.mjs, SA-P7).
-else if (isMain && process.argv[2] === 'find') import('./find.mjs').then(async m => { process.exitCode = await m.main(process.argv.slice(3)); });
 else if (isMain) {
   const args = process.argv.slice(2).filter((a, i) => !(i === 0 && a === 'check'));
   const all = F.loadDir(KINDS_DIR);

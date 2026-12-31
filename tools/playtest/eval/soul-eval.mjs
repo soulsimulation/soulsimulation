@@ -34,12 +34,12 @@ export function parseArgs(argv) {
 }
 
 /** --battery and --seat take a path, or a bare name: a battery in battery/<name>.json; seat `scripted` is the scripted owner
- *  (its script for the battery when seats/scripted-<battery>.json has one; a case battery carries its own scripts). */
+ *  (its script for the battery when seats/scripted-<battery>.json has one). */
 export function resolveInputs(o) {
   const named = (v) => typeof v === 'string' && /^[\w-]+$/.test(v) && !existsSync(resolve(v));
   const battery = readJson(named(o.battery) ? join(REPO, 'tools/playtest/eval/battery', `${o.battery}.json`) : resolve(o.battery ?? join(REPO, 'tools/playtest/eval/battery/m4-v1.json')));
   const own = battery && join(REPO, 'tools/playtest/eval/seats', `scripted-${battery.battery}.json`);
-  const seatCfg = named(o.seat) ? (o.seat === 'scripted' ? (battery?.kind !== 'cases' && existsSync(own) ? readJson(own) : { adapter: 'scripted-owner' }) : readJson(join(REPO, 'tools/playtest/eval/seats', `${o.seat}.json`)))
+  const seatCfg = named(o.seat) ? (o.seat === 'scripted' ? (existsSync(own) ? readJson(own) : { adapter: 'scripted-owner' }) : readJson(join(REPO, 'tools/playtest/eval/seats', `${o.seat}.json`)))
     : readJson(resolve(o.seat ?? join(REPO, 'tools/playtest/eval/seats/scripted-m4-v1.json')));
   return { battery, seatCfg };
 }
@@ -49,8 +49,7 @@ export async function runEval(o) {
   if (!battery || !seatCfg) throw new Error('--battery and --seat must be readable JSON');
   // The battery runs on the new engine (arena/new-engine/battery.mjs; 0.135 P2's `--engine v2`, the only engine since
   // #7780): each item on its own run.sh world of the battery's template, the seat through the new client; the same
-  // result and REPORT.md. A case battery and a remote world (--world <url>) were the old engine's and are refused.
-  if (battery.kind === 'cases') throw new Error('a case battery restarts the old engine\'s world; it does not run on the new engine (#7780)');
+  // result and REPORT.md. A remote world (--world <url>) was the old engine's and is refused.
   if (o.world && !String(o.world).startsWith('local:')) throw new Error('--world <url> drove the old engine\'s client; the eval runs local worlds only (#7780)');
   const template = String(o.world ?? `local:${battery.world ?? 'eden-2026'}`).slice('local:'.length);
   if (!GENESIS[template]) throw new Error(`unknown local world ${template}`);
@@ -96,7 +95,7 @@ export function loadResult(dir) {
 async function main() {
   const { cmd, o } = parseArgs(process.argv.slice(2));
   if (cmd === 'run') {   // a seat's in-flight turn or timers must not hold the lock past the result
-    const { result } = await runEval(o), why = unmeasured(result.kind === 'cases' ? result.cases : result.episodes);   // a case battery's records are its cases
+    const { result } = await runEval(o), why = unmeasured(result.episodes);
     if (why) log(`FAILED: ${why}`);
     process.exit(why ? 1 : 0);
   }
