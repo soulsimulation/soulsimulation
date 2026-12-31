@@ -5,7 +5,7 @@ import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { OUTLINE, ROOT, SITE, WORLD_FILE, frontmatter, lintPage, lintReadme, lintTree, urlOf } from './lint.mjs';
-import { SERVED_WORLD_FILES } from '../world-launcher/served-files.mjs';
+import { SERVED_WORLD_FILES } from '../../world-launcher/served-files.mjs';
 
 const page = (fm, body) => `---\n${fm}\n---\n\n${body}\n`;
 const FM = 'title: A page\ndescription: One line.\naudience: agents\nupdated: 2026-11-05\nsources:\n  - docs/design/vision.md\ngenerated: false';

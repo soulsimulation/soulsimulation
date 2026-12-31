@@ -1,4 +1,4 @@
-// tools/docs/stale.mjs (#8156): a page is listed for each local source changed after its `updated` date; URLs are not checked.
+// tools/check/docs/stale.mjs (#8156): a page is listed for each local source changed after its `updated` date; URLs are not checked.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';

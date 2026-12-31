@@ -12,18 +12,18 @@
 // Compared at the place or the middle of the box, and at the four corners of what may be used, half a cup in. Where
 // nothing at all is drawn under a point it gives no number.
 //
-//   node tools/set-down/heights.mjs           every kind that is off by more than 20 mm, the worst first
-//   node tools/set-down/heights.mjs --media   the stored meshes it reads, for `pnpm assets:pull --only`
+//   node tools/check/set-down/heights.mjs           every kind that is off by more than 20 mm, the worst first
+//   node tools/check/set-down/heights.mjs --media   the stored meshes it reads, for `pnpm assets:pull --only`
 import {execFile} from 'node:child_process';
 import {existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join, resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {promisify} from 'node:util';
-import {isMain} from '../lib/is-main.mjs';
-import {reader} from '../make/mesh-floors/tops.mjs';
+import {isMain} from '../../lib/is-main.mjs';
+import {reader} from '../../make/mesh-floors/tops.mjs';
 
-const root = resolve(fileURLToPath(new URL('../..', import.meta.url)));
+const root = resolve(fileURLToPath(new URL('../../..', import.meta.url)));
 const read = f => JSON.parse(readFileSync(resolve(root, f), 'utf8'));
 /** More than this is off, mm. */
 export const OFF = 20;
@@ -140,7 +140,7 @@ export function heights(drawn, {solids, places, tops}) {
     out.push({what: `put into ${p.name}`, y, mm: at(y, [[x, z], ...(area ? corners(area) : [])]), change: `the place ${p.name} ([${p.at}])`});
   }
   const square = ({top_mm: y1, size_mm: [w, d], at_mm: [cx, cz] = [0, 0]}) => ({cx, cz, hx: w / 2, hz: d / 2, yaw: 0, y1});
-  (tops ?? []).map(square).forEach((b, i) => out.push({what: 'set down on it', y: b.y1, mm: at(b.y1, [[b.cx, b.cz], ...corners(b)]), change: `its geometry.tops row ${i} (tools/set-down/tops.mjs measures it)`}));
+  (tops ?? []).map(square).forEach((b, i) => out.push({what: 'set down on it', y: b.y1, mm: at(b.y1, [[b.cx, b.cz], ...corners(b)]), change: `its geometry.tops row ${i} (tools/check/set-down/tops.mjs measures it)`}));
   const b = tops?.length ? null : topBox(solids);
   if (b) out.push({what: 'set down on it', y: b.y1, mm: at(b.y1, [[b.cx, b.cz], ...corners(b).filter(p => !onTop(boxesOf(solids).filter(o => o.i !== b.i), b, ...p))]), change: `box ${b.i + 1} of ${solids.length} ([${[b.cx, b.cz, b.hx, b.hz, b.yaw, b.y0, b.y1]}])`});
   return out;
@@ -181,8 +181,8 @@ async function standing(name, dir, all) {
 
 /** The entries `pick` takes as one template, each kind defined and placed once, for the bake to draw. */
 async function entryTemplate(all, pick, file) {
-  const {WorldModel, applyBatch, coreLibrary} = await import('../../packages/world-compiler/src/index.ts');
-  const {defOf} = await import('../entry/look.mjs');
+  const {WorldModel, applyBatch, coreLibrary} = await import('../../../packages/world-compiler/src/index.ts');
+  const {defOf} = await import('../../entry/look.mjs');
   const model = new WorldModel({constants: {ground: 'land', extent: 1000}, seed: 'set-down', assets: () => undefined}), batches = [], refs = new Map(), left = {};
   model.library = coreLibrary();
   for (const [kind, e] of all) {
@@ -267,7 +267,7 @@ export async function drawnTops(dir) {
 /** The stored meshes behind the kinds that say they have a top: the lighter file the page draws where there is one. */
 export async function media() {
   const dir = mkdtempSync(join(tmpdir(), 'set-down-')), all = entries(), files = new Set();
-  const {coreLibrary} = await import('../../packages/world-compiler/src/index.ts');
+  const {coreLibrary} = await import('../../../packages/world-compiler/src/index.ts');
   const lib = coreLibrary(), stored = new Map(read('tools/assets/manifest.json').files.map(f => [f.sha256, f.path])), {renditions} = read('worlds/core-assets/renditions.json');
   try {
     for (const {name, things} of await Promise.all(templates().map(t => standing(t, dir, all)))) {

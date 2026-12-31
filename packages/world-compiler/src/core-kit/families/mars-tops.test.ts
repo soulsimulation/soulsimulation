@@ -1,4 +1,4 @@
-// #9806: nine pieces of Mars furniture have their top where it is drawn (that it is: tools/set-down/heights.test.mjs).
+// #9806: nine pieces of Mars furniture have their top where it is drawn (that it is: tools/check/set-down/heights.test.mjs).
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';

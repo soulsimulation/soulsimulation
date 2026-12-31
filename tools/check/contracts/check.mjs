@@ -9,8 +9,8 @@
 // --advice (the `contract` job in CI) never fails: a missing line is a `::warning::` annotation naming the contract and
 // its owner lane, and every line also goes to $GITHUB_STEP_SUMMARY when that is set. A description never blocks.
 //
-//   node tools/contracts/check.mjs --base <sha> --head <sha> [--body-file <file>] [--json] [--advice]
-//   node tools/contracts/check.mjs --files <a,b,...> [--body <text>] [--json] [--advice]
+//   node tools/check/contracts/check.mjs --base <sha> --head <sha> [--body-file <file>] [--json] [--advice]
+//   node tools/check/contracts/check.mjs --files <a,b,...> [--body <text>] [--json] [--advice]
 //
 // The description comes from --body, --body-file or the PR_BODY environment variable. --json prints the same lines
 // as one JSON object for the coordinator's status tool.
@@ -19,7 +19,7 @@ import { appendFileSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
+const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
 export const DOC = 'docs/architecture/contracts.md';
 
 /** Split one Markdown table row into its cells. */

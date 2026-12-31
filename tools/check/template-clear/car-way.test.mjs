@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { boxOf, corners, factsOf, groundOf, inside, into } from './clear.mjs';
-import * as L from '../make/worlds/bombay-beach/layout.mjs';
+import * as L from '../../make/worlds/bombay-beach/layout.mjs';
 
 /** A small open car: its body, the room beside it for who steps off, the tightest circle of its middle; metres. */
 const CAR = { long: 3.7, wide: 1.7, clear: 3.1, high: 1.6, turn: 4.5 }, LANE = 1.75;

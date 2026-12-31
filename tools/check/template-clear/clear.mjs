@@ -4,7 +4,7 @@
 // thing is a path, a building or a post is read from what it has: a path is a walked strip on the ground, a building
 // has rooms and walls round them, a surface is what other things stand on.
 //
-//   node tools/template-clear/clear.mjs [template] [--facts <file>] [--all | --write]     every template when none is named
+//   node tools/check/template-clear/clear.mjs [template] [--facts <file>] [--all | --write]     every template when none is named
 //
 // It prints what is not in known.json (`--all`: everything) and exits 1 when there is any, or when a known fault is
 // gone and its line still stands. `--write` writes known.json anew: only to take lines out, or for a fault that is
@@ -14,10 +14,10 @@ import {mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync} from 'nod
 import {tmpdir} from 'node:os';
 import {join, resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
-import {isMain} from '../lib/is-main.mjs';
+import {isMain} from '../../lib/is-main.mjs';
 
-const root = resolve(fileURLToPath(new URL('../..', import.meta.url)));
-export const KNOWN = join(root, 'tools/template-clear/known.json');
+const root = resolve(fileURLToPath(new URL('../../..', import.meta.url)));
+export const KNOWN = join(root, 'tools/check/template-clear/known.json');
 
 /** Kept proofs of old worlds, never the start of a new one. */
 const OLD = ['mars-two-upgrade-e6613f11', 'unified-mars-live-proof-20261027'];
@@ -286,7 +286,7 @@ export function factsOf(template) {
 }
 /** How big each thing with a place of its own is drawn, with what the template sets on it. */
 export async function sizesOf(facts) {
-  const { WorldModel, coreLibrary } = await import('../../packages/world-compiler/src/index.ts');
+  const { WorldModel, coreLibrary } = await import('../../../packages/world-compiler/src/index.ts');
   const m = new WorldModel({ constants: { ground: 'land', extent: 1000 }, seed: 'sizes', assets: () => undefined }), out = new Map();
   m.library = coreLibrary();
   const point = new Set(facts.kinds.filter((k) => k.form === 'point').map((k) => k.ref)), same = new Map();

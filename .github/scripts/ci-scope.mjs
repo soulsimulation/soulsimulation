@@ -165,10 +165,10 @@ export const JOBS = [
   { name: 'kinds', kind: 'kinds', light: true, assets: false, steps: [], pathsOnly: true, paths: /^(?:(?:content\/kinds|content\/activities|packages\/form-rules|tools\/entry)\/|apps\/web\/src\/(?:creatures\/looks|v2-engine\/creator-kinds)\.ts$)/ },
   // Where a thing set down rests against the top that is drawn (#9806): when an entry, a kind of the kit, a template or a
   // map that names them, or what draws them changes. It pulls the few stored meshes it reads itself. `pathsOnly`.
-  { name: 'set-down', kind: 'set-down', light: true, assets: false, steps: [], pathsOnly: true, paths: /^(content\/(kinds\/|worlds\/[^/]+\/map\.json$)|worlds\/(templates\/[^/]+\.json$|core-assets\/)|packages\/(world-compiler|generators)\/src\/|apps\/web\/src\/gen-mesh\/|v2\/tools\/import-eden\/(export|bake)\/|tools\/set-down\/|tools\/entry\/look\.mjs$|tools\/make\/mesh-floors\/tops\.mjs$)/ },
+  { name: 'set-down', kind: 'set-down', light: true, assets: false, steps: [], pathsOnly: true, paths: /^(content\/(kinds\/|worlds\/[^/]+\/map\.json$)|worlds\/(templates\/[^/]+\.json$|core-assets\/)|packages\/(world-compiler|generators)\/src\/|apps\/web\/src\/gen-mesh\/|v2\/tools\/import-eden\/(export|bake)\/|tools\/check\/set-down\/|tools\/entry\/look\.mjs$|tools\/make\/mesh-floors\/tops\.mjs$)/ },
   // Where a world template lays something where it can't lie (#10061): when a template, the check, or what a template's facts
   // come from changes: a map, a kind, the kit, a maker or the exporter. Under half a minute for all templates. `pathsOnly`.
-  { name: 'template-clear', kind: 'template-clear', light: true, assets: false, steps: [], pathsOnly: true, paths: /^(worlds\/templates\/(?:[^/]+|[^/]+\/facts)\.json$|content\/(known-kinds\.json$|kinds\/|worlds\/[^/]+\/map\.json$)|packages\/(world-compiler|generators)\/src\/|v2\/tools\/import-eden\/export\/|tools\/template-clear\/)/ },
+  { name: 'template-clear', kind: 'template-clear', light: true, assets: false, steps: [], pathsOnly: true, paths: /^(worlds\/templates\/(?:[^/]+|[^/]+\/facts)\.json$|content\/(known-kinds\.json$|kinds\/|worlds\/[^/]+\/map\.json$)|packages\/(world-compiler|generators)\/src\/|v2\/tools\/import-eden\/export\/|tools\/check\/template-clear\/)/ },
   // tools/playtest's own unit tests (#6669; .github/scripts/playtest-tests.mjs): `pathsOnly`, so only a change under
   // tools/playtest (or the list itself), to a kind or an activity's short file, which its tests read (#9454 left
   // meal.test.mjs red on main), and the daily full run add it. It

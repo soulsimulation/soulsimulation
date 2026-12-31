@@ -133,7 +133,7 @@ export const NAV: { title: string; urls: string[] }[] = [
   { title: 'Reading room', urls: ['/docs/essays/mind-at-the-edge', '/docs/essays/canonical-history', '/docs/essays/meaning-over-depiction', '/docs/essays/few-rules', '/docs/essays/built-by-agents'] },
 ];
 
-/** The generated Client reference (docs/site/client, tools/docs/client-reference.mjs): its first page, then its topics in the
+/** The generated Client reference (docs/site/client, tools/check/docs/client-reference.mjs): its first page, then its topics in the
  *  order that page links them, so the client's own order needs no list here. */
 export const CLIENT = '/docs/client';
 /** NAV plus the Client reference group, when the tree has that section. */

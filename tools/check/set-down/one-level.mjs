@@ -5,16 +5,16 @@
 //
 // It takes only what needs no judgement, and says why it leaves a kind out (`leftOut`, `oneLevel`, `unboxed`).
 //
-//   node tools/set-down/one-level.mjs                        every kind it could write, and the height
-//   node tools/set-down/one-level.mjs --write eden:desk,…    writes these; one it leaves out is refused with why
+//   node tools/check/set-down/one-level.mjs                        every kind it could write, and the height
+//   node tools/check/set-down/one-level.mjs --write eden:desk,…    writes these; one it leaves out is refused with why
 import {mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join, resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
-import {isMain} from '../lib/is-main.mjs';
+import {isMain} from '../../lib/is-main.mjs';
 import {OFF, drawnEntries, entries, factsOf, heights, offAt, templates, worst} from './heights.mjs';
 
-const root = resolve(fileURLToPath(new URL('../..', import.meta.url)));
+const root = resolve(fileURLToPath(new URL('../../..', import.meta.url)));
 /** Lower than this a body walks over a box (`BODY_LOW`, v2/crates/sim/src/ground/mod.rs), mm. */
 const BODY_LOW = 220;
 /** How much of the plan has to be drawn, and how much of that at one level. */

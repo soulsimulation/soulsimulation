@@ -505,13 +505,13 @@ jobs:
               ;;
             set-down)
               # #9806: how far the height a thing is set down at is from the top that is drawn, with the stored meshes it reads
-              media=$(node tools/set-down/heights.mjs --media)
+              media=$(node tools/check/set-down/heights.mjs --media)
               pnpm assets:pull --quiet --only "$media"
-              node --test tools/set-down/*.test.mjs
+              node --test tools/check/set-down/*.test.mjs
               ;;
             template-clear)
-              # #10061: nothing new lies where it can't in a template; what does today stands in tools/template-clear/known.json
-              node --test tools/template-clear/*.test.mjs
+              # #10061: nothing new lies where it can't in a template; what does today stands in tools/check/template-clear/known.json
+              node --test tools/check/template-clear/*.test.mjs
               ;;
             playtest)
               # tools/playtest's unit tests (#6669), picked by tools/playtest changes (ci-scope.mjs) and the full runs; the
