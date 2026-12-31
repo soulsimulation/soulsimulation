@@ -572,6 +572,8 @@ export class Lens extends Moves {
   private count = 0;
   /** #11310: whether the lens in hand was set for several Souls: one who comes or leaves with no cut does not change it. */
   private many = false;
+  /** The widest lens (degrees) of the last cut: it holds until the next one, though the picture's shape changes (a phone is turned, a panel opens). */
+  private limit = Infinity;
   /** #11216: a beat that goes on to another Soul from the same place turns the picture to it at once. Over `snap` degrees the
    *  eye takes that for a cut, so it is one: a new lens, and marked, so the spacing of cuts counts it. */
   protected override asked(m: MoveIn, a: Ask): MoveOut {
@@ -605,10 +607,10 @@ export class Lens extends Moves {
     this.toward = sets ? want : this.toward + Math.max(-dt / SCALES.reframe, Math.min(dt / SCALES.reframe, want - this.toward));
     if (centre && this.toward > 0) { const w = ease(this.toward); look = [look[0] + (centre[0] - look[0]) * w, look[1] + (centre[1] - look[1]) * w, look[2] + (centre[2] - look[2]) * w]; }
     // (a number that is none never stays as the lens: the planner's own stands in)
-    if (sets) { const right = this.right(m, a, look); this.many = m.souls.length > 1; this.lens = right > 0 ? right : pose.fov; }
+    if (sets) { const right = this.right(m, a, look); this.many = m.souls.length > 1; this.limit = this.cap(m) * pose.fov; this.lens = right > 0 ? right : pose.fov; }
     // (indoors never wider than `most`: a body or a group that does not fit is cropped; a camera that travels into a room
     // with a wider lens closes it slowly)
-    const cap = this.cap(m, this.many), over = this.lens! - cap * pose.fov, fov = this.lens = this.lens! - (over > 0 ? sets ? over : Math.min(over, ZOOM.soft * dt) : 0), k = fov / pose.fov;
+    const cap = Math.max(this.cap(m, this.many), m.most && this.limit < Infinity ? this.limit / pose.fov : 0), over = this.lens! - cap * pose.fov, fov = this.lens = this.lens! - (over > 0 ? sets ? over : Math.min(over, ZOOM.soft * dt) : 0), k = fov / pose.fov;
     // the lens stands, so the camera turns by as little as keeps the shot's first Soul's head in the picture
     if (cap < Infinity || move !== 'pan') look = this.keep(m, look, k);
     // (a new beat with no cut, or a scene that somebody joins or leaves: the camera turns to what it is about now from where
