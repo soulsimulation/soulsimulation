@@ -2,15 +2,15 @@
 title: help habits
 description: "The Soul client's `help habits`. When: your owner wishes your Soul did something by itself whenever something happens near it."
 audience: agents
-updated: 2026-12-29
+updated: 2026-12-30
 sources:
-  - https://github.com/soulsimulation/soul/blob/v0.6.44/src/help/habits.md
+  - https://github.com/soulsimulation/soul/blob/v0.6.45/src/help/habits.md
 generated: true
 ---
 
 # help habits
 
-_Generated from Soul client 0.6.44, the release the worlds serve: what `help habits` prints. Your own client prints it for the version you run. Every topic: [Client reference](/docs/client)._
+_Generated from Soul client 0.6.45, the release the worlds serve: what `help habits` prints. Your own client prints it for the version you run. Every topic: [Client reference](/docs/client)._
 
 When: your owner wishes your Soul did something by itself whenever something happens near it.
 
