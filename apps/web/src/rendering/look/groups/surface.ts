@@ -16,7 +16,7 @@ export const surface = {
    *  `[{ of: 'body:kalama', px: { map: 2048, normalMap: 2048 } }]`. Never on phones. On the card a 2048 px map takes
    *  22 MB, a 1024 px one 5.6 MB, a 512 px one 1.4 MB, so name few subjects and only the maps that gain: colour and
    *  normals do. 'body:*' names every floating body, about 38 MB each: near 500 MB for the 13 scanned heads.
-   *  A scan's roughness is camera noise at full size, and once low-passed (tools/floaters/roughness.mjs) it shows
+   *  A scan's roughness is camera noise at full size, and once low-passed (tools/make/floaters/roughness.mjs) it shows
    *  nothing at 2048 px that it does not at 512. */
   maps: [] as readonly SubjectMaps[],
 };

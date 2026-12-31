@@ -1,6 +1,6 @@
 //! The walkable tops of a model (#5916, after #5906 and #5907): its upward-facing flat faces with a body's headroom,
-//! measured from the GLB's own triangles, as `geometry.floors` rows. A port of `tools/mesh-floors/tops.mjs` and the
-//! `extractFloorPatches` it calls (`tools/mesh-floors/geometry.mjs`, policy `mesh-floors/1`), so the engine measures a
+//! measured from the GLB's own triangles, as `geometry.floors` rows. A port of `tools/make/mesh-floors/tops.mjs` and the
+//! `extractFloorPatches` it calls (`tools/make/mesh-floors/geometry.mjs`, policy `mesh-floors/1`), so the engine measures a
 //! library model, an upload or a god-made shape the moment it enters a world, with no offline list.
 //!
 //! - [`model_triangles`] reads a GLB (plain, or packed with `EXT_meshopt_compression` and `KHR_mesh_quantization`, as

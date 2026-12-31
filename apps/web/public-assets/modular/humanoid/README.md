@@ -1,6 +1,6 @@
 # humanoid@2 kit (Eden `core/humanoid@2` looks)
 
-Built by `tools/humanoid/build-kit.sh` (Blender headless export → `tools/humanoid/build-kit.mjs`); manifest `kit.json`
+Built by `tools/make/humanoid/build-kit.sh` (Blender headless export → `tools/make/humanoid/build-kit.mjs`); manifest `kit.json`
 (per part: tris, bytes, sha256, licence, landmarks). Composed in the viewer by `apps/web/src/humanoid/compose.ts`.
 
 - `rig-masc.glb`, `rig-fem.glb`: one skeleton each (the casual/punk and the woman bind poses) with the 51 shared
@@ -19,5 +19,5 @@ Built by `tools/humanoid/build-kit.sh` (Blender headless export → `tools/human
 | Eden (this repo) | repo licence | props, palette/pattern shader, the build pipeline |
 
 No attribution is required by CC0; we credit Quaternius anyway. Rebuild: put the packs' `.blend` files in
-`.lane/quaternius-blends/{men,women}/` and run `tools/humanoid/build-kit.sh <appearance dir> .lane/quaternius-blends`
+`.lane/quaternius-blends/{men,women}/` and run `tools/make/humanoid/build-kit.sh <appearance dir> .lane/quaternius-blends`
 (see the script header). Faces with built-in headgear (look.ts HEADGEAR_FACES) are chosen, never seeded.

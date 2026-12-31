@@ -77,7 +77,7 @@ paths:
   - { prefix: "packages/", tier: T1 }
   - { prefix: "tools/client-eval/", tier: T1 }
   - { prefix: "tools/world-launcher/", tier: T1 }
-  - { prefix: "tools/body-authoring/", tier: T1 }
+  - { prefix: "tools/make/body-authoring/", tier: T1 }
   - { prefix: "vendor/", tier: T1 }
   - { prefix: "infra/", tier: T1 }
   - { prefix: "e2e/", tier: T1 }

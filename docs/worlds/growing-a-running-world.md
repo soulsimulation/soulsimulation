@@ -1,10 +1,10 @@
 # Growing a running world
 
 A world made from a smaller template can get what a larger one has round the same middle (its land, roads, places and
-vehicles) while it runs. `tools/worlds/extend/extend.mjs` does it as ordinary edits of the world's creator. Nothing
+vehicles) while it runs. `tools/make/worlds/extend/extend.mjs` does it as ordinary edits of the world's creator. Nothing
 restarts, Souls go on with what they do, and what people have built stays as it is.
 
-| Step | Command (`node tools/worlds/extend/extend.mjs …`) |
+| Step | Command (`node tools/make/worlds/extend/extend.mjs …`) |
 |---|---|
 | 1. What the larger template has more | `make --name <name> --from <export> --to <export> [--about <batch>] [--without <kind>/<kind>] [--colours] --out <file>` |
 | 2. What would be sent, and what is in the way | `list <file> --home <home> --creator <c_…>` |

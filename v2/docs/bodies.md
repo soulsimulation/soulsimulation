@@ -802,7 +802,7 @@ ghost (315) each became a medium revision (`pip@2`, `ghost@1` and `<martian>@1` 
 older classes in its `size` enum and keeps those bytes; a body whose class Medium does not change keeps its kind.
 
 A released core revision is never re-pinned: a changed body is a new entry with a new hash. The ledger is
-`tools/body-authoring/admit/core-revisions.ts`, and `.github/scripts/guards.mjs ledger` passes only an append.
+`tools/make/body-authoring/admit/core-revisions.ts`, and `.github/scripts/guards.mjs ledger` passes only an append.
 A missing entry must not silently imply support, and bodies without hands must not acquire imaginary grips. World rules
 may narrow platform limits and choose supported families; they cannot relax global safety limits. Client animation
 observes the authoritative body; it cannot move it. No author script runs at runtime.

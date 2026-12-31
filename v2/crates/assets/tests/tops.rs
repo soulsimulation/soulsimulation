@@ -1,4 +1,4 @@
-//! Walkable tops of a GLB (#5916): the Rust port of `tools/mesh-floors/tops.mjs`, and its cache by model hash.
+//! Walkable tops of a GLB (#5916): the Rust port of `tools/make/mesh-floors/tops.mjs`, and its cache by model hash.
 //!
 //! - T1: a deck built here byte by byte (no binary in the tree): a low platform is a floor, a high top is apart, and
 //!   a fit box scales both.
@@ -7,7 +7,7 @@
 //! - T4 (`--ignored`, needs the core GLBs: `node tools/assets/pull.mjs`): on the ten models of the mesh-floor
 //!   supplement, packed with meshopt as they ship, every floor and higher top is the row `tops.mjs` gives, to the
 //!   millimetre. `tops-core.json` is `tops.mjs`'s answer, one model per line, each row
-//!   `[top_mm, x0_mm, z0_mm, x1_mm, z1_mm]`; regenerate it with `tools/mesh-floors/tops.mjs` when that rule changes.
+//!   `[top_mm, x0_mm, z0_mm, x1_mm, z1_mm]`; regenerate it with `tools/make/mesh-floors/tops.mjs` when that rule changes.
 //! - T5: the same deck packed with meshopt (vertex codec 0, index codec 1, as the core models are), its streams
 //!   written by meshoptimizer's encoder, measures the same as the plain one: the decoders run in CI.
 //! - T6–T8: an untrusted file cannot overflow or hang the reader: a bad byteStride, float indices, and non-finite or

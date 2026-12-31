@@ -37,8 +37,8 @@ pnpm test                                    # everything (slow; prefer the focu
 ```
 
 The Pip authoring example's renderer test is manual, not part of CI: it needs pulled media and loads renderer code
-with parameter properties, so run `node --experimental-transform-types --test tools/body-authoring/robot/robot.test.mjs`
-when you change `tools/body-authoring/robot/` or the humanoid renderer it fits.
+with parameter properties, so run `node --experimental-transform-types --test tools/make/body-authoring/robot/robot.test.mjs`
+when you change `tools/make/body-authoring/robot/` or the humanoid renderer it fits.
 
 Web unit tests (`apps/web/src`, `apps/web/test`) run in CI through `tools/test-harness/web-suite.sh`, all of them, with
 the web loader: it gives the page a `location` and stands in for Vite's `import.meta.glob`. Without it, some layer tests
@@ -275,7 +275,7 @@ and custom journeys with owned attempts.
 - **The decoder tests run in the `decoder` leg.** It builds the replica WASM package, sets `SOULS_REPLICA_PKG` and runs
   the two tests that skip without it (`canonical-appearance.test.mjs`, `creator-build.test.ts`), failing if either skips;
   only a change to `v2/crates/replica/`, `v2/Cargo.lock` or those tests' files picks it, and the daily full run (#5744).
-- **The Little Martians model tools run in the `floaters` leg** (#8771). `tools/floaters` is an npm package outside the
+- **The Little Martians model tools run in the `floaters` leg** (#8771). `tools/make/floaters` is an npm package outside the
   pnpm workspace: the leg installs it from its lock file with install scripts off, rebuilds the models from a made-up
   archive, bundles the preview page and runs the policy table. Only a change in that folder picks it, and the daily run.
 - **The release bundle is built in the `release-bundle` job** (#6367): the release job's own install

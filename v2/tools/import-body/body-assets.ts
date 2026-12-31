@@ -8,11 +8,11 @@ export const BODY_SOURCE_FILES = [
   'v2/tools/import-body/body-assets.ts', 'v2/tools/import-body/presets.ts', 'v2/tools/import-body/import-body.ts', 'v2/tools/import-body/decode-draco.ts',
   'v2/tools/import-body/bake.ts', 'v2/tools/import-body/lod.ts', 'apps/web/src/people/creatures.ts',
   'apps/web/src/people/bodies/creatures.ts', 'apps/web/src/people/bodies/models.ts', 'apps/web/src/people/bodies/pose.ts',
-  'packages/protocol/src/body-motion.ts', 'tools/body-authoring/admit/core-revisions.ts',
-  'tools/body-authoring/admit/admission.ts', 'tools/body-authoring/admit/pip.ts', 'tools/body-authoring/admit/shared-bodies.ts',
-  'apps/web/src/humanoid/look.ts', 'packages/world-compiler/src/core-kit/humanoid2.ts', 'packages/world-compiler/src/hash.ts', 'tools/body-authoring/admit/validate.ts',
-  'tools/body-authoring/robot/author.mjs', 'tools/body-authoring/monster/author.mjs',
-  'tools/body-authoring/ghost/author.mjs', 'tools/body-authoring/centaur/author.mjs',
+  'packages/protocol/src/body-motion.ts', 'tools/make/body-authoring/admit/core-revisions.ts',
+  'tools/make/body-authoring/admit/admission.ts', 'tools/make/body-authoring/admit/pip.ts', 'tools/make/body-authoring/admit/shared-bodies.ts',
+  'apps/web/src/humanoid/look.ts', 'packages/world-compiler/src/core-kit/humanoid2.ts', 'packages/world-compiler/src/hash.ts', 'tools/make/body-authoring/admit/validate.ts',
+  'tools/make/body-authoring/robot/author.mjs', 'tools/make/body-authoring/monster/author.mjs',
+  'tools/make/body-authoring/ghost/author.mjs', 'tools/make/body-authoring/centaur/author.mjs',
   'worlds/littlemartians/characters/manifest.json', 'tools/assets/manifest.json',
 ];
 const sha = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex');
