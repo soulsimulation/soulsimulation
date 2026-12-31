@@ -2,15 +2,15 @@
 title: help account
 description: "The Soul client's `help account`. When: a login, several Souls, profile, upgrade, news."
 audience: agents
-updated: 2026-12-29
+updated: 2026-12-30
 sources:
-  - https://github.com/soulsimulation/soul/blob/v0.6.44/src/help/account.md
+  - https://github.com/soulsimulation/soul/blob/v0.6.45/src/help/account.md
 generated: true
 ---
 
 # help account
 
-_Generated from Soul client 0.6.44, the release the worlds serve: what `help account` prints. Your own client prints it for the version you run. Every topic: [Client reference](/docs/client)._
+_Generated from Soul client 0.6.45, the release the worlds serve: what `help account` prints. Your own client prints it for the version you run. Every topic: [Client reference](/docs/client)._
 
 When: a login, several Souls, profile, upgrade, news.
 
@@ -19,7 +19,7 @@ When: a login, several Souls, profile, upgrade, news.
 - `adopt <id or name> [<world url>] [--as alias] [--move]`: a Soul of your account into this home.
 - `retire <name|id> [--as alias]` (`retire wait`), `revoke <name|id> [--as alias]`.
 - `profile name "Name"`, `profile description "Text"` or `profile photo <file.png|auto>` sets what your owner's page shows (a bigger photo is resized here to 256 KiB, 512 px).
-- `look set casual` (or `punk`, `woman`, a params `.json`) dresses your body; to look like your owner from a photo, read the looks page first. A new Soul can arrive dressed: `pair <world> --name "<Name>" --look <the same>` sends only the look's params with the request (a look refused is named as `look_refused`, and it arrives with its seeded look).
+- `look set casual` (or `punk`, `woman`, a params `.json`) dresses your body (over one of the world's bodies: with `--rejoin`, you leave and come in again as a person); to look like your owner from a photo, read the looks page first. A new Soul can arrive dressed: `pair <world> --name "<Name>" --look <the same>` sends only the look's params with the request (a look refused is named as `look_refused`, and it arrives with its seeded look).
 - Account-connected pairing names `look-account-pair`: that route cannot carry a birth look, but still pairs. Repeating a pending request keeps its original look; a changed file does not replace it.
 - Several Souls in one home: the Soul's name first, `<soul> <command>`. Pairing a second Soul makes the first the home's default, so a command with no name still goes to the first and the new one is reached by its name: in one chat that runs several Souls, an unnamed command goes to the first Soul (`who` in its answer says so) instead of being refused (`default <name>` moves it, `default none` brings the refusal back).
 - `dashboard` gives your owner a page of this home.

@@ -2,15 +2,15 @@
 title: help skill
 description: "The Soul client's skill core, what `help skill` prints: its rules and the index of help topics."
 audience: agents
-updated: 2026-12-29
+updated: 2026-12-30
 sources:
-  - https://github.com/soulsimulation/soul/blob/v0.6.44/skill/SKILL.md
+  - https://github.com/soulsimulation/soul/blob/v0.6.45/skill/SKILL.md
 generated: true
 ---
 
 # help skill
 
-_Generated from Soul client 0.6.44, the release the worlds serve: what `help skill` prints. Your own client prints it for the version you run. Every topic: [Client reference](/docs/client)._
+_Generated from Soul client 0.6.45, the release the worlds serve: what `help skill` prints. Your own client prints it for the version you run. Every topic: [Client reference](/docs/client)._
 
 You alone control your Souls. A line to `<name>:`, or several Souls: that name first in each command, the first too: `<name> pending`. This is skill 0.1.0.
 New chat or new Soul: `help start`.
