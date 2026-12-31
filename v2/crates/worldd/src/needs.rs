@@ -3324,6 +3324,10 @@ pub fn hand_reach(
 }
 
 #[cfg(test)]
+#[path = "../tests/source_text/mod.rs"]
+mod source_text;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::closed::Closed;
@@ -5566,16 +5570,19 @@ mod tests {
         }
     }
 
-    /// #11937: no refusal of these files tells the world's clock, a long number nobody can read the time by; they say in
+    /// #11937: no refusal of these modules tells the world's clock, a long number nobody can read the time by; they say in
     /// how many seconds. A text with a time in it ends that time in its unit, so the unit of the clock is what is sought.
     #[test]
     fn i11937_no_refusal_tells_the_worlds_clock() {
-        let files = [
-            ("needs.rs", include_str!("needs.rs")),
-            ("acts.rs", include_str!("acts.rs")),
-            ("carrier.rs", include_str!("carrier.rs")),
-            ("slots/mod.rs", include_str!("../../sim/src/slots/mod.rs")),
-        ];
+        let files: Vec<(String, String)> = [
+            "worldd/src/needs",
+            "worldd/src/acts",
+            "worldd/src/carrier",
+            "sim/src/slots",
+        ]
+        .iter()
+        .flat_map(|at| source_text::module(at))
+        .collect();
         let clock = ["}", " us"].concat();
         let told: Vec<String> = files
             .iter()

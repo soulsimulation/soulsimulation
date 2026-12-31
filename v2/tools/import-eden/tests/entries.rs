@@ -43,10 +43,17 @@ fn entries(dir: &Path, out: &mut BTreeMap<String, String>) {
 }
 
 /// The field numbers the import writes on Eden's nodes: every `pub const F_<NAME>: u64 = <n>;` in its source, read
-/// from the file so the list cannot drift from the constants.
+/// from every file of it so the list cannot drift from the constants, whichever file they stand in.
 fn import_fields() -> BTreeMap<u64, String> {
-    let src =
-        std::fs::read_to_string(format!("{}/src/lib.rs", env!("CARGO_MANIFEST_DIR"))).unwrap();
+    let mut src = String::new();
+    let mut left = vec![Path::new(env!("CARGO_MANIFEST_DIR")).join("src")];
+    while let Some(path) = left.pop() {
+        if path.is_dir() {
+            left.extend(std::fs::read_dir(&path).unwrap().map(|e| e.unwrap().path()));
+        } else if path.extension().is_some_and(|x| x == "rs") {
+            src += &std::fs::read_to_string(&path).unwrap();
+        }
+    }
     src.lines()
         .filter_map(|l| {
             let rest = l.trim().strip_prefix("pub const F_")?;
