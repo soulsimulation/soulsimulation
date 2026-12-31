@@ -77,8 +77,8 @@ export const SOUL_CEILINGS = Object.freeze({
   soulListen: 4,            // listen/wait per Soul token (a Soul needs 1–2; more is a client bug)
   accountListen: 200,       // listen/wait per account (learned from the world's x-sim-account header, else per Soul); 2 × 100 Souls' one listen each
   accountHeavyPerMin: 1200, // C1/C2 per account (as above) per minute; 2 × 100 Souls acting 6 times a minute
-  worldBudgetRps: 200,      // C1/C2 forwarded to the world's main thread per second, every Soul together (bursts of 2 s); reads its read workers answer are exempt. A safety ceiling only (lane srv-shed): shedding follows the world's level, and the Stage B mix at N=100 is ~30/s
-  listenHoldMs: 5000,       // a listen/wait over its listen ceiling is held this long for a slot before it is refused (never at red/black)
+  worldBudgetRps: 200,      // C1/C2 forwarded to the world's main thread per second, every Soul together (bursts of 2 s). A safety ceiling only: the Stage B mix at N=100 is ~30/s
+  listenHoldMs: 5000,       // a listen/wait over its listen ceiling is held this long for a slot before it is refused
   listenHeldMax: 200,       // listens held at once per world (past it, refused at once)
   maxBodyKb: 64,            // a Soul API request body (body uploads excepted)
   c3CacheMs: 1000,          // C3 public reads: one world call per this long per URL (the micro-cache)
@@ -101,9 +101,6 @@ export function requestClass(rest, method = 'GET') {
   if (read && /^(map|rides|items|platforms|catalog|live)\/?$|^public\//.test(r)) return 'C3';
   return read ? 'C2' : 'C1';
 }
-
-/** LOAD-CONTRACT §1 levels at which the launcher sheds (no listen is held, C2 the read workers do not answer is refused). */
-const HOT_LEVELS = new Set(['red', 'black']);
 
 /** A refusal body a person can read (LOAD-CONTRACT §2b "Refusal shapes"): the code, words, and when to come back. */
 export function refusalBody(code, message, waitMs, scope) {
@@ -167,8 +164,6 @@ export function soulCeilings({ limitsFor = () => null, now = Date.now, log = (l)
     limits, refused: (slug) => ({ ...(refused.get(slug) ?? {}) }), soulOf,
     /** Listens held for a slot (lane srv-shed): { total, served, refused, gone (the client left), ended, seconds, now }. */
     held: (slug) => ({ ...heldOf(slug) }),
-    /** Count (and log, once a minute per world) a refusal made elsewhere: the launcher's boot and load admission. */
-    note: (slug, code, scope) => note(slug, code, scope),
     /** The world says which account a Soul token belongs to (an opaque id): its Souls share the account's ceilings. */
     learn(soul, account) { if (soul && account) { accounts.set(soul, short(String(account))); if (accounts.size > 50_000) accounts.clear(); } },
     /** A WebSocket from `ip` (behind the proxy): admitted, or refused; release() when it closes. */
@@ -179,20 +174,11 @@ export function soulCeilings({ limitsFor = () => null, now = Date.now, log = (l)
       add(`c|${ip}`, 1); let done = false;
       return { release() { if (!done) { done = true; add(`c|${ip}`, -1); } } };
     },
-    /** The world budget (main's share) for a request let through without it (`worldDeferred`): a read meant for the
-     *  read workers that goes to main after all. null = go on, else { refuse }; `force` (main already answered it): counted,
-     *  never refused. A safety ceiling only (lane srv-shed): the world's level sheds first. */
-    chargeWorld(slug, { force = false } = {}) {
-      const l = limits(slug), wait = bucket('world', l.worldBudgetRps, l.worldBudgetRps * 2).take(slug, force);
-      return wait ? no(slug, 503, 'world.busy', 'world', wait, `This world is answering as many requests as it can right now. It asked you to wait ${secs(wait)}`) : null;
-    },
-    /** One request to a world: null (not an API request: go on), { refuse }, { hold(gone) } or { cls, soul, release(), worldDeferred }.
-     *  `toWorker`: a C2 read the world's read workers will answer (Stage B): the world budget, which protects the tick
-     *  thread, is not taken here; chargeWorld() takes it if the read reaches main after all.
-     *  Listens (lane srv-shed): `level` (the world's load level), `deadlineMs` (how long this listen asked to be held) and
-     *  `evict()` (end it, when a newer listen needs its slot after its deadline). A listen over a listen ceiling below red
+    /** One request to a world: null (not an API request: go on), { refuse }, { hold(gone) } or { cls, soul, release() }.
+     *  Listens (lane srv-shed): `deadlineMs` (how long this listen asked to be held) and
+     *  `evict()` (end it, when a newer listen needs its slot after its deadline). A listen over a listen ceiling
      *  answers { hold(gone) }: a promise of the same answer once a slot frees, refused only after `listenHoldMs`. */
-    check(req, slug, rest, behindProxy, { toWorker = false, level = 'green', deadlineMs = 25_000, evict = null } = {}) {
+    check(req, slug, rest, behindProxy, { deadlineMs = 25_000, evict = null } = {}) {
       if (!rest.startsWith('/v1/') && rest !== '/healthz') return null;
       const cls = requestClass(rest, req.method), edge = rest.startsWith('/v1/edge/'), l = limits(slug);
       // only the Soul API is ceilinged: god and world routes (the world creator's own coding agent) keep the god-token
@@ -208,8 +194,7 @@ export function soulCeilings({ limitsFor = () => null, now = Date.now, log = (l)
         if (n(`c|${ip}`) >= l.ipConcurrent) return no(slug, 429, 'client.rate', 'address', 1000, `More than ${l.ipConcurrent} requests at once came from your address. The world asked you to wait 1 s`);
       }
       if (heavy && acct) { const wait = bucket('acct', l.accountHeavyPerMin / 60, Math.max(1, Math.round(l.accountHeavyPerMin / 4))).take(acct); if (wait) return no(slug, 429, 'account.rate', 'account', wait, `This account's Souls sent more than ${l.accountHeavyPerMin} requests in a minute. The world asked you to slow down for ${secs(wait)}`); }
-      const worldDeferred = heavy && toWorker && cls === 'C2';
-      if (heavy && !worldDeferred) { const wait = bucket('world', l.worldBudgetRps, l.worldBudgetRps * 2).take(slug); if (wait) return no(slug, 503, 'world.busy', 'world', wait, `This world is answering as many requests as it can right now. It asked you to wait ${secs(wait)}`); }
+      if (heavy) { const wait = bucket('world', l.worldBudgetRps, l.worldBudgetRps * 2).take(slug); if (wait) return no(slug, 503, 'world.busy', 'world', wait, `This world is answering as many requests as it can right now. It asked you to wait ${secs(wait)}`); }
       const listen = cls === 'listen';
       const keys = [...(ip ? [`c|${ip}`] : []), ...(listen ? [...(ip ? [`l|${ip}`] : []), ...(soul ? [`ls|${soul}`, `la|${acct}`] : [])] : [])];
       const admit = () => {
@@ -218,7 +203,7 @@ export function soulCeilings({ limitsFor = () => null, now = Date.now, log = (l)
         const lkeys = listen ? keys.filter((k) => !k.startsWith('c|')) : [];
         for (const k of lkeys) { let hs = holders.get(k); if (!hs) holders.set(k, hs = new Set()); hs.add(entry); }
         let done = false;
-        return { cls, soul, worldDeferred, release() {
+        return { cls, soul, release() {
           if (done) return; done = true; for (const k of keys) add(k, -1);
           for (const k of lkeys) { const hs = holders.get(k); if (hs) { hs.delete(entry); if (!hs.size) holders.delete(k); } }
           if (listen) wakeAll();
@@ -230,7 +215,7 @@ export function soulCeilings({ limitsFor = () => null, now = Date.now, log = (l)
       if (evictStale(over.key)) over = listenOver(l, ip, soul, acct);   // (its slot frees when its response closes)
       if (!over) return admit();
       const ws = waiting.get(slug) ?? new Set();
-      if (HOT_LEVELS.has(level) || !(l.listenHoldMs > 0) || ws.size >= l.listenHeldMax) return no(slug, over.status, over.code, over.scope, over.waitMs, HOT_LEVELS.has(level) ? `${over.message} (the world is very busy: ${level})` : over.message);
+      if (!(l.listenHoldMs > 0) || ws.size >= l.listenHeldMax) return no(slug, over.status, over.code, over.scope, over.waitMs, over.message);
       // lane srv-shed: held for a slot up to listenHoldMs (the oldest listener past its deadline released first), answered
       return { hold: (gone = () => false) => new Promise((resolve) => {
         const t0 = now(), h = heldOf(slug); h.total++; h.now++; waiting.set(slug, ws);
@@ -252,28 +237,4 @@ export function soulCeilings({ limitsFor = () => null, now = Date.now, log = (l)
       }) };
     },
   };
-}
-
-/** C3 public reads (LOAD-CONTRACT §2): one world call per URL per `ttlMs`, concurrent misses share it (single flight). */
-export class MicroCache {
-  constructor({ now = Date.now, maxEntries = 500, maxBytes = 8 * 2 ** 20, maxTotalBytes = Infinity } = {}) { this.now = now; this.maxEntries = maxEntries; this.maxBytes = maxBytes; this.maxTotalBytes = maxTotalBytes; this.m = new Map(); this.flying = new Map(); this.bytes = 0; this.hits = 0; this.misses = 0; }
-  /** fetch() → Promise<{ status, headers, body: Buffer }>; resolves with that response and whether it was shared.
-   *  `storable(r)`: whether a 200 may be kept for the next caller (default: every 200 within maxBytes). */
-  async get(key, ttlMs, fetch, storable = () => true) {
-    const t = this.now(), e = this.m.get(key);
-    if (e && t - e.at < ttlMs) { this.hits++; return { ...e.r, cache: 'hit' }; }
-    const f = this.flying.get(key);
-    if (f) { this.hits++; return { ...(await f), cache: 'shared' }; }
-    this.misses++;
-    const p = fetch().then((r) => { if (r.status === 200 && r.body.length <= this.maxBytes && storable(r)) this.keep(key, r); return r; }).finally(() => this.flying.delete(key));
-    this.flying.set(key, p);
-    return { ...(await p), cache: 'miss' };
-  }
-  /** The answer kept under `key` if it is younger than `ttlMs`, else null (#2515: the world page, which the launcher keeps itself). */
-  peek(key, ttlMs) { const e = this.m.get(key); if (!e || this.now() - e.at >= ttlMs) return null; this.hits++; return e.r; }
-  keep(key, r) {
-    this.drop(key); this.m.set(key, { at: this.now(), r }); this.bytes += r.body.length;
-    while (this.m.size > this.maxEntries || this.bytes > this.maxTotalBytes) this.drop(this.m.keys().next().value);
-  }
-  drop(key) { const e = this.m.get(key); if (e) { this.m.delete(key); this.bytes -= e.r.body.length; } }
 }

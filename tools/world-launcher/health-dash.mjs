@@ -262,12 +262,6 @@ export function healthDash(o) {
     if (LINUX && !d.host.check) warn('host check has never run (sim-worlds-health timer)');
     if (d.host.caddy && d.host.caddy !== 'active') bad(`caddy is ${d.host.caddy}`);
     if (d.host.disk && d.host.disk.freePct < 15) bad(`disk free ${d.host.disk.freePct}%`);
-    for (const r of d.worlds) {
-      if (r.status === 'failed' || r.status === 'restarting') bad(`${r.slug}: ${r.status} (restarts ${r.restarts})`);
-      if (r.halted) bad(`${r.slug}: halted, its clock has stopped and visitors get 503 (op.mjs glitches --world ${r.slug})`);
-      if (r.tickMs && r.tickMs.avg > 50) warn(`${r.slug}: ticks average ${r.tickMs.avg} ms (budget 50 ms)`);
-      if (typeof r.clockRate === 'number' && r.clockRate < 0.9) warn(`${r.slug}: clock running at ${Math.round(100 * r.clockRate)}%`);
-    }
     for (const s of d.stages) {
       if (s.backup && s.backup.ok === false) bad(`${s.stage} backup failed${s.backup.error ? `: ${String(s.backup.error).slice(0, 120)}` : ''}`);
       const hu = s.hourlyTimer?.enabled && s.hourlyTimer.result && s.hourlyTimer.result !== 'success' ? s.hourlyTimer.result : null, hr = s.hourly?.ok === false ? s.hourly.error ?? s.hourly.failed?.[0] ?? 'see backup-hourly-last.json' : null;

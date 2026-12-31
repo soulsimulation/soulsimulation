@@ -1,8 +1,5 @@
 // node --test tools/world-launcher/launcher.test.mjs
-// The launcher's own rows ask it on no port (ask-launcher.mjs). The rows of the idle pool, which starts a program for
-// each world, use fake world processes (fake-world.mjs) on one block of 25 ports from LAUNCHER_TEST_PORT_BASE (default: a free
-// block): base+0..19 (proxy base+19, children base+11..18; the smaller launchers below take base+0..10), the flood
-// launcher base+20..21 and the Eyes launcher base+22..24. Set the base to run beside other local processes.
+// The launcher, asked on no port (ask-launcher.mjs).
 import { test, before, after, mock } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, mkdirSync, writeFileSync } from 'node:fs';
@@ -11,7 +8,7 @@ import { join } from 'node:path';
 import { addWorld, asker, makingWorlds } from './ask-launcher.mjs';
 import { openLauncher } from './launcher.mjs';
 import { slugFor, listTemplates } from './registry.mjs';
-import { productionSettings, decorateCommand, shadowsExisting } from './production.mjs';
+import { productionSettings, shadowsExisting } from './production.mjs';
 
 const dir = mkdtempSync(join(tmpdir(), 'launcher-test-'));
 const templatesDir = join(dir, 'templates'); mkdirSync(templatesDir);
@@ -118,16 +115,6 @@ test('production settings refuse unsafe combinations', () => {
   const local = productionSettings(ok, 'http://127.0.0.1:1');
   assert.equal(local.devAuth, true); assert.equal(local.publicOrigin, 'http://127.0.0.1:1'); assert.equal(local.maxRunning, 4); assert.equal(local.maxWorlds, 200);
   assert.ok(shadowsExisting('mars') && shadowsExisting('eden-2') && shadowsExisting('toyland') && !shadowsExisting('my-mars') && !shadowsExisting('little-martians'));
-});
-test('children get edge minds, no model keys, the public origin; the auth file stays a path', () => {
-  const envFile = join(dir, 'auth.env'); writeFileSync(envFile, 'FAKE_FROM_FILE=1\n');
-  const s = productionSettings({ range: [1, 4], authEnvFile: envFile, publicOrigin: 'https://sim.eden.art', worldHeapMb: 768 }, 'http://127.0.0.1:1');
-  assert.equal(s.devAuth, false);
-  const c = decorateCommand({ cmd: 'node', args: ['world.mjs'], env: { DEV_AUTH: '1', MIND_DRIVER: 'central', ANTHROPIC_API_KEY: 'x', BRAIN_MODE: 'live' } }, s);
-  assert.deepEqual(c.args, ['world.mjs'], 'decorate leaves args alone');
-  assert.equal(c.env.MIND_DRIVER, 'edge'); assert.equal(c.env.DEV_AUTH, '0'); assert.equal(c.env.ANTHROPIC_API_KEY, ''); assert.equal(c.env.BRAIN_MODE, 'fake');
-  assert.equal(c.env.PUBLIC_URL, 'https://sim.eden.art'); assert.equal(c.env.NODE_OPTIONS, '--max-old-space-size=768');
-  assert.ok(!JSON.stringify(c).includes('FAKE_FROM_FILE'), 'the launcher never reads the file');
 });
 test('under --base /worlds: one prefix for page, assets, API and worlds; limits and health', async (t) => {
   const d = join(dir, 'based'), B = '/worlds'; mkdirSync(d);

@@ -107,20 +107,19 @@ async function fixture(t, { dir: opts = {}, launcher: extra = {} } = {}) {
     return answer(200, { world: row, epoch: 1 });
   });
   const D = await testPort(1); await new Promise(r => directory.listen(D, '127.0.0.1', r));
-  const P = await testPort(3), base = `http://127.0.0.1:${P}`, started = [];
+  const P = await testPort(3), base = `http://127.0.0.1:${P}`;
   const launcher = await openLauncher({ port: P, range: [P + 1, P + 2], dataDir: data, eager: 0, base: '/', log: () => {}, cutoverBindingFile: file, webDir: web,
-    v2DirectoryUrl: `http://127.0.0.1:${D}`, v2TemplatesDir: published, v2Create: true, v2CreatePollMs: 20, v2CreateBudgetMs: 2000, ...extra,
-    command: (w) => { started.push(w.slug); throw new Error('no old world may start'); } });
+    v2DirectoryUrl: `http://127.0.0.1:${D}`, v2TemplatesDir: published, v2Create: true, v2CreatePollMs: 20, v2CreateBudgetMs: 2000, ...extra });
   t.after(async () => { await launcher.close(); directory.close(); rmSync(dir, { recursive: true, force: true }); });
   const create = async (body, authorization) => {
     const r = await fetch(`${base}/__sim/worlds`, { method: 'POST', headers: { 'content-type': 'application/json', ...(authorization ? { authorization } : {}) }, body: JSON.stringify(body) });
     return { status: r.status, body: await r.json() };
   };
-  return { base, data, stub, create, writeRoute, started };
+  return { base, data, stub, create, writeRoute };
 }
 
 test('W1: New world goes to the directory as the signed-in person, answers 202 while starting, then is served and listed', async t => {
-  const { base, data, stub, create, started } = await fixture(t);
+  const { base, data, stub, create } = await fixture(t);
   const ask = { name: 'Willow Hollow', template: 'hello-hamlet', godName: 'Ada' };
 
   // signed out: refused, nothing asked of the directory
@@ -148,7 +147,6 @@ test('W1: New world goes to the directory as the signed-in person, answers 202 w
   const listed = (await (await fetch(`${base}/__sim/worlds.json`)).json()).worlds.find(w => w.slug === 'willow-hollow');
   assert.deepEqual([listed?.name, listed?.engine, listed?.template, listed?.god], ['Willow Hollow', 'new', 'hello-hamlet', true], 'listed at once, from a list read after the row');
   assert.equal((await (await fetch(`${base}/__sim/worlds/willow-hollow`)).json()).world?.name, 'Willow Hollow', 'the one-world read the page asks for');
-  assert.deepEqual(started, [], 'no old world process was started');
   assert.equal(existsSync(join(data, 'worlds', 'willow-hollow')), false, 'no old world folder was made');
 
   // the page's /v1/me names the signed-in visitor; signed out it is 401, as on an old world

@@ -23,7 +23,7 @@ mkdirSync(join(marsWebDir, 'modular', 'environment'));
 writeFileSync(join(marsWebDir, 'modular', 'environment', 'clips-ual.glb'), 'glTF-clips');
 writeFileSync(join(marsWebDir, 'modular', 'ASSETS.md'), '# not served');
 writeFileSync(join(marsWebDir, 'secret.json'), '{}');
-const L = await openLauncher({ port: P0 + 11, range: [P0 + 3, P0 + 10], base: '/worlds', dataDir: join(dir, 'data'), webDir, templatesDir, marsWebDir, command: () => ({ cmd: process.execPath, args: ['-e', ''] }), eager: 0, log: () => {} });
+const L = await openLauncher({ port: P0 + 11, range: [P0 + 3, P0 + 10], base: '/worlds', dataDir: join(dir, 'data'), webDir, templatesDir, marsWebDir, eager: 0, log: () => {} });
 after(() => L.close?.());
 const get = (p) => fetch(`http://127.0.0.1:${P0 + 11}${p}`);
 

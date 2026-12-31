@@ -44,7 +44,7 @@ test('the launcher\'s page says what the file says, follows a change without a r
   writeFileSync(routesFile, JSON.stringify({ schema: 'souls/world-routes/1', worlds: { fresh: route('fresh'), other: route('other') } }));
   const said = [], P = await testPort(3);
   const launcher = await openLauncher({ port: P, range: [P + 1, P + 2], dataDir: data, webDir, eager: 0, base: '/', log: (l) => { if (/look switch/.test(l)) said.push(l); }, lookSwitchFile: file,
-    cutoverBinding: { oldWorldId: 'eden-original-1', canonicalSlug: 'eden', routesFile, clientDir }, command: () => { throw Error('no old process in this test'); } });
+    cutoverBinding: { oldWorldId: 'eden-original-1', canonicalSlug: 'eden', routesFile, clientDir } });
   t.after(() => launcher.close());
   const page = async (slug) => { const r = await fetch(`http://127.0.0.1:${P}/w/${slug}/`, { headers: { accept: 'text/html' } }); assert.equal(r.status, 200); return r.text(); };
   const look = async (slug) => JSON.parse(/<script>window\.__simConfig=(\{.*?\})<\/script>/s.exec(await page(slug))[1]).look;

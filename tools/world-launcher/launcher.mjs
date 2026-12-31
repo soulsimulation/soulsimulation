@@ -161,9 +161,9 @@ const here = dirname(fileURLToPath(import.meta.url));
 export const ROOT = resolve(here, '../..');
 /** Keep-alive idle timeout of the public server: longer than Caddy's upstream idle timeout (2 min). */
 export const KEEP_ALIVE_MS = 130_000;
-/** #2304 A4: declared crawlers and link-preview fetchers. The old engine's own renderer (EdenEyes/1) is not one. */
+/** #2304 A4: declared crawlers and link-preview fetchers. */
 const CRAWLER_UA = /Googlebot|Google-InspectionTool|GoogleOther|AdsBot-Google|Mediapartners-Google|Storebot-Google|bingbot|BingPreview|msnbot|DuckDuckBot|DuckAssistBot|Baiduspider|YandexBot|YandexImages|Yeti\/|Sogou|Exabot|SeznamBot|Applebot|PetalBot|facebookexternalhit|facebookcatalog|meta-externalagent|Facebot|Twitterbot|LinkedInBot|Slackbot|Slack-ImgProxy|Discordbot|TelegramBot|WhatsApp|SkypeUriPreview|Pinterestbot|redditbot|Embedly|Iframely|vkShare|Mastodon\/|Bluesky Cardyb|Snap URL Preview|GPTBot|ChatGPT-User|OAI-SearchBot|ClaudeBot|Claude-User|Claude-SearchBot|anthropic-ai|PerplexityBot|Perplexity-User|CCBot|Bytespider|Amazonbot|AhrefsBot|SemrushBot|MJ12bot|DotBot|DataForSeoBot|BLEXBot|ia_archiver|archive\.org_bot|Qwantbot|MojeekBot|Google-Extended|cohere-ai|Diffbot|YouBot/i;
-export const crawlerAgent = (ua) => typeof ua === 'string' && !/EdenEyes\/1/.test(ua) && CRAWLER_UA.test(ua);
+export const crawlerAgent = (ua) => typeof ua === 'string' && CRAWLER_UA.test(ua);
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.json': 'application/json', '.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp', '.glb': 'model/gltf-binary', '.bin': 'application/octet-stream', '.wasm': 'application/wasm', '.woff2': 'font/woff2', '.ico': 'image/x-icon', '.webmanifest': 'application/manifest+json', '.md': 'text/markdown; charset=utf-8', '.txt': 'text/plain; charset=utf-8' };
 /** #896: does this Accept header prefer Markdown? text/markdown with q > 0 and above text/html's q (a tie goes to the one
  *  listed first); media types are case-insensitive. Browsers never name text/markdown, so they get HTML. */
@@ -546,8 +546,7 @@ export async function openLauncher(cfg = {}) {
     if (auth) { const id = await verifiedCreator(authorization, auth.child, publicOrigin, root); return id ? { account: id, via: 'session' } : null; }
     return tok.startsWith('dev:') && tok.length > 4 ? { account: `dev:${tok.slice(4, 40)}`, via: 'session' } : null;
   }
-  // #2466: the homepage's My Souls: the signed-in account's Souls in every world here, read from each world's own store (a
-  // sleeping world stays asleep). A running world's own /v1/me gives its current photo (an uploaded one outranks the portrait).
+  // #2466: the homepage's My Souls: the signed-in account's Souls in every world here, read from each world's own store.
   async function mySouls(authorization) {
     const tok = /^Bearer\s+(\S+)$/i.exec(authorization ?? '')?.[1];
     if (!tok || tok.startsWith('god_')) return null;

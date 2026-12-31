@@ -55,14 +55,13 @@ export function soulPhoto(file, worldId, soulId, hash) {
   } finally { db.close(); }
 }
 
-/** The account's Souls grouped by Soul id, each with the worlds it lives in. `photo(world, soul)` names its picture's URL.
- *  `current(world, ids)` may give a running world's own current photo hashes (an uploaded photo outranks the portrait). */
-export function accountSouls(worlds, account, { file, worldId, url, photo, current = new Map() }) {
+/** The account's Souls grouped by Soul id, each with the worlds it lives in. `photo(world, soul)` names its picture's URL. */
+export function accountSouls(worlds, account, { file, worldId, url, photo }) {
   const out = new Map();
   for (const w of worlds) {
     let rows; try { rows = ownedSouls(file(w), worldId(w), account); } catch { continue; } // a world's unreadable store hides only its own Souls
     for (const r of rows) {
-      const hash = current.get(w.slug)?.get(r.id) ?? r.photoHash;
+      const hash = r.photoHash;
       const s = out.get(r.id) ?? { id: r.id, name: r.name, description: r.description, bornAt: r.bornAt, photoUrl: null, body: null, worlds: [] };
       if (!s.photoUrl && hash) s.photoUrl = photo(w, r.id, hash);
       s.body ??= r.body;

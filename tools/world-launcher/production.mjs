@@ -1,13 +1,11 @@
 // Production mode for the world launcher (lane P3): what changes when the launcher serves
 // sim.eden.art from eden2 instead of a laptop. Plain functions, no I/O beyond reading
-// /proc/meminfo and renaming a log; launcher.mjs calls them.
+// /proc/meminfo; launcher.mjs calls them.
 //
 //   - slugs never collide with the worlds the existing release serves (EXISTING_WORLDS);
-//   - a world cap (registered) and a running cap, plus a free-memory floor, so eden2 stays healthy;
-//   - children get edge minds, fake brain, no model keys, and either dev auth (staging on
-//     localhost only) or Clerk from the --auth-env file, which children load by path
-//     (`node --env-file=<path>`, added by the world program's command; P1).
-import { existsSync, readFileSync, renameSync, statSync } from 'node:fs';
+//   - a cap on registered worlds; the running cap and the free-memory floor of a host's settings are taken as they are;
+//   - either dev auth (staging on localhost only) or Clerk from the --auth-env file, which is only named here, never read.
+import { existsSync, readFileSync } from 'node:fs';
 import { freemem } from 'node:os';
 import { isAbsolute } from 'node:path';
 
@@ -38,48 +36,6 @@ export function memAvailableMb() {
   return Math.round(freemem() / 2 ** 20);
 }
 
-/** #2233 A1: a process's proportional set size in MB (Linux /proc/<pid>/smaps_rollup: its own pages, shared ones split
- *  between their users), or null where there is none (not Linux, the process gone). */
-export function pssMb(pid, read = (f) => readFileSync(`${process.env.SIM_PROC_ROOT ?? ''}${f}`, 'utf8')) {
-  try { const m = read(`/proc/${pid}/smaps_rollup`).match(/^Pss:\s+(\d+)\s+kB/m); return m ? Math.round(Number(m[1]) / 1024) : null; } catch { return null; }
-}
-
-/** Memory a world's pre-warmed (standby) process needs beside its running one: measured 230-240 MB for a new world and
- *  for the eden/mars forks (Node 22, code loaded, nothing opened), plus margin for the launcher's own overlap. */
-export const PREWARM_MB = 768;
-/** MB left under this process's cgroup v2 memory.high/memory.max (systemd MemoryHigh/MemoryMax of the unit), or null
- *  when there is no such limit (not Linux, cgroup v1, unlimited). The world processes share the unit's cgroup.
- *  memory.current also counts the page cache of the files the unit read (its SQLite databases, its code); the inactive
- *  part of it (memory.stat inactive_file) is what the kernel reclaims first when the unit nears its limit, so it is room
- *  (G9 lane Z1b: on eden2 the legacy unit's ~220 MB of it put eden and mars 3-5 MB short of a pre-warm, boot cold). */
-/** Reads /proc and /sys files; SIM_PROC_ROOT=<dir> reads them under <dir> instead (a rig's fake cgroup: Z1b proved the
- *  pre-warm gate on a laptop with it). */
-const sysRead = (f) => readFileSync(`${process.env.SIM_PROC_ROOT ?? ''}${f}`, 'utf8');
-export function cgroupHeadroomMb(read = sysRead) {
-  try {
-    const line = read('/proc/self/cgroup').split('\n').find((l) => l.startsWith('0::'));
-    if (!line) return null;
-    const dir = `/sys/fs/cgroup${line.slice(3).trim().replace(/\/$/, '')}`;
-    let limit = Infinity;
-    for (const f of ['memory.high', 'memory.max']) { const v = read(`${dir}/${f}`).trim(); if (v !== 'max' && Number(v) > 0) limit = Math.min(limit, Number(v)); }
-    if (limit === Infinity) return null;
-    let reclaimable = 0;
-    try { reclaimable = Number(read(`${dir}/memory.stat`).match(/^inactive_file (\d+)$/m)?.[1] ?? 0); } catch { /* no stat: count it all */ }
-    return Math.round((limit - Number(read(`${dir}/memory.current`).trim()) + reclaimable) / 2 ** 20);
-  } catch { return null; }
-}
-/** Why a release handover must not pre-warm a world now (null: it may). A second process of the world beside the first
- *  must fit under the unit's memory limit (over MemoryHigh the unit is throttled, over MemoryMax a world is killed) and in
- *  the host's available memory above the launcher's floor. Without room the world boots cold, as before pre-warm. */
-export function prewarmBlocked(minFreeMb = 0, { needMb = Number(process.env.SIM_PREWARM_NEED_MB ?? PREWARM_MB), read } = {}) {
-  const room = cgroupHeadroomMb(read);
-  if (room !== null && room < needMb) return `the unit is ${room} MB under its memory limit; pre-warm needs ${needMb}`;
-  let free = null;
-  try { const m = (read ?? sysRead)('/proc/meminfo').match(/^MemAvailable:\s+(\d+)\s+kB/m); if (m) free = Math.round(Number(m[1]) / 1024); } catch { /* not Linux: no host check (macOS free memory excludes its cache) */ }
-  if (free !== null && free < minFreeMb + needMb) return `the server has ${free} MB available; pre-warm needs ${minFreeMb + needMb}`;
-  return null;
-}
-
 /**
  * Normalise and check the launcher's production settings. Throws with a reason a human can act on.
  * @param {{ devAuth?: boolean, publicOrigin?: string, authEnvFile?: string, maxWorlds?: number, maxRunning?: number,
@@ -106,42 +62,5 @@ export function productionSettings(cfg, origin) {
   return {
     base, devAuth, publicOrigin, authEnvFile: cfg.authEnvFile ?? null, maxWorlds, maxRunning,
     minFreeMb: cfg.minFreeMb ?? 0, worldHeapMb: cfg.worldHeapMb ?? 0, worldsMemMb: cfg.worldsMemMb ?? 0,   // #2233 A1: 0, no memory figure
-    // #1649: the deploy stage (sim-worlds@<stage>.service sets SIM_STAGE=%i); `production` refuses dev-only world options
-    stage: cfg.stage ?? (/^[a-z][a-z0-9-]{0,31}$/.test(process.env.SIM_STAGE ?? '') ? process.env.SIM_STAGE : null),   // keeper.mjs stageOf
   };
-}
-
-/**
- * glibc malloc settings for every world process (lane L1, measured on Linux, node 22). glibc raises its mmap threshold to
- * the size of each big block freed, so the nav engine's multi-MB typed arrays (tiles, grids, search workspaces) are later
- * carved out of the heap, which then never shrinks: a world's RSS stays a few hundred MB above what it holds. Eden 2026
- * with one resident: 1011 MB default, 717 MB with a fixed 256 kB threshold (big blocks go back to the OS when freed), a
- * 1 MB trim threshold and two arenas. A value the world's environment already sets wins.
- */
-export const WORLD_MALLOC_ENV = Object.freeze({ MALLOC_ARENA_MAX: '2', MALLOC_MMAP_THRESHOLD_: '262144', MALLOC_TRIM_THRESHOLD_: '1048576' });
-
-/**
- * Wrap a child command with the production settings. The env is the child's whole environment
- * (children never inherit the launcher's), so what is set here is final; the --auth-env file
- * (passed to the world program as `node --env-file`) only fills names this env leaves unset.
- */
-export function decorateCommand({ cmd, args, env }, s) {
-  const out = { ...env };
-  // $0 model spend, always: the world runs no Soul or god mind; owners' agents do (/v1/edge, /v1/god).
-  Object.assign(out, { MIND_DRIVER: 'edge', BRAIN_MODE: 'fake', ANTHROPIC_API_KEY: '', TYPESAFE_API_KEY: '', OPENAI_API_KEY: '' });
-  if (s.devAuth) out.DEV_AUTH = '1'; else out.DEV_AUTH = '0';
-  out.PUBLIC_URL = s.publicOrigin;
-  // #1649: fail closed. No known stage (an older keeper kept by `activate.sh --reload` sets none) and no dev auth: production.
-  if (s.stage) out.SIM_STAGE = s.stage; else if (!s.devAuth) out.SIM_STAGE = 'production'; else delete out.SIM_STAGE;
-  if (out.WORLD_KEY) out.WORLD_PATH = `${s.base ?? ''}/w/${out.WORLD_SLUG ?? out.WORLD_KEY}`;
-  // this release's identity, not a BUILD_ID that a shared settings file may carry for another release
-  if (s.build && s.build !== 'dev') out.BUILD_ID = s.build;
-  if (s.worldHeapMb) out.NODE_OPTIONS = `--max-old-space-size=${s.worldHeapMb}`;
-  for (const [k, v] of Object.entries(WORLD_MALLOC_ENV)) if (out[k] === undefined) out[k] = v;
-  return { cmd, args, env: out };
-}
-
-/** Keep one previous child log (`<slug>.log.1`) once the current one passes maxBytes. */
-export function rotateLog(file, maxBytes = 20 * 2 ** 20) {
-  try { if (statSync(file).size > maxBytes) renameSync(file, `${file}.1`); } catch { /* no log yet */ }
 }
