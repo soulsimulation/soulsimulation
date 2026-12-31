@@ -174,4 +174,4 @@ client's skill and help; the playtest personas and rubric) are product content, 
 | `release`, `kit`, `ops` | Checks around a release, the world kit the client borrows, small operating tools |
 | `changelog` | The changelog's compiler |
 | `coordinator` | The development coordinator's status calls |
-| `lib`, `browser`, `context-views` | Helpers shared by tools, browser proofs' input helpers, a fixture of views |
+| `lib` | Helpers shared by tools; `lib/browser` steers a page in browser proofs |
