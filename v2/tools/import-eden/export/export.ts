@@ -1,4 +1,4 @@
-// Engine v2 N1 (#2649): Eden 2026's built content as one file of world-frame facts, for the loader in ../src.
+// Engine v2 N1 (#2649): Eden 2026's built content as one file of world-frame facts, for the loader in ../../../crates/import-eden/src.
 //
 // Replays the committed template through today's three content packages (imported by relative path, never the
 // server): the world state, then each batch through `applyBatch` on a `WorldModel` over `coreLibrary()`, as

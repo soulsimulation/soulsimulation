@@ -2,10 +2,10 @@
 
 Engine v2 V3 (#2712), contract T7 in [TRUNK.md](TRUNK.md): the log is what is kept for ever, and everything else is
 a view of it. This page fixes how the sealed log becomes objects in a private bucket, how the public history a
-browser plays is packed from them, and what that costs in object writes. Code: `v2/tools/archive` (packer, restore
+browser plays is packed from them, and what that costs in object writes. Code: `v2/crates/archive` (packer, restore
 tool, write count) and `v2/crates/replica/src/history` (the bundle and day-index formats). Checks:
-`v2/tools/archive/tests/archive.rs`. Seeking, the event index and the coarse levels are V4's (#2713), below; checks
-`v2/tools/archive/tests/seek.rs`. The page's history, scrub bar and links to a moment are V9's (#2719,
+`v2/crates/archive/tests/archive.rs`. Seeking, the event index and the coarse levels are V4's (#2713), below; checks
+`v2/crates/archive/tests/seek.rs`. The page's history, scrub bar and links to a moment are V9's (#2719,
 `apps/web/src/v2-engine/history.ts`); `cargo run -p archive -- pack` archives a stream-check run's log into a folder it serves. Not
 here: ten-second shipping (O3, [log shipping](runbook/log-shipping.md)), serving a restored world (O12,
 [restore](runbook/restore.md)), removal (W7, [audience.md](audience.md)). Search by Soul (W6, #2825) and the corpus
@@ -193,7 +193,7 @@ a store path inside a value is a byte string, since text in v2 is always a name.
    **The oldest hours may be thinned (#10378).** Without a limit every minute stays for good. A world given one
    (`WORLDD_HISTORY_MOST_BYTES`, [operations](../../docs/operations.md)) keeps every minute until its bundles and its
    ground's files weigh more than it, each file counted as 16 KiB at least; then the oldest hour keeps its first
-   minute only, then the next (`Shelf::thin`, `v2/tools/archive/src/thin.rs`). The hour of the newest minute and the
+   minute only, then the next (`Shelf::thin`, `v2/crates/archive/src/thin.rs`). The hour of the newest minute and the
    one before it stay whole. When no hour is left to thin nothing more goes, and `health.json` says so.
    A minute that stays needs no other: it holds the public state at its start. A ground's file goes when no minute that
    stays needs it, from the first minute that named it to the last, and only after those minutes are gone.

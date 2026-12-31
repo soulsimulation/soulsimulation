@@ -19,7 +19,7 @@ A walk leaves a floor only by a link: the floor's edge is cut away, so nobody wa
 
 ## Where a floor comes from
 
-Every kind of the library may hold a floor, in every world (`v2/tools/import-eden/src/lib.rs`), so a building placed on
+Every kind of the library may hold a floor, in every world (`v2/crates/import-eden/src/lib.rs`), so a building placed on
 empty land has its storeys, and a floor from another world's file is taken in. A kind that a creator defines may hold one
 when its record declares one. A building placed under a build claim comes without its storeys, and the answer says so.
 
@@ -30,7 +30,7 @@ way to leave any place, and about 0.9 m to be comfortable. Heights below 220 mm 
 
 | Source | How it is declared |
 |---|---|
-| A building's storeys | Its facts: `building.floors`, `rooms`, `openings`, `stairs` and `doors` in the kind's entry (most are under `content/kinds/places/`), written by `v2/tools/import-eden/export/buildings.ts` and given to a building placed live by `v2/tools/import-eden/src/placed.rs` |
+| A building's storeys | Its facts: `building.floors`, `rooms`, `openings`, `stairs` and `doors` in the kind's entry (most are under `content/kinds/places/`), written by `v2/tools/import-eden/export/buildings.ts` and given to a building placed live by `v2/crates/import-eden/src/placed.rs` |
 | A floor on any other kind | `geometry.floors` (`v2/crates/replica/src/kinds/ways.rs`): a rectangle at a height, in the thing's own frame. A creator's own kind gets a floor only by declaring this |
 | A seated part | The same `geometry.floors`. A plywood sheet lying on the ground is ground cover, seated in a bay it is a floor at that height, and carried it is no floor (`v2/crates/sim/tests/deck_floor.rs`) |
 | Ground cover | A floor with no room that lies within a step of the open ground (a path, a lawn, a pier). It is part of the open ground, and a body stands on its top |
@@ -112,6 +112,6 @@ These are places where one idea has two forms today, with the issue that owns it
 
 | Split | Today | Owner |
 |---|---|---|
-| Two ways to write the same facts | A building writes `building.floors` and `building.stairs`, as the importer's rows. Any other kind writes `geometry.floors`, `geometry.stairs` and `geometry.ladders`. The importer turns the second into the first (`way_rows` in `v2/tools/import-eden/src/lib.rs`), so the engine reads one form | None: recorded, no change proposed |
+| Two ways to write the same facts | A building writes `building.floors` and `building.stairs`, as the importer's rows. Any other kind writes `geometry.floors`, `geometry.stairs` and `geometry.ladders`. The importer turns the second into the first (`way_rows` in `v2/crates/import-eden/src/lib.rs`), so the engine reads one form | None: recorded, no change proposed |
 | A standing place no kind has | `while_joined` is read by the engine, and no kind under `content/kinds` declares it, so nobody stands on a frame at beam level. Between a bay's beams there is nothing under the feet; the first sheet laid is the first floor up there | None: recorded, no change proposed |
 | Two answers to "is there room on this link" | The two ends, which is what worlds use, and the whole body, which tests ask for by name | [#9127](https://github.com/soulsimulation/soulsimulation/issues/9127) |

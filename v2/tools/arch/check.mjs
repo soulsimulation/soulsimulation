@@ -95,6 +95,13 @@ export const ALLOWED = {
   assets: ['replica', 'miniz_oxide', 'libc', 'sim'],
   // #7520: a private listener whose address is not up yet at boot, bound once it is; std alone.
   listen: [],
+  // The three below lay under v2/tools until #12300; worldd is built with them.
+  // V3 (#2712): the log's CRC-32C and the replay (sim), the object store (directoryd), Deflate in pure Rust.
+  archive: ['replica', 'sim', 'directoryd', 'miniz_oxide'],
+  // N1 (#2649): the loader of a world's facts; sim in its tests.
+  'import-eden': ['replica', 'sim'],
+  // N2 (#2650): the small test world, loaded through N1's loader.
+  testworld: ['replica', 'import-eden'],
 };
 
 const rsFiles = dir => readdirSync(dir, { recursive: true }).filter(f => /\.rs$/.test(f)).map(f => join(dir, f));
@@ -150,11 +157,15 @@ export function dependencies(packages) {
 
 const TODAY = /(?:\.\.\/)+(?:packages|apps|mars|worlds)\/|@souls\//;
 
+/** The one line that may: the importer's test holds the empty template's facts to what the loader writes. */
+const TODAY_KEPT = { 'crates/import-eden/tests/given.rs': 'worlds/templates/empty/facts.json' };
+
 /** References from a file under v2/crates to today's packages and content. */
 export function today(file, src) {
   const out = [];
   src.split('\n').forEach((line, i) => {
-    const m = TODAY.exec(line);
+    const kept = TODAY_KEPT[file];
+    const m = TODAY.exec(kept ? line.replace(kept, '') : line);
     if (m) out.push(problem('v2-imports-today', `${file}:${i + 1}`, `names \`${m[0]}\``));
   });
   return out;

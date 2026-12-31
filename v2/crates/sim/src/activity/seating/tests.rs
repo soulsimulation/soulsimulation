@@ -1,4 +1,4 @@
-//! B19's checks (#3340), on the test world's yard and build site (B17's sizes and places, `v2/tools/testworld`): the
+//! B19's checks (#3340), on the test world's yard and build site (B17's sizes and places, `v2/crates/testworld`): the
 //! rack kinds are B17's entries in `content/kinds/construction/`, read at run time, the 8 ft frames standing on the
 //! yard's stand and the 9 ft beams lying beside it, an empty bay 25 m east. Six Souls in three crews of two (B5)
 //! seat two frames and two beams and take them out again, and each refusal is returned before anyone moves.
@@ -55,7 +55,7 @@ const CREW_KIND: &str =
 const ROLES: [&str; 2] = ["mars:crew-front", "mars:crew-back"];
 /// The crew's role several take beside its part (0.135 C5's sides), after its front and its back.
 const SIDE: &str = "mars:crew-side";
-/// The test world's yard and site (`v2/tools/testworld`, B17), µm on the ground.
+/// The test world's yard and site (`v2/crates/testworld`, B17), µm on the ground.
 const YARD: Vec3 = Vec3 {
     x: 40_000_000,
     y: 0,

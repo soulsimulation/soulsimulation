@@ -12,8 +12,8 @@ replica = { path = "../../../crates/replica" }
 sim = { path = "../../../crates/sim" }
 worldd = { path = "../../../crates/worldd" }
 gatewayd = { path = "../../../crates/gatewayd" }
-import-eden = { path = "../../import-eden" }
-testworld = { path = "../../testworld" }
+import-eden = { path = "../../../crates/import-eden" }
+testworld = { path = "../../../crates/testworld" }
 axum = { version = "0.8", default-features = false, features = ["http1", "tokio", "ws"] }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "time"] }
 tokio-tungstenite = "0.29"

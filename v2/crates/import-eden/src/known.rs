@@ -1,5 +1,5 @@
 //! The kinds a release knows and no library offers (#11113): those a template of the release holds that have no Soul
-//! Actions entry (`content/known-kinds.json`, made by `export/known-kinds.ts`). A world made from such a template has
+//! Actions entry (`content/known-kinds.json`, made by `v2/tools/import-eden/export/known-kinds.ts`). A world made from such a template has
 //! them from its start. Any other world knows them, and its creator may have one defined by its pin
 //! (`replica::world_model::KIND_KNOWN`), so that what stands in the one can be brought into the other.
 

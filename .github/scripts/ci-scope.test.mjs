@@ -566,7 +566,7 @@ test('#9723: no crate is built with the ops crate, and sim is built with none of
   for (const [crate, deps] of all) assert.ok(!deps.includes('v2/tools/ops'), crate);
   const built = new Set(['v2/crates/sim']);
   for (const c of built) for (const d of all.get(c) ?? []) built.add(d);
-  assert.deepEqual([...built].sort(), ['v2/crates/replica', 'v2/crates/sim', 'v2/crates/skills', 'v2/tools/import-eden', 'v2/tools/testworld']);
+  assert.deepEqual([...built].sort(), ['v2/crates/import-eden', 'v2/crates/replica', 'v2/crates/sim', 'v2/crates/skills', 'v2/crates/testworld']);
   for (const c of built) assert.ok(!NOT_SIM.test(`${c}/src/lib.rs`), c);
   // nor do their sources walk the crates' folder or v2/ whole. The one that did, sim's look for a second weather field, is a
   // rule of tools/arch now; the skill wall's test makes a throwaway crate from replica and the lock file alone
@@ -579,7 +579,7 @@ test('#9723: no crate is built with the ops crate, and sim is built with none of
 test('#9723: the sim leg leaves its tests out only when nothing changed that they read, and ci.sh knows the word', () => {
   const skip = files => jobsFor(files).include.find(j => j.leg === 'sim')?.skip;
   for (const files of [['v2/crates/worldd/src/main.rs'], ['v2/client/x.mjs', 'apps/web/src/main.ts'], ['v2/client/served/serve.mjs', 'v2/docs/TRUNK.md'], REAL[2][1], REAL[3][1]]) assert.equal(skip(files), 'sim-tests', files[0]);
-  for (const f of ['v2/crates/sim/src/lib.rs', 'v2/crates/replica/src/lib.rs', 'v2/crates/skills/src/lib.rs', 'v2/tools/import-eden/src/lib.rs', 'v2/tools/testworld/src/lib.rs', 'v2/tools/hatch/hatch.node.mjs', 'v2/Cargo.lock', 'v2/tools/ci.sh',
+  for (const f of ['v2/crates/sim/src/lib.rs', 'v2/crates/replica/src/lib.rs', 'v2/crates/skills/src/lib.rs', 'v2/crates/import-eden/src/lib.rs', 'v2/crates/testworld/src/lib.rs', 'v2/tools/hatch/hatch.node.mjs', 'v2/Cargo.lock', 'v2/tools/ci.sh',
     'content/kinds/seating/bench.json', 'packages/form-rules/cases/kettle.json', '.github/workflows/ci.yml']) assert.equal(skip(['v2/crates/worldd/src/main.rs', f]), undefined, f);
   const ci = readFileSync(join(REPO, 'v2/tools/ci.sh'), 'utf8'), workflow = readFileSync(join(REPO, '.github/workflows/ci.yml'), 'utf8');
   assert.match(workflow, /V2_SKIP: \$\{\{ matrix\.skip \}\}/);

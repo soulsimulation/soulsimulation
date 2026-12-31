@@ -5,7 +5,7 @@
 //!    a creator defined names one ([`model_of`]), so the past names an upload when a definition in it did, however
 //!    soon that definition went again.
 //! 2. **The world makes the list, the gateway reads it.** The archiver makes the public history from the log's first
-//!    record again at each start and notes the names on the way (`v2/tools/archive`, `past.rs`): no stored minute is
+//!    record again at each start and notes the names on the way (`v2/crates/archive`, `past.rs`): no stored minute is
 //!    read for it. The list lies in the world's folder, beside its `uploads` ([`FILE`]).
 //! 3. **It says up to when it is whole** ([`Past::to`], the machine's clock, µs from the Unix epoch, whatever the world's
 //!    own clock says): every name the world was given before then is in it. A list that is missing or cut short says
