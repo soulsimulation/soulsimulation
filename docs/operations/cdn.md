@@ -37,6 +37,20 @@ A release's own script and style files, and the replica, are copied after the re
 ([first load](#a-new-viewers-first-load)); the page uses the copies once the launcher has seen them. Compressible objects (GLB, bin, HDR, EXR) are stored precompressed when brotli saves at least 3%; Cloudflare
 decodes a stored br body for a client that does not accept br. Never set `Cache-Control: no-transform` on them.
 
+## The Mars web files (`/mars-assets`)
+
+What the page loads under `/mars-assets/` (the static and campus manifests, the Draco decoders) is always the live
+release's, and nothing there is placed by hand (#7079). The front door
+([`soul-game-moved.caddy`](../../v2/tools/ops/proxy/soul-game-moved.caddy)) has no rule of its own for it: its
+`import blobs` ([`sim-blobs.snippet`](../../tools/world-launcher/deploy/blobs/sim-blobs.snippet)) answers a name staged in
+the blobs folder, which `activate.sh` restages from the live release at each activation
+(`deploy/blobs-follow.mjs`), and today's launcher answers every other name from the live release's `mars-web`.
+`front-paths.test.mjs` fails if the front door serves files from any folder but the live release. Until 0.158 the live
+front door also served `/mars-assets` from a folder put there by hand, which no release wrote (#6555); it goes when a
+release installs the front door (`front_door=install`), and a release's front-door plan, dry run or not, says while
+it is there (`the live file serves 1 folder the release's does not, with a /mars-assets rule`), or names another Caddy
+file that still serves it. The release's `controls` check reads both manifests on the real address.
+
 ## Repository media
 
 Git holds no binary media. `tools/assets/manifest.json` lists every media file by repository path with its SHA-256,
@@ -107,6 +121,14 @@ Nothing else (environment keys, `~/.aws`, rclone config) is read. In CI, write t
 and point the variable at it. `tools/cdn/install-key.py <path>` creates such a file from hidden
 prompts without echoing the values.
 
+Where the keys lie, in the main checkout, never in git, each file mode 0600:
+
+| File | Holds | Read by |
+|---|---|---|
+| `.local/project/team/secrets/soul-game-assets-r2.env` | the asset bucket's `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY` | `tools/proof/upload.mjs` by default; `publish.mjs` and the score publisher through `EDEN_ASSETS_CREDENTIALS` |
+| `.local/project/team/secrets/r2-soul-game.env` | `R2_ENDPOINT`, the asset bucket's `ASSETS_*` and the worlds' bucket's `WORLDS_*` keys | `tools/cdn/move-assets.mjs`, `v2/tools/ops/store-new-env.sh` ([store switch](../../v2/docs/runbook/store-switch.md)) |
+| `deploy.env` | `SOULS_ASSETS_R2_ENDPOINT` (or `CF_ACCOUNT_ID`) | every upload to the asset bucket |
+
 ```sh
 # 1. one object first, then prove it live
 EDEN_ASSETS_CREDENTIALS=<file> node tools/cdn/publish.mjs --apply --plan <plan> --only <key> --receipt <new>/receipt-test.json
@@ -172,7 +194,7 @@ is skipped. `manifest` merges only receipt-verified paths into the manifest's `w
 The root launcher retains old slug aliases, so existing upload keys continue to resolve without rewriting objects.
 CORS permits exactly `https://soul.game` and `https://souls.game` (`APP_ORIGINS` in `god-uploads.js`), including cached
 responses, errors, HEAD, OPTIONS and 304. `https://sim.eden.art` left the list in #4972, as the CDN redirects that whole
-host; the deployed Worker keeps allowing it until its next deploy (seen 8 Dec 2026). Unknown or absent origins receive no allow-origin header; responses vary on Origin.
+host. Unknown or absent origins receive no allow-origin header; responses vary on Origin.
 
 The client routes a god upload to the Worker only when the world's snapshot gives its size, so the same length and
 SHA checks apply. `SIM_GOD_UPLOADS_CDN=0` at build time turns that off; a visitor can add `?godcdn=0`.
@@ -189,9 +211,21 @@ SHA checks apply. `SIM_GOD_UPLOADS_CDN=0` at build time turns that off; a visito
 | Variables and secrets | none |
 
 Add no other route: published keys all start with `assets/`, and the Worker writes only under `w/`, so the two cannot
-collide. The Worker sets its own CORS headers, but the static asset bucket has a separate CORS rule: retain the
-old origin and add the exact new origin there too. Activate the root upstream and aliases before switching the
-Worker. See the [cutover order, verification and fallback runbook](../../tools/cdn/worker/README.md).
+collide. Record the current Worker version and its route and bindings before a deploy: the rollback is restoring them.
+Account IDs, credentials, deployment config and receipts belong in private operational records, not this repository.
+
+The Worker sets its own CORS headers, but the static asset bucket has a separate CORS rule. It allows exactly
+`https://soul.game` and `https://souls.game` (`CORS_RULE` in `tools/cdn/move-assets.mjs`). Set it in the Cloudflare
+dashboard (R2 > `soul-game-assets` > Settings > CORS policy) with the output of
+`node -e "import('./tools/cdn/move-assets.mjs').then((m) => console.log(JSON.stringify(m.CORS_RULE)))"`. Do not replace
+unrelated rules or use a wildcard, and check a known static object with each Origin header; stale CDN headers may
+require a targeted cache purge. `move-assets.mjs cors --apply` copies the old bucket's rule instead, which still names
+the old domain.
+
+**Open since 8 Dec 2026, the owner's:** the deployed Worker and the bucket's live rule still allowed
+`https://sim.eden.art` when last looked at. Both end with one deploy of the Worker and one paste of the rule.
+
+Checks, and a release without the Worker: [tools/cdn/worker](../../tools/cdn/worker/README.md).
 
 **Proving it:** `node tools/cdn/worker/verify-worker.mjs --god <god folder of a scratch world> --out <receipt>`
 uploads one fresh GLB and checks the origin route, HEAD before any GET is 404, the first GET is a verified `miss`, an

@@ -79,6 +79,18 @@ same world, and account actions link to the canonical world URL. Once signed in,
 token at `/v1/account/session` for the opaque account id and checks that the returned issuer and subject match the
 current Clerk session.
 
+An anonymous visitor never loads Clerk: one page load and no request to the provider. A world page loads Clerk only when
+`worldClerkNow` in `apps/web/src/auth-ui.ts` says so: Clerk's own redirect parameters are in the address, the fragment is
+a sign-in step (`#approve/…`, `#godpair/…`, `#join`, `#pair/…` or any tab but watching or a Soul link), the
+`__client_uat` cookie is above 0, or the person asked to sign in on this tab in the last ten minutes. The inline script
+`clerk-presync` in `apps/web/index.html` is the same rule in plain JavaScript, and `clerk-presync.test.ts` checks that the
+two agree.
+
+soul.game is the Clerk primary (`clerk.soul.game`). The launcher and the page can still run as a Clerk satellite of
+another primary (`--clerk-satellite`, `--clerk-sign-in-url`, `--clerk-legacy-satellites`); soul.game sets none of them.
+Never replace the issuer with a satellite's Frontend API host name: account identities are bound to the issuer and
+subject.
+
 ## Site owners
 
 The health page `/__sim/health` shows its data to loopback requests and to signed-in accounts listed in

@@ -428,7 +428,14 @@ The directory must use the same production provider and allowed application orig
 session bearer and configured application Origin to fixed `POST /v1/account/session`; there is no operator, local,
 header or test sign-in bypass. It never opens the account store or adds a second verifier. Owner removal and directory
 session revocation apply on the next request. No bearer is cached or written; only the bounded snapshot projection
-is retained privately, preserving today's last-valid/stale behavior. This change does not install a collector.
+is retained privately, preserving today's last-valid/stale behavior.
+
+Nothing installed collects the snapshot. An operator does, with their own signed-in `gh`:
+`node tools/world-launcher/owner-overview-collect.mjs <data dir>/owner-overview.json`. It writes a mode 0600 file only
+after all sources succeed; a failure keeps the old one, and one older than 24 hours shows as stale. Do not publish the
+snapshot or commit it, even when the GitHub records in it are public. On soul.game the front door sends `/ops` to
+today's launcher, which has the same page (`tools/world-launcher/owner-overview.mjs`) and reads the snapshot from its
+own data folder; without one the page says the data is unavailable. `/ops/*` serves no snapshot file or media.
 
 Missing or invalid settings or unavailable authority fail closed as `owner-access-unconfigured`; missing/invalid
 sessions receive `sign-in` (401), verified non-owners `not-owner` (403), and saturated authority work `busy` (429).

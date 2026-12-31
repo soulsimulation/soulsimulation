@@ -9,10 +9,7 @@ in the repository.
 | [release](release.md) | Shipping a commit: the release runs, handover, rollback |
 | [the new engine's runbook](../v2/docs/runbook/README.md) | A world in trouble, its health, restarts, deploys, restores, alerts |
 | [runbook](operations/runbook.md) | The launcher's day-to-day commands: health, logs, backups, world list and switches |
-| [disaster recovery](operations/disaster-recovery.md) | A lost machine: where the restore pages are |
-| [telemetry](operations/telemetry.md) | What watches the site: the look, the watcher, the restart record, the owners' health page |
 | [CDN](operations/cdn.md) | `cdn.soul.game`: publishing, verification, the uploads Worker |
-| [soul.game migration](operations/soul-game-migration.md) | Moving the CDN, links and the worlds' bucket off eden.art: order, checks, rollback |
 | [auth](operations/auth.md) | Clerk sign-in and the shared account registry |
 | [analytics](operations/analytics.md) | Cookieless visitor counts |
 
@@ -49,11 +46,55 @@ Keep the configured asset-serving rules and old world URL aliases intact. Old id
 fixtures are intentional, not blanket rename targets. After a host reboot,
 check that Caddy is active (`systemctl is-active caddy`).
 
+## What happened: which page
+
+A world in trouble (its health, a loop of restarts, stop and start, a deploy, a move, an alert): the table in
+[the new engine's runbook](../v2/docs/runbook/README.md). Everything else:
+
+| What happened | Page |
+|---|---|
+| A world, or its machine, is lost: serve it again from the bucket alone | [restore](../v2/docs/runbook/restore.md) |
+| What is not in a world's log is lost: accounts, agents' keys, words, removals, uploads | [restore the stores](../v2/docs/runbook/restore-stores.md) |
+| The programs are needed on a new machine | [install](../v2/docs/runbook/install.md) |
+| The worlds' bucket itself has to go to another provider | [store switch](../v2/docs/runbook/store-switch.md) |
+| The launcher's data is lost or damaged | [the launcher's backups](operations/runbook.md#backups), [a damaged or lost file](operations/runbook.md#health) |
+| The home page, New world or the uploads must be paused, or a page looks wrong | [the launcher's runbook](operations/runbook.md) |
+| A model, picture or stream does not come from the CDN | [CDN](operations/cdn.md) |
+| Sign-in is refused | [auth](operations/auth.md) |
+| The disk fills | [low disk](#health) below |
+| A release is to be undone | [release](release.md) |
+
+Read the page before running its command.
+
+## What watches the site
+
+| What | Where it runs | What it says | Page |
+|---|---|---|---|
+| **The look** | on the production host: `v2/tools/ops/watch/look.mjs` (unit `souls-watch-look`) | `GET /ops/watch`: every world this machine knows, from files only (no look wakes a world): its supervisor state, its health file, the directory's alarm record, the slice's memory and kills | [alerts](../v2/docs/runbook/alerts.md#the-two-halves) |
+| **The watcher** | off the machine: `v2/tools/ops/watch/watch.mjs`, every five minutes in `.github/workflows/watch.yml`, asked for by a timer on the host that also tells when no run succeeds for 15 minutes ([the beat](../v2/docs/runbook/alerts.md#the-beat)) | asks the look three times, 10 s apart, and posts one message per change of state (a world `down`, `stalled`, `lag` or `restart-loop`, a unit down, a full disk), a daily line, and the canary's sign-in | [alerts](../v2/docs/runbook/alerts.md) |
+| **The restart record** | on the host: the supervisor's `health/<world>.log` | every start, ready, exit and stop of a world, with times; what makes a restart planned or unplanned | [a world restarting](../v2/docs/runbook/world-restarting.md#the-health-record), [unplanned restarts](../v2/docs/runbook/alerts.md#unplanned-restarts) |
+| **The host's health** | on the host: `tools/world-launcher/deploy/host-health.mjs` (`sim-worlds-health@<stage>.timer`, every 10 minutes) | `hostOk` and `hostCodes` in the launcher's `/__sim/healthz` | [the launcher's runbook](operations/runbook.md#health) |
+
+From a workstation, without signing in to the host:
+
+```sh
+gh workflow run watch.yml --ref main -f mode=facts                         # the look's numbers, in the job summary
+gh workflow run watch.yml --ref main -f mode=daily                         # the day's health table
+gh workflow run watch.yml --ref main -f mode=restarts -f since=<UTC time>  # unplanned restarts since then
+```
+
+What a world costs is a separate reading: [read the cost](../v2/docs/runbook/read-the-cost.md).
+
+**The owners' health page** (`v2/tools/ops/health/page.mjs`, `GET /ops/health`, for a signed-in site owner) shows each
+world's numbers and, for the last 24 hours, each Soul client name and version the gateways saw at sign-in (the
+`souls-client` header, else `user-agent`), with how many Souls signed in with it and how many acts it made. It reads
+the gateways' receipts files on the machine and holds counts only: never a Soul id, account, token or address, and
+nothing is sent anywhere. No install or release lays it, no unit runs it and the front door has no rule for it, so on
+soul.game the address answers 404; its first lines say how to run it by hand.
+
 ## Health
 
-What watches the site is in [telemetry](operations/telemetry.md): each machine's look (`GET /ops/watch`), the
-watcher off the machine (`watch.yml`), each world's restart record and the owners' health page (`/ops/health`). A
-world's own health: `bash v2/tools/ops/world-health.sh <world>` on the host
+A world's own health: `bash v2/tools/ops/world-health.sh <world>` on the host
 ([a world restarting](../v2/docs/runbook/world-restarting.md#the-health-record)).
 
 - `GET https://soul.game/__sim/healthz` is the launcher's: `{ok, service, build, auth, worlds, …, hostOk, hostCodes?}`.
@@ -89,56 +130,9 @@ world's own health: `bash v2/tools/ops/world-health.sh <world>` on the host
 
 A new-engine world is kept by its log, shipped to the bucket as it is written, and restored from there
 ([log shipping](../v2/docs/runbook/log-shipping.md), [restore](../v2/docs/runbook/restore.md),
-[restore the stores](../v2/docs/runbook/restore-stores.md)). What follows is the launcher stage's own backup.
-
-`sim-worlds-backup@<stage>.timer` runs nightly (`deploy/backup-restic.mjs backup <stage>`). It copies every SQLite
-database of the stage with SQLite's online backup API, checks each copy with `PRAGMA quick_check`, adds the registry,
-audit log, uploaded assets, old-world fork inputs and the stage's non-secret host settings, and takes one deduplicated
-restic snapshot. Retention keeps 7 daily, 4 weekly and 6 monthly snapshots (`SIM_BACKUP_KEEP`), locally and
-off-site. Every release also takes its own compact pre-release copy. Commands are in the
-[runbook](operations/runbook.md#backups).
-
-**Hourly run (#2542).** `sim-worlds-backup-hourly@<stage>.timer` (minute 15 of each hour) runs
-`deploy/backup-restic.mjs backup-hourly <stage>`: it copies only the databases written since their last copy (online
-backup and `quick_check`), skips the rest, takes one snapshot tagged `<stage>,hourly` and copies it off-site. It runs no
-forget, prune or check; the nightly run keeps the newest 24 hourly snapshots (`SIM_BACKUP_KEEP_HOURLY`) beside its own
-rule, which never removes an hourly one. Each hourly snapshot holds every database, so it restores the whole stage. Once
-enabled, a dead disk loses at most about an hour (a day with the nightly run alone; the maintainer accepted the hour, with
-continuous replication as a later task). `install.sh` installs the timer on every release and never enables it:
-enabling it is the maintainer's step, `systemctl enable --now sim-worlds-backup-hourly@production.timer` on the host,
-then one restore drill from an hourly snapshot ([runbook](operations/runbook.md#hourly-run)).
-
-### Off-site copy
-
-Production's snapshots are also copied each night to a private S3-compatible bucket the maintainer chose (#557). The
-destination and its key pair are the repository secrets `BACKUP_OFFSITE_URL`, `BACKUP_S3_KEY_ID` and
-`BACKUP_S3_SECRET`; the `offsite-backup` workflow writes them into the host's `/etc/sim-worlds/backup.env` as
-`SIM_BACKUP_OFFSITE`, `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` (root:simworlds 0640), and the nightly backup then
-copies each new snapshot there and applies the same retention. Nobody needs ssh for any of it:
-
-```sh
-gh workflow run offsite-backup.yml --ref main                 # write the settings, copy now, check, restore drill
-gh workflow run offsite-backup.yml --ref main -f configure=false -f copy=false            # a restore drill only
-gh workflow run offsite-backup.yml --ref main -f configure=false -f copy=false -f drill=false -f recovery_key=true
-```
-
-The copy step copies without a new local snapshot and deletes nothing, then runs `restic check` on the off-site
-repository. The drill restores the latest off-site snapshot into an empty temporary directory on the host (after a
-free-disk check, never a production path), quick-checks every database and deletes the directory: it proves the
-copy restores and its databases are whole, and starts no world (#6380; the new engine's restore drill is #6533). The
-workflow prints counts and sizes only.
-
-**The recovery key.** The restic password (`/etc/sim-worlds/restic.pass`) lives only on the host, and without a
-password the off-site copy cannot be opened. The maintainer keeps his own: a password saved in his password manager
-and also stored as the repository secret `BACKUP_RECOVERY_PASSWORD`; the workflow's `recovery_key` step adds it as a
-second key of the off-site repository and checks that it opens it. GitHub never shows a secret again, so the password
-manager is the copy that counts. To restore after losing the host, put that password in a file and point restic at
-the bucket (`RESTIC_REPOSITORY=<the destination>`, `RESTIC_PASSWORD_FILE=<that file>`, the key pair in the
-environment), then restore the stage data folder from it (`restic restore latest --target <empty folder>`).
-
-Restore drills from the off-site copy: 14 Nov 2026, first copy and drill (9 snapshots, 445 MiB stored; 13 of 13
-databases passed `quick_check`; one world booted healthy with fake minds).
-Run one again after any change to the backup settings.
+[restore the stores](../v2/docs/runbook/restore-stores.md)). The launcher's own data (its world list, audit log and
+account registry) is in the launcher stage's nightly restic backup (hourly too, once that timer is enabled) and its
+[off-site copy](operations/runbook.md#off-site-copy): [the launcher's backups](operations/runbook.md#backups).
 
 ## Logs
 
@@ -149,36 +143,12 @@ Run one again after any change to the backup settings.
   <port> --base /` summarises them.
 - Operator actions on the launcher: `<data>/audit.jsonl` (`op.mjs audit`).
 
-## Platform feed
-
-Every client pulls site news from `<base>/v1/feed?after=<id>&limit=N` (public, cached 60 s, no credentials) when its agent
-asks (`news`, `news --new`); nobody is subscribed. Post from the host: `op.mjs feed-post --port <port> --base / --kind
-service|release|event --title "…" [--body …] [--url https://…] [--starts-at …] [--version <x.y.z>] [--replaces <id>]`.
-A release names the client version it announces (`--version`, as the client's `version` reports it; the release
-workflow posts it). At most one item a UTC day: a second is refused (`one-a-day`) unless it is a correction.
-`<data>/feed.jsonl` is append-only: correct an item by posting one that replaces it. `op.mjs feed-stats` prints reads
-per UTC day by client version (`x-soul-client`); no ids are kept.
-
 ## CDN
 
 Reviewed immutable assets (models, textures, the Mars campus, the humanoid kit) are content-addressed objects on
 `cdn.soul.game`. The web build carries a manifest that maps origin URLs to CDN keys; the client checks length and
 SHA-256 and falls back to the origin on any failure. God uploads go through a pull-through Cloudflare Worker on
 `cdn.soul.game/w/*`. See [CDN](operations/cdn.md).
-
-### The Mars web files (`/mars-assets`)
-
-What the page loads under `/mars-assets/` (the static and campus manifests, the Draco decoders) is always the live
-release's, and nothing there is placed by hand (#7079). The front door
-([`soul-game-moved.caddy`](../v2/tools/ops/proxy/soul-game-moved.caddy)) has no rule of its own for it: its
-`import blobs` ([`sim-blobs.snippet`](../tools/world-launcher/deploy/blobs/sim-blobs.snippet)) answers a name staged in
-the blobs folder, which `activate.sh` restages from the live release at each activation
-(`deploy/blobs-follow.mjs`), and today's launcher answers every other name from the live release's `mars-web`.
-`front-paths.test.mjs` fails if the front door serves files from any folder but the live release. Until 0.158 the live
-front door also served `/mars-assets` from a folder put there by hand, which no release wrote (#6555); it goes when a
-release installs the front door (`front_door=install`), and a release's front-door plan, dry run or not, says while
-it is there (`the live file serves 1 folder the release's does not, with a /mars-assets rule`), or names another Caddy
-file that still serves it. The release's `controls` check reads both manifests on the real address.
 
 ## Auth
 
