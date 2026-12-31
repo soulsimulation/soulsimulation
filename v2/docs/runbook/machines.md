@@ -102,7 +102,7 @@ Worlds on this machine are served and dialled as with no list. A world whose rou
 `503 machines-unconfigured` (`no-store`) on every path, its stream and history included: never a file that happens to
 lie at its path on this machine's disk. The connector still starts, with the worlds on this machine. Fix the file
 and restart the programs (`souls-origin`, `souls-agents`, the launcher, `souls-mcp`).
-The stream of a world on another machine: [viewer cache](viewer-cache.md#a-world-on-another-machine).
+The stream of a world on another machine: [viewer cache](../viewer-cache.md#a-world-on-another-machine).
 
 **The host agent** (`souls-host.service`, `v2/tools/ops/host-agent/host.mjs`, #6538) is the one service on a world
 machine the directory talks to: `POST /v1/<verb>` with the machine's host key (`/etc/souls/host.key`, made once by the

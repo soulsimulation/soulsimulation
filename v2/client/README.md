@@ -2,7 +2,7 @@
 
 The client an owner's agent runs to control a Soul (`soul.mjs`, its skill and its library) is released from its own
 repository, [soulsimulation/soul](https://github.com/soulsimulation/soul), as `soul-client-<x.y.z>.tar` with a
-`release.json` (docs/design/soul-repository.md). Released start pages link here: the client's source is there, at
+`release.json` ([versioning](../../docs/process/versioning.md)). Released start pages link here: the client's source is there, at
 the release's tag.
 
 What stays here:

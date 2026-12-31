@@ -1,18 +1,93 @@
 # Agent workflow
 
-Several coding agents (and people) can work on Souls concurrently. A development owner selects independent work
-and handles dependencies; repository conventions isolate changes, and the merge train serializes integration.
-[Agent lifecycle](agent-lifecycle.md) is the path one piece of work takes; this page is how many of them share the
-repository. The [coordinator contract](development-coordinator.md) defines intake, rolling dispatch and recovery.
+How one change gets from an issue to `main`, and how several coding agents and people share the repository. Most changes
+to Souls are made by coding agents, supervised by the maintainer; people follow the same path. The rules that bind every
+change are in [AGENTS.md](../../AGENTS.md). Who decides what, lanes, limits and releases: the
+[coordinator contract](development-coordinator.md).
 
-## Working in parallel
+```
+issue → branch → change + focused tests → proof at the PR's tier → PR → CI + review → merge → release
+```
 
-- **An issue records a claim.** Before starting, an agent assigns the issue to itself (or to the person running it) and adds
-  the `agent:claimed` label. Record the active worker/session and scope in a comment. Nobody else starts on a claimed issue;
-  confirm the outgoing writer has stopped before takeover. A label is not an atomic filesystem lock. Under the plan
-  ([#6385](https://github.com/soulsimulation/soulsimulation/issues/6385)) a lane takes the task its coordinator gives it:
-  one authorized, ready issue after the coordinator checks current evidence, dependencies and holds. Outside the plan, pick from issues labelled `agent:ready`. Unclaim
-  (remove the label, unassign) when you stop without a PR.
+## Where information belongs
+
+The issue is the unit of responsibility; the PR is the unit of integration.
+
+| Information | Home |
+|---|---|
+| Product principles and long-term possibilities | [Constitution](../design/constitution.md), [vision](../design/vision.md), design documents |
+| Direction and unresolved product questions | [Roadmap](../design/roadmap.md), linking to relevant parent issues |
+| A concrete investigation, decision, bug or feature | GitHub issue: outcome, acceptance, exclusions, dependencies and proof tier |
+| A larger outcome | Parent issue (`type:epic`) with independently reviewable children, created as they become concrete |
+| Implementation, checks and proof | PR and its linked artifacts |
+| What is live | Release/tag and deployment receipt, not the issue's open/closed state |
+
+Plans for individual tasks, briefs and status notes live in the issue and its comments, never in the tree. Do not maintain
+a second task-status table in the repo. An aspiration does not need an issue for every imagined feature: promote it when
+there is a useful next decision, investigation or implementation to assign. Roadmap themes are not delivery dates or
+authorization. Keep speculative alternatives and non-goals in the design doc.
+
+## The issue
+
+Work starts from a GitHub issue: a bug, a feature or a playtest finding. Triage labels it with an area and a proof
+tier, tries a reproduction on a fake-mind world, and marks it ready for an agent or for the maintainer's decision.
+
+- **Ready.** `agent:ready` means that the outcome and acceptance are clear, the required evidence is known, dependencies
+  permit work and the necessary resources and authority exist. Imported or old issues need a current-main check before
+  they become ready: an old failure is a finding to verify, not proof that a rewrite is needed.
+- **An issue is not a launch.** Opening an issue, marking it ready or updating
+  [#6385](https://github.com/soulsimulation/soulsimulation/issues/6385) starts no workers. An issue does not grant
+  implementation or release authority.
+- **An issue records a claim.** Before starting, an agent assigns the issue to itself (or to the person running it) and
+  adds the `agent:claimed` label. Record the active worker/session and scope in a comment. Nobody else starts on a claimed
+  issue; confirm the outgoing writer has stopped before takeover. A label is not an atomic filesystem lock. Under the plan
+  (#6385) a lane takes the task its coordinator gives it: one authorized, ready issue after the coordinator checks current
+  evidence, dependencies and holds. Outside the plan, pick from issues labelled `agent:ready`. Unclaim (remove the label,
+  unassign) when you stop without a PR.
+- **Before dispatch** name the journey, binding choices, acceptance, exclusions, affected files, proof and
+  [limit](development-coordinator.md#features-and-lanes) ([template](../../.github/ISSUE_TEMPLATE/task.yml)). Inspect open
+  PRs and claims for shared contracts and assumptions. Sequence coupled changes or agree the interface first; a text merge
+  can succeed while semantics conflict. Use separate mutable data and ports, share read-only assets, and reserve quiet
+  measurement slots. Check again when a shared contract changes and at integration; do not continuously synchronize
+  independent branches or repeatedly rebase just because main moved. Escalate semantic conflicts to the coordinator and the
+  relevant owner.
+
+### Bounded execution
+
+A worker owns the requested outcome, not an open-ended engineering domain. Record the authorized endpoint (for example, a
+reviewed PR or a released change), acceptance and exclusions before editing. A task carries a ceiling in agent-hours,
+splitting work above four hours by default. Stop and report at the stated limit. It is not permission to omit evidence.
+Split larger outcomes into useful, independently reviewable slices; do not silently narrow the requested result or open
+every speculative child up front.
+
+- Finish one active implementation before pulling another. Keep necessary stacks shallow and explicit; do not build on an
+  unresolved product assumption.
+- Review findings and routine compatibility repairs within the acceptance belong to the current task. Optional cleanup,
+  general frameworks and substantial out-of-scope prerequisites need the coordinator's approval before implementation;
+  Gene is asked only where it changes a priority or spend. What to do with a find outside the task:
+  [features and lanes](development-coordinator.md#features-and-lanes).
+- Continue through routine milestones, focused checks, proof and review corrections without asking whether to continue.
+  Stop at the endpoint, a requested review stop, an actual blocker needing access or a decision, or the agreed budget.
+  Continue independent authorized work while a decision is pending.
+- Record whether a time limit means active work or elapsed time; never substitute one for the other. A goal is complete only
+  when its endpoint is met, and conveys no extra merge, release, spending or approval authority. Do not claim that
+  unattended continuation has been enabled when it has not.
+- If no coordinator is assigned, a worker finishes its bounded assignment and records an integration handoff without
+  self-appointing as release owner.
+
+### Contributions from play
+
+A contributor may report a problem or try an idea in an isolated copy. Use the minimum permitted evidence. Keep raw
+transcripts local by default and separate permission to inspect a session from permission to share a report, spend compute
+or publish through an owner's account. A report can end with a private note. Treat a suspected intent as an inference and
+attach the observable steps. For shared work, find an existing issue, check current behavior and identify the adoption
+decision. Keep personal preferences local and let worlds choose compatible contributions. A shared meaning needs its
+consumers, compatibility and a second use checked. Follow [CONTRIBUTING.md](../../CONTRIBUTING.md) and the same review,
+proof and merge rules for outside submissions. The project owner decides adoption. After release, invite a fresh attempt at
+the original experience.
+
+## Branch, change and tests
+
 - **One branch per issue:** `agent/<issue>-<slug>`, for example `agent/412-reading-seat`, cut from the current
   `origin/main`. One worktree per branch when several agents share a machine. Never commit to `main`, never
   force-push a branch someone else is reviewing.
@@ -20,14 +95,13 @@ repository. The [coordinator contract](development-coordinator.md) defines intak
   merge on their own; link them from a `type:epic` issue.
 - **Feature flags for unfinished work.** Work that is not ready for visitors merges behind a flag that defaults to off,
   rather than living on a long branch. Remove the flag in a follow-up once the feature ships.
-- **Plans live in issues.** Briefs, status and findings go in the issue and its comments, never in files in the tree.
-
-Before dispatch, inspect open PRs and claims for shared contracts and assumptions. Sequence coupled changes or
-agree the interface first; a text merge can succeed while semantics conflict. Use separate mutable data and ports,
-share read-only assets, and reserve quiet measurement slots. Reuse a clean workspace after preserving its prior
-work. Record source, evidence, active jobs and the next action at handoff: [planning](planning.md).
-
-## Conventions that avoid conflicts
+- **Write the change with its tests.** Iterate with `node --test` on the touched files and `tsc -p` of the touched packages
+  ([testing](../testing.md)). Run the walk, bundle or conformance check when your change can affect it. Never run a live
+  model locally; never point a test at production data. Launcher test files take free ports from
+  `tools/lib/test-port.ts`, so they can run beside other jobs.
+- **Keep the agent's context small:** read with search and line ranges, run focused commands, and summarise large outputs in
+  a file under `.local/` instead of pasting them. Start a fresh session rather than letting one grow without bound.
+- A change in behaviour updates its doc in the same PR.
 
 Two PRs that both append to one shared file conflict every time. So nothing a PR routinely adds goes in a shared file:
 
@@ -35,178 +109,239 @@ Two PRs that both append to one shared file conflict every time. So nothing a PR
 |---|---|
 | editing `CHANGELOG.md` | add one fragment, `changes/<pr-or-slug>.md` ([format](../../changes/README.md)); the `release` workflow compiles the fragments into `CHANGELOG.md` |
 | editing an existing conformance record | add a new supplement for your change in `packages/conformance/conformance/` ([conformance](../../packages/conformance/conformance/README.md)); older supplements are never edited |
-| committing generated output | let CI build it: the changelog, the web build and gate receipts are produced by workflows, not committed by PRs; `tools/world-launcher/soul/eden.mjs` is built in CI and synced on main by a bot PR, so PRs don't commit its rebuilt blocks (#3118) |
+| committing generated output | let CI build it: the changelog and the web build are produced by workflows, not committed by PRs |
 | re-pinning a baseline inside a feature commit | regenerate the walk or bundle baseline (`--write`) in its own commit, with the reason in the message, after rebasing |
 
-## The merge train
+## Proof
 
-When a PR is ready, label it `merge:ready`, or enqueue it directly with `gh pr merge <n> --squash`. Every push to a
-ready PR runs its CI with no label ([CI window](../testing.md#ci-window)), and the merge queue does not run its tests again: it only checks that the combined code compiles
-([CI window](../testing.md#ci-window)).
-From there the train takes over, one PR at a time, and first picks how
-the PR lands (`landingMode` in `.github/scripts/merge-train.mjs`). The label event only relays: a `pull_request` job
-dispatches `main`'s copy of `merge-train.yml`, which does the work, so a PR never runs its own train (#1597). A fork PR's token
-can't dispatch, and GitHub runs no `pull_request` workflow for a PR with a merge conflict, so such a label waits for
-the next train run; `gh workflow run merge-train.yml --ref main` starts one.
+[PROOF-POLICY.yml](PROOF-POLICY.yml) maps changed paths to a tier, and `node tools/proof/tier.mjs` prints yours.
 
-**GitHub's merge queue is on.** The `main` ruleset requires it, so the train runs in queue mode (read on every pick;
-see the header of `merge-train.yml`): each train run puts every ready PR into the queue at once, through auto-merge at
-its head, with no rebase and no re-test, behind `main` or not (#7400). A PR enters once its required checks are green
-at its head, and the queue compiles the combination with what is ahead of it (`merge_group` runs `group-check`) and lands it.
-Only a real conflict with `main` stays out: the train names the conflicted files (a trial merge, nothing pushed), labels
-the PR `needs:rebase` and comments once. `needs:rebase` means a conflict and nothing else: once GitHub reports a
-labelled PR free of conflict, the train takes the label off and enqueues it.
-`proof-ok` and `fragment` always pass since 0.132 (F1); the train itself still holds T3–T4 for approval, a direct
-`gh pr merge` does not. Removing `merge:ready` takes a PR out; a PR the
-queue drops loses the label, gets `queue:dropped` (removed when it is enqueued again) and one comment giving the
-reason and the failed merge-group run. A PR whose auto-merge is on and checks green but that GitHub has not put in the
-queue after 10 minutes counts as not queued: the train disables its auto-merge and enqueues it again. A PR with any file outside the low-risk paths (`LOW_RISK`
-in `.github/scripts/ci-scope.mjs`) waits, keeping its label, while eight such PRs are queued or set to auto-merge
-(`MIXED_CAP`); low-risk PRs enqueue up to the queue's own limit, and every queue exit starts the train again. The
-non-strict and strict landing below apply only when the ruleset does not require the queue.
+| Tier | Typical change | Proof |
+|---|---|---|
+| T0 | docs, tools, process, CI | lint |
+| T1 | server or package logic, nothing visible | focused tests and typecheck |
+| T2 | visible UI or behaviour | T1 plus one uncut, real-speed clip of the changed journey on a fake-mind world (phone too when layout changed); the `proof` skill records it |
+| T3 | Soul behaviour, navigation, engines, shared or brittle code | T2 plus a scenario playtest with two repeats per arm and one independent read (a second model's where the task says so) |
+| T4 | the release head | a green full run of CI on `main` (or the reason in one line), live walks, cdn-walk, changelog |
 
-- **Non-strict**: a T0–T2 PR that touches no strict path, whose required checks are green on its current head, which
-  GitHub reports mergeable without conflict, and while `main`'s CI is green, is squash-merged as is, even when it is
-  behind `main`: steps 1 and 2 are skipped. `main`'s own CI is the safety net for the combination. Adding
-  `merge:ready` re-runs label-triggered required checks (`proof-ok`, `fragment`), so while the head's checks are
-  pending and could still land it non-strict, the train waits up to 15 minutes before choosing; still pending, it is
-  strict.
-- **Strict**: everything else goes through the steps below: T3–T4, a head that is not green yet, a conflict or
-  unknown mergeability, and the strict paths (`STRICT_PATHS`): the engine (`mars/`, `packages/engine-*`,
-  `packages/kernel`, `packages/world-compiler`), `packages/conformance`, `pnpm-lock.yaml`, the walk and bundle
-  baselines and `.github/workflows/`.
-- **Main red**: every push to `main` and every manual run runs every CI job (`FULL_EVENTS` in
-  `.github/scripts/ci-scope.mjs`; pull request runs stay path-scoped). The train merges with `GITHUB_TOKEN`, whose
-  pushes start no workflows, so after each merge it dispatches `ci.yml` on `main` (the `ci` concurrency group keeps
-  at most one pending `main` run), and merges leave a full-scope run. A narrower green run does not clear a failure: `main`
-  stays red from a failed run until a later full-scope run (a manual `ci` run, or one in which
-  every qualify job ran) is green, or the failed run is re-run green. With no green full-scope run among the last 50
-  runs, `main` is unproven, which counts as red. While it is red every PR is strict, and the train
-  says so once per red streak on the coordination issue (repository variable `MERGE_TRAIN_NOTIFY_ISSUE`); a failed
-  notice is logged and does not stop the train.
-
-The strict steps:
-
-1. **Rebase** the branch onto the current `main`.
-2. **Re-test**: the required checks (`ci-ok` from the `ci` workflow, `gitleaks`, `path-guard`, `scrub-guard`,
-   `proof-ok` and `fragment`) run on the rebased head, and the train waits for them there, so a strict PR never
-   lands tested only against an older base. The newest workflow run at the head decides each check. A result from a run that was cancelled, that
-   a newer run of the same workflow replaced, or that predates a re-run in progress is ignored, and a `cancelled`
-   conclusion counts as pending, never as a failure. Until the replacing run reports, the check is pending within the
-   train's bounded waits.
-3. **Merge**, by tier ([PROOF-POLICY.yml](PROOF-POLICY.yml), `node tools/proof/tier.mjs`):
-   - **T0–T2** merge automatically once every required check is green.
-   - **T3** requires coordinator sign-off after the repo steward posts the bar at the current head, except for
-     the maintainer-reserved decisions below.
-   - **T4 and maintainer-reserved decisions** require Gene's approval.
-
-   Since 0.132 no check asks for a sign-off: `proof-ok` always passes (`.github/workflows/proof-check.yml`), and the
-   approval matrix below is what the coordinator applies. Before 0.132 the maintainer gate lived in the required
-   `proof-ok` check, not only in the train: for a T3 or T4 PR, `proof-ok`
-   failed until the maintainer's latest decisive review was an approval or, on a PR the maintainer authored (GitHub
-   forbids self-approval), until they add `approved:maintainer` themselves (the label's actor is read from the PR's
-   events; a label someone else added does not count). Approvals and labels re-run the check. The `main` ruleset
-   requires no approving review, so that T0–T2 merge on green; without the gate in `proof-ok`, `gh pr merge --auto`
-   would land a T3/T4 PR around the train. The rule is `tools/proof/gate.mjs`; the train reads the same rule only to
-   leave unapproved PRs queued.
-
-   **Approval matrix (maintainer decision, 2026-11-06).** The development coordinator may sign T3 PRs once the
-   repo steward posts the bar at the current head: independent approval, required proof and green required checks.
-   This delegation covers all T3 work outside the reserved decisions, not only flag-gated, test-only or low-risk
-   changes. The independent reader's approval of the exact head is the sign-off for T3; the coordinator
-   may hold a change by name, with the reason. The author never signs; approving reviews and `proof:waived` are not
-   delegated by this rule.
-
-   Gene signs T4 and retains these six decision categories:
-   1. Production data deletes or restores.
-   2. Money: raising model budgets, Modal caps or paid plans, or adding a paid service.
-   3. Policy: `AGENTS.md`, `docs/process/PROOF-POLICY.yml`, `docs/process/agent-workflow.md`,
-      `.claude/settings.json` and `.claude/agents/*`. Agents may draft these PRs; Gene merges them.
-   4. Hosts and accounts: DNS, services that are not Soul's, SSH keys, GitHub organization/plan/settings and bot identities.
-   5. Irreversible third-party publishing, such as registry submissions, outreach or posts.
-   6. Product decisions Gene has not already made: high-level priorities and wishes, and hardware purchases.
-      Engineering choices, design notes and the order of work inside the plan included, are the coordinator's
-      (Gene, 6 December 2026); it says what it decided in the daily update.
-
-   The coordinator owns routine gates, approved releases, tags, release notes, runner variables, worktree pruning,
-   label hygiene, stale issue/PR closure and CI triage within the authorized agenda and existing budgets; Gene is
-   notified of routine engineering choices. Outside adoption, policy and each release remain explicit
-   maintainer decisions. Release execution follows [release owner](../release.md#release-owner).
-   T4 approval remains reserved to Gene; it is distinct from executing an approved release.
-
-   **Enforcement limitation:** the current `tools/proof/gate.mjs` still recognizes only the maintainer's GitHub
-   identity. This policy does not implement separate coordinator identity support or steward-bar validation.
-   A coordinator label from a separate identity will not satisfy that check until the gate and identity setup
-   support it; do not bypass a failing required check. Policy PRs remain for Gene to merge.
-4. **On a conflict** (without the queue rule), a Claude step tries to resolve it on the branch and re-runs the checks.
-   If it can't produce a clean, green rebase, it labels the PR `needs:rebase` and comments with what conflicted; the
-   author rebases by hand and relabels `merge:ready`. With the queue on, a conflict goes straight back to its author
-   with the files.
-
-A PR that fails a check leaves the train with its result in the PR; fix it and relabel.
-
-**Stacked PRs.** Keep stacks short-lived: a stacked branch lands within about 4 hours or merges into `main` early, and
-the integrator lands the base first, so fixes never sit off `main` while later work builds on them. When a PR
-squash-merges, the `restack` workflow (`.github/workflows/restack.yml`,
-`.github/scripts/restack.mjs`) handles the PRs stacked on it. It retargets each one to the merged PR's base (GitHub
-already does this when it deletes the merged branch) and merges that base forward. A child still carries the old
-branch's commits, so a plain `git merge main` diffs from the old `main` fork point and conflicts on files the child
-never changed. The restack merge is 3-way against the child's fork point from the old base instead: files the child's
-own diff doesn't touch take the squashed content. The result is an ordinary merge commit, pushed as a fast-forward with
-`MERGE_TRAIN_TOKEN` (never forced), so CI runs on it. A real conflict pushes nothing; the child gets `needs:rebase`
-and a comment naming the files. A PR whose head is in the merged branch's history with no commits of its own (an
-integration branch merged it, perhaps then dropped it) is not stacked on the merged PR: restack leaves it untouched
-and logs why, since a merge-forward would empty it. To redo one by hand, run
-`gh workflow run restack.yml -f pr=<merged PR>`.
+**Proof levels are not equal.** A unit test proves the code does what the test says. A scripted e2e proves a script
+can drive the page. Only a walk on the real URL with real input proves a person can do it. Don't call a visible change
+done on the first two alone. Report what failed as plainly as what passed, and record a check you could not run as
+unverified rather than passing.
 
 ## PR body
 
-A green, reviewed PR is never blocked by its description. The required minimum is:
+A green, reviewed PR is never blocked by its description: `proof-ok` always passes. The required minimum is:
 
 - the issue link (`Closes #n`, a bare `#n` or the issue's URL);
 - a one-line summary of the change;
-- the CI run link, which the proof bot adds to its comment from the newest `ci` run at the head.
+- the CI run link, which the author adds.
 
-Since 0.132 (F1) the `proof-ok` check always passes; the rest of this section describes `tools/proof/acceptance.mjs`,
-which still gives the same advice locally. It used to fail (`.github/workflows/proof-check.yml`) only when the minimum was missing,
-when it finds device details anywhere it reads (the [publication privacy](publication-privacy.md) scan), or, at
-T3–T4, until the maintainer signs off. Everything else it reads (the Problem, Acceptance and Self-audit sections,
-evidence syntax, clips, `proof.json`) is advisory: its comment lists the advice and the workflow logs a warning.
-Rich proof is optional, and real-run evidence counts as it is. `node tools/proof/acceptance.mjs check --strict` still
-reports a full journal entry as pass or fail for anyone who wants it.
+The evidence for each acceptance criterion is asked for too ([AGENTS.md](../../AGENTS.md)). The issue's acceptance criteria
+are written before any code. The [template](../../.github/pull_request_template.md) is a fuller journal entry, welcome and
+advisory:
+
+- **Problem**, linking the issue.
+- **Acceptance**: every criterion from the issue, each marked met (with evidence), `unmet:` or `deferred: #n`.
+- **Proof**: clips, images and a `proof.json`, uploaded with `node tools/proof/upload.mjs`. Proof never goes in the tree.
+- **Self-audit**: commands run and their results, failed attempts kept, a side-effects check (for example, the
+  context a Soul sees for absent, distant and nearby objects), known limits.
+- **Docs touched**, and the **changelog**: a fragment in [`changes/`](../../changes/README.md) for anything users notice, or
+  the `no-changelog` label.
+
+`node tools/proof/acceptance.mjs check` gives advice on a body locally, and with `--strict` reports a full journal entry as
+pass or fail. No check on GitHub reads a body for device details: run the
+[publication check](publication-privacy.md) on it before you post. The `journal` skill walks an agent through one
+milestone; the `epic` skill runs a bounded tranche with review stops only when requested.
+
+**Who did what.** Record who executed a change, who reviewed it and who authorized its release separately. A GitHub account
+name, commit trailer or green check alone does not establish human review. The PR should concisely identify the agent
+tool/model when known, the actual review receipt and any maintainer decision being relied on. Record uncertainty rather than
+infer a model from the task's requested model. Use existing provider co-author trailers where accurate; preserve meaningful
+contribution attribution in squash messages. Do not invent accounts, reviewer identities or historical attribution. Preserve
+private/noreply email settings and existing human/source credits. A previous approval applies only within its stated scope.
+Do not expose private session links or raw chats. An automated reviewer is identified as automated; a tool running as the
+maintainer does not supply fresh approval. Existing history is not rewritten for cosmetic attribution changes.
 
 ## Review
 
-- **A separate agent reads every PR** under the [review contract](review.md), at its exact head. The `claude-review` workflow is switched off.
-  Answer each finding with a fix or a reason.
-- **Provider-neutral review.** If the default provider cannot run, an independent Claude or Codex reviewer may
-  apply the same [review contract](review.md). Record the exact source SHA, reviewer/model, findings and their
-  disposition in the PR. The change's author cannot supply its only review. Preserve the failed provider run;
-  a separate review does not turn it into a pass. Do not require duplicate provider reviews. All required status
-  checks and sign-offs under the approval matrix still apply; a required failed status cannot be bypassed by a comment.
-- **`@claude` for follow-ups.** Mention `@claude` in a PR review or review comment (the `claude` workflow; issues and
-  issue comments no longer trigger it) to ask a question, iterate on review feedback or have it push a fix to the PR
-  branch. Only the owner, members and collaborators can trigger it.
-- **Proof tiers.** The PR states its tier and links its proof: lint (T0); focused tests and typecheck (T1); an uncut,
-  real-speed clip of the changed journey (T2, the `proof` skill records it); a scenario playtest, a reviewer-agent
-  pass and sign-off under the approval matrix (T3). T4 is the release head. What a reviewer checks: [review](review.md).
+**A separate agent reads every PR** at its exact head. None comes by itself. Every engine-core change, consequential
+scope or contract change, T3 change or task requiring a read needs independent review covering the final patch. The change's
+author cannot supply its only review.
+
+What a reviewer checks:
+
+1. **Correctness.** Does the change do what the issue asks, and nothing it shouldn't? Read the diff against the code
+   around it, not just the description.
+2. **Proof matches the tier.** The PR's tier comes from [PROOF-POLICY.yml](PROOF-POLICY.yml). A T2 change without a
+   clip, or a T3 change without repeats, is not ready. Does the evidence support each acceptance claim?
+3. **Invariants.** Engine determinism, no second movement path, BUILDSAFE refusal of unsafe edits, seat heights from
+   geometry, the model budget, fake minds in tests ([AGENTS.md](../../AGENTS.md)).
+4. **Baselines and pins.** A walk or bundle baseline change, or a conformance supplement, is its own commit with a
+   stated reason. The reviewer reads the numbers: a worse line needs an explanation, not just a re-pin.
+5. **Docs and changelog.** Changed behaviour updates its doc; a user-visible change has a fragment in `changes/`.
+6. **Public safety.** No secrets, device details, personal data or spend figures in source, docs, commits, GitHub
+   discussions or proof attachments. Check exact outgoing text/JSON with `tools/proof/publication.mjs`; inspect
+   media separately. [Publication privacy](publication-privacy.md) also covers private repositories.
+
+The evidence:
+
+- **[Motion review](../design/constitution.md#reviewing-motion).** Visual evidence is an uncut clip at normal speed with a
+  scrub bar, so the reviewer can see timing, hitches and what happens between frames. Contact sheets and single screenshots
+  hide exactly the problems that matter.
+- **Real input.** For a visible journey, the clip shows a real browser on the real page with real clicks or touches.
+- **Environment noted.** A timing result says the neutral environment label, hardware class and measured load,
+  without machine names, addresses or operational identifiers. A timing bar that cannot be
+  measured on a busy machine is recorded as unverifiable there, not as passing or failing.
+- **Links, not files.** Clips, logs and reports are linked from the PR. They are never committed.
+
+Record the exact source SHA, reviewer/model, findings and their disposition in the PR. An independent Claude or Codex
+reviewer may do it; do not require duplicate provider reviews, and preserve a failed provider run: a separate review does
+not turn it into a pass. Answer each finding with a fix or a reason. Fix in a new commit (don't rewrite history under
+review), reply with what changed, and re-run only the checks the fix affects. Ensure the final change is covered.
+
+`@claude` in a PR review or review comment (the `claude` workflow; not issues or issue comments) answers a question,
+iterates on review feedback or pushes a fix to the PR branch. Only the owner, members and collaborators can trigger it.
+
+## The merge train
+
+After required review, authority and checks, label the PR `merge:ready`, or enqueue it directly with
+`gh pr merge <n> --squash`. The `main` ruleset requires `ci-ok`, `gitleaks`, `path-guard`, `scrub-guard`, `proof-ok` and
+`fragment`, and every review thread resolved. Every push to a ready PR runs its CI with no label, and the merge queue does not
+run its tests again: it only checks that the combined code compiles ([CI window](../testing.md#ci-window)).
+
+GitHub's merge queue is on. Each run of the train (`.github/workflows/merge-train.yml`; the full flow is in its header) puts
+every ready PR into the queue at its head, with no rebase and no re-test, behind `main` or not.
+
+- `needs:rebase` means a real conflict with `main` and nothing else. The train names the conflicted files and comments once;
+  the author rebases. Once GitHub reports the PR free of conflict, the train takes the label off and enqueues it.
+- `queue:dropped`: the queue dropped the PR. It loses `merge:ready` and gets one comment with the reason; fix it and relabel.
+- Removing `merge:ready` takes a PR out. A PR with a conflict starts no train run by its label;
+  `gh workflow run merge-train.yml --ref main` starts one.
+- A PR with any file outside the low-risk paths (`LOW_RISK` in `.github/scripts/ci-scope.mjs`) waits, keeping its label,
+  while eight such PRs are queued or set to auto-merge.
+- The train holds T3 and T4 until they are signed off; a direct `gh pr merge` does not. It takes only this repository's own
+  branches; a maintainer merges a fork's PR, naming the commit they read.
+
+**Sign-off by tier** ([PROOF-POLICY.yml](PROOF-POLICY.yml), `node tools/proof/tier.mjs`):
+
+- **T0–T2** merge automatically once every required check is green.
+- **T3** requires coordinator sign-off after the repo steward posts the bar at the current head, except for
+  the maintainer-reserved decisions below.
+- **T4 and maintainer-reserved decisions** require Gene's approval.
+
+**Approval matrix (maintainer decision, 2026-11-06).** The development coordinator may sign T3 PRs once the
+repo steward posts the bar at the current head: independent approval, required proof and green required checks.
+This delegation covers all T3 work outside the reserved decisions, not only flag-gated, test-only or low-risk
+changes. The independent reader's approval of the exact head is the sign-off for T3; the coordinator
+may hold a change by name, with the reason. The author never signs; approving reviews and `proof:waived` are not
+delegated by this rule.
+
+Gene signs T4 and retains these six decision categories:
+1. Production data deletes or restores.
+2. Money: raising model budgets, Modal caps or paid plans, or adding a paid service.
+3. Policy: `AGENTS.md`, `docs/process/PROOF-POLICY.yml`, `docs/process/agent-workflow.md`,
+   `.claude/settings.json` and `.claude/agents/*`. Agents may draft these PRs; Gene merges them.
+4. Hosts and accounts: DNS, services that are not Soul's, SSH keys, GitHub organization/plan/settings and bot identities.
+5. Irreversible third-party publishing, such as registry submissions, outreach or posts.
+6. Product decisions Gene has not already made: high-level priorities and wishes, and hardware purchases.
+   Engineering choices, design notes and the order of work inside the plan included, are the coordinator's
+   (Gene, 6 December 2026); it says what it decided in the daily update.
+
+The coordinator owns routine gates, approved releases, tags, release notes, runner variables, worktree pruning,
+label hygiene, stale issue/PR closure and CI triage within the authorized agenda and existing budgets; Gene is
+notified of routine engineering choices. Outside adoption, policy and each release remain explicit
+maintainer decisions. Release execution follows [release owner](../release.md#release-owner).
+T4 approval remains reserved to Gene; it is distinct from executing an approved release.
+
+**Enforcement limitation:** `tools/proof/gate.mjs`, which the train reads, recognizes only the maintainer's GitHub
+identity: his approving review, or on a PR he authored the label `approved:maintainer` added by him. A label from a separate
+identity does not satisfy it until the gate and identity setup support it; do not bypass a failing required check.
+
+**Stacked PRs.** Keep stacks short-lived: a stacked branch lands within about 4 hours or merges into `main` early, and
+the integrator lands the base first, so fixes never sit off `main` while later work builds on them. When a PR
+squash-merges, the `restack` workflow retargets the PRs stacked on it to its base and merges that base forward, against the
+child's own fork point, as an ordinary merge commit that is never forced. A real conflict pushes nothing; the child gets
+`needs:rebase` and a comment naming the files. A PR with no commits of its own is left untouched. To redo one by hand, run
+`gh workflow run restack.yml -f pr=<merged PR>`.
+
+## After the merge
+
+`main` is always releasable. A qualified implementation lands at merge; a release is a separate step with its own
+approval ([release](../release.md)). Report merged and released separately. Close an issue only when its acceptance is
+evidenced, or explicitly record why it is superseded/not planned. Split partial outcomes or link remaining criteria
+instead of marking them done. Keep historical findings intact with a prominent superseding note where necessary. A
+failed or missing proof remains failed or unverified after the paperwork changes. With each release the coordinator
+posts a table of the tasks merged since the last one: ceiling, hours taken, and how each ended (done, stopped at the
+ceiling, stopped on scope).
+
+## Handoff
+
+Provider memory and local chat history must not be the only record of a decision or unfinished work. Claude Code and Codex
+follow the same AGENTS.md, workflow and Markdown skills. Before stopping or switching owners, leave a short issue/PR
+checkpoint with:
+
+- Branch and base/current SHA; durable WIP ref or recoverable patch.
+- Acceptance already met, unresolved assumptions, failed/unverified checks and evidence links with environment identity.
+- Active jobs, output locations and resources in use; put private operational details in approved private records.
+- Next action, blockers, approvals and stop conditions.
+
+Public handoffs use relative paths and neutral resource labels; run the [publication check](publication-privacy.md) on them.
+For long work, include an ETA range with its scope, confidence and observation time, or state what prevents an estimate:
+unknown is better than an invented date. Update it when new evidence changes the result, blocker or estimate; do not spend
+model turns refreshing unchanged status.
+
+Confirm the outgoing writer has stopped before reusing its workspace. Resume existing jobs and valid evidence;
+switching provider is not a reason to repeat a gate, rebuild unchanged artifacts or discard work. Clean up a workspace only
+after its source and evidence are durable and its owner has finished. On a remote checkout use one writer per checkout and
+isolated test data; never copy credentials or bypass hooks.
+
+Use cloud execution for ordinary implementation/tests when its actual setup and access have been demonstrated. Use laptops
+for required native/browser/audio proof and quiet measurements. Use approved models within the maintainer's
+limits, and verify that they are actually available. Report each provider's usage with its source, observation time, quota or
+reset if available, and unknown fields: unknown usage is not zero, and one provider's meter cannot measure another.
+Cross-provider delegation is optional, bounded and recorded. Never silently fall back to separately billed API access or start
+recursive worker pools.
 
 ## Who starts agents
 
 There are no scheduled agents. Nothing wakes up on a timer to pick issues, open PRs or ship releases. A coordinator's
-bounded, expiring in-session watch is a wait, not a scheduled agent
-([development coordinator](development-coordinator.md#features-and-lanes)). The maintainer
-sets priorities and may authorize a development owner to select and start bounded workers within that agenda.
-Sign-off follows the [approval matrix](#the-merge-train): the coordinator signs eligible T3 work; Gene retains
-T4, policy and the six reserved decision categories. The development coordinator runs releases end to end as
-release owner ([release owner](../release.md#release-owner)); production deletes still need the maintainer's explicit yes. Delegation does not
-waive proof, budget or production safeguards. The only automation
-that runs on its own is CI (`ci`, `security`, `changelog`, `claude-review`, label sync), which checks work and never
-starts it.
+bounded, expiring in-session watch is a wait, not a scheduled agent. The maintainer sets priorities and may authorize a
+development owner to select and start bounded workers within that agenda. A launch records scope, worker ceiling,
+budget/resource policy, stopping point, and merge/release authority. Delegation does not waive proof, budget or production
+safeguards. The only automation that runs on its own is CI, scheduled checks, label sync, the merge train and restack, which
+check and land work and never start it. Do not silently interrupt another owner to free capacity.
 
-## Repository skills and agents
+**What the maintainer can say to a running coordinator:** "Reduce to two" stops new dispatch and checkpoints/drains excess
+workers at safe boundaries. "Pause new work" lets existing work reach a recoverable checkpoint. "Stop now" interrupts
+execution, then checks active processes and leaves exact resume instructions; a production activation still needs a safe
+recovery decision. None of these instructions authorizes deleting unfinished work, skipping checks or abandoning an active
+deployment unsafely.
 
-`.claude/skills/` holds the repo's skills as plain Markdown that any agent can read: `triage` (label and reproduce new
-issues), `finish` (turn a working change into a finished PR), `proof` (record the tier clip), `e2e` (browser
-scenarios) and `souls-director` (direct live Souls). `.claude/agents/` defines the `lane` implementer (one issue, end
-to end, to a draft PR) and the `reviewer`.
+**What the coordinator asks the maintainer.** When a task needs the maintainer, the coordinator asks asynchronously, in
+plain words, with a recommendation and what happens if nobody answers, and parks only the blocked work. It does not
+bring engineering decisions or terms the maintainer would have to look up. Silence never grants spend, a change to
+production or anything only the maintainer can do.
+
+Routine engineering choices within scope belong to the coordinator. Record the reason for any test expectation, baseline or
+skill version change. Destructive production actions (deleting worlds, data, releases or backups) need the maintainer's
+explicit yes. Agents never change permission settings, secrets or other projects' services.
+Do not expose credentials in issues or ask the maintainer to paste them into chat.
+
+## Lessons
+
+Things this project learned the hard way. Each one is now a rule somewhere; this list keeps the reason.
+
+- **A busy laptop is not a measurement instrument.** Arrival, latency and frame-rate numbers move several-fold with
+  background load. Measure on a quiet machine, say which machine, and treat a timing bar you can't measure as
+  unverified. Walks and the CDN walk are the machine-independent live checks.
+- **Agent permissions are an onboarding problem.** Seats that compose absolute paths and chained commands get refused
+  by their allowlist and give up. One relative command per call fixed it.
+- **One board, one lock.** Work spread across many status documents and lease files caused scheduling mistakes. Issues
+  and PRs are the one board; the release workflow's concurrency group is the one lock.
+- **Context is a budget.** Long agent sessions get slower, costlier and less accurate. Hand large outputs to files, and
+  start fresh sessions for new work.
+- **Keep long-tail state out of agents' context.** Object state that is absent, distant or inactive must not grow what
+  a Soul's agent reads each turn. Measure the bytes.
+- **Docs drift unless the code is the authority.** Docs here describe the code; a PR that changes behaviour updates its
+  doc, and reviewers check it.

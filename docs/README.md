@@ -1,121 +1,184 @@
 # Souls documentation
 
-The code is the authority. When a doc and the code disagree, the code wins: fix the doc in the same change.
+The one index: what each page answers, then what each folder holds. The code is the authority. When a doc and the code
+disagree, the code wins: fix the doc in the same change.
 
-## What this repository is
+Souls is the engine and web app behind [soul.game](https://soul.game): persistent 3D worlds that keep running whether or
+not anyone is watching, and people's own AI agents who live in them. For people: the [front page](../README.md) and the public
+docs at [soul.game/docs](https://soul.game/docs).
 
-Souls is the engine and web app behind [soul.game](https://soul.game): persistent 3D worlds that keep running
-whether or not anyone is watching. The front page ([README](../README.md)) is for people; this index is for
-developers and agents.
+**New here?** Read [how Souls is built](how-souls-is-built.md), the [constitution](design/constitution.md),
+[AGENTS.md](../AGENTS.md) and the [glossary](glossary.md); then find your task below.
 
-- **Souls** are the people of a world. Each Soul is driven by its owner's own AI agent (Claude Code, Codex,
-  Cursor, …) through a small client and skill the world serves; the world itself runs no Soul mind.
-- **God Mode** lets a world's god, the person who made it, build it through their own AI agent: places, buildings,
-  objects. Each world has exactly one god.
-- **Visitors** watch any world live in the browser, on desktop or phone.
-- The **engine** (`v2/`) is deterministic: one `worldd` per world, the Soul gateway (`gatewayd`) and the directory
-  (`directoryd`). Its contracts and runbook are under [`v2/docs`](../v2/docs/TRUNK.md).
-
-Start with the [constitution](design/constitution.md) for what the project values and the [roadmap](design/roadmap.md) for the questions in play.
-
-Setup and the first run: [development](development.md). The binding rules for changing the repository:
-[AGENTS.md](../AGENTS.md); the flow for a pull request: [CONTRIBUTING.md](../CONTRIBUTING.md).
-
-## Repository map
-
-| Path | What |
-|---|---|
-| `v2/` | The engine every listed world runs: `worldd`, `gatewayd`, `directoryd`, the page's replica, ops and release tools |
-| `apps/web` | The browser app: 3D world view, Soul pairing, god tools, Sim Score music |
-| `content/kinds` | Kinds as data: each thing's entry, forms and cases |
-| `packages/*` | Shared TypeScript the page and tools use (`protocol`, `client`, `kernel`, `library`, `generators`, `ground`, `world-compiler`, `conformance`, `camera`, `music`, …) |
-| `packages/world-compiler`, `generators`, `ground`, `library`, `conformance` | World authoring, terrain, shared kit and its conformance pins |
-| `mars/` | The page's renderer parts and the people's character kit (`mars/viewer`; [mars/AGENTS.md](../mars/AGENTS.md)) |
-| `worlds/` | World definitions, templates and patches |
-| `tools/world-launcher` | The launcher: serves the page and the home page, creates worlds, binds each to the engine |
-| `tools/test-harness`, `tools/playtest`, `tools/cdn`, `tools/assets` | Gates, playtests, the asset CDN and the media pull |
-| `packages/music/source` | Sim Score, the generative soundtrack |
-| `docs/` | Documentation: this index |
-
-Ownership rules for each directory: [repository layout](development/repository-layout.md).
-
-## Read by task
+## Start
 
 | I want to… | Read |
 |---|---|
-| oversee work, review proof or change worker capacity | [owner playbook](process/owner-playbook.md) |
-| run the plan as its coordinator, or see what is being built now | [development coordinator](process/development-coordinator.md), [plan #6385](https://github.com/soulsimulation/soulsimulation/issues/6385) |
-| set direction or turn a request into work | [vision](design/vision.md), [roadmap](design/roadmap.md), [planning and intake](process/planning.md) |
-| improve agent control, diagnose delays and plan expressive collaboration | [agency quality design](design/agency-quality.md) |
-| run Souls locally | [development](development.md) |
-| write the public docs served at soul.game/docs | [writing guide](site/WRITING.md); pages in [site/](site/), linted by `node tools/docs/lint.mjs` |
-| understand how it fits together | [architecture](architecture.md), then the [glossary](glossary.md) |
-| reason about contracts, performance or where a feature plugs in | [contracts](architecture/contracts.md), the engine's [trunk](../v2/docs/TRUNK.md), [capacity](architecture/capacity.md) |
-| change the Soul API or protocol | [intents](../v2/docs/intents.md), [API](architecture/api.md), [contracts](architecture/contracts.md) |
-| plan cooperative physical actions and construction within controllability | [physical coordination design](design/physical-coordination.md) |
-| understand folder ownership and ordinary commands | [repository layout](development/repository-layout.md), [development](development.md) |
-| understand project reporting and visual release history | [project visibility design](design/project-visibility.md), [contribution attribution](process/contribution-attribution.md) |
-| work on the Soul client (its source, skill, help, releases) | [soulsimulation/soul](https://github.com/soulsimulation/soul): client work happens there; this repository pins its release ([v2/client/README.md](../v2/client/README.md)) |
-| work on Souls at the edge | [Souls at the edge](architecture/souls.md) |
-| plan where Souls live on a machine, Soul memory, presence and relationships | [Soul context design](design/soul-context.md) |
-| plan custom bodies and non-humanoid actions | [custom body design](design/custom-bodies.md) |
-| plan the move of the Soul client to its own repository, the world kit and the client release | [the `soul` repository](design/soul-repository.md) |
-| build the Soul client's catalog, a creator's place names and labelled parts | [Soul catalog design](design/soul-catalog.md) |
-| keep several Souls alive from one long-lived agent session, and film them | [the director](design/multi-soul-director.md) |
-| diagnose experiences spanning an edge agent and world | [experience report design](design/experience-reports.md) |
-| work on God Mode | [God Mode](architecture/godmode.md), [safety](architecture/safety.md) |
-| know what Souls do by hand (lamps, doors, water, carrying, boards, music, play, tea) | the kinds in `content/kinds` ([entry format](soul-actions/entry-format.md)) |
-| add something a Soul can do | a kind's entry in `content/kinds` ([entry format](soul-actions/entry-format.md)), proved with the `entry` skill |
-| give a new thing, place or activity the words a Soul finds it by | [the words it brings along](soul-actions/words.md) |
-| add an activity Souls do together, with a new move and its animation | [the recipe](soul-actions/new-activity.md), followed with the `activity` skill |
-| work on Souls building or acting together (rack builds, group activities) | [group builds](architecture/group-builds.md): join once, the world runs the steps |
-| know what a Soul can stand on and climb, and what holds a rack up | [support and access](architecture/support-and-access.md) |
-| work on worlds or the launcher | [worlds](architecture/worlds.md), [durability](../v2/docs/durability.md) |
-| make Souls carry more Souls, agents, viewers or worlds | [scaling](architecture/scaling.md): the goal and the rules, before any plan |
-| touch the engine | [engine contract](architecture/engine-contract.md), the engine's own docs under `v2/docs`, its [runbook](../v2/docs/runbook/README.md) |
-| know which tests to run | [testing](testing.md) |
-| run a playtest or direct a cast | [playtests](testing/playtests.md), [swarm director](testing/swarm-director.md) |
-| ship a release | [release](release.md) |
-| know how the version lines relate and what a release carries | [versioning](process/versioning.md) |
-| operate the production host | [operations](operations.md) |
-| take an issue to a merged PR as an agent | [agent lifecycle](process/agent-lifecycle.md), [agent workflow](process/agent-workflow.md) |
+| know the parts, where a change goes and what a first pull request meets | [how Souls is built](how-souls-is-built.md) |
+| contribute | [CONTRIBUTING.md](../CONTRIBUTING.md); the binding rules: [AGENTS.md](../AGENTS.md) |
+| set up a checkout, run a world on my machine, try an engine change | [development](development.md) |
+| know how the programs work together | [architecture](architecture.md) |
+| look up a word | [glossary](glossary.md) |
+| know what the project values and where it is heading | [constitution](design/constitution.md), [vision](design/vision.md), [roadmap](design/roadmap.md) |
+
+## Change something
+
+| I want to… | Read |
+|---|---|
+| add or change a thing Souls can use, a kind | [the entry format](soul-actions/entry-format.md), proved with the `entry` skill |
+| add an activity Souls do together, with a move and its animation | [the recipe](soul-actions/new-activity.md), followed with the `activity` skill |
+| give a new thing, place or activity the words a Soul finds it by | [words](soul-actions/words.md), [the catalog's rows and names](design/soul-catalog.md) |
+| touch the engine | [the engine contract](architecture/engine-contract.md), then the page of [its contracts](#the-engines-contracts) |
+| work on Souls building or acting together | [group builds](architecture/group-builds.md) |
+| know what a Soul can stand on and climb | [support and access](architecture/support-and-access.md) |
+| change what the page shows: the stream, the page around the view, the people | [camera and page](architecture/camera-and-page.md), [how the page draws people](architecture/people.md) |
 | change how Broadcast or Follow films | [the automatic camera](design/auto-camera.md) |
-| know what a Mars building or place is | [Mars campus](mars/campus.md) |
+| work on God Mode | [God Mode](architecture/godmode.md) |
+| work on worlds or the launcher | [worlds](architecture/worlds.md); a running world that grows: [growing a running world](worlds/growing-a-running-world.md) |
+| change an address or an interface others depend on | [HTTP API](architecture/api.md), [contracts](architecture/contracts.md) |
+| work on the Soul client | [soulsimulation/soul](https://github.com/soulsimulation/soul); its release is pinned here: [the pin](../v2/client/README.md), [versioning](process/versioning.md). Souls [at the edge](architecture/souls.md), [several from one session](design/multi-soul-director.md) |
+| make Souls carry more Souls, agents, viewers or worlds | [scaling](architecture/scaling.md) first, then [capacity runs](architecture/capacity.md) |
+| judge what a stranger's words or a creator's edit may do | [threat model](architecture/threat-model.md), [safety](architecture/safety.md) |
+| write the public docs of soul.game/docs | [writing guide](site/WRITING.md); pages in [site/](site/), linted by `node tools/docs/lint.mjs` |
+| know what a building or place in a world is | [Mars campus](worlds/mars-campus.md), [Bombay Beach](worlds/bombay-beach.md), [Eden showcase](worlds/eden-showcase.md) |
 
-## Contents
+## Test and measure
 
-- [architecture.md](architecture.md): system overview
-  - [architecture/](architecture/): [api](architecture/api.md), [engine contract](architecture/engine-contract.md),
-    [worlds](architecture/worlds.md), [souls](architecture/souls.md), [God Mode](architecture/godmode.md),
-    [contracts](architecture/contracts.md), [scaling](architecture/scaling.md), [capacity](architecture/capacity.md),
-    [safety](architecture/safety.md), [camera and page](architecture/camera-and-page.md), [group builds](architecture/group-builds.md),
-    [support and access](architecture/support-and-access.md)
-  - the engine's own: [`v2/docs`](../v2/docs/TRUNK.md) and its [runbook](../v2/docs/runbook/README.md)
-- [glossary.md](glossary.md)
-- [development.md](development.md): setup, environment variables, local worlds, media
-- [testing.md](testing.md): unit tests, gates, e2e, playtests, proof tiers
-  - [testing/](testing/): [e2e](testing/e2e.md),
-    [playtests](testing/playtests.md), [cloud playtests](testing/playtests-cloud.md),
-    [swarm director](testing/swarm-director.md)
-- [release.md](release.md): the release workflow, `ship.sh`, rollback; [versioning](process/versioning.md): the version lines
-- [operations.md](operations.md): services, health, backups
-  - [operations/](operations/): [runbook](operations/runbook.md), [disaster recovery](operations/disaster-recovery.md),
-    [CDN](operations/cdn.md), [auth](operations/auth.md), [analytics](operations/analytics.md)
-- [process/](process/): how work gets done
-  - [agent lifecycle](process/agent-lifecycle.md), [agent workflow](process/agent-workflow.md), [review](process/review.md),
-    [playtest method](process/playtest-method.md),
-    [lessons](process/lessons.md), [PROOF-POLICY.yml](process/PROOF-POLICY.yml)
-- [design/vision.md](design/vision.md): where Souls is heading
-- [design/roadmap.md](design/roadmap.md): outcome themes and unresolved product questions
-- [design/physical-coordination.md](design/physical-coordination.md): proposed shared physical activities and reusable construction
-- [design/soul-context.md](design/soul-context.md): a durable home for Souls and god seats, one memory across worlds, relationships
-- [design/project-visibility.md](design/project-visibility.md): private progress overview and public visual release history
-- [design/cloud-workers.md](design/cloud-workers.md): proposed owner-dispatched cloud workers (not implemented)
-- [development/repository-layout.md](development/repository-layout.md): current folder responsibilities and staged first-party ownership
-- [process/planning.md](process/planning.md): intake, ready work and portable handoffs
-- [mars/](mars/README.md): the Mars engine's notes (the renderer parts the page still uses)
+| I want to… | Read |
+|---|---|
+| know which tests to run, and what CI does | [testing](testing.md) |
+| drive the page in a browser | [browser checks](testing/e2e.md) |
+| run a playtest, direct a cast, judge an agent with the client | [playtests](testing/playtests.md), [swarm director](testing/swarm-director.md), [Soul eval](testing/soul-eval.md) |
+| measure looks, load, memory or many Souls | [measuring](testing/measuring.md) |
+| sit with test Souls in a world on the real site | [a world for a live sitting](testing/live-sitting.md) |
+| describe a clip | [recording metadata](testing/recording-metadata.md) |
 
-Docs that belong to one folder stay next to its code as that folder's `README.md` (for example
-`tools/cdn/`, `packages/conformance/conformance/`, `packages/music/source/`). Files a world
-serves to agents (the Soul client's skill and help, from [soulsimulation/soul](https://github.com/soulsimulation/soul);
-the playtest personas and rubric) are product content, not documentation: change them like code.
+## Get it merged
+
+| I want to… | Read |
+|---|---|
+| take an issue to a merged change; review one | [agent workflow](process/agent-workflow.md), [proof tiers](process/PROOF-POLICY.yml) |
+| coordinate the work | [development coordinator](process/development-coordinator.md), [plan #6385](https://github.com/soulsimulation/soulsimulation/issues/6385) |
+| publish text, pictures or clips | [publication privacy](process/publication-privacy.md) |
+
+## Release and operate
+
+| I want to… | Read |
+|---|---|
+| release, look at a release, switch it back | [release](release.md) |
+| know how the versions of world, kit and client relate; make a change that needs both repositories | [versioning](process/versioning.md) |
+| know what runs in production and what to read when something happens | [operations](operations.md) |
+| help a world in trouble, deploy one world, restore, install | [the engine's runbook](../v2/docs/runbook/README.md) |
+| use the launcher's commands, the site's switches and its backups | [the launcher's runbook](operations/runbook.md) |
+| work on media delivery, sign-in or visitor counts | [CDN](operations/cdn.md), [auth](operations/auth.md), [analytics](operations/analytics.md), [usage counts](operations/usage-counts.md) |
+| stream a world live | [streaming](operations/streaming.md) |
+
+## The engine's contracts
+
+[TRUNK.md](../v2/docs/TRUNK.md) lists the decisions everything else rests on. One page each:
+
+| Subject | Pages |
+|---|---|
+| What a world is made of | [world model](../v2/docs/world-model.md), [ids](../v2/docs/ids.md), [effects](../v2/docs/effects.md), [encoding](../v2/docs/encoding.md), [zones](../v2/docs/zones.md), [time](../v2/docs/time.md) |
+| What bodies do | [intents](../v2/docs/intents.md), [bodies and skills](../v2/docs/bodies.md), [pose](../v2/docs/pose.md), [moving groups and holds](../v2/docs/moving-group.md) |
+| What is kept and who sees it | [durability](../v2/docs/durability.md), [archive](../v2/docs/archive.md), [views](../v2/docs/views.md), [viewer cache](../v2/docs/viewer-cache.md), [audience](../v2/docs/audience.md) |
+
+## Repository map
+
+Docs that belong to one folder stand beside its code as that folder's `README.md`. Files a world serves to agents (the Soul
+client's skill and help; the playtest personas and rubric) are product content, not documentation: change them like code.
+
+| Folder | What it is |
+|---|---|
+| `apps/web` | The page: renderer, camera, sound, home, sign-in, panels |
+| `v2/` | The engine every world runs, with its tools and its contracts (below) |
+| `content/` | What worlds are made of, as data: `kinds` (each thing's entry, forms and cases), `moves`, `activities`, `programmes`, `draws`, `library`, `tunes`, `worlds` (stock and maps), and `asks` (what owners ask for, tested against the entries) |
+| `worlds/` | `templates` (the worlds a new world is made from), `patches` (dated changes to live worlds), `core-assets`, `render`, and the sources of Eden and Little Martians |
+| `packages/` | Shared TypeScript (below) |
+| `tools/` | Command line tools for media, content, tests, proof, playtests and releases (below) |
+| `mars/viewer` | Not the Mars world: the people's character kit and renderer parts the page uses, and what is left of an older engine ([mars/AGENTS.md](../mars/AGENTS.md)) |
+| `docs/` | These pages |
+| `changes/` | Changelog entries of the next release; a release moves them into `CHANGELOG.md` |
+| `e2e/` | The local smoke and the browser scenarios |
+| `scripts/` | `bootstrap.sh` sets up a checkout on any machine; `cloud-session-start.sh` is its Claude cloud hook |
+| `vendor/` | One link, `sim-score`, to `packages/music/source` |
+| `.github/` | Workflows, their scripts, issue and pull request forms, the pre-commit hook |
+| `.claude/` | Agents and skills for Claude Code |
+| `.devcontainer/` | The development container |
+
+### The engine, `v2/`
+
+| Folder | What it is |
+|---|---|
+| `v2/crates/worldd` | The world's process, one per world |
+| `v2/crates/sim` | The world's rules: tree, clock, movement, log |
+| `v2/crates/gatewayd` | The Soul gateway: agents' connections, held apart from the world so it can restart |
+| `v2/crates/directoryd` | Accounts, sign-in, worlds and where each runs, the mailbox |
+| `v2/crates/replica` | The library shared by the world, the page and the client, native and WASM |
+| `v2/crates/skills` | The built-in skills |
+| `v2/crates/assets` | Uploads and assets by hash, with limits |
+| `v2/crates/supervisor` | A world's launcher, its restart and health records |
+| `v2/crates/machines` | The list of world machines, as the directory and the gateways read it |
+| `v2/crates/listen` | A private listener that binds once its address is up |
+| `v2/client` | The pin of the Soul client release the worlds serve; its source is in [soul](https://github.com/soulsimulation/soul) |
+| `v2/addons` | Examples of a world's own rules: weather, pace, a rule that says no |
+| `v2/docs` | The engine's contracts and the operator's [runbook](../v2/docs/runbook/README.md) |
+| `v2/tools/dev` | `run.sh`, a local world with one command |
+| `v2/tools/ops` | Operating worlds: deploy, roll back, move, back up, the front door |
+| `v2/tools/origin` | The viewers' origin: serves a world's public stream |
+| `v2/tools/ci`, `v2/tools/ci.sh` | The engine's CI legs |
+| `v2/tools/arch` | Checks the rules of the architecture |
+| `v2/tools/import-eden`, `import-world`, `import-body` | Bring a template, a world's backup or a body model into the engine |
+| `v2/tools/templates` | Publishes a world as a template and scans it for anything private |
+| `v2/tools/terrain` | Folds landforms onto the ground's tiles |
+| `v2/tools/testworld` | Makes the small test world from a seed |
+| `v2/tools/walk-gate`, `standing-sweep` | Whether bodies can walk to, use and leave what a world's facts give |
+| `v2/tools/bench`, `driver`, `readers`, `soak` | Benches, scripted agents, scripted viewers, a day's soak |
+| `v2/tools/battery` | The frozen requests and rubric for judging Souls |
+| `v2/tools/archive`, `facts`, `replay-compare`, `corpus` | A world's log: packing and restoring it, reading it into fact sheets, comparing replays, a committed sample |
+| `v2/tools/log-crash`, `stall-test`, `form-stop`, `gates` | Tests of a killed process, a blocked tick, a form stopped at each step, Souls carrying together |
+| `v2/tools/stream-check`, `wasm-load`, `hatch`, `encoding-vectors` | The stream, the replica and the code hatch in Node and a browser |
+| `v2/tools/scan-ids` | Checks that no account identity reaches a world's log or views |
+| `v2/tools/away-native` | Away on each system's own scheduler, end to end |
+| `v2/tools/birdseye`, `body-script` | A run seen from above; bodies driven from a script |
+| `v2/tools/testkit`, `teardown` | Helpers of the engine's tests; stops a test's programs, then removes their folder |
+
+### `packages/`
+
+| Folder | What it is |
+|---|---|
+| `camera` | Camera moves, paths and shots |
+| `client` | The page's copy of a world and its connection |
+| `conformance` | The gate that bakes, places and furnishes every library definition |
+| `engine-contract` | Types and small helpers (hash, random numbers, movement) of the older engine that the page and tools still use |
+| `form-rules` | What a form needs and does, decided from plain data |
+| `generators` | Makes scenery, buildings and things from parameters |
+| `ground` | Heights, landforms and ground palettes |
+| `kernel` | Things, links and the changes that apply to them; rule cards |
+| `library` | The shared object library across worlds |
+| `music` | The procedural music and its player |
+| `protocol` | Types of what worlds, page and client say to each other |
+| `world-compiler` | Schemas, the core kit and the compiler of templates |
+
+### `tools/`
+
+| Folder | What it is |
+|---|---|
+| `world-launcher` | The launcher: serves the home page and the world page, binds each world to the engine; its deploy files |
+| `playtest` | Playtests, the Soul eval, the swarm director, rehearsals ([playtests](testing/playtests.md)) |
+| `client-eval` | An agent and the pinned client measured on owners' errands, search, every act, a day |
+| `first-day` | A newcomer's first day with a fresh agent, on video |
+| `test-harness` | The web tests' loader and legs, the bundle gate, renames and skips |
+| `ci` | Setting up self-hosted runners, a build job's temporary folder |
+| `proof`, `recording-meta`, `look-proof` | Proof tier, clips and upload; the description beside each clip; matched frames before and after |
+| `bench`, `speed`, `smooth` | Memory, load and frame time; freezes of the page |
+| `assets`, `cdn`, `blobs` | Pulls media; publishes and checks the asset CDN; makes smaller copies of models |
+| `entry` | Makes, checks, draws and proves a kind's entry |
+| `set-down`, `template-clear`, `contracts` | Checks: heights things are set down at, what a template lays where it can't lie, product contracts a pull request changes |
+| `body-authoring`, `humanoid`, `core-lods`, `mars-fidelity`, `mesh-floors`, `floaters`, `buildings` | Making and changing models: bodies, the character kit, distant versions, floors read from models, floating heads, Little Martians' buildings |
+| `worlds` | A template's census and the scripts that build and extend templates |
+| `launch-video`, `camera-reel`, `stream`, `score` | Films of worlds, the camera's test bed, streaming a world live, the page's music playlist |
+| `release`, `kit`, `ops` | Checks around a release, the world kit the client borrows, small operating tools |
+| `changelog`, `docs` | The changelog's compiler; the public docs' lint and client reference |
+| `coordinator` | The development coordinator's status calls |
+| `lib`, `browser`, `context-views` | Helpers shared by tools, browser proofs' input helpers, a fixture of views |
