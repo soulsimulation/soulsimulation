@@ -59,7 +59,7 @@ export const INTERIOR = {
   ask: 0.3,
   /** Floor sampled every `sample` m (coarser in big rooms, at most `samples` points), seen within `half` of the aim. */
   sample: 0.5, samples: 400, half: 50 * DEG,
-  /** Broadcast indoors: the widest lens drawn (degrees tall), and in an upright frame, for Souls that do not fit else (#11310:
+  /** Broadcast indoors: the widest lens drawn (degrees tall), and in an upright frame, for several Souls that do not fit else (#11310:
    *  75 tall is 39 wide on a phone, and its corners are stretched less than those of 58 on a wide screen); the lens's heights over the floor, in order; the distance
    *  past which farther is no better; at most `tries` places are looked from, each `apart` m from those that failed. A
    *  thing near the lens covers the shot when it stops more than `cover` of the lines to `coverTurns` by `coverTilts`

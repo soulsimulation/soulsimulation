@@ -717,6 +717,22 @@ test('the whole stage in a room: every scale under the cap at eye height, and a 
   }
 });
 
+test('#11310: the stage in a room: on an upright phone too, one Soul alone is never filmed with a wider lens than a wide screen\'s; the wider one is offered there only, for several', async () => {
+  for (const aspect of [0.46, 16 / 9]) {
+    const { stage, roots } = await stageIn(room(6, 5), [], false), at: Vec3 = [3, 0, 2.5], moves = (stage as unknown as { moves: Lens }).moves, apply = moves.apply.bind(moves), offered = new Set<string>();
+    moves.apply = (m) => { offered.add(`${m.most} ${m.several}`); return apply(m); };
+    let eye: Vec3 = [-4, 3, 9], look: Vec3 = [3, 1, 2.5], cutAt = -Infinity, near = Infinity, filmed = 0;
+    for (let i = 0; i < 60 * 30; i++) {
+      const t = i / 30, out = stage.shot({ key: 'soul:a', focus: 'a', members: ['a'] }, { id: 'a', entities: { a: { p: at, yaw: 0, activity: 'talk' } }, chunks: [], tick: i, dt: 1 / 30, step: 1 / 30, fov: 45, aspect, roots }, eye, look, t, cutAt, () => true);
+      assert.ok(out && out !== 'reject' && !('round' in out), `nothing filmed at ${t}`);
+      const p = out.pose; if (p.cut) cutAt = t; eye = p.eye; look = p.look; filmed++; near = Math.min(near, Math.hypot(eye[0] - at[0], eye[2] - at[2]));
+      assert.ok(p.fov <= INTERIOR.direct.fov + 1e-9, `${aspect}, ${t.toFixed(1)} s: ${p.fov} degrees from ${near.toFixed(1)} m`);
+    }
+    assert.ok(filmed > 0 && near < 3, `${near} m`);
+    assert.deepEqual([...offered], [aspect < 1 ? `${INTERIOR.direct.fov} ${INTERIOR.direct.upright}` : `${INTERIOR.direct.fov} undefined`]);
+  }
+});
+
 // (a guard: the group tracker is not changed, and this holds on main as well)
 test('guard: a move round a group (the group tracker) is never made under a room\'s roof, and with the roof off keeps under the cap with the group in sight', async () => {
   const { Tracker } = await import('../broadcast-tracking.ts');

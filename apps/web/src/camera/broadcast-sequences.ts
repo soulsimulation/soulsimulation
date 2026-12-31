@@ -570,6 +570,8 @@ export class Lens extends Moves {
   override reset(): void { super.reset(); this.drawn = this.wanted = this.from = null; }
   /** Of how many Souls the last frame was (one more or less with no cut: indoors the camera turns, too). */
   private count = 0;
+  /** #11310: whether the lens in hand was set for several Souls: one who comes or leaves with no cut does not change it. */
+  private many = false;
   /** #11216: a beat that goes on to another Soul from the same place turns the picture to it at once. Over `snap` degrees the
    *  eye takes that for a cut, so it is one: a new lens, and marked, so the spacing of cuts counts it. */
   protected override asked(m: MoveIn, a: Ask): MoveOut {
@@ -603,10 +605,10 @@ export class Lens extends Moves {
     this.toward = sets ? want : this.toward + Math.max(-dt / SCALES.reframe, Math.min(dt / SCALES.reframe, want - this.toward));
     if (centre && this.toward > 0) { const w = ease(this.toward); look = [look[0] + (centre[0] - look[0]) * w, look[1] + (centre[1] - look[1]) * w, look[2] + (centre[2] - look[2]) * w]; }
     // (a number that is none never stays as the lens: the planner's own stands in)
-    if (sets) { const right = this.right(m, a, look); this.lens = right > 0 ? right : pose.fov; }
+    if (sets) { const right = this.right(m, a, look); this.many = m.souls.length > 1; this.lens = right > 0 ? right : pose.fov; }
     // (indoors never wider than `most`: a body or a group that does not fit is cropped; a camera that travels into a room
     // with a wider lens closes it slowly)
-    const cap = this.cap(m), over = this.lens! - cap * pose.fov, fov = this.lens = this.lens! - (over > 0 ? sets ? over : Math.min(over, ZOOM.soft * dt) : 0), k = fov / pose.fov;
+    const cap = this.cap(m, this.many), over = this.lens! - cap * pose.fov, fov = this.lens = this.lens! - (over > 0 ? sets ? over : Math.min(over, ZOOM.soft * dt) : 0), k = fov / pose.fov;
     // the lens stands, so the camera turns by as little as keeps the shot's first Soul's head in the picture
     if (cap < Infinity || move !== 'pan') look = this.keep(m, look, k);
     // (a new beat with no cut, or a scene that somebody joins or leaves: the camera turns to what it is about now from where
@@ -645,8 +647,8 @@ export class Lens extends Moves {
     while (at < NEAR.back && !heads()) at = Math.min(NEAR.back, at + 0.025);
     return at;
   }
-  /** The widest lens the shot may be drawn with, as a share of the planner's (Infinity outdoors). */
-  private cap(m: MoveIn): number { return m.most ? m.most / m.pose.fov : Infinity; }
+  /** The widest lens the shot may be drawn with, `many` Souls in it or one, as a share of the planner's (Infinity outdoors). */
+  private cap(m: MoveIn, many = m.souls.length > 1): number { return m.most ? ((many && m.several) || m.most) / m.pose.fov : Infinity; }
   /** `look` turned toward the head and chest of the shot's first Soul by as little as keeps them in the picture at lens
    *  `k` (what a capped lens crops is its feet, and the others at the sides). */
   private keep(m: MoveIn, look: Vec3, k: number): Vec3 {
