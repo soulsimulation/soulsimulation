@@ -80,3 +80,15 @@ export function makingWorlds(mock, dir) {
   });
   return { cutoverBindingFile, v2DirectoryUrl, v2CreatePollMs: 20 };
 }
+
+/** People who sign in with Clerk, as a host has it: `auth` is what their launcher is opened with (its data in `dir`/data), `as(person)` the header of one who signed in, `idOf(person)` their account. */
+export async function clerkPeople(dir, publicOrigin = 'http://127.0.0.1:4980') {
+  const { clerkKeys, ISSUER, PUBLISHABLE_KEY } = await import('../lib/clerk-fixture.ts'), { verifiedCreator } = await import('./creator-auth.mjs');
+  const keys = await clerkKeys(publicOrigin), jwks = join(dir, 'jwks.json'), envFile = join(dir, 'fixture.env');
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(jwks, JSON.stringify({ keys: [keys.jwk] }));
+  writeFileSync(envFile, [`CLERK_PUBLISHABLE_KEY=${PUBLISHABLE_KEY}`, `CLERK_ISSUER_URL=${ISSUER}`, `CLERK_AUTHORIZED_PARTIES=${publicOrigin}`, `SIM_TEST_JWKS_FILE=${jwks}`, `NODE_OPTIONS=--import=${new URL('../lib/clerk-jwks-preload.mjs', import.meta.url).pathname}`, ''].join('\n'));
+  const as = async (person) => ({ authorization: `Bearer ${await keys.sign(`user_${person}`)}` });
+  const idOf = async (person) => verifiedCreator((await as(person)).authorization, { envFile, registryPath: join(dir, 'data', 'accounts.sqlite') }, publicOrigin, new URL('../..', import.meta.url).pathname);
+  return { auth: { authEnvFile: envFile, publicOrigin, dataDir: join(dir, 'data') }, as, idOf };
+}

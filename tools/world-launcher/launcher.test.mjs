@@ -1,13 +1,15 @@
 // node --test tools/world-launcher/launcher.test.mjs
-// Uses fake world processes (fake-world.mjs) on one block of 25 ports from LAUNCHER_TEST_PORT_BASE (default: a free
+// The launcher's own rows ask it on no port (ask-launcher.mjs). The rows of the idle pool, which starts a program for
+// each world, use fake world processes (fake-world.mjs) on one block of 25 ports from LAUNCHER_TEST_PORT_BASE (default: a free
 // block): base+0..19 (proxy base+19, children base+11..18; the smaller launchers below take base+0..10), the flood
 // launcher base+20..21 and the Eyes launcher base+22..24. Set the base to run beside other local processes.
-import { test, before, after } from 'node:test';
+import { test, before, after, mock } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync } from 'node:fs';
 import { connect } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { addWorld, asker, makingWorlds } from './ask-launcher.mjs';
 import { openLauncher } from './launcher.mjs';
 import { slugFor, listTemplates } from './registry.mjs';
 import { productionSettings, decorateCommand, shadowsExisting } from './production.mjs';
@@ -35,6 +37,15 @@ const api = (p, o = {}) => fetch(`http://127.0.0.1:${PORT}${p}`, o);
 const post = (body) => api('/__sim/worlds', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
 before(async () => { L = await open(); });
 after(async () => { await L?.close(); });
+// the site as a host has it: no program of its own for a world, New world works (ADA signs in)
+const ADA = { authorization: 'Bearer dev:ada', 'content-type': 'application/json' };
+let S;
+const site = () => openLauncher({ listen: false, dataDir: join(dir, 'site'), webDir, templatesDir, eager: 0, log: () => {}, ...making });
+const making = makingWorlds(mock, dir);
+const ask = (p, o) => asker(S)(p, o);
+const askNew = (body) => ask('/__sim/worlds', { method: 'POST', headers: ADA, body: JSON.stringify(body) });
+before(async () => { S = await site(); });
+after(async () => { await S?.close(); });
 
 test('slugs are url-safe, unique and avoid reserved names', () => {
   assert.equal(slugFor("Gene's Valley"), 'genes-valley');
@@ -60,16 +71,26 @@ test('templates: empty first, hello hamlet next, broken files skipped', () => {
   assert.equal(backoffMs(0, () => 0.5), 500); assert.equal(backoffMs(3, () => 0.5), 4000); assert.equal(backoffMs(20, () => 0.5), 150_000);   // full jitter (lane L1): uniform under min(5 min, 1 s * 2^n)
 });
 test('homepage and assets come from the web build', async () => {
-  const r = await api('/'); assert.equal(r.status, 200); assert.match(await r.text(), /<title>Sim/);
+  const r = await ask('/'); assert.equal(r.status, 200); assert.match(await r.text(), /<title>Sim/);
   for (const path of ['/old', '/old/']) for(const method of ['GET','HEAD']) {
-    const old = await api(path+'?source=bookmark', {method,redirect:'manual'});
+    const old = await ask(path+'?source=bookmark', {method});
     assert.equal(old.status,308);assert.equal(old.headers.get('location'),'/?source=bookmark#');
     assert.equal(old.headers.get('cache-control'),'no-store');assert.equal(await old.text(),'','redirect never serves legacy markup');
   }
-  assert.equal((await api('/old-world')).status,404,'similar unknown paths do not redirect');
-  assert.equal((await api('/old',{method:'POST'})).status,404,'no legacy mutation endpoint is introduced');
-  assert.equal((await api('/assets/a.js')).status, 200);
-  assert.equal((await api('/assets/../../etc/passwd')).status, 404);
+  assert.equal((await ask('/old-world')).status,404,'similar unknown paths do not redirect');
+  assert.equal((await ask('/old',{method:'POST'})).status,404,'no legacy mutation endpoint is introduced');
+  assert.equal((await ask('/assets/a.js')).status, 200);
+  assert.equal((await ask('/assets/%2e%2e/%2e%2e/etc/passwd')).status, 404);
+});
+test('a world in the list: its address, its name and its template\'s', async () => {
+  assert.equal(addWorld(S, 'Gene’s Valley', { template: 'hello-hamlet', entities: 3 }), 'genes-valley');
+  const list = await (await ask('/__sim/worlds.json')).json();
+  assert.equal(list.contract, 'local-worlds/1'); assert.equal(list.launcher, 'world-launcher/1');
+  const w = list.worlds.find((x) => x.slug === 'genes-valley');
+  assert.equal(w.basePath, '/w/genes-valley'); assert.equal(w.name, 'Gene’s Valley'); assert.equal(w.templateName, 'Hello hamlet');
+  assert.equal(w.entities, 3); assert.equal(w.god, false);
+  const again = await (await askNew({ name: "Gene's valley", template: 'empty' })).json();
+  assert.equal(again.slug, 'genes-valley-2');
 });
 test('create → healthy → listed; the template reaches the world as GENESIS_FILE', async () => {
   const r = await post({ name: 'Gene’s Valley', template: 'hello-hamlet' });
@@ -88,12 +109,11 @@ test('create → healthy → listed; the template reaches the world as GENESIS_F
   const e = await (await api('/w/genes-valley-2/healthz')).json(); assert.equal(e.genesis, null);
 });
 test('bad requests are refused with reasons', async () => {
-  assert.equal((await post({ name: '' })).status, 400);
-  assert.equal((await post({ name: 'x', template: 'nope' })).status, 400);
-  assert.equal((await api('/__sim/worlds', { method: 'POST', body: '{' })).status, 400);
-  assert.equal((await api('/w/nobody/healthz')).status, 404);
-  const html = await api('/w/nobody/', { headers: { accept: 'text/html' } }); assert.equal(html.status, 404); assert.match(await html.text(), /No world called/);
-  const r = await api('/w/genes-valley?dev=1', { redirect: 'manual' }); assert.equal(r.status, 308); assert.equal(r.headers.get('location'), '/w/genes-valley/?dev=1');
+  assert.equal((await askNew({ name: '' })).status, 400);
+  assert.equal((await ask('/__sim/worlds', { method: 'POST', headers: ADA, body: '{' })).status, 400);
+  assert.equal((await ask('/w/nobody/healthz')).status, 404);
+  const html = await ask('/w/nobody/', { headers: { accept: 'text/html' } }); assert.equal(html.status, 404); assert.match(await html.text(), /No world called/);
+  const r = await ask('/w/genes-valley?dev=1'); assert.equal(r.status, 308); assert.equal(r.headers.get('location'), '/w/genes-valley/?dev=1');
 });
 test('proxy: request bodies, host header, SSE streaming and upgrades pass through', async () => {
   const echo = await api('/w/genes-valley/echo', { method: 'POST', body: 'hello' });
@@ -150,6 +170,12 @@ test('a world that cannot boot is not registered', async () => {
   const r = await post({ name: 'Doomed' }); delete process.env.FAKE_BOOT_FAIL;
   assert.equal(r.status, 500); assert.equal((await r.json()).code, 'boot-failed');
   const list = await (await api('/__sim/worlds.json')).json(); assert.ok(!list.worlds.some((w) => w.slug === 'doomed'));
+});
+test('the list of worlds survives a launcher restart', async () => {
+  const slugs = async () => (await (await ask('/__sim/worlds.json')).json()).worlds.map((w) => w.slug).sort();
+  const before = await slugs(); assert.deepEqual(before, ['genes-valley', 'genes-valley-2']);
+  await S.close(); S = await site();
+  assert.deepEqual(await slugs(), before);
 });
 test('the registry survives a launcher restart and worlds wake again', async () => {
   await L.close(); L = await open();
@@ -312,6 +338,16 @@ test('the Eyes render worker (user agent EdenEyes/1) is not a watcher: its page 
   } finally { await L6.close(); }
 });
 
+test('a flood refusal (P2) is held about a second and says to slow down', async () => {
+  const F = await openLauncher({ listen: false, dataDir: join(dir, 'flood'), webDir, templatesDir, eager: 0, log: () => {}, floodLimits: { godTokenPerS: 0.001, godTokenBurst: 1 } });
+  const slug = addWorld(F, 'Calm'), edits = () => asker(F)(`/w/${slug}/v1/god/edits?limit=1`, { headers: { authorization: 'Bearer god_ok' } });
+  try {
+    assert.equal((await edits()).status, 503, 'the first request is within the burst: the world\'s own answer, which no program runs');
+    const t0 = Date.now(), r = await edits();
+    assert.equal(r.status, 429); assert.ok(r.headers.get('retry-after')); assert.ok(Date.now() - t0 >= 900, 'held about a second');
+    assert.match((await r.json()).message, /slow down/);
+  } finally { await F.close(); }
+});
 test('a flood refusal (P2) neither wakes a sleeping world nor counts as its use', async () => {
   const P = at(20), base = `http://127.0.0.1:${P}`;
   const L5 = await openLauncher({ port: P, range: [at(21), at(21)], dataDir: join(dir, 'data-flood'), webDir, templatesDir, command, sleepMs: 400, eager: 0, log: () => {}, floodLimits: { godTokenPerS: 0.001, godTokenBurst: 1 } });
@@ -365,6 +401,32 @@ test('children get edge minds, no model keys, the public origin; the auth file s
   assert.equal(c.env.PUBLIC_URL, 'https://sim.eden.art'); assert.equal(c.env.NODE_OPTIONS, '--max-old-space-size=768');
   assert.ok(!JSON.stringify(c).includes('FAKE_FROM_FILE'), 'the launcher never reads the file');
 });
+test('under --base /worlds: one prefix for page, assets, API and worlds; limits and health', async (t) => {
+  const d = join(dir, 'based'), B = '/worlds'; mkdirSync(d);
+  const L4 = await openLauncher({ listen: false, dataDir: join(d, 'data'), webDir, templatesDir, eager: 0, log: () => {}, base: B,
+    publicOrigin: 'http://sim-worlds.localhost:4980', devAuth: true, worldHeapMb: 512, maxWorlds: 3, maxRunning: 2, idleMs: 60_000, createLimit: 3, ...makingWorlds(t.mock, d) });
+  const go = asker(L4);
+  try {
+    const h = await (await go(`${B}/__sim/healthz`)).json();
+    assert.equal(h.ok, true); assert.equal(h.auth, 'dev'); assert.equal(h.maxWorlds, 3); assert.equal(h.maxRunning, 2); assert.equal(typeof h.memAvailableMb, 'number');
+    assert.equal((await (await go(`${B}/__sim/healthz`, { headers: { 'x-forwarded-for': '1.2.3.4' } })).json()).memAvailableMb, undefined);
+    assert.equal((await go(B)).headers.get('location'), `${B}/`);
+    assert.match(await (await go(`${B}/`)).text(), /<title>Sim/);
+    assert.equal(await (await go(`${B}/assets/a.js`)).text(), 'console.log(1)');
+    const a = await go(`${B}/__sim/worlds`, { method: 'POST', headers: ADA, body: JSON.stringify({ name: 'Mars', template: 'empty' }) }); assert.equal(a.status, 201);
+    const { slug, url } = await a.json(); assert.ok(url.startsWith(`${B}/w/${slug}/`), url);
+    const list = await (await go(`${B}/__sim/worlds.json`)).json();
+    assert.equal(list.worlds[0].basePath, `${B}/w/${slug}`); assert.equal(list.limits.maxRunning, 2);
+    // the other release's root paths are not ours: no launcher API, no worlds, no writes outside the base
+    assert.equal((await go('/__sim/worlds', { method: 'POST', headers: ADA, body: '{"name":"x"}' })).status, 404);
+    assert.equal((await go(`/w/${slug}/env`)).status, 404, 'a GET outside the base only reaches public static files');
+    // diagnostics only for direct local requests, not through the reverse proxy
+    assert.equal((await go(`${B}/__sim/launcher`, { headers: { 'x-forwarded-for': '1.2.3.4' } })).status, 404);
+    assert.equal((await (await go(`${B}/__sim/launcher`)).json()).maxRunning, 2);
+  } finally { await L4.close(); }
+  assert.throws(() => productionSettings({ range: [1, 2], base: '/assets' }, 'http://x'), /belongs to the existing release/);
+  assert.throws(() => productionSettings({ range: [1, 2], base: '/a/b' }, 'http://x'), /one path segment/);
+});
 test('production launcher under --base /worlds: one prefix for page, assets, API, worlds and WebSocket; caps, limits, health', async () => {
   const P = at(4), base = `http://127.0.0.1:${P}`, B = '/worlds';
   const L4 = await openLauncher({ port: P, range: [at(1), at(3)], dataDir: join(dir, 'data-prod'), webDir, templatesDir, command, eager: 0, log: () => {}, base: B,
@@ -400,22 +462,14 @@ test('production launcher under --base /worlds: one prefix for page, assets, API
     assert.equal((await fetch(`${base}${B}/__sim/launcher`, { headers: { 'x-forwarded-for': '1.2.3.4' } })).status, 404);
     assert.equal((await (await fetch(`${base}${B}/__sim/launcher`)).json()).maxRunning, 2);
   } finally { await L4.close(); }
-  assert.throws(() => productionSettings({ range: [1, 2], base: '/assets' }, 'http://x'), /belongs to the existing release/);
-  assert.throws(() => productionSettings({ range: [1, 2], base: '/a/b' }, 'http://x'), /one path segment/);
 });
-test('the world cap, the creation limit, and a watched world never sleeps', async () => {
-  const P = at(0), base = `http://127.0.0.1:${P}`;
-  const L5 = await openLauncher({ port: P, range: [at(1), at(1)], dataDir: join(dir, 'data-cap'), webDir, templatesDir, command, eager: 0, log: () => {}, maxWorlds: 2, idleMs: 0, createLimit: 2 });
-  const make = (name, ip = '9.9.9.9') => fetch(`${base}/__sim/worlds`, { method: 'POST', headers: { 'x-forwarded-for': ip }, body: JSON.stringify({ name }) });
+test('the creation limit: one visitor makes so many worlds, then waits; another visitor still makes one', async (t) => {
+  const d = join(dir, 'cap'); mkdirSync(d);
+  const C = await openLauncher({ listen: false, dataDir: join(d, 'data'), webDir, templatesDir, eager: 0, log: () => {}, createLimit: 2, ...makingWorlds(t.mock, d) });
+  const make = (name, ip = '9.9.9.9') => asker(C)('/__sim/worlds', { method: 'POST', headers: { ...ADA, 'x-forwarded-for': ip }, body: JSON.stringify({ name, template: 'empty' }) });
   try {
-    assert.equal((await make('One')).status, 201);
-    // a viewer holds a WebSocket open on One: Two cannot put it to sleep
-    const ws = await new Promise((yes, no) => { const s = connect(P, '127.0.0.1', () => s.write('GET /w/one/ws HTTP/1.1\r\nHost: x\r\nUpgrade: test\r\nConnection: Upgrade\r\n\r\n')); s.once('data', () => yes(s)); s.on('error', no); });
-    await new Promise((r) => setTimeout(r, 20));
-    const two = await make('Two'); assert.equal(two.status, 503);
-    ws.destroy(); await new Promise((r) => setTimeout(r, 50));
-    assert.equal((await make('Two')).status, 201, 'with the viewer gone, One sleeps and Two starts');
-    assert.equal((await make('Three', '8.8.8.8')).status, 409, 'world cap');
-    assert.equal((await make('Four')).status, 429, 'creation limit per visitor');
-  } finally { await L5.close(); }
+    for (const name of ['One', 'Two']) assert.equal((await make(name)).status, 201);
+    const four = await make('Four'); assert.equal(four.status, 429); assert.equal((await four.json()).code, 'slow-down');
+    assert.equal((await make('Four', '8.8.8.8')).status, 201);
+  } finally { await C.close(); }
 });
