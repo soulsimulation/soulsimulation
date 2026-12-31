@@ -105,27 +105,26 @@ test('a frame crossfade moves each hand from one goal to the other, never in one
 });
 
 test('recorded walk cancellation carries its actual eased boundary weight and stride distance',async()=>{
-  const [{TakePeople},{Runtime},{Spatial},{emptyWorld,human},{TakeRecorder},{openGround}]=await Promise.all([import('./take-replay.ts'),import('../../engine/runtime/runtime.ts'),import('../../engine/spatial/service.ts'),import('../../engine/world/factory.ts'),import('../../engine/take/recorder.ts'),import('../../engine/test/frame-fixtures.ts')]);
-  const scene=openGround(),world=emptyWorld('posture-gait',scene),body=human('gait-origin',0,0);world.entities[body.id]=body;
-  const runtime=new Runtime(world,new Map(),{spatial:new Spatial(scene)},[]),recorder=new TakeRecorder(runtime,{rulesVersion:'posture-gait'});let chunk=new TakeRecorder(runtime,{rulesVersion:'posture-gait'});const chunks:import('../../engine/take/types.ts').Take[]=[];
-  for(let k=0;k<40;k++){body.human!.activity=k<5?'idle':k<20?'walk':'stargaze';body.pose.p[0]=Math.max(0,Math.min(15,k-5))*.02;runtime.step();if(k===24){chunks.push(chunk.finish());chunk=new TakeRecorder(runtime,{rulesVersion:'posture-gait'});}}chunks.push(chunk.finish());
-  const people=new TakePeople(recorder.finish()),reader=people as unknown as {activityHistory(id:string,tick:number,act:string,walk:number):{postureChange?:{fromWalk?:{weight:number;distance:number}}}};
-  const origin=reader.activityHistory(body.id,30,'stargaze',0).postureChange?.fromWalk;
+  const [{TakePeople},{PersonRecording}]=await Promise.all([import('./take-replay.ts'),import('./test-recording.ts')]);
+  const id='gait-origin',recording=new PersonRecording('posture-gait',id),body=recording.person;
+  const chunks:import('../../engine/take/types.ts').Take[]=[];
+  for(let k=0;k<40;k++){body.activity=k<5?'idle':k<20?'walk':'stargaze';recording.pose.p[0]=Math.max(0,Math.min(15,k-5))*.02;recording.step();if(k===24)chunks.push(recording.part());}chunks.push(recording.part());
+  const people=new TakePeople(recording.whole()),reader=people as unknown as {activityHistory(id:string,tick:number,act:string,walk:number):{postureChange?:{fromWalk?:{weight:number;distance:number}}}};
+  const origin=reader.activityHistory(id,30,'stargaze',0).postureChange?.fromWalk;
   assert.ok(origin,'original gait boundary metadata reaches the renderer');assert.ok(origin.weight>.1&&origin.weight<.9,'the eased stop boundary is a partial stride, not a fabricated full-weight gait');assert.ok(origin.distance>.2&&origin.distance<.4,'stride phase comes from the recorded path');
-  const rolled=new TakePeople(chunks[0]);rolled.setTake(chunks[1],{[body.id]:.3});rolled.setWaterHistory(chunks);
-  const later=(rolled as unknown as typeof reader).activityHistory(body.id,5,'stargaze',0).postureChange?.fromWalk;
+  const rolled=new TakePeople(chunks[0]);rolled.setTake(chunks[1],{[id]:.3});rolled.setWaterHistory(chunks);
+  const later=(rolled as unknown as typeof reader).activityHistory(id,5,'stargaze',0).postureChange?.fromWalk;
   assert.ok(later,'compatible previous-window origin is retained');assert.ok(Math.abs(later.weight-origin.weight)<1e-6,'rollover preserves eased boundary weight');assert.ok(Math.abs(later.distance-origin.distance)<1e-6,'rollover preserves cumulative stride phase');
-  rolled.setTake(chunks[1]);rolled.setWaterHistory(chunks);assert.equal((rolled as unknown as typeof reader).activityHistory(body.id,5,'stargaze',0).postureChange?.fromWalk,undefined,'unknown previous cumulative offset never fabricates a stride origin');
+  rolled.setTake(chunks[1]);rolled.setWaterHistory(chunks);assert.equal((rolled as unknown as typeof reader).activityHistory(id,5,'stargaze',0).postureChange?.fromWalk,undefined,'unknown previous cumulative offset never fabricates a stride origin');
 
 });
 
 test('how long the act before had run is told between two ways of lying, and for the others as before',async()=>{
-  const [{TakePeople},{Runtime},{Spatial},{emptyWorld,human},{TakeRecorder},{openGround}]=await Promise.all([import('./take-replay.ts'),import('../../engine/runtime/runtime.ts'),import('../../engine/spatial/service.ts'),import('../../engine/world/factory.ts'),import('../../engine/take/recorder.ts'),import('../../engine/test/frame-fixtures.ts')]);
+  const [{TakePeople},{PersonRecording}]=await Promise.all([import('./take-replay.ts'),import('./test-recording.ts')]);
   const before=(acts:string[],act:string)=>{
-    const scene=openGround(),world=emptyWorld('act-before',scene),body=human('act-before',0,0);world.entities[body.id]=body;
-    const runtime=new Runtime(world,new Map(),{spatial:new Spatial(scene)},[]),recorder=new TakeRecorder(runtime,{rulesVersion:'act-before'});
-    for(let k=0;k<40;k++){body.human!.activity=[...acts,act][k<20?0:k<24?1:2];runtime.step();}
-    const take=recorder.finish(),h=(new TakePeople(take) as unknown as {activityHistory(id:string,tick:number,act:string,walk:number):{prevActivity?:string;prevActivityDuration?:number;prevActivityFrom?:string}}).activityHistory(body.id,30,act,0);
+    const id='act-before',recording=new PersonRecording('act-before',id),body=recording.person;
+    for(let k=0;k<40;k++){body.activity=[...acts,act][k<20?0:k<24?1:2];recording.step();}
+    const take=recording.whole(),h=(new TakePeople(take) as unknown as {activityHistory(id:string,tick:number,act:string,walk:number):{prevActivity?:string;prevActivityDuration?:number;prevActivityFrom?:string}}).activityHistory(id,30,act,0);
     return [h.prevActivity,h.prevActivityDuration===undefined?undefined:Math.round(h.prevActivityDuration/take.dt),h.prevActivityFrom];
   };
   assert.deepEqual(before(['lie','situps'],'lie'),['situps',4,'lie']);assert.deepEqual(before(['stargaze','lie'],'stargaze'),['lie',4,'stargaze']);
@@ -136,14 +135,14 @@ test('how long the act before had run is told between two ways of lying, and for
 });
 
 test('a recording that opens in the middle of a change between two ways of lying knows it as the whole one does',async()=>{
-  const [{TakePeople},{Runtime},{Spatial},{emptyWorld,human},{TakeRecorder},{openGround}]=await Promise.all([import('./take-replay.ts'),import('../../engine/runtime/runtime.ts'),import('../../engine/spatial/service.ts'),import('../../engine/world/factory.ts'),import('../../engine/take/recorder.ts'),import('../../engine/test/frame-fixtures.ts')]);
+  const [{TakePeople},{PersonRecording}]=await Promise.all([import('./take-replay.ts'),import('./test-recording.ts')]);
   // lying, three ticks of sit-ups, lying again: the second part begins one tick into that
-  const scene=openGround(),world=emptyWorld('opens-amid',scene),body=human('opens-amid',0,0);world.entities[body.id]=body;
-  const runtime=new Runtime(world,new Map(),{spatial:new Spatial(scene)},[]),record=()=>new TakeRecorder(runtime,{rulesVersion:'opens-amid'}),recorder=record();let chunk=record();const chunks:import('../../engine/take/types.ts').Take[]=[];
-  for(let k=0;k<40;k++){body.human!.activity=k>=20&&k<23?'situps':'lie';runtime.step();if(k===24){chunks.push(chunk.finish());chunk=record();}}chunks.push(chunk.finish());
-  const read=(p:InstanceType<typeof TakePeople>,tick:number)=>{const h=(p as unknown as {activityHistory(id:string,tick:number,act:string,walk:number):Partial<Record<'activityAge'|'prevActivity'|'prevActivityDuration'|'prevActivityFrom',string|number>>}).activityHistory(body.id,tick,'lie',0);
+  const id='opens-amid',recording=new PersonRecording('opens-amid',id),body=recording.person;
+  const chunks:import('../../engine/take/types.ts').Take[]=[];
+  for(let k=0;k<40;k++){body.activity=k>=20&&k<23?'situps':'lie';recording.step();if(k===24)chunks.push(recording.part());}chunks.push(recording.part());
+  const read=(p:InstanceType<typeof TakePeople>,tick:number)=>{const h=(p as unknown as {activityHistory(id:string,tick:number,act:string,walk:number):Partial<Record<'activityAge'|'prevActivity'|'prevActivityDuration'|'prevActivityFrom',string|number>>}).activityHistory(id,tick,'lie',0);
     return [h.activityAge,h.prevActivity,h.prevActivityDuration,h.prevActivityFrom].map(x=>typeof x==='number'?Math.round(x*1e6):x);};
-  const whole=new TakePeople(recorder.finish()),rolled=new TakePeople(chunks[0]);rolled.setTake(chunks[1]);rolled.setWaterHistory(chunks);
+  const whole=new TakePeople(recording.whole()),rolled=new TakePeople(chunks[0]);rolled.setTake(chunks[1]);rolled.setWaterHistory(chunks);
   const shift=chunks[1].startTick-whole.take.startTick;
   for(const tick of [1,2,3]){const w=read(whole,tick+shift);assert.equal(w[1],'situps');assert.equal(w[3],'lie');assert.deepEqual(read(rolled,tick),w,`tick ${tick}`);}
   // with nothing before it, it says nothing before it

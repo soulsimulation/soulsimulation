@@ -25,7 +25,6 @@ export type Socket = { id: string; kind: 'beam-seat' | 'beam-end' | 'joist-seat'
 /**
  * Interaction slot on a fixture (spec §5 affordances, RESEARCH §8 Smart Objects): where a person's
  * body stands/sits, in the fixture's local ground frame (x, z), and the local yaw they face.
- * Runtime claims live in engine/social/slots.ts (`slot:<entity>#<id>` reservations).
  */
 export type SlotDef = { id: string; kind: 'seat' | 'stand' | 'audience' | 'fire-circle' | 'berth'; local: [x: number, z: number]; yaw: number;
   /** berth only (beds/1): the mattress top (m above the fixture's base) a lying body rests on; `yaw` points head → feet. */
@@ -55,7 +54,7 @@ export type Handling = {
   hangCarry?: { fwd: number; side: number; up: number; reachSeconds: number };
   /**
    * Small enough (≤ SMALL_LOAD_KG) to carry in one hand while climbing a frame or walking a beam
-   * (construction/frame.ts). Absent = not small.
+   * Absent = not small.
    */
   smallLoad?: true;
   /** Fragile (solar panels, catalog-solar.ts): never tilted past maxTilt (rad) from level while carried or held, never dropped. */
@@ -241,7 +240,7 @@ function stairFlight(treads: number, rise: number): AssetDef {
 
 // Social fixtures (spec §17, SOCIAL.md). Seats face local +z (yaw π/2). All three are `obstacle`s:
 // their box blocks walking at ground level (every one is taller than the 0.22 m step), so people
-// reach a seat through its approach point (engine/social/slots.ts `seatApproach`), never across it.
+// reach a seat through its approach point, never across it.
 const FACE_Z = Math.PI / 2;
 /** Body radius (m) the fire-circle rule keeps clear; equals HUMAN_RADIUS (declared below). */
 const BODY_R = 0.28;

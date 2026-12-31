@@ -70,9 +70,9 @@ the dev sign-in and the production front door, and binds the page to the new eng
 `tools/world-launcher/v2-switch.mjs`, as on soul.game. `--template` names any `worlds/templates/*.json` (Eden's map
 is applied for `eden-2026.json`); `--create` starts with no world and lets the home page's New world make one. A
 screenshot of one view: the page's `?shot=1&eye=x,y,z&at=x,y,z` mode (`tools/god-skill/lib/look.mjs`).
-`pnpm build:viewer` (`tools/assets/mars-web.mjs`) generates the static site in `mars/viewer/dist/client`. The
-launcher serves its character kit and animation clips to the page. The builder reuses a complete output when its
-input stamp matches, including the lockfile.
+`pnpm build:viewer` (`tools/assets/mars-web.mjs`) copies `mars/viewer/public` to `mars/viewer/dist/client`. The
+launcher serves its character kit and animation clips to the page. A complete copy is reused while its input stamp
+matches.
 
 What `run.sh` reads from the environment (its header has the rest): `V2_BIN` and `V2_REPLICA_PKG` name
 prebuilt programs and replica package; `V2_SEED_SOULS=<n>` seeds n test Souls; `V2_CREATOR=<name>` makes

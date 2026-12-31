@@ -1,30 +1,14 @@
 // The one body model (engine/body/model.ts) is the measured rig (OWNER_DECISIONS 2026-09-28 "Body model =
 // the measured rig", POSES.md "Body model") and internally consistent: the stated reach numbers and the
-// posture envelopes (shoulder band + lean + arm, `postureGap`) agree, the stated caps bind before the
-// envelopes do, the posture bands follow from the rig's proportions, and the landmarks are within an arm.
+// posture bands agree, the bands follow from the rig's proportions, and the hands are within an arm of the shoulders.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { dcos, dsin } from '../core/math.ts';
-import { BODY_MODEL as M, postureGap, proneAt, proneFrame, pronePoints, proneReachGap, bodyFrame, restHand, carryHand, shoulderPoint, chestPoint, mouthPoint, type Posture } from '../body/model.ts';
-import { human } from '../world/factory.ts';
+import { BODY_MODEL as M, restHand, carryHand, type BodyFrame } from '../body/model.ts';
 import type { Vec3 } from '../core/math.ts';
 
-const FEET: Vec3 = [0, 0, 0];
 const DEG = Math.PI / 180;
 const d3 = (a: Vec3, b: Vec3) => Math.sqrt((a[0] - b[0]) ** 2 + (a[1] - b[1]) ** 2 + (a[2] - b[2]) ** 2);
-/** Deepest hand `out` m from the feet a posture's envelope reaches (bisection on postureGap). */
-function deepest(pz: Posture, out: number) {
-  if (postureGap(pz, FEET, [out, pz.lo, 0]) > 0) return NaN;
-  let lo = -3, hi = pz.lo; // lo: outside (too deep), hi: inside
-  for (let i = 0; i < 60; i++) { const m = (lo + hi) / 2; if (postureGap(pz, FEET, [out, m, 0]) <= 0) hi = m; else lo = m; }
-  return hi;
-}
-/** Farthest out a posture's envelope reaches at height `y` above the feet. */
-function farthest(pz: Posture, y: number) {
-  let lo = 0, hi = 3;
-  for (let i = 0; i < 60; i++) { const m = (lo + hi) / 2; if (postureGap(pz, FEET, [m, y, 0]) <= 0) lo = m; else hi = m; }
-  return lo;
-}
 
 test('body model = the measured rig (W9, poses.spec.ts "body model", within 2 cm)', () => {
   assert.equal(M.shoulderHeight, 1.34);
@@ -54,20 +38,8 @@ test('body model is internally consistent: overhead, caps vs envelopes, bands fr
     assert.ok(pz.lo < pz.hi && pz.lean >= 0 && pz.lean < M.armLength, name);
   }
   const up = M.posture.upright;
-  assert.ok(postureGap(up, FEET, [0, M.overheadMax, 0]) <= 0, 'upright envelope reaches overheadMax');
-  assert.ok(postureGap(up, FEET, [0, M.overheadMax + 0.05, 0]) > 0, '… and not 5 cm more');
-  assert.ok(postureGap(M.posture.painting, FEET, [0, M.overheadMax, 0]) <= 0, 'painting envelope reaches overheadMax straight up');
-  assert.ok(postureGap(M.posture.painting, FEET, [0.3, M.lowReach, 0]) <= 0, 'painting envelope reaches lowReach 0.3 m out');
-  // reach-down ≤ arm; the kneeling envelope reaches the cap at reachDownOut (cap binds) and ~ the measured casual / punk 0.54 m
   assert.ok(M.reachDownBelowFeet <= M.armLength);
   const bent = M.posture.bentOver;
-  const deep = -deepest(bent, M.reachDownOut);
-  assert.ok(deep >= M.reachDownBelowFeet, `kneeling envelope reaches ${deep.toFixed(3)} m below the feet at ${M.reachDownOut} m out ≥ the cap`);
-  assert.ok(Math.abs(deep - 0.54) <= 0.02, `… ≈ the measured 0.54 m (${deep.toFixed(3)})`);
-  // kneeling reach-out at kneelOutBelow below the feet: ≥ the 0.8 cap, ≈ the measured casual / punk 0.96 m
-  const out = farthest(bent, -M.kneelOutBelow);
-  assert.ok(out >= M.maxHorizontalFromFeet, `kneeling envelope reaches ${out.toFixed(3)} m out ≥ the kneel rule`);
-  assert.ok(Math.abs(out - 0.96) <= 0.02, `… ≈ the measured 0.96 m (${out.toFixed(3)})`);
   // a kneeling body's shoulders stay above the deck (POSES.md "Body model": no shoulders below the feet)
   assert.ok(bent.lo >= 0);
   // bands from the rig: torso = shoulders − hips; squat and kneel shoulder heights = hips + torso × cos(bend)
@@ -76,15 +48,14 @@ test('body model is internally consistent: overhead, caps vs envelopes, bands fr
   assert.ok(Math.abs(M.posture.crouch.lo - (R.squatHip + R.torso * dcos(R.squatBend * DEG))) <= 0.01);
   assert.ok(Math.abs(bent.lo - (R.kneelHip + R.torso * dcos(R.kneelBend * DEG))) <= 0.01);
   assert.ok(up.lo < M.shoulderHeight && up.lo > R.hip, 'upright: knees soft, shoulders above the hips');
-  // landmarks: hands within an arm of their shoulder, chest below the shoulders, mouth above them and below the crown
-  const b = bodyFrame(human('x', 0, 0));
-  for (const h of ['left', 'right'] as const) {
-    assert.ok(d3(restHand(b, h), shoulderPoint(b, h)) <= M.armLength + 0.005, `${h} rest hand within an arm (${d3(restHand(b, h), shoulderPoint(b, h)).toFixed(4)})`);
-    assert.ok(d3(carryHand(b, h), shoulderPoint(b, h)) <= M.armLength, `${h} carry hand within an arm`);
+  // landmarks: hands within an arm of their shoulder
+  const b: BodyFrame = { o: [0, 0, 0], f: [1, 0], r: [0, 1], drop: 0 };
+  for (const [h, side] of [['left', -1], ['right', 1]] as const) {
+    const shoulder: Vec3 = [0, M.shoulderHeight, side * M.shoulderHalf];
+    assert.ok(d3(restHand(b, h), shoulder) <= M.armLength + 0.005, `${h} rest hand within an arm (${d3(restHand(b, h), shoulder).toFixed(4)})`);
+    assert.ok(d3(carryHand(b, h), shoulder) <= M.armLength, `${h} carry hand within an arm`);
   }
   assert.ok(Math.abs(M.restHand.up - (M.shoulderHeight - M.armLength)) < 1e-9, 'rest hand = shoulders − arm');
-  assert.ok(chestPoint(b)[1] < M.shoulderHeight && chestPoint(b)[1] > M.restHand.up);
-  assert.ok(mouthPoint(b)[1] > M.shoulderHeight && mouthPoint(b)[1] < M.height);
 });
 
 test('prone receiver + rise (owner feedback §13; W32): the model is the measured rig lying at the edge (woman template), bands derived from it and consistent through the rise', () => {
@@ -115,32 +86,6 @@ test('prone receiver + rise (owner feedback §13; W32): the model is the measure
   assert.ok(Math.abs(pz.prone.lo - (shoulderAtTip(P.overEdge, P.chest) - P.girdle)) <= 0.005, `prone band bottom ${pz.prone.lo}`);
   assert.ok(Math.abs(pz.prone.hi - (P.chest + P.girdle)) < 1e-9, 'lying flat + girdle');
   assert.ok(M.armLength - pz.prone.lo >= P.reachDown, 'the cap binds before the envelope (as overheadMax)');
-  // exact geometry: lying straight out, S 0.35 m behind the lip, a hand straight below a shoulder reaches the cap and not 3 cm more
-  const out: [number, number] = [1, 0];
-  const fr = proneFrame(FEET, out, out);
-  assert.ok(Math.abs(fr.lip - P.back) < 1e-12 && fr.turn === 0 && fr.yaw === 0);
-  const sh = pronePoints(fr, P.tipMax).shoulders[1];
-  assert.ok(Math.abs(sh[1] - shoulderAtTip(P.overEdge, P.chest)) < 1e-9 && Math.abs(sh[2] - M.shoulderHalf) < 1e-9);
-  assert.ok(sh[0] - P.back > 0.1 && sh[0] - P.back < 0.15, `tipped shoulders ${(sh[0] - P.back).toFixed(3)} m past the lip`);
-  assert.ok(proneReachGap(fr, [sh[0], -P.reachDown, sh[2]], 'right').gap <= 0, 'reaches the cap below the shoulder');
-  assert.ok(proneReachGap(fr, [sh[0], -P.reachDown - 0.03 - P.girdle, sh[2]], 'right').gap > 0, '… not 3 cm below arm + girdle');
-  // 0.45 m past the lip (edgeReach) the shoulders still reach ≥ 0.6 m down (the tipped shoulders are 0.13 m past it)
-  const at45 = (y: number) => proneReachGap(fr, [P.back + P.edgeReach, y, M.shoulderHalf], 'right').gap <= 0;
-  assert.ok(at45(-0.6) && !at45(-0.72), '0.45 m out: 0.6 m down in reach, 0.72 not');
-  // a hand 0.3 m to the side of the axis is 0.15 m from the shoulder: turning (proneYaw) is what brings the axis to it
-  const side: Vec3 = [P.back + 0.2, -0.7, 0.45];
-  assert.ok(proneReachGap(fr, side, 'right').gap > 0, 'straight out, a hand 0.45 m to the side 0.70 m down: out of reach');
-  const turned = proneFrame(FEET, out, [dcos(30 * DEG), dsin(30 * DEG)]);
-  assert.ok(Math.abs(turned.turn - 30 * DEG) < 1e-12 && turned.lip > P.back / dcos(30 * DEG), 'the lip lies farther along a turned body');
-  assert.ok(proneReachGap(turned, side, 'right').gap <= 0, '… turned 30° toward it: in reach');
-  // the cylinder bounds the exact envelope over every allowed turn (what the per-tick invariant can check without it)
-  for (const tdeg of [-P.turnMax, -20, 0, 20, P.turnMax]) {
-    const f = proneFrame(FEET, out, [dcos(tdeg * DEG), dsin(tdeg * DEG)]);
-    for (let a = 0; a <= 1.6; a += 0.1) for (let sd = -0.6; sd <= 0.6; sd += 0.1) for (let y = -0.8; y <= 0.3; y += 0.1) {
-      const h = proneAt(f, a, sd, y);
-      if (proneReachGap(f, h, sd < 0 ? 'left' : 'right').gap <= 0 && -y <= P.reachDown) assert.ok(postureGap(pz.prone, FEET, h) <= 1e-9, `turn ${tdeg}° (${a.toFixed(1)}, ${sd.toFixed(1)}, ${y.toFixed(1)}) inside the exact reach, outside the cylinder`);
-    }
-  }
   assert.ok(P.back >= 0.28, 'S is standable: ≥ the spatial body radius (0.28 m) from the lip');
   assert.equal(P.edgeReach, M.reachDownOut);
   // the rise: push-up (one straight arm on the deck) → kneel-up (knees, torso rising) → stand (bentOver)
@@ -156,7 +101,4 @@ test('prone receiver + rise (owner feedback §13; W32): the model is the measure
   // the body lying at the edge: toes → lip, tip joint, torso and head fit a 1.75 m person
   assert.ok(Math.abs(P.bodyBack - (R.hip + 0.06 - (P.back - R.torso / 3))) < 1e-9);
   assert.ok(P.bodyBack + P.back + P.tipPast + P.overEdge + P.head.on + P.head.r <= M.height, 'lying body length ≤ height');
-  // the deck hand (lying, pushing up) is inside every prone-phase envelope
-  const deckHand: Vec3 = [P.deckHand.fwd, 0, P.deckHand.side];
-  for (const [name, b] of Object.entries(pz)) assert.ok(postureGap(b, FEET, deckHand) <= 0, `deck hand inside ${name}`);
 });

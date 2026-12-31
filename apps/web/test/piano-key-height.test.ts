@@ -91,46 +91,39 @@ for(const rig of RIGS)for(const duration of [.1,.4,4])for(const activity of ['pl
 });
 
 import {TakePeople} from '../../../mars/viewer/app/engine-view/take-replay.ts';
-import {Runtime} from '../../../mars/viewer/engine/runtime/runtime.ts';
-import {Spatial} from '../../../mars/viewer/engine/spatial/service.ts';
-import {emptyWorld,human} from '../../../mars/viewer/engine/world/factory.ts';
-import {TakeRecorder} from '../../../mars/viewer/engine/take/recorder.ts';
-import {openGround} from '../../../mars/viewer/engine/test/frame-fixtures.ts';
+import {PersonRecording} from '../../../mars/viewer/app/engine-view/test-recording.ts';
 for(const activity of ['play-piano','play-music'])test(`recorded early piano stop (${activity}): take history retains duration/instrument and random access matches`,async()=>{
- const scene=openGround(),w=emptyWorld('piano-entry',scene),e=human('piano_take',0,0);w.entities[e.id]=e;e.human!.activity='sit';e.human!.seatHeight=BENCH;
- const rt=new Runtime(w,new Map(),{spatial:new Spatial(scene)},[]),rec=new TakeRecorder(rt,{rulesVersion:'piano-entry'});
- for(let k=0;k<50;k++){if(k===20){e.human!.activity=activity;e.human!.baseActivity='sit';e.human!.instrument='piano';}if(k===22){e.human!.activity='sit';delete e.human!.baseActivity;delete e.human!.instrument;}rt.step();}
- const take=rec.finish(),tpl=(await views('wire-woman') as unknown as {templates:Template[]}).templates;
+ const id='piano_take',recording=new PersonRecording('piano-entry',id,0,0,0,{activity:'sit',seatHeight:BENCH}),e=recording.person;
+ for(let k=0;k<50;k++){if(k===20){e.activity=activity;e.baseActivity='sit';e.instrument='piano';}if(k===22){e.activity='sit';delete e.baseActivity;delete e.instrument;}recording.step();}
+ const take=recording.whole(),tpl=(await views('wire-woman') as unknown as {templates:Template[]}).templates;
  const sequential=new TakePeople(take);sequential.setTemplates(tpl);for(let k=0;k<=25;k++)sequential.show(k*.05);
  const fresh=new TakePeople(take);fresh.setTemplates(tpl);fresh.show(25*.05);
- const view=(fresh as unknown as {humans:{views:Map<string,{prevDuration?:number;prevInstrument?:string}>}}).humans.views.get(e.id)!;
+ const view=(fresh as unknown as {humans:{views:Map<string,{prevDuration?:number;prevInstrument?:string}>}}).humans.views.get(id)!;
  assert.ok(Math.abs(view.prevDuration!-.1)<1e-9,'recorded two-tick piano entry duration');assert.equal(view.prevInstrument,'piano');
- const a=sequential.bones(e.id)[e.id].arms,b=fresh.bones(e.id)[e.id].arms;
+ const a=sequential.bones(id)[id].arms,b=fresh.bones(id)[id].arms;
  assert.ok(a.every((arm,i)=>Math.hypot(...arm.palm.map((x,j)=>x-b[i].palm[j]))<1e-6),'fresh post-interruption replay equals sequential playback');
  fresh.show(2);assert.equal(view.prevDuration,undefined,'settled idle omits release-only duration');assert.equal(view.prevInstrument,undefined,'settled idle omits release-only instrument');
 });
 
 test('the age and the time left that the piano sound reads come from the recorded run, live and on random access',async()=>{
- const scene=openGround(),w=emptyWorld('piano-age',scene),e=human('piano_age',0,0);w.entities[e.id]=e;e.human!.activity='sit';e.human!.seatHeight=BENCH;
- const rt=new Runtime(w,new Map(),{spatial:new Spatial(scene)},[]),rec=new TakeRecorder(rt,{rulesVersion:'piano-age'});
- for(let k=0;k<60;k++){if(k===20){e.human!.activity='play-piano';e.human!.baseActivity='sit';}if(k===44){e.human!.activity='sit';delete e.human!.baseActivity;}rt.step();}
- const take=rec.finish(),tpl=(await views('wire-woman') as unknown as {templates:Template[]}).templates;
+ const id='piano_age',recording=new PersonRecording('piano-age',id,0,0,0,{activity:'sit',seatHeight:BENCH}),e=recording.person;
+ for(let k=0;k<60;k++){if(k===20){e.activity='play-piano';e.baseActivity='sit';}if(k===44){e.activity='sit';delete e.baseActivity;}recording.step();}
+ const take=recording.whole(),tpl=(await views('wire-woman') as unknown as {templates:Template[]}).templates;
  const view=new TakePeople(take);view.setTemplates(tpl);
- const find=(p:TakePeople)=>{const k=(p as unknown as {acts:Map<string,{t:number[];v:string[]}>}).acts.get(e.id)!;const i=k.v.indexOf('play-piano');return [k.t[i],k.t[i+1]];};
+ const find=(p:TakePeople)=>{const k=(p as unknown as {acts:Map<string,{t:number[];v:string[]}>}).acts.get(id)!;const i=k.v.indexOf('play-piano');return [k.t[i],k.t[i+1]];};
  for(const t of [1.3,1.55,2.0]){view.show(t);const tick=view.frame!.tick,[s,end]=find(view);
-  assert.ok(Math.abs(view.activityAgeOf(e.id)!-(tick-s)*.05)<1e-9,`age at ${t}s is the depicted tick minus the recorded start`);
-  assert.ok(Math.abs(view.activityLeftOf(e.id)!-(end-tick)*.05)<1e-9,`time left at ${t}s reaches the recorded end`);
+  assert.ok(Math.abs(view.activityAgeOf(id)!-(tick-s)*.05)<1e-9,`age at ${t}s is the depicted tick minus the recorded start`);
+  assert.ok(Math.abs(view.activityLeftOf(id)!-(end-tick)*.05)<1e-9,`time left at ${t}s reaches the recorded end`);
   const fresh=new TakePeople(take);fresh.setTemplates(tpl);fresh.show(t);
-  assert.ok(Math.abs(fresh.activityAgeOf(e.id)!-view.activityAgeOf(e.id)!)<1e-9&&Math.abs(fresh.activityLeftOf(e.id)!-view.activityLeftOf(e.id)!)<1e-9,'random access agrees');}
- view.show(2.9);assert.equal(view.activityLeftOf(e.id),undefined,'the run after the last recorded change has no known end');
+  assert.ok(Math.abs(fresh.activityAgeOf(id)!-view.activityAgeOf(id)!)<1e-9&&Math.abs(fresh.activityLeftOf(id)!-view.activityLeftOf(id)!)<1e-9,'random access agrees');}
+ view.show(2.9);assert.equal(view.activityLeftOf(id),undefined,'the run after the last recorded change has no known end');
 });
 
 test('unrelated recorded drums: no piano instrument-history arrays or previous-duration metadata',async()=>{
- const scene=openGround(),w=emptyWorld('drum-history',scene),e=human('drummer',0,0);w.entities[e.id]=e;e.human!.activity='sit';
- const rt=new Runtime(w,new Map(),{spatial:new Spatial(scene)},[]),rec=new TakeRecorder(rt,{rulesVersion:'drum-history'});
- for(let k=0;k<30;k++){if(k===10){e.human!.activity='play-music';e.human!.baseActivity='sit';e.human!.instrument='drums';}if(k===12){e.human!.activity='sit';delete e.human!.baseActivity;delete e.human!.instrument;}rt.step();}
- const people=new TakePeople(rec.finish());people.setTemplates((await views('wire-woman') as unknown as {templates:Template[]}).templates);people.show(1);
+ const id='drummer',recording=new PersonRecording('drum-history',id,0,0,0,{activity:'sit'}),e=recording.person;
+ for(let k=0;k<30;k++){if(k===10){e.activity='play-music';e.baseActivity='sit';e.instrument='drums';}if(k===12){e.activity='sit';delete e.baseActivity;delete e.instrument;}recording.step();}
+ const people=new TakePeople(recording.whole());people.setTemplates((await views('wire-woman') as unknown as {templates:Template[]}).templates);people.show(1);
  const state=people as unknown as {acts:Map<string,{it?:number[];iv?:unknown[]}>;humans:{views:Map<string,{prevDuration?:number;prevInstrument?:string}>}};
- assert.equal(state.acts.get(e.id)?.it,undefined);assert.equal(state.acts.get(e.id)?.iv,undefined);
- assert.equal(state.humans.views.get(e.id)?.prevDuration,undefined);assert.equal(state.humans.views.get(e.id)?.prevInstrument,undefined);
+ assert.equal(state.acts.get(id)?.it,undefined);assert.equal(state.acts.get(id)?.iv,undefined);
+ assert.equal(state.humans.views.get(id)?.prevDuration,undefined);assert.equal(state.humans.views.get(id)?.prevInstrument,undefined);
 });

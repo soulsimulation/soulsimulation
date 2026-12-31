@@ -389,7 +389,7 @@ jobs:
       - name: Mars web overlay
         timeout-minutes: 20
         run: |
-          # release.sh's MARS_WEB_SRC: the viewer's static site, built from this commit, plus what the public origin serves
+          # release.sh's MARS_WEB_SRC: the viewer's static files, copied from this commit, plus what the public origin serves
           # that git does not hold (the Draco decoders, the campus model), checked against the static and campus
           # manifests committed in tools/assets/mars-web/ (#6555: never fetched). /modular is linked from this commit by
           # release.sh itself.

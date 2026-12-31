@@ -9,11 +9,7 @@ import {templateFromGltf,type Template} from './people.ts';
 import {CHARACTER_WIRE} from './character-wire.ts';
 import {HumanViews,setHumanGround,type SampledHuman} from './humans.ts';
 import {TakePeople} from './take-replay.ts';
-import {Runtime} from '../../engine/runtime/runtime.ts';
-import {Spatial} from '../../engine/spatial/service.ts';
-import {emptyWorld,human} from '../../engine/world/factory.ts';
-import {TakeRecorder} from '../../engine/take/recorder.ts';
-import {openGround} from '../../engine/test/frame-fixtures.ts';
+import {PersonRecording} from './test-recording.ts';
 
 const rigDir=process.env.HUMAN_RIG_DIR??fileURLToPath(new URL('../../public/modular/environment/',import.meta.url));
 async function template(name:'woman'):Promise<Template> {
@@ -26,12 +22,10 @@ async function template(name:'woman'):Promise<Template> {
 const woman=await template('woman'),ID='someone';
 /** 160 ticks of one body that changes what it does every few ticks. */
 const take=(()=>{
-  const scene=openGround(),world=emptyWorld('crowd-pose',scene),body=human(ID,1,-1,{yaw:.3});
-  world.entities[ID]=body;body.human!.baseActivity='idle';
-  const runtime=new Runtime(world,new Map(),{spatial:new Spatial(scene)},[]),recorder=new TakeRecorder(runtime,{rulesVersion:'crowd-pose'});
+  const recording=new PersonRecording('crowd-pose',ID,1,-1,.3,{baseActivity:'idle'});
   const acts=['idle','wave','tell-story','nod','idle','clap','point','cheer'];
-  for(let k=0;k<160;k++){body.human!.activity=acts[Math.floor(k/9)%acts.length];runtime.step();}
-  return recorder.finish();
+  for(let k=0;k<160;k++){recording.person.activity=acts[Math.floor(k/9)%acts.length];recording.step();}
+  return recording.whole();
 })();
 const viewsOf=(people:TakePeople)=>(people as unknown as {humans:HumanViews}).humans;
 /** Sees everything with x of at least `from`. */

@@ -6,7 +6,6 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { sampleTake, replayFinalState } from '../../../mars/viewer/engine/take/replay.ts';
-import { floaterBodiesOfTake } from '../../../mars/viewer/engine/bodies/index.ts';
 import { validChunks, chunkAt, parseSceneInfo, WorldGeometry } from '../src/WorldGeometry.ts';
 
 type Recorded = { chunks: unknown[]; residentPose: number[]; scene: unknown };
@@ -35,8 +34,8 @@ for (const name of ['Mars', 'Eden', 'Little Martians'] as const) {
     const info = parseSceneInfo(JSON.parse(JSON.stringify(producer.scene)));
     assert.ok(info.scene);
     if (name === 'Eden') assert.equal(info.ground, 'grass');
-    const bodies = floaterBodiesOfTake(take);
-    assert.equal(bodies.size, name === 'Little Martians' ? 1 : 0);
+    const floaters = Object.entries({ ...take.finalState.entities, ...take.entities0 }).filter(([, e]) => e.body?.family === 'floater');
+    assert.equal(floaters.length, name === 'Little Martians' ? 1 : 0);
     const geometry = new WorldGeometry(info.scene, info.ground);
     try {
       const first = sampleTake(take, 5.5 * take.dt);

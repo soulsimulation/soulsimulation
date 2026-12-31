@@ -6,36 +6,23 @@ import { WorldMotionHistory } from '../src/WorldMotionHistory.ts';
 import { TakePeople } from '../../../mars/viewer/app/engine-view/take-replay.ts';
 import { templateFromGltf } from '../../../mars/viewer/app/engine-view/people.ts';
 import { CHARACTER_WIRE } from '../../../mars/viewer/app/engine-view/character-wire.ts';
-import { Runtime } from '../../../mars/viewer/engine/runtime/runtime.ts';
-import { Spatial } from '../../../mars/viewer/engine/spatial/service.ts';
-import { emptyWorld, human } from '../../../mars/viewer/engine/world/factory.ts';
-import { TakeRecorder } from '../../../mars/viewer/engine/take/recorder.ts';
-import { openGround } from '../../../mars/viewer/engine/test/frame-fixtures.ts';
+import type { Take } from '../../../mars/viewer/engine/take/types.ts';
+import { PersonRecording } from '../../../mars/viewer/app/engine-view/test-recording.ts';
 import { chunkOf } from '../src/v2-engine/takes.ts';
-import { poseV1 } from '../../../mars/viewer/engine/social/pose.ts';
 const DT = .05, ID = 'cold_join_wave';
 async function glb(file: string) { const s = readFileSync(new URL('../../../mars/viewer/public/modular/environment/' + file, import.meta.url)), n = s.readUInt32LE(12), j = JSON.parse(s.subarray(20, 20 + n).toString()), bin = s.subarray(20 + n); j.materials = j.materials?.map(() => ({ pbrMetallicRoughness: { baseColorFactor: [.5, .5, .5, 1] } })); delete j.textures; delete j.images; delete j.samplers; let b = Buffer.from(JSON.stringify(j)); b = Buffer.concat([b, Buffer.alloc((4 - b.length % 4) % 4, 32)]); const h = Buffer.from(s.subarray(0, 20)); h.writeUInt32LE(20 + b.length + bin.length, 8); h.writeUInt32LE(b.length, 12); const out = Buffer.concat([h, b, bin]); return new GLTFLoader().parseAsync(out.buffer.slice(out.byteOffset, out.byteOffset + out.byteLength), ''); }
 const template = (async () => { const wire = CHARACTER_WIRE.casual, g = await glb(wire.mesh); g.animations = (await glb(wire.clips)).animations; return templateFromGltf('cold-join-casual', g); })();
 /** A wave from tick 100; `shift` moves it by so many ticks. */
-function recording(early = false, reentry = false, shift = 0) { const scene = openGround(), w = emptyWorld('cold-join', scene); w.entities[ID] = human(ID, 0, 0); const rt = new Runtime(w, new Map([[poseV1.verb, poseV1]]), { spatial: new Spatial(scene) }, []), all = new TakeRecorder(rt, { rulesVersion: 'cold-join-v1' }); let rec = new TakeRecorder(rt, { rulesVersion: 'cold-join-v1' }), action: ReturnType<Runtime['submit']> | undefined; const chunks: {
-    fromTick: number;
-    toTick: number;
-    take: ReturnType<TakeRecorder['finish']>;
-}[] = []; for (let k = 0; k < 600; k++) {
-    if (k === 100 + shift || reentry && k === 112 + shift) {
-        action = rt.submit('pose_v1', { actor: ID, activity: 'wave', seconds: 2.5 });
-        assert.equal(action.status, 'executing');
+function recording(early = false, reentry = false, shift = 0) {
+    const person = new PersonRecording('cold-join', ID), chunks: { fromTick: number; toTick: number; take: Take }[] = [];
+    const waves = (k: number) => k >= 100 && k < (early ? 106 : 149) || reentry && k >= 112 && k < 118;
+    for (let k = 0; k < 600; k++) {
+        person.waves(waves(k - shift));
+        person.step();
+        if (person.tick % 20 === 0) { const take = person.part(); chunks.push({ fromTick: take.startTick, toTick: take.startTick + take.ticks, take }); }
     }
-    if ((early && k === 106 + shift) || (reentry && k === 118 + shift))
-        rt.cancel(action!.id);
-    rt.step();
-    if (rt.tick % 20 === 0) {
-        const take = rec.finish();
-        chunks.push({ fromTick: take.startTick, toTick: take.startTick + take.ticks, take });
-        if (rt.tick < 600)
-            rec = new TakeRecorder(rt, { rulesVersion: 'cold-join-v1' });
-    }
-} assert.deepEqual(rt.violations, []); return { take: all.finish(), chunks }; }
+    return { take: person.whole(), chunks };
+}
 const distance = (a: number[], b: number[]) => Math.hypot(...a.map((x, i) => x - b[i]));
 for (const [early, reentry] of [[false, false], [true, false], [true, true]])
     test(`actual native wave cold join early=${early} reentry=${reentry}: socket prefix and delayed depiction`, async () => {

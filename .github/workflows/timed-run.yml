@@ -173,8 +173,8 @@ jobs:
         if: env.INPUT_COMMAND != 'walk' && env.INPUT_COMMAND != 'counted' && env.INPUT_COMMAND != 'v2-bench'
         working-directory: src
         run: pnpm --filter @souls/web build
-      # the viewers bench's worlds refuse genesis without the viewer bundle; a clip's people are drawn from it
-      - name: Build the viewer
+      # the viewers bench's worlds refuse genesis without the viewer's files; a clip's people are drawn from it
+      - name: Lay out the viewer's files
         if: env.INPUT_COMMAND == 'viewers' || env.INPUT_COMMAND == 'clip'
         working-directory: src
         run: pnpm build:viewer

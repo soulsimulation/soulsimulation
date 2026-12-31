@@ -29,7 +29,7 @@ export const SLOW = ['tools/test-harness/release-gate.test.mjs',
 export const toolTests = tracked => tracked.filter(f => /\.test\.mjs$/.test(f) && (TOOL_FILES.includes(f) || TOOL_DIRS.some(d => f.startsWith(`${d}/`)))
   && !BUILT.test(f) && ![...SLOW, ...MEDIA, ...BROWSER].includes(f));
 /** They import the page's modules as the browser build reads them: `node --import=./tools/test-harness/web-loader.mjs`. */
-export const rendererTests = tracked => tracked.filter(f => /^mars\/viewer\/(?:app|cinematography|lib)\/.*\.test\.ts$/.test(f) && !SLOW.includes(f));
+export const rendererTests = tracked => tracked.filter(f => /^mars\/viewer\/(?:app|lib)\/.*\.test\.ts$/.test(f) && !SLOW.includes(f));
 
 const ENDS = String.raw`(?:\.(?:test|spec|e2e)\.(?:mjs|cjs|js|ts|tsx|sh)|_test\.py)`;
 const TEST = new RegExp(`${ENDS}$`), NAMED = new RegExp(String.raw`[\w@.{},*/-]*${ENDS}\b`, 'g');

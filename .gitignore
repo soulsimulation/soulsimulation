@@ -66,8 +66,6 @@ deploy.env
 *.pdf
 /mars/viewer/public/engine/takes/
 /worlds/littlemartians/buildings/previews/
-/mars/scripts/reconstruct
-/mars/docs/engineering/data/campus-2026-frames.svg
 # Mars year-scene texture crops (on the CDN, in tools/assets/manifest.json); the archive photo gallery that once
 # lived beside them is dropped, never published or committed
 /mars/viewer/public/history/

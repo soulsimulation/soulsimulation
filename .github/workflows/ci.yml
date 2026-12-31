@@ -405,7 +405,7 @@ jobs:
               # V3-bundle's comparison, on the build above, so growth is seen on the PR that causes it (#1117)
               node tools/test-harness/bundle-budget/budget.mjs --check
               # The Mars viewer's static site holds the people's character set (/modular); without it no world
-              # draws people (issue #395). Build it as the first run does, then fail if the set is missing.
+              # draws people (issue #395). Lay it out as the first run does, then fail if the set is missing.
               pnpm build:viewer
               node tools/assets/mars-web.mjs --check
               # the build settings' own test, and the bundle comparison's, which reads the build above (#8840)
@@ -496,7 +496,6 @@ jobs:
               node --test --test-concurrency=4 tools/soul-runtime/*.test.mjs tools/soul-trace/*.test.mjs
               # the launcher test that reads content/kinds
               node --test --test-concurrency=4 tools/world-launcher/soul/card-search.test.mjs
-              node --test tools/physical-manifest/check.test.mjs
               # the tools' own tests (tool-tests.mjs toolTests, #8840)
               mapfile -t files < <(node .github/scripts/tool-tests.mjs list | grep .)
               BRAIN_MODE=fake node --test --test-concurrency=4 "${files[@]}"
@@ -567,10 +566,9 @@ jobs:
               ;;
             floaters)
               # #8771: the Little Martians model tools, an npm package of their own: installed from its lock file with no
-              # install scripts, then the model build on a made-up archive, the preview's bundle and the policy table.
+              # install scripts, then the model build on a made-up archive and the preview's bundle.
               npm ci --prefix tools/floaters --ignore-scripts --no-audit --no-fund
               node --test tools/floaters/floaters.test.mjs
-              node tools/floaters/policy-table.mjs
               ;;
             pickup)
               # K36b (#6094): the served client is the `soul` release v2/client/release.json names. Fetched and checked

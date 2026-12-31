@@ -140,18 +140,6 @@ export function raycast(world: CameraWorld, a: Vec3, b: Vec3, mask: Mask, skip?:
   return best;
 }
 
-/** All distinct solids crossed by a→b (sorted by entry t). */
-export function raycastAll(world: CameraWorld, a: Vec3, b: Vec3, mask: Mask): Hit[] {
-  const out: Hit[] = [];
-  for (const i of world.candidates(a[0], a[2], b[0], b[2])) {
-    const q = world.solids[i];
-    if (!q[mask]) continue;
-    const h = segmentPrism(a, b, q);
-    if (h) out.push({ t: h[0], solid: q });
-  }
-  return out.sort((x, y) => x.t - y.t || (x.solid.o.id < y.solid.o.id ? -1 : 1));
-}
-
 /** Signed distance from p to the prism surface (negative inside). */
 export function signedDistance(p: Vec3, q: Solid): number {
   const x = p[0] - q.cx, z = p[2] - q.cz;
