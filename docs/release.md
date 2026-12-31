@@ -82,7 +82,7 @@ GitHub Release and changelog (`-f target=production -f dry_run=false`; [v2/docs/
 `release.yml` runs in the `release` concurrency group, one release at a time.
 
 1. **preflight.** Main only; the inputs are sane; the tag `v<version>` does not exist; the pin or the freeze (above);
-   `tools/changelog/compile.mjs --check`; the old client's stamp; with `v2`, the engine's checks at the head (main's
+   `tools/changelog/compile.mjs --check`; with `v2`, the engine's checks at the head (main's
    copy of `v2/tools/ops/release/release.sh checks`), so a refusal stops both releases before anything moves.
 2. **v2.** `release-v2.yml` with `part=stage`. Its job `preflight` checks the head again; its job `release` builds
    `worldd`, `gatewayd`, `directoryd`, the ops tools, the templates tool and the page's WASM (`replica`), prepares the

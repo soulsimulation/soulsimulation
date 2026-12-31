@@ -20,9 +20,6 @@ tools/playtest/review/fixtures/runs/20261024-120000-fixture-newcomer-1/shots/pip
 tools/playtest/review/fixtures/runs/20261024-120000-fixture-newcomer-1/shots/pip/45000.png
 tools/playtest/review/fixtures/runs/20261024-120000-fixture-newcomer-1/shots/wide/185000.png
 tools/playtest/review/fixtures/runs/20261024-120000-fixture-newcomer-1/shots/wide/45000.png
-# The released Soul client 2.32.0, gzipped, for the upgrade compatibility test (#1938).
-tools/world-launcher/soul/released/2.32.0/eden.mjs.gz
-tools/world-launcher/soul/released/2.32.0/skill.md.gz
 # Engine v2 F8 (#2823): the chess-move hatch module, own work, 3,612 bytes, built from
 # v2/crates/sim/tests/hatch/chess-move/ by its build.sh; approved by the coordinator 19 Nov. Shipped beside the chess
 # table's entry, which names it by hash, since #7333.

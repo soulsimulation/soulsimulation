@@ -12,8 +12,6 @@ const root = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 const SELF = 'tools/test-harness/browser-channel.test.mjs';
 // Files allowed to reach real Chrome, each with its reason.
 const ALLOW = new Map([
-  ['tools/world-launcher/soul/eden.mjs', 'tries chromium first; Chrome is the last fallback on hosts without it'],
-  ['tools/world-launcher/soul/render.mjs', 'tries chromium first; Chrome is the last fallback on hosts without it'],
   ['tools/floaters/preview.mjs', 'playwright-core with no browser download by design; set CHROME'],
   ['v2/tools/stream-check/run.mjs', 'spawns a browser without Playwright; PATH Chromium first, set CHROME'],
   ['v2/tools/wasm-load/browser.mjs', 'spawns a browser without Playwright; PATH Chromium first, set CHROME'],

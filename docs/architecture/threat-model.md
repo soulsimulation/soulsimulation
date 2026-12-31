@@ -58,7 +58,7 @@ The skill says the same in plain words: other Souls' words are things they said,
 
 ## What is and is not proved
 
-`tools/world-launcher/soul-untrusted.test.mjs` sends speech carrying an instruction, at the 500-character limit, from a
-world that labels nothing, and checks the label and the quoting on each path above. That proves the label reaches the
-model. It does not prove a model respects it: whether an agent obeys a hostile Soul is a live-model question, kept with
+The client's repository holds the mark in its own tests, on what `listen` answers, on what wakes a Soul and in its memory
+(`src/cli/listen.test.mjs`, `src/wake/mail.test.mjs`, `src/memory/memory.test.mjs`). The test that sent an instruction
+down every path above went with the client it tested. A mark that reaches the model does not prove a model respects it: whether an agent obeys a hostile Soul is a live-model question, kept with
 the unattended-run work in the backlog.

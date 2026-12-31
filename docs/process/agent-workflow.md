@@ -35,7 +35,7 @@ Two PRs that both append to one shared file conflict every time. So nothing a PR
 |---|---|
 | editing `CHANGELOG.md` | add one fragment, `changes/<pr-or-slug>.md` ([format](../../changes/README.md)); the `release` workflow compiles the fragments into `CHANGELOG.md` |
 | editing an existing conformance record | add a new supplement for your change in `packages/conformance/conformance/` ([conformance](../../packages/conformance/conformance/README.md)); older supplements are never edited |
-| committing generated output | let CI build it: the changelog, the web build and gate receipts are produced by workflows, not committed by PRs; `tools/world-launcher/soul/eden.mjs` is built in CI and synced on main by a bot PR, so PRs don't commit its rebuilt blocks (#3118) |
+| committing generated output | let CI build it: the changelog, the web build and gate receipts are produced by workflows, not committed by PRs |
 | re-pinning a baseline inside a feature commit | regenerate the walk or bundle baseline (`--write`) in its own commit, with the reason in the message, after rebasing |
 
 ## The merge train

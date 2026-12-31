@@ -43,8 +43,7 @@ Every installed client upgrades through these parts, so they never change (#1938
 - The retired `POST /v1/edge/resolve` (#1910), which only a client from before `find` calls, answers HTTP 410
   `{ok:false, code:"gone", message:"resolve was removed, and this Soul client still uses it. Run: node eden.mjs upgrade", run}`.
 
-`tools/world-launcher/soul-upgrade-compat.test.mjs` upgrades the released 2.32.0 client to head through them, and shows it
-printing the refusal. `v2/client/test/compat/upgrade-compat.test.mjs` (from v2/ alone) runs the released 2.36.2 client
+`v2/client/test/compat/upgrade-compat.test.mjs` (from v2/ alone) runs the released 2.36.2 client
 against the new engine's answers: it prints the refusal, and a home it keeps comes across by `upgrade`, its Souls paired
 again by their former ids and their memory untouched, and back by `upgrade --rollback` (R18, #2821). The directory
 side of that pairing is directoryd's: `POST /v1/pair/request` takes `former` and `world` in place of `soul`, the owner's

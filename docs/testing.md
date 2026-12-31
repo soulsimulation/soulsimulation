@@ -31,7 +31,7 @@ pnpm typecheck                               # every package (tsc --noEmit)
 node --test tools/world-launcher/agents-relay.test.mjs   # one file
 node --import=./tools/test-harness/web-loader.mjs --test apps/web/src/WorldEntityLayer.water.test.ts   # one web file, as CI runs it
 pnpm test:mars                               # the legacy Mars runtime's regression suite (mars/viewer/engine)
-pnpm test:client                             # the client-eval suite (the legacy client's tests no longer run, #1754)
+pnpm test:client                             # the client-eval suite
 pnpm test                                    # everything (slow; prefer the focused forms)
 ```
 
@@ -48,24 +48,6 @@ fail at import under a bare `node --test`; that is not a failure of the code. CI
 `pretest` checks that the media the tests read is in place (`pnpm assets:pull` fixes it). Server tests run with
 `--test-concurrency=1`. Prefer `node --test` on the files you touched while iterating; the full suite belongs to CI
 and the remote gate.
-
-### The Soul client file
-
-`tools/world-launcher/soul/eden.mjs` is one file, so `inline.mjs` inlines the client's modules
-(the `MODULES` it lists: `soul/*.mjs` and `packages/form-rules/src/rules.ts`) into generated blocks of it. **A pull
-request does not carry the rebuilt file.** Edit the module (or eden.mjs's own code outside the blocks) and leave the
-blocks as they are, so two PRs that change form rules never collide on eden.mjs. Who builds it:
-
-- **CI**: every `qualify` job runs `node tools/world-launcher/soul/inline.mjs` before its checks, so PR, merge-group
-  and main runs test the client built from that head. A module that cannot be inlined fails the job, and the launcher
-  test `inline: inline.mjs builds eden.mjs from its modules` checks the same locally.
-- **Main** keeps its committed copy as it is: worlds serve the client release that `v2/client/release.json` pins, not
-  this one, so nothing rebuilds or stamps it.
-
-Locally, run `node tools/world-launcher/soul/inline.mjs` before running tests that load eden.mjs after a module
-change. Then leave the rebuilt blocks out of your commit: `git checkout tools/world-launcher/soul/eden.mjs` when you
-did not edit eden.mjs's own code, or `git add -p` it when you did. `inline.mjs --check` says whether a copy is
-current.
 
 ## Walk gate
 
@@ -341,7 +323,7 @@ Since 0.132 (task F1), **every push to a ready (non-draft) pull request runs `ci
 **Low-risk paths.** When every file a PR or a merge group changes sits under `tools/entry/`, `content/kinds/`,
 `content/asks/`, `content/moves/`, `packages/form-rules/`, `docs/`, `changes/`, or is a root `*.md` other than
 `AGENTS.md` and `CLAUDE.md`, CI skips the server shards, `latency`, the smoke, `packages` (the walk) and `types-web` (the
-bundle). It runs `repo`, `soul-tools` (the one launcher test that reads `content/kinds`, among others), `kinds` (the
+bundle). It runs `repo`, `soul-tools` (the tools' own tests), `kinds` (the
 entry tests and the form-rules tests). A change under `content/kinds/` also runs `client-cli`, which pins a hash of
 Eden's exported facts (#11205). A change under `packages/form-rules/src/` also
 keeps `types-web` and the `web-*` legs, because `apps/web` imports it. One file outside the list, or an empty or unreadable diff,
@@ -388,7 +370,7 @@ measured on one hosted run (`test-leg-durations.json`); a missing or stale entry
 or repeats a file. The old engine's Soul Action test legs were retired in #2839.
 
 **The job `soul-tools`** runs the tools' own tests, one and a half to two minutes hosted. It is picked by its own paths
-(`tools/world-launcher/soul`, `content`, `packages/form-rules`, and the page's code, `apps/web/src` and `apps/web/test`, which
+(`content`, `packages/form-rules`, and the page's code, `apps/web/src` and `apps/web/test`, which
 the tools' tests import or read, #11205) and by every full-scope run, and a failure blocks through `ci-ok`.
 
 **Every test file runs in some job** (#8840). `.github/scripts/tool-tests.test.mjs`, in the `repo` job, reads the commands

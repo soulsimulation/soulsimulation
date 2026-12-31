@@ -9,7 +9,7 @@ sources:
   - v2/crates/directoryd/src/pairing/account.rs
   - tools/world-launcher/address-key.mjs
   - apps/web/src/visitor-counts.ts
-  - tools/world-launcher/soul/eden.mjs
+  - v2/client/release.json
 generated: false
 ---
 
