@@ -1,4 +1,4 @@
-// node --test tools/world-launcher/op.test.mjs — the operator's create-world (lane RELEASE ports: proxy 6230, children 6231–6235).
+// node --test tools/world-launcher/op.test.mjs — the operator's create-world (on a free block of ports).
 // A stand-in world writes its owner into sim.db the way GodMode does on first boot (WORLD_OWNER_ID), then runs fake-world.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
@@ -11,10 +11,11 @@ import { openLauncher } from './launcher.mjs';
 import { standIn } from './stand-in.mjs';
 import { testPort } from '../lib/test-port.ts';
 
-const PORT = Number(process.env.OP_TEST_PORT ?? await testPort(6)), RANGE = [PORT + 1, PORT + 5];
+const PORT = Number(process.env.OP_TEST_PORT ?? await testPort(10)), RANGE = [PORT + 1, PORT + 9];
 const dir = mkdtempSync(join(tmpdir(), 'launcher-op-test-'));
 const templatesDir = join(dir, 'templates'); mkdirSync(templatesDir);
 writeFileSync(join(templatesDir, 'arium.json'), JSON.stringify({ schema: 'genesis/1', name: 'Arium', description: 'x', batches: [] }));
+writeFileSync(join(templatesDir, 'hidden-proof.json'), JSON.stringify({ schema: 'genesis/1', hidden: true, name: 'Hidden proof', batches: [] }));
 const webDir = join(dir, 'web'); mkdirSync(webDir); writeFileSync(join(webDir, 'index.html'), '<!doctype html>');
 const born = join(dir, 'born.mjs');
 writeFileSync(born, `import { DatabaseSync } from 'node:sqlite'; import { join } from 'node:path';
@@ -56,4 +57,19 @@ test('operator create may choose the slug (eden-2026, not my-eden-2026); reserve
   r = await op({ name: 'Y', template: 'arium', owner: 'acct_gene123', slug: 'eden-2026' }); assert.equal(r.status, 409);
   r = await fetch(`http://127.0.0.1:${PORT}/__sim/worlds`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ name: 'Eden 2026', template: 'arium', slug: 'eden-2026b' }) });
   d = await r.json(); assert.equal(r.status, 201); assert.notEqual(d.slug, 'eden-2026b');
+});
+test('operator create may be unlisted from birth (release-probe worlds) and may select a hidden template; the public create ignores the one and refuses the other', async () => {
+  const at = `http://127.0.0.1:${PORT}`, list = async () => (await (await fetch(`${at}/__sim/worlds.json`)).json()).worlds.map((w) => w.slug);
+  const open = (body) => fetch(`${at}/__sim/worlds`, { method: 'POST', headers: { 'content-type': 'application/json', authorization: 'Bearer dev:gene' }, body: JSON.stringify(body) });
+  assert.equal((await op({ name: 'Probe', template: 'arium', owner: 'dev:gene', unlisted: true })).status, 201);
+  assert.equal((await open({ name: 'Open to all', template: 'arium', unlisted: true })).status, 201);
+  assert.ok(!(await list()).includes('probe')); assert.ok((await list()).includes('open-to-all'));
+  const body = { name: 'Hidden fixture (scratch)', template: 'hidden-proof', owner: 'dev:gene', unlisted: true };
+  assert.equal((await open(body)).status, 400, 'owner sign-in does not grant operator template access');
+  assert.equal((await op(body, { 'x-forwarded-for': '203.0.113.9' })).status, 403, 'reverse-proxied operator request stays forbidden');
+  const r = await op(body); assert.equal(r.status, 201); const made = await r.json();
+  assert.match((await (await fetch(`${at}/w/${made.slug}/healthz`)).json()).genesis, /hidden-proof\.json$/, 'the selected hidden genesis reaches the child');
+  assert.equal(made.owner, 'dev:gene', 'operator creation verifies persisted child ownership');
+  assert.ok(!(await list()).includes(made.slug), 'scratch remains unlisted');
+  assert.ok(!(await (await fetch(`${at}/__sim/templates.json`)).json()).templates.some((t) => t.id === 'hidden-proof'), 'creation does not publish the template');
 });

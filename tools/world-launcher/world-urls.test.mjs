@@ -7,6 +7,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { Registry, worldIdOf } from './registry.mjs';
 import { migrateRegistry, reslugRegistry } from './reslug.mjs';
 import { canonicalRequest } from './world-urls.mjs';
+import { asker, movedTo } from './ask-launcher.mjs';
 import { openLauncher } from './launcher.mjs';
 import { archiveWorld, restoreWorld, addGodToken } from './worldops.mjs';
 import { notTestWorld } from './op-souls.mjs';
@@ -87,6 +88,23 @@ test('E6: restore-world drops the snapshot epoch, so the restored world boots wi
   assert.equal(restoreWorld({ registry, dataDir: data }, out.id, 'synthetic-operator')[0], 200);
   assert.equal(readFileSync(join(world, 'sim.db'), 'utf8'), 'opaque', 'the data comes back as it was');
   assert.equal(existsSync(join(world, SNAPSHOT_EPOCH_FILE)), false, 'the epoch does not');
+});
+
+test('root launcher redirects old page addresses, and every old name of a world the new engine runs is that world', async t => {
+  const data = dir(); writeFileSync(join(data, 'worlds.json'), JSON.stringify(reslugRegistry(fixture(), mappings)));
+  const web = join(data, 'web'); mkdirSync(web); writeFileSync(join(web, 'index.html'), '<head><title>Worlds</title></head>');
+  const slugs = mappings.map(([, slug]) => slug), moved = movedTo(data, slugs, Object.fromEntries(mappings.map(([old, slug]) => [slug, `${old}-1`])));
+  const launcher = await openLauncher({ listen: false, base: '/', dataDir: data, webDir: web, eager: 0, log: () => {}, ...moved }), ask = asker(launcher);
+  t.after(() => launcher.close());
+  assert.equal((await ask('/')).status, 200);
+  for (const [old, slug] of mappings) {
+    const response = await ask(`/worlds/w/${old}?proof=1`);
+    assert.equal(response.status, 308); assert.equal(response.headers.get('location'), `/w/${slug}/?proof=1`);
+    for (const path of [`/worlds/w/${old}`, `/worlds/w/${slug}`, `/w/${old}`, `/w/${slug}`]) {
+      const config = await (await ask(path + '/v1/config')).json(); assert.equal(config.worldId, old + '-1', path);
+    }
+  }
+  const list = await (await ask('/worlds/__sim/worlds.json')).json(); assert.deepEqual(list.worlds.map(w => w.basePath), slugs.map((s) => '/w/' + s));
 });
 
 test('root launcher redirects pages but proxies legacy POST bytes, SSE and websocket upgrades to one child', { timeout: 30000 }, async t => {

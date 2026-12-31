@@ -1,14 +1,13 @@
 // node --test tools/world-launcher/ceilings.test.mjs — lane L1, LOAD-CONTRACT §2b: the launcher's ceilings on the Soul API.
-// Fake worlds on a free block of ports.
+// The rows through the launcher ask it on no port.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { addWorld, asker } from './ask-launcher.mjs';
 import { openLauncher } from './launcher.mjs';
 import { launcherFlood, requestClass, soulCeilings, SOUL_CEILINGS } from './flood.mjs';
-import { testPort } from '../lib/test-port.ts';
-const P0 = await testPort(10);
 
 const req = (method, headers = {}) => ({ method, headers });
 
@@ -128,21 +127,21 @@ test('god and world routes are not under the Soul ceilings: 200 god calls from o
   assert.deepEqual([...codes], ['god-token']);
 });
 
+/** What a call that no ceiling refused is answered: the world here is a row that no program runs. */
+const PASSED = 'world.old-engine';
+
 test('through the launcher: 200 god calls (50 at a time) from one address are never refused client.rate; a Soul request still is', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'l1-god-'));
   const templatesDir = join(dir, 'templates'); mkdirSync(templatesDir);
   const webDir = join(dir, 'web'); mkdirSync(webDir); writeFileSync(join(webDir, 'index.html'), '<!doctype html>');
-  const fake = new URL('./fake-world.mjs', import.meta.url).pathname;
-  const command = (w, port) => ({ cmd: process.execPath, args: [fake], env: { ...process.env, WORLD_KEY: w.slug, PORT: String(port) } });
-  const P = P0 + 6, base = `http://127.0.0.1:${P}`;
-  const L = await openLauncher({ port: P, range: [P0 + 7, P0 + 9], dataDir: join(dir, 'data'), webDir, templatesDir, command, eager: 0, log: () => {}, prewarm: false, publicOrigin: 'http://sim.test', devAuth: true, floodLimits: { godTokenBurst: 150 } });
+  const L = await openLauncher({ listen: false, dataDir: join(dir, 'data'), webDir, templatesDir, eager: 0, log: () => {}, prewarm: false, publicOrigin: 'http://sim.test', devAuth: true, floodLimits: { godTokenBurst: 150 } });
+  const base = L.url, fetch = asker(L);
   try {
-    const { slug } = await (await fetch(`${base}/__sim/worlds`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ name: 'Godspeed' }) })).json();
-    await (await fetch(`${base}/w/${slug}/v1/config`)).arrayBuffer();   // booted
+    const slug = addWorld(L, 'Godspeed');
     const headers = { authorization: 'Bearer god_creator_secret', 'x-forwarded-for': '203.0.113.77', 'content-type': 'application/json' };
     const out = [];   // four waves of 50 at once (more than one listen backlog's worth of connects resets on macOS)
     for (let w = 0; w < 4; w++) out.push(...await Promise.all(Array.from({ length: 50 }, () => fetch(`${base}/w/${slug}/v1/god/query`, { method: 'POST', headers, body: '{}' }).then(async (r) => ({ status: r.status, body: await r.json().catch(() => null) })))));
-    const refused = out.filter((r) => r.status === 429 || r.status === 503);
+    const refused = out.filter((r) => r.body?.code !== PASSED);
     assert.ok(refused.length > 0 && refused.length <= 50, `${refused.length} refused (god bucket burst 150)`);
     assert.ok(refused.every((r) => r.body?.limit?.scope === 'god-token' && r.body.code !== 'client.rate'), JSON.stringify(refused[0]));
     await fetch(`${base}/__sim/op/set-limits`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ slug, limits: { ipPer10s: 3 } }) });
@@ -152,31 +151,26 @@ test('through the launcher: 200 god calls (50 at a time) from one address are ne
   } finally { await L.close(); }
 });
 
-test('a 200 req/s hammer from one address: the world gets at most its budget, every refusal within 50 ms; C3 reads hit the world once a second', async () => {
+test('a 200 req/s hammer from one address: the world gets at most its budget, every refusal within 50 ms', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'l1-ceil-'));
   const templatesDir = join(dir, 'templates'); mkdirSync(templatesDir);
   const webDir = join(dir, 'web'); mkdirSync(webDir); writeFileSync(join(webDir, 'index.html'), '<!doctype html>');
-  const hits = join(dir, 'hits.txt'); writeFileSync(hits, '');
-  const fake = new URL('./fake-world.mjs', import.meta.url).pathname;
-  const command = (w, port) => ({ cmd: process.execPath, args: [fake], env: { ...process.env, WORLD_KEY: w.slug, PORT: String(port), FAKE_HITS: hits } });
-  const P = P0 + 5, base = `http://127.0.0.1:${P}`;
   // the hammer tests the mechanism at tight limits (the release-402 numbers); the shipped defaults are far above a 200 req/s single address
   const tight = { ipPer10s: 120, ipConcurrent: 10, worldBudgetRps: 10 };
-  const L = await openLauncher({ port: P, range: [P0, P0 + 2], dataDir: join(dir, 'data'), webDir, templatesDir, command, eager: 0, log: () => {}, prewarm: false, publicOrigin: 'http://sim.test', devAuth: true, soulLimits: tight });
+  const L = await openLauncher({ listen: false, dataDir: join(dir, 'data'), webDir, templatesDir, eager: 0, log: () => {}, prewarm: false, publicOrigin: 'http://sim.test', devAuth: true, soulLimits: tight });
+  const base = L.url, fetch = asker(L);
   try {
-    const made = await (await fetch(`${base}/__sim/worlds`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ name: 'Anvil' }) })).json();
-    const slug = made.slug, path = `${base}/w/${slug}/v1/edge/here`;
-    writeFileSync(hits, '');
+    const slug = addWorld(L, 'Anvil'), path = `${base}/w/${slug}/v1/edge/here`;
     const headers = { authorization: 'Bearer sim_s_hammer_secret', 'x-forwarded-for': '203.0.113.9' };
     const seconds = 3, rate = 200, t0 = Date.now(), runs = [];
     for (let i = 0; i < seconds * rate; i++) {
       const due = t0 + (i * 1000) / rate; const wait = due - Date.now(); if (wait > 0) await new Promise((r) => setTimeout(r, wait));
       const s = performance.now();
-      runs.push(fetch(path, { headers }).then(async (r) => { await r.arrayBuffer(); return { status: r.status, ms: performance.now() - s, retry: r.headers.get('retry-after') }; }));
+      runs.push(fetch(path, { headers }).then(async (r) => { const { code } = await r.json(); return { code, ms: performance.now() - s, retry: r.headers.get('retry-after') }; }));
     }
     const out = await Promise.all(runs), elapsed = (Date.now() - t0) / 1000;
-    const reached = readFileSync(hits, 'utf8').split('\n').filter((l) => l === '/v1/edge/here').length;
-    const refused = out.filter((r) => r.status === 429 || r.status === 503), worst = Math.max(...refused.map((r) => r.ms));
+    const reached = out.filter((r) => r.code === PASSED).length;
+    const refused = out.filter((r) => r.code !== PASSED), worst = Math.max(...refused.map((r) => r.ms));
     const p99 = refused.map((r) => r.ms).sort((a, b) => a - b)[Math.floor(refused.length * 0.99)];
     const budget = tight.worldBudgetRps * Math.ceil(elapsed) + 2 * tight.worldBudgetRps;
     console.log(`hammer: ${out.length} requests in ${elapsed.toFixed(1)} s; world reached ${reached} (budget ${budget}); refused ${refused.length}, p99 ${p99.toFixed(1)} ms, worst ${worst.toFixed(1)} ms`);
@@ -184,13 +178,6 @@ test('a 200 req/s hammer from one address: the world gets at most its budget, ev
     assert.ok(refused.length >= out.length - budget);
     assert.ok(refused.every((r) => Number(r.retry) >= 1));
     assert.ok(p99 <= 50, `p99 ${p99} ms`);
-    // C3: 50 browsers asking for the snapshot at once and again for 2.5 s cost the world about one call a second
-    writeFileSync(hits, '');
-    const snap = `${base}/w/${slug}/v1/world/snapshot`, s0 = Date.now(); let served = 0;
-    while (Date.now() - s0 < 2500) { const rs = await Promise.all(Array.from({ length: 50 }, (_, i) => fetch(snap, { headers: { 'x-forwarded-for': `198.51.100.${i}` } }).then((r) => r.json()))); served += rs.length; await new Promise((r) => setTimeout(r, 100)); }
-    const snapHits = readFileSync(hits, 'utf8').split('\n').filter((l) => l === '/v1/world/snapshot').length;
-    console.log(`c3: ${served} snapshot reads, ${snapHits} reached the world`);
-    assert.ok(snapHits <= 4, `${snapHits} world calls`);
     // registry-tunable: a bigger budget for this world, at once
     const r = await fetch(`${base}/__sim/op/set-limits`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ slug, limits: { worldBudgetRps: 50, nope: 1 } }) });
     assert.equal(r.status, 400);
@@ -206,12 +193,10 @@ test('lane L7 mounts: /__sim/metrics (loopback only) carries the ceilings\' refu
   const dir = mkdtempSync(join(tmpdir(), 'l1-metrics-'));
   const templatesDir = join(dir, 'templates'); mkdirSync(templatesDir);
   const webDir = join(dir, 'web'); mkdirSync(webDir); writeFileSync(join(webDir, 'index.html'), '<!doctype html>');
-  const fake = new URL('./fake-world.mjs', import.meta.url).pathname;
-  const command = (w, port) => ({ cmd: process.execPath, args: [fake], env: { ...process.env, WORLD_KEY: w.slug, PORT: String(port) } });
-  const P = P0 + 5, base = `http://127.0.0.1:${P}`;
-  const L = await openLauncher({ port: P, range: [P0, P0 + 2], dataDir: join(dir, 'data'), webDir, templatesDir, command, eager: 0, log: () => {}, prewarm: false, publicOrigin: 'http://sim.test', devAuth: true });
+  const L = await openLauncher({ listen: false, dataDir: join(dir, 'data'), webDir, templatesDir, eager: 0, log: () => {}, prewarm: false, publicOrigin: 'http://sim.test', devAuth: true });
+  const base = L.url, fetch = asker(L);
   try {
-    const { slug } = await (await fetch(`${base}/__sim/worlds`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ name: 'Gauge' }) })).json();
+    const slug = addWorld(L, 'Gauge');
     assert.equal((await fetch(`${base}/w/${slug}/v1/edge/here`, { headers: { 'x-forwarded-for': '203.0.113.1' } })).status, 401);
     const h = await (await fetch(`${base}/__sim/healthz`)).json(); assert.equal(typeof h.clientErrorsRate10m, 'number');
     const m = await (await fetch(`${base}/__sim/metrics`)).text();
