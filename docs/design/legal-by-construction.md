@@ -2,8 +2,8 @@
 
 **A design note for a yes or no. Nothing here is built.** Issue
 [#1983](https://github.com/soulsimulation/soulsimulation/issues/1983), under [#1959](https://github.com/soulsimulation/soulsimulation/issues/1959).
-Code read at `6e68020db`; the old server and its Mars adapter named below were deleted with #2839 (read them at that
-commit). The new engine refuses an edit that would cut a Soul off (`v2/crates/sim/src/edit/safety/mod.rs`).
+Code read at `6e68020db`; the old server, its Mars adapter and the old Mars engine named below are deleted (read them at
+that commit). The new engine refuses an edit that would cut a Soul off (`v2/crates/sim/src/edit/safety/mod.rs`).
 
 At that revision the engine moved, checked, and undid poses. Other failures went to the repair ladder
 (`recoverFault` in the old server's `world.ts`). The proposal aimed to refuse invalid states before commit.
