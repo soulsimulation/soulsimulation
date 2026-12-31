@@ -1,4 +1,4 @@
-// P7b lever E1 (team/lanes/t4-p7.md "P7b design"): index.html loads a world page in two phases where that helps. On a
+// P7b lever E1: index.html loads a world page in two phases where that helps. On a
 // phone's link every byte waits for the bytes before it, and the world could not start building until the last of ~1 MB
 // had arrived (all of React, the Shell, the UI). Phase one is the early entry (early-entry.ts) with only the chunks the
 // world's entity layer needs, beside the snapshot the head script already asked for; the layer then builds the terrain

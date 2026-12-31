@@ -1,5 +1,5 @@
 // Take parts as per-tick sight occluders (kind-aware boxes) and the crew
-// exemption limited to contact points (CAMERA.md "Evaluators", CAMERA_VERIFY.md).
+// exemption limited to contact points.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import type { SpatialScene } from '../../protocol/src/spatial.ts';

@@ -119,7 +119,7 @@ function uprightSockets(height: number, depth: number): Socket[] {
   return out;
 }
 
-// Library frames in the stock GLBs: upright_frame_{8ft_4ft,12ft_4ft,16ft_3ft,19ft_3ft} (AUDIT.md §2).
+// Library frames in the stock GLBs: upright_frame_{8ft_4ft,12ft_4ft,16ft_3ft,19ft_3ft}.
 const UPRIGHT_DEPTH_FT: Record<number, number> = { 8: 4, 9: 4, 12: 4, 16: 3, 19: 3 };
 
 function upright(ft: number): AssetDef {
@@ -209,7 +209,7 @@ function timber(ft: number): AssetDef {
 }
 
 /**
- * Site-built stair flight module (progressive construction, PROGRESSIVE.md):
+ * Site-built stair flight module (progressive construction):
  * two stringers + `treads` separately installed treads. Local x = run
  * (ascending toward +x), y = rise, z = width. Sized for the low Mars platform
  * deck (beam seat 6 ft + 2x4 joist + 3/4 in ply ≈ 1.99 m). Provisional.
@@ -238,7 +238,7 @@ function stairFlight(treads: number, rise: number): AssetDef {
   };
 }
 
-// Social fixtures (spec §17, SOCIAL.md). Seats face local +z (yaw π/2). All three are `obstacle`s:
+// Social fixtures (spec §17). Seats face local +z (yaw π/2). All three are `obstacle`s:
 // their box blocks walking at ground level (every one is taller than the 0.22 m step), so people
 // reach a seat through its approach point, never across it.
 const FACE_Z = Math.PI / 2;

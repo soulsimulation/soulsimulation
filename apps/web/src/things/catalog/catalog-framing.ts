@@ -1,13 +1,13 @@
 // 2x4 roof framing — the layer between the rack skeleton and the roof / ceiling sheets (owner feedback
 // 2026-09-28 §7: "skeleton first … then the 2x4 framing (top plates, rafters, joists)"; evidence photo
 // docs/engineering/evidence/2026-09-28-skeleton-stage-racks-2x4-frame-before-plywood.jpg). W36.
-// Mars assembly model v1, approximate. Verbs and support rules: construction/framing.ts, FRAMING.md.
+// Mars assembly model v1, approximate. Verbs and support rules: construction/framing.ts.
 //
 // * `2x4-top-plate-<8|12|16>ft` — a 2x4 lying FLAT (1.5 in high, 3.5 in wide): on the column tops of one frame
 //   (across its two columns) or along a column line across two frames, or on top rack beams.
 // * `2x4-rafter-<4…16>ft` — a 2x4 ON EDGE (3.5 in high) spanning plate to plate, flat or sloped (its pitch
 //   is the plates' height difference). A flat-roof rafter IS the ceiling joist: no separate def (the Kit
-//   draws no roof framing at all — its roof deck lies straight on the top rack beams, FRAMING.md).
+//   draws no roof framing at all — its roof deck lies straight on the top rack beams).
 // * `2x4-blocking-<16|24>oc` — a short 2x4 on edge fitted between two rafters at 16 / 24 in centres, over a
 //   plate (the rafter's thickness and 1/8 in of play each side off the spacing).
 // All are the stock 2x4's section (cut.ts sameFamily; the flat plate is the same lumber defined lying

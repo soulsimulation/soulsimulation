@@ -137,9 +137,9 @@ export type TakeManifestEntry = {
   ticks?: number;
   rulesVersion?: string;
   takeSchema?: string;
-  /** 'year-build' marks a "Watch it being built" take; absent → inferred from `rulesVersion` (STUDIO_REPLAY.md). */
+  /** 'year-build' marks a "Watch it being built" take; absent → inferred from `rulesVersion`. */
   kind?: string;
-  /** One chapter of a chapter set (`kind: 'year-build-chapter'`, W31; STUDIO_REPLAY.md "Chapter sets"). */
+  /** One chapter of a chapter set (`kind: 'year-build-chapter'`, W31). */
   chapter?: ChapterRef;
 };
 /** A chapter take's place in its set: the set id, 0-based position, section id, the previous chapter's take id (null for
@@ -401,7 +401,7 @@ export class TakePeople {
   }
 
   /**
-   * Continue with another take on the same views (a chapter set, STUDIO_REPLAY.md "Chapter sets": chapter k + 1's first
+   * Continue with another take on the same views (a chapter set: chapter k + 1's first
    * frame is chapter k's final state, same ids). People, parts and piles keep their three.js objects, so the swap costs
    * no rig or mesh rebuild. The next show() poses the new take.
    */
@@ -1294,7 +1294,7 @@ export class TakeReplay {
   readonly duration: number;
   /**
    * Render datum: take coordinates + (0, offsetY, 0) = scene coordinates. The drawn people / parts (a shifted render
-   * copy of the take) and the engine camera are both shifted, so the take stays self-consistent (STUDIO_REPLAY.md: year-build takes are at the Kit datum y = 0, the
+   * copy of the take) and the engine camera are both shifted, so the take stays self-consistent (year-build takes are at the Kit datum y = 0, the
    * studio draws the ground at the year file's `groundY`).
    */
   readonly offsetY: number;

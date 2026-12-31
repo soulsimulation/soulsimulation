@@ -1,4 +1,4 @@
-// P7 lever D (team/DECISIONS.md 2026-10-19 ~21:40Z): on a phone, a new world's arrival card lifts once the nearby world
+// P7 lever D: on a phone, a new world's arrival card lifts once the nearby world
 // is built and drawn, without waiting for the live socket's first data (its join, first take and scene record). People
 // appear (stand-ins, then bodies) when the take arrives. Desktops and old worlds keep the full arrival.
 import { arrivalMark } from './arrival-marks.ts';

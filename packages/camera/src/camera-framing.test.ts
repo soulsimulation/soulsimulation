@@ -1,5 +1,5 @@
 // Camera framing quality: bystanders as soft occluders, small / lying subjects,
-// and a UI safe area at the bottom of the frame (CAMERA.md "Evaluators").
+// and a UI safe area at the bottom of the frame.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import type { SpatialScene } from '../../protocol/src/spatial.ts';

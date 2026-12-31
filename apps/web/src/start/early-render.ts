@@ -1,4 +1,4 @@
-// P7d (team/lanes/t4-p7.md "P7d design"): on a phone's new world the arrival is drawn by the page's first phase. When
+// P7d: on a phone's new world the arrival is drawn by the page's first phase. When
 // the early layer (early-layer.ts) has built the near world, this makes the renderer, scene, camera, daylight and
 // atmosphere LiveWorld would make, links their programs in parallel, draws one frame and shows it as a still poster over
 // the page: the arrival no longer waits for React, the Shell and the rest of the page (~340 KB on a phone's link, then

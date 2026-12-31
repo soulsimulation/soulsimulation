@@ -30,7 +30,7 @@ export function sweepCrossing(world: CameraWorld, a: Vec3, b: Vec3): Solid | nul
 }
 
 /** People as soft occluders (readability only, never camera collision): vertical capsule at the sampled pose. */
-export const PERSON_RADIUS = 0.2; // m (0.28 over-occluded rays passing beside the skinned body: CAMERA_VERIFY.md)
+export const PERSON_RADIUS = 0.2; // m (0.28 over-occluded rays passing beside the skinned body)
 export const PERSON_HEIGHT = 1.7; // m, total capsule height from the feet
 /** A crew member (or another subject) is see-through only for subject points this close to one of its grip/contact points. */
 export const CONTACT_RADIUS = 0.6; // m

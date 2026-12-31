@@ -1,6 +1,6 @@
 // Walked distance along a recorded take track (three-free: shared by TakePeople and the chapter-set worker). The Walk
 // clip's phase is a pure function of the metres walked (humans.ts: clip seconds = metres / clip ground speed), so a
-// chapter set carries each walker's total from one chapter into the next (STUDIO_REPLAY.md "Chapter sets: playback").
+// chapter set carries each walker's total from one chapter into the next.
 import { POS_Q, type PoseSample, type Take } from './take/types.ts';
 
 /** Cumulative horizontal metres at each sample of a pose track (x = s[1], z = s[3], integer mm). */
