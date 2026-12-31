@@ -506,7 +506,7 @@ the port it began with, for the Soul knows the world by its address. Its path ha
 | `apps/web` | The page: renderer, camera, sound, home, sign-in, panels |
 | `tools/world-launcher` | The launcher: serves the page and the home page, binds each world to the new engine |
 | `mars/viewer` | The people's character kit and renderer parts the page uses ([mars/AGENTS.md](../mars/AGENTS.md)) |
-| `packages/*` | Shared TypeScript: `protocol`, `client`, `kernel`, `library`, `generators`, `ground`, `world-compiler`, `conformance`, `camera`, `music`, `view-geometry`, `form-rules`, `engine-contract` |
+| `packages/*` | Shared TypeScript: `protocol`, `client`, `kernel`, `library`, `generators`, `ground`, `world-compiler`, `conformance`, `camera`, `music`, `form-rules`, `engine-contract` |
 
 ## Conventions
 

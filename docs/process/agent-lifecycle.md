@@ -87,8 +87,8 @@ tests (`V3-launcher-unit`) and the `tools/client-eval` tests (`V3-client-cli`). 
 walks and the full gate stay with the release. Launcher test files take free ports from
 `tools/lib/test-port.ts`, so they can run beside other jobs and local processes on one host.
 `proof-ok` always passes and posts nothing ([PR body](agent-workflow.md#pr-body)): `node tools/proof/tier.mjs` prints
-the tier, and the reviewer checks the proof against it. No review comes by itself: the `claude-review` workflow is
-switched off in the repository's settings. An independent reviewer must read every PR under the same
+the tier, and the reviewer checks the proof against it. No review comes by itself.
+An independent reviewer must read every PR under the same
 [review contract and required checks](agent-workflow.md#review), including whether the evidence supports each
 acceptance claim, with its source, reviewer and findings recorded explicitly. `@claude` in a PR review answers
 follow-ups, and the author answers each comment with a fix or a reason. Every engine-core change, consequential scope or contract change,
