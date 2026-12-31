@@ -74,12 +74,12 @@ async function glbsUnder(dir, rel = '') {
 export async function modularRecords(root = ROOT) {
   const dir = join(root, MODULAR);
   if (!existsSync(dir)) return [];
-  const app = join(root, 'mars/viewer/app/engine-view'), queries = new Map();
+  const app = join(root, 'apps/web/src/people'), queries = new Map();
   const wireSrc = await readFile(join(app, 'character-wire.ts'), 'utf8');
   for (const w of Object.values(block(wireSrc, 'CHARACTER_WIRE'))) queries.set(`environment/${w.mesh}`, `?v=${w.meshSHA256.slice(0, 12)}`);
   for (const [file, c] of Object.entries(block(wireSrc, 'CHARACTER_CLIPS'))) queries.set(`environment/${file}`, `?v=${c.sha256.slice(0, 12)}`);
   const ual = one(await readFile(join(app, 'people.ts'), 'utf8'), /\/modular\/environment\/animated-\$\{name\}\.glb\?v=([A-Za-z0-9._-]+)`/, 'people.ts characterUrl');
-  const imports = one(await readFile(join(app, 'content/assets/eden-imports/assets.ts'), 'utf8'), /export const IMPORTS_TAG\s*=\s*'([A-Za-z0-9._-]+)'/, 'IMPORTS_TAG');
+  const imports = one(await readFile(join(root, 'apps/web/src/old-worlds/content/assets/eden-imports/assets.ts'), 'utf8'), /export const IMPORTS_TAG\s*=\s*'([A-Za-z0-9._-]+)'/, 'IMPORTS_TAG');
   const kit = existsSync(join(dir, 'humanoid/kit.json')) ? JSON.parse(await readFile(join(dir, 'humanoid/kit.json'), 'utf8')) : null;
   const records = [];
   for (const rel of await glbsUnder(dir)) {

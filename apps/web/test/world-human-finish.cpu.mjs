@@ -1,16 +1,16 @@
 // Human surface finish: every audited preset Soul still applies (all 8), geometry/rig invariance, shared program.
 import assert from 'node:assert/strict';import {readFileSync} from 'node:fs';import {createHash} from 'node:crypto';
 import*as THREE from 'three';import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';import {clone} from 'three/addons/utils/SkeletonUtils.js';
-const M=new URL('../../../mars/viewer/',import.meta.url).pathname;
+const M=new URL('../../../',import.meta.url).pathname;
 // mars/viewer TypeScript uses parameter properties (not strip-only): transform those files with the repo's esbuild.
 {const {registerHooks,createRequire}=await import('node:module');const esbuild=createRequire(new URL('../package.json',import.meta.url))('esbuild');
  registerHooks({load(url,ctx,next){if(url.startsWith('file://'+M)&&url.endsWith('.ts')){const src=readFileSync(new URL(url),'utf8');return {format:'module',source:esbuild.transformSync(src,{loader:'ts',format:'esm'}).code,shortCircuit:true};}return next(url,ctx);}});}
-const {collectTemplateAppearance,transferActorAppearance,HumanActorAppearance}=await import(M+'app/engine-view/human-appearance.ts');
-const {SOCIAL_PUBLIC_ASSIGNMENTS,SOCIAL_HUMAN_PRESETS}=await import(M+'app/engine-view/content/details/human-presets/presets.mjs');
-const {applyHumanFinish,humanFinishRoleOf,humanFinishFor,humanFinishCompile,humanFinishKey,HUMAN_FINISH}=await import(M+'app/engine-view/content/details/human-presets/finish.ts');
+const {collectTemplateAppearance,transferActorAppearance,HumanActorAppearance}=await import(M+'apps/web/src/people/human-appearance.ts');
+const {SOCIAL_PUBLIC_ASSIGNMENTS,SOCIAL_HUMAN_PRESETS}=await import(M+'apps/web/src/people/human-presets/presets.mjs');
+const {applyHumanFinish,humanFinishRoleOf,humanFinishFor,humanFinishCompile,humanFinishKey,HUMAN_FINISH}=await import(M+'apps/web/src/people/human-presets/finish.ts');
 const templates={};
 for(const name of ['casual','punk','woman']){
- const bytes=readFileSync(M+`public/modular/environment/animated-${name}.glb`),sha=createHash('sha256').update(bytes).digest('hex');
+ const bytes=readFileSync(M+`mars/viewer/public/modular/environment/animated-${name}.glb`),sha=createHash('sha256').update(bytes).digest('hex');
  const ab=bytes.buffer.slice(bytes.byteOffset,bytes.byteOffset+bytes.byteLength);
  const gltf=await new Promise((ok,no)=>new GLTFLoader().parse(ab,'',ok,no));
  const appearance=await collectTemplateAppearance(gltf,name,sha);assert.ok(appearance,name+' appearance provenance');

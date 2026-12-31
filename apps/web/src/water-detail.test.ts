@@ -1,7 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import {createConnectedNativeShore} from '../../../mars/viewer/app/engine-view/content/environment/connected-native-shore.ts';
+import {createConnectedNativeShore} from './old-worlds/content/environment/connected-native-shore.ts';
 import {GLINT_HUE,glintUnder} from './glint-hue.ts';
 import {waterMaterial,waterMesh} from './gen-mesh/water.ts';
 import {fallingWaterMaterial} from './fx/water.ts';

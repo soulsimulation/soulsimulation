@@ -1,6 +1,6 @@
 // Entry 14: the piano's sound and the hands read one score at depicted world seconds.
 import test from 'node:test';import assert from 'node:assert/strict';
-import {pianoNotes,pianoHands,PIANO_STEP,STRIKE} from '../../../mars/viewer/app/engine-view/piano-score.ts';
+import {pianoNotes,pianoHands,PIANO_STEP,STRIKE} from './people/piano-score.ts';
 test('every note onset is a key strike of that hand, at the same world second, for every viewer',()=>{
  for(const seed of ['h_a','h_b','h_cb33a8d209','h_2a6daed123']){
   const notes=pianoNotes(seed,100,116);assert.ok(notes.length>40,'a real tune: '+notes.length);
@@ -12,7 +12,7 @@ test('every note onset is a key strike of that hand, at the same world second, f
 });
 test('between notes no key is held down',()=>{const [l,r]=pianoHands('h_a',100+PIANO_STEP*.9);assert.ok(l.press<1&&r.press<1);});
 // Entry 26: the drum part shares the piano's clock; the stick is on the drum exactly when a hit sounds.
-import { drumHits, drumHands, PIANO_STEP as STEP26 } from '../../../mars/viewer/app/engine-view/piano-score.ts';
+import { drumHits, drumHands, PIANO_STEP as STEP26 } from './people/piano-score.ts';
 test('drums: every hit is on the piano grid, the fill closes the phrase, sticks meet the drums at the hits', () => {
   for (const seed of ['e_a', 'e_b', 'e_c', 'e_d']) {
     const hits = drumHits(seed, 0, 32);
@@ -31,7 +31,7 @@ test('drums: every hit is on the piano grid, the fill closes the phrase, sticks 
   assert.deepEqual(a, b);
 });
 
-import {pianoLanes} from '../../../mars/viewer/app/engine-view/piano-score.ts';
+import {pianoLanes} from './people/piano-score.ts';
 test('seated piano lanes arrive at each scored pitch on its onset, with bounded travel between keys',()=>{
  for(const seed of ['h_a','h_b','h_cb33a8d209','h_2a6daed123']){
   for(const n of pianoNotes(seed,100,116))assert.ok(Math.abs(pianoLanes(seed,n.t)[n.hand]-pianoHands(seed,n.t)[n.hand].along)<1e-9,'hand at scored key on onset');
@@ -39,7 +39,7 @@ test('seated piano lanes arrive at each scored pitch on its onset, with bounded 
  }
 });
 // #431: a record player plays the picked sleeve's piece on the same clock; every sleeve its own piece, the same for every viewer.
-import { recordNotes, pieceNotes, crackle, PIECE_COUNT } from '../../../mars/viewer/app/engine-view/piano-score.ts';
+import { recordNotes, pieceNotes, crackle, PIECE_COUNT } from './people/piano-score.ts';
 import { RECORD_SLEEVES } from '../../../packages/world-compiler/src/core-kit/hand-music.ts';
 test('records: each sleeve is its own piece on the piano clock, a pure function of (sleeve, world seconds)', () => {
   const sleeves = [...RECORD_SLEEVES], tune = (r: string) => recordNotes(sleeves, r, 200, 208).map(n => [n.t, n.midi, n.hand]);

@@ -11,7 +11,7 @@ import { CarriedParts } from './take-parts.ts';
 import { entryLooks, libraryDef } from './source/stream-scene.ts';
 import { setKindEntries } from './kind-entries.ts';
 import { heldKindOf, isBox } from './held-kind.ts';
-import { holdOf } from '../../../../mars/viewer/app/engine-view/held-hold.ts';
+import { holdOf } from '../people/held-hold.ts';
 import '../gen-mesh/kit.mesh.ts';
 
 const Q = 2 ** 30, HASH = 'ab'.repeat(32), at = new URL('../../../../content/kinds/', import.meta.url), enc = new TextEncoder();

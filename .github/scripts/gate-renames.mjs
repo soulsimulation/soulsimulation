@@ -16,15 +16,16 @@ import { execFileSync } from 'node:child_process';
 import { appendFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { RENDERER } from './test-legs.mjs';
 
 const PACKAGE_DIRS = new Set(['music', 'world-compiler', 'generators', 'ground', 'kernel', 'engine-contract', 'protocol', 'conformance', 'catalog']);
 const STEPS = ['V3-packages', 'V3-mars-engine', 'V3-client-cli', 'V3-launcher-unit', 'V3-harness', 'V3-walk', 'V3-bundle', 'V4-web'];
 /** The suite this test file belongs to, with the package prefix for V3-packages; null when no entry is asked for it. */
 export function fileStep(path) {
   let m;
-  if (/^apps\/web\/(?:src|test)\/(?:.+\/)?[^/]+\.test\.(?:ts|tsx|mjs|js)$/.test(path)) return { step: 'V4-web' };
+  if (/^apps\/web\/(?:src|test)\/(?:.+\/)?[^/]+\.test\.(?:ts|tsx|mjs|js)$/.test(path)) return { step: RENDERER.test(path) ? 'V3-mars-engine' : 'V4-web' };
   if ((m = /^packages\/([^/]+)\/src\/(?:core-kit\/(?:families\/)?)?[^/]+\.test\.ts$/.exec(path)) && PACKAGE_DIRS.has(m[1])) return { step: 'V3-packages', prefix: m[1] === 'catalog' ? 'conformance' : m[1] };
-  if (/^mars\/viewer\/engine\/test\/[^/]+\.test\.ts$/.test(path)) return { step: 'V3-mars-engine' };
+  if (/^mars\/viewer\/engine\/test\/[^/]+\.test\.ts$/.test(path)) return { step: 'V3-mars-engine' }; // where those tests were until #12300; renames.json names files there
   if (/^tools\/(?:client-eval(?:\/[^/]+)?|world-launcher\/soul)\/[^/]+\.test\.mjs$/.test(path)) return { step: 'V3-client-cli' };
   if (/^tools\/world-launcher\/[^/]+\.test\.mjs$/.test(path)) return { step: 'V3-launcher-unit' };
   if (/^tools\/test-harness\/[^/]+\.test\.mjs$/.test(path)) return { step: 'V3-harness' };

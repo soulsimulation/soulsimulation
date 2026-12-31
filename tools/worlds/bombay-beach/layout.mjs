@@ -11,7 +11,7 @@
 // The tyre ring and the middle strand of the wash are mars-two's own. The shore, the bank, the beach and the pier are this file's:
 // set by eye after what is seen from the air and from the town, not off the map and not traced from a picture.
 
-/** The town's centre (the coordinates in mars/viewer/engine/env/sun.ts) from the camp, m. */
+/** The town's centre (the coordinates in apps/web/src/light/env/sun.ts) from the camp, m. */
 export const TOWN = [-1460, 1230];
 const at = (e, s) => [TOWN[0] + e, TOWN[1] + s];
 

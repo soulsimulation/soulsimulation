@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import{WorldVisibilityInstances}from'./WorldVisibilityInstances.ts';
-import type { CameraPose, SubjectPose } from '../../../mars/viewer/engine/camera/shots.ts';
+import type { CameraPose, SubjectPose } from '../../../packages/camera/src/shots.ts';
 /** A reach (nearest surface both ways, no early exit) costs several score
  * rays: measured ~0.1-0.4 ms against ~0.02 ms per score ray. */
 const REACH_WORK=8;

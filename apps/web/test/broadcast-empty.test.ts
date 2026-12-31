@@ -5,8 +5,8 @@ import { SHUT, SHUT_ONCE, SLOW_LOOK, WorldBroadcast, spanInFrame } from '../src/
 import { WorldRenderedVisibility } from '../src/WorldRenderedVisibility.ts';
 import { COVER_AREA, COVER_GRID, EMPTY, EMPTY_GRID, acrossShare, coverShare, emptyWhy, EmptyWatch, FramePace, PACE, bodyPoints } from '../src/broadcast-empty.ts';
 import { MIN_CUT } from '../src/WorldDirector.ts';
-import type { Entity } from '../../../mars/viewer/engine/world/types.ts';
-import type { SampledEntity } from '../../../mars/viewer/engine/take/replay.ts';
+import type { Entity } from '../src/things/catalog/types.ts';
+import type { SampledEntity } from '../src/replay/take/replay.ts';
 import { fakeStage, loaded } from './broadcast-stage-fake.ts';
 
 // #7924: Broadcast never holds a shot with nothing to see: a Soul behind a wall, a stair filling the frame near the lens.

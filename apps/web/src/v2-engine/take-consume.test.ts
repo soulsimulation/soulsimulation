@@ -6,11 +6,11 @@ import { chunkOf, TICK_US, type Body } from './takes.ts';
 import { consumeAt, endConsumes, recordConsume } from './take-gestures.ts';
 import { setKindFields } from './world-state.ts';
 import type { MoveRec } from './source/source.ts';
-import { sampleTake } from '../../../../mars/viewer/engine/take/replay.ts';
-import type { Take } from '../../../../mars/viewer/engine/take/types.ts';
-import { TakePeople } from '../../../../mars/viewer/app/engine-view/take-replay.ts';
-import type { HumanViews, SampledHuman } from '../../../../mars/viewer/app/engine-view/humans.ts';
-import { recordedConsumeMove } from '../../../../mars/viewer/app/engine-view/held-entry.ts';
+import { sampleTake } from '../replay/take/replay.ts';
+import type { Take } from '../replay/take/types.ts';
+import { TakePeople } from '../replay/take-replay.ts';
+import type { HumanViews, SampledHuman } from '../people/humans.ts';
+import { recordedConsumeMove } from '../people/held-entry.ts';
 
 const T0 = 10_000_000, Q = 2 ** 30;
 const node = (id: string, kind: string, parent: string | null, extra: object = {}) => ({ id, kind, parent, slot: null,

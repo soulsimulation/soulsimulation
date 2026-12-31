@@ -7,11 +7,11 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import * as THREE from 'three';
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
-import {HumanViews,type SampledHuman} from '../../../mars/viewer/app/engine-view/humans.ts';
-import * as facingHold from '../../../mars/viewer/app/engine-view/facing-hold.ts';
-import {templateFromGltf,type Template} from '../../../mars/viewer/app/engine-view/people.ts';
-import {HAND_GAP,JOIN_SECONDS,RELEASE_SECONDS,HAND_STATE_TAIL,type HandHoldState} from '../../../mars/viewer/engine/social/hand-hold.ts';
-import {CHARACTER_WIRE} from '../../../mars/viewer/app/engine-view/character-wire.ts';
+import {HumanViews,type SampledHuman} from '../src/people/humans.ts';
+import * as facingHold from '../src/people/facing-hold.ts';
+import {templateFromGltf,type Template} from '../src/people/people.ts';
+import {HAND_GAP,JOIN_SECONDS,RELEASE_SECONDS,HAND_STATE_TAIL,type HandHoldState} from '../src/people/social/hand-hold.ts';
+import {CHARACTER_WIRE} from '../src/people/character-wire.ts';
 import {HumanoidKit} from '../src/humanoid/compose.ts';
 const RIGS=(process.env.HG_RIGS??'casual,wire-casual,wire-punk,wire-woman,kit-masc,kit-fem').split(',');
 

@@ -2,9 +2,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { sampleTake } from '../../../../mars/viewer/engine/take/replay.ts';
-import type { Take } from '../../../../mars/viewer/engine/take/types.ts';
-import { learnOwn, ownActivity } from '../../../../mars/viewer/app/engine-view/own-drawings.ts';
+import { sampleTake } from '../replay/take/replay.ts';
+import type { Take } from '../replay/take/types.ts';
+import { learnOwn, ownActivity } from '../things/own-drawings.ts';
 import { groundPosture } from './asleep-ground.ts';
 import { V2Bridge } from './bridge.ts';
 import { defaultLookOf, entityWithLook, seededLooksReady } from './take-bodies.ts';

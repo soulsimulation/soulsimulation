@@ -1,9 +1,9 @@
 // #422: a piano note sounds only once the arm entry blend has put the hands on the keys; the score clock never shifts.
 //   node --test apps/web/src/piano-entry.test.ts
 import test from 'node:test';import assert from 'node:assert/strict';
-import {pianoEndAt,pianoHands,pianoNotes,pianoReadyAt} from '../../../mars/viewer/app/engine-view/piano-score.ts';
+import {pianoEndAt,pianoHands,pianoNotes,pianoReadyAt} from './people/piano-score.ts';
 import {notesToSound} from './gen-mesh/sound-plan.ts';
-import {activityFrame,PIANO_FADE} from '../../../mars/viewer/app/engine-view/activity-poses.ts';
+import {activityFrame,PIANO_FADE} from './people/activity-poses.ts';
 const weight=(seed:string,t:number,since:number|undefined)=>activityFrame('play-piano','sit',t,seed,{actorId:seed,since})!.piano!.weight;
 test('every audible onset finds the hands fully on the keys; the ungated score sounded during the entry blend',()=>{
  let entryOnsets=0;

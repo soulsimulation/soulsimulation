@@ -4,7 +4,7 @@
 // public hook with the role turned from a uniform into a per-vertex varying. Zero textures; one program for
 // every composed body.
 import * as THREE from 'three';
-import {applyHumanFinish, humanFinishCompile} from '../../../../mars/viewer/app/engine-view/content/details/human-presets/finish.ts';
+import {applyHumanFinish, humanFinishCompile} from '../people/human-presets/finish.ts';
 
 export const HUMANOID_PROGRAM_KEY = 'eden-humanoid2-v1';
 // A finished donor gives humanFinishCompile a role to run with (its role uniform is replaced below).

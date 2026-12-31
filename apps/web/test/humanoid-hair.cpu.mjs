@@ -2,14 +2,14 @@
 // hairstyle (3,124 triangles, counted after texture), merges into the head (one draw, one material), drops its cap and
 // fringe under a hat, and closes the open back of a women's-pack face. Run: node apps/web/test/humanoid-hair.cpu.mjs
 import assert from 'node:assert/strict';import {readFileSync} from 'node:fs';
-const ROOT=new URL('../../../',import.meta.url).pathname,M=ROOT+'mars/viewer/';
+const ROOT=new URL('../../../',import.meta.url).pathname,M=ROOT;
 {const {registerHooks,createRequire}=await import('node:module');const esbuild=createRequire(new URL('../package.json',import.meta.url))('esbuild');
  registerHooks({load(url,ctx,next){if(url.startsWith('file://'+M)&&url.endsWith('.ts')){const src=readFileSync(new URL(url),'utf8');return {format:'module',source:esbuild.transformSync(src,{loader:'ts',format:'esm'}).code,shortCircuit:true};}return next(url,ctx);}});}
 const {GLTFLoader}=await import('three/addons/loaders/GLTFLoader.js');
 const {HumanoidKit}=await import('../src/humanoid/compose.ts');
 const L=await import('../src/humanoid/look.ts');const H=await import('../src/humanoid/hair.ts');const {LONG_STYLES,HAIR_DESCRIPTIONS:LONG_DESCRIPTIONS}=await import('../src/humanoid/hair-long.ts');
-const kit=new HumanoidKit(new GLTFLoader(),'/modular/humanoid/',async url=>{const b=readFileSync(M+'public'+url);return b.buffer.slice(b.byteOffset,b.byteOffset+b.byteLength);});
-const manifest=JSON.parse(readFileSync(M+'public/modular/humanoid/kit.json','utf8'));
+const kit=new HumanoidKit(new GLTFLoader(),'/modular/humanoid/',async url=>{const b=readFileSync(M+'mars/viewer/public'+url);return b.buffer.slice(b.byteOffset,b.byteOffset+b.byteLength);});
+const manifest=JSON.parse(readFileSync(M+'mars/viewer/public/modular/humanoid/kit.json','utf8'));
 const ok=(name,v,detail='')=>{assert.ok(v,name+' '+detail);console.log('ok',name,detail);};
 const KIT_MAX=Math.max(...Object.values(manifest.parts.hair).map(p=>p.tris));
 const recipes=L.HUMANOID_PARAMS.hair.values.filter(v=>!L.KIT_HAIR.includes(v));

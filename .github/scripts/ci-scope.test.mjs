@@ -197,14 +197,14 @@ test('a package change runs packages and types-web; no old-server or mars engine
   for (const kind of ['server', 'latency', 'native']) assert.ok(!JOBS.some(j => j.kind === kind), kind);
 });
 
-// The page imports mars/viewer/engine's modules: their suite (V3-mars-engine) runs on a page or mars change, not on others.
+// The page's people, things and replay: their suite (V3-mars-engine) runs on a page change, not on others.
 test('the freeze yardstick alone runs the web suite, which pins its numbers (#8087)', () => {
   for (const f of ['tools/smooth/holds.mjs', 'tools/smooth/traces.mjs']) assert.deepEqual(names([f]), ['types-web', ...LEGS('web')], f);
   assert.deepEqual(unscopedFiles(['tools/smooth/traces.mjs'], 'pull_request'), []);
 });
 
 test('the mars engine suite runs on apps/web and mars/ changes, and in the full runs; not on a tools change', () => {
-  for (const f of ['apps/web/src/Shell.tsx', 'mars/viewer/engine/take/replay.ts']) assert.ok(names([f]).includes('mars-engine'), f);
+  for (const f of ['apps/web/src/Shell.tsx', 'apps/web/src/replay/take/replay.ts']) assert.ok(names([f]).includes('mars-engine'), f);
   for (const f of ['tools/world-launcher/launcher.mjs', 'packages/kernel/src/x.ts', 'content/kinds/a.json']) assert.ok(!names([f]).includes('mars-engine'), f);
   assert.ok(names(null).includes('mars-engine'));
   assert.equal(JOBS.find(j => j.name === 'mars-engine').heavy, undefined, 'never heavy: its camera budgets are wall time (#1162)');
@@ -213,6 +213,7 @@ test('the mars engine suite runs on apps/web and mars/ changes, and in the full 
 // tools/body-authoring builds the pinned shared presets (D028): the packages leg runs its renderer tests (ci.yml);
 // nothing else, and no browser smoke.
 test('body-authoring changes run the packages leg, and nothing else', () => {
+  for (const f of ['people/humans.ts', 'things/catalog/catalog.ts', 'replay/take/replay.ts', 'drawing/three-resources.ts']) assert.ok(names([`apps/web/src/${f}`]).includes('packages'), 'they draw with ' + f);
   const files = ['tools/body-authoring/pip/robot.mjs'];
   assert.deepEqual(names(files), ['packages']);
   assert.equal(jobsFor(files).scope, 'scoped');
@@ -263,6 +264,13 @@ test('the soul-tools job runs on its own paths, full scope included, and on noth
 test('the kit that the tools\' tests import with the page picks the soul-tools leg (#11205)', () => {
   assert.ok(names(['packages/world-compiler/src/core-kit/furniture.json']).includes('soul-tools'));
   assert.ok(!names(['packages/world-compiler/src/joints.ts']).includes('soul-tools'));
+});
+
+test('#12300: the camera and the bodies start every job whose tests import them', () => {
+  const camera = [...['geom', 'occluders', 'plan', 'quality', 'shots', 'solve', 'track'].map(n => `packages/camera/src/${n}.ts`), 'packages/protocol/src/math.ts'];
+  const bodies = [...['people/bodies/creatures', 'people/bodies/models', 'people/bodies/pose', 'people/creatures', 'ground/spatial/ground'].map(n => `apps/web/src/${n}.ts`), 'packages/protocol/src/body-motion.ts', 'packages/protocol/src/action-profile.ts'];
+  for (const [job, files] of Object.entries({ 'ops-tools': camera, 'client-cli': [...camera, ...bodies], 'soul-tools': [...camera, ...bodies], 'v2-optimised': bodies, packages: [...camera, ...bodies] }))
+    for (const f of files) { assert.ok(existsSync(join(REPO, f)), `${f} is gone`); assert.ok(names([f]).includes(job), `${f} starts ${job}`); }
 });
 
 test('the kinds job (case files) runs only when a kind, the form rules or the entry tools change; full scope never adds it (F1)', () => {
@@ -323,7 +331,7 @@ test('#8771: every file of tools/floaters is checked by the floaters job, which 
     const o = outputsFor([`tools/floaters/${f}`]);
     assert.deepEqual([o.matrix.map(j => j.name), o.any, o.unscoped], [['floaters'], 'true', ''], f);
   }
-  for (const f of ['tools/floaters-x/a.mjs', 'mars/viewer/app/engine-view/floaters.ts', 'pnpm-lock.yaml']) assert.ok(!names([f]).includes('floaters'), f);
+  for (const f of ['tools/floaters-x/a.mjs', 'apps/web/src/people/floaters.ts', 'pnpm-lock.yaml']) assert.ok(!names([f]).includes('floaters'), f);
   assert.ok(names(null).includes('floaters'), 'the daily and manual full runs run it');
   const workflow = readFileSync(fileURLToPath(new URL('../workflows/ci.yml', import.meta.url)), 'utf8');
   const leg = /^\s+floaters\)\n[\s\S]*?;;/m.exec(workflow)?.[0] ?? '';
@@ -457,7 +465,7 @@ test('ci.yml: the v2 job skips the pnpm install and runs v2/tools/ci.sh on the p
 
 test('unmapped paths (lockfile, .github) run every job; mars/ every job but the v2 legs that never read it (#9723)', () => {
   for (const f of ['pnpm-lock.yaml', '.github/workflows/ci.yml']) assert.deepEqual(names([f]), FULL, f);
-  for (const f of ['mars/viewer/x.js', 'mars/viewer/engine/bodies/models.ts']) assert.deepEqual(names([f]), MARS, f);
+  assert.deepEqual(names(['mars/viewer/x.js']), MARS);
 });
 
 // #9723: folders whose readers are known run those legs only.
@@ -465,8 +473,8 @@ const v2Of = files => names(files).filter(n => n.startsWith('v2-')).map(n => n.s
 const WORLDD = V2_LEGS.filter(l => l.startsWith('worldd'));
 /** What each real pull request changed, and the v2 legs it needs: all ten ran for each. */
 const REAL = [
-  ['#9667', ['apps/web/src/v2-engine/hand-after-a-reach.test.ts', 'mars/viewer/app/engine-view/humans.ts'], ['client', 'optimised']],
-  ['#9655', ['apps/web/src/v2-engine/bridge.ts', 'apps/web/src/v2-engine/takes.ts', 'mars/viewer/app/engine-view/humans.ts', 'mars/viewer/app/engine-view/take-replay.ts'], ['client', 'optimised']],
+  ['#9667', ['apps/web/src/v2-engine/hand-after-a-reach.test.ts', 'apps/web/src/people/humans.ts'], []],
+  ['#9655', ['apps/web/src/v2-engine/bridge.ts', 'apps/web/src/v2-engine/takes.ts', 'apps/web/src/people/humans.ts', 'apps/web/src/replay/take-replay.ts'], []],
   ['#9632', ['v2/docs/runbook/restore.md', 'v2/tools/ops/restore-after-release.test.mjs', 'v2/tools/ops/src/world_restore.rs', 'v2/tools/ops/world-restore.sh'], ['rust', 'sim', 'client']],
   ['#9653', ['v2/crates/worldd/tests/carry_served/floors.rs', 'v2/crates/worldd/tests/restart_owed.rs', 'v2/crates/worldd/tests/stage_restart.rs'], ['sim', ...WORLDD]],
 ];

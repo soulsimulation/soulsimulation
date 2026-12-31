@@ -2,8 +2,8 @@
 // bundle's state and motion played through a bridge of its own, every chunk on the way and none past the window.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { sampleTake } from '../../../../mars/viewer/engine/take/replay.ts';
-import type { Take } from '../../../../mars/viewer/engine/take/types.ts';
+import { sampleTake } from '../replay/take/replay.ts';
+import type { Take } from '../replay/take/types.ts';
 import { historyBase, V2History } from './history.ts';
 import { dayIndexKey, dayIndexOf, headerKey, walk, yearCountsKey, type DayIndex } from './history-keys.ts';
 import { ROW } from './source/moving.ts';
@@ -11,7 +11,7 @@ import { TICK_US, TICKS } from './takes.ts';
 import { defaultLookOf, entityWithLook, type CatalogueBody } from './take-bodies.ts';
 import { V2Bridge } from './bridge.ts';
 import type { Seeked } from './history-worker.ts';
-import { solarPosition } from '../../../../mars/viewer/engine/env/sun.ts';
+import { solarPosition } from '../light/env/sun.ts';
 import { setEquatorSun, sunSite } from '../sun-site.ts';
 
 const Q = 2 ** 30, T0 = 1_000_000_000_000, BUNDLE = 60_000_000; // world µs; bundles of a minute

@@ -204,7 +204,7 @@ The guides: [recordings](../../tools/camera-reel/busy/README.md), [viewings](../
 
 ## Planned shots of recorded history
 
-`tools/launch-video` films a past moment with a planned camera (`packages/camera`, over `mars/viewer/engine/camera`). It tries
+`tools/launch-video` films a past moment with a planned camera (`packages/camera`, over `packages/camera/src`). It tries
 every move, side and framing and scores how each reads. The planner only reads the world. A camera stays 0.3 m clear of solids
 (`MIN_CLEARANCE`) and crosses one only as a cut, never as motion. A shot that cannot be made is refused with its reasons, never a
 clipped camera. How to run it: [playtests](../testing/playtests.md).

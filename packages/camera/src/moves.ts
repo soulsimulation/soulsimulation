@@ -2,7 +2,7 @@
 // A move is defined in the subject's own frame: an angle off the way it faces, a distance that gives the wanted size
 // in frame for this lens and aspect, a height. The frame follows a smoothed version of the subject's motion, so the
 // camera glides while the subject steps and turns. Pure: (sampler, ids, window) in, keyed poses out.
-import type { Key, Sampler, ShotSpec } from '../../../mars/viewer/engine/camera/shots.ts';
+import type { Key, Sampler, ShotSpec } from './shots.ts';
 
 type Vec3 = [number, number, number];
 const DEG = Math.PI / 180, TAU = 2 * Math.PI;

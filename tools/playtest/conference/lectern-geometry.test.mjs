@@ -6,14 +6,14 @@ import {fileURLToPath} from 'node:url';
 // three is the viewer's (tools/ has no package of its own), as the facing observer test below imports it
 import * as THREE from '../../../mars/viewer/node_modules/three/build/three.module.js';
 import {GLTFLoader} from '../../../mars/viewer/node_modules/three/examples/jsm/loaders/GLTFLoader.js';
-import {HumanViews,setHumanGround} from '../../../mars/viewer/app/engine-view/humans.ts';
-import {templateFromGltf} from '../../../mars/viewer/app/engine-view/people.ts';
-import {CHARACTER_WIRE,CHARACTER_CLIPS} from '../../../mars/viewer/app/engine-view/character-wire.ts';
+import {HumanViews,setHumanGround} from '../../../apps/web/src/people/humans.ts';
+import {templateFromGltf} from '../../../apps/web/src/people/people.ts';
+import {CHARACTER_WIRE,CHARACTER_CLIPS} from '../../../apps/web/src/people/character-wire.ts';
 import {hashKinds} from '../../entry/format.mjs';
 import {provenCases} from '../../entry/prove.mjs';
 import {chunkOf,TICK_US} from '../../../apps/web/src/v2-engine/takes.ts';
-import {TakePeople} from '../../../mars/viewer/app/engine-view/take-replay.ts';
-import {idPhase} from '../../../mars/viewer/app/engine-view/activity-poses.ts';
+import {TakePeople} from '../../../apps/web/src/replay/take-replay.ts';
+import {idPhase} from '../../../apps/web/src/people/activity-poses.ts';
 import {WorldIdleLife} from '../../../apps/web/src/WorldIdleLife.ts';
 import {conferenceRenderedFacing} from '../../proof/drivers/conference-native-page.mjs';
 
@@ -251,10 +251,10 @@ test('named point and immutable clap return clear wood on complete production sk
 test('facing observer calibrates actual production skin bases and sees applied idle attention before restore', async t => {
   const { readFile } = await import('node:fs/promises');
   const { GLTFLoader } = await import('../../../mars/viewer/node_modules/three/examples/jsm/loaders/GLTFLoader.js');
-  const { createRig, templateFromGltf } = await import('../../../mars/viewer/app/engine-view/people.ts');
-  const { mergeRigBody } = await import('../../../mars/viewer/app/engine-view/body-merge.ts');
-  const { applyHumanFinish } = await import('../../../mars/viewer/app/engine-view/content/details/human-presets/finish.ts');
-  const { CHARACTER_WIRE, CHARACTER_CLIPS } = await import('../../../mars/viewer/app/engine-view/character-wire.ts');
+  const { createRig, templateFromGltf } = await import('../../../apps/web/src/people/people.ts');
+  const { mergeRigBody } = await import('../../../apps/web/src/people/body-merge.ts');
+  const { applyHumanFinish } = await import('../../../apps/web/src/people/human-presets/finish.ts');
+  const { CHARACTER_WIRE, CHARACTER_CLIPS } = await import('../../../apps/web/src/people/character-wire.ts');
   const { WorldIdleLife } = await import('../../../apps/web/src/WorldIdleLife.ts');
   const { createHash } = await import('node:crypto');
   const dir = process.env.HUMAN_RIG_DIR ?? new URL('../../../mars/viewer/public/modular/environment/', import.meta.url).pathname;

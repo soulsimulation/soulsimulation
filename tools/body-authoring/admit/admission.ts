@@ -1,8 +1,8 @@
 // BODY-v1: dependency-free GLB admission. Pure; stores nothing before validation succeeds.
 import {createHash} from 'node:crypto';
 import {inflateSync} from 'node:zlib';
-import {bodyMotionProblem,type BodyMotion} from '../../../mars/viewer/engine/bodies/motion.ts';
-import {QUADRUPED_TORSO,isActionProfile,type ActionProfile} from '../../../mars/viewer/engine/bodies/action-profile.ts';
+import {bodyMotionProblem,type BodyMotion} from '../../../packages/protocol/src/body-motion.ts';
+import {QUADRUPED_TORSO,isActionProfile,type ActionProfile} from '../../../packages/protocol/src/action-profile.ts';
 /** quadruped-torso/1 support: the lower body stays inside the humanoid navigation disc (world/catalog.ts HUMAN_RADIUS). */
 export const QUADRUPED_FOOTPRINT_RADIUS=.28;
 /** quadruped-torso/1: the most distinct key times a standing clip (Idle, Standby_Loop, Dance_Loop) may have; each is measured. */

@@ -9,12 +9,12 @@ import { hearLeftOut, loudCopy, marked, ofDrawing, withLeft } from './src/v2-eng
 import { strikesOf } from './src/gen-mesh/struck.ts';
 import { kindDef } from './src/v2-engine/creator-kinds.ts';
 import { propOf } from './src/v2-engine/take-bodies.ts';
-import { readsAt } from '../../mars/viewer/app/engine-view/at-a-thing.ts';
+import { readsAt } from './src/people/at-a-thing.ts';
 import { rideFacts, turningParts } from './src/v2-engine/seat-turns.ts';
 import { slowestKind } from './src/v2-engine/things-then.ts';
 import { sidesOf } from './src/v2-engine/rally-turns.ts';
-import { sampleTake } from '../../mars/viewer/engine/take/replay.ts';
-import type { Take } from '../../mars/viewer/engine/take/types.ts';
+import { sampleTake } from './src/replay/take/replay.ts';
+import type { Take } from './src/replay/take/types.ts';
 import { WorldGames } from './src/WorldGames.ts';
 import { V2Bridge } from './src/v2-engine/bridge.ts';
 import { setKindEntries } from './src/v2-engine/kind-entries.ts';

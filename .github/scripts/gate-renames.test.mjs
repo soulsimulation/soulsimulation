@@ -16,7 +16,7 @@ test('fileStep names the suite a test file belongs to; other files are ignored',
   const cases = {
     'apps/web/src/x.test.tsx': 'V4-web', 'apps/web/test/y.test.ts': 'V4-web',
     'packages/kernel/src/k.test.ts': 'V3-packages', 'packages/world-compiler/src/core-kit/c.test.ts': 'V3-packages', 'packages/world-compiler/src/core-kit/families/f.test.ts': 'V3-packages',
-    'mars/viewer/engine/test/m.test.ts': 'V3-mars-engine', 'tools/client-eval/c.test.mjs': 'V3-client-cli', 'tools/client-eval/live/c.test.mjs': 'V3-client-cli',
+    'apps/web/src/people/m.test.ts': 'V3-mars-engine', 'mars/viewer/engine/test/m.test.ts': 'V3-mars-engine', 'tools/client-eval/c.test.mjs': 'V3-client-cli', 'tools/client-eval/live/c.test.mjs': 'V3-client-cli',
     'tools/world-launcher/soul/s.test.mjs': 'V3-client-cli',
     'tools/world-launcher/l.test.mjs': 'V3-launcher-unit', 'tools/test-harness/h.test.mjs': 'V3-harness',
     'v2/tools/walk-gate/walk-gate.test.mjs': 'V3-walk', 'tools/test-harness/bundle-budget/budget.test.mjs': 'V3-bundle',

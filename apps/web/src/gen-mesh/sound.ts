@@ -25,7 +25,7 @@ import {FluteAudio} from './flute-audio.ts';
 import {audioSettings,setAudioSettings,subscribeAudioSettings} from '../audio-settings.ts';
 import { musicHeard } from '../further-back.ts';
 import { kettleHeat, type WorldModel } from '@souls/world-compiler';
-import { accompanistOf, crackle, drumHits, PIANO_FADE, PIECE_COUNT, pianoEndAt, pianoNotes, pianoReadyAt, pieceNotes, recordNotes, sungNotes, type Accompanist } from '../../../../mars/viewer/app/engine-view/piano-score.ts';
+import { accompanistOf, crackle, drumHits, PIANO_FADE, PIECE_COUNT, pianoEndAt, pianoNotes, pianoReadyAt, pieceNotes, recordNotes, sungNotes, type Accompanist } from '../people/piano-score.ts';
 import { RADIO_STATIONS, stationEvents, TUNE, type RadioEvent } from './radio-stations.ts';
 import { makeSinger, micChain, type Singer } from './voice.ts';
 import { pickTune, tuneNotes, type Tune } from '../../../../packages/form-rules/src/looks.ts';

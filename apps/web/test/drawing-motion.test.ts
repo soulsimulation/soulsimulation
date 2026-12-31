@@ -1,7 +1,7 @@
 import './browser-url-fixture.ts';
 import test from 'node:test';import assert from 'node:assert/strict';import * as THREE from 'three';
-import {DECORATIVE_MOTION,DecorativeMotion,decorationAt,nextFerrisAngle,FERRIS_HUB} from '../../../mars/viewer/app/engine-view/content/assets/decorative-motion.ts';
-import {Builder,Materials} from '../../../mars/viewer/app/engine-view/content/assets/eden-regions/kit.ts';
+import {DECORATIVE_MOTION,DecorativeMotion,decorationAt,nextFerrisAngle,FERRIS_HUB} from '../src/light/decorative-motion.ts';
+import {Builder,Materials} from '../src/drawing/eden-regions-kit.ts';
 import {DRIFTERS,landingDrifterAt,Balloons} from '../src/atmosphere/balloons.ts';
 test('daytime-only Ferris rotates continuously; cabins remain upright; sea boats move gently and moorings do not drift',()=>{
  const angle=nextFerrisAngle(0,.1,true);assert.ok(angle>0);assert.equal(nextFerrisAngle(angle,1,false),angle);assert.equal(nextFerrisAngle(angle,1,true,true),angle);

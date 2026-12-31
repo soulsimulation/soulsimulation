@@ -6,7 +6,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-import { HumanViews, keysReady, type SampledHuman } from '../../../mars/viewer/app/engine-view/humans.ts';
+import { HumanViews, keysReady, type SampledHuman } from '../src/people/humans.ts';
 import { HumanoidKit } from '../src/humanoid/compose.ts';
 import { HUMANOID_PARAMS } from '../src/humanoid/look.ts';
 

@@ -7,8 +7,8 @@ import {MeshoptDecoder} from 'three/addons/libs/meshopt_decoder.module.js';
 import {WorldModel,type Entity} from '@souls/world-compiler';
 import {mergeStatic} from './gen-mesh/static-merge.ts';
 import {WorldEntityStairs,loadedStairGeometry,stairNativeDef,pendingStairDiff} from './WorldEntityStairs.ts';
-import {stairGeometryDigest,type MeshStairProfile} from '../../../mars/viewer/app/engine-view/stair-mesh-profile.ts';
-import manifest from '../../../mars/viewer/app/engine-view/stair-mesh-profiles.json' with {type:'json'};
+import {stairGeometryDigest,type MeshStairProfile} from './ground/stair-mesh-profile.ts';
+import manifest from './ground/stair-mesh-profiles.json' with {type:'json'};
 // The old engine's assetIdFor for this def, recorded once (#6404): the page's stair id must equal the engine's asset id.
 import recordedAssetId from './fixtures/stair-asset-id.json' with {type:'json'};
 const root=new URL('../../../',import.meta.url),profiles=manifest.profiles as MeshStairProfile[];

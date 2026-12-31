@@ -8,8 +8,8 @@ import { V2Bridge } from './bridge.ts';
 import { setKindEntries } from './kind-entries.ts';
 import { entityWithLook, defaultLookOf, seededLooksReady } from './take-bodies.ts';
 import { REACH, REACH_HOLD, REACH_IN, REACH_OUT } from './take-gestures.ts';
-import { sampleTake } from '../../../../mars/viewer/engine/take/replay.ts';
-import type { Take } from '../../../../mars/viewer/engine/take/types.ts';
+import { sampleTake } from '../replay/take/replay.ts';
+import type { Take } from '../replay/take/types.ts';
 await seededLooksReady();
 
 const Q = 2 ** 30, T0 = 1_000_000_000_000, HALF = Math.round(Math.SQRT1_2 * Q), E = entityWithLook('v2_b_7', defaultLookOf('b.7'));

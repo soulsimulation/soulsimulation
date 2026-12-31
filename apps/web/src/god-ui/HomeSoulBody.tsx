@@ -4,7 +4,7 @@
 import { useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-import { createRig } from '../../../../mars/viewer/app/engine-view/people.ts';
+import { createRig } from '../people/people.ts';
 import { humanoidKit } from '../humanoid/compose.ts';
 import { lookBody, seedOf } from '../humanoid/look.ts';
 import { appearanceFromSeed } from '../humanoid/look-seeded.ts';

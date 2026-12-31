@@ -1,5 +1,5 @@
 //! Raising a lying part about its foot until it stands, and laying it down again (#5067): the rule of the scripted
-//! build (`mars/viewer/engine/construction/raise.ts`, `lying.ts`), in whole numbers.
+//! build (`engine/construction/raise.ts`, `lying.ts`), in whole numbers.
 //!
 //! - **The part.** Its entry names a `foot` point at its origin and how many raise it (`state.raise_crew`, [`Spec`]).
 //!   Lying, its length (its own y) is flat on the ground; its foot is the pivot and its base line (its own x, through

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import * as THREE from 'three';
-import { fitNearPlane, setDepthFitCut, setDepthFitView } from '../../../mars/viewer/lib/depth-fit.ts';
+import { fitNearPlane, setDepthFitCut, setDepthFitView } from './drawing/depth-fit.ts';
 import { skyDepth, viewPast } from './atmosphere/sky-depth.ts';
 
 /** Where the picture of a camera at height `y` begins; `known`: what the page tells of it. */

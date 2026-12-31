@@ -4,9 +4,9 @@ import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import { sampleTake } from '../../../../mars/viewer/engine/take/replay.ts';
-import type { Take } from '../../../../mars/viewer/engine/take/types.ts';
-import { leverHands, swungLevers } from '../../../../mars/viewer/app/engine-view/levers.ts';
+import { sampleTake } from '../replay/take/replay.ts';
+import type { Take } from '../replay/take/types.ts';
+import { leverHands, swungLevers } from '../people/levers.ts';
 // @ts-expect-error the look gate is plain JS.
 import { shapeInMetres } from '../../../../tools/entry/look.mjs';
 import { buildKit, parseKitArgs } from '../gen-mesh/kit.mesh.ts';
@@ -15,7 +15,7 @@ import { roll } from '../gen-mesh/rolling.ts';
 import transport from '../../../../packages/world-compiler/src/core-kit/transport.json' with { type: 'json' };
 import { V2Bridge, type CourseAt } from './bridge.ts';
 import { coursePlaces, goesAt } from './course-samples.ts';
-import { steeringHands } from '../../../../mars/viewer/app/engine-view/recorded-games.ts';
+import { steeringHands } from '../things/recorded-games.ts';
 import { bodySlotsOf, defaultLookOf, entityWithLook } from './take-bodies.ts';
 import { DT, TICK_US } from './takes.ts';
 

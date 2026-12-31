@@ -3,8 +3,8 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import * as THREE from 'three';
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
-import {HumanViews} from '../../../mars/viewer/app/engine-view/humans.ts';
-import {templateFromGltf} from '../../../mars/viewer/app/engine-view/people.ts';
+import {HumanViews} from '../src/people/humans.ts';
+import {templateFromGltf} from '../src/people/people.ts';
 
 test('uploaded node names cannot replace another actor root used for avatars or Eyes hiding',async()=>{
  // Real canonical mesh/skin/clips, with textures removed only for this CPU geometry proof.

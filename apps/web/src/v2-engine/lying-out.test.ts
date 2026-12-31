@@ -3,7 +3,7 @@
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { overAnEdge } from '../../../../mars/viewer/app/engine-view/seat-transition.ts';
+import { overAnEdge } from '../people/seat-transition.ts';
 import { V2Bridge } from './bridge.ts';
 
 const Q = 2 ** 30, T0 = 1_000_000_000_000, PART = 500_000, us = (s: number) => T0 + Math.round(s * 1e6);

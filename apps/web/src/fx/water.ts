@@ -7,7 +7,7 @@
 // All curtains and sprays share one material; geometry is built once per kit prototype (kit.mesh.ts caches it).
 import * as THREE from 'three';
 import { RIPPLE } from '../atmosphere/motion.ts';
-import { FOG_FRAGMENT, FOG_PARS_FRAGMENT, FOG_PARS_VERTEX, FOG_VERTEX, withSceneFog } from '../../../../mars/viewer/app/engine-view/content/environment/scene-fog.ts';
+import { FOG_FRAGMENT, FOG_PARS_FRAGMENT, FOG_PARS_VERTEX, FOG_VERTEX, withSceneFog } from '../light/scene-fog.ts';
 
 const KEY = 'eden-w2-water-v1';
 const ripples = new WeakMap<THREE.Material, THREE.Material>();

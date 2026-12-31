@@ -8,8 +8,8 @@ import * as THREE from 'three';
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
 import {publishedGroundSampler} from './WorldPublishedGround.ts';
 import type {SceneInfo} from './WorldGeometry.ts';
-import {HumanViews,setHumanGround,type SampledHuman} from '../../../mars/viewer/app/engine-view/humans.ts';
-import {templateFromGltf} from '../../../mars/viewer/app/engine-view/people.ts';
+import {HumanViews,setHumanGround,type SampledHuman} from './people/humans.ts';
+import {templateFromGltf} from './people/people.ts';
 
 async function template(){
   const loader=new GLTFLoader();

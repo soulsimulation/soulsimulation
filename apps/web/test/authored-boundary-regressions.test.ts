@@ -1,5 +1,5 @@
 import test from 'node:test';import assert from 'node:assert/strict';
-import {authoredBoundarySweepFraction,type AuthoredBoundaryBox} from '../../../mars/viewer/lib/authored-boundaries.ts';
+import {authoredBoundarySweepFraction,type AuthoredBoundaryBox} from '../src/camera/authored-boundaries.ts';
 const box:AuthoredBoundaryBox={id:'box',buildingId:'building',kind:'wall',c:[0,0,0],half:[1,1,1],yaw:0};
 test('inside escape follows the nearest actual exit face, including a rotated prism',()=>{
  assert.equal(authoredBoundarySweepFraction([box],[.5,0,0],[.6,0,-5],0),0,'positive X drift cannot permit first exit at -Z');

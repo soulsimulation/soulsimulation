@@ -7,7 +7,7 @@ import { join } from 'node:path';
 
 test('a relief that bends the normal by its slope keeps the plain normal where there is no slope', () => {
   const root = fileURLToPath(new URL('../../../', import.meta.url)), found: string[] = [];
-  for (const dir of ['apps/web/src', 'mars/viewer/app']) for (const file of readdirSync(join(root, dir), { recursive: true, encoding: 'utf8' })) {
+  for (const dir of ['apps/web/src']) for (const file of readdirSync(join(root, dir), { recursive: true, encoding: 'utf8' })) {
     if (!/(?<!\.test)\.tsx?$/.test(file) || /node_modules/.test(file)) continue;
     const text = readFileSync(join(root, dir, file), 'utf8').replace(/\s+/g, '');
     if (!text.includes('abs(det)*normal')) continue;

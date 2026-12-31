@@ -2,8 +2,8 @@
 // Model time: `performance.now` is the test's.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { sampleTake } from '../../../../mars/viewer/engine/take/replay.ts';
-import type { Take } from '../../../../mars/viewer/engine/take/types.ts';
+import { sampleTake } from '../replay/take/replay.ts';
+import type { Take } from '../replay/take/types.ts';
 import { FurtherBack } from '../further-back.ts';
 import { LiveClock } from '../live-clock.ts';
 import { pictureLag, stepLive } from '../live-target.ts';

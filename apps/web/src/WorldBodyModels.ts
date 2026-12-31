@@ -1,15 +1,15 @@
 import type {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
-import type {SampledEntity} from '../../../mars/viewer/engine/take/replay.ts';
-import type {Template} from '../../../mars/viewer/app/engine-view/people.ts';
-import {recordedBody,admittedBodyUrl} from '../../../mars/viewer/app/engine-view/recorded-body.ts';
+import type {SampledEntity} from './replay/take/replay.ts';
+import type {Template} from './people/people.ts';
+import {recordedBody,admittedBodyUrl} from './replay/recorded-body.ts';
 import {worldPath} from './world-path.ts';
 import {loadAlone} from './quietly.ts';
-import {validateBodyRig} from '../../../mars/viewer/app/engine-view/body-rig.ts';
+import {validateBodyRig} from './people/body-rig.ts';
 import {LOOK_MODEL} from './humanoid/look.ts';
-import {firstRigs,type RigViewer} from '../../../mars/viewer/app/engine-view/rig-order.ts';
-import {withRetry,type RetryOptions} from '../../../mars/viewer/lib/retry.ts';
+import {firstRigs,type RigViewer} from './people/rig-order.ts';
+import {withRetry,type RetryOptions} from './drawing/retry.ts';
 // P1 phones: the template builders (people.ts, humanoid/compose.ts) load with the first body that needs one, not on arrival
-const people=()=>import('../../../mars/viewer/app/engine-view/people.ts'),compose=()=>import('./humanoid/compose.ts');
+const people=()=>import('./people/people.ts'),compose=()=>import('./humanoid/compose.ts');
 /** Looks composed at once while a viewer is set. Each takes several turns of the page's one queue: with 200 at once all
  *  of them were done together, 40 s after the arrival, the followed Soul's too (#8116). */
 export const LOOKS_AT_ONCE=16;

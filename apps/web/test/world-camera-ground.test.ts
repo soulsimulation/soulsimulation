@@ -3,7 +3,7 @@ import {test} from 'node:test';
 import * as THREE from 'three';
 import {CameraGroundClamp,CAMERA_GROUND_MARGIN,cameraGroundSampler,clearShotEye} from '../src/WorldCameraGround.ts';
 import type {SceneInfo} from '../src/WorldGeometry.ts';
-import {Builder,Materials} from '../../../mars/viewer/app/engine-view/content/assets/eden-regions/kit.ts';
+import {Builder,Materials} from '../src/drawing/eden-regions-kit.ts';
 
 const plane=(w:number,d:number,y:number,name='ground')=>{const m=new THREE.Mesh(new THREE.PlaneGeometry(w,d).rotateX(-Math.PI/2),new THREE.MeshBasicMaterial());m.position.y=y;m.name=name;return m;};
 function world(){

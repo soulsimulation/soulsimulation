@@ -11,7 +11,7 @@ import { bindMotionModel } from '../motion.ts';
 import { apiPath } from '../../world-path.ts';
 import { artOf, brokenLinkLines, coverWhenReady, imageBroken, imageFailed, imageLoaded, videoTexture, whenImageFails } from '../art-media.ts';
 import { CHECKERS_CELL, checkersBoard, checkersSquare, frameMediaKind, gameSquare, gameStatus, notebookLine, NOTEBOOK_LINES_MAX, privateThing, pinSlot, signupSlot, signupPageStart, pollSlot, pollOptions, posterSlot, posterList, posterPaper, wantedSlot, wantedList, POSTER_W, POSTER_H, type WantedRec } from '@souls/world-compiler';
-import { posterMesh, posterAgeDays } from '../../../../../mars/viewer/app/engine-view/poster-sheet.ts';
+import { posterMesh, posterAgeDays } from '../../things/poster-sheet.ts';
 import { drawSlide, faceGone, faceShows, slideOf, wordsOf, type Slide } from './slide.ts';
 import { pictureUrl } from './slide-pictures.ts';
 import { drawWork } from './work.ts';

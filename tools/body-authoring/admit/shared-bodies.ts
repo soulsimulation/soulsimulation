@@ -3,7 +3,7 @@ import {admitBodyGLB,bindBodyDefinition} from './admission.ts';
 import {validateUpload,BODY_UPLOAD_POLICY} from './validate.ts';
 import {PIP_ASSET,pipBytes} from './pip.ts';
 import {coreAsset} from './core-revisions.ts';
-import {QUADRUPED_TORSO} from '../../../mars/viewer/engine/bodies/action-profile.ts';
+import {QUADRUPED_TORSO} from '../../../packages/protocol/src/action-profile.ts';
 import {GHOST_MANIFEST} from '../ghost/author.mjs';
 
 // Immutable authored v1 shared examples (#722), built like Pip: lazily from their checked-in agent-local authoring

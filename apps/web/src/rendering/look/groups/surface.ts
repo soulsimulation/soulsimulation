@@ -21,7 +21,7 @@ export const surface = {
   maps: [] as readonly SubjectMaps[],
 };
 
-/** What a floating body's view says it draws (mars/viewer/app/engine-view/floaters.ts). */
+/** What a floating body's view says it draws (apps/web/src/people/floaters.ts). */
 function bodyOf(object: THREE.Object3D | null): string | null {
   for (let o = object; o; o = o.parent) if (typeof o.userData.bodyModel === 'string') return `body:${o.userData.bodyModel}`;
   return null;

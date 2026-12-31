@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import {turn, UP} from '../../../mars/viewer/app/engine-view/rig.ts';
+import {turn, UP} from './people/rig.ts';
 /** #9194: a Soul that walks past somebody closer than their two bodies are wide turns its shoulder: the narrow side of its
  *  upper body goes toward the nearest one, and its arms come in. A light brush gives a light turn, the closest squeeze the
  *  whole one. Read from the drawn places and the bodies' sizes alone: the world's own mark of a squeeze (its walk's

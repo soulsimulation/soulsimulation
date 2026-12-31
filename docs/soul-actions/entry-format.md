@@ -2015,7 +2015,7 @@ The page draws a move from its drawing file, `content/draws/<move>.json` ([#6486
 page data beside the catalog, read by no engine, so it changes without a new move hash or a world upgrade. It is one of
 
 - `{"pose": "<id>", "whole_body": bool, "loop": bool, "seated_ok": bool, "pair": bool}`: a pose the page already has,
-  by its id (`POSE_IDS` in `mars/viewer/app/engine-view/activity-poses.ts`);
+  by its id (`POSE_IDS` in `apps/web/src/people/activity-poses.ts`);
 - `{"keys": [{"at_permille": n, "hands": [[x, y, z], [x, y, z]] | null, "lean_mrad": n, "look_mrad": n, "hop_mm": n}], "loop": bool, "whole_body": bool}`:
   a new pose as data. Each key is at a thousandth of the move's own length (its phases, a held last one left out);
   each hand's goal is from its shoulder (forward, outward, up) in whole millimetres, or `null` to leave that arm to the
@@ -2117,7 +2117,7 @@ no new move file, no page build. `moves` is a table of 1 to 16, by name. Each is
 
 `node tools/entry/own-moves.mjs <entry.json>` makes the same check in the same words, and `format.mjs` runs it on every
 entry; both and the world are tested against `packages/form-rules/cases/words/own-moves.json`. The page checks the
-numbers again before it draws (`mars/viewer/app/engine-view/own-drawings.ts`).
+numbers again before it draws (`apps/web/src/things/own-drawings.ts`).
 
 **Only a kind defined in a world brings movements.** A kind of `content/kinds` or `content/activities` does not: the world
 reads no `moves` there and would leave the whole kind out. `tools/entry/own-moves.test.mjs` refuses one that has them. Such

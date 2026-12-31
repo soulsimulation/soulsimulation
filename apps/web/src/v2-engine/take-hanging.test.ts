@@ -4,10 +4,10 @@ import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import { sampleTake } from '../../../../mars/viewer/engine/take/replay.ts';
-import type { Take } from '../../../../mars/viewer/engine/take/types.ts';
-import { Hanging, STAYS, SWUNG, hangAngle, hangBeat } from '../../../../mars/viewer/app/engine-view/hanging.ts';
-import { steeringHands } from '../../../../mars/viewer/app/engine-view/recorded-games.ts';
+import { sampleTake } from '../replay/take/replay.ts';
+import type { Take } from '../replay/take/types.ts';
+import { Hanging, STAYS, SWUNG, hangAngle, hangBeat } from '../people/hanging.ts';
+import { steeringHands } from '../things/recorded-games.ts';
 // @ts-expect-error the look gate is plain JS.
 import { shapeInMetres } from '../../../../tools/entry/look.mjs';
 import { WorldEntityLayer } from '../WorldEntityLayer.ts';

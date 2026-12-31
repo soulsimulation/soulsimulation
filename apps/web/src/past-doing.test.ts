@@ -1,8 +1,8 @@
 // #10147: a Soul with its hands on a load says so on its card and label, now and in a look back, in the client's words (soul#593).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { sampleTake } from '../../../mars/viewer/engine/take/replay.ts';
-import type { Take } from '../../../mars/viewer/engine/take/types.ts';
+import { sampleTake } from './replay/take/replay.ts';
+import type { Take } from './replay/take/types.ts';
 import { pastDoing, pastDoingAt } from './past-doing.ts';
 import { doingText } from './place-names.ts';
 import { BEHIND_US, V2Bridge } from './v2-engine/bridge.ts';

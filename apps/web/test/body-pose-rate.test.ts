@@ -6,11 +6,11 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-import { TakePeople } from '../../../mars/viewer/app/engine-view/take-replay.ts';
-import { templateFromGltf } from '../../../mars/viewer/app/engine-view/people.ts';
-import { CHARACTER_WIRE } from '../../../mars/viewer/app/engine-view/character-wire.ts';
-import { PersonRecording } from '../../../mars/viewer/app/engine-view/test-recording.ts';
-import type { HumanViewer } from '../../../mars/viewer/app/engine-view/humans.ts';
+import { TakePeople } from '../src/replay/take-replay.ts';
+import { templateFromGltf } from '../src/people/people.ts';
+import { CHARACTER_WIRE } from '../src/people/character-wire.ts';
+import { PersonRecording } from '../src/replay/test-recording.ts';
+import type { HumanViewer } from '../src/people/humans.ts';
 
 const DT = .05, ID = 'pan_into_view';
 async function glb(file: string) { const s = readFileSync(new URL('../../../mars/viewer/public/modular/environment/' + file, import.meta.url)), n = s.readUInt32LE(12), j = JSON.parse(s.subarray(20, 20 + n).toString()), bin = s.subarray(20 + n); j.materials = j.materials?.map(() => ({ pbrMetallicRoughness: { baseColorFactor: [.5, .5, .5, 1] } })); delete j.textures; delete j.images; delete j.samplers; let b = Buffer.from(JSON.stringify(j)); b = Buffer.concat([b, Buffer.alloc((4 - b.length % 4) % 4, 32)]); const h = Buffer.from(s.subarray(0, 20)); h.writeUInt32LE(20 + b.length + bin.length, 8); h.writeUInt32LE(b.length, 12); const out = Buffer.concat([h, b, bin]); return new GLTFLoader().parseAsync(out.buffer.slice(out.byteOffset, out.byteOffset + out.byteLength), ''); }

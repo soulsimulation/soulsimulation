@@ -5,7 +5,7 @@ import {resolve,dirname} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {readFileSync,writeFileSync} from 'node:fs';
 import {createHash} from 'node:crypto';
-import {extractStairSupports,stairGeometryDigest} from '../../mars/viewer/app/engine-view/stair-mesh-profile.ts';
+import {extractStairSupports,stairGeometryDigest} from '../../apps/web/src/ground/stair-mesh-profile.ts';
 const root=resolve(dirname(fileURLToPath(import.meta.url)),'../..'),req=createRequire(resolve(root,'package.json'));
 const {NodeIO}=req('@gltf-transform/core'),req2=createRequire(req.resolve('@gltf-transform/functions')),{ALL_EXTENSIONS}=req2('@gltf-transform/extensions');
 const {MeshoptDecoder}=await import(resolve(root,'apps/web/node_modules/meshoptimizer/index.js'));await MeshoptDecoder.ready;
@@ -32,6 +32,6 @@ for(const asset of wanted){
   profiles.push({asset,representation:representation.sha,geometry:stairGeometryDigest(canonical),extent,fitAxis:extent.indexOf(Math.max(...extent)),...contact,source:{mesh:representation.path,footprint:footprintPath,footprintHash:meta.footprint,link:link.id,bottomSupport:'native-lower-terrain'}});
  }
 }
-const path=resolve(root,'mars/viewer/app/engine-view/stair-mesh-profiles.json'),text=JSON.stringify({contract:'mesh-stair-contacts/1',quantum:.001,profiles},null,2)+'\n';
+const path=resolve(root,'apps/web/src/ground/stair-mesh-profiles.json'),text=JSON.stringify({contract:'mesh-stair-contacts/1',quantum:.001,profiles},null,2)+'\n';
 if(process.argv.includes('--check')){if(readFileSync(path,'utf8')!==text)throw Error('stair profiles stale');}else writeFileSync(path,text);
 console.log(JSON.stringify({profiles:profiles.map(p=>({asset:p.asset,representation:p.representation,treads:p.treads.length,heights:p.treads.map(t=>t.y),geometry:p.geometry}))}));

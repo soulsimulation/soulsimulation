@@ -4,8 +4,8 @@ import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { MotionInstancer, NEVER_DRAWN, motionInstanceable } from './MotionInstancer.ts';
 import { comesNew, takesPlace, unseen } from './rendering/newly-come.ts';
-import { FixtureViews } from '../../../mars/viewer/app/engine-view/fixtures.ts';
-import type { Entity } from '../../../mars/viewer/engine/world/types.ts';
+import { FixtureViews } from './things/fixtures.ts';
+import type { Entity } from './things/catalog/types.ts';
 
 function duck(geo: THREE.BufferGeometry, mat: THREE.Material, at: number) {
   const g = new THREE.Group(); g.position.set(at, 0, 0);

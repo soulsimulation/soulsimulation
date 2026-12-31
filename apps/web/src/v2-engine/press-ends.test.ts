@@ -8,10 +8,10 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { V2Bridge } from './bridge.ts';
 import { TURN_RATE } from './takes.ts';
-import { sampleTake } from '../../../../mars/viewer/engine/take/replay.ts';
-import type { Take } from '../../../../mars/viewer/engine/take/types.ts';
-import { HumanViews, setHumanGround, type SampledHuman } from '../../../../mars/viewer/app/engine-view/humans.ts';
-import { TakePeople } from '../../../../mars/viewer/app/engine-view/take-replay.ts';
+import { sampleTake } from '../replay/take/replay.ts';
+import type { Take } from '../replay/take/types.ts';
+import { HumanViews, setHumanGround, type SampledHuman } from '../people/humans.ts';
+import { TakePeople } from '../replay/take-replay.ts';
 import { HumanoidKit } from '../humanoid/compose.ts';
 
 const Q = 2 ** 30, T0 = 1_000_000_000_000, PART = 500_000, rot = [Q, 0, 0, 0] as const, FIRST = 3, EVERY = 0.7;

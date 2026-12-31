@@ -1,5 +1,5 @@
-import {DECORATIVE_MOTION,nextFerrisAngle} from '../../../mars/viewer/app/engine-view/content/assets/decorative-motion.ts';
-import {EDEN_WATER_DAYLIGHT} from '../../../mars/viewer/app/engine-view/content/environment/eden-water-readability/daylight.ts';
+import {DECORATIVE_MOTION,nextFerrisAngle} from './light/decorative-motion.ts';
+import {EDEN_WATER_DAYLIGHT} from './light/eden-water-readability/daylight.ts';
 import {visualWindStrength} from './atmosphere/visual-transitions.ts';
 import {twilightColour} from './atmosphere/twilight.ts';
 import * as THREE from 'three';
@@ -24,7 +24,7 @@ import {Halos,type HaloSource} from './atmosphere/halos.ts';
 import {registerFx} from './fx/debug.ts';
 import {Lighthouse} from './atmosphere/lighthouse.ts';
 import {FogBanks} from './atmosphere/fogbanks.ts';
-import {SURF} from '../../../mars/viewer/app/engine-view/content/assets/eden-regions/coast-surf.ts';
+import {SURF} from './light/coast-surf.ts';
 import {skyBodies,type SkyBodies} from './atmosphere/astro.ts';
 import {setGrade,clearGrade} from './atmosphere/grade.ts';
 import {inLongView} from './atmosphere/sky-depth.ts';

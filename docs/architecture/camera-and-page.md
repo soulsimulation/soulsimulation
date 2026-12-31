@@ -68,7 +68,7 @@ adapter turns the engine's public stream into that frame's input.
 4. **Takes.** `apps/web/src/v2-engine/takes.ts` (`chunkOf`) turns those samples into one-second `mars-take/4`
    chunks, the format the renderer and the camera read. Each tick carries the body's position, heading (from its motion),
    its activity (walk, idle, sit, lie or a gesture), its speed, seat height and what it holds: the world's own record of
-   the thing, its place and turn in the hand (`mars/viewer/app/engine-view/held-entry.ts`), so it is drawn as itself.
+   the thing, its place and turn in the hand (`apps/web/src/people/held-entry.ts`), so it is drawn as itself.
    `propOf` (`take-bodies.ts`) only names the pose for it. A held book's `read` form selects the two-hand reading pose
    until its run ends.
    A chunk is built only once the world is past its end, so a body is never pushed past its newest sample.
@@ -78,7 +78,7 @@ adapter turns the engine's public stream into that frame's input.
    A body in its slot rides with it, standing, activity `ride` (hands on the rim), which Broadcast scores as riding.
    What the page adds to a pose of its own is listed under [Stand-ins](people.md#stand-ins).
 5. **The frame.** `LiveWorld.tsx` reads the chunks (`liveChunks`) and samples them at the depicted
-   tick (`sampleTake` in `mars/viewer/engine/take/replay.ts`). It keeps the result as
+   tick (`sampleTake` in `apps/web/src/replay/take/replay.ts`). It keeps the result as
    `shown.current.entities`: a position `p` and heading `yaw` for each take entity.
 6. **The camera.** For each Soul, `LiveWorld.tsx` looks up its entity in that frame (`at.entities[soul.entityId]?.p`).
    For the Soul being followed, that position is the focus. Follow's planner reads it, and the
