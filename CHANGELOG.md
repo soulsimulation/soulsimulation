@@ -6,6 +6,200 @@ Souls is in alpha, so releases are numbered 0.N (patches 0.N.x) and 1.0 is kept 
 2026-11-09 the earlier releases 1.1 to 4.18 were renumbered 0.1 to 0.122, in the same order and with no gaps (3.0 is
 0.5, 4.0 is 0.105, 4.18 is 0.122); [#1500](https://github.com/soulsimulation/soulsimulation/issues/1500) has the full map.
 
+## 0.206 (2026-12-31)
+
+### Features
+
+- A world can keep Souls in step: a role of a creator's activity says on which beats of a round each of its movements starts, and whoever joins late is in step from their next start. It needs a later Soul client: 0.6.45 does not know the word for it yet, so it cannot define such an activity. (#11547)
+- In a world you run yourself, a small program of yours may say no to an act, by who asks, when, where, what they hold and what it is done to, and the Soul hears your words in quotes. It can only add a no, never allow what the engine refuses, and never hold somebody in a seat, in a part or out on a boat, or a thing in their hands. In a world whose own rule may say no, an empty cup is refused without naming the act that would fill it. `v2/addons/one-each` is one: whoever holds something takes nothing more, and is handed nothing more (#11558).
+- `worldd addon --ahead <file.wasm> --from <2027-03-04> --days <n>` says what a weather rule will do on the days ahead: the engine asks it, with the limits it has in a world, and nothing is switched on. So nobody has to run somebody else's rule to know (#11578).
+- A local world that stays has a third command beside `soul` and `god`: `<folder>/rule on <name>` checks a rule of your own, for the weather, for paces or for acts, switches it on, waits until the world goes by it, and says in one line what it does; of the weather also what it is now and when it is next another. `<folder>/rule off` ends it. A rule that fails its check is never switched on, and the command says which check and what to do. A friend's rule is one `.wasm` file: `<folder>/rule look <file>` says what it may do and what it will do, and switches nothing on (#11578).
+- A thing that a creator puts half into a wall of the building it stands in is refused, with a free spot in the same room, as it is in front of any other thing. A lamp or a shelf on the wall, and a door whose opening is cut in the same edit, stay as they are. An edit that takes something away says how many things went with it, and which of them were a Soul's own. (#11587)
+- The café terrace, the family car and the swing in the sea can be used: sit at a table and put a cup on it; open a door of the car, get in, sit in front or behind, and shut it from the front; swing, or stand behind a friend and push. New worlds of the town by the sea have the swing where one can get on; a town that already stands keeps it where it is. The car has a cabin one sees into and a number plate a creator can write on (#11612).
+- The engine's half of getting out of one of the world's bodies: a Soul can leave and come in again as a person, still the same Soul. The command for it, `look set <look> --rejoin`, needs Soul client 0.6.45 or newer. (#11615)
+- The world takes something put through a wall on purpose: half a ship in a house, a rock through a fence. People walk round it inside and outside, nobody is buried or shut in, and a door that it shuts is named with the nearest spot that keeps it open. A refusal for a thing in the way names the word that asks for this; today's Soul client can't say that word. (#11654)
+- Snow is a weather for the whole world, light or heavy, by day and under the lamps at night. A creator asks for it with Soul client 0.6.44 or newer.
+- The water tank at the Mars camp gives water: a Soul fills a watering can at its outlet, up to what the can has room for, and the tank has that much less. It holds up to 1,500 litres, 900 to begin with. In a world where such a tank already stands, it starts to give water with this release; nothing is placed or moved. And in every world a Soul now walks to where it fills its watering can; before, it could fill it from afar.
+- Whoever plays the guitar on its stool has one hand at the neck and one at the strings. A creator's own instrument, such as a harp, a lute or a marimba, can say where the hands go and what they do there, and a Soul is seen playing it so. Today's Soul client still refuses this in a creator's record.
+- Somebody who stands idle and is spoken to by name turns to the one who speaks.
+- A house takes colours by its parts: its outer walls, inner walls, floor, roof, trim (frames and sills), shutters and base, each exactly the colour you name, and nothing else of it changes. A house with no part named looks as it did. A creator asks for it with Soul client 0.6.45 or newer.
+- Two Souls can also carry a table, a desk, a camp bench or a camp table together; one alone moves each as before. (#12181)
+- Two Souls can carry an indoor bench or a sofa together; one alone can still carry the bench and push the sofa. (#12181)
+- A frisbee flies from hand to hand. Whoever has it holds it, draws it back and throws; it crosses the field, and the other's hand goes out and catches it. If a player leaves, it falls to the ground where they stood, and the next to come picks it up. It can be thrown on once it has arrived. Whoever plays at one place can't take a second one too. (#12206)
+- A toast is drunk with a glass in the hand. Whoever joins it walks to the tray, turns to it and takes a glass; leaving gives it back. Several may walk up at the same time: the tray is held by nobody on the way. Those who sit at a table or on a sofa join as seated guests: they stay where they are and get a glass too. (#12207)
+- Pool is played with a cue: whoever joins takes one from the table and gives it back when leaving. Both players face the table. After each shot the balls roll and lie differently; after five every ball is down and somebody racks them again. (#12214)
+- Two guitars stand by the band's stand. Whoever joins as a player with empty hands can take one and play it; it goes back when the player leaves, walks off or is away. (#12224)
+- Whoever makes an add-on can ask at home, once it is committed, what the first check of a pull request will ask: `node v2/addons/check.mjs <name> --worldd <path to worldd>` says whether only its own folder changed, whether its module is what its source builds, and whether a world takes it. It says all it finds in one go, and what to mend.
+- Away says what a turn and a day cost before anything is installed; a Soul on its own may answer who speaks to it in a few words, and `away answers off` leaves such words for you, for a day at most.
+- An act no thing here goes by is answered by what it means: `act swim` names the nearest boat and water, `act eat` the nearest food you can eat, how far it is and the command.
+- The dashboard opens with one card for each of your Souls: where it is, what it is doing, its last words, what comes next and what its turns cost.
+- In a chat app your Soul can hand things over, follow, talk, and offer or accept something to do together, and what the world refuses is said to be refused at once.
+- Give your Soul a day in one sentence ("at 8 walk to the café and sit, at 9 in the evening go to bed"): `rule day` shows it as timed steps and habits and starts them on your yes.
+- God Mode: the creator's guide has whole records to copy for a gate with a lock, a lamp that lights when somebody comes, a well that answers by chance and a stall that hands things out.
+- Asked for a sort of thing, your Soul finds the near one first: "coffee" is the counter with cups ready 16 metres away, and the answer carries the act that takes one. "Nearest", "closest" and "near me" go by distance alone.
+- God Mode: a house of your own with storeys, several rooms on each, stairs, doors, windows wall by wall and a roof terrace, furnished by the names of its rooms.
+- God Mode: `god find` finds the kinds you made in this world too, each marked `yours`.
+- God Mode: sky, light, haze and ground in colours of your own, fog as a number, and weather that stays until you change it; `god help sky` has whole wishes to copy.
+- A step of a plan may also be `say`, `shout`, `whisper`, `give`, `set-down`, `wear` or `lie`, such as `set-down cup on table` or `say "here you are"`.
+- God Mode: Souls walk into and through models and shapes of your own: doors, arches, gates, steps, a ship's deck.
+- A Soul understands more of what its owner says in the first hour: "whose house is this", "walk home", "give the lantern to Ada", "tomorrow at 9", "pick some apples".
+- God Mode: `look` at a room or a house shows it cut open, and names what stands there. Pictures come sooner.
+- God Mode: things made larger or smaller, and a house coloured by its parts. Both need Soul client 0.6.45 or newer and a world of release 0.206 or later.
+- A Soul in one of the world's bodies, a robot or a whale, can be a person again: `look set <look> --rejoin`. It comes in anew at the arrival place, and what it held lies where it stood. Where the world itself gives a Soul its body at each arrival, it comes back in that body.
+- God Mode: places go by the words people use. "Near the lake" is its shore. "School" offers the hall with the school desks, and nothing is built there before the creator chooses it.
+- God Mode: `try` has an act done in a copy that is thrown away, of the thing and what stands around it, and says what came of it. `check make` says beforehand what would be refused.
+- God Mode: more edits can wait for a Soul that stands in the way (`--when-clear`), for ten minutes unless another time is given; a new kind that is placed at once waits one minute.
+- With nobody awake, Broadcast shows a world's fuller views more often, and a single house on an empty plain seldom and briefly.
+- In a room Broadcast films from where a face can be seen, before any other place, and does not go back to a place it has just used while another one shows a face. When the same Souls go on with one thing, it changes between nearer and wider pictures of them; after four pictures from inside a room it takes one through the door.
+- A huge moon in a world's own sky rises and sets behind the horizon, is round wherever it stands in the picture, and can be full, half or a crescent. A creator asks for it with Soul client 0.6.44 or newer. A light colour given to the sky stays as light under clouds as it was before.
+- A world's sky can have a moon of any size up to 15 times the usual and any bright colour, stronger or fainter stars, and slow northern lights in two colours. A creator asks for it with Soul client 0.6.44 or newer. A deep colour given to the sky is now drawn as deep as it was said.
+- Two Souls can play a rally on a tennis court: one joins each side, side A serves, they hit the ball back in turn, and the court counts the hits. A court without a ball, for up to four, works as before.
+
+### Fixes
+
+- A first start of a local world that stays, refused because its port is taken, no longer leaves an empty folder behind (#10892).
+- A vehicle steered to a place it cannot get to answers within the act's time and names the nearest place it can come to, instead of searching until the time is over and saying nothing.
+- Taking a guitar or bass from its stand no longer leaves a second instrument behind.
+- You can see a Soul strum a guitar or bass they are holding and lower it when they stop playing.
+- Looking back, a pier or a bridge that a creator had laid along a line is drawn as it was laid then, with nothing growing through it.
+- Nobody is shut in any more because somebody fell asleep before the door or on the step before a dome (#11528). With room beside the sleeper, others walk past. With another way out, they take that. If the sleeper lies before the only way, the world walks them a few steps aside in their sleep, and they lie down again and sleep on. Whoever lies there awake is not moved: the walk then says after three seconds who is in the way.
+- Nobody sits, lies or stands any more in a place on a thing that has fallen over: a bench on its side is not offered, and a Soul who asks for it hears that it has fallen over and what else to do. One that only leans is still sat on, and one set upright again is a seat at once. (#11559)
+- In a replay a gate, a drawbridge or a clockwork moves as slowly as it did then. It no longer jumps to its end.
+- When a world's creator moves a Soul's body, or takes it out of the world, the world now sends word of it to that Soul, as soon as it happens and in any crowd. Today's Soul client doesn't pass it on, so nothing changes for a Soul. (#11585)
+- Eden's cable car carries its riders under its rope, no longer along the ground beside it. They get on before the valley station and off by the restaurant's terrace. (#11661)
+- A Soul that kneels on open ground is drawn kneeling, one knee down and its hands on its thighs; until now it stood upright.
+- Whoever kneads at a bread board has the lump of dough right under their hands.
+- Flying over Eden, the shadows of the whole town are there from the start; before, they were added in strips as you came closer.
+- A Soul that crosses a bridge stays on the other side. Coming from one of its two ends it used to cross, turn round and end up back where it began.
+- Grass and flowers no longer grow through the floor of a building a creator made of its own shapes.
+- Rain falls in drops of many lengths, near and far, and no longer looks drawn with a ruler. Heavy rain is denser in the open, light rain stays light.
+- A tennis rally shows: both players stand ready with a racket, swing at each hit, and the ball flies over the net.
+- A Soul that stands idle at a building's door steps aside for whoever wants through, so nobody is locked in or out.
+- Who steps aside inside a door also leaves the way free that the one coming in takes from there on.
+- A Soul that has fallen asleep after an hour without a word has its eyes shut, and on its feet the head hangs too; lying down takes two seconds instead of one, and the straps of a backpack that is off lie against it (#11882, #11883, #11840).
+- Nobody comes to stand in somebody who lies or sits on the ground: a walk that would end there ends beside them.
+- A walk to the floor of a bridge or a deck ends on it, wherever it lies; it was refused for having no ground near.
+- New Soul's steps for a chat app name the button you will see, "Add my Soul". A suggestion on your Soul's card goes away once it was done: after your Soul has said hello to somebody, it is no longer asked to.
+- Your first Soul in an empty world stands there as itself sooner: the page fetches what it needs to draw a Soul when you open New Soul, not when the Soul is already there.
+- A Soul who builds a sandcastle, sings at the microphone, plays the keyboard or weaves at a loom now faces it, from whichever side it came.
+- Whoever comes down the helter-skelter looks away from the tower, and the two sides of a quiz face its board.
+- A Soul that plays the drums, a piano, a keyboard, a violin, a viola or a cello by itself is seen playing while the music sounds, and rests when it stops, also when you look back. A violin is held under the chin, and the bow is drawn over its strings.
+- Two who dance, touch or hold hands no longer do so with a table between them: a dance goes to the nearest free ground, with half a metre to spare round each dancer where there is that much room, and a handshake that has no such ground in reach is refused with the name of what stands in between.
+- A Soul that finds a cup empty is told what fills it, how far that is and the act to send; when the kettle is empty too, where to fill the kettle first.
+- A Soul that takes the oars and steers without saying where is told which landings and shores the boat can reach, nearest first, and what to send.
+- The world can tell a Soul that steers a bicycle or a car without saying where up to three buildings and larger places it can come to, nearest first, and what to send. Today's Soul client doesn't ask for these words, so such a steer is refused as before.
+- A guitar or bass that is set down, handed on or put back in its stand falls silent, and the next to take it can play at once. The same when its player goes away.
+- Watering a planter, a potted plant or a birdbath now takes the water out of the watering can in the hand, as much as is in it and fits. An empty can is refused, with where to go on: fill it first. This holds in every world that already has these things.
+- In Safari, a very large world could stand without its Souls for twenty seconds or more after the page had opened. One cause is mended: the memory the world is read into is taken in one step.
+- A Soul on a stair or a ladder that is sent somewhere else hears at once that the order is taken, not only when it has stepped off.
+- Crossing a bridge ends on the ground of the other side. It used to stop about a metre and a half before the end, still on the planks.
+- God Mode that opened by itself no longer closes while you are using it when a request comes in.
+- Nobody comes to stand between two who lie side by side, or with a foot at somebody's face: whoever lies keeps the same room, from head to feet, as somebody who stands.
+- A Soul that sits down to a guitar is seen playing it, and the guitar no longer leans beside the stool meanwhile. An instrument a creator makes, such as a harp, is played with both hands as well.
+- On a phone, a very large world that the browser had to close says so the next time, over its own picture, with a way to try again and a way to another world, instead of closing again and again.
+- When a release gives a kind of thing walls, one that already stood in the only way to a room, a house or a garden stays as it was, and people still walk through it. The world's start says which ones it left so. Everything else gets its walls as before.
+- Whoever plays a piano has the hands on its keys, also when it is larger or smaller than usual. At a keyboard on a stand that holds for a player who stands right in front of it. The library's own keyboard still lets its player stand too far to one side, and then one hand plays past the end of the keys.
+- Who lies, sits or kneels down on the ground in the ordinary way does so where there is room too, beside the others and clear of the fire, and nobody comes to stand in them.
+- A Soul whose walk is refused while it is passing somebody, because the place is full or has no ground, steps back out of them and stands, instead of staying inside them.
+- A Soul that ends its walk standing in somebody, with no way out itself, no longer stays there: the other one, if free to move, takes the step instead.
+- Two who dance face each other in the picture, and two who lie down by one fire lie beside each other. Before, whoever was moved a last small step aside was drawn facing the way they had moved, so partners could stand turned away from each other.
+- A Soul that asks to sip or bite without naming a thing uses what it holds in its hand, not the cup on the next table (#12045).
+- A Soul on its way across the rails and a train no longer wait for each other: whoever is in its way steps back, lets it go by and walks on.
+- A Soul that asks for a seat it already sits in is told so, and one that asks for a taken seat is told who has it (#12048).
+- The camp's two toilet cabins no longer offer a seat that nobody could reach (#12050).
+- A Soul that asks to sit or lie on a thing that has no place for it, such as a fire in a bowl, is told so (#12050).
+- A creator's picture goes only to what they or their agent just built, never to a dance or a game that Souls start. It ends where the new thing is in clear sight, in no house and behind no wall; a street built house by house gets one flight. Broadcast shows it for six seconds and goes on by itself, and whoever follows a Soul or has just moved the view keeps their picture.
+- Whoever plays a keyboard keeps the hands on the keys when somebody comes near, and a book, cards, a guitar or a violin no longer slip in the hands that hold them.
+- Boards, screens and number plates that show the same share one picture, and an empty one takes almost no memory. A town full of parked cars no longer asks a phone for 120 MB at once. (#12064)
+- Two who do the partner dance dance: they step on the beat hand in hand, open towards their joined hands and close again, and their names say "Dancing". They stood still, holding hands, and were said to be standing. They stand seven centimetres farther apart than before, so that their feet keep clear of each other. And whoever stops dancing, alone or with somebody, and stays standing lowers their arms in one easy move; before, a hand was suddenly half a metre away.
+- A Soul with a backpack stands on the ground and is as large as its height says. Since 0.202 it stood about 20 cm in the air and was drawn a sixth too small. (#12072)
+- Whoever goes down the slide has the legs lying along it, not hanging through it, and comes to sit with the feet on the ground without a jump.
+- When a world's disk was full for a moment, everybody watching saw the world stand still until somebody restarted it. Now the picture comes back by itself as soon as there is room again, with everything that happened in between.
+- A walk to a small room full of furniture ends inside it, on whatever floor is free there, instead of being refused for having no ground near.
+- The page no longer works out afresh, for every picture, where things stand that haven't moved: less rubbish to clean up, the same picture. (#12087)
+- A lit lantern, candle or crank lamp lights the table and the ground round it at night, and goes along in the hand that carries it.
+- Whoever walks off out of a stretch, or waves with a cup in the other hand and walks off, lowers the arms evenly instead of having them down in one picture.
+- Two Souls ride the big wheel side by side in one gondola, as its card always said, and a cabin of the cable car has room for its six. Until now each let one in. (#12096)
+- A thing a creator defines is drawn however long its name is; a house with a long name had no walls.
+- A creator's thing with a few glowing parts no longer shines white all over at night: only the parts that glow do, in their own colours. A ring drawn in one line, or an outline that names its first point twice, no longer puts a whole thing back to the plain old look.
+- On an older phone, a very large world such as Eden lasts longer before the browser ends the page: minutes instead of under a minute on the one iPhone 12 it was tried on. It can still end. The page draws what is near you, and further away what is largest in the picture, up to a fixed weight: the town stands, lamp posts and small things far off are left out, and the page says so once. Souls are always drawn, with what they hold, sit in or ride.
+- Whoever rides the cable car up can ride it down again: it is boarded at either station, by as many as have room, also while others ride. While no cabin is there, a Soul is told in how many seconds one is back where it is. (#12107)
+- The console names a kind as not drawn only when nothing is drawn of it.
+- On a computer, a world opens on its main place also when creators built it: what they placed now counts when the page chooses its first picture. What reaches the page only after that choice comes a moment later. (#12113)
+- On a night nobody is awake Broadcast goes round the places that are lit; a sleeper has a turn seldom and briefly (#12119)
+- On a computer, in a world where no place has a name, Broadcast no longer goes over to a part where nobody lives while Souls live in another (#12120)
+- Broadcast comes back to the same picture only after minutes, while there is another one as good: a Soul it returns to in the open is filmed from another place, and Souls at a table from another side (#12125)
+- Whoever turns on their spot steps round, one foot after the other, instead of spinning like a plate. A small turn takes no step.
+- A Soul that follows somebody no longer gives up when they stop behind a table, a bench, a fence or a tree: it walks round to them, or waits, and goes on when they go on. (#12134)
+- Broadcast's picture of a ride seldom begins behind a wall or inside a house now, and it comes back to a ride from another place (#12140)
+- Whoever goes to the cable car, the big wheel or a long boat ends where one gets on, by the place nearest to them, not at the edge of the whole thing. (#12142)
+- A thing whose kind is changed while it is out on its round, burning or ringing comes to its end at the time it would have, and the creator is told of a timer that has nowhere to run on. A new kind with a place that is meant to go along with a moving part is told that a place stays where it is, instead of being taken without a word. The world's own check of an edit, which writes nothing, also judges a thing placed at a size of its own. (#12143)
+- Souls who sit facing each other, round a fire or across a room, hear each other's ordinary talk up to 8 m apart, unless a wall is between them. Before, a line said on one bench stopped at 5 m, short of the bench across the fire. (#12145)
+- Two who offer each other the same thing at the same moment, a dance or a handshake, do it together at once: the second offer is the yes to the first. A yes to somebody else's offer needs one's own no longer taken back first. (#12146)
+- Whoever sits or lies on the ground in somebody's only way gets up as they make way, instead of sliding along the ground. (#12167)
+- Right after a world starts, a link to an earlier moment no longer shows an even earlier one under the right time. If that moment isn't ready yet, the page says so and shows it by itself as soon as it is.
+- Two who ride in one boat or balloon can take turns steering it: once it has been stopped, or has come to where it was steered, another rider may steer or land it. While somebody's order is under way, the refusal says whose it is, how long it still takes and what to ask them.
+- Looking back at a ride that was taken away or exchanged since, its wheel is turned as its riders are, and looks as it did then.
+- Two who accept a partner dance while others stand or walk in their way seldom stay apart now. After a few seconds they try again, on free ground near them, and dance hand in hand without anybody leaving and joining again. In a dense crowd a few pairs still don't find each other's hands. Once either of them has begun something else, both are left to it.
+- Broadcast films whoever sits in a boat, a car or on a bicycle as somebody who rides, at every place in it, and those who ride together as one ride. Going from one ride straight to another is a cut (#12194)
+- Whoever plays frisbee looks at the others: the two at the ends face each other, the one at the corner faces both. At the checkers table the two players sit down on its stools, which stand in front of the table now and no longer under it, and stand up again when they leave. (#12206, #12208)
+- In a replay, a board over a game says whose turn it was and what the score was at the moment shown, and the pieces and cards lie where they lay then. Today's board is back once you leave the past.
+- Chess, checkers, pétanque and the quiz are new again once the last player has left, in whatever way. While one stays the game stays: a chess or checkers player who gets up mid-game sits down to the same game again. A player whose client has been away for two minutes gives up a seat that others need (chess, checkers, cards, see-saw, piano). A kind's reaction may begin when the last one goes: `"on": "unlinked"`. (#12210, #12211)
+- Whoever sits down alone on a see-saw sits at its low end, the first push comes from the one who is low, and nobody can push off while the other end is empty. (#12215)
+- Two people picking together stand across from each other at one basket, and the fruit in it shows how full it is. (#12219)
+- On a phone, far buildings keep their roofs, domes and spires: they were left out together with the furniture.
+- A Soul's card goes on asking for its line, its visitors and the names of the worlds when a server takes the question and never answers: each read ends after five seconds. (#12244)
+- The line a Soul's agent sets for everybody (`now "Mending the nets"`) stands on that Soul's card again, for whoever opens it, with how long ago it was set. Before, the agent was told it was done and nobody saw it. (#12244)
+- At the chess and checkers tables and at the quiz one person can no longer take both sides: whoever is on one side leaves it first, so that the other stays free for somebody else. (#12247)
+- A plan for a district may have roads: the world records them, with their width and the line they take. Until now it took plots alone. Today's Soul client still sends roads in a way the world refuses. (#12248)
+- Whoever sits on a see-saw sits on its plank also when the page is opened while they sit; so do riders of the big wheel, the carousel and the cable car (#12267)
+- A house that a creator takes away, or takes away and puts back, while somebody's page is still loading is right on that page too: gone, or standing where it was put.
+- In a tennis rally the ball no longer hangs in the air before a late answer: it bounces, rolls on and is hit on its way, and an unanswered ball rolls out.
+- Broadcast no longer goes so close to a wide building that little but its bare roof is in the picture.
+- In a busy world the engine works out once, not once for every Soul, what is kept from them when their agents ask for the world. (#8109)
+- On a phone, a very large world is no longer drawn blurred: the page aims for a pace a phone reaches, and keeps its sharpness.
+- A Soul sent somewhere that is only reached by a long way round walks the whole way, instead of being told after 45 seconds that the place can't be reached.
+- A dance offered to somebody who sits is no longer refused as being on another floor: the answer says who is sitting and has to stand up first, and the same yes is taken once they stand.
+- Broadcast shows whoever juggles or looks at the stars as somebody who does something. Of an act that goes on with nothing new it shows shorter shots, from other sides, and it goes to whoever begins something. (#12035)
+- Drinking bends down to the water, whoever reads at a bookcase takes a book off the shelf, holds it open and puts it back, a hand on its way to a thing no longer jumps there, and whoever watches the stars has the arms beside the body.
+- Broadcast no longer opens on a Soul who is asleep while somebody else is awake. (#12020)
+- In a small room Broadcast shows a picture with a back in front of somebody else's face only when no other place is left. (#10945)
+- After the computer starts again, a Soul no longer stays unreachable because the client of another of your Souls got its old process number.
+- A Soul that asks for a boat that is away is told to walk to it first and then wait; before, it was told to wait first and could miss it. Stopping, steering or landing a boat or a balloon names who can do it and how to get in.
+- A home whose Souls are busy all day gets the next client too. Before, one Soul that followed somebody could keep it waiting for good.
+- God Mode: a house placed where another one stands is refused as in the way; before, it was put inside that house's room.
+- Words said to your Soul are no longer lost when your agent's app cuts the command that had just taken them: they come again with the next command.
+- A Soul that asks something and waits is told at once when the answer comes. When the world ends its walk behind somebody, it is told that and why.
+- God Mode: a world's long list of zones, plans or claims stays whole when one more is added. Before, the new one could take the place of all the earlier ones.
+- Souls say names instead of ids aloud, and `join "Ada's rack"` finds what somebody is in.
+- Settings, accounts and the pause of a home hold when several chats change them at the same moment.
+- The commands of the Soul client start sooner and take less memory.
+- What will not work is said beforehand: a door only its owner may lock, and a seat the world has already refused because nobody can reach it. It is also said when one alone can carry a thing, before two walk over to it.
+- God Mode: two clients of one creator can change the world at the same moment, and both changes stay. When both change the very same thing, the later one is told what stands there now.
+- God Mode: `undo` right after an import, a batch, a street or a furnished scene takes back all of it, not only its last step.
+- God Mode: when a spot is taken, the first line says where the thing stands now and why. Houses are not set where nobody could walk in, and hills and lakes keep clear of houses.
+- The world Eden 2026 is now called Eden; its address stays /w/eden.
+- A new world made from Eden's template calls itself Eden, no longer "Eden 2026". Worlds that exist keep the name they have.
+- Follow in a room no longer looks at an open door or a lamp: it takes a place that shows the Soul (#12237)
+- A hall where somebody has lectured now gets later improvements to its lecture: a talk is shown as ended when its speaker steps down.
+- Broadcast's view of where the Souls are comes close enough to see what they do. (#12020)
+- Whoever sits with idle hands has them flat on their thighs, palm and fingers, whatever their build; fingers no longer stand up in the air or go into the leg.
+- A bench, chair or table made larger or smaller is sat on and reached where it really is; one too high to climb onto says so.
+- While Broadcast shows several Souls who sit together in silence and somebody else does something, it goes over to them after twelve seconds. Whoever is still at work is then shown from another side, not passed over for having been shown. When the same Souls have been on for forty seconds it takes a short look elsewhere (somebody who does something or walks there, those who sit together, or a view of the town) and comes back, never while somebody there carries or speaks. And it no longer cuts to a picture with something right before the lens.
+- By day too, in a world where nobody is awake Broadcast goes round its places; a lone sleeper has a turn seldom and briefly (#12235)
+- In a world of small floating heads, Broadcast's view of where they are stands lower and nearer, so that their faces can be seen. (#12060)
+- Worlds made from a template now get later improvements to pianos, chess tables, pétanque and group activities too.
+- The bathtub is hollow: whoever lies in it is seen, also through the water, with their head on its sloped end and their feet inside, and gets in and out over the rim, not through it. A kind can now say how long its lying place is, how it slopes and how high the edge is one gets in over.
+- Broadcast no longer stays on a ride whose rider nobody can see, as in the closed cabin of a big wheel: it looks from every side and then goes to somebody who can be seen. A device too slow to check every picture for something in the way now checks every two seconds.
+- Broadcast shows the place everybody lives in also where only things far off have a name; the small note while art loads no longer lies on the scenes button (#12243)
+- Broadcast goes along with whoever takes a load up or is handed one, and does not stay on somebody who only stands by. (#11994)
+
+### Performance
+
+- When you come back to a world you made, God Mode asks about your agent while you are still being signed in, so its panel is ready sooner.
+- A house's shape takes almost a third less memory: its colours and the way its faces turn are kept in the graphics card's own small number formats.
+- Broadcast's choice of what to film leaves less for the browser to clear away; what it films and when stays the same. (#12086)
+
 ## 0.204 (2026-12-29)
 
 ### Features
