@@ -81,6 +81,11 @@ address rather than fencing on it.
 **The old bucket is never written or deleted by the move**: the old system's backups stay where they are. Remove the
 new engine's objects there only after the owner's yes, once the new bucket has run a release.
 
+**Never start worlds on an empty bucket with their old objects left in the old one.** worldd and the directory read a
+world's history, checkpoints and records, and the directory's names, claims and list rows, only from the one store
+their setting names. A world started so has no stored history and no directory entry, and a restore finds nothing:
+copy first, and never name those keys in `SWITCH_SKIP`.
+
 ## Keys left behind, and each world's stream chain
 
 `SWITCH_SKIP` names key prefixes, space-separated and each ending in `/`, under each setting's own prefix. Every copy

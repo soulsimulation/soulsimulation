@@ -39,6 +39,8 @@ script is absent the check is skipped.
 - **Every failure becomes a case.** A finding goes into the issue with its replay and, when it is fixed, into a
   scenario so it stays fixed.
 - **Watch it.** The Reviewer's verdicts link to uncut clips of the moments they judge.
+- **Count every attempt,** the invalid ones by name. Never rerun until green, choose the tasks before tuning, and
+  never call one good run or clip a general improvement.
 
 ## Directing
 

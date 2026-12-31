@@ -12,6 +12,9 @@ holds the world, as root, after the install ([install.md](install.md)). The link
 for procedures such as restoring from a bucket. The planned world-operation wrappers accept `--help` and
 `SOULS_OPS_DRY=1`, which prints the operations without running them. Run drills on a machine that serves no worlds.
 
+**Faults are forced only on an isolated world with its own data**, never on a live world, its services or its
+visitors' traffic. That holds for the tests before a release too.
+
 | # | Situation | What you see | The command | Page |
 |---|---|---|---|---|
 | 1 | You are told a world or the machine is in trouble | a message naming the world and `down`, `stalled`, `lag`, `restart-loop` or `stream`, or a unit and `service down` or `service restarting`, or `disk` or `full` | none: the message is the watcher's; go to 2 | [alerts.md](alerts.md) |

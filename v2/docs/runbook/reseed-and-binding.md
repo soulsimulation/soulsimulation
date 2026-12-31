@@ -93,7 +93,8 @@ ship.sh); a second run draws nothing. The launcher logs, once per world and inde
 ## A fresh world on a new build
 
 **Re-seeding a world needs Gene's yes.** `/etc/souls/cutover.env` names Eden for it: `SLUG=eden` and `WORLD=<Eden's
-instance>`, as `place-world.sh` placed it.
+instance>`, as `place-world.sh` placed it. No person's Soul is lost by it: every Soul that is not the owner's own test
+stays in the directory with its owner and its pairing.
 
 A build whose header differs from the one Eden's log was written under cannot read that log (`worldd serve:
 header-mismatch`), so a release's rehearsal refuses it. Pre-release, Eden starts fresh instead, under the same world

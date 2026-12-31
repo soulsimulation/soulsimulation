@@ -505,7 +505,8 @@ default, which also respects the origin's headers.
 ### Hands-on steps, in this order
 
 The `soul.game` record is DNS only today. A release writes the site file only when it is run with
-`front_door=install`; it never edits the Caddyfile.
+`front_door=install`; it never edits the Caddyfile. The `https://soul.game` block stands in no other site file: Caddy
+refuses a site defined twice.
 
 1. **Install the snippet and the site file** on the production host, as root. Copy
    `/srv/sim-worlds/production/tools/world-launcher/deploy/caddy/cdn-trust.snippet` to `/etc/caddy/cdn-trust.snippet`
