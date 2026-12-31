@@ -171,5 +171,5 @@ Tests against released clients run where the thing they guard lives:
    carries `no-changelog`.
 2. `tools/changelog/compile.mjs --version <v>` folds the fragments into a new section of `CHANGELOG.md` and the
    release notes, and deletes them.
-3. The tag `v<version>` goes on the commit that shipped, and the GitHub Release takes those notes (`release-v2.yml`
-   publish, or `publish.yml` for a release shipped another way).
+3. The tag `v<version>` goes on the commit that shipped, and the GitHub Release takes those notes: the job `publish` of
+   `release.yml`, of `release-v2.yml` when the engine is released alone, or `publish.yml` for a release shipped by hand.
