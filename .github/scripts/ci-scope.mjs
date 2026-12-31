@@ -183,8 +183,9 @@ export const JOBS = [
   // Rust workspace with v2/tools/ci.sh, on the toolchain v2/rust-toolchain.toml pins, without the pnpm install, in
   // V2_LEGS parallel legs (`ci.sh <leg>`): together the same checks as one `ci.sh` run, in about half the wall time.
   // Each leg by its own inputs (V2_PATHS): a client or page change skips the sim, worldd and WASM legs.
-  // The client leg runs the install all the same (`pnpm`): its page tests import the page's modules (ci.sh page-served).
-  ...V2_LEGS.map(leg => ({ name: `v2-${leg}`, kind: 'v2', leg, ...(leg === 'client' ? { pnpm: true } : {}), assets: false, steps: [], paths: V2_PATHS[leg] })),
+  // The client and optimised legs run the install all the same (`pnpm`): the page's modules (ci.sh page-served) and the
+  // three.js the bodies are made with (body-presets).
+  ...V2_LEGS.map(leg => ({ name: `v2-${leg}`, kind: 'v2', leg, ...(['client', 'optimised'].includes(leg) ? { pnpm: true } : {}), assets: false, steps: [], paths: V2_PATHS[leg] })),
   // The pick-up check (K36b #6094): the `soul` release the pin names, fetched and checked by hash, its kit's protocol
   // the world's, and the compatibility tests with it. No Rust build. `pathsOnly`: only its own paths and the full runs.
   { name: 'pickup', kind: 'pickup', light: true, assets: false, steps: [], pathsOnly: true, paths: PICKUP_PATHS },
@@ -294,7 +295,7 @@ export const smokeFor = files => !files?.length || files.some(f => SMOKE_PATHS.t
 
 /** The release bundle check (#6367: release.sh bundle with the release's own install, no cargo): changes to what the
  *  bundle reads or installs, the release scripts and workflows; no diff or an empty one runs it too. */
-export const BUNDLE_PATHS = /^(?:v2\/client\/|packages\/|v2\/tools\/ops\/|v2\/tools\/origin\/|v2\/tools\/import-body\/|v2\/web\/package(?:-lock)?\.json$|tools\/world-launcher\/(?:canonical-appearance|world-machines|owner-overview-data)\.mjs$|tools\/world-launcher\/deploy\/|tools\/lib\/|worlds\/templates\/|\.github\/workflows\/(?:release|release-v2|ci)\.yml$|package\.json$|pnpm-(?:lock|workspace)\.yaml$)/;
+export const BUNDLE_PATHS = /^(?:v2\/client\/|packages\/|v2\/tools\/ops\/|v2\/tools\/origin\/|v2\/tools\/import-body\/|mars\/viewer\/package\.json$|tools\/world-launcher\/(?:canonical-appearance|world-machines|owner-overview-data)\.mjs$|tools\/world-launcher\/deploy\/|tools\/lib\/|worlds\/templates\/|\.github\/workflows\/(?:release|release-v2|ci)\.yml$|package\.json$|pnpm-(?:lock|workspace)\.yaml$)/;
 export const bundleFor = files => !files?.length || files.some(f => BUNDLE_PATHS.test(f));
 
 /** Events whose runs check everything regardless of the changed paths. */

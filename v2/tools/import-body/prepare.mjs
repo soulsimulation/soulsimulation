@@ -3,7 +3,7 @@
 import { isMain } from '../../../tools/lib/is-main.mjs';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { lstatSync, mkdirSync, readFileSync, readlinkSync, symlinkSync, writeFileSync } from 'node:fs';
+import { lstatSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), '../../..');
@@ -12,34 +12,14 @@ const inputs = [
   ...['dog', 'duck', 'snail'].flatMap((name) => [`v2/tools/import-body/released/${name}.json`, `v2/tools/import-body/released/${name}.simple.bin`]),
   ...['animated-casual.glb', 'animated-casual.mesh.glb', 'animated-punk.mesh.glb', 'animated-woman.mesh.glb', 'clips-ual.glb', 'clips-ual-woman.glb'].map((name) => 'mars/viewer/public/modular/environment/' + name),
 ];
-/** Fixed existing dependencies for the released renderer's source/type closure; no package install. */
+/** three.js, the one package the body code reads, as the workspace's own install has it for mars/viewer; no package install
+ *  here. A body's bytes come out of it, so another version stops here first. */
 export function prepareDependencies() {
-  const version = (folder) => JSON.parse(readFileSync(join(folder, 'package.json'), 'utf8')).version;
-  const manifest = JSON.parse(readFileSync(join(repo, 'v2/web/package.json'), 'utf8'));
-  const packages = JSON.parse(readFileSync(join(repo, 'v2/web/package-lock.json'), 'utf8')).packages;
-  for (const [name, version] of [['three', '0.187.0'], ['@types/three', '0.187.0'], ['zod', '4.6.7']]) {
-    const file = join(repo, 'v2/web/node_modules', name, 'package.json');
-    const info = lstatSync(file);
-    if (!info.isFile() || info.isSymbolicLink() || JSON.parse(readFileSync(file, 'utf8')).version !== version ||
-      packages['node_modules/' + name]?.version !== version ||
-      (manifest.dependencies?.[name] ?? manifest.devDependencies?.[name]) !== version ||
-      (packages[''].dependencies?.[name] ?? packages[''].devDependencies?.[name]) !== version) throw Error('body.dependency-lock');
-  }
-  for (const [path, target] of [
-    ['mars/viewer/node_modules/three', '../../../v2/web/node_modules/three'],
-    ['apps/web/node_modules/three', '../../../v2/web/node_modules/three'],   // tools/body-authoring resolves three from apps/web (#6401)
-    ['mars/viewer/node_modules/@types/three', '../../../../v2/web/node_modules/@types/three'],
-    ['mars/viewer/node_modules/zod', '../../../v2/web/node_modules/zod'],
-    ['packages/engine-contract/node_modules/zod', '../../../v2/web/node_modules/zod'],
-  ]) {
-    const leaf = join(repo, path); mkdirSync(dirname(leaf), { recursive: true });
-    // Where the workspace's own install made the link (#12300), it stays if it leads to the same version.
-    try {
-      if (!lstatSync(leaf).isSymbolicLink()) throw Error('body.dependency-link-conflict');
-      if (readlinkSync(leaf) !== target && version(leaf) !== version(resolve(dirname(leaf), target))) throw Error('body.dependency-link-conflict');
-    }
-    catch (error) { if (error.code !== 'ENOENT') throw error; symlinkSync(target, leaf); }
-  }
+  const version = (folder) => { try { return JSON.parse(readFileSync(join(repo, folder, 'package.json'), 'utf8')).version; } catch { return null; } };
+  const own = 'mars/viewer/node_modules/three', kit = 'apps/web/node_modules/three', want = '0.187.0';
+  // tools/body-authoring resolves it from apps/web (#6401), which a release does not install
+  if (version(own) === want && version(kit) === null) { mkdirSync(dirname(join(repo, kit)), { recursive: true }); symlinkSync(`../../../${own}`, join(repo, kit)); }
+  for (const folder of [own, kit]) if (version(folder) !== want) throw Error(`body.dependency-lock: ${folder} is ${version(folder) ?? 'not installed'}, want ${want} (pnpm install --frozen-lockfile)`);
 }
 function main() {
 const args = process.argv.slice(2), outAt = args.indexOf('--out'), test = args.includes('--test');
@@ -60,7 +40,7 @@ try {
   run('import', ['v2/tools/import-body/presets.ts', '--out', out, '--media', repo]);
   if (!lstatSync(join(out, 'body-assets.json')).isFile()) throw Error('body.assets-missing');
   if (test) {
-    run('tests', ['--test', 'v2/web/src/crowd/crowd.test.ts', 'v2/tools/import-body/import-body.test.ts', 'v2/tools/import-body/presets.test.ts', 'v2/web/body-assets.test.ts'], { ...process.env, B15_BODY_ASSETS: out, B15_MEDIA_ROOT: repo });
+    run('tests', ['--test', 'v2/tools/import-body/bake.test.ts', 'v2/tools/import-body/import-body.test.ts', 'v2/tools/import-body/presets.test.ts', 'v2/tools/import-body/body-assets.test.ts', 'v2/tools/import-body/body-companion.test.ts'], { ...process.env, B15_BODY_ASSETS: out, B15_MEDIA_ROOT: repo });
     const env = { ...process.env, BRAIN_MODE: 'fake', CARGO_BUILD_JOBS: '4', B15_REQUIRE_PREPARED: '1', B15_BODY_ASSETS: out, B15_IMPORT_OUTPUT: out + '-private-import' };
     // The account importer is gone (0.134 D3, no migrations), so no imported birth exists: the native wear case is
     // born wearing the first released body, in the importer's births shape, against the released catalogue's hash.

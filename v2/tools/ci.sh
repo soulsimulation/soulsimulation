@@ -581,17 +581,15 @@ web_ready=1
 step web-deps npm ci --prefix web --no-audit --no-fund
 }
 body_presets() {
-# B15: acquire only the released inputs and exercise the actual prepared artifact, after the locked page dependencies.
+# B15: acquire only the released inputs and exercise the actual prepared artifact. Its three.js is the pnpm install's.
+step body-types ../node_modules/.bin/tsc -p tools/import-body
 step body-presets bash -c 'node tools/import-body/prepare.mjs --out .local/ci-body-assets --test'
 }
 web_steps() {
 web_deps
 # #3871: every content kind's entry draws (web/kind-entries.test.ts, beside src/, so web-unit does not find it).
 step web-kind-entries node --test web/kind-entries.test.ts
-# The links to the page's packages that the next two steps read; body-presets, on the optimised leg, makes them too.
-step body-links node -e 'import("./tools/import-body/prepare.mjs").then((m) => m.prepareDependencies())'
-step body-import node --test tools/import-body/refresh-metadata.test.mjs tools/import-body/body-companion.test.ts
-# The page's typecheck, the first half of its `npm run build` (install-v2, release-v2), after the links above (#1960).
+# The page's typecheck, the first half of its `npm run build` (#1960).
 step web-types bash -c 'cd web && npx tsc --noEmit -p .'
 # Every page unit test, found by name (web/src/**/*.test.ts and *.test.mjs), so a new one runs here with no edit. A
 # file that starts target/debug/worldd (the words path V1b #3361, a still world V5b, the sky live) times a served world
@@ -967,5 +965,5 @@ if on client; then
   [[ -z $full ]] || search_score
 fi
 # The steps that build in release, which the cargo cache holds none of, so they share one build (#9490).
-if on optimised; then entry_v2; wasm_pkg; web_deps; body_presets; showcase_plans; fi
+if on optimised; then entry_v2; wasm_pkg; body_presets; showcase_plans; fi
 if on speed-bars && [[ -n $full ]]; then speed_bars; fi

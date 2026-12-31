@@ -11,7 +11,7 @@
 // and a stand-in for the machine's host agent writes the world's two files, or refuses to (`HOST`).
 // Run from v2/ after `cargo build -p directoryd -p gatewayd -p worldd -p testworld --locked`, the same for
 // `-p assets --bin assets-check` and `-p directoryd --bin register-world`, replica's package in target/wasm-load/pkg, and
-// `npm ci --prefix web`, whose CBOR library writes the car's course for the replica:
+// `pnpm install`, whose CBOR library writes the car's course for the replica:
 //   node --test tools/ops/tests/retire-souls.test.mjs
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
@@ -137,7 +137,7 @@ async function moment(c, ms) {
 let replica = null;
 async function course(way) {
   replica ??= import(`${pathToFileURL(join(PKG, 'replica.js')).href}?course`).then(async (r) => { await r.default({ module_or_path: readFileSync(join(PKG, 'replica_bg.wasm')) }); return r; });
-  const { encode } = await import('../../../web/node_modules/cborg/cborg.js');
+  const { encode } = await import('../../../../apps/web/node_modules/cborg/cborg.js');
   const value = (v) => (Array.isArray(v) ? v.map(value) : v?.map ? new Map(v.map.map(([k, x]) => [k, value(x)])) : v?.int ? BigInt(v.int) : v);
   return (await replica).courseAt(encode(value(way)), BigInt(Date.now()) * 1000n);
 }
