@@ -55,7 +55,8 @@ export const V2_LEGS = ['rust', 'sim', 'worldd', 'worldd-long', 'worldd-slow', '
  * content the Rust tests and the served world load (content/kinds, moves, worlds). On top of that:
  * rust: its node steps import the pinned client and the page (tools/origin, web/src/home); sim: whatever runs rust, whose
  * Clippy and form rules in WASM it took over (#9490), and the hatch step runs web/src/hatch; wasm: tools/facts reads the
- * pinned client's history (client/test/compat/pinned/source.mjs); client: the client and page steps and the served e2e. v2/docs is read by no leg (#7364: the pinned client carries its own
+ * pinned client's history (client/test/compat/pinned/source.mjs); client: the client and page steps and the served e2e, among
+ * them the page's own stream reader on a real world (apps/web/served). v2/docs is read by no leg (#7364: the pinned client carries its own
  * docs/site/mcp.md; the old copy in this repository that read this one is gone).
  * Files outside v2/ and content/ that a few v2 tests import (tools/world-launcher/soul) select no leg, as before; the daily full run on main runs every leg. */
 const V2_EVERY = String.raw`v2/(?!(?:client|web|docs)/)|content/(?:kinds|moves|worlds)/`;
@@ -84,7 +85,7 @@ export const V2_PATHS = {
   'worldd-edit-2': v2Paths(''),
   wasm: v2Paths(String.raw`v2/client/(?:release\.json|test/compat/pinned/source\.mjs)$`),
   // client also exports Eden from its template and reads its showcase plans (ci.sh together-clear, standing-sweep-plans)
-  client: v2Paths(String.raw`v2/(?:client/|web/)|worlds/(?:templates/eden-2026\.json$|patches/eden-2026-showcase-)`),
+  client: v2Paths(String.raw`v2/(?:client/|web/)|apps/web/(?:served|src/v2-engine/source)/|worlds/(?:templates/eden-2026\.json$|patches/eden-2026-showcase-)`),
   // optimised applies the Eden showcase plans to current Eden with the pinned client (ci.sh showcase-plans, #7058), makes
   // the page's bodies, and builds the entries runner and runs its tests on the kinds' cases (tools/entry/v2, v2.mjs and
   // v2-runner.test.mjs; #7672).
@@ -183,7 +184,8 @@ export const JOBS = [
   // Rust workspace with v2/tools/ci.sh, on the toolchain v2/rust-toolchain.toml pins, without the pnpm install, in
   // V2_LEGS parallel legs (`ci.sh <leg>`): together the same checks as one `ci.sh` run, in about half the wall time.
   // Each leg by its own inputs (V2_PATHS): a client or page change skips the sim, worldd and WASM legs.
-  ...V2_LEGS.map(leg => ({ name: `v2-${leg}`, kind: 'v2', leg, assets: false, steps: [], paths: V2_PATHS[leg] })),
+  // The client leg runs the install all the same (`pnpm`): its page tests import the page's modules (ci.sh page-served).
+  ...V2_LEGS.map(leg => ({ name: `v2-${leg}`, kind: 'v2', leg, ...(leg === 'client' ? { pnpm: true } : {}), assets: false, steps: [], paths: V2_PATHS[leg] })),
   // The pick-up check (K36b #6094): the `soul` release the pin names, fetched and checked by hash, its kit's protocol
   // the world's, and the compatibility tests with it. No Rust build. `pathsOnly`: only its own paths and the full runs.
   { name: 'pickup', kind: 'pickup', light: true, assets: false, steps: [], pathsOnly: true, paths: PICKUP_PATHS },

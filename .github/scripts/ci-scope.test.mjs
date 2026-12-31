@@ -386,6 +386,14 @@ test('affected paths: a page-only change runs the client, optimised, rust and si
   // #7672: the entries runner builds and its tests run on the optimised leg; the kinds leg runs the rest of tools/entry.
   for (const f of ['tools/entry/v2/src/main.rs', 'tools/entry/v2.mjs', 'tools/entry/v2-runner.test.mjs']) assert.ok(V2_PATHS.optimised.test(f) && names([f]).includes('v2-optimised') && names([f]).includes('kinds'), f);
 });
+test('affected paths: a change of the page\'s stream reader, or of its tests on a real world, runs the client leg, which runs them', () => {
+  for (const f of ['apps/web/src/v2-engine/source/worker.ts', 'apps/web/served/live.test.ts']) {
+    assert.deepEqual(names([f]).filter(n => n.startsWith('v2')), ['v2-client'], f);
+    assert.equal(jobsFor([f]).include.find(j => j.leg === 'client').pnpm, true, 'they import the page\'s modules');
+  }
+  assert.deepEqual(names(['apps/web/src/App.tsx']).filter(n => n.startsWith('v2')), []);
+  assert.match(readFileSync(fileURLToPath(new URL('../../v2/tools/ci.sh', import.meta.url)), 'utf8'), /^if on client; then\n.* page_served; /m);
+});
 test('affected paths: a Rust, workspace or v2 tools change runs every v2 leg and nothing else', () => {
   for (const f of ['v2/crates/sim/src/lib.rs', 'v2/Cargo.lock', 'v2/Cargo.toml', 'v2/clippy.toml', 'v2/rust-toolchain.toml', 'v2/tools/ci.sh', 'v2/tools/ops/stores.json', 'v2/newdir/x.rs'])
     assert.deepEqual(plan([f, 'changes/x.md']).matrix, f === 'v2/Cargo.lock' ? [...V2_NAMES, 'decoder'] : V2_NAMES, f);

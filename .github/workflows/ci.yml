@@ -254,7 +254,7 @@ jobs:
           echo "freed in $((SECONDS - start)) s"
           df -h /
       # pnpm's version comes from package.json `packageManager` (pnpm@10.27.0). The `v2` job (Rust only) skips the install,
-      # but for the legs marked `pnpm` (the facts legs export with the workspace's packages, #6365).
+      # but for the legs marked `pnpm` (the facts legs export with the workspace's packages, #6365; the client leg runs the page's modules).
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         if: matrix.kind != 'v2' || matrix.pnpm
         # Instances on one host share a user and home, so the default dest would collide between concurrent jobs (#1162).

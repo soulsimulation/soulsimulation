@@ -603,6 +603,13 @@ step web-unit node --test $(grep -L target/debug/worldd $(web_tests))
 step web-served bash -c "cargo build -p worldd --locked --quiet && node --test --test-concurrency=1 $(grep -l target/debug/worldd $(web_tests) | tr '\n' ' ')"
 
 }
+page_served() {
+# The page's own stream reader and owner's box (apps/web/served) on the engine's decoder as the page loads it, a real
+# world, and the real directory and gateway; under apps/web/src the reader's tests give it a stand-in. One at a time:
+# they time a served world on the wall clock. They import the page's modules, so this leg runs the pnpm install.
+step page-served bash -c 'cargo build -p worldd -p gatewayd -p directoryd --locked --quiet && cd .. &&
+  node --import=./tools/test-harness/web-loader.mjs --test --test-concurrency=1 apps/web/served/*.test.ts'
+}
 wasm_goldens() {
 # The ids goldens (T3, #2640): the same WASM build in Node gives fixtures/ids/goldens.txt exactly, as the native build
 # does in `cargo test` (crates/replica/tests/ids.rs).
@@ -738,7 +745,7 @@ client_steps() {
 # gives, and gets words kept for it while it was stopped (#6535).
 # #7175: on Eden's district, an owner's "sit on the bench by the pond" comes with a first meant act that is done. Its
 # world is exported from the template, which reads packages/ground, generators and world-compiler: they find zod and
-# each other in packages/node_modules, as for showcase-plans below (this leg runs no pnpm install).
+# each other in packages/node_modules, as for showcase-plans below.
 # First of the client's steps: a world change that breaks the client people have fails here, by name.
 step client-walk-build bash -c 'npm install --no-save --no-package-lock --no-audit --no-fund --prefix ../packages zod@4.6.7 &&
   mkdir -p ../packages/node_modules/@souls && ln -sfn ../../ground ../packages/node_modules/@souls/ground &&
@@ -766,9 +773,9 @@ step client-served bash -c 'cargo build -p directoryd -p gatewayd -p worldd --lo
 # The owner's box (W10, #2802): the page's message reaches the waiting agent, the act's phases and the close come back
 # to the owner's view socket alone, and the words are in no log, stream part or world file.
 step web-owner-box node --test web/src/owner/box.e2e.ts
-# A creator's terrain (G5, #2762): a landform's patches by today's packages/ground (zod is its one dependency; this job
-# runs no pnpm install).
-step creator-terrain bash -c 'npm install --no-save --no-package-lock --no-audit --no-fund --prefix ../packages/ground zod@4.6.7 &&
+# A creator's terrain (G5, #2762): a landform's patches by today's packages/ground (zod is its one dependency; installed
+# here where no pnpm install was run).
+step creator-terrain bash -c '{ [[ -e ../packages/ground/node_modules/zod ]] || npm install --no-save --no-package-lock --no-audit --no-fund --prefix ../packages/ground zod@4.6.7; } &&
   node --test tools/terrain/*.test.ts'
 # A thing used together keeps its ground clear on Eden (#8374): nothing solid on a see-saw's or a chess table's
 # footprint or where its members stand. Eden exported here, on the packages the step above linked.
@@ -957,7 +964,7 @@ if on crowd-gate && [[ -n $full ]]; then crowd_gate; fi
 if [[ $leg == walk ]]; then step walk node tools/walk-gate/walk.mjs; fi
 if on wasm; then wasm_pkg; wasm_loads; wasm_goldens; replica_equal; facts; fi
 if on client; then
-  wasm_pkg; ops_health; web_steps; client_steps; driver_served
+  wasm_pkg; ops_health; web_steps; page_served; client_steps; driver_served
   [[ -z $full ]] || search_score
 fi
 # The steps that build in release, which the cargo cache holds none of, so they share one build (#9490).
