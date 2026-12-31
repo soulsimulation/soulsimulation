@@ -34,7 +34,7 @@ Security issues go through [SECURITY.md](SECURITY.md), never a public issue.
 
 1. **Find or open an issue.** For anything bigger than a small fix, describe the problem and the change you have in
    mind, and wait for a reply before you send it. You may build it for your own world meanwhile, but it may never be
-   merged.
+   merged. [An add-on in its own folder](#an-add-on-a-change-for-the-worlds-that-want-it) doesn't wait.
 2. **Say you are taking it** in a comment on the issue, and what you will change. That comment claims it; you need not
    be assigned. A claim with no word for a week is free again.
 3. **Fork, and branch from `main`.** Any branch name works. Keep one change per pull request, small and focused, and
@@ -61,6 +61,11 @@ questions are open today: what weather a day has ([how to make one](docs/develop
 fast a Soul goes on a walk ([how that differs](docs/development.md#a-pace-rule-of-its-own)), and whether it may do an act
 ([how that differs](docs/development.md#a-rule-of-its-own-that-says-no)). Run yours in a world of your own first. Handed in
 and accepted, it is part of the official sources, and off in every world.
+
+An add-on that changes only its own folder does not wait for a reply. Say on an issue that you are taking it, then send
+the pull request. An agent first shows its owner the complete pull request, with the name and mail address it makes
+public, and sends it on the owner's separate yes. A maintainer still reads it and decides before the merge. If it changes
+anything outside its folder, it is an engine change, and waits for a reply like one.
 
 Send a pull request that adds one folder, `v2/addons/<name>/`, and changes nothing else: `rule.rs`; the module that
 `v2/addons/build.sh <name>` makes of it; and its own test, `days.json` with some days and the weather you expect of
