@@ -801,6 +801,12 @@ served world with no catalogue, whose list is empty. A route's own refusal ends 
 ghost (315) each became a medium revision (`pip@2`, `ghost@1` and `<martian>@1` stay large). A kind made before Medium lists the four
 older classes in its `size` enum and keeps those bytes; a body whose class Medium does not change keeps its kind.
 
+A released core revision is never re-pinned: a changed body is a new entry with a new hash. The ledger is
+`tools/body-authoring/admit/core-revisions.ts`, and `.github/scripts/guards.mjs ledger` passes only an append.
+A missing entry must not silently imply support, and bodies without hands must not acquire imaginary grips. World rules
+may narrow platform limits and choose supported families; they cannot relax global safety limits. Client animation
+observes the authoritative body; it cannot move it. No author script runs at runtime.
+
 A Soul uses `wear <preset-or-hash>`. Successful native admission records field32's content hash; refused fit keeps
 the previous body, and so does a change that would shut its wearer in: `size-no-way-out` where the old body walks to the
 open ground and the new one has no way there (#11969). Both live and history workers carry that field to the same crowd renderer. Only an absent hash

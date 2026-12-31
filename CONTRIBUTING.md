@@ -182,7 +182,7 @@ Open it from the template and say three things: the issue, what changed in one l
   [docs/process/agent-workflow.md](docs/process/agent-workflow.md).
 
 Maintainers and the agents working with them claim issues with labels and name branches `agent/<issue>-<slug>`; the
-lifecycle is in [docs/process/agent-lifecycle.md](docs/process/agent-lifecycle.md).
+lifecycle is in [docs/process/agent-workflow.md](docs/process/agent-workflow.md).
 
 ## Licence
 

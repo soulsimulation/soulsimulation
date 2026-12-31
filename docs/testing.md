@@ -31,7 +31,7 @@ and JavaScript:
 pnpm typecheck                               # every package (tsc --noEmit)
 node --test tools/world-launcher/agents-relay.test.mjs   # one file
 node --import=./tools/test-harness/web-loader.mjs --test apps/web/src/WorldEntityLayer.water.test.ts   # one web file, as CI runs it
-pnpm test:mars                               # the legacy Mars runtime's regression suite (mars/viewer/engine)
+pnpm test:mars                               # the tests of mars/viewer/engine, whose drawing modules the page uses
 pnpm test:client                             # the client-eval suite
 pnpm test                                    # everything (slow; prefer the focused forms)
 ```
@@ -488,7 +488,7 @@ A PR's tier comes from the paths it changes, mapped in [process/PROOF-POLICY.yml
 tools) needs lint; T1 (logic) focused tests and typecheck; T2 (visible behaviour) adds an uncut real-speed clip on a
 fake-mind world; T3 (Soul behaviour, navigation, engines) adds a scenario playtest, a reviewer pass and maintainer
 sign-off; T4 is the release head. A task ends at merge; its capability is done when it has been walked on the real URL
-with real input ([agent lifecycle](process/agent-lifecycle.md)).
+with real input ([agent workflow](process/agent-workflow.md)).
 
 ### Recording a proof clip on a GPU runner
 

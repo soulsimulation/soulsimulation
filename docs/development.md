@@ -3,8 +3,8 @@
 Setup, the one command for a local world, and how to try a change. The folders are listed in the
 [documents' index](README.md).
 
-The checkout can live independently of any strategy workspace. Use repository-relative commands and the
-[workspace recovery guide](process/workspace-relocation.md) when moving an existing installation.
+The checkout can live at any chosen location. Use repository-relative commands, and see
+[moving an existing checkout](#moving-an-existing-checkout) before you move one with work in it.
 
 ## Requirements
 
@@ -512,6 +512,24 @@ display name. A new compatible world should not require editing the engine.
 
 Coordinate broad path changes with active owners before editing. A source move must not cause a feature lane to
 lose its implementation or invalidate proof without review. Keep the normal tier, review and release requirements.
+
+## Moving an existing checkout
+
+- `.worktrees/` may hold isolated issue worktrees and `.local/` private run data, operational mappings and retained records;
+  git ignores both. Actual machine paths, SSH targets, credentials and private resource identifiers do not belong in shared
+  docs, issues, proof or screenshots.
+- Pause writers and reach a safe checkpoint for active release operations. Snapshot each worktree's branch, HEAD, tracked
+  diff, untracked files, evidence and jobs, with a private old-to-new path map. Do not clean, reset, prune or rewrite shared
+  history to make a move.
+- Prefer same-filesystem renames. Move the main checkout and linked worktrees, then run `git worktree repair` from the new
+  main checkout with the actual worktree paths. Confirm refs, diffs and untracked files survived.
+- Repair symlinks, generated dependency launchers and private mappings. Do not blindly replace historical source SHAs, public
+  domains, world names or evidence hashes.
+- Verify hooks remain enabled, dependencies execute, assets resolve and a local world starts. A relocation does not justify
+  repeating a paid check, rebuilding unchanged assets or declaring old failures passed.
+
+A directory move is not a repository transfer or a production deployment, and adds no approval, spending, scheduling or
+deployment authority.
 
 ## Conventions
 

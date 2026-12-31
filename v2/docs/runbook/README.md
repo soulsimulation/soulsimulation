@@ -45,4 +45,5 @@ examples on the other pages against their source files. It reads the documents a
 - [operators.md](operators.md): who may edit every world of the site, and how that is given and taken away.
 - [mcp.md](mcp.md): the MCP endpoint that apps which take only a URL use to run a Soul.
 - [reseed-and-binding.md](reseed-and-binding.md): the file that binds a world's page to its engine world, and a fresh start of a world.
+- [machines.md](machines.md): a machine's facts, what the goal costs, and worlds on more than one machine.
 - [limits-run.md](limits-run.md): the limits run (0.133 P3), measured once on the production machine after every world has moved.
