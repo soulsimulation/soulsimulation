@@ -8,7 +8,6 @@ import { CHARACTER_WIRE } from './character-wire.ts';
 import { templateFromGltf } from './people.ts';
 import { HumanViews, setHumanGround, type SampledHuman } from './humans.ts';
 import { TakePeople } from './take-replay.ts';
-import { PRONE_ACTIVITY } from '../../engine/construction/hold-points.ts';
 import { recordedHeldSet, recordedConsumeMove } from './held-entry.ts';
 import { chunkOf } from '../../../../apps/web/src/v2-engine/takes.ts';
 import type { Take } from '../../engine/take/types.ts';
@@ -71,7 +70,7 @@ test('a record of the old engine in a take changes nothing, and a body at one of
   try {
     const plain = draw(clean), stray = structuredClone(clean); for (const [key, value] of Object.entries(old)) stray.changes.push([4, 'person', key, value]); stray.changes.sort((a, b) => a[0] - b[0]);
     for (const [i, d] of draw(stray).entries()) assert(JSON.stringify(d) === JSON.stringify(plain[i]), `picture ${i} is the same as without them`);
-    for (const activity of ['rps', 'operate', ...Object.values(PRONE_ACTIVITY)]) { const take = structuredClone(clean); take.changes = [...take.changes.filter((c) => c[0] === 0), [1, 'person', 'activity', activity], ...Object.entries(old).map(([key, value]) => [1, 'person', key, value] as Take['changes'][number])];
+    for (const activity of ['rps', 'operate', 'lie-down', 'prone-wait', 'prone-reach', 'push-up', 'kneel-up']) { const take = structuredClone(clean); take.changes = [...take.changes.filter((c) => c[0] === 0), [1, 'person', 'activity', activity], ...Object.entries(old).map(([key, value]) => [1, 'person', key, value] as Take['changes'][number])];
       for (const [i, d] of draw(take).entries()) assert(Math.abs(d.head - plain[0].head) < .25 && d.points.every((p) => p.p.every(Number.isFinite)), `${activity}: it stands, head at ${d.head.toFixed(2)} m, picture ${i}`); }
   } finally { setHumanGround(null); }
 });

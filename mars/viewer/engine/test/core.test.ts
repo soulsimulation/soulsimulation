@@ -2,7 +2,6 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { sha256, stableStringify, hashOf } from '../core/hash.ts';
-import { seedRng, nextRandom } from '../core/rng.ts';
 import { dacos, dasin, datan, datan2, dcos, dexp, dlog, dsin, dtan } from '../core/math.ts';
 
 test('sha256 matches node:crypto', () => {
@@ -13,17 +12,6 @@ test('sha256 matches node:crypto', () => {
 test('stableStringify is key-order independent and rejects NaN', () => {
   assert.equal(stableStringify({ b: 1, a: [1, { d: 2, c: -0 }] }), stableStringify({ a: [1, { c: 0, d: 2 }], b: 1 }));
   assert.throws(() => stableStringify({ x: NaN }));
-});
-
-test('rng is seeded, resumable and uniform-ish', () => {
-  const a = seedRng('mars'), b = seedRng('mars');
-  const xs = Array.from({ length: 1000 }, () => nextRandom(a));
-  assert.deepEqual(xs, Array.from({ length: 1000 }, () => nextRandom(b)));
-  const snap = [...a] as typeof a;
-  const next = nextRandom(a);
-  assert.equal(nextRandom(snap), next);
-  const mean = xs.reduce((s, x) => s + x, 0) / xs.length;
-  assert.ok(Math.abs(mean - 0.5) < 0.05);
 });
 
 // ---- deterministic transcendentals (core/math.ts) --------------------------
@@ -41,8 +29,8 @@ const ulps = (a: number, b: number) => {
 };
 
 test('deterministic trig: <= 2 ulp of Math.* over 100k seeded inputs per function, incl. large arguments', () => {
-  const rng = seedRng('det-math');
-  const u = () => nextRandom(rng);
+  let seed = 0x6d617273;
+  const u = () => { seed = (seed + 0x6d2b79f5) | 0; let t = Math.imul(seed ^ (seed >>> 15), 1 | seed); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
   const cases: [string, (x: number) => number, string, () => number][] = [
     ['dsin small', dsin, 'sin', () => (u() - 0.5) * 8],
     ['dsin large', dsin, 'sin', () => (u() - 0.5) * 2e6],

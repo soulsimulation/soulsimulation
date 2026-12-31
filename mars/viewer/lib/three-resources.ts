@@ -105,11 +105,3 @@ export function disposeSkeletons(root: THREE.Object3D) {
   });
   skeletons.forEach((s) => s.dispose());
 }
-export function isVisible(object: THREE.Object3D) {
-  let o: THREE.Object3D | null = object;
-  while (o) {
-    if (!o.visible) return false;
-    o = o.parent;
-  }
-  return true;
-}

@@ -86,6 +86,3 @@ export class HumanActorAppearance{
  retire(){this.active=false;this.epoch++;return this.release();}
  snapshot(){return {state:this.state,presetId:this.presetId,template:this.appearance?.template??null,ownedMaterials:this.handle?.snapshot().ownedMaterialCount??0};}
 }
-export function humanAppearanceQuarantineCount(){return quarantinedAppearances.size;}
-/** Only a caller that has resolved foreign references should request recovery. */
-export function recoverHumanAppearances(){for(const owner of Array.from(quarantinedAppearances))owner.retire();return quarantinedAppearances.size;}

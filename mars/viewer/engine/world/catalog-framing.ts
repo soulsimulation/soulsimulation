@@ -25,8 +25,6 @@ export const plateId = (ft: number) => `2x4-top-plate-${ft}ft`;
 export const rafterId = (ft: number) => `2x4-rafter-${ft}ft`;
 export const blockingId = (oc: number) => `2x4-blocking-${oc}oc`;
 export const FRAMING_ROLE: Record<string, FramingRole> = {};
-/** The framing role of a catalog def (undefined for anything else). */
-export const framingRole = (defId: string): FramingRole | undefined => FRAMING_ROLE[defId];
 const KG_PER_M = 1.9; // 2x4, as the stock catalog
 
 function member(id: string, label: string, role: FramingRole, l: number, flat: boolean, note: string): AssetDef {
