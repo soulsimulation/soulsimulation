@@ -38,7 +38,7 @@ SEED=./worldd-count ./tools/bench/memory/run.sh ./worldd-profile ../worlds/templ
 
 - A facts file is a world's content as `worldd seed --facts` reads it. The empty world's is
   `worlds/templates/empty/facts.json`; `v2/tools/import-eden/export/export.ts --template worlds/templates/<name>.json`
-  writes one for another template (Eden 2026 by default).
+  writes one for another template (Eden by default).
 - `SETTLE` (40 s): how long after listening it is measured. An Eden-content world under the profile build needs about
   `SETTLE=420` to come to rest. `STARTS=2` starts it twice and measures the second start. `ENTRIES` is the kind
   library (`content/kinds`).

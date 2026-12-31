@@ -175,8 +175,50 @@ impl Takes {
 }
 
 impl Acts {
+    /// The refusal of `act` for an amount that is short, with the nearest thing whose act raises it (#11935): decided
+    /// once more, by the same rules, with the world's things to look among. None when the rules do not refuse it for that.
+    fn with_a_source(&self, on: On<'_>, act: Act<'_>, name: &str) -> Option<Told> {
+        // #11558: the acts it names are not asked of a rule of the world's own, so where there is one it names none.
+        if self.rule.is_some() {
+            return None;
+        }
+        let (body, tree) = (act.body, on.tree);
+        let at = super::body_measured(tree, body, self.stand(on, act).0)?;
+        let who = (super::soul_of(tree, body), body);
+        let near = |kinds: &[&str], of: Id| {
+            let may = |id: Id| {
+                id != of
+                    && id != act.node
+                    && !super::in_anothers_hand(tree, on.bodies, id, body)
+                    && replica::who_may::kept_from(tree, id, who).is_none()
+                    && self.closed.tells_of(tree, id, Some(body))
+            };
+            let here = (on.near).get_or_init(|| Here::of(tree, &self.kinds, on.now));
+            let (thing, metres) = here.nearest(tree, kinds, at, &may)?;
+            let held = super::carried_by(tree, thing, body);
+            Some((thing, if held { 0 } else { metres.max(1) }))
+        };
+        let told = crate::needs::check_near(
+            tree,
+            on.bodies,
+            Entries::of(&self.kinds, &self.closed),
+            &self.forms.out,
+            body,
+            act.node,
+            (act.entry, act.form, act.args),
+            &near,
+            on.now,
+        );
+        told.err().filter(|t| t.refusal.name == name)
+    }
+
     /// `told` with its way on, when it is one of these refusals and names none.
     pub(super) fn with_a_way(&self, on: On<'_>, act: Act<'_>, told: Told) -> Told {
+        if told.next.is_none()
+            && let name @ ("field_differs" | "not_enough") = told.refusal.name
+        {
+            return self.with_a_source(on, act, name).unwrap_or(told);
+        }
         if told.next.is_some() || told.refusal.detail.contains(NEXT) {
             return told;
         }
@@ -393,7 +435,7 @@ impl Acts {
         let words = |w: &str| Err((w.to_owned(), None));
         let (body_at, node_at) = self.stand(on, act);
         let mut all = act.args.clone();
-        skills::form_runner::fill_stated(act.entry, act.form, &mut all);
+        skills::form_runner::fill_stated(act.entry, act.form, act.body, &mut all);
         let f = form_of(act.entry, act.form).unwrap_or(&Json::Null);
         let slots = act.entry.get("slots").and_then(Json::obj).unwrap_or(&[]);
         for (key, take) in f.get("takes").and_then(Json::obj).unwrap_or(&[]) {
@@ -413,7 +455,7 @@ impl Acts {
                     &self.kinds,
                     on.near,
                     b,
-                    select,
+                    (act.entry, f, select),
                     act.node,
                     act.body,
                     key,
@@ -536,9 +578,17 @@ impl Acts {
                 return Err((format!("{}: {}", e.name, e.detail), None));
             }
         }
-        match self.no_reach.refusal(tree, act.node, form) {
-            Some(e) => Err((e.detail, None)),
-            None => Ok(all),
+        if let Some(e) = self.no_reach.refusal(tree, act.node, form) {
+            return Err((e.detail, None));
+        }
+        // Last, as at a start, whether a rule of the world's own is against it (#11558).
+        let (who, what) = ((act.body, act.node), (act.entry, form, &all));
+        match (
+            self.ruled_out(tree, on.bodies, who, what, on.now),
+            &self.rule,
+        ) {
+            (Some(_), Some(rule)) => Err((rule.in_the_way(), None)),
+            _ => Ok(all),
         }
     }
 
@@ -647,9 +697,17 @@ impl Acts {
     /// What argument `key` of `act` takes, by its entry `take`.
     fn takes(&self, on: On<'_>, act: Act<'_>, key: &str, take: &Json) -> Takes {
         let f = form_of(act.entry, act.form).unwrap_or(&Json::Null);
+        // #12050: a place of the thing's own is named only where the thing has it.
+        let there = |n: &&str| {
+            !super::selects_body_slot(f, key)
+                || !super::takes_its_own(take)
+                || on.bodies.is_none_or(|b| {
+                    super::has_place(on.tree, &self.kinds, &b.slots, (act.node, act.entry), n)
+                })
+        };
         let of = list(take, "of");
         if !of.is_empty() {
-            return Takes::names("", of.iter().filter_map(Json::str));
+            return Takes::names("", of.iter().filter_map(Json::str).filter(there));
         }
         let one = |sort: &str, shown: String, arg: Arg| Takes {
             sort: sort.to_owned(),
@@ -686,7 +744,10 @@ impl Acts {
                     bind_with(act.entry, act.form, &args)
                         .is_ok_and(|_| bind_effects_args(act.entry, act.form, &args).is_ok())
                 };
-                Takes::names(sort, all.map(|(n, _)| n.as_str()).filter(binds))
+                Takes::names(
+                    sort,
+                    all.map(|(n, _)| n.as_str()).filter(binds).filter(there),
+                )
             }
             Some("thing") => self.things(on, act, f, key),
             _ => Takes::number(act.entry, f, key),

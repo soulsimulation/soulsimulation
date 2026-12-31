@@ -3,22 +3,20 @@
 
 use super::rule_module::{ANSWERS, LOOPS, module};
 use super::*;
-use replica::addons::{F_ADDONS, Named};
+use replica::addons::{F_ADDONS, Named, Question};
 use replica::effects::{Body as EffectBody, Change};
 use replica::ids::sha256;
 use std::path::{Path, PathBuf};
 use std::slice::from_ref;
-use worldd::addons::{FOLDER, Start};
+use worldd::addons::{FOLDER, Start, Wishes};
 
 /// Rain from 18:00 to 20:00, clear otherwise.
 const EVENING: [i64; 12] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0];
-/// The example a player starts from: the same weather.
-const EXAMPLE: &[u8] = include_bytes!("../../../../addons/evening-rain/evening_rain.wasm");
 /// An hour of one-second ticks.
 const HOURS: i64 = 3_600;
 
 /// An empty world folder of the test `of`.
-fn folder(of: &str) -> PathBuf {
+pub(super) fn folder(of: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("own-rule-{of}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(dir.join(FOLDER)).unwrap();
@@ -26,7 +24,7 @@ fn folder(of: &str) -> PathBuf {
 }
 
 /// `bytes` kept in the world folder `dir` as `worldd addon` keeps a rule called `called`.
-fn kept(dir: &Path, called: &str, bytes: &[u8]) -> Named {
+pub(super) fn kept(dir: &Path, called: &str, bytes: &[u8]) -> Named {
     let mut module = vec![0x12, 32];
     module.extend(sha256(bytes));
     let file = format!("{}.wasm", replica::encode::to_hex(&module));
@@ -38,11 +36,11 @@ fn kept(dir: &Path, called: &str, bytes: &[u8]) -> Named {
 }
 
 /// [`sky_world`] without its views, on a server that runs rules when `start` is given.
-fn world(store: Mem, start: Option<Start>) -> World {
+fn world(store: Mem, start: Option<Start>, sky: daylight::Config) -> World {
     let mut cfg = Config::new(LINEAGE, 1);
     cfg.lockstep = true;
     cfg.tick = std::time::Duration::from_secs(1);
-    cfg.sky = Some(sky());
+    cfg.sky = Some(sky);
     cfg.measures = false;
     cfg.addons = start;
     let lamps = toggles::World::build(1, 3, 0).replica;
@@ -51,17 +49,39 @@ fn world(store: Mem, start: Option<Start>) -> World {
 
 /// The log of a world gone on from `log` to the tick `end`.
 fn ran(log: Vec<u8>, start: Option<Start>, end: i64) -> Vec<u8> {
+    ran_under(sky(), log, start, end)
+}
+
+/// [`ran`] for a world whose settings of the sky are `sky`.
+pub(super) fn ran_under(
+    sky: daylight::Config,
+    log: Vec<u8>,
+    start: Option<Start>,
+    end: i64,
+) -> Vec<u8> {
     let store = Mem::with(log);
-    let w = world(store.clone(), start);
+    let w = world(store.clone(), start, sky);
     run_to(&w, end);
     w.stop();
     store.0.lock().unwrap().bytes.clone()
 }
 
-fn asks(dir: &Path, asked: Option<Option<&Named>>) -> Option<Start> {
+/// A start for the rules of the world folder `dir` whose `world.json` wishes nothing, or this for its weather.
+pub(super) fn asks(dir: &Path, asked: Option<Option<&Named>>) -> Option<Start> {
+    match asked {
+        Some(asked) => given(dir, Question::Weather, asked),
+        None => Some(Start {
+            dir: dir.to_owned(),
+            asked: Wishes::new(),
+        }),
+    }
+}
+
+/// A start for the rules of the world folder `dir` whose `world.json` wishes `rule` for `question`.
+pub(super) fn given(dir: &Path, question: Question, rule: Option<&Named>) -> Option<Start> {
     Some(Start {
         dir: dir.to_owned(),
-        asked: asked.map(|a| a.cloned()),
+        asked: Wishes::from([(question, rule.cloned())]),
     })
 }
 
@@ -88,7 +108,8 @@ fn written(log: &[u8]) -> Vec<(Option<String>, i64)> {
                 && field == F_ADDONS
             {
                 let said = replica::addons::read(&BTreeMap::from([(field, to)])).unwrap();
-                out.push((said.map(|(n, _)| n.name.as_str().to_owned()), e.envelope.at));
+                let named = said.named(Question::Weather);
+                out.push((named.map(|n| n.name.as_str().to_owned()), e.envelope.at));
             }
         }
     }
@@ -105,7 +126,7 @@ fn evenings(days: std::ops::Range<i64>) -> Vec<(i64, String)> {
 #[test]
 fn a_world_with_a_rule_of_its_own_has_rain_every_evening_and_the_one_without_its_own_sky() {
     let dir = folder("evening");
-    let rule = kept(&dir, "evening_rain", EXAMPLE);
+    let rule = kept(&dir, "evening_rain", &module(EVENING, ANSWERS));
     let set = || asks(&dir, Some(Some(&rule)));
 
     let log = ran(Vec::new(), set(), 72 * HOURS);
@@ -116,13 +137,9 @@ fn a_world_with_a_rule_of_its_own_has_rain_every_evening_and_the_one_without_its
     // Stopped after its first tick and gone on from there, and stopped again: the same, and nothing new is said.
     let first = ran(Vec::new(), set(), 0);
     assert_eq!(ran(first.clone(), set(), 72 * HOURS), log);
-    let on_it_goes = ran(log.clone(), asks(&dir, None), 96 * HOURS);
+    let on_it_goes = ran(log.clone(), set(), 96 * HOURS);
     assert_eq!(weathers(&on_it_goes), evenings(0..4));
-    assert_eq!(
-        written(&on_it_goes),
-        from_ref(&on),
-        "the root's word stands"
-    );
+    assert_eq!(written(&on_it_goes), from_ref(&on));
 
     // One given no rule writes the same, byte for byte, whether or not its server runs rules.
     let plain = ran(Vec::new(), None, 72 * HOURS);
@@ -130,17 +147,20 @@ fn a_world_with_a_rule_of_its_own_has_rain_every_evening_and_the_one_without_its
     assert!(ran(Vec::new(), asks(&dir, Some(None)), 72 * HOURS) == plain);
     assert!(written(&plain).is_empty());
 
-    // Cleared at the end of the third day: the core's own weather from then on, and the root says so.
-    let cleared = ran(log, asks(&dir, Some(None)), 120 * HOURS);
-    let said = written(&cleared);
-    assert_eq!(said.len(), 2);
-    assert_eq!((&said[0], &said[1].0), (&on, &None));
+    // Cleared at the end of the third day, or gone on with as a copy whose own `world.json` asks for none (#11040): the
+    // core's own weather from then on, though the rule's file is there, and the root says so.
     let own = ran(Vec::new(), None, 120 * HOURS);
     let late = |log: &[u8]| -> Vec<(i64, String)> {
         let all = weathers(log).into_iter();
         all.filter(|w| w.0 > 74).collect()
     };
-    assert_eq!(late(&cleared), late(&own));
+    for asked in [Some(None), None] {
+        let off = ran(log.clone(), asks(&dir, asked), 120 * HOURS);
+        let said = written(&off);
+        assert_eq!(said.len(), 2);
+        assert_eq!((&said[0], &said[1].0), (&on, &None));
+        assert_eq!(late(&off), late(&own));
+    }
     let _ = std::fs::remove_dir_all(&dir);
 }
 

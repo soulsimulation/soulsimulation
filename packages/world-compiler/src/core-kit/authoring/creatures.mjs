@@ -73,7 +73,7 @@ function quadruped(q) {
   if (t.kind !== 'none') {
     const ta = t.angle ?? 0.9, tl = t.len;
     const tt = [0, tb[1] + Math.cos(ta) * tl, tb[2] - Math.sin(ta) * tl];
-    const tail = t.kind === 'bushy' ? [sph([(tb[0] + tt[0]) / 2, (tb[1] + tt[1]) / 2, (tb[2] + tt[2]) / 2], 0.5, 'fur', { scale: [t.r * 2.4, t.r * 2.4, tl * 1.1], pitch: -(Math.PI / 2 - ta), seg: 6 }), sph(tt, t.r * 1.0, t.tip ?? 'fur', { scale: [1, 1, 1.3], pitch: -(Math.PI / 2 - ta), seg: 5 })]
+    const tail = t.kind === 'bushy' ? [sph([(tb[0] + tt[0]) / 2, (tb[1] + tt[1]) / 2, (tb[2] + tt[2]) / 2], 0.5, 'fur', { scale: [t.r * 2.4, t.r * 2.4, tl * 1.1], pitch: Math.PI / 2 - ta, seg: 6 }), sph(tt, t.r * 1.0, t.tip ?? 'fur', { scale: [1, 1, 1.3], pitch: Math.PI / 2 - ta, seg: 5 })]
       : t.kind === 'puff' ? [sph(tb, t.r, t.tip ?? 'fur', { seg: 5 })]
       : t.kind === 'tuft' ? [limb(tb, tt, t.r, 'fur', { kind: 'cyl', r2: t.r * 0.7, seg: 5 }), sph(tt, t.r * 1.7, t.tip ?? 'fur', { scale: [1, 1.6, 1], seg: 4 })]
       : t.kind === 'hook' ? (() => { const mid = [0, tb[1] + Math.cos(t.angle2 ?? 1.9) * tl * 0.5, tb[2] - Math.sin(t.angle2 ?? 1.9) * tl * 0.5]; const tip = [0, mid[1] + Math.cos(ta) * tl * 0.55, mid[2] - Math.sin(ta) * tl * 0.55]; return [limb(tb, mid, t.r, 'fur', { kind: 'cyl', r2: t.r * 0.85, seg: 5 }), limb(mid, tip, t.r * 0.85, t.tip ?? 'fur', { kind: 'cone', seg: 5 })]; })()

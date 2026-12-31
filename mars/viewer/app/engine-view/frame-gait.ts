@@ -17,7 +17,7 @@
 //   frame plane, the body 0.36 m off it — a ladder stance), free hands on the column and the bracing.
 // * BEAM (activity beam-walk): arms held out to the sides for balance (short steps: humans.ts).
 import type { Entity } from '../../engine/world/types.ts';
-import { parseStance, stanceGeo } from '../../engine/construction/stance.ts';
+import { parseStance, stanceGeo } from '../../engine/construction/hold-points.ts';
 import { seatPoint } from '../../engine/construction/rules.ts';
 import { CATALOG } from '../../engine/world/catalog.ts';
 

@@ -545,14 +545,13 @@ fn i10487_a_refused_exit_names_nobody_kept_from_everyone() {
             let bytes = intent_bytes(soul, n, form, Some(held_post()), BTreeMap::new());
             run_to(&world, t + SECOND / 2, Some((t + 1, bytes)))
         };
-        let (done, t, _) = ask(w1(), 1, "test:take_hold", 0);
-        assert!(matches!(done, Some(Ok(_))), "keeps the post: {done:?}");
-        let (done, t, _) = ask(w2(), 1, "test:open_up", t);
-        assert!(matches!(done, Some(Ok(_))), "opened: {done:?}");
+        // (the watcher's exit takes a while: one that only lets go waits for nobody, #12207)
+        let (done, t, _) = ask(w1(), 1, "test:watch", 0);
+        assert!(matches!(done, Some(Ok(_))), "watches the post: {done:?}");
         let end = at_tick(&store, t) + 4_000_000;
         let (done, t, _) = set_end(&world, w1(), 2, post_notice(), end, t);
         assert!(matches!(done, Some(Ok(_))), "the end is posted: {done:?}");
-        let mut t = ask(w2(), 2, "test:tend", t).1;
+        let mut t = ask(w2(), 1, "test:tend", t).1;
         while at_tick(&store, t) < end + 7_000_000 {
             t = run_to(&world, t + 2, None).1;
         }

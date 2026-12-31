@@ -7,7 +7,9 @@
 
 import { SpaceMap } from './space-map.ts';
 import { bodyKind, type MapNode } from './inputs.ts';
+import { loadAlone } from '../../quietly.ts';
 import type { SpaceIn, SpaceOut } from './space-map.worker.ts';
+import type { MapOnce } from './once.ts';
 
 export type SpaceMapClient = {
   map: SpaceMap;
@@ -31,8 +33,13 @@ export function forMap(msg: { t: string; s?: unknown; p?: unknown; scene?: unkno
   return read.nodes.length || read.removed.length ? { t: 'part', p: read } : null;
 }
 
-export function startSpaceMap(make: () => Worker = () => new Worker(new URL('./space-map.worker.ts', import.meta.url), { type: 'module' })): SpaceMapClient {
+const mapWorker = () => new Worker(new URL('./space-map.worker.ts', import.meta.url), { type: 'module' });
+/** `once` (#8120, a phone): when a snapshot of at least so many records comes, this worker is let go, and the map of such a world is drawn
+ *  once, later and in slices (once.ts, loaded only then). Without that file the camera has no map, as before any world's first tiles. */
+export function startSpaceMap(make: () => Worker = mapWorker, once?: number): SpaceMapClient {
   const map = new SpaceMap(), worker = make(), stats = { lastMs: 0, updates: 0, changes: 0 };
+  let later: Promise<MapOnce | void> | undefined;
+  const stop = () => { worker.terminate(); void later?.then((c) => c?.stop()); };
   worker.addEventListener('message', (e: MessageEvent<SpaceOut>) => {
     if (e.data?.t !== 'tiles') return;
     const u = e.data.u; if (u.tiles.length || u.gone.length || u.water?.length || u.terrain) stats.changes++;
@@ -40,7 +47,11 @@ export function startSpaceMap(make: () => Worker = () => new Worker(new URL('./s
   });
   return {
     map, stats,
-    feed(msg) { const m = forMap(msg); if (m) worker.postMessage(m); },
-    stop() { worker.terminate(); },
+    feed(msg) {
+      const m = forMap(msg); if (!m) return;
+      if (m.t === 'snapshot' && (m.s as Change).nodes.length >= once!) { stop(); later ??= loadAlone(() => import('./once.ts')).then((o) => o.mapOnce(once!, make, map, stats), () => {}); }   // no `once`: never
+      if (later) void later.then((c) => c?.feed(m)); else worker.postMessage(m);
+    },
+    stop,
   };
 }

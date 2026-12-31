@@ -63,6 +63,8 @@ export function scatter2Points(area: Vec2[], params: Record<string, Value>, seed
   const pick = (r: number) => { let acc = 0; for (let i = 0; i < pal.length; i++) { acc += (pal[i].weight ?? 1) / total; if (r < acc) return i; } return pal.length - 1; };
   const centres: { x: number; z: number; k: number }[] = [];
   for (let i = 0; i < K * 4 && centres.length < K; i++) { const x = x0 + rnd() * (x1 - x0), z = z0 + rnd() * (z1 - z0); if (pointInPoly(x, z, area)) centres.push({ x, z, k: pick(rnd()) }); }
+  // a few centres may all miss an area that leaves much of its box out (an L, a wood with a house cut out of it): no clumps then
+  const tight = centres.length ? cluster : 0;
   const cell = Math.max(spacing, 0.5), grid = new Map<string, Vec2[]>(), sp2 = spacing * spacing;
   const out: ScatterPoint[] = [];
   const edgeDist = (x: number, z: number) => { let b = Infinity; for (let i = 0, j = area.length - 1; i < area.length; j = i++) b = Math.min(b, distSeg(x, z, area[j], area[i])); return b; };
@@ -72,7 +74,7 @@ export function scatter2Points(area: Vec2[], params: Record<string, Value>, seed
     // clustering: accept with a probability that falls off away from the nearest centre
     let near = centres[0], nd = Infinity;
     for (const c of centres) { const d = (c.x - x) ** 2 + (c.z - z) ** 2; if (d < nd) { nd = d; near = c; } }
-    const k0 = Math.max(0, 1 - nd / (sigma * sigma)); const pAccept = 1 - cluster + cluster * k0 * k0;
+    const k0 = Math.max(0, 1 - nd / (sigma * sigma)); const pAccept = 1 - tight + tight * k0 * k0;
     if (r1 > pAccept) continue;
     const gx = Math.floor(x / cell), gz = Math.floor(z / cell);
     let free = true;
@@ -80,7 +82,7 @@ export function scatter2Points(area: Vec2[], params: Record<string, Value>, seed
     if (!free || blocked(x, z)) continue;
     const g = q.height(x, z), lv = q.waterLevel(x, z), depth = lv !== null && lv > g ? lv - g : 0, slope = q.slope(x, z), dw = depth > 0 ? 0 : distToWater(q, x, z, 60);
     // species: the cluster's dominant one if its rules allow, else a weighted pick among those that do
-    let k = r2 < cluster && okFor(pal[near.k], slope, dw, depth) ? near.k : -1;
+    let k = r2 < tight && okFor(pal[near.k], slope, dw, depth) ? near.k : -1;
     if (k < 0) {
       const ok = pal.map((e, i) => (okFor(e, slope, dw, depth) ? i : -1)).filter((i) => i >= 0);
       if (!ok.length) continue;

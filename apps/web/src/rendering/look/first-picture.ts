@@ -1,7 +1,7 @@
 // #10212: the page's first picture, behind its cover. three asks for a program in the draw that needs it and holds the page until
 // the driver has it, one after another: on a first visit, when the browser has none of them, seconds in one piece.
 import * as THREE from 'three';
-import { isNew, wasDrawn } from '../newly-come.ts';
+import { isNew, standsIn, wasDrawn } from '../newly-come.ts';
 
 type Program = { getUniforms(): unknown; isReady?(): boolean; /** What three made it for: 'ShaderMaterial', 'MeshStandardMaterial' … */ type?: string };
 const NOT_YET = new Error('look: this program is not ready');
@@ -18,6 +18,10 @@ const FIRST = 4, SHARE_MS = 1000, BEHIND_MS = 3000;
 const SHORT = 0.25, SHORT_SEEN = 0.5;
 /** A thing that came after the cover is left out of the page's picture for so long at most; then the page waits for its program. */
 const LEFT_OUT_MS = 3000;
+/** A place seen for the first time after a cut (`cut`) asks for a dozen programs or more in one frame; drawn one after another they take a weak device some
+ *  seconds. What is asked for for the first time ever in the cut's own frame is left out until its program is there, so long at most, and only this once:
+ *  another cut does not begin its time anew. What turns up later unmarked may stand in for something that was seen, and the page waits for it. */
+const CUT_MS = 6000;
 /** After this long nothing is left out any more: the page waits for what is missing, as it does without all this, and the cover goes with that
  *  picture, never with the one before it. So too when the page comes back after a while in the background. */
 const LONGEST_MS = 15_000;
@@ -56,11 +60,17 @@ export class FirstPicture {
   private kept = false; private rough = false; private lacks = false; private inside = false; private missed = 0; private needed = 0; private begun = 0; private most = FIRST; private last = 0; private turn = 0;
   /** When the cover began to wait, when this frame began, and since when the graphics process has been at the last programs. */
   private from = 0; private frameAt = 0; private marked = 0;
+  /** This is the first frame after a cut; no shadows have been drawn since one. */ private cutting = false; private cuttingShade = false;
+  /** When a thing, or its shadow, was first asked for in such a frame; -Infinity: at another time. */ private readonly cutAsked = new WeakMap<THREE.Object3D, number>(); private readonly cutShade = new WeakMap<THREE.Object3D, number>();
   private readonly shade = { missed: 0, drawn: 0, /** The last time one was left out (-Infinity: not looked at yet); 0: they are whole. */ since: 0, /** A pass was asked for. */ asked: false, whole: 0 };
   private late = false; private waited = false; /** The time is up. */ private out = false;
   private left = false; /** In the last frame something that is kept, or that the look lays on the ground, was still without its program or its turn. */ unfinished = false;
   private renderer: THREE.WebGLRenderer | null = null;
   private undo: (() => void) | null = null;
+  private readonly longest: number; private readonly through: boolean; /** The picture that waited for everything is drawn. */ private paid = false;
+  /** `longest`: so long at most the cover waits for the first whole picture. `through`: a picture the page had to wait for goes on the screen only
+   *  when the graphics process is through with it too, or the page would stand just after the cover. */
+  constructor(longest = LONGEST_MS, through = false) { this.longest = longest; this.through = through; }
   private busy = () => false; private mark = () => {};
   private readonly drawnInto = new WeakMap<Program, Set<string>>(); private readonly askedIn = new WeakMap<Program, number>();
   /** What was laid out later and has been drawn once: from then on it is never left out. */
@@ -85,7 +95,7 @@ export class FirstPicture {
       const later = !this.waiting && !this.kept && !!scene && !!object.userData.lookLater && !this.shown.has(material);
       const shade = !scene; // three draws the map of a shadow without a scene
       // (the empty hook a thing hangs up while its model is on the way is no picture of it: gen-mesh/gltf-assets.ts, frameHook)
-      const mine = !!scene && !this.kept && this.page === scene && geometry.drawRange.count !== 0, first = mine && !this.stands(object), fresh = first && this.shows && !this.waiting && isNew(object, this.frameAt, LEFT_OUT_MS), dim = shade && this.shows && !this.waiting && !this.kept && this.casts(object);
+      const mine = !!scene && !this.kept && this.page === scene && geometry.drawRange.count !== 0, first = mine && !this.stands(object), fresh = first && this.shows && !this.waiting && this.mayCome(object, this.cutAsked, this.cutting), dim = shade && this.shows && !this.waiting && !this.kept && this.casts(object);
       if (this.out || (shade ? !this.waiting && !dim : !this.kept && !later && !fresh && this.open !== 'any' && this.open !== scene)) { draw.call(renderer, camera, scene, geometry, material, object, group); if (shade) { this.shade.drawn++; this.threw.add(object); } if (first) this.comes(object); return; }
       if (this.rough && !(renderer as unknown as { properties: { get(m: object): { currentProgram?: Program } } }).properties.get(material).currentProgram) return;
       this.inside = true; this.lacks = false;
@@ -106,13 +116,14 @@ export class FirstPicture {
   private comes(o: THREE.Object3D) { if (!this.there.has(o)) this.there.set(o, this.turn); wasDrawn(o); }
   /** May its shadow come later? Not if it had one. */
   private casts(object: THREE.Object3D): boolean {
-    if (this.threw.has(object)) return false; if (!object.userData.lookLater) return isNew(object, this.frameAt, LEFT_OUT_MS);
+    if (this.threw.has(object)) return false; if (!object.userData.lookLater) return this.mayCome(object, this.cutShade, this.cuttingShade);
     const since = this.noShade.get(object); if (since === undefined) this.noShade.set(object, this.frameAt); return since === undefined || this.frameAt - since < LEFT_OUT_MS;
   }
-  /** Behind the cover, once all is there. False: nothing is left out here, link the scene as ever. */
-  start(): boolean {
+  /** Behind the cover, once all is there. False: nothing is left out here, link the scene as ever. `goesOn`: the cover has been waiting since an
+   *  earlier start, and `longest` still counts from there. */
+  start(goesOn = false): boolean {
     if (!this.undo) return false;
-    this.from = 0; this.most = FIRST; this.waited = this.out = false; this.missed = this.needed = this.begun = 0; Object.assign(this.shade, { since: -Infinity, asked: true, whole: 0 });
+    if (!goesOn) this.from = 0; this.most = FIRST; this.waited = this.out = this.paid = false; this.missed = this.needed = this.begun = 0; Object.assign(this.shade, { since: -Infinity, asked: true, whole: 0 });
     this.shows = false; this.there = new WeakMap(); return this.waiting = true;
   }
   /** May this program be drawn with now? */
@@ -126,6 +137,16 @@ export class FirstPicture {
   /** The kind of what is drawn into now. */
   private into(): string { const to = this.renderer!.getRenderTarget(); if (to !== this.kindOf || !this.kind) { this.kindOf = to; this.kind = kindOfTarget(to); this.lastUsed = null; } return this.kind; }
   private drawnWith(p: Program) { const kind = this.into(); let had = this.drawnInto.get(p); if (!had) this.drawnInto.set(p, had = new Set()); had.add(kind); }
+  /** May it come later, as new in the world or as new in view? Both are asked each time: each notes when its own time began, and they run side by side. */
+  private mayCome(object: THREE.Object3D, asked: WeakMap<THREE.Object3D, number>, cutting: boolean): boolean {
+    const cut = this.cutNew(object, asked, cutting); return isNew(object, this.frameAt, LEFT_OUT_MS) || cut;
+  }
+  /** It came into view with a cut: nobody saw it, it does not take the place of something that was seen, and it is no part of a Soul, whom a shot is about. */
+  private cutNew(object: THREE.Object3D, asked: WeakMap<THREE.Object3D, number>, cutting: boolean): boolean {
+    let at = asked.get(object); if (at === undefined) asked.set(object, at = cutting && !standsIn(object) && !ofSoul(object) ? this.frameAt : -Infinity); return this.frameAt - at < CUT_MS;
+  }
+  /** After `frame`: the picture is of another place than the last one, so what was never drawn can leave no hole in what somebody saw. */
+  cut() { this.cutting = this.cuttingShade = true; }
   /** Is the graphics process still at the programs it was given last? */
   private behind(): boolean {
     if (!this.marked) return false; const took = performance.now() - this.marked; if (this.busy() && took < BEHIND_MS) return this.waited = true;
@@ -145,7 +166,7 @@ export class FirstPicture {
    *  Nobody would see it, and a weak card would pay for the whole scene again and again before it came to the next programs. One rest lasts
    *  `BEHIND_MS` at most, so `LONGEST_MS` holds with it too. */
   rest(): boolean {
-    if (!this.waiting || !this.late || this.out) return false;
+    if (!this.waiting || !this.late || this.out && !this.paid) return false;
     this.needed = 0; this.left = false; return true;
   }
   /** The draws from here on belong to the picture of this scene, to the passes over it, or to neither. */
@@ -153,14 +174,15 @@ export class FirstPicture {
   /** After a frame. True: the first picture was whole, this once. `again` has the shadows drawn anew in the next frame, `anew` those of still
    *  things too; `settled`: is the look's keeper of them through? */
   over(again: (anew: boolean) => void = () => {}, settled: () => boolean = () => true): boolean {
-    this.open = this.page = null; this.turn++; if (this.begun) { this.last = this.begun; this.marked = performance.now(); this.mark(); } this.begun = 0; this.unfinished = this.left; this.left = false;
+    this.open = this.page = null; this.turn++; this.cutting = false; if (this.shade.drawn || this.shade.missed) this.cuttingShade = false; if (this.begun) { this.last = this.begun; this.marked = performance.now(); this.mark(); } this.begun = 0; this.unfinished = this.left; this.left = false;
     const missed = this.missed + this.needed; this.missed = this.needed = 0; if (!this.waiting) { if (this.shade.missed && this.shows) again(true); return false; }
+    if (this.out && this.through && !this.paid) { this.paid = true; this.last = 1; this.marked = performance.now(); this.mark(); return false; }
     const now = performance.now(), { shade } = this; this.from ||= now;
     if (shade.missed) shade.since = now; else if (shade.since && (shade.drawn ? this.frameAt - shade.since >= SHADE_MS : shade.asked)) { shade.since = 0; shade.whole = now; } // asked for and none drawn: nothing throws one
     if (shade.asked = !!shade.since) again(shade.missed > 0);
     // what was begun last is still to be done: the page would stand just after the cover
     if (missed || shade.since || this.marked && !this.out || !settled() && now - shade.whole < SETTLES_MS) {
-      if (!this.out && now - this.from > LONGEST_MS) { this.out = true; if (missed || shade.since) console.warn(`look: ${missed || 'shadow'} draws of the first picture had no program after ${LONGEST_MS / 1000} s, the page waits for them now`); }
+      if (!this.out && now - this.from > this.longest) { this.out = true; if (missed || shade.since) console.warn(`look: ${missed || 'shadow'} draws of the first picture had no program after ${this.longest / 1000} s, the page waits for them now`); }
       return false;
     }
     this.waiting = this.out = false; this.most = 1; return this.shows = true;
@@ -168,6 +190,8 @@ export class FirstPicture {
   stop() { this.waiting = this.out = this.shows = false; this.open = this.page = null; }
   detach() { this.stop(); this.undo?.(); this.undo = null; this.renderer = null; this.marked = this.begun = 0; }
 }
+/** A part of a Soul's body, or on it (people.ts names the body's model there). */
+const ofSoul = (o: THREE.Object3D): boolean => { for (let q: THREE.Object3D | null = o; q; q = q.parent) if (q.userData.bodyModel) return true; return false; };
 /** How a pixel and its depth are stored, and how many samples it has. */
 const kindOfTarget = (t: THREE.WebGLRenderTarget | null) => t ? [t.samples, t.texture.type, t.texture.format, t.texture.internalFormat, t.texture.colorSpace, t.depthBuffer, t.depthTexture?.type].join() : 'canvas';
 

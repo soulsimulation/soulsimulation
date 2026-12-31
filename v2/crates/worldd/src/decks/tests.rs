@@ -20,6 +20,13 @@ use sim::walk::World as _;
 use sim::walk::town::Town;
 use std::sync::Arc;
 
+mod borders;
+mod first;
+mod gateways;
+mod locks;
+mod on_decks;
+mod passing;
+
 const N: i64 = 16;
 
 fn int(v: i64) -> Value {
@@ -68,11 +75,11 @@ fn facts() -> String {
     facts.to_json()
 }
 
-/// A creator's kind called `name`, with `geometry.deck` where one is given.
-fn record(name: &str, deck: Option<&str>) -> Vec<u8> {
-    let deck = deck.map_or(String::new(), |d| format!(r#","deck":{d}"#));
+/// A creator's kind called `name`, with `geometry.deck` or `geometry.border` where one is given (`"deck":{...}`).
+fn record(name: &str, word: Option<&str>) -> Vec<u8> {
+    let word = word.map_or(String::new(), |w| format!(",{w}"));
     let text = format!(
-        r#"{{"format":"souls-entry/1","kind":"way:{name}","owner":"thing","geometry":{{"bounds_mm":[10000,2400,3000]{deck}}}}}"#
+        r#"{{"format":"souls-entry/1","kind":"way:{name}","owner":"thing","geometry":{{"bounds_mm":[10000,2400,3000]{word}}}}}"#
     );
     let read = defined::read(text.as_bytes(), &|_| false);
     read.expect("a creator's record").bytes
@@ -85,13 +92,17 @@ struct W {
     ground: Id,
     world: World,
     entries: Arc<Json>,
+    /// How often its last start cut the ground to look at what gets boxes (#12015).
+    looks: u64,
     history: History,
     ids: Minter,
     intents: Minter,
-    /// The kinds defined: one with a hump, one level over water with a platform, one with no deck.
+    /// The kinds defined: one with a hump, one level over water with a platform, one with no deck, and one that stands up
+    /// along its line, 0.8 m thick and 1.2 m high.
     humped: String,
     level: String,
     plain: String,
+    hedged: String,
 }
 
 /// A line over the stream at x = -60 m, bent in its middle, mm.
@@ -112,28 +123,37 @@ impl W {
             },
             rules: im.rules,
             entries: Arc::new(Json::Obj(Vec::new())),
+            looks: 0,
             history: History::default(),
             ids: Minter::new(Scope([0x95; 16])),
             intents: Minter::new(Scope([0x11; 16])),
             humped: String::new(),
             level: String::new(),
             plain: String::new(),
+            hedged: String::new(),
         };
         let kinds = [
-            ("humped", Some(r#"{"width_mm":3000,"rise_mm":1400}"#)),
+            ("humped", Some(r#""deck":{"width_mm":3000,"rise_mm":1400}"#)),
             (
                 "level",
-                Some(r#"{"width_mm":2400,"over_water_mm":700,"platform_mm":5000}"#),
+                Some(r#""deck":{"width_mm":2400,"over_water_mm":700,"platform_mm":5000}"#),
             ),
             ("plain", None),
+            (
+                "hedged",
+                Some(r#""border":{"thick_mm":800,"high_mm":1200}"#),
+            ),
         ];
         let kinds = kinds.map(|(name, deck)| w.define(name, deck));
-        [w.humped, w.level, w.plain] = kinds;
+        [w.humped, w.level, w.plain, w.hedged] = kinds;
         w
     }
 
     fn define(&mut self, name: &str, deck: Option<&str>) -> String {
-        let bytes = record(name, deck);
+        self.define_as(record(name, deck))
+    }
+
+    fn define_as(&mut self, bytes: Vec<u8>) -> String {
         let full = defined::read(&bytes, &|_| false).unwrap().full;
         let fields = BTreeMap::from([
             (defined::NAME, Value::Text(Name::new(&full).unwrap())),
@@ -284,15 +304,19 @@ impl W {
 
     /// The walkers' ground as the clock hands it to the checker, and a Soul on the middle plank of the thing's one floor.
     fn somebody_on(&self, thing: Id) -> (MapBasis, [BuildBasis; 1]) {
-        let town = self.town();
         let floor = self.floors(thing)[0];
         let planks = self.planks(thing);
+        self.somebody_at(floor, self.middle(floor, &planks[planks.len() / 2]))
+    }
+
+    /// The walkers' ground, and a Soul on the floor or ground `floor`, at `at` in its frame.
+    fn somebody_at(&self, floor: Id, at: Vec3) -> (MapBasis, [BuildBasis; 1]) {
+        let town = self.town();
         let frame = replica::pose::Frame {
             node: floor,
             slot: None,
         };
         let (soul, build) = (Id::new(Scope([0x5e; 16]), 2).unwrap(), Build::STANDARD);
-        let at = self.middle(floor, &planks[planks.len() / 2]);
         let moved = town.surfaces[&floor].place_built(soul, frame, at, Quat::IDENTITY, build);
         let family = Family {
             name: Name::new("souls:humanoid").unwrap(),
@@ -587,7 +611,7 @@ fn it_follows_the_ground_and_the_water_or_the_edit_is_refused() {
     assert_eq!((no.name, no.op), ("deck.end", None));
     assert!(
         no.detail
-            .starts_with("this changes what lies under the humped "),
+            .starts_with("this changes the ground or the water that the humped "),
         "{}",
         no.detail
     );
@@ -614,9 +638,27 @@ fn who_is_on_one_whose_height_changes_is_named_to_the_creator_alone() {
     let mut w = W::new();
     w.stream();
     let bridge = w.edit(vec![w.lay(&w.humped, &OVER)]).unwrap()[&1];
-    let up = w.earth([-55, 50, -48, 66], 400);
+    // The bank so much higher that the plank they stand on goes up by more than a step: its hump gets flatter as its ends
+    // lie at other heights, so this is much less than the bank's own rise.
+    let up = w.earth([-55, 50, -48, 66], 1_200);
     let (source, there) = w.somebody_on(bridge);
-    let prepared = |w: &mut W, by: Id, claim: Option<Name>, there: &[BuildBasis]| {
+    let under = |w: &W| {
+        let planks = w.planks(bridge);
+        planks[planks.len() / 2].0
+    };
+    let mut rises = |to: i32| {
+        let before = under(&w);
+        let raised = w.earth([-55, 50, -48, 66], to);
+        w.edit(vec![raised]).unwrap();
+        let by = under(&w) - before;
+        w.undo(false);
+        by
+    };
+    let by = [200, 800, 1_200].map(&mut rises);
+    println!("the plank under them, the bank 200, 800 and 1,200 mm higher: {by:?}");
+    let step = sim::ground::STEP;
+    assert!(by[0] > 0 && by[1] <= step && by[2] > step, "{by:?}");
+    let prepared = |w: &mut W, up: &Op, by: Id, claim: Option<Name>, there: &[BuildBasis]| {
         let planned = w.planned(vec![up.clone()], (by, claim), true);
         let planned = planned.expect("nothing else is against it");
         let (ids, sizes) = (w.ids.clone(), BTreeMap::new());
@@ -632,17 +674,21 @@ fn who_is_on_one_whose_height_changes_is_named_to_the_creator_alone() {
     };
     let creator = w.world.creator;
     is(
-        prepared(&mut w, creator, None, &there).err().unwrap(),
+        prepared(&mut w, &up, creator, None, &there).err().unwrap(),
         &named,
     );
+    // Within a step they go up with it (#11410).
+    let little = w.earth([-55, 50, -48, 66], 200);
+    let taken = prepared(&mut w, &little, creator, None, &there);
+    assert!(taken.is_ok(), "{:?}", taken.err());
     // One who came meanwhile.
-    let mut maps = prepared(&mut w, creator, None, &[]).unwrap_or_else(|r| panic!("{r:?}"));
+    let mut maps = prepared(&mut w, &up, creator, None, &[]).unwrap_or_else(|r| panic!("{r:?}"));
     is(maps.reprepare(&there).unwrap_err(), &named);
     // An operator of the site.
     let operator = replica::operator::of_principal(creator).unwrap();
     w.world.creator = operator;
     is(
-        prepared(&mut w, operator, None, &there).err().unwrap(),
+        prepared(&mut w, &up, operator, None, &there).err().unwrap(),
         nobody,
     );
     w.world.creator = creator;
@@ -670,9 +716,61 @@ fn who_is_on_one_whose_height_changes_is_named_to_the_creator_alone() {
     let claims = Value::Array(vec![Value::Array(row.to_vec())]);
     w.set(w.root, edit::claims::F_CLAIMS, claims).unwrap();
     is(
-        prepared(&mut w, helper, Some(claim), &there).err().unwrap(),
+        prepared(&mut w, &up, helper, Some(claim), &there)
+            .err()
+            .unwrap(),
         nobody,
     );
+}
+
+/// A platform no higher than a step is placed where somebody stands on the open ground (#11410): neither the rule about who
+/// an edit buries nor the walkers' ground is against it. A deck is a floor of its own however low it lies ([`F_LAID`]), so
+/// who stands on the ground under it would have to change floors: it is refused, as is a platform higher than a step.
+#[test]
+fn a_low_platform_is_placed_under_who_stands_and_a_deck_is_not() {
+    let mut w = W::new();
+    let platform = |w: &mut W, high: i64| {
+        let text = format!(
+            r#"{{"format":"souls-entry/1","kind":"way:stage{high}","owner":"thing","geometry":{{"bounds_mm":[4000,900,4000],"solids_mm":[[1900,1900,50,50,0,0,900]],"floors":[{{"top_mm":{high},"size_mm":[4000,4000]}}]}}}}"#
+        );
+        let bytes = defined::read(text.as_bytes(), &|_| false).expect("a platform");
+        w.define_as(bytes.bytes)
+    };
+    let kinds = [120, sim::ground::STEP, sim::ground::STEP + 1].map(|high| platform(&mut w, high));
+    let deck = w.define("boards", Some(r#""deck":{"width_mm":2000}"#));
+    let who = borders::stands_at(&w, [-60_000, 56_000]);
+    let (source, there) = w.somebody_at(w.ground, who.pose.position);
+    let mut said = Vec::new();
+    for kind in kinds.iter().chain([&deck]) {
+        let mut put = w.place((1, w.ground), kind, BTreeMap::new());
+        if let Op::Place { at, .. } = &mut put {
+            at.position = who.pose.position;
+        }
+        if *kind == deck {
+            put = w.lay(kind, &[[-65_000, 56_000], [-55_000, 56_000]]);
+        }
+        let planned = w.planned(vec![put], (w.world.creator, None), true);
+        let planned = planned.expect("nothing else is against it");
+        let (mut live, mut ids) = (w.live.frozen(), w.ids.clone());
+        let there_now = std::slice::from_ref(&who);
+        let buried = sim::edit::commit(&mut live, &mut ids, &planned, there_now, 7);
+        let (ids, sizes) = (w.ids.clone(), BTreeMap::new());
+        let maps = PreparedMaps::prepare_classes(
+            &w.live,
+            &planned,
+            None,
+            ids,
+            &[],
+            &source,
+            &sizes,
+            &there,
+        );
+        said.push([buried.err().map(|r| r.name), maps.err().map(|r| r.name)]);
+    }
+    assert_eq!(said[..2], [[None, None], [None, None]], "{said:?}");
+    for refused in &said[2..] {
+        assert!(refused.iter().any(|r| r.is_some()), "{said:?}");
+    }
 }
 
 /// A kind defined in the same edit that lays one gets its floor there and then.
@@ -680,7 +778,7 @@ fn who_is_on_one_whose_height_changes_is_named_to_the_creator_alone() {
 fn one_of_a_kind_defined_in_the_same_edit_has_its_floor() {
     let mut w = W::new();
     w.stream();
-    let deck = Some(r#"{"width_mm":2000,"rise_mm":600}"#);
+    let deck = Some(r#""deck":{"width_mm":2000,"rise_mm":600}"#);
     let bytes = record("plankway", deck);
     let full = defined::read(&bytes, &|_| false).unwrap().full;
     let fields = BTreeMap::from([

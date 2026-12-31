@@ -91,12 +91,25 @@ test('reservation from souls:reserves, known before the body arrives, gone with 
   assert.equal(f.of('a')!.ride, null);
 });
 
-test('a ride is the thing the body is a child of; on a course it moves; its size is its solids, scaled', () => {
+test('#11327: the thing a body only moves at (`souls:moves-at`) is reserved too, and stays so from one link to the other', () => {
+  const f = new WorldFacts();
+  f.snapshot(world);
+  const using = (t: number, ...links: [string, string][]) => { f.part(part(t, [node('a', 'souls:body@1', 'ground', { soul: 'soul-a', links })])); return f.of('a')!.reserved?.id ?? null; };
+  assert.equal(using(1, ['souls:moves-at', 'bench']), 'bench');
+  assert.equal(using(2, ['souls:reserves', 'bench']), 'bench');
+  assert.equal(using(3, ['souls:moves-at', 'balloon']), 'balloon');
+  assert.equal(using(4), null);
+  // read from the thing's end
+  f.part(part(5, [node('bench', 'core/bench@1', 'ground', { solids: [[0, 0, 900, 250, 0, 0, 450, 0, 0]], links: [['souls:moves-at', 'b']] })]));
+  assert.equal(f.of('b')!.reserved!.id, 'bench');
+});
+
+test('a ride is the thing the body is a child of; on a course it moves; its size is its own solids, not scaled again', () => {
   const f = new WorldFacts();
   f.snapshot(world);
   f.part(part(1, [node('b', 'souls:body@1', 'balloon', { soul: 'soul-b', slot: 2 })]));
   { const { pose, frame, ...ride } = f.of('b')!.ride!;
-    assert.deepEqual(ride, { id: 'balloon', kind: 'core/balloon@1', slot: 2, moving: true, course: true, seat: false, box: { cx: 0, cz: 0, hx: 2000, hz: 2000, y0: 0, y1: 24_000 } });
+    assert.deepEqual(ride, { id: 'balloon', kind: 'core/balloon@1', slot: 2, moving: true, course: true, seat: false, box: { cx: 0, cz: 0, hx: 1000, hz: 1000, y0: 0, y1: 12_000 } });
     assert.ok(pose && frame); }
   // a sample moves it back onto the ground between records
   f.part(part(2, [], { samples: [['b', 'ground', null, 2_500_000, 1, 2, 3]] }));
@@ -157,7 +170,8 @@ test('publicLinks keeps public member and reserves links, and kinds\' own links 
     [id(9), 'souls:member', 'not an id', everyone],
     [id(10), 'eden:player', id(11), everyone],
     [id(12), 'eden:player', id(13), some],
-  ], (v) => { if (!Array.isArray(v)) throw Error('id'); return key(v); }), [['souls:member', 'k5'], ['souls:reserves', 'k6'], ['eden:player', 'k11']]);
+    [id(14), 'souls:moves-at', id(15), everyone],
+  ], (v) => { if (!Array.isArray(v)) throw Error('id'); return key(v); }), [['souls:member', 'k5'], ['souls:reserves', 'k6'], ['eden:player', 'k11'], ['souls:moves-at', 'k15']]);
   assert.equal(publicLinks([], key), undefined);
   assert.equal(publicLinks(undefined, key), undefined);
 });

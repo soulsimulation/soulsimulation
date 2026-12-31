@@ -257,11 +257,20 @@ impl<S: Store> Shelf<S> {
         let was = DayIndex::read(&old.bytes)?;
         let mut now = without(&was);
         if now != was {
-            now.thinned = self.kept.thinned(day);
+            now.thinned = self.thinned_of(day, now.thinned);
+            now.unsure = self.unsure_of(&now);
+            self.notes_unsure(day, &now.unsure);
             put(&self.store, &key, &now.to_bytes()?, Some(&old.etag))?;
             self.writes.indexes += 1;
         }
         Ok(())
+    }
+
+    /// Up to where the index of `day` says its minutes are thinned; `said`: what it said before. While a start makes the
+    /// history again, the rows it has not come to are the last run's, so what that said of them stays until it has (#12168).
+    pub(super) fn thinned_of(&self, day: i64, said: Option<i64>) -> Option<i64> {
+        let ahead = |to: &i64| self.catching && self.reached.is_none_or(|r| r < *to);
+        self.kept.thinned(day).max(said.filter(ahead))
     }
 
     /// Whether the mark, and not another run, takes the bundle that starts at `start`: it waits as an older copy does

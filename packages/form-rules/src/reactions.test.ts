@@ -79,10 +79,55 @@ test('A2: a pair of rules that feed each other is refused, naming the cycle; A3:
   for (const e of cycles) assert.ok(e.cycle!.length >= 2 && e.cycle![0] === e.cycle!.at(-1) && e.rules!.length === e.cycle!.length - 1);
 });
 
-test('the two closed lists are E18s, in one file, and every rule of every kind uses only them', () => {
-  const lists = JSON.parse(readFileSync(join(PACKAGE, 'src/reactions.json'), 'utf8'));
-  assert.deepEqual(TRIGGERS, ['changed', 'linked_changed', 'support_changed', 'rested', 'left', 'body_entered', 'body_left', 'due', 'world']);
-  assert.deepEqual(REACTION_EFFECTS, ['set', 'add', 'rate']);
+test('#11548: a rule waits for what it needs, once its cause is in, and may set a timer of its own', () => {
+  const urn = {
+    kind: 'test:urn', owner: 'thing',
+    state: { step: { n: 1, type: 'int', default: 0, audience: 'everyone' }, ready: { n: 2, type: 'bool', default: false, audience: 'everyone' } },
+    forms: { over: { who: 'world', starts: 'timer', steps: [], effects: [] } },
+    reactions: { third: { when: { on: 'changed', field: 'step' }, needs: [{ need: 'state', field: 'step', at_least: 3 }], do: [{ change: 'set', field: 'ready', to: true }, { change: 'timer', form: 'over', after_us: 5_000_000 }] } },
+  } as unknown as Kinds[string];
+  assert.deepEqual(checkReactions({ 'test:urn': urn }), []);
+  const step = (from: number) => react({ kinds: { 'test:urn': urn }, state: { nodes: { u: { kind: 'test:urn', fields: { step: from } } } }, cause: { change: 'set', node: 'u', field: 'step', n: 1, to: from + 1 }, receipt: 'r' });
+  const second = step(1), third = step(2);
+  assert.ok(second.verdict === 'yes' && second.fired.length === 0 && second.timers.length === 0);
+  assert.ok(third.verdict === 'yes', JSON.stringify(third));
+  assert.deepEqual([third.fired, third.changes], [[['u', 'third']], [{ change: 'set', node: 'u', field: 'ready', n: 2, to: 1 }]]);
+  assert.deepEqual(third.timers, [{ node: 'u', form: 'over', after_us: 5_000_000, event: 1 }]);
+});
+
+test('#12210, #12211: a game is new again once the last of its players is tied to it no more, and not before', () => {
+  const games = loadKinds([join(PACKAGE, '../../content/kinds')]) as unknown as Kinds;
+  assert.deepEqual(checkReactions(Object.fromEntries(Object.entries(games).filter(([, e]) => e.reactions))), []);
+  // Each with what a game leaves on it, and what is left to an act of its own right after.
+  const left: Record<string, [string[], Record<string, unknown>, string[]]> = {
+    'eden:petanque_piste': [['side_a', 'side_b'], { side_a_score: 4, side_b_score: 13, turn: 'side_b', jack_out: 1, phase: 'over', winner: 'side_b' }, []],
+    'eden:quiz': [['side_a', 'side_b'], { side_a_score: 5, side_b_score: 4, phase: 'over', winner: 'side_a', question: 7 }, ['clear_the_votes']],
+    'eden:chess_table': [['white', 'black'], { phase: 'resigned', turn: 'black', winner: 'black', castling: 3, en_passant: 20 }, ['clear_the_board']],
+    'eden:checkers_table': [['dark', 'light'], { phase: 'playing', turn: 'light' }, []],
+  };
+  for (const [kind, [[one, other], fields, acts]] of Object.entries(left)) {
+    const asked = (links: Record<string, string[]>, link: string) => react({ kinds: games, state: { nodes: { t: { kind, fields, links } } }, cause: { change: 'unlink', node: 't', link, n: 1, end: 'b1' }, receipt: 'r' });
+    const stays = asked({ [one]: ['b1'], [other]: ['b2'] }, one);
+    assert.ok(stays.verdict === 'yes' && stays.fired.length === 0, `${kind}: one is still there`);
+    const over = asked({ [one]: ['b1'] }, one);
+    assert.ok(over.verdict === 'yes', JSON.stringify(over));
+    assert.deepEqual(over.timers.map((t) => t.form), acts, kind);
+    const now = { ...fields, ...Object.fromEntries(over.changes.map((c) => [(c as { field: string }).field, (c as { to: unknown }).to])) };
+    for (const f of Object.keys(fields)) {
+      const { default: fresh } = games[kind].state![f];
+      assert.equal(now[f], typeof fresh === 'boolean' ? Number(fresh) : fresh, `${kind}: ${f}`);
+    }
+    // Every field of the thing is among those above, or set by the act right after: nothing of a game is forgotten.
+    const later = acts.flatMap((a) => games[kind].forms![a].effects!.map((e) => e.field));
+    assert.deepEqual(Object.keys(games[kind].state!).filter((f) => !(f in fields) && !later.includes(f)), [], kind);
+  }
+});
+
+test('the closed lists are the engine\'s, in one file, and every rule of every kind uses only them', () => {
+  const lists = JSON.parse(readFileSync(join(PACKAGE, '../../content/reactions.json'), 'utf8'));
+  assert.deepEqual(TRIGGERS, ['changed', 'linked_changed', 'near_changed', 'support_changed', 'rested', 'left', 'body_entered', 'body_left', 'unlinked', 'gestured', 'due', 'world']);
+  assert.deepEqual(REACTION_EFFECTS, ['set', 'add', 'rate', 'timer']);
+  for (const on of lists.world_runs) assert.ok(TRIGGERS.includes(on), on);
   assert.deepEqual(Object.keys(lists.triggers), TRIGGERS);
   for (const entry of Object.values(kinds)) {
     for (const r of Object.values(entry.reactions ?? {})) {

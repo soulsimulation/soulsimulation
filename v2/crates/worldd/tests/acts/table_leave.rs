@@ -110,6 +110,8 @@ pub(super) struct Game {
     locker: bool,
     /// What else stands in the world.
     more: More,
+    /// Where it saves itself, if it does ([`Game::saving`]).
+    saves: Option<std::path::PathBuf>,
 }
 
 /// What stands beside the table.
@@ -136,15 +138,22 @@ enum More {
     Stored(One),
     /// Nothing, and each member is the body of a Soul of its own, which can leave the world ([`Game::of_souls`]).
     Souls,
+    /// #12224: one, and each member is the body of a Soul of its own ([`Game::with_one_of_souls`]).
+    OneOfSouls(One),
 }
 
 impl More {
     /// The one the test names, read as `test:circle`.
     fn one(self) -> Option<One> {
         match self {
-            More::One(one) | More::Two(one) => Some(one),
+            More::One(one) | More::Two(one) | More::OneOfSouls(one) => Some(one),
             _ => None,
         }
+    }
+
+    /// Whether each member is the body of a Soul of its own.
+    fn souls(self) -> bool {
+        matches!(self, More::Souls | More::OneOfSouls(_))
     }
 }
 
@@ -341,13 +350,14 @@ const TALLIER: &str = r#"  "links": {
 "#;
 
 /// The table's world on `store`'s log, from `initial`, its players standing at `starts` as built, with the closed
-/// locker's entry when `locker`.
+/// locker's entry when `locker`, and checkpoints in `saves`.
 fn opened(
     initial: &Replica,
     store: &Mem,
     starts: &[Vec3],
     locker: bool,
     more: More,
+    saves: Option<&std::path::Path>,
 ) -> answers::World {
     const STAND: &str =
         include_str!("../../../../../content/kinds/conference/conference_question.json");
@@ -442,6 +452,12 @@ fn opened(
     rules.push((fullname("eden:ladle"), parse(LADLE).unwrap()));
     const SPOON: &str = include_str!("../../../../../content/kinds/food/spoon.json");
     rules.push((fullname("eden:spoon"), parse(SPOON).unwrap()));
+    // #12207: and what a toast's guests take with their role.
+    const GLASS: &str = include_str!("../../../../../content/kinds/kitchen/glass.json");
+    rules.push((fullname("eden:glass"), parse(GLASS).unwrap()));
+    // #12224: what a band's player takes from beside the stand.
+    const GUITAR: &str = include_str!("../../../../../content/kinds/music/band_guitar.json");
+    rules.push((fullname("eden:band_guitar"), parse(GUITAR).unwrap()));
     if locker {
         const SHUT: &str = r#"{ "format": "souls-entry/1", "kind": "test:locker", "owner": "thing",
                   "closed": { "audience": { "rule": "owner" }, "fields": [] },
@@ -460,6 +476,7 @@ fn opened(
     let starts = starts.to_vec();
     let mut cfg = Config::new(LINEAGE, 1);
     cfg.lockstep = true;
+    cfg.checkpoints = saves.map(|d| (d.to_path_buf(), 4_096));
     cfg.bodies = Some(Box::new(move |_: &worldd::bodies::Placed| {
         let (town, ground) = town();
         let frame = Frame {
@@ -604,7 +621,7 @@ fn opened(
         Ok(b)
     }));
     let mut trees = tree_rules();
-    if more == More::Souls {
+    if more.souls() {
         trees.souls.extend(souls);
         cfg.join = Some(answers::Join {
             entry: (ground(), table_at()),
@@ -620,9 +637,9 @@ fn opened(
         });
     }
     cfg.engine = Some((trees, Vec::new()));
-    // #9143: the stand's world takes a Soul whose client is away 1 s as gone, once a test tells it who is here (a world
-    // nobody tells takes nobody out).
-    if more == More::Stand {
+    // #9143: the stand's world, and that of one thing and its Souls, takes a Soul whose client is away 1 s as gone, once
+    // a test tells it who is here (a world nobody tells takes nobody out).
+    if matches!(more, More::Stand | More::OneOfSouls(_)) {
         cfg.gone_after = 1_000_000;
     }
     answers::start(
@@ -735,6 +752,22 @@ impl Game {
         Game::built(false, BTreeMap::new(), starts, Shut::Open, More::One(one))
     }
 
+    /// #12224: [`Game::with_one`], each member the body of a Soul of its own ([`soul`]): it can leave the world for good, and
+    /// its client can go away ([`Game::away`]).
+    pub(super) fn with_one_of_souls(one: One, starts: Vec<Vec3>) -> Game {
+        let more = More::OneOfSouls(one);
+        Game::built(false, BTreeMap::new(), starts, Shut::Open, more)
+    }
+
+    /// #12224: the world is told that every member's client is here but `k`'s, and run `ticks` on.
+    pub(super) fn away(&mut self, k: usize, ticks: i64) {
+        let rows = (0..self.starts.len()).map(|n| (self.actor(n), n != k));
+        let report = answers::Event::Presence(1, rows.collect(), true);
+        self.world.events.send(report).unwrap();
+        self.t += ticks;
+        let _ = ran(&self.world, self.t);
+    }
+
     /// #9211: [`Game::with_one`], and a thing ([`question_stand`]) in a closed container the players `owners` own.
     pub(super) fn with_one_shut(one: One, starts: Vec<Vec3>, owners: &'static [usize]) -> Game {
         let shut = Shut::StandIn(owners);
@@ -780,18 +813,72 @@ impl Game {
             Shut::Open,
             More::Souls,
         );
-        g.world.stop();
-        write_link(&mut g.initial, "test:tallier", soul(9), Audience::Everyone);
-        g.store = Mem::with(Vec::new());
-        g.world = opened(&g.initial, &g.store, &g.starts, false, More::Souls);
-        g
+        let left = (id(741), "test:tallier", soul(9));
+        write_link(&mut g.initial, left, Audience::Everyone);
+        g.afresh()
+    }
+
+    /// #11331: [`Game::of_souls`] in a world saved while the first two players were each at the table in an act, begun so
+    /// long before that its log no longer tells of it: only their links are left.
+    pub(super) fn with_acts_left(starts: Vec<Vec3>) -> Game {
+        let mut g = Game::of_souls(starts);
+        for k in 0..2 {
+            let ty = ["souls:reserves", "souls:moves-at"][k];
+            let left = (id(741 + k as u64), ty, member(k));
+            write_link(&mut g.initial, left, Audience::Everyone);
+        }
+        g.afresh()
+    }
+
+    /// The world, saving itself in `dir` (a checkpoint each 4 KiB of its log): started again, it reads its log from the
+    /// newest one on.
+    pub(super) fn saving(mut self, dir: std::path::PathBuf) -> Game {
+        self.saves = Some(dir);
+        self.afresh()
+    }
+
+    /// The world stopped, and opened again on what it holds as built and an empty log.
+    fn afresh(mut self) -> Game {
+        self.world.stop();
+        self.store = Mem::with(Vec::new());
+        let saves = self.saves.as_deref();
+        self.world = opened(
+            &self.initial,
+            &self.store,
+            &self.starts,
+            self.locker,
+            self.more,
+            saves,
+        );
+        self
+    }
+
+    /// Every change the log holds, in order.
+    pub(super) fn changes(&self) -> Vec<Change> {
+        let log = recover(&self.store.0.lock().unwrap().bytes).unwrap();
+        let told = log
+            .records
+            .iter()
+            .filter(|rec| !sim::recorder::is_input(rec));
+        told.flat_map(|rec| Part::read(rec).unwrap().effects)
+            .flat_map(|e| e.changes().to_vec())
+            .map(|c| c.change)
+            .collect()
+    }
+
+    /// The record of the log its newest checkpoint stands at, and how many the log has.
+    pub(super) fn saved(&self) -> (usize, usize) {
+        let names = (self.saves.iter()).flat_map(|d| std::fs::read_dir(d).unwrap().flatten());
+        let at = names.filter_map(|f| f.file_name().to_str()?.strip_prefix("ckpt-")?.parse().ok());
+        let log = recover(&self.store.0.lock().unwrap().bytes).unwrap();
+        (at.max().unwrap_or(0), log.records.len())
     }
 
     /// Who acts for member `k`: its Soul, where it has one ([`Game::of_souls`]).
     fn actor(&self, k: usize) -> Id {
-        match self.more {
-            More::Souls => soul(k),
-            _ => member(k),
+        match self.more.souls() {
+            true => soul(k),
+            false => member(k),
         }
     }
 
@@ -872,7 +959,7 @@ impl Game {
         match more {
             More::Nothing | More::Shipped | More::Ballot | More::Souls => {}
             More::Table => built.push(create(second_table(), WHEEL, on, second_at())),
-            More::Band | More::Bed | More::One(_) => {
+            More::Band | More::Bed | More::One(_) | More::OneOfSouls(_) => {
                 built.push(create(band(), CIRCLE, on, band_at()));
             }
             More::Two(_) => {
@@ -892,9 +979,11 @@ impl Game {
             built.push(create(question_stand(), PLANTER, locker(), Vec3::ZERO));
         }
         for (k, at) in starts.iter().enumerate() {
-            built.push(create(member(k), WALKER, g, *at));
+            // The band's are Souls' bodies, which a line may be said to by name (#12088).
+            let kind = if more == More::Band { BODY } else { WALKER };
+            built.push(create(member(k), kind, g, *at));
         }
-        if more == More::Souls {
+        if more.souls() {
             built.extend((0..starts.len()).map(|k| {
                 let body_of = Change::Link {
                     link: id(840 + k as u64),
@@ -942,7 +1031,7 @@ impl Game {
         }
         let store = Mem::with(Vec::new());
         Game {
-            world: opened(&initial, &store, &starts, closed.is_some(), more),
+            world: opened(&initial, &store, &starts, closed.is_some(), more, None),
             initial,
             store,
             seq: vec![0; starts.len()],
@@ -950,6 +1039,7 @@ impl Game {
             starts,
             locker: closed.is_some(),
             more,
+            saves: None,
         }
     }
 
@@ -963,6 +1053,7 @@ impl Game {
                 &self.starts,
                 self.locker,
                 self.more,
+                self.saves.as_deref(),
             ),
             initial: self.initial,
             store: self.store,
@@ -971,6 +1062,7 @@ impl Game {
             starts: self.starts,
             locker: self.locker,
             more: self.more,
+            saves: self.saves,
         }
     }
 
@@ -1444,11 +1536,11 @@ impl Game {
 
 /// Writes the first player's `top` link on `r`, in an audience of its own.
 fn private_link(r: &mut Replica) {
-    write_link(r, "test:top", member(0), Audience::Of(id(740)));
+    write_link(r, (id(741), "test:top", member(0)), Audience::Of(id(740)));
 }
 
-/// Writes a link `ty` from `who` at the table on `r`, in `audience`.
-fn write_link(r: &mut Replica, ty: &str, who: Id, audience: Audience) {
+/// Writes `link`, a `ty` from `who` at the table, on `r`, in `audience`.
+fn write_link(r: &mut Replica, (link, ty, who): (Id, &str, Id), audience: Audience) {
     let effect = Effect {
         envelope: Envelope {
             sequence: r.version(),
@@ -1460,7 +1552,7 @@ fn write_link(r: &mut Replica, ty: &str, who: Id, audience: Audience) {
         },
         body: Body::Changes(vec![ChangeRec {
             change: Change::Link {
-                link: id(741),
+                link,
                 ty: name(ty),
                 ends: [who, wheel()],
                 owner: replica::world_model::End::Second,

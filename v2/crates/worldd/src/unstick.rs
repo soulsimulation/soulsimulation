@@ -27,8 +27,15 @@ use replica::pose::Vec3;
 use replica::time::Micros;
 use replica::world_model::Audience;
 use sim::host::{Planned, Runner};
-use sim::unstick::{Ladder, Record, Rung};
+use sim::unstick::{Asked, Asks, Ladder, Record, Rung};
 use sim::walk::town::Town;
+
+/// The ladder of a served world, which walks one who sleeps before a way out of it ([`crate::bodies`], #11528).
+fn ladder() -> Ladder {
+    let mut ladder = Ladder::served();
+    ladder.asks_who_lies = true;
+    ladder
+}
 
 /// The ladder over a served world's walkers. Its records are taken from it as they are written ([`Unstuck::after`]),
 /// so it holds a tick's at most, never every rung climbed in the world's life (#2803).
@@ -48,7 +55,7 @@ pub struct Unstuck {
 impl Default for Unstuck {
     fn default() -> Unstuck {
         Unstuck {
-            ladder: Ladder::served(),
+            ladder: ladder(),
             asked_out: BTreeSet::new(),
             found: BTreeSet::new(),
             again: BTreeMap::new(),
@@ -59,6 +66,7 @@ impl Default for Unstuck {
 impl Unstuck {
     /// Keeps each walk the planner placed this tick, the first time it is placed for its order.
     pub fn planned(&mut self, runner: &Runner, planned: &Planned) {
+        self.ladder.ways_found(&planned.lines);
         for (who, (order, placed)) in &planned.places {
             let Ok((place, legs, _)) = placed else {
                 continue;
@@ -144,6 +152,114 @@ fn point(p: Vec3) -> Value {
     Value::Array(vec![i(p.x), i(p.y), i(p.z)])
 }
 
+fn read_point(v: &Value) -> Option<Vec3> {
+    let i = |v: &Value| match v {
+        Value::Uint(n) => i64::try_from(*n).ok(),
+        Value::Nint(n) => i64::try_from(*n).ok().map(|n| -1 - n),
+        _ => None,
+    };
+    let Value::Array(p) = v else {
+        return None;
+    };
+    let [x, y, z] = p.as_slice() else {
+        return None;
+    };
+    Some(Vec3::new(i(x)?, i(y)?, i(z)?))
+}
+
+/// The event by which a checkpoint keeps the asks ([`asks_kept`]).
+const ASKS: &str = "souls:asks";
+
+/// How the asks changed from `was` to `now` ([`Ladder::asks`]), as a tick's part keeps it (`answers::ASKS`):
+/// `[[[asked, for whom, that one's order, speed µm/s, each point left of its way µm (once it steps)], ...],
+/// [[asked, for whom], ...]]`,
+/// those new or changed and those over; `None` for no change.
+pub fn asks_changed(was: &Asks, now: &Asks) -> Option<Value> {
+    let row = |(&(id, who), a): (&(Id, Id), &Asked)| {
+        let speed = Value::Uint(u64::try_from(a.speed).unwrap_or(0));
+        let mut row = vec![id.to_value(), who.to_value(), a.order.to_value(), speed];
+        row.extend(a.way.iter().copied().map(point));
+        Value::Array(row)
+    };
+    let new = now.iter().filter(|(pair, a)| was.get(pair) != Some(a));
+    let over = was.keys().filter(|pair| !now.contains_key(pair));
+    let new: Vec<Value> = new.map(row).collect();
+    let over: Vec<Value> = over
+        .map(|(id, who)| Value::Array(vec![id.to_value(), who.to_value()]))
+        .collect();
+    (!new.is_empty() || !over.is_empty())
+        .then(|| Value::Array(vec![Value::Array(new), Value::Array(over)]))
+}
+
+/// `asks` with a change [`asks_changed`] wrote; a row this build does not read is passed over, and nobody steps for it.
+pub fn asks_read(asks: &mut Asks, change: &Value) {
+    let rows = |v: Option<&Value>| match v {
+        Some(Value::Array(rows)) => rows.clone(),
+        _ => Vec::new(),
+    };
+    let Value::Array(both) = change else {
+        return;
+    };
+    let id = |v: Option<&Value>| replica::effects::read_id(v?).ok();
+    for row in rows(both.first()) {
+        let row = rows(Some(&row));
+        let (Some(asked), Some(who), Some(order), Some(Value::Uint(speed))) =
+            (id(row.first()), id(row.get(1)), id(row.get(2)), row.get(3))
+        else {
+            continue;
+        };
+        let speed = i64::try_from(*speed).unwrap_or(0);
+        let Some(way) = row.iter().skip(4).map(read_point).collect() else {
+            continue;
+        };
+        asks.insert((asked, who), Asked { order, speed, way });
+    }
+    for row in rows(both.get(1)) {
+        let row = rows(Some(&row));
+        if let (Some(asked), Some(who)) = (id(row.first()), id(row.get(1))) {
+            asks.remove(&(asked, who));
+        }
+    }
+}
+
+/// The asks as a checkpoint carries them, among its records of the wind-down: an entry of the world's own, which a build
+/// before this one passes over. `None` for none.
+pub fn asks_kept(asks: &Asks, at: Micros) -> Option<Effect> {
+    let rows = asks_changed(&Asks::new(), asks)?;
+    let &(node, _) = asks.keys().next()?;
+    Some(Effect {
+        envelope: Envelope {
+            sequence: 0,
+            at,
+            cause: Cause::World,
+            actor: Actor::World,
+            audience: Audience::Everyone,
+            node,
+        },
+        body: Body::Changes(Vec::new()),
+        events: Some(vec![Event {
+            name: Name::new(ASKS).unwrap_or_else(|| unreachable!("a name")),
+            fields: BTreeMap::from([(1, rows)]),
+            changes: Vec::new(),
+            rest: Rest::new(),
+        }]),
+        rest: Rest::new(),
+    })
+}
+
+/// The asks among a checkpoint's records `carried` ([`asks_kept`]).
+pub fn asks_carried(carried: &[Effect]) -> Asks {
+    let mut asks = Asks::new();
+    let events = carried.iter().flat_map(|e| e.events.iter().flatten());
+    for rows in events
+        .filter(|v| v.name.as_str() == ASKS)
+        .filter_map(|v| v.fields.get(&1))
+    {
+        asks_read(&mut asks, rows);
+    }
+    asks
+}
+
 fn text(t: &str) -> Value {
     Value::Bytes(t.as_bytes().to_vec())
 }
@@ -227,6 +343,104 @@ pub fn in_way(w: &sim::forms::InWay, thing: bool, place: bool) -> Effect {
     e
 }
 
+/// #11082: somebody asked aside from where a joined build needs the ground: the event a stalled walk writes for a still
+/// body (`souls:make-way`), on the member who waits: 1 the member, 2 its join, 3 the body asked, 5 until when it is left to
+/// go by itself, world time µs, 6 the place that is needed, 7 where it may step to, when there is such a place a step or two
+/// away (6 and 7 as [`in_way`] writes a place), and 8 the build, which it tells that it stays (`activity:decline`). 9 is 1
+/// where it is asked the second time, being at something still: to finish that, or to let go of what it holds.
+pub struct AsksAside {
+    pub at: Micros,
+    pub waiter: (Id, Id),
+    pub by: Id,
+    pub until: Micros,
+    pub place: (Id, Vec3),
+    pub step_to: Option<(Id, Vec3)>,
+    pub build: Id,
+    pub again: bool,
+}
+
+impl AsksAside {
+    pub fn entry(&self) -> Effect {
+        let (who, order) = self.waiter;
+        let mut e = entry(&Record {
+            at: self.at,
+            who,
+            order,
+            rung: Rung::MakeWay { to: self.by },
+        });
+        let stand = |(on, p): (Id, Vec3)| {
+            let at = [p.x, p.y, p.z];
+            replica::intents::Stand {
+                on,
+                at,
+                again: false,
+                carried: false,
+            }
+            .to_value()
+        };
+        if let Some(ev) = e.events.as_mut().and_then(|v| v.first_mut()) {
+            let until = Value::Uint(u64::try_from(self.until).unwrap_or(0));
+            ev.fields.extend([
+                (5, until),
+                (6, stand(self.place)),
+                (8, self.build.to_value()),
+            ]);
+            ev.fields.extend(self.step_to.map(|p| (7, stand(p))));
+            ev.fields.extend(self.again.then_some((9, Value::Uint(1))));
+        }
+        e
+    }
+}
+
+/// #11082: the entry for one whom build `build` asked aside and who answers, under intent `by.0` of Soul `by.1`, that it
+/// stays: `souls:stays` at its body, 1 the body, 2 the build.
+pub fn stays(at: Micros, by: (Id, Id), (body, build): (Id, Id)) -> Effect {
+    Effect {
+        envelope: Envelope {
+            sequence: 0,
+            at,
+            cause: Cause::Intent(by.0),
+            actor: Actor::Soul(by.1),
+            audience: Audience::Everyone,
+            node: body,
+        },
+        body: Body::Changes(Vec::new()),
+        events: Some(vec![Event {
+            name: Name::new("souls:stays").unwrap_or_else(|| unreachable!("a name")),
+            fields: BTreeMap::from([(1, body.to_value()), (2, build.to_value())]),
+            changes: Vec::new(),
+            rest: Rest::new(),
+        }]),
+        rest: Rest::new(),
+    }
+}
+
+/// #11082: the world's entry for one who was asked aside and is led there: a step aside for `walker` under its join, as
+/// [`entry`] writes it, with 6 why, in one sentence.
+pub fn led_aside(
+    at: Micros,
+    (who, order): (Id, Id),
+    (body, node): (Id, Id),
+    (from, to): (Vec3, Vec3),
+    why: &str,
+) -> Effect {
+    let mut e = entry(&Record {
+        at,
+        who,
+        order,
+        rung: Rung::StepAside {
+            body,
+            node,
+            from,
+            to,
+        },
+    });
+    if let Some(ev) = e.events.as_mut().and_then(|v| v.first_mut()) {
+        ev.fields.insert(6, text(why));
+    }
+    e
+}
+
 /// #8853: what the one who waits is told in its receipt: the thing, who stands in its way (`None`: one it may not
 /// see, or who may not see it, so "somebody", no id), and the bound.
 pub fn way_waits(thing: Id, by: Option<Id>) -> String {
@@ -267,6 +481,11 @@ pub(crate) fn place_shown(
 /// rule, as the wait's own words say it ([`way_waits`]). Only the whole id is replaced: `2b:12` in `2b:123`, or in a
 /// longer word, is another id, and stays.
 pub fn unnamed(words: &str, by: Id) -> String {
+    said_as(words, by, "somebody")
+}
+
+/// `words` with `called` wherever they name `by`, by its short id or as `Soul` and that.
+pub fn said_as(words: &str, by: Id, called: &str) -> String {
     let name = replica::world_model::show(by);
     let word = |c: Option<char>| c.is_some_and(|c| c.is_ascii_alphanumeric());
     let mut out = String::with_capacity(words.len());
@@ -276,8 +495,9 @@ pub fn unnamed(words: &str, by: Id) -> String {
         if word(words[..k].chars().next_back()) || word(words[end..].chars().next()) {
             continue;
         }
-        out.push_str(&words[from..k]);
-        out.push_str("somebody");
+        let before = &words[from..k];
+        out.push_str(before.strip_suffix("Soul ").unwrap_or(before));
+        out.push_str(called);
         from = end;
     }
     out.push_str(&words[from..]);

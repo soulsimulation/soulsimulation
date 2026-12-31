@@ -114,6 +114,18 @@ void test('the cover does not stay for ever: after fifteen seconds the page wait
   const { held } = seen; assert.equal(frame(), false); assert.deepEqual([seen.held, seen.drawn], [held, 2 * drawn], 'and no hold after it');
 });
 
+void test('where it is asked for, the picture the page had to wait for goes on the screen only when the graphics process is through with it, and nothing is drawn meanwhile', (t) => {
+  t.mock.method(console, 'warn', () => {}); let now = 1000; t.mock.method(performance, 'now', () => now);
+  for (const [through, answers] of [[false, true], [true, true], [true, false]] as const) {
+    const { seen, renderer } = canvas(), { scene, camera } = world(), first = new FirstPicture(3000, through), gl = renderer.getContext() as unknown as Record<string, unknown>, frame = frames(first, renderer, scene, camera); let done = false;
+    Object.assign(gl, { SYNC_STATUS: 1, UNSIGNALED: 2, fenceSync: () => ({}), getSyncParameter: () => done ? 3 : 2 }); begin(first, renderer); assert.equal(frame(), false); now += 3001; assert.equal(frame(), false); now += 16;
+    if (!through) { assert.equal(frame(), true); continue; }
+    assert.equal(frame(), false, 'all of it is drawn, and the graphics process is at it'); const { drawn } = seen; assert.ok(drawn > 0);
+    for (let i = 0; i < 9; i++) { now += 100; first.frame(); assert.equal(first.rest(), true); } assert.equal(seen.drawn, drawn);
+    if (answers) done = true; else now += 3000; first.frame(); assert.equal(first.rest(), false); first.drawing(scene); renderer.render(scene, camera); first.drawing(null); assert.equal(first.over(), true, 'three seconds more at most'); first.detach();
+  }
+});
+
 void test('a page that was in the background behind its cover: the cover goes with the whole picture, not with the few that a frame begins with', (t) => {
   const { seen, renderer } = canvas(), { scene, camera } = world(), first = new FirstPicture(), frame = frames(first, renderer, scene, camera); let now = 1000; t.mock.method(performance, 'now', () => now); t.mock.method(console, 'warn', () => {});
   for (let i = 0; i < 6; i++) { const m = new THREE.MeshPhongMaterial(); m.defines = { A: i }; scene.add(new THREE.Mesh(new THREE.BoxGeometry(), m)); }
@@ -198,6 +210,11 @@ void test('what is drawn once and kept is drawn again until nothing was left out
 void test('the screen passes over the picture are left out as well, and once the picture is whole it is as without all this', () => {
   const { seen, renderer } = canvas(), { scene, camera } = world(), first = new FirstPicture(), passes = new ScenePasses(first, scene), post = new WorldPost();
   passes.choose(resolveLook('full', {}), 'full'); sceneFinish.set(scene, passes); begin(first, renderer); post.render(renderer, scene, camera); assert.equal(post.failed, false); assert.equal(seen.held, 0); assert.equal(first.over(), false); first.stop(); sceneFinish.delete(scene);
+});
+
+void test('the screen passes ask for their programs before the world does, and the first frame needs no others for them', () => {
+  const { seen, renderer } = canvas(), post = new WorldPost(), empty = new THREE.Scene(), { camera } = world(); post.ask(renderer); assert.deepEqual([seen.linked, seen.held, seen.drawn], [3, 0, 0]); assert.equal(renderer.getRenderTarget(), null);
+  seen.ready = true; post.render(renderer, empty, camera); assert.equal(post.failed, false); assert.equal(seen.linked, 3); assert.ok(seen.drawn >= 3);
 });
 
 void test('the rest is linked after the cover, once for each way a material is drawn, and nobody waits; what is there is not linked again', async () => {

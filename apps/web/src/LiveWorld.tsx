@@ -1,4 +1,4 @@
-import {carryPageAt,carryOwnerBetween,nativeBodyEntities,type CarryPageFrame} from './v2-engine/carry-page.ts';
+import {carryPageAt,carryOwnerBetween,heldLoads,nativeBodyEntities,type CarryPageFrame} from './v2-engine/carry-page.ts';
 import {WorldMotionHistory} from './WorldMotionHistory.ts';
 import { setPosterDay } from '../../../mars/viewer/app/engine-view/poster-sheet.ts';
 import {WorldContextViews,contextLocation,type Target as ContextTarget} from './WorldContextViews.ts';
@@ -11,8 +11,9 @@ import { CABIN, entityOf, soulIdOf } from './v2-engine/bridge.ts';
 import { seatTurnAt, seatTurnEntities } from './v2-engine/seat-turns.ts';
 import { bodyMove, carry, carryPoint, rideOf } from './v2-engine/carried-body.ts';
 import { TICK_US } from './v2-engine/takes.ts';
-import { aimAt, installCapture, resolveSpot, spots, type CaptureNode } from './v2-engine/capture.ts';
+import { aimAt, installCapture, wideOf, type CaptureNode } from './v2-engine/capture.ts';
 import { mayListOpening, momentTick, openingGivesUp, seekTick } from './v2-engine/moment-link.ts';
+import { NOT_YET_SAID, awaitMoment, notYet } from './v2-engine/not-yet.ts';
 import {WorldAuthoredBoundaries} from './WorldAuthoredBoundaries.ts';
 import {WorldTouchFree} from './touch/WorldTouchFree.ts';
 import {SoulSwipe,swipeStep,soulRing,interestScores} from './touch/soul-swipe.ts';
@@ -28,11 +29,12 @@ import {AssetDownloads,trackAssetDownloads,type AssetDownloadProgress} from './A
 import {PLACE_SHOT_MINUTES,WorldPlacePreviews} from './WorldPlacePreviews.ts';
 import {constrainOfficeGuardCamera,officeGuardsFromPublication} from './WorldOfficeGuards.ts';
 import {recordedBody,admittedBodyUrl,groundPoses} from '../../../mars/viewer/app/engine-view/recorded-body.ts';
+import type {PhonePrograms} from './rendering/look/phone-programs.ts';
 import {WorldBodyModels} from './WorldBodyModels.ts';
+import {onSoulExpected} from './soul-expected.ts';
 import {conversationFrame} from './WorldConversationFrame.ts';
 import {WorldEyes,type EyesWhere} from './WorldEyes.ts';
 import {WorldHover,type HoverTarget} from './WorldHover.ts';
-import {EDEN_VIEWER_PLACES} from './WorldEdenPlaceData.ts';
 import {WorldSoulAvatars, soulAvatars} from './SoulAvatars.ts';
 import {edenExpansionCapture} from './WorldEdenActivation.ts';
 import {worldPlaceView,CURATED_WORLD_LOCATIONS,type WorldPlaceId} from './WorldPlaces.ts';
@@ -47,7 +49,7 @@ import {seeTo} from './atmosphere/sky-depth.ts';
 import {SpectatorSpeechLayer,speechFromTalk,speechFromEdge,channelChip,type SpectatorSpeech,type EdgeSpectatorMessage} from './WorldSpectatorSpeech.ts';
 import {WorldFadingLayer,parseFadeOverride,fadingFromEdge,beamedOut,leavingBeams,type FadingState} from './WorldFading.ts';
 import {renderEyes,renderOverhead,renderMap} from './WorldSnapshots.ts';
-import {conversationAttention,WorldIdleLife,type IdleSoul} from './WorldIdleLife.ts';
+import {conversationAttention,handsAtPlace,WorldIdleLife,type IdleSoul} from './WorldIdleLife.ts';
 import {WorldShoulderTurn,type ShoulderSoul} from './WorldShoulderTurn.ts';
 import {WorldBodyPoses,bodyLabel} from './WorldBodyState.ts';
 import {WorldBalloonRide,parseRideOverride,previewState} from './WorldBalloonRide.ts';
@@ -56,7 +58,7 @@ import {WorldMovedBodies} from './WorldMovedBodies.ts';
 import {movedBodies} from './v2-engine/moved-bodies.ts';
 import {isRecordedCarrier,recordedCarriers,carrierPoses} from './ride-carriers.ts';
 import {WorldShadowDetail} from './WorldShadowDetail.ts';
-import {WorldPlaceActivity} from './WorldPlaceActivity.ts';
+import type {WorldPlaceActivity} from './WorldPlaceActivity.ts';
 import {installLookToneCurve,installMaterialDetail,setMaterialDetail,lookSettings,lookExposure,WorldPost} from './rendering/WorldLook.ts';
 import {LookSwitch,dressing,hourOfDay} from './rendering/look/first-load.ts';
 import {installNightLighting,setNightLightStrength,nightLightStrength} from './WorldNightLights.ts';
@@ -122,11 +124,13 @@ import { clockEaser } from './clock-ease.ts';
 import { SunShadowCache } from './rendering/SunShadowCache.ts';
 import { ShadowTurns } from './rendering/ShadowTurns.ts';
 import { GodWorldLiving, calendarClock, entityWorldState, godTourViews, momentCuts, parseShotHour, shotClockAt, skyDrawn, stagedHours, whenShotClock } from './world-env.ts';
-import { setFleeSources, AFLOAT } from './gen-mesh/motion.ts';
+import { setFleeSources, AFLOAT } from './gen-mesh/motion.ts';import { looksNow, placeGoing, setLooksClock } from './gen-mesh/vocab-look.ts';import { placeThrown } from './gen-mesh/thrown.ts';
 import { WorldLightning } from './WorldLightning.ts';
-import { worldArrivalPose } from './arrival-shot.ts';
+import { travels, viewsAtHome, worldArrivalPose } from './arrival-shot.ts';
+import { soulsAt } from './camera/souls-at.ts';
+import { loadHeart } from './camera/heart-load.ts';
 import { anyPersonInView } from './people-in-view.ts';
-import { setAssetLoader } from './gen-mesh/gltf-assets.ts';import { worldResolution, rendererName, softwareRenderer } from './adaptive-resolution.ts';import { browserQuality, stillMayFreeze } from './quality-tier.ts';import { WorldDistanceDetail } from './WorldDistanceDetail.ts';import { WorldMeshLod, PHONE_MESH_LOD, DESKTOP_MESH_LOD, workerSimplifier, type Simplifier } from './WorldMeshLod.ts';import { WorldFarStandIns, PHONE_STAND_INS, rendererSnapshotter } from './WorldFarStandIns.ts';import { captureTexturePreparation, fitTextures, compileSceneAsync, compileMeshes, setTextureRenderer, warmReadyProgramMetadata } from './gen-mesh/texture-budget.ts';
+import { setAssetLoader } from './gen-mesh/gltf-assets.ts';import { PHONE_PACE, worldResolution, rendererName, softwareRenderer } from './adaptive-resolution.ts';import { NEAR_BUILD_ACROSS, browserQuality, stillMayFreeze } from './quality-tier.ts';import { WorldDistanceDetail } from './WorldDistanceDetail.ts';import { WorldMeshLod, PHONE_MESH_LOD, DESKTOP_MESH_LOD, workerSimplifier, type Simplifier } from './WorldMeshLod.ts';import { WorldFarStandIns, PHONE_STAND_INS, rendererSnapshotter } from './WorldFarStandIns.ts';import { captureTexturePreparation, fitTextures, compileSceneAsync, compileMeshes, setTextureRenderer, warmReadyProgramMetadata } from './gen-mesh/texture-budget.ts';
 // P1 phones: the god panel and the constitution card are lazy chunks, mounted once the arrival card has gone (20 s cap), or
 // at once when the landing URL carries something for the panel (#join, #approve/…, an offer or pairing link, a preview)
 import { GodPanel } from './god-ui/god-panel-part.tsx';   // #6356: in its own boundary
@@ -152,12 +156,13 @@ import {WorldGames} from './WorldGames.ts';
 import {parsePlatformFloors,platformFloorOffset,type PlatformFloor} from '../../../mars/viewer/lib/platform-floor.ts';
 import {WorldPlatforms} from './WorldPlatforms.ts';
 import {cameraGround,cameraGroundSampler,clearShotEye} from './WorldCameraGround.ts';
-import {setDepthFitView} from '../../../mars/viewer/lib/depth-fit.ts';
+import {setDepthFitCut,setDepthFitView} from '../../../mars/viewer/lib/depth-fit.ts';
 import {WorldRenderedVisibility} from './WorldRenderedVisibility.ts';
 import {WorldFollowMotion} from './WorldFollowMotion.ts';
 import {FollowGap} from './follow-gap.ts';
 import { godFeature } from './god-ui/features.ts';
 import { retryImport } from './retry-import.ts';
+import { loadAlone } from './quietly.ts';
 import { useGod } from './god-ui/god-store.ts';
 import { godPanelNow } from './god-ui/god-early.ts';
 import { buildNodes, buildTakesClicks } from './v2-engine/creator-build.ts';
@@ -179,10 +184,9 @@ function broadcastMineStandIn():readonly string[]|null{
   return localHost(location.hostname)&&q.has('mine')?(q.get('mine')??'').split(',').filter(Boolean):null;
 }
 const loadOldKit=()=>oldKitLoad??=import('./old-scene-kit.ts').then(m=>oldKit=m,e=>{oldKitLoad=null;throw e;});
-if(!newWorld)void loadOldKit().catch(()=>{});
 import { cameraModeAfterGesture, createWorldViewerHandle, viewerPresentation, type WorldViewerHandle, type WorldViewerState } from './WorldViewer.ts';
 import {
-  agoText, chunkAt, clockText, Daylight, mergeWindow, MAX_PAST_CHUNKS, parseSceneInfo, placeOf, plainWords, rewindWindow, recordingTick, shiftIso, validChunks, WorldGeometry,
+  agoText, chunkAt, clockText, Daylight, mergeWindow, MAX_PAST_CHUNKS, oldBoatOf, oldLandFor, parseSceneInfo, placeOf, plainWords, rewindWindow, recordingTick, shiftIso, validChunks, WorldGeometry,
   type Chunk, type LiveTakes,
 } from './WorldGeometry.ts';
 
@@ -212,7 +216,7 @@ const HOUR_SECONDS = 3600;
 /** How far past a sought moment a moved world's first window reads, s (seek, below). */
 const V2_FIRST_WINDOW_S = 30;
 
-type Past = { tick: number; playing: boolean; chunks: Chunk[]; extending: boolean; retryAt: number; ended: boolean };
+type Past = { tick: number; playing: boolean; chunks: Chunk[]; extending: boolean; retryAt: number; ended: boolean; /** #12168: what comes next is not there yet; the viewer reads so where the replay stands. */ unready?: boolean };
 /** What is on screen, for the panels (written by the frame loop, read on React renders). */
 type Shown = { tick: number; datetime: string | null; take: Take | null; entities: Record<string, SampledEntity> };
 type Label = { obj: CSS2DObject; head: THREE.Vector3; /** The speech bubble, anchored above the head, apart from the name tag. */ bubble: CSS2DObject; name: HTMLElement; line: HTMLElement; card: HTMLElement; offset: LabelOffset; text: string;
@@ -226,9 +230,9 @@ type Label = { obj: CSS2DObject; head: THREE.Vector3; /** The speech bubble, anc
    *  bubble holds a shown pop-up or speaking dot. Page FPS: a faded-out tag and an empty bubble are not CSS2D-drawn. */
   live: boolean; bubbleBusy: boolean };  // obj sits under the body (C2); head is where speech anchors
 
-async function fetchChunks(from: number, to: number, limit: number, signal: AbortSignal, now?: number | null): Promise<Chunk[]> {
+async function fetchChunks(from: number, to: number, limit: number, signal: AbortSignal, now?: number | null, holds?: number): Promise<Chunk[]> {
   const v2 = v2History(); // R2: a world the new engine runs answers its past from its history export (`now`: the live head)
-  if (v2) return validChunks(await v2.chunks(from, to, Math.min(MAX_PAST_CHUNKS, limit), signal, now) as Chunk[]);
+  if (v2) return validChunks(await v2.chunks(from, to, Math.min(MAX_PAST_CHUNKS, limit), signal, now, holds) as Chunk[]);
   let out: Chunk[] = [], cursor = from;
   for (let page = 0; page < 4 && out.length < limit; page++) {
     const res = await fetch(apiPath(historyTakePath(cursor,to,limit-out.length)), { signal });
@@ -251,7 +255,7 @@ function cardsAt(plays: readonly PlayView[], tick: number): Map<string, PlayView
 const cardText = (p: PlayView | undefined) => (p ? `“${p.card}”${p.targetName ? ` → ${p.targetName}` : ''}` : '');
 const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
 /** lookrace: the camera a `god look` pinned on this ?shot=1 page (eye already lifted clear of the ground). */
-type ShotPin = { eye: number[]; at: number[]; lifted: number; closer: number; raised: number };
+type ShotPin = { eye: number[]; at: number[]; lifted: number; closer: number; raised: number; fov?: number; cut?: number };
 const shotPin = (): ShotPin | null => { const p = (window as unknown as { __shotCamera?: ShotPin }).__shotCamera; return p && p.eye?.length === 3 && p.at?.length === 3 && [...p.eye, ...p.at].every(Number.isFinite) ? p : null; };
 
 export function LiveWorld({ sim, selected, onSelect, onThing, onChipNote, onViewerHandle, onViewerState, onInitialProgress, hideControls = false, embedded = false, hideSoulInfo = false, publishSpeechAnchors = false, humanPresets = false, viewportInsets, depictionBeatAt, edenExpansion = false, edenExpected = false, localClassroomPresentation, bootWorldId, ownedIds, mySoulIds }: {
@@ -438,14 +442,17 @@ export function LiveWorld({ sim, selected, onSelect, onThing, onChipNote, onView
     const farStandIns=quality.tier==='phone'&&quality.detail&&!phoneOff.has('cards')?new WorldFarStandIns(PHONE_STAND_INS,rendererSnapshotter(renderer)):null;if(farStandIns)scene.add(farStandIns.group);  // lane phones: flat cards for far scattered things
     // the next look (rendering/look): off unless ?look=next or the world says so, and then its code is not fetched and a frame costs one check
     const lookNext=new LookSwitch({worldId:owner.worldId,tier:quality.tier,search:location.search,renderer,scene,available:look.enabled,firstView:()=>firstView(),noCard:shotMode||softwareRenderer(rendererName(renderer))});if(shotMode)(window as unknown as {__soulsLookNext?:unknown}).__soulsLookNext=lookNext.probe();
+    // #11010: where that look is off no picture waits for shader programs either, on a phone (?phoneOff=programs: as before), and on a computer with a graphics card whose
+    // page opens on the overview (below, `entityLayer.travels`): any other computer links the scene behind the card, as ever
+    let phonePrograms:PhonePrograms|null=null;const askInPictures=()=>{if(newWorld&&!shotMode&&!phoneOff.has('programs'))void loadAlone(()=>import('./rendering/look/phone-programs.ts')).then(m=>{if(!abort.signal.aborted)phonePrograms=new m.PhonePrograms(renderer,scene,camera,()=>light.baked,quality.tier==='phone'?{}:m.ON_A_COMPUTER);}).catch(()=>{});};if(quality.tier==='phone')askInPictures();
     const staticBatches=new StaticBatchOwner(scene),batchEnabled=new URLSearchParams(location.search).get('staticBatches')!=='0';
     let batchGeometry:WorldGeometry|null=null,batchRevision=-1,batchGeneration=0;
     // PERF-BATCH: the entity world's frozen things (WorldEntityLayer.staticBatchRoots) merge per cell and plain material
     // into derived meshes (Eden 2026: ~6,000 meshes, 983 materials → a few hundred draws). Sources are trusted between
     // changes of the layer's staticRevision; a changed revision re-prepares (incrementally) once things have been still
     // for a moment. `?entityBatches=0` turns it off, `?entityCell=<m>` sets the cell size (default 48 m).
-    const entityBatchQuery=new URLSearchParams(location.search),entityBatchEnabled=entityBatchQuery.get('entityBatches')!=='0',entityCell=Number(entityBatchQuery.get('entityCell'))||96;
-    const entityBatches=new StaticBatchOwner(scene,{cellSize:entityCell,maxMeshes:32768,maxNodes:262144,maxRootInputs:32768,maxMergedBytes:160*1024*1024,maxWorkingBytes:320*1024*1024,maxMeshesPerBatch:1024});
+    const entityBatchQuery=new URLSearchParams(location.search),entityBatchEnabled=entityBatchQuery.get('entityBatches')!=='0',plain=()=>!!entityLayer.streaming?.phone,entityCell=Number(entityBatchQuery.get('entityCell'))||96;
+    const entityBatches=new StaticBatchOwner(scene,{cellSize:entityCell,maxMeshes:32768,maxNodes:262144,maxRootInputs:32768,maxMergedBytes:160*1024*1024,maxWorkingBytes:320*1024*1024,maxMeshesPerBatch:1024});  // #8120: a merged copy lies beside its sources: a phone in a world with very many things (`plain`) has no room for it: no merging there, no simpler copies, no cards
     // PERF-HEAP (#1473): batches drop their CPU geometry after upload, so a lost context's buffers cannot be re-uploaded from
     // them. Both owners retire their batches while the context is lost (disposal on a lost context is a silent no-op; after a
     // restore it would delete old-context objects) and prepare nothing until it is restored; then they rebuild from sources.
@@ -455,6 +462,9 @@ export function LiveWorld({ sim, selected, onSelect, onThing, onChipNote, onView
     const onBatchContextRestored=()=>{glLost=false;retireBatches();};
     renderer.domElement.addEventListener('webglcontextlost',onBatchContextLost);
     renderer.domElement.addEventListener('webglcontextrestored',onBatchContextRestored);
+    const soulPlaces=()=>[...context.current.sim.conn.replica.souls.values()].flatMap(s=>{const p=shown.current?.entities[s.entityId]?.p;return p?[p]:[];});  // #8120
+    // #12105: what Souls hold, sit in and ride, or are on their way into or out of
+    const soulThings=()=>{const ids=new Set<string>(),now=shown.current;if(!now)return ids;for(const e of Object.values(now.entities)){const s=e.state as {seatIn?:unknown;seatMove?:{in?:unknown}|null}|undefined;for(const id of [s?.seatIn,s?.seatMove?.in])if(typeof id==='string')ids.add(id);}for(const id of heldLoads(Math.round(now.tick*dt*1e6)))ids.add(id);return ids;};
     const mergeClock=new MergeClock();let entityBatchGeneration=0,entityBatchDraw=true;  // entityBatchDraw: a proof's A/B switch (window.__soulsEntity.batching)
     const stillRevision=()=>entityLayer.staticRevision+dressing.count;  // the look on, off or changed: another choice of what merges
     const prepareEntityBatches=()=>{if(glLost)return;const ended=mergeClock.start(stillRevision());void entityBatches.prepare(entityLayer.staticBatchRoots(32768),{sourcePolicy:'complete-roots/1',generation:++entityBatchGeneration,signal:abort.signal,budgetPolicy:'partial-cells/1',sharePlainMaterials:true,incremental:true,hideWholeRoots:true,link:compileMeshes,sliceMs:24  /* PERF-LOAD: cell by cell, not one ~0.45 s task */,shaderMerge:{material:(m)=>mergedGlowMaterial(m,mergedRealismMaterial)??mergedRealismMaterial(m),attributes:(copy,mesh,toBatch,derived)=>{if(derived.userData.mergedRealism)mergedRealismAttributes(copy,mesh,toBatch,glowSourceMaterial(mesh)??mesh.material as THREE.Material);},source:glowSourceMaterial}}).then(()=>ended(true,0),()=>ended(!!lookNext.look?.on/* the look's bare ground would be merged and drawn bare: tried again there once ground that is dressed later says so, #10237 */,performance.now()));};
@@ -517,7 +527,7 @@ export function LiveWorld({ sim, selected, onSelect, onThing, onChipNote, onView
         if(next.how!==view.how||moved(next.p,view.p)||moved(next.target,view.target))placeLocation(listed,thing,left-1);else if(--left>0)placeRetake=setTimeout(again,500);};
       if(left>0)placeRetake=setTimeout(again,500);};
     const soulBody=(soul?:{entityId:string})=>{const e=soul&&shown.current.entities[soul.entityId];return e?.p?{at:[e.p[0],e.p[1],e.p[2]] as const,face:[Math.cos(e.yaw??0),0,Math.sin(e.yaw??0)] as const}:null;};
-    const rts=new WorldRtsCamera(renderer.domElement,camera,{arrived:()=>hapticTick(),controls:()=>controls,mode:()=>context.current.cameraMode,takeOver:()=>{context.current.manualNavigation='orbit';context.current.cameraMode='manual';context.current.follow=false;if(!navigation?.sync(true))navigation?.release(false);context.current.setManualNavigation('orbit');context.current.setCameraMode('manual');},scene:()=>scene,pickRoots:()=>[floaters.root,kin.view.root,standIns,...(people?.pickingRoots()??[]),...visualObstructionRoots()],
+    const rts=new WorldRtsCamera(renderer.domElement,camera,{arrived:()=>hapticTick(),resume:()=>{context.current.cameraMode='broadcast';context.current.setCameraMode('broadcast');},controls:()=>controls,mode:()=>context.current.cameraMode,takeOver:()=>{context.current.manualNavigation='orbit';context.current.cameraMode='manual';context.current.follow=false;if(!navigation?.sync(true))navigation?.release(false);context.current.setManualNavigation('orbit');context.current.setCameraMode('manual');},scene:()=>scene,pickRoots:()=>[floaters.root,kin.view.root,standIns,...(people?.pickingRoots()??[]),...visualObstructionRoots()],
       // #10950: a double-click (or a double tap) sets the visitor down before what it hit, at a person's height (camera/landing.ts)
       focusAt:(x,y)=>{const t=hover.pick(x,y);if(!t)return null;if(!t.card||records[t.id])inspectHover(t);if(t.kind==='soul'){const soul=soulBody(context.current.sim.conn.replica.souls.get(t.id));return soul&&{soul};}return t.kind==='object'?{center:[t.point.x,t.point.y,t.point.z],radius:t.radius,front:thingFrontOf(t.id),node:nodeOf(t.id)?.id??null}:null;},
       nodes:()=>buildNodes() as ReadonlyMap<string,MapNode>|null,  // #10951: the rooms a double-click on a building leads into
@@ -530,7 +540,7 @@ export function LiveWorld({ sim, selected, onSelect, onThing, onChipNote, onView
     // W2/W5 preview: ?snapshots=1 exposes on-demand low-res JPEG eyes/overhead/map frames (steward queue C10 will call these).
     if(new URLSearchParams(location.search).has('snapshots')){const soulAt=(name:string)=>{const c=context.current,soul=[...c.sim.conn.replica.souls.values()].find(x=>x.name.toLowerCase()===name.toLowerCase()),p=soul?shown.current.entities[soul.entityId]:null;return soul&&p?{soul,p:p.p,yaw:p.yaw??0}:null;};
       (window as unknown as Record<string,unknown>).edenSnapshots={
-        map:()=>renderMap(renderer,scene,{souls:[...context.current.sim.conn.replica.souls.values()].flatMap(soul=>{const p=shown.current.entities[soul.entityId]?.p;return p?[{name:soul.name,x:p[0],z:p[2]}]:[];})}),
+        map:()=>renderMap(renderer,scene,{places:oldEden?.EDEN_VIEWER_PLACES,souls:[...context.current.sim.conn.replica.souls.values()].flatMap(soul=>{const p=shown.current.entities[soul.entityId]?.p;return p?[{name:soul.name,x:p[0],z:p[2]}]:[];})}),
         eyes:(name:string)=>{const a=soulAt(name);return a?renderEyes(renderer,scene,{position:[a.p[0],a.p[1]+1.6,a.p[2]],yaw:a.yaw}):null;},
         overhead:(name:string)=>{const a=soulAt(name);return a?renderOverhead(renderer,scene,[a.p[0],a.p[1],a.p[2]]):null;}};}
     const portraits=new WorldSoulAvatars(renderer);
@@ -542,11 +552,15 @@ export function LiveWorld({ sim, selected, onSelect, onThing, onChipNote, onView
     // say something new, the page shows its locations again, as the context's listing does when it has read a page
     {let said=namedSignature(null);const t=setInterval(()=>{const now=namedSignature(buildNodes() as ReadonlyMap<string,NamedNode>|null);if(now===said)return;said=now;const state=latestViewerState.current;if(state&&!abort.signal.aborted)context.current.onViewerState?.({...state});},1000);abort.signal.addEventListener('abort',()=>clearInterval(t));}
     const edgeItems=new WorldEdgeItems(apiPath('/v1/edge/items'));scene.add(edgeItems.group);if(oldViews())edgeItems.start(abort.signal);  // things lying around (together/1); none on a v2 world without old views
-    const early=newWorld?takeEarlyLayer():null;if(early)abort.signal.addEventListener('abort',()=>early.abort.abort());const entityLayer=early?.layer??new WorldEntityLayer(apiPath);entityLayer.opensOn=worldArrivalPose;entityLayerRef.current=entityLayer;{const q=new URLSearchParams(location.search);entityLayer.scatterPooling=q.get('scatterPools')!=='0';entityLayer.motionInstancing=q.get('motionPools')!=='0';entityLayer.scatterPools.cellSize=Number(q.get('scatterCell'))||(quality.tier==='phone'?192:Infinity);}  // P7b: a phone's layer may have started before this page's code was in (early-layer.ts)
-    scene.add(entityLayer.group);entityLayer.cover.bindScene(scene);let entityWorldFramed=false,rideNames:string[]|null=null,rideNamesAt=0,rideCarriers:CarrierPose[]=[],rideCars:string[]=[],rideCarWheels=new Map<string,[number,number]>(),rideWheels=new Map<string,string>(),carrierIds:string[]=[],carrierRecords:object|null=null;
+    const early=newWorld?takeEarlyLayer():null;if(early)abort.signal.addEventListener('abort',()=>early.abort.abort());const entityLayer=early?.layer??new WorldEntityLayer(apiPath);entityLayer.opensOn=worldArrivalPose;entityLayer.souls=()=>soulsAt(buildNodes());entityLayerRef.current=entityLayer;{const q=new URLSearchParams(location.search);entityLayer.scatterPooling=q.get('scatterPools')!=='0';entityLayer.motionInstancing=q.get('motionPools')!=='0';entityLayer.scatterPools.cellSize=Number(q.get('scatterCell'))||(quality.tier==='phone'?192:Infinity);}  // P7b: a phone's layer may have started before this page's code was in (early-layer.ts)
+    // #11377: only now does the page know whether its camera will travel to the first scene; the screen passes ask for their programs before the world does, or the first frame stands behind all of it
+    if(newWorld&&quality.tier!=='phone')void loadHeart(); // (a built page asked long ago, early-entry.ts; a dev server has none)
+    entityLayer.travels=()=>{if(quality.tier==='phone'||!travels(entityLayer))return false;if(!shotMode&&!lookNext.coming)post?.ask(renderer);if(!softwareRenderer(rendererName(renderer)))askInPictures();return true;};
+    scene.add(entityLayer.group);entityLayer.cover.bindScene(scene);let entityWorldFramed=false,rideNames:string[]|null=null,rideNamesAt=0,rideCarriers:CarrierPose[]=[],rideCars:string[]=[],rideCarWheels=new Map<string,[number,number]>(),rideWheels=new Map<string,string>(),carrierIds:string[]=[],carrierRecords:object|null=null;let holding:ReadonlySet<string>=new Set();
     // E2 #3: shy animals in a god world run from where the Souls' figures are now; ANI: every animal (god worlds and old Eden) gives way to them
+    setLooksClock(()=>shown.current.take?Math.round(shown.current.tick*TICK_US):null,()=>hourOfDay(light.clock)); // the moment this picture is made from: live, still or looking back; the hour is the sun's
     setFleeSources(()=>{const out:[number,number][]=[];for(const soul of context.current.sim.conn.replica.souls.values()){const e=shown.current.entities[soul.entityId];if(e?.p)out.push([e.p[0],e.p[2]]);}return out;});
-    const godLiving=newWorld?new GodWorldLiving(entityLayer,renderer,{radius:look.enabled?1.45:1,gain:look.poolGain}):null;if(godLiving){scene.add(godLiving.group);(window as unknown as {__soulsLiving?:unknown}).__soulsLiving={get lights(){return godLiving.lights;},lightFrame:()=>godLiving.lightFrame(),atmosphere:()=>atmosphere.inspect(),broadcastViews:()=>godTourViews(entityLayer,entityLayer.groundPeek).length,lightning:()=>godLightning?.inspect()??null,holdLightning:(ms:number)=>{if(godLightning)godLightning.holdUntil=performance.now()+ms;}};}  // R4-LIVE: lamps at dusk, the god's weather, rain kept out of rooms
+    const godLiving=newWorld?new GodWorldLiving(entityLayer,renderer,{radius:look.enabled?1.45:1,gain:look.poolGain,smallLamps:quality.tier==='full'}):null;if(godLiving){scene.add(godLiving.group);(window as unknown as {__soulsLiving?:unknown}).__soulsLiving={get lights(){return godLiving.lights;},lightFrame:()=>godLiving.lightFrame(),atmosphere:()=>atmosphere.inspect(),broadcastViews:()=>godTourViews(entityLayer,entityLayer.groundPeek).length,lightning:()=>godLightning?.inspect()??null,holdLightning:(ms:number)=>{if(godLightning)godLightning.holdUntil=performance.now()+ms;}};}  // R4-LIVE: lamps at dusk, the god's weather, rain kept out of rooms
     const godLightning=newWorld?new WorldLightning(entityLayer):null;if(godLightning)scene.add(godLightning.group);for(const o of adopted?.standIns??[])o.removeFromParent();  // GOD-ENV: bolts, flash, thunder (new worlds only)
     // Entity worlds have no Souls to broadcast at first: frame what the god built (or ?eye=x,y,z&at=x,y,z for stable shots),
     // once, on first arrival (after the snapshot loads; never from the render loop), at a human distance (entity-arrival.ts).
@@ -613,16 +627,18 @@ export function LiveWorld({ sim, selected, onSelect, onThing, onChipNote, onView
       let lifted=0;for(let i=0;i<4;i++){const l=cameraGround.apply(camera,scene);if(!(l>0))break;lifted+=l;camera.lookAt(controls.target);}
       const round=(v:number)=>Math.round(v*100)/100;
       const pin:ShotPin={eye:camera.position.toArray(),at:controls.target.toArray(),lifted:round(lifted),closer:round(fixed?.closer??0),raised:fixed?.raised??0};(window as unknown as {__shotCamera?:ShotPin}).__shotCamera=pin;return pin;};
-    renderer.domElement.addEventListener('click',onFlagClick);if(newWorld)publishEntityWorld({layer:entityLayer,get posing(){return people&&!(people instanceof WorldLightPeople)?people.poseStats():null;},get depictedTick(){return shown.current.tick;},get worldSeconds(){const dt=shown.current.take?.dt;return dt?shown.current.tick*dt:null;},get past(){return !!past.current;},transportFrame:()=>({tick:shown.current.tick,dt:shown.current.take?.dt,entities:shown.current.entities,bones:people&&!(people instanceof WorldLightPeople)?people.bones():null}),gameFrame:()=>({tick:shown.current.tick,dt:shown.current.take?.dt??.05,entities:shown.current.entities,bones:(people as TakePeople|null)?.bones?.()??{},souls:[...context.current.sim.conn.replica.souls.values()].map(s=>({id:s.id,entityId:s.entityId,name:s.name})),props:games.group.children.map(o=>({key:o.name,p:o.position.toArray(),kind:o.userData.gameKind}))}),contactFrame:()=>({tick:shown.current.tick,dt:shown.current.take?.dt,takeStart:shown.current.take?.startTick,entities:shown.current.entities,bones:people&&!(people instanceof WorldLightPeople)?people.contactDiagnostics():null}),shotCamera,labelScene,applyEdge:(msg:Parameters<WorldEntityLayer['applyEdge']>[0][number]|Parameters<WorldEntityLayer['applyEdge']>[0])=>entityLayer.applyEdge(Array.isArray(msg)?msg:[msg]),siteStyle:(style:string)=>entityLayer.sites.siteStyle(style),siteStats:()=>entityLayer.sites.inspect(),camera,get controls(){return controls;},residents:()=>{const out:{id:string;p:readonly[number,number,number];speaking?:boolean;body?:string;activity?:string;instrument?:string;activityAge?:number;activityLeft?:number}[]=[],now=Date.now();for(const s of context.current.sim.conn.replica.souls.values()){const e=shown.current.entities[s.entityId];if(e)out.push({id:s.id,p:e.p as readonly[number,number,number],speaking:speeches.some(sp=>sp.speaker===s.id&&now-sp.at<Math.min(9000,1500+sp.text.length*55)),body:s.entityId,activity:(e as {activity?:string}).activity,instrument:people&&!(people instanceof WorldLightPeople)?people.instrumentOf(s.entityId):undefined,activityAge:people&&!(people instanceof WorldLightPeople)?people.activityAgeOf(s.entityId):undefined,activityLeft:people&&!(people instanceof WorldLightPeople)?people.activityLeftOf(s.entityId):undefined});}return out;},scene,renderer,stats:()=>({draws:renderer.info.render.calls,tris:renderer.info.render.triangles,geometries:renderer.info.memory.geometries,textures:renderer.info.memory.textures,instances:entityLayer.instancer.instances,instanceDraws:entityLayer.instancer.draws,scatterDraws:entityLayer.scatterPools.draws,motionDraws:entityLayer.motionInstancer.draws,motionInstances:entityLayer.motionInstancer.instances,scatterInstances:entityLayer.scatterPools.instances,entities:entityLayer.entityCount,batches:entityBatches.inspection(),staticRevision:entityLayer.staticRevision,sunShadow:sunCache?{...sunCache.stats}:null}),batching:(on:boolean)=>{entityBatchDraw=on;}});  // the entity world (god mode), when this world has one
+    renderer.domElement.addEventListener('click',onFlagClick);if(newWorld)publishEntityWorld({layer:entityLayer,get posing(){return people&&!(people instanceof WorldLightPeople)?people.poseStats():null;},get depictedTick(){return shown.current.tick;},get worldSeconds(){const dt=shown.current.take?.dt;return dt?shown.current.tick*dt:null;},get past(){return !!past.current;},transportFrame:()=>({tick:shown.current.tick,dt:shown.current.take?.dt,entities:shown.current.entities,bones:people&&!(people instanceof WorldLightPeople)?people.bones():null}),gameFrame:()=>({tick:shown.current.tick,dt:shown.current.take?.dt??.05,entities:shown.current.entities,bones:(people as TakePeople|null)?.bones?.()??{},souls:[...context.current.sim.conn.replica.souls.values()].map(s=>({id:s.id,entityId:s.entityId,name:s.name})),props:games.group.children.map(o=>({key:o.name,p:o.position.toArray(),kind:o.userData.gameKind}))}),contactFrame:()=>({tick:shown.current.tick,dt:shown.current.take?.dt,takeStart:shown.current.take?.startTick,entities:shown.current.entities,bones:people&&!(people instanceof WorldLightPeople)?people.contactDiagnostics():null}),shotCamera,flyToFound:(...ask:Parameters<WorldRtsCamera['flyToFound']>)=>!past.current&&rts.flyToFound(...ask),labelScene,applyEdge:(msg:Parameters<WorldEntityLayer['applyEdge']>[0][number]|Parameters<WorldEntityLayer['applyEdge']>[0])=>entityLayer.applyEdge(Array.isArray(msg)?msg:[msg]),siteStyle:(style:string)=>entityLayer.sites.siteStyle(style),siteStats:()=>entityLayer.sites.inspect(),camera,get controls(){return controls;},residents:()=>{const out:{id:string;p:readonly[number,number,number];speaking?:boolean;body?:string;activity?:string;instrument?:string;heardAtThing?:boolean;activityAge?:number;activityLeft?:number}[]=[],now=Date.now();for(const s of context.current.sim.conn.replica.souls.values()){const e=shown.current.entities[s.entityId];if(e)out.push({id:s.id,p:e.p as readonly[number,number,number],speaking:speeches.some(sp=>sp.speaker===s.id&&now-sp.at<Math.min(9000,1500+sp.text.length*55)),body:s.entityId,activity:(e as {activity?:string}).activity,instrument:people&&!(people instanceof WorldLightPeople)?people.instrumentOf(s.entityId):undefined,heardAtThing:e.state?.heardAtThing===true,activityAge:people&&!(people instanceof WorldLightPeople)?people.activityAgeOf(s.entityId):undefined,activityLeft:people&&!(people instanceof WorldLightPeople)?people.activityLeftOf(s.entityId):undefined});}return out;},scene,renderer,stats:()=>({draws:renderer.info.render.calls,tris:renderer.info.render.triangles,geometries:renderer.info.memory.geometries,textures:renderer.info.memory.textures,instances:entityLayer.instancer.instances,instanceDraws:entityLayer.instancer.draws,scatterDraws:entityLayer.scatterPools.draws,motionDraws:entityLayer.motionInstancer.draws,motionInstances:entityLayer.motionInstancer.instances,scatterInstances:entityLayer.scatterPools.instances,entities:entityLayer.entityCount,batches:entityBatches.inspection(),staticRevision:entityLayer.staticRevision,sunShadow:sunCache?{...sunCache.stats}:null}),batching:(on:boolean)=>{entityBatchDraw=on;}});  // the entity world (god mode), when this world has one
     // #5022: `shoot` and a creator's `look` (v2/client shoot.mjs) wait for `v2.capture` on a ?shot=1 page, then aim it at a name (v2-engine/capture.ts)
+    const captureGround=(x:number,z:number)=>entityLayer.active?entityLayer.groundAt(x,z)??null:null;
     const captureBody=(n:CaptureNode)=>{const s=context.current.sim.conn.replica.souls.get(soulIdOf(n.soul??n.id)),base=entityOf(n.id),es=shown.current.entities,e=es[s?.entityId??base]??es[base+'_a']??es[base+'_b']??es[base+'_c'];return e?{name:s?.name??null,p:e.p,yaw:e.yaw}:null;};  // a resident figure with no Soul: its look's entity (bridge.ts bodies)
     const shotCapture=shotMode&&newWorld?installCapture(window as unknown as {v2?:unknown},{ready:()=>!!(window as unknown as {__shotReady?:boolean}).__shotReady,t:()=>{const dt=shown.current.take?.dt;return dt?Math.round(shown.current.tick*dt*1e6):null;},nodes:buildNodes,
-      body:captureBody,
+      body:captureBody,ground:captureGround,
       pin:(eye,at,clear)=>{let e:readonly number[]=eye;if(clear){const o=new THREE.Vector3(...at),d=new THREE.Vector3(...eye).sub(o),len=d.length();d.normalize();const ray=new THREE.Raycaster(o,d,.5,len),hit=ray.intersectObjects(visualObstructionRoots() as THREE.Object3D[],true)[0];if(hit)e=o.addScaledVector(d,Math.max(.8,hit.distance-.3)).toArray();}  // a thing indoors: the eye in front of the wall between
-        const p=shotCamera(e,at);return{eye:[p.eye[0],p.eye[1],p.eye[2]],target:[p.at[0],p.at[1],p.at[2]]};}}):null;
+        const p=shotCamera(e,at);return{eye:[p.eye[0],p.eye[1],p.eye[2]],target:[p.at[0],p.at[1],p.at[2]]};},
+      rooms:()=>loadAlone(()=>import('./shot-rooms.ts')).then(m=>m.shotRooms({camera,controls,roots:()=>visualObstructionRoots(),model:()=>entityLayer.worldNow(),nodes:buildNodes,lens:v=>{logicalFov=v;}}))}):null;
     const games=new WorldGames();scene.add(games.group);
     const platformDraw=new WorldPlatforms();scene.add(platformDraw.group);
-    const placeActivity=new WorldPlaceActivity();scene.add(placeActivity.group);
+    let placeActivity:WorldPlaceActivity|null=null;  // the old Eden town's (old-eden.ts), made with it
     const fading=new WorldFadingLayer();scene.add(fading.group);let fadedOut=new Set<string>();
     // #5068 item 7: the new engine's retire beam, by entity id (leavingBeams), drawn beside the old edge feed's fading states
     const leaving=new Map<string,FadingState>();let edgeFading:ReadonlyMap<string,FadingState>=new Map();const fadeOverride=parseFadeOverride(location.search),fadeSince=new Map<string,number>();
@@ -635,22 +651,22 @@ export function LiveWorld({ sim, selected, onSelect, onThing, onChipNote, onView
     let forkLand:ForkLand|null=null,forkLandLoad:Promise<void>|null=null;
     const dressForkLand=(camp:THREE.Object3D)=>{if(!marsFork)return;forkLandLoad??=import('./WorldMarsForkLand.ts').then(m=>{if(abort.signal.aborted)return;forkLand=m.createForkLand(0);scene.add(forkLand.group);(window as unknown as {__soulsForkLand?:unknown}).__soulsForkLand=forkLand.stats;},e=>console.warn('mars fork land could not be drawn',e));void forkLandLoad.then(()=>forkLand?.dress(camp));};let atmosphereSeconds=0,coveredNoted=false;const reducedMotionQuery=typeof matchMedia==='function'?matchMedia('(prefers-reduced-motion: reduce)'):null;
     // #1649: a world clock that jumps 20+ minutes (an owner's zone change, a set hour) eases the sky over a few seconds; one easer per drawn clock
-    const lightEase=clockEaser(),skyEase=clockEaser(),cutClock=()=>!!past.current||shotMode||!!reducedMotionQuery?.matches,momentCut=momentCuts(),staged=stagedHours(),stagedClock=(clock:string|null)=>shotClockAt(clock,past.current?null:staged(buildNodes()));let skyCut=false;  // #10225: a jump in time cuts the sky
+    const lightEase=clockEaser(),skyEase=clockEaser(),cutClock=()=>!!past.current||shotMode||!!reducedMotionQuery?.matches,momentCut=momentCuts(),staged=stagedHours(),stagedClock=(clock:string|null)=>shotClockAt(clock,past.current?v2History()?.pinnedHour(past.current.tick*dtOf(context.current.sim)*1e6)??null:staged(buildNodes()));let skyCut=false;  // #10225: a jump in time cuts the sky
     const light = (adopted?.light as Daylight|undefined) ?? new Daylight(scene,{bakedShadow:quality.bakedShadows&&!softGl});if(quality.shadowMapSize!==light.sun.shadow.mapSize.x)light.sun.shadow.mapSize.set(quality.shadowMapSize,quality.shadowMapSize);
     // PERF-BAKED-SHADOWS: still things cast into the sun's cached map (redrawn when the sun turns, the view steps or a still thing changes); the per-frame map draws what moves
-    const sunCache=light.baked?new SunShadowCache(renderer,scene,light.sun,light.baked,{enabled:()=>look.enabled&&look.follow&&entityLayer.active&&!expansion&&!eyes&&entityLayer.freezeSettled,statics:()=>{const out=entityLayer.shadowStatics([]);out.push(entityBatches.group,staticBatches.group);return out;},revision:()=>entityLayer.shadowRevision}):null;
+    const sunCache=light.baked?new SunShadowCache(renderer,scene,light.sun,light.baked,{enabled:()=>look.enabled&&look.follow&&entityLayer.active&&!expansion&&!eyes&&entityLayer.freezeSettled,statics:()=>{const out=entityLayer.shadowStatics([]);out.push(entityBatches.group,staticBatches.group);return out;},revision:()=>entityLayer.shadowRevision+dressing.count,uncover:()=>distanceDetail?.uncover()??(()=>{})}):null;
     let broadcast = new WorldBroadcast();if(earlyWanted)broadcast.openingShown();  // phone arrival: the card lifted over the opening view seconds ago; the live world opens on its Souls
     let broadcastChunks:readonly Chunk[]=[];  // C21: the chunks shown this frame, for Broadcast's planner (?broadcast=new)
     const soulEntity=(id:string)=>context.current.sim.conn.replica.souls.get(id)?.entityId??null,mineStandIn=broadcastMineStandIn();
     const water:import('./WorldBroadcast.ts').WaterAt=(x,z)=>entityLayer.readGround((_,m)=>{const level=waterLevel(m.ground(),x,z);return level===null?null:{level,ground:m.terrain.peek(x,z)};});  // who stands in deep water is no shot of its own
-    broadcast.hints=()=>({sleep:()=>past.current?null:new Map([...context.current.sim.conn.replica.souls.values()].map(x=>[x.entityId,x.body?.state==='asleep'])),undrawn:()=>new Set(standIns.children.map(x=>x.name)),first:earlyWanted&&entityLayer.filling?firstPicture:null,chunks:broadcastChunks,past:!!past.current,soulEntity,mine:()=>(mineStandIn??context.current.mySoulIds??[]).map(soulEntity).filter((x):x is string=>!!x),eden:!!expansion&&!past.current,daylight:light.daylight,carriers:rideCarriers,water,...(entityLayer.active&&!expansion?{views:godTourViews(entityLayer,entityLayer.groundPeek)}:{})});  // R4-LIVE: a god world's own landmarks  // VF1/VF5: who speaks; Eden town views; time of day
+    broadcast.hints=()=>({sleep:()=>past.current?null:new Map([...context.current.sim.conn.replica.souls.values()].map(x=>[x.entityId,x.body?.state==='asleep'])),undrawn:()=>new Set(standIns.children.map(x=>x.name)),first:earlyWanted&&entityLayer.filling?firstPicture:null,chunks:broadcastChunks,past:!!past.current,soulEntity,mine:()=>(mineStandIn??context.current.mySoulIds??[]).map(soulEntity).filter((x):x is string=>!!x),eden:!!expansion&&!past.current,daylight:light.daylight,carriers:rideCarriers,holding:()=>holding,water,...(entityLayer.active&&!expansion?{views:viewsAtHome(entityLayer,godTourViews(entityLayer,entityLayer.groundPeek),light.daylight,godLiving?.group.userData.litPlaces)}:{})});  // R4-LIVE: a god world's own landmarks  // VF1/VF5: who speaks; Eden town views; time of day
     // #6515: what a shot's named camera asks of the page: its own Follow, its own Broadcast (seeded), its own framing (aimAt)
     const shotBody=(body:string)=>{const e=body.startsWith('v2_')?body:entityOf(body.replace(/-(\d+)$/,'.$1'));return [...context.current.sim.conn.replica.souls.values()].find(x=>x.id===body||x.entityId===e)??null;};
     const shotPage:import('./WorldShotTrack.ts').NamedCameraPage={
       follow:body=>{const soul=shotBody(body),c=context.current;if(!soul||!shown.current.entities[soul.entityId])return false;c.selected=soul.id;c.onSelect(soul.id);c.setThing(null);c.cameraMode='follow';c.follow=true;c.setCameraMode('follow');return true;},
       broadcast:seed=>{const hints=broadcast.hints;broadcast=new WorldBroadcast({},seed);broadcast.hints=hints;const c=context.current;c.cameraMode='broadcast';c.follow=false;c.setCameraMode('broadcast');},
       wide:of=>{let a:ReturnType<typeof aimAt>=null;
-        if('thing' in of){const nodes=buildNodes(),hit=nodes?resolveSpot(spots(nodes,captureBody),of.thing):null;a=nodes&&hit?aimAt(nodes,captureBody,hit):null;}
+        if('thing' in of)a=wideOf(buildNodes(),captureBody,of.thing,captureGround);
         else{const [x,z]=of.at,y=entityLayer.active?entityLayer.groundAt(x,z)??0:0;a=aimAt(new Map([['wide',{id:'wide',kind:'point:body',parent:null}]]),()=>({name:null,p:[x,y,z],yaw:0}),{id:'wide',name:'',role:'place'});}  // a point: framed as a place of one point
         return a?{position:a.eye,target:a.target,fov:45}:null;},
       known:body=>{const e=shotBody(body)?.entityId??entityOf(body.replace(/-(\d+)$/,'.$1')),es=shown.current.entities,e0=shown.current.take?.entities0,k=[e,e+'_a',e+'_b',e+'_c'].find(x=>es[x]||e0?.[x]),p=k?es[k]?.p??e0?.[k]?.pose.p:null;return p?[p[0],p[2]]:null;},  // a body drawn in its look (bridge.ts bodies): its look's entity
@@ -792,7 +808,7 @@ export function LiveWorld({ sim, selected, onSelect, onThing, onChipNote, onView
     // frame); read by tools/speed/profile-arrival.mjs.
     void whenMarked('card-done').then(()=>{if(abort.signal.aborted)return;const out={atCard:renderer.info.programs?.length??0,later:null as number|null,checkShaderErrors:renderer.debug.checkShaderErrors};(window as unknown as {__arrivalPrograms?:typeof out}).__arrivalPrograms=out;setTimeout(()=>{if(!abort.signal.aborted)out.later=renderer.info.programs?.length??0;},10_000);});
     const floaters = new FloaterView(scene, { baseUrl: '/world-assets/littlemartians/characters/', loader, prepareModel: fitTextures, change: () => shotMode || reducedMotionQuery?.matches ? 0 : 0.4 });
-    const bodyModels=new WorldBodyModels(loader,problem);bodyModels.held=peopleLater;
+    const bodyModels=new WorldBodyModels(loader,problem);bodyModels.held=peopleLater;onSoulExpected(()=>bodyModels.expect(),abort.signal);
     let capturedPlatforms:readonly PlatformFloor[]|null=null;
     let currentPlatforms:{worldId:string;platforms:PlatformFloor[]}|null=null;
     if(oldViews())void fetch(apiPath('/v1/edge/platforms'),{signal:abort.signal}).then(r=>r.ok?r.json():null).then(meta=>{
@@ -868,7 +884,7 @@ export function LiveWorld({ sim, selected, onSelect, onThing, onChipNote, onView
       clearNewcomerMarkers();restMarkers?.dispose();restMarkers=null;publication=verifiedPublication??null;expansionSceneInfo=info;
       refreshCameraGround();
       people?.dispose();people=null;applied=null;
-      base=info.scene;nativeBoat=info.shore?.metadata.boat&&info.shore.appearance?{layout:info.shore.metadata.boat.layout,proposal:info.shore.appearance.boat}:undefined;dayTicks=info.clock?.dayTicks??null;dayOrigin=info.clock?.origin??null;broadcast.reset();followView.reset();followed=null;
+      base=info.scene;nativeBoat=oldBoatOf(info.shore);dayTicks=info.clock?.dayTicks??null;dayOrigin=info.clock?.origin??null;broadcast.reset();followView.reset();followed=null;
       capturedPlatforms=info.platforms??null;
       geometry.dispose();geometry=new WorldGeometry(base,info.ground,info.commons,info.shore,info.assetRoot);scene.add(geometry.group);light.fit(geometry.bounds);light.setCommonsReadability(geometry.hasAuthoredCommons);dressForkLand(geometry.group);  // MARSLAND-FORK: layer 3 around the Mars fork
       // Cosmetic paths require the verified full public capture and exact Core
@@ -884,7 +900,7 @@ export function LiveWorld({ sim, selected, onSelect, onThing, onChipNote, onView
     };
     let currentScene:Promise<ReturnType<typeof parseSceneInfo>>|null=null;
     const currentLayout=()=>currentScene??=(async()=>{if(!oldViews())return parseSceneInfo({scene:null,ground:'grass'});const response=await fetch(apiPath('/v1/scene'),{signal:abort.signal});if(response.status===404&&streamBound())return parseSceneInfo({scene:null,ground:'grass'});if(!response.ok)throw Error('Layout unavailable');  // W2: a world made on the new engine has no old layout: its ground and things come from its stream (stream-scene.ts)
-    return parseSceneInfo(await response.json());})();
+    const layout:unknown=await response.json();await oldLandFor(layout);return parseSceneInfo(layout);})();
     const failLayout=(reason:string)=>{initialGate?.cancel();sceneSettled=false;sceneRetryAt=Infinity;renderer.domElement.dataset.sceneBinding='unavailable';sceneryStatus(reason);setInitialProgress({generation:initialGeneration,stage:'failed',required:1,completed:0,failed:['World layout'],bytesLoaded:0,bytesTotal:null});retryInitial.current=()=>{sceneRequest++;sceneKey=null;currentScene=null;sceneRetryAt=0;setInitialProgress({generation:initialGeneration,stage:'waiting',required:0,completed:0,failed:[],bytesLoaded:0,bytesTotal:null});};};
     const ensureScene=(chunk:Chunk,history:boolean,now:number)=>{
       const reference=(chunk.take as Take&{renderSceneRef?:unknown}).renderSceneRef;
@@ -1002,7 +1018,7 @@ export function LiveWorld({ sim, selected, onSelect, onThing, onChipNote, onView
       await new Promise<void>(r=>setTimeout(r,0));  // traversal gets its own task, separate from the warm frame
       if(!active())return;
       await lookNext.scan(scene);if(!active())return;  // its code first, if it is on its way: programs are linked once
-      if(!shotMode&&!eyes&&lookNext.asksItself())return;  // #10212: its first frames ask for what is in view, behind the card
+      if(!shotMode&&!eyes&&(lookNext.asksItself()||!lookNext.coming&&phonePrograms?.start()))return;  // #10212: its first frames ask for what is in view, behind the card
       await compileSceneAsync(renderer,scene,camera,3000,owner?.abort.signal??abort.signal);
       if(owner&&active())await warmReadyProgramMetadata(renderer,active,owner.abort.signal);
     };
@@ -1016,7 +1032,7 @@ export function LiveWorld({ sim, selected, onSelect, onThing, onChipNote, onView
       if(eyes&&!eyes.wake(performance.now()))return;  // VF1b: a slow frame leaves room for socket messages
       const now = performance.now(), real = (now - last) / 1000, step = Math.min(0.1, real);
       last = now;
-      const rigBudget={remaining:1};  // one shared cap for this animate, including any repeated people updates
+      const rigBudget={remaining:phonePrograms?.bodies??1};  // one shared cap for this animate, including any repeated people updates
       const s = context.current.sim, dt = dtOf(s), liveList = liveChunks();
       let chunks: Chunk[], tick: number;
       const p = past.current;
@@ -1042,8 +1058,10 @@ export function LiveWorld({ sim, selected, onSelect, onThing, onChipNote, onView
             const before = p.chunks.at(-1)!.toTick;
             p.chunks = mergeWindow(p.chunks, got, p.tick);
             if (p.chunks.at(-1)!.toTick <= before) p.ended = true;
-          }).catch(() => { p.retryAt = performance.now() + 5000; }).finally(() => { p.extending = false; });
+            if (p.unready) { p.unready = false; setNote((n) => n === NOT_YET_SAID ? null : n); }
+          }).catch((e) => { p.retryAt = performance.now() + 5000; p.unready ||= notYet(e); }).finally(() => { p.extending = false; });
         }
+        if (p.unready && p.tick >= end.toTick && p.playing) setNote(NOT_YET_SAID);
         if (p.ended && p.tick >= end.toTick && p.playing) {
           const at = headNow(s, nowFloor);
           if (at !== null && at - end.toTick < 120 / dt) { goLive(); return; } // only the last moments are missing: they are live
@@ -1130,6 +1148,7 @@ export function LiveWorld({ sim, selected, onSelect, onThing, onChipNote, onView
           if(!eyes&&!shotMode){aimBodyViewer();bodyViewer.sun=light.sun.castShadow&&light.sun.intensity>0?bodySun.copy(light.sun.position).sub(light.sun.target.position).normalize():null;bodyViewer.followed=context.current.selected?s.conn.replica.souls.get(context.current.selected)?.entityId??null:null;people.setViewer(bodyViewer);bodyModels.viewer=bodyViewer;entityLayer.viewer=bodyViewer;viewerLive=true;}else{people.setViewer(null);entityLayer.viewer=null;viewerLive=false;}  // PERF-EDEN: far / off-screen bodies are posed at a lower rate
           const carryAtUs=Math.round(depictedTick*dt*1e6),carryPast=past.current?v2History()?.carry(carryAtUs):null;
           const nativeCarry=carryPageAt(carryAtUs,carryPast?.bodies??nativeBodyEntities(),past.current?carryPast?.parts??null:undefined);
+          holding=new Set(Object.keys(nativeCarry?.bodies??{}));  // #10945: who carries, for Broadcast
           people.setNativeCarry(nativeCarry?.bodies??{},(id,from,to)=>carryOwnerBetween(id,from,to,carryPast?.bodies??nativeBodyEntities(),past.current?carryPast?.parts??null:undefined));
           const sampled = people.show(local * take.dt, depictedTick * dt,beat,(depictedTick - take.startTick) * take.dt,!eyes&&!shotMode?rigBudget:undefined);
           groundPoses(sampled.entities,records);  // #5775: a new-engine hovering body's pose is at its hover: floaters, labels and the ring start from its ground point
@@ -1185,7 +1204,7 @@ export function LiveWorld({ sim, selected, onSelect, onThing, onChipNote, onView
           // Soul Actions entry 38: posters age by the world day shown (redrawn only when that day changes); #430 chalk fades by it too
           if(dayTicks&&dayOrigin!==null&&setPosterDay(Math.floor(Math.max(0,depictedTick-dayOrigin)/dayTicks))){entityLayer.redrawTagged('posters');entityLayer.redrawTagged('fades');}
           const godLit=!!godLiving&&entityLayer.active;light.setNightLighting(!!expansion||godLit);if(!godLit)setNightLightStrength(expansion?light.daylight:1);houseWindows?.setNight(nightLightStrength());
-          shown.current = { tick: depictedTick, datetime, take, entities: sampled.entities };
+          shown.current = { tick: depictedTick, datetime, take, entities: sampled.entities };placeGoing();
           brokenTake = null;
         } catch (e) {
           entityLayer.clearSupplementalStairs();
@@ -1211,7 +1230,7 @@ export function LiveWorld({ sim, selected, onSelect, onThing, onChipNote, onView
       if (entityLayer.active && !expansion) entityLayer.transportPoses(at.entities, souls.map(soul => soul.entityId));
       // E-life B7: a god's balloon flies with its native ride (the recorded carrier entity of the same name)
       rideCarriers=expansion?[{p:balloonRide.basket.p,yaw:balloonRide.basket.yaw}]:[];  // V1: Broadcast frames a rider with its carrier
-      if(entityLayer.active&&!expansion){if(refresh||!rideNames||(!rideNames.length&&performance.now()-rideNamesAt>2000)){rideNames=entityLayer.rideNames();rideNamesAt=performance.now();}/* BALLOON-BODY: an empty list (asked before the world's things arrived) is asked again */for(const n of rideNames){const k=at.entities[n]?n:entityLayer.idNamed(n)??'',e=at.entities[k]/* K4: a new-engine world's balloon is recorded under its thing's id */ as {p?:readonly[number,number,number];yaw?:number}|undefined;entityLayer.poseOverride(n,e?.p??null,e?.yaw);if(e?.p&&isRecordedCarrier(records[k]))rideCarriers.push({p:e.p,yaw:e.yaw??0});}}
+      if(entityLayer.active&&!expansion){if(refresh||!rideNames||(!rideNames.length&&performance.now()-rideNamesAt>2000)){rideNames=entityLayer.rideNames();rideNamesAt=performance.now();}/* BALLOON-BODY: an empty list (asked before the world's things arrived) is asked again */for(const n of rideNames){const k=at.entities[n]?n:entityLayer.idNamed(n)??'',e=at.entities[k]/* K4: a new-engine world's balloon is recorded under its thing's id */ as {p?:readonly[number,number,number];yaw?:number}|undefined;entityLayer.poseOverride(n,e?.p??null,e?.yaw);if(e?.p&&isRecordedCarrier(records[k]))rideCarriers.push({p:e.p,yaw:e.yaw??0,id:k});}}
       // D1: every native carrier is a ride (a god's ferris wheel or carousel, Eden's punt), not only balloons: framed with its
       // rider, and a god attraction's carrier gets a car drawn at its twin, unless the thing has its own cars (#2198, below)
       if(refresh){if(records!==carrierRecords){carrierRecords=records;carrierIds=recordedCarriers(records);}/* #1574: records is a fresh object per take, never edited in place */rideCars=entityLayer.active&&!expansion?entityLayer.rideCars():[];rideCarWheels=entityLayer.active&&!expansion?entityLayer.rideCarWheels():new Map();rideWheels=entityLayer.active&&!expansion?entityLayer.rideWheels():new Map();}
@@ -1279,7 +1298,7 @@ export function LiveWorld({ sim, selected, onSelect, onThing, onChipNote, onView
             (l.obj.element as HTMLElement).style.outline = picked||groupSelection.has(soul.id) ? '2px solid #ffd34d' : 'none';
           }
         }
-        if (soul.id === soulId) { focus = spot.set(pos[0], pos[1], pos[2]); focusRiding = at.entities[soul.entityId]?.activity === 'ride' || !!ridingCarrier(pos, rideCarriers); }
+        if (soul.id === soulId) { focus = spot.set(pos[0], pos[1], pos[2]); focusRiding = at.entities[soul.entityId]?.activity === 'ride' || !!ridingCarrier(pos, rideCarriers, at.entities[soul.entityId]?.state?.seatIn); }
         const depth = cardOffset.set(pos[0] - eye.x, pos[1] - eye.y, pos[2] - eye.z).dot(cardForward);
         const sight = { mine: owned.has(soul.id), revealed: cardRevealed({ selected: soul.id === soulId, grouped: groupSelection.has(soul.id), hovered: hover.hoveredSoul === soul.id, broadcast: viewing === 'broadcast' }),
           state: past.current ? null : soul.body?.state, speaking: cardSpeakers.has(soul.id), distance: cardOffset.length(), height: eye.y - pos[1], depth, focusDepth, occluded: l.occluded }, look = cardLook(sight);
@@ -1378,7 +1397,7 @@ export function LiveWorld({ sim, selected, onSelect, onThing, onChipNote, onView
       const nativeLoads=carryPageAt(loadAtUs,loadPast?.bodies??nativeBodyEntities(),past.current?loadPast?.parts??null:undefined);
       entityLayer.followGround(past.current?loadAtUs:null);entityLayer.nativeTransportPoses(nativeLoads?.loads??{});{const held=loadPast?.things(shown.current.entities,loadAtUs),then=v2History()?.things;entityLayer.pastThings(then?then.at(past.current?loadAtUs:null,entityLayer,loadPast,held,nativeLoads?.loads):held,then?.upTo);}
       (window as unknown as {__soulsCarry?:CarryPageFrame|null}).__soulsCarry=nativeLoads;
-      entityLayer.applyEdge(context.current.sim.edge??[],shown.current?.tick??-Infinity);if(!holdDraw||warmFrame){seeTo(camera,entityLayer.viewEnd);entityLayer.streamFrom(camera.position);entityLayer.itemPoses(shown.current.entities);entityLayer.update(step,now,geometry.group);people?.heldAgain();}
+      entityLayer.applyEdge(context.current.sim.edge??[],shown.current?.tick??-Infinity);if(!holdDraw||warmFrame){seeTo(camera,entityLayer.viewEnd);entityLayer.streamFrom(camera.position,soulPlaces,soulThings);entityLayer.itemPoses(shown.current.entities);entityLayer.update(step,now,geometry.group);people?.heldAgain();}placeThrown(looksNow); // (every picture this frame shows is in the scene now: #12206)
       // PERF-LOAD: the built layer's first update runs under the card and its programs (scatter and kit pools, creatures,
       // atmosphere: ~0.3 s of links on the first drawn frame) link in parallel before any frame draws them
       if(warmLayer===2){warmLayer=0;const done=()=>{programsPending=false;arrivalMark('programs-linked');};void compileInitialPrograms().then(done,done);}else if(warmLayer===1)warmLayer=2;  // compiled on the next frame, not in the update's task  // no-ops unless this is a new (entity) world
@@ -1393,7 +1412,7 @@ export function LiveWorld({ sim, selected, onSelect, onThing, onChipNote, onView
           controls.target.copy(pose.target);camera.position.copy(pose.eye);camera.lookAt(pose.target);
           if(pose.done){soulFlight=null;if(!soulFlightChip||context.current.selected!==flight.soulId)context.current.onSelect(flight.soulId,soulFlightChip?'chip':undefined);context.current.setThing(null);context.current.cameraMode='follow';context.current.follow=true;context.current.setCameraMode('follow');hapticTick();}}  // #893: Follow starts
       }
-      atmosphereSeconds+=step;godLiving?.update(now,light.daylight,!!reducedMotionQuery?.matches||(look.enabled&&shotMode));const then=past.current?{weather:v2History()?.weather((shown.current?.tick??NaN)*dt*1e6)??null}:undefined,godSky=godLiving&&entityLayer.active&&!expansion?godLiving.atmosphere(shown.current?.tick??NaN,then):forkLand&&!expansion?forkLand.atmosphere():null;  // look pass: a still picture shows patterned lamps at their steady level (repeatable shots)
+      atmosphereSeconds+=step;godLiving?.update(now,light.daylight,!!reducedMotionQuery?.matches||(look.enabled&&shotMode),past.current?v2History()?.skyPalette((shown.current?.tick??NaN)*dt*1e6):null);const then=past.current?{weather:v2History()?.weather((shown.current?.tick??NaN)*dt*1e6)??null}:undefined,godSky=godLiving&&entityLayer.active&&!expansion?godLiving.atmosphere(shown.current?.tick??NaN,then):forkLand&&!expansion?forkLand.atmosphere():null;  // look pass: a still picture shows patterned lamps at their steady level (repeatable shots)
       if(!holdDraw||warmFrame)try{atmosphere.update({seconds:atmosphereSeconds,dt:step,daylight:light.daylight,camera,eden:skyDrawn({god:!!godSky,expansion:!!expansion,past:!!past.current,scene:sceneKey}),cut:skyCut||liveAt===null,reducedMotion:!!reducedMotionQuery?.matches,clock:shotClockAt(skyEase(stagedClock(shown.current?.datetime??adopted?.clock??null),{cut:skyCut||cutClock()}),shotHour??visitorPreviewHour()),...(godSky?{profile:'world' as const,weather:godSky.weather,indoors:godSky.indoors}:{})});skyCut=false;}catch{}
       try{godLightning?.update(shown.current?.tick??NaN,camera,step,!!reducedMotionQuery?.matches,then);}catch{}
       cameraLog?.begin();
@@ -1433,14 +1452,15 @@ export function LiveWorld({ sim, selected, onSelect, onThing, onChipNote, onView
           if('planned' in shot&&shot.planned)cameraLog?.mark({...shot.planned,past:!!past.current});  // C21: the planner's shot, reason and cut
         }
       }
-      if(shotNamed){shotNamed.frame(past.current?.tick??null,now,shotPage);const pose=shotNamed.pose;if(pose){camera.position.fromArray(pose.position);controls.target.fromArray(pose.target);logicalFov=pose.fov;camera.up.set(0,1,0);camera.lookAt(controls.target);renderer.domElement.dataset.cameraShot=shotNamed.said??'';}}  // #6515: a camera the shot names
+      if(shotNamed){shotNamed.frame(past.current?.tick??null,now,shotPage);const pose=shotNamed.pose;if(pose){camera.position.fromArray(pose.position);controls.target.fromArray(pose.target);logicalFov=pose.fov;camera.up.set(0,1,0);camera.lookAt(controls.target);renderer.domElement.dataset.cameraShot=shotNamed.said??'';}else if(shotNamed.said?.startsWith('none:'))renderer.domElement.dataset.cameraShot=shotNamed.said;}  // #6515: a camera the shot names
       if(shotTrack&&shotPoseNow){const pose=shotPoseNow(shotTrack,past.current?.tick??null,now);if(pose){camera.position.fromArray(pose.position);controls.target.fromArray(pose.target);logicalFov=pose.fov;camera.up.set(0,1,0);camera.lookAt(controls.target);renderer.domElement.dataset.cameraShot='track:'+shotTrack.move;}}  // #1963: a planned camera
       refreshCameraGround();
       const raised=newFollowed?0:cameraGround.apply(camera,scene);  // never underground (Gene)
       if(raised>0&&!rts.raised(raised)){if(viewing==='manual'&&context.current.manualNavigation==='free')controls.target.y+=raised;else camera.lookAt(controls.target);}  // your camera: the pivot rises with the eye, the view does not turn
       if(context.current.cameraMode==='manual'&&expansion?.group.visible)constrainOfficeGuardCamera(camera,controls.target,officeGuardFrom,expansion.officeGuards);
       authoredBoundaries.bind(publication);if(context.current.cameraMode==='manual')authoredBoundaries.constrain(camera,controls.target,officeGuardFrom,at.tick);
-      if(shotMode){const pin=shotPin();if(pin){controls.target.fromArray(pin.at);camera.position.fromArray(pin.eye);camera.up.set(0,1,0);camera.lookAt(controls.target);}}  // lookrace: a look's camera is held exactly until the capture
+      if(shotMode){const pin=shotPin();if(pin){controls.target.fromArray(pin.at);camera.position.fromArray(pin.eye);camera.up.set(0,1,0);camera.lookAt(controls.target);if(pin.fov)logicalFov=pin.fov;}
+        const cut=pin?.cut??null;setDepthFitCut(camera,cut);for(const l of [light.sun,light.baked])if(l)l.shadow.intensity=cut===null?1:0;}  // lookrace: a look's camera is held exactly until the capture; #11663: a house cut open is lit as it stands open
       setDepthFitView(camera,cameraGround.heightAt(scene,camera.position.x,camera.position.z),eyes?0:viewing==='manual'&&context.current.manualNavigation==='free'?undefined:camera.position.distanceTo(controls.target));  // #10677: where the picture begins (daylight.ts fits it as it draws)
       composeVisibleViewport(camera, host.clientWidth, host.clientHeight, entityLayer.active ? undefined : context.current.viewportInsets, newFollowed ? newFollow?.pose?.fov ?? logicalFov : logicalFov);  // new worlds: a centred projection (no inset view offset: it skews the view and moves the pivot off the screen centre)
       // #8118: the camera of this picture is final: whom it has brought into view is posed now, not a picture late
@@ -1459,7 +1479,7 @@ export function LiveWorld({ sim, selected, onSelect, onThing, onChipNote, onView
       // Idle life: breathing, weight shifts, head turns, speaking nods (render-time only).
       idleSouls.length=0;if(!past.current){const nowMs=Date.now();for(const soul of s.conn.replica.souls.values()){const e=at.entities[soul.entityId];if(!e)continue;
         const offscreen=viewerLive&&!bodyViewer.frustum.intersectsSphere(idleSphere.set(idleSphere.center.set(e.p[0],e.p[1]+.9,e.p[2]),1.3));  // PERF-PASSES: no idle offsets for a body outside the view
-        idleSouls.push({id:soul.id,root:people?.bodyObject(soul.entityId)??null,p:e.p,yaw:e.yaw??0,activity:String(e.activity??'idle'),seated:e.state.baseActivity==='sit'||/^sit/.test(String(e.activity??'')),speaking:speeches.some(sp=>sp.speaker===soul.id&&nowMs-sp.at<4000),attention:attentionTargets.get(soul.id),offscreen,contactOwned:!!e.state.nativeCarry,handContact:!!(e.state.handAt||e.state.otherAt),
+        idleSouls.push({id:soul.id,root:people?.bodyObject(soul.entityId)??null,p:e.p,yaw:e.yaw??0,activity:String(e.activity??'idle'),seated:e.state.baseActivity==='sit'||/^sit/.test(String(e.activity??'')),speaking:speeches.some(sp=>sp.speaker===soul.id&&nowMs-sp.at<4000),attention:attentionTargets.get(soul.id),offscreen,contactOwned:!!e.state.nativeCarry,handContact:handsAtPlace(e.state),
           ...(typeof e.state.bodySize==='string'?{size:e.state.bodySize}:{}),owned:!!(e.state.nativeCarry||e.state.handHold||e.state.handAt||e.state.otherAt||e.state.seatIn||typeof e.state.seatHeight==='number'),holding:!!(e.state.prop||(e.state.heldEntries as {entries?:unknown[]}|null|undefined)?.entries?.length)});}}
       if(refresh){const here=new Set(idleSouls.map(s=>s.id));idleLife.forget(here);shoulderTurn.forget(here);}
       idleLife.apply(idleSouls,atmosphereSeconds,step,!!reducedMotionQuery?.matches);
@@ -1469,7 +1489,8 @@ export function LiveWorld({ sim, selected, onSelect, onThing, onChipNote, onView
       if(seatSurvey&&!seatSurvey.done&&sceneSettled&&(!initialGate||initialGate.snapshot().stage==='ready')&&(seatSurvey.since??=now)<now-12000){seatSurvey.done=true;try{const seats=findSeats(scene),solids=scene.children.filter(o=>o!==people?.group&&!o.name.startsWith('atmosphere'));(window as unknown as {__soulsSeatSurvey?:unknown}).__soulsSeatSurvey=surveySeats(seats,solids,(x,z)=>cameraGround.heightAt(scene,x,z));}catch(e){(window as unknown as {__soulsSeatSurvey?:unknown}).__soulsSeatSurvey={error:String(e)};}}  // W8 ?survey=seats
       if(!waterDetailOff)try{waterDetail.update(scene,camera,idleSouls,shown.current.take?shown.current.tick*dt:atmosphereSeconds,light.daylight,undefined,soulId=>{const e=s.conn.replica.souls.get(soulId)?.entityId;return e?floaters.object(e)??standIns.getObjectByName(e)??null:null;});}catch{}  // W11: ripples, glitter, underwater fade (render-time only)
       people?.setSpeaking(new Set(idleSouls.flatMap(x=>{const id=x.speaking?s.conn.replica.souls.get(x.id)?.entityId:undefined;return id?[id]:[];})));  // speakers talk with their hands (library clips)
-      placeActivity.update(shown.current.datetime,atmosphereSeconds,light.daylight===null?0:1-light.daylight,!!expansion);
+      if(expansion&&oldEden&&!placeActivity){placeActivity=new oldEden.WorldPlaceActivity();scene.add(placeActivity.group);}
+      placeActivity?.update(shown.current.datetime,atmosphereSeconds,light.daylight===null?0:1-light.daylight,!!expansion);
       // Shadow pass: no sub-texel plant stems, no small far casters (render-time only).
       if(expansion){shadowDetail??=new WorldShadowDetail(expansion.group);shadowDetail.apply(camera.position);}
       eyes?.aim();
@@ -1478,17 +1499,17 @@ export function LiveWorld({ sim, selected, onSelect, onThing, onChipNote, onView
       if((!initialGate||initialGate.snapshot().stage==='ready')&&batchEnabled&&(batchGeometry!==geometry||batchRevision!==geometry.staticRenderRevision))void prepareStaticRendering();
       // PERF-BATCH: re-prepare once the layer's revision has been still for 300 ms (things freeze one by one after an
       // arrival or an edit), or after 3 s of continuous change; never while a build is drawing or under the card.
-      if(entityBatchEnabled&&entityLayer.active&&!entityLayer.building&&!eyes&&entityLayer.freezeSettled&&mergeClock.due(stillRevision(),now))prepareEntityBatches();
+      if(entityBatchEnabled&&!plain()&&entityLayer.active&&!entityLayer.building&&!eyes&&entityLayer.freezeSettled&&mergeClock.due(stillRevision(),now,quality.tier!=='phone'&&!!phonePrograms?.waiting))prepareEntityBatches();
       if(geometry.backdropDetailPending&&(!initialGate||initialGate.snapshot().stage==='ready'))geometry.backdropDetailWhenSettled(loader,now);  // W3: the campus's exact furniture after arrival
       if(look.enabled&&entityLayer.active&&!expansion){if(look.follow)light.follow(controls.target,camera.position);renderer.toneMappingExposure=lookExposure(light.daylight,look.nightExposure);}
       if(lookNext.look?.on&&!holdDraw&&!expansion)lookNext.look.frame({camera,light,daylight:light.daylight,night:nightLightStrength(),hour:hourOfDay(light.clock),dt:step,seconds:atmosphereSeconds,target:controls.target,groundHeight:entityLayer.groundPeek,shot:shotMode});
-      const rests=!holdDraw&&!expansion&&!!lookNext.look?.on&&lookNext.look.rest();  // #10212: behind the card, the graphics card is still at the last new programs
-      if(adaptive&&entityLayer.active&&!eyes)if(rests)adaptive.undrawn();else adaptive.frame(now,!!lookNext.look?.on);const draw=()=>{diagnostics.beginRender(renderer);sunCache?.prepare(renderer.shadowMap.autoUpdate||renderer.shadowMap.needsUpdate);if(!eyes)entityLayer.cull(camera,renderer.domElement.clientHeight,renderer.shadowMap.autoUpdate||renderer.shadowMap.needsUpdate,sunCache?.cullCamera??light.sun.shadow.camera);if(distanceDetail&&!eyes)distanceDetail.apply(scene,camera,renderer.domElement.clientHeight,entityLayer.freezeSettled?entityLayer.staticRevision:undefined);if(meshLod&&!eyes)meshLod.apply(scene,camera,renderer.domElement.clientHeight);if(farStandIns&&!eyes)farStandIns.apply(scene,camera,renderer.domElement.clientHeight);try{if(!eyes?.render()){if(post&&entityLayer.active)post.render(renderer,scene,camera);else renderer.render(scene,camera);}}finally{farStandIns?.restore();meshLod?.restore();distanceDetail?.restore();entityLayer.uncull();diagnostics.endRender();}};
+      const rests=!holdDraw&&!expansion&&(lookNext.look?.on?lookNext.look.rest():!!phonePrograms?.before());  // #10212: behind the card, the graphics card is still at the last new programs
+      if(adaptive&&entityLayer.active&&!eyes)if(rests)adaptive.undrawn();else{if(plain())adaptive.pace=PHONE_PACE;adaptive.frame(now,!!lookNext.look?.on,plain()?NEAR_BUILD_ACROSS/Math.max(1,Math.min(host.clientWidth,host.clientHeight)):undefined);}const draw=()=>{diagnostics.beginRender(renderer);sunCache?.prepare(renderer.shadowMap.autoUpdate||renderer.shadowMap.needsUpdate);if(!eyes)entityLayer.cull(camera,renderer.domElement.clientHeight,renderer.shadowMap.autoUpdate||renderer.shadowMap.needsUpdate,sunCache?.cullCamera??light.sun.shadow.camera);if(distanceDetail&&!eyes)distanceDetail.apply(scene,camera,renderer.domElement.clientHeight,entityLayer.freezeSettled?entityLayer.staticRevision:undefined);if(meshLod&&!eyes&&!plain())meshLod.apply(scene,camera,renderer.domElement.clientHeight);if(farStandIns&&!eyes&&!plain())farStandIns.apply(scene,camera,renderer.domElement.clientHeight);try{if(!eyes?.render()){if(post&&entityLayer.active)post.render(renderer,scene,camera);else renderer.render(scene,camera);}}finally{farStandIns?.restore();meshLod?.restore();distanceDetail?.restore();entityLayer.uncull();diagnostics.endRender();}};
       if(!eyes)shadowTurns.next(renderer.shadowMap,light.sun,quality.shadowEvery);  // the shadow map every n-th frame, and hardly ever while the sun gives nothing
       if(!waterDetailOff&&!holdDraw)try{waterDetail.applyUnderwater(scene,camera,renderer.domElement);}catch{}  // a camera under the water: gradual fog and tint (restored after the draw)
       if((!holdDraw||warmFrame)&&entityLayer.motionInstancing){fixtureInstances.track(scene);entityLayer.motionInstancer.sync();}  /* PERF-BATCH round 2: moving things and the engine's boats draw as instances */
       if(holdDraw||rests){/* nothing to show yet */}else{
-if(entityBatchEnabled&&entityLayer.active&&entityLayer.freezeSettled)entityLayer.decideCuts(camera);if(batchEnabled)staticBatches.withRender(()=>entityBatchEnabled&&entityBatchDraw?entityBatches.withRender(draw,stillRevision()):draw());else if(entityBatchEnabled&&entityBatchDraw)entityBatches.withRender(draw,stillRevision());else draw();if(lookNext.look?.on)lookNext.look.collect();if(afterNextDraw){const f=afterNextDraw;afterNextDraw=null;f();}if(posterFrames<2&&earlyPosterShown()&&mount.current?.style.visibility==='visible'&&!mount.current.parentElement?.querySelector('.world-initial-loading')&&++posterFrames===2)requestAnimationFrame(removeEarlyPoster);/* P7d: the early renderer's poster goes once two frames of ours are on screen under it */if(earlyPending&&mount.current?.style.visibility==='visible'&&!mount.current.parentElement?.querySelector('.world-initial-loading')&&--earlyPending===0)requestAnimationFrame(()=>{if(!abort.signal.aborted)earlyArrival.mark();});}  // P7 fix: two frames drawn with nothing covering the canvas, then the next frame (the second is on screen) lifts the card
+if(entityBatchEnabled&&!plain()&&entityLayer.active&&entityLayer.freezeSettled)entityLayer.decideCuts(camera);if(batchEnabled)staticBatches.withRender(()=>entityBatchEnabled&&entityBatchDraw?entityBatches.withRender(draw,stillRevision()):draw());else if(entityBatchEnabled&&entityBatchDraw)entityBatches.withRender(draw,stillRevision());else draw();if(lookNext.look?.on)lookNext.look.collect();else if(!expansion)phonePrograms?.after();if(afterNextDraw){const f=afterNextDraw;afterNextDraw=null;f();}if(posterFrames<2&&earlyPosterShown()&&!phonePrograms?.waiting&&mount.current?.style.visibility==='visible'&&!mount.current.parentElement?.querySelector('.world-initial-loading')&&++posterFrames===2)requestAnimationFrame(removeEarlyPoster);/* P7d: the early renderer's poster goes once two frames of ours are on screen under it */if(earlyPending&&!phonePrograms?.waiting&&mount.current?.style.visibility==='visible'&&!mount.current.parentElement?.querySelector('.world-initial-loading')&&--earlyPending===0)requestAnimationFrame(()=>{if(!abort.signal.aborted)earlyArrival.mark();});}  // P7 fix: two frames drawn with nothing covering the canvas, then the next frame (the second is on screen) lifts the card
       if(!holdDraw)cameraLog?.frame();  // C03: the frame just drawn
       shadowDetail?.restore();
       waterDetail.restoreUnderwater();
@@ -1531,7 +1552,7 @@ if(entityBatchEnabled&&entityLayer.active&&entityLayer.freezeSettled)entityLayer
         // on a 4x phone: the town appeared ~1.5 s after the card) and the compile below covers its lights
         if(context.current.edenExpansion){const until=performance.now()+15_000;while(expansionWantedNow!==false&&!expansionFailed&&!past.current&&!expansion?.group.visible&&performance.now()<until){await new Promise(r=>setTimeout(r,100));if(abort.signal.aborted||initialGate!==gate||!gate.attached)return;}}
         await prepareStaticRendering();if(abort.signal.aborted||initialGate!==gate||!gate.attached)return;await compileInitialPrograms();})();void prepared.then(()=>{if(!abort.signal.aborted&&initialGate===gate)gate.preparationComplete(gate.generation);},()=>{if(!abort.signal.aborted&&initialGate===gate)gate.preparationFailed('Rendering preparation');});}
-      if (!renderer.getContext().isContextLost()) {if(at.take&&!holdDraw&&!lookNext.waiting&&initialGate?.snapshot().stage==='first-frame')initialGate.firstFrame(initialGate.generation);drawnTick.current = at.take&&initialGate?.snapshot().stage==='ready' ? at.tick : null;if(drawnTick.current!==null){arrivalMark('first-live-frame');if(liveAt===null){liveAt=now;const idle=(window as {requestIdleCallback?:(f:()=>void,o?:{timeout:number})=>void}).requestIdleCallback,go=()=>{if(!abort.signal.aborted)void loadInside();};if(idle)idle(go,{timeout:3000});else setTimeout(go,500);}}}
+      if (!renderer.getContext().isContextLost()) {if(at.take&&!holdDraw&&!lookNext.waiting&&!phonePrograms?.holds(bodyModels.held||context.current.cameraMode==='broadcast'&&broadcast.opensOnOverview?0:standIns.children.length)&&initialGate?.snapshot().stage==='first-frame')initialGate.firstFrame(initialGate.generation);drawnTick.current = at.take&&initialGate?.snapshot().stage==='ready' ? at.tick : null;if(drawnTick.current!==null){arrivalMark('first-live-frame');if(liveAt===null){liveAt=now;const idle=(window as {requestIdleCallback?:(f:()=>void,o?:{timeout:number})=>void}).requestIdleCallback,go=()=>{if(!abort.signal.aborted)void loadInside();};if(idle)idle(go,{timeout:3000});else setTimeout(go,500);}}}
       // A paused seek is a discrete displayed moment. Publish its first drawn
       // frame immediately; moving playback retains the existing 250ms cadence.
       const pausedFrameChanged = !!past.current && !past.current.playing &&
@@ -1557,7 +1578,7 @@ if(entityBatchEnabled&&entityLayer.active&&entityLayer.freezeSettled)entityLayer
           speechAnchors=speechVisibility.drawn(()=>projectSpeechAnchors(points,camera,host.clientWidth,host.clientHeight,area,p=>speechVisibility.score({position:camera.position.toArray(),target:[...p],fov:camera.fov},['anchor'],{anchor:{p:[...p],yaw:0,points:[[...p]]}})===1));
         }catch{speechAnchors=[];speechVisibility.reset();}
         else speechVisibility.reset();
-        emitState(viewerPresentation({room:context.current.edenExpansion?exploreRoom(camera.position.toArray(),EDEN_VIEWER_PLACES,s.conn.replica.souls,at.entities):null,assetDownloads:downloads.snapshot(),soulIds:[...groupSelection],
+        emitState(viewerPresentation({room:context.current.edenExpansion&&oldEden?exploreRoom(camera.position.toArray(),oldEden.EDEN_VIEWER_PLACES,s.conn.replica.souls,at.entities):null,assetDownloads:downloads.snapshot(),nearOnly:!!entityLayer.streaming?.phone,soulIds:[...groupSelection],
           drawnTick: drawnTick.current, history: !!past.current, playing: past.current?.playing ?? false,
           cameraMode: viewing,flyingTo:soulFlight?.soulId??null,followHeld:followView.turnedAway,broadcastSoulId:viewing==='broadcast'&&broadcast.subject?[...s.conn.replica.souls.values()].find(x=>x.entityId===broadcast.subject)?.id??null:null, manualNavigation: context.current.manualNavigation, inputOwned: navigation?.inputOwned ?? false, soulId, entityId: soulId ? s.conn.replica.souls.get(soulId)?.entityId ?? null : thingId,
           loading: initialGate?.snapshot().stage!=='ready'||context.current.loading || (!at.take && renderer.domElement.dataset.sceneBinding!=='unavailable'),
@@ -1574,7 +1595,7 @@ if(entityBatchEnabled&&entityLayer.active&&entityLayer.freezeSettled)entityLayer
     const inspectHover=(t:HoverTarget)=>{const c=context.current;
       if(t.card){setPlaceCard(null);if(records[t.id]){c.onSelect(null);c.setThing(t.id);}/* a ride the takes carry: Follow goes to it, as before */c.onThing?.(t.id);return;}
       c.onThing?.(null);if(t.kind==='soul'){setPlaceCard(null);context.current.setThing(null);context.current.onSelect(t.id);}else if(t.kind==='object'){setPlaceCard(null);context.current.onSelect(null);context.current.setThing(t.id);}else setPlaceCard(t);};
-    const hover=new WorldHover(renderer.domElement,camera,{scene:()=>scene,roots:()=>[entityLayer.sites.group,floaters.root,kin.view.root,standIns,...(people?.pickingRoots()??[]),...visualObstructionRoots()],entity:id=>{const site=entityLayer.sites.hoverTarget(id);if(site)return site;const soul=[...context.current.sim.conn.replica.souls.values()].find(s=>s.entityId===id);if(soul){const q=shown.current.entities[id]?.p??[0,0,0];return {kind:'soul',id:soul.id,name:soul.name,point:new THREE.Vector3(q[0],markHeight(waterDetail.regions,q[0],q[1],q[2]),q[2]),detail:doingText(soul.doing,shown.current.entities[id]?.activity,soul.id)};}const thing=thingTarget(id);if(thing)return {kind:'object',id,name:thing.name,point:new THREE.Vector3(...(shown.current.entities[id]?.p??thing.at)),card:true,marked:thing.marked};const rec=records[id];return rec?{kind:'object',id,name:rec.label??plainWords(rec.def),point:new THREE.Vector3(...(shown.current.entities[id]?.p??[0,0,0])),detail:plainWords(shown.current.entities[id]?.activity)}:null;},places:()=>entityLayer.active?[]:expansion?EDEN_VIEWER_PLACES.filter(p=>p.kind!=='world'):Object.entries(shown.current.take?.finalState.regions??{}).flatMap(([id,r])=>r.polygon&&r.label?[{id,name:r.label,polygon:r.polygon}]:[]),available:()=>(entityLayer.active||drawnTick.current!==null)&&!context.current.loading&&!context.current.graphicsUnavailable,copy:(mesh,place)=>entityLayer.instancer.copyAt(mesh,place),inspect:t=>{if(t.card&&buildTakesClicks())return;pressed=!!t.card;inspectHover(t);}});scene.add(hover.marker);
+    const hover=new WorldHover(renderer.domElement,camera,{scene:()=>scene,roots:()=>[entityLayer.sites.group,floaters.root,kin.view.root,standIns,...(people?.pickingRoots()??[]),...visualObstructionRoots()],entity:id=>{const site=entityLayer.sites.hoverTarget(id);if(site)return site;const soul=[...context.current.sim.conn.replica.souls.values()].find(s=>s.entityId===id);if(soul){const q=shown.current.entities[id]?.p??[0,0,0];return {kind:'soul',id:soul.id,name:soul.name,point:new THREE.Vector3(q[0],markHeight(waterDetail.regions,q[0],q[1],q[2]),q[2]),detail:doingText(soul.doing,shown.current.entities[id]?.activity,soul.id)};}const thing=thingTarget(id);if(thing)return {kind:'object',id,name:thing.name,point:new THREE.Vector3(...(shown.current.entities[id]?.p??thing.at)),card:true,marked:thing.marked};const rec=records[id];return rec?{kind:'object',id,name:rec.label??plainWords(rec.def),point:new THREE.Vector3(...(shown.current.entities[id]?.p??[0,0,0])),detail:plainWords(shown.current.entities[id]?.activity)}:null;},places:()=>entityLayer.active?[]:expansion&&oldEden?oldEden.EDEN_VIEWER_PLACES.filter(p=>p.kind!=='world'):Object.entries(shown.current.take?.finalState.regions??{}).flatMap(([id,r])=>r.polygon&&r.label?[{id,name:r.label,polygon:r.polygon}]:[]),available:()=>(entityLayer.active||drawnTick.current!==null)&&!context.current.loading&&!context.current.graphicsUnavailable,copy:(mesh,place)=>entityLayer.instancer.copyAt(mesh,place),inspect:t=>{if(t.card&&buildTakesClicks())return;pressed=!!t.card;inspectHover(t);}});scene.add(hover.marker);
     // #892 (touch Follow): a fast one-finger sideways flick switches Souls (SoulSwipe: the order is made on a swipe only)
     const touchesDown=new Set<number>(),swipe=new SoulSwipe();let flick:{id:number;x:number;y:number;at:number}|null=null;
     const swipeSoul=(dir:1|-1)=>{
@@ -1633,13 +1654,13 @@ if(entityBatchEnabled&&entityLayer.active&&entityLayer.freezeSettled)entityLayer
       portraits.dispose();
       for(const type of ['pointerdown','keydown','wheel'] as const)window.removeEventListener(type,stopSoulFlight,{capture:true});
       rts.dispose();touchFree.dispose();
-      lookNext.dispose();atmosphere.dispose();forkLand?.dispose();godLiving?.dispose();post?.dispose();godLightning?.dispose();
+      lookNext.dispose();phonePrograms?.dispose();atmosphere.dispose();forkLand?.dispose();godLiving?.dispose();post?.dispose();godLightning?.dispose();
       speechLayer.dispose();
       fading.dispose();
       balloonRide.dispose();
       rideCarsDrawn.dispose();
       movedDrawn.dispose();
-      placeActivity.dispose();
+      placeActivity?.dispose();
       try{nativeSocialDraw?.dispose(people);}catch{problem('Some fixture scenery could not be released.');}
       clearConnectedDressing();
       abort.abort();manager.abort();removeEarlyPoster();
@@ -1661,7 +1682,7 @@ if(entityBatchEnabled&&entityLayer.active&&entityLayer.freezeSettled)entityLayer
       labels.clear();
       people?.dispose();
       if(entityWorldFramed)entityView.current={eye:camera.position.toArray(),target:controls.target.toArray(),pending:!!arrivalPending,broadcast:context.current.cameraMode==='broadcast'};  // entity worlds only: the camera survives the scene re-mount
-      edgeItems.dispose();entityLayer.dispose();retireEntityWorld(entityLayer);shotCapture?.retire();setFleeSources(null);
+      edgeItems.dispose();entityLayer.dispose();retireEntityWorld(entityLayer);shotCapture?.retire();setFleeSources(null);setLooksClock(()=>null);
       initialGate?.cancel();retryInitial.current=null;staticBatches.dispose();entityBatches.dispose();distanceDetail?.dispose();meshLod?.dispose();farStandIns?.dispose();diagnostics.dispose();placePreviews.dispose();bodyModels.dispose();
       floaters.dispose();
       kin.dispose();
@@ -1700,7 +1721,7 @@ if(entityBatchEnabled&&entityLayer.active&&entityLayer.freezeSettled)entityLayer
   const shownTick = p ? p.tick : (now ?? 0);
   const lo = Math.max(0, Math.floor((now ?? 0) - hour)), hi = Math.max(lo + 1, Math.floor(now ?? 0));
   const goLive = () => { controlsApi.current?.releaseInput(); seeking.current?.abort(); seeking.current = null; setLoading(false); past.current = null; setDraft(null); setNote(null); setMode('live'); };
-  const seek = async (wanted: number, knownNow?: number) => {
+  const seek = async (wanted: number, knownNow?: number, ctl = new AbortController()) => {
     controlsApi.current?.releaseInput();
     const s = context.current.sim, dts = dtOf(s);
     // a now the caller knows better than the stream (a moment link's) holds for later seeks too, unless this one finds nothing
@@ -1717,9 +1738,9 @@ if(entityBatchEnabled&&entityLayer.active&&entityLayer.freezeSettled)entityLayer
     seeking.current?.abort(); seeking.current = null;
     const cur = past.current;
     if (cur && cur.chunks[0].fromTick <= tick && tick <= cur.chunks.at(-1)!.toTick) { cur.tick = tick; setLoading(false); setDraft(null); setNote(null); refreshPlayback(n=>n+1); return; }
-    const ctl = new AbortController();
     seeking.current = ctl;
     setLoading(true); setNote(null);
+    let waits = false;
     try {
       const { from, to: whole } = rewindWindow(tick, 1 / dts);
       // A moved world's past is read a bundle at a time, each the world whole (Eden on soul.game: about 1.8 MB for a
@@ -1727,18 +1748,24 @@ if(entityBatchEnabled&&entityLayer.active&&entityLayer.freezeSettled)entityLayer
       // minutes (a day-old moment: one bundle, not three, about 1.5 s less). The rest is read as it plays (the frame
       // loop extends a playing recording 20 s before its end).
       const to = v2History() ? Math.min(whole, Math.ceil(tick + V2_FIRST_WINDOW_S / dts)) : whole;
-      const got = await fetchChunks(from, to, MAX_PAST_CHUNKS, ctl.signal, at);
+      const got = await fetchChunks(from, to, MAX_PAST_CHUNKS, ctl.signal, at, tick);
       if (ctl.signal.aborted) return;
       if (!got.length) { ungive(); setNote('Nothing was recorded at that moment. Try a later time.'); return; }
       past.current = { tick: Math.max(got[0].fromTick, Math.min(got.at(-1)!.toTick, tick)), playing: cur?.playing ?? true, chunks: got, extending: false, retryAt: 0, ended: false };
       setMode('past');
       if (got[0].fromTick > tick + 5 / dts) setNote('The recording starts later than that, so this is the earliest moment kept.');
-    } catch {
+    } catch (e) {
       ungive();
-      if (!ctl.signal.aborted) setNote('That moment could not be loaded. Check the connection and try again.');
+      if (!ctl.signal.aborted) setNote(notYet(e) ? NOT_YET_SAID : 'That moment could not be loaded. Check the connection and try again.');
+      // #12168: the picture and the clock stay as they are until the moment is there; another seek or Live ends the wait
+      if (notYet(e) && !ctl.signal.aborted) waits = true;
     } finally {
-      if (seeking.current === ctl) { seeking.current = null; setLoading(false); setDraft(null); }
+      if (seeking.current === ctl) { if (!waits) seeking.current = null; setLoading(false); setDraft(null); }
     }
+    if (waits) awaitMoment(() => fetchChunks(tick, tick + 1 / dts, 1, ctl.signal, at), async () => {
+      const before = past.current, next = new AbortController(); await seek(wanted, knownNow, next); const p = past.current;
+      return p && (p !== before || (p.chunks[0].fromTick <= tick && tick <= p.chunks.at(-1)!.toTick)) ? true : next.signal.aborted ? null : false;
+    }, ctl.signal);
   };
   const commit = (v: number) => { if (commitTimer.current) clearTimeout(commitTimer.current); commitTimer.current = null; void seek(v); };
   const onSlide = (v: number) => {
@@ -1829,7 +1856,7 @@ if(entityBatchEnabled&&entityLayer.active&&entityLayer.freezeSettled)entityLayer
         {initialProgress.stage!=='ready'&&(!earlyShown||initialProgress.stage==='failed')&&<div role={initialProgress.stage==='failed'?'alert':progressInCard?undefined:'status'} aria-live={progressInCard?undefined:'polite'} data-initial-stage={initialProgress.stage} data-initial-generation={initialProgress.generation} className="world-initial-loading" style={{position:'absolute',inset:0,display:'grid',placeContent:'center',gap:12,background:'var(--bg, #d3c4aa)',textAlign:'center',padding:24}}>{!progressInCard&&<><strong>{initialProgress.stage==='failed'?'The world could not be prepared':initialProgress.stage==='preparing'||initialProgress.stage==='first-frame'?'Preparing the world…':'Arriving in '+'your world'+'…'}</strong>{initialProgress.stage==='failed'?<><span>{initialProgress.failed.join(', ')} could not be prepared.</span><button onClick={()=>retryInitial.current?.()}>Retry</button></>:<><progress aria-label={initialProgress.bytesTotal!==null?"Initial assets downloaded":"Initial assets prepared"} max={initialProgress.bytesTotal??(initialProgress.required||1)} value={initialProgress.stage==='downloading'?(initialProgress.bytesTotal!==null?initialProgress.bytesLoaded:initialProgress.required?initialProgress.completed:undefined):undefined} style={{width:240}}/><span>{initialProgress.bytesLoaded>0?(initialProgress.bytesLoaded/1048576).toFixed(1)+' MB downloaded · ':''}{initialProgress.completed} of {initialProgress.required||'…'} world parts prepared</span></>}</>}</div>}
 
         {placeCard&&<article className="world-place-card" aria-label="Selected place"><button className="panel-close" aria-label="Close place" onClick={()=>setPlaceCard(null)}>×</button><h2>{placeCard.name}</h2>{placeCard.detail&&<p>{placeCard.detail}</p>}<p>{[...sim.conn.replica.souls.values()].filter(soul=>{const e=shown.current.entities[soul.entityId];return e&&Math.hypot(e.p[0]-placeCard.point.x,e.p[2]-placeCard.point.z)<placeCard.radius;}).map(soul=>soul.name).join(', ')||'No Souls nearby in the current frame.'}</p><button onClick={()=>{controlsApi.current?.framePoint(placeCard.point,placeCard.radius);setPlaceCard(null);}}>Go to</button></article>}
-        {linkNotice&&<div role="status" className="world-link-note" style={{position:'absolute',left:'50%',top:'calc(var(--app-hud-bottom, 56px) + 8px)',transform:'translateX(-50%)',maxWidth:'min(420px, calc(100% - 24px))',padding:'8px 12px',background:'rgba(238,233,221,.94)',color:'#463f32',borderRadius:6,display:'flex',gap:8,alignItems:'baseline',zIndex:5}}><span>{linkNotice}</span><button type="button" aria-label="Dismiss" onClick={()=>setLinkNotice(null)} style={{background:'none',border:0,color:'inherit',cursor:'pointer',padding:0}}>×</button></div>}
+        {linkNotice&&<div role="status" className="world-link-note" style={{position:'absolute',left:'50%',top:'calc(var(--app-hud-bottom, 56px) + 8px)',transform:'translateX(-50%)',width:'max-content',maxWidth:'min(420px, calc(100% - 24px))',padding:'8px 12px',background:'rgba(238,233,221,.94)',color:'#463f32',borderRadius:6,display:'flex',gap:8,alignItems:'baseline',zIndex:5}}><span>{linkNotice}</span><button type="button" aria-label="Dismiss" onClick={()=>setLinkNotice(null)} style={{background:'none',border:0,color:'inherit',cursor:'pointer',padding:0}}>×</button></div>}
         {sceneryNotice&&<div role="status" className="world-scenery-note" style={{position:'absolute',left:12,bottom:12,maxWidth:'min(420px, calc(100% - 24px))',padding:'8px 12px',background:'rgba(238,233,221,.94)',color:'#463f32',borderRadius:6,pointerEvents:'none'}}>{sceneryNotice}</div>}
         {(soul ? !hideSoulInfo : !!thing && !(onThing && thingTarget(thing))) && <InfoPanel sim={sim} soul={soul ?? null} thing={thing} shown={s} card={soul ? cardText(cards.get(soul.id)) : ''} past={!!p} close={() => { setThing(null); if (soul) onSelect(null); }} />}
       </div>
@@ -1846,7 +1873,7 @@ if(entityBatchEnabled&&entityLayer.active&&entityLayer.freezeSettled)entityLayer
       </div>}
       {loading ? <p className="dim">Loading that moment…</p> : null}
       {draft !== null && !loading && now !== null ? <p className="dim">Release to watch from {agoText((now - draft) * dt)}.</p> : null}
-      {note ? <p className="warn">{note}</p> : null}
+      {note && note !== linkNotice ? <p className="warn">{note}</p> : null}
       {problems.map((x) => <p key={x} className="warn">{x}</p>)}
       {!hideControls && <p className="dim">Drag to look around, scroll to zoom, click a person or an object to see what it is. The slider looks back over the last hour; “back to live” returns to now.</p>}
     </section>

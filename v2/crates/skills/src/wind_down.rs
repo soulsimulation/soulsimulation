@@ -12,13 +12,19 @@
 //!   now tries again every `leg_min`.
 //! - **Asleep** on arrival (or at the latest `bound` after Wander started, where it stands): it lies down there, and
 //!   nothing is issued again: a sleeping body is on no due list and costs no tick time (K9).
+//! - **Kept ground** (#11441): nobody lies down where others are at work ([`Ground::kept`]), also when its time is up. It
+//!   walks off that ground first, as every walk goes, and lies down once it is clear. With no way out it stays standing
+//!   and looks again `leg_min` later, or sooner once that ground has changed ([`WindDown::look_again`]).
 //! - **Woken** by its agent's next act, which then runs.
 //!
 //! Times are world microseconds (T5), data a world may set. Choices come from a hash of the body's id and a counter,
 //! never from the world's random source, so a restarted world makes the same ones. Each move is written as a record
 //! whose cause and actor are the world ([`record`]), carrying the rule's state, so a restart rebuilds it from the log
 //! ([`WindDown::resume`]). The rule never moves a body something else holds (an open act, an order, a joint activity,
-//! hands held): it waits. The public words are today's: `awake`, `idle`, `zombie`, `asleep`.
+//! hands held): it waits. Whoever takes part in a joint activity counts as silent from the last thing done in it, by
+//! whomever, when that is later than their own last act ([`WindDown::took_part`]): nothing holds them beyond that hour, no
+//! look is due sooner for it, and a restart reads those moments from the log again ([`part_taken`]). The public words are
+//! today's: `awake`, `idle`, `zombie`, `asleep`.
 
 use std::collections::BTreeMap;
 
@@ -70,6 +76,8 @@ pub const KNOBS: Knobs = Knobs {
 const SETTLE: Micros = 5 * S;
 /// How often a walk out is looked at for its arrival.
 const LOOK: Micros = S;
+/// How soon a body with no way off kept ground looks for one again once that ground has changed.
+const AGAIN: Micros = 10 * S;
 /// The ring step of the spot search, and the margin of outdoors around a spot.
 const RING: i64 = 1_500_000;
 const MARGIN: i64 = 3 * M;
@@ -111,7 +119,7 @@ pub enum Phase {
     Leg,
     Zombie,
     Asleep,
-    /// Its agent acted: the rule lets go of it.
+    /// Its agent acted, or something was done in what it takes part in ([`WindDown::took_part`]): the rule lets go of it.
     Woken,
 }
 
@@ -172,6 +180,9 @@ pub struct Order {
 pub struct State {
     /// Its agent's last act.
     pub last: Micros,
+    /// When something was last done in a joint activity it takes part in, or took part in then. In no record of a move:
+    /// a checkpoint and a restart have it from [`part_taken`]'s.
+    pub part: Option<Micros>,
     /// When Wander began; `None`: Owned.
     pub wander: Option<Micros>,
     /// When its walk out was issued.
@@ -184,11 +195,16 @@ impl State {
     fn owned(last: Micros) -> State {
         State {
             last,
+            part: None,
             wander: None,
             zombie: None,
             slept: false,
             spot: None,
         }
+    }
+    /// Since when nothing was done by its agent or in what it takes part in.
+    pub fn silent(&self) -> Micros {
+        self.part.map_or(self.last, |p| p.max(self.last))
     }
     /// Its public word.
     pub fn word(&self) -> Word {
@@ -213,6 +229,10 @@ pub trait Ground {
     fn aboard(&self, body: Id) -> bool;
     /// Dry, walkable ground with room for a body (`lying`: room to lie down).
     fn clear(&self, p: [i64; 2], lying: bool) -> bool;
+    /// It is on ground others work on, where nobody lies down to sleep now.
+    fn kept(&self, body: Id) -> bool;
+    /// Whether the ground leads the body to `p` from where it is.
+    fn leads(&self, body: Id, p: [i64; 2]) -> bool;
     /// Outside every building and room.
     fn outdoors(&self, p: [i64; 2]) -> bool;
     /// The town's centre.
@@ -224,6 +244,9 @@ pub trait Ground {
 pub struct WindDown {
     pub knobs: Knobs,
     souls: BTreeMap<Id, (State, Option<Micros>)>,
+    /// When each body that is due to lie down on kept ground last looked for a way off it. Not in a record: after a
+    /// restart it looks at once.
+    off: BTreeMap<Id, Micros>,
 }
 
 /// A hash of the body's id, a tag and two counters, in [0, 2^64): the rule's only source of choice.
@@ -274,6 +297,7 @@ impl WindDown {
         WindDown {
             knobs,
             souls: BTreeMap::new(),
+            off: BTreeMap::new(),
         }
     }
 
@@ -323,6 +347,17 @@ impl WindDown {
     /// A body that left (retired, away by travel): not wound down here.
     pub fn remove(&mut self, body: Id) {
         self.souls.remove(&body);
+        self.off.remove(&body);
+    }
+
+    /// The ground others work on changed at `now`: whoever found no way off it looks again, [`AGAIN`] after it last did at
+    /// the soonest.
+    pub fn look_again(&mut self, now: Micros) {
+        for (body, looked) in &self.off {
+            if let Some((_, Some(due))) = self.souls.get_mut(body) {
+                *due = (*due).min(now.max(looked + AGAIN));
+            }
+        }
     }
 
     /// Its agent acted at `now`: Owned from now. Returns the state the rule held it in, when it held it (woken).
@@ -330,7 +365,35 @@ impl WindDown {
         let s = State::owned(now);
         let due = self.due(body, &s, now);
         let old = self.souls.insert(body, (s, due)).map(|(o, _)| o);
+        self.off.remove(&body);
         old.filter(|o| o.wander.is_some())
+    }
+
+    /// A body asleep that the world walked out of a way in its sleep (#11528) lies at `spot`: asleep since when it was.
+    pub fn moved(&mut self, body: Id, spot: [i64; 2]) {
+        if let Some((s, _)) = self.souls.get_mut(&body).filter(|(s, _)| s.slept) {
+            s.spot = Some(spot);
+        }
+    }
+
+    /// Something was done at `at` in a joint activity that `body` takes part in: it is silent from then at the earliest. One
+    /// who wanders or walks out by the rule is Owned again (true: the world lets it go); one asleep sleeps on.
+    pub fn took_part(&mut self, body: Id, at: Micros) -> bool {
+        let Some((mut s, _)) = self.souls.get(&body).copied() else {
+            return false;
+        };
+        if s.slept || s.part.is_some_and(|p| p >= at) {
+            return false;
+        }
+        let back = s.wander.is_some();
+        s = State {
+            part: Some(at),
+            ..State::owned(s.last)
+        };
+        let due = self.due(body, &s, at);
+        self.souls.insert(body, (s, due));
+        self.off.remove(&body);
+        back
     }
 
     pub fn state(&self, body: Id) -> Option<&State> {
@@ -361,6 +424,8 @@ impl WindDown {
     /// Each body's state as a record of the rule (S6, 0.133): what a checkpoint carries, so a restart from it starts
     /// [`WindDown::resume`] from these and the log's records after it, and every body's clock goes on where it was.
     pub fn carried(&self) -> Vec<Effect> {
+        let part = |(&body, (s, _)): (&Id, &(State, _))| Some(part_taken(body, s.part?));
+        let parts = self.souls.iter().filter_map(part);
         self.souls
             .iter()
             .map(|(&body, (s, _))| {
@@ -380,6 +445,7 @@ impl WindDown {
                 };
                 record(&o, s, s.last, 0)
             })
+            .chain(parts)
             .collect()
     }
 
@@ -407,8 +473,12 @@ impl WindDown {
         born: &BTreeMap<Id, Micros>,
     ) {
         let mut found: BTreeMap<Id, State> = BTreeMap::new();
+        let mut parts: BTreeMap<Id, Micros> = BTreeMap::new();
         for e in effects {
-            if let Some((body, s)) = read(e) {
+            if let Some((body, at)) = read_part_taken(e) {
+                let last = parts.entry(body).or_insert(at);
+                *last = at.max(*last);
+            } else if let Some((body, s)) = read(e) {
                 found.insert(body, s);
             } else if let Actor::Soul(soul) = e.envelope.actor
                 && let Some(body) = body_of(soul)
@@ -423,9 +493,17 @@ impl WindDown {
             let mut s = found
                 .remove(&body)
                 .unwrap_or_else(|| State::owned(born.get(&body).map_or(since, |b| since.max(*b))));
+            s.part = parts.remove(&body);
+            // Done after the rule began with it, and the world stopped before it wrote that it let go.
+            if !s.slept && s.part.zip(s.wander).is_some_and(|(p, w)| p > w) {
+                s = State {
+                    part: s.part,
+                    ..State::owned(s.last)
+                };
+            }
             // A body whose hour passed while the world was down enters Wander at the hour, as today.
-            if s.wander.is_none() && now > s.last + self.knobs.wander {
-                s.wander = Some(s.last + self.knobs.wander);
+            if s.wander.is_none() && now > s.silent() + self.knobs.wander {
+                s.wander = Some(s.silent() + self.knobs.wander);
             }
             let due = self.due(body, &s, now);
             self.souls.insert(body, (s, due));
@@ -437,6 +515,7 @@ impl WindDown {
     pub fn asleep(&mut self, body: Id, spot: [i64; 2], now: Micros) {
         let s = State {
             last: now - self.knobs.wander,
+            part: None,
             wander: Some(now),
             zombie: Some(now),
             slept: true,
@@ -491,7 +570,7 @@ impl WindDown {
             return None;
         }
         let Some(wander) = s.wander else {
-            return Some(from.max(s.last + kn.wander));
+            return Some(from.max(s.silent() + kn.wander));
         };
         let zombie_at = wander + kn.zombie;
         let stop_at = wander + kn.bound - SETTLE;
@@ -541,14 +620,27 @@ impl WindDown {
                 if let Some(o) = self.one(body, &mut s, now, g) {
                     out.push(o);
                 }
-                self.due(body, &s, now + 1)
+                match self.off.get(&body) {
+                    // It has nowhere to go for now.
+                    Some(looked)
+                        if !s.slept
+                            && !g.walking(body)
+                            && out.last().is_none_or(|o| o.body != body) =>
+                    {
+                        Some((looked + self.knobs.leg_min).max(now + 1))
+                    }
+                    _ => self.due(body, &s, now + 1),
+                }
             };
+            if s.slept {
+                self.off.remove(&body);
+            }
             self.souls.insert(body, (s, next));
         }
         out
     }
 
-    fn one(&self, body: Id, s: &mut State, now: Micros, g: &dyn Ground) -> Option<Order> {
+    fn one(&mut self, body: Id, s: &mut State, now: Micros, g: &dyn Ground) -> Option<Order> {
         let kn = self.knobs;
         let order = |phase, what| Some(Order { body, phase, what });
         let Some(wander) = s.wander else {
@@ -564,6 +656,9 @@ impl WindDown {
         }
         if s.zombie.is_none() && now < stop_at {
             let at = g.at(body).filter(|_| !g.walking(body) && !g.aboard(body))?;
+            if g.kept(body) {
+                return self.rest(body, s, now, g);
+            }
             let spot = self.spot(body, at, g).unwrap_or(at);
             s.zombie = Some(now);
             s.spot = Some(spot);
@@ -576,18 +671,54 @@ impl WindDown {
             return if g.walking(body) {
                 None
             } else {
-                self.lie(body, s, now, g)
+                self.rest(body, s, now, g)
             };
         }
         if now < stop_at + SETTLE / 2 {
-            // The bound: a walk still going stops where it is.
-            return g.walking(body).then(|| Order {
+            // The bound: a walk still going stops where it is, but not on kept ground.
+            return (g.walking(body) && !g.kept(body)).then(|| Order {
                 body,
                 phase: Phase::Zombie,
                 what: vec![Do::Stop],
             });
         }
-        self.lie(body, s, now, g)
+        self.rest(body, s, now, g)
+    }
+
+    /// It lies down where it is; on kept ground it goes off that first, where there is a way.
+    fn rest(&mut self, body: Id, s: &mut State, now: Micros, g: &dyn Ground) -> Option<Order> {
+        if !g.kept(body) {
+            return self.lie(body, s, now, g);
+        }
+        if g.walking(body)
+            || (self.off.get(&body))
+                .is_some_and(|looked| now < looked + AGAIN.min(self.knobs.leg_min))
+        {
+            return None;
+        }
+        self.off.insert(body, now);
+        let first = s.zombie.is_none();
+        s.zombie.get_or_insert(now);
+        let order = |what| {
+            Some(Order {
+                body,
+                phase: Phase::Zombie,
+                what,
+            })
+        };
+        let Some(at) = g.at(body) else {
+            // Out of a seat first; from anywhere else there is no walk to give it.
+            return if first { order(vec![Do::Stand]) } else { None };
+        };
+        match self.spot(body, at, g) {
+            Some(spot) => {
+                s.spot = Some(spot);
+                order(vec![Do::Walk(spot)])
+            }
+            // It stays standing. Said once.
+            None if first => order(Vec::new()),
+            None => None,
+        }
     }
 
     fn lie(&self, body: Id, s: &mut State, now: Micros, g: &dyn Ground) -> Option<Order> {
@@ -653,6 +784,7 @@ impl WindDown {
             .filter(|(b, _)| **b != body)
             .filter_map(|(_, (s, _))| s.spot)
             .collect();
+        let kept = g.kept(body);
         let open = |p: [i64; 2]| {
             g.outdoors(p)
                 && [[MARGIN, 0], [-MARGIN, 0], [0, MARGIN], [0, -MARGIN]]
@@ -660,6 +792,7 @@ impl WindDown {
                     .all(|[dx, dz]| g.outdoors([p[0] + dx, p[1] + dz]))
                 && g.clear(p, true)
                 && others.iter().all(|o| d2(*o, p) >= gap)
+                && (!kept || g.leads(body, p))
         };
         if open(at) {
             return Some(at);
@@ -806,12 +939,46 @@ pub fn read(e: &Effect) -> Option<(Id, State)> {
         e.envelope.node,
         State {
             last: read_int(f.get(&3)?)?,
+            part: None,
             wander: f.get(&4).and_then(read_int),
             zombie: f.get(&5).and_then(read_int),
             slept: phase == Phase::Asleep,
             spot,
         },
     ))
+}
+
+/// The event of [`part_taken`]'s entries.
+const PART_TAKEN: &str = "souls:part-taken";
+
+/// That something was done at `at` in a joint activity `body` takes part in, as the entry [`WindDown::resume`] reads. It
+/// is never in the log: a restart makes it from what the log holds, and a checkpoint carries it beside the records.
+pub fn part_taken(body: Id, at: Micros) -> Effect {
+    Effect {
+        envelope: Envelope {
+            sequence: 0,
+            at,
+            cause: Cause::World,
+            actor: Actor::World,
+            audience: Audience::Everyone,
+            node: body,
+        },
+        body: Body::Changes(Vec::new()),
+        events: Some(vec![Event {
+            name: name(PART_TAKEN),
+            fields: BTreeMap::new(),
+            changes: Vec::new(),
+            rest: Rest::new(),
+        }]),
+        rest: Rest::new(),
+    }
+}
+
+/// The body and the moment of an entry [`part_taken`] made.
+pub fn read_part_taken(e: &Effect) -> Option<(Id, Micros)> {
+    let mut events = e.events.iter().flatten();
+    let one = events.any(|v| v.name.as_str() == PART_TAKEN);
+    (one && e.envelope.actor == Actor::World).then_some((e.envelope.node, e.envelope.at))
 }
 
 /// 64 directions, cos and sin × 10^6.

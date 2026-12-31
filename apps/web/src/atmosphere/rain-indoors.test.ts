@@ -12,6 +12,8 @@ import { meshFor, type MeshCtx } from '../gen-mesh/registry.ts';
 import { MaterialLib } from '../gen-mesh/materials.ts';
 import '../gen-mesh/building.mesh.ts';
 import { CoverProbe } from '../world-env.ts';
+import { LEAVES, MOTES, RAIN_DROPS, RAIN_FAR, Rain } from './rain.ts';
+import { COVER_A, COVER_B, COVER_MAP } from './rain-cover.ts';
 
 // eden-classroom-1's params in worlds/templates/eden-2026.json, with its roof as given
 function classroom(roof: string) {
@@ -99,4 +101,16 @@ test('#9934 a mesh changed after its cells were made is met as it is now, by a n
 test('#9934 a roof that was never drawn, so without its sphere, is a roof', () => {
   const root = new THREE.Group(), big = dome(18, THREE.DoubleSide); root.add(big); root.updateMatrixWorld(true);
   assert.equal(big.geometry.boundingSphere, null); assert.equal(covered(root, 2, 1, 1), true);
+});
+
+test('#11832 the drops further off are made when it first rains, know what roofs shelter, and go when it stops; leaves and motes stay as they were', () => {
+  const rain = new Rain(), cam = new THREE.PerspectiveCamera(), kinds = (g: THREE.BufferGeometry) => { const k = g.getAttribute('aKind'), n: Record<number, number> = {}; for (let i = 0; i < k.count; i += 6) n[k.getX(i)] = (n[k.getX(i)] ?? 0) + 1; return n; };
+  assert.deepEqual(kinds(rain.lines.geometry), { 0: RAIN_DROPS, 1: LEAVES, 2: MOTES });
+  rain.update2(50, 0, 1, 1, cam, 1, 0, 1, 1); assert.equal(rain.lines.visible, true); assert.equal(rain.far, null, 'no rain, none of them in memory');
+  rain.update2(50, 1, 0, 1, cam, 1, 0, 0); const far = rain.far!; assert.deepEqual(kinds(far.geometry), { [-1]: RAIN_FAR }); assert.equal(far.parent, rain.lines); assert.equal(far.material, rain.lines.material, 'one program draws both');
+  assert.deepEqual({ ...rain.lines.geometry.drawRange }, { start: 0, count: RAIN_DROPS * 6 });
+  assert.ok(rain.uniforms.uEdenCoverMap === COVER_MAP && rain.uniforms.uEdenCoverA === COVER_A && rain.uniforms.uEdenCoverB === COVER_B);
+  rain.update2(50, 0, 1, 1, cam, 1, 0, 1, 1); assert.equal(far.visible, false); rain.update2(50, 1, 0, 1, cam, 1, 0, 0); assert.equal(rain.far, far); assert.equal(far.visible, true);
+  const hand = new Rain(); hand.update2(50, 1, 0, 1, cam, 1, 0, 0, 0, 0, true); assert.equal(hand.lines.visible, true); assert.equal(hand.far, null, 'a phone draws the near ones only'); hand.dispose();
+  let gone = 0; far.geometry.addEventListener('dispose', () => gone++); rain.dispose(); assert.equal(gone, 1);
 });

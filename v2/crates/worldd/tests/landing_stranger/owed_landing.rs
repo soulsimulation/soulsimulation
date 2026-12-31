@@ -147,6 +147,48 @@ fn handed(w: &Seeded) -> (Vec<Id>, [u8; 32]) {
     (ids.collect(), recorder::effect_hash(&records))
 }
 
+/// The zone where it is between noon and one at UTC second `utc`: light, weather and date next change there at two, so
+/// for an hour at least the time of day writes nothing into a world.
+fn noon_zone(utc: i64) -> String {
+    // The database's own sign: `Etc/GMT-5` is five hours ahead.
+    match 12 - utc.div_euclid(3600).rem_euclid(24) {
+        0 => "Etc/GMT".to_owned(),
+        ahead => format!("Etc/GMT{:+}", -ahead),
+    }
+}
+
+/// #12271: from its next start on it is noon in `w`, so that two of its starts can be compared whole.
+fn at_noon(w: &Seeded) {
+    let file = w.dir.join("world.json");
+    let mut meta = json::parse(&std::fs::read_to_string(&file).unwrap()).unwrap();
+    let json::Value::Obj(top) = &mut meta else {
+        panic!("world")
+    };
+    top.retain(|(key, _)| key != "time_zone");
+    let zone = noon_zone(answers::now() / 1_000_000);
+    top.push(("time_zone".into(), json::Value::s(&zone)));
+    std::fs::write(file, meta.to_json()).unwrap();
+}
+
+/// How long the light, the weather and the date of `s` stay as they are after `now`, µs.
+fn sky_stays(w: &Seeded, s: &replica::effects::State, now: i64) -> i64 {
+    use replica::sky::{F_DAY_NEXT, F_LIGHT_NEXT, F_WEATHER_NEXT, as_int};
+    let next = |f| as_int(&s.nodes[&w.root].fields[&f]).expect("a time");
+    let first = [F_LIGHT_NEXT, F_WEATHER_NEXT, F_DAY_NEXT].map(next);
+    first.into_iter().min().unwrap() - now
+}
+
+/// #12271: in every hour of the day there is such a zone.
+#[test]
+fn i12271_somewhere_it_is_noon() {
+    let zones: Vec<_> = (0..24).map(|h| noon_zone(h * 3600)).collect();
+    assert_eq!(zones[0], "Etc/GMT-12");
+    assert_eq!([&zones[12], &zones[23]], ["Etc/GMT", "Etc/GMT+11"]);
+    assert_eq!(noon_zone(3599), zones[0]);
+    let differ: std::collections::BTreeSet<_> = zones.iter().collect();
+    assert_eq!(differ.len(), 24);
+}
+
 /// A build before this one records an accepted leave a second time under its number when its owner sends it again after
 /// a switch back. Every start since reads such a log: the leave is done once, the world is the one it was, and no
 /// number is given twice.
@@ -184,9 +226,12 @@ fn i9493_a_leave_recorded_twice_is_one_leave() {
     assert!(!has_body(&c, 1));
     let is = |c: &Case| served_copy(&c.w).0.tree().to_state();
     // What the kill cut short is over after one start.
+    at_noon(&c.w);
     restart_stranger(&mut c);
     c.process.take();
     let was = is(&c);
+    let quiet = sky_stays(&c.w, &was, answers::now());
+    assert!(quiet > 50 * 60 * 1_000_000, "SETUP: for {quiet} µs");
     for _ in 0..2 {
         restart_stranger(&mut c);
         c.process.take();

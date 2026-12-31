@@ -156,7 +156,7 @@ function runChain(chain, ctx, state) {
     const untaken = Object.keys(args).filter(a => !Object.hasOwn(form.takes ?? {}, a));
     if (untaken.length) { refuse(i, `not_taken: ${kind} ${s.form} takes no argument ${untaken.map(a => `"${a}"`).join(', ')}`); continue; }
     // An argument left out that states its value has it (#10154).
-    for (const [name, t] of Object.entries(form.takes ?? {})) if (!(name in args) && t.default !== undefined) args = {...args, [name]: t.default};
+    for (const [name, t] of Object.entries(form.takes ?? {})) if (!(name in args) && t.default !== undefined) args = {...args, [name]: t.type === 'thing' ? state.actor : t.default};
     // A slot argument the chain leaves out is chosen as the engine would choose it, by the form's selector: a free slot of
     // this thing (the request stands everyone in one place, so the first free one in the kind's own order is the nearest).
     // It is chosen before the hand is placed, so a reach for that slot starts there.
@@ -233,7 +233,7 @@ const pct = (a, b) => b ? `${Math.floor((a * 100) / b)} %` : '-';
 const kindNameOf = (def) => { const m = /^(?:core|eden)\/([a-z][a-z0-9-]*)@\d+$/.exec(def ?? ''); return m ? `eden:${m[1].replace(/-/g, '_')}` : null; };
 
 /** The kinds a request may name: every entry, and each copy's kind name in the world's map that is not an entry itself,
- *  standing for the entry the world runs for those copies (Eden's easels run eden:mural_panel). */
+ *  standing for the entry the world runs for those copies (Eden's rain barrels run eden:rain_collector). */
 export function withMapNames(kinds, map = MAP) {
   if (!existsSync(map)) return kinds;
   const out = {...kinds};

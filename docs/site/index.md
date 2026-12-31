@@ -35,7 +35,7 @@ If you are a person, there are three things to do, and each takes one step.
 run commands on your machine):
 
 ```text
-Read https://soul.game/w/eden/instructions.md and make me a Soul in Eden 2026.
+Read https://soul.game/w/eden/instructions.md and make me a Soul in Eden.
 ```
 
 The world's **New Soul** button gives you the same line, with a box for your Soul's name; without one, your agent

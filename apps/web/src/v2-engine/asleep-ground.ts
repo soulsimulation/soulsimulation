@@ -3,22 +3,29 @@
 // where the world has it, with its head on its knees (asleep-pose.ts), facing as it faced, or, where there is no room for that,
 // turned to where there is; and only where there is room. On a road, a path, a flight of stairs, in water or in a doorway it stays standing, and so it does where sitting would put it
 // through a thing, a wall or somebody else: the page never draws it at a place where the world does not have it.
+import { KNEELS } from '../../../../mars/viewer/app/engine-view/kneels.ts';
+import { commonMove, ownActivity, ownDrawing } from '../../../../mars/viewer/app/engine-view/own-drawings.ts';
 import type { WindDown } from './source/wind-down.ts';
 
 type P = readonly [number, number];
 /** A flat shape something takes up at the height of a sitting body, world metres: closed, or (`open`) a line; `r`: that much wider. */
 export type Shape = { at: P[]; open?: true; r?: number };
+/** A body asleep: `least`, what it takes up when others sit so close that it is that or stand. */
+export type BodyShape = Shape & { least?: Shape };
 /** What is around a sleeper. `within`: the faces of the floor it stands on, one of which it must sit in whole (a room, a deck);
  *  `ways`: where nobody sleeps (roads, paths, stairs, water); `solid`: what it may not touch; `bodies`: whom. */
-export type Around = { within: P[][] | null; ways: Shape[]; solid: Shape[]; bodies?: Shape[] };
+export type Around = { within: P[][] | null; ways: Shape[]; solid: Shape[]; bodies?: BodyShape[] };
 /** One sleep on the ground: from and until when (world µs), and whether there is room to sit down for it (else it stands), facing so. */
 export type Rest = { from: number; to: number; sits: boolean; faces?: number };
 
 /** What a body takes up, m: a line through its middle, from so far behind the point where it stood (`from`) to so far before it (`to`), and
  *  `round` it. SITS: asleep on the ground; SITS_DOWN: with all that its arms and legs pass through, for less than a second, as it sits
- *  down and gets up (asleep-pose.test.ts holds the drawn body to both). */
+ *  down and gets up (asleep-pose.test.ts holds the drawn body to both). Both are for a figure of middle build; `roomOf` (sleeper-room.ts) has everybody's. */
 export const SITS = { from: -.06, to: .09, round: .4 }, SITS_DOWN = { from: 0, to: .4, round: .57 };
 type Reach = typeof SITS;
+/** What a body takes up asleep, and as it sits down (sleeper-room.ts has everybody's). */
+export type Room = { asleep: Reach; down: Reach };
+export const MIDDLE: Room = { asleep: SITS, down: SITS_DOWN };
 
 const inside = (p: P, poly: readonly P[]) => { let is = false; for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) { const a = poly[i], b = poly[j]; if (a[1] > p[1] !== b[1] > p[1] && p[0] < (b[0] - a[0]) * (p[1] - a[1]) / (b[1] - a[1]) + a[0]) is = !is; } return is; };
 const toLine = (p: P, a: P, b: P) => { const dx = b[0] - a[0], dz = b[1] - a[1], l = dx * dx + dz * dz, u = l ? Math.max(0, Math.min(1, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dz) / l)) : 0; return Math.hypot(p[0] - a[0] - u * dx, p[1] - a[1] - u * dz); };
@@ -30,21 +37,22 @@ const touches = (a: P, b: P, r: number, s: Shape) => (!s.open && s.at.length > 2
 
 const lineOf = (p: P, heading: number, w: Reach): [P, P] => { const at = (d: number): P => [p[0] + d * Math.cos(heading), p[1] + d * Math.sin(heading)]; return [at(w.from), at(w.to)]; };
 /** What a sleeper takes up, for the next one that looks for room. */
-export const bodyShape = (p: P, heading: number, w: Reach = SITS): Shape => ({ at: lineOf(p, heading, w), open: true, r: w.round });
+export const bodyShape = (p: P, heading: number, w: Reach = SITS): BodyShape => ({ at: lineOf(p, heading, w), open: true, r: w.round, ...(w === SITS ? {} : { least: { at: lineOf(p, heading, SITS), open: true, r: SITS.round } }) });
 
 /** Whether there is room for it there, facing so: `w` is what it takes up beside things; beside another body it is itself, asleep. */
-export function roomFor(p: P, heading: number, around: Around, w: Reach = SITS_DOWN): boolean {
-  const [a, b] = lineOf(p, heading, w), [c, d] = lineOf(p, heading, SITS);
+export function roomFor(p: P, heading: number, around: Around, w: Reach = SITS_DOWN, asleep: Reach = SITS, close = false): boolean {
+  const own = close ? SITS : asleep, [a, b] = lineOf(p, heading, w), [c, d] = lineOf(p, heading, own);
   if (around.within && !around.within.some((f) => inside(a, f) && inside(b, f) && toEdge(a, b, f) >= w.round)) return false;
-  return ![...around.ways, ...around.solid].some((s) => touches(a, b, w.round, s)) && !around.bodies?.some((s) => touches(c, d, SITS.round, s));
+  return ![...around.ways, ...around.solid].some((s) => touches(a, b, w.round, s)) && !around.bodies?.some((s) => touches(c, d, own.round, close && s.least || s));
 }
 
 /** Eight ways to face, the nearest to how it stands first. */
 const TURNS = [0, 1, -1, 2, -2, 3, -3, 4].map((k) => k * Math.PI / 4);
-/** How it faces to sit down where it stands; null: it has no room, whichever way. First come the ways in which it touches nothing even as it sits down. */
-export function facesFor(p: P, heading: number, around: Around): number | null {
+/** How it faces to sit down where it stands; null: it has no room, whichever way. First come the ways in which it touches nothing even as it sits down, last those
+ *  in which its feet come close to another sleeper's; never to a wall or a thing. */
+export function facesFor(p: P, heading: number, around: Around, room: Room = MIDDLE): number | null {
   if (around.ways.some((s) => touches(p, p, .1, s))) return null;
-  for (const w of [SITS_DOWN, SITS]) for (const by of TURNS) if (roomFor(p, heading + by, around, w)) return heading + by;
+  for (const [w, close] of [[room.down, false], [room.asleep, false], [room.asleep, true]] as const) for (const by of TURNS) if (roomFor(p, heading + by, around, w, room.asleep, close)) return heading + by;
   return null;
 }
 
@@ -55,6 +63,8 @@ export function sleepsOf(words: readonly WindDown[] | undefined): { from: number
 
 /** How long it is drawn getting up as it wakes, µs: GroundSit_Exit's own time (clip-library.ts). Whoever slept less has not sat down. */
 const UP_US = 1_700_000, DOWN_US = 1_200_000;
+/** #11275: how long it is drawn sitting down on the ground, µs: GroundSit_Enter's own time (clip-library.ts). */
+const SITS_US = 2_000_000;
 /** How it turns for its sleeps: to where there is room as it sits down, and as it stands up back to how the world has it then (takes.ts `Turn`). `heading`: how the world has it at a time. */
 export function turnsFor(rests: readonly Rest[], heading: (t: number) => number): { at: number; from: number; to: number }[] {
   return rests.flatMap((r) => { const h = heading(r.from), f = r.faces; if (!r.sits || f === undefined || f === h) return [];
@@ -64,6 +74,31 @@ export function turnsFor(rests: readonly Rest[], heading: (t: number) => number)
 export function restAt(rests: readonly Rest[] | undefined, t: number): 'sleep' | 'get-up' | null {
   const r = rests?.filter((x) => x.sits && x.from <= t).at(-1); if (!r) return null;
   return t < r.to ? 'sleep' : t < r.to + UP_US && r.to - r.from >= DOWN_US ? 'get-up' : null;
+}
+
+/** #11275: how a body has itself on the ground, from when on, in time order: its own posture (the state `posture` of its entry) while it is in no
+ *  slot, by the activity it is drawn with; null: it stands. */
+export type OnGround = { at: number; as: string | null };
+/** The postures every world has, by the activity each is drawn with (#11290: it lies there too; it kneels: kneels.ts). */
+const COMMON: Readonly<Record<string, string>> = { sit: 'sit-ground', lie: 'lie-ground', kneel: KNEELS };
+/** That posture in the words of a body's record: one that every world has, or one that a definition has drawn itself: its posture then has the
+ *  name of a movement that goes on in a loop, of its own (`kind`: the body's) or, by the full name, of any other. Null: it stands, or nobody has said how it looks. */
+export function groundPosture(slot: number | null, posture: unknown, kind = ''): string | null {
+  if (slot !== null || typeof posture !== 'string') return null;
+  const own = ownActivity(posture) ?? ownActivity(`${kind}/${posture}`); if (own && ownDrawing(own)!.loop) return own;
+  const word = commonMove(posture); return word !== null && Object.hasOwn(COMMON, word) ? COMMON[word] : null;
+}
+/** The postures that have a drawing of the way down into them and of the way up again; the others are gone into and left as they are drawn. */
+const WAYS: Readonly<Record<string, readonly [down: string, up: string]>> = { 'sit-ground': ['get-down', 'get-up'], 'lie-ground': ['lay-down', 'lay-up'] };
+/** Whether it is down on the ground then, on its way there or up from it: how one wakes there is told by that, else by `restAt`. */
+export const downThere = (activity: string) => Object.entries(WAYS).some(([as, ways]) => as === activity || ways.includes(activity));
+/** How it is on the ground at world time `t`; for as long as it takes, that it sits or lies down there or gets up from it. */
+export function groundAt(on: readonly OnGround[] | undefined, t: number): string | null {
+  let k = (on?.length ?? 0) - 1; while (k >= 0 && on![k].at > t) k--;
+  if (k < 0) return null;
+  const now = on![k], was = on![k - 1], down = WAYS[now.as ?? ''], up = WAYS[was?.as ?? ''];
+  if (down) return was && !up && t < now.at + SITS_US ? down[0] : now.as;
+  return up && now.at - was.at >= DOWN_US && t < now.at + UP_US ? up[1] : now.as;
 }
 
 /** The kinds nobody sleeps on, by the words of their names. */

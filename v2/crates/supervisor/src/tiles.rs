@@ -520,9 +520,10 @@ impl Deploy<'_> {
         let ask = Step::asked(into, name, &to_hex(build));
         let r = self.rehearse_turn(&of, build, &ask, under, probe)?;
         note(format!(
-            "rehearsed on a scratch copy, its log's records replayed: {} intents fed, {} named ends{}",
+            "rehearsed on a scratch copy, its log's records replayed: {} intents fed, {} named ends{}{}",
             r.fed,
             r.ended,
+            r.still_going(),
             r.peak
                 .map_or_else(String::new, |p| format!(", {} of memory at most", mb(p)))
         ));

@@ -11,25 +11,35 @@
     "light": { "n": 2, "from": "soul", "most": 1, "audience": { "rule": "everyone" } }
   },
   "points": {
-    "dark_stand": { "role": "stand", "at_mm": [0, 0, -550] },
-    "light_stand": { "role": "stand", "at_mm": [0, 0, 550], "yaw_mdeg": 180000 },
+    "dark_stand": { "role": "stand", "at_mm": [-500, 0, -580] },
+    "light_stand": { "role": "stand", "at_mm": [500, 0, 580] },
     "board": { "role": "contact", "at_mm": [0, 760, 0] }
   },
-  "geometry": { "bounds_mm": [700, 760, 700] },
+  "slots": {
+    "dark_seat": { "admits": "body", "posture": "sit", "most": 1, "at_mm": [0, 450, -580], "stand": "dark_stand" },
+    "light_seat": { "admits": "body", "posture": "sit", "most": 1, "at_mm": [0, 450, 580], "yaw_mdeg": 180000, "stand": "light_stand" }
+  },
+  "geometry": { "bounds_mm": [700, 760, 1440], "solids_mm": [[0, 0, 350, 350, 0, 0, 760], [0, -580, 140, 140, 0, 0, 450], [0, 580, 140, 140, 0, 0, 450]] },
   "forms": {
     "play_dark": {
       "who": "anyone",
       "starts": "act",
-      "needs": [{ "need": "unlinked", "link": "dark" }],
-      "steps": [{ "step": "walk_to", "point": "dark_stand" }],
-      "effects": [{ "change": "link", "link": "dark", "from": "actor", "event": "took_dark" }]
+      "needs": [{ "need": "unlinked", "link": "dark" }, { "need": "slot_free", "slot": "dark_seat" }, { "need": "unlinked", "link": "light", "end": "actor", "says": "you_play_light" }],
+      "steps": [{ "step": "walk_to", "point": "dark_seat" }, { "step": "sit", "slot": "dark_seat" }],
+      "effects": [
+        { "change": "link", "link": "dark", "from": "actor", "event": "took_dark" },
+        { "change": "reparent", "what": "actor", "into": "dark_seat", "event": "sat_down" }
+      ]
     },
     "play_light": {
       "who": "anyone",
       "starts": "act",
-      "needs": [{ "need": "unlinked", "link": "light" }],
-      "steps": [{ "step": "walk_to", "point": "light_stand" }],
-      "effects": [{ "change": "link", "link": "light", "from": "actor", "event": "took_light" }]
+      "needs": [{ "need": "unlinked", "link": "light" }, { "need": "slot_free", "slot": "light_seat" }, { "need": "unlinked", "link": "dark", "end": "actor", "says": "you_play_dark" }],
+      "steps": [{ "step": "walk_to", "point": "light_seat" }, { "step": "sit", "slot": "light_seat" }],
+      "effects": [
+        { "change": "link", "link": "light", "from": "actor", "event": "took_light" },
+        { "change": "reparent", "what": "actor", "into": "light_seat", "event": "sat_down" }
+      ]
     },
     "begin": {
       "who": "anyone",
@@ -69,20 +79,20 @@
       "who": { "link": "dark" },
       "starts": "act",
       "needs": [],
-      "steps": [],
+      "steps": [{ "step": "rise" }],
       "effects": [
         { "change": "unlink", "link": "dark", "from": "actor", "event": "left_dark" },
-        { "change": "set", "field": "phase", "to": "waiting", "event": "waiting_for_players" }
+        { "change": "reparent", "what": "actor", "into": "here", "event": "stood_up" }
       ]
     },
     "leave_light": {
       "who": { "link": "light" },
       "starts": "act",
       "needs": [],
-      "steps": [],
+      "steps": [{ "step": "rise" }],
       "effects": [
         { "change": "unlink", "link": "light", "from": "actor", "event": "left_light" },
-        { "change": "set", "field": "phase", "to": "waiting", "event": "waiting_for_players" }
+        { "change": "reparent", "what": "actor", "into": "here", "event": "stood_up" }
       ]
     },
     "pack_up": {
@@ -97,9 +107,18 @@
       ]
     }
   },
+  "reactions": {
+    "everybody_left": {
+      "when": { "on": "unlinked", "links": ["dark", "light"] },
+      "do": [
+        { "change": "set", "field": "phase", "to": "waiting", "event": "new_game" },
+        { "change": "set", "field": "turn", "to": "dark", "event": "new_game" }
+      ]
+    }
+  },
   "roles": {
-    "dark": { "need": "required", "open": true, "turn": { "field": "turn", "is": "dark" }, "places": { "in": "here", "within_mm": 1500 } },
-    "light": { "need": "required", "open": true, "turn": { "field": "turn", "is": "light" }, "places": { "in": "here", "within_mm": 1500 } }
+    "dark": { "need": "required", "open": true, "turn": { "field": "turn", "is": "dark" }, "places": { "in": "this", "slots": ["dark_seat"], "posture": "sit" } },
+    "light": { "need": "required", "open": true, "turn": { "field": "turn", "is": "light" }, "places": { "in": "this", "slots": ["light_seat"], "posture": "sit" } }
   },
   "motion": { "how": "two_hands" },
   "loose": { "ever": true },
@@ -170,12 +189,12 @@
         { "kind": "cyl", "at": [-28, 747, 196], "r": 20, "h": 10, "tint": "light_piece", "segments": 10 },
         { "kind": "cyl", "at": [84, 747, 196], "r": 20, "h": 10, "tint": "light_piece", "segments": 10 },
         { "kind": "cyl", "at": [196, 747, 196], "r": 20, "h": 10, "tint": "light_piece", "segments": 10 },
-        { "kind": "cyl", "at": [0, 430, -200], "r": 140, "h": 40, "tint": "seat", "segments": 12 },
-        { "kind": "cyl", "at": [0, 210, -200], "r": 30, "h": 400, "tint": "leg", "segments": 8 },
-        { "kind": "cyl", "at": [0, 10, -200], "r": 110, "h": 20, "tint": "leg", "segments": 12 },
-        { "kind": "cyl", "at": [0, 430, 200], "r": 140, "h": 40, "tint": "seat", "segments": 12 },
-        { "kind": "cyl", "at": [0, 210, 200], "r": 30, "h": 400, "tint": "leg", "segments": 8 },
-        { "kind": "cyl", "at": [0, 10, 200], "r": 110, "h": 20, "tint": "leg", "segments": 12 }
+        { "kind": "cyl", "at": [0, 430, -580], "r": 140, "h": 40, "tint": "seat", "segments": 12 },
+        { "kind": "cyl", "at": [0, 210, -580], "r": 30, "h": 400, "tint": "leg", "segments": 8 },
+        { "kind": "cyl", "at": [0, 10, -580], "r": 110, "h": 20, "tint": "leg", "segments": 12 },
+        { "kind": "cyl", "at": [0, 430, 580], "r": 140, "h": 40, "tint": "seat", "segments": 12 },
+        { "kind": "cyl", "at": [0, 210, 580], "r": 30, "h": 400, "tint": "leg", "segments": 8 },
+        { "kind": "cyl", "at": [0, 10, 580], "r": 110, "h": 20, "tint": "leg", "segments": 12 }
       ],
       "palette": { "wood": "#6b4528", "leg": "#4a2f1c", "light_square": "#e9dfc4", "dark_square": "#7a2f22", "dark_piece": "#231d1a", "light_piece": "#f6f0de", "seat": "#7d8f6a" },
       "tags": ["checkers", "game", "table", "furniture"]
@@ -186,6 +205,8 @@
     "already_playing": "A game is already being played.",
     "not_playing": "No game is being played: begin one first.",
     "not_your_turn": "It is the other side's turn.",
+    "you_play_dark": "You play dark here: leave that side first.",
+    "you_play_light": "You play light here: leave that side first.",
     "games": "games",
     "checkers": "checkers",
     "draughts": "draughts"

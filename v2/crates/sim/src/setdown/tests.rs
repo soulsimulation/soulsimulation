@@ -1063,6 +1063,57 @@ fn a_wider_holder_sets_a_weight_down_on_its_own_ground() {
     }
 }
 
+/// #11261: the boxes of a thing laid along a line on the open ground lie in the ground's frame, wherever the thing's own
+/// place is, as after a move of it. A weight set down `here` keeps clear of them there, and goes where it would go
+/// without them when only a reading from the thing's own place would have them in its way.
+#[test]
+fn i11261_a_moved_hedge_is_met_where_its_boxes_stand() {
+    use crate::ground::scene::{F_LINE, F_LINE_WIDTH, F_SOLIDS};
+    // Open ground west of the test world's square (ground frame, µm), by its entry.
+    let spot = Vec3::new(-39_000_000, 0, 30_000_000);
+    let far = 6_000_000;
+    // Where the weight goes with no hedge, one whose box stands at `at` (its own place `own`) or both.
+    let put = |hedge: Option<(Vec3, Vec3)>| {
+        let mut e = built();
+        let holder = e.on_ground(spot);
+        if let Some((at, own)) = hedge {
+            let int = |v: i64| match u64::try_from(v) {
+                Ok(v) => Value::Uint(v),
+                Err(_) => Value::Nint(v.unsigned_abs() - 1),
+            };
+            let list = |v: &[i64]| Value::Array(v.iter().map(|n| int(*n)).collect());
+            let (x, z) = (at.x / 1000, at.z / 1000);
+            let fields = BTreeMap::from([
+                (
+                    F_LINE,
+                    Value::Array(vec![list(&[x - 100, z]), list(&[x + 100, z])]),
+                ),
+                (F_LINE_WIDTH, int(200)),
+                (
+                    F_SOLIDS,
+                    Value::Array(vec![list(&[x, z, 100, 100, 0, 0, 1200])]),
+                ),
+            ]);
+            let (kind, g) = (e.names[1].clone(), e.ground);
+            e.create_with(kind, g, own, g, fields);
+        }
+        let w = e.weight_for(holder);
+        let (sd, _) = e
+            .plan(holder, What::Held(w), Word::Here, None, Facing::AsItWas)
+            .unwrap_or_else(|r| panic!("{}: {}", r.name, r.detail));
+        sd.chosen.pose.position
+    };
+    let bare = put(None);
+    let off = |p: Vec3, dx: i64| Vec3::new(p.x + dx, 0, p.z);
+    let zero = Vec3::ZERO;
+    let met = put(Some((bare, zero)));
+    assert_ne!(met, bare, "a hedge that never moved is kept clear of");
+    let moved = put(Some((bare, Vec3::new(far, 0, 0))));
+    assert_eq!(moved, met, "a moved one is kept clear of where it stands");
+    let apart = put(Some((off(bare, -far), Vec3::new(far, 0, 0))));
+    assert_eq!(apart, bare, "and nowhere else");
+}
+
 /// #6320's 1 mm: the planner's clearance and the map step's cut agree. The map step cuts each class's ground round a
 /// box by the class's radius, [`crate::ground::CUT_ROOM`] (61 mm) and the grid's rounding; a clearance of the radius
 /// and [`crate::ground::MARGIN`] (60 mm), strictly compared, kept points between them that the cut leaves off the
@@ -2222,6 +2273,7 @@ fn a_place_is_not_taken_where_the_thing_would_rest_in_a_box_under_its_footprint(
 
 mod beside;
 mod choice;
+mod hold;
 mod sized;
 mod stated;
 

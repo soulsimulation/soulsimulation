@@ -5,6 +5,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExter
 import {ImportCredits} from './ImportCredits.tsx';
 import { createPortal } from 'react-dom';
 import type { ViewportInsets, WorldViewerHandle, WorldViewerState } from './WorldViewer.ts';
+import { EDGE_OVERLAYS, edgeInsets } from './viewer-insets.ts';
 import { requestBroadcast } from './follow-soul-request.ts';
 import { arrivalMark } from './arrival-marks.ts';
 import { earlyArrival } from './early-arrival.ts';
@@ -21,8 +22,12 @@ import { TouchHints } from './touch/hints.tsx';
 import { v2History } from './v2-engine/history.ts';
 import { TICK_US } from './v2-engine/takes.ts';
 import { landingNow, linkOpening, momentTick } from './v2-engine/moment-link.ts';
+import { NOT_YET_SAID, awaitedMoment } from './v2-engine/not-yet.ts';
 import { TimePanel, fetchTimePanel } from './time-panel-part.tsx';
-import { LINK_NOTES, linkPlace, linkTimeVerdict, sayLinkNote } from './place-link.ts';
+import { quietly } from './quietly.ts';
+import { session } from './browser-storage.ts';
+import { loadScenes, scenesPiece } from './scenes-load.ts';
+import { LINK_NOTES, endLinkNote, linkPlace, linkTimeVerdict, sayLinkNote } from './place-link.ts';
 // X3: read at module load: Shell rewrites the landing fragment to its tab (#watch) before the scene is ready.
 const landingMoment = typeof location === 'undefined' ? null : momentTick(location.hash);
 /** A world time later than this (2001) is a real date: a world made on the page counts from its own beginning. */
@@ -35,9 +40,8 @@ export function useViewerInsets(root: RefObject<HTMLDivElement | null>, visible:
   useLayoutEffect(() => {
     const frame = root.current, viewport = frame?.querySelector('.world-viewport');
     if (!frame || !viewport) return;
-    const overlays = [...frame.querySelectorAll<HTMLElement>('.human-panel, .world-hud, .viewer-camera, .viewer-history, .dialogue-dock')];
+    const overlays = [...frame.querySelectorAll<HTMLElement>(EDGE_OVERLAYS)];
     const measure = () => {
-      const v = viewport.getBoundingClientRect();
       const origin = frame.getBoundingClientRect().top;
       const hud = frame.querySelector<HTMLElement>('.world-hud');
       if (hud) {
@@ -49,22 +53,7 @@ export function useViewerInsets(root: RefObject<HTMLDivElement | null>, visible:
         const bottom = `${Math.ceil(camera.getBoundingClientRect().bottom - origin)}px`;
         if (frame.style.getPropertyValue('--app-camera-bottom') !== bottom) frame.style.setProperty('--app-camera-bottom', bottom);
       }
-      const next: ViewportInsets = {};
-      const phone = matchMedia('(max-width: 700px)').matches;
-      if (!frame.classList.contains('has-advanced')) for (const el of overlays) {
-        if (el.hidden || (el.matches('.human-panel') && !visible) || el.dataset.inset === 'none' || (el.matches('.viewer-history') && el.closest('.world-hud'))) continue;
-        const p = el.getBoundingClientRect();
-        if (!p.width || !p.height || p.right <= v.left || p.left >= v.right || p.bottom <= v.top || p.top >= v.bottom) continue;
-        // DLG2: the dialogue dock is a left column (desktop) or bottom sheet (phone); keep Souls out from under it.
-        const edge = el.matches('.human-panel, .dialogue-dock') ? phone ? 'bottom' : el.matches('.dialogue-dock') ? 'left' : 'right'
-          : el.matches('.viewer-history') ? 'bottom'
-          : 'top';
-        const covered = edge === 'bottom' ? v.bottom - Math.max(v.top, p.top)
-          : edge === 'right' ? v.right - Math.max(v.left, p.left)
-          : edge === 'left' ? Math.min(v.right, p.right) - v.left
-          : Math.min(v.bottom, p.bottom) - v.top;
-        next[edge] = Math.max(next[edge] ?? 0, Math.ceil(covered));
-      }
+      const next = frame.classList.contains('has-advanced') ? {} : edgeInsets(viewport, overlays, visible, matchMedia('(max-width: 700px)').matches);
       setInsets(old => JSON.stringify(old) === JSON.stringify(next) ? old : next);
     };
     const observer = new ResizeObserver(measure);
@@ -74,6 +63,10 @@ export function useViewerInsets(root: RefObject<HTMLDivElement | null>, visible:
   }, [root, visible, layout]);
   return insets;
 }
+/** #8120: how long the page says that only what is near is drawn. */
+const NEAR_NOTE_MS = 6_000;
+/** Said once a visit: true the first time it is asked in this tab. */
+const firstNote = () => { try { const kept = session(); if (kept?.getItem('souls-near-note')) return false; kept?.setItem('souls-near-note', '1'); } catch { /* no storage: once a page */ } return true; };
 
 /** VF2 (Gene): one "your camera" (drag orbits, right-drag pans, scroll zooms to the pointer, WASD/QE/RF keys;
  * WorldRtsCamera), and a split camera control beside Live: current state / one-click switching, modes and help. */
@@ -137,6 +130,13 @@ export function ViewerFrame({ handle, state, dt, navigationOpen, onNavigationCha
   useEffect(() => {
     if (!landing) return;
     if (seeked && state?.presentation === 'history') { setLanding(false); return; }
+    // #12168: a moment that is not there yet comes by itself: the world opens meanwhile and says so until then
+    const coming = seeked ? awaitedMoment() : null;
+    if (coming) {
+      setLanding(false); sayLinkNote(NOT_YET_SAID);
+      void coming.then((shown) => { endLinkNote(NOT_YET_SAID); if (shown === false) sayLinkNote(LINK_NOTES.noHistory); });
+      return;
+    }
     const id = setTimeout(() => { if (seeked) sayLinkNote(LINK_NOTES.noHistory); setLanding(false); }, seeked ? 2000 : 60_000);
     return () => clearTimeout(id);
   }, [landing, seeked, state?.presentation]);
@@ -212,6 +212,9 @@ export function ViewerFrame({ handle, state, dt, navigationOpen, onNavigationCha
     : state!.presentation === 'history' ? 'Earlier' : 'Live';
   // #892: a glide to a Soul (flyToSoul) is Follow on its way, not your camera (no "Free" flash between two Souls)
   const kind = state?.cameraMode === 'follow' || state?.flyingTo ? 'follow' : state?.cameraMode === 'manual' ? 'yours' : 'broadcast';
+  // #10946: Broadcast's scenes as channels, once the world is drawn and nothing is before it; loaded in a quiet moment
+  const scenesDue = kind === 'broadcast' && !arriving && !arrivalShown && !!handle, [scenes, setScenes] = useState(scenesPiece);
+  useEffect(() => { if (!scenesDue || scenes) return; let here = true; const off = quietly(() => { void loadScenes().then((m) => { if (here && m) setScenes(m); }); }); return () => { here = false; off(); }; }, [scenesDue, !scenes]); // eslint-disable-line
   // Touch gestures on phones/tablets, read when the help is shown (the window may have been resized since).
   const touch = navigationOpen && (() => { try { return matchMedia('(pointer: coarse)').matches || matchMedia('(max-width: 700px)').matches; } catch { return false; } })();
   const close = () => { onNavigationChange(false); setCameraNote(''); document.querySelector<HTMLElement>('.camera-menu .navbar-menu-trigger')?.focus(); };
@@ -235,7 +238,7 @@ export function ViewerFrame({ handle, state, dt, navigationOpen, onNavigationCha
     const key = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.preventDefault(); close(); } };
     addEventListener('keydown', key); return () => removeEventListener('keydown', key);
   }, [navigationOpen, handle, onNavigationChange]);
-  const toBroadcast = () => { setCameraNote(''); requestBroadcast(); handle?.setCameraMode('broadcast'); };
+  const toBroadcast = () => { setCameraNote(''); scenesPiece()?.channels.automatic(); requestBroadcast(); handle?.setCameraMode('broadcast'); };
   const yourCamera = () => { setCameraNote(''); if (handle?.setManualNavigation) handle.setManualNavigation('orbit'); else handle?.setCameraMode('manual'); };
   // VF3 (Gene): the status and the camera chip live in the top bar (Shell's slots); nothing sits at the bottom of the screen.
   // Gene (24 Nov): the top bar holds ONE time control, the pill ("● Live", or "● Earlier · <clock of the moment shown>").
@@ -265,6 +268,9 @@ export function ViewerFrame({ handle, state, dt, navigationOpen, onNavigationCha
   // #7958: the arrival's last hops as the page's own marks (sim:catching-up, sim:live): the time to Live the release's
   // look waits for, split by tools/speed/time-to-live.mjs
   useEffect(() => { if (pillText === 'Catching up') arrivalMark('catching-up'); else if (pillText === 'Live' && connected) arrivalMark('live'); }, [pillText, connected]);
+  // #8120: what is missing is said, once a visit, for NEAR_NOTE_MS
+  const nearOnly = !arriving && !!state?.nearOnly, [nearNote, setNearNote] = useState(false);
+  useEffect(() => { if (!nearOnly || !firstNote()) return; setNearNote(true); const t = setTimeout(() => setNearNote(false), NEAR_NOTE_MS); return () => clearTimeout(t); }, [nearOnly]);
   // #8082: while the stream notice shows, it is the row's one message and the pill shows nothing
   const line = statusMessages(pillText, settledReason, lost);
   const pillClass = arriving || state?.loading ? 'loading' : lost || settledReason || !current || !connected ? 'warn' : catchingUp ? 'loading' : recorded ? 'recorded' : 'ok';
@@ -283,7 +289,7 @@ export function ViewerFrame({ handle, state, dt, navigationOpen, onNavigationCha
         {settledReason && GRAPHICS_LOST.test(settledReason) && <button type="button" className="graphics-reload" data-graphics-reload onClick={() => location.reload()}>Graphics were reset · Reload</button>}
       </div>
       {/* #6333: the art note hangs under the pill, out of the row, so its coming and going moves nothing in the top bar */}
-      {!arriving&&!!state?.assetDownloads?.pending&&<span className="asset-download-note" role="status" title="Actual asset downloads; the world stays usable while art arrives.">Art loading · {state.assetDownloads.loaded}/{state.assetDownloads.total}</span>}
+      {!arriving&&!!state?.assetDownloads?.pending&&<span className="asset-download-note" role="status" title="Actual asset downloads; the world stays usable while art arrives.">Art {state.assetDownloads.loaded}/{state.assetDownloads.total}</span>}
     </div>;
   // #893: phones get the camera menu as a bottom sheet; Follow appears when a Soul is selected.
   const phoneSheet = coarse || (() => { try { return matchMedia('(max-width: 700px)').matches; } catch { return false; } })();
@@ -315,16 +321,18 @@ export function ViewerFrame({ handle, state, dt, navigationOpen, onNavigationCha
       : followCue === 'follow'
       ? coarse ? <>Following <b>{followName ?? 'a Soul'}</b> · swipe for the next Soul · tap the ground to take over</> : <>Following <b>{followName ?? 'a Soul'}</b> · drag to look around, scroll to zoom · press <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> to look around freely</>
       : <>Your camera · <b>Return to Broadcast</b> is top left</>}</div>}
+    {nearNote && !followCue && <div className="viewer-follow-hint" role="status" data-near-only>Distant details are left out on this phone.</div>}
+    {scenesDue && scenes && <scenes.SceneLine phone={phoneSheet} />}
     {navigationOpen && <div className="camera-help-scrim" onPointerDown={e => { if (e.target === e.currentTarget) close(); }}>
       <div className="camera-help" role="dialog" aria-modal="true" aria-labelledby="camera-help-title" tabIndex={-1} ref={help}>
         <button type="button" className="camera-help-close" aria-label="Close" title="Close (Esc)" onClick={close}><span aria-hidden="true">×</span></button>
         <h2 id="camera-help-title">Camera</h2>
         <p><b>Broadcast</b> directs itself, cutting between Souls and whatever is happening. Any drag, scroll or move key gives you the camera; <b>the camera button</b> (top left, beside Live) returns it.</p>
-        {touch ? <><h3>Touch</h3>
+        {touch ? <><h3>Touch</h3><ul className="camera-keys"><li><span>Swipe sideways in Broadcast</span><span>the next scene</span></li></ul>
           <ul className="camera-keys"><li><span>Thumb, lower left</span><span>walk (hold still first to keep walking)</span></li><li><span>One finger</span><span>look around in place</span></li><li><span>Pinch</span><span>glide toward or away</span></li><li><span>Two fingers up · down</span><span>rise · lower</span></li><li><span>Double-tap</span><span>go there, or into the building</span></li><li><span>Tap a Soul or its name plate</span><span>follow it</span></li><li><span>Swipe sideways while following</span><span>the next Soul</span></li><li><span>Tap the ground while following</span><span>your camera, there</span></li></ul></> : <><h3>Mouse</h3>
           <ul className="camera-keys"><li><span>Drag</span><span>turn around what you press</span></li><li><span>Right-drag</span><span>look around in place</span></li><li><span>Scroll</span><span>zoom toward the pointer</span></li><li><span>Double-click</span><span>go there, or into the building</span></li><li><span>Click a name plate</span><span>meet that Soul</span></li></ul>
           <h3>Keyboard</h3>
-          <ul className="camera-keys"><li><span><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd></span><span>forward · back · sideways, staying level</span></li><li><span>← → · ↑ ↓</span><span>turn · look up and down</span></li><li><span><kbd>Q</kbd><kbd>E</kbd></span><span>lower · raise</span></li><li><span><kbd>R</kbd><kbd>F</kbd></span><span>raise · lower, too</span></li><li><span><kbd>Shift</kbd></span><span>faster</span></li><li><span><kbd>Alt</kbd></span><span>slow precision movement</span></li></ul></>}
+          <ul className="camera-keys"><li><span><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd></span><span>forward · back · sideways, staying level</span></li><li><span>← → in Broadcast</span><span>the scene before · the next scene</span></li><li><span>← → · ↑ ↓</span><span>turn · look up and down</span></li><li><span><kbd>Q</kbd><kbd>E</kbd></span><span>lower · raise</span></li><li><span><kbd>R</kbd><kbd>F</kbd></span><span>raise · lower, too</span></li><li><span><kbd>Shift</kbd></span><span>faster</span></li><li><span><kbd>Alt</kbd></span><span>slow precision movement</span></li></ul></>}
         <p className="camera-help-follow"><b>Follow</b> a Soul from its card{touch ? ' (or tap it)' : ''}: the camera stays on it. Drag orbits around it, scroll zooms{touch ? ', pinch zooms' : ''}. {touch ? 'Tap the ground or choose Free to stop following' : 'Right-drag, a navigation key, or Free stops following'}, right where you are.</p>
         <div className="camera-help-actions">
           <button type="button" disabled={kind === 'broadcast' || !handle} onClick={() => { toBroadcast(); close(); }}>Back to broadcast</button>

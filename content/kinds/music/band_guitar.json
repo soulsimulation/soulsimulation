@@ -1,0 +1,29 @@
+{
+  "format": "souls-entry/1",
+  "kind": "eden:band_guitar",
+  "owner": "thing",
+  "state": {
+    "guitars": { "n": 28, "type": "int", "unit": "count", "default": 1, "min": 0, "max": 1, "audience": { "rule": "everyone" } }
+  },
+  "points": { "neck": { "role": "grip", "at_mm": [0, 800, 0] } },
+  "geometry": { "bounds_mm": [400, 1100, 100] },
+  "forms": {},
+  "motion": { "how": "one_hand" },
+  "loose": { "ever": true },
+  "looks": {
+    "model": "look:band_guitar",
+    "shape": {
+      "round": 0,
+      "shapes": [
+        {"collide": false, "kind": "cyl", "at": [0, 90, 0], "r": 190, "h": 90, "pitch": 90000, "color": "#c08a4a", "role": "body"},
+        {"collide": false, "kind": "cyl", "at": [0, 330, 0], "r": 145, "h": 90, "pitch": 90000, "color": "#c08a4a", "role": "body"},
+        {"collide": false, "kind": "cyl", "at": [0, 170, 47], "r": 50, "h": 10, "pitch": 90000, "color": "#1a1a1a"},
+        {"collide": false, "kind": "box", "at": [0, 710, 0], "size": [55, 480, 30], "color": "#5a3a22"},
+        {"collide": false, "kind": "box", "at": [0, 990, 0], "size": [85, 160, 30], "color": "#2a1d14"}
+      ],
+      "tags": ["music", "guitar"]
+    }
+  },
+  "text": { "card": "The band's guitar: a player takes it from beside the stand and gives it back.", "instrument": "instrument", "bands_guitar": "band's guitar" },
+  "card": { "text": "card", "category": "instrument", "synonyms": ["bands_guitar"] }
+}

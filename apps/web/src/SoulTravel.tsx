@@ -10,10 +10,12 @@ import './SoulTravel.css';
 type Visitors={available?:boolean;open:boolean;visitors:{soulId:string;name:string;home:string}[]};
 type SiteWorld={slug:string;name:string};
 
+/** How long a read may take. One that is never answered would hold a connection each 15 s, and the list for good. */
+const ANSWER_MS=5_000;
 let worldsOnce:Promise<SiteWorld[]>|null=null;
 /** The site's worlds (the launcher's list); [] where there is none. */
 export function siteWorlds():Promise<SiteWorld[]>{
- worldsOnce??=fetch(`${BASE}/__sim/worlds.json`,{cache:'no-store'}).then(r=>r.ok&&r.headers.get('content-type')?.includes('json')?r.json():null).then((d:{worlds?:{slug?:unknown;name?:unknown}[]}|null)=>(d?.worlds??[]).flatMap(w=>typeof w.slug==='string'&&typeof w.name==='string'?[{slug:w.slug,name:w.name}]:[])).catch(()=>{worldsOnce=null;return [];});
+ worldsOnce??=fetch(`${BASE}/__sim/worlds.json`,{cache:'no-store',signal:AbortSignal.timeout(ANSWER_MS)}).then(r=>r.ok&&r.headers.get('content-type')?.includes('json')?r.json():null).then((d:{worlds?:{slug?:unknown;name?:unknown}[]}|null)=>(d?.worlds??[]).flatMap(w=>typeof w.slug==='string'&&typeof w.name==='string'?[{slug:w.slug,name:w.name}]:[])).catch(()=>{worldsOnce=null;return [];});
  return worldsOnce;
 }
 const nameOf=(worlds:SiteWorld[],slug:string)=>worlds.find(w=>w.slug===slug)?.name??slug;
@@ -26,7 +28,7 @@ let visitorsNow:Visitors|null=null,visitorsTimer:ReturnType<typeof setInterval>|
 const stopVisitors=()=>{clearInterval(visitorsTimer);visitorsTimer=undefined;};
 function readVisitors(){
  if(pageHidden())return;  // PERF-EDEN: a hidden page does not poll
- void fetch(apiPath('/v1/world/visitors'),{cache:'no-store'}).then(r=>r.status===404?NO_TRAVEL:r.ok?r.json():null).then((d:Visitors|null)=>{
+ void fetch(apiPath('/v1/world/visitors'),{cache:'no-store',signal:AbortSignal.timeout(ANSWER_MS)}).then(r=>r.status===404?NO_TRAVEL:r.ok?r.json():null).then((d:Visitors|null)=>{
   if(!d||!Array.isArray(d.visitors))return;visitorsNow=d;if(d.available===false)stopVisitors();for(const f of visitorSubs)f(d);}).catch(()=>{});
 }
 function useVisitors():Visitors|null{

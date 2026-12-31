@@ -430,6 +430,7 @@ fn same_ground_form_walk_keeps_the_planned_doorway_links() {
             ring: None,
             aim: None,
             taken: None,
+            around: None,
         },
     };
     let line = FormQuestion {
@@ -471,6 +472,8 @@ fn same_ground_form_walk_keeps_the_planned_doorway_links() {
         swing_sets: Default::default(),
         sit_walks: BTreeMap::new(),
         goals: BTreeSet::new(),
+        over: BTreeSet::new(),
+        by_place: BTreeMap::new(),
         walk_moves: BTreeMap::new(),
         planning: &planning,
         makes: &makes,
@@ -586,6 +589,7 @@ fn form_answers_reject_old_generation_map_and_cancelled_order() {
         ring: None,
         aim: None,
         taken: None,
+        around: None,
     };
     planning.ask(key, body, question(Vec3::ZERO), &map);
     let old = FormAnswer {
@@ -670,6 +674,7 @@ fn i10418_a_way_lost_to_many_maps_is_waited_for() {
         ring: None,
         aim: None,
         taken: None,
+        around: None,
     };
     let most = WAY_LOST_MOST;
     let maps: Vec<_> = (0..2 * most + 2)
@@ -747,6 +752,7 @@ fn s8_a_form_walk_question_is_sent_once_while_it_is_out() {
         ring: None,
         aim: None,
         taken: None,
+        around: None,
     };
     let mut planning = Planning::default();
     let mut out = BTreeMap::new();
@@ -820,6 +826,7 @@ fn s8_an_answered_form_walk_question_is_not_sent_again_before_its_form_reads_it(
         ring: None,
         aim: None,
         taken: None,
+        around: None,
     };
     let mut planning = Planning::default();
     let (mut out, mut answers, mut sent) = (BTreeMap::new(), BTreeMap::new(), 0);
@@ -989,6 +996,8 @@ fn c34_a_named_area_resolves_onto_its_rooms_floor_not_by_nearness() {
         swing_sets: Default::default(),
         sit_walks: BTreeMap::new(),
         goals: BTreeSet::new(),
+        over: BTreeSet::new(),
+        by_place: BTreeMap::new(),
         walk_moves: BTreeMap::new(),
         planning: &planning,
         makes: &makes,
@@ -1106,6 +1115,8 @@ fn a_point_on_a_drawn_things_outline_is_not_fitted_again() {
         swing_sets: Default::default(),
         sit_walks: BTreeMap::new(),
         goals: BTreeSet::new(),
+        over: BTreeSet::new(),
+        by_place: BTreeMap::new(),
         walk_moves: BTreeMap::new(),
         planning: &planning,
         makes: &makes,
@@ -1175,6 +1186,8 @@ fn a_point_upstairs_is_on_the_upper_floor() {
         approaches: Default::default(),
         swing_sets: Default::default(),
         goals: BTreeSet::new(),
+        over: BTreeSet::new(),
+        by_place: BTreeMap::new(),
         walk_moves: BTreeMap::new(),
         sit_walks: BTreeMap::new(),
         planning: &planning,
@@ -1377,6 +1390,8 @@ fn a_walk_to_a_world_drawn_things_point_is_laid_on_its_outline() {
         approaches: Default::default(),
         swing_sets: Default::default(),
         goals: BTreeSet::new(),
+        over: BTreeSet::new(),
+        by_place: BTreeMap::new(),
         walk_moves: BTreeMap::new(),
         planning: &planning,
         makes: &makes,
@@ -1848,6 +1863,8 @@ fn a_thing_directly_above_or_below_is_out_of_reach() {
         approaches: Default::default(),
         swing_sets: Default::default(),
         goals: BTreeSet::new(),
+        over: BTreeSet::new(),
+        by_place: BTreeMap::new(),
         walk_moves: BTreeMap::new(),
         planning: &planning,
         makes: &makes,
@@ -2011,6 +2028,8 @@ fn i8300_an_outer_door_swings_through_a_soul_on_either_floor_and_none_a_storey_u
             approaches: Default::default(),
             swing_sets: Default::default(),
             goals: BTreeSet::new(),
+            over: BTreeSet::new(),
+            by_place: BTreeMap::new(),
             walk_moves: BTreeMap::new(),
             planning: &planning,
             makes: &makes,
@@ -2110,6 +2129,8 @@ fn i8354_the_place_clear_of_a_walled_doors_swing_has_room_and_is_reached() {
         approaches: Default::default(),
         swing_sets: BTreeMap::from([(opener, (door, vec![(6, replica::encode::Value::Uint(1))]))]),
         goals: BTreeSet::new(),
+        over: BTreeSet::new(),
+        by_place: BTreeMap::new(),
         walk_moves: BTreeMap::new(),
         planning: &planning,
         makes: &makes,
@@ -2247,6 +2268,8 @@ fn i8563_a_reach_through_the_root_never_goes_through_a_shut_wall() {
         approaches: Default::default(),
         swing_sets: BTreeMap::new(),
         goals: BTreeSet::new(),
+        over: BTreeSet::new(),
+        by_place: BTreeMap::new(),
         walk_moves: BTreeMap::new(),
         planning: &planning,
         makes: &makes,
@@ -2349,6 +2372,8 @@ fn i8563_a_door_at_the_root_with_its_point_in_its_doorway_is_approached_clear_of
         approaches: Default::default(),
         swing_sets: BTreeMap::from([(opener, (door, open.clone()))]),
         goals: BTreeSet::new(),
+        over: BTreeSet::new(),
+        by_place: BTreeMap::new(),
         walk_moves: BTreeMap::new(),
         planning: &planning,
         makes: &makes,
@@ -2464,6 +2489,8 @@ fn an_aimed_move_names_a_visible_thing_and_never_a_hidden_one() {
             swing_sets: Default::default(),
             sit_walks: BTreeMap::new(),
             goals: BTreeSet::new(),
+            over: BTreeSet::new(),
+            by_place: BTreeMap::new(),
             walk_moves: BTreeMap::new(),
             planning: &planning,
             makes: &makes,
@@ -2593,6 +2620,8 @@ fn e13_a_seated_body_reaches_from_its_seat_wherever_the_thing_is() {
         approaches: Default::default(),
         swing_sets: Default::default(),
         goals: BTreeSet::new(),
+        over: BTreeSet::new(),
+        by_place: BTreeMap::new(),
         walk_moves: BTreeMap::new(),
         planning: &planning,
         makes: &makes,
@@ -2748,6 +2777,8 @@ fn e21_reach_to_a_seated_body_is_from_its_seat() {
         approaches: Default::default(),
         swing_sets: Default::default(),
         goals: BTreeSet::new(),
+        over: BTreeSet::new(),
+        by_place: BTreeMap::new(),
         walk_moves: BTreeMap::new(),
         planning: &planning,
         makes: &makes,
@@ -3171,7 +3202,7 @@ fn a_here_selector_ranks_the_same_from_the_cells_as_from_every_node() {
 }
 
 /// The entries under `content/kinds`, by kind, as the world reads them, and as texts for the import.
-fn content_kinds() -> (Json, Vec<(String, String)>) {
+pub(super) fn content_kinds() -> (Json, Vec<(String, String)>) {
     fn walk(dir: &std::path::Path, out: &mut Vec<(String, Json)>) {
         let mut paths: Vec<_> = std::fs::read_dir(dir)
             .unwrap()
@@ -4231,6 +4262,8 @@ fn i8187_on_ground_at(raise_mm: i64) {
             approaches: Default::default(),
             swing_sets: Default::default(),
             goals: BTreeSet::new(),
+            over: BTreeSet::new(),
+            by_place: BTreeMap::new(),
             walk_moves: BTreeMap::new(),
             planning: &planning,
             makes: &makes,
@@ -4581,8 +4614,8 @@ fn i10067_what_to_look_for_first_is_told_beside_the_words_that_name_a_kind() {
             "put_back",
             "book",
             false,
-            format!("no eden:book in hand or within 20 m; {take}"),
-            near,
+            "no eden:book in hand; next: take one first".into(),
+            hold,
         ),
         (
             "kitchen/kettle",
@@ -4645,24 +4678,24 @@ fn i10067_what_to_look_for_first_is_told_beside_the_words_that_name_a_kind() {
             "add_fuel",
             "log",
             true,
-            format!("no eden:firewood_log {other}"),
-            None,
+            "no eden:firewood_log in hand; next: take one first".into(),
+            hold,
         ),
         (
             "signage/postbox",
             "post",
             "letter",
             true,
-            format!("no eden:letter {other}"),
-            None,
+            "no eden:letter in hand; next: take one first".into(),
+            hold,
         ),
         (
             "garden/compost_bin",
             "fill",
             "waste",
             true,
-            format!("no eden:weed_bundle {other}"),
-            None,
+            "no eden:weed_bundle in hand; next: take one first".into(),
+            hold,
         ),
         (
             "garden/planter",
@@ -4677,8 +4710,8 @@ fn i10067_what_to_look_for_first_is_told_beside_the_words_that_name_a_kind() {
             "draw",
             "into",
             true,
-            format!("no eden:pitcher {other}"),
-            None,
+            "no eden:pitcher in hand; next: take one first".into(),
+            hold,
         ),
         (
             "storage/chest",
@@ -5647,6 +5680,8 @@ fn i9048_a_can_on_a_box_on_a_turned_ride_is_read_where_the_run_has_it() {
             swing_sets: Default::default(),
             sit_walks: BTreeMap::new(),
             goals: BTreeSet::new(),
+            over: BTreeSet::new(),
+            by_place: BTreeMap::new(),
             walk_moves: BTreeMap::new(),
             planning: &planning,
             makes: &makes,
@@ -5706,7 +5741,7 @@ fn i9048_a_held_things_place_is_its_riders_plus_its_offset() {
         let here = Here::of(&tree, &kinds, now);
         let h = tree.handle(can).unwrap();
         assert!(
-            here.near(can_at).any(|(c, p)| *c == h && *p == can_at),
+            here.near(can_at).any(|(c, p, _)| *c == h && *p == can_at),
             "the here index places the can where it is at {now} µs"
         );
     }
@@ -6277,7 +6312,7 @@ fn a_thing_the_world_moves_is_found_where_its_walk_has_it() {
         if now % (50 * M) == 0 {
             let here = Here::of(&tree, &kinds, now);
             let h = tree.handle(thing).unwrap();
-            assert!(here.near(want).any(|(n, p)| *n == h && *p == want));
+            assert!(here.near(want).any(|(n, p, _)| *n == h && *p == want));
         }
         far = far.max((on.x - at.x).abs() + (on.z - at.z).abs());
     }
@@ -6341,11 +6376,119 @@ fn a_thing_the_world_moves_upstairs_is_found_where_its_walk_has_it() {
         if now % (50 * M) == 0 {
             let here = Here::of(&tree, &kinds, now);
             let h = of(&tree, room);
-            assert!(here.near(want).any(|(n, p)| *n == h && same(*p, want)));
+            assert!(here.near(want).any(|(n, p, _)| *n == h && same(*p, want)));
         }
         far = far.max((want.x - still.x).abs() + (want.z - still.z).abs());
     }
     assert!(far > M, "it goes somewhere: {far}");
+}
+
+/// #11528: whoever sleeps in the way is named and not to be asked; one kept from the asker is "somebody".
+#[test]
+fn i11528_who_sleeps_in_the_way_is_not_to_be_asked() {
+    let id = |n| Id::new(replica::ids::Scope([7; 16]), n).unwrap();
+    let show = replica::world_model::show;
+    let next = "asleep in the way, with no room beside; next: walk by another way, or send this again later";
+    let (a, b) = (id(5), id(6));
+    assert_eq!(slept(&[Some(a)]), format!("{} lies {next}", show(a)));
+    let two = format!("{} and {} lie {next}", show(a), show(b));
+    assert_eq!(slept(&[Some(a), Some(b)]), two);
+    assert_eq!(slept(&[None]), format!("somebody lies {next}"));
+}
+
+/// #11276: a vehicle steered to a thing is asked to a place beside it: short of a road's nearest point and not of where
+/// the road's node stands (its parent's origin), and of a pier's end and not only of its middle; over a lake or a pier
+/// already, to the middle; as near as that already, to where it is.
+#[test]
+fn i11276_a_steer_to_a_thing_goes_beside_it_as_wide_as_it_is() {
+    use replica::rules::json::{Value as Json, parse};
+    let mut facts = parse(&testworld::generate(1, 0).unwrap().text).unwrap();
+    let Json::Obj(top) = &mut facts else {
+        panic!("facts")
+    };
+    let drawn = |id: &str, shape: &str| {
+        (
+            id.to_owned(),
+            [0, 0],
+            format!(r#""worldShape": true, "shape": {{{shape}}}"#),
+        )
+    };
+    let boat = |id: &str, at: [i64; 2]| (id.to_owned(), at, r#""solids": []"#.to_owned());
+    let things = [
+        drawn(
+            "road",
+            r#""path": [[-40000, -40000], [-20000, -40000]], "width": 2000"#,
+        ),
+        drawn(
+            "lake",
+            r#""area": [[100000, 100000], [200000, 100000], [200000, 200000], [100000, 200000]]"#,
+        ),
+        ("pier".to_owned(), [30_000, 0], r#""solids": []"#.to_owned()),
+        boat("boat-by-the-road", [-30_000, -30_000]),
+        boat("boat-at-the-road", [-30_000, -39_000]),
+        boat("boat-off-the-pier", [60_000, 0]),
+        boat("boat-over-the-pier", [36_000, 0]),
+        boat("boat-on-the-lake", [110_000, 150_000]),
+    ];
+    let kind_of = |id: &str| id.split('-').next().unwrap().to_owned();
+    for (k, v) in top.iter_mut() {
+        match (k.as_str(), v) {
+            ("kinds", Json::Arr(a)) => {
+                for (name, form) in [
+                    ("road", "line"),
+                    ("lake", "area"),
+                    ("pier", "point"),
+                    ("boat", "point"),
+                ] {
+                    let hash =
+                        replica::ids::sha256(format!("souls/testworld/core-{name}@1").as_bytes());
+                    let hash = replica::encode::to_hex(&hash);
+                    let kind = format!(
+                        r#"{{"ref": "core-{name}@1", "hash": "{hash}", "name": "core:{name}", "form": "{form}",
+                        "layer": "solid", "door": false, "mesh": false, "slots": 0}}"#
+                    );
+                    a.push(parse(&kind).unwrap());
+                }
+            }
+            ("things", Json::Arr(a)) => {
+                for (id, [x, z], more) in &things {
+                    let kind = kind_of(id);
+                    let thing = format!(
+                        r#"{{"id": "{id}", "def": "core-{kind}@1", "ref": "core-{kind}@1", "parent": null,
+                        "pose": [{x}, 0, {z}, 0], "world": [{x}, 0, {z}, 0], "scale_ppm": 1000000, "name": "{id}", {more}}}"#
+                    );
+                    a.push(parse(&thing).unwrap());
+                }
+            }
+            _ => {}
+        }
+    }
+    let imported = import_eden::load(&facts.to_json()).expect("the imported world");
+    let tree = &imported.tree;
+    let key = |id: &str| {
+        let n = tree.node(tree.handle(imported.nodes[id]).unwrap()).unwrap();
+        entry_of(&n).to_owned()
+    };
+    let bounds = |b: &str| parse(&format!(r#"{{"geometry": {{"bounds_mm": {b}}}}}"#)).unwrap();
+    let entry = bounds("[1400, 1000, 3200]");
+    let kinds = Json::Obj(vec![
+        (key("pier"), bounds("[3000, 1000, 20000]")),
+        (key("boat-by-the-road"), entry.clone()),
+    ]);
+    let goes = |boat: &str, to: &str| {
+        let (boat, to) = (imported.nodes[boat], imported.nodes[to]);
+        let asked = steer_point(tree, &kinds, (boat, &entry), (to, None), 0).expect("a place");
+        let replica::encode::Value::Array(at) = &asked[&1] else {
+            panic!("a point")
+        };
+        [0, 1].map(|k| int_of(&at[k]).unwrap() / 1_000)
+    };
+    // Half the boat's 3.2 m and a metre: 2.6 m.
+    assert_eq!(goes("boat-by-the-road", "road"), [-30_000, -37_400]);
+    assert_eq!(goes("boat-at-the-road", "road"), [-30_000, -39_000]);
+    assert_eq!(goes("boat-off-the-pier", "pier"), [42_600, 0]);
+    assert_eq!(goes("boat-over-the-pier", "pier"), [32_600, 0]);
+    assert_eq!(goes("boat-on-the-lake", "lake"), [147_400, 150_000]);
 }
 
 /// #10423: a walk ended with nobody in its way who could step aside names a next step, whoever or whatever stopped it.
@@ -6374,4 +6517,552 @@ fn i10423_a_walk_stopped_by_no_walker_says_what_to_do_next() {
             "{words}"
         );
     }
+}
+
+/// #11452: over every kind and form of the library, each place of the asked thing by its full id binds the same steps
+/// and effects as by its name, and a form takes another thing's place only when it selects its places elsewhere.
+#[test]
+fn i11452_every_place_of_every_kind_is_the_same_by_its_full_id() {
+    use skills::form_runner::{Arg, Args, args_in, bind_effects_args, bind_with};
+    let id = |n| Id::new(replica::ids::Scope([7; 16]), n).unwrap();
+    let (node, thing) = (id(5), id(6));
+    let content = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds");
+    let mut files = Vec::new();
+    for family in std::fs::read_dir(content).unwrap() {
+        let family = family.unwrap().path();
+        if family.is_dir() {
+            files.extend(
+                (std::fs::read_dir(family).unwrap())
+                    .map(|f| f.unwrap().path())
+                    .filter(|f| f.extension().is_some_and(|e| e == "json")),
+            );
+        }
+    }
+    files.sort();
+    let (mut own, mut elsewhere) = (0, Vec::new());
+    for file in &files {
+        let entry = replica::rules::json::parse(&std::fs::read_to_string(file).unwrap()).unwrap();
+        let kind = entry.get("kind").and_then(Json::str).unwrap_or_default();
+        let slots = entry.get("slots").and_then(Json::obj).unwrap_or(&[]);
+        for (form, f) in entry.get("forms").and_then(Json::obj).unwrap_or(&[]) {
+            let takes = f.get("takes").and_then(Json::obj).unwrap_or(&[]);
+            for (key, take) in takes {
+                if take.get("type").and_then(Json::str) != Some("slot") {
+                    continue;
+                }
+                if !takes_its_own(take) {
+                    let place = take.get("select").and_then(|s| s.get("in"));
+                    let place = place.and_then(Json::str).unwrap_or("nowhere");
+                    elsewhere.push(format!("{kind} {form} {key} in {place}"));
+                    continue;
+                }
+                own += 1;
+                for (n, (name, _)) in (1..).zip(slots) {
+                    let mut things: BTreeMap<String, Id> = takes
+                        .iter()
+                        .filter(|(_, t)| t.get("type").and_then(Json::str) == Some("thing"))
+                        .map(|(k, _)| (k.clone(), thing))
+                        .collect();
+                    let number = BTreeMap::from([(key.clone(), n)]);
+                    let short: Args = args_in(&entry, &things, &number).unwrap();
+                    things.insert(key.clone(), node);
+                    let given = args_in(&entry, &things, &number).unwrap();
+                    assert_eq!(given[key], Arg::Slot(node, n));
+                    let mut full = given.clone();
+                    by_own_name(&entry, form, node, &mut full);
+                    let case = format!("{kind} {form} {key}={name}");
+                    assert_eq!(full, short, "{case}");
+                    assert_eq!(
+                        bind_with(&entry, form, &full),
+                        bind_with(&entry, form, &short),
+                        "{case}: its steps"
+                    );
+                    assert_eq!(
+                        bind_effects_args(&entry, form, &full),
+                        bind_effects_args(&entry, form, &short),
+                        "{case}: its effects"
+                    );
+                    // Another thing's place stays another thing's.
+                    let mut other = given.clone();
+                    by_own_name(&entry, form, thing, &mut other);
+                    assert_eq!(other, given, "{case}: asked of another thing");
+                }
+            }
+        }
+    }
+    println!("{own} arguments take the thing's own places; elsewhere: {elsewhere:#?}");
+    assert!(own > 80, "{own}");
+    let looks = |e: &String| e.ends_with(" in parent") || e.ends_with(" in here");
+    assert!(elsewhere.iter().all(looks), "{elsewhere:#?}");
+}
+
+/// #11715: how far a Soul is from what stands on another floor is measured with both in the zone's one frame, however
+/// far from the origin its building stands and however it is turned. The synthetic world's building (60 m west, turned
+/// 33°), its hall, the yard's beam on the open ground, and the ring read as content's motorboat on a course of its own:
+/// from inside to a thing and to a Soul outside, from outside to a thing inside, from a floor to one of another
+/// building, from upstairs to the ground, and from a rider under way to the shore and back. Before, the Soul was read
+/// on its own floor and the thing in the zone, so the building's place was added to every distance.
+#[test]
+fn i11715_a_reach_between_two_floors_is_measured_in_one_frame() {
+    use replica::effects::{Actor, Body, Cause, ChangeRec, Effect, Envelope, Rest};
+    use replica::encode::{Value, encode};
+    use replica::schedule::course::{Course, Shape, Station};
+    let generated = testworld::generate(1, 0).expect("the synthetic world");
+    let imported = import_eden::load(&generated.text).expect("the imported world");
+    let nodes = imported.nodes;
+    let (ground, boat) = (nodes["ground"], nodes["ring"]);
+    let header = import_eden::header(nodes["world"], &imported.rules).unwrap();
+    let mut tree = imported.tree;
+    let placed = |tree: &Tree, id: Id| {
+        tree.node(tree.handle(id).unwrap())
+            .unwrap()
+            .place()
+            .unwrap()
+    };
+    // The boat goes 20 m south at 5 m/s from world time 0, and stays there.
+    let home = placed(&tree, boat).position;
+    let there = Vec3::new(home.x, home.y, home.z - 20_000_000);
+    let still = |at| Station { at, dwell: 0 };
+    let course = Course {
+        stations: vec![still(home), still(there)],
+        shape: Shape::Once,
+        speed: 5_000_000,
+        t0: 0,
+        within: 20_000_000,
+        going: Default::default(),
+    };
+    let effect = Effect {
+        envelope: Envelope {
+            sequence: tree.to_state().next,
+            at: 0,
+            cause: Cause::World,
+            actor: Actor::World,
+            audience: replica::world_model::Audience::Everyone,
+            node: boat,
+        },
+        body: Body::Changes(vec![ChangeRec {
+            change: replica::effects::Change::Set {
+                node: boat,
+                field: replica::schedule::F_COURSE,
+                to: course.to_value(),
+                by: None,
+            },
+            rest: Rest::new(),
+        }]),
+        events: None,
+        rest: Rest::new(),
+    };
+    let part = encode(&Value::Map(BTreeMap::from([
+        (1, Value::Bytes(header.hash().to_bytes())),
+        (2, Value::Array(vec![effect.to_value()])),
+    ])))
+    .unwrap();
+    tree.apply(&header, &replica::effects::Part::read(&part).unwrap())
+        .expect("the boat's course laid");
+    let motorboat = content_entry("vehicles/motorboat");
+    let slots = motorboat.get("slots").unwrap().obj().unwrap();
+    let helm = slots.iter().position(|(k, _)| k == "helm").unwrap();
+    let helm_at = sim::reach::um(slots[helm].1.get("at_mm")).unwrap();
+    let kinds = Json::Obj(vec![(
+        plain(tree.node(tree.handle(boat).unwrap()).unwrap().kind()).to_owned(),
+        motorboat.clone(),
+    )]);
+    // Where a point of a building's frame is in the world, by its place alone.
+    let from = |id: Id, p: Vec3| {
+        let at = placed(&tree, id);
+        at.position.plus(at.orientation.rotate(p).unwrap()).unwrap()
+    };
+    let (building, hall, beam) = (nodes["building"], nodes["hall"], nodes["yard-beam-1"]);
+    let (r0, r1) = (nodes["building/r0a"], nodes["building/r1a"]);
+    let hall_room = nodes["hall/hall"];
+    let room = |id: Id| placed(&tree, id).position;
+    let beside = |id: Id| room(id).plus(Vec3::new(0, 0, 3_000_000)).unwrap();
+    let out = Vec3::new((testworld::BUILDING_LENGTH / 2 + 1_500) * 1000, 0, 0);
+    // Each one's place in the world, worked out here.
+    let (in_r0, in_r1) = (from(building, beside(r0)), from(building, beside(r1)));
+    let outside = from(building, out);
+    let rider = there.plus(helm_at).unwrap();
+    let (the_beam, the_hall) = (room(beam), from(hall, room(hall_room)));
+    let (the_r0, at_r0, at_r1) = (from(building, room(r0)), beside(r0), beside(r1));
+    let mut town =
+        Town::new(tree, ground, Doors::new(header, imported.rules, 0)).expect("the town");
+    let id = |n: u64| Id::new(Scope([0xcf; 16]), n).unwrap();
+    let standing = |n: u64, floor: Id, at: Vec3| {
+        let frame = Frame {
+            node: floor,
+            slot: None,
+        };
+        (
+            id(n),
+            town.surfaces[&floor]
+                .place(id(n), frame, at, Quat::IDENTITY)
+                .unwrap(),
+        )
+    };
+    let seated = Moved {
+        height_mm: Build::STANDARD.height_mm,
+        id: id(4),
+        pose: replica::pose::Pose {
+            frame: Frame {
+                node: boat,
+                slot: Some(1 + helm as u64),
+            },
+            position: Vec3::ZERO,
+            orientation: Quat::IDENTITY,
+            support: replica::pose::Support::Slot,
+        },
+        linear: Vec3::ZERO,
+        piece: 0,
+        tri: 0,
+    };
+    let bodies = BTreeMap::from([
+        standing(1, nodes["building/floor-0"], at_r0),
+        standing(2, nodes["building/floor-1"], at_r1),
+        standing(3, ground, outside),
+        (id(4), seated),
+    ]);
+    let split = town.split(1);
+    let toward = BTreeMap::new();
+    let planning = RefCell::new(Planning::default());
+    let makes = RefCell::new(Makes::default());
+    let sight = Sight {
+        bodies: Arc::new(bodies.clone()),
+        carrying: Arc::new(BTreeSet::new()),
+        tree: split.shared.tree,
+        split: Some(RefCell::new(split)),
+        builds: Arc::new(bodies.keys().map(|b| (*b, Build::STANDARD)).collect()),
+        kind: Name::new("souls:body").unwrap(),
+        kinds: &kinds,
+        closed: closed_of(&kinds),
+        toward: &toward,
+        asked: RefCell::new(BTreeMap::new()),
+        context: BTreeMap::new(),
+        walks: BTreeMap::new(),
+        sit_walks: BTreeMap::new(),
+        approaches: Default::default(),
+        swing_sets: Default::default(),
+        goals: BTreeSet::new(),
+        over: BTreeSet::new(),
+        by_place: BTreeMap::new(),
+        walk_moves: BTreeMap::new(),
+        planning: &planning,
+        makes: &makes,
+        near: BTreeMap::new(),
+        marks: BTreeMap::new(),
+        now: 60_000_000,
+        map: Arc::new(Versions::default()),
+    };
+    let p = Name::new("p").unwrap();
+    let mut wrong = Vec::new();
+    for (what, body, target, a, b) in [
+        ("inside to a thing outside", 1, beam, in_r0, the_beam),
+        ("inside to a Soul outside", 1, id(3), in_r0, outside),
+        ("a Soul outside to one inside", 3, id(1), outside, in_r0),
+        ("outside to a room inside", 3, r0, outside, the_r0),
+        (
+            "a floor to another building's",
+            1,
+            hall_room,
+            in_r0,
+            the_hall,
+        ),
+        ("upstairs to a thing outside", 2, beam, in_r1, the_beam),
+        (
+            "a rider under way to a thing ashore",
+            4,
+            beam,
+            rider,
+            the_beam,
+        ),
+        (
+            "a rider under way to a Soul ashore",
+            4,
+            id(3),
+            rider,
+            outside,
+        ),
+        (
+            "a Soul ashore to a rider under way",
+            3,
+            id(4),
+            outside,
+            rider,
+        ),
+        ("the open ground alone", 3, beam, outside, the_beam),
+    ] {
+        let reach = sim::slots::standing_reach(Build::STANDARD);
+        let true_way = with_height(
+            flat([a.x, a.z], [b.x, b.z]),
+            off_height(a.y, reach, b.y, b.y),
+        );
+        let got = sight
+            .distance(id(body), &Effector::Aim, None, target, &p)
+            .expect("measured");
+        println!("#11715 {what}: {got} µm, truly {true_way}");
+        if (got - true_way).abs() > 10_000 {
+            wrong.push((what, got, true_way));
+        }
+    }
+    assert!(wrong.is_empty(), "measured wrong: {wrong:?}");
+}
+
+/// #11715 (review): with every distance true, a hand still does not go through a wall. In the synthetic world's building
+/// (60 m from the origin, turned 33°) one stands inside by the front wall, 1.9 m along it from the door. A bell on the
+/// open ground 0.15 m past the wall's outer face, and a Soul there, are 0.67 m away: an aim is told so, a hand, a foot
+/// and a body are not within reach, and the true distance is kept for the words. Through the doorway a bell and a Soul
+/// as near are reached. From the ground it is the same the other way.
+#[test]
+fn i11715_a_touch_goes_to_another_floor_only_through_a_doorway() {
+    use replica::effects::{Actor, Body, Cause, Change, ChangeRec, Effect, Envelope, Rest};
+    use replica::encode::{Value, encode};
+    use replica::pose::{Pose, Support};
+    use replica::world_model::Audience;
+    let generated = testworld::generate(1, 0).expect("the synthetic world");
+    let imported = import_eden::load(&generated.text).expect("the imported world");
+    let nodes = imported.nodes;
+    let (ground, floor) = (nodes["ground"], nodes["building/floor-0"]);
+    let door = nodes["door-building-front"];
+    let header = import_eden::header(nodes["world"], &imported.rules).unwrap();
+    let mut tree = imported.tree;
+    let kind = tree
+        .node(tree.handle(nodes["yard-beam-1"]).unwrap())
+        .unwrap()
+        .kind()
+        .clone();
+    // In the door's frame the room is behind it, +z, and its wall is 0.2 m thick.
+    let (inside, past) = (420_000, -250_000);
+    let into = |tree: &Tree, x: i64, z: i64, to: Id| {
+        crate::swing::into_frame(tree, door, Vec3::new(x, 0, z), to).unwrap()
+    };
+    let id = |n: u64| Id::new(Scope([0xce; 16]), n).unwrap();
+    let pose = |node: Id, position: Vec3| Pose {
+        frame: Frame { node, slot: None },
+        position,
+        orientation: Quat::IDENTITY,
+        support: Support::Surface {
+            surface: node,
+            height: 0,
+        },
+    };
+    let (wall, way) = (1_900_000, 0);
+    let next = tree.to_state().next;
+    let bells: Vec<Value> = [(11, wall), (12, way)]
+        .into_iter()
+        .enumerate()
+        .map(|(k, (n, x))| {
+            let at = into(&tree, x, past, ground);
+            Effect {
+                envelope: Envelope {
+                    sequence: next + k as u64,
+                    at: 0,
+                    cause: Cause::World,
+                    actor: Actor::World,
+                    audience: Audience::Everyone,
+                    node: ground,
+                },
+                body: Body::Changes(vec![ChangeRec {
+                    change: Change::Create {
+                        node: id(n),
+                        kind: kind.clone(),
+                        pose: pose(ground, Vec3::new(at.x, 1_000_000, at.z)),
+                        audience: Audience::Everyone,
+                        fields: BTreeMap::new(),
+                    },
+                    rest: Rest::new(),
+                }]),
+                events: None,
+                rest: Rest::new(),
+            }
+            .to_value()
+        })
+        .collect();
+    let part = encode(&Value::Map(BTreeMap::from([
+        (1, Value::Bytes(header.hash().to_bytes())),
+        (2, Value::Array(bells)),
+    ])))
+    .unwrap();
+    tree.apply(&header, &replica::effects::Part::read(&part).unwrap())
+        .expect("the bells hung");
+    let standing = |n: u64, node: Id, x: i64, z: i64| {
+        let at = into(&tree, x, z, node);
+        let me = Moved {
+            height_mm: Build::STANDARD.height_mm,
+            id: id(n),
+            pose: pose(node, Vec3::new(at.x, 0, at.z)),
+            linear: Vec3::ZERO,
+            piece: 0,
+            tri: 0,
+        };
+        (id(n), me)
+    };
+    let bodies = BTreeMap::from([
+        standing(1, floor, wall, inside),
+        standing(2, floor, way, inside),
+        standing(3, ground, wall, past),
+        standing(4, ground, way, past),
+    ]);
+    let mut town =
+        Town::new(tree, ground, Doors::new(header, imported.rules, 0)).expect("the town");
+    let split = town.split(1);
+    let kinds = Json::Obj(Vec::new());
+    let toward = BTreeMap::new();
+    let planning = RefCell::new(Planning::default());
+    let makes = RefCell::new(Makes::default());
+    let sight = Sight {
+        bodies: Arc::new(bodies.clone()),
+        carrying: Arc::new(BTreeSet::new()),
+        tree: split.shared.tree,
+        split: Some(RefCell::new(split)),
+        builds: Arc::new(bodies.keys().map(|b| (*b, Build::STANDARD)).collect()),
+        kind: Name::new("souls:body").unwrap(),
+        kinds: &kinds,
+        closed: closed_of(&kinds),
+        toward: &toward,
+        asked: RefCell::new(BTreeMap::new()),
+        context: BTreeMap::new(),
+        walks: BTreeMap::new(),
+        sit_walks: BTreeMap::new(),
+        approaches: Default::default(),
+        swing_sets: Default::default(),
+        goals: BTreeSet::new(),
+        over: BTreeSet::new(),
+        by_place: BTreeMap::new(),
+        walk_moves: BTreeMap::new(),
+        planning: &planning,
+        makes: &makes,
+        near: BTreeMap::new(),
+        marks: BTreeMap::new(),
+        now: 0,
+        map: Arc::new(Versions::default()),
+    };
+    let p = Name::new("p").unwrap();
+    let truly = inside - past;
+    let mut wrong = Vec::new();
+    for (what, body, target, joined) in [
+        ("the bell past the wall", 1, 11, false),
+        ("the Soul past the wall", 1, 3, false),
+        ("from outside, the Soul past the wall", 3, 1, false),
+        ("the bell through the doorway", 2, 12, true),
+        ("the Soul through the doorway", 2, 4, true),
+        ("from outside, the Soul through the doorway", 4, 2, true),
+    ] {
+        let to = |e: &Effector| sight.distance(id(body), e, None, id(target), &p).unwrap();
+        let (aim, cut_off) = (to(&Effector::Aim), sight.cut_off(id(body), id(target), &p));
+        let touches = [&Effector::Held, &Effector::Body].map(to);
+        println!("#11715 {what}: an aim {aim} µm, touches {touches:?}, cut off {cut_off:?}");
+        let right = (aim - truly).abs() < 10_000
+            && touches.iter().all(|&d| match joined {
+                true => d == aim,
+                false => d > REACH_MOST,
+            })
+            && cut_off == (!joined).then_some(aim);
+        if !right {
+            wrong.push(what);
+        }
+    }
+    assert!(wrong.is_empty(), "wrong: {wrong:?}");
+}
+
+/// #11708: a table stands along the wall between two rooms of a building 60 m from the origin, turned 33°, and something
+/// covers its stand point. Whoever comes from the next room, near enough to it through the wall, goes round to the
+/// table's own room; one beside it there stays where it stands. The building's boxes are read in its floor's frame:
+/// read in the world's, the wall was nowhere near and the table was reached through it.
+#[test]
+fn i11708_a_table_in_the_next_room_is_not_reached_through_the_wall() {
+    let generated = testworld::generate(1, 0).expect("the synthetic world");
+    let imported = import_eden::load(&generated.text).expect("the imported world");
+    let (ground, floor) = (imported.nodes["ground"], imported.nodes["building/floor-0"]);
+    let header = import_eden::header(imported.nodes["world"], &imported.rules).unwrap();
+    let mut town =
+        Town::new(imported.tree, ground, Doors::new(header, imported.rules, 0)).expect("the town");
+    // The south room and the north room meet at z 0, in a wall 200 mm thick; the table is on its south side.
+    let wall = testworld::WALL * 1000 / 2;
+    let table = [
+        [-600_000, -wall - 300_000],
+        [600_000, -wall - 300_000],
+        [600_000, -wall],
+        [-600_000, -wall],
+    ];
+    let taken = sim::spots::Taken {
+        rested: false,
+        by: None,
+        contact: [0, -wall - 150_000],
+        outline: Some(table),
+        within: 800_000,
+        rests: Vec::new(),
+    };
+    let soul = |n: u64, z: i64| {
+        let frame = Frame {
+            node: floor,
+            slot: None,
+        };
+        town.surfaces[&floor]
+            .place(
+                Id::new(Scope([0xd1; 16]), n).unwrap(),
+                frame,
+                Vec3::new(300_000, 0, z),
+                Quat::IDENTITY,
+            )
+            .expect("a place in the room")
+    };
+    let (next_room, beside) = (soul(1, wall + 500_000), soul(2, -wall - 900_000));
+    assert!(
+        taken.reached_at(next_room.pose.position),
+        "near enough, but for the wall"
+    );
+    let mut split = town.split(1);
+    let Split {
+        shared,
+        scratches,
+        lines,
+        spent,
+    } = &mut split;
+    let view = shared
+        .view_for(
+            Build::STANDARD.size,
+            &mut scratches[0],
+            sim::walk::town::Lines::All(lines),
+            spent,
+        )
+        .expect("the town's view");
+    let stand = Vec3::new(0, 0, -wall - 750_000);
+    let to = |who: &Moved| view.stand_beyond(floor, stand, &taken, who);
+    let (from_next, from_beside) = (to(&next_room), to(&beside));
+    println!("#11708 from the next room: {from_next:?}; from beside it: {from_beside:?}");
+    let at = from_next.expect("a place in the table's room");
+    assert!(
+        at.z < -wall && taken.reached_at(at),
+        "in the table's own room, within reach: {at:?}"
+    );
+    assert_eq!(from_beside, Some(beside.pose.position), "it stays");
+}
+
+#[test]
+fn a_still_body_leaving_invalidates_an_outstanding_way_around_it() {
+    let node = Id::new(Scope([0xc9; 16]), 2).unwrap();
+    let walk = |around| FormQuery::Walk {
+        node,
+        at: Vec3::ZERO,
+        reach: skills::form_runner::SIT_REACH,
+        door: None,
+        ring: None,
+        aim: None,
+        taken: None,
+        around,
+    };
+    let by = Vec3::new(-1_000_000, 0, 0);
+    let outstanding = walk(Some(Box::new((by, 560_000))));
+    let initial = keep_around(None, (by, 560_000)).unwrap();
+    assert_eq!(
+        keep_around(Some(&outstanding), *initial),
+        Some(initial.clone())
+    );
+    assert_eq!(keep_around(Some(&outstanding), (by, 780_000)), None);
+    assert_eq!(keep_around(Some(&walk(None)), *initial), None);
+    assert!(same_question(&outstanding, &outstanding));
+    assert!(!same_question(&outstanding, &walk(None)));
+    assert!(!same_question(
+        &outstanding,
+        &walk(Some(Box::new((by, 780_000))))
+    ));
 }

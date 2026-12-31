@@ -30,7 +30,7 @@ import { RADIO_STATIONS, stationEvents, TUNE, type RadioEvent } from './radio-st
 import { makeSinger, micChain, type Singer } from './voice.ts';
 import { pickTune, tuneNotes, type Tune } from '../../../../packages/form-rules/src/looks.ts';
 import tunesDoc from '../../../../content/tunes/tunes.json' with { type: 'json' };
-import { ambienceAt, condition, danceAudible, danceHits, endsGain, entryPlayers, tableOf, tunesNow, distanceTo, emittersOf, exposureAt, falloff, isDanceTrack, Movement, notesToSound, QueuedNotes, treeIndex, treesOf, type DanceHit, type Emitter, type Published, type Sounder, type Resident, type SoundKind, type Source, type TreeIndex } from './sound-plan.ts';
+import { ambienceAt, condition, danceAudible, danceHits, endsGain, entryPlayers, scoredFor, tableOf, tunesNow, distanceTo, emittersOf, exposureAt, falloff, isDanceTrack, Movement, notesToSound, QueuedNotes, treeIndex, treesOf, type DanceHit, type Emitter, type Published, type Sounder, type Resident, type SoundKind, type Source, type TreeIndex } from './sound-plan.ts';
 import { nightOf } from './motion.ts';
 import { linkEnds } from './link-ends.ts';
 import { Strikes, StrikesThen, toldBy, type Struck } from './struck.ts';
@@ -41,6 +41,7 @@ import { audible, audioFocus } from '../audio-focus.ts';
 import { openPageSound } from './sound-start.ts';
 import { musicGesture, musicLevel, musicTap, musicLog, musicPlaying, musicState, musicTrackSeconds, nextPiece, syncMusic } from './music.ts';
 import type * as THREE from 'three';
+import { loadAlone } from '../quietly.ts';
 
 export { condition, distanceTo, falloff, emittersOf } from './sound-plan.ts';
 export type { SoundKind, SoundSpec } from './sound-plan.ts';
@@ -669,7 +670,7 @@ function step(host: Host) {
   audioNow = ctx?.currentTime ?? 0;
   // #8134: a body whose music the world publishes (a band's player) is heard by its entry's tune row; the scores found
   // by an old activity's name (piano, drums, flute, a singer's accompanist) hear only the others
-  const published = entryPlayers(linkEnds()), scored: Host = published.size ? { ...host, residents: () => (host.residents?.() ?? []).filter((r) => !r.body || !published.has(r.body)) } : host;
+  const all = host.residents?.() ?? [], own = scoredFor(all, entryPlayers(linkEnds())), scored: Host = own.length < all.length ? { ...host, residents: () => own } : host;
   if(ctx&&master&&typeof host.worldSeconds==='number')fluteAudio.update(ctx,master,host.worldSeconds,audioNow,scored.residents?.()??[],[x,y,z],settings.muted);
   playStruck(host, x, y, z);
   playDanceFloors(host, x, y, z);   // S04: muted, the music switch and automation are its own gate
@@ -710,7 +711,7 @@ function step(host: Host) {
   if (!ctx) return;
   if (!audible()) { applyMaster(); return; }
   if (ctx.state === 'suspended') void ctx.resume().catch(() => {});
-  if (!bedsLoading) { bedsLoading = true; void import('./ambient-beds.ts').then((mod) => { bedsMod = mod; if (ctx && master) beds = mod.createBeds(ctx, master); }, () => {}); }
+  if (!bedsLoading) { bedsLoading = true; void loadAlone(() => import('./ambient-beds.ts')).then((mod) => { bedsMod = mod; if (ctx && master) beds = mod.createBeds(ctx, master); }, () => {}); }
   const tb1 = performance.now();
   if (beds && bedTargets) beds.update(bedsOn ? bedTargets : bedsMod!.bedMix([], { x, z }, { exposure: 0, covered: true, music: false }), now);
   bedsMs += performance.now() - tb1; cost.bedsMs += bedsMs;

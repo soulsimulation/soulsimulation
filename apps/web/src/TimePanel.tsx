@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent, type RefObject } from 'react';
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type KeyboardEvent, type PointerEvent, type RefObject } from 'react';
 import type { WorldViewerHandle, WorldViewerState } from './WorldViewer.ts';
 import { momentAgo, momentClock, momentDay, zoneName } from './moment-clock.ts';
 import { barsOf, comeTo, marksOf, pressed, rangesFor, spanAt, stepped, upToNow, type Range, type Span } from './time-line.ts';
@@ -7,6 +7,8 @@ import { DAY_US } from './v2-engine/history-keys.ts';
 import { playSpeed, setPlaySpeed, v2History, v2HistoryBase } from './v2-engine/history.ts';
 import { TICK_US } from './v2-engine/takes.ts';
 import { momentLink } from './v2-engine/moment-link.ts';
+import { NOT_YET_SAID, awaitedMoment } from './v2-engine/not-yet.ts';
+import { ruleLine, subscribeWeatherRule, weatherRule } from './v2-engine/weather-rule.ts';
 import { MomentLinkButton } from './MomentLinkButton.tsx';
 
 const MIN = 60_000_000;
@@ -57,7 +59,11 @@ export function TimePanel({ handle, state, zone, dt, worldClock, was, nowUs, sty
       const come = () => comeTo(tick, latest.current.state?.shownTick ?? null, before, !!latest.current.state?.loading, slack());
       for (let i = 0; i < 20 && mine === asked.current && !come(); i++) await new Promise((ok) => setTimeout(ok, 50));
       if (mine !== asked.current) return;
-      if (!come()) setNote('That moment could not be loaded. Try another one.');
+      if (!come()) { // #12168: one that is not there yet comes by itself, or turns out not to be there
+        const coming = awaitedMoment(), gone = 'That moment could not be loaded. Try another one.';
+        setNote(coming ? NOT_YET_SAID : gone);
+        void coming?.then((shown) => { if (mine === asked.current) setNote(shown === false ? gone : ''); });
+      }
       setWanted(null);
     };
     if (wait) timer.current = setTimeout(() => void go(), wait); else void go();
@@ -113,6 +119,7 @@ export function TimePanel({ handle, state, zone, dt, worldClock, was, nowUs, sty
   const pause = async () => { if (shownTick == null || !handle) return; if (!recorded) await handle.seek(shownTick); handle.setPlaying(false); };
   const playing = !recorded || state?.playback === 'playing', off = !handle || shownTick === null, clock = history ? momentClock(at / 1000, zone) : worldClock?.split(' · ').slice(-1)[0] ?? '';
   const day = history ? momentDay(at / 1000, zone) : worldClock?.includes(' · ') ? worldClock.split(' · ')[0] : '', ago = live || !history ? '' : momentAgo(at / 1000, now / 1000);
+  const rule = ruleLine(useSyncExternalStore(subscribeWeatherRule, weatherRule, weatherRule), live ? null : at);
   const marks = marksOf(span, zone), end = upToNow(span, now), say = (t: number) => (marks.days ? momentDay(t / 1000, zone).replace(/^[^,]*, /, '') : momentClock(t / 1000, zone, undefined, false));
   const bars = busy && busy.range === range && busy.slot === (whole ? DAY_US : SLOT_US) ? barsOf(busy.rows, span, busy.slot) : [];
   return <div ref={panel} className="time-panel" role="dialog" aria-label="Time" data-time-panel={live ? 'live' : 'recorded'} style={style}>
@@ -121,6 +128,7 @@ export function TimePanel({ handle, state, zone, dt, worldClock, was, nowUs, sty
       {live ? <span className="time-panel-tag">Live</span> : <button type="button" className="time-panel-live" onClick={() => choose(null)}>Return to live</button>}
     </div>
     <span className="time-panel-day" role="status">{note || [day, ago, looking ? 'finding it…' : loading || wanted !== null ? 'loading…' : was && `shown ${was}`].filter(Boolean).join(' · ')}</span>
+    {rule && <span className="time-panel-day" data-weather-rule="">{rule}</span>}
     {history && <>
       <div ref={track} className="time-line" role="slider" tabIndex={0} aria-label="When: the world's past up to now" aria-valuemin={Math.round(span.from / 1e6)} aria-valuemax={Math.round(span.to / 1e6)} aria-valuenow={Math.round(Math.max(span.from, Math.min(span.to, at)) / 1e6)} aria-valuetext={live ? 'Live' : `${clock}, ${day}`}
         onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={() => { setDrag(null); foresee(null); }} onPointerLeave={() => setHover(null)} onKeyDown={keys}>

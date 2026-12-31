@@ -168,6 +168,57 @@ test('a creator\'s own low deck covers the grass under it; under a high one what
   assert.ok(high.every((p) => p.y + p.top <= 0.9), 'none of them through the boards');
 });
 
+// #11831: a building of a creator's own shapes has its floor as a plate cut to the plan; tufts grew through a shed's
+test('a creator\'s own floor cut to an outline covers the grass under it, turned and moved as it is drawn, and no more than its outline', () => {
+  const L = [[-3000, -2000], [3000, -2000], [3000, 0], [0, 0], [0, 2000], [-3000, 2000]];
+  const floor = (yaw: number) => new TextEncoder().encode(JSON.stringify({ format: 'souls-entry/1', kind: 'mine:shed', owner: 'thing',
+    geometry: { bounds_mm: [6000, 100, 4000], parts: [{ kind: 'extrude', at: [0, 0, 0], polygon: L, h: 100, round: 0, yaw, tint: 'wood' }], palette: { wood: '#a05a2c' } } }));
+  for (const [thing, plate] of [[0, 0], [30, 0], [30, 90]]) {
+    const inL = (p: Plant) => { const a = (thing + plate) * Math.PI / 180, dx = p.x - 38, dz = p.z - 17; return inPoly(dx * Math.cos(a) - dz * Math.sin(a), dx * Math.sin(a) + dz * Math.cos(a), L.map(([x, z]): [number, number] => [x / 1000, z / 1000])); };
+    const w = model(), all = plantsIn(w, 38, 17, 16, 16), open = all.filter(inL).length;
+    put(w, new CreatorKinds(), [ROOT, { id: 'kp', kind: 'souls:kind', parent: 'root', pos: [0, 0, 0], rot: still, slot: null, defines: 'mine:shed@aa', entry: floor(plate * 1000) },
+      { id: 'pp11.1', kind: 'mine:shed@aa', parent: 'root', pos: [38_000_000, 0, 17_000_000], rot: about(thing), slot: null }]);
+    const left = plantsIn(w, 38, 17, 16, 16);
+    assert.ok(open > 5, `${open} on open ground`);
+    assert.equal(left.filter(inL).length, 0, `turned ${thing}, plate ${plate}: through its floor`);
+    // the corner cut out of it is ground, and as green as before
+    const corner = (p: Plant) => { const a = (thing + plate) * Math.PI / 180, dx = p.x - 38, dz = p.z - 17, x = dx * Math.cos(a) - dz * Math.sin(a), z = dx * Math.sin(a) + dz * Math.cos(a); return x > 0 && x < 3 && z > 0 && z < 2; };
+    assert.ok(all.filter(corner).length > 5 && left.filter(corner).length >= all.filter(corner).length * 0.8, `turned ${thing}, plate ${plate}: ${left.filter(corner).length} of ${all.filter(corner).length} beside it`);
+  }
+});
+
+test('in the hole of a creator\'s flat ring the grass grows on, and none through the ring', () => {
+  const round = (r: number) => Array.from({ length: 24 }, (_, i) => [Math.round(r * Math.cos(i * Math.PI / 12)), Math.round(r * Math.sin(i * Math.PI / 12))]);
+  const ring = new TextEncoder().encode(JSON.stringify({ format: 'souls-entry/1', kind: 'mine:ring', owner: 'thing',
+    geometry: { bounds_mm: [8000, 80, 8000], parts: [{ kind: 'extrude', at: [0, 0, 0], polygon: round(4000), holes: [round(2500)], h: 80, round: 0, tint: 'wood' }], palette: { wood: '#a05a2c' } } }));
+  const w = model(), far = (p: Plant) => Math.hypot(p.x - 38, p.z - 17), open = plantsIn(w, 38, 17, 8, 8).filter((p) => far(p) < 2.4).length;
+  put(w, new CreatorKinds(), [ROOT, { id: 'kp', kind: 'souls:kind', parent: 'root', pos: [0, 0, 0], rot: still, slot: null, defines: 'mine:ring@aa', entry: ring },
+    { id: 'pp11.1', kind: 'mine:ring@aa', parent: 'root', pos: [38_000_000, 0, 17_000_000], rot: about(30), slot: null }]);
+  const left = plantsIn(w, 38, 17, 8, 8);
+  assert.ok(open > 5 && left.filter((p) => far(p) < 2.4).length >= open * 0.8, `${left.filter((p) => far(p) < 2.4).length} of ${open} within it`);
+  assert.equal(left.filter((p) => far(p) > 2.55 && far(p) < 3.9).length, 0, 'through the ring');
+});
+
+test('no plant stands up through a pier or a bridge a creator lays along a line; they are back when it goes, and grow under a high one', () => {
+  // 9 m wide along 24 m, as the world lays it (#11070): the thing, and its floor of planks 1.5 m deep
+  const lay = (w: WorldModel, k: CreatorKinds, kind: string, up: number) => put(w, k, [ROOT,
+    { id: 'ee.1', kind, parent: 'root', pos: [0, 0, 0], rot: still, slot: null, line: [[38_000, 5_000], [38_000, 29_000]] },
+    { id: 'ee.2', kind: 'eden:floor', parent: 'ee.1', pos: [38_000_000, up * 1000, 5_000_000], rot: still, slot: null, fields: { 173: 1 },
+      surfaces: Array.from({ length: 16 }, (_, i) => [0, [[4500, i * 1500], [-4500, i * 1500], [-4500, i * 1500 + 1500], [4500, i * 1500 + 1500]]]) }]);
+  const on = (w: WorldModel) => plantsIn(w, 38, 17, 9, 24), open = on(model()).length;
+  assert.ok(open > 50, `${open} on open ground`);
+  for (const kind of ['eden:pier', 'eden:bridge']) {
+    const w = model(), k = new CreatorKinds(); lay(w, k, kind, 150);
+    assert.equal(on(w).length, 0, `${kind}: ${on(w).length} of ${open} through its boards`);
+    assert.ok(plantsIn(w, 38, 17, 30, 24).length > 50, 'beside it they grow');
+    k.apply([], ['ee.2', 'ee.1']); for (const id of k.next({ seq: 2, model: w as never }, 2)!.diff.removes as string[]) w.delete(id);
+    assert.equal(on(w).length, open, `${kind} taken away`);
+    const high = model(); lay(high, new CreatorKinds(), kind, 1100);
+    const under = on(high); assert.ok(under.length > open * 0.6, `${under.length} of ${open} under one 1.1 m up`);
+    assert.ok(under.every((p) => p.y + p.top <= 1.1), 'none of them through its boards');
+  }
+});
+
 test('no tuft stands in the water at its edge, however the water lies across the page\'s squares', () => {
   const w = model(), river = { id: 'river', path: [[10, 5], [60, 27]], w: 3, level: 0.4 };
   const inRiver = (p: Plant) => { const [ax, az] = river.path[0], vx = 50, vz = 22, t = ((p.x - ax) * vx + (p.z - az) * vz) / (vx * vx + vz * vz); return t > 0.05 && t < 0.95 && Math.hypot(p.x - ax - vx * t, p.z - az - vz * t) < river.w - 0.05; };

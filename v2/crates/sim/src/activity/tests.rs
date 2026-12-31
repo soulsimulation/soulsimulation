@@ -1300,6 +1300,8 @@ fn g3_places_on_one_node_only_and_never_from_far_away() {
         |_| replica::kinds::sizes::Size::Standard,
         |_, _| Vec::new(),
         |_, _, _| true,
+        |_, _, _, _| true,
+        |_| None,
     );
     assert_eq!(todo.len(), 2, "{todo:?}");
     assert!(todo.iter().all(|t| t.0 == act && t.3 == root));
@@ -1316,6 +1318,8 @@ fn g3_places_on_one_node_only_and_never_from_far_away() {
         |_| replica::kinds::sizes::Size::Standard,
         |_, _| Vec::new(),
         |_, _, _| true,
+        |_, _, _, _| true,
+        |_| None,
     );
     assert!(todo.is_empty(), "{todo:?}");
     let again = w.acts.pending_places(
@@ -1323,6 +1327,8 @@ fn g3_places_on_one_node_only_and_never_from_far_away() {
         |_| replica::kinds::sizes::Size::Standard,
         |_, _| Vec::new(),
         |_, _, _| true,
+        |_, _, _, _| true,
+        |_| None,
     );
     assert!(again.is_empty(), "placed where they stand: {again:?}");
     // Each 0.5 m from the middle, farther than its role's 0.1 m: placed where it stands.
@@ -1333,6 +1339,8 @@ fn g3_places_on_one_node_only_and_never_from_far_away() {
         |_| replica::kinds::sizes::Size::Standard,
         |_, _| Vec::new(),
         |_, _, _| true,
+        |_, _, _, _| true,
+        |_| None,
     );
     assert!(todo.is_empty(), "never walked from far away: {todo:?}");
     println!("g3: one node, two places 0.5 m apart; seated or far away, placed where they stand");
@@ -1341,6 +1349,7 @@ fn g3_places_on_one_node_only_and_never_from_far_away() {
 /// E8 (#2779): offers, accepted, declined and lapsed, on this file's world.
 mod call;
 mod give;
+mod newer;
 mod offers;
 mod pairs;
 mod places;

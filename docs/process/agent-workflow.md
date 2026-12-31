@@ -113,8 +113,8 @@ The strict steps:
    **Approval matrix (maintainer decision, 2026-11-06).** The development coordinator may sign T3 PRs once the
    repo steward posts the bar at the current head: independent approval, required proof and green required checks.
    This delegation covers all T3 work outside the reserved decisions, not only flag-gated, test-only or low-risk
-   changes. The coordinator records the head SHA and the steward's bar in a PR comment when adding
-   `approved:maintainer`. Other agents do not grant sign-off; approving reviews and `proof:waived` are not
+   changes. The independent reader's approval of the exact head is the sign-off for T3; the coordinator
+   may hold a change by name, with the reason. The author never signs; approving reviews and `proof:waived` are not
    delegated by this rule.
 
    Gene signs T4 and retains these six decision categories:
@@ -177,9 +177,8 @@ reports a full journal entry as pass or fail for anyone who wants it.
 
 ## Review
 
-- **A qualified agent reviews every PR.** The current default `claude-review` workflow reviews each non-draft PR against [AGENTS.md](../../AGENTS.md)
-  and [PROOF-POLICY.yml](PROOF-POLICY.yml), states the PR's proof tier, and keeps one review comment up to date on
-  later pushes. Answer each finding with a fix or a reason.
+- **A separate agent reads every PR** under the [review contract](review.md), at its exact head. The `claude-review` workflow is switched off.
+  Answer each finding with a fix or a reason.
 - **Provider-neutral review.** If the default provider cannot run, an independent Claude or Codex reviewer may
   apply the same [review contract](review.md). Record the exact source SHA, reviewer/model, findings and their
   disposition in the PR. The change's author cannot supply its only review. Preserve the failed provider run;
@@ -196,7 +195,7 @@ reports a full journal entry as pass or fail for anyone who wants it.
 
 There are no scheduled agents. Nothing wakes up on a timer to pick issues, open PRs or ship releases. A coordinator's
 bounded, expiring in-session watch is a wait, not a scheduled agent
-([development coordinator](development-coordinator.md#dispatch)). The maintainer
+([development coordinator](development-coordinator.md#features-and-lanes)). The maintainer
 sets priorities and may authorize a development owner to select and start bounded workers within that agenda.
 Sign-off follows the [approval matrix](#the-merge-train): the coordinator signs eligible T3 work; Gene retains
 T4, policy and the six reserved decision categories. The development coordinator runs releases end to end as

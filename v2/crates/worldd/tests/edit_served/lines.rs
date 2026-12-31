@@ -18,6 +18,10 @@ use std::collections::BTreeSet;
 mod hauled;
 #[path = "many_away.rs"]
 mod many_away;
+#[path = "line_turned.rs"]
+mod turned_round;
+#[path = "line_turned_riders.rs"]
+mod turned_with_riders;
 #[path = "line_undo.rs"]
 mod undone;
 #[path = "line_driven.rs"]
@@ -1588,7 +1592,7 @@ fn i10182_one_whose_entry_lost_its_line_comes_to_a_stand() {
 #[test]
 fn i10182_nothing_is_put_where_it_is_or_is_about_to_go() {
     let l = seeded("line-put", &ALL);
-    // Served once, until what it wrote can be read: its log's first part, and the header its views' thread writes later.
+    // Served once, until what it wrote can be read: its log's first part.
     let (first, _) = l.serve(&[]);
     l.until("it is laid", |c| !c.calls.is_empty());
     drop(first);

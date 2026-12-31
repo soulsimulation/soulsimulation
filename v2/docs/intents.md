@@ -119,9 +119,19 @@ prove interrupted pending operations or crash replay.
    taken away and is back at rest; #10415: `souls:put-beside`, what stands beside its place, for another thing stands
    there by now),
    and so does an edit's whose state values were brought to ones their fields take (rule 15: `souls:state-value`,
-   #9928), and a set-down's whose thing counts as somebody else's from then on (rule 16: `souls:counts-as`). An edit,
+   #9928), and one's that put a thing in another's place whose timers the new one's kind has no form for
+   (`souls:timer-ended`, #12143: which, and the time each had left; all others run on in the new one, due when they
+   were), and a set-down's whose thing counts as somebody else's from then on (rule 16: `souls:counts-as`). An edit,
    an undo or a redo that put something down where nobody can board it says so too (`souls:no-ground`, #10384: a boat
-   with no ground to stand on near enough). With those of #10401, #10422 and #10415,
+   with no ground to stand on near enough), and an edit, and its check, that shuts something off that was open
+   (`souls:shuts-off`, #11342: a thing or a place nobody gets to any more, a doorway or stair nobody passes, a floor no
+   walk reaches), or that puts a window where the wall that holds it is shut (`souls:opens-nothing`, #11801: it stands
+   there, and nobody sees out by it). So do an edit, and its check, that takes away something with things in it or on it (`souls:went-with`,
+   #11587), with `14: {1: how many went, 2: [[thing, Soul], ...], 3: how many of them are a Soul's own}` as a fact: 2
+   names those that are a Soul's own, by a mark on them or on what they are in, at most 32, left out when there are
+   none; 3 is left out where 2 has them all. Counted is every thing under those that the edit names, at any depth, as
+   the world is when the edit is made; not what it names itself, nor a floor, a room, a place or a game. What not
+   everyone may see is in 1 alone. With those of #10401, #10422 and #10415,
    `12: [{1: thing, 2: fact, 3: field, 4: why, 5: other}, ...]` says each as a fact,
    at most 32 (the words count the rest): fact `place`, `field` (the one numbered 3), `there` or `join`; why
    `changed` (by the body 5, when everyone may see it), `holds` (5 was put in it or on it since), `in-use` (things are
@@ -195,7 +205,7 @@ prove interrupted pending operations or crash replay.
    (#9568): its deadline stays the one it got on arrival, and its receipt or refusal follows as before.
    A refusal whose next step is one act of the asker's own, a wait, or a thing to look for first (#10067) says it as a
    fact too (#9480), `10: {1: act, 2: node, 3: [[argument, value], ...]}`, `10: {4: seconds}` or `10: {5: [kind, ...],
-   6: set}`: the act by its plain name, the thing it is done on, and its arguments (a choice or a place of the thing's
+   6: set}` (an edit's refusal has a fourth form, below): the act by its plain name, the thing it is done on, and its arguments (a choice or a place of the thing's
    own as a name, a number, or a thing by its id; 3 left out when it gives none). A wait is the seconds until the
    world itself has made the asked act possible, which is then asked again. It is made of the one value the words
    after `; next: ` are, never read out of them, so a name in the words cannot make one. It is one step, with no list
@@ -214,6 +224,21 @@ prove interrupted pending operations or crash replay.
    neither an act nor a wait in it, and reads the words. **Left out means "read the words", never "there is no
    step"**: a thing to find that no kind is named for, a hand to empty, an argument to choose, a wait of no known
    length and another Soul's act are in the words alone. The world checks the step as any act when it is sent.
+   An edit refused `edit.overlaps-thing` gives the free spot its words name as a fact too (#11587), `10: {7: operation, 8:
+   parent, 9: [x, y, z]}`: the operation of the edit, from 0, that places or moves what would stand through another
+   thing, and where in `parent` (left out on the open ground) its origin would stand clear, in micrometres. It is the
+   nearest spot found, not one the asker meant: a client that takes it says so. The edit is judged anew when it is sent
+   with it. Left out when no spot was found, when the thing is in a slot or was put there by no operation of its own
+   (what holds it moved, or the other thing did), when the edit makes its parent itself, and for a door in a
+   wall of its building: it belongs in an opening, and the spot is in front of the wall.
+   To the world's own creator the same field says that the thing may be meant to stand so (#11654): `11: operation`, alone
+   or beside 7 to 9, is the operation to name in the edit's parameter 12 for it (rule 15). Left out for a door
+   and a build's parts, and where that would not make it stand. And `10: [w, x, y, z]` beside 7 to 9 is how the thing is
+   turned in `parent`, given where that is another node than the operation has: then 8 to 10 are where the thing would be
+   already, as a thing of the building on whose floor it would stand or past whose outer wall it goes, and not a free
+   spot.
+   A receipt's own field 10 has the same form, 7 to 9: where the one thing that the edit put would stand clear of a doorway
+   or a stair that it shut off (`souls:shuts-off`), the nearest spot found. To take it, move the thing there.
    A refusal of a kind's need gives its words in their parts too, `13: {1: what, 2: own, 3: then, 4:
    step}`, each UTF-8 bytes, at most 240, left out when empty: what is wrong and what changes by itself (1, 3) and what to
    do next (4) are the world's words, 2 is the kind's own (its `says`). The world's words can hold
@@ -231,7 +256,7 @@ prove interrupted pending operations or crash replay.
     posture in progress ends (never half seated). A walk replaces it at any point: in the run's walk the walk's
     claim on the legs ends the run (`claim-taken`); in a hand move the run is left (`left`) at that move's next phase
     end, its contact or its end, never mid-contact, and the walk goes on (an effect landed at the contact stays; 0.134
-    I4). Only a walk sent after the run does: a hand move sent while its Soul walks (a point, a look, a wave) is made
+    I4); work of the hands a form repeats for a while (`for_s`) is left at once, in any phase. Only a walk sent after the run does: a hand move sent while its Soul walks (a point, a look, a wave) is made
     as the walk goes on, and both end by their own receipts (#4171). A walk whose legs a newer claim takes ends `claim-taken`:
     a newer move of its Soul's (a jump, a bow), or any other driver the controller lets cancel it. `form-running` is left only for a run of another actor (#4187).
     An answer's frame `{1: version, 2: answer}` may carry one optional field, 3: where the act's time went, in µs
@@ -266,7 +291,10 @@ the seat stands on (E106), and one riding a seat that moves is read in the ride'
 
 On an assembly, an activity whose members the world gives their work there (a build on its plan) is open once: a second of
 its kind, proposed or offered, is refused `activity-open-here` (#10278). The refusal names the open one, how many are in it,
-and the join, or that it has no free place. Anywhere else any number may be open.
+and the join, or that it has no free place. One of another kind that works on the same parts (taking an assembly apart
+while it is being built, or the other way round) is refused by the same name until the open one is over, also when that has
+nothing left to do: it is over once all who are in it have left it, and the refusal says so (#9142). Anywhere else any
+number may be open.
 
 While a crew's load is lifted (#5373) its carriers are bound to it: a walk names the crew in parameter 4 (it leads the
 whole crew), any other walk or act is refused `in-a-crew` (try `activity:leave`), and a step asked again once done
@@ -365,7 +393,7 @@ where it stepped off.
 
 15. **An edit is a creator's batch under one cause** (Engine v2 G1b, #3362; the batch and its checks are G1's,
     `replica::edit`, committed by `sim::edit`). Its verb is `souls:edit` and its parameters are `{1: [operation, ...]}`,
-    1 to 256 operations, with `6: claim id` when it is sent under a build claim (#3701, `replica::edit::claims`) and `7: 1` when it asks for a check only (#8271: planned and judged by the world's edit checker with every rule an edit meets, answered as its commit would answer it, a receipt with no entries and no names or the refusal by name, and nothing written: no part, no history, no input record, no log row; one with words is refused `edit.check-has-words`) and `10: [[id, n], ...]` when it brings things in as they stood in another world (#11065: the ids, `n` from each on, of what stands here already of the same file; two things of that file may then stand through each other, and one whose own point is on the land may reach up to 100 m past its edge; only the world's own creator, else `edit.not-as-it-stood`); its basis's sequence is the version it was planned against. It carries nothing else: no
+    1 to 256 operations, with `6: claim id` when it is sent under a build claim (#3701, `replica::edit::claims`) and `7: 1` when it asks for a check only (#8271: planned and judged by the world's edit checker with every rule an edit meets, answered as its commit would answer it, a receipt with no entries and no names or the refusal by name, and nothing written: no part, no history, no input record, no log row; one with words is refused `edit.check-has-words`) and `10: [[id, n], ...]` when it brings things in as they stood in another world (#11065: the ids, `n` from each on, of what stands here already of the same file; two things of that file may then stand through each other, and one whose own point is on the land may reach up to 100 m past its edge; only the world's own creator, else `edit.not-as-it-stood`) and `12: [operation, ...]` when what those operations put, by their places in the batch from 0 and in rising order, goes through other things on purpose, and then stands where it is sent, in a wall of its parent too and not on its top (#11654: only the world's own creator, else `edit.not-through`); its basis's sequence is the version it was planned against. It carries nothing else: no
     target, resources, fallbacks, replaced intent or body, since it drives none (`edit-not-bare`), and each operation
     is in its one byte form (`edit-not-a-batch`). The operations are place `{1: 1, 2: name, 3: kind's plain name, 4:
     kind's hash, 5: parent, 6: spot, 7: audience, 8: fields}` (7 left out for everyone, else the audience's id; 8
@@ -394,7 +422,15 @@ where it stepped off.
     before the world's last start. All of them go or none: `edit.rows-changed` names one that is another by now or not
     there. Of the open ground's tiles none goes from under what is on it: `edit.terrain-stands-on` names each thing and
     the tiles it stands on, a line for each, `edit.terrain-under-soul` each Soul. In the JSON batch its `op` is
-    `rows-out`. A node is an id, or the
+    `rows-out`. Link out `{1: 9, 2: link, 3: field}` (#11801) takes a link that stands away together with its row in
+    its owner's `field`, what a link operation made: an opening of a fence, a kerb or a room's wall (field 22). Refused
+    `edit.link-missing` for a link that is not here, `edit.link` for the engine's own, `edit.doorway-row` for one with no
+    row there, and `edit.door-in-it` while a door hangs in it: the door's removal takes both. It moves no wall: the
+    wall's boxes are written in the same batch, and BUILDSAFE judges both as one. An opening is moved, turned or made
+    wider by writing its row anew under its own link (rows or a set of field 22); a batch that leaves a link without
+    its row or a row without its link is refused `edit.doorway-row`, and one that moves an opening from its door
+    `edit.door-in-it`. In the JSON batch its `op` is `link-out`, with `link` an id's text and `field`; inside a field an
+    id is its two values, `[{"hex": "<32 hex>"}, <counter>]`. A node is an id, or the
     temporary name of one placed earlier in the batch (an integer). A spot is
     `{1: position, 2: orientation, 3: support, 4: slot}` as T4's pose writes them (4 left out when none). The kind is
     split so no text is over the text limit. Any actor's edit reads; the world refuses one from anyone but its
@@ -423,6 +459,13 @@ where it stepped off.
     changes, undoes nor redoes (`operator.not-in-the-open`), and an id kept from it gets what an id that never was gets;
     nor the claims (`operator.claims`). Its refusals say "somebody" or "something you cannot see" for what is hidden. An undo's or
     redo's receipt lists its own entries (rule 8), and the edit it turned is the one whose `first` is among them.
+    With `11: [[act, ...], times]` and nothing else it is a question too (#11555): the acts, each a Soul's intent as its
+    bytes, are done in turn by a stand-in in a throwaway copy of what stands within 15 m of the first one's target, at most
+    24 in all, by this same program in a process of its own (`worldd::tryout`). The answer is `{1: actor, 2: sequence, 3: 7, 4:
+    told}`: for each act the receipt or the refusal a Soul would get and what changed, then what began by itself in the ten
+    minutes after, or a refusal `try.<why>` (`try.busy`: ask again). Nothing is written, and an operator is told a field kept from it as if never set.
+    It looks no longer than a minute at a copy where nothing is under way, due in those ten minutes or changing, and says how
+    long it looked and why it stopped (`tryout::stopped`).
     An undo takes back what its edit wrote and still reads as the edit left it; what has changed since stays and is
     named (rule 8, #10401). A removed thing comes back with its pending timers, due when they were. An undo is in the
     log as the changes it wrote, so a replay never works it out again. For the question, nothing is written: no part,

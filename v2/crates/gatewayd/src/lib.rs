@@ -237,6 +237,10 @@ pub const SEQUENCE_IN_USE: &str = "intent.seq-in-use";
 /// answers per actor to answer a repeat with (`sim::commit::acts::KEPT`).
 pub const ENDED: usize = 16;
 
+/// The gateway's own answer to a client that asks what became of an intent of its own ([`Gateway::asking`], #11637) while
+/// this gateway still waits for the world's answer to it: that answer comes, under the same number.
+pub const UNDER_WAY: &str = "intent.under-way";
+
 /// The gateway's own refusal of an intent a socket sends for a Soul's grant after another socket signed in for it and
 /// took it (#4978): it never reaches the world. The same name as the socket's close ([`REPLACED`]).
 pub const AGENT_REPLACED: &str = "agent.replaced";
@@ -349,6 +353,14 @@ struct Out {
     newest: u64,
     /// The intent's bytes, hashed ([`digest`]): the same intent sent again is told from another under its sequence.
     digest: u64,
+}
+
+/// Whether `intent` only asks what became of the one its client sent under the same number: a cancel that names itself
+/// (#11637). The world answers a number once, so its answer is that intent's own, now or when it ends, or the refusal of
+/// this question. `order-not-open`: that intent never came, and it never can. `intent.stale-seq` (a newer one was
+/// answered since) and `intent-key-reused` (open when the world started again): not known, never "not done".
+pub fn asks_own(intent: &replica::intents::Intent) -> bool {
+    intent.verb.as_str() == replica::intents::CANCEL && intent.replaces == Some(intent.sequence)
 }
 
 /// An intent's bytes, hashed: equal for the same intent sent again (#4978).
@@ -756,6 +768,34 @@ impl Gateway {
         );
         held.newest = held.newest.max(sequence);
         Ok(())
+    }
+
+    /// A Soul's client asks what became of the intent it sent as `sequence` and has no answer for ([`asks_own`], #11637):
+    /// allowed though that number is out or lately answered, since it does nothing. One this gateway still waits for is
+    /// told [`UNDER_WAY`]. One still out stays noted as its own sender sent it; a number lately answered, or not noted (a
+    /// gateway started since), is noted for the question.
+    pub fn asking(
+        &self,
+        grant: Grant,
+        sequence: u64,
+        session: u64,
+        digest: u64,
+    ) -> Result<(), &'static str> {
+        {
+            let mut hub = self.hub.lock().unwrap_or_else(|e| e.into_inner());
+            let held = hub.held(grant.key());
+            if held.sessions.keys().any(|s| *s > session) {
+                return Err(AGENT_REPLACED);
+            }
+            if self.link.waits_for(&grant.key(), sequence) {
+                return Err(UNDER_WAY);
+            }
+            if held.senders.contains_key(&sequence) {
+                return Ok(());
+            }
+            held.ended.retain(|(q, _, _)| *q != sequence);
+        }
+        self.holding(grant, sequence, session, digest)
     }
 
     /// An intent [`Gateway::sending`] or [`Gateway::holding`] noted was answered on its socket alone, by the gateway, before it reached the
@@ -1233,7 +1273,8 @@ pub async fn tidy(gw: Arc<Gateway>) {
             let let_go = gw.hub.lock().unwrap_or_else(|e| e.into_inner()).let_go;
             if let_go > given_back {
                 given_back = let_go;
-                let _ = tokio::task::spawn_blocking(give_back).await;
+                // Not tokio's pool: that panics when the machine gives no thread, and this loop would end with it.
+                let _ = std::thread::Builder::new().spawn(give_back);
             }
             (gw.log)(&gw.gauge());
         }
@@ -1242,7 +1283,7 @@ pub async fn tidy(gw: Arc<Gateway>) {
 
 /// Gives the pages freed by grants let go back to the system. glibc keeps freed memory in its arenas: in the farm soak
 /// (2 Dec) a gateway that had let go of 966 of its 1,000 grants still held all 147 MB. As worldd's give-back of its
-/// start-up memory (#5482), on a blocking thread, at most once every 5 min; while it walks an arena, allocations in
+/// start-up memory (#5482), on a thread of its own, at most once every 5 min; while it walks an arena, allocations in
 /// that arena wait for it. Linux with glibc only; elsewhere it does nothing.
 fn give_back() {
     #[cfg(all(target_os = "linux", target_env = "gnu"))]
@@ -1568,6 +1609,30 @@ mod tests {
         // The same intent sent again after a lost socket is not refused; the next number is free.
         assert_eq!(gw.holding(soul, 6, second.session, digest(b"a6")), Ok(()));
         assert_eq!(gw.holding(soul, 7, second.session, digest(b"b7")), Ok(()));
+        // #11637: what asks after an intent of its own passes, for one still out, one lately answered and one from
+        // before this gateway started; another intent under those numbers is refused as before.
+        for (sequence, others) in [(6, b"c6"), (5, b"c5"), (4, b"c4")] {
+            let asked = gw.asking(soul, sequence, second.session, digest(b"ask"));
+            assert_eq!(asked, Ok(()), "{sequence}");
+            assert_eq!(
+                gw.holding(soul, sequence, second.session, digest(others)),
+                Err(SEQUENCE_IN_USE)
+            );
+        }
+        assert_eq!(gw.holding(soul, 6, second.session, digest(b"a6")), Ok(()));
+        assert_eq!(
+            gw.asking(soul, 6, first.session, digest(b"ask")),
+            Err(AGENT_REPLACED)
+        );
+        // One this gateway still waits for: it says so, and sends nothing more under that number.
+        gw.link.set_wake(Arc::new(|_| {}));
+        let Grant::Actor(actor) = soul;
+        let kept = (gw.link).submit(soul.key(), actor, 6, vec![6], times::stamp(), 60_000_000);
+        assert_eq!(kept, world_link::Sent::Sent);
+        assert_eq!(
+            gw.asking(soul, 6, second.session, digest(b"ask")),
+            Err(UNDER_WAY)
+        );
         // The first takes it back and is told the second's newest.
         let back = sign_in(&gw, soul);
         assert_eq!(back.newest, 7);

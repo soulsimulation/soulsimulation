@@ -2,6 +2,21 @@
   "format": "souls-entry/1",
   "kind": "eden:bar",
   "owner": "thing",
+  "areas": {
+    "bar": { "at_mm": [0, 100, 1420], "radius_mm": 2860 },
+    "cellar": { "at_mm": [-1920, 100, -2920], "radius_mm": 1360 },
+    "washroom": { "at_mm": [2920, 100, -2920], "radius_mm": 1360 }
+  },
+  "forms": {
+    "go_to_room": {
+      "who": "anyone",
+      "starts": "act",
+      "takes": { "room": { "type": "part" } },
+      "needs": [],
+      "steps": [{ "step": "walk_to", "point": { "arg": "room" } }],
+      "effects": []
+    }
+  },
   "motion": { "how": "fixed" },
   "loose": { "ever": true },
   "geometry": {"bounds_mm": [10000, 6270, 9000]},

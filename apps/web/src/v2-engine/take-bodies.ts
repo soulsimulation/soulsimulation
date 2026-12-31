@@ -2,24 +2,28 @@
 // (or lies, on a bed); a thing whose frame is a body is held by it. Pure: the bridge records these as parts arrive and
 // takes.ts writes them into each chunk as the old server's changes (`activity`, `seatHeight`, `prop`).
 
+import type { PlayedAt } from './played-at.ts';
 import { lookBody, seedOf } from '../humanoid/look.ts';
 import type { BodySlot } from './source/kind-bounds.ts';
+import { insideReady, laidIn, type LieIn } from '../../../../mars/viewer/app/engine-view/lie-in.ts';
 import { roundAt, STEERING_HANDS, type Round } from '../../../../mars/viewer/app/engine-view/round-thing.ts';
 import type { Hangs } from '../../../../mars/viewer/app/engine-view/hanging.ts';
 import type { Levers, Pulls } from '../../../../mars/viewer/app/engine-view/levers.ts';
 import type { HeldSet } from '../../../../mars/viewer/app/engine-view/held-entry.ts';
 import { MANIPULATOR, resourcesOf, type DefaultFamily } from './source/family-record.ts';
+import { isPlayer } from './source/source.ts';
+import { floorUnder } from './take-floor.ts';
 
 /** #10414: the tops of the two pedals of the thing a body drives, as built, and the thing's own middle, m from the body's
  *  ground point: how far ahead of it, (how high,) how far to its right. */
-export type Pedals = { at: [[number, number, number], [number, number, number]]; of: [number, number] };
+export type Pedals = { at: [[number, number, number], [number, number, number]]; /** (none: they stay where they are, #12076) */ of?: [number, number]; /** how high in the world the floor is no foot goes under, m */ floor?: number };
 /** A body's seat while it is in a slot: the slot's height above its thing's base (mm), and whether it lies there. */
 /** `heading` (radians, atan2(dz, dx)): the way a sitter faces, out of the seat (the slot's yaw turning the thing's +z),
  *  and the way the feet of somebody lying point, the head the other way; absent for a ride. */
 /** A body's place in a thing's slot, as the take draws it: its seat's height over the floor (mm), lying or riding, the
  *  heading it faces out of, and (#6812) `in`, the page's id of the thing whose slot it is, so the body is drawn in that
  *  thing's drawn frame (a boat's bob and roll). */
-export type Seat = { height: number; lie: boolean; ride?: true; heading?: number; /** #4932: the way it faces at world time t, once its thing was driven off */ turns?: (t: number) => number | null; /** #4932: the way it faced as it was left, where the thing had been driven since */ left?: number; /** #4932: what it steers its thing by, m from its ground point: how far ahead of it, how high, how far to its right */ holds?: [number, number, number]; /** #11076: and what is round there, for the left hand and the right, in the same axes */ rounds?: [Round | null, Round | null]; /** #10414: what it pedals its thing by (`Pedals`) */ pedals?: Pedals; /** #11068: what it drives its thing by, that thing's node, and when it set out and stopped as of world time t */ levers?: Levers & { thing: string; pulls: (t: number) => Pulls | null }; /** #11134: the place hangs, and goes to and fro with whoever is in it (hanging.ts); `most`: as far as it may go for what stands round it as of world time t */ hang?: Omit<Hangs, 'most' | 'since' | 'until' | 'off'> & { most: (t: number) => number }; in?: string; /** #8134: the kind of the thing whose slot it is */ of?: string };
+export type Seat = { height: number; lie: boolean; /** #11303: of who lies in it: where one stands beside it, m from its point: towards their feet, and to their one side */ beside?: [number, number]; /** #11741: where its entry says how the place to lie in goes on (lie-within.ts `LieIn`), and how high the edge is one gets in over, mm like `height` */ within?: LieIn; edge?: number; ride?: true; heading?: number; /** #4932: the way it faces at world time t, once its thing was driven off */ turns?: (t: number) => number | null; /** #4932: the way it faced as it was left, where the thing had been driven since */ left?: number; /** #4932: what it steers its thing by, m from its ground point: how far ahead of it, how high, how far to its right */ holds?: [number, number, number]; /** #11076: and what is round there, for the left hand and the right, in the same axes */ rounds?: [Round | null, Round | null]; /** #10414: what it pedals its thing by (`Pedals`) */ pedals?: Pedals; /** #11068: what it drives its thing by, that thing's node, and when it set out and stopped as of world time t */ levers?: Levers & { thing: string; pulls: (t: number) => Pulls | null }; /** #11134: the place hangs, and goes to and fro with whoever is in it (hanging.ts); `most`: as far as it may go for what stands round it as of world time t */ hang?: Omit<Hangs, 'most' | 'since' | 'until' | 'off'> & { most: (t: number) => number }; in?: string; /** #8134: the kind of the thing whose slot it is */ of?: string };
 /** #6812: the highest seat (mm over the floor) the page's seated pose reaches with its feet on the floor
  *  (mars/viewer/app/engine-view/humans.ts takes a seat height up to 1.2 m). A higher seat (a carousel's horse) is drawn
  *  with the body's feet off the floor, so its seat is still where the world has the slot. */
@@ -80,16 +84,17 @@ function leversOf(entry: unknown): BodySlot['levers'] | null {
 }
 
 /** #4932: how high over the thing's base (mm) the feet of whoever sits at `at` rest: at the contact point its entry has before
- *  that place and lower down, where a sitter's feet come to (a car's floor, a footrest). What is pedalled has its cranks (`pedalsOf`). */
+ *  that place and lower down, where a sitter's feet come to (a car's floor, a footrest), else on the floor drawn there (#11278,
+ *  `floorUnder`). What is pedalled has its cranks (`pedalsOf`). */
 function feetOf(entry: unknown, at: readonly number[], yawMdeg: number): number | undefined {
-  const e = entry as { points?: Record<string, { role?: unknown; at_mm?: unknown }>; looks?: { shape?: { shapes?: { role?: unknown }[] } } };
+  const e = entry as { points?: Record<string, { role?: unknown; at_mm?: unknown; plays?: unknown }>; looks?: { shape?: { shapes?: { role?: unknown }[] } } };
   if (e.looks?.shape?.shapes?.some?.((s) => s?.role === 'crank')) return undefined;
   const a = yawMdeg / 1000 * Math.PI / 180, on = Object.values(e.points ?? {}).flatMap((p) => {
-    if (p?.role !== 'contact' || !Array.isArray(p.at_mm) || p.at_mm.length !== 3 || !p.at_mm.every(Number.isFinite)) return [];
+    if (p?.role !== 'contact' || p.plays /* a low drum is no footrest */ || !Array.isArray(p.at_mm) || p.at_mm.length !== 3 || !p.at_mm.every(Number.isFinite)) return [];
     const [x, high, z] = [p.at_mm[0] - at[0], p.at_mm[1], p.at_mm[2] - at[2]], ahead = x * Math.sin(a) + z * Math.cos(a), aside = x * Math.cos(a) - z * Math.sin(a);
     return high > 0 && at[1] - high > 200 && ahead > 0 && ahead < 700 && Math.abs(aside) < 250 ? [high] : [];
   });
-  return on.length ? Math.max(...on) : undefined;
+  return on.length ? Math.max(...on) : floorUnder(e.looks?.shape, at, yawMdeg);
 }
 
 /** #11134: a body place at `at` that hangs: it is under the pivot of parts of its thing's shape that are its `hang`. They turn about
@@ -111,12 +116,23 @@ function hangOf(entry: unknown, at: readonly number[]): { hang: NonNullable<Body
 /** A place that hangs is this near under its pivot, to the side, and at least this far down, mm. */
 const UNDER_PIVOT = 300;
 
-/** A body's place; `line` (#10926): its thing goes along its line while somebody sits there. */
-export type BodyPlace = BodySlot & { line?: true };
+/** A body's place; `line` (#10926): its thing goes along its line while somebody sits there; `by` (#11264): the point its entry has one stand at
+ *  beside it, mm in the thing's own frame; `climbed` (#11367): it is reached by a line of holds. */
+export type BodyPlace = BodySlot & { line?: true; by?: number[]; climbed?: true; /** #11741: its ends and its slope, and the edge one gets in over, mm over the floor */ within?: LieIn; edge?: number; /** #12076: it slopes away (foot-points.ts `waysDown`) */ down?: [number, number, number, number] };
+
+/** #11544: a body's place of a thing `k` times as large as its kind. */
+export function placeTimes(p: BodyPlace, k: number): BodyPlace {
+  const at = (v: number[]) => v.map((x) => x * k), round = (r: Round | null): Round | null => r && { ...r, at: [r.at[0] * k, r.at[1] * k, r.at[2] * k], r: r.r * k };
+  const lever = ([a, b]: [number[], number[]]): [number[], number[]] => [at(a), at(b)], [slot, x, y, z, ...rest] = p.row;
+  return { ...p, row: [slot, x * k, y * k, z * k, ...rest], ...(p.by ? { by: at(p.by) } : {}), ...(p.holds ? { holds: at(p.holds) } : {}), ...(p.rounds ? { rounds: [round(p.rounds[0]), round(p.rounds[1])] } : {}),
+    ...(p.thick !== undefined ? { thick: p.thick * k } : {}), ...(p.pedals ? { pedals: lever(p.pedals) } : {}), ...(p.levers ? { levers: [lever(p.levers[0]), lever(p.levers[1])] } : {}),
+    ...(p.hang ? { hang: { ...p.hang, pivot: at(p.hang.pivot), under: p.hang.under * k } } : {}), ...(p.feet !== undefined ? { feet: p.feet * k } : {}),
+    ...(p.within ? { within: [p.within[0] * k, p.within[1] * k, p.within[2]] as LieIn } : {}), ...(p.edge !== undefined ? { edge: p.edge * k } : {}) };
+}
 
 /** Body places declared by an entry. Their numbers follow the native entry order, including non-body slots. */
 export function bodySlotsOf(entry: unknown): BodyPlace[] {
-  const e = entry as { owner?: unknown; slots?: Record<string, { admits?: unknown; at_mm?: unknown; posture?: unknown; yaw_mdeg?: unknown; most?: unknown }> } | null;
+  const e = entry as { owner?: unknown; slots?: Record<string, { admits?: unknown; at_mm?: unknown; posture?: unknown; yaw_mdeg?: unknown; most?: unknown; stand?: unknown; holds_mm?: unknown; length_mm?: unknown; slope_mdeg?: unknown; edge_mm?: unknown }>; points?: Record<string, { at_mm?: unknown }> } | null;
   if (!e || e.owner !== 'thing' || !e.slots || typeof e.slots !== 'object') return [];
   const steered = steeredFrom(entry), pedals = steered ? pedalsOf(entry) : null, levers = leversOf(entry), shapes = (entry as { looks?: { shape?: { shapes?: unknown } } }).looks?.shape?.shapes, driven = (entry as { vehicle?: { drive?: unknown } }).vehicle?.drive;
   const thick = levers ? roundAt(shapes, levers[0][1])?.r : undefined;
@@ -124,7 +140,8 @@ export function bodySlotsOf(entry: unknown): BodyPlace[] {
     if (s?.admits !== 'body' || !Array.isArray(s.at_mm) || s.at_mm.length !== 3 || !s.at_mm.every(Number.isSafeInteger)) return [];
     const posture = s.posture === 'sit' || s.posture === 'lie' ? s.posture : 'stand', yaw = typeof s.yaw_mdeg === 'number' ? s.yaw_mdeg : 0;
     const feet = posture === 'sit' ? feetOf(entry, s.at_mm, yaw) : undefined, hung = posture === 'stand' ? null : hangOf(entry, s.at_mm);
-    return [{ row: [i + 1, ...s.at_mm, yaw, typeof s.most === 'number' ? s.most : 1], posture, ...(steered?.slot === name ? { ...(steered.holds ? { holds: steered.holds, ...roundsOf(shapes, steered.holds) } : {}), ...(steered.line ? { line: true } : {}), ...(pedals ? { pedals } : {}) } : {}), ...(levers && driven === name ? { levers, ...(thick ? { thick } : {}) } : {}), ...(hung ? { ...hung, ...(yaw ? { holds: undefined, rounds: undefined } : {}) } : {}), ...(feet === undefined ? {} : { feet }) }];
+    const by = posture === 'lie' && typeof s.stand === 'string' ? e.points?.[s.stand]?.at_mm : undefined;
+    return [{ row: [i + 1, ...s.at_mm, yaw, typeof s.most === 'number' ? s.most : 1], posture, ...(Array.isArray(by) && by.length === 3 && by.every(Number.isSafeInteger) ? { by: by as number[] } : {}), ...(Array.isArray(s.holds_mm) && s.holds_mm.length ? { climbed: true as const } : {}), ...(posture === 'lie' ? laidIn(s) : {}), ...(steered?.slot === name ? { ...(steered.holds ? { holds: steered.holds, ...roundsOf(shapes, steered.holds) } : {}), ...(steered.line ? { line: true } : {}), ...(pedals ? { pedals } : {}) } : {}), ...(levers && driven === name ? { levers, ...(thick ? { thick } : {}) } : {}), ...(hung ? { ...hung, ...(yaw ? { holds: undefined, rounds: undefined } : {}) } : {}), ...(feet === undefined ? {} : { feet }) }];
   });
 }
 
@@ -135,7 +152,9 @@ export function seatOf(kind: string, slot: readonly number[] | undefined): Seat;
 export function seatOf(kind: string, slot: readonly number[] | undefined, declared: BodySlot | undefined): Seat | undefined;
 export function seatOf(kind: string, slot: readonly number[] | undefined, declared?: BodySlot): Seat | undefined {
   if (declared?.posture === 'stand') return undefined;
-  return { height: Math.max(0, (slot?.[2] ?? 0) - (declared?.feet ?? 0)), lie: declared ? declared.posture === 'lie' : LIE_ON.test(kind) };
+  const place = declared as BodyPlace | undefined;
+  if (place?.within || place?.edge) void insideReady(); // #11741: how one is drawn there, on its way before the picture of it
+  return { height: Math.max(0, (slot?.[2] ?? 0) - (declared?.feet ?? 0)), lie: declared ? declared.posture === 'lie' : LIE_ON.test(kind), ...(place?.within ? { within: place.within } : {}), ...(place?.edge ? { edge: place.edge } : {}) };
 }
 
 /** The old take's posture for a still body at `seat` (null: standing). K4 (0.135): in a ride's slot (a thing on a course,
@@ -172,6 +191,33 @@ export function instrumentOf(kind: string | undefined): string | null {
   const name = kind.split('@')[0].split(':').pop()!.toLowerCase();
   for (const [re, instrument] of INSTRUMENT_WORDS) if (re.test(name)) return instrument;
   return null;
+}
+
+/** #11931: whoever a thing is played by: the ends of its kind's own `player` link, while its `music` is not `silent`. */
+export type Plays = { at: number; kind: string | null; /** #12026: the thing */ of?: string; /** and where it is played by hand at `t` (`handsAt`) */ hands?: (t: number) => PlayedAt[] };
+const sounds = (music: unknown) => typeof music === 'string' && !/^(.*:)?silent(@|$)/.test(music);
+type Thing = { id: string; kind: string; fields?: Record<number, unknown>; links?: [string, string][] };
+/** #11931: who plays what as the stream says it, kept for the page (bridge.ts). */
+export class Players {
+  /** The things with a player by their kind's own link, and who: a Soul (a kind's link is `from` a Soul), or a body. */
+  private readonly of = new Map<string, string[]>();
+  /** #12009: the number of a creator's own kind's `music`: the page's table of fields has the library's kinds only. */
+  private readonly own = new Map<string, number>();
+  learn(kind: string, state?: { music?: { n?: number } }): void { if (state?.music?.n) this.own.set(kind, state.music.n); }
+  /** A thing's record came. */
+  see(n: Thing): void {
+    const by = n.links?.flatMap(([type, end]) => (isPlayer(type) ? [end] : []));
+    if (by?.length) this.of.set(n.id, by); else this.of.delete(n.id);
+  }
+  gone(id: string): void { this.of.delete(id); }
+  /** What each body plays from `at` on: the kind of the thing that has it for its player, while its music sounds. */
+  observe<N extends Thing>(at: number, nodes: ReadonlyMap<string, N>, tracks: ReadonlyMap<string, { node: { soul?: string | null } | null; plays?: Plays[] }>, state: (n: N) => Record<string, unknown> | null, hands?: (id: string, t: number) => PlayedAt[]): void {
+    const plays = new Map<string, N>();
+    for (const [id, bodies] of this.of) { const n = nodes.get(id); if (n && sounds(state(n)?.music ?? n.fields?.[this.own.get(n.kind)!])) for (const b of bodies) plays.set(b, n); }
+    for (const [id, t] of tracks) { const n = plays.get(id) ?? plays.get(t.node?.soul?.replace(/^soul-(\w+)-(\d+)$/, '$1.$2') ?? ''), last = t.plays?.at(-1); if ((last?.kind ?? null) !== (n?.kind ?? null) || last?.of !== n?.id) (t.plays ??= []).push({ at, kind: n?.kind ?? null, ...(n && { of: n.id, hands: (t: number) => hands?.(n.id, t) ?? [] }) }); }
+  }
+  /** Keeps the last word before `cut` and what came after it. */
+  forget(plays: Plays[] | undefined, cut: number): void { while (plays && plays.length > 1 && plays[1].at < cut) plays.shift(); }
 }
 
 /** A change of what a body holds: world time (µs) and the prop, null when its hands are empty again. */

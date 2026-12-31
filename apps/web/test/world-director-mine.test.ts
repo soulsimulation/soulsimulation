@@ -84,8 +84,9 @@ const trace=(cast:boolean,landmarks:Landmark[],mine?:ReadonlySet<string>)=>{
   return createHash('sha1').update(out.join(';')).digest('hex').slice(0,12);
 };
 test('#6508 A5: no set, an empty set and a set with no body here give exactly main\'s choices for the same seed', () => {
-  const main:[boolean,Landmark[],string][]=[[false,L,'fff4363cae4f'],[false,[],'a9be19e2a59a'],[true,L,'d1840843a003'],[true,[],'1e3d137fc20b']];
+  // (#10945: in Broadcast's own mode a short look elsewhere after forty seconds with the same Souls)
+  const main:[boolean,Landmark[],string][]=[[false,L,'fff4363cae4f'],[false,[],'a9be19e2a59a'],[true,L,'70a9b25b50a2'],[true,[],'5fb9cb7fae43']];
   for(const [cast,l,want] of main)for(const mine of [undefined,new Set<string>(),new Set(['elsewhere'])])
     assert.equal(trace(cast,l,mine),want,`cast ${cast}, ${l.length} views, mine ${mine?`{${[...mine]}}`:'absent'}`);
-  assert.notEqual(trace(true,L,new Set(['c'])),'d1840843a003','a Soul of mine here changes them');
+  assert.notEqual(trace(true,L,new Set(['c'])),'70a9b25b50a2','a Soul of mine here changes them');
 });

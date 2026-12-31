@@ -29,7 +29,7 @@ const OWN: [&str; 3] = [
 ];
 
 /// Every file of `content/moves`, by name. A test holds this list to the folder (`tests/content_moves.rs`).
-pub const CONTENT: [(&str, &str); 51] = [
+pub const CONTENT: [(&str, &str); 53] = [
     ("bow", include_str!("../../../../content/moves/bow.json")),
     (
         "cheer",
@@ -47,6 +47,10 @@ pub const CONTENT: [(&str, &str); 51] = [
     (
         "dance",
         include_str!("../../../../content/moves/dance.json"),
+    ),
+    (
+        "dance_hand_in_hand",
+        include_str!("../../../../content/moves/dance_hand_in_hand.json"),
     ),
     ("dine", include_str!("../../../../content/moves/dine.json")),
     ("fill", include_str!("../../../../content/moves/fill.json")),
@@ -110,6 +114,10 @@ pub const CONTENT: [(&str, &str); 51] = [
         include_str!("../../../../content/moves/press.json"),
     ),
     ("pump", include_str!("../../../../content/moves/pump.json")),
+    (
+        "push_along",
+        include_str!("../../../../content/moves/push_along.json"),
+    ),
     (
         "push_ups",
         include_str!("../../../../content/moves/push_ups.json"),
@@ -315,6 +323,8 @@ pub fn from_content(text: &str) -> R<Move> {
         seated: matches!(m.get("seated"), Some(Json::Bool(true))),
         // #5729: done on the ground (push-ups, yoga), refused a body a slot holds standing
         ground: matches!(m.get("ground"), Some(Json::Bool(true))),
+        // Made lying on a thing too (sit-ups on a bench), its legs left to the slot the body lies in
+        lying: matches!(m.get("lying"), Some(Json::Bool(true))),
         // #7243: made with what the hand holds (a toast raises what is held), given the hand that holds a thing
         uses_held: matches!(m.get("uses_held"), Some(Json::Bool(true))),
         round,

@@ -57,6 +57,13 @@ export const EMPTY = {
    *  lens and the subject. #7991: 0.12, not a sixth: an open leaf beside the Soul a fifth of the frame wide and two thirds
    *  high (0.145 of the area) fills that side of the picture on film, and it measured just under a sixth. */
   cover: .12, facing: .6,
+  /** #11329: whatever stands there and however it is slanted, over this share of the middle of the frame it is in the way: a
+   *  round thing close to the lens, a tree's crown, turns nearly all of itself aside or up. What is no higher than `foot`
+   *  (m) over the feet of the lowest Soul filmed is the ground they stand on. */
+  across: 1 / 3, foot: .3, flat: .05, left: .5,
+  /** #11329: what hides another Soul than the first counts only farther than this (m) from it: what stands right about its
+   *  head (a crown it stands under) hides it from every place. */
+  about: .5,
   /** #7980: how long a covered shot may stay covered (the planner's time to take another place) before it is left. */
   screen: 3,
   /** #7991: a shot of Souls left for a reason about the camera's place (`cover`, `near`, `hidden`, `wall`; not `none`,
@@ -67,11 +74,14 @@ export const EMPTY = {
 export type EmptyWhy = 'near' | 'hidden' | 'wall' | 'none' | 'cover';
 
 /** #7964: points over a body standing at `p`, `height` tall, as the lens at `eye` sees it: head, chest and hips, each at
- *  its middle and a shoulder's width to either side across the line of sight. */
-export function bodyPoints(p: readonly number[], height: number, eye: readonly number[]): [number, number, number][] {
+ *  its middle and a shoulder's width to either side across the line of sight, each `short` m nearer to the lens. */
+export function bodyPoints(p: readonly number[], height: number, eye: readonly number[], short = 0): [number, number, number][] {
   const dx = p[0] - eye[0], dz = p[2] - eye[2], d = Math.hypot(dx, dz) || 1, sx = -dz / d * .2, sz = dx / d * .2;
   const out: [number, number, number][] = [];
-  for (const k of [.92, .7, .5]) for (const s of [-1, 0, 1]) out.push([p[0] + s * sx, p[1] + height * k, p[2] + s * sz]);
+  for (const k of [.92, .7, .5]) for (const s of [-1, 0, 1]) {
+    const q: [number, number, number] = [p[0] + s * sx, p[1] + height * k, p[2] + s * sz], far = Math.hypot(q[0] - eye[0], q[1] - eye[1], q[2] - eye[2]), u = short && far > 1e-6 ? Math.min(1, short / far) : 0;
+    out.push([q[0] + (eye[0] - q[0]) * u, q[1] + (eye[1] - q[1]) * u, q[2] + (eye[2] - q[2]) * u]);
+  }
   return out;
 }
 
@@ -83,12 +93,27 @@ export function coverShare(depths: readonly number[], subject: number, area = 1)
   for (let i = 0; i < depths.length; i += 3) if (depths[i] <= before && Math.abs(depths[i + 1]) < EMPTY.floor && depths[i + 2] >= EMPTY.facing) cover++;
   return n ? cover / n * area : 0;
 }
+/** #11329: the share of the sample's points with anything between the lens and a subject `subject` m off, whichever way it
+ *  faces (`depths` without what is on the ground: WorldRenderedVisibility.depths `above`). A wall seen along its length
+ *  (`planes`: over `flat` of the sample on one upright flat, not facing the lens) is the picture's edge, a door frame or the
+ *  corner a room is seen past, and what is left beside it counts as the picture; not where less than `left` is. */
+export function acrossShare(depths: readonly number[], subject: number, planes: readonly number[] = []): number {
+  const n = depths.length / 3, flats = new Map<number, number>(); let k = 0, walls = 0;
+  for (let i = 0; i < n; i++) {
+    if (!(depths[i * 3] <= EMPTY.short * subject)) continue;
+    k++;
+    if (planes[i] && depths[i * 3 + 2] < EMPTY.facing) flats.set(planes[i], (flats.get(planes[i]) ?? 0) + 1);
+  }
+  for (const c of flats.values()) if (c >= EMPTY.flat * n) walls += c;
+  return !n ? 0 : k > EMPTY.left * n ? k / n : (k - walls) / (n - walls);
+}
 /** Why a frame has nothing to see, or null. `depths`: flat `d, ny, facing` per grid point
  *  (WorldRenderedVisibility.depths); `look`: the eye's distance to its look point; `lead`: null for a shot of no Soul,
  *  else whether its lead's head is in the frame and its body in clear sight; `souls` (#7964): whether any Soul is in
  *  view (null: not measured); `subject` (#7980): the eye's distance to the subject (the look point when none); `cover`
- *  (#7991): the share of the frame's area covered (coverShare on COVER_GRID; by default read on the depth grid). */
-export function emptyWhy(depths: readonly number[], look: number, lead: boolean | null, souls: boolean | null = null, subject = look, cover?: number): EmptyWhy | null {
+ *  (#7991): the share of the frame's area covered (coverShare on COVER_GRID; by default read on the depth grid);
+ *  `across` (#11329): the share of its middle with anything in the way (acrossShare on COVER_GRID). */
+export function emptyWhy(depths: readonly number[], look: number, lead: boolean | null, souls: boolean | null = null, subject = look, cover?: number, across = 0): EmptyWhy | null {
   const n = depths.length / 3;
   if (!n) return lead === false ? 'hidden' : souls === false ? 'none' : null;
   const near = Math.min(EMPTY.near, EMPTY.short * look);
@@ -101,7 +126,7 @@ export function emptyWhy(depths: readonly number[], look: number, lead: boolean 
   if (close / n >= EMPTY.nearShare) return 'near';
   if (lead === false) return 'hidden';
   if (lead === null && wall / n >= EMPTY.wallShare) return 'wall';
-  if (lead !== null && (cover ?? coverShare(depths, subject)) >= EMPTY.cover) return 'cover';
+  if (lead !== null && ((cover ?? coverShare(depths, subject)) >= EMPTY.cover || across >= EMPTY.across)) return 'cover';
   return souls === false ? 'none' : null;
 }
 
@@ -131,6 +156,8 @@ export class FramePace {
   private readonly at: number[] = [];
   private readonly dt: number[] = [];
   private last: number | null = null;
+  /** The frame times in order: laid out in the same place each frame. */
+  private inOrder = new Float64Array(256);
   /** The p95 frame time over the window at the last frame (seconds; 0 before there are `least` frames). */
   p95 = 0;
   /** Each frame's clock (seconds); returns whether the page keeps time now. */
@@ -141,8 +168,10 @@ export class FramePace {
     let k = 0; while (k < this.at.length && now - this.at[k] > PACE.window) k++;
     if (k) { this.at.splice(0, k); this.dt.splice(0, k); }
     if (this.dt.length < PACE.least) { this.p95 = 0; return true; }
-    const s = [...this.dt].sort((a, b) => a - b);
-    this.p95 = s[Math.min(s.length - 1, Math.floor(.95 * s.length))];
+    const n = this.dt.length; if (this.inOrder.length < n) this.inOrder = new Float64Array(2 * n);
+    const s = this.inOrder; for (let i = 0; i < n; i++) s[i] = this.dt[i];
+    s.subarray(0, n).sort();
+    this.p95 = s[Math.min(n - 1, Math.floor(.95 * n))];
     return this.p95 <= PACE.p95;
   }
 }

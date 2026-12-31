@@ -25,12 +25,12 @@
 //   An activity's members are the union of both. Its node may be private while the links are not: then `kind` is
 //   null and the roles unknown. `started` is its field 2 (1 proposed, 2 started), null when the node is not public.
 // - **reserved**: the thing a body is walking to use or using (a bench, a load, a ride), from its `souls:reserves`
-//   link (`sim::forms`), written when the form is accepted, so it is known before the body arrives. A form that only
-//   takes a seat still links the whole thing.
+//   or `souls:moves-at` link (`sim::forms`), written when the form is accepted, so it is known before the body
+//   arrives. A form that only takes a seat still links the whole thing.
 // - **ride**: the thing whose frame holds the body (a balloon's or a wheel's seat, a bench's, a group's carried
 //   rider), from the tree, never from a footprint. `moving` is true for a thing on a course or with moving seats
 //   (fields 80 and 88): `course` says the thing itself travels, `seat` that the body's own seat moves with its cabin.
-//   `box` is the thing's size from its solids (field 12), scaled (field 23). `pose` is where the thing was placed in
+//   `box` is the thing's size from its solids (field 12). `pose` is where the thing was placed in
 //   the world (metres, unit quaternion) and `frame` its parent's pose: a course's places are in that frame (C10).
 // - **place**: the floor the body stands on (an `eden:floor`, its level from field 5), the room that holds it (an
 //   `eden:room` ancestor, else the room of that floor whose outline, field 11, holds the body's point) and the
@@ -41,7 +41,7 @@
 // Positions are kept from node records and motion samples, so `place` follows a walk between parts; `roomAt` answers
 // for any point the camera has interpolated itself. Units: positions µm in node records and samples, mm in outlines,
 // solids and every answer here.
-import type { NodeRec, PartRec, SampleRec, SaidRec, SnapshotRec } from '../v2-engine/source/source.ts';
+import { USES, type NodeRec, type PartRec, type SampleRec, type SaidRec, type SnapshotRec } from '../v2-engine/source/source.ts';
 import type { Happened } from '../v2-engine/source/sound-record.ts';
 import { mul, rotate } from './space-map/inputs.ts';
 import { entityId } from '../v2-engine/entity-id.ts';
@@ -102,14 +102,14 @@ type Node = {
   id: string; kind: string; plain: string; parent: string | null; slot: number | null;
   pos: [number, number, number]; rot: [number, number, number, number]; at: number;
   soul: string | null; links?: [string, string][]; crew?: Member[]; state?: number; origin?: string;
-  solids?: number[][]; slots?: number[][]; scale?: number; moving: boolean; course: boolean; seats?: number[]; outline?: number[][]; level?: number; name?: string | null;
+  solids?: number[][]; slots?: number[][]; moving: boolean; course: boolean; seats?: number[]; outline?: number[][]; level?: number; name?: string | null;
   /** #6510: its published state, as text: its plain fields, and its texts whose words are known. */
   sig?: string; texts?: Record<number, string>;
   /** #6832: its plain fields (the same record the stream gave), from which a thing's state is read (`looks`). */
   fields?: Fields;
 };
 
-const MEMBER = 'souls:member', RESERVES = 'souls:reserves';
+const MEMBER = 'souls:member';
 /** `eden:floor@…` → `floor`. */
 const plainOf = (kind: string) => kind.split('@')[0].split(':').pop() ?? '';
 const nameOf = (kind: string) => plainOf(kind) || null;
@@ -138,7 +138,6 @@ function slim(n: NodeRec): Node {
     ...(typeof state === 'number' ? { state } : {}),
     ...(n.solids ? { solids: n.solids } : {}),
     ...(n.slots ? { slots: n.slots } : {}),
-    ...(n.scale ? { scale: n.scale } : {}),
     moving: !!(n.course || n.seats), course: !!n.course,
     ...(n.seats ? { seats: Object.keys(n.seats).map(Number) } : {}),
     ...(plain === 'room' && n.outline ? { outline: n.outline } : {}),
@@ -175,8 +174,9 @@ function restated(a: Node, b: Node): boolean {
   return false;
 }
 
-/** The box around a thing's solids `[cx, cz, hx, hz, yaw mdeg, y0, y1, …]`, mm in its frame, scaled; null with none. */
-export function boxOf(solids: number[][] | undefined, scalePpm?: number): Box | null {
+/** The box around a thing's solids `[cx, cz, hx, hz, yaw mdeg, y0, y1, …]`, mm in its frame, as large as it is (the world
+ *  writes them so, whatever its size); null with none. */
+export function boxOf(solids: number[][] | undefined): Box | null {
   if (!solids?.length) return null;
   let x0 = Infinity, x1 = -Infinity, z0 = Infinity, z1 = -Infinity, y0 = Infinity, y1 = -Infinity;
   for (const [cx, cz, hx, hz, yaw = 0, b = 0, t = 0] of solids) {
@@ -185,8 +185,7 @@ export function boxOf(solids: number[][] | undefined, scalePpm?: number): Box | 
     x0 = Math.min(x0, cx - ex); x1 = Math.max(x1, cx + ex); z0 = Math.min(z0, cz - ez); z1 = Math.max(z1, cz + ez);
     y0 = Math.min(y0, b); y1 = Math.max(y1, t);
   }
-  const k = scalePpm ? scalePpm / 1e6 : 1;
-  return { cx: ((x0 + x1) / 2) * k, cz: ((z0 + z1) / 2) * k, hx: ((x1 - x0) / 2) * k, hz: ((z1 - z0) / 2) * k, y0: y0 * k, y1: y1 * k };
+  return { cx: (x0 + x1) / 2, cz: (z0 + z1) / 2, hx: (x1 - x0) / 2, hz: (z1 - z0) / 2, y0, y1 };
 }
 
 /** Whether point (x, z) lies inside polygon `ring` (`[x, z]` rows). */
@@ -370,7 +369,7 @@ export class WorldFacts {
         else if (isBody(id) !== isBody(other)) [body, end] = isBody(id) ? [id, other] : [other, id];
         if (!body || !end) continue;
         if (type === MEMBER) add(end, { body, role: null, soul: this.nodes.get(body)?.soul ?? null });
-        else if (type === RESERVES) this.reservedBy.set(body, end);
+        else if (USES.has(type)) this.reservedBy.set(body, end);
       }
     }
     for (const a of this.byActivity.values()) {
@@ -504,13 +503,13 @@ export class WorldFacts {
     const id = this.reservedBy.get(body);
     if (!id) return null;
     const t = this.nodes.get(id);
-    return { id, kind: t?.kind ?? null, box: boxOf(t?.solids, t?.scale), pose: t ? this.pose(id) : null };
+    return { id, kind: t?.kind ?? null, box: boxOf(t?.solids), pose: t ? this.pose(id) : null };
   }
 
   private ride(n: Node): Ride | null {
     const p = n.parent ? this.nodes.get(n.parent) : undefined;
     if (!p || PLACES.has(p.plain)) return null;
-    return { id: p.id, kind: p.kind, slot: n.slot, moving: p.moving, box: boxOf(p.solids, p.scale), course: p.course,
+    return { id: p.id, kind: p.kind, slot: n.slot, moving: p.moving, box: boxOf(p.solids), course: p.course,
       seat: n.slot !== null && !!p.seats?.includes(n.slot), pose: this.pose(p.id), frame: this.pose(p.parent) };
   }
 

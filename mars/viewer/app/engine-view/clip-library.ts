@@ -9,7 +9,7 @@ import type { DrawnClip } from './activity-poses.ts';
 import { keepOwn, ownDrawing } from './own-drawings.ts';
 
 /** How the clip time follows the activity: a loop on take time (per-id phase), a one-shot from the activity's
- *  start (`since`), the first frame held, or a phase in [0, 1] given by the engine (sleepPose.standingFraction). */
+ *  start (`since`), the first frame held, or a phase in [0, 1] (how far getting up from the back has come). */
 export type ClipMode = 'loop' | 'once' | 'hold' | 'phase';
 export type LibraryPick = {
   clip: string;
@@ -36,8 +36,6 @@ export type PickContext = {
   /** Sitting on the grass (sit-ground or an overlay on it). */
   ground: boolean;
   speaking: boolean;
-  /** Engine sleep / wake on a mat (sleepPose): standingFraction 0 = lying, 1 = standing. */
-  sleep?: number;
   /** Surface swimming (buoyant) vs treading / bed-supported. */
   water?: 'swim' | 'tread';
   /** Ground speed m/s. */
@@ -67,7 +65,7 @@ function ownPick(id: string): LibraryPick | undefined {
 }
 
 /** Activities whose whole-body procedural frame (activity-poses.ts) the library clip replaces. Others keep theirs. */
-export const CLIP_BODY = new Set(['rest','lie', 'nap', 'sleep', 'get-up', 'listen', 'dance', 'sit-ground', 'cheer', 'nod', 'shake-head', 'pick-up', 'put-down', 'drink',
+export const CLIP_BODY = new Set(['rest','lie', 'nap', 'sleep', 'get-down', 'get-up', 'lay-down', 'lie-ground', 'lay-up', 'listen', 'dance', 'sit-ground', 'cheer', 'nod', 'shake-head', 'pick-up', 'put-down', 'drink',
   ...[...DRAWN].filter(([, p]) => p.body === 'stand').map(([id]) => id)]);
 keepOwn(CLIP_BODY, (d) => !!d.clip);
 
@@ -75,7 +73,6 @@ keepOwn(CLIP_BODY, (d) => !!d.clip);
 export const ASLEEP_DOWN = 2, ASLEEP_UP = 1.7;
 
 export function libraryPick(c: PickContext): LibraryPick | null {
-  if (c.sleep !== undefined) return { clip: 'LayToIdle', mode: 'phase', body: 'lie' };
   if (c.water === 'swim') return { clip: 'Swim_Fwd_Loop', mode: 'loop', body: 'swim', rate: 0.85 };
   if (c.water === 'tread') return { clip: 'Swim_Idle_Loop', mode: 'loop', body: 'tread' };
   const a = c.activity;
@@ -84,6 +81,8 @@ export function libraryPick(c: PickContext): LibraryPick | null {
   if (drawn && !c.ground && c.seated === (drawn.body === 'seat')) return drawn;
   if(a==='rest')return {clip:'Standby_Loop',mode:'loop',body:'stand'};
   if (a === 'lie' || a === 'nap') return { clip: 'LayToIdle', mode: 'hold', body: 'lie' };
+  // #11290: on the open ground: down to it and up again by the clip itself, and lying there as it begins
+  if (a === 'lie-ground') return { clip: 'LayToIdle', mode: 'hold', body: 'stand' };
   if (c.ground) {
     if (a === 'sit-ground' || a === 'idle' || a === 'sit') return { clip: 'GroundSit_Idle_Loop', mode: 'loop', body: 'ground-seat' };
     return { clip: 'GroundSit_Idle_Loop', mode: 'loop', body: 'ground-seat' }; // overlays: hands on top
@@ -98,7 +97,10 @@ export function libraryPick(c: PickContext): LibraryPick | null {
   switch (a) {
     // #11075: falling asleep where one stands: sitting down on the ground (asleep-pose.ts has the rest), and up again
     case 'sleep': return { clip: 'GroundSit_Enter', mode: 'once', fit: ASLEEP_DOWN, body: 'stand' };
+    case 'get-down': return { clip: 'GroundSit_Enter', mode: 'once', fit: ASLEEP_DOWN, body: 'stand' }; // #11275: onto the ground, to sit there awake
     case 'get-up': return { clip: 'GroundSit_Exit', mode: 'once', fit: ASLEEP_UP, body: 'stand' };
+    case 'lay-down': return { clip: 'LayToIdle', mode: 'once', fit: ASLEEP_DOWN, reverse: true, body: 'stand' };
+    case 'lay-up': return { clip: 'LayToIdle', mode: 'once', fit: ASLEEP_UP, body: 'stand' };
     case 'dance': return { clip: 'Dance_Loop', mode: 'loop', body: 'stand' };
     case 'cheer': return { clip: 'Celebration', mode: 'once', fit: 3, body: 'stand' };
     case 'nod': return { clip: 'Yes', mode: 'loop', body: 'stand', rate: 1.6 };

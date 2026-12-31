@@ -532,10 +532,7 @@
         {
           "act": {
             "this": "t1",
-            "form": "push",
-            "args": {
-              "swing": "swing_1"
-            }
+            "form": "push_red"
           },
           "actor": "b2",
           "receipt": "sw5",
@@ -636,10 +633,7 @@
         {
           "act": {
             "this": "t1",
-            "form": "ride",
-            "args": {
-              "place": "end_1"
-            }
+            "form": "ride_end_1"
           },
           "receipt": "ss1",
           "expect": {
@@ -648,7 +642,7 @@
               {
                 "change": "link",
                 "node": "t1",
-                "link": "rider",
+                "link": "rider_1",
                 "n": 1,
                 "end": "b1"
               },
@@ -659,6 +653,13 @@
                   "node": "t1",
                   "slot": "end_1"
                 }
+              },
+              {
+                "change": "set",
+                "node": "t1",
+                "field": "low_end",
+                "n": 28,
+                "to": "end_1"
               }
             ],
             "events": [
@@ -675,53 +676,12 @@
                 "changes": [
                   1
                 ]
-              }
-            ],
-            "timers": []
-          }
-        },
-        {
-          "act": {
-            "this": "t1",
-            "form": "ride",
-            "args": {
-              "place": "end_2"
-            }
-          },
-          "actor": "b2",
-          "receipt": "ss2",
-          "expect": {
-            "verdict": "yes",
-            "changes": [
-              {
-                "change": "link",
-                "node": "t1",
-                "link": "rider",
-                "n": 1,
-                "end": "b2"
               },
               {
-                "change": "reparent",
-                "node": "b2",
-                "to": {
-                  "node": "t1",
-                  "slot": "end_2"
-                }
-              }
-            ],
-            "events": [
-              {
-                "event": "eden:got_on",
+                "event": "eden:end_1_went_down",
                 "node": "t1",
                 "changes": [
-                  0
-                ]
-              },
-              {
-                "event": "eden:sat_down",
-                "node": "t1",
-                "changes": [
-                  1
+                  2
                 ]
               }
             ],
@@ -733,10 +693,39 @@
             "this": "t1",
             "form": "push_off_end_1"
           },
+          "receipt": "ss2",
+          "expect": {
+            "verdict": "no",
+            "reason": "not_linked",
+            "need": 0,
+            "says": "nobody_opposite"
+          }
+        },
+        {
+          "act": {
+            "this": "t1",
+            "form": "ride_end_2"
+          },
+          "actor": "b2",
           "receipt": "ss3",
           "expect": {
             "verdict": "yes",
             "changes": [
+              {
+                "change": "link",
+                "node": "t1",
+                "link": "rider_2",
+                "n": 2,
+                "end": "b2"
+              },
+              {
+                "change": "reparent",
+                "node": "b2",
+                "to": {
+                  "node": "t1",
+                  "slot": "end_2"
+                }
+              },
               {
                 "change": "set",
                 "node": "t1",
@@ -747,10 +736,24 @@
             ],
             "events": [
               {
-                "event": "eden:end_2_went_down",
+                "event": "eden:got_on",
                 "node": "t1",
                 "changes": [
                   0
+                ]
+              },
+              {
+                "event": "eden:sat_down",
+                "node": "t1",
+                "changes": [
+                  1
+                ]
+              },
+              {
+                "event": "eden:end_2_went_down",
+                "node": "t1",
+                "changes": [
+                  2
                 ]
               }
             ],
@@ -766,7 +769,22 @@
           "expect": {
             "verdict": "no",
             "reason": "field_differs",
-            "need": 0
+            "need": 1,
+            "says": "you_are_up"
+          }
+        },
+        {
+          "act": {
+            "this": "t1",
+            "form": "push_off_end_1"
+          },
+          "actor": "b2",
+          "receipt": "ss5",
+          "expect": {
+            "verdict": "no",
+            "reason": "field_differs",
+            "need": 1,
+            "says": "you_are_up"
           }
         },
         {
@@ -775,7 +793,7 @@
             "form": "push_off_end_2"
           },
           "actor": "b2",
-          "receipt": "ss5",
+          "receipt": "ss6",
           "expect": {
             "verdict": "yes",
             "changes": [
@@ -802,40 +820,40 @@
         {
           "act": {
             "this": "t1",
-            "form": "get_off"
+            "form": "push_off_end_2"
           },
-          "receipt": "ss6",
+          "actor": "b2",
+          "receipt": "ss7",
+          "expect": {
+            "verdict": "no",
+            "reason": "field_differs",
+            "need": 1,
+            "says": "you_are_up"
+          }
+        },
+        {
+          "act": {
+            "this": "t1",
+            "form": "push_off_end_1"
+          },
+          "receipt": "ss8",
           "expect": {
             "verdict": "yes",
             "changes": [
               {
-                "change": "unlink",
+                "change": "set",
                 "node": "t1",
-                "link": "rider",
-                "n": 1,
-                "end": "b1"
-              },
-              {
-                "change": "reparent",
-                "node": "b1",
-                "to": {
-                  "node": "room"
-                }
+                "field": "low_end",
+                "n": 28,
+                "to": "end_2"
               }
             ],
             "events": [
               {
-                "event": "eden:got_off",
+                "event": "eden:end_2_went_down",
                 "node": "t1",
                 "changes": [
                   0
-                ]
-              },
-              {
-                "event": "eden:stood_up",
-                "node": "t1",
-                "changes": [
-                  1
                 ]
               }
             ],
@@ -845,18 +863,48 @@
         {
           "act": {
             "this": "t1",
-            "form": "get_off"
+            "form": "push_off_end_2"
           },
           "actor": "b2",
-          "receipt": "ss7",
+          "receipt": "ss9",
+          "expect": {
+            "verdict": "yes",
+            "changes": [
+              {
+                "change": "set",
+                "node": "t1",
+                "field": "low_end",
+                "n": 28,
+                "to": "end_1"
+              }
+            ],
+            "events": [
+              {
+                "event": "eden:end_1_went_down",
+                "node": "t1",
+                "changes": [
+                  0
+                ]
+              }
+            ],
+            "timers": []
+          }
+        },
+        {
+          "act": {
+            "this": "t1",
+            "form": "get_off_end_2"
+          },
+          "actor": "b2",
+          "receipt": "ss10",
           "expect": {
             "verdict": "yes",
             "changes": [
               {
                 "change": "unlink",
                 "node": "t1",
-                "link": "rider",
-                "n": 1,
+                "link": "rider_2",
+                "n": 2,
                 "end": "b2"
               },
               {
@@ -865,6 +913,13 @@
                 "to": {
                   "node": "room"
                 }
+              },
+              {
+                "change": "set",
+                "node": "t1",
+                "field": "low_end",
+                "n": 28,
+                "to": "end_1"
               }
             ],
             "events": [
@@ -880,6 +935,70 @@
                 "node": "t1",
                 "changes": [
                   1
+                ]
+              },
+              {
+                "event": "eden:end_1_went_down",
+                "node": "t1",
+                "changes": [
+                  2
+                ]
+              }
+            ],
+            "timers": []
+          }
+        },
+        {
+          "act": {
+            "this": "t1",
+            "form": "get_off_end_1"
+          },
+          "receipt": "ss11",
+          "expect": {
+            "verdict": "yes",
+            "changes": [
+              {
+                "change": "unlink",
+                "node": "t1",
+                "link": "rider_1",
+                "n": 1,
+                "end": "b1"
+              },
+              {
+                "change": "reparent",
+                "node": "b1",
+                "to": {
+                  "node": "room"
+                }
+              },
+              {
+                "change": "set",
+                "node": "t1",
+                "field": "low_end",
+                "n": 28,
+                "to": "end_2"
+              }
+            ],
+            "events": [
+              {
+                "event": "eden:got_off",
+                "node": "t1",
+                "changes": [
+                  0
+                ]
+              },
+              {
+                "event": "eden:stood_up",
+                "node": "t1",
+                "changes": [
+                  1
+                ]
+              },
+              {
+                "event": "eden:end_2_went_down",
+                "node": "t1",
+                "changes": [
+                  2
                 ]
               }
             ],
@@ -891,10 +1010,11 @@
         "t1": {
           "kind": "eden:see_saw",
           "fields": {
-            "low_end": "end_1"
+            "low_end": "end_2"
           },
           "links": {
-            "rider": []
+            "rider_1": [],
+            "rider_2": []
           },
           "slots": {
             "end_1": [],
@@ -1546,6 +1666,22 @@
                   "node": "t1",
                   "slot": "break_end"
                 }
+              },
+              {
+                "change": "set",
+                "node": "t1",
+                "field": "cues",
+                "n": 31,
+                "to": 1
+              },
+              {
+                "change": "create",
+                "node": "pt1.0",
+                "kind": "eden:pool_cue",
+                "to": {
+                  "node": "b1",
+                  "hand": "left"
+                }
               }
             ],
             "events": [
@@ -1562,9 +1698,35 @@
                 "changes": [
                   1
                 ]
+              },
+              {
+                "event": "eden:took_a_cue",
+                "node": "t1",
+                "changes": [
+                  2
+                ]
+              },
+              {
+                "event": "eden:took_a_cue",
+                "node": "t1",
+                "changes": [
+                  3
+                ]
+              },
+              {
+                "event": "eden:cues_due",
+                "node": "t1",
+                "changes": []
               }
             ],
-            "timers": []
+            "timers": [
+              {
+                "node": "t1",
+                "form": "set_out_cues",
+                "after_us": 600000000,
+                "event": 4
+              }
+            ]
           }
         },
         {
@@ -1594,6 +1756,22 @@
                   "node": "t1",
                   "slot": "side"
                 }
+              },
+              {
+                "change": "set",
+                "node": "t1",
+                "field": "cues",
+                "n": 31,
+                "to": 0
+              },
+              {
+                "change": "create",
+                "node": "pt2.0",
+                "kind": "eden:pool_cue",
+                "to": {
+                  "node": "b2",
+                  "hand": "left"
+                }
               }
             ],
             "events": [
@@ -1610,9 +1788,35 @@
                 "changes": [
                   1
                 ]
+              },
+              {
+                "event": "eden:took_a_cue",
+                "node": "t1",
+                "changes": [
+                  2
+                ]
+              },
+              {
+                "event": "eden:took_a_cue",
+                "node": "t1",
+                "changes": [
+                  3
+                ]
+              },
+              {
+                "event": "eden:cues_due",
+                "node": "t1",
+                "changes": []
               }
             ],
-            "timers": []
+            "timers": [
+              {
+                "node": "t1",
+                "form": "set_out_cues",
+                "after_us": 600000000,
+                "event": 4
+              }
+            ]
           }
         },
         {
@@ -1645,6 +1849,13 @@
                 "field": "racked",
                 "n": 28,
                 "to": 0
+              },
+              {
+                "change": "set",
+                "node": "t1",
+                "field": "shots",
+                "n": 30,
+                "to": 1
               }
             ],
             "events": [
@@ -1653,6 +1864,13 @@
                 "node": "t1",
                 "changes": [
                   0
+                ]
+              },
+              {
+                "event": "eden:shot_taken",
+                "node": "t1",
+                "changes": [
+                  1
                 ]
               }
             ],
@@ -1675,6 +1893,13 @@
                 "field": "racked",
                 "n": 28,
                 "to": 0
+              },
+              {
+                "change": "set",
+                "node": "t1",
+                "field": "shots",
+                "n": 30,
+                "to": 2
               }
             ],
             "events": [
@@ -1683,6 +1908,13 @@
                 "node": "t1",
                 "changes": [
                   0
+                ]
+              },
+              {
+                "event": "eden:shot_taken",
+                "node": "t1",
+                "changes": [
+                  1
                 ]
               }
             ],
@@ -1705,6 +1937,13 @@
                 "field": "racked",
                 "n": 28,
                 "to": 1
+              },
+              {
+                "change": "set",
+                "node": "t1",
+                "field": "shots",
+                "n": 30,
+                "to": 0
               }
             ],
             "events": [
@@ -1713,6 +1952,13 @@
                 "node": "t1",
                 "changes": [
                   0
+                ]
+              },
+              {
+                "event": "eden:balls_racked",
+                "node": "t1",
+                "changes": [
+                  1
                 ]
               }
             ],
@@ -1742,6 +1988,26 @@
                 "to": {
                   "node": "room"
                 }
+              },
+              {
+                "change": "set",
+                "node": "pt2.0",
+                "field": "cues",
+                "n": 28,
+                "to": 0,
+                "by": -1
+              },
+              {
+                "change": "set",
+                "node": "t1",
+                "field": "cues",
+                "n": 31,
+                "to": 1,
+                "by": 1
+              },
+              {
+                "change": "remove",
+                "node": "pt2.0"
               }
             ],
             "events": [
@@ -1757,6 +2023,21 @@
                 "node": "t1",
                 "changes": [
                   1
+                ]
+              },
+              {
+                "event": "eden:put_the_cue_back",
+                "node": "t1",
+                "changes": [
+                  2,
+                  3
+                ]
+              },
+              {
+                "event": "eden:put_the_cue_back",
+                "node": "t1",
+                "changes": [
+                  4
                 ]
               }
             ],
@@ -1779,9 +2060,6 @@
       "after": {
         "t1": {
           "kind": "eden:pool_table",
-          "fields": {
-            "racked": 1
-          },
           "links": {
             "player": [
               "b1"
@@ -1792,6 +2070,11 @@
               "b1"
             ],
             "side": []
+          },
+          "fields": {
+            "cues": 1,
+            "racked": 1,
+            "shots": 0
           }
         }
       }

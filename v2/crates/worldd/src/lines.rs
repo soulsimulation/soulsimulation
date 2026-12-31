@@ -66,6 +66,10 @@ type R<T> = Result<T, Refusal>;
 /// what a rounding makes, nothing that is seen.
 const AS_ONE: (i64, i64) = (50_000, 1_000);
 
+/// How far it may be turned where it stands, millidegrees, and still be put back along its way with its riders in their
+/// seats: one step of a creator's turn. Turned farther it stands until they have got off.
+const A_TURN: i64 = 15_000;
+
 /// How long its way must have been free before it goes on, µs: whoever stepped out of it has gone on.
 const CLEAR: Micros = 500_000;
 /// How long it stands between two stops for what is in its way before it is put down there, µs: as long as a stop lasts,
@@ -118,6 +122,18 @@ struct Draw {
     met: Option<Met>,
 }
 
+/// Where a thing was put, and which way it faces there.
+type Put = (Vec3, Quat);
+
+/// How long one that a creator turned where it stands is left so before it is drawn back onto its way: a thing is turned
+/// step by step.
+const TURNING: Micros = 5_000_000;
+
+/// Whether what was put `was` and stands so `now` was only turned.
+fn turned((was, from): &Put, (now, to): &Put) -> bool {
+    was == now && from != to
+}
+
 /// Changes, by the thing they are written on.
 type Changes = BTreeMap<Id, Vec<Change>>;
 
@@ -129,9 +145,9 @@ struct Kept {
     lay: bool,
     said: Calls,
     /// Where it was put down last.
-    put: Vec3,
+    put: Put,
     /// Where those that it would haul stood that it does not.
-    others: Vec<(Id, Vec3)>,
+    others: Vec<(Id, Put)>,
     /// What it hauls, or did when it was last under way and does again once it is laid anew: no other line takes them.
     hauls: Vec<Id>,
     /// Something was written for it, with this course: the next tick finds that in the tree, or goes on from what is there.
@@ -140,6 +156,8 @@ struct Kept {
     draws: Vec<Draw>,
     /// Nothing is done for it before this world time.
     rest: Micros,
+    /// Until when it, or one that it would haul, is left as a creator turned it where it stands.
+    turning: Micros,
 }
 
 /// What keeps a line standing on its way.
@@ -176,11 +194,11 @@ struct Behind {
     /// The station of its course at which it stands at each call.
     stations: Vec<usize>,
     /// Where it was put down last.
-    put: Vec3,
+    put: Put,
 }
 
 impl Behind {
-    fn new(of: &Thing, speed: i64, course: Course, stations: Vec<usize>, put: Vec3) -> R<Behind> {
+    fn new(of: &Thing, speed: i64, course: Course, stations: Vec<usize>, put: Put) -> R<Behind> {
         let mut make = of.make.clone();
         make.speed = speed;
         Ok(Behind {
@@ -318,11 +336,11 @@ impl Under {
     ) -> R<()> {
         for b in &mut self.behind {
             let (at, yaw, _) = stands_at(&b.going.table, now)?;
+            b.put = (at, facing(yaw)?);
             out.entry(b.thing)
                 .or_default()
-                .push(put_down(live, b.thing, at, yaw)?);
+                .push(put_down(live, b.thing, b.put)?);
             slots.puts(b.thing, at);
-            b.put = at;
         }
         Ok(())
     }
@@ -335,7 +353,7 @@ impl Under {
         slots: &mut Slots,
         thing: Id,
         said: &Calls,
-        (put, waits): (Vec3, Micros),
+        (put, waits): (Put, Micros),
         out: &mut Changes,
     ) -> R<()> {
         self.offers(on, slots, thing, said, (put, waits))?;
@@ -357,15 +375,15 @@ impl Under {
         slots: &mut Slots,
         thing: Id,
         said: &Calls,
-        (put, waits): (Vec3, Micros),
+        (put, waits): (Put, Micros),
     ) -> R<()> {
         // The stops are the same for all of them, but for the stations.
-        slots.calls(thing, &self.course, put, stops_of(on.live, said), waits)?;
+        slots.calls(thing, &self.course, put.0, stops_of(on.live, said), waits)?;
         for b in &self.behind {
             slots.calls(
                 b.thing,
                 &b.course,
-                b.put,
+                b.put.0,
                 stops_of(on.live, &b.says(thing, said)),
                 waits,
             )?;
@@ -407,6 +425,19 @@ impl Under {
     /// the time its lap begins.
     fn over(&self, span: [Micros; 2]) -> Vec<(Micros, Swept)> {
         self.goings().flat_map(|(g, _)| laps(g, span)).collect()
+    }
+
+    /// The same as walkers keep off it, each with how much farther than from that one alone, µm (#12047). Between two stops
+    /// that is as far as from the widest of them: whoever let a narrow one by would else stand in the way of a wider one
+    /// behind it, and each would wait for the other. At a stop it is nothing: there they step up to each to get on.
+    fn kept_off(&self, span: [Micros; 2]) -> Vec<(Swept, i64)> {
+        let wide = |going: &Moving| going.make.half[0];
+        let widest = self.goings().map(|(g, _)| wide(g)).max().unwrap_or(0);
+        let between = self.stand(span[0]).is_none();
+        let more = |going: &Moving| if between { widest - wide(going) } else { 0 };
+        self.goings()
+            .flat_map(|(g, _)| laps(g, span).into_iter().map(move |(_, s)| (s, more(g))))
+            .collect()
     }
 
     /// The first thing in its way in a span of its course's own time, beyond the stop it stands at, and by when of that
@@ -571,7 +602,7 @@ fn come_near((a, far): &Way, (b, reach): &Way) -> bool {
 /// A thing that says it goes on a line that does not have it.
 #[derive(Clone, Copy, Debug)]
 struct Stray {
-    /// A creator put it elsewhere: it stands there.
+    /// A creator put it elsewhere or turned it: it stands there.
     moved: bool,
     /// When it was let go last.
     wrote: Option<Micros>,
@@ -834,11 +865,14 @@ fn placed(live: &Tree, thing: Id) -> R<(Placed, Pose)> {
     ))
 }
 
-/// `thing` put down at `at`, turned to `yaw`, on the ground it goes over: one change, whoever sits in it with it.
-fn put_down(live: &Tree, thing: Id, at: Vec3, yaw: i64) -> R<Change> {
+/// The way a thing faces that is turned to `yaw`, millidegrees.
+fn facing(yaw: i64) -> R<Quat> {
+    Quat::from_yaw_mdeg(yaw).map_err(|e| refusal("not-a-carrier", format!("its turn: {e:?}")))
+}
+
+/// `thing` put down there, facing so, on the ground it goes over: one change, whoever sits in it with it.
+fn put_down(live: &Tree, thing: Id, (at, orientation): Put) -> R<Change> {
     let (was, _) = placed(live, thing)?;
-    let orientation = Quat::from_yaw_mdeg(yaw)
-        .map_err(|e| refusal("not-a-carrier", format!("its turn: {e:?}")))?;
     Ok(Change::Reparent {
         node: thing,
         from: was.frame,
@@ -855,14 +889,16 @@ fn put_down(live: &Tree, thing: Id, at: Vec3, yaw: i64) -> R<Change> {
 }
 
 /// What the tree has of the line of `thing`: its course, what is said of it, and where it stands.
-fn written(live: &Tree, thing: Id) -> (Option<Course>, Option<Calls>, Vec3) {
+fn written(live: &Tree, thing: Id) -> (Option<Course>, Option<Calls>, Put) {
     let node = live.handle(thing).and_then(|h| live.node(h));
     let field = |f: u64| node.as_ref().and_then(|n| n.fields().get(&f));
     let place = node.as_ref().and_then(|n| n.place());
     (
         field(F_COURSE).and_then(Course::read),
         field(F_CALLS).and_then(Calls::read),
-        place.map_or(Vec3::ZERO, |p| p.position),
+        place.map_or((Vec3::ZERO, Quat::IDENTITY), |p| {
+            (p.position, p.orientation)
+        }),
     )
 }
 
@@ -922,6 +958,7 @@ impl Kept {
             wrote: None,
             draws: Vec::new(),
             rest: Micros::MIN,
+            turning: Micros::MIN,
         };
         slots.stands(thing);
         kept.others = kept.left_out(on.live);
@@ -1017,7 +1054,7 @@ impl Kept {
     }
 
     /// Where those that it would haul stand that it does not.
-    fn left_out(&self, live: &Tree) -> Vec<(Id, Vec3)> {
+    fn left_out(&self, live: &Tree) -> Vec<(Id, Put)> {
         let goes = |id: Id| {
             self.under
                 .iter()
@@ -1318,6 +1355,29 @@ impl Lines {
             .collect()
     }
 
+    /// The ground each one with somebody near has booked at `at`, as walkers keep off it: with how much farther than from
+    /// that one alone, µm ([`Under::kept_off`]).
+    pub(crate) fn kept_off(&self, at: Micros) -> Vec<(Id, Swept, i64)> {
+        let near = self.under_way().filter(|(_, u)| u.near);
+        near.flat_map(|(id, u)| {
+            let ways = u.kept_off(u.going.span(at));
+            ways.into_iter().map(move |(s, more)| (id, s, more))
+        })
+        .collect()
+    }
+
+    /// The ground the line of `thing` goes over next at full speed, as walkers keep off it, and whether it stands before
+    /// that for somebody or something. None at a stop, and where it runs no line.
+    pub(crate) fn wants(&self, thing: Id, at: Micros) -> Option<(bool, Vec<(Swept, i64)>)> {
+        let u = self.kept.get(&thing)?.under.as_ref()?;
+        let phase = u.going.span(at)[0];
+        if u.line.waiting.is_some() || u.stand(phase).is_some() {
+            return None;
+        }
+        let stands = u.held.is_some() && u.stood().is_some_and(|stood| at >= stood);
+        Some((stands, u.kept_off(u.going.wants(phase))))
+    }
+
     /// The place `thing` is driven from, where nobody drives it now; none of one that goes by itself, or runs no line.
     pub(crate) fn alone(&self, thing: Id) -> Option<u64> {
         self.kept.get(&thing)?.said.alone
@@ -1412,8 +1472,9 @@ impl Lines {
                 (was, now) => was.is_some() != now.is_some(),
             };
             kept.found = now;
-            // A creator put it elsewhere: it is on no way any more, and is laid anew from there.
+            // A creator put it elsewhere, or turned it where it stands: it is on no way any more, and is laid anew.
             let put = written(on.live, *thing).2;
+            let mut turning = turned(&kept.put, &put);
             if kept.put != put {
                 kept.put = put;
                 kept.under = None;
@@ -1426,8 +1487,10 @@ impl Lines {
                 let was = u.behind.len();
                 u.behind.retain(|b| {
                     let there = on.live.handle(b.thing).is_some();
-                    let moved = there && written(on.live, b.thing).2 != b.put;
+                    let now = written(on.live, b.thing).2;
+                    let moved = there && now != b.put;
                     if moved {
+                        turning |= turned(&b.put, &now);
                         let stray = Stray { moved, wrote: None };
                         strays.insert(b.thing, stray);
                     }
@@ -1436,9 +1499,14 @@ impl Lines {
                 kept.lay |= u.behind.len() != was;
                 kept.hauls = u.behind.iter().map(|b| b.thing).collect();
             }
-            // One that it could haul has come, or stands elsewhere.
+            // One that it could haul has come, stands elsewhere or faces another way.
             let others = kept.left_out(on.live);
             kept.lay |= others.iter().any(|o| !kept.others.contains(o));
+            let was = |id: Id| kept.others.iter().find(|o| o.0 == id);
+            turning |= (others.iter()).any(|(id, now)| was(*id).is_some_and(|w| turned(&w.1, now)));
+            if turning {
+                kept.turning = on.now + TURNING;
+            }
             kept.others = others;
             true
         });
@@ -1504,7 +1572,7 @@ impl Lines {
             self.left.insert(thing);
             let there = |c: Course| -> R<Change> {
                 let (at, yaw, _) = stands_at(&c.load()?, on.now)?;
-                put_down(on.live, thing, at, yaw)
+                put_down(on.live, thing, (at, facing(yaw)?))
             };
             let course = written(on.live, thing).0.filter(|_| !stray.moved);
             let mut changes: Vec<Change> = course.and_then(|c| there(c).ok()).into_iter().collect();
@@ -1627,7 +1695,7 @@ impl Kept {
             }
         };
         let (mut out, mut again) = (Changes::new(), false);
-        let draws = std::mem::take(&mut self.draws);
+        let (draws, turning) = (std::mem::take(&mut self.draws), self.turning);
         let Some(found) = &self.found else {
             self.lay = false;
             self.hauls.clear();
@@ -1636,7 +1704,8 @@ impl Kept {
             return Ok(out);
         };
         let laid = found.lay(on, thing).and_then(|(laid, calls)| {
-            // With somebody in any of them, it goes on from where it stands and none is moved anywhere.
+            // With somebody in any of them it goes on from where it stands. One with somebody in it is moved nowhere, and
+            // turned back by a step at most; one that nobody is in is drawn onto its way whoever is in the others.
             let all = || {
                 [thing]
                     .into_iter()
@@ -1651,7 +1720,7 @@ impl Kept {
             let mut behind = Vec::new();
             for (own, b) in laid.follow(&course).into_iter().zip(&laid.behind) {
                 let of = &found.things[b.car];
-                let put = placed(on.live, of.id)?.0.position;
+                let put = written(on.live, of.id).2;
                 behind.push(Behind::new(
                     of,
                     first.make.speed,
@@ -1668,7 +1737,7 @@ impl Kept {
             for (id, (going, top)) in under.all(thing).zip(under.goings()) {
                 let (at, yaw, _) = stands_at(&going.table, on.now)?;
                 let (was, here) = placed(on.live, id)?;
-                to.push((id, was.position, at, yaw));
+                to.push((id, (was.position, was.orientation), (at, facing(yaw)?)));
                 let far = lines::off(&[here.at], [at.x, at.z]);
                 let by = turn(yaw, here.yaw).abs();
                 if far <= AS_ONE.0 && by <= AS_ONE.1 {
@@ -1687,10 +1756,17 @@ impl Kept {
                         format!("{who} stands {} mm off its way{turned}, {why}", far / 1000);
                     refusal(lines::OFF_WAY, words)
                 };
-                if aboard {
+                let held = slots.holder(id).is_some();
+                if held && (far > AS_ONE.0 || by > A_TURN + AS_ONE.1) {
                     again = true;
                     return Err(off(
                         "with somebody in it: it goes on once they have got off",
+                    ));
+                }
+                if !held && by > AS_ONE.1 && on.now < turning {
+                    again = true;
+                    return Err(off(
+                        "as it was turned there just now: it goes back onto it once it is left so",
                     ));
                 }
                 let on_way = Pose {
@@ -1768,11 +1844,11 @@ impl Kept {
             (self.put, found.section.waits),
             &mut out,
         )?;
-        for (id, was, at, yaw) in to {
+        for (id, was, at) in to {
             if was != at {
-                let down = put_down(on.live, id, at, yaw)?;
+                let down = put_down(on.live, id, at)?;
                 out.entry(id).or_default().push(down);
-                slots.puts(id, at);
+                slots.puts(id, at.0);
                 match under.behind.iter_mut().find(|b| b.thing == id) {
                     Some(b) => b.put = at,
                     None => self.put = at,
@@ -1812,11 +1888,11 @@ impl Kept {
             }
             return Ok(out);
         }
+        self.put = (at, facing(yaw)?);
         out.entry(thing)
             .or_default()
-            .push(put_down(on.live, thing, at, yaw)?);
+            .push(put_down(on.live, thing, self.put)?);
         u.puts_behind(on.live, slots, on.now, &mut out)?;
-        self.put = at;
         let all: Vec<Id> = u.all(thing).collect();
         self.under = None;
         self.said = Calls::default();
@@ -1868,11 +1944,11 @@ impl Kept {
                 u.clock(on.now, FULL_RATE, over)?;
             } else if between && !held.down && on.now - stood >= STANDS {
                 let (at, yaw, _) = u.here(on.now)?;
+                self.put = (at, facing(yaw)?);
                 out.entry(thing)
                     .or_default()
-                    .push(put_down(on.live, thing, at, yaw)?);
+                    .push(put_down(on.live, thing, self.put)?);
                 slots.puts(thing, at);
-                self.put = at;
                 u.puts_behind(on.live, slots, on.now, &mut out)?;
                 u.held = Some(Held { down: true, ..held });
             }
@@ -1887,21 +1963,21 @@ impl Kept {
             None => (),
             Some(Do::Arrives(k)) => {
                 let (at, yaw) = lines::at_call(&u.course, &u.line.calls[k]);
+                self.put = (at, facing(yaw.unwrap_or(0))?);
                 out.entry(thing)
                     .or_default()
-                    .push(put_down(on.live, thing, at, yaw.unwrap_or(0))?);
+                    .push(put_down(on.live, thing, self.put)?);
                 slots.puts(thing, at);
-                self.put = at;
                 for b in &mut u.behind {
                     let own = Call {
                         station: b.stations[k],
                         stop: 0,
                     };
                     let (at, yaw) = lines::at_call(&b.course, &own);
-                    let down = put_down(on.live, b.thing, at, yaw.unwrap_or(0))?;
+                    b.put = (at, facing(yaw.unwrap_or(0))?);
+                    let down = put_down(on.live, b.thing, b.put)?;
                     out.entry(b.thing).or_default().push(down);
                     slots.puts(b.thing, at);
-                    b.put = at;
                 }
                 said.at = Some(k);
                 said.next = u.line.next(u.table(), on.now);

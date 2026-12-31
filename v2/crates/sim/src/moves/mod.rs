@@ -37,7 +37,7 @@ use replica::moves::{Effector, Ended, Library, Move, MoveRecord};
 use replica::time::Micros;
 use replica::tree::Tree;
 
-use crate::controller::{Controller, Driver, Part};
+use crate::controller::{Controller, Driver, Part, Stance};
 use crate::timers::{DueList, Key, Timer};
 use replica::world_model::show;
 
@@ -88,6 +88,13 @@ pub trait Reach {
         point: &Name,
     ) -> Option<i64>;
 
+    /// #11715: how far `target` truly is when it is near enough to touch, but on another floor that no doorway or stair
+    /// joins to the body's there: a hand or a foot does not reach it ([`Reach::distance`] is beyond every touch for
+    /// them), an aim may. `None` otherwise.
+    fn cut_off(&self, _body: Id, _target: Id, _point: &Name) -> Option<i64> {
+        None
+    }
+
     /// The named tip of the tool `body` holds in `limb`, if it holds one (B4, #2739). A move that reaches with the
     /// hand ([`Effector::Held`]) then reaches from that tip: a held tool lengthens the hand. The N lane answers it.
     fn tip(&self, _body: Id, _limb: &Name) -> Option<Name> {
@@ -98,6 +105,26 @@ pub trait Reach {
     /// worldd binds it). The record viewers read names it, not the form's own node, so the page turns the body
     /// toward it (#4330).
     fn aimed(&self, _body: Id, _point: &Name) -> Option<Id> {
+        None
+    }
+
+    /// #11808: where point `at` of `node`'s own frame, µm, lies when the thing is drawn in its parent's frame along a line
+    /// or an outline of its own (a bridge laid from bank to bank), in that parent's frame: where a walk to it goes.
+    /// `None` for any other thing: its point is off its own place.
+    fn laid(&self, _node: Id, _at: replica::pose::Vec3) -> Option<replica::pose::Vec3> {
+        None
+    }
+
+    /// #11864: where the body of `mine` may go down as it says, clear of what stands there, of every other body and of
+    /// the ground those of `others` take: where it stands, or the nearest place a few steps off. With `again` it walked
+    /// there for this and stands within a walk's end of the place: only other bodies are asked about. `None`: the world
+    /// knows nothing of the ground it stands on, and it goes down where it is.
+    fn free_ground(
+        &self,
+        _mine: &crate::forms::free_ground::Lain,
+        _others: &[crate::forms::free_ground::Lain],
+        _again: bool,
+    ) -> Option<crate::forms::free_ground::Free> {
         None
     }
 
@@ -121,6 +148,22 @@ pub trait Reach {
         _sets: &[(u64, replica::encode::Value)],
     ) -> Vec<(Id, [i64; 2])> {
         Vec::new()
+    }
+
+    /// What stands of the things that the entries `out` from the `from`th on change, once those are written (#11564), where
+    /// their kinds say that it follows their state: the entries that say so; or that something lies on what would go. The
+    /// world's entries answer it; nothing follows where there are none.
+    fn follows(
+        &self,
+        _out: &[replica::effects::Effect],
+        _from: usize,
+    ) -> Result<Vec<replica::effects::Effect>, Refusal> {
+        Ok(Vec::new())
+    }
+
+    /// Whether what stands of `node` follows its field `field`, so that a set of it waits for the walkers' map.
+    fn followed(&self, _node: Id, _field: u64) -> bool {
+        false
     }
 
     /// Why an act of `body` may not go on (#3915): the first of `named`, what its asker named, that the asker may not
@@ -270,7 +313,11 @@ fn measure(
         return Ok(None);
     }
     let (name, reach) = (mv.name.as_str(), mv.reach / 1000);
-    let mm = d.saturating_add(999) / 1000;
+    let cut_off = match mv.effector {
+        Effector::Aim => None,
+        _ => geo.cut_off(body, target, &mv.contact),
+    };
+    let mm = cut_off.unwrap_or(d).saturating_add(999) / 1000;
     let aimed = geo.aimed(body, &mv.contact);
     let at_arg = mv.contact.as_str() == crate::reach::AT_ARG;
     // #5063: the thing an aimed move looks at, unless the world does not name it (in a closed container).
@@ -326,7 +373,12 @@ fn measure(
             refuse(code, words)
         }
         None => {
-            let words = format!("{name}: {about}{}", next());
+            // Near enough, but for the wall or the storey between.
+            let between = match thing.and(cut_off) {
+                Some(_) => ", but on another floor with no doorway or stair between",
+                None => "",
+            };
+            let words = format!("{name}: {about}{between}{}", next());
             refuse(code, words)
         }
     }
@@ -474,15 +526,43 @@ pub fn named<'a>(library: &'a [Move], tree: &Tree, mv: &Name) -> Option<Cow<'a, 
     there.or_else(|| own_moves::find(tree, mv).map(Cow::Owned))
 }
 
-/// The body a role's move is made at, `other` being the member it is aimed at: a movement of a creator's kind that reaches
-/// with the hand touches nobody, so it is made at `body` itself (#10933). Every other move is made at `other`.
-pub fn made_at(mv: &Move, body: Id, other: Id) -> Id {
+/// Whether a role's move is made at the other member. A movement of a creator's kind that reaches with the hand touches
+/// nobody, so it is made at the member's own body (#10933); so is one of several in order (`listed`, #10932) whose entry
+/// names no point of another's body, as a handshake's or a hug's does (a clap, a cheer). Every other is made at the other.
+pub fn at_other(mv: &Move, listed: bool) -> bool {
+    let nowhere = ["souls:surface", "souls:contact"].contains(&mv.contact.as_str());
     let own = own_moves::parts(mv.name.as_str()).is_some();
-    if own && mv.effector != Effector::Aim {
-        body
-    } else {
-        other
-    }
+    mv.effector == Effector::Aim || !(own || listed && nowhere)
+}
+
+/// Whether a role's move touches the other member: made at it ([`at_other`]), and more than turned to it (a wave).
+pub fn touches(mv: &Move, listed: bool) -> bool {
+    mv.effector != Effector::Aim && at_other(mv, listed)
+}
+
+/// Whether a body a slot holds in `stance` makes `mv` with its legs left to the slot (#4143): one held standing makes
+/// any, one that sits a move made from a seat ([`Move::seated`]), one that lies that or a move made lying
+/// ([`Move::lying`]); `rests` once it is in the slot, not on its way there. Any other move that takes the legs waits until
+/// it stands on the floor.
+pub fn legs_left(mv: &Move, rests: bool, stance: Option<Stance>) -> bool {
+    let held = |s: Stance| rests && stance == Some(s);
+    mv.seated || held(Stance::Stand) || (mv.lying && held(Stance::Lie))
+}
+
+/// Whether `mv` takes the legs, by its claims or by what it blocks.
+pub fn takes_legs(mv: &Move) -> bool {
+    let legs = |w: &Want| {
+        matches!(
+            w,
+            Want::All(Class::Locomotion) | Want::One(Class::Locomotion)
+        )
+    };
+    mv.claims.iter().any(legs) || mv.blocks.contains(&Class::Locomotion)
+}
+
+/// The body a role's move is made at, `other` being the member it is aimed at ([`at_other`]).
+pub fn made_at(mv: &Move, listed: bool, body: Id, other: Id) -> Id {
+    if at_other(mv, listed) { other } else { body }
 }
 
 fn timer_name() -> Name {
@@ -541,6 +621,13 @@ impl Moves {
         self.live
             .get(&instance)
             .and_then(|l| l.afar.as_ref().map(|(_, w)| w.as_str()))
+    }
+
+    /// Whether move `instance` in progress reaches the thing it is made at, and does not only aim at it.
+    pub fn reaches(&self, instance: Instance) -> bool {
+        self.live
+            .get(&instance)
+            .is_some_and(|l| l.mv.effector != Effector::Aim)
     }
 
     /// The controller driver move `instance` in progress holds its resources under.

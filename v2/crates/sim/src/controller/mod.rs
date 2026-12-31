@@ -42,7 +42,7 @@
 //!   ([`Controller::lands_on`], a shore). Off dry ground, the velocity asked is cut to that ground's gait
 //!   (`crate::gaits::WADE`, `crate::gaits::SWIM`), whatever drives it.
 //! - **Standing still is not stepped.** A body with no velocity asked, none of its own and no track is left as it is:
-//!   the mover would leave it so.
+//!   the mover would leave it so. One whose floor an edit changed takes one step, which finds the floor's height (#11410).
 //!
 //! Not here: moves themselves and cancel rules (B2), gateway intents (lane I), drawing (lane V), and the transfer
 //! records of a crossing (N6's `mover::cross`).
@@ -392,6 +392,18 @@ impl Glide {
     /// (#7373): `from` and `via` and `to` as one line, the body as far along it as [`Glide::at`] would have it along a
     /// straight line of that length; [`Glide::at`] itself when `via` is empty.
     pub fn along(&self, from: Vec3, via: &[Vec3], t: Micros) -> Vec3 {
+        self.through(from, via, |a, b| line_len(a, &[b]), t)
+    }
+
+    /// [`Glide::along`], each piece of the line taking its share of the time by `cost` and not by its length: with
+    /// [`carried_as`] a level piece goes at a walk and only a steep one slower (#11089).
+    fn through(
+        &self,
+        from: Vec3,
+        via: &[Vec3],
+        cost: impl Fn(Vec3, Vec3) -> i64,
+        t: Micros,
+    ) -> Vec3 {
         if via.is_empty() {
             return self.at(from, t);
         }
@@ -399,10 +411,7 @@ impl Glide {
         pts.push(from);
         pts.extend_from_slice(via);
         pts.push(self.to);
-        let lens: Vec<i64> = pts
-            .windows(2)
-            .map(|w| i64::try_from(dist2(w[0], w[1]).isqrt()).unwrap_or(i64::MAX))
-            .collect();
+        let lens: Vec<i64> = pts.windows(2).map(|w| cost(w[0], w[1])).collect();
         let total: i64 = lens.iter().fold(0i64, |a, b| a.saturating_add(*b));
         // How far along: a straight glide of the line's length from 0, read on its x.
         let straight = Glide {
@@ -452,6 +461,15 @@ impl Glide {
             part(from.z, self.to.z),
         )
     }
+}
+
+/// How far a body walks on the level in the time the world carries it straight from `a` to `b`, µm (#11089): the way's
+/// length, or where it is steep as much as it takes at [`crate::slots::CLIMB_RATE`].
+pub(crate) fn carried_as(a: Vec3, b: Vec3) -> i64 {
+    let rise = i128::from(a.y) - i128::from(b.y);
+    let climb = rise.abs() * i128::from(crate::gaits::WALK.speed)
+        / i128::from(crate::slots::CLIMB_RATE.max(1));
+    line_len(a, &[b]).max(i64::try_from(climb).unwrap_or(i64::MAX))
 }
 
 /// How long a line is from `from` through each of `line`'s points, µm.
@@ -591,9 +609,14 @@ struct Slot {
     /// The points the glide passes through on its way to its end, in order (#7373: a line of holds climbed,
     /// [`Controller::glide_along`]); empty for a straight glide.
     glide_via: Vec<Vec3>,
+    /// Whether each piece of that way has its own pace ([`Controller::glide_over`]).
+    glide_paced: bool,
     /// Where the world's carry of it out of a place it held lands it ([`Controller::carry_out`], #8584): the node and
     /// the point. It counts only while its track still lands there.
     out_to: Option<(Id, Vec3)>,
+    /// The floor under it was changed since its last step: one who stands takes a step too, which brings it to a floor
+    /// that came out at another height (#11410).
+    new_floor: bool,
     /// The way of its last step on its feet since it last stood still or was turned, x and z, µm ([`Slot::settle`]).
     gone: Option<[i64; 2]>,
 }
@@ -625,6 +648,16 @@ impl BuildBasis {
     /// (#9747).
     pub fn lands_dry(&self) -> Option<(Id, Vec3)> {
         self.lands_dry
+    }
+
+    /// Whether this body stands or walks freely on its own feet, so that its floor may come out a step higher or lower
+    /// under it (#11410): not one that sits or lies, that the world is moving, or that holds something with its hands (a
+    /// load carried with others, a rail).
+    pub fn free_on_its_feet(&self) -> bool {
+        self.input.stance == Stance::Stand
+            && self.track.is_none()
+            && !self.gliding
+            && !self.claims.holds_any(Class::Manipulator)
     }
 }
 
@@ -730,6 +763,9 @@ pub struct Controller {
     /// Which way each body held in a place would lie there, head to feet, on the floor it is marked on, 1 m long
     /// ([`Controller::mark_held`]).
     held_along: BTreeMap<Id, [i64; 2]>,
+    /// Who is down on a floor by an act that its stance says nothing of ([`Controller::goes_down`]): the node and the
+    /// point where it went down, and from where to where it lies along the way it faces, µm.
+    down: BTreeMap<Id, (Id, Vec3, [i64; 2])>,
     /// The bodies being carried across a link now, out of `near` while they cross (#6719: a walker still sees them,
     /// through their frames, [`Controller::crossers`]).
     crossing: BTreeSet<Id>,
@@ -996,7 +1032,9 @@ impl Controller {
                 lands: None,
                 glide: None,
                 glide_via: Vec::new(),
+                glide_paced: false,
                 out_to: None,
+                new_floor: false,
                 gone: None,
             },
         );
@@ -1008,6 +1046,7 @@ impl Controller {
         self.woken.remove(&body);
         self.near.remove_body(body);
         self.held_along.remove(&body);
+        self.down.remove(&body);
         self.crossing.remove(&body);
         let was = self
             .bodies
@@ -1229,7 +1268,10 @@ impl Controller {
             if moving {
                 continue;
             }
-            match target.triangle.rebind(&current.moved) {
+            // One who has sat down or taken hold since is not moved with the floor either (#11410).
+            let stays = !current.free_on_its_feet() && target.triangle.moves(&current.moved);
+            let after = target.triangle.rebind(&current.moved);
+            match after.filter(|_| !stays) {
                 Some(after) => out.push((current, after)),
                 None if !target.triangle.contains(&current.moved) => walked = true,
                 None => {
@@ -1276,6 +1318,7 @@ impl Controller {
                 .expect("validated surface-owned actor");
             slot.moved.piece = after.piece;
             slot.moved.tri = after.tri;
+            slot.new_floor = true;
         }
         Ok(value)
     }
@@ -1364,18 +1407,58 @@ impl Controller {
         true
     }
 
-    /// The way `b` lies, head to feet, on the floor where the near have it (x, z, 1 m long); `None` for one that does not
-    /// lie (#10258). One on the ground lies the way it faced.
-    pub fn lies_along(&self, b: &Moved) -> Option<[i64; 2]> {
+    /// `body` went down where it stands, by an act its stance says nothing of (#11884): `line` is from where to where it
+    /// lies along the way it faces, µm, twice 0 for one that sits. `None`: it is up again, as by a step on its own
+    /// legs. It is up, too, once it is somewhere else.
+    pub fn goes_down(&mut self, body: Id, line: Option<[i64; 2]>) {
+        let at = self
+            .body(body)
+            .map(|b| (b.pose.frame.node, b.pose.position));
+        match line.zip(at) {
+            Some((line, (node, p))) => self.down.insert(body, (node, p, line)),
+            None => self.down.remove(&body),
+        };
+    }
+
+    /// Who went down on `node` by such an act and lies from its own point on, the feet there ([`Controller::goes_down`]), in
+    /// id order.
+    pub(crate) fn lie_from_their_feet(&self, node: Id) -> impl Iterator<Item = Id> {
+        (self.down.iter())
+            .filter(move |(_, (on, _, [from, to]))| *on == node && *from >= 0 && from < to)
+            .map(|(id, _)| *id)
+    }
+
+    /// How `b` is down on the floor where the near have it: the way its head has it (x, z, 1 m long), and from where to
+    /// where it lies along that way, µm, twice 0 for one that sits; `None` for one that stands or moves (#10258, #11884).
+    /// One on the ground lies the way it faced.
+    pub fn lies(&self, b: &Moved) -> Option<([i64; 2], [i64; 2])> {
+        /// How far one may have been moved where it lies, µm.
+        const SHIFTED: i64 = 300_000;
         // Nobody who moves over the ground lies: most of those near a walker are asked no further.
-        if b.linear != Vec3::ZERO || self.input(b.id)?.stance != Stance::Lie {
+        if b.linear != Vec3::ZERO {
             return None;
         }
-        if b.pose.support == Support::Slot {
-            return self.held_along.get(&b.id).copied();
+        let held = b.pose.support == Support::Slot;
+        let line = match self.input(b.id)?.stance {
+            Stance::Lie => {
+                let build = self.build(b.id)?;
+                let half = (build.height_mm / 2 - build.size.radius_mm()).max(0) * 1000;
+                [-half, half]
+            }
+            Stance::Sit => [0, 0],
+            Stance::Stand => {
+                let (node, p, line) = self.down.get(&b.id).filter(|_| !held)?;
+                let q = b.pose.position;
+                let there = *node == b.pose.frame.node
+                    && (p.x - q.x).abs().max((p.z - q.z).abs()) <= SHIFTED;
+                there.then_some(*line)?
+            }
+        };
+        if held {
+            return Some((self.held_along.get(&b.id).copied()?, line));
         }
         let front = b.pose.orientation.rotate(Vec3::new(1_000_000, 0, 0)).ok()?;
-        Some([front.x, front.z])
+        Some(([front.x, front.z], line))
     }
 
     /// Hands `body`, held in a slot, over into `frame`, another slot, at `position` in its frame turned by `turn`, for
@@ -1874,6 +1957,7 @@ impl Controller {
         s.touched = true;
         s.glide = Some((g, s.moved.pose.position));
         s.glide_via = Vec::new();
+        s.glide_paced = false;
         Ok(())
     }
 
@@ -1882,6 +1966,14 @@ impl Controller {
     pub fn glide_along(&mut self, body: Id, g: Glide, via: Vec<Vec3>) -> R<()> {
         self.glide(body, g)?;
         self.slot(body)?.glide_via = via;
+        Ok(())
+    }
+
+    /// [`Controller::glide_along`], each piece of the way at its own pace ([`carried_as`]): over a deck at a walk, then
+    /// down to a boat no faster than a walk's climb (#11089).
+    pub fn glide_over(&mut self, body: Id, g: Glide, via: Vec<Vec3>) -> R<()> {
+        self.glide_along(body, g, via)?;
+        self.slot(body)?.glide_paced = true;
         Ok(())
     }
 
@@ -2044,6 +2136,31 @@ impl Controller {
         })
     }
 
+    /// Whether `body` stood at `at` on `node` would be clear of every other body's room there, both their radii as
+    /// [`Size::room_mm`] keeps them (#7708).
+    pub fn room_at(&self, body: Id, node: Id, at: Vec3) -> bool {
+        let size = |id| self.get(id).map_or(Size::Standard, |s| s.build.size);
+        let mine = size(body);
+        let far = mine.room_mm(Size::Giant) * 1000;
+        (self.near.bodies_within(node, [at.x, at.z], far).iter())
+            .all(|&(o, d)| o == body || d >= mine.room_mm(size(o)) * 1000)
+    }
+
+    /// How far `body`, stood at `at` on `node`, would be from the nearest other body there beyond both their radii, µm; less
+    /// than none where the two would overlap, and `i64::MAX` with none near.
+    pub fn apart_at(&self, body: Id, node: Id, at: Vec3) -> i64 {
+        let radius = |id| {
+            let build = self.get(id).map_or(Build::STANDARD, |s| s.build);
+            build.size.radius_mm() * 1000
+        };
+        let far = radius(body) + Size::Giant.radius_mm() * 1000;
+        (self.near.bodies_within(node, [at.x, at.z], far).iter())
+            .filter(|&&(o, _)| o != body)
+            .map(|&(o, d)| d - radius(body) - radius(o))
+            .min()
+            .unwrap_or(i64::MAX)
+    }
+
     /// The ground the carry under way lands `body` on (#3225: a shore crossing's far ground); without it, dry.
     /// `crossing-not-under-way` when it is not carried.
     pub fn lands_on(&mut self, body: Id, ground: Ground) -> R<()> {
@@ -2141,6 +2258,14 @@ impl Controller {
     /// each where the mover last left it in the frame it crosses in.
     pub fn crossers(&self) -> impl Iterator<Item = &Moved> {
         self.crossing.iter().filter_map(|id| self.body(*id))
+    }
+
+    /// Whether `body` is on its way up to a floor that came out higher under it (#11410): from the change until the tick
+    /// that brings it there. Its feet are below that floor meanwhile, as they should be. One who walks is there in a tick.
+    pub fn rises_with_floor(&self, body: Id) -> bool {
+        self.bodies.get(&body).is_some_and(|s| {
+            s.new_floor || (s.input.velocity == Vec3::ZERO && s.moved.linear.y > 0)
+        })
     }
 
     /// The bodies as the mover last left them, in id order.
@@ -2458,17 +2583,7 @@ impl Controller {
                 {
                     return false;
                 }
-                let far = mine.room_mm(Size::Giant) * 1000;
-                !self
-                    .near
-                    .bodies_within(t.to, [q.x, q.z], far)
-                    .iter()
-                    .any(|&(o, d)| {
-                        o != *id
-                            && d < mine
-                                .room_mm(self.get(o).map_or(Size::Standard, |b| b.build.size))
-                                * 1000
-                    })
+                self.room_at(*id, t.to, q)
             };
             if left <= reach && taken(at, &landings) {
                 // Taken in turns: the first spot along the end no body's room takes in and no carry lands on. An
@@ -2639,6 +2754,7 @@ impl Controller {
                 && (slot.track.is_some()
                     || slot.glide.is_some()
                     || slot.input.velocity != Vec3::ZERO
+                    || slot.new_floor
                     || slot.moved.linear != Vec3::ZERO)
             {
                 let mut copy = slot.clone();
@@ -2822,10 +2938,12 @@ impl Gave {
 impl Slot {
     /// A tick it stands through where it is, held (at its track's end while a body is in its landing's way, or with
     /// its crew, #6300): its voice and its input's record go on, it moves at no speed, and it is not put again in "who
-    /// is near".
+    /// is near". One held on the way to a floor that came out at another height goes on to it afterwards (#11410).
     fn stand_held(&mut self, id: Id, at: Micros, o: &mut Gave) {
         self.speak(id, at, &mut o.said);
         self.log(id, at, &mut o.log);
+        let on_its_feet = self.track.is_none() && self.glide.is_none();
+        self.new_floor |= on_its_feet && self.moved.linear.y != 0;
         self.moved.linear = Vec3::ZERO;
         o.put.push(false);
     }
@@ -2882,7 +3000,10 @@ impl Slot {
             }
         };
         let end = at;
-        let p = g.along(from, &self.glide_via, end);
+        let p = match self.glide_paced {
+            true => g.through(from, &self.glide_via, carried_as, end),
+            false => g.along(from, &self.glide_via, end),
+        };
         let old = self.moved.pose.position;
         let v = |a: i64, b: i64| ((i128::from(b - a) * 1_000_000) / i128::from(dt)) as i64;
         self.moved.linear = Vec3::new(v(old.x, p.x), v(old.y, p.y), v(old.z, p.z));
@@ -2951,8 +3072,9 @@ impl Slot {
             return self.track.as_ref().is_none_or(|t| t.link.is_none());
         }
         self.moved.pose.orientation = self.input.facing;
+        let new_floor = std::mem::take(&mut self.new_floor);
         // Standing still with no velocity asked: the mover would leave it as it is.
-        if self.input.velocity == Vec3::ZERO && self.moved.linear == Vec3::ZERO {
+        if self.input.velocity == Vec3::ZERO && self.moved.linear == Vec3::ZERO && !new_floor {
             return false;
         }
         let Support::Surface { surface, .. } = self.moved.pose.support else {
@@ -3117,6 +3239,112 @@ mod class_tests {
             assert_eq!(c.body(id).unwrap().pose.support, build.support(id));
         }
     }
+    /// #11410: a floor that comes out a step higher or lower under one who stands takes them along, a little each tick;
+    /// more than a step, or one who sits, is refused as before. One held for a tick on the way (a load passes) gets there
+    /// all the same.
+    #[test]
+    fn who_stands_goes_a_step_up_or_down_with_the_floor() {
+        struct Hold(bool);
+        impl Joint for Hold {
+            fn crews(&mut self, _: Micros) -> Vec<(Id, Vec<Id>)> {
+                Vec::new()
+            }
+            fn has_obstacles(&self) -> bool {
+                true
+            }
+            fn passes(&self, _: &Controller, _: [Moved; 2]) -> bool {
+                !self.0
+            }
+            fn admit(
+                &mut self,
+                _: Id,
+                _: Micros,
+                _: &Controller,
+                _: &dyn Fn(Id) -> Option<[Moved; 2]>,
+            ) -> bool {
+                true
+            }
+        }
+        const TICK: Micros = 50_000;
+        let step = crate::ground::STEP;
+        let floor = |high: i64| {
+            let (id, _, flat) = fixture();
+            let mut pc = flat.pieces()[0].clone();
+            let up = i32::try_from(high).unwrap();
+            for v in pc.outline.iter_mut().flatten().chain(&mut pc.vertices) {
+                v[1] += up;
+            }
+            Surface::new(id, vec![pc])
+        };
+        let (id, family, old) = fixture();
+        let frame = Frame {
+            node: id,
+            slot: None,
+        };
+        let at = Vec3::new(1_000_000, 0, -1_000_000);
+        for (high, sits, taken, held) in [
+            (0, false, true, 0),
+            (40, false, true, 0),
+            (step, false, true, 0),
+            (-step, false, true, 0),
+            (step, false, true, 4),
+            (-step, false, true, 4),
+            (step + 1, false, false, 0),
+            (-step - 1, false, false, 0),
+            (0, true, true, 0),
+            (40, true, false, 0),
+        ] {
+            let said = format!("{high} mm, sits: {sits}, held in tick {held}");
+            let moved = old.place(id, frame, at, Quat::IDENTITY).unwrap();
+            let mut c = Controller::new();
+            c.add(family.clone(), moved).unwrap();
+            let new = floor(high);
+            let target = PreparedRebind {
+                before: c.build_basis(id).unwrap(),
+                triangle: new.rebind_triangle(0, moved.tri, 0).unwrap(),
+            };
+            if sits {
+                c.bodies.get_mut(&id).unwrap().input.stance = Stance::Sit;
+            }
+            let ready = c.certify_rebinds(std::slice::from_ref(&target));
+            assert_eq!(ready.is_ok(), taken, "{said}");
+            let Ok(ready) = ready else { continue };
+            c.commit_rebinds(&ready, || Ok(())).unwrap();
+            assert!(c.rises_with_floor(id), "{said}");
+            // The commit itself moves nobody.
+            assert_eq!(c.body(id).unwrap().pose, moved.pose, "{said}");
+            assert_eq!(c.body(id).unwrap().linear, Vec3::ZERO, "{said}");
+            let floors = BTreeMap::from([(id, new)]);
+            let (mut before, mut ticks) = (0, 0);
+            for n in 1..=20 {
+                let mut joint = Hold(n == held);
+                let out = c.step_jointly(|_, _, _| Some(&floors), TICK, n * TICK, 1, &mut joint);
+                assert!(out.refused.is_empty(), "{said}: {:?}", out.refused);
+                let p = c.body(id).unwrap().pose.position;
+                assert_eq!([p.x, p.z], [at.x, at.z], "{said}");
+                assert!(n != held || p.y == before, "{said}: it stands");
+                // Below its floor only while it rises, so one left below it is still found (`walk.body-sunk`).
+                let below = high * 1000 - p.y;
+                assert!(below <= 0 || c.rises_with_floor(id), "{said}: {below}");
+                let by = (p.y - before).abs();
+                assert!(by <= crate::mover::WITH_FLOOR * TICK / 1_000_000, "{said}");
+                ticks += i64::from(by != 0);
+                before = p.y;
+            }
+            assert_eq!(before, high * 1000, "{said}: on its floor");
+            assert_eq!(c.body(id).unwrap().linear, Vec3::ZERO, "{said}: at rest");
+            assert!(!c.rises_with_floor(id), "{said}: at rest");
+            assert_eq!(ticks, (high.abs() + 21) / 22, "{said}");
+            // One who walks uphill is not on the way to a new floor.
+            let slot = c.bodies.get_mut(&id).unwrap();
+            slot.moved.linear.y = 1;
+            assert!(c.rises_with_floor(id), "{said}: stands");
+            let slot = c.bodies.get_mut(&id).unwrap();
+            slot.input.velocity = Vec3::new(1_000_000, 0, 0);
+            assert!(!c.rises_with_floor(id), "{said}: walks");
+        }
+    }
+
     #[test]
     fn current_point_certificate_keeps_motion_and_refuses_changed_admission_atomically() {
         let (id, family, surface) = fixture();
@@ -3231,7 +3459,7 @@ mod class_tests {
             let slot = c.bodies.get_mut(&id).unwrap();
             match change {
                 0 => slot.moved.pose.position.x = 100_000_000,
-                1 => slot.moved.pose.position.y += 1,
+                1 => slot.moved.pose.position.y += crate::ground::STEP * 1000 + 1,
                 2 => slot.build.size = replica::kinds::sizes::Size::Large,
                 3 => slot.moved.pose.frame.slot = Some(1),
                 4 => slot.moved.pose.support = Support::Slot,
@@ -3366,7 +3594,7 @@ mod class_tests {
         assert!(c.step(&surfaces, 50_000, at + 50_000).refused.is_empty());
         assert!(c.body(id).unwrap().pose.position.x > x);
         // A changed admission still refuses by its existing name, never as walked on.
-        c.bodies.get_mut(&id).unwrap().moved.pose.position.y += 1;
+        c.bodies.get_mut(&id).unwrap().moved.pose.position.y += crate::ground::STEP * 1000 + 1;
         assert_eq!(
             c.certify_or_walked(&again).unwrap_err().name,
             "edit.body-stale"

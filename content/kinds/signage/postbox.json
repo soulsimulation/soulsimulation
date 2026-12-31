@@ -29,7 +29,7 @@
       "at_mm": [
         0,
         0,
-        600
+        700
       ],
       "yaw_mdeg": 180000
     },
@@ -67,7 +67,7 @@
           "select": {
             "of": "things",
             "kind": "eden:letter",
-            "in": "here",
+            "in": "held",
             "anchor": "me",
             "order": "nearest",
             "rank": 1

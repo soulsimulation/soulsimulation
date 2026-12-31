@@ -156,7 +156,7 @@ test('sustained rapid changes fold exactly without recursive skeleton evaluation
   }finally{HumanViews.prototype.setFrame=original;people.dispose();setHumanGround(null);}
 });
 
-test('recorded owner and instrument context is sampled at its boundary, never inherited from the next action',async()=>{
+test('recorded instrument context is sampled at its boundary, never inherited from the next action',async()=>{
   const [{TakePeople},{Runtime},{Spatial},{emptyWorld,human},{TakeRecorder},{openGround}]=await Promise.all([
     import('./take-replay.ts'),import('../../engine/runtime/runtime.ts'),import('../../engine/spatial/service.ts'),
     import('../../engine/world/factory.ts'),import('../../engine/take/recorder.ts'),import('../../engine/test/frame-fixtures.ts')]);
@@ -165,7 +165,6 @@ test('recorded owner and instrument context is sampled at its boundary, never in
   for(let tick=0;tick<70;tick++){
     body.human!.activity=tick<40?'idle':tick<50?'clap':'nod';
     body.human!.instrument=tick>=40&&tick<50?'guitar':undefined;
-    body.human!.handActuator=tick>=52&&tick<54?{target:'switch',at:[.2,1,0],startTick:52}:undefined;
     runtime.step();
   }
   const people=new TakePeople(recorder.finish());people.setTemplates([await template('woman')]);
@@ -174,41 +173,43 @@ test('recorded owner and instrument context is sampled at its boundary, never in
   try{
     people.show(2.56,2.56);assert.equal(sample!.instrument,undefined);assert.equal(sample!.clipOrigin!.sample.instrument,'guitar','prior instrument comes from the old record');
     assert.equal(sample!.clipOrigin!.sample.seatHeight,undefined,'an absent historical seat stays absent');
-    people.show(2.66,2.66);assert(sample!.handActuator,'the actual recorder carries its native owner');assert.equal(sample!.clipOrigin,undefined,'a recorded actuator never enters the cosmetic whole-body blend');
-    people.show(2.81,2.81);assert.equal(sample!.handActuator,undefined);assert.equal(sample!.activity,'nod');assert.equal(sample!.clipOrigin,undefined,'releasing an owner without an activity change cannot resume the unrelated older free origin');
-    const fresh=new TakePeople(people.take);fresh.setTemplates([await template('woman')]);
-    const history=(fresh as unknown as {clipOrigin(id:string,tick:number,current:SampledHuman):unknown});
-    assert.equal(history.clipOrigin(id,2.81/people.take.dt,sample!),undefined,'a fresh seek sees the same recorded ownership barrier');fresh.dispose();
   }finally{people.dispose();}
 });
 
-test('dedicated seats, floor, locomotion, paired and held owners ignore upright clip history',async()=>{
+test('dedicated seats, floor, paired and held owners ignore upright clip history',async()=>{
   const source=await template('woman'),id='clip-owner-control';setHumanGround(()=>0);
   const controls:Partial<SampledHuman>[]=[
     {activity:'nod',baseActivity:'sit',seatHeight:.45},
     {activity:'stargaze',activityAge:2},
     {activity:'pushups',activityAge:1.2},
-    {activity:'walk',walk:1,walkDist:1.3,speed:1},
     {activity:'handshake',activityAge:.7,partner:'partner'},
     {activity:'idle',prop:'cup'},
     {activity:'idle',instrument:'guitar'},
     {activity:'nod',hands:{left:[.3,1,0]}},
-    {activity:'idle',handActuator:{target:'switch',at:[.2,1,0],startTick:0},handActuatorTime:.3},
     {activity:'idle',formPress:[{hand:'left',start:0,contact:250000,end:550000}]},
     {activity:'jump',activityAge:.4},
   ];
-  const draw=(extra:Partial<SampledHuman>,history:boolean,speaking=false)=>{
+  // (#11203: a raised hand does go over into a greeting and a hop: wave-reads.test.ts; a nod leaves nothing to go over)
+  const draw=(extra:Partial<SampledHuman>,history:boolean,speaking=false,from=extra.partner||extra.activity==='jump'?'nod':'wave')=>{
     const views=new HumanViews();views.setTemplates([source]);
     try{
       const sample:SampledHuman={id,p:[0,0,0],yaw:.25,walk:0,walkDist:0,activity:'nod',activityAge:.1,...extra};
-      if(history)sample.clipOrigin={age:.1,sample:{id,p:[0,0,0],yaw:.25,walk:0,walkDist:0,activity:'wave',activityAge:.6}};
+      if(history)sample.clipOrigin={age:.1,sample:{id,p:[0,0,0],yaw:.25,walk:0,walkDist:0,activity:from,activityAge:.6}};
       views.setFrame([sample,{id:'partner',p:[.85,0,0],yaw:Math.PI,walk:0,walkDist:0,activity:'handshake',activityAge:.7,partner:id}],.3);
       if(speaking)views.setSpeaking(new Set([id]));views.render(1);
-      return {points:views.meshPoints(id,1),root:views.bodyObject(id)!.position.toArray(),bones:views.bones()[id]};
+      const legs:number[]=[];views.bodyObject(id)!.traverse(o=>{if((o as THREE.Bone).isBone&&/^(UpperLeg|LowerLeg|Foot)[LR]$/.test(o.name)){o.updateWorldMatrix(true,false);legs.push(...o.matrixWorld.elements);}});
+      return {legs,points:views.meshPoints(id,1),root:views.bodyObject(id)!.position.toArray(),bones:views.bones()[id]};
     }finally{views.clear();}
   };
   try{
     for(const control of controls){const a=draw(control,false),b=draw(control,true);assert(distance(a.points,b.points)<1e-5,JSON.stringify(control)+' retains its existing whole pose');assert.deepEqual(a.root,b.root);assert.deepEqual(a.bones,b.bones);}
+    // #12094: who walks off lowers the arm that waved from where it was; the walk keeps the place, the feet and the legs
+    const walk:Partial<SampledHuman>={activity:'walk',walk:1,walkDist:1.3,speed:1},plain=draw(walk,false),off=draw(walk,true),wave=draw({activity:'wave',activityAge:.6},false);
+    assert.deepEqual(off.root,plain.root);assert.deepEqual(off.bones.feet,plain.bones.feet);
+    const palms=(a:typeof plain,b:typeof plain)=>Math.max(...a.bones.arms.map((arm,i)=>Math.hypot(...arm.palm.map((x,j)=>x-b.bones.arms[i].palm[j]))));
+    assert.equal(plain.legs.length,6*16);assert(Math.max(...off.legs.map((x,i)=>Math.abs(x-plain.legs[i])))<1e-6,'the legs stay the walk\'s own');
+    const way=palms(wave,plain),left=palms(off,plain),gone=palms(off,wave);
+    assert(way>.3&&left>.05&&gone>.02&&left<way,`the hand is between the wave and the walk: ${way}, ${left}, ${gone}`);
     assert(distance(draw({},false,true).points,draw({},true,true).points)<1e-5,'live speaking is an explicit unrecorded owner and is not reconstructed from a silent origin');
   }finally{setHumanGround(null);}
 });

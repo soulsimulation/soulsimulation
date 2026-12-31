@@ -209,6 +209,8 @@ jobs:
           { cat "$PER_RUN/out/verdict.md"; echo; cat "$PER_RUN/out/report.md" 2> /dev/null || true; } >> "$GITHUB_STEP_SUMMARY"
           # the judge read every still inside the job; only those with no signed-in account showing leave it (public/)
           mkdir -p "$PER_RUN/out/stills"; cp "$PER_RUN"/out/walk/public/*.png "$PER_RUN/out/stills/" 2> /dev/null || true
+          # and the film of the signed-out steps, kept when one of them failed; the signed-in films show the account and stay
+          cp "$PER_RUN"/out/walk/public/signed-out.webm "$PER_RUN/out/stills/" 2> /dev/null || true
           exit $rc
       - name: Approve the named Soul cards
         if: env.WHAT == 'approve' && inputs.pairs == ''
@@ -339,6 +341,7 @@ jobs:
           name: first-day-${{ env.WHAT }}-${{ github.run_id }}-${{ github.run_attempt }}
           path: |
             ${{ env.PER_RUN }}/out/stills/*.png
+            ${{ env.PER_RUN }}/out/stills/*.webm
             ${{ env.PER_RUN }}/out/report.md
             ${{ env.PER_RUN }}/out/keep/*
           retention-days: 14

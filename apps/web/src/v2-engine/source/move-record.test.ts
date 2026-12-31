@@ -42,7 +42,7 @@ test('both recorded held-move releases survive decoding and end the matching dra
     assert.ok(sampleTake(take, offset + 1).entities[`v2_${n}`].state.handHold, 'held before recorded release');
     const tail = sampleTake(take, offset + 2.2).entities[`v2_${n}`].state.handHold as { release?: number };
     assert.equal(tail.release, Number(released) / TICK_US, 'existing adapter receives exact native release');
-    assert.equal(sampleTake(take, offset + 5).entities[`v2_${n}`].state.handHold, null, 'hold is gone beyond its existing tail');
+    assert.equal(sampleTake(take, offset + 5.6).entities[`v2_${n}`].state.handHold, null, 'hold is gone beyond its tail (3.3 s after the release, #12068)');
   }
 });
 

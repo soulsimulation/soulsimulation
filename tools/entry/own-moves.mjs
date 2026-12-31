@@ -134,16 +134,81 @@ export function nearest(n, own) {
   return [...new Set([...own, ...RULES.common])].map(x => [apart(cut, x), x]).sort((a, b) => a[0] - b[0] || (a[1] < b[1] ? -1 : 1)).slice(0, 3).map(x => x[1]);
 }
 
-/** Every place of an entry that names a movement, in the order the world asks them: `[path, name, step or role, is a role,
- *  what the act takes]`. */
+/** Every place of an entry that names a movement, in the order the world asks them: `[path of the name, name, path of the
+ *  step or role that has it, that step or role, its place among the movements of its role (from 1; 0 for a step's), what
+ *  the act takes]`. */
 function* namings(entry) {
   for (const f of keysOf(entry.forms)) {
     const form = entry.forms[f];
     if (!isObj(form)) continue;
     const parts = [[`forms.${f}`, form.steps], ...(Array.isArray(form.stages) ? form.stages : []).map((s, i) => [`forms.${f}.stages.${i}`, s?.steps])];
-    for (const [p, steps] of parts) for (const [i, s] of (Array.isArray(steps) ? steps : []).entries()) if (isObj(s) && s.move !== undefined) yield [`${p}.steps.${i}`, s.move, s, false, form.takes];
+    for (const [p, steps] of parts) for (const [i, s] of (Array.isArray(steps) ? steps : []).entries()) if (isObj(s) && s.move !== undefined) yield [`${p}.steps.${i}.move`, s.move, `${p}.steps.${i}`, s, 0, form.takes];
   }
-  for (const r of keysOf(entry.roles)) if (isObj(entry.roles[r]) && entry.roles[r].move !== undefined) yield [`roles.${r}`, entry.roles[r].move, entry.roles[r], true];
+  for (const r of keysOf(entry.roles)) {
+    const role = entry.roles[r], at = `roles.${r}`;
+    if (!isObj(role)) continue;
+    if (role.move !== undefined) yield [`${at}.move`, role.move, at, role, 1];
+    for (const [i, n] of listed(role).entries()) yield [`${at}.moves.${i}`, n, at, role, i + 1];
+  }
+}
+
+/** The movements a role makes one after the other (`moves`, #10932); none for a role with one or none. */
+const listed = role => (Array.isArray(role?.moves) ? role.moves : []);
+
+/** What is wrong with the lists of movements of the roles, the names in them apart: how long each is, and that it stands
+ *  alone and off the beat. */
+function inOrderWrong(roles) {
+  const [least, most] = L.in_order, beat = keysOf(roles).some(r => roles[r]?.on_beat === true);
+  for (const r of keysOf(roles)) {
+    const role = roles[r], p = `roles.${r}.moves`;
+    if (!isObj(role) || role.moves === undefined) continue;
+    if (!(listed(role).length >= least && listed(role).length <= most)) return `${p}: a list of ${least} to ${most} movements, made in that order; for one alone say "move"`;
+    if (role.move !== undefined) return `${p}: "move" or "moves", not both`;
+    if (beat) return `${p}: movements in order are made off the beat; leave "on_beat" out of every role`;
+  }
+  return null;
+}
+
+/** On which beats of its round a role starts its movements, each with how many beats there are to its next start: `[[beat,
+ *  beats to the next], ...]`, over the end of the round too (#11547). */
+const starts = ({beats, at}) => at.map((b, i) => [b, (at[i + 1] ?? at[0] + beats) - b]);
+
+/** What is wrong with the rounds of the roles (#11547), the movements in them apart: `"round": {"beats": 8, "at": [0, 4]}`
+ *  has the first movement start on beat 0 of eight and the second on beat 4, by the world's own beat. */
+function roundWrong(roles) {
+  const {beats: most, apart} = RULES.round, some = keysOf(roles).some(r => roles[r]?.round !== undefined);
+  for (const r of keysOf(roles)) {
+    const role = roles[r], p = `roles.${r}.round`, moves = role?.move !== undefined || role?.moves !== undefined;
+    if (!isObj(role)) continue;
+    if (role.round === undefined) {
+      if (some && moves) return `roles.${r}: another role moves in a round, so this one says its round too`;
+      continue;
+    }
+    const {round: q} = role;
+    if (!moves) return `${p}: name what is made, "move" or "moves"`;
+    if (role.on_beat !== undefined) return `roles.${r}.on_beat: a round is on the beat already; leave it out`;
+    if (keysOf(q).join() !== 'at,beats') return `${p}: {"beats": how many beats, "at": on which of them each movement starts}`;
+    if (!whole(q.beats, most)) return `${p}.beats: a whole number, ${most[0]} to ${most[1]}; the world has two beats a second`;
+    if (!(Array.isArray(q.at) && q.at.length > 0 && q.at.every((b, i) => whole(b, [i ? q.at[i - 1] + 1 : 0, q.beats - 1])))) return `${p}.at: beats of the round, counted from 0, each later than the one before, below ${q.beats}`;
+    const n = role.moves !== undefined ? listed(role).length : 1;
+    if (q.at.length !== n) return `${p}.at: a beat for each movement: ${n}, not ${q.at.length}`;
+    for (const [b, gap] of starts(q)) {
+      if (gap < apart[0]) return `${p}.at: from beat ${b} to the next start is less than a second; at least ${apart[0]} beats`;
+      if (gap > apart[1]) return `${p}.at: from beat ${b} to the next start are ${gap} beats; at most ${apart[1]}`;
+    }
+  }
+  return null;
+}
+
+/** What is wrong with movement `nth` (from 1) of a role as part of its round, `us` how long it lasts: undefined for one
+ *  this record alone does not know, a movement of another kind. */
+function inRoundWrong(named, role, nth, bare, us) {
+  if (role.round === undefined) return null;
+  if (RULES.holds.includes(bare)) return `${named}: ${bare} lasts until somebody leaves, so it stands in no round`;
+  if (RULES.engine.includes(bare)) return `${named}: ${bare} is how a body stays, so it stands in no round`;
+  if (RULES.touches.includes(bare)) return `${named}: ${bare} touches another Soul; a round is made by each at their own place`;
+  const [, gap] = starts(role.round)[nth - 1], beat = RULES.round.beat_us;
+  return us > gap * beat ? `${named}: this movement takes ${Math.ceil(us / beat)} beats and the next one starts after ${gap}; give it more, or a shorter one` : null;
 }
 
 /** Whether a step's `at` is a place of the kind's own thing (#11060): a name, or an argument that chooses among them. */
@@ -156,19 +221,28 @@ export function ownMovesWrong(entry) {
   if (table !== undefined && !(isObj(table) && keysOf(table).length >= 1 && keysOf(table).length <= L.moves)) return `moves: a table of 1 to ${L.moves} movements`;
   if (table !== undefined && typeof entry.kind === 'string' && [...entry.kind].length > L.kind) return `kind: a kind with movements of its own has a name of at most ${L.kind} letters`;
   for (const n of keysOf(table)) { const why = movementWrong(n, table[n]); if (why) return why; }
-  for (const [p, n, s, role, takes] of namings(entry)) {
-    if (typeof n !== 'string') return `${p}.move: names a movement`;
+  const wrong = inOrderWrong(entry.roles) ?? roundWrong(entry.roles);
+  if (wrong) return wrong;
+  const longest = Math.max(0, ...keysOf(entry.roles).map(r => listed(entry.roles[r]).length));
+  for (const [named, n, p, s, nth, takes] of namings(entry)) {
+    const role = nth > 0;
+    if (typeof n !== 'string') return `${named}: names a movement`;
+    const bare = n.replace(/^souls:/, '');
+    const lasts = isObj(table) && Object.hasOwn(table, n) ? Object.values(table[n].phases).reduce((a, b) => a + b, 0) : RULES.common_us[bare];
+    const off = role ? inRoundWrong(named, s, nth, bare, lasts) : null;
+    if (off) return off;
+    if (role && nth < longest && RULES.holds.includes(bare)) return `${named}: ${bare} lasts until somebody leaves, so no role has a movement after it`;
     if (n.includes(':')) {
-      if (!FULL.test(n) && !(n.startsWith('souls:') && known(n.slice(6)))) return `${p}.move: ${shown(n)} names no movement; one of another kind is written with that kind's full name, <namespace>:<kind>@<hash>/<movement>`;
+      if (!FULL.test(n) && !(n.startsWith('souls:') && known(n.slice(6)))) return `${named}: ${shown(n)} names no movement; one of another kind is written with that kind's full name, <namespace>:<kind>@<hash>/<movement>`;
       if (!FULL.test(n)) continue;
     } else if (!(isObj(table) && Object.hasOwn(table, n))) {
       if (known(n)) continue;
-      return `${p}.move: there is no movement ${shown(n)}; nearest: ${nearest(n, keysOf(table)).join(', ')}`;
+      return `${named}: there is no movement ${shown(n)}; nearest: ${nearest(n, keysOf(table)).join(', ')}`;
     }
     const goes = isObj(table) && Object.hasOwn(table, n) && toPoint(table[n]);
-    if (role && goes) return `${p}.move: this movement goes to a point, and only a step names one, with "at"`;
+    if (role && goes) return `${named}: this movement goes to a point, and only a step names one, with "at"`;
     if (role) continue;
-    if (s.step !== 'move') return `${p}.move: only a move step is made with a movement of a world's own`;
+    if (s.step !== 'move') return `${named}: only a move step is made with a movement of a world's own`;
     if (goes && s.at === undefined) return `${p}.at: this movement goes to a point of the thing: name it`;
     // A repeated step is one long record, over which the page lays the keys once: the hand would miss the contact.
     if (goes && s.for_s !== undefined) return `${p}.for_s: a movement to a point goes there once; write the step again for each time`;

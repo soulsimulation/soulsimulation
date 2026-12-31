@@ -1,0 +1,32 @@
+{
+  "format": "souls-entry/1",
+  "kind": "test:shuttle",
+  "owner": "thing",
+  "state": {
+    "under_way": { "n": 28, "type": "bool", "default": false, "audience": {"rule": "everyone"} }
+  },
+  "points": {
+    "here": { "role": "stand", "at_mm": [0, 0, 1000] },
+    "there": { "role": "stand", "at_mm": [0, 0, -9000] }
+  },
+  "slots": { "cabin": { "admits": "body", "posture": "sit", "most": 1, "at_mm": [0, 450, 0], "stand": "here" } },
+  "geometry": { "bounds_mm": [2000, 2000, 20000] },
+  "forms": {
+    "board": {
+      "who": "anyone",
+      "starts": "act",
+      "takes": {
+        "seat": { "type": "slot", "select": { "of": "free_slots", "in": "this", "anchor": "me", "order": "nearest", "rank": 1 } }
+      },
+      "needs": [{ "need": "state", "field": "under_way", "is": false }, { "need": "slot_free", "slot": { "arg": "seat" } }],
+      "steps": [{ "step": "walk_to", "point": { "arg": "seat" } }, { "step": "sit", "slot": { "arg": "seat" } }],
+      "effects": [
+        { "change": "reparent", "what": "actor", "into": { "arg": "seat" }, "event": "boarded" },
+        { "change": "set", "field": "under_way", "to": true, "event": "set_off" }
+      ]
+    }
+  },
+  "ride": { "seats": ["cabin"], "stops": ["here", "there"], "returns": true, "start": "board", "speed_mm_s": 1000, "ground": "level" },
+  "text": { "card": "A test ride of one cabin that is boarded only while it is not under way, for the cases of a trip's end." },
+  "card": { "text": "card" }
+}

@@ -22,6 +22,7 @@
 // On phones there is one draw, of the faces turned to the eye: the same colour, and the mirrored light in the glass's hue.
 import * as THREE from 'three';
 import type { Daylight } from '../../daylight.ts';
+import { placedChanges } from '../../gen-mesh/placed-models.ts';
 import { isPane, paneWears as wears } from './glass-film.ts';
 import { lookMatches } from './groups/subjects.ts';
 import { mirrorLevels } from './inside-mirror.ts';
@@ -187,6 +188,21 @@ float paneDusty = paneDust( vPaneAt, paneN, paneIn, vPane.z, panePx );
 	normal = normalize( normal + ( viewMatrix * vec4( bend - paneN * dot( bend, paneN ), 0.0 ) ).xyz );
 }`;
 const ROUGH = 'roughnessFactor = uPane.w;';
+/** The page's fill lights bodies from one side so that they can be read; it stands for no sun or moon and throws no shadow. A
+ *  smooth pane showed it as one all the same, hard and white in the night. So what a pane mirrors of the lights without a
+ *  shadow, which come after those with one, is taken out again. Where nothing throws a shadow the sun is one of them: all stay. */
+const NO_FILL = /* glsl */`
+	#if NUM_DIR_LIGHT_SHADOWS > 0 && NUM_DIR_LIGHTS > NUM_DIR_LIGHT_SHADOWS
+	ReflectedLight paneFill = ReflectedLight( vec3( 0.0 ), vec3( 0.0 ), vec3( 0.0 ), vec3( 0.0 ) );
+	#pragma unroll_loop_start
+	for ( int i = 0; i < NUM_DIR_LIGHTS; i ++ ) {
+		#if UNROLLED_LOOP_INDEX >= NUM_DIR_LIGHT_SHADOWS
+		getDirectionalLightInfo( directionalLights[ i ], directLight ); RE_Direct( directLight, geometryPosition, geometryNormal, geometryViewDir, geometryClearcoatNormal, material, paneFill );
+		#endif
+	}
+	#pragma unroll_loop_end
+	paneSpark = max( paneSpark - paneFill.directSpecular, vec3( 0.0 ) );
+	#endif`;
 /** Light from the pane towards the eye, before the tone curve; alpha is how bright that is, for what reads the picture later.
  *  What falls on the glass is spread in it, so no shadow has an edge there: the sun counts without its shadows. */
 const LIGHT = (phone: boolean, volume: boolean) => /* glsl */`
@@ -223,7 +239,8 @@ const LIGHT = (phone: boolean, volume: boolean) => /* glsl */`
 		vec4 cell = textureLod( uVolume, clamp( at, 0.0, 1.0 ), 0.0 );
 		paneFallIn += max( 0.0, 0.25 * cell.w - 0.5 * dot( cell.xyz, paneOut ) ) * uVolumeLight * RECIPROCAL_PI;
 	}` : ''}
-	vec3 paneLight = ( reflectedLight.directSpecular + paneMirror ) * uPaneMore.z
+	vec3 paneSpark = reflectedLight.directSpecular;${NO_FILL}
+	vec3 paneLight = ( paneSpark + paneMirror ) * uPaneMore.z
 		* ( 1.0 + paneLeft * paneLeft ); // the far face mirrors as much, seen through the glass twice
 	${phone ? '' : 'paneLight *= paneSound( vPaneAt, paneN );'}
 	// some of it is turned about more than once on its way, and is the deeper for it
@@ -381,9 +398,11 @@ export function paneBodies(meshes: Iterable<THREE.Mesh>, shell: readonly string[
 /** The panes that threw a shadow before. While the look is on they throw none, on every tier: the page's shadow maps know
  *  no colour, and a pane that keeps out all of the sun is not glass. */
 const shades = new Set<THREE.Mesh>();
-/** How often the scene is walked for panes nobody has looked at yet, for their shadow falls into view before they do. */
+/** How often the scene is walked for panes nobody has looked at yet, for their shadow falls into view before they do. When a
+ *  model or another of its levels has just come it is walked at once: else the panes of one part of a shell laid the floor
+ *  under it in shade until the next walk. */
 const LOOK_AGAIN_MS = 500;
-let lookedAt = -Infinity;
+let lookedAt = -Infinity, lookedFor = -1;
 /** Returns true when a shadow came or went. */
 function noShadows(scene: THREE.Scene, record: LookRecord, again: boolean): boolean {
   const glass = record.glass.thickness > 0, now = performance.now(); let differs = false;
@@ -393,8 +412,8 @@ function noShadows(scene: THREE.Scene, record: LookRecord, again: boolean): bool
     if (glass && root === scene) { if (mesh.castShadow) { mesh.castShadow = false; differs = true; } continue; }
     mesh.castShadow = true; shades.delete(mesh); differs = true;
   }
-  if (!glass || (!again && now - lookedAt < LOOK_AGAIN_MS)) return differs;
-  lookedAt = now;
+  if (!glass || (!again && lookedFor === placedChanges() && now - lookedAt < LOOK_AGAIN_MS)) return differs;
+  lookedAt = now; lookedFor = placedChanges();
   scene.traverse((o) => {
     const mesh = o as THREE.Mesh, { material } = mesh;
     if (!mesh.isMesh || !mesh.castShadow || !mesh.geometry.attributes._pane || Array.isArray(material) || !isPane(material, mesh, record)) return;
@@ -427,6 +446,8 @@ function placeBodies(meshes: readonly THREE.Mesh[], shell: readonly string[]) {
     asking.push(markPaneSides(mesh, new THREE.Vector3((body.min.x + body.max.x) / 2, body.min.y * 0.75 + body.max.y * 0.25, (body.min.z + body.max.z) / 2)));
   }
 }
+/** Once more before whoever keeps the shadow of still things (still-sun.ts, -95): some models change between two frames. */
+registerLookFrame({ id: 'panes-shadows', order: -96, frame({ scene, light, record }) { if (lookedFor !== placedChanges() && noShadows(scene, record, false)) shadowsAnew(light); } });
 registerLookFrame({
   id: 'panes', order: 60,
   start: ({ scene, light }) => () => {

@@ -14,7 +14,7 @@ const tmp = () => mkdtempSync(join(tmpdir(), 'direct-hooks-'));
 const scripted = { rules: [{ match: '.', ack: 'On it.', do: [['look']] }] };
 function castFile(dir, { live = false, planner = null } = {}) {
   const seats = ['ann', 'bob', 'cy'].map((id) => ({ id, soulName: id, character: `${id} is a test character.`, topic: 'rocks', ...(live ? {} : { adapter: 'scripted-owner', model: null, script: scripted }) }));
-  const cast = { kind: 'cast', name: 'hooks-trio', brief: 'Three friends give short talks in the hall.', world: { kind: 'dev', genesis: 'g.json', slug: 'pt-hooks', port: 43290 },
+  const cast = { kind: 'cast', name: 'hooks-trio', brief: 'Three friends give short talks in the hall.', world: { kind: 'dev', genesis: 'g.json', slug: 'pt-hooks', port: 23670 },
     room: { label: 'the hall', match: ['hall'] }, seats, durationSec: 30, orchestrator: { planner },
     timing: { truthPollSec: 0.05, gatherMaxSec: 20, nudgeAfterSec: 5, quietSec: 1, speakTimeoutSec: 5, presentWaitSec: 1 }, observer: { cameras: ['wide'], sampleSec: 1 } };
   const f = join(dir, 'cast.json'); writeFileSync(f, JSON.stringify(cast)); return f;

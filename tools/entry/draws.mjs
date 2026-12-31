@@ -44,7 +44,7 @@ export async function drawsOf() {
     const clip = d.clip === undefined ? undefined : {clip: d.clip, mode: d.mode, ...(d.fit_us !== undefined ? {fit_us: d.fit_us} : {}), body: d.body};
     const wholeBody = clip ? true : d.whole_body ?? false;
     draws[r.name] = {
-      ...(d.hold || d.toss ? {} : {activity: d.pose ?? (clip ? `clip:${r.name}` : `keys:${r.name}`)}),
+      ...((d.hold && d.pose === undefined) || d.toss ? {} : {activity: d.pose ?? (clip ? `clip:${r.name}` : `keys:${r.name}`)}),
       ...(d.pose !== undefined ? {pose: d.pose} : {}),
       ...(d.keys !== undefined ? {keys: d.keys, us: ownLength(r.move)} : {}),
       ...(clip ? {clip} : {}),

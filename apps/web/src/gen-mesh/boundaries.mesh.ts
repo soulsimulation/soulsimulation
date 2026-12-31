@@ -3,23 +3,30 @@
 // Walls follow the ground with coursed stone / brick tones, a chamfered cap, pillars and a timber or
 // iron gate leaf at each gate; fences are picket / rail / iron / wire; hedges are rounded, lumpy,
 // optionally in flower; power lines droop between poles with crossarms and insulators.
-import { gatesOf, smoothPath } from '@souls/generators';
+import { gatesOf } from '@souls/generators';
 import { registerMesh, type MeshCtx } from './registry.ts';
 import { Soup, h01, rgb, scale, soupMesh, type RGB, type V3 } from './soup.ts';
 
 const num = (v: unknown, d: number) => (typeof v === 'number' && Number.isFinite(v) ? v : d);
 const pathOf = (ctx: MeshCtx) => (ctx.entity.shape && 'path' in ctx.entity.shape ? (ctx.entity.shape.path as [number, number][]) : null);
 type Run = { a: [number, number]; b: [number, number]; s0: number };
-/** Polyline split into ~step m pieces with their arc-length start. */
-function pieces(path: [number, number][], step: number): Run[] {
+/** Polyline split into ~step m pieces with their arc-length start, and at each of `cuts` (a gate's edges) along it. */
+function pieces(path: [number, number][], step: number, cuts: number[] = []): Run[] {
   const out: Run[] = []; let s = 0;
   for (let i = 1; i < path.length; i++) {
-    const a = path[i - 1], b = path[i], len = Math.hypot(b[0] - a[0], b[1] - a[1]), n = Math.max(1, Math.ceil(len / step));
-    for (let k = 0; k < n; k++) out.push({ a: [a[0] + ((b[0] - a[0]) * k) / n, a[1] + ((b[1] - a[1]) * k) / n], b: [a[0] + ((b[0] - a[0]) * (k + 1)) / n, a[1] + ((b[1] - a[1]) * (k + 1)) / n], s0: s + (len * k) / n });
+    const a = path[i - 1], b = path[i], len = Math.hypot(b[0] - a[0], b[1] - a[1]);
+    const ends = [0, ...cuts.map((c) => c - s).filter((c) => c > .001 && c < len - .001).sort((p, q) => p - q), len];
+    const at = (d: number): [number, number] => [a[0] + ((b[0] - a[0]) * d) / (len || 1), a[1] + ((b[1] - a[1]) * d) / (len || 1)];
+    for (let j = 1; j < ends.length; j++) {
+      const from = ends[j - 1], far = ends[j] - from, n = Math.max(1, Math.ceil(far / step));
+      for (let k = 0; k < n; k++) out.push({ a: at(from + (far * k) / n), b: at(from + (far * (k + 1)) / n), s0: s + from + (far * k) / n });
+    }
     s += len;
   }
   return out;
 }
+/** Where along its line each gate begins and ends, `pad` wider. */
+const edges = (gates: { at: number; width: number }[], pad = 0) => gates.flatMap((g) => [g.at - g.width / 2 - pad, g.at + g.width / 2 + pad]);
 const inGate = (gates: { at: number; width: number }[], q: number, pad = 0) => gates.some((g) => q > g.at - g.width / 2 - pad && q < g.at + g.width / 2 + pad);
 function gatePoints(path: [number, number][], gates: { at: number; width: number }[]) {
   return gates.map((g) => { let s = 0; for (let i = 1; i < path.length; i++) { const a = path[i - 1], b = path[i], len = Math.hypot(b[0] - a[0], b[1] - a[1]); if (s + len >= g.at || i === path.length - 1) { const t = len ? (g.at - s) / len : 0, dx = (b[0] - a[0]) / (len || 1), dz = (b[1] - a[1]) / (len || 1); return { c: [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t] as [number, number], d: [dx, dz] as [number, number], w: g.width }; } s += len; } return { c: path[0], d: [1, 0] as [number, number], w: g.width }; });
@@ -33,7 +40,7 @@ registerMesh({
     const h = num(ctx.params.height, 1.8), t = num(ctx.params.thickness, 0.3), mat = String(ctx.params.material ?? 'stone');
     const base = rgb(typeof ctx.params.color === 'string' && ctx.params.color !== '#c9c1b2' ? ctx.params.color : WALL[mat] ?? WALL.stone), gates = gatesOf(ctx.params.gates);
     const g = (x: number, z: number) => ctx.model.terrain.sample(x, z), soup = new Soup(), course = mat === 'brick' ? 0.3 : 0.45;
-    for (const r of pieces(path, mat === 'brick' ? 0.9 : 1.2)) {
+    for (const r of pieces(path, mat === 'brick' ? 0.9 : 1.2, edges(gates))) {
       const len = Math.hypot(r.b[0] - r.a[0], r.b[1] - r.a[1]), q = r.s0 + len / 2; if (inGate(gates, q)) continue;
       const y0 = Math.min(g(r.a[0], r.a[1]), g(r.b[0], r.b[1])) - 0.15;
       const yTop = Math.max(g(r.a[0], r.a[1]), g(r.b[0], r.b[1])) + h;
@@ -54,6 +61,7 @@ registerMesh({
       soup.blob([x, y + h + 0.62, z], [0.16, 0.14, 0.16], scale(base, 1.15), 0, 0.05, 3);
     }
     gatePoints(path, gates).forEach((gp, gi) => {
+      if (gates[gi].leaf === false) return;
       const leaf = mat === 'plaster' ? rgb('#2b2e31') : rgb('#7a5636'), y = g(gp.c[0], gp.c[1]);
       const a: [number, number] = [gp.c[0] - gp.d[0] * gp.w / 2, gp.c[1] - gp.d[1] * gp.w / 2];
       // the leaf stands ajar, hinged at one pillar (an open gap, the default); a gate set `state: 'closed'` is shut across it
@@ -75,10 +83,10 @@ registerMesh({
     const col = rgb(typeof ctx.params.color === 'string' ? ctx.params.color : '#e9e2d0'), iron = rgb('#2b2e31');
     const c = style === 'iron' ? iron : style === 'wire' ? rgb('#7a5a3a') : col;
     const g = (x: number, z: number) => ctx.model.terrain.sample(x, z), soup = new Soup();
-    const runs = pieces(path, spacing);
-    for (const r of runs) {
+    // #11141: its rails end at a gate's edges, with a post at each: there the world's boxes end
+    for (const r of pieces(path, spacing, edges(gates))) {
       const len = Math.hypot(r.b[0] - r.a[0], r.b[1] - r.a[1]);
-      if (!inGate(gates, r.s0 + 0.01, 0.05)) { const y = g(r.a[0], r.a[1]); soup.box([r.a[0], y + (h + 0.1) / 2 - 0.05, r.a[1]], [0.11, h + 0.1, 0.11], Math.atan2(-(r.b[1] - r.a[1]), r.b[0] - r.a[0]), scale(c, 0.9), 0.02); if (style !== 'iron') soup.cone([r.a[0], y + h + 0.05, r.a[1]], 0.08, 0.08, scale(c, 0.9), 4); }
+      if (!inGate(gates, r.s0, -0.01)) { const y = g(r.a[0], r.a[1]); soup.box([r.a[0], y + (h + 0.1) / 2 - 0.05, r.a[1]], [0.11, h + 0.1, 0.11], Math.atan2(-(r.b[1] - r.a[1]), r.b[0] - r.a[0]), scale(c, 0.9), 0.02); if (style !== 'iron') soup.cone([r.a[0], y + h + 0.05, r.a[1]], 0.08, 0.08, scale(c, 0.9), 4); }
       if (inGate(gates, r.s0 + len / 2)) continue;
       const ya = g(r.a[0], r.a[1]), yb = g(r.b[0], r.b[1]);
       const rails = style === 'rail' ? [0.35, 0.7, h - 0.05] : style === 'wire' ? [0.3, 0.6, 0.9].filter((v) => v < h) : style === 'iron' ? [0.12, h - 0.08] : [0.3, h - 0.25];
@@ -110,9 +118,10 @@ registerMesh({
     const h = num(ctx.params.height, 1.2), w = num(ctx.params.width, 0.8), gates = gatesOf(ctx.params.gates);
     const base = rgb(typeof ctx.params.color === 'string' ? ctx.params.color : '#3f6b35'), flowers = ctx.params.flowers === true;
     const g = (x: number, z: number) => ctx.model.terrain.sample(x, z), soup = new Soup(), pal: RGB[] = [rgb('#f2f0e6'), rgb('#e88aa8'), rgb('#e8c547')];
-    const runs = pieces(smoothPath(path, 1.1, 400), 1.1);
+    // #11141: along its line as it was laid, where the world has its boxes and its gaps; its lumps end before a gap does
+    const END = 0.3, runs = pieces(path, 1.1, edges(gates, END));
     runs.forEach((r, i) => {
-      const len = Math.hypot(r.b[0] - r.a[0], r.b[1] - r.a[1]); if (inGate(gates, r.s0 + len / 2, 0.2)) return;
+      const len = Math.hypot(r.b[0] - r.a[0], r.b[1] - r.a[1]); if (inGate(gates, r.s0 + len / 2, END)) return;
       const x = (r.a[0] + r.b[0]) / 2, z = (r.a[1] + r.b[1]) / 2, y = g(x, z), jit = 0.9 + h01(i, 1) * 0.2;
       const yaw = Math.atan2(-(r.b[1] - r.a[1]), r.b[0] - r.a[0]), co = Math.cos(yaw), si = Math.sin(yaw);
       // a squashed blob per 0.7 m, overlapping, so the hedge reads rounded and lumpy, never boxed

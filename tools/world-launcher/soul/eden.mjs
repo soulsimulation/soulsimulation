@@ -3296,6 +3296,8 @@ const PUSHED                                   = Object.freeze({ pushed_by_one: 
                                                                                                                                                      
                                                                                                                
                                
+                                                         
+                                                       
                                                                                                                        
                                                      
                             
@@ -3402,11 +3404,12 @@ const UNSURE = 'unsure';
  * `to` and in how many whole seconds from `now_us` (`in_s`, rounded up), and `met_in_s` when `meets` first holds along
  * the way. When it never does but would if every other field were as its forms want, `stops`: the first form whose turn
  * it was (its needs on this field held) that another field refuses, with that field, what it will be then and what was
- * wanted. Null when there is none of these.
+ * wanted. Null when there is none of these, and for a kind that answers its own changes (`reactions`, #11548).
  */
 function changesOf(entry       , self      , field        , value         , meets                         , now_us         )                                 {
   const def = entry.state?.[field];
   if (!int(now_us) || !def || def.type === 'timed') return null;
+  if (Object.values(entry.reactions ?? {}).some((r) => r?.when?.on === 'changed')) return null;
   const forms = entry.forms ?? {};
                                                  
   const pending        = [];
@@ -3444,8 +3447,13 @@ function changesOf(entry       , self      , field        , value         , meet
         next.push({ at: at + BigInt(e.after_us), form: e.form });
         continue;
       }
-      if (e.change !== 'set' || typeof e.field !== 'string' || !has(entry.state, e.field)) return null;
+      if (!(e.change === 'set' || e.change === 'add') || typeof e.field !== 'string' || !has(entry.state, e.field)) return null;
       const d = entry.state [e.field], v = stored(fields, e.field);
+      if (e.change === 'add') {
+        if (!whole(v) || !whole(e.by)) return null;
+        fields.set(e.field, Math.max(d.min ?? 0, Math.min(d.max ?? Number.MAX_SAFE_INTEGER, v + e.by)));
+        continue;
+      }
       if (d.type === 'timed') {
         const was = valueAt(d, v, at);
         if (typeof was === 'object' || !whole(e.rate) || (e.to !== undefined && !whole(e.to))) return null;
@@ -3883,9 +3891,10 @@ function decide(input       )          {
       if (taken < def.most) return { ok: true };
       // The place the actor itself sits or lies in is not taken from it by a form that takes one posture and keeps it,
       // the posture it holds the place in (a sleep asked by a Soul lying in the bed, #7193; not a sit asked lying,
-      // #7272): it is where it is.
+      // #7272): it is where it is. So is its place on another thing, when that is the slot the form seats it in (#11308:
+      // a member who takes part from the seat it has); whether it is near enough there is the world's to say.
       const mine = holder.slots?.[at.slot];
-      if (at.node === act.this && heldAsAsked(form, def, nodes[state.actor]) && Array.isArray(mine) && mine.includes(state.actor)) return { ok: true };
+      if ((at.node === act.this || seatsIn(form, n.slot)) && heldAsAsked(form, def, nodes[state.actor]) && Array.isArray(mine) && mine.includes(state.actor)) return { ok: true };
       let fix             = null;
       if (argName) {
         // Another of the argument's own choices only, when it lists them (#7036).
@@ -4452,6 +4461,13 @@ function seatsOnce(form                  )                {
   return posture.length === 1 && (posture[0] === 'sit' || posture[0] === 'lie') ? posture[0] : null;
 }
 
+/** Whether the step by which `form` takes one posture and keeps it (`seatsOnce`) takes it in `slot`, as the entry writes
+ *  it (`{"arg": "seat"}`): a need of that slot is then a need of the place it seats the actor in (#11308). */
+function seatsIn(form                  , slot         )          {
+  const step = seatsOnce(form);
+  return step !== null && (form .steps ?? []).some((s) => s?.step === step && sameRef(s.slot, slot));
+}
+
 /** Whether a body in a slot defined `def` is already as `form` would put it there (worldd `Acts` and `sim::forms`,
  *  #7193, #7272): the form takes one posture and keeps it, and it is the posture the body holds the slot in. A `lie`
  *  step, or a sit into a slot whose posture is `lie`, lays the body, else seats it; how the body is held is its
@@ -4500,12 +4516,14 @@ function selectsBodySlot(form      , key        )          {
 
 /**
  * #10154: the value an argument states for an act that leaves it out (`default`): a whole number for a `count` or a
- * `duration`, one of its choices for a `value` or a `field`. Undefined when it states none that it could be given.
+ * `duration`, one of its choices for a `value` or a `field`, and `me`, who acts, for a `thing` (#11272). Undefined when it
+ * states none that it could be given.
  */
 function statedValue(take         )                              {
   if (!take || typeof take !== 'object' || !has(take, 'default')) return undefined;
   const { type, of, default: v } = take                                                       ;
   if (type === 'count' || type === 'duration') return Number.isSafeInteger(v) && (v          ) >= 0 ? (v          ) : undefined;
+  if (type === 'thing') return v === 'me' ? v : undefined;
   return (type === 'value' || type === 'field') && typeof v === 'string' && Array.isArray(of) && of.includes(v) ? v : undefined;
 }
 
@@ -4523,7 +4541,7 @@ function chosenSlots(kinds                       , act              , state     
   if (!self || !entry || !form || !form.takes || typeof form.takes !== 'object') return { args };
   for (const key of sorted(form.takes)) {
     const v = statedValue(form.takes[key]);
-    if (v !== undefined && !has(args, key)) args[key] = v;
+    if (v !== undefined && !has(args, key)) args[key] = form.takes[key]?.type === 'thing' ? state.actor : v;
   }
   const actor = has(nodes, state.actor) ? nodes[state.actor] : undefined;
   const sq = (a          , b          ) => [0, 1, 2].reduce((n, k) => { const d = BigInt(a[k] ?? 0) - BigInt(b[k] ?? 0); return n + d * d; }, 0n);
@@ -4823,7 +4841,7 @@ function measure(kinds                       , nodes                      , self
   if (!whole(want) || want < 0) return { bad: 'not_whole_number', detail: { amount: e.amount ?? null } };
   return { field, intoField, from, into, fromDef, intoDef, there, has: held, room, moved: Math.min(want, Math.max(0, there - floor)), asked: want, scale, rate };
 }
-return { NEEDS, REASONS, MAX_HANDS, MAX_SIBLINGS, CARRIED, PUSHED, seesAudience, decide, tiesTo, valueAt, crossing, heldAsAsked, hasField, WHO, statedValue, chosenSlots, HERE_REACH_MM, selectThing, whoMay, FINER, scaleOf, measure };
+return { NEEDS, REASONS, MAX_HANDS, MAX_SIBLINGS, CARRIED, PUSHED, seesAudience, decide, tiesTo, valueAt, crossing, seatsIn, heldAsAsked, hasField, WHO, statedValue, chosenSlots, HERE_REACH_MM, selectThing, whoMay, FINER, scaleOf, measure };
 })();
 // </inline rules.ts>
 // <inline can-i.mjs> generated by inline.mjs: edit can-i.mjs, not this block
@@ -5735,7 +5753,7 @@ return { SHOOT_KINDS, SHOOT_USAGE, NO_BROWSER, parseShootArgs, findPlaywright, h
 // every fetch this client makes goes through the proxy its environment names (HTTPS_PROXY, NO_PROXY), as worldFetch does
 const fetch = soulNet.netFetch;
 
-const VERSION = "2.36.27";
+const VERSION = "2.36.29";
 // #1936: every request this client makes says which client it is
 const CLIENT = { "x-soul-client": VERSION };
 const STATE = ".eden-agent.json";
