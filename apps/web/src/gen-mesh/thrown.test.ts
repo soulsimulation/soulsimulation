@@ -102,7 +102,7 @@ test('today\'s picture, hidden for long while one looks back and shown again whe
 });
 
 test('the page places what is thrown once every picture its frame shows is settled: of then, of today\'s changes, shown or hidden', () => {
-  const page = readFileSync(new URL('../LiveWorld.tsx', import.meta.url), 'utf8'), placed = page.indexOf('placeThrown(looksNow);');
+  const page = readFileSync(new URL('../world/LiveWorld.tsx', import.meta.url), 'utf8'), placed = page.indexOf('placeThrown(looksNow);');
   assert.equal(page.split('placeThrown(looksNow);').length, 2);
   for (const before of ['entityLayer.pastThings(', 'entityLayer.applyEdge(', 'entityLayer.update(']) { const at = page.lastIndexOf(before); assert.ok(at > 0 && at < placed, before); }
 });

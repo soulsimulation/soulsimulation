@@ -21,7 +21,7 @@ import { isMain } from '../../lib/is-main.mjs';
 import { chromium, launchOptions } from '../../world-launcher/deploy/ship/browser.mjs';
 import { keepNodes, namesOf, sortErrors, uploadOf, within } from '../../world-launcher/deploy/ship/walk.mjs';
 import { changelogAnchors, releaseAnchor } from '../../world-launcher/feed.mjs';
-import { ARRIVAL_CATCH_MS } from '../../../apps/web/src/arrival-catching.ts';
+import { ARRIVAL_CATCH_MS } from '../../../apps/web/src/start/arrival-catching.ts';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../../..');
 

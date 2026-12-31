@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 // L1: optional authored-light metadata; the original five-field scenery anchors stay unchanged.
-import {LIGHT_PATTERN_GLSL,LIGHT_PATTERNS,type LightPattern} from '../WorldNightLights.ts';
+import {LIGHT_PATTERN_GLSL,LIGHT_PATTERNS,type LightPattern} from '../light/WorldNightLights.ts';
 export type HaloSource=readonly [number,number,number,string,number,LightPattern?,number?,string?];
 /** Lamp bloom without a post pass: one instanced draw of camera-facing glow sprites at every published
  * night light (`userData.edenLightSources` [x, groundY, z, kind, scale] — lamps, park lamps, lanterns,

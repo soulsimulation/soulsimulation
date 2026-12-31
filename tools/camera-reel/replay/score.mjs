@@ -1,7 +1,7 @@
 // camera-reel/replay/score.mjs: a shot list against what truly happened (truth.mjs): the questions, their weights, the reference path
 // the aims are taken from, and the random directors. Everything here is defined in README.md, "Definitions"; the rule for the
 // aims and the weights were fixed there first. A shot: `{ from, to, key, souls, beats: [{ at, souls }] }`, seconds.
-import { rng } from '../../../apps/web/src/WorldTour.ts';
+import { rng } from '../../../apps/web/src/camera/WorldTour.ts';
 import { DOES, GRID, takesPart } from './truth.mjs';
 
 export const RULES = { least: 6, talkLeast: 3, most: 60, back: 120 }, NEAR_M = 8;

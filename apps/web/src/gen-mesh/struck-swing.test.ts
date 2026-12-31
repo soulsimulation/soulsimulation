@@ -21,7 +21,7 @@ async function garden() {
   (globalThis as { location?: unknown }).location ??= new URL('http://offline.invalid/w/fixture');
   const index = new URL('./index.ts', import.meta.url).href;
   const hook = registerHooks({ load(url, ctx, next) { return url === index ? { format: 'module', shortCircuit: true, source: "export {meshFor} from './registry.ts';" } : next(url, ctx); } });
-  const { WorldEntityLayer } = await import('../WorldEntityLayer.ts').finally(() => hook.deregister()); await import('./kit.mesh.ts'); await strokesTold();
+  const { WorldEntityLayer } = await import('../world/WorldEntityLayer.ts').finally(() => hook.deregister()); await import('./kit.mesh.ts'); await strokesTold();
   const def = placedDef('eden:wind_chime@9')!, model = new WorldModel({ constants: { ground: 'land', extent: 350 }, seed: 'rung' }); model.library = coreLibrary();
   const layer = new WorldEntityLayer((p) => p), inner = layer as unknown as { model: WorldModel; seq: number; now: number; draw(e: unknown, ease: boolean): void; drawn: Map<string, { obj: THREE.Object3D; frozen?: unknown }>; freezeSettled: boolean };
   (model as unknown as { resolvedDef(ref: string): unknown }).resolvedDef = () => def;

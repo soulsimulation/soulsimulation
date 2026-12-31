@@ -30,7 +30,7 @@ and JavaScript:
 ```sh
 pnpm typecheck                               # every package (tsc --noEmit)
 node --test tools/world-launcher/agents-relay.test.mjs   # one file
-node --import=./tools/test-harness/web-loader.mjs --test apps/web/src/WorldEntityLayer.water.test.ts   # one web file, as CI runs it
+node --import=./tools/test-harness/web-loader.mjs --test apps/web/src/world/WorldEntityLayer.water.test.ts   # one web file, as CI runs it
 pnpm test:mars                               # the tests of engine, whose drawing modules the page uses
 pnpm test:client                             # the client-eval suite
 pnpm test                                    # everything (slow; prefer the focused forms)

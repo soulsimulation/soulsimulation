@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import { WorldVisibilityInstances } from '../src/WorldVisibilityInstances.ts';
+import { WorldVisibilityInstances } from '../src/drawing/WorldVisibilityInstances.ts';
 
 function terrainLike(n: number, indexed: boolean, seed: number) {
   let s = seed; const r = () => ((s = (s * 1103515245 + 12345) >>> 0) / 4294967296);

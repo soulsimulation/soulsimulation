@@ -23,17 +23,17 @@ function comesWith(...from: string[]): Set<string> {
 }
 
 test('a plain visitor\'s page has the stream\'s nodes from the start, without God Mode\'s panels', () => {
-  const page = comesWith('LiveWorld.tsx');
+  const page = comesWith('world/LiveWorld.tsx');
   assert.ok(page.size > 100, `the page's own modules are read (${page.size})`);
   // set by the page's stream reader, read by the page: one module, which comes with both
   assert.ok(comesWith('v2-engine/use-v2-souls.ts').has('v2-engine/creator-build.ts') && page.has('v2-engine/creator-build.ts'), 'the nodes come with the page');
   assert.match(readFileSync(join(SRC, 'v2-engine/use-v2-souls.ts'), 'utf8'), /^\s*setBuildNodes\(\(\) => kinds\.seen\);/m, 'the reader says them to every page, whoever looks');
-  const late = ['god-ui/BuildBar.tsx', 'GodPanel.tsx'].filter((f) => page.has(f));
+  const late = ['god-ui/BuildBar.tsx', 'hud/GodPanel.tsx'].filter((f) => page.has(f));
   assert.deepEqual(late, [], 'these come with God Mode');
 });
 
 test('from those nodes alone, no part of God Mode loaded, the page has the names of places and the rooms of a building', async () => {
-  const { buildNodes, setBuildNodes } = await import('./creator-build.ts'), { namedLocations } = await import('../named-locations.ts'), { roomsOf } = await import('../camera/enter-building.ts');
+  const { buildNodes, setBuildNodes } = await import('./creator-build.ts'), { namedLocations } = await import('../places/named-locations.ts'), { roomsOf } = await import('../camera/enter-building.ts');
   type Nodes = Parameters<typeof roomsOf>[0] & Parameters<typeof namedLocations>[0];
   const town = JSON.parse(readFileSync(join(SRC, 'camera/enter-building.sample.json'), 'utf8')) as { id: string }[];
   const pond = { id: 'pond', kind: 'eden:place@1', parent: town[0]!.id, pos: [0, 0, 0], rot: [1 << 30, 0, 0, 0], creatorNamed: true, placeName: 'The pond', outline: [[0, 0], [9000, 0], [9000, 9000], [0, 9000]] };

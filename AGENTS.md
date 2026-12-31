@@ -178,6 +178,6 @@ over docs**; fix a doc you find wrong. Start at [docs/README.md](docs/README.md)
 
 ## Visitor analytics
 
-- `apps/web/src/visitor-counts.ts` is cookieless and never sends a query string, hash, Soul id or token. Automation
+- `apps/web/src/start/visitor-counts.ts` is cookieless and never sends a query string, hash, Soul id or token. Automation
   is excluded (`navigator.webdriver`, `?shot`, `skipgc`). A CSP fetch directive must allow the counter origin.
   [docs/operations/analytics.md](docs/operations/analytics.md)

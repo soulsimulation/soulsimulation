@@ -12,7 +12,7 @@ import { frameHook, instantiate, loadAsset, loadLevel, type ModelInstance } from
 import { levelSource } from './placed-models.ts';
 import { assetShown, deferLoad, isEager, LIGHT_FIRST, noteDeferred, plannedArrivalEye } from './lazy-assets.ts';
 import { registerMesh, type MeshBuilder } from './registry.ts';
-import { assetHidden } from '../moderation-hidden.ts';
+import { assetHidden } from '../account/moderation-hidden.ts';
 import { bindMotionModel, isBoat, makeRig, type Gait } from './motion.ts';
 import { seedOf, type BehaviorKind } from './creatures/behavior.ts';
 import { adoptInstance, GLB_INSTANCING } from './glb-instances.ts';

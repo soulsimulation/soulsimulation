@@ -13,12 +13,12 @@
 import { basename } from 'node:path';
 import { browser, clockAt, pageAt, realNow } from './env.mjs';
 browser();
-const { WorldBroadcast, openGroundScene } = await import('../../../apps/web/src/WorldBroadcast.ts');
+const { WorldBroadcast, openGroundScene } = await import('../../../apps/web/src/camera/WorldBroadcast.ts');
 const { watchCameraStream } = await import('../../../apps/web/src/camera/stream-tap.ts');
-const { speakingNow, speakNow } = await import('../../../apps/web/src/dialogue-speaking.ts');
-const { createDialogueStore, ingestDialogue } = await import('../../../apps/web/src/dialogue-threads.ts');
+const { speakingNow, speakNow } = await import('../../../apps/web/src/speech/dialogue-speaking.ts');
+const { createDialogueStore, ingestDialogue } = await import('../../../apps/web/src/speech/dialogue-threads.ts');
 const { earshotOf, hearersOf, speechOf } = await import('../../../apps/web/src/v2-engine/take-speech.ts');
-const { recordedCarriers, carrierPoses } = await import('../../../apps/web/src/ride-carriers.ts');
+const { recordedCarriers, carrierPoses } = await import('../../../apps/web/src/things/ride-carriers.ts');
 const { soulIdOf } = await import('../../../apps/web/src/v2-engine/bridge.ts');
 const { sampleTake } = await import('../../../apps/web/src/replay/take/replay.ts');
 const { groundPoses } = await import('../../../apps/web/src/replay/recorded-body.ts');

@@ -20,11 +20,11 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { basename, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { LiveClock } from '../../apps/web/src/live-clock.ts';
-import { stepLive } from '../../apps/web/src/live-target.ts';
-import { PlayDelay } from '../../apps/web/src/play-delay.ts';
-import { FurtherBack } from '../../apps/web/src/further-back.ts';
-import { chunkAt, recordingTick, validChunks } from '../../apps/web/src/WorldGeometry.ts';
+import { LiveClock } from '../../apps/web/src/world/live-clock.ts';
+import { stepLive } from '../../apps/web/src/world/live-target.ts';
+import { PlayDelay } from '../../apps/web/src/world/play-delay.ts';
+import { FurtherBack } from '../../apps/web/src/world/further-back.ts';
+import { chunkAt, recordingTick, validChunks } from '../../apps/web/src/ground/WorldGeometry.ts';
 import { PLAY_DELAY, V2Bridge } from '../../apps/web/src/v2-engine/bridge.ts';
 import { framesAt, handOver } from '../../apps/web/src/v2-engine/hand-over.ts';
 import { stands } from '../../apps/web/src/v2-engine/still-time.ts';

@@ -9,7 +9,7 @@ import type { RetryOptions } from '../drawing/retry.ts';
 import { BODY_MODEL } from './rig.ts';
 import { MIRRORED, mirrorClip } from './mirror-clip.ts';
 import {collectTemplateAppearance,transferActorAppearance,type TemplateAppearance,type ActorAppearance} from './human-appearance.ts';
-import {BASE} from '../base-path.ts';
+import {BASE} from '../start/base-path.ts';
 import {CHARACTER_CLIPS,CHARACTER_WIRE} from './character-wire.ts';
 
 import { PEOPLE } from './people-light.ts';

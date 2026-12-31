@@ -5,8 +5,8 @@
 // ArrayBuffer (GLTFLoader.parseAsync, same decoders). The byte bar (asset-bytes.ts) and the loader's LoadingManager
 // (download counts) see the same start/progress/end as before. Without Worker/Blob support, or `?assetworker=0`, the
 // caller keeps FileLoader.
-import { assetBytes } from '../asset-bytes.ts';
-import { cdnRoute, onCdnByte, type CdnRoute } from '../cdn-assets.ts';
+import { assetBytes } from '../start/asset-bytes.ts';
+import { cdnRoute, onCdnByte, type CdnRoute } from '../start/cdn-assets.ts';
 import { modelLoads } from './model-loads.ts';
 
 const OFF = typeof location !== 'undefined' && new URLSearchParams(location.search).get('assetworker') === '0';

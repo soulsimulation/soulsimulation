@@ -13,7 +13,7 @@ import { GroundLight, type GroundLightNow } from './ground-light.ts';
 import { quiet } from './ground/stones.ts';
 import { registerLookFrame } from './registry.ts';
 import { comesNew, takesPlace } from '../newly-come.ts';
-import { arrivalMark } from '../../arrival-marks.ts';
+import { arrivalMark } from '../../start/arrival-marks.ts';
 import './index.ts';
 import { compileSceneAsync } from '../../gen-mesh/texture-budget.ts';
 

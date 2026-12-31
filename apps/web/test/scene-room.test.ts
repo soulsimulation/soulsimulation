@@ -1,17 +1,17 @@
 // #10946: staying on people in a room. The room is written out: 6 m by 5 m, walls, a roof and one door that opens and shuts, on the
 // page's own map with the indoor camera's own plans (camera/interior.ts); the rays run on the same boxes.
 import { INTERIOR } from '../src/camera/interior-numbers.ts';
-import { LOOK } from '../src/scene-stay.ts';
+import { LOOK } from '../src/camera/scene-stay.ts';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Group } from 'three';
 import type { CameraPose } from '../../../packages/camera/src/shots.ts';
-import { inFrame, WorldBroadcast } from '../src/WorldBroadcast.ts';
-import { channels } from '../src/scene-channels.ts';
-import { besides, HOLD } from '../src/scene-hold.ts';
-import { SceneStay } from '../src/scene-stay.ts';
-import { loadScenes } from '../src/scenes-load.ts';
-import { speakingNow } from '../src/dialogue-speaking.ts';
+import { inFrame, WorldBroadcast } from '../src/camera/WorldBroadcast.ts';
+import { channels } from '../src/camera/scene-channels.ts';
+import { besides, HOLD } from '../src/camera/scene-hold.ts';
+import { SceneStay } from '../src/camera/scene-stay.ts';
+import { loadScenes } from '../src/camera/scenes-load.ts';
+import { speakingNow } from '../src/speech/dialogue-speaking.ts';
 import { RoomPlans } from '../src/camera/interior.ts';
 import { SpaceMap } from '../src/camera/space-map/space-map.ts';
 import { SpaceWorkerState } from '../src/camera/space-map/space-map.worker.ts';

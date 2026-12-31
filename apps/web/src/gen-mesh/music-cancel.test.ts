@@ -1,7 +1,7 @@
 // Exercise cancellation through the real coordinator and FilePlayer; defer only browser metadata/play completion.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { arrivalMark } from '../arrival-marks.ts';
+import { arrivalMark } from '../start/arrival-marks.ts';
 import { musicLog, musicState, syncMusic } from './music.ts';
 
 test('off/focus during startup and off during a deferred crossfade cannot restart files or trigger fallback', async t => {

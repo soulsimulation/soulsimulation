@@ -1,6 +1,6 @@
 // GOVERN (lane C17): the world page's view of a god world's governance (server: apps/server/src/god/governance.ts).
 // Public reads for everyone; the owner's decisions go through this world's god token (god-api.ts).
-import { apiPath, worldKey } from '../world-path.ts';
+import { apiPath, worldKey } from '../start/world-path.ts';
 import { god } from './god-api.ts';
 
 export type Amendment = {

@@ -2,10 +2,10 @@ import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import * as THREE from 'three';
 import type {OrbitControls} from 'three/addons/controls/OrbitControls.js';
-import {WorldRtsCamera,farLimit,NEAR_LIMIT} from '../src/WorldRtsCamera.ts';
-import {liftHorizon,BROADCAST_HORIZON_LIFT} from '../src/broadcast-horizon.ts';
-import {MANUAL_FAR_LIMIT} from '../src/WorldNavigation.ts';
-import {CAMERA_GROUND_MARGIN} from '../src/WorldCameraGround.ts';
+import {WorldRtsCamera,farLimit,NEAR_LIMIT} from '../src/camera/WorldRtsCamera.ts';
+import {liftHorizon,BROADCAST_HORIZON_LIFT} from '../src/camera/broadcast-horizon.ts';
+import {MANUAL_FAR_LIMIT} from '../src/camera/WorldNavigation.ts';
+import {CAMERA_GROUND_MARGIN} from '../src/camera/WorldCameraGround.ts';
 
 /** A manual camera over a flat 2000 m ground plane at y = 0, looking down ~24° at a pivot 76 m away. */
 function rig(opts:{mode?:'manual'|'broadcast'|'follow';extent?:readonly [number,number,number,number]|null}={}){

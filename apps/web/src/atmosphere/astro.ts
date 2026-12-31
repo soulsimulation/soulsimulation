@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import {solarPosition} from '../light/env/sun.ts';
-import {sunSite} from '../sun-site.ts';
-import {siteNorthOffset} from '../site-north.ts';
+import {sunSite} from '../light/sun-site.ts';
+import {siteNorthOffset} from '../light/site-north.ts';
 import {daylightFactors} from '../light/env/daylight.ts';
 /** Sky bodies for the dome (presentation only): the sun's true direction (Daylight clamps its light above the
  * horizon), the moon (phase from the synodic month, placed where the sun stood `elongation/15` hours earlier,

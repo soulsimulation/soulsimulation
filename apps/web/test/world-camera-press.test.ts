@@ -2,9 +2,9 @@ import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import * as THREE from 'three';
 import type {OrbitControls} from 'three/addons/controls/OrbitControls.js';
-import {createWorldOrbitControls,WorldNavigation,type NavigationContext} from '../src/WorldNavigation.ts';
-import {WorldRtsCamera,NEAR_LIMIT,FULL_TURN_DISTANCE,heldEye} from '../src/WorldRtsCamera.ts';
-import {cameraGround,CAMERA_GROUND_MARGIN} from '../src/WorldCameraGround.ts';
+import {createWorldOrbitControls,WorldNavigation,type NavigationContext} from '../src/camera/WorldNavigation.ts';
+import {WorldRtsCamera,NEAR_LIMIT,FULL_TURN_DISTANCE,heldEye} from '../src/camera/WorldRtsCamera.ts';
+import {cameraGround,CAMERA_GROUND_MARGIN} from '../src/camera/WorldCameraGround.ts';
 
 // #10949, what you press is what you turn round: the page's own parts (WorldNavigation, OrbitControls, WorldRtsCamera, the ground
 // clamp), wired and stepped in LiveWorld's order. "The same place" is at most 1 px and 0.05 m from the point that was pressed.

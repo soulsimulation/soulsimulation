@@ -1,5 +1,5 @@
 // The hello a Connection sends (lane W1): one definition for packages/client and for the web page's entry script, which
-// opens the world's socket at page entry with the anonymous form (apps/web/src/snapshot-prefetch.ts). Key order matters:
+// opens the world's socket at page entry with the anonymous form (apps/web/src/start/snapshot-prefetch.ts). Key order matters:
 // the page adopts its entry socket only when this exact string is what the Connection would have sent.
 import { COLUMNS_V1, PROTO, TAKE_BOUNDARY_WIRE_V1, TAKE_ENTITIES_WIRE_V1, TAKE_ENTITIES_JOIN_V1, TAKE_CHUNKS_WIRE_V1, type ClientMsg, type StationLiveContract } from '@souls/protocol';
 

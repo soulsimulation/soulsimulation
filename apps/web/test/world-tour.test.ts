@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
-import {WorldTour,makeMove,type TourView} from '../src/WorldTour.ts';
-import {WorldBroadcast} from '../src/WorldBroadcast.ts';
+import {WorldTour,makeMove,type TourView} from '../src/camera/WorldTour.ts';
+import {WorldBroadcast} from '../src/camera/WorldBroadcast.ts';
 
 const views:TourView[]=[
   {id:'commons',label:'Commons',p:[35,20,35],target:[8,1,0]},{id:'overview',label:'All of Eden',p:[112,76,115],target:[7,0,5]},

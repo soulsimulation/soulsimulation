@@ -14,13 +14,13 @@
 import * as THREE from 'three';
 import type { GLTFLoader, GLTF } from 'three/addons/loaders/GLTFLoader.js';
 import { clone as cloneSkinned } from 'three/addons/utils/SkeletonUtils.js';
-import { apiPath } from '../world-path.ts';
+import { apiPath } from '../start/world-path.ts';
 import { mergeStatic } from './static-merge.ts';
 import { preciseBounds } from './fast-geometry.ts';
 import { addShadowProxy } from './shadow-proxy.ts';
 import { mirrorPlainLight } from './plain-metal.ts';
 import { LOOK_WORLDS } from '../rendering/look/first-names.ts';
-import { pageWorldId } from '../inline-config.ts';
+import { pageWorldId } from '../start/inline-config.ts';
 import { captureTexturePreparation, compileModel, fitTextures, uploadTextures } from './texture-budget.ts';
 import { decodedImagesOf, fetchInWorker, warmAssetWorker } from './asset-fetch.ts';
 import { early } from './lazy-assets.ts';

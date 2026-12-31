@@ -9,7 +9,7 @@
 // zooms out when it arrived closer than that (one notch out and back when it is already right); a page without those
 // diagnostics keeps the five notches. entry.orbit records it.
 export const ORBIT_MIN_DIST = 25, ORBIT_MIN_HEIGHT = 10, NOTCH = 240, MAX_IN = 5, MAX_OUT = 8;
-export const NOTCH_FACTOR = Math.exp(-NOTCH * .0012);   // the camera's ZOOM_PER_PIXEL (apps/web/src/WorldRtsCamera.ts): 0.75 per notch
+export const NOTCH_FACTOR = Math.exp(-NOTCH * .0012);   // the camera's ZOOM_PER_PIXEL (apps/web/src/camera/WorldRtsCamera.ts): 0.75 per notch
 /** Next wheel notch for an eye d m from its pivot, h m above the ground (h null: unknown): 'in', 'out' or null (stop). */
 export function zoomStep(d, h, zin) {
   const open = (dd, hh) => dd >= ORBIT_MIN_DIST && (hh == null || hh >= ORBIT_MIN_HEIGHT);

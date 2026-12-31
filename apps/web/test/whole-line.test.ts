@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { WholeLine } from '../src/camera/whole-line.ts';
 import { Sequences } from '../src/camera/broadcast-sequences.ts';
-import { WorldDirector, type DirectorInput } from '../src/WorldDirector.ts';
+import { WorldDirector, type DirectorInput } from '../src/camera/WorldDirector.ts';
 
 test('a cut waits for the lines being said when it is first wanted, and not for those that begin after', () => {
   const line = new WholeLine();

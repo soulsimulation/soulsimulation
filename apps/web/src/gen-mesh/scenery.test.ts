@@ -15,7 +15,7 @@ import { lightFar } from '../rendering/look/sky/dome.ts';
 import { FAR_SKY, FAR_SKY_GLSL, levelBeyond, LONG_AIR, pathBeyond, putBeyond, roundPast, STACK, straightBeyond, strayBeyond, waverBeyond } from './beyond.ts';
 import { openSea, withinBox } from './scenery.mesh.ts';
 import { seaMurk, waterMaterial } from './water.ts';
-import { patchWaterSurface } from '../WorldWaterDetail.ts';
+import { patchWaterSurface } from '../light/WorldWaterDetail.ts';
 import { MARS_FAR_LAND, MARS_PANORAMA } from '../fixtures/marsland-far-data.mjs';
 
 function world(extent = 1200, farLand: unknown = MARS_FAR_LAND, panorama: unknown = MARS_PANORAMA) {
@@ -326,7 +326,7 @@ test('a range is a relief that the light of the hour falls on; a smooth wall kee
 
 test('a range has the same light from the sky whether the lamp gives all of it or a sky map takes a share over, and the sun leaves it from the foot up (#10774)', async () => {
   (globalThis as unknown as { location?: URL }).location ??= new URL('http://offline.invalid/w/fixture');
-  const { Daylight } = await import('../daylight.ts');
+  const { Daylight } = await import('../light/daylight.ts');
   const scene = new THREE.Scene(), light = new Daylight(scene); light.update('2026-06-21T17:00:00.000');
   const mesh = build(world(1000, MARS_FAR_LAND, { ranges: [{ from: 0, to: 40, d: 20_000, h: 1000, rough: 0.3, foothills: 0 }] }), 'panorama/1').obj.children[0] as THREE.Mesh, { uSkyLit, uGroundLit, uShade, uSunFar } = (mesh.material as THREE.ShaderMaterial).uniforms;
   const drawn = () => { scene.updateMatrixWorld(true); mesh.onBeforeRender(null as never, scene, null as never, null as never, null as never, null as never); return [uSkyLit.value.clone(), uGroundLit.value.clone()] as THREE.Color[]; };

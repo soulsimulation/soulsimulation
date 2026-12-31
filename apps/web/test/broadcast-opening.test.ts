@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
 import { afterEach, beforeEach, test } from 'node:test';
-import { WorldBroadcast } from '../src/WorldBroadcast.ts';
-import { WorldDirector } from '../src/WorldDirector.ts';
+import { WorldBroadcast } from '../src/camera/WorldBroadcast.ts';
+import { WorldDirector } from '../src/camera/WorldDirector.ts';
 import { FIGURE_ALONE, FIGURE_WAIT, FIRST, OVERVIEW_LATE, OVERVIEW_STANDS, staysOnArrival, Waiting } from '../src/camera/broadcast-opening.ts';
-import { arrivalMark } from '../src/arrival-marks.ts';
+import { arrivalMark } from '../src/start/arrival-marks.ts';
 import { fakeStage, loaded } from './broadcast-stage-fake.ts';
 
 // The page thinks for a few milliseconds a picture. Here each look at the clock is 0.05 ms later: every picture does the same share on a fast machine and on a busy one.

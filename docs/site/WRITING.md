@@ -108,7 +108,7 @@ hidden in comments. `/llms.txt` lists every page with its `description`; `/llms-
 
 ## How it is served
 
-`apps/web/src/docs-site.ts` renders these files inside the web build (the `docsSite` plugin in `apps/web/vite.config.ts`;
+`apps/web/src/build/docs-site.ts` renders these files inside the web build (the `docsSite` plugin in `apps/web/vite.config.ts`;
 no second build, no dependency) and the world launcher serves the output. A stub is rendered so links work, but it is
 `noindex`, marked "coming" in the nav, and left out of `/llms.txt`, `/llms-full.txt` and the sitemap until its body is written.
 The renderer supports exactly the subset above: `##`/`###` headings, paragraphs, lists, fenced code, tables, block quotes,

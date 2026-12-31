@@ -1,9 +1,9 @@
 // #10946: a scene stays the same scene while people join, leave and part; the order holds still; an end is counted back.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { BACK_AFTER_MS, Channels, groupScenes as groupBy, SceneBook, SCENE_GRACE, SCENE_KEPT, type SceneGroup, type SceneRow } from '../src/scene-channels.ts';
-import { activityScore, candidates, type DirectorBody, type SubjectChoice } from '../src/WorldDirector.ts';
-import { RING_FRESH_MS } from '../src/presses.ts';
+import { BACK_AFTER_MS, Channels, groupScenes as groupBy, SceneBook, SCENE_GRACE, SCENE_KEPT, type SceneGroup, type SceneRow } from '../src/camera/scene-channels.ts';
+import { activityScore, candidates, type DirectorBody, type SubjectChoice } from '../src/camera/WorldDirector.ts';
+import { RING_FRESH_MS } from '../src/hud/presses.ts';
 const groupScenes = (offered: readonly SubjectChoice[], bodies: readonly DirectorBody[], ...rest: [activities?: readonly { id: string; members: readonly string[] }[], stayed?: readonly string[]]) => groupBy(activityScore, offered, bodies, ...rest);
 
 const group = (members: string[], key = `soul:${members[0]}`, rank: 0 | 1 | 2 = members.length > 1 ? 0 : 1, label = 'x'): SceneGroup => ({ key, members, lead: members[0]!, core: members.length, rank, choice: { label } as never });

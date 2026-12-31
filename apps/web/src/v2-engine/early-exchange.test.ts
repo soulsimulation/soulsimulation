@@ -3,13 +3,13 @@
 import { strict as assert } from 'node:assert';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
-import type { Session } from '../auth-session.ts';
+import type { Session } from '../account/auth-session.ts';
 const store = new Map<string, string>();
 Object.assign(globalThis, { window: globalThis, location: new URL('https://soul.example/w/eden/'),
   localStorage: { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => { store.set(k, v); }, removeItem: (k: string) => { store.delete(k); } },
   __simConfig: { v2Stream: '/s/w/x-0/views/a/b/', v2Gateway: '/v2/ws', v2Directory: '/' },
   WebSocket: class { close() {} send() {} } });
-const { publishSession } = await import('../auth-session.ts');
+const { publishSession } = await import('../account/auth-session.ts');
 const early = await import('../god-ui/god-early.ts');
 const { V2Creator } = await import('./creator-socket.ts');
 const { v2World } = await import('./owner-mailbox.ts');
@@ -87,7 +87,7 @@ test('nobody else\'s sign-in asks early, and an early answer is never another ac
 });
 
 test('the sign-in asks it before the world\'s check, not after its answer', () => {
-  const bridge = readFileSync(new URL('../ClerkBridge.tsx', import.meta.url), 'utf8');
+  const bridge = readFileSync(new URL('../account/ClerkBridge.tsx', import.meta.url), 'utf8');
   const early = bridge.indexOf('exchangeBesideCheck(subject, token)'), check = bridge.indexOf("fetch(apiPath('/v1/account/session')");
   assert.ok(early > 0 && early < check);
 });

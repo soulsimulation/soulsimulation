@@ -7,9 +7,9 @@
 // and the edit's bytes are T10's intent, `souls:edit`.
 // The token stays in memory only.
 import { Backoff, KEPT_MS, MailBox, BoxSocket, NothingOwned, V2OwnerMailbox, v2MailboxPlace, v2World, viewToken, type MailboxPlace } from './owner-mailbox.ts';
-import { session as pageSession } from '../auth-session.ts';
+import { session as pageSession } from '../account/auth-session.ts';
 import { asksExchangeFirst, godHint, ownsHint } from '../god-ui/god-early.ts';
-import type { AgentInbox } from '../AgentMessageBox.tsx';
+import type { AgentInbox } from '../souls/AgentMessageBox.tsx';
 import { readKept, turnedBy, turnedNote, type KeptEdit } from './kept-edits.ts';
 import { buildNodes } from './creator-build.ts';
 

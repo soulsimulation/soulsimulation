@@ -7,7 +7,7 @@ import {createRoot} from 'react-dom/client';
 import * as THREE from 'three';
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
 import {createRig, type Rig} from '../people/people.ts';
-import {WorldSoulAvatars, soulAvatars} from '../SoulAvatars.ts';
+import {WorldSoulAvatars, soulAvatars} from '../souls/SoulAvatars.ts';
 import {humanoidKit, type HumanoidKit, type KitManifest} from './compose.ts';
 import {compactLook, describeLook, editLook, HUMANOID_PARAMS, lookKey, resolveLook, COLOR_KEYS, type Look} from './look.ts';
 import {appearanceFromSeed} from './look-seeded.ts';

@@ -8,14 +8,14 @@ import { registerHooks } from 'node:module';
 import ts from 'typescript';
 import * as THREE from 'three';
 
-const transform = new Set(['../world-env.ts', '../WorldGeometry.ts'].map(path => new URL(path, import.meta.url).href));
+const transform = new Set(['../light/world-env.ts', '../ground/WorldGeometry.ts'].map(path => new URL(path, import.meta.url).href));
 const hooks = registerHooks({ load(url, context, next) {
   if (!transform.has(url)) return next(url, context);
   return { format: 'module', shortCircuit: true, source: ts.transpileModule(readFileSync(new URL(url), 'utf8'), { compilerOptions: { target: ts.ScriptTarget.ESNext, module: ts.ModuleKind.ESNext } }).outputText };
 } });
 (globalThis as unknown as { location?: URL }).location ??= new URL('http://offline.invalid/w/fixture');
-const { Daylight } = await import('../WorldGeometry.ts');
-const { createWorldAtmosphere } = await import('../WorldAtmosphere.ts');
+const { Daylight } = await import('../ground/WorldGeometry.ts');
+const { createWorldAtmosphere } = await import('../light/WorldAtmosphere.ts');
 const { holdRainbow, isRainbowDef } = await import('./rainbow-things.ts');
 hooks.deregister();
 

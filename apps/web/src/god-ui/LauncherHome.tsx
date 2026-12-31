@@ -1,22 +1,22 @@
 // The homepage when the page is served by the world launcher
 // (tools/world-launcher): the worlds on this computer, and a New world dialog
 // that names a world, picks its template, starts it and opens it.
-import type { ClerkSatellite } from '../clerk-satellite.ts';
-import { EdenMark } from '../EdenMark.tsx';
-import { BASE } from '../base-path.ts';
-import { whenVisible } from '../poll-pace.ts';
+import type { ClerkSatellite } from '../account/clerk-satellite.ts';
+import { EdenMark } from '../hud/EdenMark.tsx';
+import { BASE } from '../start/base-path.ts';
+import { whenVisible } from '../start/poll-pace.ts';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import './launcher-home.css';
-import { useSession, userAuthHeaders, type Session } from '../auth-session.ts';
-import { AccountPicture } from '../AccountPicture.tsx';
+import { useSession, userAuthHeaders, type Session } from '../account/auth-session.ts';
+import { AccountPicture } from '../account/AccountPicture.tsx';
 import { HomeSouls } from './HomeSouls.tsx';
 import { HomeHero, heroWorld } from './HomeHero.tsx';
-import { local } from '../browser-storage.ts';
+import { local } from '../start/browser-storage.ts';
 import { keepMakersHint } from './god-early.ts';
 import { askForWorld, wishFor, type WorldWish } from './make-world.ts';
-import { NewSoulDialog } from '../BringAgent.tsx';
+import { NewSoulDialog } from '../account/BringAgent.tsx';
 import { newSoulAsked, safeSession } from './window-approvals.ts';
-import { worldKeyFrom } from '../snapshot-prefetch.ts';
+import { worldKeyFrom } from '../start/snapshot-prefetch.ts';
 
 export type LauncherTemplate = { id: string; name: string; description: string; batches: number; ops?: number };
 export type LauncherWorldCard = { thumbnail?: string | null; thumbnailSource?: 'owner' | 'drawn' | 'template' | 'place' | null; slug: string; name: string; basePath: string; url: string; template: string; templateName: string; createdAt: number; god: boolean; godName?: string | null; nameTag?: string | null; claimable?: boolean; souls?: number | null; entities: number | null; seq: number | null; status: string; restarts: number };

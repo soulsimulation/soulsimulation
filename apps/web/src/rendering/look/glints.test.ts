@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { LookNext, type LookValues } from './index.ts';
 import { NearLamps, type Lamp } from './near-lamps.ts';
-import { installNightLighting } from '../../WorldNightLights.ts';
+import { installNightLighting } from '../../light/WorldNightLights.ts';
 
 const lamp = (x: number, weight = 1): Lamp => ({ x, y: 0, z: 0, weight }), at = (x: number) => ({ x, y: 0, z: 0 });
 const lit = (n: NearLamps) => n.places.filter((p) => p.strength > 0).map((p) => +p.x.toFixed(2)).sort((a, b) => a - b);

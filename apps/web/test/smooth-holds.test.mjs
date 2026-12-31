@@ -1,7 +1,7 @@
 // #8087: the freeze yardstick (tools/smooth/holds.mjs) on the made-up traces `on-time` and `edge`, pinned so its numbers
 // do not drift unseen. A change to the page's bridge, clock or hand-off that is meant to move them moves the pins with it.
 import assert from 'node:assert/strict';
-import { PlayDelay } from '../src/play-delay.ts';
+import { PlayDelay } from '../src/world/play-delay.ts';
 import { test } from 'node:test';
 import { arrivalsOf, FRAME, holdsOf, lost, measure, play, SETTLE } from '../../../tools/smooth/holds.mjs';
 import { askedDirectly, recorded, TRACES } from '../../../tools/smooth/traces.mjs';

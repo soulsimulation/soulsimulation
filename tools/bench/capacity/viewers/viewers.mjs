@@ -3,7 +3,7 @@
 // template) behind the checkout's own launcher, fake minds, Eyes off, an isolated data dir under --out. 12 Souls join
 // with the world's own CLI (up to 100), then walk by catalog id (raw HTTP, the client's headers; one act every --act-sec
 // seconds from the start of the last, or without it 6–10 s after the last answer). Viewers are what the web page's entry
-// opens (apps/web/src/snapshot-prefetch.ts), no browser: GET of the world page, GET /v1/world/snapshot?defs=ref&cols=1,
+// opens (apps/web/src/start/snapshot-prefetch.ts), no browser: GET of the world page, GET /v1/world/snapshot?defs=ref&cols=1,
 // GET /v1/config, a GET of each part the snapshot names (x-defs-ref, x-ground-ref), and the world's WebSocket with the
 // anonymous hello in its URL, held open and reopened after a close with the product client's own backoff
 // (reconnectDelayMs). Each viewer sends its own X-Forwarded-For.

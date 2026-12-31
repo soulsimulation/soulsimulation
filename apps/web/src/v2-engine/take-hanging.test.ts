@@ -10,7 +10,7 @@ import { Hanging, STAYS, SWUNG, hangAngle, hangBeat } from '../people/hanging.ts
 import { steeringHands } from '../things/recorded-games.ts';
 // @ts-expect-error the look gate is plain JS.
 import { shapeInMetres } from '../../../../tools/entry/look.mjs';
-import { WorldEntityLayer } from '../WorldEntityLayer.ts';
+import { WorldEntityLayer } from '../world/WorldEntityLayer.ts';
 import { hangRoles } from '../gen-mesh/hanging.ts';
 import { buildKit, parseKitArgs } from '../gen-mesh/kit.mesh.ts';
 import { MaterialLib } from '../gen-mesh/materials.ts';

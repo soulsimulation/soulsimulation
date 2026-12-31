@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
-import {WorldDirector,MIN_CUT,FLOOR_LOW,FLOOR_HIGH,HOLD_LIMIT,STILL_HOLD,type DirectorInput,type DirectorChoice,type Landmark} from '../src/WorldDirector.ts';
+import {WorldDirector,MIN_CUT,FLOOR_LOW,FLOOR_HIGH,HOLD_LIMIT,STILL_HOLD,type DirectorInput,type DirectorChoice,type Landmark} from '../src/camera/WorldDirector.ts';
 import {stories,type Story,type StoryActivity} from '../src/camera/broadcast-interest.ts';
 
 // #6506: the live director's social stories (camera/broadcast-interest.ts) in the director.

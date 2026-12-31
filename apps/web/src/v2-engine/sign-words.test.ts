@@ -11,7 +11,7 @@ import { hasTextFaces, saysAlready, signState, type SignDef } from './sign-words
 import { writtenFields } from './written-fields.ts';
 import { forgetText, wordsOf } from '../gen-mesh/kits/slide.ts';
 import { signMediaPath } from '../gen-mesh/kits/sign.mesh.ts';
-import { defLights } from '../WorldNightLights.ts';
+import { defLights } from '../light/WorldNightLights.ts';
 
 type Json = Record<string, unknown>;
 type Entry = Json & { kind: string; state?: Record<string, { n: number; type: string; values?: string[]; audience?: { rule?: string } }>; looks?: Json };

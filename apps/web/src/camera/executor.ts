@@ -17,7 +17,7 @@
 //   part above the Soul card) before the look answers; outside it, the look follows through a spring under a speed
 //   and an acceleration limit. The followed body's head is kept inside the safe area: by the eased look where that
 //   is enough, and at once where it is not.
-import { springStep } from '../camera-spring.ts';
+import { springStep } from './camera-spring.ts';
 import { aimHeight, DEG, eyeOf, OVER_GROUND, ROOM, sideOf, wrap, type Shot, type Space } from './planner/shots.ts';
 import type { Subject, Vec3 } from './planner/subject.ts';
 

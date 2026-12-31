@@ -4,7 +4,7 @@
 // button), inline code, bold, italic, links. Never injects HTML.
 import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { commandText, parseMarkdown } from './md-parse.ts';
-import {copyText,manualCopyHint} from '../clipboard.ts';
+import {copyText,manualCopyHint} from '../hud/clipboard.ts';
 
 /** Inline spans: `code`, **bold**, *italic* / _italic_, [text](url). */
 export function inline(text: string, key = 'i'): ReactNode[] {

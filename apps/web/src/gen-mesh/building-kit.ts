@@ -5,7 +5,7 @@
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import type { MaterialLib } from './materials.ts';
-import { applyBuildingFinish } from '../WorldEdenRealism.ts';
+import { applyBuildingFinish } from '../ground/WorldEdenRealism.ts';
 import { FOOT } from './building-foot.ts';
 import { nightWindows } from './building-windows.ts';
 import { pack, packedColour, packedNormal, unpack, type Packed } from './packed.ts';

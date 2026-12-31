@@ -3,7 +3,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { musicState, skipPiece, syncMusic } from './music.ts';
-import { musicView } from '../music-status.ts';
+import { musicView } from '../score/music-status.ts';
 
 test('a skip with music never on loads the order alone and selects a track', async () => {
   syncMusic({ on: false, volume: 0.3, unlocked: false });

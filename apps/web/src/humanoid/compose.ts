@@ -10,7 +10,7 @@ import {clone as cloneSkinned} from 'three/addons/utils/SkeletonUtils.js';
 import {templateFromPartsAsync, type Template} from '../people/people.ts';
 import {resolveLook, lookKey, paletteOf, HEADGEAR_FACES, SHAPE_KEYS, SLOTS, type Look, type Slot} from './look.ts';
 import {humanoidMaterial} from './material.ts';
-import {BASE} from '../base-path.ts';
+import {BASE} from '../start/base-path.ts';
 import {PACK_BONE, STRAPS_BONE, type PackRest} from '../things/pack.ts';
 import {withRetry, type RetryOptions} from '../drawing/retry.ts';
 import {hairPieces, isRecipeHair, trimKitHair, type HairRig} from './hair.ts';

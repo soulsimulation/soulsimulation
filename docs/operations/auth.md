@@ -72,7 +72,7 @@ token at `/v1/account/session` for the opaque account id and checks that the ret
 current Clerk session.
 
 An anonymous visitor never loads Clerk: one page load and no request to the provider. A world page loads Clerk only when
-`worldClerkNow` in `apps/web/src/auth-ui.ts` says so: Clerk's own redirect parameters are in the address, the fragment is
+`worldClerkNow` in `apps/web/src/account/auth-ui.ts` says so: Clerk's own redirect parameters are in the address, the fragment is
 a sign-in step (`#approve/…`, `#godpair/…`, `#join`, `#pair/…` or any tab but watching or a Soul link), the
 `__client_uat` cookie is above 0, or the person asked to sign in on this tab in the last ten minutes. The inline script
 `clerk-presync` in `apps/web/index.html` is the same rule in plain JavaScript, and `clerk-presync.test.ts` checks that the

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { exploreAvailable, firstExploreResult } from '../src/explore-control.ts';
+import { exploreAvailable, firstExploreResult } from '../src/places/explore-control.ts';
 
 const live = (loading = false, unavailableReason: string | null = null) => ({ presentation: 'live' as const, loading, unavailableReason });
 

@@ -7,7 +7,7 @@ import { BEHIND_US, CHUNK, LATE_PART_MS, PLAY_DELAY, V2Bridge, soulIdOf } from '
 import { doingOf } from './doing.ts';
 import { handOver, type HandedTo } from './hand-over.ts';
 import { DT, TICK_US } from './takes.ts';
-import { validChunks } from '../WorldGeometry.ts';
+import { validChunks } from '../ground/WorldGeometry.ts';
 import { defaultLookOf, entityWithLook, seededLookOf, seededLooksReady } from './take-bodies.ts';
 await seededLooksReady();
 import { setCarryHeading } from './carry-heading.ts';

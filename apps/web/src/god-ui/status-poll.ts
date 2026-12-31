@@ -1,4 +1,4 @@
-import { pageHidden } from '../poll-pace.ts';
+import { pageHidden } from '../start/poll-pace.ts';
 /** One live request and one timer, shared by all views of the world's status. PERF-EDEN: every 8 s (was 4), and not at all
  *  while the page is hidden (the first visible tick after that reads at once). */
 export function statusPoll<T>(read: () => Promise<T>, intervalMs = 8000) {

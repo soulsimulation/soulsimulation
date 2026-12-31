@@ -12,7 +12,7 @@ import { defaultLookOf, entityWithLook, type CatalogueBody } from './take-bodies
 import { V2Bridge } from './bridge.ts';
 import type { Seeked } from './history-worker.ts';
 import { solarPosition } from '../light/env/sun.ts';
-import { setEquatorSun, sunSite } from '../sun-site.ts';
+import { setEquatorSun, sunSite } from '../light/sun-site.ts';
 
 const Q = 2 ** 30, T0 = 1_000_000_000_000, BUNDLE = 60_000_000; // world µs; bundles of a minute
 const E = entityWithLook('v2_b_7', defaultLookOf('b.7'));

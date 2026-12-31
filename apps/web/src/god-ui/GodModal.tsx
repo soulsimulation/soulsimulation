@@ -9,11 +9,11 @@ import { closeGod, presenceWord, sendCommand, showSection, ticketStatus, useGod,
 import { canFly, flyTo, viewNow } from './camera.ts';
 import { ANY_VIEW, aboutOf, choose, chosen, partsOf, roomFor, sendView, useChosen, useViewGoes, type Part } from './message-about.ts';
 import { buildNodes } from '../v2-engine/creator-build.ts';
-import { clockAt } from '../agent-presence.ts';
-import { copyText } from '../clipboard.ts';
+import { clockAt } from '../souls/agent-presence.ts';
+import { copyText } from '../hud/clipboard.ts';
 import './god-modal.css';
-import { useDraft } from '../input-draft.ts';
-import { worldKey } from '../world-path.ts';
+import { useDraft } from '../souls/input-draft.ts';
+import { worldKey } from '../start/world-path.ts';
 import { creatorPrompt } from './god-api.ts';
 import { CHECKING_MOST_MS, gatewayState } from './god-agent-state.ts';
 

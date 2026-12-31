@@ -840,7 +840,7 @@ has run for a build, pages load the host's own files.
 ## The changelog page and the proof manifest
 
 The site's public changelog page (`<base>/changelog`, currently `https://soul.game/changelog`) is `CHANGELOG.md`
-rendered into the web build (`apps/web/changelog.html`, `apps/web/src/changelog-page.ts`). So that the page shows the
+rendered into the web build (`apps/web/changelog.html`, `apps/web/src/build/changelog-page.ts`). So that the page shows the
 release being shipped, the ship job first compiles the shipped fragments into a copy outside the tree
 (`tools/changelog/compile.mjs --out`) and the build renders that copy (`SIM_CHANGELOG_FILE`); the tree stays exactly
 HEAD. Publish then writes the same section, with the same date from preflight, into the committed `CHANGELOG.md`.

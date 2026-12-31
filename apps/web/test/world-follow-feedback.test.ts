@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import {WorldFollow} from '../src/WorldFollow.ts';
+import {WorldFollow} from '../src/camera/WorldFollow.ts';
 
 test('Follow never treats a controls or ground correction as a request to zoom out',()=>{
   const follow=new WorldFollow(),target=new THREE.Vector3(0,1,0);

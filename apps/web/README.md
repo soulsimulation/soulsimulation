@@ -6,7 +6,17 @@ functions of `viewer/engine`. The engine itself runs no world: worlds run on `v2
 
 | Path | Contents |
 | --- | --- |
-| `src/` | The page's modules, each with its tests beside it |
+| `src/start/` | How the page starts: its entries, the build's settings read at run time, loading late parts, visitor counts |
+| `src/world/` | `LiveWorld` and what it holds together: the layer of things and people, the stream's state, links into a world |
+| `src/people/`, `src/humanoid/`, `src/creatures/`, `src/things/`, `src/places/`, `src/ground/` | What is drawn: people, animals and their bodies; objects, vehicles and activities; buildings, interiors and named places; terrain, water and plants |
+| `src/light/`, `src/drawing/`, `src/rendering/`, `src/fx/` | Sun, sky and weather; quality, order and cost of drawing; the look; smoke, steam and sparks |
+| `src/camera/`, `src/replay/` | Following, Broadcast and free views; past moments |
+| `src/hud/`, `src/touch/`, `src/speech/`, `src/god-ui/` | The frame, menus and cards; fingers on a phone; words over heads and subtitles; God Mode |
+| `src/souls/`, `src/account/`, `src/pairing/` | Cards, messages and doings of Souls; sign-in and pairing |
+| `src/v2-engine/` | What the page reads from the engine |
+| `src/gen-mesh/`, `src/score/` | Models and sounds made in the page; music |
+| `src/build/` | What only the build runs: the manifest, the changelog and the documentation pages |
+| `src/old-worlds/` | What only the worlds of the first engine need |
 | `test/` | Tests of several modules together, and checks a script runs (`*.cpu.mjs`) |
 | `public/` | Files built into the page |
 | `public-assets/` | Static files the launcher serves beside the page: `/modular` (the people's character set), `/models`, `/engine` (campus scenes by year). `pnpm build:viewer` copies them to `dist-assets/` |

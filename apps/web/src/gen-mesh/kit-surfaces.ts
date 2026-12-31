@@ -7,7 +7,7 @@
 // every god surface off (plain materials and draws exactly as before) for comparison.
 import * as THREE from 'three';
 import type { KitShape, Material } from '@souls/generators';
-import { GOD_SURFACE_KEY, patchGodSurface, type GodSurface, type RealismClass } from '../WorldEdenRealism.ts';
+import { GOD_SURFACE_KEY, patchGodSurface, type GodSurface, type RealismClass } from '../ground/WorldEdenRealism.ts';
 
 export type KitSurface = GodSurface;
 export const KIT_PATTERN_ID: Readonly<Record<string, number>> = { marble: 1, ashlar: 2, planks: 3, shingles: 4, stripes: 5 };

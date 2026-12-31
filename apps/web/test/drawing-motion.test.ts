@@ -26,7 +26,7 @@ test('landing balloon rests on supported basket bottom, ascends vertically then 
 });
 
 test('mounted atmosphere freezes decorations for reduced motion/history and Ferris at night without altering native clocks',async()=>{
- const {createWorldAtmosphere}=await import('../src/WorldAtmosphere.ts');const scene=new THREE.Scene(),owner=createWorldAtmosphere(scene),camera=new THREE.PerspectiveCamera();
+ const {createWorldAtmosphere}=await import('../src/light/WorldAtmosphere.ts');const scene=new THREE.Scene(),owner=createWorldAtmosphere(scene),camera=new THREE.PerspectiveCamera();
  const frame=(seconds:number,clock:string,eden=true,reducedMotion=false)=>owner.update({seconds,dt:.1,daylight:1,camera,eden,reducedMotion,clock});
  frame(0,'2026-10-07T13:00:00');const dayAngle=DECORATIVE_MOTION.value.y;assert.ok(dayAngle>0);frame(2,'2026-10-07T23:00:00');assert.equal(DECORATIVE_MOTION.value.y,dayAngle);assert.equal(DECORATIVE_MOTION.value.x,2);
  frame(4,'2026-10-07T13:00:00',true,true);assert.deepEqual(DECORATIVE_MOTION.value.toArray(),[2,dayAngle]);frame(10,'2026-10-07T13:00:00',false);assert.deepEqual(DECORATIVE_MOTION.value.toArray(),[2,dayAngle]);assert.equal(owner.inspect().active,false);

@@ -4,7 +4,7 @@ import type { Approval } from './join-api.ts';
 (globalThis as { location?: unknown }).location ??= { href: 'http://127.0.0.1/w/test', pathname: '/w/test', hash: '', origin: 'http://127.0.0.1' };
 const a = await import('./window-approvals.ts');
 const { approvalLine, preparingLine, closeApproval, closedApprovals, pickWindowApproval, safePhoto, requestLine, staleRequestNote, STALE_REQUEST_MS } = a;
-const { approvalFromHash, isAccountRequest } = await import('../approval-link.ts');
+const { approvalFromHash, isAccountRequest } = await import('../account/approval-link.ts');
 const { validRequest } = await import('./join-api.ts');
 
 const memory = () => { const m = new Map<string, string>(); return { getItem: (k: string) => m.get(k) ?? null, setItem: (k: string, v: string) => void m.set(k, v) }; };

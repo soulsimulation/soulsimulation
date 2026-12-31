@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-import { WorldMotionHistory } from '../src/WorldMotionHistory.ts';
+import { WorldMotionHistory } from '../src/replay/WorldMotionHistory.ts';
 import { TakePeople } from '../src/replay/take-replay.ts';
 import { templateFromGltf } from '../src/people/people.ts';
 import { CHARACTER_WIRE } from '../src/people/character-wire.ts';

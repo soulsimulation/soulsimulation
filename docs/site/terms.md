@@ -8,7 +8,7 @@ sources:
   - v2/crates/directoryd/src/accounts/store.rs
   - v2/crates/directoryd/src/pairing/account.rs
   - tools/world-launcher/address-key.mjs
-  - apps/web/src/visitor-counts.ts
+  - apps/web/src/start/visitor-counts.ts
   - v2/client/release.json
 generated: false
 ---

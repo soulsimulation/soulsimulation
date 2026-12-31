@@ -6,7 +6,7 @@ import { GENERATORS, type Value } from '@souls/generators';
 import { CORE_KIT, WorldModel, type Entity } from '@souls/world-compiler';
 import type { MeshCtx } from './registry.ts';
 Object.assign(globalThis, { window: { __simConfig: { worldId: 'mars-2027-1' } } });
-const { meshFor } = await import('./registry.ts'), { MaterialLib } = await import('./materials.ts'), { houseWear } = await import('../rendering/look/first-names.ts'), { pageWorldId } = await import('../inline-config.ts'); await import('./building.mesh.ts');
+const { meshFor } = await import('./registry.ts'), { MaterialLib } = await import('./materials.ts'), { houseWear } = await import('../rendering/look/first-names.ts'), { pageWorldId } = await import('../start/inline-config.ts'); await import('./building.mesh.ts');
 delete (globalThis as { window?: unknown }).window;
 
 /** What the walls, roof and trim of a house are drawn with, and its colours. */

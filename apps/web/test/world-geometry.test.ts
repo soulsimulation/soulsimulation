@@ -2,7 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import { agoText, buildingUrl, chunkAt, clockText, mergeWindow, MAX_PAST_CHUNKS, parseSceneInfo, placeOf, plainWords, rewindWindow, shiftIso, validChunks, WorldGeometry, type Chunk } from '../src/WorldGeometry.ts';
+import { agoText, buildingUrl, chunkAt, clockText, mergeWindow, MAX_PAST_CHUNKS, parseSceneInfo, placeOf, plainWords, rewindWindow, shiftIso, validChunks, WorldGeometry, type Chunk } from '../src/ground/WorldGeometry.ts';
 
 const take = (startTick: number, ticks = 20) => ({ schema: 'mars-take/4', id: `t${startTick}`, baselineStateHash: 'fixture-start', finalStateHash: 'fixture-end', rulesVersion: 'fixture/1', keyframeEvery: 20, startTick, ticks, dt: 0.05, tracks: {}, changes: [], events: [], finalState: { entities: {} } });
 const chunk = (from: number): Chunk => ({ fromTick: from, toTick: from + 20, take: take(from) as unknown as Chunk['take'] });

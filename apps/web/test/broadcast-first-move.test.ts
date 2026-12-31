@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import { afterEach, beforeEach, test } from 'node:test';
 import * as THREE from 'three';
-import { WorldBroadcast } from '../src/WorldBroadcast.ts';
-import { arrivalMark } from '../src/arrival-marks.ts';
+import { WorldBroadcast } from '../src/camera/WorldBroadcast.ts';
+import { arrivalMark } from '../src/start/arrival-marks.ts';
 import { BOWS, FIRST_MOVE, FirstMove, measure, Opener, OPENS, Search, wayBy, type Look, type Drawn } from '../src/camera/first-move.ts';
 import { Lens, NEAR, Sequences, SEQUENCES, type Beat } from '../src/camera/broadcast-sequences.ts';
 import { onScreen, SHARES, type MoveIn } from '../src/camera/broadcast-moves.ts';

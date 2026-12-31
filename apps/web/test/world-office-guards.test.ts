@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import * as THREE from 'three';
 import {officeStairGuardBoxes,officeGuardSweepFraction} from '../../../packages/engine-contract/src/office-stair-guards.ts';
-import {applyWorldRealism,buildingPaletteOf,disposeBuildingIdentity} from '../src/WorldEdenRealism.ts';
+import {applyWorldRealism,buildingPaletteOf,disposeBuildingIdentity} from '../src/ground/WorldEdenRealism.ts';
 
 const guards=officeStairGuardBoxes();
 test('adding guards before the original office leaves its assigned palette and actual finish unchanged',()=>{

@@ -1,8 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { WorldBroadcast, rideEntry, subjectFraction, ridingCarrier, riderPose, riderAzimuths, RIDER_EYE_MAX } from '../src/WorldBroadcast.ts';
+import { WorldBroadcast, rideEntry, subjectFraction, ridingCarrier, riderPose, riderAzimuths, RIDER_EYE_MAX } from '../src/camera/WorldBroadcast.ts';
 import { UsedPlaces } from '../src/camera/used-places.ts';
-import { BALLOON } from '../src/WorldBalloonRide.ts';
+import { BALLOON } from '../src/things/WorldBalloonRide.ts';
 import type { Entity } from '../src/things/catalog/types.ts';
 import type { SampledEntity } from '../src/replay/take/replay.ts';
 

@@ -15,7 +15,7 @@ import { sampleTake } from '../replay/take/replay.ts';
 import type { Take } from '../replay/take/types.ts';
 // @ts-expect-error the look gate is plain JS.
 import { shapeInMetres } from '../../../../tools/entry/look.mjs';
-import { WorldEntityLayer } from '../WorldEntityLayer.ts';
+import { WorldEntityLayer } from '../world/WorldEntityLayer.ts';
 import { buildKit, parseKitArgs } from '../gen-mesh/kit.mesh.ts';
 import { MaterialLib } from '../gen-mesh/materials.ts';
 import { V2Bridge } from './bridge.ts';

@@ -8,8 +8,8 @@ import * as G from './god-api.ts';
 import { closeGod, openGod, toggleGod, useGod, watchInbox } from './god-store.ts';
 import { agentPaired, godAgentState } from './god-agent-state.ts';
 import { dropGodHint, godHint, hintAfter, hintedOwner, keepGodHint } from './god-early.ts';
-import { useSession } from '../auth-session.ts';
-import { loadAlone } from '../quietly.ts';
+import { useSession } from '../account/auth-session.ts';
+import { loadAlone } from '../start/quietly.ts';
 
 /** ⌘G / Ctrl+G opens God (see team/lanes/t4-g4.md "Key"): browsers let a page take it (it is only find-next), unlike ⌘L. */
 export const GOD_KEY = 'g';
@@ -46,7 +46,7 @@ export function GodButton() {
   }, [status, owner, session, hint, open]);
   const shown = owner || ((!status || !session.ready) && hintedOwner(hint, session));
   // the panel's chunk while the owner looks, so a click opens God without a download
-  useEffect(() => { if (shown) void loadAlone(() => import('../GodPanel.tsx')).catch(() => {}); }, [shown]);
+  useEffect(() => { if (shown) void loadAlone(() => import('../hud/GodPanel.tsx')).catch(() => {}); }, [shown]);
   useEffect(() => { if (owner) return watchInbox(); }, [owner]);
   // #godpair/<code> (the link a god agent prints) and a new pairing request open God on the agent section
   useEffect(() => { if (location.hash.startsWith('#godpair/')) openGod('agent'); }, []);

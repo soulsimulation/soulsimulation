@@ -2,8 +2,8 @@
 // page asks the world, every few seconds while it is visible, which Soul requests are waiting for this account (requests
 // an agent addressed with this person's window code). GodPanel shows the newest one the person has not closed in this tab.
 import { useEffect, useState, useSyncExternalStore } from 'react';
-import { local as safeLocal, session as safeSession } from '../browser-storage.ts';
-import { worldKey } from '../world-path.ts';
+import { local as safeLocal, session as safeSession } from '../start/browser-storage.ts';
+import { worldKey } from '../start/world-path.ts';
 import * as J from './join-api.ts';
 import type { WaitingPair } from './V2PairDialog.tsx';
 

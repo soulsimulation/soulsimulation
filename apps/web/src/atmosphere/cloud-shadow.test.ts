@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { readFileSync } from 'node:fs';
-import { LAND_BEYOND_M, largeGround } from '../ground-size.ts';
+import { LAND_BEYOND_M, largeGround } from '../ground/ground-size.ts';
 import { SKY_DEPTH, inLongView, seeTo, skyDepth, viewPast } from './sky-depth.ts';
 import { cloudMean, installAtmosphereChunks, makeAtmosphereNoise } from './chunks.ts';
 

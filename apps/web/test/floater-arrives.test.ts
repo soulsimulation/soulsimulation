@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { FloaterView } from '../src/people/floaters.ts';
-import { WorldSoulAvatars, soulAvatars } from '../src/SoulAvatars.ts';
+import { WorldSoulAvatars, soulAvatars } from '../src/souls/SoulAvatars.ts';
 
 const R = 0.35, BODY = { family: 'floater', model: 'verdelis', radius: R } as const;
 /** A view whose body arrives when the test says so, on a clock of the test's own. */

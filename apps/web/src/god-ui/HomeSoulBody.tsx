@@ -8,7 +8,7 @@ import { createRig } from '../people/people.ts';
 import { humanoidKit } from '../humanoid/compose.ts';
 import { lookBody, seedOf } from '../humanoid/look.ts';
 import { appearanceFromSeed } from '../humanoid/look-seeded.ts';
-import { WorldSoulAvatars, soulAvatars } from '../SoulAvatars.ts';
+import { WorldSoulAvatars, soulAvatars } from '../souls/SoulAvatars.ts';
 
 /** #7620: the seeded look of a Soul with none of its own, by its page id: what the world page dresses it in
  *  (v2-engine/take-bodies.ts seededLookOf), as params. */

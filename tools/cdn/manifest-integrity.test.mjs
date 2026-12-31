@@ -56,7 +56,7 @@ async function actualWorldBytes(path) {
 test('every prepared CDN alias matches independently hashed on-disk world files', async t => {
   const dir = join(root, 'worlds/core-assets');
   const [manifest, reviewed, served, ren, blobs] = await Promise.all([
-    json('apps/web/src/cdn-manifest.json'), json('tools/cdn/approved-derivatives.json'), json('tools/cdn/served-public.json'), json('worlds/core-assets/renditions.json'), json('tools/cdn/served-blobs.json'),
+    json('apps/web/src/start/cdn-manifest.json'), json('tools/cdn/approved-derivatives.json'), json('tools/cdn/served-public.json'), json('worlds/core-assets/renditions.json'), json('tools/cdn/served-blobs.json'),
   ]);
   const core = {};
   for (const name of ['index.json', ...(await readdir(dir)).filter(n => n.endsWith('.index.json')).sort()]) {
