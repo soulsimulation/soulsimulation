@@ -1,4 +1,3 @@
-// X1 (0.134): copied from v2/web/src/kinds/state.ts, so the old page's stream reader needs nothing from v2/web.
 // A thing's kind state on the page (#3871). A node's fields (record key 6) hold its kind's state by each field's stable
 // number `n` (`content/kinds`, `souls-entry/1`; replica `kinds/entry.rs` section 3): a bool as 0 or 1, an int or
 // duration as a whole number, an enum as its value's text and a timed value as its three stored whole numbers

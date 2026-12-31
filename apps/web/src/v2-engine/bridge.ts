@@ -1,5 +1,5 @@
 // Stage 3 (#4153): the old page's data source for a world the new engine runs. It starts the v2 page's own stream reader
-// (v2/web/src/source/worker.ts: the stream's pointer and parts, played on the replica's WASM in a worker), keeps the
+// (source/worker.ts: the stream's pointer and parts, played on the replica's WASM in a worker), keeps the
 // public nodes and body samples it hands on, and keeps the page's `takes` and Souls list as the old socket would: the
 // last chunks of every Soul's body (takes.ts) and one PublicSoul a body. Nothing here draws or decides; LiveWorld does.
 import type { PlayDelay } from '../play-delay.ts';
@@ -53,7 +53,7 @@ import { learnOwn } from '../../../../mars/viewer/app/engine-view/own-drawings.t
 /** Since Souls 0.199 a body that stops has the way of its last step in its record; in what was recorded before, the way it faced before its walk. World µs. */
 const STOPS_SAY_THE_WAY = Date.UTC(2026, 11, 27) * 1000;
 
-/** What the reader's worker posts (v2/web/src/source/source.ts: NodeRec, PartRec, Pointer; only the fields read here). */
+/** What the reader's worker posts (source/source.ts: NodeRec, PartRec, Pointer; only the fields read here). */
 type NodeRec = { id: string; kind: string; parent: string | null; slot: number | null; pos: [number, number, number]; rot: [number, number, number, number];
   at: number | null; origin?: string; soul?: string | null; name?: string | null; description?: string | null; sky?: Record<number, unknown>;
   /** Slots `[n, x, y, z, yaw mdeg, capacity]`, mm in its own frame. */

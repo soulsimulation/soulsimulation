@@ -1,5 +1,5 @@
 // X3 (0.134): a link to a moment on the old page, for a moved world. The page's address names the world, so the link
-// adds only the world time, in microseconds after `#t=` (the v2 page's key, `v2/web/src/history/link.ts`, copied): the
+// adds only the world time, in microseconds after `#t=` (the v2 page's key): the
 // moment is never sent to a server, and a time means the same a day later. Opening the link shows the world at that
 // moment and plays from there, for as long as the world's history keeps it.
 import { TICK_US } from './takes.ts';

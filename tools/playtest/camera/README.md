@@ -21,7 +21,7 @@ PR evidence; do not put transient availability or run reports in these definitio
 | Role | Current source / reusable adapter | Boundary |
 |---|---|---|
 | Native public view | `v2/crates/worldd/src/views/{mod,index,served}.rs`; `v2/docs/views.md` | Existing audience-filtered projection; public immutable parts, no new engine callback |
-| Public stream reader | `v2/web/src/source/{worker,source}.ts` | Replica worker consumes pointer/snapshot/parts |
+| Public stream reader | `apps/web/src/v2-engine/source/{worker,source}.ts` | Replica worker consumes pointer/snapshot/parts |
 | Served page selection | `apps/web/src/useSouls.ts`, `v2-engine/{early-stream,use-v2-souls}.ts` | Page config `v2Stream` selects native input; early reader is claimed by the bridge |
 | Displayed world | `apps/web/src/v2-engine/{bridge,takes}.ts`, `LiveWorld.tsx` | Public native samples become takes; camera reads the same depicted entities as the renderer |
 | Automatic cameras | `apps/web/src/World{Follow,FollowMotion,Broadcast}.ts`, `camera-spring.ts` | Follow resolution/motion and Broadcast sampling in `LiveWorld.tsx` |

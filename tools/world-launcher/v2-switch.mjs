@@ -24,7 +24,7 @@
 //   --no-unit  the launcher that reads this binding is not the unit but a harness's own process (old-page.mjs, the timed
 //              runner's clips, whose per-run folder is under /srv): the unit's sandbox is not checked, but a folder of any
 //              stage's data (/srv/sim-worlds-data/*) is still refused (v2-switch.static-in-unit-data)
-//   --bodies   a built body-assets folder (V2_BODY_ASSETS, with `bodies.json`), served at `/w/<slug>/v2/bodies/`
+//   --bodies   a built body-assets folder (with `bodies.json`), served at `/w/<slug>/v2/bodies/`
 //   --port     a launcher on this machine: the command then reads the world's page and says what it carries
 //
 // W1: the binding file may bind several worlds. `--slug` names the one this run switches (added when not yet bound,

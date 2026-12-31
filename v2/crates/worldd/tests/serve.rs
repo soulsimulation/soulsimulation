@@ -4038,7 +4038,7 @@ fn ships_history_across_three_kills(d: &Path, spec: &str, env: &[(&str, &str)]) 
         assert_eq!(*at, n as u64, "in order, each once");
         assert_eq!(bytes, &log[n], "record {n} as logged");
     }
-    // A3: the history's header and a day's bundle index, as the page reads them (`v2/tools/ops/o3b-history.mjs`).
+    // A3: the history's header and a day's bundle index, as the page reads them.
     assert!(
         bucket
             .get(&format!("{hist}header"))

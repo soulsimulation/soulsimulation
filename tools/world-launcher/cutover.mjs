@@ -440,7 +440,7 @@ function oneFence(binding, edge = { seen: () => false, appSet: () => null, table
       || (binding.v2StreamOrigin !== undefined && binding.v2StreamOrigin !== false && !httpsOrigin(binding.v2StreamOrigin))
       || (binding.firstLoadOrigin !== undefined && !httpsOrigin(binding.firstLoadOrigin))) throw Error('cutover.binding-invalid');
   // v2Bodies: the same-origin directory serving the v2 body catalogue (bodies.json and its models), as the operator places it.
-  // bodiesDir (B3-1): a built body-assets folder (V2_BODY_ASSETS) this launcher serves at the world's `v2/bodies/` while
+  // bodiesDir (B3-1): a built body-assets folder this launcher serves at the world's `v2/bodies/` while
   // routed; v2Bodies then defaults to that path.
   const { oldWorldId, canonicalSlug, routesFile, clientDir, staticDir, bodiesDir } = binding;
   const v2Bodies = binding.v2Bodies ?? (bodiesDir ? `/w/${canonicalSlug}/v2/bodies/` : null);

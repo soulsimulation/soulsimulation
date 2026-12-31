@@ -8,7 +8,7 @@ import { placedOf } from './world-state.ts';
 import type { Asked, IdValue, Op, Spot, Turn } from './creator-socket.ts';
 import { turned as turnedBy } from './creator-catalogue.ts';
 
-/** A node as the stream reader keeps it (v2/web/src/source/source.ts NodeRec), the fields read here. */
+/** A node as the stream reader keeps it (source/source.ts NodeRec), the fields read here. */
 export type BuildNode = { id: string; kind: string; parent: string | null; pos?: [number, number, number]; rot?: [number, number, number, number];
   slot?: number | null; slots?: number[][]; soul?: string | null; origin?: string; defines?: string; outline?: number[][]; tiles?: unknown[]; /** Its own size, parts per million of its kind's. */ scale?: number; /** What it stands on or floats in (source.ts). */ support?: [number, string, number | null];
   placeName?: string | null; texts?: Record<number, string | null>; fields?: Record<number, unknown> };

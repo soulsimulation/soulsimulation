@@ -1,5 +1,5 @@
 // #3741 on the old page (0.132 B1-2): a v2 run's gesture move (the stream's `souls:form-move` record, read by
-// v2/web/src/source) plays the old renderer's own gesture pose (mars/viewer/app/engine-view/activity-poses.ts) as the
+// source/) plays the old renderer's own gesture pose (mars/viewer/app/engine-view/activity-poses.ts) as the
 // body's take activity, from the move's start to its end, or to the run's ending when that comes first. Pure.
 
 import type { Alongside } from '../../../../mars/viewer/app/engine-view/hanging.ts';

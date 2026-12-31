@@ -1,4 +1,3 @@
-// X1 (0.134): copied from v2/web/src/sky/record.ts, so the old page's stream reader needs nothing from v2/web.
 // The sky as the record holds it (Engine v2 V19, #2763): E6's fields on the world's own node (`replica::sky`), read by
 // the page's copy and kept as plain numbers and names. Local time is world time through the world's calendar, exactly
 // as `replica::sky::Calendar::local` reads it: civil µs = origin + world µs · 86,400 / day length (rounded down), plus

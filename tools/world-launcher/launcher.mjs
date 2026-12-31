@@ -1983,7 +1983,7 @@ export async function openLauncher(cfg = {}) {
     }
     dash.noteWatch(req);   // lane DASH: sim-watch's last check (and what it saw down)
     try {
-      // B3-2c: the site's public sign-in fields, in the shape the new system's pages read them (v2/web/src/source/signin.ts
+      // B3-2c: the site's public sign-in fields, in the shape the new system's pages read them (apps/web/src/pairing/signin.ts
       // SignInConfig, as v2/tools/origin/site.mjs answers): the pairing card (`/pair`, the directory's) then signs in with
       // this site's own provider session, the one the old page holds, and approves with it as a bearer. No secret here.
       if (path === '/v1/auth/config' && (req.method === 'GET' || req.method === 'HEAD')) {

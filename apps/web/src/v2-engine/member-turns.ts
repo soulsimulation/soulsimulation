@@ -7,7 +7,7 @@
 // bodies of its own Souls on one view socket and reads each turn they hear, with its words; a page that is not a
 // member's gets nothing, and one that is not signed in gets no socket (the gateway refuses it `token.refused`).
 //
-// Frames (gatewayd's `views.rs`, as v2/web/src/source/socket.ts speaks them): hello, the sign-in `{1: token}` (answered
+// Frames (gatewayd's `views.rs`): hello, the sign-in `{1: token}` (answered
 // `{4: "view.started"}`), then `{30: {1: [{2: body}, ...], 2: level, 3: budget}}`; the gateway sends `{31: item}`. An
 // utterance is R4's addressed item `{1: 9, 2: entry, 3: words}` (replica::speech `heard`). Nothing is stored: the words
 // go to the bridge, which shows them in the dock as the old page showed a member its conversation.
@@ -42,7 +42,7 @@ export function heardOf(item: Uint8Array): Heard | null {
 export const followFrame = (bodies: readonly string[]) =>
   encode(new Map<number, unknown>([[30, new Map<number, unknown>([[1, bodies.map((b) => new Map([[2, idValue(b)]]))], [2, 4], [3, 8_000]])]]));
 
-/** The gateway's protocol version the page speaks (v2/web/src/source/socket.ts `PROTOCOL`). */
+/** The gateway's protocol version the page speaks. */
 const PROTOCOL = 2;
 /** How long a signed-in page that owns nothing waits before it asks the directory again. */
 export const NOTHING_OWNED_MS = 60_000;

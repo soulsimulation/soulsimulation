@@ -1,4 +1,3 @@
-// X1 (0.134): copied from v2/web/src/clock/clock.test.ts, so the old page's stream reader needs nothing from v2/web.
 // V5 (#2714) A3: no body is drawn past its newest recorded sample, and the clock never passes the newest part.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
