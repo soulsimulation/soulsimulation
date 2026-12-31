@@ -69,7 +69,3 @@ and Lab (`mars/viewer/app/`), and Worker host source (`mars/viewer/simulation/`)
 | [studio-replay.md](studio-replay.md) | Take replay and camera direction in the studio |
 | [lab.md](lab.md) | The `/lab` sandbox |
 | [planning-budget.md](planning-budget.md) | Performance work and the rules for moving pinned hashes |
-
-Other references: `mars/viewer/public/simulation-agent-guide.md` (the legacy Worker's guide),
-[`mars/viewer/simulation/README.md`](../../mars/viewer/simulation/README.md),
-[`worlds/mars/camp/README.md`](../../worlds/mars/camp/README.md) (the camp's world definition).

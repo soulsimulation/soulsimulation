@@ -471,10 +471,9 @@ small_node() {
 # The viewer's origin (V2, #2711): its headers on a part, the pointer and a 404 (v2/docs/viewer-cache.md); the site's pages it serves (O23, #3324).
 # The test files by name: Node 24 on CI reads a bare folder as one file, not as the tests inside it.
 # processes.test.mjs: the origin's several processes on one port, which need SO_REUSEPORT (Linux, as here; #7684).
-step origin-headers node --test tools/readers/check.test.mjs tools/origin/origin.test.mjs tools/origin/agents.test.mjs tools/origin/machines.test.mjs tools/origin/site.test.mjs tools/origin/processes.test.mjs tools/ops/archive-world.test.mjs web/src/home/list.test.ts
+step origin-headers node --test tools/readers/check.test.mjs tools/origin/origin.test.mjs tools/origin/agents.test.mjs tools/origin/machines.test.mjs tools/origin/site.test.mjs tools/origin/processes.test.mjs tools/ops/archive-world.test.mjs
 # The shared engine build's key and its cargo check (#7626), which needs cargo (as here; #7684).
 step engine-build node --test tools/dev/engine-build.test.mjs
-step page-reuse node --test tools/dev/page-reuse.test.mjs
 # What a local world lacks is said, then fetched (#9473): a made-up kit from a file server on loopback, nothing built.
 step ready node --test tools/dev/ready.test.mjs
 # What a copy says and does about the time its computer slept (#10888).
@@ -493,17 +492,15 @@ step front-check node --test tools/ops/front-check.test.mjs
 # Every import of what it bundles resolves where it is installed, and the placement initializer runs as its own entry
 # (it did not load, then deadlocked on its archive import; 26 Nov).
 step install-apart bash -c 'bash tools/ops/install.sh check && node --test tools/ops/installed-imports.test.mjs tools/ops/place-created-world.test.mjs tools/ops/host-agent/host.test.mjs'
-# The operators' own tools (#8840): the cut-over's, a world's gift, limits and seeded state, the watch's look token, how
+# The operators' own tools (#8840): a fresh world's, a world's gift, limits and seeded state, the watch's look token, how
 # old a machine's launcher is (#9982).
 step ops-tools node --test tools/ops/cutover/eden-residents.test.mjs tools/ops/cutover/reseed-world.test.mjs \
-  tools/ops/cutover/souls-state.test.mjs tools/ops/cutover/state.test.mjs tools/ops/give-world.test.mjs \
+  tools/ops/give-world.test.mjs \
   tools/ops/health/usage-counts.test.mjs tools/ops/launcher-since.test.mjs tools/ops/memory-bounds.test.mjs tools/ops/retire-souls.test.mjs \
   tools/ops/seed-captured-state.test.mjs tools/ops/store-new-env.test.mjs tools/ops/test-soul.test.mjs tools/ops/watch/look-token.test.mjs \
   tools/ops/world-limits.test.mjs tools/ops/world-stop.test.mjs tools/origin/upgrade-refusal.test.mjs
 # What a world costs (O11, #2721): the scripted hour, the sum check, a stopped world, the not-metered rule, the page.
 step cost node --test tools/ops/cost/cost.test.mjs
-# The cut-over's count of what a rollback leaves in the new system (X7, #2836).
-step cutover-count node --test tools/ops/cutover/count.test.mjs
 # The release head's checks (the merge queue's ci run counts) and the reseed a release carries (0.133 R13). The bundle's
 # mcp.tar carries the client's modules with packages/ground's zod (#6198), so the bundle needs it installed. The bundle
 # can export a template's facts too (#9562, EXPORTED), which reads the packages linked as for showcase-plans below.
@@ -525,8 +522,6 @@ step restore-after-release bash -c 'cargo build -p worldd -p templates -p ops -p
 step support-ship bash -c 'cargo build -p worldd -p templates -p ops -p supervisor --locked --quiet && node --test tools/ops/support-ship.test.mjs'
 }
 small_node2() {
-# Imported Souls approved again per day (X15, #3322): counts only, no Soul or account id.
-step ops-reapproved node --test tools/ops/reapproved.test.mjs
 # The watcher (O15, #2808): one message per trouble and recovery, none for a deploy, a stop or a sleep; no look wakes a world.
 # The watch's beat (#8104): one message when runs stop, one when they return, and what beat.sh lays and takes away.
 # The canary (#6532) and the hourly check (#8113): two failures in a row make one message, recovery one.
@@ -575,33 +570,17 @@ step encoding-vectors bash -c 'npm ci --prefix tools/encoding-vectors --no-audit
   node tools/encoding-vectors/run.mjs target/wasm-load/pkg crates/replica/fixtures/encoding'
 
 }
-web_ready=
-web_deps() {
-[[ -z $web_ready ]] || return 0
-web_ready=1
-step web-deps npm ci --prefix web --no-audit --no-fund
-}
 body_presets() {
-# B15: acquire only the released inputs and exercise the actual prepared artifact, after the locked page dependencies.
+# B15: acquire only the released inputs and exercise the actual prepared artifact. Its three.js is the pnpm install's.
+step body-types ../node_modules/.bin/tsc -p tools/import-body
 step body-presets bash -c 'node tools/import-body/prepare.mjs --out .local/ci-body-assets --test'
 }
-web_steps() {
-web_deps
-# #3871: every content kind's entry draws (web/kind-entries.test.ts, beside src/, so web-unit does not find it).
-step web-kind-entries node --test web/kind-entries.test.ts
-# The links to the page's packages that the next two steps read; body-presets, on the optimised leg, makes them too.
-step body-links node -e 'import("./tools/import-body/prepare.mjs").then((m) => m.prepareDependencies())'
-step body-import node --test tools/import-body/refresh-metadata.test.mjs tools/import-body/body-companion.test.ts
-# The page's typecheck, the first half of its `npm run build` (install-v2, release-v2), after the links above (#1960).
-step web-types bash -c 'cd web && npx tsc --noEmit -p .'
-# Every page unit test, found by name (web/src/**/*.test.ts and *.test.mjs), so a new one runs here with no edit. A
-# file that starts target/debug/worldd (the words path V1b #3361, a still world V5b, the sky live) times a served world
-# on the wall clock, so those run one at a time after the rest; the rest run in parallel. Some read the replica WASM
-# package (wasm_pkg, above). Named by file: Node 24 reads a bare folder as one file, not as the tests inside it.
-web_tests() { find web/src \( -name "*.test.ts" -o -name "*.test.mjs" \) -not -path "*/node_modules/*" | sort; }
-step web-unit node --test $(grep -L target/debug/worldd $(web_tests))
-step web-served bash -c "cargo build -p worldd --locked --quiet && node --test --test-concurrency=1 $(grep -l target/debug/worldd $(web_tests) | tr '\n' ' ')"
-
+page_served() {
+# The page's own stream reader and owner's box (apps/web/served) on the engine's decoder as the page loads it, a real
+# world, and the real directory and gateway; under apps/web/src the reader's tests give it a stand-in. One at a time:
+# they time a served world on the wall clock. They import the page's modules, so this leg runs the pnpm install.
+step page-served bash -c 'cargo build -p worldd -p gatewayd -p directoryd --locked --quiet && cd .. &&
+  node --import=./tools/test-harness/web-loader.mjs --test --test-concurrency=1 apps/web/served/*.test.ts'
 }
 wasm_goldens() {
 # The ids goldens (T3, #2640): the same WASM build in Node gives fixtures/ids/goldens.txt exactly, as the native build
@@ -738,7 +717,7 @@ client_steps() {
 # gives, and gets words kept for it while it was stopped (#6535).
 # #7175: on Eden's district, an owner's "sit on the bench by the pond" comes with a first meant act that is done. Its
 # world is exported from the template, which reads packages/ground, generators and world-compiler: they find zod and
-# each other in packages/node_modules, as for showcase-plans below (this leg runs no pnpm install).
+# each other in packages/node_modules, as for showcase-plans below.
 # First of the client's steps: a world change that breaks the client people have fails here, by name.
 step client-walk-build bash -c 'npm install --no-save --no-package-lock --no-audit --no-fund --prefix ../packages zod@4.6.7 &&
   mkdir -p ../packages/node_modules/@souls && ln -sfn ../../ground ../packages/node_modules/@souls/ground &&
@@ -763,12 +742,9 @@ step retire-souls bash -c 'cargo build -p gatewayd -p worldd -p directoryd -p te
 # client on served worlds: a calendar item (E7), a climb onto a deck bay, a walk on open ground, and speech.
 step client-served bash -c 'cargo build -p directoryd -p gatewayd -p worldd --locked --quiet &&
   node --test client/served/switch.test.mjs client/served/served.test.mjs client/served/safety.test.mjs client/served/calendar.test.mjs client/served/climb.test.mjs client/test/compat/pinned/mirror.test.mjs client/served/ground-walk.test.mjs client/served/speech.test.mjs'
-# The owner's box (W10, #2802): the page's message reaches the waiting agent, the act's phases and the close come back
-# to the owner's view socket alone, and the words are in no log, stream part or world file.
-step web-owner-box node --test web/src/owner/box.e2e.ts
-# A creator's terrain (G5, #2762): a landform's patches by today's packages/ground (zod is its one dependency; this job
-# runs no pnpm install).
-step creator-terrain bash -c 'npm install --no-save --no-package-lock --no-audit --no-fund --prefix ../packages/ground zod@4.6.7 &&
+# A creator's terrain (G5, #2762): a landform's patches by today's packages/ground (zod is its one dependency; installed
+# here where no pnpm install was run).
+step creator-terrain bash -c '{ [[ -e ../packages/ground/node_modules/zod ]] || npm install --no-save --no-package-lock --no-audit --no-fund --prefix ../packages/ground zod@4.6.7; } &&
   node --test tools/terrain/*.test.ts'
 # A thing used together keeps its ground clear on Eden (#8374): nothing solid on a see-saw's or a chess table's
 # footprint or where its members stand. Eden exported here, on the packages the step above linked.
@@ -843,7 +819,7 @@ step facts-history bash -c 'cargo run -p facts --release --locked --quiet -- rec
 hatch() {
 # The code hatch (F8, #2823): the world's 1,000 chess-move cases (crates/sim/tests/hatch.rs, in the tests step) through
 # the same WASM build in Node, the daemon's runtime, and in a headless browser, each giving the world's table exactly.
-step hatch-three-hosts bash -c 'node web/src/hatch/hatch.node.mjs && node web/src/hatch/hatch.browser.mjs'
+step hatch-three-hosts bash -c 'node tools/hatch/hatch.node.mjs && node tools/hatch/hatch.browser.mjs'
 }
 # The daily full run on main (schedule) or V2_FULL=1 (ci.yml sets it on a manual run with no `pr`, and on the facts legs,
 # which a change of Eden's template runs too, #10448), else never per change:
@@ -957,9 +933,9 @@ if on crowd-gate && [[ -n $full ]]; then crowd_gate; fi
 if [[ $leg == walk ]]; then step walk node tools/walk-gate/walk.mjs; fi
 if on wasm; then wasm_pkg; wasm_loads; wasm_goldens; replica_equal; facts; fi
 if on client; then
-  wasm_pkg; ops_health; web_steps; client_steps; driver_served
+  wasm_pkg; ops_health; page_served; client_steps; driver_served
   [[ -z $full ]] || search_score
 fi
 # The steps that build in release, which the cargo cache holds none of, so they share one build (#9490).
-if on optimised; then entry_v2; wasm_pkg; web_deps; body_presets; showcase_plans; fi
+if on optimised; then entry_v2; wasm_pkg; body_presets; showcase_plans; fi
 if on speed-bars && [[ -n $full ]]; then speed_bars; fi

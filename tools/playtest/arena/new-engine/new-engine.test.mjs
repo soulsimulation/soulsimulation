@@ -7,7 +7,10 @@ import { test } from 'node:test';
 import { addresses, exportFacts, mapFor, runArgs, stockFor, stopWorld, WORLD } from './world.mjs';
 import { lastJson, pairArgs, seatEnv } from './seat.mjs';
 import { noOldServer } from './smoke.mjs';
-import { frontDoor, genesisFor, templateName, withRoute, bindCanonicalAppearance, canonicalAppearanceNamed, localCreate, pinnedClient } from './old-page.mjs';
+import { frontDoor, genesisFor, templateName, withRoute, bindCanonicalAppearance, canonicalAppearanceNamed, localCreate, pinnedClient, shellWorld } from './old-page.mjs';
+import { openLauncher } from '../../../world-launcher/launcher.mjs';
+import { v2Switch } from '../../../world-launcher/v2-switch.mjs';
+import { asker } from '../../../world-launcher/ask-launcher.mjs';
 import { existsSync, lstatSync, mkdtempSync, readFileSync, rmSync, mkdirSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -22,6 +25,27 @@ test("a scene's own genesis, or a template with things added, is the run's own t
     assert.equal(g.name, 'hello-hamlet'); assert.equal(g.templatesDir, join(dir, 'templates'));
     assert.deepEqual(JSON.parse(readFileSync(g.template, 'utf8')).batches.at(-1).ops, [{ op: 'place', def: 'core:bench' }]);
   } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("the old page's shell world is a row the launcher starts with, and its page names the new engine's stream once it is switched", async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'shell-world-')), data = join(dir, 'launcher'), client = join(dir, 'client'), web = join(dir, 'web'), binding = join(dir, 'binding.json');
+  for (const d of [client, web]) mkdirSync(d);
+  writeFileSync(join(web, 'index.html'), '<!doctype html><html><head><title>Souls</title></head><body></body></html>');
+  for (const f of ['replica.js', 'replica_bg.wasm']) writeFileSync(join(client, f), 'test');
+  let l;
+  try {
+    const slug = shellWorld(data, { name: 'Hello hamlet', template: 'hello-hamlet' });
+    assert.equal(slug, 'hello-hamlet');
+    assert.equal(shellWorld(data, { name: 'Hello hamlet', template: 'hello-hamlet' }), 'hello-hamlet-2', 'a folder used again keeps the world it has');
+    l = await openLauncher({ listen: false, dataDir: data, webDir: web, devAuth: true, log: () => {}, cutoverBindingFile: binding });
+    const ask = asker(l), page = async () => { const r = await ask(`/w/${slug}/`, { headers: { accept: 'text/html' } }), text = await r.text(); return { status: r.status, stream: /"v2Stream":"([^"]*)"/.exec(text)?.[1] ?? null }; };
+    assert.deepEqual(await page(), { status: 200, stream: null }, 'before the switch its page names no stream');
+    v2Switch({ binding, slug, stream: `/s/w/${slug}/views/`, routes: join(dir, 'routes.json'), client, staticDir: join(dir, 'static'), unit: false });
+    let seen; for (const end = Date.now() + 10_000; (seen = await page()).stream === null && Date.now() < end;) await new Promise((r) => setTimeout(r, 100));   // the launcher looks at the binding once a second
+    assert.deepEqual(seen, { status: 200, stream: `/s/w/${slug}/views/` });
+    const { worlds } = await (await ask('/__sim/worlds.json')).json();
+    assert.deepEqual(worlds.map((w) => [w.slug, w.name, w.template]).find(([s]) => s === slug), [slug, 'Hello hamlet', 'hello-hamlet']);
+  } finally { await l?.close(); rmSync(dir, { recursive: true, force: true }); }
 });
 
 test("stopping a world removes its short socket link, never what it points to", async () => {

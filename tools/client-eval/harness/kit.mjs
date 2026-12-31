@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // The harness kit (K25, #6076): does an agent app (a harness) keep a Soul answered through `next`, the one wake
-// command? Section 6 of v2/docs/automation-contract.md, as a run on a local new-engine world with fake minds:
+// command? Section 6 of docs/automation-contract.md in soulsimulation/soul, as a run on a local new-engine world with fake minds:
 //
 //   steps 1 to 6, for a harness: armed; an owner's message answered; an idle stretch survived; the harness killed
 //     while idle and between a hand and its answer, then started again; two messages 2 s apart; the owner's stop;

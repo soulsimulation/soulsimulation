@@ -110,8 +110,7 @@ mapping `sim-eden-art.caddy` redirects by). They ship in the release of step A5.
 | `clerk.eden.art`, `clerk-satellite.md` | History since soul.game became the Clerk primary (#4972) |
 | `assets.eden.art` in `cdn-assets.ts` `CDN_ORIGINS` and the two changelog pages | Rollback build. `public-journal.json` keeps its old media links |
 | `LEGACY_PROOF_CDN` in `tools/proof/acceptance.mjs` | Earlier PRs' proof stays in the old bucket and keeps passing `proof-ok` |
-| `install.sh`, `run-laptop.sh`, launcher and production comments, `ship-dual-stage.sh`, disaster recovery, `tools/blobs` | The retired engine's host and units, kept as history |
-| `tools/blobs/cdn-upload.mjs`, `tools/god-skill/scripts/bucket-plan.mjs` | Old one-off tools for the old bucket, not run by any release |
+| `install.sh`, `run-laptop.sh`, launcher and production comments, disaster recovery, `tools/blobs` | The retired engine's host and units, kept as history |
 | Test fixtures naming `sim.eden.art`, `tools/parity`, `tools/mars-m2` (both deleted, see git history) | Example origins in tests, and captures of the old Eden |
 | `CHANGELOG.md`, `changes/`, `tools/changelog/PUBLIC-JOURNAL.md`, `public-journal.json`, dated docs | History |
 

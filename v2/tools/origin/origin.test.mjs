@@ -12,11 +12,9 @@ import { brotliDecompressSync, gunzipSync } from 'node:zlib';
 import { COMPRESS_FROM, IMMUTABLE, POINTER_HEADER, REVALIDATE, TEXT, createOrigin, sharedFiles, watchedSender } from './origin.mjs';
 import { joinedFor, readJoined } from '../../../apps/web/src/v2-engine/source/joined.ts';
 import { readWorldRoutes } from './world-routes.mjs';
-import { localAddresses, worldAddress } from '../../web/src/source/address.ts';
 import { updateWorldRoute } from '../ops/proxy/route-config.mjs';
 import { makeRoutes } from '../ops/proxy/routes.mjs';
 import { pinnedClient } from '../../client/test/compat/pinned/source.mjs';
-import { canonicalRows } from '../../web/src/home/list.ts';
 // the address a pairing client reads, from the client people are served (#7364; gh's sign-in or GH_TOKEN)
 const { pairAddress, worldOf } = await (await pinnedClient()).module('cli/souls.mjs');
 
@@ -198,28 +196,6 @@ test('O19b: coordinated metadata updates preserve other worlds and only explicit
   assert.equal(value.eden.gateway, 'http://127.0.0.1:1'); assert.equal(value['new-town'].canonical, true);
 });
 
-test('O19b: browser canonical and preview locations use same-origin bootstrap, ignoring public endpoint queries', async () => {
-  for (const prefix of ['', '/preview']) {
-    const base = `${prefix}/w/eden`, href = `https://world.example.test${base}/?directory=https://untrusted.example.test&gateway=wss://untrusted.example.test`;
-    let asked;
-    const get = async (url, options) => {
-      asked = { url, options };
-      return new Response(JSON.stringify({ world: 'eden', stream: '/s/eden/', directory: '/', gateway: `${base}/v2/ws`, creatorToken: `${base}/v2/creator-token` }));
-    };
-    const address = await worldAddress(href, get);
-    assert.equal(asked.url, `https://world.example.test${base}/v1/bootstrap`);
-    assert.equal(asked.options.redirect, 'error'); assert.equal(asked.options.credentials, 'omit');
-    assert.equal(address.stream, 'https://world.example.test/s/eden/');
-    assert.equal(address.directory, 'https://world.example.test'); assert.equal(address.gateway, `wss://world.example.test${base}/v2/ws`);
-    await assert.rejects(worldAddress(href, async () => new Response(JSON.stringify({ world: 'eden', stream: '/s/eden/', directory: 'https://untrusted.example.test', gateway: `${base}/v2/ws`, creatorToken: `${base}/v2/creator-token` }))));
-  }
-  assert.equal(await worldAddress('https://world.example.test/'), null);
-  assert.deepEqual(localAddresses('https://world.example.test/?directory=https://untrusted.example.test&gateway=wss://untrusted.example.test'), { directory: null, gateway: null });
-  assert.deepEqual(localAddresses('http://localhost:9/?directory=http://localhost:8&gateway=ws://localhost:7/v2/ws'), { directory: 'http://localhost:8', gateway: 'ws://localhost:7/v2/ws' });
-  assert.throws(() => localAddresses('http://localhost:9/?directory=https://untrusted.example.test'));
-  assert.throws(() => localAddresses('http://localhost:9/?gateway=ws://untrusted.example.test/v2/ws'));
-});
-
 test('O19b: canonical pairing confirms its same-origin bootstrap and refuses a foreign bearer destination', async () => {
   assert.deepEqual(worldOf('https://world.example.test/w/eden/?gateway=wss://untrusted.example.test/v2/ws'), { directory: 'https://world.example.test', world: 'eden', gateway: 'wss://world.example.test/w/eden/v2/ws' });
   assert.deepEqual(worldOf('https://world.example.test/preview/w/new-town/'), { directory: 'https://world.example.test', world: 'new-town', gateway: 'wss://world.example.test/preview/w/new-town/v2/ws' });
@@ -232,19 +208,6 @@ test('O19b: canonical pairing confirms its same-origin bootstrap and refuses a f
   assert.equal(asked.options.redirect, 'error');
   await assert.rejects(pairAddress(url, async () => new Response(JSON.stringify({ world: 'eden', directory: 'https://untrusted.example.test', gateway: '/w/eden/v2/ws' }))), { code: 'pair-world-routing' });
   await assert.rejects(pairAddress(url, async () => new Response(null, { status: 404 })), { code: 'pair-world-routing' });
-});
-
-test('O19b: home keeps today during preview and advertises only valid canonical bootstrap rows', async () => {
-  const directory = { worlds: [{ name: 'eden' }, { name: 'preview-only' }, { name: 'new-town' }] };
-  const today = { worlds: [{ slug: 'eden', name: 'Eden today' }] };
-  const get = async url => {
-    const world = /\/w\/([^/]+)/.exec(url)[1];
-    if (world !== 'new-town') return new Response(null, { status: 404 });
-    return new Response(JSON.stringify({ world, stream: `/s/${world}/`, directory: '/', gateway: `/w/${world}/v2/ws`, creatorToken: `/w/${world}/v2/creator-token` }));
-  };
-  const listed = await canonicalRows(directory, today, 'https://world.example.test', get);
-  assert.deepEqual(listed.map(w => [w.slug, w.system]), [['new-town', 'v2'], ['eden', 'today']]);
-  assert.equal(listed.some(w => w.slug === 'preview-only'), false);
 });
 
 test('W17 archived canonical and preview endpoints refuse and address markers survive without sitemap entry',async()=>{

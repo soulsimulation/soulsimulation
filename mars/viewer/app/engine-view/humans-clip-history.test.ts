@@ -46,18 +46,14 @@ function skin(views:HumanViews,id:string):Skin {
 const distance=(a:ReturnType<HumanViews['meshPoints']>,b:ReturnType<HumanViews['meshPoints']>)=>Math.max(...a.map((v,i)=>Math.hypot(...v.p.map((x,j)=>x-b[i].p[j]))));
 
 test('recorded storytelling and gesture entry, short gaps, interruption and recovery keep skin continuous',async t=>{
-  const [{TakePeople},{Runtime},{Spatial},{emptyWorld,human},{TakeRecorder},{openGround}]=await Promise.all([
-    import('./take-replay.ts'),import('../../engine/runtime/runtime.ts'),import('../../engine/spatial/service.ts'),
-    import('../../engine/world/factory.ts'),import('../../engine/take/recorder.ts'),import('../../engine/test/frame-fixtures.ts')]);
-  const scene=openGround(),world=emptyWorld('gesture-continuity',scene),id='gesture-boundary-control',body=human(id,1,-1,{yaw:.3});
-  world.entities[id]=body;body.human!.baseActivity='idle';
-  const runtime=new Runtime(world,new Map(),{spatial:new Spatial(scene)},[]),recorder=new TakeRecorder(runtime,{rulesVersion:'gesture-continuity'});
+  const [{TakePeople},{PersonRecording}]=await Promise.all([import('./take-replay.ts'),import('./test-recording.ts')]);
+  const id='gesture-boundary-control',recording=new PersonRecording('gesture-continuity',id,1,-1,.3,{baseActivity:'idle'}),body=recording.person;
   const ticks=[40,51,53,58,61,72,80,83],acts=['tell-story','idle','wave','clap','nod','tell-story','point','idle'];
   for(let k=0;k<100;k++) {
     let index=-1;while(index+1<ticks.length&&k>=ticks[index+1])index++;
-    body.human!.activity=index<0?'idle':acts[index];runtime.step();
+    body.activity=index<0?'idle':acts[index];recording.step();
   }
-  const take=recorder.finish(),people=new TakePeople(take);people.setTemplates([await template('woman')]);
+  const take=recording.whole(),people=new TakePeople(take);people.setTemplates([await template('woman')]);
   const views=(people as unknown as {humans:HumanViews}).humans,frames:SampledHuman[][]=[];
   const original=views.setFrame.bind(views);
   views.setFrame=(samples,...args)=>{frames.push(structuredClone(samples));return original(samples,...args);};
@@ -108,15 +104,11 @@ test('recorded storytelling and gesture entry, short gaps, interruption and reco
 
 
 test('sustained rapid changes fold exactly without recursive skeleton evaluation',async t=>{
-  const [{TakePeople},{Runtime},{Spatial},{emptyWorld,human},{TakeRecorder},{openGround}]=await Promise.all([
-    import('./take-replay.ts'),import('../../engine/runtime/runtime.ts'),import('../../engine/spatial/service.ts'),
-    import('../../engine/world/factory.ts'),import('../../engine/take/recorder.ts'),import('../../engine/test/frame-fixtures.ts')]);
-  const scene=openGround(),world=emptyWorld('rapid-clip-history',scene),id='rapid-control',body=human(id,0,0);
-  world.entities[id]=body;body.human!.baseActivity='idle';
-  const runtime=new Runtime(world,new Map(),{spatial:new Spatial(scene)},[]),recorder=new TakeRecorder(runtime,{rulesVersion:'rapid-clip-history'});
-  let chunk=new TakeRecorder(runtime,{rulesVersion:'rapid-clip-history'});const chunks:import('../../engine/take/types.ts').Take[]=[];
-  for(let tick=0;tick<645;tick++){body.human!.activity=tick<40||tick>=641?'idle':tick%2?'nod':'clap';runtime.step();if(tick===639){chunks.push(chunk.finish());chunk=new TakeRecorder(runtime,{rulesVersion:'rapid-clip-history'});}}chunks.push(chunk.finish());
-  const take=recorder.finish(),people=new TakePeople(take);people.setTemplates([await template('woman')]);
+  const [{TakePeople},{PersonRecording}]=await Promise.all([import('./take-replay.ts'),import('./test-recording.ts')]);
+  const id='rapid-control',recording=new PersonRecording('rapid-clip-history',id,0,0,0,{baseActivity:'idle'}),body=recording.person;
+  const chunks:import('../../engine/take/types.ts').Take[]=[];
+  for(let tick=0;tick<645;tick++){body.activity=tick<40||tick>=641?'idle':tick%2?'nod':'clap';recording.step();if(tick===639)chunks.push(recording.part());}chunks.push(recording.part());
+  const take=recording.whole(),people=new TakePeople(take);people.setTemplates([await template('woman')]);
   const views=(people as unknown as {humans:HumanViews}).humans,original=HumanViews.prototype.setFrame;
   let sourceEvaluations=0,maxDepth=0,depth=0,latest:SampledHuman|undefined;
   HumanViews.prototype.setFrame=function(samples,...args){
@@ -157,17 +149,14 @@ test('sustained rapid changes fold exactly without recursive skeleton evaluation
 });
 
 test('recorded instrument context is sampled at its boundary, never inherited from the next action',async()=>{
-  const [{TakePeople},{Runtime},{Spatial},{emptyWorld,human},{TakeRecorder},{openGround}]=await Promise.all([
-    import('./take-replay.ts'),import('../../engine/runtime/runtime.ts'),import('../../engine/spatial/service.ts'),
-    import('../../engine/world/factory.ts'),import('../../engine/take/recorder.ts'),import('../../engine/test/frame-fixtures.ts')]);
-  const scene=openGround(),world=emptyWorld('clip-owner-history',scene),id='recorded-owner',body=human(id,0,0);world.entities[id]=body;
-  const runtime=new Runtime(world,new Map(),{spatial:new Spatial(scene)},[]),recorder=new TakeRecorder(runtime,{rulesVersion:'clip-owner-history'});
+  const [{TakePeople},{PersonRecording}]=await Promise.all([import('./take-replay.ts'),import('./test-recording.ts')]);
+  const id='recorded-owner',recording=new PersonRecording('clip-owner-history',id),body=recording.person;
   for(let tick=0;tick<70;tick++){
-    body.human!.activity=tick<40?'idle':tick<50?'clap':'nod';
-    body.human!.instrument=tick>=40&&tick<50?'guitar':undefined;
-    runtime.step();
+    body.activity=tick<40?'idle':tick<50?'clap':'nod';
+    body.instrument=tick>=40&&tick<50?'guitar':undefined;
+    recording.step();
   }
-  const people=new TakePeople(recorder.finish());people.setTemplates([await template('woman')]);
+  const people=new TakePeople(recording.whole());people.setTemplates([await template('woman')]);
   const views=(people as unknown as {humans:HumanViews}).humans,original=views.setFrame.bind(views);let sample:SampledHuman|undefined;
   views.setFrame=(samples,...args)=>{sample=samples.find(s=>s.id===id);return original(samples,...args);};
   try{
@@ -216,9 +205,7 @@ test('dedicated seats, floor, paired and held owners ignore upright clip history
 
 
 test('epoch-clock procedural exits stay within their authored lift and recorded age',async t=>{
-  const [{TakePeople},{Runtime},{Spatial},{emptyWorld,human},{TakeRecorder},{openGround},{activityFrame}]=await Promise.all([
-    import('./take-replay.ts'),import('../../engine/runtime/runtime.ts'),import('../../engine/spatial/service.ts'),
-    import('../../engine/world/factory.ts'),import('../../engine/take/recorder.ts'),import('../../engine/test/frame-fixtures.ts'),import('./activity-poses.ts')]);
+  const [{TakePeople},{PersonRecording},{activityFrame}]=await Promise.all([import('./take-replay.ts'),import('./test-recording.ts'),import('./activity-poses.ts')]);
   const clock=1795673464.302144,age=.15214385,boundary=clock-age;
   // One-off envelopes must finish at zero, never extrapolate the smoothstep polynomial after its domain.
   for(const act of ['shrug','slump','look','touch'])for(const since of [-.01,0,.175,.35,.8,1,1.5,2,3.7,4.99]){
@@ -230,10 +217,9 @@ test('epoch-clock procedural exits stay within their authored lift and recorded 
   assert.equal(activityFrame('shrug','idle',clock,'epoch-control-1',{since:.5})!.hop,.03,'the held shrug profile is preserved');
   assert.equal(activityFrame('shrug','idle',clock,'epoch-control-1',{since:2})!.hop,0,'a completed envelope stays completed');
   for(const name of ['woman','casual']){
-    const scene=openGround(),world=emptyWorld('epoch-gesture',scene),id='epoch-control-1',body=human(id,1,-1,{yaw:1.571});world.entities[id]=body;
-    const runtime=new Runtime(world,new Map(),{spatial:new Spatial(scene)},[]),recorder=new TakeRecorder(runtime,{rulesVersion:'epoch-gesture'});
-    for(let tick=0;tick<80;tick++){body.human!.activity=tick>=40&&tick<50?'shrug':'idle';runtime.step();}
-    const people=new TakePeople(recorder.finish()),rig=await template(name);people.setTemplates([rig]);
+    const id='epoch-control-1',recording=new PersonRecording('epoch-gesture',id,1,-1,1.571),body=recording.person;
+    for(let tick=0;tick<80;tick++){body.activity=tick>=40&&tick<50?'shrug':'idle';recording.step();}
+    const people=new TakePeople(recording.whole()),rig=await template(name);people.setTemplates([rig]);
     const views=(people as unknown as {humans:HumanViews}).humans;
     const idle=people.take.changes.filter(c=>c[1]===id&&c[2]==='activity').at(-1)![0]*people.take.dt;
     const draw=(time:number)=>{people.show(time,boundary+time-idle);return views.meshPoints(id,1);};
@@ -257,14 +243,11 @@ test('epoch-clock procedural exits stay within their authored lift and recorded 
 
 
 test('recorded wave overlap keeps its dedicated owner when the earlier tail expires',async t=>{
-  const [{TakePeople},{Runtime},{Spatial},{emptyWorld,human},{TakeRecorder},{openGround}]=await Promise.all([
-    import('./take-replay.ts'),import('../../engine/runtime/runtime.ts'),import('../../engine/spatial/service.ts'),
-    import('../../engine/world/factory.ts'),import('../../engine/take/recorder.ts'),import('../../engine/test/frame-fixtures.ts')]);
+  const [{TakePeople},{PersonRecording}]=await Promise.all([import('./take-replay.ts'),import('./test-recording.ts')]);
   for(const name of ['casual','woman'])for(const gap of [2,16,21]){
-    const scene=openGround(),world=emptyWorld('wave-owned-overlap',scene),id='wave_boundary',body=human(id,0,0);world.entities[id]=body;
-    const runtime=new Runtime(world,new Map(),{spatial:new Spatial(scene)},[]),recorder=new TakeRecorder(runtime,{rulesVersion:'wave-owned-overlap'});
-    for(let tick=0;tick<220;tick++){body.human!.activity=tick>=17&&tick<65||tick>=65+gap&&tick<113+gap?'wave':'idle';runtime.step();}
-    const take=recorder.finish(),people=new TakePeople(take),rig=await template(name);people.setTemplates([rig]);let previous:number[][]|undefined,max=0,held=0;
+    const id='wave_boundary',recording=new PersonRecording('wave-owned-overlap',id),body=recording.person;
+    for(let tick=0;tick<220;tick++){body.activity=tick>=17&&tick<65||tick>=65+gap&&tick<113+gap?'wave':'idle';recording.step();}
+    const take=recording.whole(),people=new TakePeople(take),rig=await template(name);people.setTemplates([rig]);let previous:number[][]|undefined,max=0,held=0;
     try{
       for(let tick=10;tick<210;tick++){
         people.show(tick*take.dt,tick*take.dt);const palms=people.bones(id)[id].arms.map(a=>a.palm);
@@ -283,13 +266,10 @@ test('recorded wave overlap keeps its dedicated owner when the earlier tail expi
 
 
 test('nod then short wave and short idle retains the drawn pose on a second wave entry',async t=>{
-  const [{TakePeople},{Runtime},{Spatial},{emptyWorld,human},{TakeRecorder},{openGround}]=await Promise.all([
-    import('./take-replay.ts'),import('../../engine/runtime/runtime.ts'),import('../../engine/spatial/service.ts'),
-    import('../../engine/world/factory.ts'),import('../../engine/take/recorder.ts'),import('../../engine/test/frame-fixtures.ts')]);
-  const scene=openGround(),world=emptyWorld('short-wave-chain',scene),id='short-wave-chain',body=human(id,0,0);world.entities[id]=body;
-  const runtime=new Runtime(world,new Map(),{spatial:new Spatial(scene)},[]),recorder=new TakeRecorder(runtime,{rulesVersion:'short-wave-chain'});
-  for(let tick=0;tick<100;tick++){body.human!.activity=tick<40?'idle':tick<50?'nod':tick<52?'wave':tick<54?'idle':tick<84?'wave':'idle';runtime.step();}
-  const take=recorder.finish(),people=new TakePeople(take);people.setTemplates([await template('woman')]);const views=(people as unknown as {humans:HumanViews}).humans;
+  const [{TakePeople},{PersonRecording}]=await Promise.all([import('./take-replay.ts'),import('./test-recording.ts')]);
+  const id='short-wave-chain',recording=new PersonRecording('short-wave-chain',id),body=recording.person;
+  for(let tick=0;tick<100;tick++){body.activity=tick<40?'idle':tick<50?'nod':tick<52?'wave':tick<54?'idle':tick<84?'wave':'idle';recording.step();}
+  const take=recording.whole(),people=new TakePeople(take);people.setTemplates([await template('woman')]);const views=(people as unknown as {humans:HumanViews}).humans;
   const deltas:number[]=[];try{
     for(const [tick] of take.changes.filter(c=>c[1]===id&&c[2]==='activity')){
       if(tick<1)continue;const boundary=tick*take.dt;people.show(boundary-1e-5,boundary);const before=views.meshPoints(id,1);people.show(boundary+1e-5,boundary);deltas.push(distance(before,views.meshPoints(id,1)));

@@ -187,10 +187,9 @@ export async function served({ out, pin = readPin(), protocol = worldProtocol(),
 /**
  * The Souls release whose page this checkout builds (#12143): the newest its CHANGELOG.md names, or the one after it while
  * changes of the next wait in `changes/`. A world that names none is taken for an old one, and a creator's thing is sent
- * to it with fewer shapes. null when the page is not this checkout's (V2_WEB), or nothing says it.
+ * to it with fewer shapes. null when nothing says it.
  */
-export function releaseHere(root = resolve(here, '../..'), env = process.env) {
-  if (env.V2_WEB) return null;
+export function releaseHere(root = resolve(here, '../..')) {
   try {
     const [, major, minor, patch = ''] = /^## (\d+)\.(\d+)(\.\d+)?\b/m.exec(readFileSync(join(root, 'CHANGELOG.md'), 'utf8'));
     const waiting = existsSync(join(root, 'changes')) && readdirSync(join(root, 'changes')).some((f) => f.endsWith('.md') && f !== 'README.md');

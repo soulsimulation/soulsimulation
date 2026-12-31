@@ -1,5 +1,4 @@
-// R2 (0.133): the history worker the old page seeks a moved world's past with, copied from the v2 page's
-// (v2/web/src/history/worker.ts, V9 #2719), not imported. A seek is V4's two requests, the day's bundle index and the
+// R2 (0.133): the history worker the old page seeks a moved world's past with (V9 #2719). A seek is V4's two requests, the day's bundle index and the
 // bundle that holds the moment, inflated and validated by the replica's historyTimeline, so the page's thread
 // only turns the records into takes (history.ts). Only the WASM module, the header, the day indexes read and the last
 // minute read are kept between seeks, and none of them once its read failed (#6357). The node records are read as the stream worker reads them, the fields the bridge reads.
@@ -17,7 +16,7 @@ import { DAY_US, dayIndexKey, dayIndexOf, headerKey, walk, type DayIndex, type F
 import { dayKeeper, lastKept, named, once } from './history-keep.ts';
 import { GroundSender, buffersOf, groundsOf, type GroundNews } from './ground-versions.ts';
 
-/** A node record, the fields the bridge reads (v2/web/src/source/source.ts NodeRec). */
+/** A node record, the fields the bridge reads (source/source.ts NodeRec). */
 export type HistoryNode = NodeRec;
 export type HistoryTransition = {at:number;nodes:HistoryNode[];removed:string[];samples:HistorySample[]};
 /** The unchanged motion prefix plus complete Q30 orientation (source.ts SampleRec). */

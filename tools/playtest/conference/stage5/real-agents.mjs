@@ -15,7 +15,7 @@
 // so a session below this checkout is given none of its skills or agents; a session that is ends the run. --film: the take path's clip (tools/launch-video/capture.mjs: the GPU canvas, black frames refused), 1280x720
 // at 30 fps, uncut, real speed; the page's drawn frames a second are in verdict.json's `film.pacing`.
 //
-// A seat is a folder holding the client the world serves (`eden.mjs`) and the served skill (`skill.md`), paired and
+// A seat is a folder holding the client the world serves (`soul.mjs`) and the served skill (`skill.md`), paired and
 // approved by its own test owner. Its agent (`claude -p`, arena/adapters/claude-headless.mjs) gets a turn for each line
 // its client's `listen --follow` prints (the owner's message; a wake the agent set itself), as Claude Code hands an
 // agent a background task's output. A line that arrives during a turn waits for that turn's end. Nothing else wakes a
@@ -34,10 +34,10 @@ import { join, resolve } from 'node:path';
 import { isMain } from '../../../lib/is-main.mjs';
 import { REPO_ROOT } from '../../../lib/paths.mjs';
 import { turn } from '../../arena/adapters/claude-headless.mjs';
-import { LIVE_ALLOWED, SKILL, commandsFromStream, kickoffText, outcomeOf, useSeatLogin } from '../../arena/new-engine/live.mjs';
+import { COMMAND, LIVE_ALLOWED, commandsFromStream, kickoffText, outcomeOf, useSeatLogin } from '../../arena/new-engine/live.mjs';
 import { mailboxSoul } from '../../arena/new-engine/director.mjs';
 import { exportFacts } from '../../arena/new-engine/world.mjs';
-import { REPLICA_PKG } from '../../arena/new-engine/seat.mjs';
+import { REPLICA_PKG, seatClient } from '../../arena/new-engine/seat.mjs';
 import { sharedRun } from '../../lib/served-run.mjs';
 // the judge and the rehearsal load the world compiler (its packages): `run` imports them, so `preflight` needs none
 
@@ -79,7 +79,7 @@ export function readCast(file = CAST) {
 
 /** What a seat's agent is handed for the lines its `listen --follow` printed (the kickoff first, on its first turn). */
 export const turnText = (name, lines, first) => (first ? `${kickoffText(name)}\n\n` : '')
-  + lines.map((l) => `[background task] node eden.mjs listen --follow printed:\n${l}`).join('\n\n');
+  + lines.map((l) => `[background task] node ${COMMAND} listen --follow printed:\n${l}`).join('\n\n');
 
 /** The checkout's own skills and agents (`.claude/skills`, `.claude/agents`): a seat's session must be given none. */
 export function checkoutNames(root = REPO_ROOT) {
@@ -156,11 +156,11 @@ export function agentOf({ seat, model, log, limited, tainted, names }) {
 async function pairSeat({ world, page, dir, client, name, index }) {
   const folder = join(dir, 'seats', name.toLowerCase());
   mkdirSync(folder, { recursive: true });
-  copyFileSync(client, join(folder, 'eden.mjs'));
-  copyFileSync(SKILL, join(folder, 'skill.md'));
+  copyFileSync(client, join(folder, COMMAND));
+  copyFileSync((await seatClient()).skill, join(folder, 'skill.md'));
   const env = { PATH: process.env.PATH, HOME: process.env.HOME, SOULS_HOME: join(folder, '.souls'), BRAIN_MODE: 'fake' };
   const cli = (...words) => {
-    const r = spawnSync(process.execPath, [join(folder, 'eden.mjs'), ...words], { cwd: folder, env, encoding: 'utf8', timeout: 120_000, maxBuffer: 8 << 20 });
+    const r = spawnSync(process.execPath, [join(folder, COMMAND), ...words], { cwd: folder, env, encoding: 'utf8', timeout: 120_000, maxBuffer: 8 << 20 });
     for (const l of String(r.stdout ?? '').trim().split('\n').reverse()) { try { return JSON.parse(l); } catch { /* its link first */ } }
     return { ok: false, raw: String((r.stdout ?? '') + (r.stderr ?? '')).slice(-300) };
   };
@@ -215,7 +215,7 @@ async function film({ url, dir, seconds, log }) {
 }
 
 /** The processes a run left: those whose command line names a path in the run's own fresh folder, or whose working
- *  folder is in it (a seat's agent runs `node eden.mjs …` from its seat's folder, and can leave a background `listen`
+ *  folder is in it (a seat's agent runs `node soul.mjs …` from its seat's folder, and can leave a background `listen`
  *  that outlives its turn; #5788: a run left 48). Never this process or one it runs under (the command that started
  *  the run names its folder too). `rows`: [{pid, ppid, args, cwd}] */
 export function strayIn(rows, dir, self = process.pid) {
@@ -338,7 +338,7 @@ export async function run({ dir, minutes = 15, filmIt = false, model = null, bod
       agents.push(a);
       // its own process group: the launcher runs the installed client as a child, which a kill of the launcher alone
       // leaves running (and it starts the Soul's client again after `quit`)
-      const p = spawn(process.execPath, [join(s.folder, 'eden.mjs'), 'listen', '--follow'], { cwd: s.folder, env: s.env, stdio: ['ignore', 'pipe', 'ignore'], detached: true });
+      const p = spawn(process.execPath, [join(s.folder, COMMAND), 'listen', '--follow'], { cwd: s.folder, env: s.env, stdio: ['ignore', 'pipe', 'ignore'], detached: true });
       let buf = '';
       p.stdout.on('data', (d) => {
         buf += d; const lines = buf.split('\n'); buf = lines.pop();

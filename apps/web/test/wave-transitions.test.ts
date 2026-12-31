@@ -3,7 +3,6 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
 import {HumanViews,type SampledHuman} from '../../../mars/viewer/app/engine-view/humans.ts';
-import {TickedHumans} from '../../../mars/viewer/app/lab/ticked-humans.ts';
 import {templateFromGltf,type Template} from '../../../mars/viewer/app/engine-view/people.ts';
 import {HumanoidKit} from '../src/humanoid/compose.ts';
 import {CHARACTER_WIRE} from '../../../mars/viewer/app/engine-view/character-wire.ts';
@@ -46,20 +45,15 @@ for(const rig of (process.env.WAVE_RIGS??'casual,punk,woman,kit-masc,kit-fem,kit
 });
 
 import {TakePeople} from '../../../mars/viewer/app/engine-view/take-replay.ts';
-import {Runtime} from '../../../mars/viewer/engine/runtime/runtime.ts';
-import {Spatial} from '../../../mars/viewer/engine/spatial/service.ts';
-import {emptyWorld,human} from '../../../mars/viewer/engine/world/factory.ts';
-import {TakeRecorder} from '../../../mars/viewer/engine/take/recorder.ts';
-import {openGround} from '../../../mars/viewer/engine/test/frame-fixtures.ts';
+import {PersonRecording} from '../../../mars/viewer/app/engine-view/test-recording.ts';
 import type {Take} from '../../../mars/viewer/engine/take/types.ts';
 /** A wave set before step `from` and taken away before step `to` is in the recording a tick later. */
 const drawnWave=(from:number,to:number):[number,number]=>[(from+1)*DT,(to+1)*DT];
 function recordedWave(duration:number){
- const scene=openGround(),w=emptyWorld('wave-history',scene),e=human(ID,0,0);w.entities[e.id]=e;
- const rt=new Runtime(w,new Map(),{spatial:new Spatial(scene)},[]),all=new TakeRecorder(rt,{rulesVersion:'wave-history'});let rec=new TakeRecorder(rt,{rulesVersion:'wave-history'});const chunks:Take[]=[];
+ const recording=new PersonRecording('wave-history',ID),chunks:Take[]=[];
  const start=17,end=start+Math.round(duration/DT);
- for(let k=0;k<160;k++){if(k===start)e.human!.activity='wave';if(k===end)e.human!.activity='idle';rt.step();if((k+1)%20===0){chunks.push(rec.finish());if(k<159)rec=new TakeRecorder(rt,{rulesVersion:'wave-history'});}}
- return{take:all.finish(),chunks};
+ for(let k=0;k<160;k++){recording.person.activity=k>=start&&k<end?'wave':'idle';recording.step();if((k+1)%20===0)chunks.push(recording.part());}
+ return{take:recording.whole(),chunks};
 }
 for(const duration of [.1,.3,.8,2.4,5])test(`actual recorded wave ${duration}s: arbitrary seeks, chunks and attained release match full replay`,async()=>{
  await views('casual');const {take,chunks}=recordedWave(duration),full=new TakePeople(take),chunked=new TakePeople(chunks[0]);full.setTemplates([templates.get('casual')!]);chunked.setTemplates([templates.get('casual')!]);
@@ -75,10 +69,9 @@ for(const duration of [.1,.3,.8,2.4,5])test(`actual recorded wave ${duration}s: 
 });
 
 function waveSequence(spans:[number,number][]){
- const scene=openGround(),w=emptyWorld('wave-reentry',scene),e=human(ID,0,0);w.entities[e.id]=e;
- const rt=new Runtime(w,new Map(),{spatial:new Spatial(scene)},[]),all=new TakeRecorder(rt,{rulesVersion:'wave-reentry'});let rec=new TakeRecorder(rt,{rulesVersion:'wave-reentry'});const chunks:Take[]=[];
- for(let k=0;k<240;k++){e.human!.activity=spans.some(([a,b])=>k>=a&&k<b)?'wave':'idle';rt.step();if((k+1)%20===0){chunks.push(rec.finish());if(k<239)rec=new TakeRecorder(rt,{rulesVersion:'wave-reentry'});}}
- return{take:all.finish(),chunks};
+ const recording=new PersonRecording('wave-reentry',ID),chunks:Take[]=[];
+ for(let k=0;k<240;k++){recording.person.activity=spans.some(([a,b])=>k>=a&&k<b)?'wave':'idle';recording.step();if((k+1)%20===0)chunks.push(recording.part());}
+ return{take:recording.whole(),chunks};
 }
 for(const rig of ['casual','woman','kit-masc','kit-fem','fallback'])for(const gap of [2,16,34])test(`rapid wave re-entry ${rig}, gap ${gap*DT}s: no lost outgoing pose, exact chunks and seeks`,async()=>{
  await views(rig);const spans:[number,number][]=[[17,65],[65+gap,113+gap]],waves=spans.map(s=>drawnWave(...s)),{take,chunks}=waveSequence(spans),full=new TakePeople(take),part=new TakePeople(chunks[0]);full.setTemplates([templates.get(rig)!]);part.setTemplates([templates.get(rig)!]);let max=0,over=-1,prev:number[][]|undefined;
@@ -114,13 +107,10 @@ for(const owner of ['hands','handHold','on'])test(`recorded ${owner} owner cance
  assert.deepEqual(h.activityHistory(ID,75,'idle',0).waveSamples??[],[],'old wave does not resume after owner clears');
 });
 
-test('live and recorded hands owner pulse permanently cancels the outgoing wave after ownership clears',async()=>{
- await views('casual');const scene=openGround(),w=emptyWorld('wave-live-owner',scene),e=human(ID,0,0);w.entities[e.id]=e;
- const rt=new Runtime(w,new Map(),{spatial:new Spatial(scene)},[]),rec=new TakeRecorder(rt,{rulesVersion:'wave-live-owner'}),live=new TickedHumans();live.setTemplates([templates.get('casual')!]);
- for(let k=0;k<100;k++){
-  e.human!.activity=k>=17&&k<65?'wave':'idle';if(k===70)e.human!.hands={right:[.1,1,0]};if(k===74)delete e.human!.hands;
-  rt.step();live.onTick(w);live.render(1);
-  if(k===75){const v=(live as unknown as {views:Map<string,{waveSamples?:unknown[]}>}).views.get(ID)!;assert.deepEqual(v.waveSamples,[],'live tail stays explicitly cancelled after hands clear');}
- }
- const replay=new TakePeople(rec.finish()),h=replay as unknown as {activityHistory(id:string,tick:number,act:string,w:number):SampledHuman};assert.deepEqual(h.activityHistory(ID,76,'idle',0).waveSamples??[],[],'recorded path agrees after ownership clears');
+test('recorded hands owner pulse permanently cancels the outgoing wave after ownership clears',()=>{
+ const recording=new PersonRecording('wave-live-owner',ID),e=recording.person;
+ for(let k=0;k<100;k++){e.activity=k>=17&&k<65?'wave':'idle';if(k===70)e.hands={right:[.1,1,0]};if(k===74)delete e.hands;recording.step();}
+ const replay=new TakePeople(recording.whole()),h=replay as unknown as {activityHistory(id:string,tick:number,act:string,w:number):SampledHuman};
+ assert.ok(h.activityHistory(ID,68,'idle',0).waveSamples?.length,'the tail is there before the hands are taken');
+ assert.deepEqual(h.activityHistory(ID,76,'idle',0).waveSamples??[],[],'the old wave does not come back after the hands are free');
 });

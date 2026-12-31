@@ -10,8 +10,6 @@
     "bun.lock",
     "bun.lockb",
     "**/.wrangler/**",
-    "simulation/env.d.ts",
-    "simulation/catalog.json",
     "dist/**",
     ".cloudflare/**"
   ]

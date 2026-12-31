@@ -1,7 +1,8 @@
 //! Durability twice, one writer by epoch, and the directory (contract T11; Engine v2 T11, #2665). The rules are
-//! numbered in `v2/docs/durability.md`. Everything here is a fake, in memory: an object store with exactly the
-//! conditional writes S3 and R2 offer, the directory's records in it, a machine's disk, and a writer. The real log,
-//! shipping and directory (K4, O3, W8) and pinning builds (O1, O7) are not here.
+//! numbered in `v2/docs/durability.md`. [`Token`], [`Takeover`], [`WorldRecord`] and [`part_key`] are what the directory
+//! and the shipper use. The rest is a fake, in memory: an object store with exactly the conditional writes S3 and R2
+//! offer, the directory's records in it, a machine's disk, and a writer. It stays because `tests/durability.rs` proves the
+//! rules of one writer on it. The real log, shipping and directory (K4, O3, W8) and pinning builds (O1, O7) are not here.
 
 use std::collections::BTreeMap;
 

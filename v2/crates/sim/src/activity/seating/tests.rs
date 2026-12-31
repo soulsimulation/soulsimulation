@@ -1344,7 +1344,7 @@ fn a5_each_refusal_is_returned_before_anyone_moves() {
     assert_eq!(r.0, "crew.over-most");
 }
 
-/// The run as V14's trace (`v2/tools/birdseye/src/main.rs`): a `u32` header length, the header, zero bytes to a
+/// The run as V14's trace (`v2/tools/birdseye/README.md`): a `u32` header length, the header, zero bytes to a
 /// multiple of four, then per tick `x[n]` and `z[n]` as `i16` centimetres about the yard and site's middle, and
 /// `node[n]` as `u8`. Bodies 0 and 1 are the frames, 2 and 3 the beams, then the six carriers.
 fn trace(out: &str, rows: &[Vec<Vec3>]) {

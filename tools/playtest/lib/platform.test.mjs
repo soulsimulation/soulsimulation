@@ -14,7 +14,6 @@ function png(w, h) {
 }
 import { launchArgs, linuxCard, browsersPath, parseVmStat, parseMeminfo, imageTool, jpegArgs, playwrightCandidates, resolvePlaywright, toJpeg, imageWidth } from './platform.mjs';
 import { quota, quotaAllows } from './quota.mjs';
-import { marsWebDir } from '../arena/provision.mjs';
 
 test('launch args: darwin keeps the scenario gpu, linux is SwiftShader headless without sandbox', () => {
   assert.equal(launchArgs({ platform: 'darwin' }).gpu, 'metal');
@@ -92,13 +91,4 @@ test('quota: skipped with a note when usage.py is absent, and allowed', async ()
   const q = await quota({ usagePy: '/nonexistent/usage.py' });
   assert.equal(q.skipped, true); assert.match(q.note, /skipped/);
   assert.equal(quotaAllows(q).allowed, true); assert.match(quotaAllows(q).note, /skipped/);
-});
-
-test('mars web overlay: env, ../mars-web beside the server root, then .lane', () => {
-  const d = mkdtempSync(join(tmpdir(), 'pt-ov-'));
-  const kit = (dir) => { mkdirSync(join(dir, 'modular/humanoid'), { recursive: true }); writeFileSync(join(dir, 'modular/humanoid/kit.json'), '{}'); };
-  mkdirSync(join(d, 'server')); const home = join(d, 'home');
-  assert.equal(marsWebDir(join(d, 'server'), { env: {}, home }), join(d, 'server/.lane/mars-web'));
-  kit(join(d, 'mars-web')); assert.equal(marsWebDir(join(d, 'server'), { env: {}, home }), join(d, 'mars-web'));
-  kit(join(d, 'env')); assert.equal(marsWebDir(join(d, 'server'), { env: { PLAYTEST_MARS_WEB: join(d, 'env') }, home }), join(d, 'env'));
 });

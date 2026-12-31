@@ -339,7 +339,7 @@ pub struct Tree {
     time: Shared<Vec<TimeEffect>>,
     undo: Vec<Undo>,
     dead: Vec<u32>,
-    /// The gaps a view declared for the part being applied ([`Tree::apply_gaps`]), each `(first, count)`, and how many
+    /// The gaps a view declared for the part being applied ([`Tree::apply_view`]), each `(first, count)`, and how many
     /// were met. Empty between parts.
     gaps: Vec<(u64, u64)>,
     gaps_met: usize,
@@ -1158,15 +1158,12 @@ impl Tree {
     /// Applies a part of a view (T7 rule 4) as a viewer does: a view skips the entries it does not hold, and says which.
     /// Each declared gap, `(first, count)` in sequence order, is the sequences `first..first + count` the view did not
     /// hold; the entry after it must come at exactly `first + count`, every gap must be met, and any other jump is still
-    /// `sequence-gap`. All of it or none.
-    pub fn apply_gaps(&mut self, header: &Header, part: &Part, gaps: &[(u64, u64)]) -> R<()> {
-        self.apply_view(header, part, gaps, &[])
-    }
-
-    /// [`Tree::apply_gaps`], with the subtrees the view carried in (T7 rule 4): each `(sequence, flight)` is put in
-    /// flight just before the arrive of that sequence, which lands it. The arrive must be one with nothing in flight
-    /// here, every subtree must land, and a node of the subtree the view still holds where it was (the view did not
-    /// hold its leave) is taken out first. All of it or none.
+    /// `sequence-gap`.
+    ///
+    /// The subtrees the view carried in: each `(sequence, flight)` is put in flight just before the arrive of that
+    /// sequence, which lands it. The arrive must be one with nothing in flight here, every subtree must land, and a
+    /// node of the subtree the view still holds where it was (the view did not hold its leave) is taken out first.
+    /// All of it or none.
     pub fn apply_view(
         &mut self,
         header: &Header,
@@ -1308,7 +1305,7 @@ impl Tree {
             && first == self.next
             && first.checked_add(count) == Some(env.sequence)
         {
-            // A gap the view declared (`apply_gaps`): the entries it did not hold.
+            // A gap the view declared (`apply_view`): the entries it did not hold.
             self.gaps_met += 1;
             self.next = env.sequence;
             self.log(move |t| {

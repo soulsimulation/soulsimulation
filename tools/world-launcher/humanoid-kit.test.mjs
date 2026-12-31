@@ -23,7 +23,7 @@ mkdirSync(join(marsWebDir, 'modular', 'environment'));
 writeFileSync(join(marsWebDir, 'modular', 'environment', 'clips-ual.glb'), 'glTF-clips');
 writeFileSync(join(marsWebDir, 'modular', 'ASSETS.md'), '# not served');
 writeFileSync(join(marsWebDir, 'secret.json'), '{}');
-const L = await openLauncher({ port: P0 + 11, range: [P0 + 3, P0 + 10], base: '/worlds', dataDir: join(dir, 'data'), webDir, templatesDir, marsWebDir, command: () => ({ cmd: process.execPath, args: ['-e', ''] }), eager: 0, log: () => {} });
+const L = await openLauncher({ port: P0 + 11, range: [P0 + 3, P0 + 10], base: '/worlds', dataDir: join(dir, 'data'), webDir, templatesDir, marsWebDir, eager: 0, log: () => {} });
 after(() => L.close?.());
 const get = (p) => fetch(`http://127.0.0.1:${P0 + 11}${p}`);
 
@@ -34,12 +34,12 @@ test('the humanoid kit and its parts are served by the launcher with no world aw
   assert.equal(part.status, 200); assert.equal(part.headers.get('content-type'), 'model/gltf-binary');
 });
 
-test('the environment GLBs (characters) are served by the launcher too, under the base and at the old-worlds root', async () => {
+test('the environment GLBs (characters) are served by the launcher too, under the base and at the site root', async () => {
   const r = await get('/worlds/modular/environment/clips-ual.glb?v=372246400b19');
   assert.equal(r.status, 200); assert.equal(await r.text(), 'glTF-clips'); assert.match(r.headers.get('cache-control') ?? '', /max-age=86400/);
   assert.notEqual((await get('/worlds/modular/ASSETS.md')).status, 200, 'only asset types');
   const env = join(dir, 'clerk.env'); writeFileSync(env, 'CLERK_PUBLISHABLE_KEY=pk_test_ZmFrZQ\nCLERK_ISSUER_URL=https://clerk.example.test\n');
-  const R = await openLauncher({ port: P0 + 2, range: [P0, P0 + 1], dataDir: join(dir, 'root-data'), webDir, templatesDir, marsWebDir, publicOrigin: 'https://sim.example.test', authEnvFile: env, oldWorldsRoot: true, eager: 0, log: () => {} });
+  const R = await openLauncher({ port: P0 + 2, range: [P0, P0 + 1], dataDir: join(dir, 'root-data'), webDir, templatesDir, marsWebDir, publicOrigin: 'https://sim.example.test', authEnvFile: env, eager: 0, log: () => {} });
   try {
     const root = await fetch(`http://127.0.0.1:${P0 + 2}/modular/environment/clips-ual.glb`);
     assert.equal(root.status, 200); assert.equal(await root.text(), 'glTF-clips');

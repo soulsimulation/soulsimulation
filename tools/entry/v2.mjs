@@ -1,13 +1,13 @@
-// The run gate's transport for Engine v2's form runner (#3314), beside the built-in `today` one:
+// The run gate's world: Engine v2's form runner (#3314), which tools/entry/run.mjs drives unless `--transport` names another:
 //
-//   node tools/entry/run.mjs <family> --transport tools/entry/v2.mjs [--repeats 2]
+//   pnpm entry run <family> [--repeats 2]
 //
 // It builds and starts tools/entry/v2/ (Rust, from v2/ so v2's toolchain applies, into v2/target): one body on open
 // ground and the things the gate places, driven by the new engine's own code. An act is decided by R2's rules on the
 // case's state with the things' fields as they stand, committed to the form runner (bound into steps, its effects
 // bound, who may), and run tick by tick until it ends with a name; its effects are read back from the log. The
 // disturbances are the forms' own: leave, a logged removal, and a restart that recovers the forms from the log alone.
-// The world is stepped (it changes only when asked), so the gate never waits on it. `--world` is not needed.
+// The world is stepped (it changes only when asked), so the gate never waits on it.
 import {spawn, spawnSync} from 'node:child_process';
 import {createInterface} from 'node:readline';
 import {existsSync} from 'node:fs';

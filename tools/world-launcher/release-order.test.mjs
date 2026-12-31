@@ -72,7 +72,7 @@ function evaluate(expr, ctx) {
   return Boolean(v);
 }
 
-const INPUTS = { dry_run: true, v2: true, eyes: 'gpu-runner', gate: 'report', reseed: '', receipts_only: false, feed_only: false, eyes_only: false, go_on_from: '' };
+const INPUTS = { dry_run: true, v2: true, eyes: 'gpu-runner', reseed: '', feed_only: false, eyes_only: false, go_on_from: '' };
 const NEW_ROUTE = '/v1/worlds/eden/joined';   // stands for any route only the new origin serves
 
 /**
@@ -165,15 +165,6 @@ test('#5829: every job-level if: in the workflow is read, one line or a block sc
   assert.throws(() => jobs('jobs:\n  a:\n    if: ${{ }}\n'), /could not be read/);
 });
 
-test('#5829: with gate=required, a real ship needs clean receipts before Engine v2 stages, moves or the page goes live', () => {
-  let r = play(graph, { dry_run: false, gate: 'required' });
-  assert.deepEqual(r.log, []);
-  assert.deepEqual(ran(r, 'receipts', 'v2', 'v2-move', 'ship', 'eyes', 'publish'), Array(6).fill('success'));
-  r = play(graph, { dry_run: false, gate: 'required' }, ['receipts']);
-  assert.deepEqual(ran(r, 'v2', 'v2-move', 'ship', 'eyes', 'publish'), Array(5).fill('skipped'));
-  assert.equal(r.engineMoved, false); assert.equal(r.page, 'old');
-});
-
 test('#7383: a real ship whose look fails publishes nothing; the look runs in a dry run and with eyes_only', () => {
   let r = play(graph, { dry_run: false }, ['look']);
   assert.deepEqual(ran(r, 'ship', 'controls', 'look', 'publish'), ['success', 'success', 'failure', 'skipped']);
@@ -189,9 +180,9 @@ test('#11394: going on from a red run checks the live build again and then publi
     assert.ok(r.order.indexOf(check) < r.order.indexOf('publish'), `${check} before publish`);
     assert.deepEqual(ran(play(graph, on, [check]), 'publish', 'feed'), ['skipped', 'skipped'], `${check} red publishes nothing`);
   }
-  // a refusal in preflight (go-on.mjs) runs nothing at all, also with the old path's gate
+  // a refusal in preflight (go-on.mjs) runs nothing at all
   assert.deepEqual(play(graph, on, ['preflight']).order, ['preflight']);
-  assert.deepEqual(ran(play(graph, { ...on, gate: 'required' }), 'receipts', 'v2', 'v2-move', 'ship'), Array(4).fill('skipped'));
+  assert.deepEqual(ran(r, 'v2', 'v2-move', 'ship'), Array(3).fill('skipped'));
   // publish reads the live build again before it tags: a rollback waits for no release
   const publish = yml.slice(yml.indexOf('\n  publish:\n')), look = publish.indexOf('name: The checked build is still live');
   assert.ok(look > 0 && look < publish.indexOf('git tag -a'), 'the live build before the tag');

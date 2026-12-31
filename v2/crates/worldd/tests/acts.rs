@@ -2239,6 +2239,7 @@ mod shipped_hatch;
 mod sloped_ground;
 #[path = "acts/small_room.rs"]
 mod small_room;
+mod source_text;
 #[path = "acts/spoken_as_one_rises.rs"]
 mod spoken_as_one_rises;
 #[path = "acts/stand_covered.rs"]

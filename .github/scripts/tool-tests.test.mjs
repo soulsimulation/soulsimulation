@@ -18,7 +18,7 @@ test('a new test file that no job runs is named; one in a folder a job runs whol
   const planted = ['tools/new-tool/new.test.mjs', 'v2/tools/ops/new.test.mjs', 'apps/web/new.test.ts', 'packages/new/src/new.test.ts',
     'tools/new-tool/new.e2e.mjs', 'apps/web/new.spec.ts', 'tools/new-tool/new.test.sh', 'tools/new-tool/new_test.py', 'tools/context-views/new.test.mjs'];
   assert.deepEqual(unrun(root, [...tracked, ...planted]), planted);
-  assert.deepEqual(unrun(root, [...tracked, 'tools/lib/new.test.mjs', 'mars/viewer/app/new.test.ts', 'v2/web/src/new.test.ts']), []);
+  assert.deepEqual(unrun(root, [...tracked, 'tools/lib/new.test.mjs', 'mars/viewer/app/new.test.ts']), []);
 });
 
 test('a name in a comment, or in a workflow started only by hand, runs nothing', () => {

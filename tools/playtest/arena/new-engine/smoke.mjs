@@ -7,7 +7,7 @@
 //   node tools/playtest/arena/new-engine/smoke.mjs [--template worlds/templates/hello-hamlet.json] [--seats 2] [--walk-to bench]
 //        [--out <dir>] [--keep]
 //
-// run.sh builds what is missing (or reads V2_BIN, V2_REPLICA_PKG, V2_WEB); SOULS_REPLICA_PKG names the client's and the
+// run.sh builds what is missing (or reads V2_BIN, V2_REPLICA_PKG); SOULS_REPLICA_PKG names the client's and the
 // observer's replica package (default v2/target/wasm-load/pkg). Prints one line per check and a JSON summary; exit 0
 // when every check passes.
 import { execFileSync } from 'node:child_process';

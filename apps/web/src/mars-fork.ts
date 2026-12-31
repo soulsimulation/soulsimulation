@@ -44,5 +44,5 @@ export function forkInitialAssets(rows: Readonly<Record<string, number>>, fork =
 
 /** The 2026 site bearing (sun.ts convention, degrees added to a compass azimuth): Chiba's solar slope faces due south.
  *  The Mars viewer source carries the same value as YEAR_NORTH_AZIMUTH_OFFSET[2026] (mars-src-fix afc9d81); the mars-two
- *  world's BEARING 90 is the same orientation (tools/god-skill/scripts/mars-two/frame.mjs). */
+ *  world's BEARING 90 is the same orientation. */
 export const MARS_2026_NORTH_OFFSET = -65;

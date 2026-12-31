@@ -1,9 +1,7 @@
 # One production release of the current main head, or of a pinned sha on main (input sha), by manual dispatch (#1402):
 #   preflight  required secrets/vars exist (fails fast, naming what is missing), the head is main, inputs are sane; with
 #              sha, that commit (an ancestor of origin/main, newer than the last release tag; release-pin.mjs check) is
-#              the release head of every job, main keeps moving and RELEASE_FREEZE is not consulted. The Soul client
-#              must be stamped at that head (release-client.mjs check): eden-sync.yml stamps it on main after each client
-#              change, so a release never makes a commit of its own that needs CI again (0.133 R13; #1969)
+#              the release head of every job, main keeps moving and RELEASE_FREEZE is not consulted
 #   v2         (v2=true, the default) Engine v2's release at the same sha: release-v2.yml, called twice. v2 builds and
 #              stages by hash; v2-move, once v2 has staged and before ship and eyes start (#5829: the page is walked
 #              against the origin, gateway and worlds it was built for), runs Eden's reseed when asked (reseed=fresh or
@@ -30,23 +28,12 @@
 #              shipped commit, creates the GitHub Release, and opens the changelog commit as a pull request (branch
 #              release/changelog-<version>, as publish.yml); the main ruleset refuses direct pushes (#2028)
 #
-# Receipt (real ships only): the head's publishable release-receipt.json, as the one asset of a prerelease (default tag
-# receipts-v<version>). The release owner derives it from the raw gate and V7 receipts, which carry device paths and
-# never leave the machine: it holds only shas, the build id, statuses, counts, timestamps and the raw receipts' sha256,
-# and ship-receipt.mjs refuses to write it unless it passes tools/proof/publication.mjs. One gate per head runs through
-# gate.yml or the laptop; V7 needs real Chrome on a GPU, which the runner lacks, so this workflow runs no gate.
-#   node tools/test-harness/ship-receipt.mjs receipt.json v7-receipt.json --public release-receipt.json
-#   gh release create receipts-v0.123 --prerelease --title "receipts 0.123" release-receipt.json
 # Dry run:  gh workflow run release.yml --ref main -f version=<next version>            (dry_run defaults to true)
 # Patch:    gh workflow run release.yml --ref main -f version=<v> -f sha=<merged fix> [-f reseed=fresh] -f dry_run=false
 #           (both releases at that sha in one run; -f v2=false for today's system alone)
-# Pinned:   add -f sha=<full sha> to any dry run or ship: the gated commit ships while main keeps merging (no freeze)
+# Pinned:   add -f sha=<full sha> to any dry run or ship: that commit ships while main keeps merging (no freeze)
 # Ship:     gh workflow run release.yml --ref main -f version=<v> -f dry_run=false [-f date=<the dry run's date>]
-#           [-f accept_host_codes=halted] [-f accept_exceptions=true] [-f unload_still=1]
-# Accepted exceptions (#2262): a gate blocked only by blockers the maintainer accepted ships when the receipts release also
-# holds accepted-exceptions.json and the dispatch says accept_exceptions=true; the receipts job and ship.sh's preflight
-# match it exactly against the release receipt (root-release.mjs accepted). Check without touching production first:
-#           gh workflow run release.yml --ref <ref> -f version=<v> -f receipts_only=true [-f accept_exceptions=true]
+#           [-f accept_host_codes=halted] [-f unload_still=1]
 # Feed item alone, for a release already live and tagged (idempotent: the item's link is its id; from a checkout of v<v>):
 #           gh workflow run release.yml --ref main -f version=<v> -f feed_only=true
 # The GPU runner's browser checks alone, against the live build (no probe, no handover, no environment, no secret; any ref):
@@ -98,22 +85,6 @@ on:
       reseed:
         description: 'Engine v2 only: empty = no reseed; fresh = Eden starts fresh on this build before the move (pre-check, then the reseed; a dry run runs the pre-check only); a label (YYYYMMDDTHHMMSSZ) resumes that reseed. Undo: rollback-v2.yml -f reseed=<label>'
         required: false
-      receipts:
-        description: Release tag holding the head's release-receipt.json (ship-receipt.mjs --public); default receipts-v<version>
-        required: false
-      accept_exceptions:
-        description: The receipts release also holds accepted-exceptions.json (docs/release.md#accepted-exceptions); the gate may be blocked only by what it accepts, exactly
-        type: boolean
-        default: false
-      gate:
-        description: 'report (default) ships without requiring the Modal gate receipt; it is reported when present (Gene, 22 Nov 2026: zero users, the gate never blocks a ship). required restores the receipt check'
-        type: choice
-        options: [report, required]
-        default: report
-      receipts_only:
-        description: Check the receipts (and accepted exceptions) for this head and stop. No production environment, no secret, no ssh, nothing staged; any branch
-        type: boolean
-        default: false
       feed_only:
         description: Post the feed item of release <version>, already live and tagged v<version>, and stop (idempotent). Production environment, main only; nothing staged
         type: boolean
@@ -175,7 +146,7 @@ jobs:
         run: |
           echo "Released on a nightly that is not green: ${REASON%%$'\n'*}" >> "$GITHUB_STEP_SUMMARY"
       - name: Required secrets and variables
-        if: ${{ !inputs.receipts_only && !inputs.eyes_only }}
+        if: ${{ !inputs.eyes_only }}
         env:
           # Environment secrets are not visible outside the production job, so only repo-level presence is checked
           # here for them; the ship job checks again inside the environment.
@@ -194,7 +165,6 @@ jobs:
           fi
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { fetch-depth: 0 }
-      # the client check runs inline.mjs --check, which needs Node 22's stripTypeScriptTypes
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with: { node-version: 22 }
       - id: refs
@@ -208,7 +178,6 @@ jobs:
           DATE: ${{ inputs.date }}
           V2: ${{ inputs.v2 }}
           RESEED: ${{ inputs.reseed }}
-          RECEIPTS_ONLY: ${{ inputs.receipts_only }}
           FEED_ONLY: ${{ inputs.feed_only }}
           EYES_ONLY: ${{ inputs.eyes_only }}
           PIN: ${{ inputs.sha }}
@@ -217,9 +186,9 @@ jobs:
           RELEASE_FREEZE: ${{ vars.RELEASE_FREEZE }}
           GH_TOKEN: ${{ github.token }}
         run: |
-          # receipts_only (#2262) and eyes_only touch no host and ship nothing, so a test cut on a branch may use them
-          [ "$REF" = refs/heads/main ] || [ "$RECEIPTS_ONLY" = true ] || [ "$EYES_ONLY" = true ] || { echo "::error::Releases ship main only (got $REF)"; exit 1; }
-          [ "$(echo "$RECEIPTS_ONLY $FEED_ONLY $EYES_ONLY" | grep -o true | wc -l)" -le 1 ] || { echo "::error::receipts_only, feed_only and eyes_only exclude each other"; exit 1; }
+          # eyes_only touches no host and ships nothing, so a test cut on a branch may use it
+          [ "$REF" = refs/heads/main ] || [ "$EYES_ONLY" = true ] || { echo "::error::Releases ship main only (got $REF)"; exit 1; }
+          [ "$FEED_ONLY$EYES_ONLY" != truetrue ] || { echo "::error::feed_only and eyes_only exclude each other"; exit 1; }
           [[ "$VERSION" =~ ^[0-9]+(\.[0-9]+){1,2}$ ]] || { echo "::error::version must look like 0.123 or 0.123.1 (got '$VERSION')"; exit 1; }
           [ -z "$GO_ON_FROM" ] || [ "$FEED_ONLY$EYES_ONLY" = falsefalse ] || { echo "::error::go_on_from does not go with feed_only or eyes_only"; exit 1; }
           [ -z "$PIN" ] || [ "$FEED_ONLY$EYES_ONLY" = falsefalse ] || { echo "::error::sha does not apply to feed_only or eyes_only"; exit 1; }
@@ -236,7 +205,7 @@ jobs:
           if [ -n "$GO_ON_FROM" ]; then
             # #11394: that release is live and its run ended red. go-on.mjs reads what that run left and what the site serves
             [ "$DRY_RUN" = false ] || { echo "::error::go_on_from publishes when the checks are green: add dry_run=false (eyes_only=true runs the checks alone)"; exit 1; }
-            [ -z "$PIN$RESEED$LOOK_ORIGIN" ] && [ "$RECEIPTS_ONLY" = false ] || { echo "::error::go_on_from takes the commit from that run and moves nothing: no sha, reseed, look_origin or receipts_only with it"; exit 1; }
+            [ -z "$PIN$RESEED$LOOK_ORIGIN" ] || { echo "::error::go_on_from takes the commit from that run and moves nothing: no sha, reseed or look_origin with it"; exit 1; }
             node tools/world-launcher/deploy/ship/go-on.mjs "$GO_ON_FROM" --version "$VERSION" --origin "$SIM_ORIGIN" --repo "$GITHUB_REPOSITORY" > "$RUNNER_TEMP/go-on.txt" 2> "$RUNNER_TEMP/go-on-why.txt" \
               || { while IFS= read -r why; do echo "::error::run $GO_ON_FROM can't go on: $why"; done < "$RUNNER_TEMP/go-on-why.txt"; exit 1; }
             SHA=$(sed -n 's/^sha=//p' "$RUNNER_TEMP/go-on.txt"); [ -n "$DATE" ] || DATE=$(sed -n 's/^date=//p' "$RUNNER_TEMP/go-on.txt")
@@ -246,17 +215,17 @@ jobs:
             echo "Going on with v$VERSION at ${SHA:0:12}, live since run $GO_ON_FROM: the checks again, then publish. Nothing is staged or moved" >> "$GITHUB_STEP_SUMMARY"; exit 0
           fi
           if [ -n "$PIN" ]; then
-            # A pinned sha: the gated commit is the release head of every job (they all read this job's sha output), so
-            # main keeps merging. On main, newer than the last release; the receipts bind this exact commit.
+            # A pinned sha: that commit is the release head of every job (they all read this job's sha output), so
+            # main keeps merging. On main, newer than the last release.
             why=$(node tools/world-launcher/deploy/ship/release-pin.mjs check "$PIN" --main origin/main 2>&1) || { echo "::error::sha: $why"; exit 1; }
             git checkout -q --detach "$PIN"
             echo "Pinned head ${PIN:0:12} (${why#last=} is the last release; main is at $(git rev-parse --short origin/main)): no freeze needed" >> "$GITHUB_STEP_SUMMARY"
           fi
-          # #1838: the release freeze pins the head the release owner gated; main must still be exactly that commit.
+          # #1838: the release freeze pins the head the release owner chose; main must still be exactly that commit.
           # A pinned sha does not need it, so it is not consulted then.
           FROZEN=$(echo "$RELEASE_FREEZE" | awk '{print $1}')
-          if [ -z "$PIN" ] && [ -n "$FROZEN" ] && [ "$RECEIPTS_ONLY" != true ] && [ "$(git rev-parse HEAD)" != "$(git rev-parse -q --verify "$FROZEN^{commit}" || echo "$FROZEN")" ]; then
-            echo "::error::release freeze: main's HEAD $(git rev-parse --short HEAD) is not the pinned $FROZEN (repo variable RELEASE_FREEZE). Something merged after the pin: gate the new head and pin it again, or revert it"; exit 1
+          if [ -z "$PIN" ] && [ -n "$FROZEN" ] && [ "$(git rev-parse HEAD)" != "$(git rev-parse -q --verify "$FROZEN^{commit}" || echo "$FROZEN")" ]; then
+            echo "::error::release freeze: main's HEAD $(git rev-parse --short HEAD) is not the pinned $FROZEN (repo variable RELEASE_FREEZE). Something merged after the pin: pin the new head, or revert it"; exit 1
           fi
           [[ -z "$ACCEPT" || "$ACCEPT" =~ ^[a-z][a-zA-Z0-9:_-]*(,[a-z][a-zA-Z0-9:_-]*)*$ ]] || { echo "::error::accept_host_codes: comma-separated host codes, such as halted"; exit 1; }
           [[ -z "$UNLOAD" || "$UNLOAD" =~ ^[01]$ ]] || { echo "::error::unload_still: 0, 1 or empty (got '$UNLOAD')"; exit 1; }
@@ -267,17 +236,6 @@ jobs:
           [ -n "$DATE" ] || DATE=$(date -u +%F)
           [[ "$DATE" =~ ^20[0-9]{2}-[01][0-9]-[0-3][0-9]$ ]] || { echo "::error::date must be YYYY-MM-DD (got '$DATE')"; exit 1; }
           node tools/changelog/compile.mjs --check
-          if [ "$RECEIPTS_ONLY" = true ]; then
-            { echo "sha=$(git rev-parse HEAD)"; echo "label=$LABEL"; echo "date=$DATE"; } >> "$GITHUB_OUTPUT"
-            echo "Receipts only for v$VERSION at $(git rev-parse --short HEAD): nothing ships, no client stamp" >> "$GITHUB_STEP_SUMMARY"; exit 0
-          fi
-          # #1969, 0.133 R13: the client is stamped on main by eden-sync.yml, before a release head is picked; the release
-          # only checks it, and makes no commit of its own that would need CI again.
-          stamp="$RUNNER_TEMP/stamp.txt"
-          node tools/world-launcher/deploy/ship/release-client.mjs check --version "$VERSION" > "$stamp" 2>&1 \
-            || { cat "$stamp"; echo "::error::$(grep -v '^client stamp' "$stamp" | tail -1)"; exit 1; }
-          cat "$stamp"
-          echo "Soul $(tail -1 "$stamp")" >> "$GITHUB_STEP_SUMMARY"
           # 0.133 R13: Engine v2's checks at the release head here, before either release stages or moves anything, so
           # a refusal stops both (main's copy of release.sh and its list, whatever the pin's tree holds). The tag was
           # checked above. release-v2 checks the same again when called.
@@ -294,54 +252,10 @@ jobs:
           { echo "sha=$(git rev-parse HEAD)"; echo "label=$LABEL"; echo "date=$DATE"; } >> "$GITHUB_OUTPUT"
           echo "Release v$VERSION: head $(git rev-parse --short HEAD), label $LABEL, $([ "$DRY_RUN" = true ] && echo 'DRY RUN (ship.sh --no-switch, nothing goes live)' || echo 'REAL SHIP')$([ "$V2" = true ] && echo ", Engine v2 beside it${RESEED:+, reseed $RESEED}")" >> "$GITHUB_STEP_SUMMARY"
 
-  # #2262: the receipts for this head, checked before anything touches the host: the release receipt (gate and laptop V7
-  # for this cut) and, with accept_exceptions, the maintainer's accepted-exceptions.json from the same release, matched
-  # exactly (root-release.mjs accepted; docs/release.md#accepted-exceptions). Real ships and receipts_only; no secret.
-  receipts:
-    needs: preflight
-    if: ${{ !inputs.feed_only && !inputs.eyes_only && inputs.go_on_from == '' && (inputs.receipts_only || (!inputs.dry_run && inputs.gate != 'report')) }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with: { ref: '${{ needs.preflight.outputs.sha }}', persist-credentials: false }
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with: { node-version: 22 }
-      - name: Receipts and accepted exceptions for this head
-        env:
-          GH_TOKEN: ${{ github.token }}
-          TAG: ${{ inputs.receipts || format('receipts-v{0}', inputs.version) }}
-          REPO: ${{ github.repository }}
-          SHA: ${{ needs.preflight.outputs.sha }}
-          ACCEPT: ${{ inputs.accept_exceptions }}
-        run: |
-          r="$RUNNER_TEMP/receipts"; x="$RUNNER_TEMP/exceptions"; mkdir -p "$r" "$x"
-          V=tools/world-launcher/deploy/ship/root-release.mjs
-          gh release download "$TAG" -R "$REPO" -p release-receipt.json -D "$r" \
-            || { echo "::error::No release-receipt.json in the release $TAG. Derive it with ship-receipt.mjs --public and upload it there first."; exit 1; }
-          node tools/proof/publication.mjs "$r/release-receipt.json" || { echo "::error::release-receipt.json is not publishable"; exit 1; }
-          set +e
-          if [ "$ACCEPT" = true ]; then
-            gh release download "$TAG" -R "$REPO" -p accepted-exceptions.json -D "$x" \
-              || { echo "::error::accept_exceptions is set but the release $TAG holds no accepted-exceptions.json"; exit 1; }
-            node tools/proof/publication.mjs "$x/accepted-exceptions.json" || { echo "::error::accepted-exceptions.json is not publishable"; exit 1; }
-            node $V accepted "$r" "$x/accepted-exceptions.json" "$SHA" > "$RUNNER_TEMP/verdict.txt"
-          else
-            node $V receipt "$r/release-receipt.json" "$SHA" > "$RUNNER_TEMP/verdict.txt"
-          fi
-          status=$?
-          cat "$RUNNER_TEMP/verdict.txt"
-          { echo "Receipts $TAG for ${SHA:0:12}$([ "$ACCEPT" = true ] && echo ' with accepted exceptions'): $([ $status = 0 ] && echo clean || echo REFUSED)"; echo '```'; cat "$RUNNER_TEMP/verdict.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
-          [ $status = 0 ] || echo "::error::the receipts in $TAG are not clean for ${SHA:0:12} (above); nothing was shipped"
-          exit $status
-
   ship:
-    needs: [preflight, receipts, v2-move]
-    # receipts_only ends at the receipts (#2262); a real ship needs them clean, a dry run (no-switch) does not check them first.
+    needs: [preflight, v2-move]
     # #5829: with v2, only once Engine v2 has moved, so the new page is probed and walked against the origin it needs.
-    if: ${{ !cancelled() && !inputs.receipts_only && !inputs.feed_only && !inputs.eyes_only && inputs.go_on_from == '' && needs.preflight.result == 'success' && (needs.receipts.result == 'success' || ((inputs.dry_run || inputs.gate == 'report') && needs.receipts.result == 'skipped')) && (needs.v2-move.result == 'success' || (!inputs.v2 && needs.v2-move.result == 'skipped')) }}
+    if: ${{ !cancelled() && !inputs.feed_only && !inputs.eyes_only && inputs.go_on_from == '' && needs.preflight.result == 'success' && (needs.v2-move.result == 'success' || (!inputs.v2 && needs.v2-move.result == 'skipped')) }}
     # ubuntu-24.04, not ubuntu-latest: on 26.04 `playwright install --with-deps` fails, its apt font packages are gone.
     runs-on: ubuntu-24.04
     timeout-minutes: 240   # setup + the 20-min eyes wait + ship.sh + the 45-min verdict wait + margin, so the verdict and its rollback line always print
@@ -389,7 +303,7 @@ jobs:
       - name: Mars web overlay
         timeout-minutes: 20
         run: |
-          # release.sh's MARS_WEB_SRC: the viewer's static site, built from this commit, plus what the public origin serves
+          # release.sh's MARS_WEB_SRC: the viewer's static files, copied from this commit, plus what the public origin serves
           # that git does not hold (the Draco decoders, the campus model), checked against the static and campus
           # manifests committed in tools/assets/mars-web/ (#6555: never fetched). /modular is linked from this commit by
           # release.sh itself.
@@ -405,25 +319,6 @@ jobs:
         # #6555: every JSON file the overlay serves, checked with tools/proof/publication.mjs's rules and for the keys
         # sourcePath and localPath
         run: MARS_WEB_OVERLAY="$RUNNER_TEMP/mars-static" node --test tools/assets/mars-web.paths.test.mjs
-      - name: Receipts
-        if: ${{ !inputs.dry_run && inputs.gate != 'report' }}
-        env:
-          GH_TOKEN: ${{ github.token }}
-          TAG: ${{ inputs.receipts || format('receipts-v{0}', inputs.version) }}
-          REPO: ${{ github.repository }}
-          ACCEPT: ${{ inputs.accept_exceptions }}
-        run: |
-          r="$RUNNER_TEMP/receipts"; mkdir -p "$r"
-          gh release download "$TAG" -R "$REPO" -p release-receipt.json -D "$r" \
-            || { echo "::error::No release-receipt.json in the release $TAG. Derive it with ship-receipt.mjs --public and upload it there first."; exit 1; }
-          node tools/proof/publication.mjs "$r/release-receipt.json" || { echo "::error::release-receipt.json is not publishable: derive it with ship-receipt.mjs --public"; exit 1; }
-          # ship.sh's preflight checks it for this exact head (root-release.mjs receipt, or accepted with SHIP_EXCEPTIONS)
-          echo "SHIP_RECEIPTS=$r" >> "$GITHUB_ENV"
-          if [ "$ACCEPT" = true ]; then
-            x="$RUNNER_TEMP/exceptions"; mkdir -p "$x"
-            gh release download "$TAG" -R "$REPO" -p accepted-exceptions.json -D "$x" || { echo "::error::no accepted-exceptions.json in $TAG"; exit 1; }
-            echo "SHIP_EXCEPTIONS=$x/accepted-exceptions.json" >> "$GITHUB_ENV"
-          fi
       - name: The probe's creator
         if: ${{ inputs.eyes == 'runner' }}
         env:
@@ -484,7 +379,7 @@ jobs:
           fi
       - name: ship.sh
         env:
-          SHIP_GATE: ${{ inputs.gate }}
+          SHIP_GATE: report   # only a pinned sha older than #12300's cleanup reads it: its ship.sh asks for a gate receipt without it
           SIM_DEPLOY_HOST: ${{ vars.SIM_DEPLOY_HOST || secrets.SIM_DEPLOY_HOST }}
           SIM_DEPLOY_USER: ${{ vars.SIM_DEPLOY_USER || secrets.SIM_DEPLOY_USER }}
           SIM_DEPLOY_ENV: /nonexistent
@@ -610,15 +505,15 @@ jobs:
           if-no-files-found: ignore
       - name: Remove deploy credentials
         if: always()
-        run: rm -rf ~/.ssh/deploy_key "$RUNNER_TEMP/release-probe" "$RUNNER_TEMP/receipts"
+        run: rm -rf ~/.ssh/deploy_key "$RUNNER_TEMP/release-probe"
 
   # eyes=gpu-runner (the default): ship/eyes.mjs on a souls-timed runner's GPU, beside the ship job and handed over by
   # commit status exactly as from a workstation (#1438). eyes_only: the walks, poster and stall alone, against the live
   # build, from any ref, with no environment and no secret. A hardware GL renderer or nothing: no SwiftShader.
   eyes:
-    needs: [preflight, receipts, v2-move]
+    needs: [preflight, v2-move]
     # #5829: as ship, only once Engine v2 has moved: the probe starts watching when this job starts, so nothing moves under it
-    if: ${{ !cancelled() && needs.preflight.result == 'success' && (inputs.eyes_only || inputs.go_on_from != '' || (inputs.eyes == 'gpu-runner' && !inputs.receipts_only && !inputs.feed_only && (needs.receipts.result == 'success' || ((inputs.dry_run || inputs.gate == 'report') && needs.receipts.result == 'skipped')) && (needs.v2-move.result == 'success' || (!inputs.v2 && needs.v2-move.result == 'skipped')))) }}
+    if: ${{ !cancelled() && needs.preflight.result == 'success' && (inputs.eyes_only || inputs.go_on_from != '' || (inputs.eyes == 'gpu-runner' && !inputs.feed_only && (needs.v2-move.result == 'success' || (!inputs.v2 && needs.v2-move.result == 'skipped')))) }}
     runs-on: [self-hosted, souls-timed]
     timeout-minutes: 150   # setup, up to 45 min for the ship job's handover, the 60-min release window, the checks
     # CLERK_SECRET_KEY (the look's) is a production-environment secret, which reaches only a job in that environment (main
@@ -760,7 +655,7 @@ jobs:
         run: '[ -z "$PER_RUN" ] || rm -rf "$PER_RUN"'
 
   # 0.133 R13: Engine v2's release at the same sha (one run, both releases): release-v2.yml, called twice. v2 builds and
-  # stages by hash, under ship's own conditions (preflight's checks and, for a real ship, the receipts), so neither side
+  # stages by hash, under ship's own conditions (preflight's checks), so neither side
   # starts alone. #5829: v2-move runs as soon as v2 has staged, and ship and eyes wait for it. The origin, gateway and
   # worlds a new page reads are moved before that page is activated, probed and walked (0.153's page needed a route
   # only the new origin serves, and failed its walks against the old one). Eden's page still never moves under the
@@ -768,8 +663,8 @@ jobs:
   # activation, so the origin keeps serving what the page before it reads. A dry run moves nothing: the reseed's
   # pre-check and the plans. publish below makes the tag, Release and changelog once.
   v2:
-    needs: [preflight, receipts]
-    if: ${{ !cancelled() && inputs.v2 && !inputs.receipts_only && !inputs.feed_only && !inputs.eyes_only && inputs.go_on_from == '' && needs.preflight.result == 'success' && (needs.receipts.result == 'success' || ((inputs.dry_run || inputs.gate == 'report') && needs.receipts.result == 'skipped')) }}
+    needs: [preflight]
+    if: ${{ !cancelled() && inputs.v2 && !inputs.feed_only && !inputs.eyes_only && inputs.go_on_from == '' && needs.preflight.result == 'success' }}
     # a called workflow's jobs get at most these: release-v2's own (its tag and changelog steps do not run when called)
     permissions:
       contents: write
@@ -1116,9 +1011,9 @@ jobs:
 
   publish:
     needs: [preflight, ship, v2-move, eyes, eden-check, controls, look]
-    # !cancelled(): with gate=report the receipts job (ship's need) is skipped, and a bare condition would skip publish with it.
+    # !cancelled(): v2=false skips v2-move and go_on_from skips ship, and a bare condition would skip publish with them.
     # Engine v2 must have moved too (unless v2=false skipped it) and Eden's page must answer (eden-check).
-    if: ${{ !cancelled() && needs.preflight.result == 'success' && (needs.ship.result == 'success' || (inputs.go_on_from != '' && needs.eyes.result == 'success')) && needs.eden-check.result == 'success' && needs.controls.result == 'success' && needs.look.result == 'success' && !inputs.dry_run && !inputs.feed_only && !inputs.eyes_only && !inputs.receipts_only }}
+    if: ${{ !cancelled() && needs.preflight.result == 'success' && (needs.ship.result == 'success' || (inputs.go_on_from != '' && needs.eyes.result == 'success')) && needs.eden-check.result == 'success' && needs.controls.result == 'success' && needs.look.result == 'success' && !inputs.dry_run && !inputs.feed_only && !inputs.eyes_only }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:

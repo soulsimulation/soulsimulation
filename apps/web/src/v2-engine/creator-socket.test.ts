@@ -1,11 +1,12 @@
 // 0.133 G1: the old god panel's undo, redo and weather as the creator's edits on its socket, and its command box on the
 // creator's mailbox.
 import { strict as assert } from 'node:assert';
+import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { decode, encode } from 'cborg';
 // the page modules it loads read `location` when loaded
 Object.assign(globalThis, { location: { origin: 'http://localhost:5960', pathname: '/w/eden/', search: '', hash: '', href: 'http://localhost:5960/w/eden/' } });
-const { AGENT_NOW_MS, CLOSED, CreatorSession, FRAME_MOST, postEdit, V2Creator, creatorGrant, creatorToken, idOf, mayCreate, prayerRefusal, settledRefusal, refusalText, ticketOf, weatherSets, lightningSets, VERB } = await import('./creator-socket.ts');
+const { AGENT_NOW_MS, CLOSED, CreatorSession, FRAME_MOST, postEdit, V2Creator, creatorGrant, creatorToken, idOf, intentOf, mayCreate, prayerRefusal, settledRefusal, refusalText, ticketOf, weatherSets, lightningSets, VERB } = await import('./creator-socket.ts');
 const { shownPrayer, soulIdOf } = await import('../god-ui/Prayers.tsx');
 const { MailBox, NothingOwned, V2OwnerMailbox, AGENT_GONE_MS } = await import('./owner-mailbox.ts');
 
@@ -29,6 +30,17 @@ test('the session says hello, signs in with the exchanged token by message, and 
   assert.deepEqual([...dec(sent[0]!)], [[1, 2], [2, new Uint8Array(0)]], 'T10 hello, protocol 2');
   assert.deepEqual([...dec(sent[1]!)], [[1, 'tok-1']], 'the sign-in carries the token (a browser sets no headers)');
   assert.equal(s.state, 'open');
+});
+
+test('a refused sign-in opens nothing: the state says so and an edit is not sent', async () => {
+  const sent: Uint8Array[] = [];
+  const s = new CreatorSession({ send: (b) => void sent.push(b as Uint8Array) }, cbor, idOf(CREATOR.replace(/^creator-/, '')), 'tok-1', 100);
+  s.frame(encode(new Map([[1, 2]])));
+  s.frame(encode(new Map([[4, 'token.refused']])));
+  assert.equal(s.state, 'refused');
+  const answer = s.edit({ undo: 'undo' }).then(() => 'answered', (e: Error) => e.message);
+  assert.equal(sent.length, 2, 'the hello and the sign-in alone');
+  assert.equal(await answer, 'the creator is not signed in');
 });
 
 test('#9771: an undo\'s receipt says what it left as it is; any other says nothing', async () => {
@@ -154,6 +166,21 @@ test('a socket that closes answers every waiting press creator.closed, in plain 
   assert.deepEqual([(await a as { reason: string }).reason, (await b as { reason: string }).reason], [CLOSED, CLOSED]);
   assert.match(refusalText(CLOSED), /answer did not reach this page.*look at the world before you press again/);
   s.frame(answer(100, 1, 3));   // a late answer finds nothing waiting
+});
+
+test('an edit is G1\'s intent in T0\'s bytes: the golden\'s place and move, and the rest of its intent', () => {
+  // replica's own bytes of a creator's batch: a place, a move of the thing it placed, a set and a remove. Of these, the
+  // page sends the first two; it names what it moves by its id, never by its name in the batch, and gives its own expiry.
+  const line = readFileSync(new URL('../../../../v2/crates/replica/fixtures/intents/goldens.txt', import.meta.url), 'utf8').split('\n').find((l) => l.startsWith('edit Edit '))!;
+  const golden = dec(Buffer.from(line.split(' ')[2]!, 'hex'));
+  const ee = new Uint8Array(16).fill(0xee), ops = (golden.get(4) as Map<number, Map<number, unknown>[]>).get(1)!;
+  ops.splice(2); ops[1]!.set(2, [ee, 5]);
+  const mine = intentOf(idOf(`${'c0'.repeat(16)}-1`), 1, [ee, [ee, 0], 1, 42], { ops: [
+    { op: 'place', name: 1, parent: `${'ee'.repeat(16)}.3`, at: { x: 1_000_000, y: 0, z: 0 }, kind: 'souls:crate@122090fbc4c3f786f2765b16b6014480381b4618c4ff6a429d4873ef92cf68440426' },
+    { op: 'move', node: `${'ee'.repeat(16)}.5`, at: { x: 2_000_000, y: 0, z: 0 } },
+  ] });
+  golden.set(7, mine.get(7));
+  assert.equal(Buffer.from(encode(mine)).toString('hex'), Buffer.from(encode(golden)).toString('hex'));
 });
 
 test('Build\'s place, move and remove are the batch\'s operations 1, 2 and 4; the receipt names the placed thing', async () => {

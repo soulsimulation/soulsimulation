@@ -9,7 +9,7 @@ Each answers with exactly what the command `souls.mjs` prints for the same reque
 but `eden_stop`'s says what waits for the Soul (`{"waiting": {"messages": n}}`). The public page is
 [v2/docs/site/mcp.md](../site/mcp.md), generated from the tool table in `v2/client/src/mcp/tools.mjs`.
 
-It is also the limited mode for plain chat apps (recipe G of [the automation contract](../automation-contract.md)):
+It is also the limited mode for plain chat apps (recipe G of [the automation contract](https://github.com/soulsimulation/soul/blob/main/docs/automation-contract.md)):
 a chat app given only the address signs in by OAuth (`v2/client/src/mcp/oauth.mjs`), and the owner approves the Soul
 once on the directory's pairing page. Nothing runs between the owner's turns. One screen (#7891): the sign-in's GET
 asks the directory at once and sends the browser to `/pair?code=…&return=…` with a cookie naming the code

@@ -17,7 +17,7 @@ reads it from there:
 | every `worldd@<world>` (supervisor launch, worldd serve) | the install's drop-in `10-install.conf`, read after the unit's `directory.env`, so it wins |
 | `souls-alarms` (supervisor alarms) | its install drop-in (from 0.133 ST2; before, it read only `directory.env`) |
 | `souls-place` (place-created-world.mjs) | reads the file itself |
-| release.sh, reseed-eden.sh, reseed-eden-undo.sh, cutover.sh | read its store lines after `directory.env`, as systemd does |
+| release.sh, reseed-eden.sh, reseed-eden-undo.sh | read its store lines after `directory.env`, as systemd does |
 
 The settings, each in the offsite form `s3:https://<host>/<bucket>[/<prefix>]` (one value holds the endpoint, the
 bucket and the prefix), with the keys beside them:

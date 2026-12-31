@@ -80,7 +80,7 @@ export type HumanState = {
   grip?: { entity: string; slot: string };
   riding?: string; // vehicle id while mounted (engine/vehicles)
   level: number; // walkable level index (0 = ground)
-  /** Id of the rack-structure link (construction/frame.ts: `beam:<id>` / `climb:<…>`) the person stands on, if any. */
+  /** Id of the rack-structure link (`beam:<id>` / `climb:<…>`) the person stands on, if any. */
   on?: string;
   /**
    * Hand points (world frame, metres), published every tick by engine/items while the person holds a
@@ -96,7 +96,7 @@ export type HumanState = {
   /**
    * Ground speed (m/s, horizontal, rounded to mm/s) over the last tick, published by walk_to while it
    * owns the person (absent otherwise). Renderers key the Walk clip on it: activity 'walk' is set only
-   * when speed ≥ 0.08 (locomotion/walk.ts WALK_MIN), a blocked walker is 'wait' with speed 0.
+   * when speed ≥ 0.08 (WALK_MIN), a blocked walker is 'wait' with speed 0.
    */
   speed?: number;
   /** Server-computed head attention target, recorded rather than decided by a viewer. */
@@ -121,7 +121,7 @@ export type HumanState = {
   prop?: string;
   /** activities/1: seat top (m above the feet) while seated at a scenery spot with no native seat fixture (piano bench, armchair). */
   seatHeight?: number;
-  /** beds/1 (social/actions.ts take_slot): the berth slot (`<bed>#<slot>`) this body lies on; `seatHeight` is its mattress top. */
+  /** beds/1: the berth slot (`<bed>#<slot>`) this body lies on; `seatHeight` is its mattress top. */
   berth?: string;
   /** together/1 (social/pose.ts): the small item carried in the hand between activities (book, flower, cup…); shown as `prop`. */
   holding?: string;
@@ -158,7 +158,7 @@ export type FoodPreparation = {
 export type Body = { family: 'humanoid' | 'floater'; type?: 'humanoid' | 'ceramic' | 'floater' | 'creature'; model?: string; modelUrl?: string;
   avatar?: {kind:'body'; modelUrl:string; bodyType:'humanoid'|'ceramic'|'floater'}; radius?: number; hoverHeight?: number;
   /** core/humanoid@2 look params (compact), with `model` = the look key `humanoid2-<sha16>`. Height, build and walkSpeed
-   *  are physical (bodies/humanoid.ts: radius, eye height, seat fit, walking speed); the rest is paint. */
+   *  are physical (radius, eye height, seat fit, walking speed); the rest is paint. */
   actionProfile?: import('../bodies/action-profile.ts').ActionProfile; params?: Record<string, string | number>; motion?: import('../bodies/motion.ts').BodyMotion };
 
 export type Entity = {
@@ -182,7 +182,7 @@ export type Entity = {
   phase?: ComponentPhase;
   support?: Support;
   /** Fixtures of an entity world: the engine level of the floor it stands on (world-edit/1 FixtureSpecV1.level); absent:
-   *  the level nearest its height (social/slots.ts). */
+   *  the level nearest its height. */
   level?: number;
   connections?: Connection[];
   assembly?: string;
@@ -268,32 +268,3 @@ export type WorldState = {
   rng: RngState;
 };
 
-/** The portion of state that physical plans depend on (spec §16: camera/env changes must not invalidate plans). */
-export function physicalView(w: WorldState) {
-  const entities: Record<string, unknown> = {};
-  for (const [id, e] of Object.entries(w.entities)) {
-    const { label: _l, tags: _t, provenance: _p, ...rest } = e;
-    entities[id] = rest;
-  }
-  // inventory mode and RNG state change what a run produces (finite stock, seeded
-  // choices), so a plan rehearsed under one cannot be trusted under another.
-  // Deliberately excluded: tick (clock only), env (visual, §19), labels/tags/provenance.
-  // A 'place' region's audience `layout` (engine_edit_world, social/slots.ts) decides where gather/take_slot
-  // send people, so it is physical (LAST_MILE LM-003); a region without one hashes exactly as before.
-  return {
-    base: w.base,
-    ...(w.obstacleEdits ? { obstacleEdits: w.obstacleEdits } : {}),
-    ...(w.navV1 ? { navV1: w.navV1 } : {}),
-    ...(w.officeStairGuardsV1 ? { officeStairGuardsV1:w.officeStairGuardsV1 } : {}),
-    ...(w.authoredBoundariesV1 ? { authoredBoundariesV1:w.authoredBoundariesV1 } : {}),
-    ...(w.entityPhysicsV1 ? { entityPhysicsV1: w.entityPhysicsV1.hash } : {}),
-    ...(w.upperFloorsV1 ? { upperFloorsV1: w.upperFloorsV1 } : {}),
-    entities,
-    regions: Object.values(w.regions).map((r) => {
-      const layout = (r as { layout?: unknown }).layout;
-      return layout === undefined ? [r.id, r.kind, r.polygon, r.level ?? 0] : [r.id, r.kind, r.polygon, r.level ?? 0, layout];
-    }),
-    inventory: w.inventory,
-    rng: w.rng,
-  };
-}

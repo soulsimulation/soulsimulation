@@ -1,7 +1,7 @@
 # HTTP API
 
 Every world runs on the new engine (`v2/`). Its Soul API is the Soul gateway (`gatewayd`): what a Soul's agent asks
-and what it is told are in [intents](../../v2/docs/intents.md) and [the agents' skill](../../v2/docs/agent-skill.md);
+and what it is told are in [intents](../../v2/docs/intents.md) and [the agents' skill](https://github.com/soulsimulation/soul/blob/main/docs/agent-skill.md);
 accounts, pairing and world records are the directory's (`directoryd`); the chat-app connector is in
 [MCP](../../v2/docs/runbook/mcp.md); the viewers' stream is in [views](../../v2/docs/views.md). This page keeps the
 parts that are not the engine's own: the frozen upgrade path every installed Soul client goes through, and the calls
@@ -43,8 +43,7 @@ Every installed client upgrades through these parts, so they never change (#1938
 - The retired `POST /v1/edge/resolve` (#1910), which only a client from before `find` calls, answers HTTP 410
   `{ok:false, code:"gone", message:"resolve was removed, and this Soul client still uses it. Run: node eden.mjs upgrade", run}`.
 
-`tools/world-launcher/soul-upgrade-compat.test.mjs` upgrades the released 2.32.0 client to head through them, and shows it
-printing the refusal. `v2/client/test/compat/upgrade-compat.test.mjs` (from v2/ alone) runs the released 2.36.2 client
+`v2/client/test/compat/upgrade-compat.test.mjs` (from v2/ alone) runs the released 2.36.2 client
 against the new engine's answers: it prints the refusal, and a home it keeps comes across by `upgrade`, its Souls paired
 again by their former ids and their memory untouched, and back by `upgrade --rollback` (R18, #2821). The directory
 side of that pairing is directoryd's: `POST /v1/pair/request` takes `former` and `world` in place of `soul`, the owner's
@@ -85,10 +84,12 @@ refuses it before anything changes: archive with no archive initializer (`503 ar
 world-authority map (`503 world-authority-required`) or one that does not name the world (`409 world-unplaced`).
 
 **Operator commands.** `node tools/world-launcher/op.mjs <command>` posts to `<B>/__sim/op/<command>`, accepted only
-from loopback on the launcher's machine: `create-world`, `set-claimable` (`--claimable false` makes a godless world
-unclaimable: claim, mint and pairing approval answer 403 `not-claimable`), `set-unlisted`, `archive-world`,
-`list-archive`, `restore-world`, `audit`, `register-fork`, `remove-fork`, plus test-Soul helpers. Archiving never
-deletes; the slug stays reserved, and a restore brings the world back at the same address with the same owner.
+from loopback on the launcher's machine: `set-claimable` (`--claimable false`: a godless world's card invites no
+claim), `set-unlisted`, `archive-world`, `list-archive`, `restore-world`, `audit`, `set-test`. The routes that made or
+reached a world of the old engine (`create-world`, `register-fork`, `soul-approve` and the like) answer 410
+`world.old-engine`.
+Archiving never deletes; the slug stays reserved, and a restore brings the world back at the same address with the same
+owner.
 
 A new-engine world's page shows a Soul's pairing request on the page the owner already has open (first day, 25 Nov):
 signed in, it asks the directory `POST /v1/pair/waiting` `{world}` every 2 s, with `world` the engine's name for it (the

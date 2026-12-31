@@ -1,7 +1,7 @@
 // A shot's camera on the page worlds serve (#5022's finding): the client's `shoot`, and a creator's `look`
 // (soul's src/shoot/shoot.mjs), load a world's page with `?shot=1` and wait for `globalThis.v2.capture.ready()`, then
-// put the camera on a named Soul, place or thing with `aim` and take the picture. The v2 page sets that hook
-// (v2/web/src/capture/capture.ts); this is the same hook for the old page (LiveWorld) on a world the new engine runs.
+// put the camera on a named Soul, place or thing with `aim` and take the picture. This is
+// that hook for the page (LiveWorld) on a world the new engine runs.
 // The names are the client's copy's: a place's public name (field 4), else a thing's own name, else its kind and counter
 // ("bench 12"); a Soul by its public name; any node by its id (`scope.n` or the client's `scope-n`) or an imported
 // thing's id. It reads only what the page already plays (the public stream) and moves nothing in the world; the
@@ -14,7 +14,7 @@ export type Spot = { id: string; name: string; role: Role; origin?: string };
 type V3 = [number, number, number];
 /** Where a shot's camera stands and what it looks at, world metres. */
 export type Aim = { eye: V3; target: V3 };
-/** A node as the stream reader posts it (v2/web/src/source/source.ts NodeRec), the fields read here. */
+/** A node as the stream reader posts it (source/source.ts NodeRec), the fields read here. */
 export type CaptureNode = { id: string; kind: string; parent: string | null; slot?: number | null; pos?: V3; rot?: [number, number, number, number];
   slots?: number[][]; soul?: string | null; origin?: string; name?: string | null; placeName?: string | null; /** Rows of [x, z], mm in its own frame: the ground it covers, the way it is laid along. */ outline?: number[][]; line?: number[][]; /** Its water's height, mm. */ waterLevel?: number };
 type Nodes = ReadonlyMap<string, CaptureNode>;
@@ -242,7 +242,7 @@ export function installCapture(host: Host, page: CapturePage): { retire(): void 
       return hit.spot.role === 'soul' ? `${hit.spot.name} is in the world, and is not drawn now` : `${hit.spot.name} is in the world, and the page cannot tell where`;
     },
   };
-  // The world as the client's page reads (`where`/`clear`/`free --page`, `view`: v2/web's WorldView): its nodes, and
+  // The world as the client's page reads (`where`/`clear`/`free --page`, `view`): its nodes, and
   // each node's frame as a matrix (three's column-major `elements`); bodies have no tracks here, so a body's frame is
   // where the page draws it.
   const world = {

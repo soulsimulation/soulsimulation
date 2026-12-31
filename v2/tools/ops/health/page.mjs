@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // The site owner's health page (Engine v2 O21, #3325): GET /ops/health.
-//   plain GET   the shell, v2/web/health.html (phone width, light and dark), with no data in it; it fetches ?json=1
+//   plain GET   the shell, health.html (phone width, light and dark), with no data in it; it fetches ?json=1
 //               every 30 s.
 //   ?json=1     each world's numbers and the Soul client versions in use over 24 h, as counts (read.mjs), for a signed-in site owner only. The session token comes by
 //               `Authorization: Bearer` or the `__session` cookie and is checked by the directory's sign-in (W1,
@@ -19,7 +19,7 @@ import { fileURLToPath } from 'node:url';
 import { NOT_METERED, clientsInUse, readWorlds } from './read.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
-export const SHELL = join(HERE, '..', '..', '..', 'web', 'health.html');
+export const SHELL = join(HERE, 'health.html');
 export const PATH = '/ops/health';
 const VERIFY_TTL_MS = 60_000;
 

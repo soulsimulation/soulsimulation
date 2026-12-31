@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # One command for a local world of the new engine (V3, #4039): N2's test world served by `worldd`, its gateway
-# (`gatewayd`), the directory with the dev sign-in (`directoryd --test-sign-in`), the viewers' origin
-# (`tools/origin/origin.mjs`) and the page (`v2/web`, built from this checkout), behind the front door's own routing
-# (`tools/ops/proxy/soul-game.caddy`, its addresses replaced), all on loopback. No model runs: the engine has no mind.
+# (`gatewayd`), the directory with the dev sign-in (`directoryd --test-sign-in`) and the viewers' origin
+# (`tools/origin/origin.mjs`), behind the front door's own routing (`tools/ops/proxy/soul-game.caddy`, its addresses
+# replaced), all on loopback. No model runs: the engine has no mind.
 #
 #   v2/tools/dev/run.sh [--port <n>] [--dir <folder>] [--host <name>] [--facts <file>] [--stock <file>] [--client <folder>]
 #   v2/tools/dev/run.sh --copy <template or export file> [--page] [--with-soul] [--at <x,z>] [--port <n>] [--client <folder>]
@@ -16,7 +16,7 @@
 # survey's page stays open): it prints `restarted worldd`, or `restart-failed <why>` and ends as a program that ends. A copy
 # whose programs were replaced while it runs is left running as it is: `restart-refused <why>`.
 #
-#   --port  the page's port (default 7400); the directory, the gateway and the origin take the next three.
+#   --port  the front door's port (default 7400); the directory, the gateway and the origin take the next three.
 #   --dir   everything the run writes (default <repo>/.local/v2-dev): the world's folder, the accounts, the logs
 #           (`logs/`). A folder that already holds a world serves it again; a new folder seeds a new world. With --copy,
 #           and for a folder made so, see "a copy that stays" below.
@@ -86,10 +86,9 @@
 # published kit was built from the same v2/ and content/ and has them for this machine. Else they are built here. Its
 # programs (release) and replica's WASM package are this engine version's shared build (`engine-build.mjs`: once per
 # version on this machine); in CI, what is missing it builds, as `tools/ci.sh` does (`cargo build`, into
-# target/debug, and target/wasm-load/pkg). The page is this checkout's: built (`vite build`) at a start when what it is
-# built from changed since its last build, else reused (`page-reuse.mjs`, #8388).
+# target/debug, and target/wasm-load/pkg).
 # Prebuilt instead: V2_BIN names the folder holding worldd, gatewayd, directoryd, testworld and assets-check (the
-# gateway's uploads checker); V2_REPLICA_PKG the WASM package; V2_WEB a built page (its `dist`).
+# gateway's uploads checker); V2_REPLICA_PKG the WASM package.
 # Local only: loopback ports, its own folder, never a production world or its data.
 set -euo pipefail
 V2=$(cd "$(dirname "$0")/../.." && pwd)
@@ -259,18 +258,6 @@ if [ ! -f "$PKG/replica.js" ]; then
     cargo build -p replica --release --target wasm32-unknown-unknown --locked --features vectors &&
     "$TARGET/tools/bin/wasm-bindgen" --target web --out-dir "$PKG" "$TARGET/wasm32-unknown-unknown/release/replica.wasm")
 fi
-WEB=${V2_WEB:-$V2/web/dist}
-if [ -z "${V2_WEB:-}" ]; then
-  [ -d "$V2/web/node_modules" ] || npm ci --prefix "$V2/web" --no-audit --no-fund
-  # #8388: built again only when what it is built from changed since the last build (page-reuse.mjs)
-  if V2_REPLICA_PKG=$PKG node "$V2/tools/dev/page-reuse.mjs" fresh "$WEB" "$PKG"; then
-    echo "run.sh: the page is unchanged since its last build: reused" >&2
-  else
-    (cd "$V2/web" && V2_REPLICA_PKG=$PKG V2_PAGE_INPUTS="$V2/web/node_modules/.page-build/inputs.json" npx vite build --logLevel warn) &&
-      V2_REPLICA_PKG=$PKG node "$V2/tools/dev/page-reuse.mjs" record "$WEB" "$PKG" || die "the page did not build"
-  fi
-fi
-[ -f "$WEB/index.html" ] || die "no built page in $WEB"
 
 cd "$DIR"
 
@@ -473,7 +460,7 @@ cat > routes.json << JSON
 {"schema": "souls/world-routes/1", "worlds": {"$WORLD": {"gateway": "http://$GATEWAY", "stream": "/s/w/$WORLD/${STREAM%/}/",
   "history": "/s/w/$WORLD/history/", "canonical": true}}}
 JSON
-start origin env -u AUTH_PROVIDER SOULS_WEB="$WEB" SOULS_DATA="$DIR" SOULS_CLIENT="$CLIENT" SOULS_WORLD_ROUTES="$DIR/routes.json" \
+start origin env -u AUTH_PROVIDER SOULS_WEB="$DIR/web" SOULS_DATA="$DIR" SOULS_CLIENT="$CLIENT" SOULS_WORLD_ROUTES="$DIR/routes.json" \
   node "$V2/tools/origin/origin.mjs" "$DIR/public" "${ORIGIN#*:}" 127.0.0.1
 until_ready origin grep -q '^origin' logs/origin.log
 
@@ -498,7 +485,7 @@ SAYS=
 # The page: the front door's own routes, with this run's addresses and folders in place of the install's.
 {
   printf '{\n\tadmin off\n\tauto_https off\n\tpersist_config off\n\tdefault_bind 127.0.0.1\n\tstorage file_system "%s"\n}\n' "$DIR/caddy"
-  sed -e "s|https://soul.game|$BASE|" -e "s|/usr/local/lib/souls/web|$WEB|g" \
+  sed -e "s|https://soul.game|$BASE|" -e "s|/usr/local/lib/souls/web|$DIR/web|g" \
     -e "s|/var/lib/souls-routes/slugs|$DIR/slugs|g" -e "s|/var/lib/souls-routes|$DIR/routes|g" \
     -e "s|/var/lib/souls/models|$DIR/models|g" -e "s|localhost:7310|$DIRECTORY|g" -e "s|localhost:7320|$ORIGIN|g" -e "s|localhost:7330|$ORIGIN|g" \
     -e "$SAYS" -e "s|localhost:@@PRODUCTION_PORT@@|$FRONT|g" -e "s|/srv/sim-worlds/production/apps/web|$V2/../apps/web|g" "$V2/tools/ops/proxy/soul-game.caddy"

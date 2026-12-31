@@ -1,40 +1,12 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { normRoute, isLongPoll, serviceLevel, routeStats, refusalCounts, cliCommand, seatStats, observe, judge, validateBattery, catalogIndex, summarize, quantile, httpSince } from './measure.mjs';
+import { cliCommand, seatStats, observe, judge, validateBattery, catalogIndex, summarize, quantile } from './measure.mjs';
 
 const cat = catalogIndex({ places: [{ id: 'g-eden-windmill', kind: 'mill' }, { id: 'g-eden-bandstand', kind: 'building' }, { id: 'field', kind: 'walkable' }, { id: 'g-eden-library-1', kind: 'building' }, { id: 'g-region-campus-library-annex', kind: 'building' }, { id: 'g-place-social-eden-fire-circle', kind: 'zone' }, { id: 'g-land-west-lake-jetty', kind: 'jetty' }, { id: 'g-land-west-lake.shore-bank', kind: 'shore' }, { id: 'g-land-west-lake', kind: 'water' }],
   things: [{ id: 'e_bench1', kind: 'core-bench' }, { id: 'e_chair', kind: 'core-chair' }] });
 
-test('routes: ids fold, long polls and levels are told apart', () => {
-  assert.equal(normRoute('/v1/edge/receipts/r_8cb0221e-d6a4-4b53-b77e-5ca5e9394887'), '/v1/edge/receipts/:id');
-  assert.equal(normRoute('/v1/edge/owner/s_3f59afedf4/inbox'), '/v1/edge/owner/:id/inbox');
-  assert.equal(normRoute('/v1/edge/act'), '/v1/edge/act');
-  assert.equal(normRoute('/v1/edge/inbox/msg_ea49fe30-1231-4a7a/ack'), '/v1/edge/inbox/:id/ack');
-  assert.ok(isLongPoll('/v1/edge/wait?after&timeout'));
-  assert.ok(isLongPoll('/v1/edge/inbox/listen?timeoutMs'));
-  assert.ok(!isLongPoll('/v1/edge/act'));
-  assert.deepEqual(serviceLevel('POST', '/v1/edge/act'), { kind: 'act', ms: 150 });
-  assert.deepEqual(serviceLevel('GET', '/v1/edge/receipts/:id'), { kind: 'read', ms: 100 });
-  assert.deepEqual(serviceLevel('POST', '/v1/edge/inbox/ack'), { kind: 'bookkeeping', ms: 50 });
-  assert.equal(serviceLevel('GET', '/v1/edge/wait?after&timeout'), null);
-});
-
-test('route stats and refusals from a soul-trace/1 trace', () => {
-  const tr = [
-    { v: 'soul-trace/1', kind: 'proc.start', at: 1 },
-    { v: 'soul-trace/1', kind: 'http', at: 10, method: 'POST', route: '/v1/edge/act', status: 200, durationMs: 218, serverMs: 212, facts: { accepted: true } },
-    { v: 'soul-trace/1', kind: 'http', at: 11, method: 'POST', route: '/v1/edge/act', status: 200, durationMs: 20, serverMs: 12, facts: { accepted: false, code: 'capability.unknown' } },
-    { v: 'soul-trace/1', kind: 'http', at: 12, method: 'GET', route: '/v1/edge/wait?after&timeout', status: 200, durationMs: 21000, serverMs: 20990 },
-    { v: 'soul-trace/1', kind: 'http', at: 13, method: 'GET', route: '/v1/edge/receipts/r_1', status: 404, durationMs: 3, serverMs: 1, facts: { code: 'receipt.unknown' } },
-    { v: 'soul-trace/1', kind: 'http', at: 2, method: 'GET', route: '/v1/edge/receipts/r_0', status: 200, durationMs: 3, serverMs: 1 },
-  ];
-  const http = httpSince(tr, 5);
-  assert.equal(http.length, 4);
-  const rs = routeStats(http), act = rs.find((x) => x.route === 'POST /v1/edge/act');
-  assert.equal(act.n, 2); assert.equal(act.overLevel, 1); assert.equal(act.serverMs.max, 212); assert.equal(act.level, 'act');
-  assert.equal(rs.find((x) => x.route.includes('wait')).longPoll, true);
-  assert.deepEqual(refusalCounts(http), { 'capability.unknown': 1, 'receipt.unknown': 1 });
+test('quantile is nearest rank', () => {
   assert.equal(quantile([1, 2, 3, 4], 0.5), 2);
 });
 

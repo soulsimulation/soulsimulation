@@ -3464,28 +3464,10 @@ pub fn stands_in_but(
     Ok(None)
 }
 
-/// Whether a body whose feet are at `at` (in the frame of `ground`) would stand where `part` would be with the pose
-/// `place`, `turn` in the frame `to`, as [`stands_in`] judges one that stands there now (#5528: where a crew's own
-/// carrier would stand when its part is seated).
-#[allow(clippy::too_many_arguments)]
-pub fn stands_in_at(
-    tree: &Tree,
-    ground: Id,
-    part: Id,
-    to: Frame,
-    place: Vec3,
-    turn: Quat,
-    radius: i64,
-    at: Vec3,
-) -> Result<bool, String> {
-    let g = tree.handle(ground).ok_or("no such ground")?;
-    let boxes = site_boxes(tree, g, part, to, place, turn)?;
-    Ok(body_in(&boxes, at, radius.into()))
-}
-
-/// [`stands_in_at`] as the walkers' ground is cut round the part (#5547, [`super::cut_round`]): whether a body that
-/// takes `room` (a radius in mm alone: one no taller than [`BODY_HIGH`]) with its feet at `at` would be left off the
-/// ground, or with the part too low over its head, once `part` stands with the pose `place`, `turn` in the frame `to`.
+/// As the walkers' ground is cut round the part (#5547, [`super::cut_round`]): whether a body that takes `room` (a
+/// radius in mm alone: one no taller than [`BODY_HIGH`]) with its feet at `at` (in the frame of `ground`) would be left
+/// off the ground, or with the part too low over its head, once `part` stands with the pose `place`, `turn` in the
+/// frame `to` (#5528: where a crew's own carrier would stand when its part is seated).
 #[allow(clippy::too_many_arguments)]
 pub fn cut_at(
     tree: &Tree,

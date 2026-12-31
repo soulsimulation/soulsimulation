@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 
 const here = import.meta.dirname;
-const OLD = /tools\/world-launcher\/soul\/eden\.mjs|eden-god\.mjs|god-skill\/dev-world|apps\/server|'tools\/world-launcher\/soul'/;
+const OLD = /tools\/world-launcher\/soul\/eden\.mjs|eden-god\.mjs|\/dev-world\.mjs|apps\/server|'tools\/world-launcher\/soul'/;
 
 test('each kit either acts through the new client or is listed and skipped, by name', () => {
   const kits = readdirSync(here).filter((d) => existsSync(join(here, d, 'kit.json')));
@@ -22,5 +22,5 @@ test('each kit either acts through the new client or is listed and skipped, by n
     assert.doesNotMatch(steps, OLD, `${k} drives the old world: list it with skip, or port it to the shared cast`);
   }
   for (const f of ['_shared/cast.mjs', '_shared/ride.mjs']) assert.doesNotMatch(readFileSync(join(here, f), 'utf8'), OLD, `${f} acts through the new client`);
-  assert.deepEqual(skipped.sort(), ['classroom-tv', 'ride-wheel', 'tv-channels', 'tv-channels-noon']);
+  assert.deepEqual(skipped.sort(), ['ride-wheel']);
 });

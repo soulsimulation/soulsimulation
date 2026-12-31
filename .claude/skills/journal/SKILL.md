@@ -70,7 +70,7 @@ Work notes go under `.e2e/journal/$N/` (gitignored), never in the tree.
 ## 3. Focused checks
 
 Run `node --test` on the files you touched and `tsc --noEmit -p` for the packages you touched. Run the walk,
-bundle or conformance check only when the change can affect it. Never run the full suite, the Modal gate or
+bundle or conformance check only when the change can affect it. Never run the full suite or
 deploy scripts; CI and the release workflow own those. Record every command and its result as you go. A check you
 could not run is recorded as unverified, never as passing. A failure that also happens on the untouched base is
 recorded with the base run that shows it.

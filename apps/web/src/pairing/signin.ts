@@ -1,11 +1,11 @@
-// X2 (0.134): copied from v2/web/src/source/signin.ts for the pairing card the old page builds.
+// X2 (0.134): the sign-in of the pairing card.
 // The page's sign-in (Engine v2 V13c, #3418): the same provider script today's site loads (clerk-js, as
 // `@clerk/react`'s loader builds its address), behind the same configuration (`window.__simConfig`, which the
 // server writes into the page: `authProvider: 'clerk'`, `clerkPublishableKey`, `clerkIssuer`, and `clerkSatellite` on
 // a satellite domain). Signed in, the page's session is the provider's, a fresh token asked of the script at each
 // exchange (`socket.ts`). Signed out, the provider's own sign-in opens and comes back to this page. Without that
 // configuration there is no provider; a local world signs in with `as=<test person>` instead.
-/** A signed-in session, as `v2/web/src/source/socket.ts` names it. */
+/** A signed-in session. */
 export type Session = { bearer: () => Promise<string> } | { testName: string };
 
 /** The part of today's page configuration the sign-in reads. */

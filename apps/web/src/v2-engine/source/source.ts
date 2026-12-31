@@ -1,4 +1,3 @@
-// X1 (0.134): copied from v2/web/src/source/source.ts, so the old page's stream reader needs nothing from v2/web.
 // A source of the world for the page (V5, #2714): something that says where the world is (a pointer), how it starts
 // (a snapshot) and what changed (parts). V1's stream of numbered files is the first; V9 (history) and V13 add theirs
 // by implementing `Source`. Times are world microseconds; positions micrometres in the node's parent frame (T4).

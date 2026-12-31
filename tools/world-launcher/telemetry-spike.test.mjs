@@ -8,8 +8,8 @@ import { join } from 'node:path';
 import { metricsText } from './metrics.mjs';
 import { metricsUrlFromArgs, openStore, scrapeOnce } from './telemetry.mjs';
 import { catchUp, problemsOf, rulesWith } from './telemetry/alerts.mjs';
+import { addWorld, asker, makingWorlds } from './ask-launcher.mjs';
 import { openLauncher } from './launcher.mjs';
-import { testPort } from '../lib/test-port.ts';
 
 const ROOT = new URL('../../', import.meta.url).pathname;
 const tmp = (t) => { mkdirSync(join(ROOT, '.local'), { recursive: true }); const d = mkdtempSync(join(ROOT, '.local', 'spike-')); t.after(() => rmSync(d, { recursive: true, force: true })); return d; };
@@ -104,15 +104,17 @@ test('the unit\'s collector finds the launcher from its own arguments', () => {
 });
 
 test('A2: a firing rule makes /__sim/healthz report hostOk false with its code; resolving clears it at once; the launcher exports the series', async (t) => {
-  const dir = tmp(t), P0 = await testPort(4), P = P0 + 3, base = `http://127.0.0.1:${P}`;
+  const dir = tmp(t);
   const templatesDir = join(dir, 'templates'); mkdirSync(templatesDir);
   const webDir = join(dir, 'web'); mkdirSync(webDir); writeFileSync(join(webDir, 'index.html'), '<!doctype html>');
-  const fake = new URL('./fake-world.mjs', import.meta.url).pathname, dataDir = join(dir, 'data');
-  const command = (w, port) => ({ cmd: process.execPath, args: [fake], env: { ...process.env, WORLD_KEY: w.slug, PORT: String(port) } });
-  const L = await openLauncher({ port: P, range: [P0, P0 + 2], dataDir, webDir, templatesDir, command, eager: 0, log: () => {}, prewarm: false, publicOrigin: 'http://sim.test', devAuth: true });
+  const dataDir = join(dir, 'data');
+  const L = await openLauncher({ listen: false, dataDir, webDir, templatesDir, eager: 0, log: () => {}, publicOrigin: 'http://sim.test', devAuth: true, ...makingWorlds(t.mock, dir) });
+  const base = L.url, fetch = asker(L);
   t.after(() => L.close());
   const health = async () => (await fetch(`${base}/__sim/healthz`)).json();
-  const { slug } = await (await fetch(`${base}/__sim/worlds`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ name: 'Spike' }) })).json();
+  const slug = addWorld(L, 'Quiet');
+  assert.equal((await fetch(`${base}/__sim/worlds`, { method: 'POST', headers: { 'content-type': 'application/json', authorization: 'Bearer dev:ada' }, body: JSON.stringify({ name: 'Spike' }) })).status, 201);
+  await new Promise((r) => setTimeout(r, 100));   // the loop's delay is sampled every 20 ms
   const m = await (await fetch(`${base}/__sim/metrics`)).text();
   assert.equal(val(m, 'sim_site_worlds_created_total'), 1);
   assert.equal(val(m, `sim_world_viewers{world="${slug}"}`), 0);

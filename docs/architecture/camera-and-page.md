@@ -58,8 +58,8 @@ v2 adapter turns the engine's public stream into that frame's input.
 
 1. **The stream.** A served v2 world writes its public stream as files under `views/`. The page's inline config
    names that folder (`__simConfig.v2Stream`), which switches `useSouls` to `useV2Souls`.
-2. **The reader.** `apps/web/src/v2-engine/bridge.ts` starts the v2 page's own reader in a worker
-   (`v2/web/src/source/worker.ts`, on the replica WASM). For each part it played, the reader posts the changed nodes,
+2. **The reader.** `apps/web/src/v2-engine/bridge.ts` starts the stream's reader in a worker
+   (`apps/web/src/v2-engine/source/worker.ts`, on the replica WASM). For each part it played, the reader posts the changed nodes,
    every motion sample, what was said, and the move records (`source.ts`, `PartRec`).
 3. **Bodies in the world frame.** The bridge places each body's samples in the world frame, composing parents and
    slots (`Bridge.sample`). It records a seat or bed posture (`take-bodies.ts`), held things, speech

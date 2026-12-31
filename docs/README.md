@@ -94,7 +94,7 @@ Ownership rules for each directory: [repository layout](development/repository-l
 - [glossary.md](glossary.md)
 - [development.md](development.md): setup, environment variables, local worlds, media
 - [testing.md](testing.md): unit tests, gates, e2e, playtests, proof tiers
-  - [testing/](testing/): [e2e](testing/e2e.md), [remote gate](testing/remote-gate.md),
+  - [testing/](testing/): [e2e](testing/e2e.md),
     [playtests](testing/playtests.md), [cloud playtests](testing/playtests-cloud.md),
     [swarm director](testing/swarm-director.md)
 - [release.md](release.md): the release workflow, `ship.sh`, rollback; [versioning](process/versioning.md): the version lines
@@ -103,7 +103,7 @@ Ownership rules for each directory: [repository layout](development/repository-l
     [CDN](operations/cdn.md), [auth](operations/auth.md), [analytics](operations/analytics.md)
 - [process/](process/): how work gets done
   - [agent lifecycle](process/agent-lifecycle.md), [agent workflow](process/agent-workflow.md), [review](process/review.md),
-    [playtest method](process/playtest-method.md), [Modal policy](process/modal-policy.md),
+    [playtest method](process/playtest-method.md),
     [lessons](process/lessons.md), [PROOF-POLICY.yml](process/PROOF-POLICY.yml)
 - [design/vision.md](design/vision.md): where Souls is heading
 - [design/roadmap.md](design/roadmap.md): outcome themes and unresolved product questions

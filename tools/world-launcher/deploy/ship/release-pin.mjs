@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // A release of a pinned sha while main keeps moving (release.yml -f sha=<40 hex>; no merge freeze), and the last release a
-// candidate builds on (gate.yml's default baseline).
+// candidate builds on.
 //
 //   node tools/world-launcher/deploy/ship/release-pin.mjs last <rev>
 //        the last release tag reachable from <rev> (v0.*, so a stray tag such as v4.18 never wins a version sort)

@@ -8,7 +8,7 @@
 //   node tools/score/prove-playlist-audio.mjs [http://localhost:5212/w/eden/] [--audio http://127.0.0.1:5213] [--out .local/proof-music.json]
 import { writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { findPlaywright } from '../god-skill/lib/look.mjs';
+import { findPlaywright } from '../lib/browser/playwright.mjs';
 
 const args = process.argv.slice(2), value = (k, d) => { const i = args.indexOf(k); return i >= 0 ? args[i + 1] : d; };
 const url = args.find((a) => /^https?:/.test(a)) ?? 'http://localhost:5212/w/eden/', audio = value('--audio', 'http://127.0.0.1:5213'), out = resolve(value('--out', '.local/proof-music.json'));

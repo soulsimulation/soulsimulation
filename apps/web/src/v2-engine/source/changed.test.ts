@@ -1,4 +1,3 @@
-// X1 (0.134): copied from v2/web/src/source/changed.test.ts, so the old page's stream reader needs nothing from v2/web.
 // A part that changes a whole world's nodes is read from one snapshot, not one whole-state query per node (#3687:
 // full Eden's first part changes about ten thousand nodes and the page never drew).
 import assert from 'node:assert/strict';

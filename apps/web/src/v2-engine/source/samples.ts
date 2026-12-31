@@ -1,4 +1,3 @@
-// X1 (0.134): copied from v2/web/src/clock/samples.ts, so the old page's stream reader needs nothing from v2/web.
 // A body's recorded samples (V5, #2714): where it was, in its parent's frame (T4), at each sample's world time. The
 // page draws it between the two samples around the clock, and never past the newest: no extrapolation, so a body never
 // walks through a wall and snaps back.

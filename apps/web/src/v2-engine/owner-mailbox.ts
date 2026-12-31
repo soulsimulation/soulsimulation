@@ -1,9 +1,7 @@
 // Stage 4 (#4178): the old owner box on a world the new engine runs. The old box reads and writes
 // `/v1/edge/owner/:id/inbox`, which no v2 service serves; on a v2 world its words travel the gateway mailbox instead
-// (R13/W10: the directory's `/v1/mailbox/*`, reached from a page only through the gateway's view socket). Nothing
-// outside v2/ imports from it (K14), so the box's text frames, the view-token exchange and the box-only socket are read
-// here as the v2 page reads them (v2/web/src/owner/box.ts `OwnerBox`, source/socket.ts `exchange`, owner/mail-socket.ts
-// `MailSocket`). This file turns the box's messages into the old box's `AgentInbox`, so the old card draws them
+// (R13/W10: the directory's `/v1/mailbox/*`, reached from a page only through the gateway's view socket). The
+// box's text frames, the view-token exchange and the box-only socket are read here. This file turns the box's messages into the old box's `AgentInbox`, so the old card draws them
 // unchanged. Nothing here makes a Soul act, and the token stays in memory only.
 import { useEffect, useState } from 'react';
 import type { AgentInbox } from '../AgentMessageBox.tsx';
@@ -17,7 +15,7 @@ import { notifyAccountChanged, watchAccountChanges } from '../account-refresh.ts
 import { loadAlone } from '../quietly.ts';
 export { OWNED_CHANGED_EVENT } from '../account-refresh.ts';
 
-/** One message, as the v2 page's box keeps it (v2/web/src/owner/box.ts `Message`). */
+/** One message, as the box keeps it. */
 export type BoxMessage = {
   words: string;
   id: string | null;
@@ -116,7 +114,7 @@ const WORDS_MOST = 2000, REPLY_MOST = 1000, NOTES_KEPT = 5;
 const clip = (s: string) => [...s].slice(0, REPLY_MOST).join('');
 
 /**
- * The box's state, fed the gateway's text frames (gatewayd's mailbox.rs; as v2/web/src/owner/box.ts reads them):
+ * The box's state, fed the gateway's text frames (gatewayd's mailbox.rs):
  * page → gateway `put <grant>\n<words>`; gateway → page `{"sent": {"id"} | {"refused"}}`, `{"mail": {"id", "state":
  * "picked"}}` (or `"read"`, with `"ago"`, seconds, when told later), `{"doing": {"seq", "verb", "phase", "outcome"}}`, `{"note": {"id", "reply"}}`, `{"close": {"id", "state",
  * "outcome", "reply"?}}`.
@@ -360,7 +358,7 @@ export class NothingOwned extends Error {
   constructor() { super('no view: nothing owned'); this.name = 'NothingOwned'; }
 }
 
-/** The directory's session exchange (V13b, v2/web/src/source/socket.ts `exchange`): a short-lived view token, held in
+/** The directory's session exchange (V13b): a short-lived view token, held in
  *  memory alone, and the grants it may watch. Throws `NothingOwned` for a signed-in person with no Soul. */
 /** #9081: it asks for this page's world (`world`, the directory's name for it), so the token holds that world's grants
  *  alone and an account of any size signs in; with none (an old-engine page) the account's whole. */
@@ -427,10 +425,9 @@ export function whenVisible(f: () => void): void {
   d.addEventListener('visibilitychange', shown);
 }
 
-/** The gateway's protocol version the page speaks (v2/web/src/source/socket.ts `PROTOCOL`). */
+/** The gateway's protocol version the page speaks. */
 const PROTOCOL = 2;
-/** A box-only view socket, as v2/web/src/owner/mail-socket.ts `MailSocket` (that file's cborg resolves from v2/web,
- *  which this app does not install): hello, sign in with the view token, then only the box's text frames; the token
+/** A box-only view socket: hello, sign in with the view token, then only the box's text frames; the token
  *  is renewed on the open socket before it expires, and the socket comes back after a drop. */
 /** #8060: the most text frames a box socket keeps before anything reads them, the agents' words apart. */
 const HELD_MOST = 64;

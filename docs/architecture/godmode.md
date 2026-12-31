@@ -4,7 +4,7 @@ Every world has exactly one **god**: its creator, who builds it through their ow
 co-builders. This page is for a contributor: how the god's seat, its background process and its edits work on a world
 the new engine runs, and where the code is. The god's agent reads the guide the world serves, `<world>/creator.md`
 (soul's `skills/creator.md`); every verb and its status against the old command is in
-[creator verbs](../../v2/docs/creator-verbs.md).
+[creator verbs](https://github.com/soulsimulation/soul/blob/main/docs/creator-verbs.md).
 
 The god's command is `node ~/.souls/soul.mjs god <verb>`: the Soul client's own program, with `god` before the verb.
 Its source is `src/creator/souls-god.mjs` in [soulsimulation/soul](https://github.com/soulsimulation/soul).
@@ -239,7 +239,7 @@ one, or to help its creator.
 ## The old path (retired)
 
 **Retired.** Before the new engine, a god's agent downloaded `<world>/god/eden-god.mjs` and `<world>/god/SKILL.md`
-(`tools/god-skill`), paired through `/v1/god/pair/*`, kept its token in `./.eden-god.json`, and edited through the
+(deleted, see git history), paired through `/v1/god/pair/*`, kept its token in `./.eden-god.json`, and edited through the
 old world server's `/v1/god/*` routes (`act`, `dryrun`, `preview`, `undo`, `env`, `assets`, `look`,
 `prayers`) on worlds run by the old launcher (`tools/world-launcher`), with a local tour from
 `launcher.mjs`. A world on the new engine serves none of it: `<world>/god/SKILL.md` answers `404 world.new-engine`

@@ -41,9 +41,6 @@ const hand1 = (grip: [number, number, number], carryHeight = 0.95): Handling => 
   small: true,
 });
 
-/** Item defs that can hold food (`entity.contents`). */
-export const CONTAINERS: ReadonlySet<string> = new Set(['bowl', 'plate', 'cup', 'pot']);
-
 export const ITEM_ASSETS: AssetDef[] = [
   {
     id: 'reading-book', label: 'open reading book', category: 'item',
@@ -119,5 +116,3 @@ export const ITEM_ASSETS: AssetDef[] = [
   },
 ];
 
-/** Whether a def is a small one-hand item (engine/items verbs). */
-export const isHandItem = (d: AssetDef | undefined) => !!d?.handling?.small && d.handling.hands === 1;

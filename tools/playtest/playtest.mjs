@@ -123,7 +123,7 @@ export async function cmdRun(a, hooks = null) {
     try { if (m.provision) writeJson(join(runDir, 'server', 'healthz-before.json'), { ...(await m.provision.healthz(base)), at: Date.now() }); } catch { /* recorded as missing */ }
     receipt(runDir, 1, 'provision', { ok: true, remote: true });
   } else if (from <= 1) {
-    if (!m.provision) throw new Error('arena/provision.mjs missing');
+    if (!m.provision) throw new Error('the engine module gives no provision');
     checkAbort('provision');
     if (scenario.world.kind !== 'dev') throw new Error(`world kind ${scenario.world.kind} is not available in this stage`);
     if (scenario.world.snapshot) throw new Error('world.snapshot seeds the old engine; a new-engine run starts from world.genesis (#7780)');
@@ -149,7 +149,7 @@ export async function cmdRun(a, hooks = null) {
     }
     // 2 seats
     if (from <= 2) {
-      if (!m.seat || !m.owner) throw new Error('arena/seat.mjs or owner.mjs missing');
+      if (!m.seat || !m.owner) throw new Error('the engine module gives no seat or no owner');
       ctx.owner = m.owner;
       // Keep each declared adapter; a missing provider fails instead of spending on another one.
       for (const s of scenario.seats) {
@@ -201,14 +201,13 @@ export async function cmdRun(a, hooks = null) {
       if (ctx.god) { try { await ctx.god.stop(); closed.god = infoOf(ctx.god); } catch (e) { closed.god = { error: e.message }; } }
       if (ctx.sampler) { try { await ctx.sampler.stop?.(); } catch { /* ignore */ } }
       if (ctx.browser) { try { await ctx.browser.close(); } catch { /* ignore */ } }
-      // #1774: per seat, the collected session record beside the persona's transcript, the evidence and the world's logs;
-      // then #1752's measures per instruction, read from that record (record/record.mjs). Before the world stops: collect
-      // reads the receipts' and messages' end states from it.
+      // #1774: per seat, the client's command log beside the persona's transcript, the evidence and the world's log; then
+      // #1752's measures per instruction (record/record.mjs).
       if (scenario.record !== false) {
         try {
           const { finishRunRecord } = await import('./record/record.mjs');
-          const rr = await finishRunRecord({ runDir, scenario, world: ctx.world ?? {}, seats: ctx.seats.map((s) => ({ id: infoOf(s).id, folder: s.folder, dir: s.dir, soulId: infoOf(s).soulId, commands: s.commands?.() ?? null })), log });
-          closed.record = { ok: true, seats: rr.index.seats.map((x) => ({ id: x.id, bundle: !!x.bundle, records: x.records })), episodes: rr.index.episodes.length };
+          const rr = await finishRunRecord({ runDir, scenario, world: ctx.world ?? {}, seats: ctx.seats.map((s) => ({ id: infoOf(s).id, dir: s.dir, soulId: infoOf(s).soulId, commands: s.commands?.() ?? null })), log });
+          closed.record = { ok: true, seats: rr.index.seats.map((x) => ({ id: x.id, bundle: !!x.bundle })), episodes: rr.index.episodes.length };
           process.stdout.write(rr.md);
         } catch (e) { closed.record = { ok: false, error: String(e.message).slice(0, 300) }; log('run record failed', e.message); }
       }

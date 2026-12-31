@@ -237,7 +237,7 @@ export function heldAt(held: readonly Held[] | undefined, t: number): string | n
   return prop;
 }
 
-/** Both pages' default people, in the same order (v2/web/src/crowd/bodies.ts BODIES; people-light.ts PEOPLE). */
+/** The default people, in the order of people-light.ts PEOPLE. */
 export const LOOKS = ['casual', 'punk', 'woman'] as const;
 /** The v2 page's id hash (crowd/bodies.ts: FNV-1a) and the old page's (people-light.ts hashId). */
 const fnv = (s: string) => { let h = 2166136261; for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 16777619); return h >>> 0; };

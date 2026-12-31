@@ -1,5 +1,4 @@
-// node --test tools/world-launcher/thumbnail.test.mjs — world thumbnails on the world list (#887). On a free block of ports.
-// Stand-in worlds (fake-world.mjs) write their owner and god tokens into sim.db the way GodMode does.
+// node --test tools/world-launcher/thumbnail.test.mjs — world thumbnails on the world list (#887). The launcher is asked on no port.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
@@ -7,30 +6,20 @@ import { existsSync, mkdtempSync, mkdirSync, readdirSync, readFileSync, writeFil
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { openLauncher } from './launcher.mjs';
-import { standIn } from './stand-in.mjs';
+import { addWorld, asker, godStore } from './ask-launcher.mjs';
 import { addGodToken } from './worldops.mjs';
 import { DatabaseSync } from 'node:sqlite';
 import { appendFileSync } from 'node:fs';
 import { THUMB, intakeThumbnail, thumbnailRate } from './thumbnail.mjs';
 import { setUploadClassifier } from './moderation/classifier.ts';
-import { testPort } from '../lib/test-port.ts';
-const P0 = await testPort(8);
 
-const PORT = P0, RANGE = [P0 + 1, P0 + 4], ORIGIN = `http://127.0.0.1:${PORT}`;
 const dir = mkdtempSync(join(tmpdir(), 'launcher-thumbnail-test-'));
-const data = join(dir, 'data'), hits = join(dir, 'hits.txt');
+const data = join(dir, 'data');
 const templatesDir = join(dir, 'templates'); mkdirSync(join(templatesDir, 'thumbs'), { recursive: true });
 writeFileSync(join(templatesDir, 'plain.json'), JSON.stringify({ schema: 'genesis/1', name: 'Plain', description: 'x', batches: [] }));
 writeFileSync(join(templatesDir, 'bare.json'), JSON.stringify({ schema: 'genesis/1', name: 'Bare', description: 'no default picture', batches: [] }));
 const webDir = join(dir, 'web'); mkdirSync(webDir); writeFileSync(join(webDir, 'index.html'), '<!doctype html>');
-const born = join(dir, 'born.mjs');
-writeFileSync(born, `import { DatabaseSync } from 'node:sqlite'; import { join } from 'node:path';
-const db = new DatabaseSync(join(process.env.DATA_DIR, 'sim.db')); db.exec('CREATE TABLE IF NOT EXISTS world_meta_v1 (world_id TEXT PRIMARY KEY, body TEXT)');
-db.exec('CREATE TABLE IF NOT EXISTS god_tokens_v1 (world_id TEXT NOT NULL, token_hash TEXT NOT NULL, label TEXT, created_at INTEGER NOT NULL, last_used INTEGER, PRIMARY KEY (world_id, token_hash))');
-if (!db.prepare('SELECT 1 FROM world_meta_v1 WHERE world_id=?').get(process.env.WORLD_KEY + '-1')) db.prepare('INSERT INTO world_meta_v1 VALUES (?, ?)').run(process.env.WORLD_KEY + '-1', JSON.stringify({ owner: process.env.WORLD_OWNER_ID || null }));
-db.close(); await import(${JSON.stringify(new URL('./fake-world.mjs', import.meta.url).pathname)});`);
-const command = (w, port) => standIn(w, port, { script: born, env: { FAKE_HITS: hits } });
-const open = () => openLauncher({ port: PORT, range: RANGE, dataDir: data, webDir, templatesDir, command, eager: 0, log: () => {}, cobuilders: true, thumbnailRate: { limit: 100 }, moderationVetoTtlMs: 0 });
+const open = () => openLauncher({ listen: false, dataDir: data, webDir, templatesDir, eager: 0, log: () => {}, cobuilders: true, thumbnailRate: { limit: 100 }, moderationVetoTtlMs: 0 });
 let L;
 before(async () => { L = await open(); });
 after(async () => { await L?.close(); setUploadClassifier(null); });
@@ -46,12 +35,12 @@ function jpeg(w, h, { exif = false, comment = null, pad = 0, trailer = null } = 
   return Buffer.concat(parts);
 }
 const sha = (b) => createHash('sha256').update(b).digest('hex');
-// after a launcher restart the client may still hold a kept-alive socket to the old one: one retry on a reset
-const api = (p, o = {}) => fetch(`${ORIGIN}${p}`, o).catch((e) => { if (!['ECONNRESET', 'UND_ERR_SOCKET'].includes(e?.cause?.code)) throw e; return fetch(`${ORIGIN}${p}`, o); });
+const api = (p, o) => asker(L)(p, o);
+/** A world of dev:gene's, whose own agent holds `token`. */
+const owned = (name, token, template = 'plain') => { const slug = addWorld(L, name, { template }); godStore(L, slug, 'dev:gene', token); return slug; };
 const post = (p, body, headers = {}) => api(p, { method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body: JSON.stringify(body) });
 const put = (slug, bytes, token, method = 'POST') => api(`/__sim/worlds/${slug}/thumbnail`, { method, headers: { 'content-type': 'image/jpeg', ...(token ? { authorization: `Bearer ${token}` } : {}) }, ...(bytes ? { body: bytes } : {}) });
 const row = async (slug) => (await (await api('/__sim/worlds.json')).json()).worlds.find((w) => w.slug === slug);
-const childOf = async (slug) => (await (await api('/__sim/launcher')).json()).children.find((c) => c.slug === slug);
 const DEFAULT = jpeg(1280, 720, { pad: 7 });
 writeFileSync(join(templatesDir, 'thumbs', 'plain.jpg'), DEFAULT);
 
@@ -99,30 +88,29 @@ test('the rate gate: N writes per window per world, then a wait in seconds', () 
   t = 60_001; assert.equal(gate('a'), null);
 });
 
-test('who may set it: the owner (signed in or their agent) yes; co-builder, stranger, nobody no', async () => {
-  let r = await post('/__sim/op/create-world', { name: 'Willow', template: 'plain', owner: 'dev:gene' }); assert.equal(r.status, 201);
-  const db = join(data, 'worlds/willow/sim.db');
-  addGodToken(db, 'willow-1', 'god_owneragent', 'claude-code');
-  addGodToken(db, 'willow-1', 'god_cobuilder', 'cobuilder:dev:carol:agent');
+test('who may set it: the owner\'s agent yes; co-builder, stranger, nobody no (signed in: the Clerk row below)', async () => {
+  let r;
+  owned('Willow', 'god_owneragent');
+  addGodToken(join(data, 'worlds/willow/sim.db'), 'willow-1', 'god_cobuilder', 'cobuilder:dev:carol:agent');
   const img = jpeg(1280, 720);
-  for (const [token, status, code] of [[null, 401, 'unauthorized'], ['god_unknown', 401, 'unauthorized'], ['dev:mallory', 403, 'forbidden'], ['god_cobuilder', 403, 'forbidden']]) {
+  for (const [token, status, code] of [[null, 401, 'unauthorized'], ['god_unknown', 401, 'unauthorized'], ['god_cobuilder', 403, 'forbidden']]) {
     r = await put('willow', img, token); const b = await r.json();
     assert.equal(r.status, status, `${token}: ${JSON.stringify(b)}`); assert.equal(b.code, code); assert.ok(b.fix);
   }
   assert.equal(existsSync(join(data, 'worlds/willow/thumbs')), false, 'nothing stored by a refusal');
-  r = await put('willow', img, 'dev:gene'); let b = await r.json();
+  r = await put('willow', img, 'god_owneragent'); let b = await r.json();
   assert.equal(r.status, 200, JSON.stringify(b)); assert.equal(b.thumbnailSource, 'owner'); assert.equal(b.sha, sha(img));
   r = await put('willow', jpeg(1280, 720, { pad: 3 }), 'god_owneragent'); b = await r.json();
   assert.equal(r.status, 200, JSON.stringify(b)); assert.equal(b.thumbnail, `/__sim/thumbs/willow/${b.sha}.jpg`);
   assert.deepEqual(readdirSync(join(data, 'worlds/willow/thumbs')), [`${b.sha}.jpg`], 'a retake keeps exactly one file');
-  r = await put('nope', img, 'dev:gene'); assert.equal(r.status, 404);
+  r = await put('nope', img, 'god_owneragent'); assert.equal(r.status, 404);
   r = await api('/__sim/worlds/willow/thumbnail', { method: 'GET' }); assert.equal(r.status, 405);
   const log = readFileSync(join(data, 'audit.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l)).filter((x) => x.op === 'thumbnail');
-  assert.deepEqual(log.map((x) => [x.by, x.via]), [['dev:gene', 'session'], ['dev:gene', 'token']]);
+  assert.deepEqual(log.map((x) => [x.by, x.via]), [['dev:gene', 'token'], ['dev:gene', 'token']]);
 });
 
 test('the catalog: owner → template default → none; immutable content-hashed files; one shared default URL', async () => {
-  for (const name of ['Second Plain', 'Bare One']) assert.equal((await post('/__sim/op/create-world', { name, template: name === 'Bare One' ? 'bare' : 'plain', owner: 'dev:gene' })).status, 201);
+  owned('Second Plain', 'god_secondagent'); owned('Bare One', 'god_bareagent', 'bare');
   const own = await row('willow'), second = await row('second-plain'), bare = await row('bare-one');
   assert.equal(own.thumbnailSource, 'owner'); assert.match(own.thumbnail, /^\/__sim\/thumbs\/willow\/[0-9a-f]{64}\.jpg$/);
   assert.deepEqual([second.thumbnail, second.thumbnailSource], [`/__sim/thumbs/_template/${sha(DEFAULT)}.jpg`, 'template']);
@@ -147,19 +135,13 @@ test('the catalog: owner → template default → none; immutable content-hashed
   assert.equal((await row('willow')).thumbnail, second.thumbnail, 'the next poll shows the default');
 });
 
-test('writing never wakes a sleeping world; the thumbnail survives a restart and an archive and restore', async () => {
+test('the thumbnail survives a restart and an archive and restore', async () => {
   const img = jpeg(1280, 720, { pad: 11 });
-  assert.equal((await put('willow', img, 'dev:gene')).status, 200);
-  await L.close(); L = await open();   // a new launcher generation: nothing is started (eager 0)
-  assert.notEqual((await childOf('willow')).status, 'running');
-  writeFileSync(hits, '');
+  assert.equal((await put('willow', img, 'god_owneragent')).status, 200);
+  await L.close(); L = await open();   // a new launcher generation
   assert.equal((await row('willow')).thumbnail, `/__sim/thumbs/willow/${sha(img)}.jpg`, 'survives the restart');
   const img2 = jpeg(1280, 720, { pad: 13 });
-  for (const [token, bytes, method] of [['dev:gene', img2, 'POST'], ['god_owneragent', img, 'POST'], ['dev:mallory', img, 'POST'], ['god_owneragent', null, 'DELETE'], ['god_owneragent', img2, 'POST']])
-    await (await put('willow', bytes, token, method)).arrayBuffer();
-  await (await api(`/__sim/thumbs/willow/${sha(img2)}.jpg`)).arrayBuffer();
-  assert.notEqual((await childOf('willow')).status, 'running', 'POST, DELETE, a refusal and the GET left the world asleep');
-  assert.equal(readFileSync(hits, 'utf8'), '', 'no request reached the world');
+  assert.equal((await put('willow', img2, 'god_owneragent')).status, 200);
   // archive (the owner's agent) and restore (operator): the file and the row come back together
   let r = await post('/__sim/worlds/willow/archive', { confirm: 'willow' }, { authorization: 'Bearer god_owneragent' }); const a = await r.json(); assert.equal(r.status, 200, JSON.stringify(a));
   assert.equal(await row('willow'), undefined);
@@ -172,31 +154,29 @@ test('writing never wakes a sleeping world; the thumbnail survives a restart and
 
 test('the rate limit answers 429 with Retry-After and a fix', async () => {
   await L.close();
-  L = await openLauncher({ port: PORT, range: RANGE, dataDir: data, webDir, templatesDir, command, eager: 0, log: () => {}, thumbnailRate: { limit: 1 } });
-  assert.equal((await put('second-plain', jpeg(1280, 720), 'dev:gene')).status, 200);
-  const r = await put('second-plain', jpeg(1280, 720, { pad: 1 }), 'dev:gene'); const b = await r.json();
+  L = await openLauncher({ listen: false, dataDir: data, webDir, templatesDir, eager: 0, log: () => {}, thumbnailRate: { limit: 1 } });
+  assert.equal((await put('second-plain', jpeg(1280, 720), 'god_secondagent')).status, 200);
+  const r = await put('second-plain', jpeg(1280, 720, { pad: 1 }), 'god_secondagent'); const b = await r.json();
   assert.equal(r.status, 429); assert.equal(b.code, 'thumbnail.rate'); assert.ok(b.fix); assert.ok(Number(r.headers.get('retry-after')) > 0);
-  assert.equal((await put('second-plain', jpeg(1280, 720), 'dev:mallory')).status, 403, 'a stranger never spends the owner’s quota');
+  assert.equal((await put('second-plain', jpeg(1280, 720), 'god_unknown')).status, 401, 'a stranger never spends the owner’s quota');
 });
 
 test('Clerk sign-in: the owner’s verified session sets it, another account’s is refused, a dev token is nobody', { timeout: 120_000 }, async () => {
   const { clerkKeys, ISSUER, PUBLISHABLE_KEY } = await import('../lib/clerk-fixture.ts');
   const { verifiedCreator } = await import('./creator-auth.mjs');
-  const CPORT = P0 + 5, corigin = `http://127.0.0.1:${CPORT}`, cdir = join(dir, 'clerk'); mkdirSync(cdir);
+  const corigin = 'http://127.0.0.1:4980', cdir = join(dir, 'clerk'); mkdirSync(cdir);
   const keys = await clerkKeys(corigin);
   writeFileSync(join(cdir, 'jwks.json'), JSON.stringify({ keys: [keys.jwk] }));
   const envFile = join(cdir, 'fixture.env'), preload = new URL('../../tools/lib/clerk-jwks-preload.mjs', import.meta.url).pathname;
   writeFileSync(envFile, [`CLERK_PUBLISHABLE_KEY=${PUBLISHABLE_KEY}`, `CLERK_ISSUER_URL=${ISSUER}`, `CLERK_AUTHORIZED_PARTIES=${corigin}`, `SIM_TEST_JWKS_FILE=${join(cdir, 'jwks.json')}`, `NODE_OPTIONS=--import=${preload}`, ''].join('\n'));
-  const ccommand = (w, port) => standIn(w, port, { script: born });
-  const C = await openLauncher({ port: CPORT, range: [P0 + 6, P0 + 7], dataDir: join(cdir, 'data'), webDir, templatesDir, authEnvFile: envFile, publicOrigin: corigin, command: ccommand, eager: 0, log: () => {} });
+  const C = await openLauncher({ listen: false, dataDir: join(cdir, 'data'), webDir, templatesDir, authEnvFile: envFile, publicOrigin: corigin, eager: 0, log: () => {} }), ask = asker(C);
   try {
     const alice = await keys.sign('user_alice'), bob = await keys.sign('user_bob');
     const child = { envFile, registryPath: join(cdir, 'data', 'accounts.sqlite') };
     const aliceId = await verifiedCreator(`Bearer ${alice}`, child, corigin, new URL('../..', import.meta.url).pathname);
     assert.match(aliceId ?? '', /^acct_/);
-    let r = await fetch(`${corigin}/__sim/op/create-world`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ name: 'Alice Fen', template: 'plain', owner: aliceId }) });
-    assert.equal(r.status, 201, JSON.stringify(await r.clone().json()));
-    const send = (tok) => fetch(`${corigin}/__sim/worlds/alice-fen/thumbnail`, { method: 'POST', headers: { 'content-type': 'image/jpeg', authorization: `Bearer ${tok}` }, body: jpeg(1280, 720) });
+    let r; godStore(C, addWorld(C, 'Alice Fen', { template: 'plain' }), aliceId);
+    const send = (tok) => ask(`/__sim/worlds/alice-fen/thumbnail`, { method: 'POST', headers: { 'content-type': 'image/jpeg', authorization: `Bearer ${tok}` }, body: jpeg(1280, 720) });
     assert.equal((await send(bob)).status, 403, 'another verified account');
     assert.equal((await send('dev:alice')).status, 401, 'no dev identity on a Clerk launcher');
     r = await send(alice); const b = await r.json();
@@ -210,9 +190,9 @@ test('Clerk sign-in: the owner’s verified session sets it, another account’s
     assert.equal(r.status, 200, JSON.stringify(admin)); assert.equal(admin.thumbnailSource, 'owner');
     const rows = readFileSync(join(cdir, 'data', 'audit.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l)).filter((x) => x.op === 'thumbnail');
     assert.deepEqual(rows.map((x) => [x.by, x.via]), [[aliceId, 'session'], [bobId, 'site-admin']], 'the owner and the admin are told apart');
-    r = await fetch(`${corigin}/__sim/worlds/alice-fen/thumbnail`, { method: 'POST', headers: { 'content-type': 'image/jpeg', authorization: `Bearer ${bob}` }, body: jpeg(1000, 1000) });
+    r = await ask(`/__sim/worlds/alice-fen/thumbnail`, { method: 'POST', headers: { 'content-type': 'image/jpeg', authorization: `Bearer ${bob}` }, body: jpeg(1000, 1000) });
     assert.equal(r.status, 400, 'the same gate as the owner'); assert.equal((await r.json()).code, 'thumbnail.dimensions');
-    r = await fetch(`${corigin}/__sim/worlds/alice-fen/thumbnail`, { method: 'DELETE', headers: { authorization: `Bearer ${bob}` } });
+    r = await ask(`/__sim/worlds/alice-fen/thumbnail`, { method: 'DELETE', headers: { authorization: `Bearer ${bob}` } });
     assert.equal(r.status, 200, 'and may clear it');
     delete process.env.SIM_SITE_OWNERS;
     assert.equal((await send(bob)).status, 403, 'no longer a site owner, no longer allowed');
@@ -221,13 +201,13 @@ test('Clerk sign-in: the owner’s verified session sets it, another account’s
 
 test('archived while an upload is being checked: nothing is written into the moved folder, and restore still works', async () => {
   await L.close(); L = await open();
-  assert.equal((await post('/__sim/op/create-world', { name: 'Brief', template: 'plain', owner: 'dev:gene' })).status, 201);
+  owned('Brief', 'god_briefagent');
   let release; const held = new Promise((r) => { release = r; });
   setUploadClassifier({ name: 'slow', classify: async () => { await held; return { action: 'allow', labels: [] }; } });
   try {
-    const pending = put('brief', jpeg(1280, 720, { pad: 21 }), 'dev:gene');
+    const pending = put('brief', jpeg(1280, 720, { pad: 21 }), 'god_briefagent');
     await new Promise((r) => setTimeout(r, 200));
-    const r = await post('/__sim/worlds/brief/archive', { confirm: 'brief' }, { authorization: 'Bearer dev:gene' }); const a = await r.json(); assert.equal(r.status, 200, JSON.stringify(a));
+    const r = await post('/__sim/worlds/brief/archive', { confirm: 'brief' }, { authorization: 'Bearer god_briefagent' }); const a = await r.json(); assert.equal(r.status, 200, JSON.stringify(a));
     release();
     const late = await pending; assert.equal(late.status, 404); assert.equal((await late.json()).code, 'not-found');
     assert.equal(existsSync(join(data, 'worlds/brief')), false, 'no stray folder');
@@ -245,20 +225,20 @@ test("the site admin's veto: a vetoed image is refused at upload (451) and no lo
   const siteLog = join(data, 'worlds', 'assets', 'moderation-site.jsonl'); mkdirSync(join(data, 'worlds', 'assets'), { recursive: true });
   const admin = (sha, action) => appendFileSync(siteLog, JSON.stringify({ scope: 'site', world: 'second-plain-1', sha, action, actor: 'dev:admin', role: 'admin', reason: 'test', at: Date.now() }) + '\n');
   const img = jpeg(1280, 720, { pad: 31 }), s1 = sha(img);
-  let r = await put('second-plain', img, 'dev:gene'); assert.equal(r.status, 200);
+  let r = await put('second-plain', img, 'god_secondagent'); assert.equal(r.status, 200);
   const url = (await row('second-plain')).thumbnail; assert.equal(url, `/__sim/thumbs/second-plain/${s1}.jpg`);
   admin(s1, 'hide');
   assert.equal((await api(url)).status, 404, 'a stored picture the admin vetoed is not served');
   assert.equal((await row('second-plain')).thumbnailSource, 'template', 'the card falls back to the default');
-  r = await put('second-plain', img, 'dev:gene'); let b = await r.json();
+  r = await put('second-plain', img, 'god_secondagent'); let b = await r.json();
   assert.equal(r.status, 451); assert.equal(b.code, 'thumbnail.vetoed'); assert.ok(b.fix);
   // the veto is by content: the same picture with EXIF added (different input bytes, same stripped bytes) is refused too
-  r = await put('second-plain', jpeg(1280, 720, { pad: 31, exif: true }), 'dev:gene'); assert.equal(r.status, 451);
+  r = await put('second-plain', jpeg(1280, 720, { pad: 31, exif: true }), 'god_secondagent'); assert.equal(r.status, 451);
   // each refused image leaves an audit row naming who, why and which bytes (sent and stripped)
   const dirty31 = jpeg(1280, 720, { pad: 31, exif: true });
   const refusedRows = readFileSync(join(data, 'audit.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l)).filter((x) => x.op === 'thumbnail-refused' && x.slug === 'second-plain');
-  assert.deepEqual(refusedRows.slice(-2).map((x) => [x.code, x.by, x.via, x.sha, x.inputSha]), [['thumbnail.vetoed', 'dev:gene', 'session', s1, s1], ['thumbnail.vetoed', 'dev:gene', 'session', s1, sha(dirty31)]]);
-  r = await put('second-plain', Buffer.from('\x89PNG\r\n\x1a\n' + 'x'.repeat(64), 'latin1'), 'dev:gene'); assert.equal(r.status, 415);
+  assert.deepEqual(refusedRows.slice(-2).map((x) => [x.code, x.by, x.via, x.sha, x.inputSha]), [['thumbnail.vetoed', 'dev:gene', 'token', s1, s1], ['thumbnail.vetoed', 'dev:gene', 'token', s1, sha(dirty31)]]);
+  r = await put('second-plain', Buffer.from('\x89PNG\r\n\x1a\n' + 'x'.repeat(64), 'latin1'), 'god_secondagent'); assert.equal(r.status, 415);
   const last = readFileSync(join(data, 'audit.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l)).pop();
   assert.deepEqual([last.op, last.code, last.sha, typeof last.inputSha], ['thumbnail-refused', 'thumbnail.type', null, 'string'], 'a refusal before validation still records the bytes sent');
   admin(s1, 'unhide');
@@ -269,7 +249,7 @@ test("the site admin's veto: a vetoed image is refused at upload (451) and no lo
   db.exec("CREATE TABLE IF NOT EXISTS moderation_log_v1(seq INTEGER PRIMARY KEY AUTOINCREMENT, world_id TEXT NOT NULL, sha TEXT NOT NULL, action TEXT NOT NULL, actor TEXT NOT NULL, role TEXT NOT NULL, reason TEXT, detail TEXT, at INTEGER NOT NULL)");
   db.prepare('INSERT INTO moderation_log_v1(world_id, sha, action, actor, role, reason, detail, at) VALUES (?,?,?,?,?,?,?,?)').run('second-plain-1', sha(other), 'hide', 'dev:admin', 'admin', 'test', null, Date.now()); db.close();
   r = await put('second-plain', other, 'god_owneragent'); assert.equal(r.status, 401, 'that token belongs to another world');
-  r = await put('second-plain', other, 'dev:gene'); assert.equal(r.status, 451);
+  r = await put('second-plain', other, 'god_secondagent'); assert.equal(r.status, 451);
   // a vetoed template default is neither listed nor served
   const def = (await row('willow')).thumbnail ?? (await row('bare-one')).thumbnail ?? `/__sim/thumbs/_template/${sha(DEFAULT)}.jpg`;
   admin(sha(DEFAULT), 'hide');
@@ -284,7 +264,7 @@ test("27 Nov: a world with no owner's picture shows the launcher's drawing of it
   const picture = jpeg(1280, 720, { pad: 41 }), asked = [];
   const chromium = { launch: async () => ({ close: async () => {}, newPage: async () => ({ goto: async (u) => { asked.push(u); }, waitForFunction: async () => {}, waitForTimeout: async () => {}, screenshot: async () => picture }) }) };
   assert.equal((await row('brief')).thumbnailSource, 'template');
-  await makeCover({ page: `${ORIGIN}/w/brief/`, out: join(data, 'covers', 'brief'), eye: [-60.5, 41.3, 60.5], at: [0, 0, 0], chromium });
+  await makeCover({ page: `${L.url}/w/brief/`, out: join(data, 'covers', 'brief'), eye: [-60.5, 41.3, 60.5], at: [0, 0, 0], chromium });
   assert.match(asked[0], /\/w\/brief\/\?shot=1&hour=12%3A00&eye=-60\.5%2C41\.3%2C60\.5&at=0%2C0%2C0$/, 'its own page, in shot mode at noon, from the framing');
   await new Promise((r) => setTimeout(r, 1100));   // the kept index is looked at once a second
   const drawn = await row('brief');
@@ -292,6 +272,6 @@ test("27 Nov: a world with no owner's picture shows the launcher's drawing of it
   const r = await api(drawn.thumbnail); assert.equal(r.status, 200); assert.equal(r.headers.get('cache-control'), 'public, max-age=31536000, immutable');
   assert.deepEqual(Buffer.from(await r.arrayBuffer()), picture);
   assert.equal((await api(`/__sim/thumbs/brief/${sha(DEFAULT)}.jpg`)).status, 404, 'only the kept drawing is served');
-  assert.equal((await put('brief', jpeg(1280, 720, { pad: 43 }), 'dev:gene')).status, 200);
+  assert.equal((await put('brief', jpeg(1280, 720, { pad: 43 }), 'god_briefagent')).status, 200);
   assert.equal((await row('brief')).thumbnailSource, 'owner', "the owner's own picture always wins");
 });

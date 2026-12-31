@@ -22,7 +22,7 @@ import { GROUND_PALETTES } from '@souls/ground';
 import { madeOf, placeRows, withAreas } from '../gen-mesh/own-ground.ts';
 import { setWeatherRule } from './weather-rule.ts';
 
-/** The reader's node record, the fields read here (v2/web/src/source/source.ts NodeRec). */
+/** The reader's node record, the fields read here (source/source.ts NodeRec). */
 type NodeLike = { id: string; kind: string; parent: string | null; scale?: number; origin?: string; sky?: Record<number, unknown>; fields?: Record<number, unknown>;
   tint?: [string, number][]; weathered?: number[]; slot?: number | null; pos?: [number, number, number]; rot?: [number, number, number, number]; soul?: string | null; slots?: number[][];
   texts?: Record<number, string | null>; groundPalette?: string; tiles?: unknown; far?: unknown; gone?: true;
@@ -56,7 +56,7 @@ export function setKindFields(t: Record<string, KindFields>): void { TABLE = t; 
 export const kindFieldsNow = (): object => TABLE;
 /** import-eden's field 27: the entry a thing borrows (a Mars chair is an `eden:chair`). */
 const F_ENTRY = 27;
-/** E6's weather fields (v2/web/src/sky/record.ts F): the kind, cloud, rain and wind 0 to 100, the next change (µs). */
+/** E6's weather fields (source/sky-record.ts F): the kind, cloud, rain and wind 0 to 100, the next change (µs). */
 const F_WEATHER = 75, F_CLOUD = 76, F_RAIN = 77, F_WIND = 78, F_WEATHER_NEXT = 79, F_DAY = 60, F_LIGHT = 70;
 /** A world's own colours (#11569, atmosphere/mood.ts), and the fog of a creator's weather: `[0 to 100, that weather's end]`. */
 const F_MOOD = 176, F_FOG = 178;

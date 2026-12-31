@@ -70,11 +70,9 @@ export async function cmdDirect(a, hooks = null, { log = (...x) => console.error
   const mods = hooks?.modules ?? (await import('../../arena/new-engine/director.mjs')).newEngineModules({ log });
   // A module given as null (a lifecycle whose observer check failed sets browser: null) stays off; undefined loads it.
   const pick = async (k, p) => (mods[k] !== undefined ? mods[k] : import(p));
-  const provision = await pick('provision', '../../arena/provision.mjs');
-  const seatMod = await pick('seat', '../../arena/seat.mjs');
-  // the owner's messages: the engine module's own (the new engine's mailbox; the old card API went with #7806)
-  const owner = mods.owner;
-  if (!owner) throw new Error('swarm: the engine module gives no owner');
+  // the world, its seats and the owner's messages (the mailbox) are the engine module's own
+  const { provision, seat: seatMod, owner } = mods;
+  for (const [k, v] of Object.entries({ provision, seat: seatMod, owner })) if (!v) throw new Error(`swarm: the engine module gives no ${k}`);
   // the evidence packs' samples come from the engine's own truth (the new engine's swarmTruth; none when it gives none)
   const truthMod = mods.truth ?? null;
   const evidence = await pick('evidence', '../../observer/evidence.mjs');

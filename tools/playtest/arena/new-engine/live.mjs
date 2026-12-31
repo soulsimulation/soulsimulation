@@ -4,27 +4,22 @@
 // login keychain or the tester's long-lived token; this is for measuring the models only, everything else stays fake.
 //
 //   battery seat  `liveSeat`: the Soul is paired as arena/new-engine/seat.mjs pairs one, and the agent's folder gets
-//                 `eden.mjs` (a wrapper that runs the new client's thin command for this home and logs each command
+//                 `soul.mjs` (a wrapper that runs the new client's thin command for this home and logs each command
 //                 and its answer to the seat's `commands.jsonl`, as seat.mjs's own `cli` does) and `skill.md` (the
-//                 served skill, v2/client/skill/SKILL.md). Each owner message is one turn: the kickoff, then the
-//                 message as `listen --follow` prints it.
+//                 served skill, `seatClient().skill`). Each owner message is one turn: the kickoff, then the
+//                 message as `next` prints it.
 //   world intents `intentsOf(commands)`: each command that asks the world for something (an act, words, a touch, a
 //                 calendar write) and how it ended: done, sent, or refused with its cause.
 import { appendFileSync, copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
-import { dirname, join, resolve } from 'node:path';
+import { join } from 'node:path';
 import { turn as claudeTurn } from '../adapters/claude-headless.mjs';
 import { turnReservation } from '../world-budget.mjs';
 import { pairSeat, seatClient, REPLICA_PKG, lastJson } from './seat.mjs';
-import { REPO_ROOT } from '../../../lib/paths.mjs';
 
-/** soul's own checkout when the seat runs its client (`SOUL_CLIENT_SRC=<soul>/src`, souls#7212): its skill, and its
- *  command's name, `soul.mjs`; else the copy in v2/client, whose skill names `eden.mjs`. `SOUL_CLIENT_FILE` names a built
- *  client (soul's `served/build.mjs` soul.mjs) for the seat's command instead of the source's thin command. */
-const SOUL_ROOT = process.env.SOUL_CLIENT_SRC ? dirname(resolve(process.env.SOUL_CLIENT_SRC)) : null;
-export const SKILL = SOUL_ROOT && existsSync(join(SOUL_ROOT, 'skill/SKILL.md')) ? join(SOUL_ROOT, 'skill/SKILL.md') : join(REPO_ROOT, 'v2/client/skill/SKILL.md');
-/** The seat's command: the file in its folder the skill names (`soul.mjs` for soul's skill, `eden.mjs` for the copy's). */
-export const COMMAND = SKILL.startsWith(join(REPO_ROOT, 'v2/client')) ? 'eden.mjs' : 'soul.mjs';
+/** The seat's command: the file in its folder the client's skill names. `SOUL_CLIENT_FILE` names a built client (soul's
+ *  `served/build.mjs` soul.mjs) for it instead of the source's thin command. */
+export const COMMAND = 'soul.mjs';
 /** The agent's shell verbs: the client, `node` and `cd` (what an owner approves on the first prompt), and plain reads
  *  and writes in its own folder (claude-headless DEFAULT_ALLOWED, trimmed). */
 export const LIVE_ALLOWED = [`Bash(node ${COMMAND}:*)`, 'Bash(node:*)', 'Bash(cd:*)', 'Bash(curl:*)', 'Bash(ls:*)', 'Bash(cat:*)', 'Bash(pwd:*)', 'Bash(head:*)', 'Bash(tail:*)',
@@ -37,7 +32,7 @@ export function useSeatLogin(env = process.env) {
   return null;
 }
 
-/** `eden.mjs` for a seat folder: the new client's thin command for this home, each call logged as seat.mjs logs one. */
+/** `soul.mjs` for a seat folder: the new client's thin command for this home, each call logged as seat.mjs logs one. */
 export const wrapperSource = ({ cli, pkg = REPLICA_PKG, log }) => `#!/usr/bin/env node
 // The Soul client for this folder (a playtest seat): runs the new client's command and passes its answer through.
 import { spawnSync } from 'node:child_process';
@@ -52,10 +47,10 @@ appendFileSync(${JSON.stringify(log)}, JSON.stringify({ at: t, ms: Date.now() - 
 process.exit(r.status ?? 1);
 `;
 
-/** The kickoff, as the old live eval gives it (eval/episode.mjs kickoffText), in the new client's words. */
-export const kickoffText = (name) => `Your Soul ${name} lives in this folder; it is already set up and joined. Your guide is skill.md in this folder: read it.${COMMAND === 'soul.mjs' ? ' Your client is `node soul.mjs` in this folder: use that where the guide says `~/.souls/soul.mjs`.' : ''}`;
-/** An owner's message as `listen --follow` prints it, handed over as a finished background task's output. */
-export const messageText = (m) => `[background task] node ${COMMAND} ${COMMAND === 'soul.mjs' ? 'next' : 'listen --follow'} printed:\n${JSON.stringify({ kind: 'owner-message', id: m.id, text: m.text })}`;
+/** The kickoff: what a live seat is told first. */
+export const kickoffText = (name) => `Your Soul ${name} lives in this folder; it is already set up and joined. Your guide is skill.md in this folder: read it. Your client is \`node ${COMMAND}\` in this folder: use that where the guide says \`~/.souls/${COMMAND}\`.`;
+/** An owner's message as `next` prints it, handed over as a finished background task's output. */
+export const messageText = (m) => `[background task] node ${COMMAND} next printed:\n${JSON.stringify({ kind: 'owner-message', id: m.id, text: m.text })}`;
 
 /** The commands that write: to the world (an act, words, a touch, a give, a join, a plan, a calendar entry) or to the
  *  owner (`ack`). */
@@ -88,8 +83,8 @@ export function outcomeOf(answer) {
 /** [{at, words, end, cause}] for a command log's world intents. */
 export const intentsOf = (commands) => commands.filter((c) => isIntent(c.words ?? [])).map((c) => ({ at: c.at, words: c.words, ...outcomeOf(c.answer) }));
 
-/** A command log from a turn's stream (the served client, run by the agent itself): each `node eden.mjs …` Bash call and
- *  the last JSON line of its output. Compound lines count each `node eden.mjs` part only when it is the whole call. */
+/** A command log from a turn's stream (the served client, run by the agent itself): each `node soul.mjs …` Bash call and
+ *  the last JSON line of its output. Compound lines count each `node soul.mjs` part only when it is the whole call. */
 export function commandsFromStream(toolCalls) {
   const out = [];
   for (const c of toolCalls) {
@@ -175,7 +170,7 @@ export async function liveSeat({ world, dir, label = 'wren', name = 'Wren', mode
       const j = await v2.join();
       const folder = v2.folder;
       writeFileSync(join(folder, COMMAND), wrapperSource({ cli: process.env.SOUL_CLIENT_FILE ?? (await seatClient()).cli, log: self.commands() }));
-      copyFileSync(SKILL, join(folder, 'skill.md'));
+      copyFileSync((await seatClient()).skill, join(folder, 'skill.md'));
       self.folder = folder;
       note({ onboard: true, soul: v2.soul, body: j.body });
       return { ok: !!j.body, soulId: v2.soul, soulName: name, body: j.body };

@@ -1,7 +1,7 @@
 # Local steering before re-planning (historical design)
 
 This unimplemented proposal covers the former Mars world engine, at `ade455516`. Task #2537 was lane N of the
-scaling tranche #2504. The retained Mars walker is `mars/viewer/engine/locomotion/walk.ts`. For the live engine,
+scaling tranche #2504. The Mars walker, `mars/viewer/engine/locomotion/walk.ts`, is deleted since. For the live engine,
 see [space and movement](../../v2/docs/tranche/N-space-and-movement.md).
 
 ## Where the cost is

@@ -13,7 +13,7 @@
 //   --profile-client  one Soul's background process is profiled for 30 s in the window's second half (client.cpuprofile)
 //   --work            worlds and homes, removed after each arm (default /dev/shm on Linux, else the temp folder)
 //
-// V2_BIN, V2_REPLICA_PKG and V2_WEB name prebuilt parts as run.sh reads them. A world is loopback only and is new for each
+// V2_BIN and V2_REPLICA_PKG name prebuilt parts as run.sh reads them. A world is loopback only and is new for each
 // arm. Never point this at a served world: it has no way to.
 import { execFileSync, spawn } from 'node:child_process';
 import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';

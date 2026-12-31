@@ -1,5 +1,5 @@
 // Forsake world on a world the new engine runs (#5006 rows 16 and 38). There the directory keeps who the world's creator
-// is, so God Mode's Forsake asks the directory, as the held v2 creator panel did (v2/web/src/worlds/handoff.ts, archive.ts),
+// is, so God Mode's Forsake asks the directory, as the held v2 creator panel did,
 // over routes it already serves (directoryd worlds/list/http.rs `handoff`, `archive`):
 //   POST <directory>/v1/worlds/handoff/offer  {world}          → {code, expires}: a one-use link, 7 days; a new one replaces it
 //   POST <directory>/v1/worlds/handoff/cancel {world}          → {cancelled}

@@ -54,7 +54,7 @@ const ready = (co, e, ...args) => spawnSync(process.execPath, [READY, '--checkou
 const never = () => { throw new Error('nothing may be built'); };
 
 before(async () => {
-  for (const k of ['SOULS_ENGINE_BUILDS', 'CARGO_TARGET_DIR', 'CARGO_BUILD_BUILD_DIR', 'CI', 'CADDY', 'V2_BIN', 'V2_REPLICA_PKG', 'V2_WEB']) delete process.env[k];
+  for (const k of ['SOULS_ENGINE_BUILDS', 'CARGO_TARGET_DIR', 'CARGO_BUILD_BUILD_DIR', 'CI', 'CADDY', 'V2_BIN', 'V2_REPLICA_PKG']) delete process.env[k];
   mkdirSync(www);
   // a process of its own: what is tested waits for git, which waits for this
   server = spawn(process.execPath, ['-e', `const { appendFileSync, readFileSync } = require('node:fs');

@@ -255,8 +255,3 @@ export function loadPosture(d: Dims, ts: Target[], reach: number): Posture {
  *  pulled down faster than they would fall. */
 export const downTime = (depth: number) => Math.max(0.3, Math.sqrt(6 * Math.max(0, depth) / 9.81));
 
-/** Move `cur` toward `goal` at most `rate` × full range per call (drop in m, bend in rad, kneel 0–1). */
-export function approach(cur: Posture, goal: Posture, k: number): Posture {
-  const step = (a: number, b: number, max: number) => a + Math.max(-max, Math.min(max, b - a));
-  return { drop: step(cur.drop, goal.drop, 0.55 * k), bend: step(cur.bend, goal.bend, 1.6 * k), rise: step(cur.rise, goal.rise, RISE_MAX * k), kneel: step(cur.kneel, goal.kneel, k) };
-}

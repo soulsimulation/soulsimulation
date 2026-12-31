@@ -1071,7 +1071,7 @@ back row" resolve (Engine v2 E2, #2709). A middle place names no end. Cases are 
 `tags`, in whole millimetres (a polygon's points too), with an angle in whole millidegrees and a part's `scale` and
 `glow` in permille. The format has no floating-point number and `look.mjs` converts to metres and fractions only when it
 draws; a text, list or schedule field changes no part, so it is not drawn. Each of `shapes` is one part of the shape
-language the god skill draws with ([its table](../../tools/god-skill/SKILL.md), there in metres): `kind` (`box`, `rbox`,
+language creators draw with (there in metres): `kind` (`box`, `rbox`,
 `wedge`, `cyl`, `cone`, `capsule`, `sphere`, `ring`, `torus`, `arch`, `lathe`, `extrude`, `loft`, `sweep`), `at`
 `[x, y, z]` (every part has one; y is up), and the kind's own keys: `size` `[x, y, z]` (a box), `r` and `h` (a
 cylinder, axis up, centred; `r2` its top), `profile` `[[radius, y], …]` (a lathe, revolved about +y from `at`),

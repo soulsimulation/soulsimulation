@@ -2,14 +2,16 @@
 // Drive the changed journey with real input at real speed; do not add sleeps to pad the clip.
 import { spawn } from 'node:child_process';
 import { resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
 
 // A take of an owner's card needs an agent listening from before the page opens to after the take ends. Without one the
 // Soul reads as disconnected, the card shows the Reconnect box with the local URL and the Soul's id, and the recorder
 // fails the take. SOUL_DIR is the Soul's CLI folder. `listen` ends when the owner writes, so it is started again.
 // This runs when the recorder loads the module, before the page opens. Leave SOUL_DIR unset when no owner's card is shown.
-const { SOUL_DIR, EDEN = 'tools/world-launcher/soul/eden.mjs' } = process.env;
+const { SOUL_DIR, EDEN } = process.env;
 if (SOUL_DIR) {
-  const eden = resolve(EDEN);
+  // EDEN: another client's file; without it the client the worlds serve (run the recorder from the checkout's root)
+  const eden = EDEN ? resolve(EDEN) : (await (await import(pathToFileURL(resolve('tools/lib/pinned-client.mjs')).href)).pinnedClient()).cli;
   let held = null, ended = false;
   const hold = () => {
     if (ended) return;

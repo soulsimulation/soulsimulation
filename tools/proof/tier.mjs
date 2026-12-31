@@ -12,7 +12,7 @@ import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { scopeFor } from '../test-harness/release-gate.mjs';
+import { scopeFor } from '../../.github/scripts/path-map.mjs';
 
 const ROOT = fileURLToPath(new URL('../../', import.meta.url));
 export const POLICY_PATH = resolve(ROOT, 'docs/process/PROOF-POLICY.yml');

@@ -6,11 +6,10 @@ import { provingGround } from '../scenes/proving-ground.ts';
 import type { Obstacle } from '../spatial/types.ts';
 import { hashOf } from '../core/hash.ts';
 import { CameraWorld } from '../camera/geom.ts';
-import { placement, sweepCrossing, temporal, type TrackSample } from '../camera/quality.ts';
-import { evaluateShot, type Sampler, type ShotSpec } from '../camera/shots.ts';
-import { LiveSolver } from '../camera/solve.ts';
+import { placement, sweepCrossing } from '../camera/quality.ts';
+import type { Sampler, ShotSpec } from '../camera/shots.ts';
 import { planCameraTrack, type CameraPlan } from '../camera/plan.ts';
-import { sampleTrack, toCameraTrack, trackData } from '../camera/track.ts';
+import { CAMERA_TRACK_SCHEMA, sampleTrack, trackData } from '../camera/track.ts';
 import { walker } from '../camera/samplers.ts';
 import { dsin } from '../core/math.ts';
 
@@ -73,10 +72,6 @@ test('camera readability: subject walking behind U walls is reported; planner cu
   assert.ok(tLeave > 0 && tLeave < tOcc, `left desired at ${tLeave}, occlusion starts ${tOcc}`);
   assert.ok(r.temporal.cutsPer2s <= 1 && r.temporal.oscillations.length === 0);
   console.log(`  U occlusion: desired unreadable from t=${tOcc}s; plan left 'desired' at t=${tLeave}s → ${r.corrections.map((c) => c.key).join(',')}; min readability ${r.minReadability.toFixed(2)}`);
-  // the live (no-future) solver also finds a readable alternate at an occluded instant
-  const t = 12;
-  const live = new LiveSolver(world).step(t, evaluateShot(followWest, occlusionSampler, t), occlusionSampler(t), ['p2']);
-  assert.ok(live.chosen.valid && live.chosen.read.score >= 0.6, `${live.chosen.key} ${live.chosen.read.score}`);
 });
 
 const pane: Obstacle = { id: 'plexi', obb: { c: [0, -5], half: [2, 0.02], yaw: 0 }, y0: 0, y1: 2.4, kind: 'glass', label: 'plexiglass pane' };
@@ -101,28 +96,11 @@ const sway: Sampler = (t) => ({ p1: { p: [0.5 * dsin(Math.PI * t), 0, 0], yaw: 0
 const blocked: ShotSpec = { kind: 'fixed', position: [0, 1.6, -8], target: [0, 1, 0], subjects: ['p1'] };
 const symmetric = { variants: ['az+15', 'az-15'], minSize: 0.26 };
 
-function runLive(world: CameraWorld, opts: ConstructorParameters<typeof LiveSolver>[1]) {
-  const solver = new LiveSolver(world, opts);
-  const out: TrackSample[] = [];
-  for (let i = 0; i <= 100; i++) {
-    const t = i / 10;
-    const st = solver.step(t, evaluateShot(blocked, sway, t), sway(t), ['p1']);
-    out.push({ t, ...st.chosen.pose, key: st.chosen.key, cut: i > 0 && st.switched });
-  }
-  return temporal(out);
-}
-
 test('camera temporal: hysteresis prevents oscillation between two equal alternatives over 10 s', () => {
   const world = new CameraWorld(provingGround({ extra: [pillar] }));
-  const naive = runLive(world, { ...symmetric, hysteresis: 0, minHold: 0 });
-  assert.ok(naive.oscillations.length >= 3, `control: greedy selector flips (${naive.keySwitches} switches)`);
-  const held = runLive(world, symmetric);
-  assert.equal(held.oscillations.length, 0);
-  assert.ok(held.keySwitches <= 1, `switches ${held.keySwitches}`);
   const plan = planCameraTrack(blocked, sway, world, { duration: 10, ...symmetric });
   assert.equal(plan.report.temporal.oscillations.length, 0);
   assert.ok(plan.report.cuts.length <= 1);
-  console.log(`  hysteresis: greedy ${naive.keySwitches} switches / ${naive.oscillations.length} oscillations; live+hysteresis ${held.keySwitches}; planner ${plan.report.cuts.length} cut(s)`);
 });
 
 test('camera determinism + CameraTrack payload round trip', () => {
@@ -130,7 +108,7 @@ test('camera determinism + CameraTrack payload round trip', () => {
   const a = planCameraTrack(followWest, occlusionSampler, scene, { duration: 14 });
   const b = planCameraTrack(followWest, occlusionSampler, new CameraWorld(scene), { duration: 14 });
   assert.equal(hashOf(a), hashOf(b));
-  const track = toCameraTrack('cam-1', 'take-1', a);
+  const track = { id: 'cam-1', takeId: 'take-1', kind: 'planned', data: { schema: CAMERA_TRACK_SCHEMA, ...a } };
   const data = trackData(JSON.parse(JSON.stringify(track)));
   for (const s of data.samples.filter((_, i) => i % 17 === 0)) assert.deepEqual(sampleTrack(data, s.t).position, s.position);
   assert.throws(() => trackData({ ...track, data: {} }), /not mars-camera-track\/1/);

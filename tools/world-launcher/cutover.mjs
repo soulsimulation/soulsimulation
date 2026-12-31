@@ -237,7 +237,7 @@ const SERVED = new Map(Object.entries(STATIC).filter(([name]) => name !== 'confi
 const unavailable = () => Object.assign(Error('cutover.activation-unavailable'), { code: 'cutover.activation-unavailable' });
 export const bindingId = ({ oldWorldId, canonicalSlug, routesFile, clientDir }) => createHash('sha256').update(JSON.stringify([oldWorldId, canonicalSlug, routesFile, clientDir])).digest('hex');
 
-// B3-1: the body catalogue's files a routed page may read from the binding's `bodiesDir` (v2/web/body-assets.ts's names)
+// B3-1: the body catalogue's files a routed page may read from the binding's `bodiesDir` (v2/tools/import-body/body-assets.ts's names)
 const BODY_FILE = /^(?:[a-z][a-z0-9_]*\.(?:json|diag)|[a-z0-9-]+\.mesh\.glb|clips-[a-z0-9-]+\.glb|models\/[a-f0-9]{64}\.(?:glb|json|mesh)|decoder\/draco_[a-z_]+\.(?:js|wasm))$/;
 const bodyType = (name) => ({ json: 'application/json', glb: 'model/gltf-binary', wasm: 'application/wasm', js: 'text/javascript; charset=utf-8' })[name.split('.').pop()] ?? 'application/octet-stream';
 
@@ -440,7 +440,7 @@ function oneFence(binding, edge = { seen: () => false, appSet: () => null, table
       || (binding.v2StreamOrigin !== undefined && binding.v2StreamOrigin !== false && !httpsOrigin(binding.v2StreamOrigin))
       || (binding.firstLoadOrigin !== undefined && !httpsOrigin(binding.firstLoadOrigin))) throw Error('cutover.binding-invalid');
   // v2Bodies: the same-origin directory serving the v2 body catalogue (bodies.json and its models), as the operator places it.
-  // bodiesDir (B3-1): a built body-assets folder (V2_BODY_ASSETS) this launcher serves at the world's `v2/bodies/` while
+  // bodiesDir (B3-1): a built body-assets folder this launcher serves at the world's `v2/bodies/` while
   // routed; v2Bodies then defaults to that path.
   const { oldWorldId, canonicalSlug, routesFile, clientDir, staticDir, bodiesDir } = binding;
   const v2Bodies = binding.v2Bodies ?? (bodiesDir ? `/w/${canonicalSlug}/v2/bodies/` : null);

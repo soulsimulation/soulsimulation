@@ -13,7 +13,7 @@ test('each kind\'s legs cover its test files exactly once, one CI job per leg', 
     assert.deepEqual(flat.sort(), all, `${kind}: every file in a leg`);
     assert.deepEqual(JOBS.filter(j => j.kind === kind).map(j => j.shard), Array.from({ length: legs }, (_, i) => i), kind);
   }
-  assert.ok(legTestFiles('launcher').includes('tools/world-launcher/soul/card-search.test.mjs'), 'the soul/ files too');
+  assert.ok(legTestFiles('launcher').includes('tools/world-launcher/deploy/caddy/poster.test.mjs'), 'the folders below too');
   assert.throws(() => legFiles('launcher', TEST_LEGS.launcher.legs), /Invalid launcher leg/);
 });
 

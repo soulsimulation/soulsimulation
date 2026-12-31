@@ -1,4 +1,3 @@
-// X1 (0.134): copied from v2/web/src/kinds/timed.test.ts, so the old page's stream reader needs nothing from v2/web.
 // The page's timed values against SA-F5a's shared cases (packages/form-rules/cases/timed), read as data (#3871).
 import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';

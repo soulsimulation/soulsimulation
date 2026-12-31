@@ -43,7 +43,6 @@ flags (`--scenario`, `--cast`, `--port`, `--duration`, `--name`).
 | `observer` | `{check: true, required: false, cameras: null, timeoutMs: 60000, mode: "cameras", record: null, recordSize: "compact", recordStart: "arrival", freeComposition: null}` | `mode`: `cameras` (browser cameras, the default), `passive` (world-truth evidence packs, no browser) or `off`. Bounded observer check (import plus one browser launch and close) in `cameras` mode; failure is recorded and cameras are disabled; `required: true` fails the start instead. `cameras`: `wide` and/or `free` beside the per-seat follow cameras. `record`: `true` or camera names (`wide`, `free`, `follow` for every seat, or a seat id). `recordSize`: `compact`, `viewport` or `{width, height}` (needs `record`). `recordStart`: `arrival` or `load`. See Recording. |
 | `limits` | `{maxWallSec: 1800, maxControllers: 4, cleanupWaitMs: 15000}` | Hard wall limit for the whole run, controller count, per-resource release wait. |
 | `controllers.allowLiveModels` | `false` | A scenario whose seats, persona director or model review need claude/codex is refused unless this is `true`. Set it only with explicit authorization for live models. |
-| `diagnostics` | none (off) | `{trace: true | [seat ids]}`: passive soul-trace capture for those seats (see Diagnostics). |
 | `evaluation` | none | `{questions: [file]}`: question scorers predeclared before the run (see Evaluation); each is hashed into the effective spec. |
 | `retention` | `{worldData: "keep", controllerState: "keep"}` | `delete` applies only after a completed run with clean cleanup. Failed and cancelled runs keep everything. |
 
@@ -80,14 +79,10 @@ follows results instead of a fixed clock (#888: the hamlet trio's "Say hello" fo
 ends when the last request closes). The scripted director has no pause or resume: an
 entry with `command` is refused at validation; end a run by cancelling it.
 
-`scripted-owner` (`arena/adapters/scripted-owner.mjs`) is a model-free seat adapter: it plays a Soul only through the
-world's served `eden.mjs` in the seat folder. Onboarding fetches the CLI from the world and runs `register`, `create` and
-`status`; owner cards reach it through the harness wake loop's `listen`; it answers each with `ack`, the matching rule's
-`eden.mjs` steps and `result done|failed` from those steps' real outcome. A `--wait` step counts as done only when its
-receipt completed or the world shows that receipt's activity under way; output without a readable receipt (CLI 2.8.0
-and earlier drop it from the brief form past 600 characters) is a failure, never a claimed success. When an owner card
-ends the wait while the receipt is still open, the step keeps checking that receipt (`receipt <id>` every 2 s; a `wait`
-returns at once while the card is unacknowledged) for the rest of its window (at most 60 s, as the CLI applies `--wait`) and is judged on that; the card is handled next turn. Rules are matched in order by a
+`scripted-owner` is a model-free seat (`arena/new-engine/director.mjs`; its script's rules: `arena/adapters/scripted-owner.mjs`):
+it plays a Soul only through the client the world serves. It is paired as an owner's agent is; an owner's message reaches
+it through that client, and it answers each with `ack`, the matching rule's steps, and done or failed from those
+steps' real outcome. Rules are matched in order by a
 case-insensitive regular expression on the card text; `close: "open"` leaves a request open while its activity
 continues, and `supersede` closes requests still open as failed when a later rule fires (an owner redirection).
 A refused or failed step stops its rule and fails the request, unless the step ends with `{"onRefused": "continue"}`
@@ -98,12 +93,8 @@ output, a refusal's included, reading own properties only, so a script can act o
 cannot bind is refused with no list of others (#1948), so a script recovers as an agent does, by `find` on its words
 (`hamlet-recover`): `[["act", "walk:cottage-knoll", {"onRefused": "continue"}], ["find", "Cottage Knoll"],
 ["act", "{{prev.found[0].act}}", "--wait", "60"]]`.
-The transcript shows the resolved command. A placeholder that does not resolve fails its step without running it, and
-that skipped step leaves no JSON for the step after it. It has
-no provider and no cost, and its transcript renders like a model seat's. Each CLI output is kept whole in the
-transcript up to 1 MiB; past that the tool result ends with a `[scripted-owner: output truncated: …]` line and carries
-`truncated: true`, which the scorer's `seatActs` passes on. Live casts stay on `playtest.mjs direct` and
-the souls-director skill.
+A placeholder that does not resolve fails its step without running it, and that skipped step leaves no JSON for the step
+after it. It has no provider and no cost. Live casts stay on `playtest.mjs direct` and the souls-director skill.
 
 A step `["resolve", "<words>"]` keeps its first candidate's id as `{resolved}` for the steps after it in that rule, so a
 script can reach offers whose ids differ every run (`give:<soul>`, `accept:<invitation>`) the way an agent does. A resolve
@@ -124,7 +115,7 @@ A directed spec takes `name`, `world` (`port`, `slug` only), `durationSec`, `obs
 `timeoutMs`, `cameras` as a subset of `follow` and `wide`), `limits`, `controllers`, `retention` and `evaluation`.
 Validation refuses before anything starts: a spec that names both a cast and a scenario, unknown `cast` fields, a
 missing or invalid cast file, an invalid scripted-owner script, `setup` (not supported with a cast yet),
-`diagnostics`, `observer.record`, `recordSize`, `freeComposition` or an `observer.mode` other than `cameras` (scenario
+`observer.record`, `recordSize`, `freeComposition` or an `observer.mode` other than `cameras` (scenario
 specs only for now), and
 (`controllers.live-model`) any seat that is not `scripted-owner` or a `planner`, unless `controllers.allowLiveModels`
 is true. `cmdDirect` refuses the same live minds again inside the runner. `specs/hamlet-trio-direct.json` runs three
@@ -162,29 +153,6 @@ release wait expires (recorded as `timed-out`).
 The offline evaluator (`evaluate.mjs`, `compare`), the controllability scorecard (`controllability.mjs`) and the
 question scorers (`questions/`) read the old client's transcripts and cards; they went with #7806. A run on the new
 engine is judged by the playtest review (receipts and the public stream, #7804).
-
-## Diagnostics (opt-in trace capture)
-
-`diagnostics.trace` turns on the passive control-episode trace owned by #733 (`tools/soul-trace/tap.mjs`, contract
-`soul-trace/1`) for the named seats. Off is the default and adds no argument, environment variable, file or receipt
-field. Supported controller: the `scripted-owner` seat, which runs every `node eden.mjs …` itself; its commands and its
-harness `listen` get `--import <tap>` with `SOUL_TRACE_FILE=<run>/diagnostics/<seat>.trace.jsonl`,
-`SOUL_TRACE_RUN=<run id>` and `SOUL_TRACE_SEAT=<seat id>` (the boundary agreed on #623). Live agent seats are refused:
-their own shell would need `NODE_OPTIONS`, which the capture has not qualified.
-
-Validation records the capability (contract and the tap, readout and inspector hashes) and refuses a request when the
-tap is not in the checkout (`diagnostics.unavailable`); preflight refuses a tap that does not load with capture off
-(`diagnostics.tap`). The receipt's `diagnostics` section links each seat's trace file and, after the run, its bytes,
-hash, record and process counts, capture losses and the run/seat ids the trace carries. Traces are private evidence
-(kept like receipts, outside controller state) and never a publication input. The capture's bounds and failure
-behaviour (asynchronous, bounded, counted drops, a failing sink disables itself) are #733's.
-
-Viewing and analysis are separate, explicit commands that start nothing else:
-
-```bash
-node tools/playtest/runs/run.mjs inspect   <run> --seat bo     # the local read-only inspector (#624) over that trace
-```
-
 
 ## Recording (SR5)
 
@@ -277,4 +245,4 @@ need a live model is refused (exit 2) before the run folder or any process exist
 true; scripted-owner seats with no planner need no provider, and the Claude quota check is skipped. Without hooks
 `playtest.mjs direct` behaves as before.
 
-Tests: `node --test tools/playtest/director/swarm/test/hooks.test.mjs tools/playtest/runs/runs.test.mjs tools/playtest/runs/compose.test.mjs tools/playtest/runs/diagnostics.test.mjs tools/playtest/arena/adapters/scripted-owner.test.mjs`.
+Tests: `node --test tools/playtest/director/swarm/test/hooks.test.mjs tools/playtest/runs/runs.test.mjs tools/playtest/runs/compose.test.mjs tools/playtest/arena/adapters/scripted-owner.test.mjs`.

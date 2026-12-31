@@ -2,13 +2,12 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import { EDEN_CAMP_SCENE, edenCampWorld } from '../../../mars/viewer/engine/scenarios/eden-camp.ts';
-import { GREEN_FIELD_SCENE } from '../../../mars/viewer/engine/scenarios/greenfield.ts';
+import recorded from './fixtures/mars-camp-scene.json' with { type: 'json' };
 import { campKeepClear, isMarsCamp, marsDesertLayout, MarsDesert } from '../src/WorldMarsDesert.ts';
 import { oldLandFor, wantsOldLand, WorldGeometry } from '../src/WorldGeometry.ts';
 import type { SpatialScene } from '../../../mars/viewer/engine/spatial/types.ts';
 
-const camp = structuredClone(EDEN_CAMP_SCENE);
+const camp = structuredClone(recorded.camp) as unknown as SpatialScene, GREEN_FIELD_SCENE = recorded.greenField as unknown as SpatialScene;
 assert.equal(wantsOldLand({ scene: GREEN_FIELD_SCENE }), false); assert.equal(wantsOldLand({ scene: null, ground: 'grass' }), false);
 assert.throws(() => new WorldGeometry(camp), /oldLandFor/);  // never a camp without its desert, unsaid
 await oldLandFor({ scene: camp });
@@ -57,7 +56,7 @@ test('cost stays small: five draw calls, under 45k triangles, and everything it 
 });
 
 test('material piles get a flat pad and the marked build site its corner stakes, once, and they are released', () => {
-  const desert = new MarsDesert(expanded), regions = edenCampWorld().regions;
+  const desert = new MarsDesert(expanded), regions = recorded.regions as unknown as Parameters<MarsDesert['markRegions']>[0];
   desert.markRegions(regions);
   const marks = desert.group.getObjectByName('mars desert marks')!;
   assert.ok(marks);

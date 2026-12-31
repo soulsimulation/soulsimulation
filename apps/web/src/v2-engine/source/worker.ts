@@ -1,4 +1,3 @@
-// X1 (0.134): copied from v2/web/src/source/worker.ts, so the old page's stream reader needs nothing from v2/web.
 // The stream's worker (V5, #2714): fetches V1's pointer and parts, plays each part on R1's replica (WASM) in number
 // order, and reads back the nodes the part changed, so the page's thread only draws. Started by `StreamSource`.
 // The words path (V1b, #3361): it hands on each part's `souls:said` events (replica's event query) and a body's name

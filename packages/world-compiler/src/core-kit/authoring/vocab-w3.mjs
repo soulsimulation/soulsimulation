@@ -4,7 +4,7 @@
 //     pews, lockers, hospital beds, school desks, boards, shop counters, shelving, display cases, theatre seats,
 //     bleachers, gravestones, tents, fuel pumps, cell bars, vault doors ….
 //  2. FURNISHED TYPES: a building/1 def with an explicit floor plan (`plan` default), a furnish recipe
-//     (tools/god-skill/recipes/furnish/<name>.json, so `furnish <it>` refurnishes after a resize) and `contents`: the
+//     (packages/world-compiler/recipes/furnish/<name>.json, so `furnish <it>` refurnishes after a resize) and `contents`: the
 //     recipe laid out at build time by the same furnishBatch the god's `furnish` runs, so placing the type places
 //     its furniture too (each piece its own entity: Souls sit, buy, open). `layers` = LAYERS defaults (opening hours,
 //     an owner placeholder; prices sit on the counters/fridges among the contents). Outdoor recreation types are sets.
@@ -16,7 +16,7 @@ import { box, cbox, cyl, cone, sph, tor, limb, lathe, seat, stand, surface, shel
 import { vocabDef, setDef } from './vocab-dsl.mjs';
 import { GENERATORS } from '../../../../generators/src/index.ts';
 import { shapeInMetres } from '../../../../../tools/entry/look.mjs';
-import { furnishBatch } from '../../../../../tools/god-skill/lib/furnish.mjs';
+import { furnishBatch } from './furnish.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const PI = Math.PI;
@@ -278,7 +278,7 @@ fixtures.push(
 );
 
 // ======================================================================= 2. FURNISHED TYPES
-// Recipe items (furnish/1, tools/god-skill/lib/furnish.mjs): `try` = [fx, fz, face] fractions of the room's free range in
+// Recipe items (furnish/1, packages/world-compiler/src/core-kit/authoring/furnish.mjs): `try` = [fx, fz, face] fractions of the room's free range in
 // the building frame (fx 0 = west wall … 1 = east; fz 0 = back wall … 1 = front wall; face s = toward the front door).
 const T = (s) => s.split(' ').map((t) => { const [x, z, f] = t.split(','); return [Number(x), Number(z), f ?? 's']; });
 const it = (name, def, tries, extra = {}) => ({ name, def: [].concat(def).map((d) => (d.includes('/') ? d : `core/${d}@1`)), try: T(tries), ...extra });
@@ -305,7 +305,7 @@ const OFFICE = (n = 4) => [...Array.from({ length: n }, (_, i) => { const cols =
 const buildingDefaults = (o) => ({ ...buildingParamsDefaults(), ...o });
 let BP;
 const buildingParamsDefaults = () => (BP ??= Object.fromEntries(Object.entries(GENERATORS['building/1'].params).filter(([, f]) => f.default !== undefined).map(([k, f]) => [k, f.default])));
-const RECIPE_DIR = resolve(here, '../../../../../tools/god-skill/recipes/furnish');
+const RECIPE_DIR = resolve(here, '../../../recipes/furnish');
 const coreKit = () => {
   const dir = resolve(here, '..'), out = new Map();
   for (const f of ['furniture', 'props', 'kitchen', 'work', 'signage', 'civic', 'play', 'plants', 'vocab', 'vocab-2', 'vocab-w1', 'vocab-w2']) {

@@ -85,23 +85,18 @@ It prints one JSON verdict and exits 0 when no gate failed, 1 when one did, 2 on
 | `check` | `tools/entry/check.mjs`: the format and the check gate's rules | any finding; each is `{rule, form, field, path, reason, fix}` |
 | `cases` | every rule and effect case on the family's kinds, through `@souls/form-rules` | a case's verdict differs, or a form lacks a case above |
 | `look` | `tools/entry/look.mjs`: one sheet per kind, a frame per declared state | the picture could not be drawn |
-| `run`, `body-look`, `find` | not invoked by `prove.mjs`; separate tools exist | reported as waiting by this verdict, never counted as passed |
+| `run`, `body-look` | not invoked by `prove.mjs`; `run` is a tool of its own (below) | reported as waiting by this verdict, never counted as passed |
 
 Read `failed` first: it names the gates that failed. `ran` lists the gates that ran, `waits` those that could not
 run yet. When `check` fails, `cases` and `look` are skipped: fix the check findings first, each carries its `fix`.
 
-**The run gate on a world.** `pnpm entry run <family> --world <url> [--god <creator folder>]` (`tools/entry/run.mjs`)
-plays the same cases on a running local world, from outside: the creator's god CLI sets each scene, the Soul in
-`SOULS_HOME` sends the act and reads the receipt. A row passes, fails or is skipped with its cause (a form the world
-does not offer, one started by a timer, a start that needs a take); a skip is never a pass.
+**The run gate.** `pnpm entry run <family>` (`tools/entry/run.mjs`) builds and starts the engine's form runner
+(`tools/entry/v2`, Rust: one body on open ground and the things it places) and plays the same cases on it from
+outside: it sets each scene, sends the act and reads the receipt. It does not reach a served world. A row passes, fails or
+is skipped with its cause (a form the world does not offer, one started by a timer); a skip is never a pass.
 Then each form a Soul starts is disturbed: the Soul leaves as each step begins and mid-step, a creator removes the
-thing, the world restarts (a world under a launcher). Each passes when the form ends with a named reason, the Soul is
+thing, the world restarts. Each passes when the form ends with a named reason, the Soul is
 free and holds what it held, and the thing, as it stands, can be used again.
-
-**The find gate.** `pnpm entry find <family> --world <url> --kind <name> --form <form> --goal "<goal>"`
-(`tools/entry/find.mjs`) runs a real model on the playtest seat, told only the goal, against a thing placed beside a
-fresh Soul. It reports whether the form finished and the seat's reads, acts and refusals, with the card and without
-(`--arms`). It spends model time: run it only when the task is to measure finding, two repeats.
 
 **The look gate and shapes.** It draws the supported `looks.shape` section (its parts' keys: the entry format's
 `looks.shape` paragraph). It draws in Playwright's Chromium; on a fresh checkout the gate says to install it

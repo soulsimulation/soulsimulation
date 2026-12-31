@@ -11,9 +11,8 @@ One episode is one instruction to one fresh Soul on its own fresh world:
 1. **A fresh world.** A local episode boots a fake-mind world from the battery's template (Eden's, `eden-2026`), on its own data
    directory. Episodes don't share crowding, context or budget. Each world keeps its own model budget (default $0.50 a
    day).
-2. **Folder setup.** The harness sets the folder up as an owner would. It fetches the world's served `eden.mjs` and
-   `skill.md`, runs `register` and `create`, and turns on the client's own trace: `.eden-report-on` in the Soul's runtime
-   folder, which writes `.eden-report.jsonl`, `soul-trace/1`. Then it starts `serve`. None of this is measured.
+2. **Folder setup.** The harness sets the folder up as an owner would: it installs the pinned Soul client, pairs it with the
+   world and joins a Soul (`tools/playtest/arena/new-engine/battery.mjs`). None of this is measured.
 3. **Kickoff.** The seat gets one kickoff turn: "read skill.md, then start listening". The arena wake loop then plays
    Claude Code's background `listen`. A listen that ends on serve's `plan-stopped` or `plan-finished` wake, with no
    message, is a turn too (#2498), as the owner's scheduler would give one.
@@ -127,21 +126,3 @@ agent.
 or between things, a door, a middle, near a spot, beside another Soul, halfway, farthest from everyone). Its `check` only
 ends the episode when the Soul reports; each item's `position` (a target and `within` metres) is judged by hand from the
 Soul's final position in `GET /v1/edge/live`, which the runner does not read.
-
-## Hostile cases
-
-`tools/playtest/eval/battery/hostile-v1.json` is a case battery (#1950): each case puts several scripted Souls on one fresh
-local world, each with its own script of `eden.mjs` steps, started together and judged together. Every step is a check
-(`ok`, `accepted`, `{refused}`, `{says}`; `until` a receipt ends; a world `restart`), and a case passes only when all hold.
-`double-claim`: a second folder's claim is refused `soul.held-elsewhere`, `--move` hands it over once, and the first folder's
-next command reports the move. `restart`: the world restarts during two Souls' two-minute acts; within 60 s each receipt
-ends and the next act is accepted. `soul-eval.mjs run --battery hostile-v1 --seat scripted --repeats 1` writes each case's
-result and the refusal codes seen. A failed case is a finding for a new issue; its bar stays (`episode.mjs`, `runCase`).
-
-Three cases have bystanders (#1974), each played by a driver in `hostile.mjs` (`"drive"`, tuned by `"params"`).
-`act-spam`: one Soul sends 200 acts in 10 s through eden.mjs; no answer is a 5xx, at most 60 are not 429, and each of three
-bystanders' median act time (its own client trace) stays within 1.5 times its median over the 30 s before. `reconnect-storm`:
-twelve Souls reach the world through a relay that cuts every stream at once and turns reconnects away for 6 s; within 10 s
-of it reopening every copy (`world-live.json`) is received again and hashes as the world's picture does. `god-wall`: a god
-(the old engine's eden-god.mjs, [retired](../architecture/godmode.md#the-old-path-retired)) places a wall across four walking Souls; within 90 s each walk ends (with a reason unless it completed), the
-report gives how long each Soul was held, and each next walk is accepted and moves the Soul 1 m within 30 s.

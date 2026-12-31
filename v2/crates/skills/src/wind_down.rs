@@ -36,8 +36,6 @@ use replica::tree::Tree;
 use replica::wind_down::{self as public, F_AWAKE};
 use replica::world_model::Audience;
 
-/// The rule's name, as today's.
-pub const RULE: &str = "wind-down/1";
 /// Its records' event names: the body's public word after the move (`souls:awake` when its agent woke it).
 pub const EVENTS: [&str; 4] = ["souls:awake", "souls:idle", "souls:zombie", "souls:asleep"];
 

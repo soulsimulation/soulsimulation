@@ -27,12 +27,12 @@ test('A1: the world page\'s card shows the code and offers Approve at once, with
 });
 
 test('A1: the /pair page has no code checkbox, and its Approve is enabled once the request is shown', () => {
-  for (const [page, script] of [['../../pair.html', '../pairing/card.ts'], ['../../../../v2/web/src/pairing/card.html', '../../../../v2/web/src/pairing/card.ts']]) {
-    const html = readFileSync(new URL(page, import.meta.url), 'utf8'), ts = readFileSync(new URL(script, import.meta.url), 'utf8');
-    assert.doesNotMatch(html, /type="checkbox"|id="match"|on my screen<\/label>/, `${page}: no code checkbox`);
-    assert.doesNotMatch(ts, /'match'/, `${script}: nothing reads a checkbox`);
-    assert.match(ts, /\$<HTMLButtonElement>\('approve'\)\.disabled = (false|!!blocked);/, `${script}: a shown request can be approved`);
-  }
+  // the page the site serves, and the directory's own, which the engine's build holds
+  for (const page of ['../../pair.html', '../../../../v2/crates/directoryd/src/pairing/card.html'])
+    assert.doesNotMatch(readFileSync(new URL(page, import.meta.url), 'utf8'), /type="checkbox"|id="match"|on my screen<\/label>/, `${page}: no code checkbox`);
+  const ts = readFileSync(new URL('../pairing/card.ts', import.meta.url), 'utf8');
+  assert.doesNotMatch(ts, /'match'/, 'nothing reads a checkbox');
+  assert.match(ts, /\$<HTMLButtonElement>\('approve'\)\.disabled = (false|!!blocked);/, 'a shown request can be approved');
 });
 
 const { refusedLine, answeredLine } = await import('../pairing/words.ts');

@@ -52,13 +52,6 @@ export function bundleCount(e: Entity): number | null {
 
 /** Top of the camp chair's fabric seat (m), as built by `chair()`. */
 const CHAIR_SEAT = 0.44;
-/** Height of the sitting surface of a seat fixture as drawn here (humans.ts lowers sitters onto it). */
-export function seatHeight(def: string): number | undefined {
-  if (def === 'camp-chair') return CHAIR_SEAT;
-  if (def === 'eden-commons-bench') return .45; // exact reviewed slatted top
-  if (def === 'bench-6ft') return CATALOG[def]?.size[1]; // plank top = box height
-  return undefined;
-}
 
 export class FixtureViews {
   readonly group = new THREE.Group();

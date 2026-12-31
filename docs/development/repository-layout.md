@@ -53,8 +53,8 @@ or authorize deleting the original world data. Engine extraction remains [#381](
    Separate mechanical moves from behavioral changes ([#382](https://github.com/soulsimulation/soulsimulation/issues/382)).
 3. Generalize content and capability inputs while preserving compatible saves, replay and asset URLs. Internal
    `sim-*` identifiers and old wire/snapshot versions are not global search-and-replace targets.
-4. Retire a source only after its consumers and required capabilities have migrated. Preserve the Lab recovery
-   inventory and evidence in [physical coordination](../design/physical-coordination.md).
+4. Retire a source only after its consumers and required capabilities have migrated. The old Lab is deleted;
+   [physical coordination](../design/physical-coordination.md) names the last commit that holds it.
 
 Coordinate broad path changes with active owners before editing. A source move must not cause a feature lane to
 lose its implementation or invalidate proof without review. Keep the normal tier, review and release requirements.

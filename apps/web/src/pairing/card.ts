@@ -1,6 +1,6 @@
 import { local } from '../browser-storage.ts';
 import { notifyAccountChanged } from '../account-refresh.ts';
-// X2 (0.134): the pairing card's script, copied from v2/web/src/pairing/card.ts; the page is apps/web/pair.html.
+// X2 (0.134): the pairing card's script; the page is apps/web/pair.html.
 import { browserSession, localTestSignIn, sessionRequest, type BrowserSession } from './signin.ts';
 import { alreadyLine, answeredLine, askedAgo, askedHere, chatHost, deviceName, doneHref, FAULT_LINE, isChatApp, isFault, loginWords, oneRefused, pairWords, refusedLine, returnOf, SOUL_IS, stillWaiting, suggestSoulName } from './words.ts';
 import { NOT_OFFERED } from './not-offered.ts';

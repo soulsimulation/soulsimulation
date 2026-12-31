@@ -1,5 +1,5 @@
-//! N2's test world with one Soul and three chairs, for `worldd gateway-link --testworld` (B10, #2688): the world a
-//! keyboard client (`v2/tools/keys`) drives a body in. The same layout as I4b's test (`tests/moves.rs`): the body
+//! N2's test world with one Soul and three chairs, for `worldd gateway-link --testworld` (B10, #2688): a
+//! world to drive a body in by hand. The same layout as I4b's test (`tests/moves.rs`): the body
 //! stands on the open ground west of the square; the chairs face +z, each stand point 300 mm in front of its seat.
 
 use std::collections::BTreeMap;

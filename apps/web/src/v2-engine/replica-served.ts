@@ -14,7 +14,7 @@ const served = new Promise<string>((y) => { address = y; });
   address(url);
 });
 
-// Live bindings: set by init(), which the worker awaits before it plays anything (v2/web/src/source/worker.ts run()).
+// Live bindings: set by init(), which the worker awaits before it plays anything (source/worker.ts run()).
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export let StreamPlayer: any;
 // eslint-disable-next-line @typescript-eslint/no-explicit-any

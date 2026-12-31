@@ -1,4 +1,3 @@
-// X1 (0.134): copied from v2/web/src/source/changed.ts, so the old page's stream reader needs nothing from v2/web.
 /** More changed nodes than this in one part are read from one snapshot rather than one query each, where the replica
  * cannot answer several nodes in one query (an older one). */
 export const BULK = 64;

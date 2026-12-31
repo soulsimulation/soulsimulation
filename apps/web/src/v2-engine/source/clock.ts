@@ -1,4 +1,3 @@
-// X1 (0.134): copied from v2/web/src/clock/clock.ts, so the old page's stream reader needs nothing from v2/web.
 // The playback clock (V5, #2714): the world time the page draws, held four parts behind the world. It runs at real
 // speed; late parts slow it, it catches up at most 5 % fast, an empty buffer holds the picture, and returning far
 // behind (a hidden tab) is one visible cut to the live point, never minutes of fast replay.

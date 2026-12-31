@@ -1,4 +1,3 @@
-// X1 (0.134): copied from v2/web/src/sound/record.ts, so the old page's stream reader needs nothing from v2/web.
 // What the record says happened that could be heard (V21, #2765), read in the page's workers from the bytes they
 // already fetch: a live part's file (V1's numbered parts, packed by replica's `stream/lz.rs`) or a history bundle (V4,
 // inflated). Each entry gives its world time, and each change of a field or named event in it one row. Nothing here

@@ -60,8 +60,8 @@ use crate::accounts::{b64url, correlate, from_b64url};
 use replica::encode::from_hex;
 use serde_json::{Value, json};
 
-/// The approval card (`v2/web/src/pairing/card.html`).
-pub const CARD: &str = include_str!("../../../../web/src/pairing/card.html");
+/// The approval card (`card.html`).
+pub const CARD: &str = include_str!("card.html");
 
 /// A response: status, content type, body, and the log line's note.
 pub type Answer = (u16, &'static str, String, String);

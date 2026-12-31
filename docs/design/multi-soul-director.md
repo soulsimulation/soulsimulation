@@ -19,7 +19,7 @@ Words used here:
 
 1. **One home, one listener, one director.** The client already gives this: `next` with no `--soul` listens for
    every Soul of the home, items wait in a saved queue per Soul, and one budget counts turns for the whole home
-   ([automation contract](../../v2/docs/automation-contract.md)). Nothing is synced twice and no second stream is
+   ([automation contract](https://github.com/soulsimulation/soul/blob/main/docs/automation-contract.md)). Nothing is synced twice and no second stream is
    needed.
 2. **Each Soul's turn starts from files, never from the chat's memory.** A new read, `turn --soul <id>`, hands
    everything that turn needs in at most 6,000 bytes. Who a Soul is, what it remembers and what it is in the middle of

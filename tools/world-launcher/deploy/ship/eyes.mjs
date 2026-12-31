@@ -112,7 +112,7 @@ mkdirSync(OUT, { recursive: true });
 say(`${checksOnly ? 'checks only' : `run ${run}`}, mode ${mode}, outputs ${OUT}`);
 
 const env = { SHIP_PLAYWRIGHT_FROM: join(ROOT, 'apps/web'), EDEN_GOD_PLAYWRIGHT_FROM: join(ROOT, 'apps/web'), EDEN_GOD_NO_NPX: '1',
-  SIM_CHROME_LEASE: join(ROOT, 'tools/god-skill/lib/chrome-lease.mjs'), CHROME_LEASE_SLOTS: process.env.CHROME_LEASE_SLOTS || '3' };
+  SIM_CHROME_LEASE: join(ROOT, 'tools/lib/browser/chrome-lease.mjs'), CHROME_LEASE_SLOTS: process.env.CHROME_LEASE_SLOTS || '3' };
 for (const k of ['SIM_HEAVY_SLOT', 'EDEN_GOD_NO_LEASE', 'PHONE', 'WIN', 'CPU', 'DESK', 'SHIP_GPU']) delete process.env[k];
 // --gpu hardware: a hardware renderer or nothing; every check below launches with it (SHIP_GPU)
 if (gpu) {

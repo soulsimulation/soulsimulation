@@ -7,7 +7,7 @@
 #                   day (tools/first-day/first-day.mjs --site): a fresh `claude -p` that knows nothing of this repository,
 #                   given only the page's New Soul prompt, and a vision judge on the stills. The clean run only (no
 #                   explore phase, about 15 minutes), on the maintainer's Claude subscription: repository secret
-#                   CLAUDE_CODE_OAUTH_TOKEN (from `claude setup-token`), the one claude-review.yml and merge-train.yml
+#                   CLAUDE_CODE_OAUTH_TOKEN (from `claude setup-token`), the one claude.yml and merge-train.yml
 #                   read. Without it the walk says `not set up` in the summary and fails nothing. The walk's Souls are
 #                   retired and its worlds archived at the end. The judge reads every still inside the job; the artifact
 #                   holds only stills that show no signed-in account (the account menu masked) and report.md, the
