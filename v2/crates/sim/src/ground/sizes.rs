@@ -141,14 +141,19 @@ pub fn change_size_on(
                 "size-no-way-out"
             },
             format!(
-                "{} as {} ({} mm wide) at ({}, {}) mm on {}: {why}; it stays {}",
+                "{} as {} ({} mm wide) at ({}, {}) mm on {}: {why}; it stays {}. {}",
                 show(body),
                 to.name(),
                 2 * r,
                 at.x / 1000,
                 at.z / 1000,
                 show(node),
-                build.size.name()
+                build.size.name(),
+                if *why == "off-ground" {
+                    "Go where there is more room, then wear it there"
+                } else {
+                    "Walk out first, then wear it there"
+                }
             ),
         )),
     }
