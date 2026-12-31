@@ -60,8 +60,8 @@ hash tree (K5) and loading kinds (K3) are not here.
     default and audience are in its entry, so changing any of them or its number renames the kind.
 14. **A kind refers to other kinds through section 10,** which maps a local number to `namespace:name`. The rest of
     the kind uses that number. In the hashed bytes each name becomes the full `namespace:name@hash`, so a change in a
-    referred kind renames every kind that refers to it. Geometry is covered by its `souls/geometry/1` hash
-    (section 7).
+    referred kind renames every kind that refers to it. Section 7 holds a thing's size and front as they are
+    (`kinds::place::Geometry`), or its geometry's `souls/geometry/1` hash, as the kettle fixture does.
 15. **Sections 20 and up sit beside the kind:** looks, words, card and how-tos. They have their own
     `souls/kind-beside/1` hash, so a better picture renames no placed thing (SA-F1, #2842).
 16. **A form step names a move by plain name.** The kind's hash covers that name, not the move. A move's reach,
@@ -80,13 +80,11 @@ hash tree (K5) and loading kinds (K3) are not here.
     each with its bytes and its hash or name. Both builds must give this file exactly. It changes only in its own
     commit, with the reason.
 
-## Open for K3
+## Not checked
 
-- A local reference number that points at no entry of section 10 is not checked here. K3 must refuse it, or a
-  referred kind escapes the hash.
-- Renumbering local references renames a kind without a change of meaning. K3 should number them in order of
-  first use.
-- SA-F1's inline geometry (`bounds_mm`) becomes a `souls/geometry/1` hash in section 7.
+- A local reference number that points at no entry of section 10 is not refused, so a kind referred to that way
+  escapes the hash.
+- Renumbering local references renames a kind without a change of meaning.
 
 ## The hash cases
 

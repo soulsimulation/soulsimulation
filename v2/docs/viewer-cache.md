@@ -1,10 +1,10 @@
 # Viewer cache
 
 Engine v2 V2 (#2711). How the viewer's stream (V1, `replica::stream`, written by `worldd::view_out`) reaches readers
-through caches: the origin, the headers it sends, what a cache in front of it must do, the tools that measure it, and
-the question for a CDN. Code: `v2/tools/origin/` (the origin, a stand-in cache node, the header test) and
-`v2/tools/readers/` (the reader tool, the check through a cache, the local pilot). The CDN itself, its terms and its
-price are the owner's (C4 on #2636).
+through caches: the origin, the headers it sends, what a cache in front of it must do and the tools that measure it.
+Code: `v2/tools/origin/` (the origin, a stand-in cache node, the header test) and
+`v2/tools/readers/` (the reader tool, the check through a cache, the local pilot). The CDN in front is
+[the stream hostname](../../docs/operations/cdn.md#the-stream-hostname).
 
 ## The origin
 
@@ -201,8 +201,8 @@ physical record and public-effect cursors are checked independently. Ordinary re
 Exact source/checkpoint/public objects reach the world's existing private Store before a conditional recovery head
 and then the public pointer. A Store-only restore reconstructs those immutable bytes, even when the ordinary
 checkpoint has advanced. This private recovery data is outside the origin's exported views; missing or corrupt
-required source produces a named refusal instead of a false-ready stream. History archives remain a separate
-required release prerequisite (#3634).
+required source produces a named refusal instead of a false-ready stream. The history of such
+a world is [archive.md](archive.md#forked-worlds-and-checkpoint-based-archives)'s (#3634).
 
 Each rollover to a new generation (every 240 parts, #3825) starts a new recovery chain from a seed that holds the
 canonical copy and what the writer carries at that place, so a restart reads only the newest generation and its
@@ -225,6 +225,10 @@ names (#4954).
 **Origin requests per part are at most the number of cache nodes**, not one: each edge location (or nginx machine)
 fetches a part once. A CDN with one shield node that fetches for all its edges makes it one. The pointer costs each
 node about one origin request a second.
+
+Since 26 Nov 2026 the cache in front is Cloudflare's: pages read `https://stream.soul.game/s/*`, a proxied name with one
+cache rule. Its settings, its check and what was measured through it (#4985) are in
+[the stream hostname](../../docs/operations/cdn.md#the-stream-hostname).
 
 The owner's alternative to a CDN is two or three unmetered machines running nginx with the settings above (a
 1 Gbit port with unlimited traffic each: [machines](machines.md#the-goal-priced)). The stand-in below proves the rules, not nginx: nginx was not run here.
@@ -277,44 +281,4 @@ billion a month.
 
 Bytes: response headers measured 294 bytes, so 0.9 kB a viewer-second, 5.7 TB a month. With the 8 to 10 kB/s
 of parts the design reckoned with (synthetic walkers in a model) that is 58 to 71 TB a month. V1's own test world (200 bodies, 40 motion samples a tick) measured 17.8 kB/s
-of parts (8.9 kB a part), which would be 121 TB a month and 3.0 Gbit/s at peak. The question below uses about 60 to 120 TB.
-
-## The question for the CDN (drafted for the owner to send)
-
-To: the CDN's sales or support. From: the owner (a lane never writes to a vendor).
-
-> We serve live data to web viewers as small immutable binary files: about 5 to 10 kB each, no file extension,
-> `Cache-Control: public, max-age=31536000, immutable, no-transform`, and per stream one small pointer file with
-> `max-age=1`. A viewer asks for two files and the pointer each second. At our goal of 20,000 concurrent viewers,
-> about 3 hours a day, that is 60,000 requests a second at peak (120,000 if we halve the file period), 19 to 39
-> billion requests a month and about 60 to 120 TB a month, response headers included.
->
-> 1. Is this traffic within your terms on the plan you would suggest, and what would it cost a month, requests and
->    bytes?
-> 2. Can errors be left uncached, honouring the origin's `no-store` on a 404?
-> 3. Are concurrent misses for one URL collapsed into one origin request, and is there a shield, so a file is fetched
->    from the origin once rather than once per edge location?
-> 4. Can extensionless files be cached, with the query string left out of the cache key?
-> 5. Will the bytes be served as sent (no recompression), given `no-transform`?
-> 6. May we run a load test of 200 and then 2,000 scripted readers for ten minutes each, in a window you agree, and
->    what notice do you need?
-> 7. Are response headers billed as bytes?
-
-## The test through a named CDN (the owner's steps)
-
-A3 and A4 wait for C4 (#2636). With a CDN named and its test window given:
-
-1. On a machine the CDN can reach, start a live world and the origin over its files, a fresh origin for each arm (it
-   prints its counts when stopped): `v2/target/release/stream-check world <work dir> 700 even` (it prints
-   `stream <path>`), and `node v2/tools/origin/origin.mjs <work dir>/www <port> <listen address>`.
-2. Point a pull zone at that origin with the rules in "What a cache in front must do": key on the path, errors not
-   kept, misses collapsed, the shield on if there is one, extensionless files cached, no transform.
-3. From another machine: `node v2/tools/readers/check.mjs https://<CDN address> <stream path>` must print
-   `"pass":true` (A4 and the header check).
-4. From one or more other machines: `node v2/tools/readers/readers.mjs https://<CDN address> <stream path> 200 600 4`,
-   then stop the origin with Ctrl-C and keep its `stats` line; then the same with 2,000 readers on a fresh world and
-   origin. A3 holds when `partsDropped` is 0 (a process keeps its counts for the newest 4,096 part paths, so above 0
-   the part figures leave some out), `perPartMax` is at most the number of edge locations that served (1 with a
-   shield) in both arms and the two `cpuSeconds` differ by under 10 %.
-5. Post the table on #2711 in the form of the pilot's. The CDN's name may be published; an account id, an address
-   or a machine's name may not.
+of parts (8.9 kB a part), which would be 121 TB a month and 3.0 Gbit/s at peak.

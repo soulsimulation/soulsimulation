@@ -146,7 +146,7 @@ step remains for a walk that meets one once it runs. A lift is made with every m
 (`carry-floors-apart` otherwise) and never
 on a floor that keeps a course or stands on a node that does (`carry-floor-moves`). The floor of a lift is kept on the
 crew's node, so a restart sets a load held on a floor down on that floor. Carrying a load from one floor onto another
-is not done yet, nor is a crew taking a part out of its place on a floor (`crew-on-floor`).
+is not built, nor is a crew taking a part out of its place on a floor (`crew-on-floor`).
 
 **One frame (#9122).** A carry reads every body in its own frame (the floor it was lifted on): each member where its
 step would stand it, whatever node it stands on, and the bodies round it, those on its floor and those on another
@@ -159,8 +159,8 @@ and the outlines it began in are said in the new floor's frame in one transform,
 keeps from its carriers (span, sides' places, the hold off them) is no frame's and stays. The floor is kept on its node
 at once, so a set-down, a break-off and a restart land on that floor. Not while the node is on a lift's or a
 set-down's track. A member's step onto another floor is one the joint may take (a floor that stays put, level with the
-crew within 0.25 m), but the door stays held (`souls:crew-held-up`) until a crew's other members can follow through
-it (#9177): until then no served crew is split, and none is handed over.
+crew within 0.25 m), but the door stays held (`souls:crew-held-up`), for a crew's other members cannot follow through
+it (#9177, not built): no served crew is split, and none is handed over (`Engine::hand_over` is off).
 A load a restart set down (#5665) leaves no walk running: the front's walk, sent again by its gateway after the
 restart, is refused (`in-a-crew` while the load goes down, `crew.load-set-down` once it is down), each saying the load
 was set down by the world, with `try: activity:leave <crew>`; the crew's own next lift, take, put or set-down ends that.
