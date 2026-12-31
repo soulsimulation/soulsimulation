@@ -10,4 +10,4 @@ replica = { path = "../../crates/replica" }
 # V1's stream writer (the live parts).
 worldd = { path = "../../crates/worldd" }
 # V3's bundler and its scripted world (the history bundles).
-archive = { path = "../archive" }
+archive = { path = "../../crates/archive" }

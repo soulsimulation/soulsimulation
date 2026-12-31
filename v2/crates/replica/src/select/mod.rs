@@ -45,7 +45,7 @@ fn refuse<T>(name: &'static str, detail: impl Into<String>) -> R<T> {
     })
 }
 
-/// The fields a shape is read from (N1's numbers, `v2/tools/import-eden`).
+/// The fields a shape is read from (N1's numbers, `v2/crates/import-eden`).
 pub const F_WIDTH: u64 = 8;
 pub const F_OUTLINE: u64 = 11;
 pub const F_SOLIDS: u64 = 12;

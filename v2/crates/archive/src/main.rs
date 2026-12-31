@@ -279,7 +279,7 @@ fn corpus(dir: &Path) -> R<()> {
     let sheet = format!(
         "# V18's recording corpus, entry 1 (V3, #2712): one archive object (segment.hex) and one history bundle\n\
          # (bundle.hex), as hex text. Recorded from a scripted world (`cargo run -p archive -- corpus`), never\n\
-         # production. Kinds are pinned by hash in their names. Decoded by v2/tools/archive/tests/archive.rs.\n\
+         # production. Kinds are pinned by hash in their names. Decoded by v2/crates/archive/tests/archive.rs.\n\
          build: {}\nschema: {}\nkinds: {}\nroot: {}\nroot kind: {}\nrecords: {}\nstate hash: {}\nbundle sha256: {}\n",
         to_hex(&header.build),
         to_hex(&header.schema),

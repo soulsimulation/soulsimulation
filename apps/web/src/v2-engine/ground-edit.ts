@@ -16,7 +16,7 @@ type Point = [number, number];
  *  not have it (a large world, far from the camera). */
 export type TileOf = (tx: number, tz: number) => Int32Array | null | undefined;
 
-/** N1's field numbers (`v2/tools/import-eden/src/lib.rs`) and the landform's parameters (G5). */
+/** N1's field numbers (`v2/crates/import-eden/src/lib.rs`) and the landform's parameters (G5). */
 const F = { OUTLINE: 11, WATER_LEVEL: 18, PLACE_OF: 20, TILES: 25, LANDFORM: 28 };
 /** The most operations one edit carries (`replica::edit::OPS_MOST`). */
 const OPS_MOST = 256;

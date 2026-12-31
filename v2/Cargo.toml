@@ -5,14 +5,12 @@
 [workspace]
 members = [
     "crates/*",
-    "tools/archive",
     "tools/bench",
     "tools/body-script",
     "tools/driver",
     "tools/facts",
     "tools/form-stop",
     "tools/gates/team",
-    "tools/import-eden",
     "tools/import-world",
     "tools/log-crash",
     "tools/ops",
@@ -24,7 +22,6 @@ members = [
     "tools/stream-check",
     "tools/templates",
     "tools/testkit",
-    "tools/testworld",
     "tools/walk-gate",
     "tools/wasm-load",
 ]

@@ -42,13 +42,14 @@ step toolchain bash -c 'rustup component add rustfmt clippy && rustup target add
 # names (N1, #2649; `sim::ground::scene`, `sim::links`), which the engine is built on, not a library's kinds; the
 # release canary's verb (`supervisor::deploy`); and `"carry"`, the format's word for how a need moves a thing
 # (`replica::rules`' `moves`, `"by": "carry" | "push"`), which the carry activity's plain name shares.
+# Two crates name kinds on purpose and are left out of both searches: the importer of a world's facts and the test world.
 ENGINE_OWN='"eden:(ground|floor|room|window|place|doorway|water|door|door_opened|stairs|ramp|ladder|describe)[@"]|"carry"'
 library_kinds() {
   local plain
   plain=$(node -e 'const fs = require("fs"), d = process.argv[1];
     for (const f of fs.readdirSync(d)) console.log(JSON.parse(fs.readFileSync(`${d}/${f}`, "utf8")).kind.split(":")[1]);' \
     ../content/kinds/construction | paste -sd'|' -)
-  find crates/*/src -name '*.rs' ! -name tests.rs ! -name '*_tests.rs' ! -path '*/tests/*' | sort |
+  find crates/*/src -name '*.rs' ! -name tests.rs ! -name '*_tests.rs' ! -path '*/tests/*' ! -path 'crates/import-eden/*' ! -path 'crates/testworld/*' | sort |
     xargs awk -v pat="\"(mars|eden):|\"($plain)\"" -v own="$ENGINE_OWN" '
       FNR == 1 { skip = 0 }
       # A `#[cfg(test)]` item, as rustfmt lays it out: one line ending `;`, `,` (a field) or `}`, or a block closed by
@@ -72,7 +73,7 @@ library_kinds() {
 }
 kind_names() {
   ! grep -rniEw --include="*.rs" "lamps?|seats?|cups?" crates/*/src |
-    grep -vE "^[^:]+:[0-9]+:[[:space:]]*//" | grep -v "include_str!" || return 1
+    grep -vE "^crates/(import-eden|testworld)/|^[^:]+:[0-9]+:[[:space:]]*//" | grep -v "include_str!" || return 1
   library_kinds
 }
 no_kind_names() { step no-kind-names kind_names; }

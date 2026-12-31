@@ -57,7 +57,7 @@ export function oneLevel(drawn, [w, h, d]) {
 async function unboxed(dir) {
   const out = new Map();
   for (const {name, facts} of await Promise.all(templates().map(async name => ({name, facts: await factsOf(name, dir)})))) {
-    // a kind's name as the entries have it (`kind_name`, v2/tools/import-eden/src/lib.rs)
+    // a kind's name as the entries have it (`kind_name`, v2/crates/import-eden/src/lib.rs)
     const kind = new Map(facts.kinds.map(k => [k.ref, k.name.replace(/^core:/, 'eden:').replace(/^eden:eden_(?=.)/, 'eden:')]));
     for (const t of facts.things) if (!t.solids) out.set(kind.get(t.ref), name);
   }

@@ -103,7 +103,7 @@ fn a_joining_kind_takes_its_slots_from_its_entry() {
     assert_eq!(kind(&bare, "eden:chair").0, kind(&joined, "eden:chair").0);
 }
 
-/// A world map's `with` row (export/with.ts): today's guitar stand bakes no slot, so the facts give it its entry's
+/// A world map's `with` row (v2/tools/import-eden/export/with.ts): today's guitar stand bakes no slot, so the facts give it its entry's
 /// cradle and a guitar of the entry's own kind in it. The import admits it there, so the stand's `take` finds it.
 #[test]
 fn a_with_thing_sits_in_its_holders_slot() {

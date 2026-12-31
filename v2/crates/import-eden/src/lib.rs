@@ -1,5 +1,5 @@
 //! Engine v2 N1 (#2649): Eden 2026's built content as a tree (K2's `replica::tree`), from the facts file that
-//! `export/export.ts` writes. Everything goes in through [`Tree::commit`], so T2's checks run on every change.
+//! `v2/tools/import-eden/export/export.ts` writes. Everything goes in through [`Tree::commit`], so T2's checks run on every change.
 //!
 //! The mapping:
 //!
