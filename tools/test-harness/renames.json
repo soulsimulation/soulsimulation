@@ -1667,6 +1667,8 @@
     {"step": "V3-mars-engine", "from": "\\#1428 a climber on a link leg: the way is the link exit, never a throw", "removed": true, "reason": "Checks code of the old engine that nothing runs any more; deleted with that code.", "pr": "#12300"},
     {"step": "V3-mars-engine", "from": "\\#1428 a walk leg not yet entered is its last point, as before", "removed": true, "reason": "Checks code of the old engine that nothing runs any more; deleted with that code.", "pr": "#12300"},
     {"step": "V3-mars-engine", "from": "\\#1428 a leg index past the route (a walk at its end) is the last place on the way", "removed": true, "reason": "Checks code of the old engine that nothing runs any more; deleted with that code.", "pr": "#12300"},
-    {"step": "V3-mars-engine", "from": "\\#1428 without stair-way/1 (a history from before its event): exactly the old reads, the throw included", "removed": true, "reason": "Checks code of the old engine that nothing runs any more; deleted with that code.", "pr": "#12300"}
+    {"step": "V3-mars-engine", "from": "\\#1428 without stair-way/1 (a history from before its event): exactly the old reads, the throw included", "removed": true, "reason": "Checks code of the old engine that nothing runs any more; deleted with that code.", "pr": "#12300"},
+    {"step": "V4-web", "from": "\\#10225: a world's own sky is drawn in the past as live; an old recording on plain ground and the old landscape's past stay without", "to": "\\#10225: a world's own sky is drawn in the past as live; an old recording on plain ground stays without", "reason": "the page no longer draws the first Eden's landscape", "pr": "#12300"},
+    {"step": "V4-web", "from": "no web module statically imports the old Eden expansion (only LiveWorld's dynamic import of old-eden.ts)", "to": "no web module imports the old Eden expansion, and the page does not load it", "reason": "the page no longer loads it at all", "pr": "#12300"}
   ]
 }

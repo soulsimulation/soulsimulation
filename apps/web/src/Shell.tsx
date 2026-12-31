@@ -6,10 +6,7 @@ import {exploreAvailable} from './explore-control.ts';
 import {arrivalOver} from './arrival-marks.ts';
 import {MySouls,useMySouls} from './MySouls.tsx';
 import {readHeldSouls,shownOwnedSouls,writeHeldSouls,type HeldSouls} from './owned-souls-hold.ts';
-import {edenReleaseWorlds,edenExperienceEnabled} from './eden-release.ts';
 import {EdenTour,type EdenTourPlace} from './EdenTour.tsx';
-import {ClassroomPresentation} from './ClassroomPresentation.tsx';
-import {classroomProjection,classroomScreenEntityId} from './classroom-projection.ts';
 import {WorldSpeechOverlay} from './WorldSpeechOverlay.tsx';
 import { apiPath, worldPath } from './world-path.ts';
 import {singleLocalPreview} from './local-navigation.ts';
@@ -81,7 +78,6 @@ export type AuthCtx = {
   debug: { privyUserId: string | null; accountIdentity?:string|null; wallet: unknown; linked: unknown[] };
 };
 type Cfg = { worldName?:string; authProvider?:'clerk'|'privy'|'none';clerkPublishableKey?:string;clerkIssuer?:string;privyAppId: string; publicUrl: string; worldId: string; authReady: boolean; devAuth: boolean; accountAuthRequired?:boolean; inviteRequired?: boolean; build?: string; localIntegrationMetadataPath?:string };
-const qualifiedEdenWorlds=edenReleaseWorlds(import.meta.env.VITE_EDEN_EXPERIENCE_WORLD_IDS);
 const TABS = ['watch', 'my soul', 'grammar', 'notebook', 'world', 'debug', 'brain', 'story', 'sync', 'spend', 'admin', 'architecture', 'everything'] as const;
 const ADMIN_TABS = new Set<string>(['spend', 'admin']);
 const hashTab = (): { tab: Tab; pair: string | null; soul?:string|null } => { const soul=soulFromFragment(location.hash); if(soul)return {tab:'watch',pair:null,soul}; let h = ''; try { h = decodeURIComponent(location.hash.slice(1)); } catch { /* a mangled link: fall back to the first tab */ } if (h.startsWith('pair/')) return /^[A-Za-z0-9]{4}-[A-Za-z0-9]{4}$/.test(h.slice(5)) ? { tab: 'my soul', pair: h.slice(5) } : { tab: 'my soul', pair: null }; return { tab: (TABS as readonly string[]).includes(h) ? (h as Tab) : 'watch', pair: null, soul:null }; };
@@ -91,7 +87,7 @@ type Tab = (typeof TABS)[number];
 // that tab (approval-link.ts askOpenTab) and shows only a short note here (ApproveOnly.tsx, its own small chunk): no second
 // world, socket or score. With no open tab it boots the world with the card, as before.
 const ApproveOnly=lazy(()=>import('./ApproveOnly.tsx').then(m=>({default:m.ApproveOnly})));
-type ShellProps={ cfg: Cfg; auth: AuthCtx; arrivalEnabled?:boolean;humanPresetsEnabled?:boolean };
+type ShellProps={ cfg: Cfg; auth: AuthCtx; arrivalEnabled?:boolean };
 export function Shell(props:ShellProps){
   const [linkId]=useState(()=>approvalFromHash(location.hash));
   const [mode,setMode]=useState<'world'|'asking'|'handed'>(linkId?'asking':'world');
@@ -101,7 +97,7 @@ export function Shell(props:ShellProps){
   return <Suspense fallback={<main className="approve-only" aria-busy="true"/>}><ApproveOnly id={linkId} cfg={props.cfg} auth={props.auth} worldName={worldTitle(props.cfg.worldName,worldKey)}/></Suspense>;
 }
 
-function ShellWorld({ cfg, auth: providerAuth, arrivalEnabled=false,humanPresetsEnabled=true }: ShellProps) {
+function ShellWorld({ cfg, auth: providerAuth, arrivalEnabled=false }: ShellProps) {
   const auth = useSignOutAtOnce(providerAuth);  // U3: signed-out everywhere the moment Sign out is pressed
   const tokenReader = useRef(auth.getToken);
   tokenReader.current = auth.getToken;
@@ -144,8 +140,6 @@ function ShellWorld({ cfg, auth: providerAuth, arrivalEnabled=false,humanPresets
     const stop=answerApprovalTabs(approvalChannelName(cfg.worldId),id=>{location.hash='approve/'+id;},()=>front);
     return()=>{stop();removeEventListener('focus',mark);document.removeEventListener('visibilitychange',mark);};},[cfg.worldId]);
   useEffect(() => { const f = () => { if(approvalFromHash(location.hash))return; if(location.hash==='#advanced'){setAdvanced(true);setPanelOpen(false);setTab('watch');return;} const h = hashTab(); setTab(h.tab); if (!['watch', 'my soul'].includes(h.tab)) setAdvanced(true); else if(h.soul&&h.soul!==chipRef.current){setAdvanced(false);setPanelOpen(true);setNavigationOpen(false);}  /* #892: the chip's own selection writes this hash; it keeps the card collapsed */ if(h.tab==='watch')setSelected(h.soul??null); if (h.pair) setPairCode(h.pair); else if(h.tab==='watch')setPairCode(null); }; addEventListener('hashchange', f); return () => removeEventListener('hashchange', f); }, []);
-  const [lessonIndex,setLessonIndex]=useState(0);
-  const [lessonOpen,setLessonOpen]=useState(false);
   // VF3 (Gene): Advanced is unlisted; reach it at #advanced (or any Advanced tab's hash).
   const [advanced, setAdvanced] = useState(() => !['watch', 'my soul'].includes(hashTab().tab) || location.hash === '#advanced');
   const [statusSlot, setStatusSlot] = useState<HTMLDivElement | null>(null), [cameraSlot, setCameraSlot] = useState<HTMLDivElement | null>(null);
@@ -252,16 +246,12 @@ function ShellWorld({ cfg, auth: providerAuth, arrivalEnabled=false,humanPresets
   useEffect(()=>{if(!chipNote)return;const t=setTimeout(()=>setChipNote(null),2500);return()=>clearTimeout(t);},[chipNote]);
   const inspect = (id: string | null, how?: 'chip') => { setSelected(id); setThing(null); if(how==='chip'&&id){chipRef.current=id;setChip(id);setPanelOpen(false);return;} chipRef.current=null;setChip(null); if (id) revealPanel(); };
   const accountSouls=(entry:ReactNode)=><MySouls key={JSON.stringify([worldKey,shown.owner??undefined])} recencyKey={JSON.stringify(['sim.soul-recency',worldKey,shown.owner??'public'])} reconnecting={shown.reconnecting} selectedId={selected} newSoul={entry} api={api} bodies={soulBodies} ids={navbarIds} arriving={new Map(v2Souls.map(x=>[x.id,x.name]))} souls={r.souls} present={new Set([...r.souls.values()].filter(s=>r.entities[s.entityId]).map(s=>s.id))} select={id=>{if(v2Souls.some(s=>s.id===id)&&!r.souls.has(id)){openAccount();}else inspect(id);}} follow={id=>{if(r.souls.has(id))requestFollowSoul(id);}}/>;
-  const edenExpansion=edenExperienceEnabled(location.hostname,worldPath,cfg.worldId,sim.conn.welcome?.worldId,qualifiedEdenWorlds);
-  // P1 phones (F12): the page that will show the old Eden town asks for its chunk before the welcome (it came ~1.3 s late)
-  const edenExpected=edenExperienceEnabled(location.hostname,worldPath,cfg.worldId,cfg.worldId,qualifiedEdenWorlds);
   const tourHandle=viewerHandle;
   const exploreSeen=useRef(false),exploreOn=exploreAvailable(exploreSeen.current,viewerState);exploreSeen.current=!!viewerState&&(exploreSeen.current||exploreOn);  // V1: a viewer blip no longer unmounts Explore; once seen, it returns with live after history
   const explorePage=viewerHandle?.locationPage?.()??null;
   const exploreLocations=()=>arrivalOver()?viewerHandle?.locations?.()??[]:[];  // P7b: the first scan of the world's views (~0.12 s on a 4x phone) waits for the card; EdenTour asks while it is open
   const exploreName=worldName;
   const soulBodies=bodiesFromEvents(sim.edge??[]);
-  const localClassroomPresentation=classroomProjection(edenExpansion,sim.conn.welcome?.worldId,Object.hasOwn(r.entities,classroomScreenEntityId),viewerState?.presentation==='live'&&!viewerState.loading&&!viewerState.unavailableReason,lessonIndex,cfg.worldId);
   const openAccount = () => { setAdvanced(false); setPairCode(null); setTab('my soul'); revealPanel(); };
   // #10151: in a look back the card and the chip tell what the Soul did then, from the past the picture is drawn from
   const past=viewerState?.presentation==='history'?(soul:{id:string;entityId:string})=>viewerState.shownTick==null?null:pastDoingAt(v2History(),soul,viewerState.shownTick,sim.conn.welcome?.dt??0.05):undefined;
@@ -269,7 +259,7 @@ function ShellWorld({ cfg, auth: providerAuth, arrivalEnabled=false,humanPresets
   return (
     <div ref={frame} className={`human-world ${advanced ? 'has-advanced' : ''}`}>
       {(!launcherWorld||v2World())&&<OldWorldApprovals linkId={approvalId} auth={auth} accountAuthRequired={cfg.accountAuthRequired===true} onLinkDone={()=>{setApprovalId(null);history.replaceState(null,'',location.pathname+location.search+'#watch');}}/>}
-      <div className="world-scene"><LiveWorld sim={sim} selected={selected} onSelect={inspect} onThing={advanced?undefined:showThing} onChipNote={text=>setChipNote({text,at:Date.now()})} embedded bootWorldId={launcherWorld?cfg.worldId:undefined} {...{edenExpansion,edenExpected,localClassroomPresentation,publishSpeechAnchors:!advanced,humanPresets:humanPresetsEnabled&&edenExpansion}} hideControls={!advanced} hideSoulInfo={!advanced} viewportInsets={viewportInsets} onViewerHandle={receiveHandle} onViewerState={receiveState} onInitialProgress={advanced ? undefined : setInitialProgress} ownedIds={ownedIds} mySoulIds={mySoulIds} /></div>
+      <div className="world-scene"><LiveWorld sim={sim} selected={selected} onSelect={inspect} onThing={advanced?undefined:showThing} onChipNote={text=>setChipNote({text,at:Date.now()})} embedded bootWorldId={launcherWorld?cfg.worldId:undefined} publishSpeechAnchors={!advanced} hideControls={!advanced} hideSoulInfo={!advanced} viewportInsets={viewportInsets} onViewerHandle={receiveHandle} onViewerState={receiveState} onInitialProgress={advanced ? undefined : setInitialProgress} ownedIds={ownedIds} mySoulIds={mySoulIds} /></div>
       <VisitorWelcome key={privatePanelKey} api={api} siteApi={siteApi} worldPath={worldPath} ownerId={currentMe?.userId??null} worldId={cfg.worldId} worldName={worldName} build={cfg.build} handle={viewerHandle} state={viewerState}/>
       <WorldSpeechOverlay root={frame} sim={sim} state={viewerState} active={!advanced} handle={viewerHandle}/>
       {!advanced && <ViewerFrame handle={viewerHandle} state={viewerState} dt={sim.conn.welcome?.dt ?? 0.05} navigationOpen={navigationOpen} onNavigationChange={setNavigationOpen} onNavigationOpen={openNavigation} worldTime={worldTimeText(worldClock)} worldMinutes={worldMinutes(worldClock)} connected={!connectionLost(sim.conn)} connecting={!sim.conn.welcome} worldName={worldName} followName={viewerState?.cameraMode === 'follow' || viewerState?.flyingTo ? r.souls.get(viewerState.flyingTo ?? viewerState.selection.soulId ?? '')?.name ?? null : null} selectedName={r.souls.get(viewerState?.selection.soulId ?? '')?.name ?? null} slots={{ status: statusSlot, camera: cameraSlot }} initial={initialProgress} />}
@@ -298,7 +288,6 @@ function ShellWorld({ cfg, auth: providerAuth, arrivalEnabled=false,humanPresets
       <aside id="soul-panel" tabIndex={-1} className="human-panel" hidden={advanced || !panelOpen || tab === 'my soul'} aria-label={thing ? 'Selected thing' : 'Selected Soul'}>
         <button className="panel-close" aria-label="Close panel" title="Close" onClick={() => thing ? showThing(null) : setPanelOpen(false)}>×</button>
         {thing&&<ThingCard key={thing} id={thing} past={!!past}/>}
-        {lessonOpen&&localClassroomPresentation&&<ClassroomPresentation worldId={localClassroomPresentation.worldId} screenEntityId={localClassroomPresentation.screenEntityId} index={lessonIndex} onSelect={setLessonIndex}/>}
         {pairCode&&<button onClick={()=>{setAdvanced(false);setTab('my soul');revealPanel();}}>Finish assistant approval</button>}
         {!thing&&arrived&&selected===arrived&&<p className="soul-arrival-note" role="status">{arrivalNote(r.souls.get(arrived)?.name??v2Souls.find(x=>x.id===arrived)?.name)}</p>}
         {!thing&&<SoulFocus key={`${selected}:${sim.me?.userId ?? 'public'}`} sim={sim} api={api} auth={auth} selected={selected} select={inspect} camera={selected&&viewerHandle?{following:cameraOnSoul(viewerState,selected)==='following',held:cameraOnSoul(viewerState,selected)==='held',follow:()=>{requestFollowSoul(selected);},stop:()=>{viewerHandle.setManualNavigation?.('orbit');viewerHandle.setCameraMode('manual');}}:undefined} manage={openAccount} past={past} active={!advanced&&panelOpen&&tab!=='my soul'} />}

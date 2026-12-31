@@ -81,7 +81,7 @@ test('LiveWorld sends the shot clock to lighting/atmosphere and the real clock t
   assert.match(source, /clock:shotClockAt\(skyEase\(stagedClock\(shown\.current\?\.datetime\?\?adopted\?\.clock\?\?null\),\{cut:skyCut\|\|cutClock\(\)\}\),shotHour\?\?visitorPreviewHour\(\)\)/);
   assert.match(source, /cutClock=\(\)=>!!past\.current\|\|shotMode\|\|/);
   // #10225: the past keeps its sky, with the weather of then, for the sky and the lightning alike
-  assert.match(source, /eden:skyDrawn\(\{god:!!godSky,expansion:!!expansion,past:!!past\.current,scene:sceneKey\}\)/);
+  assert.match(source, /eden:skyDrawn\(\{god:!!godSky,scene:sceneKey\}\)/);
   assert.match(source, /then=past\.current\?\{weather:v2History\(\)\?\.weather\(.+?\)\?\?null\}:undefined,godSky=.+?godLiving\.atmosphere\(shown\.current\?\.tick\?\?NaN,then\)/);
   assert.match(source, /godLightning\?\.update\(.+?,then\)/);
   assert.match(source, /sites\.setWorldClock\(datetime,dayTicks\?86400\/\(dayTicks\*dt\):1\)/);
@@ -133,12 +133,11 @@ test('a light-state world diff bypasses the half-second pool throttle and refres
  try{frame(0);assert.equal(living.lights,1);const halos=scene.getObjectByName('atmosphere: lamp glow') as THREE.InstancedMesh;assert.equal(halos.count,1);entity.state.on=false;layer.seq++;frame(16);assert.equal(living.lights,0,'pool disappears on diff frame, not 500 ms later');assert.equal(halos.count,0,'halo disappears on the same frame');entity.state.on=true;layer.seq++;frame(32);assert.equal(living.lights,1);assert.equal(halos.count,1);}finally{living.dispose();atmosphere.dispose();}
 });
 
-test('#10225: a world\'s own sky is drawn in the past as live; an old recording on plain ground and the old landscape\'s past stay without', () => {
-  const at = { god: true, expansion: false, past: false, scene: 'current-unbound' };
-  assert.equal(skyDrawn(at), true); assert.equal(skyDrawn({ ...at, past: true }), true, 'looking back does not switch the sky off');
-  assert.equal(skyDrawn({ ...at, past: true, scene: 'history-unbound' }), false);
+test('#10225: a world\'s own sky is drawn in the past as live; an old recording on plain ground stays without', () => {
+  const at = { god: true, scene: 'current-unbound' };
+  assert.equal(skyDrawn(at), true, 'live or looking back: the page says only whether the world has a sky and what scenery stands');
+  assert.equal(skyDrawn({ ...at, scene: 'history-unbound' }), false);
   assert.equal(skyDrawn({ ...at, god: false }), false, 'a world without this sky');
-  assert.equal(skyDrawn({ ...at, god: false, expansion: true }), true); assert.equal(skyDrawn({ ...at, god: false, expansion: true, past: true }), false);
 });
 
 test('#10225: the sky cuts at each jump while looking back and on the way back to live, and at nothing else', () => {

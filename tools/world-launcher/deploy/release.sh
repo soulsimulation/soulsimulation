@@ -70,18 +70,14 @@ git archive HEAD | tar -x -C "$OUT"
 node tools/assets/pull.mjs --quiet --set web
 node tools/assets/pull.mjs --quiet --set web,runtime --dest "$OUT"
 echo "$BUILD" > "$OUT/BUILD"
-# The Eden experience (connected growing world, atmosphere, presets) is pinned to the qualified Eden world id, exactly as
-# the laptop's old-world build pins it (hotfix-integration-00x WEB-MANIFEST.json flags); the /worlds/w/eden fork runs that
-# world id. Without it the fork drew only the bare commons (lane FORKFIX). New worlds have other ids: unaffected.
-EDEN_WORLDS="${VITE_EDEN_EXPERIENCE_WORLD_IDS-pm-preview-eden-20261005}"
 # CDN1 (2026-10-20): reviewed CC0 models come from cdn.soul.game (apps/web/src/cdn-manifest.json; tools/cdn/README.md).
 # The switch is build-time and off when absent in vite, so every live build from 0.25 (we-f62375187ae5) to 0.54 shipped
 # without it: the release defaults it ON. Turn it off for one release with SIM_ASSETS_CDN_ENABLED=0 release.sh ...
 [ "$CDN" = 1 ] || echo "   CDN OFF for this build (SIM_ASSETS_CDN_ENABLED=0): every model is served from origin"
 if [ -n "${SIM_PREBUILT_WEB_ROOT:-}" ]; then
-  node tools/world-launcher/deploy/prebuilt-web.mjs install "$SIM_PREBUILT_WEB_ROOT/$BUILD" "$OUT/apps/web/dist" "$(git rev-parse HEAD)" "$BUILD" "$BASE/" "$CDN" "$CDN_ORIGIN" "$EDEN_WORLDS" "${SIM_ARRIVAL_UI_ENABLED:-0}" "${SIM_GOATCOUNTER-simeden}" "${SIM_GOD_UPLOADS_CDN:-1}"
+  node tools/world-launcher/deploy/prebuilt-web.mjs install "$SIM_PREBUILT_WEB_ROOT/$BUILD" "$OUT/apps/web/dist" "$(git rev-parse HEAD)" "$BUILD" "$BASE/" "$CDN" "$CDN_ORIGIN" "${SIM_ARRIVAL_UI_ENABLED:-0}" "${SIM_GOATCOUNTER-simeden}" "${SIM_GOD_UPLOADS_CDN:-1}"
 else
-  BUILD_ID="$BUILD" VITE_EDEN_EXPERIENCE_WORLD_IDS="$EDEN_WORLDS" SIM_ASSETS_CDN_ENABLED="$CDN" SIM_ASSETS_CDN_ORIGIN="$CDN_ORIGIN" pnpm --filter @souls/web exec vite build --logLevel warn --outDir "$OUT/apps/web/dist" --emptyOutDir --base "$BASE/"
+  BUILD_ID="$BUILD" SIM_ASSETS_CDN_ENABLED="$CDN" SIM_ASSETS_CDN_ORIGIN="$CDN_ORIGIN" pnpm --filter @souls/web exec vite build --logLevel warn --outDir "$OUT/apps/web/dist" --emptyOutDir --base "$BASE/"
 fi
 grep -qE "(src=|\")$BASE/assets/" "$OUT/apps/web/dist/index.html" || { echo "web build is not under $BASE/"; exit 1; }
 # With the switch on, the bundle must carry the CDN origin (the flag-off build tree-shakes it away) and the manifest.
@@ -89,9 +85,6 @@ if [ "$CDN" = 1 ]; then
   grep -qsF "$CDN_ORIGIN" "$OUT"/apps/web/dist/assets/*.js || { echo "web build lacks the CDN origin $CDN_ORIGIN although SIM_ASSETS_CDN_ENABLED=1"; exit 1; }
   ls "$OUT"/apps/web/dist/assets/cdn-manifest-*.json >/dev/null 2>&1 || { echo "web build lacks cdn-manifest-*.json"; exit 1; }
 fi
-# The pin is inlined as the argument of Shell's edenReleaseWorlds call (minified f(`id,...`)); the id also appears hard-coded
-# elsewhere (classroom, old Eden), so match the call, in whatever chunk the bundler put Shell (P7d merged it into main).
-[ -z "$EDEN_WORLDS" ] || grep -qsE "[A-Za-z_\$][A-Za-z0-9_\$]*\(\`${EDEN_WORLDS%%,*}" "$OUT"/apps/web/dist/assets/*.js || { echo "web build lacks the Eden experience pin ($EDEN_WORLDS)"; exit 1; }
 # P1 phones: .br/.gz beside each hashed asset (the launcher serves them; nothing is compressed on the request path)
 [ -n "${SIM_PREBUILT_WEB_ROOT:-}" ] || node tools/world-launcher/deploy/precompress.mjs "$OUT/apps/web/dist/assets"
 rsync -aL --exclude /modular "$MARS_WEB_SRC/" "$OUT/mars-web/"
