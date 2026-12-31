@@ -14,6 +14,7 @@ const inputs = [
 ];
 /** Fixed existing dependencies for the released renderer's source/type closure; no package install. */
 export function prepareDependencies() {
+  const version = (folder) => JSON.parse(readFileSync(join(folder, 'package.json'), 'utf8')).version;
   const manifest = JSON.parse(readFileSync(join(repo, 'v2/web/package.json'), 'utf8'));
   const packages = JSON.parse(readFileSync(join(repo, 'v2/web/package-lock.json'), 'utf8')).packages;
   for (const [name, version] of [['three', '0.187.0'], ['@types/three', '0.187.0'], ['zod', '4.6.7']]) {
@@ -32,7 +33,11 @@ export function prepareDependencies() {
     ['packages/engine-contract/node_modules/zod', '../../../v2/web/node_modules/zod'],
   ]) {
     const leaf = join(repo, path); mkdirSync(dirname(leaf), { recursive: true });
-    try { if (!lstatSync(leaf).isSymbolicLink() || readlinkSync(leaf) !== target) throw Error('body.dependency-link-conflict'); }
+    // Where the workspace's own install made the link (#12300), it stays if it leads to the same version.
+    try {
+      if (!lstatSync(leaf).isSymbolicLink()) throw Error('body.dependency-link-conflict');
+      if (readlinkSync(leaf) !== target && version(leaf) !== version(resolve(dirname(leaf), target))) throw Error('body.dependency-link-conflict');
+    }
     catch (error) { if (error.code !== 'ENOENT') throw error; symlinkSync(target, leaf); }
   }
 }
