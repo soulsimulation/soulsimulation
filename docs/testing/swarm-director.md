@@ -38,8 +38,7 @@ folders. Re-verify a finished run with `node tools/playtest/director/swarm/verif
 
 Test the director without a world or model: `node --test tools/playtest/director/swarm/test/*.test.mjs`. Example
 casts are in `tools/playtest/scenarios/casts/` (`smoke-duo.json` is the smallest). `scenarios/lib/validate.mjs`
-checks a cast's room and podium against its genesis template. For cloud runs set `PLAYTEST_DIRECT`
-([cloud playtests](playtests-cloud.md)).
+checks a cast's room and podium against its genesis template.
 
 ## Console
 

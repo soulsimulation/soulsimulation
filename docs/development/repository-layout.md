@@ -2,8 +2,6 @@
 
 Soul is one pnpm workspace. Runnable applications, reusable code, authored content and developer tools have
 different responsibilities. A directory's size or historical name does not establish whether it is obsolete.
-The migration is tracked in [#577](https://github.com/soulsimulation/soulsimulation/issues/577); the boundaries below distinguish
-the current tree from intended destinations.
 
 | Location | Responsibility and current exceptions |
 |---|---|
@@ -28,23 +26,6 @@ The new engine names no kind: what a kind needs, its entry in `content/kinds` sa
 engine source ([AGENTS.md](../../AGENTS.md#engine-invariants)). Some browser asset defaults still distinguish legacy
 worlds.
 
-The retired `/old` world-list bookmarks redirect to the current Worlds page without serving legacy HTML
-([#582](https://github.com/soulsimulation/soulsimulation/issues/582)). Queries are retained; fragments are deliberately cleared:
-the old cards ignored them, while a fragment on `/` can select the single-world view. Existing world, pairing,
-god, API and asset URLs are not changed by this UI retirement.
-
-| Retired card | Current access / preserved capability |
-|---|---|
-| Eden (`/w/eden`) | Current list: `/w/eden/`; authored Eden content and original namespace remain. |
-| Mars (`/w/mars`) | Current list: `/w/mars-college-2026/` and `/w/mars-college-2027/`; template/content migration remains [#386](https://github.com/soulsimulation/soulsimulation/issues/386), construction and Lab parity [#560](https://github.com/soulsimulation/soulsimulation/issues/560)/[#561](https://github.com/soulsimulation/soulsimulation/issues/561). |
-| Little Martians (`/w/littlemartians`) | Current list: `/w/little-martians-arium/`; original body/content constructors and supported runtime namespaces remain; world-name capability generalization stays [#579](https://github.com/soulsimulation/soulsimulation/issues/579). |
-
-The current public manifest listed these access homes during the retirement audit. The obsolete Mars and Little
-Martians card paths already returned 404 at the canonical site; a similarly named current world is not asserted
-to be the same saved world. Original dispatcher/fork support, bodies, physics, construction, music, assets and
-stored data are preserved. Removing unused card discovery does not remove strict world-bootstrap identity checks
-or authorize deleting the original world data. Engine extraction remains [#381](https://github.com/soulsimulation/soulsimulation/issues/381)/[#382](https://github.com/soulsimulation/soulsimulation/issues/382).
-
 ## Changes that preserve behavior
 
 1. Inventory imports, dynamic loading, generated assets, test coverage and deployment inputs before moving code
@@ -53,8 +34,7 @@ or authorize deleting the original world data. Engine extraction remains [#381](
    Separate mechanical moves from behavioral changes ([#382](https://github.com/soulsimulation/soulsimulation/issues/382)).
 3. Generalize content and capability inputs while preserving compatible saves, replay and asset URLs. Internal
    `sim-*` identifiers and old wire/snapshot versions are not global search-and-replace targets.
-4. Retire a source only after its consumers and required capabilities have migrated. The old Lab is deleted;
-   [physical coordination](../design/physical-coordination.md) names the last commit that holds it.
+4. Retire a source only after its consumers and required capabilities have migrated.
 
 Coordinate broad path changes with active owners before editing. A source move must not cause a feature lane to
 lose its implementation or invalidate proof without review. Keep the normal tier, review and release requirements.
@@ -85,7 +65,6 @@ lazy playback and the existing UI. Render outputs stay outside git.
 | Browser smoke | `pnpm e2e:smoke` when the required isolated services and media are ready |
 | Release qualification | Authorized release owner only; [release](../release.md) and existing gate accounting |
 
-This list describes checked-in commands; it is not a receipt that they all ran in a fresh cloud environment.
-The clean-cloud pilot in [#554](https://github.com/soulsimulation/soulsimulation/issues/554) must qualify that path. The shared
+The shared
 `scripts/bootstrap.sh` owns the install/asset logic; provider hooks such as the Claude cloud hook are thin wrappers
 around it. Do not make another provider emulate Claude environment variables to obtain a normal checkout.

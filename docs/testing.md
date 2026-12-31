@@ -360,14 +360,12 @@ reported as no result, never as a failure; one stopped at its time limit is a fa
 merge queue is off) reads the newest completed full run, daily or manual, and a red light push after it still counts.
 The release gate's CI evidence takes the fullest successful run at the exact candidate: a daily or manual run on main,
 then a push, then a merge group. A candidate with only a light run there leaves the heavy steps to the remote gate,
-which runs everything before a release. Until 18 Nov a push covered by a full merge-group run ran the marker job
-`merge-group-covered` instead; `ci.yml` no longer has it, and readers accept the marker only on those older runs
-(`.github/scripts/ci-main.mjs`).
+which runs everything before a release.
 
 **Launcher test legs.** The launcher's unit tests (V3-launcher-unit) run in three parallel CI legs, `launcher-0` to
 `-2`, each file one at a time. `.github/scripts/test-legs.mjs` splits the directory listing by the seconds per file
 measured on one hosted run (`test-leg-durations.json`); a missing or stale entry only unbalances the legs, never drops
-or repeats a file. The old engine's Soul Action test legs were retired in #2839.
+or repeats a file.
 
 **The job `soul-tools`** runs the tools' own tests, one and a half to two minutes hosted. It is picked by its own paths
 (`content`, `packages/form-rules`, and the page's code, `apps/web/src` and `apps/web/test`, which
@@ -495,54 +493,6 @@ and `t.test()` in each changed test file at the merge base and at the head.
 Titles built at run time are listed as unchecked, and so are the literal titles gone from a suite whose changed files build
 titles at run time: they may still run. A regex literal with a quote or backtick can mislead the reader for that file. To
 check a branch: `node .github/scripts/gate-renames.mjs --base origin/main`.
-
-## Capacity qualification workflow
-
-The manual capacity-qualification workflow and the benches it ran (the meetup, slopes, load and settled benches in
-`tools/bench/capacity/`) were removed in #6562: they started old-engine worlds, which no longer run. Its control
-script, `.github/scripts/capacity-qualify.mjs`, stays for the ref check and scrubbing that the timed-run workflow
-(`timed-run.yml`) imports.
-
-## A hundred worlds at once (#2301)
-
-The hundred-world and co-location benches were retired with v1 (0.134 D3). Their results remain in #2301 and #2451.
-
-## The 0.132 check (F5)
-
-`node tools/release/check-0132.mjs` checks 0.132's "Done when" lines 2 to 4 on a local Eden on the new engine. Eden runs
-behind the local front door (`v2/tools/ops/proxy/soul-game.caddy` with the run's addresses) and is switched with
-`tools/world-launcher/v2-switch.mjs`. Local only, fake minds, its own folder under `.local/check-0132/`.
-
-```sh
-node tools/release/check-0132.mjs --bin <release worldd, gatewayd, directoryd, driver> --pkg <replica wasm package> \
-  [--mars-web <mars/viewer/dist/client>] [--facts <eden facts>] [--agents 100] [--seconds 600] \
-  [--only 2,3,4] [--keep]
-```
-
-- **2.** A fresh agent pairs at `/pair` (the served client, approved in a real browser) and then walks, sits, lies,
-  takes, carries, puts down, says and gestures. Each step must show on the old page within 2 s. One uncut clip of the
-  page goes to `clip/`.
-- **3.** `--agents` seeded Souls are driven by the driver (`loads.mjs mix-<n>-even-every4`, `--trace`). It counts:
-  - intents never answered;
-  - acts not answered within 10 s;
-  - pairs of bodies closer than 0.3 m in two chunks running, sampled on the page.
-- **4.** A browser smoke of home, sign-in, sound, music and the camera.
-
-It prints a pass/fail table and writes `report.json` and `table.md`. Exit 0 when every line passes. The browser uses
-the first of the proof recorder's GPU flag sets (ANGLE Metal on macOS; ANGLE Vulkan, ANGLE GL-EGL, EGL on Linux) whose
-`WEBGL_debug_renderer_info` names a hardware renderer; with none, or `--gl soft`, lines 3 and 4 run on SwiftShader and
-line 2 is not reported.
-
-On the shared build machine, with its GPU, one command provisions everything in the run's own directory (node 22,
-pnpm install, media, the old page and the character set, Playwright's Chromium, the release builds and replica's WASM,
-the new page, caddy), runs the check and removes the run's world folders and checkout after:
-
-```sh
-gh workflow run timed-run.yml --ref main -f command=check-0132 -f ref=main -f args='--agents 100 --seconds 600 --only 2,3,4'
-gh run download <run-id> -D .local/check-0132-<run-id>   # report.json, table.md, check.log, clip/*.webm
-```
-
-The table is also in the run's summary.
 
 ## Away on each OS's own scheduler (#5891)
 
@@ -699,7 +649,7 @@ other builds; in CI (`CI` set) nothing is shared and the builds are as before.
 
 - [testing/playtests.md](testing/playtests.md): batteries, personas and casts play Souls and gods as coding-agent
   seats in a fake-mind world; Reviewer and Developer passes produce findings and scorecards. Measure on a quiet
-  machine, two repeats per arm. [testing/playtests-cloud.md](testing/playtests-cloud.md) runs them in a cloud session.
+  machine, two repeats per arm.
 - [testing/swarm-director.md](testing/swarm-director.md): `node tools/playtest/playtest.mjs direct <cast>` directs
   several Souls live from a cast file; the `souls-director` skill does it from a chat session.
 - How to run and judge them: [process/playtest-method.md](process/playtest-method.md).

@@ -5,8 +5,7 @@ model personas decide what each owner says and when. A browser observer records 
 review step scores every request against world truth. Use it to measure the Soul experience before and after a
 change. It is never part of CI.
 
-The method (what to measure, how to compare arms) is in [playtest method](../process/playtest-method.md). Running a
-replay set on a cloud machine is in [cloud playtests](playtests-cloud.md). Live multi-Soul scenes directed from a
+The method (what to measure, how to compare arms) is in [playtest method](../process/playtest-method.md). Live multi-Soul scenes directed from a
 chat session are in [swarm director](swarm-director.md).
 
 ## Reunion
