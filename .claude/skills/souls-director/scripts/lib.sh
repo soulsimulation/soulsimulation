@@ -57,10 +57,10 @@ machine_gate() {
 }
 
 # The server root must be a built checkout: dev-world launcher (it starts the new engine, v2/tools/dev/run.sh), built web
-# client, Soul controller CLI.
+# client.
 check_server_root() {
   local r="$1" miss=0 f
-  for f in tools/god-skill/dev-world.mjs apps/web/dist/index.html tools/world-launcher/soul/eden.mjs; do
+  for f in tools/god-skill/dev-world.mjs apps/web/dist/index.html; do
     [ -e "$r/$f" ] || { echo "server root $r is missing $f"; miss=1; }
   done
   return "$miss"

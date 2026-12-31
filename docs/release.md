@@ -50,8 +50,7 @@ service and data names stay `sim-*`. Every listed world runs the engine's `world
   merged fix needs no run of its own on main ([the list](../v2/docs/release.md#the-checks-a-release-head-must-pass)).
 - **The client.** Worlds serve the `soulsimulation/soul` release that `v2/client/release.json` pins. To change it,
   tag the release in soul, then `node v2/client/pin.mjs pin <x.y.z>` and `node v2/client/pin.mjs check`, and merge
-  the new pin; the next release bundles it ([the Soul client](../v2/client/README.md)). The old server's committed
-  client is still checked at preflight (`release-client.mjs check`; `eden-sync.yml` stamps it on main when it changes).
+  the new pin; the next release bundles it ([the Soul client](../v2/client/README.md)).
 
 ## The release workflow
 

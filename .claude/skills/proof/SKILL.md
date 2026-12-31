@@ -98,8 +98,8 @@ do the thing, show the result. With the default arrival start the steps begin on
 is 0:00); with `--from-load` they begin right after navigation. `mark('label')` stamps a chapter time into the sidecar
 so the PR can say "the panel opens at 0:07". Keep it to the journey the change affects.
 
-When an owner's card is on screen, set `SOUL_DIR` to the Soul's CLI folder (and `EDEN` to its `eden.mjs` if it isn't this
-checkout's). The example then holds a `listen` from before the page opens until the recorder exits, starting it again
+When an owner's card is on screen, set `SOUL_DIR` to the Soul's CLI folder (and `EDEN` to its client's file if it
+isn't the one the worlds serve). The example then holds a `listen` from before the page opens until the recorder exits, starting it again
 when the owner's message ends it. Keep that block when you copy the file.
 
 ## 3. Record

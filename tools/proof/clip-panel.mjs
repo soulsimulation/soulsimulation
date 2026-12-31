@@ -4,7 +4,7 @@
 // image per change, so the panel is exact to the logged time and adds no work to the take itself.
 import { spawn } from 'node:child_process';
 import { readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { pinnedClient } from '../lib/pinned-client.mjs';
 import { publicationFindings } from './publication.mjs';
 
 export const DIRS = { cmd: '→', reply: '←', receipt: '•', note: '·' };
@@ -61,18 +61,18 @@ const TERMINAL = new Set(['completed', 'failed', 'replaced', 'cancelled', 'cance
 
 /** The log the steps write to. `eden(dir, args)` runs one Soul CLI command in that Soul's folder and logs the command,
  *  the reply and (for an act) each receipt phase until it ends or the take does. */
-export function panelLog({ since, eden = resolve('tools/world-launcher/soul/eden.mjs'), pollMs = 1000 } = {}) {
+export function panelLog({ since, eden, pollMs = 1000 } = {}) {
   const entries = [], timers = new Set();
-  let open = true;
+  let open = true, cli = eden;   // no `eden`: the client the worlds serve
   const at = () => (Date.now() - since()) / 1000;
   const add = (dir, text) => { if (open) entries.push({ at: at(), dir, text: String(text) }); };
-  const run = (dir, args) => new Promise((done) => {
+  const run = async (dir, args) => { cli ??= (await pinnedClient()).cli; return new Promise((done) => {
     let out = '';
-    const child = spawn(process.execPath, [eden, ...args], { cwd: dir, stdio: ['ignore', 'pipe', 'ignore'] });
+    const child = spawn(process.execPath, [cli, ...args], { cwd: dir, stdio: ['ignore', 'pipe', 'ignore'] });
     child.stdout.on('data', (d) => { out += d; });
     child.once('exit', (code) => done({ out, code }));
     child.once('error', () => done({ out, code: 1 }));
-  });
+  }); };
   const watch = (dir, id) => {
     let last = null;
     const tick = async () => {
