@@ -96,10 +96,6 @@ sudo find "/var/lib/souls/worlds/worlds/$w/inbox" -mindepth 1 -delete
 sudo systemctl start "souls-gateway@$w"
 ```
 
-**Does it fit beside today's system?** Production: 8 cores, 30.6 GB of memory, about 173 GB of disk free. Today's
-worlds use 6.3 GB, and their unit may use at most 26 GB (O14, `v2/docs/machines.md`). With the new system's 3 GB
-slice that is at most 29 GB of 30.6 GB, 9.3 GB at today's use. Yes.
-
 ## How it stays apart
 
 - It starts, enables and restarts nothing but the alarm daemon, `souls-alarms.service` (O2, #2731; runbook
@@ -326,12 +322,6 @@ install -o root -g root -m 644 <scratch>/models/models.json /var/lib/souls/model
 The check prints how many of the facts' things the table maps, of its rows: the two numbers are equal for a bake of
 the same backup (Eden: 5,171 of 5,171); near 0 means the ids differ (a template bake, or another backup), so do not
 place it. Files are only added and are named by their hash, so a re-bake needs no delete; `models.json` goes last.
-
-## Not yet in it
-
-- Sleep and wake (O2, #2731) is not built; the install has no unit for it.
-- Log shipping (O3, #2732) runs inside `worldd`; its object-store keys go in `secrets.env` once it lands.
-- Pairing (W2, #2705) runs inside `directoryd`; it needs nothing more from the install.
 
 ## Creating served worlds (W3b)
 

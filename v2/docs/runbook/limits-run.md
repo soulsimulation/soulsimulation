@@ -52,10 +52,6 @@ Fixed before the run (`guard.mjs` `BARS`):
 | | Eden's memory, or `souls.slice`'s | above 85 % of its `MemoryMax` (3.4 of 4 GB; 15.3 of 18 GB) |
 | | the probe | silent for 30 s |
 
-On 24 Nov 2026 the first preflight against production refused: the 11 moved worlds, idle, held 10.4 of the
-slice's 14 GB (74 %), above the 60 % start bar, while Eden itself stood at 1.8 of 4 GB. Gene chose a larger slice:
-`MemoryMax` 18G, set live with `systemctl set-property` and in `v2/tools/ops/units/souls.slice`.
-
 An aborted rung is in the table as `aborted by the guard (<reason>)`, beside what it measured until the stop.
 `limits.sh` exits 4 after an abort or a refusal, and 0 when every rung ran.
 

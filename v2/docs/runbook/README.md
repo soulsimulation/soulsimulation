@@ -33,9 +33,3 @@ examples on the other pages against their source files. It reads the documents a
 - [operators.md](operators.md): who may edit every world of the site, and how that is given and taken away.
 - [mcp.md](mcp.md): the MCP endpoint that apps which take only a URL use to run a Soul.
 - [limits-run.md](limits-run.md): the limits run (0.133 P3), measured once on the production machine after every world has moved.
-
-## Not here until its task merges
-
-Each adds its own row when it lands: sleep and wake (O2, #2731), visitors' page errors (O25, #3336), a placed world
-served behind the gateway (C1, #3365), a full disk and a bucket out of reach (O10, #2806), restore from the archive
-(O12, #2807), a gateway upgrade (O16, #2809), a release (O18, #2811) and the front door (O19, #2830).
