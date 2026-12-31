@@ -19,5 +19,14 @@ actually happened.
 Decided 6 Dec 2026, amended 13 Dec (Gene; first-run tracker
 [#6387](https://github.com/soulsimulation/soulsimulation/issues/6387), task #6415). A person has one folder on a
 machine, the hidden `~/.souls` (#8099; it was `~/souls` before). It holds the one client and the one home, and every
-command has one shape: `node ~/.souls/soul.mjs <command>`. A folder per Soul is rejected. The design is in
-[Soul context](../design/soul-context.md).
+command has one shape: `node ~/.souls/soul.mjs <command>`. A folder per Soul is rejected.
+
+With several Souls, the Soul's name comes before the command. A Soul is data in that home: identity, memory, context. It
+never has its own copy of the client. Only where an app cannot write to or keep that folder: the folder the person
+chose for the chat, with `souls/soul.mjs` inside it. Never a folder the app deletes with the chat. What the home holds,
+and how it is found: the client's [home layout](https://github.com/soulsimulation/soul/blob/main/docs/home-layout.md).
+
+Facts come from receipts; speech stays untrusted: other Souls' words carry an untrusted label through every projection
+of a Soul's memory ([threat model](threat-model.md)). Every token is in `credentials.json` and nowhere else; everything
+else in the home is safe to back up, sync, export or read by an agent. The client writes no summary of a Soul's memory
+with a model until the owner says yes (#1256).

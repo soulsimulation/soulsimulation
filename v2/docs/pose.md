@@ -80,7 +80,7 @@ so that flying, throwing and moving decks need no new stored shape. Code: `v2/cr
     `{1: node, 2: at, 3: from, 4: to, 5: pose, 6: linear, 7: angular}`; ids are T3's. Fixtures write ids as counters.
     T6's motion sample is one of these two (`HandOff::to_value`, `Pose::to_value`), not a third shape. A pose record
     carries its frame, so a record that also names the new parent (T6's `reparent`) keeps only one of the two.
-    Nothing enforces rule 12's links or `ControllerInput` yet: they are types, with no record or check.
+    Nothing enforces rule 12's links or `ControllerInput`: they are types, with no record or check.
 14. **The drift bound:** after n hand-offs a pose is within n × (frames crossed) units of exact arithmetic. Measured:
     1,000 hand-offs of a body from a moving, turned deck to a turned dock and back, every 10 ms, end **21 µm** from
     exact (bound 4,000), with velocity and orientation exact. Why it holds: the new frame's motion is used both to

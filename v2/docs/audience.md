@@ -6,13 +6,17 @@ Fixtures: `v2/crates/replica/fixtures/audience/` (a header and a log). Checks: `
 The store that keeps the words and the redaction list is K16's (`v2/crates/sim/src/text/mod.rs`); signing in (W1),
 removal end to end (W7) and who may act (F6) are not here.
 
+The world runs the references, the removal and the link types of this page. The resolver, audience nodes and facets
+(rules 1 to 3) define what the served views must equal, and only `tests/audience.rs` runs them: a served world keeps a
+closed container and a field with an audience apart as it sends them (rule 3, `v2/crates/worldd/src/closed.rs`).
+
 ## Who may see a record
 
 1. **An audience is everyone, or an id naming a set of principals, and that set is written once.** Principals are
    Souls and creators, each named by an id the directory mints, never an account id. Any audience id that is not an
    audience node (rule 2) is one principal's own, with that one member for ever: a whisper's, a creator's private
    state. An audience node's members are its own `souls:member` links, written in the entry that creates it and never
-   changed (a later member link or unlink is refused as `audience-members-fixed`). So **a record is seen by its
+   changed (no later member link or unlink). So **a record is seen by its
    audience's members as they were when it was written**: a principal who joins later is a member of a new audience,
    not the old one, and is never sent what came before. A viewer is sent the public views, its own and those of each
    audience it is a member of (T7 rule 5).
@@ -30,16 +34,15 @@ removal end to end (W7) and who may act (F6) are not here.
    `owner` and `linked` name Souls. **When an audience is superseded,** the commit moves what has it to the new one,
    in entries of each audience: each facet ends and a new one takes its fields (rule 3), and each link of the old
    audience at the thing is unlinked and linked again under the new one, with a new link id. A node other than a
-   facet may not have a group audience (`audience-group-node`), except a `closed` container's children, which are
-   E22's. Each change of members thus costs a new audience node, one member link per member and the moves: a crowd
+   facet may not have a group audience, except a `closed` container's children. Each change of members thus costs a new audience node, one member link per member and the moves: a crowd
    that churns under a `linked` rule (a lecture's listeners) should take the public audience, or a rule B5 and R3
    measure first.
 3. **A node has one audience for life (T6), so a field of another lives on a facet.** When a kind's field rule
    resolves to an audience other than its node's (a seat's `hand`), the field lives on a child of kind `souls:facet`
    with that audience, written by its own entries ([effects.md](effects.md) rule 6). The commit creates it, in an
-   entry of that audience, before the field's first value. What opening a `closed` container (SA-F8 section 9) does
-   to its fields and children is E22's; on this page it is a facet with the `closed` rule's audience.
-   **Until E22, a sync keeps a closed container's contents apart** (#3915): the world answers a record under a node
+   entry of that audience, before the field's first value. On this page what a `closed` container (SA-F8 section 9) holds is a
+   facet with the `closed` rule's audience.
+   **A sync keeps a closed container's contents apart** (#3915, E22): the world answers a record under a node
    whose kind's entry declares `closed` with empty bytes, as it answers a node not granted, to any Soul that is not
    in the rule's audience at the container now (`owner` and `linked` resolved as above; `creator` is the creator
    alone) and is not the Soul that put the thing in. The creator always sees in, and a body in a place of the

@@ -11,9 +11,10 @@ B7) and plans and schedules (the client's: I9, R15) are not here.
 
 1. **An intent is what an agent asks; the engine performs the motion.** The zone's writer mints an id for each intent
    it reads, from its own scope (T3 rule 1), and every effect the intent causes names that id as its cause (T6 rule
-   6, cause 1). The intent is kept in the log as received, with its id, in an entry body of its own that I4 and K4
-   add to T6's schema (T6 rule 3: a new record is a new schema); that is how an order is in the log and survives a
-   restart. Words in it are references (T8), never words.
+   6, cause 1). The intent is kept in the log with its id: field 3 of the tick's part lists each intent answered in
+   the tick, `{1: actor, 2: sequence, 3: intent id, 4: answer frame, 5: intent}`, 5 as received and left out when the
+   intent holds words (`worldd::answers::ANSWERED`). An order's own entry carries it too (`souls:order`, field 6); that
+   is how an order is in the log and survives a restart. Words in it are references (T8), never words.
 2. **An intent is `{1: actor, 2: verb, 3: target, 4: parameters, 5: sequence, 6: basis, 7: expiry, 8: resources, 9:
    fallbacks, 10: replaces, 11: body, 12: reflex}`.** 3, 4, 8, 9, 10, 11 and 12 are left out when empty, never written
    empty (`not-canonical`), and an intent re-encodes to exactly its own bytes. Any other field is refused
@@ -24,9 +25,7 @@ B7) and plans and schedules (the client's: I9, R15) are not here.
    B16). The world keeps the marker with the intent in the log, so a replay reads the same.
 3. **What each field holds.** The actor is a Soul or a creator's principal id (T6); a creator driving a body the
    world owns is the actor, with the creator's own sequence, and field 11 names that body; it is there exactly when
-   the actor is a creator, an edit excepted (rule 15) (`creator-without-body`, `body-not-a-creators`). **Field 11 is proposed here for the
-   owner's decision at the trunk stop:** the issue's field list has no place for the body, and lane I's I13 hands
-   back without one (`v2/docs/tranche/I-R-intents-and-replica.md`, "Could not resolve" 2). The sequence is per actor
+   the actor is a creator, an edit excepted (rule 15) (`creator-without-body`, `body-not-a-creators`). The sequence is per actor
    and never reused, so a reconnect never repeats an act. The basis is the version it was decided against (T3:
    lineage, zone, epoch, sequence). The expiry is in world time (T5), never the client's clock. The target is a node,
    or a selector from a closed list that the engine binds at commit and records as its choice: the first, any free
@@ -497,7 +496,7 @@ where it stepped off.
     edit stays, some of it by the other side's, it is not turned and is the next one still: the answer says so, and that
     an older one is turned by its name.
     This adds a kind and two optional answer fields and changes no other kind's bytes
-    (`goldens.txt`): additive, as the coordinator decided on #3362, so the protocol stays version 1.
+    (`goldens.txt`): additive, as the coordinator decided on #3362, so it was no new protocol version.
 16. **A set-down is a form verb, `hands:set-down`** (E4's caller, #3604): its target is the thing the actor's body
     holds, parameter 1 the placement word by its placements name under `place:` (`place:next_to`; here when
     absent: a text in the log is a namespaced name), 2 the anchor's id for the words that need one, 3 the facing (a

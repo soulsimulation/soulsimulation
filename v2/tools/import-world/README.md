@@ -65,9 +65,9 @@ Steps, if run apart: `node v2/tools/import-eden/export/export.ts --backup <file>
 
 ## Kept outputs: importing without v1 (0.133 R9a)
 
-The exporters (`v2/tools/import-eden/export/export.ts`, `bake/bake.ts` and `export/backup.ts`) read worlds through v1's packages: the world compiler, its core library, the mesh generators and the old server.
-0.134 deletes them. The Rust importers (`cargo run -p import-world` and `-p import-eden`) need only replica, so each
-world is exported once while v1 still exists, and only the exporters' outputs are kept.
+The exporters (`v2/tools/import-eden/export/export.ts`, `bake/bake.ts` and `export/backup.ts`) read worlds through packages of v1 that are still here: the world compiler with its core library, and the mesh
+generators. Its server went with 0.134. The Rust importers (`cargo run -p import-world` and `-p import-eden`) need only
+replica, so each world was exported once, and only the exporters' outputs are kept.
 
 - **Template worlds** are built from repository content, so their outputs are public media on the asset CDN, listed in
   `tools/assets/manifest.json` under the set `import`, which is pulled only when named:
@@ -83,10 +83,10 @@ world is exported once while v1 still exists, and only the exporters' outputs ar
   ones, except for the hash of the backup they were rebuilt from. The files without params stay on the CDN under their
   own keys.
 - **Live worlds** (Mars College, and any world holding people's things or edits) are not published. Their facts and
-  models are exported at the production switch (0.133 W4), from fresh backups, while v1 still exists, and the release
-  owner keeps the outputs privately, beside the backups they came from. After 0.134 a live world is imported only from
+  models were exported at the production switch (0.133 W4), from fresh backups, and the release
+  owner keeps the outputs privately, beside the backups they came from. A live world is imported only from
   those kept files.
 
- a template world built and edited by today's server code, backed up with today's backup
+Test (its fixture is a recorded old world, `test/fixture.capture.json`, backed up with today's backup
 tool, under `.local/import-world/test`; needs `pnpm install` and cargo):
 `node --test v2/tools/import-world/test/import-world.test.ts`.

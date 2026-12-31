@@ -25,7 +25,7 @@ doubled.
   4. keeps its cursor moving forward only: a repeat's answer carries the version of its first commit;
   5. treats `world.restarting` as the gateway's own answer, not the world's: it sends the intent again shortly after.
 
-  The served Soul client (`v2/client/src/daemon/daemon.mjs`) sends each intent at most once and does not do step 3.
+  The served Soul client (`src/daemon/daemon.mjs` in `soulsimulation/soul`) sends each intent at most once and does not do step 3.
 - **The world hands on what the old gateway can no longer take.** Each gateway connection to the world begins with a
   handover ask (`{31: []}`). An act still going when its gateway went (a walk across the town) ends after the
   restart; the world sends its answer to the newest gateway connection, or holds it until one asks

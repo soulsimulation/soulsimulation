@@ -1,7 +1,7 @@
 # Development
 
-Setup, the one command for a local world, and the repository's layout. For directory responsibilities in more detail,
-see [repository layout](development/repository-layout.md).
+Setup, the one command for a local world, and how to try a change. The folders are listed in the
+[documents' index](README.md).
 
 The checkout can live independently of any strategy workspace. Use repository-relative commands and the
 [workspace recovery guide](process/workspace-relocation.md) when moving an existing installation.
@@ -15,7 +15,7 @@ The checkout can live independently of any strategy workspace. Use repository-re
   (`CADDY` names another). Older versions are not tried here; 2.6.2 does not start.
 - The engine's Rust toolchain is pinned in `v2/rust-toolchain.toml`. It is needed only where the engine is built: a checkout
   whose `v2/` and `content/` are a published kit's takes the kit's programs ([a first copy without a build](#a-first-copy-without-a-build)),
-  and one engine version is built once on a machine ([engine builds on your machine](testing.md#engine-builds-on-your-machine)).
+  and one engine version is built once on a machine ([engine builds on your machine](#engine-builds-on-your-machine)).
 
 ## First run
 
@@ -32,6 +32,7 @@ In a cloud environment, CI runner or any other executor, use `scripts/bootstrap.
 first two commands. It installs locked dependencies and pulls media only when the lockfile, the `package.json` files or
 the media manifest changed since its last successful run, and `--no-media` skips the pull. It needs Node and pnpm
 already on the image. The Claude cloud SessionStart hook (`scripts/cloud-session-start.sh`) is a thin wrapper around it.
+Do not make another provider emulate Claude environment variables to obtain a normal checkout.
 
 Media is listed by repository path in `tools/assets/manifest.json`; see `tools/assets/README.md` and
 [the CDN](operations/cdn.md).
@@ -252,6 +253,24 @@ What is said of a weather rule holds for it too, and a world may have one of eac
   and of the Soul what a walk may. With no `of_kind` the act is the thing's own.
 - The page and the client do not tell a visitor yet that a world has such a rule.
 
+## Engine builds on your machine
+
+A local world (`v2/tools/dev/run.sh`, and everything that starts one: `old-page.mjs`, `world.mjs`, the playtest,
+proof and test-harness tools) runs this engine version's shared build, not its own: `v2/tools/dev/engine-build.mjs`
+builds the release programs and replica's WASM package once per version (the tree hash of `v2/` and `content/` as they
+are on disk) into `.local/engine-builds/<key>/` beside the main checkout, publishes it with one rename, and clones it
+into a checkout's `v2/target` (`release/`, `wasm-load/pkg/`), where every tool looks. A fresh worktree that does not
+change `v2/` builds nothing; one that does builds once, through `sccache` (one cache, `.local/sccache`, 20 GB; without
+sccache it says so and builds plainly), and shares the result. Cargo judges a source file by its time alone, so before
+it compiles, engine-build gives the time now to every file whose content differs from what the build folder was last
+compiled from (`engine-build.compiled`): a file put back with an old time is still built (#7626). `run.sh` first looks for a published kit
+of the same version and puts its programs into that folder (`v2/tools/dev/ready.mjs`,
+[a first copy without a build](#a-first-copy-without-a-build)); the kit's WASM package lacks the `vectors`
+exports. `v2/tools/ci.sh` builds its own; `v2/tools/encoding-vectors/run.mjs` and
+`v2/tools/bench/replica-equal`, run by hand, stop with an error without them and need a build. Run `node v2/tools/dev/engine-build.mjs` alone to
+fetch a checkout's build for a tool that does not start a world (a bench). V2_BIN and V2_REPLICA_PKG still name
+other builds; in CI (`CI` set) nothing is shared and the builds are as before.
+
 ## Try an engine change
 
 To walk a Soul about in a world that runs your change, to the engine or to a kind of thing (its entry in
@@ -286,9 +305,8 @@ the folder the `soul` line names:
 
 The engine's programs are published with each world kit, the package the Soul client is tested with. When a kit was built from
 the same `v2/` and `content/` as your checkout, `run.sh` uses its programs and builds nothing. Each release has a kit,
-so a clone of a release's tag needs no Rust. **This holds for the releases after 0.199** (`<version>`: the one marked Latest under
-[Releases](https://github.com/soulsimulation/soulsimulation/releases); while that is 0.199 or older, see
-[below](#until-a-release-after-0199-is-out)):
+so a clone of a release's tag needs no Rust (`<version>`: the one marked Latest under
+[Releases](https://github.com/soulsimulation/soulsimulation/releases)):
 
 ```sh
 git clone --depth 1 --branch v<version> https://github.com/soulsimulation/soulsimulation && cd soulsimulation
@@ -324,25 +342,6 @@ what this run needs on this machine (linux-x64):
   your Mac has to be turned off for them. Where a Mac refuses them all the same, as one managed by an employer may, `run.sh`
   says that they do not start and builds. For an Intel Mac and for Linux on ARM there are none.
 - **A fork** that publishes kits of its own names its address in `SOULS_KITS`.
-
-#### Until a release after 0.199 is out
-
-The tags up to 0.199 have an older `run.sh`, which fetches nothing. Until there is a newer one, a first copy without Rust is
-main's checkout with a kit's programs that you name yourself. On Linux x64:
-
-```sh
-git clone --depth 1 https://github.com/soulsimulation/soulsimulation && cd soulsimulation
-mkdir -p .local/kit && (cd .local/kit &&
-  curl -fsSLO https://github.com/soulsimulation/soulsimulation/releases/download/kit-2.48/souls-kit-2.48.tar.gz &&
-  curl -fsSLO https://github.com/soulsimulation/soulsimulation/releases/download/kit-2.48/souls-kit-2.48.sha256 &&
-  sha256sum -c souls-kit-2.48.sha256 && tar -xzf souls-kit-2.48.tar.gz)
-V2_BIN="$PWD/.local/kit/bin/linux-x64" V2_REPLICA_PKG="$PWD/.local/kit/lib" v2/tools/dev/run.sh --copy pond-village
-```
-
-This runs the kit's engine, not your checkout's: a change of yours in `v2/` is not in it, and the line `copy` says "the engine
-of V2_BIN, not this checkout". Measured once, kit 2.48 with the checkout of 23 December 2026 (`9b2d6dff92`), on a clean hosted
-machine with 4 processors: 9 seconds to the line `end`, and the walk to the bench took 31. A newer
-checkout, or another kit, is not tried.
 
 ### What a creator does
 
@@ -494,17 +493,25 @@ the port it began with, for the Soul knows the world by its address. Its path ha
 
 ## Layout
 
-| Where | What |
-|---|---|
-| `v2/crates` | The engine: `sim` (the world's rules), `worldd` (one process per world), `gatewayd` (the Soul gateway), `directoryd` (accounts, worlds, sign-in), `replica` (the page's copy of the world, built to WASM), `supervisor`, `assets`, `machines`, `listen`, `skills` |
-| `v2/tools` | Its tools: `dev/run.sh` (a local world), `ops` (the runbook's commands, units, the front door), `origin` (the viewers' stream), `import-eden`, `templates`, benches |
-| `v2/client` | The pin of the Soul client release the worlds serve (source: the `soulsimulation/soul` repository) |
-| `v2/docs` | The engine's contracts and the operator's [runbook](../v2/docs/runbook/README.md) |
-| `content/kinds` | Kinds as data: each thing's entry, forms and cases |
-| `apps/web` | The page: renderer, camera, sound, home, sign-in, panels |
-| `tools/world-launcher` | The launcher: serves the page and the home page, binds each world to the new engine |
-| `mars/viewer` | The people's character kit and renderer parts the page uses ([mars/AGENTS.md](../mars/AGENTS.md)) |
-| `packages/*` | Shared TypeScript: `protocol`, `client`, `kernel`, `library`, `generators`, `ground`, `world-compiler`, `conformance`, `camera`, `music`, `form-rules`, `engine-contract` |
+What each folder is stands in the [documents' index](README.md). `mars/` is not the Mars world: it holds the people's
+character kit and renderer parts the page uses. Do not delete it as cosmetic cleanup
+([mars/AGENTS.md](../mars/AGENTS.md)).
+
+## Changing the layout
+
+A world-agnostic platform can contain a Mars template or a Little Martians asset pack. It should select behavior
+from declared capabilities, body definitions and content contracts, rather than a world's spelling or a character's
+display name. A new compatible world should not require editing the engine.
+
+1. Inventory imports, dynamic loading, generated assets, test coverage and deployment inputs before moving code.
+2. Define package boundaries; move code and its tests together, updating CI scope and asset/release inputs.
+   Separate mechanical moves from behavioral changes.
+3. Generalize content and capability inputs while preserving compatible saves, replay and asset URLs. Internal
+   `sim-*` identifiers and old wire/snapshot versions are not global search-and-replace targets.
+4. Retire a source only after its consumers and required capabilities have migrated.
+
+Coordinate broad path changes with active owners before editing. A source move must not cause a feature lane to
+lose its implementation or invalidate proof without review. Keep the normal tier, review and release requirements.
 
 ## Conventions
 

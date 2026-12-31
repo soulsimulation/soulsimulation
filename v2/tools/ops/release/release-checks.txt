@@ -1,0 +1,15 @@
+# The checks a release head must pass, one name on each line; what follows a # is a note.
+# `release.sh checks` reads this list and refuses a head where one of them has no successful run.
+v2-rust            # one of the ten CI legs that together run v2/tools/ci.sh (.github/scripts/ci-scope.mjs V2_LEGS)
+v2-sim             # another of those legs
+v2-worldd          # another of those legs
+v2-worldd-long     # another of those legs (worldd's long test files, ci.sh WORLDD_LONG)
+v2-worldd-slow     # another of those legs (worldd's slow test files, ci.sh WORLDD_SLOW)
+v2-worldd-edit-0   # another of those legs (one of the three parts of worldd's tests/edit_served.rs)
+v2-worldd-edit-1   # another of those legs (the second part)
+v2-worldd-edit-2   # another of those legs (the third part)
+v2-wasm            # another of those legs
+v2-client          # another of those legs
+ci-ok              # the light set of every change (build and types, bundle, smoke, affected tests)
+scrub-guard        # no device details, secrets or personal data in the tree
+gitleaks           # no secrets

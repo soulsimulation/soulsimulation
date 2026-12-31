@@ -37,7 +37,7 @@ the machine, not a person. The code is `v2/crates/supervisor/src/deploy.rs`; the
    no rehearsal: once the wait is over it is named as still going, and the world is not refused for it (#11995). An intent left with no end is named in the refusal: its Soul, verb, target and sequence, the copy's
    last answer for it and the world's. Invariants, not hashes: two builds fed the same intents need not
    write the same bytes. A failed rehearsal leaves the pin where it was. When the release staged library entries for
-   the world (`<world>/entries.next`, `worldd entries stage`, [release.md](../release.md)), the copy gets those
+   the world (`<world>/entries.next`, `worldd entries stage`, [release.md](../../../docs/release.md)), the copy gets those
    instead of `entries/`, and after the pin they are swapped in just before the restart, in one step, so a deploy killed
    there leaves the world one whole set (the world's own kept as `entries.before`); a canary rollback puts the world's
    own back whole only when the new build wrote no record, and otherwise only the kinds the old build cannot read (below). While they change places `<world>/entries.swapping` says which set
@@ -162,6 +162,59 @@ Agents' sockets are the gateway's (I1): they stay open through every restart, in
 are answered `world.restarting`, and those the world had not answered are sent again when it is back. Every act the
 bad build answered is in the log, which the old build reads on its start.
 
+## A release's library entries
+
+`release.sh entries`, `worldd entries`: a world's kinds come from its own folder
+(`<world>/entries/`, one `<kind>.json` each), which its seed wrote once and every start reads, so before this step
+a content fix reached only a world that was reseeded. Before the move, `entries plan` lists for each world which
+entries this release's `content/kinds` (staged as `reseed/kinds`) changes, and which change is refused and why; it
+changes nothing and its output is in the summary, dry run or not. In the move, just before each world's deploy,
+`entries stage` writes that world's whole entries with the changes (each repaired against its facts as a seed
+repairs them) as `<world>/entries.next`, never touching `entries/`. The deploy rehearses the new build on a copy of
+the folder with them and swaps them in between the pin and the restart (the world's own kept as
+`entries.before`), so only the new build ever reads them, and its one restart takes them under the world's own
+header (a changed entry's new revision is paired with the one the header pins). A deploy that fails before the pin
+leaves the world's own; one rolled back by its canary puts the world's own back only when the new build wrote
+nothing under the release's (data never rolls back), and the move removes what it staged. A change the world's
+state may no longer fit is held by name for that kind alone (a `kept:` line; the world keeps its own entry, and the
+release's other changes and added kinds are staged, #7412): a state field gone that a thing of the world carries, an
+entry the world keeps may read or not everyone may see, or one of a kind with roles (the plan reads the world's
+things to tell; what a thing is given between the plan and the restart stays on it, read by nothing), a new field
+whose number things hold an older value under, one retyped, an enum value gone, an int's range narrowed, a slot
+gone, renumbered or admitting less, a role gone, another owner. A world that would not
+build, would leave a pinned revision with no definition, or keeps no header is refused by name and nothing of it is
+staged (`entries.<name>`). A plan or stage that takes longer than `ENTRIES_WITHIN_S` (300 s; it reads the whole
+world from its disk) is stopped and says `not upgraded`: the world deploys on its own entries. An entry only
+the world has is kept. An entry only the release has is added to every world (#4954), so a new Soul Action reaches
+it with the release, no reseed: `entries plan` lists each as `add <kind>`, and the world's next start defines its
+kinds in the world's history at its first tick (`kinds defined: ...`, each a `souls:kind` node naming the pin; the
+entry stays in the world's entries), as a creator's kinds are, since the header a world's log names never changes;
+its log before them replays unchanged. A kind the header pins by another revision is not one of these: it is paired
+as before or stays unmade. The library's names are every world's: a world's own entry of the same name in its own
+namespace overrides one, which is then not added. **A fork** (a world made from a template) has its
+`boot` and its header written once, at the fork, and they name what it was made with: each entry file by its hash, each
+kind by the hash of its definition (#6802). It takes the release's changes too (#10234), but for one, a `kept:`
+line of the plan: `entries.changed-here`, where the entry in the world is neither the one it was made with nor one a
+release put there. A change may give a kind another hash (its places' numbers and what they admit, what it may hold,
+its roles; not its sizes, points, forms, words or looks): its line then ends `; its kind gets another hash` (#12025).
+The log goes on naming the old one, which each start takes from the world's `world.kinds` (an activity, whose hash is
+its roles', by the pin that text names it by) and reads by the entry the world has, so the log before replays
+unchanged. A world whose `world.kinds` lacks it keeps its entry, `entries.pin-changed`. Where a world's rehearsal fails and such entries were staged, the move stages it again with
+`--keep-hashes`, on its own entries of these and the release's others, says so (`once more on its own entries of ...`)
+and deploys it once more. The stage first keeps each entry the world was made with in `<world>/entries.made/` and
+lists there (`changes`) the hash of what it puts in its place; a start takes a file by `boot`'s hash or by that
+list. A kind added since the fork is mended the same way once a stage has found it byte for byte a release's own; that
+stage writes the list even where it changes nothing. In any world a change of who is told what is in a thing (an entry's
+`closed`) or of who is told one of its fields has a line of the plan of its own, `who is told what is in <kind>, of the
+past as well: was ..., now ...` and `who is told the <field> of <kind>, of the past as well: ...`, and a rollback says
+the same of what it puts back: each start makes the kept history again from the world's records and tells it by the entries the world has then. No
+entry is added of a kind the fork's header already pins by some revision. Its start takes an entry its `boot` does not
+name only as such an added kind's (`served-fork-support-mismatch` otherwise, as for a changed or missing entry, a
+changed header or `boot`), and defines it at its first tick as above. A creator's own kind
+of the same name (`namespace:name`) stays the world's: the release's is not defined beside it, and the start says
+`kinds.added-clash: <kind>: the world's creator defined it`. A later `rollback-v2.yml` first
+puts back the entries the old build cannot read or start with ([the engine's rollback](../../../docs/release.md#a-rollback)); the release's others stay.
+
 ## A world's tiles in blocks
 
 A world made before there were blocks keeps its ground in one piece, and every land edit writes all of it. One edit may write at most
@@ -251,7 +304,7 @@ The world's socket is the placed world's `/var/lib/souls/run/<world>.sock` (`pla
 `deploy` prints the timeline (ms from its start), then `Kept`, `RolledBack { fault }`, `NotDeployed { why }` or
 `Refused { why }`; it exits 0 only for `Kept`. `deploy rollback` takes a world back by hand, with the same schema check
 (it assumes the build being left wrote records), and refuses `rollback.wrong-from`, changing nothing, unless the
-world is pinned to `--from`; `rollback-v2.yml` runs it ([release.md](../release.md)). Put the build on the machine first
+world is pinned to `--from`; `rollback-v2.yml` runs it ([release.md](../../../docs/release.md)). Put the build on the machine first
 (`$WORLDS_ROOT/builds/<hash>/worldd`, `supervisor hash <file>` for its hash).
 
 ## The proof run

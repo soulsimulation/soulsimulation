@@ -2,8 +2,11 @@
 
 Engine v2 E23 (#2736). The one mechanism behind carrying together (B9, B14), pushing and wheeling (E5), walking
 together (E9), driven vehicles (E12) and rides (N12): several bodies and things move as one, each keeping its place,
-with one of them steering. Those six tasks build on this page and define no group of their own. Code:
-`v2/crates/replica/src/group/` (types, the check, the fixtures and their tests). It rests on T2
+with one of them steering. What does any of these builds on this page and defines no group of its own. Code:
+`v2/crates/replica/src/group/` (types, the check, the fixtures and their tests). No world runs the check: the tests of
+carrying (`sim::activity::carry`) and of rides (`sim::courses`) hold what they build against it. E5, E9 and E12 (#2778,
+#2780, #2783) were closed before they were built as planned: walking hand in hand is below, driven things are
+`worldd`'s `engine::driven` (#4932). It rests on T2
 ([world-model.md](world-model.md)), T4 ([pose.md](pose.md)), T1 ([zones.md](zones.md)) and B5's joint activities.
 
 ## The group
@@ -146,7 +149,7 @@ step remains for a walk that meets one once it runs. A lift is made with every m
 (`carry-floors-apart` otherwise) and never
 on a floor that keeps a course or stands on a node that does (`carry-floor-moves`). The floor of a lift is kept on the
 crew's node, so a restart sets a load held on a floor down on that floor. Carrying a load from one floor onto another
-is not done yet, nor is a crew taking a part out of its place on a floor (`crew-on-floor`).
+is not built, nor is a crew taking a part out of its place on a floor (`crew-on-floor`).
 
 **One frame (#9122).** A carry reads every body in its own frame (the floor it was lifted on): each member where its
 step would stand it, whatever node it stands on, and the bodies round it, those on its floor and those on another
@@ -159,8 +162,8 @@ and the outlines it began in are said in the new floor's frame in one transform,
 keeps from its carriers (span, sides' places, the hold off them) is no frame's and stays. The floor is kept on its node
 at once, so a set-down, a break-off and a restart land on that floor. Not while the node is on a lift's or a
 set-down's track. A member's step onto another floor is one the joint may take (a floor that stays put, level with the
-crew within 0.25 m), but the door stays held (`souls:crew-held-up`) until a crew's other members can follow through
-it (#9177): until then no served crew is split, and none is handed over.
+crew within 0.25 m), but the door stays held (`souls:crew-held-up`), for a crew's other members cannot follow through
+it (#9177, not built): no served crew is split, and none is handed over (`Engine::hand_over` is off).
 A load a restart set down (#5665) leaves no walk running: the front's walk, sent again by its gateway after the
 restart, is refused (`in-a-crew` while the load goes down, `crew.load-set-down` once it is down), each saying the load
 was set down by the world, with `try: activity:leave <crew>`; the crew's own next lift, take, put or set-down ends that.
@@ -346,6 +349,45 @@ its edge, moving with it, so a walker never passes between them and goes round i
 Its own carriers do not see it.
 
 No task needs a seventh idea: each is one of these with its own data (places, outline, speed, region, stops).
+
+## How holds work today
+
+Paths start in `v2/crates`. Creator edit claims play no role.
+
+* **Hand.** In `sim/src/slots/hands.rs`, `Holding::take`, `put` and `contact` transfer a thing
+  into or out of a body slot. A put or accepted give can free it. Another Soul cannot take it.
+  Leaving an activity or restarting leaves that parent and slot intact.
+* **Crew.** In `worldd/src/engine.rs`, `Engine::act_on` admits Take, Lift, Put and SetDown.
+  Naming a goal gives no grip. The carried load rides in the crew's slot. `holds_on` reads the
+  grips. `carrier_leaves` can release a spare side carrier. Losing a required carrier calls for
+  lowering. In `sim/src/activity/carry/mod.rs`, `Carry::set_down`, `release` and `lower` bring
+  the load to rest. A blocked landing can keep it held and Leave pending.
+* **Raised but unseated.** In `worldd/src/engine/raise.rs`, `raise_busy` can park a part
+  standing in its crew's grip when seating stalls. `member_part` in `worldd/src/steps.rs`
+  skips it. A crew member can retry Raise or request Lower through `raise_again`. After restart
+  `raise_resumed` turns a recognized interrupted raise into lowering.
+* **Seated support.** Put can end a carry while `hold_standing` records continuing grips.
+  In `sim/src/structure/mod.rs`, `Assembly::holders` counts started holds and kept shares.
+  A share is kept for a holder who went, and ends as its crew takes the part out or lays it down.
+  `Assembly::held_up` checks required holders or bracing. `Structure::check` checks the proposed
+  change. Only joints declared for that pair count (`Assembly::joint`, `Structure::joint_link`).
+* **Joined work.** In `worldd/src/steps.rs`, `Engine::member_builds` assigns workers per pass.
+  `build_stations` picks stock and stations. `start_work` excludes competing assignments and
+  records the child crew's load and goal under the original joins. Leaving before pickup can
+  clear both. Seating or set-down ends the goal. `release_workers` tries safe departures from
+  completed children. Direct Join or Accept cannot replace a child holder (`member.join-parent`).
+  `holder_leave_step` can try Unseat or Lower under the pending Leave's own intent.
+* **Ground.** `Bodies::take_places_by` in `worldd/src/bodies.rs` walks members under their joins.
+  `Spots::write_sized` in `sim/src/spots/mod.rs` grants standing places. A grant can lapse on a changed
+  or ended order, a blocked route or restart. `Town::spots` in `sim/src/walk/town.rs`
+  still accounts for an idle body there. An approach can wait indefinitely.
+
+After 120 world seconds of reported absence, `Away::gone` in `worldd/src/away.rs` triggers
+`Engine::gone`. It tries to end memberships without moving bodies. A share or necessary holder
+can remain. Online holds have no general deadline. `Engine::restore` rebuilds activities and goals,
+`restore_member_leaves` restores pending requests and `Engine::tick` tries to lower riding loads.
+In `sim/src/activity/offer.rs`, `Activities::offer`, `renewed` and `lapse` limit one proposal
+to five initial lifetimes. Fresh offers get fresh deadlines.
 
 ## What would quietly break this
 

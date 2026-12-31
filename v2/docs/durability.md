@@ -1,8 +1,8 @@
 # Durability, one writer, and the directory
 
 Engine v2 T11 (#2665), contract T11 in [TRUNK.md](TRUNK.md). It fixes when an effect counts as durable (twice), how
-one writer per zone is enforced, and what the directory records. Code: `v2/crates/replica/src/durability.rs`, all of
-it fakes in memory. Fixture: `v2/crates/replica/fixtures/durability/record.diag`. Checks:
+one writer per zone is enforced, and what the directory records. Code: `v2/crates/replica/src/durability.rs`:
+the records the directory and the shipper use, and a fake in memory of all the rest, on which the rules are proved. Fixture: `v2/crates/replica/fixtures/durability/record.diag`. Checks:
 `crates/replica/tests/durability.rs`. The real log, shipping and directory (K4, O3, W8), checkpoints (K5) and pinning
 and rolling builds (O1, O7) are not here.
 
@@ -91,7 +91,7 @@ and rolling builds (O1, O7) are not here.
     real S3-compatible store client) and the records in `v2/crates/replica/src/directory`.
 13. **Checkpoints are taken by amount of log,** so restart time does not grow with the world. K5 builds them in
     `v2/crates/sim/src/checkpoint/`: one file per checkpoint, the last two kept, and a copied world's first one until
-    its archive's head is in the store (#10936); the hashes in `v2/crates/replica/src/tree/seal.rs`. Trimming the takeovers (rule 8) waits for the real directory (W8). Each
+    its archive's head is in the store (#10936); the hashes in `v2/crates/replica/src/tree/seal.rs`. Trimming the takeovers (rule 8) is not built: the directory keeps every takeover. Each
     checkpoint also keeps the log's durable place and the writer's minter (K4b), so a restart opens the log from
     there and mints no id twice. A served world (#3837) restarts its towns and views from the newest checkpoint too,
     and compacts its log (`sim::log` rule 9, `v2/crates/worldd/src/compactor.rs`): once the oldest checkpoint kept,
@@ -195,3 +195,18 @@ ignores the same. The modelled store refuses the stale writer.
   two writers write. `cargo run -p directoryd --example store-check -- --env-file <unit's settings>` checks the
   store a unit uses on one scratch key under `diag/`. R2 matches `If-Match` only on the bare ETag, without quotes.
 - **Checkpoints by time rather than by amount of log.** A busy world's restart grows without bound.
+
+## Checked facts (16 Nov)
+
+- **SQLite** appends to a log, syncs it per commit in its safe mode, and copies it back when it reaches 1,000
+  pages; each record's checksum is chained from the one before and "salted" per log generation so stale
+  records never look valid. <https://www.sqlite.org/wal.html>, <https://www.sqlite.org/fileformat2.html#walformat>
+- **TigerBeetle** replays its log from the last checkpoint, keeps several copies of its root record, and tells
+  a torn tail from damage in the middle (the last from its design notes).
+  <https://docs.tigerbeetle.com/concepts/safety/>, <https://docs.tigerbeetle.com/about/internals/data_file>
+- **Redis** syncs its append-only file every second by default; "always" is one write and one sync per batch
+  (group commit). It loads a file cut at the end and refuses one damaged in the middle. Snapshots restart
+  faster than a long log. <https://redis.io/docs/latest/operate/oss_and_stack/management/persistence/>
+- **Sync.** `fdatasync` covers a file's changed size; a new or renamed file also needs its directory synced; a
+  drive's own cache can still lie. On macOS only `F_FULLFSYNC` reaches the disk, slowly, so disk numbers are
+  measured on Linux. <https://man7.org/linux/man-pages/man2/fsync.2.html>

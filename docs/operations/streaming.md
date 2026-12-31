@@ -88,7 +88,8 @@ node stream.mjs stop
 
 `status` prints the output state and elapsed time, OBS's frame rate, frames skipped in rendering and encoding,
 frames dropped on the network (streaming only), the bitrate over 3 s, the peak level of the window's sound, and the
-page's frame rate from `window.__soulsStream.frames`:
+page's frame rate (from `window.__soulsStream.frames`, else counted by a probe the tool adds; today's page has no such
+counter):
 
 ```text
 recording: active  elapsed 00:00:51.033  world https://soul.game/w/eden/
@@ -136,8 +137,8 @@ Each action is a timestamped line in `<state dir>/watch.log`:
 2026-11-16T03:23:13.173Z watchdog: restart recording: output stopped or disconnected
 ```
 
-When the page has no `window.__soulsStream` (soul.game before `?stream=1` shipped), the watchdog counts
-`requestAnimationFrame` callbacks it adds to the page itself and logs that warning once.
+Today's page has no frame counter in `window.__soulsStream`, so the watchdog counts `requestAnimationFrame` callbacks it
+adds to the page itself and logs that warning once.
 
 ### Settings
 
@@ -167,5 +168,8 @@ When the page has no `window.__soulsStream` (soul.game before `?stream=1` shippe
 - Sound is captured by app, so anything else running in Chrome for Testing on the stream machine would be heard too;
   the tool's window is normally the only one.
 - soul.game's music starts by itself (Chrome is launched with autoplay allowed), but the world's soundscape waits
-  for a click and is muted by default; until the page's stream mode starts it, a stream carries the music only.
+  for a click and is muted by default, so a stream carries the music only.
+- The page has no stream mode. It reads `?stream=<metres>` as how far from the camera it draws things
+  (`streamOption` in `apps/web/src/WorldEntityLayer.ts`), so the `?stream=1` the tool adds asks for one metre. Rehearse with
+  `--record` and look at the picture before going live.
 - macOS only; one stream per machine.

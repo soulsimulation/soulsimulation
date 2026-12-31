@@ -373,7 +373,7 @@ pinned build, restarted alone and for ever. `<world>` is `<lineage hex>-<zone sc
   seconds on its own background threads, busy or idle, so the two above and the give-back after a backlog of ticks that
   waited for the disk (`answers::TRIM`) no longer matter (glibc keeps only what C code allocates); `health.json` has `"memory":{"in_use_bytes":<n>,"held_bytes":<n>}`: held well above in use is memory
   kept, in use growing by more than the archive's `open_bytes` is a leak. A release does not install `worldd@.service` (its move ships only the directory's and the origin's
-  units): the install does (`install-v2.yml` apply, [install](install.md)), and a world takes the unit's environment at
+  units): the install does, on a machine with worlds by its [launcher step](install.md#the-launcher-alone), and a world takes the unit's environment at
   its next start.
 
 ## An archive that is not the log's

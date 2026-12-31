@@ -23,7 +23,7 @@ critical_path: true            # stop at the first failed step if true
    - expect: <e.g. "an object panel titled 'Bench' opens with a Sit action">
    - screenshot: panel.png
 3. <Action that hits the server.>
-   - expect-api: GET /w/dev/v1/bootstrap status 200
+   - expect-api: GET /__sim/healthz status 200
    - expect-console: no errors since step 1 except matching <regex>
 
 ## Proof required

@@ -2,7 +2,7 @@
 
 Engine v2 T1 (#2642), contract T1 in [TRUNK.md](TRUNK.md). It fixes the three rules that let a world run on more
 than one writer later, though every world has one zone today. Nodes and links are T2's ([world-model.md](world-model.md)),
-ids are T3's ([ids.md](ids.md)). Code: `v2/crates/replica/src/zones.rs`. Fixtures: `v2/crates/replica/fixtures/zones/`.
+ids are T3's ([ids.md](ids.md)). Code: `v2/crates/replica/src/zones.rs`, which no world runs: it is this contract made executable. Fixtures: `v2/crates/replica/fixtures/zones/`.
 Checks: `crates/replica/tests/zones.rs`. Parallel ticking (N17), travel at runtime (X9) and build checks (K14) are not
 here.
 
@@ -49,9 +49,8 @@ transfers: the type `Transfer`, the log records `Leave`, `Arrive`, `Settle` and 
    a `remove` (T2 rule 3): a link between the subtree and a node that stays is not taken with it. Within one world
    it stays with its owning end, so it travels if the subtree owns it and stays behind if the node that stays does;
    the other end's index is derived. To another world, the leave ends it and lists it in the transfer.
-   **Left for N17:** a system cannot yet emit a leave. Here the zone's writer calls `leave` and `arrive_all`; N17
-   makes a leave an effect a node's system writes, with the arrive applied by the destination node's system a tick
-   later.
+   Here a system emits no leave: the zone's writer calls `leave` and `arrive_all`. A served world writes both as
+   T6's records ([effects.md](effects.md) rule 14).
 6. **A transfer in flight is named state with a restart rule, and always ends.** The leave is written first. A
    transfer stays in flight until it arrives in the same zone, is settled, or is taken back. After a stop, both
    writers replay their logs, and the leaving writer sends every transfer still in flight again. The destination
@@ -73,10 +72,10 @@ transfers: the type `Transfer`, the log records `Leave`, `Arrive`, `Settle` and 
    (`arrive-too-deep`: the parent's depth, plus one, plus the subtree's height; depth is zone-local here, and K2
    adds the depth of the zone root's parent), or if T2's commit check fails where it would land, by T2's name
    (`child-not-admitted`, `audience-unknown` and the rest).
-8. **Travel between worlds is the same transfer** (X9 builds it). The subtree that leaves carries the body and
+8. **Travel between worlds is the same transfer** (X9, #2840, not built). The subtree that leaves carries the body and
    what its Soul owns. Anything else the body holds or wears must be put down first: a leave to another world is
    refused as `leave-holds-unowned`, naming the thing, and writes nothing. Inside one world a zone boundary is
-   invisible, so a body walks into the next zone with whatever it holds. X9 must also check an arriving
+   invisible, so a body walks into the next zone with whatever it holds. Whoever builds travel must also check an arriving
    transfer's shape: parents before children, and every parent but the root's inside the subtree.
 
 ## The fixtures
@@ -84,9 +83,8 @@ transfers: the type `Transfer`, the log records `Leave`, `Arrive`, `Settle` and 
 9. **Two zones of one world,** written as T2's fixtures and passing its check: `zone-a.diag`, a hall where Soul
    100's body holds a cup its Soul owns, beside a crate; `zone-b.diag`, a garden, whose writer has its own scope.
 
-**Open for later tasks.** `Frame.tick` is unsigned here, and T5's ticks are `i64`; one type is chosen before N17
-joins them. A fixture writer's minter is rebuilt by minting (`minter_past`); K5 wants `Minter::at` (#2652). T6's
-records need a leave, an arrive, a settle and a return of their own; a leave written as a `remove` breaks rule 5.
+`Frame.tick` is unsigned here, and T5's ticks are `i64`. A leave written as a `remove` breaks rule 5: T6's records
+have a leave, an arrive, a settle and a return of their own ([effects.md](effects.md) rule 14).
 
 ## What would quietly break this
 

@@ -13,7 +13,7 @@ The repo's contract is [docs/testing/e2e.md](../../../docs/testing/e2e.md); read
 | `e2e/config.mjs` | Paths (`e2e/scenarios`, `.e2e/runs`), reserved ports, iteration cap |
 | `e2e/scenarios/*.md` | Scenarios: front matter + numbered steps with `expect*` and `screenshot` lines |
 | `e2e/local-smoke.mjs` | The local smoke (`e2e/scenarios/local-smoke.md`): boots its own instance on a free port, world list → one world → a person drawn, then tears down |
-| `v2/tools/dev/run.sh` | Starts one local world of the new engine on loopback (world, gateway, directory with the dev sign-in, origin, page) in its own folder; no model runs |
+| `v2/tools/dev/run.sh` | Starts one local world of the new engine on loopback (world, gateway, directory with the dev sign-in, origin) in its own folder; no model runs |
 | `.e2e/` | Gitignored working state: runs, browsers, scratch drivers |
 
 Scenarios marked with a remote or hardware fixture (for example `client-fixture-arrival`, which needs owned loopback
@@ -33,8 +33,8 @@ rather than approximating them.
 
 1. Read `docs/testing/e2e.md` and `e2e/config.mjs`. Note reserved ports; never use them for your own world.
    A scenario with a `runner` in its front matter (`local-smoke`) is run by that command, not driven by hand.
-2. The world's programs and page: `v2/tools/dev/run.sh` builds what is missing and builds the page from this
-   checkout at each start (its head lists what it needs, and how to name prebuilt ones).
+2. The world's programs: `v2/tools/dev/run.sh` builds what is missing (its head lists what it needs, and how to name
+   prebuilt ones). The page `old-page.mjs` serves is built with `pnpm --filter @souls/web build` and `pnpm build:viewer`.
 3. Browser: Playwright MCP tools (`mcp__playwright__*`) if listed; otherwise a driver script under `.e2e/` that
    loads Playwright the way the harness does (`tools/playtest/lib/platform.mjs` → `resolvePlaywright`, or
    `createRequire('apps/web/package.json')('@playwright/test')`, as `e2e/local-smoke.mjs` does). Browsers come from
@@ -55,7 +55,7 @@ v2/tools/dev/run.sh --port 4720 --dir $RUN/data > $RUN/world.log 2>&1 &
 The world is N2's test world (`fixture: testworld`). run.sh alone draws nothing in a browser (#7508): any scenario
 that looks at the world page (apps/web, what soul.game shows), or one naming a genesis template, boots with
 `node tools/playtest/arena/new-engine/old-page.mjs --template worlds/templates/<name>.json --dir $RUN/data` instead:
-it prints `ready <url>` with the old page on a new-engine world of that template (the proof skill's section 1 says
+it prints `ready <url>` with the page on a world of that template (the proof skill's section 1 says
 what it starts and needs). The dev sign-in works on loopback only. Record the URL, pid, port and
 commit (`git rev-parse HEAD`, dirty or not) in `$RUN/ready.json`. Boot errors (port taken, missing build) are
 relayed verbatim.

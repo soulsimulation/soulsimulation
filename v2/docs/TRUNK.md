@@ -1,14 +1,16 @@
 # Engine v2: the trunk
 
-Draft, local only, 16 Nov 2026. The decisions that are hard to change once code and stored history rest on
-them. Everything else in the design (`../ENGINE-V2-R2-20261116.md`) is a leaf: it can be replaced later without
+16 Nov 2026. The decisions that are hard to change once code and stored history rest on
+them. Everything else in the design is a leaf: it can be replaced later without
 moving these. Three independent reviewers were asked one question, "what here would force a v3?", from three
 sides: scale and topology, data and formats, and how general the simulation is.
 
-> **Approved by Gene, 16 Nov 2026 ("Trunk stands").** The eleven contracts below are the direction. The trunk
-> stop after win 1 (task T12) still happens: there he reads the eleven contract pages as the lane T tasks wrote
-> them, with their checked fixtures, beside win 1's numbers. A task that needs a contract changed hands back
+> **Approved by Gene, 16 Nov 2026 ("Trunk stands").** The eleven contracts below are the direction. He signed
+> the trunk stop after win 1 (task T12, #2666) on 18 Nov 2026. A task that needs a contract changed hands back
 > and says why; it does not change it.
+
+T1 to T11 name the contracts below. Any other label here and on the contract pages, such as K4 or N16, names a task
+of the plan that built the engine (#2635).
 
 ## Verdict
 
@@ -39,7 +41,7 @@ is summarised), never time, entry or acts. That is rule 7 below, and it is the o
 ## The trunk, as eleven contracts
 
 Each is one task in lane T: a one-page contract in `v2/docs`, the types in `v2/crates/replica`, and fixtures
-that a test checks. Gene reads the eleven pages before win 2 begins.
+that a test checks.
 
 **T1. Space is zones.** A world is a set of zones; a zone is a subtree with one writer and one log. Every world
 has one zone today. Three rules make more than one possible later: a system reads other nodes' state as of the
@@ -72,7 +74,7 @@ tempo are effects in the log, not constants. Beats are whole numbers. Kinds stat
 and rates per second, never in ticks.
 
 **T6. Effects.** Every effect has two layers: a generic change that any future viewer can apply (create,
-remove, reparent, set a field, link, unlink, a motion sample) and a named event that says what it meant. Its
+remove, reparent, set a field, link, unlink, a motion sample, rows of a field) and a named event that says what it meant. Its
 envelope carries sequence, world time, cause, acting Soul, audience and node. Numbers in the record are
 fixed-point integers in stated units and frames. Anything hashed is encoded deterministically (CBOR with
 numbered fields); each segment's header names the build, the schema by hash and the kinds it uses.
@@ -101,7 +103,7 @@ embedded.
 **T10. Intents.** An intent names its actor, the version it was decided against, an expiry, a ranked list of
 fallbacks and what it replaces. Checked acts are answered; moves inside a joint activity are accepted and
 then resolved. The engine carries out a closed list of orders the agent wrote (ranked fallbacks, a held
-stance, follow, standing in a queue) and nothing open-ended. It holds no order that waits for a time or a
+stance, follow, standing in a queue, taking part in an activity) and nothing open-ended. It holds no order that waits for a time or a
 condition: when to act is the agent's business, and its client schedules itself from the clocks, calendars
 and timetables the world publishes (Gene, 16 Nov). **One exception, kept on purpose (Gene, 17 Nov):** a
 body whose agent has been silent for an hour is wound down by the world: it wanders, becomes a zombie,
@@ -133,7 +135,7 @@ pulled apart. Each is settled here; the lane T tasks write them into the contrac
 | A segment header on every small live part is wasteful | The header is written once per bundle; parts name it by hash |
 | Plans of many steps against the closed list of orders | A plan is run by the agent's resident client, step by step. The engine's list stays closed |
 | The directory on one machine dies with that machine | Its truth is a few small objects in the object store, written conditionally so only one writer wins (confirmed supported by the store in use). Machines keep a cached copy. No extra database |
-| The eleven pages must be read before win 2, but T7 to T11 were staged in win 2 | They form a **trunk stop** between win 1 and win 2. No win 2 code starts before Gene has read them |
+| The eleven pages must be read before win 2, but T7 to T11 were staged in win 2 | They formed a **trunk stop** between win 1 and win 2, signed on 18 Nov 2026 |
 
 ## Chosen, and replaceable
 

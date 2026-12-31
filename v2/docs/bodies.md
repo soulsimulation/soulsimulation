@@ -228,7 +228,7 @@ hatch (F8) is rule 11. The controller (B1) is summarised under [The controller](
    stair's clearance is moved out of it as above.
 9. **What survives a restart is the log.** Nodes and links survive, so a joint activity and a moving group do. A
    skill in progress is not stored: on a restart each active intent is handed to its skill again, or ended with a
-   named reason (K13 builds it). A body is logged where it stands, never mid-crossing: while it is carried across a
+   named reason (K13, `sim::host::restart`). A body is logged where it stands, never mid-crossing: while it is carried across a
    link its row keeps where it last stood. **Every body a restart starts stands at a point it may stand on, and its
    next move is answered from there.** A logged body where it may not stand (an older log, a kill mid-climb out of a
    seat, an edit since) is resumed by one rule, in order: carried on along a clean way, never through a cut, to where

@@ -1,6 +1,11 @@
-# Eden world
+# The first Eden's data
 
-A green field with one owner-bound humanoid. `world.json` has an idle card pack
-and no customs. The chooser wakes only for unfinished owner direction; the
-world clock and persistence continue while the browser is closed.
-`/l/eden` is a paused independent browser snapshot with explicit movement.
+What the page and its tests still read of the first Eden. Today's Eden is made from `worlds/templates/eden-2026.json`.
+
+| File | Read by |
+| --- | --- |
+| `places.v1.json` | the source of `apps/web/src/eden-place-names.ts` and `WorldEdenPlaceData.ts`; tests hold them together |
+| `activity-spots.v1.json` | page tests (`apps/web/test/world-activity-poses.test.ts`, `world-platform-floor.test.ts`) |
+| `rides/balloon-ride.v1.json` | mirrored in `apps/web/src/WorldBalloonRide.ts`; a test holds them together |
+| `assets/fixtures/shore-dock-proposal.v1.json` | `apps/web/src/WorldEdenPlaces.ts`; its bytes are pinned in `packages/engine-contract/src/shore-scene.ts` |
+| `world.json` | no program |

@@ -2,9 +2,8 @@
 
 0.133 ST2. The new engine keeps each world's history, checkpoints, log parts, stream recovery and record, and the
 directory's names, claims and alarms, in one bucket; its sealed store backups go to a second setting of the same form.
-ST1 measured Cloudflare R2 from the production host clean (no call over 5 s in 495) where today's provider stalled
-(writes of 29 s, deletes of 50 s, one 77 s timeout). This page moves both settings to R2, one world at a time, and
-back. It waits on Gene's yes; nothing here runs until then.
+This page moves both settings to another bucket, one world at a time, and back. A move needs the owner's yes. Which
+bucket is in use stands only in `/etc/souls/secrets.env` on the host, never in the repository.
 
 ## Where the store is set: one value, one place
 
@@ -33,12 +32,10 @@ Every store client is built by one function over these settings (`S3::from_vars`
 `directory.env`; `store-switch.sh` refuses while one is there. The page's stream (`/s/*`) is served by the origin on
 soul.game itself, so its host is not a store setting and does not change. No eden.art host is added.
 
-**The new bucket: `soul-game-worlds`** on the soul.game Cloudflare account, with an R2 API token scoped to that bucket
-alone (object read and write). Creating it and the token is the release owner's step after Gene's yes.
+## Before: the release owner's steps (after the owner's yes)
 
-## Before: the release owner's steps (after Gene's yes)
-
-1. Create the R2 bucket `soul-game-worlds` and a token for it alone (object read and write).
+1. Create the new bucket and a token for it alone (object read and write). Cloudflare R2, on the soul.game account, is
+   the provider this was written for; its bucket is `soul-game-worlds`.
 2. On the production host, write `/etc/souls/store-new.env` (root, mode 600) with three lines: `STORE_BASE=` the
    bucket's `s3:https://<account>.r2.cloudflarestorage.com/soul-game-worlds` (no prefix: each setting keeps its own),
    `AWS_ACCESS_KEY_ID=` and `AWS_SECRET_ACCESS_KEY=` the token's. Never put the key on a command line. From the
@@ -46,11 +43,10 @@ alone (object read and write). Creating it and the token is the release owner's 
    `bash v2/tools/ops/store-new-env.sh apply` writes it on the host over ssh's stdin, from the main checkout's
    `.local/project/team/secrets/r2-soul-game.env` (`R2_ENDPOINT`, `WORLDS_ACCESS_KEY_ID`, `WORLDS_SECRET_ACCESS_KEY`);
    `undo` removes it.
-3. Build the copy tool from the release's commit, `cargo build --release --locked -p ops --bin store-copy` in `v2/`,
-   and put it at `/var/lib/souls/oneoff/store-copy` (root, 755), its SHA-256 noted in the release record.
-4. Run the install from this release (`install.sh apply`; since #9982 with `--machine-has-worlds`). Production has no `souls-alarms` unit yet: this step
-   installs the alarm daemon for the first time (enables and starts it), with its drop-in reading secrets.env. The plan
-   refuses until it does.
+3. Put the release's own copy tool, `/var/lib/souls/releases/<commit>/bin/store-copy`, at
+   `/var/lib/souls/oneoff/store-copy` (root, 755), its SHA-256 noted in the release record. Without one, build it from
+   the release's commit: `cargo build --release --locked -p ops --bin store-copy` in `v2/`.
+4. Check that `souls-alarms` runs: `plan` refuses until the install has laid it ([install](install.md)).
 
 ## Commands
 
@@ -83,7 +79,7 @@ copy and start. A world's history keeps going: the new bucket holds its marks, a
 address rather than fencing on it.
 
 **The old bucket is never written or deleted by the move**: the old system's backups stay where they are. Remove the
-new engine's objects there only after Gene's yes, once the new bucket has run a release.
+new engine's objects there only after the owner's yes, once the new bucket has run a release.
 
 ## Keys left behind, and each world's stream chain
 
@@ -108,52 +104,6 @@ behind.
 `bash store-switch.sh chains` checks, for each running world, that its chain is all in the store its backup writes
 to: nothing waiting in its spool and no head put unanswered. After a move, run it until it says `chains complete`.
 Until then, a new machine could not recover that world's stream from the new store.
-
-## soul.game's move to R2 soul-game-worlds (Gene's yes, 25 Nov 2026)
-
-Gene's choice: keep every world live and leave the old backups behind. That means `SWITCH_SKIP="aside/
-stream-recovery/"`. The production listing on 25 Nov held 34,183 objects; the move copies about 2,038 of them,
-leaving 30,561 under `stream-recovery/` and 1,584 under `aside/`. At the old provider's ~1,300 objects an hour, that
-is about 1.6 h of copying, with the worlds running throughout. The operator's commands run from a checkout of the
-release commit. `ssh "$T"` is the production host, the deploy settings' target:
-`. tools/world-launcher/deploy/deploy-env.sh; T=$(deploy_target)`.
-
-1. **The release first.** The release carrying worldd's store-move requeue and `store-copy` (this change) is moved to
-   every world (`release.sh move`). A world on an older worldd would send the new store only its head.
-2. **The copy tool.** The release carries it as `/var/lib/souls/releases/<sha>/bin/store-copy`. Install it with
-   `ssh "$T" "install -m 755 /var/lib/souls/releases/$(git rev-parse HEAD)/bin/store-copy /var/lib/souls/oneoff/store-copy && sha256sum /var/lib/souls/oneoff/store-copy"`.
-   Note the hash in the release record.
-   - If the release did not carry it, build it on the Linux build machine (Saturn) in a checkout of the same commit:
-     `cd v2 && cargo build --release --locked -p ops --bin store-copy && sha256sum target/release/store-copy`.
-   - Copy that file to the same path on the host (root, 755), and check that `sha256sum` there gives the same hash.
-3. **The alarm daemon.** `install.sh apply` from the release installs `souls-alarms` with its drop-in reading
-   `secrets.env`. The plan refuses until it does.
-4. **The new store's file.** From the checkout: `bash v2/tools/ops/store-new-env.sh plan`, then `bash
-   v2/tools/ops/store-new-env.sh apply`. This writes `/etc/souls/store-new.env` (root, 600) over ssh's stdin, with
-   the `WORLDS_*` keys and `R2_ENDPOINT` from the main checkout's `.local/project/team/secrets/r2-soul-game.env`.
-5. **The script on the host.**
-   `ssh "$T" 'install -m 700 /dev/stdin /var/lib/souls/oneoff/store-switch.sh' < v2/tools/ops/store-switch.sh`.
-6. **Plan** (changes nothing):
-   `ssh "$T" 'SWITCH_SKIP="aside/ stream-recovery/" bash /var/lib/souls/oneoff/store-switch.sh plan'`.
-   - It lists the two settings, the 11 running worlds, `left in the old store, not copied: keys under aside/
-     stream-recovery/`, and per setting a dry-run line `... skipped under aside/ stream-recovery/: dry run: source N
-     objects ...`, with N about 2,038 for `DIRECTORY_STORE_URL`.
-   - A refusal that names worlds with no stream chain on disk: start each of them once, then plan again.
-7. **Apply**, as its own unit so it outlives the ssh session (it resumes when run again):
-   `ssh "$T" 'systemd-run --unit=store-switch --setenv=SWITCH_SKIP="aside/ stream-recovery/" -p StandardOutput=append:/var/lib/souls/oneoff/store-switch.log -p StandardError=append:/var/lib/souls/oneoff/store-switch.log bash /var/lib/souls/oneoff/store-switch.sh apply'`.
-   - Follow it with `ssh "$T" 'tail -n 20 /var/lib/souls/oneoff/store-switch.log'`.
-   - It is done at `store-switch: done. Check: ...`. A stop says why and how to go on: run the same unit command
-     again, or undo.
-8. **Check:** `ssh "$T" 'bash /var/lib/souls/oneoff/store-switch.sh check'` ends `check passed`.
-9. **Chains:** `ssh "$T" 'bash /var/lib/souls/oneoff/store-switch.sh chains'`, repeated a minute apart until
-   `chains complete`. Each world sends its whole chain to R2 (Eden's is the largest, about 20,000 objects).
-10. **In a browser**, signed out, on the real URL:
-    - `https://soul.game/` lists the worlds.
-    - `https://soul.game/w/eden` draws, its clock moves, and its Souls are where they were.
-    - A sleeping world wakes when visited.
-    - A Soul's command still acts (`souls.mjs look`).
-11. **Undo:** `ssh "$T" 'bash /var/lib/souls/oneoff/store-switch.sh undo'`. It puts every unit back on the old store,
-    whose objects are all still there. Writes the worlds made on R2 meanwhile are not carried back (see Undo).
 
 ## What you see
 

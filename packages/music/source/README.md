@@ -129,11 +129,8 @@ python3 tools/serve.py 4802     # then open http://localhost:4802
 ## Saved recordings
 
 Each piece is rendered offline (seed 1, three minutes, 44.1 kHz, through the master bus) to `renders/<id>.mp3`,
-with `renders/index.json` listing title, genre, tempo, situations and energy. With the dev server running:
-
-```bash
-tools/render.sh 4 180     # 4 headless Chrome workers, 180 s each; skips pieces already rendered
-```
+with `renders/index.json` listing title, genre, tempo, situations and energy. The script that did it is not in this
+repository ([history](../history/README.md)); the world's own recordings are made by `tools/score/render-playlist.mjs`.
 
 A different take of any piece is one seed away: `Sim.exportPiece(id, { seed: 7 })` in `dev.html`.
 
