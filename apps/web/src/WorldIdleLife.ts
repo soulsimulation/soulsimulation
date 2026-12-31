@@ -13,12 +13,14 @@ export type IdleSoul={id:string;root:THREE.Object3D|null;p:readonly [number,numb
   contactOwned?:boolean;
   /** The body is in a seat, whatever gesture it plays (P5e D4); without it, `sit` in the activity says so. */
   seated?:boolean;
-  /** #8876: the world says a hand of the body touches a place now (its `handAt` or `otherAt`): reaching for a thing, putting
-   *  it down. Contact comes first: idle life leaves the bones that carry the arms alone meanwhile (CONTACT_FADE). */
+  /** #8876: a hand of the body touches a place now (`handsAtPlace`): reaching for a thing, putting it down, playing it. Contact comes first: idle life leaves the bones that carry the arms alone meanwhile (CONTACT_FADE). */
   handContact?:boolean};
 /** #8876: seconds over which idle life lets go of the bones that carry the arms when a hand of the body comes to touch a
  *  place, and takes them up again after: no step in one frame, and gone well before the hand arrives (a reach takes 0.4 s). */
 export const CONTACT_FADE=.2;
+/** #8876, #12055: whether a hand of the body is at a place, by its state in the frame shown: one the world names (it reaches there), or the
+ *  one a thing's entry names, which it plays. */
+export const handsAtPlace=(state:Readonly<Record<string,unknown>>):boolean=>!!(state.handAt||state.otherAt||state.playedAt);
 type Bones={head?:THREE.Object3D;torso?:THREE.Object3D;hips?:THREE.Object3D;abdomen?:THREE.Object3D};
 const RIGID=/walk|run|swim|tread|wade|sleep|lie|prone|climb|carry|ride|dance/;
 /** Hash a Soul id to a stable phase in [0,1). */

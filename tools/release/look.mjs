@@ -40,6 +40,7 @@ import { godOpenOk, godOpenTakes } from '../god-skill/e2e/god-open-time.mjs';
 import { STANDING_WORLD } from './made-worlds.mjs';
 import { chromium, launchOptions } from '../world-launcher/deploy/ship/browser.mjs';
 import { setupMissing, mintTicket, askProvider, useTicket, accountPost } from './test-person.mjs';
+import { openLine } from '../first-day/page.mjs';
 import { until, askPair, approveAt, pressApprove, standing, actFollowing, retireSoul } from './test-soul.mjs';
 
 export { setupMissing, mintTicket, askProvider, approveAt };
@@ -375,7 +376,7 @@ export async function firstDay({ origin, world, browser, signIn, out, log = cons
     });
     await run('approve on the page', async () => {
       // the Approve of the look's own pending card, as shown (approveAt); an earlier request's card is never pressed
-      const at = await until(() => page.evaluate(approveAt, code), LIMITS.approve * 1000);
+      const at = await until(async () => { await openLine(page, code); return page.evaluate(approveAt, code); }, LIMITS.approve * 1000);
       await shot('first-day-card');
       if (!at) return ['fail', `no approval card on the page in ${LIMITS.approve} s`];
       const err = await pressApprove(page, code, at);
@@ -473,7 +474,7 @@ export async function firstDay({ origin, world, browser, signIn, out, log = cons
       const slowest = takes.flatMap((t) => t.requests).sort((a, b) => b.endMs - b.startMs - (a.endMs - a.startMs))[0];
       const note = `/w/${at}/: ${takes.map(said).join('; ')}`
         + (slowest ? `; slowest request ${slowest.path} ${slowest.endMs - slowest.startMs} ms` : '') + ' (bar: shown within 100 ms, warm usable within 2 s)';
-      log(`god open: ${JSON.stringify(takes.map(({ kind, shownMs, usableMs, usable, requests, sockets, longTasks }) => ({ kind, shownMs, usableMs, usable, requests, sockets, longTasks })))}`);
+      log(`god open: ${JSON.stringify(takes.map(({ kind, shownMs, usableMs, usable, requests, beside, sockets, longTasks }) => ({ kind, shownMs, usableMs, usable, requests, beside, sockets, longTasks })))}`);
       return [godOpenOk(takes) ? 'pass' : 'fail', note];
     });
   } catch (e) {

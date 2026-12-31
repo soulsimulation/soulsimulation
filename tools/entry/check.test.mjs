@@ -96,6 +96,15 @@ test('a place that names a kind larger than its room is worth a look, and is not
   assert.deepEqual(said('any-shelf', {fits_mm: [1, 1, 1]}), [[], []], 'names no kind: the world asks the size');
 });
 
+test('#12096: a place for several on a tall thing that states no room of its own is worth a look: the world lets one in', () => {
+  const of = (file, change) => { const e = JSON.parse(readFileSync(`${root}content/kinds/${file}.json`, 'utf8')); change(e); const f = join(dir, 'several.json'); writeFileSync(f, JSON.stringify(e)); return C.checkFiles([f], [f, `${root}content/kinds/body/humanoid.json`])[0].warnings.map(w => [w.rule, w.path]); };
+  const roomless = e => { delete e.slots.red_cabin.fits_mm; };
+  assert.deepEqual(of('rides/cable_car', () => {}), [], 'its cabins state their room');
+  assert.deepEqual(of('rides/cable_car', roomless), [['place-holds-one', 'slots.red_cabin.fits_mm']]);
+  assert.deepEqual(of('rides/cable_car', e => { roomless(e); e.slots.red_cabin.most = 1; }), [], 'it says one');
+  assert.deepEqual(of('containers/tent', () => {}), [], 'a low thing is the room itself');
+});
+
 test('#9210: a dancer\'s moves on its own place are no change to the floor, and four sit in at the card table at once', () => {
   const of = f => C.checkText(readFileSync(`${root}content/kinds/${f}.json`, 'utf8')).warnings;
   assert.deepEqual([of('together/dance_floor'), of('games/card_table'), of('seating/bench')], [[], [], []]);
@@ -274,4 +283,13 @@ test('#9535: a kind misspelt in a selector\'s list, or in a place\'s, is refused
   const placed = C.checkFiles([file], [file, ...kinds]).flatMap(r => r.findings);
   assert.deepEqual(placed.map(f => [f.rule, f.path]), [['refs', 'slots.rack.kinds.1']], JSON.stringify(placed));
   assert.match(placed[0].fix, /did you mean eden:sink\?/);
+});
+
+test('#11696: the check itself says which shape a page would not draw', () => {
+  const e = ex(0); e.kind = 'fixture:hopper';
+  const said = shapes => C.checkText(JSON.stringify({...e, looks: {shape: {shapes}}})).findings.filter(f => f.rule === 'drawn');
+  const loft = {kind: 'loft', at: [0, 0, 0], h: 500, polygon: [[-300, -300], [300, -300], [300, 300], [-300, 300]], top: [[-100, -100], [100, -100], [100, 100], [-100, 100]]};
+  assert.deepEqual(said([loft]), []);
+  assert.match(JSON.stringify(said([{...loft, top: loft.top.slice(1)}])), /looks\.shape\.shapes\.0/);
+  assert.match(JSON.stringify(said([{kind: 'arch', at: [0, 500, 0], size: [900, 1000, 200], polygon: loft.polygon}])), /an extrude with that outline/);
 });

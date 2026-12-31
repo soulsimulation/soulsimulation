@@ -1,0 +1,35 @@
+{
+  "format": "souls-entry/1",
+  "kind": "eden:pool_cue",
+  "owner": "thing",
+  "state": {
+    "cues": { "n": 28, "type": "int", "unit": "count", "default": 1, "min": 0, "max": 1, "audience": { "rule": "everyone" } }
+  },
+  "points": {
+    "grip": { "role": "grip", "at_mm": [0, 15, 0] },
+    "tip": { "role": "contact", "at_mm": [650, 15, 0] }
+  },
+  "geometry": { "bounds_mm": [1300, 30, 30] },
+  "forms": {},
+  "motion": { "how": "one_hand" },
+  "loose": { "ever": true },
+  "looks": {
+    "model": "look:pool_cue",
+    "shape": {
+      "round": 2,
+      "shapes": [
+        { "kind": "cyl", "at": [-450, 15, 0], "roll": -90000, "r": 15, "r2": 13, "h": 400, "segments": 10, "tint": "butt" },
+        { "kind": "cyl", "at": [190, 15, 0], "roll": -90000, "r": 13, "r2": 6, "h": 880, "segments": 10, "tint": "cue" },
+        { "kind": "cyl", "at": [640, 15, 0], "roll": -90000, "r": 6, "h": 20, "segments": 10, "tint": "tip" }
+      ],
+      "palette": { "butt": "#4a2f1e", "cue": "#f2ead8", "tip": "#3f6fa8" },
+      "tags": ["play", "item", "cue", "pool", "object"]
+    }
+  },
+  "text": {
+    "card": "A pool cue: held in one hand, to play at a pool table with.",
+    "play": "play",
+    "billiard_cue": "billiard cue"
+  },
+  "card": { "text": "card", "category": "play", "synonyms": ["billiard_cue"] }
+}

@@ -562,6 +562,8 @@ struct Fake {
     events: Vec<Name>,
     /// The leader is in another frame (0.135 R1: through a door): it is read on another parent.
     unseen: bool,
+    /// The point a route toward the leader answers; none, there is no route.
+    way: Option<Vec3>,
 }
 
 impl Host for Fake {
@@ -587,7 +589,7 @@ impl Host for Fake {
     }
     fn ask(&self, q: &Ask) -> Option<Answer> {
         match q {
-            Ask::Toward { .. } => Some(Answer::Point(Vec3::new(0, 0, 4_000_000))),
+            Ask::Toward { .. } => self.way.map(Answer::Point),
             Ask::Distance { .. } => None,
             Ask::Near { .. } => None,
         }
@@ -630,6 +632,7 @@ fn a4_no_input_searches_a_route_but_follows_one_fall_back_which_is_recorded() {
         asks: 0,
         events: Vec::new(),
         unseen: false,
+        way: Some(Vec3::new(0, 0, 4_000_000)),
     };
     let mut log = Vec::new();
     for n in 0..600u32 {
@@ -664,6 +667,86 @@ fn a4_no_input_searches_a_route_but_follows_one_fall_back_which_is_recorded() {
     assert!(h.me.z > 3_000_000, "{:?}", mm(h.me));
 }
 
+/// #12134: a follower held 3.4 m short of its leader (the fake's gap across its way, no route round it), its leader
+/// standing for a minute. It is not told there is no way: it stands and waits, says it is held each time it tries
+/// again, and does not walk against what holds it in between. Its leader comes round to where the way is free: it takes
+/// the walk up. Before, it ended [`NO_WAY`] after 3.5 s.
+#[test]
+fn i12134_a_follower_held_from_a_leader_who_stands_waits_for_it() {
+    let mut f = Follow::new(id(2), (1_200_000, 2_500_000), None);
+    let mut h = fake(Vec3::ZERO, Vec3::new(4_000_000, 0, 0));
+    h.way = None;
+    let mut pushed = 0;
+    for n in 0..1_200 {
+        assert_eq!(f.step(&mut h), Progress::Going, "tick {n}");
+        pushed += u32::from(h.held);
+        h.now += TICK;
+        h.held = false;
+    }
+    println!(
+        "#12134: a minute at {:?} mm, its leader standing: held {} times, walking against it {pushed} ticks",
+        mm(h.me),
+        h.events.len()
+    );
+    assert!(h.me.x < 600_000, "{:?}", mm(h.me));
+    assert!(h.events.iter().all(|e| *e == name(FELL_BACK)));
+    assert!((10..=20).contains(&h.events.len()), "{}", h.events.len());
+    assert!(pushed <= 240, "it stands: {pushed} ticks");
+    // Its leader walks round to its side of the gap.
+    for n in 0..200 {
+        h.leader = Vec3::new(0, 0, (SPEED * n * TICK / 1_000_000).min(8_000_000));
+        assert_eq!(f.step(&mut h), Progress::Going, "tick {n}");
+        h.now += TICK;
+    }
+    let gap = apart(h.me, h.leader);
+    assert!(
+        (1_000_000..=1_300_000).contains(&gap),
+        "at its gap: {gap} µm"
+    );
+}
+
+/// #7183, #12134: a follower held with no route, its leader walking on, ends by name ([`NO_WAY`]) a walk's stall watch
+/// after it was held, past its bound, and stands. A leader that walks a little and stands, again and again, is not one
+/// that leaves it behind.
+#[test]
+fn i7183_a_follower_held_from_a_leader_who_walks_on_ends_by_name() {
+    let mut f = Follow::new(id(2), (1_200_000, 2_500_000), None);
+    let mut h = fake(Vec3::ZERO, Vec3::new(4_000_000, 0, 0));
+    h.way = None;
+    let (mut ended, mut since) = (None, None);
+    for n in 0..400_i64 {
+        h.leader.x = 4_000_000 + SPEED * n * TICK / 1_000_000;
+        match f.step(&mut h) {
+            Progress::Going => {}
+            other => {
+                ended = Some((n, other));
+                break;
+            }
+        }
+        if h.held {
+            since.get_or_insert(n);
+        }
+        h.now += TICK;
+    }
+    println!("#7183: held from tick {since:?}, its leader walking on: {ended:?}");
+    let ((n, how), since) = (ended.expect("it ended"), since.expect("it was held"));
+    assert_eq!(how, Progress::Failed(name(NO_WAY)));
+    let after = n - since;
+    assert!((60..=62).contains(&after), "3 s after it was held: {after}");
+
+    // One second on, two seconds still, for a minute.
+    let mut f = Follow::new(id(2), (1_200_000, 2_500_000), None);
+    let mut h = fake(Vec3::ZERO, Vec3::new(4_000_000, 0, 0));
+    h.way = None;
+    for n in 0..1_200_i64 {
+        if n % 60 < 20 {
+            h.leader.x += SPEED * TICK / 1_000_000;
+        }
+        assert_eq!(f.step(&mut h), Progress::Going, "tick {n}");
+        h.now += TICK;
+    }
+}
+
 /// A fake host for walking beside (0.135 R1), as [`Fake`]: the leader is where the test says.
 fn fake(me: Vec3, leader: Vec3) -> Fake {
     Fake {
@@ -674,6 +757,7 @@ fn fake(me: Vec3, leader: Vec3) -> Fake {
         asks: 0,
         events: Vec::new(),
         unseen: false,
+        way: Some(Vec3::new(0, 0, 4_000_000)),
     }
 }
 

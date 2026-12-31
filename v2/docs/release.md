@@ -16,22 +16,24 @@ gateway: [gateway-upgrade.md](runbook/gateway-upgrade.md) (O16); the machine's l
 
 `release-v2.yml` refuses a head where any of these has no successful run, one line per check by name
 (`refused: release.missing-check: <name> has not passed at <sha>`). The list is read from between the markers below;
-change it here. The merge queue's green `ci` run at the head counts for `ci-ok` and the eight v2 legs (0.133 R13): a
+change it here. The merge queue's green `ci` run at the head counts for `ci-ok` and the v2 legs (0.133 R13): a
 pull request enters the queue only with `ci-ok` green at its own head, which needs every v2 leg its paths select, the
 queue's run checks that the combined code compiles, and the queued commit lands on main as itself. Main's own push run
 is often cancelled by the next merge and runs no leg its paths do not select, so a merged fix needs no re-run. Plainly:
 the v2 legs' tests ran on each pull request's own head, not on the tree that ships; the merge queue only compiled
 that tree (`cargo check`).
+The check says so itself and names the legs it only counted; a full `ci` run on that commit is what runs their tests.
 `scrub-guard` and `gitleaks` must still pass at the head (the queue runs them).
 
 <!-- release-checks -->
-- `v2-rust`: one of the nine CI legs that together run `v2/tools/ci.sh` (`.github/scripts/ci-scope.mjs` `V2_LEGS`)
+- `v2-rust`: one of the ten CI legs that together run `v2/tools/ci.sh` (`.github/scripts/ci-scope.mjs` `V2_LEGS`)
 - `v2-sim`: another of those legs
 - `v2-worldd`: another of those legs
 - `v2-worldd-long`: another of those legs (worldd's long test files, ci.sh `WORLDD_LONG`)
 - `v2-worldd-slow`: another of those legs (worldd's slow test files, ci.sh `WORLDD_SLOW`)
-- `v2-worldd-edit-0`: another of those legs (one half of worldd's tests/edit_served.rs)
-- `v2-worldd-edit-1`: another of those legs (the other half)
+- `v2-worldd-edit-0`: another of those legs (one of the three parts of worldd's tests/edit_served.rs)
+- `v2-worldd-edit-1`: another of those legs (the second part)
+- `v2-worldd-edit-2`: another of those legs (the third part)
 - `v2-wasm`: another of those legs
 - `v2-client`: another of those legs
 - `ci-ok`: the light set of every change (build and types, bundle, smoke, affected tests)
@@ -202,11 +204,15 @@ gh workflow run release-v2.yml --ref main -f version=<v> -f sha=<full sha> -f dr
    as before or stays unmade. The library's names are every world's: a world's own entry of the same name in its own
    namespace overrides one, which is then not added. **A fork** (a world made from a template, below) has its
    `boot` and its header written once, at the fork, and they name what it was made with: each entry file by its hash, each
-   kind by the hash of its definition (#6802). It takes the release's changes too (#10234), but for two, each a `kept:`
-   line of the plan: `entries.pin-changed`, where the kind would get another hash (its places' numbers and what they
-   admit, what it may hold, its roles; not its sizes, points, forms, words or looks), and `entries.changed-here`, where the
-   entry in the world is neither the one it was made with nor one a release put there. No kind gets another hash, so the
-   log before replays unchanged. The stage first keeps each entry the world was made with in `<world>/entries.made/` and
+   kind by the hash of its definition (#6802). It takes the release's changes too (#10234), but for one, a `kept:`
+   line of the plan: `entries.changed-here`, where the entry in the world is neither the one it was made with nor one a
+   release put there. A change may give a kind another hash (its places' numbers and what they admit, what it may hold,
+   its roles; not its sizes, points, forms, words or looks): its line then ends `; its kind gets another hash` (#12025).
+   The log goes on naming the old one, which each start takes from the world's `world.kinds` (an activity, whose hash is
+   its roles', by the pin that text names it by) and reads by the entry the world has, so the log before replays
+   unchanged. A world whose `world.kinds` lacks it keeps its entry, `entries.pin-changed`. Where a world's rehearsal fails and such entries were staged, the move stages it again with
+   `--keep-hashes`, on its own entries of these and the release's others, says so (`once more on its own entries of ...`)
+   and deploys it once more. The stage first keeps each entry the world was made with in `<world>/entries.made/` and
    lists there (`changes`) the hash of what it puts in its place; a start takes a file by `boot`'s hash or by that
    list. A kind added since the fork is mended the same way once a stage has found it byte for byte a release's own; that
    stage writes the list even where it changes nothing. In any world a change of who is told what is in a thing (an entry's
@@ -217,9 +223,8 @@ gh workflow run release-v2.yml --ref main -f version=<v> -f sha=<full sha> -f dr
    name only as such an added kind's (`served-fork-support-mismatch` otherwise, as for a changed or missing entry, a
    changed header or `boot`), and defines it at its first tick as above. A creator's own kind
    of the same name (`namespace:name`) stays the world's: the release's is not defined beside it, and the start says
-   `kinds.added-clash: <kind>: the world's creator defined it`. A later `rollback-v2.yml` moves code only: the
-   release's entries stay, the world's earlier ones are in `entries.before` for a hand put-back while the world is
-   stopped.
+   `kinds.added-clash: <kind>: the world's creator defined it`. A later `rollback-v2.yml` first
+   puts back the entries the old build cannot read or start with ("A rollback" below); the release's others stay.
    **New world** (`release.sh placement`, #5047, #5051): the placement initializer forks a template of the catalogue
    (`/usr/local/lib/souls/templates`) with the library's `worldd`, which must hash to `/etc/souls/placement.json`'s
    `build`, and `worldd` forks only a template published on its own build. So after the move, each template there (a
@@ -236,14 +241,14 @@ gh workflow run release-v2.yml --ref main -f version=<v> -f sha=<full sha> -f dr
    the catalogue whether or not one was there, so the New world dialog offers it (`Empty plain`, first). A kind added
    to the library reaches every empty world made after the next release in its template, and one made before it by
    the release's move (a fork gets added kinds, above).
-   `mars-camp` is made again from the catalogue's own facts, entries, entry point, moves and bodies: a new world of it
-   starts as before. `eden-2026` takes its facts from the repository (#9562): `bundle` exports them from its old-format
-   genesis (`EXPORTED` in `release.sh`; 12.7 MB, never committed), `placement` adds the release's kinds, keeps the
-   catalogue's entry point, moves and bodies, and prints, in a check too, what a new world starts with before and after. A
-   release cut without the `EXPORTED` line makes it again from the catalogue's facts, by then the repository's; with
-   `.aside/eden-2026.own` copied back over `templates/eden-2026` first, it makes the old one again, on its own build. The
-   first `eden-2026`, as the release before #9562 made it, is kept for good in `templates/.aside/eden-2026.own`;
-   `.aside/eden-2026` holds only the last release's.
+   `eden-2026` (#9562) and `mars-camp` (#11825) take their facts from the repository: `bundle` exports them from their
+   old-format genesis with their world's map, which names what each thing is (`EXPORTED` in `release.sh`; 12.7 MB and
+   1.9 MB, never committed), `placement` adds the release's kinds, keeps the catalogue's entry point, moves and bodies,
+   and prints, in a check too, what a new world starts with before and after. A release cut without a template's
+   `EXPORTED` line makes it again from the catalogue's facts, by then the repository's; with `.aside/<name>.own` copied
+   back over `templates/<name>` first, it makes the old one again, on its own build. The first of each, as the release
+   before it was exported made it, is kept for good in `templates/.aside/<name>.own`; `.aside/<name>` holds only the last
+   release's. Any other template in the catalogue is made again from its own facts and entries, as it was.
    `rollback-v2.yml` leaves the templates alone, as below. **Going back to a release from before #9562** (its own
    `release.sh`, 0.197 or older): first let this release's placement finish (`release.sh placement <sha> run` until it
    says so), then remove the older release's mark, `releases/<its sha>/moved/placement`, or it says "already done" and changes nothing; run
@@ -325,12 +330,46 @@ and `release.yml`'s publish makes them once, after both releases passed and Eden
 
 ## The served client without a release
 
-`v2/client/served/switch.mjs --served /usr/local/lib/souls/client --pin <release.json> --from <file or address>
-[--check <world address>]` serves a client release chosen by version and the SHA-256 of its file, with no restart
-(K43, [soul-repository.md](../../docs/design/soul-repository.md#4-the-soul-release)). A file that hashes to anything
-else is refused before anything is touched; the folder before is kept as `client.previous`, and put back when the
-world's `/v1/config` does not then give the new version and hash. A rollback is the earlier pin, switched again.
-The `client-ship.yml` that will run it needs a concurrency group of its own, so two switches never run at once.
+The worlds on the machine answer their client addresses from one folder, `/usr/local/lib/souls/client`, read on each
+request, so a new Soul client can take its place there and no world, gateway or page restarts (K43,
+[soul-repository.md](../../docs/design/soul-repository.md#4-the-soul-release)). `client-ship.yml` does it:
+
+```
+gh workflow run client-ship.yml --ref main -f version=<x.y.z>                                  # a dry run: every check, nothing changed
+gh workflow run client-ship.yml --ref main -f version=<x.y.z> -f dry_run=false
+gh workflow run client-ship.yml --ref main -f version=<the one before> -f step=back -f dry_run=false
+```
+
+**What it serves.** Only the client the pin on main names (`v2/client/release.json`), taken by its hash; `version` must
+be that one, and above the client served now. The folder then holds what a release of that pin would have put there:
+the pin's window, and the Souls release and protocol the folder named before. The oldest client the worlds accept stays
+as it is: that moves only with a Souls release.
+
+**It stops, with nothing changed,** when the version is not the pin's; when a release, an install or a rollback runs or
+waits, or anything holds `release.lock` on the machine (the job takes that lock itself, without waiting, and holds it
+from its first look at the folder until its last check, so a release that starts meanwhile is refused); when the
+release the worlds run has no tag `v<release>` yet, or the client's kit is not in it (such a client goes out with the
+next release); and when the file, the folder's release, client, protocol or oldest accepted client is not the one
+expected. Once the client is switched a world must name it, else the folder before is put back. `ship.no-answer` is the
+one stop that leaves it open: the connection broke, so look at what the site serves first.
+
+**A run the machine broke off** between the two renames (it went down in that instant) leaves no served folder: the
+site names no client, and `client.previous` holds the one before. The next real run sees that, puts it back under the
+same lock, says so and goes on; a dry run only says it (`ship.broken-off`). Was it a release's move that broke off, it
+changes nothing (`ship.live-unknown`): that release has to be finished.
+
+**One step back** goes to the client the last such run replaced, under the same Souls release (kept as
+`client.previous`), and only while the pin lists it by the same hash. It helps homes that have not taken the later
+client yet. A client never goes back by itself, so a home that has taken it keeps it: for those only a newer client
+helps. The pin stays as it is, so the next Souls release serves the later client again unless the pin changes first.
+
+**What it leaves alone.** The chat-app connector ([runbook/mcp.md](runbook/mcp.md)) runs a copy of its own, which only a
+release replaces: chat-app users keep the old client, and the last line of every run says so. A release started on a
+commit from before the pin moved puts the earlier client back.
+
+The parts: `v2/tools/ops/release/client-ship.mjs` decides on the runner and sends the file; `v2/client/served/switch.mjs
+--live` switches the folder on the machine. The job has a concurrency group of its own: in `release`, a run that comes
+to wait would take the place of a release already waiting.
 
 ## What a run prints
 
@@ -382,7 +421,8 @@ library, within 300 s; what is put back, what is held and why is in the rollback
 rollback ([deploy-and-roll-back.md](runbook/deploy-and-roll-back.md)), but for one case in a fork, below.
 
 A fork whose entries a release changed (#10234) keeps them on the way back to a build that starts with them (it says so
-itself: `worldd entries unread` prints `entries-fit`), but for the kinds that build cannot read, as any world. A build from
+itself: `worldd entries unread` prints `entries-fit`, and `entries-fit-roles` where it also starts with entries whose roles
+a release changed, #12025), but for the kinds that build cannot read, as any world. A build from
 before that knows no entries of a fork but those it was made with and would not start (`served-fork-support-mismatch`): the
 fork gets all of those back, from its `entries.made/`, whatever that build says or does. They are ready before it is
 asked anything, so nothing it does, and no limit, can keep them back. If they cannot be made ready (a full disk, a lost

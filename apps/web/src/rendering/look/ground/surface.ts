@@ -37,6 +37,8 @@ export const groundUniforms = {
   /** The colours the land has by itself (./earth.ts). */
   uGroundEarth: { value: Array.from({ length: LANDS }, () => new THREE.Color(1, 1, 1)) },
 };
+/** Metres: what the height in `uGroundColour` counts from; for what lies on the ground. */
+export const groundBase = { value: 0 };
 /** Metres: side of the wide land that is laid out coarsely. */
 export const FAR = 4096;
 const f = (n: number) => n.toFixed(4), per = (tile: number) => f(1 / tile);
@@ -84,11 +86,13 @@ vec4 groundLand( vec2 gp, vec2 wind, vec2 lee ) {
 /** How ripples bend here (metres along and across the wind), and how the humps of some nine metres slope. */
 vec4 groundBend( vec2 gp ) { return vec4( ( groundSoft( gp, 19.0, vec2( 0.37, 0.61 ) ) - 0.5 ) * 2.8, ( groundSoft( gp, 61.0, vec2( 0.0 ) ) - 0.5 ) * 9.0, groundRise( gp / 9.0 + 71.0 ).yz * 0.05 ); }
 `;
+/** A share of a surface's own hue at the brightness of `what`. */
+export const GROUND_TINT = /* glsl */`vec3 groundTint( vec3 what, vec3 own, float share ) { const vec3 k = vec3( 0.2126, 0.7152, 0.0722 ); return mix( what, own * dot( what, k ) / max( dot( own, k ), 0.02 ), share ); }`;
 export const GROUND_PARS = GROUND_READ + /* glsl */`
 uniform sampler2D uGroundColour, uGroundField, uGroundLand, uGroundFar, uGroundBend;
 uniform vec4 uGroundRegion, uGroundRelief, uGroundMix, uGroundMore; uniform vec3 uGroundSun, uGroundDust, uGroundSand, uGroundRock, uGroundEarth[ ${LANDS} ]; uniform vec4 uGroundOwn; uniform vec2 uGroundFarAt; uniform float uGroundCoarse;
 /** A material tinted by the ground's own colour, as bright as it was. */
-vec3 groundTint( vec3 what, vec3 own, float share ) { const vec3 k = vec3( 0.2126, 0.7152, 0.0722 ); return mix( what, own * dot( what, k ) / max( dot( own, k ), 0.02 ), share ); }
+${GROUND_TINT}
 `;
 /** The mesh's own colour, before the page's surface detail speckles it. */
 export const GROUND_OWN = 'vec3 groundOwn = diffuseColor.rgb;';

@@ -1,5 +1,6 @@
 //! #11243: whoever is handed something turns to the giver, and the giver to them, as two who begin to talk do. In
-//! lockstep: the first walker holds a can and gives it to the second.
+//! lockstep: the first walker holds a can and gives it to the second. And #12088: whoever is spoken to by name turns to who
+//! speaks, by the same rule.
 use super::*;
 
 type Params = BTreeMap<u64, Value>;
@@ -8,12 +9,12 @@ fn cup() -> Id {
     id(11_243)
 }
 
-/// The test world as built, the two walkers at `at` and the can in the first one's hand.
+/// The test world as built, the two walkers at `at`, as Souls' bodies, and the can in the first one's hand.
 fn made(at: [Vec3; 2]) -> Replica {
     let g = ground();
     let all = built().into_iter().map(|(on, c)| match c {
-        Change::Create { node, .. } if node == w1() => create(node, WALKER, g, at[0]),
-        Change::Create { node, .. } if node == w2() => create(node, WALKER, g, at[1]),
+        Change::Create { node, .. } if node == w1() => create(node, BODY, g, at[0]),
+        Change::Create { node, .. } if node == w2() => create(node, BODY, g, at[1]),
         c => (on, c),
     });
     let (on, mut can) = create(cup(), CAN, w1(), Vec3::ZERO);
@@ -30,6 +31,14 @@ const STEEP: &str =
 
 /// It, served, its sofa with the form `steep`.
 fn holding(at: [Vec3; 2]) -> Run {
+    holding_in(at, move || {
+        let (town, g) = town();
+        bodies_on(town, g, at.map(|p| (g, p)))
+    })
+}
+
+/// [`holding`] with the bodies `make` makes.
+fn holding_in(at: [Vec3; 2], make: impl MakeThem) -> Run {
     let Json::Obj(mut all) = entries() else {
         unreachable!("the entries")
     };
@@ -41,10 +50,6 @@ fn holding(at: [Vec3; 2]) -> Run {
             forms.push(("steep".into(), parse(STEEP).unwrap()));
         }
     }
-    let make = move || {
-        let (town, g) = town();
-        bodies_on(town, g, at.map(|p| (g, p)))
-    };
     lockstep_kinds(made(at), make, Mem::with(Vec::new()), Json::Obj(all))
 }
 
@@ -80,13 +85,19 @@ fn end(rx: &Ends) -> Option<Result<Vec<u64>, String>> {
 
 /// The first offers the can to the second in tick `from`, five ticks go by: the offer.
 fn offers(run: &Run, from: i64) -> Id {
+    offers_as(run, 1, from)
+}
+
+/// [`offers`] as the first one's act `sequence`.
+fn offers_as(run: &Run, sequence: u64, from: i64) -> Id {
     let give = BTreeMap::from([
         (1, Value::Text(name(&fullname(PAIR)))),
         (2, Value::Text(name("test:first"))),
         (3, Value::Array(vec![w2().to_value()])),
         (4, cup().to_value()),
     ]);
-    let rx = asks(run, (w1(), 1), ("activity:offer", ground(), give), from);
+    let offer = ("activity:offer", ground(), give);
+    let rx = asks(run, (w1(), sequence), offer, from);
     runs(run, from + 5);
     end(&rx).expect("answered").expect("offered");
     let offers = said(run, replica::activity::OFFER);
@@ -223,4 +234,191 @@ fn i11243_one_who_walks_is_not_turned() {
     assert!(matches!(walked, Some(Ok(_))), "it walked: {walked:?}");
     let left = (goal.x - there.x).abs().max((goal.z - there.z).abs());
     assert!(left < 500_000, "it is there: {left} µm off");
+}
+
+/// #11914: the second sits in a seat whose standing point is 0.3 m from it, as a drum kit's; the first walks up to them
+/// and hands them the can. It stands beside them, at two bodies' room, and the can is theirs, from where the walk
+/// ended: a give reaches farther than that. With a wall 0.6 m before the seat it comes round to their side of it: the
+/// nearest free ground lay behind the wall.
+#[test]
+fn i11914_who_walks_up_to_one_who_sits_stands_beside_them_and_hands_it_over() {
+    let by_sofa = |x, z| Vec3::new(sofa_at().x + x, 0, sofa_at().z + z);
+    // Middle and half sizes, mm, from the sofa.
+    const WALL: [i64; 4] = [-500, 700, 2_000, 10];
+    for walls in [vec![], vec![WALL]] {
+        let walled = !walls.is_empty();
+        let at = [by_sofa(-500_000, 2_400_000), by_sofa(-1_200_000, 100_000)];
+        let run = holding_in(at, move || {
+            let (town, g) = super::blocked_by_whom::town_walled(sofa_at(), &walls);
+            let mut b =
+                super::blocked_by_whom::standing((town, g), &[(w1(), at[0]), (w2(), at[1])], &[])?;
+            let mut seat = sofa_places(g).remove(0);
+            seat.place.stand = [0, 300_000];
+            b.add_place(seat)?;
+            Ok(b)
+        });
+        let sits = ("test:sit_first", sofa(), Params::new());
+        let rx = asks(&run, (w2(), 1), sits, 1);
+        runs(&run, 200);
+        end(&rx).expect("answered").expect("seated");
+        assert_eq!(poses(&run)[&w2()].frame.node, sofa(), "in its seat");
+        let walk = ("test:walk", w2(), Params::new());
+        let rx = asks(&run, (w1(), 1), walk, 201);
+        runs(&run, 700);
+        end(&rx).expect("answered").expect("walked up to them");
+        let stood = poses(&run)[&w1()].position;
+        let seat = by_sofa(-500_000, 100_000);
+        let gap = (i128::from(stood.x - seat.x).pow(2) + i128::from(stood.z - seat.z).pow(2))
+            .isqrt() as i64;
+        println!("walled {walled}: stands at {stood:?}, {gap} µm from the one who sits");
+        let offer = offers_as(&run, 2, 705);
+        takes(&run, 2, offer, 711);
+        let held = parent(&run.replay_on(made(at)), cup());
+        run.stop();
+        assert!((560_000..=900_000).contains(&gap), "beside them: {gap}");
+        if walled {
+            assert!(stood.z < by_sofa(0, 700_000).z, "on their side: {stood:?}");
+        }
+        assert_eq!(held.0, Some(w2()), "they have the can");
+    }
+}
+
+/// The first says a word in tick `from`, to the second by name when `named`, and five ticks go by.
+fn says(run: &Run, sequence: u64, named: bool, from: i64) {
+    says_as(run, (w1(), sequence), named, from);
+}
+
+/// [`says`] as `who`'s act `sequence`.
+fn says_as(run: &Run, who: (Id, u64), named: bool, from: i64) {
+    let rx = sends(run, who, named, from);
+    runs(run, from + 5);
+    end(&rx).expect("answered").expect("said");
+}
+
+/// The word of [`says_as`] on its way: where its answer comes.
+fn sends(run: &Run, (who, sequence): (Id, u64), named: bool, tick: i64) -> Ends {
+    let word = Value::Map(BTreeMap::from([(23, Value::Bytes(b"hello".to_vec()))]));
+    let mut p = BTreeMap::from([(1, word)]);
+    if named {
+        p.insert(worldd::words::TO, w2().to_value());
+    }
+    let (reply, rx) = std::sync::mpsc::channel();
+    let bytes = intent_bytes(who, sequence, "test:say", None, p);
+    let sent = answers::Event::ArrivalAt { tick, bytes, reply };
+    run.world.events.send(sent).unwrap();
+    rx
+}
+
+/// #12088: spoken to by name from behind, one who stands turns to who speaks and stays on its spot. A line to nobody by name
+/// turns nobody, nor does one said too far off to be heard.
+#[test]
+fn i12088_who_is_spoken_to_from_behind_turns_to_who_speaks() {
+    let from = Vec3::new(-54_000_000, 0, 40_000_000);
+    for (apart, turns) in [(700_000, true), (4_900_000, true), (5_400_000, false)] {
+        let to = Vec3::new(from.x + apart, 0, from.z);
+        assert!(off(Quat::IDENTITY, to, from) > 179.0, "its back to them");
+        let run = holding([from, to]);
+        let by = |run: &Run| {
+            let p = poses(run).get(&w2()).copied();
+            assert!(p.is_none_or(|p| p.position == to), "on its spot");
+            off(p.map_or(Quat::IDENTITY, |p| p.orientation), to, from)
+        };
+        says(&run, 1, false, 5);
+        assert!(by(&run) > 179.0, "not said to it");
+        says(&run, 2, true, 12);
+        let now = by(&run);
+        run.stop();
+        println!("{apart} µm away: {now:.1} degrees from who speaks");
+        assert_eq!(now < 5.0, turns, "{apart} µm away: {now:.1} degrees off");
+    }
+}
+
+/// #12088: nobody is taken from what they do: one who sits, one in the middle of an act, and one who walks off as the word
+/// is said keep their facing, and the act and the walk go on to their end.
+#[test]
+fn i12088_who_is_at_something_is_not_turned_by_a_word() {
+    let by_sofa = |x, z| Vec3::new(sofa_at().x + x, 0, sofa_at().z + z);
+    let at = [by_sofa(0, 2_200_000), by_sofa(0, 1_200_000)];
+    let facing = |run: &Run| (poses(run).get(&w2())).map_or(Quat::IDENTITY, |p| p.orientation);
+    let far = by_sofa(3_000_000, 1_200_000);
+    let acts = [
+        (("test:sit_first", sofa(), Params::new()), 200),
+        (("test:steep", sofa(), Params::new()), 30),
+        (("eden:walk", ground(), point(far)), 10),
+    ];
+    for ((verb, target, params), wait) in acts {
+        let run = holding(at);
+        let rx = asks(&run, (w2(), 1), (verb, target, params), 1);
+        runs(&run, wait);
+        let before = facing(&run);
+        says(&run, 1, true, wait + 1);
+        let after = facing(&run);
+        runs(&run, wait + 260);
+        let done = end(&rx);
+        run.stop();
+        assert_eq!(after, before, "{verb}: as it was turned");
+        assert!(matches!(done, Some(Ok(_))), "{verb}: done: {done:?}");
+    }
+}
+
+/// #12088: two who speak to one by turns, a line every tick or two: it ends turned to the last, on its spot, with nothing
+/// of the earlier turns left to do.
+#[test]
+fn i12088_two_who_speak_by_turns_have_it_end_turned_to_the_last() {
+    let third = id(30);
+    let me = Vec3::new(-54_000_000, 0, 40_000_000);
+    let by = |x| Vec3::new(me.x + x, 0, me.z);
+    let who = [(w1(), by(-1_000_000)), (w2(), me), (third, by(1_000_000))];
+    let mut all = vec![create(ground(), OPEN_GROUND, zone_place(), Vec3::ZERO)];
+    all.extend(who.map(|(b, at)| create(b, BODY, ground(), at)));
+    let make = move || {
+        let (town, node) = town();
+        let frame = Frame { node, slot: None };
+        let on = |(b, at)| town.surfaces[&node].place(b, frame, at, Quat::IDENTITY);
+        let stand = who.map(on);
+        let mut b = Bodies::new(town, 50_000)?;
+        for body in stand {
+            b.add_body(humanoid(), body?)?;
+        }
+        Ok(b)
+    };
+    let run = lockstep_from(world_of(zone_place(), all), make, Mem::with(Vec::new()));
+    let looks = |run: &Run, at: Vec3| {
+        let p = poses(run).get(&w2()).copied().expect("it turned");
+        assert_eq!(p.position, me, "on its spot");
+        off(p.orientation, me, at)
+    };
+    let mut tick = 5;
+    for n in 1..=6 {
+        for (k, (b, _)) in [who[0], who[2]].into_iter().enumerate() {
+            sends(&run, (b, n), true, tick + k as i64);
+        }
+        tick += 2;
+    }
+    runs(&run, tick + 1);
+    assert!(looks(&run, who[2].1) < 5.0, "to the last");
+    runs(&run, tick + 60);
+    assert!(looks(&run, who[2].1) < 5.0, "and it stays so");
+    says_as(&run, (w1(), 7), true, tick + 61);
+    assert!(looks(&run, who[0].1) < 5.0, "until the next line");
+    run.stop();
+}
+
+/// #12088: an order that comes in the very tick of the word is done as if nothing had been said.
+#[test]
+fn i12088_an_order_in_the_same_moment_wins() {
+    let from = Vec3::new(-54_000_000, 0, 40_000_000);
+    let to = Vec3::new(from.x + 1_000_000, 0, from.z);
+    let goal = Vec3::new(to.x + 3_000_000, 0, to.z);
+    let run = holding([from, to]);
+    let walks = asks(&run, (w2(), 1), ("eden:walk", ground(), point(goal)), 5);
+    says(&run, 1, true, 5);
+    runs(&run, 200);
+    let (walked, there) = (end(&walks), poses(&run)[&w2()]);
+    run.stop();
+    assert!(matches!(walked, Some(Ok(_))), "it walked: {walked:?}");
+    let left = (goal.x - there.position.x).abs();
+    assert!(left < 500_000, "it is there: {left} µm off");
+    let by = off(there.orientation, there.position, from);
+    assert!(by > 150.0, "facing its way: {by:.1} degrees from the word");
 }

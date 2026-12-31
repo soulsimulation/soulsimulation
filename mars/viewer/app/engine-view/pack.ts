@@ -3,9 +3,9 @@
 // (docs/architecture/camera-and-page.md). It hangs on a bone of its own (apps/web/src/humanoid/compose.ts), so it costs no draw.
 import * as THREE from 'three';
 
-export const PACK_BONE = 'Pack';
-/** What the bone carries: the middle of the pack's sides and its bottom, how tall it is, and the chest's bind pose, both in the bind pose's own frame. */
-export type PackRest = { at: [number, number, number]; tall: number; bind: number[] };
+export const PACK_BONE = 'Pack', STRAPS_BONE = 'PackStraps';
+/** What the bone carries: the middle of the pack's sides and its bottom, how tall it is, where its front is, and the chest's bind pose, all in the bind pose's own frame. */
+export type PackRest = { at: [number, number, number]; tall: number; front: number; bind: number[] };
 /** Where it stands, m: BESIDE where they sit down on the edge, towards their head, for their legs come in over the other side (of a place climbed into past the
  *  holds, and BEFORE them, where one stands); beside something low PAST_STAND past where they stand, or OUT to one side of who lay down on the spot. Of who was found lying in something raised, with nobody having seen from
  *  which side they got in: past the foot of it (FEET_OFF, SIDE_OFF), until they get up. How long it takes off and on, s, and how long after somebody begins to get up it goes back
@@ -73,6 +73,7 @@ function turned(keep: { turn?: Turn }, u: number): void {
 /** Puts the pack where it is, `k` of the way from the back to the ground beside where they lie (`spot`: the middle of them, world m, and the way
  *  their feet point, world yaw). `ground`: its height at a point. Every matrix over the pack is up to date before. */
 export function placePack(pack: THREE.Object3D, { k, lies, spot }: PackOff, ground: (x: number, z: number, y: number) => number): void {
+  limp(pack, spot ? k : 0);
   if (k <= 0 || !spot) { pack.userData.off = 0; pack.userData.way = pack.userData.worn = pack.userData.turn = undefined; pack.position.set(0, 0, 0); pack.quaternion.identity(); pack.scale.set(1, 1, 1); pack.updateMatrixWorld(true); return; }
   const rest = pack.userData.rest as PackRest, chest = pack.parent!; bind.fromArray(rest.bind);
   worn.copy(chest.matrixWorld).multiply(inv.copy(bind).invert()).decompose(a, qa, s); const size = s.y, { x: px, z: pz, feet } = spot, [off, side] = spot.at ?? [FEET_OFF, SIDE_OFF];
@@ -94,6 +95,15 @@ export function placePack(pack: THREE.Object3D, { k, lies, spot }: PackOff, grou
   if (k >= 1) pack.userData.turn = undefined; // (they lay down and turned over since)
   turned(pack.userData as { turn?: Turn }, smooth((k - ROUND) / (1 - ROUND))); stood.compose(one.set(0, 0, 0), qa, s.setScalar(size)); one.set(...rest.at).applyMatrix4(stood); stood.setPosition(c.sub(one));
   stood.multiply(bind); inv.copy(chest.matrixWorld).invert().multiply(stood).decompose(pack.position, pack.quaternion, pack.scale); pack.updateMatrixWorld(true);
+}
+
+/** With nobody's shoulders in them the straps lie down against its front, at LIMP of how far they stood out: `k` as in `placePack`. */
+const LIMP = 0.15;
+function limp(pack: THREE.Object3D, k: number): void {
+  const straps = pack.children.find((o) => o.name === STRAPS_BONE); if (!straps) return;
+  const { bind: b, front } = pack.userData.rest as PackRest, z = 1 - (1 - LIMP) * smooth(k);
+  // (in the bind pose's frame, where the front looks along z)
+  straps.matrix.fromArray(b).invert(); inv.makeScale(1, 1, z).setPosition(0, 0, front * (1 - z)); straps.matrix.multiply(inv).multiply(bind.fromArray(b));
 }
 
 /** Where a hand has the pack by its top, where it is now, world m. */

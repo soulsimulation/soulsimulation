@@ -98,6 +98,9 @@ pub struct Role {
     /// The movements after `mv`, in order (#10932, the entry's `moves`): each begins for every member when the one before
     /// it has ended for all. Empty: `mv` is the only one.
     pub then: Vec<Name>,
+    /// On which beats of a round its movements start (#11547, the entry's `round`). None: they are made at the start, or
+    /// by the kind's beat, one after the other.
+    pub round: Option<Round>,
     /// Where its members stand, in the activity's own frame, in order (0.135 G3): each a point (µm) and a facing
     /// (millidegrees of yaw); its k-th member takes the k-th. None: its members stay where they are.
     pub stands: Vec<(Vec3, i64)>,
@@ -120,10 +123,35 @@ pub struct Role {
     pub turns: bool,
 }
 
+/// A role's round (#11547): its movements by the world's own beat, over and over. Where the round is, is the world's beat
+/// number modulo `beats`, so whoever comes late, and a world that starts again, is in step by counting; nothing is stored.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Round {
+    /// How many beats it lasts.
+    pub beats: i64,
+    /// On which of them each movement starts, rising; the i-th is the start of the role's i-th movement.
+    pub at: Vec<i64>,
+}
+
+impl Round {
+    /// The first start on beat `from` or after it: its beat, counted as the world counts, and which movement it is.
+    pub fn next(&self, from: i64) -> Option<(i64, usize)> {
+        let here = from.rem_euclid(self.beats);
+        let to = |(i, b): (usize, &i64)| (from + (b - here).rem_euclid(self.beats), i);
+        self.at.iter().enumerate().map(to).min()
+    }
+}
+
 impl Role {
     /// Every movement this role makes, in order.
     pub fn moves(&self) -> impl Iterator<Item = &Name> {
         self.mv.iter().chain(&self.then)
+    }
+
+    /// Whether a movement of it that names no point of another's body is made at the member's own place: one of several in
+    /// order (#10932), and each of a round (#11547).
+    pub fn at_own_place(&self) -> bool {
+        self.listed() || self.round.is_some()
     }
 
     /// Whether it makes several, one after the other.
@@ -165,6 +193,9 @@ pub struct ActivityKind {
     /// The role whose member follows the other's (0.135 G2), if any: while the activity runs, the follower's own
     /// `souls:follow` order on the leader (`v2/docs/intents.md` rule 5) walks it along the leader's trail.
     pub follows: Option<Name>,
+    /// Whether two of its members need the ground between them free (#11932, the entry's `roles.across`: a dance of two, a
+    /// hold, a touch). False where they may stand round something.
+    pub across: bool,
 }
 
 fn uint(v: Option<&Value>, what: &str) -> R<u64> {
@@ -333,6 +364,7 @@ impl ActivityKind {
                 claims,
                 mv,
                 then: Vec::new(),
+                round: None,
                 stands,
                 shape,
                 within,
@@ -397,6 +429,7 @@ impl ActivityKind {
             most,
             beat,
             follows,
+            across: false,
         })
     }
 
@@ -754,6 +787,11 @@ pub const OFFER_DECLINED: &str = "souls:offer-declined";
 /// No answer in time: `souls:offer-lapsed {1: offer, 2: the asker's body, 3: [body, ...]}`, the bodies that did not
 /// answer the offer, or those whose accepted pair waited past its own expiry (then 4 is that pair's activity).
 pub const OFFER_LAPSED: &str = "souls:offer-lapsed";
+
+/// A yes to an offer by one who is in the activity already, or in another one with the asker, who said yes to that
+/// instead (#12146): `souls:already-together {1: activity, 2: offer}`, in the receipt of that yes. Nothing else changes.
+/// (`souls:activity-joined` names in field 3 the offers of the one who joins that end with it.)
+pub const ALREADY: &str = "souls:already-together";
 
 /// The bodies an offer's event is addressed to, for the queue of events addressed to a Soul (R4): an offer goes to
 /// each body asked, a refusal to the asker, and a lapse to the asker and to the bodies it names (those that did not

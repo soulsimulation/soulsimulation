@@ -17,10 +17,12 @@
 //!   other stop in the trip's order and back, waiting [`SEAT_STOP`] at each. At every stop it keeps the offset from the
 //!   stop's stand point it has at its own, across the ground and in height over the floor under the stand point, so a
 //!   cabin that waits at standing height beside the valley station waits at standing height beside the mountain
-//!   station, on its own cable (two cabins never cross).
+//!   station, on its own cable (two cabins never cross). One whose way is not straight says where it goes between its two
+//!   stops (`way_mm`, a cable car's rope): points of the thing that it passes with no stop, each seat as far from
+//!   them as from its stop's stand point, and no lower than over the ground there (#11661).
 //! - **Round its ring** (`returns` false, three or more seats: a big wheel, a carousel). The seats' declared points are
 //!   a ring in the order `seats` lists them. An upright ring turns one seat's step at a time and stands [`SEAT_STOP`]
-//!   after each, with every seat halfway between two declared points (its own and the one before), so at the bottom of a
+//!   after each (or as long as its entry's `stands_ms` says, which any ride may), with every seat halfway between two declared points (its own and the one before), so at the bottom of a
 //!   wheel two gondolas stand at the platform together. A level one's riders all get on and off wherever it stands, so it
 //!   stands once, [`RING_STOP`], with every seat at its own declared point, where its thing is made with them (#11118),
 //!   and then goes [`RING_ROUNDS`] times round without a stop (#11280). Points evenly round a circle are gone round on
@@ -29,9 +31,9 @@
 //! - **Where riders get on and off.** A station is a stop of the seat's run where its height over the floor under its
 //!   stand point (the ride's stop there across and back; the seat's own round a ring, the platform) is within the
 //!   standard body's reach ([`crate::slots::STANDARD_REACH`]); a rider stands up there at that stand point. A seat is
-//!   boarded only at a station whose stand point is its own (where a form walks its rider), and left at any. Everywhere
-//!   else the seat is aloft: nobody boards and nobody leaves (`boarding-frame-away`, `crate::slots`), and a rider is
-//!   carried on to the next such stop.
+//!   boarded and left at each of them (#12107): whoever asks for it is walked to the one nearest to them
+//!   ([`crate::slots::Slots::place_by`]). Everywhere else the seat is aloft: nobody boards and nobody leaves
+//!   (`boarding-frame-away`, `crate::slots`), and a rider is carried on to the next such stop.
 //!
 //! Integer arithmetic only (T4): the ring's 16 directions are the punts' fixed table, no platform `sin` or `cos`.
 
@@ -62,6 +64,9 @@ pub struct Ride {
     pub returns: bool,
     pub speed: i64,
     pub air: bool,
+    /// How long it stands at each stop, µs, where its entry says so (`stands_ms`); else as long as its shape does
+    /// ([`BOARDING`], [`SEAT_STOP`], [`RING_STOP`]).
+    pub stands: Option<Micros>,
 }
 
 impl Ride {
@@ -83,6 +88,10 @@ impl Ride {
             returns: matches!(r.get("returns"), Some(Json::Bool(true))),
             speed,
             air: r.get("ground").and_then(Json::str) == Some("air"),
+            stands: match r.get("stands_ms") {
+                Some(Json::Int(n)) if *n > 0 => i64::try_from(*n).ok()?.checked_mul(1000),
+                _ => None,
+            },
         })
     }
 
@@ -110,9 +119,10 @@ pub fn course(
         let under = ground(x, z).unwrap_or(home.y).max(home.y);
         Vec3::new(x, under + ALOFT + ppm(SWELL, TURN16[(2 * k) % 16].1), z)
     };
+    let stands = ride.stands.unwrap_or(BOARDING);
     let mut stations = vec![Station {
         at: home,
-        dwell: BOARDING,
+        dwell: stands,
     }];
     stations.extend((0..=16).map(|k| Station {
         at: ring(k),
@@ -128,7 +138,7 @@ pub fn course(
     };
     // It states exactly the time from leaving its stop to coming back to it.
     let table = c.load().ok()?;
-    c.within = table.period - BOARDING;
+    c.within = table.period - stands;
     c.load().ok()?;
     Some(c)
 }
@@ -150,8 +160,8 @@ pub struct SeatRun {
     pub slot: u64,
     pub course: Course,
     pub stops: Vec<(usize, PlaceAt)>,
-    /// The stations where it is boarded, its own stop: across and back the one its stand point names, round a ring
-    /// every station within reach. Their places stand the rider at the registered place's stand point.
+    /// Those of its stops at its own stand point: across and back the one its place names, round a ring every one. Their
+    /// places stand the rider at the registered place's stand point.
     pub own: std::collections::BTreeSet<usize>,
     /// What a trip's end sets back ([`trip_ends`]): the same for every seat of a ride.
     pub ends: Vec<(u64, replica::encode::Value)>,
@@ -405,6 +415,11 @@ pub fn seat_runs(
     if stops.len() < 2 || stops.len() != stop_names.len() {
         return Vec::new();
     }
+    // The points it passes from its first stop to its last (`way_mm`, thing frame).
+    let way: Vec<Vec3> = (r.get("way_mm").and_then(Json::arr))
+        .filter(|_| ride.returns && stops.len() == 2)
+        .and_then(|rows| rows.iter().map(|p| at_mm(Some(p))).collect())
+        .unwrap_or_default();
     // Each listed seat: its name, declared point and its own stand point's name.
     let declared: Vec<(String, Vec3, String)> = listed
         .iter()
@@ -437,7 +452,7 @@ pub fn seat_runs(
         // The stations (thing frame) and, for each, the stand point it is left at: none for a point it only passes. A
         // level ring's say how far it is turned there (#11118).
         type Stop = (Vec3, Option<Vec3>, Option<i64>);
-        let mut stands = SEAT_STOP;
+        let mut stands = ride.stands.unwrap_or(SEAT_STOP);
         let (stations, shape): (Vec<Stop>, Shape) = if ride.returns {
             let Some(o) = stops.iter().position(|(n, _)| n == own) else {
                 continue;
@@ -458,6 +473,19 @@ pub fn seat_runs(
                     sp.z + point.z - op.z,
                 );
                 st.push((at, Some(*sp), None));
+                if j == 0 {
+                    let pass = |p: &Vec3| {
+                        let low = floor_y(*p).map_or(p.y, |g| p.y.max(op.y + g - g0));
+                        let up = point.y - op.y;
+                        let at = Vec3::new(p.x + point.x - op.x, low + up, p.z + point.z - op.z);
+                        (at, None, None)
+                    };
+                    if o == 0 {
+                        st.extend(way.iter().map(pass));
+                    } else {
+                        st.extend(way.iter().rev().map(pass));
+                    }
+                }
             }
             (st, Shape::ThereAndBack)
         } else {
@@ -472,7 +500,7 @@ pub fn seat_runs(
             let st = match &circle {
                 Some(c) => {
                     if c.level.is_some() {
-                        stands = RING_STOP;
+                        stands = ride.stands.unwrap_or(RING_STOP);
                     }
                     (c.way(k))
                         .map(|(p, stops, yaw)| (p, stops.then_some(stand), yaw))
@@ -616,6 +644,16 @@ mod tests {
         // The ring rides over the ground beneath it: a hill under it lifts it.
         let hill = course(&air, home, |_, _| Some(30_000_000), 0).unwrap();
         assert!(hill.stations[5].at.y >= 30_000_000 + 40_000_000);
+        // One that says how long it stands does, and flies the same ring.
+        let brief = ride(
+            r#"{"ride":{"stops":["door","door"],"returns":false,"speed_mm_s":3000,"stands_ms":15000,"ground":"air"}}"#,
+        );
+        let b = course(&brief, home, |_, _| Some(0), 0)
+            .expect("a loop")
+            .load()
+            .unwrap();
+        assert_eq!(b.stopped(0).unwrap().map(|s| s.left), Some(15_000_000));
+        assert_eq!(b.period, t.period - BOARDING + 15_000_000);
         // Two stops, a line back, the ground: each makes a ride that is not a loop aloft.
         for text in [
             r#"{"ride":{"stops":["boarding","alighting"],"returns":false,"speed_mm_s":1089,"ground":"level"}}"#,
@@ -703,7 +741,8 @@ mod tests {
             assert!(matches!(t.stopped(0), Ok(Some(s)) if s.station == 0 && s.left == SEAT_STOP));
             // Both stations are stops where riders get on and off, at the cabin's height over the floor there.
             let stops: Vec<usize> = r.stops.iter().map(|(i, _)| *i).collect();
-            assert_eq!(stops, vec![0, 1]);
+            // The nine points of its rope between them it passes (#11661).
+            assert_eq!(stops, vec![0, 10]);
             for (_, p) in &r.stops {
                 assert_eq!(p.place.height, 450_000);
                 let stand = p.stand().unwrap();
@@ -715,12 +754,12 @@ mod tests {
             }
             // The mountain station's stand point is where the far stop leaves its rider.
             let far = r.stops[1].1.stand().unwrap();
-            assert_eq!((far.x, far.z), (5_000_000, -59_500_000));
+            assert_eq!((far.x, far.z), (8_100_000, -93_100_000));
         }
         // On a mountain the far stop rises with the ground under the mountain station, and stays at standing height.
-        let hill = |_: i64, z: i64| Some(if z < 0 { 43_900_000 } else { 0 });
+        let hill = |_: i64, z: i64| Some(if z < -50_000_000 { 43_900_000 } else { 0 });
         let up = seat_runs(&e, &registered, &|p| Some(p), &hill, 0);
-        assert_eq!(up[0].course.stations[1].at.y, 450_000 + 43_900_000);
+        assert_eq!(up[0].course.stations[10].at.y, 450_000 + 43_900_000);
         assert_eq!(up[0].stops[1].1.place.height, 450_000);
         // The same entry and ground give the same runs.
         let again = seat_runs(&e, &registered, &|p| Some(p), &hill, 0);
@@ -728,6 +767,76 @@ mod tests {
             up.iter().map(|r| &r.course).collect::<Vec<_>>(),
             again.iter().map(|r| &r.course).collect::<Vec<_>>()
         );
+    }
+
+    /// #11661: a cable car made half as large goes along a rope half as long and half as high.
+    #[test]
+    fn i11661_a_rides_way_goes_by_its_things_size() {
+        let e = entry("cable_car.json");
+        let half = replica::kinds::at_size::at_size(&e, 500_000).expect("another size");
+        let way = |e: &Json| {
+            let runs = seat_runs(e, &places_of(e), &|p| Some(p), &|_, _| Some(0), 0);
+            runs[0].course.stations[6].at
+        };
+        let (whole, half) = (way(&e), way(&half));
+        for (w, h) in [(whole.x, half.x), (whole.y, half.y), (whole.z, half.z)] {
+            // Its stand point keeps its distance from the thing's edge, so a seat may lie a little to the side.
+            assert!((w / 2 - h).abs() <= 1_500_000, "{whole:?} {half:?}");
+        }
+    }
+
+    /// #11661: between its stations a cabin hangs under its own rope, as the entry draws it, from valley to mountain and
+    /// back, and never lower than over the ground. Before, it went in one straight line from floor to floor.
+    #[test]
+    fn i11661_a_cable_cars_riders_go_along_its_rope() {
+        let e = entry("cable_car.json");
+        let shapes = (e.get("looks").and_then(|l| l.get("shape")))
+            .and_then(|s| s.get("shapes")?.arr())
+            .expect("what it draws");
+        let ropes: Vec<Vec<Vec3>> = shapes
+            .iter()
+            .filter_map(|s| s.get("path")?.arr())
+            .map(|p| p.iter().map(|q| at_mm(Some(q)).unwrap()).collect())
+            .collect();
+        assert_eq!(ropes.len(), 2, "a rope for each cabin");
+        // Where a rope is at `z`: how far across, and how high.
+        let on = |rope: &[Vec3], z: i64| {
+            let leg = rope.windows(2).find(|l| (l[1].z..=l[0].z).contains(&z))?;
+            let part = |a: i64, b: i64| a + (b - a) * (leg[0].z - z) / (leg[0].z - leg[1].z);
+            Some((part(leg[0].x, leg[1].x), part(leg[0].y, leg[1].y)))
+        };
+        // Level ground, then a mountain that reaches nearly up to the cabins at two thirds of the way.
+        let level = |_: i64, _: i64| Some(0);
+        let steep = |_: i64, z: i64| Some(if z < -70_000_000 { 33_000_000 } else { 0 });
+        let grounds: [&dyn Fn(i64, i64) -> Option<i64>; 2] = [&level, &steep];
+        for (ground, hill) in grounds.into_iter().zip([false, true]) {
+            for r in seat_runs(&e, &places_of(&e), &|p| Some(p), ground, 0) {
+                let rope = &ropes[usize::try_from(r.slot).unwrap() - 1];
+                let t = r.course.load().unwrap();
+                // A lap: up, and down again the same way.
+                for s in 0..t.period / 100_000 {
+                    let (p, _) = t.at(s * 100_000).unwrap();
+                    let floor = ground(p.x, p.z).unwrap();
+                    // From the station to the first point it passes, and from the last, it comes down to the platform.
+                    let aloft = (-87_000_000..=-10_000_000).contains(&p.z);
+                    let near_a_cliff = hill && (-81_000_000..=-60_000_000).contains(&p.z);
+                    assert!(
+                        near_a_cliff || p.y >= floor + 449_000,
+                        "slot {}: {p:?} over a floor at {floor}",
+                        r.slot
+                    );
+                    if aloft && !hill {
+                        let (x, y) = on(rope, p.z).expect("along its rope");
+                        assert!((p.x - x).abs() <= 100_000, "slot {}: {p:?}, {x}", r.slot);
+                        assert!(
+                            (2_800_000..=3_500_000).contains(&(y - p.y)),
+                            "slot {}: {p:?} under its rope at {y}",
+                            r.slot
+                        );
+                    }
+                }
+            }
+        }
     }
 
     #[test]
@@ -758,6 +867,15 @@ mod tests {
                 r.stops
                     .iter()
                     .all(|(_, p)| p.place.height <= STANDARD_REACH)
+            );
+        }
+        // #11813: whoever gets in is at the platform again within a few minutes (it took 45).
+        for r in &runs {
+            let t = r.course.load().unwrap();
+            assert!(
+                t.period < 5 * 60_000_000,
+                "once round in {} s",
+                t.period / 1_000_000
             );
         }
         // Each gondola comes round to the platform in its turn: gondola 9, at the top, after the wheel has turned half
@@ -880,8 +998,10 @@ mod tests {
         let w = entry("big_wheel.json");
         let places = places_of(&w);
         let runs = seat_runs(&w, &places, &|p| Some(p), &|_, _| Some(0), 0);
-        // The middle of the seats' circle, 13 m over the lowest one.
-        let mid = Vec3::new(0, places[&1].point.y + 13_000_000, 0);
+        // The middle of the seats' circle, 13 m over the lowest one: beside the hub, as each seat is beside its gondola's
+        // middle (#12096).
+        let low = places[&1].point;
+        let mid = Vec3::new(low.x, low.y + 13_000_000, 0);
         let mut inside = 0;
         for r in &runs {
             assert!(r.course.going.ways.is_empty());
@@ -987,7 +1107,7 @@ mod tests {
         assert!(near(red.stops[0].1.stand().unwrap(), moved));
         assert!(near(
             red.stops[1].1.stand().unwrap(),
-            Vec3::new(5_000_000, 0, -59_500_000)
+            Vec3::new(8_100_000, 0, -93_100_000)
         ));
         // The big wheel turned 37° where it stands: every station within reach is its own, and each stands the rider at
         // the registered stand point to the micrometre's rounding.

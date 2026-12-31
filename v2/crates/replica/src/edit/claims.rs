@@ -6,9 +6,11 @@
 //! root's ground (x, z) and millidegrees.
 //!
 //! - **District plans** ([`F_DISTRICTS`]): `[[id, title, plots, roads, chapters], ...]`; a plot is
-//!   `[id, x, z, width, depth, yaw]` with an optional use name, a road `[id, width, [x, z, x, z, ...]]`, a chapter a
-//!   list of plot ids. Ids, titles and uses are names as every text in an effect is (`namespace:name`, lowercase:
-//!   `d:market`, `title:market-quarter`, `p:a`, `use:bakery`, `road:main`); the creator's command adds the prefixes. At most [`DISTRICTS_MOST`] plans, [`PLOTS_MOST`] plots and
+//!   `[id, x, z, width, depth, yaw]` with an optional use name, a road `[id, width, x, z, x, z, ...]`, a chapter a
+//!   list of plot ids. A road's points may also be one list, `[id, width, [x, z, ...]]`, the only form before #12248;
+//!   no intent carries that one, it is nine levels deep there. Ids, titles and uses are names as every text in an
+//!   effect is (`namespace:name`, lowercase: `d:market`, `title:market-quarter`, `p:a`, `use:bakery`, `road:main`);
+//!   the creator's command adds the prefixes. At most [`DISTRICTS_MOST`] plans, [`PLOTS_MOST`] plots and
 //!   [`ROADS_MOST`] roads a plan, [`ROAD_POINTS_MOST`] points a road (today's limits). A malformed plan is refused
 //!   `edit.district-malformed`.
 //! - **Zones** ([`F_ZONES`], #3700): today's land-use areas, `[[zone:<name>, use:<use>, [x, z, ...]], ...]`, else
@@ -281,17 +283,27 @@ pub fn read_districts(v: &Value) -> Result<(), String> {
         }
         for r in list(roads, "roads", ROADS_MOST)? {
             let Value::Array(r) = r else {
-                return Err("a road is [id, width, [x, z, ...]]".into());
+                return Err("a road is [id, width, x, z, x, z, ...]".into());
             };
-            let [rid, w, path] = r.as_slice() else {
-                return Err("a road is [id, width, [x, z, ...]]".into());
+            let [rid, w, path @ ..] = r.as_slice() else {
+                return Err("a road is [id, width, x, z, x, z, ...]".into());
             };
             name(rid, "a road's id")?;
             if near(w).map_or(true, |n| n <= 0) {
                 return Err("a road's width is positive mm".into());
             }
-            let pts = list(path, "road coordinates", ROAD_POINTS_MOST * 2)?;
-            if pts.len() < 4 || pts.len() % 2 != 0 {
+            let pts: &[Value] = match path {
+                [Value::Array(before)] => before,
+                own => own,
+            };
+            if pts.len() > ROAD_POINTS_MOST * 2 {
+                return Err(format!(
+                    "{} road coordinates, over {}",
+                    pts.len(),
+                    ROAD_POINTS_MOST * 2
+                ));
+            }
+            if pts.len() < 4 || !pts.len().is_multiple_of(2) {
                 return Err("a road's path is at least two x, z points".into());
             }
             for v in pts {
@@ -378,9 +390,13 @@ pub fn read_zones(v: &Value) -> Result<(), String> {
 /// none.
 pub const F_KIND_WORDS: u64 = 110;
 
-/// The value a field of this module reads as unset (an empty list; 0 for an owner or access mark; no rows for a tint; no
-/// place for the world's arrival, #5006; no palette for the open ground, #8148, and no rows for the definitions of its
-/// own that it keeps, 102, #10541, and no openings for a hedge, 172, #11141; and 0 for a title, other names, a
+/// The numbers a thing is drawn by, JSON text as bytes (`import_eden::F_PARAMS`): `{}` says none.
+pub const F_PARAMS: u64 = 19;
+
+/// The value a field of this module reads as unset (an empty list; 0 for an owner or access mark; no rows for a tint;
+/// nothing of how weathered a thing is, #11553; 0 for the kind a thing is shown as and `{}` for the numbers it is drawn by, #11801; no place for the world's
+/// arrival, #5006; no palette for the open ground, #8148, and no colours of its own, #11569; no rows for the definitions of its own that it keeps, 102, #10541, and no
+/// openings for a hedge, 172, #11141; and 0 for a title, other names, a
 /// description or uses, as `about --clear` writes, and for the world's words for its kinds, as `kind-words --clear` does,
 /// #9804; and 0 for a thing's or a place's hours, since an empty list is a place always closed, and for a named place's
 /// building, 107, as the creator's client writes for a place that leaves its building, #9876), so an undo can take back a
@@ -388,12 +404,15 @@ pub const F_KIND_WORDS: u64 = 110;
 pub fn neutral(field: u64) -> Option<Value> {
     match field {
         crate::ground_palette::F_GROUND_PALETTE => Some(crate::ground_palette::unset()),
+        crate::mood::F_GROUND_COLOURS => Some(Value::Array(Vec::new())),
         F_DISTRICTS | F_CLAIMS | F_ZONES | 102 | 172 => Some(Value::Array(Vec::new())),
-        crate::tint::F_TINT | crate::road::F_ROAD | crate::arrival::F_ARRIVAL => {
-            Some(Value::Array(Vec::new()))
-        }
+        crate::tint::F_TINT
+        | crate::weathered::F_WORN
+        | crate::road::F_ROAD
+        | crate::arrival::F_ARRIVAL => Some(Value::Array(Vec::new())),
         crate::who_may::F_OWNER | crate::who_may::F_ACCESS | F_KIND_WORDS => Some(Value::Uint(0)),
-        crate::schedule::F_HOURS | 107 => Some(Value::Uint(0)),
+        crate::schedule::F_HOURS | crate::kinds::defined::F_SHOWN_AS | 107 => Some(Value::Uint(0)),
+        F_PARAMS => Some(Value::Bytes(b"{}".to_vec())),
         // Not a labelled part's box (108): it is set as the label is placed.
         n if n != 108 && crate::fields::WORDS.contains(&n) => Some(Value::Uint(0)),
         _ => None,
@@ -1365,6 +1384,12 @@ fn rows_made(op: &Op, now: Option<&Value>, rows: &[Value]) -> Option<Value> {
     }
 }
 
+/// The node that owns `link`.
+fn owner_of(tree: &Tree, link: Id) -> Option<Ref> {
+    let (_, ends, owner, _) = tree.link(link)?;
+    Some(Ref::Node(ends[usize::from(owner == End::Second)]))
+}
+
 /// The claim check (see the module's notes). Runs after the structure checks, so every node it names is there.
 pub(crate) fn judge(edit: &Edit, copy: &Replica) -> Result<(), Refused> {
     let tree = copy.tree();
@@ -1537,6 +1562,10 @@ pub(crate) fn judge(edit: &Edit, copy: &Replica) -> Result<(), Refused> {
                 } => {
                     let row = !*bare && !matches!(*field, F_STAIRS | F_DOORWAYS);
                     row && left.is_ground(ends[usize::from(*owner == End::Second)])
+                }
+                Op::LinkOut { link, field } => {
+                    let row = !matches!(*field, F_STAIRS | F_DOORWAYS);
+                    row && owner_of(tree, *link).is_some_and(|at| left.is_ground(at))
                 }
                 Op::Doorway { wall, .. } => left.is_ground(*wall),
             };
@@ -1825,6 +1854,31 @@ pub(crate) fn judge(edit: &Edit, copy: &Replica) -> Result<(), Refused> {
                     write(&mut placed, &mut shapes, at, *field, to);
                     let laid = laid_by(tree, &placed, at, *field);
                     things.extend(laid.into_iter().map(|r| (r, i)));
+                }
+            }
+            // #11801: judged where the link was made: both its ends, and its row's own place.
+            Op::LinkOut { link, field } => {
+                let ends = tree.link(*link).map(|(_, ends, ..)| ends);
+                for end in ends.into_iter().flatten() {
+                    add(&mut t, vec![origin(tree, &placed, Ref::Node(end))]);
+                }
+                if let Some(at) = owner_of(tree, *link) {
+                    let left = Left {
+                        tree,
+                        placed: &placed,
+                        moved: &moved,
+                        shapes: &shapes,
+                    };
+                    if helped.is_some() && *field == F_DOORWAYS {
+                        add(&mut t, vec![left.doorway(at, *link)]);
+                    }
+                    t.root = is_root(at) && !matches!(*field, F_STAIRS | F_DOORWAYS);
+                    let now = left.field(at, *field).filter(|_| helped.is_some());
+                    if let Some(to) = now.map(|now| super::openings::without(now, *link)) {
+                        write(&mut placed, &mut shapes, at, *field, to);
+                        let laid = laid_by(tree, &placed, at, *field);
+                        things.extend(laid.into_iter().map(|r| (r, i)));
+                    }
                 }
             }
         }

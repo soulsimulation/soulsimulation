@@ -25,7 +25,7 @@ test('sit-ups to jumping jacks: the sit-up flattens, the body gets up from its b
   assert.equal(s.rise, undefined);
   assert.ok(s.settle > 0 && s.settle < 1);
   assert.equal(at(FLATTEN + GET_UP + ACT_BLEND + 0.01), null);
-  assert.ok(FLATTEN + GET_UP + ACT_BLEND < ACT_HISTORY, 'the whole change stays within the history the replay keeps');
+  assert.ok(Math.max(FLATTEN + GET_UP, LIE_DOWN) + ACT_BLEND < ACT_HISTORY, 'the whole change stays within the history the replay keeps');
 });
 
 test('standing to sit-ups lies down, then the sit-up eases in; standing to push-ups tilts the plank down from the feet', () => {
@@ -117,4 +117,35 @@ test('recorded walk cancellation carries its actual eased boundary weight and st
   assert.ok(later,'compatible previous-window origin is retained');assert.ok(Math.abs(later.weight-origin.weight)<1e-6,'rollover preserves eased boundary weight');assert.ok(Math.abs(later.distance-origin.distance)<1e-6,'rollover preserves cumulative stride phase');
   rolled.setTake(chunks[1]);rolled.setWaterHistory(chunks);assert.equal((rolled as unknown as typeof reader).activityHistory(body.id,5,'stargaze',0).postureChange?.fromWalk,undefined,'unknown previous cumulative offset never fabricates a stride origin');
 
+});
+
+test('how long the act before had run is told between two ways of lying, and for the others as before',async()=>{
+  const [{TakePeople},{Runtime},{Spatial},{emptyWorld,human},{TakeRecorder},{openGround}]=await Promise.all([import('./take-replay.ts'),import('../../engine/runtime/runtime.ts'),import('../../engine/spatial/service.ts'),import('../../engine/world/factory.ts'),import('../../engine/take/recorder.ts'),import('../../engine/test/frame-fixtures.ts')]);
+  const before=(acts:string[],act:string)=>{
+    const scene=openGround(),world=emptyWorld('act-before',scene),body=human('act-before',0,0);world.entities[body.id]=body;
+    const runtime=new Runtime(world,new Map(),{spatial:new Spatial(scene)},[]),recorder=new TakeRecorder(runtime,{rulesVersion:'act-before'});
+    for(let k=0;k<40;k++){body.human!.activity=[...acts,act][k<20?0:k<24?1:2];runtime.step();}
+    const take=recorder.finish(),h=(new TakePeople(take) as unknown as {activityHistory(id:string,tick:number,act:string,walk:number):{prevActivity?:string;prevActivityDuration?:number;prevActivityFrom?:string}}).activityHistory(body.id,30,act,0);
+    return [h.prevActivity,h.prevActivityDuration===undefined?undefined:Math.round(h.prevActivityDuration/take.dt),h.prevActivityFrom];
+  };
+  assert.deepEqual(before(['lie','situps'],'lie'),['situps',4,'lie']);assert.deepEqual(before(['stargaze','lie'],'stargaze'),['lie',4,'stargaze']);
+  // passed on before, and still
+  assert.deepEqual(before(['idle','reach'],'idle'),['reach',4,'idle']);assert.deepEqual(before(['reach','idle'],'wave'),['idle',4,'reach']);assert.deepEqual(before(['idle','lay-down'],'lie-ground'),['lay-down',4,'idle']);
+  // left out before, and still
+  for(const [acts,act] of [[['idle','lie'],'idle'],[['lie','idle'],'situps'],[['idle','situps'],'idle'],[['idle','wave'],'clap']] as const)assert.deepEqual(before([...acts],act),[acts[1],undefined,undefined],`${acts.join(', ')}, ${act}`);
+});
+
+test('a recording that opens in the middle of a change between two ways of lying knows it as the whole one does',async()=>{
+  const [{TakePeople},{Runtime},{Spatial},{emptyWorld,human},{TakeRecorder},{openGround}]=await Promise.all([import('./take-replay.ts'),import('../../engine/runtime/runtime.ts'),import('../../engine/spatial/service.ts'),import('../../engine/world/factory.ts'),import('../../engine/take/recorder.ts'),import('../../engine/test/frame-fixtures.ts')]);
+  // lying, three ticks of sit-ups, lying again: the second part begins one tick into that
+  const scene=openGround(),world=emptyWorld('opens-amid',scene),body=human('opens-amid',0,0);world.entities[body.id]=body;
+  const runtime=new Runtime(world,new Map(),{spatial:new Spatial(scene)},[]),record=()=>new TakeRecorder(runtime,{rulesVersion:'opens-amid'}),recorder=record();let chunk=record();const chunks:import('../../engine/take/types.ts').Take[]=[];
+  for(let k=0;k<40;k++){body.human!.activity=k>=20&&k<23?'situps':'lie';runtime.step();if(k===24){chunks.push(chunk.finish());chunk=record();}}chunks.push(chunk.finish());
+  const read=(p:InstanceType<typeof TakePeople>,tick:number)=>{const h=(p as unknown as {activityHistory(id:string,tick:number,act:string,walk:number):Partial<Record<'activityAge'|'prevActivity'|'prevActivityDuration'|'prevActivityFrom',string|number>>}).activityHistory(body.id,tick,'lie',0);
+    return [h.activityAge,h.prevActivity,h.prevActivityDuration,h.prevActivityFrom].map(x=>typeof x==='number'?Math.round(x*1e6):x);};
+  const whole=new TakePeople(recorder.finish()),rolled=new TakePeople(chunks[0]);rolled.setTake(chunks[1]);rolled.setWaterHistory(chunks);
+  const shift=chunks[1].startTick-whole.take.startTick;
+  for(const tick of [1,2,3]){const w=read(whole,tick+shift);assert.equal(w[1],'situps');assert.equal(w[3],'lie');assert.deepEqual(read(rolled,tick),w,`tick ${tick}`);}
+  // with nothing before it, it says nothing before it
+  assert.deepEqual(read(new TakePeople(chunks[1]),2).slice(1),[undefined,undefined,undefined]);
 });

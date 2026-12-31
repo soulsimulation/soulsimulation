@@ -24,10 +24,18 @@ function why(e: unknown): string {
 }
 
 const said = new Set<string>();
-/** Says once for each kind that it is drawn as a box, and why. */
-export function tellBox(full: string, e: unknown): void {
+const unread = new Map<string, unknown>(), NONE = Error('the world sent none');
+/** #12109: a kind's record cannot be read (`e`), or can (null). Nothing is said yet: a library kind needs none, one the page
+ *  does not know has the box of its solids. */
+export function recordRead(full: string, bytes: Uint8Array, e: unknown = null): void { if (e === null) unread.delete(full); else unread.set(full, bytes.length ? e : NONE); }
+/** Says once for each kind that things of it stand there and nothing draws them. `whole`: the page has its own list of kinds,
+ *  and this is none of them; until then one the world sent no record of may still be there. */
+export function tellNothing(full: string, whole: boolean): void { const e = unread.get(full); if (e && (whole || e !== NONE)) tellBox(full, e, true); }
+
+/** Says once for each kind that it is drawn as a box, or (`nothing`) not at all, and why. */
+export function tellBox(full: string, e: unknown, nothing = false): void {
   const kind = full.replace(/@.*$/, '');
   if (said.has(kind) || said.size > 200) return;
   said.add(kind);
-  console.warn(`${kind} is drawn as a plain box, its shape cannot be built: ${why(e).slice(0, 300)}`);
+  console.warn(`${kind} is ${nothing ? 'not drawn, its record cannot be read' : 'drawn as a plain box, its shape cannot be built'}: ${why(e).slice(0, 300)}`);
 }

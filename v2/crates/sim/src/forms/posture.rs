@@ -29,6 +29,21 @@ const STAND: &str = "stand";
 mod tests;
 
 impl Forms {
+    /// Of [`Forms::goal_walks`], the bodies whose act leaves them standing where they went (#12142). One that ends in another
+    /// posture (a lean) is made at the side of its thing.
+    pub fn goes_there(&self, tree: &Tree) -> BTreeSet<Id> {
+        let goals = self.goal_walks();
+        let stands = |fr: &&super::FormRun| match self.leaves_it(tree, fr) {
+            Some(Value::Text(word)) => word.as_str().rsplit(':').next() == Some(STAND),
+            _ => true,
+        };
+        (self.runs.values())
+            .filter(|fr| goals.contains(&fr.body))
+            .filter(stands)
+            .map(|fr| fr.body)
+            .collect()
+    }
+
     /// The entries that stand up each of `stepped` which its kind's `posture` field says is not standing, at `at`.
     pub fn stood_by_step(&self, tree: &Tree, stepped: &BTreeSet<Id>, at: Micros) -> Vec<Effect> {
         // The bodies of a world are of one kind or a few: a kind is looked up when it isn't the one before.
@@ -78,6 +93,19 @@ impl Forms {
                 })
             })
             .collect()
+    }
+
+    /// Whether the `posture` field of `body`'s kind says that it does not stand.
+    pub fn is_down(&self, tree: &Tree, body: Id) -> bool {
+        let read = || {
+            let node = tree.node(tree.handle(body)?)?;
+            let field = of_kind(&self.postures, node.kind().as_str())?;
+            let Value::Text(word) = node.fields().get(field)? else {
+                return None;
+            };
+            Some(word.as_str().rsplit(':').next() != Some(STAND))
+        };
+        read().unwrap_or(false)
     }
 
     /// Whether the run `body` is in put it in the posture it has: a stage of its own form that is over set `field` to

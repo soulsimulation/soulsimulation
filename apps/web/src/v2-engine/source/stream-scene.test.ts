@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import assert from 'node:assert/strict';
 import { Terrain, TILE_N } from '@souls/ground';
 import { WorldModel } from '@souls/world-compiler';
-import { entryLooks, laterScene, libraryDef, SceneFromStream, solidsDef, streamSnapshot } from './stream-scene.ts';
+import { entryLooks, laterScene, libraryDef, placedDef, SceneFromStream, solidsDef, streamSnapshot } from './stream-scene.ts';
 import { streamed } from '../ground-versions.ts';
 import { groundTime, tileHeights } from '../ground-time.ts';
 import { fixTerrain, fixedTerrain } from './scene-offer.ts';
@@ -119,6 +119,19 @@ test('a placed kind with no library def draws its entry\'s bounds; one with a li
   const planter = JSON.parse(new TextDecoder().decode(looks.get('eden:planter')));
   assert.deepEqual(planter, { format: 'souls-entry/1', kind: 'eden:planter', geometry: { bounds_mm: [1200, 600, 500] } });
   assert.equal(looks.get('eden:lamp_post'), undefined, 'the library draws a lamp post');
+});
+
+test('#11612: a thing put down live whose library def is only a set of other things is drawn by its entry\'s shape', () => {
+  const kind = 'eden:cafe_terrace', now = `${kind}@1220ab`, entry = readFileSync(new URL('../../../../../content/kinds/scenery/cafe_terrace.json', import.meta.url));
+  assert.equal(libraryDef(kind)?.make.kind, 'parts');
+  assert.equal(placedDef(kind), undefined);
+  assert.equal(placedDef('eden:lamp_post')?.name, 'core-lamp-post', 'a def that draws goes on drawing');
+  assert.equal(placedDef('eden:meadow', { outline: [[0, 0], [1, 0], [1, 1]] })?.name, 'core-meadow', 'and an area laid along an outline is the ground\'s, as before');
+  const looks = entryLooks({ [kind]: [4800, 2490, 2300] }); looks.set(kind, new Uint8Array(entry)); assert.ok(looks.get(kind));
+  const at = (id: string, kind: string, more = {}) => ({ id, kind, parent: null, pos: [0, 0, 0], rot: [2 ** 30, 0, 0, 0], slot: null, ...more }), kinds = new CreatorKinds();
+  kinds.apply([at('root', 'souls:world'), at('entry', 'souls:kind', { defines: now, entry: looks.get(kind) }), at('aa.5', now, { parent: 'root' })] as never, []);
+  const d = kinds.next({ seq: 1, model: new WorldModel({ constants: { extent: 100, ground: 'land' }, seed: 't' }) as never }, 1)!.diff as { upserts: { def: string }[]; defs: { ref: string; make: { args: { shapes: unknown[] } } }[] };
+  assert.equal(d.upserts[0].def, d.defs[0].ref); assert.equal(d.defs[0].make.args.shapes.length, JSON.parse(entry.toString()).looks.shape.shapes.length);
 });
 
 test('a def the world defines itself is drawn by the body the open ground keeps (field 102), not its solids; a punt is the takes\'', () => {

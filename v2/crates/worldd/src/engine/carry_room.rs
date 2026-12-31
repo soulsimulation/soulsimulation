@@ -16,9 +16,25 @@ pub(super) struct Path {
     feet: [Vec3; 2],
     size: Size,
     height: i64,
-    // A lying or slotted body's root need not be its middle. As in assembly::others,
-    // reserve its full length in every horizontal direction from that root.
+    // How much farther than its radius it may reach every way on the plan ([`beyond`]).
     length: i64,
+}
+
+/// How much farther than its radius `body` may reach from its root every way on the plan, µm: nothing for one that stands.
+/// One that lies on the ground has its root in its middle ([`sim::host::met`]) and reaches half its length either way, as
+/// one that sits in a place does with its legs out. One that lies in a place may have its root at either end, as in
+/// assembly::others: its full length.
+pub(super) fn beyond(c: &Controller, body: &Body) -> Option<i64> {
+    let build = c.build(body.id)?;
+    let height = build.height_mm.checked_mul(1000)?;
+    let lies = c.input(body.id)?.stance == Stance::Lie;
+    let half = height / 2 - build.size.radius_mm() * 1000;
+    Some(match (body.pose.frame.slot.is_some(), lies) {
+        (true, true) => height,
+        (true, false) => height / 2,
+        (false, true) => c.lies(body).map_or(height, |_| half.max(0)),
+        (false, false) => 0,
+    })
 }
 
 impl Path {
@@ -138,6 +154,24 @@ fn dot(a: Vec3, b: Vec3) -> i128 {
         + i128::from(a.z) * i128::from(b.z)
 }
 
+/// How near two bodies' roots come on the plan before they meet, µm. None past what can be counted.
+fn room(a: &Path, b: &Path) -> Option<i64> {
+    (a.size.apart_mm(b.size) * 1000)
+        .checked_add(a.length)?
+        .checked_add(b.length)
+}
+
+/// Whether `b`, which stands still, stays out of the way of `a` wherever that goes within `by` µm of where it is now
+/// on the plan. By the square round it, so one near a corner of that is still counted as near.
+pub(super) fn apart_by(a: &Path, b: &Path, by: i64) -> bool {
+    let Some(room) = room(a, b).and_then(|r| r.checked_add(by)) else {
+        return false;
+    };
+    let ([p, _], [q, _]) = (a.feet, b.feet);
+    let far = |p: i64, q: i64| (i128::from(p) - i128::from(q)).abs() > i128::from(room);
+    far(p.x, q.x) || far(p.z, q.z)
+}
+
 pub(super) fn apart(a: Path, b: Path) -> bool {
     let relative = |i: usize| b.feet[i].minus(a.feet[i]).ok();
     let (Some(p), Some(q)) = (relative(0), relative(1)) else {
@@ -146,10 +180,7 @@ pub(super) fn apart(a: Path, b: Path) -> bool {
     if p.y.min(q.y) >= a.height || p.y.max(q.y) <= -b.height {
         return true;
     }
-    let Some(room) = (a.size.apart_mm(b.size) * 1000)
-        .checked_add(a.length)
-        .and_then(|n| n.checked_add(b.length))
-    else {
+    let Some(room) = room(&a, &b) else {
         return false;
     };
     // A legacy overlap can open up or stand still, never close further along the chord.
@@ -537,9 +568,7 @@ pub(super) fn body_path(
     let [from, to] = path(id)?;
     let build = controller.build(id)?;
     let height = build.height_mm.checked_mul(1000)?;
-    let long = from.pose.frame.slot.is_some()
-        || to.pose.frame.slot.is_some()
-        || controller.input(id)?.stance == Stance::Lie;
+    let length = beyond(controller, &from)?.max(beyond(controller, &to)?);
     Some(Path {
         feet: [
             point(tree, ground, from, places_at)?,
@@ -547,7 +576,7 @@ pub(super) fn body_path(
         ],
         size: build.size,
         height,
-        length: if long { height } else { 0 },
+        length,
     })
 }
 
@@ -603,6 +632,24 @@ fn goes_away(legs: &[Leg], body: Path, stance: Stance) -> bool {
                         .zip(leg.corners(place))
                         .is_some_and(|(hangs, sweeps)| only_behind(&hangs, &sweeps, body.length))
         })
+}
+
+/// #11082: whether a crew that walks with its load, which hangs within the room of `body` or at the edge of it, takes it
+/// away from there by this step: nowhere nearer them than it hangs now, or behind that ([`only_behind`]). They stand, sit
+/// or lie still. Without this a crew whose load came up against somebody who stays could go nowhere with it.
+fn goes_off(tree: &Tree, carry: &Carry, [from, to]: [Sample; 2], body: Path) -> bool {
+    let place = body.feet[0];
+    let corners = |at: Sample| Sweep::held(tree, carry, [at; 2])?.corners(place);
+    let hangs_and_sweeps = || {
+        let hangs = corners(from)?;
+        let mut sweeps = corners(to)?;
+        sweeps.extend(&hangs);
+        Some((hangs, sweeps))
+    };
+    let room = body.size.radius_mm() * 1000 + body.length;
+    carry.hoist.is_none()
+        && body.feet[1] == place
+        && hangs_and_sweeps().is_some_and(|(hangs, sweeps)| only_behind(&hangs, &sweeps, room))
 }
 
 /// Whether all that lies between the points `sweeps` and nearer than `reach` to the origin lies between the points
@@ -732,16 +779,12 @@ pub(super) fn walk_clearance(
     let body = |id, feet| {
         let from = c.body(id)?;
         let build = c.build(id)?;
-        let stance = c.input(id)?.stance;
+        let length = beyond(c, from)?;
         (from.pose.frame.node == carry.ground && from.pose.frame.slot.is_none()).then(|| Path {
             feet,
             size: build.size,
             height: build.height_mm * 1000,
-            length: if stance == Stance::Lie {
-                build.height_mm * 1000
-            } else {
-                0
-            },
+            length,
         })
     };
     let walking = body(walker, feet)?;
@@ -886,8 +929,8 @@ pub(super) fn met(
         crew.push((id, p));
     }
     let load = match sample {
-        Some(s) => {
-            let Some(sweep) = Sweep::held(tree, carry, *s) else {
+        Some(&s) => {
+            let Some(sweep) = Sweep::held(tree, carry, s) else {
                 return Err(None);
             };
             // Judge reach from the supporting surface in the crew frame.
@@ -903,10 +946,10 @@ pub(super) fn met(
                     sim::slots::standing_reach(controller.build(id)?),
                 ))
             };
-            if side_contacts(tree, stance, carry, entries, &crew, &sweep, *s) != Some(true) {
+            if side_contacts(tree, stance, carry, entries, &crew, &sweep, s) != Some(true) {
                 return Err(None);
             }
-            Some(sweep)
+            Some((sweep, s))
         }
         None => None,
     };
@@ -923,7 +966,8 @@ pub(super) fn met(
             return Err(None);
         };
         if crew.iter().any(|(_, p)| !apart(*p, other))
-            || load.as_ref().is_some_and(|s| !s.clear(other))
+            || (load.as_ref())
+                .is_some_and(|(s, at)| !s.clear(other) && !goes_off(tree, carry, *at, other))
         {
             return Err(Some(id));
         }
@@ -1323,6 +1367,45 @@ mod tests {
         );
     }
 
+    /// #11082: beside somebody who stands, a long load goes on away from them, turning as its leader goes first, and
+    /// neither nearer nor along past them with an end that swings in.
+    #[test]
+    fn i11082_a_load_goes_on_away_from_one_who_stands_beside_it() {
+        let load = Load {
+            half: Vec3::new(1_900_000, 70_000, 45_000),
+            middle: Vec3::ZERO,
+            ..Load::board()
+        };
+        let origin = (Vec3::ZERO, Quat::IDENTITY);
+        let room = Size::Standard.radius_mm() * 1000;
+        let at = |x, z, mdeg| {
+            let turn = Quat::from_yaw_mdeg(mdeg).unwrap();
+            (Vec3::new(x, 1_000_000, z), turn)
+        };
+        let corners = |s: Sample| {
+            let hangs = Sweep::new(&load, origin, [s; 2]).unwrap();
+            hangs.corners(Vec3::ZERO).unwrap()
+        };
+        let goes = |from: Sample, to: Sample| {
+            let (hangs, mut sweeps) = (corners(from), corners(to));
+            sweeps.extend(&hangs);
+            only_behind(&hangs, &sweeps, room)
+        };
+        // Its side 10 mm within the room round them.
+        let beside = at(0, room + 35_000, 0);
+        assert!(goes(beside, at(0, room + 85_000, 0)), "straight away");
+        // Round its follower's end, 1.9 m off: the leader goes first.
+        for (side, mdeg) in [(1, 359_500), (-1, 500)] {
+            let (x, z) = (-side * 72, 16_580);
+            assert!(goes(beside, at(x, room + 35_000 + z, mdeg)), "end {side}");
+        }
+        assert!(!goes(beside, at(0, room + 30_000, 0)), "nearer");
+        assert!(!goes(beside, at(0, room + 35_000, 500)), "about its middle");
+        // Its end beside them: no step brings the rest of it along past them, nearer than it hangs.
+        let end = at(-1_900_000 - room - 20_000, 60_000, 0);
+        assert!(!goes(end, at(-1_850_000 - room, 60_000, 0)), "toward them");
+    }
+
     /// #9652: a step from outside into the room a load needs where it comes to rest is held, though it stays clear of the
     /// load by a radius; one that is inside may go on or out. A load lying below the knee cuts no ground round it: a
     /// step there is held by nothing but the radius.
@@ -1509,7 +1592,8 @@ mod tests {
             feet: [Vec3::ZERO; 2],
             size: Size::Standard,
             height,
-            length: height,
+            // As [`beyond`] has it for one on the ground.
+            length: height / 2 - Size::Standard.radius_mm() * 1000,
         };
         let points = [-570_000, 0, 570_000];
         let mut held = 0;

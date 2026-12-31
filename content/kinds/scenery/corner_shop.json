@@ -2,6 +2,20 @@
   "format": "souls-entry/1",
   "kind": "eden:corner_shop",
   "owner": "thing",
+  "areas": {
+    "shop": { "at_mm": [0, 100, 1420], "radius_mm": 2860 },
+    "store": { "at_mm": [0, 100, -2920], "radius_mm": 1360 }
+  },
+  "forms": {
+    "go_to_room": {
+      "who": "anyone",
+      "starts": "act",
+      "takes": { "room": { "type": "part" } },
+      "needs": [],
+      "steps": [{ "step": "walk_to", "point": { "arg": "room" } }],
+      "effects": []
+    }
+  },
   "motion": { "how": "fixed" },
   "loose": { "ever": true },
   "geometry": {"bounds_mm": [8000, 5510, 11400]},

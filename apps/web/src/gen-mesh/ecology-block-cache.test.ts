@@ -202,3 +202,23 @@ test('a kit\'s program is read once for its params, however many things stand of
   const plants = (m: WorldModel) => scatter2Points([[-420, -30], [420, -30], [420, 30], [-420, 30]], { density: 0.05, palette: [{ kind: 'grass', w: 1 }] } as never, 7, queryOf(m), blockTest(blockCellsOf(m), BLOCK_CELL, 'wood'));
   assert.ok(plants(w).length > 100); assert.deepEqual(plants(w), plants(opened));
 });
+
+test('nothing of a scatter comes up through a low pier; the others stay where they are, and under a high one all do', async () => {
+  const THREE = await import('three'), { meshFor } = await import('./registry.ts');
+  const drawn = (pier: number | null) => {
+    const w = world(), ops: unknown[] = [{ op: 'place', def: 'core/woodland@1', name: 'bed', shape: { area: [[0, 0], [40, 0], [40, 20], [0, 20]] }, params: { density: 0.5, minSpacing: 0.8, palette: [{ kind: 'reed', weight: 1 }] } }];
+    if (pier !== null) ops.push({ op: 'place', def: 'core/pier@1', name: 'jetty', shape: { path: [[8, 10], [32, 10]] }, params: { width: 3, height: 0.65, rails: false } });
+    const r = applyBatch(w, { ops } as never, 'god', 0) as { result: { accepted: boolean } }; assert.equal(r.result.accepted, true, JSON.stringify(r.result));
+    if (pier !== null) { const j = w.get('jetty')!; w.insert({ ...j, params: { ...j.params, planks: [{ y: pier, ring: [[8, 8.5], [32, 8.5], [32, 11.5], [8, 11.5]] }] as never } }); }   // as the world laid it
+    const e = w.get('bed')!, d = w.resolvedDef(e.def)!, defaults = Object.fromEntries(Object.entries(d.params).flatMap(([k, f]) => ((f as { default?: unknown }).default === undefined ? [] : [[k, (f as { default: unknown }).default]])));
+    const g = meshFor(d)!.build({ entity: e, def: d, model: w, params: { ...defaults, ...e.params } } as never)!, out: string[] = [], m = new THREE.Matrix4();
+    g.traverse((o) => { const i = o as InstanceType<typeof THREE.InstancedMesh>; if (i.isInstancedMesh) for (let k = 0; k < i.count; k++) { i.getMatrixAt(k, m); out.push(`${m.elements[12].toFixed(2)},${m.elements[14].toFixed(2)}`); } });
+    return new Set(out);
+  };
+  const on = (p: string) => { const [x, z] = p.split(',').map(Number); return x > 8 && x < 32 && z > 8.5 && z < 11.5; };
+  const open = drawn(null), low = drawn(0.65), high = drawn(6);
+  assert.ok([...open].filter(on).length > 10, `${[...open].filter(on).length} on open ground`);
+  assert.deepEqual([...low].filter(on), [], 'none through its boards');
+  const beside = [...open].filter((p) => !on(p)); assert.ok(beside.filter((p) => low.has(p)).length >= beside.length - 4, 'beside it they stand as they did');   // its posts have a footprint of their own
+  assert.ok([...high].filter(on).length > 10, 'under a high one they grow');
+});

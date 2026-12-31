@@ -2254,6 +2254,63 @@ fn what_a_tilted_thing_has_high_up_lies_in_a_helpers_area_where_the_tilt_puts_it
     stays_inside(r, 2, "doorway 0 of name 3 reaches 3000 mm over");
 }
 
+/// #11569: a ground's own colours are taken on the open ground and on a thing with an outline that lies on it, placed so
+/// or set later. A room has an outline too, in its own frame and on no ground: refused, placed or set.
+#[test]
+fn a_grounds_colours_lie_on_the_ground_and_never_on_a_room() {
+    use replica::mood::{F_GROUND_COLOURS, MALFORMED};
+    // The helper's area lies clear of the ground's own point, (0, 0), and of what is placed here.
+    let mut g = Grounds::new([90_000, 90_000, 91_000, 91_000]);
+    let [house, floor, room, thing] = [
+        "testworld:building",
+        "eden:floor",
+        "eden:room",
+        "testworld:box",
+    ]
+    .map(|k| g.kind(k));
+    let (lead, ground) = (g.lead, Ref::Node(g.ground));
+    let row = |rgb: u64| Value::Array(vec![text("ground:base"), Value::Uint(rgb)]);
+    let red = || (F_GROUND_COLOURS, Value::Array(vec![row(0x9c_3b22)]));
+    let outline = || {
+        (
+            11,
+            points(&[[0, 0], [2_000, 0], [2_000, 2_000], [0, 2_000]]),
+        )
+    };
+    let set = |node: Id| Op::Set {
+        node: Ref::Node(node),
+        field: F_GROUND_COLOURS,
+        to: red().1,
+    };
+    let at = || spot(50_000_000, None);
+    let house_with = |own: Vec<(u64, Value)>| {
+        vec![
+            place(1, &house, ground, at()),
+            place(2, &floor, Ref::New(1), spot(0, None)),
+            with(place(3, &room, Ref::New(2), spot(0, None)), 0, own),
+        ]
+    };
+    let area = |own| vec![with(place(1, &thing, ground, at()), 0, own)];
+    let refused = |r: Result<Committed, Refused>, op: usize| {
+        let r = r.map(|_| ()).expect_err("refused");
+        assert_eq!((r.op, r.name), (Some(op), MALFORMED), "{r:?}");
+        assert!(r.detail.contains("lies on it"), "{}", r.detail);
+    };
+    refused(g.edit(lead, None, house_with(vec![outline(), red()])), 2);
+    let built = g.edit(lead, None, house_with(vec![outline()]));
+    let in_house = built.expect("a house with a room").names[&3];
+    refused(g.edit(lead, None, vec![set(in_house)]), 0);
+    refused(g.edit(lead, None, area(vec![red()])), 0);
+
+    let laid = g.edit(lead, None, area(vec![outline(), red()]));
+    laid.expect("placed with its colours");
+    let laid = g.edit(lead, None, area(vec![outline()]));
+    let later = laid.expect("an area").names[&1];
+    for node in [later, g.ground] {
+        g.edit(lead, None, vec![set(node)]).expect("set on it");
+    }
+}
+
 /// A course (field 80) there and back through `stations` (mm, [x, z]), with a heading (millidegrees) at each when `yaws`
 /// has them.
 fn course_of(stations: &[[i64; 2]], yaws: &[i64]) -> replica::schedule::course::Course {
@@ -3286,6 +3343,80 @@ fn a1_a2_plans_and_claims_are_checked_before_they_are_recorded() {
     w.close();
 }
 
+/// #12248: a road's points stand in its own row; a plan that holds them as one list, as before, stays beside it.
+#[test]
+fn i12248_a_plan_with_two_roads_is_recorded_beside_one_from_before() {
+    use replica::edit::claims::{F_DISTRICTS, ROAD_POINTS_MOST};
+    let mut w = W::new();
+    let plan = |id: &str, roads: Vec<Value>| {
+        Value::Array(vec![
+            text(id),
+            text("title:market-quarter"),
+            Value::Array(vec![Value::Array(vec![
+                text("p:a"),
+                mm(0),
+                mm(0),
+                mm(20_000),
+                mm(15_000),
+                mm(0),
+            ])]),
+            Value::Array(roads),
+            Value::Array(vec![]),
+        ])
+    };
+    let points = |n: usize| -> Vec<Value> { (0..n).map(|_| mm(-7_000)).collect() };
+    let road = |id: &str, own: Vec<Value>| {
+        let mut row = vec![text(id), mm(6_000)];
+        row.extend(own);
+        Value::Array(row)
+    };
+    let before = plan(
+        "d:before",
+        vec![road("road:main", vec![Value::Array(points(4))])],
+    );
+    let v = w.live.version();
+    let old = Value::Array(vec![before.clone()]);
+    w.edit(w.creator(), v, vec![set_root(w.root, F_DISTRICTS, old)])
+        .expect("a plan from before");
+    let new = plan(
+        "d:new",
+        vec![
+            road("road:north", points(4)),
+            road("road:east", points(ROAD_POINTS_MOST * 2)),
+        ],
+    );
+    let both = Value::Array(vec![before.clone(), new]);
+    let v = w.live.version();
+    w.edit(
+        w.creator(),
+        v,
+        vec![set_root(w.root, F_DISTRICTS, both.clone())],
+    )
+    .expect("a plan with two roads");
+    let tree = w.live.tree();
+    let held = tree
+        .node(tree.root())
+        .and_then(|n| n.fields().get(&F_DISTRICTS).cloned());
+    assert_eq!(held, Some(both), "both plans, each as it was written");
+    let v = w.live.version();
+    for (own, why) in [
+        (vec![], "at least two"),
+        (points(2), "at least two"),
+        (points(5), "at least two"),
+        (points(ROAD_POINTS_MOST * 2 + 2), "over 64"),
+        (vec![Value::Array(points(4)); 4], "whole number of mm"),
+    ] {
+        let plans = vec![before.clone(), plan("d:bad", vec![road("road:main", own)])];
+        let bad = Value::Array(plans);
+        let r = w
+            .edit(w.creator(), v, vec![set_root(w.root, F_DISTRICTS, bad)])
+            .expect_err("malformed");
+        assert_eq!(r.name, "edit.district-malformed", "{r:?}");
+        assert!(r.detail.contains(why), "{}", r.detail);
+    }
+    w.close();
+}
+
 #[test]
 fn the_worlds_own_lists_are_checked_as_one_edit_makes_them_step_by_step() {
     use replica::edit::claims::{F_CLAIMS, F_ZONES};
@@ -3662,6 +3793,68 @@ fn r4_a_recolour_is_the_creators_alone_logged_streamed_and_kept_across_a_restart
 
     let reread = w.close();
     assert_eq!(tint_of(&reread, cr), Some(seat), "kept across a restart");
+}
+
+/// #11553: how worn and overgrown a thing looks is the creator's to set, streamed as it is written, refused by name
+/// where it does not read, with nothing written, and kept over a restart.
+#[test]
+fn i11553_how_weathered_a_thing_is_is_streamed_refused_when_malformed_and_kept() {
+    use replica::weathered::F_WORN;
+    let mut w = W::new();
+    let (room, cr, _) = w.furnish();
+    let says = |v: &[u64]| Value::Array(v.iter().map(|n| Value::Uint(*n)).collect());
+    let held = |live: &Replica| {
+        let Some(Value::Map(n)) = live.node(cr) else {
+            panic!("the node")
+        };
+        match n.get(&6) {
+            Some(Value::Map(fields)) => fields.get(&F_WORN).cloned(),
+            _ => None,
+        }
+    };
+    let set = |to: Value| Op::Set {
+        node: Ref::Node(cr),
+        field: F_WORN,
+        to,
+    };
+    let v = w.live.version();
+    w.edit(w.creator(), v, vec![set(says(&[60, 20]))])
+        .expect("worn and a little overgrown");
+    assert_eq!(held(&w.live), Some(says(&[60, 20])));
+    assert_eq!(held(&w.client), Some(says(&[60, 20])), "the client's copy");
+    let (log, v) = (w.log_hash(), w.live.version());
+    let link = Op::Link {
+        name: 1,
+        ty: Name::new("test:link").expect("a name"),
+        ends: [Ref::Node(cr), Ref::Node(room)],
+        owner: replica::world_model::End::First,
+        field: F_WORN,
+        row: vec![Value::Uint(7)],
+        door: None,
+        bare: false,
+    };
+    for op in [
+        set(says(&[101, 0])),
+        set(says(&[60])),
+        set(Value::Uint(60)),
+        link,
+    ] {
+        let r = w
+            .edit(w.creator(), v, vec![op.clone()])
+            .expect_err("malformed");
+        assert_eq!(
+            (r.op, r.name),
+            (Some(0), "edit.weathered-malformed"),
+            "{op:?}"
+        );
+    }
+    assert_eq!(w.log_hash(), log, "nothing refused reached the log");
+    let reread = w.close();
+    assert_eq!(
+        held(&reread),
+        Some(says(&[60, 20])),
+        "kept across a restart"
+    );
 }
 
 /// #10471: a creator writes boxes and surfaces of up to 1 km each way on a thing; larger ones are refused by name, set

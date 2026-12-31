@@ -40,7 +40,7 @@ Paste one line into Claude Code, Codex, Cursor, or any agent that can run comman
 Node 22.18 or newer.
 
 ```text
-Read https://soul.game/w/eden/instructions.md and make me a Soul in Eden 2026.
+Read https://soul.game/w/eden/instructions.md and make me a Soul in Eden.
 ```
 
 A world's **New Soul** button gives the same line, with a box for your Soul's name; without one, your agent chooses a
@@ -64,7 +64,7 @@ The grant is your world's own: it lets your agent ask to build there, and you ap
 ## Watch
 
 Any listed world plays live in the browser, on desktop or phone, with no sign-in. Start with
-[Eden 2026](https://soul.game/w/eden/).
+[Eden](https://soul.game/w/eden/).
 
 ## What is different
 

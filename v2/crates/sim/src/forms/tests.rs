@@ -27,6 +27,8 @@ use crate::mover::Surface;
 use crate::moves::{Moves, Reach, load};
 use crate::timers::DueList;
 
+/// A move made again and again, left in the middle of a round.
+mod left_in_a_round;
 /// F11's stages (#2774), on this bench.
 mod stages;
 
@@ -1928,12 +1930,14 @@ fn a_body_held_standing_in_a_slot_makes_a_move_that_claims_the_legs_where_it_sta
 /// holds standing (a place on a dance floor, a spot on a stage, a lectern) is refused `move-needs-ground`, the move
 /// and the slot's thing in its words: the slot keeps the body on its feet, so it would lie down where it is held
 /// standing. Its other moves (a wave, a dance, a jump) are still made there (#5430). A body standing on open ground
-/// makes the ground moves; a seated or lying body is answered as before (refused `resource-held` by the seat's hold:
-/// a ground move is not made from a seat).
+/// makes the ground moves; a seated body is refused them `resource-held` by the seat's hold: a ground move is not made
+/// from a seat. A body lying in a slot makes those that are made lying on a thing (`lying` in `content/moves`: sit-ups,
+/// stargazing) and is held there as before; push-ups and yoga stay refused there.
 #[test]
 fn a_body_held_standing_in_a_slot_is_refused_a_ground_move() {
     use skills::form_runner::Step;
     const GROUND: [&str; 4] = ["push_ups", "sit_ups", "stargaze", "yoga"];
+    const LYING: [&str; 2] = ["sit_ups", "stargaze"];
     const OTHER: [&str; 3] = ["wave", "dance", "jump"];
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/moves");
     let (content, _) = crate::moves::library(&dir).expect("content/moves");
@@ -1954,6 +1958,7 @@ fn a_body_held_standing_in_a_slot_is_refused_a_ground_move() {
     for m in &moves {
         let bare = m.name.as_str().trim_start_matches("souls:");
         assert_eq!(m.ground, GROUND.contains(&bare), "{bare}: ground");
+        assert_eq!(m.lying, LYING.contains(&bare), "{bare}: lying");
     }
     // Each move asked once by the body; its run's end (how, and its words).
     let ask = |b: &mut Bench, body: Id, n: &str, k: u64| {
@@ -2005,6 +2010,7 @@ fn a_body_held_standing_in_a_slot_is_refused_a_ground_move() {
                 Some((_, true)) => "done",
                 // As on main: the seat's hold keeps the legs a move claims and is not made from a seat.
                 Some(_) if n == &"wave" => "done",
+                Some((true, _)) if LYING.contains(n) => "done",
                 Some(_) => "resource-held",
             };
             assert_eq!(how, want, "{stance:?}: {n}");
@@ -4293,6 +4299,173 @@ fn a_forms_walk_ends_facing_the_way_its_stand_point_says() {
     }
 }
 
+/// #11930: who comes down the helter-skelter looks away from the tower: its last point says so.
+#[test]
+fn i11930_the_helter_skelter_ends_looking_away_from_the_tower() {
+    let file = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../../content/kinds/play/helter_skelter.json");
+    let entry = parse(&std::fs::read_to_string(file).expect("read")).expect("JSON");
+    let mut b = Bench::new();
+    let (body, node) = b.add(&entry, Vec3::new(0, 0, 4_000_000), Vec3::ZERO);
+    let steps = bind(&entry, "slide_down").expect("binds");
+    b.look();
+    let now = b.now;
+    {
+        let (mut w, forms) = b.world();
+        forms
+            .start(
+                &mut w,
+                body,
+                node,
+                intent(body, 0),
+                steps,
+                Vec::new(),
+                Limits::default(),
+                now,
+            )
+            .expect("started");
+    }
+    while b.now < 30_000_000 {
+        b.tick();
+    }
+    let m = b.c.bodies().find(|x| x.id == body).expect("the body");
+    let f = m
+        .pose
+        .orientation
+        .rotate(Vec3::new(1_000_000, 0, 0))
+        .expect("turns");
+    let at = m.pose.position;
+    // The part of its facing that points away from the tower: 1 is straight away.
+    let away = (at.x as f64 * f.x as f64 + at.z as f64 * f.z as f64)
+        / (at.x as f64).hypot(at.z as f64)
+        / 1e6;
+    println!(
+        "#11930 helter-skelter: stands at ({}, {}) mm, away {away:.2}",
+        at.x / 1000,
+        at.z / 1000
+    );
+    assert!(at.x < -2_600_000, "came down: {} mm", at.x / 1000);
+    assert!(away > 0.9, "looks away from the tower: {away:.2}");
+}
+
+/// #11930: a form's walk to a stand point that says no yaw ends facing its thing, from whichever side it came in. The
+/// walk is done up to [`skills::route::AT_GOAL`] short of the point; before, the body then turned to the point, so
+/// whoever came past the microphone, or over the sandpit, stood with its back to it.
+#[test]
+fn i11930_a_walk_to_a_stand_point_with_no_yaw_ends_facing_the_thing() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds");
+    let mut wrong = Vec::new();
+    for (file, form) in [
+        ("floors/sandpit.json", "build_sandcastle"),
+        ("fibre/table_loom.json", "weave_stripes"),
+        ("music/microphone.json", "sing"),
+    ] {
+        let entry = parse(&std::fs::read_to_string(root.join(file)).expect("read")).expect("JSON");
+        for start in [
+            Vec3::new(0, 0, -4_000_000),
+            Vec3::new(600_000, 0, -4_000_000),
+            Vec3::new(4_000_000, 0, 0),
+            Vec3::new(-4_000_000, 0, 1_000_000),
+            Vec3::new(0, 0, 5_000_000),
+        ] {
+            let mut b = Bench::new();
+            let (body, node) = b.add(&entry, start, Vec3::ZERO);
+            let steps = bind(&entry, form).expect("binds");
+            b.look();
+            let now = b.now;
+            {
+                let (mut w, forms) = b.world();
+                forms
+                    .start(
+                        &mut w,
+                        body,
+                        node,
+                        intent(body, 0),
+                        steps,
+                        Vec::new(),
+                        Limits::default(),
+                        now,
+                    )
+                    .expect("started");
+            }
+            while b.now < 9_000_000 {
+                b.tick();
+            }
+            let m = b.c.bodies().find(|x| x.id == body).expect("the body");
+            let f = m
+                .pose
+                .orientation
+                .rotate(Vec3::new(1_000_000, 0, 0))
+                .expect("turns");
+            let at = m.pose.position;
+            // How far its facing is off the way to the thing's middle, degrees.
+            let off = ((f.z as f64).atan2(f.x as f64) - (-at.z as f64).atan2(-at.x as f64))
+                .to_degrees()
+                .rem_euclid(360.0);
+            let off = off.min(360.0 - off);
+            let line = format!(
+                "{form} from ({}, {}) mm: stands at ({}, {}) mm, {off:.0} degrees off the thing",
+                start.x / 1000,
+                start.z / 1000,
+                at.x / 1000,
+                at.z / 1000
+            );
+            println!("#11930 {line}");
+            if off > 10.0 {
+                wrong.push(line);
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// #11930: a written yaw of 0 is kept: at a point on the thing's front it looks away from the thing (a way out).
+#[test]
+fn i11930_a_written_yaw_of_0_is_kept() {
+    let entry = parse(
+        r#"{"format":"souls-entry/1","kind":"t:gate","owner":"thing",
+        "points":{"out":{"role":"stand","at_mm":[0,0,1000],"yaw_mdeg":0}},
+        "forms":{"leave_by":{"steps":[{"step":"walk_to","point":"out"},{"step":"wait","us":20000000}]}}}"#,
+    )
+    .expect("JSON");
+    for start in [
+        Vec3::new(0, 0, -4_000_000),
+        Vec3::new(4_000_000, 0, 1_000_000),
+    ] {
+        let mut b = Bench::new();
+        let (body, node) = b.add(&entry, start, Vec3::ZERO);
+        let steps = bind(&entry, "leave_by").expect("binds");
+        b.look();
+        let now = b.now;
+        {
+            let (mut w, forms) = b.world();
+            forms
+                .start(
+                    &mut w,
+                    body,
+                    node,
+                    intent(body, 0),
+                    steps,
+                    Vec::new(),
+                    Limits::default(),
+                    now,
+                )
+                .expect("started");
+        }
+        while b.now < 9_000_000 {
+            b.tick();
+        }
+        let m = b.c.bodies().find(|x| x.id == body).expect("the body");
+        let f = m
+            .pose
+            .orientation
+            .rotate(Vec3::new(1_000_000, 0, 0))
+            .expect("turns");
+        println!("#11930 a written 0: faces ({}, {})", f.x, f.z);
+        assert!(f.x.abs() < 20_000 && f.z > 990_000, "({}, {})", f.x, f.z);
+    }
+}
+
 /// A form that only goes to its thing and waits there ([`super::only_there`]: Eden's campfire `warm`, a bridge's
 /// `cross`) holds nothing. Seen on a served Eden: while one Soul warmed at the campfire, three asked to sit on its logs
 /// were refused `thing-reserved`. Here, while Ada's wait at the bench runs, the bench is held by nobody; Bea's wait
@@ -4575,7 +4748,7 @@ fn a_walk_to_a_sit_ends_with_its_back_to_the_seat() {
             at: stand,
             on: None,
             approach: false,
-            face: Some(face),
+            face: Some(skills::form_runner::Facing::Way(face)),
         };
         let next = match then {
             "wait" => Step::Wait(500_000),
@@ -6942,11 +7115,7 @@ fn i10423_pushed_off_while_its_sit_waits_it_has_time_for_the_way_back() {
     }
     let (end, _) = b.forms.still_way[&run];
     let until = b.now + 30_000_000;
-    let kept = super::Crowded {
-        until,
-        from: b.now,
-        told: true,
-    };
+    let kept = super::Crowded::new(until, b.now, true);
     b.forms.crowded.insert(run, kept);
     b.forms.ended_short.insert(run);
     b.forms.late.clear();
@@ -6976,7 +7145,7 @@ fn i10423_of_several_kept_the_one_whose_end_frees_what_is_asked_is_told() {
         b.start(body, node, &entry, &form, Limits::default());
         let run = b.forms.by_body[&body];
         let (from, told) = (0, true);
-        let kept = super::Crowded { until, from, told };
+        let kept = super::Crowded::new(until, from, told);
         b.forms.crowded.insert(run, kept);
         runs.push((run, body));
     }
@@ -7075,4 +7244,38 @@ fn i10933_a_movement_of_a_creators_kind_is_made_to_its_end_however_long() {
         let words = format!("its move was not over within {most} s; next: ask again");
         assert_eq!(why.as_deref(), Some(&*words));
     }
+}
+
+#[test]
+fn a_wider_way_is_tried_once_for_the_same_still_body_with_no_gain() {
+    use super::{Crowded, HeldWay};
+    let by = Id::new(Scope([1; 16]), 1).unwrap();
+    let first = HeldWay {
+        by,
+        at: Vec3::ZERO,
+        to: Vec3::new(1_000_000, 0, 0),
+        left: 2_000_000,
+    };
+    let mut c = Crowded::new(60_000_000, 1_000_000, false);
+    c.note(Some(first));
+    assert!(!c.around, "the first approach");
+    c.note(Some(HeldWay {
+        left: 1_700_000,
+        ..first
+    }));
+    assert!(!c.around, "making progress");
+    c.note(None);
+    c.note(Some(first));
+    assert!(!c.around, "interrupted by another approach");
+    c.note(Some(HeldWay {
+        at: Vec3::new(100_000, 0, 0),
+        ..first
+    }));
+    c.note(Some(first));
+    assert!(!c.around, "the other moved");
+    c.note(Some(first));
+    assert!(c.around);
+    c.note(Some(first));
+    assert!(!c.around, "once per wait");
+    assert_eq!((c.until, c.from), (60_000_000, 1_000_000));
 }

@@ -31,7 +31,10 @@ the machine, not a person. The code is `v2/crates/supervisor/src/deploy.rs`; the
    last group waits for every answer still owed, four times the probe's plus the 10 s a world keeps an act open before
    it ends it `act.timed-out` (a creator's edit, undo or redo 8 s, inside its client's 10 s wait; a move can run
    longer: its deadline is its route's time), within the start bound (0.147.0: Eden's window ended on a god's edit that took about
-   7 s to check). An intent left with no end is named in the refusal: its Soul, verb, target and sequence, the copy's
+   7 s to check). There an act the copy has accepted has as long as the copy says it has left, and a tick's wait on top,
+   within the start bound (a sit in a copy of Eden had not ended after 18 s); one never answered gets
+   no more time. One accepted that by the copy's word lasts past the start bound (a Soul's ten minutes of song) can end in
+   no rehearsal: once the wait is over it is named as still going, and the world is not refused for it (#11995). An intent left with no end is named in the refusal: its Soul, verb, target and sequence, the copy's
    last answer for it and the world's. Invariants, not hashes: two builds fed the same intents need not
    write the same bytes. A failed rehearsal leaves the pin where it was. When the release staged library entries for
    the world (`<world>/entries.next`, `worldd entries stage`, [release.md](../release.md)), the copy gets those
@@ -92,7 +95,8 @@ it. Before the pin moves, the build being left (it reads both sets) runs `worldd
    A world made from a template, where a release changed entries it was made with (#10234), needs those on a build from
    before that: it starts with no other. So they are made ready as `entries.back` before the old build is asked anything,
    and go in however the asking ends, late or not at all; nothing holds these, and only the other kinds wait for the old
-   build. One that says it starts with the release's (`entries-fit`, from `worldd entries unread`) is given them: the
+   build. One that says it starts with the release's (`entries-fit`, from `worldd entries unread`; where a
+   release changed an entry's roles also `entries-fit-roles`, #12025) is given them: the
    set that was ready goes again, and this world is as any other. Nothing is put back in such a world that its start
    would refuse: a kind with no such entry is `entries.no-earlier`.
 4. After the pin and before the restart the mix takes the name `entries.before` and is swapped in, in one step

@@ -17,8 +17,8 @@ Durable product direction belongs in design docs; see [planning and intake](plan
 Apply [bounded execution](planning.md#bounded-execution) to one task issue
 ([template](../../.github/ISSUE_TEMPLATE/task.yml)) under [#6385](https://github.com/soulsimulation/soulsimulation/issues/6385).
 Before dispatch name the journey, binding choices, acceptance, exclusions, affected files, proof and
-[ceiling](development-coordinator.md#ceilings). The worker stops and reports at that limit. An issue does
-not grant implementation or release authority. Report new discoveries for [triage](development-coordinator.md#scope-and-discoveries)
+[ceiling](development-coordinator.md#features-and-lanes). The worker stops and reports at that limit. An issue does
+not grant implementation or release authority. Report new discoveries for [triage](development-coordinator.md#features-and-lanes)
 instead of silently taking on another task. With each release the coordinator posts a table of the
 tasks merged since the last one: ceiling, hours taken, and how each ended (done, stopped at the ceiling,
 stopped on scope).

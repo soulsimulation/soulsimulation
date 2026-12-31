@@ -6,6 +6,10 @@ import { on } from 'node:events';
 import { Worker } from 'node:worker_threads';
 import { buildingLayout } from '../../../../packages/generators/src/building.ts';
 import { buildingBuffers, type BuildingJob } from './building-buffers.ts';
+import { packRaw } from './building-kit.ts';
+
+/** What the page would make itself, its normals and colours packed as the worker packs them. */
+const made = (job: BuildingJob) => { const b = buildingBuffers(job); return { ...b, raw: packRaw(b.raw) }; };
 
 test('building worker imports only geometry, transfers its result, and returns null on failure', { timeout: 30_000 }, async (t) => {
   const worker = new Worker(`
@@ -34,7 +38,7 @@ test('building worker imports only geometry, transfers its result, and returns n
   ];
   for (const [id, params] of variants.entries()) {
     const job: BuildingJob = { L: buildingLayout(params), params, paint: '#abc123', presetTrim: '#6b4a2b', seed: id * 12345 };
-    const expected = buildingBuffers(job);
+    const expected = made(job);
     worker.postMessage({ id, job });
     assert.deepEqual(await next(), { kind: 'reply', message: { id, out: expected } });
     assert.deepEqual(await next(), { kind: 'detached', lengths: expected.raw.flatMap(() => [0, 0, 0]) });
@@ -45,7 +49,7 @@ test('building worker imports only geometry, transfers its result, and returns n
   // A failed job leaves the handler available for the page's subsequent jobs.
   const job: BuildingJob = { L: buildingLayout({}), params: {}, paint: '#f1e7d2', presetTrim: null, seed: 42 };
   worker.postMessage({ id: 124, job });
-  const expected = buildingBuffers(job);
+  const expected = made(job);
   assert.deepEqual(await next(), { kind: 'reply', message: { id: 124, out: expected } });
   assert.deepEqual(await next(), { kind: 'detached', lengths: expected.raw.flatMap(() => [0, 0, 0]) });
 });

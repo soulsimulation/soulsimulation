@@ -868,3 +868,136 @@ fn i10315_fifty_at_once_are_all_answered() {
         }
     }
 }
+
+/// Two rows of three chairs at a long table, 2.8 m from row to row, as posts that a body goes round, and the middle
+/// place of the near row.
+fn long_table() -> Together {
+    let mut walls = vec![[1_400, -1_200, 335, 25], [1_400, 1_200, 335, 25]];
+    for col in [-1_100, 0, 1_100] {
+        for (row, dir) in [(0, 1), (2_800, -1)] {
+            for side in [-1, 1] {
+                for depth in [-150, 150] {
+                    walls.push([row + depth, col + side * 160, 22, 22]);
+                }
+                walls.push([row - dir * 190, col + side * 200, 20, 20]);
+            }
+        }
+    }
+    Together {
+        places: vec![[549, 0]],
+        seats: true,
+        piste: false,
+        walls,
+    }
+}
+
+/// One who stands still between the row and the table, by its own order to stay, shuts the short way to a free place in
+/// that row. Whoever asked for it goes round the row and comes from the other end, and nobody is asked to move. With the
+/// other across the table the short way is open, and is taken.
+#[test]
+fn a_free_place_is_come_to_from_its_other_side_when_one_stands_on_the_way() {
+    let mut late = Vec::new();
+    for (by, most) in [([2_256, -1_116], 300), ([542, -1_112], 800)] {
+        let all: [Comer; 2] = [(by, None), ([315, -2_835], Some((1, 1)))];
+        let fared = played(&long_table(), &all, &[], 1_600);
+        let me = &fared[1];
+        println!(
+            "SEAT past {by:?}: {:?} {} in {:?}",
+            me.answer, me.words, me.place
+        );
+        assert_eq!(fared[0].step, 0, "the one at {by:?} stayed");
+        assert!(me.step <= STEP_MOST, "on its own feet: {}", me.step);
+        let sat = me
+            .answer
+            .as_ref()
+            .is_some_and(|(t, a)| a.is_ok() && *t <= most);
+        if !sat || me.place != (Some(reel()), Some(1)) {
+            late.push((by, me.answer.clone(), me.words.clone()));
+        }
+    }
+    assert!(late.is_empty(), "{late:?}");
+}
+
+/// #12211: two come to a piste, some points are made, and they go one by one, by the leave and by stepping off its place: the count
+/// stands while one of them is there and is nil after the last. The next one plays a game of its own.
+#[test]
+fn i12211_a_piste_is_new_again_once_the_last_player_has_gone() {
+    let what = petanque();
+    let comers: Vec<Comer> = [[-2_000, -7_000], [2_000, -7_000], [0, -8_500]]
+        .into_iter()
+        .map(|from| (from, None))
+        .collect();
+    let run = begun(&what, &comers, Mem::with(Vec::new()));
+    let tick = std::cell::Cell::new(0);
+    let ran_on = |ticks: i64| {
+        let (done, ran) = std::sync::mpsc::channel();
+        tick.set(tick.get() + ticks);
+        let to = answers::Event::RunTo {
+            tick: tick.get(),
+            done,
+        };
+        run.world.events.send(to).unwrap();
+        ran.recv().unwrap();
+    };
+    let does = |bytes: Vec<u8>, ticks: i64| {
+        let (reply, rx) = std::sync::mpsc::channel();
+        let arrival = answers::Event::ArrivalAt {
+            tick: tick.get() + 1,
+            bytes,
+            reply,
+        };
+        run.world.events.send(arrival).unwrap();
+        ran_on(ticks);
+        let end = (rx.try_iter()).find(|f| answers::progress_of(f).is_none());
+        answer_in(&end.expect("answered")).1.expect("done");
+    };
+    let act = |k: usize, n: u64, verb: &str| {
+        intent_bytes(dancer(k), n, verb, Some(reel()), BTreeMap::new())
+    };
+    // The two counts and whose turn it is.
+    let count = || {
+        let r = run.replay_on(built(&comers));
+        let t = r.tree();
+        let piste = t.handle(reel()).and_then(|h| t.node(h)).expect("the piste");
+        let n = |f: u64| (piste.fields().get(&f)).and_then(replica::sky::as_int);
+        let turn = piste.fields().get(&33).cloned();
+        (n(31).unwrap_or(0), n(32).unwrap_or(0), turn)
+    };
+    does(join_bytes(&what, 0, 1, 1), 400);
+    does(join_bytes(&what, 1, 1, 4), 400);
+    for (k, n, verb) in [
+        (0, 2, "test:score_side_a"),
+        (1, 2, "test:score_side_b"),
+        (0, 3, "test:score_side_a"),
+    ] {
+        does(act(k, n, verb), 200);
+    }
+    let on = count();
+    assert_eq!((on.0, on.1), (2, 1), "a game is on");
+    does(act(0, 4, "test:leave_side_a"), 100);
+    assert_eq!(count(), on, "side B is there");
+    does(
+        intent_bytes(dancer(1), 3, "test:rise", None, BTreeMap::new()),
+        400,
+    );
+    let (a, b, turn) = count();
+    println!("#12211: after the last: {a} to {b}, {turn:?}");
+    assert_eq!((a, b), (0, 0), "nobody is left");
+    assert_eq!(turn, Some(Value::Text(name("test:side_a"))));
+    does(join_bytes(&what, 2, 1, 1), 400);
+    does(act(2, 2, "test:score_side_a"), 200);
+    let (a, b, _) = count();
+    assert_eq!((a, b), (1, 0), "a game of its own");
+    // The third is there, and then its client is away: within two minutes nothing is wiped, after them all is new.
+    for (here, whole, ticks, left) in [
+        (true, true, 20, 1),
+        (false, false, 2_300, 1),
+        (false, false, 300, 0),
+    ] {
+        let word = answers::Event::Presence(1, vec![(dancer(2), here)], whole);
+        run.world.events.send(word).unwrap();
+        ran_on(ticks);
+        assert_eq!(count().0, left, "here {here}, {ticks} ticks on");
+    }
+    run.stop();
+}

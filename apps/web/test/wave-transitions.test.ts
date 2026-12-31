@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
 import {HumanViews,type SampledHuman} from '../../../mars/viewer/app/engine-view/humans.ts';
+import {TickedHumans} from '../../../mars/viewer/app/lab/ticked-humans.ts';
 import {templateFromGltf,type Template} from '../../../mars/viewer/app/engine-view/people.ts';
 import {HumanoidKit} from '../src/humanoid/compose.ts';
 import {CHARACTER_WIRE} from '../../../mars/viewer/app/engine-view/character-wire.ts';
@@ -105,9 +106,9 @@ test('never-wave forward history updates do not rescan older recorded changes af
  assert.equal((p as unknown as {waveActs:Map<string,unknown>}).waveActs.size,0);
 });
 
-for(const owner of ['hands','grip','handHold','rps','heldItemsV1','on'])test(`recorded ${owner} owner cancels old wave tail through its later idle release`,()=>{
+for(const owner of ['hands','handHold','on'])test(`recorded ${owner} owner cancels old wave tail through its later idle release`,()=>{
  const {take}=waveSequence([[17,65]]);const fixture=structuredClone(take);
- fixture.changes.push([70,ID,owner,owner==='hands'?{right:[100,1000,0]}:owner==='heldItemsV1'?{right:'fixture-item'}:owner==='on'?'fixture-seat':{with:'fixture-partner',entity:'fixture-item'}],[74,ID,owner,null]);fixture.changes.sort((a,b)=>a[0]-b[0]);
+ fixture.changes.push([70,ID,owner,owner==='hands'?{right:[100,1000,0]}:owner==='on'?'fixture-seat':{with:'fixture-partner',entity:'fixture-item'}],[74,ID,owner,null]);fixture.changes.sort((a,b)=>a[0]-b[0]);
  const p=new TakePeople(fixture),h=p as unknown as {activityHistory(id:string,tick:number,act:string,w:number):SampledHuman};
  assert.ok(h.activityHistory(ID,68,'idle',0).waveSamples?.length,'tail exists before new owner');
  assert.deepEqual(h.activityHistory(ID,75,'idle',0).waveSamples??[],[],'old wave does not resume after owner clears');
@@ -115,7 +116,7 @@ for(const owner of ['hands','grip','handHold','rps','heldItemsV1','on'])test(`re
 
 test('live and recorded hands owner pulse permanently cancels the outgoing wave after ownership clears',async()=>{
  await views('casual');const scene=openGround(),w=emptyWorld('wave-live-owner',scene),e=human(ID,0,0);w.entities[e.id]=e;
- const rt=new Runtime(w,new Map(),{spatial:new Spatial(scene)},[]),rec=new TakeRecorder(rt,{rulesVersion:'wave-live-owner'}),live=await views('casual');
+ const rt=new Runtime(w,new Map(),{spatial:new Spatial(scene)},[]),rec=new TakeRecorder(rt,{rulesVersion:'wave-live-owner'}),live=new TickedHumans();live.setTemplates([templates.get('casual')!]);
  for(let k=0;k<100;k++){
   e.human!.activity=k>=17&&k<65?'wave':'idle';if(k===70)e.human!.hands={right:[.1,1,0]};if(k===74)delete e.human!.hands;
   rt.step();live.onTick(w);live.render(1);

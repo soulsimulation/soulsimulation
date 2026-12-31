@@ -85,6 +85,11 @@ fn give_kind() -> ActivityKind {
 
 /// The world as built: each filler holds a dumpling in its first hand, and the boiler one in each of its first `full`.
 fn built_with(full: u64) -> Replica {
+    built_as(full, &BTreeMap::new())
+}
+
+/// [`built_with`], each thing held in the state `state`.
+fn built_as(full: u64, state: &BTreeMap<u64, Value>) -> Replica {
     let g = ground();
     let mut all = built();
     all.extend((2..4).map(|k| create(cooks()[k], WALKER, g, stand(k))));
@@ -101,7 +106,8 @@ fn built_with(full: u64) -> Replica {
     let its = (0..full).map(|h| (id(60 + h), cooks()[0], 1 + h));
     for (thing, who, hand) in theirs.chain(its) {
         let (on, mut change) = create(thing, VESSEL, who, Vec3::ZERO);
-        if let Change::Create { pose, .. } = &mut change {
+        if let Change::Create { pose, fields, .. } = &mut change {
+            fields.clone_from(state);
             pose.frame.slot = Some(hand);
             pose.support = Support::Slot;
         }
@@ -112,7 +118,15 @@ fn built_with(full: u64) -> Replica {
 
 type Params = BTreeMap<u64, Value>;
 
+/// #11939: content's guitar, read as written, as what the fillers hold.
+const GUITAR: &str = include_str!("../../../../../content/kinds/music/guitar.json");
+
+/// How long a Soul's client is away before it is gone, µm.
+const GONE: replica::time::Micros = 1_000_000;
+
 struct Shift {
+    /// The fillers hold guitars, not dumplings.
+    guitars: bool,
     run: Run,
     made: Replica,
     sequence: BTreeMap<Id, u64>,
@@ -123,7 +137,12 @@ struct Shift {
 impl Shift {
     /// A shift in a world on `store`, everybody in their role by tick 10.
     fn new(full: u64) -> Shift {
-        let mut s = Shift::on(built_with(full), Mem::with(Vec::new()));
+        Shift::of(built_with(full), false)
+    }
+
+    /// [`Shift::new`] on the world `made`, the fillers' things guitars if `guitars`.
+    fn of(made: Replica, guitars: bool) -> Shift {
+        let mut s = Shift::on(made, Mem::with(Vec::new()), guitars);
         s.ask(1, 0, "test:boils", kitchen());
         for k in 1..4 {
             s.ask(1, k, "test:fills", kitchen());
@@ -133,7 +152,7 @@ impl Shift {
         s
     }
 
-    fn on(made: Replica, store: Mem) -> Shift {
+    fn on(made: Replica, store: Mem, guitars: bool) -> Shift {
         let mut cfg = Config::new(LINEAGE, 1);
         cfg.lockstep = true;
         cfg.bodies = Some(Box::new(|_: &worldd::bodies::Placed| {
@@ -154,10 +173,17 @@ impl Shift {
         let mut rules = tree_rules();
         rules.souls.extend(cooks());
         cfg.engine = Some((rules, vec![give_kind()]));
+        if guitars {
+            cfg.gone_after = GONE;
+        }
         let Json::Obj(mut all) = entries() else {
             unreachable!("the entries")
         };
-        all.retain(|(kind, _)| kind != RACK);
+        all.retain(|(kind, _)| kind != RACK && !(guitars && kind == VESSEL));
+        if guitars {
+            let guitar = GUITAR.replace("\"eden:guitar\"", "\"test:vessel\"");
+            all.push((VESSEL.into(), parse(&guitar).unwrap()));
+        }
         all.push((RACK.into(), parse(KITCHEN).unwrap()));
         let kinds = Rules {
             kinds: Json::Obj(all).into(),
@@ -165,6 +191,7 @@ impl Shift {
         };
         let world = answers::start(made.frozen(), kinds, store.clone(), cfg).expect("it starts");
         Shift {
+            guitars,
             run: Run {
                 world,
                 store,
@@ -248,7 +275,7 @@ impl Shift {
     fn again(self) -> Shift {
         let (store, made) = (self.run.store.clone(), self.made.frozen());
         self.run.world.stop();
-        let mut next = Shift::on(made, store);
+        let mut next = Shift::on(made, store, self.guitars);
         next.sequence = self.sequence;
         // World time goes on where the log ends, at the latest here.
         next.tick = self.tick;
@@ -544,4 +571,138 @@ fn i10932_an_act_that_also_changes_the_thing_holds_it_as_before() {
     let both = (vec![Ok(()), Ok(())], 2);
     assert_eq!(ask("test:count_on", "test:hand_on"), both);
     assert_eq!(ask("test:hand_on", "test:count_on"), both);
+}
+
+/// Who plays guitar `thing`, and what is heard of it (`silent` when never set).
+fn heard(s: &Shift, thing: Id) -> (Vec<Id>, String) {
+    let now = s.run.replay_on(s.made.frozen());
+    let t = now.tree();
+    let players = (t.links_at(thing).iter())
+        .filter(|e| t.ty(e).as_str().ends_with(":player"))
+        .map(|e| e.other)
+        .collect();
+    let n = t.node(t.handle(thing).unwrap()).unwrap();
+    let music = match n.fields().get(&28) {
+        Some(Value::Text(v)) => v.as_str().rsplit(':').next().unwrap().to_owned(),
+        None => "silent".to_owned(),
+        other => panic!("music {other:?}"),
+    };
+    (players, music)
+}
+
+fn silent() -> (Vec<Id>, String) {
+    (Vec::new(), "silent".to_owned())
+}
+
+/// A shift whose first filler plays its guitar.
+fn plays() -> Shift {
+    let mut s = Shift::of(built_with(0), true);
+    let thing = dumplings()[1];
+    assert_eq!(s.does(1, "test:play", thing), Ok(()));
+    s.to(s.tick + 40);
+    let on = (vec![cooks()[1]], "calm".to_owned());
+    assert_eq!(heard(&s, thing), on, "it plays on while it is held");
+    s
+}
+
+/// Puts guitar `thing` of cook `k` down where it stands.
+fn sets_down(s: &mut Shift, k: usize, thing: Id) {
+    let here = BTreeMap::from([(1, Value::Text(name("place:here")))]);
+    s.ask_with(s.tick + 1, k, "hands:set-down", thing, here);
+    s.to(s.tick + 100);
+    assert_eq!(s.said(), [Ok(())]);
+    assert_eq!(s.holder(thing), None, "it is down");
+}
+
+/// #11939: a guitar put down at its player's own feet, who stands on there, is silent and nobody's; whoever takes it
+/// next plays it at once.
+#[test]
+fn i11939_what_was_played_in_the_hand_is_silent_once_it_is_set_down() {
+    let mut s = plays();
+    let guitar = dumplings()[1];
+    let no = s.does(1, "test:play_happy", guitar);
+    println!("while it plays: {no:?}");
+    no.expect_err("it stops first");
+    sets_down(&mut s, 1, guitar);
+    assert_eq!(heard(&s, guitar), silent());
+    let told = said(&s.run, "souls:activity-ended");
+    let whys: Vec<_> = told.iter().filter_map(|f| f.get(&2)).collect();
+    let why = Value::Text(name("souls:out-of-reach"));
+    assert_eq!(whys, [&why], "why it stopped, once");
+    s.ask(s.tick + 1, 0, "test:take", guitar);
+    s.to(s.tick + 100);
+    assert_eq!(s.said(), [Ok(())]);
+    assert_eq!(s.does(0, "test:play_sad", guitar), Ok(()));
+    assert_eq!(heard(&s, guitar), (vec![cooks()[0]], "sad".to_owned()));
+    assert_eq!(s.does(0, "test:stop", guitar), Ok(()));
+    assert_eq!(heard(&s, guitar), silent(), "its own stop, as before");
+    s.over();
+}
+
+/// #11939: handed to the next while it sounds, it is silent in the other's hand, who plays it at once.
+#[test]
+fn i11939_what_was_played_in_the_hand_is_silent_once_it_is_handed_over() {
+    let mut s = plays();
+    let guitar = dumplings()[1];
+    assert_eq!(s.does(1, "test:hand_on", kitchen()), Ok(()));
+    let offer = s.offers()[0].0;
+    assert_eq!(heard(&s, guitar).1, "calm", "held out, still its player's");
+    assert_eq!(s.does(0, "activity:accept", offer), Ok(()));
+    assert_eq!(s.holder(guitar), Some(cooks()[0]));
+    assert_eq!(heard(&s, guitar), silent());
+    assert_eq!(s.does(0, "test:play_happy", guitar), Ok(()));
+    assert_eq!(heard(&s, guitar), (vec![cooks()[0]], "happy".to_owned()));
+    s.over();
+}
+
+/// #11939: its player's client is away for good, the guitar still in its hand: silent. For a moment changes nothing.
+#[test]
+fn i11939_what_was_played_in_the_hand_is_silent_once_its_player_is_away() {
+    let mut s = plays();
+    let guitar = dumplings()[1];
+    let tell = |s: &Shift, here: bool, whole: bool| {
+        let rows = cooks().map(|who| (who, here || who != cooks()[1])).to_vec();
+        let presence = answers::Event::Presence(1, rows, whole);
+        s.run.world.events.send(presence).unwrap();
+    };
+    let gone = GONE / TICK;
+    tell(&s, true, true);
+    s.to(s.tick + 2);
+    tell(&s, false, false);
+    s.to(s.tick + gone / 2);
+    tell(&s, true, false);
+    s.to(s.tick + 2 * gone);
+    assert_eq!(heard(&s, guitar).1, "calm", "away for a moment");
+    tell(&s, false, false);
+    s.to(s.tick + gone + 20);
+    assert_eq!(heard(&s, guitar), silent());
+    s.over();
+}
+
+/// #11939: a world started again while it is played plays on, and it is silent once set down as before.
+#[test]
+fn i11939_a_restart_while_it_is_played_in_the_hand_changes_nothing() {
+    let mut s = plays().again();
+    let guitar = dumplings()[1];
+    s.to(s.tick + 40);
+    let on = (vec![cooks()[1]], "calm".to_owned());
+    assert_eq!(heard(&s, guitar), on, "still in its hand, still played");
+    sets_down(&mut s, 1, guitar);
+    assert_eq!(heard(&s, guitar), silent());
+    s.over();
+}
+
+/// #11939: one that an engine before this left sounding with nobody at it is played by whoever holds it, without a
+/// `stop` nobody could give.
+#[test]
+fn i11939_one_left_sounding_by_nobody_is_played_at_once() {
+    let guitar = dumplings()[1];
+    let calm = BTreeMap::from([(28, Value::Text(name("test:calm")))]);
+    let mut s = Shift::of(built_as(0, &calm), true);
+    assert_eq!(heard(&s, guitar), (Vec::new(), "calm".to_owned()));
+    assert_eq!(s.does(1, "test:play_sad", guitar), Ok(()));
+    assert_eq!(heard(&s, guitar), (vec![cooks()[1]], "sad".to_owned()));
+    assert_eq!(s.does(1, "test:stop", guitar), Ok(()));
+    assert_eq!(heard(&s, guitar), silent());
+    s.over();
 }

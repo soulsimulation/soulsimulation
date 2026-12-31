@@ -268,6 +268,7 @@ fn g1b_an_edit_reads_to_its_batch_and_other_answers_keep_their_bytes() {
             Op::Link { .. } => "link",
             Op::Rows { .. } => "rows",
             Op::RowsOut { .. } => "rows-out",
+            Op::LinkOut { .. } => "link-out",
         })
         .collect();
     println!(
@@ -393,6 +394,44 @@ fn link_wire_roundtrip_keeps_its_row_owner_and_door_under_strict_i2() {
     i.parameters = parameters(&bare);
     let decoded = replica::intent_decode::decode(&encode(&i.to_value()).unwrap()).unwrap();
     assert_eq!(read(&decoded.parameters).unwrap(), bare);
+}
+
+/// #12248: a district plan's road travels with its points in its own row; in a list of their own they are one level too
+/// deep for any intent.
+#[test]
+fn i12248_a_plan_with_a_road_fits_an_intent() {
+    use replica::edit::claims::F_DISTRICTS;
+    use replica::edit::wire::{parameters, read};
+    use replica::edit::{Op, Ref};
+    use replica::ids::{Id, Scope};
+    let text = |t: &str| Value::Text(replica::encode::Name::new(t).unwrap());
+    let points = vec![Value::Uint(5_000); 4];
+    let plan = |own: Vec<Value>| {
+        let mut road = vec![text("road:main"), Value::Uint(6_000)];
+        road.extend(own);
+        let mut plot = vec![text("p:a")];
+        plot.extend(vec![Value::Uint(2_000); 5]);
+        vec![Op::Set {
+            node: Ref::Node(Id::new(Scope([0xdd; 16]), 1).unwrap()),
+            field: F_DISTRICTS,
+            to: Value::Array(vec![Value::Array(vec![
+                text("d:market"),
+                text("title:market"),
+                Value::Array(vec![Value::Array(plot)]),
+                Value::Array(vec![Value::Array(road)]),
+                Value::Array(vec![Value::Array(vec![text("p:a")])]),
+            ])]),
+        }]
+    };
+    let sent = |ops: &[Op]| {
+        let (_, mut i) = intent("edit");
+        i.parameters = parameters(ops);
+        replica::intent_decode::decode(&encode(&i.to_value()).unwrap())
+    };
+    let ops = plan(points.clone());
+    assert_eq!(read(&sent(&ops).unwrap().parameters).unwrap(), ops);
+    let before = sent(&plan(vec![Value::Array(points)])).unwrap_err();
+    assert_eq!(before.name, "intent.too-deep", "{}", before.detail);
 }
 
 /// #3728: a rows operation (a land edit's changed tiles) keeps its node, field and rows on the wire, and merges each
@@ -606,6 +645,7 @@ fn a_refusals_own_step_and_the_kinds_words_are_apart() {
         own: Some(own),
         then: "; its rung becomes no in 90 s, by the world's fade".into(),
         step: step.map(str::to_owned),
+        ..Said::default()
     };
     let short = said(own.into(), Some("stop"));
     assert_eq!(
@@ -616,6 +656,20 @@ fn a_refusals_own_step_and_the_kinds_words_are_apart() {
         )
     );
     assert_eq!(short.detail(), Some(short.words()));
+    // #11558: words of somebody else's stand in quotes there, and bare apart.
+    let theirs = Said {
+        what: "this world's own rule one_each says no".into(),
+        own: Some("One each.".into()),
+        quoted: true,
+        step: Some("ask again later".into()),
+        ..Said::default()
+    };
+    let words = "this world's own rule one_each says no: \"One each.\"; next: ask again later";
+    assert_eq!(theirs.detail().as_deref(), Some(words));
+    let Value::Map(apart) = theirs.to_value() else {
+        panic!("a map")
+    };
+    assert_eq!(apart.get(&2), Some(&Value::Bytes(b"One each.".to_vec())));
     assert_eq!(Said::of(Some(&short), &short.words()), Some(&short));
     assert_eq!(Said::of(Some(&short), "other words"), None);
     // Cut: the step is the world's own, or none.
@@ -931,4 +985,99 @@ fn i8833_a_refusals_place_to_stand_is_field_9_and_without_one_the_bytes_are_as_b
         "{said}"
     );
     assert_eq!(Stand::from_value(&m[&9]), Some(stand));
+}
+
+/// #11587: the free spot of an edit's operation is field 10 too, by three keys no other step has, its parent left out on
+/// the open ground; and what went with what an edit took away is field 14 of its receipt, each part left out when it says
+/// nothing.
+#[test]
+fn i11587_a_free_spot_and_what_went_along_are_told_as_facts() {
+    use replica::effects::Actor;
+    use replica::encode::Name;
+    use replica::ids::{Id, Scope};
+    use replica::intents::{Answer, NextStep, WentWith};
+    let id = |n| Id::new(Scope([0x94; 16]), n).unwrap();
+    let map = |m: Vec<(u64, Value)>| Value::Map(m.into_iter().collect());
+    let spot = |parent| NextStep::Put {
+        op: 3,
+        parent,
+        at: [2_700_000, 0, -2_000_000],
+        turn: None,
+        meant: None,
+    };
+    let at = Value::Array(vec![
+        Value::Uint(2_700_000),
+        Value::Uint(0),
+        Value::Nint(1_999_999),
+    ]);
+    let room = (8, id(4).to_value());
+    let (op, at) = ((7, Value::Uint(3)), (9, at));
+    assert_eq!(spot(None).to_value(), map(vec![op.clone(), at.clone()]));
+    assert_eq!(spot(Some(id(4))).to_value(), map(vec![op, room, at]));
+    assert_eq!(spot(Some(id(4))).ids().collect::<Vec<_>>(), [id(4)]);
+    let receipt = |went| Answer::ReceiptLeft {
+        actor: Actor::World,
+        sequence: 1,
+        intent: id(1),
+        entries: Vec::new(),
+        names: Default::default(),
+        left: vec![Name::new("souls:went-with").unwrap()],
+        words: "with it went 40 things".into(),
+        stays: Vec::new(),
+        went,
+        next: None,
+    };
+    let field = |went| match receipt(went).to_value() {
+        Value::Map(m) => m.get(&14).cloned(),
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(field(None), None);
+    let went = |souls: Vec<_>, souls_in_all| {
+        field(Some(WentWith {
+            things: 40,
+            souls,
+            souls_in_all,
+        }))
+    };
+    let things = (1, Value::Uint(40));
+    assert_eq!(went(Vec::new(), 0), Some(map(vec![things.clone()])));
+    let row = Value::Array(vec![id(2).to_value(), id(3).to_value()]);
+    let rows = (2, Value::Array(vec![row]));
+    let one = map(vec![things.clone(), rows.clone()]);
+    assert_eq!(went(vec![(id(2), id(3))], 1), Some(one));
+    let more = map(vec![things, rows, (3, Value::Uint(35))]);
+    assert_eq!(went(vec![(id(2), id(3))], 35), Some(more));
+}
+
+/// #11654: that an edit's operation may put its thing through others on purpose is field 10 by a key of its own, alone or
+/// beside the free spot; and how the thing is turned stands beside where it is in a node that it was not put in.
+#[test]
+fn i11654_what_is_meant_and_a_place_in_another_node_are_told_as_facts() {
+    use replica::ids::{Id, Scope};
+    use replica::intents::NextStep;
+    use replica::pose::Quat;
+    let map = |m: Vec<(u64, Value)>| Value::Map(m.into_iter().collect());
+    let house = Id::new(Scope([0x94; 16]), 4).unwrap();
+    let (op, meant) = ((7, Value::Uint(3)), (11, Value::Uint(3)));
+    let alone = NextStep::Meant { op: 3 };
+    assert_eq!(alone.to_value(), map(vec![meant.clone()]));
+    assert_eq!(alone.ids().count(), 0);
+    let put = |parent, turn, meant| NextStep::Put {
+        op: 3,
+        parent,
+        at: [1, 0, -2],
+        turn,
+        meant,
+    };
+    let at = Value::Array(vec![Value::Uint(1), Value::Uint(0), Value::Nint(1)]);
+    let at = (9, at);
+    let spot = put(None, None, Some(3));
+    assert_eq!(spot.to_value(), map(vec![op.clone(), at.clone(), meant]));
+    let [w, x, y, z] = Quat::IDENTITY.parts();
+    let turn = [w, x, y, z].map(|n| Value::Uint(n as u64)).to_vec();
+    let there = put(Some(house), Some(Quat::IDENTITY), None);
+    let turned = (10, Value::Array(turn));
+    let its = vec![op, (8, house.to_value()), at, turned];
+    assert_eq!(there.to_value(), map(its));
+    assert_eq!(there.ids().collect::<Vec<_>>(), [house]);
 }

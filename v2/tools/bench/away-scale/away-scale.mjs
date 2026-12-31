@@ -44,7 +44,8 @@ export const EXPECTED = {
   daemonRssMb: 60, // a Node 22 process (about 45 MB) with replica's WASM and one Soul's state
   daemonCpuPct: 0.5, // of one core, each, in a still world with a few owner messages a minute
   spawnMs: (n) => 250 + 10 * n, // the dispatcher's node start and imports, then a snapshot, a resting note and a claim per Soul
-  promptBytes: (souls, wakes) => 1300 + 30 * souls + 40 * wakes, // turnPrompt's text with a client path of about 80 characters, then the claimed ids as JSON
+  // turnPrompt's text in client 0.6.44 with a client path of about 80 characters, then the claimed ids as JSON: it moves with the pin, as the text is the client's.
+  promptBytes: (souls, wakes) => 1512 + 29 * souls + 39 * wakes,
   dispatcherRssMb: 70, // one Node process, whatever the number of Souls
 };
 
@@ -263,7 +264,7 @@ async function main(argv) {
     console.log(`away-scale: ${a.n} Souls, ${a.shape}, repeat ${a.repeat}`);
     try { results.push(await runArm(a, o, lib)); }
     catch (e) { console.log(`away-scale: arm failed: ${e.message}`); results.push({ ...a, error: String(e.message).slice(0, 200) }); }
-    writeFileSync(join(o.out, 'report.json'), JSON.stringify({ expected: { ...EXPECTED, spawnMs: '250 + 10 n', promptBytes: '1300 + 30 souls + 40 wakes' }, options: { ...o, bin: undefined, pkg: undefined, out: undefined, work: undefined }, results }, null, 2));
+    writeFileSync(join(o.out, 'report.json'), JSON.stringify({ expected: { ...EXPECTED, spawnMs: '250 + 10 n', promptBytes: '1512 + 29 souls + 39 wakes' }, options: { ...o, bin: undefined, pkg: undefined, out: undefined, work: undefined }, results }, null, 2));
     writeFileSync(join(o.out, 'table.md'), table(results));
   }
   console.log(table(results));

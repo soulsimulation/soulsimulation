@@ -5,10 +5,11 @@
 use std::collections::BTreeMap;
 
 use replica::apply::Replica;
-use replica::edit::{Checked, Edit, Op, Ref, Refused, Spot, Stood, World, check};
+use replica::edit::{Checked, Edit, Op, Ref, Refused, Spot, Stood, Through, World, check};
 use replica::effects::Actor;
 use replica::encode::{Name, Value};
 use replica::ids::{Id, Minter, Scope};
+use replica::intents::NextStep;
 use replica::pose::{Frame, Pose, Quat, Support, Vec3};
 use replica::rules::json;
 use replica::world_model::{Audience, plain};
@@ -35,6 +36,8 @@ impl Village {
         let entries = [
             ("eden:beach_sign", "scenery/beach_sign"),
             ("eden:mountain", "places/mountain"),
+            ("eden:footpath", "places/footpath"),
+            ("eden:ground_paint", "land/ground_paint"),
         ]
         .map(|(kind, file)| {
             let entry = json::parse(&read(&format!("content/kinds/{file}.json")));
@@ -258,6 +261,40 @@ fn only_the_worlds_own_creator_says_as_it_stood() {
     );
 }
 
+/// #11654: only the world's own creator puts a thing through others on purpose, too; and it lets that thing stand through
+/// what is there, of all that an edit is judged for.
+#[test]
+fn only_the_worlds_own_creator_puts_a_thing_through_others() {
+    let mut v = Village::new();
+    v.edit(vec![v.block(1, [0, 0], 500)], None, &[])
+        .expect("the first");
+    let through = |ops: &[u64]| Through {
+        ops: ops.iter().copied().collect(),
+        sent: 1,
+    };
+    let by = |v: &Village, change: &dyn Fn(&mut Edit), ops: &[u64]| {
+        let mut c = v.checked(vec![v.block(1, [0, 0], 500)]);
+        change(&mut c.edit);
+        c.with_through(through(ops), v.world.creator)
+    };
+    assert!(by(&v, &|_| (), &[0]).is_ok());
+    let claimed = |e: &mut Edit| e.claim = Name::new("c:house");
+    let helper = |e: &mut Edit| e.actor = Actor::Creator(id(0xc1, 3));
+    let soul = |e: &mut Edit| e.actor = Actor::Soul(v.world.creator);
+    let others: [&dyn Fn(&mut Edit); 3] = [&claimed, &helper, &soul];
+    for change in others {
+        assert_eq!(name_of(by(&v, change, &[0])), "edit.not-through");
+        // An edit without it is as before, and is not told that he may mean it.
+        let c = by(&v, change, &[]).expect("without it");
+        let plan = sim::edit::plan(c, &v.live, Some(v.ground)).expect("a plan");
+        let next = plan.instead(&sim::structure::Structure::default());
+        assert!(
+            matches!(next, Some(NextStep::Put { meant: None, .. })),
+            "{next:?}"
+        );
+    }
+}
+
 /// A mountain at the land's middle as a file has it: its walk boxes (field 12), if it says any, and its parameters
 /// (field 19).
 fn mountain(v: &Village, boxes: Option<Vec<Value>>, params: Option<&str>) -> Op {
@@ -286,7 +323,12 @@ fn bounds(v: &Village, ops: Vec<Op>, owner: &str, who: &Who) -> &'static str {
     let who = std::slice::from_ref(who);
     let names = Minter::at(Scope([0x5b; 16]), 1);
     name_of(worldd::buildsafe::bounds_clear(
-        &v.live, &plan, &entries, who, names,
+        &v.live,
+        &plan,
+        &entries,
+        who,
+        &|_| true,
+        names,
     ))
 }
 
@@ -381,4 +423,103 @@ fn a_radius_that_is_not_true_buries_nobody() {
     assert_eq!(bounds(&v, ops.clone(), "place", &who), BURIES);
     let r = v.edit(ops, None, std::slice::from_ref(&who));
     assert_ne!(name_of(r), "taken", "the ground itself refuses it");
+}
+
+/// #11240: a painted patch, a path or a lawn is walked on, so one laid where a Soul stands buries nobody: a garden comes in
+/// where its creator's Soul waits on its paved middle. What is higher than a step still does, laid the same way.
+#[test]
+fn ground_cover_laid_where_a_soul_stands_buries_nobody() {
+    let v = Village::new();
+    let who = v.standing([10, 0]);
+    let points = |ps: &[[u64; 2]]| {
+        let one = |p: &[u64; 2]| Value::Array(p.map(Value::Uint).to_vec());
+        Value::Array(ps.iter().map(one).collect())
+    };
+    let laid = |kind: &str, fields: Vec<(u64, Value)>| {
+        let mut op = v.block(1, [0, 0], 500);
+        let Op::Place {
+            kind: k, fields: f, ..
+        } = &mut op
+        else {
+            unreachable!("a place")
+        };
+        let its = (v.world.kinds.keys()).find(|k| plain(k) == kind);
+        *k = Name::new(its.expect("its kind")).expect("a name");
+        *f = fields.into_iter().collect();
+        op
+    };
+    let area = points(&[[8_000, 0], [12_000, 0], [12_000, 3_000], [8_000, 3_000]]);
+    let line = points(&[[0, 0], [20_000, 0]]);
+    let path = || {
+        let fields = vec![(16, line.clone()), (17, Value::Uint(2_000))];
+        laid("eden:footpath", fields)
+    };
+    let patch = || laid("eden:ground_paint", vec![(11, area.clone())]);
+    // What the kinds' own bounds say when they are `high` mm.
+    let judged = |op: Op, high: i64| {
+        let one = format!(r#"{{"owner":"place","geometry":{{"bounds_mm":[4000,{high},4000]}}}}"#);
+        let entries = format!(r#"{{"eden:footpath":{one},"eden:ground_paint":{one}}}"#);
+        let entries = json::parse(&entries).expect("the entries");
+        let plan = sim::edit::plan(v.checked(vec![op]), &v.live, Some(v.ground)).expect("planned");
+        let names = Minter::at(Scope([0x5b; 16]), 1);
+        let who = std::slice::from_ref(&who);
+        name_of(worldd::buildsafe::bounds_clear(
+            &v.live,
+            &plan,
+            &entries,
+            who,
+            &|_| true,
+            names,
+        ))
+    };
+    for (what, high, said) in [
+        ("as both kinds are", 100, "taken"),
+        ("a step", sim::ground::STEP, "taken"),
+        ("more than a step", sim::ground::STEP + 1, BURIES),
+        ("a hedge", 1_200, BURIES),
+    ] {
+        assert_eq!(judged(path(), high), said, "a path, {what}");
+        assert_eq!(judged(patch(), high), said, "a patch, {what}");
+    }
+    // The world itself takes them too, with the Soul standing there.
+    let ops = vec![path(), {
+        let mut second = patch();
+        if let Op::Place { name, .. } = &mut second {
+            *name = 2;
+        }
+        second
+    }];
+    let mut v = Village::new();
+    let r = v.edit(ops, None, std::slice::from_ref(&who));
+    assert_eq!(name_of(r), "taken");
+}
+
+/// #11410: a low thing set down at the feet of one who stands (a mat) buries nobody: the ground raises them onto it. One
+/// who sits or lies there, and anything higher than a step, is refused as before.
+#[test]
+fn a_low_thing_set_where_a_soul_stands_buries_who_is_not_free_on_their_feet() {
+    let v = Village::new();
+    let who = v.standing([10, 0]);
+    let step = sim::ground::STEP;
+    for (high, free, said) in [
+        (150, true, "taken"),
+        (step, true, "taken"),
+        (step + 1, true, BURIES),
+        (150, false, BURIES),
+    ] {
+        let entries =
+            format!(r#"{{"eden:beach_sign":{{"geometry":{{"bounds_mm":[820,{high},2000]}}}}}}"#);
+        let entries = json::parse(&entries).expect("the entries");
+        let ops = vec![v.block(1, [10, 0], 400)];
+        let plan = sim::edit::plan(v.checked(ops), &v.live, Some(v.ground)).expect("planned");
+        let r = worldd::buildsafe::bounds_clear(
+            &v.live,
+            &plan,
+            &entries,
+            std::slice::from_ref(&who),
+            &|body| free && body == who.body,
+            Minter::at(Scope([0x5b; 16]), 1),
+        );
+        assert_eq!(name_of(r), said, "{high} mm, free on their feet: {free}");
+    }
 }

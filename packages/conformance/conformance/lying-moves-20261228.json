@@ -1,0 +1,5 @@
+{
+  "schema": "catalog-conformance-supplement/1",
+  "note": "2026-12-28: new revisions of the Engine v2 moves souls:sit_ups and souls:stargaze (content/moves). Each now says that it is made lying on a thing too (\"lying\": true, written {14: 1} in the move's record), so a body lying in a slot (a gym bench, a hammock) makes it with its legs left to the slot instead of being refused resource-held. A move without the field writes nothing new and keeps its hash; the claims, blocks, phases, effector and reach of the two are unchanged. A move's reference is the hash of its meaning, so the old revisions keep their bytes. No findings: no budgets, samples or gap checks were relaxed.",
+  "findings": []
+}

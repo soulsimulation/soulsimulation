@@ -87,7 +87,9 @@ mod grounds;
 #[cfg(test)]
 mod tests;
 
-pub use backup::{Drain as BackupDrain, State as BackupState, beside as backup_beside};
+pub use backup::{
+    Drain as BackupDrain, Spool as BackupSpool, State as BackupState, beside as backup_beside,
+};
 
 use std::fs;
 use std::io::Write as _;
@@ -860,6 +862,16 @@ pub fn write_text(path: &Path, bytes: &[u8]) -> R<()> {
         WRITES.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
     ));
     whole_via(path, &PathBuf::from(tmp), bytes)
+}
+
+/// As [`write_whole`], whole for every reader but not synced: only for what the next start writes again whatever a power
+/// cut left of it.
+pub fn write_unsynced(path: &Path, bytes: &[u8]) -> R<()> {
+    let mut tmp = path.as_os_str().to_owned();
+    tmp.push(".tmp");
+    fs::write(&tmp, bytes).map_err(io)?;
+    self::io::wrote(bytes.len());
+    fs::rename(&tmp, path).map_err(io)
 }
 
 fn whole_via(path: &Path, tmp: &Path, bytes: &[u8]) -> R<()> {
@@ -2905,7 +2917,7 @@ struct FilesThread {
 }
 
 impl FilesThread {
-    /// The first step the thread refused: once one is, it does nothing more, and the stream stops (`stream-write`).
+    /// The first step the thread refused: once one is, it does nothing more, and this writer ends (`stream-write`).
     fn refused(&self) -> R<()> {
         match &*self
             .refused
@@ -3402,6 +3414,18 @@ impl<S: ObjectStore> PublicWriter<S> {
         closed: Closed,
         spool: Option<(PathBuf, String)>,
     ) -> R<Self> {
+        let spool = spool.map(|(dir, store)| BackupSpool::new(dir, store));
+        Self::open_on(start, store, closed, spool)
+    }
+    /// [`PublicWriter::open_spooled`] on a spool as it is: a new one, or the one of a writer before this one in the
+    /// same process ([`PublicWriter::spool`]), whose backup and clean-up go on for this writer and are not started again:
+    /// two backups of one chain would each take the other's head for a stranger's and stop for good.
+    pub fn open_on(
+        start: PublicStart<'_>,
+        store: S,
+        closed: Closed,
+        spool: Option<BackupSpool>,
+    ) -> R<Self> {
         let PublicStart {
             root,
             header,
@@ -3514,7 +3538,7 @@ impl<S: ObjectStore> PublicWriter<S> {
             hides: true,
             unnames: unnames_new(),
             keeps: keeps_new(),
-            spool: spool.map(|(dir, store)| backup::Spool::new(dir, store)),
+            spool,
             fresh: false,
             fresh_at: 0,
             anew: None,
@@ -4915,6 +4939,10 @@ impl<S: ObjectStore> PublicWriter<S> {
     pub fn drainer(&self) -> Option<BackupDrain> {
         self.spool.as_ref()?.drainer()
     }
+    /// The spool with its threads, for the writer that takes this one's place ([`PublicWriter::open_on`]).
+    pub fn spool(&self) -> Option<BackupSpool> {
+        self.spool.clone()
+    }
     pub fn public_player(&self) -> &PublicPlayer {
         &self.player
     }
@@ -5841,7 +5869,8 @@ impl<S: ObjectStore> PublicWriter<S> {
         Ok((bytes.len() <= early::MOST).then_some(bytes))
     }
     /// Refused (`stream-write`) once a part's write was refused after it was played ([`PublicWriter::flush`]): what
-    /// it would write next would name a part, or a chain, that is not on the disk. A restart recovers from the disk.
+    /// it would write next would name a part, or a chain, that is not on the disk. A writer opened anew recovers from
+    /// the disk: a restart's, or the same process's (`serve.rs`, the public stream's thread).
     fn whole_on_disk(&self) -> R<()> {
         if let Some(f) = &self.files {
             f.refused()?;

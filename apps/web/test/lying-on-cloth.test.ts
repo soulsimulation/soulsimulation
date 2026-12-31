@@ -8,6 +8,7 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import type { HumanViews, SampledHuman } from '../../../mars/viewer/app/engine-view/humans.ts';
 import { packOf, type PackRest } from '../../../mars/viewer/app/engine-view/pack.ts';
+import { LIE_DOWN } from '../../../mars/viewer/app/engine-view/posture-transition.ts';
 import { TakePeople } from '../../../mars/viewer/app/engine-view/take-replay.ts';
 import type { Take } from '../../../mars/viewer/engine/take/types.ts';
 // @ts-expect-error the look gate is plain JS.
@@ -239,7 +240,7 @@ test('#11395: whoever lies on a mat lies on it with their legs too, and stays as
     const least: Record<string, number> = {}; for await (const { points, parts } of frames(windows(mat), LOOKS[name], 1, 7, 7.02, .1)) points.forEach((p, i) => { least[parts[i]] = Math.min(least[parts[i]] ?? Infinity, over(p)); });
     console.log('MAT', name, Object.entries(least).map(([part, y]) => `${part} ${(y * 1000).toFixed(0)} mm`).join(', '));
     for (const part of ['torso', 'leg']) assert.ok(least[part] > 0 && least[part] < .03, `${name}: the ${part} is ${(least[part] * 1000).toFixed(0)} mm over it`);
-    let was: THREE.Vector3[] = [], most = 0, when = 0; for await (const { s, points } of frames(windows(mat), LOOKS[name], 7, IN + 2.25, IN + 5.5, .05)) { points.forEach((p, i) => { if (was[i] && p.distanceTo(was[i]) > most) [most, when] = [p.distanceTo(was[i]), s]; }); was = points; }
+    let was: THREE.Vector3[] = [], most = 0, when = 0; for await (const { s, points } of frames(windows(mat), LOOKS[name], 7, IN + LIE_DOWN + 1.35, IN + 5.5, .05)) { points.forEach((p, i) => { if (was[i] && p.distanceTo(was[i]) > most) [most, when] = [p.distanceTo(was[i]), s]; }); was = points; }
     assert.ok(most < .03, `${name}: ${(most * 1000).toFixed(0)} mm in 50 ms at ${when.toFixed(2)} s`);
   }
 });

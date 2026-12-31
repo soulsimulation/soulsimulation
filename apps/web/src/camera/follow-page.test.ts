@@ -5,6 +5,10 @@ import { test } from 'node:test';
 import * as THREE from 'three';
 import type { NodeRec, PartRec, SnapshotRec } from '../v2-engine/source/source.ts';
 import { entityOf } from '../v2-engine/bridge.ts';
+import { loadIndoors } from './interior-load.ts';
+
+// (as on a page whose indoor camera has come)
+await loadIndoors();
 
 // what the page lends the camera's chunk: a worker for the space map, the address (the planner's seed)
 const g = globalThis as unknown as Record<string, unknown>;
@@ -87,7 +91,7 @@ test('A2: in the past a body with an activity, a partner and a reserved thing in
   assert.equal(past.goal, null);
   assert.equal(past.kind, 'soul');
   assert.equal(past.doing, 'dance', 'what it is drawn doing is of the past, and stays');
-  assert.equal(nf.interior.goal, null, 'no room goal from a reservation of the present');
+  assert.equal(nf.interior!.goal, null, 'no room goal from a reservation of the present');
   // the group finder (Broadcast's stage): bodies as drawn, their own activity kept, no published activity
   const gLive = groupsIn(w, entities, [], 100, 0.05, null), gPast = groupsIn(w, entities, [], 100, 0.05, null, true);
   assert.deepEqual(gLive.activities!.map((a) => a.id), ['dance']);

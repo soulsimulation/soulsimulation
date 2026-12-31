@@ -6,7 +6,11 @@
     "music": {"n":28,"type":"enum","values":["silent","calm","happy","sad"],"default":"silent","audience":{"rule":"everyone"}}
   },
   "links": {"player":{"n":1,"from":"soul","most":1,"audience":{"rule":"everyone"}}},
-  "points": {"seat_front":{"role":"stand","at_mm":[0,0,450]}},
+  "points": {
+    "seat_front":{"role":"stand","at_mm":[0,0,450]},
+    "neck":{"role":"contact","at_mm":[380,1060,290],"plays":"hold"},
+    "strings":{"role":"contact","at_mm":[-60,880,240],"plays":"pluck"}
+  },
   "slots": {"seat":{"admits":"body","posture":"sit","most":1,"at_mm":[0,650,0],"stand":"seat_front"}},
   "geometry": {"bounds_mm":[600,1100,450]},
   "forms": {
@@ -84,11 +88,11 @@
         {"collide":false,"kind":"cyl","at":[-100,300,100],"r":20,"h":600,"color":"#4a3220"},
         {"collide":false,"kind":"cyl","at":[100,300,-100],"r":20,"h":600,"color":"#4a3220"},
         {"collide":false,"kind":"cyl","at":[-100,300,-100],"r":20,"h":600,"color":"#4a3220"},
-        {"collide":false,"kind":"cyl","at":[330,320,50],"r":190,"h":90,"pitch":90000,"color":"#b9773c","role":"body"},
-        {"collide":false,"kind":"cyl","at":[330,560,50],"r":145,"h":90,"pitch":90000,"color":"#b9773c","role":"body"},
-        {"collide":false,"kind":"cyl","at":[330,400,97],"r":50,"h":10,"pitch":90000,"color":"#1a1a1a"},
-        {"collide":false,"kind":"box","at":[330,940,50],"size":[55,480,30],"color":"#5a3a22"},
-        {"collide":false,"kind":"box","at":[330,1220,50],"size":[85,160,30],"color":"#2a1d14"}
+        {"collide":false,"kind":"cyl","at":[330,320,50],"r":190,"h":90,"pitch":90000,"color":"#b9773c","role":"body","when":"!@music=calm|happy|sad"},
+        {"collide":false,"kind":"cyl","at":[330,560,50],"r":145,"h":90,"pitch":90000,"color":"#b9773c","role":"body","when":"!@music=calm|happy|sad"},
+        {"collide":false,"kind":"cyl","at":[330,400,97],"r":50,"h":10,"pitch":90000,"color":"#1a1a1a","when":"!@music=calm|happy|sad"},
+        {"collide":false,"kind":"box","at":[330,940,50],"size":[55,480,30],"color":"#5a3a22","when":"!@music=calm|happy|sad"},
+        {"collide":false,"kind":"box","at":[330,1220,50],"size":[85,160,30],"color":"#2a1d14","when":"!@music=calm|happy|sad"}
       ],
       "tags": ["music","guitar"]
     }

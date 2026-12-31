@@ -1,0 +1,890 @@
+{
+  "format": "souls-effect-cases/1",
+  "about": "eden:tennis_court's rally: two join opposite sides, each hit raises the count by one and gives the turn to the other side, and a leave ends the rally so that the next pair starts from zero. So does a pair that joins after players who walked off, whose count the engine leaves as it was. The old game of up to four is in play.json, unchanged; what is refused is in ../tennis_court.json.",
+  "cases": [
+    {
+      "name": "tennis_rally_counts_each_hit_and_a_new_pair_starts_from_zero",
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "room": {
+            "loose": [
+              "b1",
+              "t1",
+              "b2",
+              "b3"
+            ]
+          },
+          "t1": {
+            "kind": "eden:tennis_court"
+          },
+          "b1": {
+            "hands": {
+              "left": null,
+              "right": null
+            }
+          },
+          "b2": {
+            "hands": {
+              "left": null,
+              "right": null
+            }
+          },
+          "b3": {
+            "hands": {
+              "left": null,
+              "right": null
+            }
+          }
+        }
+      },
+      "do": [
+        {
+          "act": {
+            "this": "t1",
+            "form": "join_side_a",
+            "args": {
+              "place": "side_a_1"
+            }
+          },
+          "actor": "b1",
+          "receipt": "tr1",
+          "expect": {
+            "verdict": "yes",
+            "changes": [
+              {
+                "change": "link",
+                "node": "t1",
+                "link": "side_a",
+                "n": 2,
+                "end": "b1"
+              },
+              {
+                "change": "reparent",
+                "node": "b1",
+                "to": {
+                  "node": "t1",
+                  "slot": "side_a_1"
+                }
+              },
+              {
+                "change": "set",
+                "node": "t1",
+                "field": "strokes",
+                "n": 29,
+                "to": 0
+              },
+              {
+                "change": "set",
+                "node": "t1",
+                "field": "turn",
+                "n": 28,
+                "to": "side_a"
+              }
+            ],
+            "events": [
+              {
+                "event": "eden:joined_the_rally",
+                "node": "t1",
+                "changes": [
+                  0
+                ]
+              },
+              {
+                "event": "eden:took_a_place",
+                "node": "t1",
+                "changes": [
+                  1
+                ]
+              },
+              {
+                "event": "eden:new_rally",
+                "node": "t1",
+                "changes": [
+                  2
+                ]
+              },
+              {
+                "event": "eden:side_a_to_serve",
+                "node": "t1",
+                "changes": [
+                  3
+                ]
+              }
+            ],
+            "timers": []
+          }
+        },
+        {
+          "act": {
+            "this": "t1",
+            "form": "join_side_b",
+            "args": {
+              "place": "side_b_1"
+            }
+          },
+          "actor": "b2",
+          "receipt": "tr2",
+          "expect": {
+            "verdict": "yes",
+            "changes": [
+              {
+                "change": "link",
+                "node": "t1",
+                "link": "side_b",
+                "n": 3,
+                "end": "b2"
+              },
+              {
+                "change": "reparent",
+                "node": "b2",
+                "to": {
+                  "node": "t1",
+                  "slot": "side_b_1"
+                }
+              },
+              {
+                "change": "set",
+                "node": "t1",
+                "field": "strokes",
+                "n": 29,
+                "to": 0
+              },
+              {
+                "change": "set",
+                "node": "t1",
+                "field": "turn",
+                "n": 28,
+                "to": "side_a"
+              }
+            ],
+            "events": [
+              {
+                "event": "eden:joined_the_rally",
+                "node": "t1",
+                "changes": [
+                  0
+                ]
+              },
+              {
+                "event": "eden:took_a_place",
+                "node": "t1",
+                "changes": [
+                  1
+                ]
+              },
+              {
+                "event": "eden:new_rally",
+                "node": "t1",
+                "changes": [
+                  2
+                ]
+              },
+              {
+                "event": "eden:side_a_to_serve",
+                "node": "t1",
+                "changes": [
+                  3
+                ]
+              }
+            ],
+            "timers": []
+          }
+        },
+        {
+          "act": {
+            "this": "t1",
+            "form": "serve_side_a"
+          },
+          "actor": "b1",
+          "receipt": "tr3",
+          "expect": {
+            "verdict": "yes",
+            "changes": [
+              {
+                "change": "set",
+                "node": "t1",
+                "field": "strokes",
+                "n": 29,
+                "to": 1
+              },
+              {
+                "change": "set",
+                "node": "t1",
+                "field": "turn",
+                "n": 28,
+                "to": "side_b"
+              }
+            ],
+            "events": [
+              {
+                "event": "eden:served",
+                "node": "t1",
+                "changes": [
+                  0
+                ]
+              },
+              {
+                "event": "eden:ball_to_side_b",
+                "node": "t1",
+                "changes": [
+                  1
+                ]
+              }
+            ],
+            "timers": []
+          }
+        },
+        {
+          "act": {
+            "this": "t1",
+            "form": "return_side_b"
+          },
+          "actor": "b2",
+          "receipt": "tr4",
+          "expect": {
+            "verdict": "yes",
+            "changes": [
+              {
+                "change": "set",
+                "node": "t1",
+                "field": "strokes",
+                "n": 29,
+                "to": 2
+              },
+              {
+                "change": "set",
+                "node": "t1",
+                "field": "turn",
+                "n": 28,
+                "to": "side_a"
+              }
+            ],
+            "events": [
+              {
+                "event": "eden:returned",
+                "node": "t1",
+                "changes": [
+                  0
+                ]
+              },
+              {
+                "event": "eden:ball_to_side_a",
+                "node": "t1",
+                "changes": [
+                  1
+                ]
+              }
+            ],
+            "timers": []
+          }
+        },
+        {
+          "act": {
+            "this": "t1",
+            "form": "return_side_a"
+          },
+          "actor": "b1",
+          "receipt": "tr5",
+          "expect": {
+            "verdict": "yes",
+            "changes": [
+              {
+                "change": "set",
+                "node": "t1",
+                "field": "strokes",
+                "n": 29,
+                "to": 3
+              },
+              {
+                "change": "set",
+                "node": "t1",
+                "field": "turn",
+                "n": 28,
+                "to": "side_b"
+              }
+            ],
+            "events": [
+              {
+                "event": "eden:returned",
+                "node": "t1",
+                "changes": [
+                  0
+                ]
+              },
+              {
+                "event": "eden:ball_to_side_b",
+                "node": "t1",
+                "changes": [
+                  1
+                ]
+              }
+            ],
+            "timers": []
+          }
+        },
+        {
+          "act": {
+            "this": "t1",
+            "form": "leave_side_a"
+          },
+          "actor": "b1",
+          "receipt": "tr6",
+          "expect": {
+            "verdict": "yes",
+            "changes": [
+              {
+                "change": "unlink",
+                "node": "t1",
+                "link": "side_a",
+                "n": 2,
+                "end": "b1"
+              },
+              {
+                "change": "reparent",
+                "node": "b1",
+                "to": {
+                  "node": "room"
+                }
+              },
+              {
+                "change": "set",
+                "node": "t1",
+                "field": "strokes",
+                "n": 29,
+                "to": 0
+              },
+              {
+                "change": "set",
+                "node": "t1",
+                "field": "turn",
+                "n": 28,
+                "to": "side_a"
+              }
+            ],
+            "events": [
+              {
+                "event": "eden:left_the_rally",
+                "node": "t1",
+                "changes": [
+                  0
+                ]
+              },
+              {
+                "event": "eden:stepped_away",
+                "node": "t1",
+                "changes": [
+                  1
+                ]
+              },
+              {
+                "event": "eden:rally_ended",
+                "node": "t1",
+                "changes": [
+                  2
+                ]
+              },
+              {
+                "event": "eden:side_a_to_serve",
+                "node": "t1",
+                "changes": [
+                  3
+                ]
+              }
+            ],
+            "timers": []
+          }
+        },
+        {
+          "act": {
+            "this": "t1",
+            "form": "join_side_a",
+            "args": {
+              "place": "side_a_1"
+            }
+          },
+          "actor": "b3",
+          "receipt": "tr7",
+          "expect": {
+            "verdict": "yes",
+            "changes": [
+              {
+                "change": "link",
+                "node": "t1",
+                "link": "side_a",
+                "n": 2,
+                "end": "b3"
+              },
+              {
+                "change": "reparent",
+                "node": "b3",
+                "to": {
+                  "node": "t1",
+                  "slot": "side_a_1"
+                }
+              },
+              {
+                "change": "set",
+                "node": "t1",
+                "field": "strokes",
+                "n": 29,
+                "to": 0
+              },
+              {
+                "change": "set",
+                "node": "t1",
+                "field": "turn",
+                "n": 28,
+                "to": "side_a"
+              }
+            ],
+            "events": [
+              {
+                "event": "eden:joined_the_rally",
+                "node": "t1",
+                "changes": [
+                  0
+                ]
+              },
+              {
+                "event": "eden:took_a_place",
+                "node": "t1",
+                "changes": [
+                  1
+                ]
+              },
+              {
+                "event": "eden:new_rally",
+                "node": "t1",
+                "changes": [
+                  2
+                ]
+              },
+              {
+                "event": "eden:side_a_to_serve",
+                "node": "t1",
+                "changes": [
+                  3
+                ]
+              }
+            ],
+            "timers": []
+          }
+        },
+        {
+          "act": {
+            "this": "t1",
+            "form": "serve_side_a"
+          },
+          "actor": "b3",
+          "receipt": "tr8",
+          "expect": {
+            "verdict": "yes",
+            "changes": [
+              {
+                "change": "set",
+                "node": "t1",
+                "field": "strokes",
+                "n": 29,
+                "to": 1
+              },
+              {
+                "change": "set",
+                "node": "t1",
+                "field": "turn",
+                "n": 28,
+                "to": "side_b"
+              }
+            ],
+            "events": [
+              {
+                "event": "eden:served",
+                "node": "t1",
+                "changes": [
+                  0
+                ]
+              },
+              {
+                "event": "eden:ball_to_side_b",
+                "node": "t1",
+                "changes": [
+                  1
+                ]
+              }
+            ],
+            "timers": []
+          }
+        },
+        {
+          "act": {
+            "this": "t1",
+            "form": "leave_side_b"
+          },
+          "actor": "b2",
+          "receipt": "tr9",
+          "expect": {
+            "verdict": "yes",
+            "changes": [
+              {
+                "change": "unlink",
+                "node": "t1",
+                "link": "side_b",
+                "n": 3,
+                "end": "b2"
+              },
+              {
+                "change": "reparent",
+                "node": "b2",
+                "to": {
+                  "node": "room"
+                }
+              },
+              {
+                "change": "set",
+                "node": "t1",
+                "field": "strokes",
+                "n": 29,
+                "to": 0
+              },
+              {
+                "change": "set",
+                "node": "t1",
+                "field": "turn",
+                "n": 28,
+                "to": "side_a"
+              }
+            ],
+            "events": [
+              {
+                "event": "eden:left_the_rally",
+                "node": "t1",
+                "changes": [
+                  0
+                ]
+              },
+              {
+                "event": "eden:stepped_away",
+                "node": "t1",
+                "changes": [
+                  1
+                ]
+              },
+              {
+                "event": "eden:rally_ended",
+                "node": "t1",
+                "changes": [
+                  2
+                ]
+              },
+              {
+                "event": "eden:side_a_to_serve",
+                "node": "t1",
+                "changes": [
+                  3
+                ]
+              }
+            ],
+            "timers": []
+          }
+        }
+      ],
+      "after": {
+        "t1": {
+          "kind": "eden:tennis_court",
+          "links": {
+            "side_a": [
+              "b3"
+            ],
+            "side_b": []
+          },
+          "slots": {
+            "side_a_1": [
+              "b3"
+            ],
+            "side_b_1": []
+          },
+          "fields": {
+            "strokes": 0,
+            "turn": "side_a"
+          }
+        }
+      }
+    },
+    {
+      "name": "tennis_rally_after_players_who_walked_off_starts_from_zero",
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "room": {
+            "loose": [
+              "b1",
+              "t1",
+              "b2"
+            ]
+          },
+          "t1": {
+            "kind": "eden:tennis_court",
+            "fields": {
+              "strokes": 7,
+              "turn": "side_b"
+            }
+          },
+          "b1": {
+            "hands": {
+              "left": null,
+              "right": null
+            }
+          },
+          "b2": {
+            "hands": {
+              "left": null,
+              "right": null
+            }
+          }
+        }
+      },
+      "do": [
+        {
+          "act": {
+            "this": "t1",
+            "form": "join_side_a",
+            "args": {
+              "place": "side_a_1"
+            }
+          },
+          "actor": "b1",
+          "receipt": "tw1",
+          "expect": {
+            "verdict": "yes",
+            "changes": [
+              {
+                "change": "link",
+                "node": "t1",
+                "link": "side_a",
+                "n": 2,
+                "end": "b1"
+              },
+              {
+                "change": "reparent",
+                "node": "b1",
+                "to": {
+                  "node": "t1",
+                  "slot": "side_a_1"
+                }
+              },
+              {
+                "change": "set",
+                "node": "t1",
+                "field": "strokes",
+                "n": 29,
+                "to": 0
+              },
+              {
+                "change": "set",
+                "node": "t1",
+                "field": "turn",
+                "n": 28,
+                "to": "side_a"
+              }
+            ],
+            "events": [
+              {
+                "event": "eden:joined_the_rally",
+                "node": "t1",
+                "changes": [
+                  0
+                ]
+              },
+              {
+                "event": "eden:took_a_place",
+                "node": "t1",
+                "changes": [
+                  1
+                ]
+              },
+              {
+                "event": "eden:new_rally",
+                "node": "t1",
+                "changes": [
+                  2
+                ]
+              },
+              {
+                "event": "eden:side_a_to_serve",
+                "node": "t1",
+                "changes": [
+                  3
+                ]
+              }
+            ],
+            "timers": []
+          }
+        },
+        {
+          "act": {
+            "this": "t1",
+            "form": "join_side_b",
+            "args": {
+              "place": "side_b_1"
+            }
+          },
+          "actor": "b2",
+          "receipt": "tw2",
+          "expect": {
+            "verdict": "yes",
+            "changes": [
+              {
+                "change": "link",
+                "node": "t1",
+                "link": "side_b",
+                "n": 3,
+                "end": "b2"
+              },
+              {
+                "change": "reparent",
+                "node": "b2",
+                "to": {
+                  "node": "t1",
+                  "slot": "side_b_1"
+                }
+              },
+              {
+                "change": "set",
+                "node": "t1",
+                "field": "strokes",
+                "n": 29,
+                "to": 0
+              },
+              {
+                "change": "set",
+                "node": "t1",
+                "field": "turn",
+                "n": 28,
+                "to": "side_a"
+              }
+            ],
+            "events": [
+              {
+                "event": "eden:joined_the_rally",
+                "node": "t1",
+                "changes": [
+                  0
+                ]
+              },
+              {
+                "event": "eden:took_a_place",
+                "node": "t1",
+                "changes": [
+                  1
+                ]
+              },
+              {
+                "event": "eden:new_rally",
+                "node": "t1",
+                "changes": [
+                  2
+                ]
+              },
+              {
+                "event": "eden:side_a_to_serve",
+                "node": "t1",
+                "changes": [
+                  3
+                ]
+              }
+            ],
+            "timers": []
+          }
+        },
+        {
+          "act": {
+            "this": "t1",
+            "form": "serve_side_a"
+          },
+          "actor": "b1",
+          "receipt": "tw3",
+          "expect": {
+            "verdict": "yes",
+            "changes": [
+              {
+                "change": "set",
+                "node": "t1",
+                "field": "strokes",
+                "n": 29,
+                "to": 1
+              },
+              {
+                "change": "set",
+                "node": "t1",
+                "field": "turn",
+                "n": 28,
+                "to": "side_b"
+              }
+            ],
+            "events": [
+              {
+                "event": "eden:served",
+                "node": "t1",
+                "changes": [
+                  0
+                ]
+              },
+              {
+                "event": "eden:ball_to_side_b",
+                "node": "t1",
+                "changes": [
+                  1
+                ]
+              }
+            ],
+            "timers": []
+          }
+        },
+        {
+          "act": {
+            "this": "t1",
+            "form": "return_side_b"
+          },
+          "actor": "b2",
+          "receipt": "tw4",
+          "expect": {
+            "verdict": "yes",
+            "changes": [
+              {
+                "change": "set",
+                "node": "t1",
+                "field": "strokes",
+                "n": 29,
+                "to": 2
+              },
+              {
+                "change": "set",
+                "node": "t1",
+                "field": "turn",
+                "n": 28,
+                "to": "side_a"
+              }
+            ],
+            "events": [
+              {
+                "event": "eden:returned",
+                "node": "t1",
+                "changes": [
+                  0
+                ]
+              },
+              {
+                "event": "eden:ball_to_side_a",
+                "node": "t1",
+                "changes": [
+                  1
+                ]
+              }
+            ],
+            "timers": []
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -4,13 +4,13 @@ import test from 'node:test'; import assert from 'node:assert/strict'; import * 
 import { applyLook, beatAt, BEAT_S, BEAT_TURN_S, setLooksClock } from './vocab-look.ts';
 import type { MeshCtx } from './registry.ts';
 
-const part = (role: string) => {
+const part = (role: string, meshes = 1) => {
   const pivot = new THREE.Group(); pivot.userData.role = role;
-  pivot.add(new THREE.Mesh(new THREE.SphereGeometry(1), new THREE.MeshStandardMaterial({ emissive: '#ffffff', emissiveIntensity: 1 })));
+  for (let i = 0; i < meshes; i++) pivot.add(new THREE.Mesh(new THREE.SphereGeometry(1), new THREE.MeshStandardMaterial({ emissive: '#ffffff', emissiveIntensity: 1 })));
   return pivot;
 };
-function draw(playing: boolean, tags = ['dance', 'beat']) {
-  const root = new THREE.Group(), ball = part('wheel'), light = part('light'); root.add(ball, light);
+function draw(playing: boolean, tags = ['dance', 'beat'], meshes = 1) {
+  const root = new THREE.Group(), ball = part('wheel', meshes), light = part('light'); root.add(ball, light);
   const looks_table = [{ part: 'light', field: 'playing', do: 'glow', at: { true: 1000, false: 200 } }];
   const ctx = { def: { params: {}, tags, state: { playing: { type: 'bool', default: false } }, components: {} }, params: {},
     entity: { id: 'floor-1', state: { playing } }, args: { looks_table }, baked: { box: [8, 0.2, 8] } } as unknown as MeshCtx;
@@ -49,5 +49,13 @@ test('while playing, the ball turns with world time and the lights pulse; stoppe
     const plain = draw(true, ['dance']);
     now += 2_000_000; plain.frame(plain.ball);
     assert.equal(plain.ball.rotation.y, 0, 'a thing not tagged beat keeps still');
+  } finally { setLooksClock(() => null); }
+});
+
+test('a ball of two meshes, one that shines and one that is painted, turns as one of a single mesh does (#12100)', () => {
+  let now = 1_765_000_001_000_000; setLooksClock(() => now);
+  try {
+    const on = draw(true, ['dance', 'beat'], 2); now += 1_000_000;
+    for (const mesh of on.ball.children as THREE.Mesh[]) { mesh.onBeforeRender(null as never, null as never, null as never, null as never, null as never, null as never); assert.ok(Math.abs(on.ball.rotation.y - Math.PI / 2) < 1e-6, `${on.ball.rotation.y}`); }
   } finally { setLooksClock(() => null); }
 });

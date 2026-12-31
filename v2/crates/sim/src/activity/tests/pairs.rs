@@ -109,6 +109,8 @@ impl World {
             |_| replica::kinds::sizes::Size::Standard,
             |_, _| Vec::new(),
             |_, _, _| true,
+            |_, _, _, _| true,
+            |_| None,
         );
         let mut out = BTreeMap::new();
         for t in &todo {

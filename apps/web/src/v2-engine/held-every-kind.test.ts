@@ -48,12 +48,32 @@ test('every kind a body can take is drawn as itself in the hand, and held by its
       if (!kind || (isBox(kind.def) && e.looks?.shape?.shapes?.length)) lost.push(`${e.kind}${first ? ' (first scene)' : ''}`);
       if (grips.length !== named.length) held.push(`${e.kind}: ${grips.length} of its ${named.length} grips`);
       const [w, h, d] = bounds[e.kind].map((v) => v / 1000), hold = holdOf(grips.map((p) => p.at), { min: [-w / 2, 0, -d / 2], max: [w / 2, h, d / 2] });
-      if (![hold.grip, ...(hold.pair ?? [])].every((p) => p.every(Number.isFinite)) || (named.length !== 1 && hold.turn === undefined)) held.push(`${e.kind}: held nowhere`);
+      const byOne = grips.some((p) => p.at.every((v, k) => v === hold.grip[k])); // the one it names, or the one left beside the two ends that a crew holds (#12181)
+      if (![hold.grip, ...(hold.pair ?? [])].every((p) => p.every(Number.isFinite)) || (!byOne && hold.turn === undefined)) held.push(`${e.kind}: held nowhere`);
       if (hold.pair && Math.hypot(...hold.pair[0].map((v, k) => v - hold.pair![1][k])) > 1.01) held.push(`${e.kind}: no arms are that wide`);
     } finally { release(); }
   }
   assert.deepEqual(lost, [], 'drawn as another thing, or as a box');
   assert.deepEqual(held, []);
+});
+
+test('a lamp, a tool and a box are held as they were; a mug brings its rim along, for the sip that names it', async () => {
+  (globalThis as { location?: unknown }).location ??= new URL('https://world.example/w/test/');
+  const index = new URL('../gen-mesh/index.ts', import.meta.url).href;
+  const hook = registerHooks({ load(url, context, next) { return url === index ? { format: 'module', shortCircuit: true, source: "export {meshFor} from './registry.ts';" } : next(url, context); } });
+  const { WorldEntityLayer } = await import('../WorldEntityLayer.ts').finally(() => hook.deregister());
+  const layer = new WorldEntityLayer((p) => p), model = new WorldModel({ constants: { ground: 'land' }, seed: 'held' });
+  model.library = coreLibrary(); (layer as unknown as { model: WorldModel }).model = model;
+  try {
+    for (const [kind, contacts] of [['eden:oil_lantern', false], ['eden:hammer', false], ['eden:crate', false], ['eden:cup', true]] as const) {
+      const thing = inHand(kind), { release } = page(thing);
+      try {
+        const { object, bounds, dispose, contacts: touched, ...hold } = layer.heldPicture(thing as never)!, points = Object.values(heldKindOf(thing as never)!.points);
+        assert.deepEqual(hold, holdOf(points.filter((p) => p.role === 'grip').map((p) => p.at), bounds), `${kind}: in the hand by its grips and its size alone`);
+        assert.equal(!!touched?.rim, contacts, kind); dispose();
+      } finally { release(); }
+    }
+  } finally { layer.dispose(); }
 });
 
 test('a thing whose kind has no entry is held by the grip of the one it borrows (field 27), and its long name spoils nothing', () => {

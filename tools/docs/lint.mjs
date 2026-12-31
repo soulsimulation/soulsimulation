@@ -121,7 +121,7 @@ export function lintPage(text, { pages = new Set(OUTLINE) } = {}) {
   // bare URLs anywhere (code included): our hosts only
   for (const [raw] of fm.body.matchAll(/https?:\/\/[^\s)<>`"']+/g)) { const u = raw.replace(/[.,;:!?]+$/, ''); let h; try { h = new URL(u).hostname; } catch { continue; } if (!HOSTS.includes(h)) bad('link.host', `${u}: only ${HOSTS.join(', ')} may appear`); }
   if (/\bSim\b/.test(prose)) bad('name.retired', '"Sim" is retired: the product is Souls');
-  if (/\bEden worlds?\b|\bin Eden\b(?! \d)/.test(prose)) bad('name.eden', 'Eden is one world, never the product');
+  if (/\bEden worlds?\b|\bEden 2026\b/.test(prose)) bad('name.eden', 'Eden is one world, called just Eden, never the product');
   if (/—/.test(prose.replace(/^#.*$/gm, ''))) bad('style.em-dash', 'no em-dashes in body text (WRITING.md)');
   if (/(?:^|\s)#\d{2,5}\b/.test(prose)) bad('text.issue-number', 'no issue numbers in page text');
   for (const [re, code] of PRIVATE) { const m = re.exec(text.replaceAll(CONTACT_EMAIL, '')); if (m) bad(code, `"${m[0].trim()}" must not appear in a public page`); }

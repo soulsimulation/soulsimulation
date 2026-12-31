@@ -1,9 +1,9 @@
 {
  "format": "souls-effect-cases/1",
- "about": "eden:cable_car (eden-cable-car@1, 1 placed, scenery today): two cabins of six between the valley and the mountain station.",
+ "about": "eden:cable_car (eden-cable-car@1, 1 placed): two cabins of six between the valley and the mountain station; others get on while some ride (#12107).",
  "cases": [
   {
-   "name": "cable_car_board_then_set_off_then_nobody_gets_on",
+   "name": "cable_car_board_then_set_off_then_another_gets_on",
    "state": {
     "actor": "b1",
     "now_us": 0,
@@ -12,7 +12,8 @@
       "loose": [
        "b1",
        "t1",
-       "b2"
+       "b2",
+       "b3"
       ]
      },
      "t1": {
@@ -34,6 +35,13 @@
       ]
      },
      "b2": {
+      "kind": "eden:humanoid",
+      "hands": {
+       "left": null,
+       "right": null
+      }
+     },
+     "b3": {
       "kind": "eden:humanoid",
       "hands": {
        "left": null,
@@ -140,10 +148,28 @@
      },
      "receipt": "rcable_car_bo2",
      "expect": {
-      "verdict": "no",
-      "reason": "field_differs",
-      "need": 0
-     }
+      "verdict": "yes",
+      "changes": [
+       {
+        "change": "reparent",
+        "node": "b3",
+        "to": {
+         "node": "t1",
+         "slot": "yellow_cabin"
+        }
+       }
+      ],
+      "events": [
+       {
+        "event": "eden:boarded",
+        "node": "t1",
+        "changes": [
+         0
+        ]
+       }
+      ]
+     },
+     "actor": "b3"
     }
    ],
    "after": {
@@ -154,7 +180,8 @@
      },
      "slots": {
       "yellow_cabin": [
-       "b2"
+       "b2",
+       "b3"
       ],
       "red_cabin": [
        "b1"

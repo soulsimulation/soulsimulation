@@ -6,7 +6,8 @@
     "oil": { "n": 28, "type": "int", "unit": "count", "default": 3, "min": 0, "max": 3, "audience": { "rule": "everyone" } }
   },
   "points": {
-    "stand": { "role": "stand", "at_mm": [0, 0, 800], "yaw_mdeg": 180000 }
+    "stand": { "role": "stand", "at_mm": [0, 0, 800], "yaw_mdeg": 180000 },
+    "tray": { "role": "contact", "at_mm": [-180, 992, 80] }
   },
   "slots": {
     "out": { "admits": "thing", "kinds": ["eden:oil_lantern"], "most": 1, "at_mm": [-180, 992, 80], "fits_mm": [280, 400, 300] }
@@ -26,7 +27,8 @@
       ],
       "steps": [
         { "step": "walk_to", "point": "stand" },
-        { "step": "wait", "us": 10000000 }
+        { "step": "move", "move": "craft", "at": "tray", "for_s": 9 },
+        { "step": "wait", "us": 400000 }
       ],
       "effects": [
         { "change": "transfer", "field": "oil", "from": "this", "into": { "arg": "lantern" }, "amount": 1, "event": "refilled" }
