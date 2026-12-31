@@ -2,7 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import { FloaterView } from '../../../mars/viewer/app/engine-view/floaters.ts';
+import { FloaterView } from '../src/people/floaters.ts';
 import { WorldSoulAvatars, soulAvatars } from '../src/SoulAvatars.ts';
 
 const R = 0.35, BODY = { family: 'floater', model: 'verdelis', radius: R } as const;

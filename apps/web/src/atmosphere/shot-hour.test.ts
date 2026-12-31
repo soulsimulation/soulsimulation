@@ -104,7 +104,7 @@ test('a world calendar dates the sky (Eden 2026: early June) and leaves the hour
   assert.equal(calendarClock(at, null), at);
   assert.equal(calendarClock(at, { time: { calendar: '13-01' } }), at);
   assert.equal(calendarClock(null, june), null);
-  const { solarPosition } = await import('../../../../mars/viewer/engine/env/sun.ts');
+  const { solarPosition } = await import('../light/env/sun.ts');
   assert.ok(solarPosition(calendarClock('2026-10-03T19:00:00', june)!).elevationDeg > solarPosition('2026-10-03T19:00:00').elevationDeg + 8, 'the June sun stands higher at 19:00');
 });
 

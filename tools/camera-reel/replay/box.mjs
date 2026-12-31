@@ -20,8 +20,8 @@ const { createDialogueStore, ingestDialogue } = await import('../../../apps/web/
 const { earshotOf, hearersOf, speechOf } = await import('../../../apps/web/src/v2-engine/take-speech.ts');
 const { recordedCarriers, carrierPoses } = await import('../../../apps/web/src/ride-carriers.ts');
 const { soulIdOf } = await import('../../../apps/web/src/v2-engine/bridge.ts');
-const { sampleTake } = await import('../../../mars/viewer/engine/take/replay.ts');
-const { groundPoses } = await import('../../../mars/viewer/app/engine-view/recorded-body.ts');
+const { sampleTake } = await import('../../../apps/web/src/replay/take/replay.ts');
+const { groundPoses } = await import('../../../apps/web/src/replay/recorded-body.ts');
 await import('../../../apps/web/src/camera/broadcast-events.ts'); // (the page loads it when first asked: here it is there at once)
 
 export const TICK_US = 50_000, AHEAD_S = 1.1, SPOKEN_RATE = 15;

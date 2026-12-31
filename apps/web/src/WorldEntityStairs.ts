@@ -1,10 +1,10 @@
 // Bounded cosmetic contact registry for known, actually loaded mesh representations.
 import * as THREE from 'three';
 import type {WorldModel,Entity,StoredDef} from '@souls/world-compiler';
-import {sha256} from '../../../mars/viewer/engine/core/hash.ts';
-import {meshStairFlight,stairGeometryDigest,type MeshStairProfile,type Triangle} from '../../../mars/viewer/app/engine-view/stair-mesh-profile.ts';
-import {StairObservation,type SupplementalStair} from '../../../mars/viewer/app/engine-view/stair-frame.ts';
-import manifest from '../../../mars/viewer/app/engine-view/stair-mesh-profiles.json' with {type:'json'};
+import {sha256} from '../../../packages/protocol/src/hash.ts';
+import {meshStairFlight,stairGeometryDigest,type MeshStairProfile,type Triangle} from './ground/stair-mesh-profile.ts';
+import {StairObservation,type SupplementalStair} from './people/stair-frame.ts';
+import manifest from './ground/stair-mesh-profiles.json' with {type:'json'};
 const profiles=manifest.profiles as MeshStairProfile[];
 type DrawnStair={obj:THREE.Object3D;settled?:boolean;removing?:boolean};
 type Candidate={entity:Entity;def:StoredDef;pose:ReturnType<WorldModel['worldPose']>;nativeDef:string;profiles:MeshStairProfile[];lineage:Set<string>;definitions:Set<string>};

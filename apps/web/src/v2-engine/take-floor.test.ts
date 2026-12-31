@@ -6,11 +6,11 @@ import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-import { CHARACTER_WIRE } from '../../../../mars/viewer/app/engine-view/character-wire.ts';
-import type { HumanViews } from '../../../../mars/viewer/app/engine-view/humans.ts';
-import { templateFromGltf } from '../../../../mars/viewer/app/engine-view/people.ts';
-import { TakePeople } from '../../../../mars/viewer/app/engine-view/take-replay.ts';
-import type { Take } from '../../../../mars/viewer/engine/take/types.ts';
+import { CHARACTER_WIRE } from '../people/character-wire.ts';
+import type { HumanViews } from '../people/humans.ts';
+import { templateFromGltf } from '../people/people.ts';
+import { TakePeople } from '../replay/take-replay.ts';
+import type { Take } from '../replay/take/types.ts';
 // @ts-expect-error the look gate is plain JS.
 import { shapeInMetres } from '../../../../tools/entry/look.mjs';
 import { buildKit, parseKitArgs } from '../gen-mesh/kit.mesh.ts';

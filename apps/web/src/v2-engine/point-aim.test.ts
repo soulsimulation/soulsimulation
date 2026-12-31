@@ -7,12 +7,12 @@ import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
 import {V2Bridge,soulIdOf} from './bridge.ts';
 import {entityWithLook,defaultLookOf,seededLookOf,seededLooksReady} from './take-bodies.ts';
 await seededLooksReady();
-import {sampleTake} from '../../../../mars/viewer/engine/take/replay.ts';
-import type {Take} from '../../../../mars/viewer/engine/take/types.ts';
-import {TakePeople} from '../../../../mars/viewer/app/engine-view/take-replay.ts';
-import {HumanViews,setHumanGround,type SampledHuman} from '../../../../mars/viewer/app/engine-view/humans.ts';
-import {templateFromGltf,type Template} from '../../../../mars/viewer/app/engine-view/people.ts';
-import {CHARACTER_WIRE} from '../../../../mars/viewer/app/engine-view/character-wire.ts';
+import {sampleTake} from '../replay/take/replay.ts';
+import type {Take} from '../replay/take/types.ts';
+import {TakePeople} from '../replay/take-replay.ts';
+import {HumanViews,setHumanGround,type SampledHuman} from '../people/humans.ts';
+import {templateFromGltf,type Template} from '../people/people.ts';
+import {CHARACTER_WIRE} from '../people/character-wire.ts';
 
 const Q=2**30,T0=1_000_000_000_000,E=entityWithLook('v2_b_7',defaultLookOf('b.7'));
 function projection({posture='stand',limbs=['souls:hand-left','souls:eyes'],target:stringTarget='question.a' as string|null,retarget=false,cut=false,futureTarget=false,targetAt=[3_000_000,0,3_000_000]}={}) {

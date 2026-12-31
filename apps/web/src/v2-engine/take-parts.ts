@@ -6,7 +6,7 @@ import type {NodeRec,PartRec,SnapshotRec} from './source/source.ts';
 import { earlyIn } from './source/early-rows.ts';
 import { layerDraws, OLD_ENTITY } from './layer-draws.ts';
 import { HandLine, quickTransfers } from './hand-line.ts';
-import { plateAt, type Plate } from '../../../../mars/viewer/app/engine-view/plate-thing.ts';
+import { plateAt, type Plate } from '../things/plate-thing.ts';
 
 /** A node record, the fields read here (the reader's NodeRec). */
 export type PartNode = { id: string; kind: string; parent: string | null; slot?: number | null; pos?: [number, number, number];

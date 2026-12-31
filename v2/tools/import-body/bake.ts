@@ -7,10 +7,10 @@
 import * as THREE from '../../../mars/viewer/node_modules/three/build/three.module.js';
 import { GLTFLoader, type GLTF } from '../../../mars/viewer/node_modules/three/examples/jsm/loaders/GLTFLoader.js';
 import { DRACOLoader } from '../../../mars/viewer/node_modules/three/examples/jsm/loaders/DRACOLoader.js';
-import { buildCreature } from '../../../mars/viewer/app/engine-view/creatures.ts';
-import { CREATURES, type CreatureId } from '../../../mars/viewer/engine/bodies/creatures.ts';
-import type { BodyMotion } from '../../../mars/viewer/engine/bodies/motion.ts';
-import { floaterPose } from '../../../mars/viewer/engine/bodies/pose.ts';
+import { buildCreature } from '../../../apps/web/src/people/creatures.ts';
+import { CREATURES, type CreatureId } from '../../../apps/web/src/people/bodies/creatures.ts';
+import type { BodyMotion } from '../../../packages/protocol/src/body-motion.ts';
+import { floaterPose } from '../../../apps/web/src/people/bodies/pose.ts';
 import { cluster, type LodMesh } from './lod.ts';
 
 export const BAKE_FPS = 30;

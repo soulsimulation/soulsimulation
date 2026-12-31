@@ -5,8 +5,8 @@
  *  camera is the pose at the seconds since, holding the last pose after the end. Outside either nothing changes.
  *  The camera only reads: the people come from the stream or the recording the viewer already plays. Loaded only when
  *  asked for. */
-import { sampleTrack, type CameraTrackData } from '../../../mars/viewer/engine/camera/track.ts';
-import type { CameraPose } from '../../../mars/viewer/engine/camera/shots.ts';
+import { sampleTrack, type CameraTrackData } from '../../../packages/camera/src/track.ts';
+import type { CameraPose } from '../../../packages/camera/src/shots.ts';
 
 /** #6515: a camera the page films with itself, named in place of a track: its own Follow on a body (the planner, in the
  *  past too), one fixed wide pose from its own framing of a thing or a point (v2-engine/capture.ts `aimAt`), or

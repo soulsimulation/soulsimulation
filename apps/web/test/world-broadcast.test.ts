@@ -1,8 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { WorldBroadcast, followWeight, STAGE_WAIT } from '../src/WorldBroadcast.ts';
-import type { Entity } from '../../../mars/viewer/engine/world/types.ts';
-import type { SampledEntity } from '../../../mars/viewer/engine/take/replay.ts';
+import type { Entity } from '../src/things/catalog/types.ts';
+import type { SampledEntity } from '../src/replay/take/replay.ts';
 import { fakeStage, loaded } from './broadcast-stage-fake.ts';
 import { MIN_CUT } from '../src/WorldDirector.ts';
 

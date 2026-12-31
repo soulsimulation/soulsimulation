@@ -120,7 +120,7 @@ test('the existing page body option forwards one catalogue to native seed and la
 });
 test('body receipt evaluates the selected clean product normal consumer, not an ambient fallback', t => {
   const f=fixture(t);
-  for(const file of ['v2/tools/import-body/body-assets.ts','mars/viewer/engine/bodies/models.ts','mars/viewer/engine/bodies/creatures.ts'])f.write(file,readFileSync(fileURLToPath(new URL('../../'+file,import.meta.url))));
+  for(const file of ['v2/tools/import-body/body-assets.ts','apps/web/src/people/bodies/models.ts','apps/web/src/people/bodies/creatures.ts'])f.write(file,readFileSync(fileURLToPath(new URL('../../'+file,import.meta.url))));
   execFileSync('git',['-C',f.root,'add','.']);execFileSync('git',['-C',f.root,'-c','user.name=Fixture','-c','user.email=fixture@example.com','commit','-qm','consumer']);
   mkdirSync(join(f.root,'.local/body-package'));
   assert.throws(()=>nativePageBodyPackage(f.root,'.local/body-package'),/ENOENT/,'selected real consumer refuses a missing manifest');

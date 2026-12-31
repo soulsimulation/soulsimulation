@@ -31,7 +31,7 @@ import { stands } from '../../apps/web/src/v2-engine/still-time.ts';
 import { DT, TICK_US } from '../../apps/web/src/v2-engine/takes.ts';
 import { bodiesTick } from '../../apps/web/src/v2-engine/picture-hands.ts';
 import { CarriedParts } from '../../apps/web/src/v2-engine/take-parts.ts';
-import { sampleTake } from '../../mars/viewer/engine/take/replay.ts';
+import { sampleTake } from '../../apps/web/src/replay/take/replay.ts';
 import { askedDirectly, PERIOD, recorded, TRACES } from './traces.mjs';
 
 /** The page's timer: use-v2-souls.ts's setInterval, ms. */

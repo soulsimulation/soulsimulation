@@ -11,7 +11,7 @@ import { fileURLToPath } from 'node:url';
 
 /** Each kind's leg count and its files: launcher, the files directly in `dirs` (like the shell glob
  * `<dir>/*.test.mjs`); web (#8363), what tools/test-harness/web-suite.sh runs: the unit test files git lists under
- * apps/web/src and apps/web/test, and the `cpu` check scripts of tools/test-harness/web-checks.json. */
+ * apps/web/src and apps/web/test (all but RENDERER's), and the `cpu` check scripts of tools/test-harness/web-checks.json. */
 export const TEST_LEGS = {
   launcher: { legs: 3, dirs: ['tools/world-launcher', 'tools/world-launcher/deploy', 'tools/world-launcher/deploy/caddy'], base: 'tools/world-launcher/' },
   web: { legs: 4, base: 'apps/web/' },
@@ -19,9 +19,11 @@ export const TEST_LEGS = {
 
 /** web-suite.sh's unit test files (its `git ls-files ... | grep -E` listing) and its CPU checks, as repo paths. */
 export const WEB_UNIT = /\.test\.(ts|tsx|mjs|js)$/;
+/** The page's people, things and replay: their tests are the mars-engine job's (tool-tests.mjs rendererTests), not the web legs'. */
+export const RENDERER = /^apps\/web\/src\/(?:people|things|replay)\//;
 export function webTestFiles(root = '.') {
   const listed = execFileSync('git', ['ls-files', 'apps/web/src', 'apps/web/test'], { cwd: root, encoding: 'utf8', maxBuffer: 64 << 20 });
-  const unit = listed.split('\n').filter(f => WEB_UNIT.test(f));
+  const unit = listed.split('\n').filter(f => WEB_UNIT.test(f) && !RENDERER.test(f));
   const cpu = JSON.parse(readFileSync(join(root, 'tools/test-harness/web-checks.json'), 'utf8')).cpu.map(f => `apps/web/test/${f}`);
   return [...unit, ...cpu];
 }

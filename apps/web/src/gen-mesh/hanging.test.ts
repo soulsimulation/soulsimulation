@@ -4,7 +4,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { registerHooks } from 'node:module';
-import { hangers } from '../../../../mars/viewer/app/engine-view/hanging.ts';
+import { hangers } from '../people/hanging.ts';
 import { hangRoles } from './hanging.ts';
 
 type Drawn = { frozen?: THREE.Object3D[]; noFreeze?: boolean };

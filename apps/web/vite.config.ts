@@ -4,7 +4,7 @@ import { entryPrefetchScript } from './src/snapshot-prefetch.ts';
 import { worldListPrefetchScript } from './src/world-list-prefetch.ts';
 import { rewritePhasedHtml } from './src/phased-entry.ts';
 import { bodySlotsOf, propOf } from './src/v2-engine/take-bodies.ts';
-import { waysDown } from '../../mars/viewer/app/engine-view/foot-points.ts';
+import { waysDown } from './src/people/foot-points.ts';
 import { kindCard, type KindCard } from './src/v2-engine/kind-card.ts';
 import { planPlaces, type PlanPlaces } from './src/v2-engine/plan-entry.ts';
 import { writtenFields } from './src/v2-engine/written-fields.ts';

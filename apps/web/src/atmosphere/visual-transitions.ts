@@ -1,5 +1,5 @@
 // Eden presentation only: no environment clock, native illumination or needs changes.
-import {parseLocalDateTime,sunTimes} from '../../../../mars/viewer/engine/env/sun.ts';
+import {parseLocalDateTime,sunTimes} from '../light/env/sun.ts';
 import {equatorSun,sunSite} from '../sun-site.ts';
 const clamp=(x:number)=>Math.max(0,Math.min(1,x));
 const smooth=(x:number)=>{const t=clamp(x);return t*t*(3-2*t);};

@@ -11,14 +11,14 @@ import {authorGhost} from '../ghost/author.mjs';
 
 const root=new URL('../../../',import.meta.url),ghost=authorGhost();
 const FILES={'validate.mjs':'tools/body-authoring/validate.mjs','rig.ts':'tools/body-authoring/admit/rig.ts','upload-validation.ts':'tools/body-authoring/admit/validate.ts',
- 'action-profile.ts':'mars/viewer/engine/bodies/action-profile.ts','motion.ts':'mars/viewer/engine/bodies/motion.ts'};
+ 'action-profile.ts':'packages/protocol/src/action-profile.ts','motion.ts':'packages/protocol/src/body-motion.ts'};
 const NO_HANDS='This profile has no hands, seat, swim or ride adaptations.';
 /** A folder with the kit and one body; `run` is `node validate.mjs …` in it. */
 function kit(t,manifest=ghost.manifest,bytes=ghost.bytes){
  const dir=mkdtempSync(join(tmpdir(),'body-kit-'));t.after(()=>rmSync(dir,{recursive:true,force:true}));
  for(const [to,from]of Object.entries(FILES))cpSync(new URL(from,root),join(dir,to));
  writeFileSync(join(dir,'admission.ts'),readFileSync(new URL('tools/body-authoring/admit/admission.ts',root),'utf8')
-  .replace('../../../mars/viewer/engine/bodies/motion.ts','./motion.ts').replace('../../../mars/viewer/engine/bodies/action-profile.ts','./action-profile.ts'));
+  .replace('../../../packages/protocol/src/body-motion.ts','./motion.ts').replace('../../../packages/protocol/src/action-profile.ts','./action-profile.ts'));
  writeFileSync(join(dir,'contract.json'),JSON.stringify({types:['humanoid','ceramic','floater'],profiles:{rigid:{otherPhysical:{supported:false,reason:NO_HANDS}}}}));
  writeFileSync(join(dir,'body.glb'),bytes);writeFileSync(join(dir,'manifest.json'),JSON.stringify(manifest));
  const run=(...args)=>spawnSync(process.execPath,args,{cwd:dir,encoding:'utf8'});

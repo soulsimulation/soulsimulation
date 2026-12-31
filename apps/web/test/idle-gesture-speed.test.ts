@@ -6,9 +6,9 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
-import {HumanViews} from '../../../mars/viewer/app/engine-view/humans.ts';
-import {templateFromGltf} from '../../../mars/viewer/app/engine-view/people.ts';
-import {hashId} from '../../../mars/viewer/app/engine-view/people-light.ts';
+import {HumanViews} from '../src/people/humans.ts';
+import {templateFromGltf} from '../src/people/people.ts';
+import {hashId} from '../src/people/people-light.ts';
 
 async function template(name:string,height:number){
  const source=readFileSync(new URL(`../../../mars/viewer/public/modular/environment/animated-${name}.glb`,import.meta.url));

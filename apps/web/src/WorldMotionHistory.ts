@@ -1,4 +1,4 @@
-import type { Take } from '../../../mars/viewer/engine/take/types.ts';
+import type { Take } from './replay/take/types.ts';
 type Chunk = {
     fromTick: number;
     toTick: number;

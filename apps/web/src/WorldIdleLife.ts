@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import {turn as turnBone,UP} from '../../../mars/viewer/app/engine-view/rig.ts';
+import {turn as turnBone,UP} from './people/rig.ts';
 /** Idle life for Souls: render-time additive bone motion so bodies never look
  * frozen. Breathing (torso pitch), slow weight shifts (hips roll), heads that
  * turn toward the nearest Soul nearby, and nods/torso sway while speaking.

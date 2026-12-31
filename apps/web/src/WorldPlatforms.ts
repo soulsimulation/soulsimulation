@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import {platformFloorOffset,type PlatformFloor} from '../../../mars/viewer/lib/platform-floor.ts';
+import {platformFloorOffset,type PlatformFloor} from './ground/platform-floor.ts';
 /** Plain support for captured declared floors when the authored live scenery is absent. */
 export class WorldPlatforms{
  readonly group=new THREE.Group();private key='';

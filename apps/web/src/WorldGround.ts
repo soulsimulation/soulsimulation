@@ -1,4 +1,4 @@
-import type { SpatialScene } from '../../../mars/viewer/engine/spatial/types.ts';
+import type { SpatialScene } from '../../../packages/protocol/src/spatial.ts';
 /** The Mars camp (the original eden-camp ground and its expansions) is the only scene WorldMarsDesert.ts dresses. */
 export const isMarsCamp = (scene: SpatialScene | null): scene is SpatialScene => !!scene?.surfaces.some((s) => s.id === 'camp-ground' && s.level === 0);
 

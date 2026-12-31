@@ -1,8 +1,8 @@
 // Applicability of this authored scenery, not physical validation or a wire codec.
 import { hashOf, type CommonsSceneMetadataV1 } from '@souls/engine-contract';
-import type { SpatialScene } from '../../../mars/viewer/engine/spatial/types.ts';
-import type { SampledEntity } from '../../../mars/viewer/engine/take/replay.ts';
-import { commonsPrefabPlacements } from '../../../mars/viewer/app/engine-view/content/environment/commons.ts';
+import type { SpatialScene } from '../../../packages/protocol/src/spatial.ts';
+import type { SampledEntity } from './replay/take/replay.ts';
+import { commonsPrefabPlacements } from './old-worlds/content/environment/commons.ts';
 const SOURCE='9b6db72fc2dcf45a762d7ce8e4db0b71d0418ea8';
 // Complete geometry of Core's reviewed3be capture, excluding the metadata/clock.
 const CONNECTED_SPATIAL='fb9116a3d8f05b27d4f5358625859176a33f7543d8087bb7b27b209ef6f5a7ba';

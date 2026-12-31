@@ -1,8 +1,8 @@
 // #4153: the bridge turns what the v2 reader's worker posts into the page's takes and Souls (bridge.ts).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { sampleTake } from '../../../../mars/viewer/engine/take/replay.ts';
-import type { Take } from '../../../../mars/viewer/engine/take/types.ts';
+import { sampleTake } from '../replay/take/replay.ts';
+import type { Take } from '../replay/take/types.ts';
 import { BEHIND_US, CHUNK, LATE_PART_MS, PLAY_DELAY, V2Bridge, soulIdOf } from './bridge.ts';
 import { doingOf } from './doing.ts';
 import { handOver, type HandedTo } from './hand-over.ts';
@@ -12,8 +12,8 @@ import { defaultLookOf, entityWithLook, seededLookOf, seededLooksReady } from '.
 await seededLooksReady();
 import { setCarryHeading } from './carry-heading.ts';
 import { Group, Quaternion, Vector3 } from 'three';
-import { groundPoses } from '../../../../mars/viewer/app/engine-view/recorded-body.ts';
-import { FloaterView } from '../../../../mars/viewer/app/engine-view/floaters.ts';
+import { groundPoses } from '../replay/recorded-body.ts';
+import { FloaterView } from '../people/floaters.ts';
 import { readFileSync } from 'node:fs';
 import { play } from '../../../../tools/smooth/holds.mjs';
 
@@ -738,7 +738,7 @@ test('a body the world has as a thing is marked as nobody\'s; a Soul\'s never is
 });
 
 test('a default body takes its hands from the world node\'s default family; with none published it draws as before', async () => {
-  const { nativeHandsOf } = await import('../../../../mars/viewer/app/engine-view/held-projection.ts');
+  const { nativeHandsOf } = await import('../people/held-projection.ts');
   const family = { kind: 'souls:body@1', resources: [{ name: 'souls:leg-left', class: 1 }, { name: 'souls:hand-left', class: 2, slot: 1 }, { name: 'souls:hand-right', class: 2, slot: 2 }] };
   const recordOf = (published: object | null, extra: object = {}) => {
     const b = new V2Bridge({ rulesVersion: 'test/1' });

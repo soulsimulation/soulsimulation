@@ -6,10 +6,10 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-import { palm } from '../../../mars/viewer/app/engine-view/rig.ts';
-import { TakePeople } from '../../../mars/viewer/app/engine-view/take-replay.ts';
-import { sampleTake } from '../../../mars/viewer/engine/take/replay.ts';
-import type { Take } from '../../../mars/viewer/engine/take/types.ts';
+import { palm } from '../src/people/rig.ts';
+import { TakePeople } from '../src/replay/take-replay.ts';
+import { sampleTake } from '../src/replay/take/replay.ts';
+import type { Take } from '../src/replay/take/types.ts';
 // @ts-expect-error the look gate is plain JS.
 import { shapeInMetres } from '../../../tools/entry/look.mjs';
 import { WorldEntityLayer } from '../src/WorldEntityLayer.ts';

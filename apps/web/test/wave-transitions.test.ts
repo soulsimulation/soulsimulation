@@ -2,10 +2,10 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
-import {HumanViews,type SampledHuman} from '../../../mars/viewer/app/engine-view/humans.ts';
-import {templateFromGltf,type Template} from '../../../mars/viewer/app/engine-view/people.ts';
+import {HumanViews,type SampledHuman} from '../src/people/humans.ts';
+import {templateFromGltf,type Template} from '../src/people/people.ts';
 import {HumanoidKit} from '../src/humanoid/compose.ts';
-import {CHARACTER_WIRE} from '../../../mars/viewer/app/engine-view/character-wire.ts';
+import {CHARACTER_WIRE} from '../src/people/character-wire.ts';
 const DT=.05,ID='wave_boundary';
 /** #11159: an arm goes up, and comes down, along a smoothstep of half a second. How far up it is at `t`, 0 to 1, by the times of the waves alone. */
 const smooth=(x:number)=>{const k=Math.max(0,Math.min(1,x));return k*k*(3-2*k);};
@@ -44,9 +44,9 @@ for(const rig of (process.env.WAVE_RIGS??'casual,punk,woman,kit-masc,kit-fem,kit
  assert.equal(rows.find(r=>Math.abs(r.t-start)<1e-8)!.weight,0,'wave begins at zero attained weight');
 });
 
-import {TakePeople} from '../../../mars/viewer/app/engine-view/take-replay.ts';
-import {PersonRecording} from '../../../mars/viewer/app/engine-view/test-recording.ts';
-import type {Take} from '../../../mars/viewer/engine/take/types.ts';
+import {TakePeople} from '../src/replay/take-replay.ts';
+import {PersonRecording} from '../src/replay/test-recording.ts';
+import type {Take} from '../src/replay/take/types.ts';
 /** A wave set before step `from` and taken away before step `to` is in the recording a tick later. */
 const drawnWave=(from:number,to:number):[number,number]=>[(from+1)*DT,(to+1)*DT];
 function recordedWave(duration:number){

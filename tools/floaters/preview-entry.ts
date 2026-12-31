@@ -9,9 +9,9 @@ import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-import { FloaterView, KinScenery } from '../../mars/viewer/app/engine-view/floaters.ts';
-import { FLOATER_MODELS } from '../../mars/viewer/engine/bodies/models.ts';
-import type { SampledEntity } from '../../mars/viewer/engine/take/replay.ts';
+import { FloaterView, KinScenery } from '../../apps/web/src/people/floaters.ts';
+import { FLOATER_MODELS } from '../../apps/web/src/people/bodies/models.ts';
+import type { SampledEntity } from '../../apps/web/src/replay/take/replay.ts';
 
 const q = new URLSearchParams(location.search);
 const mode = q.get('mode') ?? 'lineup';

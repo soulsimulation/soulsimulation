@@ -9,7 +9,7 @@
 // arrive (pile pads, build-site stakes), under 45k triangles,
 // only the container and totes cast shadows. Nothing is loaded from the network.
 import * as THREE from 'three';
-import type { SpatialScene } from '../../../mars/viewer/engine/spatial/types.ts';
+import type { SpatialScene } from '../../../packages/protocol/src/spatial.ts';
 
 export { isMarsCamp } from './WorldGround.ts';
 

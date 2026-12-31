@@ -4,9 +4,9 @@ import { V2Bridge, entityOf } from './bridge.ts';
 import { defaultLookOf, entityWithLook, heldEntriesAt } from './take-bodies.ts';
 import { setKindFields } from './world-state.ts';
 import { chunkOf, TICK_US } from './takes.ts';
-import { sampleTake } from '../../../../mars/viewer/engine/take/replay.ts';
-import type { Take } from '../../../../mars/viewer/engine/take/types.ts';
-import { recordedHeldSet } from '../../../../mars/viewer/app/engine-view/held-entry.ts';
+import { sampleTake } from '../replay/take/replay.ts';
+import type { Take } from '../replay/take/types.ts';
+import { recordedHeldSet } from '../people/held-entry.ts';
 
 const Q = 2 ** 30, T0 = 10_000_000;
 const node = <T extends object = object>(id: string, kind: string, parent: string | null, extra: T = {} as T) => ({ id, kind, parent, slot: null as number | null,

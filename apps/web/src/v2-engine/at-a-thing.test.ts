@@ -2,9 +2,9 @@
 // reads one until that act ends and has empty hands again, and everything that is done with a thing in the hand stays as it was.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { sampleTake } from '../../../../mars/viewer/engine/take/replay.ts';
-import { propFor } from '../../../../mars/viewer/app/engine-view/activity-poses.ts';
-import type { Take } from '../../../../mars/viewer/engine/take/types.ts';
+import { sampleTake } from '../replay/take/replay.ts';
+import { propFor } from '../people/activity-poses.ts';
+import type { Take } from '../replay/take/types.ts';
 import { V2Bridge, entityOf } from './bridge.ts';
 import { entrySays, pointsIn, setKindEntries } from './kind-entries.ts';
 import { TICK_US } from './takes.ts';

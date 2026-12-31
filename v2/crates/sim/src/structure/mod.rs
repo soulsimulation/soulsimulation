@@ -1,7 +1,7 @@
 //! Joined parts hold each other up (Engine v2 B18, #3339): every change to an assembly leaves each of its parts standing,
 //! held or joined, and a change that would leave one hanging is refused by name before anything moves.
 //!
-//! - **The rule** (End goal E201, design E101.2 in #5415; carried over from `mars/viewer/engine/construction/rules.ts`
+//! - **The rule** (End goal E201, design E101.2 in #5415; carried over from `apps/web/src/things/construction/rules.ts`
 //!   `groupStability`, `isSupported`; `invariants.ts` `uprightsSupported`). A part of an assembly is held up when it is
 //!   held by at least its kind's hold crew. A standing part (a kind other parts join to: a frame, a bent, a post) is
 //!   held up too when it is braced: every brace its kind names is joined at `brace_levels` or more different heights.

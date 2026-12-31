@@ -22,7 +22,7 @@ function files(root, regular = false) {
   return found;
 }
 // Exactly the synchronous normal consumer and its two runtime data imports; type imports execute nothing.
-const BODY_CONSUMER=['v2/tools/import-body/body-assets.ts','mars/viewer/engine/bodies/models.ts','mars/viewer/engine/bodies/creatures.ts'];
+const BODY_CONSUMER=['v2/tools/import-body/body-assets.ts','apps/web/src/people/bodies/models.ts','apps/web/src/people/bodies/creatures.ts'];
 const loadedConsumers=new Map();
 export function nativePageBodyPackage(root,path,expected) {
   const directory=inside(root,path),consumer={};

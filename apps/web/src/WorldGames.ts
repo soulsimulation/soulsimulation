@@ -1,8 +1,8 @@
 import * as THREE from 'three';
-import { STROKE_CONTACT } from '../../../mars/viewer/app/engine-view/stroke-contact.ts';
+import { STROKE_CONTACT } from './people/stroke-contact.ts';
 import { DT } from './v2-engine/tick.ts';
-import {recordedGameObjects,recordedJuggles} from '../../../mars/viewer/app/engine-view/recorded-games.ts';
-import type {SampledEntity} from '../../../mars/viewer/engine/take/replay.ts';
+import {recordedGameObjects,recordedJuggles} from './things/recorded-games.ts';
+import type {SampledEntity} from './replay/take/replay.ts';
 type Strike = {host:string; count:number; ready:boolean; contact:number|null; arriving:number|null};
 const impact=(p:SampledEntity) => {
  const [f,h,r]=STROKE_CONTACT, c=Math.cos(p.yaw), s=Math.sin(p.yaw);

@@ -2,8 +2,8 @@
 import test from 'node:test'; import assert from 'node:assert/strict'; import { readFileSync } from 'node:fs'; import * as THREE from 'three';
 import { applyLook, looksNow, setLooksClock } from './vocab-look.ts';
 import { placeThrown } from './thrown.ts';
-import { thrownThings } from '../../../../mars/viewer/app/engine-view/thrown-hands.ts';
-import { steeringHands } from '../../../../mars/viewer/app/engine-view/recorded-games.ts';
+import { thrownThings } from '../people/thrown-hands.ts';
+import { steeringHands } from '../things/recorded-games.ts';
 import type { MeshCtx } from './registry.ts';
 
 type P3 = [number, number, number];

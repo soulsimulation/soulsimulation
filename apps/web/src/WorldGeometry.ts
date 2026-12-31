@@ -7,13 +7,13 @@ import {parseBackdropHide,applyBackdropVisibility,type BackdropHide} from './Wor
 // and keep the rewind buffer bounded. Nothing here runs the engine.
 import * as THREE from 'three';
 import {ownedLiveChunk} from './owned-live-chunks.ts';
-import {parsePlatformFloors,type PlatformFloor} from '../../../mars/viewer/lib/platform-floor.ts';
+import {parsePlatformFloors,type PlatformFloor} from './ground/platform-floor.ts';
 import type {WorldShore} from './WorldShore.ts';
 import {groundOutsideTerrain,isMarsCamp,type GroundRectangle} from './WorldGround.ts';
-import type {CapturedShoreView} from '../../../mars/viewer/app/engine-view/content/environment/captured-shore.ts';
+import type {CapturedShoreView} from './old-worlds/content/environment/captured-shore.ts';
 import { commonsSceneMetadataV1Schema, type CommonsSceneMetadataV1 } from '@souls/engine-contract';
-import type { SampledEntity } from '../../../mars/viewer/engine/take/replay.ts';
-import type { ContentView } from '../../../mars/viewer/app/engine-view/content/environment/commons.ts';
+import type { SampledEntity } from './replay/take/replay.ts';
+import type { ContentView } from './old-worlds/content/environment/commons.ts';
 import { recordedTakeSchema, recordedTakeChunkSchema } from '@souls/protocol';
 import type { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import {StaticRootRegistry} from './rendering/StaticRootRegistry.ts';
@@ -21,9 +21,9 @@ import {dequantizeBackdrop} from './WorldBackdropDequantize.ts';
 export {BACKDROP_BLOBS} from './backdrop-prefetch.ts';
 import {BACKDROP_BLOBS,BACKDROP_DETAIL,takeBackdrop} from './backdrop-prefetch.ts';
 import {dropCoarse} from './WorldBackdropTiers.ts';
-import type { Link, Obstacle, SpatialScene } from '../../../mars/viewer/engine/spatial/types.ts';
-import type { KinPlacement } from '../../../mars/viewer/app/engine-view/floaters.ts';
-import type { Take } from '../../../mars/viewer/engine/take/types.ts';
+import type { Link, Obstacle, SpatialScene } from '../../../packages/protocol/src/spatial.ts';
+import type { KinPlacement } from './people/floaters.ts';
+import type { Take } from './replay/take/types.ts';
 import type { MarsDesert } from './WorldMarsDesert.ts';
 
 // ------------------------------------------------------------------ wire shapes

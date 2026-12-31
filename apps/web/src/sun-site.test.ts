@@ -1,7 +1,7 @@
 // #1649: a real-time world is lit by an equator sun on its local clock: daylight around 06:00–18:00 local, all year.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { solarPosition, sunTimes } from '../../../mars/viewer/engine/env/sun.ts';
+import { solarPosition, sunTimes } from './light/env/sun.ts';
 import { realClockOf, setEquatorSun, sunSite } from './sun-site.ts';
 
 const hours = (iso: string | null) => { const t = iso!.slice(11, 16); return Number(t.slice(0, 2)) + Number(t.slice(3, 5)) / 60; };

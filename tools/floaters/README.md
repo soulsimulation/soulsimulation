@@ -10,10 +10,10 @@ code from the **sampled tick** (never wall time), so a replay draws the same hea
 | `worlds/littlemartians/characters/*.glb` | the seven floaters: Verdelis, Kalama, Kweku, Mycos, Ada, Shuijing (the six scanned Little Martians) + Nyx |
 | `worlds/littlemartians/characters/kin/*.glb` | six background ceramic-head kin (scenery, not Souls) |
 | `worlds/littlemartians/characters/manifest.json` | per model: source, process, licence, bytes, sha256, facing, lore, geometry facts |
-| `mars/viewer/engine/bodies/` | `Entity.body` helpers, model table, drawn pose |
-| `mars/viewer/engine/world/types.ts` | one optional field: `Entity.body?: { family: 'humanoid' \| 'floater'; model?; radius?; hoverHeight? }` |
-| `mars/viewer/app/engine-view/floaters.ts` | `FloaterView` (add / update / remove / sync) and `KinScenery` for three.js |
-| `mars/viewer/engine/test/floaters.test.ts` | floater body, drawn pose and model table tests |
+| `apps/web/src/people/bodies/` | `Entity.body` helpers, model table, drawn pose |
+| `apps/web/src/things/catalog/types.ts` | one optional field: `Entity.body?: { family: 'humanoid' \| 'floater'; model?; radius?; hoverHeight? }` |
+| `apps/web/src/people/floaters.ts` | `FloaterView` (add / update / remove / sync) and `KinScenery` for three.js |
+| `apps/web/src/people/floaters.test.ts` | floater body, drawn pose and model table tests |
 | `shots/`, beside this page | renders from `preview.mjs`, used to check facing, scale, hover and bob (generated, not tracked) |
 
 Tools (isolated npm package; `npm install` here, nothing in the workspace):

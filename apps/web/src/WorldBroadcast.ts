@@ -1,11 +1,11 @@
 import * as THREE from 'three';
 import {WorldRenderedVisibility} from './WorldRenderedVisibility.ts';
 import { arrivalOver, cardGone, whenMarked } from './arrival-marks.ts';
-import type { SampledEntity } from '../../../mars/viewer/engine/take/replay.ts';
-import type { Entity } from '../../../mars/viewer/engine/world/types.ts';
-import { floaterBody } from '../../../mars/viewer/engine/bodies/body.ts';
-import type { SpatialScene } from '../../../mars/viewer/engine/spatial/types.ts';
-import type { CameraPose } from '../../../mars/viewer/engine/camera/shots.ts';
+import type { SampledEntity } from './replay/take/replay.ts';
+import type { Entity } from './things/catalog/types.ts';
+import { floaterBody } from './people/bodies/body.ts';
+import type { SpatialScene } from '../../../packages/protocol/src/spatial.ts';
+import type { CameraPose } from '../../../packages/camera/src/shots.ts';
 import type { RideSide } from './scene-hold.ts';
 import type { SceneStay } from './scene-stay.ts';
 import { scenesPiece } from './scenes-load.ts';

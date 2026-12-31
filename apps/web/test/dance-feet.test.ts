@@ -5,8 +5,8 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-import { HumanViews, type SampledHuman } from '../../../mars/viewer/app/engine-view/humans.ts';
-import * as facingHold from '../../../mars/viewer/app/engine-view/facing-hold.ts';
+import { HumanViews, type SampledHuman } from '../src/people/humans.ts';
+import * as facingHold from '../src/people/facing-hold.ts';
 import { HumanoidKit } from '../src/humanoid/compose.ts';
 
 const root = new URL('../../../', import.meta.url), content = (file: string) => JSON.parse(readFileSync(new URL('content/' + file, root), 'utf8'));

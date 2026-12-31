@@ -8,7 +8,7 @@
     "preview": "node preview.mjs",
     "check": "node --test floaters.test.mjs",
     "typecheck": "tsc -p tsconfig.check.json",
-    "test": "cd ../../mars/viewer && node --test engine/test/floaters.test.ts"
+    "test": "cd ../../mars/viewer && node --test ../../apps/web/src/people/floaters.test.ts"
   },
   "dependencies": {
     "@gltf-transform/core": "4.4.1",

@@ -12,7 +12,7 @@ const sockets = [];
 for (const [side, x] of [['l', -W / 2], ['r', W / 2]]) for (let i = 1; i * STEP < H - 0.1; i++) sockets.push(socket(`beam-${side}-${i}`, [x, +(i * STEP).toFixed(3), D / 2], 0, ['beam']));
 
 // PC03 (#682): loose construction materials carrying the native engine materials' handling as data
-// (mars/viewer/engine/world/catalog.ts: beam-9ft, upright-12ft, plywood-4x8), each laid with its long axis on +x.
+// (apps/web/src/things/catalog/catalog.ts: beam-9ft, upright-12ft, plywood-4x8), each laid with its long axis on +x.
 // New revisions only: core-rack-beam@1 stays the one-hand 2.7 m item it always was.
 const FT = 0.3048, IN = 0.0254;
 // size.box is the native material's exact size (the kit's own box rounds and floors thin parts at 5 cm)

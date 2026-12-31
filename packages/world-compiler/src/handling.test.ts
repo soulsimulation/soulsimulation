@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { WorldModel, applyBatch, type DefInput } from './index.ts';
 import { handlingProblem, MAX_KG_PER_CARRIER } from './handling.ts';
-import { MAX_KG_PER_CARRIER as ENGINE_MAX_KG } from '../../../mars/viewer/engine/carry/formation.ts';
+import { MAX_KG_PER_CARRIER as ENGINE_MAX_KG } from '../../../apps/web/src/people/carry/formation.ts';
 import work from './core-kit/work.json' with { type: 'json' };
 import { coreLibrary } from './library.ts';
 

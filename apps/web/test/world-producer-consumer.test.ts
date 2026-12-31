@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { recordedTakeStreamSchema, scenePublicationSchema } from '@souls/protocol';
 import { hashOf } from '@souls/engine-contract';
-import { sampleTake } from '../../../mars/viewer/engine/take/replay.ts';
+import { sampleTake } from '../src/replay/take/replay.ts';
 import { validChunks, chunkAt, parseSceneInfo, WorldGeometry, mergeWindow, MAX_PAST_CHUNKS, recordingTick, oldLandFor } from '../src/WorldGeometry.ts';
 
 // The old server's four-world Core fixtures (apps/server/test/fixtures/w.ts), recorded once as JSON and trimmed (#6404; the

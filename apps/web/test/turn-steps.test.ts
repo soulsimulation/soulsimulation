@@ -5,8 +5,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-import { HumanViews, keysReady, type SampledHuman } from '../../../mars/viewer/app/engine-view/humans.ts';
-import { NO_STEP, stepRound, type TurnSteps } from '../../../mars/viewer/app/engine-view/turn-steps.ts';
+import { HumanViews, keysReady, type SampledHuman } from '../src/people/humans.ts';
+import { NO_STEP, stepRound, type TurnSteps } from '../src/people/turn-steps.ts';
 import { HumanoidKit } from '../src/humanoid/compose.ts';
 
 const files = process.env.HUMANOID_DIR ? new URL(`file://${process.env.HUMANOID_DIR}/`) : new URL('../../../mars/viewer/public/modular/humanoid/', import.meta.url);

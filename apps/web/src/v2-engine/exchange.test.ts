@@ -1,8 +1,8 @@
 // A rally: what the court's record says becomes each player's exchange (bridge.ts, takes.ts), and the ball is drawn from that alone (WorldGames.ts).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { sampleTake, type SampledEntity } from '../../../../mars/viewer/engine/take/replay.ts';
-import type { Take } from '../../../../mars/viewer/engine/take/types.ts';
+import { sampleTake, type SampledEntity } from '../replay/take/replay.ts';
+import type { Take } from '../replay/take/types.ts';
 import { ralliesReady, V2Bridge } from './bridge.ts';
 import { TICK_US, chunkOf, type Body } from './takes.ts';
 import { DT } from './tick.ts';

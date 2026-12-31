@@ -8,16 +8,16 @@
 // window.__lab reports readiness and budgets (draw calls, triangles, textures, programs, kit bytes, keys).
 import * as THREE from 'three';
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
-import {createRig, loadTemplates, type Rig, type Template} from '../../../../mars/viewer/app/engine-view/people.ts';
-import {ThreeResources} from '../../../../mars/viewer/lib/three-resources.ts';
-import {applyHumanFinish} from '../../../../mars/viewer/app/engine-view/content/details/human-presets/finish.ts';
+import {createRig, loadTemplates, type Rig, type Template} from '../people/people.ts';
+import {ThreeResources} from '../drawing/three-resources.ts';
+import {applyHumanFinish} from '../people/human-presets/finish.ts';
 import {WorldSoulAvatars, soulAvatars} from '../SoulAvatars.ts';
 import {HumanoidKit} from './compose.ts';
 import {BODIES, describeLook, lookKey, PRESETS, resolveLook, type Look} from './look.ts';
 import {appearanceFromSeed} from './look-seeded.ts';
 import {socialLook} from './legacy.ts';
-import {HumanActorAppearance} from '../../../../mars/viewer/app/engine-view/human-appearance.ts';
-import {SOCIAL_PUBLIC_ASSIGNMENTS} from '../../../../mars/viewer/app/engine-view/content/details/human-presets/presets.mjs';
+import {HumanActorAppearance} from '../people/human-appearance.ts';
+import {SOCIAL_PUBLIC_ASSIGNMENTS} from '../people/human-presets/presets.mjs';
 type SocialRow = {actorId: string; stableSoulKey: string; template: string; presetId: string};
 const SOCIAL = SOCIAL_PUBLIC_ASSIGNMENTS as unknown as SocialRow[];
 /** Today's look of an audited social Soul: its template GLB with the provenance-gated palette adapter. */

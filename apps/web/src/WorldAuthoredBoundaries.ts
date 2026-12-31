@@ -1,6 +1,6 @@
 import {authoredBoundariesV1Schema} from '../../../packages/engine-contract/src/authored-boundaries-v1.ts';
 import type * as THREE from 'three';
-import {authoredBoundarySweepFraction,type AuthoredBoundaryBox} from '../../../mars/viewer/lib/authored-boundaries.ts';
+import {authoredBoundarySweepFraction,type AuthoredBoundaryBox} from './camera/authored-boundaries.ts';
 export const AUTHORED_CAMERA_CONTACT_PRECISION=1e-6;
 const object=(v:unknown):Record<string,unknown>|null=>v!==null&&typeof v==='object'&&!Array.isArray(v)?v as Record<string,unknown>:null;
 /** Only an admitted fact from this displayed scene can constrain the camera. Current renderer registration is never a fallback. */

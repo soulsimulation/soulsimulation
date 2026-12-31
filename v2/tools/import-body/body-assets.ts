@@ -2,13 +2,13 @@
 import { createHash } from 'node:crypto';
 import { lstatSync, readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
-import { FLOATER_MODELS } from '../../../mars/viewer/engine/bodies/models.ts';
-import { CREATURE_IDS } from '../../../mars/viewer/engine/bodies/creatures.ts';
+import { FLOATER_MODELS } from '../../../apps/web/src/people/bodies/models.ts';
+import { CREATURE_IDS } from '../../../apps/web/src/people/bodies/creatures.ts';
 export const BODY_SOURCE_FILES = [
   'v2/tools/import-body/body-assets.ts', 'v2/tools/import-body/presets.ts', 'v2/tools/import-body/import-body.ts', 'v2/tools/import-body/decode-draco.ts',
-  'v2/tools/import-body/bake.ts', 'v2/tools/import-body/lod.ts', 'mars/viewer/app/engine-view/creatures.ts',
-  'mars/viewer/engine/bodies/creatures.ts', 'mars/viewer/engine/bodies/models.ts', 'mars/viewer/engine/bodies/pose.ts',
-  'mars/viewer/engine/bodies/motion.ts', 'tools/body-authoring/admit/core-revisions.ts',
+  'v2/tools/import-body/bake.ts', 'v2/tools/import-body/lod.ts', 'apps/web/src/people/creatures.ts',
+  'apps/web/src/people/bodies/creatures.ts', 'apps/web/src/people/bodies/models.ts', 'apps/web/src/people/bodies/pose.ts',
+  'packages/protocol/src/body-motion.ts', 'tools/body-authoring/admit/core-revisions.ts',
   'tools/body-authoring/admit/admission.ts', 'tools/body-authoring/admit/pip.ts', 'tools/body-authoring/admit/shared-bodies.ts',
   'apps/web/src/humanoid/look.ts', 'packages/world-compiler/src/core-kit/humanoid2.ts', 'packages/world-compiler/src/hash.ts', 'tools/body-authoring/admit/validate.ts',
   'tools/body-authoring/robot/author.mjs', 'tools/body-authoring/monster/author.mjs',

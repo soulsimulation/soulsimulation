@@ -2,13 +2,13 @@
 // triangle count, puts some (never all, never none) of the hair in the hair2 slot, never blends two slots in a triangle,
 // and leaves facial hair alone. Run: node apps/web/test/humanoid-hair-tone.cpu.mjs
 import assert from 'node:assert/strict';import {readFileSync} from 'node:fs';
-const ROOT=new URL('../../../',import.meta.url).pathname,M=ROOT+'mars/viewer/';
+const ROOT=new URL('../../../',import.meta.url).pathname,M=ROOT;
 {const {registerHooks,createRequire}=await import('node:module');const esbuild=createRequire(new URL('../package.json',import.meta.url))('esbuild');
  registerHooks({load(url,ctx,next){if(url.startsWith('file://'+M)&&url.endsWith('.ts')){const src=readFileSync(new URL(url),'utf8');return {format:'module',source:esbuild.transformSync(src,{loader:'ts',format:'esm'}).code,shortCircuit:true};}return next(url,ctx);}});}
 const {GLTFLoader}=await import('three/addons/loaders/GLTFLoader.js');
 const {HumanoidKit}=await import('../src/humanoid/compose.ts');
 const L=await import('../src/humanoid/look.ts');
-const kit=new HumanoidKit(new GLTFLoader(),'/modular/humanoid/',async url=>{const b=readFileSync(M+'public'+url);return b.buffer.slice(b.byteOffset,b.byteOffset+b.byteLength);});
+const kit=new HumanoidKit(new GLTFLoader(),'/modular/humanoid/',async url=>{const b=readFileSync(M+'mars/viewer/public'+url);return b.buffer.slice(b.byteOffset,b.byteOffset+b.byteLength);});
 const ok=(name,v,detail='')=>{assert.ok(v,name+' '+detail);console.log('ok',name,detail);};
 const HAIR=[L.SLOTS.indexOf('hair'),L.SLOTS.indexOf('hairShade')],HAIR2=L.SLOTS.indexOf('hair2'),BEARD=L.SLOTS.indexOf('beard');
 const head=async look=>(await kit['geometries'](L.resolveLook(look)))[0];

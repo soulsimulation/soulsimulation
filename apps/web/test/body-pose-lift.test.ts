@@ -5,10 +5,10 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import * as recorded from '../../../mars/viewer/app/engine-view/recorded-body.ts';
-import {FloaterView} from '../../../mars/viewer/app/engine-view/floaters.ts';
-import {FLOATER_MODELS} from '../../../mars/viewer/engine/bodies/models.ts';
-import {CREATURE_IDS,creatureBody} from '../../../mars/viewer/engine/bodies/creatures.ts';
+import * as recorded from '../src/replay/recorded-body.ts';
+import {FloaterView} from '../src/people/floaters.ts';
+import {FLOATER_MODELS} from '../src/people/bodies/models.ts';
+import {CREATURE_IDS,creatureBody} from '../src/people/bodies/creatures.ts';
 
 // The released catalogue's hover per preset (mm), as `v2/tools/import-body/presets.ts` measures it: the 13 Little
 // Martian scans and the ghost are rigid and hover; the rigged and the creature presets stand.

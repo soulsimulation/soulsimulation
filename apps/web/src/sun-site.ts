@@ -1,9 +1,9 @@
 // #1649: on a real-time world the sun is an equator sun on the world's local clock: sunrise near 06:00 and sunset near
 // 18:00 local, all year (within the equation of time, about a quarter hour). The streamed datetime is already the local
-// time in the world's zone; the sun model (mars/viewer/engine/env/sun.ts) reads a datetime as Pacific local time, so the
+// time in the world's zone; the sun model (apps/web/src/light/env/sun.ts) reads a datetime as Pacific local time, so the
 // site sits on the equator at the longitude whose solar noon is 12:00 on that clock (15° per hour of its UTC offset).
 // Every other world keeps the Bombay Beach sun it always had.
-import { losAngelesUtcOffsetHours, parseLocalDateTime } from '../../../mars/viewer/engine/env/sun.ts';
+import { losAngelesUtcOffsetHours, parseLocalDateTime } from './light/env/sun.ts';
 
 let equator = false;
 /** The world's clock is real time (`state.time.clock === 'real'`): light it with the equator sun. */

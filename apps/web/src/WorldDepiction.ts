@@ -1,7 +1,7 @@
 // Optional renderer input over an already selected and verified recorded body take.
 // App owns station transport/history. This module never fetches or chooses a cue.
-import type {Take} from '../../../mars/viewer/engine/take/types.ts';
-import type {DepictionBeat} from '../../../mars/viewer/app/engine-view/station-depiction.ts';
+import type {Take} from './replay/take/types.ts';
+import type {DepictionBeat} from './things/station-depiction.ts';
 export type WorldDepictionQuery=Readonly<{worldId:string;take:Readonly<Take>;tick:number;mode:'live'|'history'}>;
 export type WorldBeatSampler=(query:WorldDepictionQuery)=>DepictionBeat|null;
 /** Missing/gap input and a failed optional adapter must not freeze the body frame.
