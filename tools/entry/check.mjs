@@ -16,6 +16,7 @@ import {join, relative} from 'node:path';
 import { fileURLToPath } from 'node:url';
 import * as F from './format.mjs';
 import {crewGripFault, reachFindings, seatFindings} from './reach.mjs';
+import {shapeFindings} from './shapes.mjs';
 import {orderFindings, renumberedBefore} from './slot-order.mjs';
 import {KIT_ROLES} from '../../packages/generators/src/kit.ts';
 
@@ -25,6 +26,12 @@ export const KINDS_DIR = join(ROOT, 'content/kinds');
 /** Kinds that stood without crew grips when the rule came (#8802), by name: the list only gets shorter (its ceiling: motion.test.mjs). */
 const GRIPLESS = JSON.parse(readFileSync(new URL('./cases/no-crew-grips.json', import.meta.url), 'utf8'));
 export const NO_CREW_GRIPS = Object.freeze(Object.values(GRIPLESS).filter(Array.isArray).flat());
+
+/** Acts of the library in which a Soul stands still (`kind form`): where that is right, and where its own moves are still to be written.
+ *  The second list only gets shorter (its ceiling: stands-still.test.mjs). */
+export const STANDS_STILL = Object.freeze(JSON.parse(readFileSync(new URL('./cases/stands-still.json', import.meta.url), 'utf8')));
+const STILL_LISTED = new Set([...Object.keys(STANDS_STILL.right), ...Object.keys(STANDS_STILL.still_to_write)]);
+const STILL_US = 10_000_000;
 
 export const RULES = Object.freeze({
   exact: 'needs are plain data and exact: no float, nothing in ticks',
@@ -41,7 +48,7 @@ export const RULES = Object.freeze({
   shape: 'the entry is well formed (the format\'s own rules)',
   hatch: 'a code hatch is for what no declared form can say: it reads two or more fields, and a kind has at most four',
   refs: 'every kind it refers to is loaded, and kinds do not refer to each other in a circle',
-  drawn: 'every part its shape gives a role has a role the page\'s kit draws (KIT_ROLES)',
+  drawn: 'the page draws every shape as it is written, and every role a part has is one of its kit\'s (KIT_ROLES)',
   reach: 'a body reaches every place a hand puts at or takes from, from a stand point or seat of its kind',
   'slot-order': 'a kind\'s slots keep the order worlds have them by number: a new one goes at the end',
 });
@@ -51,6 +58,8 @@ export const WARNINGS = Object.freeze({
   'seat-holds-thing': 'an act that seats a Soul and also changes its thing keeps every other act off the whole thing from the walk to it on',
   'part-any-place': 'an act\'s "part" that lists no choices offers every place of the thing: its seats, points and areas alike',
   'place-names-larger': 'a place names a kind larger than the room it states: it takes that kind all the same',
+  'place-holds-one': 'a place that says it holds several has no room of its own on a tall thing, so the world lets one in',
+  'stands-still': 'an act that keeps a Soul standing for ten seconds or more with no move of its own: it is seen to do nothing',
   'slot-renumbered': 'a release gave a slot of this kind another number, so worlds made before it keep the kind\'s old entry',
 });
 
@@ -145,6 +154,7 @@ function rules(entry) {
   (entry.looks?.shape?.shapes ?? []).forEach((s, i) => {
     if (isObj(s) && s.role !== undefined && !ROLES.has(s.role)) add('drawn', `looks.shape.shapes.${i}.role`, `"${s.role}" is not a role of the page's kit, which refuses the shape`, 'use a role of KIT_ROLES (packages/generators/src/kit.ts) that fits the part, or add one there');
   });
+  for (const r of shapeFindings(entry)) add('drawn', r.path, r.reason, r.fix); // #11696
   // reach (#8405): the world's own rules for a put or a take (sim slots/hand_places.rs) and for a seat (SEATDEF), before the kind lands
   for (const r of [...reachFindings(entry), ...seatFindings(entry)]) add('reach', r.path, r.reason, r.fix);
   for (const fname of Object.keys(state)) for (const t of tokens(fname)) if (TIME_WORDS.has(t)) add('no-waiting', `state.${fname}`, `"${fname}" names a time of day ("${t}")`, 'a schedule is SA-F16\'s; name the field for what it holds');
@@ -198,7 +208,8 @@ function rules(entry) {
 
 /** Every chain of needs has a way out. A form is reachable when the state its needs ask for can be reached from the
  *  defaults through reachable forms (a timer form also needs a reachable form to arm it). A field something outside
- *  must set (no form sets it, or a declared value no form of this kind sets) is open: any value can come. */
+ *  must set (no form sets it, or a declared value no form of this kind sets) is open: any value can come. What the kind
+ *  begins by itself (`reactions`) counts as a timer form that is armed. */
 function wayOut(entry, add) {
   const state = entry.state ?? {}, forms = entry.forms ?? {}, links = entry.links ?? {};
   const setters = {}, linkers = {};
@@ -206,7 +217,9 @@ function wayOut(entry, add) {
   const choices = (f, v) => isArg(v) && Array.isArray(f.takes?.[v.arg]?.of) ? f.takes[v.arg].of : null;
   const fieldsOf = (f, v) => choices(f, v) ?? [v];
   const valuesOf = (f, v) => choices(f, v)?.map(x => JSON.stringify(x)) ?? [isArg(v) ? '*' : JSON.stringify(v)];
-  for (const f of Object.values(forms)) for (const e of f.effects ?? []) {
+  const reactions = Object.entries(entry.reactions ?? {}).map(([n, r]) => [n, {who: 'world', starts: 'timer', needs: r?.needs, effects: r?.do}]);
+  const acts = {...forms, ...Object.fromEntries(reactions)};
+  for (const f of Object.values(acts)) for (const e of f.effects ?? []) {
     if (e.change === 'set') for (const x of fieldsOf(f, e.field)) for (const v of valuesOf(f, e.to)) (setters[x] ??= new Set()).add(v);
     if (e.change === 'link') linkers[e.link] = true;
   }
@@ -217,7 +230,7 @@ function wayOut(entry, add) {
     if (!s || s.has('*') || (fd.type === 'enum' && fd.values.some(v => !s.has(JSON.stringify(v)) && v !== fd.default))) open.add(n);
   }
   const linked = new Set(Object.keys(links).filter(l => !linkers[l]));
-  const armed = new Set(), on = new Set();
+  const armed = new Set(reactions.map(([n]) => n)), on = new Set();
   const ok = (n, f) => {
     if (n.need === 'state' && (n.link || n.of)) return true; // another node's field (its place, a named thing) is set from outside
     if (n.need === 'state') return fieldsOf(f, n.field).some(field => {
@@ -233,7 +246,7 @@ function wayOut(entry, add) {
   };
   for (let changed = true; changed;) {
     changed = false;
-    for (const [fn, f] of Object.entries(forms)) {
+    for (const [fn, f] of Object.entries(acts)) {
       if (on.has(fn) || (f.starts === 'timer' && !armed.has(fn)) || (isObj(f.who) && !linked.has(f.who.link)) || !(f.needs ?? []).every(n => ok(n, f))) continue;
       on.add(fn); changed = true;
       for (const e of f.effects ?? []) {
@@ -274,6 +287,14 @@ function stateBytes(entry) {
   return n;
 }
 
+const looks = s => s?.step === 'move' && s.move === 'look';
+/** Whether over the wait `steps[i]` the Soul has in its hand what it chose from the thing's stock: it looked at the place where that is
+ *  kept, its hand went there, and goes there again after the wait (#11938: the page draws a book taken out, read and put back so). */
+const hasOut = (entry, steps, i) => {
+  const [look, out, back] = [steps[i - 2], steps[i - 1], steps[i + 1]], there = s => s?.step === 'move' && !looks(s) && s.at === look.at;
+  return Object.keys(entry.stock ?? {}).length > 0 && looks(look) && there(out) && there(back);
+};
+
 /**
  * #9210: the acts that give the body a place on the thing and do more to it than that. The world holds only the place
  * for an act that takes a place and nothing else, so several Souls come to one thing at once; for one that does more
@@ -292,6 +313,13 @@ export function warnings(entry) {
       fix: 'list the places that fit in "of"',
     });
     const steps = f.steps ?? [], effects = f.effects ?? [];
+    // standing still is meant where the Soul sits or lies, where it looks at something first, and where it has out what it chose
+    const still = steps.findIndex((s, i) => s.step === 'wait' && s.us >= STILL_US && !steps.slice(0, i).some(b => b.step === 'settle' || b.step === 'sit') && !looks(steps[i - 1]) && !hasOut(entry, steps, i));
+    if ((f.starts ?? 'act') === 'act' && still >= 0 && !STILL_LISTED.has(`${entry.kind} ${fn}`)) out.push({
+      rule: 'stands-still', form: fn, field: 'steps', path: `forms.${fn}.steps[${still}]`,
+      reason: `a Soul stands still for ${steps[still].us / 1_000_000} s here: nothing shows that it does "${fn}"`,
+      fix: `give the time to a move: {"step": "move", "move": "craft", "at": "<a contact point>", "for_s": ${Math.floor(steps[still].us / 1_050_000)}} and a short wait after it, so that the effects still come at the end; where standing still is right, let it look first: {"step": "move", "move": "look", "at": "<a point>"}`,
+    });
     const placed = e => e.change === 'reparent' && e.what === 'actor' && (isArg(e.into) || Object.hasOwn(entry.slots ?? {}, e.into));
     if ((f.starts ?? 'act') !== 'act' || f.stages || !(steps.some(s => s.step === 'sit') || effects.some(placed))) continue;
     // moves made where the body stands, once it has walked to a standing place, are the body's own (a dancer's)
@@ -370,6 +398,19 @@ export function largerKinds(entry, loaded) {
   return out;
 }
 
+/** The world's `BODY_REACH` (v2/tools/import-eden/src/lib.rs), mm: only a thing no taller than this is itself the room its places lie in. */
+const BODY_REACH_MM = 2060;
+/** Each place for several bodies that has no room for a second (#12096): on a taller thing (a big wheel, a cable car) the room is the
+ *  place's own `fits_mm`, and with none the world lets one in, whatever `most` says. */
+export function holdsOne(entry) {
+  if (!(entry.geometry?.bounds_mm?.[1] > BODY_REACH_MM)) return [];
+  return Object.entries(entry.slots ?? {}).filter(([, s]) => s.admits === 'body' && s.most > 1 && s.fits_mm === undefined).map(([name, s]) => ({
+    rule: 'place-holds-one', form: null, field: 'slots', path: `slots.${name}.fits_mm`,
+    reason: `"${name}" says it holds ${s.most}, but the world lets one in: it is on a thing taller than a body reaches and states no room of its own`,
+    fix: `state "fits_mm": [width, height, depth], the room round its point, where the first one sits; two side by side need 1680 mm across and 560 deep`,
+  }));
+}
+
 /** The body's own kind: a role's part is one of its forms (#6592). */
 export const BODY_KIND = 'eden:humanoid';
 
@@ -436,7 +477,7 @@ export function checkFiles(files, all = files) {
     r.findings.push(...listedKinds(r.entry, loaded));
     r.findings.push(...madeFields(r.entry, loaded));
     r.findings.push(...roleParts(r.entry, loaded));
-    if (!r.findings.length) r.warnings.push(...largerKinds(r.entry, loaded));
+    if (!r.findings.length) r.warnings.push(...largerKinds(r.entry, loaded), ...holdsOne(r.entry));
   }
   try { F.hashKinds([...loaded.values()].filter(e => F.kindRefs(e).every(k => loaded.has(k)))); } catch (e) {
     const names = new Set(e.message.match(/[a-z][a-z0-9-]*:[a-z][a-z0-9_]*/g) ?? []);

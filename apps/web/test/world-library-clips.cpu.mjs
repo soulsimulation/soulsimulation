@@ -26,7 +26,7 @@ const views=new HumanViews(false);views.setTemplates(ts);
 const idFor=(name,base)=>{for(let k=0;k<500;k++){const id=`${base}-${k}`;let h=0;for(const ch of id)h=(h*31+ch.charCodeAt(0))>>>0;if(ts[h%ts.length].name===name)return id;}};
 const shore=s=>({contract:'shore-contact/1',terrainId:'t',waterId:'w',mode:'buoyant',bedY:-2,datumY:0,depthMetres:2,submergedHeightMetres:s,normal:[0,1,0]});
 const CASES={sit45:{activity:'sit',seatHeight:.45},sit70:{activity:'sit',seatHeight:.7},sitground:{activity:'sit-ground'},lie:{activity:'lie'},nap:{activity:'nap'},
- sleep:{activity:'sleep',sleepPose:{mat:'m',standingFraction:0}},swim:{activity:'swim',shore:shore(1.25)},tread:{activity:'tread',shore:shore(1.25)},dance:{activity:'dance'},hug:{activity:'hug'},read:{activity:'read',baseActivity:'sit',seatHeight:.45}};
+ sleep:{activity:'sleep',activityAge:6},swim:{activity:'swim',shore:shore(1.25)},tread:{activity:'tread',shore:shore(1.25)},dance:{activity:'dance'},hug:{activity:'hug'},read:{activity:'read',baseActivity:'sit',seatHeight:.45}};
 const frame=[],ids={};let x=0;
 for(const t of ts)for(const [k,c] of Object.entries(CASES)){const id=idFor(t.name,`${t.name}-${k}`);ids[`${t.name}/${k}`]=id;frame.push({id,p:[x+=4,0,0],yaw:.3,walk:0,walkDist:0,activityAge:2,...c});}
 views.setFrame(frame,7.3);views.render(1);
@@ -45,13 +45,14 @@ for(const t of ts){const g=k=>ids[`${t.name}/${k}`];
  check(Math.abs(r.sit45-(.45+.09))<.04,t.name+' pelvis on a 0.45 seat: '+r.sit45);
  check(Math.abs(r.sit70-(.70+.09))<.04,t.name+' pelvis on a 0.70 seat: '+r.sit70);
  check(r.feetSit45>-.02,t.name+' seated feet not under the ground: '+r.feetSit45);
- for(const k of ['lieLow','napLow','sleepLow'])check(r[k]>-.01&&r[k]<.06,`${t.name} ${k} rests on the ground: ${r[k]}`);
- // layouts: lie = hips over the body point, head along −yaw; sleep on a mat = along +yaw, centred on the body point as the prone sleep pose was
- for(const [k,sleep] of [['lie',false],['sleep',true]]){const id=g(k),f=frame.find(q=>q.id===id),P=new THREE.Vector3(f.p[0],0,f.p[2]),fwd=new THREE.Vector3(Math.cos(f.yaw),0,Math.sin(f.yaw));
+ for(const k of ['lieLow','napLow'])check(r[k]>-.01&&r[k]<.06,`${t.name} ${k} rests on the ground: ${r[k]}`);
+ // a sleeper sits where it sat down, curled up over its knees, its weight pressing it a little into the ground (asleep-pose.ts, with its own rows)
+ check(r.sleepLow>-.03&&r.sleepLow<.06&&bone(g('sleep'),'Head').y<.75,`${t.name} asleep on the ground: ${r.sleepLow}, head ${bone(g('sleep'),'Head').y.toFixed(2)}`);
+ // layout: hips over the body point, head along −yaw
+ {const k='lie',id=g(k),f=frame.find(q=>q.id===id),P=new THREE.Vector3(f.p[0],0,f.p[2]),fwd=new THREE.Vector3(Math.cos(f.yaw),0,Math.sin(f.yaw));
   const hip=bone(id,'UpperLegL').add(bone(id,'UpperLegR')).multiplyScalar(.5).setY(0),feet=bone(id,'FootL').add(bone(id,'FootR')).multiplyScalar(.5).setY(0),head=bone(id,'Head').setY(0);
   const dir=head.clone().sub(hip).normalize().dot(fwd);r[k+'HeadDot']=dir;
-  if(sleep){const hd=head.clone().sub(P).dot(fwd);check(hd>.55&&hd<1.15,`${t.name} sleeper head where the prone sleep pose had it (0.83 m ahead): ${hd.toFixed(2)}`);check(dir>.8,`${t.name} sleeper head along +yaw: ${dir.toFixed(2)}`);}
-  else{check(hip.distanceTo(P)<.25,`${t.name} lying hips over the body point: ${hip.distanceTo(P).toFixed(2)}`);check(dir<-.8,`${t.name} lying head along −yaw: ${dir.toFixed(2)}`);}}
+  check(hip.distanceTo(P)<.25,`${t.name} lying hips over the body point: ${hip.distanceTo(P).toFixed(2)}`);check(dir<-.8,`${t.name} lying head along −yaw: ${dir.toFixed(2)}`);}
  check(r.sitGroundLow>-.03&&r.sitGroundLow<.08,t.name+' sitting on the grass: '+r.sitGroundLow);
  check(r.swimHip>1.25-.2&&r.swimHip<1.25+.02,t.name+' swimmer hips at the surface: '+r.swimHip);
  check(r.treadHead>1.3&&r.treadHead<1.6,t.name+' treading head above the water: '+r.treadHead);

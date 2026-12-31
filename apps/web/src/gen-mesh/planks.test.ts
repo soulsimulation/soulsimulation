@@ -66,3 +66,13 @@ test('#11070: a bridge and a pier without the world\'s planks are drawn as they 
   assert.ok(Math.abs(top(bridge, 5.1) - 1.54) < 0.02, `the old arch, 1.4 m over its ends: ${top(bridge, 5.1)}`);
   assert.ok(Math.abs(top(pier, 1.1) - top(pier, 8.1)) < 1e-6, 'level all along');
 });
+
+test('#11181: round a pier\'s platform no rail is drawn, as the world has none there; along the way to it the rails stay', () => {
+  const pier: Plank[] = [...row(0.45, 0.45, 0.45, 0.45, 0.45), { y: 0.45, ring: [[5, 2.5], [5, -2.5], [10, -2.5], [10, 2.5]] }];
+  const m = draw('core/pier@1', [[0, 0], [5, 0]], pier, { rails: true });
+  for (const [x, z] of [[9.94, 0.6], [9.94, -1.9], [7.3, 2.44], [7.3, -2.44], [5.06, 2.1], [5.06, -2.1]]) assert.ok(under(m, x, z)[0] < 0.55, `at ${x}, ${z}: ${under(m, x, z)[0]}`);
+  for (const z of [1.44, -1.44]) assert.ok(under(m, 2.5, z)[0] > 1.4, 'the rail of the way');
+  const old = draw('core/pier@1', [[0, 0], [10, 0]], undefined, { rails: true }), y = under(old, 1.1, 0)[0]; // without the world's planks
+  let most = -9; const p = old.geometry.attributes.position; for (let i = 0; i < p.count; i++) if (p.getX(i) > 10.2) most = Math.max(most, p.getY(i));
+  assert.ok(most < y + 0.6, `over the platform at ${y} nothing but its mooring post: ${most}`);
+});

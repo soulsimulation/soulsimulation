@@ -26,7 +26,10 @@
 //!   beside it, then behind it, the nearest first in each, and last what lies past a wall, a fence or any other thing
 //!   that stands between ([`round_a_body`], #9535).
 //! - **Facing** is toward a node, as it was, or to the wall (its back to the anchor it is set against); a thing whose
-//!   kind says it has no front is refused `setdown.no-front` for the first and the last.
+//!   kind says it has no front is refused `setdown.no-front` for the first and the last. As it was is as it is held:
+//!   what trails behind its hand (`replica::tree::Sizes::trails`: a cup by its handle, a bowl by its rim) stands with
+//!   its hold to the side of the hand that carried it, not away from the body ([`beside_its_hand`]); where it has no
+//!   place so, as the hand's slot has it.
 //! - **Two outlines** (`replica::kinds::place::Outlines`): what the thing may not overlap (its footprint) and what
 //!   walkers go round (its box). A thing made here is given its walk outline as its boxes (N1's solids field), so the
 //!   ground is cut round it; a flat thing (a chalk mark, a rug) has none, so setting it down rebuilds no ground. A
@@ -72,6 +75,7 @@ mod tests;
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use replica::bodies::{F_DEFAULT_FAMILY, read_default_family};
 use replica::edit::Unsafe;
 use replica::effects::{
     Actor, Body, Cause, Change, ChangeRec, Effect, Envelope, Header, Part, Refusal, Rest,
@@ -94,6 +98,7 @@ use crate::compare::{Boxes, Pairs};
 use crate::edit::safety::{self, Who};
 use crate::ground::scene::{F_LINE, F_OUTLINE, F_SOLIDS, F_SURFACES, Terrain, Xform, xform_to};
 use crate::ground::{BODY_HIGH, STEP, cut_round};
+use crate::moves::Side;
 use crate::slots::hands::Entry;
 use crate::spots::Ground;
 
@@ -1926,6 +1931,9 @@ struct Held {
     /// Its size by its entry, when it has no boxes.
     bulk: Option<Bulk>,
     now: Quat,
+    /// Whether `now` is the turn to the side of the hand ([`beside_its_hand`]): so it goes only on the top it would go
+    /// on as it is held, and only wholly on it.
+    turned: bool,
     feet: Vec<Foot>,
     /// What the thing the words name stands on, when they put it beside that ([`stands_on`], #10338).
     beside: Option<Beside>,
@@ -2147,7 +2155,7 @@ fn beside_now(w: &mut World, a: &Ask, held: &Held, clock: Micros) -> R<Option<Be
         ..a.clone()
     };
     match on_top(w, &empty, held, Some(by)) {
-        Err(r) if r.name == NO_ROOM => Ok(None),
+        Err(r) if r.name == NO_ROOM && !held.turned => Ok(None),
         Err(r) => Err(r),
         Ok(_) => Ok(Some(b)),
     }
@@ -2713,6 +2721,9 @@ fn on_top(w: &mut World, a: &Ask, held: &Held, by: Option<By>) -> R<Choice> {
                 (clear, h) = ([0, 0], LOW * 1000);
             }
         }
+        if held.turned && !fits {
+            break;
+        }
         if by.is_some() && !fits {
             continue;
         }
@@ -2770,6 +2781,9 @@ fn on_top(w: &mut World, a: &Ask, held: &Held, by: Option<By>) -> R<Choice> {
         // Never a lower top because the one it goes on is out of reach.
         if let Some(c) = far {
             return Ok(c);
+        }
+        if held.turned {
+            break;
         }
     }
     refuse(
@@ -3013,6 +3027,55 @@ pub fn plan_from(
     clock: Micros,
     from: usize,
 ) -> Result<(SetDown, Option<usize>), NoPlan> {
+    // The order of the places tried does not depend on the turn, so `from` is good for both plans. What the first plan
+    // has passed is not tried again unturned, and what is asked of a finished plan (does it cut a body off, does it
+    // overlap) is asked of the turned one alone: with a thing this narrow that is a hand's width at most.
+    // On a top the turn never changes which top it is, nor lets the thing hang over an edge ([`Held::turned`]).
+    if let Some(turn) = beside_its_hand(w, a)
+        && let Ok(planned) = plan_turned(w, a, at, clock, from, Some(turn))
+    {
+        return Ok(planned);
+    }
+    plan_turned(w, a, at, clock, from, None)
+}
+
+/// The turn, in the root's frame, of the thing `a` puts down out of a hand when it trails behind that hand
+/// ([`replica::tree::Sizes::trails`]) and no facing is asked: its hold to that hand's own side of the body, as a person
+/// has a cup by its handle. In the hand it has the body's own turn, its hold ahead of it, and put down so the hand would
+/// have to reach round it. Which hand a slot is, the world says ([`F_DEFAULT_FAMILY`]); none for a slot that is neither.
+fn beside_its_hand(w: &World, a: &Ask) -> Option<Quat> {
+    let What::Held(thing) = a.what else {
+        return None;
+    };
+    if a.word == Word::Facing || a.facing != Facing::AsItWas {
+        return None;
+    }
+    let tree = w.tree;
+    let slot = tree.node(tree.handle(thing)?)?.slot()?;
+    if !w.rules.sizes_of(tree, thing)?.trails() {
+        return None;
+    }
+    let root = tree.node(tree.root())?;
+    let (_, hands) = read_default_family(root.fields().get(&F_DEFAULT_FAMILY)?).ok()?;
+    let hand = &hands.iter().find(|r| r.slot == Some(slot))?.name;
+    let ahead = root_of(tree, a.body).ok()?.rot.rotate(a.ahead).ok()?;
+    let side = match hand {
+        h if *h == Side::Left.hand() => [ahead.z, -ahead.x],
+        h if *h == Side::Right.hand() => [-ahead.z, ahead.x],
+        _ => return None,
+    };
+    yaw_toward(side).ok()
+}
+
+/// [`plan_from`], what is held turned as `turned` says, or as it is in the hand.
+fn plan_turned(
+    w: &mut World,
+    a: &Ask,
+    at: Micros,
+    clock: Micros,
+    from: usize,
+    turned: Option<Quat>,
+) -> Result<(SetDown, Option<usize>), NoPlan> {
     let tree = w.tree;
     let (thing, (o, bulk), now, held) = match &a.what {
         What::Held(t) => {
@@ -3027,7 +3090,10 @@ pub fn plan_from(
             }
             let o = held_outlines(w, h, *t, true);
             // As it faces in the hand; a hand its body gives no point for faces as the body does.
-            let now = root_of(tree, *t).or_else(|_| root_of(tree, a.body))?.rot;
+            let now = match turned {
+                Some(q) => q,
+                None => root_of(tree, *t).or_else(|_| root_of(tree, a.body))?.rot,
+            };
             (*t, o, now, true)
         }
         What::Make(kind) => {
@@ -3057,6 +3123,7 @@ pub fn plan_from(
         o,
         bulk,
         now,
+        turned: turned.is_some(),
         feet: Vec::new(),
         beside: None,
         from,
@@ -3265,6 +3332,7 @@ pub fn plan_left(
             o,
             bulk,
             now,
+            turned: false,
             feet: feet(
                 w,
                 &BTreeSet::from([thing]),

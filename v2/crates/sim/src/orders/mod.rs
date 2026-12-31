@@ -48,7 +48,7 @@
 #[cfg(test)]
 mod tests;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use replica::effects::{
     Actor, Body as Entry, Cause, Effect, Envelope, Event, Part, Refusal, Rest, read_id,
@@ -61,7 +61,7 @@ use replica::pose::{ControllerInput, Vec3};
 use replica::time::Micros;
 use replica::tree::Tree;
 use replica::world_model::{Audience, show};
-use skills::close::FollowArrival;
+use skills::close::{FELL_BACK, FollowArrival};
 use skills::orders::{F_LINE, FOLLOW, HOLD, Hold, QUEUE, Queue, follow};
 
 use crate::controller::{Controller, Driver, Part as Set, Stance};
@@ -295,7 +295,7 @@ struct Open {
     /// The way refusal its queue last waited for (P4e), so [`WAITS`] is written when it changes.
     waits: Option<Refusal>,
     /// The still bodies its queue's wait has told (#8853): each once.
-    told: std::collections::BTreeSet<Id>,
+    told: BTreeSet<Id>,
     /// A follow the world has paused while it walks the body after its leader by a planned walk (#7183): no skill
     /// runs and no driver holds the legs; its record stays open until the world takes it up again or ends it.
     paused: bool,
@@ -505,6 +505,8 @@ pub struct Orders {
     ended: BTreeMap<Id, (Id, String)>,
     /// The most a follower closes up at in this world, µm a second ([`crate::gaits::Paces::closing`], #8641).
     closing: i64,
+    /// #12134: the followers that made no way this tick and asked for a route ([`FELL_BACK`]).
+    held: BTreeSet<Id>,
 }
 
 /// #9143: the head of a line for a role has sent the act that takes it: its order is done, and until the role's link
@@ -580,6 +582,7 @@ impl Orders {
             minter,
             ended: BTreeMap::new(),
             closing: crate::gaits::Paces::default().closing(),
+            held: BTreeSet::new(),
         }
     }
 
@@ -608,11 +611,18 @@ impl Orders {
         self.open.get(&body).is_some_and(|o| o.paused)
     }
 
+    /// #12134: whether the follower `body` said in this tick's step that it is held: it makes no way toward its leader
+    /// (a table, a fence, somebody between them) and has no route of its own.
+    pub fn held(&self, body: Id) -> bool {
+        self.held.contains(&body)
+    }
+
     /// Pauses `body`'s open follow along a trail or beside its leader (not at a place) while the world walks the body
     /// after its leader by a planned walk, the leader standing on another node (#7183: through a doorway, up a stair,
-    /// which a follow never crosses; #9121: hand in hand too). Its skill stops and its legs are released for the
-    /// walk; its record stays open, so expiry, a leader gone and a cancel still end it. False, and nothing changed,
-    /// for any other order: a place at an offset is a carry crew's, whose way through a door is its carry's.
+    /// which a follow never crosses; #9121: hand in hand too) or the follower held ([`Orders::held`], #12134). Its
+    /// skill stops and its legs are released for the walk; its record stays open, so expiry, a leader gone and a cancel
+    /// still end it. False, and nothing changed, for any other order: a place at an offset is a carry crew's, whose way
+    /// through a door is its carry's.
     pub fn pause(&mut self, c: &mut Controller, body: Id) -> bool {
         let Some(o) = self.open.get_mut(&body) else {
             return false;
@@ -976,7 +986,7 @@ impl Orders {
                 driver,
                 last: None,
                 waits: None,
-                told: std::collections::BTreeSet::new(),
+                told: BTreeSet::new(),
                 paused: false,
                 private,
                 offered: None,
@@ -1437,6 +1447,12 @@ impl Orders {
                 &mut self.runs,
             )
         };
+        let fell_back = |e: &&crate::host::Emit| {
+            (e.meaning.as_ref()).is_some_and(|m| m.name.as_str() == FELL_BACK)
+        };
+        self.held = (staged.emits.iter().filter(fell_back))
+            .map(|e| e.body)
+            .collect();
         for (b, p) in &staged.ended {
             let reason = match p {
                 replica::host::Progress::Failed(n) => n.as_str().to_owned(),
@@ -1503,7 +1519,7 @@ impl Orders {
         now: Micros,
     ) -> R<Vec<Id>> {
         let mut sources: BTreeMap<Id, Intent> = BTreeMap::new();
-        let mut precise = std::collections::BTreeSet::new();
+        let mut precise = BTreeSet::new();
         for e in parts.iter().flat_map(|p| &p.effects) {
             for ev in e.events.iter().flatten() {
                 if ev.name.as_str() != ORDER {

@@ -140,6 +140,10 @@ fn kinds() -> Vec<(&'static str, String)> {
         // #9134: the ladle a meal's cook takes with the pot, and the spoon a diner takes with its place.
         "eden:ladle",
         "eden:spoon",
+        // #12207: the glass a toast's members take with their role.
+        "eden:glass",
+        // #12224: the guitar a band's player takes from beside the stand.
+        "eden:band_guitar",
     ]
     .iter()
     .enumerate()
@@ -909,10 +913,10 @@ fn bodies_on(
     let (cabin, r) = lift_place(ground);
     b.add_place(cabin)?;
     b.slots.trip_ends(lift(), r.ends.clone());
-    b.slots.run(lift(), r.slot, &r.course, r.stops, &r.own)?;
+    b.slots.run(lift(), r.slot, &r.course, r.stops)?;
     for (p, r) in wheel_places(ground) {
         b.add_place(p)?;
-        b.slots.run(wheel(), r.slot, &r.course, r.stops, &r.own)?;
+        b.slots.run(wheel(), r.slot, &r.course, r.stops)?;
     }
     Ok(b)
 }
@@ -1806,7 +1810,7 @@ fn c24_a_forms_timer_fires_and_starts_its_form_with_the_world_as_actor() {
         if r.tree().timers().len() == 1 {
             println!("{now} µs: pending {:?}", r.tree().timers().values().next());
         }
-        ended.extend(acts.ended(r.tree()));
+        ended.extend(acts.ended(r.tree(), now));
         fired.append(&mut acts.fired);
     }
     println!("timer entries: {timers:?}\nfired: {fired:?}\nended: {ended:?}");
@@ -1886,7 +1890,7 @@ fn i6369_a_take_lowers_the_stock_and_its_restock_comes_600_s_after_the_last_take
                     acts.forms.logged(e);
                 }
             }
-            ended.extend(acts.ended(r.tree()));
+            ended.extend(acts.ended(r.tree(), *now));
             acts.fired.clear();
         }
         ended
@@ -2033,7 +2037,7 @@ fn i3991_fired_timers_are_kept_one_tick_over_a_long_run() {
                 acts.forms.logged(e);
             }
         }
-        let _ = acts.ended(r.tree());
+        let _ = acts.ended(r.tree(), now);
     }
     println!("#3991 fired over {tick} ticks: {total}, most kept at once: {most}");
     assert!(total > 10_000, "the timer fired again and again: {total}");
@@ -2141,6 +2145,10 @@ mod attend;
 mod blocked_by_whom;
 #[path = "acts/borrowed.rs"]
 mod borrowed;
+#[path = "acts/by_its_place.rs"]
+mod by_its_place;
+#[path = "acts/cabin_comes.rs"]
+mod cabin_comes;
 #[path = "acts/crank_lamp.rs"]
 mod crank_lamp;
 #[path = "acts/crowd_5605.rs"]
@@ -2155,14 +2163,20 @@ mod crowded_take;
 mod display_follows;
 #[path = "acts/door_swing.rs"]
 mod door_swing;
+#[path = "acts/doorway_room.rs"]
+mod doorway_room;
 #[path = "acts/effect_refused.rs"]
 mod effect_refused;
+#[path = "acts/either_way.rs"]
+mod either_way;
 #[path = "acts/entry_limits.rs"]
 mod entry_limits;
 #[path = "acts/form_walk_bodies.rs"]
 mod form_walk_bodies;
 #[path = "acts/form_walk_marks.rs"]
 mod form_walk_marks;
+#[path = "acts/free_ground.rs"]
+mod free_ground;
 #[path = "acts/hand_on.rs"]
 mod hand_on;
 #[path = "acts/hand_place.rs"]
@@ -2173,6 +2187,8 @@ mod hands_full;
 mod held_by_another;
 #[path = "acts/held_select.rs"]
 mod held_select;
+#[path = "acts/held_word.rs"]
+mod held_word;
 #[path = "acts/hemmed_in_swing.rs"]
 mod hemmed_in_swing;
 #[path = "acts/hosted_stand.rs"]
@@ -2193,6 +2209,8 @@ mod named_args;
 mod no_reach;
 #[path = "acts/one_standing_point.rs"]
 mod one_standing_point;
+#[path = "acts/place_of_its_own.rs"]
+mod place_of_its_own;
 #[path = "acts/place_on_another.rs"]
 mod place_on_another;
 #[path = "acts/put_reach.rs"]
@@ -2203,6 +2221,8 @@ mod reopened;
 mod round_a_holder;
 #[path = "acts/round_on_a_slope.rs"]
 mod round_on_a_slope;
+#[path = "acts/round_one_fire.rs"]
+mod round_one_fire;
 // Its worlds are set up through hooks that only a debug build has.
 #[cfg(debug_assertions)]
 #[path = "acts/same_moment.rs"]
@@ -2217,12 +2237,21 @@ mod seated_hearing;
 mod shipped_hatch;
 #[path = "acts/sloped_ground.rs"]
 mod sloped_ground;
+#[path = "acts/small_room.rs"]
+mod small_room;
 #[path = "acts/spoken_as_one_rises.rs"]
 mod spoken_as_one_rises;
+#[path = "acts/stand_covered.rs"]
+mod stand_covered;
 #[path = "acts/timer_world_form.rs"]
 mod timer_world_form;
 #[path = "acts/turns_to_the_giver.rs"]
 mod turns_to_the_giver;
+
+#[path = "acts/own_rule.rs"]
+mod own_rule;
+#[path = "acts/walk_behind_a_wall.rs"]
+mod walk_behind_a_wall;
 #[path = "acts/way_to_ones_place.rs"]
 mod way_to_ones_place;
 
@@ -4224,11 +4253,15 @@ fn under_way(r: &Replica) -> Option<Value> {
 fn n14_lift_fixture_refuses_before_start_and_admits_at_its_actual_stop() {
     let b = bodies().expect("the fixture's bodies");
     assert_eq!(
-        b.slots.boardable_seat(lift(), -1).unwrap_err().refusal.name,
+        b.slots
+            .boardable_seat(lift(), None, -1)
+            .unwrap_err()
+            .refusal
+            .name,
         "boarding-frame-away"
     );
     b.slots
-        .boardable_seat(lift(), 0)
+        .boardable_seat(lift(), None, 0)
         .expect("the fixture starts at its actual low stop at simulation time zero");
 }
 
@@ -4288,8 +4321,9 @@ fn n14_act(
 /// under way. The rider is carried in its seat while the cabin is between stops (a rise is refused `boarding-frame-away`
 /// and it stays in the slot), and gets off at the far stop, on its feet at that stop's stand point, 4 m from where it
 /// got on: never set down mid-way, never left aloft. The trip ended at that stop (`under_way` back to false), so the
-/// lift is never stuck under way: while the cabin is away a board is refused before any walk, saying when it is back,
-/// and once it is back the Soul boards it again.
+/// lift is never stuck under way: while the cabin is away from that far stop a board is refused before any walk, and the
+/// Soul is never walked to the other stop, where it stands meanwhile (#12107); once it is back the Soul boards it there
+/// again, and gets off where it first got on.
 #[test]
 fn n14_a_soul_rides_a_cabin_gets_off_at_the_far_stop_and_boards_again_through_the_gateway() {
     let run = lockstep();
@@ -4389,14 +4423,28 @@ fn n14_a_soul_rides_a_cabin_gets_off_at_the_far_stop_and_boards_again_through_th
         p,
         "not walked toward a cabin that is away"
     );
-    // Back at its stop: the Soul boards it again.
+    // It stands at the first stop, 4 m off (24 s to 32 s): the Soul is by the far one, and stays there.
     at(24_500);
-    let again = n14_act(&run, &mut a, "test:board", 31_500);
+    let other = n14_act(&run, &mut a, "test:board", 24_700);
+    assert_eq!(other, Err("boarding-frame-away".to_owned()));
+    // Back at the far stop (36 s, for 8 s): the Soul boards it there.
+    at(36_500);
+    let again = n14_act(&run, &mut a, "test:board", 43_500);
     println!("N14 board again: {again:?} {:?} into the lap", into());
     again.expect("boards again once the cabin is back");
     let r = run.replay();
     assert_eq!(parent(&r, w1()), (Some(lift()), Some(1)), "aboard again");
     assert_eq!(under_way(&r), Some(Value::Uint(1)), "set off again");
+    // And down (48 s): off by the first stop's stand point.
+    at(48_500);
+    n14_act(&run, &mut a, "test:get_off", 52_000).expect("gets off where it first got on");
+    at(52_500);
+    let r = run.replay();
+    let t = r.tree();
+    let p = t.node(t.handle(w1()).unwrap()).unwrap().place().unwrap();
+    let z = p.position.z - lift_at().z;
+    println!("N14 back at {:?}, {z} µm from the lift", p.position);
+    assert!((-2_000_000..0).contains(&z), "by the first stop: {z} µm");
     run.stop();
 }
 

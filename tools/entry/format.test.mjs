@@ -177,6 +177,7 @@ const ENGINE_V2_WORDS = {
   stairs: 'E12 (#2783) and SA-F14 (#2884): a spot a rider may not step onto is stairs, a door or a ladder',
   roles: 'B5 (#2724) and SA-G1a (#2872): an activity\'s roles, each a link type its members hold',
   name: 'SA-F13 (#2852): each outcome of a draw has a name, carried on its event',
+  when: 'SA-F15 (#2853): what begins a reaction', light: 'E6 (#2755): the world announces its light, which a reaction may begin at (SA-F15)',
   floor: 'SA-G1b (#2873) and B5 (#2724): an activity\'s now line names the role whose members have the floor',
 };
 
@@ -222,6 +223,13 @@ test('E107: a kind says whether the ground under its slots is blocked, "boxed" (
   assert.deepEqual(F.validateEntry(stand), []);
   const bad = copy(stand); bad.geometry.under = 'never';
   refused(bad, 'geometry.under', 'open');
+});
+
+test('#11864: a kind says how far round its middle nobody goes down on the ground, 1 to 2500 whole mm', () => {
+  const fire = load('content/kinds/camp/campfire.json');
+  assert.equal(fire.geometry.clear_mm, 900);
+  assert.deepEqual(F.validateEntry(fire), []);
+  for (const clear_mm of [0, -1, 2501, 900.5, '900', null]) { const bad = copy(fire); bad.geometry.clear_mm = clear_mm; refused(bad, 'geometry.clear_mm', '2500'); }
 });
 
 const row0 = kinds => kinds.get('mars:deck_row_2');
@@ -336,6 +344,16 @@ test('#6929: a form may say it ends its activity (`ends`, the words of why, by k
   const kettle = load('content/kinds/kitchen/kettle.json'), form = Object.keys(kettle.forms)[0];
   const lone = copy(kettle); lone.forms[form].ends = 'card'; lone.text.card ??= 'A kettle.';
   refused(lone, `forms.${form}.ends`, 'roles are its links');
+});
+
+test('an act may be walked from either end only when it is two walks to two ends (#11808)', () => {
+  const bridge = JSON.parse(readFileSync(new URL('../../content/kinds/places/bridge.json', import.meta.url), 'utf8'));
+  assert.equal(bridge.forms.cross.either_way, true);
+  assert.deepEqual(F.validateEntry(bridge), []);
+  for (const change of [(f) => { f.either_way = 'yes'; }, (f) => { f.steps.pop(); }, (f) => { f.steps[1].point = f.steps[0].point; }, (f) => { f.steps.splice(1, 0, {step: 'wait', us: 1000000}); }]) {
+    const e = copy(bridge); change(e.forms.cross);
+    refused(e, 'forms.cross.either_way', '');
+  }
 });
 
 test('souls#7921: a role may say its `turn`, a field and its value or an enum field whose values name the role; a wrong shape is refused by name', () => {
@@ -538,6 +556,17 @@ test('#11141: a gate is a doorway by itself, and names the state that says wheth
   assert.ok(gate({}, {default: true}).includes('geometry.doorway'));
 });
 
+test('#11564: boxes and floors that stand while a state has a value name that state and its values', () => {
+  const box = [[0, 0, 100, 100, 0, 0, 500]], up = {field: 'open', is: ['false'], solids_mm: box}, down = {field: 'open', is: ['true'], floors: [{top_mm: 40, size_mm: [900, 900]}]};
+  const lid = (rows, more = {}) => { const e = JSON.parse(readFileSync(fileURLToPath(new URL('../../content/kinds/containers/garden_gate.json', import.meta.url)), 'utf8')); delete e.geometry.doorway; Object.assign(e.geometry, {solids_mm: [], while: rows}, more); return F.validateEntry(e).map(f => f.path); };
+  assert.deepEqual(lid([up, down]), []);
+  assert.deepEqual(lid([up], {solids_mm: undefined}), ['geometry.solids_mm']);
+  assert.deepEqual(lid([up], {doorway: 'open'}), ['geometry.while']);
+  for (const [row, path] of [[{...up, field: 'shut'}, 'field'], [{...up, is: [false]}, 'is'], [{...up, is: ['maybe']}, 'is'], [{...up, solids_mm: []}, 'solids_mm'], [{...down, floors: [{top_mm: 40}]}, 'floors'], [{...up, tops: []}, 'tops']]) assert.deepEqual(lid([row]), [`geometry.while.0.${path}`]);
+  assert.ok(lid([{field: 'open', is: ['true']}]).includes('geometry.while.0'));
+  assert.ok(lid([{...up, solids_mm: Array(65).fill(box[0])}]).includes('geometry.solids_mm'));
+});
+
 test('#10434: every number of a kind lies within the range the world takes', () => {
   const rust = read('v2/crates/replica/src/kinds/defined.rs');
   const most = /pub const NUMBER_MOST: i128 = ([\d_]+);/.exec(rust)?.[1].replaceAll('_', '');
@@ -549,7 +578,7 @@ test('#10434: every number of a kind lies within the range the world takes', () 
   for (const n of [2 ** 53, -(2 ** 53)]) assert.ok(asks(n).includes(`forms.${form}.needs.${at}.at_least`));
 });
 
-test('#10440: a length, a speed, a wait and a time have a most each, the world\'s, and no shipped kind comes near one: ten times below, its bounds twice', () => {
+test('#10440: a length, a speed, a wait and a time have a most each, the world\'s, and no shipped kind comes near one: ten times below, its bounds and where a ride goes twice', () => {
   const rust = read('v2/crates/replica/src/kinds/defined.rs');
   const has = (name, value) => assert.match(rust, new RegExp(`const ${name}: i128 = ${value};`));
   has('LENGTH_MOST_MM', '100_000_000'); has('SPEED_MOST_MM_S', '100_000'); has('TIME_MOST_US', '365 \\* DAY_S \\* 1_000_000'); has('DAY_S', '24 \\* 60 \\* 60'); has('OWN_LENGTH_MOST_MM', 'BOUNDS_MOST_MM as i128');
@@ -574,13 +603,19 @@ test('#10440: a length, a speed, a wait and a time have a most each, the world\'
   const chest = (far, own) => { const e = load('content/kinds/storage/chest.json'); e.links.looker.within_mm = far; e.points.stand.at_mm = [0, 0, -own]; return F.validateEntry(e).filter(f => f.reason.includes('at most, from')).map(f => f.path).sort(); };
   assert.deepEqual(chest(F.LENGTH_MOST_MM, F.OWN_LENGTH_MOST_MM), []);
   assert.deepEqual(chest(F.LENGTH_MOST_MM + 1, F.OWN_LENGTH_MOST_MM + 1), ['links.looker.within_mm', 'points.stand.at_mm.2']);
-  const near = [], walk = (v, key, step, at, part = 'whole') => {
-    if (typeof v === 'number') { const [most] = F.mostOf(key, step, part); if (most < Number.MAX_SAFE_INTEGER && Math.abs(v) * (key === 'bounds_mm' || part === 'drawn' ? 2 : 10) > most && key !== 'for_s') near.push(`${at} ${v}`); }
+  // Where a ride stops and what it passes say how far the thing reaches in the world, not how large a thing on it is: as its bounds (#11661).
+  const far = (f, e) => [...(e.ride?.stops ?? []).map(n => `${f}.points.${n}.at_mm`), `${f}.ride.way_mm`];
+  let near = [], reaches = [];
+  const walk = (v, key, step, at, part = 'whole') => {
+    if (typeof v === 'number') { const [most] = F.mostOf(key, step, part); if (most < Number.MAX_SAFE_INTEGER && Math.abs(v) * (key === 'bounds_mm' || part === 'drawn' || reaches.some(p => at.startsWith(p)) ? 2 : 10) > most && key !== 'for_s') near.push(`${at} ${v}`); }
     else if (Array.isArray(v)) v.forEach((x, i) => walk(x, key, step, `${at}.${i}`, part));
     else if (v && typeof v === 'object') for (const [k, x] of Object.entries(v)) walk(x, k, 'step' in v, `${at}.${k}`, F.partOf(part, k));
   };
   const files = readdirSync(root + 'content/kinds', {recursive: true}).filter(f => f.endsWith('.json'));
   assert.ok(files.length > 400);
-  for (const f of files) walk(JSON.parse(read(`content/kinds/${f}`)), '', false, f);
-  assert.deepEqual(near, []);
+  const tight = (f, e) => { near = []; reaches = far(f, e); walk(e, '', false, f); return near; };
+  assert.deepEqual(files.flatMap(f => tight(f, JSON.parse(read(`content/kinds/${f}`)))), []);
+  const moved = change => { const e = load('content/kinds/rides/cable_car.json'); change(e); return tight('car', e); };
+  assert.deepEqual(moved(e => { e.slots.red_cabin.at_mm[2] = -117_500; }), ['car.slots.red_cabin.at_mm.2 -117500'], 'a seat as far out is too far');
+  assert.deepEqual(moved(e => { e.geometry.solids_mm[0][3] = 117_500; }), ['car.geometry.solids_mm.0.3 117500'], 'a part as large is too large');
 });

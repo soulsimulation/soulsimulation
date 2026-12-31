@@ -163,6 +163,12 @@ test('#6760: standing places on open ground expand to their hand-written entries
   assert.deepEqual(validateEntry(lasting), []);
   assert.deepEqual(casesOf(lasting), casesOf(e));
   assert.ok(validateEntry({...lasting, roles: {...lasting.roles, lasts_s: 0}}).some((x) => x.path === 'roles.lasts_s'));
+  // #11932: and that two of its members need the ground between them free.
+  const across = expand({...s, roles: {...s.roles, across: true}});
+  assert.equal(across.roles.across, true);
+  assert.deepEqual(validateEntry(across), []);
+  assert.deepEqual(casesOf(across), casesOf(e));
+  for (const bad of [false, 1, 'yes']) assert.ok(validateEntry({...across, roles: {...across.roles, across: bad}}).some((x) => x.path === 'roles.across'));
   // A standing place takes no join, leave or how-to, and needs its distance.
   s.roles.starter.join = {};
   s.roles.starter.howto = {lead: 'Lead.'};
@@ -198,7 +204,7 @@ test('#8139: a role near the activity may be given a place to stand as it joins:
   assert.deepEqual(join_.steps, [{step: 'walk_to', point: {arg: 'place'}}]);
   assert.deepEqual(join_.effects.map((x) => x.change), ['link', 'reparent']);
   assert.deepEqual(e.forms.leave_player.steps, [], 'it may be elsewhere by then: its leave moves nothing');
-  assert.deepEqual(e.forms.leave_player.effects.map((x) => x.change), ['unlink']);
+  assert.deepEqual(e.forms.leave_player.effects.map((x) => x.change), ['unlink', 'transfer', 'remove'], 'it gives back what it was lent (#12224), and is not moved');
   assert.deepEqual(Object.keys(e.slots), ['in_front', 'beside', 'at_the_stand'], 'the places a join gives come first');
   const at = join_.takes.place.of.map((n) => e.points[e.slots[n].stand].at_mm);
   assert.ok(Math.hypot(at[0][0] - at[1][0], at[0][2] - at[1][2]) >= 1000, 'two players stand a metre or more apart');

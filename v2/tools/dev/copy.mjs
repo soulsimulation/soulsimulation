@@ -10,7 +10,8 @@
 //                                                copy is seeded with; refuses what is not one
 //   node copy.mjs models <folder> <program>      puts that file's models into the world's folder, each checked by the
 //                                                engine's `assets-check`
-//   node copy.mjs commands <folder> <base> <world>  writes `<folder>/soul` and `<folder>/god`, and starts nothing
+//   node copy.mjs commands <folder> <base> <world>  writes `<folder>/soul` and `<folder>/god`, in a folder that
+//                                                stays `<folder>/rule` too (rule.mjs), and starts nothing
 //   node copy.mjs soul <folder> <base> <world>   pairs one test Soul with the copy, in a home inside the folder; in one
 //                                                that stays, starts the Soul it has: `<folder>/soul` does, once a run
 //   node copy.mjs creator <folder> <base> <world>  pairs the copy's creator there too: `<folder>/god` does, once a run
@@ -188,6 +189,13 @@ function commands(dir, base, world) {
 exec env ${ALONE}=1 ${q(command)} god "$@"
 `);
   chmodSync(god, 0o700);
+  // Only for a world that stays: a rule counts from a start on. With run.sh's id, which runs this once it takes a signal.
+  if (!stays(dir)) return;
+  writeFileSync(join(dir, 'rule'), `#!/bin/sh
+exec ${[process.execPath, join(import.meta.dirname, 'rule.mjs'), dir, String(process.ppid)].map(q).join(' ')} "$@"
+`);
+  chmodSync(join(dir, 'rule'), 0o700);
+  console.log(`rule  ${join(dir, 'rule')} on evening-rain   (a rule of your own, or one from v2/addons: checked, switched on, and told when it is next seen; off ends it)`);
 }
 
 /** Runs `start` unless this run of the copy has done it (`up` is there). One start at a time, the Soul's and the creator's

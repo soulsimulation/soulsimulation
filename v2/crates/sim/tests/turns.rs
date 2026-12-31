@@ -7,17 +7,23 @@
 mod common;
 
 use common::{arrived, dist, humanoid, id, stand, walk};
+use replica::bodies::SkillShape;
+use replica::encode::Name;
+use replica::host::{Host, Progress, Skill};
 use replica::ids::Id;
 use replica::pose::{Frame, Quat, Support, Vec3};
 use replica::time::Micros;
 use replica::world_model::show;
 use sim::host::{Runner, waiting};
 use sim::links::Kind;
-use sim::links::turns::{Facts, State, Turn, Turns};
+use sim::links::turns::{Facts, State, Turn, Turns, narrow};
 use sim::unstick::{APART, Ladder, Rung};
+use sim::walk::World;
 use sim::walk::town::Town;
 use skills::route::LEVEL;
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 const SPEED: i64 = 1_400_000; // µm a second
 const TICK: i64 = 50_000; // µs
@@ -763,9 +769,9 @@ fn c6263_a_held_carry_climbs_the_ladder() {
     }
 }
 
-/// #9344: nobody is named as closing the way of a walk that waits for a stair taken in turns, nor of one held at the
-/// stair's end: what it waits for is at the far end, and the next in the queue is no help. A body stays where the first
-/// walker lands; two more come after it.
+/// #9344: the next in the queue is not named as closing the way of a walk that waits for a stair taken in turns, nor of
+/// one held at the stair's end: what it waits for is at the far end. A body stays where the first walker lands, and it
+/// alone is named (#11875); two more come after the first.
 #[test]
 fn i9344_a_walk_that_waits_for_a_stair_is_not_told_of_the_next_in_the_queue() {
     let (mut t, nodes) = town();
@@ -780,7 +786,7 @@ fn i9344_a_walk_that_waits_for_a_stair_is_not_told_of_the_next_in_the_queue() {
         ladder.add(w, w, SPEED, f1, up[20 + k], legs);
     }
     let mut lands = None;
-    let (mut waited, mut held, mut on_line) = (0, 0, 0);
+    let (mut waited, mut held, mut on_line, mut named) = (0, 0, 0, 0);
     for _ in 0..1_200 {
         ladder.step(&mut c, &mut t).expect("a step");
         if lands.is_none()
@@ -799,7 +805,10 @@ fn i9344_a_walk_that_waits_for_a_stair_is_not_told_of_the_next_in_the_queue() {
             if !waits && !c.controller.held(w) {
                 continue;
             }
-            assert_eq!(ladder.closers(&c, &t, w), None, "{} waits", show(w));
+            for (by, ..) in ladder.closers(&c, &t, w).into_iter().flatten() {
+                assert_eq!(by, blocker, "{} waits: who stands where it lands", show(w));
+                named += 1;
+            }
             (waited, held) = (waited + i64::from(waits), held + i64::from(!waits));
             let b = c.controller.body(w).expect("a walker");
             let (node, p) = (sim::walk::node_of(b), b.pose.position);
@@ -818,6 +827,186 @@ fn i9344_a_walk_that_waits_for_a_stair_is_not_told_of_the_next_in_the_queue() {
     );
     assert!(held * TICK > 5_000_000, "one is held at its end: {held}");
     assert!(on_line > 0, "the next in the queue stands on a line");
+    assert!(named > 0, "who stands where it lands is named (#11875)");
+}
+
+/// How a walk of #11357 ends while it waits for a narrow place.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Stopped {
+    /// Its order is ended, as when its owner stops it.
+    Order,
+    /// Its body stays by its own order.
+    Stays,
+    /// Others stand all round it, and the world ends the walk by name.
+    WalledIn,
+    /// The walk gives up by itself.
+    GivesUp,
+}
+
+/// A walk that gives up by itself once `now` is set, as one does that finds no way on.
+struct GivesUp {
+    route: Box<skills::route::Route>,
+    now: Arc<AtomicBool>,
+}
+
+impl Skill for GivesUp {
+    fn shape(&self) -> SkillShape {
+        self.route.shape()
+    }
+    fn step(&mut self, host: &mut dyn Host) -> Progress {
+        if self.now.load(Ordering::Relaxed) {
+            return Progress::Failed(Name::new("souls:no-way").unwrap());
+        }
+        self.route.step(host)
+    }
+}
+
+/// #11357: a walk to a stair, a doorway or a ladder that ends before it is there, however it ends, waits for it no more: one
+/// at the other end is let in at once, not when the turn it never uses is taken back; and the first can go later.
+#[test]
+fn i11357_one_stopped_on_its_way_to_a_narrow_place_keeps_nobody_from_it() {
+    let (mut plan, _) = town();
+    let links: Vec<_> = (plan.buildings.iter().flat_map(|b| b.links.iter()))
+        .filter(|l| narrow(l) && l.blocked.is_none())
+        .cloned()
+        .collect();
+    let (mut met, mut wrong) = (BTreeSet::new(), Vec::new());
+    for l in links {
+        let kind = format!("{:?}", l.kind);
+        let [Some(one), Some(two)] = l.ends else {
+            continue;
+        };
+        if met.contains(&kind) {
+            continue;
+        }
+        let place = |t: &Town, who: Id, floor: Id, at: Vec3| {
+            let on = t.surfaces.get(&floor)?;
+            let frame = Frame {
+                node: floor,
+                slot: None,
+            };
+            on.place(who, frame, at, Quat::IDENTITY).ok()
+        };
+        // Two points 2 to 3 m from its ends, the way between them over it alone.
+        let near = |t: &Town, e: sim::links::End| -> Vec<(Id, Vec3)> {
+            let m = e.middle();
+            [2_000_000, 2_500_000, 3_000_000]
+                .into_iter()
+                .flat_map(|d| [(d, 0), (-d, 0), (0, d), (0, -d)])
+                .map(|(x, z)| Vec3::new(m.x + x, m.y, m.z + z))
+                .filter_map(|at| place(t, id(0), e.floor, at))
+                .map(|b| (e.floor, b.pose.position))
+                .collect()
+        };
+        let (here, there) = (near(&plan, one), near(&plan, two));
+        let mut over = |a: (Id, Vec3), b: (Id, Vec3)| {
+            let body = stand(&plan, id(0), a.0, a.1);
+            let legs = plan.plan(&body, b.0, b.1);
+            legs.is_ok_and(|legs| legs.iter().filter_map(|x| x.link).eq([l.id]))
+        };
+        let mut pairs = here
+            .iter()
+            .flat_map(|a| there.iter().map(move |b| (*a, *b)));
+        let Some((a, b)) = pairs.find(|&(a, b)| over(a, b) && over(b, a)) else {
+            continue;
+        };
+        met.insert(kind.clone());
+        for how in [
+            Stopped::Order,
+            Stopped::Stays,
+            Stopped::WalledIn,
+            Stopped::GivesUp,
+        ] {
+            let (mut t, _) = town();
+            let (mut c, mut ladder) = (Runner::new(TICK), Ladder::new());
+            let (stopped, other) = (id(1), id(2));
+            let lets_in = |t: &Town, who: Id| t.turns.as_ref().expect("turns").granted(&l, who);
+            let body = stand(&t, stopped, a.0, a.1);
+            let legs = t.plan(&body, b.0, b.1).expect("a plan");
+            let now = Arc::new(AtomicBool::new(false));
+            let skill = GivesUp {
+                route: common::route(&legs, SPEED, TICK),
+                now: now.clone(),
+            };
+            c.add(humanoid(), body, Box::new(skill)).expect("a walk");
+            ladder.add(stopped, stopped, SPEED, b.0, b.1, legs);
+            let let_in = (0..1_200).any(|_| {
+                ladder.step(&mut c, &mut t).expect("a step");
+                lets_in(&t, stopped)
+            });
+            assert!(let_in, "{kind}: the first one is let in");
+            // Stopped short of where others step out (`turns::ROOM`), which a body at rest keeps shut.
+            let at = c.controller.body(stopped).expect("a body").pose.position;
+            assert!(dist(at, one.middle()) > 1_000_000, "{kind}: a metre short");
+            let round: Vec<Id> = (0..24).map(|k| id(20 + k)).collect();
+            match how {
+                Stopped::Order => c.end_order(stopped),
+                Stopped::Stays => c.stay(stopped),
+                Stopped::GivesUp => now.store(true, Ordering::Relaxed),
+                Stopped::WalledIn => {
+                    for (k, &who) in round.iter().enumerate() {
+                        let turn = k as f64 * std::f64::consts::TAU / round.len() as f64;
+                        let (x, z) = ((turn.cos() * 7e5) as i64, (turn.sin() * 7e5) as i64);
+                        let by = Vec3::new(at.x + x, at.y, at.z + z);
+                        if let Some(b) = place(&t, who, a.0, by) {
+                            c.add_body(humanoid(), b).expect("a body");
+                            c.stay(who);
+                        }
+                    }
+                }
+            }
+            let ends = (0..600).position(|_| {
+                ladder.step(&mut c, &mut t).expect("a step");
+                !c.running(stopped)
+            });
+            assert!(ends.is_some(), "{kind}, {how:?}: its walk ends");
+            if matches!(how, Stopped::WalledIn | Stopped::GivesUp) {
+                let end = c.ended.get(&stopped).map(|e| &e.1);
+                assert!(
+                    matches!(end, Some(Progress::Failed(_))),
+                    "{kind}, {how:?}: {end:?}"
+                );
+            }
+            let body = stand(&t, other, b.0, b.1);
+            let legs = walk(&mut c, &mut t, body, SPEED, a.0, a.1).expect("a plan");
+            ladder.add(other, other, SPEED, a.0, a.1, legs);
+            let mut waited = 0;
+            let crosses = (0..1_200).any(|_| {
+                ladder.step(&mut c, &mut t).expect("a step");
+                let waits = waiting(c.fields.get(&other)).is_some();
+                waited += i64::from(waits && !lets_in(&t, other));
+                c.controller.carrying(other) == Some(l.id)
+            });
+            // Once the other one is over, the first sets off again, and nobody stands round it any more.
+            for _ in 0..600 {
+                ladder.step(&mut c, &mut t).expect("a step");
+            }
+            for who in round {
+                c.staying.remove(&who);
+                c.controller.remove(who);
+            }
+            c.staying.remove(&stopped);
+            let body = *c.controller.body(stopped).expect("a body");
+            let legs = walk(&mut c, &mut t, body, SPEED, b.0, b.1).expect("a plan");
+            ladder.add(stopped, id(3), SPEED, b.0, b.1, legs);
+            let goes = (0..1_200).any(|_| {
+                ladder.step(&mut c, &mut t).expect("a step");
+                c.controller.carrying(stopped) == Some(l.id)
+            });
+            println!(
+                "#11357 {kind}, {how:?}: its walk ended after {} ticks; the other crosses {crosses}, waited {waited} ticks; \
+                 the first goes later {goes}",
+                ends.unwrap_or_default() + 1
+            );
+            if !crosses || waited * TICK > 1_000_000 || !goes {
+                wrong.push(format!(
+                    "{kind}, {how:?}: {crosses}, {waited} ticks, {goes}"
+                ));
+            }
+        }
+    }
+    assert_eq!(met.len(), 3, "a stair, a doorway and a ladder: {met:?}");
+    assert!(wrong.is_empty(), "{wrong:#?}");
 }
 
 /// #6263 A1, review: a body that comes to stand where a crossing taken in turns lands while it is under way holds it at
@@ -1705,7 +1894,6 @@ fn c7549_six_sent_up_one_ordinary_stair_at_once_all_arrive() {
 /// down on the first and stepped out.
 #[test]
 fn c7549_a_crossing_onto_a_body_at_rest_lands_beside_it_at_a_wide_doorway() {
-    use sim::links::turns::narrow;
     let (t0, _) = town();
     let l = t0
         .buildings
@@ -1941,7 +2129,6 @@ fn i7664_two_reaching_a_links_two_ends_in_one_tick_land_two_radii_apart() {
 /// every change started the walkers' clocks again, and both stood there for ever.
 #[test]
 fn i10258_where_somebody_stays_by_each_end_every_walk_ends() {
-    use sim::links::turns::narrow;
     let (first, _) = town();
     let links: Vec<_> = first
         .buildings

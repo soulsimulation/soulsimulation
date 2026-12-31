@@ -18,27 +18,43 @@
 //           steam   permille of a plume leaving the part (0 none, 1000 full)       flame  permille of a flame burning on the part
 //           grow    a plant's stage in permille of a stage, from the part up (0 seed, 1000 sprout, 2000 leafy, 3000 flowering, 4000 fruiting)
 //           wilt    permille of how far the plants on the part hang (0 fresh, 1000 wilted)
+//           throw   the part is thrown from hand to hand (below)
 //   at      a table of field value (as text: "true", "hot", "3") to the amount; for bool and enum fields
 //   range   [min, max] whole numbers of a number field, with `to` [amount at min, amount at max]: linear between,
-//           clamped outside. A fractional field is carried in permille, so a half-full cup is 500.
+//           clamped outside, but for a rotate of whole turns without `over_us`, which goes on. A fractional field is carried in permille, so a half-full cup is 500.
 //   over_us the part takes this long, in microseconds, to get from the amount of the previous state to this one
 //
 // A timed field (SA-D1b, #2886) is held as its three stored numbers {value, per_s, set_us}; given `now_us` (world time
 // on the viewer) a range row reads it at that time with SA-F5a's `valueAt`, so a level rises with nothing sent.
 //
+// A row whose field is `@time_of_day` follows the world's own clock instead of a state field: the hands of a clock, or
+// what goes round once a day (`TIME_OF_DAY`).
+//
+// A `throw` row (#12206): { part, field, do: throw, range, thrown_by, held_by, lies_mm, arc_mm? }. `field` is a timed field, the
+// time since the throw; `thrown_by` and `held_by` are enum fields whose values are places: from which it was thrown, and to which
+// it goes and where it is then. `range` [leaves, lands]: at which values of the field it leaves the hand and arrives in the
+// other. `lies_mm`: where it lies at each place while nobody stands there. `arc_mm`: how high it rises over the straight way.
+// The viewer draws it in the hand of whoever stands at a place and in the air between; `looks` says nothing of it.
+//
 // Names (parts, picks) keep to letters, digits and _ - . : / @ so Engine v2's encoding accepts them.
 
 import { valueAt, type Timed } from './rules.ts';
 
-export const DOS = Object.freeze(['rotate', 'slide', 'scale', 'show', 'glow', 'tint', 'pick', 'steam', 'flame', 'grow', 'wilt', 'sound']);
+export const DOS = Object.freeze(['rotate', 'slide', 'scale', 'show', 'glow', 'tint', 'pick', 'steam', 'flame', 'grow', 'wilt', 'sound', 'throw']);
 /** The synthesised sounds the page makes (apps/web/src/gen-mesh/sound-plan.ts KINDS: a test keeps the two equal), and a tune played as notes. */
 export const SOUNDS = Object.freeze(['water', 'stream', 'fire', 'wind', 'creak', 'birds', 'bell', 'hum', 'engine', 'chime', 'frogs', 'music', 'waves', 'crickets', 'chatter', 'footsteps', 'leaves', 'flag', 'waterfowl', 'bees', 'kettle', 'tune']);
 export const MODES = Object.freeze(['loop', 'once']);
 export const MAX_REACH_MM = 120000;
+/** The highest a thrown part rises over the straight way. */
+export const MAX_ARC_MM = 20000;
 export const AXES = Object.freeze(['x', 'y', 'z']);
 /** What Engine v2's encoding accepts in a name. */
 export const NAME = /^[A-Za-z0-9_\-.:/@]+$/;
 export const MAX_ROWS = 64;
+/** The field of a row that follows the world's time of day, the one the sun stands by: whole seconds since midnight, 0 to
+ *  86399. No kind can have a state field of this name. It turns or slides a part; other rows of it draw nothing. */
+export const TIME_OF_DAY = '@time_of_day';
+const byDay = (row: { do?: unknown }) => row.do === 'rotate' || row.do === 'slide';
 
 export type Value = boolean | number | string | Timed;
 export type LookRow = {
@@ -58,6 +74,11 @@ export type LookRow = {
   tune?: string;
   mood?: string;
   link?: string;
+  /** #12206: a throw row's: the fields that name the place it was thrown from and the one it goes to and stays at; where it lies at each. */
+  thrown_by?: string;
+  held_by?: string;
+  lies_mm?: Record<string, [number, number, number]>;
+  arc_mm?: number;
   /** #6484: a tune row's piece is the value of this state field (an enum: a tune's id, or a piece by its place in the list). */
   tune_from?: string;
 };
@@ -86,6 +107,8 @@ export type LooksInput = {
   /** World time on the viewer, in whole microseconds, and the kind's fields (their min and max): only timed fields use them. */
   now_us?: number | bigint;
   fields?: Record<string, { min?: number | bigint; max?: number | bigint }>;
+  /** The world's time of day on the viewer, in whole seconds since midnight: only rows of `TIME_OF_DAY` use it. */
+  day_s?: number;
 };
 /** A value stored as a timed field's three whole numbers. */
 export const isTimed = (v: unknown): v is Timed => isObj(v) && 'value' in v && 'per_s' in v && 'set_us' in v;
@@ -102,10 +125,13 @@ export function checkTable(table: unknown, fields?: Record<string, { type?: stri
   table.forEach((r, i) => {
     const p = `looks.table.${i}`;
     if (!isObj(r)) return void errs.push(`${p}: a row is an object`);
-    for (const k of Object.keys(r)) if (!['part', 'field', 'do', 'axis', 'at', 'range', 'to', 'over_us', 'sound', 'mode', 'reach_mm', 'event', 'level', 'tune', 'mood', 'link', 'tune_from'].includes(k)) errs.push(`${p}.${k}: not a looks field`);
+    for (const k of Object.keys(r)) if (!['part', 'field', 'do', 'axis', 'at', 'range', 'to', 'over_us', 'sound', 'mode', 'reach_mm', 'event', 'level', 'tune', 'mood', 'link', 'tune_from', 'thrown_by', 'held_by', 'lies_mm', 'arc_mm'].includes(k)) errs.push(`${p}.${k}: not a looks field`);
     if (!DOS.includes(r.do as string)) errs.push(`${p}.do: one of ${DOS.join(', ')}`);
     if (r.do === 'sound') return void checkSound(r, p, fields, errs);
-    if (typeof r.field !== 'string' || (fields && !(r.field in fields))) errs.push(`${p}.field: names a state field of the kind`);
+    if (r.do === 'throw') return void checkThrow(r, p, fields, errs);
+    for (const k of ['thrown_by', 'held_by', 'lies_mm', 'arc_mm']) if (r[k] !== undefined) errs.push(`${p}.${k}: only a throw has a ${k}`);
+    if (r.field === TIME_OF_DAY) { if (!byDay(r) || r.range === undefined || r.over_us !== undefined) errs.push(`${p}.field: the time of day turns or slides a part, by range and to, with no over_us`); }
+    else if (typeof r.field !== 'string' || (fields && !(r.field in fields))) errs.push(`${p}.field: names a state field of the kind, or ${TIME_OF_DAY}`);
     if (r.do === 'pick') { if (r.part !== undefined) errs.push(`${p}.part: a pick names its parts in at`); }
     else if (typeof r.part !== 'string' || !NAME.test(r.part)) errs.push(`${p}.part: a name of letters, digits and _ - . : / @`);
     if (r.axis !== undefined && !AXES.includes(r.axis as string)) errs.push(`${p}.axis: one of ${AXES.join(', ')}`);
@@ -137,6 +163,24 @@ export function checkTable(table: unknown, fields?: Record<string, { type?: stri
     }
   });
   return errs;
+}
+
+function checkThrow(r: Record<string, unknown>, p: string, fields: Parameters<typeof checkTable>[1], errs: string[]) {
+  if (typeof r.part !== 'string' || !NAME.test(r.part)) errs.push(`${p}.part: a name of letters, digits and _ - . : / @`);
+  for (const k of Object.keys(r)) if (!['part', 'field', 'do', 'range', 'thrown_by', 'held_by', 'lies_mm', 'arc_mm'].includes(k)) errs.push(`${p}.${k}: a throw has no ${k}`);
+  const f = typeof r.field === 'string' ? fields?.[r.field] : undefined;
+  if (typeof r.field !== 'string' || (fields && f?.type !== 'timed')) errs.push(`${p}.field: names a timed state field of the kind, the time since the throw`);
+  const rg = r.range as unknown;
+  if (!Array.isArray(rg) || rg.length !== 2 || !rg.every(isInt) || rg[0] < 0 || !(rg[0] < rg[1])) errs.push(`${p}.range: [leaves the hand, arrives], whole numbers of the field, the first below the second`);
+  const lies = isObj(r.lies_mm) ? r.lies_mm : null;
+  if (!lies || Object.keys(lies).length < 2) errs.push(`${p}.lies_mm: a table of place to where it lies there, [x, y, z], two places or more`);
+  else for (const [k, v] of Object.entries(lies)) if (!NAME.test(k) || !Array.isArray(v) || v.length !== 3 || !v.every(isInt)) errs.push(`${p}.lies_mm.${k}: [x, y, z], whole millimetres`);
+  for (const k of ['thrown_by', 'held_by']) {
+    const e = typeof r[k] === 'string' ? fields?.[r[k] as string] : undefined;
+    if (typeof r[k] !== 'string' || (fields && e?.type !== 'enum')) errs.push(`${p}.${k}: names an enum state field of the kind, its values places`);
+    else if (e && lies) for (const v of e.values ?? []) if (!(v in lies)) errs.push(`${p}.lies_mm: ${v}, a value of ${r[k] as string}, has a place too`);
+  }
+  if (r.arc_mm !== undefined && !(isInt(r.arc_mm) && r.arc_mm >= 0 && r.arc_mm <= MAX_ARC_MM)) errs.push(`${p}.arc_mm: whole millimetres from 0 to ${MAX_ARC_MM}`);
 }
 
 function checkSound(r: Record<string, unknown>, p: string, fields: Parameters<typeof checkTable>[1], errs: string[]) {
@@ -201,13 +245,17 @@ function timedNow(v: Timed, def: { min?: number | bigint; max?: number | bigint 
 
 /** The amount a row gives for a state, or undefined when the field is unset or no `at` entry covers its value. */
 function amountOf(row: LookRow, state: Record<string, Value>, input: LooksInput): number | string | undefined {
-  const held = state[row.field];
+  const held = row.field === TIME_OF_DAY ? (byDay(row) ? input.day_s : undefined) : state[row.field];
   const v = isTimed(held) ? timedNow(held, input.fields?.[row.field], input.now_us) : held;
   if (v === undefined) return undefined;
   if (row.at) return row.at[String(v)];
   if (!isInt(v) || !row.range || !row.to) return undefined;
   const [lo, hi] = row.range, [a, b] = row.to;
-  const t = clamp(v, lo, hi) - lo;
+  // a row that turns a part whole times goes on turning beyond its range (a clock's hand by the time, a wheel by the way
+  // it has rolled): its two ends are one place, so nothing jumps. One that takes its time (`over_us`: a crank wound three
+  // times as a gate opens) stops at its ends: it is on its way from the one to the other
+  const round = (v < lo || v > hi) && row.over_us === undefined && row.do === 'rotate' && a !== b && (Number(b) - Number(a)) % 360_000 === 0;
+  const t = round ? (((v - lo) % (hi - lo)) + (hi - lo)) % (hi - lo) : clamp(v, lo, hi) - lo;
   if (typeof a === 'string' || typeof b === 'string') return t * 2 < hi - lo ? a : b;
   return lerp(a, b, t, hi - lo);
 }

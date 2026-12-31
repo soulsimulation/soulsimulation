@@ -30,7 +30,7 @@
 
 An automatic review does not establish that the final patch received its required independent read.
 For engine-core changes, consequential scope or contract changes and any required review, record the
-reviewed head and address each finding. Ensure the final change is covered. The [coordinator](development-coordinator.md#the-board)
+reviewed head and address each finding. Ensure the final change is covered. The [coordinator](development-coordinator.md#the-owners-view)
 also commissions a separate review of direction before widening a journey or when progress stalls.
 
 ## Answering review

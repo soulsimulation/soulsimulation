@@ -11,7 +11,7 @@ import { validateSpec, applyOverrides } from './spec.mjs';
 import { startRun, summarizeRecordings, RECEIPT } from './lifecycle.mjs';
 import { previewRecording, packageRun, listRecordings } from './recording.mjs';
 
-let nextPort = 43270;
+let nextPort = 23570; // see runs.test.mjs
 function fixture() {
   const dir = mkdtempSync(join(tmpdir(), 'soul-rec-'));
   const serverRoot = join(dir, 'root');

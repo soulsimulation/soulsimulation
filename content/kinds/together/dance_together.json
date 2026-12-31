@@ -29,6 +29,7 @@
  },
  "forms": {},
  "roles": {
+  "across": true,
   "one": {
    "need": "required",
    "places": {

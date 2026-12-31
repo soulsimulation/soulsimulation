@@ -3,10 +3,11 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { sampleTake } from '../../../../mars/viewer/engine/take/replay.ts';
 import type { Take } from '../../../../mars/viewer/engine/take/types.ts';
+import { TakePeople } from '../../../../mars/viewer/app/engine-view/take-replay.ts';
 import { readFileSync } from 'node:fs';
 import { ACTIVITY_OVERLAYS, CYCLES, FACE_DOWN, LYING } from '../../../../mars/viewer/app/engine-view/activity-poses.ts';
 import { cut, endGesture, endReading, gestureAt, gestureFrom, gestureOf, LOOP_HOLD, readingFrom, reachesCut } from './take-gestures.ts';
-import { chunkOf, TICK_US, type Body } from './takes.ts';
+import { activityAt, chunkOf, heldToBeat, TICK_US, type Body } from './takes.ts';
 
 const FROM = 2000, t0 = FROM * TICK_US, frame = { rulesVersion: 'test/1', datetime: null };
 
@@ -154,7 +155,25 @@ test('0.134 T2: holding hands side by side, the left one holds with its right ha
   assert.deepEqual(at(0.5).v2_c.state.handHold, { with: 'v2_d', hand: 'right', since: FROM });
   assert.deepEqual(at(0.5).v2_d.state.handHold, { with: 'v2_c', hand: 'left', since: FROM });
   assert.deepEqual(at(1.5).v2_c.state.handHold, { with: 'v2_d', hand: 'right', since: FROM, release: FROM + 20 }, 'let go at 1 s');
-  assert.equal(at(4).v2_c.state.handHold ?? null, null, 'gone once the arms are down');
+  assert.equal(at(4.5).v2_c.state.handHold ?? null, null, 'gone once the arms are down and an idle gesture is back in full (3.3 s after)');
+});
+
+test('two who dance hand in hand face to face: both dance on the beat, each a hand in the other\'s on one side of them; the one left behind stops', async () => {
+  const g = (target: string) => ({ ...heldToBeat(gestureFrom({ name: 'eden:dance_hand_in_hand', start: t0, ends: [t0 + 600_000, Number.MAX_SAFE_INTEGER], target })!) });
+  // P at x 0 faces +x, R at x 600 faces back at it
+  const P: Body = { entity: 'v2_p', node: 'n-p', soul: 's-p', name: 'Pim', heading: 0, samples: [{ at: t0 - 1_000_000, p: [0, 0, 0] }], gestures: [g('n-r')] };
+  const R: Body = { entity: 'v2_r', node: 'n-r', soul: 's-r', name: 'Ro', heading: Math.PI, samples: [{ at: t0 - 1_000_000, p: [600, 0, 0] }], gestures: [g('n-p')] };
+  for (const b of [P, R]) endGesture(b.gestures!, t0, t0 + 3_000_000);
+  const take = chunkOf([P, R], FROM, frame, 160).take as unknown as Take, at = (s: number) => sampleTake(take, s).entities;
+  for (const id of ['v2_p', 'v2_r']) { assert.equal(at(1)[id].activity, 'dance'); assert.equal(at(1)[id].state.onBeat, 'dance'); assert.equal(at(3.5)[id].activity, 'idle', 'let go, it stands'); }
+  assert.deepEqual(at(1).v2_p.state.handHold, { with: 'v2_r', hand: 'left', since: FROM, facing: true, moves: true });
+  assert.deepEqual(at(1).v2_r.state.handHold, { with: 'v2_p', hand: 'right', since: FROM, facing: true, moves: true });
+  assert.equal(activityAt(P, t0 + 1_000_000), 'dance', 'so its card says it dances');
+  // what draws that hold is fetched for the first pair that needs it (facing-hold.ts)
+  const people = new TakePeople(take), drawn = () => (people as unknown as { humans: { facingHold?: { facingHold: unknown } } }).humans.facingHold; people.show(0, 0);
+  assert.equal(drawn(), undefined, 'not fetched before they dance');
+  people.show(1, 1); for (let i = 0; i < 200 && !drawn(); i++) await new Promise((r) => setTimeout(r, 5));
+  assert.equal(typeof drawn()?.facingHold, 'function', 'fetched as they do');
 });
 
 test('0.134 T2: a held hand let go (its record again, ended) ends that hold then', () => {

@@ -1,0 +1,36 @@
+{
+  "format": "souls-entry/1",
+  "kind": "eden:glass",
+  "owner": "thing",
+  "state": {
+    "glasses": { "n": 28, "type": "int", "unit": "count", "default": 1, "min": 0, "max": 1, "audience": { "rule": "everyone" } }
+  },
+  "points": {
+    "grip": { "role": "grip", "at_mm": [0, 62, 0] },
+    "rim": { "role": "contact", "at_mm": [0, 176, 0] }
+  },
+  "geometry": { "bounds_mm": [72, 176, 72] },
+  "forms": {},
+  "motion": { "how": "one_hand" },
+  "loose": { "ever": true },
+  "looks": {
+    "model": "look:glass",
+    "shape": {
+      "round": 2,
+      "shapes": [
+        { "kind": "lathe", "at": [0, 0, 0], "profile": [[0, 0], [31, 0], [30, 3], [4, 7], [4, 92], [16, 98]], "segments": 20, "tint": "glass" },
+        { "kind": "lathe", "at": [0, 0, 0], "profile": [[0, 96], [16, 98], [29, 112], [34, 140], [0, 140]], "segments": 20, "tint": "wine" },
+        { "kind": "lathe", "at": [0, 0, 0], "profile": [[34, 140], [35, 176], [33, 176], [32, 141]], "segments": 20, "tint": "glass" }
+      ],
+      "palette": { "glass": "#d8ecf2", "wine": "#e8c66a" },
+      "tags": ["kitchen", "item", "glass", "drink", "object"]
+    }
+  },
+  "text": {
+    "card": "A filled glass on a stem: held in one hand, to drink a toast with.",
+    "kitchen": "kitchen",
+    "wineglass": "wineglass",
+    "champagne_glass": "champagne glass"
+  },
+  "card": { "text": "card", "category": "kitchen", "synonyms": ["wineglass", "champagne_glass"] }
+}

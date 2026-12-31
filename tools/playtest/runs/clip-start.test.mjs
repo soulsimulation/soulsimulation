@@ -117,7 +117,7 @@ function specFixture() {
   const dir = tmp('clip-spec-'), serverRoot = join(dir, 'root');
   for (const f of ['v2/tools/dev/run.sh', 'v2/client/release.json', 'g.json']) { mkdirSync(join(serverRoot, f, '..'), { recursive: true }); writeFileSync(join(serverRoot, f), ''); }
   writeFileSync(join(dir, 'scenario.json'), JSON.stringify({ name: 'fixture', version: 1, seed: 1, providers: { allowed: ['codex'] }, world: { kind: 'dev', genesis: 'g.json', slug: 'pt-fixture', port: 4999 }, durationSec: 5, seats: [], god: null, observer: { cameras: [] }, director: { mode: 'scripted', script: [] }, review: { mode: 'deterministic' } }));
-  let port = 43470;
+  let port = 23470; // see runs.test.mjs
   return { dir, serverRoot, spec: (world = {}, observer = {}) => ({ soulRun: 1, scenario: join(dir, 'scenario.json'), cast: 'none', world: { port: port++, ...world }, observer: { check: false, ...observer } }) };
 }
 
@@ -155,7 +155,7 @@ test('a run applies world time after provision and before seats or cameras; the 
   const r = await startRun({ spec: f.spec({}, { cameras: ['wide'], record: ['wide'] }), serverRoot: f.serverRoot, outDir: join(f.dir, 'run'),
     worldTimeFn: (a) => { order.push('world time'); return applyWorldTime({ ...a, fetchImpl }); },
     execute: async ({ hooks, scenarioFile }) => { await hooks.afterProvision({ world: { base: NO_WORLD } }); order.push('seats and cameras'); assert.deepEqual(JSON.parse(readFileSync(scenarioFile, 'utf8')).observer.recordMeta.worldTimeRequested, { timeOfDay: 12, timeScale: 0 }); return 0; } });
-  assert.equal(r.status, 'completed', r.reason);
+  assert.equal(r.status, 'completed', JSON.stringify(r.errors ?? r.reason ?? null));
   assert.deepEqual(order, ['world time', 'seats and cameras']);
   assert.deepEqual(calls[1], ['/v1/god/env', { timeOfDay: 12, timeScale: 0, note: 'run world time (#888)' }]);
   const rec = JSON.parse(readFileSync(join(f.dir, 'run', RECEIPT), 'utf8'));

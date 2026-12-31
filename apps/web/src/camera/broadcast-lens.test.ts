@@ -9,7 +9,11 @@ import type { MapNode } from './space-map/inputs.ts';
 import type { Vec3 } from './planner/subject.ts';
 import { bustInView, headInView, onScreen, type MoveIn } from './broadcast-moves.ts';
 import { Lens, ZOOM } from './broadcast-sequences.ts';
-import { INTERIOR } from './interior.ts';
+import { INTERIOR } from './interior-numbers.ts';
+import { loadIndoors } from './interior-load.ts';
+
+// (as on a page whose indoor camera has come)
+await loadIndoors();
 
 /** The page's stage, in a test. */
 const page = () => {
@@ -497,17 +501,18 @@ test('Broadcast\'s place has nothing drawn close before the lens and shows every
 
 test('Broadcast\'s choice of a place goes through the drawn scene once, and on a slow device stops asking more than the head after a few milliseconds', async () => {
   const { FollowPlanner, OPEN } = await import('./planner/planner.ts');
-  for (const slow of [0, OPEN.ms + 1]) {
+  const machine = performance.now; let ms = 1000; performance.now = () => ms;  // (its own clock: only a look costs time)
+  try { for (const slow of [0, OPEN.ms + 1]) {
     let gone = 0, inside = false, out = 0, short = 0;
     const probe = Object.assign((ax: number, ay: number, az: number, bx: number, by: number, bz: number) => {
       if (!inside) out++;
       if (Math.hypot(bx - ax, by - ay, bz - az) > OPEN.near + 1e-6) return true;
-      short++; for (const end = performance.now() + slow; performance.now() < end;); return false;
+      short++; ms += slow; return false;
     }, { together: <T>(run: () => T): T => { gone++; inside = true; try { return run(); } finally { inside = false; } } });
     const pose = new FollowPlanner(new SpaceMap(), probe).update(0, 1 / 30, { kind: 'soul', members: [{ id: 'a', p: [0, 0, 0], future: [], facing: 0 }], direct: true, lens: 45 }, { eye: [40, 1.6, 40], look: [0, 1, 0], fov: 45, aspect: 16 / 9 });
     assert.deepEqual([gone, out], [1, 0], 'one pass, every look in it');
     if (slow) { assert.equal(short, 1, `${short} looks close to the lens`); assert.ok(Math.hypot(pose.eye[0], pose.eye[2]) < 30, `it films from ${pose.eye}`); } else assert.ok(short > 1);
-  }
+  } } finally { performance.now = machine; }
 });
 
 /** How near a line passes to the head of a Soul standing at `p` (m). */
@@ -563,4 +568,21 @@ test('a wide of something going on shows its first Soul at a quarter of the fram
   // (those who stand far apart are all in the picture first)
   const far = [[0, 0, 0], [-6, 0, 0], [6, 0, 0]] as Vec3[], o = new Lens().apply({ t: 0, pose: { eye: [0, 1.6, 10], look: [0, 1, 0], fov: 45, cut: true }, aspect: 16 / 9, beat: {}, kind: 'scene', wide: false, souls: far, cue: false, ask: { scale: 'W', move: 'still', least: 0.27 } });
   assert.ok(far.every((p) => onScreen([0, 1.6, 10], o.look, o.fov, 16 / 9, p)), `${o.fov}`);
+});
+
+test('#11868: one asleep on the ground, its head on its knees, is well inside the picture, near its middle, and not at its lower edge', async () => {
+  const { BroadcastStage, sequences } = await page(), seen = new Set<string>();
+  for (let seed = 1; seed <= 6; seed++) {
+    const stage = new BroadcastStage(seed, await sequences(seed)); let eye: Vec3 = [12, 3, 12], look: Vec3 = [0, 1, 0], shown = 45, cutAt = -Infinity, turned = 0;
+    for (let i = 0; i < 30 * 60; i++) {
+      const t = i / 30, o = stage.shot({ key: 'soul:a', focus: 'a', members: ['a'], tier: 1 }, { id: 'a', entities: { a: { p: [0, 0, 0], yaw: seed, activity: 'sleep' } }, chunks: [], tick: i, dt: 1 / 30, step: 1 / 30, fov: 45, shown, aspect: 16 / 9, roots: [] }, eye, look, t, cutAt, () => true);
+      if (!o || o === 'reject' || !('pose' in o)) continue;
+      const p = o.pose; if (p.cut || o.scale !== [...seen].at(-1)) turned = t; eye = [...p.eye] as Vec3; look = [...p.look] as Vec3; shown = p.fov; if (p.cut) cutAt = t;
+      // (a new scale without a cut turns the camera gently: looked at when it has)
+      if (!o.scale || o.scale === 'W' || t - turned < 2 && !p.cut) { if (o.scale) { seen.delete(o.scale); seen.add(o.scale); } continue; } seen.delete(o.scale); seen.add(o.scale);
+      const down = Math.atan2(look[1] - eye[1], Math.hypot(look[0] - eye[0], look[2] - eye[2])), at = (h: number) => (down - Math.atan2(h - eye[1], Math.hypot(eye[0], eye[2]))) / (shown / 360 * Math.PI);
+      assert.ok(at(.85) > -.6 && at(.1) < .6 && at(.45) < .3, `seed ${seed}, ${t.toFixed(1)} s, ${o.scale}: its head at ${at(.85).toFixed(2)}, its seat at ${at(.1).toFixed(2)} of half the picture below the middle`);
+    }
+  }
+  assert.ok(seen.has('C') && seen.has('M'), [...seen].join());
 });

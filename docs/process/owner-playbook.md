@@ -22,8 +22,8 @@ Tell it high-level priorities, wishes and stop conditions; it decides the engine
 you what it decided in the daily update. It persists changes so another session can resume. This does not
 require a separate supervisor service, and docs alone cannot supply an unavailable task-launch capability. Your
 coordinator stays engaged while the authorized agenda is running, using bounded waits and worker events; you can
-plan or ask questions while its lanes continue. Its [private state file](development-coordinator.md#state), the
-plan issue with its outcome trackers, and the board let a fresh session resume.
+plan or ask questions while its lanes continue. Its [private state file](development-coordinator.md#destination-route-position), the
+plan issue, and the board let a fresh session resume.
 
 Before the first implementation assignment the coordinator sends one preflight with decisions,
 anticipated needs and recommendations. A paused handoff stays paused. Once implementation is authorized,
@@ -47,7 +47,7 @@ sequential integration. A claim is not a filesystem lock: each writer gets its o
 
 The board (the master view) is where you follow progress: Messages, Lanes and Summary. The coordinator keeps all
 of it current after every wave, and the Messages tab is how you and it talk
-([the board](development-coordinator.md#the-board)). The plan issue and the outcome trackers say what the tasks are;
+([the board](development-coordinator.md#the-owners-view)). The plan issue says what the tasks are;
 GitHub issues, PRs and releases hold the detail. The [private overview design](../design/project-visibility.md)
 (**Now**, **Next**, **Needs you**, **Recently shipped**) is a separate, read-only view that is not deployed.
 

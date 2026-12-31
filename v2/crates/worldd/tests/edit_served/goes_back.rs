@@ -7,6 +7,11 @@
 //! its test left it. It has to start, run on for two seconds and take a walk from somebody, or let them get up. What it
 //! refuses is tried on this build, and counts where this build does it: some tests leave a world that nobody can start. A
 //! change that writes something new has a served test, and so it is asked here with nothing added.
+//!
+//! A test may end between a release's entries going in and the start that would take them. A rollback puts such a world's
+//! own entries back whole before the older engine starts ([`its_own_back`]), so that engine gets them here too.
+//! A world made from a template gets the entries it was made with where that engine would not start with the release's
+//! ([`as_made_back`]), by the rollback's own command.
 
 use super::*;
 use std::sync::Mutex;
@@ -28,11 +33,67 @@ enum Did {
     Walked,
 }
 
-/// The kept world `kept` under the engine `by`, on a copy at `at`.
-fn tried(by: &Path, kept: &Path, at: &Path) -> Did {
+/// What a rollback does to the entries of the world in `dir` before the older engine starts on it: a world never started
+/// on the set in its `entries/` gets the one it last served back whole, and the list of kinds held goes. That is
+/// `supervisor::deploy`'s own rule, but for its record of which build served the set, which a test's swap doesn't write.
+/// Whether it did, or why it could not: then the world starts on what it has, as after a rollback.
+fn its_own_back(dir: &Path) -> std::io::Result<bool> {
+    use supervisor::deploy::{
+        ENTRIES_BEFORE, ENTRIES_SERVED, end_held, entries_digest, swap_entries,
+    };
+    let kept = entries_digest(&dir.join(ENTRIES_BEFORE));
+    let served = std::fs::read_to_string(dir.join(ENTRIES_SERVED)).ok();
+    if kept.is_none() || served.as_deref().map(str::trim) != kept.as_deref() {
+        return Ok(false);
+    }
+    if entries_digest(&dir.join("entries")) == kept {
+        return Ok(false);
+    }
+    swap_entries(dir, false)?;
+    let _ = end_held(dir);
+    Ok(true)
+}
+
+/// The rest of what a rollback does to them, where a release changed entries the world was made with (`entries.made`, a
+/// world from a template): this build, the one being left, makes ready what `by` starts with (`worldd entries back`),
+/// and that goes in. An engine from before #12025 starts with none whose roles are others than the world's header names.
+/// Whether a set went in, or why the rollback would be refused.
+fn as_made_back(by: &Path, dir: &Path, room: &Path) -> Result<bool, String> {
+    use supervisor::deploy::{ENTRIES_BACK, ENTRIES_NOT_READY};
+    if !dir.join("entries.made").is_dir() {
+        return Ok(false);
+    }
+    let (code, said) = entries_back::done(entries_back::back(dir, by, room));
+    if code == ENTRIES_NOT_READY {
+        return Err(said);
+    }
+    let ready = dir.join(ENTRIES_BACK).is_dir();
+    if ready {
+        mended_fork::goes_back(dir);
+    }
+    Ok(ready)
+}
+
+/// The kept world `kept` under the engine `by`, on a copy at `at`; `rolled_back`, with its entries as a rollback to
+/// that engine leaves them.
+fn tried(by: &Path, kept: &Path, at: &Path, rolled_back: bool) -> Did {
     let dir = at.join("w");
     let copied = Command::new("cp").arg("-R").arg(kept).arg(&dir).status();
     assert!(copied.expect("cp").success());
+    if rolled_back {
+        let name = kept.file_name().unwrap().to_string_lossy();
+        match its_own_back(&dir) {
+            Ok(false) => match as_made_back(by, &dir, &at.join("r")) {
+                Ok(false) => {}
+                Ok(true) => {
+                    println!("{name}: the entries it was made with put back, as a rollback does")
+                }
+                Err(why) => return Did::NoStart(format!("the rollback is refused: {why}")),
+            },
+            Ok(true) => println!("{name}: its own entries put back, as a rollback does"),
+            Err(e) => println!("{name}: its own entries NOT put back: {e}"),
+        }
+    }
     // Everybody with a body in it, and where that last stood by itself.
     let (bodies, unread) = match everybody(&dir) {
         Ok(b) => (b, None),
@@ -139,7 +200,8 @@ fn everybody(dir: &Path) -> Result<Vec<Somebody>, String> {
     Ok(all)
 }
 
-/// `b` walks 0.4 m one way or the other, or gets up from the place it has: none when it does, else what it was told last.
+/// `b` walks 0.4 m, or else 2 m, one way or the other, or gets up from the place it has: none when it does, else what
+/// it was told last.
 fn walks(w: &Seeded, socket: &Path, b: &Somebody) -> Option<String> {
     let mut hand = Hand::new(socket, w, b.soul);
     // Past every number its test used.
@@ -150,7 +212,9 @@ fn walks(w: &Seeded, socket: &Path, b: &Somebody) -> Option<String> {
         return (got.kind != 1).then_some(got.reason);
     }
     let mut told = String::new();
-    for (x, z) in [(400_000, 0), (-400_000, 0), (0, 400_000), (0, -400_000)] {
+    // Near first; farther where something stands beside it (#11675: an older engine refuses such a point).
+    let four = |far: i64| [(far, 0), (-far, 0), (0, far), (0, -far)];
+    for (x, z) in [400_000, 2_000_000].into_iter().flat_map(four) {
         hand.walk_to(b.on, v3(b.at.x + x, 0, b.at.z + z));
         let got = socket_end(&mut hand.s);
         if got.kind == 1 {
@@ -185,14 +249,14 @@ fn the_live_release_starts_on_every_world_the_tests_left() {
                     let n = next.fetch_add(0, Ordering::Relaxed);
                     let name = world.file_name().unwrap().to_string_lossy().into_owned();
                     let d = scratch(&format!("b{n}-{}", name.rsplit('.').next().unwrap_or("")));
-                    let on = |by: &Path, sub: &str| {
+                    let on = |by: &Path, sub: &str, rolled_back: bool| {
                         let at = d.join(sub);
                         std::fs::create_dir(&at).unwrap();
-                        tried(by, world, &at)
+                        tried(by, world, &at, rolled_back)
                     };
-                    let there = on(&live, "a");
+                    let there = on(&live, "a", true);
                     let ran = matches!(there, Did::Walked | Did::Ran | Did::Unread(_));
-                    let here = (!ran).then(|| on(this_build(), "b"));
+                    let here = (!ran).then(|| on(this_build(), "b", false));
                     let _ = std::fs::remove_dir_all(&d);
                     rows.lock().unwrap().push((name, there, here));
                 }

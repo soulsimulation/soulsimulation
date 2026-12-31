@@ -77,12 +77,14 @@ fn wants(bodies: &[Body], to: Vec3, ask: bool, map: &Arc<crate::ground::Versions
                     crossing: None,
                     carried: false,
                     staying: false,
+                    lies: false,
                     rests: false,
                     spot: ask.then(|| (target(b), id(ORDER))),
                     crew: false,
                     holds: false,
                     place_of: None,
                     place_partner: None,
+                    down: None,
                 })
                 .collect(),
         ),
@@ -105,6 +107,7 @@ fn wants(bodies: &[Body], to: Vec3, ask: bool, map: &Arc<crate::ground::Versions
                             ring: None,
                             aim: None,
                             taken: None,
+                            around: None,
                         },
                     },
                     FormQuestion {

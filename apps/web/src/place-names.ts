@@ -55,7 +55,7 @@ const POSES:Record<string,string>={sit:'Sitting',walk:'Walking',idle:'Standing a
  hug:'Hugging',handshake:'Shaking hands','high-five':'High-fiving','fist-bump':'Fist-bumping',stargaze:'Stargazing','jumping-jacks':'Doing jumping jacks',
  pushups:'Doing push-ups',situps:'Doing sit-ups',bow:'Bowing',clap:'Clapping',nod:'Nodding','shake-head':'Shaking their head',
  cheer:'Cheering',point:'Pointing',jump:'Jumping',shrug:'Shrugging','look-around':'Looking around',slump:'Slumping',look:'Looking',
- touch:'Touching',operate:'Pressing',sing:'Singing','tell-story':'Telling a story'};
+ touch:'Touching','drink-at':'Drinking',operate:'Pressing',sing:'Singing','tell-story':'Telling a story'};
 /** Doings that only say the body's posture (the server's idle doing, and the new engine's card words: doing.ts `doingOf`);
  * a named pose the body is drawn in outranks them (trial of 0.137: "Standing" during a hug, while stargazing, at a gesture). */
 const POSTURE_DOINGS=new Set<string>([IDLE_DOING,'standing',DOING.sit,'walking']);

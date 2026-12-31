@@ -89,6 +89,7 @@ void test('a ray that hits a near one in its rounder shape learns whose it is', 
   drawOrder.round.count = 2; drawOrder.round.within = 20; drawOrder.materials.add(clear); inst.updateBounds();
   const [pool, round] = inst.group.children as THREE.InstancedMesh[], who = (m: THREE.InstancedMesh) => [...Array(m.count).keys()].map((i) => { const c = inst.copyAt(m, i)!; return [c.id, Math.round(c.box.getCenter(new THREE.Vector3()).z)]; });
   assert.deepEqual([who(pool), who(round)], [[['b', -30], ['c', -10]], [['a', -5], ['d', -3]]]);
+  assert.deepEqual([['a', -5], ['b', -30]].map(([id, z]) => Math.round(inst.boxOf(id as string)!.getCenter(new THREE.Vector3()).z) - (z as number)), [0, 0]); assert.equal(inst.boxOf('nobody'), null);
   drawOrder.round.count = 0; drawOrder.materials.clear(); inst.dispose();
 });
 

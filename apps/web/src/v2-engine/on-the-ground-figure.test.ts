@@ -10,12 +10,15 @@ import { V2Bridge } from './bridge.ts';
 import { seededLooksReady } from './take-bodies.ts';
 import type { Take } from '../../../../mars/viewer/engine/take/types.ts';
 import { CHARACTER_WIRE } from '../../../../mars/viewer/app/engine-view/character-wire.ts';
-import { type HumanViews, setHumanGround } from '../../../../mars/viewer/app/engine-view/humans.ts';
+import { type HumanViews, lapReady, napReady, setHumanGround } from '../../../../mars/viewer/app/engine-view/humans.ts';
+import type { Arm } from '../../../../mars/viewer/app/engine-view/rig.ts';
 import { templateFromGltf } from '../../../../mars/viewer/app/engine-view/people.ts';
 import { RecordedGaitContinuity } from '../../../../mars/viewer/app/engine-view/recorded-gait-continuity.ts';
 import { TakePeople } from '../../../../mars/viewer/app/engine-view/take-replay.ts';
 
 await seededLooksReady();
+await lapReady();
+await napReady();
 const Q = 2 ** 30, T0 = 1_000_000_000_000, PART = 500_000, rigDir = process.env.HUMAN_RIG_DIR ?? fileURLToPath(new URL('../../../../mars/viewer/public/modular/environment/', import.meta.url));
 async function template(name: keyof typeof CHARACTER_WIRE) {
   const loader = new GLTFLoader(); loader.register(() => ({ name: 'on-the-ground-material', loadMaterial: async () => new THREE.MeshStandardMaterial() }) as never);
@@ -31,15 +34,15 @@ function plain<T extends object>(p: T): T {
 }
 const BODY = 'souls:humanoid@1', APPLE = 'fixture:apple@1', family = { kind: BODY, resources: [{ name: 'souls:hand-left', class: 2 as const, slot: 1 }, { name: 'souls:hand-right', class: 2 as const, slot: 2 }] };
 const APPLE_ENTRY = new TextEncoder().encode(JSON.stringify({ owner: 'thing', points: { grip: { role: 'grip', at_mm: [0, 40, 0] } } }));
-type Says = { posture?: string; word?: string; nods?: true; walks?: true; stops?: true };
+type Says = { posture?: string; word?: string; nods?: true; walks?: true; stops?: true; path?: true; gazes?: number; does?: string };
 /** Every picture, 60 a second, of a body of which the world says this at these seconds; `holds`: the hand it has a thing in. */
 function play(tpl: Awaited<ReturnType<typeof template>>, says: [number, Says][], seconds: number, phase: number, holds: number | undefined, each: (s: number, activity: string, views: HumanViews, id: string) => void) {
   const b = new V2Bridge({ rulesVersion: 'on-the-ground/1' }), rot = [Q, 0, 0, 0]; const kept = new Map<number, { take: Take }>(); let posture = 'souls:stand', windDown: object | undefined, walks = Infinity, stops = Infinity; const along = (t: number) => Math.max(0, Math.round((Math.min(t, stops) - walks) * 1.3));
   const body = () => ({ id: 'b.7', kind: BODY, soul: 'fixture-soul', parent: 'w.0', slot: null, pos: [stops < Infinity ? along(stops) : 0, 0, 0], rot, at: stops < Infinity ? stops : T0, fields: { 28: posture }, ...(windDown ? { windDown } : {}) });
-  b.receive({ t: 'snapshot', s: { nodes: [{ id: 'w.0', kind: 'souls:place@1', parent: null, slot: null, pos: [0, 0, 0], rot, at: null, family }, body(), ...(holds ? [{ id: 'k.1', kind: 'souls:kind@1', parent: null, slot: null, pos: [0, 0, 0], rot, at: null, defines: APPLE, entry: APPLE_ENTRY }, { id: 'c.1', kind: APPLE, parent: 'b.7', slot: holds, pos: [0, 0, 0], rot, at: T0 }] : [])], removed: [] } } as never);
+  b.receive({ t: 'snapshot', s: { nodes: [{ id: 'w.0', kind: 'souls:place@1', parent: null, slot: null, pos: [0, 0, 0], rot, at: null, family }, body(), ...(says.some(([, x]) => x.path) ? [{ id: 'p.1', kind: 'fixture:footpath@1', parent: 'w.0', slot: null, pos: [0, 0, 0], rot, at: null, outline: [[-3000, -3000], [3000, -3000], [3000, 3000], [-3000, 3000]] }] : []), ...(holds ? [{ id: 'k.1', kind: 'souls:kind@1', parent: null, slot: null, pos: [0, 0, 0], rot, at: null, defines: APPLE, entry: APPLE_ENTRY }, { id: 'c.1', kind: APPLE, parent: 'b.7', slot: holds, pos: [0, 0, 0], rot, at: T0 }] : [])], removed: [] } } as never);
   for (let n = 0; n < seconds * 2 + 8; n++) {
     const from = T0 + n * PART, moves: object[] = [], samples: unknown[] = []; let told = false;
-    for (const [s, x] of says) if (s * 2 === n) { if (x.posture) [posture, told] = [x.posture, true]; if (x.word) [windDown, told] = [{ at: from, word: x.word }, true]; if (x.walks) walks = from; if (x.stops) stops = from; if (x.nods) moves.push({ body: 'b.7', name: 'souls:nod', start: from, ends: [from + 500_000, from + 1_500_000], target: null, run: 'n' }); }
+    for (const [s, x] of says) if (s * 2 === n) { if (x.posture) [posture, told] = [x.posture, true]; if (x.word) [windDown, told] = [{ at: from, word: x.word }, true]; if (x.walks) walks = from; if (x.stops) stops = from; if (x.nods) moves.push({ body: 'b.7', name: 'souls:nod', start: from, ends: [from + 500_000, from + 1_500_000], target: null, run: 'n' }); if (x.does) moves.push({ body: 'b.7', name: x.does, start: from, ends: [from + 600_000, from + 3_000_000], target: null, run: 'd' }); if (x.gazes) moves.push({ body: 'b.7', name: 'souls:stargaze', start: from, ends: [from + 900_000, from + x.gazes * 1e6], target: null, run: 'g' }); }
     for (let t = from; t < from + PART; t += 50_000) if (t >= walks && t <= stops) samples.push(['b.7', 'w.0', null, t, along(t), 0, 0]);
     b.receive({ t: 'part', p: { number: n, from, to: from + PART, nodes: told && (walks > from || stops < Infinity) ? [body()] : [], removed: [], samples, moves, runEnds: [] } } as never);
     for (const c of b.view.takes.chunks as unknown as { take: Take }[]) kept.set(c.take.startTick, c); // (the page keeps the last seconds)
@@ -95,6 +98,16 @@ const WAYS: [string, [number, Says][], number, number[]?, number?][] = [
   ['it sits, lies down, sits up again with a thing in the right hand', [[2, { posture: 'souls:sit' }], [5, { posture: 'souls:lie' }], [8, { posture: 'souls:sit' }]], 10, undefined, 2],
   ['it is told to go while it lies with a thing in the right hand', [[2, { posture: 'souls:lie' }], [6, { walks: true, posture: 'souls:stand' }]], 9, undefined, 2],
   ['it is told to go as it gets up', [[2, { posture: 'souls:sit' }], [6, { posture: 'souls:stand' }], [7, { walks: true }]], 10],
+  ['it kneels, nods and gets up', [[2, { posture: 'souls:kneel' }], [6, { nods: true }], [9, { posture: 'souls:stand' }]], 12],
+  ['it kneels, and stands up before it is down', [[2, { posture: 'souls:kneel' }], [2.5, { posture: 'souls:stand' }]], 6],
+  ['it is told to go while it kneels', [[2, { posture: 'souls:kneel' }], [6, { walks: true, posture: 'souls:stand' }]], 9],
+  ['it walks up and kneels at once', [[1, { walks: true }], [3, { stops: true, posture: 'souls:kneel' }]], 7],
+  ['it kneels, sits down, kneels again', [[2, { posture: 'souls:kneel' }], [5, { posture: 'souls:sit' }], [9, { posture: 'souls:kneel' }]], 13],
+  ['it kneels, lies down, kneels again', [[2, { posture: 'souls:kneel' }], [5, { posture: 'souls:lie' }], [9, { posture: 'souls:kneel' }]], 13],
+  ['it falls asleep as it kneels, and wakes', [[2, { posture: 'souls:kneel' }], [5, { word: 'asleep' }], [10, { word: 'awake' }]], 14],
+  ['it kneels and gets up with a thing in the right hand', [[2, { posture: 'souls:kneel' }], [6, { posture: 'souls:stand' }]], 9, undefined, 2],
+  ['it kneels and gets up with a thing in the left hand', [[2, { posture: 'souls:kneel' }], [6, { posture: 'souls:stand' }]], 9, undefined, 1],
+  ['it kneels and nods before it is down with a thing in the left hand', [[2, { posture: 'souls:kneel' }], [3, { nods: true }]], 7, undefined, 1],
 ];
 /** MOST=1: every figure, from three points of its idle turns, with the numbers. */
 const MOST = !!process.env.MOST;
@@ -119,9 +132,89 @@ test('#11275, #11290: sitting or lying down on the ground, a gesture there, fall
           });
           if (MOST) console.log(name, what, phase, (most * 100).toFixed(1), [...hips].map(([a, y]) => `${a} ${y.toFixed(2)}`).join(' '));
           assert.deepEqual(far, [], `${phase} s into the idle turns`);
-          for (const [a, y] of hips) if (['sit-ground', 'lie-ground', 'nod', 'sleep'].includes(a) && !what.includes('right after')) assert.ok(y < (a === 'lie-ground' ? .17 : .12), `${a}: its hips ${y.toFixed(2)} m up`);
+          if (what.startsWith('it kneels')) for (const [a, y] of hips) if (['kneel-ground', 'nod'].includes(a) && !what.includes('before')) assert.ok(y > .3 && y < .5, `${a}: its hips ${y.toFixed(2)} m up`);
+          for (const [a, y] of hips) if (['sit-ground', 'lie-ground', 'nod', 'sleep'].includes(a) && !what.includes('right after') && !(a === 'nod' && what.startsWith('it kneels'))) assert.ok(y < (a === 'lie-ground' ? .17 : .12), `${a}: its hips ${y.toFixed(2)} m up`);
         }
       });
     }
+  } finally { setHumanGround(null); }
+});
+
+test('one that kneels has a knee on the ground and the other foot planted, and its hands lie still on its thighs; a hand that holds a thing keeps it', async () => {
+  setHumanGround(() => 0);
+  try {
+    for (const name of Object.keys(CHARACTER_WIRE) as (keyof typeof CHARACTER_WIRE)[]) for (const holds of [undefined, 2]) {
+      const first = new Map<string, THREE.Vector3>(), far: string[] = []; let seen = 0;
+      play(await template(name), [[2, { posture: 'souls:kneel' }]], 9, 5, holds, (s, activity, views, id) => {
+        if (s < 5 || Math.round(s * 60) % 12) return;
+        seen++; assert.equal(activity, 'kneel-ground'); const now = bones(views, id), at = (n: string) => now.get(n)!;
+        const [down, up] = at('LowerLegL').y < at('LowerLegR').y ? ['L', 'R'] : ['R', 'L'];
+        assert.ok(at(`LowerLeg${down}`).y < .1 && at(`LowerLeg${up}`).y > .35, `${name}: its knees ${at(`LowerLeg${down}`).y.toFixed(2)} and ${at(`LowerLeg${up}`).y.toFixed(2)} m up`);
+        assert.ok(feet(views, id)[up === 'L' ? 0 : 1].low < .03, `${name}: the foot before it on the ground`);
+        for (const side of ['L', 'R']) {
+          const wrist = at(`Wrist${side}`), hip = at(`UpperLeg${side}`), thigh = new THREE.Line3(hip, at(`LowerLeg${side}`)), off = thigh.closestPointToPoint(wrist, true, new THREE.Vector3()).distanceTo(wrist);
+          if (!(holds === 2 && side === 'R') && off > .2) far.push(`${name}: a hand ${(off * 100).toFixed(0)} cm from its thigh`);
+          const was = first.get(side) ?? wrist; first.set(side, was); if (was.distanceTo(wrist) > .03) far.push(`${name}: a hand moved ${(was.distanceTo(wrist) * 100).toFixed(1)} cm`);
+          // the palm on it, not the back of the hand
+          const arm = (views as unknown as { views: Map<string, { arms: Arm[] }> }).views.get(id)!.arms.find((x) => x.side === (side === 'L' ? 1 : -1))!, faces = new THREE.Vector3().crossVectors(arm.curlAxis!, arm.palmLocal).applyQuaternion(arm.hand.getWorldQuaternion(new THREE.Quaternion())).normalize(), palm = arm.hand.localToWorld(arm.palmLocal.clone()), cloth = palm.clone().sub(thigh.closestPointToPoint(palm, true, new THREE.Vector3())).normalize();
+          if (!(holds === 2 && side === 'R') && faces.dot(cloth) > -.7) far.push(`${name}: a palm turned ${(Math.acos(-faces.dot(cloth)) * 180 / Math.PI).toFixed(0)} degrees off its thigh`);
+        }
+      });
+      assert.ok(seen > 10); assert.deepEqual(far, [], holds ? 'with a thing in the right hand' : 'with empty hands');
+    }
+  } finally { setHumanGround(null); }
+});
+
+test('one that kneels and waves, cheers or nods takes its hands off its thighs and lays them down again without a jump', async (t) => {
+  setHumanGround(() => 0);
+  try {
+    for (const name of Object.keys(CHARACTER_WIRE) as (keyof typeof CHARACTER_WIRE)[]) { const tpl = await template(name);
+      for (const does of ['souls:wave', 'souls:cheer', 'souls:nod']) await t.test(`${name}: ${does}`, () => { const last = new Map<string, THREE.Quaternion>(), far: string[] = [];
+        play(tpl, [[2, { posture: 'souls:kneel' }], [7, { does }]], 12, 5, undefined, (s, _, views, id) => { views.bodyObject(id)!.updateMatrixWorld(true);
+          for (const arm of (views as unknown as { views: Map<string, { arms: Arm[] }> }).views.get(id)!.arms) for (const [part, o, most] of [['hand', arm.hand, 55], ['lower arm', arm.lower, 35]] as const) { // degrees a picture
+            const k = `${part} ${arm.side}`, q = o.getWorldQuaternion(new THREE.Quaternion()), d = (last.get(k)?.angleTo(q) ?? 0) * 180 / Math.PI; last.set(k, q); if (d > most) far.push(`${k}: ${d.toFixed(0)} degrees at ${s.toFixed(2)} s`); } });
+        assert.deepEqual(far, []); }); }
+  } finally { setHumanGround(null); }
+});
+/** The corners of a body's eyes that are drawn as eyes, and its palms, m. */
+const eyes = (views: HumanViews, id: string) => { let n = 0; views.bodyObject(id)!.traverse((o) => { const m = o as THREE.SkinnedMesh, info = m.isSkinnedMesh && m.visible && m.geometry.getAttribute('hinfo'); if (info) for (let i = 0; i < info.count; i++) n += Number(info.getY(i) === 8); }); return n; };
+test('#11883: one who falls asleep on a path stands there with the head hanging and still arms, and wakes without a jump', async (t) => {
+  setHumanGround(() => 0);
+  try {
+    for (const name of Object.keys(CHARACTER_WIRE) as (keyof typeof CHARACTER_WIRE)[]) { const tpl = await template(name);
+      for (const phase of [2.5, 5, 17.5]) await t.test(`${name}, ${phase} s into the idle turns`, () => {
+        let last = new Map<string, THREE.Vector3>(), low = Infinity; const far: string[] = [], was = new Map<string, THREE.Vector3>(); let moved = 0;
+        play(tpl, [[0, { path: true }], [3, { word: 'asleep' }], [30, { word: 'awake' }]], 36, phase, undefined, (s, activity, views, id) => {
+          assert.equal(activity, 'idle'); const now = bones(views, id);
+          for (const [n, p] of now) { const d = last.has(n) ? p.distanceTo(last.get(n)!) : 0; if (d > ONE_FRAME / 2) far.push(`${n} ${(d * 100).toFixed(1)} cm at ${s.toFixed(2)} s`); } last = now;
+          const head = new THREE.Vector3(0, 0, 1).applyQuaternion(views.bodyObject(id)!.getObjectByName('Head')!.getWorldQuaternion(new THREE.Quaternion())).y;
+          if (s > 7 && s < 30) { low = Math.min(low, head); for (const [n, p] of now) if (/^(Wrist|Head|LowerArm)/.test(n)) { if (!was.has(n)) was.set(n, p); moved = Math.max(moved, p.distanceTo(was.get(n)!)); } }
+        });
+        console.log(name, phase, 'head', low.toFixed(2), 'hands go', (moved * 100).toFixed(1), 'cm'); assert.deepEqual(far, []); assert.ok(moved < .06, `its hands go ${(moved * 100).toFixed(0)} cm asleep`); assert.ok(low < -.4, 'its head hangs');
+      }); }
+  } finally { setHumanGround(null); }
+});
+test('#11883: one who slept standing wakes and at once does something, or waves asleep: the head hangs once, and turns without a jump', async (t) => {
+  setHumanGround(() => 0);
+  try {
+    for (const name of Object.keys(CHARACTER_WIRE) as (keyof typeof CHARACTER_WIRE)[]) { const tpl = await template(name);
+      for (const [what, then] of [['waves on waking', { word: 'awake', does: 'souls:wave' }], ['waves asleep', { does: 'souls:wave' }], ['sits down on waking', { word: 'awake', posture: 'souls:sit' }], ['walks off on waking', { word: 'awake', walks: true }]] as [string, Says][]) await t.test(`${name} ${what}`, () => {
+        let last: THREE.Quaternion | undefined, most = 0, when = 0; const acts = new Set<string>();
+        play(tpl, [[0, { path: true }], [3, { word: 'asleep' }], [8, then]], 11, 2.5, undefined, (s, activity, views, id) => { acts.add(activity);
+          const body = views.bodyObject(id)!; body.updateMatrixWorld(true); const q = body.getObjectByName('Head')!.getWorldQuaternion(new THREE.Quaternion()), turned = (last?.angleTo(q) ?? 0) * 180 / Math.PI; if (turned > most) [most, when] = [turned, s]; last = q; });
+        if (!then.walks) assert.ok(acts.size > 1, `it does it: ${[...acts]}`);
+        assert.ok(most < 6, `the head turns ${most.toFixed(1)} degrees in one picture, at ${when.toFixed(2)} s`);
+      }); }
+  } finally { setHumanGround(null); }
+});
+test('#11882: one who lies and looks at the sky has both arms at rest, low on the body or beside it', async (t) => {
+  setHumanGround(() => 0);
+  try {
+    for (const name of Object.keys(CHARACTER_WIRE) as (keyof typeof CHARACTER_WIRE)[]) await t.test(name, async () => { let most = 0, fast = 0; const far: string[] = []; let last = new Map<string, THREE.Vector3>();
+      play(await template(name), [[2, { gazes: 12 }]], 18, 5, undefined, (s, _, views, id) => { const now = bones(views, id);
+        for (const [n, p] of now) { const d = last.has(n) ? p.distanceTo(last.get(n)!) : 0; if (d > ONE_FRAME_FOOT) far.push(`${n} ${(d * 100).toFixed(1)} cm at ${s.toFixed(2)} s`); if (s > 6 && s < 12 && /^(Wrist|LowerArm|Middle|Index)/.test(n)) most = Math.max(most, p.y); if (s < 12 && /^(Wrist|LowerArm|Foot|Head)/.test(n)) fast = Math.max(fast, d); } last = now; });
+      console.log(name, 'highest of the arms', most.toFixed(2), 'm', far.slice(0, 4).join('; ')); assert.ok(most < .33, `an arm is ${most.toFixed(2)} m up`);
+      // (lying down took 0.9 s)
+      assert.ok(fast < .14, `a part goes ${(fast * 100).toFixed(1)} cm in one picture as it lies down`); });
   } finally { setHumanGround(null); }
 });

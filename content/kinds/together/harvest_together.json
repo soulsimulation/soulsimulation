@@ -10,15 +10,16 @@
     "other": { "n": 2, "from": "body", "most": 1, "audience": { "rule": "everyone" } }
   },
   "points": {
-    "by_one": { "role": "stand", "at_mm": [-300, 0, 0], "yaw_mdeg": 90000 },
-    "by_other": { "role": "stand", "at_mm": [300, 0, 0], "yaw_mdeg": -90000 },
-    "basket": { "role": "contact", "at_mm": [0, 700, 0] }
+    "by_one": { "role": "stand", "at_mm": [-650, 0, 0], "yaw_mdeg": 90000 },
+    "by_other": { "role": "stand", "at_mm": [650, 0, 0], "yaw_mdeg": -90000 },
+    "rim_one": { "role": "contact", "at_mm": [-230, 740, 0] },
+    "rim_other": { "role": "contact", "at_mm": [230, 740, 0] }
   },
   "slots": {
-    "one": { "admits": "body", "most": 1, "at_mm": [-300, 0, 0], "stand": "by_one" },
-    "other": { "admits": "body", "most": 1, "at_mm": [300, 0, 0], "stand": "by_other" }
+    "one": { "admits": "body", "most": 1, "at_mm": [-650, 0, 0], "stand": "by_one" },
+    "other": { "admits": "body", "most": 1, "at_mm": [650, 0, 0], "stand": "by_other" }
   },
-  "geometry": { "bounds_mm": [1000, 800, 600] },
+  "geometry": { "bounds_mm": [1100, 800, 640], "solids_mm": [[0, 0, 300, 300, 0, 0, 710]] },
   "forms": {
     "pick": {
       "who": { "link": "one" },
@@ -27,7 +28,7 @@
         { "need": "state", "field": "picked", "at_most": 11, "says": "basket_full" },
         { "need": "hand", "free": true }
       ],
-      "steps": [{ "step": "move", "move": "press", "at": "basket" }],
+      "steps": [{ "step": "walk_to", "point": "by_one" }, { "step": "move", "move": "press", "at": "rim_one" }],
       "effects": [{ "change": "set", "field": "picked", "by": 1, "event": "picked_into_basket" }]
     },
     "pick_too": {
@@ -37,7 +38,7 @@
         { "need": "state", "field": "picked", "at_most": 11, "says": "basket_full" },
         { "need": "hand", "free": true }
       ],
-      "steps": [{ "step": "move", "move": "press", "at": "basket" }],
+      "steps": [{ "step": "walk_to", "point": "by_other" }, { "step": "move", "move": "press", "at": "rim_other" }],
       "effects": [{ "change": "set", "field": "picked", "by": 1, "event": "picked_into_basket" }]
     },
     "empty_basket": {
@@ -47,7 +48,7 @@
         { "need": "state", "field": "picked", "at_least": 1, "says": "nothing_picked" },
         { "need": "hand", "free": true }
       ],
-      "steps": [{ "step": "move", "move": "tug", "at": "basket" }],
+      "steps": [{ "step": "walk_to", "point": "by_one" }, { "step": "move", "move": "tug", "at": "rim_one" }],
       "effects": [{ "change": "set", "field": "picked", "to": 0, "event": "basket_emptied" }]
     }
   },
@@ -57,6 +58,16 @@
   },
   "motion": { "how": "fixed" },
   "loose": { "ever": true },
+  "looks": {
+    "shape": {"round":4,"shapes":[{"kind":"box","at":[0,220,0],"size":[440,440,440],"round":0,"tint":"crate"},{"kind":"box","at":[0,130,0],"size":[456,50,456],"round":0,"tint":"slat"},{"kind":"box","at":[0,320,0],"size":[456,50,456],"round":0,"tint":"slat"},{"kind":"lathe","at":[0,440,0],"profile":[[0,0],[230,0],[275,120],[300,250],[312,262],[298,268],[284,250],[250,90],[0,90]],"segments":14,"tint":"wicker"},{"kind":"sphere","at":[0,592,0],"r":62,"segments":6,"tint":"ripe","role":"fill"},{"kind":"sphere","at":[138,592,58],"r":62,"segments":6,"tint":"red","role":"fill.2"},{"kind":"sphere","at":[-138,592,-58],"r":62,"segments":6,"tint":"gold","role":"fill.2"},{"kind":"sphere","at":[-58,592,138],"r":62,"segments":6,"tint":"ripe","role":"fill.3"},{"kind":"sphere","at":[58,592,-138],"r":62,"segments":6,"tint":"red","role":"fill.3"},{"kind":"sphere","at":[162,690,33],"r":62,"segments":6,"tint":"red","role":"fill.4"},{"kind":"sphere","at":[-109,690,124],"r":62,"segments":6,"tint":"gold","role":"fill.4"},{"kind":"sphere","at":[-52,690,-156],"r":62,"segments":6,"tint":"ripe","role":"fill.4"},{"kind":"sphere","at":[52,690,156],"r":62,"segments":6,"tint":"red","role":"fill.5"},{"kind":"sphere","at":[-162,690,-33],"r":62,"segments":6,"tint":"gold","role":"fill.5"},{"kind":"sphere","at":[109,690,-124],"r":62,"segments":6,"tint":"ripe","role":"fill.5"},{"kind":"sphere","at":[0,705,0],"r":62,"segments":6,"tint":"red","role":"fill.5"}],"palette":{"crate":"#9a7447","slat":"#7d5c37","wicker":"#c39a5c","ripe":"#d2402a","red":"#b8301f","gold":"#e0a030"},"tags":["garden","basket","harvest","object"]},
+    "table": [
+      { "part": "fill", "field": "picked", "do": "show", "range": [0, 1], "to": [0, 1] },
+      { "part": "fill.2", "field": "picked", "do": "show", "range": [2, 3], "to": [0, 1] },
+      { "part": "fill.3", "field": "picked", "do": "show", "range": [4, 5], "to": [0, 1] },
+      { "part": "fill.4", "field": "picked", "do": "show", "range": [7, 8], "to": [0, 1] },
+      { "part": "fill.5", "field": "picked", "do": "show", "range": [11, 12], "to": [0, 1] }
+    ]
+  },
   "text": {
     "card": "A harvest for two into one basket of twelve: offer it, then both pick.",
     "basket_full": "The basket is full, twelve picked: the first of the two empties it.",

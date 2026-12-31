@@ -1,7 +1,7 @@
 //! The activity kinds a world's kinds declare (C30, #3556), worked out from their entries: the entries a world starts
 //! with, and the activities a creator defines in it (#7307, #7309), by the same reading.
 
-use replica::activity::{ActivityKind, Role, RoleLink};
+use replica::activity::{ActivityKind, Role, RoleLink, Round};
 use replica::bodies::{Class, Want};
 use replica::encode::{Name, to_hex};
 use replica::ids::sha256;
@@ -17,7 +17,8 @@ use std::collections::BTreeMap;
 /// is `<namespace>:<role>`, standing at its entry's first slot (`souls:here` when it has none) and claiming one hand,
 /// so a member walks, sits and talks while it plays; an offer lapses after the kind's `lasts_s`, else a minute (three
 /// for a kind whose members stand in a shape, #6481), and a leave takes at most 0.4 s, as a conversation's. A role's `move` (0.134 T1) names a content move, `souls:<move>`, its member aims at the other
-/// member when the activity starts. The `now` line (SA-G1b) and `lasts_s` are not roles.
+/// member when the activity starts. The `now` line (SA-G1b), `lasts_s` and
+/// `across` (#11932) are not roles, and no part of the pin.
 pub fn activity_kinds(entries: &[(String, Json)]) -> Result<Vec<ActivityKind>, String> {
     let mut by_kind = BTreeMap::new();
     for (kind, entry) in entries {
@@ -46,6 +47,8 @@ pub fn activity_kinds(entries: &[(String, Json)]) -> Result<Vec<ActivityKind>, S
                 _ => 1,
             };
             beat |= v.get("on_beat") == Some(&Json::Bool(true));
+            // #11547: a round's movements go by the world's beat too, each on its own beats.
+            beat |= v.get("round").is_some();
             // 0.135 G2: the role that follows the other's member.
             if v.get("follows") == Some(&Json::Bool(true)) {
                 follows = Some(Name::new(&format!("{ns}:{role}")).ok_or("a role's name")?);
@@ -72,6 +75,7 @@ pub fn activity_kinds(entries: &[(String, Json)]) -> Result<Vec<ActivityKind>, S
             });
             let mv = mvs.next().transpose()?;
             let then = mvs.collect::<Result<Vec<_>, _>>()?;
+            let round = v.get("round").map(round_of).transpose()?;
             // 0.135 G3: where its members stand, from its slots in the activity's own frame (a slot's stand point,
             // else the slot itself), mm to µm, in the order its places list them; and, for a role near the activity
             // (`here`), how near its middle a member is walked to its stand (`within_mm`).
@@ -173,6 +177,7 @@ pub fn activity_kinds(entries: &[(String, Json)]) -> Result<Vec<ActivityKind>, S
                 claims: vec![Want::One(Class::Manipulator)],
                 mv,
                 then,
+                round,
                 stands,
                 shape,
                 within,
@@ -226,6 +231,7 @@ pub fn activity_kinds(entries: &[(String, Json)]) -> Result<Vec<ActivityKind>, S
             None if out.iter().any(|r| r.shape.is_some()) => 180,
             None => 60,
         };
+        let across = entry.get("roles").and_then(|r| r.get("across"));
         by_kind.insert(
             kind.clone(),
             ActivityKind {
@@ -237,10 +243,30 @@ pub fn activity_kinds(entries: &[(String, Json)]) -> Result<Vec<ActivityKind>, S
                 most,
                 beat,
                 follows,
+                across: across == Some(&Json::Bool(true)),
             },
         );
     }
     Ok(by_kind.into_values().collect())
+}
+
+/// A role's `round` (#11547) as the engine counts it. Its numbers were checked when the kind was defined
+/// ([`replica::kinds::own_moves::check`]); one that never was is refused here if nothing could be counted by it.
+fn round_of(v: &Json) -> Result<Round, String> {
+    const WRONG: &str = "a role's round is its beats, and on which of them each movement starts";
+    let int = |v: &Json| match v {
+        Json::Int(n) => i64::try_from(*n).ok(),
+        _ => None,
+    };
+    let beats = v.get("beats").and_then(int).filter(|b| *b > 0);
+    let at = v.get("at").and_then(Json::arr);
+    let at = at.and_then(|l| l.iter().map(int).collect::<Option<Vec<_>>>());
+    match (beats, at) {
+        (Some(beats), Some(at)) if !at.is_empty() && at.iter().all(|b| (0..beats).contains(b)) => {
+            Ok(Round { beats, at })
+        }
+        _ => Err(WRONG.into()),
+    }
 }
 
 /// The slots of activity `name`'s entry that admit a thing, numbered as the entry numbers its slots (1, 2, ... in its
@@ -471,7 +497,7 @@ pub fn served_activities(
             .roles
             .iter()
             .filter(|_| !a.beat)
-            .flat_map(|r| r.moves().map(|mv| (mv, r.listed())))
+            .flat_map(|r| r.moves().map(|mv| (mv, r.at_own_place())))
             .filter_map(|(mv, listed)| match moves.iter().find(|m| m.name == *mv) {
                 Some(m) => at_other(m, listed).then_some(m.reach),
                 None => own_reach(mv.as_str()),
@@ -522,7 +548,17 @@ pub fn served_activities(
                             let crew = apart.then_some(("crew", Json::Bool(false)));
                             let moves = Some(made(n)).filter(|l| !l.is_empty());
                             let moves = moves.map(|l| ("moves", Json::Arr(l)));
-                            let all = said.into_iter().chain(crew).chain(moves);
+                            // #11547: over and over, on these beats of the world's.
+                            let role = a.roles.iter().find(|r| r.name.as_str() == n);
+                            let round = role.and_then(|r| r.round.as_ref()).map(|r| {
+                                let at = r.at.iter().map(|b| Json::Int(i128::from(*b)));
+                                let beats = ("beats", Json::Int(i128::from(r.beats)));
+                                (
+                                    "round",
+                                    Json::object([beats, ("at", Json::Arr(at.collect()))]),
+                                )
+                            });
+                            let all = said.into_iter().chain(crew).chain(moves).chain(round);
                             Json::Obj(all.map(|(k, v)| (k.to_owned(), v)).collect())
                         })
                         .collect(),

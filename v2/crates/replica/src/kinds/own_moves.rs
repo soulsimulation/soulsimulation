@@ -53,9 +53,23 @@ struct Rules {
     common: Vec<String>,
     /// The common ones that last until somebody leaves.
     holds: Vec<String>,
+    /// How long each common one lasts, µs.
+    common_us: BTreeMap<String, i128>,
+    /// The common ones a role makes at another member.
+    touches: Vec<String>,
+    round: RoundRules,
     /// Where on its own body a hand may be told to go by a word.
     places: Vec<String>,
     clips: Vec<String>,
+}
+
+/// What a role's round may be (#11547).
+struct RoundRules {
+    beats: (i128, i128),
+    /// How many beats there may be from one start to the next.
+    apart: (i128, i128),
+    /// The world's beat, µs.
+    beat_us: i128,
 }
 
 fn rules() -> &'static Rules {
@@ -107,6 +121,18 @@ fn read_rules() -> Option<Rules> {
         engine: words("engine")?,
         common: words("common")?,
         holds: words("holds")?,
+        common_us: (doc.get("common_us")?.obj()?.iter())
+            .map(|(k, v)| Some((k.clone(), int(v)?)))
+            .collect::<Option<_>>()?,
+        touches: words("touches")?,
+        round: {
+            let r = doc.get("round")?;
+            RoundRules {
+                beats: range(r.get("beats")?)?,
+                apart: range(r.get("apart")?)?,
+                beat_us: int(r.get("beat_us")?)?,
+            }
+        },
         places: words("places")?,
         clips: words("clips")?,
     })
@@ -673,6 +699,144 @@ fn in_order(entry: &Json) -> Result<Option<usize>, String> {
     Ok(roles.iter().map(|(_, of)| listed(of).len()).max())
 }
 
+/// On which beats of its round a role starts its movements, each with how many beats there are to its next start, over the
+/// end of the round too (#11547).
+fn starts(round: &Json) -> Vec<(i128, i128)> {
+    let int = |v: &Json| whole(Some(v), i128::MIN, i128::MAX);
+    let beats = round.get("beats").and_then(int).unwrap_or(0);
+    let at = round.get("at").and_then(Json::arr).unwrap_or(&[]);
+    let at: Vec<i128> = at.iter().filter_map(int).collect();
+    let next = |i: usize| at.get(i + 1).copied().unwrap_or(at[0] + beats);
+    (at.iter().enumerate())
+        .map(|(i, b)| (*b, next(i) - b))
+        .collect()
+}
+
+/// What is wrong with the rounds of the roles (#11547), the movements in them apart: `"round": {"beats": 8, "at": [0, 4]}`
+/// has the first movement start on beat 0 of eight and the second on beat 4, by the world's own beat.
+fn rounds(entry: &Json) -> Result<(), String> {
+    let RoundRules { beats, apart, .. } = rules().round;
+    let roles = sorted(entry.get("roles"));
+    let some = roles.iter().any(|(_, of)| of.get("round").is_some());
+    for (role, of) in roles {
+        if of.obj().is_none() {
+            continue;
+        }
+        let p = format!("roles.{role}.round");
+        let moves = of.get("move").is_some() || of.get("moves").is_some();
+        let Some(q) = of.get("round") else {
+            if some && moves {
+                return Err(format!(
+                    "roles.{role}: another role moves in a round, so this one says its round too"
+                ));
+            }
+            continue;
+        };
+        if !moves {
+            return Err(format!("{p}: name what is made, \"move\" or \"moves\""));
+        }
+        if of.get("on_beat").is_some() {
+            return Err(format!(
+                "roles.{role}.on_beat: a round is on the beat already; leave it out"
+            ));
+        }
+        let known = q.get("beats").is_some() && q.get("at").is_some();
+        if !known || q.obj().is_none_or(|o| o.len() != 2) {
+            return Err(format!(
+                "{p}: {{\"beats\": how many beats, \"at\": on which of them each movement starts}}"
+            ));
+        }
+        let (least, most) = beats;
+        let Some(n) = whole(q.get("beats"), least, most) else {
+            return Err(format!(
+                "{p}.beats: a whole number, {least} to {most}; the world has two beats a second"
+            ));
+        };
+        let at = q.get("at").and_then(Json::arr).unwrap_or(&[]);
+        let mut from = 0;
+        let rising = at.iter().all(|b| {
+            let b = whole(Some(b), from, n - 1);
+            from = b.map_or(from, |b| b + 1);
+            b.is_some()
+        });
+        if at.is_empty() || !rising {
+            return Err(format!(
+                "{p}.at: beats of the round, counted from 0, each later than the one before, below {n}"
+            ));
+        }
+        let makes = of.get("moves").map_or(1, |_| listed(of).len());
+        if at.len() != makes {
+            return Err(format!(
+                "{p}.at: a beat for each movement: {makes}, not {}",
+                at.len()
+            ));
+        }
+        for (b, gap) in starts(q) {
+            if gap < apart.0 {
+                return Err(format!(
+                    "{p}.at: from beat {b} to the next start is less than a second; at least {} beats",
+                    apart.0
+                ));
+            }
+            if gap > apart.1 {
+                return Err(format!(
+                    "{p}.at: from beat {b} to the next start are {gap} beats; at most {}",
+                    apart.1
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// What is wrong with movement `nth` (from 1) of a role as part of its round, `us` how long it lasts: none for one this
+/// record alone does not know, a movement of another kind.
+fn in_round(
+    named: &str,
+    of: &Json,
+    nth: usize,
+    bare: &str,
+    us: Option<i128>,
+) -> Result<(), String> {
+    let Some(round) = of.get("round") else {
+        return Ok(());
+    };
+    let r = rules();
+    let is = |l: &[String]| l.iter().any(|x| x == bare);
+    if is(&r.holds) {
+        return Err(format!(
+            "{named}: {bare} lasts until somebody leaves, so it stands in no round"
+        ));
+    }
+    if is(&r.engine) {
+        return Err(format!(
+            "{named}: {bare} is how a body stays, so it stands in no round"
+        ));
+    }
+    if is(&r.touches) {
+        return Err(format!(
+            "{named}: {bare} touches another Soul; a round is made by each at their own place"
+        ));
+    }
+    let gap = starts(round).get(nth - 1).map(|(_, gap)| *gap);
+    let beat = r.round.beat_us;
+    match (gap, us) {
+        (Some(gap), Some(us)) if us > gap * beat => Err(format!(
+            "{named}: this movement takes {} beats and the next one starts after {gap}; give it more, or a shorter one",
+            (us + beat - 1) / beat
+        )),
+        _ => Ok(()),
+    }
+}
+
+/// How long a checked movement of a record lasts, µs.
+fn lasts(m: &Json) -> i128 {
+    let phases = sorted(m.get("phases")).into_iter();
+    phases
+        .filter_map(|(_, v)| whole(Some(v), 0, i128::MAX))
+        .sum()
+}
+
 /// What is wrong with a new record's own movements and with every movement it names, the first thing as `path: why`.
 /// That a movement of another kind is there is asked of the world ([`fits`]): a record alone does not know.
 pub fn check(entry: &Json) -> Result<(), String> {
@@ -703,6 +867,7 @@ pub fn check(entry: &Json) -> Result<(), String> {
         movement(name, m)?;
     }
     let longest = in_order(entry)?.unwrap_or(0);
+    rounds(entry)?;
     let names: Vec<&str> = own.iter().map(|(n, _)| *n).collect();
     for naming in namings(entry) {
         let own_place = naming.own_place();
@@ -719,6 +884,11 @@ pub fn check(entry: &Json) -> Result<(), String> {
             return Err(format!("{named}: names a movement"));
         };
         let bare = n.strip_prefix("souls:").unwrap_or(n);
+        if role {
+            let mine = own.iter().find(|(o, _)| *o == n).map(|(_, m)| lasts(m));
+            let us = mine.or_else(|| rules().common_us.get(bare).copied());
+            in_round(&named, of, nth, bare, us)?;
+        }
         if role && nth < longest && rules().holds.iter().any(|h| h == bare) {
             return Err(format!(
                 "{named}: {bare} lasts until somebody leaves, so no role has a movement after it"

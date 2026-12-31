@@ -11,7 +11,10 @@
 //   node v2/client/pin.mjs fetch                  the pinned release's file, by hash, into the cache; prints its path
 //   node v2/client/pin.mjs served --out <dir> [--release <n>]
 //                                                 the served set the pin names, into <dir>, with the pin's copy naming
-//                                                 Souls release <n> (release.sh bundle)
+//                                                 Souls release <n> (release.sh bundle); without it the one this
+//                                                 checkout's page is of (`releaseHere`)
+//   node v2/client/pin.mjs given --from <dir> --out <dir>   a served client folder of one's own (run.sh --client), with
+//                                                 the same release named beside it
 //   node v2/client/pin.mjs check                  the pick-up check: the pinned release and each supported one fetched
 //                                                 and verified by hash, unpacked and checked file by file, and the
 //                                                 kit's protocol the world's
@@ -36,11 +39,12 @@
 
 import { spawnSync } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
-import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { isMain } from '../../tools/lib/is-main.mjs';
-import { switchRelease, SwitchRefused } from './served/switch.mjs';
+import { dress, SERVED_PIN, servedPin, switchRelease, SwitchRefused } from './served/switch.mjs';
+export { SERVED_PIN, servedPin };
 
 const here = dirname(fileURLToPath(import.meta.url));
 export const PIN = join(here, 'release.json');
@@ -165,25 +169,41 @@ export async function fetchRelease(r, { cache = CACHE, from, get = fetch, fetchF
   } finally { rmSync(part, { force: true }); }
 }
 
-/** The served set's copy of the pin: the pin, and the world serving it (`release`, the Souls release, or null). */
-export const SERVED_PIN = 'release.json';
-export const servedPin = (pin, { release = null, protocol }) => ({ ...pin, world: { release, protocol, kit: pin.kit.version } });
-
 /**
  * The served set the pin names, into `out` (replaced): fetched by hash, its kit's protocol the world's, unpacked and
  * checked by K43's switch (served/switch.mjs), the pin's minVersion written into its soul-client.json, and a copy of
- * the pin beside it (SERVED_PIN) naming Souls release `release`. Gives that soul-client.json.
+ * the pin beside it (SERVED_PIN) naming Souls release `release`, a checkout's own (`releaseHere`) when none is given.
+ * Gives that soul-client.json.
  */
-export async function served({ out, pin = readPin(), protocol = worldProtocol(), release = null, ...opts }) {
+export async function served({ out, pin = readPin(), protocol = worldProtocol(), release = releaseHere(), ...opts }) {
   checkProtocol(pin, protocol);
   const file = await fetchRelease(pin, opts);
   rmSync(out, { recursive: true, force: true });
   rmSync(`${out}.previous`, { recursive: true, force: true });
   await switchRelease({ served: out, pin, from: file });
-  const manifest = join(out, 'soul-client.json'), c = JSON.parse(readFileSync(manifest, 'utf8'));
-  if (c.minVersion !== pin.minVersion) writeFileSync(manifest, JSON.stringify({ ...c, minVersion: pin.minVersion }, null, 2) + '\n');
-  writeFileSync(join(out, SERVED_PIN), JSON.stringify(servedPin(pin, { release, protocol }), null, 2) + '\n');
-  return { ...c, minVersion: pin.minVersion };
+  return dress(out, pin, { release, protocol });
+}
+
+/**
+ * The Souls release whose page this checkout builds (#12143): the newest its CHANGELOG.md names, or the one after it while
+ * changes of the next wait in `changes/`. A world that names none is taken for an old one, and a creator's thing is sent
+ * to it with fewer shapes. null when the page is not this checkout's (V2_WEB), or nothing says it.
+ */
+export function releaseHere(root = resolve(here, '../..'), env = process.env) {
+  if (env.V2_WEB) return null;
+  try {
+    const [, major, minor, patch = ''] = /^## (\d+)\.(\d+)(\.\d+)?\b/m.exec(readFileSync(join(root, 'CHANGELOG.md'), 'utf8'));
+    const waiting = existsSync(join(root, 'changes')) && readdirSync(join(root, 'changes')).some((f) => f.endsWith('.md') && f !== 'README.md');
+    return waiting ? `${major}.${Number(minor) + 1}` : `${major}.${minor}${patch}`;
+  } catch { return null; }
+}
+
+/** A client folder somebody gives (run.sh --client) into `out`, naming the release its world's page is of, as the pinned set does. */
+export function given({ from, out, protocol = worldProtocol(), release = releaseHere() }) {
+  if (resolve(from) !== resolve(out)) { rmSync(out, { recursive: true, force: true }); cpSync(from, out, { recursive: true, dereference: true }); }
+  const file = join(out, SERVED_PIN), pin = existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : {};
+  writeFileSync(file, JSON.stringify({ ...pin, world: { release, protocol, kit: pin.kit?.version ?? null } }, null, 2) + '\n');
+  return pin;
 }
 
 /** The pick-up check: every release the pin names fetched by hash, unpacked and checked; the kit's protocol the world's. */
@@ -222,7 +242,7 @@ export function pinTo(version, { file = PIN, read = readReleaseJson, min, live }
 }
 
 /** A release's own release.json (version, hash, length, kit), from its `soul` GitHub release. */
-const readReleaseJson = (v) => {
+export const readReleaseJson = (v) => {
   const g = spawnSync('gh', ['release', 'download', `v${v}`, '--repo', REPOSITORY, '--pattern', 'release.json', '--output', '-'], { encoding: 'utf8' });
   if (g.error || g.status !== 0) refuse('pin.unreachable', `gh release download v${v} --repo ${REPOSITORY}: ${(g.error?.message ?? g.stderr).trim()}`);
   return JSON.parse(g.stdout);
@@ -334,12 +354,13 @@ if (isMain(import.meta.url)) {
     let out;
     if (cmd === 'fetch') out = { ok: true, file: await fetchRelease(readPin(), { from }) };
     else if (cmd === 'served' && opt('--out')) {
-      const rel = opt('--release') ?? null;
-      if (rel !== null && !/^\d+\.\d+(\.\d+)?$/.test(rel)) refuse('pin.usage', `--release is a Souls release such as 0.158, not ${JSON.stringify(rel)}`);
+      const rel = opt('--release');
+      if (rel !== undefined && !/^\d+\.\d+(\.\d+)?$/.test(rel)) refuse('pin.usage', `--release is a Souls release such as 0.158, not ${JSON.stringify(rel)}`);
       const c = await served({ out: resolve(opt('--out')), from, release: rel });
       for (const f of c.files) console.error(`served: ${f.name.padEnd(16)} ${f.version}  ${f.bytes} bytes  ${f.sha256}`);
       out = { ok: true, version: c.version, clientSha256: c.sha256, minVersion: c.minVersion };
-    } else if (cmd === 'check') out = await check({ from });
+    } else if (cmd === 'given' && opt('--from') && opt('--out')) out = { ok: true, ...given({ from: opt('--from'), out: opt('--out') }) };
+    else if (cmd === 'check') out = await check({ from });
     else if (cmd === 'pin' && X_Y_Z.test(args[0] ?? '')) {
       const min = opt('--min-version'), site = opt('--site');
       if ((args.includes('--min-version') && !(X_Y_Z.test(min ?? '') && site)) || (args.includes('--site') && !site)) {
@@ -359,7 +380,7 @@ if (isMain(import.meta.url)) {
         process.exitCode = v.stop ? 1 : 0;
       }
     }
-    else refuse('pin.usage', 'node v2/client/pin.mjs fetch | served --out <dir> [--release <n>] | check | pin <x.y.z> [--min-version <x.y.z> --site <url>] | stale [--site <url>] [--pin <file>] [--release]');
+    else refuse('pin.usage', 'node v2/client/pin.mjs fetch | served --out <dir> [--release <n>] | given --from <dir> --out <dir> | check | pin <x.y.z> [--min-version <x.y.z> --site <url>] | stale [--site <url>] [--pin <file>] [--release]');
     if (out) console.log(JSON.stringify(out));
   } catch (e) {
     console.log(JSON.stringify({ ok: false, code: e.code ?? 'pin.failed', message: e.message }));

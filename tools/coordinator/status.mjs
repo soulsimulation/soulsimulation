@@ -7,8 +7,7 @@
 //        instead: each task the agenda issue lists, by lane, with its state, PR and head, who it waits on, and the
 //        hours since it was claimed against its Ceiling line; the last release and the agenda's Needs Gene section
 //   node tools/coordinator/status.mjs --plan <issue> [--repo o/r] [--json]
-//        the same, from the plan issue: its lanes table names each lane's tracker, and each tracker's checklists under
-//        "Horizon 1, in order" and "Horizon 2, in order" are that lane's tasks in order; open tasks only
+//        the same, from the plan issue, which is one page: the tasks of its lists 1 to 3, by area; open tasks only
 //
 // Read-only: every call is a `gh api` GET (GH_TOKEN or the gh login). The output holds only what the GitHub API says
 // about the repository: no tokens, host names or local paths.
@@ -159,26 +158,13 @@ export function parseAgenda(body) {
 }
 
 // ── plan ────────────────────────────────────────────────────────────────────────────────────────────────────────
-// `--plan <issue>`: the plan's lanes table (`| Lane | Tracker | …`) names each lane's tracker; a tracker's tasks are
-// the checklist lines `- [ ] #N title · 3 h · leverage 4 · after #M` under `## Horizon 1, in order` and
-// `## Horizon 2, in order`, ranked in that order. A ticked box is done unless GitHub shows the work still open.
+// `--plan <issue>`: the plan is one page. Its lists are the headings `# 1. First`, `# 2. Then` and so on; in a list, a
+// line in bold (`**God mode**`) names an area, and the checklist lines `- [ ] #N title` below it are that area's tasks in
+// order. Lists 1 to 3 are counted; `# 4. Later` is not, and the list that waits for the owner is told as it stands. A
+// ticked box is done unless GitHub shows the work still open.
+const LISTS = 3;
 
-/** The plan's lanes in table order: [{ lane, tracker }]. */
-export function planLanes(planBody) {
-  const lanes = [];
-  let col = null;
-  for (const line of String(planBody).split(/\r?\n/)) {
-    if (!line.trim().startsWith('|')) { col = null; continue; }
-    const c = cells(line);
-    if (col == null) { const l = c.findIndex(x => /^lane$/i.test(x)), t = c.findIndex(x => /^tracker$/i.test(x)); col = l >= 0 && t >= 0 ? { l, t } : false; continue; }
-    if (!col || c.every(x => /^:?-+:?$/.test(x))) continue;
-    const tracker = refs(c[col.t])[0];
-    if (tracker && !lanes.some(x => x.tracker === tracker)) lanes.push({ lane: c[col.l], tracker });
-  }
-  return lanes;
-}
-
-/** One tracker's checklist line, or null: number, title, ceiling (`· N h`), depends (`after …`), done. */
+/** One checklist line of the plan, or null: number, title, ceiling (`· N h`), depends (`after …`), done. */
 export function planItem(line) {
   const m = /^\s*[-*]\s+\[([ xX])\]\s+#(\d+)\s*(.*)$/.exec(line);
   if (!m) return null;
@@ -193,24 +179,22 @@ export function planItem(line) {
   };
 }
 
-/** Same shape as parseAgenda: tasks by lane in tracker order, Horizon 1 before Horizon 2; the plan's Gene section. */
-export function parsePlan(planBody, trackerBodies) {
-  const tasks = [];
-  for (const { lane, tracker } of planLanes(planBody)) {
-    const body = trackerBodies instanceof Map ? trackerBodies.get(tracker) : trackerBodies?.[tracker];
-    let horizon = null;
-    const items = [];
-    for (const line of String(body ?? '').split(/\r?\n/)) {
-      const h = /^##\s+(.*)$/.exec(line);
-      if (h) { horizon = /^Horizon\s+(\d+),\s*in order/i.exec(h[1].trim())?.[1] ?? null; continue; }
-      const item = horizon && planItem(line);
-      if (item) items.push({ ...item, horizon: Number(horizon) });
-    }
-    items.sort((a, b) => a.horizon - b.horizon); // stable: list order within a horizon
-    for (const item of items) if (!tasks.some(t => t.number === item.number)) tasks.push({ ...item, lane, tracker, tier: '', source: 'plan', rank: tasks.filter(t => t.lane === lane).length });
+/** Same shape as parseAgenda: tasks by area, list 1 before list 2; what waits for the owner; the lines this cannot follow. */
+export function parsePlan(body) {
+  const tasks = [], owner = [], elsewhere = [];
+  let list = 0, waits = false, lane = '';
+  for (const line of String(body).split(/\r?\n/)) {
+    const h = /^#\s+(?:(\d+)\.\s+)?(.*)$/.exec(line);
+    if (h) { list = Number(h[1] ?? 0); waits = /^Waiting for the owner/i.test(h[2]); lane = ''; continue; }
+    if (waits && line.trim()) owner.push(line);
+    if (!list || list > LISTS || waits) continue;
+    const area = /^\*\*([^*]+)\*\*\s*$/.exec(line);
+    if (area) { lane = area[1].trim(); continue; }
+    const item = planItem(line);
+    if (item && !tasks.some(t => t.number === item.number)) tasks.push({ ...item, lane, list, tier: '', source: 'plan', rank: tasks.length });
+    else if (!item && /^\s*[-*]\s+\[ \]/.test(line)) elsewhere.push(line.replace(/^\s*[-*]\s+\[ \]\s*/, ''));
   }
-  const gene = String(planBody).split(/^##\s+/m).find(s => /^[^\n]*what Gene is asked/i.test(s)) ?? '';
-  return { tasks, needsGene: gene.replace(/^[^\n]*\n/, '').replace(/\n---\s*\n[\s\S]*$/, '').trim() };
+  return { tasks, needsGene: owner.join('\n'), elsewhere };
 }
 
 const PR_FIELDS = 'number state isDraft headRefName headRefOid mergedAt labels(first:30){nodes{name}}';
@@ -285,14 +269,12 @@ export async function collectAgenda({ repo, agenda, api = githubApi, now = Date.
   return { repo, agenda: Number(agenda), ...await collectRows({ repo, tasks, api, now }), needsGene };
 }
 
-/** `--plan`: the plan issue, then each tracker its lanes table names, then the same rows as an agenda. */
+/** `--plan`: the plan issue's own tasks, then the same rows as an agenda. A page without one is said, not told as empty. */
 export async function collectPlan({ repo, plan, api = githubApi, now = Date.now() }) {
-  const one = n => api.get(`repos/${repo}/issues/${n}`).then(p => p[0] ?? p);
-  const issue = await one(plan);
-  const trackers = new Map();
-  for (const { tracker } of planLanes(issue.body)) trackers.set(tracker, (await one(tracker)).body);
-  const { tasks, needsGene } = parsePlan(issue.body, trackers);
-  return { repo, agenda: Number(plan), plan: true, ...await collectRows({ repo, tasks, api, now }), needsGene };
+  const issue = await api.get(`repos/${repo}/issues/${plan}`).then(p => p[0] ?? p);
+  const { tasks, needsGene, elsewhere } = parsePlan(issue.body);
+  if (!tasks.length) throw Error(`#${plan} has no task this reads: none under a heading "# 1. …" to "# ${LISTS}. …"`);
+  return { repo, agenda: Number(plan), plan: true, ...await collectRows({ repo, tasks, api, now }), needsGene, elsewhere };
 }
 
 const fmtH = h => (h == null ? '—' : `${h.toFixed(1)}h`);
@@ -307,6 +289,7 @@ export function formatAgenda(a) {
   const gene = a.rows.filter(x => x.waits?.startsWith('maintainer'));
   out.push('', '## Needs Gene', '', ...(gene.length ? gene.map(x => `- #${x.number} PR #${x.pr.number}: ${x.tier} sign-off`) : ['- No task PR waits on a maintainer sign-off.']));
   if (a.needsGene) out.push('', `From the ${a.plan ? 'plan' : 'agenda'}:`, '', a.needsGene);
+  if (a.elsewhere?.length) out.push('', 'In the plan, and not looked up here (another repository, or no number):', '', ...a.elsewhere.map(x => `- ${x}`));
   const lanes = [...new Set(a.rows.map(x => x.lane))];
   for (const lane of lanes) {
     const all = a.rows.filter(x => x.lane === lane).sort((x, y) => x.rank - y.rank);
@@ -317,7 +300,7 @@ export function formatAgenda(a) {
     out.push('', `## ${lane}`, '');
     out.push(`${a.plan ? `Done ${done.length} of ${all.length}. ` : ''}On: ${on.length ? on.map(x => `#${x.number} (${x.state})`).join(', ') : 'nothing'}. Next: ${next ? `#${next.number}${next.depends && next.depends !== 'none' ? ` (depends on ${esc(next.depends)}${next.openDeps.length ? `; open: ${next.openDeps.map(n => `#${n}`).join(' ')}` : ''})` : ''}` : 'none'}.`, '');
     out.push('| Task | State | PR @head | Waits on | Claimed / ceiling | Title |', '|---|---|---|---|---|---|');
-    for (const x of rows) out.push(`| #${x.number} | ${x.state} | ${x.pr ? `#${x.pr.number} @${x.pr.head ?? '—'}` : '—'} | ${x.waits ?? '—'} | ${fmtH(x.hours)} / ${x.ceiling ?? '?'}h${x.hours != null && x.ceiling && x.hours > x.ceiling ? ' over' : ''} | ${esc(cut(x.title || '', 70))} |`);
+    for (const x of rows) out.push(`| #${x.number} | ${x.state} | ${x.pr ? `#${x.pr.number} @${x.pr.head ?? '—'}` : '—'} | ${x.waits ?? '—'} | ${fmtH(x.hours)} / ${x.ceiling ?? '?'}h${x.hours != null && x.ceiling && x.hours > x.ceiling ? ' over' : ''} | ${x.list ? `${x.list}. ` : ''}${esc(cut(x.title || '', 70))} |`);
   }
   return out.join('\n');
 }

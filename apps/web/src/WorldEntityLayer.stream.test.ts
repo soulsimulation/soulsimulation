@@ -8,14 +8,15 @@ import * as THREE from 'three';
 import { registerHooks } from 'node:module';
 import { WorldModel, coreLibrary, applyBatch, type Entity, type StoredDef } from '@souls/world-compiler';
 import { StreamRing } from './StreamRing.ts';
+import { HeldBudget } from './held-budget.ts';
 
-type Inner = { model: WorldModel; ring: StreamRing | null; streaming: unknown; streamOption: () => { inner: number; outer: number } | null; ringSet: (e: Entity, def: StoredDef) => void; drawn: Map<string, { obj: THREE.Object3D; inst?: string }>; now: number; seq: number; signal: AbortSignal; thingsGroup: THREE.Group };
+type Inner = { model: WorldModel; ring: StreamRing | null; streaming: unknown; streamOption: (things?: number) => { inner: number; outer: number } | null; ringSet: (e: Entity, def: StoredDef) => void; drawn: Map<string, { obj: THREE.Object3D; inst?: string }>; now: number; seq: number; signal: AbortSignal; thingsGroup: THREE.Group };
 
 async function fixture(inner = 50, outer = 80) {
   (globalThis as { location?: unknown }).location ??= new URL('http://offline.invalid/w/fixture');
   const index = new URL('./gen-mesh/index.ts', import.meta.url).href;
   const hook = registerHooks({ load(url, ctx, next) { return url === index ? { format: 'module', shortCircuit: true, source: "export { meshFor } from './registry.ts';" } : next(url, ctx); } });
-  const { WorldEntityLayer } = await import('./WorldEntityLayer.ts').finally(() => hook.deregister()); await import('./gen-mesh/kit.mesh.ts');
+  const { WorldEntityLayer, loadNearPart } = await import('./WorldEntityLayer.ts').finally(() => hook.deregister()); await loadNearPart(); await import('./gen-mesh/kit.mesh.ts');
   const model = new WorldModel({ constants: { ground: 'land', extent: 1000 }, seed: 'stream' }); model.library = coreLibrary();
   const r = applyBatch(model, { ops: [{ op: 'place', def: 'core/floor-lamp@2', name: 'near', p: [3, 0] }, { op: 'place', def: 'core/floor-lamp@2', name: 'mid', p: [60, 0] }, { op: 'place', def: 'core/floor-lamp@2', name: 'far', p: [300, 0] }] }, 'god', 1);
   assert.equal(r.result.accepted, true, JSON.stringify(r.result));
@@ -81,7 +82,27 @@ test('distance streaming requires an explicit positive radius; world size never 
   for (const query of ['', '?stream=0', '?stream=off', '?stream=auto', '?stream=-1', '?stream=Infinity']) {
     globals.location = new URL(`http://offline.invalid/w/fixture${query}`);
     assert.equal(f.self.streamOption(), null, query || 'no override');
+    assert.equal(f.self.streamOption(1e6), null, 'a computer keeps to no budget, however large the world (#12105)');
   }
   globals.location = new URL('http://offline.invalid/w/fixture?stream=320');
   assert.deepEqual(f.self.streamOption(), { inner: 320, outer: 416 });
+});
+
+test('#12105: a phone in a very large world keeps to a budget and looks again every few metres; in a smaller one it does not', async t => {
+  const f = await fixture(); t.after(() => f.layer.dispose());
+  const globals = globalThis as unknown as { location: URL; window?: unknown }, previous = globals.location, page = globals.window; t.after(() => { globals.location = previous; globals.window = page; });
+  globals.location = new URL('http://offline.invalid/w/fixture?quality=phone'); globals.window ??= globals;
+  const o = f.self.streamOption(11_000) as unknown as { step: number; phone: { shapes: number } }; assert.ok(o.phone.shapes > 0); assert.ok(o.step <= 5, `${o.step} m`);
+  assert.equal(f.self.streamOption(2_500), null);
+  globals.location = new URL('http://offline.invalid/w/fixture?quality=full'); assert.equal(f.self.streamOption(11_000), null, 'a computer');
+});
+
+test('#12105: on a phone the lamps left out still light the town: every lamp is handed on, drawn or not', async t => {
+  const f = await fixture(); t.after(() => f.layer.dispose());
+  for (let i = 0; i < 2; i++) f.frame([0, 10, 0]);
+  const names = () => [...f.layer.lightCandidates()!].map((e) => e.name).sort();
+  assert.deepEqual(names(), ['near'], 'a ring asked for by address: the drawn ones');
+  (f.self as unknown as { budget: HeldBudget }).budget = new HeldBudget(1e6);
+  assert.deepEqual(names(), ['far', 'mid', 'near']); assert.deepEqual(f.drawnNames(), ['near']);
+  f.model.delete(f.byName('far').id); assert.deepEqual(names(), ['mid', 'near'], 'one that is gone lights nothing');
 });

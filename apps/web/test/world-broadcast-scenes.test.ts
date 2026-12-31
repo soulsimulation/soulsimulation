@@ -1,7 +1,7 @@
 // #10946: Broadcast staying on a scene, with the page's own director, picker and framing (the planner is the stand-in).
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { Group } from 'three';
+import { BoxGeometry, Group, Mesh, MeshBasicMaterial } from 'three';
 import { WorldBroadcast } from '../src/WorldBroadcast.ts';
 import { channels } from '../src/scene-channels.ts';
 import { HOLD } from '../src/scene-hold.ts';
@@ -11,6 +11,7 @@ import { loadScenes } from '../src/scenes-load.ts';
 import { MAX_HOLD, WorldDirector, type DirectorInput } from '../src/WorldDirector.ts';
 import { setBuildNodes } from '../src/v2-engine/creator-build.ts';
 import { speakingNow } from '../src/dialogue-speaking.ts';
+import { arrivalMark } from '../src/arrival-marks.ts';
 import { fakeStage, loaded, type FakeStage } from './broadcast-stage-fake.ts';
 import type { Entity } from '../../../mars/viewer/engine/world/types.ts';
 import type { SampledEntity } from '../../../mars/viewer/engine/take/replay.ts';
@@ -34,7 +35,7 @@ async function open(stage: FakeStage = { answer: 'shot', calls: 0 }, past = fals
   while (!(b as unknown as { viewsModule: unknown }).viewsModule) await loaded(); // (its town views load by themselves)
   let t = 0, last: ReturnType<WorldBroadcast['sample']> = null; const rows: Row[] = [], inner = b as unknown as { framing: { souls: string[]; path: string; cut: boolean } | null; choice: { key: string } | null };
   const play = (seconds: number, each?: () => void) => { const from = rows.length; for (let i = 0; i < seconds * 20; i++) { t += .05; clock = t; each?.(); const s = last = b.sample(frame, records, ground, 100 + t * 20, .05, 16 / 9, t, .05, drawn); rows.push({ t, key: inner.choice?.key ?? '', souls: inner.framing?.souls ?? [], path: inner.framing?.path ?? '', stay: channels.on, cut: !!inner.framing?.cut, shot: s?.shot ?? '' }); } return rows.slice(from); };
-  return { b, pace, frame, put, play, stage, shot: () => last, close: () => { off(); channels.automatic(); setBuildNodes(null); speakingNow.clear(); }, now: () => t };
+  return { b, pace, frame, put, play, stage, shot: () => last, close: () => { off(); channels.automatic(); setBuildNodes(null); speakingNow.clear(); }, jump: (d: number) => { t += d; clock = t; }, now: () => t };
 }
 /** Broadcast's part of staying (scene-stay.ts), there from the first picture on. */
 const stayOf = (w: Awaited<ReturnType<typeof open>>) => (w.b as unknown as { stay: unknown }).stay;
@@ -168,10 +169,19 @@ test('staying on a ride, something passes before the rider for 2 s: the picture 
   assert.ok(went.length >= 3 && went.every((t, i) => !i || t - went[i - 1]! >= 9.9), `${went}`);
   inner.rendered.clear = () => false; w.play(20); rows = w.play(60); const later = rows.filter((r) => r.cut).length; assert.ok(later <= 1, `${later}`); w.close();
 });
+/** Ada on a ride by herself, stayed on. */
+const onRide = async () => { const w = await onAda(), hints = w.b.hints!; for (const id of Object.keys(w.frame)) if (id !== 'ada') delete w.frame[id]; w.b.hints = () => ({ ...hints()!, carriers: [{ id: 'car', p: [0, 0, 0], yaw: 0 }] as never });
+  type Ride = { azimuth: number; near?: number; move?: object | null }; return { w, inner: w.b as unknown as { ride: Ride | null; choice: unknown; picker: { choose(): unknown } } }; };
 test('leaving a ride for automatic in the middle of a move round it: automatic\'s ride drifts on from there at its ordinary distance, by one cut', async () => {
-  type Ride = { azimuth: number; near?: number; move?: object | null }; const w = await onAda(), hints = w.b.hints!; for (const id of Object.keys(w.frame)) if (id !== 'ada') delete w.frame[id]; w.b.hints = () => ({ ...hints()!, carriers: [{ id: 'car', p: [0, 0, 0], yaw: 0 }] as never });
-  const inner = w.b as unknown as { ride: Ride | null }; for (let i = 0; i < 1400 && !inner.ride?.move; i++) w.play(.05); w.play(3); assert.ok(inner.ride!.move && inner.ride!.near! < 1); const same = inner.ride;
-  channels.automatic(); let rows = w.play(.05); for (let i = 0; i < 4000 && rows[0]!.path !== 'ride'; i++) rows = w.play(.05); assert.equal(rows[0]!.path, 'ride'); assert.equal(inner.ride, same, 'the same ride goes on'); assert.equal(inner.ride!.near ?? 1, 1); assert.ok(!inner.ride!.move); assert.ok(rows[0]!.cut); const from = inner.ride!.azimuth, later = w.play(5); assert.ok(later.every((r) => r.path === 'ride' && !r.cut)); assert.ok(inner.ride!.azimuth > from); w.close();
+  const { w, inner } = await onRide(); for (let i = 0; i < 1400 && !inner.ride?.move; i++) w.play(.05); w.play(3); assert.ok(inner.ride!.move && inner.ride!.near! < 1);
+  // (automatic takes the same ride at once, with nothing in between)
+  const same = inner.ride, choice = inner.choice, side = same!.azimuth; inner.picker.choose = () => choice; channels.automatic(); const rows = w.play(.05); assert.equal(rows[0]!.stay, null);
+  assert.equal(rows[0]!.path, 'ride'); assert.equal(inner.ride, same, 'the same ride goes on'); assert.ok(Math.abs(inner.ride!.azimuth - side) < .05, 'from there'); assert.equal(inner.ride!.near ?? 1, 1); assert.ok(!inner.ride!.move); assert.ok(rows[0]!.cut);
+  const from = inner.ride!.azimuth, later = w.play(5); assert.ok(later.every((r) => r.path === 'ride' && !r.cut)); assert.ok(inner.ride!.azimuth > from); w.close();
+});
+test('#12140: a page that stood still for seconds: the ride a viewer stays on goes on where it was', async () => {
+  for (const gap of [1.5, 5]) { const { w, inner } = await onRide(); w.play(4.95); const before = [...w.shot()!.pose!.position], same = inner.ride; w.jump(gap); const row = w.play(.05)[0]!, now = w.shot()!.pose!.position;
+    assert.ok(row.stay); assert.equal(row.path, 'ride'); assert.equal(inner.ride, same); assert.ok(!row.cut); assert.ok(Math.hypot(now[0]! - before[0]!, now[2]! - before[2]!) < 1, `${gap} s: ${before} to ${now}`); w.close(); }
 });
 test('leaving for another camera ends the stay though the line is gone already', async () => { const w = await onAda(); const inner = stayOf(w) as { staying: unknown }; assert.ok(inner.staying); w.close(); w.b.reset(); assert.equal(inner.staying, null); });
 test('two at work stop and only stand there: the scene stayed on goes on with both', async () => {
@@ -257,4 +267,37 @@ test('a press from one ride to another is a marked cut', async () => {
   const w = await onAda(), hints = w.b.hints!; w.put('bo', .4, 'paint'); w.put('dov', 40.4, 'dance'); w.b.hints = () => ({ ...hints()!, carriers: [{ id: 'car', p: [0, 0, 0], yaw: 0 }, { id: 'van', p: [40, 0, 0], yaw: 0 }] as never });
   assert.equal(w.play(6).at(-1)!.path, 'ride'); const who = (r: Row) => (r.souls.some((x) => x === 'ada' || x === 'bo') ? 'car' : r.souls.some((x) => x === 'cass' || x === 'dov') ? 'van' : ''); let rows: Row[] = [];
   for (let i = 0; i < 4 && who(rows.at(-1) ?? w.play(.05).at(-1)!) !== 'van'; i++) { channels.step(1); rows = w.play(.05); } assert.equal(who(rows[0]!), 'van'); assert.equal(rows[0]!.path, 'ride'); assert.ok(rows[0]!.cut); assert.ok(w.play(5).every((r) => !r.cut)); w.close();
+});
+test('#12194: a press from one ride straight to another, nobody on foot between them, is a marked cut, once, and either way', async () => {
+  const w = await onAda(), hints = w.b.hints!; for (const [id, x, does] of [['bo', .4, 'paint'], ['dov', 40.4, 'dance'], ['eli', 90, 'swim']] as const) w.put(id, x, does); delete w.frame.eli;
+  w.b.hints = () => ({ ...hints()!, carriers: [{ id: 'car', p: [0, 0, 0], yaw: 0 }, { id: 'van', p: [40, 0, 0], yaw: 0 }] as never });
+  assert.equal(w.play(8).at(-1)!.path, 'ride'); assert.equal(channels.read().count, 2);
+  for (const step of [1, -1, 1] as const) { const was = w.shot()!.pose!.position[0]!; channels.step(step); const rows = w.play(5);
+    assert.ok(rows.every((r) => r.path === 'ride')); assert.ok(Math.abs(w.shot()!.pose!.position[0]! - was) > 20, 'the other ride');
+    assert.deepEqual(rows.flatMap((r, i) => (r.cut ? [i] : [])), [0], 'marked on its first picture'); }
+  w.close();
+});
+test('#12194: the same between two bicycles, filmed from near: the picture that jumps is the one marked', async () => {
+  const bike = (id: string, x: number) => { const g = new Group(), m = new Mesh(new BoxGeometry(.5, 1.1, 1.75), new MeshBasicMaterial()); m.position.y = .55; g.add(m); g.position.set(x, 0, 0); g.userData.entity = id; g.traverse((o) => { o.userData.cameraTransparent = true; }); return g; };
+  const at = [bike('car', 0), bike('van', 40)], cars = [{ id: 'car', p: [0, 0, 0], yaw: 0 }, { id: 'van', p: [40, 0, 0], yaw: 0 }]; drawn[0]!.add(...at);
+  const w = await onAda(), hints = w.b.hints!; for (const [id, x, does] of [['bo', .4, 'paint'], ['dov', 40.4, 'dance']] as const) w.put(id, x, does); delete w.frame.eli; w.b.hints = () => ({ ...hints()!, carriers: cars as never });
+  // (they go to and fro, slowly: a thing that stands is no ride)
+  const go = () => { const z = Math.sin(w.now()); for (const c of cars) c.p[2] = z; for (const g of at) g.position.z = z; for (const e of Object.values(w.frame)) (e.p as number[])[2] = z; drawn[0]!.updateMatrixWorld(true); };
+  w.play(8, go);
+  for (const step of [1, -1, 1] as const) { let was = w.shot()!.pose!.position; const jumps: number[] = [], cuts: number[] = []; channels.step(step);
+    for (let i = 0; i < 80; i++) { const r = w.play(.05, go)[0]!, p = w.shot()!.pose!.position; if (Math.hypot(...p.map((v, k) => v - was[k]!)) > 5) jumps.push(i); if (r.cut) cuts.push(i); was = p; }
+    assert.equal(jumps.length, 1); assert.deepEqual(cuts, jumps); }
+  w.close(); drawn[0]!.clear();
+});
+test('a channel pressed while the page stands on its overview, travels from it, or has just arrived (#11377): that scene on the next picture, a marked cut, and no travel ever after', async () => {
+  arrivalMark('card-done'); const OVER = 'tour:push:world:first', on = (r: Row) => r.shot === OVER ? 'over' : r.shot === 'first-move' ? 'move' : 'scene';
+  for (const [at, is] of [[1.5, 'over'], [6, 'move'], [0, 'scene']] as const) {
+    const w = await open(), inner = w.b as unknown as { cardAt: number; opener: unknown; overview: unknown; stage: { arriving?: unknown; stays?: number } }; inner.cardAt = 0; w.b.opening = { id: 'world:heart', p: [80, 60, 80], target: [0, 3, 0] };
+    w.put('eli', 90, 'swim'); w.play(.2); while (!inner.opener) await loaded(); let rows = at ? w.play(at - .2) : []; if (!at) { while (inner.overview && w.now() < 25) rows = w.play(.05); rows = w.play(2); }
+    assert.equal(on(rows.at(-1)!), is, `${w.now()}`); assert.equal(channels.read().count, 3, `${is}: every scene is in the list, also those it can\'t travel to`);
+    channels.step(1);
+    const after = w.play(40); assert.ok(after.every(r => r.key === 'scene:' + channels.on && on(r) === 'scene'), `${is}: ${[...new Set(after.map(r => r.key + ' ' + on(r)))]}`);
+    assert.ok(after[0]!.cut, `${is}: marked`); assert.ok(!after.slice(1, 40).some(r => r.cut), 'once'); assert.ok(!inner.stage.arriving);
+    channels.automatic(); assert.ok(w.play(60).every(r => on(r) === 'scene'), `${is}: automatic goes on from there`); w.close();
+  }
 });

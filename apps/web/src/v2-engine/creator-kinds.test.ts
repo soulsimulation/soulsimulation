@@ -5,7 +5,7 @@ import { setPreviewed } from './previewed.ts';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { WorldModel } from '@souls/world-compiler';
-import { CreatorKinds, entityId, kindDef } from './creator-kinds.ts';
+import { CreatorKinds, entityId, kindDef, lookState } from './creator-kinds.ts';
 import { WorldState, type LayerLike } from './world-state.ts';
 import { CarriedParts } from './take-parts.ts';
 
@@ -77,6 +77,49 @@ test('things of a defined kind become entities at their world pose, once; a remo
   assert.deepEqual(gone.diff.defs, []);
 });
 
+test('#11801: a thing that is shown as another kind of this world (field 179) is drawn as that one, as itself again without it, and as itself while the page has no such kind', () => {
+  const k = new CreatorKinds(), layer = { seq: 7, model: { entities: new Map<string, { id: string; def: string }>(), defs: new Map<string, unknown>() } };
+  const wide = { ...KIT, geometry: { ...KIT.geometry, bounds_mm: [900, 900, 600] } }, at: [number, number, number] = [2_000_000, 0, 0];
+  const drawn = (at: number) => {
+    const d = k.next(layer, at);
+    for (const f of (d?.diff.defs ?? []) as { ref: string }[]) layer.model.defs.set(f.ref, f);
+    for (const e of (d?.diff.upserts ?? []) as { id: string; def: string }[]) layer.model.entities.set(e.id, e);
+    assert.equal(layer.model.entities.size, 1, 'one thing, the same all along');
+    return (layer.model.defs.get(layer.model.entities.get(entityId('aa11.3'))!.def) as { size: { box: number[] } }).size.box[0];
+  };
+  k.apply([root, node('kb', 'souls:kind', [0, 0, 0], { defines: 'atelier:birdbath@aa', entry: bytes(KIT) }), node('aa11.3', 'atelier:birdbath@aa', at)], []);
+  assert.equal(drawn(1), 0.6);
+  k.apply([node('aa11.3', 'atelier:birdbath@aa', at, { fields: { 179: 'atelier:birdbath_wide' } })], []);
+  assert.equal(drawn(2), 0.6, 'the page has not heard of it yet');
+  k.apply([node('kw', 'souls:kind', [0, 0, 0], { defines: 'atelier:birdbath_wide@bb', entry: bytes(wide) })], []);
+  assert.equal(drawn(3), 0.9);
+  k.apply([node('aa11.3', 'atelier:birdbath@aa', at)], []);
+  assert.equal(drawn(4), 0.6, 'and back');
+});
+
+test('#11801: a house of the library is drawn by its own numbers, anew when they change, and by its def when it says none', () => {
+  const k = new CreatorKinds(), entities = new Map<string, { id: string; def: string }>(), layer = { seq: 7, model: { entities, defs: new Map<string, unknown>() } }, id = 'aa11.6';
+  const wide = { openings: [{ of: [-2.665, -2.89], floor: 0, width: 1.7 }] }, shut = { openings: [{ of: [-2.665, -2.89], floor: 0, shut: true }] };
+  const drawn = (params?: object) => {
+    k.apply([root, node(id, 'eden:cottage@1220ab', [0, 0, 0], params ? { params } : {})], []);
+    const diff = k.next(layer, 1)?.diff, e = (diff?.upserts as { id: string; def: string; params?: object }[] | undefined)?.find((x) => x.id === entityId(id));
+    if (e) entities.set(e.id, e);
+    for (const d of (diff?.defs ?? []) as { ref: string; hash: string }[]) for (const key of [d.ref, d.hash]) layer.model.defs.set(key, d); // as the layer keeps them
+    return e;
+  };
+  assert.match(drawn()!.def, /cottage/); assert.equal(entities.get(entityId(id))!.hasOwnProperty('params'), false);
+  assert.deepEqual(drawn(wide)?.params, wide); assert.equal(drawn(wide), undefined, 'nothing new, nothing sent');
+  assert.deepEqual(drawn(shut)?.params, shut); assert.equal(drawn({})?.params, undefined, 'as its def has it, after an undo');
+});
+
+test('#11801: a window a creator puts into a wall is an opening its house shows, never a block of its own; one that states no sill is a thing', () => {
+  const k = new CreatorKinds(), layer = { seq: 7, model: { entities: new Map<string, { id: string; def: string }>(), defs: new Map<string, unknown>() } };
+  const pane = { ...KIT, kind: 'atelier:pane' }, at: [number, number, number] = [0, 0, 0];
+  k.apply([root, node('entry:p', 'souls:kind', [0, 0, 0], { defines: 'atelier:pane@aa', entry: bytes(pane) }),
+    node('aa11.4', 'atelier:pane@aa', at, { fields: { 8: 1600, 9: 1330, 10: 900 } }), node('aa11.5', 'atelier:pane@aa', at)], []);
+  assert.deepEqual((k.next(layer, 1)!.diff.upserts as { id: string }[]).map((e) => e.id), [entityId('aa11.5')]);
+});
+
 test('a thing its creator has just placed is drawn before its part (source/early-rows.ts); the part that holds it moves nothing, and one from before the edit does not put it back', () => {
   const k = new CreatorKinds((h) => `/v2/uploads/${h}`), parts = new CarriedParts(k), layer = { seq: 7, model: { entities: new Map<string, { id: string; p?: number[] }>(), defs: new Map<string, unknown>() } };
   const page = k.watch(parts.watch(new EventTarget() as unknown as Worker)), says = (data: unknown) => page.dispatchEvent(Object.assign(new Event('message'), { data }));
@@ -132,7 +175,7 @@ test('V2: a creator\'s thing of a kind the world has is drawn with that kind\'s 
   k.apply([root, node('aa11.5', 'eden:bench@1220aa', [1_000_000, 0, 1_000_000], { origin: 'e_bench1' }), node('cc22.7', 'eden:bench', [4_000_000, 0, 2_000_000])], []);
   const d = k.next(layer, 1)!;
   assert.deepEqual(d.diff.defs, [], 'the world has the def already');
-  assert.deepEqual(d.diff.upserts, [{ id: entityId('cc22.7'), def: 'core/bench@1', in: { parent: 'world' }, p: [4, 0, 2], r: 0 }]);
+  assert.deepEqual(d.diff.upserts, [{ id: entityId('cc22.7'), def: 'core/bench@1', in: { parent: 'world' }, by: 'v2', p: [4, 0, 2], r: 0 }]);
   for (const e of d.diff.upserts as { id: string }[]) layer.model.entities.set(e.id, e);
   // moved by the creator: sent again at its new place
   k.apply([node('cc22.7', 'eden:bench', [5_000_000, 0, 2_000_000])], []);
@@ -520,6 +563,25 @@ test('#10528: every kind that can be taken by its one grip is drawn in its own s
   const kettle = taken.findIndex((e) => plain(e).some((f) => f.type === 'timed')), n = Object.fromEntries(Object.entries(taken[kettle].state as Record<string, Field>).map(([k, f]) => [k, f.n]));
   assert.equal(held(rows[kettle].kind, { [n.water]: 1700, [n.heat]: { value: 1, per_s: 500, set_us: 1 } })!.state.water, 1700);
   assert.equal(held(rows[kettle].kind, { [n.water]: { big: '9007199254740992' } })!.state.water, 9007199254740992);
+});
+
+test('a value that changes with time goes to the picture as its three numbers, and is sent once', () => {
+  const entry = { format: 'souls-entry/1', kind: 'mine:clock', owner: 'thing', text: { card: 'A clock.' }, geometry: { bounds_mm: [1000, 1000, 200] }, state: { minute: { n: 28, type: 'timed', unit: 'mdeg', default: { value: 0, per_s: 6000, set_us: 0 } } },
+    looks: { shape: { shapes: [{ kind: 'box', at: [0, 500, 0], size: [1000, 1000, 100] }, { kind: 'box', at: [0, 700, 80], size: [40, 400, 20], role: 'needle', pivot: [0, 500, 80] }] }, table: [{ part: 'needle', field: 'minute', do: 'rotate', axis: 'z', range: [0, 360000], to: [0, -360000] }] } };
+  const k = new CreatorKinds((h) => `/v2/uploads/${h}`), layer = { seq: 1, model: { entities: new Map<string, Record<string, unknown>>(), defs: new Map<string, unknown>(), resolvedDef: () => undefined } };
+  const root = { id: 'root', kind: 'souls:world', parent: null, pos: [0, 0, 0], rot: [Q, 0, 0, 0], slot: null }, held = { value: 5, per_s: 6000, set_us: 1_798_000_000_000_000 };
+  k.apply([root, { id: 'kk', kind: 'souls:kind', parent: 'root', pos: [0, 0, 0], rot: [Q, 0, 0, 0], slot: null, defines: 'mine:clock@aa', entry: new TextEncoder().encode(JSON.stringify(entry)) }, { id: 'aa11.1', kind: 'mine:clock@aa', parent: 'root', pos: [0, 0, 0], rot: [Q, 0, 0, 0], slot: null, fields: { 28: held } }] as never, []);
+  const sent: Record<string, unknown>[] = [], next = () => { const d = k.next(layer as never, 2); for (const e of (d?.diff.upserts ?? []) as unknown as Record<string, unknown>[]) { sent.push(e); layer.model.entities.set(e.id as string, e); } for (const x of (d?.diff.defs ?? []) as { ref: string }[]) layer.model.defs.set(x.ref, x); };
+  next(); next(); next();
+  assert.equal(sent.length, 1); assert.deepEqual((sent[0].state as Record<string, unknown>).minute, held);
+});
+
+test('a thing of the library is drawn as it was, whatever its values that change with time are', () => {
+  const minute = { n: 28, type: 'timed', unit: 'permille', min: 0, max: 1000, default: { value: 1000, per_s: -6, set_us: 0 } };
+  const entry = (kind: string) => new TextEncoder().encode(JSON.stringify({ format: 'souls-entry/1', kind, text: { card: 'A pot.' }, geometry: { bounds_mm: [300, 300, 300] }, state: { wet: minute }, looks: { shape: { shapes: [{ kind: 'box', at: [0, 100, 0], size: [200, 200, 200], role: 'leaf' }] }, table: [{ part: 'leaf', field: 'wet', do: 'tint', range: [0, 1000], to: ['#806040', '#40a040'] }] } }));
+  const ofKind = (ns: string) => { const d = kindDef(`${ns}:pot@${'c'.repeat(16)}`, entry(`${ns}:pot`))!; return [lookState({ 28: { value: 0, per_s: 0, set_us: 5 } }, d.fields!, d.goes), (d.def.state as Record<string, object>).wet]; };
+  for (const ns of ['eden', 'mars']) assert.deepEqual(ofKind(ns), [{}, { type: 'number', default: 1000 }]);
+  assert.deepEqual(ofKind('mine'), [{ wet: { value: 0, per_s: 0, set_us: 5 } }, { type: 'number', default: 1000, min: 0, max: 1000 }]);
 });
 
 test('#9130: a face that follows a thing draws that thing\'s words as the stream holds them: a talk\'s slide on a display, both off once cleared', async () => {

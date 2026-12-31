@@ -86,3 +86,22 @@ test('only generator top ceiling joins roof assembly; lower floors and geometry/
     const mixed=changed.emit(materials).groups.get(changed.group)!.children[0];
     assert.notEqual(mixed.userData.contextStructure?.assembly,'top-ceiling','later mixed geometry revokes roof eligibility');
 });
+
+test('a building knows which of its places are outdoors: all but its rooms and its floors', () => {
+    const model = new WorldModel({ constants: { extent: 100, ground: 'land' }, seed: 'outdoors' });
+    for (const def of CORE_KIT) model.defineDef(def, 'core', 0);
+    const kinds = new Set<string>();
+    for (const name of ['core/cottage@1', 'core/townhouse@1', 'core/shop@1']) for (const roof of ['flat', 'gable']) {
+        const def = model.def(name)!;
+        const params = { ...Object.fromEntries(Object.entries({ ...GENERATORS['building/1'].params, ...def.params }).filter(([, field]) => field.default !== undefined).map(([key, field]) => [key, field.default])), roof, porch: 1.4, balcony: true } as Record<string, Value>;
+        const entity = { id: 'fixture', def: def.ref, in: { parent: 'world' }, by: 'test', born: 0, v: 1, params } as Entity, baked = model.bake(def, params, 0);
+        const context: MeshCtx = { def, entity, params, args: def.make.kind === 'gen' ? def.make.args ?? {} : {}, baked, model, materials: new MaterialLib(), tint: (_key, fallback) => fallback };
+        const { outside } = meshFor(def)!.build(context)!.userData.interior as { outside: (slot: string) => boolean };
+        for (const slot of baked.slots) {
+            const indoors = slot.kind === 'room' || slot.kind === 'floor' && slot.id !== 'porch' && slot.id !== 'balcony';
+            assert.equal(outside(slot.id), !indoors, `${name} ${roof}: ${slot.id}`); kinds.add(slot.id.replace(/-.*/, ''));
+        }
+        assert.equal(outside(''), false, 'a thing with no place named counts as indoors');
+    }
+    for (const id of ['ground', 'roof', 'ridge', 'facade', 'opening', 'wall', 'front']) assert.ok(kinds.has(id), id);
+});

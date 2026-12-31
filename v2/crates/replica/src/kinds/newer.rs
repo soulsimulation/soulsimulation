@@ -172,9 +172,10 @@ const VALUES: [(&str, &str, &[&str]); 13] = [
     ("step", "posture", &["sit", "lie"]),
     ("hatch", "answers", &["verdict"]),
 ];
-/// The words of a slot, a link, a state field and an audience. One that isn't here refuses nothing, as this version
-/// goes on without it, but it is written down ([`words`]), so that the world names the kind at its start.
-const SLOT: [&str; 23] = [
+/// The words of a slot, a link, a state field and an audience. One that isn't here refuses nothing (a slot's does in a
+/// new definition: [`places_known`]), as this version goes on without it, but it is written down ([`words`]), so that
+/// the world names the kind at its start.
+const SLOT: [&str; 26] = [
     "admits",
     "posture",
     "most",
@@ -198,6 +199,9 @@ const SLOT: [&str; 23] = [
     "hang",
     "hands_at",
     "by_name",
+    "edge_mm",
+    "length_mm",
+    "slope_mdeg",
 ];
 const LINK: [&str; 9] = [
     "n",
@@ -316,6 +320,26 @@ pub(super) fn acts_known(entry: &Json) -> Result<(), (&'static str, String)> {
         if let Some((at, why)) = in_act(f, &format!("forms.{form}")) {
             return Err(("kind.invalid", format!("{at}: {why}")));
         }
+    }
+    Ok(())
+}
+
+/// Refused `kind.invalid`, by the place's name: a word a place doesn't know, in a new definition (#12143). `part` was
+/// taken without a word, and whoever sat there stayed behind when the part went round.
+pub(super) fn places_known(entry: &Json) -> Result<(), (&'static str, String)> {
+    for (name, v) in entry.get("slots").and_then(Json::obj).unwrap_or(&[]) {
+        let Some(at) = odd(v, &SLOT, &format!("slots.{name}")) else {
+            continue;
+        };
+        let known = SLOT.join(", ");
+        let part = match at.ends_with(".part") {
+            true => {
+                "a place stays where it is when a part of its thing moves; a point can go along with one. "
+            }
+            false => "",
+        };
+        let why = format!("{at}: {part}this world does not know this word; here it knows {known}");
+        return Err(("kind.invalid", why));
     }
     Ok(())
 }
@@ -846,6 +870,33 @@ mod tests {
         assert_eq!(name, "kind.invalid");
         assert!(why.contains("forms.new.steps.0.at: "), "{why}");
         assert!(why.ends_with("here it knows step, us"), "{why}");
+    }
+
+    /// #12143: a word a place doesn't know is refused in a new definition, by the place's name; a stored one is read
+    /// past it, as ever.
+    #[test]
+    fn a_new_place_with_a_word_it_does_not_know_is_refused_by_its_name() {
+        let with = |more: &str| {
+            table("", "", "").replace(
+                r#""most": 1, "at_mm""#,
+                &format!(r#""most": 1, {more}"at_mm""#),
+            )
+        };
+        let new = |text: &str| read_new(text.as_bytes(), &|_| false).map(|_| ());
+        assert_eq!(new(&with("")), Ok(()));
+        let (name, why) = new(&with(r#""part": "wheel", "#)).unwrap_err();
+        assert_eq!(name, "kind.invalid");
+        assert!(
+            why.starts_with("slots.top.part: a place stays where it is"),
+            "{why}"
+        );
+        let (_, why) = new(&with(r#""tallest_mm": 9, "#)).unwrap_err();
+        assert!(
+            why.starts_with("slots.top.tallest_mm: this world does not know"),
+            "{why}"
+        );
+        let stored = held(&with(r#""part": "wheel", "#)).entry;
+        assert_eq!(all(&stored), ["slots.top.part"]);
     }
 
     /// No kind of the library has a word that isn't on the lists.

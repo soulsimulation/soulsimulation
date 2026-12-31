@@ -11,7 +11,7 @@ import { checkStep, arrivalChecks, soulClocks, seenDone, saysOnItsWay, placedChe
 import { parseVerdict, judgePrompt } from './judge.mjs';
 import { stepPassed, findingsOf, confusingOf, markdown, pathsTable, publicText, walkOf } from './report.mjs';
 import { targetsOf, PLAYBOOK, SOUL_NAME, farPlace, WORLD_FIRST_KIND, placedExpect } from './script.mjs';
-import { worldSkipped, liveChecks, LIVE_BOUND_SEC, endStep, stepSeven, stopAll } from './first-day.mjs';
+import { worldSkipped, liveChecks, keepsFilm, LIVE_BOUND_SEC, endStep, stepSeven, stopAll } from './first-day.mjs';
 import { company, COMPANY_NAME, HEARING_M } from './company.mjs';
 import { archiveMadeSince, allArchived, OWN_WORLDS } from '../release/made-worlds.mjs';
 import { watchConsole, thingIds, cameraOnThings, clearSide, settingsMissing, thingsOnPage, openGod, closeGod, godCheck, GOD_PANEL, GOD_BUTTON } from './page.mjs';
@@ -564,6 +564,27 @@ test('#8054: S7a asks for the named place farther from where the Soul stands', (
   assert.equal(farPlace(s7a, null).ask, 'Walk to the fountain.', 'no position: the first place');
   const plain = PLAYBOOK.find((s) => s.id === 'S7b');
   assert.equal(farPlace(plain, [0, 0, 0]), plain, 'a step with one ask is asked as it is');
+});
+
+test('a step that was Live too late says where the page spent the time, and its signed-out film is kept', () => {
+  const way = 'The page\'s own marks, s: entity-built 5.6, live 16.8; main thread held 11.2 s';
+  const checks = liveChecks({ limitSec: 15 }, 16.8, 'blocker', way), step = { id: 'S2', title: 'Open Eden', expect: 'x', verdict: 'pass', pass: true, checks, shots: [] };
+  const [f] = findingsOf([step], { repro: () => 'r' });
+  assert.equal(f.seen, `Live in 16.8 s (target 15 s). ${way}`);
+  assert.doesNotMatch(f.title, /marks/, 'the title stays one short line');
+  assert.equal(keepsFilm([step]), true, 'a minor check that failed keeps it too');
+  assert.equal(keepsFilm([{ ...step, checks: liveChecks({ limitSec: 15 }, 9, 'blocker', way) }]), false, 'nothing failed: no film');
+  assert.equal(keepsFilm([{ ...step, checks: [{ check: 'no-console-errors', ok: false, severity: 'minor' }] }]), false, 'a console error alone');
+  assert.equal(keepsFilm([{ ...step, pass: false, checks: [] }]), true, 'failed by eye');
+  assert.equal(keepsFilm([{ ...step, id: 'S6b' }]), false, 'a signed-in step\'s film shows the account and never leaves the run');
+});
+
+test('the walk rests its own other pages before it times the signed-out one, and photographs the town and then the Soul', () => {
+  const src = readFileSync(new URL('./first-day.mjs', import.meta.url), 'utf8');
+  const rest = src.indexOf('await restPage(page); outBrowser = await openBrowser('), timed = src.indexOf("def('S2')");
+  assert.ok(rest > 0 && rest < timed, 'the signed-in page rests first');
+  assert.ok(src.indexOf('await restPage(keeper)') > 0 && src.indexOf('await restPage(keeper)') < rest, 'so does the page that lists the account\'s worlds');
+  assert.match(src, /\[3, 10\]/);
 });
 
 test('#8054: a world step waits for Live up to the look\'s bound; its target is minor, and the loading screen is never judged', async () => {

@@ -176,7 +176,7 @@ use worldd::views::Tier;
 type R<T> = Result<T, String>;
 
 /// The log's epoch.
-const EPOCH: u64 = 1;
+pub(crate) const EPOCH: u64 = 1;
 
 /// When `serve` began (#3672): its start-up stages print their elapsed time from here. Unset outside `serve`, so
 /// `seed` and template checks print nothing.
@@ -392,6 +392,15 @@ fn watch_disk(dir: PathBuf, sheds: bool) {
 const EVERY: u64 = 8 << 20;
 /// R12: the waits after each refused recovery of the public stream, ms; the last repeats until it serves.
 const STREAM_RETRY_MS: [u64; 7] = [1_000, 2_000, 4_000, 8_000, 16_000, 32_000, 60_000];
+/// #12077: a public stream refused after it served is opened again after the same waits. They begin at the first again
+/// only once it has served this long: one refused each time soon after it is back is tried once a minute at the most.
+const STREAM_SETTLED_MS: u64 = 10 * 60_000;
+
+/// The wait after the `tries`th refusal ([`STREAM_RETRY_MS`]).
+fn stream_wait(tries: u64) -> u64 {
+    let last = STREAM_RETRY_MS.len() - 1;
+    STREAM_RETRY_MS[usize::try_from(tries).map_or(last, |n| n.saturating_sub(1).min(last))]
+}
 
 /// R17: a start's claim or archive open refused for a reason other than a store that does not answer (R18: or the
 /// shipper's refused push while the world runs). The process
@@ -609,32 +618,34 @@ fn renamed_over(path: &Path, text: &str) -> R<()> {
 /// What a loader's facts file gives a world: its header, its import part and its ground. Its walkers' town is built
 /// by `serve` from the world as its log leaves it, once (#3672).
 pub(crate) struct Built {
-    header: replica::effects::Header,
+    pub(crate) header: replica::effects::Header,
     /// The import encoded as the log's first part: only `seed` writes it (and tests read it), so a build `serve`
     /// starts from leaves it empty (M16, #5515): 16.8 MB of an Eden-content world, held for the world's life unread.
-    part: Vec<u8>,
-    ground: Id,
+    pub(crate) part: Vec<u8>,
+    pub(crate) ground: Id,
     root: Id,
     /// The world's rules (T2), for the engine's own acts (C2).
-    rules: replica::tree::Rules,
+    pub(crate) rules: replica::tree::Rules,
     /// The kind lines and boot body admissions the creator's client keeps (G7b, #3477).
     kinds_text: String,
     /// A Soul's body kind, its full name (C3).
-    body_kind: String,
+    pub(crate) body_kind: String,
     /// The importer’s existing immutable name dictionary, shared once with the off-clock sync worker.
     public_names: Arc<worldd::views::names::PublicNames>,
     /// The activity kinds the engine runs (C30): the conversation's, then the entries'.
-    activities: Vec<ActivityKind>,
+    pub(crate) activities: Vec<ActivityKind>,
     /// The world's stock (#4837): its stocked containers and its libraries' words, from its folder's `stock.json`.
     stock: worldd::stock::World,
     /// The kinds this build pins that the world's header does not, as [`adopt`] left them unpaired (#4954).
     anew: Vec<String>,
     /// Whether each entry's kind can be carried (#5983), as the import read them: set beside every tree a start builds.
-    carried: BTreeMap<String, bool>,
+    pub(crate) carried: BTreeMap<String, bool>,
     /// What its facts say of the points their things list, for the start's geometry (#10458).
-    laid: Arc<import_eden::FactPlaces>,
+    pub(crate) laid: Arc<import_eden::FactPlaces>,
     /// The bodies the world admits, by which the start's geometry knows how wide each Soul is: set by `serve` (#11141).
     catalogue: skills::wear::Catalogue,
+    /// What this start found of the boxes its things get for the first time, for its maps and its log alike (#12015).
+    pub(crate) judged: Arc<worldd::decks::Once>,
 }
 
 /// The conversation's kind (E26, #3329), as its fixture writes it.
@@ -766,6 +777,15 @@ fn build_id() -> String {
         })
     })
     .clone()
+}
+
+/// This program, to be started again as it runs now: on Linux by its own process, also after a deploy put another file
+/// in its place.
+fn this_program() -> Option<PathBuf> {
+    if cfg!(target_os = "linux") {
+        return Some("/proc/self/exe".into());
+    }
+    std::env::current_exe().ok()
 }
 
 /// The cache key of `facts` and `entries` for this build.
@@ -1010,6 +1030,7 @@ fn build_from(
         carried,
         laid: Arc::new(im.laid),
         catalogue: Default::default(),
+        judged: Arc::default(),
     })
 }
 
@@ -1032,9 +1053,12 @@ fn owners_text(built: &Built) -> String {
 
 /// [`owners_text`] read back. A missing or unreadable file gives none, and then no kind is paired.
 pub(crate) fn owners(dir: &Path) -> BTreeMap<String, String> {
-    std::fs::read_to_string(dir.join("header.kinds"))
-        .unwrap_or_default()
-        .lines()
+    owners_in(&std::fs::read_to_string(dir.join("header.kinds")).unwrap_or_default())
+}
+
+/// [`owners`] of the file's text.
+pub(crate) fn owners_in(text: &str) -> BTreeMap<String, String> {
+    text.lines()
         .filter_map(|l| l.split_once(' '))
         .map(|(k, o)| (k.to_owned(), o.to_owned()))
         .collect()
@@ -1243,7 +1267,7 @@ fn renamed(built: &mut Built, renames: &BTreeMap<String, String>) {
 /// its line in the kinds text, and none is of the world until its creator has it defined by its pin (`replica::edit`).
 /// One of a name the world has already, by any pin, is the world's. A pin written in the world when a release knew
 /// the kind by another keeps its rules. `tree` is the world as its log leaves it.
-fn known_kinds(built: &mut Built, tree: &replica::tree::Tree) -> Result<(), String> {
+pub(crate) fn known_kinds(built: &mut Built, tree: &replica::tree::Tree) -> Result<(), String> {
     use replica::world_model::{known_kinds, take_known, things_admit};
     let defined: Vec<String> = replica::kinds::defined::nodes(tree)
         .into_iter()
@@ -1454,8 +1478,8 @@ fn project_resting(built: &Built, live: &mut Replica, entries: &[(String, Json)]
     )
     .with_laid(&built.laid);
     let at = (live.tree(), &built.header, 0);
-    let mut geometry =
-        worldd::decks::at_start(&engine, at, Some(&built.catalogue)).map_err(refusal)?;
+    let mut geometry = worldd::decks::at_start(&engine, at, Some(&built.catalogue), &built.judged)
+        .map_err(refusal)?;
     for (offset, effect) in geometry.iter_mut().enumerate() {
         effect.envelope.sequence = live.version() + offset as u64;
     }
@@ -1467,7 +1491,7 @@ fn project_resting(built: &Built, live: &mut Replica, entries: &[(String, Json)]
 /// The normal restart's movement geometry follows the same validated durable canonical parts as its writer.
 /// The reader's initial replica, log mark, mapping and checkpoint selection remain unchanged.
 /// `classes` are the body classes whose grounds are cut with them (S12).
-fn recovered_towns(
+pub(crate) fn recovered_towns(
     built: &Built,
     initial: &Replica,
     records: &[Vec<u8>],
@@ -1584,7 +1608,11 @@ const KEPT_LINE: &str = "# souls-kind-kept ";
 /// A pin whose plain name this build makes by no other revision, or by several, has no one reading of this build: its
 /// rules are its kept line's, with what this build adds to a line of that name (the activities on it, a body on the
 /// ground), and its line is put in `built`'s kinds text in place of this build's other revisions of it (#7715).
-fn kept_revisions(kept: &str, header: &Header, built: &mut Built) -> Vec<Name> {
+///
+/// #12025: an activity (`<kind>_activity`, pinned by the hash of its entry's roles) has no kind line. The text names it
+/// by its pin on its `# souls-boot-activity` line, and that is the proof here. It is this build's activity of the name,
+/// made under the header's pin, as [`adopt`] gives a resumed world's; its boot line goes on naming the pin.
+pub(crate) fn kept_revisions(kept: &str, header: &Header, built: &mut Built) -> Vec<Name> {
     let missing: Vec<&Name> = header
         .kinds
         .iter()
@@ -1602,12 +1630,33 @@ fn kept_revisions(kept: &str, header: &Header, built: &mut Built) -> Vec<Name> {
             })
             .collect()
     };
+    // #12025: the activities the text names, each by its pin: an activity has no line of its own.
+    let played: std::collections::BTreeSet<&str> = kept
+        .lines()
+        .filter_map(|l| l.strip_prefix("# souls-boot-activity "))
+        .filter_map(|l| l.split_whitespace().nth(1))
+        .collect();
     let (kept, today) = (lines(kept), lines(&built.kinds_text));
+    let mut renames = BTreeMap::new();
     let mut taken = Vec::new();
     let mut replacing = Vec::new();
     let mut added = String::new();
     for pin in &missing {
         let Some((line, kind)) = kept.get(pin.as_str()) else {
+            let of_name = |k: &&Name| plain(k.as_str()) == plain(pin.as_str());
+            let made: Vec<&Name> = (built.activities.iter().map(|a| &a.name))
+                .filter(of_name)
+                .collect();
+            if played.contains(pin.as_str())
+                && missing.iter().copied().filter(of_name).count() == 1
+                && let [ours] = made.as_slice()
+                && !header.kinds.contains(ours)
+                && let Some(now) = built.rules.kinds.get(ours.as_str()).cloned()
+            {
+                renames.insert(ours.as_str().to_owned(), pin.as_str().to_owned());
+                built.rules.kinds.insert(pin.as_str().to_owned(), now);
+                taken.push((*pin).clone());
+            }
             continue;
         };
         // This build's other revisions of the pin's plain name, the header pinning none of them.
@@ -1676,6 +1725,7 @@ fn kept_revisions(kept: &str, header: &Header, built: &mut Built) -> Vec<Name> {
         .collect();
     text.push_str(&added);
     built.kinds_text = text;
+    renamed(built, &renames);
     taken
 }
 
@@ -1902,7 +1952,7 @@ pub(crate) fn wasm_files(dir: &Path, out: &mut Vec<PathBuf>) -> R<()> {
     Ok(())
 }
 
-fn humanoid() -> R<Family> {
+pub(crate) fn humanoid() -> R<Family> {
     let n = |s: &str| Name::new(s).ok_or_else(|| format!("a name: {s}"));
     let leg = |s: &str| -> R<Resource> {
         Ok(Resource {
@@ -2424,7 +2474,7 @@ fn imported_births(
 /// where the log last had it. The planner keeps its own town and all declared seats are registered. `entry` is where
 /// the world's Souls are born on its ground: a restart's last resort for a body it cannot place on its own ground.
 #[allow(clippy::too_many_arguments)]
-fn bodies(
+pub(crate) fn bodies(
     town: Town,
     planner: Town,
     ground: Id,
@@ -2492,7 +2542,7 @@ fn bodies(
     // The seats that move with their cabins (N14): boarded and left only where they stand at a stop.
     for (thing, r) in runs {
         b.slots.trip_ends(thing, r.ends.clone());
-        if let Err(e) = b.slots.run(thing, r.slot, &r.course, r.stops, &r.own) {
+        if let Err(e) = b.slots.run(thing, r.slot, &r.course, r.stops) {
             eprintln!("worldd: a ride's slot run did not load: {}", refusal(e));
         }
     }
@@ -2731,6 +2781,10 @@ fn history_public_key(key: &str) -> bool {
         _ => false,
     }
 }
+/// Whether `key` is a day's list of minutes, its bundle index.
+fn is_days_list(key: &str) -> bool {
+    key.starts_with("bundles/") && key.ends_with("/index")
+}
 fn history_mutable_key(key: &str) -> bool {
     history_public_key(key)
         && key != "header"
@@ -2907,6 +2961,14 @@ impl Pending {
     fn newest(&self, key: &str) -> u64 {
         self.lock().newest.get(key).copied().unwrap_or(0)
     }
+    /// Each of `keys` is about to be placed otherwise than the store has it (#12168): written down first, all at once.
+    fn may_differ(&self, keys: &[String]) {
+        if !keys.is_empty() {
+            let mut s = self.lock();
+            s.failed.extend(keys.iter().cloned());
+            self.rewrite(&mut s);
+        }
+    }
     /// `key`'s store write or copy failed: it stays pending.
     fn failed(&self, key: &str) {
         self.lock().failed.insert(key.to_owned());
@@ -2988,6 +3050,19 @@ struct Again {
     copier: Option<Arc<Copier>>,
     /// Asks whether this world still holds its claim ([`Again::still_ours`]); none in tests that have no claim.
     ours: Option<Arc<std::sync::Mutex<directoryd::backup::May>>>,
+    unknown: Arc<std::sync::Mutex<Unknown>>,
+}
+/// #12168: the days' lists of minutes in the export directory while a world that starts does not know yet what they lack.
+/// Its archiver finds that out on its own thread, after the claim and with the store's answers, and the world listens
+/// before: a list that lacks a minute would have a page show the one before it under that minute's time.
+#[derive(Default)]
+struct Unknown {
+    /// From before the world listens ([`Again::claimed`]) until the store's lists say it ([`Again::known`]): each list is
+    /// placed as unsure of every time it names no minute for.
+    on: bool,
+    /// The lists placed so, until they are placed as the store has them. Each stays pending ([`Pending`]) as long, so a
+    /// start after this one copies it, whichever build it is of.
+    lists: std::collections::BTreeSet<String>,
 }
 impl Again {
     fn new(store: Under<Bucket>, public: PathBuf, header: Vec<u8>) -> Again {
@@ -3001,12 +3076,53 @@ impl Again {
             pending,
             copier: None,
             ours: None,
+            unknown: Arc::default(),
         }
     }
-    /// One that asks `ours` ([`Again::still_ours`]).
+    /// A served world's, before it listens: it asks `ours` ([`Again::still_ours`]), and the lists that are there say that
+    /// it is not known yet what they lack ([`Unknown`]).
     fn claimed(mut self, ours: directoryd::backup::May) -> Again {
         self.ours = Some(Arc::new(std::sync::Mutex::new(ours)));
+        let lists = self.exported(|name| name == "index");
+        self.pending.may_differ(&lists);
+        self.unknown().on = true;
+        for key in lists {
+            // One that cannot be read or written stays as it is, and pending: the store's is copied.
+            if let Ok(bytes) = std::fs::read(self.public_path(&key)) {
+                let _ = self.place(&key, &bytes);
+            }
+        }
         self
+    }
+    fn unknown(&self) -> std::sync::MutexGuard<'_, Unknown> {
+        self.unknown.lock().unwrap_or_else(|e| e.into_inner())
+    }
+    /// The store's lists say now what they lack: those in the export directory are placed as the store has them, the last
+    /// day's first. One that is damaged there stays as it is, pending, until the run has written it over.
+    fn known(&self) -> Result<(), Refusal> {
+        let lists: Vec<_> = {
+            let mut unknown = self.unknown();
+            unknown.on = false;
+            unknown.lists.iter().rev().cloned().collect()
+        };
+        for key in lists {
+            let (stored, write) = (self.get(&key)?, self.pending.newest(&key));
+            match (stored, &self.copier) {
+                (Some(o), _) => {
+                    let _ = self.mirrored(&key, &o.bytes, write);
+                }
+                (None, copier) => {
+                    self.unknown().lists.remove(&key);
+                    if let Some(c) = copier {
+                        c.hand(&key, write, None, &self.pending);
+                    } else {
+                        let removed = self.unplace(&key);
+                        self.settled(&key, write, removed);
+                    }
+                }
+            }
+        }
+        Ok(())
     }
     /// #8031: the public copies placed on a thread of their own ([`Copier`]), so the archiver's next store write never
     /// waits for the last one's copy (one concern, one thread: `docs/architecture/scaling.md`). Under a busy disk a
@@ -3254,6 +3370,10 @@ impl Again {
     /// #8939: the key of each bundle copy in the export directory (`bundles/<day>/<name>`, not the day indexes),
     /// following no symlink; none when it cannot be read.
     fn exported_bundles(&self) -> Vec<String> {
+        self.exported(|name| name != "index")
+    }
+    /// The key of each copy in the days' folders of the export directory whose name `takes` does.
+    fn exported(&self, takes: impl Fn(&str) -> bool) -> Vec<String> {
         let real_dir = |p: &std::path::Path| {
             std::fs::symlink_metadata(p).is_ok_and(|m| m.is_dir() && !m.file_type().is_symlink())
         };
@@ -3276,7 +3396,7 @@ impl Again {
                 continue;
             }
             for name in names(&bundles.join(&day)) {
-                if name != "index" {
+                if takes(&name) {
                     keys.push(format!("bundles/{day}/{name}"));
                 }
             }
@@ -3338,6 +3458,24 @@ impl Again {
                 };
             }
         }
+        if !is_days_list(key) {
+            return view_out::write_whole(&path, bytes);
+        }
+        let mut unknown = self.unknown();
+        if unknown.on {
+            let mut list = replica::history::DayIndex::read(bytes)?;
+            list.unsure_of_the_rest();
+            view_out::write_unsynced(&path, &list.to_bytes()?)?;
+            unknown.lists.insert(key.to_owned());
+            return Ok(());
+        }
+        // Not synced either: a start copies all of them, and none waits here for a busy disk.
+        if unknown.lists.contains(key) {
+            view_out::write_unsynced(&path, bytes)?;
+            unknown.lists.remove(key);
+            return Ok(());
+        }
+        drop(unknown);
         view_out::write_whole(&path, bytes)
     }
     /// The store's public keys copied into the export directory at the start (#5485): the keys the last run left
@@ -3372,6 +3510,10 @@ impl Again {
             .partition(|k| k.starts_with(archive::GROUNDS));
         for key in grounds.into_iter().chain(rest) {
             if !history_public_key(&key) {
+                continue;
+            }
+            // #12168: it is there, and comes as the store has it once that says what it lacks ([`Again::known`]).
+            if self.unknown().lists.contains(&key) {
                 continue;
             }
             if let Some(pending) = &before
@@ -3492,7 +3634,7 @@ impl Again {
     }
     /// `key`'s copy placed, or skipped: it stays pending, counted in `health.json` and logged once.
     fn settled(&self, key: &str, write: u64, placed: Result<(), Refusal>) {
-        if placed.is_ok() {
+        if placed.is_ok() && !self.unknown().lists.contains(key) {
             self.pending.placed(key, write);
         } else {
             self.pending.failed(key);
@@ -4059,6 +4201,11 @@ impl Handover {
     fn taken_to(&self) -> Option<replica::time::Micros> {
         let h = self.lock();
         h.to.filter(|_| h.queued == 0 && h.left.is_none())
+    }
+
+    /// The record after the last one handed or left; 0 before any.
+    fn end(&self) -> u64 {
+        self.lock().end
     }
 
     /// The reader took a record of `len` bytes from the channel.
@@ -4657,6 +4804,9 @@ struct Place {
     /// The number after the last part it took since it began, and the furthest it ever took one.
     at: u64,
     furthest: u64,
+    /// #12168: one of them had taken all that the world had saved when it started: one that begins anew has made that
+    /// again once it passes `furthest`. Ended before, it has not, however far it comes.
+    caught: bool,
 }
 
 impl Place {
@@ -4741,6 +4891,10 @@ fn archive_parts(
     closed: &impl Fn(u64),
     last: &LastWindow,
 ) -> Result<(), Refusal> {
+    // #12168: until all that the world had saved is taken, what the past tells is still being made again.
+    a.catching_up()?;
+    a.shelf.store.known()?;
+    let mut catching = true;
     // A log cut past part 0 feeds parts from the cut's note (#6761): the public history is first brought there from
     // the archive's closed objects, each store call tried until answered, as the parts after it are.
     if !a.is_based() && feed.cut > 0 {
@@ -4803,6 +4957,7 @@ fn archive_parts(
             if a.is_based() {
                 a.refresh_redactions(text.redactions())?;
             }
+            a.caught_up()?;
             a.publish_open()?;
             a.shelf.flush()?;
             say_left_out(&mut a);
@@ -4858,6 +5013,12 @@ fn archive_parts(
             0 => viewed.elapsed() >= VIEWS_EVERY,
             _ => feed.place.at >= feed.place.furthest,
         };
+        // One that began anew has caught up where the last one ended, if that one had.
+        let again = feed.place.ended > 0 && due && feed.place.caught;
+        if catching && (again || feed.handover.taken_to().is_some()) {
+            (catching, feed.place.caught) = (false, true);
+            fresh |= a.caught_up()?;
+        }
         if fresh && due {
             a.publish_open()?;
             feed.place.published();
@@ -6328,6 +6489,10 @@ fn serve(args: &[String]) -> R<()> {
     if test_clock {
         eprintln!("worldd: on a test clock (WORLDD_TEST_CLOCK=1): ticks run only when a test asks");
     }
+    // #11928: a free-running test that compares states tick by tick asks for every tick's.
+    if std::env::var_os("WORLDD_STATE_EVERY_TICK").is_some_and(|v| v == "1") {
+        cfg.state_every = 0;
+    }
     // #5378: how long a Soul's client is away before it leaves its activities, ms (a test shortens it; 1 s at least).
     if let Some(ms) = std::env::var("WORLDD_GONE_AFTER_MS")
         .ok()
@@ -6433,6 +6598,7 @@ fn serve(args: &[String]) -> R<()> {
     // The engine's own acts (C2) and the activities they run (C30).
     cfg.engine = Some((built.rules.clone(), built.activities.clone()));
     cfg.laid = Arc::clone(&built.laid);
+    cfg.judged = Arc::clone(&built.judged);
     cfg.define = define;
     if let Some((turn, watch)) = turn {
         cfg.turn = Some(turn);
@@ -6502,6 +6668,20 @@ fn serve(args: &[String]) -> R<()> {
     cfg.no_reach = Arc::new(no_reach);
     cfg.place_classes = Some(place_classes);
     cfg.kept_ways = Some(kept_ways);
+    // #11555: what a creator's acts are tried in, each in a process of its own.
+    cfg.tries = this_program().map(|program| worldd::tryout::Base {
+        program,
+        facts: facts.clone(),
+        kept: dir.join(KEPT_KINDS),
+        owners: dir.join("header.kinds"),
+        moves: dir.join("moves.json"),
+        header: built.header.stored().to_vec(),
+        ground: built.ground,
+        body: plain(&built.body_kind).to_owned(),
+        activities: (built.activities.iter())
+            .map(|a| a.name.as_str().to_owned())
+            .collect(),
+    });
 
     // The world's own paces (#8641), as `worldd pace` left them. Ones it cannot have never keep it from starting: it goes
     // at those its root says.
@@ -6645,6 +6825,16 @@ fn serve(args: &[String]) -> R<()> {
     #[cfg(feature = "log-stall")]
     let store = crate::log_stall::Stalling::new(store);
     let world = answers::start(initial.frozen(), rules, store, cfg).map_err(refusal)?;
+    // #11928: a stop leaves the world's state in the log's last part.
+    {
+        let events = world.events.clone();
+        crate::stopped::on_stop(move |_| {
+            let (done, said) = std::sync::mpsc::channel();
+            if events.send(answers::Event::Ending(done)).is_ok() {
+                let _ = said.recv_timeout(std::time::Duration::from_millis(500));
+            }
+        });
+    }
     // On a served test's clock the first tick runs now, as a world on the machine's clock runs it at once: the public
     // stream's first flush, which "listening" waits for, is its records (#6999).
     if test_clock {
@@ -6785,7 +6975,9 @@ fn serve(args: &[String]) -> R<()> {
                 let spool = view_out::backup_beside(&views_dir);
                 // #9486: whether the last try's refusal was of the chain (the open), not of the log read after it.
                 let of_chain = std::cell::Cell::new(true);
-                let recover = || -> Result<_, Refusal> {
+                // #12077: the spool of the writer before, once one served: its backup and clean-up go on.
+                let running = std::cell::RefCell::new(None::<view_out::BackupSpool>);
+                let recover = |stream_history: &OnDisk| -> Result<_, Refusal> {
                     of_chain.set(true);
                     // #9486: a stream set aside and not yet begun starts from the engine's checkpoint.
                     let pending = view_out::Anew::read(&spool)
@@ -6808,19 +7000,22 @@ fn serve(args: &[String]) -> R<()> {
                         text: stream_text.clone(),
                         names: stream_names.clone(),
                         clock_seed: stream_clock,
-                        history: Some(&stream_history),
+                        history: Some(stream_history),
                     };
+                    let spooled = running.borrow().clone().unwrap_or_else(|| {
+                        view_out::BackupSpool::new(
+                            view_out::backup_beside(&views_dir),
+                            backup_identity.clone(),
+                        )
+                    });
                     // Its recovery reads are the world's start: patient (#1960). Its recovery chain is written to the
                     // spool beside `views/` and backed up to the store behind the stream (R15).
                     let mut writer = patiently(|| {
-                        view_out::PublicWriter::open_spooled(
+                        view_out::PublicWriter::open_on(
                             start,
                             &stream_store,
                             stream_closed.clone(),
-                            Some((
-                                view_out::backup_beside(&views_dir),
-                                backup_identity.clone(),
-                            )),
+                            Some(spooled),
                         )
                     })?;
                     of_chain.set(false);
@@ -6857,93 +7052,6 @@ fn serve(args: &[String]) -> R<()> {
                 let mut tries = 0u64;
                 // The last refusal, and whether this start has already set a stream aside or been told not to.
                 let (mut last, mut anew) = (None::<String>, false);
-                let mut writer = loop {
-                    match recover() {
-                        Ok(w) => break w,
-                        Err(e) => {
-                            // #9486: a chain the build cannot continue, refused twice running with the same words (no
-                            // later try reads it, and a restart finds it again), is set aside whole and the stream
-                            // begins anew from the log: the world is not left without viewers for ever. Once a start.
-                            let unread = of_chain.get() && view_out::cannot_continue(&e);
-                            let fault = refusal(e);
-                            if unread && !anew && last.as_deref() == Some(fault.as_str()) {
-                                anew = true;
-                                let pointer = views_dir
-                                    .join(stream::dir(&stream_header, &key))
-                                    .join(stream::POINTER);
-                                match view_out::set_aside(
-                                    &spool,
-                                    &pointer,
-                                    &stream_header,
-                                    &stream_store,
-                                    &fault,
-                                    &stream_hides,
-                                    answers::now() / 1000,
-                                ) {
-                                    Ok(a) => {
-                                        measures::STREAM_ANEW.set_json(a.json(&spool));
-                                        eprintln!(
-                                            "worldd: the public stream is set aside and begins anew (time {}): {fault}; the refused chain is kept whole in {}",
-                                            a.n,
-                                            a.aside(&spool).file_name().unwrap_or_default().to_string_lossy()
-                                        );
-                                        continue;
-                                    }
-                                    Err(kept) => eprintln!(
-                                        "worldd: the public stream is not set aside: {}",
-                                        refusal(kept)
-                                    ),
-                                }
-                            }
-                            last = Some(fault.clone());
-                            tries += 1;
-                            let wait = STREAM_RETRY_MS[(tries as usize - 1).min(STREAM_RETRY_MS.len() - 1)];
-                            // Degraded before the pointer goes: the main thread's check of it reads both.
-                            measures::STREAM.degraded(&fault, tries, wait);
-                            let _ = std::fs::remove_file(views_dir.join("world.json"));
-                            eprintln!(
-                                "worldd: the public stream is degraded, no viewers: {fault}; try {tries} refused, the next in {wait} ms"
-                            );
-                            // The wait, answering each ask to sleep meanwhile: a degraded stream writes no sleeping
-                            // pointer, so the world stays awake.
-                            for _ in 0..wait / 100 {
-                                if let Ok((_, answer)) =
-                                    sleep_rx.recv_timeout(std::time::Duration::from_millis(100))
-                                {
-                                    let _ = answer.send(Err(format!("stream-degraded: {fault}")));
-                                }
-                            }
-                        }
-                    }
-                };
-                // An ask made during the last try is as old as that try, its asker likely gone: answered no, never
-                // taken for a sleep the world would not make (the stream would stop with it).
-                while let Ok((_, answer)) = sleep_rx.try_recv() {
-                    let _ = answer.send(Err("stream-recovering: asked before it served".to_owned()));
-                }
-                // #6893: until the world says how far it handed (`taken_to`, once the catch-up queued meanwhile is
-                // taken), an idle stays within what the recovered stream holds.
-                writer.reached_restored();
-                measures::STREAM.serving();
-                if let Some(a) = view_out::Anew::read(&spool) {
-                    measures::STREAM_ANEW.set_json(a.json(&spool));
-                }
-                if tries > 0 {
-                    eprintln!("worldd: the public stream recovered after {tries} refused tries");
-                }
-                // R15: from here the store is the backup's: a stall or refusal delays only it, never a part.
-                measures::BACKUP.backup(&view_out::BackupState::Current);
-                writer.back_up(
-                    backup_store,
-                    cleanup_store,
-                    Box::new(|state| measures::BACKUP.backup(&state)),
-                )?;
-                *backup_set.lock().unwrap_or_else(|p| p.into_inner()) = writer.drainer();
-                // From here each part's files are written, synced and named on a thread beside this one, in the order
-                // cut, while this one cuts the next (2 Dec: at 1,000 agents this thread was busy 98 % of its time, most
-                // of it waiting on those syncs, and viewers fell minutes behind). Its queue: `stream_files`.
-                writer.write_beside()?;
-                worldd::stream_pause::watch(); // #11186: says when nothing is written though something waits
                 // ... and a stop (SIGTERM, SIGINT) gives it up to 8 s to hold the spool's head first, inside the
                 // unit's 10 s stop timeout; best effort.
                 // A stopping world cuts nothing new: the stream thread is asked to stop cutting first, the part writer
@@ -6952,130 +7060,306 @@ fn serve(args: &[String]) -> R<()> {
                     std::sync::atomic::AtomicBool::new(false),
                     std::sync::atomic::AtomicBool::new(false),
                 ));
-                if let Some(d) = writer.drainer() {
-                    let stopping = Arc::clone(&stopping);
-                    crate::stopped::on_stop(move |_| {
-                        use std::sync::atomic::Ordering;
-                        stopping.0.store(true, Ordering::Release);
-                        let parked = std::time::Instant::now() + std::time::Duration::from_secs(1);
-                        while !stopping.1.load(Ordering::Acquire) && std::time::Instant::now() < parked {
-                            std::thread::sleep(std::time::Duration::from_millis(5));
-                        }
-                        let held = d.drain(std::time::Duration::from_secs(8));
-                        eprintln!(
-                            "worldd: the public stream's backup {} before the stop",
-                            if held { "is current" } else { "is still behind" }
-                        );
-                    });
-                }
-                let published = |w: &view_out::PublicWriter<_>| {
-                    stream_floor.store(w.durable_cursor(), std::sync::atomic::Ordering::Relaxed);
-                    if let Some(at) = w.shown_wall_ms() {
-                        measures::STREAM_SHOWN_WALL_MS.store(at, std::sync::atomic::Ordering::Relaxed);
+                // Stopping: nothing more is cut or published; the process ends from the stop.
+                let stand = || -> ! {
+                    loop {
+                        stopping.1.store(true, std::sync::atomic::Ordering::Release);
+                        std::thread::park();
                     }
                 };
-                published(&writer);
-                stamp("public stream");
-                // Whether the last batch read from the log left more there: the next is read at once.
-                let mut reading = false;
+                // The wait before a try, answering each ask to sleep meanwhile: a degraded stream writes no sleeping
+                // pointer, so the world stays awake.
+                let wait_out = |wait: u64, fault: &str| {
+                    for _ in 0..wait / 100 {
+                        if stopping.0.load(std::sync::atomic::Ordering::Acquire) {
+                            stand();
+                        }
+                        if let Ok((_, answer)) =
+                            sleep_rx.recv_timeout(std::time::Duration::from_millis(100))
+                        {
+                            let _ = answer.send(Err(format!("stream-degraded: {fault}")));
+                        }
+                    }
+                };
+                // #12077: when the stream was refused after it had served (steady ms), until it is back.
+                let mut away = None::<u64>;
+                let mut stores = Some((backup_store, cleanup_store));
+                // Whether what the stream ends with is its last word: the world hands it nothing more.
+                let over = std::cell::Cell::new(false);
                 loop {
-                    // Stopping (SIGTERM, SIGINT): nothing more is cut or published; the process ends from the stop.
-                    if stopping.0.load(std::sync::atomic::Ordering::Acquire) {
-                        // What was cut is written first, so the drain backs it up (best effort: the stop waits 1 s).
-                        let _ = writer.wait_written();
-                        stopping.1.store(true, std::sync::atomic::Ordering::Release);
-                        loop {
-                            std::thread::park();
-                        }
-                    }
-                    let wait = std::time::Duration::from_millis(if reading { 0 } else { 20 });
-                    match stream_rx.recv_timeout(wait) {
-                        Ok((record, bytes)) => {
-                            stream_hand.took(bytes.len());
-                            if record >= writer.source_cursor() {
-                                writer.push(record, &bytes)?;
-                            }
-                            // What is already waiting first: a writer behind would cut a part a record (#3799).
-                            while let Ok((record, bytes)) = stream_rx.try_recv() {
-                                stream_hand.took(bytes.len());
-                                if record >= writer.source_cursor() {
-                                    writer.push(record, &bytes)?;
-                                }
-                            }
-                        }
-                        Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
-                            // What was left in the log first; what it has is flushed whether or not that read.
-                            let left = (|| -> Result<(), Refusal> {
-                                while stream_from_log(&stream_hand, &mut stream_log, &mut |record, bytes| {
-                                    if record >= writer.source_cursor() {
-                                        writer.push(record, bytes)?;
+                    // What the log holds now: at the first opening, what this start found there.
+                    let stream_history = match running.borrow().is_some() {
+                        false => stream_history.clone(),
+                        true => OnDisk {
+                            first: sim::log::compact::read_cut(&stream_history.path)
+                                .ok()
+                                .flatten()
+                                .map_or(stream_history.first, |c| c.at.record),
+                            end: stream_hand.end().max(stream_history.end),
+                            at: stream_log.at,
+                            ..stream_history.clone()
+                        },
+                    };
+                    let mut writer = loop {
+                        match recover(&stream_history) {
+                            Ok(w) => break w,
+                            Err(e) => {
+                                // #9486: a chain the build cannot continue, refused twice running with the same words (no
+                                // later try reads it, and a restart finds it again), is set aside whole and the stream
+                                // begins anew from the log: the world is not left without viewers for ever. Once a start.
+                                let unread = of_chain.get() && view_out::cannot_continue(&e);
+                                let fault = refusal(e);
+                                if unread && !anew && last.as_deref() == Some(fault.as_str()) {
+                                    anew = true;
+                                    let pointer = views_dir
+                                        .join(stream::dir(&stream_header, &key))
+                                        .join(stream::POINTER);
+                                    match view_out::set_aside(
+                                        &spool,
+                                        &pointer,
+                                        &stream_header,
+                                        &stream_store,
+                                        &fault,
+                                        &stream_hides,
+                                        answers::now() / 1000,
+                                    ) {
+                                        Ok(a) => {
+                                            measures::STREAM_ANEW.set_json(a.json(&spool));
+                                            eprintln!(
+                                                "worldd: the public stream is set aside and begins anew (time {}): {fault}; the refused chain is kept whole in {}",
+                                                a.n,
+                                                a.aside(&spool).file_name().unwrap_or_default().to_string_lossy()
+                                            );
+                                            continue;
+                                        }
+                                        Err(kept) => eprintln!(
+                                            "worldd: the public stream is not set aside: {}",
+                                            refusal(kept)
+                                        ),
                                     }
-                                    Ok(())
-                                })? {}
-                                Ok(())
-                            })();
-                            writer.flush()?;
-                            writer.wait_written()?;
-                            return left;
-                        }
-                        // The channel is empty: what was sent before records were left in the log is taken, so
-                        // those come next, a batch at a time (#2803).
-                        Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
-                            reading = stream_from_log(&stream_hand, &mut stream_log, &mut |record, bytes| {
-                                if record >= writer.source_cursor() {
-                                    writer.push(record, bytes)?;
                                 }
-                                Ok(())
-                            })?;
-                        }
-                    }
-                    // Going to sleep (S4w, #2731): what is waiting first, then the pointer still until `due`; once
-                    // written, the world exits and this thread with it. Refused (`stream-sleep`): it stays awake.
-                    if let Ok((due, answer)) = sleep_rx.try_recv() {
-                        // Each record handed is in the channel or left in the log: the channel is emptied, a batch of
-                        // the log is read, and so on until neither holds one.
-                        loop {
-                            while let Ok((record, bytes)) = stream_rx.try_recv() {
-                                stream_hand.took(bytes.len());
-                                if record >= writer.source_cursor() {
-                                    writer.push(record, &bytes)?;
+                                last = Some(fault.clone());
+                                tries += 1;
+                                let wait = stream_wait(tries);
+                                // Degraded before the pointer goes: the main thread's check of it reads both.
+                                measures::STREAM.degraded(&fault, tries, wait);
+                                // One that served keeps its pointer: what is published stays whole, and the page says that
+                                // it waits for the world.
+                                if away.is_none() {
+                                    let _ = std::fs::remove_file(views_dir.join("world.json"));
                                 }
-                            }
-                            if !stream_from_log(&stream_hand, &mut stream_log, &mut |record, bytes| {
-                                if record >= writer.source_cursor() {
-                                    writer.push(record, bytes)?;
-                                }
-                                Ok(())
-                            })? {
-                                break;
+                                eprintln!(
+                                    "worldd: the public stream is degraded, {}: {fault}; try {tries} refused, the next in {wait} ms",
+                                    match away {
+                                        None => "no viewers",
+                                        Some(_) => "its viewers see the world stand still",
+                                    }
+                                );
+                                wait_out(wait, &fault);
                             }
                         }
-                        let slept = writer.sleep(world_clock.now_us(), due).map_err(refusal);
-                        let done = slept.is_ok();
-                        // R15: before the world exits to sleep, its backup is given a little time to hold the spool's
-                        // head, so a move finds the store current; best effort, and well inside the sleep watch's own
-                        // wait for this answer (`sleep.rs` STREAM_WITHIN, 5 s).
-                        if done && let Some(d) = writer.drainer() {
-                            d.drain(SLEEP_DRAIN);
-                        }
-                        // The sleep is taken only when the watch hears it; one that gave up waiting stays awake, and so
-                        // does the stream: its next idle writes the pointer without the sleep.
-                        let heard = answer.send(slept).is_ok();
-                        published(&writer);
-                        if done && heard {
-                            return Ok(());
+                    };
+                    // An ask made during the last try is as old as that try, its asker likely gone: answered no, never
+                    // taken for a sleep the world would not make (the stream would stop with it).
+                    while let Ok((_, answer)) = sleep_rx.try_recv() {
+                        let _ = answer.send(Err("stream-recovering: asked before it served".to_owned()));
+                    }
+                    // #6893: until the world says how far it handed (`taken_to`, once the catch-up queued meanwhile is
+                    // taken), an idle stays within what the recovered stream holds.
+                    writer.reached_restored();
+                    // #12077: every record from the first no published part holds is read from the log, those in the channel
+                    // too, which is emptied (none is sent while any is left).
+                    let reopened = running.borrow().is_some();
+                    if reopened {
+                        let from = writer.source_cursor();
+                        stream_log.at = stream_log.at.filter(|a| a.record <= from);
+                        if stream_hand.again_from(from, from) {
+                            while stream_rx.try_recv().is_ok() {}
                         }
                     }
-                    // #6893: how far the world got, once every record it handed is taken; idle stays within it.
-                    if let Some(to) = stream_hand.taken_to() {
-                        writer.reached(to);
+                    measures::STREAM.serving();
+                    let served = measures::steady_us() / 1000;
+                    if let Some(a) = view_out::Anew::read(&spool) {
+                        measures::STREAM_ANEW.set_json(a.json(&spool));
                     }
-                    writer.idle(world_clock.now_us())?;
+                    if let Some(from) = away.take() {
+                        eprintln!(
+                            "worldd: the public stream is back after {:.1} s: it goes on from record {}, the first none of its parts held",
+                            served.saturating_sub(from) as f64 / 1000.0,
+                            writer.source_cursor()
+                        );
+                    } else if tries > 0 {
+                        eprintln!("worldd: the public stream recovered after {tries} refused tries");
+                    }
+                    // R15: from here the store is the backup's: a stall or refusal delays only it, never a part.
+                    if let Some((backup_store, cleanup_store)) = stores.take() {
+                        measures::BACKUP.backup(&view_out::BackupState::Current);
+                        writer.back_up(
+                            backup_store,
+                            cleanup_store,
+                            Box::new(|state| measures::BACKUP.backup(&state)),
+                        )?;
+                        *backup_set.lock().unwrap_or_else(|p| p.into_inner()) = writer.drainer();
+                    }
+                    *running.borrow_mut() = writer.spool();
+                    // From here each part's files are written, synced and named on a thread beside this one, in the order
+                    // cut, while this one cuts the next (2 Dec: at 1,000 agents this thread was busy 98 % of its time, most
+                    // of it waiting on those syncs, and viewers fell minutes behind). Its queue: `stream_files`.
+                    writer.write_beside()?;
+                    if !reopened {
+                        worldd::stream_pause::watch(); // #11186: says when nothing is written though something waits
+                    }
+                    if !reopened && let Some(d) = writer.drainer() {
+                        let stopping = Arc::clone(&stopping);
+                        crate::stopped::on_stop(move |_| {
+                            use std::sync::atomic::Ordering;
+                            stopping.0.store(true, Ordering::Release);
+                            let parked = std::time::Instant::now() + std::time::Duration::from_secs(1);
+                            while !stopping.1.load(Ordering::Acquire) && std::time::Instant::now() < parked {
+                                std::thread::sleep(std::time::Duration::from_millis(5));
+                            }
+                            let held = d.drain(std::time::Duration::from_secs(8));
+                            eprintln!(
+                                "worldd: the public stream's backup {} before the stop",
+                                if held { "is current" } else { "is still behind" }
+                            );
+                        });
+                    }
+                    let published = |w: &view_out::PublicWriter<_>| {
+                        stream_floor.store(w.durable_cursor(), std::sync::atomic::Ordering::Relaxed);
+                        if let Some(at) = w.shown_wall_ms() {
+                            measures::STREAM_SHOWN_WALL_MS.store(at, std::sync::atomic::Ordering::Relaxed);
+                        }
+                    };
                     published(&writer);
-                    // #6808: the world list's `activities`, from this thread's copy every 10 s of world time.
-                    if let Some(n) = writer.activities(world_clock.now_us()) {
-                        measures::ACTIVITIES.set(Some(n));
+                    if !reopened {
+                        stamp("public stream");
                     }
+                    // Whether the last batch read from the log left more there: the next is read at once.
+                    let mut reading = false;
+                    let ended = (|| -> Result<(), Refusal> {
+                        loop {
+                            // Stopping (SIGTERM, SIGINT): nothing more is cut or published; the process ends from the stop.
+                            if stopping.0.load(std::sync::atomic::Ordering::Acquire) {
+                                // What was cut is written first, so the drain backs it up (best effort: the stop waits 1 s).
+                                let _ = writer.wait_written();
+                                stand();
+                            }
+                            let wait = std::time::Duration::from_millis(if reading { 0 } else { 20 });
+                            match stream_rx.recv_timeout(wait) {
+                                Ok((record, bytes)) => {
+                                    stream_hand.took(bytes.len());
+                                    if record >= writer.source_cursor() {
+                                        writer.push(record, &bytes)?;
+                                    }
+                                    // What is already waiting first: a writer behind would cut a part a record (#3799).
+                                    while let Ok((record, bytes)) = stream_rx.try_recv() {
+                                        stream_hand.took(bytes.len());
+                                        if record >= writer.source_cursor() {
+                                            writer.push(record, &bytes)?;
+                                        }
+                                    }
+                                }
+                                Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+                                    over.set(true);
+                                    // What was left in the log first; what it has is flushed whether or not that read.
+                                    let left = (|| -> Result<(), Refusal> {
+                                        while stream_from_log(&stream_hand, &mut stream_log, &mut |record, bytes| {
+                                            if record >= writer.source_cursor() {
+                                                writer.push(record, bytes)?;
+                                            }
+                                            Ok(())
+                                        })? {}
+                                        Ok(())
+                                    })();
+                                    writer.flush()?;
+                                    writer.wait_written()?;
+                                    return left;
+                                }
+                                // The channel is empty: what was sent before records were left in the log is taken, so
+                                // those come next, a batch at a time (#2803).
+                                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+                                    reading = stream_from_log(&stream_hand, &mut stream_log, &mut |record, bytes| {
+                                        if record >= writer.source_cursor() {
+                                            writer.push(record, bytes)?;
+                                        }
+                                        Ok(())
+                                    })?;
+                                }
+                            }
+                            // Going to sleep (S4w, #2731): what is waiting first, then the pointer still until `due`; once
+                            // written, the world exits and this thread with it. Refused (`stream-sleep`): it stays awake.
+                            if let Ok((due, answer)) = sleep_rx.try_recv() {
+                                // Each record handed is in the channel or left in the log: the channel is emptied, a batch of
+                                // the log is read, and so on until neither holds one.
+                                loop {
+                                    while let Ok((record, bytes)) = stream_rx.try_recv() {
+                                        stream_hand.took(bytes.len());
+                                        if record >= writer.source_cursor() {
+                                            writer.push(record, &bytes)?;
+                                        }
+                                    }
+                                    if !stream_from_log(&stream_hand, &mut stream_log, &mut |record, bytes| {
+                                        if record >= writer.source_cursor() {
+                                            writer.push(record, bytes)?;
+                                        }
+                                        Ok(())
+                                    })? {
+                                        break;
+                                    }
+                                }
+                                let slept = writer.sleep(world_clock.now_us(), due).map_err(refusal);
+                                let done = slept.is_ok();
+                                // R15: before the world exits to sleep, its backup is given a little time to hold the spool's
+                                // head, so a move finds the store current; best effort, and well inside the sleep watch's own
+                                // wait for this answer (`sleep.rs` STREAM_WITHIN, 5 s).
+                                if done && let Some(d) = writer.drainer() {
+                                    d.drain(SLEEP_DRAIN);
+                                }
+                                // The sleep is taken only when the watch hears it; one that gave up waiting stays awake, and so
+                                // does the stream: its next idle writes the pointer without the sleep.
+                                let heard = answer.send(slept).is_ok();
+                                published(&writer);
+                                if done && heard {
+                                    return Ok(());
+                                }
+                            }
+                            // #6893: how far the world got, once every record it handed is taken; idle stays within it.
+                            if let Some(to) = stream_hand.taken_to() {
+                                writer.reached(to);
+                            }
+                            writer.idle(world_clock.now_us())?;
+                            published(&writer);
+                            // #6808: the world list's `activities`, from this thread's copy every 10 s of world time.
+                            if let Some(n) = writer.activities(world_clock.now_us()) {
+                                measures::ACTIVITIES.set(Some(n));
+                            }
+                        }
+                    })();
+                    // #12077: refused after it served (a full disk's write, say): opened again from the disk, as a restart
+                    // opens it, until it serves. The world never waits for it, and no restart is needed.
+                    let e = match ended {
+                        Err(e) if !over.get() => e,
+                        last_word => return last_word,
+                    };
+                    let now = measures::steady_us() / 1000;
+                    if now.saturating_sub(served) >= STREAM_SETTLED_MS {
+                        tries = 0;
+                    }
+                    tries += 1;
+                    let (fault, wait) = (refusal(e), stream_wait(tries));
+                    measures::STREAM.degraded(&fault, tries, wait);
+                    // Nothing counts the activities meanwhile: unknown, not the last count.
+                    measures::ACTIVITIES.set(None);
+                    eprintln!(
+                        "worldd: the public stream stopped, the world goes on: {fault}; it is opened again in {wait} ms"
+                    );
+                    away = Some(now);
+                    // Its chain is this build's own: it is never set aside here, only by a start that cannot read it.
+                    (last, anew) = (None, true);
+                    // Its part writer ends with it, before another writes the same files.
+                    drop(writer);
+                    wait_out(wait, &fault);
                 }
             })();
             if let Err(e) = result {
@@ -8916,6 +9200,7 @@ mod tests {
                 .put("header", world.header.stored(), When::Absent)
                 .unwrap();
             let mut a = world.open(again.clone()).unwrap();
+            again.known().unwrap();
             // The bundles there and those the day's indexes name, the same in the store and in the folder.
             let there = || {
                 let stored: std::collections::BTreeSet<String> = again
@@ -9011,6 +9296,7 @@ mod tests {
                 .unwrap();
             let start = |again: &Again| {
                 let mut a = world.open(again.clone()).unwrap();
+                again.known().unwrap();
                 for (n, p) in world.parts.iter().enumerate() {
                     a.push(n as u64, p.clone()).unwrap();
                 }
@@ -9150,6 +9436,135 @@ mod tests {
             assert_eq!(copied, named, "fork {fork}: all but the one that went");
             let _ = std::fs::remove_dir_all(&world.dir);
         }
+    }
+
+    /// #12168: a world starts again: until every part it had saved is taken, the day's index names what it named before
+    /// and says from when on it may not tell, also when the archiver ends meanwhile and begins anew; then it is whole.
+    #[test]
+    fn i12168_an_index_keeps_its_minutes_and_says_what_is_missing_until_a_start_is_through() {
+        let _one = ONE_ARCHIVER.lock().unwrap_or_else(|e| e.into_inner());
+        let world = Staged::new("archiver-started-again", false);
+        let s = directoryd::directory::stand_in::StandIn::start(1000).unwrap();
+        let public = world.dir.join("w").join("history");
+        let index = || {
+            let bytes = std::fs::read(public.join("bundles/00000000/index")).unwrap();
+            replica::history::DayIndex::read(&bytes).unwrap()
+        };
+        let taken = |work: &AtWork| {
+            until("it has taken what it was handed", || {
+                let waits = work.off.handover.lock();
+                let none = waits.queued == 0 && waits.left.is_none();
+                none && measures::ARCHIVE.said() == "{\"state\":\"current\"}"
+            });
+        };
+        let mut first = world.at_work(&s, "w");
+        for (n, p) in world.parts.iter().enumerate() {
+            first.off.take(n as u64, p, false);
+        }
+        first.ends().1.unwrap();
+        let whole = index();
+        assert!(whole.bundles.len() >= 8 && whole.unsure.is_empty());
+        let last = whole.bundles.last().unwrap().0;
+
+        let mut work = world.at_work(&s, "w");
+        let hand = |work: &mut AtWork, parts: std::ops::Range<usize>| {
+            for n in parts {
+                work.off.take(n as u64, &world.parts[n], false);
+            }
+            taken(work);
+        };
+        // What the world had saved, a third at a time; the archiver ends in the second one. As it is written each time,
+        // the index names every minute it named, and may not tell what came after the last.
+        let third = world.parts.len() / 3;
+        hand(&mut work, 0..third);
+        until("the index says so", || index().unsure == [(last, None)]);
+        assert_eq!(index().bundles, whole.bundles);
+        STAGED_PANICS.lock().unwrap().insert(public.clone(), 0);
+        hand(&mut work, third..2 * third);
+        until("it began anew", || work.opens() == 2);
+        taken(&work);
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        assert_eq!(index().unsure, [(last, None)], "it is not through yet");
+        assert_eq!(index().bundles, whole.bundles);
+        hand(&mut work, 2 * third..world.parts.len());
+        assert_eq!(
+            index().unsure,
+            [(last, None)],
+            "the world has not said that this is all"
+        );
+        work.off.handover.handed_to(540_000_000);
+        until("it is through", || index().unsure.is_empty());
+        let (again, ended) = work.ends();
+        ended.unwrap();
+        assert_eq!(index().bundles, whole.bundles);
+        world.is_whole(&again, "started again");
+        let _ = std::fs::remove_dir_all(&world.dir);
+    }
+
+    /// #12168: a day's list as an engine left it that was stopped while it made its history again: cut short, and it says so
+    /// nowhere. From before the world listens, its store slow to answer, until the list is whole again no reading of it
+    /// has a minute it lacks told of as if nothing had happened then.
+    #[test]
+    fn i12168_no_list_passes_a_minute_over_from_before_the_world_listens() {
+        let _one = ONE_ARCHIVER.lock().unwrap_or_else(|e| e.into_inner());
+        let world = Staged::new("archiver-cut-list", false);
+        let s = directoryd::directory::stand_in::StandIn::start(1000).unwrap();
+        let public = world.dir.join("w").join("history");
+        let at = public.join("bundles/00000000/index");
+        let index = || replica::history::DayIndex::read(&std::fs::read(&at).unwrap()).unwrap();
+        let pending = || std::fs::read_to_string(world.dir.join("w/history.pending")).unwrap();
+        let mut first = world.at_work(&s, "w");
+        for (n, p) in world.parts.iter().enumerate() {
+            first.off.take(n as u64, p, false);
+        }
+        first.ends().1.unwrap();
+        let whole = index();
+        let mut cut = whole.clone();
+        cut.bundles.truncate(3);
+        let store = Staged::store(&s, "w");
+        let key = "bundles/00000000/index";
+        let etag = store.get(key).unwrap().unwrap().etag;
+        let cut = cut.to_bytes().unwrap();
+        store.put(key, &cut, When::Is(&etag)).unwrap();
+        std::fs::write(&at, &cut).unwrap();
+
+        // Every minute that it had and the list does not name, and the time between two.
+        let told = |what: &str| {
+            let now = index();
+            for (start, ..) in &whole.bundles {
+                let there = now.bundles.iter().any(|(named, ..)| named == start);
+                let last = now.bundles.last().is_some_and(|(named, ..)| named == start);
+                assert!(there || !now.tells_of(*start), "{what}: {start} is lost");
+                assert!(!there || last || now.tells_of(*start), "{what}: {start}");
+            }
+            now
+        };
+        s.stall_calls(1, std::time::Duration::from_millis(1_500), "");
+        let mut work = world.at_work(&s, "w");
+        for _ in 0..20 {
+            assert_eq!(told("as it starts").bundles.len(), 3);
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        let listed = pending().lines().any(|l| l == key);
+        assert!(listed, "another build's start copies it");
+        for (n, p) in world.parts.iter().enumerate() {
+            work.off.take(n as u64, p, false);
+            told("as it is made again");
+        }
+        work.off.handover.handed_to(540_000_000);
+        until("it is whole", || told("to its end").unsure.is_empty());
+        let (again, ended) = work.ends();
+        ended.unwrap();
+        assert_eq!(index().bundles, whole.bundles);
+        for day in again.exported(|name| name == "index") {
+            let copy = std::fs::read(public.join(&day)).unwrap();
+            let stored = again.store.get(&day).unwrap().unwrap().bytes;
+            assert!(copy == stored, "{day} is as the store has it");
+        }
+        assert!(again.pending.lock().failed.is_empty(), "and copied");
+        assert!(again.unknown().lists.is_empty(), "each as the store has it");
+        world.is_whole(&again, "started again");
+        let _ = std::fs::remove_dir_all(&world.dir);
     }
 
     /// #10008: a fork is started in a new folder, as after a restore, and its store has the minutes it makes again: they
@@ -11306,6 +11721,7 @@ mod tests {
                     .map(|(start, key)| (*start, (*key).to_owned(), [0; 32]))
                     .collect(),
                 thinned: None,
+                unsure: Vec::new(),
             }
             .to_bytes()
             .unwrap()
@@ -11975,6 +12391,7 @@ mod tests {
             day: 0,
             bundles: vec![(bundle.start, key.clone(), bundle.hash())],
             thinned: None,
+            unsure: Vec::new(),
         };
         adapter
             .put(
@@ -13607,6 +14024,38 @@ mod header_tests {
         );
         // Everything else, kind lines and boot targets included, is as this build wrote it.
         assert_eq!(b.kinds_text, text.replace(&ours, &theirs));
+    }
+
+    /// #12025: a fork's start takes an activity whose roles changed since by the pin its kinds text names, and by no
+    /// other: the start after it finds the same.
+    #[test]
+    fn i12025_a_changed_activity_is_a_forks_by_the_pin_its_kinds_text_names() {
+        let ours = built().activities[0].name.as_str().to_owned();
+        let theirs = pin(plain(&ours), 7);
+        let world = kinds_of(&built().header, |k| {
+            for n in k.iter_mut().filter(|n| **n == ours) {
+                *n = theirs.clone();
+            }
+        });
+        let kept = built().kinds_text.replace(&ours, &theirs);
+        let mut text = kept.clone();
+        for start in ["the first start", "the next"] {
+            let mut b = built();
+            let taken = kept_revisions(&text, &world, &mut b);
+            assert_eq!(
+                taken.iter().map(Name::as_str).collect::<Vec<_>>(),
+                [&theirs],
+                "{start}"
+            );
+            assert_eq!(b.activities[0].name.as_str(), theirs, "{start}");
+            assert_eq!(b.rules.kinds[&theirs], b.rules.kinds[&ours], "{start}");
+            assert_eq!(b.kinds_text, kept, "{start}: only the pin is another");
+            text = b.kinds_text;
+        }
+        // A text that does not name it proves nothing.
+        let mut b = built();
+        assert!(kept_revisions(&built().kinds_text, &world, &mut b).is_empty());
+        assert_eq!(b.activities[0].name.as_str(), ours);
     }
 
     /// #4954: a kind the release added (the header pins no revision of it) is defined; a new revision of a kind the
