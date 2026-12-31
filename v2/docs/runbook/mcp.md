@@ -7,10 +7,11 @@ release's (`v2/client/release.json`, #7361). Its tools, `eden_status`,
 (`pending`), `eden_reply` (`ack`) and `eden_news` (`news`), are R7's daemon requests and the home's news one to one.
 Each answers with exactly what the command `souls.mjs` prints for the same request; a second part of every answer
 but `eden_stop`'s says what waits for the Soul (`{"waiting": {"messages": n}}`). The public page is
-[v2/docs/site/mcp.md](../site/mcp.md), generated from the tool table in `v2/client/src/mcp/tools.mjs`.
+[v2/docs/site/mcp.md](../site/mcp.md), generated from the client's tool table (`src/mcp/tools.mjs` in
+`soulsimulation/soul`, where every `src/mcp` file below lives).
 
 It is also the limited mode for plain chat apps (recipe G of [the automation contract](https://github.com/soulsimulation/soul/blob/main/docs/automation-contract.md)):
-a chat app given only the address signs in by OAuth (`v2/client/src/mcp/oauth.mjs`), and the owner approves the Soul
+a chat app given only the address signs in by OAuth (`src/mcp/oauth.mjs`), and the owner approves the Soul
 once on the directory's pairing page. Nothing runs between the owner's turns. One screen (#7891): the sign-in's GET
 asks the directory at once and sends the browser to `/pair?code=…&return=…` with a cookie naming the code
 (`__Host-souls-pair-<code>`); on that browser `/pair` shows the world, the Soul's name (or one of the owner's Souls
@@ -20,7 +21,7 @@ share one origin, as on soul.game; anywhere else (another browser, device or ori
 ## Running it
 
 ```
-node v2/client/src/mcp/server.mjs --listen <host:port> --worlds worlds.json --root <private folder> \
+node src/mcp/server.mjs --listen <host:port> --worlds worlds.json --root <private folder> \
   --pkg <replica wasm-bindgen pkg> --origin https://soul.game --version <build> --max-mb 2048
 ```
 
@@ -131,8 +132,10 @@ what happened: `session opened (n open)`, `session closed: idle|stopped|gone|tok
 
 ## Checking it
 
+In a checkout of `soulsimulation/soul` (the world's programs come with the kit, for Linux):
+
 ```
-cd v2 && cargo build -p gatewayd -p worldd -p directoryd --locked && node --test client/src/mcp/*.test.mjs
+npm install && npm run kit && node tools/test.mjs src/mcp/mcp.test.mjs
 ```
 
 Each of the six first tools runs against a local world, and each answer is compared with the thin command's. The test
@@ -140,4 +143,4 @@ also checks 401, 405 and 413, that no token or path reaches any log, and that th
 `chat.test.mjs` signs in as a chat app would (OAuth with PKCE against the real directory's pairing), then looks,
 finds, acts, reads messages and news, and closes a message so that a local agent of the same Soul does not answer it
 again.
-After changing the table, run `node v2/client/src/mcp/tools.mjs --write` to regenerate the page.
+After changing the table, `node src/mcp/tools.mjs --write` there regenerates that repository's page.

@@ -191,7 +191,7 @@ kinds in the world's history at its first tick (`kinds defined: ...`, each a `so
 entry stays in the world's entries), as a creator's kinds are, since the header a world's log names never changes;
 its log before them replays unchanged. A kind the header pins by another revision is not one of these: it is paired
 as before or stays unmade. The library's names are every world's: a world's own entry of the same name in its own
-namespace overrides one, which is then not added. **A fork** (a world made from a template, below) has its
+namespace overrides one, which is then not added. **A fork** (a world made from a template) has its
 `boot` and its header written once, at the fork, and they name what it was made with: each entry file by its hash, each
 kind by the hash of its definition (#6802). It takes the release's changes too (#10234), but for one, a `kept:`
 line of the plan: `entries.changed-here`, where the entry in the world is neither the one it was made with nor one a
@@ -213,7 +213,7 @@ name only as such an added kind's (`served-fork-support-mismatch` otherwise, as 
 changed header or `boot`), and defines it at its first tick as above. A creator's own kind
 of the same name (`namespace:name`) stays the world's: the release's is not defined beside it, and the start says
 `kinds.added-clash: <kind>: the world's creator defined it`. A later `rollback-v2.yml` first
-puts back the entries the old build cannot read or start with ("A rollback" below); the release's others stay.
+puts back the entries the old build cannot read or start with ([the engine's rollback](../../../docs/release.md#a-rollback)); the release's others stay.
 
 ## A world's tiles in blocks
 
