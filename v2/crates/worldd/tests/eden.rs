@@ -7065,7 +7065,7 @@ fn i11969_outside_a_hall_too_narrow_to_leave_a_change_is_as_before() {
     );
     let mut soul = reconnect(&dir, 1, 0, im.nodes["world"].scope());
     soul.act(JOIN, None, BTreeMap::new())
-        .expect("born in the hall");
+        .expect("born by the hall");
     let wear = |soul: &mut Client, preset: &str| {
         let words = BTreeMap::from([(
             worldd::words::WORDS,
@@ -7084,7 +7084,10 @@ fn i11969_outside_a_hall_too_narrow_to_leave_a_change_is_as_before() {
             120_000_000,
         )
     };
-    assert_eq!(end_pose(&dir).map(|p| p.0), Some(hall), "born in the hall");
+    // Births go on a ring round the entry, wider than this hall: it is born beside it and walks in.
+    walk(&mut soul, hall, 0, 0).expect("a standard body walks into the hall");
+    std::thread::sleep(Duration::from_secs(1));
+    assert_eq!(end_pose(&dir).map(|p| p.0), Some(hall), "in the hall");
     let (name, words) = wear(&mut soul, "bulky").expect_err("a large body cannot leave the hall");
     assert_eq!(name, "size-no-way-out", "{words}");
     assert!(words.contains("Walk out first"), "{words}");
