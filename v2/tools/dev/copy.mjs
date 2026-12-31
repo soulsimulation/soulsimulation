@@ -166,14 +166,22 @@ exec env -i ${Object.entries(all).map(([k, v]) => `${k}=${q(v)}`).join(' ')} ${q
 `;
 }
 
+/** Where this person's client keeps its picture helper, once for all their worlds on the computer (soul's src/shoot/driver.mjs):
+ *  named for the copy's client, whose own home would otherwise ask for the helper again. Null where nobody is named. */
+export function pictures(env = process.env, platform = process.platform) {
+  if (env.SOULS_PICTURES) return resolve(env.SOULS_PICTURES);
+  const cache = platform === 'darwin' ? env.HOME && join(env.HOME, 'Library', 'Caches') : env.XDG_CACHE_HOME || (env.HOME && join(env.HOME, '.cache'));
+  return cache ? join(cache, 'souls-pictures') : null;
+}
+
 /** `<folder>/soul`, which drives the copy's test Soul, and `<folder>/god`, which acts as its creator. Written, not run: no
  *  client starts before one of them is used, or run.sh is asked for it (`--with-soul`). */
 function commands(dir, base, world) {
   dir = own(dir);
   const home = join(dir, 'home'), command = join(dir, 'soul'), god = join(dir, 'god');
   const first = (what) => [process.execPath, fileURLToPath(import.meta.url), what, dir, base, world].map(q).join(' ');
-  // Its own home, nothing of the shell's environment, and the replica built with the copy's engine.
-  const env = { PATH: process.env.PATH, HOME: home, TMPDIR: join(dir, 'tmp'), SOULS_HOME: join(home, '.souls'), SOULS_REPLICA_PKG: process.env.COPY_PKG, BRAIN_MODE: 'fake' };
+  // Its own home, nothing of the shell's environment but where the picture helper is, and the replica built with the copy's engine.
+  const env = { PATH: process.env.PATH, HOME: home, TMPDIR: join(dir, 'tmp'), SOULS_HOME: join(home, '.souls'), SOULS_REPLICA_PKG: process.env.COPY_PKG, BRAIN_MODE: 'fake', ...(pictures() ? { SOULS_PICTURES: pictures() } : {}) };
   writeFileSync(command, script(dir, world, env, first('soul')));
   chmodSync(command, 0o700);
   writeFileSync(god, `#!/bin/sh
