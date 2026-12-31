@@ -25,10 +25,12 @@ export const asker = (launcher) => (address, { method = 'GET', headers = {}, bod
   launcher.accept(its);
 });
 
-/** A world in the launcher's list, as each one the old engine ran is there: a row, and no program. → its slug */
+/** A world in the launcher's list, as each one the old engine ran is there: a row and a
+ *  folder, and no program. → its slug */
 export function listed(launcher, name, more = {}) {
   const slug = slugFor(name, launcher.registry.slugs());
   launcher.registry.add({ slug, name, template: 'empty', port: null, createdAt: Date.now(), ...more });
+  mkdirSync(launcher.registry.worldDir(slug), { recursive: true });
   return slug;
 }
 
@@ -42,16 +44,16 @@ export function servedClient(dir) {
 }
 
 /** What a launcher is opened with for `slugs`, worlds of its list that the new engine runs now: the binding and the
- *  routes file, in `dir`. (A launcher that already runs sees a binding written later within a second.) */
-export function movedTo(dir, slugs) {
+ *  routes file, in `dir` (`ids`: a world's id where it is not `<slug>-1`). (A launcher that already runs sees a binding written later within a second.) */
+export function movedTo(dir, slugs, ids = {}) {
   const routesFile = join(dir, 'routes.json'), cutoverBindingFile = join(dir, 'binding.json'), clientDir = servedClient(join(dir, 'client'));
   writeFileSync(routesFile, JSON.stringify({ schema: 'souls/world-routes/1', worlds: Object.fromEntries(slugs.map((s) => [s, { canonical: true, stream: `/s/w/${s}/views/` }])) }));
-  writeFileSync(cutoverBindingFile, JSON.stringify({ schema: 'souls/cutover-binding/2', worlds: slugs.map((s) => ({ oldWorldId: `${s}-1`, canonicalSlug: s, routesFile, clientDir })) }));
+  writeFileSync(cutoverBindingFile, JSON.stringify({ schema: 'souls/cutover-binding/2', worlds: slugs.map((s) => ({ oldWorldId: ids[s] ?? `${s}-1`, canonicalSlug: s, routesFile, clientDir })) }));
   return { cutoverBindingFile };
 }
 
 /** What a launcher is opened with where New world works: a binding and a routes file in `dir`, and a directory that makes
- *  each world at once and routes it. The directory has no port either: `mock` (node:test's, or a test's `t.mock`) answers
+ *  each world at once and routes it, for a test person only (a dev sign-in, as the launcher hands it on). The directory has no port either: `mock` (node:test's, or a test's `t.mock`) answers
  *  the launcher's `fetch` of it, and hands every other fetch on. */
 export function makingWorlds(mock, dir) {
   const routesFile = join(dir, 'routes.json'), cutoverBindingFile = join(dir, 'binding.json'), clientDir = servedClient(join(dir, 'client')), v2DirectoryUrl = 'http://directory.test';
@@ -61,7 +63,7 @@ export function makingWorlds(mock, dir) {
   writeFileSync(cutoverBindingFile, JSON.stringify({ oldWorldId: 'first-1', canonicalSlug: 'first', routesFile, clientDir }));
   mock.method(globalThis, 'fetch', async (at, asked = {}) => {
     if (!String(at).startsWith(`${v2DirectoryUrl}/`)) return real(at, asked);
-    if (asked.method === 'POST') { const { name, label, template } = JSON.parse(asked.body); rows.set(name, { name, label, template, creator: 'person', made: 1, ready: true }); route(name); return Response.json({ world: rows.get(name), epoch: 1 }); }
+    if (asked.method === 'POST') { if (!/^Bearer test:/.test(asked.headers.authorization)) return Response.json({ refused: 'token-invalid' }, { status: 401 }); const { name, label, template } = JSON.parse(asked.body); rows.set(name, { name, label, template, creator: 'person', made: 1, ready: true }); route(name); return Response.json({ world: rows.get(name), epoch: 1 }); }
     return Response.json({ worlds: [...rows.values()], templates: ['empty'] });
   });
   return { cutoverBindingFile, v2DirectoryUrl, v2CreatePollMs: 20 };
