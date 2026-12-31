@@ -6,6 +6,17 @@ Souls is in alpha, so releases are numbered 0.N (patches 0.N.x) and 1.0 is kept 
 2026-11-09 the earlier releases 1.1 to 4.18 were renumbered 0.1 to 0.122, in the same order and with no gaps (3.0 is
 0.5, 4.0 is 0.105, 4.18 is 0.122); [#1500](https://github.com/soulsimulation/soulsimulation/issues/1500) has the full map.
 
+## 0.207 (2026-12-31)
+
+### Fixes
+
+- On a phone, Broadcast films a scene in a room with a taller lens where some of its Souls were out of the picture.
+- On a page opened to record a world, people no longer step back for a moment when the world's stream comes seconds late.
+- A Soul that would change into a larger body where that body has no way out, upstairs for example, is told so and to walk out first. Before, it changed and could not leave any more (#11969).
+- What is inside something closed is left out of the world's live public picture, also where something in the open still mentions it.
+- When the ground gets new colours or a new shape and a page fails to draw it, it tries again a few times by itself; before, the old ground stayed until the page was loaded again. The rest of the same change is there at once. New colours that come while a page is still making the ground's new shape now reach all of it; before, some squares kept the old ones. A hill that is just coming up when the colours change no longer stays half way.
+- A world you run yourself (`v2/tools/dev/run.sh`) draws its Soul's pictures and films with the picture helper you have already installed, and no longer asks for it again in each new world.
+
 ## 0.206 (2026-12-31)
 
 ### Features
