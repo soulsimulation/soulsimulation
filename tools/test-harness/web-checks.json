@@ -24,5 +24,5 @@
     "top-bar-still.browser.mjs",
     "world-navigation.browser.mjs"
   ],
-  "unrun": {}
+  "unrun": { "coplanar-faces.mjs": "#12300" }
 }
