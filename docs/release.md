@@ -690,7 +690,7 @@ Code rolls back; data never does. So a release writes nothing the engine before 
 read in one release and written in the next, or is left out by the older engine. Every night shows it (`v2-goes-back`,
 [testing.md](testing.md#going-back-to-the-live-release)), and a release stands on that run. Never restore an older
 database to make old code run; restoring data is a separate, deliberate operation
-([disaster recovery](operations/disaster-recovery.md)).
+([which page](operations.md#what-happened-which-page)).
 
 ### The page and launcher
 
@@ -792,7 +792,7 @@ when one of them cannot be read:
 
 The worlds on the machine answer their client addresses from one folder, `/usr/local/lib/souls/client`, read on each
 request, so a new Soul client can take its place there and no world, gateway or page restarts (K43,
-[soul-repository.md](design/soul-repository.md#4-the-soul-release)). `client-ship.yml` does it:
+[who moves what](process/versioning.md#who-moves-what)). `client-ship.yml` does it:
 
 ```
 gh workflow run client-ship.yml --ref main -f version=<x.y.z>                                  # a dry run: every check, nothing changed

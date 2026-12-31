@@ -153,7 +153,7 @@ boxes. Never mark it done.
   (`tools/proof/gate.mjs`); never approve, add `approved:maintainer` or `proof:waived` yourself.
 - Answer review findings with fixes or reasons. Revisions stay in the same milestone.
 
-Follow [bounded execution](../../../docs/process/planning.md#bounded-execution). Finish checks, proof and review
+Follow [bounded execution](../../../docs/process/agent-workflow.md#bounded-execution). Finish checks, proof and review
 corrections to the authorized endpoint. Use an available goal for sustained work; otherwise checkpoint durably.
 An authorized batch can continue with its next independent item without asking for routine milestone approval.
 
