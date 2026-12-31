@@ -322,7 +322,7 @@ test('#5744: the decoder job runs on a replica, lockfile or decoder-test change 
 });
 
 test('#8771: every file of tools/floaters is checked by the floaters job, which installs its lock file and runs the tools', () => {
-  for (const f of ['package-lock.json', 'package.json', 'build-assets.mjs', 'sources.mjs', 'preview.mjs', 'preview-entry.ts', 'policy-table.mjs']) {
+  for (const f of ['package-lock.json', 'package.json', 'build-assets.mjs', 'sources.mjs', 'preview.mjs', 'preview-entry.ts']) {
     const o = outputsFor([`tools/floaters/${f}`]);
     assert.deepEqual([o.matrix.map(j => j.name), o.any, o.unscoped], [['floaters'], 'true', ''], f);
   }

@@ -10,18 +10,17 @@ code from the **sampled tick** (never wall time), so a replay draws the same hea
 | `worlds/littlemartians/characters/*.glb` | the seven floaters: Verdelis, Kalama, Kweku, Mycos, Ada, Shuijing (the six scanned Little Martians) + Nyx |
 | `worlds/littlemartians/characters/kin/*.glb` | six background ceramic-head kin (scenery, not Souls) |
 | `worlds/littlemartians/characters/manifest.json` | per model: source, process, licence, bytes, sha256, facing, lore, geometry facts |
-| `mars/viewer/engine/bodies/` | `Entity.body` helpers, model table, drawn pose, per-verb policy + admission, float planner, take helper |
+| `mars/viewer/engine/bodies/` | `Entity.body` helpers, model table, drawn pose |
 | `mars/viewer/engine/world/types.ts` | one optional field: `Entity.body?: { family: 'humanoid' \| 'floater'; model?; radius?; hoverHeight? }` |
 | `mars/viewer/app/engine-view/floaters.ts` | `FloaterView` (add / update / remove / sync) and `KinScenery` for three.js |
-| `mars/viewer/engine/test/floaters.test.ts` | floater body, policy, planner and rendering tests |
-| `tools/floaters/POLICY.md` | the verdict for every Mars verb (generated) |
+| `mars/viewer/engine/test/floaters.test.ts` | floater body, drawn pose and model table tests |
 | `tools/floaters/shots/` | renders from `preview.mjs`, used to check facing, scale, hover and bob (generated, not tracked) |
 
 Tools (isolated npm package; `npm install` here, nothing in the workspace):
 `node build-assets.mjs --archive <3d-models-dir> [--force]` rebuilds the models from a local copy of the Little
 Martians 3D archive (read-only; it is not distributed with this repository);
 `node roughness.mjs <in.glb> <out.glb> [--width <texels>]` runs the build's last step on one file, no archive needed;
-`node policy-table.mjs` regenerates POLICY.md; `node preview.mjs [mode[:tick[:model]] …]` bundles a preview
+`node preview.mjs [mode[:tick[:model]] …]` bundles a preview
 and screenshots it with the system Chrome (`lineup`, `side`, `kin`, `axes:0:<model>`).
 
 `npm run check` (`floaters.test.mjs`) rebuilds all thirteen models from a tiny made-up archive and bundles the preview,
@@ -30,27 +29,16 @@ with no network, archive or browser. CI's `floaters` job runs it on every change
 ## Integration
 
 1. **Seeding.** A Little Martian is an ordinary person entity (`kind: 'human'`, `human` state) with
-   `body: { family: 'floater', model: 'verdelis' }` (`withBody(human(...), body)`). Absent `body` =
-   humanoid; every existing world, take and hash is unchanged (test pins the pre-fork engine's hashes).
-2. **Admission.** Before submitting a card's verb: `admitFloaters(verb, params, id => world.entities[id]?.body)`.
-   `refuses` carries `blockedBy` (id, role, reason); `approximates` names the approximation. Composite
-   verbs are role-aware (a floater may listen to a reading circle but not read); `living_intention`
-   returns which alternatives per objective a floater may be bound to.
-3. **Movement.** `walk_to` itself is untouched and still plans with `HUMAN_PROFILE` (radius 0.28) and
-   uses stairs. For floaters use `new FloatPlanner(scene, { openings, contributors })` →
-   `plan(world, body, start, goal)`: the same ground planner on a link-filtered copy of the scene with the
-   floater's radius. Stairs/ladders/climbs/beams are refused by name (`floater.stairs-unsupported`, …,
-   with the link ids); level changes only through link ids declared in `openings` (or `ramp` links),
-   glided continuously. `sampleFloat(track, s)` gives ground point (for `pose.p`), hover point and yaw.
-4. **Rendering.** `const v = new FloaterView(scene, { baseUrl: '/worlds/littlemartians/characters/', loader })`;
-   `v.sync(floaterBodiesOfTake(take))`; each redraw `v.update(frame.entities, take.startTick + frame.tick, take.dt)`.
+   `body: { family: 'floater', model: 'verdelis' }`. Absent `body` = humanoid.
+2. **Rendering.** `const v = new FloaterView(scene, { baseUrl: '/worlds/littlemartians/characters/', loader })`;
+   `v.sync(bodies)` with the floater bodies by entity id; each redraw `v.update(frame.entities, take.startTick + frame.tick, take.dt)`.
    Pass the **absolute** tick so the bob is continuous across streamed take chunks. TakePeople must skip
    floater ids (it would draw a humanoid rig). The GLBs use `KHR_draco_mesh_compression` +
    `EXT_texture_webp`: serve three's `examples/jsm/libs/draco/gltf/` decoder and pass its URL, or pass
    your own configured `loader`. The app's existing `loadGltf` only sets a Meshopt decoder.
    Hierarchy: holder (pose, `rotation.y = -yaw`) → tilt → turn (+π/2) → facing offset → model scaled to
    2 × radius. `v.object(id)` is the holder for selection rays / follow cameras.
-5. **Kin.** `new KinScenery(scene, opts).place([{ model: 'chebel', p: [x, y, z] }, …])`, then `update(tick)`.
+3. **Kin.** `new KinScenery(scene, opts).place([{ model: 'chebel', p: [x, y, z] }, …])`, then `update(tick)`.
 
 ## Decisions
 

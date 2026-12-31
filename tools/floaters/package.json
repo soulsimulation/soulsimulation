@@ -5,7 +5,6 @@
   "description": "Isolated asset + preview tooling for the Little Martians floater body family (not part of the pnpm workspace).",
   "scripts": {
     "assets": "node build-assets.mjs",
-    "policy": "node policy-table.mjs",
     "preview": "node preview.mjs",
     "check": "node --test floaters.test.mjs",
     "typecheck": "tsc -p tsconfig.check.json",

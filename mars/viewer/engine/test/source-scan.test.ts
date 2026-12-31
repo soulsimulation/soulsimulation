@@ -76,17 +76,12 @@ function codeOnly(src: string): string {
 // Exact site identity is path + trimmed source line. Removing a site also requires deleting its entry.
 const EXISTING_EXPONENTS: readonly [string, string][] = [
   ['camera/quality.ts', 'if (q.contacts && q.contacts.some((c) => (c[0] - p[0]) ** 2 + (c[1] - p[1]) ** 2 + (c[2] - p[2]) ** 2 <= cr2)) continue;'],
-  ['carry/fragile.ts', 'const run = Math.sqrt((b[0] - a[0]) ** 2 + (b[2] - a[2]) ** 2);'],
-  ['construction/invariants.ts', 'const hz = Math.sqrt((p[0] - h.pose.p[0]) ** 2 + (p[2] - h.pose.p[2]) ** 2);'],
-  ['construction/solar.ts', 'const d = Math.sqrt((b.p[0] - a.p[0]) ** 2 + (b.p[1] - a.p[1]) ** 2 + (b.p[2] - a.p[2]) ** 2) + Math.abs(angleDelta(a.yaw, b.yaw)) + Math.abs((b.pitch ?? 0) - (a.pitch ?? 0)) + Math.abs((b.roll ?? 0) - (a.roll ?? 0));'],
-  ['construction/stance.ts', 'const l = Math.sqrt((b[0] - a[0]) ** 2 + (b[1] - a[1]) ** 2 + (b[2] - a[2]) ** 2);'],
   ['core/hash.ts', 'view.setUint32(padded.length - 8, Math.floor((len * 8) / 2 ** 32));'],
   ['env/sun.ts', 'arcsec = 58.1 / te - 0.07 / te ** 3 + 0.000086 / te ** 5;'],
   ['social/actions.ts', 'const cost = moves.reduce((s, m, j) => s + dist2(m.p, pos2(order[j].a)) ** 2, 0);'],
   ['social/slots.ts', 'if (id && id !== except) { const d = (i - ci) ** 2 + (j - cj) ** 2; if (d < bd) { bd = d; best = id; } }'],
   ['spatial/grid.ts', 'if (id) { const d = (i - ci) ** 2 + (j - cj) ** 2; if (d < bd) { bd = d; best = id; } }'],
   ['spatial/path.ts', 'const d = (i - ci) ** 2 + (j - cj) ** 2;'],
-  ['vehicles/curve.ts', 'const d = (i - ci) ** 2 + (j - cj) ** 2;'],
 ];
 const site = (file: string, line: string) => `${file}\0${line}`;
 
