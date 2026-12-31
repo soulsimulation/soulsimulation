@@ -15,7 +15,7 @@ import { Group, Quaternion, Vector3 } from 'three';
 import { groundPoses } from '../replay/recorded-body.ts';
 import { FloaterView } from '../people/floaters.ts';
 import { readFileSync } from 'node:fs';
-import { play } from '../../../../tools/smooth/holds.mjs';
+import { play } from '../../../../tools/page/smooth/holds.mjs';
 
 /** The body's take entity: its id with the letter that gives it the v2 page's default look (take-bodies.ts). */
 const E = entityWithLook('v2_b_7', defaultLookOf('b.7'));
@@ -397,7 +397,7 @@ test('B3-4: a walker\'s chunks are made 0.3 s behind the newest part and played 
 });
 
 /** The frames the page holds at the newest chunk's end (nothing on it moves), played by the freeze yardstick
- *  (tools/smooth/holds.mjs: the live clock and its target rule, 60 frames a second) `delay` ticks behind, each chunk
+ *  (tools/page/smooth/holds.mjs: the live clock and its target rule, 60 frames a second) `delay` ticks behind, each chunk
  *  handed over as it is made; the first 5 s are left out. */
 const heldFrames = (arrivals: { at: number; m: Parameters<V2Bridge['receive']>[0] }[], delay: number): number =>
   play(arrivals, { delay }).filter((f) => f.held && f.at > arrivals[0].at + 5000).length;

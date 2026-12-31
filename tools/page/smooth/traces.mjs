@@ -7,7 +7,7 @@
 // yardstick can say how old a drawn moment is. A recording does not hold it: there it is the quickest part's, so that
 // part counts as having taken no time, and glass latency is short by that part's own lag.
 
-import { PartAsk } from '../../apps/web/src/v2-engine/source/part-ask.ts';
+import { PartAsk } from '../../../apps/web/src/v2-engine/source/part-ask.ts';
 
 /** The world cuts a part every half second, µs. */
 export const PERIOD = 500_000;

@@ -64,7 +64,7 @@ function load(sha: string, prepare: (g: GLTF) => void, ready?: Promise<unknown>)
   if (hit && (hit.settled || hit.by === r.key)) { ready?.catch(() => {}); return hit.p; }
   // lane PERF (texture-budget.ts): oversized textures are fitted before upload, and uploads are paced across frames
   const G = globalThis as unknown as { __assetStages?: Record<string, string>; __assetTimes?: Record<string, Record<string, number>> };
-  const st = (G.__assetStages ??= {}), times: Record<string, number> = ((G.__assetTimes ??= {})[sha] = { start: performance.now() });   // probes (tools/speed)
+  const st = (G.__assetStages ??= {}), times: Record<string, number> = ((G.__assetTimes ??= {})[sha] = { start: performance.now() });   // probes (tools/page/speed)
   const stage = (s: string) => { st[sha] = s; times[s] = performance.now(); };
   // A download/resize may outlive its view. It may populate the shared asset cache, but must not prepare GPU work in
   // whichever unrelated world happens to be current when it finishes.

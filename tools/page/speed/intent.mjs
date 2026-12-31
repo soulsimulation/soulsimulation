@@ -2,7 +2,7 @@
 // The yardstick (#6545, contract C15): seconds from an owner's message to the first changed pixel, and from a world
 // event to the agent's turn, on a local new-engine world with the production page and fake minds.
 //
-//   node tools/speed/intent.mjs run --dir <fresh folder> [--runs 10] [--step-ms 5000] [--out speed.json]
+//   node tools/page/speed/intent.mjs run --dir <fresh folder> [--runs 10] [--step-ms 5000] [--out speed.json]
 //
 // The world is old-page.mjs's (apps/web on a new-engine world, the district template, fake minds) with one notice board
 // placed about 20 m from where Souls arrive. Two Souls are paired with the served client: Wren, measured, and Otto,
@@ -22,8 +22,8 @@ import { execFileSync, spawn } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { cpus, loadavg } from 'node:os';
 import { join, resolve } from 'node:path';
-import { isMain } from '../lib/is-main.mjs';
-import { REPO_ROOT } from '../lib/paths.mjs';
+import { isMain } from '../../lib/is-main.mjs';
+import { REPO_ROOT } from '../../lib/paths.mjs';
 
 export const SCHEMA = 'speed/1';
 /** The six marks of a message's way to the screen, in the order they must come. */
@@ -336,11 +336,11 @@ function installSampler({ entity, movedM }) {
 
 /** Runs the yardstick. → the `speed/1` result */
 export async function run({ dir, runs = 10, stepMs = 5000, log = console.error }) {
-  const { TEMPLATE, command } = await import('../client-eval/harness/kit.mjs');
-  const { startOldPage } = await import('../playtest/arena/new-engine/old-page.mjs');
-  const { pairSeat, seatEnv, CLI } = await import('../playtest/arena/new-engine/seat.mjs');
-  const { mailboxSoul } = await import('../playtest/arena/new-engine/director.mjs');
-  const { resolvePlaywright, browsersPath, launchArgs } = await import('../playtest/lib/platform.mjs');
+  const { TEMPLATE, command } = await import('../../client-eval/harness/kit.mjs');
+  const { startOldPage } = await import('../../playtest/arena/new-engine/old-page.mjs');
+  const { pairSeat, seatEnv, CLI } = await import('../../playtest/arena/new-engine/seat.mjs');
+  const { mailboxSoul } = await import('../../playtest/arena/new-engine/director.mjs');
+  const { resolvePlaywright, browsersPath, launchArgs } = await import('../../playtest/lib/platform.mjs');
   dir = resolve(dir);
   if (existsSync(dir) && readdirSync(dir).length) throw new Error('--dir must be a fresh folder');
   mkdirSync(dir, { recursive: true });
@@ -467,7 +467,7 @@ if (isMain(import.meta.url)) {
   const argv = process.argv.slice(2), opt = (k) => { const i = argv.indexOf(`--${k}`); return i >= 0 ? argv[i + 1] : undefined; };
   const runs = Number(opt('runs') ?? 10), stepMs = Number(opt('step-ms') ?? 5000);
   if (argv[0] !== 'run' || !opt('dir') || !(runs >= 1 && runs <= 100) || !(stepMs >= 0)) {
-    console.error('usage: node tools/speed/intent.mjs run --dir <fresh folder> [--runs 10] [--step-ms 5000] [--out speed.json]');
+    console.error('usage: node tools/page/speed/intent.mjs run --dir <fresh folder> [--runs 10] [--step-ms 5000] [--out speed.json]');
     process.exit(2);
   }
   const result = await run({ dir: opt('dir'), runs, stepMs });

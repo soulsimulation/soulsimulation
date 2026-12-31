@@ -3,7 +3,7 @@
 // every timer, date and answer is the test's, so a minute of the stream takes no minute and is the same each time.
 //
 // The world writes a part 100 ms after its half second ends and names it 5 ms later. An edge keeps the pointer for its
-// second and keeps no 404. The baseline's words file is never there, so some words file is always being asked for. An answer takes 50 ms, a pointer the edge must fetch again 150 ms (as tools/smooth/traces.mjs).
+// second and keeps no 404. The baseline's words file is never there, so some words file is always being asked for. An answer takes 50 ms, a pointer the edge must fetch again 150 ms (as tools/page/smooth/traces.mjs).
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';

@@ -41,7 +41,7 @@ import { isMain } from '../../../lib/is-main.mjs';
 import { REPO_ROOT } from '../../../lib/paths.mjs';
 import { resolvePlaywright } from '../../../playtest/lib/platform.mjs';
 import { worldArrived } from '../../../playtest/lib/arrival.mjs';
-import { splicePage, buildFile, typeOf } from '../../../look-proof/serve.mjs';
+import { splicePage, buildFile, typeOf } from '../../../page/look-proof/serve.mjs';
 import { blackFrames } from '../../launch-video/black-frames.mjs';
 import { gpuArgs } from '../take.mjs';
 import { generationFor, Live, readStream } from './stream.mjs';

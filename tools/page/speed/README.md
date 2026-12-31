@@ -8,8 +8,8 @@ or the ports in `SPEED_PORTS`. They always refuse 4930–4990.
 
 ```sh
 pnpm --filter @souls/web build                    # fixtures serve apps/web/dist
-node tools/speed/matrix.mjs before|after|phone-before|phone|all [output-dir]
-node tools/speed/character-transfer.mjs http://127.0.0.1:5890 <out.json>
+node tools/page/speed/matrix.mjs before|after|phone-before|phone|all [output-dir]
+node tools/page/speed/character-transfer.mjs http://127.0.0.1:5890 <out.json>
 ```
 
 | Variable | Default | Meaning |
@@ -30,9 +30,9 @@ response, and records the timings.
 For one configuration:
 
 ```sh
-node tools/speed/probe.mjs <world-url> [--sizes 1440x900] [--dprs 1,2] [--seconds 6] [--mobile] [--cpu 4]
+node tools/page/speed/probe.mjs <world-url> [--sizes 1440x900] [--dprs 1,2] [--seconds 6] [--mobile] [--cpu 4]
     [--label <name>] [--out <dir>] [--settle-max 120] [--mbps 60]
-node tools/speed/profile-arrival.mjs <world-url> --out <dir> [--cpu 4] [--mbps 60] [--desktop] [--stranger] [--warm]
+node tools/page/speed/profile-arrival.mjs <world-url> --out <dir> [--cpu 4] [--mbps 60] [--desktop] [--stranger] [--warm]
 ```
 
 `--mobile` means 390×844 at DPR 3, touch input and 4× CPU throttling. The app may cap its render pixel ratio below the
@@ -67,13 +67,13 @@ CPU but not the GPU or memory.
 ## Tests
 
 ```sh
-node --test tools/speed/texture-storage.test.mjs apps/web/src/gen-mesh/lazy-assets.test.ts
+node --test tools/page/speed/texture-storage.test.mjs apps/web/src/gen-mesh/lazy-assets.test.ts
 ```
 
 ## The yardstick (C15)
 
 ```sh
-node tools/speed/intent.mjs run --dir .local/<fresh> [--runs 10] [--step-ms 5000] [--out speed.json]
+node tools/page/speed/intent.mjs run --dir .local/<fresh> [--runs 10] [--step-ms 5000] [--out speed.json]
 ```
 
 On old-page.mjs's world (apps/web on a new-engine world, the district template, fake minds, a notice board about 20 m
