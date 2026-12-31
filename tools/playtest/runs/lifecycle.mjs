@@ -109,10 +109,10 @@ export function defaultRunsDir(env = process.env) {
 /** startRun → terminal receipt. status: refused (nothing created) | completed | failed | cancelled | stopped-limit.
  *  signal: an AbortSignal the caller aborts on SIGINT/SIGTERM. execute/scenarioPreflight/importer are injectable. */
 export async function startRun({ spec, specPath = null, specSha256 = null, serverRoot, outDir = null, signal = null, log = () => {},
-  execute = null, scenarioPreflight = null, observerImporter, loadModules = null, setupFn = applySetup, worldTimeFn = applyWorldTime, toolsRoot, tapCheck, processSampler = startProcessSampler }) {
+  execute = null, scenarioPreflight = null, observerImporter, loadModules = null, setupFn = applySetup, worldTimeFn = applyWorldTime, toolsRoot, processSampler = startProcessSampler }) {
   const validation = validateSpec(spec, { specPath, serverRoot });
   if (!validation.ok) return { status: 'refused', stage: 'validate', errors: validation.errors };
-  const pre = await preflightRun({ validation, serverRoot, scenarioPreflight, ...(tapCheck ? { tapCheck } : {}) });
+  const pre = await preflightRun({ validation, serverRoot, scenarioPreflight });
   if (!pre.ok) return { status: 'refused', stage: 'preflight', errors: pre.errors, checks: pre.checks };
   const eff = validation.effective;
 

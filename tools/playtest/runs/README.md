@@ -253,4 +253,4 @@ need a live model is refused (exit 2) before the run folder or any process exist
 true; scripted-owner seats with no planner need no provider, and the Claude quota check is skipped. Without hooks
 `playtest.mjs direct` behaves as before.
 
-Tests: `node --test tools/playtest/director/swarm/test/hooks.test.mjs tools/playtest/runs/runs.test.mjs tools/playtest/runs/compose.test.mjs tools/playtest/runs/diagnostics.test.mjs tools/playtest/arena/adapters/scripted-owner.test.mjs`.
+Tests: `node --test tools/playtest/director/swarm/test/hooks.test.mjs tools/playtest/runs/runs.test.mjs tools/playtest/runs/compose.test.mjs tools/playtest/arena/adapters/scripted-owner.test.mjs`.
