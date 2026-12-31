@@ -9,12 +9,7 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { TakePeople } from '../../../mars/viewer/app/engine-view/take-replay.ts';
 import { templateFromGltf } from '../../../mars/viewer/app/engine-view/people.ts';
 import { CHARACTER_WIRE } from '../../../mars/viewer/app/engine-view/character-wire.ts';
-import { Runtime } from '../../../mars/viewer/engine/runtime/runtime.ts';
-import { Spatial } from '../../../mars/viewer/engine/spatial/service.ts';
-import { emptyWorld, human } from '../../../mars/viewer/engine/world/factory.ts';
-import { TakeRecorder } from '../../../mars/viewer/engine/take/recorder.ts';
-import { openGround } from '../../../mars/viewer/engine/test/frame-fixtures.ts';
-import { poseV1 } from '../../../mars/viewer/engine/social/pose.ts';
+import { PersonRecording } from '../../../mars/viewer/app/engine-view/test-recording.ts';
 import type { HumanViewer } from '../../../mars/viewer/app/engine-view/humans.ts';
 
 const DT = .05, ID = 'pan_into_view';
@@ -22,10 +17,9 @@ async function glb(file: string) { const s = readFileSync(new URL('../../../mars
 const template = (async () => { const wire = CHARACTER_WIRE.casual, g = await glb(wire.mesh); g.animations = (await glb(wire.clips)).animations; return templateFromGltf('pose-rate-casual', g); })();
 /** One Soul at the origin that waves (its arms move every frame) for most of 200 ticks. */
 function recording() {
-  const scene = openGround(), w = emptyWorld('pose-rate', scene); w.entities[ID] = human(ID, 0, 0);
-  const rt = new Runtime(w, new Map([[poseV1.verb, poseV1]]), { spatial: new Spatial(scene) }, []), rec = new TakeRecorder(rt, { rulesVersion: 'pose-rate-v1' });
-  for (let k = 0; k < 200; k++) { if (k === 5) assert.equal(rt.submit('pose_v1', { actor: ID, activity: 'wave', seconds: 9 }).status, 'executing'); rt.step(); }
-  assert.deepEqual(rt.violations, []); return rec.finish();
+  const recording = new PersonRecording('pose-rate', ID);
+  for (let k = 0; k < 200; k++) { recording.waves(k >= 5 && k < 184); recording.step(); }
+  return recording.whole();
 }
 /** The eye 10 m from the Soul, looking at it or straight away from it. Rates: every 4th frame anywhere in the view. */
 function viewer(looking: boolean): HumanViewer {
