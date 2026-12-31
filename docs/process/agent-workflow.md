@@ -35,7 +35,7 @@ Two PRs that both append to one shared file conflict every time. So nothing a PR
 |---|---|
 | editing `CHANGELOG.md` | add one fragment, `changes/<pr-or-slug>.md` ([format](../../changes/README.md)); the `release` workflow compiles the fragments into `CHANGELOG.md` |
 | editing an existing conformance record | add a new supplement for your change in `packages/conformance/conformance/` ([conformance](../../packages/conformance/conformance/README.md)); older supplements are never edited |
-| committing generated output | let CI build it: the changelog, the web build and gate receipts are produced by workflows, not committed by PRs |
+| committing generated output | let CI build it: the changelog, the web build and gate receipts are produced by workflows, not committed by PRs; `tools/world-launcher/soul/eden.mjs` is built in CI and synced on main by a bot PR, so PRs don't commit its rebuilt blocks (#3118) |
 | re-pinning a baseline inside a feature commit | regenerate the walk or bundle baseline (`--write`) in its own commit, with the reason in the message, after rebasing |
 
 ## The merge train
@@ -177,7 +177,7 @@ reports a full journal entry as pass or fail for anyone who wants it.
 
 ## Review
 
-- **A separate agent reads every PR** under the [review contract](review.md), at its exact head. None comes by itself.
+- **A separate agent reads every PR** under the [review contract](review.md), at its exact head. The `claude-review` workflow is switched off.
   Answer each finding with a fix or a reason.
 - **Provider-neutral review.** If the default provider cannot run, an independent Claude or Codex reviewer may
   apply the same [review contract](review.md). Record the exact source SHA, reviewer/model, findings and their
@@ -201,7 +201,7 @@ Sign-off follows the [approval matrix](#the-merge-train): the coordinator signs 
 T4, policy and the six reserved decision categories. The development coordinator runs releases end to end as
 release owner ([release owner](../release.md#release-owner)); production deletes still need the maintainer's explicit yes. Delegation does not
 waive proof, budget or production safeguards. The only automation
-that runs on its own is CI (`ci`, `security`, `changelog`, label sync), which checks work and never
+that runs on its own is CI (`ci`, `security`, `changelog`, `claude-review`, label sync), which checks work and never
 starts it.
 
 ## Repository skills and agents
