@@ -43,7 +43,7 @@ registerMesh({
       // W2b: old Eden's per-building finish; Eden's own look (the meadow ground) varies painted render
       const finish = buildingFinish(mat, paint, col(ctx.params.roofColor, '#8a3b2a'), job.seed, groundRealismFor((ctx.model.state as { ground?: { palette?: string } }).ground?.palette), houseWear(ctx.params.wear)); // how it is drawn only: its colours fade by its own `wear` alone (building-buffers.ts)
       const soups = takeBuilt(key) ?? buildingBuffers(job), built = emitBuilding(L, soups, ctx.materials, finish);
-      if (templateCap < TEMPLATE_CAP) for (const r of soups.raw) { letGo(r.p); letGo(r.n); letGo(r.c); }   // the shapes hold copies
+      if (templateCap < TEMPLATE_CAP) for (const r of soups.raw) { letGo(r.p); if (r.n instanceof Float32Array) { letGo(r.n); letGo(r.c as Float32Array); } }   // the shapes hold copies; packed normals and colours they hold themselves (building-kit.ts emit)
       tpl = built.group;
       if (job.over) tpl.traverse((o) => { if ((o as THREE.Mesh).isMesh) o.userData.partsMixed = true; }); // #12090: its colours are all in (vocab-look.ts)
       for (const group of decalGroups(ctx.params.decals, ctx.baked?.slots, L.yaw)) tpl.children[0].add(group); // XP8 hook: wall decals
