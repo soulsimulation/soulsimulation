@@ -32,7 +32,7 @@ back to the engine.
 | Manual camera: how fast the keys and the touch stick move it (walking pace at the ground, more with height over the land or an upstairs floor), its soft start and stop | `apps/web/src/WorldCameraSpeed.ts` |
 | Never below the ground; what may block a view (the roots a shot checks its sightline against) | `apps/web/src/WorldCameraGround.ts`, `apps/web/src/WorldCameraRenderRoots.ts` |
 | The lens of the viewer's own camera: back to the page's 45° after Broadcast, in 0.8 s | `apps/web/src/camera/free-lens.ts` |
-| Framing a place or a named location (Explore) | `apps/web/src/WorldPlaceCamera.ts`, `framePlace` and `frameLocation` in `LiveWorld.tsx` |
+| Framing a named location (Explore) | `apps/web/src/WorldPlaceCamera.ts`, `frameLocation` in `LiveWorld.tsx` |
 | The first framing on arrival | `apps/web/src/viewer-arrival.ts` |
 | A picture an agent asks for (a Soul's `shoot`, a creator's `look`): the camera on a named Soul, place or thing of a v2 world, on a `?shot=1` page | `apps/web/src/v2-engine/capture.ts` exposes `v2.capture` through `LiveWorld.tsx`. The [Soul client's shoot command](https://github.com/soulsimulation/soul/blob/main/src/shoot/shoot.mjs) reads it. |
 
@@ -46,7 +46,7 @@ The page is everything round the picture. It decides *what* to look at; the came
 | When a v2 world's stream starts loading | with the page's first phase (`apps/web/src/early-entry.ts` calls `v2-engine/early-stream.ts`): the reader's worker and `/v1/scene` leave then, and `use-v2-souls.ts` takes the worker with what it has read so far |
 | The list of Souls, and each Soul's id, name and take entity id | the `Souls` object `useSouls` returns (`conn.replica.souls`, filled for v2 at `use-v2-souls.ts` line 81) |
 | Selecting a Soul, and asking the camera to follow it | the card's Follow button (`apps/web/src/SoulCard.tsx`, `camera.follow`), Explore's search, `follow-soul-request.ts` (the Shell asks the viewer to follow a newly approved Soul) |
-| The commands the page may give the camera | `WorldViewerHandle` in `apps/web/src/WorldViewer.ts`: `setCameraMode`, `flyToSoul`, `selectSoul`, `canFollowSoul`, `framePlace`, `frameLocation` and the rest. These are presentation only. |
+| The commands the page may give the camera | `WorldViewerHandle` in `apps/web/src/WorldViewer.ts`: `setCameraMode`, `flyToSoul`, `selectSoul`, `canFollowSoul`, `frameLocation` and the rest. These are presentation only. |
 | The camera's controls and help on screen | `apps/web/src/ViewerFrame.tsx` |
 | Labels, speech, cards over bodies | `LiveWorld.tsx` (labels and the speech layer, which read the same frame as the camera) |
 | Whether speech is shown as subtitles or as bubbles (the camera menu's Conversation; Automatic: subtitles while Broadcast or Follow has the camera, bubbles in Free) | `apps/web/src/subtitles.ts`, `Subtitles.tsx` |
