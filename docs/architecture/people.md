@@ -9,11 +9,15 @@ in [`apps/web/AGENTS.md`](../../apps/web/AGENTS.md). How the world's stream reac
 
 | What | File in `apps/web/src/people/` |
 | --- | --- |
-| All people of a frame: which layer runs, in which order, arms | `humans.ts` |
-| The recorded moment (a take) in, poses out; live, rewind and replay use the same path | `take-replay.ts` (`TakePeople`) |
+| All people of a frame: which layer runs, in which order | `humans.ts` (`HumanViews`) |
+| What is kept of each person drawn, and small measures the next three share | `human-view.ts` |
+| Legs, trunk and the ground: standing, lying, sitting, stairs, pedals, water | `human-legs.ts` |
+| Arms and hands: reaching, holding, leaning, handles | `human-arms.ts` |
+| The skin's lowest and foremost points, measured once per model | `human-surface.ts` |
+| The recorded moment (a take) in, poses out; live, rewind and replay use the same path | `apps/web/src/replay/take-replay.ts` (`TakePeople`) |
 | Loading the characters, one rig per person | `people.ts` |
 | Bone chains, two-bone IK, the palm, the measures of a body (`BODY_MODEL`) | `rig.ts` |
-| Which animation clip an activity plays | `clip-library.ts`, `gait-choice.ts`, `own-drawings.ts` |
+| Which animation clip an activity plays | `clip-library.ts`, `gait-choice.ts`, `apps/web/src/things/own-drawings.ts` |
 | Pure solvers (numbers in, numbers out, no three.js) | `posture.ts`, `stair-gait.ts`, `frame-gait.ts` |
 | Things in hands | `held-entry.ts`, `held-projection.ts`, `held-hold.ts` |
 
