@@ -395,7 +395,7 @@ jobs:
           # 0.159: ops-tools starts the pinned release's chat-app connector as souls-mcp.service starts it.
           # #7364: web and decoder (creator-build's placeOps), v2-rust (origin's pair address) and v2-wasm (facts-history's
           # `history`) read the pinned client too.
-          GH_TOKEN: ${{ (contains(fromJSON('["pickup","playtest","playtest-nightly","client-cli","launcher","launcher-fast","ops-tools","web","decoder"]'), matrix.kind) || (matrix.kind == 'v2' && contains(fromJSON('["client","optimised","worldd-nightly","rust","wasm"]'), matrix.leg))) && (secrets.SOUL_READ_TOKEN || github.token) || '' }}
+          GH_TOKEN: ${{ (contains(fromJSON('["pickup","playtest","client-cli","launcher","launcher-fast","ops-tools","web","decoder"]'), matrix.kind) || (matrix.kind == 'v2' && contains(fromJSON('["client","optimised","worldd-nightly","rust","wasm"]'), matrix.leg))) && (secrets.SOUL_READ_TOKEN || github.token) || '' }}
         shell: bash
         run: |
           case "$CHECK_KIND" in
@@ -524,7 +524,7 @@ jobs:
               ;;
             playtest)
               # tools/playtest's unit tests (#6669), picked by tools/playtest changes (ci-scope.mjs) and the full runs; the
-              # slow ones are playtest-nightly's, and the files left out, with why, are in .github/scripts/playtest-tests.mjs.
+              # files left out, with why, are in .github/scripts/playtest-tests.mjs.
               # The story and shot tests make JPEGs with ImageMagick or ffmpeg (tools/playtest/lib/platform.mjs imageTool), and the
               # recordings' tests, tools/playtest's and the media tools' (playtest-tests.mjs MEDIA), skip without ffmpeg and ffprobe
               # (#7684); the hosted image has none of them. One install for both, and the downloads apart from it with a limit of
@@ -537,13 +537,8 @@ jobs:
               ffmpeg -version | head -1 && ffprobe -version | head -1
               # Playwright's Chromium for the proof tools' tests that read a real page (playtest-tests.mjs BROWSER, #6497).
               pnpm --filter @souls/web exec playwright install --only-shell chromium
-              mapfile -t files < <(node .github/scripts/playtest-tests.mjs ci)
+              mapfile -t files < <(node .github/scripts/playtest-tests.mjs)
               BRAIN_MODE=fake node --test --test-concurrency=2 "${files[@]}"
-              ;;
-            playtest-nightly)
-              mapfile -t files < <(node .github/scripts/playtest-tests.mjs nightly | grep .)
-              if [ ${#files[@]} -eq 0 ]; then echo "no slow playtest tests"; exit 0; fi
-              BRAIN_MODE=fake node --test --test-concurrency=1 "${files[@]}"
               ;;
             v2)
               # Engine v2 (K15, #2637): not a gate step; picked by ci-scope.mjs from its own paths

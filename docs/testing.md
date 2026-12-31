@@ -298,8 +298,8 @@ Since 0.132 (task F1), **every push to a ready (non-draft) pull request runs `ci
   it. The push to main that lands it runs its paths' light set; that, the daily full run and the remote gate are the net
   after merging.
 - **`tools/playtest`'s own unit tests** run in the light `playtest` leg when a file under `tools/playtest`, a kind
-  (`content/kinds`) or an activity's short file (`content/activities`) changes, and in the daily full run; the few over a minute each run in `playtest-nightly`, daily only. Every `*.test.mjs` there is
-  in one of the two, or listed in `LEFT_OUT` in `.github/scripts/playtest-tests.mjs` with why (#6669).
+  (`content/kinds`) or an activity's short file (`content/activities`) changes, and in the daily full run. Every `*.test.mjs` there is in it,
+  or listed in `LEFT_OUT` in `.github/scripts/playtest-tests.mjs` with why (#6669).
 - **`proof-ok` and `fragment` never block.** Both report success on every PR and merge group: no proof tier, journal
   entry, maintainer sign-off or changelog fragment is required. `fragment` logs a warning for a malformed fragment.
 - **`contract` names the contracts a PR changes** (`.github/workflows/contracts.yml`, `tools/contracts/check.mjs`): one line

@@ -170,12 +170,10 @@ export const JOBS = [
   { name: 'template-clear', kind: 'template-clear', light: true, assets: false, steps: [], pathsOnly: true, paths: /^(worlds\/templates\/(?:[^/]+|[^/]+\/facts)\.json$|content\/(known-kinds\.json$|kinds\/|worlds\/[^/]+\/map\.json$)|packages\/(world-compiler|generators)\/src\/|v2\/tools\/import-eden\/export\/|tools\/template-clear\/)/ },
   // tools/playtest's own unit tests (#6669; .github/scripts/playtest-tests.mjs): `pathsOnly`, so only a change under
   // tools/playtest (or the list itself), to a kind or an activity's short file, which its tests read (#9454 left
-  // meal.test.mjs red on main), and the daily full run add it. The slow ones run in playtest-nightly below. It
+  // meal.test.mjs red on main), and the daily full run add it. It
   // also runs the media tools' tests (MEDIA), which need its ffmpeg or models, so a change to their folders adds it (#7684),
   // and the proof tools' page-reading tests (BROWSER), which need the Chromium it installs (#6497).
   { name: 'playtest', kind: 'playtest', light: true, assets: true, steps: [], pathsOnly: true, paths: /^(tools\/playtest\/|content\/(kinds|activities)\/|tools\/(camera-reel|cdn|launch-video|mars-fidelity|mesh-floors|recording-meta|stream)\/|tools\/proof\/clip-(meta|privacy)|worlds\/core-assets\/[^/]*\.json$|\.github\/scripts\/playtest-tests\.mjs$|v2\/client\/release\.json$)/ },
-  // The playtest tests over a minute each (NIGHTLY in playtest-tests.mjs): only the daily and manual full runs.
-  { name: 'playtest-nightly', kind: 'playtest-nightly', light: true, assets: true, steps: [], fullOnly: true },
   // tools/floaters (#8771): its own npm package, outside the pnpm workspace, so no other job installs its lock file.
   // `pathsOnly`: only a change in the folder and the full runs.
   { name: 'floaters', kind: 'floaters', light: true, assets: false, steps: [], pathsOnly: true, paths: /^tools\/floaters\// },

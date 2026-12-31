@@ -59,7 +59,7 @@ export function unrun(root, tracked) {
     ...readdirSync(join(root, 'packages')).flatMap(p => named(script(`packages/${p}`, 'test'), [`packages/${p}`])),
     'v2/web/src/**/*.test.{ts,mjs}', // ci.sh web_tests
   ].map(glob);
-  const listed = new Set([...webTestFiles(root), ...legTestFiles('launcher', root), ...playtestSet('ci', root), ...playtestSet('nightly', root), ...toolTests(tracked), ...rendererTests(tracked), ...SLOW, ...Object.keys(BY_HAND)]);
+  const listed = new Set([...webTestFiles(root), ...legTestFiles('launcher', root), ...playtestSet(root), ...toolTests(tracked), ...rendererTests(tracked), ...SLOW, ...Object.keys(BY_HAND)]);
   return tracked.filter(f => TEST.test(f) && !listed.has(f) && !globs.some(g => g.test(f)));
 }
 
