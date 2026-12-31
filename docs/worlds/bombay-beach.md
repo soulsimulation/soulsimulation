@@ -35,7 +35,7 @@ ring.
 
 By car the way to town is 3 km: North Road, Highway 111 south-west, and in by Avenue A. It is level, 8 m wide and more, and
 crosses neither the railway nor the wash; the foot track to the camp's halt crosses the highway near (−540, −565).
-`CAR_WAY` in the layout holds its middle line, and `tools/template-clear/car-way.test.mjs` sweeps a car along it.
+`CAR_WAY` in the layout holds its middle line, and `tools/check/template-clear/car-way.test.mjs` sweeps a car along it.
 
 ## How it is made
 

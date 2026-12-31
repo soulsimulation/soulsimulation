@@ -103,7 +103,7 @@ test('the pond opens at its jetty, at the landing of its punt and at the way to 
   const kerb = named.get('park-pond-stone-kerb'), jetty = named.get('land-park-pond-jetty').shape.path;
   // Where the engine moors the pond's punt, from the row that asks it (every_punt_lies_at_its_landing): an opening can
   // itself move the punt, so after a change of the kerb that row is to be run too.
-  const row = readFileSync(new URL('../../v2/crates/worldd/tests/eden.rs', import.meta.url), 'utf8').match(/"the park pond", \[(-?[\d.]+), (-?[\d.]+)\]/);
+  const row = readFileSync(new URL('../../../v2/crates/worldd/tests/eden.rs', import.meta.url), 'utf8').match(/"the park pond", \[(-?[\d.]+), (-?[\d.]+)\]/);
   const punt = [Number(row[1]) * 1000, Number(row[2]) * 1000], far = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
   const openings = kerb.openings.map(o => o.at);
   assert.equal(openings.length, 3);

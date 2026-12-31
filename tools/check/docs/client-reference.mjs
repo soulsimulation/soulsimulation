@@ -9,15 +9,15 @@
 // read with `git show v<version>:<path>`, so the checkout's own branch and changes do not matter. The released file
 // itself is no source: it carries the bundled client, not the help pages.
 //
-//   node tools/docs/client-reference.mjs --soul <soul checkout>            rewrites docs/site/client/ for the pin
-//   node tools/docs/client-reference.mjs --soul <soul checkout> --check    exit 1 when a committed page differs
+//   node tools/check/docs/client-reference.mjs --soul <soul checkout>            rewrites docs/site/client/ for the pin
+//   node tools/check/docs/client-reference.mjs --soul <soul checkout> --check    exit 1 when a committed page differs
 //
 // `--soul` defaults to $SOUL_CHECKOUT, then .local/soul. client-reference.test.mjs checks, with no checkout, that the
 // committed pages are this generator's output and name the pinned version.
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
-import { isMain } from '../lib/is-main.mjs';
+import { isMain } from '../../lib/is-main.mjs';
 import { ROOT, SITE } from './lint.mjs';
 
 export const OUT = join(SITE, 'client');
@@ -119,7 +119,7 @@ const committed = () => new Map(existsSync(OUT) ? readdirSync(OUT).filter((f) =>
 if (isMain(import.meta.url)) {
   const arg = (name) => { const i = process.argv.indexOf(name); return i > 0 ? process.argv[i + 1] : undefined; };
   const dir = resolve(arg('--soul') ?? process.env.SOUL_CHECKOUT ?? join(ROOT, '.local/soul'));
-  if (!existsSync(dir)) { console.error(`usage: node tools/docs/client-reference.mjs --soul <soul checkout> [--check] (no ${dir})`); process.exit(2); }
+  if (!existsSync(dir)) { console.error(`usage: node tools/check/docs/client-reference.mjs --soul <soul checkout> [--check] (no ${dir})`); process.exit(2); }
   const want = renderAll(fromCheckout(dir, pinVersion())), have = committed();
   if (process.argv.includes('--check')) {
     const differ = [...new Set([...want.keys(), ...have.keys()])].filter((f) => want.get(f) !== have.get(f));

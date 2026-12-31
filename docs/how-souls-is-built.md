@@ -70,7 +70,7 @@ pnpm entry                           # every thing in content/kinds: valid or no
 pnpm typecheck
 node --import=./tools/test-harness/web-loader.mjs --test apps/web/src/v2-engine/bridge.test.ts   # one test file of the page
 node --test tools/entry/check.test.mjs                                                           # one test file of a tool
-node tools/docs/lint.mjs             # the pages of docs/site
+node tools/check/docs/lint.mjs             # the pages of docs/site
 ```
 
 **The engine.** It also needs Rust through [rustup](https://rustup.rs), which reads the version from

@@ -40,7 +40,7 @@ import { createWriteStream, mkdirSync, readFileSync, renameSync, writeFileSync }
 import { createRequire } from 'node:module';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { setEffects, setMusic } from '../../browser/world-controls.mjs';
+import { setEffects, setMusic } from '../../lib/browser/world-controls.mjs';
 import { worldArrived } from '../../playtest/lib/arrival.mjs';
 import { isMain } from '../../lib/is-main.mjs';
 import { sidecar as describe } from '../recording-meta/meta.mjs';

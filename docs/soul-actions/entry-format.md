@@ -111,7 +111,7 @@ none stated, the tops of its walk boxes are used. Tops change nothing else: not 
 the thing already. There are 1 to 16 of them, each within the thing's `bounds_mm` but for 50 mm; a new definition is asked
 for both, a kind a world already holds is not. A thing that has walk boxes of its own is still set down on the box where
 one covers the top and reaches higher, since no thing's box may stand in another's; and a tilted thing has no stated top.
-`node tools/set-down/tops.mjs` measures them from the drawn mesh.
+`node tools/check/set-down/tops.mjs` measures them from the drawn mesh.
 
 **What is walked along its line** (section 7's `deck`, [#11070](https://github.com/soulsimulation/soulsimulation/issues/11070)).
 A thing may be laid along a line (`place --path`): a bridge, a pier, a raised path. With `deck` the world gives it one floor
