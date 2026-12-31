@@ -90,7 +90,6 @@ paths:
   #   - { prefix: "v2/crates/sim/", tier: T3 }
   #   - { prefix: "v2/crates/replica/", tier: T3 }
   #   - { prefix: "v2/crates/skills/", tier: T3 }
-  #   - { prefix: "v2/web/", tier: T2 }
   - { prefix: "v2/", tier: T1 }
   - { glob: "package.json", tier: T1 }
   - { glob: "pnpm-lock.yaml", tier: T1 }

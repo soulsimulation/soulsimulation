@@ -447,7 +447,7 @@ the client pick-up check. Other client and page inputs can also select `v2-rust`
 or `v2-wasm` for the pinned client compatibility source. The Rust legs have no path selection for `v2/docs`.
 A change only under `v2/` runs v2 legs
 alone, has release-gate scope `none` (no walk, bundle, conformance or remote gate) and is T1, its docs included. The
-strict tiers for the core (`v2/crates/sim`, `replica`, `skills` T3; `v2/web` T2) are written in
+strict tiers for the core (`v2/crates/sim`, `replica`, `skills` T3) are written in
 `docs/process/PROOF-POLICY.yml` and switched on at the cut-over by X8 (#2839). The publication check and the secret
 scanner always apply. Later tasks add their steps to a leg in `v2/tools/ci.sh`, not new jobs.
 
