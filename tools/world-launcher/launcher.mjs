@@ -36,7 +36,8 @@
 //                                world, backups, arrivals, new errors, alerts, for loopback or a site owner's Clerk session
 //   POST /__sim/client-errors    a page's error beacon (apps/web/src/client-errors.ts); GET: the operator's summary (direct
 //                                loopback only; op.mjs client-errors): top errors by count, world, browser, first/last seen, build
-//   POST /__sim/op/create-world, /__sim/op/register-fork, /__sim/op/remove-fork  410 world.old-engine: they made old-engine worlds (#6403)
+//   POST /__sim/op/create-world|register-fork|remove-fork, /__sim/op/soul-…, /__sim/op/god-…  410 world.old-engine: they made
+//                                old-engine worlds (#6403) or reached Souls in one
 //   POST /__sim/op/set-claimable operator only: {slug, claimable} → a world with no god that nobody may claim (false)
 //   POST /__sim/op/set-unlisted  operator only: {slug, unlisted} → left out of worlds.json (the public list), still served
 //   POST /__sim/op/set-heap      operator only: {slug, worldHeapMb: MB|null} → recorded; no world runs here to use it
@@ -54,8 +55,7 @@
 //   POST|DELETE /__sim/worlds/<slug>/thumbnail  the world's owner (signed in, or their own agent's god token) or a signed-in site owner: a 16:9 JPEG as
 //                                the body (thumbnail.mjs), or DELETE to fall back to the template's default
 //   GET  /__sim/thumbs/<slug>/<sha>.jpg, /__sim/thumbs/_template/<sha>.jpg  the world list's pictures, immutable (#887)
-//   POST /__sim/op/soul-pending|soul-approve|soul-message|soul-inbox|soul-delete, /__sim/op/god-pending|god-approve  operator only:
-//                                TEST Souls on old worlds flagged test (/__sim/op/set-test, op-souls.mjs): 503, none runs
+//   POST /__sim/op/set-test      operator only: {slug, test}: a scratch world the usage report leaves out (worldops.mjs)
 //   POST /__sim/worlds/<slug>/archive  the world's owner (signed in, or their own agent's god token): {confirm: <slug>, reason?}
 //   co-builders and handoff (handoff.mjs), under /__sim/worlds/<slug>/ (co-builders OFF unless --cobuilders or
 //   SIM_COBUILDERS=1; one god per world, Gene 2026-10-16): owner: GET cobuilders, POST cobuilders/invite {to?},
@@ -143,11 +143,10 @@ import { defaultSiteLog, newEngineClock, soulPathId, withInlineConfig, withWorld
 import { soulNames } from './soul-names.mjs';
 import { addresses, partsOf, slugOf, thingsJson, thingsLines, worldThings } from './things.mjs';
 import { addressKey, forwardedAddress } from './address-key.mjs';
-import { archiveWorld, archivedSlugs, audit, listArchive, readAudit, restoreWorld, tokenLabel } from './worldops.mjs';
+import { archiveWorld, archivedSlugs, audit, listArchive, readAudit, restoreWorld, tokenLabel, opSetTest } from './worldops.mjs';
 import { isUnlisted, publicWorlds } from './listing.mjs';
 import { NOINDEX, SITE_REDIRECTS, faviconAsset, robotsTxt, securityTxt, sitemapXml } from './crawl.mjs';
 import { siteLlmsTxt, worldLlmsTxt } from './mcp-card.mjs';
-import { opSoul, opSetTest } from './op-souls.mjs';
 import { accountSouls, directorySouls, soulPhoto } from './my-souls.mjs';
 import { THUMB, THUMB_CACHE, THUMB_PATH, adminVetoes, clearThumbnail, intakeThumbnail, pruneThumbnails, rateRefusal, templateThumbs, thumbnailFile, thumbnailOf, thumbnailRate, writeThumbnail } from './thumbnail.mjs';
 /** #2515 (E3): what the CDN may keep of a public answer that is the same for every caller without a token: 5 s, then served stale for 30 s while it asks again. docs/operations/cdn.md */
@@ -1297,19 +1296,19 @@ export async function openLauncher(cfg = {}) {
         if (out[0] === 201) worldsCreated++;
         json(res, out[0], out[1], out[1].retry_after ? { 'retry-after': String(out[1].retry_after) } : {}); return;
       }
-      // #6403: forks of the old worlds are removed, and so is the operator's create, which made an old-engine world; their
-      // routes stay only to say so
-      const goneOp = path.match(/^\/__sim\/op\/(create-world|register-fork|remove-fork)$/)?.[1];
+      // #6403: forks of the old worlds are removed, and so are the operator's create, which made an old-engine world, and the
+      // commands that reached a test Soul or a god's pairing in one; their routes stay only to say so
+      const goneOp = path.match(/^\/__sim\/op\/(create-world|register-fork|remove-fork|soul-(?:pending|approve|message|inbox|delete)|god-(?:pending|approve))$/)?.[1];
       if (goneOp && req.method === 'POST') {
         if (!direct(req)) { json(res, 403, { ok: false, code: 'local-only', message: 'operator commands are accepted only from this machine' }); return; }
-        json(res, 410, { ok: false, code: 'world.old-engine', message: goneOp === 'create-world' ? 'This command made worlds for the old engine, which is gone; New world on the site makes one on the new engine. Nothing was made.' : 'Forks of the old worlds are removed; nothing was registered or removed.' }); return;
+        json(res, 410, { ok: false, code: 'world.old-engine', message: goneOp === 'create-world' ? 'This command made worlds for the old engine, which is gone; New world on the site makes one on the new engine. Nothing was made.' : /-fork$/.test(goneOp) ? 'Forks of the old worlds are removed; nothing was registered or removed.' : 'This command reached a world of the old engine, which is gone. Nothing was done.' }); return;
       }
-      const siteOp = path.match(/^\/__sim\/op\/(set-claimable|set-unlisted|set-heap|set-read-workers|set-limits|set-site|resume-world|archive-world|restore-world|list-archive|audit)$/)?.[1];
+      const siteOp = path.match(/^\/__sim\/op\/(set-claimable|set-unlisted|set-heap|set-read-workers|set-limits|set-site|set-test|resume-world|archive-world|restore-world|list-archive|audit)$/)?.[1];
       if (siteOp && req.method === 'POST') {
         if (!direct(req)) { json(res, 403, { ok: false, code: 'local-only', message: 'operator commands are accepted only from this machine' }); return; }
         const chunks = []; for await (const c of req) chunks.push(c);
         let body; try { body = JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}'); } catch { json(res, 400, { ok: false, code: 'bad-json' }); return; }
-        const out = await ({ 'set-claimable': opSetClaimable, 'set-unlisted': opSetUnlisted,
+        const out = await ({ 'set-claimable': opSetClaimable, 'set-unlisted': opSetUnlisted, 'set-test': (b) => opSetTest({ body: b, registry, dataDir, log }),
           // lane L1: one world's Soul API ceilings (flood.mjs SOUL_CEILINGS names; positive numbers; null drops one), at once
           'set-limits': (b) => { const w = registry.get(typeof b?.slug === 'string' ? b.slug : ''); if (!w) return [404, { ok: false, code: 'not-found', message: 'no world by that slug' }]; const ch = b?.limits; const names = Object.keys(ceilings.limits(w.slug)); if (!ch || typeof ch !== 'object' || Object.entries(ch).some(([k, v]) => !names.includes(k) || (v !== null && !(Number.isFinite(v) && v > 0)))) return [400, { ok: false, code: 'bad-limits', message: `limits: {${names.join(', ')}}: positive numbers, or null for the default` }]; const next = { ...(w.limits ?? {}) }; for (const [k, v] of Object.entries(ch)) if (v === null) delete next[k]; else next[k] = v; registry.update(w.slug, { limits: Object.keys(next).length ? next : undefined }); log(`limits ${w.slug} ${JSON.stringify(next)} (operator)`); return [200, { ok: true, slug: w.slug, limits: ceilings.limits(w.slug) }]; },
           // lane L1: one world's heap cap (MB, 256-8192; null = the launcher's default); applies from its next boot
@@ -1323,17 +1322,6 @@ export async function openLauncher(cfg = {}) {
           // #2540: the site switches (uploads, creation: true on, false paused), at once, kept in worlds.json, audited
           'set-site': (b) => { const ch = Object.fromEntries(['uploads', 'creation'].filter((k) => b?.[k] !== undefined).map((k) => [k, b[k]])); if (!Object.keys(ch).length || Object.values(ch).some((v) => typeof v !== 'boolean')) return [400, { ok: false, code: 'bad-site', message: 'uploads, creation: true (on) or false (off)' }]; const before = registry.site(), site = registry.setSite(ch); audit(dataDir, { op: 'set-site', by: 'operator', before, site }); log(`site ${JSON.stringify(site)} (operator)`); return [200, { ok: true, site }]; },
           'audit': (b) => [200, { ok: true, audit: readAudit(dataDir, typeof b?.slug === 'string' ? b.slug : undefined) }] })[siteOp](body); json(res, out[0], out[1]); return;
-      }
-      // lane OPS2: the operator's TEST-Soul commands and the test-world flag (op-souls.mjs), direct loopback only
-      const soulOp = path.match(/^\/__sim\/op\/(?:soul-(pending|approve|message|inbox|delete)|(set-test)|(god-pending|god-approve))$/);
-      if (soulOp && req.method === 'POST') {
-        if (!direct(req)) { json(res, 403, { ok: false, code: 'local-only', message: 'operator commands are accepted only from this machine' }); return; }
-        const chunks = []; let n = 0;
-        for await (const c of req) { n += c.length; if (n > 16_384) { json(res, 413, { ok: false, code: 'too-large' }); return; } chunks.push(c); }
-        let body; try { body = JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}'); } catch { json(res, 400, { ok: false, code: 'bad-json' }); return; }
-        const out = soulOp[2] ? opSetTest({ body, registry, dataDir, log }) : await opSoul({ verb: soulOp[1] ?? soulOp[3], body, registry, dataDir, log,
-          ensure: (w) => Promise.reject(new Error(`world ${w.slug} would run on the old engine, which this launcher does not start`)) });
-        json(res, out[0], out[1]); return;
       }
       const own = path.match(/^\/__sim\/worlds\/([a-z][a-z0-9-]{0,31})\/(archive|unlisted|offer|offer\/accept|offers\/cancel|transfer|cobuilders|cobuilders\/(?:invite|remove)|cobuild\/pair\/(?:start|poll|approve))$/);
       if (own && (req.method === 'POST' || req.method === 'GET')) {

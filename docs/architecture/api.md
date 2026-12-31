@@ -85,8 +85,9 @@ world-authority map (`503 world-authority-required`) or one that does not name t
 
 **Operator commands.** `node tools/world-launcher/op.mjs <command>` posts to `<B>/__sim/op/<command>`, accepted only
 from loopback on the launcher's machine: `set-claimable` (`--claimable false`: a godless world's card invites no
-claim), `set-unlisted`, `archive-world`, `list-archive`, `restore-world`, `audit`, plus test-Soul helpers.
-`create-world`, `register-fork` and `remove-fork` made worlds for the old engine and answer 410 `world.old-engine`.
+claim), `set-unlisted`, `archive-world`, `list-archive`, `restore-world`, `audit`, `set-test`. The routes that made or
+reached a world of the old engine (`create-world`, `register-fork`, `soul-approve` and the like) answer 410
+`world.old-engine`.
 Archiving never deletes; the slug stays reserved, and a restore brings the world back at the same address with the same
 owner.
 

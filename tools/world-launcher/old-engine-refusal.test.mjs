@@ -1,7 +1,7 @@
 // node --test tools/world-launcher/old-engine-refusal.test.mjs
 // #6380, #6563: the launcher runs no world. A registry world no route sends to the new engine has its page and the web
 // build's files, and answers 503 world.old-engine for everything else.
-// #6403: the operator routes that made old-engine worlds (create-world, register-fork, remove-fork) answer 410
+// #6403: the operator routes that made old-engine worlds, or reached a Soul or a god's pairing in one, answer 410
 // world.old-engine; a New world with the directory unbound answers 503 world.old-engine. None of them makes anything.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -51,10 +51,11 @@ test('its page and the web build\'s files are served without it, to a crawler to
   } finally { await done(); }
 });
 
-test('#6403: create-world, register-fork and remove-fork answer 410 world.old-engine and change nothing', async () => {
+test('#6403: the operator commands that made or reached a world of the old engine answer 410 world.old-engine and change nothing', async () => {
   const { L, ask, data, done } = await openWith([FORK]);
   try {
-    for (const [op, body] of [['create-world', { name: 'X', template: 'empty', owner: 'dev:gene' }], ['register-fork', { slug: 'eden', descriptor: '/nonexistent/eden.json' }], ['remove-fork', { slug: 'mars' }]]) {
+    for (const [op, body] of [['create-world', { name: 'X', template: 'empty', owner: 'dev:gene' }], ['register-fork', { slug: 'eden', descriptor: '/nonexistent/eden.json' }], ['remove-fork', { slug: 'mars' }],
+      ['soul-pending', { slug: 'mars' }], ['soul-approve', { slug: 'mars', approvalId: 'ap_1', name: 'TestOne' }], ['god-approve', { slug: 'mars', code: 'ABCD-EFGH' }]]) {
       const r = await ask(`/__sim/op/${op}`, post(body));
       assert.equal(r.status, 410, op);
       assert.equal((await r.json()).code, 'world.old-engine', op);

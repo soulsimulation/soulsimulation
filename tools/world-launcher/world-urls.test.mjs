@@ -7,8 +7,7 @@ import { migrateRegistry, reslugRegistry } from './reslug.mjs';
 import { canonicalRequest } from './world-urls.mjs';
 import { asker, movedTo } from './ask-launcher.mjs';
 import { openLauncher } from './launcher.mjs';
-import { archiveWorld, restoreWorld } from './worldops.mjs';
-import { notTestWorld } from './op-souls.mjs';
+import { archiveWorld, opSetTest, restoreWorld } from './worldops.mjs';
 
 /** A world's snapshot key file (worldops.mjs): a restore removes it, so the world boots with a new key. */
 const SNAPSHOT_EPOCH_FILE = 'snapshot-epoch';
@@ -34,7 +33,7 @@ test('offline migration changes only registry URLs; stable identity, opaque file
     assert.equal(readFileSync(join(loaded.worldDir(to), 'god', 'token'), 'utf8'), 'synthetic opaque token');
     assert.equal(existsSync(join(data, 'worlds', to)), false);
     assert.equal(worldIdOf(w), from + '-1');
-    assert.equal(notTestWorld({ ...w, test: true }, data)[1], 'op.not-test-world');
+    assert.equal(opSetTest({ body: { slug: to, test: true }, registry: loaded, dataDir: data })[1].code, 'op.not-test-world');
   }
   assert.equal(readFileSync(join(data, 'accounts.sqlite'), 'utf8'), 'synthetic opaque account registry');
   assert.equal(readFileSync(join(data, 'worlds.before-reslug.json'), 'utf8'), original);

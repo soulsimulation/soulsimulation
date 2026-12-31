@@ -125,3 +125,17 @@ export function setWorldOwner(file, worldId, owner) {
     db.prepare('UPDATE world_meta_v1 SET body=? WHERE world_id=?').run(JSON.stringify({ ...JSON.parse(r.body), owner }), worldId);
   } finally { db.close(); }
 }
+
+/** Product worlds: never test worlds, whatever a flag or list says. */
+export const NEVER_TEST_SLUGS = ['eden-2026', 'mars-college-2026', 'mars-college-2027', 'mars-2027', 'godmode-lab', 'my-mars-college-2026-3', 'little-martians-arium', 'eden', 'mars', 'littlemartians'];
+/** op set-test: flag (or unflag) a scratch world as a test world: the usage report leaves its accounts out (usage.mjs). */
+export function opSetTest({ body, registry, dataDir, log = () => {} }) {
+  const w = registry.get(typeof body?.slug === 'string' ? body.slug : '');
+  if (!w) return [404, { ok: false, code: 'not-found', message: 'no world by that slug' }];
+  if (typeof body?.test !== 'boolean') return [400, { ok: false, code: 'invalid', message: 'test: true or false' }];
+  if (body.test && (w.fork || NEVER_TEST_SLUGS.includes(w.slug) || NEVER_TEST_SLUGS.includes(w.worldKey))) return [403, { ok: false, code: 'op.not-test-world', message: `${w.slug} is a product world, never a test world` }];
+  registry.update(w.slug, { test: body.test });
+  audit(dataDir, { op: 'set-test', slug: w.slug, by: 'operator', test: body.test });
+  log(`${w.slug} is ${body.test ? 'a test world' : 'no longer a test world'} (operator)`);
+  return [200, { ok: true, slug: w.slug, test: body.test }];
+}
