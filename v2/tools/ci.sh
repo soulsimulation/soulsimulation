@@ -531,7 +531,7 @@ step ops-watch node --test tools/ops/watch/watch.test.mjs tools/ops/watch/beat.t
 # The log's sync table on this runner's disk (K4, #2668): one append and one sync per tick, 1,000 ticks, two repeats.
 step log-sync cargo run -p log-crash --locked --quiet -- sync target/log-sync 1000 2
 # The driver's loads (I10, #2693): the shared shapes imported, the stretch merged, every kind given a verb.
-step driver-loads node --test tools/driver/loads.test.mjs
+step driver-loads node --test tools/measure/driver/loads.test.mjs
 # Away at scale's bench (#5888): its owner-message schedules, arms, the stub's reading of the turn prompt, its table.
 step away-scale node --test tools/bench/away-scale/away-scale.test.mjs
 # Fifty Soul clients' bench (#8108): the scripted mind's day is the same for the same seed, and its report counts right.
@@ -777,7 +777,7 @@ step driver-served bash -c 'set -euo pipefail
   for _ in $(seq 300); do grep -q "listening " "$d/worldd.log" && break; sleep 0.1; done
   "$t"/gatewayd --listen 127.0.0.1:0 --world "$d/w.sock" --tokens "$d/w/tokens" --build 1220 >"$d/g.out" 2>"$d/g.log" &
   for _ in $(seq 100); do grep -q "^listening " "$d/g.out" && break; sleep 0.1; done
-  node tools/driver/loads.mjs ladder-10-uneven --seconds 60 --out "$d/schedule.txt"
+  node tools/measure/driver/loads.mjs ladder-10-uneven --seconds 60 --out "$d/schedule.txt"
   "$t"/driver --schedule "$d/schedule.txt" --dir "$d/run" --tokens "$d/w/souls.tokens" --speech \
     --remote "ws://$(sed -n "s/^listening //p" "$d/g.out")"
   node -e "const r = JSON.parse(require(\"fs\").readFileSync(process.argv[1], \"utf8\")), m = r.perMinute;

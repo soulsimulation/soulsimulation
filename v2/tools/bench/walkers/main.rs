@@ -44,7 +44,7 @@
 //!   from its birth tick. Posted: every join born or not, the longest wait, and the clock time per birth.
 //!
 //! Out: a summary line per measure on stdout; with `out-dir`, `ticks.csv` (one row per tick, µs by phase) and
-//! `run.trace` (V14's throwaway `birdseye/0` trace, for `v2/tools/birdseye/view.html`). Generated, never committed.
+//! `run.trace` (V14's throwaway `birdseye/0` trace, for `v2/tools/measure/birdseye/view.html`). Generated, never committed.
 
 // A bench: it times its own ticks (K7's wall-clock rule binds the engine, not its benches).
 #![allow(clippy::disallowed_methods)]

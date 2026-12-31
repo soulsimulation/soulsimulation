@@ -29,12 +29,12 @@ if [ -n "${BEFORE:-}" ]; then
   cp "$CARGO_TARGET_DIR/release/worldd" "$CARGO_TARGET_DIR/release/gatewayd" "$CARGO_TARGET_DIR/release/driver" "$K/bin/"
   cp "$J/facts.json" "$K/facts.json" || exit 3
   echo "before $BEFORE"; sha256sum "$K/bin/"*
-  node tools/soak/log-stall/run.mjs "$K" "$K/bin" "$K/facts.json"
+  node tools/measure/soak/log-stall/run.mjs "$K" "$K/bin" "$K/facts.json"
   echo "before run exit $?"
-  node tools/soak/log-stall/read.mjs "$K"
+  node tools/measure/soak/log-stall/read.mjs "$K"
 fi
-node tools/soak/log-stall/run.mjs "$J" "$J/bin" "$J/facts.json"
+node tools/measure/soak/log-stall/run.mjs "$J" "$J/bin" "$J/facts.json"
 echo "run exit $?"
-node tools/soak/log-stall/read.mjs "$J"
+node tools/measure/soak/log-stall/read.mjs "$J"
 # COMPARE names an earlier run's label: its samples read the same way.
-[ -z "${COMPARE:-}" ] || node tools/soak/log-stall/read.mjs "$FARM_DATA/log-stall-$COMPARE"
+[ -z "${COMPARE:-}" ] || node tools/measure/soak/log-stall/read.mjs "$FARM_DATA/log-stall-$COMPARE"

@@ -1,6 +1,6 @@
 # Away on each operating system's own scheduler (#5891): a systemd user timer on Linux, a Task Scheduler task on Windows
 # and a launchd agent on macOS, each on a disposable hosted runner, never a person's machine. Each job runs
-# v2/tools/away-native/native.mjs: `away on` installs the real job, an owner message is served by a turn the job starts,
+# v2/tools/measure/away-native/native.mjs: `away on` installs the real job, an owner message is served by a turn the job starts,
 # an idle stretch starts no turn, and `away off` removes the job. The Soul's daemon is a stand-in and the harness calls
 # no model. Restart and logout survival on macOS needs a real Mac, so it is not here.
 #   gh workflow run away-native.yml --ref main -f idle_minutes=60
@@ -14,7 +14,7 @@ on:
         default: '60'
   pull_request:
     paths:
-      - v2/tools/away-native/**
+      - v2/tools/measure/away-native/**
       - .github/workflows/away-native.yml
 permissions:
   contents: read
@@ -49,7 +49,7 @@ jobs:
         env:
           # the pinned client release (v2/client/release.json; #7364), fetched by gh
           GH_TOKEN: ${{ secrets.SOUL_READ_TOKEN || github.token }}
-        run: node v2/tools/away-native/native.mjs --idle-minutes "$IDLE_MINUTES" --out "$RUNNER_TEMP/away-native-${{ runner.os }}.json"
+        run: node v2/tools/measure/away-native/native.mjs --idle-minutes "$IDLE_MINUTES" --out "$RUNNER_TEMP/away-native-${{ runner.os }}.json"
       - name: Publication check
         if: always()
         shell: bash

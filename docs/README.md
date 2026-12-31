@@ -134,13 +134,13 @@ client's skill and help; the playtest personas and rubric) are product content, 
 | `v2/crates/testworld` | Makes the small test world from a seed |
 | `v2/tools/walk-gate`, `standing-sweep` | Whether bodies can walk to, use and leave what a world's facts give |
 | `v2/tools/bench`, `driver`, `readers`, `soak` | Benches, scripted agents, scripted viewers, a day's soak |
-| `v2/tools/battery` | The frozen requests and rubric for judging Souls |
+| `v2/tools/measure/battery` | The frozen requests and rubric for judging Souls |
 | `v2/crates/archive`, `facts`, `replay-compare`, `corpus` | A world's log: packing and restoring it, reading it into fact sheets, comparing replays, a committed sample |
-| `v2/tools/log-crash`, `stall-test`, `form-stop`, `gates` | Tests of a killed process, a blocked tick, a form stopped at each step, Souls carrying together |
+| `v2/tools/measure/log-crash`, `stall-test`, `form-stop`, `gates` | Tests of a killed process, a blocked tick, a form stopped at each step, Souls carrying together |
 | `v2/tools/check/stream-check`, `wasm-load`, `hatch`, `encoding-vectors` | The stream, the replica and the code hatch in Node and a browser |
 | `v2/tools/check/scan-ids` | Checks that no account identity reaches a world's log or views |
-| `v2/tools/away-native` | Away on each system's own scheduler, end to end |
-| `v2/tools/birdseye`, `body-script` | A run seen from above; bodies driven from a script |
+| `v2/tools/measure/away-native` | Away on each system's own scheduler, end to end |
+| `v2/tools/measure/birdseye`, `body-script` | A run seen from above; bodies driven from a script |
 | `v2/tools/teardown` | Stops a test's programs, then removes their folder |
 
 ### `packages/`

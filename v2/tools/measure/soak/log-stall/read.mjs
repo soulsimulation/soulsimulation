@@ -3,7 +3,7 @@
 // (the oldest tick's age at its most) and at its peak, how long the backlog took to answer (oldest under 2 s again),
 // and the memory 60 and 120 s after that; per second of stall and per waiting tick (20 ticks a second). Reads only.
 //
-//   node v2/tools/soak/log-stall/read.mjs <run folder>
+//   node v2/tools/measure/soak/log-stall/read.mjs <run folder>
 import fs from 'node:fs';
 import path from 'node:path';
 

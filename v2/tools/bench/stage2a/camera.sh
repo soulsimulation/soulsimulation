@@ -31,7 +31,7 @@ grep '^ready' "$DIR/stack.log" || { echo "the stack did not start:"; tail -n 20 
 grep -v '^#' "$DIR/tokens.seeded" >> "$DIR/world/tokens"
 sleep 3
 STREAM=$(node -p 'JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")).stream' "$DIR/world/views/world.json")
-node "$V2/tools/driver/loads.mjs" "mix-$N-uneven-every4" --seconds "$SECS" --seed 1 --out "$DIR/schedule.txt"
+node "$V2/tools/measure/driver/loads.mjs" "mix-$N-uneven-every4" --seconds "$SECS" --seed 1 --out "$DIR/schedule.txt"
 "$B/driver" --schedule "$DIR/schedule.txt" --dir "$DIR/run" --tokens "$DIR/world/souls.tokens" \
   --remote "ws://127.0.0.1:$((PORT + 2))" --speech --stream "http://127.0.0.1:$((PORT + 3))/w/dev/${STREAM#/}" \
   > "$DIR/driver.out" 2>&1

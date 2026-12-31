@@ -38,7 +38,7 @@ cargo build --release --locked --quiet -p ops -p worldd -p gatewayd
 ulimit -n 8192
 mkdir -p "$ROOT"
 ROOT=$(cd "$ROOT" && pwd)
-node tools/driver/loads.mjs target --agents "$AGENTS" --seconds 60 --seed 1 --out "$ROOT/schedule.txt"
+node tools/measure/driver/loads.mjs target --agents "$AGENTS" --seconds 60 --seed 1 --out "$ROOT/schedule.txt"
 if [[ "${1:-}" != --systemd ]]; then
   exec target/release/o16-run --dir "$ROOT/run" --schedule "$ROOT/schedule.txt" --agents "$AGENTS"
 fi

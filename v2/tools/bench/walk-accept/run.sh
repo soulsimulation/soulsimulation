@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Send to first answer for acts that start a walk and acts that do not (W11, #4087), through a served world's real
-# gateway, with the load driver's remote mode (v2/tools/driver/README.md, #4066, #4071). One world per call:
+# gateway, with the load driver's remote mode (v2/tools/measure/driver/README.md, #4066, #4071). One world per call:
 # `worldd seed` on the given facts and entries, `worldd serve`, `gatewayd` on a loopback port of its own, then two
 # driver runs of 20 agents each, one act an agent, 2 s apart: `walk` (each Soul walks to a thing with a seat) and
 # `say` (no walk). Each run's report.json holds the first answers' p50 and p99 (of 20, the longest) per minute.
