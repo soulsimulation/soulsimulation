@@ -12,7 +12,7 @@ import { BODIES } from '../humanoid/look.ts';
 import { bodyShape, SITS_DOWN } from '../v2-engine/asleep-ground.ts';
 import { roomOf } from '../v2-engine/sleeper-room.ts';
 
-const root = process.env.HUMAN_RIG_DIR ?? fileURLToPath(new URL('../../../../mars/viewer/public/modular/environment/', import.meta.url));
+const root = process.env.HUMAN_RIG_DIR ?? fileURLToPath(new URL('../../public-assets/modular/environment/', import.meta.url));
 const loader = new GLTFLoader();
 loader.register(() => ({ name: 'asleep-test-material', loadMaterial: async () => new THREE.MeshStandardMaterial() }));
 const read = async (name: string) => { const b = await readFile(`${root}/${name}`); return loader.parseAsync(b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength), ''); };
@@ -107,7 +107,7 @@ test('asleep: on the ground, the feet flat before it, the head down over the kne
   }
 });
 
-const media = fileURLToPath(new URL('../../../../mars/viewer/public/modular/', import.meta.url)), kit = new HumanoidKit(new GLTFLoader(), 'humanoid/', async (url) => { const b = await readFile(url.startsWith('humanoid/') ? media + url : `${root}/${url.split('/').pop()}`); return b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength) as ArrayBuffer; });
+const media = fileURLToPath(new URL('../../public-assets/modular/', import.meta.url)), kit = new HumanoidKit(new GLTFLoader(), 'humanoid/', async (url) => { const b = await readFile(url.startsWith('humanoid/') ? media + url : `${root}/${url.split('/').pop()}`); return b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength) as ArrayBuffer; });
 // #11343: the room was one size for everybody, and a woman's shoes and a pack stood in the wall
 test('whatever its build and whatever it carries, it stays in the room that is kept for it', async () => {
   setHumanGround(() => 0);

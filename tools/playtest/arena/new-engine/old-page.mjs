@@ -50,7 +50,7 @@ import { publishCanonicalAppearance } from '../../../world-launcher/canonical-ap
 import { Registry, slugFor } from '../../../world-launcher/registry.mjs';
 
 export const FRONT_FILE = join(REPO_ROOT, 'v2/tools/ops/proxy/soul-game.caddy');
-export const MARS_WEB = join(REPO_ROOT, 'mars/viewer/dist/client');
+export const MARS_WEB = join(REPO_ROOT, 'apps/web/dist-assets');
 const LAUNCHER = join(REPO_ROOT, 'tools/world-launcher/launcher.mjs');
 const SWITCH = join(REPO_ROOT, 'tools/world-launcher/v2-switch.mjs');
 

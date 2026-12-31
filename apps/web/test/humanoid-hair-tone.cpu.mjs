@@ -8,7 +8,7 @@ const ROOT=new URL('../../../',import.meta.url).pathname,M=ROOT;
 const {GLTFLoader}=await import('three/addons/loaders/GLTFLoader.js');
 const {HumanoidKit}=await import('../src/humanoid/compose.ts');
 const L=await import('../src/humanoid/look.ts');
-const kit=new HumanoidKit(new GLTFLoader(),'/modular/humanoid/',async url=>{const b=readFileSync(M+'mars/viewer/public'+url);return b.buffer.slice(b.byteOffset,b.byteOffset+b.byteLength);});
+const kit=new HumanoidKit(new GLTFLoader(),'/modular/humanoid/',async url=>{const b=readFileSync(M+'apps/web/public-assets'+url);return b.buffer.slice(b.byteOffset,b.byteOffset+b.byteLength);});
 const ok=(name,v,detail='')=>{assert.ok(v,name+' '+detail);console.log('ok',name,detail);};
 const HAIR=[L.SLOTS.indexOf('hair'),L.SLOTS.indexOf('hairShade')],HAIR2=L.SLOTS.indexOf('hair2'),BEARD=L.SLOTS.indexOf('beard');
 const head=async look=>(await kit['geometries'](L.resolveLook(look)))[0];

@@ -131,7 +131,7 @@ test('a body in no thing costs nothing, and an old rise does not hide a later ri
   assert.deepEqual(rideOf({ seatIn: 'y', seatHeight: .4, seatMove: old }, [1, 0, 2], 9e6), { thing: 'y', at: [1, .4, 2], goes: 1 });
 });
 
-const rigs = process.env.HUMAN_RIG_DIR ?? fileURLToPath(new URL('../../../../mars/viewer/public/modular/environment/', import.meta.url));
+const rigs = process.env.HUMAN_RIG_DIR ?? fileURLToPath(new URL('../../public-assets/modular/environment/', import.meta.url));
 async function template(name: 'casual' | 'woman', height: number) {
   const read = async (file: string) => { const b = await readFile(rigs + '/' + file), l = new GLTFLoader(); l.register(() => ({ name: 'drawn-seat-material', loadMaterial: async () => new THREE.MeshStandardMaterial() })); return l.parseAsync(b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength), ''); };
   const wire = CHARACTER_WIRE[name], mesh = await read(wire.mesh); mesh.animations = (await read(wire.clips)).animations; mesh.scene.userData.humanoid = { look: { height } };

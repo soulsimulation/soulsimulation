@@ -16,7 +16,7 @@ import { feetTimes, seated, waysDown } from '../src/people/foot-points.ts';
 import { TICK_US } from '../src/v2-engine/takes.ts';
 
 const Q = 2 ** 30, T0 = 1_000_000_000_000, PART = 500_000, SIT = 2, THERE = 2.6, GOES = 3.2;
-const files = process.env.HUMANOID_DIR ? new URL(`file://${process.env.HUMANOID_DIR}/`) : new URL('../../../mars/viewer/public/modular/humanoid/', import.meta.url);
+const files = process.env.HUMANOID_DIR ? new URL(`file://${process.env.HUMANOID_DIR}/`) : new URL('../public-assets/modular/humanoid/', import.meta.url);
 const kit = new HumanoidKit(new GLTFLoader(), '/', async (url) => { const b = readFileSync(new URL(url.slice(1), files)); return b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength) as ArrayBuffer; });
 await seededLooksReady();
 const us = (t: number) => T0 + Math.round(t * 1e6), um = (p: readonly number[]) => p.map((v) => Math.round(v * 1e6)), ease = (u: number) => u * u * (3 - 2 * u);

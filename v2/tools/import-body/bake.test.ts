@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { test } from 'node:test';
-import * as THREE from '../../../mars/viewer/node_modules/three/build/three.module.js';
+import * as THREE from '../../../apps/web/node_modules/three/build/three.module.js';
 import type { BodyMotion } from '../../../packages/protocol/src/body-motion.ts';
 import { floaterPose } from '../../../apps/web/src/people/bodies/pose.ts';
 import { bakeCreature, geometry, merge } from './bake.ts';

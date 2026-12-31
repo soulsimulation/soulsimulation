@@ -15,7 +15,7 @@ import { TakePeople } from '../replay/take-replay.ts';
 import { HumanoidKit } from '../humanoid/compose.ts';
 
 const Q = 2 ** 30, T0 = 1_000_000_000_000, PART = 500_000, rot = [Q, 0, 0, 0] as const, FIRST = 3, EVERY = 0.7;
-const files = process.env.HUMANOID_DIR ? new URL(`file://${process.env.HUMANOID_DIR}/`) : new URL('../../../../mars/viewer/public/modular/humanoid/', import.meta.url);
+const files = process.env.HUMANOID_DIR ? new URL(`file://${process.env.HUMANOID_DIR}/`) : new URL('../../public-assets/modular/humanoid/', import.meta.url);
 const kit = new HumanoidKit(new GLTFLoader(), '/', async (url) => { const b = readFileSync(new URL(url.slice(1), files)); return b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength) as ArrayBuffer; });
 const phases = (move: string) => { let at = 0; return Object.values((JSON.parse(readFileSync(new URL(`../../../../content/moves/${move}.json`, import.meta.url), 'utf8')) as { phases: Record<string, number> }).phases).map((us) => at += us); };
 const thing = { format: 'souls-entry/1', kind: 'fixture:panel', owner: 'thing', points: { button: { role: 'grip', at_mm: [0, 1000, 0] } } };

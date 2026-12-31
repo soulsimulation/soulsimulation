@@ -9,7 +9,7 @@ import { HumanViews, keysReady, type SampledHuman } from '../src/people/humans.t
 import { NO_STEP, stepRound, type TurnSteps } from '../src/people/turn-steps.ts';
 import { HumanoidKit } from '../src/humanoid/compose.ts';
 
-const files = process.env.HUMANOID_DIR ? new URL(`file://${process.env.HUMANOID_DIR}/`) : new URL('../../../mars/viewer/public/modular/humanoid/', import.meta.url);
+const files = process.env.HUMANOID_DIR ? new URL(`file://${process.env.HUMANOID_DIR}/`) : new URL('../public-assets/modular/humanoid/', import.meta.url);
 const kit = new HumanoidKit(new GLTFLoader(), '/', async (url) => { const b = readFileSync(new URL(url.slice(1), files)); return b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength) as ArrayBuffer; });
 await keysReady();
 const RAD = Math.PI / 180, BEGINS = .3, masc = await kit.template({ frame: 'masc', height: 1.8 } as never);

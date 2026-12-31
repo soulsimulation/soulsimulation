@@ -16,7 +16,7 @@ import {bubbleLift} from './dialogue-speaking.ts';
 async function template(){
   const loader=new GLTFLoader();
   loader.register(()=>({name:'tag-anchor-test-material',loadMaterial:async()=>new THREE.MeshStandardMaterial()}));
-  const root=fileURLToPath(new URL('../../../mars/viewer/public/modular/environment/',import.meta.url));
+  const root=fileURLToPath(new URL('../public-assets/modular/environment/',import.meta.url));
   const read=async(name:string)=>{const b=await readFile(root+name);return loader.parseAsync(b.buffer.slice(b.byteOffset,b.byteOffset+b.byteLength),'');};
   const mesh=await read('animated-casual.mesh.glb'),clips=await read('clips-ual.glb');mesh.animations=clips.animations;
   return templateFromGltf('casual',mesh);

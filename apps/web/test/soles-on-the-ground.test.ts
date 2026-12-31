@@ -10,7 +10,7 @@ import { HumanViews, keysReady, type SampledHuman } from '../src/people/humans.t
 import { HumanoidKit } from '../src/humanoid/compose.ts';
 import { HUMANOID_PARAMS } from '../src/humanoid/look.ts';
 
-const files = process.env.HUMANOID_DIR ? new URL(`file://${process.env.HUMANOID_DIR}/`) : new URL('../../../mars/viewer/public/modular/humanoid/', import.meta.url);
+const files = process.env.HUMANOID_DIR ? new URL(`file://${process.env.HUMANOID_DIR}/`) : new URL('../public-assets/modular/humanoid/', import.meta.url);
 const kit = new HumanoidKit(new GLTFLoader(), '/', async (url) => { const b = readFileSync(new URL(url.slice(1), files)); return b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength) as ArrayBuffer; });
 await keysReady();
 const FRAMES = ['masc', 'fem'], NEAR = .01, HEIGHTS = [1.5, 1.75, 2];

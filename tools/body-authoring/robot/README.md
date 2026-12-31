@@ -9,7 +9,7 @@ Run from a checkout with its normal dependencies and canonical media pulled:
 
 ```sh
 node tools/body-authoring/robot/author.mjs \
-  mars/viewer/public/modular/environment/animated-casual.glb \
+  apps/web/public-assets/modular/environment/animated-casual.glb \
   .local/pip
 node --experimental-transform-types --test tools/body-authoring/robot/robot.test.mjs
 ```

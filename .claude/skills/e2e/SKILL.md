@@ -39,7 +39,7 @@ rather than approximating them.
    loads Playwright the way the harness does (`tools/playtest/lib/platform.mjs` → `resolvePlaywright`, or
    `createRequire('apps/web/package.json')('@playwright/test')`, as `e2e/local-smoke.mjs` does). Browsers come from
    `PLAYWRIGHT_BROWSERS_PATH`, `/opt/pw-browsers` when present, or an explicit `.e2e/browsers` cache:
-   `PLAYWRIGHT_BROWSERS_PATH="$PWD/.e2e/browsers" pnpm --filter mars-campus-viewer exec playwright install chromium`.
+   `PLAYWRIGHT_BROWSERS_PATH="$PWD/.e2e/browsers" pnpm --filter @souls/web exec playwright install chromium`.
    Never use a signed-in personal browser profile.
 4. Read the target scenario in full: front matter (`id`, `tier`, `fixture`, `critical_path`) and every step.
 

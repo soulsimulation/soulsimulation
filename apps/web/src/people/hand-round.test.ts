@@ -30,7 +30,7 @@ test('#11076: what is round where a hand is comes from the shape the entry draws
   for (const none of [[{ kind: 'box', at: [0, 0, 0], size: [50, 50, 50] }], [{ kind: 'cyl', at: [0, 0, 0], r: 90, h: 500 }], [{ kind: 'cyl', at: [300, 0, 0], r: 15, h: 500 }], undefined, [null, { kind: 'cyl', at: [0, 0], r: 15 }, { kind: 'torus', at: [0, 0, 0], r: 0, r2: 10 }, { kind: 'cyl', at: [0, 0, 0], r: NaN }]]) assert.equal(roundAt(none, [0, 0, 0]), null);
 });
 
-const rigDir = process.env.HUMAN_RIG_DIR ?? fileURLToPath(new URL('../../../../mars/viewer/public/modular/environment/', import.meta.url));
+const rigDir = process.env.HUMAN_RIG_DIR ?? fileURLToPath(new URL('../../public-assets/modular/environment/', import.meta.url));
 async function template(name: 'casual' | 'punk' | 'woman', height: number): Promise<Template> {
   const wire = CHARACTER_WIRE[name], load = async (file: string) => { const b = await readFile(rigDir + '/' + file); return new GLTFLoader().parseAsync(b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength), ''); };
   const mesh = await load(wire.mesh); mesh.animations = (await load(wire.clips)).animations;

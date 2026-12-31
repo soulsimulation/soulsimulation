@@ -90,7 +90,7 @@ fi
 rsync -aL --exclude /modular "$MARS_WEB_SRC/" "$OUT/mars-web/"
 # /modular (the humanoid kit and the environment GLBs) is this commit's own copy, never whatever a lane overlay's
 # symlink pointed at when the release was assembled: a relative link into the archived tree (no second copy).
-trash_existing "$OUT/mars-web/modular"; ln -s ../mars/viewer/public/modular "$OUT/mars-web/modular"
+trash_existing "$OUT/mars-web/modular"; ln -s ../apps/web/public-assets/modular "$OUT/mars-web/modular"
 [ -f "$OUT/mars-web/modular/humanoid/kit.json" ] || { echo "no humanoid kit in the release"; exit 1; }
 # legacy: every file's sha256 (FILES.sha256), so the kit's preflight proves eden2 runs exactly this tree (sha256sum -c)
 # .DS_Store: Finder writes it into any folder it looks at (R395, 2026-10-26: one appeared in the staging root mid-upload and failed sha256sum -c on eden2); never hashed, never uploaded

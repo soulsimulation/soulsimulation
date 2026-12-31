@@ -15,7 +15,7 @@ import { sampleTake } from '../replay/take/replay.ts';
 import type { Take } from '../replay/take/types.ts';
 import { chunkOf, positionAt, TICK_US, TICKS, type Body } from '../v2-engine/takes.ts';
 
-const rigDir = process.env.HUMAN_RIG_DIR ?? fileURLToPath(new URL('../../../../mars/viewer/public/modular/environment/', import.meta.url));
+const rigDir = process.env.HUMAN_RIG_DIR ?? fileURLToPath(new URL('../../public-assets/modular/environment/', import.meta.url));
 async function template(name: keyof typeof CHARACTER_WIRE): Promise<Template> {
   const loader = new GLTFLoader(); loader.register(() => ({ name: 'seat-approach-material', loadMaterial: async () => new THREE.MeshStandardMaterial() }));
   const load = async (file: string) => { const bytes = await readFile(rigDir + '/' + file); return loader.parseAsync(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength), ''); };

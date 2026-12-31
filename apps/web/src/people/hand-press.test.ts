@@ -30,7 +30,7 @@ test('a press with a second point holds the hand on through the phase between, c
 
 test('production rig press is continuous, uses its recorded free hand and retains seats and authoritative owners',async()=>{
   const loader=new GLTFLoader();loader.register(()=>({name:'press-test-material',loadMaterial:async()=>new THREE.MeshStandardMaterial()}));
-  const root=process.env.HUMAN_RIG_DIR??new URL('../../../../mars/viewer/public/modular/environment/',import.meta.url).pathname;
+  const root=process.env.HUMAN_RIG_DIR??new URL('../../public-assets/modular/environment/',import.meta.url).pathname;
   const read=async(name:string)=>{const b=await readFile(root+'/'+name);return loader.parseAsync(b.buffer.slice(b.byteOffset,b.byteOffset+b.byteLength),'');};
   const model=await read('animated-casual.mesh.glb'),clips=await read('clips-ual.glb');model.animations=clips.animations;
   const views=new HumanViews();views.setTemplates([templateFromGltf('casual',model)]);setHumanGround(()=>0);

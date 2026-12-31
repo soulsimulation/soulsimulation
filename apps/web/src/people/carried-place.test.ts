@@ -9,7 +9,7 @@ import {templateFromGltf,type Template} from './people.ts';
 import {CHARACTER_WIRE} from './character-wire.ts';
 import {HumanViews,setHumanGround,type SampledHuman} from './humans.ts';
 
-const rigDir=process.env.HUMAN_RIG_DIR??fileURLToPath(new URL('../../../../mars/viewer/public/modular/environment/',import.meta.url));
+const rigDir=process.env.HUMAN_RIG_DIR??fileURLToPath(new URL('../../public-assets/modular/environment/',import.meta.url));
 async function template(name:'woman'):Promise<Template> {
   const loader=new GLTFLoader();
   loader.register(()=>({name:'carried-test-material',loadMaterial:async()=>new THREE.MeshStandardMaterial()}));

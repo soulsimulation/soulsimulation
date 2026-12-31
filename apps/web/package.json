@@ -5,9 +5,11 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "prebuild": "node ../../tools/assets/pull.mjs --check --quiet --only 'apps/web/**' && node ../../tools/entry/draws.mjs",
+    "prebuild": "node ../../tools/assets/pull.mjs --check --quiet --only 'apps/web/src/**' && node ../../tools/entry/draws.mjs",
     "build": "vite build",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "lint": "oxlint src/people src/things src/replay src/light/env src/ground/spatial",
+    "format": "oxfmt src/people"
   },
   "dependencies": {
     "@clerk/react": "^6.20.1",
@@ -33,6 +35,10 @@
     "@vitejs/plugin-react": "^6.3.1",
     "vite": "^8.4.1",
     "@playwright/test": "^1.65.2",
+    "@types/node": "22.20.7",
+    "oxfmt": "0.81.0",
+    "oxlint": "1.96.0",
+    "oxlint-tsgolint": "7.0.2009",
     "pngjs": "^7.0.0"
   }
 }

@@ -1,6 +1,6 @@
 #!/bin/sh
 # Rebuild the humanoid@2 kit: Blender headless exports each character .blend's skinned parts, then
-# build-kit.mjs writes mars/viewer/public/modular/humanoid/ (rigs, parts, kit.json) and the def's part enums.
+# build-kit.mjs writes apps/web/public-assets/modular/humanoid/ (rigs, parts, kit.json) and the def's part enums.
 #   tools/humanoid/build-kit.sh [SOURCE_DIR ...]
 # Each SOURCE_DIR holds Quaternius "Ultimate Modular" .blend files, flat or under men/ and women/ (men → the masc
 # frame, women → the fem frame). The Mars appearance research folder (read-only, not in the repo) has the three

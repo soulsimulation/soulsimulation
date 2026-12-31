@@ -11,7 +11,7 @@ import {HumanViews, setHumanGround, type SampledHuman} from './humans.ts';
 import {strumReady} from '../replay/take-replay.ts';
 await strumReady();
 
-const rigDir = process.env.HUMAN_RIG_DIR ?? fileURLToPath(new URL('../../../../mars/viewer/public/modular/environment/', import.meta.url));
+const rigDir = process.env.HUMAN_RIG_DIR ?? fileURLToPath(new URL('../../public-assets/modular/environment/', import.meta.url));
 async function template(name: string) {
   const loader = new GLTFLoader();
   loader.register(() => ({name:'strum-test-material', loadMaterial:async()=>new THREE.MeshStandardMaterial()}));

@@ -15,7 +15,7 @@ await keysReady();
 const tpls:Record<string,Template>={};
 /** A GLB with its textures stripped (node has no image decoder). */
 async function glb(file:string){
- const source=readFileSync(new URL(`../../../mars/viewer/public/modular/environment/${file}`,import.meta.url));
+ const source=readFileSync(new URL(`../../../apps/web/public-assets/modular/environment/${file}`,import.meta.url));
  const jsonSize=source.readUInt32LE(12),json=JSON.parse(source.subarray(20,20+jsonSize).toString()),binHeader=20+jsonSize;
  if(json.materials)json.materials=json.materials.map(()=>({pbrMetallicRoughness:{baseColorFactor:[.5,.5,.5,1],metallicFactor:0,roughnessFactor:.8}}));delete json.textures;delete json.images;delete json.samplers;
  let chunk=Buffer.from(JSON.stringify(json));chunk=Buffer.concat([chunk,Buffer.alloc((4-chunk.length%4)%4,32)]);const bin=source.subarray(binHeader);
@@ -27,7 +27,7 @@ async function glb(file:string){
 async function views(name='casual',height=1.75){
  const key=name+'-'+height;
  if(!tpls[key]){
-  if(name.startsWith('kit-')){const kit=new HumanoidKit(new GLTFLoader(),'/modular/humanoid/',async url=>{const b=readFileSync(new URL('../../../mars/viewer/public'+url,import.meta.url));return b.buffer.slice(b.byteOffset,b.byteOffset+b.byteLength) as ArrayBuffer;});tpls[key]=await kit.template({frame:name.slice(4) as 'masc'|'fem',preset:name==='kit-fem'?'woman':'casual',height} as never);}
+  if(name.startsWith('kit-')){const kit=new HumanoidKit(new GLTFLoader(),'/modular/humanoid/',async url=>{const b=readFileSync(new URL('../public-assets'+url,import.meta.url));return b.buffer.slice(b.byteOffset,b.byteOffset+b.byteLength) as ArrayBuffer;});tpls[key]=await kit.template({frame:name.slice(4) as 'masc'|'fem',preset:name==='kit-fem'?'woman':'casual',height} as never);}
   else if(name.startsWith('wire-')){const w=CHARACTER_WIRE[name.slice(5) as keyof typeof CHARACTER_WIRE],g=await glb(w.mesh);g.animations=(await glb(w.clips)).animations.map(c=>c.clone());g.scene.userData.humanoid={look:{height}};tpls[key]=templateFromGltf(key,g);}
   else {const g=await glb(`animated-${name}.glb`);g.scene.userData.humanoid={look:{height}};tpls[key]=templateFromGltf(key,g);}
  }

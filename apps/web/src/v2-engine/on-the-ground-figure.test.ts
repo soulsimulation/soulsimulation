@@ -19,7 +19,7 @@ import { TakePeople } from '../replay/take-replay.ts';
 await seededLooksReady();
 await lapReady();
 await napReady();
-const Q = 2 ** 30, T0 = 1_000_000_000_000, PART = 500_000, rigDir = process.env.HUMAN_RIG_DIR ?? fileURLToPath(new URL('../../../../mars/viewer/public/modular/environment/', import.meta.url));
+const Q = 2 ** 30, T0 = 1_000_000_000_000, PART = 500_000, rigDir = process.env.HUMAN_RIG_DIR ?? fileURLToPath(new URL('../../public-assets/modular/environment/', import.meta.url));
 async function template(name: keyof typeof CHARACTER_WIRE) {
   const loader = new GLTFLoader(); loader.register(() => ({ name: 'on-the-ground-material', loadMaterial: async () => new THREE.MeshStandardMaterial() }) as never);
   const read = async (file: string) => { const b = await readFile(`${rigDir}/${file}`); return loader.parseAsync(b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength) as ArrayBuffer, ''); };

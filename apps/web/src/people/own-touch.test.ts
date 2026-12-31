@@ -12,7 +12,7 @@ import {HumanViews, setHumanGround, type SampledHuman} from './humans.ts';
 import {drawnFrom, learnOwn, ownActivity} from '../things/own-drawings.ts';
 import {templateFromGltf} from './people.ts';
 
-const rigDir = process.env.HUMAN_RIG_DIR ?? fileURLToPath(new URL('../../../../mars/viewer/public/modular/environment/', import.meta.url));
+const rigDir = process.env.HUMAN_RIG_DIR ?? fileURLToPath(new URL('../../public-assets/modular/environment/', import.meta.url));
 async function template(name: string) {
   const loader = new GLTFLoader();
   loader.register(() => ({name:'own-touch-material', loadMaterial:async()=>new THREE.MeshStandardMaterial()}));

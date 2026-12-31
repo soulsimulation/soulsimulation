@@ -9,7 +9,7 @@ const root=resolve(dirname(fileURLToPath(import.meta.url)),'../../..');
 const require=createRequire(join(root,'apps/web/package.json'));
 const T=await import(pathToFileURL(require.resolve('three').replace('/build/three.cjs','/build/three.module.js')).href);
 const {RoundedBoxGeometry}=await import(pathToFileURL(require.resolve('three').replace('/build/three.cjs','/examples/jsm/geometries/RoundedBoxGeometry.js')).href);
-export function authorPip({source=join(root,'mars/viewer/public/modular/environment/animated-casual.glb'),out}={}){
+export function authorPip({source=join(root,'apps/web/public-assets/modular/environment/animated-casual.glb'),out}={}){
 source=resolve(source);if(out){out=resolve(out);mkdirSync(out,{recursive:true});}
 const bytes=readFileSync(source),size=bytes.readUInt32LE(12),original=JSON.parse(bytes.toString('utf8',20,20+size)),binary=bytes.subarray(28+size);
 if(original.nodes?.[61]?.name!=='Root'||original.skins?.[0]?.joints?.length!==62||original.skins[0].joints.some(i=>i<0||i>=62))throw Error('Use the repository canonical animated-casual.glb source; this example is not a general rig converter.');

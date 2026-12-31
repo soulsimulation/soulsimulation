@@ -27,7 +27,7 @@ const turned = (yaw: number) => [Math.round(Math.cos(yaw / 2) * Q), 0, Math.roun
 const world = { id: 'w.0', kind: 'souls:place@1', parent: null, slot: null, pos: [0, 0, 0], rot: turned(0), at: null };
 const read = (f: string) => JSON.parse(readFileSync(new URL(`../../../content/${f}.json`, import.meta.url), 'utf8')), swings = read('kinds/play/swings'), hammock = read('kinds/rest/hammock');
 const { start_up_us, slide_us, recovery_us } = read('moves/push_along').phases, ENDS = [start_up_us, start_up_us + slide_us, start_up_us + slide_us + recovery_us].map((us) => us / 1e6);
-const files = process.env.HUMANOID_DIR ? new URL(`file://${process.env.HUMANOID_DIR}/`) : new URL('../../../mars/viewer/public/modular/humanoid/', import.meta.url);
+const files = process.env.HUMANOID_DIR ? new URL(`file://${process.env.HUMANOID_DIR}/`) : new URL('../public-assets/modular/humanoid/', import.meta.url);
 const kit = new HumanoidKit(new GLTFLoader(), '/', async (url) => { const b = readFileSync(new URL(url.slice(1), files)); return b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength) as ArrayBuffer; });
 const LOOKS = { plain: { frame: 'fem', hair: 'bob', height: 1.7 }, small: { frame: 'fem', hair: 'short', height: 1.5 }, tall: { frame: 'masc', height: 1.95 } };
 

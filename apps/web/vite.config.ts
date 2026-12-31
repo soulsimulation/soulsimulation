@@ -520,7 +520,7 @@ function remoteInlineConfig(): Plugin {
 // `pnpm dev` (issue #395): Vite serves the page and hands the server's routes to the server on PORT (the server's own
 // variable, default 4500; WEB_PORT moves Vite off :5173). Under a world's path (/w/toy/) everything but the page itself is
 // the server's: /w/toy/v1/config, the socket. At the root: the API, and the Mars web assets the server serves from
-// mars/viewer/dist/client (src/mars-static.ts), among them the people's character set under /modular.
+// apps/web/dist-assets (src/mars-static.ts), among them the people's character set under /modular.
 // PERF-EDEN: `SIM_DEV_API=https://souls.game pnpm --filter @souls/web dev` points the same proxy at a deployed site, so a local
 // build can be measured against a live world (as an anonymous visitor) without copying its data.
 function devProxy() {

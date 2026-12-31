@@ -16,7 +16,7 @@ import { templateFromGltf, type Template } from './people.ts';
 import { HumanViews, lowestEach, lowestY, setHumanGround, type SampledHuman } from './humans.ts';
 import { lowestOver } from './lowest-point.ts';
 
-const media = fileURLToPath(new URL('../../../../mars/viewer/public/modular/', import.meta.url)), rigDir = process.env.HUMAN_RIG_DIR ?? media + 'environment';
+const media = fileURLToPath(new URL('../../public-assets/modular/', import.meta.url)), rigDir = process.env.HUMAN_RIG_DIR ?? media + 'environment';
 const bytes = async (file: string) => { const b = await readFile(file); return b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength) as ArrayBuffer; };
 const stock = async (name: keyof typeof CHARACTER_WIRE) => {
   const loader = new GLTFLoader(); loader.register(() => ({ name: 'plain', loadMaterial: async () => new THREE.MeshStandardMaterial() }) as never);

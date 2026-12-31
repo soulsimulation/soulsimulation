@@ -3,7 +3,7 @@
 // Inputs: the shipped animated-{casual,punk,woman}.glb (skeletons + the 51 clips), and per-character part
 // GLBs exported headless from the .blend sources by export_parts.py (DIR, default .lane/t2/src). A character
 // with no export falls back to its shipped GLB (same meshes; verified identical).
-// Outputs (mars/viewer/public/modular/humanoid/):
+// Outputs (apps/web/public-assets/modular/humanoid/):
 //   rig-masc.glb, rig-fem.glb   one skeleton each (casual/punk bind pose; woman bind pose) + 51 clips, no mesh
 //   parts/<slot>-<id>.<frame>.glb  one merged skinned part per slot and frame (no skin node: joints index the
 //                                  rig's bone order), per-vertex _HINFO = [palette slot, finish role, roughness, flags]
@@ -16,7 +16,7 @@ import {GlbWriter} from './glb.mjs';
 import {fingerNames} from './finger-joints.mjs';
 
 const ROOT = new URL('../../', import.meta.url).pathname;
-const OUT = ROOT + 'mars/viewer/public/modular/humanoid/';
+const OUT = ROOT + 'apps/web/public-assets/modular/humanoid/';
 const arg = (k, d) => { const i = process.argv.indexOf(k); return i > 0 ? process.argv[i + 1] : d; };
 const PARTS_DIR = arg('--parts', ROOT + '.lane/t2/src/');
 const LICENCE = 'CC0-1.0 — Quaternius, Ultimate Modular Men / Women packs (quaternius.com)';

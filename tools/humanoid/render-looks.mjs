@@ -50,7 +50,7 @@ const {createRequire} = await import('node:module'); // three as the web app res
 const {GLTFLoader} = await import(createRequire(ROOT + 'apps/web/package.json').resolve('three/addons/loaders/GLTFLoader.js'));
 const {HumanoidKit} = await import(ROOT + 'apps/web/src/humanoid/compose.ts');
 const {humanoidPortraitPNG} = await import(ROOT + 'apps/web/src/humanoid/portrait.ts');
-const kit = new HumanoidKit(new GLTFLoader(), '/modular/humanoid/', async url => { const b = readFileSync(M+'mars/viewer/public' + url); return b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength); });
+const kit = new HumanoidKit(new GLTFLoader(), '/modular/humanoid/', async url => { const b = readFileSync(M+'apps/web/public-assets' + url); return b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength); });
 
 const out = resolve(o.out); mkdirSync(out, {recursive: true});
 const slug = s => String(s).replace(/[^\w.-]+/g, '-').replace(/^-+|-+$/g, '') || 'look';

@@ -30,7 +30,7 @@ import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
-import * as THREE from '../../../mars/viewer/node_modules/three/build/three.module.js';
+import * as THREE from '../../../apps/web/node_modules/three/build/three.module.js';
 import { inPlace, merge, parseModel, fitRigid, bakeModel } from './bake.ts';
 import { decodedGeometry } from './decode-draco.ts';
 import { encodeMesh, simplify, type LodMesh } from './lod.ts';

@@ -13,7 +13,7 @@
 //   --facts  Eden's facts (v2/tools/import-eden/export/export.ts; exported here when not given)
 //   --world-root  the world's folder's parent (default /dev/shm on Linux, else the out folder)
 //   --gl soft  SwiftShader even where there is a GPU (line 2 is then not reported)
-//   --mars-web  the people's character set the old page draws (default mars/viewer/dist/client, `pnpm build:viewer`)
+//   --mars-web  the people's character set the old page draws (default apps/web/dist-assets, `pnpm build:viewer`)
 //   The old page is this checkout's apps/web/dist (`pnpm --filter web build`); caddy and node on PATH.
 //
 // 2. A freshly paired agent (the served client, the pinned release's src/cli/souls.mjs, paired at /pair and approved in a real
@@ -36,7 +36,7 @@ const repo = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 const argv = process.argv.slice(2), opt = (k, d) => { const i = argv.indexOf(`--${k}`); return i >= 0 ? argv[i + 1] : d; };
 const BIN = resolve(opt('bin', join(repo, 'v2/target/release'))), PKG = resolve(opt('pkg', join(repo, 'v2/target/wasm-load/pkg')));
 const AGENTS = Number(opt('agents', 100)), SECONDS = Number(opt('seconds', 600));
-const MARS_WEB = resolve(opt('mars-web', join(repo, 'mars/viewer/dist/client')));
+const MARS_WEB = resolve(opt('mars-web', join(repo, 'apps/web/dist-assets')));
 const ONLY = new Set(opt('only', '2,3,4').split(',')), KEEP = argv.includes('--keep');
 const OUT = resolve(opt('out', join(repo, '.local/check-0132', new Date().toISOString().replace(/[:.]/g, '-'))));
 const CARD = resolve(opt('card', join(OUT, 'card')));

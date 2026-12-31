@@ -177,7 +177,7 @@ function files({ build, worldDir, stream, past }) {
   const config = { authProvider: 'dev', authenticationOrigin: '', publicUrl: `${SITE}/w/${WORLD}`, worldURL: `${SITE}/w/${WORLD}`, worldId: `${WORLD}-1`, worldKey: WORLD, worldEngine: true, worldName: 'Recorded', worldPath: `/w/${WORLD}`, authReady: true, build: 'film',
     v2Stream: stream, v2World: WORLD, v2Views: false, v2Replica: `/w/${WORLD}/v2/replica/recorded/replica.js`, ...(past ? { v2History: `/s/w/${WORLD}/history/` } : {}) };
   const html = splicePage(readFileSync(join(build, 'index.html'), 'utf8'), `<head><script>window.__simConfig=${JSON.stringify(config).replaceAll('<', '\\u003c')}</script></head>`);
-  const viewer = join(REPO_ROOT, 'mars/viewer/dist/client'), core = coreModels();
+  const viewer = join(REPO_ROOT, 'apps/web/dist-assets'), core = coreModels();
   const under = (dir, p) => { const f = normalize(join(dir, p)); return f.startsWith(normalize(dir)) && existsSync(f) && statSync(f).isFile() ? f : null; };
   return (pathname, isDocument) => {
     if (isDocument) return { body: html, type: 'text/html; charset=utf-8' };
@@ -245,7 +245,7 @@ async function take({ recording, from, to, out, query = '', seed = 1, build = jo
   const fromTick = Math.round(startMs * 1000 / TICK_US);
   const shot = past ? { schema: 'souls-shot/1', fromTick, toTick: Math.round((startMs + seconds * 1000) * 1000 / TICK_US), dt: TICK_US / 1e6, move: 'broadcast', camera: { broadcast: true } }
     : { schema: 'souls-shot/1', live: true, seconds: seconds + RUN_IN_S, fromTick: seed, move: 'broadcast', camera: { broadcast: true } };
-  for (const [f, how] of [[join(build, 'index.html'), 'build the page (pnpm --filter @souls/web build) or name a build with --build'], [join(REPO_ROOT, 'mars/viewer/dist/client/modular'), 'run node tools/assets/mars-web.mjs: without it the page has no bodies to draw']]) if (!existsSync(f)) throw Error(`${f.slice(REPO_ROOT.length + 1)} is missing: ${how}`);
+  for (const [f, how] of [[join(build, 'index.html'), 'build the page (pnpm --filter @souls/web build) or name a build with --build'], [join(REPO_ROOT, 'apps/web/dist-assets/modular'), 'run node tools/assets/mars-web.mjs: without it the page has no bodies to draw']]) if (!existsSync(f)) throw Error(`${f.slice(REPO_ROOT.length + 1)} is missing: ${how}`);
   const answerFile = files({ build, worldDir, stream: streamPath, past });
 
   const pw = resolvePlaywright({ serverRoot: REPO_ROOT });

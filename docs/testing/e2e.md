@@ -6,7 +6,7 @@ signed-in browser profile. `e2e/config.mjs` holds the paths, the client fixture'
 Install Chromium into the workspace cache first:
 
 ```sh
-PLAYWRIGHT_BROWSERS_PATH="$PWD/.e2e/browsers" pnpm --filter mars-campus-viewer exec playwright install chromium
+PLAYWRIGHT_BROWSERS_PATH="$PWD/.e2e/browsers" pnpm --filter @souls/web exec playwright install chromium
 ```
 
 On Ubuntu 20.04, set `PLAYWRIGHT_HOST_PLATFORM_OVERRIDE=ubuntu22.04-x64` (as `.github/workflows/timed-run.yml` does)
@@ -22,7 +22,7 @@ run it; after the builds it takes a few minutes, most of it the page waiting for
 ```sh
 pnpm install --frozen-lockfile
 pnpm assets:pull --set web,runtime
-PLAYWRIGHT_BROWSERS_PATH="$PWD/.e2e/browsers" pnpm --filter mars-campus-viewer exec playwright install chromium
+PLAYWRIGHT_BROWSERS_PATH="$PWD/.e2e/browsers" pnpm --filter @souls/web exec playwright install chromium
 node e2e/local-smoke.mjs --build                 # any free block of ports; or --port 9950, or E2E_PORT=9950
 node e2e/local-smoke.mjs --port 9950 --clip      # also one uncut, real-speed clip of the whole run
 ```

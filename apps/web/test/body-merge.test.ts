@@ -14,7 +14,7 @@ import {BODY_DRAW,mergeRigBody,setBodyMerged} from '../src/people/body-merge.ts'
 // as HumanViews.make does for every body it shows
 const createRig=(t:Template)=>{const r=makeRig(t);mergeRigBody(r);return r;};
 
-const load=(name:string)=>{const b=readFileSync(new URL(`../../../mars/viewer/public/modular/environment/animated-${name}.glb`,import.meta.url));return new GLTFLoader().parseAsync(b.buffer.slice(b.byteOffset,b.byteOffset+b.byteLength),'');};
+const load=(name:string)=>{const b=readFileSync(new URL(`../../../apps/web/public-assets/modular/environment/animated-${name}.glb`,import.meta.url));return new GLTFLoader().parseAsync(b.buffer.slice(b.byteOffset,b.byteOffset+b.byteLength),'');};
 const skinned=(root:THREE.Object3D)=>{const out:THREE.SkinnedMesh[]=[];root.traverse(o=>{if((o as THREE.SkinnedMesh).isSkinnedMesh)out.push(o as THREE.SkinnedMesh);});return out;};
 const shown=(o:THREE.Object3D)=>{for(let p:THREE.Object3D|null=o;p;p=p.parent)if(!p.visible)return false;return true;};
 

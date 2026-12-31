@@ -43,7 +43,7 @@ export function bodyAssetFiles(root: string, repo = resolve(import.meta.dirname,
   const manifest = JSON.parse(read('body-assets.json').toString('utf8'));
   if (manifest.format !== 'souls/body-assets/1' || !Array.isArray(manifest.files) || manifest.files.length > 256) throw Error('body.assets-manifest');
   const released = JSON.parse(readFileSync(join(repo, 'tools/assets/manifest.json'), 'utf8'));
-  const defaultPins = new Map(defaults.map((name) => [name, released.files.find((f: { path: string }) => f.path === 'mars/viewer/public/modular/environment/' + name)?.sha256]));
+  const defaultPins = new Map(defaults.map((name) => [name, released.files.find((f: { path: string }) => f.path === 'apps/web/public-assets/modular/environment/' + name)?.sha256]));
   const files = new Map<string, Buffer>();
   for (const file of manifest.files) {
     if (typeof file.path !== 'string' || !pathOK(file.path) || files.has(file.path) || !/^[a-f0-9]{64}$/.test(file.sha256) || !Number.isSafeInteger(file.bytes) || file.bytes < 1 || file.bytes > (64 << 20)) throw Error('body.assets-manifest');

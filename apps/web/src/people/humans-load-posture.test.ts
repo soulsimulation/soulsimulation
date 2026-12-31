@@ -14,7 +14,7 @@ import { carryPageAt } from '../v2-engine/carry-page.ts';
 import { stoopsOf } from './stoop.ts';
 import type { PartRec } from '../v2-engine/source/source.ts';
 
-const dir = process.env.HUMAN_RIG_DIR ?? fileURLToPath(new URL('../../../../mars/viewer/public/modular/environment/', import.meta.url));
+const dir = process.env.HUMAN_RIG_DIR ?? fileURLToPath(new URL('../../public-assets/modular/environment/', import.meta.url));
 type P = [number, number, number];
 async function template(name: 'woman' | 'casual') {
   const load = async (file: string) => { const b = await readFile(dir + '/' + file); return new GLTFLoader().parseAsync(b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength), ''); };

@@ -105,7 +105,7 @@ test('A1: the ghost from the kit is admitted: hashes, a size class measured from
   assert.deepEqual(b.resources.map(([, c]) => c), [1, 3, 4], 'no hands');
 });
 
-const PIP_SOURCE = join(REPO, 'mars/viewer/public/modular/environment/animated-casual.glb');
+const PIP_SOURCE = join(REPO, 'apps/web/public-assets/modular/environment/animated-casual.glb');
 test('A1: Pip from the kit is admitted, measured across its clips', { skip: !existsSync(PIP_SOURCE) && 'Pip\'s source mesh is not pulled (pnpm assets:pull)' }, async () => {
   const p = authorPip({ source: PIP_SOURCE });
   const b = await importBody(...files('pip', p.bytes, p.manifest));

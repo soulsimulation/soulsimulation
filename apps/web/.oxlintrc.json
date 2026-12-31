@@ -52,7 +52,7 @@
   },
   "overrides": [
     {
-      "files": ["engine/test/**/*.test.ts"],
+      "files": ["src/**/*.test.ts"],
       "rules": {
         "typescript/no-floating-promises": "off",
         "typescript/no-explicit-any": "off",

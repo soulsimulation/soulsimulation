@@ -9,7 +9,7 @@ const ROOT=new URL('../../../',import.meta.url).pathname,M=ROOT;
 const {GLTFLoader}=await import('three/addons/loaders/GLTFLoader.js');
 const {HumanoidKit}=await import('../src/humanoid/compose.ts');
 const L={...await import('../src/humanoid/look.ts'),...await import('../src/humanoid/look-seeded.ts')};
-const kit=new HumanoidKit(new GLTFLoader(),'/modular/humanoid/',async url=>{const b=readFileSync(M+'mars/viewer/public'+url);return b.buffer.slice(b.byteOffset,b.byteOffset+b.byteLength);});
+const kit=new HumanoidKit(new GLTFLoader(),'/modular/humanoid/',async url=>{const b=readFileSync(M+'apps/web/public-assets'+url);return b.buffer.slice(b.byteOffset,b.byteOffset+b.byteLength);});
 const ok=(name,v,detail='')=>{assert.ok(v,name+' '+detail);console.log('ok',name,detail);};
 const P=k=>L.HUMANOID_PARAMS[k].values,geos=look=>kit['geometries'](L.resolveLook(look)),tris=g=>g.index.count/3;
 const OPTIONS=['sleeves','hem','legs','feet','legFit','skirt','pattern','bottomPattern'];
