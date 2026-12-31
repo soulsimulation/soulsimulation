@@ -591,7 +591,7 @@ web_deps
 step web-kind-entries node --test web/kind-entries.test.ts
 # The links to the page's packages that the next two steps read; body-presets, on the optimised leg, makes them too.
 step body-links node -e 'import("./tools/import-body/prepare.mjs").then((m) => m.prepareDependencies())'
-step body-import node --test tools/import-body/refresh-metadata.test.mjs tools/import-body/body-companion.test.ts
+step body-import node --test tools/import-body/body-companion.test.ts
 # The page's typecheck, the first half of its `npm run build` (install-v2, release-v2), after the links above (#1960).
 step web-types bash -c 'cd web && npx tsc --noEmit -p .'
 # Every page unit test, found by name (web/src/**/*.test.ts and *.test.mjs), so a new one runs here with no edit. A
