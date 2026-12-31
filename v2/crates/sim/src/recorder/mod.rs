@@ -23,7 +23,7 @@
 //!    among the effects, its record number in each log, and the tick of the inputs before it.
 //!
 //! The world's draws are `crate::random`'s; the lints that keep `sim` repeatable are in `v2/clippy.toml`; the
-//! three-process comparison is `v2/tools/replay-compare`.
+//! three-process comparison is `v2/tools/check/replay-compare`.
 
 use std::collections::BTreeMap;
 

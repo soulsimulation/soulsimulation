@@ -3,7 +3,7 @@
 Engine v2 V2 (#2711). How the viewer's stream (V1, `replica::stream`, written by `worldd::view_out`) reaches readers
 through caches: the origin, the headers it sends, what a cache in front of it must do and the tools that measure it.
 Code: `v2/tools/origin/` (the origin, a stand-in cache node, the header test) and
-`v2/tools/readers/` (the reader tool, the check through a cache, the local pilot). The CDN in front is
+`v2/tools/check/readers/` (the reader tool, the check through a cache, the local pilot). The CDN in front is
 [the stream hostname](../../docs/operations/cdn.md#the-stream-hostname).
 
 ## The origin
@@ -235,16 +235,16 @@ The owner's alternative to a CDN is two or three unmetered machines running ngin
 
 ## Tools
 
-- **Readers** (`v2/tools/readers/readers.mjs <base URL[,…]> <stream path> <readers> <seconds> [processes]`): each
+- **Readers** (`v2/tools/check/readers/readers.mjs <base URL[,…]> <stream path> <readers> <seconds> [processes]`): each
   reader holds one connection (one TLS connection on `https`), and once a second on its own clock asks for the pointer,
   then every part it names that the reader has not had, in order, starting at the newest when it joins. Every part is
   checksummed (its SHA-256 equals its ETag, and every reader gets the same bytes for a number). Lateness is the time a
   part arrives after the wall time its world-time end fell at (the pointer's anchor); past the page's two-second
   playback delay it counts as late. Prints `readers {json}`.
-- **The check** (`v2/tools/readers/check.mjs <base URL> <stream path>`): the headers a reader sees on a part, the
+- **The check** (`v2/tools/check/readers/check.mjs <base URL> <stream path>`): the headers a reader sees on a part, the
   pointer and a 404 through the cache, and the early ask: part N+1 asked before the pointer names it must be a
   `no-store` 404, and asked again once the pointer names it, through the same address, must arrive whole.
-- **The local pilot** (`v2/tools/readers/pilot.mjs <stream-check binary> <work dir> <readers> <seconds> [nodes]
+- **The local pilot** (`v2/tools/check/readers/pilot.mjs <stream-check binary> <work dir> <readers> <seconds> [nodes]
   [processes]`): V1's live world (`stream-check world`, even load) writes; the origin serves; stand-in cache nodes
   (`v2/tools/origin/cache.mjs`: keeps a 200 for its max-age, never keeps `no-store` or an error, collapses concurrent
   misses as `proxy_cache_lock` does) sit in front; the check runs, then the readers.

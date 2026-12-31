@@ -341,7 +341,7 @@ cargo run -p archive --release -- restore <recorded state hash>        # the res
 
 ## The corpus
 
-`v2/tools/corpus/entries/1` is entry one, and the only one, of V18's recording corpus: one archive object (`segment.hex`) and one bundle
+`v2/tools/check/corpus/entries/1` is entry one, and the only one, of V18's recording corpus: one archive object (`segment.hex`) and one bundle
 (`bundle.hex`) as hex text (the path guard refuses binary files), and `entry.txt` naming the build, the schema's
 hash, the kinds (pinned by hash in their names), the root, the state hash the object replays to and the bundle's
 SHA-256. Written by `cargo run -p archive -- corpus <dir>` from a scripted world; decoded by the test above.

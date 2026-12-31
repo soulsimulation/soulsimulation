@@ -374,11 +374,11 @@ test('affected paths: a client-only change runs the client, optimised, rust and 
     const p = run('--files', 'v2/client/served/calendar.test.mjs,changes/x.md', '--event', event, '--labels', '["merge:ready"]');
     assert.deepEqual([p.scope, p.matrix, p.smoke], ['none', ['v2-rust', 'v2-sim', 'v2-client', 'v2-optimised'], 'true'], event);
   }
-  // #7364: the pinned client's source module also runs WASM, whose tools/facts reads the pinned client's history
+  // #7364: the pinned client's source module also runs WASM, whose tools/check/facts reads the pinned client's history
   assert.deepEqual(names(['v2/client/test/compat/pinned/source.mjs']), ['v2-rust', 'v2-sim', 'v2-wasm', 'v2-client', 'v2-optimised', 'pickup']);
 });
 test('affected paths: the hatch scripts run the sim leg, and the entries runner the optimised one', () => {
-  assert.ok(names(['v2/tools/hatch/hatch.browser.mjs']).includes('v2-sim'), 'the hatch step');
+  assert.ok(names(['v2/tools/check/hatch/hatch.browser.mjs']).includes('v2-sim'), 'the hatch step');
   // #7672: the entries runner builds and its tests run on the optimised leg; the kinds leg runs the rest of tools/entry.
   for (const f of ['tools/entry/v2/src/main.rs', 'tools/entry/v2.mjs', 'tools/entry/v2-runner.test.mjs']) assert.ok(V2_PATHS.optimised.test(f) && names([f]).includes('v2-optimised') && names([f]).includes('kinds'), f);
 });
@@ -437,7 +437,7 @@ test('affected paths: a changelog fragment beside code selects nothing itself; b
 });
 test('affected paths: the leg map matches what v2/tools/ci.sh runs in each leg', () => {
   const ci = readFileSync(fileURLToPath(new URL('../../v2/tools/ci.sh', import.meta.url)), 'utf8');
-  // rust leg: the origin tests import the pinned client; sim leg: the hatch step; wasm leg: tools/facts
+  // rust leg: the origin tests import the pinned client; sim leg: the hatch step; wasm leg: tools/check/facts
   // #9723: the checks that build nothing run on the sim leg too, and only the tests and the hatch can be left out
   assert.match(ci, /if on sim; then\n  rust_checks; lints\n  \[\[ \$skip == sim-tests \]\] \|\| tests_sim\n  wasm_pkg\n  \[\[ \$skip == sim-tests \]\] \|\| hatch\n  rules_equal\nfi/);
   assert.match(ci, /if on rust; then\n  tests_rest; small_node; small_node2\n/);
@@ -445,10 +445,10 @@ test('affected paths: the leg map matches what v2/tools/ci.sh runs in each leg',
   for (const f of ['v2/crates/replica/src/lib.rs', 'v2/tools/ops/src/main.rs', 'v2/Cargo.lock', 'v2/clippy.toml', 'packages/form-rules/cases/x.json', 'v2/client/x.mjs']) {
     assert.ok(V2_PATHS.sim.test(f) && V2_PATHS.rust.test(f), f);
   }
-  assert.match(ci, /node tools\/hatch\/hatch\.node\.mjs && node tools\/hatch\/hatch\.browser\.mjs/);
+  assert.match(ci, /node tools\/check\/hatch\/hatch\.node\.mjs && node tools\/check\/hatch\/hatch\.browser\.mjs/);
   const origin = readFileSync(fileURLToPath(new URL('../../v2/tools/origin/origin.test.mjs', import.meta.url)), 'utf8');
   assert.match(origin, /\.\.\/\.\.\/client\/test\/compat\/pinned\/source\.mjs/);
-  const facts = readFileSync(fileURLToPath(new URL('../../v2/tools/facts/history.mjs', import.meta.url)), 'utf8');
+  const facts = readFileSync(fileURLToPath(new URL('../../v2/tools/check/facts/history.mjs', import.meta.url)), 'utf8');
   assert.match(facts, /client\/test\/compat\/pinned\/source\.mjs/);   // #7364: the pinned client's history
   assert.equal(V2_PATHS.worldd.test('v2/client/served/x.mjs') || V2_PATHS.wasm.test('v2/client/served/x.mjs'), false);
 });
@@ -569,7 +569,7 @@ test('#9723: no crate is built with the ops crate, and sim is built with none of
   assert.deepEqual([...built].sort(), ['v2/crates/import-eden', 'v2/crates/replica', 'v2/crates/sim', 'v2/crates/skills', 'v2/crates/testworld']);
   for (const c of built) assert.ok(!NOT_SIM.test(`${c}/src/lib.rs`), c);
   // nor do their sources walk the crates' folder or v2/ whole. The one that did, sim's look for a second weather field, is a
-  // rule of tools/arch now; the skill wall's test makes a throwaway crate from replica and the lock file alone
+  // rule of tools/check/arch now; the skill wall's test makes a throwaway crate from replica and the lock file alone
   for (const [file, code] of CODE()) if (file.endsWith('.rs') && file !== 'v2/crates/skills/tests/wall.rs' && [...built].some(c => file.startsWith(`${c}/`)))
     assert.doesNotMatch(code, /"(?:\{\w*\})?\/?\.\.(?:\/\.\.)?\/?"/, file);
   // nor open a file there
@@ -579,7 +579,7 @@ test('#9723: no crate is built with the ops crate, and sim is built with none of
 test('#9723: the sim leg leaves its tests out only when nothing changed that they read, and ci.sh knows the word', () => {
   const skip = files => jobsFor(files).include.find(j => j.leg === 'sim')?.skip;
   for (const files of [['v2/crates/worldd/src/main.rs'], ['v2/client/x.mjs', 'apps/web/src/main.ts'], ['v2/client/served/serve.mjs', 'v2/docs/TRUNK.md'], REAL[2][1], REAL[3][1]]) assert.equal(skip(files), 'sim-tests', files[0]);
-  for (const f of ['v2/crates/sim/src/lib.rs', 'v2/crates/replica/src/lib.rs', 'v2/crates/skills/src/lib.rs', 'v2/crates/import-eden/src/lib.rs', 'v2/crates/testworld/src/lib.rs', 'v2/tools/hatch/hatch.node.mjs', 'v2/Cargo.lock', 'v2/tools/ci.sh',
+  for (const f of ['v2/crates/sim/src/lib.rs', 'v2/crates/replica/src/lib.rs', 'v2/crates/skills/src/lib.rs', 'v2/crates/import-eden/src/lib.rs', 'v2/crates/testworld/src/lib.rs', 'v2/tools/check/hatch/hatch.node.mjs', 'v2/Cargo.lock', 'v2/tools/ci.sh',
     'content/kinds/seating/bench.json', 'packages/form-rules/cases/kettle.json', '.github/workflows/ci.yml']) assert.equal(skip(['v2/crates/worldd/src/main.rs', f]), undefined, f);
   const ci = readFileSync(join(REPO, 'v2/tools/ci.sh'), 'utf8'), workflow = readFileSync(join(REPO, '.github/workflows/ci.yml'), 'utf8');
   assert.match(workflow, /V2_SKIP: \$\{\{ matrix\.skip \}\}/);

@@ -3,7 +3,7 @@
 # origin (tools/origin/origin.mjs) over the world's public stream, driven by the driver (I10) at AGENTS agents for
 # HOURS hours with the agent ladder's Soul Actions mix (loads.mjs `mix-<n>-<uneven|even>-<RATE>`, speech on, each
 # act's wait read from the public stream), uneven and even in alternate hours; READERS scripted readers of the stream
-# through the origin (tools/readers/readers.mjs) for the whole run; sampler.mjs writing one line a minute. Linux only;
+# through the origin (tools/check/readers/readers.mjs) for the whole run; sampler.mjs writing one line a minute. Linux only;
 # fake minds (the engine has none); nothing leaves loopback; no production data. Started detached so it outlives the
 # session that starts it:
 #
@@ -90,7 +90,7 @@ STREAM_URL="http://127.0.0.1:$OPORT/${STREAM#/}"
 log "world $WP gateway $GP ($ADDR) origin $OP ($STREAM_URL)"
 echo "$WP $GP $OP" > "$D/pids.txt"
 if [ "$READERS" -gt 0 ]; then
-  taskset -c "$DRIVER_CPUS" node "$V2/tools/readers/readers.mjs" "http://127.0.0.1:$OPORT/" "${STREAM_URL#*://*/}" \
+  taskset -c "$DRIVER_CPUS" node "$V2/tools/check/readers/readers.mjs" "http://127.0.0.1:$OPORT/" "${STREAM_URL#*://*/}" \
     "$READERS" $((HOURS * HS)) > "$D/readers.log" 2>&1 &
   RP=$!
 fi

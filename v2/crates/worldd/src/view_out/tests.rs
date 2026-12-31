@@ -1,6 +1,6 @@
 //! The stream writer (Engine v2 V1, #2710): a player plays every part in order and holds the writer's state at every
 //! tenth; a jump in world time leaves no hole in the numbers; parts carry references, never words (A5); and a writer
-//! killed mid-write leaves no broken part under a final name (A4). A1 to A3 are `v2/tools/stream-check`, live in a
+//! killed mid-write leaves no broken part under a final name (A4). A1 to A3 are `v2/tools/check/stream-check`, live in a
 //! headless browser. Run with `cargo test -p worldd view_out -- --nocapture` to see the numbers.
 
 use super::*;

@@ -53,7 +53,7 @@ export const V2_LEGS = ['rust', 'sim', 'worldd', 'worldd-long', 'worldd-slow', '
  * Every leg: the Rust workspace (v2/crates, v2/tools, the files at v2/'s root, any v2 folder not named below) and the
  * content the Rust tests and the served world load (content/kinds, moves, worlds). On top of that:
  * rust: its node steps import the pinned client (tools/origin); sim: whatever runs rust, whose
- * Clippy and form rules in WASM it took over (#9490), and the hatch step runs tools/hatch; wasm: tools/facts reads the
+ * Clippy and form rules in WASM it took over (#9490), and the hatch step runs tools/check/hatch; wasm: tools/check/facts reads the
  * pinned client's history (client/test/compat/pinned/source.mjs); client: the client's steps, and the page's own
  * stream reader and owner's box on a real world (apps/web/served). v2/docs is read by no leg (#7364: the pinned client carries its own
  * page of the MCP tools; the old copy in this repository that read this one is gone).
@@ -65,7 +65,7 @@ const v2Paths = extra => new RegExp(`^(?:${V2_EVERY}${extra ? `|${extra}` : ''})
 // runs it too (#7969: a pin once merged with its walk unrun), and the optimised leg, whose showcase plans are applied
 // with that client. The rust leg reads it too: its small Node tests measure the pinned release's turn prompt (ci.sh
 // away-scale), and a pin once merged with that row red (#12128). So does the wasm leg, whose history of facts
-// is read with the pinned client's decoder (tools/facts/history.mjs). The other legs of a pull request never read it.
+// is read with the pinned client's decoder (tools/check/facts/history.mjs). The other legs of a pull request never read it.
 // Outside v2/ the pin picks the jobs whose tests run the pinned client too (JOBS: client-cli, playtest, decoder, launcher-fast);
 // ci-scope.test.mjs holds this to the jobs ci.yml gives the token that fetches it (#12128).
 // rust and sim also read the Soul Actions cases (packages/form-rules/cases): replica's rules and who-may tests and
