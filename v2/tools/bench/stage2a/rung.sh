@@ -120,7 +120,7 @@ if [ "${VIEWERS:-0}" -gt 0 ]; then
   VP=$!
 fi
 
-node "$V2/tools/measure/driver/loads.mjs" "mix-$N-$ARM-$RATE" --seconds "$SECS" --seed 1 --out "$D/schedule.txt" > "$D/loads.log" 2>&1
+node "$V2/tools/driver/loads.mjs" "mix-$N-$ARM-$RATE" --seconds "$SECS" --seed 1 --out "$D/schedule.txt" > "$D/loads.log" 2>&1
 # Every 5 s: each process's cores and memory, and the world's health (ticks, phases).
 cat > "$D/sampler.cjs" << 'JS'
 const fs = require('fs'); const [wp, gp, op, wd, out] = process.argv.slice(2);

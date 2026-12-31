@@ -3,21 +3,23 @@
 import { isMain } from '../../../tools/lib/is-main.mjs';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { lstatSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { lstatSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), '../../..');
 const inputs = [
   ...['verdelis.glb', 'kalama.glb', 'kweku.glb', 'mycos.glb', 'ada.glb', 'shuijing.glb', 'nyx.glb', 'kin/green-patterns-blue.glb', 'kin/chebel.glb', 'kin/colors-lemuet.glb', 'kin/crystal-freeman.glb', 'kin/dark-blue.glb', 'kin/green-brains-out.glb'].map((name) => 'worlds/littlemartians/characters/' + name),
   ...['dog', 'duck', 'snail'].flatMap((name) => [`v2/tools/import-body/released/${name}.json`, `v2/tools/import-body/released/${name}.simple.bin`]),
-  ...['animated-casual.glb', 'animated-casual.mesh.glb', 'animated-punk.mesh.glb', 'animated-woman.mesh.glb', 'clips-ual.glb', 'clips-ual-woman.glb'].map((name) => 'apps/web/public-assets/modular/environment/' + name),
+  ...['animated-casual.glb', 'animated-casual.mesh.glb', 'animated-punk.mesh.glb', 'animated-woman.mesh.glb', 'clips-ual.glb', 'clips-ual-woman.glb'].map((name) => 'mars/viewer/public/modular/environment/' + name),
 ];
-/** three.js, the one package the body code reads, as the workspace's own install has it for apps/web; no package install
+/** three.js, the one package the body code reads, as the workspace's own install has it for mars/viewer; no package install
  *  here. A body's bytes come out of it, so another version stops here first. */
 export function prepareDependencies() {
   const version = (folder) => { try { return JSON.parse(readFileSync(join(repo, folder, 'package.json'), 'utf8')).version; } catch { return null; } };
-  const folder = 'apps/web/node_modules/three', want = '0.187.0';
-  if (version(folder) !== want) throw Error(`body.dependency-lock: ${folder} is ${version(folder) ?? 'not installed'}, want ${want} (pnpm install --frozen-lockfile)`);
+  const own = 'mars/viewer/node_modules/three', kit = 'apps/web/node_modules/three', want = '0.187.0';
+  // tools/body-authoring resolves it from apps/web (#6401), which a release does not install
+  if (version(own) === want && version(kit) === null) { mkdirSync(dirname(join(repo, kit)), { recursive: true }); symlinkSync(`../../../${own}`, join(repo, kit)); }
+  for (const folder of [own, kit]) if (version(folder) !== want) throw Error(`body.dependency-lock: ${folder} is ${version(folder) ?? 'not installed'}, want ${want} (pnpm install --frozen-lockfile)`);
 }
 function main() {
 const args = process.argv.slice(2), outAt = args.indexOf('--out'), test = args.includes('--test');

@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {RenderFrameMetrics,MAX_RENDER_METRIC_SAMPLES} from '../src/rendering/RenderFrameMetrics.ts';
 import {WebGLGpuTimer,type GpuTimerContext} from '../src/rendering/WebGLGpuTimer.ts';
-import {RendererDiagnostics} from '../src/drawing/RendererDiagnostics.ts';
+import {RendererDiagnostics} from '../src/RendererDiagnostics.ts';
 import {RenderShadowMeter} from '../src/rendering/RenderShadowMeter.ts';
 test('shadow meter preserves original method receiver/arguments and counts actual draws including disabled zero work',()=>{const info={render:{calls:40,triangles:500}},map={enabled:true,render:function(a:unknown,b:unknown,c:unknown){assert.equal(this,map);assert.equal(a,'lights');assert.equal(b,'scene');assert.equal(c,'camera');if(this.enabled){info.render.calls+=3;info.render.triangles+=60;}}},original=map.render,m=new RenderShadowMeter({info,shadowMap:map} as any);map.render('lights','scene','camera');assert.equal(m.snapshot().callsLastRender,3);assert.equal(m.snapshot().trianglesLastRender,60);map.enabled=false;m.reset();map.render('lights','scene','camera');assert.equal(m.snapshot().callsLastRender,0);m.dispose();assert.equal(map.render,original);const replacement=()=>{};map.render=replacement;m.dispose();assert.equal(map.render,replacement);});
 test('actual callback interval distribution, stalls and CPU submission remain separate from presented frames',()=>{

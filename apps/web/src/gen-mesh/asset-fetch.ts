@@ -5,8 +5,8 @@
 // ArrayBuffer (GLTFLoader.parseAsync, same decoders). The byte bar (asset-bytes.ts) and the loader's LoadingManager
 // (download counts) see the same start/progress/end as before. Without Worker/Blob support, or `?assetworker=0`, the
 // caller keeps FileLoader.
-import { assetBytes } from '../start/asset-bytes.ts';
-import { cdnRoute, onCdnByte, type CdnRoute } from '../start/cdn-assets.ts';
+import { assetBytes } from '../asset-bytes.ts';
+import { cdnRoute, onCdnByte, type CdnRoute } from '../cdn-assets.ts';
 import { modelLoads } from './model-loads.ts';
 
 const OFF = typeof location !== 'undefined' && new URLSearchParams(location.search).get('assetworker') === '0';
@@ -195,7 +195,7 @@ self.onmessage = async (ev) => {
 
 type Job = { url: string; resolve: (b: ArrayBuffer) => void; reject: (e: Error) => void; cleanup: () => void; posted: boolean; early?: (bytes: number) => void };
 let worker: Worker | null | undefined;
-const stats = { delivered: 0, images: 0, failed: false, cdn: 0, get pending() { return jobs.size; } };   // probes (tools/page/speed)
+const stats = { delivered: 0, images: 0, failed: false, cdn: 0, get pending() { return jobs.size; } };   // probes (tools/speed)
 if (typeof window !== 'undefined') (window as unknown as { __assetWorker?: unknown }).__assetWorker = stats;
 const jobs = new Map<number, Job>();
 let next = 1;

@@ -27,7 +27,7 @@ import { chooseSubjects } from './groups/reflections.ts';
 import { lookFrames, lookPatches, type LookFrameContext, type LookPatchContext, type LookShader } from './registry.ts';
 import { entryFor, resolveLook } from './record.ts';
 import { WORLD_LOOKS } from './worlds.ts';
-import { installNightLighting } from '../../light/WorldNightLights.ts';
+import { installNightLighting } from '../../WorldNightLights.ts';
 import { GroundDetail, LAYER } from './ground/detail.ts';
 
 const mesh = (name: string, material: THREE.Material = new THREE.MeshStandardMaterial()) => { const m = new THREE.Mesh(new THREE.BoxGeometry(), material); m.name = name; return m; };

@@ -14,7 +14,7 @@ import { FollowPlanner, type Pose, type View } from './planner/planner.ts';
 import type { SubjectIn, Vec3 } from './planner/subject.ts';
 import { headInView, onScreen, soulInView, type Ask } from './broadcast-moves.ts';
 import { Lens } from './broadcast-sequences.ts';
-import { bodyPoints } from './broadcast-empty.ts';
+import { bodyPoints } from '../broadcast-empty.ts';
 
 // (as on a page whose indoor camera has come)
 await loadIndoors();
@@ -735,7 +735,7 @@ test('#11310: the stage in a room: on an upright phone too, one Soul alone is ne
 
 // (a guard: the group tracker is not changed, and this holds on main as well)
 test('guard: a move round a group (the group tracker) is never made under a room\'s roof, and with the roof off keeps under the cap with the group in sight', async () => {
-  const { Tracker } = await import('./broadcast-tracking.ts');
+  const { Tracker } = await import('../broadcast-tracking.ts');
   const near = (p: readonly number[], o: Box) => Math.hypot(...[0, 1, 2].map((k) => Math.max(o[k] - p[k], 0, p[k] - o[k + 3])));
   for (const [w, d] of [[6, 5], [20, 18]]) for (const roofed of [true, false]) {
     const boxes: Box[] = [[-0.2, 0, -0.2, w + 0.2, 2.6, 0], [-0.2, 0, d, w + 0.2, 2.6, d + 0.2], [-0.2, 0, 0, 0, 2.6, d], [w, 0, 0, w + 0.2, 2.6, d], ...(roofed ? [[-0.2, 2.6, -0.2, w + 0.2, 2.8, d + 0.2] as Box] : [])];

@@ -8,7 +8,7 @@ import { BEFORE_SKY, SKY_DEPTH } from '../atmosphere/sky-depth.ts';
 import { NOISE_MAP } from '../atmosphere/chunks.ts';
 import { GRADE_GLSL } from '../atmosphere/grade.ts';
 import { AIR_CAP_M } from './water.ts';
-import { browserQuality } from '../drawing/quality-tier.ts';
+import { browserQuality } from '../quality-tier.ts';
 
 type V2 = [number, number];
 /** How the earth falls away with the square of the distance, the air's bending of light included. */

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import { WorldFollow } from '../src/camera/WorldFollow.ts';
+import { WorldFollow } from '../src/WorldFollow.ts';
 
 // Single-sided round shell (outward faces only), like a tower or drum, no doorway.
 function tower(radius=3,roofed=false){

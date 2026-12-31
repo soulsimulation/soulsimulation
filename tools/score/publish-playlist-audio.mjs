@@ -13,7 +13,7 @@
 // verified and skipped, never overwritten. Receipts hold keys, hashes and dispositions, never credentials.
 import { isMain } from '../lib/is-main.mjs';
 import { createHash } from 'node:crypto';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, statSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { CACHE, validKey } from '../cdn/inventory.mjs';
 import { BUCKET, loadCredentials, requireAccount, signRequest } from '../cdn/publish.mjs';

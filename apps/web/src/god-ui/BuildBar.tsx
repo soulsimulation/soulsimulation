@@ -23,7 +23,7 @@ import type { Box, DrawnThing, EditPreview } from './edit-preview.ts';
 import { buildWords } from './build-words.ts';
 import { drawnFor, loadPreview, type Copies, type Preview } from './edit-preview-part.ts';
 import { groundTool } from './features.ts';
-import { loadAlone } from '../start/quietly.ts';
+import { loadAlone } from '../quietly.ts';
 import type { GroundLayer, Shape } from './ground-tool.ts';
 
 type Entity = { layer?: GroundLayer & { groundChanges?: { count: number }; group?: THREE.Object3D; drawn?: ReadonlyMap<string, DrawnThing>; terrainMeshes?(): THREE.Object3D[]; instancer?: Copies }; camera?: THREE.Camera; scene?: THREE.Scene;

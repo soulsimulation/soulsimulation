@@ -6,9 +6,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import { CHARACTER_WIRE } from '../people/character-wire.ts';
-import { REACH_LEAN_OUT, setHumanGround } from '../people/humans.ts';
-import { CONTACT_FADE, WorldIdleLife } from '../people/WorldIdleLife.ts';
+import { CHARACTER_WIRE } from '../../../../mars/viewer/app/engine-view/character-wire.ts';
+import { REACH_LEAN_OUT, setHumanGround } from '../../../../mars/viewer/app/engine-view/humans.ts';
+import { palm } from '../../../../mars/viewer/app/engine-view/rig.ts';
+import { CONTACT_FADE, WorldIdleLife } from '../WorldIdleLife.ts';
 import { AT, template, type Reach, alongAt, DEG, type Frame, play, ONE_FRAME, REACHES, afterIdleLife } from './hand-reach-fixture.ts';
 
 test('#8856: around a standing take or put neither hand jumps, whatever the body did before and does next, and the thing stays in the hand', async (t) => {

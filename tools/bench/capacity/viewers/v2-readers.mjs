@@ -24,7 +24,7 @@ import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { monitorEventLoopDelay } from 'node:perf_hooks';
 import { fileType, record } from './v2-stats.mjs';
-import { BEHIND_US, CUT_US } from '../../../../apps/web/src/v2-engine/source/clock.ts'; // the page's clock
+import { BEHIND_US, CUT_US, PERIOD_US } from '../../../../apps/web/src/v2-engine/source/clock.ts'; // the page's clock
 
 const AHEAD = 16, POLL_MS = 250, TIMEOUT_MS = 10_000;
 const sleep = (ms) => new Promise((r) => setTimeout(r, Math.max(0, ms)));

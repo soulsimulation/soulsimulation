@@ -1,11 +1,11 @@
 // #12206: the part of a thing that is thrown (a `throw` row of its looks table), drawn where the throw has it at the moment
 // shown: in the hand of whoever has it, in the air, or on the ground at a place where nobody stands. The path and the hands
-// are one piece of maths (apps/web/src/people/thrown-hands.ts); here it meets the picture. Placed once a frame, after the
+// are one piece of maths (mars/viewer/app/engine-view/thrown-hands.ts); here it meets the picture. Placed once a frame, after the
 // bodies are posed, so the thing never trails the hand it is in, and once the layer has settled which picture of it the frame
 // shows (LiveWorld.tsx): one of then or today's, made, taken away, hidden or shown again.
 import * as THREE from 'three';
 import { isTimed, type LookRow, type Value } from '../../../../packages/form-rules/src/looks.ts';
-import { standersAt, thrownAt, thrownThings, type Thrown } from '../people/thrown-hands.ts';
+import { standersAt, thrownAt, thrownThings, type Thrown } from '../../../../mars/viewer/app/engine-view/thrown-hands.ts';
 import type { MeshCtx } from './registry.ts';
 
 type P3 = [number, number, number];

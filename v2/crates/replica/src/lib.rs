@@ -1,7 +1,7 @@
 //! The shared library: built natively and to WASM, loaded by the world, the client and the page (Engine v2, #2635).
 //! Empty but for the load probe (K1, #2638).
 #![forbid(unsafe_code)]
-// No float in a verdict (K14, #2648; v2/tools/check/arch/README.md): a module of drawing helpers allows it by name.
+// No float in a verdict (K14, #2648; v2/tools/arch/README.md): a module of drawing helpers allows it by name.
 #![deny(clippy::float_arithmetic)]
 
 pub mod activity;
@@ -67,7 +67,7 @@ pub mod zones;
 #[cfg(all(target_arch = "wasm32", not(feature = "checker")))]
 use wasm_bindgen::prelude::wasm_bindgen;
 
-/// Hashes `input` (FNV-1a, 32 bit, over its little-endian bytes). v2/tools/check/wasm-load calls it natively, in Node and
+/// Hashes `input` (FNV-1a, 32 bit, over its little-endian bytes). v2/tools/wasm-load calls it natively, in Node and
 /// in a headless browser and checks that all three return the same value.
 /// Not exported from the checker build (`checker`), which has no imports (T10, `v2/docs/intents.md` rule 13).
 #[cfg_attr(all(target_arch = "wasm32", not(feature = "checker")), wasm_bindgen)]

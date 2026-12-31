@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { worldResolution } from '../src/drawing/adaptive-resolution.ts';
+import { worldResolution } from '../src/adaptive-resolution.ts';
 
 test('shot canvases retain requested dimensions on retina and slow frames without an adaptive controller', () => {
   for (const entityWorld of [false, true]) for (const deviceRatio of [0.75, 1, 2, 3]) {

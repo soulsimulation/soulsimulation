@@ -125,8 +125,8 @@ async function main() {
       out.ms = Date.now() - t0; save();
     };
     if (record) {
-      const { capture } = await import('../../film/launch-video/capture.mjs');
-      const { cameraShot } = await import('../../film/launch-video/scene.mjs');
+      const { capture } = await import('../../launch-video/capture.mjs');
+      const { cameraShot } = await import('../../launch-video/scene.mjs');
       let done = null;
       out.clip = { file: join(dir, 'loading-spot.mp4'), camera: CAMERA };
       out.clip.sidecar = await capture({ url: world.page, out: out.clip.file, seconds: record, size: '1280x720', hour: '12:00', shot: cameraShot({ fixed: CAMERA }, record, 16 / 9), log, onPlay: () => { done = play(); } });

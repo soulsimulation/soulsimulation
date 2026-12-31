@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import { WorldFollow, RIDE } from '../src/camera/WorldFollow.ts';
+import { WorldFollow, RIDE } from '../src/WorldFollow.ts';
 
 // First-day E4: a followed Soul rides a climbing balloon. The basket and envelope are camera-transparent (WorldBalloonRide),
 // so the sightline search alone let the camera sit at 2.4 m, level with and under the basket, and the Soul went out of view.

@@ -3,10 +3,10 @@
 // bundle carries: the read and the section's frame. The cards and their modal are a chunk loaded beside the read
 // (HomeSoulCards.tsx), and the 3D body in the modal another (HomeSoulBody.tsx), loaded when a modal opens.
 import { Suspense, useEffect, useState } from 'react';
-import { lazyPart } from '../start/optional-part.tsx';
-import { BASE } from '../start/base-path.ts';
-import { useSession, userAuthHeaders } from '../account/auth-session.ts';
-import { loadAlone } from '../start/quietly.ts';
+import { lazyPart } from '../optional-part.tsx';
+import { BASE } from '../base-path.ts';
+import { useSession, userAuthHeaders } from '../auth-session.ts';
+import { loadAlone } from '../quietly.ts';
 import './home-souls.css';
 
 /** A world a Soul lives in: `url` opens it; an archived one (#9693) has none. */

@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import type { Daylight } from '../../light/daylight.ts';
+import type { Daylight } from '../../daylight.ts';
 import { LookNext, registerLookPass, type LookPass, type LookPassContext } from './index.ts';
 import { SCENE_GLSL } from './scene-passes.ts';
 import { sceneFinish, type SceneDrawn } from '../WorldLook.ts';

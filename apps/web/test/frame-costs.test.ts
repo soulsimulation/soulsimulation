@@ -6,12 +6,12 @@ import { readFileSync } from 'node:fs';
 import { registerHooks } from 'node:module';
 import ts from 'typescript';
 import * as THREE from 'three';
-import { installNightLighting } from '../src/light/WorldNightLights.ts';
+import { installNightLighting } from '../src/WorldNightLights.ts';
 const hooks = registerHooks({ load(url, context, next) {
-  if (url !== new URL('../src/light/world-env.ts', import.meta.url).href) return next(url, context);
+  if (url !== new URL('../src/world-env.ts', import.meta.url).href) return next(url, context);
   return { format: 'module', shortCircuit: true, source: ts.transpileModule(readFileSync(new URL(url), 'utf8'), { compilerOptions: { target: ts.ScriptTarget.ESNext, module: ts.ModuleKind.ESNext } }).outputText };
 } });
-const { GodWorldLiving, sharedCoverProbe } = await import('../src/light/world-env.ts'); hooks.deregister();
+const { GodWorldLiving, sharedCoverProbe } = await import('../src/world-env.ts'); hooks.deregister();
 installNightLighting();
 
 test('the light scan runs again only when the layer seq or model changes (or after 10 s)', () => {

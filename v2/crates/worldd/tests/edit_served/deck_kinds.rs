@@ -1,4 +1,4 @@
-//! A deck bay by intents (racks T2, the scripted build's bay: `engine/scenarios/build-bay.ts`): two Souls
+//! A deck bay by intents (racks T2, the scripted build's bay: `mars/viewer/engine/scenarios/build-bay.ts`): two Souls
 //! carry a plywood sheet and set it down; a deck bay's two 12 ft frames are held while four 9 ft beams are seated at
 //! 0.5 m and 1.8 m; a crew seats a 2x4 joist across the two 1.8 m beams, which it rests on by the support rule's resting
 //! tier; a beam under it cannot be taken out; the joist comes out again by the same rules. A sheet on two joists waits

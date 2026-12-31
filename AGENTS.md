@@ -9,9 +9,10 @@ This repository is `soulsimulation/soulsimulation` (renamed from `soulsimulation
 
 Souls, the engine and web app behind soul.game: persistent worlds, Souls driven by their owners' own agents at the
 edge, and god mode for world creators. The engine is `v2/` (`worldd`, `gatewayd`, `directoryd`); the site is the
-launcher (`tools/world-launcher`). The page and its renderer are `apps/web` (its invariants:
-[apps/web/AGENTS.md](apps/web/AGENTS.md)). The old engine runs nowhere; what the page still takes from it stands in
-`apps/web/src/old-worlds` and `packages/engine-contract`. **Code wins over docs**; fix a doc you find wrong. Start at [docs/README.md](docs/README.md).
+launcher (`tools/world-launcher`). `mars/` still holds the page's renderer (its invariants:
+[mars/AGENTS.md](mars/AGENTS.md)). The old engine is gone from the tree. **Code wins
+over docs**; fix a doc you find wrong. Start at [docs/README.md](docs/README.md). Checkout placement and recovery:
+[workspace relocation](docs/process/workspace-relocation.md).
 
 ## Where the project is
 
@@ -34,10 +35,10 @@ launcher (`tools/world-launcher`). The page and its renderer are `apps/web` (its
 
 - Node ≥ 22.18 runs TypeScript by type stripping: no `enum`, no parameter properties, no other non-erasable syntax.
   pnpm 10: `pnpm install --frozen-lockfile`, then `pnpm assets:pull` (media is not in git).
-- Local world: `v2/tools/dev/run.sh --port <port> --dir .local/dev` (dev sign-in, no model, no page; needs `caddy`);
-  with its page: `v2/tools/dev/run.sh --copy pond-village --page`. See [docs/development.md](docs/development.md).
-- Before a PR: `pnpm typecheck` (or `tsc -p` for the packages you touched), `node --test` on the affected test files (of `apps/web` with
-  `--import=./tools/test-harness/web-loader.mjs`), and the walk and bundle checks below when your change can affect them. What to run when:
+- Local world: `v2/tools/dev/run.sh --port <port> --dir .local/dev` (dev sign-in, no model; needs `caddy`).
+  See [docs/development.md](docs/development.md).
+- Before a PR: `pnpm typecheck` (or `tsc -p` for the packages you touched), `node --test` on the affected test files,
+  and the walk and bundle checks below when your change can affect them. What to run when:
   [docs/testing.md](docs/testing.md).
 
 ## Minds, money and data
@@ -58,7 +59,7 @@ launcher (`tools/world-launcher`). The page and its renderer are `apps/web` (its
 ## Engine invariants
 
 - The engine core is deterministic: fixed tick, no `Date.now` or `Math.random` (randomness comes from the world RNG),
-  named diagnostics. Kernel changes apply or are refused with a reason.
+  zod as its only dependency, named diagnostics. Kernel changes apply or are refused with a reason.
 - Never bypass support, ownership or admission; never move through forbidden geometry, teleport or silently respawn.
   Renderers, pose adapters and cameras observe state and never own a second movement path.
 - **A build never stands still.** Where a step of a joined build has stood for 60 seconds, the world finishes it: the
@@ -71,8 +72,8 @@ launcher (`tools/world-launcher`). The page and its renderer are `apps/web` (its
   member. A stalled operation needs tested safe recovery or abort. Specify the concrete boundary before code;
   this contract adds no policy field or API. Ordinary carry and unrelated activities and commands keep their
   existing leave semantics, including final-holder safe lowering and a visible reason if lowering is blocked.
-  Never invent a remaining holder. See [V1](docs/architecture/group-builds.md#safety-and-departure).
-- **Joined-build V1:** [the approved scope](docs/architecture/group-builds.md#supported-delivery) requires actual-state progress,
+  Never invent a remaining holder. See [V1](docs/architecture/group-builds-v1.md).
+- **Joined-build V1:** [the approved scope](docs/architecture/group-builds-v1.md) requires actual-state progress,
   safe recoverable pauses and consistent restart of physical work. It narrows completion scenarios, not safety;
   the specification is acceptance, not evidence that a runner has landed or passed.
 - A local failure never stops the clock, the UI or unrelated actors; invariant corruption stays visible and contained.
@@ -108,7 +109,8 @@ launcher (`tools/world-launcher`). The page and its renderer are `apps/web` (its
 
 - **BUILDSAFE:** god edits that would cut off or bury a Soul (stand where it stands, put it inside a building,
   change the seat, bed or thing it uses) are refused, not repaired (`v2/crates/sim/src/edit/safety/mod.rs`, checked
-  by `v2/crates/gatewayd/tests/edit_buildsafe.rs`). Never add a separate after-the-fact walk fix.
+  by `v2/crates/gatewayd/tests/edit_buildsafe.rs`). The same-batch repair of ways an edit newly cuts off is old
+  engine only. Never add a separate after-the-fact walk fix.
 - **SEATDEF:** seat heights come from the kind's model geometry (`v2/crates/replica/src/moves.rs`). A changed
   definition is a new revision; old revisions keep their bytes (`v2/crates/replica/src/kinds/defined.rs`). A seat is
   refused only above the body's standing reach (`place-out-of-reach`, `v2/crates/sim/src/slots/mod.rs`); a place
@@ -147,9 +149,9 @@ launcher (`tools/world-launcher`). The page and its renderer are `apps/web` (its
 - **Completion.** A qualified implementation lands at merge. Deployment and live proof are separate.
   Tick a proof only with evidence for the criterion on the intended build. Keep missing checks visible.
   A feature is finished when somebody who did not build it has seen its scene work in main, and its lane has cleaned up.
-- Repo skills in `.claude/skills/`: `triage`, `journal`, `epic`, `proof`, `finish` (an issue's way to a merged change), `entry`, `activity`
-  (things and activities), `e2e`, `first-day`, `souls-director`, `coordinator-handoff`. Agent definitions in `.claude/agents/`:
-  `coordinator`, `lane`, `reviewer`.
+- Never commit secrets or bypass the secret scanner. Never publish device details (see above).
+- Repo skills in `.claude/skills/`: `first-day`, `e2e`, `souls-director`, `entry`, `activity`, `coordinator-handoff`. Agent definitions in
+  `.claude/agents/`: `coordinator`, `lane`, `reviewer`.
 
 ## Development coordinator
 
@@ -178,6 +180,6 @@ launcher (`tools/world-launcher`). The page and its renderer are `apps/web` (its
 
 ## Visitor analytics
 
-- `apps/web/src/start/visitor-counts.ts` is cookieless and never sends a query string, hash, Soul id or token. Automation
+- `apps/web/src/visitor-counts.ts` is cookieless and never sends a query string, hash, Soul id or token. Automation
   is excluded (`navigator.webdriver`, `?shot`, `skipgc`). A CSP fetch directive must allow the counter origin.
   [docs/operations/analytics.md](docs/operations/analytics.md)

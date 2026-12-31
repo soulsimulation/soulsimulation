@@ -1,9 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import {carrierEntity} from '../src/things/vehicles/carrier.ts';
-import {rowingPuntObject} from '../src/things/rowing-punt.ts';
-import {activityBase,activityFrame} from '../src/people/activity-poses.ts';
+import {carrierEntity} from '../../../mars/viewer/engine/vehicles/carrier.ts';
+import {rowingPuntObject} from '../../../mars/viewer/app/engine-view/rowing-punt.ts';
+import {activityBase,activityFrame} from '../../../mars/viewer/app/engine-view/activity-poses.ts';
 
 test('punt depiction has two thwarts, four moving oars and a fixed bank plank; seated rowers share sim-time phase',()=>{
   const entity=carrierEntity({id:'punt',def:'rowing-punt',at:[0,0],y:-.2,route:'test',routeKeys:[{t:0,p:[0,-.2,0]},{t:30,p:[0,-.2,0]}],bank:{door:[3.1,0,0],exits:{'rider-a':[3.6,0,-.85],'rider-b':[3.6,0,.85]}}},0);

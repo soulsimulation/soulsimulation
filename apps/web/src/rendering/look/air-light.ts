@@ -7,7 +7,7 @@
  *  A ray is followed only where there is something to read: from where it enters the shadow map's box (the volume's) to
  *  where it leaves it or meets a surface. The light fades out towards the sides of that box, so its edge draws no line. */
 import * as THREE from 'three';
-import type { Daylight } from '../../light/daylight.ts';
+import type { Daylight } from '../../daylight.ts';
 import { stillMap } from '../SunShadowCache.ts';
 import type { LookRecord } from './record.ts';
 import { lookPatches } from './registry.ts';

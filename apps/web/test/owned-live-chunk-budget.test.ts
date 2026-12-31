@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {ownLiveChunk} from '../src/world/owned-live-chunks.ts';
+import {ownLiveChunk} from '../src/owned-live-chunks.ts';
 // Eden 2026 (3.5k entities, 244 furnished buildings): each take's finalState carried ~290k nodes of static physics, past
 // the old 200k cap, so every live chunk was silently dropped and the viewer never drew a first frame.
 const fixture=()=>({fromTick:0,toTick:20,take:{schema:'mars-take/4',id:'t0',baselineStateHash:'start',finalStateHash:'end',rulesVersion:'test/1',keyframeEvery:5,startTick:0,ticks:20,dt:.05,tracks:{a:[[0,0,0,0,0],[20,2000,0,0,0]]},changes:[[0,'a','present',true]],events:[],entities0:{a:{body:null}},finalState:{entities:{a:{body:null}}}}}) as any;

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { join, resolve } from 'node:path';
+import { join, dirname, resolve } from 'node:path';
 import { readFileSync, existsSync } from 'node:fs';
 import { reviewRun } from '../reviewer.mjs';
 import { reportRun } from '../report.mjs';

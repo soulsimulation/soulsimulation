@@ -3,16 +3,16 @@
 // Head, Neck and Chest only, is seeded in both frames (fem more), drops its top under a hat, and in walking and sitting poses keeps what hangs below the neck
 // out of the torso (checked in the chest's own frame). Run: node apps/web/test/humanoid-hair-long.cpu.mjs
 import assert from 'node:assert/strict';import {readFileSync} from 'node:fs';
-const ROOT=new URL('../../../',import.meta.url).pathname,M=ROOT;
+const ROOT=new URL('../../../',import.meta.url).pathname,M=ROOT+'mars/viewer/';
 {const {registerHooks,createRequire}=await import('node:module');const esbuild=createRequire(new URL('../package.json',import.meta.url))('esbuild');
  registerHooks({load(url,ctx,next){if(url.startsWith('file://'+M)&&url.endsWith('.ts')){const src=readFileSync(new URL(url),'utf8');return {format:'module',source:esbuild.transformSync(src,{loader:'ts',format:'esm'}).code,shortCircuit:true};}return next(url,ctx);}});}
 const THREE=await import('three');const {GLTFLoader}=await import('three/addons/loaders/GLTFLoader.js');
-const {createRig}=await import(M+'apps/web/src/people/people.ts');
+const {createRig}=await import(M+'app/engine-view/people.ts');
 const {HumanoidKit}=await import('../src/humanoid/compose.ts');
 const {LONG_STYLES}=await import('../src/humanoid/hair-long.ts');
 const L={...await import('../src/humanoid/look.ts'),...await import('../src/humanoid/look-seeded.ts')};
-const kit=new HumanoidKit(new GLTFLoader(),'/modular/humanoid/',async url=>{const b=readFileSync(M+'apps/web/public-assets'+url);return b.buffer.slice(b.byteOffset,b.byteOffset+b.byteLength);});
-const manifest=JSON.parse(readFileSync(M+'apps/web/public-assets/modular/humanoid/kit.json','utf8'));
+const kit=new HumanoidKit(new GLTFLoader(),'/modular/humanoid/',async url=>{const b=readFileSync(M+'public'+url);return b.buffer.slice(b.byteOffset,b.byteOffset+b.byteLength);});
+const manifest=JSON.parse(readFileSync(M+'public/modular/humanoid/kit.json','utf8'));
 const ok=(name,v,detail='')=>{assert.ok(v,name+' '+detail);console.log('ok',name,detail);};
 const ids=Object.keys(LONG_STYLES),hairEnum=L.HUMANOID_PARAMS.hair.values,BUDGET=3124;
 ok('every recipe style is a hair value after the kit hairstyles',ids.every(id=>hairEnum.indexOf(id)>hairEnum.indexOf('bald'))&&!ids.some(id=>manifest.parts.hair[id]),`${ids.length} styles`);

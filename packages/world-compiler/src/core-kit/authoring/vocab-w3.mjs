@@ -1,4 +1,4 @@
-// VOCAB-W3: buildings people live and work in, furnished.
+// VOCAB-W3: buildings people live and work in, furnished (docs/god/VOCAB.md; lane brief team/lanes/vocab-w3.md).
 // Two halves:
 //  1. FIXTURES (kit/2): the interior things the existing library lacked: bathroom fixtures, office desks and chairs,
 //     pews, lockers, hospital beds, school desks, boards, shop counters, shelving, display cases, theatre seats,

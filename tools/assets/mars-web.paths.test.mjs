@@ -43,7 +43,7 @@ test('the check refuses the two path keys and a home-folder path in any string',
   const clean = JSON.parse(readFileSync(join(DIR, 'campus-manifest.json'), 'utf8'));
   assert.deepEqual(servedJsonFindings({ ...clean, sourcePath: 'viewer/public/browser/campus.glb' }), ['key sourcePath']);
   assert.deepEqual(servedJsonFindings({ files: [{ name: 'a.wasm', localPath: 'a.wasm' }] }), ['key localPath']);
-  assert.ok(servedJsonFindings({ ...clean, source: home('/Users', 'apps/web/public-assets/browser/campus.glb') }).length);
+  assert.ok(servedJsonFindings({ ...clean, source: home('/Users', 'mars/viewer/public/browser/campus.glb') }).length);
   assert.ok(servedJsonFindings({ files: [{ name: 'a.wasm', from: home('/home', 'draco/a.wasm') }] }).length);
   assert.ok(servedJsonFindings({ note: home('~', 'draco/a.wasm').replace('~/', '~') }).length);
 });

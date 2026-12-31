@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import { moveRec } from './source/move-record.ts';
 import { RISE_GLIDE, glideOf, recordSeatMove, riseLand, seatMoveFrom, type SeatMove } from './take-gestures.ts';
 import { activityAt, type Body } from './takes.ts';
-import { RISE_LEAN } from '../people/seat-transition.ts';
+import { RISE_LEAN } from '../../../../mars/viewer/app/engine-view/seat-transition.ts';
 
 const B = 100_000_000, us = (s: number) => B + Math.round(s * 1e6);
 const ease = (u: number) => u * u * (3 - 2 * u);
@@ -66,7 +66,7 @@ test('#6951: a long step off and a short rise are each drawn over the world\'s o
 
 test('#7746: past the rise\'s lean, a long step off is walked: the drawn gait advances with the distance the world moves it', async () => {
   const { chunkOf, TICK_US } = await import('./takes.ts');
-  const { TakePeople } = await import('../replay/take-replay.ts');
+  const { TakePeople } = await import('../../../../mars/viewer/app/engine-view/take-replay.ts');
   // 4.4 m off the seat over 3 s, as the world carries it at walking pace (#6823), then standing, then a walk on
   const far: [number, number, number] = [4000, 0, 574];
   const body = risingBody(3, far, [{ ...seatMoveFrom(moveRec(riseRecord(9.5, [4_000_000, 0, 574_000])))! }]);

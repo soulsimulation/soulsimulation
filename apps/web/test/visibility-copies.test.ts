@@ -1,7 +1,7 @@
 // Rays at a large geometry drawn in copies, and `under`, the walk that the roof probe and the lamps' floors use: the same hits as
 // three's own search, without going through every triangle.
 import test from 'node:test';import assert from 'node:assert/strict';import * as THREE from 'three';
-import {WorldVisibilityInstances} from '../src/drawing/WorldVisibilityInstances.ts';
+import {WorldVisibilityInstances} from '../src/WorldVisibilityInstances.ts';
 
 const rng=(seed:number)=>(a:number,b:number)=>{seed=(Math.imul(seed,1103515245)+12345)>>>0;return a+(b-a)*seed/2**32;};
 const dome=(r:number)=>new THREE.SphereGeometry(r,64,24,0,2*Math.PI,0,Math.PI/2);

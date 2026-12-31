@@ -4,7 +4,7 @@
 //! `cargo run -p bench --release --bin walkers -- <facts.json> <arm> <seed> [walkers] [seconds] [out-dir] [--fast]`
 //! (from `v2/`; defaults 1,000 walkers, 600 s, no files written). `arm` is `uniform` or `event`.
 //!
-//! - **The world** is N1's import of Eden 2026 (`v2/crates/import-eden`), walked by N7's walk skill
+//! - **The world** is N1's import of Eden 2026 (`v2/tools/import-eden`), walked by N7's walk skill
 //!   (`skills::route`) through the host's [`Runner`], with N8's turns and N10's ladder over N3 to N6
 //!   ([`sim::walk::town::Town`]), exactly as the sim tests build it.
 //! - **The places** are the facts' named places with an outline and the rooms on a building's lowest floor, each at
@@ -44,7 +44,7 @@
 //!   from its birth tick. Posted: every join born or not, the longest wait, and the clock time per birth.
 //!
 //! Out: a summary line per measure on stdout; with `out-dir`, `ticks.csv` (one row per tick, µs by phase) and
-//! `run.trace` (V14's throwaway `birdseye/0` trace, for `v2/tools/measure/birdseye/view.html`). Generated, never committed.
+//! `run.trace` (V14's throwaway `birdseye/0` trace, for `v2/tools/birdseye/view.html`). Generated, never committed.
 
 // A bench: it times its own ticks (K7's wall-clock rule binds the engine, not its benches).
 #![allow(clippy::disallowed_methods)]

@@ -6,7 +6,7 @@ import { EditPreview, floorUnder, kindSize, thingIn, thingSize, within, type Box
 import { PREVIEW_BOXES, drawnFor, loadPreview, previewBoxes } from './edit-preview-part.ts';
 import type { BuildNode } from '../v2-engine/creator-build.ts';
 import { previewedAt } from '../v2-engine/previewed.ts';
-import { EntityInstancer } from '../drawing/EntityInstancer.ts';
+import { EntityInstancer } from '../EntityInstancer.ts';
 
 const box: Box = { at: [3, 1, -2], yaw: 0.5, size: [1.6, 0.9, 0.5] };
 function page() {

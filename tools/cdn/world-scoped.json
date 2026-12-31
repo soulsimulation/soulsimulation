@@ -57,7 +57,7 @@
    "derivation": "Mars College 2026 campus reconstruction (source <mars-campus-repo>/viewer/public/browser/campus.glb, per mars-web/campus-manifest.json); the live root Mars marsWebDir file (STATIC-MANIFEST.json browser/campus.glb)",
    "referencedBy": [
     "packages/engine-mars/src/mars-2026-map.ts MARS_2026_BACKDROP_URL (1080cfa9)",
-    "apps/web/src/ground/WorldGeometry.ts addBackdrop fallback after BACKDROP_BLOBS (1080cfa9)"
+    "apps/web/src/WorldGeometry.ts addBackdrop fallback after BACKDROP_BLOBS (1080cfa9)"
    ],
    "rights": {
     "holder": "Mars College (Gene Kogan)",
@@ -77,8 +77,8 @@
    "localSource": null,
    "derivation": "tools/blobs/shrink-campus.mjs re-encoding of 675f4beb (quantized + WebP + meshopt; lane BLOBS 2026-10-11), staged on eden2 /srv/sim-blobs. No local copy: bytes come only from the public served URL at apply time.",
    "referencedBy": [
-    "apps/web/src/ground/WorldGeometry.ts BACKDROP_BLOBS (first campus candidate, 1080cfa9)",
-    "apps/web/src/start/initial-assets.json worlds.mars (41803240 bytes, measured 2026-10-11)"
+    "apps/web/src/WorldGeometry.ts BACKDROP_BLOBS (first campus candidate, 1080cfa9)",
+    "apps/web/src/initial-assets.json worlds.mars (41803240 bytes, measured 2026-10-11)"
    ],
    "rights": {
     "holder": "Mars College (Gene Kogan)",
@@ -98,7 +98,7 @@
    "localSource": "<team>/runtime/convergence-1080cfa9/source/worlds/littlemartians/characters/verdelis.glb",
    "derivation": "tools/floaters/build-assets.mjs rebuild of the archive ceramic scan verdelis--characters (manifest.json models[].source)",
    "referencedBy": [
-    "apps/web/src/world/LiveWorld.tsx FloaterView/KinScenery baseUrl /world-assets/littlemartians/characters/ (1080cfa9)"
+    "apps/web/src/LiveWorld.tsx FloaterView/KinScenery baseUrl /world-assets/littlemartians/characters/ (1080cfa9)"
    ],
    "rights": {
     "holder": "Vanessa Rosa (Little Martians)",
@@ -118,7 +118,7 @@
    "localSource": "<team>/runtime/convergence-1080cfa9/source/worlds/littlemartians/characters/kalama.glb",
    "derivation": "tools/floaters/build-assets.mjs rebuild of the archive ceramic scan kalama--characters (manifest.json models[].source)",
    "referencedBy": [
-    "apps/web/src/world/LiveWorld.tsx FloaterView/KinScenery baseUrl /world-assets/littlemartians/characters/ (1080cfa9)"
+    "apps/web/src/LiveWorld.tsx FloaterView/KinScenery baseUrl /world-assets/littlemartians/characters/ (1080cfa9)"
    ],
    "rights": {
     "holder": "Vanessa Rosa (Little Martians)",
@@ -138,7 +138,7 @@
    "localSource": "<team>/runtime/convergence-1080cfa9/source/worlds/littlemartians/characters/kweku.glb",
    "derivation": "tools/floaters/build-assets.mjs rebuild of the archive ceramic scan kweku--characters (manifest.json models[].source)",
    "referencedBy": [
-    "apps/web/src/world/LiveWorld.tsx FloaterView/KinScenery baseUrl /world-assets/littlemartians/characters/ (1080cfa9)"
+    "apps/web/src/LiveWorld.tsx FloaterView/KinScenery baseUrl /world-assets/littlemartians/characters/ (1080cfa9)"
    ],
    "rights": {
     "holder": "Vanessa Rosa (Little Martians)",
@@ -158,7 +158,7 @@
    "localSource": "<team>/runtime/convergence-1080cfa9/source/worlds/littlemartians/characters/mycos.glb",
    "derivation": "tools/floaters/build-assets.mjs rebuild of the archive ceramic scan mycos--characters (manifest.json models[].source)",
    "referencedBy": [
-    "apps/web/src/world/LiveWorld.tsx FloaterView/KinScenery baseUrl /world-assets/littlemartians/characters/ (1080cfa9)"
+    "apps/web/src/LiveWorld.tsx FloaterView/KinScenery baseUrl /world-assets/littlemartians/characters/ (1080cfa9)"
    ],
    "rights": {
     "holder": "Vanessa Rosa (Little Martians)",
@@ -178,7 +178,7 @@
    "localSource": "<team>/runtime/convergence-1080cfa9/source/worlds/littlemartians/characters/ada.glb",
    "derivation": "tools/floaters/build-assets.mjs rebuild of the archive ceramic scan ada--characters (manifest.json models[].source)",
    "referencedBy": [
-    "apps/web/src/world/LiveWorld.tsx FloaterView/KinScenery baseUrl /world-assets/littlemartians/characters/ (1080cfa9)"
+    "apps/web/src/LiveWorld.tsx FloaterView/KinScenery baseUrl /world-assets/littlemartians/characters/ (1080cfa9)"
    ],
    "rights": {
     "holder": "Vanessa Rosa (Little Martians)",
@@ -198,7 +198,7 @@
    "localSource": "<team>/runtime/convergence-1080cfa9/source/worlds/littlemartians/characters/shuijing.glb",
    "derivation": "tools/floaters/build-assets.mjs rebuild of the archive ceramic scan shuijing--characters (manifest.json models[].source)",
    "referencedBy": [
-    "apps/web/src/world/LiveWorld.tsx FloaterView/KinScenery baseUrl /world-assets/littlemartians/characters/ (1080cfa9)"
+    "apps/web/src/LiveWorld.tsx FloaterView/KinScenery baseUrl /world-assets/littlemartians/characters/ (1080cfa9)"
    ],
    "rights": {
     "holder": "Vanessa Rosa (Little Martians)",
@@ -218,7 +218,7 @@
    "localSource": "<team>/runtime/convergence-1080cfa9/source/worlds/littlemartians/characters/nyx.glb",
    "derivation": "tools/floaters/build-assets.mjs rebuild of the archive ceramic scan nyx--characters (manifest.json models[].source)",
    "referencedBy": [
-    "apps/web/src/world/LiveWorld.tsx FloaterView/KinScenery baseUrl /world-assets/littlemartians/characters/ (1080cfa9)"
+    "apps/web/src/LiveWorld.tsx FloaterView/KinScenery baseUrl /world-assets/littlemartians/characters/ (1080cfa9)"
    ],
    "rights": {
     "holder": "Vanessa Rosa (Little Martians)",
@@ -239,7 +239,7 @@
    "localSource": "<team>/runtime/convergence-1080cfa9/source/worlds/littlemartians/characters/kin/green-patterns-blue.glb",
    "derivation": "tools/floaters/build-assets.mjs rebuild of the archive ceramic scan green-patterns-blue--ceramic-heads (manifest.json models[].source)",
    "referencedBy": [
-    "apps/web/src/world/LiveWorld.tsx FloaterView/KinScenery baseUrl /world-assets/littlemartians/characters/ (1080cfa9)",
+    "apps/web/src/LiveWorld.tsx FloaterView/KinScenery baseUrl /world-assets/littlemartians/characters/ (1080cfa9)",
     "apps/server/src/edge/body/routes.ts body modelUrl strips kin/ (1080cfa9)"
    ],
    "rights": {
@@ -261,7 +261,7 @@
    "localSource": "<team>/runtime/convergence-1080cfa9/source/worlds/littlemartians/characters/kin/chebel.glb",
    "derivation": "tools/floaters/build-assets.mjs rebuild of the archive ceramic scan chebel--ceramic-heads (manifest.json models[].source)",
    "referencedBy": [
-    "apps/web/src/world/LiveWorld.tsx FloaterView/KinScenery baseUrl /world-assets/littlemartians/characters/ (1080cfa9)",
+    "apps/web/src/LiveWorld.tsx FloaterView/KinScenery baseUrl /world-assets/littlemartians/characters/ (1080cfa9)",
     "apps/server/src/edge/body/routes.ts body modelUrl strips kin/ (1080cfa9)"
    ],
    "rights": {
@@ -283,7 +283,7 @@
    "localSource": "<team>/runtime/convergence-1080cfa9/source/worlds/littlemartians/characters/kin/colors-lemuet.glb",
    "derivation": "tools/floaters/build-assets.mjs rebuild of the archive ceramic scan colors-lemuet--ceramic-heads (manifest.json models[].source)",
    "referencedBy": [
-    "apps/web/src/world/LiveWorld.tsx FloaterView/KinScenery baseUrl /world-assets/littlemartians/characters/ (1080cfa9)",
+    "apps/web/src/LiveWorld.tsx FloaterView/KinScenery baseUrl /world-assets/littlemartians/characters/ (1080cfa9)",
     "apps/server/src/edge/body/routes.ts body modelUrl strips kin/ (1080cfa9)"
    ],
    "rights": {
@@ -305,7 +305,7 @@
    "localSource": "<team>/runtime/convergence-1080cfa9/source/worlds/littlemartians/characters/kin/crystal-freeman.glb",
    "derivation": "tools/floaters/build-assets.mjs rebuild of the archive ceramic scan crystal-freeman--ceramic-heads (manifest.json models[].source)",
    "referencedBy": [
-    "apps/web/src/world/LiveWorld.tsx FloaterView/KinScenery baseUrl /world-assets/littlemartians/characters/ (1080cfa9)",
+    "apps/web/src/LiveWorld.tsx FloaterView/KinScenery baseUrl /world-assets/littlemartians/characters/ (1080cfa9)",
     "apps/server/src/edge/body/routes.ts body modelUrl strips kin/ (1080cfa9)"
    ],
    "rights": {
@@ -327,7 +327,7 @@
    "localSource": "<team>/runtime/convergence-1080cfa9/source/worlds/littlemartians/characters/kin/dark-blue.glb",
    "derivation": "tools/floaters/build-assets.mjs rebuild of the archive ceramic scan dark-blue--ceramic-heads (manifest.json models[].source)",
    "referencedBy": [
-    "apps/web/src/world/LiveWorld.tsx FloaterView/KinScenery baseUrl /world-assets/littlemartians/characters/ (1080cfa9)",
+    "apps/web/src/LiveWorld.tsx FloaterView/KinScenery baseUrl /world-assets/littlemartians/characters/ (1080cfa9)",
     "apps/server/src/edge/body/routes.ts body modelUrl strips kin/ (1080cfa9)"
    ],
    "rights": {
@@ -349,7 +349,7 @@
    "localSource": "<team>/runtime/convergence-1080cfa9/source/worlds/littlemartians/characters/kin/green-brains-out.glb",
    "derivation": "tools/floaters/build-assets.mjs rebuild of the archive ceramic scan green-brains-out--ceramic-heads (manifest.json models[].source)",
    "referencedBy": [
-    "apps/web/src/world/LiveWorld.tsx FloaterView/KinScenery baseUrl /world-assets/littlemartians/characters/ (1080cfa9)",
+    "apps/web/src/LiveWorld.tsx FloaterView/KinScenery baseUrl /world-assets/littlemartians/characters/ (1080cfa9)",
     "apps/server/src/edge/body/routes.ts body modelUrl strips kin/ (1080cfa9)"
    ],
    "rights": {
@@ -370,8 +370,8 @@
    "localSource": "<team>/runtime/convergence-1080cfa9/source/worlds/littlemartians/buildings/ceramic-tower.glb",
    "derivation": "tools/buildings/generate.py, after Vanessa Rosa's ceramics (core index source)",
    "referencedBy": [
-    "worlds/littlemartians/scene.json buildings[] via apps/web/src/ground/WorldGeometry.ts buildingUrl (1080cfa9)",
-    "apps/web/src/start/initial-assets.json worlds.littlemartians"
+    "worlds/littlemartians/scene.json buildings[] via apps/web/src/WorldGeometry.ts buildingUrl (1080cfa9)",
+    "apps/web/src/initial-assets.json worlds.littlemartians"
    ],
    "rights": {
     "holder": "Vanessa Rosa (Little Martians)",
@@ -391,8 +391,8 @@
    "localSource": "<team>/runtime/convergence-1080cfa9/source/worlds/littlemartians/buildings/minaret-temple.glb",
    "derivation": "tools/buildings/generate.py, after Vanessa Rosa's ceramics (core index source)",
    "referencedBy": [
-    "worlds/littlemartians/scene.json buildings[] via apps/web/src/ground/WorldGeometry.ts buildingUrl (1080cfa9)",
-    "apps/web/src/start/initial-assets.json worlds.littlemartians"
+    "worlds/littlemartians/scene.json buildings[] via apps/web/src/WorldGeometry.ts buildingUrl (1080cfa9)",
+    "apps/web/src/initial-assets.json worlds.littlemartians"
    ],
    "rights": {
     "holder": "Vanessa Rosa (Little Martians)",

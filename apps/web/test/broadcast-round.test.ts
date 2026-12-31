@@ -2,11 +2,11 @@
 // clear move the stage gives its wide in the same frame, and no frame goes without a shot.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { WorldBroadcast, ROUND_WAIT, type RundownRecord, type StageLoader } from '../src/camera/WorldBroadcast.ts';
-import { Tracker } from '../src/camera/broadcast-tracking.ts';
+import { WorldBroadcast, ROUND_WAIT, type RundownRecord, type StageLoader } from '../src/WorldBroadcast.ts';
+import { Tracker } from '../src/broadcast-tracking.ts';
 import { loaded } from './broadcast-stage-fake.ts';
-import type { Entity } from '../src/things/catalog/types.ts';
-import type { SampledEntity } from '../src/replay/take/replay.ts';
+import type { Entity } from '../../../mars/viewer/engine/world/types.ts';
+import type { SampledEntity } from '../../../mars/viewer/engine/take/replay.ts';
 
 type Entities = Record<string, { p: readonly number[] } | undefined>;
 const establish = (move: string) => ({ kind: 'scene', lead: 'group:1', wide: true, scene: 'group:1', why: 'establish', scale: 'W', move, on: 'group' });

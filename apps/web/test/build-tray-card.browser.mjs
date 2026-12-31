@@ -6,7 +6,7 @@ import {existsSync,mkdirSync,writeFileSync} from 'node:fs';
 import assert from 'node:assert/strict';
 const root=process.cwd(),i=process.argv.indexOf('--out'),run=i>0?process.argv[i+1]:root+'/.e2e/runs/build-tray-card';mkdirSync(run,{recursive:true});
 const require=createRequire(new URL('../../../apps/web/package.json',import.meta.url)),{build}=require('esbuild'),{chromium}=require('@playwright/test');
-const entry=`import './start/styles.css';import './hud/world-chrome.css';import './places/Explore.css';import './god-ui/god-panel.css';import './souls/SoulCard.css';import {BuildBar} from './god-ui/BuildBar.tsx';import {setBuildNodes} from './v2-engine/creator-build.ts';import {createRoot} from 'react-dom/client';import {useState} from 'react';
+const entry=`import './styles.css';import './world-chrome.css';import './Explore.css';import './god-ui/god-panel.css';import './SoulCard.css';import {BuildBar} from './god-ui/BuildBar.tsx';import {setBuildNodes} from './v2-engine/creator-build.ts';import {createRoot} from 'react-dom/client';import {useState} from 'react';
 const KINDS='park bench,camp stove,lantern,pine tree,water tank,picnic table,tent,canoe,signpost,wheelbarrow'.split(',').flatMap(k=>['small','old','red','tall'].map(a=>'eden:'+(a+' '+k).replaceAll(' ','_')+'@1'));
 setBuildNodes(()=>new Map(KINDS.map((defines,i)=>['k'+i,{id:'k'+i,kind:'souls:kind@1',parent:null,defines}])));const creator=Promise.resolve({entries:async()=>[]});
 function App(){const [mode,setMode]=useState(null);window.__build=setMode;

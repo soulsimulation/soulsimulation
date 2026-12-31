@@ -1,5 +1,5 @@
 // The world kit (K44, #6107): one download holding what the `soul` client borrows from the world side, so `soul`
-// never builds Rust. Its contents and version rule: docs/process/versioning.md, "The world kit". Built and published
+// never builds Rust. Its contents and version rule: docs/design/soul-repository.md, section 3. Built and published
 // by .github/workflows/kit.yml.
 //
 //   node tools/kit/pack.mjs version < tags.txt
@@ -31,7 +31,7 @@ export const PROGRAMS = ['worldd', 'gatewayd', 'directoryd', 'register-world', '
 export const LIBRARY = ['replica.js', 'replica_bg.wasm'];
 /**
  * Shared files, kept at their path in this repository under share/: a folder takes its files, tests left out; a folder
- * ending in `/**` takes its subfolders' files too. The kinds are the client's tests' fixtures.
+ * ending in `/**` takes its subfolders' files too. The kinds are the client's tests' fixtures (soul-repository.md, 2).
  */
 export const SHARE = [
   'content/kinds/**',

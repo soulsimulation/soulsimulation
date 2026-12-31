@@ -18,18 +18,18 @@
 // way, for the world's owner alone: the directory lists it only to the account holding the grant, and this page only
 // when the grant is its own world's.
 import { useEffect, useRef, useState } from 'react';
-import { userAuthHeaders } from '../account/auth-session.ts';
-import { worldKey, worldPath } from '../start/world-path.ts';
-import { requestFollowSoul, soulPresent } from '../souls/follow-soul-request.ts';
-import { loadAlone } from '../start/quietly.ts';
+import { userAuthHeaders } from '../auth-session.ts';
+import { worldKey, worldPath } from '../world-path.ts';
+import { requestFollowSoul, soulPresent } from '../follow-soul-request.ts';
+import { loadAlone } from '../quietly.ts';
 import { approvedElsewhere, closeApproval, closedHere, lineHere, listSaid, newSoulAwaited, newSoulCame, replacedBy, safeLocal, WINDOW_POLL_MS } from './window-approvals.ts';
 export { approvedElsewhere, replacedBy };
-import { countPairing } from '../start/visitor-counts.ts';
+import { countPairing } from '../visitor-counts.ts';
 import { accountSoulsOf, v2Approved, v2WorldName } from '../v2-engine/owner-mailbox.ts';
 import { v2Creator } from './god-api.ts';
 import { approvePair, keepNewName, nameAgainLine, newSoulName } from './pair-name.ts';
 import { alreadyLine, answeredLine, GOD_APPROVED, godHeading, refusedLine, type Answered } from '../pairing/words.ts';
-import { worldTitle } from '../start/world-title.ts';
+import { worldTitle } from '../world-title.ts';
 
 /** This page's world name, as its title says it (the launcher's config), for a creator's card (#6304 G1). */
 const pageWorldName = () => worldTitle((typeof window === 'undefined' ? undefined : (window as unknown as { __simConfig?: { worldName?: unknown } }).__simConfig)?.worldName, worldKey);

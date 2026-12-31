@@ -1,8 +1,8 @@
 // record/recording-meta.mjs — a playtest camera's recording described in the shared format (#5779). The observer
 // (observer/browser.mjs writeRecording) writes <camera>.webm.json, its own record; this adds <camera>.webm.meta.json.
-import { sidecar, worldFromUrl } from '../../film/recording-meta/meta.mjs';
+import { sidecar, worldFromUrl } from '../../recording-meta/meta.mjs';
 
-/** playtestRecordingFields(meta, o) → fields for tools/film/recording-meta, from the observer's recording record (`meta`)
+/** playtestRecordingFields(meta, o) → fields for tools/recording-meta, from the observer's recording record (`meta`)
  *  and the camera's options (`o`: base, kind, viewport). The world's clock is read once, as the camera opens. */
 export function playtestRecordingFields(meta, o) {
   return {

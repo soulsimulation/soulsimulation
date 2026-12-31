@@ -25,9 +25,9 @@ test('the split balances by measured seconds; unmeasured files weigh one second'
 
 test('the web legs split exactly what web-suite.sh runs with no leg: its unit files and its CPU checks (#8363)', () => {
   const suite = readFileSync(new URL('../../tools/test-harness/web-suite.sh', import.meta.url), 'utf8');
-  const listing = /done < <\((git ls-files [^|]+)\| LC_ALL=C sort \| \{ grep -E '([^']+)'.*?\| \{ grep -vE '([^']+)'/.exec(suite); // the last one: people, things and replay, the mars-engine job's
+  const listing = /done < <\((git ls-files [^|]+)\| LC_ALL=C sort \| \{ grep -E '([^']+)'/.exec(suite);
   assert.ok(listing, 'web-suite.sh lists its files with git ls-files and grep -E');
-  const unit = execSync(`${listing[1]}| LC_ALL=C sort | grep -E '${listing[2]}' | grep -vE '${listing[3]}'`, { encoding: 'utf8' }).trim().split('\n');
+  const unit = execSync(`${listing[1]}| LC_ALL=C sort | grep -E '${listing[2]}'`, { encoding: 'utf8' }).trim().split('\n');
   const cpu = JSON.parse(readFileSync(new URL('../../tools/test-harness/web-checks.json', import.meta.url), 'utf8')).cpu.map(f => `apps/web/test/${f}`);
   assert.equal(listing[2], WEB_UNIT.source);
   assert.deepEqual(legTestFiles('web'), [...unit, ...cpu].sort());

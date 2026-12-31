@@ -12,7 +12,7 @@ await mkdir(run,{recursive:true});
 await writeFile(`${run}/source.txt`,execFileSync('git',['rev-parse','HEAD'],{cwd:root})+'\n'+execFileSync('git',['status','--short'],{cwd:root}));
 const fixture=`
 import {PerspectiveCamera,Vector3} from 'three';
-import {WorldNavigation,createWorldOrbitControls} from './src/camera/WorldNavigation.ts';
+import {WorldNavigation,createWorldOrbitControls} from './src/WorldNavigation.ts';
 const canvas=document.querySelector('canvas'),camera=new PerspectiveCamera(45,4/3,.1,600);
 camera.position.set(0,3,10);const context={mode:'manual',navigation:'free',lifecycle:'eden:epoch1:body:present:live'};
 let controls=createWorldOrbitControls(camera,canvas,new Vector3(0,1,0),context),disposed=false;

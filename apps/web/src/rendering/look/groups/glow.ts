@@ -3,7 +3,7 @@
 // it is a frosted ball that is off or barely on, at night it is brightest in the middle and warmer and softer to the rim.
 // Hour and strength follow the page's night lights, as for the light volume (volume.ts) and the halos.
 import * as THREE from 'three';
-import { drawOrder } from '../../../drawing/InstanceOrder.ts';
+import { drawOrder } from '../../../InstanceOrder.ts';
 import { isFilm } from '../glass-film.ts';
 import { lookPatches, registerLookFrame, registerLookPatch, type LookPatch } from '../registry.ts';
 import { amberNow, amberUniforms, putAmber } from '../lamp-glass.ts';

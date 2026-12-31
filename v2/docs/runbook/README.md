@@ -12,6 +12,9 @@ holds the world, as root, after the install ([install.md](install.md)). The link
 for procedures such as restoring from a bucket. The planned world-operation wrappers accept `--help` and
 `SOULS_OPS_DRY=1`, which prints the operations without running them. Run drills on a machine that serves no worlds.
 
+**Faults are forced only on an isolated world with its own data**, never on a live world, its services or its
+visitors' traffic. That holds for the tests before a release too.
+
 | # | Situation | What you see | The command | Page |
 |---|---|---|---|---|
 | 1 | You are told a world or the machine is in trouble | a message naming the world and `down`, `stalled`, `lag`, `restart-loop` or `stream`, or a unit and `service down` or `service restarting`, or `disk` or `full` | none: the message is the watcher's; go to 2 | [alerts.md](alerts.md) |
@@ -45,5 +48,4 @@ examples on the other pages against their source files. It reads the documents a
 - [operators.md](operators.md): who may edit every world of the site, and how that is given and taken away.
 - [mcp.md](mcp.md): the MCP endpoint that apps which take only a URL use to run a Soul.
 - [reseed-and-binding.md](reseed-and-binding.md): the file that binds a world's page to its engine world, and a fresh start of a world.
-- [machines.md](machines.md): a machine's facts, what the goal costs, and worlds on more than one machine.
 - [limits-run.md](limits-run.md): the limits run (0.133 P3), measured once on the production machine after every world has moved.

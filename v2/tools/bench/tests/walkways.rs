@@ -4,7 +4,7 @@
 //!
 //! - **The world**: Eden 2026's facts loaded with every entry in `content/kinds` (generated, never committed:
 //!   `node v2/tools/import-eden/export/export.ts` from the repository root, or `EDEN_FACTS=<file>`), the map a standard
-//!   body walks on built from its tree, as `v2/crates/import-eden/tests/rooms.rs` builds it.
+//!   body walks on built from its tree, as `v2/tools/import-eden/tests/rooms.rs` builds it.
 //! - **The walkways**: the things whose entry is one of [`WALKWAYS`] (the list lives here only, #6524), each its own
 //!   line ([`F_LINE`], world mm) and width ([`F_LINE_WIDTH`]; Eden writes none, so its def's `params.width` stands in
 //!   and is counted). A point is on a walkway when it lies within half the width of a line.

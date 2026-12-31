@@ -7,7 +7,7 @@ import { Suspense, act, type ReactNode } from 'react';
 // The panel's chunk is gone (a flaky connection, or a release since the page was opened): every import of it rejects.
 let godLoads = 0;
 registerHooks({ resolve(specifier, context, next) {
-  if (specifier === '../hud/GodPanel.tsx' && context.parentURL?.endsWith('/god-ui/god-panel-part.tsx')) {
+  if (specifier === '../GodPanel.tsx' && context.parentURL?.endsWith('/god-ui/god-panel-part.tsx')) {
     godLoads++; throw new TypeError('Failed to fetch dynamically imported module: GodPanel.js');
   }
   return next(specifier, context);
@@ -47,7 +47,7 @@ function installDom() {
 test('A3: a God Mode panel whose import rejects stays in its own boundary; the world shell draws on', async () => {
   const container = installDom();
   const { createRoot } = await import('react-dom/client');
-  const { BootBoundary } = await import('../src/start/boot-boundary.tsx');
+  const { BootBoundary } = await import('../src/boot-boundary.tsx');
   const { GodPanel } = await import('../src/god-ui/god-panel-part.tsx');
   const { openGod, closeGod } = await import('../src/god-ui/god-store.ts');
   let rootFailed = 0;
@@ -78,8 +78,8 @@ test('A3: a God Mode panel whose import rejects stays in its own boundary; the w
 test('A1: a part that throws while drawing shows one quiet retry in its place, and the retry draws it again', async () => {
   const container = installDom();
   const { createRoot } = await import('react-dom/client');
-  const { BootBoundary } = await import('../src/start/boot-boundary.tsx');
-  const { lazyPart } = await import('../src/start/optional-part.tsx');
+  const { BootBoundary } = await import('../src/boot-boundary.tsx');
+  const { lazyPart } = await import('../src/optional-part.tsx');
   let rootFailed = 0, broken = true;
   (globalThis as { __soulsBoot?: unknown }).__soulsBoot = { started() {}, fail() { rootFailed++; } };
   const Day = lazyPart('Day', async () => function Day() { if (broken) throw new Error('drawing failed'); return <p data-day="1">day</p>; });

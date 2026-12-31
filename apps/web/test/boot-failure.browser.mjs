@@ -55,10 +55,10 @@ function args(argv) {
  *  launcher chunk. */
 function files(dist) {
   const m = JSON.parse(readFileSync(join(dist, '.vite/manifest.json'), 'utf8'));
-  const main = m['index.html'], early = m['src/start/early-entry.ts'], launcher = m['src/start/LauncherRoot.tsx'];
+  const main = m['index.html'], early = m['src/early-entry.ts'], launcher = m['src/LauncherRoot.tsx'];
   if (!main || !early || !launcher) throw Error('manifest: no main, early or launcher entry');
   const seen = new Set(), walk = (k) => { for (const i of m[k]?.imports ?? []) if (!seen.has(i)) { seen.add(i); walk(i); } };
-  walk('src/start/early-entry.ts');
+  walk('src/early-entry.ts');
   const own = (main.imports ?? []).filter((k) => !seen.has(k)).map((k) => m[k].file);
   const chunk = own.find((f) => /\/app-shared-/.test(f)) ?? own[0];
   if (!chunk) throw Error('manifest: the main entry has no chunk of its own');

@@ -2,7 +2,7 @@
 // bundle that holds the moment, inflated and validated by the replica's historyTimeline, so the page's thread
 // only turns the records into takes (history.ts). Only the WASM module, the header, the day indexes read and the last
 // minute read are kept between seeks, and none of them once its read failed (#6357). The node records are read as the stream worker reads them, the fields the bridge reads.
-import { eitherSignal } from '../start/either-signal.ts';
+import { eitherSignal } from '../either-signal.ts';
 import init, { historyTimeline } from 'replica';
 import * as replica from 'replica';
 import { decode } from './source/profile.ts';

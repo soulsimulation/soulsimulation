@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
-import {worldClockAt,worldMinutes,worldTimeText} from '../src/world/world-clock.ts';
-import {bubbleLift,popupMs,speakNow,speakingClock,speakingNow} from '../src/speech/dialogue-speaking.ts';
+import {worldClockAt,worldMinutes,worldTimeText} from '../src/world-clock.ts';
+import {bubbleLift,popupMs,speakNow,speakingClock,speakingNow} from '../src/dialogue-speaking.ts';
 
 const chunk=(start:number,iso:string)=>({fromTick:start,toTick:start+20,take:{startTick:start,ticks:20,finalState:{env:{datetime:iso}}}});
 

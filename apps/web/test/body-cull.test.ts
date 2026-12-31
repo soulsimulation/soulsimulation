@@ -1,7 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import {cullAsOneBody} from '../src/people/people.ts';
+import {cullAsOneBody} from '../../../mars/viewer/app/engine-view/people.ts';
 
 // A body of two skinned parts on one skeleton (a torso at hip height and an eye at head height) and a rigid prop.
 function body(){

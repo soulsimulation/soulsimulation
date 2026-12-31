@@ -1,7 +1,7 @@
 # import-world
 
 Engine v2 X6 (#2819): each world's built content brought over from a backup of its database, so the cut-over loses
-nothing a creator made. N1's loader (`v2/crates/import-eden`) builds the tree; this tool reads a live world instead of
+nothing a creator made. N1's loader (`v2/tools/import-eden`) builds the tree; this tool reads a live world instead of
 Eden's template, and prints the release owner's row per world.
 
 One command, from the repository root:

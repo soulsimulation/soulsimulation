@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { CORE_KIT, WorldModel, applyBatch, coreRef, describeSchedule, eventsOn, followPatch, isOpen, scheduleSlots, type Op, type Refused } from './index.ts';
+import { CORE_KIT, WorldModel, applyBatch, coreRef, describeSchedule, eventsOn, followPatch, isOpen, scheduleSlots, type Accepted, type Op, type Refused } from './index.ts';
 
 function fresh() {
   const w = new WorldModel({ constants: { extent: 1000, ground: 'land' }, seed: 'layers' });

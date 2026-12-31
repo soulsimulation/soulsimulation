@@ -1,8 +1,8 @@
 // The native carry playback of a past window (history.ts): one seeked bundle fed through a window's bridge and, for a
 // native carry, the window's fork of the page's carried parts. Loaded the first time a past window is played, so the
 // page's first load does not carry it (the bundle gate: history.ts is in a chunk every visitor loads).
-import type { HeldEntry, HeldSet } from '../people/held-entry.ts';
-import type { HeldPicture } from '../people/held-projection.ts';
+import type { HeldEntry, HeldSet } from '../../../../mars/viewer/app/engine-view/held-entry.ts';
+import type { HeldPicture } from '../../../../mars/viewer/app/engine-view/held-projection.ts';
 import type { Entity } from '@souls/world-compiler';
 import type { CarriedParts } from './take-parts.ts';
 import type { V2Bridge } from './bridge.ts';

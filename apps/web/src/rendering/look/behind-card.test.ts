@@ -1,6 +1,6 @@
 import { mock, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { arrivalMark } from '../../start/arrival-marks.ts';
+import { arrivalMark } from '../../arrival-marks.ts';
 import { BEHIND_MS, behindCard } from './behind-card.ts';
 
 void test('work behind the arrival card: in turns, from when the world stands, and not once the page is live', async () => {

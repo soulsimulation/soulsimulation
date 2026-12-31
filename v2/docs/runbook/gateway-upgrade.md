@@ -55,7 +55,7 @@ the script names every world the machine serves. A release (O18) runs the same p
 
 `o16-run` (`v2/tools/ops/src/gateway_run.rs`) runs one world (`worldd gateway-link`, I4's world with one toggle per
 agent), its gateway, and one scripted client per agent of a schedule from the shared shapes
-(`v2/tools/measure/driver/loads.mjs`: `target-even` is even, `target` uneven). The gateway is upgraded (SIGTERM, then the new
+(`v2/tools/driver/loads.mjs`: `target-even` is even, `target` uneven). The gateway is upgraded (SIGTERM, then the new
 build) at 20 s and killed (SIGKILL, back after 1 s) at 40 s. It prints each event's row (agents current within 5 s,
 and the time from the event to current: p50, p99, slowest) and the intents' row (each intent's answers from the
 world, and every acknowledged intent among the log's answered rows).

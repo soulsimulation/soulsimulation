@@ -129,11 +129,11 @@ async function pairSeat({ run, world, page, dir, client, name, index, record }) 
 /** The film's frame rate and size: the take's own (`take.mp4.json` says what the page drew). */
 export const FILM = { fps: 30, size: '1280x720', seconds: 600 };
 
-/** The world filmed by the take path (tools/film/launch-video/capture.mjs, as the strangers' hall is): the world's canvas on
+/** The world filmed by the take path (tools/launch-video/capture.mjs, as the strangers' hall is): the world's canvas on
  *  the GPU, uncut and at real speed, from the case's fixed camera, until stop() (FILM.seconds at most). A screencast of
  *  the page kept about 18 distinct frames a second (#5788). → {stop() → the take's sidecar} */
 async function film({ url, dir, camera, log }) {
-  const { capture } = await import('../../film/launch-video/capture.mjs'), { cameraShot } = await import('../../film/launch-video/scene.mjs');
+  const { capture } = await import('../../launch-video/capture.mjs'), { cameraShot } = await import('../../launch-video/scene.mjs');
   let end = null; const until = new Promise((r) => { end = r; });
   const shot = cameraShot({ fixed: { position: camera.eye, target: camera.at, fov: 50 } }, FILM.seconds, 16 / 9);
   let take = null;

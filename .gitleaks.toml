@@ -74,5 +74,5 @@ regexes = ['''REDACTEDREDACTEDREDACTEDREDACTED''']
 [[allowlists]]
 description = "sha256 file pins in Mars eden-expansion-assets release notes"
 condition = "AND"
-paths = ['''apps/web/src/old-worlds/content/assets/eden-expansion-assets/[^/]+\.md$''']
+paths = ['''mars/viewer/app/engine-view/content/assets/eden-expansion-assets/[^/]+\.md$''']
 regexes = ['''^[0-9a-f]{64}$''']

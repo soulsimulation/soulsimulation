@@ -8,14 +8,14 @@ import ts from 'typescript';
 import * as THREE from 'three';
 import { InView } from '../rendering/look/in-view.ts';
 
-const transform = new Set(['../light/world-env.ts', '../ground/WorldGeometry.ts'].map((path) => new URL(path, import.meta.url).href));
+const transform = new Set(['../world-env.ts', '../WorldGeometry.ts'].map((path) => new URL(path, import.meta.url).href));
 const hooks = registerHooks({ load(url, context, next) {
   if (!transform.has(url)) return next(url, context);
   return { format: 'module', shortCircuit: true, source: ts.transpileModule(readFileSync(new URL(url), 'utf8'), { compilerOptions: { target: ts.ScriptTarget.ESNext, module: ts.ModuleKind.ESNext } }).outputText };
 } });
 (globalThis as unknown as { location?: URL }).location ??= new URL('http://offline.invalid/w/fixture');
-const { Daylight } = await import('../ground/WorldGeometry.ts');
-const { createWorldAtmosphere } = await import('../light/WorldAtmosphere.ts');
+const { Daylight } = await import('../WorldGeometry.ts');
+const { createWorldAtmosphere } = await import('../WorldAtmosphere.ts');
 hooks.deregister();
 
 /** 400 flowers and 400 tufts of grass round the camera. What the atmosphere finds of them, scan by scan, while the camera turns. */

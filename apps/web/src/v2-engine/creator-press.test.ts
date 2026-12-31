@@ -23,7 +23,7 @@ class Ws {
 }
 const SCOPE = '2b'.repeat(16), GRANT = `creator-${SCOPE}-7`, NODE = `${SCOPE}.40`;
 Object.assign(globalThis, { window: globalThis, WebSocket: Ws, location: new URL('http://localhost:5960/w/eden/'), __simConfig: { v2Stream: '/s/w/x-0/views/a/b/', v2Gateway: '/v2/ws', v2Directory: '/' } });
-const { publishSession } = await import('../account/auth-session.ts');
+const { publishSession } = await import('../auth-session.ts');
 const { v2World } = await import('./owner-mailbox.ts');
 const { ANSWER_WITHIN_MS, CLOSED, PRAYER_WITHIN_MS, UNREACHED, V2Creator, prayerRefusal, refusalText } = await import('./creator-socket.ts');
 

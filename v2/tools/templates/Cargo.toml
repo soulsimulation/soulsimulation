@@ -6,7 +6,7 @@ publish.workspace = true
 description = "Engine v2 G9 (#2798): a checkpoint published as a template, and the scan that finds no Soul, body or private state in a world."
 
 [dependencies]
-import-eden = { path = "../../crates/import-eden" }
+import-eden = { path = "../import-eden" }
 replica = { path = "../../crates/replica" }
 sim = { path = "../../crates/sim" }
 skills = { path = "../../crates/skills" }

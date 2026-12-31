@@ -7,7 +7,7 @@ import terrainKit from '../../../../packages/world-compiler/src/core-kit/terrain
 import { GroundCover, coverMaterial } from './ground-cover.ts';
 import { BLOCK_CELL, blockCellsOf } from './ecology.mesh.ts';
 import { COVER_CELL, REC, cellKind, cellSites, coverIndex } from './ground-cover-recipe.ts';
-const fixtureModule = '../../test/fixtures/context-views.mjs';
+const fixtureModule = '../../../../tools/context-views/fixture.mjs';
 const { genesis } = await import(fixtureModule);
 
 function fixture() {

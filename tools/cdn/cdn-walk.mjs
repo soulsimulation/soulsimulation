@@ -16,20 +16,20 @@
 // A world's uploads on today's engine (/w/<slug>/v2/uploads/<hash>) come from the origin by design: counted as v2Uploads.
 // The last lines name every problem of every failed page ("PROBLEM <page> <device>: ..."), which ship.sh prints.
 // Read-only public page loads; no credentials.
-//   node tools/cdn/cdn-walk.mjs <outDir> <url>... [--manifest apps/web/src/start/cdn-manifest.json] [--wait 25000] [--devices desktop1,phone2] [--cdn https://cdn.soul.game]
+//   node tools/cdn/cdn-walk.mjs <outDir> <url>... [--manifest apps/web/src/cdn-manifest.json] [--wait 25000] [--devices desktop1,phone2] [--cdn https://cdn.soul.game]
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { findPlaywright } from '../lib/browser/playwright.mjs';
 import { chromeLease } from '../lib/browser/chrome-lease.mjs';
-import { manifestAsset, readCdnManifest } from '../../apps/web/src/start/cdn-assets.ts';
+import { manifestAsset, readCdnManifest } from '../../apps/web/src/cdn-assets.ts';
 import { judgePage, uploadOf, v2UploadOf } from './cdn-walk-page.mjs';
 import { originCacheClass, originCacheProblem } from './origin-cache.mjs';
 import { recordWorldSockets } from '../world-launcher/deploy/socket-observer.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 const args = process.argv.slice(2), opt = (k, d) => { const i = args.indexOf('--' + k); if (i < 0) return d; const v = args[i + 1]; args.splice(i, 2); return v; };
-const manifestFile = resolve(opt('manifest', resolve(root, 'apps/web/src/start/cdn-manifest.json')));
+const manifestFile = resolve(opt('manifest', resolve(root, 'apps/web/src/cdn-manifest.json')));
 const WAIT = Number(opt('wait', 25000));
 const CDN_HOST = new URL(opt('cdn', 'https://cdn.soul.game')).host;   // --cdn <origin>: the asset CDN the build names
 const DEVICES = opt('devices', 'desktop1,desktop2,phone1,phone2').split(',');

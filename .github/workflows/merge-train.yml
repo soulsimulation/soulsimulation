@@ -25,7 +25,7 @@
 # Without the rule, everything below applies as written.
 #
 # Landing mode (landingMode in .github/scripts/merge-train.mjs, decided by the pick step; decision PD10)
-#   non-strict           T0-T2, no strict path (STRICT_PATHS: the page's people, things and replay, packages/engine-*, kernel and world-compiler,
+#   non-strict           T0-T2, no strict path (STRICT_PATHS: mars/, packages/engine-*, kernel and world-compiler,
 #                        packages/conformance, pnpm-lock.yaml, the walk and bundle baselines, .github/workflows/),
 #                        required checks green on the current head, GitHub reports it mergeable without conflict, and
 #                        main's CI green: squash-merged as is, even when behind main (steps 1-2 skipped). Main's own

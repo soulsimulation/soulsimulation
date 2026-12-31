@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import { paintNightMap, EDEN_NIGHT_SOURCES, EDEN_NIGHT_PATHS, type NightSource, NIGHT_MAP_BOUNDS, setNightLightStrength, nightLightStrength, nightSource, collectNightSources, installNightLighting, paintNightSources } from '../src/light/WorldNightLights.ts';
+import { paintNightMap, EDEN_NIGHT_SOURCES, EDEN_NIGHT_PATHS, type NightSource, NIGHT_MAP_BOUNDS, setNightLightStrength, nightLightStrength, nightSource, collectNightSources, installNightLighting, paintNightSources } from '../src/WorldNightLights.ts';
 
 const at=(data:Uint8Array,w:number,h:number,x:number,z:number)=>{const {x0,z0,x1,z1}=NIGHT_MAP_BOUNDS,i=Math.floor((x-x0)/(x1-x0)*w),j=Math.floor((z-z0)/(z1-z0)*h),k=(j*w+i)*4;return data[k]+data[k+1]+data[k+2];};
 

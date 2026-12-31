@@ -1,5 +1,5 @@
 // VOCAB-MECH authoring: one call per catalogue type. kitDef (dsl.mjs) + the catalogue's category, synonyms,
-// parameter conventions, variants and actuators. Checked by build.mjs (vocab lint).
+// parameter conventions, variants and actuators. Guide: docs/god/VOCAB.md. Checked by build.mjs (vocab lint).
 //
 //   vocabDef({ name, category, synonyms, description, shapes, palette,
 //              conventions: ['stretch', 'paint', 'wear'],          // default; add 'warp' for organic things

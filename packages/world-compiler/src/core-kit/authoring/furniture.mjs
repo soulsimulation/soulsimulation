@@ -2,7 +2,7 @@
 // interiors vocabulary (mars/viewer/app/engine-view/content/assets/eden-interiors/furniture.ts):
 // same sizes and palette, drawn as rounded low-poly kit/2 shapes. Origin on the floor at the
 // footprint centre, front (the side you use it from) +z.
-import { box, cap, cbox, cyl, kitDef, lathe, rbox, seat, shelf, sph, surface, bedSlot, tor } from './dsl.mjs';
+import { box, cap, cbox, cyl, kitDef, lathe, rbox, seat, shelf, sph, surface, bedSlot, stand, tor } from './dsl.mjs';
 
 export const C = { oak: '#9a6b43', walnut: '#5e3d27', pine: '#c49a63', ash: '#d8c3a0', paint: '#e9e4d8', iron: '#3b3d40', brass: '#b8913f', linen: '#ece3cf', sage: '#8ea47f', teal: '#3f7f86', rust: '#b0573a', ochre: '#d19c3c', plum: '#7a4a6a', navy: '#34476b', rose: '#c98b86', cream: '#f2ead8', slate: '#46505a', white: '#f4f2ec', black: '#222222', screen: '#9fd3e6', lamp: '#ffd99a' };
 const BOOKS = ['#8b2f2f', '#2f5d8b', '#3d7a4a', '#c79a3a', '#6b3f7a', '#b5562d', '#d8cdb0', '#4a6f7a'];

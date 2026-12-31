@@ -1,5 +1,5 @@
 // A classic body (casual, punk, woman: 9 to 13 skinned primitives) draws as one skinned mesh with the palette material
-// (apps/web/src/people/body-merge.ts). The merged draw must carry every primitive's vertices, skin, colour,
+// (mars/viewer/app/engine-view/body-merge.ts). The merged draw must carry every primitive's vertices, skin, colour,
 // finish role and roughness, keep the renderer's per-body draw order, skin to the same place, and stay out of the way
 // of what reads the primitives (they stay, hidden).
 import {test} from 'node:test';
@@ -7,14 +7,14 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import * as THREE from 'three';
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
-import {createRig as makeRig,templateFromGltf,type Template} from '../src/people/people.ts';
-import {applyHumanFinish,humanFinishRoleIdOf} from '../src/people/human-presets/finish.ts';
-import {BODY_DRAW,mergeRigBody,setBodyMerged} from '../src/people/body-merge.ts';
+import {createRig as makeRig,templateFromGltf,type Template} from '../../../mars/viewer/app/engine-view/people.ts';
+import {applyHumanFinish,humanFinishRoleIdOf} from '../../../mars/viewer/app/engine-view/content/details/human-presets/finish.ts';
+import {BODY_DRAW,mergeRigBody,setBodyMerged} from '../../../mars/viewer/app/engine-view/body-merge.ts';
 
 // as HumanViews.make does for every body it shows
 const createRig=(t:Template)=>{const r=makeRig(t);mergeRigBody(r);return r;};
 
-const load=(name:string)=>{const b=readFileSync(new URL(`../../../apps/web/public-assets/modular/environment/animated-${name}.glb`,import.meta.url));return new GLTFLoader().parseAsync(b.buffer.slice(b.byteOffset,b.byteOffset+b.byteLength),'');};
+const load=(name:string)=>{const b=readFileSync(new URL(`../../../mars/viewer/public/modular/environment/animated-${name}.glb`,import.meta.url));return new GLTFLoader().parseAsync(b.buffer.slice(b.byteOffset,b.byteOffset+b.byteLength),'');};
 const skinned=(root:THREE.Object3D)=>{const out:THREE.SkinnedMesh[]=[];root.traverse(o=>{if((o as THREE.SkinnedMesh).isSkinnedMesh)out.push(o as THREE.SkinnedMesh);});return out;};
 const shown=(o:THREE.Object3D)=>{for(let p:THREE.Object3D|null=o;p;p=p.parent)if(!p.visible)return false;return true;};
 

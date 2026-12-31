@@ -2,8 +2,8 @@
 // stops to the way of its last step, unless something turned it since: a record that says the same turn as before the move means just that.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { sampleTake } from '../replay/take/replay.ts';
-import type { Take } from '../replay/take/types.ts';
+import { sampleTake } from '../../../../mars/viewer/engine/take/replay.ts';
+import type { Take } from '../../../../mars/viewer/engine/take/types.ts';
 import { V2Bridge } from './bridge.ts';
 import { defaultLookOf, entityWithLook, seededLooksReady } from './take-bodies.ts';
 import { DT, TICK_US } from './takes.ts';

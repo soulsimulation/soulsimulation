@@ -3,8 +3,8 @@
 Setup, the one command for a local world, and how to try a change. The folders are listed in the
 [documents' index](README.md).
 
-The checkout can live at any chosen location. Use repository-relative commands, and see
-[moving an existing checkout](#moving-an-existing-checkout) before you move one with work in it.
+The checkout can live independently of any strategy workspace. Use repository-relative commands and the
+[workspace recovery guide](process/workspace-relocation.md) when moving an existing installation.
 
 ## Requirements
 
@@ -71,7 +71,7 @@ the dev sign-in and the production front door, and binds the page to the new eng
 `tools/world-launcher/v2-switch.mjs`, as on soul.game. `--template` names any `worlds/templates/*.json` (Eden's map
 is applied for `eden-2026.json`); `--create` starts with no world and lets the home page's New world make one. A
 screenshot of one view: the page's `?shot=1&eye=x,y,z&at=x,y,z` mode.
-`pnpm build:viewer` (`tools/assets/mars-web.mjs`) copies `apps/web/public-assets` to `apps/web/dist-assets`. The
+`pnpm build:viewer` (`tools/assets/mars-web.mjs`) copies `mars/viewer/public` to `mars/viewer/dist/client`. The
 launcher serves its character kit and animation clips to the page. A complete copy is reused while its input stamp
 matches.
 
@@ -266,7 +266,7 @@ it compiles, engine-build gives the time now to every file whose content differs
 compiled from (`engine-build.compiled`): a file put back with an old time is still built (#7626). `run.sh` first looks for a published kit
 of the same version and puts its programs into that folder (`v2/tools/dev/ready.mjs`,
 [a first copy without a build](#a-first-copy-without-a-build)); the kit's WASM package lacks the `vectors`
-exports. `v2/tools/ci.sh` builds its own; `v2/tools/check/encoding-vectors/run.mjs` and
+exports. `v2/tools/ci.sh` builds its own; `v2/tools/encoding-vectors/run.mjs` and
 `v2/tools/bench/replica-equal`, run by hand, stop with an error without them and need a build. Run `node v2/tools/dev/engine-build.mjs` alone to
 fetch a checkout's build for a tool that does not start a world (a bench). V2_BIN and V2_REPLICA_PKG still name
 other builds; in CI (`CI` set) nothing is shared and the builds are as before.
@@ -493,8 +493,9 @@ the port it began with, for the Soul knows the world by its address. Its path ha
 
 ## Layout
 
-What each folder is stands in the [documents' index](README.md), the page's own folders in
-[apps/web/README.md](../apps/web/README.md).
+What each folder is stands in the [documents' index](README.md). `mars/` is not the Mars world: it holds the people's
+character kit and renderer parts the page uses. Do not delete it as cosmetic cleanup
+([mars/AGENTS.md](../mars/AGENTS.md)).
 
 ## Changing the layout
 
@@ -511,24 +512,6 @@ display name. A new compatible world should not require editing the engine.
 
 Coordinate broad path changes with active owners before editing. A source move must not cause a feature lane to
 lose its implementation or invalidate proof without review. Keep the normal tier, review and release requirements.
-
-## Moving an existing checkout
-
-- `.worktrees/` may hold isolated issue worktrees and `.local/` private run data, operational mappings and retained records;
-  git ignores both. Actual machine paths, SSH targets, credentials and private resource identifiers do not belong in shared
-  docs, issues, proof or screenshots.
-- Pause writers and reach a safe checkpoint for active release operations. Snapshot each worktree's branch, HEAD, tracked
-  diff, untracked files, evidence and jobs, with a private old-to-new path map. Do not clean, reset, prune or rewrite shared
-  history to make a move.
-- Prefer same-filesystem renames. Move the main checkout and linked worktrees, then run `git worktree repair` from the new
-  main checkout with the actual worktree paths. Confirm refs, diffs and untracked files survived.
-- Repair symlinks, generated dependency launchers and private mappings. Do not blindly replace historical source SHAs, public
-  domains, world names or evidence hashes.
-- Verify hooks remain enabled, dependencies execute, assets resolve and a local world starts. A relocation does not justify
-  repeating a paid check, rebuilding unchanged assets or declaring old failures passed.
-
-A directory move is not a repository transfer or a production deployment, and adds no approval, spending, scheduling or
-deployment authority.
 
 ## Conventions
 

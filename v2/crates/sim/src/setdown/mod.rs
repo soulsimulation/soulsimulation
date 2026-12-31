@@ -131,7 +131,7 @@ pub const SURFACE_PITCH: i64 = 50_000;
 pub const SILL_DEPTH: i64 = 400;
 /// The least height a thing is counted as having when it meets what stands beside it, mm (a chalk mark meets a rug).
 pub const LOW: i64 = 50;
-/// N1's fields a window carries (`v2/crates/import-eden`): its width and its sill's height, mm.
+/// N1's fields a window carries (`v2/tools/import-eden`): its width and its sill's height, mm.
 pub const F_WIDTH: u64 = 8;
 pub const F_SILL: u64 = 10;
 

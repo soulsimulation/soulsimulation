@@ -127,7 +127,7 @@ them; a hit fails the take (exit 4, privacy kind `panel-text`) before anything i
 `<clip>.panel.json`, which `upload.mjs` checks like any payload; attach it with the clip.
 
 - Browsers: uses `PLAYWRIGHT_BROWSERS_PATH`, else `/opt/pw-browsers` when present. If Chromium is missing:
-  `PLAYWRIGHT_BROWSERS_PATH="$PWD/.e2e/browsers" pnpm --filter @souls/web exec playwright install chromium`.
+  `PLAYWRIGHT_BROWSERS_PATH="$PWD/.e2e/browsers" pnpm --filter mars-campus-viewer exec playwright install chromium`.
 - Playwright is resolved the same way the playtest harness does (`tools/playtest/lib/platform.mjs`: a global
   `playwright`, else `@playwright/test` from `apps/web`). No GPU is needed; WebGL runs on SwiftShader. A busy machine drops frames: record on a GPU runner instead (`docs/testing.md#recording-a-proof-clip-on-a-gpu-runner`; `SIM_PROOF_GPU=hardware` makes the recorder use and name a hardware renderer).
 - `--max-seconds` defaults to the policy's `max_seconds`. Exit 3 means the journey ran past it: shorten it.

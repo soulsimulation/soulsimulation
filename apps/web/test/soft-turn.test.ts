@@ -1,5 +1,5 @@
 import test from 'node:test'; import assert from 'node:assert/strict';
-import { softTurn, type Point } from '../src/camera/soft-turn.ts';
+import { softTurn, type Point } from '../src/soft-turn.ts';
 const run = (fps: number, seconds: number, v: Point = [0, 0, 0]) => { let s: { at: Point; v: Point } = { at: [0, 0, 0], v }; const x = [0]; for (let i = 0; i < fps * seconds; i++) { s = softTurn(s.at, [1, 0, -2], s.v, 3, 1 / fps); x.push(s.at[0]); } return { ...s, x }; };
 test('it starts and ends softly, arrives and never runs past its goal', () => {
   const { at, v, x } = run(60, 5), step = x.slice(1).map((b, i) => b - x[i]); assert.ok(step.every((d) => d > 0) && Math.max(...x) < 1); const most = Math.max(...step);

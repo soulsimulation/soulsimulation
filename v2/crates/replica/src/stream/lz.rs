@@ -1,5 +1,5 @@
 //! The packing inside a stream part (Engine v2 V1, #2710): a small LZ77 written out here, so the same code packs in
-//! the world and unpacks in the WASM library, and `replica` gains no dependency. The
+//! the world and unpacks in the WASM library, and `replica` gains no dependency. Fact 8 of the V lane's notes:
 //! compression is inside the file, because a trained dictionary cannot travel over HTTP to every browser.
 //!
 //! Format: `varint(raw length)`, then sequences of `varint(literal count)`, the literals, and `varint(match length −

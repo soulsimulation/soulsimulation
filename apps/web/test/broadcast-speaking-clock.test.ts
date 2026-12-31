@@ -2,8 +2,8 @@
 // A conversation that is speaking now must reach the director as recent (it was decades old before the conversion).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { WorldBroadcast } from '../src/camera/WorldBroadcast.ts';
-import { popupMs, speakingNow, speaksNow } from '../src/speech/dialogue-speaking.ts';
+import { WorldBroadcast } from '../src/WorldBroadcast.ts';
+import { popupMs, speakingNow, speaksNow } from '../src/dialogue-speaking.ts';
 
 test('DIRECTOR2: a Soul speaking now is a conversation for the broadcast, whatever the clocks', () => {
   const g = globalThis as unknown as { __soulsBroadcastCuts?: { key: string }[] };

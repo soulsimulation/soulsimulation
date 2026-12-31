@@ -135,7 +135,7 @@ test('CDN2: every /blobs/assets/ file the web client names has a BLOBS record an
     for (const m of (await readFile(new URL(f, src), 'utf8')).matchAll(/\/blobs\/assets\/[0-9a-f]{2}\/[0-9a-f]{64}\.[a-z0-9]+/g)) named.add(m[0]);
   }
   const blobs = JSON.parse(await readFile(new URL('./served-blobs.json', import.meta.url), 'utf8')).objects;
-  const manifest = JSON.parse(await readFile(new URL('../../apps/web/src/start/cdn-manifest.json', import.meta.url), 'utf8')).assets;
+  const manifest = JSON.parse(await readFile(new URL('../../apps/web/src/cdn-manifest.json', import.meta.url), 'utf8')).assets;
   assert.ok(named.size >= 2);
   for (const path of named) {
     const r = blobs.find(b => b.blob === path);
@@ -429,8 +429,8 @@ test('CDN3: the checker asks br, br, Chrome\'s header, identity, gzip and requir
 test('CDN3: /modular records carry the exact version queries the client requests, in both namespaces', async () => {
   const served = await readServed(), modular = served.objects.filter(r => r.class === 'modular');
   assert.deepEqual(modular, await modularRecords());
-  const manifest = JSON.parse(await readFile(new URL('../../apps/web/src/start/cdn-manifest.json', import.meta.url), 'utf8')).assets;
-  const wire = await readFile(new URL('../../apps/web/src/people/character-wire.ts', import.meta.url), 'utf8');
+  const manifest = JSON.parse(await readFile(new URL('../../apps/web/src/cdn-manifest.json', import.meta.url), 'utf8')).assets;
+  const wire = await readFile(new URL('../../mars/viewer/app/engine-view/character-wire.ts', import.meta.url), 'utf8');
   // The 11 files every world requests at arrival (CDN2 capture, 2026-10-20), with their live query strings.
   const arrival = ['animated-casual.mesh.glb?v=767b7c427cc6', 'animated-woman.mesh.glb?v=7cce8c4153ce', 'animated-punk.mesh.glb?v=3d971341fe35', 'clips-ual.glb?v=372246400b19', 'clips-ual-woman.glb?v=0b81be6416c1',
     'eden-boats-bikes.glb?v=imports-1', 'eden-animals.glb?v=imports-1', 'eden-crops.glb?v=imports-1', 'eden-nature.glb?v=imports-1', 'eden-food.glb?v=imports-1', 'eden-interior.glb?v=imports-1'];

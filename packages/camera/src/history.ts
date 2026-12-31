@@ -1,6 +1,6 @@
 // State in: who is where, as a `Sampler` (seconds → subject poses). The same planner runs on recorded history (take
 // chunks, as `/v1/takes` serves them) or on any other source of poses; it asks for nothing else.
-import type { Sampler, SubjectPose } from './shots.ts';
+import type { Sampler, SubjectPose } from '../../../mars/viewer/engine/camera/shots.ts';
 
 /** The fields of a take chunk this reads (mars-take/4 as served by `/v1/takes`). */
 export type HistoryChunk = { fromTick: number; toTick: number; take: {

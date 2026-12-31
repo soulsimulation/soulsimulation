@@ -8,7 +8,7 @@ export function scriptJson(value) {
 }
 
 /** The world page's HTML with its config set first thing in <head>, before any script that reads it
- *  (`window.__simConfig`, which apps/web/src/start/inline-config.ts takes). */
+ *  (`window.__simConfig`, which apps/web/src/inline-config.ts takes). */
 export function withInlineConfig(html, config) {
   if (config === null || typeof config !== 'object') return html;
   const at = html.search(/<head[^>]*>/i);
@@ -33,7 +33,7 @@ export function newEngineClock(nowMs = Date.now()) {
   return new Date(nowMs + offset).toISOString().slice(0, 23);
 }
 
-/** The world page's HTML with the world's clock when it was sent (`window.__simWorldClock`, which apps/web/src/light/world-env.ts
+/** The world page's HTML with the world's clock when it was sent (`window.__simWorldClock`, which apps/web/src/world-env.ts
  *  entryWorldClock reads), first thing in <head>: the launcher's copy of apps/server/src/edge-snapshot.ts withWorldClock. */
 export function withWorldClock(html, datetime) {
   if (typeof datetime !== 'string' || !/^\d{4}-\d{2}-\d{2}T[0-9:.]+$/.test(datetime)) return html;
@@ -47,7 +47,7 @@ const attr = (s) => s.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</
 /** #894: the world page's own title, description, canonical URL and Open Graph/Twitter fields. The web build's index.html
  *  carries the home page's (it is both pages); without this every world page canonicalises to the home page and cannot be
  *  indexed on its own. `url` comes from configuration, never from a request header. */
-/** #8158: the Soul a shared Soul link names, from the path below its world (`/soul/<id>`, apps/web/src/souls/soul-link.ts
+/** #8158: the Soul a shared Soul link names, from the path below its world (`/soul/<id>`, apps/web/src/soul-link.ts
  *  publicSoulLink), with the id rule the page's `#soul/<id>` has; else null. */
 export function soulPathId(rest) {
   const m = /^\/soul\/([^/]+)\/?$/.exec(rest ?? '');

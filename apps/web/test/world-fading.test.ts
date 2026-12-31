@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import { fadingLook, bodyMotion, WorldFadingLayer, FADING, BEAM_TOP_AT, beamedOut, parseFadeOverride } from '../src/people/WorldFading.ts';
+import { fadingLook, bodyMotion, WorldFadingLayer, FADING, BEAM_TOP_AT, beamedOut, parseFadeOverride } from '../src/WorldFading.ts';
 
 test('colour: green early, yellow from 30, red with mist from 50, full mist at 60', () => {
   const g=fadingLook(5).colour.clone(),y=fadingLook(35).colour.clone(),r=fadingLook(55);
@@ -45,7 +45,7 @@ test('preview override parsing', () => {
 });
 
 test('new engine: a body the take marks leaving beams up once, keyed by its entity, and is let go after the beam', async () => {
-  const { leavingBeams } = await import('../src/people/WorldFading.ts');
+  const { leavingBeams } = await import('../src/WorldFading.ts');
   const beams=new Map();
   assert.equal(leavingBeams({e1:{state:{}},e2:{state:{activity:'idle'}}},beams,0),false,'no mark, no beam');
   assert.equal(leavingBeams({e1:{state:{leaving:true}}},beams,1000),true);assert.equal(beams.get('e1').beamedAt,1000);

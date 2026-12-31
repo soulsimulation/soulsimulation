@@ -4,7 +4,7 @@
 #   gh workflow run client-ship.yml --ref main -f version=<x.y.z>
 #   gh workflow run client-ship.yml --ref main -f version=<x.y.z> -f dry_run=false
 #   gh workflow run client-ship.yml --ref main -f version=<the one before> -f step=back -f dry_run=false
-# Docs: docs/release.md#the-served-client-without-a-release.
+# Docs: v2/docs/release.md#the-served-client-without-a-release.
 name: client-ship
 on:
   workflow_dispatch:

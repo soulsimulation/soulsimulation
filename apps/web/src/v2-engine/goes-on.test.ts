@@ -2,11 +2,12 @@
 // Model time: `performance.now` is the test's.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { sampleTake } from '../replay/take/replay.ts';
-import { FurtherBack } from '../world/further-back.ts';
-import { LiveClock } from '../world/live-clock.ts';
-import { pictureLag, stepLive } from '../world/live-target.ts';
-import { chunkAt, recordingTick, validChunks } from '../ground/WorldGeometry.ts';
+import { sampleTake } from '../../../../mars/viewer/engine/take/replay.ts';
+import type { Take } from '../../../../mars/viewer/engine/take/types.ts';
+import { FurtherBack } from '../further-back.ts';
+import { LiveClock } from '../live-clock.ts';
+import { pictureLag, stepLive } from '../live-target.ts';
+import { chunkAt, recordingTick, validChunks } from '../WorldGeometry.ts';
 import { V2Bridge } from './bridge.ts';
 import { setCarryHeading } from './carry-heading.ts';
 import { coursePlaces, type CourseAt } from './course-samples.ts';

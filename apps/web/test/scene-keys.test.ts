@@ -1,8 +1,8 @@
 // #10946: whose are left and right, and whose is a finger's move, while Broadcast runs.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { EDGE_PX, onSceneKeys, onSceneSwipe, sceneKey } from '../src/camera/scene-press.ts';
-import { SceneRing } from '../src/camera/scene-channels.ts';
+import { EDGE_PX, onSceneKeys, onSceneSwipe, sceneKey } from '../src/scene-press.ts';
+import { SceneRing } from '../src/scene-channels.ts';
 import { RING_FRESH_MS, SoulSwipe, SWIPE_MAX_MS } from '../src/touch/soul-swipe.ts';
 
 type Fake = { tagName: string; inside?: string[]; isContentEditable?: boolean };

@@ -1,6 +1,6 @@
 /** Bodies that float over the ground stand in the sun like everything else and throw a shadow. Which: `subjects.bodies`.
  *
- *  The page draws a floating body without asking for a shadow (people/floaters.ts), so its shadow maps never held one.
+ *  The page draws a floating body without asking for a shadow (engine-view/floaters.ts), so its shadow maps never held one.
  *  Here it is asked for while the look is on. A scanned body has far more triangles than a shadow shows, so a coarse copy of
  *  it casts, which is drawn into the shadow maps only (gen-mesh/shadow-proxy.ts). What casts by itself is left alone.
  *
@@ -40,7 +40,7 @@ export function coarseCopy(from: THREE.BufferGeometry, grid = GRID): THREE.Buffe
 }
 
 type Cast = { model: string; undo: (() => void)[]; /** Its meshes, and those that do not cast yet. */ meshes: THREE.Mesh[]; wait: THREE.Mesh[] };
-/** What the page says a holder draws (people/floaters.ts), as `subjects.bodies` names it. */
+/** What the page says a holder draws (engine-view/floaters.ts), as `subjects.bodies` names it. */
 const nameOf = (holder: THREE.Object3D) => `body:${String(holder.userData.bodyModel)}`;
 const named = (of: readonly string[], name: string) => lookMatches(of, null, { name, userData: {}, parent: null } as unknown as THREE.Object3D);
 

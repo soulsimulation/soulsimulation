@@ -1,7 +1,7 @@
 // #1774: a run's full record and #1752's measures read from it (record.mjs).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { windowsOf, measureWindow, itemFor, finishRunRecord } from './record.mjs';

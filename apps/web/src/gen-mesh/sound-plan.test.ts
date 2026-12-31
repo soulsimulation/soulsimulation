@@ -238,7 +238,7 @@ test('a dance floor plays its track while a DJ plays, on the world\'s beat, and 
   // the beat: worldd's timeline is 120 a minute from world time 0, so a beat is DANCE_BEAT s and a kick lands on each
   assert.match(readFileSync(new URL('v2/crates/worldd/src/engine.rs', root), 'utf8'), /Tempo::per_minute\(0, 0, 120\)/);
   assert.equal(DANCE_BEAT, 60 / 120);
-  const { PIECE_COUNT, pieceNotes } = await import('../people/piano-score.ts');
+  const { PIECE_COUNT, pieceNotes } = await import('../../../../mars/viewer/app/engine-view/piano-score.ts');
   const score = { notes: pieceNotes, pieces: PIECE_COUNT };
   const hits = danceHits('df', 100, 108, score), at = (k: string) => hits.filter((h) => h.kind === k).map((h) => h.t);
   assert.deepEqual(at('kick'), Array.from({ length: 16 }, (_, i) => 100 + i * DANCE_BEAT), 'a kick on every whole beat');

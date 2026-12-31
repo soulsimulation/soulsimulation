@@ -1,8 +1,8 @@
 // What the page's frame loop reads of the v2 bridge's newest chunks, copied to where it reads them. use-v2-souls.ts does
 // it as the bridge makes a chunk (#8088: `onTakes`) and at each of its 200 ms looks; the freeze yardstick
-// (tools/page/smooth/holds.mjs) does the same with the same function.
-import type { LiveTakes } from '../ground/WorldGeometry.ts';
-import { liveDelay } from '../world/live-target.ts';
+// (tools/smooth/holds.mjs) does the same with the same function.
+import type { LiveTakes } from '../WorldGeometry.ts';
+import { liveDelay } from '../live-target.ts';
 import type { V2Bridge } from './bridge.ts';
 import { TICK_US } from './tick.ts';
 

@@ -1,6 +1,6 @@
 //! B18's checks (#3339). The rack kinds are B17's entries in `content/kinds/construction/`, read at run time; a
 //! 12 ft and a 19 ft frame are the same entry with its height and hold crew changed, as today's catalog has them
-//! (`apps/web/src/things/catalog/catalog.ts`: hold crew 2 from 19 ft). `cargo test -p sim structure -- --nocapture`
+//! (`mars/viewer/engine/world/catalog.ts`: hold crew 2 from 19 ft). `cargo test -p sim structure -- --nocapture`
 //! prints the verdict table (A1), the refusals (A2) and the time per check (A3).
 
 use std::collections::BTreeMap;

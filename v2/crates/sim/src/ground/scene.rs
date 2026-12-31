@@ -2,7 +2,7 @@
 //! micrometres: its floor surfaces, the boxes of every thing that stands on it, its doorways, and on the open ground
 //! its waters and the footprints of the buildings on it. Nothing here is stored: a [`Scene`] is read, cut and dropped.
 //!
-//! The field numbers and kind names are N1's import (#2649, `v2/crates/import-eden/src/lib.rs`), which N2's test world (#2650) shares;
+//! The field numbers and kind names are N1's import (#2649, `v2/tools/import-eden/src/lib.rs`), which N2's test world (#2650) shares;
 //! `tests/ground.rs` checks that they are equal to the importer's.
 
 mod terrain;

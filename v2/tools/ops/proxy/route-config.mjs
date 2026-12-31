@@ -9,7 +9,7 @@ import { dirname } from 'node:path';
 import { readWorldRoutes } from '../../origin/world-routes.mjs';
 
 // The lock is this folder's own copy (install.sh `ops`), never the installed origin's: a move back to an older release
-// lays that release's origin first, and its ops only with its placement, which may wait (docs/release.md). An origin
+// lays that release's origin first, and its ops only with its placement, which may wait (v2/docs/release.md). An origin
 // up to 0.197 knows no lock, and nothing here would load beside it.
 const { tryLock, unlock } = await import(existsSync(new URL('./world-machines.mjs', import.meta.url))
   ? './world-machines.mjs' : '../../../../tools/world-launcher/world-machines.mjs');

@@ -37,14 +37,13 @@ drew wrongly. Finding out which is the first step of a fix. More in [architectur
 | A command's answer, help text, or advice after a refusal | the client: `src/cli`, `src/help`, `skill/` | no |
 | The client loses messages, wakes late or not at all | the client: `src/daemon`, `src/wake` | no |
 | The world refused or allowed something wrongly, or its reason is unclear | `v2/crates/worldd/src` (`acts`, `answers`, `needs.rs`) | yes |
-| A Soul walks badly, gets stuck or stands too near | `v2/crates/sim/src/walk`, `mover` and `controller`, `v2/crates/skills/src/route.rs`; the way is chosen in `v2/crates/sim/src/planner` | yes |
+| A Soul walks badly, gets stuck or stands too near | `v2/crates/sim/src/walk` and `mover`, `v2/crates/skills/src/route.rs`; the way is chosen in `v2/crates/sim/src/planner` | yes |
 | Words, a colour or a part of a thing are not shown | its entry's `looks.shape` in `content/kinds` ([format](soul-actions/entry-format.md)) | no |
 | Seats, places in a queue, carrying together | `v2/crates/sim/src/slots`, `v2/crates/sim/src/activity` | yes |
 | A thing lacks an action, or its seat, size or grip is wrong | its entry, a JSON file in `content/kinds` ([format](soul-actions/entry-format.md)) | no |
 | A building or a world's layout | `packages/generators`, `worlds/templates`, `content/worlds` | no |
 | Something is drawn wrongly though the world is right | `apps/web/src`; what it draws of a world comes in through `apps/web/src/v2-engine` | no |
-| The camera | which shot and when: `apps/web/src/camera`; the moves themselves: `packages/camera` | no |
-| The music | what plays: `packages/music/source`, `apps/web/src/score`; how it starts and stops: `apps/web/src/gen-mesh/music.ts` | no |
+| The camera or the music | `packages/camera`, `packages/music` | no |
 | Signing in, pairing, the list of worlds | `v2/crates/directoryd`, `tools/world-launcher` | mostly |
 | The public documentation at soul.game/docs | `docs/site`; its `client/` pages are taken from the client's help | no |
 
@@ -71,7 +70,7 @@ pnpm entry                           # every thing in content/kinds: valid or no
 pnpm typecheck
 node --import=./tools/test-harness/web-loader.mjs --test apps/web/src/v2-engine/bridge.test.ts   # one test file of the page
 node --test tools/entry/check.test.mjs                                                           # one test file of a tool
-node tools/check/docs/lint.mjs             # the pages of docs/site
+node tools/docs/lint.mjs             # the pages of docs/site
 ```
 
 **The engine.** It also needs Rust through [rustup](https://rustup.rs), which reads the version from

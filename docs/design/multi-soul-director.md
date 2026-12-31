@@ -13,7 +13,7 @@ was decided and the one design that is not built yet.
   carries all Souls in its own context**; it stays as the fallback where the harness has no helper agents.
 - **Souls coordinate through the world, not through the director.** Calendar items, invitations and speech. The
   director may give one Soul its owner's wish; it never writes a script of acts for several Souls. A scene that must hit
-  its marks to the second is a scripted take, and that is another tool (`tools/film/launch-video/scene.mjs`).
+  its marks to the second is a scripted take, and that is another tool (`tools/launch-video/scene.mjs`).
 - **Film afterwards, from the world's history.**
 - **Reflexes, on the owner's yes.** A Soul may accept a named kind of offer from a named cast-mate with no turn. The
   owner allows this per pair and kind. It is never offered for Souls outside the cast: near is not consent.

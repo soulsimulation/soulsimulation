@@ -3,9 +3,9 @@
 // the owner's agent inbox (presence for the button's border, the ticket log for the modal), polled every 2 s while the modal
 // is open and every 6 s while it is closed. Visitors never poll the inbox.
 import { useSyncExternalStore } from 'react';
-import { whenVisible } from '../start/poll-pace.ts';
-import { apiPath } from '../start/world-path.ts';
-import { userAuthHeaders } from '../account/auth-session.ts';
+import { whenVisible } from '../poll-pace.ts';
+import { apiPath } from '../world-path.ts';
+import { userAuthHeaders } from '../auth-session.ts';
 import { v2Creator } from './god-api.ts';
 import { withAbout, wordsOf, type About } from './message-about.ts';
 import { buildNodes } from '../v2-engine/creator-build.ts';

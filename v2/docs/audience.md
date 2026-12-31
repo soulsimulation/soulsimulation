@@ -140,7 +140,7 @@ closed container and a field with an audience apart as it sends them (rule 3, `v
    refused record on purpose (seq 13), to show delivery does not leak it.
    One exception: in a copy opened from a file on its opener's own machine, a text of the file (a thing's other names,
    description or uses, a board's words) has a reference made from the hash of its words
-   (`v2/crates/import-eden/src/given.rs`), so every start gives the same one. The opener already has the file with all
+   (`v2/tools/import-eden/src/given.rs`), so every start gives the same one. The opener already has the file with all
    its words, so the hash tells nobody more. These words are the file's, not the log's: `worldd remove-words` cannot
    hide them; changing or clearing the field does.
 8. **A view never holds words; delivery may.** A view (T7, [views.md](views.md)) carries references. Delivered, a

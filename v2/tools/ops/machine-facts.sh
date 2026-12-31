@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# machine-facts.sh (Engine v2 O14, #2696): prints one line of a Linux machine's facts for v2/docs/runbook/machines.md.
+# machine-facts.sh (Engine v2 O14, #2696): prints one line of a Linux machine's facts for v2/docs/machines.md.
 # Read-only: it reads /proc, /sys and the output of nproc, df, uname, stat and systemctl, and writes nothing.
 # It prints no host name, address, user, interface name, mount path or provider string (the kernel's release is cut
 # to its version number, since a provider's kernel names the provider). Run as any user: bash machine-facts.sh

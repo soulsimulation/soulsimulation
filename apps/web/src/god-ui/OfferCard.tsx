@@ -4,12 +4,12 @@
 // On a world the new engine runs the creator's handoff link is the same #worldoffer/<code>, made by the world's directory
 // (v2-forsake.ts, #5006): accepting asks the directory, signed in; there are no co-builders there (one creator per world).
 import { useEffect, useState } from 'react';
-import { BASE } from '../start/base-path.ts';
-import { worldKey } from '../start/world-path.ts';
-import { userAuthHeaders } from '../account/auth-session.ts';
+import { BASE } from '../base-path.ts';
+import { worldKey } from '../world-path.ts';
+import { userAuthHeaders } from '../auth-session.ts';
 import type { ForsakePlace } from './v2-forsake.ts';
 import { v2MailboxPlace, v2PageWorldName, v2WorldName } from '../v2-engine/owner-mailbox.ts';
-import { worldTitle } from '../start/world-title.ts';
+import { worldTitle } from '../world-title.ts';
 
 export type OfferLink = { kind: 'worldoffer' | 'cobuildpair'; code: string };
 export const offerFromHash = (hash: string): OfferLink | null => {

@@ -4,7 +4,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { act } from 'react';
-import { publishSession, type Session } from '../account/auth-session.ts';
+import { publishSession, type Session } from '../auth-session.ts';
 import type { HomeSoul, HomeWorld } from './HomeSouls.tsx';
 
 /** A small DOM for real React mounting and click handlers, as launcher-home-intent.test.tsx uses. */

@@ -148,7 +148,7 @@ program: what is built from them goes through all four steps.
 
 ```sh
 pnpm typecheck                                              # or tsc -p for the packages you touched
-node --test <the test files you touched>                    # focused tests; of apps/web: add --import=./tools/test-harness/web-loader.mjs
+node --test <the test files you touched>                    # focused tests
 node v2/tools/walk-gate/walk.mjs                            # if geometry, navigation, seats or templates can change
 node tools/test-harness/bundle-budget/budget.mjs --build --check   # if the web app changed
 pnpm --filter @souls/conformance test                       # if library defs, generators or the compiler changed
@@ -182,7 +182,7 @@ Open it from the template and say three things: the issue, what changed in one l
   [docs/process/agent-workflow.md](docs/process/agent-workflow.md).
 
 Maintainers and the agents working with them claim issues with labels and name branches `agent/<issue>-<slug>`; the
-lifecycle is in [docs/process/agent-workflow.md](docs/process/agent-workflow.md).
+lifecycle is in [docs/process/agent-lifecycle.md](docs/process/agent-lifecycle.md).
 
 ## Licence
 

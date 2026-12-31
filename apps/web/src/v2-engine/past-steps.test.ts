@@ -2,8 +2,8 @@
 // under way, some of them 1.15 s apart, and a second of the past is made a moment after its end: each step is handed on with the next.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { sampleTake } from '../replay/take/replay.ts';
-import type { Take } from '../replay/take/types.ts';
+import { sampleTake } from '../../../../mars/viewer/engine/take/replay.ts';
+import type { Take } from '../../../../mars/viewer/engine/take/types.ts';
 import { V2History } from './history.ts';
 import type { HistoryNode, HistoryTransition, Seeked } from './history-worker.ts';
 import { DT, TICK_US } from './takes.ts';

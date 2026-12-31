@@ -2,8 +2,8 @@
 import test from 'node:test'; import assert from 'node:assert/strict'; import { readFileSync } from 'node:fs'; import * as THREE from 'three';
 import { applyLook, looksNow, setLooksClock } from './vocab-look.ts';
 import { placeThrown } from './thrown.ts';
-import { thrownThings } from '../people/thrown-hands.ts';
-import { steeringHands } from '../things/recorded-games.ts';
+import { thrownThings } from '../../../../mars/viewer/app/engine-view/thrown-hands.ts';
+import { steeringHands } from '../../../../mars/viewer/app/engine-view/recorded-games.ts';
 import type { MeshCtx } from './registry.ts';
 
 type P3 = [number, number, number];
@@ -102,7 +102,7 @@ test('today\'s picture, hidden for long while one looks back and shown again whe
 });
 
 test('the page places what is thrown once every picture its frame shows is settled: of then, of today\'s changes, shown or hidden', () => {
-  const page = readFileSync(new URL('../world/LiveWorld.tsx', import.meta.url), 'utf8'), placed = page.indexOf('placeThrown(looksNow);');
+  const page = readFileSync(new URL('../LiveWorld.tsx', import.meta.url), 'utf8'), placed = page.indexOf('placeThrown(looksNow);');
   assert.equal(page.split('placeThrown(looksNow);').length, 2);
   for (const before of ['entityLayer.pastThings(', 'entityLayer.applyEdge(', 'entityLayer.update(']) { const at = page.lastIndexOf(before); assert.ok(at > 0 && at < placed, before); }
 });

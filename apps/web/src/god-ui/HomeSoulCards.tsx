@@ -3,11 +3,11 @@
 // and the worlds it lives in. A world opens at the Soul's link with the camera following it. The modal closes on Esc,
 // the backdrop or the close button. Loaded beside the read by HomeSouls.tsx.
 import { Suspense, useEffect, useRef, useState } from 'react';
-import { Nothing, lazyPart } from '../start/optional-part.tsx';
-import { BASE } from '../start/base-path.ts';
-import { userAuthHeaders } from '../account/auth-session.ts';
-import { retireQuestion } from '../souls/soul-retire.ts';
-import { soulFragment } from '../souls/soul-link.ts';
+import { Nothing, lazyPart } from '../optional-part.tsx';
+import { BASE } from '../base-path.ts';
+import { userAuthHeaders } from '../auth-session.ts';
+import { retireQuestion } from '../soul-retire.ts';
+import { soulFragment } from '../soul-link.ts';
 import { grantOf, retireThroughDirectory } from './home-portraits.ts';
 import type { HomeSoul } from './HomeSouls.tsx';
 

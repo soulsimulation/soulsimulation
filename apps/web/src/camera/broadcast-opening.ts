@@ -4,7 +4,7 @@
 // - While only the ground round a page's first picture is built (a phone's, WorldEntityLayer.filling), that picture is the
 //   one view there is, and the camera is at work on it: a slow push toward what it looks at. Nothing else of Broadcast runs
 //   (no choice, no planner, no ray): a slow phone is busy building.
-import { candidates, OPENING, type DirectorInput } from './WorldDirector.ts';
+import { candidates, OPENING, type DirectorInput } from '../WorldDirector.ts';
 
 /** Seconds a Soul's figure is waited for while there is something else to film, and while there is nothing. */
 export const FIGURE_WAIT = 20, FIGURE_ALONE = 3;

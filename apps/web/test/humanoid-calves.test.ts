@@ -6,7 +6,7 @@ import * as THREE from 'three';
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
 import {HumanoidKit} from '../src/humanoid/compose.ts';
 import {resolveLook,type Look} from '../src/humanoid/look.ts';
-const kit=new HumanoidKit(new GLTFLoader(),'/modular/humanoid/',async url=>{const b=readFileSync(new URL('../public-assets'+url,import.meta.url));return b.buffer.slice(b.byteOffset,b.byteOffset+b.byteLength) as ArrayBuffer;});
+const kit=new HumanoidKit(new GLTFLoader(),'/modular/humanoid/',async url=>{const b=readFileSync(new URL('../../../mars/viewer/public'+url,import.meta.url));return b.buffer.slice(b.byteOffset,b.byteOffset+b.byteLength) as ArrayBuffer;});
 const manifest=await kit.manifest();
 type Assembly={geometries:(look:Look)=>Promise<THREE.BufferGeometry[]>};
 const hash=(g:THREE.BufferGeometry)=>{const h=createHash('sha256');for(const a of [g.index!,...Object.values(g.attributes)])h.update(new Uint8Array(a.array.buffer,a.array.byteOffset,a.array.byteLength));return h.digest('hex');};

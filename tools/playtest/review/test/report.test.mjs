@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
-import { readFileSync, existsSync, mkdirSync } from 'node:fs';
+import { readFileSync, existsSync, writeFileSync, mkdirSync } from 'node:fs';
 import { readJson, writeJson } from '../../lib/jsonl.mjs';
 import { reviewRun } from '../reviewer.mjs';
 import { reportRun, buildReplay, replayToScenario, verifyReplay } from '../report.mjs';

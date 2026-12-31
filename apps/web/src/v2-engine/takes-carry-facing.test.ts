@@ -3,8 +3,8 @@
 // walked and a hand left its contact (worst 0.56 and 0.88 m).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { sampleTake } from '../replay/take/replay.ts';
-import type { Take } from '../replay/take/types.ts';
+import { sampleTake } from '../../../../mars/viewer/engine/take/replay.ts';
+import type { Take } from '../../../../mars/viewer/engine/take/types.ts';
 import { chunkOf, motionAt, TICK_US, type Body } from './takes.ts';
 import { setCarryHeading } from './carry-heading.ts';
 import { V2Bridge } from './bridge.ts';

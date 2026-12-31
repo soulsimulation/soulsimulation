@@ -2,7 +2,7 @@
 // programme's bounds 2 to 4 (camera/broadcast-programme.ts, broadcast-moves.ts), on made-up scenes.
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
-import {WorldDirector,candidates,drawLandmark,placeOf,MEMORY,RETURN,MINE_RETURN,type DirectorChoice,type DirectorInput,type Landmark,type ShotRecord} from '../src/camera/WorldDirector.ts';
+import {WorldDirector,candidates,drawLandmark,placeOf,MEMORY,RETURN,MINE_RETURN,type DirectorChoice,type DirectorInput,type Landmark,type ShotRecord} from '../src/WorldDirector.ts';
 import {Moves,want,CLOSE,MOVES} from '../src/camera/broadcast-moves.ts';
 import {freshOpening,type Beat} from '../src/camera/broadcast-programme.ts';
 import {clearlyUnlike} from '../src/camera/executor.ts';

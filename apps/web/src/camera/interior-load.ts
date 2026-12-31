@@ -1,8 +1,8 @@
 // The indoor camera's code (interior.ts) is a file of its own: nothing it does shows before the map of the rooms has come
 // from its worker. It is asked for when a camera is made, and until it is here the planner films as it does before that map.
 import type { Interior } from './interior.ts';
-import { loadAlone } from '../start/quietly.ts';
-import { retryImport } from '../start/retry-import.ts';
+import { loadAlone } from '../quietly.ts';
+import { retryImport } from '../retry-import.ts';
 
 type Code = typeof import('./interior.ts');
 let code: Code | null = null, load: Promise<Code | null> | null = null;

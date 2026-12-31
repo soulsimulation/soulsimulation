@@ -4,8 +4,8 @@
 import assert from 'node:assert/strict';
 import { globSync, readFileSync } from 'node:fs';
 import test from 'node:test';
-import { holdOf, type HoldPoint } from '../people/held-hold.ts';
-import { heldBeside, type HeldPicture } from '../people/held-projection.ts';
+import { holdOf, type HoldPoint } from '../../../../mars/viewer/app/engine-view/held-hold.ts';
+import { heldBeside, type HeldPicture } from '../../../../mars/viewer/app/engine-view/held-projection.ts';
 
 const ROOT = new URL('../../../../', import.meta.url), read = (file: string) => JSON.parse(readFileSync(new URL(file, ROOT), 'utf8'));
 type Entry = { kind: string; motion?: { how?: string }; geometry?: { bounds_mm?: number[] }; points?: Record<string, { role?: string; at_mm?: number[] }> };

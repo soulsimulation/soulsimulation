@@ -2,7 +2,7 @@ import './browser-url-fixture.ts';
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {weatherKindAt,targetFor,easeWeather,copyWeather,parseWeatherOverride,clockMs,regimeOf,WEATHER_KINDS,type WeatherState} from '../src/atmosphere/weather.ts';
-import {applyWorldRealism, mergedRealismMaterial} from '../src/ground/WorldEdenRealism.ts';
+import {applyWorldRealism, mergedRealismMaterial} from '../src/WorldEdenRealism.ts';
 import {WindPatches, windModeOf} from '../src/atmosphere/wind.ts';
 
 const DAY=86_400_000,HOUR=3_600_000,T0=Date.UTC(2026,9,7);
@@ -95,7 +95,7 @@ test('wind only targets plants and hanging cloth by name', () => {
 
 import * as THREE from 'three';
 import {ScaledNumber, TintedColor} from '../src/atmosphere/lighting.ts';
-import {createWorldAtmosphere} from '../src/light/WorldAtmosphere.ts';
+import {createWorldAtmosphere} from '../src/WorldAtmosphere.ts';
 import {WIND} from '../src/atmosphere/wind.ts';
 import {ATMOS, MIST} from '../src/atmosphere/chunks.ts';
 

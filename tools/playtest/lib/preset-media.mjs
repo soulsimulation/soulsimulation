@@ -7,7 +7,7 @@ import { run } from '../../assets/pull.mjs';
 export const PRESET_MEDIA = [
   'v2/tools/import-body/released/**',
   'worlds/littlemartians/characters/**',
-  'apps/web/public-assets/modular/environment/**',
+  'mars/viewer/public/modular/environment/**',
 ];
 
 /** Pulls what the body-preset catalogue needs where it is missing; throws naming each file it could not pull. */

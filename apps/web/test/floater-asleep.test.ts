@@ -5,11 +5,11 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import {groundPoses,recordedBody} from '../src/replay/recorded-body.ts';
-import {FloaterView,REST_CLEARANCE} from '../src/people/floaters.ts';
-import {FLOATER_MODELS} from '../src/people/bodies/models.ts';
-import {sampleTake} from '../src/replay/take/replay.ts';
-import type {Take} from '../src/replay/take/types.ts';
+import {groundPoses,recordedBody} from '../../../mars/viewer/app/engine-view/recorded-body.ts';
+import {FloaterView,REST_CLEARANCE} from '../../../mars/viewer/app/engine-view/floaters.ts';
+import {FLOATER_MODELS} from '../../../mars/viewer/engine/bodies/models.ts';
+import {sampleTake} from '../../../mars/viewer/engine/take/replay.ts';
+import type {Take} from '../../../mars/viewer/engine/take/types.ts';
 import {V2Bridge} from '../src/v2-engine/bridge.ts';
 import {catalogueOf} from '../src/v2-engine/take-bodies.ts';
 import {TICK_US} from '../src/v2-engine/takes.ts';

@@ -9,7 +9,7 @@
 // Signed in as those routes sign in: the provider's session token as the bearer, or on a local world `test:<name>` (a
 // `dev:<name>` page sign-in, or `?as=`). Nothing here deletes: archiving stops the world and keeps all of it, and only an
 // operator restores it. The recipient's account is a signed-in one, so a world is only ever handed to a signed-in person.
-import { session as pageSession } from '../account/auth-session.ts';
+import { session as pageSession } from '../auth-session.ts';
 import { v2MailboxPlace, v2WorldName, type MailboxPlace } from '../v2-engine/owner-mailbox.ts';
 
 export type ForsakePlace = { directory: string; session: MailboxPlace['session'] };

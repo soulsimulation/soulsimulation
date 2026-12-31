@@ -1,7 +1,7 @@
 # One release of Engine v2 is one commit (Engine v2 O18, #2811): built once here, staged on the machine by hash, moved
 # by canary (O7's deploy, then every other world, then O16's gateway-upgrade, then the page), then the news entry, tag
 # and changelog, each once. A dry run (the default) builds and stages, and moves and publishes nothing. Docs:
-# docs/release.md; the steps: v2/tools/ops/release/release.sh. Rollback: rollback-v2.yml.
+# v2/docs/release.md; the steps: v2/tools/ops/release/release.sh. Rollback: rollback-v2.yml.
 # release.yml calls it twice (0.133 R13: one run takes a sha through both releases): part=stage builds and stages, and
 # part=move runs the reseed and the move right after, before today's ship and its eyes start (#5829: the new page is
 # walked against the origin, gateway and worlds it was built for). Called, its own tag, Release
@@ -65,7 +65,7 @@ on:
         description: Why this release goes out although the last scheduled ci run on main is not green or is over 36 h old (the first line of the summary). Empty = a real run stops there
         required: false
       reads_anyway_reason:
-        description: Why this release goes on although a world or the directory could not start again (release.unreadable, docs/release.md, What a start reads); printed in the log. Empty = it stops there
+        description: Why this release goes on although a world or the directory could not start again (release.unreadable, v2/docs/release.md, What a start reads); printed in the log. Empty = it stops there
         required: false
       front_door:
         description: 'The front door (#6558): compare = say whether the live one is this release''s, and the one root command that installs it when not; install = the move installs it (a failure only warns)'
@@ -261,7 +261,7 @@ jobs:
       - name: The pinned body assets and the bundle's named packages
         if: ${{ inputs.part != 'move' }}
         # X2: the page folder holds only the body files; the pairing card is the old page's (soul-game.caddy). The
-        # packages are the bodies' three.js (apps/web) and the appearance tool's (@souls/ground: zod) and the
+        # packages are the bodies' three.js (mars/viewer) and the appearance tool's (@souls/ground: zod) and the
         # export of a template's facts' (@souls/world-compiler, #9562) alone; the
         # chat-app connector's mcp.tar is the pinned client release with its own packages (#7361). ci's release-bundle
         # job runs this same script and then this bundle, without cargo (#6367).

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
-import {placeName,doingText,activityWords,placeNamesReady} from '../src/places/place-names.ts';
-import {connectionLost,arrivalStage,heldLabel} from '../src/hud/viewer-arrival.ts';
+import {placeName,doingText,activityWords,placeNamesReady} from '../src/place-names.ts';
+import {connectionLost,arrivalStage,heldLabel} from '../src/viewer-arrival.ts';
 
 test('VF1: ids in a doing line read as human names, never raw ids', async () => {
   await placeNamesReady;
@@ -74,7 +74,7 @@ test('VF1: "Reconnecting" only after a lost open socket stays down past the grac
 });
 
 test('Arrival card carries the initial-assets progress; nothing measurable shows no bar; failure steps aside', async () => {
-  const {arrivalProgress, initialPending} = await import('../src/hud/viewer-arrival.ts');
+  const {arrivalProgress, initialPending} = await import('../src/viewer-arrival.ts');
   const p = (stage: string, more: Partial<{required:number;completed:number;bytesLoaded:number;bytesTotal:number|null}> = {}) =>
     ({generation: 1, stage, required: 0, completed: 0, failed: [], bytesLoaded: 0, bytesTotal: null, ...more}) as Parameters<typeof arrivalProgress>[0];
   assert.equal(arrivalProgress(null), null);
@@ -90,7 +90,7 @@ test('Arrival card carries the initial-assets progress; nothing measurable shows
   for (const stage of ['waiting', 'downloading', 'preparing', 'first-frame', 'cancelled']) assert.equal(initialPending(p(stage)), true, stage);
   assert.equal(initialPending(p('ready')), false);
   assert.equal(initialPending(p('failed')), false);
-  const {assetDownloadProgress} = await import('../src/hud/viewer-arrival.ts');
+  const {assetDownloadProgress} = await import('../src/viewer-arrival.ts');
   assert.equal(assetDownloadProgress(undefined), null);
   assert.equal(assetDownloadProgress({loaded: 3, failed: 0, total: 3, pending: 0}), null);
   assert.equal(assetDownloadProgress({loaded: 2, failed: 1, total: 6, pending: 3}), 0.5);

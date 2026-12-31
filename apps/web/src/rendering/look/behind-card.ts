@@ -1,6 +1,6 @@
 // #10212: while the arrival card is up the page often draws nothing, and waits: for the stream, for files. Whatever the look has
 // to make ready is worked on then, a little at a time, so that it stands there when the card goes, and the card goes no later.
-import { arrivalOver, whenMarked } from '../../start/arrival-marks.ts';
+import { arrivalOver, whenMarked } from '../../arrival-marks.ts';
 
 /** A turn works no longer than this, and the page has at least as long again to itself; ms. */
 export const BEHIND_MS = 10;

@@ -6,7 +6,7 @@ import type * as THREE from 'three';
 import type { LookRecord, LookValues } from './record.ts';
 import type { LookNext, LookNextOptions } from './runtime.ts';
 import { LOOK_WORLDS, compileUnderLook, holdOwn, keyUnderLook, keyValue, letOwn, lookBumps, lookHere, manyIn, ownMayWait, ownModels } from './first-names.ts';
-import { siteLook } from '../../start/inline-config.ts';
+import { siteLook } from '../../inline-config.ts';
 export { beneathCompile, beneathKey, compileUnderLook, keyUnderLook, keyValue, lookBumps, lookNextWanted } from './first-names.ts';
 
 /** One live view's look, there or not. `look` is null while nobody wants it, until its code is here, and if that fails. */

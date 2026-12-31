@@ -3,11 +3,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import { CHARACTER_WIRE } from '../people/character-wire.ts';
-import * as handsFollow from '../people/hands-follow.ts';
-import { HumanViews, setHumanGround } from '../people/humans.ts';
-import { palm, type Arm } from '../people/rig.ts';
-import { WorldIdleLife } from '../people/WorldIdleLife.ts';
+import { CHARACTER_WIRE } from '../../../../mars/viewer/app/engine-view/character-wire.ts';
+import * as handsFollow from '../../../../mars/viewer/app/engine-view/hands-follow.ts';
+import { HumanViews, setHumanGround } from '../../../../mars/viewer/app/engine-view/humans.ts';
+import { palm, type Arm } from '../../../../mars/viewer/app/engine-view/rig.ts';
+import { WorldIdleLife } from '../WorldIdleLife.ts';
 import { AT, template, type Reach, DEG, takesOf, type Frame, play, ONE_FRAME, REACHES, afterIdleLife, skinOf } from './hand-reach-fixture.ts';
 
 /** #9685: two things in one body's two hands: how long after the first the world gives (or lays down) the second, µs, where they are, and what

@@ -10,7 +10,7 @@ import { lookFrames, lookPatches, type LookFrameContext, type LookShader } from 
 import { volumeShell } from './groups/volume.ts';
 import { resolveLook } from './record.ts';
 import { WORLD_LOOKS } from './worlds.ts';
-import { installNightLighting } from '../../light/WorldNightLights.ts';
+import { installNightLighting } from '../../WorldNightLights.ts';
 
 void test('the map lies in front of the viewer, on whole steps, and stays until the viewer is well away', () => {
   const at = groundMiddle({ x: 3, z: 1 }, { x: 103, z: 1 }, 128, null);

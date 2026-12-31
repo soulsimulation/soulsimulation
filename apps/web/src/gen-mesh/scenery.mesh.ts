@@ -21,7 +21,7 @@ import { terrainColorFor } from './ground-palette.ts';
 import { isBare } from './playa-mottle.ts';
 import { openOf } from './own-ground.ts';
 import { AIR_CAP_M, seaMurk, waterMaterial, waterMesh } from './water.ts';
-import { largeGround, LAND_BEYOND_M } from '../ground/ground-size.ts';
+import { largeGround, LAND_BEYOND_M } from '../ground-size.ts';
 import { RANGE_STEP, SKY_DEPTH } from '../atmosphere/sky-depth.ts';
 import { GRADE_A, GRADE_B, GRADE_GLSL, GRADE_PARS } from '../atmosphere/grade.ts';
 import { NOISE_MAP } from '../atmosphere/chunks.ts';

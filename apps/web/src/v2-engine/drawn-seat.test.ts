@@ -7,15 +7,15 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-import { CHARACTER_WIRE } from '../people/character-wire.ts';
-import type { HumanViews } from '../people/humans.ts';
-import { templateFromGltf } from '../people/people.ts';
-import { TakePeople } from '../replay/take-replay.ts';
-import { sampleTake } from '../replay/take/replay.ts';
-import type { Take } from '../replay/take/types.ts';
+import { CHARACTER_WIRE } from '../../../../mars/viewer/app/engine-view/character-wire.ts';
+import type { HumanViews } from '../../../../mars/viewer/app/engine-view/humans.ts';
+import { templateFromGltf } from '../../../../mars/viewer/app/engine-view/people.ts';
+import { TakePeople } from '../../../../mars/viewer/app/engine-view/take-replay.ts';
+import { sampleTake } from '../../../../mars/viewer/engine/take/replay.ts';
+import type { Take } from '../../../../mars/viewer/engine/take/types.ts';
 // @ts-expect-error the look gate is plain JS.
 import { shapeInMetres } from '../../../../tools/entry/look.mjs';
-import { WorldEntityLayer } from '../world/WorldEntityLayer.ts';
+import { WorldEntityLayer } from '../WorldEntityLayer.ts';
 import { buildKit, parseKitArgs } from '../gen-mesh/kit.mesh.ts';
 import { MaterialLib } from '../gen-mesh/materials.ts';
 import { V2Bridge } from './bridge.ts';
@@ -131,7 +131,7 @@ test('a body in no thing costs nothing, and an old rise does not hide a later ri
   assert.deepEqual(rideOf({ seatIn: 'y', seatHeight: .4, seatMove: old }, [1, 0, 2], 9e6), { thing: 'y', at: [1, .4, 2], goes: 1 });
 });
 
-const rigs = process.env.HUMAN_RIG_DIR ?? fileURLToPath(new URL('../../public-assets/modular/environment/', import.meta.url));
+const rigs = process.env.HUMAN_RIG_DIR ?? fileURLToPath(new URL('../../../../mars/viewer/public/modular/environment/', import.meta.url));
 async function template(name: 'casual' | 'woman', height: number) {
   const read = async (file: string) => { const b = await readFile(rigs + '/' + file), l = new GLTFLoader(); l.register(() => ({ name: 'drawn-seat-material', loadMaterial: async () => new THREE.MeshStandardMaterial() })); return l.parseAsync(b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength), ''); };
   const wire = CHARACTER_WIRE[name], mesh = await read(wire.mesh); mesh.animations = (await read(wire.clips)).animations; mesh.scene.userData.humanoid = { look: { height } };

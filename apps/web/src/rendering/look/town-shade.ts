@@ -1,8 +1,8 @@
 /** The town's shadows (#11785) as every program knows them from the first picture on: one answer from two maps. The maps themselves are
  *  drawn after the first visit's card, by code that comes then (./town-sun.ts); until there is one, nothing is different. */
 import * as THREE from 'three';
-import { cardGone } from '../../start/arrival-marks.ts';
-import { loadAlone } from '../../start/quietly.ts';
+import { cardGone } from '../../arrival-marks.ts';
+import { loadAlone } from '../../quietly.ts';
 import { insertShaderText, lookWarn } from './material-hooks.ts';
 import { lookProbe, type LookFrame, type LookFrameContext, type LookPatch } from './registry.ts';
 import type { TownSun } from './town-sun.ts';

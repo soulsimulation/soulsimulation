@@ -4,8 +4,8 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import {admittedBodyUrl} from '../src/replay/recorded-body.ts';
-import {FloaterView} from '../src/people/floaters.ts';
+import {admittedBodyUrl} from '../../../mars/viewer/app/engine-view/recorded-body.ts';
+import {FloaterView} from '../../../mars/viewer/app/engine-view/floaters.ts';
 
 const asset='/v1/edge/body/assets/body_'+'a'.repeat(64)+'.glb';
 const ceramic={family:'floater' as const,type:'ceramic' as const,model:'body_'+'a'.repeat(64),radius:.35,hoverHeight:1.45};

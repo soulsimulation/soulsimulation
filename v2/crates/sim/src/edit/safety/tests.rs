@@ -1,4 +1,4 @@
-//! The safety rule's fixtures (G2, #2761) on N2's test world (`v2/crates/testworld`), no things scattered: each test
+//! The safety rule's fixtures (G2, #2761) on N2's test world (`v2/tools/testworld`), no things scattered: each test
 //! builds what it needs as boxes, and prints each refusal's text (`cargo test -p sim --lib safety -- --nocapture`).
 //!
 //! The building, in its own frame (mm): floor 1 at 3 m; the landing (r1a) west of x = -2 m; the 0.9 m door "narrow"

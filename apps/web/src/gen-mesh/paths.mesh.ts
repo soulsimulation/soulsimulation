@@ -3,7 +3,7 @@
 // file registers nothing (so registration order never matters) and exports the helpers.
 import * as THREE from 'three';
 import type { Surface } from '@souls/generators';
-import { type MeshCtx } from './registry.ts';
+import { registerMesh, type MeshCtx } from './registry.ts';
 
 const box = new THREE.BoxGeometry(1, 1, 1);
 const SURFACE_COLORS: Record<string, string> = { asphalt: '#4b4d50', cobble: '#a59d8f', gravel: '#b3ac9e', dirt: '#8a6a48', sand: '#d9c38f', stone: '#b9b3a6', wood: '#a07a4f', tile: '#c48a6a', brick: '#a8553f', grass: '#6aa84f', moss: '#5d7a3a', mud: '#6a5136', rock: '#8d8a84', snow: '#f2f4f6' };

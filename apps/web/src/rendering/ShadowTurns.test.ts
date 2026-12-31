@@ -8,7 +8,7 @@ import { NIGHT_EVERY, ShadowTurns } from './ShadowTurns.ts';
 import { bakedSunShadowChunk } from './WorldLook.ts';
 
 (globalThis as unknown as { location?: URL }).location ??= new URL('http://offline.invalid/w/fixture');
-const { Daylight } = await import('../light/daylight.ts');
+const { Daylight } = await import('../daylight.ts');
 
 const at = (minute: number) => `2026-12-25T${String(Math.floor(minute / 60) % 24).padStart(2, '0')}:${String(minute % 60).padStart(2, '0')}:00`;
 

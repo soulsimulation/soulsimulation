@@ -8,7 +8,7 @@ import { CACHE, DEFAULT_SOURCES } from './inventory.mjs';
 import { ENDPOINT, publish } from './publish.mjs';
 import { LICENCE, ORIGIN, evidence, mergeManifest, plan, publishScoped, readRecords, scopedKey, validateRecords } from './world-scoped.mjs';
 import { verify } from './verify.mjs';
-import { manifestAsset, readCdnManifest } from '../../apps/web/src/start/cdn-assets.ts';
+import { manifestAsset, readCdnManifest } from '../../apps/web/src/cdn-assets.ts';
 
 const hash = data => createHash('sha256').update(data).digest('hex');
 const credentials = { accessKeyId: 'SYNTHETIC_TEST_KEY', secretAccessKey: 'SYNTHETIC_TEST_SECRET' };
@@ -56,7 +56,7 @@ test('checked-in records validate: only world-scoped keys, own rights, live-rele
   const p = await plan({ records: real });
   assert.equal(p.totals.objects, 17);
   assert.ok(p.totals.byWorld['/w/mars'] > 100e6, 'the Mars campus is in scope');
-  const shared = JSON.parse(await readFile(new URL('../../apps/web/src/start/cdn-manifest.json', import.meta.url), 'utf8'));
+  const shared = JSON.parse(await readFile(new URL('../../apps/web/src/cdn-manifest.json', import.meta.url), 'utf8'));
   const sharedKeys = new Set(Object.values(shared.assets).map(a => a.key));
   for (const o of p.objects) {
     assert.match(o.key, /^assets\/w\/(mars|littlemartians)\/[0-9a-f]{64}\.glb$/);

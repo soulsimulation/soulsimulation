@@ -2,8 +2,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import { EntityInstancer } from '../../drawing/EntityInstancer.ts';
-import { ScatterPools } from '../../drawing/ScatterPools.ts';
+import { EntityInstancer } from '../../EntityInstancer.ts';
+import { ScatterPools } from '../../ScatterPools.ts';
 import { InView, inView } from './in-view.ts';
 import { undrawn } from './grown-plants.ts';
 import { sortScene } from './ground-light.ts';

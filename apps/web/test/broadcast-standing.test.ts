@@ -2,10 +2,10 @@
 // upper floors and in basins; and a world may hold a body that is nobody's, a thing in the shape of a person.
 import assert from 'node:assert/strict';
 import { afterEach, beforeEach, test } from 'node:test';
-import { WorldBroadcast, directed, inDeepWater, type WaterAt } from '../src/camera/WorldBroadcast.ts';
-import { WorldDirector, candidates, type DirectorBody, type DirectorInput, type Landmark } from '../src/camera/WorldDirector.ts';
-import type { Entity } from '../src/things/catalog/types.ts';
-import type { SampledEntity } from '../src/replay/take/replay.ts';
+import { WorldBroadcast, directed, inDeepWater, type WaterAt } from '../src/WorldBroadcast.ts';
+import { WorldDirector, candidates, type DirectorBody, type DirectorInput, type Landmark } from '../src/WorldDirector.ts';
+import type { Entity } from '../../../mars/viewer/engine/world/types.ts';
+import type { SampledEntity } from '../../../mars/viewer/engine/take/replay.ts';
 import { fakeStage, loaded } from './broadcast-stage-fake.ts';
 import { inFront } from '../src/camera/planner/shots.ts';
 

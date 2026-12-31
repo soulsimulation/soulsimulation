@@ -11,7 +11,7 @@ Object.assign(globalThis, { localStorage: storage, sessionStorage: storage,
 const { GodButton } = await import('./GodButton.tsx');
 const { godHint, hintAfter, hintedOwner, godPanelNow, keepGodHintFor, keepMakersHint, keepGodGrant, keptGodGrant, dropGodHint, forgetGodGrant, asksExchangeFirst } = await import('./god-early.ts');
 const { OwnerGod } = await import('./GodModal.tsx');
-const { publishSession } = await import('../account/auth-session.ts');
+const { publishSession } = await import('../auth-session.ts');
 
 const session = (s: { ready: boolean; authed: boolean; scope?: string | null; label?: string | null }) =>
   publishSession({ mode: 'clerk', label: null, getToken: async () => null, login: () => {}, logout: () => {}, ...s });

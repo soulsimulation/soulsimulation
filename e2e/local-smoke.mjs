@@ -25,7 +25,7 @@
 // loopback; data lives under the run directory; Chromium comes from PLAYWRIGHT_BROWSERS_PATH, /opt/pw-browsers, or this
 // checkout's .e2e/browsers, never a personal profile. Teardown stops the Soul's client and every process group the
 // start made, and checks each of the run's ports is free again.
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { dirname, join, relative, resolve } from 'node:path';
@@ -112,14 +112,14 @@ export function browsersDir(env = process.env, exists = existsSync) {
   return join(ROOT, '.e2e/browsers');
 }
 
-const INSTALL = 'PLAYWRIGHT_BROWSERS_PATH="$PWD/.e2e/browsers" pnpm --filter @souls/web exec playwright install chromium';
+const INSTALL = 'PLAYWRIGHT_BROWSERS_PATH="$PWD/.e2e/browsers" pnpm --filter mars-campus-viewer exec playwright install chromium';
 const BUILDS = [
   { what: 'the web app', file: 'apps/web/dist/index.html', args: ['--filter', '@souls/web', 'build'] },
 ];
 
 /** The static overlay (.lane/mars-web, MARS_WEB_DIR, else the viewer build), pinned so preflight and serving use one directory. */
 export function smokeMarsWeb(root, explicit, env = process.env, exists = existsSync) {
-  return resolve(explicit ?? (exists(join(root, '.lane/mars-web')) ? join(root, '.lane/mars-web') : env.MARS_WEB_DIR ?? join(root, 'apps/web/dist-assets')));
+  return resolve(explicit ?? (exists(join(root, '.lane/mars-web')) ? join(root, '.lane/mars-web') : env.MARS_WEB_DIR ?? join(root, 'mars/viewer/dist/client')));
 }
 
 export function missingSmokeKit(marsWeb, exists = existsSync) {
@@ -135,7 +135,7 @@ export function preflight(a, marsWeb, { root = ROOT, exists = existsSync, spawnC
     const r = spawnCmd('pnpm', b.args, { cwd: root, stdio: 'inherit' });
     if (r.status !== 0 || !exists(join(root, b.file))) missing.push(`building ${b.what} failed: pnpm ${b.args.join(' ')}`);
   }
-  const viewer = join(root, 'apps/web/dist-assets');
+  const viewer = join(root, 'mars/viewer/dist/client');
   if (missingSmokeKit(marsWeb, exists).length && marsWeb === viewer && a.build) {
     console.log('[smoke] building viewer static assets: pnpm build:viewer');
     const r = spawnCmd('pnpm', ['build:viewer'], { cwd: root, stdio: 'inherit' });

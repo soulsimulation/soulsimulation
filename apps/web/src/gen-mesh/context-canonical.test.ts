@@ -28,7 +28,7 @@ test('canonical building skips implicit cuts without mutating shared live templa
 });
 
 test('bounded blocker rays inventory both real building roofs and retain unknown obstructions', async () => {
-    const { contextPhotoGeometry } = await import('../places/context-photo-scene.ts');
+    const { contextPhotoGeometry } = await import('../context-photo-scene.ts');
     const model = new WorldModel({ constants: { extent: 100, ground: 'land' }, seed: 'nested-roofs' });
     for (const def of CORE_KIT) model.defineDef(def, 'core', 0);
     const def = model.def('core/cottage@1')!;

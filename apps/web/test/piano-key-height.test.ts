@@ -2,11 +2,11 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
-import {HumanViews,eachSkinnedWorld,keysReady,type SampledHuman} from '../src/people/humans.ts';
-import {templateFromGltf,type Template} from '../src/people/people.ts';
-import {pianoNotes,pianoHands} from '../src/people/piano-score.ts';
+import {HumanViews,eachSkinnedWorld,keysReady,type SampledHuman} from '../../../mars/viewer/app/engine-view/humans.ts';
+import {templateFromGltf,type Template} from '../../../mars/viewer/app/engine-view/people.ts';
+import {pianoNotes,pianoHands} from '../../../mars/viewer/app/engine-view/piano-score.ts';
 import * as THREE from 'three';
-import {CHARACTER_WIRE} from '../src/people/character-wire.ts';
+import {CHARACTER_WIRE} from '../../../mars/viewer/app/engine-view/character-wire.ts';
 import {HumanoidKit} from '../src/humanoid/compose.ts';
 const RIGS=(process.env.HG_RIGS??'casual,wire-casual,wire-punk,wire-woman,kit-masc,kit-fem').split(',');
 
@@ -15,7 +15,7 @@ await keysReady();
 const tpls:Record<string,Template>={};
 /** A GLB with its textures stripped (node has no image decoder). */
 async function glb(file:string){
- const source=readFileSync(new URL(`../../../apps/web/public-assets/modular/environment/${file}`,import.meta.url));
+ const source=readFileSync(new URL(`../../../mars/viewer/public/modular/environment/${file}`,import.meta.url));
  const jsonSize=source.readUInt32LE(12),json=JSON.parse(source.subarray(20,20+jsonSize).toString()),binHeader=20+jsonSize;
  if(json.materials)json.materials=json.materials.map(()=>({pbrMetallicRoughness:{baseColorFactor:[.5,.5,.5,1],metallicFactor:0,roughnessFactor:.8}}));delete json.textures;delete json.images;delete json.samplers;
  let chunk=Buffer.from(JSON.stringify(json));chunk=Buffer.concat([chunk,Buffer.alloc((4-chunk.length%4)%4,32)]);const bin=source.subarray(binHeader);
@@ -27,7 +27,7 @@ async function glb(file:string){
 async function views(name='casual',height=1.75){
  const key=name+'-'+height;
  if(!tpls[key]){
-  if(name.startsWith('kit-')){const kit=new HumanoidKit(new GLTFLoader(),'/modular/humanoid/',async url=>{const b=readFileSync(new URL('../public-assets'+url,import.meta.url));return b.buffer.slice(b.byteOffset,b.byteOffset+b.byteLength) as ArrayBuffer;});tpls[key]=await kit.template({frame:name.slice(4) as 'masc'|'fem',preset:name==='kit-fem'?'woman':'casual',height} as never);}
+  if(name.startsWith('kit-')){const kit=new HumanoidKit(new GLTFLoader(),'/modular/humanoid/',async url=>{const b=readFileSync(new URL('../../../mars/viewer/public'+url,import.meta.url));return b.buffer.slice(b.byteOffset,b.byteOffset+b.byteLength) as ArrayBuffer;});tpls[key]=await kit.template({frame:name.slice(4) as 'masc'|'fem',preset:name==='kit-fem'?'woman':'casual',height} as never);}
   else if(name.startsWith('wire-')){const w=CHARACTER_WIRE[name.slice(5) as keyof typeof CHARACTER_WIRE],g=await glb(w.mesh);g.animations=(await glb(w.clips)).animations.map(c=>c.clone());g.scene.userData.humanoid={look:{height}};tpls[key]=templateFromGltf(key,g);}
   else {const g=await glb(`animated-${name}.glb`);g.scene.userData.humanoid={look:{height}};tpls[key]=templateFromGltf(key,g);}
  }
@@ -90,8 +90,8 @@ for(const rig of RIGS)for(const duration of [.1,.4,4])for(const activity of ['pl
  console.log(JSON.stringify({rig,duration,activity,boundaryMaxPalmStep:worst,at,replayError}));assert.ok(worst<=.08,`piano boundary palm step ${worst} m at${at}s`);assert.ok(replayError<1e-6,'random access preserves attained entry weight at stop');
 });
 
-import {TakePeople} from '../src/replay/take-replay.ts';
-import {PersonRecording} from '../src/replay/test-recording.ts';
+import {TakePeople} from '../../../mars/viewer/app/engine-view/take-replay.ts';
+import {PersonRecording} from '../../../mars/viewer/app/engine-view/test-recording.ts';
 for(const activity of ['play-piano','play-music'])test(`recorded early piano stop (${activity}): take history retains duration/instrument and random access matches`,async()=>{
  const id='piano_take',recording=new PersonRecording('piano-entry',id,0,0,0,{activity:'sit',seatHeight:BENCH}),e=recording.person;
  for(let k=0;k<50;k++){if(k===20){e.activity=activity;e.baseActivity='sit';e.instrument='piano';}if(k===22){e.activity='sit';delete e.baseActivity;delete e.instrument;}recording.step();}

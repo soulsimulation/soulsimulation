@@ -542,7 +542,7 @@ Tests: `node --test tools/world-launcher/ship-root.test.mjs` (a fake host).
 2. **Checks the build**: every asset URL is under the base; with the CDN on, the bundle carries the CDN origin and a
    `cdn-manifest-*.json`; the Eden experience pin is compiled in. Hashed assets get `.br`/`.gz` siblings.
 3. **Adds the Mars web assets** from `MARS_WEB_SRC` (default `.lane/mars-web`; `tools/playtest/arena/assets-overlay.mjs
-   <dir>` builds one). `/modular` is linked to the commit's own `apps/web/public-assets/modular`.
+   <dir>` builds one). `/modular` is linked to the commit's own `mars/viewer/public/modular`.
 4. **Writes `RELEASE-MANIFEST.json`**: every file, symlink and mode.
 5. **Uploads** to the host. A directory that already holds the same build is reused only when its manifest matches and
    verifies; a partial or different upload is refused, never overwritten. Use a new commit instead.
@@ -690,7 +690,7 @@ Code rolls back; data never does. So a release writes nothing the engine before 
 read in one release and written in the next, or is left out by the older engine. Every night shows it (`v2-goes-back`,
 [testing.md](testing.md#going-back-to-the-live-release)), and a release stands on that run. Never restore an older
 database to make old code run; restoring data is a separate, deliberate operation
-([which page](operations.md#what-happened-which-page)).
+([disaster recovery](operations/disaster-recovery.md)).
 
 ### The page and launcher
 
@@ -792,7 +792,7 @@ when one of them cannot be read:
 
 The worlds on the machine answer their client addresses from one folder, `/usr/local/lib/souls/client`, read on each
 request, so a new Soul client can take its place there and no world, gateway or page restarts (K43,
-[who moves what](process/versioning.md#who-moves-what)). `client-ship.yml` does it:
+[soul-repository.md](design/soul-repository.md#4-the-soul-release)). `client-ship.yml` does it:
 
 ```
 gh workflow run client-ship.yml --ref main -f version=<x.y.z>                                  # a dry run: every check, nothing changed
@@ -840,7 +840,7 @@ has run for a build, pages load the host's own files.
 ## The changelog page and the proof manifest
 
 The site's public changelog page (`<base>/changelog`, currently `https://soul.game/changelog`) is `CHANGELOG.md`
-rendered into the web build (`apps/web/changelog.html`, `apps/web/src/build/changelog-page.ts`). So that the page shows the
+rendered into the web build (`apps/web/changelog.html`, `apps/web/src/changelog-page.ts`). So that the page shows the
 release being shipped, the ship job first compiles the shipped fragments into a copy outside the tree
 (`tools/changelog/compile.mjs --out`) and the build renders that copy (`SIM_CHANGELOG_FILE`); the tree stays exactly
 HEAD. Publish then writes the same section, with the same date from preflight, into the committed `CHANGELOG.md`.

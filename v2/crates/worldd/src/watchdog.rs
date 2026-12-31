@@ -14,7 +14,7 @@
 //!   loading owes no tick, so its loading is never a stall, however long (#8792): the count starts as its loop begins,
 //!   and a loading longer than the soft limit is said once. Only when no tick has ended for the hard limit
 //!   ([`HARD_MS`]), or a world has loaded for that long, is the clock **wedged**: it says so (`tick-stalled`) and ends the process with
-//!   [`EXIT_TICK_STALLED`], and a supervisor restarts it (`v2/tools/measure/stall-test` in the test; systemd in production).
+//!   [`EXIT_TICK_STALLED`], and a supervisor restarts it (`v2/tools/stall-test` in the test; systemd in production).
 //!   Through a stall it still tells systemd it is alive, so systemd's own 5 s watchdog ends only a process whose
 //!   watchdog thread is frozen too. It ends the process with `exit`, not `abort`: a memory dump could eat the two
 //!   seconds a restart has. A clock thread that a panic ended ([`worldd::clock_end`]) waits for no limit: no tick can

@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
-import {Tracker,hotspotView,pathClear,TRACK_TYPES,GLIDE,FRAME_QUERIES,type Scenery} from '../src/camera/broadcast-tracking.ts';
-import {makeMove} from '../src/camera/WorldTour.ts';
+import {Tracker,hotspotView,pathClear,TRACK_TYPES,GLIDE,FRAME_QUERIES,type Scenery} from '../src/broadcast-tracking.ts';
+import {makeMove} from '../src/WorldTour.ts';
 import {PerspectiveCamera,Vector3} from 'three';
-import {liftHorizon} from '../src/camera/broadcast-horizon.ts';
+import {liftHorizon} from '../src/broadcast-horizon.ts';
 
 type Box=[number,number,number,number,number,number];// minx,miny,minz,maxx,maxy,maxz
 /** Scenery made of boxes: clear = 0.8 m from every box; reach = distance along a→b to the first box (slab test). */

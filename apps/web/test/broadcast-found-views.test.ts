@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import * as THREE from 'three';
-import { WorldBroadcast, openGroundScene, type StageLoader } from '../src/camera/WorldBroadcast.ts';
+import { WorldBroadcast, openGroundScene, type StageLoader } from '../src/WorldBroadcast.ts';
 import * as views from '../src/camera/broadcast-views.ts';
 import { SpaceWorkerState } from '../src/camera/space-map/space-map.worker.ts';
 import { SpaceMap } from '../src/camera/space-map/space-map.ts';
-import { WorldRenderedVisibility } from '../src/camera/WorldRenderedVisibility.ts';
+import { WorldRenderedVisibility } from '../src/WorldRenderedVisibility.ts';
 import { loaded } from './broadcast-stage-fake.ts';
 
 // #10665: the automatic camera looks for its found views a few ms a frame. The views are those a search in one go finds,

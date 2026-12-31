@@ -2,9 +2,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { recordedTakeChunkSchema } from '@souls/protocol';
-import { TakePeople } from '../replay/take-replay.ts';
-import { sampleTake } from '../replay/take/replay.ts';
-import type { Take } from '../replay/take/types.ts';
+import { TakePeople } from '../../../../mars/viewer/app/engine-view/take-replay.ts';
+import { sampleTake } from '../../../../mars/viewer/engine/take/replay.ts';
+import type { Take } from '../../../../mars/viewer/engine/take/types.ts';
 import { cutSeatMoves, glideOf, type SeatMove } from './take-gestures.ts';
 import { activityAt, chunkEnd, chunkOf, motionAt, positionAt, facingHandoffs, DT, TICKS, TICK_US, TURN_RATE, type Body } from './takes.ts';
 

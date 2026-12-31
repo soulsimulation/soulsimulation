@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// A client update without a release (K43 #6099; docs/release.md, "The served client without a release"): the client the pin
+// A client update without a release (K43 #6099; docs/design/soul-repository.md, section 4, step 2): the client the pin
 // on main names (v2/client/release.json) takes its place in the folder the worlds on the machine answer their client
 // addresses from, and no world, gateway or page restarts. The switch itself is v2/client/served/switch.mjs with --live,
 // run on the machine; this program, on client-ship.yml's runner, decides whether it may run and sends it there.

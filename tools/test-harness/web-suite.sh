@@ -1,5 +1,5 @@
 #!/bin/bash
-# All web unit tests, including TSX, but those of people, things and replay (the mars-engine job: test-legs.mjs RENDERER); browser walks are the separately owned GPU gate.
+# All web unit tests, including TSX; browser walks are the separately owned GPU gate.
 # With a leg number (`web-suite.sh <leg>`, CI's web-<leg> jobs, #8363) it runs only that leg's share of the same files and
 # CPU checks, as .github/scripts/test-legs.mjs splits them; every leg together runs exactly what no argument runs.
 set -euo pipefail
@@ -7,7 +7,7 @@ ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 cd "$ROOT"
 LEG="${1:-}"
 files=()
-while IFS= read -r file; do files+=("$file"); done < <(git ls-files apps/web/src apps/web/test | LC_ALL=C sort | { grep -E '\.test\.(ts|tsx|mjs|js)$' || true; } | { grep -vE '^apps/web/src/(people|things|replay)/' || true; })
+while IFS= read -r file; do files+=("$file"); done < <(git ls-files apps/web/src apps/web/test | LC_ALL=C sort | { grep -E '\.test\.(ts|tsx|mjs|js)$' || true; })
 # grep -E, not sed's \| alternation: BSD sed (macOS) reads \| literally and matched nothing (#6649).
 [ "${#files[@]}" -gt 0 ] || { echo 'web-suite.sh: no web unit test files under apps/web/src or apps/web/test; refusing an empty run' >&2; exit 1; }
 checks=()

@@ -54,13 +54,13 @@ test('the nearest lamps light the flakes, by night alone', () => {
 });
 
 test('its part is loaded by itself: nothing on the page takes the file in', () => {
-  const page = readFileSync(new URL('../light/WorldAtmosphere.ts', import.meta.url), 'utf8');
-  assert.match(page, /import type \{Snow\} from '\.\.\/atmosphere\/snow\.ts'/); assert.match(page, /if\(target\.snow>0&&[^\n]*import\('\.\.\/atmosphere\/snow\.ts'\)/);
+  const page = readFileSync(new URL('../WorldAtmosphere.ts', import.meta.url), 'utf8');
+  assert.match(page, /import type \{Snow\} from '\.\/atmosphere\/snow\.ts'/); assert.match(page, /if\(target\.snow>0&&[^\n]*import\('\.\/atmosphere\/snow\.ts'\)/);
   assert.equal(page.match(/atmosphere\/snow\.ts/g)!.length, 2);
 });
 
 (globalThis as unknown as { location?: URL }).location ??= new URL('http://offline.invalid/w/fixture');
-const { createWorldAtmosphere } = await import('../light/WorldAtmosphere.ts');
+const { createWorldAtmosphere } = await import('../WorldAtmosphere.ts');
 /** The whole atmosphere under a weather as the world says it, `s` seconds on. */
 async function under(weather: object, s = 20) {
   const scene = new THREE.Scene(), atm = createWorldAtmosphere(scene); let roof = false, seconds = 0;

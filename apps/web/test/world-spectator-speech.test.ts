@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import { enclosingPlace, speechFromTalk, channelChip, conversationColour, SpectatorSpeechLayer } from '../src/speech/WorldSpectatorSpeech.ts';
+import { enclosingPlace, speechFromTalk, channelChip, conversationColour, SpectatorSpeechLayer } from '../src/WorldSpectatorSpeech.ts';
 
 const line=(over:Record<string,unknown>={})=>({id:1,tick:10,at:1000,from:'s_alice',to:'s_bob',fromName:'Alice',toName:'Bob',act:'chat',text:'Hello',place:null,...over}) as any;
 
@@ -40,8 +40,8 @@ test('cue layer: tethers for live conversations, outline for enclosed speech; po
   layer.dispose();
 });
 
-import { speechFromEdge } from '../src/speech/WorldSpectatorSpeech.ts';
-import { fadingFromEdge, FADING } from '../src/people/WorldFading.ts';
+import { speechFromEdge } from '../src/WorldSpectatorSpeech.ts';
+import { fadingFromEdge, FADING } from '../src/WorldFading.ts';
 test('edge feed: conversation members tracked; enclosure and audience channels kept exactly', () => {
   const A={soulId:'s_a',name:'Alice'},B={soulId:'s_b',name:'Bob'};
   const msgs=[

@@ -57,11 +57,11 @@ function session(dir) {
 
 /** A core hash alias whose origin route sends a rendition: the bytes never hash to the URL's sha (a live mismatch). */
 function renditionSha() {
-  const m = JSON.parse(readFileSync(join(root, 'apps/web/src/start/cdn-manifest.json'), 'utf8'));
+  const m = JSON.parse(readFileSync(join(root, 'apps/web/src/cdn-manifest.json'), 'utf8'));
   return Object.entries(m.assets).find(([p, a]) => a.of && /^\/assets\/[0-9a-f]{64}\.glb$/.test(p))?.[1].of ?? null;
 }
 function coreKey() {
-  const m = JSON.parse(readFileSync(join(root, 'apps/web/src/start/cdn-manifest.json'), 'utf8'));
+  const m = JSON.parse(readFileSync(join(root, 'apps/web/src/cdn-manifest.json'), 'utf8'));
   return Object.values(m.assets).find((a) => /^assets\/[0-9a-f]{2}\//.test(a.key) && a.bytes < 200_000)?.key ?? null;
 }
 

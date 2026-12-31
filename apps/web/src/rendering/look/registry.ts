@@ -1,6 +1,6 @@
 // What the look lanes register: material patches, per-frame features and screen passes. index.ts has the overview and examples.
 import type * as THREE from 'three';
-import type { Daylight } from '../../light/daylight.ts';
+import type { Daylight } from '../../daylight.ts';
 import type { Whole } from './first-picture.ts';
 import type { LookRecord } from './record.ts';
 import type { LookTier } from './tiered.ts';

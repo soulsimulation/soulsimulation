@@ -6,7 +6,7 @@ import { readFileSync } from 'node:fs';
 import { stripTypeScriptTypes } from 'node:module';
 import { freeLens } from './free-lens.ts';
 
-const source = readFileSync(new URL('../world/LiveWorld.tsx', import.meta.url), 'utf8');
+const source = readFileSync(new URL('../LiveWorld.tsx', import.meta.url), 'utf8');
 const start = source.indexOf("if (context.current.cameraMode === 'broadcast' && !(earlyWanted"), end = source.indexOf('refreshCameraGround();', start);
 const own = source.split('\n').find((l) => l.includes('ownLens(logicalFov'))!;
 const lines = stripTypeScriptTypes(own + '\n' + source.slice(start, end));

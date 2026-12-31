@@ -2,8 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { LiveWorld } from '../src/world/LiveWorld.tsx';
-import type { Souls } from '../src/souls/useSouls.ts';
+import { LiveWorld } from '../src/LiveWorld.tsx';
+import type { Souls } from '../src/useSouls.ts';
 
 // Real component structure, no graphics/provider/server needed. This does not
 // execute effects or qualify GPU controls; App's mounted consumer remains next.

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { retireQuestion, retireSoul } from '../src/souls/soul-retire.ts';
+import { retireQuestion, retireSoul } from '../src/soul-retire.ts';
 
 test('#3375 retire asks once, naming the Soul and saying it cannot come back, then calls the owner retire', async () => {
   const calls: unknown[][] = [], asked: string[] = [];

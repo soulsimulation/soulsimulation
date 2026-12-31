@@ -9,7 +9,7 @@ import { lampClusters, VolumeFill, volumeGrid, type House, type LampCluster, typ
 import { placedFiles, placedOver } from '../placed-files.ts';
 import { ShellMask, type ShellPart } from '../shell-mask.ts';
 import { VolumeFade } from '../volume-fade.ts';
-import { lightKey, publishedLights, shareNightLights, type NightShare } from '../../../light/WorldNightLights.ts';
+import { lightKey, publishedLights, shareNightLights, type NightShare } from '../../../WorldNightLights.ts';
 import { lookMatches } from './subjects.ts';
 
 export const volume = {

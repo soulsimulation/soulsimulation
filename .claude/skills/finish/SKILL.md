@@ -29,7 +29,7 @@ style, forbidden paths, release rules.
    `pnpm typecheck`, focused `node --test` / `pnpm --filter <pkg> test` for the touched packages, `pnpm --filter
    @souls/web build` when the client changed. The full `pnpm check` can exceed the 10-minute foreground limit: run it
    detached (`nohup setsid pnpm check > .e2e/check.log 2>&1 &`) and poll the log.
-4. **UI?** Changes under `apps/web`, client packages or anything a visitor sees mean Phase 4 applies.
+4. **UI?** Changes under `apps/web`, `mars/viewer`, client packages or anything a visitor sees mean Phase 4 applies.
 5. **Open PR?** `REPO=${GITHUB_REPOSITORY:-$(git remote get-url origin | sed -E 's#\.git$##; s#.*[:/]([^/]+/[^/]+)$#\1#')}`,
    `OWNER=${REPO%%/*}`, `BRANCH=$(git branch --show-current)`, then
    `gh api "repos/$REPO/pulls?head=$OWNER:$BRANCH&state=open" --jq '.[0].number // empty'`.
@@ -75,7 +75,7 @@ Apply confirmed fixes, then run the gate in order, stopping at the first failure
 | T1 | focused `node --test` for the changed logic + `pnpm typecheck`, output quoted in the PR |
 | T2 | T1 + one uncut real-speed clip of the changed journey (`proof` skill), desktop, phone too if layout changed, on a fake-mind world; run related `e2e/` scenarios (`e2e` skill) |
 | T3 | T2 + scenario playtest, 2 repeats per arm (`tools/playtest`, see the `souls-director` skill's MEASURED.md), a reviewer pass, and maintainer sign-off: open the PR and request it, do not merge |
-| T4 | release head only: the steps in `docs/release.md`. Not something a feature PR does |
+| T4 | release head only: the release recipe in `AGENTS.md` (full gate, live walks, CDN walk, changelog). Not something a feature PR does |
 
 Exercise the real flow a user takes: a change to sitting means a Soul or visitor actually sits on camera, not that
 the panel renders. Failures re-enter Phase 3.
@@ -147,7 +147,7 @@ One line, written for users, present tense, no internal jargon or ticket numbers
 - **Fixed**: real bugs and what would have broken
 - **Removed**: scaffolding and dead code, with a line count
 - **Simplified**: structural changes, cycles broken
-- **Proven**: tier, gate commands and results, clip links, e2e and playtest results
+- **Proven**: tier, gate commands and results, clip links, e2e/playtest results
 - **Docs**: files updated, stale claims corrected; changelog fragment path
 - **PR**: URL and state (draft/ready), or why not opened
 - **Left open**: findings not acted on, questions, pre-existing red

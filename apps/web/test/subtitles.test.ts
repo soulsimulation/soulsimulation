@@ -2,11 +2,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { createDialogueStore, ingestDialogue, type DialogueThread } from '../src/speech/dialogue-threads.ts';
-import { headPlaces, paintSpeakingDot, placeHeads, showSpeech, speakingClock, speakingNow, speakNow } from '../src/speech/dialogue-speaking.ts';
-import { SpectatorSpeechLayer } from '../src/speech/WorldSpectatorSpeech.ts';
-import { alike, COLOURS, coloursFor, SoulColours } from '../src/souls/soul-colours.ts';
-import { arrowOf, besideWords, chooseConversation, CHOICE_KEY, cutLine, GONE_MS, liftOver, noRoomOver, partMs, PART_MIN_MS, PART_WIDTH, readChoice, rowsOf, speechLook, SubtitleStage, textWidth, timeLines, upAt, voiceMs, type Place, type Shown, type Spoken } from '../src/speech/subtitles.ts';
+import { createDialogueStore, ingestDialogue, type DialogueThread } from '../src/dialogue-threads.ts';
+import { headPlaces, paintSpeakingDot, placeHeads, showSpeech, speakingClock, speakingNow, speakNow } from '../src/dialogue-speaking.ts';
+import { SpectatorSpeechLayer } from '../src/WorldSpectatorSpeech.ts';
+import { alike, COLOURS, coloursFor, SoulColours } from '../src/soul-colours.ts';
+import { arrowOf, besideWords, chooseConversation, CHOICE_KEY, cutLine, GONE_MS, liftOver, noRoomOver, partMs, PART_MIN_MS, PART_WIDTH, readChoice, rowsOf, speechLook, SubtitleStage, textWidth, timeLines, upAt, voiceMs, type Place, type Shown, type Spoken } from '../src/subtitles.ts';
 
 const TICK = 50, sec = (s: number) => Math.round(s * 1000 / TICK);
 const line = (soulId: string, at: number, text: string): Spoken => ({ key: `${soulId}@${at}`, tick: sec(at), soulId, name: soulId, text });
@@ -340,7 +340,7 @@ test('the button of a conversation stands beside the words that went up, not ove
   assert.deepEqual([117, 118, 119, 109].map((bottom) => besideWords(button, [line(396, bottom)], 54)), [54, 54, 54, 54]); assert.deepEqual([117, 119].map((bottom) => besideWords(button, [{ ...wide(162), top: bottom - 29, bottom }], 288)), [288, 288], 'nor one that sways at its upper edge');
 });
 test('Off hides the lines drawn between speakers in the world as well', () => {
-  const layer = new SpectatorSpeechLayer(), source = readFileSync(new URL('../src/world/LiveWorld.tsx', import.meta.url), 'utf8');
+  const layer = new SpectatorSpeechLayer(), source = readFileSync(new URL('../src/LiveWorld.tsx', import.meta.url), 'utf8');
   assert.match(source, /speechLayer\.group\.visible=speechShown\.look!=='off';[^\n]*\n\s*speechLayer\.update\(/);
   layer.group.visible = false; layer.update([], 0, () => null); assert.equal(layer.group.visible, false, 'the layer leaves it so'); layer.dispose();
 });
@@ -391,7 +391,7 @@ test('on the screen a speaker keeps its colour when one with the same comes from
   assert.equal(both.get('kit'), a.get('kit')); assert.ok(!alike(both.get('oona')!, both.get('kit')!));
 });
 test('names and words can be read on bright snow and at night: 4.5 to 1 or more', () => {
-  const css = readFileSync(new URL('../src/speech/Subtitles.css', import.meta.url), 'utf8'), [r, g, b, alpha] = css.match(/background:rgba\((\d+),(\d+),(\d+),([.\d]+)\)/)!.slice(1).map(Number);
+  const css = readFileSync(new URL('../src/Subtitles.css', import.meta.url), 'utf8'), [r, g, b, alpha] = css.match(/background:rgba\((\d+),(\d+),(\d+),([.\d]+)\)/)!.slice(1).map(Number);
   const lum = (c: number[]) => { const [x, y, z] = c.map((v) => (v / 255 <= 0.03928 ? v / 255 / 12.92 : ((v / 255 + 0.055) / 1.055) ** 2.4)); return 0.2126 * x + 0.7152 * y + 0.0722 * z; };
   const older = css.match(/data-older\]\{color:(#\w{6})/)![1];
   for (const behind of [255, 0]) for (const c of [...COLOURS, '#ffffff', older]) {

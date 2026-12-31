@@ -9,7 +9,7 @@
 // the draws it did.
 import * as THREE from 'three';
 import { kitWhen, type KitShape } from '@souls/generators';
-import { EDEN_ROOM_GLSL } from '../things/eden-window-interiors.ts';
+import { EDEN_ROOM_GLSL } from '../../../../mars/viewer/app/engine-view/content/assets/eden-window-interiors.ts';
 
 type Shapes = { shapes: readonly KitShape[] };
 type On = { params?: Record<string, unknown>; state?: Record<string, unknown> };

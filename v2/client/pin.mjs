@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // The client this repository serves is a `soul` release, named by version and hash in one file, `release.json` beside
-// this one (K36b #6094; docs/process/versioning.md, "The two pins"): `{version, sha256, bytes, kit: {version, protocol},
+// this one (K36b #6094; docs/design/soul-repository.md, section 4): `{version, sha256, bytes, kit: {version, protocol},
 // minVersion, supported: [{version, sha256, bytes}]}`. `sha256` and `bytes` are those of the release's file,
 // `soul-client-<version>.tar` (the served set). The world owns the window (#6398): the pinned release is the client it
 // recommends, `supported` the ones before it, and `minVersion`, the oldest client it accepts. Each release in the

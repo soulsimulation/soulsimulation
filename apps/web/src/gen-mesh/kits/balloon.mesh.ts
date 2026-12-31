@@ -11,7 +11,7 @@ import { kitArgs } from '@souls/generators';
 import { buildKit } from '../kit.mesh.ts';
 import { registerMesh } from '../registry.ts';
 import { bindMotionModel } from '../motion.ts';
-import { buildBalloon, WORLD_FLOOR_Y } from '../../things/WorldBalloonRide.ts';
+import { buildBalloon, WORLD_FLOOR_Y } from '../../WorldBalloonRide.ts';
 
 /** Kit shapes that belong to the basket: the solid block, its rim, the rim-to-mouth ropes and the burner. */
 const BASKET_TINTS = new Set(['basket', 'rim', 'rope', 'burner']);

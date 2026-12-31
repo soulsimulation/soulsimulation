@@ -5,10 +5,10 @@
 // thing whose wheel has a turn of its own (`components.spin`: a mill) is not asked here. With two axles that have a wheel on
 // either side, the wheels of the front one stand the way it goes round its bend: by how far it turns for each metre it goes.
 import * as THREE from 'three';
-import { crankTurn, goneAt, type Rolled } from '../people/way-gone.ts';
-import { swungLevers } from '../people/levers.ts';
+import { crankTurn, goneAt, type Rolled } from '../../../../mars/viewer/app/engine-view/way-gone.ts';
+import { swungLevers } from '../../../../mars/viewer/app/engine-view/levers.ts';
 
-export { CRANK_TURN_M, type Rolled } from '../people/way-gone.ts';
+export { CRANK_TURN_M, type Rolled } from '../../../../mars/viewer/app/engine-view/way-gone.ts';
 
 /** A wheel's tread is at most this far from the thing's foot, metres. */
 const TREAD_M = 0.06;

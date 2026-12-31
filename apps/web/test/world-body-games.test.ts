@@ -1,16 +1,16 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import {recordedBody,admittedBodyUrl} from '../src/replay/recorded-body.ts';
-import {recordedGame,recordedGameObjects} from '../src/things/recorded-games.ts';
-import {activityFrame,propFor,makeProp} from '../src/people/activity-poses.ts';
-import {validateBodyRig} from '../src/people/body-rig.ts';
-import {templateFromGltf} from '../src/people/people.ts';
-import {FloaterView} from '../src/people/floaters.ts';
-import {WorldGames} from '../src/things/WorldGames.ts';
-import {buildingUrl,parseSceneInfo,WorldGeometry} from '../src/ground/WorldGeometry.ts';
-import {sampleTake,type SampledEntity} from '../src/replay/take/replay.ts';
-import type {Take} from '../src/replay/take/types.ts';
+import {recordedBody,admittedBodyUrl} from '../../../mars/viewer/app/engine-view/recorded-body.ts';
+import {recordedGame,recordedGameObjects} from '../../../mars/viewer/app/engine-view/recorded-games.ts';
+import {activityFrame,propFor,makeProp} from '../../../mars/viewer/app/engine-view/activity-poses.ts';
+import {validateBodyRig} from '../../../mars/viewer/app/engine-view/body-rig.ts';
+import {templateFromGltf} from '../../../mars/viewer/app/engine-view/people.ts';
+import {FloaterView} from '../../../mars/viewer/app/engine-view/floaters.ts';
+import {WorldGames} from '../src/WorldGames.ts';
+import {buildingUrl,parseSceneInfo,WorldGeometry} from '../src/WorldGeometry.ts';
+import {sampleTake,type SampledEntity} from '../../../mars/viewer/engine/take/replay.ts';
+import type {Take} from '../../../mars/viewer/engine/take/types.ts';
 
 const asset='/v1/edge/body/assets/body_'+ 'a'.repeat(64)+'.glb';
 const ceramic={family:'floater' as const,type:'ceramic' as const,model:'verdelis',radius:.5,hoverHeight:1};

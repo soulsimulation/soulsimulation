@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import { WorldFollow } from '../src/camera/WorldFollow.ts';
+import { WorldFollow } from '../src/WorldFollow.ts';
 
 // QA2 F11 (stranger walk 2026-10-21, legacy Eden, Nemo Owen indoors): the follow camera stood outside the house and
 // saw the Soul through a doorway, so half the frame was the house's wall face. A sightline that only threads an

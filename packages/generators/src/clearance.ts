@@ -2,7 +2,7 @@
 // stairs, doors and furnishing ask this module how much exact room a body needs, so what they lay out is what the walk
 // planner lets a Soul through, at any yaw and any place on the 0.1 m walk raster.
 //
-// The walk planner (engine/spatial) plans a 0.28 m body with a 0.06 m margin: a raster cell is passable when
+// The walk planner (mars/viewer/engine/spatial) plans a 0.28 m body with a 0.06 m margin: a raster cell is passable when
 // its clearance is >= 0.34 m. The raster loses room on top of that: a solid blocks every cell it touches (a piece of
 // furniture; up to half a cell diagonal more on a turned box), clearance runs from cell centre to the nearest blocked
 // centre minus half a cell, and the cells on a way sit wherever the lattice puts them. A wall piece at least a cell thick

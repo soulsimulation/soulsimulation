@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import { WorldFollow } from '../src/camera/WorldFollow.ts';
+import { WorldFollow } from '../src/WorldFollow.ts';
 
 // #2216: the follow camera looks only at the scene near the Soul, gathered twice a second, instead of walking, updating
 // and bounding the whole scene every frame. Its decisions must not change.

@@ -289,7 +289,7 @@ const upright = (q) => Array.isArray(q) && q.length === 4 && ([1, 3].every((i) =
 
 /** The page's own picture of the lane, from the lift to the set-down, from one fixed place beside it. */
 async function film([x, z], is) {
-  const { capture } = await import('../../film/launch-video/capture.mjs'), { cameraShot } = await import('../../film/launch-video/scene.mjs');
+  const { capture } = await import('../../launch-video/capture.mjs'), { cameraShot } = await import('../../launch-video/scene.mjs');
   const shot = cameraShot({ fixed: { position: [x + 4, 2.2, z + 7.5], target: [x + 4, 0.8, z], fov: 50 } }, 90, 16 / 9);
   let end = null, take = null; const until = new Promise((r) => { end = r; });
   await new Promise((play, no) => { take = capture({ url: page.page, out: join(dir, `${is}.mp4`), seconds: 90, size: '1920x1080', hour: '12:00', shot, fps: 30, mbps: 12, until, log: console.error, onPlay: play }); take.catch(no); });

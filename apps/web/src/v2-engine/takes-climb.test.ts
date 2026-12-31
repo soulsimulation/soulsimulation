@@ -3,12 +3,12 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { recordedTakeChunkSchema } from '@souls/protocol';
-import { sampleTake } from '../replay/take/replay.ts';
-import type { Take } from '../replay/take/types.ts';
-import { frameCtx, framePose } from '../people/frame-gait.ts';
+import { sampleTake } from '../../../../mars/viewer/engine/take/replay.ts';
+import type { Take } from '../../../../mars/viewer/engine/take/types.ts';
+import { frameCtx, framePose } from '../../../../mars/viewer/app/engine-view/frame-gait.ts';
 import { wayRows } from './source/source.ts';
 import { ladderClimbs, type HoldClimb } from './take-holds.ts';
-import { holdLinePose, type HoldLineTake } from '../people/hold-line-pose.ts';
+import { holdLinePose, type HoldLineTake } from '../../../../mars/viewer/app/engine-view/hold-line-pose.ts';
 import { chunkOf, ladderAt, ladderOn, laddersOf, TICK_US, TURN_RATE, type Body, type WorldSample } from './takes.ts';
 
 const FROM = 2000;

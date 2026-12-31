@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // A machine starts serving a client release chosen by version and hash, with no restart and no Souls release (K43
-// #6099; docs/release.md, "The served client without a release"). Every world on a machine answers its client addresses from
+// #6099; docs/design/soul-repository.md, section 4, step 2). Every world on a machine answers its client addresses from
 // one folder (/usr/local/lib/souls/client), read on each request (serve.mjs), so replacing that folder is the switch:
 //
 //   1. The pin names the release by version and by the SHA-256 of its file (`soul-client-<x.y.z>.tar`, the served set).

@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { chooseContextPhoto, planContextPhoto, MAX_PHOTO_EVALUATIONS,
-  type PhotoSubject, type PhotoCandidate, type PhotoEvidence, type PhotoPoint } from '../src/places/context-photographer.ts';
+  type PhotoSubject, type PhotoCandidate, type PhotoEvidence, type PhotoPoint } from '../src/context-photographer.ts';
 
 const subject = (extra: Partial<PhotoSubject> = {}): PhotoSubject => ({ ref: 'thing:podium', kind: 'part',
   bounds: { min: [-.6, 0, -.5], max: [.6, 1.2, .5] }, target: [0, .6, 0], objectIds: ['podium'], ...extra });

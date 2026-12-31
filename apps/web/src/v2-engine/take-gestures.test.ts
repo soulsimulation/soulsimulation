@@ -1,11 +1,11 @@
 // #3756 on the old page: a v2 gesture move plays the old renderer's gesture pose as the take's activity.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { sampleTake } from '../replay/take/replay.ts';
-import type { Take } from '../replay/take/types.ts';
-import { TakePeople } from '../replay/take-replay.ts';
+import { sampleTake } from '../../../../mars/viewer/engine/take/replay.ts';
+import type { Take } from '../../../../mars/viewer/engine/take/types.ts';
+import { TakePeople } from '../../../../mars/viewer/app/engine-view/take-replay.ts';
 import { readFileSync } from 'node:fs';
-import { ACTIVITY_OVERLAYS, CYCLES, FACE_DOWN, LYING } from '../people/activity-poses.ts';
+import { ACTIVITY_OVERLAYS, CYCLES, FACE_DOWN, LYING } from '../../../../mars/viewer/app/engine-view/activity-poses.ts';
 import { cut, endGesture, endReading, gestureAt, gestureFrom, gestureOf, LOOP_HOLD, readingFrom, reachesCut } from './take-gestures.ts';
 import { activityAt, chunkOf, heldToBeat, TICK_US, type Body } from './takes.ts';
 

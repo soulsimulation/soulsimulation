@@ -3,8 +3,8 @@
 // where the world has it, with its head on its knees (asleep-pose.ts), facing as it faced, or, where there is no room for that,
 // turned to where there is; and only where there is room. On a road, a path, a flight of stairs, in water or in a doorway it stays standing, and so it does where sitting would put it
 // through a thing, a wall or somebody else: the page never draws it at a place where the world does not have it.
-import { KNEELS } from '../people/kneels.ts';
-import { commonMove, ownActivity, ownDrawing } from '../things/own-drawings.ts';
+import { KNEELS } from '../../../../mars/viewer/app/engine-view/kneels.ts';
+import { commonMove, ownActivity, ownDrawing } from '../../../../mars/viewer/app/engine-view/own-drawings.ts';
 import type { WindDown } from './source/wind-down.ts';
 
 type P = readonly [number, number];

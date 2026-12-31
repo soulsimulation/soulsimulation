@@ -1,4 +1,4 @@
-// VOCAB-W2: more of the catalogue — vehicles (road, cycle, water, air, rail, construction), living
+// VOCAB-W2: more of the catalogue (docs/god/VOCAB.md) — vehicles (road, cycle, water, air, rail, construction), living
 // things on the creature machinery (behaviours from the `behavior` component, gaits from motion.ts), water features and
 // bodies (presets of river/1, lake/1, pier/1, scatter/2 where one fits), utilities, and the sound layer
 // (`components.sound`, played by apps/web/src/gen-mesh/sound.ts). Origin on the floor at the footprint centre, front +z,

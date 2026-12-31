@@ -64,16 +64,12 @@ deploy.env
 *.tar.gz
 *.7z
 *.pdf
-/apps/web/public-assets/engine/takes/
+/mars/viewer/public/engine/takes/
 /worlds/littlemartians/buildings/previews/
 # Mars year-scene texture crops (on the CDN, in tools/assets/manifest.json); the archive photo gallery that once
 # lived beside them is dropped, never published or committed
-/apps/web/public-assets/history/
-/apps/web/public-assets/2020/
-# the copy of public-assets the launcher serves (tools/assets/mars-web.mjs)
-/apps/web/dist-assets/
-# what a checkout from before #12300 may still hold there (media, node_modules): nothing reads it, delete it
-/mars/
+/mars/viewer/public/history/
+/mars/viewer/public/2020/
 # The importers' kept outputs (R9a): the template worlds' facts and baked models, exported once with v1's exporters
 # and pulled with `pnpm assets:pull --set import` (v2/tools/import-world/README.md)
 /v2/tools/import-world/kept/

@@ -7,7 +7,7 @@ import {nameOf,thingWords,type Load} from './doing.ts';
 import {setCarryHeading,type CarryHeading} from './carry-heading.ts';
 import type {CarryObservation,RecordedCarry} from './recorded-carry.ts';
 import type {CarryGrips} from './source/carry-record.ts';
-import {underBetween,underOf,type Under,type Unders} from '../things/plate-thing.ts';
+import {underBetween,underOf,type Under,type Unders} from '../../../../mars/viewer/app/engine-view/plate-thing.ts';
 export type CarryHands={left:[number,number,number];right:[number,number,number]};
 // assignment describes the adapter's unlabelled-pair drawing choice, never a native left/right fact.
 export type NativeCarryBody={body:string;crew:string;load:string;grip:string;phase:string;sinceUs:number;untilUs?:number;hands:CarryHands;order:[number,number];weight:number;assignment:Omit<DrawingAssignment,'order'>;preparing?:boolean;/** the underside of the flat piece each hand is on (hands-under.ts) */under?:Unders};

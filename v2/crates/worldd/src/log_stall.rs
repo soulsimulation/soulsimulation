@@ -1,7 +1,7 @@
 //! A disk that stops answering, on a test box only (built with `log-stall`): the log's syncs that start inside a window
 //! named by `$WORLDD_LOG_STALL` return only when it ends, as a stuck disk's `fdatasync` does. Windows are
 //! `<after s>:<for s>` from when the world opened its log, comma-separated (`300:30,600:90`). Everything else is the
-//! file's own storage; a release build has no such code (`v2/tools/measure/soak/log-stall/`).
+//! file's own storage; a release build has no such code (`v2/tools/soak/log-stall/`).
 
 use std::time::{Duration, Instant};
 

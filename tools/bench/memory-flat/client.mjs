@@ -24,7 +24,7 @@ const drive = async () => {
   execFileSync(process.execPath, [join(R, 'v2/tools/ops/test-soul'), 'pair', world.world, String(busy), '--directory', world.directory, '--out', join(out, 'souls.tokens')], { stdio: 'ignore', timeout: 300_000 });
   for (let k = 0; driving; k++) {
     const d = join(out, `d${k}`); mkdirSync(d, { recursive: true });
-    execFileSync(process.execPath, [join(R, 'v2/tools/measure/driver/loads.mjs'), `mix-${busy}-uneven-gene42`, '--agents', String(busy), '--seconds', '600', '--seed', String(k + 1), '--out', join(d, 'schedule.txt')], { stdio: 'ignore' });
+    execFileSync(process.execPath, [join(R, 'v2/tools/driver/loads.mjs'), `mix-${busy}-uneven-gene42`, '--agents', String(busy), '--seconds', '600', '--seed', String(k + 1), '--out', join(d, 'schedule.txt')], { stdio: 'ignore' });
     const fd = openSync(join(d, 'driver.out'), 'a');
     driver = spawn(join(bin, 'driver'), ['--schedule', join(d, 'schedule.txt'), '--dir', d, '--tokens', join(out, 'souls.tokens'), '--remote', world.gateway, '--speech', '--reconnect'], { stdio: ['ignore', fd, fd] });
     say(`driver ${k}: exit ${await new Promise((ok) => { driver.on('exit', (c, s) => ok(c ?? s)); driver.on('error', (e) => ok(e.message)); })} ${readFileSync(join(d, 'driver.out'), 'utf8').split('\n').find((l) => /^Acts/.test(l))?.slice(0, 120) ?? ''}`);

@@ -445,7 +445,7 @@ export function longStylePieces(id: string, fit: HeadFit, body: BodyFit, head: T
 }
 
 
-/** One line per style (tools/make/humanoid/look-catalogue.mjs merges this with hair.ts's). */
+/** One line per style (tools/humanoid/look-catalogue.mjs merges this with hair.ts's). */
 export const HAIR_DESCRIPTIONS: Readonly<Record<string, string>> = Object.fromEntries(Object.entries(LONG_STYLES).map(([id, s]) => [id, s.description.replace(/\.$/, '').replace(/^./, c => c.toLowerCase())]));
 /** This file's styles as part A's second recipe table (hair.ts hairPieces `extra`): A draws the cap (the style's hairline)
  *  and fringe, then these pieces, fitted to the head with that cap (the rim) and to the frame and top (the body fit). */

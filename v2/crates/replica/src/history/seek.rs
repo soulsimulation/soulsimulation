@@ -1,7 +1,7 @@
 //! Seeking (Engine v2 V4, #2713): the public state at a past moment, from the nearest bundle at or before it. A bundle
 //! starts with the public snapshot at its window's start; its records up to the moment are applied on top. A window
 //! with no public record has no bundle, so the state through it is the last earlier bundle's at its end. Pure: the
-//! fetching is the caller's (`v2/crates/archive` for the bench, the page through V2's path), and it runs the same in
+//! fetching is the caller's (`v2/tools/archive` for the bench, the page through V2's path), and it runs the same in
 //! WASM.
 
 use std::collections::BTreeMap;

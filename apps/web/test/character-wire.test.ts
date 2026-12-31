@@ -7,10 +7,10 @@ import {readFileSync} from 'node:fs';
 import {createHash} from 'node:crypto';
 import * as THREE from 'three';
 import {GLTFLoader, type GLTF} from 'three/addons/loaders/GLTFLoader.js';
-import {loadTemplates, templateFromGltf} from '../src/people/people.ts';
-import {ThreeResources} from '../src/drawing/three-resources.ts';
-import {collectTemplateAppearance} from '../src/people/human-appearance.ts';
-import {CHARACTER_CLIPS, CHARACTER_WIRE} from '../src/people/character-wire.ts';
+import {loadTemplates, templateFromGltf} from '../../../mars/viewer/app/engine-view/people.ts';
+import {ThreeResources} from '../../../mars/viewer/lib/three-resources.ts';
+import {collectTemplateAppearance} from '../../../mars/viewer/app/engine-view/human-appearance.ts';
+import {CHARACTER_CLIPS, CHARACTER_WIRE} from '../../../mars/viewer/app/engine-view/character-wire.ts';
 // @ts-expect-error a plain .mjs tool without types
 import {build, DIR, MODULE} from '../../../tools/blobs/character-wire.mjs';
 

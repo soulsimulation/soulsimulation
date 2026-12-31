@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 
 test('an entity-world re-mount keeps a Broadcast viewer in Broadcast', () => {
-  const source = readFileSync(new URL('../src/world/LiveWorld.tsx', import.meta.url), 'utf8');
+  const source = readFileSync(new URL('../src/LiveWorld.tsx', import.meta.url), 'utf8');
   assert.match(source, /entityView\.current=\{[^}]*broadcast:context\.current\.cameraMode==='broadcast'\}/, 'the cleanup remembers Broadcast');
   const start = source.indexOf('const frameEntityWorld=()=>'), body = source.slice(start, source.indexOf("context.current.setCameraMode('manual')", start));
   const remount = body.slice(body.indexOf('else if(entityView.current)'));

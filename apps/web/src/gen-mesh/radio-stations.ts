@@ -2,7 +2,7 @@
 // of (station, depicted world seconds), like the piano's score (entry 14) and the jukebox (entry 20): every viewer near any
 // radio tuned to a station hears the same events at the same moment, and two radios on one station play in step. No files,
 // no server state. sound.ts schedules these events a short way ahead into the radio's own station channel.
-import { pianoNotes } from '../people/piano-score.ts';
+import { pianoNotes } from '../../../../mars/viewer/app/engine-view/piano-score.ts';
 
 export type RadioEvent =
   | { t: number; kind: 'key' | 'bass' | 'lead'; midi: number; vel: number }

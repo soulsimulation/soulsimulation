@@ -16,13 +16,13 @@ function fixture(t, options = {}) {
   const root = mkdtempSync(join(parent, 'artifacts-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const write = (file, content = 'fixture') => { mkdirSync(dirname(join(root, file)), { recursive: true }); writeFileSync(join(root, file), content); };
-  for (const file of ['worlds/templates/hello-hamlet.json', 'apps/web/src/world/LiveWorld.tsx', 'tools/world-launcher/launcher.mjs', 'v2/tools/dev/run.sh', 'content/worlds/mars/map.json']) write(file);
+  for (const file of ['worlds/templates/hello-hamlet.json', 'apps/web/src/LiveWorld.tsx', 'tools/world-launcher/launcher.mjs', 'v2/tools/dev/run.sh', 'content/worlds/mars/map.json']) write(file);
   execFileSync('git', ['init', '-q', root]); execFileSync('git', ['-C', root, 'add', '.']);
   execFileSync('git', ['-C', root, '-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.com', 'commit', '-qm', 'fixture']);
   // Synthetic source repository; ordinary configured commit hooks remain enabled.
-  for (const path of ['apps/web/dist', 'apps/web/dist-assets', 'v2/target/wasm-load/pkg']) write(path + '/fixture');
+  for (const path of ['apps/web/dist', 'mars/viewer/dist/client', 'v2/target/wasm-load/pkg']) write(path + '/fixture');
   for (const name of ['worldd', 'gatewayd', 'directoryd', 'testworld', 'assets-check', 'register-world']) write('v2/target/release/' + name);
-  write('.gitignore', '.local/\n**/dist/\n**/dist-assets/\nv2/target/\n'); execFileSync('git', ['-C', root, 'add', '.gitignore']); execFileSync('git', ['-C', root, '-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.com', 'commit', '-qm', 'ignore outputs']);
+  write('.gitignore', '.local/\n**/dist/\nv2/target/\n'); execFileSync('git', ['-C', root, 'add', '.gitignore']); execFileSync('git', ['-C', root, '-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.com', 'commit', '-qm', 'ignore outputs']);
   write('.local/caddy');
   const manifest = createNativePageArtifacts(root, { caddy: join(root, '.local/caddy'), ...options });
   write('.local/pin.json', JSON.stringify(manifest));
@@ -35,7 +35,7 @@ test('pinned product, template, browser-independent asset trees and executable b
 test('artifact receipts reject wrong pin, dirty product sources and path escapes', t => {
   const f = fixture(t); assert.throws(() => verifyNativePageArtifacts(f.root, { ...f.pin, hash: '0'.repeat(64) }), /artifact-pin/);
   assert.throws(() => verifyNativePageArtifacts(f.root, { ...f.pin, file: '../pin.json' }), /artifact-path/);
-  f.write('apps/web/src/world/LiveWorld.tsx', 'changed'); assert.throws(() => verifyNativePageArtifacts(f.root, f.pin), /source-pin/);
+  f.write('apps/web/src/LiveWorld.tsx', 'changed'); assert.throws(() => verifyNativePageArtifacts(f.root, f.pin), /source-pin/);
 });
 test('finite startup command is registered before failure and timeout escalates an owned group', async () => {
   const seen = [], events = [];
@@ -120,7 +120,7 @@ test('the existing page body option forwards one catalogue to native seed and la
 });
 test('body receipt evaluates the selected clean product normal consumer, not an ambient fallback', t => {
   const f=fixture(t);
-  for(const file of ['v2/tools/import-body/body-assets.ts','apps/web/src/people/bodies/models.ts','apps/web/src/people/bodies/creatures.ts'])f.write(file,readFileSync(fileURLToPath(new URL('../../'+file,import.meta.url))));
+  for(const file of ['v2/tools/import-body/body-assets.ts','mars/viewer/engine/bodies/models.ts','mars/viewer/engine/bodies/creatures.ts'])f.write(file,readFileSync(fileURLToPath(new URL('../../'+file,import.meta.url))));
   execFileSync('git',['-C',f.root,'add','.']);execFileSync('git',['-C',f.root,'-c','user.name=Fixture','-c','user.email=fixture@example.com','commit','-qm','consumer']);
   mkdirSync(join(f.root,'.local/body-package'));
   assert.throws(()=>nativePageBodyPackage(f.root,'.local/body-package'),/ENOENT/,'selected real consumer refuses a missing manifest');

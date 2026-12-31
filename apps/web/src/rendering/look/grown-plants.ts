@@ -14,11 +14,11 @@
  *  its own, the same for every viewer. All of a kind is one draw (BatchedMesh); crown and stems pick their level by how far
  *  the flat faces stray from the curve, in pixels, and shadows are cast by a coarse level whatever is drawn. */
 import * as THREE from 'three';
-import type { EntityInstancer } from '../../drawing/EntityInstancer.ts';
+import type { EntityInstancer } from '../../EntityInstancer.ts';
 import { pickLevel } from './detail-levels.ts';
 import { compileObject } from '../../gen-mesh/texture-budget.ts';
 import { lookMatches } from './groups/subjects.ts';
-import { arrivalOver } from '../../start/arrival-marks.ts';
+import { arrivalOver } from '../../arrival-marks.ts';
 import { BEHIND_MS, behindCard } from './behind-card.ts';
 import { GrowAway } from './growth/away.ts';
 import { balls, grow, measure, plan, shapesOf, unitOf, unpacked, type GrownKind, type Packed } from './growth/plan.ts';

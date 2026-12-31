@@ -8,8 +8,8 @@ import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
 import {HumanoidKit} from '../src/humanoid/compose.ts';
 import {ARM_CLEAR,openArms,REST_CLIPS} from '../src/humanoid/arms.ts';
 import {appearanceFromSeed} from '../src/humanoid/look-seeded.ts';
-import {createRig,type Template} from '../src/people/people.ts';
-const kit=new HumanoidKit(new GLTFLoader(),'/modular/humanoid/',async url=>{const b=readFileSync(new URL('../public-assets'+url,import.meta.url));return b.buffer.slice(b.byteOffset,b.byteOffset+b.byteLength) as ArrayBuffer;});
+import {createRig,type Template} from '../../../mars/viewer/app/engine-view/people.ts';
+const kit=new HumanoidKit(new GLTFLoader(),'/modular/humanoid/',async url=>{const b=readFileSync(new URL('../../../mars/viewer/public'+url,import.meta.url));return b.buffer.slice(b.byteOffset,b.byteOffset+b.byteLength) as ArrayBuffer;});
 const HAND=/^(?:Wrist|Thumb\d|Index\d|Middle\d|Ring\d|Pinky\d)([LR])$/,SIDE=/^(Hips|Body|Abdomen|UpperLeg[LR]|LowerLeg[LR])$/,V=()=>new THREE.Vector3();
 
 /** At ten moments of a clip, each hand is measured against the body beside it, and the arm turned out by what clears it, up to three times. */

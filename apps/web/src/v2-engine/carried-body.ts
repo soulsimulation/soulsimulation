@@ -1,9 +1,9 @@
 // #6812, #11149: a body in a thing goes with that thing's drawing (drawn-frame.ts says why and gives the move). Apart from drawn-frame.ts,
 // which the things' layer reads too: with the body's legs in it, every page would load the body's rig, also one that draws nobody.
 import * as THREE from 'three';
-import { lowestOf } from '../people/lowest-point.ts';
-import { packOf, packStays } from '../things/pack.ts';
-import { ankleLocal, legTo, legsOf, type Leg } from '../people/rig.ts';
+import { lowestOf } from '../../../../mars/viewer/app/engine-view/lowest-point.ts';
+import { packOf, packStays } from '../../../../mars/viewer/app/engine-view/pack.ts';
+import { ankleLocal, legTo, legsOf, type Leg } from '../../../../mars/viewer/app/engine-view/rig.ts';
 
 const world = new THREE.Matrix4(), parentInv = new THREE.Matrix4(), scale = new THREE.Vector3();
 

@@ -3,8 +3,8 @@
 import { globSync, readFileSync } from 'node:fs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { sampleTake } from '../replay/take/replay.ts';
-import type { Take } from '../replay/take/types.ts';
+import { sampleTake } from '../../../../mars/viewer/engine/take/replay.ts';
+import type { Take } from '../../../../mars/viewer/engine/take/types.ts';
 import { PLAY_DELAY, V2Bridge } from './bridge.ts';
 import { TICK_US } from './takes.ts';
 

@@ -10,7 +10,7 @@ import {join} from 'node:path';
 // diagnostics in one log, then wait for its "listening <addr>" line and read the address from it. Each wait and read
 // is run here exactly as the script writes it: the lines after the gateway's start, with no world or native binary.
 const root=fileURLToPath(new URL('../../',import.meta.url));
-const scripts=['v2/tools/bench/stage2a/rung.sh','v2/tools/bench/stage2a/served-drill.sh','v2/tools/measure/soak/soak.sh'];
+const scripts=['v2/tools/bench/stage2a/rung.sh','v2/tools/bench/stage2a/served-drill.sh','v2/tools/soak/soak.sh'];
 const readers=Object.fromEntries(scripts.map(path=>{
   const lines=readFileSync(join(root,path),'utf8').split('\n');
   const start=lines.findIndex(line=>line.trim()==='GP=$!');

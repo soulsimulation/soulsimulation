@@ -2,17 +2,17 @@
 import { createHash } from 'node:crypto';
 import { lstatSync, readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
-import { FLOATER_MODELS } from '../../../apps/web/src/people/bodies/models.ts';
-import { CREATURE_IDS } from '../../../apps/web/src/people/bodies/creatures.ts';
+import { FLOATER_MODELS } from '../../../mars/viewer/engine/bodies/models.ts';
+import { CREATURE_IDS } from '../../../mars/viewer/engine/bodies/creatures.ts';
 export const BODY_SOURCE_FILES = [
   'v2/tools/import-body/body-assets.ts', 'v2/tools/import-body/presets.ts', 'v2/tools/import-body/import-body.ts', 'v2/tools/import-body/decode-draco.ts',
-  'v2/tools/import-body/bake.ts', 'v2/tools/import-body/lod.ts', 'apps/web/src/people/creatures.ts',
-  'apps/web/src/people/bodies/creatures.ts', 'apps/web/src/people/bodies/models.ts', 'apps/web/src/people/bodies/pose.ts',
-  'packages/protocol/src/body-motion.ts', 'tools/make/body-authoring/admit/core-revisions.ts',
-  'tools/make/body-authoring/admit/admission.ts', 'tools/make/body-authoring/admit/pip.ts', 'tools/make/body-authoring/admit/shared-bodies.ts',
-  'apps/web/src/humanoid/look.ts', 'packages/world-compiler/src/core-kit/humanoid2.ts', 'packages/world-compiler/src/hash.ts', 'tools/make/body-authoring/admit/validate.ts',
-  'tools/make/body-authoring/robot/author.mjs', 'tools/make/body-authoring/monster/author.mjs',
-  'tools/make/body-authoring/ghost/author.mjs', 'tools/make/body-authoring/centaur/author.mjs',
+  'v2/tools/import-body/bake.ts', 'v2/tools/import-body/lod.ts', 'mars/viewer/app/engine-view/creatures.ts',
+  'mars/viewer/engine/bodies/creatures.ts', 'mars/viewer/engine/bodies/models.ts', 'mars/viewer/engine/bodies/pose.ts',
+  'mars/viewer/engine/bodies/motion.ts', 'tools/body-authoring/admit/core-revisions.ts',
+  'tools/body-authoring/admit/admission.ts', 'tools/body-authoring/admit/pip.ts', 'tools/body-authoring/admit/shared-bodies.ts',
+  'apps/web/src/humanoid/look.ts', 'packages/world-compiler/src/core-kit/humanoid2.ts', 'packages/world-compiler/src/hash.ts', 'tools/body-authoring/admit/validate.ts',
+  'tools/body-authoring/robot/author.mjs', 'tools/body-authoring/monster/author.mjs',
+  'tools/body-authoring/ghost/author.mjs', 'tools/body-authoring/centaur/author.mjs',
   'worlds/littlemartians/characters/manifest.json', 'tools/assets/manifest.json',
 ];
 const sha = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex');
@@ -43,7 +43,7 @@ export function bodyAssetFiles(root: string, repo = resolve(import.meta.dirname,
   const manifest = JSON.parse(read('body-assets.json').toString('utf8'));
   if (manifest.format !== 'souls/body-assets/1' || !Array.isArray(manifest.files) || manifest.files.length > 256) throw Error('body.assets-manifest');
   const released = JSON.parse(readFileSync(join(repo, 'tools/assets/manifest.json'), 'utf8'));
-  const defaultPins = new Map(defaults.map((name) => [name, released.files.find((f: { path: string }) => f.path === 'apps/web/public-assets/modular/environment/' + name)?.sha256]));
+  const defaultPins = new Map(defaults.map((name) => [name, released.files.find((f: { path: string }) => f.path === 'mars/viewer/public/modular/environment/' + name)?.sha256]));
   const files = new Map<string, Buffer>();
   for (const file of manifest.files) {
     if (typeof file.path !== 'string' || !pathOK(file.path) || files.has(file.path) || !/^[a-f0-9]{64}$/.test(file.sha256) || !Number.isSafeInteger(file.bytes) || file.bytes < 1 || file.bytes > (64 << 20)) throw Error('body.assets-manifest');

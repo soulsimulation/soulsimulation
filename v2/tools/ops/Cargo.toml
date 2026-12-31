@@ -66,12 +66,12 @@ gatewayd = { path = "../../crates/gatewayd" }
 # O20 (#2812): the world's stores outside its log, restored as one step of O12's restore.
 backup = { path = "backup" }
 # The benches' scripted world and the shared store (V3, O3).
-archive = { path = "../../crates/archive" }
+archive = { path = "../archive" }
 # O7's run drives 100 agents through the gateway's socket.
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "sync"] }
 tokio-tungstenite = "0.29"
 futures-util = { version = "0.3", default-features = false, features = ["sink"] }
 
 [dev-dependencies]
-testworld = { path = "../../crates/testworld" }
-import-eden = { path = "../../crates/import-eden" }
+testworld = { path = "../testworld" }
+import-eden = { path = "../import-eden" }

@@ -3,7 +3,7 @@
 Engine v2 V2 (#2711). How the viewer's stream (V1, `replica::stream`, written by `worldd::view_out`) reaches readers
 through caches: the origin, the headers it sends, what a cache in front of it must do and the tools that measure it.
 Code: `v2/tools/origin/` (the origin, a stand-in cache node, the header test) and
-`v2/tools/check/readers/` (the reader tool, the check through a cache, the local pilot). The CDN in front is
+`v2/tools/readers/` (the reader tool, the check through a cache, the local pilot). The CDN in front is
 [the stream hostname](../../docs/operations/cdn.md#the-stream-hostname).
 
 ## The origin
@@ -24,7 +24,7 @@ Code: `v2/tools/origin/` (the origin, a stand-in cache node, the header test) an
    **Several processes share its port** (Linux, Node 22.12 or later: `listen({ reusePort })`), so the kernel spreads
    viewers' connections across them and no process sits in their path; one thread saturated near 1,000 viewers
    (#4018). `ORIGIN_PROCESSES` sets how many; the default is the host's cores less `ORIGIN_RESERVE_CORES` (2, what
-   the worlds and gateway need at goal load, [machines](runbook/machines.md)): 6 on the 8-core production host. Elsewhere
+   the worlds and gateway need at goal load, [machines](machines.md)): 6 on the 8-core production host. Elsewhere
    the default is 1. The process started by the unit only starts them and starts again, a second later, any that
    ends, while the others serve. Each holds its own buffers (`ORIGIN_CACHE_MB`, 32 a process when there are
    several). `ORIGIN_STATS` gets `bytes` summed over the processes and `processes`, one row each: pid, requests by
@@ -167,7 +167,7 @@ Code: `v2/tools/origin/` (the origin, a stand-in cache node, the header test) an
 ### A world on another machine
 
 Each machine runs its own origin over its own disk. When a world's route names another machine of the machines list
-([machines](runbook/machines.md#the-machines-list)), the front origin passes a read of that world's stream or history path to
+([machines](machines.md#the-machines-list)), the front origin passes a read of that world's stream or history path to
 that machine's origin and returns the answer as it came: status, body, `Cache-Control`, `ETag`, `Content-Range`,
 `Content-Encoding` and `Vary`. Nothing is kept on the way, so a cache in front keeps each file exactly as long as the
 machine that wrote it says, and the table above holds for every world wherever it runs. Of the request, only
@@ -231,20 +231,20 @@ cache rule. Its settings, its check and what was measured through it (#4985) are
 [the stream hostname](../../docs/operations/cdn.md#the-stream-hostname).
 
 The owner's alternative to a CDN is two or three unmetered machines running nginx with the settings above (a
-1 Gbit port with unlimited traffic each: [machines](runbook/machines.md#the-goal-priced)). The stand-in below proves the rules, not nginx: nginx was not run here.
+1 Gbit port with unlimited traffic each: [machines](machines.md#the-goal-priced)). The stand-in below proves the rules, not nginx: nginx was not run here.
 
 ## Tools
 
-- **Readers** (`v2/tools/check/readers/readers.mjs <base URL[,…]> <stream path> <readers> <seconds> [processes]`): each
+- **Readers** (`v2/tools/readers/readers.mjs <base URL[,…]> <stream path> <readers> <seconds> [processes]`): each
   reader holds one connection (one TLS connection on `https`), and once a second on its own clock asks for the pointer,
   then every part it names that the reader has not had, in order, starting at the newest when it joins. Every part is
   checksummed (its SHA-256 equals its ETag, and every reader gets the same bytes for a number). Lateness is the time a
   part arrives after the wall time its world-time end fell at (the pointer's anchor); past the page's two-second
   playback delay it counts as late. Prints `readers {json}`.
-- **The check** (`v2/tools/check/readers/check.mjs <base URL> <stream path>`): the headers a reader sees on a part, the
+- **The check** (`v2/tools/readers/check.mjs <base URL> <stream path>`): the headers a reader sees on a part, the
   pointer and a 404 through the cache, and the early ask: part N+1 asked before the pointer names it must be a
   `no-store` 404, and asked again once the pointer names it, through the same address, must arrive whole.
-- **The local pilot** (`v2/tools/check/readers/pilot.mjs <stream-check binary> <work dir> <readers> <seconds> [nodes]
+- **The local pilot** (`v2/tools/readers/pilot.mjs <stream-check binary> <work dir> <readers> <seconds> [nodes]
   [processes]`): V1's live world (`stream-check world`, even load) writes; the origin serves; stand-in cache nodes
   (`v2/tools/origin/cache.mjs`: keeps a 200 for its max-age, never keeps `no-store` or an error, collapses concurrent
   misses as `proxy_cache_lock` does) sit in front; the check runs, then the readers.

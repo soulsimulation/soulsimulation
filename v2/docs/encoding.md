@@ -5,7 +5,7 @@ with numbered fields. A kind's hash (T3), every effect (T6), every checkpoint (K
 value having exactly one byte form. This page fixes that form.
 
 Code: `v2/crates/replica/src/encode.rs`. Vectors: `v2/crates/replica/fixtures/encoding/`. Checks: the native test
-`v2/crates/replica/tests/encoding.rs` (in `cargo test`), and `v2/tools/check/encoding-vectors/run.mjs`, which runs replica's
+`v2/crates/replica/tests/encoding.rs` (in `cargo test`), and `v2/tools/encoding-vectors/run.mjs`, which runs replica's
 WASM build in Node and the JavaScript library [cborg](https://github.com/rvagg/cborg) 6.2.1 over the same vectors
 (the `encoding-vectors` step of `v2/tools/ci.sh`).
 

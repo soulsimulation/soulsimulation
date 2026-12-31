@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import * as THREE from 'three';
-import {WorldPlacePreviews} from '../src/places/WorldPlacePreviews.ts';
+import {WorldPlacePreviews} from '../src/WorldPlacePreviews.ts';
 
 test('a place picture is rendered in one paced step and read back in a later one', async () => {
   let turn = 0, target: unknown = null; const log: string[] = [];

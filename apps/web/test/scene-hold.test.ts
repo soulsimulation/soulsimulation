@@ -1,7 +1,7 @@
 // #10946: the calm picture of a scene the viewer stays on (scene-hold.ts).
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { besides, goingRound, HOLD, otherSide, SceneHold, type HeldView, type HoldFrame } from '../src/camera/scene-hold.ts';
+import { besides, goingRound, HOLD, otherSide, SceneHold, type HeldView, type HoldFrame } from '../src/scene-hold.ts';
 
 type V3 = [number, number, number];
 /** A view of somebody at `c` from `deg` round them, `r` m away. */

@@ -24,11 +24,11 @@ jobs:
         with: { fetch-depth: 0 }
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with: { node-version: 22 }
-      - run: node --test tools/check/contracts/check.test.mjs
+      - run: node --test tools/contracts/check.test.mjs
         continue-on-error: true
       - name: Contracts this pull request changes
         env:
           BASE: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           PR_BODY: ${{ github.event.pull_request.body }}
-        run: node tools/check/contracts/check.mjs --advice --base "$BASE" --head "$HEAD_SHA" || true
+        run: node tools/contracts/check.mjs --advice --base "$BASE" --head "$HEAD_SHA" || true

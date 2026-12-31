@@ -46,9 +46,9 @@ if (row) {
     return Response.json({}, { status: 404 });
   };
   const { createRoot } = await import('react-dom/client');
-  const { publishSession } = await import('../account/auth-session.ts');
+  const { publishSession } = await import('../auth-session.ts');
   publishSession({ mode: 'dev', ready: true, authed: true, label: 'p', getToken: async () => 'dev:pat', login() {}, logout() {} } as never);
-  const { V2PairApprovals } = await import('./V2PairDialog.tsx'), { GodPanel } = await import('../hud/GodPanel.tsx'), { godState, openGod } = await import('./god-store.ts');
+  const { V2PairApprovals } = await import('./V2PairDialog.tsx'), { GodPanel } = await import('../GodPanel.tsx'), { godState, openGod } = await import('./god-store.ts');
   const box = create('div'), root = createRoot(box as unknown as HTMLElement), mark = 'sim.godIntro:eden', store = g.localStorage as Storage;
   let opened = 0, was = false, missed = 0;
   const line = () => box.textContent.includes('BCDF-GHJK');

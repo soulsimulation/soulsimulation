@@ -2,9 +2,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { sampleTake } from '../src/replay/take/replay.ts';
-import { TakePeople } from '../src/replay/take-replay.ts';
-import type { Take } from '../src/replay/take/types.ts';
+import { sampleTake } from '../../../mars/viewer/engine/take/replay.ts';
+import { TakePeople } from '../../../mars/viewer/app/engine-view/take-replay.ts';
+import type { Take } from '../../../mars/viewer/engine/take/types.ts';
 
 type Holds = Record<string, { support: unknown; held: unknown }>;
 // a handover of a bowl that the old engine ran, recorded once (its `source` says how)

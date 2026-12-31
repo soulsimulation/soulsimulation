@@ -87,7 +87,7 @@ test('#11569: a place wears its colours up to its outline, and they run out into
 });
 
 test('#11569: a place with its own colours leaves the green of the turf\'s shader out, whole on it, and the land beside it keeps its own', async () => {
-  const { applyWorldRealism } = await import('../ground/WorldEdenRealism.ts'), { OWN_GROUND, bareOwnGround } = await import('./own-ground-shader.ts');
+  const { applyWorldRealism } = await import('../WorldEdenRealism.ts'), { OWN_GROUND, bareOwnGround } = await import('./own-ground-shader.ts');
   const text = (own: boolean) => {
     const mesh = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.MeshStandardMaterial({ vertexColors: true })), m = mesh.material;
     applyWorldRealism(mesh, { classify: () => 'ground' }); if (own) { bareOwnGround(m); bareOwnGround(m); }

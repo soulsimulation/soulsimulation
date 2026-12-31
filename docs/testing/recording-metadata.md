@@ -2,7 +2,7 @@
 
 Every clip a Souls tool records gets `<clip>.meta.json` beside it: one shared format that says what the clip shows,
 so anyone can reuse it, credit it or find the moment again (#5779). It is written by
-[`tools/film/recording-meta/meta.mjs`](../../tools/film/recording-meta/meta.mjs) and is safe to publish: the writer runs the
+[`tools/recording-meta/meta.mjs`](../../tools/recording-meta/meta.mjs) and is safe to publish: the writer runs the
 same checks as `tools/proof/publication.mjs` on the whole description and refuses it (writing nothing, saying why on
 stderr) if it holds a personal path, a host, a private address, a local URL or a private name.
 
@@ -14,7 +14,7 @@ A tool's own sidecar (`<clip>.json`: local addresses, page errors, pacing) stays
 | --- | --- | --- |
 | `schema` | `souls-recording-meta/1` | always |
 | `producer` | `{tool, commit}`: the tool and the repository commit it ran from | always (`commit` outside a checkout: left out) |
-| `recording` | `{id}`: the staged recording a clip was filmed or re-shot from (`tools/film/launch-video/reshoot.mjs`) | staged scenes and re-shoots |
+| `recording` | `{id}`: the staged recording a clip was filmed or re-shot from (`tools/launch-video/reshoot.mjs`) | staged scenes and re-shoots |
 | `world` | `{id}` from the page's address (`/w/<id>/`), or `{template}` for a staged world | when known |
 | `place` | `{id, x, z}` | when known |
 | `worldTime` | `{from, to, unit}`: world ticks (`unit: tick`) or the world clock as the camera opened | when known |
@@ -31,12 +31,12 @@ Unknown fields are left out, never guessed. Page addresses, Soul ids and file pa
 | Tool | Clip | Sidecar |
 | --- | --- | --- |
 | Proof clips (`.claude/skills/proof/record.mjs`, fields in `tools/proof/clip-meta.mjs`) | `<out>.mp4` (or `.webm`) | `<out>.mp4.meta.json` |
-| Camera reel (`tools/film/camera-reel/run.mjs`) | `aligned/<variant>.mp4`, `<scene>.side.mp4` | `….mp4.meta.json` |
-| Camera reel montage (`tools/film/camera-reel/montage.mjs`) | `montage.mp4` | `montage.mp4.meta.json` |
-| Staged scenes and spans (`tools/film/launch-video/capture.mjs`, `scene.mjs`) | `<name>.mp4` | `<name>.mp4.meta.json` |
-| Re-shoots (`tools/film/launch-video/reshoot.mjs`) | `reshoots/<from>-<to>s-<aspect>-<camera>….mp4` | `….mp4.meta.json` |
+| Camera reel (`tools/camera-reel/run.mjs`) | `aligned/<variant>.mp4`, `<scene>.side.mp4` | `….mp4.meta.json` |
+| Camera reel montage (`tools/camera-reel/montage.mjs`) | `montage.mp4` | `montage.mp4.meta.json` |
+| Staged scenes and spans (`tools/launch-video/capture.mjs`, `scene.mjs`) | `<name>.mp4` | `<name>.mp4.meta.json` |
+| Re-shoots (`tools/launch-video/reshoot.mjs`) | `reshoots/<from>-<to>s-<aspect>-<camera>….mp4` | `….mp4.meta.json` |
 | Playtest cameras (`tools/playtest/observer/browser.mjs`, fields in `tools/playtest/record/recording-meta.mjs`) | `recordings/<camera>.webm` | `<camera>.webm.meta.json` |
-| Stream recordings (`tools/film/stream/stream.mjs --keep` or `--record`, on `stop`) | `.local/stream-recordings/<OBS name>.mp4` | `<OBS name>.mp4.meta.json` |
+| Stream recordings (`tools/stream/stream.mjs --keep` or `--record`, on `stop`) | `.local/stream-recordings/<OBS name>.mp4` | `<OBS name>.mp4.meta.json` |
 
 ## Example
 
@@ -58,11 +58,11 @@ A staged scene's take:
 
 ## Adding it to a tool
 
-Once the clip file is finished, call `sidecar(clip, fields)` from `tools/film/recording-meta/meta.mjs` with what the tool
+Once the clip file is finished, call `sidecar(clip, fields)` from `tools/recording-meta/meta.mjs` with what the tool
 knows: `{tool, world, place, worldTime, wallTime, kind, camera}`. It measures the size and frame rate itself, adds the
 commit, and on a refusal prints a warning and returns null, so a clip is never lost to its description. Use
 `writeRecordingMeta` instead where a refusal should stop the tool. Test it on a tiny clip from
-`tools/film/recording-meta/test-clip.mjs` (an ffmpeg test pattern, no world or browser), checking the sidecar against
+`tools/recording-meta/test-clip.mjs` (an ffmpeg test pattern, no world or browser), checking the sidecar against
 `readBack(clip)`.
 
 ## A link to the moment
@@ -83,7 +83,7 @@ https://soul.game/w/<world>?place=<place id or name>#t=<world time in µs>
   covers a point off the map, a place the world does not have, a time not reached yet, and a time the world no longer
   keeps.
 
-`placeTimeLink(meta)` in `tools/film/recording-meta/meta.mjs` builds the link from a sidecar's `world.id`, `place`
+`placeTimeLink(meta)` in `tools/recording-meta/meta.mjs` builds the link from a sidecar's `world.id`, `place`
 (`x`, `z`, or else `id`) and `worldTime.from`. It adds `#t=` only when `unit` is `tick`, and returns null without a
 world id. `readPlaceTimeLink(link)` reads a link back.
 
@@ -94,7 +94,7 @@ already serves to every viewer (`history/` of the world: the day bundle indexes 
 `apps/web/src/v2-engine/history-keys.ts`). Nothing asks the world for them, so they cost its tick nothing.
 
 ```sh
-node tools/film/recording-meta/moments.mjs --world <slug> --history <the world's /s/w/<world>/history/ or a history folder> \
+node tools/recording-meta/moments.mjs --world <slug> --history <the world's /s/w/<world>/history/ or a history folder> \
   [--site https://soul.game] [--out moments.json]
 ```
 

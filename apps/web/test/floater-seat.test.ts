@@ -5,11 +5,11 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import {groundPoses} from '../src/replay/recorded-body.ts';
-import {FloaterView,settled} from '../src/people/floaters.ts';
-import {floaterPose} from '../src/people/bodies/pose.ts';
-import {sampleTake} from '../src/replay/take/replay.ts';
-import type {Take} from '../src/replay/take/types.ts';
+import {groundPoses} from '../../../mars/viewer/app/engine-view/recorded-body.ts';
+import {FloaterView,settled} from '../../../mars/viewer/app/engine-view/floaters.ts';
+import {floaterPose} from '../../../mars/viewer/engine/bodies/pose.ts';
+import {sampleTake} from '../../../mars/viewer/engine/take/replay.ts';
+import type {Take} from '../../../mars/viewer/engine/take/types.ts';
 import {chunkOf,TICKS,type Body} from '../src/v2-engine/takes.ts';
 
 const DT=0.05,B=100,FLOOR=0.2,SEAT=0.465,LIFT=1.234;

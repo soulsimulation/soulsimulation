@@ -5,7 +5,7 @@
 //!
 //! They need N1's exported Eden facts (`node v2/tools/import-eden/export/export.ts` from the repository root) and run
 //! with `cargo test -p sim --release carry -- --ignored --nocapture`. With `CARRY_TRACE=<file>` the carry is also
-//! written as a bird's-eye trace (V14's `v2/tools/measure/birdseye/view.html`): the two carriers, then ten dots along the
+//! written as a bird's-eye trace (V14's `v2/tools/birdseye/view.html`): the two carriers, then ten dots along the
 //! board, with the fixed geometry near the route as outlines.
 
 use std::collections::BTreeMap;

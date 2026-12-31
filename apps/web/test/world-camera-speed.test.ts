@@ -2,9 +2,9 @@ import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import * as THREE from 'three';
 import type {OrbitControls} from 'three/addons/controls/OrbitControls.js';
-import {cameraGround} from '../src/camera/WorldCameraGround.ts';
-import {WorldRtsCamera} from '../src/camera/WorldRtsCamera.ts';
-import {CameraGlide,GEARS,INDOORS,KEY_EASE,cameraSpeed,moveWish} from '../src/camera/WorldCameraSpeed.ts';
+import {cameraGround} from '../src/WorldCameraGround.ts';
+import {WorldRtsCamera} from '../src/WorldRtsCamera.ts';
+import {CameraGlide,GEARS,INDOORS,KEY_EASE,cameraSpeed,moveWish} from '../src/WorldCameraSpeed.ts';
 
 type Ground=(x:number,z:number)=>number|null;
 /** Your camera looking along -z over `ground`, with things (floors, roofs) a column ray can meet. */

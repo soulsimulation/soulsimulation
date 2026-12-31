@@ -24,7 +24,7 @@ import { groundTime } from './ground-time.ts';
 import { pinnedHourAt, skyPaletteAt } from './pinned-hour.ts';
 import type { GroundPast, GroundSpan } from './ground-versions.ts';
 import type { Struck } from '../gen-mesh/struck.ts';
-import { loadAlone } from '../start/quietly.ts';
+import { loadAlone } from '../quietly.ts';
 
 /** The world's history export, from the page's config: the route's `v2History`, else beside the stream's `views/`. */
 export function historyBase(stream: string, config: unknown): string | null {

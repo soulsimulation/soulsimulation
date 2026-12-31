@@ -2,11 +2,11 @@
 // CreatorKinds still supplies missing canonical looks; this adapter never owns movement or infers rotation from travel.
 
 import {RecordedCarry} from './recorded-carry.ts';
-import type {PartRec,SnapshotRec} from './source/source.ts';
+import type {NodeRec,PartRec,SnapshotRec} from './source/source.ts';
 import { earlyIn } from './source/early-rows.ts';
 import { layerDraws, OLD_ENTITY } from './layer-draws.ts';
 import { HandLine, quickTransfers } from './hand-line.ts';
-import { plateAt, type Plate } from '../things/plate-thing.ts';
+import { plateAt, type Plate } from '../../../../mars/viewer/app/engine-view/plate-thing.ts';
 
 /** A node record, the fields read here (the reader's NodeRec). */
 export type PartNode = { id: string; kind: string; parent: string | null; slot?: number | null; pos?: [number, number, number];

@@ -23,7 +23,7 @@ class FakeWorker {
 
 test('worker download: bytes, byte-bar rows, HTTP failure, unavailable worker', async () => {
   const { fetchInWorker } = await import('./asset-fetch.ts');
-  const { assetBytes } = await import('../start/asset-bytes.ts');
+  const { assetBytes } = await import('../asset-bytes.ts');
   const buf = await fetchInWorker('/w/x/assets/aa.glb')!;
   assert.deepEqual([...new Uint8Array(buf)], [1, 2, 3, 4, 5, 6, 7]);
   await new Promise((r) => setTimeout(r, 150));   // the meter publishes at most every 100 ms

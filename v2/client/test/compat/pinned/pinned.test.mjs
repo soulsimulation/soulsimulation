@@ -1,4 +1,4 @@
-// The world keeps answering the client it serves (K36b #6094; docs/process/versioning.md, "Compatibility tests"): the pinned
+// The world keeps answering the client it serves (K36b #6094; docs/design/soul-repository.md, section 6): the pinned
 // `soul` release and each one the pin lists as `supported`, fetched by hash (pin.mjs; gh's sign-in or GH_TOKEN while
 // soulsimulation/soul is not public), answered at every frozen address of a world, run from an empty folder,
 // and not taken by a home of the released 2.36.2 client: the pin is a lower number on another line, so the home keeps

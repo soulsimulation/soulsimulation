@@ -3,12 +3,12 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import * as THREE from 'three';
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
-import {HumanViews} from '../src/people/humans.ts';
-import {templateFromGltf} from '../src/people/people.ts';
+import {HumanViews} from '../../../mars/viewer/app/engine-view/humans.ts';
+import {templateFromGltf} from '../../../mars/viewer/app/engine-view/people.ts';
 
 test('uploaded node names cannot replace another actor root used for avatars or Eyes hiding',async()=>{
  // Real canonical mesh/skin/clips, with textures removed only for this CPU geometry proof.
- const source=readFileSync(new URL('../public-assets/modular/environment/animated-casual.glb',import.meta.url));
+ const source=readFileSync(new URL('../../../mars/viewer/public/modular/environment/animated-casual.glb',import.meta.url));
  const jsonSize=source.readUInt32LE(12),json=JSON.parse(source.subarray(20,20+jsonSize).toString()),binHeader=20+jsonSize;
  json.materials=json.materials.map(()=>({pbrMetallicRoughness:{baseColorFactor:[.5,.5,.5,1],metallicFactor:0,roughnessFactor:.8}}));delete json.textures;delete json.images;delete json.samplers;
  let chunk=Buffer.from(JSON.stringify(json));chunk=Buffer.concat([chunk,Buffer.alloc((4-chunk.length%4)%4,32)]);const bin=source.subarray(binHeader);

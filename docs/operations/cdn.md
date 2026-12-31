@@ -80,14 +80,14 @@ build every 2 s.
 
 ## The client
 
-The web build carries `apps/web/src/start/cdn-manifest.json`, which maps origin URLs (in both the root and `/worlds`
+The web build carries `apps/web/src/cdn-manifest.json`, which maps origin URLs (in both the root and `/worlds`
 namespaces, with exact version queries) to keys:
 
 ```json
 {"version":1,"assets":{"/world-assets/core-assets/packs/example.glb":{"key":"assets/aa/<sha>.glb","sha256":"<sha>","bytes":123,"licence":"CC0-1.0"}}}
 ```
 
-`cdnRoute` in `apps/web/src/start/cdn-assets.ts` resolves each request; GLBs download in a worker
+`cdnRoute` in `apps/web/src/cdn-assets.ts` resolves each request; GLBs download in a worker
 (`apps/web/src/gen-mesh/asset-fetch.ts`). The client fetches the CDN copy without credentials or referrer, checks the
 exact length and SHA-256 of the decoded body, and on any error, timeout (12 s of body idle) or mismatch retries the
 original URL. Unlisted, missing and invalid entries stay on the origin. `window.__assetWorker.cdn` counts CDN
@@ -107,7 +107,7 @@ node tools/cdn/publish.mjs --dry-run --out <dir>/cdn-plan.json --manifest <dir>/
 ```
 
 The plan records each object's path, bytes, SHA-256, licence evidence, encoding and encoded hash, plus excluded files
-and totals. It inventories `apps/web/public-assets`, the Mars web overlay, `worlds/` and `apps/web/public`. Hidden
+and totals. It inventories `mars/viewer/public`, the Mars web overlay, `worlds/` and `apps/web/public`. Hidden
 entries, secret-named files, nested symlinks and `node_modules` are never opened. Brotli output is cached in
 `$EDEN_CDN_BR_CACHE` (default a temp directory). `--identity` writes an identity-only plan; `--base <manifest>` keeps
 that manifest's world-scoped section.
@@ -145,7 +145,7 @@ authenticated endpoint and its bytes verified. Receipts hold keys, hashes and di
 `--receipt` and `--out` paths are reserved with exclusive creation, so use a new path per attempt; a partial run can
 be repeated safely.
 
-The publisher never uploads the manifest. Commit the new `apps/web/src/start/cdn-manifest.json` and ship it with the web
+The publisher never uploads the manifest. Commit the new `apps/web/src/cdn-manifest.json` and ship it with the web
 build after its objects are verified. Rolling back is shipping the previous manifest; unreferenced objects are inert.
 
 ### World-scoped objects
@@ -154,7 +154,7 @@ build after its objects are verified. Rolling back is shipping the previous mani
 node tools/cdn/world-scoped.mjs plan --out <dir>/plan.json                          # dry run
 node tools/cdn/world-scoped.mjs evidence --plan <dir>/plan.json --out <dir>/evidence.json   # public GETs; must say ok:true
 EDEN_ASSETS_CREDENTIALS=<file> node tools/cdn/world-scoped.mjs apply --plan <dir>/plan.json --receipt <dir>/receipt.json
-node tools/cdn/world-scoped.mjs manifest --receipt <dir>/receipt.json --base apps/web/src/start/cdn-manifest.json
+node tools/cdn/world-scoped.mjs manifest --receipt <dir>/receipt.json --base apps/web/src/cdn-manifest.json
 ```
 
 `apply` re-fetches each served URL and uploads exactly those bytes; a path that no longer serves the recorded bytes
@@ -392,7 +392,7 @@ trust it gives the host.
 | Lists the build's files and their set id at `/__sim/app-files.json` | `tools/world-launcher/app-files.mjs`, `launcher.mjs` |
 | Looks for the copies and writes `v2ReplicaCdn` and `appCdn` into a routed world's page | `tools/world-launcher/cutover.mjs` (`edgeLook`, `v2Fields`), switched by `stream-cdn-switch.mjs --first-load` |
 | The replica: the head script's decision, the worker's fallback | `apps/web/src/v2-engine/replica-cdn.ts`, `snapshot-prefetch.ts`, `v2-engine/replica-served.ts` |
-| The build's files: the loader's choice, its `Worker` wrapper and its reload | `apps/web/src/start/app-cdn.ts`, `phased-entry.ts`; `builtUrl` in `apps/web/vite.config.ts` |
+| The build's files: the loader's choice, its `Worker` wrapper and its reload | `apps/web/src/app-cdn.ts`, `phased-entry.ts`; `builtUrl` in `apps/web/vite.config.ts` |
 | The gauge: what one cold load asks each host for | `tools/cdn/first-load.mjs` |
 
 **Steps.** No Cloudflare setting changes: `cdn.soul.game` already keeps what the bucket serves, and the bucket's CORS
@@ -424,7 +424,7 @@ proxied name to be kept at an edge ([the site behind the CDN](#the-site-behind-t
 its config is not written by the cutover binding, so it loads from the host.
 
 Tests: `node --test tools/cdn/mirror-first-load.test.mjs tools/cdn/first-load.test.mjs tools/world-launcher/app-files.test.mjs
-tools/world-launcher/cutover.test.mjs apps/web/src/v2-engine/replica-cdn.test.ts apps/web/src/start/phased-entry.test.ts`.
+tools/world-launcher/cutover.test.mjs apps/web/src/v2-engine/replica-cdn.test.ts apps/web/src/phased-entry.test.ts`.
 
 ## The site behind the CDN
 
@@ -505,7 +505,8 @@ default, which also respects the origin's headers.
 ### Hands-on steps, in this order
 
 The `soul.game` record is DNS only today. A release writes the site file only when it is run with
-`front_door=install`; it never edits the Caddyfile.
+`front_door=install`; it never edits the Caddyfile. The `https://soul.game` block stands in no other site file: Caddy
+refuses a site defined twice.
 
 1. **Install the snippet and the site file** on the production host, as root. Copy
    `/srv/sim-worlds/production/tools/world-launcher/deploy/caddy/cdn-trust.snippet` to `/etc/caddy/cdn-trust.snippet`

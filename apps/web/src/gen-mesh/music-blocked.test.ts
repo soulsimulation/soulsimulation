@@ -2,9 +2,9 @@
 // retried on the next tap, never counted as a broken file; previous/next play when on and only select when off.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { arrivalMark } from '../start/arrival-marks.ts';
+import { arrivalMark } from '../arrival-marks.ts';
 import { musicGesture, musicLog, musicState, skipPiece, syncMusic } from './music.ts';
-import { musicView } from '../score/music-status.ts';
+import { musicView } from '../music-status.ts';
 
 type El = { src: string; paused: boolean; plays: number };
 // The player keeps its context for the page (as in a browser), so one fake browser serves every test; rig() resets it.

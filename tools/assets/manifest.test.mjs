@@ -22,7 +22,7 @@ const KEEP = [/^apps\/web\/pwa\/icon-(\d+|mark|social)\.png$/, /^tools\/playtest
   /^v2\/client\/test\/compat\/released\/2\.36\.1\/(eden\.mjs|skill\.md)\.gz$/];
 // Dropped by decision: the Mars archive photo gallery, its captions and the 2020 evidence strip are never pulled or
 // committed. Under history/ and 2020/ only the wall, mural, sign and Portal screen texture crops are media.
-const DROPPED = /^apps\/web\/public-assets\/(2020\/evidence\/|(history|2020)\/.*\.(json|html|md)$)|discord/i;
+const DROPPED = /^mars\/viewer\/public\/(2020\/evidence\/|(history|2020)\/.*\.(json|html|md)$)|discord/i;
 
 test('manifest entries are well formed, unique and exclude dropped media', async () => {
   const m = await loadManifest();
@@ -50,7 +50,7 @@ test('globs: ** crosses directories, * does not, a trailing / takes the subtree'
   assert.ok(globToRegExp('worlds/**/*.glb').test('worlds/a/b/c.glb'));
   assert.ok(globToRegExp('worlds/**/*.glb').test('worlds/c.glb'));
   assert.ok(!globToRegExp('worlds/*.glb').test('worlds/a/c.glb'));
-  assert.ok(globToRegExp('apps/web/').test('apps/web/public-assets/x.png'));
+  assert.ok(globToRegExp('mars/viewer/').test('mars/viewer/public/x.png'));
   assert.ok(!globToRegExp('apps/web/**').test('apps/webx/a.mp3'));
   const files = [{ path: 'a/x.glb', set: 'runtime' }, { path: 'b/y.png', set: 'test' }];
   assert.deepEqual(select(files, { sets: ['runtime'] }).map(f => f.path), ['a/x.glb']);

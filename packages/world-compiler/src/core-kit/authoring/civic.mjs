@@ -1,7 +1,7 @@
 // Civic and garden structures (L4): fountain, well, podium, stage, bandstand, pergola, gazebo, dome,
 // totem, arch, gate, obelisk, flagpole. Ported from the Eden kits (garden-pergola, garden-monument,
 // commons/event kits) as rounded low-poly kit/2. Origin on the ground, front +z.
-import { arch, box, cbox, cone, cyl, kitDef, lathe, seat, sph, stand, tor } from './dsl.mjs';
+import { arch, box, cap, cbox, cone, cyl, kitDef, lathe, rbox, seat, sph, stand, tor } from './dsl.mjs';
 
 const STONE = '#b9b3a6', STONE2 = '#a39b8c', WOOD = '#9a6b46', DWOOD = '#6e4a30', ROOF = '#9b4a35', WHITE = '#f2efe6', WATER = '#5d8fa6', LEAF = '#4f7f3a';
 const civ = (name, description, tags, shapes, palette, extra = {}) => kitDef({ name, description, tags: ['civic', ...tags], shapes, palette, round: 0.03, ...extra });

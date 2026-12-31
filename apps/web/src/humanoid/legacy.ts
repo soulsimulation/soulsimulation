@@ -2,7 +2,7 @@
 // Template by id hash (humans.ts templateFor) → preset; the 8 audited public Souls of the social-preset cohort
 // (presets.mjs SOCIAL_PUBLIC_ASSIGNMENTS, applied today only when the template matches) → their palette as
 // explicit colours. With this, the provenance-gated adapter is no longer needed for those Souls.
-import {SOCIAL_PUBLIC_ASSIGNMENTS, SOCIAL_HUMAN_PRESETS} from '../people/human-presets/presets.mjs';
+import {SOCIAL_PUBLIC_ASSIGNMENTS, SOCIAL_HUMAN_PRESETS} from '../../../../mars/viewer/app/engine-view/content/details/human-presets/presets.mjs';
 import {legacyPreset, PRESET_LOOKS, resolveLook, type Look, type Preset} from './look.ts';
 
 /** GLB material name → look colour keys, per legacy template (Skin_Darker follows skin, as presets.mjs pairs it). */

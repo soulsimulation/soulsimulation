@@ -3,7 +3,7 @@
 // and from then on passes everything on. A still waits for it. If it does not come, the page goes on without it and asks again.
 import type * as THREE from 'three';
 import { settlesWith } from '../gen-mesh/gltf-assets.ts';
-import { loadAlone } from '../start/quietly.ts';
+import { loadAlone } from '../quietly.ts';
 import { partFor, type SpotOnPart } from './given-off-part.ts';
 import type { GivenOffLayer, GivesOffDef } from './given-off.ts';
 

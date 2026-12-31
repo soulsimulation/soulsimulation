@@ -2,7 +2,7 @@
 // carry is refused when it is defined, not discovered when a crew tries. The schema checks each field; this checks how
 // they fit together: the crew range, a grip layout of the right size for every crew in it, the mass the largest crew
 // can lift, and grips a carrier can reach (on the load's own box). Named codes; the first problem only.
-/** The native carry's limit per carrier (apps/web/src/people/carry/formation.ts MAX_KG_PER_CARRIER; a test pins them equal). */
+/** The native carry's limit per carrier (mars/viewer/engine/carry/formation.ts MAX_KG_PER_CARRIER; a test pins them equal). */
 export const MAX_KG_PER_CARRIER = 30;
 /** How far outside the box a grip may lie (m): the box is exact, a grip on its edge is on the load. */
 const REACH_SLACK = 0.05;

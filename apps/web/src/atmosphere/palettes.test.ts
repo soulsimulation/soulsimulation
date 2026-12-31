@@ -8,7 +8,7 @@ import OFFERED from '../../../../content/sky/palettes.json' with { type: 'json' 
 import { SKY_LOOKS } from './palettes.ts';
 
 (globalThis as unknown as { location?: URL }).location ??= new URL('http://offline.invalid/w/fixture');
-const { createWorldAtmosphere } = await import('../light/WorldAtmosphere.ts');
+const { createWorldAtmosphere } = await import('../WorldAtmosphere.ts');
 
 /** The sky's colours overhead and at the horizon as the page draws them at noon under `palette`; with `then`, those of the
  *  next frame once the world names that one, the page still open. */

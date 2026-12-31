@@ -7,7 +7,7 @@ import {join} from 'node:path';
 import {pathToFileURL,fileURLToPath} from 'node:url';
 const temp=mkdtempSync(fileURLToPath(new URL('../.approval-follow-fixture-',import.meta.url)));
 const file=join(temp,'hook.mjs');
-const built=await build({entryPoints:[fileURLToPath(new URL('../src/account/useApprovalFollow.ts',import.meta.url))],bundle:true,write:false,platform:'node',format:'esm',packages:'external'});
+const built=await build({entryPoints:[fileURLToPath(new URL('../src/useApprovalFollow.ts',import.meta.url))],bundle:true,write:false,platform:'node',format:'esm',packages:'external'});
 writeFileSync(file,built.outputFiles[0].text);
 const {useApprovalFollow}=await import(pathToFileURL(file));
 process.once('exit',()=>rmSync(temp,{recursive:true,force:true}));

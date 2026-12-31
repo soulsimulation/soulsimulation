@@ -7,7 +7,7 @@ sources:
   - https://github.com/soulsimulation/soul/blob/main/skills/creator.md
   - apps/web/src/god-ui/LauncherHome.tsx
   - apps/web/src/god-ui/GodModal.tsx
-  - apps/web/src/hud/GodPanel.tsx
+  - apps/web/src/GodPanel.tsx
   - apps/web/src/god-ui/V2ForsakeWorld.tsx
 generated: false
 ---

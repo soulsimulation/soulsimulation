@@ -2,14 +2,14 @@
 import { test } from 'node:test';
 import { readFileSync } from 'node:fs';
 import assert from 'node:assert/strict';
-import { sampleTake } from '../replay/take/replay.ts';
-import type { Take } from '../replay/take/types.ts';
-import { PEOPLE, templateNameFor } from '../people/people-light.ts';
+import { sampleTake } from '../../../../mars/viewer/engine/take/replay.ts';
+import type { Take } from '../../../../mars/viewer/engine/take/types.ts';
+import { PEOPLE, templateNameFor } from '../../../../mars/viewer/app/engine-view/people-light.ts';
 import { entityOf, V2Bridge } from './bridge.ts';
 import { TICK_US } from './takes.ts';
 import { bodySlotsOf, bodiesUrl, catalogueOf, defaultLookOf, entityWithLook, heldAt, legacyBodyOf, lookBodyOf, LOOKS, postureOf, propOf, seatOf } from './take-bodies.ts';
 import { lookBody } from '../humanoid/look.ts';
-import { PROPS, carriedProp, carrySide, propFor } from '../people/activity-poses.ts';
+import { PROPS, carriedProp, carrySide, propFor } from '../../../../mars/viewer/app/engine-view/activity-poses.ts';
 
 const E = entityWithLook('v2_b_7', defaultLookOf('b.7'));
 

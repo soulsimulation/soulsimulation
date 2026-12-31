@@ -1,10 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { WorldBroadcast, rideEntry, subjectFraction, ridingCarrier, riderPose, riderAzimuths, RIDER_EYE_MAX } from '../src/camera/WorldBroadcast.ts';
+import { WorldBroadcast, rideEntry, subjectFraction, ridingCarrier, riderPose, riderAzimuths, RIDER_EYE_MAX } from '../src/WorldBroadcast.ts';
 import { UsedPlaces } from '../src/camera/used-places.ts';
-import { BALLOON } from '../src/things/WorldBalloonRide.ts';
-import type { Entity } from '../src/things/catalog/types.ts';
-import type { SampledEntity } from '../src/replay/take/replay.ts';
+import { BALLOON } from '../src/WorldBalloonRide.ts';
+import type { Entity } from '../../../mars/viewer/engine/world/types.ts';
+import type { SampledEntity } from '../../../mars/viewer/engine/take/replay.ts';
 
 // V1 (3.2 walk, signed in): Broadcast rode the balloon with the basket filling most of the frame (the rider was framed as
 // a pedestrian, ~3.8 m off). A rider is framed with its carrier (the ride shot): basket and lower envelope in the shot,

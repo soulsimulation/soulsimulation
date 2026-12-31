@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import { installNightLighting } from '../../light/WorldNightLights.ts';
+import { installNightLighting } from '../../WorldNightLights.ts';
 import { dirt } from './groups/dirt.ts';
 import { dirtUniforms, TRACK_MAIN } from './ground/dirt.ts';
 import { lookPatches, type LookPatchContext, type LookShader } from './registry.ts';

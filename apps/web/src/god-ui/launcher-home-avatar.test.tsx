@@ -1,6 +1,6 @@
 import test from 'node:test'; import assert from 'node:assert/strict';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { publishSession } from '../account/auth-session.ts';
+import { publishSession } from '../auth-session.ts';
 import { LauncherHome, type LauncherList } from './LauncherHome.tsx';
 
 Object.assign(globalThis, { location: { origin: 'https://sim.example', pathname: '/', search: '', hash: '' } });

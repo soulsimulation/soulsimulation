@@ -1,6 +1,6 @@
 import test from 'node:test'; import assert from 'node:assert/strict';
-import { ALONE } from '../src/start/app-cdn.ts';
-import { loadScenes, scenesPiece } from '../src/camera/scenes-load.ts';
+import { ALONE } from '../src/app-cdn.ts';
+import { loadScenes, scenesPiece } from '../src/scenes-load.ts';
 test('a piece that does not come leaves the page as it is: both errors are noted as its own, and it can be asked for again', async () => {
   // (it waits a second before it asks again, and that wait alone keeps no process alive: this one does, till the test is over)
   const alive = setInterval(() => {}, 1000); try {

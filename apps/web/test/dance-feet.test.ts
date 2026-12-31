@@ -5,13 +5,13 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-import { HumanViews, type SampledHuman } from '../src/people/humans.ts';
-import * as facingHold from '../src/people/facing-hold.ts';
+import { HumanViews, type SampledHuman } from '../../../mars/viewer/app/engine-view/humans.ts';
+import * as facingHold from '../../../mars/viewer/app/engine-view/facing-hold.ts';
 import { HumanoidKit } from '../src/humanoid/compose.ts';
 
 const root = new URL('../../../', import.meta.url), content = (file: string) => JSON.parse(readFileSync(new URL('content/' + file, root), 'utf8'));
 const entry = content('kinds/together/partner_dance.json').roles.other, APART = entry.places.row_mm / 1000, DT = .05, SINCE = 400;
-const files = new URL('apps/web/public-assets/modular/humanoid/', root);
+const files = new URL('mars/viewer/public/modular/humanoid/', root);
 const kit = new HumanoidKit(new GLTFLoader(), '/', async (url) => { const b = readFileSync(new URL(url.slice(1), files)); return b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength) as ArrayBuffer; });
 type P = [x: number, z: number];
 type Drawn = { arms: { side: string; palm: number[]; shoulder: number[]; len: number }[] };

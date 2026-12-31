@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import * as THREE from 'three';
-import { arrivalMark } from '../../start/arrival-marks.ts';
+import { arrivalMark } from '../../arrival-marks.ts';
 import { comesNew, takesPlace } from '../newly-come.ts';
 import { CARD_WAITS_MS, ON_A_COMPUTER, PhonePrograms } from './phone-programs.ts';
 
@@ -143,7 +143,7 @@ void test('a computer: a start once the card is gone (the scene changed) counts 
 });
 
 void test('the page: a phone has it where the look is off, and a computer with a graphics card whose page opens on the overview, with its own times; a picture for a tool never', () => {
-  const page = readFileSync(new URL('../../world/LiveWorld.tsx', import.meta.url), 'utf8').split('\n').filter((l) => !/^\s*\/\//.test(l)).join('\n'), made = page.split('\n').find((l) => l.includes('new m.PhonePrograms('))!;
+  const page = readFileSync(new URL('../../LiveWorld.tsx', import.meta.url), 'utf8').split('\n').filter((l) => !/^\s*\/\//.test(l)).join('\n'), made = page.split('\n').find((l) => l.includes('new m.PhonePrograms('))!;
   assert.ok(made.includes("const askInPictures=()=>{if(newWorld&&!shotMode&&!phoneOff.has('programs'))")); assert.ok(made.includes("quality.tier==='phone'?{}:m.ON_A_COMPUTER")); assert.ok(made.trimEnd().endsWith("if(quality.tier==='phone')askInPictures();"));
   // a computer: only once the world's records say that the camera will travel. Every other computer never has it, so it links the scene behind the card as it did
   const line = page.split('\n').find((l) => l.includes('entityLayer.travels='))!; assert.equal(line.trim(), "entityLayer.travels=()=>{if(quality.tier==='phone'||!travels(entityLayer))return false;if(!shotMode&&!lookNext.coming)post?.ask(renderer);if(!softwareRenderer(rendererName(renderer)))askInPictures();return true;};");

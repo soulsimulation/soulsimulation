@@ -4,7 +4,7 @@ import * as THREE from 'three';
 import { sameText } from './same-text.ts';
 import { roughReadsOnce } from './environment/rough.ts';
 import type { LookShader } from './registry.ts';
-import { applyBuildingFinish, mergedRealismMaterial } from '../../ground/WorldEdenRealism.ts';
+import { applyBuildingFinish, mergedRealismMaterial } from '../../WorldEdenRealism.ts';
 
 /** What is left of a shader for the card: three's parts in place, and only the lines whose conditions hold. */
 function left(text: string, defines: readonly string[]): string {

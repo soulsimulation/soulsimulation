@@ -2,7 +2,7 @@
 import { strict as assert } from 'node:assert';
 import { test } from 'node:test';
 const { keepPortraits, keptPortraits, portraitBody, portraitsToSend } = await import('./portrait-keeper.ts');
-const { soulAvatars } = await import('../souls/SoulAvatars.ts');
+const { soulAvatars } = await import('../SoulAvatars.ts');
 
 const grant = `soul-${'ab'.repeat(16)}-1`, other = `soul-${'cd'.repeat(16)}-2`, third = `soul-${'ef'.repeat(16)}-3`;
 const id = (g: string) => `s_${g.replace(/^soul-/, '')}`;

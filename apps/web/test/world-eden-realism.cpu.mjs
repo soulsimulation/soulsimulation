@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';import*as THREE from 'three';
-import {surfaceKit,stepSurfaceKit} from '../src/ground/WorldEdenSurfaceKit.ts';
-import {buildingPaletteOf,disposeBuildingIdentity,applySceneryRealism,applyWorldRealism,classifyRealism,realismClassOf,releaseWorldRealism} from '../src/ground/WorldEdenRealism.ts';
+import {surfaceKit,stepSurfaceKit} from '../src/WorldEdenSurfaceKit.ts';
+import {buildingPaletteOf,disposeBuildingIdentity,applySceneryRealism,applyWorldRealism,classifyRealism,realismClassOf,releaseWorldRealism} from '../src/WorldEdenRealism.ts';
 const std=(o={})=>new THREE.MeshStandardMaterial(o);
 const cases=[
  [std({vertexColors:true}),['Connected Eden > NEW expansion cosmetic ground; original native rectangles omitted'],'ground'],

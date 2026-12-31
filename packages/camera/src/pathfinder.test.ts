@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { obbCorners } from '../../protocol/src/math.ts';
-import type { Obstacle } from '../../protocol/src/spatial.ts';
+import { obbCorners } from '../../../mars/viewer/engine/core/math.ts';
+import type { Obstacle } from '../../../mars/viewer/engine/spatial/types.ts';
 import { cameraScene, findPath, historyOf, obstaclesOf, sampleTrack, trackOf, type Sampler } from './index.ts';
 
 const walker = (speed = 1.3): Sampler => (t) => ({ a: { p: [t * speed, 0, 0], yaw: 0, height: 1.75, kind: 'human' } });

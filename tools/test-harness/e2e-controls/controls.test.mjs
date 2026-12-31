@@ -243,7 +243,7 @@ test('#6353: the feed check names each release item whose changelog link has no 
 });
 
 test('#8042: the load waits for Live within the arrival bound and records the last tick and its lag', async () => {
-  const { ARRIVAL_CATCH_MS } = await import('../../../apps/web/src/start/arrival-catching.ts');
+  const { ARRIVAL_CATCH_MS } = await import('../../../apps/web/src/arrival-catching.ts');
   assert.ok(LIVE_WAIT_MS >= ARRIVAL_CATCH_MS && LIVE_WAIT_MS <= ARRIVAL_CATCH_MS + 10000);
   const now = 1_800_000_000_000, tick = (now - 2500) / 50;
   assert.equal(lagS(tick, now), 2.5);

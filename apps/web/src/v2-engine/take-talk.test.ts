@@ -5,7 +5,7 @@ import { V2Bridge } from './bridge.ts';
 import { TICK_US } from './takes.ts';
 import { didOf, privateTurnOf, tickerOf } from './take-talk.ts';
 import { thingState } from './world-state.ts';
-import { createDialogueStore, ingestDialogue } from '../speech/dialogue-threads.ts';
+import { createDialogueStore, ingestDialogue } from '../dialogue-threads.ts';
 
 const Q = 2 ** 30, T0 = 1_000_000_000_000;
 const world = { id: 'w.0', kind: 'souls:place@1', parent: null, slot: null, pos: [0, 0, 0], rot: [Q, 0, 0, 0], at: null };

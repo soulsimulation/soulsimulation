@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import {desertDustAt,DESERT_DUST_SEED,DUST_CYCLE_MS,DUST_TRANSITION_MS,parseDustOverride} from '../src/atmosphere/desert-dust.ts';
 import {hash01} from '../src/atmosphere/weather.ts';
-import {createWorldAtmosphere} from '../src/light/WorldAtmosphere.ts';
+import {createWorldAtmosphere} from '../src/WorldAtmosphere.ts';
 import {DUST,MIST} from '../src/atmosphere/chunks.ts';
 
 const HOUR=3_600_000,shift=hash01(DESERT_DUST_SEED,91)*DUST_CYCLE_MS;

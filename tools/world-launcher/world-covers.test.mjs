@@ -1,7 +1,7 @@
 // node --test tools/world-launcher/world-covers.test.mjs — the launcher's own pictures of worlds for the home page (27 Nov).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { EMPTY_DETAIL, coverFraming, coverKeeper, coverRetakes, detailOf, makeCover, pastTemplate, worldCovers } from './world-covers.mjs';
 

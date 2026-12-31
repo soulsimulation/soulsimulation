@@ -8,7 +8,7 @@ import { CORE_KIT, WorldModel } from '@souls/world-compiler';
 import { buildKit } from './kit.mesh.ts';
 import { MaterialLib } from './materials.ts';
 import { KitSurfaceMaterial, KIT_PATTERN_ID, MATERIAL_SURFACE, kitSurface } from './kit-surfaces.ts';
-import { applyWorldRealism } from '../ground/WorldEdenRealism.ts';
+import { applyWorldRealism } from '../WorldEdenRealism.ts';
 
 type M = THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>;
 const kit = (s: Record<string, unknown>[], v = 2, extra: Record<string, unknown> = {}) => kitArgs.parse({ v, round: 0, ...extra, shapes: s.map(sh => ({ kind: 'box', at: [0, 0.5, 0], size: [1, 1, 1], ...sh })) });

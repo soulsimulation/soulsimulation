@@ -9,7 +9,7 @@ description = "The shared library, native and WASM (Engine v2, #2635). Empty but
 crate-type = ["cdylib", "rlib"]
 
 [features]
-# Exports the test-only `encode_diagnostic` from the WASM build, for v2/tools/check/encoding-vectors (T0, #2639).
+# Exports the test-only `encode_diagnostic` from the WASM build, for v2/tools/encoding-vectors (T0, #2639).
 vectors = []
 # The checker build a client loads by hash (T10, #2664): no wasm-bindgen exports, so the module has no imports.
 checker = []

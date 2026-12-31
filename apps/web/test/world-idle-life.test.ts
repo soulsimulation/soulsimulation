@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import { WorldIdleLife, lookTarget, facedBy, conversationAttention, type IdleSoul } from '../src/people/WorldIdleLife.ts';
+import { WorldIdleLife, lookTarget, facedBy, conversationAttention, type IdleSoul } from '../src/WorldIdleLife.ts';
 
 const body=()=>{const root=new THREE.Group(),hips=new THREE.Bone(),torso=new THREE.Bone(),head=new THREE.Bone();hips.name='Hips';torso.name='Torso';head.name='Head';root.add(hips);hips.add(torso);torso.add(head);head.position.y=.6;torso.position.y=.5;root.updateMatrixWorld(true);return {root,hips,torso,head};};
 const soul=(id:string,p:[number,number,number],yaw=0,activity='idle',root:THREE.Object3D|null=null):IdleSoul=>({id,root,p,yaw,activity,speaking:false});

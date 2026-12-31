@@ -46,7 +46,7 @@ if [ "$STAGE" = legacy ]; then BASE=""; BUILD="$BUILD-root"; RELROOT=/srv/sim-ol
 OUT="$ROOT/.lane/release/$BUILD"
 MARS_WEB_SRC="${MARS_WEB_SRC:-$ROOT/.lane/mars-web}"
 [ -d "$MARS_WEB_SRC" ] || { echo "no Mars web assets at $MARS_WEB_SRC (build them with tools/playtest/arena/assets-overlay.mjs, or set MARS_WEB_SRC)"; exit 1; }
-[ -f apps/web/src/start/base-path.ts ] || { echo "this commit's web app cannot run under a prefix (apps/web/src/start/base-path.ts missing)"; exit 1; }
+[ -f apps/web/src/base-path.ts ] || { echo "this commit's web app cannot run under a prefix (apps/web/src/base-path.ts missing)"; exit 1; }
 if [ -n "$LOCAL" ]; then
   case "$LOCAL" in /*) ;; *) echo "--local needs an absolute path"; exit 2;; esac
   if [ -e "$LOCAL" ] && ! grep -qs "^we-" "$LOCAL/BUILD"; then echo "$LOCAL exists and is not an earlier launcher release: refusing to replace it"; exit 1; fi
@@ -70,7 +70,7 @@ git archive HEAD | tar -x -C "$OUT"
 node tools/assets/pull.mjs --quiet --set web
 node tools/assets/pull.mjs --quiet --set web,runtime --dest "$OUT"
 echo "$BUILD" > "$OUT/BUILD"
-# CDN1 (2026-10-20): reviewed CC0 models come from cdn.soul.game (apps/web/src/start/cdn-manifest.json; tools/cdn/README.md).
+# CDN1 (2026-10-20): reviewed CC0 models come from cdn.soul.game (apps/web/src/cdn-manifest.json; tools/cdn/README.md).
 # The switch is build-time and off when absent in vite, so every live build from 0.25 (we-f62375187ae5) to 0.54 shipped
 # without it: the release defaults it ON. Turn it off for one release with SIM_ASSETS_CDN_ENABLED=0 release.sh ...
 [ "$CDN" = 1 ] || echo "   CDN OFF for this build (SIM_ASSETS_CDN_ENABLED=0): every model is served from origin"
@@ -90,7 +90,7 @@ fi
 rsync -aL --exclude /modular "$MARS_WEB_SRC/" "$OUT/mars-web/"
 # /modular (the humanoid kit and the environment GLBs) is this commit's own copy, never whatever a lane overlay's
 # symlink pointed at when the release was assembled: a relative link into the archived tree (no second copy).
-trash_existing "$OUT/mars-web/modular"; ln -s ../apps/web/public-assets/modular "$OUT/mars-web/modular"
+trash_existing "$OUT/mars-web/modular"; ln -s ../mars/viewer/public/modular "$OUT/mars-web/modular"
 [ -f "$OUT/mars-web/modular/humanoid/kit.json" ] || { echo "no humanoid kit in the release"; exit 1; }
 # legacy: every file's sha256 (FILES.sha256), so the kit's preflight proves eden2 runs exactly this tree (sha256sum -c)
 # .DS_Store: Finder writes it into any folder it looks at (R395, 2026-10-26: one appeared in the staging root mid-upload and failed sha256sum -c on eden2); never hashed, never uploaded

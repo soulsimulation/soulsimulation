@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import * as THREE from 'three';
-import {centreGround,WorldRtsCamera} from '../src/camera/WorldRtsCamera.ts';
-import {cameraSpeed,KEY_EASE} from '../src/camera/WorldCameraSpeed.ts';
-import {cameraGround} from '../src/camera/WorldCameraGround.ts';
+import {centreGround,WorldRtsCamera} from '../src/WorldRtsCamera.ts';
+import {cameraSpeed,KEY_EASE} from '../src/WorldCameraSpeed.ts';
+import {cameraGround} from '../src/WorldCameraGround.ts';
 import type {OrbitControls} from 'three/addons/controls/OrbitControls.js';
 
 test('VF2: the pivot is the ground under the screen centre (drawn terrain, else y = 0)', () => {

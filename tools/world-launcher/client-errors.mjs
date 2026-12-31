@@ -1,5 +1,5 @@
 // Client error + arrival-failure reports (lane ERR, 2026-10-21). First-party only: the page's tiny beacon
-// (apps/web/src/start/client-errors.ts) posts what a real visitor hit (a JS exception, an unhandled rejection, a lost WebGL
+// (apps/web/src/client-errors.ts) posts what a real visitor hit (a JS exception, an unhandled rejection, a lost WebGL
 // context, an asset that failed to load, a socket that dropped or kept reconnecting, an arrival that never finished, a
 // world page whose bootstrap failed) to
 // POST <base>/__sim/client-errors; the operator reads the summary (GET <base>/__sim/client-errors, direct loopback only,

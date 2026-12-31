@@ -5,7 +5,7 @@
 
 import { SpaceBuilder } from './build.ts';
 import { itemsOf, itemsOfScene, terrainOf, worldOf, type MapNode } from './inputs.ts';
-import type { SpatialScene } from '../../../../../packages/protocol/src/spatial.ts';
+import type { SpatialScene } from '../../../../../mars/viewer/engine/spatial/types.ts';
 import type { TileUpdate } from './space-map.ts';
 import { same } from '../../v2-engine/source/same-record.ts';
 

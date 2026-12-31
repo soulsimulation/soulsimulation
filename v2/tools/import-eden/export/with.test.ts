@@ -113,7 +113,7 @@ test("each Eden seat kind's seat n, as the engine numbers its entry's slots, is 
   }
 });
 
-// known-kinds.ts (#11113); tools/check/template-clear holds its list to the templates.
+// known-kinds.ts (#11113); tools/template-clear holds its list to the templates.
 test('a row of the known kinds stays as it is, but for more slots or a look the page has since', () => {
   const kept: Row[] = [['eden:a', '1', 1, 'file', '1=ab'], ['eden:gone', '9', 0, 'page', '1']], look = (ref: string) => ({ ref, body: JSON.stringify({ hash: `h${ref[2]}` }) });
   const facts = { kinds: [{ ref: 'core-a@2', hash: '2', name: 'core:a', slots: 2 }, { ref: 'b@1', hash: '3', name: 'eden:eden_b', slots: 0 }, { ref: 'b@2', hash: '4', name: 'eden:eden_b', slots: 0 }, { ref: 'c@1', hash: '5', name: 'core:c', slots: 0 }], things: [{ ref: 'b@1', slots: [{ n: 3 }] }], ground: { defs: [look('b@1'), look('b@2')] } };

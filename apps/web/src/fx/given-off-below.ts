@@ -4,7 +4,7 @@
 // not met. The page's rays (WorldVisibilityInstances.ts) are not asked: they lay out the cells of a large packed model in one go,
 // 10 to 100 ms the first time one is met.
 import * as THREE from 'three';
-import { answersNothing } from '../drawing/WorldVisibilityInstances.ts';
+import { answersNothing } from '../WorldVisibilityInstances.ts';
 
 /** Spots in all; deeper than `DEEP` m is not looked. */
 export const TILES = 64, DEEP = 64;

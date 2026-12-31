@@ -213,8 +213,8 @@ test('landing: a T1 touching an engine-sensitive path stays strict', () => {
   assert.equal(r.tier, 'T1');
   assert.equal(r.mode, 'strict');
   assert.equal(r.mode_why, 'engine-sensitive paths');
-  assert.equal(train({ files: ['apps/web/src/people/humans.ts'] }).run().mode_why, 'engine-sensitive paths'); // T2 by path
-  for (const f of ['apps/web/src/people/humans.ts', 'packages/engine-mars/src/nav.ts', 'packages/engine-contract/x.ts', 'packages/kernel/src/k.ts', 'packages/world-compiler/src/c.ts']) {
+  assert.equal(train({ files: ['mars/src/sim.ts'] }).run().mode_why, 'engine-sensitive paths'); // T2 by path
+  for (const f of ['mars/src/sim.ts', 'packages/engine-mars/src/nav.ts', 'packages/engine-contract/x.ts', 'packages/kernel/src/k.ts', 'packages/world-compiler/src/c.ts']) {
     assert.deepEqual(landingMode({ ...GREEN, tier: 'T1', files: ['docs/a.md', f] }), { mode: 'strict', why: 'engine-sensitive paths' }, f);
   }
   assert.equal(landingMode({ ...GREEN, tier: 'T1', files: ['docs/mars/a.md', 'packages/protocol/x.ts', 'apps/server/src/engines.md'] }).mode, 'nonstrict');

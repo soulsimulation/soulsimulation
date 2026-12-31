@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { steerReceipt } from '../src/souls/steer-receipt.ts';
+import { steerReceipt } from '../src/steer-receipt.ts';
 
 test('current mandate receipt is acceptance even if a future field claims completion', () => {
   const got = steerReceipt(200, { ok: true, text: 'join the campfire', seq: 42, tick: 100, phase: 'completed', rule: { status: 'active' } }, 'mandate');

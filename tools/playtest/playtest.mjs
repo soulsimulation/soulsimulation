@@ -1,16 +1,16 @@
 #!/usr/bin/env node
-// Playtest orchestrator: run | review | replay | compare | preflight. See docs/testing/playtests.md.
+// Playtest orchestrator: run | review | replay | compare | preflight. See DESIGN.md §1.
 import { isMain } from '../lib/is-main.mjs';
-import { mkdirSync, existsSync, readFileSync, writeFileSync, cpSync } from 'node:fs';
+import { mkdirSync, existsSync, readFileSync, writeFileSync, copyFileSync, cpSync } from 'node:fs';
 import { resolve, join, dirname, basename } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { assertFrozenGenesis } from './lib/physical-fixture.mjs';
 import { bindJourneyFixtures } from './arena/fixture-bindings.mjs';
 import { providerPolicy, requireProviders, assertMeasurementReady } from './lib/provider-policy.mjs';
-import { now, setAnchor, sleep } from './lib/clock.mjs';
+import { now, setAnchor, sleep, monoMs } from './lib/clock.mjs';
 import { writeJson, readJson, appendJsonl } from './lib/jsonl.mjs';
 import { quota, quotaAllows } from './lib/quota.mjs';
-import { sha256 } from './lib/hash.mjs';
+import { sha256, rng } from './lib/hash.mjs';
 import { tickValidity } from './tick-validity.mjs';
 import { freeMemGb, resolvePlaywright } from './lib/platform.mjs';
 import { REPO_ROOT } from '../lib/paths.mjs';

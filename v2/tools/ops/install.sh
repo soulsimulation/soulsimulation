@@ -215,7 +215,7 @@ install_all() {
   # The record's folder first, then the user recorded before it is made, so a run that stops anywhere leaves nothing
   # unrecorded. The folder's group is the user's, so it is root's until the user exists.
   # 751: today's launcher (simworlds, no Souls group) reads its cut-over fence's binding,
-  # /etc/souls/cutover-binding.json (v2/docs/runbook/reseed-and-binding.md), through this folder; it can list nothing here. Every
+  # /etc/souls/cutover-binding.json (v2/docs/cutover.md), through this folder; it can list nothing here. Every
   # file keeps its own mode, and every folder below stays 750 or tighter.
   local group=root
   if has_user; then group=$ACCOUNT; fi
@@ -242,7 +242,7 @@ install_all() {
       mv "$2.install" "$2"' _ "$from/client" "$LIB/client"
   fi
   # 751: today's launcher (simworlds, no Souls group) reaches the route file its cut-over fence reads
-  # (/etc/souls/cutover-binding.json `routesFile`, v2/docs/runbook/reseed-and-binding.md); it can list nothing here, and every store
+  # (/etc/souls/cutover-binding.json `routesFile`, v2/docs/cutover.md); it can list nothing here, and every store
   # below stays 750.
   ensure_dir "$DATA" 751 "$ACCOUNT" "$ACCOUNT" "tree $DATA"
   for p in worlds directory views; do ensure_dir "$DATA/$p" 750 "$ACCOUNT" "$ACCOUNT"; done

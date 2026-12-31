@@ -472,7 +472,7 @@ if [ -n "$PAGE" ]; then
   node "$V2/tools/dev/copy-page.mjs" bind "$DIR" "$CLIENT" || die "the drawn page has no way to the copy (above)"
   start page env BRAIN_MODE=fake SIM_PLACE_SHOTS_DRAW=0 SOULS_CUTOVER_BINDING="$DIR/page/binding.json" SOULS_V2_DIRECTORY="http://$DIRECTORY" \
     node "$V2/../tools/world-launcher/launcher.mjs" --port "${FRONT#*:}" --public-origin "$BASE" --data "$DIR/page/launcher" --dev-auth \
-    --no-create-on-new-engine --new-engine-templates "$DIR/page/templates" --range "$((PORT + 5))-$((PORT + 6))" --web "$DIR/page/web" --mars-web "$V2/../apps/web/public-assets"
+    --no-create-on-new-engine --new-engine-templates "$DIR/page/templates" --range "$((PORT + 5))-$((PORT + 6))" --web "$DIR/page/web" --mars-web "$V2/../mars/viewer/public"
   until_ready page grep -q '^\[launcher\] http' logs/page.log
 fi
 

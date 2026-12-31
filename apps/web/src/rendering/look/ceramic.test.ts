@@ -5,7 +5,7 @@ import { answered, beside, type Ask } from './ceramic/beside.ts';
 import { bends, packed, sliced } from './ceramic/curvature.ts';
 import { CeramicShapes, type Drawn } from './ceramic/shapes.ts';
 import { LookNext, type LookValues } from './index.ts';
-import { installNightLighting } from '../../light/WorldNightLights.ts';
+import { installNightLighting } from '../../WorldNightLights.ts';
 
 const bend = (g: THREE.BufferGeometry, reach: number) => { const { position } = g.attributes, { index } = g, step = sliced(bends({ vertices: position.count, triangles: (index ?? position).count / 3, corner: (i) => index ? index.getX(i) : i, at: (i, out) => { out[0] = position.getX(i); out[1] = position.getY(i); out[2] = position.getZ(i); } }, [reach])); while (!step(1)); return step.value!; };
 const mean = (a: ArrayLike<number>) => Array.from(a).reduce((s, v) => s + v, 0) / a.length;

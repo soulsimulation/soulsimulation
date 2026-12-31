@@ -1,21 +1,21 @@
 import { defineConfig, type Plugin } from 'vite';
 import react from '@vitejs/plugin-react';
-import { entryPrefetchScript } from './src/start/snapshot-prefetch.ts';
-import { worldListPrefetchScript } from './src/start/world-list-prefetch.ts';
-import { rewritePhasedHtml } from './src/start/phased-entry.ts';
+import { entryPrefetchScript } from './src/snapshot-prefetch.ts';
+import { worldListPrefetchScript } from './src/world-list-prefetch.ts';
+import { rewritePhasedHtml } from './src/phased-entry.ts';
 import { bodySlotsOf, propOf } from './src/v2-engine/take-bodies.ts';
-import { waysDown } from './src/people/foot-points.ts';
+import { waysDown } from '../../mars/viewer/app/engine-view/foot-points.ts';
 import { kindCard, type KindCard } from './src/v2-engine/kind-card.ts';
 import { planPlaces, type PlanPlaces } from './src/v2-engine/plan-entry.ts';
 import { writtenFields } from './src/v2-engine/written-fields.ts';
 import { withLeft } from './src/v2-engine/left-out.ts';
 import { rallyPlaces } from './src/v2-engine/rally-places.ts';
 import { anonymousHello } from '../../packages/client/src/hello.ts';
-import { PWA_MANIFEST, pwaHeadTags, pwaManifest, type PwaIcons } from './src/build/pwa-manifest.ts';
-import { archiveMonths, changelogHtml, parseChangelog } from './src/build/changelog-page.ts';
-import { buildDocs } from './src/build/docs-site.ts';
-import { chatAppDoorOn } from './src/account/chat-app-door-switch.ts';
-import { withoutShaderComments } from './src/build/shader-comments.ts';
+import { PWA_MANIFEST, pwaHeadTags, pwaManifest, type PwaIcons } from './src/pwa-manifest.ts';
+import { archiveMonths, changelogHtml, parseChangelog } from './src/changelog-page.ts';
+import { buildDocs } from './src/docs-site.ts';
+import { chatAppDoorOn } from './src/chat-app-door-switch.ts';
+import { withoutShaderComments } from './src/shader-comments.ts';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { brotliCompressSync, gzipSync } from 'node:zlib';
@@ -23,7 +23,7 @@ import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { join, relative, resolve as resolvePath } from 'node:path';
 
-// #9588: the look's shader texts leave without their comments (src/build/shader-comments.ts), 21 KB of its file. Only the look's
+// #9588: the look's shader texts leave without their comments (src/shader-comments.ts), 21 KB of its file. Only the look's
 // own modules, and only in a build.
 function shaderComments(): Plugin {
   return { name: 'souls-shader-comments', apply: 'build', enforce: 'pre',
@@ -44,7 +44,7 @@ function noDracoCopies(): Plugin {
 }
 
 // Lane L3h: a new world's /v1/world/snapshot GET leaves from index.html's head, before any chunk downloads
-// (src/start/snapshot-prefetch.ts); WorldEntityLayer.start takes that response. The workbench page has no world.
+// (src/snapshot-prefetch.ts); WorldEntityLayer.start takes that response. The workbench page has no world.
 // Lane W1: the same script GETs /v1/config and opens the world's socket with the anonymous hello useSouls's Connection sends
 // (packages/client/src/hello.ts, one definition); the Connection adopts that socket.
 function snapshotPrefetch(): Plugin {
@@ -57,7 +57,7 @@ function snapshotPrefetch(): Plugin {
     transformIndexHtml(html, ctx) {
       if (!/(^|\/)index\.html$/.test(ctx.path)) return;
       if (!html.includes('</title>')) throw Error('index.html: no </title> to place the snapshot prefetch after');
-      // 25 Nov: the homepage's world list leaves here too (src/start/world-list-prefetch.ts)
+      // 25 Nov: the homepage's world list leaves here too (src/world-list-prefetch.ts)
       return html.replace('</title>', `</title>\n    <script>${entryPrefetchScript(base, undefined, anonymousHello(true))}${worldListPrefetchScript(base)}</script>`);
     },
   };
@@ -79,7 +79,7 @@ function cdnPreconnect(): Plugin {
   };
 }
 
-// P7b: index.html loads a world page in two phases where that helps (src/start/phased-entry.ts): early-entry.ts is its own entry
+// P7b: index.html loads a world page in two phases where that helps (src/phased-entry.ts): early-entry.ts is its own entry
 // (rollupOptions.input `early`); this replaces Vite's module script and modulepreload tags with the loader. Build only.
 function phasedEntry(): Plugin {
   return {
@@ -89,7 +89,7 @@ function phasedEntry(): Plugin {
       if (!/(^|\/)index\.html$/.test(ctx.path)) return;
       const chunks = Object.values(ctx.bundle ?? {}).flatMap((c) => (c.type === 'chunk' ? [c] : []));
       const byFile = new Map(chunks.map((c) => [c.fileName, c]));
-      const early = chunks.find((c) => c.isEntry && (c.facadeModuleId ?? '').replace(/\\/g, '/').endsWith('/src/start/early-entry.ts'));
+      const early = chunks.find((c) => c.isEntry && (c.facadeModuleId ?? '').replace(/\\/g, '/').endsWith('/src/early-entry.ts'));
       if (!ctx.chunk || !early) throw Error('index.html: the main or the early entry chunk is missing');
       const imports: string[] = [], seen = new Set<string>();
       const walk = (f: string) => { for (const i of byFile.get(f)?.imports ?? []) if (!seen.has(i)) { seen.add(i); walk(i); imports.push(i); } };
@@ -105,7 +105,7 @@ function phasedEntry(): Plugin {
   };
 }
 
-// Lane P4: the installable-app manifest and icons (src/build/pwa-manifest.ts). Build only, index.html only (the workbench page is
+// Lane P4: the installable-app manifest and icons (src/pwa-manifest.ts). Build only, index.html only (the workbench page is
 // not an app). Icons (the supplied halo resized to pwa/icon-<size>.png; 32 is the tab favicon) are hashed files in assets/; the manifest is
 // dist/manifest.webmanifest, linked relative to the page and served beside every page (world servers and the launcher).
 // The social card (pwa/icon-social.png, 1200x630) is emitted the same way; index.html names it by absolute URL on soul.game.
@@ -137,7 +137,7 @@ function pwa(): Plugin {
 }
 
 // Issue #388: the public changelog page (changelog.html, served at <base>/changelog by the world launcher) is the repo's
-// CHANGELOG.md rendered at build time (src/build/changelog-page.ts): static HTML, no script, optional reviewed media. A
+// CHANGELOG.md rendered at build time (src/changelog-page.ts): static HTML, no script, optional reviewed media. A
 // CHANGELOG.md with no release headings fails the build. Dev server too, so `vite` shows the same page.
 // #393: SIM_CHANGELOG_FILE names another copy to render; the release workflow points it at CHANGELOG.md with the
 // shipping release's section already compiled in (tools/changelog/compile.mjs --out), so the page shows that release.
@@ -331,8 +331,8 @@ function vendorGroups() {
       }
       return seen;
     };
-    const earlyEntry = src('start/early-entry.ts'), mainEntry = src('start/main.tsx'), workbench = src('gen-mesh/kits/workbench.ts');
-    const isEarlyRender = (m: string) => m.endsWith('/src/start/early-render.ts');
+    const earlyEntry = src('early-entry.ts'), mainEntry = src('main.tsx'), workbench = src('gen-mesh/kits/workbench.ts');
+    const isEarlyRender = (m: string) => m.endsWith('/src/early-render.ts');
     // zod and three's build: phase one parses kits and renders, so all of them it reaches is phase one's (the walk also
     // reaches them through barrels); three's examples only when phase one surely imports them
     const inVendor = (m: string) => (pkg(m) === 'zod' || (pkg(m) === 'three' && !m.includes('/examples/'))) ? phaseOne.has(m) : pkg(m) === 'three' && surely.has(m);
@@ -351,7 +351,7 @@ function vendorGroups() {
     if (surely.size < 10 || main.size < 50) throw Error(`vendor chunks: entry module graphs not found (${surely.size}, ${main.size} modules)`);
     // Shell.tsx is the app itself (most of main): the one lazy chunk that imports it (the 0.5 KB PrivyAuth stub) keeps
     // importing main and changes with it, rather than Shell and all it imports leaving main for app-shared.
-    const lazy = closure([workbench, ...lazyRoots.filter((m) => !main.has(m) && !phaseOne.has(m))], undefined, new Set([src('hud/Shell.tsx')]));
+    const lazy = closure([workbench, ...lazyRoots.filter((m) => !main.has(m) && !phaseOne.has(m))], undefined, new Set([src('Shell.tsx')]));
     const shared = new Set([...lazy].filter((m) => main.has(m) && !phaseOne.has(m)));
     // app-shared must not import main: a candidate that imports a module whose chunk is unsure (not app-shared, not surely
     // phase one, not a vendor chunk) stays in main, and so do the candidates that import it.
@@ -520,7 +520,7 @@ function remoteInlineConfig(): Plugin {
 // `pnpm dev` (issue #395): Vite serves the page and hands the server's routes to the server on PORT (the server's own
 // variable, default 4500; WEB_PORT moves Vite off :5173). Under a world's path (/w/toy/) everything but the page itself is
 // the server's: /w/toy/v1/config, the socket. At the root: the API, and the Mars web assets the server serves from
-// apps/web/dist-assets (src/mars-static.ts), among them the people's character set under /modular.
+// mars/viewer/dist/client (src/mars-static.ts), among them the people's character set under /modular.
 // PERF-EDEN: `SIM_DEV_API=https://souls.game pnpm --filter @souls/web dev` points the same proxy at a deployed site, so a local
 // build can be measured against a live world (as an anonymous visitor) without copying its data.
 function devProxy() {
@@ -569,6 +569,6 @@ export default defineConfig({
   // chunkSizeWarningLimit (kB, lane BUDGET 2026-10-22): just above the largest legitimate chunk, core-kit (1,491 kB raw /
   // 221 kB gzip on 3.62: the shared three.js + catalogue kit every world loads), so any chunk past it warns at build time.
   // The hard limit is the release gate's V3-bundle step (tools/test-harness/bundle-budget): +10% per chunk or total fails.
-  build: { manifest: true, chunkSizeWarningLimit: 1600, rollupOptions: { input: { main: 'index.html', workbench: 'workbench.html', contextView: 'context-view.html', changelog: 'changelog.html', pairing: 'pair.html', early: 'src/start/early-entry.ts' },
+  build: { manifest: true, chunkSizeWarningLimit: 1600, rollupOptions: { input: { main: 'index.html', workbench: 'workbench.html', contextView: 'context-view.html', changelog: 'changelog.html', pairing: 'pair.html', early: 'src/early-entry.ts' },
     output: { codeSplitting: { groups: vendorGroups() } } } },
 });

@@ -64,7 +64,7 @@ What the local walk of all seven plans together found (#6234), by body size (#62
 
 ## Purpose audit
 
-`node tools/make/worlds/purpose.mjs --md eden-purpose.md --out eden-purpose.json [--acts <every-act table.json>]` reads
+`node tools/worlds/purpose.mjs --md eden-purpose.md --out eden-purpose.json [--acts <every-act table.json>]` reads
 the template (`--template`, Eden's by default), every named batch for its world under `worlds/patches` in folder
 order (`--patches` to choose), the world's map and `content/kinds`, and starts no world (#7200, tracker #7199). It
 writes two tables: by definition (how many are placed, the entry it is bound to or none, the acts of that entry and
@@ -74,7 +74,7 @@ things that are not scenery the share whose entry offers an act a Soul can start
 with such an act the share the world places at least once. Given the every-act sweep's table
 (`tools/client-eval/every-act.mjs`, #7172), each act is marked done, refused by a stated rule, defect or not tried,
 and purpose also counts the things with an act seen done or refused. Scenery is the list beside the command,
-`tools/make/worlds/scenery.json`: each line a def or an entry, its class (structure, ground, water, paths, planting) and
+`tools/worlds/scenery.json`: each line a def or an entry, its class (structure, ground, water, paths, planting) and
 why; nothing is on it because an entry was not written.
 
 ## What leaves (#7203)

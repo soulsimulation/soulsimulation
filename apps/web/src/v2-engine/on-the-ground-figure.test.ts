@@ -8,18 +8,18 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { V2Bridge } from './bridge.ts';
 import { seededLooksReady } from './take-bodies.ts';
-import type { Take } from '../replay/take/types.ts';
-import { CHARACTER_WIRE } from '../people/character-wire.ts';
-import { type HumanViews, lapReady, napReady, setHumanGround } from '../people/humans.ts';
-import type { Arm } from '../people/rig.ts';
-import { templateFromGltf } from '../people/people.ts';
-import { RecordedGaitContinuity } from '../replay/recorded-gait-continuity.ts';
-import { TakePeople } from '../replay/take-replay.ts';
+import type { Take } from '../../../../mars/viewer/engine/take/types.ts';
+import { CHARACTER_WIRE } from '../../../../mars/viewer/app/engine-view/character-wire.ts';
+import { type HumanViews, lapReady, napReady, setHumanGround } from '../../../../mars/viewer/app/engine-view/humans.ts';
+import type { Arm } from '../../../../mars/viewer/app/engine-view/rig.ts';
+import { templateFromGltf } from '../../../../mars/viewer/app/engine-view/people.ts';
+import { RecordedGaitContinuity } from '../../../../mars/viewer/app/engine-view/recorded-gait-continuity.ts';
+import { TakePeople } from '../../../../mars/viewer/app/engine-view/take-replay.ts';
 
 await seededLooksReady();
 await lapReady();
 await napReady();
-const Q = 2 ** 30, T0 = 1_000_000_000_000, PART = 500_000, rigDir = process.env.HUMAN_RIG_DIR ?? fileURLToPath(new URL('../../public-assets/modular/environment/', import.meta.url));
+const Q = 2 ** 30, T0 = 1_000_000_000_000, PART = 500_000, rigDir = process.env.HUMAN_RIG_DIR ?? fileURLToPath(new URL('../../../../mars/viewer/public/modular/environment/', import.meta.url));
 async function template(name: keyof typeof CHARACTER_WIRE) {
   const loader = new GLTFLoader(); loader.register(() => ({ name: 'on-the-ground-material', loadMaterial: async () => new THREE.MeshStandardMaterial() }) as never);
   const read = async (file: string) => { const b = await readFile(`${rigDir}/${file}`); return loader.parseAsync(b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength) as ArrayBuffer, ''); };

@@ -20,11 +20,11 @@
 // stops calling `frame`); when the old Follow would couple again, the planner starts from the view the viewer left.
 import { futureOf, type ChunkLike } from './future.ts';
 import * as THREE from 'three';
-import { WorldRenderedVisibility } from './WorldRenderedVisibility.ts';
+import { WorldRenderedVisibility } from '../WorldRenderedVisibility.ts';
 import { entityOf } from '../v2-engine/bridge.ts';
 import type { PartRec, SnapshotRec } from '../v2-engine/source/source.ts';
 import { startSpaceMap, type SpaceMapClient } from './space-map/client.ts';
-import { browserNearBuild } from '../drawing/quality-tier.ts';
+import { browserNearBuild } from '../quality-tier.ts';
 import { takeCameraStream } from './stream-tap.ts';
 import { WorldFacts } from './world-facts.ts';
 import { setLinkEnds } from '../gen-mesh/link-ends.ts';

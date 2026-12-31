@@ -5,7 +5,7 @@
 // uniformly lit. Only the outdoor side of an outside window shows a room (from inside a house the glass is plain glass),
 // and by day nothing changes (every term is scaled by the night strength). Presentation only.
 import * as THREE from 'three';
-import { EDEN_ROOM_GLSL } from '../things/eden-window-interiors.ts';
+import { EDEN_ROOM_GLSL } from '../../../../mars/viewer/app/engine-view/content/assets/eden-window-interiors.ts';
 
 const ROOM = /* glsl */ `
 if (abs(vEdenPane.z) > .01 && uEdenNight.x > .001) {

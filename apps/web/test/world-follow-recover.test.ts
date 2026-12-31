@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import { WorldFollow } from '../src/camera/WorldFollow.ts';
+import { WorldFollow } from '../src/WorldFollow.ts';
 
 const HZ = 60, target = new THREE.Vector3(0, 1, 0), asked = new THREE.Vector3(0, 2, 8);
 /** A body as the world draws one: a skinned mesh (one bone), about a person's size. A moved one drops its cached

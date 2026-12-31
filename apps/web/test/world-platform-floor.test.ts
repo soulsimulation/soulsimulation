@@ -1,11 +1,11 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {parsePlatformFloors,platformFloorOffset} from '../src/ground/platform-floor.ts';
-import {projectPlatformFrame} from '../src/replay/recorded-platforms.ts';
-import type {TakeFrame} from '../src/replay/take/replay.ts';
+import {parsePlatformFloors,platformFloorOffset} from '../../../mars/viewer/lib/platform-floor.ts';
+import {projectPlatformFrame} from '../../../mars/viewer/app/engine-view/recorded-platforms.ts';
+import type {TakeFrame} from '../../../mars/viewer/engine/take/replay.ts';
 import * as THREE from 'three';
-import {WorldPlatforms} from '../src/ground/WorldPlatforms.ts';
+import {WorldPlatforms} from '../src/WorldPlatforms.ts';
 const original=JSON.parse(readFileSync(new URL('../../../worlds/eden/activity-spots.v1.json',import.meta.url),'utf8'));
 const platforms=parsePlatformFloors(original.platforms);
 const near=(a:number,b:number)=>assert.ok(Math.abs(a-b)<1e-8,`${a} != ${b}`);

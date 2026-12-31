@@ -1,11 +1,11 @@
 // A climb along a line of holds (#7373, #7453), as the take carries it: the world's record of the line and of when each
 // limb takes a hold or lets go (a move record's field 11, source/move-record.ts), its line moved into the world frame,
-// so the page draws each hand and foot on the hold the world names (apps/web/src/people/hold-line-pose.ts). Pure.
+// so the page draws each hand and foot on the hold the world names (mars/viewer/app/engine-view/hold-line-pose.ts). Pure.
 
 import type { HoldLineRec } from './source/source.ts';
-import type { HoldLineTake } from '../people/hold-line-pose.ts';
-import { holdFacing, RAMP, SWING } from '../people/hold-line-pose.ts';
-import { commonMove } from '../things/own-drawings.ts';
+import type { HoldLineTake } from '../../../../mars/viewer/app/engine-view/hold-line-pose.ts';
+import { holdFacing, RAMP, SWING } from '../../../../mars/viewer/app/engine-view/hold-line-pose.ts';
+import { commonMove } from '../../../../mars/viewer/app/engine-view/own-drawings.ts';
 
 /** One climb of a body: its record's start (world µs), its line in world mm (foot to top, then the place or the point at
  *  the foot), and its contacts. `ladder`: up or down a ladder link (#5563), not into or out of a place. */

@@ -9,7 +9,7 @@ import { animate } from '../../gen-mesh/motion.ts';
 import { resolveLook } from './record.ts';
 import { lookLayers } from './presets.ts';
 import { WORLD_LOOKS } from './worlds.ts';
-import { installNightLighting, sharedNightLights } from '../../light/WorldNightLights.ts';
+import { installNightLighting, sharedNightLights } from '../../WorldNightLights.ts';
 
 const BOX: VolumeBox = [-40, -3, -40, 40, 37, 40], OPTIONS = { cell: 2, reach: 18, soft: 2, limit: 0.3 };
 const lamp = (x: number, y: number, z: number, weight = 1): VolumeLamp => ({ x, y, z, weight, from: 'subject' });

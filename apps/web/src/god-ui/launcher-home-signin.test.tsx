@@ -1,7 +1,7 @@
 // Homepage sign-in: "Sign in" comes back to the homepage with nothing open; "+ New world" signed out signs in, then New world opens (?new=1).
 import test from 'node:test'; import assert from 'node:assert/strict';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { publishSession } from '../account/auth-session.ts';
+import { publishSession } from '../auth-session.ts';
 import { homeSignIn, LauncherHome, type LauncherList } from './LauncherHome.tsx';
 
 const list: LauncherList = { contract: 'local-worlds/1', launcher: 'test', worlds: [], templates: [] };

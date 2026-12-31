@@ -6,7 +6,7 @@ import {CORE_KIT, WorldModel} from '@souls/world-compiler';
 import * as L from '../src/humanoid/look.ts';
 import * as LS from '../src/humanoid/look-seeded.ts';
 import {legacyLook, socialLook} from '../src/humanoid/legacy.ts';
-import {SOCIAL_HUMAN_PRESETS, SOCIAL_PUBLIC_ASSIGNMENTS} from '../src/people/human-presets/presets.mjs';
+import {SOCIAL_HUMAN_PRESETS, SOCIAL_PUBLIC_ASSIGNMENTS} from '../../../mars/viewer/app/engine-view/content/details/human-presets/presets.mjs';
 
 test('the def is core/humanoid@2, extends @1, and the compiler defines it', () => {
   const w = new WorldModel({constants: {extent: 1000, ground: 'land'}, seed: 'look'}); for (const d of CORE_KIT) w.defineDef(d, 'core', 0);

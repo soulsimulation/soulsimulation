@@ -141,10 +141,6 @@ jobs:
         env:
           BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}
         run: node .github/scripts/gate-renames.mjs --base "$BASE" --head HEAD
-      # Every path and heading a document names is there, and every document a source file names (#12300). Here because a
-      # change to documents alone starts none of the engine's legs.
-      - name: Paths that documents name
-        run: node v2/tools/check/no-dead-paths.mjs
       - name: Media manifest, CI scope, proof, merge train, restack, hooks, changelog, guard and conference seat tests
         # The conference seat tests read the pinned client (v2/client/pin.mjs, `gh release download`): without a token
         # gh meets the anonymous per-address rate limit and the tests fail. Read only, as the matrix legs' token.
@@ -176,19 +172,19 @@ jobs:
           tools/proof/gate.test.mjs
           tools/proof/acceptance.test.mjs
           tools/proof/upload.test.mjs
-          tools/page/look-proof/look-proof.test.mjs
+          tools/look-proof/look-proof.test.mjs
           tools/coordinator/status.test.mjs
           tools/test-harness/docs-names.test.mjs
           tools/changelog/compile.test.mjs
           tools/playtest/conference/owned-seats.test.mjs
           e2e/local-smoke.test.mjs
-          tools/page/speed/intent.test.mjs
-          tools/page/speed/texture-storage.test.mjs
-          tools/page/speed/profile-arrival.test.mjs
+          tools/speed/intent.test.mjs
+          tools/speed/texture-storage.test.mjs
+          tools/speed/profile-arrival.test.mjs
           tools/first-day/first-day.test.mjs
           tools/first-day/break.test.mjs
-          tools/make/worlds/purpose.test.mjs
-          tools/make/worlds/extend/extension.test.mjs
+          tools/worlds/purpose.test.mjs
+          tools/worlds/extend/extension.test.mjs
           tools/test-harness/e2e-controls/controls.test.mjs
           v2/tools/ops/runbook-check.test.mjs
           .github/scripts/tool-tests.test.mjs
@@ -399,11 +395,10 @@ jobs:
           case "$CHECK_KIND" in
             types-web)
               pnpm typecheck
-              pnpm lint || true # advice: it holds nothing up
               pnpm --filter @souls/web build
               # V3-bundle's comparison, on the build above, so growth is seen on the PR that causes it (#1117)
               node tools/test-harness/bundle-budget/budget.mjs --check
-              # The static files beside the page hold the people's character set (/modular); without it no world
+              # The Mars viewer's static site holds the people's character set (/modular); without it no world
               # draws people (issue #395). Lay it out as the first run does, then fail if the set is missing.
               pnpm build:viewer
               node tools/assets/mars-web.mjs --check
@@ -413,7 +408,7 @@ jobs:
             packages)
               # --no-bail: every package's tests run and a red one fails the job at the end; with pnpm's default the first
               # red package stopped the rest (28 Nov: camera's red left conformance and others unrun).
-              pnpm -r --no-bail test
+              pnpm -r --no-bail --filter '!./mars/viewer' test
               # the tools' and the renderer's tests too slow for a pull request (tool-tests.mjs SLOW, #8840)
               mapfile -t files < <(node .github/scripts/tool-tests.mjs nightly | grep .)
               node --import=./tools/test-harness/web-loader.mjs --test --test-concurrency=2 "${files[@]}"
@@ -483,7 +478,9 @@ jobs:
               pnpm test:client
               ;;
             mars-engine)
-              # V3-mars-engine: the tests of the page's people, things and replay (tool-tests.mjs rendererTests, #8840); by hand `pnpm test:mars`
+              # V3-mars-engine: the renderer's engine modules the page imports (mars/viewer/engine), formerly the native leg
+              pnpm test:mars
+              # the renderer's tests beside its sources (tool-tests.mjs rendererTests, #8840)
               mapfile -t files < <(node .github/scripts/tool-tests.mjs renderer | grep .)
               node --import=./tools/test-harness/web-loader.mjs --test --test-concurrency=4 "${files[@]}"
               ;;
@@ -506,13 +503,13 @@ jobs:
               ;;
             set-down)
               # #9806: how far the height a thing is set down at is from the top that is drawn, with the stored meshes it reads
-              media=$(node tools/check/set-down/heights.mjs --media)
+              media=$(node tools/set-down/heights.mjs --media)
               pnpm assets:pull --quiet --only "$media"
-              node --test tools/check/set-down/*.test.mjs
+              node --test tools/set-down/*.test.mjs
               ;;
             template-clear)
-              # #10061: nothing new lies where it can't in a template; what does today stands in tools/check/template-clear/known.json
-              node --test tools/check/template-clear/*.test.mjs
+              # #10061: nothing new lies where it can't in a template; what does today stands in tools/template-clear/known.json
+              node --test tools/template-clear/*.test.mjs
               ;;
             playtest)
               # tools/playtest's unit tests (#6669), picked by tools/playtest changes (ci-scope.mjs) and the full runs; the
@@ -560,8 +557,8 @@ jobs:
             floaters)
               # #8771: the Little Martians model tools, an npm package of their own: installed from its lock file with no
               # install scripts, then the model build on a made-up archive and the preview's bundle.
-              npm ci --prefix tools/make/floaters --ignore-scripts --no-audit --no-fund
-              node --test tools/make/floaters/floaters.test.mjs
+              npm ci --prefix tools/floaters --ignore-scripts --no-audit --no-fund
+              node --test tools/floaters/floaters.test.mjs
               ;;
             pickup)
               # K36b (#6094): the served client is the `soul` release v2/client/release.json names. Fetched and checked
@@ -651,7 +648,7 @@ jobs:
         shell: bash
         run: |
           shopt -s nullglob
-          files=(tools/make/body-authoring/*/*.test.mjs)
+          files=(tools/body-authoring/*/*.test.mjs)
           if [ ${#files[@]} -eq 0 ]; then echo "No body-authoring tests in this tree."; exit 0; fi
           node --experimental-transform-types --test --test-concurrency=1 "${files[@]}"
 

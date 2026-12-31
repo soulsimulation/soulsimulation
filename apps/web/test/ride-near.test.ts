@@ -2,8 +2,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import { WorldRenderedVisibility } from '../src/camera/WorldRenderedVisibility.ts';
-import { WorldBroadcast, riderPose, ridingCarrier } from '../src/camera/WorldBroadcast.ts';
+import { WorldRenderedVisibility } from '../src/WorldRenderedVisibility.ts';
+import { WorldBroadcast, riderPose, ridingCarrier } from '../src/WorldBroadcast.ts';
 import { drawnSize, tryPlace, NEAR, nearBy, nearPose, nearShot, rideNear, wayOf, type Checks, type NearRide } from '../src/camera/ride-near.ts';
 
 const box = (x: number, z: number, w: number, d: number, h = 6) => { const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), new THREE.MeshBasicMaterial()); m.position.set(x, h / 2, z); return m; };

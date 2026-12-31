@@ -3,9 +3,9 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { test } from 'node:test';
-import * as THREE from '../../../apps/web/node_modules/three/build/three.module.js';
-import type { BodyMotion } from '../../../packages/protocol/src/body-motion.ts';
-import { floaterPose } from '../../../apps/web/src/people/bodies/pose.ts';
+import * as THREE from '../../../mars/viewer/node_modules/three/build/three.module.js';
+import type { BodyMotion } from '../../../mars/viewer/engine/bodies/motion.ts';
+import { floaterPose } from '../../../mars/viewer/engine/bodies/pose.ts';
 import { bakeCreature, geometry, merge } from './bake.ts';
 import { cluster, decodeMesh, encodeMesh, simplify, type LodMesh } from './lod.ts';
 

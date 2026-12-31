@@ -62,7 +62,7 @@ test('a past that cannot be drawn is given up after a second, and only while the
 });
 
 test('the view and the page\'s frame go by these: the list, the giving up, the stream\'s clock', () => {
-  const read = (f: string) => readFileSync(new URL(`../${f}`, import.meta.url), 'utf8'), view = read('world/LiveWorld.tsx'), frame = read('hud/ViewerFrame.tsx');
+  const read = (f: string) => readFileSync(new URL(`../${f}`, import.meta.url), 'utf8'), view = read('LiveWorld.tsx'), frame = read('ViewerFrame.tsx');
   assert.match(view, /if\(initialGate&&!initialSnapshot&&mayListOpening\(!!past\.current,!!v2History\(\)\)\)\{const gate=initialGate;initialSnapshot=true;/);
   const broken = view.slice(view.indexOf('a recorded moment could not be drawn\', e)'));
   assert.match(broken.slice(0, 300), /openingGivesUp\(!!past\.current, initialSnapshot && !!shown\.current\.take, now - brokenSince\)\) \{ goLive\(\); sayLinkNote\(/, 'where a take fails to draw');

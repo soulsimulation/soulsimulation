@@ -7,7 +7,7 @@ import * as THREE from 'three';
 import { ScaledNumber, TintedColor } from '../../../atmosphere/lighting.ts';
 import type { SkyDome } from '../../../atmosphere/sky.ts';
 import { clockMs, hash01 } from '../../../atmosphere/weather.ts';
-import type { Daylight } from '../../../light/daylight.ts';
+import type { Daylight } from '../../../daylight.ts';
 import { registerLookFrame, registerLookPatch } from '../registry.ts';
 import { airNow, airOf, asBrightAs, luma, readAir, type SkyAir, type SkyKind } from '../sky/air.ts';
 import { domeUniforms as drawn, drawAir, isFarLand, isSkyDome, lightFar } from '../sky/dome.ts';

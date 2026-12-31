@@ -5,11 +5,11 @@
 import type { PlayedAt } from './played-at.ts';
 import { lookBody, seedOf } from '../humanoid/look.ts';
 import type { BodySlot } from './source/kind-bounds.ts';
-import { insideReady, laidIn, type LieIn } from '../people/lie-in.ts';
-import { roundAt, STEERING_HANDS, type Round } from '../things/round-thing.ts';
-import type { Hangs } from '../people/hanging.ts';
-import type { Levers, Pulls } from '../people/levers.ts';
-import type { HeldSet } from '../people/held-entry.ts';
+import { insideReady, laidIn, type LieIn } from '../../../../mars/viewer/app/engine-view/lie-in.ts';
+import { roundAt, STEERING_HANDS, type Round } from '../../../../mars/viewer/app/engine-view/round-thing.ts';
+import type { Hangs } from '../../../../mars/viewer/app/engine-view/hanging.ts';
+import type { Levers, Pulls } from '../../../../mars/viewer/app/engine-view/levers.ts';
+import type { HeldSet } from '../../../../mars/viewer/app/engine-view/held-entry.ts';
 import { MANIPULATOR, resourcesOf, type DefaultFamily } from './source/family-record.ts';
 import { isPlayer } from './source/source.ts';
 import { floorUnder } from './take-floor.ts';
@@ -25,7 +25,7 @@ export type Pedals = { at: [[number, number, number], [number, number, number]];
  *  thing's drawn frame (a boat's bob and roll). */
 export type Seat = { height: number; lie: boolean; /** #11303: of who lies in it: where one stands beside it, m from its point: towards their feet, and to their one side */ beside?: [number, number]; /** #11741: where its entry says how the place to lie in goes on (lie-within.ts `LieIn`), and how high the edge is one gets in over, mm like `height` */ within?: LieIn; edge?: number; ride?: true; heading?: number; /** #4932: the way it faces at world time t, once its thing was driven off */ turns?: (t: number) => number | null; /** #4932: the way it faced as it was left, where the thing had been driven since */ left?: number; /** #4932: what it steers its thing by, m from its ground point: how far ahead of it, how high, how far to its right */ holds?: [number, number, number]; /** #11076: and what is round there, for the left hand and the right, in the same axes */ rounds?: [Round | null, Round | null]; /** #10414: what it pedals its thing by (`Pedals`) */ pedals?: Pedals; /** #11068: what it drives its thing by, that thing's node, and when it set out and stopped as of world time t */ levers?: Levers & { thing: string; pulls: (t: number) => Pulls | null }; /** #11134: the place hangs, and goes to and fro with whoever is in it (hanging.ts); `most`: as far as it may go for what stands round it as of world time t */ hang?: Omit<Hangs, 'most' | 'since' | 'until' | 'off'> & { most: (t: number) => number }; in?: string; /** #8134: the kind of the thing whose slot it is */ of?: string };
 /** #6812: the highest seat (mm over the floor) the page's seated pose reaches with its feet on the floor
- *  (apps/web/src/people/humans.ts takes a seat height up to 1.2 m). A higher seat (a carousel's horse) is drawn
+ *  (mars/viewer/app/engine-view/humans.ts takes a seat height up to 1.2 m). A higher seat (a carousel's horse) is drawn
  *  with the body's feet off the floor, so its seat is still where the world has the slot. */
 export const SEAT_REACH = 1200;
 
@@ -161,7 +161,7 @@ export function seatOf(kind: string, slot: readonly number[] | undefined, declar
  *  a balloon's basket) it stands at the slot and rides (activity-poses.ts `ride`: hands on the rim). */
 export const postureOf = (seat: Seat | null | undefined) => (seat ? (seat.ride ? 'ride' : seat.lie ? 'lie' : 'sit') : null);
 
-/** The old renderer's hand props (apps/web/src/people/activity-poses.ts PROPS), by words in a thing's kind. */
+/** The old renderer's hand props (mars/viewer/app/engine-view/activity-poses.ts PROPS), by words in a thing's kind. */
 const PROP_WORDS: [RegExp, string][] = [
   [/book|novel|journal|notebook/, 'book'], [/cup|mug|glass|bottle|flask|teapot/, 'cup'], [/plate|bowl|dish/, 'plate'],
   [/flower|bouquet|rose|tulip/, 'flower'], [/bread|loaf|bun/, 'bread'], [/letter|envelope|note|card/, 'letter'],

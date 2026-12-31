@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import { shotScore, walkingDrift } from '../src/camera/shot-score.ts';
+import { shotScore, walkingDrift } from '../src/shot-score.ts';
 
 const v = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z);
 const base = { heading: v(0, 0, 1), held: null, asked: v(0, 2, 8), fov: 50 * Math.PI / 180 };

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { AdaptiveResolution, MIN_PIXEL_RATIO, PHONE_PACE, softwareRenderer, worldResolution } from '../src/drawing/adaptive-resolution.ts';
+import { AdaptiveResolution, MIN_PIXEL_RATIO, PHONE_PACE, softwareRenderer, worldResolution } from '../src/adaptive-resolution.ts';
 
 const fakeRenderer = () => { const r = { ratio: 0, setPixelRatio(v: number) { r.ratio = v; } }; return r; };
 /** Frames every `ms` (with a little jitter) for `seconds`, from performance.now() as the controller's own clock. */

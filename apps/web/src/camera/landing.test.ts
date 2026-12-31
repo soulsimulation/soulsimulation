@@ -4,9 +4,9 @@ import assert from 'node:assert/strict';
 import { afterEach, beforeEach, test } from 'node:test';
 import * as THREE from 'three';
 import type { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-import { createWorldOrbitControls, WorldNavigation } from './WorldNavigation.ts';
-import { WorldRtsCamera } from './WorldRtsCamera.ts';
-import { cameraGround } from './WorldCameraGround.ts';
+import { createWorldOrbitControls, WorldNavigation } from '../WorldNavigation.ts';
+import { WorldRtsCamera } from '../WorldRtsCamera.ts';
+import { cameraGround } from '../WorldCameraGround.ts';
 import { freeLens } from './free-lens.ts';
 import { choosing, flightSeconds, landing, LANDING, type Body, type Click, type LandingWorld } from './landing.ts';
 

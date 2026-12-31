@@ -1,4 +1,4 @@
-import {fluteNotes,FLUTE_FADE,pianoReadyAt,pianoEndAt} from '../people/piano-score.ts';
+import {fluteNotes,FLUTE_FADE,pianoReadyAt,pianoEndAt} from '../../../../mars/viewer/app/engine-view/piano-score.ts';
 import {falloff,notesToSound,QueuedNotes,type Resident} from './sound-plan.ts';
 
 /** The existing score rendered as a soft fundamental, quiet octave and vibrato. */

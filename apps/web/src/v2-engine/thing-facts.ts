@@ -9,7 +9,7 @@ import { isSign, kindCard, type KindCard } from './kind-card.ts';
 import { entityId } from './entity-id.ts';
 import { KIND_CARDS_URL, KIND_SLOTS } from './source/kind-bounds.ts';
 import { placedOf } from './world-state.ts';
-import { internalWhat } from '../places/named-locations.ts';
+import { internalWhat } from '../named-locations.ts';
 import { hasTextFaces, type SignDef } from './sign-words.ts';
 import { DECK, wordsHanded } from '../gen-mesh/kits/slide.ts';
 import { marksOf, workRows } from '../gen-mesh/kits/work.ts';

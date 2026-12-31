@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Release-time manifest of what an old world downloads while its arrival card is up, with byte sizes, so the
-// loading bar knows the total before the first byte (apps/web/src/start/asset-bytes.ts reads src/start/initial-assets.json).
+// loading bar knows the total before the first byte (apps/web/src/asset-bytes.ts reads src/initial-assets.json).
 //
 //   node apps/web/scripts/initial-assets.mjs <origin> [--worlds eden,mars,littlemartians] [--out <file>]
 //
@@ -19,7 +19,7 @@ const origin = args.find((a, i) => !a.startsWith('--') && !args[i - 1]?.startsWi
 const opt = (k, d) => { const i = args.indexOf('--' + k); return i >= 0 ? args[i + 1] : d; };
 if (!origin) { console.error('usage: initial-assets.mjs <origin> [--worlds eden,mars,littlemartians] [--out file]'); process.exit(2); }
 const worlds = opt('worlds', 'eden,mars,littlemartians').split(',');
-const out = resolve(opt('out', resolve(root, 'apps/web/src/start/initial-assets.json')));
+const out = resolve(opt('out', resolve(root, 'apps/web/src/initial-assets.json')));
 const ASSET = /\.(glb|gltf|bin|ktx2|wasm|drc|hdr|exr|png|jpe?g|webp)$/i;
 const { chromium } = createRequire(resolve(root, 'apps/web/package.json'))('@playwright/test');
 const { chromeLease } = await import(resolve(root, 'tools/lib/browser/chrome-lease.mjs'));

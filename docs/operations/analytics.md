@@ -1,7 +1,7 @@
 # Visitor analytics
 
 The web app counts visitors with [GoatCounter](https://www.goatcounter.com). No GoatCounter script is loaded:
-`apps/web/src/start/visitor-counts.ts` sends GoatCounter's own count requests itself, so the page runs no third-party code.
+`apps/web/src/visitor-counts.ts` sends GoatCounter's own count requests itself, so the page runs no third-party code.
 Counting is cookieless and sends nothing personal.
 
 ## What is counted
@@ -44,7 +44,7 @@ Every page of soul.game gets `Content-Security-Policy: frame-ancestors 'self'` (
 from the front door (`v2/tools/ops/proxy/soul-game-moved.caddy`) unless it sends its own, as `/ops` does. If a fetch or image directive
 (`connect-src`, `img-src`, `default-src`) is ever added, it must allow the counter origin, or the counts stop silently.
 
-Tests: `apps/web/src/start/visitor-counts.test.ts`.
+Tests: `apps/web/src/visitor-counts.test.ts`.
 
 # Daily usage table
 

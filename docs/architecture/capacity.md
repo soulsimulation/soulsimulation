@@ -146,7 +146,7 @@ the workflow.
 ## 0.133, 23 Nov 2026: past 500 agents
 
 **Build:** main `456552d8b` with #4325 (C6: whose a thing is reads two marks, which keeps the clock on time at 500
-agents in bursts) merged in. The agent ladder now goes to 750 and 1,000 agents (`v2/tools/measure/driver/loads.mjs`).
+agents in bursts) merged in. The agent ladder now goes to 750 and 1,000 agents (`v2/tools/driver/loads.mjs`).
 **Machine:** the shared build machine (AMD Ryzen Threadripper 3960X, 24 cores, 48 threads, 125 GB), its load at 2 to 8.
 **Placement:** in the agent ladder (`v2/tools/bench/stage2a/ladder.sh`) the world's processes (worldd, gatewayd, the
 viewers' origin) had 8 threads and the driver 8 others; in the viewer ladder (`tools/bench/capacity/viewers/v2.mjs`) the

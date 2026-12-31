@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {readPublicRecord,PUBLIC_SOUL_PATH} from '../src/souls/public-soul-record.ts';
+import {readPublicRecord,PUBLIC_SOUL_PATH} from '../src/public-soul-record.ts';
 test('reads the proposed eden-edge public record, bounded and tolerant',()=>{
  const r=readPublicRecord({contract:'eden-edge/1',fade:{colour:'yellow',idleSeconds:1900},lastAcceptedAt:1791400000000,self:{state:'seated',placePath:[{name:'Chair'},{name:'Commons'}]},
   receipts:Array.from({length:15},(_,i)=>({id:'r'+i,capability:'walk:x',label:'X',phase:'completed'})),

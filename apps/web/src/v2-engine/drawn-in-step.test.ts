@@ -8,16 +8,16 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { V2Bridge } from './bridge.ts';
 import { seededLooksReady } from './take-bodies.ts';
-import type { Take } from '../replay/take/types.ts';
-import { CHARACTER_WIRE } from '../people/character-wire.ts';
-import { danceStyle } from '../people/activity-poses.ts';
-import { HumanViews, setHumanGround, type SampledHuman } from '../people/humans.ts';
-import { templateFromGltf } from '../people/people.ts';
-import { TakePeople } from '../replay/take-replay.ts';
+import type { Take } from '../../../../mars/viewer/engine/take/types.ts';
+import { CHARACTER_WIRE } from '../../../../mars/viewer/app/engine-view/character-wire.ts';
+import { danceStyle } from '../../../../mars/viewer/app/engine-view/activity-poses.ts';
+import { HumanViews, setHumanGround, type SampledHuman } from '../../../../mars/viewer/app/engine-view/humans.ts';
+import { templateFromGltf } from '../../../../mars/viewer/app/engine-view/people.ts';
+import { TakePeople } from '../../../../mars/viewer/app/engine-view/take-replay.ts';
 
 await seededLooksReady();
 const Q = 2 ** 30, T0 = 1_000_000_000_000, HALF = 500_000, DT = 0.05; // T0: world µs, a whole beat
-const rigDir = process.env.HUMAN_RIG_DIR ?? fileURLToPath(new URL('../../public-assets/modular/environment/', import.meta.url));
+const rigDir = process.env.HUMAN_RIG_DIR ?? fileURLToPath(new URL('../../../../mars/viewer/public/modular/environment/', import.meta.url));
 async function templates() {
   const loader = new GLTFLoader();
   loader.register(() => ({ name: 'in-step-test-material', loadMaterial: async () => new THREE.MeshStandardMaterial() }));

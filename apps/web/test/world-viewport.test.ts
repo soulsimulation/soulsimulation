@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { PerspectiveCamera, Vector3 } from 'three';
-import { visibleViewport, composeVisibleViewport, viewportNote } from '../src/world/WorldViewport.ts';
+import { visibleViewport, composeVisibleViewport, viewportNote } from '../src/WorldViewport.ts';
 const close = (a:number,b:number) => assert.ok(Math.abs(a-b)<1e-8,`${a} != ${b}`);
 for (const [name,width,height,insets] of [
   ['phone bottom drawer',390,720,{bottom:280}],

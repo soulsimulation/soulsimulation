@@ -1,4 +1,4 @@
-import {stationPlaylist,musicStation} from '../score/music-stations.ts';
+import {stationPlaylist,musicStation} from '../music-stations.ts';
 // Lane S3 (2026-10-20, Gene: "music sucks. didn't we make better music? check the tone.js task ... put those on a
 // playlist"): the world's music is a playlist of Gene's Sim Score pieces (score/playlist-runtime.mjs, Tone.js, composed in
 // the browser a few bars ahead, no samples). It replaces the old generative 'music' bed that sat at the listener and
@@ -23,12 +23,12 @@ import {stationPlaylist,musicStation} from '../score/music-stations.ts';
 //  - Both: losing the sound (hidden tab, another tab claiming it) ducks the piece for a GRACE_S grace and brings it back where
 //    it was if the tab is back in time; after the grace (or on music off) the piece is stopped and remembered (file
 //    position, or Tone seed and cycle). Volume changes (the duck near a piano / jukebox) ramp over ~1 s.
-import { arrivalOver } from '../start/arrival-marks.ts';
+import { arrivalOver } from '../arrival-marks.ts';
 import { useFileMusic } from './music-source.ts';
 import type { ScoreConductor, ScoreNamespace, ScorePieceModule } from '../score/playlist/engine.d.mts';
 import type { FilePlayer } from './music-file.ts';
-import { registerMusicControls, setMusicView, type MusicStatus } from '../score/music-status.ts';
-import { loadAlone } from '../start/quietly.ts';
+import { registerMusicControls, setMusicView, type MusicStatus } from '../music-status.ts';
+import { loadAlone } from '../quietly.ts';
 
 export const TRACK_S = 240, FADE_S = 4, GAP_S = 0.25, GRACE_S = 12, PREFETCH_S = 20, LOOK_AHEAD_S = 0.3, VOLUME_RAMP_S = 0.9, FILE_FAILURES_MAX = 3, BLOCKED_AFTER_MS = 1500;
 let trackS = TRACK_S;

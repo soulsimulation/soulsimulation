@@ -6,7 +6,7 @@ publish.workspace = true
 description = "Each world's built content brought over from a backup of its database (Engine v2 X6, #2819): N1's loader and the per-world row."
 
 [dependencies]
-import-eden = { path = "../../crates/import-eden" }
+import-eden = { path = "../import-eden" }
 replica = { path = "../../crates/replica" }
 sim = { path = "../../crates/sim" }
 skills = { path = "../../crates/skills" }

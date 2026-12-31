@@ -6,7 +6,7 @@ import { bodyShape, facesFor, roomFor, type Around } from './asleep-ground.ts';
 import { roomOf } from './sleeper-room.ts';
 import { BODIES } from '../humanoid/look.ts';
 import { TICK_US } from './takes.ts';
-import { activityScore } from '../camera/WorldDirector.ts';
+import { activityScore } from '../WorldDirector.ts';
 
 const Q = 2 ** 30, T0 = 1_000_000_000_000, S = 1e6, free: Around = { within: null, ways: [], solid: [] };
 const base = { slot: null, pos: [0, 0, 0], rot: [Q, 0, 0, 0], at: null };

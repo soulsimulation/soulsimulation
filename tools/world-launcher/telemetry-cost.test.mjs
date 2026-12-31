@@ -7,7 +7,7 @@ import { execFileSync } from 'node:child_process';
 import { metricsText } from './metrics.mjs';
 import { openStore, scrapeOnce, costFor, launcherBuild } from './telemetry.mjs';
 import { report } from './telemetry/report.mjs';
-import { catchUp } from './telemetry/alerts.mjs';
+import { catchUp, open } from './telemetry/alerts.mjs';
 import { parseCost, costReport, hoursFromReport } from './telemetry/cost.mjs';
 import { packet, packetText } from './telemetry/packet.mjs';
 

@@ -3,7 +3,7 @@ import test, { mock } from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import type { Entity, StoredDef } from '@souls/world-compiler';
-import { arrivalMark } from '../start/arrival-marks.ts';
+import { arrivalMark } from '../arrival-marks.ts';
 import type { MeshCtx } from './registry.ts';
 import { arrivalGate, assetShown, covered, deferLoad, dropLate, eagerShas, EAGER_BYTES, isEager, planEager, planLate } from './lazy-assets.ts';
 

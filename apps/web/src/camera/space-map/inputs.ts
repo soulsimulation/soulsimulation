@@ -4,7 +4,7 @@
 // no page state, so the server can build the same map (C24).
 
 import type { NodeRec } from '../../v2-engine/source/source.ts';
-import type { SpatialScene } from '../../../../../packages/protocol/src/spatial.ts';
+import type { SpatialScene } from '../../../../../mars/viewer/engine/spatial/types.ts';
 import type { Rect } from '@souls/ground/cells';
 import { TB, tileKey, type Terrain } from './space-map.ts';
 import type { Box, Item } from './build.ts';

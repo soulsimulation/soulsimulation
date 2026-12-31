@@ -10,8 +10,8 @@
     "allowImportingTsExtensions": true,
     "erasableSyntaxOnly": true,
     "types": ["node"],
-    "typeRoots": ["../../../apps/web/node_modules/@types"],
-    "paths": { "three": ["../../../apps/web/node_modules/@types/three"], "three/*": ["../../../apps/web/node_modules/@types/three/*"] }
+    "typeRoots": ["../../../mars/viewer/node_modules/@types"],
+    "paths": { "three": ["../../../mars/viewer/node_modules/@types/three"], "three/*": ["../../../mars/viewer/node_modules/@types/three/*"] }
   },
   "include": ["bake.ts", "lod.ts", "body-assets.ts", "three.d.ts"]
 }

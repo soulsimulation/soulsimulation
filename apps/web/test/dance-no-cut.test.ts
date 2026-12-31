@@ -6,12 +6,12 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-import type { HumanViews, SampledHuman } from '../src/people/humans.ts';
-import * as facingHold from '../src/people/facing-hold.ts';
-import { TakePeople } from '../src/replay/take-replay.ts';
-import { RecordedGaitContinuity } from '../src/replay/recorded-gait-continuity.ts';
-import type { Take } from '../src/replay/take/types.ts';
-import { palm } from '../src/people/rig.ts';
+import type { HumanViews, SampledHuman } from '../../../mars/viewer/app/engine-view/humans.ts';
+import * as facingHold from '../../../mars/viewer/app/engine-view/facing-hold.ts';
+import { TakePeople } from '../../../mars/viewer/app/engine-view/take-replay.ts';
+import { RecordedGaitContinuity } from '../../../mars/viewer/app/engine-view/recorded-gait-continuity.ts';
+import type { Take } from '../../../mars/viewer/engine/take/types.ts';
+import { palm } from '../../../mars/viewer/app/engine-view/rig.ts';
 import { HumanoidKit } from '../src/humanoid/compose.ts';
 import { V2Bridge } from '../src/v2-engine/bridge.ts';
 import { seededLooksReady } from '../src/v2-engine/take-bodies.ts';
@@ -24,7 +24,7 @@ const APART = JSON.parse(readFileSync(new URL('../../../content/kinds/together/p
 const MOST = .15;
 /** How much farther than in the picture before or after it (m): a sweep grows by 2 cm at most from one to the next. */
 const OUT = .04;
-const files = new URL('../public-assets/modular/humanoid/', import.meta.url);
+const files = new URL('../../../mars/viewer/public/modular/humanoid/', import.meta.url);
 const kit = new HumanoidKit(new GLTFLoader(), '/', async (url) => { const b = readFileSync(new URL(url.slice(1), files)); return b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength) as ArrayBuffer; });
 await seededLooksReady();
 const us = (t: number) => T0 + Math.round(t * 1e6), turned = (rad: number) => [Math.round(Math.cos(rad / 2) * Q), 0, Math.round(Math.sin(rad / 2) * Q), 0];

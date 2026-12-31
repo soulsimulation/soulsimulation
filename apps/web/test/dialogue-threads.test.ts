@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
-import {createDialogueStore,ingestDialogue,hearingLabel,participants,joinNames,THREAD_LINE_LIMIT,ALOUD_GAP_MS} from '../src/speech/dialogue-threads.ts';
-import {conversationColour} from '../src/speech/WorldSpectatorSpeech.ts';
+import {createDialogueStore,ingestDialogue,hearingLabel,participants,joinNames,THREAD_LINE_LIMIT,ALOUD_GAP_MS} from '../src/dialogue-threads.ts';
+import {conversationColour} from '../src/WorldSpectatorSpeech.ts';
 
 const A={soulId:'s_a',name:'Tamsin Quill'},B={soulId:'s_b',name:'His Duckness'},C={soulId:'s_c',name:'Moss'},D={soulId:'s_d',name:'Ione'},E={soulId:'s_e',name:'Bram'};
 const names:Record<string,string>={s_a:'Tamsin Quill',s_b:'His Duckness',s_c:'Moss',s_d:'Ione',s_e:'Bram'},nameOf=(id:string)=>names[id]??'someone';

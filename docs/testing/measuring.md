@@ -73,18 +73,18 @@ a core plan. Dispatch `timed-run.yml` with `runner=souls-wide` and a core plan, 
 
 ## Look proof: matched frames and frame time (#9590)
 
-`node tools/page/look-proof/look-proof.mjs` takes a before and an after frame of a world from fixed cameras, with the look
+`node tools/look-proof/look-proof.mjs` takes a before and an after frame of a world from fixed cameras, with the look
 switch off and on, puts them side by side with labels, and prints what a frame costs on each side. It is run by hand on
 a machine with a graphics card; it is not part of `ci`.
 
 ```sh
 export PLAYWRIGHT_BROWSERS_PATH=<folder>                       # only if Chromium is not in Playwright's usual place
 (cd apps/web && SIM_ASSETS_CDN_ENABLED=1 node node_modules/vite/bin/vite.js build)    # your branch's page, a few seconds
-node tools/page/look-proof/look-proof.mjs --dist apps/web/dist --set day,guard --out .local/look
-node tools/page/look-proof/look-proof.mjs --dist apps/web/dist --view glassclose --hour 16:40 \
+node tools/look-proof/look-proof.mjs --dist apps/web/dist --set day,guard --out .local/look
+node tools/look-proof/look-proof.mjs --dist apps/web/dist --view glassclose --hour 16:40 \
   --values 'soft={"glass":{}}' --values 'strong={"glass":{}}'     # before, soft and strong side by side
-node tools/page/look-proof/look-proof.mjs --set quick --before-only  # the page as released, one column
-node tools/page/look-proof/compare.mjs .local/look-a .local/look-b   # how far two runs are apart, frame by frame
+node tools/look-proof/look-proof.mjs --set quick --before-only  # the page as released, one column
+node tools/look-proof/compare.mjs .local/look-a .local/look-b   # how far two runs are apart, frame by frame
 ```
 
 `--set` is `quick`, `day`, `close`, `glass`, `dusk`, `night`, `dome` (its eight cameras), `all` (at 12:00, 16:40 and
@@ -194,7 +194,7 @@ gh run download <run-id> -D .local/away-scale-<run-id>   # report.json, table.md
 
 ## Away on each OS's own scheduler (#5891)
 
-`away-native.yml` runs `v2/tools/measure/away-native/native.mjs` on hosted Linux, Windows and macOS runners: `away on` installs
+`away-native.yml` runs `v2/tools/away-native/native.mjs` on hosted Linux, Windows and macOS runners: `away on` installs
 the real job (systemd user timer, Task Scheduler task, launchd agent), an owner message is served by a turn the job
 starts, an idle stretch (60 minutes for the proof) starts no turn while the job keeps firing, and `away off` removes the
 job and nothing fires after. The Soul's daemon is a stand-in on the Soul's socket and the harness calls no model. The

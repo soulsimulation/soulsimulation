@@ -1,9 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import { WorldNavigation, type NavigationContext } from '../src/camera/WorldNavigation.ts';
+import { WorldNavigation, type NavigationContext } from '../src/WorldNavigation.ts';
 import type { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-import { WorldRtsCamera, CLICK_PIVOT_DELAY_MS } from '../src/camera/WorldRtsCamera.ts';
+import { WorldRtsCamera, CLICK_PIVOT_DELAY_MS } from '../src/WorldRtsCamera.ts';
 
 // Minimal canvas stub: records listeners so tests can deliver focus/key events.
 function stubCanvas(){

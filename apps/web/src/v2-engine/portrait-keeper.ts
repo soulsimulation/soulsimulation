@@ -5,7 +5,7 @@
 // #7598: every listed Soul this page draws, whichever world the directory names for it (a Soul brought over from today's
 // engine is listed under its old world's name) and whether or not an avatar of it shows: the page asks for each one's
 // portrait itself, so the owner's visit to any world a Soul is in is enough.
-import { soulAvatars, wantPortrait } from '../souls/SoulAvatars.ts';
+import { soulAvatars, wantPortrait } from '../SoulAvatars.ts';
 import { portraitBody } from './portrait-body.ts';
 
 /** One of the person's Souls on this world as the directory listed it: the page's id, its grant, its kept portrait. */

@@ -4,7 +4,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { mock, test } from 'node:test';
-import { arrivalMark } from '../start/arrival-marks.ts';
+import { arrivalMark } from '../arrival-marks.ts';
 import { WorldFacts } from '../camera/world-facts.ts';
 import type { NodeRec, PartRec } from '../v2-engine/source/source.ts';
 import { placedDef } from '../v2-engine/source/stream-scene.ts';

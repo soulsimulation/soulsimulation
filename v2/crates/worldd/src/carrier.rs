@@ -1,5 +1,5 @@
 //! Steering a rowing punt (#3603), or anything else on a course a rider is seated in (a balloon): today's
-//! `carrier_steer` (`apps/web/src/things/vehicles/carrier.ts`) as engine verbs ([`crate::engine`]) on the thing, from a
+//! `carrier_steer` (`mars/viewer/engine/vehicles/carrier.ts`) as engine verbs ([`crate::engine`]) on the thing, from a
 //! rider seated in it. No code here names a kind: a thing on a course ([`replica::schedule::F_COURSE`]) is steered.
 //!
 //! - **Always home.** Every course an ask writes ends at the thing's home, its own loop's first station, where riders

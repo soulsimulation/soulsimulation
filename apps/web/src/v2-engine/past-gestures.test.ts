@@ -1,8 +1,8 @@
 // #10286: what a Soul did with itself is drawn when looking back: the gestures of a past window are the live page's of the same seconds.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { sampleTake } from '../replay/take/replay.ts';
-import type { Take } from '../replay/take/types.ts';
+import { sampleTake } from '../../../../mars/viewer/engine/take/replay.ts';
+import type { Take } from '../../../../mars/viewer/engine/take/types.ts';
 import { V2History } from './history.ts';
 import { gesturesOf } from './history-nodes.ts';
 import { gestureEvent, type Gestures } from './source/move-record.ts';

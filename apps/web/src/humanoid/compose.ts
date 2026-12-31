@@ -7,12 +7,12 @@ import {calfMissing,calfSkin} from './calves.ts';
 import {dressTop, dressBottom, dressShoes, topGarments, bottomGarments, withHems, hasHem} from './garments.ts';
 import type {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
 import {clone as cloneSkinned} from 'three/addons/utils/SkeletonUtils.js';
-import {templateFromPartsAsync, type Template} from '../people/people.ts';
+import {templateFromPartsAsync, type Template} from '../../../../mars/viewer/app/engine-view/people.ts';
 import {resolveLook, lookKey, paletteOf, HEADGEAR_FACES, SHAPE_KEYS, SLOTS, type Look, type Slot} from './look.ts';
 import {humanoidMaterial} from './material.ts';
-import {BASE} from '../start/base-path.ts';
-import {PACK_BONE, STRAPS_BONE, type PackRest} from '../things/pack.ts';
-import {withRetry, type RetryOptions} from '../drawing/retry.ts';
+import {BASE} from '../base-path.ts';
+import {PACK_BONE, STRAPS_BONE, type PackRest} from '../../../../mars/viewer/app/engine-view/pack.ts';
+import {withRetry, type RetryOptions} from '../../../../mars/viewer/lib/retry.ts';
 import {hairPieces, isRecipeHair, trimKitHair, type HairRig} from './hair.ts';
 import {LONG_HAIR} from './hair-long.ts';
 import {openArms} from './arms.ts';
@@ -265,7 +265,7 @@ export class HumanoidKit {
   private rigs = new Map<string, Promise<Rig>>(); private parts = new Map<string, Promise<THREE.BufferGeometry>>();
   private merged = new Map<string, Promise<THREE.BufferGeometry>>(); private templates = new Map<string, Promise<Template>>();
   bytes = 0; files = 0;
-  /** Lane B1: each file is retried after 2, 5 and 10 s on a network error or HTTP 408/429/5xx (drawing/retry.ts). */
+  /** Lane B1: each file is retried after 2, 5 and 10 s on a network error or HTTP 408/429/5xx (lib/retry.ts). */
   retry: RetryOptions = {};
   constructor(loader: GLTFLoader, base = KIT_URL, read?: KitReader) {
     this.loader = loader; this.base = base;
@@ -408,7 +408,7 @@ export class HumanoidKit {
     // Same child order as the shipped GLBs (meshes before the Root bone): people.ts fit() measures its box in
     // traversal order, so this keeps today's placement exactly (the box sees the bind pose, as it does today).
     armature.children.sort((a, b) => Number((a as THREE.Bone).isBone ?? false) - Number((b as THREE.Bone).isBone ?? false));
-    // #11303: a backpack hangs on a bone of its own, at the chest, for it is off while its body lies (things/pack.ts)
+    // #11303: a backpack hangs on a bone of its own, at the chest, for it is off while its body lies (engine-view/pack.ts)
     const ib = rig.ib.map(b => b.clone()), rest = geos[1].userData.pack as Omit<PackRest, 'bind'> | undefined;
     if (rest) { const chest = m.frames[look.frame].index.chest, pack = new THREE.Bone(); pack.name = PACK_BONE; pack.userData.rest = {...rest, bind: ib[chest].clone().invert().toArray()} satisfies PackRest; const straps = new THREE.Bone(); straps.name = STRAPS_BONE; straps.matrixAutoUpdate = false; pack.add(straps); bones[chest].add(pack); bones.push(pack, straps); ib.push(ib[chest].clone(), ib[chest].clone()); }
     // #12072: once every bone is in, added ones too: people.ts fit() reads these matrices to set the body's size and its soles on the ground

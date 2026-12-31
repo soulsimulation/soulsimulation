@@ -7,11 +7,11 @@ import {readFileSync} from 'node:fs';
 import {createHash} from 'node:crypto';
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
 import type * as THREE from 'three';
-import {createRig,templateFromGltf,templateFromGltfAsync} from '../src/people/people.ts';
-import {HumanViews} from '../src/people/humans.ts';
+import {createRig,templateFromGltf,templateFromGltfAsync} from '../../../mars/viewer/app/engine-view/people.ts';
+import {HumanViews} from '../../../mars/viewer/app/engine-view/humans.ts';
 
 async function load(name:string){
- const source=readFileSync(new URL(`../../../apps/web/public-assets/modular/environment/animated-${name}.glb`,import.meta.url));
+ const source=readFileSync(new URL(`../../../mars/viewer/public/modular/environment/animated-${name}.glb`,import.meta.url));
  const jsonSize=source.readUInt32LE(12),json=JSON.parse(source.subarray(20,20+jsonSize).toString()),binHeader=20+jsonSize;
  json.materials=json.materials.map(()=>({pbrMetallicRoughness:{baseColorFactor:[.5,.5,.5,1],metallicFactor:0,roughnessFactor:.8}}));delete json.textures;delete json.images;delete json.samplers;
  let chunk=Buffer.from(JSON.stringify(json));chunk=Buffer.concat([chunk,Buffer.alloc((4-chunk.length%4)%4,32)]);const bin=source.subarray(binHeader);

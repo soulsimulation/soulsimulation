@@ -6,7 +6,7 @@
 //!   (`v2/tools/import-body`), which names both its models by their own hashes and holds its size, height and hover.
 //! - **The catalogue** is the world's: `bodies.json` in its folder, `{"format": "souls/bodies/1", "bodies": [{"preset",
 //!   "hash" (64 hex), "size", "height" (mm), "hover" (mm)}, ...]}`, the presets it admits. A released preset is never
-//!   re-pinned (`v2/docs/bodies.md`): a changed body is a new entry with a new hash.
+//!   re-pinned (`docs/design/custom-bodies.md`): a changed body is a new entry with a new hash.
 //! - **The intent** `life:wear` names the body in parameter 1 as T8's words shape, `{23: bytes}`: the preset's name
 //!   or its 64-hex hash. The world resolves it here and logs only the hash.
 //! - A body with no [`BODY`] field wears the world's default ([`DEFAULT`], today's walking body).

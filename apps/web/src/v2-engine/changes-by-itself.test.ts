@@ -131,7 +131,7 @@ async function layerOf() {
   (globalThis as { location?: unknown }).location ??= new URL('http://offline.invalid/w/fixture');
   const index = new URL('../gen-mesh/index.ts', import.meta.url).href;
   const hooks = registerHooks({ load(url, context, next) { return url === index ? { format: 'module', shortCircuit: true, source: "export { meshFor } from './registry.ts';" } : next(url, context); } });
-  const { WorldEntityLayer } = await import('../world/WorldEntityLayer.ts').finally(() => hooks.deregister());
+  const { WorldEntityLayer } = await import('../WorldEntityLayer.ts').finally(() => hooks.deregister());
   const layer = new WorldEntityLayer((p: string) => p); layer.active = true; layer.freezeSettled = true;
   const inner = layer as unknown as { drawn: Map<string, Kept>; thingsGroup: THREE.Group }, scene = new THREE.Scene(); scene.add(layer.group); let now = 1000;
   const put = (id: string, m: Made, held: Record<string, unknown>) => { const obj = new THREE.Group(), root = stand(scene, m, held); obj.add(root); inner.thingsGroup.add(obj); const p = new THREE.Vector3();

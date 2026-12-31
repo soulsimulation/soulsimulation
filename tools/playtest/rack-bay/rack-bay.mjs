@@ -650,8 +650,8 @@ async function main() {
       out.spare.steps = r.lines.slice(n); out.steps = r.lines.slice(0, n); save();
     };
     if (record) {
-      const { capture } = await import('../../film/launch-video/capture.mjs');
-      const { cameraShot } = await import('../../film/launch-video/scene.mjs');
+      const { capture } = await import('../../launch-video/capture.mjs');
+      const { cameraShot } = await import('../../launch-video/scene.mjs');
       let done = null;
       const camera = six ? CAMERA6 : CAMERA;
       out.clip = { file: join(dir, 'rack-bay.mp4'), camera };

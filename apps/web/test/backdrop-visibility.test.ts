@@ -1,5 +1,5 @@
 import {test} from 'node:test';import assert from 'node:assert/strict';import * as THREE from 'three';
-import {parseBackdropHide,applyBackdropVisibility} from '../src/ground/WorldBackdropVisibility.ts';
+import {parseBackdropHide,applyBackdropVisibility} from '../src/WorldBackdropVisibility.ts';
 test('captured campus context-people exclusions hide only archive figures, preserving campus and separate actual Soul',()=>{
  const backdrop=new THREE.Group(),reference=new THREE.Group();reference.userData={kind:'context_person'};reference.add(new THREE.Mesh(new THREE.BoxGeometry(),new THREE.MeshBasicMaterial()));backdrop.add(reference);
  const chiba=new THREE.Mesh(new THREE.BoxGeometry(),new THREE.MeshBasicMaterial());chiba.userData={assembly_id:'chiba'};backdrop.add(chiba);

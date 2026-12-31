@@ -11,7 +11,7 @@ import { CarriedParts } from './take-parts.ts';
 import { entryLooks, libraryDef } from './source/stream-scene.ts';
 import { setKindEntries } from './kind-entries.ts';
 import { heldKindOf, isBox } from './held-kind.ts';
-import { holdOf } from '../people/held-hold.ts';
+import { holdOf } from '../../../../mars/viewer/app/engine-view/held-hold.ts';
 import '../gen-mesh/kit.mesh.ts';
 
 const Q = 2 ** 30, HASH = 'ab'.repeat(32), at = new URL('../../../../content/kinds/', import.meta.url), enc = new TextEncoder();
@@ -61,7 +61,7 @@ test('a lamp, a tool and a box are held as they were; a mug brings its rim along
   (globalThis as { location?: unknown }).location ??= new URL('https://world.example/w/test/');
   const index = new URL('../gen-mesh/index.ts', import.meta.url).href;
   const hook = registerHooks({ load(url, context, next) { return url === index ? { format: 'module', shortCircuit: true, source: "export {meshFor} from './registry.ts';" } : next(url, context); } });
-  const { WorldEntityLayer } = await import('../world/WorldEntityLayer.ts').finally(() => hook.deregister());
+  const { WorldEntityLayer } = await import('../WorldEntityLayer.ts').finally(() => hook.deregister());
   const layer = new WorldEntityLayer((p) => p), model = new WorldModel({ constants: { ground: 'land' }, seed: 'held' });
   model.library = coreLibrary(); (layer as unknown as { model: WorldModel }).model = model;
   try {
@@ -92,7 +92,7 @@ test('a thing whose look has not come is held as its box, and drawn anew once th
   (globalThis as { location?: unknown }).location ??= new URL('https://world.example/w/test/');
   const index = new URL('../gen-mesh/index.ts', import.meta.url).href;
   const hook = registerHooks({ load(url, context, next) { return url === index ? { format: 'module', shortCircuit: true, source: "export {meshFor} from './registry.ts';" } : next(url, context); } });
-  const { WorldEntityLayer } = await import('../world/WorldEntityLayer.ts').finally(() => hook.deregister());
+  const { WorldEntityLayer } = await import('../WorldEntityLayer.ts').finally(() => hook.deregister());
   const own = taken.find((e) => !libraryDef(e.kind) && e.looks?.shape?.shapes?.length)!, thing = inHand(own.kind), { parts, release } = page(thing, false);
   const layer = new WorldEntityLayer((p) => p), model = new WorldModel({ constants: { ground: 'land' }, seed: 'held' });
   model.library = coreLibrary(); (layer as unknown as { model: WorldModel }).model = model;

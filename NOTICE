@@ -11,8 +11,7 @@ Little Martians characters, names, descriptions and lore are (c) Vanessa Rosa (L
 campus models and campus geometry data are (c) Mars College. Both are used with permission and are not licensed
 for reuse.
 
-The page's renderer (apps/web/src/people, things, replay, ground and light; until #12300 the folder mars/) and
-packages/camera, packages/protocol come in part from a hard fork of the Mars College campus world engine (tag mars-world-v1-alpha, commit
+mars/ is a hard fork of the Mars College campus world engine (tag mars-world-v1-alpha, commit
 75d022308e944128335b9c0c1ef84e2c1e51e54c, with later engine work imported from commit
 fa0c9b6ea10151e2b0c5f76977fe6030351ab7c9). Its history was filtered on import; changes made here are not sent
 back upstream.

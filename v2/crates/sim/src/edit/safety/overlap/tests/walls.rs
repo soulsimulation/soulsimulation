@@ -1,5 +1,5 @@
 //! #11587: what stands on a floor of its building goes through no wall of it, and what belongs in a wall stays there. In
-//! the test world's building (`crates/testworld`: walls 200 mm thick, storeys 3 m high), whose east room on the ground
+//! the test world's building (`tools/testworld`: walls 200 mm thick, storeys 3 m high), whose east room on the ground
 //! floor is 4.8 m by 11.8 m with its origin in the middle: the outer wall's inner face is 2.4 m from it.
 
 use super::*;

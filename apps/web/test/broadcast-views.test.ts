@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { viewsFor, clusters, aerial, most, worldOrbit, sunInLens, sunClear, nightRank, AERIAL_LOW, AERIAL_HIGH, SUN_CLEAR, type FoundView } from '../src/camera/broadcast-views.ts';
-import { liftHorizon } from '../src/camera/broadcast-horizon.ts';
-import { viewLeft } from '../src/camera/WorldBroadcast.ts';
-import { makeMove, WorldTour, type MoveType } from '../src/camera/WorldTour.ts';
-import { WorldDirector, drawLandmark, MEMORY, DULL_HOLD, LANDMARK_HOLD, type DirectorInput, type DirectorChoice, type Landmark } from '../src/camera/WorldDirector.ts';
+import { liftHorizon } from '../src/broadcast-horizon.ts';
+import { viewLeft } from '../src/WorldBroadcast.ts';
+import { makeMove, WorldTour, type MoveType } from '../src/WorldTour.ts';
+import { WorldDirector, drawLandmark, MEMORY, DULL_HOLD, LANDMARK_HOLD, type DirectorInput, type DirectorChoice, type Landmark } from '../src/WorldDirector.ts';
 import { stories, type Story, type StoryActivity } from '../src/camera/broadcast-interest.ts';
 
 // #6511 (live director 6): vistas and aerials in every world (camera/broadcast-views.ts) and the director's use of them.

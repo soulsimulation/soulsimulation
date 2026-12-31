@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {test} from 'node:test';
-import {WorldDirector,MINE_CAP,MINE_WINDOW,type DirectorChoice,type DirectorInput,type Landmark,type SubjectChoice} from '../src/camera/WorldDirector.ts';
+import {WorldDirector,MINE_CAP,MINE_WINDOW,type DirectorChoice,type DirectorInput,type Landmark,type SubjectChoice} from '../src/WorldDirector.ts';
 
 const L:Landmark[]=[{id:'commons',label:'Commons',p:[35,20,35],target:[8,1,0]},{id:'market',label:'Market',p:[83,12,42],target:[70,1,29]}];
 const body=(id:string,x:number,z:number,activity='idle',y=0)=>({id,p:[x,y,z],activity});

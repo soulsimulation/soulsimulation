@@ -52,7 +52,7 @@ B7) and plans and schedules (the client's: I9, R15) are not here.
 ## Orders, and what the engine never holds
 
 Taking part below records the approved contract; implementation evidence remains on the task issues.
-[Joined-build V1](../../docs/architecture/group-builds.md) requires progress from actual world state and
+[Joined-build V1](../../docs/architecture/group-builds-v1.md) requires progress from actual world state and
 consistent restoration of geometry, walk map, parts, connections, bodies, holds and pending commands. A named
 safe pause needs a demonstrated recovery through supported actions after prerequisites are restored, without
 duplicate effects, lost material or an unexplained permanent body lock. Automatic completion after arbitrary
@@ -78,7 +78,7 @@ prove interrupted pending operations or crash replay.
    semantics: a load stays supported by real holders or is safely set down; a final holder with nobody to take
    over is released automatically after safe lowering, with a visible reason if lowering is blocked.
    The first four expire and can be cancelled; taking part lasts until leave. Each is recorded as the agent's;
-   an order is in the log, so it survives a restart. The [V1 contract](../../docs/architecture/group-builds.md)
+   an order is in the log, so it survives a restart. The [V1 contract](../../docs/architecture/group-builds-v1.md)
    requires valid recoverable physical state and exactly-once effects, rather than exact animation continuation.
    A role held on a thing whose entry gives the role a `part` (#6482, `worldd::parts`) is taken part in the same way:
    while the body holds the role's link, stands in the role's place and the part's `while` holds on the thing, the

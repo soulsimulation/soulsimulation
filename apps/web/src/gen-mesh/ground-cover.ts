@@ -16,7 +16,7 @@ import type { Entity, WorldModel } from '@souls/world-compiler';
 import { blockCellsSteps, boardShape, BLOCK_CELL } from './ecology.mesh.ts';
 import type { BlockShape } from './block-test.ts';
 import type { Plank } from './planks.ts';
-import { browserQuality } from '../drawing/quality-tier.ts';
+import { browserQuality } from '../quality-tier.ts';
 import { comesNew } from '../rendering/newly-come.ts';
 import { COVER_CELL, KINDS, REC, cellKind, cellSites, areaKind, coverIndex, coverOf, coverOutline, coverPalette, prefix, withBoards, type CellSites, type CoverIndex } from './ground-cover-recipe.ts';
 

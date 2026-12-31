@@ -2,7 +2,7 @@
 
 The client an owner's agent runs to control a Soul (`soul.mjs`, its skill and its library) is released from its own
 repository, [soulsimulation/soul](https://github.com/soulsimulation/soul), as `soul-client-<x.y.z>.tar` with a
-`release.json` ([versioning](../../docs/process/versioning.md)). Released start pages link here: the client's source is there, at
+`release.json` (docs/design/soul-repository.md). Released start pages link here: the client's source is there, at
 the release's tag.
 
 What stays here:
@@ -24,7 +24,7 @@ What stays here:
 **Client work goes to [soul](https://github.com/soulsimulation/soul)** (#6216). The client's source left this
 repository (#7364, #12300); every tool here runs the pinned release. CI's `client-moved` job fails a pull request
 that changes anything under `v2/client/` but the world's side: `release.json`, this README, `pin.mjs`,
-`pin.test.mjs`, `served/serve.mjs`, `served/switch.mjs`, the seven tests beside them and `test/compat/`. What worlds serve is
+`pin.test.mjs`, `served/serve.mjs`, `served/switch.mjs`, their two tests and `test/compat/`. What worlds serve is
 the pinned release, not a build of this tree.
 
 The kept words and away bell end to end (`served/e2e/away-bell.test.mjs`: a whisper to an away Soul is kept by the

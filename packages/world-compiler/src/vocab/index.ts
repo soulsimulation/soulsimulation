@@ -1,6 +1,6 @@
 // The universal catalogue (VOCAB-MECH): taxonomy, parameter conventions, interaction interfaces, lint, manifest,
 // facets and recommend. Pure data + functions: the server (search, catalog, Soul actuators), the god CLI, the
-// authoring DSL and the viewer's look all read the same rules.
+// authoring DSL and the viewer's look all read the same rules. Guide for inducting types: docs/god/VOCAB.md.
 //
 // Nothing here changes how an existing def hashes: `category` and `synonyms` are optional def fields; a def without
 // them gets an inferred category (inferCategory) so the 391 defs that predate the catalogue are findable by facet.

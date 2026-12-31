@@ -3,9 +3,9 @@
 // person approves it on this page; the agent's `approval wait` connects. Only existing endpoints: /v1/me, the public
 // /v1/world/souls, and main's account approvals (/v1/account/approvals/:id[/approve|/cancel]). Who is signed in comes
 // from auth-session.ts, the one place.
-import { apiPath, worldKey, worldPath } from '../start/world-path.ts';
-import { WINDOW_MARK } from '../account/auth-ui.ts';
-import { userAuthHeaders } from '../account/auth-session.ts';
+import { apiPath, worldKey, worldPath } from '../world-path.ts';
+import { WINDOW_MARK } from '../auth-ui.ts';
+import { userAuthHeaders } from '../auth-session.ts';
 
 export type MySoul = { id: string; name: string; entityId: string; hasToken: boolean };
 export type SoulHere = { id: string; entityId: string; name: string; since: number; active: boolean; p?: [number, number, number] };
@@ -38,8 +38,8 @@ export async function soulsHere(): Promise<SoulHere[]> {
  *  own tab once it renders, so `#join` and `#approve/<id>` must be caught before that. */
 export const landingHash = typeof location === 'undefined' ? '' : location.hash;
 /** `#approve/ap_…` — the link the Soul CLI prints for its human (main's format). */
-export { approvalFromHash } from '../account/approval-link.ts';
-import { validApproval } from '../account/approval-link.ts';
+export { approvalFromHash } from '../approval-link.ts';
+import { validApproval } from '../approval-link.ts';
 const valid = (a: Approval | undefined, id: string, worldId?: string): a is Approval => validApproval(a, id, worldId);
 /** Read (or act on) one approval as the signed-in person. */
 export async function approval(id: string, action?: 'approve' | 'cancel' | 'renew'): Promise<Approval> {

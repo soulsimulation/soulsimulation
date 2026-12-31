@@ -258,8 +258,8 @@ async function main() {
       // Frames instead of a clip: the old page at the fixed camera, one picture every `every` seconds while the crews
       // work, named by the seconds since the first command (a clip's sound and menus time out on a loaded machine).
       const { createRequire } = await import('node:module');
-      const { takeUrl } = await import('../../film/launch-video/capture.mjs');
-      const { cameraShot } = await import('../../film/launch-video/scene.mjs');
+      const { takeUrl } = await import('../../launch-video/capture.mjs');
+      const { cameraShot } = await import('../../launch-video/scene.mjs');
       const { worldArrived } = await import('../lib/arrival.mjs');
       const chromium = createRequire(join(REPO_ROOT, 'apps/web/package.json'))('@playwright/test').chromium;
       const browser = await chromium.launch({ headless: true, args: ['--ignore-gpu-blocklist'] });
@@ -288,8 +288,8 @@ async function main() {
         await page.screenshot({ path: join(frames, 'end.png') }).catch(() => {});
       } catch (e) { log(`frames: ${e.message}`); } finally { await done; await browser.close(); }
     } else if (record) {
-      const { capture } = await import('../../film/launch-video/capture.mjs');
-      const { cameraShot } = await import('../../film/launch-video/scene.mjs');
+      const { capture } = await import('../../launch-video/capture.mjs');
+      const { cameraShot } = await import('../../launch-video/scene.mjs');
       let done = null;
       out.clip = { file: join(dir, 'shade.mp4'), camera: CAMERA };
       out.clip.sidecar = await capture({ url: world.page, out: out.clip.file, seconds: record, size: '1280x720', fps: 24, mbps: 4, hour: '12:00', shot: cameraShot({ fixed: CAMERA }, record, 16 / 9), log, onPlay: () => { out.clip.playAt = Date.now(); done = play(); } });

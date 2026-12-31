@@ -156,7 +156,7 @@ export function referencedKeys(root = ROOT) {
   const keys = new Set();
   const asset = JSON.parse(readFileSync(resolve(root, 'tools/assets/manifest.json'), 'utf8'));
   for (const f of asset.files) if (f.url) keys.add(new URL(f.url).pathname.slice(1));
-  const cdn = resolve(root, 'apps/web/src/start/cdn-manifest.json');
+  const cdn = resolve(root, 'apps/web/src/cdn-manifest.json');
   if (existsSync(cdn)) for (const k of readFileSync(cdn, 'utf8').match(/"key"\s*:\s*"([^"]+)"/g) ?? []) keys.add(/"key"\s*:\s*"([^"]+)"/.exec(k)[1]);
   return keys;
 }

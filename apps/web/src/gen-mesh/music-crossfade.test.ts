@@ -2,7 +2,7 @@
 // fake: the first piece and each piece's performance are picked at random, and not every piece has several performances.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { arrivalMark } from '../start/arrival-marks.ts';
+import { arrivalMark } from '../arrival-marks.ts';
 import { musicLog, musicState, syncMusic } from './music.ts';
 
 test('automatic multi-performance crossfades advance playlist state, prefetch the following piece, and resume that performance', async t => {

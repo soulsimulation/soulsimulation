@@ -27,8 +27,8 @@
 // GIVE_ROOT=<folder> stands in for /, GIVE_SYSTEMCTL for systemctl and GIVE_STAMP for the time (the test's).
 import { DatabaseSync } from 'node:sqlite';
 import { spawnSync } from 'node:child_process';
-import { copyFileSync, existsSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, chownSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { copyFileSync, existsSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, statSync, chownSync, writeFileSync } from 'node:fs';
+import { join, dirname } from 'node:path';
 import { tmpdir } from 'node:os';
 import { isMain } from './is-main.mjs';
 

@@ -5,9 +5,9 @@ import assert from 'node:assert/strict';
 import { globSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import * as THREE from 'three';
-import { CHARACTER_WIRE } from '../people/character-wire.ts';
-import { setHumanGround } from '../people/humans.ts';
-import { type Arm } from '../people/rig.ts';
+import { CHARACTER_WIRE } from '../../../../mars/viewer/app/engine-view/character-wire.ts';
+import { setHumanGround } from '../../../../mars/viewer/app/engine-view/humans.ts';
+import { type Arm } from '../../../../mars/viewer/app/engine-view/rig.ts';
 import { template, type Reach, DEG, play, ONE_FRAME, skinOf } from './hand-reach-fixture.ts';
 
 /** The most a hand turns in one frame, degrees: 60 on its way before, 180 at the world's moment where the cup stood turned. */

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
-import {WorldDirector,TIER2_AFTER,MIN_CUT,THING_EVERY,type DirectorInput,type DirectorChoice,type Landmark} from '../src/camera/WorldDirector.ts';
+import {WorldDirector,TIER2_AFTER,MIN_CUT,THING_EVERY,type DirectorInput,type DirectorChoice,type Landmark} from '../src/WorldDirector.ts';
 import {stories,type Story,type StoryActivity} from '../src/camera/broadcast-interest.ts';
 import {Events,PER_PART,type EventBody} from '../src/camera/broadcast-events.ts';
 import {WorldFacts,type Change} from '../src/camera/world-facts.ts';

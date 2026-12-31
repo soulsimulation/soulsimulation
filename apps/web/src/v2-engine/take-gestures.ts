@@ -1,13 +1,13 @@
 // #3741 on the old page (0.132 B1-2): a v2 run's gesture move (the stream's `souls:form-move` record, read by
-// source/) plays the old renderer's own gesture pose (apps/web/src/people/activity-poses.ts) as the
+// source/) plays the old renderer's own gesture pose (mars/viewer/app/engine-view/activity-poses.ts) as the
 // body's take activity, from the move's start to its end, or to the run's ending when that comes first. Pure.
 
-import type { Alongside } from '../people/hanging.ts';
-import { recordedConsumeMove, type ConsumeMove } from '../people/held-entry.ts';
-import { ONE_HAND_GESTURES } from '../people/one-hand-gestures.ts';
-import { OWN_LOOPS, OWN_ONCE, commonMove, keepOwn, ownActivity, ownDrawing } from '../things/own-drawings.ts';
-import { JUGGLE, juggleThrows, juggleTimes, type JuggleV1 } from '../things/items/juggle-pattern.ts';
-import { RISE_LEAN } from '../people/seat-transition.ts';
+import type { Alongside } from '../../../../mars/viewer/app/engine-view/hanging.ts';
+import { recordedConsumeMove, type ConsumeMove } from '../../../../mars/viewer/app/engine-view/held-entry.ts';
+import { ONE_HAND_GESTURES } from '../../../../mars/viewer/app/engine-view/one-hand-gestures.ts';
+import { OWN_LOOPS, OWN_ONCE, commonMove, keepOwn, ownActivity, ownDrawing } from '../../../../mars/viewer/app/engine-view/own-drawings.ts';
+import { JUGGLE, juggleThrows, juggleTimes, type JuggleV1 } from '../../../../mars/viewer/engine/items/juggle-pattern.ts';
+import { RISE_LEAN } from '../../../../mars/viewer/app/engine-view/seat-transition.ts';
 import type { MoveRec } from './source/source.ts';
 import type { WorldSample } from './takes.ts';
 import { DRAWS } from './draws.generated.ts';
@@ -243,7 +243,7 @@ export function endReading(gestures: Gesture[], at: number): void {
  *  then drawn, bridge.ts: a record made before #10386 names the free hand, one made since the hand that holds it) and the
  *  move's planned end, world µs, which a cut (`Gesture.end`) never changes. */
 export type Juggle = { item: string; hand: 'left' | 'right'; slot?: number; until: number };
-/** The moves the page draws as a held thing's pieces in the air (`apps/web/src/things/items/juggle.ts`'s pattern). */
+/** The moves the page draws as a held thing's pieces in the air (`mars/viewer/engine/items/juggle.ts`'s pattern). */
 const TOSSES: ReadonlySet<string> = new Set(Object.entries(DRAWS).filter(([, d]) => d.toss).map(([m]) => m));
 /** A tossing move's record at a thing (its target, the thing in the hand: the form needs it held) as a gesture with no
  *  pose of its own, carrying the juggle; null for any other move. */

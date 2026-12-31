@@ -212,7 +212,7 @@ void test('files out of the picture ask for no finer level', async (t) => {
 
 void test('a layer built after the page\'s config was taken, before its view is there, still knows the things of many files', () => {
   const page = `globalThis.window = globalThis; globalThis.location = new URL('https://example.org/w/w/?look=next'); globalThis.__simConfig = { worldId: 'w' };
-    const config = await import(${JSON.stringify(new URL('../../start/inline-config.ts', import.meta.url).href)}), names = await import(${JSON.stringify(new URL('./first-names.ts', import.meta.url).href)});
+    const config = await import(${JSON.stringify(new URL('../../inline-config.ts', import.meta.url).href)}), names = await import(${JSON.stringify(new URL('./first-names.ts', import.meta.url).href)});
     names.LOOK_MANY.set('w', ['tower']); await config.takeInlineConfig(); if (globalThis.__simConfig) throw Error('the config is still there');
     console.log(JSON.stringify([names.mayBeMany('tower'), names.mayBeMany('hut'), names.waitingThings()]));`;
   assert.deepEqual(JSON.parse(execFileSync(process.execPath, ['--input-type=module', '-e', page], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] })), [true, false, ['tower']]);

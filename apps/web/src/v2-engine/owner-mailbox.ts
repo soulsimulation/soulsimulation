@@ -4,16 +4,16 @@
 // box's text frames, the view-token exchange and the box-only socket are read here. This file turns the box's messages into the old box's `AgentInbox`, so the old card draws them
 // unchanged. Nothing here makes a Soul act, and the token stays in memory only.
 import { useEffect, useState } from 'react';
-import type { AgentInbox } from '../souls/AgentMessageBox.tsx';
-import { session as pageSession, useSession } from '../account/auth-session.ts';
+import type { AgentInbox } from '../AgentMessageBox.tsx';
+import { session as pageSession, useSession } from '../auth-session.ts';
 import { v2Stream } from './use-v2-souls.ts';
 import { edited } from './early-edit.ts';
-import { BASE } from '../start/base-path.ts';
-import { worldKeyFrom } from '../start/snapshot-prefetch.ts';
-import { local as localStore, session as tabStore } from '../start/browser-storage.ts';
-import { notifyAccountChanged, watchAccountChanges } from '../account/account-refresh.ts';
-import { loadAlone } from '../start/quietly.ts';
-export { OWNED_CHANGED_EVENT } from '../account/account-refresh.ts';
+import { BASE } from '../base-path.ts';
+import { worldKeyFrom } from '../snapshot-prefetch.ts';
+import { local as localStore, session as tabStore } from '../browser-storage.ts';
+import { notifyAccountChanged, watchAccountChanges } from '../account-refresh.ts';
+import { loadAlone } from '../quietly.ts';
+export { OWNED_CHANGED_EVENT } from '../account-refresh.ts';
 
 /** One message, as the box keeps it. */
 export type BoxMessage = {

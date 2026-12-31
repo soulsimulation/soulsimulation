@@ -1,8 +1,8 @@
 // Page FPS: an empty speech bubble is left out of the CSS2D pass; it comes back when it holds a shown pop-up or dot.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { bubbleShows } from '../src/speech/dialogue-speaking.ts';
-import { TAG_SHOWN_MIN, fadeCard } from '../src/speech/WorldCardSight.ts';
+import { bubbleShows } from '../src/dialogue-speaking.ts';
+import { TAG_SHOWN_MIN, fadeCard } from '../src/WorldCardSight.ts';
 
 const bubble = (...hidden: boolean[]) => ({ children: hidden.map((h) => ({ hidden: h })) }) as unknown as Element;
 

@@ -80,9 +80,9 @@ test('#8080: a public line names Eden and no other world, and the ids and words 
   const body = (text, at) => text.slice(text.indexOf(at)).split('`')[1];
   assert.equal(body(src('v2-engine/bridge.ts'), 'export const soulIdOf'), body(readFileSync(new URL('./retire-leftovers.mjs', import.meta.url), 'utf8'), 'export const pageIdOf'));
   assert.equal(pageIdOf('soul-7.1'), 's_7_1');
-  assert.ok(src('souls/soul-retire.ts').includes('`Retire ${name} for good? '));
-  assert.ok(src('account/SoulAccount.tsx').includes('<li data-account-soul={row.id}>') && src('account/SoulAccount.tsx').includes('>Retire {name}</button>'));
-  assert.ok(src('hud/Shell.tsx').includes('id="account-panel"') && src('hud/Shell.tsx').includes('id="soul-panel"'));
+  assert.ok(src('soul-retire.ts').includes('`Retire ${name} for good? '));
+  assert.ok(src('SoulAccount.tsx').includes('<li data-account-soul={row.id}>') && src('SoulAccount.tsx').includes('>Retire {name}</button>'));
+  assert.ok(src('Shell.tsx').includes('id="account-panel"') && src('Shell.tsx').includes('id="soul-panel"'));
 });
 
 test('#8080: the workflow retires only when a person chose it, in a dispatch of its own', () => {

@@ -9,7 +9,7 @@
 import { pointInPoly, type Water } from '@souls/ground';
 import { bounds2, boxOfBounds, n } from './geom.ts';
 import { arcLengths, band, distSeg, hyp, pathSig, round2, smoothPath, type AbsSurface, type TerrainQuery } from './terrain-query.ts';
-import type { Generator, Shape, Vec2 } from './types.ts';
+import type { Baked, Generator, Shape, Vec2 } from './types.ts';
 import type { Value } from './fields.ts';
 
 export type Fall = { s: number; top: number; bottom: number; i: number };

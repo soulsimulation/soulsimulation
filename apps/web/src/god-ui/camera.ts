@@ -1,7 +1,7 @@
 // Fly the world camera somewhere (flags, preview ghosts). Uses the handles the
 // world page exposes as window.__soulsEntity; keeps the current viewing direction.
 import * as THREE from 'three';
-import { requestFlyTo } from '../camera/look-at-request.ts';
+import { requestFlyTo } from '../look-at-request.ts';
 
 type Souls = { camera: THREE.PerspectiveCamera; controls: { target: THREE.Vector3; update?: () => void } };
 let flight = 0;

@@ -25,7 +25,7 @@ stop_all() { for p in $DP $VP $GP; do kill "$p" 2> /dev/null; done; }
 trap stop_all EXIT
 trap 'exit 143' INT TERM HUP
 
-node "$V2/tools/measure/driver/loads.mjs" "mix-$N-$ARM-$RATE" --seconds "$SECS" --seed 1 --out "$D/schedule.txt" > "$D/loads.log" 2>&1
+node "$V2/tools/driver/loads.mjs" "mix-$N-$ARM-$RATE" --seconds "$SECS" --seed 1 --out "$D/schedule.txt" > "$D/loads.log" 2>&1
 node "$V2/tools/bench/stage2a/guard.mjs" watch --probe "$PROBE" --samples "$D/samples.jsonl" --pids "$D/pids" \
   --abort "$D/abort.txt" > "$D/guard.log" 2>&1 &
 GP=$!
