@@ -36,8 +36,8 @@ gets, and all of it when today's is idle; neither system's world time is throttl
 runs with `NoNewPrivileges`, `ProtectSystem=strict` (writing only under `/var/lib/souls`), `ProtectHome` and
 `PrivateTmp`. Units read the secrets file as root before they drop to `souls`. The directory,
 the origin and the agents' relay listen on loopback only (ports 7310, 7320 and 7330). The relay
-(`v2/tools/origin/agents.mjs`, #4152) carries every world's agent paths (`/w/<slug>/v2/ws`, `v2/creator-token`,
-`v2/entries`) to the world's gateway in a process apart from the viewers' origin, so a viewer join wave that saturates
+(`v2/tools/origin/agents.mjs`, #4152) carries every world's agent paths (`/w/<slug>/v2/ws`, `…/v2/creator-token`,
+`…/v2/entries`) to the world's gateway in a process apart from the viewers' origin, so a viewer join wave that saturates
 or restarts the origin drops no agent; its gauge is `/run/souls-agents/stats.json` (open agent sockets); each world's gateway gets its port from its own
 `/etc/souls/gateway-<world>.env`, written when the world is placed (X5). That file also names the world's kind
 entries (`--entries <world>/entries`), which the gateway serves to the world's paired clients at `/v2/entries` (#3760),
