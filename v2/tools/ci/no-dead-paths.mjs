@@ -20,12 +20,13 @@ import { join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 // X8 (#2839) deleted apps/server, packages/engine-mars, engine-toy, brain and tools/world-skill; the documents still
-// naming them are #2838's, so they leave this list rather than fail every run (#2839, How 4).
+// naming them are #2838's, so they leave this list rather than fail every run (#2839, How 4). tools/god-skill left it when
+// it was deleted (#12300): what still names it is the history of the releases that had it.
 export const DELETE_LIST = [
   'mars', 'apps/web',
   'packages/engine-contract',
   'packages/kernel', 'packages/protocol', 'packages/client', 'packages/conformance',
-  'tools/world-launcher', 'tools/god-skill',
+  'tools/world-launcher',
 ];
 /** Under a listed path, but kept (X8's keep list): today's shape code, which V8's and V17's tools run. */
 export const KEEP = ['apps/web/src/gen-mesh'];
@@ -76,11 +77,11 @@ function selfTest() {
   try {
     mkdirSync(join(root, 'docs'));
     mkdirSync(join(root, 'apps/web/src/gen-mesh'), { recursive: true });
-    writeFileSync(join(root, 'docs/a.md'), 'Run `node tools/god-skill/dev-world.mjs`, then open apps/web/dist. See mars/AGENTS.md.\n');
+    writeFileSync(join(root, 'docs/a.md'), 'Run `node packages/client/dev-world.mjs`, then open apps/web/dist. See mars/AGENTS.md.\n');
     writeFileSync(join(root, 'docs/b.md'), 'v2/web is the page; apps/web/src/gen-mesh is kept; soul.game/w/mars/ is a world; packages/client-kit is not listed.\n');
     const rows = check(root, ['docs'], DELETE_LIST);
     const got = rows.map((r) => `${r.file} ${r.path} ${r.count} ${r.dead}`).sort().join('\n');
-    const want = ['docs/a.md apps/web 1 false', 'docs/a.md mars 1 true', 'docs/a.md tools/god-skill 1 true'].join('\n');
+    const want = ['docs/a.md apps/web 1 false', 'docs/a.md mars 1 true', 'docs/a.md packages/client 1 true'].join('\n');
     if (got !== want) throw new Error(`no-dead-paths: the self-test found\n${got}\nnot\n${want}`);
   } finally {
     rmSync(root, { recursive: true, force: true });
