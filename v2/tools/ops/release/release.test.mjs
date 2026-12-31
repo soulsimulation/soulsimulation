@@ -79,6 +79,60 @@ test('checks: the merge queue\'s green ci run at the head counts for ci-ok and t
   assert.match(noScrub.stdout, /release.missing-check: scrub-guard /);
 });
 
+test('checks: the list is release-checks.txt beside the script, whole, and a release stops without it', () => {
+  const m = join(dir, 'checks-list'), bin = join(m, 'bin'), asked = join(m, 'asked');
+  // gh api: no check has passed and no queue run did, so the refusal names every check the script read
+  exe(join(bin, 'gh'), `echo asked >> ${asked}\ncase "$*" in *actions/runs*) echo 0 ;; esac`);
+  const env = { PATH: `${bin}:${process.env.PATH}`, GITHUB_REPOSITORY: 'o/r' };
+  const none = run(['checks', sha], env);
+  assert.equal(none.status, 3, none.stdout + none.stderr);
+  assert.deepEqual([...none.stdout.matchAll(/^refused: release\.missing-check: (.+) has not passed at a{12}$/gm)].map((l) => l[1]),
+    ['v2-rust', 'v2-sim', 'v2-worldd', 'v2-worldd-long', 'v2-worldd-slow', 'v2-worldd-edit-0', 'v2-worldd-edit-1', 'v2-worldd-edit-2',
+      'v2-wasm', 'v2-client', 'ci-ok', 'scrub-guard', 'gitleaks']);
+  // no file, an empty one, one with notes alone: refused before anything is asked, never passed
+  rmSync(asked);
+  const alone = join(m, 'alone', 'release.sh'), list = join(m, 'alone', 'release-checks.txt');
+  mkdirSync(dirname(alone), { recursive: true });
+  cpSync(release, alone);
+  for (const text of [null, '', '\n  \n', '# a note\n   # another\n']) {
+    if (text !== null) writeFileSync(list, text);
+    const r = spawnSync('bash', [alone, 'checks', sha], { encoding: 'utf8', env: { ...process.env, ...env } });
+    assert.equal(r.status, 2, `${JSON.stringify(text)}: ${r.stdout}${r.stderr}`);
+    assert.match(r.stderr, /release: no (?:list of checks at|checks listed in) \S+\/release-checks\.txt$/m);
+    assert.equal(r.stdout, '');
+  }
+  assert.ok(!existsSync(asked));
+  // release.yml's own lines, run as the runner runs them: the script and its list are those of the commit the workflow
+  // runs at, whatever the pinned commit's tree holds; without the list there, the job ends and says no check passed.
+  const flows = join(here, '../../../../.github/workflows');
+  const step = /\n( {10}if \[ "\$V2" = true \]; then\n {12}mkdir [^]*?\n {10}fi)\n/.exec(readFileSync(join(flows, 'release.yml'), 'utf8'))[1];
+  exe(join(bin, 'git'), `case "$1 $2" in
+    "rev-parse HEAD") echo ${sha} ;;
+    "show THERE:"*) cat "${join(here, '../../../..')}/\${2#THERE:}" ;;
+    *) echo "fatal: $2 is not in that commit" >&2; exit 128 ;;
+  esac`);
+  const does = (at, passed) => {
+    exe(join(bin, 'gh'), `case "$*" in *check-runs*) printf '${passed}' ;; *actions/runs*) echo 1 ;; esac`);
+    const tmp = join(m, `${at}-${passed.length}`); mkdirSync(tmp);
+    const r = spawnSync('bash', ['-eo', 'pipefail', '-c', step], { encoding: 'utf8', env: { ...process.env, ...env, V2: 'true', GITHUB_SHA: at, RUNNER_TEMP: tmp, GITHUB_STEP_SUMMARY: join(tmp, 'summary') } });
+    return { status: r.status, said: r.stdout, summary: existsSync(join(tmp, 'summary')) ? readFileSync(join(tmp, 'summary'), 'utf8') : '' };
+  };
+  const good = does('THERE', 'scrub-guard\\ngitleaks\\n');
+  assert.equal(good.status, 0, good.said);
+  assert.match(good.summary, /^Engine v2: checks: every listed check passed or counts at a{12}: v2-rust .* ci-ok scrub-guard gitleaks ;/);
+  const bad = does('THERE', 'gitleaks\\n');
+  assert.equal(bad.status, 1);
+  assert.match(bad.said, /release\.missing-check: scrub-guard .*\n::error::Engine v2's checks refused this head/);
+  const older = does('OLDER', 'scrub-guard\\ngitleaks\\n');
+  assert.notEqual(older.status, 0);
+  assert.deepEqual([older.said, older.summary], ['', '']);
+  // release-v2.yml asks in a checkout of that same commit: its preflight's checkout names no other
+  const v2 = readFileSync(join(flows, 'release-v2.yml'), 'utf8'), preflight = v2.slice(v2.indexOf('\n  preflight:\n'), v2.indexOf('\n  kit:\n'));
+  assert.match(preflight, /\n {10}bash v2\/tools\/ops\/release\/release\.sh checks "\$SHA" /);
+  assert.match(preflight, /uses: actions\/checkout@\S+[^\n]*\n {8}with: \{ fetch-depth: 0, persist-credentials: false \}\n/);
+  assert.doesNotMatch(preflight, /git checkout/);
+});
+
 test('a staged release carries the reseed, and its pre-check uses that release\'s kinds and a fresh store generation', () => {
   const bins = join(dir, 'bins'), page = join(dir, 'page'), pkg = join(dir, 'pkg'), out = join(dir, 'bundle');
   const data = join(dir, 'data'), etc = join(dir, 'etc'), lib = join(dir, 'lib');
