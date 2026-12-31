@@ -3,7 +3,6 @@ import {test} from 'node:test';
 import * as THREE from 'three';
 import {CameraGroundClamp,CAMERA_GROUND_MARGIN,cameraGroundSampler,clearShotEye} from '../src/WorldCameraGround.ts';
 import type {SceneInfo} from '../src/WorldGeometry.ts';
-import {groundTriangleSampler} from '../../../mars/viewer/lib/ground-triangles.ts';
 import {Builder,Materials} from '../../../mars/viewer/app/engine-view/content/assets/eden-regions/kit.ts';
 
 const plane=(w:number,d:number,y:number,name='ground')=>{const m=new THREE.Mesh(new THREE.PlaneGeometry(w,d).rotateX(-Math.PI/2),new THREE.MeshBasicMaterial());m.position.y=y;m.name=name;return m;};
@@ -54,10 +53,10 @@ test('qualified land excludes the actual wide merged Builder roof that fools leg
 test('actual drawn Float32 hill triangles lift the camera even when sightline-transparent',()=>{
   const geometry=new THREE.BufferGeometry();geometry.setAttribute('position',new THREE.Float32BufferAttribute([0,3,0,10,7,0,10,9,10,0,3,0,10,9,10,0,5,10],3));
   const hill=new THREE.Mesh(geometry,new THREE.MeshBasicMaterial({side:THREE.DoubleSide}));hill.userData.cameraTransparent=true;
-  const scene=new THREE.Scene();scene.add(hill);scene.updateMatrixWorld(true);const actual=groundTriangleSampler(hill),g=new CameraGroundClamp();
-  g.bindGround(cameraGroundSampler(undefined,(x,z)=>actual.heightAt(x,z)),hill);
+  const scene=new THREE.Scene();scene.add(hill);scene.updateMatrixWorld(true);const heightAt=(x:number,z:number)=>new THREE.Raycaster(new THREE.Vector3(x,100,z),new THREE.Vector3(0,-1,0)).intersectObject(hill)[0]?.point.y??null,g=new CameraGroundClamp();
+  g.bindGround(cameraGroundSampler(undefined,heightAt),hill);
   const c=cam(5,2,5);c.lookAt(5,-100,5);c.updateMatrixWorld();g.apply(c,scene,0);
-  assert.equal(actual.heightAt(5,5),6);assert.ok(Math.abs(c.position.y-(6+CAMERA_GROUND_MARGIN))<1e-10);
+  assert.equal(heightAt(5,5),6);assert.ok(Math.abs(c.position.y-(6+CAMERA_GROUND_MARGIN))<1e-10);
   geometry.dispose();(hill.material as THREE.Material).dispose();
 });
 

@@ -1,6 +1,5 @@
 import type {AssetDownloadProgress} from './AssetDownloads.ts';
 import type {WorldLocation} from './WorldLocations.ts';
-import type {WorldPlaceId} from './WorldPlaces.ts';
 import type { WorldCameraMode } from './WorldBroadcast.ts';
 export type { ViewportInsets } from './WorldViewport.ts';
 import type { CameraMove, ManualNavigation } from './WorldNavigation.ts';
@@ -23,8 +22,6 @@ export interface WorldViewerHandle {
   /** #8151: your camera glides to look at `point` from `distance` metres, at the same angle (God Mode's flights). */
   flyToPoint?(point:readonly [number,number,number],distance:number):boolean;
   /** Local current-world scenery tour; no simulation command or selection. */
-  framePlace?(place:WorldPlaceId): boolean;
-  placePreview?(place:WorldPlaceId):Promise<string|null>;
   locations?():readonly WorldLocation[];
   frameLocation?(id:string):boolean;
   locationPreview?(id:string):Promise<string|null>;
@@ -96,8 +93,6 @@ export interface WorldViewerPort {
   /** #8151: your camera glides to look at `point` from `distance` metres, at the same angle (God Mode's flights). */
   flyToPoint?(point:readonly [number,number,number],distance:number):boolean;
   /** Local current-world scenery tour; no simulation command or selection. */
-  framePlace?(place:WorldPlaceId): boolean;
-  placePreview?(place:WorldPlaceId):Promise<string|null>;
   locations?():readonly WorldLocation[];
   frameLocation?(id:string):boolean;
   locationPreview?(id:string):Promise<string|null>;
@@ -130,8 +125,6 @@ export function createWorldViewerHandle(current: () => WorldViewerPort): WorldVi
     frameSouls: ids => current().frameSouls?.(ids) ?? false,
     flyToSoul: (id,opts) => current().flyToSoul?.(id,opts) ?? false,
     flyToPoint: (point,distance) => current().flyToPoint?.(point,distance) ?? false,
-    framePlace: place => current().framePlace?.(place) ?? false,
-    placePreview: place => current().placePreview?.(place) ?? Promise.resolve(null),
     locations:()=>current().locations?.()??[],
     refreshLocations:()=>current().refreshLocations?.(),
     locationPage:()=>current().locationPage?.()??null,

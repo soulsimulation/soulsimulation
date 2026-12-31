@@ -13,9 +13,9 @@
   "writtenAt": "2026-12-10T10:02:00.616Z"
  },
  "total": {
-  "files": 188,
-  "bytes": 10462674,
-  "gzip": 3223897
+  "files": 214,
+  "bytes": 9902312,
+  "gzip": 3068764
  },
  "chunks": {
   "assets/adapter.js": {"files":1,"bytes":7590,"gzip":2928},
@@ -48,7 +48,6 @@
   "assets/clock-tower.js": {"files":1,"bytes":11113,"gzip":4972},
   "assets/cloud-street.js": {"files":1,"bytes":19480,"gzip":7302},
   "assets/coin-laundry.js": {"files":1,"bytes":13299,"gzip":5274},
-  "assets/compile.js": {"files":1,"bytes":72803,"gzip":25629},
   "assets/compose.js": {"files":1,"bytes":83182,"gzip":31034},
   "assets/contextView.js": {"files":1,"bytes":1929,"gzip":1048},
   "assets/core-kit.js": {"files":1,"bytes":1596096,"gzip":252078},
@@ -66,11 +65,9 @@
   "assets/evening-rounds.js": {"files":1,"bytes":18527,"gzip":7063},
   "assets/finish.js": {"files":1,"bytes":7584,"gzip":3159},
   "assets/firn-light.js": {"files":1,"bytes":15985,"gzip":6994},
-  "assets/fixtures.js": {"files":1,"bytes":181975,"gzip":66787},
   "assets/flying-junction.js": {"files":1,"bytes":16451,"gzip":6751},
   "assets/follow-page.js": {"files":1,"bytes":107253,"gzip":39799},
   "assets/frost-fair.js": {"files":1,"bytes":11906,"gzip":4517},
-  "assets/gen-mesh.js": {"files":1,"bytes":187804,"gzip":73959},
   "assets/gltf-assets.js": {"files":1,"bytes":28796,"gzip":11375},
   "assets/GodPanel.css": {"files":1,"bytes":30760,"gzip":6632},
   "assets/GodPanel.js": {"files":1,"bytes":61791,"gzip":19645},
@@ -87,7 +84,6 @@
   "assets/home-portraits.js": {"files":1,"bytes":1845,"gzip":1093},
   "assets/HomeSoulBody.js": {"files":1,"bytes":2294,"gzip":1286},
   "assets/HomeSoulCards.js": {"files":1,"bytes":3941,"gzip":1854},
-  "assets/humans.js": {"files":1,"bytes":215669,"gzip":75423},
   "assets/hydroponics-deck.js": {"files":1,"bytes":12756,"gzip":5378},
   "assets/lamplighter.js": {"files":1,"bytes":18076,"gzip":7325},
   "assets/lantern-square.js": {"files":1,"bytes":17356,"gzip":6730},
@@ -96,7 +92,7 @@
   "assets/line-clear.js": {"files":1,"bytes":15365,"gzip":6344},
   "assets/link-ends.js": {"files":1,"bytes":73,"gzip":83},
   "assets/log.js": {"files":1,"bytes":7680,"gzip":3367},
-  "assets/look.js": {"files":1,"bytes":15352,"gzip":5079},
+  "assets/look.js": {"files":1,"bytes":88575,"gzip":30687},
   "assets/magic-orbit.js": {"files":1,"bytes":15006,"gzip":6347},
   "assets/main.css": {"files":1,"bytes":90517,"gzip":16442},
   "assets/main.js": {"files":1,"bytes":695506,"gzip":234729},
@@ -115,12 +111,10 @@
   "assets/night-drive.js": {"files":1,"bytes":14771,"gzip":5978},
   "assets/night-patrol.js": {"files":1,"bytes":11974,"gzip":5227},
   "assets/nightside-pass.js": {"files":1,"bytes":12289,"gzip":5540},
-  "assets/old-eden.js": {"files":1,"bytes":598856,"gzip":201121},
-  "assets/old-scene-kit.js": {"files":1,"bytes":117519,"gzip":28013},
   "assets/order.js": {"files":1,"bytes":618,"gzip":403},
   "assets/owner-mailbox.js": {"files":1,"bytes":27499,"gzip":10382},
   "assets/pairing.js": {"files":1,"bytes":12884,"gzip":4859},
-  "assets/people-kit.js": {"files":1,"bytes":66655,"gzip":23588},
+  "assets/people-kit.js": {"files":1,"bytes":325847,"gzip":114564},
   "assets/people.js": {"files":1,"bytes":11937,"gzip":5391},
   "assets/pixel-town.js": {"files":1,"bytes":17963,"gzip":7171},
   "assets/playlist-audio.js": {"files":1,"bytes":31814,"gzip":8447},
@@ -165,8 +159,7 @@
   "assets/world-facts.js": {"files":1,"bytes":21534,"gzip":7516},
   "assets/world-state.js": {"files":1,"bytes":45501,"gzip":15085},
   "assets/WorldEntityLayer.js": {"files":1,"bytes":169149,"gzip":57435},
-  "assets/WorldMarsForkLand.js": {"files":1,"bytes":6924,"gzip":3431},
-  "assets/WorldPlacePreviews.js": {"files":1,"bytes":27444,"gzip":10324},
+  "assets/WorldPlacePreviews.js": {"files":1,"bytes":33287,"gzip":12242},
   "assets/WorldShotTrack.js": {"files":1,"bytes":2476,"gzip":1134}
  }
 }

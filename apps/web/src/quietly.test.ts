@@ -35,7 +35,7 @@ const LATE: Record<string, readonly [alone: number, reloads: number, why?: strin
   'GodPanel.tsx': [0, 3, ASKED], 'OldWorldApprovals.tsx': [0, 2, ASKED], 'Shell.tsx': [0, 8, ASKED], 'SoulHome.tsx': [0, 1, ASKED],
   'god-ui/HomeSoulCards.tsx': [0, 1, ASKED], 'god-ui/HomeSouls.tsx': [1, 1, ASKED], 'god-ui/OfferCard.tsx': [0, 1, ASKED], 'god-ui/god-panel-part.tsx': [0, 1, ASKED],
   'main.tsx': [1, 3, ASKED], 'time-panel-part.tsx': [1, 0], 'god-ui/BuildBar.tsx': [1, 0], 'god-ui/V2PairDialog.tsx': [1, 0], 'god-ui/GodButton.tsx': [1, 0], 'god-ui/god-early.ts': [1, 0], 'god-ui/home-portraits.ts': [1, 0],
-  'LiveWorld.tsx': [2, 9, `${ASKED}; its kits: ${PICTURE}`], 'WorldBroadcast.ts': [3, 0], 'WorldRtsCamera.ts': [0, 1, ASKED], 'camera/broadcast-page.ts': [3, 0], 'camera/heart-load.ts': [1, 0], 'camera/space-map/client.ts': [1, 0], 'place-names.ts': [1, 0],
+  'LiveWorld.tsx': [2, 6, `${ASKED}; its kits: ${PICTURE}`], 'WorldBroadcast.ts': [3, 0], 'WorldRtsCamera.ts': [0, 1, ASKED], 'camera/broadcast-page.ts': [3, 0], 'camera/heart-load.ts': [1, 0], 'camera/space-map/client.ts': [1, 0], 'place-names.ts': [1, 0],
   'WorldBodyModels.ts': [0, 2, PICTURE], 'build-sites-late.ts': [0, 1, PICTURE], 'creatures/looks.ts': [0, 1, PICTURE], 'gen-mesh/animals.mesh.ts': [0, 1, PICTURE], 'gen-mesh/gltf-assets.ts': [0, 1, PICTURE],
   'rendering/look/first-load.ts': [0, 1, PICTURE], 'rendering/look/sky/moons.ts': [0, 1, PICTURE], 'rendering/look/still-sun.ts': [1, 0], 'rendering/look/town-shade.ts': [1, 0], 'v2-engine/take-bodies.ts': [0, 1, PICTURE],
   'fx/given-off-late.ts': [1, 0], 'WorldEntityLayer.ts': [3, 1, WORLD], 'WorldMovedBodies.ts': [1, 0], 'moved-looks.ts': [1, 0],

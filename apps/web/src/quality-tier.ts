@@ -35,7 +35,7 @@ export const PHONE_BODIES: BodyDetailOptions = Object.freeze({ nearM: 25, farM: 
 export type DistanceDetailOptions = {
   /** Meshes whose bounding sphere projects smaller than this many CSS pixels (radius) are not drawn. */
   minRadiusPx: number;
-  /** Shadow casters stop casting beyond near + perMetre·radius metres (as WorldShadowDetail does for the Eden expansion). */
+  /** Shadow casters stop casting beyond near + perMetre·radius metres. */
   shadowNear: number; shadowPerMetre: number; shadowMaxRadius: number;
   /** Bodies (Souls, kin) further than this many metres stop casting shadows (Infinity: never). */
   standInDistance: number;

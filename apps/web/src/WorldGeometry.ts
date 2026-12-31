@@ -18,7 +18,6 @@ import { recordedTakeSchema, recordedTakeChunkSchema } from '@souls/protocol';
 import type { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import {StaticRootRegistry} from './rendering/StaticRootRegistry.ts';
 import {dequantizeBackdrop} from './WorldBackdropDequantize.ts';
-import {backdropCandidates} from './mars-fork.ts';
 export {BACKDROP_BLOBS} from './backdrop-prefetch.ts';
 import {BACKDROP_BLOBS,BACKDROP_DETAIL,takeBackdrop} from './backdrop-prefetch.ts';
 import {dropCoarse} from './WorldBackdropTiers.ts';
@@ -304,11 +303,10 @@ export class WorldGeometry {
 
   /** Plain campus walls hide only after the authored mesh loads; navigation remains authoritative. */
   async addBackdrop(backdrop:MarsBackdrop,loader:GLTFLoader,onProgress?:(url:string,event:ProgressEvent)=>void):Promise<boolean>{
-    try{const urls=backdropCandidates(backdrop.url,BACKDROP_BLOBS[backdrop.url]);let gltf;
+    try{const hashed=BACKDROP_BLOBS[backdrop.url];let gltf;
       // lane BLOBS: the smaller hashed copy on eden2; the legacy name is the fallback (local dev has no /blobs)
-      // MARSLAND-FORK: the Mars fork tries its corrected campus first (mars-fork.ts)
       let loaded=backdrop.url;
-      for(const url of urls.slice(0,-1)){try{const early=takeBackdrop(url);gltf=early?await loader.parseAsync(await early,url.slice(0,url.lastIndexOf('/')+1)):await loader.loadAsync(url,event=>onProgress?.(url,event));loaded=url;break;}catch{gltf=undefined;}}
+      if(hashed)try{const early=takeBackdrop(hashed);gltf=early?await loader.parseAsync(await early,hashed.slice(0,hashed.lastIndexOf('/')+1)):await loader.loadAsync(hashed,event=>onProgress?.(hashed,event));loaded=hashed;}catch{gltf=undefined;}
       gltf??=await loader.loadAsync(backdrop.url,event=>onProgress?.(backdrop.url,event));
       if(this.disposed){disposeTree(gltf.scene);return false;}const root=gltf.scene;this.placeBackdrop(root,backdrop,'mars-campus-backdrop');this.buildings.add(root);this.staticRoots.register(root,gltf.animations);for(const m of this.prisms)if(m.name.startsWith('scene:campus:'))m.visible=false;
       // W3: the base tier's coarse fittings and furniture are replaced by the exact ones after arrival (addBackdropDetail)

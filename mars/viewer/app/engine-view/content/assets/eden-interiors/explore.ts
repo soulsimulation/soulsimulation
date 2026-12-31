@@ -1,5 +1,4 @@
-// Camera views of this content, as plain data: a separate module so a viewer can list them without loading the builders
-// (P1 phones: the old Eden builders are their own lazy chunk, apps/web/src/old-eden.ts).
+// Camera views of the first Eden's places, as plain data.
 export const INTERIOR_EXPLORE:readonly {id:string;label:string;camera:[number,number,number];target:[number,number,number]}[]=Object.freeze([
  {id:'int-library',label:'Library reading room',camera:[78.4,2.5,-3.5],target:[71,.6,-9.5]},
  {id:'int-barn-workshop',label:'Barn workshop and crafts',camera:[83,2.6,54.5],target:[91.5,.6,48]},

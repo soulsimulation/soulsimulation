@@ -48,8 +48,8 @@ export function install(root, destination, expected) {
 }
 
 if (isMain(import.meta.url)) {
-  const [operation, root, destination, sourceSha, buildId, base, cdn, cdnOrigin, edenWorlds, arrivalUI, goatCounter, godUploadsCdn] = process.argv.slice(2);
-  const identity = { sourceSha, buildId, base, cdn, cdnOrigin, edenWorlds, arrivalUI, goatCounter, godUploadsCdn };
+  const [operation, root, destination, sourceSha, buildId, base, cdn, cdnOrigin, arrivalUI, goatCounter, godUploadsCdn] = process.argv.slice(2);
+  const identity = { sourceSha, buildId, base, cdn, cdnOrigin, arrivalUI, goatCounter, godUploadsCdn };
   if (operation === 'install') install(root, destination, identity);
   else if (operation === 'seal') seal(root, identity);
   else throw Error('Expected install or seal');

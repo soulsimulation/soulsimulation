@@ -67,7 +67,7 @@ export function tallGeometry() {
   }
   return geo(p, c);
 }
-/** Old Eden's short tuft (WorldGroundDetails.ts): eight leaning blades, one triangle each, darker at the base; metres. */
+/** Old Eden's short tuft: eight leaning blades, one triangle each, darker at the base; metres. */
 export function tuftGeometry() {
   const p: number[] = [], c: number[] = [], base = [0.55, 0.65, 0.46], tip = [1.0, 1.06, 0.8];
   for (let k = 0; k < 7; k++) {

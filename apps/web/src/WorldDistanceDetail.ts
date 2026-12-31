@@ -6,9 +6,8 @@ import type {DistanceDetailOptions} from './quality-tier.ts';
  * smaller than a pixel or two: cups on far tables, distant plants, fence posts across the lake. Each still costs a draw
  * call (and another in the shadow pass) on a GPU and CPU several times slower than a laptop's. Two render-time rules:
  *  - a mesh whose bounding sphere projects to less than `minRadiusPx` CSS pixels of radius is not drawn this frame;
- *  - a small shadow caster beyond `shadowNear + shadowPerMetre·radius` metres does not cast (as WorldShadowDetail does
- *    for the Eden expansion on every tier).
- * Like WorldShadowDetail it is render-time only: `apply` runs just before renderer.render and `restore` right after,
+ *  - a small shadow caster beyond `shadowNear + shadowPerMetre·radius` metres does not cast.
+ * It is render-time only: `apply` runs just before renderer.render and `restore` right after,
  * so scene state, picking, tests and the static batches' change checks never see a hidden mesh. Lines, points, sprites
  * and anything with frustum culling turned off (sky, horizon, overlays) are never touched. Skinned bodies (Souls, kin)
  * are never hidden; beyond `standInDistance` metres they stop casting shadows (release 0.6: a resident 100 m away is a

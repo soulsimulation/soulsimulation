@@ -1,7 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {DRIFTERS,drifterAt,burn,Balloons} from '../src/atmosphere/balloons.ts';
-import {Terrain} from '../../../mars/viewer/app/engine-view/content/assets/eden-regions/terrain.ts';
 test('balloons drift on closed loops that never jump when the 7200 s atmosphere clock wraps', () => {
   for (const d of DRIFTERS) {
     assert.equal(7200 % d.period, 0, 'period divides 7200');
@@ -11,11 +10,10 @@ test('balloons drift on closed loops that never jump when the 7200 s atmosphere 
     assert.ok(Math.hypot(p[0] - q[0], p[2] - q[2]) > 30, 'they actually move');
   }
 });
-test('balloons stay well clear of the terrain and the inhabited rectangle roofs', () => {
-  const t = new Terrain(() => 0);
+test('balloons stay well clear of the ground and the inhabited rectangle roofs', () => {
   for (const d of DRIFTERS) for (let s = 0; s < 7200; s += 20) {
     const [x, y, z] = drifterAt(d, s), basket = y - d.s * 1.15 - 1.8;
-    const ground = x > -100 && x < 105 && z > -65 && z < 85 ? 12 : t.height(x, z);
+    const ground = x > -100 && x < 105 && z > -65 && z < 85 ? 12 : 0;
     assert.ok(basket - ground > 20, `${x.toFixed(0)},${z.toFixed(0)} basket ${basket.toFixed(1)} over ground ${ground.toFixed(1)}`);
   }
 });

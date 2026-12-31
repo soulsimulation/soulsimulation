@@ -158,7 +158,7 @@ export function nightSource(x:number,base:number,z:number,kind:string,scale=1):N
 }
 /** Static sources in the installed Eden layout (world metres). */
 export const EDEN_NIGHT_SOURCES:readonly NightSource[]=Object.freeze([
- // Street lamps beside the residential routes (eden-street-details.ts).
+ // Street lamps beside the residential routes.
  ...[[32,3.25],[50,3.25],[63.75,9],[60.25,18],[40,25.75],[31,22.25],[63.75,28],[58,36.25],[49,39.75],[40,36.25],[31,39.75]].map(([x,z])=>lamp(x,z)),
  // Commons campfire (native fixture social-eden-fire).
  {x:24,z:-7,radius:5.5,intensity:1.6,color:FIRE,halo:16},

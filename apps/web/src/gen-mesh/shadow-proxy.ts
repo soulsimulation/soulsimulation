@@ -179,7 +179,7 @@ function hubFor(scene: THREE.Scene): Hub {
       const own = c ? c.casters : castersOf(p);
       if (!c) { p.visible = drawn(own); continue; }
       const on = !c.cut(renderer);
-      // re-asserted every shadow pass: a render-time pass (WorldShadowDetail, WorldDistanceDetail) restores castShadow after it
+      // re-asserted every shadow pass: a render-time pass (WorldDistanceDetail) restores castShadow after it
       for (const m of c.casters) m.castShadow = !on;
       c.on = on; p.visible = on && drawn(own);
     }
