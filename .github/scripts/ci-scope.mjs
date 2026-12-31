@@ -56,7 +56,7 @@ export const V2_LEGS = ['rust', 'sim', 'worldd', 'worldd-long', 'worldd-slow', '
  * Clippy and form rules in WASM it took over (#9490), and the hatch step runs tools/hatch; wasm: tools/facts reads the
  * pinned client's history (client/test/compat/pinned/source.mjs); client: the client's steps, and the page's own
  * stream reader and owner's box on a real world (apps/web/served). v2/docs is read by no leg (#7364: the pinned client carries its own
- * docs/site/mcp.md; the old copy in this repository that read this one is gone).
+ * page of the MCP tools; the old copy in this repository that read this one is gone).
  * The daily full run on main runs every leg. */
 const V2_EVERY = String.raw`v2/(?!(?:client|docs)/)|content/(?:kinds|moves|worlds)/`;
 const v2Paths = extra => new RegExp(`^(?:${V2_EVERY}${extra ? `|${extra}` : ''})`);
@@ -115,7 +115,7 @@ const legRuns = files => {
  * form rules in WASM. A full run has no list of files, so it skips nothing. */
 export const NOT_SIM = /^(?:v2\/crates\/(?:worldd|gatewayd|directoryd|supervisor|assets|machines|listen)\/|v2\/tools\/ops\/|v2\/client\/|v2\/docs\/|apps\/|mars\/|docs\/)/;
 /** What the pick-up job reads: the pin, the pick-up, K43's switch and the served addresses it uses, and the
- * compatibility tests against released clients (docs/design/soul-repository.md, section 6). */
+ * compatibility tests against released clients (docs/process/versioning.md, "Compatibility tests"). */
 /** The modules the world kit carries, from the kit's own list (tools/kit/pack.mjs SHARE): the kit's test, which
  * ops-tools runs, checks that each module one of them imports is carried too. A folder's modules are matched by name, so
  * one that is added or deleted counts. */

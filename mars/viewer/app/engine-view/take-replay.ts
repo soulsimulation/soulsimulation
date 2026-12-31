@@ -181,7 +181,7 @@ export type TakeReplayFile = {
   moments: Record<string, number>;
   take: Take;
   camera: CameraTrack;
-  /** Extra camera tracks of this take (CAMERA_DIRECT.md §8.2: directed ones), keyed by id; absent when none. */
+  /** Extra camera tracks of this take (directed ones), keyed by id; absent when none. */
   cameras?: TakeFileCameras;
 };
 /** A year-build ("Watch it being built") manifest entry: explicit `kind`, else the year-build rules version. */

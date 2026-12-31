@@ -15,14 +15,14 @@
 //!    reported ([`Torn`]), cut back and synced. One that does not check with any valid record after it, a valid
 //!    record out of the chain, or a damaged header with bytes after it, is corruption: refused by name
 //!    (`log-corrupt`, `log-header-bad`) and never trimmed (SQLite, TigerBeetle and Redis draw the same line;
-//!    `v2/docs/tranche/K-core.md`, facts 1, 3 and 4).
+//!    `v2/docs/durability.md`, "Checked facts").
 //! 5. **One writer per log, by an exclusive lock** on the file, and by its epoch: opening a log with a lower epoch
 //!    than its header's is `epoch-stale` (T11 rule 8); a higher epoch starts a new log (`epoch-other`).
 //! 6. **A failed sync is final.** After it nothing more is acknowledged from that file, the writer stops, and the
 //!    sync is never retried on it: Linux marks the pages clean after a failed sync and reports it once, so a retry
 //!    "succeeds" with the data gone (<https://wiki.postgresql.org/wiki/Fsync_Errors>).
 //! 7. **Sync rules:** `fdatasync` covers a file's changed size; a new file also needs its directory synced; on
-//!    macOS only `F_FULLFSYNC` reaches the disk, so disk numbers are measured on Linux (K-core.md, fact 8).
+//!    macOS only `F_FULLFSYNC` reaches the disk, so disk numbers are measured on Linux (the same page).
 //! 8. **A restart reads from its checkpoint** (K4b, #3136): the writer keeps the durable place ([`At`]: record,
 //!    byte, chain checksum), a checkpoint stores it, and [`Log::open_at`] reads the header and the bytes from there
 //!    on, so opening takes the same time however long the log is. What follows is judged as in rule 4; the bytes

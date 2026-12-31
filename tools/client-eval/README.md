@@ -50,7 +50,7 @@ node tools/client-eval/errands.mjs run --seat stand-in --out .local/client-eval/
 
 # the live baseline: a signed-in Claude config for the seat, a paid cap; Sonnet (or --seat haiku)
 node tools/client-eval/errands.mjs run --seat sonnet --max-usd 3 \
-  --out .local/client-eval/sonnet-baseline --write tools/client-eval/results/errands-v1-sonnet-baseline.json
+  --out .local/client-eval/sonnet-baseline --write tools/client-eval/results/errands-v1-sonnet-<date>.json
 
 # on the new engine (each item on its own run.sh world, Moss as a scripted Soul): add --engine v2
 node tools/client-eval/errands.mjs run --engine v2 --seat stand-in --out .local/client-eval/stand-in-v2

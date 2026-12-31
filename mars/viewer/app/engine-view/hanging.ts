@@ -1,7 +1,7 @@
 // #11134: a place that hangs goes to and fro with whoever is in it: a swing, a hammock, a porch swing. The part of the thing
 // that hangs is the one its entry gives the role `hang` and a pivot, the height it is hung at; its picture
 // (apps/web/src/gen-mesh/hanging.ts) and the body in it are turned by the one angle worked out here, in the same frame. A
-// listed stand-in (docs/architecture/camera-and-page.md): the world says who is in which place from when to when, not that
+// listed stand-in (docs/architecture/people.md#stand-ins): the world says who is in which place from when to when, not that
 // the place moves.
 //
 // The beat is that of a pendulum as long as the part hangs, by the world's clock, each place with a start of its own; when its

@@ -1,4 +1,4 @@
-// One body model (OWNER_DECISIONS 2026-09-28 "One body model"; docs/engineering/BODY_MODEL.md).
+// One body model (OWNER_DECISIONS 2026-09-28 "One body model"; docs/architecture/people.md#the-body).
 // The single source of truth for where a Mars person's hands can be; the renderer scales the rig's arm
 // bones to `armLength` from `shoulderHeight` once per template (W9) and a Playwright test pins measured rig reach to this model within 2 cm. Since
 // 2026-09-28 ("Body model = the measured rig") the model IS the measured rig: a 1.75 m person with the
@@ -9,7 +9,7 @@ import { dcos, dsin, type Vec3 } from '../core/math.ts';
 /** Shoulder-height band above the feet for a posture, and how far the shoulders may lean out horizontally. */
 export type Posture = { lo: number; hi: number; lean: number };
 
-// Measured rig (W9, e2e/poses.spec.ts "body model", POSES.md "Body model"; OWNER_DECISIONS 2026-09-28
+// Measured rig (W9; OWNER_DECISIONS 2026-09-28
 // "Body model = the measured rig"): the three Quaternius templates scaled to 1.75 m.
 const shoulderHeight = 1.34; // shoulder joints standing (the rigs' big heads: a real adult's are ≈ 1.42)
 const shrug = 0.05; // shoulder rise with a hand ≥ 0.5 m above it (clavicle, then the girdle)
@@ -18,7 +18,7 @@ const armLength = 0.62;
 /** Every posture's shoulder band tops out here: shoulders + shrug + heels (1.45 m) — so an arm straight up
  *  reaches 2.07 m ≥ overheadMax (the stated 2.06 cap binds, not the envelope). */
 const shoulderTop = shoulderHeight + shrug + heelRaise;
-/** Rig proportions the posture bands are derived from (POSES.md: measured once per rig, casual / punk). */
+/** Rig proportions the posture bands are derived from (measured once per rig, casual / punk). */
 const RIG = {
   hip: 0.89, // hip joints standing
   torso: 0.45, // hip joints → shoulder joints (1.34 − 0.89)
@@ -31,8 +31,8 @@ const RIG = {
 /**
  * Prone receiver (owner feedback §13, Gene 2026-09-29: "lies on their stomach at the edge of the upper floor … then
  * gets up without letting go"). Since W32 (2026-09-29) the prone model IS the measured rig lying at the edge (W29,
- * e2e/prone.spec.ts, POSES.md "Prone receiver"), the **woman template** — the smaller reach — so every template
- * reaches what the engine allows (punk / casual have slack: BODY_MODEL.md "Prone receiver"):
+ * e2e/prone.spec.ts, people.md "The body"), the **woman template** — the smaller reach — so every template
+ * reaches what the engine allows (punk / casual have slack: people.md "The body"):
  * - the receiver kneels at station S on the deck, `back` 0.35 m behind the lip (a standable point: the spatial body
  *   radius 0.28 m, read on the 0.1 m clearance raster — 0.30 m from an edge reads 0.25 m), and lies down along the
  *   heading `proneYaw` whose axis passes through the load's grip (≤ `turnMax` 45° off the edge normal), head over the lip;
@@ -157,7 +157,7 @@ export const BODY_MODEL = {
     /** painting a vertical face in front of them (a half squat: shoulders ≥ 0.82) */
     painting: { lo: shoulderHeight - 0.52, hi: shoulderTop, lean: 0.35 },
   } satisfies Record<string, Posture>,
-  /** Prone receiver + rise (owner feedback §13): see PRONE above and BODY_MODEL.md "Prone receiver". Not in `posture`
+  /** Prone receiver + rise (owner feedback §13): see PRONE above and people.md "The body". Not in `posture`
    *  (its bands do not top out at shoulders + shrug + heels: a lying / kneeling body cannot reach overhead). */
   prone: PRONE,
   /** Seated on a chair / bench: landmark heights drop this much (pelvis on a ~0.45 m seat). */
