@@ -225,15 +225,20 @@ pub(crate) fn bodies(dir: &Path) -> Vec<Id> {
 }
 
 /// A deck of storey 0 whose top is `y` mm up, with steps of 0.2 m down its +z side to the ground, as facts.
-fn deck(id: &str, [x, z]: [i64; 2], y: i64) -> Json {
+fn deck(id: &str, at: [i64; 2], y: i64) -> Json {
+    deck_with(id, at, y, 700)
+}
+
+/// [`deck`] with steps `tread` mm deep.
+fn deck_with(id: &str, [x, z]: [i64; 2], y: i64, tread: i64) -> Json {
     let mut floors = vec![format!(
         r#"{{"level":0,"y":{y},"polygon":[[-3000,-4000],[3000,-4000],[3000,4000],[-3000,4000]]}}"#
     )];
     for k in 1..y / 200 {
-        let (top, z0) = (y - 200 * k, 4_000 + 700 * (k - 1));
+        let (top, z0) = (y - 200 * k, 4_000 + tread * (k - 1));
         floors.push(format!(
             r#"{{"level":0,"y":{top},"polygon":[[-1500,{z0}],[1500,{z0}],[1500,{z1}],[-1500,{z1}]]}}"#,
-            z1 = z0 + 700
+            z1 = z0 + tread
         ));
     }
     json::parse(&format!(
@@ -1436,7 +1441,7 @@ fn says_off(end: &BTreeMap<u64, Value>, off: i64) -> bool {
 /// Where the ledge stands, mm: a deck 2.4 m up over open ground, with a wall 1.1 m high along its west edge.
 const LEDGE: [i64; 2] = [-26_000, -8_000];
 
-/// #11757: the test world with the ledge.
+/// #11757: the test world with the ledge, and the loft and the ledge with steps a medium body can come down.
 fn with_ledge() -> String {
     let mut f = json::parse(&facts(false)).unwrap();
     let Json::Obj(top) = &mut f else {
@@ -1445,11 +1450,14 @@ fn with_ledge() -> String {
     let Some((_, Json::Arr(things))) = top.iter_mut().find(|(k, _)| k == "things") else {
         panic!("things")
     };
+    // Both decks with steps 1 m deep: a medium body has no way down steps of 0.7 m.
+    things.retain(|t| t.get("id") != Some(&Json::Str("loft".to_owned())));
+    things.push(deck_with("loft", LOFT, LOFT_Y, 1_000));
     let wall = format!(
         r#""solids":[[-2950,0,50,4000,0,{LOFT_Y},{},0,0]]"#,
         LOFT_Y + 1_100
     );
-    let ledge = deck("ledge", LEDGE, LOFT_Y).to_json();
+    let ledge = deck_with("ledge", LEDGE, LOFT_Y, 1_000).to_json();
     let ledge = ledge.replacen(r#""solids":[]"#, &wall, 1);
     assert!(ledge.contains(&wall), "the ledge has its wall");
     things.push(json::parse(&ledge).unwrap());
@@ -1485,6 +1493,8 @@ fn i11757_a_point_too_close_to_a_wall_is_walked_to_on_its_own_storey() {
     let outside = ("ground", [x, 0, z]);
     let mut wrong = Vec::new();
     for class in ["standard", "medium"] {
+        // On the open ground, where the last walk of the class before ended.
+        r.wear(class);
         for (what, from, point, want, moved) in [
             ("outside the building", outside, outer, "ground", true),
             ("in a room, from outside", outside, wall, low, true),
@@ -1552,16 +1562,9 @@ fn i11757_a_point_too_close_to_a_wall_is_walked_to_on_its_own_storey() {
                 false,
             ),
         ] {
-            if class == "medium" {
-                // Upstairs and on the roof there is no way down for it, so nobody is changed into it there (#11969).
-                if [high, roof].contains(&from.0) {
-                    continue;
-                }
-                // Up on the deck as a standard body, and changed there, in the middle of the floor.
-                r.wear("standard");
-                let on = r.id(from.0);
-                r.souls[1].0.walk(on, from.1);
-                r.wear(class);
+            // Upstairs and on the roof a medium body has no way down, and nobody is changed into it there (#11969).
+            if class == "medium" && [high, roof].contains(&from.0) {
+                continue;
             }
             let (on, off, end, why) = r.walk_to_point(from, point);
             println!(
