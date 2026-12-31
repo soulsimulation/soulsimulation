@@ -75,6 +75,8 @@ ordinary edit.
 - **Large edits.** The agents' socket takes no frame over 4,096 bytes (`v2/crates/replica/src/intent_limits.txt`).
   A creator's edit over that (ground tiles, an import) goes by `POST /v2/creator-edit` with the creator's token, up
   to 8 MiB, and is answered on the creator's socket like any other (`v2/crates/gatewayd/src/bulk.rs`).
+- Before an import or a prepared batch, read what the world holds now. An old list of its things is neither its
+  inventory nor permission to overwrite what people have made since.
 - **Undo and redo.** `undo` takes back the newest edit, `redo` the newest undo; a new edit clears the redo. An edit
   sent with `--build <name> --step <name>` (or inside a `build start` session) is kept under that build, and
   `undo --build <name>` takes it back step by step. An undo is refused like any edit when a Soul is in the way. Both

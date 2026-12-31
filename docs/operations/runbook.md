@@ -255,6 +255,11 @@ receive a same-origin 308 to the canonical page. Old API requests (POST bodies a
 streams and WebSocket upgrades are routed inside the launcher to the canonical path and never redirected, so an old
 paired Soul or god folder can keep its stored address on this host name. Alias slugs stay reserved against new worlds.
 
+To rename a slug (`tools/world-launcher/reslug.mjs`), first stop the launcher and every world process it started,
+never touch a running registry, and run it as the service user that owns the registry, not as root: it writes files of
+mode 0600 that the launcher must read. Keep `worlds.before-reslug.json` privately, never run older code against the
+new registry, and check every setting keyed by slug.
+
 ## After a reboot
 
 Check `systemctl is-active caddy 'sim-worlds@*' souls-directory souls-origin souls-agents` and the timers;

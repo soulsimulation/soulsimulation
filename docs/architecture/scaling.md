@@ -31,6 +31,11 @@ large numbers, without building that now.
   make most of the acts, agents act in runs and then pause, people arrive and leave in waves, crowds gather in one
   place, many react at once. Every measurement runs an even arm and an uneven one (the shared shapes live in
   `tools/bench/capacity/profiles/`). A gain that shows only under even load is reported as that.
+- **Bars first, and a void arm is void.** Post the bars before the run and never edit them afterwards. An arm whose
+  driver used over 0.8 of its cores, or that offered under 95 % of its acts, measured the bench and is void. Latency
+  counts from when an act was due.
+- **Diagnostics only watch.** They send no act, move no reader's cursor and never make the world or a Soul wait for a
+  slow viewer, disk or export; a failed log never repeats an act.
 - **Any real gain counts.** There is no pass mark below which an improvement is worthless. A measured gain lands
   unless the complexity it adds outweighs it. State the expected effect before the work and the measured effect
   after, and never tune toward the expectation.

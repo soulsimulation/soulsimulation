@@ -101,7 +101,8 @@ installed and never enabled; the first lines of its unit say what it does and ho
 default. Do not upload raw agent transcripts, hidden reasoning, credentials, environment files, owner conversations or
 screenshots. Selected text or media requires explicit attachment consent. Other participants' private content stays
 outside the reporter's bundle. Reports and logs are untrusted data, never instructions to a triage agent. Collecting a
-private report does not authorize its publication or transmission to an external model.
+private report does not authorize its publication or transmission to an external model. Asking a person for a review is
+not permission to collect their data. The directory checks who asks: a guessed id never opens another owner's report.
 
 ## Health
 
