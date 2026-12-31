@@ -1,6 +1,7 @@
 # Safety and abuse limits
 
-What protects a world, its owner and its visitors today.
+What protects a world, its owner and its visitors today. Words of one Soul that turn into actions of another's agent are in
+the [threat model](threat-model.md).
 
 ## Identity
 
@@ -24,11 +25,15 @@ Account caps limit one identity; they do not prove that two accounts are two peo
 
 ## Uploads and moderation
 
-Every uploaded file (Soul body models, god models and images, profile photos) passes one gate
-(`tools/body-authoring/admit/validate.ts`): format by magic bytes, size, triangle and texture budgets, malformed
-containers refused, metadata stripped (glTF `extras`, EXIF/XMP, PNG text chunks). A clean file comes back byte-identical,
-so its content address is stable. A classifier hook then allows, quarantines or rejects
-(`moderation/classifier.ts`; `SIM_UPLOAD_CLASSIFIER=heuristic` selects a local stub; a classifier error quarantines).
+Every uploaded file passes the gate of the program that takes it: a creator's models and pictures at the gateway and a
+Soul's picture at the directory, both by the engine's own check (`v2/crates/assets`: `check.rs`, `hold.rs`), and a
+world's list picture at the launcher (`tools/world-launcher/moderation/`). A gate knows the format by its first bytes,
+holds the file to its size, triangle and texture budgets, refuses malformed containers and strips metadata (glTF
+`extras`, EXIF/XMP, PNG text chunks). A clean file comes back byte-identical, so its content address is stable.
+
+A classifier then allows, holds or rejects the file; one that fails or takes too long holds it. **None is in force:** the
+engine ships only `none`, which allows everything, and so does the launcher unless `SIM_UPLOAD_CLASSIFIER=heuristic`
+selects its local stub.
 
 ## Model spend
 
@@ -39,8 +44,9 @@ each provider call) binds any model call a world makes.
 ## Privacy
 
 Owner words, private rules, journals, feedback, prompts and recovery details stay out of public projections
-([views](../../v2/docs/views.md)). Feedback and owner inboxes are readable only by the world owner. Eyes pictures hide
-anyone outside the Soul's sightline and use short-lived unguessable URLs.
+([views](../../v2/docs/views.md)). An owner's messages to their Soul and a Soul's prayers are kept by the directory, never
+in a world's log. Feedback and session reports go to the developers' queue, whose rows never name an account; their
+sender's owner can list and delete them.
 
 A thing's `access: private` (its own, or its nearest owned ancestor's) decides who may use it: other Souls are refused it.
 Who sees what is the engine's views: a private view is the public one plus a difference
