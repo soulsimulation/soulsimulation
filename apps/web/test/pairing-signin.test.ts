@@ -48,8 +48,13 @@ test('V13c A2: the provider script is the one today\'s site loads, behind the sa
   assert.equal(providerScript({ ...CFG, authProvider: 'none' }, 'https://world.example.test'), null);
   assert.equal(providerScript({ ...CFG, clerkIssuer: undefined }, 'https://world.example.test'), null);
   assert.equal(providerScript({}, 'https://world.example.test'), null);
-  // On a satellite's own origin with a live key, the script comes from the satellite's `clerk.` host.
+  // A live key on the site's own origin: the key's host. On a satellite's own origin, the satellite's `clerk.` host.
   const live = `pk_live_${btoa('clerk.soul.example$')}`;
+  assert.deepEqual(providerScript({ ...CFG, clerkPublishableKey: live }, 'https://soul.example'), {
+    src: 'https://clerk.soul.example/npm/@clerk/clerk-js@6/dist/clerk.browser.js',
+    uiSrc: 'https://clerk.soul.example/npm/@clerk/ui@1/dist/ui.browser.js',
+    attributes: { 'data-clerk-publishable-key': live },
+  });
   const sat = { ...CFG, clerkPublishableKey: live, clerkSatellite: { domain: 'world.example.test', signInUrl: 'https://soul.example/sign-in' } };
   assert.deepEqual(providerScript(sat, 'https://world.example.test'), {
     src: 'https://clerk.world.example.test/npm/@clerk/clerk-js@6/dist/clerk.browser.js',
@@ -89,9 +94,10 @@ test('V13c A2: signed out, the provider\'s sign-in opens and returns to this pag
     openSignIn: (o) => void (opened = o),
     buildSignInUrl: () => assert.fail('not a satellite'),
   };
-  const { env } = page(provider);
+  const { env, navigated } = page(provider);
   assert.equal(await providerSession(CFG, env), null);
   assert.deepEqual(opened, { forceRedirectUrl: PAGE, signUpForceRedirectUrl: PAGE });
+  assert.deepEqual(navigated, [], 'it opens over the page, which stays');
   const bare = page(provider);
   assert.equal(await providerSession({}, bare.env), null);
   assert.deepEqual(bare.appended, []);
@@ -194,12 +200,15 @@ test('trial of 0.137: a silent look is signed in from an existing session, and o
   let opened = 0;
   const signedIn: Provider = { load: async () => {}, session: { id: 'sess', getToken: async () => 'tok' }, user: { id: 'u' },
     openSignIn: () => void opened++, buildSignInUrl: () => '' };
-  const s = await providerSession(CFG, page(signedIn).env, true);
+  const inside = page(signedIn);
+  const s = await providerSession(CFG, inside.env, true);
   assert.ok(s && 'bearer' in s);
   assert.equal(await s.bearer(), 'tok');
   const signedOut: Provider = { load: async () => {}, session: null, openSignIn: () => void opened++, buildSignInUrl: () => '' };
-  assert.equal(await providerSession(CFG, page(signedOut).env, true), null);
+  const outside = page(signedOut);
+  assert.equal(await providerSession(CFG, outside.env, true), null);
   assert.equal(opened, 0, 'nothing opened on the first look');
+  assert.deepEqual([inside.navigated, outside.navigated], [[], []], 'a silent look never navigates');
   assert.equal(await providerSession(CFG, page(signedOut).env), null);
   assert.equal(opened, 1, 'Sign in still opens the provider\'s sign-in');
 });

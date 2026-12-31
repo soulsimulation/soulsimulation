@@ -32,6 +32,17 @@ test('the session says hello, signs in with the exchanged token by message, and 
   assert.equal(s.state, 'open');
 });
 
+test('a refused sign-in opens nothing: the state says so and an edit is not sent', async () => {
+  const sent: Uint8Array[] = [];
+  const s = new CreatorSession({ send: (b) => void sent.push(b as Uint8Array) }, cbor, idOf(CREATOR.replace(/^creator-/, '')), 'tok-1', 100);
+  s.frame(encode(new Map([[1, 2]])));
+  s.frame(encode(new Map([[4, 'token.refused']])));
+  assert.equal(s.state, 'refused');
+  const answer = s.edit({ undo: 'undo' }).then(() => 'answered', (e: Error) => e.message);
+  assert.equal(sent.length, 2, 'the hello and the sign-in alone');
+  assert.equal(await answer, 'the creator is not signed in');
+});
+
 test('#9771: an undo\'s receipt says what it left as it is; any other says nothing', async () => {
   const { s } = signedIn();
   const frame = (sequence: number, more: [number, unknown][]) => encode(new Map<number, unknown>([[1, version(9)], [2, new Map<number, unknown>([[2, sequence], [3, 1], [5, []], ...more])]]));
