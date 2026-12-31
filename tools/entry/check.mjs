@@ -398,7 +398,7 @@ export function largerKinds(entry, loaded) {
   return out;
 }
 
-/** The world's `BODY_REACH` (v2/tools/import-eden/src/lib.rs), mm: only a thing no taller than this is itself the room its places lie in. */
+/** The world's `BODY_REACH` (v2/crates/import-eden/src/lib.rs), mm: only a thing no taller than this is itself the room its places lie in. */
 const BODY_REACH_MM = 2060;
 /** Each place for several bodies that has no room for a second (#12096): on a taller thing (a big wheel, a cable car) the room is the
  *  place's own `fits_mm`, and with none the world lets one in, whatever `most` says. */

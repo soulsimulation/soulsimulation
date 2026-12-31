@@ -9,4 +9,4 @@ description = "#8468: every standing place a world's facts give, and whether a b
 replica = { path = "../../crates/replica" }
 sim = { path = "../../crates/sim" }
 worldd = { path = "../../crates/worldd" }
-import-eden = { path = "../import-eden" }
+import-eden = { path = "../../crates/import-eden" }

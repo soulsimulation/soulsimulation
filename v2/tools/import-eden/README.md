@@ -13,14 +13,14 @@ win 1 and the named places of win 3. Two steps, both run by hand:
    resolving the core meshes it names from `worlds/core-assets/` as the server does (the Mars campus, `mars-two.json`;
    add `--map content/worlds/mars/map.json` so its things name their entries). The file is generated (about 12 MB) and never committed; the same template gives
    the same bytes.
-2. **Load** (Rust, `src/`), from `v2/`:
+2. **Load** (Rust, `v2/crates/import-eden`), from `v2/`:
    `cargo run -p import-eden --release -- ../.local/import-eden/eden-2026.facts.json [--catalog <catalog.json>]`.
    Everything goes in through `Tree::commit`, so T2's checks run on every change. It prints the count table beside the
    bake's, load time and memory, the ids of the waters, the canal and the west lake's shore and one window, and, given
    today's catalog as a JSON file, the difference list by id with a reason.
 
    Facts may instead give a world by its `nodes`, as a creator's client writes them to a file (`god export`), beside an
-   empty world's ground: what `v2/tools/dev/run.sh --copy <file>` seeds a throwaway copy from (`src/given.rs`).
+   empty world's ground: what `v2/tools/dev/run.sh --copy <file>` seeds a throwaway copy from (`v2/crates/import-eden/src/given.rs`).
 
 3. **Bake** (TypeScript, `bake/bake.ts`, V17 #2717), from the repository root after `pnpm install`:
    `node v2/tools/import-eden/bake/bake.ts [--write-records]`, or for a live world
@@ -54,7 +54,7 @@ win 1 and the named places of win 3. Two steps, both run by hand:
    world is never re-imported. Mars's and Eden's are `worlds/patches/mars-about-20261205/` and
    `worlds/patches/eden-2026-about-20261205/`.
 
-The mapping, the field numbers and what each node holds are in the module doc of `src/lib.rs`. In short: world →
+The mapping, the field numbers and what each node holds are in the module doc of `v2/crates/import-eden/src/lib.rs`. In short: world →
 open ground → things; a thing with rooms → a floor per level → rooms → the things in them and the windows; a doorway
 is a link from the room it opens from to the room, the floor (a balcony) or the open ground it leads to, and its door
 keeps the link's id; a stair is a link between two floors; each named place that is not a room is a node under the

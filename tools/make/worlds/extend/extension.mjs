@@ -19,7 +19,7 @@ import { createHash } from 'node:crypto';
 import { deflateRawSync, inflateRawSync } from 'node:zlib';
 
 export const FORMAT = 'souls-extension/1';
-/** The importer's fields (`v2/tools/import-eden/src/lib.rs`), and a thing's words: aliases and what it is. */
+/** The importer's fields (`v2/crates/import-eden/src/lib.rs`), and a thing's words: aliases and what it is. */
 export const F = { ORIGIN: 1, DEF: 2, NAME: 4, OUTLINE: 11, SOLIDS: 12, SLOTS: 13, LINE: 16, LINE_WIDTH: 17, WATER: 18, PARAMS: 19, PLACE_OF: 20, SCALE: 23, TILE_SIZE: 24, TILES: 25, BORROWS: 27, COURSE: 80, ALIASES: 101, LOOKS: 102, PALETTE: 103, WHAT: 106, CALLS: 114, TINT: 145 };
 /** The class of a cell beyond the world's extent (packages/ground `MEDIUM.outside`). */
 export const OUTSIDE = 4;

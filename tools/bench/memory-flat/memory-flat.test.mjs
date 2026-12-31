@@ -71,7 +71,7 @@ test('an open object past the packer\'s own limit is refused, however current it
   const world = (open) => every(30, () => 1).map((s) => ({ ...s, pid: 1, ...worldSize({ memory: { in_use_bytes: 9e8 }, archive: { state: 'current', open_bytes: open(s.m) * 1048576 } }) }));
   assert.deepEqual(archiveFaults(world((m) => (m * 4) % 64)), []);
   assert.deepEqual(archiveFaults(world((m) => m * 4)), ['its open object held 119.0 MB at minute 29.75, over its 64, and first at minute 16.25']);
-  const target = readFileSync(new URL('../../../v2/tools/archive/src/lib.rs', import.meta.url), 'utf8').match(/pub const TARGET: usize = (\d+) << 20;/);
+  const target = readFileSync(new URL('../../../v2/crates/archive/src/lib.rs', import.meta.url), 'utf8').match(/pub const TARGET: usize = (\d+) << 20;/);
   assert.equal(Number(target?.[1]), OPEN_MOST_MB, 'the limit is the packer\'s target');
 });
 

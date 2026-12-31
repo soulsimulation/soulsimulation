@@ -13,5 +13,5 @@ i_triangle.workspace = true
 skills = { path = "../skills" }
 
 [dev-dependencies]
-import-eden = { path = "../../tools/import-eden" }
-testworld = { path = "../../tools/testworld" }
+import-eden = { path = "../import-eden" }
+testworld = { path = "../testworld" }

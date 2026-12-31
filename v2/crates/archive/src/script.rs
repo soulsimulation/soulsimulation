@@ -3,7 +3,7 @@
 //! hour). Some acts are speech: a field set to a text reference, with the words kept apart in a text store (T8).
 //! I10's driver (#2693) is not merged; this is the busiest scripted load there is.
 
-#[path = "../../bench/src/world.rs"]
+#[path = "../../../tools/bench/src/world.rs"]
 #[allow(clippy::new_without_default)]
 pub mod world;
 
