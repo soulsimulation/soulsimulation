@@ -221,7 +221,7 @@ built here since K36b, #6094: the `soul` release that
 their two unit files (`souls-directory.service`, `souls-origin.service`, as `units.tar`; the unit files a release does
 not lay are in it too, and the move ends with `warn: release.units-differ` naming those that differ here), with the tools that move
 them (`deploy`, `gateway-upgrade`), `publish-template` and the placement scripts (`ops/`, [New world](#new-world)), and the
-front door's files (`proxy.tar`: `frontdoor-install.sh` and what it reads from `v2/tools/ops/proxy`, #6558).
+front door's files (`proxy.tar`: `frontdoor-install.sh` and the files of `v2/tools/ops/proxy` it reads, #6558).
 `manifest.json` names each artifact by its hash: the SHA-256 multihash (`1220` and 64 hex), as O1 names a build,
 and each served file by name, version, hash and length (`served`). The bundle is the run's artifact.
 The launcher (`supervisor`) and three of the unit files a release does not lay (`worldd@`, `souls-gateway@`,
