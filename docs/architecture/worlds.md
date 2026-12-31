@@ -105,8 +105,8 @@ switch independent. A previously saved master mute migrates to both switches off
 
 `launcher.mjs` serves the page (`apps/web`) and the home page at the root of `https://soul.game`, and binds each
 world's page to the new engine (`cutover.mjs`; `v2-switch.mjs` writes the binding). The front door
-(`v2/tools/ops/proxy/soul-game.caddy`) sends a world's agents, pairing and stream to the engine and everything else
-under `/w/<slug>/` to the launcher.
+(`v2/tools/ops/proxy/soul-game-moved.caddy`; a local world's is `soul-game.caddy`) sends a world's agents, pairing and
+stream to the engine and everything else under `/w/<slug>/` to the launcher.
 
 - **Homepage and list.** `GET <base>/` serves the web app's world list; `<base>/__sim/worlds.json` lists worlds and
   `<base>/__sim/templates.json` the templates. `crawl.mjs` serves `/robots.txt` and `/sitemap.xml`.
