@@ -9,7 +9,7 @@ header; which public paths go where is [`front-paths.json`](front-paths.json), a
 
 | File | Installed as | What it is |
 |---|---|---|
-| `soul-game-moved.caddy` | `/etc/caddy/sites/soul-game.caddy` | **production's `soul.game`**: no world named; its lines come from the routes table at install; files only from the live release, `/mars-assets` left to the blobs folder and the launcher ([operations](../../../../docs/operations.md#the-mars-web-files-mars-assets)) |
+| `soul-game-moved.caddy` | `/etc/caddy/sites/soul-game.caddy` | **production's `soul.game`**: no world named; its lines come from the routes table at install; files only from the live release, `/mars-assets` left to the blobs folder and the launcher ([cdn](../../../../docs/operations/cdn.md#the-mars-web-files-mars-assets)) |
 | `frontdoor-install.sh` | not installed | **the one command**: checks, renders, installs, checks through the front door, puts the file before back on a failure; `undo`; `render <out>` |
 | `moved-install.sh` | not installed | its steps (`lines`, `render`, `install`, `undo`), run by `frontdoor-install.sh` |
 | `front-paths.json`, `front-paths.test.mjs` | not installed | what goes where, and the test that holds both files, the launcher's `AGENT_PATH` and the origin's routes to it |
@@ -91,7 +91,7 @@ While what answers a path cannot (today's launcher stopped or restarting), the i
 release's `tools/world-launcher/deploy/caddy/poster.html` as 503 with `Retry-After`, and anything else its status with
 JSON naming `retry` (#6848). The install refuses, with nothing changed, when that page is missing.
 
-## World gateway/bootstrap metadata (O19b)
+## The routes table: each world's gateway and streams
 
 The origin reads `SOULS_WORLD_ROUTES`, default `/var/lib/souls/routes/worlds.json`. This is trusted writable
 placement metadata, owned and writable only by the placement/operator account. Published mode0644 permits both
@@ -108,16 +108,12 @@ addresses. Production's front door sends a world's agent paths straight to the g
 through the agents' relay (`v2/tools/origin/agents.mjs`, #4152), which forwards the original bearer and browser Origin,
 never an identity header, and refuses a foreign Origin and public-address test bearers.
 
-`/preview/w/eden/` loads the built viewer and fetches its own `v1/bootstrap`, with no manual query. Its creator panel
-is `/preview/w/eden/src/panel/`. Canonical paths have the same shape without `/preview`. The built pairing card is
-`/pair?code=…`, and its module comes from the built assets; pairing API calls stay with the directory. Account and
-world-management pages remain under `/src/account/` and `/src/worlds/`.
+`canonical` defaults to **false**. The origin answers a world's bootstrap and relay under `/preview/w/<slug>/` for any
+mapped world, and under `/w/<slug>/` only with `canonical: true`; production's front door has no rule for `/preview/`. The
+slug generator additionally requires that the directory lists that world. Do not add canonical slug files by hand.
 
-`canonical` defaults to **false**. Preview bootstrap/relay is available for mapped worlds; canonical bootstrap/relay
-also requires `canonical: true`. The slug generator additionally requires that the directory lists that world.
-Thus installing preview routes must not activate Eden's canonical page. Do not add canonical slug files by hand.
-
-Placement (W3b) and cutover (O19c) must both import `updateWorldRoute` from `route-config.mjs` and use this operation:
+Whatever writes the table (placement, archive and restore, the host agent) must import `updateWorldRoute` from
+`route-config.mjs` and use this operation:
 
 ```js
 await updateWorldRoute(file, world, { gateway, stream, history, canonical });
@@ -130,12 +126,5 @@ owner's words) is taken over only from a writer that surely died: the machine st
 Any other lock refuses by name after five seconds; never delete another live writer's lock
 ([the routes table](../../../docs/runbook/alerts.md#the-routes-table)). With a `.before` and no table, nothing is begun
 anew (`world-routes-missing`). The origin never writes; it and the launcher go on with the last table they read while the
-file cannot be read, and a bad row costs its own world only. A newly public world's placement publishes `canonical: true`; Eden's preview publishes
-`false`. A failed metadata validation leaves the prior file intact.
-
-**Cutover handoff to O19c:** update only Eden's activation using this writer, then synchronously run the same
-`routes.mjs` service to refresh canonical membership before confirming the switch. Its timer reads the same file,
-so it must preserve the chosen activation. Undo patches Eden back to its prior activation and synchronously refreshes
-the slug map, preserving worlds created meanwhile. Save the prior Eden entry/activation, not a whole-map snapshot
-that could erase post-switch worlds. Remove preview exposure only after the release owner completes its required
-walks. O19b does not perform or modify the cutover.
+file cannot be read, and a bad row costs its own world only. A newly public world's placement publishes `canonical: true`.
+A failed metadata validation leaves the prior file intact.

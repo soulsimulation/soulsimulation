@@ -17,22 +17,14 @@ From the Clerk dashboard you need three public values and no secret key:
 
 Add the site's origin to the instance's allowed origins in the dashboard. Put the three lines in an env file on the
 production host, root:simworlds 0640 (the stages read `/etc/sim-worlds/production-auth.env`, named by `--auth-env` in
-each stage's settings file). Never commit it or print it in logs.
+each stage's settings file). Never commit it or print it in logs. The new engine's directory and origin take the same
+public values in their own settings ([install](../../v2/docs/runbook/install.md#after-the-install-the-owners-steps)).
 
 ## How the stages use it
 
 The world launcher takes the file with `--auth-env <file>` (or `SIM_AUTH_ENV_FILE`) and `--public-origin <origin>`,
-which must be one of the authorized parties. The launcher itself reads only the publishable key and issuer. Each world
-process loads the file by path (`node --env-file`) and runs with:
-
-```dotenv
-AUTH_PROVIDER=clerk
-ACCOUNT_AUTH_REQUIRED=1
-DEV_AUTH=0
-ACCOUNT_REGISTRY_PATH=<data>/accounts.sqlite       # forks: <data>/forks/accounts.sqlite
-INVITE_REQUIRED=0
-PUBLIC_URL=<public origin>
-```
+which must be one of the authorized parties. The launcher itself reads only the publishable key and issuer. The check of a
+person's session runs in a child process that loads the file by path (`node --env-file`).
 
 Without `--auth-env` the launcher uses dev auth. With Clerk, `POST /__sim/worlds` needs the creator's session token,
 dev tokens are refused, and the new world is owned by that account from birth.
@@ -41,7 +33,6 @@ dev tokens are refused, and the new world is owned by that account from birth.
 
 The launcher's session check (`verify-session.mjs`, with `clerk-session.mjs`) refuses Clerk mode unless:
 
-- `ACCOUNT_AUTH_REQUIRED=1`;
 - `CLERK_ISSUER_URL` is an `https` origin and the publishable key is `pk_live_` and encodes that same host;
 - `ACCOUNT_REGISTRY_PATH` is absolute;
 - `CLERK_AUTHORIZED_PARTIES` is non-empty, holds only bare origins (`http` only for localhost), and includes the
@@ -55,20 +46,21 @@ rights; there is no email-based admin role and no merging of accounts across pro
 The launcher checks a creator's session in a child process per check (`creator-auth.mjs`), with the auth env file by
 path and the token on stdin. That child is `verify-session.mjs`, which runs the checks above and the registry binding
 with the launcher's own code (`clerk-session.mjs`). A JWKS it cannot
-fetch or read refuses every token. The old server's check and its switch file were removed in #6380.
-
-`AUTH_PROVIDER` also accepts `none` (no provider tokens) and `privy` (the earlier provider, kept for compatibility);
-the stages always run `clerk`.
+fetch or read refuses every token.
 
 ## The account registry
 
-The registry maps each exact `(issuer, subject)` pair to a random `acct_<uuid>` id. All worlds of a stage open the
-same SQLite file; `BEGIN IMMEDIATE`, a unique binding and WAL with `synchronous=FULL` serialise writes. A sign-in for an
-existing account is a plain read and takes no write lock, so one world's new account never stalls another. Provider ids
-never become world owner ids. Memberships, delegated Soul grants and ownership history stay in each world's own
-database.
+There are two, each a SQLite file that maps an exact `(issuer, subject)` pair to a random `acct_<uuid>` id. Provider ids
+never become world owner ids.
 
-Back the registry up with SQLite's online backup API (the nightly backup does), never by copying only the live main
+- **The directory's** (`/var/lib/souls/directory/accounts.sqlite`, `v2/crates/directoryd/src/accounts/store.rs`) holds
+  the accounts that own the new engine's worlds and Souls. One program owns it and holds its lock; worlds see only an
+  account's random principal id. Its backup and restore: [restore the stores](../../v2/docs/runbook/restore-stores.md).
+- **The launcher's** (`<data>/accounts.sqlite`) is the one its own session check binds to. `BEGIN IMMEDIATE`, a unique
+  binding and WAL with `synchronous=FULL` serialise writes. A sign-in for an existing account is a plain read and takes no
+  write lock.
+
+Back a registry up with SQLite's online backup API (both backups do), never by copying only the live main
 file. Keep it through every release and rollback: losing or replacing it orphans every account's worlds and Souls.
 
 ## In the browser

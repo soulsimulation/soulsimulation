@@ -2,9 +2,8 @@
 
 0.133 ST2. The new engine keeps each world's history, checkpoints, log parts, stream recovery and record, and the
 directory's names, claims and alarms, in one bucket; its sealed store backups go to a second setting of the same form.
-ST1 measured Cloudflare R2 from the production host clean (no call over 5 s in 495) where today's provider stalled
-(writes of 29 s, deletes of 50 s, one 77 s timeout). This page moves both settings to R2, one world at a time, and
-back. It waits on Gene's yes; nothing here runs until then.
+This page moves both settings to another bucket, one world at a time, and back. A move needs the owner's yes. Which
+bucket is in use stands only in `/etc/souls/secrets.env` on the host, never in the repository.
 
 ## Where the store is set: one value, one place
 
@@ -33,12 +32,10 @@ Every store client is built by one function over these settings (`S3::from_vars`
 `directory.env`; `store-switch.sh` refuses while one is there. The page's stream (`/s/*`) is served by the origin on
 soul.game itself, so its host is not a store setting and does not change. No eden.art host is added.
 
-**The new bucket: `soul-game-worlds`** on the soul.game Cloudflare account, with an R2 API token scoped to that bucket
-alone (object read and write). Creating it and the token is the release owner's step after Gene's yes.
+## Before: the release owner's steps (after the owner's yes)
 
-## Before: the release owner's steps (after Gene's yes)
-
-1. Create the R2 bucket `soul-game-worlds` and a token for it alone (object read and write).
+1. Create the new bucket and a token for it alone (object read and write). Cloudflare R2, on the soul.game account, is
+   the provider this was written for; its bucket is `soul-game-worlds`.
 2. On the production host, write `/etc/souls/store-new.env` (root, mode 600) with three lines: `STORE_BASE=` the
    bucket's `s3:https://<account>.r2.cloudflarestorage.com/soul-game-worlds` (no prefix: each setting keeps its own),
    `AWS_ACCESS_KEY_ID=` and `AWS_SECRET_ACCESS_KEY=` the token's. Never put the key on a command line. From the
@@ -46,11 +43,10 @@ alone (object read and write). Creating it and the token is the release owner's 
    `bash v2/tools/ops/store-new-env.sh apply` writes it on the host over ssh's stdin, from the main checkout's
    `.local/project/team/secrets/r2-soul-game.env` (`R2_ENDPOINT`, `WORLDS_ACCESS_KEY_ID`, `WORLDS_SECRET_ACCESS_KEY`);
    `undo` removes it.
-3. Build the copy tool from the release's commit, `cargo build --release --locked -p ops --bin store-copy` in `v2/`,
-   and put it at `/var/lib/souls/oneoff/store-copy` (root, 755), its SHA-256 noted in the release record.
-4. Run the install from this release (`install.sh apply`; since #9982 with `--machine-has-worlds`). Production has no `souls-alarms` unit yet: this step
-   installs the alarm daemon for the first time (enables and starts it), with its drop-in reading secrets.env. The plan
-   refuses until it does.
+3. Put the release's own copy tool, `/var/lib/souls/releases/<commit>/bin/store-copy`, at
+   `/var/lib/souls/oneoff/store-copy` (root, 755), its SHA-256 noted in the release record. Without one, build it from
+   the release's commit: `cargo build --release --locked -p ops --bin store-copy` in `v2/`.
+4. Check that `souls-alarms` runs: `plan` refuses until the install has laid it ([install](install.md)).
 
 ## Commands
 
@@ -83,7 +79,7 @@ copy and start. A world's history keeps going: the new bucket holds its marks, a
 address rather than fencing on it.
 
 **The old bucket is never written or deleted by the move**: the old system's backups stay where they are. Remove the
-new engine's objects there only after Gene's yes, once the new bucket has run a release.
+new engine's objects there only after the owner's yes, once the new bucket has run a release.
 
 ## Keys left behind, and each world's stream chain
 

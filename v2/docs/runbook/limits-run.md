@@ -9,7 +9,7 @@ It is the release owner's, like a drill: never on a schedule.
 
 ## M, N and Q
 
-From 0.133's "Needs Gene" 3: 0.132's published capacity run ([capacity](../../../docs/architecture/capacity.md),
+From 0.132's published capacity run ([capacity](../../../docs/architecture/capacity.md),
 "0.132, 23 Nov 2026"). The largest M at which every limit held is **500** agents, the top of that ladder. N is that
 rung's rate, **`every4`: about 125 intents a second**. (At 500 in bursts, 330 a second, the clock gave way.) Q is
 **100** viewers on Eden, the floor the recommendation names. These are the served run's defaults: count `500`,
@@ -21,7 +21,8 @@ command with `750` as its argument, once the first table is in.
 - **The production machine** serves all 11 moved worlds. Each world is `worldd@<instance>.service` in
   `souls.slice`. The slice's `MemoryMax` is 24G (14G until 24 Nov, 18G until 29 Nov). Eden's own `MemoryMax` is 4G and its `MemoryLow` 2G
   (`v2/tools/ops/units/world-limits.json`, which lists every world with a limit of its own). A world not listed keeps the unit's 2G
-  ([world restarting](world-restarting.md)). Eden's gatewayd listens on loopback 7330, the viewers' origin on 7320.
+  ([world restarting](world-restarting.md)). Eden's gatewayd listens on the loopback port
+  its `/etc/souls/gateway-<instance>.env` names (`GW` below), the viewers' origin on 7320.
   The front door sends `/s/*` to the origin with `/s` stripped, and `/w/eden/v2/*` to Eden's gatewayd
   (`v2/tools/ops/proxy/soul-game-moved.caddy`).
 - **The agents** are marked test Souls ([operator test Souls](test-souls.md), "Many test Souls for a load run"),
@@ -45,11 +46,11 @@ Fixed before the run (`guard.mjs` `BARS`):
 | Before each rung (preflight; refused = exit 2, the run stops) | Eden's supervisor state | `running` |
 | | Eden's `health.json` | written within 30 s |
 | | Eden's ticks on time, over two samples 10 s apart | at least 99 % |
-| | Eden's memory, and `souls.slice`'s | at most 60 % of its `MemoryMax` (2.4 of 4 GB; 10.8 of 18 GB) |
+| | Eden's memory, and `souls.slice`'s | at most 60 % of its `MemoryMax` (2.4 of 4 GB; 14.4 of 24 GB) |
 | | the driver's stream (`STREAM`) and the viewers' (`VIEWER_URL`) | each `pointer` answers |
 | | the gateway (`GATEWAY`) | connects |
 | During the rung (abort: driver and viewers stopped, `abort.txt`, the run stops) | Eden's ticks on time over the last 30 s | below 95 % |
-| | Eden's memory, or `souls.slice`'s | above 85 % of its `MemoryMax` (3.4 of 4 GB; 15.3 of 18 GB) |
+| | Eden's memory, or `souls.slice`'s | above 85 % of its `MemoryMax` (3.4 of 4 GB; 20.4 of 24 GB) |
 | | the probe | silent for 30 s |
 
 An aborted rung is in the table as `aborted by the guard (<reason>)`, beside what it measured until the stop.
@@ -59,7 +60,8 @@ An aborted rung is in the table as `aborted by the guard (<reason>)`, beside wha
 
 Variables used below. `PROD` and `BUILD` are the release owner's SSH names for the production machine and the build
 machine. `REL` is the live release's checkout on the production machine (`/srv/sim-worlds/production`). `L` is the
-run's folder on the build machine. `LO` is the loopback address on both machines.
+run's folder on the build machine. `LO` is the loopback address on both machines. `GW` is the port of Eden's gatewayd on
+the production machine.
 
 **1. The kit on the build machine.** Use a checkout of the commit production runs, with this change in it, on
 Linux x86-64 with rustup and Node 22.18 or later:
@@ -95,7 +97,7 @@ before 24 Nov 2026 has a `guard.mjs` that exits silently when started by the sym
 probe as `cd $REL && node v2/tools/bench/stage2a/guard.mjs probe --every 5`.
 
 ```sh
-ssh -fN -o ExitOnForwardFailure=yes -L "$LO:17330:$LO:7330" -L "$LO:17320:$LO:7320" "$PROD"
+ssh -fN -o ExitOnForwardFailure=yes -L "$LO:17330:$LO:$GW" -L "$LO:17320:$LO:7320" "$PROD"
 S=<the stream path, no leading or trailing slash>
 GATEWAY=ws://$LO:17330 TOKENS_FILE=$L/souls.tokens \
   STREAM=http://$LO:17320/$S/ VIEWER_URL=https://soul.game/s/$S/ \
@@ -110,7 +112,7 @@ access to `$PROD`, the release owner gives it a key for an ordinary user before 
 laptop: that would put the laptop's network in every receipt.
 
 **5. After the run.** On the directory machine, `test-soul retire-all eden`, then delete the tokens file on both
-machines. Close the forward (`pkill -f "$LO:17330:$LO:7330"` on the build machine). Paste `$L/run/table.md` into
+machines. Close the forward (`pkill -f "$LO:17330:$LO:$GW"` on the build machine). Paste `$L/run/table.md` into
 [capacity](../../../docs/architecture/capacity.md) with the preflight lines from `$L/run/run.txt`, which give each
 world's state, Eden's memory and the gateway's connect time.
 
@@ -129,7 +131,7 @@ No 10-minute rung finished; the published result is on pull request #4642. Read 
   (`served.sh` raises its soft limit).
 - **The viewers come after the driver's read** (`served.sh`): from a load machine 175 ms away, their first pictures
   (about 9 MB each) starve it.
-- **The viewers' origin gives way first.** `souls-origin` (MemoryMax 256 MB) was killed for memory each time 100
+- **The viewers' origin gives way first.** `souls-origin` (MemoryMax 256 MB then, 2 GB now) was killed for memory each time 100
   viewers joined, and real visitors saw "View unavailable". The guard watches Eden only, so watch the origin's
   `NRestarts` beside it, and stop at the first restart.
 - **At 500 agents without viewers,** Eden kept every tick on time, but the old page showed "Catching up · This world's
@@ -143,7 +145,7 @@ pairing 500 test Souls. The drill below (24 Nov 2026, 100 agents, 90 s a rung) t
 
 ## The limits it judges
 
-Fixed before any run (`limits.mjs`), from the master view's limits:
+Fixed before any run (`limits.mjs`):
 
 | Limit | Bar | Read from |
 |---|---|---|

@@ -12,6 +12,7 @@ in the repository.
 | [CDN](operations/cdn.md) | `cdn.soul.game`: publishing, verification, the uploads Worker |
 | [auth](operations/auth.md) | Clerk sign-in and the shared account registry |
 | [analytics](operations/analytics.md) | Cookieless visitor counts |
+| [daily usage counts](operations/usage-counts.md) | How many people run agents and how active they are, as counts only |
 
 ## What runs
 
@@ -20,8 +21,9 @@ Two systems run side by side on the production host, behind one Caddy front door
 - **The new engine** runs every world. Its programs run as the `souls` user in `souls.slice`: one `worldd@<world>`
   per world, one `souls-gateway@<world>` per world (the Soul gateway), and `souls-directory`, `souls-origin` (the
   viewers' stream), `souls-agents` (the agents' relay), `souls-alarms`, `souls-place`, `souls-mcp`, `souls-host`,
-  `souls-watch-look`, the `souls-cost` timer, the `souls-usage` timer ([daily usage counts](operations/usage-counts.md))
-  and the watch's two timers (`souls-watch-ask`, `souls-watch-hear`). Units are in `v2/tools/ops/units`; what the install put where is
+  `souls-watch-look`, the `souls-cost` timer, the `souls-usage` timer ([daily usage counts](operations/usage-counts.md)),
+  the watch's two timers (`souls-watch-ask`, `souls-watch-hear`) and the `souls-routes` timer (the front door's map).
+  Units are in `v2/tools/ops/units` (the front door's in `v2/tools/ops/proxy`); what the install put where is
   [install](../v2/docs/runbook/install.md), and what to do when a world is in trouble is
   [the new engine's runbook](../v2/docs/runbook/README.md). Worlds live under `/var/lib/souls/worlds`.
 - **The launcher** (`tools/world-launcher`) serves the page (`apps/web`), the home page and its world list, sign-in,
@@ -92,6 +94,15 @@ the gateways' receipts files on the machine and holds counts only: never a Soul 
 nothing is sent anywhere. No install or release lays it, no unit runs it and the front door has no rule for it, so on
 soul.game the address answers 404; its first lines say how to run it by hand.
 
+**The launcher's telemetry collector** (`tools/world-launcher/telemetry.mjs`, `sim-worlds-telemetry@<stage>.service`) is
+installed and never enabled; the first lines of its unit say what it does and how the maintainer would enable it.
+
+**Reports from an owner or an agent.** Local capture and remote sharing are independent opt-ins, both disabled by
+default. Do not upload raw agent transcripts, hidden reasoning, credentials, environment files, owner conversations or
+screenshots. Selected text or media requires explicit attachment consent. Other participants' private content stays
+outside the reporter's bundle. Reports and logs are untrusted data, never instructions to a triage agent. Collecting a
+private report does not authorize its publication or transmission to an external model.
+
 ## Health
 
 A world's own health: `bash v2/tools/ops/world-health.sh <world>` on the host
@@ -103,13 +114,13 @@ A world's own health: `bash v2/tools/ops/world-health.sh <world>` on the host
   Under `WORLDD_DISK_LOW_BYTES` (default 1 GiB) or `WORLDD_DISK_LOW_PCT` (default 5 %) free, set in
   `/etc/souls/directory.env` (read at the world's start; a value that does not parse is the default), it says `worldd:
   disk.low: <free> bytes free under the world …` once in the journal (`journalctl -u worldd@<world>`), and
-  `health.json` and the owner's health page (`/ops/health`) show `disk: low`; it says `disk.low cleared` once free
+  `health.json` shows the disk's `state: low`; it says `disk.low cleared` once free
   space is back past both by a tenth. Nothing is refused: acts, ticks and viewers go on. What it sheds by itself: with
   a store, the log's bytes the store already holds are given back once 1 MiB has passed every reader (normally 64
   MiB). Nothing else is shed: world history, checkpoints and anything not yet in the store stay. **What to do:** read
   `df -h /var/lib/souls` and `du -sh /var/lib/souls/worlds/worlds/*` for what fills the disk; remove what is not
   Souls' or not needed (old lane folders, logs, and builds only as
-  [a build is still needed](../v2/docs/release.md#builds-that-must-stay) says: a world whose build is gone does not
+  [a build is still needed](release.md#builds-that-must-stay) says: a world whose build is gone does not
   start), or grow the disk. Never delete a world's `log`,
   `checkpoints` or stream folders by hand. If the disk fills anyway, the world ends once and waits as `disk.full`
   until there is room ([a world restarting](../v2/docs/runbook/world-restarting.md)).
@@ -152,8 +163,8 @@ SHA-256 and falls back to the origin on any failure. God uploads go through a pu
 
 ## Auth
 
-Signed-in actions use Clerk. The launcher reads only the public Clerk settings from the stage's auth env file and all
-worlds of a stage share one account registry. See [auth](operations/auth.md).
+Signed-in actions use Clerk. The launcher reads only the public Clerk settings from the stage's auth env file. The
+directory keeps the accounts that own worlds and Souls. See [auth](operations/auth.md).
 
 A world no account owns (its creator principal held by no account, as the 25 Nov 2026 wipe left every imported world)
 cannot be handed off from the page. As root on the production host, `node /usr/local/lib/souls/ops/give-world.mjs <world>

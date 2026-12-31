@@ -5,7 +5,7 @@ site switches and the launcher stage's backups. Every world runs on the new engi
 deploys and restores are in [the new engine's runbook](../../v2/docs/runbook/README.md). Check the release owner's
 approved runsheet before any mutation.
 
-Commands for the launcher. They run on the production host as root unless noted; from elsewhere, prefix them
+The commands run on the production host as root unless noted; from elsewhere, prefix them
 with `ssh "$SIM_DEPLOY_USER@$SIM_DEPLOY_HOST"` (the same target the release scripts read from `deploy.env`). Stage names, paths and units are
 described in [operations](../operations.md); releases are in [release](../release.md).
 
@@ -25,8 +25,8 @@ systemctl is-active sim-worlds@production caddy
 systemctl list-timers 'sim-worlds-*'
 ```
 
-A single response proves reachability only; repeat a world's healthz after a short interval to see its clock advance.
-`hostOk: false` comes with short `hostCodes`; the details are in `<data>/host-health.json` and `host-health.log`.
+A single response proves reachability only. `hostOk: false` comes with short `hostCodes`; the details are in
+`<data>/host-health.json` and `host-health.log`.
 A world's own health is the new engine's: `bash v2/tools/ops/world-health.sh <world>`.
 
 **A damaged or lost file.** The launcher keeps a copy of the two files it starts from, in the stage's data folder:
@@ -42,28 +42,28 @@ A world's own health is the new engine's: `bash v2/tools/ops/world-health.sh <wo
 
 ```sh
 journalctl -u sim-worlds@production -n 200 --no-pager          # keeper and launcher
-tail -n 100 /srv/sim-worlds-data/production/logs/<slug>.log    # one world
-cat /srv/sim-worlds-data/production/keeper.json                # active build, last handover per world
+cat /srv/sim-worlds-data/production/keeper.json                # active build, last handover
 node $R/tools/world-launcher/op.mjs client-errors --port $P --base / [--world <slug>]
 node $R/tools/world-launcher/op.mjs audit --port $P --base / [--slug <slug>]
 ```
 
 ## Restarting
 
-- `systemctl reload sim-worlds@<stage>` hands every running world over to a fresh launcher from the current release
-  without closing the port (see [release](../history/release-until-0.157.md#activation-and-handover)).
-- `systemctl restart sim-worlds@<stage>` restarts everything; needed after changing the unit or the stage's settings
+- `systemctl reload sim-worlds@<stage>` hands over to a fresh launcher from the current release without closing the port
+  (see [release](../release.md#activation-and-handover)).
+- `systemctl restart sim-worlds@<stage>` restarts the keeper and the launcher; needed after changing the unit or the stage's settings
   file. Neither stops a world: worlds are the new engine's units
   ([stop and start a world](../../v2/docs/runbook/world-restarting.md#held-only-when-no-retry-can-help)).
 
 ## World operations
 
 `tools/world-launcher/op.mjs` talks to the launcher on loopback only (anything arriving through the reverse proxy is
-refused). Every call is an audit row.
+refused). Every call is an audit row. These act on the launcher's own list. A world of the new engine that is not in it
+is archived and restored by [its own command](../../v2/docs/runbook/world-archive.md).
 
 | Command | Effect |
 |---|---|
-| `create-world --name <n> --template <t> (--owner <account> \| --owner-of <slug>) [--slug] [--unlisted]` | A world born owned by an existing account |
+| `create-world --name <n> --template <t> (--owner <account> \| --owner-of <slug>) [--slug] [--unlisted]` | Refused on production (`boot-failed`, nothing is left): it would make an old-engine world, and the launcher starts none |
 | `set-unlisted --slug <s> --unlisted true\|false` | Hide from or show in the public list (still served at its URL) |
 | `set-claimable --slug <s> --claimable false` | A world without a god that nobody may claim |
 | `archive-world --slug <s> [--reason]` / `list-archive` / `restore-world --id <id>` | Stop and move a world to `<data>/archive/`, or put it back; nothing is deleted. `unreadable: true` in the list: its record (`archived.json`) can't be read, and its data and name are kept |
@@ -88,9 +88,10 @@ Run one command at a time. A damaged file is kept beside it as `look-switch.json
 ### New worlds on the new engine
 
 Where the launcher has a cutover binding (`/etc/souls/cutover-binding.json`, as on soul.game), the home page's **New
-world** is made on the new engine for the signed-in person (0.135 W1, on since Gene's yes of 24 Nov): the directory's
-create, then placement (`souls-place`) registers its route. `--no-create-on-new-engine` (or `SOULS_V2_CREATE=0`) in the
-launcher's arguments turns it back to the old create; `--creation off` below pauses new worlds altogether.
+world** is made on the new engine for the signed-in person (0.135 W1): the directory's
+create, then placement (`souls-host`) registers its route. `--no-create-on-new-engine` (or `SOULS_V2_CREATE=0`) in the
+launcher's arguments turns New world off: a create then answers `503 world.old-engine` and makes nothing. `--creation off`
+below pauses new worlds with a plain message and needs no restart.
 
 ### Pausing uploads or new worlds
 
@@ -109,12 +110,17 @@ Off, a `POST` to an upload route is answered by the launcher `503 site.uploads-p
 retriable code. Reads of assets, art and thumbnails, acts, viewing and existing worlds are never refused. Sign-ups are
 not paused here: pause them in the sign-in provider's dashboard ([auth](auth.md)).
 
+`--uploads off` stops only the uploads the launcher answers (`/v1/god/assets`, `/v1/art/media`, `/v1/edge/body/uploads`,
+world thumbnails). A creator's upload to a new-engine world (`POST /w/<slug>/v2/creator-upload`) goes from the front door
+straight to the world's gateway, which has its own limit for each world
+([install](../../v2/docs/runbook/install.md#what-it-makes)).
+
 ## Backups
 
 Nightly at 03:30 UTC `sim-worlds-backup@<stage>.service` runs `deploy/backup-restic.mjs backup <stage>` as
 `simworlds`:
 
-1. Copies `accounts.sqlite`, `forks/accounts.sqlite` and every `worlds/<slug>/sim.db` with SQLite's online backup API
+1. Copies `accounts.sqlite`, `forks/accounts.sqlite` and every `worlds/<slug>/sim.db` (the old engine's worlds) with SQLite's online backup API
    (consistent while worlds write) and runs `PRAGMA quick_check` on each copy.
 2. Adds `worlds.json`, `audit.jsonl`, the uploaded assets in `worlds/assets`, the fork inputs (`forks/descriptors`,
    `forks/artifacts`) and an allowlist of the stage's non-secret host settings under `host-config/` (its
@@ -198,7 +204,7 @@ directory stands in for the off-site bucket; skips without restic).
 Release backups (`ship.sh` step `backup`) are separate: row-verified compact copies in
 `/srv/sim-worlds-data/release-backups/pre-r<label>-<stage>-<date>-<time>-XXXXXX` (a random six-character suffix; older
 copies have none). `deploy/retention.sh` lists and prunes old ones, newest first by the date and time in the name, dry
-run by default ([release](../history/release-until-0.157.md#retention)).
+run by default ([release](../release.md#retention)).
 
 ### Off-site copy
 
