@@ -8,6 +8,7 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::Arc;
+use testkit::values::name;
 
 use replica::activity::ActivityKind;
 use replica::bodies::{Class, Family, Resource};
@@ -144,9 +145,7 @@ fn places(load: &Load) -> Vec<Vec3> {
 fn id(n: u64) -> Id {
     Id::new(Scope([0x65; 16]), n).unwrap()
 }
-fn name(s: &str) -> Name {
-    Name::new(s).unwrap()
-}
+
 fn full(s: &str) -> Name {
     name(&format!("{s}@1220{}", "65".repeat(32)))
 }

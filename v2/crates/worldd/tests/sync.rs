@@ -29,7 +29,7 @@ use sim::log::Mem;
 use worldd::answers::{self, Config, World};
 use worldd::checkers::toggles;
 
-mod world_child;
+use testkit::world_child;
 use world_child::SpawnWorld;
 
 const LINEAGE: Scope = Scope([0x16; 16]);

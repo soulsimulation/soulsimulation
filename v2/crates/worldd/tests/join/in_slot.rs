@@ -19,16 +19,17 @@ use std::collections::BTreeMap;
 use std::io::{Read, Write};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::time::Duration;
+use testkit::bodies::hands_voice_and_eyes as humanoid;
+use testkit::values::name;
 
 use import_eden::Import;
 use replica::activity::{ActivityKind, Role, RoleLink};
 use replica::apply::Replica;
-use replica::bodies::{Class, Family, Resource};
 use replica::effects::{
     Actor, Body, Cause, Change, ChangeRec, Effect, Envelope, Header, Part, Rest, fixture_bytes,
     schema_hash,
 };
-use replica::encode::{Name, Value, decode, encode};
+use replica::encode::{Value, decode, encode};
 use replica::ids::{Hash, Id, Purpose, Scope, Version};
 use replica::intents::{Intent, Target};
 use replica::moves::Place;
@@ -66,10 +67,6 @@ const KINDS: [&str; 6] = [PLACE, WALKER, LECTURE, DANCE, PARTNERS, APPLAUSE];
 const CHAIR: &str = include_str!("../../../replica/fixtures/seats/chair.diag");
 /// The lectern's standing slot: slot 1, 100 mm up, stood 520 mm in front of it (the hall lecture's `lectern`).
 const LECTERN: &str = "{1: 1, 2: 100, 3: [0, 520]}";
-
-fn name(s: &str) -> Name {
-    Name::new(s).unwrap()
-}
 
 fn full(plain: &str) -> String {
     let n = KINDS.iter().position(|k| *k == plain).unwrap();
@@ -128,25 +125,6 @@ fn shipped((plain, file): (&str, &str)) -> ActivityKind {
         .remove(0);
     k.name = name(&full(plain));
     k
-}
-
-fn humanoid() -> Family {
-    let r = |n: &str, class, slot| Resource {
-        name: name(n),
-        class,
-        slot,
-    };
-    Family {
-        name: name("souls:humanoid"),
-        resources: vec![
-            r("souls:leg-left", Class::Locomotion, None),
-            r("souls:leg-right", Class::Locomotion, None),
-            r("souls:hand-left", Class::Manipulator, Some(1)),
-            r("souls:hand-right", Class::Manipulator, Some(2)),
-            r("souls:voice", Class::Voice, None),
-            r("souls:eyes", Class::Gaze, None),
-        ],
-    }
 }
 
 /// N2's test world as a town, its ground and its building's upper floor.

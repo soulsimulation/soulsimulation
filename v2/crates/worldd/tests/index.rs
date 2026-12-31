@@ -18,13 +18,14 @@ use std::time::{Duration, Instant};
 use replica::effects::{
     Actor, Body, Cause, Change, ChangeRec, Effect, Envelope, Header, Part, Rest, State, schema_hash,
 };
-use replica::encode::{Name, Value, decode, encode};
+use replica::encode::{Value, decode, encode};
 use replica::ids::{Hash, Id, Purpose, Scope as IdScope, sha256};
 use replica::index::{Config, Index, Role, SoulChanges, Souls, Spot, file_name};
 use replica::pose::{Frame, HandOff, Owner, Pose, Quat, Support, Vec3};
 use replica::views::Redactions;
 use replica::world_model::{Audience, End, plain};
 use sim::log::{Log, Mem};
+use testkit::values::name;
 use worldd::views::index::IndexPart;
 use worldd::views::{Delivery, Subscriber, Tier};
 
@@ -32,10 +33,6 @@ const BODY: &str =
     "souls:body@1220ee1ad75a34f067112ef6d2a095fe5bd3e121a75611a1a95ba85198efcb131cb2";
 const BODY_OF: &str = "souls:body-of";
 const TICK_US: i64 = 50_000;
-
-fn name(s: &str) -> Name {
-    Name::new(s).expect("a name")
-}
 
 /// A test kind pinned as a log names it: `namespace:name@1220` and a hash.
 fn pin(k: &str) -> String {

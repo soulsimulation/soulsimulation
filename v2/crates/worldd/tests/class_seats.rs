@@ -43,7 +43,9 @@ use sim::controller::Stance;
 use sim::slots::PlaceAt;
 use worldd::answers;
 
-mod world_child;
+use testkit::files::scratch;
+use testkit::values::int;
+use testkit::world_child;
 use world_child::SpawnWorld;
 
 /// The party table's id in the facts.
@@ -350,16 +352,6 @@ fn a_rise_that_finds_nothing_tries_a_bounded_number_of_points() {
     }
 }
 
-// ---- Served ----
-
-fn scratch(tag: &str) -> PathBuf {
-    // Short: a Unix socket's path is at most 104 bytes on macOS.
-    let d = std::env::temp_dir().join(format!("{tag}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&d);
-    std::fs::create_dir_all(&d).expect("a scratch folder");
-    d
-}
-
 struct Served(Child);
 
 impl Drop for Served {
@@ -446,10 +438,6 @@ fn connect(socket: &Path) -> UnixStream {
     };
     s.set_read_timeout(Some(Duration::from_secs(120))).unwrap();
     s
-}
-
-fn int(v: i64) -> Value {
-    u64::try_from(v).map_or_else(|_| Value::Nint(v.unsigned_abs() - 1), Value::Uint)
 }
 
 /// Sends one intent of `body`'s on the world's socket and reads its end: `Ok` done, or the refusal's name and words.

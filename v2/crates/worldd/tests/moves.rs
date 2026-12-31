@@ -10,12 +10,13 @@ use std::io::{Read, Write};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::sync::mpsc::channel;
 use std::time::Duration;
+use testkit::values::name;
 
 use import_eden::Import;
 use replica::apply::Replica;
 use replica::bodies::{Class, Family, Resource};
 use replica::effects::{Actor, Cause, Header, Part, fixture_bytes, read_id, schema_hash};
-use replica::encode::{Name, Value, decode, encode};
+use replica::encode::{Value, decode, encode};
 use replica::ids::{Hash, Id, Purpose, Scope, Version};
 use replica::intents::{Fallback, Intent, Target};
 use replica::move_check::move_check;
@@ -50,10 +51,6 @@ fn progress_once(frame: &[u8]) -> bool {
 
 const LINEAGE: Scope = Scope([0x4b; 16]);
 const CHAIR: &str = include_str!("../../replica/fixtures/seats/chair.diag");
-
-fn name(s: &str) -> Name {
-    Name::new(s).unwrap()
-}
 
 fn humanoid() -> Family {
     let r = |n: &str| Resource {

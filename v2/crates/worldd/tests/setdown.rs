@@ -20,11 +20,12 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::io::{Read, Write};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::time::Duration;
+use testkit::bodies::hands_and_voice as humanoid;
+use testkit::values::{full, name};
 
 use import_eden::Import;
 use replica::activity::ActivityKind;
 use replica::apply::Replica;
-use replica::bodies::{Class, Family, Resource};
 use replica::effects::{
     Actor, Body, Cause, Change, ChangeRec, Effect, Envelope, Header, Part, Rest, fixture_bytes,
     schema_hash,
@@ -56,7 +57,7 @@ mod moved_rungs;
 /// #8886: a put in a place on a raised deck rests on the deck; reach between floors counts height.
 #[path = "setdown/put_on_a_floor.rs"]
 mod put_on_a_floor;
-mod world_child;
+use testkit::world_child;
 
 thread_local! {
     /// The acts that had their one progress answer (C20) on this test's thread.
@@ -82,14 +83,6 @@ thread_local! {
 
 const LINEAGE: Scope = Scope([0xd4; 16]);
 const CHAIR: &str = include_str!("../../replica/fixtures/seats/chair.diag");
-
-fn name(s: &str) -> Name {
-    Name::new(s).unwrap()
-}
-
-fn full(plain: &str, n: u8) -> String {
-    format!("{plain}@1220{}{n:02x}", "00".repeat(31))
-}
 
 const PLACE: &str = "souls:place";
 const VESSEL: &str = "test:vessel";
@@ -139,24 +132,6 @@ fn kinds() -> Vec<(&'static str, String)> {
 
 fn fullname(plain: &str) -> String {
     kinds().into_iter().find(|(p, _)| *p == plain).unwrap().1
-}
-
-fn humanoid() -> Family {
-    let r = |n: &str, class, slot| Resource {
-        name: name(n),
-        class,
-        slot,
-    };
-    Family {
-        name: name("souls:humanoid"),
-        resources: vec![
-            r("souls:leg-left", Class::Locomotion, None),
-            r("souls:leg-right", Class::Locomotion, None),
-            r("souls:hand-left", Class::Manipulator, Some(1)),
-            r("souls:hand-right", Class::Manipulator, Some(2)),
-            r("souls:voice", Class::Voice, None),
-        ],
-    }
 }
 
 /// N2's test world as a town and its ground.

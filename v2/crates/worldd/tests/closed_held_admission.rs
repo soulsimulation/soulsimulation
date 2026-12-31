@@ -1,6 +1,8 @@
 //! #5521's first closed gate, using a synthetic ramp. No library entry is changed.
 
 use std::collections::BTreeMap;
+use testkit::ramp::{POST, entry};
+use testkit::values::name;
 
 use replica::effects::{
     Actor, Body, Cause, Change, ChangeRec, Effect, Envelope, Header, Part, Rest, schema_hash,
@@ -15,51 +17,12 @@ use sim::activity::Activities;
 use sim::structure::Structure;
 use worldd::assembly::Assembly;
 
-const RAMP: &str = r#"{
- "format":"souls-entry/1", "kind":"test:ramp", "owner":"thing",
- "state":{"hold_crew":{"n":28,"type":"int","unit":"count","default":2,"audience":{"rule":"everyone"}}},
- "links":{"joint":{"n":1,"from":"test:post","most":1,"most_per":1,"audience":{"rule":"everyone"}}},
- "points":{
-   "end":{"role":"joint","connector":"end","mates":"seat","at_mm":[1000,600,0]},
-   "back":{"role":"grip","at_mm":[-1000,0,0]},
-   "front":{"role":"grip","at_mm":[1000,600,0]}
- },
- "geometry":{"bounds_mm":[2000,600,1000]}, "motion":{"how":"two_hands"}
-}"#;
-const POST: &str = r#"{
- "format":"souls-entry/1", "kind":"test:post", "owner":"thing",
- "state":{"hold_crew":{"n":28,"type":"int","unit":"count","default":2,"audience":{"rule":"everyone"}}},
- "points":{"seat":{"role":"joint","connector":"seat","mates":"end","at_mm":[0,600,0]},
- "back":{"role":"grip","at_mm":[-1000,0,0]},"front":{"role":"grip","at_mm":[1000,0,0]}},
- "geometry":{"bounds_mm":[2000,600,1000]},"motion":{"how":"two_hands"},
- "children":{"crew":{"kind":"test:crew","most":2}}
-}"#;
-
 fn id(n: u64) -> Id {
     Id::new(Scope([0x52; 16]), n).unwrap()
 }
-fn name(s: &str) -> Name {
-    Name::new(s).unwrap()
-}
+
 fn full(s: &str) -> Name {
     name(&format!("{s}@1220{}", "52".repeat(32)))
-}
-
-fn entry(held: bool) -> Json {
-    let mut e = json::parse(RAMP).unwrap();
-    if held {
-        let Json::Obj(fields) = &mut e else {
-            unreachable!()
-        };
-        let (_, Json::Obj(g)) = fields.iter_mut().find(|(k, _)| k == "geometry").unwrap() else {
-            unreachable!()
-        };
-        g.push((
-            "held_mm".into(),
-            Json::Arr([2100, 60, 120, 1000].map(Json::Int).to_vec()),
-        ));
-    }
-    e
 }
 
 fn fixture_at(standing: bool) -> (Tree, Header, Rules, Assembly, Activities) {

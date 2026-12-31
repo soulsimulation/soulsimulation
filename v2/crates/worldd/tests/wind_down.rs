@@ -10,7 +10,7 @@ use skills::wind_down::{self, Knobs, Word};
 use worldd::bodies::{Ask, Asked, Bodies};
 use worldd::testbodies;
 
-mod world_child;
+use testkit::world_child;
 
 const S: i64 = 1_000_000;
 const TICK: i64 = 50_000;

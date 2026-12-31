@@ -5,11 +5,12 @@
 //! `cargo test -p worldd --test heard_seated -- --nocapture` prints the numbers.
 
 use std::collections::{BTreeMap, BTreeSet};
+use testkit::values::name;
 
 use import_eden::Import;
 use replica::bodies::{Class, Family, Resource, SkillShape, Want};
 use replica::effects::{Header, Refusal, fixture_bytes, schema_hash};
-use replica::encode::{Name, Value, decode, encode};
+use replica::encode::{Value, decode, encode};
 use replica::ids::{Hash, Id, Purpose, Scope};
 use replica::moves::Place;
 use replica::pose::{Frame, Pose, Quat, Support, Vec3};
@@ -24,10 +25,6 @@ const CHAIR: &str = include_str!("../../replica/fixtures/seats/chair.diag");
 /// A bed: its slot 450 mm above the floor, its stand point 300 mm in front of it.
 const BED: &str = "{1: 1, 2: 450, 3: [0, 300]}";
 const TICK: i64 = 50_000;
-
-fn name(s: &str) -> Name {
-    Name::new(s).unwrap()
-}
 
 fn id(n: u64) -> Id {
     Id::new(Scope([0xc7; 16]), n).unwrap()

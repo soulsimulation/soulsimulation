@@ -4,11 +4,11 @@
 //! instead of losing it or standing it back where the mover first placed it.
 
 use std::collections::BTreeMap;
+use testkit::bodies::legs as humanoid;
 
 use import_eden::Import;
-use replica::bodies::{Class, Family, Resource};
 use replica::effects::{Actor, Header, Refusal, fixture_bytes, schema_hash};
-use replica::encode::{Name, Value, decode, encode};
+use replica::encode::{Value, decode, encode};
 use replica::ids::{Hash, Id, Purpose, Scope};
 use replica::moves::Place;
 use replica::pose::{Frame, Pose, Quat, Support, Vec3};
@@ -40,18 +40,6 @@ fn body() -> Id {
 
 fn chair() -> Id {
     id(2)
-}
-
-fn humanoid() -> Family {
-    let r = |n: &str| Resource {
-        name: Name::new(n).unwrap(),
-        class: Class::Locomotion,
-        slot: None,
-    };
-    Family {
-        name: Name::new("souls:humanoid").unwrap(),
-        resources: vec![r("souls:leg-left"), r("souls:leg-right")],
-    }
 }
 
 /// N2's test world as a town, and its ground.
