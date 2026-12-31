@@ -12,8 +12,7 @@
 //             `new,wide=shot=wide`). `$a` to `$f` in a query are that seat's Soul id (`'new,mine=mine=$d'`: a
 //             page that leans toward seat d, #6508). Left to right in the side-by-side clip in this order.
 // --out       default .local/camera-reel/runs/<UTC stamp>/; one folder per scene.
-// --port      the first of 20 loopback ports (default 7440): the page's front door and launcher, the engine's four,
-//             and the launcher's shell worlds in the top ten.
+// --port      the first of 20 loopback ports (default 7440): the page's front door and launcher, and the engine's four.
 // --jobs      how many world templates run at once (default 1), each in its own process of this runner with its own 20
 //             ports (the first job's from --port, the next 20 above, …). For a machine with cores and a GPU to spare:
 //             the report's frame rates say whether it had them.
@@ -81,9 +80,8 @@ function bodyCatalogue() {
   if (!existsSync(join(BODIES, 'bodies.json'))) execFileSync(process.execPath, [join(REPO_ROOT, 'v2/tools/import-body/presets.ts'), '--out', BODIES], { stdio: ['ignore', 'ignore', 'inherit'] });
   return BODIES;
 }
-/** How long a world may take to start (the new engine's world, then the launcher's page shell), and the launcher's
- *  wait for that shell (its own default is 90 s): Eden 2026 takes minutes on a busy machine (#5342). */
-const WORLD_START_MS = 600_000, SHELL_WAIT_MS = 540_000;
+/** How long a world may take to start: Eden 2026 takes minutes on a busy machine (#5342). */
+const WORLD_START_MS = 600_000;
 /** Recorded before the scene's clock starts, so every page shows its first tick. */
 const PREROLL_MS = 2000;
 /** --past: the pages open this long before the scene's first moment, so Follow has the subject before it starts. */
@@ -219,7 +217,7 @@ export async function startWorld(name, { cat, out, port = 7440, bin, say = (s) =
     rmSync(wdir, { recursive: true, force: true });
     try {
       world.pageDir = wdir;
-      world.old = await startOldPage({ template: w.template, facts, bodies: bodyCatalogue(), dir: wdir, port, childRange: `${port + 10}-${port + 19}`, bin, pinnedArtifacts: true, timeoutMs: WORLD_START_MS, shellWaitMs: SHELL_WAIT_MS, log });
+      world.old = await startOldPage({ template: w.template, facts, bodies: bodyCatalogue(), dir: wdir, port, bin, pinnedArtifacts: true, timeoutMs: WORLD_START_MS, log });
       world.startS = +((Date.now() - t0) / 1000).toFixed(1);
       world.attempts.push({ ok: true, s: world.startS });
       log(`started in ${world.startS} s`);
