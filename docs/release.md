@@ -103,22 +103,6 @@ GitHub Release and changelog (`-f target=production -f dry_run=false`; [v2/docs/
    the summary. A `PROBLEM` fails that job by name and nothing moves back: the worlds stay on the release and the
    release stays published. A world the front door has no line for, reached through the launcher's relay, passes with
    a line saying so. A dry run reads `agents`, `files` and `directory` only and never fails.
-   What it found on 8 Dec 2026 (#7033), and why each is so:
-   - `/v1/worlds` is the launcher's 404 `not-found` on purpose. The site has no public `/v1/worlds`: the page's world
-     list is `/__sim/worlds.json`, which the launcher fills from the directory's list asked on loopback, and the
-     directory's create (`POST /v1/worlds`) stays behind the launcher's own checks (`front-paths.json`). `list` and
-     `headers` read `/__sim/worlds.json`.
-   - The connector's card (`/.well-known/mcp/server.json`, 404 `mcp.not-here`), feedback and reports reached the
-     launcher because the front door installed on the machine predated their lines. 0.158's install refused (Caddy's
-     global options did not trust the CDN), 0.160's and 0.161's on a stopped world's gateway (#7433, #7448); 0.162's
-     installed `soul-game-moved.caddy` (10 Dec 2026), and since then the directory and the connector answer them (#6004).
-   - `POST https://souls.game/...` answered 404: souls.game reaches the machine, whose site for it redirected GET and
-     HEAD only. The front door's install now also puts [`souls-game.caddy`](../v2/tools/ops/proxy/souls-game.caddy) in
-     place (301 for GET and HEAD, 308 for every other method; #4972), so a release with `front_door=install` fixes it.
-     The install refuses, changing nothing for souls.game, while another file Caddy imports has a site for the name,
-     and names that file: the owner takes that site out, and the next such release installs it. Until then `domains`
-     gives the warning `domains.not-ours` (souls.game's answers are not our file's), not a problem, so `ship` still
-     runs; once our file answers, a wrong answer from it is a problem. The warning is retired when #4972 closes.
 4. **ship** and **eyes**, side by side, once v2-move has passed, so the new page is walked against the origin, gateway
    and worlds it was built for. **ship** (the `production` environment) pulls media, builds the Mars web overlay and
    the changelog page with this release's section, waits up to 20 minutes for

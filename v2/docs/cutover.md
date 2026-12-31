@@ -56,19 +56,6 @@ copies the pictures and then their index to `<launcher data>/place-shots/<slug>/
 ship.sh); a second run draws nothing. The launcher logs, once per world and index, how many places have no kept picture; writes 409; the rest, its old socket among them, 404 `world.new-engine`. Turned back (`--back`), the world is
 an old one again and its process starts on demand.
 
-### One world's old page, on and off (B3-1)
-
-One command switches a world's old page (`apps/web`, as the launcher serves it) to the new engine, and `--back` switches
-it back. It writes the binding above, makes the static folder, names the body-assets folder and sets the world's
-`canonical` flag in the routes file; a running launcher reads the binding again when it changes (once a second), so no
-restart. It never starts or touches a v2 world, the front door or a store.
-
-```sh
-node tools/world-launcher/v2-switch.mjs --slug <world> --stream /s/<stream>/ --routes <abs routes.json> \
-  --client <abs client dir> --static <abs static dir> --bodies <abs body-assets dir> [--old-world <id>] [--port <launcher port>]
-node tools/world-launcher/v2-switch.mjs --back [--slug <world>] [--port <launcher port>]
-```
-
 Several worlds (W1, 0.133): one binding file binds a list, `{"schema":"souls/cutover-binding/2","worlds":[<one world's
 binding>, …]}`. Eden's one-world file above is read as it is, and stays that form while it binds one world. `--slug`
 names the world a run switches: a world not yet bound is added, with the first world's routes, client and bodies folders
@@ -77,26 +64,10 @@ only. With several bound, `--slug` is required. Each switched world's page names
 body path, and publishes into its own static folder. `--stream` is the world's full stream path, from its seed's
 `views/world.json`. The launcher's `/__sim/op/cutover` then answers `{configured, worlds: [one world's answer, …]}`.
 
-- `--binding` names the binding file (default as the launcher: `SOULS_CUTOVER_BINDING`, else `/etc/souls/cutover-binding.json`).
-- `--old-world` is the world's registry id (default `<slug>-1`, which is what a world without its own id has).
-- `--client` holds at least `replica.js` and `replica_bg.wasm` (v2's `target/wasm-load/pkg`), matching the v2 world's
-  build. Without the release's `soul-client.json`, the routed `/v1/config` answers 503 and the page uses its inline config.
-- `--bodies` is a built body-assets folder (with `bodies.json`). The launcher serves it at
-  `/w/<world>/v2/bodies/` while routed, and that is the page's `v2Bodies` unless the binding names another. A release
-  sets it itself on every bound world that names no catalogue: the install's `/usr/local/lib/souls/web/assets/bodies`
-  (`release.sh bodies binding`, [release.md](release.md)).
-- `--stream` must reach the v2 origin on the page's origin (the front door's `/s/` route). A release sets the file's
-  site-wide `streamOriginDefault` (`release.sh stream binding`, #6530), so every world's page then reads that stream
-  through `https://stream.soul.game` ([cdn.md](../../docs/operations/cdn.md), "The stream hostname").
-- With `--port`, it reads the world's page afterwards and prints the `v2Stream` and `v2Bodies` the page carries.
-
 While routed the page also names where its owner's box reaches (B3-2b): `v2Gateway`, the world's agent socket path
 (the binding's `v2Gateway`, else `/w/<world>/v2/ws`, which the front door sends to the agents' relay) and
 `v2Directory`, `/` (the front door sends `/v1/account/*` to the directory). The box exchanges the page's own sign-in
 there: Clerk on the stages, the same provider the directory verifies with its `--issuer` and `--parties`.
-
-Run with only `--binding` (or nothing), it switches the bound world on again. `--back` clears only the flag: the next page
-names neither field, the published files are removed, the body folder is no longer served and the old world answers.
 
 A world with no old twin (D2, 0.134): every world the first binding's routes file routes to the new engine (`canonical`,
 not `archived`) that no binding binds and the launcher's registry does not hold. The launcher starts no process for it.
@@ -120,10 +91,6 @@ one not written for 2 minutes (not running there now), lists `souls: null`, and 
 keeps the list's order (featured, then the most Souls, then the newest); it no longer re-sorts by "things".
 `activities` (#6808) takes the same path: the started joint activities with two or more members in the world's public
 copy, counted by worldd's public stream every 10 s of world time into `health.json`, `null` under the same rules.
-
-Locally (fake minds; never against production): a launcher started with `SOULS_CUTOVER_BINDING=<abs file>`, a v2 world
-from `worldd seed` and `worldd serve`, `v2/tools/origin/origin.mjs` serving its stream, and Caddy on one port sending
-`/s/*` to the origin (`handle_path`) and everything else to the launcher.
 
 The launcher reads `cutover-binding.json` through `/etc/souls`, which the install makes and keeps 751 (it can enter, not list); give the file mode 644 (check: `runuser -u simworlds -- test -r /etc/souls/cutover-binding.json`).
 
