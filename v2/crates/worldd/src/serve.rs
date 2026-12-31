@@ -12830,7 +12830,7 @@ mod tests {
         std::fs::remove_dir_all(d).unwrap();
     }
 
-    /// #3672: the planner `Town::with_planner` clones answers every query as `Town::copy`'s second assembly does.
+    /// #3672: the planner `Town::with_planner_on` clones answers every query as `Town::copy`'s second assembly does.
     #[test]
     fn planner_clone_answers_as_the_assembled_copy() {
         let facts = testworld::generate(1, 0).unwrap();

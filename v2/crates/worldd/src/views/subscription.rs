@@ -142,8 +142,6 @@ struct Named {
     added: bool,
 }
 
-/// The budget a client starts with, bytes a world second.
-pub const START_BUDGET: u64 = 8_000;
 /// How many world seconds a grant looks back over for the busiest.
 pub const WINDOW: usize = 10;
 /// How many times coarser than N16's cells the counts by cell are, by side: chosen by measured bytes (#3151, the

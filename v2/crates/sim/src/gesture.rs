@@ -1,5 +1,6 @@
 //! Gestures and moods (Engine v2 E11, #2782): any harmless expression can be said and remembered, whether or not
-//! anyone drew it yet. No code here names a gesture or a clip.
+//! anyone drew it yet. No code here names a gesture or a clip. **Not wired in:** no world runs it yet; it stays, with
+//! `tests/gesture.rs`, because gestures and moods are still to be built on it.
 //!
 //! - **A gesture** carries its words, by reference (T8: `{21: id}`, the audience of ordinary speech), and optionally
 //!   `like`: one stand-in from the family's table ([`StandIns`]), chosen by the agent. With none, the table's neutral

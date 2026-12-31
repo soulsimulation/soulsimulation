@@ -207,31 +207,31 @@ fn i10315_a_rise_asked_on_the_way_to_a_seat_says_to_wait_until_it_is_in_it() {
 fn i8122_the_words_the_client_reads_a_next_step_from() {
     let read = [
         // any refusal: the step after "; next: " is given as the try
-        (
-            "the words' own next step",
-            include_str!("../../src/needs.rs"),
-            "; next: ",
-        ),
+        ("the words' own next step", "worldd/src/needs", "; next: "),
         // full hands: the set-down of what is held, then the act again
         (
             "full hands",
-            include_str!("../../src/needs.rs"),
+            "worldd/src/needs",
             "\"put down what you hold\"",
         ),
         // seated: the rise, then the act again, also for an act of the thing sat in
         (
             "held by a seat",
-            include_str!("../../src/needs.rs"),
+            "worldd/src/needs",
             "; next: rise, then ask again",
         ),
         // none of the kind anywhere: no find is offered
         (
             "none anywhere",
-            include_str!("../../src/acts.rs"),
+            "worldd/src/acts",
             " is out anywhere in this world now",
         ),
     ];
-    for (what, source, words) in read {
-        assert!(source.contains(words), "{what}: the client reads {words:?}");
+    for (what, module, words) in read {
+        let files = source_text::module(module);
+        assert!(
+            files.iter().any(|(_, text)| text.contains(words)),
+            "{what}: the client reads {words:?}"
+        );
     }
 }

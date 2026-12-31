@@ -29,10 +29,6 @@ fn refuse<T>(name: &'static str, detail: impl Into<String>) -> R<T> {
 
 /// A body's manner: one word, kept until changed (E10).
 pub const F_MANNER: u64 = 50;
-/// The act that sets a body's manner; its parameter [`P_MANNER`] is the word.
-pub const MANNER: &str = "souls:manner";
-/// A walk.
-pub const WALK: &str = "souls:walk";
 
 /// A manner act's word.
 pub const P_MANNER: u64 = 1;

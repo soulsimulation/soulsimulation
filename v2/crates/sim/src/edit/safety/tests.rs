@@ -1177,7 +1177,7 @@ fn class_guard_and_atomic_install_preserve_each_actual_footprint() {
 
 /// A thing no walker meets (a loose beam: no solids) placed 24 km east of the open ground is off it, by its origin,
 /// and one placed 10 m east is not. The walkers' changed nodes do not name it, so the edit names what it places
-/// (`crate::edit::on_ground`): a creator's place in millimetres where metres were meant put a beam there unrefused.
+/// (`crate::edit::on_ground_as`): a creator's place in millimetres where metres were meant put a beam there unrefused.
 #[test]
 fn a_thing_with_no_solids_placed_far_off_the_open_ground_is_off_it() {
     let mut w = world();

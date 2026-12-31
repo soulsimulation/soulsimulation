@@ -2,20 +2,16 @@
 //! checkpoint), the node it is for, a purpose and a counter, so no draw depends on the order systems or threads
 //! ran in, and one checkpoint and one recording of inputs give the same draws in every run of one build.
 //!
-//! **The algorithm, by name** ([`ALGORITHM`]): the stream key is SHA-256 over the seed's length (`u64`,
-//! little-endian), the seed, the node's T0 bytes and the purpose's ASCII bytes; a draw is ChaCha8 (ChaCha with
-//! 8 rounds, RFC 8439's block with its 20 rounds cut to 8) of that key, block counter = the draw's counter, nonce
-//! zero. [`Random::draw`] is the block's first 64 bits, little-endian; [`Random::below`] takes the block's 64-bit
+//! **The algorithm, by name** (`souls-random/1`; a change to it is a new name): the stream key is SHA-256 over the
+//! seed's length (`u64`, little-endian), the seed, the node's T0 bytes and the purpose's ASCII bytes; a draw is
+//! ChaCha8 (ChaCha with 8 rounds, RFC 8439's block with its 20 rounds cut to 8) of that key, block counter = the
+//! draw's counter, nonce zero. [`Random::draw`] is the block's first 64 bits, little-endian; [`Random::below`] takes the block's 64-bit
 //! words in turn and rejects the few that would bias the result. Written out here, as `replica` writes SHA-256, so
 //! no crate's version can change a draw (`StdRng` and `SmallRng` may change between `rand` versions), and a draw is
 //! never a `usize`, whose width is the machine's.
 
 use replica::encode::encode;
 use replica::ids::{Id, sha256};
-
-/// The name of the algorithm a world's draws use. A change to it is a new name.
-pub const ALGORITHM: &str =
-    "souls-random/1: ChaCha8, key SHA-256(seed, node, purpose), block counter = counter";
 
 /// One ChaCha block of `rounds` rounds (RFC 8439 section 2.3): 64 bytes as sixteen 32-bit words.
 pub fn chacha_block(key: &[u8; 32], counter: u32, nonce: &[u8; 12], rounds: u32) -> [u32; 16] {
@@ -168,7 +164,7 @@ mod tests {
         ] {
             assert_ne!(d, changed);
         }
-        // Pinned, so a change to the algorithm cannot pass unnoticed: it is a new ALGORITHM name.
+        // Pinned, so a change to the algorithm cannot pass unnoticed: a changed one gets a new name.
         assert_eq!(d, PINNED, "{d:#x}");
         for n in [1, 2, 3, 1000, u64::MAX] {
             assert!(r.below(node, "place", 3, n) < n);

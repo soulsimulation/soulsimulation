@@ -55,8 +55,6 @@ pub enum PoseRefusal {
     RailNeedsPath,
     /// A track asked for a time before its start (rule 8).
     BeforeTrackStart,
-    /// A movement mode other than walking on a surface (rule 11).
-    ModeNotBuilt,
     /// A frame that names no node of the scene, or a slot its node does not have.
     FrameMissing,
     /// A node listed before its frame, or twice; a frame chain deeper than T2's 32; a hand-off into the movable's
@@ -83,7 +81,6 @@ impl PoseRefusal {
             PoseRefusal::IslandReserved => "island-reserved",
             PoseRefusal::RailNeedsPath => "rail-needs-path",
             PoseRefusal::BeforeTrackStart => "before-track-start",
-            PoseRefusal::ModeNotBuilt => "mode-not-built",
             PoseRefusal::FrameMissing => "frame-missing",
             PoseRefusal::FrameOrder => "frame-order",
             PoseRefusal::OutOfRange => "out-of-range",
@@ -687,29 +684,11 @@ pub enum Mode {
     Surface,
 }
 
-impl Mode {
-    /// The mode a record's number names: 1 is walking on a surface; any other is refused as `mode-not-built`.
-    pub fn from_number(n: u64) -> R<Mode> {
-        match n {
-            1 => Ok(Mode::Surface),
-            _ => Err(PoseRefusal::ModeNotBuilt),
-        }
-    }
-}
-
 /// What a controller takes (rule 11): a velocity in three dimensions, in the body's frame, and a mode.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ControllerInput {
     pub velocity: Vec3,
     pub mode: Mode,
-}
-
-/// A region's kind (rule 12). A link between two regions names the move that crosses it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub enum RegionKind {
-    Ground,
-    Water,
-    Air,
 }
 
 /// A set of movables under one root frame, each listed after its frame. Walks are loops, never recursion.
