@@ -1,5 +1,19 @@
 # Capacity bench (`tools/bench/capacity/`)
 
+What measures how much a world, its stream and its page carry, on the new engine with fake minds. Why and how to measure
+is in [scaling](../../../docs/architecture/scaling.md); the published runs are in
+[capacity](../../../docs/architecture/capacity.md). The agents' side is `v2/tools/bench/stage2a/ladder.sh`.
+
+| What | Measures |
+|---|---|
+| `viewers/v2.mjs` | A growing swarm of viewers on one served Eden ([below](#viewers-on-one-world-2308-2511-2512)) |
+| `viewers/v2-remote.mjs`, started by `v2-remote-modal.py`, reported by `v2-remote-report.mjs` | Readers outside the machine, on a served world's live stream through its CDN ([CDN](../../../docs/operations/cdn.md)) |
+| `page/page.mjs` | What a world's page costs in a real browser with 12 to 500 Souls ([testing](../../../docs/testing.md)) |
+| `profiles/` | The shared load shapes, read by the driver of the new engine and by its benches |
+
+`meetup/` holds only what the load shapes and the viewers bench still use. `viewers/viewers.mjs`, the timed run's command
+`viewers`, starts a world of the old engine, which no longer runs; only its `--stub` arm needs no world.
+
 ## Load shapes (`profiles/shapes.json`, #2556)
 
 One shared, seeded description of uneven load, so every scaling measurement runs an even arm and an uneven one and
@@ -33,7 +47,7 @@ arrival rate, waves and a heavy-tailed stay (median 60 s) for the viewer benches
 
 ## Viewers on one world (#2308, #2511, #2512)
 
-`viewers/v2.mjs` (#4018) is the same swarm on a served v2 Eden: `worldd seed` and `worldd serve`, `gatewayd`, and the
+`viewers/v2.mjs` (#4018) puts a growing swarm of anonymous viewers on a served v2 Eden: `worldd seed` and `worldd serve`, `gatewayd`, and the
 viewers' origin (`v2/tools/origin/origin.mjs`) under its unit's 256 MB, Souls walking through the gateway, and viewers
 that read the stream files as the page's worker does. It climbs 100 to 5,000 viewers, each step a join wave with slow
 readers, and judges each step by the bars in `viewers/v2-stats.mjs`. Its file header gives the command.
