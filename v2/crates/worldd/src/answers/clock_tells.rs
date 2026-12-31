@@ -213,6 +213,7 @@ impl Clock {
                     return Err(error("body-change-stale"));
                 }
                 bodies.wear_basis(request.basis.moved.id)?;
+                shut_in(&bodies.town, &request)?;
                 let effect = Effect {
                     envelope: words::envelope(
                         self.replica.version(),
