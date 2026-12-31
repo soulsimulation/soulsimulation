@@ -125,7 +125,7 @@ export function table(r) {
 
 /**
  * A small CBOR reader for the stream's files: unsigned and negative integers, byte and text strings, arrays, maps and
- * the simple values. Local because nothing outside v2/ imports from it (K14), and v2/tools/readers/readers.mjs, which
+ * the simple values. Local because nothing outside v2/ imports from it (K14), and v2/tools/check/readers/readers.mjs, which
  * has the same reader, has no command that gives a part's records.
  */
 export function cbor(buf) {

@@ -171,7 +171,7 @@ try {
   if (souls) drive().catch((e) => say(`driver: ${e.message}`));
   if (readers) spawnReaders();
   function spawnReaders() {
-    const p = spawn(process.execPath, [join(REPO_ROOT, 'v2/tools/readers/readers.mjs'), `${world.origin}/`, stream.slice(world.origin.length + 1), String(readers), String(minutes * 60)], { stdio: ['ignore', openSync(join(out, 'logs/readers.log'), 'a'), 'inherit'] });
+    const p = spawn(process.execPath, [join(REPO_ROOT, 'v2/tools/check/readers/readers.mjs'), `${world.origin}/`, stream.slice(world.origin.length + 1), String(readers), String(minutes * 60)], { stdio: ['ignore', openSync(join(out, 'logs/readers.log'), 'a'), 'inherit'] });
     children.push(p);
   }
 
