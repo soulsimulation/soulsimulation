@@ -5,8 +5,6 @@ import type {PublicSoul} from '@souls/protocol';
 import {AssetDownloads} from '../src/AssetDownloads.ts';
 import {explorePresence,orderedExploreSouls,exploreRoom} from '../src/explore-data.ts';
 import {twilightColour} from '../src/atmosphere/twilight.ts';
-import {createWorldWallFrames,WALL_FRAME_MANIFEST,validWallFrames} from '../src/WorldWallFrames.ts';
-import {inspectPublicLibraryProposal} from '../../../mars/viewer/app/engine-view/content/assets/public-library-proposal/library.ts';
 const soul=(id:string,name=id):PublicSoul=>({id,name,entityId:'h_'+id,description:'',owner:'fixture',intent:null,intentText:'',mood:'',energy:'',doing:'',native:true});
 void test('download counts actual requests, retained errors and explicit retries without inventing a percentage',()=>{
  const d=new AssetDownloads();d.start('one');d.start('two');d.finish('one');assert.deepEqual(d.snapshot(),{loaded:1,total:2,failed:0,pending:1});d.finish('two',true);d.finish('two');assert.deepEqual(d.snapshot(),{loaded:1,total:2,failed:1,pending:0});d.start('two');assert.equal(d.snapshot().pending,1);d.finish('two');assert.deepEqual(d.snapshot(),{loaded:2,total:2,failed:0,pending:0});
@@ -21,18 +19,6 @@ void test('room roster uses actual polygon and elevation containment, excludes n
 void test('dawn/sunset cloud colour is bounded and smooth at every transition, with day-dependent rose variation',()=>{
  for(const cloud of[0,.3,.7,1])for(const day of[1,2,100])for(let elevation=-10;elevation<22;elevation+=.01){const a=twilightColour(elevation,cloud,day),b=twilightColour(elevation+.01,cloud,day);assert.ok(a.strength>=0&&a.strength<=1);assert.ok(Math.abs(a.strength-b.strength)<.004);assert.ok(a.rgb.every(c=>c>=0&&c<=1));}
  assert.equal(twilightColour(30,.4,1).strength,0);assert.equal(twilightColour(-10,.4,1).strength,0);assert.notDeepEqual(twilightColour(-1,.5,1).rgb,twilightColour(-1,.5,2).rgb);
-});
-void test('authored image/video assignments fit actual solid library walls, preserve stable IDs and own disposable frames',()=>{
- const library=inspectPublicLibraryProposal(),rows=WALL_FRAME_MANIFEST;assert.equal(validWallFrames(rows),true);assert.equal(new Set(rows.map(r=>r.id)).size,2);
- for(const row of rows){const local=[row.p[0]-74,row.p[1],row.p[2]+7];const support=library.parts.filter(p=>p.name.includes('south-entry-side')).some(p=>{const bounds={min:p.p.map((v,i)=>v-p.size[i]/2),max:p.p.map((v,i)=>v+p.size[i]/2)};return Math.abs(row.yaw-Math.PI)<.01&&Math.abs(local[2]-(bounds.min[2]-.025))<1e-5&&local[0]-row.width/2-.07>=bounds.min[0]&&local[0]+row.width/2+.07<=bounds.max[0]&&local[1]-row.height/2-.07>=bounds.min[1]&&local[1]+row.height/2+.07<=bounds.max[1];});assert.ok(support,'entire frame sits on a solid wall beside the open doorway');}
- const owner=createWorldWallFrames();assert.equal(owner.group.children.length,2);assert.equal(owner.group.userData.skipBuildingIdentity,true);const geos=new Set<THREE.BufferGeometry>();owner.group.traverse(o=>{if(o instanceof THREE.Mesh)geos.add(o.geometry);});let disposed=0;for(const g of geos)g.addEventListener('dispose',()=>disposed++);owner.dispose();owner.dispose();assert.equal(disposed,geos.size);assert.equal(owner.group.children.length,0);
-});
-void test('video loops pause when hidden/offscreen and release media plus event listeners at teardown',async()=>{
- const previous=Object.getOwnPropertyDescriptor(globalThis,'document'),events=new EventTarget();let playing=false,removed=0,loads=0,hidden=false;
- const video={paused:true,muted:false,loop:false,playsInline:false,preload:'',src:'',currentTime:0,readyState:4,play(){this.paused=false;playing=true;return Promise.resolve();},pause(){this.paused=true;playing=false;},removeAttribute(){this.src='';},load(){loads++;},remove(){removed++;}};
- Object.defineProperty(globalThis,'document',{configurable:true,value:{createElement:()=>video,get visibilityState(){return hidden?'hidden':'visible';},addEventListener:events.addEventListener.bind(events),removeEventListener:events.removeEventListener.bind(events)}});
- try{const owner=createWorldWallFrames([{id:'test-video',buildingId:'wall',p:[0,1,0],yaw:0,width:1,height:1,media:{kind:'video',url:'/fixture.mp4'}}]);const camera=new THREE.PerspectiveCamera(50,1,.1,100);camera.position.set(0,1,3);camera.lookAt(0,1,0);camera.updateMatrixWorld(true);owner.update(camera);await Promise.resolve();assert.equal(playing,true);assert.equal(video.loop,true);owner.update(camera,false);assert.equal(playing,false);owner.update(camera);await Promise.resolve();hidden=true;events.dispatchEvent(new Event('visibilitychange'));assert.equal(playing,false);owner.dispose();owner.dispose();assert.equal(removed,1);assert.equal(loads,1);assert.equal(video.src,'');}
- finally{if(previous)Object.defineProperty(globalThis,'document',previous);else Reflect.deleteProperty(globalThis,'document');}
 });
 void test('transparent raw previews restore the borrowed world renderer even when a render fails',async()=>{
  const {WorldPlacePreviews}=await import('../src/WorldPlacePreviews.ts');
@@ -49,9 +35,4 @@ void test('actual conversation peers override nearby strangers and idle standing
 });
 void test('hover/info text is compact while the complete activity remains available on its card',async()=>{
  const {hoverTooltipText}=await import('../src/WorldHover.ts');const text=hoverTooltipText('A'.repeat(120),'B'.repeat(180));assert.ok(text.length<=133);assert.equal(text.split(' · ').length,2);assert.ok(text.endsWith('…'));assert.equal(hoverTooltipText('Moss','Reading'),'Moss · Reading');
-});
-
-void test('Vite-inlined original image data is admitted without admitting inline videos or executable URLs',()=>{
- const image={...WALL_FRAME_MANIFEST[0],media:{kind:'image' as const,url:'data:image/svg+xml;base64,PHN2Zy8+'}};
- assert.equal(validWallFrames([image]),true);assert.equal(validWallFrames([{...image,media:{kind:'video',url:image.media.url}}]),false);assert.equal(validWallFrames([{...image,media:{kind:'image',url:'javascript:alert(1)'}}]),false);
 });

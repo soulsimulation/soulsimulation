@@ -248,7 +248,6 @@
    "src/v2-engine/does-as.test.ts": 1.7,
    "src/v2-engine/source/backoff.test.ts": 1.7,
    "test/world-director-stories.test.ts": 1.7,
-   "src/WorldDecorationGround.test.ts": 1.6,
    "src/WorldEntityLayer.fill-corrections.test.ts": 1.6,
    "src/WorldEntityLayer.resync.test.ts": 1.6,
    "src/browser-storage.test.tsx": 1.6,
