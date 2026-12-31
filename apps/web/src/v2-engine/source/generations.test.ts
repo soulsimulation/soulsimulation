@@ -1,4 +1,3 @@
-// X1 (0.134): copied from v2/web/src/source/generations.test.ts, so the old page's stream reader needs nothing from v2/web.
 // #3825: the public stream starts a new generation from a fresh baseline every few minutes. The page's worker
 // (worker.ts) runs here on a stand-in for the replica WASM against streams served from memory: a new viewer fetches
 // only the newest generation; a live viewer drains the old generation to the handoff's end, checks its version and

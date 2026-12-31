@@ -1,5 +1,5 @@
 // A node record of a world's public history, as the replica's `historyTimeline` gives it, read into the fields the
-// bridge reads (v2/web/src/source/source.ts NodeRec). Moved out of history-worker.ts unchanged (#5783), so the page's
+// bridge reads (source/source.ts NodeRec). Moved out of history-worker.ts unchanged (#5783), so the page's
 // history worker and the notable-moments tool (tools/recording-meta/moments.mjs) read a node one way: no DOM, no
 // worker globals, no replica.
 import {nativeId as key} from './source/carry-fields.ts';

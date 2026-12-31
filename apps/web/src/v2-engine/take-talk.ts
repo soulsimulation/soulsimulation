@@ -12,7 +12,7 @@
 
 import type { Said } from './take-speech.ts';
 
-/** A private turn's public record, as the reader posts it (v2/web/src/source/source.ts SaidRec `private`). */
+/** A private turn's public record, as the reader posts it (source/source.ts SaidRec `private`). */
 type Private = { conversation: string; members: string[] };
 type Who = { soulId: string; name: string };
 

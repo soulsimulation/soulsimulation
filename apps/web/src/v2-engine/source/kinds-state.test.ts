@@ -1,4 +1,3 @@
-// X1 (0.134): copied from v2/web/src/kinds/state.test.ts, so the old page's stream reader needs nothing from v2/web.
 // A node's kind state, from its field map (record key 6) and its kind's entry (#3871).
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';

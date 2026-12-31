@@ -109,7 +109,7 @@ test('the pure parts: seats, postures, props and what is held when', () => {
 
 test('a body with no body kind is the same default person on both pages', () => {
   // the v2 page's BODIES (crowd/bodies.ts), its people in its order, and its id hash (FNV-1a), which picks a default
-  // person by `hash(id) % defaults`: pinned here (X1), so this needs nothing from v2/web
+  // person by `hash(id) % defaults`: pinned here (X1)
   const v2Bodies = ['casual', 'punk', 'woman'];
   const v2Hash = (x: string) => { let h = 2166136261; for (let i = 0; i < x.length; i++) h = Math.imul(h ^ x.charCodeAt(i), 16777619); return h >>> 0; };
   assert.deepEqual([...LOOKS], v2Bodies, 'the v2 page\'s people, in its order');

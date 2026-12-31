@@ -1,4 +1,3 @@
-// X1 (0.134): copied from v2/web/src/source/catch-up.test.ts, so the old page's stream reader needs nothing from v2/web.
 // #3822: a page that joins a world that has run a while catches up without playing every old part as it plays a new
 // one. The page's worker (worker.ts) runs here on a stand-in for the replica WASM (the module `replica`, which records
 // what the worker asked of it) and a stream of 1,000 parts served from memory: the parts older than the clock would

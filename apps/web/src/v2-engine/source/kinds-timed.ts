@@ -1,4 +1,3 @@
-// X1 (0.134): copied from v2/web/src/kinds/timed.ts, so the old page's stream reader needs nothing from v2/web.
 // A value that changes with time, on the page (#3871): the value-now function the world (replica's `timed.rs`) and
 // today's viewer (packages/form-rules/src/rules.ts, `timed:begin`) share, ported here because this page imports nothing
 // from packages/. A timed value is three whole numbers, `{value, per_s, set_us}`; its value at world time t is

@@ -3,7 +3,7 @@
 
 /** The name a body's card shows: its node's, else "Soul" and the node's number. */
 export const nameOf = (id: string, n: { name?: string | null }) => n.name ?? `Soul ${id.split('.').pop()}`;
-/** What a Soul is doing, derived from the copy as the v2 page derives its status (v2/web/src/souls/souls.ts), never sent. */
+/** What a Soul is doing, derived from the copy, never sent. */
 export type Doing = 'speaking' | 'walking' | 'standing' | Wound | (typeof DOING)[keyof typeof DOING] | `aboard — takes off in\u00a0${number}\u00a0s` | `${'carrying' | 'holding'} ${string}`;
 /** The world's wind-down words (B16). */
 export type Wound = 'idle' | 'zombie' | 'asleep';

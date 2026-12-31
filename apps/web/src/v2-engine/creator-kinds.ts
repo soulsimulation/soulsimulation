@@ -11,7 +11,7 @@ import {entityId,layerId} from './entity-id.ts';
 // its old entity), and a thing of the world's own scene a creator removes leaves the layer. A thing moved (the world's
 // own, B2-2's path in world-state.ts, or a creator's, here) moves as the layer eases any moved thing.
 //
-// The record's look, read as #3945 reads it for the v2 page (v2/web/src/kinds/catalogue.ts `recordEntry`, copied, not
+// The record's look, read as #3945 read it for the v2 page (`recordEntry`, copied, not
 // imported): `geometry.parts` (kit shapes in mm, millidegrees and permille, as `souls-god define-kit` writes them) and
 // `geometry.palette`. A model (K3, #3725's design: an allowed upload named by its hash, `1220` and the SHA-256 in hex)
 // is `looks.model: "upload:<hash>"`; the old page fetches it from where the world serves uploads (`/v2/uploads/<hash>`,
@@ -55,7 +55,7 @@ import { doesAs } from './does-as.ts';
 import { LIGHT } from '../gen-mesh/light-on.ts';
 export { heldKindOf } from './held-kind.ts';
 
-/** The reader's node record, the fields read here (v2/web/src/source/source.ts NodeRec). */
+/** The reader's node record, the fields read here (source/source.ts NodeRec). */
 type NodeLike = { id: string; kind: string; parent: string | null; scale?: number; pos?: [number, number, number]; rot?: [number, number, number, number];
   def?: string; defBodies?: [string,string][]; slot?: number | null; slots?: number[][]; soul?: string | null; origin?: string; defines?: string; entry?: Uint8Array; tint?: [string, number][]; weathered?: number[];
   line?: number[][]; lineWidth?: number; /** #11801: the numbers a library thing is drawn by (field 19). */ params?: unknown; openings?: number[][]; outline?: number[][]; fields?: Record<number, unknown>; texts?: Record<number, string | null>; links?: [string, string][]; solids?: number[][]; surfaces?: [number, number[][]][]; gone?: true; name?: string | null; roam?: object };

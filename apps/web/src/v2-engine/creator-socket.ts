@@ -3,9 +3,8 @@
 // (gatewayd `creator.rs`, `POST /v2/creator-token`); its command box goes to the creator's agent through the gateway
 // mailbox (as the owner's box does for a Soul, owner-mailbox.ts), so the agent's `listen` prints it. 0.133 item 6: the
 // panel's Build places, moves and removes a thing with the same verb's batch (place, move and remove, as the creator
-// client's `souls-god place|move|remove` send them; god-ui/BuildBar.tsx). Nothing outside v2/ imports from it (K14), so
-// the session and the edit's bytes follow v2/web/src/panel/session.ts and edit.ts (T10's intent, `souls:edit`) rather
-// than importing them.
+// client's `souls-god place|move|remove` send them; god-ui/BuildBar.tsx). The session
+// and the edit's bytes are T10's intent, `souls:edit`.
 // The token stays in memory only.
 import { Backoff, KEPT_MS, MailBox, BoxSocket, NothingOwned, V2OwnerMailbox, v2MailboxPlace, v2World, viewToken, type MailboxPlace } from './owner-mailbox.ts';
 import { session as pageSession } from '../auth-session.ts';
@@ -48,7 +47,7 @@ export const VERB = 'souls:edit';
 /** Refusals an edit is sent again once for: planned against a version since changed, or numbered under a sequence the
  *  creator's agent has out at that moment (gatewayd `SEQUENCE_IN_USE`, #5006). */
 const AGAIN = new Set(['edit.stale', 'intent.seq-in-use']);
-/** The gateway's protocol version (v2/web/src/source/socket.ts `PROTOCOL`). */
+/** The gateway's protocol version. */
 const PROTOCOL = 2;
 const EXPIRY = 9223372036854775807n;
 /** The most bytes the socket takes in a frame (`replica`'s intent_limits.txt `frame_bytes`); a larger edit is posted. */
@@ -111,7 +110,7 @@ export function opValue(o: Op): Map<number, unknown> {
   return m;
 }
 
-/** The edit intent's value (v2/web/src/panel/edit.ts `editIntent`): by the creator, its sequence, planned against `basis`. */
+/** The edit intent's value: by the creator, its sequence, planned against `basis`. */
 export function intentOf(creator: IdValue, sequence: number, basis: Version, asked: Asked): Map<number, unknown> {
   const params = 'undo' in asked
     ? new Map<number, unknown>([[UNDO, asked.undo === 'undo' ? 1 : 2], ...(asked.of === undefined ? [] : [[WHICH, asked.of] as [number, unknown]])])
@@ -173,7 +172,7 @@ export type PrayerReply = { ok: true; prayers?: V2Prayer[]; waiting?: number; mo
 /** How long a prayer request waits for the directory's reply through the gateway (the creator's daemon waits as long). */
 export const PRAYER_WITHIN_MS = 10_000;
 
-/** The creator's socket (v2/web/src/panel/session.ts `CreatorSession`): T10's first frame each way, the sign-in by
+/** The creator's socket: T10's first frame each way, the sign-in by
  *  message, its outcome, then edits in and answers out. A stale edit (`edit.stale`: planned against a version older than
  *  a node it sets) is sent again once, against the version the refusal carried. Each edit is numbered by `clock` (the
  *  page's: µs), never below the last: the world keeps one sequence per creator, and the creator's agent numbers its

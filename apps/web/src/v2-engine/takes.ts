@@ -1,6 +1,6 @@
 // Stage 3 of the 0.131 recovery plan (#4153): the old page draws a world the new engine runs. The page does not run an
 // engine: it samples recorded take chunks (mars/viewer/engine/take/replay.ts). This module turns the new engine's public
-// body samples (v2/web/src/source's reader: world time in µs, positions in µm) into those chunks, so LiveWorld, its
+// body samples (source/'s reader: world time in µs, positions in µm) into those chunks, so LiveWorld, its
 // renderer and its camera stay as they are. Pure: no page, no socket, no clock.
 //
 // A chunk is TICKS ticks of DT seconds, aligned to whole multiples of TICKS of world time, as the old server's are. Each
