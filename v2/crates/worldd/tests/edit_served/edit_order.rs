@@ -19,24 +19,7 @@
 //! --ignored --nocapture`.
 use super::restart_overlap::{Restart, gap, rest, serve_args, walk_all};
 use super::*;
-
-fn b64(bytes: &[u8]) -> String {
-    const A: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    let mut s = String::new();
-    for c in bytes.chunks(3) {
-        let n = (u32::from(c[0]) << 16)
-            | (u32::from(*c.get(1).unwrap_or(&0)) << 8)
-            | u32::from(*c.get(2).unwrap_or(&0));
-        for k in 0..4 {
-            if k <= c.len() {
-                s.push(A[(n >> (18 - 6 * k) & 63) as usize] as char);
-            } else {
-                s.push('=');
-            }
-        }
-    }
-    s
-}
+use testkit::values::b64;
 
 /// The sim test's ground: the two ponds, flat ground round them, and the box across the square line.
 fn ponds() -> String {

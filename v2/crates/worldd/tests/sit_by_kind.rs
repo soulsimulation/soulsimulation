@@ -13,14 +13,15 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::io::{Read, Write};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::time::Duration;
+use testkit::bodies::hands_and_voice as humanoid;
+use testkit::values::name;
 
 use import_eden::Import;
 use replica::apply::Replica;
-use replica::bodies::{Class, Family, Resource};
 use replica::effects::{
     Actor, Body, Cause, Change, ChangeRec, Effect, Envelope, Header, Part, Rest, schema_hash,
 };
-use replica::encode::{Name, Value, decode, encode};
+use replica::encode::{Value, decode, encode};
 use replica::ids::{Hash, Id, Purpose, Scope, Version};
 use replica::intents::{Fallback, Intent, Target};
 use replica::pose::{Frame, Pose, Quat, Support, Vec3};
@@ -39,10 +40,6 @@ const LINEAGE: Scope = Scope([0x31; 16]);
 const PLACE: &str = "souls:place";
 const WALKER: &str = "test:walker";
 const OPEN_GROUND: &str = "eden:ground";
-
-fn name(s: &str) -> Name {
-    Name::new(s).unwrap()
-}
 
 /// A kind's pinned name.
 fn pinned(kind: &str) -> String {
@@ -71,24 +68,6 @@ fn at2() -> Vec3 {
 /// The zone's place: the replica's root, the open ground under it.
 fn zone_place() -> Id {
     id(90)
-}
-
-fn humanoid() -> Family {
-    let r = |n: &str, class, slot| Resource {
-        name: name(n),
-        class,
-        slot,
-    };
-    Family {
-        name: name("souls:humanoid"),
-        resources: vec![
-            r("souls:leg-left", Class::Locomotion, None),
-            r("souls:leg-right", Class::Locomotion, None),
-            r("souls:hand-left", Class::Manipulator, Some(1)),
-            r("souls:hand-right", Class::Manipulator, Some(2)),
-            r("souls:voice", Class::Voice, None),
-        ],
-    }
 }
 
 /// N2's test world as a town, and its ground.

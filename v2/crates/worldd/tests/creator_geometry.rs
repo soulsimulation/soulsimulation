@@ -3,6 +3,8 @@
 include!("creator_restart/support.rs");
 include!("creator_geometry/actor.rs");
 include!("creator_geometry/fixture.rs");
+
+use testkit::crate_world::crate_entry;
 const M: i64 = 1_000_000;
 
 struct Case {

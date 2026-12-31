@@ -19,9 +19,10 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
+use testkit::values::name;
 
 use replica::effects::{Actor, Body, Change, Part, TransferRec};
-use replica::encode::{Name, Value, decode, encode};
+use replica::encode::{Value, decode, encode};
 use replica::ids::{Id, Scope, Version};
 use replica::intents::{Intent, Target};
 use replica::pose::{Quat, Vec3};
@@ -29,7 +30,7 @@ use replica::rules::json::{self, Value as Json};
 use sim::controller::Stance;
 use worldd::answers::{self, JOIN};
 
-mod world_child;
+use testkit::world_child;
 use world_child::SpawnWorld;
 
 /// Where the stage stands on the test world's open ground, mm, and where Souls are born, m (`slot_exits`' own).
@@ -86,10 +87,6 @@ const UP: u64 = 3;
 const DECK_X: i64 = 3_970;
 const DECK_Z: i64 = 2_470;
 const DECK_Y: i64 = 940;
-
-fn name(s: &str) -> Name {
-    Name::new(s).unwrap()
-}
 
 /// The world's tick, µs (`answers::Config`'s default).
 const TICK_US: i64 = 50_000;

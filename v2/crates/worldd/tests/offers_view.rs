@@ -2,12 +2,13 @@
 //! asker and its lapse to both, as it addresses speech to its hearers (`replica::activity::addressed`), and no one else.
 
 use std::collections::BTreeMap;
+use testkit::values::name;
 
 use replica::activity::{OFFER, OFFER_DECLINED, OFFER_LAPSED};
 use replica::effects::{
     Actor, Body, Cause, Change, ChangeRec, Effect, Envelope, Event, Part, Rest,
 };
-use replica::encode::{Name, Value, encode};
+use replica::encode::{Value, encode};
 use replica::ids::{Hash, Id, Purpose, Scope as IdScope};
 use replica::pose::{Frame, Pose, Quat, Support, Vec3};
 use replica::views::Level;
@@ -21,10 +22,6 @@ const CRATE: &str =
 
 fn id(n: u64) -> Id {
     Id::new(IdScope([0x8e; 16]), n).expect("an id")
-}
-
-fn name(s: &str) -> Name {
-    Name::new(s).expect("a name")
 }
 
 fn part(effects: &[Effect]) -> Part {

@@ -21,6 +21,7 @@ use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::Duration;
+use testkit::values::name;
 
 use replica::effects::{Actor, Body, Part, TransferRec};
 use replica::encode::{Name, Value, decode, encode};
@@ -29,15 +30,11 @@ use replica::intents::{Intent, Target};
 use replica::pose::Vec3;
 use worldd::answers::{self, JOIN};
 
-mod world_child;
+use testkit::world_child;
 use world_child::SpawnWorld;
 
 #[path = "eden/shelf_books.rs"]
 mod shelf_books;
-
-fn name(s: &str) -> Name {
-    Name::new(s).unwrap()
-}
 
 /// The world's end of the gateway's socket, as one Soul.
 struct Client(UnixStream, Id, u64, Scope);

@@ -5,10 +5,11 @@
 //!
 //! `cargo test -p worldd --test follow_order -- --nocapture` prints each case's numbers.
 use std::collections::BTreeMap;
+use testkit::values::name;
 
 use replica::bodies::{Class, Family, Resource};
 use replica::effects::{Actor, Header, schema_hash};
-use replica::encode::{Name, Value, encode};
+use replica::encode::{Value, encode};
 use replica::ids::{Hash, Id, Purpose, Scope};
 use replica::intents::{Intent, Target};
 use replica::kinds::sizes::{Build, Size};
@@ -22,9 +23,6 @@ use worldd::follow_walks::Walks;
 const TICK: i64 = 50_000;
 const M: i64 = 1_000_000;
 
-fn name(s: &str) -> Name {
-    Name::new(s).unwrap()
-}
 fn id(n: u64) -> Id {
     Id::new(Scope([0x71; 16]), n).unwrap()
 }

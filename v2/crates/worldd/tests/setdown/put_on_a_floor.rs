@@ -14,6 +14,7 @@ use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::Duration;
+use testkit::values::int;
 
 use replica::edit::wire::{VERB as EDIT, parameters};
 use replica::edit::{Op, Ref, Spot};
@@ -56,10 +57,6 @@ const BOWLS_AT: [i64; 2] = [-4_000, 12_000];
 
 /// One end of the gateway's socket: who acts, the last sequence, and the world's lineage.
 pub(crate) struct Client(UnixStream, Actor, u64, Scope);
-
-fn int(v: i64) -> Value {
-    u64::try_from(v).map_or_else(|_| Value::Nint(v.unsigned_abs() - 1), Value::Uint)
-}
 
 impl Client {
     /// Asks for an act and does not wait for its answer: a follow has none until it ends.

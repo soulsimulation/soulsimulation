@@ -7,24 +7,17 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::mpsc::channel;
 use std::time::{Duration, Instant};
+use testkit::files::scratch;
 
 use directoryd::directory::stand_in::{KEY_ID, StandIn};
 
 mod full_pipe;
-mod world_child;
 use full_pipe::fill;
+use testkit::world_child;
 use world_child::SpawnWorld;
 
 fn worldd() -> Command {
     Command::new(env!("CARGO_BIN_EXE_worldd"))
-}
-
-fn scratch(tag: &str) -> PathBuf {
-    // Short: a Unix socket's path is at most 104 bytes on macOS.
-    let d = std::env::temp_dir().join(format!("{tag}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&d);
-    std::fs::create_dir_all(&d).expect("a scratch folder");
-    d
 }
 
 /// N2's test world, seeded into `d/w`.

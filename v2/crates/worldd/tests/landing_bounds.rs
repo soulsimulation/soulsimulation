@@ -1,12 +1,12 @@
 //! A landing reads all live admitted bodies, in its own frame, before changing any state.
 use replica::bodies::{Class, Family, Resource, SkillShape, Want};
-use replica::encode::Name;
 use replica::ids::{Id, Scope};
 use replica::kinds::sizes::{Build, Size};
 use replica::pose::{Frame, Pose, Quat, Support, Vec3};
 use replica::tree::Tree;
 use sim::controller::{Controller, Part, Stance};
 use sim::mover::Body;
+use testkit::values::name;
 use worldd::setdown::landing_blockers;
 
 /// No entries, at world time 0: every place here is listed by its own thing.
@@ -14,10 +14,6 @@ const NONE: (&replica::rules::json::Value, i64) = (&replica::rules::json::Value:
 
 fn id(n: u64) -> Id {
     Id::new(Scope([93; 16]), n).unwrap()
-}
-
-fn name(s: &str) -> Name {
-    Name::new(s).unwrap()
 }
 
 fn add(c: &mut Controller, who: Id, ground: Id, position: Vec3, build: Build) {

@@ -8,10 +8,10 @@
 //! no way out of.
 
 use std::collections::BTreeMap;
+use testkit::bodies::legs_and_hands as humanoid;
 
 use import_eden::Import;
 use replica::apply::Replica;
-use replica::bodies::{Class, Family, Resource};
 use replica::edit::{Edit, Op, Ref, Spot, World};
 use replica::effects::Actor;
 use replica::encode::{Name, Value};
@@ -93,23 +93,6 @@ const PLACE_1: Vec3 = Vec3 {
 
 fn bed_at() -> Vec3 {
     Vec3::new(-30 * M, 500_000, 36 * M)
-}
-
-fn humanoid() -> Family {
-    let r = |n: &str, class| Resource {
-        name: Name::new(n).unwrap(),
-        class,
-        slot: None,
-    };
-    Family {
-        name: Name::new("souls:humanoid").unwrap(),
-        resources: vec![
-            r("souls:leg-left", Class::Locomotion),
-            r("souls:leg-right", Class::Locomotion),
-            r("souls:hand-left", Class::Manipulator),
-            r("souls:hand-right", Class::Manipulator),
-        ],
-    }
 }
 
 /// N2's test world as a town, with the header and rules a creator's edit is checked by, and the kind of a thing with

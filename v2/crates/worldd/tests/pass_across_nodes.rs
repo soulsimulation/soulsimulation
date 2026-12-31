@@ -6,11 +6,11 @@
 //! the floor, through the same doorway, at once; measured in the ground's frame, no two come nearer than two bodies'
 //! room, and every walk arrives. On main's engine two came 15 mm apart, on two nodes.
 use std::collections::BTreeMap;
+use testkit::bodies::legs as humanoid;
 
 use import_eden::Import;
-use replica::bodies::{Class, Family, Resource};
 use replica::effects::{Actor, Header, schema_hash};
-use replica::encode::{Name, Value, encode};
+use replica::encode::{Value, encode};
 use replica::ids::{Hash, Id, Purpose, Scope};
 use replica::pose::{Frame, Quat, Vec3};
 use replica::tree::Tree;
@@ -26,18 +26,6 @@ const APART: i64 = 2 * skills::route::ROOM - 20_000;
 
 fn id(n: u64) -> Id {
     Id::new(Scope([0x67; 16]), n).unwrap()
-}
-
-fn humanoid() -> Family {
-    let r = |n: &str| Resource {
-        name: Name::new(n).unwrap(),
-        class: Class::Locomotion,
-        slot: None,
-    };
-    Family {
-        name: Name::new("souls:humanoid").unwrap(),
-        resources: vec![r("souls:leg-left"), r("souls:leg-right")],
-    }
 }
 
 /// N2's test world as a town, with its nodes by name.

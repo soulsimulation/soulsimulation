@@ -43,7 +43,7 @@ mod body_steps;
 use body_steps::{Row, flat, jumps, parts, rows};
 mod in_time;
 mod one_place;
-mod world_child;
+use testkit::world_child;
 use world_child::SpawnWorld;
 
 /// The world's end of the gateway's socket, as one Soul: its socket, id, last sequence and the world's lineage.

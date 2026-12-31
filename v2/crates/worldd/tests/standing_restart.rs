@@ -4,11 +4,11 @@
 //! not sitting. A row written before #3598 (no stance) still reads back as a seat taken sitting.
 
 use std::collections::BTreeMap;
+use testkit::bodies::legs as humanoid;
 
 use import_eden::Import;
-use replica::bodies::{Class, Family, Resource};
 use replica::effects::{Header, Refusal, fixture_bytes, schema_hash};
-use replica::encode::{Name, Value, decode, encode};
+use replica::encode::{Value, decode, encode};
 use replica::ids::{Hash, Id, Purpose, Scope};
 use replica::moves::Place;
 use replica::pose::{Frame, Pose, Quat, Support, Vec3};
@@ -35,18 +35,6 @@ fn body() -> Id {
 
 fn thing() -> Id {
     id(2)
-}
-
-fn humanoid() -> Family {
-    let r = |n: &str| Resource {
-        name: Name::new(n).unwrap(),
-        class: Class::Locomotion,
-        slot: None,
-    };
-    Family {
-        name: Name::new("souls:humanoid").unwrap(),
-        resources: vec![r("souls:leg-left"), r("souls:leg-right")],
-    }
 }
 
 fn town() -> (Town, Id) {
