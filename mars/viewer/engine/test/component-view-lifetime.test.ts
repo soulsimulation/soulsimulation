@@ -1,7 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import { build } from 'esbuild';
 import { ComponentViews } from '../../app/engine-view/components.ts';
 import { FixtureViews } from '../../app/engine-view/fixtures.ts';
 import { PaintOverlay } from '../../app/engine-view/paint.ts';
@@ -123,38 +122,6 @@ test('paint image leases share aliases, survive band updates and release on clea
     assert.equal(JSON.stringify({ initial, painted }), source);
   } finally {
     a.dispose(); b.dispose(); views.dispose();
-  }
-});
-
-test('year backdrop disposal releases shared mesh and line resources once across repeated lifetimes', async () => {
-  // Bundle the actual browser module's extensionless imports without changing them.
-  // External Three imports share the same classes as this native test; no WebGL is created.
-  const bundle = await build({
-    entryPoints: [new URL('../../app/lab/year-walkabout-view.ts', import.meta.url).pathname],
-    bundle: true, write: false, platform: 'node', format: 'esm',
-    plugins: [{ name: 'native-three', setup(builder) {
-      builder.onResolve({ filter: /^three(?:\/|$)/ }, args => ({ path: import.meta.resolve(args.path), external: true }));
-    } }],
-  });
-  const { disposeTree } = await import('data:text/javascript;base64,' + Buffer.from(bundle.outputFiles[0].text).toString('base64'));
-  for (let cycle = 0; cycle < 3; cycle++) {
-    const root = new THREE.Group();
-    const meshGeometry = new THREE.BoxGeometry();
-    const lineGeometry = new THREE.EdgesGeometry(meshGeometry);
-    const texture = new THREE.Texture();
-    const meshMaterial = new THREE.MeshBasicMaterial({ map: texture });
-    const lineMaterial = new THREE.LineBasicMaterial();
-    const nested = new THREE.Group();
-    root.add(new THREE.Mesh(meshGeometry, meshMaterial), nested);
-    nested.add(new THREE.LineSegments(lineGeometry, lineMaterial), new THREE.LineSegments(lineGeometry, lineMaterial));
-    const resources = [meshGeometry, lineGeometry, texture, meshMaterial, lineMaterial];
-    const counts = resources.map(resource => {
-      const count = { value: 0 };
-      resource.addEventListener('dispose', () => count.value++);
-      return count;
-    });
-    disposeTree(root);
-    assert.deepEqual(counts.map(count => count.value), [1, 1, 1, 1, 1], 'old line/mesh resources are released once despite shared drawables');
   }
 });
 

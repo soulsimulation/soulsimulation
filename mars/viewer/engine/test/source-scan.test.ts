@@ -86,8 +86,6 @@ const EXISTING_EXPONENTS: readonly [string, string][] = [
   ['social/slots.ts', 'if (id && id !== except) { const d = (i - ci) ** 2 + (j - cj) ** 2; if (d < bd) { bd = d; best = id; } }'],
   ['spatial/grid.ts', 'if (id) { const d = (i - ci) ** 2 + (j - cj) ** 2; if (d < bd) { bd = d; best = id; } }'],
   ['spatial/path.ts', 'const d = (i - ci) ** 2 + (j - cj) ** 2;'],
-  ['take/metrics.ts', 'const d = Math.sqrt((p[0] - q[0]) ** 2 + (p[1] - q[1]) ** 2) / POS_Q;'],
-  ['take/metrics.ts', 'const d = Math.sqrt((e.pose.p[0] - q[0]) ** 2 + (e.pose.p[2] - q[1]) ** 2);'],
   ['vehicles/curve.ts', 'const d = (i - ci) ** 2 + (j - cj) ** 2;'],
 ];
 const site = (file: string, line: string) => `${file}\0${line}`;

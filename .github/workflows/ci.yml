@@ -496,7 +496,6 @@ jobs:
               node --test --test-concurrency=4 tools/soul-runtime/*.test.mjs tools/soul-trace/*.test.mjs
               # the launcher test that reads content/kinds
               node --test --test-concurrency=4 tools/world-launcher/soul/card-search.test.mjs
-              node --test tools/physical-manifest/check.test.mjs
               # the tools' own tests (tool-tests.mjs toolTests, #8840)
               mapfile -t files < <(node .github/scripts/tool-tests.mjs list | grep .)
               BRAIN_MODE=fake node --test --test-concurrency=4 "${files[@]}"

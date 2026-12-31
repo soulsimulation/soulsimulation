@@ -263,16 +263,9 @@ test('the soul-tools job runs on its own paths, full scope included, and on noth
   assert.ok(!('paths' in jobsFor(['tools/soul-trace/x.test.mjs']).include.find(j => j.name === 'soul-tools')));
 });
 
-test('the physical manifest and its checker select the soul-tools leg', () => {
-  for (const file of ['docs/design/physical-coordination-manifest.json', 'tools/physical-manifest/check.mjs', 'tools/physical-manifest/check.test.mjs']) {
-    assert.deepEqual(names([file]), ['soul-tools']);
-  }
-  // #11205: the check reads the kit's lists of assets
+test('the kit that the tools\' tests import with the page picks the soul-tools leg (#11205)', () => {
   assert.ok(names(['packages/world-compiler/src/core-kit/furniture.json']).includes('soul-tools'));
   assert.ok(!names(['packages/world-compiler/src/joints.ts']).includes('soul-tools'));
-  const workflow = readFileSync(fileURLToPath(new URL('../workflows/ci.yml', import.meta.url)), 'utf8');
-  const tools = workflow.slice(workflow.indexOf('            soul-tools)'), workflow.indexOf('            kinds)'));
-  assert.match(tools, /node --test tools\/physical-manifest\/check\.test\.mjs/);
 });
 
 test('the kinds job (case files) runs only when a kind, the form rules or the entry tools change; full scope never adds it (F1)', () => {

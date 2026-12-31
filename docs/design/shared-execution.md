@@ -4,8 +4,7 @@ This is the proposal for the first shared carry. The current engine's activity c
 [Group builds V1](../architecture/group-builds-v1.md). Issue
 [#681](https://github.com/soulsimulation/soulsimulation/issues/681), part of [#560](https://github.com/soulsimulation/soulsimulation/issues/560)
 and [#623](https://github.com/soulsimulation/soulsimulation/issues/623) S4b. The programme design is
-[physical-coordination.md](physical-coordination.md), and the inventory is
-[physical-coordination-manifest.json](physical-coordination-manifest.json).
+[physical-coordination.md](physical-coordination.md).
 
 It specifies the smallest contract one consensual two-Soul ground carry needs (PC06,
 [#685](https://github.com/soulsimulation/soulsimulation/issues/685)), and how PC04–PC11 grow it. Where it changes current behaviour,
