@@ -305,8 +305,8 @@ a store path inside a value is a byte string, since text in v2 is always a name.
 
 ## The write sum
 
-R2 charges $4.50 a million writes (class A operations;
-[V-viewers-and-history.md](tranche/V-viewers-and-history.md), Fact 2). $2 is 444,444 writes a month. O3's designed
+R2 charges $4.50 a million writes (class A operations; read on 16 Nov 2026,
+<https://developers.cloudflare.com/r2/pricing/>). $2 is 444,444 writes a month. O3's designed
 shipping, one write each ten seconds, is 259,200 ($1.17), which leaves about 185,000 for everything here.
 
 Counted by `cargo run -p archive --release -- count` (W8's in-memory store), on the busiest scripted load there is

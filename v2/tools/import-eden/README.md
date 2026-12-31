@@ -58,11 +58,19 @@ The mapping, the field numbers and what each node holds are in the module doc of
 open ground → things; a thing with rooms → a floor per level → rooms → the things in them and the windows; a doorway
 is a link from the room it opens from to the room, the floor (a balcony) or the open ground it leads to, and its door
 keeps the link's id; a stair is a link between two floors; each named place that is not a room is a node under the
-open ground, holding nobody; the open ground holds the terrain, every 64 m tile's 1 m heights and class bytes as
+open ground, holding nobody (below); the open ground holds the terrain, every 64 m tile's 1 m heights and class bytes as
 exported (N1b, #3197). Today's ids, refs and hashes are stored as bytes, and names by reference (SHA-256), since
 a log's only text is `namespace:name`. Kinds are named as the world's Soul Actions entries (`content/kinds`) name them
 (C12, `kind_name`): the facts' `core:<name>` and `eden:eden_<name>` load as `eden:<name>`, so each thing finds its
 entry.
+
+- **Named places that are not rooms.** Each is a node under the open ground with a name, a kind, its aliases
+  and an outline (a polygon, or a line and a width): every `core/zone` area and other laid-out area; each of
+  the eight waters; a shore for each water; each pier; each hill and mountain; each footpath; each bridge;
+  each landmark. They exist so that an agent can say "along the canal", "on the beach", "by the fountain".
+- **A named place holds nobody.** A body or a thing standing in a named place stays a child of the open
+  ground, or of its room. A named place is found by its outline, never by parenthood: otherwise every step
+  across an outline would be a transfer.
 
 A thing starts in the state today's world draws it in (#4784). The exporter writes its captured state as `state`: the
 entity's bools and whole numbers over its def's defaults. Seeding with the world's entries (`load_with`), the import

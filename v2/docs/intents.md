@@ -24,9 +24,7 @@ B7) and plans and schedules (the client's: I9, R15) are not here.
    B16). The world keeps the marker with the intent in the log, so a replay reads the same.
 3. **What each field holds.** The actor is a Soul or a creator's principal id (T6); a creator driving a body the
    world owns is the actor, with the creator's own sequence, and field 11 names that body; it is there exactly when
-   the actor is a creator, an edit excepted (rule 15) (`creator-without-body`, `body-not-a-creators`). **Field 11 is proposed here for the
-   owner's decision at the trunk stop:** the issue's field list has no place for the body, and lane I's I13 hands
-   back without one (`v2/docs/tranche/I-R-intents-and-replica.md`, "Could not resolve" 2). The sequence is per actor
+   the actor is a creator, an edit excepted (rule 15) (`creator-without-body`, `body-not-a-creators`). The sequence is per actor
    and never reused, so a reconnect never repeats an act. The basis is the version it was decided against (T3:
    lineage, zone, epoch, sequence). The expiry is in world time (T5), never the client's clock. The target is a node,
    or a selector from a closed list that the engine binds at commit and records as its choice: the first, any free

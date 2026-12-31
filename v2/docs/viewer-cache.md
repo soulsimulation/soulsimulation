@@ -216,18 +216,18 @@ names (#4954).
 | Rule | Why | On nginx |
 |---|---|---|
 | Key on the path, and keep the origin's `Vary: Accept-Encoding` | one entry per part; a baseline's br, gzip and plain copies apart | `proxy_cache_key $uri;` (nginx keeps a variant per `Vary`) |
-| Honour the origin's `Cache-Control`; keep no error | a kept 404 hides a part that now exists (Fact 3: Cloudflare keeps a 404 3 min, CloudFront 10 s, Bunny 5 s by default) | the default honours it; `proxy_cache_valid 404 0;` |
+| Honour the origin's `Cache-Control`; keep no error | a kept 404 hides a part that now exists (by default Cloudflare [keeps a 404 3 min](https://developers.cloudflare.com/cache/concepts/default-cache-behavior), CloudFront 10 s) | the default honours it; `proxy_cache_valid 404 0;` |
 | Collapse concurrent misses into one origin request | 2,000 readers asking for a new part at once are one origin request a node | `proxy_cache_lock on;` and, for the pointer's expiry, `proxy_cache_use_stale updating; proxy_cache_background_update on;` |
-| Keep extensionless binary files | parts and the pointer have no extension (Fact 3: Cloudflare does not cache them by default; a cache rule must make them eligible) | the default |
-| Never recompress or transform | the ETag is the decoded bytes' hash; parts are already packed (Fact 8); the origin encodes a baseline itself | `no-transform` is sent; `gzip off;` |
+| Keep extensionless binary files | parts and the pointer have no extension (Cloudflare does not cache them by default; a cache rule must make them eligible) | the default |
+| Never recompress or transform | the ETag is the decoded bytes' hash; parts are already packed; the origin encodes a baseline itself | `no-transform` is sent; `gzip off;` |
 | Keep connections open | a reader makes about three requests a second | `keepalive` to the origin, HTTP/1.1 or 2 to readers |
 
 **Origin requests per part are at most the number of cache nodes**, not one: each edge location (or nginx machine)
 fetches a part once. A CDN with one shield node that fetches for all its edges makes it one. The pointer costs each
 node about one origin request a second.
 
-The owner's alternative to a CDN is two or three unmetered machines running nginx with the settings above (Fact 2:
-Hetzner's ports). The stand-in below proves the rules, not nginx: nginx was not run here.
+The owner's alternative to a CDN is two or three unmetered machines running nginx with the settings above (a
+1 Gbit port with unlimited traffic each: [machines](machines.md#the-goal-priced)). The stand-in below proves the rules, not nginx: nginx was not run here.
 
 ## Tools
 
@@ -268,17 +268,16 @@ Lateness is about one second at the median because the pointer may be one second
 second; the tail at 2,000 is this laptop serving 6,000 requests a second to itself. The stand-in shows the rules hold
 (origin load flat in readers, nothing kept that should not be); it says nothing about a CDN's own behaviour.
 
-## Fact 1, recomputed from V1's part period
+## Traffic at the goal
 
-V1 kept the period at 0.5 s, so the request count is Fact 1's: two parts and one pointer a second is 3 requests a
+The goal is 20,000 viewers for 3 h a day. V1 kept the period at 0.5 s: two parts and one pointer a second is 3 requests a
 viewer-second (the pilot measured 3.00), 60,000 a second for 20,000 viewers, and 19.4 billion a month for 1.8
 million viewer-hours (3 h a day). Quarter-second parts with two pointer reads would double it: 120,000 a second, 39
 billion a month.
 
-Bytes: response headers measured 294 bytes, so 0.9 kB a viewer-second, 5.7 TB a month. With Fact 1's 8 to 10 kB/s
-of parts that is 58 to 71 TB a month. V1's own test world (200 bodies, 40 motion samples a tick) measured 17.8 kB/s
-of parts (8.9 kB a part), which would be 121 TB a month and 3.0 Gbit/s at peak; Fact 10's caveat stands (the real
-stream's size is not known until a world of Eden's kind runs on it). The question below uses about 60 to 120 TB.
+Bytes: response headers measured 294 bytes, so 0.9 kB a viewer-second, 5.7 TB a month. With the 8 to 10 kB/s
+of parts the design reckoned with (synthetic walkers in a model) that is 58 to 71 TB a month. V1's own test world (200 bodies, 40 motion samples a tick) measured 17.8 kB/s
+of parts (8.9 kB a part), which would be 121 TB a month and 3.0 Gbit/s at peak. The question below uses about 60 to 120 TB.
 
 ## The question for the CDN (drafted for the owner to send)
 

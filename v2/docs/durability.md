@@ -195,3 +195,18 @@ ignores the same. The modelled store refuses the stale writer.
   two writers write. `cargo run -p directoryd --example store-check -- --env-file <unit's settings>` checks the
   store a unit uses on one scratch key under `diag/`. R2 matches `If-Match` only on the bare ETag, without quotes.
 - **Checkpoints by time rather than by amount of log.** A busy world's restart grows without bound.
+
+## Checked facts (16 Nov)
+
+- **SQLite** appends to a log, syncs it per commit in its safe mode, and copies it back when it reaches 1,000
+  pages; each record's checksum is chained from the one before and "salted" per log generation so stale
+  records never look valid. <https://www.sqlite.org/wal.html>, <https://www.sqlite.org/fileformat2.html#walformat>
+- **TigerBeetle** replays its log from the last checkpoint, keeps several copies of its root record, and tells
+  a torn tail from damage in the middle (the last from its design notes).
+  <https://docs.tigerbeetle.com/concepts/safety/>, <https://docs.tigerbeetle.com/about/internals/data_file>
+- **Redis** syncs its append-only file every second by default; "always" is one write and one sync per batch
+  (group commit). It loads a file cut at the end and refuses one damaged in the middle. Snapshots restart
+  faster than a long log. <https://redis.io/docs/latest/operate/oss_and_stack/management/persistence/>
+- **Sync.** `fdatasync` covers a file's changed size; a new or renamed file also needs its directory synced; a
+  drive's own cache can still lie. On macOS only `F_FULLFSYNC` reaches the disk, slowly, so disk numbers are
+  measured on Linux. <https://man7.org/linux/man-pages/man2/fsync.2.html>
