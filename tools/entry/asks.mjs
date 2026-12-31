@@ -25,7 +25,7 @@ import {apply, effects} from '../../packages/form-rules/src/effects.ts';
 
 const ROOT = fileURLToPath(new URL('../../', import.meta.url));
 export const ASKS_DIR = join(ROOT, 'content/asks/eden');
-export const E25_LIST = join(ROOT, 'v2/tools/battery/requests.json');
+export const E25_LIST = join(ROOT, 'v2/tools/measure/battery/requests.json');
 export const FORMAT = 'souls-ask/1';
 export const BODY = 'eden:humanoid';
 export const MAP = join(ROOT, 'content/worlds/eden/map.json');

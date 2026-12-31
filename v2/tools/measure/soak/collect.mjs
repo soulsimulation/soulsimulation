@@ -1,6 +1,6 @@
 // The soak's summary (Engine v2 O6, #2803): the minute file as a table by hour, the slopes and the bars.
 //
-//   node v2/tools/soak/collect.mjs <run folder> [--from <hour>] [--json]
+//   node v2/tools/measure/soak/collect.mjs <run folder> [--from <hour>] [--json]
 //
 // Hours count from the run's start (start.txt); hour k is minutes [k*60, k*60+60), printed 1-based as the issue
 // says them ("hour 2" is the second). Per hour: the medians of world and gateway anon memory, their peaks, open

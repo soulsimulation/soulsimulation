@@ -13,7 +13,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileS
 import { homedir, tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { pinnedClient } from '../../client/test/compat/pinned/source.mjs';
+import { pinnedClient } from '../../../client/test/compat/pinned/source.mjs';
 
 // the real client is the one people are served (v2/client/release.json; #7364), fetched by hash (gh's sign-in or GH_TOKEN)
 const client = await pinnedClient();

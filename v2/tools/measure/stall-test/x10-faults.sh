@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# X10 (#4019): the fault pass on a served world. Each arm seeds the Eden slice (`tools/driver/slice.mjs`) with 50 test
+# X10 (#4019): the fault pass on a served world. Each arm seeds the Eden slice (`tools/measure/driver/slice.mjs`) with 50 test
 # Souls, serves it (`worldd serve` and its own gatewayd, fake minds: the agents are the driver's, scripted), runs the
 # 50-agent uneven load (`ladder-50-uneven`) through the driver as clients that come back after a lost socket
 # (`--reconnect`), injects one fault, and prints one row of the fault table (`x10-check`):
@@ -10,12 +10,12 @@
 #   slow     50 viewers follow the Souls' bodies, 10 % of them reading a frame every 2 s, for the whole run
 #
 # Build first (from v2/): cargo build --release -p gatewayd -p worldd -p testworld -p driver -p stall-test.
-# Run from anywhere: tools/stall-test/x10-faults.sh [arm ...]. Scratch goes to <repo>/.local/x10 (X10_ROOT); the run
+# Run from anywhere: tools/measure/stall-test/x10-faults.sh [arm ...]. Scratch goes to <repo>/.local/x10 (X10_ROOT); the run
 # is X10_SECONDS long (default 180) and the fault comes at X10_AT s of the driver's clock (default 60; the drop at
 # X10_DROP_AT, default 120, once the late arrivals are in: an agent drops only if it is there at the drop). Local
 # only: loopback ports, temporary folders, never a production world.
 set -euo pipefail
-cd "$(dirname "$0")/../.."
+cd "$(dirname "$0")/../../.."
 ROOT=$(mkdir -p "${X10_ROOT:-../.local/x10}" && cd "${X10_ROOT:-../.local/x10}" && pwd)
 SECONDS_RUN=${X10_SECONDS:-180}
 AT=${X10_AT:-60}
@@ -33,7 +33,7 @@ base=$ROOT/base
 if [ ! -f "$base/slice.facts.json" ]; then
   mkdir -p "$base"
   "$BIN/testworld" --seed 1 --things 0 --out "$base" > /dev/null
-  node tools/driver/slice.mjs --facts "$base/testworld-s1-t0.facts.json" --out "$base" > /dev/null
+  node tools/measure/driver/slice.mjs --facts "$base/testworld-s1-t0.facts.json" --out "$base" > /dev/null
 fi
 
 printf '| fault | events (from the fault) | agents timed | recovery p50 ms | slowest ms | never back | acked | acked and lost | duplicate receipts | stuck | memory before/peak/end | bar |\n'
@@ -56,7 +56,7 @@ for arm in "${ARMS[@]}"; do
   for _ in $(seq 100); do [ -S "$d/w.sock" ] && break; sleep 0.1; done
   gpid=$(gateway)
   for _ in $(seq 100); do grep -q '^listening' "$d/gatewayd.log" 2> /dev/null && break; sleep 0.1; done
-  node tools/driver/loads.mjs ladder-50-uneven --seconds "$SECONDS_RUN" --seed 1 --out "$d/schedule.txt" > /dev/null
+  node tools/measure/driver/loads.mjs ladder-50-uneven --seconds "$SECONDS_RUN" --seed 1 --out "$d/schedule.txt" > /dev/null
   flags=(--reconnect --trace "$d/trace.txt")
   [ "$arm" = drop ] && flags+=(--drop "0.2@$DROP_AT+20")
   [ "$arm" = slow ] && flags+=(--viewers 50@0.1 --view-key "$d/view.key" --slow-read-ms 2000)

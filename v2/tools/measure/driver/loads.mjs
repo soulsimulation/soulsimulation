@@ -2,13 +2,13 @@
 // (tools/bench/capacity/profiles/shapes.mjs, #2556), imported and never copied. Each load is one schedule, or two
 // merged, and prints its `describe` line.
 //
-//   node v2/tools/driver/loads.mjs <target|target-even|stretch|ladder-<n>-<even|uneven>> [--agents 1000] [--seconds 600] [--seed 1] --out <file>
+//   node v2/tools/measure/driver/loads.mjs <target|target-even|stretch|ladder-<n>-<even|uneven>> [--agents 1000] [--seconds 600] [--seed 1] --out <file>
 //
-// The file is the driver's input (v2/tools/driver/README.md): the describe line, then one act a line, in time order,
+// The file is the driver's input (v2/tools/measure/driver/README.md): the describe line, then one act a line, in time order,
 // `<due ms> <agent> <kind> <verb>`, with `-` for a kind no v2 intent carries yet.
-import { isMain } from '../../../tools/lib/is-main.mjs';
+import { isMain } from '../../../../tools/lib/is-main.mjs';
 import { writeFileSync } from 'node:fs';
-import { SHAPES, describe, schedule, summarize } from '../../../tools/bench/capacity/profiles/shapes.mjs';
+import { SHAPES, describe, schedule, summarize } from '../../../../tools/bench/capacity/profiles/shapes.mjs';
 
 /** Each shape kind's v2 intent (its verb, v2/docs/intents.md rule 4). A kind missing here is sent as nothing,
  *  counted and reported by the driver. */

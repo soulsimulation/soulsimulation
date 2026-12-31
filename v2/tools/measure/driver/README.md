@@ -7,7 +7,7 @@ uses it (I11, V16, O5, O6, G8, R11's crowd). The agents are scripted: no model i
 ```sh
 cd v2
 cargo build --release -p gatewayd -p worldd -p driver
-node tools/driver/loads.mjs target --seed 1 --out <run folder>/schedule.txt
+node tools/measure/driver/loads.mjs target --seed 1 --out <run folder>/schedule.txt
 target/release/driver --schedule <run folder>/schedule.txt --dir <run folder> [--think-ms 0] [--late-ms 50]
 ```
 
@@ -56,7 +56,7 @@ cd v2
 cargo build --release -p driver
 node tools/ops/test-soul pair <world> 100 --directory <origin> --out <private folder>/souls.tokens
 for arm in uneven even; do
-  node tools/driver/loads.mjs ladder-100-$arm --seconds 600 --seed 1 --out <run folder>/$arm/schedule.txt
+  node tools/measure/driver/loads.mjs ladder-100-$arm --seconds 600 --seed 1 --out <run folder>/$arm/schedule.txt
   target/release/driver --schedule <run folder>/$arm/schedule.txt --dir <run folder>/$arm \
     --remote ws://<gatewayd host>:<port> --tokens <private folder>/souls.tokens
 done
@@ -94,7 +94,7 @@ The report adds `refusedBy`, the refusals by `<verb> <name>`. Each agent waits 1
 answers (a form's receipt comes when it ends); one never answered by then is `unanswered`, and one answered accepted
 that has not ended is counted in `unfinished`.
 
-**Rehearsing locally.** `node tools/driver/slice.mjs --facts <testworld facts> --out <folder>` puts an Eden slice on
+**Rehearsing locally.** `node tools/measure/driver/slice.mjs --facts <testworld facts> --out <folder>` puts an Eden slice on
 N2's test world (20 benches, 15 chairs, 3 speakers, 2 books, 2 apples, with Eden's own entries; its bodies
 have no entry, so gestures and sit-ground stand in as walks). Seed it and serve it behind a gatewayd with its entries, then run the driver as above:
 
@@ -102,12 +102,12 @@ have no entry, so gestures and sit-ground stand in as walks). Seed it and serve 
 cd v2
 cargo build --release -p gatewayd -p worldd -p testworld -p driver
 target/release/testworld --seed 1 --things 0 --out <folder>
-node tools/driver/slice.mjs --facts <folder>/testworld-s1-t0.facts.json --out <folder>
+node tools/measure/driver/slice.mjs --facts <folder>/testworld-s1-t0.facts.json --out <folder>
 target/release/worldd seed --facts <folder>/slice.facts.json --dir <folder>/w --souls 50 --at 0,0 --entries <folder>/entries
 target/release/worldd serve --dir <folder>/w --socket <folder>/w.sock &
 target/release/gatewayd --listen 127.0.0.1:0 --world <folder>/w.sock --tokens <folder>/w/tokens --build 1220 \
   --entries <folder>/w/entries &       # prints `listening <address>`
-node tools/driver/loads.mjs ladder-50-uneven --seconds 120 --seed 1 --out <folder>/schedule.txt
+node tools/measure/driver/loads.mjs ladder-50-uneven --seconds 120 --seed 1 --out <folder>/schedule.txt
 target/release/driver --schedule <folder>/schedule.txt --dir <folder>/run --tokens <folder>/w/souls.tokens \
   --remote ws://<address>
 ```
@@ -153,7 +153,7 @@ what the box needs; Eden's facts file is copied to it).
 
 ## Faults (X10, #4019)
 
-Flags for a fault pass on a served world (`v2/tools/stall-test/x10-faults.sh` runs the whole pass and prints its
+Flags for a fault pass on a served world (`v2/tools/measure/stall-test/x10-faults.sh` runs the whole pass and prints its
 table, `x10-check` reads each arm):
 
 - `--reconnect`: an agent whose socket is lost comes back as the runbook's client does (a wait inside 2 s, then a try

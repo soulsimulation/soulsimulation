@@ -466,7 +466,7 @@ if (ONLY.has('4')) {
 // ---- 3: the seeded Souls driven, the page sampled ----
 if (ONLY.has('3')) {
   const D = join(OUT, 'driver'); mkdirSync(D);
-  execFileSync(process.execPath, [join(repo, 'v2/tools/driver/loads.mjs'), `mix-${AGENTS}-even-every4`, '--seconds', String(SECONDS), '--seed', '1', '--out', join(OUT, 'schedule.txt')], { stdio: 'ignore' });
+  execFileSync(process.execPath, [join(repo, 'v2/tools/measure/driver/loads.mjs'), `mix-${AGENTS}-even-every4`, '--seconds', String(SECONDS), '--seed', '1', '--out', join(OUT, 'schedule.txt')], { stdio: 'ignore' });
   const { ctx, page } = await worldPage(false);
   const close = new Map(); const worst = { overlapChunks: 0, pair: null }; let overlapPairs = 0, samples = 0, lastTick = -1;
   const sampler = setInterval(async () => {
