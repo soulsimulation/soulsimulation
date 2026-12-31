@@ -8,12 +8,12 @@
 // another shape, and its boxes. Where they differ, the entry's top is what all of them have, and where their heights
 // differ it states none.
 //
-//   node tools/set-down/tops.mjs            every kind that says it has a top: what is measured, and what its entry says
-//   node tools/set-down/tops.mjs <kind>...  the same for these, `eden:<name>`, each def apart
+//   node tools/check/set-down/tops.mjs            every kind that says it has a top: what is measured, and what its entry says
+//   node tools/check/set-down/tops.mjs <kind>...  the same for these, `eden:<name>`, each def apart
 import {mkdtempSync, rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {isMain} from '../lib/is-main.mjs';
+import {isMain} from '../../lib/is-main.mjs';
 import {drawnTops, entries} from './heights.mjs';
 
 /** The grid a top is measured on, mm; how far off its height a point may be drawn; the room it has over it. */

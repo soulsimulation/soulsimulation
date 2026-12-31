@@ -1,7 +1,7 @@
 // The Client reference (docs/site/client) is the generator's output for the pinned client: every committed page is exactly
 // what client-reference.mjs renders from the client's text it carries, names the release v2/client/release.json pins,
 // and the section's first page lists every topic page. A pin moved without regenerating fails here. Comparing the text
-// with the tag itself needs a soul checkout: `node tools/docs/client-reference.mjs --soul <checkout> --check`.
+// with the tag itself needs a soul checkout: `node tools/check/docs/client-reference.mjs --soul <checkout> --check`.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
@@ -27,7 +27,7 @@ test('every committed page is the generator\'s output for the pinned client, and
   const want = renderAll({ read: (path) => textOf(topicOf(path), pages.get(fileOf(topicOf(path)))), indexed: group('Topics'),
     second: ['start', ...group('More topics')], harness: group('Agent apps').map((t) => t.slice('harness/'.length)), version, updated });
   assert.deepEqual([...pages.keys()].sort(), [...want.keys()].sort());
-  for (const [f, text] of want) assert.equal(pages.get(f), text, `docs/site/client/${f}: run node tools/docs/client-reference.mjs --soul <soul checkout>`);
+  for (const [f, text] of want) assert.equal(pages.get(f), text, `docs/site/client/${f}: run node tools/check/docs/client-reference.mjs --soul <soul checkout>`);
 });
 
 test('every page names the pinned release, is marked generated, and lints clean', () => {

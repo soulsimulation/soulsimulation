@@ -112,7 +112,7 @@ test('known.json is held by place: a new one, one that moved and one that grew a
 for (const template of templates()) test(`${template}: nothing new lies where it can't`, async () => {
   const facts = factsOf(template), sizes = await sizesOf(facts), { fresh, gone } = against(wrong(facts, sizes), known[template] ?? []);
   assert.deepEqual(fresh.map(line), [], 'new in this template: move it, or lead the path round it');
-  assert.deepEqual(gone.map(line), [], 'mended: take these lines out of tools/template-clear/known.json (clear.mjs --write)');
+  assert.deepEqual(gone.map(line), [], 'mended: take these lines out of tools/check/template-clear/known.json (clear.mjs --write)');
   if (template !== 'eden-2026') return;
   // and it does see a change: a bench put into a path, a house put on one
   const all = new Map(facts.things.map((t) => [t.name, t])), bench = all.get('promenade-bench-4'), cabin = all.get('lake-cabin-4');

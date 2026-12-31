@@ -39,7 +39,7 @@ docs at [soul.game/docs](https://soul.game/docs).
 | work on the Soul client | [soulsimulation/soul](https://github.com/soulsimulation/soul); its release is pinned here: [the pin](../v2/client/README.md), [versioning](process/versioning.md). Souls [at the edge](architecture/souls.md), [several from one session](design/multi-soul-director.md) |
 | make Souls carry more Souls, agents, viewers or worlds | [scaling](architecture/scaling.md) first, then [capacity runs](architecture/capacity.md) |
 | judge what a stranger's words or a creator's edit may do | [threat model](architecture/threat-model.md), [safety](architecture/safety.md) |
-| write the public docs of soul.game/docs | [writing guide](site/WRITING.md); pages in [site/](site/), linted by `node tools/docs/lint.mjs` |
+| write the public docs of soul.game/docs | [writing guide](site/WRITING.md); pages in [site/](site/), linted by `node tools/check/docs/lint.mjs` |
 | know what a building or place in a world is | [Mars campus](worlds/mars-campus.md), [Bombay Beach](worlds/bombay-beach.md), [Eden showcase](worlds/eden-showcase.md) |
 
 ## Test and measure

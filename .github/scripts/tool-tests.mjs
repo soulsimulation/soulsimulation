@@ -15,7 +15,7 @@ import { BROWSER, MEDIA, playtestSet } from './playtest-tests.mjs';
 import { BY_HAND } from './tests-not-run.mjs';
 
 /** The folders whose test files, at any depth, the soul-tools job runs. A change to one picks the job (ci-scope.mjs). */
-export const TOOL_DIRS = ['scripts', 'tools/bench', 'tools/film/camera-reel', 'tools/cdn', 'tools/coordinator', 'tools/docs', 'tools/film/launch-video', 'tools/lib',
+export const TOOL_DIRS = ['scripts', 'tools/bench', 'tools/film/camera-reel', 'tools/cdn', 'tools/coordinator', 'tools/check/docs', 'tools/film/launch-video', 'tools/lib',
   'tools/make/mars-fidelity', 'tools/make/mesh-floors', 'tools/proof', 'tools/film/recording-meta', 'tools/score', 'tools/page/speed', 'tools/test-harness', 'v2/tools/bench/late-parts', 'v2/tools/bench/stage2a',
   'worlds/patches'];
 /** Single files that run beside them. */

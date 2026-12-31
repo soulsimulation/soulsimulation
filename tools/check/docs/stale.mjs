@@ -3,8 +3,8 @@
 // one line per page and source, so a writer can tell which pages may have gone stale. A source given as a URL (the Soul
 // client's files live in the soulsimulation/soul repository) is not checked. Always exits 0.
 //
-//   node tools/docs/stale.mjs [--dir docs/site]
-import { isMain } from '../lib/is-main.mjs';
+//   node tools/check/docs/stale.mjs [--dir docs/site]
+import { isMain } from '../../lib/is-main.mjs';
 import { execFileSync } from 'node:child_process';
 import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { join, relative, resolve } from 'node:path';

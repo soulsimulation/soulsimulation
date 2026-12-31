@@ -4,7 +4,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { factsOf, groundOf } from './clear.mjs';
-import * as L from '../make/worlds/bombay-beach/layout.mjs';
+import * as L from '../../make/worlds/bombay-beach/layout.mjs';
 
 /** What a walker takes without a tread, metres (the engine's STEP). */
 const STEP = 0.22;

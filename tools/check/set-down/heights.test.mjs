@@ -10,13 +10,13 @@ import {fileURLToPath} from 'node:url';
 import {common, row, topAt} from './tops.mjs';
 import {OFF, drawnWhen, heights, measure, offAt, topBox, worst} from './heights.mjs';
 
-const root = fileURLToPath(new URL('../..', import.meta.url));
+const root = fileURLToPath(new URL('../../..', import.meta.url));
 const known = JSON.parse(readFileSync(new URL('./known.json', import.meta.url), 'utf8'));
 
 /** The list as it stands on main, or null where this checkout has no main or main has no list yet. */
 function onMain() {
   const git = (...a) => execFileSync('git', a, {cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore']}).trim();
-  try { return JSON.parse(git('show', `${git('merge-base', 'HEAD', 'origin/main')}:tools/set-down/known.json`)); } catch { return null; }
+  try { return JSON.parse(git('show', `${git('merge-base', 'HEAD', 'origin/main')}:tools/check/set-down/known.json`)); } catch { return null; }
 }
 /** Whether another version of `kind` is on the list. */
 const listed = (kind, list) => Object.keys(list).some(k => k.includes('@') && k.split('@')[0] === kind.split('@')[0]);
@@ -102,7 +102,7 @@ test('every kind that says it has a top holds a thing within 20 mm of what is dr
   const {rows, left} = await measure();
   assert.ok(rows.size > 50, `${rows.size} kinds measured`);
   // first what could not be measured: without its stored mesh a kind that is right would be told to leave the list
-  assert.deepEqual(left, known.notMeasured, 'the kinds it cannot measure, and why. For a missing stored mesh: pnpm assets:pull --only "$(node tools/set-down/heights.mjs --media)"');
+  assert.deepEqual(left, known.notMeasured, 'the kinds it cannot measure, and why. For a missing stored mesh: pnpm assets:pull --only "$(node tools/check/set-down/heights.mjs --media)"');
   assert.deepEqual(faults(rows, known.off), []);
   const main = onMain();
   const grown = Object.keys(known.off).filter(k => main && !(k in main.off) || known.off[k] > (main?.off[k] ?? Infinity));

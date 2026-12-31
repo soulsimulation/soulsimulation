@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 
-const root = resolve(import.meta.dirname, '../..'), json = (f) => JSON.parse(readFileSync(join(root, f), 'utf8'));
+const root = resolve(import.meta.dirname, '../../..'), json = (f) => JSON.parse(readFileSync(join(root, f), 'utf8'));
 const files = (dir) => readdirSync(join(root, dir), { withFileTypes: true })
   .flatMap((e) => (e.isDirectory() ? files(join(dir, e.name)) : e.name.endsWith('.json') ? [join(dir, e.name)] : []));
 const entries = new Map(files('content/kinds').map(json).filter((d) => d?.format === 'souls-entry/1').map((d) => [d.kind, d]));

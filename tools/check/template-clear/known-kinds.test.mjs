@@ -9,7 +9,7 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { factsOf, templates } from './clear.mjs';
 
-const root = fileURLToPath(new URL('../../', import.meta.url)), dir = 'worlds/templates';
+const root = fileURLToPath(new URL('../../../', import.meta.url)), dir = 'worlds/templates';
 
 test('every kind of a template is in the library or on the list, and the list is in order', () => {
   const tmp = mkdtempSync(join(tmpdir(), 'known-kinds-'));

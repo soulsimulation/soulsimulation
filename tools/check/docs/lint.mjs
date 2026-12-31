@@ -4,14 +4,14 @@
 // something the site serves, and no page text carries a local path, a private address or a host other than ours.
 // The writing rules behind these checks: docs/site/WRITING.md.
 //
-//   node tools/docs/lint.mjs [--dir docs/site]     exit 0 clean, 1 with one line per problem
-import { isMain } from '../lib/is-main.mjs';
+//   node tools/check/docs/lint.mjs [--dir docs/site]     exit 0 clean, 1 with one line per problem
+import { isMain } from '../../lib/is-main.mjs';
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { SERVED_WORLD_FILES } from '../world-launcher/served-files.mjs';
+import { SERVED_WORLD_FILES } from '../../world-launcher/served-files.mjs';
 
-export const ROOT = resolve(fileURLToPath(new URL('.', import.meta.url)), '../..');
+export const ROOT = resolve(fileURLToPath(new URL('.', import.meta.url)), '../../..');
 export const SITE = join(ROOT, 'docs/site');
 /** Files in docs/site that are not pages. */
 export const NOT_PAGES = new Set(['WRITING.md']);
@@ -144,7 +144,7 @@ export function lintTree(dir = SITE) {
 
 if (isMain(import.meta.url)) {
   const i = process.argv.indexOf('--dir');
-  if (i > 0 && !process.argv[i + 1]) { console.error('usage: node tools/docs/lint.mjs [--dir <docs dir>]'); process.exit(2); }
+  if (i > 0 && !process.argv[i + 1]) { console.error('usage: node tools/check/docs/lint.mjs [--dir <docs dir>]'); process.exit(2); }
   const dir = i > 0 ? resolve(process.argv[i + 1]) : SITE;
   const { pages, problems } = lintTree(dir);
   for (const p of problems) console.log(`${p.file}: ${p.code}: ${p.message}`);

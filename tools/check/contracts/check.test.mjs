@@ -1,4 +1,4 @@
-// node --test tools/contracts/check.test.mjs
+// node --test tools/check/contracts/check.test.mjs
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
@@ -8,8 +8,8 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { check, declared, parseContracts } from './check.mjs';
 
-const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
-const SCRIPT = join(ROOT, 'tools/contracts/check.mjs');
+const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
+const SCRIPT = join(ROOT, 'tools/check/contracts/check.mjs');
 const contracts = parseContracts(readFileSync(join(ROOT, 'docs/architecture/contracts.md'), 'utf8'));
 
 function run(args, env = {}) {

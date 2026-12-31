@@ -9,7 +9,7 @@ const { things, ground, places } = factsOf('eden-2026');
 const height = groundOf(ground);
 const waters = things.filter(t => t.water?.area);
 const entries = new Map(['play/petanque_piste', 'play/tennis_court', 'play/volleyball_net', 'field/football_pitch'].map(path => {
-  const entry = JSON.parse(readFileSync(new URL('../../content/kinds/' + path + '.json', import.meta.url)));
+  const entry = JSON.parse(readFileSync(new URL('../../../content/kinds/' + path + '.json', import.meta.url)));
   return [entry.kind, entry];
 }));
 
