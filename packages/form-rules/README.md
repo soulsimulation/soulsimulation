@@ -124,8 +124,7 @@ before a need is read, so a form never reads or writes a field it does not name.
 choices (`of`, a role's own places, #7036) is checked the same way, and one left out is chosen among them; a `part` argument that lists its own is checked too. A refusal of a need compared with a
 value argument names as its fix the same form with the first other choice that meets it (brush the cell the other
 way). `any` (at least one of two or more fields of this kind is `not` a value; a refusal is `field_differs` with
-`detail: {fields, found: [each value], wanted: {not}}`, and its fix is a form that sets one of them to another value). The range, hand and room needs and the `transfer` effect are not in the entry format yet; their cases use
-the test kinds in `cases/kinds/test/`.
+`detail: {fields, found: [each value], wanted: {not}}`, and its fix is a form that sets one of them to another value).
 
 ## A case
 
@@ -313,8 +312,7 @@ switch and its lamps, a street lamp, a kettle on a stove, a shop, a chiming door
 
 ## An activity
 
-An activity kind carries a `roles` section (proposed for the format on
-[#2842](https://github.com/soulsimulation/soulsimulation/issues/2842); the format page's "An activity" section says what it
+An activity kind carries a `roles` section ([#2842](https://github.com/soulsimulation/soulsimulation/issues/2842); the format page's "An activity" section says what it
 holds). `place(input)` takes a rule case's input whose act is an entering form of the activity: the form that links a
 role to the actor and puts the actor into a slot argument. It returns `{verdict: "yes", role, place, args}`, with the
 first free place by the role's rule filled into the argument, or `{verdict: "no", reason: "no_free_place", role,
@@ -326,7 +324,7 @@ A file in `cases/activity/` is `{"format": "souls-activity-cases/1", "about": ..
 state, the `activity` node, and the Souls who `enter` in order: each with its `actor`, `form`, `receipt` and what
 `enter` should return (`expect`). The test checks that every body is where the rules placed it and that no place is
 given twice. Then it compares the nodes `after`. The examples are a lecture in three rooms and a supper whose host
-must be its owner. Both are test kinds, because `roles` is not in the entry format yet.
+must be its owner. Both are test kinds.
 
 ### Leaving, the "now" line and the end
 
@@ -379,9 +377,8 @@ looks table, a state and the time since it changed into where each part of its m
 millidegrees and millimetres, scale and glow in permille, show, tint, and pick by choice. The table is written in
 [the entry format](../../docs/soul-actions/entry-format.md#the-looks-table); `checkTable` names what is wrong with one.
 Its cases are `cases/looks/` (kinds in `cases/looks/kinds/`); `node --test packages/form-rules/src/looks.test.ts` runs
-them and `node packages/form-rules/bin/looks-browser-check.mjs` checks Node against a browser build. Today's page
-calls it for a def whose `make.args.looks_table` carries a table (`apps/web/src/gen-mesh/vocab-look.ts`); the wiring is
-thrown away when Engine v2 draws things (V17, V8), the table and the function carry over.
+them and `node packages/form-rules/bin/looks-browser-check.mjs` checks Node against a browser build. The page
+calls it for a def whose `make.args.looks_table` carries a table (`apps/web/src/gen-mesh/vocab-look.ts`).
 
 A row may follow a timed field (below; SA-D1b, [#2886](https://github.com/soulsimulation/soulsimulation/issues/2886)): the
 state holds its three stored numbers and `looks({..., now_us, fields})` reads it with `valueAt` at the viewer's world
@@ -412,4 +409,4 @@ the same cases.
 
 A file in `cases/timed/` is `{"format": "souls-timed-cases/1", "about": ..., "cases": [...]}`. A case names a kind
 and a field, a stored value, `values` as `[now_us, value]` and `crossings` as a level, `from_us` and the expected
-time (or `null`). The `timed` type is not in the entry format yet; its cases use `cases/kinds/test/timed_kettle.json`.
+time (or `null`). Its cases use `cases/kinds/test/timed_kettle.json`.
