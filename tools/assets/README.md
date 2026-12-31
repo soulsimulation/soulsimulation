@@ -45,7 +45,6 @@ retry and each failed path is printed with its reason as it happens, also with `
 | CI (`.github/workflows/ci.yml`) | Legs with `assets` pull into `~/.cache/sim-assets`. GitHub-hosted runners restore it from the Actions cache keyed by the manifest, saved only by a pull on `main`; self-hosted runners keep it on disk. |
 | Web build | `apps/web` `prebuild` checks the `web` set (Vite only warns on a missing `new URL()` asset). |
 | Release (`tools/world-launcher/deploy/release.sh`) | Pulls `web` into the worktree before the build and `web,runtime` into the archived release tree. |
-| Modal gate (`tools/test-harness/remote-suite.sh`) | Stages this directory; `modal_suite.py` fills a cache layer keyed by the manifest, and each extracted tree pulls from it. |
 | Modal web build (`tools/world-launcher/deploy/modal-web-build.py`) | Pulls the `web` set after `pnpm install`. |
 
 ## Adding or changing a media file

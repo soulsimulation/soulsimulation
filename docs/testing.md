@@ -392,11 +392,9 @@ which runs everything before a release. Until 18 Nov a push covered by a full me
 measured on one hosted run (`test-leg-durations.json`); a missing or stale entry only unbalances the legs, never drops
 or repeats a file. The old engine's Soul Action test legs were retired in #2839.
 
-**Soul runtime and trace tests.** `tools/soul-runtime/*.test.mjs` and `tools/soul-trace/*.test.mjs` run as the CI job
-`soul-tools`, with the tools' own tests one and a half to two minutes hosted. It is picked by its own paths (`tools/soul-runtime`,
-`tools/soul-trace`, `tools/world-launcher/soul`, `content`, `packages/form-rules`, and the page's code, `apps/web/src` and
-`apps/web/test`, which the tools' tests import or read, #11205) and by every full-scope run, and a failure blocks through
-`ci-ok`.
+**The job `soul-tools`** runs the tools' own tests, one and a half to two minutes hosted. It is picked by its own paths
+(`tools/world-launcher/soul`, `content`, `packages/form-rules`, and the page's code, `apps/web/src` and `apps/web/test`, which
+the tools' tests import or read, #11205) and by every full-scope run, and a failure blocks through `ci-ok`.
 
 **Every test file runs in some job** (#8840). `.github/scripts/tool-tests.test.mjs`, in the `repo` job, reads the commands
 of the jobs and fails with the name of each `*.test.*` file that none of them runs. `soul-tools` also runs the tests in
@@ -446,7 +444,7 @@ full-scope run. Changes to shared engine inputs pick the engine legs. The client
 the client pick-up check. Other client and page inputs can also select `v2-rust`, the hatch tests in `v2-sim`,
 or `v2-wasm` for the pinned client compatibility source. The Rust legs have no path selection for `v2/docs`.
 A change only under `v2/` runs v2 legs
-alone, has release-gate scope `none` (no walk, bundle, conformance or remote gate) and is T1, its docs included. The
+alone, has scope `none` in the path map (no walk, bundle or conformance tests) and is T1, its docs included. The
 strict tiers for the core (`v2/crates/sim`, `replica`, `skills` T3; `v2/web` T2) are written in
 `docs/process/PROOF-POLICY.yml` and switched on at the cut-over by X8 (#2839). The publication check and the secret
 scanner always apply. Later tasks add their steps to a leg in `v2/tools/ci.sh`, not new jobs.
@@ -504,15 +502,22 @@ commands, which need a core plan there, and `settled`. Viewer arms above 2,000 a
   `<unit>.d` drop-in under `/etc/systemd/system`, run `sudo systemctl daemon-reload` and delete the directory. Finally,
   delete the runner on GitHub (`gh api -X DELETE repos/soulsimulation/soulsimulation/actions/runners/<id>`).
 
-## Remote gate
+## Renames
 
-[testing/remote-gate.md](testing/remote-gate.md): `tools/test-harness/release-gate.sh` qualifies the complete suite for a
-candidate: the steps CI ran identically at that commit come from CI, the rest run on Modal and are compared with the
-baseline. Clean means 0 new failures, 0 blockers and 0 unexpected skips.
-The release head always takes the full scope; candidates may use `--scope auto`. The baseline comes from a cache, and
-docs/tools-only changes are never gated ([Modal policy](process/modal-policy.md)). A PR that removes or renames a test
-the gate compares adds its `tools/test-harness/renames.json` entry in the same change, and a newly skipped test its
-`quarantine.json` entry; CI's `repo` job checks both ([renames](testing/remote-gate.md#renames)).
+A pull request that removes or renames a test of the page, the packages, the launcher, `client-eval` or
+`tools/test-harness` declares it in `tools/test-harness/renames.json`, so no test disappears unsaid (#1462). CI's `repo`
+job runs `.github/scripts/gate-renames.mjs`, which reads the literal titles of `test()`, `it()`, `describe()`, `suite()`
+and `t.test()` in each changed test file at the merge base and at the head.
+
+- **A rename** has `step` (the suite, `fileStep` in the script), `from`, `to` (an id or a list), `reason` and `pr`. An id
+  is `ancestors > title`, with the package first for V3-packages.
+- **A removal** has `removed: true` in place of `to` (#5539). The reason is required.
+- **A suite title** that is gone needs entries for the tests under it.
+- **A new unconditional `skip` or `todo`** needs its `tools/test-harness/quarantine.json` entry.
+
+Titles built at run time are listed as unchecked, and so are the literal titles gone from a suite whose changed files build
+titles at run time: they may still run. A regex literal with a quote or backtick can mislead the reader for that file. To
+check a branch: `node .github/scripts/gate-renames.mjs --base origin/main`.
 
 ## Capacity qualification workflow
 

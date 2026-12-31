@@ -155,7 +155,7 @@ export function packageRun(runDir, { select = [] } = {}) {
   const index = { package: 1, private: true, createdAt: new Date().toISOString(), outcome, measurements,
     recordings: recordings.map((r) => ({ camera: r.camera, file: r.file ? rel(r.path) : null, bytes: r.bytes, sha256: r.sha256, durationSec: r.durationSec, videoSec: r.videoSec ?? null, encoding: r.encoding ?? null, mbPerMin: r.mbPerMin ?? null, partial: r.partial, requested: r.requested, actual: r.actual, pageErrors: r.pageErrors?.length ?? 0 })),
     previews: previews.map((p) => ({ file: rel(join(pdir, p.file)), sha256: p.sha256, fullProof: false, source: p.source })),
-    diagnostics: receipt.diagnostics ? { requested: true, result: receipt.diagnostics.capture?.result ?? null } : { requested: false }, limits };
+    limits };
   // Selected projection: only what was named, run-relative, nothing that looks like a private path.
   const want = new Set(select), refused = [];
   const picked = [

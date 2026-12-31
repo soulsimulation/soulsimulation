@@ -23,8 +23,7 @@ const TOOL_FILES = ['.github/scripts/capacity-qualify.test.mjs', '.github/script
 /** Read the built page: the types-web job runs them, after its build. */
 const BUILT = /^tools\/test-harness\/bundle-budget\//;
 /** Too slow for a pull request: the packages job runs them, daily. */
-export const SLOW = ['tools/test-harness/release-gate.test.mjs',
-  'mars/viewer/app/engine-view/humans-gesture-ground.test.ts', 'mars/viewer/app/engine-view/humans-gesture-jump.test.ts'];
+export const SLOW = ['mars/viewer/app/engine-view/humans-gesture-ground.test.ts', 'mars/viewer/app/engine-view/humans-gesture-jump.test.ts'];
 
 export const toolTests = tracked => tracked.filter(f => /\.test\.mjs$/.test(f) && (TOOL_FILES.includes(f) || TOOL_DIRS.some(d => f.startsWith(`${d}/`)))
   && !BUILT.test(f) && ![...SLOW, ...MEDIA, ...BROWSER].includes(f));

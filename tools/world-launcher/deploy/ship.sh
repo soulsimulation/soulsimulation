@@ -8,7 +8,7 @@
 #     --sha      the commit to ship: must be HEAD, clean and on origin/main
 #     --dry-run  prints every step and its commands; touches nothing remote and writes nothing. Exit 1 if a guard would stop
 #     --no-switch  every step for real except the backup and the activation: stage (without install.sh), the probe and
-#                every check run against the build that stays live; nothing to roll back, so no backup. Receipts are checked when SHIP_RECEIPTS is set, never required. Result: staged
+#                every check run against the build that stays live; nothing to roll back, so no backup. Result: staged
 #     --no-eyes  skip the browser steps (probe-start, probe-check, walks, poster, stall): a GPU workstation runs them over
 #                HTTPS with ship/eyes.mjs (#1438), because a GPU-less runner cannot hold their bars. SHIP_PREACTIVATE_CMD, when
 #                set, runs right before the activation (or its no-switch skip) and its failure stops the run: nothing goes live
@@ -34,7 +34,7 @@ ORIGIN="${SHIP_ORIGIN:-https://soul.game}"
 HOST_ROOT="${SHIP_HOST_ROOT:-/srv/sim-worlds}"; HOST_DATA="${SHIP_HOST_DATA:-/srv/sim-worlds-data/production}"
 HOST_CONF="${SHIP_HOST_CONF:-/etc/sim-worlds/production.conf}"; HOST_UNIT="${SHIP_HOST_UNIT:-sim-worlds@production}"; HOST_TMP="${SHIP_HOST_TMP:-/tmp}"
 WALK_SLUGS="${SHIP_WALK_SLUGS:-eden mars-college-2026 mars-college-2027}"; PROBE_PAGE="${SHIP_PROBE_PAGE:-/w/eden/}"; POSTER_PAGE="${SHIP_POSTER_PAGE:-/w/eden/}"
-RECEIPTS="${SHIP_RECEIPTS:-}"; PROBE_CLI="${SHIP_PROBE_CLI:-}"; BROWSERS="${PLAYWRIGHT_BROWSERS_PATH:-}"
+PROBE_CLI="${SHIP_PROBE_CLI:-}"; BROWSERS="${PLAYWRIGHT_BROWSERS_PATH:-}"
 OUT_ROOT="${SHIP_OUT_ROOT:-$ROOT/.local/ship}"; RELEASE_DIR="${SHIP_RELEASE_DIR:-$ROOT/.lane/release}"; PROBE_READY_S="${SHIP_PROBE_READY_S:-600}"
 SSH="${SHIP_SSH:-ssh}"; SCP="${SHIP_SCP:-scp}"; NODE="${SHIP_NODE:-node}"; PY="${SHIP_PYTHON:-python3}"; RELEASE="${SHIP_RELEASE_SH:-$HERE/release.sh}"; CURL="${SHIP_CURL:-curl}"
 VERDICT="$SHIPD/root-release.mjs"
@@ -146,14 +146,6 @@ NODE_MAJOR="$(node --version | sed -E 's/^v([0-9]+).*/\1/')"; [[ "$NODE_MAJOR" =
 [ "$(git -C "$ROOT" rev-parse HEAD)" = "$SHA" ] || pf "HEAD is $(git -C "$ROOT" rev-parse HEAD), not --sha"
 [ "$DRY" = 1 ] || git -C "$ROOT" fetch -q origin main || pf "cannot fetch origin main"
 git -C "$ROOT" merge-base --is-ancestor "$SHA" origin/main 2>/dev/null || pf "$SHA is not an ancestor of origin/main"
-# --no-switch makes nothing live, so the receipts are reported, never required
-# SHIP_GATE=report (release.yml gate=report, Gene 22 Nov 2026: zero users): the gate receipt is reported, never required
-rf() { if [ "$NOSWITCH" = 1 ] || [ "${SHIP_GATE:-required}" = report ]; then say "   receipts (not required$([ "$NOSWITCH" = 1 ] && echo " with --no-switch" || echo ": gate=report")): $*"; else pf "$*"; fi; }
-if [ -z "$RECEIPTS" ]; then rf "SHIP_RECEIPTS is not set: the folder with release-receipt.json (or receipt.json and ship-receipt.json)"
-# a gate blocked only by blockers the maintainer accepted, for this receipt and cut (docs/release.md#accepted-exceptions)
-elif [ -n "${SHIP_EXCEPTIONS:-}" ]; then node "$VERDICT" accepted "$RECEIPTS" "$SHIP_EXCEPTIONS" "$SHA" | sed 's/^/   /'; [ "${PIPESTATUS[0]}" = 0 ] || rf "the receipts are blocked beyond the accepted exceptions"
-elif [ -f "$RECEIPTS/release-receipt.json" ]; then node "$VERDICT" receipt "$RECEIPTS/release-receipt.json" "$SHA" | sed 's/^/   /'; [ "${PIPESTATUS[0]}" = 0 ] || rf "the release receipt is not clean for this commit"
-elif ! node "$VERDICT" receipts "$RECEIPTS/receipt.json" "$RECEIPTS/ship-receipt.json" "$SHA" | sed 's/^/   /'; then rf "the gate and ship receipts are not clean for this commit"; fi
 [ "$NOEYES" = 1 ] || { [ -n "$PROBE_CLI" ] && [ -d "$PROBE_CLI" ]; } || pf "SHIP_PROBE_CLI is not the release-probe god folder"
 [ -n "$BROWSERS" ] && [ -n "$(find "$BROWSERS" -maxdepth 6 -path '*/chromium*' -type f \( -name chrome -o -name Chromium -o -name 'Google Chrome for Testing' -o -name headless_shell -o -name chrome-headless-shell \) -perm -u+x 2>/dev/null | head -1)" ] \
   || pf "PLAYWRIGHT_BROWSERS_PATH holds no Chromium (the probe and the walks need one)"
