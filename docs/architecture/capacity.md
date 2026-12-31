@@ -116,6 +116,9 @@ A world and its gateway are 61 tasks.
 5. For the owner: **fewer than 20 more worlds fit** (about 7). That is the trigger for the sleep tasks (#6377 and
    after) or a larger machine.
 
+Not built before a measurement asks for it: several worlds in one program or behind one gateway, and sharing a
+template's bytes between awake worlds (decided 6 December 2026).
+
 ## 0.133, 23 Nov 2026: the planner asks each question once (S7, S8)
 
 **Builds:** before = main `9717c6ff2` (with C6, before S7); after = S8's head (#4355): S7's cheaper passages and
