@@ -335,9 +335,9 @@ dispatch. Start only when `gh run list --workflow release.yml --status in_progre
    Souls' home `SOULS_HOME=$S`; and its one Soul, named in every command (`--soul Ada`; `Ada next` to listen). A refusal
    by an agent's own safety check ends that seat, with nothing typed back. The Foreman and the creator are the
    operator's, never an agent's.
-7. **O** waits until `SOULS_HOME=$G node soul.mjs god describe` lists the ground; before that, `place` is refused
+8. **O** waits until `SOULS_HOME=$G node soul.mjs god describe` lists the ground; before that, `place` is refused
    `scene.where`.
-8. **O**, in the checkout, places one site at a time (#6499): site A first, site B only once pass 1 is over and its four
+9. **O**, in the checkout, places one site at a time (#6499): site A first, site B only once pass 1 is over and its four
    builders have left, the shade after pass 2. Each prints the plan's id, the Foreman's point, the four stations and the
    one act that opens the build (`open`, for `act --request-json`).
    `SOULS_HOME=$G node tools/playtest/rack-bay/site.mjs place --god '["node","<that folder>/soul.mjs","god"]' --list tools/playtest/rack-bay/fixtures/single-bay-east-final-sheet.json --plan mars:deck_single --at 4,8.5`
