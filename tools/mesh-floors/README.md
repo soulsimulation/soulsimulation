@@ -16,6 +16,6 @@ Focused verification:
 
 ```
 node --test tools/mesh-floors/geometry.test.mjs tools/mesh-floors/steps.test.mjs tools/mesh-floors/tops.test.mjs
-node --test packages/world-compiler/src/mesh-floors.test.ts apps/server/src/god/floor-plates.test.ts
+node --test packages/world-compiler/src/mesh-floors.test.ts
 node tools/mesh-floors/extract.mjs --check
 ```

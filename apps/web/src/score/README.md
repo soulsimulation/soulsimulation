@@ -98,8 +98,7 @@ Checks:
 - `gen-mesh/music-file.test.ts`: the file source's prefetch, fade, crossfade, end, resume at a position, volume ramps
   and the fallback signal, with fake media elements and gain nodes. `tools/score/render-playlist.test.mjs`: seeds, keys,
   the index text and the publish plan.
-- `node vendor/sim-score/tools/lint.mjs <ids> --cycles 32 --seed 1` (also seeds 7 and 12345) over the playlist.
-- `tools/sound/camera-restarts.mjs`: 60 s of camera drags, counting sound and music restarts.
+- `node packages/music/source/tools/lint.mjs <ids> --cycles 32 --seed 1` (also seeds 7 and 12345) over the playlist.
 
 ## Other modules
 
