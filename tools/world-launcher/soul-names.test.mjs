@@ -8,7 +8,7 @@ import { createServer } from 'node:http';
 import { copyFileSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { listed } from './ask-launcher.mjs';
+import { addWorld } from './ask-launcher.mjs';
 import { openLauncher } from './launcher.mjs';
 import { cbor, grantOf, soulNames } from './soul-names.mjs';
 import { withWorldMeta } from './page-meta.mjs';
@@ -197,7 +197,7 @@ test('a shared Soul link\'s card names the Soul, and a Soul the world names nowh
   const L = await openLauncher({ port: P, dataDir, webDir, templatesDir, eager: 0, log: () => {}, cutoverBindingFile: binding,
     publicOrigin: base, soulNamesOrigin: world.origin });
   t.after(async () => { await L.close(); rmSync(dir, { recursive: true, force: true }); });
-  const eden = listed(L, 'Eden');
+  const eden = addWorld(L, 'Eden');
   writeFileSync(routesFile, JSON.stringify({ schema: 'souls/world-routes/1', worlds: { eden: { canonical: true, stream: '/s/eden/' } } }));
   writeFileSync(binding, JSON.stringify({ oldWorldId: `${eden}-1`, canonicalSlug: 'eden', routesFile, clientDir: dirname(replica.js) }));
   await new Promise((ok) => setTimeout(ok, 1100));   // the launcher looks at the binding file once a second

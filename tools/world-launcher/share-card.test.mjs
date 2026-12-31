@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import { copyFileSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { asker, listed } from './ask-launcher.mjs';
+import { addWorld, asker } from './ask-launcher.mjs';
 import { openLauncher } from './launcher.mjs';
 import { soulPathId, withWorldMeta } from './page-meta.mjs';
 
@@ -44,7 +44,7 @@ test('the launcher serves each world\'s own cover, and a Soul\'s path its card, 
   const L = await openLauncher({ listen: false, dataDir, webDir, templatesDir, eager: 0, log: () => {}, cutoverBindingFile: binding });
   const base = L.url, fetch = asker(L);
   t.after(async () => { await L.close(); rmSync(dir, { recursive: true, force: true }); });
-  const eden = listed(L, 'Eden'), other = listed(L, 'Willow Hollow');
+  const eden = addWorld(L, 'Eden'), other = addWorld(L, 'Willow Hollow');
   const shas = {};
   for (const [slug, c] of [[eden, 'a'], [other, 'b']]) {   // a drawn cover each, as coverKeeper keeps them
     const sha = c.repeat(64); shas[slug] = sha; mkdirSync(join(dataDir, 'covers', slug), { recursive: true });

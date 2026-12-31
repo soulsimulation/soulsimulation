@@ -8,7 +8,7 @@ import { copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { joinGlbs, readGlb, writeGlb } from './glb-join.mjs';
-import { listed } from './ask-launcher.mjs';
+import { addWorld } from './ask-launcher.mjs';
 import { openLauncher } from './launcher.mjs';
 import { addresses, creditIn, inside, keptHere, partsOf, slugOf, thingsJson, thingsLines, thingsOf, worldThings } from './things.mjs';
 import { testPort } from '../lib/test-port.ts';
@@ -142,7 +142,7 @@ export class StreamPlayer { static fromBaseline() { return new StreamPlayer(); }
   const port = world.address().port, P = await testPort(), base = `http://127.0.0.1:${P}`, binding = join(dir, 'binding.json'), routesFile = join(dir, 'routes.json');
   const L = await openLauncher({ port: P, dataDir: join(dir, 'data'), webDir, templatesDir, eager: 0, log: () => {}, cutoverBindingFile: binding, publicOrigin: base, soulNamesOrigin: `http://127.0.0.1:${port}` });
   t.after(async () => { await L.close(); rmSync(dir, { recursive: true, force: true }); });
-  const eden = listed(L, 'Eden');
+  const eden = addWorld(L, 'Eden');
   writeFileSync(routesFile, JSON.stringify({ schema: 'souls/world-routes/1', worlds: { eden: { canonical: true, stream: '/s/eden/', gateway: `http://127.0.0.1:${port}` } } }));
   writeFileSync(binding, JSON.stringify({ oldWorldId: `${eden}-1`, canonicalSlug: 'eden', routesFile, clientDir }));
   await new Promise((ok) => setTimeout(ok, 1100));   // the launcher looks at the binding file once a second

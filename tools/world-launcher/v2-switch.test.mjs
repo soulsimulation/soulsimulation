@@ -59,7 +59,7 @@ test('one command switches the old page to the v2 stream and --back switches it 
   assert.equal(existsSync(join(staticDir, 'manifest.json')), false, 'back: the published views are removed');
   const old = await fetch(`${base}/w/eden/v1/world/snapshot`);
   assert.deepEqual([old.status, (await old.json()).code, old.headers.get('x-souls-static')], [503, 'world.old-engine', null], 'back: an old world again');
-  assert.notEqual((await fetch(`${base}/w/eden/v2/bodies/bodies.json`)).headers.get('content-type'), 'application/json', 'back: the body folder is not served');
+  assert.equal((await fetch(`${base}/w/eden/v2/bodies/bodies.json`)).status, 503, 'back: the body folder is not served');
 
   assert.equal((await run('--binding', binding, '--port', String(P))).page.v2Stream, '/s/eden/', 'the same command with the binding alone switches it on again');
 });

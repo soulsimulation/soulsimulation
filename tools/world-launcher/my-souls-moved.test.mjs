@@ -9,7 +9,7 @@ import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { listed } from './ask-launcher.mjs';
+import { addWorld } from './ask-launcher.mjs';
 import { openLauncher } from './launcher.mjs';
 import { directorySouls, v2SoulId } from './my-souls.mjs';
 import { testPort } from '../lib/test-port.ts';
@@ -80,7 +80,7 @@ test('GET /__sim/my-souls.json: a moved world\'s Souls come from the directory, 
     v2DirectoryUrl: `http://127.0.0.1:${directory.address().port}` });
   t.after(async () => { await L.close(); directory.close(); rmSync(dir, { recursive: true, force: true }); });
 
-  const eden = listed(L, 'Eden'), old = listed(L, 'Old Field');
+  const eden = addWorld(L, 'Eden'), old = addWorld(L, 'Old Field');
   store(join(dir, 'data', 'worlds', eden, 'sim.db'), `${eden}-1`, 's_oldeden', 'dev:alice', 'Old Eden Soul');
   store(join(dir, 'data', 'worlds', old, 'sim.db'), `${old}-1`, 's_field', 'dev:alice', 'Field');
   const route = (canonical) => writeFileSync(routesFile, JSON.stringify({ schema: 'souls/world-routes/1', worlds: { eden: { canonical, stream: '/s/eden/' } } }));

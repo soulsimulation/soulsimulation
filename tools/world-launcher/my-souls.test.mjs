@@ -8,7 +8,7 @@ import { mkdtempSync, mkdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { asker, listed } from './ask-launcher.mjs';
+import { addWorld, asker } from './ask-launcher.mjs';
 import { openLauncher } from './launcher.mjs';
 import { ownedSouls } from './my-souls.mjs';
 
@@ -62,7 +62,7 @@ test('ownership is the world rule: a membership decides; a dev owner needs its m
 
 test('GET /__sim/my-souls.json: the account\'s own Souls across worlds, never another account\'s, nothing signed out', async () => {
   L = await openLauncher({ listen: false, dataDir: join(dir, 'data'), webDir, templatesDir, eager: 0, log: () => {} });
-  const base = L.url, fetch = asker(L), north = listed(L, 'North Field'), south = listed(L, 'South Field');
+  const base = L.url, fetch = asker(L), north = addWorld(L, 'North Field'), south = addWorld(L, 'South Field');
   store(join(dir, 'data', 'worlds', north, 'sim.db'), `${north}-1`, [
     { id: 's_alice1', owner: 'dev:alice', name: 'Ada', description: 'Keeps bees', at: 2000 },
     { id: 's_bob1', owner: 'dev:bob', name: 'Bo', at: 1000 },

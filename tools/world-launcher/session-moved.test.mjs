@@ -7,7 +7,7 @@ import { createServer } from 'node:http';
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { listed } from './ask-launcher.mjs';
+import { addWorld } from './ask-launcher.mjs';
 import { openLauncher } from './launcher.mjs';
 import { testPort } from '../lib/test-port.ts';
 
@@ -30,7 +30,7 @@ test('a moved world\'s sign-in check is the directory\'s, never 404', async (t) 
     v2DirectoryUrl: `http://127.0.0.1:${directory.address().port}` });
   t.after(async () => { await L.close(); directory.close(); rmSync(dir, { recursive: true, force: true }); });
 
-  const eden = listed(L, 'Eden');
+  const eden = addWorld(L, 'Eden');
   writeFileSync(routesFile, JSON.stringify({ schema: 'souls/world-routes/1', worlds: { eden: { canonical: true, stream: '/s/eden/' } } }));
   writeFileSync(binding, JSON.stringify({ oldWorldId: `${eden}-1`, canonicalSlug: 'eden', routesFile, clientDir: dir }));
   await new Promise((ok) => setTimeout(ok, 1100));   // the launcher looks at the binding file once a second

@@ -7,7 +7,7 @@ import { copyFileSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSy
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { asker, listed } from './ask-launcher.mjs';
+import { addWorld, asker } from './ask-launcher.mjs';
 import { openLauncher } from './launcher.mjs';
 import { withWorldMeta } from './page-meta.mjs';
 import { REPO_ROOT } from '../lib/paths.mjs';
@@ -42,7 +42,7 @@ test('a text-only agent given a world\'s address finds its instructions and thei
   const L = await openLauncher({ listen: false, dataDir: join(dir, 'data'), webDir, templatesDir, eager: 0, log: () => {}, cutoverBindingFile: binding });
   const base = L.url, fetch = asker(L);
   t.after(async () => { await L.close(); rmSync(dir, { recursive: true, force: true }); });
-  const eden = listed(L, 'Eden');
+  const eden = addWorld(L, 'Eden');
   writeFileSync(routesFile, JSON.stringify({ schema: 'souls/world-routes/1', worlds: { eden: { canonical: true, stream: '/s/eden/' } } }));
   writeFileSync(binding, JSON.stringify({ oldWorldId: `${eden}-1`, canonicalSlug: 'eden', routesFile, clientDir }));
   await new Promise((ok) => setTimeout(ok, 1100));   // the launcher looks at the binding file once a second

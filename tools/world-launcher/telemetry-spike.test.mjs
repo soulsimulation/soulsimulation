@@ -8,7 +8,7 @@ import { join } from 'node:path';
 import { metricsText } from './metrics.mjs';
 import { metricsUrlFromArgs, openStore, scrapeOnce } from './telemetry.mjs';
 import { catchUp, problemsOf, rulesWith } from './telemetry/alerts.mjs';
-import { asker, listed, makingWorlds } from './ask-launcher.mjs';
+import { addWorld, asker, makingWorlds } from './ask-launcher.mjs';
 import { openLauncher } from './launcher.mjs';
 
 const ROOT = new URL('../../', import.meta.url).pathname;
@@ -112,7 +112,7 @@ test('A2: a firing rule makes /__sim/healthz report hostOk false with its code; 
   const base = L.url, fetch = asker(L);
   t.after(() => L.close());
   const health = async () => (await fetch(`${base}/__sim/healthz`)).json();
-  const slug = listed(L, 'Quiet');
+  const slug = addWorld(L, 'Quiet');
   assert.equal((await fetch(`${base}/__sim/worlds`, { method: 'POST', headers: { 'content-type': 'application/json', authorization: 'Bearer dev:ada' }, body: JSON.stringify({ name: 'Spike' }) })).status, 201);
   await new Promise((r) => setTimeout(r, 100));   // the loop's delay is sampled every 20 ms
   const m = await (await fetch(`${base}/__sim/metrics`)).text();

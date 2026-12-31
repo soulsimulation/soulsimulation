@@ -27,7 +27,7 @@ export const asker = (launcher) => (address, { method = 'GET', headers = {}, bod
 
 /** A world in the launcher's list, as each one the old engine ran is there: a row and a
  *  folder, and no program. → its slug */
-export function listed(launcher, name, more = {}) {
+export function addWorld(launcher, name, more = {}) {
   const slug = slugFor(name, launcher.registry.slugs());
   launcher.registry.add({ slug, name, template: 'empty', port: null, createdAt: Date.now(), ...more });
   mkdirSync(launcher.registry.worldDir(slug), { recursive: true });

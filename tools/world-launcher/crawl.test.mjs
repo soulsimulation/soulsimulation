@@ -5,7 +5,7 @@ import { mkdtempSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { CRAWLERS, NOINDEX, SECURITY_CONTACT, SITE_REDIRECTS, faviconAsset, robotsTxt, securityTxt, sitemapXml } from './crawl.mjs';
-import { asker, listed, movedTo } from './ask-launcher.mjs';
+import { addWorld, asker, movedTo } from './ask-launcher.mjs';
 import { openLauncher } from './launcher.mjs';
 
 test('robots.txt names every crawler, allows the site, disallows the private paths and points at the sitemap', () => {
@@ -75,7 +75,7 @@ test('through the launcher: robots and sitemap answered without a world, a liste
   for (const p of ['/', '/changelog']) { r = await api(p); assert.equal(r.status, 200, p); assert.equal(r.headers.get('x-robots-tag'), null, p); }
   r = await api('/__sim/worlds.json'); assert.equal(r.headers.get('x-robots-tag'), NOINDEX);
 
-  for (const name of ['Garden', 'Hidden Garden']) listed(L, name, { template: 'plain' });
+  for (const name of ['Garden', 'Hidden Garden']) addWorld(L, name, { template: 'plain' });
   assert.equal((await post('/__sim/op/set-unlisted', { slug: 'hidden-garden', unlisted: true })).status, 200);
   assert.deepEqual(await locs(), ['/', '/changelog', '/w/garden/'], 'listed worlds only');
   assert.ok(!(await (await api('/robots.txt')).text()).includes('hidden-garden'), 'robots.txt never names an unlisted world');

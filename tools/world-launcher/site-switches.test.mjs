@@ -8,7 +8,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { asker, listed, makingWorlds } from './ask-launcher.mjs';
+import { addWorld, asker, makingWorlds } from './ask-launcher.mjs';
 import { openLauncher } from './launcher.mjs';
 
 const dir = mkdtempSync(join(tmpdir(), 'site-switches-')), making = makingWorlds(mock, dir);
@@ -27,7 +27,7 @@ const notPaused = async (r) => { const t = await r.text(); assert.doesNotMatch(t
 
 test('uploads off refuses the four upload routes and nothing else; creation off refuses creation and nothing else', async () => {
   assert.deepEqual(await site(), { uploads: true, creation: true }, 'both on by default');
-  const slug = listed(L, 'Switch world'), w = `/w/${slug}`;   // an old engine's world: its reads and acts pass the switch, and no program answers them
+  const slug = addWorld(L, 'Switch world'), w = `/w/${slug}`;   // an old engine's world: its reads and acts pass the switch, and no program answers them
   const sha = 'a'.repeat(64), bytes = new Uint8Array([1, 2, 3]);
   const uploads = () => [post(`${w}/v1/god/assets`, bytes, { authorization: 'Bearer god_x' }), post(`${w}/v1/art/media`, bytes, { authorization: 'Bearer god_x' }), post(`${w}/v1/edge/body/uploads`, bytes, { authorization: 'Bearer s_x' }), post(`/__sim/worlds/${slug}/thumbnail`, bytes)];
   const others = () => [fetch(`${base}${w}/assets/${sha}.glb`), fetch(`${base}${w}/v1/god/assets/${sha}`), fetch(`${base}${w}/art/${sha}.png`), fetch(`${base}${w}/v1/world/snapshot`), post(`${w}/v1/edge/act`, { capability: 'wave' }, { authorization: 'Bearer sim_s_soul1_secret' })];
