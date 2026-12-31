@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // CW4 (#738): bounded telemetry history and an operator report, from the launcher's existing loopback /__sim/metrics.
 // A separate process: it reads Prometheus text the launcher builds from each world's live.json, so it never wakes a
-// world, touches attention or makes an agent read. Docs: docs/operations/telemetry.md.
+// world, touches attention or makes an agent read. Docs: docs/operations.md#what-watches-the-site.
 //
 //   node tools/world-launcher/telemetry.mjs collect --url http://127.0.0.1:<port>/__sim/metrics --dir <data>/telemetry
 //        [--every 15] [--fine-days 7] [--rollup-days 90] [--max-bytes 2147483648] [--once]

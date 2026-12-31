@@ -1,8 +1,8 @@
 # mars/: the page's renderer, and what is left of an old engine
 
 `apps/web` draws people, things and recorded moments with `viewer/app/engine-view`, and uses constants, types and small
-functions of `viewer/engine`. The engine itself runs no world: worlds run on `v2/`. Docs of the old engine:
-[../docs/mars/README.md](../docs/mars/README.md). Invariants and test commands: [AGENTS.md](AGENTS.md).
+functions of `viewer/engine`. The engine itself runs no world: worlds run on `v2/`. How people are drawn:
+[../docs/architecture/people.md](../docs/architecture/people.md). Rules and test commands: [AGENTS.md](AGENTS.md).
 
 | Path | Contents |
 | --- | --- |

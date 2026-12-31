@@ -1,4 +1,4 @@
-// VOCAB-MECH pilot: catalogue types inducted with the mechanism (docs/god/VOCAB.md). Each has a category, synonyms,
+// VOCAB-MECH pilot: catalogue types inducted with the mechanism. Each has a category, synonyms,
 // convention params (stretch, paint, wear; variants where they make sense), interfaces (slots, actuators) and a look
 // that obeys the Eden budgets. Origin on the floor at the footprint centre, front +z.
 import { box, cbox, cone, cyl, lathe, limb, rbox, sph, stand, surface, seat, withRole } from './dsl.mjs';

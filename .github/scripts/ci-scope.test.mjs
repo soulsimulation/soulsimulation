@@ -570,7 +570,7 @@ test('#9723: no crate is built with the ops crate, and sim is built with none of
 });
 test('#9723: the sim leg leaves its tests out only when nothing changed that they read, and ci.sh knows the word', () => {
   const skip = files => jobsFor(files).include.find(j => j.leg === 'sim')?.skip;
-  for (const files of [['v2/crates/worldd/src/main.rs'], ['v2/client/x.mjs', 'apps/web/src/main.ts'], ['v2/client/served/serve.mjs', 'v2/docs/release.md'], REAL[2][1], REAL[3][1]]) assert.equal(skip(files), 'sim-tests', files[0]);
+  for (const files of [['v2/crates/worldd/src/main.rs'], ['v2/client/x.mjs', 'apps/web/src/main.ts'], ['v2/client/served/serve.mjs', 'v2/docs/TRUNK.md'], REAL[2][1], REAL[3][1]]) assert.equal(skip(files), 'sim-tests', files[0]);
   for (const f of ['v2/crates/sim/src/lib.rs', 'v2/crates/replica/src/lib.rs', 'v2/crates/skills/src/lib.rs', 'v2/tools/import-eden/src/lib.rs', 'v2/tools/testworld/src/lib.rs', 'v2/tools/hatch/hatch.node.mjs', 'v2/Cargo.lock', 'v2/tools/ci.sh',
     'content/kinds/seating/bench.json', 'packages/form-rules/cases/kettle.json', '.github/workflows/ci.yml']) assert.equal(skip(['v2/crates/worldd/src/main.rs', f]), undefined, f);
   const ci = readFileSync(join(REPO, 'v2/tools/ci.sh'), 'utf8'), workflow = readFileSync(join(REPO, '.github/workflows/ci.yml'), 'utf8');

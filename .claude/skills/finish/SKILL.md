@@ -147,7 +147,7 @@ One line, written for users, present tense, no internal jargon or ticket numbers
 - **Fixed**: real bugs and what would have broken
 - **Removed**: scaffolding and dead code, with a line count
 - **Simplified**: structural changes, cycles broken
-- **Proven**: tier, gate commands and results, clip links, e2e/playtest results
+- **Proven**: tier, gate commands and results, clip links, e2e and playtest results
 - **Docs**: files updated, stale claims corrected; changelog fragment path
 - **PR**: URL and state (draft/ready), or why not opened
 - **Left open**: findings not acted on, questions, pre-existing red

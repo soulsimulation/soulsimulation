@@ -1,7 +1,7 @@
 // The check through a cache or CDN (Engine v2 V2, #2711): the headers a reader sees on a part, the pointer and a 404,
 // and the early-ask case. Part N+1 is asked before the pointer names it (it must be a 404 that is not kept), then
 // again once the pointer names it, through the same address: it must arrive, whole (its SHA-256 equal to its ETag).
-// A cache that kept the 404 (Fact 3: three minutes on Cloudflare by default) fails here.
+// A cache that kept the 404 (three minutes on Cloudflare by default) fails here.
 // A world that has no part yet is said to have none (`noPartYet`), and its baseline is checked instead.
 // Usage: node check.mjs <base URL> <stream path>. Prints one `check {json}` line; exits 1 when a check fails.
 import { isMain } from '../../../tools/lib/is-main.mjs';

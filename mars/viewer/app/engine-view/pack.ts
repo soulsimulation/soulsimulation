@@ -1,6 +1,6 @@
 // #11303: a backpack is off while its body lies on its back: it stands upright on the ground beside them, where they got in and get up, within
 // an arm's reach of who sits on the edge there; the near hand sets it down and takes it up again. The pack is part of the look only (the world knows of none), so where it stands is a listed stand-in
-// (docs/architecture/camera-and-page.md). It hangs on a bone of its own (apps/web/src/humanoid/compose.ts), so it costs no draw.
+// (docs/architecture/people.md#stand-ins). It hangs on a bone of its own (apps/web/src/humanoid/compose.ts), so it costs no draw.
 import * as THREE from 'three';
 
 export const PACK_BONE = 'Pack', STRAPS_BONE = 'PackStraps';

@@ -1,7 +1,7 @@
 # The world programs for Apple silicon Macs (#8641), in one more file beside a published world kit:
 # souls-kit-<p.n>-darwin-arm64.tar.gz with its .sha256. With it a first world on such a Mac needs no Rust and no build
 # (docs/development.md, "A first copy without a build"). The kit itself is kit.yml's; what it holds:
-# docs/design/soul-repository.md, section 3.
+# docs/process/versioning.md, "The world kit".
 #
 # A run of its own, and no job of kit.yml: a release calls kit.yml, and a called workflow is finished when its last job
 # is, so a job here would hold the release's run, and with it the next release step and a rollback, until a Mac was

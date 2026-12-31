@@ -75,7 +75,6 @@ paths:
   - { prefix: "packages/client/", tier: T2 }
   # T1: logic with no visible change
   - { prefix: "packages/", tier: T1 }
-  - { prefix: "tools/edge-skill/", tier: T1 }
   - { prefix: "tools/client-eval/", tier: T1 }
   - { prefix: "tools/world-launcher/", tier: T1 }
   - { prefix: "tools/body-authoring/", tier: T1 }

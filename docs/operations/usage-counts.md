@@ -11,7 +11,7 @@ is already recorded, each source opened read-only:
 | Source | What it gives |
 |---|---|
 | The v2 roll-up store (`v2/tools/ops/health/usage.mjs`, from the gateway's receipts) | acts, refusals, account per Soul and day |
-| The launcher's roll-up store (`<launcher data>/usage.sqlite`, [daily usage table](analytics.md#daily-usage-table)) | the same for worlds the old engine ran |
+| The launcher's roll-up store (`<launcher data>/usage.sqlite`, [daily usage table](analytics.md#daily-usage-table)) | the same for worlds the old engine ran (none runs any more) |
 | directoryd's SQLite, table `pair_requests_v1` | when each account was first paired (`created_at`, state `approved` or `delivered`) |
 
 On the world machine `souls-usage.timer` runs it each day at 01:30 UTC (#8161, `v2/tools/ops/units/souls-usage.service`):

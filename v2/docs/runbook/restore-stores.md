@@ -39,7 +39,7 @@ shape is today's offsite target's: an S3-compatible bucket and its key pair (`BA
 `BACKUP_S3_SECRET`; W8's S3 client reads them as `DIRECTORY_STORE_*`).
 
 **The recovery key** is a passphrase kept off the machine: the maintainer's password manager and the repository
-secret `BACKUP_RECOVERY_PASSWORD`, as today's ([operations.md](../../../docs/operations.md#off-site-copy)). A
+secret `BACKUP_RECOVERY_PASSWORD`, as today's ([operations.md](../../../docs/operations/runbook.md#off-site-copy)). A
 machine that ships holds a file with it (`SOULS_BACKUP_KEY_FILE`, root only); a machine that restores is given it
 from the secret, never from the lost machine's disk.
 

@@ -4,7 +4,7 @@
 //! the same way Eden 2026 does: through `Tree::commit`, with T2's checks, T3 ids in a scope of its own (the file's
 //! `world`), and every heading through T4's `Quat::from_yaw_mdeg`. Every number is a whole millimetre or millidegree.
 //!
-//! The parts (lane notes, "The test world in numbers", `v2/docs/tranche/N-space-and-movement.md`), world frame, +z
+//! The parts, world frame, +z
 //! to the front:
 //!
 //! - **The square**, 60 m by 60 m round the origin, open on four sides: an area thing and a place.

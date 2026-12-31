@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 # One release of Engine v2 is one commit (Engine v2 O18, #2811): built once, staged by hash, moved by canary, rolled
-# back by a workflow. `.github/workflows/release-v2.yml` and `rollback-v2.yml` run it; docs: v2/docs/release.md.
+# back by a workflow. `.github/workflows/release-v2.yml` and `rollback-v2.yml` run it; docs: docs/release.md.
 #
 # On the runner:
 #   bash release.sh checks <sha>                       refuses `release.missing-check: <name>` for each check of
-#                                                      v2/docs/release.md's list the head has not passed (gh api); the
+#                                                      release-checks.txt the head has not passed (gh api); the
 #                                                      merge queue's green `ci` run at <sha> counts for its CI checks
 #   bash release.sh bundle <out> <sha> <version> <cargo release dir> <page dist dir> <client dir> [<wasm pkg dir>]
 #                                                      the artifacts, the tools and manifest.json (name, hash);
@@ -233,16 +233,17 @@ entries() { sed -n 's/^{"name":"\([^"]*\)","hash":"\(1220[0-9a-f]\{64\}\)","byte
 field() { sed -n "s/.*\"$2\":\"\\([^\"]*\\)\".*/\\1/p" "$1" | head -1; }
 artifact() { entries "$1" | awk -v n="$2" '$1 == n {print $2}'; }
 
-# A4: every check v2/docs/release.md lists (between its release-checks markers) passed at <sha>: a run of that name
+# A4: every check release-checks.txt (beside this file) lists passed at <sha>: a run of that name
 # concluded success there. 0.133 R13: for `ci-ok` and the v2 legs, so does the merge queue's `ci` run concluding
 # success at <sha> (a queued commit lands on main as itself): a pull request enters the queue only with ci-ok green at
 # its own head, which needs every v2 leg its paths select, and the queue's run checks that the combined code
 # compiles. Main's own push run is often cancelled by the next merge, and runs no leg its paths do not select.
 checks() {
-  local sha=$1 doc=${RELEASE_DOC:-$(dirname "$0")/../../../docs/release.md} names passed n queued counted='' missing=()
+  local sha=$1 list names passed n queued counted='' missing=()
+  list=$(dirname "$0")/release-checks.txt
   [[ $sha =~ ^[0-9a-f]{40}$ ]] || die "checks <full 40-hex sha>"
-  names=$(sed -n '/<!-- release-checks -->/,/<!-- \/release-checks -->/s/^- `\([^`]*\)`.*/\1/p' "$doc")
-  [ -n "$names" ] || die "no checks listed in $doc"
+  names=$(sed -e 's/[[:space:]]*#.*//' -e '/^[[:space:]]*$/d' "$list") || die "no list of checks at $list"
+  [ -n "$names" ] || die "no checks listed in $list"
   passed=$(gh api --paginate "repos/${GITHUB_REPOSITORY:?}/commits/$sha/check-runs?per_page=100" --jq \
     '.check_runs[] | select(.conclusion == "success") | .name' | sort -u)
   queued=$(gh api "repos/${GITHUB_REPOSITORY:?}/actions/runs?head_sha=$sha&event=merge_group&per_page=100" --jq \
@@ -654,7 +655,7 @@ can_read() {
   (umask 077; printf %s "$bad" > "$note.new" && mv -f "$note.new" "$note") || true
   [ "$unasked" = 0 ] || echo "warn: release.reads: $unasked of $asked could not be asked whether they can start again (${note##*/} on the machine names each and why)"
   [ "$cannot" != 0 ] || return 0
-  [[ ${RELEASE_READS_ANYWAY:-} = *[![:space:]]* ]] || refuse "release.unreadable: $cannot of $asked could not start again: nothing was restarted (${note##*/} on the machine names each and why; if that is wrong, v2/docs/release.md, What a start reads)"
+  [[ ${RELEASE_READS_ANYWAY:-} = *[![:space:]]* ]] || refuse "release.unreadable: $cannot of $asked could not start again: nothing was restarted (${note##*/} on the machine names each and why; if that is wrong, docs/release.md, What a start reads)"
   echo "warn: release.unreadable: $cannot of $asked could not start again (${note##*/} on the machine names each and why), and the release goes on: $RELEASE_READS_ANYWAY"
 }
 # The units a move restarts whose start reads the backup's settings: these worlds', and the directory's.
@@ -2447,7 +2448,7 @@ publish() {
 # `[id]`, a path its last name only. Lines about worlds that then read the same are one line with its count, `(3 worlds)`.
 # What a build said on its scratch copy, which a refusal ends with, is left out whole: it may hold a world's words.
 # <file>, when given, gets each line as it was (0600, the last 20,000 lines): both are read there, on the machine.
-# One line is let through: the front door's install command, for a person to run as v2/docs/release.md writes it.
+# One line is let through: the front door's install command, for a person to run as docs/release.md writes it.
 # The commands themselves are free to name a world: nothing they print reaches the log another way.
 public() {
   local keep=/dev/null u=-u id='[0-9a-f]{32}' n e=() end='([^A-Za-z0-9.-]|$)'

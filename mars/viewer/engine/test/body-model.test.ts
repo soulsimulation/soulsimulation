@@ -1,5 +1,5 @@
 // The one body model (engine/body/model.ts) is the measured rig (OWNER_DECISIONS 2026-09-28 "Body model =
-// the measured rig", POSES.md "Body model") and internally consistent: the stated reach numbers and the
+// the measured rig", people.md "The body") and internally consistent: the stated reach numbers and the
 // posture bands agree, the bands follow from the rig's proportions, and the hands are within an arm of the shoulders.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -40,7 +40,7 @@ test('body model is internally consistent: overhead, caps vs envelopes, bands fr
   const up = M.posture.upright;
   assert.ok(M.reachDownBelowFeet <= M.armLength);
   const bent = M.posture.bentOver;
-  // a kneeling body's shoulders stay above the deck (POSES.md "Body model": no shoulders below the feet)
+  // a kneeling body's shoulders stay above the deck (people.md "The body": no shoulders below the feet)
   assert.ok(bent.lo >= 0);
   // bands from the rig: torso = shoulders − hips; squat and kneel shoulder heights = hips + torso × cos(bend)
   const R = M.rig;
@@ -60,7 +60,7 @@ test('body model is internally consistent: overhead, caps vs envelopes, bands fr
 
 test('prone receiver + rise (owner feedback §13; W32): the model is the measured rig lying at the edge (woman template), bands derived from it and consistent through the rise', () => {
   const P = M.prone, R = M.rig, pz = P.posture;
-  // measured (W29, e2e/prone.spec.ts, POSES.md "Prone receiver"): chest 0.097 (punk) – 0.102 (woman); Torso joint →
+  // measured (W29, e2e/prone.spec.ts, people.md "The body"): chest 0.097 (punk) – 0.102 (woman); Torso joint →
   // shoulders 0.27 / 0.19; tip joint 0.08 past the lip; lying hips 0.15; tipped 60° the shoulders −0.10 / −0.03 and the
   // reach straight down 0.80 / 0.73 m. The model is the woman (the smaller): every template reaches what it allows.
   assert.ok(P.chest >= 0.097 - 0.005 && P.chest <= 0.102 + 0.005, `chest ${P.chest}`);

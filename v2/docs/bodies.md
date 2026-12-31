@@ -228,7 +228,7 @@ hatch (F8) is rule 11. The controller (B1) is summarised under [The controller](
    stair's clearance is moved out of it as above.
 9. **What survives a restart is the log.** Nodes and links survive, so a joint activity and a moving group do. A
    skill in progress is not stored: on a restart each active intent is handed to its skill again, or ended with a
-   named reason (K13 builds it). A body is logged where it stands, never mid-crossing: while it is carried across a
+   named reason (K13, `sim::host::restart`). A body is logged where it stands, never mid-crossing: while it is carried across a
    link its row keeps where it last stood. **Every body a restart starts stands at a point it may stand on, and its
    next move is answered from there.** A logged body where it may not stand (an older log, a kill mid-climb out of a
    seat, an edit since) is resumed by one rule, in order: carried on along a clean way, never through a cut, to where
@@ -800,6 +800,12 @@ bytes hold whole; where none has, it ends "walk somewhere else; no body this wor
 served world with no catalogue, whose list is empty. A route's own refusal ends "or wear a smaller body"): the twelve Little Martians up to 381 mm, Pip (384) and the
 ghost (315) each became a medium revision (`pip@2`, `ghost@1` and `<martian>@1` stay large). A kind made before Medium lists the four
 older classes in its `size` enum and keeps those bytes; a body whose class Medium does not change keeps its kind.
+
+A released core revision is never re-pinned: a changed body is a new entry with a new hash. The ledger is
+`tools/body-authoring/admit/core-revisions.ts`, and `.github/scripts/guards.mjs ledger` passes only an append.
+A missing entry must not silently imply support, and bodies without hands must not acquire imaginary grips. World rules
+may narrow platform limits and choose supported families; they cannot relax global safety limits. Client animation
+observes the authoritative body; it cannot move it. No author script runs at runtime.
 
 A Soul uses `wear <preset-or-hash>`. Successful native admission records field32's content hash; refused fit keeps
 the previous body, and so does a change that would shut its wearer in: `size-no-way-out` where the old body walks to the

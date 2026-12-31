@@ -64,7 +64,7 @@ The rest of this page follows the first shape, the commoner. The second differs 
 
 Write `content/activities/<name>.json`. Start from the cheer bell below (the recipe's own trial) and change it. Copy
 its shape, not the toast's: `toast.json` is older than these rules and breaks them (no `leads`, no `on_beat`,
-`within_mm` 15000), so do not copy those three from it.
+a `seated_guest` whose `within_mm` is 15000), so do not copy those three from it.
 
 ```json
 {
@@ -248,7 +248,8 @@ read back. Your activity gets its own file beside it:
    `test:circle` as the toast is), the walker's own form to your part's act (a `wait` as long as your move), the
    form names (`test:join_<role>`, `test:<form>`) and the state field `switched_on_at` reads (field 28 set true).
 3. Lay the members out for your roles, not the toast's. `toast_with` spreads members up to 14 m off and seats two
-   on a sofa about 3.3 m away, and its "nobody moved" check holds only because the toast's `within_mm` is 15000.
+   on a sofa about 3.3 m away, and its "nobody moved" check holds only because all but the proposer join as
+   `seated_guest`, whose `within_mm` is 15000.
    Drop the spread layout and the sofa, and place every member within your roles' `within_mm` (the trial put twenty
    in four rows of five, 0.7 m apart, within 2.2 m of a bell whose `within_mm` is 3000). A member beyond it walks
    on joining; a join that does more than link the member is refused `thing-reserved` while another's walks, and one that

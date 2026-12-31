@@ -18,15 +18,15 @@ about 0.1 s, and the `cargo metadata` call it makes runs offline.
 | `crate-dependency`: each crate under `v2/crates` depends only on its list | TRUNK T0 for `replica`; K14 for every crate | `cargo metadata --no-deps` against `ALLOWED` in `check.mjs`: normal, dev and build dependencies alike. A new crate without a list fails. | `seeded/metadata.json` (`replica` gains `serde`) |
 | `v2-imports-today`: nothing under `v2/crates` uses today's packages | tranche #2635 | A scan of every `.rs` and `.toml` file under `v2/crates` for a relative path into `packages/`, `apps/`, `mars/` or `worlds/`, or an `@souls/` name. | `seeded/imports_today.rs` |
 | `second-weather-field`: the weather is `replica::sky`'s fields alone | E6 A4 | A scan of every `.rs` file under `v2/crates` but `replica/src/sky.rs` for a constant `F_…` whose name holds weather, rain, cloud, wind or snow. It was a test of `sim`; here it also runs on a change that leaves sim's tests out (#9723). | `seeded/weather_field.rs` |
-| `import from v2/`: nothing outside `v2/` imports from it | tranche #2635 | One rule of `.github/scripts/guards.mjs scrub`, which runs on every change (the `v2` job does not run when only files outside `v2/` change). An added line in a file outside `v2/` that imports, requires or re-exports a path under `v2/`, or a `v2/` path in `pnpm-workspace.yaml`, fails. | `seeded/outside_v2.ts`, checked as if at `apps/web/src/seeded.ts` |
+| `import from v2/`: nothing outside `v2/` imports from it | tranche #2635 | One rule of `.github/scripts/guards.mjs scrub`, which runs on every change (the `v2` job does not run when only files outside `v2/` change). An added line in a file outside `v2/` that imports, requires or re-exports a path under `v2/`, or a `v2/` path in `pnpm-workspace.yaml`, fails. | `seeded/outside_v2.ts`, checked as if it stood in `apps/web/src` |
 
 The self-test calls `guards.mjs`'s own `scrubLine`, so the last row is tested with the other rows.
 
 ## What the checks do not prove
 
 - **No static check proves that a system never writes across nodes.** T1's types give a system no method for it, and
-  T1's runner refuses a `Write` to another node at run time. That holds only for code a test runs. K2's `apply`
-  does not yet assert that the writer owns the target (K14's design asks for it; it is outside this task's Touches).
+  T1's runner refuses a `Write` to another node at run time. That holds only for code a test runs. A
+  served world's changes go through K2's `apply`, which refuses one to a node not the entry's own (`not-own-node`).
 - **The same-tick read is caught by sampling.** The runner runs each tick in two orders, and a read that both orders
   happen to see alike passes. The wall against shared state is T9's crate boundary (a creator's module cannot share
   memory with another).

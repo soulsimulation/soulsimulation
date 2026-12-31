@@ -11,7 +11,8 @@ The specs behind #1098's arms, kept so anyone can run one from main. The declara
 
 Entries: `steer-refuse`, `reasonable-actions`, `sustained-intent`.
 
-**Scorer pin.** The scorer and the question files these specs named read the old client's transcripts and went with #7806. The arms so far were scored by `tools/playtest/runs/controllability.mjs` at sha256 `c1ed74affb40a5656275492d1d99e653b4419ad270dbaea643aafbc3cea4cde6`. A run stamps the hash it was started with, and its card says `predeclared: true` only if that hash still matches at evaluation. A scorer change means a new version and a new arm: don't compare a card across hashes. Those arms stay at version 3; version 4 (#1276) and version 5 (#1309: the world's record at run end, and a refused `result` is no close) supersede it for later arms, and a card re-evaluated across versions reads `predeclared: false`.
+**Scorer.** The scorer and the question files these specs named read the old client's transcripts and went with #7806.
+The arms were scored at scorer version 3; don't compare a card across scorer hashes.
 
 **Run one, no model:**
 
@@ -19,11 +20,6 @@ Entries: `steer-refuse`, `reasonable-actions`, `sustained-intent`.
 node tools/playtest/runs/run.mjs start tools/playtest/runs/specs/1098/s3-steer-refuse-dry.json --out .local/s3-dry
 ```
 
-**Run a live arm** (Sonnet only, needs the coordinator's go-ahead, on a quiet playtest machine, at most $1 per world per rolling 24 h, declared with hashes on the issue first):
-
-```bash
-PLAYTEST_SPECS="tools/playtest/runs/specs/1098/s3-steer-refuse-remeasure-sonnet.json tools/playtest/runs/specs/1098/s3-reasonable-actions-remeasure-sonnet.json tools/playtest/runs/specs/1098/s3-sustained-intent-remeasure-sonnet.json" \
-  bash tools/playtest/cloud/run-replay.sh <server-branch> <out-name> 2
-```
-
-`tools/playtest/cloud/run-specs.sh` runs them in order, one at a time, with the stops in its header. Before anything is committed to `playtest-results`, the results are copied for the branch, and on that copy `tools/playtest/cloud/publish-scrub.mjs` removes seat folders, world data, binaries and links, replaces machine details, and drops any file that still fails the publication check. If it fails, nothing is published. The run's own folder on the machine keeps its world data and seat folders (#1311). `run.mjs compare` and `scorecard.json` in each run's `evaluations/` read the result.
+**The live arms** (`-live-`, `-candidate-`, `-remeasure-`) do not run today: the engine module refuses a live seat.
+They are kept with their casts as the record of what was declared. `run.mjs compare` is gone with the scorer; a run is
+judged by the playtest review ([Soul Runs](../../README.md#evaluation-and-comparison)).

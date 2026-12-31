@@ -15,8 +15,7 @@ Defaults: seed 1, no things, `../.local/testworld/`. It writes `testworld-s<S>-t
 SHA-256. Then it reads the file back, loads it, and prints the load time and the tree's counts beside the file's.
 Neither file is committed; the same seed and count always give the same bytes.
 
-What it holds (sizes are the table "The test world in numbers" in `v2/docs/tranche/N-space-and-movement.md`; the
-layout is in the module doc of `src/lib.rs`):
+What it holds (every size and the layout are in the module doc of `src/lib.rs`):
 
 | Part | Key in `Import::nodes` |
 |---|---|

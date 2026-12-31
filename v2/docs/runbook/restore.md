@@ -11,7 +11,8 @@ build and the bucket's credentials come from the deploy, not from the lost machi
 opens nothing.
 
 Not here: noticing the loss and failing over unasked; pointing the world's public name at the new machine (the
-owner's step, outside the restore's time); what is not in the log (accounts, token hashes, uploads: O20).
+owner's step, outside the restore's time); what is not in the log (accounts, token hashes, uploads:
+[restore-stores.md](restore-stores.md)).
 
 ## The one command
 
@@ -160,8 +161,7 @@ epoch` line is there, stop it.
 Started by its unit with the store, a restored folder takes the next epoch as any restart does (`shipping::take_over`),
 and the store then refuses the old writer (`claim-taken`).
 Lost and not restored: the gateway's `receipts/` (usage counts) and its kept inbox (words kept 24 hours); `history/`
-and `views/` are rebuilt by the world; the gateway's `uploads/` is not shipped off the machine yet (#6590's
-inventory). Check: `cargo test -p ops --test world_restore` (a served world killed, its folder deleted, restored: the
+and `views/` are rebuilt by the world. The gateway's `uploads/` come back with the world's own stores (#6752). Check: `cargo test -p ops --test world_restore` (a served world killed, its folder deleted, restored: the
 same state hash, a new act answered, nothing written to the store, and the old writer refused once it is taken over)
 and `node --test tools/ops/restore-after-release.test.mjs` (the support of a created and of an imported world after a
 release).

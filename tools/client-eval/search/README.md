@@ -25,7 +25,7 @@ node v2/tools/import-eden/export/export.ts --template <template> --map <map> --o
 worldd seed --facts <facts.json> --dir <new folder> --souls 0 --at 0,0 --entries content/kinds
 ```
 
-Then serve it and pair one test Soul, as `v2/client/served/e2e/world.test.mjs` does. The answers were taken from
+Then serve it and pair one test Soul, as [soul](https://github.com/soulsimulation/soul)'s `served/e2e/world.test.mjs` does. The answers were taken from
 such a Soul's copy on 5 December 2026: every named row, through the client's own read. Eden's were read again on
 19 December, after its template had gained 83 footpaths, and re-keyed on 20 December after core/cottage@5 added 39
 upstairs windows, which moved every later id by up to 39 (each accepted row found again by its name; no answer changed). No id is invented. A second

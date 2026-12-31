@@ -144,7 +144,7 @@ the log (K4), the in-memory tree (K2), applying and querying at speed (R1) and v
 ## Transfers, timers and time
 
 14. **T1's transfer records are their own record type** (`TransferRec`, body 9), keyed by the transfer's id, as
-    `zones.rs` defines them (zones.md rules 5 and 6), not generic changes: the closed list stays seven.
+    `zones.rs` defines them (zones.md rules 5 and 6), not generic changes: the closed list stays eight.
     - leave `{1: 1, 2: transfer, 3: node, 4: lineage, 5: zone, 6: pose}`: the node's own entry. The node and its
       subtree, with the links their ends own, go into flight, bound for that world and zone at that pose, whose frame
       is the new parent and slot. The root never leaves.
@@ -181,9 +181,8 @@ the log (K4), the in-memory tree (K2), applying and querying at speed (R1) and v
 ## Mapping SA-F2b
 
 SA-F2b's results reach this layer through an adapter, not unchanged: field names become field numbers, receipt ids
-become T3 ids, link keys become link ids, and a `Place` becomes a frame and a pose from E4. SA-F2b is being changed
-separately so that its values sit inside T0's profile (no booleans, nulls or text values) and its event names are
-qualified by the kind's namespace.
+become T3 ids, link keys become link ids, and a `Place` becomes a frame and a pose from E4. Its values sit inside
+T0's profile (no booleans, nulls or text values) and its event names are qualified by the kind's namespace.
 
 ## What would quietly break this
 

@@ -25,10 +25,12 @@ Every installed client upgrades through these parts, so they never change (#1938
   minimum (`soulClient.minVersion`) gets HTTP 426
   `{ok:false, code:"client.upgrade-required", message:"This Soul client is too old for this world. Run: node eden.mjs upgrade", min, have, run}`
   (#1937). No header counts as 2.32.0; a header that is not a bare version is never refused. The routes above are never
-  refused, and nobody is while the minimum is above the client the world serves (the server logs a warning). The client
-  fails that world's commands with `run`, except `upgrade`, `help`, `version` and `doctor`, as it does when a home's cached
-  minimum for the world is above it and the world serves a bundle that meets it (with none, it warns and goes on);
-  `serve` stops and `serve --status` names why.
+  refused, and nobody is while the minimum is above the client the world serves. The viewers' origin holds this answer
+  (`v2/tools/origin/upgrade-refusal.mjs`). Today the front door sends these paths to the launcher instead, which refuses
+  them `world.new-engine` (a write to a world that had an old twin gets 409 with the same command in its message); and
+  since the client's versions began again at 0.1.0, one of before counts as newer than the minimum.
+- A client of today that a home's kept check puts under its world's minimum upgrades itself before the command runs,
+  except `upgrade`, `version`, `doctor`, `help` and `export`; where it cannot, the command is refused `client-too-old`.
 - A Soul client's socket to a v2 world's gateway says its version on the request, `souls-client: soul/<x.y.z>`. One
   under the world's `minVersion` (the pin's copy the gateway reads, `GATEWAYD_CLIENT_PIN`) is refused by name in the
   gateway's first frame (field 3, `client.too-old`), then closed 1008 with the same reason (#6544). No header, a header
@@ -40,16 +42,14 @@ Every installed client upgrades through these parts, so they never change (#1938
 - Also beside them (K37, #6088): the client's own name, `GET /soul.mjs` and `GET /soul.mjs.sha256`. `/soul.mjs` is the
   same bytes as `/eden.mjs`, which keeps answering for as long as any released client is supported; each check line
   names its own file. A home keeps `.souls/bin/eden.mjs`; a folder's copy under any name hands off to it as above.
-- The retired `POST /v1/edge/resolve` (#1910), which only a client from before `find` calls, answers HTTP 410
-  `{ok:false, code:"gone", message:"resolve was removed, and this Soul client still uses it. Run: node eden.mjs upgrade", run}`.
 
 `v2/client/test/compat/upgrade-compat.test.mjs` (from v2/ alone) runs the released 2.36.2 client
 against the new engine's answers: it prints the refusal, and a home it keeps comes across by `upgrade`, its Souls paired
 again by their former ids and their memory untouched, and back by `upgrade --rollback` (R18, #2821). The directory
 side of that pairing is directoryd's: `POST /v1/pair/request` takes `former` and `world` in place of `soul`, the owner's
 approval pairs the Soul X11 brought over for that former id (`imported_souls_v1`), only for its owning account, and refuses
-any other `unknown-soul`, and the poll answers `former` back. `v2/client/src/pair/former.test.mjs` runs R18's client
-against the real directoryd.
+any other `unknown-soul`, and the poll answers `former` back. The client's `src/pair/former.test.mjs`, in its own
+repository, runs it against the real directoryd.
 
 ## World owner API (served by the launcher)
 
@@ -73,7 +73,7 @@ that account can accept. In the web app these are under **Forsake world** in the
 are refused with `403 cobuilders-off`: a world has one god.
 
 On a world the new engine runs, Forsake world asks the world's directory, signed in as its world routes sign in
-(`directoryd` `worlds/list/http.rs`): `POST /v1/worlds/handoff/offer {world}` → `{code, expires}` (one use, 7 days, a new
+(`v2/crates/directoryd/src/worlds/list/http.rs`): `POST /v1/worlds/handoff/offer {world}` → `{code, expires}` (one use, 7 days, a new
 offer replaces the last; the link is the world page's `#worldoffer/<code>`), `/v1/worlds/handoff/cancel {world}`,
 `/v1/worlds/handoff/accept {world, code}` (the signed-in recipient becomes the creator; asking again is safe), and
 `POST /v1/worlds/archive {world, confirm}` → `{archived}` or 202 `{pending}`, or, when the last run of that archive was refused, `409 {refused, world}` naming the step that stopped it (`archive-stop-pending`, ...; every ask runs the same request again, and the next ask reads that run); while Souls of other people live in the world
@@ -93,7 +93,7 @@ owner.
 
 A new-engine world's page shows a Soul's pairing request on the page the owner already has open (first day, 25 Nov):
 signed in, it asks the directory `POST /v1/pair/waiting` `{world}` every 2 s, with `world` the engine's name for it (the
-inline config's `v2World`, else the page's slug; never the stream's folder, which on soul.game is the world's id). The directory answers `{waiting: [{code, device, label, soul, age, former, yours, near}]}`: that
+inline config's `v2World`, else the page's slug; never the stream's folder, which on soul.game is the world's id). The directory answers `{waiting: [{code, device, label, soul, age, former, name, yours, near}]}`: that
 world's Soul requests still pending, asked in the last ten minutes. New Soul's text carries a mark of the page it was copied
 from (`POST /v1/pair/mark` `{world}` → `{mark}`, in the text as `instructions.md?for=<mark>`), and the agent's request brings
 it as `for`: such a request is `yours: true` on that person's pages, from any network, and nobody else sees or answers it
@@ -107,4 +107,4 @@ follows it, as after Approve on the card (#5764); with no new Soul (declined or 
 the request is refused `declined`, and the agent's `start` ends with it at once (first day, 28 Nov). The navbar's "your Souls" on such a world is the
 directory's `POST /v1/account/souls` for that world (its rows whose `world` is that name), a Soul with no body there yet
 drawn as arriving. Such a page asks no old-world approvals (`/v1/account/approvals`), and asks the gateway's
-`v2/creator-token` only for an account whose directory view token lists a creator grant.
+`/v2/creator-token` only for an account whose directory view token lists a creator grant.

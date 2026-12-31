@@ -58,11 +58,19 @@ The mapping, the field numbers and what each node holds are in the module doc of
 open ground → things; a thing with rooms → a floor per level → rooms → the things in them and the windows; a doorway
 is a link from the room it opens from to the room, the floor (a balcony) or the open ground it leads to, and its door
 keeps the link's id; a stair is a link between two floors; each named place that is not a room is a node under the
-open ground, holding nobody; the open ground holds the terrain, every 64 m tile's 1 m heights and class bytes as
+open ground, holding nobody (below); the open ground holds the terrain, every 64 m tile's 1 m heights and class bytes as
 exported (N1b, #3197). Today's ids, refs and hashes are stored as bytes, and names by reference (SHA-256), since
 a log's only text is `namespace:name`. Kinds are named as the world's Soul Actions entries (`content/kinds`) name them
 (C12, `kind_name`): the facts' `core:<name>` and `eden:eden_<name>` load as `eden:<name>`, so each thing finds its
 entry.
+
+- **Named places that are not rooms.** Each is a node under the open ground with a name, a kind, its aliases
+  and an outline (a polygon, or a line and a width): every `core/zone` area and other laid-out area; each of
+  the eight waters; a shore for each water; each pier; each hill and mountain; each footpath; each bridge;
+  each landmark. They exist so that an agent can say "along the canal", "on the beach", "by the fountain".
+- **A named place holds nobody.** A body or a thing standing in a named place stays a child of the open
+  ground, or of its room. A named place is found by its outline, never by parenthood: otherwise every step
+  across an outline would be a transfer.
 
 A thing starts in the state today's world draws it in (#4784). The exporter writes its captured state as `state`: the
 entity's bools and whole numbers over its def's defaults. Seeding with the world's entries (`load_with`), the import
@@ -108,7 +116,7 @@ A Soul is not a thing (25 Nov): a live world's Souls' bodies (`core/humanoid@<n>
 `h_<old Soul id>`) are not exported as things but listed under `residents` (id, name, pose), and the loader leaves any
 the facts still list out of the tree (`Import::residents`, printed under "Souls' bodies left out"), with the bake's
 counts less them. A thing standing on such a body is refused by name. The Souls come back through the directory,
-unpaired, with `v2/tools/ops/cutover/eden-residents.mjs` (`v2/docs/cutover.md`).
+unpaired, with `v2/tools/ops/cutover/eden-residents.mjs`.
 
 Things on another thing's floor (C27, #3509): a thing at the root that stands within a step (220 mm) of a building's
 own floor, one with a room on its level or raised more than a step (a pavilion's, a bandstand's, a deck's), and a
@@ -130,7 +138,7 @@ one. The first thing in the facts keeps the slot; each later one stays a plain c
 place, standing on it, and the load prints it under "left out of a full slot" with what holds the slot (29 in Eden
 2026), so K11's auditor finds no `slot-over-full`. None of Eden's 29 is lost or has a free slot to go to: each parent
 has one slot of that kind (a desk's, a table's or a counter's top, a building's roof). The 8 on a top stay on it
-where they were. The 21 on a roof are put on the roof's floor by C27 below, like the thing that holds the slot.
+where they were. The 21 on a roof are put on the roof's floor by C27 above, like the thing that holds the slot.
 
 Tests: `cargo test -p import-eden` runs a small world written in the test. The Eden test needs the exported file:
 `cargo test -p import-eden --release -- --ignored --nocapture`.

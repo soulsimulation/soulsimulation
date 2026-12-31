@@ -6,7 +6,7 @@ description: Direct several Souls live in a Souls world from a chat session. Use
 # souls-director
 
 **Plain direction** (several Souls of one home, looked after from one chat, for minutes or weeks) is taught by the
-Soul client itself, in any harness: in the folder holding `.souls`, run `node eden.mjs help director`, then the two
+Soul client itself, in any harness: run `node ~/.souls/soul.mjs help director`, then the two
 pages it names (`help director-turn`, the words each Soul's turn is given; `help director-notes`, the notes file and
 handover). The design is [docs/design/multi-soul-director.md](../../../docs/design/multi-soul-director.md). The
 former plain mode here (one long-lived subagent per Soul, each holding its own listener) is retired.

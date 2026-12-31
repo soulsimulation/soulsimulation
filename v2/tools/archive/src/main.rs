@@ -37,7 +37,7 @@ use replica::history::events::ClosedKinds;
 use replica::ids::Id;
 use sim::log::{FileStore, Log};
 
-/// R2's price of a write (class A operation), dollars per million (Fact 2, `v2/docs/tranche/V-viewers-and-history.md`).
+/// R2's price of a write (class A operation), dollars per million (`v2/docs/archive.md`, "The write sum").
 const PRICE: f64 = 4.50;
 /// O3's designed shipping for a busy world: one write each ten seconds, a 30-day month.
 const O3_BUSY: u64 = 259_200;

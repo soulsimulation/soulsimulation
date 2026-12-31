@@ -65,7 +65,7 @@ activity, a new move and its drawing included, through a served test, a still an
 skill ([the recipe](../../../docs/soul-actions/new-activity.md)).
 
 Write the expectation from what the form should do, before you run it. **Never edit a case to make it pass**:
-cases are data the new engine will run unchanged. If a case is wrong, say why in the pull request.
+cases are data the engine runs unchanged. If a case is wrong, say why in the pull request.
 
 Working in a scratch folder under `.local/` (nothing published yet, or a broken copy): `node tools/entry/prove.mjs
 <folder> --cases <dir>` reads rule cases from `<dir>` and effect cases from `<dir>/effects`. A kind in the folder stands in
@@ -103,7 +103,7 @@ free and holds what it held, and the thing, as it stands, can be used again.
 (`pnpm --filter ./apps/web exec playwright install chromium`). Only a kind with no drawable shape
 shows `"waits": "a shape: ..."` instead of a sheet; that wait is not a pass. State what was actually checked.
 `look --body` uses the authoring pose helper, not the served page's production rig. For visible behavior, also use
-the real new-engine playtest/client path and inspect one short, uncut, real-speed clip on the old page. A successful
+the real playtest/client path and inspect one short, uncut, real-speed clip on the page. A successful
 case, completed receipt or sheet alone does not prove the action is drawn or its contacts are correct.
 
 **Loading.** Entries are read by `worldd seed --entries` and the world's `entries/` catalogue at startup. Editing

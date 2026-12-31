@@ -1,7 +1,7 @@
 # One release of Engine v2 is one commit (Engine v2 O18, #2811): built once here, staged on the machine by hash, moved
 # by canary (O7's deploy, then every other world, then O16's gateway-upgrade, then the page), then the news entry, tag
 # and changelog, each once. A dry run (the default) builds and stages, and moves and publishes nothing. Docs:
-# v2/docs/release.md; the steps: v2/tools/ops/release/release.sh. Rollback: rollback-v2.yml.
+# docs/release.md; the steps: v2/tools/ops/release/release.sh. Rollback: rollback-v2.yml.
 # release.yml calls it twice (0.133 R13: one run takes a sha through both releases): part=stage builds and stages, and
 # part=move runs the reseed and the move right after, before today's ship and its eyes start (#5829: the new page is
 # walked against the origin, gateway and worlds it was built for). Called, its own tag, Release
@@ -65,7 +65,7 @@ on:
         description: Why this release goes out although the last scheduled ci run on main is not green or is over 36 h old (the first line of the summary). Empty = a real run stops there
         required: false
       reads_anyway_reason:
-        description: Why this release goes on although a world or the directory could not start again (release.unreadable, v2/docs/release.md, What a start reads); printed in the log. Empty = it stops there
+        description: Why this release goes on although a world or the directory could not start again (release.unreadable, docs/release.md, What a start reads); printed in the log. Empty = it stops there
         required: false
       front_door:
         description: 'The front door (#6558): compare = say whether the live one is this release''s, and the one root command that installs it when not; install = the move installs it (a failure only warns)'
@@ -170,7 +170,7 @@ jobs:
           set -o pipefail
           git show "$SHA:v2/client/release.json" > "$RUNNER_TEMP/release.json"
           node v2/client/pin.mjs stale --release --pin "$RUNNER_TEMP/release.json" | tee "$RUNNER_TEMP/pin.txt"
-      - name: The checks a release head must pass (v2/docs/release.md)
+      - name: The checks a release head must pass (v2/tools/ops/release/release-checks.txt)
         env:
           GH_TOKEN: ${{ github.token }}
           SHA: ${{ steps.refs.outputs.sha }}

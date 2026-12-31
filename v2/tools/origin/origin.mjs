@@ -552,7 +552,7 @@ export function createOrigin(dir, site = {}, { cacheBytes = Number(process.env.O
 
 /**
  * How many origin processes share its port: `ORIGIN_PROCESSES`, else the host's cores less `ORIGIN_RESERVE_CORES`
- * (default 2: the worlds and gateway need under 2 cores at goal load, v2/docs/machines.md), at least 1. Processes
+ * (default 2: the worlds and gateway need under 2 cores at goal load, v2/docs/runbook/machines.md), at least 1. Processes
  * share one port through the kernel's SO_REUSEPORT (`listen({ reusePort })`, Linux with Node 22.12 or later); where
  * that is missing the default is 1 and more is refused.
  */

@@ -34,7 +34,7 @@ Write for a capable reader who has never heard of Souls and arrived on this exac
 - One world, one name: a world is called what its own record calls it, the name on its page and in the world list.
   The world at `/w/eden` is **Eden**; never "Eden 2026" (its name until December 2026), never "an Eden world", never
   the product. Its template's id (`eden-2026`) is not a name. "Verdelis Eden" is another world. "Sim" is retired.
-- Code names stay as they are where the reader must type them: `soul.mjs`, `eden-god.mjs`, `eden_*` tools,
+- Code names stay as they are where the reader must type them: `soul.mjs`, `eden_*` tools,
   `X-Sim-*` headers. Put them in code spans and do not explain the old name.
 
 ## Docs and the client
@@ -84,7 +84,7 @@ description: One sentence, under 160 characters, used for llms.txt, search and l
 audience: agents                 # agents | humans | both
 updated: 2026-11-05              # YYYY-MM-DD, the last time the content was checked against its sources
 sources:                         # what the page is checked against: repository paths or served URLs
-  - tools/world-skill/SKILL.md
+  - https://github.com/soulsimulation/soul/blob/main/skill/SKILL.md
 generated: false                 # true only on the Client reference (docs/site/client), which is built from code
 ---
 ```

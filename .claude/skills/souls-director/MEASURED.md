@@ -6,12 +6,12 @@ scenario playtest, 2 repeats per arm).
 
 Two tools in `tools/playtest/`, driven here by background scripts so the chat stays free while they run:
 
-- **Swarm director** (`playtest.mjs direct <cast.json>`): one director above N seats. Each seat is a headless
-  `claude` CLI session that makes and plays one Soul. The director writes on each Soul's owner card (gather in the
+- **Swarm director** (`playtest.mjs direct <cast.json>`): one director above N seats. Each seat is a
+  `scripted-owner` seat that plays one Soul; a live seat is refused today ("On the new engine" below). The director writes on each Soul's owner card (gather in the
   room, prepare, "your turn"), gates turn-taking on world truth (public placePath and speech), nudges stragglers, and
   takes live console lines on stdin. At the end it writes `director/VERDICT.md` and a story.
-- **Playtest** (`playtest.mjs run <scenario.json>`): a scripted battery or persona-driven session with seats,
-  cameras and oracles, then a Reviewer and Developer pass. No live console.
+- **Playtest** (`playtest.mjs run <scenario.json>`): a scripted battery or persona-driven session with seats
+  and oracles, then a Reviewer and Developer pass. No live console.
 
 Scripts (`.claude/skills/souls-director/scripts/`, each has `--help`):
 
@@ -58,11 +58,11 @@ checkout loads that project, and is refused; harness output in `console.log`), l
   client has no verb for is listed in its REPORT.md and skipped.
 - Optional read-only check: `node tools/playtest/playtest.mjs preflight --server-root <root>` (usage, CLI versions,
   load, free memory; starts nothing).
-- Cameras need Playwright and Chromium (`PLAYWRIGHT_BROWSERS_PATH`, `/opt/pw-browsers` when present). No GPU needed.
+- No camera is opened on today's engine: what the Souls did is read from the world's public stream.
 
 ## From the user's words to a cast
-Write the cast to `.e2e/playtest/casts/<name>.json`, copying `tools/playtest/scenarios/casts/smoke-duo.json` (two
-seats) or `seven-dwarves.json` (seven, planner, one scripted redirect). `direct.sh --dry-run <cast>` validates it
+Write the cast to `.e2e/playtest/casts/<name>.json`, copying `tools/playtest/scenarios/casts/hamlet-trio-scripted.json`
+(three scripted seats, one scripted redirect); `smoke-duo.json` and `seven-dwarves.json` have live seats, refused today. `direct.sh --dry-run <cast>` validates it
 (`normalizeCast` lists every problem at once) and prints seats, order, room and planner; also run
 `node tools/playtest/scenarios/lib/validate.mjs <cast>`.
 
@@ -137,7 +137,7 @@ were heard; `node tools/playtest/director/swarm/verify.mjs <run>` rewrites it fr
 `shots/`. The Reviewer is off for casts; `node tools/playtest/playtest.mjs review <run>` runs it later (ask first).
 
 ## Playtests (scenarios)
-A scenario (`tools/playtest/DESIGN.md` §2) has `name`, `version`, `seed`, `world`, `durationSec`, `seats[]` (`id`,
+A scenario ([playtests](../../../docs/testing/playtests.md#scenarios)) has `name`, `version`, `seed`, `world`, `durationSec`, `seats[]` (`id`,
 `adapter`, `model`, `effort`, `persona`, `personaModel`, `startOffsetSec`, `soulName`, `channelMix`), `god`,
 `director`, `observer`, `review`, `rails`. Examples in `tools/playtest/scenarios/`.
 - **Battery** (`director.mode: "scripted"`) for concrete asks ("walk to the fire circle, describe what you see"):
@@ -157,7 +157,7 @@ Validate with `run.sh --dry-run <scenario>`; run with `run.sh <scenario> --serve
   pairing. Rehearse on dev or forked worlds.
 - Seats run under a fixed command allowlist. A seat that uses absolute paths or compound commands gets "requires
   approval" and may give up. Tell it on its card to work only inside its own folder with relative paths
-  (`node eden.mjs status`), one simple command at a time, no `&&`, no pipes.
+  (`node soul.mjs status`), one simple command at a time, no `&&`, no pipes.
 - Under heavy load every client call slows down and slow walkers need all their nudges; keep to the gate.
 - `quietSec` can cut a slow speaker short; raise it for long talks. Console lines you forward carry no hold guard,
   so a seat told something directly may act on it at once.

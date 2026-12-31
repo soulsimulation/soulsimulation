@@ -37,6 +37,20 @@ A release's own script and style files, and the replica, are copied after the re
 ([first load](#a-new-viewers-first-load)); the page uses the copies once the launcher has seen them. Compressible objects (GLB, bin, HDR, EXR) are stored precompressed when brotli saves at least 3%; Cloudflare
 decodes a stored br body for a client that does not accept br. Never set `Cache-Control: no-transform` on them.
 
+## The Mars web files (`/mars-assets`)
+
+What the page loads under `/mars-assets/` (the static and campus manifests, the Draco decoders) is always the live
+release's, and nothing there is placed by hand (#7079). The front door
+([`soul-game-moved.caddy`](../../v2/tools/ops/proxy/soul-game-moved.caddy)) has no rule of its own for it: its
+`import blobs` ([`sim-blobs.snippet`](../../tools/world-launcher/deploy/blobs/sim-blobs.snippet)) answers a name staged in
+the blobs folder, which `activate.sh` restages from the live release at each activation
+(`deploy/blobs-follow.mjs`), and today's launcher answers every other name from the live release's `mars-web`.
+`front-paths.test.mjs` fails if the front door serves files from any folder but the live release. Until 0.158 the live
+front door also served `/mars-assets` from a folder put there by hand, which no release wrote (#6555); it goes when a
+release installs the front door (`front_door=install`), and a release's front-door plan, dry run or not, says while
+it is there (`the live file serves 1 folder the release's does not, with a /mars-assets rule`), or names another Caddy
+file that still serves it. The release's `controls` check reads both manifests on the real address.
+
 ## Repository media
 
 Git holds no binary media. `tools/assets/manifest.json` lists every media file by repository path with its SHA-256,
@@ -98,14 +112,22 @@ entries, secret-named files, nested symlinks and `node_modules` are never opened
 `$EDEN_CDN_BR_CACHE` (default a temp directory). `--identity` writes an identity-only plan; `--base <manifest>` keeps
 that manifest's world-scoped section.
 
-Uploading needs `CF_ACCOUNT_ID` (the Cloudflare account that owns the R2 bucket), from the environment or the
-untracked `deploy.env` (template [`deploy.env.example`](../../deploy.env.example)), and the R2 credentials file named
-by `EDEN_ASSETS_CREDENTIALS`, which the upload tools read from the environment only. A real `--apply` without the
-account id stops before any request.
+Uploading needs `SOULS_ASSETS_R2_ENDPOINT` (the endpoint of the account that owns the R2 bucket) or, without it,
+`CF_ACCOUNT_ID` (the account's id), from the environment or the untracked `deploy.env` (template
+[`deploy.env.example`](../../deploy.env.example)), and the R2 credentials file named by `EDEN_ASSETS_CREDENTIALS`,
+which the upload tools read from the environment only. A real `--apply` with neither stops before any request.
 The variable holds the absolute path of a single-link regular file owned by the current user, mode 0600, containing exactly `R2_ACCESS_KEY_ID=...` and `R2_SECRET_ACCESS_KEY=...`.
 Nothing else (environment keys, `~/.aws`, rclone config) is read. In CI, write the secret to a temporary 0600 file
 and point the variable at it. `tools/cdn/install-key.py <path>` creates such a file from hidden
 prompts without echoing the values.
+
+Where the keys lie, in the main checkout, never in git, each file mode 0600:
+
+| File | Holds | Read by |
+|---|---|---|
+| `.local/project/team/secrets/soul-game-assets-r2.env` | the asset bucket's `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY` | `tools/proof/upload.mjs` by default; `publish.mjs` and the score publisher through `EDEN_ASSETS_CREDENTIALS` |
+| `.local/project/team/secrets/r2-soul-game.env` | `R2_ENDPOINT`, the asset bucket's `ASSETS_*` and the worlds' bucket's `WORLDS_*` keys | `tools/cdn/move-assets.mjs`, `v2/tools/ops/store-new-env.sh` ([store switch](../../v2/docs/runbook/store-switch.md)) |
+| `deploy.env` | `SOULS_ASSETS_R2_ENDPOINT` (or `CF_ACCOUNT_ID`) | every upload to the asset bucket |
 
 ```sh
 # 1. one object first, then prove it live
@@ -172,7 +194,7 @@ is skipped. `manifest` merges only receipt-verified paths into the manifest's `w
 The root launcher retains old slug aliases, so existing upload keys continue to resolve without rewriting objects.
 CORS permits exactly `https://soul.game` and `https://souls.game` (`APP_ORIGINS` in `god-uploads.js`), including cached
 responses, errors, HEAD, OPTIONS and 304. `https://sim.eden.art` left the list in #4972, as the CDN redirects that whole
-host; the deployed Worker keeps allowing it until its next deploy (seen 8 Dec 2026). Unknown or absent origins receive no allow-origin header; responses vary on Origin.
+host. Unknown or absent origins receive no allow-origin header; responses vary on Origin.
 
 The client routes a god upload to the Worker only when the world's snapshot gives its size, so the same length and
 SHA checks apply. `SIM_GOD_UPLOADS_CDN=0` at build time turns that off; a visitor can add `?godcdn=0`.
@@ -189,9 +211,21 @@ SHA checks apply. `SIM_GOD_UPLOADS_CDN=0` at build time turns that off; a visito
 | Variables and secrets | none |
 
 Add no other route: published keys all start with `assets/`, and the Worker writes only under `w/`, so the two cannot
-collide. The Worker sets its own CORS headers, but the static asset bucket has a separate CORS rule: retain the
-old origin and add the exact new origin there too. Activate the root upstream and aliases before switching the
-Worker. See the [cutover order, verification and fallback runbook](../../tools/cdn/worker/README.md).
+collide. Record the current Worker version and its route and bindings before a deploy: the rollback is restoring them.
+Account IDs, credentials, deployment config and receipts belong in private operational records, not this repository.
+
+The Worker sets its own CORS headers, but the static asset bucket has a separate CORS rule. It allows exactly
+`https://soul.game` and `https://souls.game` (`CORS_RULE` in `tools/cdn/move-assets.mjs`). Set it in the Cloudflare
+dashboard (R2 > `soul-game-assets` > Settings > CORS policy) with the output of
+`node -e "import('./tools/cdn/move-assets.mjs').then((m) => console.log(JSON.stringify(m.CORS_RULE)))"`. Do not replace
+unrelated rules or use a wildcard, and check a known static object with each Origin header; stale CDN headers may
+require a targeted cache purge. `move-assets.mjs cors --apply` copies the old bucket's rule instead, which still names
+the old domain.
+
+**Open since 8 Dec 2026, the owner's:** the deployed Worker and the bucket's live rule still allowed
+`https://sim.eden.art` when last looked at. Both end with one deploy of the Worker and one paste of the rule.
+
+Checks, and a release without the Worker: [tools/cdn/worker](../../tools/cdn/worker/README.md).
 
 **Proving it:** `node tools/cdn/worker/verify-worker.mjs --god <god folder of a scratch world> --out <receipt>`
 uploads one fresh GLB and checks the origin route, HEAD before any GET is 404, the first GET is a verified `miss`, an
@@ -241,12 +275,11 @@ billed per request (the free plan stops at 100,000 a day). At 5,000 viewers the 
 second, about 78 billion a month. A cache rule on a proxied record costs nothing per request. `cdn.soul.game` itself is
 the R2 bucket's custom domain and cannot send a path to the host without a Worker or an origin rule.
 
-**Steps, in this order.** Nothing changes for a viewer until the last one. The page and launcher parts ship in a release
-first; until then the binding field is ignored.
+**How it was set up**, for a new zone or host, in this order. Nothing changes for a viewer until the last step.
 
-1. Gene, Cloudflare dashboard, zone `soul.game`, **DNS**, **Records**, **Add record**: Type `CNAME`, Name `stream`,
+1. The owner, Cloudflare dashboard, zone `soul.game`, **DNS**, **Records**, **Add record**: Type `CNAME`, Name `stream`,
    Target `soul.game`, Proxy status **DNS only** for now, TTL Auto. **Save**.
-2. Release owner, on the production host, once a release that carries the site file is live:
+2. Release owner, on the production host:
 
    ```bash
    sudo cp /srv/sim-worlds/production/v2/tools/ops/proxy/stream-soul-game.caddy /etc/caddy/sites/stream-soul-game.caddy
@@ -255,7 +288,7 @@ first; until then the binding field is ignored.
 
    Caddy gets the name's certificate while the record is still DNS only. Check from any computer:
    `curl -s -o /dev/null -w '%{http_code}\n' https://stream.soul.game/s/check` prints `404`.
-3. Gene: set the `stream` record to **Proxied**. Then **Caching**, **Cache Rules**, **Create rule**: name `souls stream`,
+3. The owner: set the `stream` record to **Proxied**. Then **Caching**, **Cache Rules**, **Create rule**: name `souls stream`,
    **Custom filter expression**, **Edit expression**: `(http.host eq "stream.soul.game")`. Cache eligibility
    **Eligible for cache**; Edge TTL **Use cache-control header if present, bypass cache if not**; Browser TTL
    **Respect origin TTL**; cache key default. **Deploy**. Optional and free: **Caching**, **Tiered Cache**, **Smart
@@ -303,22 +336,14 @@ writes `streamOriginDefault: false`, which later releases keep: only `--default 
 world's own value rather than naming the CDN, so `--default off` takes that world off too. If the CDN itself is wrong, also set
 the record to DNS only. The site file can stay.
 
-**Which worlds read from the CDN (#6529, measured 8 Dec 2026 on 0.157).** `node tools/release/cdn-state.mjs
-https://soul.game` prints one line per listed world (release.yml's `eden-check` writes it to the run's summary). Of the
-seven, only Eden reads its stream from `stream.soul.game`; no world loads its code (`appCdn`) or its library
-(`v2ReplicaCdn`) from `cdn.soul.game`. The stream: each world is a bound world (its registry id is `<slug>-<n>`, not a
-created world's `v2:<slug>`), and a world is added to the binding by `tools/world-launcher/v2-switch.mjs`, whose
-`v2Switch` (lines 74 to 76) gives a new entry only the first world's routes, client and bodies folders, never
-`v2StreamOrigin` or `firstLoadOrigin`; only Eden was switched by hand (step 5 above). A world with no old twin gets its
-fence in `cutover.mjs` `withRouteOnly` (lines 283 to 287), which follows the first binding's `firstLoadOrigin` but not its
-`v2StreamOrigin`. So every viewer of the other six reads the host: about 4 requests a second measured from a far
-viewer (the pointer every 500 ms, because the page skips a poll while the last one's reads are in flight, plus 2
-parts), up to 6 nearer the host. The code and library: the CDN holds no copy of the live build (its replica version and
-its file set's marker both answer 404 at `cdn.soul.game`), so the launcher names neither to any page whatever the
-binding says; `mirror-first-load.mjs --apply` has not run for this build. The replica goes as zstd (0.70 MB) to a
-browser that asks for it and as gzip (0.77 MB) to one that does not, never brotli. The two commands that change it,
-per world, as root on the host: `stream-cdn-switch.mjs <slug> on` (the stream) and `stream-cdn-switch.mjs --first-load
-<slug> on` (code and library, once the mirror above has run for the live build).
+**Which worlds read from the CDN (#6529).** `node tools/release/cdn-state.mjs https://soul.game` prints one line per
+listed world: whether its page names the CDN for the stream, the code (`appCdn`) and the library (`v2ReplicaCdn`).
+release.yml's `eden-check` writes it to the run's summary. Every listed world's stream should say `cdn` (step 5 above).
+The code and library say `cdn` only when the world's binding names the CDN (`firstLoadOrigin`) and the CDN holds the
+live build's copies, so after a release they say `origin` until `mirror-first-load.mjs --apply` has run for it. The two
+commands that change it, per world, as root on the host: `stream-cdn-switch.mjs <slug> on` (the stream) and
+`stream-cdn-switch.mjs --first-load <slug> on` (code and library, bound worlds only; a world the binding does not name
+follows the first binding's setting).
 
 ## A new viewer's first load
 
@@ -373,11 +398,11 @@ trust it gives the host.
 **Steps.** No Cloudflare setting changes: `cdn.soul.game` already keeps what the bucket serves, and the bucket's CORS
 rule already lets `https://soul.game` read it.
 
-1. Release owner, once, on the production host, after a release that carries this is live:
+1. Release owner, once per world, on the production host:
    `sudo node /srv/sim-worlds/production/tools/world-launcher/stream-cdn-switch.mjs --first-load eden on`
-   (`off` turns it back; pages loaded after that load the host's files). Worlds with no old twin follow the first
-   binding's setting.
-2. Release owner, after every release, from a checkout with the R2 credentials (see Publishing):
+   (`off` turns it back; pages loaded after that load the host's files). A world the binding does not name follows the
+   first binding's setting.
+2. Release owner, after every release (no workflow runs it), from a checkout with the R2 credentials (see Publishing):
 
    ```sh
    EDEN_ASSETS_CREDENTIALS=<file> node tools/cdn/mirror-first-load.mjs https://soul.game/w/eden/ --apply --out <new>/first-load-receipt.json
@@ -406,15 +431,21 @@ tools/world-launcher/cutover.test.mjs apps/web/src/v2-engine/replica-cdn.test.ts
 The launcher and the worlds key every per-address limit on the first `X-Forwarded-For` entry. With the site record
 proxied, Caddy's default would keep what the CDN sent and append, and the CDN appends to whatever the visitor sent, so
 the first entry would be the visitor's own text; and without trusted-proxy settings every viewer would come from a
-CDN address and be refused at the per-address ceiling. Two files in `tools/world-launcher/deploy/caddy/` fix that:
+CDN address and be refused at the per-address ceiling. The CDN's addresses are trusted by one snippet, and the site
+file passes on the visitor's address alone:
 
 | File | Installed as | Does |
 |---|---|---|
-| `cdn-trust.snippet` | `/etc/caddy/cdn-trust.snippet`, imported **inside** the Caddyfile's global options | Trusts `CF-Connecting-IP` only from Cloudflare's published ranges (static, on one line: Caddy silently drops ranges written in a block) |
-| `soul-game.caddy` | `/etc/caddy/sites/soul-game.caddy` | Proxies `https://soul.game` to the production port with `X-Forwarded-For` replaced by exactly `{client_ip}` |
+| `tools/world-launcher/deploy/caddy/cdn-trust.snippet` | `/etc/caddy/cdn-trust.snippet`, imported **inside** the Caddyfile's global options | Trusts `CF-Connecting-IP` only from Cloudflare's published ranges (static, on one line: Caddy silently drops ranges written in a block) |
+| `v2/tools/ops/proxy/soul-game-moved.caddy` | `/etc/caddy/sites/soul-game.caddy`, by `frontdoor-install.sh` ([the front door](../../v2/tools/ops/proxy/README.md)) | Production's `https://soul.game`. Replaces `X-Forwarded-For` by exactly `{client_ip}` for the directory and the chat-app connector |
+
+**Not yet for the launcher.** For the launcher's own paths the production file sets `trusted_proxies` and no
+`header_up X-Forwarded-For {client_ip}`; only the older `tools/world-launcher/deploy/caddy/soul-game.caddy`, which
+production does not run, replaces the header there. The production file must do it, and the check `forged` below must
+pass, before the `soul.game` record is proxied.
 
 `{client_ip}` is the `CF-Connecting-IP` value for a peer in those ranges and the TCP peer for anyone else (or when the
-header is missing or not an address), so the launcher always sees one entry, never an empty one. The trust applies to
+header is missing or not an address), so whoever gets it sees one entry, never an empty one. The trust applies to
 every site on the host, but only to requests from CDN addresses. `GET /__sim/whoami` answers `{address}`, the address
 the launcher keyed that request on (an entry that is not an address answers `null`).
 
@@ -473,12 +504,12 @@ default, which also respects the origin's headers.
 
 ### Hands-on steps, in this order
 
-The release never writes Caddy's configuration. Do these once, after a release that carries both files is live.
+The `soul.game` record is DNS only today. A release writes the site file only when it is run with
+`front_door=install`; it never edits the Caddyfile.
 
-1. **Install the site file and the snippet** on the production host, as root. The live `https://soul.game` block
-   must be in no other site file (Caddy refuses a site defined twice): if it is, first move every other handler it
-   has into `soul-game.caddy` in a reviewed change, then delete that block in the same step as the install. First
-   put the import inside the global options of `/etc/caddy/Caddyfile` by hand, so it reads:
+1. **Install the snippet and the site file** on the production host, as root. Copy
+   `/srv/sim-worlds/production/tools/world-launcher/deploy/caddy/cdn-trust.snippet` to `/etc/caddy/cdn-trust.snippet`
+   and put the import inside the global options of `/etc/caddy/Caddyfile` by hand, so it reads:
 
    ```caddy
    {
@@ -488,24 +519,10 @@ The release never writes Caddy's configuration. Do these once, after a release t
    import sites/*.caddy
    ```
 
-   Then:
-
-   ```bash
-   bash -s <<'INSTALL'
-   set -uo pipefail
-   SRC=/srv/sim-worlds/production/tools/world-launcher/deploy/caddy
-   PORT="$(sed -n 's/.*--port \([0-9][0-9]*\).*/\1/p' /etc/sim-worlds/production.conf)"
-   [[ "$PORT" =~ ^[0-9]+$ ]] || { echo "no --port in production.conf: stopping, nothing changed"; exit 1; }
-   [ -f "$SRC/soul-game.caddy" ] && [ -f "$SRC/cdn-trust.snippet" ] || { echo "the live release has no soul-game.caddy: ship it first"; exit 1; }
-   grep -lE '^https://soul\.game[ ,{]' /etc/caddy/sites/*.caddy | grep -v '/soul-game\.caddy$' && { echo "soul.game is still defined above: move it first"; exit 1; }
-   grep -qE '^\s*import cdn-trust\.snippet' /etc/caddy/Caddyfile || { echo "the Caddyfile's global options do not import cdn-trust.snippet: stopping, nothing changed"; exit 1; }
-   for f in /etc/caddy/sites/soul-game.caddy /etc/caddy/cdn-trust.snippet; do [ -e "$f" ] && cp -a "$f" "$f.bak.$(date +%s)"; done
-   sed "s/@@PRODUCTION_PORT@@/$PORT/g" "$SRC/soul-game.caddy" > /etc/caddy/sites/soul-game.caddy
-   cp "$SRC/cdn-trust.snippet" /etc/caddy/cdn-trust.snippet
-   caddy validate --config /etc/caddy/Caddyfile || { echo "caddy validate failed: restore the .bak files; Caddy was NOT reloaded"; exit 1; }
-   systemctl reload caddy && echo "installed; Caddy reloaded"
-   INSTALL
-   ```
+   Then `caddy validate --config /etc/caddy/Caddyfile && systemctl reload caddy`, and install the site file with
+   `sudo bash frontdoor-install.sh` ([the front door](../../v2/tools/ops/proxy/README.md)), which refuses while the
+   import is missing. Never install `tools/world-launcher/deploy/caddy/soul-game.caddy` on production: it does not know
+   the new engine's paths, so every agent would lose its way to its world.
 
    Before the record is proxied, the check fails only `address` (no trace page yet) and `cache` (no cache status);
    `forged` must already pass.
@@ -528,4 +545,4 @@ the address), since the CDN carries only HTTP(S).
 
 **Rollback** is the DNS switch: set the `soul.game` record back to DNS only (if step 7 is done, first reopen 80 and
 443 to everyone). The site file and snippet can stay: for a peer outside the CDN ranges `{client_ip}` is the peer
-itself, which is what the launcher saw before.
+itself.

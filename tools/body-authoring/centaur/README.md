@@ -11,7 +11,6 @@ node tools/body-authoring/centaur/author.mjs \
   mars/viewer/public/modular/environment/animated-casual.glb \
   .local/centaur
 node --experimental-transform-types --test tools/body-authoring/centaur/centaur.test.mjs   # Node 24: the renderer check
-node --test apps/server/src/edge-body-centaur.test.ts
 ```
 
 How it is built:

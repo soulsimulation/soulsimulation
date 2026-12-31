@@ -67,12 +67,13 @@ whose ends do not both stand clear is not crossed, and says why (`link-end-off-g
 Some places are climbed into rather than stood beside, as the top of a stepladder is. Their slot declares
 `holds_mm`, foot to top, and may declare `grips_mm`, which only hands take. The world moves the body through each hold
 into the place and back down (`v2/crates/sim/src/slots/holds.rs`), and the move's record says which hold each hand and
-foot is on and when. `content/kinds/carpentry/ladder.json` is the one kind that
-declares them today; an upper bunk could, and does not.
+foot is on and when. A stepladder (`content/kinds/carpentry/ladder.json`), a bunk's upper bed and a slide declare them. A
+climb up a ladder link publishes the same kind of record from the ladder's rungs (`v2/crates/worldd/src/climbs.rs`).
 
 ## What holds an assembly up
 
-`v2/crates/sim/src/structure/mod.rs` checks every change to an assembly before it applies. Each part must be:
+An assembly is a kind whose places admit a standing kind and a bearing one. A stand that holds frames is storage, not an
+assembly. `v2/crates/sim/src/structure/mod.rs` checks every change to an assembly before it applies. Each part must be:
 
 - **held** by at least the crew its kind asks for (`hold_crew`);
 - or, for a part that stands (a frame, a post), **braced**: each brace its kind names is joined at `brace_levels` or
@@ -107,11 +108,10 @@ nearest place it can, at its own speed (`v2/crates/sim/src/unstick/mod.rs`). Wit
 
 ## Known splits
 
-These are places where one idea has two forms today. Each is recorded, with the issue that owns it where there is one.
+These are places where one idea has two forms today, with the issue that owns it where there is one.
 
 | Split | Today | Owner |
 |---|---|---|
 | Two ways to write the same facts | A building writes `building.floors` and `building.stairs`, as the importer's rows. Any other kind writes `geometry.floors`, `geometry.stairs` and `geometry.ladders`. The importer turns the second into the first (`way_rows` in `v2/tools/import-eden/src/lib.rs`), so the engine reads one form | None: recorded, no change proposed |
-| Two kinds of climb | A climb into a place publishes the holds each hand and foot takes. A climb up a ladder link publishes only the link and how far along it the body is | [#5563](https://github.com/soulsimulation/soulsimulation/issues/5563) |
-| A standing place no kind has | `while_joined` is read by the engine, and no kind under `content/kinds` declares it, so nobody stands on a frame at beam level. Between a bay's beams there is nothing under the feet; the first sheet laid is the first floor up there | [#9140](https://github.com/soulsimulation/soulsimulation/issues/9140) |
+| A standing place no kind has | `while_joined` is read by the engine, and no kind under `content/kinds` declares it, so nobody stands on a frame at beam level. Between a bay's beams there is nothing under the feet; the first sheet laid is the first floor up there | None: recorded, no change proposed |
 | Two answers to "is there room on this link" | The two ends, which is what worlds use, and the whole body, which tests ask for by name | [#9127](https://github.com/soulsimulation/soulsimulation/issues/9127) |
