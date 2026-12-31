@@ -399,6 +399,7 @@ jobs:
           case "$CHECK_KIND" in
             types-web)
               pnpm typecheck
+              pnpm lint || true # advice: it holds nothing up
               pnpm --filter @souls/web build
               # V3-bundle's comparison, on the build above, so growth is seen on the PR that causes it (#1117)
               node tools/test-harness/bundle-budget/budget.mjs --check
