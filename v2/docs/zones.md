@@ -2,7 +2,7 @@
 
 Engine v2 T1 (#2642), contract T1 in [TRUNK.md](TRUNK.md). It fixes the three rules that let a world run on more
 than one writer later, though every world has one zone today. Nodes and links are T2's ([world-model.md](world-model.md)),
-ids are T3's ([ids.md](ids.md)). Code: `v2/crates/replica/src/zones.rs`. Fixtures: `v2/crates/replica/fixtures/zones/`.
+ids are T3's ([ids.md](ids.md)). Code: `v2/crates/replica/src/zones.rs`, which no world runs: it is this contract made executable. Fixtures: `v2/crates/replica/fixtures/zones/`.
 Checks: `crates/replica/tests/zones.rs`. Parallel ticking (N17), travel at runtime (X9) and build checks (K14) are not
 here.
 

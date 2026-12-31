@@ -1,8 +1,8 @@
 # Durability, one writer, and the directory
 
 Engine v2 T11 (#2665), contract T11 in [TRUNK.md](TRUNK.md). It fixes when an effect counts as durable (twice), how
-one writer per zone is enforced, and what the directory records. Code: `v2/crates/replica/src/durability.rs`, all of
-it fakes in memory. Fixture: `v2/crates/replica/fixtures/durability/record.diag`. Checks:
+one writer per zone is enforced, and what the directory records. Code: `v2/crates/replica/src/durability.rs`:
+the records the directory and the shipper use, and a fake in memory of all the rest, on which the rules are proved. Fixture: `v2/crates/replica/fixtures/durability/record.diag`. Checks:
 `crates/replica/tests/durability.rs`. The real log, shipping and directory (K4, O3, W8), checkpoints (K5) and pinning
 and rolling builds (O1, O7) are not here.
 

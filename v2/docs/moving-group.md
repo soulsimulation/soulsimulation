@@ -2,8 +2,11 @@
 
 Engine v2 E23 (#2736). The one mechanism behind carrying together (B9, B14), pushing and wheeling (E5), walking
 together (E9), driven vehicles (E12) and rides (N12): several bodies and things move as one, each keeping its place,
-with one of them steering. Those six tasks build on this page and define no group of their own. Code:
-`v2/crates/replica/src/group/` (types, the check, the fixtures and their tests). It rests on T2
+with one of them steering. What does any of these builds on this page and defines no group of its own. Code:
+`v2/crates/replica/src/group/` (types, the check, the fixtures and their tests). No world runs the check: the tests of
+carrying (`sim::activity::carry`) and of rides (`sim::courses`) hold what they build against it. E5, E9 and E12 (#2778,
+#2780, #2783) were closed before they were built as planned: walking hand in hand is below, driven things are
+`worldd`'s `engine::driven` (#4932). It rests on T2
 ([world-model.md](world-model.md)), T4 ([pose.md](pose.md)), T1 ([zones.md](zones.md)) and B5's joint activities.
 
 ## The group
