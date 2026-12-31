@@ -33,7 +33,8 @@
 // for a while.
 import { clearlyUnlike, MOTION, Rig, visibleLens, type Safe } from '../executor.ts';
 import { HORIZON, SAMPLES, STEP, SubjectModel, type Prefer, type SceneIn, type Subject, type SubjectIn, type Vec3 } from './subject.ts';
-import { INTERIOR, lensFor, spanLens, type Interior } from '../interior.ts';
+import type { Interior } from '../interior.ts';
+import { INTERIOR, lensFor, spanLens } from '../interior-numbers.ts';
 import { onScreen } from '../broadcast-moves.ts';
 import { BLOCKED } from '../space-map/space-map.ts';
 import { aimHeight, arriving, BAND, BEAT, candidates, CLOSE, DEG, eyeOf, inFront, judge, kindOf, nearHand, NEVER, ROOM, SCENE, sideAlong, sideOf, typeOf, wrap, type Distrust, type Scene, type Shot, type Space, type Verdict } from './shots.ts';
@@ -156,6 +157,8 @@ export const PREFER = { step: 0.5, arcs: [30, 25, 35, 20, 40], push: 0.75, settl
  *  (`lively` s while something goes on); one of a scene in
  *  which something goes on, with two faces or more in it, is not left for a beat's wish before `stay` s. */
 export const FACES = { most: 3, turn: 75 * DEG, back: 105 * DEG, wide: 0.3, gone: 4, again: 11, lively: 20, stay: 45 };
+/** #12125: `FollowPlanner.unused`. */
+export const USED = { worse: 0.1 };
 /** #11369: a shot of one Soul of a scene, another body nearer to the camera: half its width (metres); it is in the way as far as
  *  `mid` from the middle of the frame (in its half width), or `side` where it is `larger` times the Soul the shot is about.
  *  Of two, the camera's side of the line between them counts from `line` off it. */
@@ -212,6 +215,15 @@ export class FollowPlanner {
   /** #7991: places the caller says this subject is not filmed from (Broadcast left a shot there), as distrust that
    *  the planner's own reset keeps: set by `avoiding` each time the subject is filmed. */
   private avoid: Distrust[] = [];
+  /** #12125: the places it was filmed from a short while ago. Where a place is chosen another comes first, if one stands that is
+   *  nearly as good (`USED.worse`, of a quality of 1) as the best of all; a far or poor one is no reason to leave a good one. */
+  private used: readonly Vec3[] = [];
+  private unused(s: Subject, list: { shot: Shot; v: Verdict }[]): { shot: Shot; v: Verdict }[] {
+    if (!this.used.length || !list.length) return list;
+    const c = s.centre, l = list.filter((x) => { const e = eyeOf(x.shot, c[0], c[1], c[2], tmp2); return !this.used.some((u) => Math.hypot(e[0] - u[0], e[1] - u[1], e[2] - u[2]) < TUNING.distrustRadius); });
+    const best = (of: typeof list) => of.reduce((q, x) => Math.max(q, x.v.quality), 0);
+    return l.length && best(l) >= best(list) - USED.worse ? l : list;
+  }
   private get distrusted(): readonly Distrust[] { return this.avoid.length ? [...this.distrust, ...this.avoid] : this.distrust; }
   private pendingCut = false;
   private pending: { s: Subject; view: View; from: Vec3; shots: Shot[]; at: number; out: { shot: Shot; v: Verdict }[]; ctx: Scene } | null = null;
@@ -266,13 +278,15 @@ export class FollowPlanner {
   private first: string | null = null; private readonly known = new Set<string>();
 
   /** Going indoors (C11, interior.ts): the room's vantage while the subject is in a room, and that shot while it runs. */
-  private readonly interior: Interior | null;
+  private interior: Interior | null = null;
   private room: Shot | null = null;
   private lens = 45;
 
   /** `seed`: any number; the same seed breaks ties the same way (the owner's note on in front or behind: seeded, so a
    *  scene filmed twice is filmed alike). The interior is handed the probe: the drawn scene's word on a vantage (C16). */
-  constructor(space: Space, probe: Probe | null = null, interior: Interior | null = null, seed = 0) { this.space = space; this.probe = probe; this.interior = interior; this.seed = seed | 0; if (interior && probe) interior.plans.look = probe; }
+  constructor(space: Space, probe: Probe | null = null, interior: Interior | null = null, seed = 0) { this.space = space; this.probe = probe; this.seed = seed | 0; if (interior) this.goesIn(interior); }
+  /** The indoor camera, when its code comes later than the planner (interior-load.ts). */
+  goesIn(interior: Interior): void { this.interior = interior; if (this.probe) interior.plans.look = this.probe; }
 
   reset(): void {
     this.shot = this.next = null; this.pending = null; this.room = null; this.interior?.reset(); this.model.reset(); this.rig.reset(); this.subject = null; this.decideAt = -Infinity;
@@ -516,7 +530,7 @@ export class FollowPlanner {
     else if (this.pending) {
       const p = this.pending, end = Math.min(p.shots.length, p.at + TUNING.slice);
       for (; p.at < end; p.at++) { const v = judge(this.space, p.s, p.shots[p.at], p.from, t, this.distrusted, false, p.ctx); if (v.ok) p.out.push({ shot: p.shots[p.at], v }); }
-      if (p.at >= p.shots.length) { this.pending = null; this.stats.scored = p.shots.length; this.looks(() => this.decide(t, p.s, p.out.sort((a, b) => b.v.score - a.v.score), p.ctx)); }
+      if (p.at >= p.shots.length) { this.pending = null; this.stats.scored = p.shots.length; this.looks(() => this.decide(t, p.s, this.unused(p.s, p.out).sort((a, b) => b.v.score - a.v.score), p.ctx)); }
     }
     if (this.prefer?.move) this.preferMove(t, s, view);
     let shot = this.shot!;
@@ -640,7 +654,7 @@ export class FollowPlanner {
     // (a close shot and a big-sky wide are taken on purpose, at their moment, by a decision: never as a first shot, unless
     // the close is asked, #6939) (C19: and never from the far side of a scene's line)
     // (#7906: a shot with no other body in front of the subject comes before any with one)
-    return this.unveiled(s, from, list.filter((c) => c.v.ok && (c.shot.kind !== 'close' || this.near) && !c.shot.drop && !this.crosses(s, c.shot))).sort((a, b) => Number(a.v.blocked) - Number(b.v.blocked) || b.v.score - a.v.score);
+    return this.unveiled(s, from, this.unused(s, list.filter((c) => c.v.ok && (c.shot.kind !== 'close' || this.near) && !c.shot.drop && !this.crosses(s, c.shot)))).sort((a, b) => Number(a.v.blocked) - Number(b.v.blocked) || b.v.score - a.v.score);
   }
 
   /** The first shot: the best from where the page's camera already is, eased into; a cut when that is far off. */
@@ -685,6 +699,8 @@ export class FollowPlanner {
     const aside = (c: { shot: Shot }) => !back || from(back)(c);
     const fresh = this.fresh ? rest.filter((c) => this.clearly(s, c.shot, view.eye)) : [];
     let best = near ?? (back ? pick(fresh.filter((c) => aside(c) && anew(c))) ?? pick(fresh.filter(aside)) : null) ?? (this.fresh ? pick(fresh.filter(anew)) ?? pick(fresh) : null) ?? pick(rest);
+    // (#12125: with no other place to choose, one it was filmed from a short while ago)
+    if (!best && this.used.length) { this.used = []; best = pick(this.scored(t, s, view, view.eye, opening).filter((c) => c.shot.kind !== 'close')); }
     // #6512: the travelling shot the stage asks, where one passes the planner's checks and its whole path is clear (a
     // fresh one where one stands)
     const ask = this.prefer?.kind ? this.prefer : null;
@@ -819,7 +835,9 @@ export class FollowPlanner {
    *  drawn scene does not confirm. */
   screened(t: number, eye: Vec3): void { this.doubt(t, eye); }
   /** #7991: the places this subject is not filmed from now (each within the distrust radius), until set again. */
-  avoiding(places: readonly Vec3[]): void { this.avoid = places.map((p) => ({ x: p[0], y: p[1], z: p[2], r: TUNING.distrustRadius, until: Infinity })); }
+  avoiding(places: readonly Vec3[], used: readonly Vec3[] = []): void {
+    this.avoid = places.map((p) => ({ x: p[0], y: p[1], z: p[2], r: TUNING.distrustRadius, until: Infinity })); this.used = used;
+  }
 
   private count(reason: string): void { this.stats.changes[reason] = (this.stats.changes[reason] ?? 0) + 1; }
 

@@ -149,6 +149,52 @@ fn a_worlds_own_rule_runs_where_the_server_is_started_for_it_and_nowhere_else() 
     let line = addon(&w.dir, &["--check", &handed.display().to_string()]).unwrap();
     println!("{line}");
     assert!(line.starts_with("some_rain: a world takes it."), "{line}");
+    // Nor do the days ahead of a module (#11578), each asked anew behind the world's own limits.
+    let ahead = |body: &[u8], days: &str| {
+        let rule = file("ahead.wasm", &module(EVENING, body));
+        let args = ["--ahead", &rule, "--from", "2026-12-31", "--days", days];
+        addon(&w.dir, &args)
+    };
+    let two_days = |by_chance: bool, first: &str, second: &str| {
+        Ok(format!(
+            r#"{{"by_chance":{by_chance},"days":{{"2026-12-31":{first},"2027-01-01":{second}}}}}"#
+        ))
+    };
+    let rain = "[0,0,0,0,0,0,0,0,0,2,0,0]";
+    assert_eq!(ahead(ANSWERS, "2"), two_days(false, rain, rain));
+    assert_eq!(
+        ahead(&[0x42, 0], "2"),
+        two_days(false, "null", "null"),
+        "left to the core"
+    );
+    // The seed's last bit: `i64.load` of the input's last word, `i64.and 1`.
+    let by_seed = [0x41, 0, 0x29, 3, 48, 0x42, 1, 0x83];
+    assert_eq!(ahead(&by_seed, "2"), two_days(true, rain, rain));
+    // Rain only while a word at 1024 is 0, which it then sets: it is 0 again the next day.
+    let keeps = [
+        0x41, 0, 0x29, 3, 0x80, 8, 0x41, 0, 0x42, 1, 0x37, 3, 0x80, 8, 0x50, 0xad,
+    ];
+    assert_eq!(ahead(&keeps, "2"), two_days(false, rain, rain));
+    // Rain only when it does not get 16 pages of memory more.
+    let grows = [0x41, 16, 0x40, 0, 0x41, 0x7f, 0x46, 0xad];
+    assert_eq!(ahead(&grows, "2"), two_days(false, rain, rain));
+    // It fails in 2026, which no check of 2027 sees: that day says why.
+    let late = [
+        0x41, 0, 0x29, 3, 24, 0x42, 0xea, 0x0f, 0x51, 0x04, 0x40, 0, 0x0b, 0x42, 1,
+    ];
+    let line = ahead(&late, "2").unwrap();
+    println!("{line}");
+    assert!(line.contains(r#""2026-12-31":"hatch-trapped"#), "{line}");
+    assert!(line.contains(&format!(r#""2027-01-01":{rain}"#)), "{line}");
+    for (body, days, why) in [
+        (LOOPS, "2", "hatch-"),
+        (ANSWERS, "401", "--days: 1 to 400"),
+        (ANSWERS, "0", "--days: 1 to 400"),
+        (ANSWERS, "some", "usage: "),
+    ] {
+        let e = ahead(body, days).unwrap_err();
+        assert!(e.contains(why), "{e}");
+    }
     assert_eq!(std::fs::read_to_string(&meta).unwrap(), plain);
     assert!(!w.dir.join("addons").exists());
 
@@ -167,6 +213,13 @@ fn a_worlds_own_rule_runs_where_the_server_is_started_for_it_and_nowhere_else() 
     let quick = file("quick.wasm", &module(EVENING, &[0x42, 0x96, 0x01]));
     let line = addon(&w.dir, &["--pace", &quick]).unwrap();
     assert_eq!(line, "pace: quick, from the next start");
+    // And one for acts (#11558), against each in twelve letters; one whose words are no text is not taken.
+    let e = file("mute.wasm", &module([-1; 12], ANSWERS));
+    let e = addon(&w.dir, &["--act", &e]).unwrap_err();
+    assert!(e.contains("an act is 0, or 1 and the words"), "{e}");
+    let never = file("never.wasm", &module([i64::from(b'n'); 12], ANSWERS));
+    let line = addon(&w.dir, &["--act", &never]).unwrap();
+    assert_eq!(line, "act: never, from the next start");
 
     // The servers of other people's worlds are not started for rules: the folder's wish and its file do nothing.
     let s = start(&[]);
@@ -192,7 +245,8 @@ fn a_worlds_own_rule_runs_where_the_server_is_started_for_it_and_nowhere_else() 
     let line = state(&w.dir, "used since");
     assert!(
         line.starts_with("weather: evening_rain, used since ")
-            && line.contains("\npace: quick, used since "),
+            && line.contains("\npace: quick, used since ")
+            && line.contains("\nact: never, used since "),
         "{line}"
     );
     let on = Some("evening_rain".to_owned());
@@ -207,11 +261,13 @@ fn a_worlds_own_rule_runs_where_the_server_is_started_for_it_and_nowhere_else() 
     // The one for paces cleared by itself: the weather's stays.
     let line = addon(&w.dir, &["--clear", "pace"]).unwrap();
     assert_eq!(line, "pace: the core's own, from the next start");
+    let line = addon(&w.dir, &["--clear", "act"]).unwrap();
+    assert_eq!(line, "act: the core's own, from the next start");
     std::fs::remove_file(w.dir.join("health.json")).unwrap();
     let s = start(&["--addons"]);
     let line = state(&w.dir, "used since");
     assert!(
-        line.starts_with("weather: evening_rain, ") && !line.contains("pace"),
+        line.starts_with("weather: evening_rain, ") && !line.contains('\n'),
         "{line}"
     );
     // The root says it anew: the weather's rule, and none for the pace.
@@ -352,6 +408,55 @@ fn a_fork_leaves_the_rule_off_until_its_own_host_sets_it() {
     assert_eq!(said(&s).as_deref(), Some(USED));
     let on = Some("evening_rain".to_owned());
     assert_eq!(until_written(&w.dir, 2), [None, on]);
+    drop(s);
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+/// Never ends for an act whose name begins with a b, and is against no other: `if act[0] == 'b' { loop {} } 0`, the
+/// sixteenth word of its input.
+const LOOPS_ON_B: &[u8] = &[
+    0x41, 0, 0x29, 3, 0x80, 1, 0x42, 0xe2, 0, 0x51, 0x04, 0x40, 0x03, 0x40, 0x0c, 0, 0x0b, 0x0b,
+    0x42, 0,
+];
+
+/// #11558: a rule for acts that never ends for one of them is found out as a Soul does it: the act is done, and the host is
+/// told since when and why.
+#[test]
+fn i11558_the_host_is_told_of_a_rule_for_acts_that_failed() {
+    let d = scratch("addons11558");
+    let content = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds");
+    let entries = d.join("entries");
+    std::fs::create_dir_all(&entries).unwrap();
+    std::fs::copy(
+        content.join("body/humanoid.json"),
+        entries.join("humanoid.json"),
+    )
+    .unwrap();
+    let text = testworld::generate(1, 0).expect("the test world").text;
+    let w = seed_entries(&d, &text, 1, (-40, 30), Some(&entries));
+    let rule = d.join("stuck.wasm");
+    std::fs::write(&rule, module(EVENING, LOOPS_ON_B)).unwrap();
+    let line = addon(&w.dir, &["--act", &rule.display().to_string()]).unwrap();
+    assert_eq!(line, "act: stuck, from the next start");
+
+    let socket = d.join("s");
+    let s = serve_args(&w, &socket, None, &["--addons"], &[]);
+    s.line("listening ", 60);
+    let mut soul = Hand::new(&socket, &w, w.souls[0]);
+    soul.walk_to(w.ground, Vec3::new(-37_000_000, 0, 30_000_000));
+    assert_eq!(socket_end(&mut soul.s).kind, 1, "its walk births it");
+    let line = state(&w.dir, "act: stuck, used since ");
+    assert!(line.contains("act: stuck, used since "), "{line}");
+    let body = body_of(&w, w.souls[0]);
+    let bowed = soul.act("eden:bow", body, BTreeMap::new());
+    assert_eq!(bowed.kind, 1, "{bowed:?}");
+    let line = state(&w.dir, "act: stuck, fails since ");
+    assert!(
+        line.contains("act: stuck, fails since ")
+            && line.contains("because hatch-over-budget")
+            && line.contains("it is then against nothing"),
+        "{line}"
+    );
     drop(s);
     let _ = std::fs::remove_dir_all(&d);
 }

@@ -10,7 +10,7 @@ use replica::encode::{Name, Value, decode};
 use replica::ids::{Hash, Id, Purpose, Scope as IdScope};
 use replica::pose::{Frame, Pose, Quat, Support, Vec3};
 use replica::views::Level;
-use replica::world_model::Audience;
+use replica::world_model::{Audience, End};
 
 use super::{NAMED_MOST, Private};
 use crate::views::subscription::{Hub, Kind, Request, Scope};
@@ -133,10 +133,13 @@ impl World {
         s
     }
     fn notices(&mut self, s: usize) -> Vec<BTreeMap<u64, Value>> {
+        self.notices_of(s, Kind::Edited)
+    }
+    fn notices_of(&mut self, s: usize, kind: Kind) -> Vec<BTreeMap<u64, Value>> {
         self.hub
             .drain(s)
             .into_iter()
-            .filter(|o| o.kind == Kind::Edited)
+            .filter(|o| o.kind == kind)
             .map(|o| {
                 assert!(
                     o.bytes.len() < 512,
@@ -650,4 +653,147 @@ fn a_body_on_another_floor_within_reach_is_not_told() {
     );
     assert_eq!(w.notices(near).len(), 1);
     assert!(w.notices(upstairs).is_empty(), "another floor: not told");
+}
+
+/// #11585: a Soul's body that a creator moves, or takes out of the world, is addressed that entry, at every level, and
+/// nobody else is; not one turned round where it stands, nor one that somebody else moves.
+#[test]
+fn a_soul_is_told_when_a_creator_moves_its_body_or_takes_it_out() {
+    let mut w = World::new(Hub::new());
+    let (a, b) = (w.body(id(10), 0), w.body(id(11), M));
+    let of = |n: u64| Change::Link {
+        link: id(30 + n),
+        ty: Name::new("souls:body-of").unwrap(),
+        ends: [id(10 + n), id(40 + n)],
+        owner: End::First,
+        audience: Audience::Everyone,
+    };
+    let e = w.effect(
+        Actor::World,
+        Cause::World,
+        Audience::Everyone,
+        vec![of(0), of(1)],
+    );
+    w.tick(vec![e]);
+    let far = {
+        let r = Request {
+            scopes: vec![Scope::Follow(id(10))],
+            level: Level::Counts,
+            budget: 1_000_000,
+        };
+        w.hub.subscribe(r).unwrap()
+    };
+    // The sequence (field 1) of each entry addressed to it.
+    let told = |w: &mut World| {
+        [a, b, far].map(|s| {
+            w.notices_of(s, Kind::Addressed)
+                .iter()
+                .map(|m| {
+                    let Some(Value::Bytes(e)) = m.get(&2) else {
+                        panic!("an entry")
+                    };
+                    match decode(e).unwrap().value {
+                        Value::Map(e) => match e.get(&1) {
+                            Some(Value::Uint(n)) => *n,
+                            v => panic!("a sequence: {v:?}"),
+                        },
+                        v => panic!("an entry is a map: {v:?}"),
+                    }
+                })
+                .collect::<Vec<_>>()
+        })
+    };
+    told(&mut w);
+    let everyone = |c: Change| vec![(Audience::Everyone, vec![c])];
+    // Moved 5 m: told once, by the entry that did it.
+    w.edit(intent(1), everyone(moved(id(10), 5 * M)));
+    let n = w.seq;
+    assert_eq!(told(&mut w), [vec![n], vec![], vec![n]]);
+    // Written again where it is, and moved by itself: nothing.
+    w.edit(intent(2), everyone(moved(id(10), 5 * M)));
+    let own = vec![moved(id(10), 6 * M)];
+    let e = w.effect(Actor::Soul(id(40)), intent(3), Audience::Everyone, own);
+    w.tick(vec![e]);
+    assert_eq!(told(&mut w), [const { Vec::<u64>::new() }; 3]);
+    // Taken out, its link let go before it in the same edit.
+    w.edit(
+        intent(4),
+        vec![
+            (Audience::Everyone, vec![Change::Unlink { link: id(30) }]),
+            (Audience::Everyone, vec![Change::Remove { node: id(10) }]),
+        ],
+    );
+    let n = w.seq;
+    assert_eq!(told(&mut w), [vec![n], vec![], vec![n]]);
+}
+
+/// #11585: a world that starts again reads its log from the last checkpoint on, also the entry that moved a body. Its
+/// Soul heard it before, so a client that comes back is told nothing; one that asks for what it missed since then is
+/// told it once; and what a creator does after the start is told as ever, once.
+#[test]
+fn a_start_does_not_tell_a_soul_twice_what_a_creator_did_to_its_body() {
+    let follows = |w: &mut World| {
+        let r = Request {
+            scopes: vec![Scope::Follow(id(10))],
+            level: Level::Full,
+            budget: 1_000_000,
+        };
+        w.hub.subscribe(r).unwrap()
+    };
+    let everyone = |c: Change| vec![(Audience::Everyone, vec![c])];
+    // Twenty entries to a second.
+    let second = |w: &World| i64::try_from(w.seq).unwrap() / 20;
+    let mut w = World::new(Hub::new());
+    let mut log = Vec::new();
+    let link = Change::Link {
+        link: id(30),
+        ty: Name::new("souls:body-of").unwrap(),
+        ends: [id(10), id(40)],
+        owner: End::First,
+        audience: Audience::Everyone,
+    };
+    for c in [create(id(10), "souls:body", 0, Audience::Everyone), link] {
+        let e = w.effect(Actor::World, Cause::World, Audience::Everyone, vec![c]);
+        log.push(w.tick(vec![e]));
+    }
+    let s = follows(&mut w);
+    w.seq += 60;
+    log.push(w.edit(intent(1), everyone(moved(id(10), 5 * M))));
+    let at = second(&w);
+    assert_eq!(w.notices_of(s, Kind::Addressed).len(), 1, "told as it was");
+    w.seq += 60;
+    let own = vec![moved(id(10), 6 * M)];
+    let e = w.effect(Actor::Soul(id(40)), intent(2), Audience::Everyone, own);
+    log.push(w.tick(vec![e]));
+    let last = second(&w);
+
+    let mut w = World {
+        hub: Hub::new(),
+        seq: w.seq,
+    };
+    for part in &log {
+        w.hub.tick(part).unwrap();
+    }
+    w.hub.log_ends();
+    let s = follows(&mut w);
+    w.seq += 20;
+    let e = w.effect(
+        Actor::World,
+        Cause::World,
+        Audience::Everyone,
+        vec![create(id(20), "eden:chair", 50 * M, Audience::Everyone)],
+    );
+    w.tick(vec![e]);
+    assert!(w.notices_of(s, Kind::Addressed).is_empty(), "told twice");
+    // Asked for from the second it was, and from the last one heard.
+    for (since, times) in [(at, 1), (last, 0)] {
+        let missed = follows(&mut w);
+        w.hub.again(missed, since).unwrap();
+        let got = w.notices_of(missed, Kind::Addressed).len();
+        assert_eq!(got, times, "asked for from second {since}");
+        w.hub.unsubscribe(missed);
+    }
+    w.seq += 20;
+    w.edit(intent(3), everyone(moved(id(10), 9 * M)));
+    assert_eq!(w.notices_of(s, Kind::Addressed).len(), 1, "after the start");
 }

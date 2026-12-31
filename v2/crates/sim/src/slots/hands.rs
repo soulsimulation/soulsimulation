@@ -328,6 +328,11 @@ pub fn holder_other_than(c: &Controller, at: Frame, body: Id) -> Option<Id> {
     held.then_some(at.node)
 }
 
+/// The body that has `thing` in a hand of its own, carrying or pushing it alone; `None` when nobody has.
+pub fn holder_of(c: &Controller, tree: &Tree, thing: Id) -> Option<Id> {
+    holder_other_than(c, frame_of(tree, thing)?, thing)
+}
+
 /// `held-by-another`, naming the holder, when `thing`, at `at`, is in the hand of a body other than `body` (#5275).
 /// Every take into a hand asks it before anything changes, and again where it transfers.
 pub fn not_held_by_another(c: &Controller, at: Option<Frame>, body: Id, thing: Id) -> R<()> {

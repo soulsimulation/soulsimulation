@@ -107,12 +107,14 @@ impl Told {
         }
     }
 
-    /// A start: every part taken, and the open minute published.
+    /// A start as a served world makes it: every part taken, and the open minute published.
     fn started<S: Store + Clone>(&self, store: S) -> Result<Archiver<S>, Refusal> {
         let mut a = self.opened(store)?;
+        a.catching_up()?;
         for (n, p) in self.parts.iter().enumerate() {
             a.push(n as u64, p.clone())?;
         }
+        a.caught_up()?;
         a.publish_open()?;
         Ok(a)
     }

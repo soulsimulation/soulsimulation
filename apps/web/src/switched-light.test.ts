@@ -1,18 +1,18 @@
 // #6672: a light a Soul switches on gets its pool on the night map, and loses it when switched off. #6678: a light standing
 // on an upper storey paints its pool on its storey's layer, from its floor up, so the storeys below keep their own.
-import test from 'node:test';import assert from 'node:assert/strict';import * as THREE from 'three';import {GodWorldLiving,firelight} from './world-env.ts';
+import test from 'node:test';import assert from 'node:assert/strict';import * as THREE from 'three';import {GodWorldLiving,firelight} from './world-env.ts';import {readFileSync} from 'node:fs';import {pickQualityTier} from './quality-tier.ts';
 
 type E={id:string;def:string;state?:Record<string,unknown>;in:{parent:string};p:[number,number,number]};
-function world(entities:E[],floors:THREE.Object3D[]=[]){
- const map=new Map(entities.map(e=>[e.id,e])),defs:Record<string,unknown>={campfire:{tags:['fire'],components:{light:{color:'#ffb060',range:8}}},torch:{tags:[],components:{light:{color:'#ff7f30',range:3.6}}},hearth:{tags:[],components:{light:{color:'#ffb36a',range:6}}},lamp:{tags:['lighting'],components:{light:{color:'#ffd99a',range:3,on:true}}},desk:{tags:[],components:{}}};
+function world(entities:E[],floors:THREE.Object3D[]=[],smallLamps?:boolean){
+ const map=new Map(entities.map(e=>[e.id,e])),defs:Record<string,unknown>={campfire:{tags:['fire'],components:{light:{color:'#ffb060',range:8}}},torch:{tags:[],components:{light:{color:'#ff7f30',range:3.6}}},hearth:{tags:[],components:{light:{color:'#ffb36a',range:6}}},lamp:{tags:['lighting'],components:{light:{color:'#ffd99a',range:3,on:true}}},desk:{tags:[],components:{}},lantern:{tags:[],components:{},state:{lit:{default:true}},make:{args:{shapes:[{kind:'box',at:[0,.02,0],size:[.12,.04,.12]},{kind:'cone',at:[0,.12,0],r:.02,h:.06,role:'flame'}],looks_table:[{part:'flame',field:'lit',do:'show'}]}}}};
  const model={entities:map,state:{},constants:{extent:200},ground:()=>({extent:[-100,-100,100,100]}),resolvedDef:(ref:string)=>defs[ref],
   worldPose:(e:E)=>{let x=0,y=0,z=0;for(let c:E|undefined=e;c;c=map.get(c.in.parent)){x+=c.p[0];y+=c.p[1];z+=c.p[2];}return{x,y,z,yaw:0,s:1};}};
  const layer={active:true,seq:0,group:new THREE.Group(),model,groundAt:()=>0};for(const f of floors)layer.group.add(f);layer.group.updateMatrixWorld(true);
- const living=new GodWorldLiving(layer);
- const pools=()=>(living as unknown as {sourcePools:{x:number;z:number;base?:number;layer?:number}[]}).sourcePools;
+ const living=new GodWorldLiving(layer,undefined,{radius:1,gain:1,smallLamps});
+ const pools=()=>(living as unknown as {sourcePools:{x:number;z:number;base?:number;layer?:number;over?:boolean;intensity:number}[]}).sourcePools;
  const halos=()=>living.group.userData.edenLightSources as unknown[]|undefined;
  let now=1000;const step=()=>{layer.seq++;now+=600;living.update(now,0);};
- return {map,living,pools,halos,step};
+ return {map,layer,living,pools,halos,step};
 }
 
 test('a switched-on light gets a pool where it stands, and switching it off removes it',()=>{
@@ -106,4 +106,29 @@ test('#7613: many lights standing high over heavy ground are probed for their fl
  assert.equal(most,1,'one floor in a frame');assert.equal(upstairs(),0,'every lamp has lost the floor that went');
  const round=living.floorProbes-still;assert.ok(round>=50&&round<=55,`${round} probes in the round of 50`);
  w.living.dispose();
+});
+
+test('#12091: a lantern whose def names no light gives that of its flame while it is lit, after all street lamps; in a hand it goes along',()=>{
+ const lantern=(id:string,x:number):E=>({id,def:'lantern',in:{parent:'world'},p:[x,.8,0]}),lamp:E={id:'lamp',def:'lamp',state:{on:true},in:{parent:'world'},p:[9,0,0]},one=lantern('l1',0);
+ const w=world([one,lantern('l2',5),lamp]),at=()=>w.pools().filter(s=>!s.over).map(s=>+s.x.toFixed(2)),up=()=>w.pools().filter(s=>s.over).map(s=>[+s.x.toFixed(2),+s.base!.toFixed(2)]);w.step();
+ assert.deepEqual(at(),[9,0,5],'the street lamp first, though it was put there last');assert.deepEqual(up(),[[0,.8],[5,.8]],'each has its larger share from its foot up');
+ {const [street,over,under]=w.pools();assert.ok(under.intensity<over.intensity*.4&&under.intensity<street.intensity*.4,'and little for the ground');}
+ one.state={lit:false};w.step();assert.deepEqual(at(),[9,5],'put out');
+ one.state={lit:true};w.step();assert.deepEqual(at(),[9,0,5]);
+ const hand=new THREE.Object3D();hand.position.set(-3,1.1,0);hand.updateMatrixWorld(true);w.map.delete('l1');
+ let held=[{e:one,def:{tags:[],components:{},make:{args:{shapes:[{kind:'cone',at:[0,.12,0],r:.02,h:.06,role:'flame'}]}}}}];
+ Object.assign(w.layer,{heldLamps:()=>held,movingLights:()=>held.map(h=>h.e.id),lightObject:(id:string)=>id==='l1'?hand:undefined});
+ w.step();assert.deepEqual(at(),[9,5,-3],'taken in a hand');
+ hand.position.x=-7;hand.updateMatrixWorld(true);w.living.update(9e6,0);assert.deepEqual(at(),[9,5,-7],'carried along, with no change of the world');assert.deepEqual(up(),[[5,.8],[-7,1.1]],'with both its shares');
+ held=[];w.step();assert.deepEqual(at(),[9,5],'gone with its hand');
+ w.living.dispose();
+});
+
+test('#12091: on a phone a small lamp lights nothing, as before, and asks for no layer of its own; the street lamps stay',()=>{
+ const things=():E[]=>[{id:'l1',def:'lantern',in:{parent:'world'},p:[0,.8,0]},{id:'lamp',def:'lamp',state:{on:true},in:{parent:'world'},p:[9,0,0]}];
+ const tier=(coarsePointer:boolean,screen:[number,number])=>pickQualityTier({search:'',coarsePointer,screen}).tier==='full';
+ for(const [small,pools,layers,glows] of [[tier(true,[390,844]),1,0,1],[tier(false,[1600,900]),3,1,2]] as const){
+  const w=world(things(),[],small);Object.assign(w.layer,{heldLamps:()=>small?[]:assert.fail('nor is a hand asked for one')});w.step();
+  assert.deepEqual([w.pools().length,Math.max(...w.pools().map(s=>s.layer??0)),w.halos()?.length],[pools,layers,glows]);w.living.dispose();}
+ assert.match(readFileSync(new URL('./LiveWorld.tsx',import.meta.url),'utf8'),/new GodWorldLiving\([^;]*smallLamps:quality\.tier==='full'/,'the page\'s own switch between phones and the rest');
 });

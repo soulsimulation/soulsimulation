@@ -1599,6 +1599,12 @@ impl Town {
         self.basis.index.boxes_near(bb, skip)
     }
 
+    /// The boxes of each building whose part of the scene meets `bb` (as [`Town::boxes_near`]), of the buildings on the
+    /// open ground alone (#12145).
+    pub fn walls_near(&self, bb: [i64; 4]) -> impl Iterator<Item = &crate::ground::scene::Solid> {
+        (self.buildings.iter()).flat_map(move |b| self.basis.index.boxes_of(b.thing, bb))
+    }
+
     /// As [`View::deck_under`], in the town's own tree: for whoever asks of many things in one tick and has no view.
     pub fn deck_under(&self, thing: Id) -> Option<crate::ground::stands::Deck> {
         deck_in(
@@ -2118,6 +2124,14 @@ impl Town {
             left.push(to);
         }
         Some((l.node, left))
+    }
+
+    /// How far `body`, standing at `here`, has still to walk to its line's end, µm: by every corner of the line and on
+    /// by the route it was taken from, with that node and that end (x and z µm). None without a line.
+    pub fn way_left(&self, body: Id, here: [i64; 2]) -> Option<(Id, [i64; 2], i64)> {
+        let i = self.lines.binary_search_by_key(&body, |e| e.0).ok()?;
+        let l = &self.lines[i].1;
+        Some((l.node, [l.to.x, l.to.z], l.left(here)?))
     }
 
     /// Off the clock thread: the ground as `part` leaves the tree `base` (a copy of this town's, as it stands when
@@ -2855,6 +2869,12 @@ impl Town {
             };
             Building::read_checked(after, thing, Some(o), basis.size.radius_mm(), basis.room).ok()
         };
+        // Each that is still there is read on its own, at a world's start several side by side ([`crate::pieces::spread`]).
+        let there = |t: &Id| cut.is_none() || *t == ground || is_building(after, *t);
+        let there: Vec<Id> = things.iter().copied().filter(there).collect();
+        let now = crate::pieces::each(&there, |t| read(*t));
+        let mut now: BTreeMap<Id, Option<Building>> = there.into_iter().zip(now).collect();
+        let mut read_now = |t: Id| now.remove(&t).flatten().ok_or(ALONE);
         // Each building of the group as read now, none for one gone.
         let mut group: BTreeMap<Id, Option<Building>> = BTreeMap::new();
         for &thing in things {
@@ -2863,7 +2883,7 @@ impl Town {
                 // Listed neither before nor after: a part that is carried.
                 (None, Some(_)) if !is_building(after, thing) => continue,
                 (None, Some(_)) => {
-                    group.insert(thing, Some(read(thing).ok_or(ALONE)?));
+                    group.insert(thing, Some(read_now(thing)?));
                     continue;
                 }
                 (None, None) => return Err(ALONE),
@@ -2883,7 +2903,7 @@ impl Town {
                 group.insert(thing, None);
                 continue;
             }
-            group.insert(thing, Some(read(thing).ok_or(ALONE)?));
+            group.insert(thing, Some(read_now(thing)?));
         }
         // A building with no reach whose floors hold something for this class to stand on is built whole; one with
         // nothing for this class to stand on shares no step (#7076): a whole build gives it no reach either.
@@ -2945,10 +2965,13 @@ impl Town {
             needed.extend(close.iter().filter(|o| {
                 !group.contains_key(o) && landing.iter().any(|s| overlap(*s, basis.reach[o]))
             }));
-            for o in needed {
-                if let std::collections::btree_map::Entry::Vacant(e) = others.entry(o) {
-                    e.insert(read(o).ok_or(ALONE)?);
-                }
+            needed.retain(|o| !others.contains_key(o));
+            let needed: Vec<Id> = needed.into_iter().collect();
+            for (o, b) in needed
+                .iter()
+                .zip(crate::pieces::each(&needed, |o| read(*o)))
+            {
+                others.insert(*o, b.ok_or(ALONE)?);
             }
             // Before the change: one that shared a step with a building within its reach that shared one too.
             let mut with: BTreeSet<Id> = BTreeSet::new();
@@ -4067,6 +4090,15 @@ impl Town {
         self.view_for(body.id)?.search(body, to)
     }
 
+    /// `body` as it stands at `at` of floor `node` (µm, that floor's frame), wherever it is now. None where no ground is.
+    pub fn stood_at(&self, body: &Body, (node, at): (Id, Vec3)) -> Option<Body> {
+        let on = self.surfaces_for(self.size_of(body.id))?.get(&node)?;
+        let frame = Frame { node, slot: None };
+        let mut there = on.place(body.id, frame, at, body.pose.orientation).ok()?;
+        there.height_mm = body.height_mm;
+        Some(there)
+    }
+
     /// The frame on the open ground of the building that holds the floor `node`.
     fn frame_of(&self, node: Id) -> Option<crate::ground::scene::Xform> {
         self.buildings
@@ -4423,6 +4455,8 @@ pub struct Line {
     /// The corner aimed at: an index into `points`, from 1.
     next: usize,
     whole: bool,
+    /// The way on from its last point to `to`, by the route's own length, µm: none for a `whole` line.
+    beyond: i64,
     /// Corner calls until the next straight-walk check.
     check: u32,
     /// Its straight stretch past the edge of the piece it was searched on, where it has one with another way.
@@ -4467,6 +4501,12 @@ pub struct Plans<'a> {
 pub type Found = BTreeMap<Id, (Vec3, Result<Line, Refusal>)>;
 
 impl Line {
+    /// Its points in order, where it begins first (µm, its node's frame, at the height of its end).
+    pub fn corners(&self) -> Vec<Vec3> {
+        let at = |&[x, z]: &[i64; 2]| Vec3::new(x, self.to.y, z);
+        self.points.iter().map(at).collect()
+    }
+
     /// A line for `body` toward `to` through `points` (the first where it stands), aiming at the second. Its first
     /// check is a whole period away, plus a share of one by id, so checks spread over ticks.
     fn new(body: &Body, to: Vec3, points: Vec<[i64; 2]>, whole: bool) -> Line {
@@ -4476,12 +4516,35 @@ impl Line {
             points,
             next: 1,
             whole,
+            beyond: 0,
             check: CHECK + (body.id.counter() % u64::from(CHECK)) as u32,
             past: None,
             refused: None,
             led: Vec::new(),
             again: None,
         }
+    }
+
+    /// The way left from `p`, µm: by its corners still ahead, and on by the route to `to`. None of one kept for what it
+    /// remembers alone.
+    fn left(&self, p: [i64; 2]) -> Option<i64> {
+        let ahead = self.points.get(self.next..).filter(|a| !a.is_empty())?;
+        let d = |a: &[i64; 2], b: &[i64; 2]| i64::try_from(dist2_xz(*a, *b).isqrt()).ok();
+        std::iter::once(&p)
+            .chain(ahead)
+            .zip(ahead)
+            .try_fold(self.beyond, |sum, (a, b)| sum.checked_add(d(a, b)?))
+    }
+
+    /// With the way on from its last point as a route `length` mm long from its first gives it, unless it is whole.
+    fn on_by(mut self, length: u64) -> Line {
+        if !self.whole
+            && let Some(points) = self.points.first().and_then(|&p| self.left(p))
+        {
+            let all = i64::try_from(length).unwrap_or(i64::MAX);
+            self.beyond = all.saturating_mul(1000).saturating_sub(points).max(0);
+        }
+        self
     }
 
     /// Takes the next piece's own line in place of its straight stretch past the edge, when that stretch is the one
@@ -4743,7 +4806,8 @@ fn in_passage_by(
 /// [`CLEAR`] of a doorway's end on `node`, on the room's side of that end (not between its ends), off every link's
 /// line and off every end but a doorway's (#5003's Eden audit). A cottage kitchen whose table, chairs and counter leave floor
 /// only by its doorway has every place there; a body walking to act at a thing for a moment may stand there when it
-/// reaches no place clear of every passage ([`crate::spots::within`]). The spot tables never give one.
+/// reaches no place clear of every passage ([`crate::spots::within`]). The spot tables give one only in a room with no
+/// other floor to stand on (#12085).
 pub fn in_mouth_indexed(
     buildings: &[Building],
     passages: &Passages,
@@ -5206,6 +5270,9 @@ impl ClassGround for ClassGrounds<'_> {
             .get(&size)
             .is_none_or(|g| g.passage_within(node, p, size))
     }
+    fn mouth(&self, size: Size, node: Id, p: Vec3) -> bool {
+        self.0.get(&size).is_some_and(|g| g.mouth(node, p))
+    }
     fn walk(&mut self, size: Size, an: Id, a: Vec3, bn: Id, b: Vec3) -> Option<i64> {
         self.0.get_mut(&size)?.walk(an, a, bn, b)
     }
@@ -5555,7 +5622,7 @@ impl World for Town {
                 index: &basis.index,
                 passages,
                 door: None,
-                mouths: false,
+                mouths: true,
                 water: Some(&*water),
             },
         );
@@ -5572,7 +5639,7 @@ impl World for Town {
                     index: &basis.index,
                     passages: &g.passages,
                     door: None,
-                    mouths: false,
+                    mouths: true,
                     water: None,
                 },
             );
@@ -6087,6 +6154,13 @@ impl<'a> View<'a> {
         plans: &Plans<'_>,
     ) -> Result<[i64; 2], Refusal> {
         self.corner_in(body, to, Some(plans))
+    }
+
+    /// How far `body` has still to walk by the line it keeps toward `to`, µm ([`Town::way_left`]).
+    pub fn way_left(&self, body: &Body, to: Vec3) -> Option<i64> {
+        let mut lines = self.lines.borrow_mut();
+        let l = lines.get_mut(body.id).filter(|l| l.to == to)?;
+        l.left([body.pose.position.x, body.pose.position.z])
     }
 
     fn corner_in(
@@ -6910,7 +6984,7 @@ impl<'a> View<'a> {
             if let Some((by, whole)) = self.round_low(body, to, &points) {
                 return Ok(line(by, whole));
             }
-            let mut l = line(points, false);
+            let mut l = line(points, false).on_by(r.length);
             l.check = 1;
             return Ok(l);
         }
@@ -6948,7 +7022,7 @@ impl<'a> View<'a> {
             return Ok(line(by, whole || to_it));
         }
         let (past, led) = self.round_lying(body, &mut points, past);
-        let mut l = line(points, whole);
+        let mut l = line(points, whole).on_by(r.length);
         (l.past, l.led) = (past.map(Box::new), led);
         Ok(l)
     }

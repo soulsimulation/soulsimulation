@@ -228,6 +228,13 @@
                 "field": "phase",
                 "n": 28,
                 "to": "playing"
+              },
+              {
+                "change": "set",
+                "node": "t1",
+                "field": "question",
+                "n": 32,
+                "to": 1
               }
             ],
             "events": [
@@ -258,6 +265,59 @@
                 "changes": [
                   3
                 ]
+              },
+              {
+                "event": "eden:new_game",
+                "node": "t1",
+                "changes": [
+                  4
+                ]
+              },
+              {
+                "event": "eden:new_game",
+                "node": "t1",
+                "changes": []
+              }
+            ],
+            "timers": [
+              {
+                "node": "t1",
+                "form": "clear_the_votes",
+                "after_us": 50000,
+                "event": 5
+              }
+            ]
+          }
+        },
+        {
+          "act": {
+            "this": "t1",
+            "form": "clear_the_votes"
+          },
+          "receipt": "quiz_s7",
+          "expect": {
+            "verdict": "yes",
+            "changes": [
+              {
+                "change": "unlink",
+                "node": "t1",
+                "link": "voter",
+                "n": 3,
+                "end": "b1"
+              }
+            ],
+            "events": [
+              {
+                "event": "eden:votes_cleared",
+                "node": "t1",
+                "changes": [
+                  0
+                ]
+              },
+              {
+                "event": "eden:asker_done",
+                "node": "t1",
+                "changes": []
               }
             ],
             "timers": []
@@ -271,7 +331,8 @@
             "side_a_score": 0,
             "side_b_score": 0,
             "winner": "none",
-            "phase": "playing"
+            "phase": "playing",
+            "question": 1
           },
           "links": {
             "side_a": [
@@ -280,9 +341,7 @@
             "side_b": [
               "b2"
             ],
-            "voter": [
-              "b1"
-            ],
+            "voter": [],
             "asker": []
           }
         }

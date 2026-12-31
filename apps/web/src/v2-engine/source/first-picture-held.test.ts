@@ -190,6 +190,7 @@ test('#10996: what was said and not given yet when the next generation begins is
   p.lines(5, line('b')); p.add({ happened: [{ node: 's', name: 'souls:slept', at: 1 }] } as never); p.next(); p.lines(0, line('c'));
   assert.deepEqual([got(p.take(1)), p.take()], [['b', 'c'], {}]);
   p.lines(1, line('d')); assert.deepEqual(p.take(), {}, 'given with part 1');
+  const duck = { node: 'w', name: 'souls:placed', at: 2, made: 'd.1' }; p.add({ happened: [duck] } as never); assert.deepEqual(p.take(), { happened: [duck] }, 'what a creator placed meanwhile');
   p.lines(2, line('e')); p.drop(); p.lines(2, line('e')); assert.deepEqual(got(p.take()), ['e'], 'played again from the first');
 });
 

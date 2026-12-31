@@ -367,6 +367,9 @@
   "core-pigeon@1": {
    "why": "kit creature: one merged static draw plus one pivot draw per animated role (legs, head, tail, wings); a skinned single draw would never freeze on phones (Z2, 2026-10-20)"
   },
+  "core-pool-table@1": {
+   "why": "five balls that roll and two cues that are taken, each by itself (#12254): one merged static draw plus one per ball and cue"
+  },
   "core-pug@1": {
    "why": "kit creature: one merged static draw plus one pivot draw per animated role (legs, head, tail, wings); a skinned single draw would never freeze on phones (Z2, 2026-10-20)"
   },

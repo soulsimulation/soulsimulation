@@ -47,7 +47,7 @@ test('a run within the limits passes, and its missed bars are listed as missed',
   assert.equal(r.missed.length, 8);
   assert.match(page(r, { commit: 'b'.repeat(40) }), /Bars not met: 8/);
   assert.equal(r.rows.length, 4);
-  assert.ok(r.rows.every((row) => row.length === 9 && row[4].endsWith('✗')));
+  assert.ok(r.rows.every((row) => row.length === 10 && row[4].endsWith('✗')));
 });
 
 test('one figure over its limit, a bar met or not, is a fault that names the scene and the bar', () => {
@@ -64,7 +64,7 @@ test('a missing scene, a missing bar, a figure that is no number, other seeds, a
   const without = report(3); without.scenes = without.scenes.filter((s) => s.scene !== 'gather-50');
   assert.match(check(without, limits).faults[0], /gather-50: the scene is missing/);
   const noBar = report(3); noBar.scenes[0].bars.pop();
-  assert.match(check(noBar, limits).faults[0], /mingle-24 bar 8: no figure/);
+  assert.match(check(noBar, limits).faults[0], /mingle-24 bar 9: no figure/);
   const nan = report(3); bar(nan, 'event-60', 5).figures = [null];
   assert.match(check(nan, limits).faults[0], /event-60 bar 5: no figure/);
   const seeds = report(3); seeds.scenes[1].seeds = 1;
@@ -95,6 +95,21 @@ test('a bar counted over more seeds than a night\'s three takes them from the pa
   assert.ok(stood([report(3), rested]).includes('event-60: 12 pairs at rest too near over 6 seeds, 3.75 s in all'));
 });
 
+test('of the first bar\'s figures over many seeds the third is the latest walk alone, the others add up', () => {
+  const own = structuredClone(limits), part = (from) => ({ scenes: [report(0, from).scenes[1]] });
+  own.scenes['event-60'].bars[1] = { main: [0, 6, 4, 2], limit: [0, 20, 8, 3], seeds: 6, why: 'by hand' };
+  const [a, b] = [part(0), part(3)], others = report(0); others.scenes = others.scenes.filter((x) => x.scene !== 'event-60');
+  const late = (latest) => {
+    for (const p of [a, b]) for (const e of p.scenes[0].by_seed) e.figures[0] = [0, 0, 0, 0];
+    for (const p of [a, b]) bar({ scenes: p.scenes }, 'event-60', 1).figures = [0, 0, 0, 0];
+    a.scenes[0].by_seed[0].figures[0] = [0, 5, 5, 1];
+    b.scenes[0].by_seed[2].figures[0] = [0, latest, latest, 1];
+    return check(others, own, [a, b]).faults;
+  };
+  assert.deepEqual(late(8), []);
+  assert.match(late(9).join(), /^event-60 bar 1 .*: 0 \/ 14 \/ 9 \/ 2, over the limit 0 \/ 20 \/ 8 \/ 3/);
+});
+
 test('the command: exit 0 and no `not ok` within the limits; exit 1 and a `not ok` line when worse or with no report', () => {
   const dir = mkdtempSync(join(tmpdir(), 'crowd-gate-check-'));
   try {
@@ -122,11 +137,14 @@ test('the committed limits hold every scene the gate runs and every bar', () => 
   const kept = JSON.parse(readFileSync(here('limits.json'), 'utf8'));
   assert.deepEqual(Object.keys(kept.scenes).sort(), scenes.sort());
   for (const s of Object.values(kept.scenes)) assert.deepEqual(Object.keys(s.bars).map(Number), BARS);
-  // run.sh's parts run the seeds the one bar is counted over, the first part those its other bars are for, and what the
+  // run.sh's parts run the seeds two bars are counted over, the first part those its other bars are for, and what the
   // parts leave are the other scenes.
   const sh = readFileSync(here('run.sh'), 'utf8'), { seeds, bars } = kept.scenes['event-60'];
   const parts = [...sh.matchAll(/gate part-\d (\d+) (\d+) \$event/g)].map((m) => [Number(m[1]), Number(m[2])]);
   assert.deepEqual(parts[0], [0, seeds]);
+  assert.equal(bars[1].seeds, bars[4].seeds);
   assert.deepEqual(parts.flatMap(([from, n]) => Array.from({ length: n }, (_, i) => from + i)), Array.from({ length: bars[4].seeds }, (_, i) => i));
+  assert.equal(bars[9].seeds, bars[4].seeds, 'both bars of bodies too close at rest are read from the same runs');
+  for (const s of Object.values(kept.scenes)) assert.deepEqual(s.bars[9].limit, [0], 'nobody stays inside another');
   assert.deepEqual([...sh.match(/gate \. 0 3 CROWD_GATE_SCENES=(\S+)/)[1].split(','), 'event-60'].sort(), Object.keys(kept.scenes).sort());
 });

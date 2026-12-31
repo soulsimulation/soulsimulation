@@ -157,13 +157,11 @@
             "verdict": "yes",
             "changes": [
               {"change": "unlink", "node": "c1", "link": "white", "n": 1, "end": "b1"},
-              {"change": "reparent", "node": "b1", "to": {"node": "room"}},
-              {"change": "set", "node": "c1", "field": "phase", "n": 29, "to": "waiting"}
+              {"change": "reparent", "node": "b1", "to": {"node": "room"}}
             ],
             "events": [
               {"event": "eden:left_white", "node": "c1", "changes": [0]},
-              {"event": "eden:stood_up", "node": "c1", "changes": [1]},
-              {"event": "eden:waiting_for_players", "node": "c1", "changes": [2]}
+              {"event": "eden:stood_up", "node": "c1", "changes": [1]}
             ],
             "timers": []
           }
@@ -176,13 +174,11 @@
             "verdict": "yes",
             "changes": [
               {"change": "unlink", "node": "c1", "link": "black", "n": 2, "end": "b2"},
-              {"change": "reparent", "node": "b2", "to": {"node": "room"}},
-              {"change": "set", "node": "c1", "field": "phase", "n": 29, "to": "waiting"}
+              {"change": "reparent", "node": "b2", "to": {"node": "room"}}
             ],
             "events": [
               {"event": "eden:left_black", "node": "c1", "changes": [0]},
-              {"event": "eden:stood_up", "node": "c1", "changes": [1]},
-              {"event": "eden:waiting_for_players", "node": "c1", "changes": [2]}
+              {"event": "eden:stood_up", "node": "c1", "changes": [1]}
             ],
             "timers": []
           }
@@ -194,13 +190,13 @@
           "kind": "eden:chess_table",
           "links": {"white": [], "black": []},
           "slots": {"white_seat": [], "black_seat": []},
-          "fields": {"phase": "waiting", "turn": "white", "winner": "black", "castling": 15, "en_passant": 64, "pieces": [{"square": 0, "piece": 4}, {"square": 1, "piece": 2}, {"square": 2, "piece": 3}, {"square": 3, "piece": 5}, {"square": 4, "piece": 6}, {"square": 5, "piece": 3}, {"square": 6, "piece": 2}, {"square": 7, "piece": 4}, {"square": 8, "piece": 1}, {"square": 9, "piece": 1}, {"square": 10, "piece": 1}, {"square": 11, "piece": 1}, {"square": 12, "piece": 1}, {"square": 13, "piece": 1}, {"square": 14, "piece": 1}, {"square": 15, "piece": 1}, {"square": 48, "piece": 9}, {"square": 49, "piece": 9}, {"square": 50, "piece": 9}, {"square": 51, "piece": 9}, {"square": 52, "piece": 9}, {"square": 53, "piece": 9}, {"square": 54, "piece": 9}, {"square": 55, "piece": 9}, {"square": 56, "piece": 12}, {"square": 57, "piece": 10}, {"square": 58, "piece": 11}, {"square": 59, "piece": 13}, {"square": 60, "piece": 14}, {"square": 61, "piece": 11}, {"square": 62, "piece": 10}, {"square": 63, "piece": 12}]}
+          "fields": {"phase": "resigned", "turn": "white", "winner": "black", "castling": 15, "en_passant": 64, "pieces": [{"square": 0, "piece": 4}, {"square": 1, "piece": 2}, {"square": 2, "piece": 3}, {"square": 3, "piece": 5}, {"square": 4, "piece": 6}, {"square": 5, "piece": 3}, {"square": 6, "piece": 2}, {"square": 7, "piece": 4}, {"square": 8, "piece": 1}, {"square": 9, "piece": 1}, {"square": 10, "piece": 1}, {"square": 11, "piece": 1}, {"square": 12, "piece": 1}, {"square": 13, "piece": 1}, {"square": 14, "piece": 1}, {"square": 15, "piece": 1}, {"square": 48, "piece": 9}, {"square": 49, "piece": 9}, {"square": 50, "piece": 9}, {"square": 51, "piece": 9}, {"square": 52, "piece": 9}, {"square": 53, "piece": 9}, {"square": 54, "piece": 9}, {"square": 55, "piece": 9}, {"square": 56, "piece": 12}, {"square": 57, "piece": 10}, {"square": 58, "piece": 11}, {"square": 59, "piece": 13}, {"square": 60, "piece": 14}, {"square": 61, "piece": 11}, {"square": 62, "piece": 10}, {"square": 63, "piece": 12}]}
         }
       }
     },
     {
-      "name": "chess_leave_mid_game_abandons_it",
-      "about": "#8315: a player may always leave. Black leaves in the middle of a game: it is accepted, black stands up, and the game is abandoned (the table waits for players again, with no winner). White keeps its seat.",
+      "name": "chess_leave_mid_game_keeps_it",
+      "about": "#8315: a player may always leave. Black leaves in the middle of a game: it is accepted and black stands up. #12210: the game stays as it stood while white keeps its seat, for black to come back to; the table is new once both have left (its reaction, not this form).",
       "state": {
         "actor": "b2",
         "nodes": {
@@ -223,13 +219,11 @@
             "verdict": "yes",
             "changes": [
               {"change": "unlink", "node": "c1", "link": "black", "n": 2, "end": "b2"},
-              {"change": "reparent", "node": "b2", "to": {"node": "room"}},
-              {"change": "set", "node": "c1", "field": "phase", "n": 29, "to": "waiting"}
+              {"change": "reparent", "node": "b2", "to": {"node": "room"}}
             ],
             "events": [
               {"event": "eden:left_black", "node": "c1", "changes": [0]},
-              {"event": "eden:stood_up", "node": "c1", "changes": [1]},
-              {"event": "eden:waiting_for_players", "node": "c1", "changes": [2]}
+              {"event": "eden:stood_up", "node": "c1", "changes": [1]}
             ],
             "timers": []
           }
@@ -241,7 +235,7 @@
           "kind": "eden:chess_table",
           "links": {"white": ["b1"], "black": []},
           "slots": {"white_seat": ["b1"], "black_seat": []},
-          "fields": {"phase": "waiting", "turn": "black", "winner": "none"}
+          "fields": {"phase": "playing", "turn": "black", "winner": "none"}
         }
       }
     },

@@ -340,6 +340,7 @@ fn started(given: &Given) -> R<Copy> {
     cfg.measures = false;
     cfg.engine = Some((built.rules.clone(), built.activities.clone()));
     cfg.laid = Arc::clone(&built.laid);
+    cfg.judged = Arc::clone(&built.judged);
     cfg.join = Some(Join {
         entry: (ground, entry),
         family: serve::humanoid()?,

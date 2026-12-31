@@ -301,13 +301,22 @@ test('#10061: the template check runs on a template, on what its facts come from
   assert.equal(outputsFor(['tools/template-clear/known.json']).unscoped, '');
 });
 
-test('K36b: a pin-only change runs the pick-up check and the pinned client\'s walk, no other leg; the pick-up\'s own files add it', () => {
+const PIN_JOBS = ['client-cli', 'decoder', 'launcher-fast', 'ops-tools', 'pickup', 'playtest', 'soul-tools', 'v2-client', 'v2-optimised', 'v2-rust', 'v2-wasm'];
+test('K36b: a pin-only change runs the pick-up check and every job whose tests read the pinned client, no other; the pick-up\'s own files add it', () => {
   // 0.159: and ops-tools, which starts the pinned release's chat-app connector as the release's move does; #7969: and
   // the client leg, whose walk drives the pinned release (and the kit it carries) against this world
   // #8840: and soul-tools, whose test holds docs/site/client to the client the pin names
-  assert.deepEqual(names(['v2/client/release.json']).sort(), ['ops-tools', 'pickup', 'soul-tools', 'v2-client', 'v2-optimised']);
-  assert.deepEqual(names(['v2/client/release.json', 'changes/k36b.md']).sort(), ['ops-tools', 'pickup', 'soul-tools', 'v2-client', 'v2-optimised']);
-  assert.ok(V2_PATHS.client.test('v2/client/release.json') && !V2_PATHS.rust.test('v2/client/release.json'));
+  assert.deepEqual(names(['v2/client/release.json']).sort(), PIN_JOBS);
+  assert.deepEqual(names(['v2/client/release.json', 'changes/k36b.md']).sort(), PIN_JOBS);
+  // #12128: 0.6.44's pin merged with a row of v2-rust red (away-scale.test.mjs measures the pinned release's turn prompt).
+  // Whoever fetches the pinned client needs the token ci.yml gives by name, so that line is the list of its readers. Left
+  // out: the jobs of the full runs alone, and `web`, whose one reader (creator-build.test.ts) the decoder job runs.
+  const line = readFileSync(new URL('../workflows/ci.yml', import.meta.url), 'utf8').split('\n').find(l => l.includes('GH_TOKEN') && l.includes('"pickup"'));
+  const [kinds, legs] = [...line.matchAll(/fromJSON\('(\[[^']*\])'\)/g)].map(m => JSON.parse(m[1]));
+  const picked = jobsFor(['v2/client/release.json']).include, runs = [...kinds.filter(k => !['web', 'launcher', 'playtest-nightly'].includes(k)), ...legs.filter(l => l !== 'worldd-nightly').map(l => `v2-${l}`)];
+  assert.deepEqual(runs.filter(k => !picked.some(j => (j.leg ? `v2-${j.leg}` : j.kind) === k)), [], 'a job that fetches the pinned client is not picked by a new pin');
+  assert.ok(launcherFastFiles(['v2/client/release.json']).includes('tools/world-launcher/release-item.test.mjs'), 'it runs the pinned client\'s news');
+  assert.ok(V2_PATHS.client.test('v2/client/release.json') && V2_PATHS.rust.test('v2/client/release.json') && !V2_PATHS.sim.test('v2/client/release.json'));
   for (const f of ['v2/client/pin.mjs', 'v2/client/pin.test.mjs', 'v2/client/test/compat/upgrade-compat.test.mjs', 'v2/client/test/compat/pinned/pinned.test.mjs', 'v2/client/served/switch.mjs']) assert.ok(names([f]).includes('pickup'), f);
   for (const f of ['v2/client/served/served.test.mjs', 'v2/crates/replica/src/intents.rs', 'pnpm-lock.yaml']) assert.ok(!names([f]).includes('pickup'), f);
   assert.ok(names(null).includes('pickup'), 'the daily and manual full runs run it');
@@ -332,7 +341,7 @@ test('#8771: every file of tools/floaters is checked by the floaters job, which 
   assert.match(leg, /node --test tools\/floaters\/floaters\.test\.mjs/);
 });
 
-const V2_NAMES = ['v2-rust', 'v2-sim', 'v2-worldd', 'v2-worldd-long', 'v2-worldd-slow', 'v2-worldd-edit-0', 'v2-worldd-edit-1', 'v2-wasm', 'v2-client', 'v2-optimised'];
+const V2_NAMES = ['v2-rust', 'v2-sim', 'v2-worldd', 'v2-worldd-long', 'v2-worldd-slow', 'v2-worldd-edit-0', 'v2-worldd-edit-1', 'v2-worldd-edit-2', 'v2-wasm', 'v2-client', 'v2-optimised'];
 test('a v2/-only change runs the v2 legs alone, scope none; v2 runs on nothing else (K15, #2637)', () => {
   // the lockfile also selects the decoder tests (#5744), which build the replica package it pins
   for (const [files, also] of [[['v2/x.rs'], []], [['v2/crates/seed/src/lib.rs', 'v2/docs/TRUNK.md', 'v2/Cargo.lock'], ['decoder']]]) {
@@ -346,16 +355,17 @@ test('a v2/-only change runs the v2 legs alone, scope none; v2 runs on nothing e
   assert.ok(!('paths' in jobsFor(['v2/x.rs']).include[0]));
 });
 
-test('#9266: the two halves of worldd\'s edit_served hold every test once, and near as many each', () => {
+test('#9266: the three parts of worldd\'s edit_served hold every test once, and near as many each', () => {
   const ci = readFileSync(fileURLToPath(new URL('../../v2/tools/ci.sh', import.meta.url)), 'utf8');
-  const half = /^half_of\(\) \{.*\}$/m.exec(ci)?.[0];
-  for (const n of [1, 2, 7, 330]) {
+  const part = /^edit_part\(\) \{.*\}$/m.exec(ci)?.[0];
+  for (const n of [1, 2, 3, 7, 1014]) {
     const all = Array.from({ length: n }, (_, i) => `a_module::test_${i}`);
-    const halves = [0, 1].map(k => execFileSync('bash', ['-c', `${half}; half_of ${k}`], { input: `${all.join('\n')}\n`, encoding: 'utf8' }).split('\n').filter(Boolean));
-    assert.deepEqual(halves.flat().sort(), [...all].sort());
-    assert.ok(Math.abs(halves[0].length - halves[1].length) <= 1);
+    const parts = [0, 1, 2].map(k => execFileSync('bash', ['-c', `${part}; edit_part ${k}`], { input: `${all.join('\n')}\n`, encoding: 'utf8' }).split('\n').filter(Boolean));
+    assert.deepEqual(parts.flat().sort(), [...all].sort());
+    const sizes = parts.map(p => p.length);
+    assert.ok(Math.max(...sizes) - Math.min(...sizes) <= 1, sizes.join());
   }
-  assert.match(ci, /for k in 0 1; do if on "worldd-edit-\$k"; then tests_worldd_edit "\$k"; fi; done/);
+  assert.match(ci, /for k in 0 1 2; do if on "worldd-edit-\$k"; then tests_worldd_edit "\$k"; fi; done/);
 });
 
 // The affected-paths split (21 Nov): each v2 leg runs on its own inputs (V2_PATHS), in pull_request and merge_group runs

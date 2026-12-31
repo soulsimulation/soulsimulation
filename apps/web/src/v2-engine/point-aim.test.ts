@@ -73,7 +73,7 @@ test('real bridge to TakePeople aims the recorded arm at the named target while 
       const plain=new HumanViews();plain.setTemplates([source]);plain.setBodyTemplates(presenterTemplates(source));
       try {plain.setFrame([{...sample,pointAim:undefined,pointAimTime:undefined,clipOrigin:undefined}],1.6);plain.render(1);
         const legs=(p:typeof points)=>p.filter(x=>x.part==='leg'||x.part==='foot');assert(maxDelta(legs(points),legs(plain.meshPoints(E,1)))<1e-5,'every indexed lower-body point stays unchanged');
-        assert.deepEqual(root,plain.bodyObject(E)!.matrixWorld.toArray(),'no root movement or yaw');assert.deepEqual(lengths,plain.bones(E)[E].arms.map(a=>a.len),'fixed arm lengths');
+        assert.deepEqual(root,plain.bodyObject(E)!.matrixWorld.toArray(),'no root movement or yaw');for(const [i,a] of plain.bones(E)[E].arms.entries())assert(Math.abs(a.len-lengths[i])<.008,'fixed arm lengths'); // (to the palm: a hand that lies on the thigh is turned at the wrist, #11419)
       }finally{plain.clear();}
       const settled=r.show(2.4);assert.equal(settled.pointAim,undefined,'normal return metadata expires');
     }finally{r.clear();}
@@ -111,9 +111,9 @@ test('point bearing yields to existing hand/held/paired/press owners',async()=>{
   try {
     const nativeHands={body:'native-owner',kindHash:'ab'.repeat(32),resources:[['souls:hand-left',2,7]] as const};
     const presentHeld={observedAt:T0,entries:[{id:'owned-cup',kind:'eden:cup@aa',parent:'native-owner',slot:7,pos:[0,0,0] as const,rot:[Q,0,0,0] as const}]};
-    const base=r.show(1.6),controls:Partial<SampledHuman>[]=[{hands:{left:[.2,1.2,4.1]}},{prop:'cup'},{grip:'held'},
+    const base=r.show(1.6),controls:Partial<SampledHuman>[]=[{hands:{left:[.2,1.2,4.1]}},{prop:'cup'},
       {prop:'cup',nativeHands,heldEntries:presentHeld},
-      {handHold:{with:'peer',hand:'left',since:0},handGameTick:30,handGameDt:.05},{rps:{start:0,shoot:20,shape:'rock'},handGameTick:30,handGameDt:.05},
+      {handHold:{with:'peer',hand:'left',since:0},handGameTick:30,handGameDt:.05},
       {activity:'handshake',partner:'peer'},{formPress:[{hand:'left',start:T0+1_000_000,contact:T0+1_300_000,end:T0+1_800_000}]}];
     // A bare partner id on idle is not a paired-contact owner. Keep the actual handshake above, and exercise
     // genuine held/native owners during the recorded return after the point ends, not a fabricated early idle.

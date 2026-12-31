@@ -106,6 +106,19 @@ test('a host\'s cut change re-reads only the things of that host; the other host
   assert.deepEqual(reads.sort(), ['downA', 'upA']); assert.equal(downA.obj.visible, true);
 });
 
+test('on a phone a far building keeps what is outdoors on it: its roof and what stands on that, not its furniture', async () => {
+  const { layer, inner, put, frame } = await layerFor();
+  const house = put('house', [100, 0, 0], 6);
+  house.obj.userData.interior = { cut: () => Infinity, floorOf: { ground: 0, kitchen: 0, roof: 1, 'facade-f0-s-1': 0 }, outside: (slot: string) => slot === 'roof' || slot.startsWith('facade-') };
+  const things = { cap: put('cap', [100, 4, 0]), pot: put('pot', [101, 5, 0]), clock: put('clock', [100, 2, 3]), chair: put('chair', [101, 0, 0]), stool: put('stool', [102, 0, 0]), loose: put('loose', [99, 0, 0]) };
+  inner.model = { entities: new Map([ent('house', 'world'), ent('cap', 'house', 'roof'), ent('pot', 'cap', 'top'), ent('clock', 'house', 'facade-f0-s-1'), ent('chair', 'house', 'kitchen'), ent('stool', 'house', 'ground'), ent('loose', 'house')]) };
+  const seen = () => Object.entries(things).filter(([, t]) => t.obj.visible).map(([id]) => id);
+  layer.interiorRange = 30; layer.interiorFrom = new THREE.Vector3(0, 0, 0); frame(); frame();
+  assert.deepEqual(seen(), ['cap', 'pot', 'clock']);
+  layer.interiorFrom = new THREE.Vector3(90, 0, 0); frame(); frame();
+  assert.deepEqual(seen(), ['cap', 'pot', 'clock', 'chair', 'stool', 'loose']);
+});
+
 test('a hand thaw wakes a settled thing so its changed parts freeze again', async () => {
   const { layer, inner, put, frame } = await layerFor();
   const thing = put('door', [0, 0, 0]); frame();

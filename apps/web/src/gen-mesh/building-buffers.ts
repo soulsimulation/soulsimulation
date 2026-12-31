@@ -29,29 +29,51 @@ const ROOM_PAINT: Record<string, string> = { kitchen: '#f3e6c4', bath: '#dfe9ea'
 const FLOOR_FINISH: Record<string, string> = { kitchen: '#c79e7a', bath: '#d9dcd6', shop: '#b88d60', barn: '#a08060', loft: '#b08b5a', greenhouse: '#9e968a', entrance: '#b9b3a6', nave: '#c8bfae', pavilion: '#a77c52', reading: '#b49c7c', stacks: '#b49c7c', cafe: '#9f7e5e' };
 
 /** Lane W1: everything a building's geometry depends on, as plain data (it crosses to building.worker.ts). */
-export type BuildingJob = { L: BuildingLayout; params: Record<string, Value>; presetTrim: unknown; paint: string; seed: number };
+export type BuildingJob = { L: BuildingLayout; params: Record<string, Value>; presetTrim: unknown; paint: string; seed: number; /** #12090: the parts its creator gave a colour of their own (`HOUSE_PARTS`); none: not there at all. */ colours?: HouseColours;
+  /** Beside `colours` alone: what is laid over the rest of the house (`*`), or over a storey, the roof's group or a slab by its name. */ over?: Record<string, string> };
+/** #12090: what of a house takes a colour by name, each exactly that colour and nothing else of it. All else stays as it was drawn.
+ *  Its doors are things of their own. */
+export const HOUSE_PARTS = ['outer-walls', 'inner-walls', 'floor', 'roof', 'trim', 'shutters', 'base'] as const;
+export type HouseColours = { [part in typeof HOUSE_PARTS[number]]?: string };
 export type BuildingBuffers = { raw: RawSoup[]; tris: number; anchors: [number, number, number][] };
+/** #12090: `job.over` on every vertex but those of a part named: they are the ones that change when only the named colours do. */
+function layOver(raw: RawSoup[], job: BuildingJob, drawn: Builder) {
+  const shift = (c: string) => '#' + (parseInt(c.slice(1), 16) ^ 0x808080).toString(16).padStart(6, '0');
+  const other = Object.fromEntries(Object.entries(job.colours!).map(([k, c]) => [k, shift(c)])) as HouseColours;
+  let b = drawn;
+  for (const detail of [2, 1, 0]) { b = drawBuilding(job.L, job.params, job.presetTrim, job.paint, job.seed, detail, other); if (b.tris() <= 6000 || detail === 0) break; }
+  const as = b.raw();
+  for (const [i, { k: key, c }] of raw.entries()) {
+    const over = ['*', key.split('|')[0]].flatMap((g) => (job.over![g] ? [new THREE.Color(job.over![g])] : []));
+    if (!over.length) continue;
+    const d = as[i].c;
+    for (let k = 0; k < c.length; k += 3) if (c[k] === d[k] && c[k + 1] === d[k + 1] && c[k + 2] === d[k + 2]) for (const o of over) { c[k] *= o.r; c[k + 1] *= o.g; c[k + 2] *= o.b; }
+  }
+}
 /** The geometry half of a building: the finest detail level within 6000 triangles. Pure; runs here or in a worker. */
 export function buildingBuffers(job: BuildingJob): BuildingBuffers {
   let b: Builder | null = null;
-  for (const detail of [2, 1, 0]) { b = drawBuilding(job.L, job.params, job.presetTrim, job.paint, job.seed, detail); if (b.tris() <= 6000 || detail === 0) break; }
-  return { raw: b!.raw(), tris: b!.tris(), anchors: b!.anchors };
+  for (const detail of [2, 1, 0]) { b = drawBuilding(job.L, job.params, job.presetTrim, job.paint, job.seed, detail, job.colours); if (b.tris() <= 6000 || detail === 0) break; }
+  const raw = b!.raw();
+  if (job.over && job.colours) layOver(raw, job, b!);
+  return { raw, tris: b!.tris(), anchors: b!.anchors };
 }
-function drawBuilding(L: BuildingLayout, p: Record<string, Value>, presetTrim: unknown, paint: string, seed: number, detail: number): Builder {
+function drawBuilding(L: BuildingLayout, p: Record<string, Value>, presetTrim: unknown, wall: string, seed: number, detail: number, own: HouseColours = {}): Builder {
   const b = new Builder(), r = rng(seed);
   const mat = L.material in FACADE ? L.material : 'plaster', P0 = FACADE[mat];
   // `wear`: sun, sand and no upkeep. Sand lies on the floor, and paint and woodwork fade; the authored wall colour stays.
   const wear = Math.max(0, Math.min(1, Number(p.wear) || 0)), worn = (c: string, to = '#b5a996', by = 0.75) => (wear ? mix(c, to, wear * by) : c);
-  const F = { ...P0, quoin: worn(P0.quoin), shutters: P0.shutters.map((c) => worn(c)), hood: worn(P0.hood) };
-  const trim = worn(col(p.trim, F.trim === '#f4eee2' ? '#6b4a2b' : F.trim)), roofCol = col(p.roofColor, '#8a3b2a');
+  const paint = own['outer-walls'] ?? wall;
+  const F = { ...P0, base: own.base ?? P0.base, quoin: worn(P0.quoin), shutters: P0.shutters.map((c) => worn(c)), hood: worn(P0.hood) };
+  const wood = worn(col(p.trim, F.trim === '#f4eee2' ? '#6b4a2b' : F.trim)), trim = own.trim ?? wood, roofCol = own.roof ?? col(p.roofColor, '#8a3b2a');
   // Keep the library's original sill palette at its preset trim; an authored trim change dresses
   // sills and lintels too, instead of leaving cream stone on Gothic/Japanese facades.
-  const sillTrim = p.trim !== undefined && p.trim !== presetTrim ? trim : F.quoin;
+  const sillTrim = own.trim || p.trim !== undefined && p.trim !== presetTrim ? trim : F.quoin;
   const glassWalls = mat === 'glass';
   const lighthouse = !!L.args.lantern;
   const extOf = (floor: number) => (lighthouse && floor % 2 === 1 ? trim : paint);
-  const roomPaint = (id: string | null) => { if (!id) return paint; const room = L.rooms.find((x) => x.id === id); return worn(ROOM_PAINT[room?.kind ?? ''] ?? PAINTS[hashStr(id) % PAINTS.length]); };
-  const shutter = F.shutters.length ? F.shutters[Math.floor(r() * F.shutters.length)] : trim;
+  const roomPaint = (id: string | null) => { if (!id) return paint; if (own['inner-walls']) return own['inner-walls']; const room = L.rooms.find((x) => x.id === id); return worn(ROOM_PAINT[room?.kind ?? ''] ?? PAINTS[hashStr(id) % PAINTS.length]); };
+  const drawn = F.shutters.length ? F.shutters[Math.floor(r() * F.shutters.length)] : trim, shutter = own.shutters ?? drawn;
   const fy = (k: number) => k * L.fh + FLOOR0;
   const at = (k: number) => `level-${k}`;
 
@@ -63,7 +85,7 @@ function drawBuilding(L: BuildingLayout, p: Record<string, Value>, presetTrim: u
     b.group = at(lv.floor);
     for (const q of lv.polys) {
       const kind = L.rooms.find((x) => x.id === q.room)?.kind ?? '';
-      const finish = worn(FLOOR_FINISH[kind] ?? mix('#a77c52', '#c49a63', (hashStr(q.room) % 100) / 200), '#c6bba9', 0.95);
+      const finish = own.floor ?? worn(FLOOR_FINISH[kind] ?? mix('#a77c52', '#c49a63', (hashStr(q.room) % 100) / 200), '#c6bba9', 0.95);
       if (lv.floor === 0) b.slab(q.poly, FLOOR0 - 0.02, 0.02, finish, 'floor');
       else { b.group = `slab-${lv.floor}`; b.slab(q.poly, lv.y - SLAB, SLAB, finish, 'floor'); b.slab(q.poly, lv.y - SLAB - 0.005, 0.006, '#f4efe6', 'wall'); b.group = at(lv.floor); }
     }
@@ -77,7 +99,7 @@ function drawBuilding(L: BuildingLayout, p: Record<string, Value>, presetTrim: u
   // ---- walls with openings
   // #11801: a house whose creator changed an opening keeps the shutters and flowers of all the others, and its facade and
   // roof: its plan's own walls are dressed first, unseen, for the chances each opening had; a new one comes plain.
-  const wallOpts = (floor: number, chance: WallOpts['chance']): WallOpts => ({ ext: extOf(floor), trim, sillTrim, quoin: F.quoin, roomPaint, glassWalls, shutter, plant: (c) => worn(c, '#8f7f62', 1), chance, detail, mat, F, fy });
+  const wallOpts = (floor: number, chance: WallOpts['chance']): WallOpts => ({ ext: extOf(floor), trim, sillTrim, quoin: F.quoin, roomPaint, glassWalls, shutter, leaf: mix(wood, '#5e412b', 0.4), plant: (c) => worn(c, '#8f7f62', 1), chance, detail, mat, F, fy });
   const had = new Map<string, number[]>(), before = L.before;
   if (before) before.walls.forEach((w, wi) => drawWall(new Builder(), { ...L, ...before }, w, before.openings.filter((o) => o.wall === wi), wallOpts(w.floor, (op) => (what) => {
     const key = `${op.id} ${what}`, mine = had.get(key) ?? [], v = r(); had.set(key, mine); mine.push(v); return v;
@@ -150,7 +172,7 @@ function drawBuilding(L: BuildingLayout, p: Record<string, Value>, presetTrim: u
   return b;
 }
 
-type WallOpts = { ext: string; trim: string; sillTrim: string; quoin: string; roomPaint: (id: string | null) => string; glassWalls: boolean; shutter: string; plant: (c: string) => string; /** The chances an opening is dressed by. */ chance: (op: Opening) => (what: 'shutters' | 'flowers') => number; detail: number; mat: string; F: (typeof FACADE)[string]; fy: (k: number) => number };
+type WallOpts = { ext: string; trim: string; sillTrim: string; quoin: string; roomPaint: (id: string | null) => string; glassWalls: boolean; shutter: string; /** An outside door's own leaf. */ leaf: string; plant: (c: string) => string; /** The chances an opening is dressed by. */ chance: (op: Opening) => (what: 'shutters' | 'flowers') => number; detail: number; mat: string; F: (typeof FACADE)[string]; fy: (k: number) => number };
 
 /** One wall run: two skins (outside / inside colours, or room paints either side), cut at its openings, then dressed. */
 function drawWall(b: Builder, L: BuildingLayout, w: Wall, ops: Opening[], o: WallOpts) {
@@ -269,7 +291,7 @@ function dressOpening(b: Builder, L: BuildingLayout, w: Wall, op: Opening, o: Wa
   // thing set in it is the door (#2282)
   if (op.leaf !== false) {
     const leafW = op.width - 0.04, swing = sOut * 1.25;
-    b.at(cx - hw + 0.02, o.base, 0, 0, () => b.at(0, 0, 0, swing, () => b.box(leafW / 2, 0, -sOut * 0.03, leafW, op.height - 0.02, 0.05, w.exterior ? mix(o.trim, '#5e412b', 0.4) : '#a77c52')));
+    b.at(cx - hw + 0.02, o.base, 0, 0, () => b.at(0, 0, 0, swing, () => b.box(leafW / 2, 0, -sOut * 0.03, leafW, op.height - 0.02, 0.05, w.exterior ? o.leaf : '#a77c52')));
   }
   if (!w.exterior || op.to === 'balcony') return;
   if (o.glassWalls) { b.box(cx, 0, sOut * (T / 2 + 0.25), op.width + 0.5, FLOOR0 + 0.02, 0.5, o.F.base); return; }

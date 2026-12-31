@@ -24,11 +24,13 @@ import { WorldRenderedVisibility } from '../WorldRenderedVisibility.ts';
 import { entityOf } from '../v2-engine/bridge.ts';
 import type { PartRec, SnapshotRec } from '../v2-engine/source/source.ts';
 import { startSpaceMap, type SpaceMapClient } from './space-map/client.ts';
+import { browserNearBuild } from '../quality-tier.ts';
 import { takeCameraStream } from './stream-tap.ts';
 import { WorldFacts } from './world-facts.ts';
 import { setLinkEnds } from '../gen-mesh/link-ends.ts';
 import { safeArea } from './executor.ts';
-import { Interior } from './interior.ts';
+import type { Interior } from './interior.ts';
+import { indoors } from './interior-load.ts';
 import { FollowPlanner, type Pose } from './planner/planner.ts';
 import type { MemberIn, SubjectIn, ThingIn, Vec3 } from './planner/subject.ts';
 import type { GroupActivity, GroupIn } from './planner/subject-group.ts';
@@ -93,7 +95,7 @@ export type Shared = { facts: WorldFacts; space: SpaceMapClient; nodeOf: Map<str
 let shared: Shared | null = null;
 function world(): Shared {
   if (shared) return shared;
-  const w: Shared = shared = { facts: new WorldFacts(), space: startSpaceMap(), nodeOf: new Map(), places: new RidePlaces() };
+  const w: Shared = shared = { facts: new WorldFacts(), space: startSpaceMap(undefined, browserNearBuild()?.things), nodeOf: new Map(), places: new RidePlaces() };
   // #6484: the soundscape hears a tune row that names a link at that link's ends (sound.ts playTunes)
   setLinkEnds({ ends: (thing, link) => w.facts.ends(thing, link), holders: (thing) => w.facts.holders(thing), at: (body) => w.facts.at(body), sounders: () => w.facts.sounders(), looks: (thing) => w.facts.looks(thing), struck: () => w.facts.struck(), entity: (body) => entityOf(body) });
   takeCameraStream((m, fresh) => {
@@ -172,7 +174,7 @@ export function handOf(before: Offset, after: Offset): { daz: number; ddist: num
 export class NewFollow {
   readonly world = world();
   readonly planner: FollowPlanner;
-  /** The last frame's answer, for the camera log and a readout. */
+  /** The last frame's answer, for the camera log. */
   pose: Pose | null = null;
   private readonly visibility = new WorldRenderedVisibility();
   private roots: readonly THREE.Object3D[] = [];
@@ -206,17 +208,15 @@ export class NewFollow {
     this.sun[0] = dx / len; this.sun[1] = dy / len; this.sun[2] = dz / len;
     return this.sun;
   }
-  /** The planner's own time: ms in all, frames, and the worst frame. */
-  private spent = 0; private frames = 0; private worst = 0;
 
-  /** Rooms and their vantages (interior.ts); told each frame where the followed Soul is headed. */
-  readonly interior: Interior;
+  /** Rooms and their vantages (interior.ts); told each frame where the followed Soul is headed. Null until its code has come. */
+  interior: Interior | null = null;
+  private readonly toldIndoors: ((it: Interior) => void)[] = [];
+  /** Calls `then` with it: now, or when it has come, before the planner asks it anything. */
+  indoors(then: (it: Interior) => void): void { if (this.interior) then(this.interior); else this.toldIndoors.push(then); }
 
   constructor() {
     this.space = new OwnSpace(this.world.space.map, new ViewRoses(this.world.space.map));
-    this.interior = new Interior(this.world.space.map);
-    // C16: the small-room fallbacks' order, for the reel (`?camera-small=high` puts the high view first)
-    if (typeof location !== 'undefined' && new URLSearchParams(location.search).get('camera-small') === 'high') this.interior.small = ['high', 'doorway'];
     // ties are broken by a seed (C15): the world's address, or `?camera-seed=` to film another way
     const seed = seedOf(new URLSearchParams(location.search).get('camera-seed') ?? location.pathname);
     // the drawn scene's list of meshes is gathered at most once a second (it walks the whole scene)
@@ -227,8 +227,13 @@ export class NewFollow {
         // the ride itself never blocks (rides.ts): all of it, or at rest what is at the rider's own place and what is thin
         return rideSight((a, b) => this.visibility.reach(a, b), this.own, this.through, [ax, ay, az], [bx, by, bz]);
       } catch { return true; }
-    }, { together: <T>(run: () => T): T => { try { gather(); } catch { return run(); } return this.visibility.drawn(run); } }), this.interior, seed);
-    // (C21: Broadcast makes a second one; the readout stays Follow's)
+    }, { together: <T>(run: () => T): T => { try { gather(); } catch { return run(); } return this.visibility.drawn(run); } }), null, seed);
+    indoors(this.world.space.map, (it) => {
+      // C16: the small-room fallbacks' order, for the reel (`?camera-small=high` puts the high view first)
+      if (typeof location !== 'undefined' && new URLSearchParams(location.search).get('camera-small') === 'high') it.small = ['high', 'doorway'];
+      this.interior = it; for (const then of this.toldIndoors.splice(0)) then(it); this.planner.goesIn(it);
+    });
+    // (C21: Broadcast makes a second one; the camera log reads Follow's world, log.ts)
     const g = window as unknown as { __soulsNewFollow?: unknown };
     g.__soulsNewFollow ??= this;
   }
@@ -256,7 +261,7 @@ export class NewFollow {
     const w = this.world, node = nodeFor(w, f.id), facts = node && !f.past ? w.facts.of(node) : null;
     let kind: SubjectIn['kind'] = 'soul', carrier: SubjectIn['carrier'], rider: SubjectIn['rider'];
     this.own = []; this.through = [];
-    this.interior.goal = facts?.reserved?.pose?.p ?? null;
+    if (this.interior) this.interior.goal = facts?.reserved?.pose?.p ?? null;
     if (node && facts) {
       for (const other of w.facts.partners(node)) {
         const id = entityFor(f.entities, other), e = id ? f.entities[id] : null;
@@ -307,19 +312,6 @@ export class NewFollow {
     return { kind, members, things, company, others, goal, doing, ...(carrier ? { carrier } : {}), ...(rider ? { rider } : {}) };
   }
 
-  /** For a check or a proof: the running shot, what changed it so far, and what the world says of the followed body. */
-  readout(): Record<string, unknown> {
-    const w = this.world, node = nodeFor(w, this.id), facts = node ? w.facts.of(node) : null, p = this.planner, eye = this.pose?.eye;
-    return {
-      shot: this.pose?.shot ?? null, reason: this.pose?.reason ?? null, successor: !!p.next,
-      // (#5389: the viewer's hand, and whether the running shot is still the one it chose)
-      hand: p.hand ? { az: p.hand.az, dist: p.hand.dist, holds: p.handHolds } : null, changes: { ...p.stats.changes }, moves: { ...p.stats.moves }, scored: p.stats.scored, decisions: p.stats.decisions,
-      frameMs: this.frames ? this.spent / this.frames : 0, worstMs: this.worst, probes: this.visibility.work,
-      facts, partners: node ? w.facts.partners(node) : [],
-      map: { tiles: w.space.map.tiles.size, updates: w.space.stats.updates, room: eye ? w.space.map.roomAt(eye[0], eye[1], eye[2]) : 0 },
-    };
-  }
-
   /** The camera's step for this frame, on the shown world's clock: once a frame, before `subject`. */
   advance(f: PlanFrame): void { this.played = this.clock.step(f.tick * f.dt, f.step); }
 
@@ -328,11 +320,11 @@ export class NewFollow {
   noteCut(ago: number): void { this.planner.noteCut(this.t - Math.max(0, ago)); }
   /** #7980: the view from `eye` is covered near the lens: the planner takes the subject from elsewhere. */
   screened(eye: Vec3): void { this.planner.screened(this.t, eye); }
-  /** #7991: the places the subject filmed now is not filmed from (FollowPlanner.avoiding). */
-  avoiding(places: readonly Vec3[]): void { this.planner.avoiding(places); }
+  /** #7991: the places the subject filmed now is not filmed from (FollowPlanner.avoiding), nor, while there is another, from the `used` ones. */
+  avoiding(places: readonly Vec3[], used: readonly Vec3[] = []): void { this.planner.avoiding(places, used); }
 
   /** C21: a scene's turn (Broadcast) has no ride bounds and no room goal (`subject` sets both as a side effect). */
-  asScene(): void { this.space.own = []; this.interior.goal = null; }
+  asScene(): void { this.space.own = []; if (this.interior) this.interior.goal = null; }
 
   /** The planner's answer for this frame from the camera at `eye`, looking at `look`; nothing is set on the page. */
   plan(f: PlanFrame, input: SubjectIn, eye: Vec3, look: Vec3): Pose {
@@ -341,10 +333,7 @@ export class NewFollow {
     const step = this.played;
     this.t += step; this.live = true;
     this.id = f.id;
-    const t0 = performance.now();
-    const pose = this.pose = this.planner.update(this.t, step, input, { eye, look, fov: f.fov, aspect: f.aspect, safe: f.box ? safeArea(f.box.width, f.box.height, f.box.insets) : null, sun: this.sunDir() });
-    const ms = performance.now() - t0; this.spent += ms; this.frames++; this.worst = Math.max(this.worst, ms);
-    return pose;
+    return this.pose = this.planner.update(this.t, step, input, { eye, look, fov: f.fov, aspect: f.aspect, safe: f.box ? safeArea(f.box.width, f.box.height, f.box.insets) : null, sun: this.sunDir() });
   }
 
   /** One frame: plan, and set the camera and the pivot. False when the followed body is not drawn (nothing is set). */

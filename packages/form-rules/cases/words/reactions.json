@@ -24,6 +24,7 @@
     "hears": {"when": {"on": "linked_changed", "link": "bell", "field": "rings"}, "do": [{"change": "add", "field": "step", "by": -1}]},
     "opens": {"when": {"on": "changed", "field": "step", "is": 3}, "do": [{"change": "set", "field": "tune", "to": "slow"}]},
     "dusk": {"when": {"on": "world", "field": "light", "is": "dusk"}, "do": [{"change": "set", "field": "lit", "to": true}]},
+    "ends": {"when": {"on": "unlinked", "links": ["guest", "bell"]}, "do": [{"change": "set", "field": "step", "to": 0}, {"change": "timer", "form": "cools", "after_us": 50000}]},
     "noon": {"when": {"on": "world", "field": "hour", "is": 12}, "do": [{"change": "set", "field": "lit", "to": false}]}
   },
   "refused": [
@@ -42,6 +43,11 @@
     {"when": {"on": "linked_changed", "link": "guest", "field": "a"}, "at": "when.link"},
     {"when": {"on": "near_changed", "kind": "bell", "field": "a", "within_mm": 900}, "at": "when.kind"},
     {"when": {"on": "gestured", "within_mm": 900}, "at": "when.gesture"},
+    {"when": {"on": "unlinked"}, "at": "when.links", "says": "a list of links of this kind: bell, guest"},
+    {"when": {"on": "unlinked", "links": []}, "at": "when.links"},
+    {"when": {"on": "unlinked", "links": ["guest", "host"]}, "at": "when.links"},
+    {"when": {"on": "unlinked", "links": "guest"}, "at": "when.links"},
+    {"when": {"on": "unlinked", "links": ["guest"], "is": 0}, "at": "when.is", "says": "not a word"},
     {"needs": [{"need": "hand", "free": true}], "at": "needs.0", "says": "needs only what is so of the thing"},
     {"needs": [{"need": "linked", "link": "guest", "end": "actor"}], "at": "needs.0", "says": "needs only what is so of the thing"},
     {"do": [{"change": "reparent", "what": "actor", "into": "here"}], "at": "do.0.change", "says": "a reaction changes the thing it is written on"},

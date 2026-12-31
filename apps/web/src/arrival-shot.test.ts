@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
 import { registerHooks } from 'node:module';
 import { ALONE } from './app-cdn.ts';
-import { travels, worldArrivalPose } from './arrival-shot.ts';
+import { travels, viewsAtHome, worldArrivalPose } from './arrival-shot.ts';
 import { entityArrivalPose } from './entity-arrival.ts';
 import { godTourViews } from './world-env.ts';
 import { HEART, type HeartView } from './camera/heart.ts';
@@ -150,4 +150,17 @@ test('#11377: as before means Broadcast too: the push of its first town view fro
   b.hints = () => ({ soulEntity: () => null, eden: false, daylight: 1, views }); b.opening = a.opening; assert.equal(b.opensOnOverview, false); const shot = b.sample({}, {}, {} as never, 10, 0.1, 16 / 9, 50, 0.016);
   assert.deepEqual([shot?.pose?.position, shot?.pose?.target, shot?.shot], [a.eye, a.target, 'tour:push:god:e_big']); for (let i = 1; i < 60; i++) b.sample({}, {}, {} as never, 10 + i, 0.1, 16 / 9, 50 + i / 4, 0.25);
   await Promise.resolve(); assert.equal(fetched, 0);
+});
+
+test('#12120: Broadcast gets the views of the part Souls live in, found one a step; the named ones stay, and so does a world lived in all over', () => {
+  const row = (at: number, n: number) => Array.from({ length: n }, (_, k) => thing(`e_${at}_${k}`, 'house', at + (k % 4) * 15, Math.floor(k / 4) * 15, 4)), all = [...row(-300, 24), ...row(300, 9)];
+  let clock = 0; const page = (seq: number, souls: [number, number][], entities = all) => ({ ...layer, active: true, souls: () => souls, model: { ...layer.model, entities: new Map(entities.map((t) => [t.id, t])), editSeq: seq } });
+  const after = (l: ReturnType<typeof page>, ms: number, named: Parameters<typeof viewsAtHome>[1] = []) => { let v = viewsAtHome(l, named, null, [], clock); for (const end = clock + ms; clock < end; clock += 20) v = viewsAtHome(l, named, null, [], clock); return v; };
+  const w = page(40, [[330, 10]]), none: never[] = []; assert.equal(viewsAtHome(w, none, null, [], clock), none, 'nothing is waited for');
+  const found = after(w, 3000); assert.ok(found.length > 1 && found.every((v) => v.target[0] > 250), JSON.stringify(found.map((v) => v.target)));
+  // (a thing more: the same list, until it is looked at anew)
+  w.model.entities.set('e_new', thing('e_new', 'house', 360, 0, 4)); assert.equal(after(w, 60_000), found); assert.notEqual(after(w, 300_000), found);
+  const named = [{ id: 'god:e_big', label: 'Library', p: [0, 9, 9], target: [0, 0, 0] }] as unknown as Parameters<typeof viewsAtHome>[1]; assert.equal(after(w, 1000, named), named);
+  const both = page(41, [[330, 10], [-280, 10]]); assert.equal(after(both, 3000, none), none);
+  const broken = page(42, []); broken.souls = () => { throw new Error('no records'); }; assert.equal(after(broken, 3000, none), none);
 });

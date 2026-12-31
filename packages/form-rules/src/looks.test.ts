@@ -143,3 +143,19 @@ test("a row touches only its own thing's parts, whatever the part is called", ()
     kept.forEach((o, i) => { for (const k of Object.getOwnPropertyNames(o)) if (!before[i].includes(k)) Reflect.deleteProperty(o, k); });
   }
 });
+
+test('#12206: a throw row names its time, its two places and where the thing lies at each; no placement comes of it', () => {
+  const row = { part: 'ball', do: 'throw', field: 'since', range: [500, 2000], thrown_by: 'threw', held_by: 'at', lies_mm: { near: [0, 30, 0], far: [0, 30, 9000] }, arc_mm: 600 };
+  const places = { type: 'enum', values: ['near', 'far'] }, fields = { since: { type: 'timed', min: 0, max: 2000 }, threw: places, at: places, n: { type: 'int' } };
+  assert.deepEqual(checkTable([row], fields), []);
+  const wrong = (more: object) => checkTable([{ ...row, ...more }], fields).join('; ');
+  assert.match(wrong({ field: 'n' }), /field: names a timed state field/);
+  assert.match(wrong({ range: [2000, 500] }), /range: /);
+  assert.match(wrong({ held_by: 'n' }), /held_by: names an enum/);
+  assert.match(wrong({ lies_mm: { near: [0, 30, 0], here: [0, 30, 9000] } }), /far, a value of threw, has a place too/);
+  assert.match(wrong({ lies_mm: { near: [0, 30, 0.5], far: [0, 30, 9000] } }), /lies_mm.near: /);
+  assert.match(wrong({ arc_mm: -1 }), /arc_mm: /);
+  assert.match(wrong({ to: [0, 1] }), /a throw has no to/);
+  assert.match(checkTable([{ part: 'ball', do: 'show', field: 'at', at: { near: 1, far: 0 }, arc_mm: 5 }], fields).join(), /only a throw has a arc_mm/);
+  assert.deepEqual(looks({ table: [row] as unknown as LookRow[], state: { since: { value: 0, per_s: 1000, set_us: 0 }, threw: 'near', at: 'far' }, now_us: 1_000_000 }), {});
+});

@@ -11,6 +11,7 @@ import { join } from 'node:path';
 import { after, test } from 'node:test';
 import { pathToFileURL } from 'node:url';
 import { encode } from 'cborg';
+import { decode } from './profile.ts';
 import { PERIOD_US } from './clock.ts';
 import { roomFor } from './room.ts';
 
@@ -33,8 +34,8 @@ export class StreamPlayer {
   }
   playDeferred(b) { return this.play(b); }
   verify() {}
-  query() { return new Uint8Array([0x80]); }
-  snapshot() { return globalThis.__snapshot; }
+  query(q) { return globalThis.__answer?.(q) ?? new Uint8Array([0x80]); }
+  snapshot() { globalThis.__whole = (globalThis.__whole ?? 0) + 1; return globalThis.__snapshot; }
   samples() { return '[]'; }
   events() { return new Uint8Array([0x80]); }
   publicHash() { return ''; }
@@ -51,7 +52,7 @@ type Edge = (read: Read, n: number, plain: () => Response) => Response | Promise
 
 /** Starts a fresh worker on a stream whose baseline is `baseline` and whose reads `edge` answers (`n`: how many reads
  *  of that path came before), and waits until it shows the world and polls, or `untilMs` passes. */
-async function firstLoad(name: string, edge: Edge, o: { baseline?: Uint8Array; untilMs?: number; limits?: { ms: number; abort: (e: unknown) => void; path?: string }[]; onRead?: (r: Read) => void } = {}) {
+async function firstLoad(name: string, edge: Edge, o: { baseline?: Uint8Array; untilMs?: number; limits?: { ms: number; abort: (e: unknown) => void; path?: string }[]; onRead?: (r: Read) => void; few?: number } = {}) {
   const baseline = o.baseline ?? encode(new Map([[3, new Map([[1, 0]])]]));
   const generation = createHash('sha256').update(baseline).digest('hex');
   const g = `/a/b/c/d/g/${generation}/`;
@@ -78,6 +79,7 @@ async function firstLoad(name: string, edge: Edge, o: { baseline?: Uint8Array; u
     (globalThis as { setInterval: unknown }).setInterval = (fn: unknown) => (polls.push(fn), 1);
     (globalThis as { self?: unknown }).self = { onmessage: null, postMessage: (m: { t: string }) => posted.push(m) };
     await import(new URL(`./worker.ts?first-load-${name}`, import.meta.url).href);
+    if (o.few) (globalThis as unknown as { self: { onmessage: (e: unknown) => void } }).self.onmessage({ data: { few: o.few } });
     (globalThis as unknown as { self: { onmessage: (e: unknown) => void } }).self.onmessage({ data: { stream: BASE } });
     const until = Date.now() + (o.untilMs ?? 20_000);
     while (!(polls.length && posted.some((m) => m.t === 'snapshot')) && Date.now() < until) await new Promise((r) => setTimeout(r, 5));
@@ -108,6 +110,19 @@ test('#11962: the room for the first world is asked for once, by its size and re
   const r = await firstLoad('room', (_read, _n, plain) => plain(), { baseline });
   assert.ok(r.posted.some((m) => m.t === 'snapshot'));
   assert.deepEqual(g.__rooms, [[roomFor(baseline.length, 3), read]]); assert.equal(g.__every!.length, read + 1);
+});
+
+test('#8120: a phone reads a world of so many records in batches, and one record fewer as every page does: the same picture', async () => {
+  const g = globalThis as { __whole?: number; __answer?: (q: Uint8Array) => Uint8Array; __snapshot?: Uint8Array };
+  const world = decode(g.__snapshot!) as Map<number, unknown>[], baseline = encode(new Map([[3, new Map<number, unknown>([[1, 0], [2, [[1], [2], [3]]]])]]));
+  g.__answer = (q) => { const which = (decode(q) as Map<number, unknown>).get(1); return encode(which === 5 ? world.map((v) => [v.get(1), 1]) : which === 7 ? world : []); };
+  try {
+    const picture = async (name: string, few?: number) => { g.__whole = 0; const r = await firstLoad(name, (_read, _n, plain) => plain(), { baseline, few }); return [r.posted.find((m) => m.t === 'snapshot'), g.__whole] as const; };
+    const [today, once] = await picture('few-off'), [fewer, still] = await picture('few-above', 4), [batched, none] = await picture('few-at', 3);
+    const nodes = (m: unknown) => (m as { s: { nodes: unknown[] } }).s.nodes;
+    assert.equal(nodes(today).length, 1); assert.deepEqual(nodes(fewer), nodes(today)); assert.deepEqual(nodes(batched), nodes(today));
+    assert.ok(once > 0 && still === once, 'under the limit the world is one snapshot, as today'); assert.equal(none, 0, 'from the limit on no snapshot is taken');
+  } finally { delete g.__answer; }
 });
 
 test('A2: a baseline refused once is said as refused, not as a bad hash, and the next try loads', async () => {

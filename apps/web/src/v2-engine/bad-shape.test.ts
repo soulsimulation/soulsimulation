@@ -4,6 +4,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { WorldModel } from '@souls/world-compiler';
 import { CreatorKinds, entityId, kindDef } from './creator-kinds.ts';
+import { setKindEntries } from './kind-entries.ts';
 
 const Q = 2 ** 30, bytes = (v: unknown) => new TextEncoder().encode(JSON.stringify(v));
 const root = { id: 'root', kind: 'souls:world', parent: null, pos: [0, 0, 0] as [number, number, number], rot: [Q, 0, 0, 0] as [number, number, number, number], slot: null };
@@ -59,4 +60,34 @@ test('a thing of it, and those placed before and after it, reach the picture: th
     quiet(() => { if (later) { k.apply(good, []); next(); k.apply(bad, []); next(); k.apply(last, []); next(); } else { k.apply([...good, ...bad, ...last], []); next(); } });
     assert.deepEqual(got.sort(), ['aa11.1', 'aa11.2', 'aa11.3'].map(entityId).sort(), `${what}, ${later ? 'later' : 'from the start'}`);
   }
+});
+
+test('a kind is drawn whatever the length of its name, and two whose long names begin alike stay two; one that cannot be drawn is named', () => {
+  const at = '@1220' + '7'.repeat(12), long = 'mine:painters_house_with_a_wide_window_to_the_north_', drawn = (kind: string, e: object = GOOD) => quiet(() => kindDef(kind + at, bytes({ ...e, kind })));
+  for (let n = 1; n <= 64; n++) { const { got, said } = drawn(`mine:${'a'.repeat(n)}`); assert.deepEqual([got?.def.name.endsWith('-box'), said], [false, []], `${n} letters`); }
+  assert.equal(drawn('mine:good').got!.def.name, 'v2-mine-good-777777777777', 'a short one keeps its name');
+  const two = ['garden', 'street'].map((end) => drawn(long + end).got!.def), m = new WorldModel({ constants: { ground: 'land' }, seed: 'long-names' });
+  for (const d of two) { m.defs.set(d.ref, d); assert.ok(m.bake(m.resolvedDef(d.ref)!, {}, 0).colliders.length); }
+  assert.equal(m.defs.size, 2, two.map((d) => d.ref).join());
+  assert.equal(drawn(`${long}box`, BAD['too many shapes'] as object).got!.def.name.endsWith('-box'), true, 'its box has room for its name too');
+  const none = quiet(() => kindDef(`mine:torn${at}`, new TextEncoder().encode('{torn')));
+  assert.deepEqual([none.got, none.said], [null, []], 'its record alone says nothing yet');
+});
+
+test('#12109: a thing with nothing to draw is named, once for its kind; one the library or its solids draw, or a kind the page knows, is not', () => {
+  const k = new CreatorKinds((h) => `/v2/uploads/${h}`), layer = { seq: 1, model: { entities: new Map<string, { id: string }>(), defs: new Map<string, unknown>() } };
+  const kind = (id: string, name: string, entry: Uint8Array) => node(id, 'souls:kind', { defines: `${name}@bb`, entry }), none = new Uint8Array(0), torn = new TextEncoder().encode('{torn');
+  const next = () => (k.next(layer, 2)?.diff.upserts ?? []) as { id: string }[];
+  const early = quiet(() => {
+    k.apply([root, kind('k1', 'eden:birdbath', none), kind('k2', 'mine:lost', torn), kind('k3', 'mine:solid', none), kind('k4', 'mine:late', none), kind('k5', 'mine:unused', torn), kind('k6', 'eden:newer', none), kind('k7', 'eden:spot', none),
+      node('aa11.1', 'eden:birdbath@bb'), node('aa11.2', 'mine:lost@bb'), node('aa11.3', 'mine:lost@bb'), node('aa11.4', 'mine:solid@bb', { solids: [[0, 0, 300, 300, 0, 0, 900]] }), node('aa11.6', 'eden:newer@bb'), node('aa11.7', 'eden:spot@bb')], []);
+    k.apply([kind('k4', 'mine:late', bytes(GOOD)), node('aa11.5', 'mine:late@bb')], []);
+    return next();
+  });
+  assert.deepEqual(early.got.map((e) => e.id).sort(), ['aa11.1', 'aa11.4', 'aa11.5'].map(entityId).sort());
+  assert.equal(early.said.length, 1, early.said.join('\n')); assert.match(early.said[0], /^mine:lost is not drawn, its record cannot be read: ./);
+  // the page's own list of kinds is here: what is on it draws nothing on purpose
+  setKindEntries(new Map([['eden:spot', bytes({ format: 'souls-entry/1', kind: 'eden:spot' })]]));
+  const late = quiet(() => { k.apply([kind('entry:eden:spot', 'eden:spot', bytes({ format: 'souls-entry/1', kind: 'eden:spot' }))], []); next(); next(); });
+  assert.deepEqual(late.said, ['eden:newer is not drawn, its record cannot be read: the world sent none']);
 });

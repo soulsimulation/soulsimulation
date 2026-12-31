@@ -63,11 +63,15 @@ test('checks: the merge queue\'s green ci run at the head counts for ci-ok and t
   const env = { PATH: `${bin}:${process.env.PATH}`, GITHUB_REPOSITORY: 'o/r' };
   const refused = run(['checks', sha], { ...env, QUEUED: '0' });
   assert.equal(refused.status, 3, refused.stdout + refused.stderr);
-  for (const n of ['ci-ok', 'v2-rust', 'v2-sim', 'v2-worldd', 'v2-worldd-long', 'v2-worldd-slow', 'v2-worldd-edit-0', 'v2-worldd-edit-1', 'v2-wasm', 'v2-client']) assert.match(refused.stdout, new RegExp(`release.missing-check: ${n} `));
+  for (const n of ['ci-ok', 'v2-rust', 'v2-sim', 'v2-worldd', 'v2-worldd-long', 'v2-worldd-slow', 'v2-worldd-edit-0', 'v2-worldd-edit-1', 'v2-worldd-edit-2', 'v2-wasm', 'v2-client']) assert.match(refused.stdout, new RegExp(`release.missing-check: ${n} `));
   const passed = run(['checks', sha], { ...env, QUEUED: '1' });
   assert.equal(passed.status, 0, passed.stdout + passed.stderr);
-  assert.match(passed.stdout, /merge queue's ci run passed/);
-  assert.match(passed.stdout, /every listed check passed/);
+  // and it says what that run proves: the code compiles; the legs it only counts are named, scrub-guard, which ran, is not
+  assert.match(passed.stdout, /merge queue's ci run passed at \w+: that proves the combined code compiles, not that a v2 test passes/);
+  const last = passed.stdout.trimEnd().split('\n').at(-1), counted = /; only counted by the merge queue's run, their tests not run at this commit .*$/.exec(last)?.[0] ?? '';   // the last line: release.yml's summary shows only that
+  assert.match(counted, / v2-rust .*v2-client ci-ok/);
+  assert.doesNotMatch(counted, /scrub-guard|gitleaks/);
+  assert.match(last, /every listed check passed or counts/);
   // the security checks still have to pass at the head itself
   exe(join(bin, 'gh'), 'case "$*" in *check-runs*) printf "gitleaks\\n" ;; *actions/runs*) echo 1 ;; esac');
   const noScrub = run(['checks', sha], env);
@@ -999,7 +1003,8 @@ test('entries: plan lists each world\'s changes and changes nothing; the move st
     '[ -z "$SLOW_ENTRIES" ] || exec sleep 60',
     'echo "ride: a ride line the world prints"',
     'echo "entries: ${4##*/}: change eden:humanoid aaaaaaaaaaaa..bbbbbbbbbbbb (eden.humanoid.json)"',
-    'if [ "$2" = stage ]; then mkdir -p "$4/entries.next"; echo new > "$4/entries.next/eden.humanoid.json"; echo "entries: ${4##*/}: 1 staged, 0 unchanged"; fi',
+    'body=new; for k in ${REHASHED:-}; do case "$7" in --keep-hashes) echo "kept: entries.pin-changed: ${4##*/}: $k: x";; *) body=rehashed; echo "entries: ${4##*/}: change $k aaaaaaaaaaaa..bbbbbbbbbbbb ($k.json); its kind gets another hash";; esac; done',
+    'if [ "$2" = stage ]; then mkdir -p "$4/entries.next"; echo $body > "$4/entries.next/eden.humanoid.json"; echo "entries: ${4##*/}: 1 staged, 0 unchanged"; fi',
   ].join('\n'));
   exe(join(bins, 'gatewayd'), 'exit 0');
   exe(join(bins, 'directoryd'), 'exit 0');
@@ -1009,6 +1014,7 @@ test('entries: plan lists each world\'s changes and changes nothing; the move st
     'f="$WORLDS_ROOT/worlds/$1"',
     `if [ -d "$f/entries.next" ]; then echo "$1 rehearsed $(cat "$f/entries.next/eden.humanoid.json")" >> "${deployed}"; else echo "$1 rehearsed own" >> "${deployed}"; fi`,
     '[ -z "$FAIL_DEPLOY" ] || exit 1',
+    'case " ${FAIL_ON:-} " in *" =$(cat "$f/entries.next/eden.humanoid.json" 2>/dev/null) "*) echo "NotDeployed { why: \\"rehearsal.no-start: x\\" }"; exit 1 ;; esac',
     '[ -z "$KILL_DEPLOY" ] || { echo note > "$f/entries.swapping"; exit 137; }',
     'if [ -d "$f/entries.next" ]; then mv "$f/entries" "$f/entries.before"; mv "$f/entries.next" "$f/entries"; fi',
   ].join('\n'));
@@ -1072,6 +1078,26 @@ test('entries: plan lists each world\'s changes and changes nothing; the move st
   assert.deepEqual(read(deployed).trim().split('\n'), ['up rehearsed new', 'none rehearsed own']);
   assert.equal(read(worlds, 'up/entries/eden.humanoid.json'), 'new\n', 'the deploy took them');
   assert.equal(read(worlds, 'up/entries.before/eden.humanoid.json'), 'old\n', 'the world\'s own kept beside them');
+
+  // #12025: where the rehearsal fails on entries whose kinds get another hash, it is made once more on the world's own of
+  // these, and once only; where no such entry went, it is not.
+  for (const w of ['up', 'none']) rmSync(join(data, 'releases', sha, 'moved', w));
+  const twice = { ...env, REHASHED: 'eden:piano eden:lectern', FAIL_ON: '=rehashed =new' };
+  for (const [more, tries] of [[twice, ['up rehearsed rehashed', 'up rehearsed new']], [{ ...env, FAIL_ON: '=new' }, ['up rehearsed new']]]) {
+    rmSync(deployed);
+    const no = run(['move', sha, 'up'], more);
+    assert.equal(no.status, 3, no.stdout + no.stderr);
+    assert.match(no.stdout, /refused: release\.deploy-failed: up /);
+    assert.deepEqual(read(deployed).trim().split('\n'), tries);
+    assert.equal(existsSync(join(worlds, 'up/entries.next')), false);
+  }
+  rmSync(deployed);
+  const again = run(['move', sha, 'up'], { ...twice, FAIL_ON: '=rehashed' });
+  assert.equal(again.status, 0, again.stdout + again.stderr);
+  assert.match(again.stdout, /^move: up: its rehearsal failed; once more on its own entries of eden:piano eden:lectern, whose kinds the release's give another hash$/m);
+  assert.match(again.stdout, /^kept: entries\.pin-changed: up: eden:piano: /m);
+  assert.deepEqual(read(deployed).trim().split('\n'), ['up rehearsed rehashed', 'up rehearsed new', 'none rehearsed own']);
+  assert.equal(read(worlds, 'up/entries/eden.humanoid.json'), 'new\n', 'it moved, on the release\'s other entries');
 });
 
 test('rollback refuses a build from before #4954 for a world on a store generation, and takes back every other world', () => {

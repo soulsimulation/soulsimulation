@@ -1,11 +1,13 @@
 import type { Hug } from './hug-pose.ts';
 import type { Work } from './at-work.ts';
 import type { Alongside } from './hanging.ts';
+import type { PlayedHands } from './played-hands.ts';
 import * as THREE from 'three';
 import { FLUTE_FADE, PIANO_FADE, PIANO_STEP, drumHands, pianoHands, pianoLanes, voiceAt, type Accompanist } from './piano-score.ts';
 import {gameContact,type RecordedGame} from './recorded-games.ts';
 import {rowingStroke} from './rowing-motion.ts';
 import {swingAngle} from './play-motion.ts';
+import { DRINK_AT, drinkAt } from './at-a-thing.ts';
 import {storytellingPose} from './storytelling-pose.ts';
 import {WORLD_BEAT} from './clip-library.ts';
 import {DRAWS} from '../../../../apps/web/src/v2-engine/draws.generated.ts';
@@ -25,7 +27,7 @@ const keyedIds = (wholeBody: boolean) => [...KEYED].filter(([, d]) => d.whole_bo
 export const CLIPPED: ReadonlySet<string> = new Set(Object.values(DRAWS).flatMap((d) => d.clip && d.activity ? [d.activity] : []));
 /** Overlay ids drawn on top of their base posture (sit / idle / sit-ground). #10933: a world's own movements are, all of
  *  them: a body makes them where it stands or sits. */
-const OVERLAY_POSES: readonly string[] = ['row', 'ride', 'read', 'browse', 'write', 'play-piano', 'play-music', 'paint', 'eat', 'drink', 'cook', 'play-game', 'craft', 'handwork', 'post-letter', 'wave', 'operate', 'use-computer', 'sing', 'listen', 'fish', 'feed', 'garden', 'chalk', 'swing', 'seesaw', 'picnic', 'tell-story', 'bow', 'clap', 'nod', 'shake-head', 'cheer', 'point', 'pick-up', 'put-down', 'hug', 'handshake', 'high-five', 'fist-bump', 'give', 'take', 'shrug', 'look-around', 'slump', 'look', 'touch', 'reach'];
+const OVERLAY_POSES: readonly string[] = ['row', 'ride', 'read', 'browse', 'write', 'play-piano', 'play-music', 'paint', 'eat', 'drink', 'cook', 'play-game', 'craft', 'handwork', 'post-letter', 'wave', 'operate', 'use-computer', 'sing', 'listen', 'fish', 'feed', 'garden', 'chalk', 'swing', 'seesaw', 'picnic', 'tell-story', 'bow', 'clap', 'nod', 'shake-head', 'cheer', 'point', 'pick-up', 'put-down', 'hug', 'handshake', 'high-five', 'fist-bump', 'give', 'take', 'shrug', 'look-around', DRINK_AT, 'slump', 'look', 'touch', 'reach'];
 export const ACTIVITY_OVERLAYS: ReadonlySet<string> = new Set([...OVERLAY_POSES, ...keyedIds(false), ...CLIPPED, ...OWN_ONCE, ...OWN_LOOPS]);
 /** Whole-body ids: the body point stays put and the viewer lays the body out from it along pose.yaw. */
 export const LYING: ReadonlySet<string> = new Set(['lie', 'nap', 'situps', 'bench-press', 'hammock', 'stargaze']);
@@ -69,7 +71,9 @@ export type FormPress = { hand: 'left' | 'right'; start: number; contact: number
   /** #11213: the hand goes along with that point of whoever is in a hanging place, as far as the arm goes. */
   along?: Alongside;
   /** #11060: a creator's own movement: the hand rests on the point until `second`, and there is no press without a point. */
-  rests?: boolean };
+  rests?: boolean;
+  /** #11938: from when to when, world µs, the hand has one of the thing's own books in it, on its way out of the thing or back into it. */
+  brings?: readonly [number, number] };
 export function formPresses(value: unknown): readonly FormPress[] | undefined {
   if (!Array.isArray(value)) return undefined;
   const valid = value.filter((p): p is FormPress => !!p && (p.hand === 'left' || p.hand === 'right') && [p.start,p.contact,p.end,p.cut ?? p.end].every(Number.isFinite) && p.start < p.contact && p.contact < p.end && (p.second === undefined || Number.isFinite(p.second) && p.contact < p.second && p.second < p.end) && (p.cut === undefined || p.cut >= p.start && p.cut <= p.end));
@@ -111,7 +115,7 @@ export type FrameOpts = { /** #11292: how this body holds the one it hugs (hug-p
   meetUp?: number; shHalf?: number;
   /** #11263: two who greet each other by the world's own times, seconds from the act's start: their hands touch at `contact`, begin to
    *  let go at `leaves` and are back at `end`; `at`: where they meet, world metres. Undefined: the library's times (GREETS). */
-  meets?: { contact: number; leaves: number; end: number; at?: readonly [number, number, number] };
+  meets?: { contact: number; leaves: number; end: number; at?: readonly [number, number, number]; /** #11938: how high `at` is over the feet, in heights of this body's own shoulders. */ up?: number };
 instrument?:string;/** #12026 */ playedAt?:PlayedAt;game?:RecordedGame;gameTick?:number;gameDt?:number;actorId?:string;
   /** Entry 36: whom a singer sings along with (her voice and the head/breath motion follow its sung notes), and, after
    *  her singing ended, the seconds since (the hand lets go of the mic and the pose eases out). */
@@ -157,7 +161,7 @@ export const PIANO_KEY_HEIGHT = .805;
 /** #12026: the middle of the keys whoever plays has before it, m from its ground point (how far ahead, how high, how far to its right, looked at
  *  square to the keys), how many times its kind's size the thing is, and how far square is to the right of the way the body faces, radians: as the
  *  world says it (takes.ts `playedAt`), else the usual ones, from their bench. */
-export type PlayedAt=readonly [number,number,number,number,number];
+export type PlayedAt=readonly [number,number,number,number,number,/** #12041: or where each hand goes, where the thing's entry says that */PlayedHands?];
 const USUAL:PlayedAt=[.55,.78,0,1,0];
 /** Who stands at keys lower than this, m, bends to them: from there down the arms alone are too short. */
 const STANDS_TO=.8;
@@ -165,6 +169,9 @@ const STANDS_TO=.8;
 const KEYS_OVER=PIANO_KEY_HEIGHT-USUAL[1],PALM_SHORT=.13,KEYS_ASIDE=.6;
 /** Ease free piano arms in/out on recorded activity age; explicit engine hand targets still win. */
 export { PIANO_FADE };
+/** #12041: the hands on a thing whose entry says where they go (played-hands.ts), fetched as somebody plays one. */
+let playedFrame:typeof import('./played-hands.ts').playedFrame|undefined,playedAsked:Promise<void>|undefined;
+export const playedReady=():Promise<void>=>playedAsked??=import('./played-hands.ts').then((m)=>{playedFrame=m.playedFrame;},()=>{});
 
 /** One hand goal relative to that arm's shoulder: [forward, outward (+ away from the body midline), up] metres. */
 export type HandGoal = readonly [number, number, number];
@@ -177,6 +184,9 @@ export type ActivityFrame = {
   /** Piano contact plane and per-hand lift above it, from the shared audible score. */
   piano?:{height:number;lift:[number,number];weight:number;at:PlayedAt};
   flute?:{weight:number};
+  /** #12041: whether the left and the right hand has a stick; and where the neck and the strings of what lies across the body are, m from its ground
+   *  point (ahead, to its right, up), and how many times its usual size that is. */
+  sticks?:readonly [boolean,boolean];across?:{neck:HandGoal;body:HandGoal;size:number};
   /** #2197: 0–1, how far the right hand has brought the food up to this rig's own mouth (humans.ts places it from the head). */
   mouth?: number;
   /** Where the hands of one at work are about the point the world names (at-work.ts); without a point they are where `hands` has them. */
@@ -227,7 +237,7 @@ const SING_REACH = 1.1;
 export const SING_LET_GO = 1.0;
 /** One-off gestures whose pose is still out when their move ends (a greeting's bow and point are 1.15 s, their arcs
  *  2.5 s), and the seconds such a gesture takes to come back after it ends (`released`), from where it was at `priorAge`. */
-export const RETURNS: ReadonlySet<string> = new Set(['bow', 'point', 'handshake', 'high-five', 'fist-bump', 'hug']);
+export const RETURNS: ReadonlySet<string> = new Set(['bow', DRINK_AT, 'point', 'handshake', 'high-five', 'fist-bump', 'hug']);
 export const GESTURE_RETURN = 0.5;
 /** #11263: the library's times of what two do to each other (content/moves), s: they touch, begin to let go, are back. Used where the
  *  take brings none (an old recording). */
@@ -345,6 +355,7 @@ function frameOf(activity: string, base: string, seconds: number, id: string, op
   if (keys) return keyed(f, keys, since);
   if (own || CLIPPED.has(activity)) return f;
   const down = seated ? -0.36 : -0.34;
+  if(opts.playedAt?.[5]&&(activity==='play-music'||activity==='play-piano')){if(playedFrame)return playedFrame(f,opts.playedAt[5],opts.playedAt[3],{seated,seconds,t,id:opts.actorId??id,since:opts.since,released:opts.released,priorAge:opts.priorAge});void playedReady();opts={...opts,playedAt:undefined};}
   if(opts.game&&['play-frisbee','play-petanque','play-volleyball'].includes(activity)){
     const g=opts.game,shownTick=opts.gameTick??0,tick=g.releaseFrameTick??shownTick,dt=opts.gameDt??.05;
     f.feetOut=g.flightPolicy==='clear-v1'?.12*gameArmBlend(g,shownTick,dt):.12;
@@ -393,7 +404,7 @@ function frameOf(activity: string, base: string, seconds: number, id: string, op
       f.hands = [[0.42, -0.06, -0.62 + 0.02 * k], [0.46 + 0.08 * dig, 0.05, -0.64 + 0.06 * Math.abs(dig)]]; f.lean = 0.62 + 0.06 * dig; f.feetOut = 0.17; f.look = 0.2; return f; }
     // leisure: holding the swing's chains at shoulder height, leaning back as it goes forward; the see-saw's handle in
     // front; a picnic is eating sat low on the blanket; lying in a hammock
-    // with the head propped, or flat on the grass with the hands behind the head, looking up
+    // with the head propped, or flat on the grass, looking up
     // cycling (engine gait 'cycle'): hands on the bars, leaning forward a little; humans.ts puts the feet on the pedals
     case 'cycle': f.hands = [[0.34, 0.06, -0.36], [0.34, 0.06, -0.36]]; f.lean = 0.32; f.look = -0.12; return f;
     case 'tell-story': return Object.assign(f, storytellingPose(t));
@@ -404,7 +415,7 @@ function frameOf(activity: string, base: string, seconds: number, id: string, op
     case 'picnic': { const k = S(Math.max(0, Math.sin(t * 0.7)));
       f.hands = [[0.3, -0.1, down - 0.04], [0.32 - 0.14 * k, -0.08 - 0.08 * k, down + 0.48 * k]]; f.look = 0.25 * (1 - k); return f; }
     case 'hammock': f.lying = { face: 'back', raise: 0.22 }; f.hands = [[0.28, -0.1, 0.04], [0.3, -0.06, 0.04]]; f.look = 0.1; return f;
-    case 'stargaze': f.lying = { face: 'back', raise: 0 }; f.hands = [[-0.04, 0.02, 0.3], [-0.04, 0.02, 0.3]]; f.look = -0.2; return f;
+    case 'stargaze': f.lying = { face: 'back', raise: 0 }; f.hands = [[0.42, 0.1, -0.3], [0.42, 0.1, -0.3]]; f.look = -0.2; return f;
     case 'read': { const turn = Math.max(0, Math.sin(t * 0.21) - 0.96) * 6; // now and then a page turns
       // The open pages extend below the palms. Lift seated hands together so the whole book clears the lap,
       // including the shorter woman's shoulders; its prop still follows the actual palms after reach-honest IK.
@@ -484,6 +495,7 @@ function frameOf(activity: string, base: string, seconds: number, id: string, op
     case 'clap': { const c = Math.abs(Math.sin(t * Math.PI * 2.2)), k = S(Math.min(1, since / 0.4));
       f.hands = [[0.32 * k + 0.02, (-HALF + 0.02 + 0.07 * c) * k + 0.08 * (1 - k), -0.18 * k - 0.5 * (1 - k)], [0.32 * k + 0.02, (-HALF + 0.02 + 0.07 * c) * k + 0.08 * (1 - k), -0.2 * k - 0.5 * (1 - k)]];
       f.look = 0.05; return f; }
+    case DRINK_AT: return drinkAt(f, since, opts.meets);
     case 'bow': { const k = Math.sin(Math.PI * Math.min(1, since / 2.5));
       f.lean = 0.55 * S(k); f.look = 0.2 * k; f.hands = [[0.05, 0.02, -0.6], [0.05, 0.02, -0.6]]; return f; }
     case 'point': { const k = env(0.5, 2.6);

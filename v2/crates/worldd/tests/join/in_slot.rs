@@ -86,6 +86,7 @@ fn lecture() -> ActivityKind {
         claims: Vec::new(),
         mv: None,
         then: Vec::new(),
+        round: None,
         stands: Vec::new(),
         shape: None,
         within,

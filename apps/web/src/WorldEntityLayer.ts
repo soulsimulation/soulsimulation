@@ -3,12 +3,13 @@ import { heldMeshBounds, type HeldPicture } from '../../../mars/viewer/app/engin
 import { holdOf } from '../../../mars/viewer/app/engine-view/held-hold.ts';
 import { heldKindOf, entityId, isBox, type HeldKind } from './v2-engine/held-kind.ts';
 import { kindEntriesGeneration } from './v2-engine/kind-entries.ts';
+import type { SeatTurn } from './v2-engine/seat-turns.ts';
 import type { Made, PastThings } from './v2-engine/history-feed.ts';
 import {handActuatorFrame,knockContacts,opPoint,HAND_REACH_SECONDS,LOCK_TURN_SECONDS,type HandActuatorMotion} from '../../../mars/viewer/engine/social/hand-motion.ts';
 import {lockPose, paletteTint, applyLook, looksNow, keptAwake} from './gen-mesh/vocab-look.ts';
 import { drawnMove, still } from './v2-engine/drawn-frame.ts';
 import { drivenThings } from './v2-engine/driven-things.ts';
-import { handStep } from './v2-engine/hand-step.ts';
+import { firstStep, handStep } from './v2-engine/hand-step.ts';
 import type { LayerLike } from './v2-engine/world-state.ts';
 import {frozenMatrixWorld} from './rendering/FrozenMatrixWorld.ts';
 import { comesNew } from './rendering/newly-come.ts';
@@ -33,7 +34,10 @@ import {buildKit} from './gen-mesh/kit.mesh.ts';
 import {isSprayShape} from './fx/water.ts';
 import { meshFor, type MeshBuilder, type MeshCtx } from './gen-mesh/index.ts';
 import { makeRoom } from './gen-mesh/ecology.mesh.ts';
-import { clearBuildingPrefetch, prefetchBuilding } from './gen-mesh/building.mesh.ts';
+import { letGoFaces } from './gen-mesh/kits/slide.ts';
+import { keepFewSignPictures, letGoPictures } from './gen-mesh/kits/sign.mesh.ts';
+import { keepFewFacePictures } from './gen-mesh/faces.ts';
+import { builtWaiting, clearBuildingPrefetch, dropBuilt, keepFewBuildings, prefetchBuilding, releaseBuildingWorkersWhenIdle } from './gen-mesh/building.mesh.ts';
 import { buildSliceMs, nextTask } from './next-task.ts';
 import { MaterialLib } from './gen-mesh/materials.ts';
 import { roll, type Rolled } from './gen-mesh/rolling.ts';
@@ -43,7 +47,7 @@ import { letGo, type LetGo } from './gen-mesh/afloat.ts';
 import { hasFlames } from './fx/flames.ts';
 import {lightDiffAhead} from './light-diff-clock.ts';
 import {wateringDiffAhead} from './watering-diff-clock.ts';
-import {defLights} from './WorldNightLights.ts';
+import {defLights,isStrand} from './WorldNightLights.ts';import {lampLights} from './v2-engine/own-lights.ts';
 import {pourJets, spoutJets, waterJets} from './fx/water-jets.ts';
 import {setSteam, steam} from './fx/steam.ts';
 import {LateGivenOff} from './fx/given-off-late.ts';
@@ -66,11 +70,14 @@ import { applyWorldRealism } from './WorldEdenRealism.ts';
 import { stepSurfaceKit } from './WorldEdenSurfaceKit.ts';
 import { seaMurk, waterMaterial, waterMesh } from './gen-mesh/water.ts';
 import { assetUrl, loadAsset } from './gen-mesh/gltf-assets.ts';
+import { modelLoads, PHONE_TIGHT_LOADS } from './gen-mesh/model-loads.ts';
 import { assetBytes } from './asset-bytes.ts';
 import { noteUploadSizes } from './cdn-assets.ts';
 import { covered, dropLate, eagerShas, lateModels, planEager, planLate } from './gen-mesh/lazy-assets.ts';
 import { waitingThings } from './rendering/look/first-names.ts';
-import { progressiveNearM } from './quality-tier.ts';
+import { browserNearBuild, progressiveNearM, type NearBuild } from './quality-tier.ts';
+import type { HeldBudget } from './held-budget.ts';
+import type { AheadLayer } from './near-part.ts';
 import { contextStamp } from './context-stamp.ts';
 import { arrivalMark, arrivalOver, liveOver } from './arrival-marks.ts';
 import { computeVertexNormals } from './gen-mesh/fast-geometry.ts';
@@ -87,7 +94,7 @@ import { holdRainbow, isRainbowDef } from './atmosphere/rainbow-things.ts';
 import {WorldEntityStairs,pendingStairDiff} from './WorldEntityStairs.ts';
 import { ScatterPools } from './ScatterPools.ts';
 import { MotionInstancer } from './MotionInstancer.ts';
-import { StreamRing } from './StreamRing.ts';
+import type { StreamRing } from './StreamRing.ts';
 import { groundTime, type Heights } from './v2-engine/ground-time.ts';
 import type { GroundHost, GroundMaker } from './ground-maker.ts';
 import type { Colourer, FarGround } from './FarGround.ts';
@@ -130,7 +137,7 @@ const _box = new THREE.Box3(), _projScreen = new THREE.Matrix4(), _sphere = new 
 type Figure = { holder: THREE.Object3D; wrists: [THREE.Object3D, THREE.Object3D]; knuckles: [THREE.Object3D | null, THREE.Object3D | null] } | { missingAt: number };
 /** PERF-EVENTLOOP: which building (if any) holds a thing and on which storey, resolved when it is first looked at and again
  *  when any ancestor it walked through (`on`) is drawn, redrawn or removed (`stale`), never per frame. */
-type Interior = { host: Drawn | null; slot: string; floor: number; on: string[]; stale?: boolean };
+type Interior = { host: Drawn | null; slot: string; floor: number; on: string[]; stale?: boolean; outside?: boolean };
 type Drawn = { cut?: boolean; opening?: OpeningMotion; interior?: Interior; inst?: string;
   /** PERF-EVENTLOOP: its entity id and a stable phase for the frame-spread checks (set when the record is adopted, DrawnMap). */
   id?: string; k?: number;
@@ -154,6 +161,10 @@ const LAND_FIRST_MS = 1500;
 /** #10191: the simple ground's own file, which only a large world's page loads; null where it does not come (the ground is
  *  then drawn whole, and the next change of the ground asks again). */
 export async function loadFarGround() { return farGround ??= await loadAlone(() => import('./FarGround.ts')).catch(() => null); }
+let nearPart: typeof import('./near-part.ts') | null = null;
+/** #12105: what a page needs that draws by distance (near-part.ts): a phone in a world with very many things, or `?stream`. Null where it does not come:
+ *  the world is then drawn whole, as on a computer. */
+export async function loadNearPart() { return nearPart ??= await loadAlone(() => import('./near-part.ts')).catch(() => null); }
 
 const NONE: ReadonlySet<string> = new Set();
 /** How large a thing in a hand is, times its kind's own size. */
@@ -183,44 +194,35 @@ export class WorldEntityLayer {
    *  streams in what the camera approaches and unloads what it left beyond `outer` (removed from its batch, pool or
    *  instance slot at once; built again when it comes back). The ground is then drawn as a large world's is (`far`). Opt in with `?stream=<m>`; off by default at every world size.
    *  Distance alone is not a visibility bound: far geometry, shadows and offset children can still be visible. */
-  streaming: { inner: number; outer: number } | null = null;
+  streaming: { inner: number; outer: number; step?: number; /** #8120: not asked for in the address: a phone in a world with very many things. The ground stays as it is. */ phone?: NearBuild } | null = null;
   private ring: StreamRing | null = null;
   private readonly streamEye = new THREE.Vector3(); private streamEyeSet = false;
   private streamQueue: string[] = []; private readonly streamQueued = new Set<string>();
   private unloadQueue: string[] = [];
   private readonly streamPending = new Map<string, Promise<void>>();
   /** Probes and tests: what streaming did. */
-  readonly streamStats = { built: 0, unloaded: 0, queued: 0, sectors: 0, sectorsDropped: 0, stepMs: 0, maxStepMs: 0, updates: 0 };
+  readonly streamStats = { held: 0, reach: 1, built: 0, unloaded: 0, queued: 0, sectors: 0, sectorsDropped: 0, stepMs: 0, maxStepMs: 0, updates: 0 };
   /** The camera this frame (LiveWorld, before update): what the ring is evaluated around. */
-  streamFrom(eye: THREE.Vector3) { this.streamEye.copy(eye); this.streamEyeSet = true; }
+  streamFrom(eye: THREE.Vector3, souls?: () => readonly (readonly number[])[], theirs?: () => Iterable<string>) {
+    this.streamEye.copy(eye); this.streamEyeSet = true;
+    if (!souls || !this.ring || !this.streaming?.phone || performance.now() - this.soulsAt < SOULS_EVERY_MS) return;
+    this.soulsAt = performance.now(); const n = this.streaming.phone; this.ring.keepAround(nearPart!.nearestPlaces(souls(), eye, n.souls), n.soulM);   // #8120
+    if (theirs) this.ring.hold(nearPart!.withAllUnder(this.model!, theirs()));
+  }
+  private soulsAt = -Infinity;
   /** What the ring decided for a thing (tests, probes): wanted, queued, drawn. */
   streamState(id: string) { return this.ring ? { wanted: this.ring.isWanted(id), queued: this.streamQueued.has(id), drawn: this.drawn.has(id), ringed: this.ring.has(id) } : null; }
-  private streamOption(): { inner: number; outer: number } | null {
+  private streamOption(things = 0): WorldEntityLayer['streaming'] {
     const q = typeof location === 'undefined' ? null : new URLSearchParams(location.search).get('stream');
     if (q === '0' || q === 'off') return null;
     const inner = q !== null && Number.isFinite(Number(q)) && Number(q) > 0 ? Number(q) : 0;
-    return inner > 0 ? { inner, outer: inner * STREAM_OUTER_RATIO } : null;
+    if (inner > 0) return { inner, outer: inner * STREAM_OUTER_RATIO };
+    const phone = browserNearBuild();
+    return phone && things >= phone.things ? { inner: phone.maxM, outer: phone.maxM * STREAM_OUTER_RATIO, step: PHONE_RING_STEP_M, phone } : null;
   }
-  /** A thing's ring entry from its root's stored pose or shape (no slot bakes: a building's furniture goes with its building).
-   *  Pinned (always built): Souls' bodies and what they carry, things without a pose (world-wide landforms), the horizon
-   *  and the arrival spot. */
-  private ringSet(e: Entity, def: StoredDef) {
-    const ring = this.ring!, m = this.model!;
-    let r = e, rdef = def;
-    for (let depth = 0; r.in.parent !== 'world' && depth < 8; depth++) { const up = m.entities.get(r.in.parent); if (!up) break; r = up; rdef = m.resolvedDef(r.def) ?? rdef; }
-    const pinned = !!def.components.body || !!rdef.components.body || r.name === 'arrival' || def.tags.includes('horizon');
-    const shape = (r as { shape?: { path?: unknown; area?: unknown } }).shape, pts = shape && (Array.isArray(shape.path) ? shape.path : Array.isArray(shape.area) ? shape.area : null) as number[][] | null;
-    if (pts && pts.length) {
-      let x0 = Infinity, z0 = Infinity, x1 = -Infinity, z1 = -Infinity;
-      for (const p of pts) { if (p[0] < x0) x0 = p[0]; if (p[0] > x1) x1 = p[0]; if (p[1] < z0) z0 = p[1]; if (p[1] > z1) z1 = p[1]; }
-      ring.set(e.id, (x0 + x1) / 2, (z0 + z1) / 2, Math.hypot(x1 - x0, z1 - z0) / 2 + 8, pinned); return;
-    }
-    const p = (r as { p?: unknown }).p;
-    if (!Array.isArray(p) || p.length < 3 || !Number.isFinite(p[0]) || !Number.isFinite(p[2])) { ring.set(e.id, 0, 0, 0, true); return; }
-    const box = (rdef as { size?: { box?: unknown } }).size?.box, sc = Math.max(1, Math.abs(Number((r as { s?: unknown }).s)) || 1);
-    const reach = Array.isArray(box) && box.length === 3 ? Math.hypot(Number(box[0]) || 0, Number(box[2]) || 0) / 2 * sc + 4 : 8;
-    ring.set(e.id, p[0] as number, p[2] as number, reach, pinned);
-  }
+  private ringSet(e: Entity, def: StoredDef) { nearPart!.ringSet(this.model!, this.ring!, this.streaming?.phone, this.wholes, e, def); }
+  /** #12105: half the size of what is built onto a thing in the world, where that is larger than itself: a roof wider than its walls is seen from as far as it shows. */
+  private readonly wholes = new Map<string, number>();
   /** Take a drawn thing out of the picture now (it left the ring): its instance slot, pool instances, batch membership and
    *  scene object; its geometry when nothing else drawn shares it. Built again by draw() when it comes back. */
   private unload(id: string) {
@@ -228,7 +230,7 @@ export class WorldEntityLayer {
     this.forget(id);
     if (d.inst) this.instancer.remove(d.inst, id);
     else this.takeDown(d);
-    this.drawn.delete(id); this.left(id); this.staticRevision++; this.streamStats.unloaded++;
+    this.drawn.delete(id); this.left(id); this.staticRevision++; this.streamStats.unloaded++; if (this.streaming?.phone) { letGoFaces(id); letGoPictures(d.obj); }
   }
   /** Distinct picture/pool owners of geometry, including children attached after a lazy asset arrives. Pool prototypes
    * remain owners even when their last instance unloads. A replacement is retained before the previous owner leaves. */
@@ -242,7 +244,8 @@ export class WorldEntityLayer {
       if (!owner.nodes.has(c)) { owner.nodes.add(c); c.addEventListener('childadded', owner.added); }
       const geometry = (c as THREE.Mesh).geometry;
       if (!geometry || owner.geometries.has(geometry)) return;
-      owner.geometries.add(geometry); this.geoRefs.set(geometry, (this.geoRefs.get(geometry) ?? 0) + 1);
+      owner.geometries.add(geometry); const refs = this.geoRefs.get(geometry) ?? 0; this.geoRefs.set(geometry, refs + 1);
+      if (!refs && this.budget) { const n = nearPart!.shapeBytes(geometry); this.shapeSizes.set(geometry, n); this.heldShapes += n; }
     });
   }
   private releaseGeometry(o: THREE.Object3D) {
@@ -252,7 +255,7 @@ export class WorldEntityLayer {
     for (const geometry of owner.geometries) {
       const remaining = this.geoRefs.get(geometry)! - 1;
       if (remaining > 0) this.geoRefs.set(geometry, remaining);
-      else { this.geoRefs.delete(geometry); geometry.dispose(); }
+      else { this.geoRefs.delete(geometry); this.heldShapes -= this.shapeSizes.get(geometry) ?? 0; this.shapeSizes.delete(geometry); geometry.dispose(); }
     }
   }
   /** Pools add/grow their own meshes, including engine fixtures tracked outside draw(). Watch the group from its first
@@ -260,39 +263,51 @@ export class WorldEntityLayer {
   private readonly onPoolGeometryAdded = (event: { target: THREE.Object3D }) => {
     if (!this.geometryOwners.has(event.target)) this.retainGeometry(event.target);
   };
+  /** #12105: on a phone in a world with very many things: how far it draws, by the bytes of all shapes held (each once, however many share it). */
+  private budget: HeldBudget | null = null;
+  private heldShapes = 0; private readonly shapeSizes = new Map<THREE.BufferGeometry, number>();
+  private keepToBudget() {
+    const b = this.budget, phone = this.streaming?.phone; if (!b || !phone || !this.ring) return;
+    const held = this.heldShapes + builtWaiting();   // what the workers have made and nobody has drawn yet is held too
+    this.ring.reachTo(b.step(held, !this.unloadQueue.length && (held > b.bytes || !this.streamQueue.length && !this.filling), this.streamEye.x, this.streamEye.z, performance.now()), phone.minM);
+  }
+  /** #12105: the buildings asked of the workers and not drawn yet, and those of the queue looked at for it. */
+  private readonly askedAhead = new Set<string>(); private readonly lookedAhead = new Set<string>(); private workersBusy = false;
   /** Per frame under streaming: re-evaluate the ring when the camera moved, unload what left and draw what entered (nearest
    *  first), within STREAM_SLICE_MS so no frame grows a long task. */
   private streamStep() {
     const ring = this.ring, m = this.model; if (!ring || !m || !this.streamEyeSet) return;
     const t0 = performance.now(), until = t0 + STREAM_SLICE_MS, x = this.streamEye.x, z = this.streamEye.z;
+    this.keepToBudget();
     const { enter, leave } = ring.update(x, z);
     if (enter.length || leave.length) {
       this.streamStats.updates++;
       for (const id of leave) this.unloadQueue.push(id);
       const fresh: Entity[] = [];
-      for (const id of enter) if (!this.streamQueued.has(id)) { this.streamQueued.add(id); this.streamQueue.push(id); const e = m.entities.get(id); if (e) fresh.push(e); }
-      this.prefetchBuildings(m, fresh, this.streamPending);   // their geometry starts in the building workers now
+      for (const id of enter) if (!this.streamQueued.has(id)) { this.streamQueued.add(id); this.lookedAhead.delete(id); this.streamQueue.push(id); const e = m.entities.get(id); if (e) fresh.push(e); }
+      if (!this.budget) this.prefetchBuildings(m, fresh, this.streamPending);   // their geometry starts in the building workers now
     }
+    if (this.budget) nearPart!.askAhead(this as unknown as AheadLayer, m, dropBuilt, releaseBuildingWorkersWhenIdle);
     // unloads first (they free what the builds need), then builds to their own budget
     let k = 0;
     while (k < this.unloadQueue.length && performance.now() < until) { const id = this.unloadQueue[k++]; if (!ring.isWanted(id)) this.unload(id); }
     if (k) this.unloadQueue.splice(0, k);
     if (this.streamQueue.length) {
       const until = performance.now() + STREAM_SLICE_MS;
-      let i = 0, deferred = 0; const n = this.streamQueue.length;
+      let i = 0, deferred = 0; const n = this.streamQueue.length, first: string[] = [];
       m.readPass(() => {
         while (i < n && performance.now() < until) {
           const id = this.streamQueue[i++];
           if (!ring.isWanted(id)) { this.streamQueued.delete(id); continue; }
           const e = m.entities.get(id); if (!e) { this.streamQueued.delete(id); continue; }
-          if (this.streamPending.has(id)) { this.streamQueue.push(id); if (++deferred >= n) break; continue; }   // its workers are not done: later
+          if (this.streamPending.has(id) || this.budget && !this.lookedAhead.has(id) && this.buildingOf(m, e)) { (this.budget ? first : this.streamQueue).push(id); if (++deferred >= n) break; continue; }   // its workers are not done: later
           if (!this.groundReady(e, until) || !this.partsReady(e, until, 'streamParts')) { i--; break; }   // goes on with it in the next frame
           this.streamQueued.delete(id); this.draw(e, false); this.dropParts('streamParts'); this.streamStats.built++;
         }
       });
-      if (i) this.streamQueue.splice(0, i);
+      if (i) this.streamQueue.splice(0, i, ...first);   // on a phone it keeps its place: the largest in the picture first
     }
-    this.streamStats.queued = this.streamQueue.length;
+    this.streamStats.queued = this.streamQueue.length; if (this.budget) { this.streamStats.held = this.heldShapes; this.streamStats.reach = this.budget.reach; }
     const ms = performance.now() - t0; this.streamStats.stepMs = ms; if (ms > this.streamStats.maxStepMs) this.streamStats.maxStepMs = ms;
   }
   /** #10191: the simple ground of a large world (FarGround.ts); its real ground is drawn near the camera only. Null where the
@@ -312,7 +327,7 @@ export class WorldEntityLayer {
   private farGroundOn(): boolean {
     const q = typeof location === 'undefined' ? null : new URLSearchParams(location.search).get('stream');
     // a ground that comes in sheets has no other full tiles than those near the camera, whatever its size
-    return !!this.land || !this.immutable && q !== '0' && q !== 'off' && (!!this.ring || largeGround(this.model!.ground().extent));
+    return !!this.land || !this.immutable && q !== '0' && q !== 'off' && (!!this.ring && !this.streaming?.phone || largeGround(this.model!.ground().extent));
   }
   /** Until `until`: gives back the real ground of squares the camera left, then goes on with the nearest one missing. */
   private groundStep(until: number) {
@@ -665,8 +680,9 @@ export class WorldEntityLayer {
   redrawTagged(tag:string){const m=this.model;if(!m)return;for(const id of [...this.drawn.keys()]){   // a copy: draw() deletes and re-adds the key (a live Map iterator would visit it again, forever)
     const e=m.entities.get(id),def=e&&m.resolvedDef(e.def);if(e&&def?.tags.includes(tag))this.draw(e,false,true);}}
   /** Does this placed thing publish a lamp pool or a lighthouse beam (world-env's scan)? */
-  private lit(id:string){const e=this.model?.entities.get(id);return !!e&&this.shines(e);}
-  private shines(e:Entity){const def=this.model?.resolvedDef(e.def);return !!def&&(defLights(def.components).length>0||!!def.tags?.includes('lighthouse'));}
+  private lit(id:string){const e=this.model?.entities.get(id);return !!e&&(this.budget?this.lampOf(e):this.shines(e));}
+  private lampOf(e:Entity){return this.shines(e)||isStrand(e.def,this.model?.resolvedDef(e.def)?.tags);}
+  private shines(e:Entity,def=this.model?.resolvedDef(e.def)){return !!def&&(defLights(def.components).length>0||!!lampLights(def)||!!def.tags?.includes('lighthouse'));}
   /** M01: bumped only by a diff, or a moment of the past (`pastThings`), that can change a lamp pool (world-env's immediate repaint); other diffs keep its 2 Hz gate. */
   lightSeq = 0;
   /** Entry 42: show or hide a stored thing where its drawn object is now (instanced or not). */
@@ -845,15 +861,17 @@ export class WorldEntityLayer {
     if (signal.aborted || snap.contract !== 'world/1') return;
     noteUploadSizes(snap.assetBytes);   // CDN4
     if (snap.ground && largeGround(snap.ground.extent)) void loadFarGround();
+    const streaming = this.immutable ? null : this.streamOption(snap.entities.length), nearComes = streaming && loadNearPart(); let near: typeof nearPart = null;   // it comes while the model is made, behind the loading card
     // Keep the old model visible until all new records exist; aborting a sliced load cannot publish half a world.
-    try { this.model = await snapshotModel({ constants: snap.constants, state: snap.state, seed: snap.seed ?? 'viewer', seq: snap.counter ?? 0, editSeq: snap.seq, defs: snap.defs, entities: snap.entities, ground: snap.ground }, signal, nextTask); } catch (error) { if (signal.aborted) return; throw error; }
+    try { const model = await snapshotModel({ constants: snap.constants, state: snap.state, seed: snap.seed ?? 'viewer', seq: snap.counter ?? 0, editSeq: snap.seq, defs: snap.defs, entities: snap.entities, ground: snap.ground }, signal, nextTask); near = await nearComes; if (signal.aborted) return; this.model = model; } catch (error) { if (signal.aborted) return; throw error; }
     // the ground: all of it at once, followed by ground-maker.ts; or a large world's, which says itself what changed (landFrom)
     if (this.fromStream) { const { heights } = snap as unknown as StreamSnapshot, land = 'want' in heights ? heights : null; fixTerrain(this.model.terrain, heights); this.groundShown = land ? null : heights as Heights; this.landFrom(land); this.boxTaken = null; this.formNext = null; }
     arrivalMark('snapshot-model-ready');
     { const m = this.model; this.instancer.coming = () => [...new Set([...m.entities.values()].map((e) => e.def))].map((ref) => m.resolvedDef(ref)); }
     // PERF-STREAM: by distance from here on (a frozen context capture is never streamed: it draws the whole world once)
-    this.streaming = this.immutable ? null : this.streamOption();
-    this.ring = this.streaming ? new StreamRing(this.streaming) : null;
+    this.streaming = near ? streaming : null; { const few = !!this.streaming?.phone; keepFewBuildings(few); keepFewSignPictures(few); keepFewFacePictures(few); } if (this.streaming?.phone) modelLoads.tighten(PHONE_TIGHT_LOADS);   // #8120
+    this.ring = near ? new near.StreamRing(streaming!) : null;
+    this.budget = near && streaming!.phone ? new near.HeldBudget(streaming!.phone.shapes) : null; this.wholes.clear(); if (this.streaming?.phone) this.ring!.reachTo(1, this.streaming.phone.minM);   // #12105
     if (this.farGroundOn()) { await loadFarGround(); if (signal.aborted) return; }   // #10191: under way since the snapshot came
     // lane PERF-SNAPSHOT: the snapshot's arrival used to be one main-thread task of ~0.4 s on Eden 2026 (parse, model, the
     // eager plan, the building prefetch and the whole terrain bake); it is now a few, with the main thread free between
@@ -865,6 +883,8 @@ export class WorldEntityLayer {
     // the loading bar's total: VOCAB-MECH lazy GLBs (gen-mesh/lazy-assets.ts) — only the eager set, nearest the arrival
     // lane PERF: nearest the arrival target (entity-arrival.ts frames the centre of what was built; ?at= for shots), not the origin
     const m0 = this.model, q = new URLSearchParams(location.search), at = q.get('at')?.split(',').map(Number), eyeQ = q.get('eye')?.split(',').map(Number);
+    // #12113: what creators placed is in the model before anything is chosen: a camp made of nothing else is where its world opens, whichever came first
+    const scene = snap, placed = this.takePlaced(scene); snap = { ...scene, entities: placed.entities };
     // #11376: a page that opens on the heart of its world builds and asks for what stands in that picture first; any other, for the framing of all of it
     const own = at?.length === 3 && eyeQ?.length === 3 && [...at, ...eyeQ].every(Number.isFinite) ? { target: at, eye: eyeQ } : null, first = !own && this.travels?.() ? this.opensOn?.(this, innerWidth / Math.max(1, innerHeight)) : null, heart = first?.opening && !('tour' in first.opening) ? first : null;
     const pose = own ?? heart ?? entityArrivalPose(this.arrivalBox(), this.entityCount, this.groundAt, 45, innerWidth / Math.max(1, innerHeight), 1, this.arrivalAt());
@@ -873,7 +893,8 @@ export class WorldEntityLayer {
     const view = progressiveNearM() === null ? null : arrivalViewWedge(pose, !!heart), byId0 = view ? new Map(snap.entities.flatMap((e) => e.name ? [[e.name, e], [e.id, e]] as [string, Entity][] : [[e.id, e]] as [string, Entity][])) : null;
     // the poster waits for the models whose bodies it shows; the first build also draws what casts a shadow into view
     const keyOf0 = byId0 && nearKeyOf(byId0), seen = view && keyOf0 && byId0 ? arrivalSeen(m0, view, keyOf0, byId0, false) : undefined;
-    const eagerSizes = m0.readPass(() => planEager(snap, (r) => m0.resolvedDef(r), (e) => { try { const p = m0.worldPose(e); return [p.x, p.z]; } catch { return null; } }, [pose.target[0], pose.target[2]], [pose.eye[0], pose.eye[2]], seen));   // t4-phone: slots remembered per parent
+    const eagerSizes = m0.readPass(() => planEager(scene, (r) => m0.resolvedDef(r), (e) => { try { const p = m0.worldPose(e); return [p.x, p.z]; } catch { return null; } }, [pose.target[0], pose.target[2]], [pose.eye[0], pose.eye[2]], seen));   // t4-phone: slots remembered per parent
+    if (placed.upserts.length && !this.elsewhere) this.planLater(placed.upserts, pose);
     const wait = waitingThings(), waits = new Set(wait.length ? snap.entities.flatMap((e) => { const d = m0.resolvedDef(e.def); return d?.make.kind === 'mesh' && wait.includes(d.name) ? [d.make.asset] : []; }) : []);   // #10653: mesh.mesh.ts asks for these, if need be; the loading bar does not count on them
     assetBytes.expect(Object.fromEntries(Object.entries(eagerSizes).filter(([sha]) => !waits.has(sha)).map(([sha, n]) => [assetUrl(sha), n])));
     // Phone arrival (lane d3): start the eager GLBs now, nearest first, so they download while the terrain and every
@@ -881,7 +902,6 @@ export class WorldEntityLayer {
     // then joins the same cached promise. The arrival card still waits for them to be drawn.
     for (const sha of eagerShas()) if (!waits.has(sha)) void loadAsset(sha).catch(() => {});
     await nextTask(); if (signal.aborted || this.model !== m0) return;
-    this.seq = snap.seq;
     this.sites.reset(snap.builds ?? [], snap.buildsRev ?? 0, snap.now);
     // lane W1: the first build runs in slices of ~50 ms with the main thread free in between, so the socket's join set,
     // the first takes and the initial downloads proceed while it builds (the arrival card covers it; LiveWorld draws
@@ -917,10 +937,12 @@ export class WorldEntityLayer {
       if (this.ring) {
         // PERF-STREAM: every thing into the ring (slices: 50,000 records), then only the arrival camera's ring is built now
         let until = performance.now() + buildSliceMs(0), n = 0;
+        if (this.streaming?.phone) for (const e of snap.entities) { const def = m.resolvedDef(e.def); if (def) nearPart!.wholeOf(m, this.wholes, e, def); }
         for (const e of snap.entities) { const def = m.resolvedDef(e.def); if (def) this.ringSet(e, def); if ((++n & 1023) === 0 && performance.now() >= until) { const waited = await nextTask(); if (signal.aborted || this.model !== m) return; until = performance.now() + buildSliceMs(waited); } }
         this.streamEye.set(pose.eye[0], pose.eye[1], pose.eye[2]); this.streamEyeSet = true;
         const { enter } = this.ring.update(pose.eye[0], pose.eye[2], true);
-        sorted = enter.flatMap((id) => { const e = m.entities.get(id); return e ? [e] : []; }); far = -1;
+        if (near === null || !this.streaming?.phone) { sorted = enter.flatMap((id) => { const e = m.entities.get(id); return e ? [e] : []; }); far = -1; }
+        else { const dist: number[] = [], kept = sorted.filter((e, i) => this.ring!.isWanted(e.id) && dist.push(sorted.dist![i]!)); sorted = Object.assign(kept, { dist }); far = dist.findIndex((d) => d > near); if (far >= 0) { const at = this.streamEye, rest = kept.splice(far).map((e) => [this.ring!.rank(e.id, at.x, at.z), e] as const).sort((a, b) => a[0] - b[0]); kept.push(...rest.map(([, e]) => e)); } }   // #8120: the nearest before the card, as ever; then what is largest in the picture
         if (!workersLater) { this.prefetchBuildings(m, sorted, pending); await nextTask(); if (signal.aborted || this.model !== m) return; }
         (window as unknown as { __soulsStream?: unknown }).__soulsStream = { inner: this.ring.inner, outer: this.ring.outer, things: this.ring.size, ring: sorted.length, stats: this.streamStats };   // probes
       }
@@ -941,14 +963,34 @@ export class WorldEntityLayer {
         if (signal.aborted || this.model !== m) return;
       }
       this.active = true;
-      if (this.coarse.size && !this.filling && !this.ring) { this.filling = true; this.fill = this.fillRest(m, all, all.length, pending, signal, false); }   // P7: refine the coarse terrain
+      if (this.coarse.size && !this.filling && (!this.ring || this.streaming?.phone)) { this.filling = true; this.fill = this.fillRest(m, all, all.length, pending, signal, false); }   // P7: refine the coarse terrain
     }
     } finally { this.building = false; if (!this.filling) clearBuildingPrefetch(); }
   }
+  /** What a building is made from; null for anything else. */
+  private buildingOf(m: WorldModel, e: Entity) { const def = m.resolvedDef(e.def); return !def || def.make.kind !== 'gen' || meshFor(def)?.gen !== 'building/1' ? null : { def, entity: e, params: paramsOf(e, def), args: (def.make.args ?? {}) as Record<string, unknown> }; }
+  /** What creators placed, as the page's stream has it (hand-step.ts `firstStep`), taken into the model as a diff is, but
+   *  drawn with the rest by the first build: all things to build then, as the model has them by now (#12270: a change that came
+   *  before may have taken some away), and those that came. */
+  private takePlaced(scene: EntitySnapshot): { entities: Entity[]; upserts: readonly Entity[] } {
+    this.seq = scene.seq; const m = this.model!; let d: DiffMsg | null = null;
+    if (!this.immutable) try { d = firstStep(this as unknown as LayerLike) as DiffMsg | null; } catch (e) { console.warn('what creators placed', e); }   // (it comes as a diff then)
+    const upserts = d?.diff.upserts ?? [];
+    if (d) { this.seq = d.seq; this.takeDefs(d.diff.defs); for (const id of d.diff.removes) m.delete(id); }
+    for (const e of upserts) { if (m.entities.has(e.id)) m.delete(e.id); m.insert(e); }
+    if (m.hasIndex) for (const e of upserts) { const def = m.resolvedDef(e.def); if (def?.layer === 'solid') { try { m.index(e.id, m.footprint(e, def)); } catch { /* best effort */ } } }
+    // (what was there keeps its turn)
+    return { entities: [...new Set([...scene.entities, ...upserts].map((e) => e.id))].flatMap((id) => m.entities.get(id) ?? []), upserts };
+  }
+  private takeDefs(defs: Iterable<StoredDef>) { for (const def of defs) { this.model!.defs.set('sha:' + def.hash, def); this.model!.defs.set(def.ref, def); if (def.ref.startsWith('core-')) this.model!.defs.set('core/' + def.ref.slice(5), def); } }
+  /** The models among these things that the first view shows: the card waits for them a little (lazy-assets.ts). */
+  private planLater(things: readonly Entity[], from: { eye: readonly number[]; target: readonly number[] }) {
+    planLate(things.flatMap((e) => { const def = this.model!.resolvedDef(e.def); if (def?.make.kind !== 'mesh') return []; try { const p = this.model!.worldPose(e); return [{ def, at: [p.x, p.y, p.z] as const, scale: p.s }]; } catch { return []; } }), from.eye, from.target, innerWidth / Math.max(1, innerHeight));
+  }
   private prefetchBuildings(m: WorldModel, entities: readonly Entity[], pending: Map<string, Promise<void>>) {
     for (const e of entities) {
-      const def = m.resolvedDef(e.def); if (!def || def.make.kind !== 'gen' || meshFor(def)?.gen !== 'building/1') continue;
-      try { const p = prefetchBuilding({ def, entity: e, params: paramsOf(e, def), args: (def.make.args ?? {}) as Record<string, unknown> }); if (p) { pending.set(e.id, p); void p.then(() => pending.delete(e.id)); } } catch { /* built in place */ }
+      const c = this.buildingOf(m, e); if (!c) continue;
+      try { const p = prefetchBuilding(c); if (p) { pending.set(e.id, p); void p.then(() => pending.delete(e.id)); } } catch { /* built in place */ }
     }
   }
   /** The fill after a progressive first build (resolves when it is done or given up). */
@@ -966,24 +1008,34 @@ export class WorldEntityLayer {
       // the arrival's own last steps (first frame, shaders, the card, the Live pill's preparation) go first: the fill starts
       // at the first live frame, not when the card goes (it took the 4x phone's main thread from Live's preparation)
       while (!liveOver()) { await new Promise((r) => setTimeout(r, 100)); if (signal.aborted || this.model !== m) return; }
-      if (workersNow) this.prefetchBuildings(m, all.slice(from), pending);   // P7b: phones start the building workers now
+      if (workersNow && !this.streaming?.phone) this.prefetchBuildings(m, all.slice(from), pending);   // P7b: phones start the building workers now
+      // #8120: in a world with very many things a few buildings ahead of the one drawn, not the whole world's: what a
+      // worker has made waits in memory for its turn, 80 MB of it at once in a big world, which ended the page on an iPhone 12
+      const ahead: number[] = []; let ask = from;
+      const askAhead = (i: number) => {
+        if (!workersNow || !this.streaming?.phone) return;
+        while (ahead.length && ahead[0]! < i) ahead.shift();
+        for (ask = Math.max(ask, i); ask < all.length && ahead.length < nearPart!.BUILDINGS_AHEAD; ask++) { if (this.budget && !this.ring!.isWanted(all[ask]!.id)) continue; this.prefetchBuildings(m, [all[ask]!], pending); if (pending.has(all[ask]!.id)) ahead.push(ask); }
+      };
       const arrival = this.coarse.size ? this.arrivalAt() : null;
       for (let i = from; i < all.length || this.coarse.size;) {
         await nextTask('user-visible'); if (signal.aborted || this.model !== m) return;  // background tasks starve between busy phone frames
+        askAhead(i);
         // P7: one coarse terrain sector at full detail, then a slice of things
         const viewing = i < inView;
         if (!viewing && this.refineCoarseSector(arrival, performance.now() + FILL_SLICE_MS)) { await nextTask('user-visible'); if (signal.aborted || this.model !== m) return; }
         if (i >= all.length) continue;
         const until = performance.now() + (viewing ? VIEW_FILL_SLICE_MS : FILL_SLICE_MS);
         m.readPass(() => { while (i < all.length && !pending.has(all[i].id)) {
-          const { id } = all[i], e = left.has(id) ? m.entities.get(id) : undefined;   // as the world has it by now: gone, or drawn already
+          const { id } = all[i], e = left.has(id) && (!this.budget || this.ring!.isWanted(id)) ? m.entities.get(id) : undefined;   // as the world has it by now: gone, or drawn already, or past the budget
           if (e) { if (!this.groundReady(e, until) || !this.partsReady(e, until)) break; this.tryDraw(e, false); this.dropParts(); }
+          else if (this.budget) { const c = this.buildingOf(m, all[i]); if (c) dropBuilt(c); }
           left.delete(id); i++; if (performance.now() >= until) break;
         } });
         const wait = i < all.length ? pending.get(all[i].id) : undefined;
         if (wait) await Promise.race([wait, new Promise((r) => setTimeout(r, 3000))]).then(() => pending.delete(all[i].id));
       }
-    } finally { this.filling = false; left.clear(); clearBuildingPrefetch(); try { performance.mark('sim:entity-filled'); } catch { /* no User Timing */ } }
+    } finally { this.filling = false; left.clear(); clearBuildingPrefetch(); if (this.streaming?.phone) releaseBuildingWorkersWhenIdle(); try { performance.mark('sim:entity-filled'); } catch { /* no User Timing */ } }
   }
 
   /** Consume hub messages (the viewer keeps the last 300 edge messages; we only act on newer diffs). */
@@ -1036,7 +1088,7 @@ export class WorldEntityLayer {
       const held = this.sites.heldRemovals(d, this.model);
       this.sites.apply(d);
       if(contextChanged&&(d as DiffMsg&{by?:string}).by!=='engine')this.onContextChanged?.();
-      for (const def of [...(d.defs ?? []), ...d.diff.defs]) { this.model.defs.set('sha:' + def.hash, def); this.model.defs.set(def.ref, def); if (def.ref.startsWith('core-')) this.model.defs.set('core/' + def.ref.slice(5), def); }
+      this.takeDefs([...(d.defs ?? []), ...d.diff.defs]);
       const planning = !this.elsewhere && !!(this.opening ?? this.opensOn) && lateModels() && d.diff.upserts.some((e) => this.model!.resolvedDef(e.def)?.make.kind === 'mesh');
       if (planning) this.opening ??= this.opensOn!(this, innerWidth / Math.max(1, innerHeight));   // before they count in what was built, as LiveWorld framed it
       const handed = new Set(d.handed ?? []), inPlace = new Set(d.inPlace ?? []); // #8653: `inPlace` things appear where they are, with no drop
@@ -1058,7 +1110,7 @@ export class WorldEntityLayer {
       if (d.diff.world) { const before = JSON.stringify((this.model.state as { ground?: unknown }).ground ?? null); this.model.state = { ...this.model.state, ...d.diff.world } as WorldModel['state']; if (JSON.stringify((this.model.state as { ground?: unknown }).ground ?? null) !== before) { this.layGround({ land: true, horizon: true }); this.repaintLaid(); } }   // #8148: a creator's palette, live
       if (d.ground) this.sites.refreshAll(true); else this.sites.refitDiff(d);
       if (d.diff.removes.length) dropLate(() => [...this.model!.entities.values()].map((e) => this.model!.resolvedDef(e.def)));   // first: their places are for what comes in this diff
-      if (planning) planLate(d.diff.upserts.flatMap((e) => { const def = this.model!.resolvedDef(e.def); if (def?.make.kind !== 'mesh') return []; try { const p = this.model!.worldPose(e); return [{ def, at: [p.x, p.y, p.z] as const, scale: p.s }]; } catch { return []; } }), this.opening!.eye, this.opening!.target, innerWidth / Math.max(1, innerHeight));   // #10759: before they are drawn
+      if (planning) this.planLater(d.diff.upserts, this.opening!);   // #10759: before they are drawn
       this.dropping = alone; if (handed.size) this.fromHand = new Set([...handed].flatMap((id) => (this.model!.entities.has(id) ? this.model!.subtree(id) : [])));
       if (d.glides?.length) this.gliding = new Set(d.glides.flatMap((id) => (this.model!.entities.has(id) ? this.model!.subtree(id) : [])));
       const upserted = new Set(d.diff.upserts.map(e => e.id));
@@ -1169,7 +1221,8 @@ export class WorldEntityLayer {
     for(const[id,was]of this.past)if(!things[id]){lamps||=lamp(id,was.e);this.noPast(was);this.past.delete(id);
       // back in the present it lies as it does now, turned as it is
       const d=this.drawn.get(id),e=this.model?.entities.get(id);if(d&&e){d.obj.rotation.set(0,this.model!.worldPose(e).yaw,0);applyTilt(d.obj,e);d.settled=false;this.live.add(id);}}
-    for(const[id,{entry,pose,made,e,inPlaceOf}]of Object.entries(things)){
+    const decks:Entity[]=[];
+    for(const[id,{entry,pose,made,e,inPlaceOf}]of Object.entries(things)){if(pose&&made&&e?.params?.planks)decks.push(e);
       let p=this.past.get(id);const at=p?.pose;if(!p||p.e!==e||!at!==!pose)lamps||=lamp(id,p?.e)||lamp(id,e);
       else if(at&&pose&&at!==pose&&Math.hypot(at.p[0]-pose.p[0],at.p[1]-pose.p[1],at.p[2]-pose.p[2])>.01&&lamp(id,e))this.lampMoves=true;
       if(p)p.pose=pose;else this.past.set(id,p={pose});p.e=e;
@@ -1179,7 +1232,7 @@ export class WorldEntityLayer {
       else if(entry&&this.model&&p.made===undefined&&pose&&this.heldKind(entry)&&(p.made=this.heldPicture(entry)))this.thingsGroup.add(p.made.object); // (one asked for before there is a world is no refusal)
       if(p.made){const o=p.made.object,there=inPlaceOf===undefined?undefined:this.drawn.get(inPlaceOf);o.visible=!!pose&&(!there||this.storeySeen(inPlaceOf!,there));if(pose){o.position.fromArray(pose.p);o.quaternion.set(pose.q[1],pose.q[2],pose.q[3],pose.q[0]);p.made.step?.(this.now/1000);}}
     }
-    if(this.loose.size)this.letGo();
+    this.cover.underDecks(decks);if(this.loose.size)this.letGo();
     if(lamps||(this.lampMoves&&this.now-this.lampMovedAt>=500)){this.lampMoves=false;this.lampMovedAt=this.now;this.lightSeq++;}
   }
   /** For things-then.ts: what it asks of the page's picture, and one picture of a thing as it was, made as today's are. */
@@ -1188,10 +1241,10 @@ export class WorldEntityLayer {
   near(x:number,z:number){const c=this.ring?.centre;return !c||Math.hypot(x-c.x,z-c.z)<=this.ring!.inner;}
   /** It comes on a stand of its own, and only the stand enters and leaves the scene: what a builder lets go of when its picture
    *  is `removed` (a loaded model, a fire, a tube) stays until the picture itself is let go of, shown before or not. */
-  pictureThen({e,defs}:{e:Entity;defs:StoredDef[]}):Made|null{
+  pictureThen({e,defs,before}:{e:Entity;defs:StoredDef[];before?:{state:Record<string,unknown>;since:number}}):Made|null{
     const m=this.model;if(!m)return null;
     for(const d of defs)if(!m.defs.has(d.ref)){m.defs.set('sha:'+d.hash,d);m.defs.set(d.ref,d);}
-    const def=m.resolvedDef(e.def),object=def&&this.build(e,def,true);if(!object)return null;
+    const def=m.resolvedDef(e.def),then=before&&{prev:before.state,since:before.since,place:[] as((us:number)=>void)[]},object=def&&this.build(e,def,{preview:true,...(then?{then}:{})});if(!object)return null;
     if(e.s!==undefined)object.scale.setScalar(e.s);
     // what `draw` adds by a thing's state: running water, plants, and each frame its glow, its flame and what turns while it runs
     {const jets=waterJets(def as never,e.state,e.params??{});if(jets)object.add(jets);}
@@ -1199,12 +1252,14 @@ export class WorldEntityLayer {
     const c=def.components,runs=hasMotion(def)&&(hasFlames(def)||!hasMotion({...def,components:{...c,light:undefined,lights:undefined,spin:undefined}} as StoredDef));
     // of one that moves otherwise (a car) its lamps alone: lit as they were then (#11079)
     const step=runs?(t:number)=>animate(object,e,def,t,{y:0,yaw:0}):c.light||c.lights?(t:number)=>syncLightGlow(object,e,def,m,t):undefined;step?.(this.now/1000);
+    // #12178: a ring whose seats the world moves goes round with them; of one that moves otherwise too (`runs` is false) its ring alone
+    const ring=c.spin&&((t:SeatTurn|null)=>{object.userData.seatTurn=t??undefined;if(t&&!runs&&!object.userData.tick)animate(object,e,{...def,components:{spin:c.spin}} as StoredDef,0,{y:0,yaw:0});});
     weather(object,e,e.s??1);
     this.retainGeometry(object);
     // what it gave off then, in puffs of its own time; only while the picture stands in the scene
     const gave=(def as GivesOffDef).gives_off?`then ${this.picturesThen++}`:null;if(gave)this.givesOff().put(gave,def as GivesOffDef,e.state,()=>{for(let o:THREE.Object3D|null=object;o;o=o.parent)if(o===this.thingsGroup)return object;return null;},object,e.id);
     const stand=new THREE.Group();stand.name=object.name;stand.userData.laid=!!meshFor(def)?.world;stand.add(object);
-    return{object:stand,...(step?{step}:{}),dispose:()=>{stand.removeFromParent();if(gave)this.givenOff?.drop(gave);disposeObject(object);
+    return{object:stand,...(step?{step}:{}),...(ring?{ring}:{}),...(then?{at:(us:number)=>{for(const f of then.place)f(us);}}:{}),dispose:()=>{stand.removeFromParent();if(gave)this.givenOff?.drop(gave);disposeObject(object);
       if(!this.ring)object.traverse(o=>{const g=(o as THREE.Mesh).geometry;if(g)this.loose.add(g);});
       stand.remove(object);this.releaseGeometry(object);}};
   }
@@ -1219,8 +1274,13 @@ export class WorldEntityLayer {
       if(d.settled&&!this.held.has(id)&&!this.recordedItems.has(id))this.lightMoves.delete(id);
       yield id; // one last final-position update when settling finishes
     }
+    yield* this.lamps.keys();
   }
-  lightObject(id:string) { return this.drawn.get(id)?.obj; }
+  lightObject(id:string) { return this.drawn.get(id)?.obj??this.lamps.get(id)?.obj; }
+  /** #12091: the lamps drawn in hands, by the id they are held by: their light goes along (world-env.ts). A picture made for a
+   *  past moment stands among the things and is told by `lightCandidates`. */
+  private readonly lamps = new Map<string,{e:Entity;def:StoredDef;obj:THREE.Object3D}>();
+  heldLamps() { return [...this.lamps.values()].filter((l) => l.obj.parent !== this.thingsGroup); }
   /** Authoritative small-item poses share the figure's take clock, including
    * approach/grasp/release. Live world diffs may arrive ahead of that clock. */
   itemPoses(entities:Record<string,{p:readonly number[];yaw:number}>) {
@@ -1295,9 +1355,12 @@ export class WorldEntityLayer {
    *  the part its looks table moves (gen-mesh/vocab-look.ts: a see-saw's plank) when the seat lies on that part as it
    *  was built, so a rider goes up and down with the end it sits on. No kind is named: any part a looks row moves
    *  carries what sits on it. Null when neither moves. #11206: looking back, that is the picture of the thing as it was then
-   *  (`pastThings`), where one stands in its place: today's is hidden, and its parts are where they are now. */
+   *  (`pastThings`), where one stands in its place: today's is hidden, and its parts are where they are now.
+   *  A thing that shares its picture with others in its state has no parts of its own: those of the picture, put where it stands. */
   drawnMoveAt(id: string, seat: readonly number[]): THREE.Matrix4 | null {
-    const then = this.past.get(`${id}@then`), whole = this.carriers.get(id) ?? null, obj = then?.pose && then.made ? then.made.object : this.drawn.get(id)?.obj;
+    const then = this.past.get(`${id}@then`), whole = this.carriers.get(id) ?? null, now = this.drawn.get(id), shared = now?.inst ? this.sharedPictures.get(now.inst) : undefined;
+    if (shared) { shared.position.copy(now!.obj.position); shared.quaternion.copy(now!.obj.quaternion); shared.scale.copy(now!.obj.scale); shared.updateMatrixWorld(true); }
+    const obj = then?.pose && then.made ? then.made.object : shared ?? now?.obj;
     if (!obj) return whole;
     const p = this.seatPoint.set(seat[0], seat[1], seat[2]);
     if (whole) p.applyMatrix4(whole);   // where the seat is on the thing as it is drawn now, like its parts below
@@ -1308,13 +1371,22 @@ export class WorldEntityLayer {
       o.updateWorldMatrix(true, true);   // the frame has moved the thing, not yet its parts
       const r = o.userData.looksRest as { rot: number[]; pos: number[]; scale: number[] };
       this.partRest.compose(this.restPos.fromArray(r.pos), this.restQuat.setFromEuler(this.restEuler.set(r.rot[0], r.rot[1], r.rot[2], o.rotation.order)), this.restScale.fromArray(r.scale)).premultiply(o.parent.matrixWorld);
-      this.partBox.makeEmpty();   // drawn now; brought back to how it was built below
-      o.traverse((m) => { const at = (m as THREE.Mesh).geometry?.getAttribute('position'); if (!at) return; this.partMove.multiplyMatrices(this.thingInv, m.matrixWorld); for (let i = 0; i < at.count; i++) this.partBox.expandByPoint(this.restPos.fromBufferAttribute(at, i).applyMatrix4(this.partMove)); });
-      if (this.partBox.isEmpty()) return;
-      this.partBox.applyMatrix4(this.invMove.multiplyMatrices(this.thingInv, o.matrixWorld).invert()).applyMatrix4(this.partMove.multiplyMatrices(this.thingInv, this.partRest)).expandByScalar(SEAT_ON_PART_M); this.partBox.min.y += SEAT_ON_PART_M + SEAT_OVER_UNDERSIDE_M;
+      const known = obj === shared ? this.partBoxes.get(o) : undefined;   // the parts of a picture kept only to look at never move
+      if (known) this.partBox.copy(known.on);
+      else {
+        this.partBox.makeEmpty();   // drawn now; brought back to how it was built below
+        o.traverse((m) => { const at = (m as THREE.Mesh).geometry?.getAttribute('position'); if (!at) return; this.partMove.multiplyMatrices(this.thingInv, m.matrixWorld); for (let i = 0; i < at.count; i++) this.partBox.expandByPoint(this.restPos.fromBufferAttribute(at, i).applyMatrix4(this.partMove)); });
+        if (this.partBox.isEmpty()) return;
+        this.partBox.applyMatrix4(this.invMove.multiplyMatrices(this.thingInv, o.matrixWorld).invert()).applyMatrix4(this.partMove.multiplyMatrices(this.thingInv, this.partRest)).expandByScalar(SEAT_ON_PART_M); this.partBox.min.y += SEAT_ON_PART_M + SEAT_OVER_UNDERSIDE_M;
+      }
+      if (obj === shared && !known) this.partBoxes.set(o, { on: this.partBox.clone(), at: null });
       if (!this.partBox.containsPoint(p)) return;
-      this.partBox.makeEmpty(); this.invMove.copy(o.matrixWorld).invert().premultiply(this.partRest).premultiply(this.thingInv);
-      o.traverse((m) => { const at = (m as THREE.Mesh).geometry?.getAttribute('position'); if (!at) return; this.partMove.multiplyMatrices(this.invMove, m.matrixWorld); for (let i = 0; i < at.count; i++) this.partBox.expandByPoint(this.restPos.fromBufferAttribute(at, i).applyMatrix4(this.partMove)); });
+      if (known?.at) this.partBox.copy(known.at);
+      else {
+        this.partBox.makeEmpty(); this.invMove.copy(o.matrixWorld).invert().premultiply(this.partRest).premultiply(this.thingInv);
+        o.traverse((m) => { const at = (m as THREE.Mesh).geometry?.getAttribute('position'); if (!at) return; this.partMove.multiplyMatrices(this.invMove, m.matrixWorld); for (let i = 0; i < at.count; i++) this.partBox.expandByPoint(this.restPos.fromBufferAttribute(at, i).applyMatrix4(this.partMove)); });
+        const its = obj === shared && this.partBoxes.get(o); if (its) its.at = this.partBox.clone();
+      }
       const { min, max } = this.partBox;
       if (Math.max(min.x - p.x, p.x - max.x, min.z - p.z, p.z - max.z) <= SEAT_BESIDE_PART_M) part = o;
     });
@@ -1323,6 +1395,10 @@ export class WorldEntityLayer {
     if (still(move)) return whole;
     return whole ? move.multiply(whole) : move;
   }
+  /** By the key of its copies, a picture with parts that a looks table moves: only looked at (`drawnMoveAt`), never drawn. */
+  private readonly sharedPictures = new Map<string, THREE.Object3D>();
+  /** Of its parts, in the thing's frame: the box a seat on the part lies in, and the part's own as it was built. */
+  private readonly partBoxes = new WeakMap<THREE.Object3D, { on: THREE.Box3; at: THREE.Box3 | null }>();
   private readonly thingInv = new THREE.Matrix4(); private readonly seatPoint = new THREE.Vector3(); private readonly invMove = new THREE.Matrix4(); private readonly partRest = new THREE.Matrix4();
   private readonly partMove = new THREE.Matrix4(); private readonly partBox = new THREE.Box3(); private readonly restPos = new THREE.Vector3();
   private readonly restQuat = new THREE.Quaternion(); private readonly restEuler = new THREE.Euler(); private readonly restScale = new THREE.Vector3();
@@ -1342,14 +1418,21 @@ export class WorldEntityLayer {
   }
   /** K4 (0.135): the id of the top-level thing named `name` (a new-engine world records a ride under its thing's id). */
   idNamed(name: string): string | undefined { return this.entityNamed(name)?.id; }
+  /** #12105: every lamp of the world, drawn or not: on a phone a town far off keeps its light where its lamp posts are left out. Listed anew when a lamp changes. */
+  private allLamps(): Entity[] {
+    const m = this.model!, l = this.lampList; if (l && l.model === m && l.seq === this.lightSeq) return l.ids.flatMap((id) => m.entities.get(id) ?? []);
+    const all = [...m.entities.values()].filter((e) => this.lampOf(e)); this.lampList = { model: m, seq: this.lightSeq, ids: all.map((e) => e.id) }; return all;
+  }
+  private lampList: { model: WorldModel; seq: number; ids: string[] } | null = null;
   /** PERF-STREAM: the records a scan of the world's lights should visit: under streaming only the drawn things (a lamp beyond
    *  the ring lights nothing anyone sees); else null (every record, as before). world-env.ts. #10372: looking back, what is not as it
    *  is today is read as it was then: in its state, where it stood, or not at all. */
   lightCandidates(): Iterable<Entity> | null {
+    if (this.budget && !this.past.size) return this.allLamps();
     const m = this.model; if (!m || (!this.ring && !this.past.size)) return null;
     const out: Entity[] = [], then = (e: Entity, { p, q: [w, x, y, z] }: NonNullable<PastThings[string]['pose']>): Entity => e.shape ? e
       : { ...e, in: { parent: 'world' }, p: [...p], r: Math.atan2(2 * (w * y + x * z), 1 - 2 * (x * x + y * y)), s: e.in.parent === 'world' ? e.s : m.worldPose(e).s } as Entity;
-    for (const id of (this.ring ? this.drawn : m.entities).keys()) {
+    for (const id of (this.ring && !this.budget ? this.drawn : m.entities).keys()) {
       const e = m.entities.get(id), past = this.past.get(id);
       if (e && past?.pose !== null) out.push(past ? then(e, past.pose) : e);
     }
@@ -1854,8 +1937,8 @@ export class WorldEntityLayer {
   private culled: THREE.Object3D[] = [];
   private frustum = new THREE.Frustum();
   private readonly drawnAt = new THREE.Vector3();
-  /** P1 phones: when set (the phone tier), things inside a building further than `interiorRange` metres from this point
-   *  are not drawn (a phone shows a building's furniture through its windows as a few pixels; ~1,300 meshes on Eden 2026). */
+  /** P1 phones: when set (the phone tier), things in the rooms of a building further than `interiorRange` metres from this
+   *  point are not drawn; what is on its roof or its front is (a phone shows a building's furniture through its windows as a few pixels; ~1,300 meshes on Eden 2026). */
   interiorFrom: THREE.Vector3 | null = null;
   /** P1 phones: a settled still thing's subtree leaves scene.updateMatrixWorld (Eden 2026: ~8,700 objects re-multiplied
    *  every frame, ~13% of a phone frame). Anything that moves it first takes it out of `settled`. */
@@ -1938,7 +2021,7 @@ export class WorldEntityLayer {
       this.hostState.set(c.host, hs);
     }
     if (hs === null) return true;
-    return !hs.far && c.floor <= hs.cut;
+    return (!hs.far || !!c.outside) && c.floor <= hs.cut;
   }
   /** PERF-EVENTLOOP: walk a thing's parent chain (up to 6) to the nearest drawn ancestor with an interior; every ancestor id walked
    *  through is remembered (dependents), so the walk repeats only when one of them changes. */
@@ -1950,7 +2033,7 @@ export class WorldEntityLayer {
       const pid = e.in.parent; c.on.push(pid);
       let set = this.dependents.get(pid); if (!set) { set = new Set(); this.dependents.set(pid, set); } set.add(id);
       const h = this.drawn.get(pid);
-      if (h?.obj.userData.interior) { c.host = h; c.slot = slot ?? ''; c.floor = (h.obj.userData.interior as { floorOf: Record<string, number> }).floorOf[c.slot] ?? 0; break; }
+      if (h?.obj.userData.interior) { c.host = h; c.slot = slot ?? ''; const it = h.obj.userData.interior as { floorOf: Record<string, number>; outside?: (slot: string) => boolean }; c.floor = it.floorOf[c.slot] ?? 0; c.outside = it.outside?.(c.slot); break; }
       e = this.model!.entities.get(pid); slot = e?.in.slot;
     }
     d.interior = c;
@@ -2036,7 +2119,7 @@ export class WorldEntityLayer {
     for (const owner of this.geometryOwners.keys()) this.releaseGeometry(owner);
     for(const p of this.past.values())this.noPast(p);this.past.clear();
     this.drawn.clear();this.lain.clear();this.tugged.clear();this.live.clear();this.visDirty.clear();this.openings.clear();this.dependents.clear();this.interiors.clear();this.hostState.clear();this.glowSteady.clear();this.glowAnim.clear();
-    this.ring?.clear(); this.ring = null; this.streaming = null; this.streamQueue = []; this.streamQueued.clear(); this.unloadQueue = []; this.streamPending.clear(); this.dropFar(); this.landFrom(null);
+    this.ring?.clear(); this.ring = null; this.streaming = null; this.streamQueue = []; this.streamQueued.clear(); this.unloadQueue = []; this.streamPending.clear(); this.askedAhead.clear(); this.lookedAhead.clear(); this.dropFar(); this.landFrom(null);
     this.recordedItems.clear();this.missingItemAt.clear();this.lightMoves.clear();this.keptIn.clear();this.movingBoxes.clear();
     for (const m of this.materials.values()) m.dispose();
     this.materials.clear();
@@ -2384,7 +2467,7 @@ export class WorldEntityLayer {
     if (!def) return;
     // PERF-STREAM: a thing beyond the ring is not built (its record is kept; it is drawn when the camera comes); one that
     // is drawn and now beyond it is unloaded. A new thing near the camera (a diff) is built at once (probe).
-    if (this.ring) { this.ringSet(e, def); if (!this.ring.isWanted(e.id) && !this.ring.probe(e.id)) { if (this.drawn.has(e.id)) this.unload(e.id); return; } }
+    if (this.ring) { if (this.streaming?.phone) nearPart!.wholeOf(this.model!, this.wholes, e, def); this.ringSet(e, def); if (!this.ring.isWanted(e.id) && !this.ring.probe(e.id)) { if (this.drawn.has(e.id)) this.unload(e.id); return; } }
     if(def.components.carryable&&(def.components.light||def.components.lights))this.lightMoves.add(e.id);
     if (def.tags.includes('horizon')) this.horizonBy.add(e.id); else this.horizonBy.delete(e.id);
     const parent = e.in.parent !== 'world' ? m.entities.get(e.in.parent) : undefined;
@@ -2479,6 +2562,7 @@ export class WorldEntityLayer {
     // a rainbow thing is weather: hidden until the atmosphere shows it after rain (its own meshes, never instanced)
     if (rainbow) holdRainbow(built);
     const instKey = pools ? built.userData.instanceKey as string : undefined;
+    if (instKey && !this.sharedPictures.has(instKey)) { let moves = false; built.traverse((o) => { moves ||= !!o.userData.looksRest; }); if (moves) this.sharedPictures.set(instKey, built); }
     if (instKey) { this.instancer.ensure(instKey, built, def); if (built.userData.ofCopy) this.instancer.own(instKey, e.id, built.userData.ofCopy as number[]); if (seen) this.instancer.takesPlace(instKey); this.releaseGeometry(built); built = new THREE.Object3D(); }
     if (!isWorld) { built.rotation.set(0, wp.yaw, 0); applyTilt(built, e); }
     const fresh = !existing;
@@ -2537,15 +2621,16 @@ export class WorldEntityLayer {
     const points=Object.keys(resolved.points).length,rough=isBox(resolved.def)||!kindEntriesGeneration();
     const current=()=>{const now=this.heldKind(entry);return !!now&&now.def.ref===resolved.def.ref&&Object.keys(now.points).length===points;};
     object.scale.multiplyScalar(timesOf(entry));
+    if (this.shines(entity, resolved.def)) { this.lamps.set(entry.id, { e: entity, def: resolved.def, obj: object }); this.lightSeq++; }
     return { object, ...this.holdOf(resolved,size,entry), ...(rough?{current}:{}), dispose: () => {
-      if (disposed) return; disposed = true; object.removeFromParent(); disposeObject(object); this.releaseGeometry(object);
+      if (disposed) return; disposed = true; if (this.lamps.get(entry.id)?.obj === object) { this.lamps.delete(entry.id); this.lightSeq++; } object.removeFromParent(); disposeObject(object); this.releaseGeometry(object);
     } };
   }
 
   private heldKind(entry:HeldEntry){return heldKindOf(entry,ref=>this.model?.resolvedDef(ref));}
   /** Where hands hold it, where it is touched and its measures: `own` is its kind's own, a larger or smaller one's go with it (#11544). */
   private holdOf(kind:HeldKind,own:NonNullable<HeldPicture['bounds']>,entry:HeldEntry){const k=timesOf(entry),at=([x,y,z]:readonly [number,number,number])=>[x*k,y*k,z*k] as const,size={min:at(own.min),max:at(own.max)};
-    const contacts=Object.entries(kind.points).filter(([,p])=>p.role==='contact').map(([name,p])=>[name,at(p.at)] as const);return {bounds:size,...holdOf(Object.values(kind.points).filter(p=>p.role==='grip').map(p=>at(p.at)),size),...(contacts.length?{contacts:Object.fromEntries(contacts)}:{})};}
+    const contacts=Object.entries(kind.points).filter(([,p])=>p.role==='contact').map(([name,p])=>[name,at(p.at)] as const);return {bounds:size,...holdOf(Object.values(kind.points).filter(p=>p.role==='grip').map(p=>at(p.at)),size,k),...(contacts.length?{contacts:Object.fromEntries(contacts)}:{})};}
   /** The sizes of the things drawn in hands, by what they were drawn as: a probe of one that is not a kit's recipe needs no more. */
   private readonly heldSizes=new Map<string,NonNullable<HeldPicture['bounds']>>();
   private heldLook(entry:HeldEntry,kind:HeldKind){return JSON.stringify([kind.def.hash,kind.state,entry.params??null]);}
@@ -2578,14 +2663,14 @@ export class WorldEntityLayer {
   }
 
   /** One Object3D for an entity, from its def's mesh half (gen-mesh registry). Null when it has no picture (landforms, prefab roots, bodies). */
-  private build(e: Entity, def: StoredDef, preview = false): THREE.Object3D | null {
+  private build(e: Entity, def: StoredDef, past?: Pick<MeshCtx, 'preview' | 'then'>): THREE.Object3D | null {
     const builder = this.builderFor(e, def);
     if (!builder) return null;
     // #7047: a picture built in parts between tasks (partsReady) is taken as it was finished
     const fits = (q: Part | null | undefined): q is Part => !!q?.done && q.m === this.model && q.e === e, ahead = this.ahead.get(e.id), p = fits(ahead) && (ahead.laidOn === this.laidOn(e, builder) || this.rightHere(ahead.laidOn, e, builder)) ? ahead : fits(this.parts) ? this.parts : this.streamParts;
     let made: { obj: THREE.Object3D | null; error?: unknown } | null = null, ctx: MeshCtx;
     this.builtLaidOn = this.laidOn(e, builder);
-    if (fits(p)) { if (p === ahead) this.ahead.delete(e.id); else if (p === this.parts) this.parts = null; else this.streamParts = null; made = p; ctx = p.ctx; this.builtLaidOn = p.laidOn; } else ctx = { ...this.ctxFor(e, def), ...(preview ? { preview } : {}) };
+    if (fits(p)) { if (p === ahead) this.ahead.delete(e.id); else if (p === this.parts) this.parts = null; else this.streamParts = null; made = p; ctx = p.ctx; this.builtLaidOn = p.laidOn; } else ctx = { ...this.ctxFor(e, def), ...past };
     try { if (made?.error !== undefined) throw made.error; const obj = made ? made.obj : builder.build(ctx); if (obj) { obj.name ||= `entity ${e.name ?? e.id}`; obj.userData.entity ??= e.id; /* K4: a click on it names its entity (the camera follows one the takes carry) */ const k = builder.instanceKey?.(ctx); if (k) obj.userData.instanceKey = `${def.make.kind === 'gen' ? def.make.gen : def.make.kind}|${k}`; } return obj; } catch (err) { this.stats.lastError = `${def.ref}: ${String(err)}`; return null; }
   }
   /** The builder that draws a thing, or none (landforms, prefab roots, bodies; flags while they are switched off). */
@@ -2666,6 +2751,10 @@ function groundColours(palette: string | undefined, base: number, at: Float64Arr
   done(out); if (mottled.length) mottleSector(rgb as Float64Array, xz as Float64Array, Uint32Array.from(mottled), out, done, palette);
 }
 /** Experimental `?stream=<m>` ring hysteresis and per-frame time slices. */
+/** How far (m) the camera goes before a phone looks again at what to draw: its distances go by each thing's size, not by the ring's. */
+const PHONE_RING_STEP_M = 4;
+/** #8120: how often a phone looks where the Souls are, to keep what is round them built. */
+const SOULS_EVERY_MS = 1000;
 const STREAM_OUTER_RATIO = 1.3, STREAM_SLICE_MS = 6, STREAM_SECTOR_MS = 4;
 /** A resync's draws run during play: short slices, the main thread free between them (applyDelta). */
 const RESYNC_SLICE_MS = 6;

@@ -101,8 +101,8 @@ export function checkAddon(changes) {
   const [name] = names, problems = [];
   if (outside.length) problems.push(`${outside[0].file}${outside.length > 1 ? ` and ${outside.length - 1} more` : ''}: outside the add-on's own folder v2/addons/${name}/, so this is an engine change. It is not refused for that: it goes the way of one (CONTRIBUTING.md, "Before you write code"). Or hand in the folder alone`);
   if (names.length > 1) problems.push(`${names.join(', ')}: one add-on at a time`);
-  // Its own test says by its name which question it answers: the weather of days, or the paces of walks (#11543).
-  const tests = ['days.json', 'paces.json'], own = parts.filter(p => p.name === name && p.mode !== '000000').map(p => p.file.split('/').pop());
+  // Its own test says by its name which question it answers: the weather of days, the paces of walks (#11543), or what is said of acts (#11558).
+  const tests = ['days.json', 'paces.json', 'acts.json'], own = parts.filter(p => p.name === name && p.mode !== '000000').map(p => p.file.split('/').pop());
   const test = tests.find(t => own.includes(t)) ?? tests[0], has = ['rule.rs', test, moduleOf(name)];
   for (const { file, mode, name: of } of parts) {
     if (of !== name) continue;

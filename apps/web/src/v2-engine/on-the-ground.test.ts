@@ -4,6 +4,8 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { sampleTake } from '../../../../mars/viewer/engine/take/replay.ts';
 import type { Take } from '../../../../mars/viewer/engine/take/types.ts';
+import { learnOwn, ownActivity } from '../../../../mars/viewer/app/engine-view/own-drawings.ts';
+import { groundPosture } from './asleep-ground.ts';
 import { V2Bridge } from './bridge.ts';
 import { defaultLookOf, entityWithLook, seededLooksReady } from './take-bodies.ts';
 import { activityAt, chunkOf, DT, TICKS, TICK_US, type Body } from './takes.ts';
@@ -44,7 +46,29 @@ for (const point of [false, true]) test(`it sits from when the world says so unt
 test('a page opened while it sits there shows it so at once', () => {
   const p = page(as('souls:sit'), {});
   assert.equal(p.at(.05).activity, 'sit-ground', 'and never sitting down'); assert.equal(p.at(6).activity, 'sit-ground'); assert.equal(p.labels.at(-1), 'sitting');
-  assert.equal(page(as('souls:lie'), {}).at(.05).activity, 'lie-ground'); assert.equal(page(as('souls:kneel'), {}).at(3).activity, 'idle', 'kneeling has no drawing yet');
+  assert.equal(page(as('souls:lie'), {}).at(.05).activity, 'lie-ground'); assert.equal(page(as('souls:kneel'), {}).at(.05).activity, 'kneel-ground');
+});
+
+for (const point of [false, true]) test(`it kneels from when the world says so until it stands: ${point ? 'looking back' : 'live'}`, () => {
+  const looks = { body: 'b.7', name: 'souls:look_around', start: T0 + 3_000_000, ends: [T0 + 3_300_000, T0 + 4_200_000] };
+  const p = page(body, { 2: { nodes: [as('souls:kneel')] }, 6: { moves: [looks] }, 15: { nodes: [as('souls:stand')] } }, { point }), late = point ? 0 : .5, down = 1 + late, up = 7.5 + late;
+  for (const s of [.5, down, 3.5, 5, up - .05, up, up + 1, 3.5]) {
+    const e = p.at(s), knelt = s >= down && s < up;
+    assert.deepEqual([e.activity, e.state.baseActivity ?? null], s === 3.5 ? ['look-around', 'kneel-ground'] : knelt ? ['kneel-ground', 'kneel-ground'] : ['idle', null], `at ${s}`);
+  }
+  assert.ok(p.labels.includes('kneeling') && p.labels.at(-1) === 'standing');
+});
+
+test('every posture a body can be in on open ground has a drawing, and so has one that a definition draws itself', () => {
+  const words: string[] = JSON.parse(readFileSync(new URL('../../../../content/kinds/body/humanoid.json', import.meta.url), 'utf8')).state.posture.values;
+  // (who leans does it on a thing, and the world does not say yet on which side of it)
+  assert.deepEqual(words.filter((w) => !groundPosture(null, w)), ['stand', 'lean']);
+  const draw = (mode: string) => ({ phases: { start_up_us: 500_000, hold_us: 1_000_000 }, draw: { clip: 'Crouch_Idle_Loop', mode, body: 'stand' } });
+  learnOwn('mine:mat@12ab', { crouch: draw('loop'), duck: draw('once') });
+  const own = ownActivity('mine:mat@12ab/crouch')!; assert.ok(own);
+  assert.equal(groundPosture(null, 'mine:mat@12ab/crouch'), own); assert.equal(groundPosture(null, 'crouch', 'mine:mat@12ab'), own, 'or by its own name, of the body\'s own kind');
+  assert.deepEqual([groundPosture(null, 'crouch'), groundPosture(null, 'mine:mat@12ab/duck'), groundPosture(null, 'mine:mat@12ab/kneel'), groundPosture(null, 'constructor'), groundPosture(4, 'souls:kneel')], [null, null, null, null, null], 'nobody has drawn it, it is over in a moment, or a place holds the body');
+  const p = page(as('mine:mat@12ab/crouch'), { 6: { nodes: [as('souls:stand')] } }); assert.equal(p.at(1).activity, own); assert.equal(p.at(5).activity, 'idle');
 });
 
 test('a walk, a seat, a ride and a standing place win over it', () => {

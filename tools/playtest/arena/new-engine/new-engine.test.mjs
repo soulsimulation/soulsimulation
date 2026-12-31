@@ -53,9 +53,11 @@ test('#10339: a copy of Eden with things added, under another name, has Eden\'s 
   const dir = mkdtempSync(join(tmpdir(), 'eden-copy-'));
   try {
     writeFileSync(join(dir, 'eden-two-cups.json'), JSON.stringify({ schema: 'genesis/1', name: 'Eden 2026', batches: [] }));
+    writeFileSync(join(dir, 'eden-now.json'), JSON.stringify({ schema: 'genesis/1', name: JSON.parse(readFileSync(join(REPO, 'worlds/templates/eden-2026.json'), 'utf8')).name, batches: [] }));
     writeFileSync(join(dir, 'camp.json'), JSON.stringify({ schema: 'genesis/1', name: 'A camp', batches: [] }));
     for (const [of, file] of [[mapFor, 'map.json'], [stockFor, 'stock.json']]) {
       assert.equal(of(join(dir, 'eden-two-cups.json'), '/r'), `/r/content/worlds/eden/${file}`);
+      assert.equal(of(join(dir, 'eden-now.json'), '/r'), `/r/content/worlds/eden/${file}`, 'by the name Eden has today');
       assert.equal(of(join(dir, 'camp.json'), '/r'), null);
       assert.equal(of(join(dir, 'none.json'), '/r'), null);
       assert.equal(of(null, '/r'), null);

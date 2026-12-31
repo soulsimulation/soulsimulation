@@ -18,6 +18,8 @@ export const PARTS = {
   rug: 'floors/rug', armchair: 'seating/armchair', office_chair: 'seating/office_chair', pew: 'seating/pew',
   dresser: 'storage/dresser', sack: 'storage/sack', toolbox: 'storage/toolbox', wardrobe: 'storage/wardrobe',
   flagpole: 'signage/flagpole', car_lift: 'vehicles/car_lift',
+  // balls that lie differently after each shot, and a cue that is gone while a player has it
+  pool_table: 'play/pool_table',
 };
 
 const NEAR = 0.06, GEOMETRY = ['size', 'r', 'r2', 'h', 'polygon', 'profile', 'path', 'yaw', 'pitch', 'roll', 'arc'], TURNS = ['yaw', 'pitch', 'roll'];

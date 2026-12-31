@@ -21,6 +21,11 @@ test('the common movements are content/moves, and every clip is one the characte
   assert.deepEqual([...RULES.common].sort(), names);
   const holds = names.filter(n => JSON.parse(readFileSync(new URL(`content/moves/${n}.json`, root), 'utf8')).phases.hold_us !== undefined);
   assert.deepEqual([...RULES.holds].sort(), holds);
+  // #11547: what a round may not have, and how long each lasts
+  const touches = names.filter(n => JSON.parse(readFileSync(new URL(`content/moves/${n}.json`, root), 'utf8')).contact !== undefined);
+  assert.deepEqual([...RULES.touches].sort(), touches);
+  const us = names.map(n => [n, Object.values(JSON.parse(readFileSync(new URL(`content/moves/${n}.json`, root), 'utf8')).phases).reduce((a, b) => a + b, 0)]);
+  assert.deepEqual(RULES.common_us, Object.fromEntries(us));
   const rig = rigClips();
   for (const c of RULES.clips) assert.ok(rig.has(c), c);
 });

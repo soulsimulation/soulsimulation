@@ -1085,3 +1085,115 @@ fn i11082_one_stepped_aside_gives_its_place_up_only_for_who_does_something_with_
         assert_eq!(keeps, !others, "with others: {others}");
     }
 }
+
+/// How somebody is asked to make way.
+type Asks<'a> = &'a dyn Fn(&mut Bodies);
+
+/// #12167: whoever makes way for another gets up for it, whichever rule asks them: a form's walk, a walk the ladder keeps, or
+/// others' work. So the world writes that they stand ([`Bodies::stepped`]), and nobody is slid along the ground as they sit
+/// or lie.
+#[test]
+fn i12167_whoever_makes_way_gets_up_for_it() {
+    let far = Vec3::new(at1().x - 10_000_000, 0, at1().z - 3_000_000);
+    let east = Vec3::new(gap().x + 1_000_000, 0, gap().z);
+    let form = |b: &mut Bodies| assert_eq!(b.make_way(w1()).len(), 1, "one makes way");
+    let work = |b: &mut Bodies| {
+        let ladder = &mut b.unstuck.ladder;
+        let by = (w1(), id(9_000));
+        let led = ladder.lead_aside(&mut b.runner, &b.town, by, (still(), east));
+        assert_eq!(led, Some((gap(), east)));
+    };
+    let asks: [(&str, Asks); 3] = [
+        ("a form's walk", &form),
+        ("work", &work),
+        ("a walk", &|_| {}),
+    ];
+    for (what, ask) in asks {
+        let (mut b, mut ended, mut entries) = stalled(far, None);
+        assert!(!b.stepped().contains(&still()), "{what}: it has not moved");
+        ask(&mut b);
+        let mut up = None;
+        for k in 0..400 {
+            tick(&mut b, &mut ended, &mut entries);
+            let went = place(&b, still()) != gap();
+            let stands = b.stepped().contains(&still());
+            assert!(
+                stands || !went || up.is_some(),
+                "{what}: moved in tick {k} and is not up"
+            );
+            if stands {
+                up = up.or(Some(k));
+            }
+        }
+        println!(
+            "#12167 for {what}: up in tick {up:?}, at {:?}",
+            place(&b, still())
+        );
+        assert!(up.is_some(), "{what}: it makes way");
+    }
+}
+
+/// #12167: whoever sleeps in the only gap of a wall is not woken by a passer-by and not moved. Whoever walks there is told
+/// that somebody sleeps in the way, and their walk ends.
+#[test]
+fn i12167_whoever_sleeps_in_the_way_is_left_asleep_and_the_walker_is_told() {
+    // A pen of 5 m, its gap 0.84 m wide in the east wall.
+    let walls = [
+        [-2_500, 0, 50, 2_550],
+        [0, -2_500, 2_550, 50],
+        [0, 2_500, 2_550, 50],
+        [2_500, -1_485, 50, 1_065],
+        [2_500, 1_485, 50, 1_065],
+    ];
+    let of = |x: i64| Vec3::new(sofa_at().x + x * 1000, 0, sofa_at().z);
+    let who = [(w1(), of(5_000)), (w2(), of(2_500))];
+    let pen = super::blocked_by_whom::town_walled(sofa_at(), &walls);
+    let on = pen.1;
+    let mut b = super::blocked_by_whom::standing(pen, &who, &[]).expect("they stand");
+    let now = b.runner.now;
+    let mut placed = b.placed();
+    placed.get_mut(&w2()).expect("a body").1 = Some(sim::controller::Stance::Lie);
+    b.wind_resume(
+        &[] as &[Effect],
+        |_| None,
+        &placed,
+        now,
+        now,
+        &BTreeMap::new(),
+    );
+    assert!(b.asleep(w2()));
+    let world = world_of(zone_place(), built());
+    let (mut ended, mut entries, mut told) = (Vec::new(), Vec::new(), BTreeSet::new());
+    let ask = Ask::Walk {
+        node: on,
+        point: Some(of(0)),
+        gait: None,
+    };
+    let asked = Asked {
+        body: w1(),
+        actor: Actor::Soul(w1()),
+        ask,
+        fallbacks: Vec::new(),
+    };
+    let started = b.start(vec![(id(6188), asked)]);
+    assert!(started.iter().all(|(_, r)| r.is_ok()), "{started:?}");
+    for k in 0..800 {
+        tick(&mut b, &mut ended, &mut entries);
+        if k % 20 == 0 && ended.is_empty() {
+            told.extend(b.way_closed(world.tree(), w1()));
+            assert_eq!(b.make_way(w1()), [], "nobody is asked");
+        }
+        assert_eq!(place(&b, w2()), of(2_500), "it lies where it lay");
+        assert!(!b.stepped().contains(&w2()), "it is not up");
+    }
+    println!("#12167 asleep: the walk ended {ended:?}, told {told:?}");
+    assert!(b.asleep(w2()), "it sleeps on");
+    assert!(
+        ended.iter().any(|(i, r)| *i == id(6188) && r.is_err()),
+        "the walk ends by name: {ended:?}"
+    );
+    assert!(
+        told.iter().any(|t| t.contains("asleep in the way")),
+        "the walker is told: {told:?}"
+    );
+}

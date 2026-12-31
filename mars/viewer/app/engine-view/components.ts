@@ -306,21 +306,6 @@ export class ComponentViews {
     return v.obj.getWorldPosition(new THREE.Vector3()).toArray();
   }
 
-  /**
-   * Nearest point of an entity's catalog box (at its interpolated render pose) to a world point.
-   * Used to put hands on the part a person grips. False when the entity is not drawn.
-   */
-  nearestPoint(id: string, world: THREE.Vector3, out: THREE.Vector3) {
-    const v = this.views.get(id);
-    if (!v) return false;
-    const [sx, sy, sz] = def(v.key).size;
-    v.obj.updateMatrixWorld();
-    const l = v.obj.worldToLocal(out.copy(world));
-    l.set(Math.min(sx / 2, Math.max(-sx / 2, l.x)), Math.min(sy, Math.max(0, l.y)), Math.min(sz / 2, Math.max(-sz / 2, l.z)));
-    v.obj.localToWorld(l);
-    return true;
-  }
-
   /** World-space corners of an entity's rendered bounding box (tests: compare with engine entityCorners). */
   bounds(id: string) {
     const v = this.views.get(id);

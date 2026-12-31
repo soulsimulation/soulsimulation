@@ -4,7 +4,7 @@
 use super::*;
 
 /// The offer a give made, by the `souls:offer` event its receipt names (field 1, the offer; field 6, the thing).
-fn offered(run: &Run, entries: &[u64], thing: Id) -> Id {
+pub(super) fn offered(run: &Run, entries: &[u64], thing: Id) -> Id {
     let log = run.store.0.lock().unwrap().bytes.clone();
     for rec in recover(&log).unwrap().records {
         if sim::recorder::is_input(&rec) {

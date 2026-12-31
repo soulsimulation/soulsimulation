@@ -10,6 +10,7 @@
 //                               role:fill rises with level (0..1); station: role:needle slides, role:knob turns
 import * as THREE from 'three';
 import type { MeshCtx } from './registry.ts';
+import { slowest } from './slow-parts.ts';
 import { DRAWER_TRAVEL } from '@souls/world-compiler';
 import { foldCanopy } from '../opening-motion.ts';
 import { variantOf } from './material-variants.ts';
@@ -18,6 +19,8 @@ import { keepNightWindows } from './building-windows.ts';
 import { fitOutline, type OnOutline } from './on-outline.ts';
 import { declaredState, isTimed, looks as tableLooks, TIME_OF_DAY, type LookRow, type Placement } from '../../../../packages/form-rules/src/looks.ts';
 import { glowOut } from './light-on.ts';
+import { throwRole } from './thrown.ts';
+import { HOUSE_PARTS } from './building-buffers.ts';
 
 const num = (v: unknown, d: number) => (typeof v === 'number' && Number.isFinite(v) ? v : d);
 const declared = (ctx: MeshCtx, k: string) => Object.hasOwn(ctx.def.params ?? {}, k);
@@ -77,8 +80,8 @@ export const looksNow = (): number | bigint | null => looksClock();
 /** Things with a part that changes by itself (a clock's hand, a lamp that comes and goes). They are placed before each picture, for the moment it is made
  *  from: placed while they are drawn, the first picture of a still or of a jump back would show where the hand was before. */
 const looksDay = (): number | undefined => { const h = dayHour(); return h === null ? undefined : Math.floor(h * 3600 + 1e-3) % 86_400; };
-/** What a row only notes and other code draws from there (plumes, plants, the sounds): it is no change of the part itself. */
-const OTHERS: ReadonlySet<string> = new Set(['sound', 'steam', 'grow', 'wilt']), GLOW_STEP = 1000 / 32;
+/** What a row only notes and other code draws from there (plumes, plants, the sounds, what is thrown): it is no change of the part itself. */
+const OTHERS: ReadonlySet<string> = new Set(['sound', 'steam', 'grow', 'wilt', 'throw']), GLOW_STEP = 1000 / 32;
 /** What the layer keeps of a thing it refused rest because a part of it changes, by the thing's object: how such a thing lets itself rest
  *  again. Not in `userData`: a copy of the object would take it along, and the record holds the object. A thing taken away is let go of. */
 export const keptAwake = new WeakMap<THREE.Object3D, { thaw?: boolean; noFreeze?: boolean }>();
@@ -103,14 +106,21 @@ export function placeGoing(): void {
 }
 function tableRoles(root: THREE.Object3D, look: Look, ctx: MeshCtx) {
   const table = tableOf(ctx); if (!table.length) return;
+  throwRole(root, table, ctx);
   const state = declaredState(look.state, (ctx.args?.looks_units ?? {}) as Record<string, string>);
   const fields = (ctx.def.state ?? {}) as Record<string, { min?: number; max?: number }>;
-  const span_ms = Math.max(0, ...table.map((r) => r.over_us ?? 0)) / 1000, key = JSON.stringify(state);
+  const slow = slowest(table), span_ms = slow / 1000, key = JSON.stringify(state);
+  // #11563: in a picture of another moment, how far its slow parts were is said by the world's time of the change and the moment shown, whichever way that
+  // goes; the page's own clock and what the live thing drew last have no say in it
+  const then = slow ? ctx.then : undefined, before = then && declaredState(lookOf({ ...ctx, entity: { ...ctx.entity, state: then.prev as typeof ctx.entity.state } })?.state ?? {}, (ctx.args?.looks_units ?? {}) as Record<string, string>); let gone_us = slow;
   /** While a part is on its way from the state before (`over_us`, below): that state, and how long it has been going. */
-  const onItsWay = (ahead_us: number) => { const l = lastDrawn.get(ctx.entity.id), ms = l?.prev && l.since !== undefined && l.key === key ? performance.now() - l.since : span_ms; return ms < span_ms ? { prev: l!.prev, t_us: Math.round(ms * 1000) + ahead_us } : {}; };
+  const onItsWay = (ahead_us: number) => {
+    if (ctx.preview) return before && gone_us + ahead_us < slow ? { prev: before, t_us: gone_us + ahead_us } : {};
+    const l = lastDrawn.get(ctx.entity.id), ms = l?.prev && l.since !== undefined && l.key === key ? performance.now() - l.since : span_ms; return ms < span_ms ? { prev: l!.prev, t_us: Math.round(ms * 1000) + ahead_us } : {};
+  };
   const placeAt = (now: number | bigint | null, day: number | undefined, ahead_us = 0) => tableLooks({ table, state, fields, ...onItsWay(ahead_us),
     now_us: now === null ? undefined : typeof now === 'bigint' ? now + BigInt(ahead_us) : now + ahead_us, day_s: day === undefined ? undefined : Math.floor(day + ahead_us / 1e6) % 86_400 });
-  const place = () => tableLooks({ table, state, now_us: looksClock() ?? undefined, day_s: looksDay(), fields });
+  const place = () => (ctx.preview ? placeAt(looksClock(), looksDay()) : tableLooks({ table, state, now_us: looksClock() ?? undefined, day_s: looksDay(), fields }));
   let inSteps = (all: Record<string, Placement>) => all;
   // a timed field: placed again each frame the picture is drawn, from the one record, when its placement has changed; the
   // hook rides on a mesh no row moves or hides (a hidden mesh is not drawn, so it would never show again)
@@ -152,7 +162,13 @@ function tableRoles(root: THREE.Object3D, look: Look, ctx: MeshCtx) {
       mesh.onBeforeRender = function (...a) { before.apply(this, a); if (self) going.add(self); step(); };
     }
   }
-  if (ctx.preview) { placeParts(root, place()); return; } // a picture of another moment under a live thing's id: nothing eases from it, nor to it
+  if (ctx.preview) { // a picture of another moment under a live thing's id: nothing eases from it, nor to it
+    if (then) {
+      const moved = new Set(table.filter((r) => r.over_us).map((r) => r.part)); root.traverse((o) => { if (moved.has(o.userData.role as string)) o.userData.animates = true; });
+      then.place.push((us) => { const gone = Math.max(0, Math.min(slow, Math.round(us - then.since))); if (gone !== gone_us) { gone_us = gone; placeParts(root, inSteps(place())); } });
+    }
+    placeParts(root, inSteps(place())); return;
+  }
   // #8444: a row with `over_us` takes that long to go from the state before to this one, counted from when the page has
   // the world's change (the state the picture of this thing drew last); a new picture comes with each change of state
   const was = lastDrawn.get(ctx.entity.id);
@@ -219,10 +235,11 @@ function beatRoles(root: THREE.Object3D, ctx: MeshCtx) {
   const roleOf = (o: THREE.Object3D | null): THREE.Object3D | null => { for (let x = o; x; x = x === root ? null : x.parent) if (x.userData.role === 'wheel' || x.userData.role === 'light') return x; return null; };
   // each moving mesh keeps its own part in time as it is drawn (a mesh out of view needs nothing)
   const hook = (mesh: THREE.Mesh, step: () => void) => { const before = mesh.onBeforeRender; mesh.onBeforeRender = function (...a) { before.apply(this, a); step(); }; step(); };
+  const rests = new Map<THREE.Object3D, number>(); // a part's own, read before its first mesh turns it (#12100: it may have two)
   root.traverse((o) => {
     const mesh = o as THREE.Mesh, part = mesh.isMesh ? roleOf(mesh) : null; if (!part) return;
     // animates: a turning part's thing never freezes its matrices (WorldEntityLayer.freeze), or the turn would never show
-    if (part.userData.role === 'wheel') { const rest = part.rotation.y; part.userData.animates = true; hook(mesh, () => { part.rotation.y = rest + beatAt(beatSeconds()).turn; }); }
+    if (part.userData.role === 'wheel') { const rest = rests.get(part) ?? part.rotation.y; rests.set(part, rest); part.userData.animates = true; hook(mesh, () => { part.rotation.y = rest + beatAt(beatSeconds()).turn; }); }
     else if (!Array.isArray(mesh.material)) {
       // a level is a shared variant of the light's own material (material-variants.ts), BEAT_LEVELS of them at most
       const base = mesh.material as THREE.MeshStandardMaterial;
@@ -251,6 +268,8 @@ function paintSubtree(root: THREE.Object3D, look: Look, ctx: MeshCtx) {
   if (look.recolour?.all) mul.multiply(new THREE.Color(look.recolour.all));
   // a part named by a palette key was coloured exactly by the layer's tint (paletteTint): never multiplied again here
   const palette = new Set(Object.keys(ctx.def.palette ?? {}).map((k) => k.toLowerCase()));
+  // nor one of a house its builder has coloured (building-buffers.ts, #12090)
+  if (ctx.def.make?.kind === 'gen' && ctx.def.make.gen === 'building/1') for (const part of HOUSE_PARTS) palette.add(part);
   const parts = Object.fromEntries(Object.entries(look.recolour?.parts ?? {}).filter(([k]) => !palette.has(k))), partNames = Object.keys(parts);
   // a named part's colour: the nearest object at or above the mesh, inside the picture, whose role or name is the part
   const partOf = (o: THREE.Object3D | null): string | null => {
@@ -261,17 +280,19 @@ function paintSubtree(root: THREE.Object3D, look: Look, ctx: MeshCtx) {
     }
     return null;
   };
-  if (look.condition === 'worn') mul.multiply(new THREE.Color(0.86, 0.83, 0.78));
-  if (look.condition === 'damaged') mul.multiply(new THREE.Color(0.64, 0.6, 0.56));
-  if (look.condition === 'construction') mul.multiply(new THREE.Color(0.93, 0.9, 0.86));
+  // `rest`: without its creator's colours, for a house whose builder laid them round the parts named (building-buffers.ts `over`, #12090)
+  const rest = new THREE.Color(look.tint ?? '#ffffff'), both = (red: number, g: number, b: number) => { for (const c of [mul, rest]) c.multiply(new THREE.Color(red, g, b)); };
+  if (look.condition === 'worn') both(0.86, 0.83, 0.78);
+  if (look.condition === 'damaged') both(0.64, 0.6, 0.56);
+  if (look.condition === 'construction') both(0.93, 0.9, 0.86);
   const dh = look.vary ? (r - 0.5) * 0.08 * look.vary : 0, dl = look.vary ? (hashSeed(String(seed) + 'l') - 0.5) * 0.24 * look.vary : 0;
   const glowOff = glowOut(look.state) && !ctx.def.components.light;
   const key = `${mul.getHexString()}|${dh.toFixed(3)}|${dl.toFixed(3)}|${look.condition}|${glowOff}`;
   if (key === `ffffff|0.000|0.000|new|false` && !partNames.length) return;
   root.traverse((o) => {
     const mesh = o as THREE.Mesh; if (!mesh.isMesh || mesh.name === 'asset frame hook' || mesh.userData.shadowProxy) return;   // (a shadow proxy draws no colour)
-    const part = partNames.length ? partOf(mesh) : null, own = part ? mul.clone().multiply(new THREE.Color(part)) : mul;
-    const meshKey = part ? `${key}|${own.getHexString()}` : key;
+    const mixed = mesh.userData.partsMixed === true, part = partNames.length && !mixed ? partOf(mesh) : null, own = mixed ? rest : part ? mul.clone().multiply(new THREE.Color(part)) : mul;
+    const meshKey = mixed ? key.replace(/^[^|]*/, rest.getHexString()) : part ? `${key}|${own.getHexString()}` : key;
     if (mesh.userData.vocabPainted === meshKey || meshKey === `ffffff|0.000|0.000|new|false`) return;
     const edit = (m: THREE.MeshStandardMaterial) => {
       if (m.color) { m.color.multiply(own); if (dh || dl) m.color.offsetHSL(dh, 0, dl); }

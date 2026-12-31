@@ -69,6 +69,7 @@ mod asked_way;
 mod carrier_way;
 mod carry_room;
 mod contact;
+mod crossed;
 /// Things driven over the ground (#4932).
 pub mod driven;
 mod fit_return;
@@ -684,6 +685,7 @@ impl sim::controller::Joint for CarryJoint<'_> {
         let e = &mut *self.e;
         // #4932: a thing on its way brakes or goes on by where the bodies stand now, before they step.
         e.drive_on(self.live, c, at);
+        e.steps_back(c, controls, at);
         // A catch-up can include several movement samples before the
         // engine tick. Do not revive contacts if either body walks back.
         e.offset_contacts.retain(|_, pair| pair.still_here(c));
@@ -4274,7 +4276,7 @@ fn stands_on(tree: &Tree, c: &Controller, ground: Id, body: Id) -> R<Vec3> {
 fn step_of(library: &[Move], kind: &ActivityKind) -> Option<i64> {
     let roles = kind.roles.iter().filter(|_| !kind.beat);
     roles
-        .flat_map(|r| r.moves().map(|m| (m, r.listed())))
+        .flat_map(|r| r.moves().map(|m| (m, r.at_own_place())))
         .filter_map(|(mv, listed)| {
             (library.iter()).find(|m| m.name == *mv && sim::moves::at_other(m, listed))
         })
@@ -4711,9 +4713,13 @@ impl Engine {
             });
             let Some(rest) = rest else { continue };
             let mut sets = Vec::new();
+            // #12015: one that a start left without boxes, since they would shut something in, stays so where it stands
+            // while the world runs. Taken away from there it gets them, and is marked no more.
+            let held_back = !start && sim::borders::held_back(fields);
             // #7101: as a placement reads it: a thing walked by its own stair (its entry's, or the one its facts
             // seeded), shaped, or holding parts rests with no box from its entry.
             if !has_solids
+                && (!held_back || self.in_hands(tree, *h))
                 && let Some(solids) = rest
                     .solids
                     .as_ref()
@@ -4726,6 +4732,9 @@ impl Engine {
                 && !crate::buildsafe::walked_by_own_stair(tree, *h, &rest.entry)
             {
                 sets.push((F_SOLIDS, solids.clone()));
+                if held_back {
+                    sets.push((sim::decks::F_LAID, Value::Uint(0)));
+                }
             }
             if !has_slots
                 && let Some(rows) = &rest.slots
@@ -4793,6 +4802,17 @@ impl Engine {
             effects.extend(self.seated_apart(tree, &given, now)?);
         }
         Ok(effects)
+    }
+
+    /// Whether a body holds the node `h`, itself or in what it holds.
+    fn in_hands(&self, tree: &Tree, h: Handle) -> bool {
+        let up = |h: &Handle| tree.node(*h)?.parent().and_then(|p| tree.handle(p));
+        std::iter::successors(up(&h), up).any(|h| {
+            let kind = tree
+                .node(h)
+                .and_then(|n| self.rules.kinds.get(n.kind().as_str()));
+            kind.is_some_and(|k| k.owner == "family")
+        })
     }
 
     /// #7748: what a slot of several holds at its one point (seeded so, or held before the slot named its places)
@@ -5113,6 +5133,11 @@ impl Engine {
             unmarked: None,
             told: None,
         }
+    }
+
+    /// The thing that `body` is handed when it says yes to `offer` at `now`, if it may.
+    pub(crate) fn gives_to(&self, offer: Id, body: Id, now: Micros) -> Option<Id> {
+        self.activities.gives_to(offer, body, now)
     }
 
     /// Whether act `id` waits for its way (a lift, [`WayAsk`]): it is answered when the way comes back.
@@ -5820,6 +5845,11 @@ impl Engine {
         (a, near): (&Act, bool),
         now: Micros,
     ) -> R<()> {
+        // #12146: the same offered back is a yes to the offer that is open already, held to all that a yes is.
+        if let Some(back) = self.offered_back(a, now) {
+            let r = self.act_on(live, c, slots, town, (&back.yes, near), now);
+            return r.map_err(|r| back.refused(r));
+        }
         // A way this act asked for, come back (a lift run again, [`Engine::way_back`]): taken here, so however the act
         // ends (refused before its way is read, say `carry-lifted`) nothing of it is kept.
         let found = self.found.remove(&a.id);
@@ -6136,6 +6166,12 @@ impl Engine {
             }
             Verb::Accept => {
                 let offer = target("accept-needs-an-offer")?;
+                // #12146: said by one who is in it with the asker already, or in what the asker joined instead.
+                if let Some(on) = e.together_already(offer, a.body) {
+                    e.say_already(&mut tree, ask, on, offer)?;
+                    self.collect(Some((a.id, a.soul)));
+                    return Ok(());
+                }
                 // 0.135 C5: nobody joins a crew's carry while its load is lifted; a replacement joins at a set-down.
                 if carrying(
                     &self.carries,
@@ -6211,7 +6247,7 @@ impl Engine {
                         }
                     }
                     let all = kind.roles.iter();
-                    for (mv, listed) in all.flat_map(|r| r.moves().map(|m| (m, r.listed()))) {
+                    for (mv, listed) in all.flat_map(|r| r.moves().map(|m| (m, r.at_own_place()))) {
                         let of = |m: &&Move| m.name == *mv && sim::moves::at_other(m, listed);
                         let Some(m) = self.library.iter().find(of) else {
                             continue;
@@ -6258,7 +6294,8 @@ impl Engine {
                         }
                     }
                 }
-                e.accept(
+                let over = crossed::over_with(e, &self.library, offer, a.body);
+                e.accept_instead(
                     &mut tree,
                     &mut self.mint,
                     c,
@@ -6266,6 +6303,7 @@ impl Engine {
                     ask,
                     a.body,
                     offer,
+                    &over,
                 )?;
             }
             Verb::Decline => {
@@ -10622,6 +10660,7 @@ impl Engine {
         let mut tree = None;
         self.count_in_the_air(live, &mut tree, now);
         self.let_down(live, c, now);
+        self.activities.walk_up_again(now);
         self.start_member_moves(live, c, now, &mut tree);
         while let Some(t) = self.due.fire(now) {
             let tr = tree.get_or_insert_with(|| live.frozen());
@@ -10644,8 +10683,10 @@ impl Engine {
                 let _ = self.activities.lapse(tr, c, &mut self.due, &t);
             }
         }
-        // #11349: a dance goes on by itself after a restart, from the next beat.
-        if self.activities.resumed() {
+        // #11349: a dance goes on by itself after a restart, from the next beat. #11547: after a rest in a round, its next
+        // movement starts, though nothing else happens now.
+        let (resumed, due) = (self.activities.resumed(), self.activities.start_due(now));
+        if resumed || due {
             let tr = tree.get_or_insert_with(|| live.frozen());
             self.activities.next = tr.next();
         }
@@ -13092,6 +13133,18 @@ impl Engine {
                 )
             }
             _ => {
+                // #12181: what one alone may carry too is carried one way at a time.
+                if let Some(one) = sim::slots::hands::holder_of(c, tree, board) {
+                    let (it, one) = (show(board), show(one));
+                    return Err(refusal(
+                        "carry-held-by-one",
+                        format!(
+                            "{one} has {it} in hand alone; next: {one} sets it down first (set-down {it} here), then \
+                             both lift it"
+                        ),
+                    )
+                    .into());
+                }
                 return Err(refusal(
                     "carry-grip-out-of-reach",
                     format!("{} is not on the floor its carriers stand on", show(board)),
@@ -15379,8 +15432,8 @@ impl Engine {
     }
 
     /// #8920: whether `id` is an activity or an offer the engine knows though it has no node in the world: an open
-    /// offer without a node of its own, or one ended with its withdrawn kind. A join, a start or an accept of one is
-    /// answered by the engine's own rules (`kind-withdrawn`), never as a thing that is not there.
+    /// offer without a node of its own, or one ended with its withdrawn kind or for another (#12146). A join, a start or
+    /// an accept of one is answered by the engine's own rules (`kind-withdrawn`), never as a thing that is not there.
     pub fn knows_activity(&self, id: Id) -> bool {
         self.activities.knows(id)
     }
@@ -16580,6 +16633,11 @@ impl Engine {
         done
     }
 
+    /// `body`'s own agent has begun something that is no word ([`Activities::begins_itself`], #12188).
+    pub fn begins_itself(&mut self, body: Id) {
+        self.activities.begins_itself(body);
+    }
+
     /// A move `body` started for `intent` (a walk, a sit) at `now` (0.134 T2): if `body` holds hands, or dances on the
     /// beat (T3), it leaves that activity as `activity:leave` does, and both hands come free. Its entries wait in [`Engine::out`].
     /// The walk of a hold's leader (0.135 R1: the first of the two to walk) leads instead: the other walks beside it.
@@ -17488,6 +17546,11 @@ impl Engine {
     /// Whoever is `acting` is not turned to the other (#11243).
     pub fn gives_written(&mut self, acting: impl Fn(Id) -> bool) {
         self.activities.gives_written(acting);
+    }
+
+    /// The first of `both` said a line to the second by name: who is free for it turns to who speaks (#12088).
+    pub fn spoken_to(&mut self, live: &Tree, c: &Controller, both: (Id, Id)) {
+        (self.activities).spoken_to(live, c, both, sim::speech::LEAVE);
     }
 
     /// The give accepted by `intent` was refused where it is written (#8867): its offer stands as it was.

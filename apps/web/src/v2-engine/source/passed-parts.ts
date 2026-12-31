@@ -7,6 +7,7 @@ import type { Happened } from './sound-record.ts';
 import type { MoveRec, PartRec, RunEndRec, SaidRec } from './source.ts';
 
 export type Passed = Pick<PartRec, 'said' | 'happened' | 'moves' | 'runEnds'>;
+const MADE = 300;
 /** Sentences kept, the newest: as many as the page lists (bridge.ts `view.speech`). */
 const SAID = 300;
 
@@ -14,6 +15,8 @@ export class PassedParts {
   private words = new Map<string, Happened>();
   private moves = new Map<string, MoveRec>();
   private ends: RunEndRec[] = [];
+  /** What creators placed in them, by node, the newest `MADE`. */
+  private made = new Map<string, Happened>();
   private said: SaidRec[] = [];
   /** #10996: the last part whose lines the page was given, and the last whose lines are here: a part's picture may be shown before
    *  its words have come, and a copy taken anew plays the parts again from the first. So each line goes on once, and none is lost. */
@@ -23,7 +26,10 @@ export class PassedParts {
   /** `p`: what a part tells. A body's newest wind-down word stands, and its newest move of each name (its record again, at
    *  its contact or its end, in place of the one before): one it is still in, the climb whose holds it is on. */
   add(p: Omit<Passed, 'said'>): void {
-    for (const h of p.happened ?? []) if (h.name !== undefined && WOUND.has(h.name)) this.words.set(h.node, h);
+    for (const h of p.happened ?? []) {
+      if (h.name !== undefined && WOUND.has(h.name)) this.words.set(h.node, h);
+      if (h.made !== undefined) { this.made.set(h.made, h); if (this.made.size > MADE) this.made.delete(this.made.keys().next().value!); }
+    }
     for (const m of p.moves ?? []) { const k = `${m.body}|${m.name}`; if (!(this.moves.get(k)!?.start > m.start)) this.moves.set(k, m); }
     this.ends.push(...(p.runEnds ?? []));
   }
@@ -38,7 +44,7 @@ export class PassedParts {
 
   /** What is kept, and no more of it from here on. `n`: the part that is posted with it, with its own lines. */
   take(n = this.here): Passed {
-    const happened = [...this.words.values()].sort((a, b) => a.at - b.at), moves = [...this.moves.values()].sort((a, b) => a.start - b.start);
+    const happened = [...this.words.values(), ...this.made.values()].sort((a, b) => a.at - b.at), moves = [...this.moves.values()].sort((a, b) => a.start - b.start);
     const runEnds = this.ends.filter((e) => moves.some((m) => m.body === e.body && m.start <= e.at && (e.run === undefined || m.run === e.run)));
     const said = this.said;
     this.given = Math.max(this.given, n);
@@ -47,7 +53,7 @@ export class PassedParts {
   }
 
   /** The parts passed over are played again from the first. */
-  drop(): void { this.words.clear(); this.moves.clear(); this.ends = []; this.said = []; this.here = this.given; }
+  drop(): void { this.words.clear(); this.made.clear(); this.moves.clear(); this.ends = []; this.said = []; this.here = this.given; }
   /** The next generation's parts are counted from 0; what was said in the last one's and not given yet is given with them. */
   next(): void { const said = this.said; this.drop(); this.said = said; this.given = this.here = -1; }
 }
