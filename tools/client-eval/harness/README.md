@@ -29,10 +29,9 @@ harness would run it), and `turns`, where the harness pushes `{ at, lines, close
 [`script.mjs`](script.mjs) is the reference: recipe B done by a script, no model. Its numbers are the client's floor.
 A real harness (Claude Code run headless, Codex, OpenClaw) is wrapped the same way by K26 and K27.
 
-- [`recipes.mjs`](recipes.mjs) (K27): recipes C (`KIT_RECIPE=C`, a blocking `next --within`) and D (`KIT_RECIPE=D`,
-  `next --now` on a schedule) done by a script; `KIT_EVERY=20s` is the limit or the interval.
-- [`hermes.mjs`](hermes.mjs) (K27): Hermes Agent's own wake path, recipe B, through
-  [`hermes-bridge.py`](hermes-bridge.py) run by an installed Hermes's Python (`HERMES_PYTHON`); a script is the model.
+Two more are soul's (`tools/client-eval/harness/` there; `--harness` takes the path): `recipes.mjs`, recipes C and D done
+by a script, and `hermes.mjs`, Hermes Agent's own wake path. Here:
+
 - [`claude-code.mjs`](claude-code.mjs) (#7213): one Claude Code chat (headless, resumed each turn) as the body of
   recipe B, over hours: an owner's message every 30 minutes, a wake rule each hour, and per turn the tokens in, tokens
   read from cache, cost, seconds to the first command and acts in one call, folded by hour; it stops at `--max-usd`.
