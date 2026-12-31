@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import * as THREE from 'three';
-import type { NodeRec, PartRec, SnapshotRec } from '../v2-engine/source/source.ts';
+import type { NodeRec, SnapshotRec } from '../v2-engine/source/source.ts';
 import { entityOf } from '../v2-engine/bridge.ts';
 import { loadIndoors } from './interior-load.ts';
 

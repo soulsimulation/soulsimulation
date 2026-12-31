@@ -6,7 +6,7 @@
 // BODY_GLBS=a.glb,… also checks those humanoid-rig bodies: the monster preset is the other body that can eat (a local
 // world serves it at /v1/edge/body/assets/<asset>.glb); the centaur and Pip are refused eat by their action profiles,
 // and the ghost, the Martians and the creatures have no arms.
-import assert from 'node:assert/strict';import {readFileSync} from 'node:fs';import {createRequire} from 'node:module';
+import {readFileSync} from 'node:fs';import {createRequire} from 'node:module';
 import*as THREE from 'three';
 const M=new URL('../../../',import.meta.url).pathname;
 {const {registerHooks}=await import('node:module');const esbuild=createRequire(new URL('../package.json',import.meta.url))('esbuild');

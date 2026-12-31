@@ -2,7 +2,7 @@
 // terrain.ground, furniture.game, object.toy, object.media, layer.marker, layer.litter. Batched: presets of the existing
 // generators (building/1, lawn/1, plaza/1, shore/1, garden-bed/1, scatter/2) where one fits, kit/2 for the rest.
 // Origin on the floor at the footprint centre, front +z, metres, Eden palettes; budgets per category (vocab.triBudget).
-import { box, cap, cbox, cone, cyl, extrude, lathe, limb, ring, sph, tor, seat, stand, surface, shelf, socket, hang, withRole as dslWithRole } from './dsl.mjs';
+import { box, cap, cbox, cone, cyl, extrude, lathe, limb, sph, tor, seat, stand, surface, shelf, socket, hang, withRole as dslWithRole } from './dsl.mjs';
 import { presetDef, vocabDef } from './vocab-dsl.mjs';
 
 const C = { stone: '#b9b3a6', concrete: '#a9a49a', oak: '#9a6b43', walnut: '#5e3d27', pine: '#c79a63', iron: '#3b3d40', steel: '#8a8f94', brass: '#b8913f', cream: '#f2ead8',

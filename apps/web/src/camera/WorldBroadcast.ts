@@ -9,7 +9,7 @@ import type { CameraPose } from '../../../../packages/camera/src/shots.ts';
 import type { RideSide } from './scene-hold.ts';
 import type { SceneStay } from './scene-stay.ts';
 import { scenesPiece } from './scenes-load.ts';
-import { WorldDirector, BREATH_EVERY, MIN_CUT, MAX_HOLD, activityScore, candidates, placeOf, landmarkPose, type DirectorBody, type DirectorChoice, type Landmark } from './WorldDirector.ts';
+import { WorldDirector, MIN_CUT, MAX_HOLD, activityScore, candidates, placeOf, landmarkPose, type DirectorBody, type DirectorChoice, type Landmark } from './WorldDirector.ts';
 import { WORLD_PLACE_VIEWS, REGION_PLACE_VIEWS } from '../places/WorldPlaces.ts';
 import { WorldTour, openingMove, type TourView } from './WorldTour.ts';
 import { popupMs, speakingNow, speaksNow } from '../speech/dialogue-speaking.ts';

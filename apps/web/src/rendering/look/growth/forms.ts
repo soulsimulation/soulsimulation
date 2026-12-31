@@ -3,7 +3,7 @@
 // matters, so that a plant keeps its shape from level to level.
 import * as THREE from 'three';
 import { Curve } from './curve.ts';
-import { blend, clamp, mix, rgb, SKIN, smooth, tint, toward, type Dice, type Growth, type Point, type Rgb, type Skin } from './sheet.ts';
+import { blend, clamp, mix, rgb, SKIN, smooth, tint, toward, type Dice, type Growth, type Rgb, type Skin } from './sheet.ts';
 
 const { PI, sin, cos, abs, max, min, exp, pow, hypot, round } = Math, TURN = PI * 2;
 /** The angle between one leaf and the next in most plants. */

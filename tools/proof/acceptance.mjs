@@ -40,7 +40,6 @@
 import { isMain } from '../lib/is-main.mjs';
 import { execFileSync } from 'node:child_process';
 import { readFileSync, writeFileSync, appendFileSync } from 'node:fs';
-import { resolve } from 'node:path';
 import { POLICY_PATH, loadPolicy as loadTierPolicy, tierFor } from './tier.mjs';
 import { APPROVED_LABEL, labelAddedBy, maintainerSignOff, needsSignOff } from './gate.mjs';
 import { assertPublishable, publicationFindings } from './publication.mjs';

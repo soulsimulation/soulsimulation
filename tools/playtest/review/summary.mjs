@@ -4,7 +4,7 @@
 // node tools/playtest/review/summary.mjs [--runs-root dir] [--out file.html] [--assets dir] [--max-shots 12] [--night-log file]
 import { isMain } from '../../lib/is-main.mjs';
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
-import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { toJpeg } from '../lib/platform.mjs';
 import { DEFAULT_RUNS_ROOT, esc as esc0, chip, md2html, listRuns, loadBundle } from './booklet.mjs';
 import { computeMetrics } from './metrics.mjs';

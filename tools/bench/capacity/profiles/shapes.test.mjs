@@ -1,6 +1,6 @@
 // #2556: the load shapes. A1 pure and seeded; A2 the event shape is skewed, spiky and arrives over two minutes; A3 the
 // uniform shape is today's --act-sec pace; A4 every number in shapes.json has a source or says "estimate".
-import test, { mock } from 'node:test';
+import test from 'node:test';
 import assert from 'node:assert/strict';
 import { SHAPES, schedule, describe } from './shapes.mjs';
 

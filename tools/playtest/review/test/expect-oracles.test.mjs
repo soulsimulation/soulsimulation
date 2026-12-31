@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { angleDiff, bearing, compassWords, namesIn, validateExpect, EXPECT_KINDS } from '../expect-oracles.mjs';
+import { angleDiff, bearing, compassWords, namesIn, validateExpect } from '../expect-oracles.mjs';
 
 const T0 = Date.parse('2026-10-26T10:00:00Z');
 const at = (s) => new Date(T0 + s * 1000).toISOString();

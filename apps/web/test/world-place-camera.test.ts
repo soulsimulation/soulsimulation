@@ -5,7 +5,7 @@ import type {OrbitControls} from 'three/addons/controls/OrbitControls.js';
 import {WorldPlaceCamera} from '../src/camera/WorldPlaceCamera.ts';
 import {WorldRtsCamera} from '../src/camera/WorldRtsCamera.ts';
 import {WorldPlacePreviews} from '../src/places/WorldPlacePreviews.ts';
-import {WORLD_PLACE_VIEWS,worldPlaceView} from '../src/places/WorldPlaces.ts';
+import {worldPlaceView} from '../src/places/WorldPlaces.ts';
 import {WorldAuthoredBoundaries} from '../src/camera/WorldAuthoredBoundaries.ts';
 import {authoredBoundaryDeclarationV1} from '../../../packages/engine-contract/src/authored-boundaries-v1.ts';
 

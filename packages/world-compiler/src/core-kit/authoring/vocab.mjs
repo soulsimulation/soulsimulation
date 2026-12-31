@@ -1,8 +1,8 @@
 // VOCAB-MECH pilot: catalogue types inducted with the mechanism. Each has a category, synonyms,
 // convention params (stretch, paint, wear; variants where they make sense), interfaces (slots, actuators) and a look
 // that obeys the Eden budgets. Origin on the floor at the footprint centre, front +z.
-import { box, cbox, cone, cyl, lathe, limb, rbox, sph, stand, surface, seat, withRole } from './dsl.mjs';
-import { presetDef, setDef, vocabDef } from './vocab-dsl.mjs';
+import { box, cbox, cone, cyl, lathe, limb, sph, stand, surface, withRole } from './dsl.mjs';
+import { setDef, vocabDef } from './vocab-dsl.mjs';
 
 const C = { stone: '#b9b3a6', dstone: '#8f887b', soot: '#2b2623', oak: '#9a6b43', walnut: '#5e3d27', iron: '#3b3d40', brass: '#b8913f', cream: '#f2ead8', red: '#c23a2b', glass: '#bcd9e0', flame: '#ffb347', ember: '#ff7a2f', orange: '#f07c2a', white: '#f4f2ec', sage: '#3f6b5c' };
 

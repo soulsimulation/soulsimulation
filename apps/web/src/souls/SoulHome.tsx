@@ -5,7 +5,6 @@ import {authIdentity} from '../account/auth-projection.ts';
 import {InviteAccess} from '../account/InviteAccess.tsx';
 // The signed-in home: invite → create a Soul → steer it here or from your own
 // agent → watch its dashboard. One column of cards, in the order a newcomer needs them.
-import {isConnectionRefusal} from '../account/connection-response.ts';
 import { DeckPanel, HeardPanel, SentencesPanel } from '../hud/Grammar.tsx';
 import { Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { lazyPart } from '../start/optional-part.tsx';

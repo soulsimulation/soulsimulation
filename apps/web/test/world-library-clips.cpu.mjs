@@ -2,8 +2,7 @@
 // and the placed bodies sit on their seat, lie on the ground, swim at the water surface, with no NaN anywhere.
 // node apps/web/test/world-library-clips.cpu.mjs   (GLB_DIR=… to check another export)
 import assert from 'node:assert/strict';import {readFileSync} from 'node:fs';
-import*as THREE from 'three';import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
-const M=new URL('../../../',import.meta.url).pathname;
+import*as THREE from 'three';const M=new URL('../../../',import.meta.url).pathname;
 {const {registerHooks,createRequire}=await import('node:module');const esbuild=createRequire(new URL('../package.json',import.meta.url))('esbuild');
  registerHooks({resolve(spec,ctx,next){try{return next(spec,ctx);}catch(e){if(ctx.parentURL?.startsWith('file://'+M)&&spec.startsWith('.'))return next(spec+'.ts',ctx);throw e;}},load(url,ctx,next){if(url.startsWith('file://'+M)&&url.endsWith('.ts')){const src=readFileSync(new URL(url),'utf8');return {format:'module',source:esbuild.transformSync(src,{loader:'ts',format:'esm'}).code,shortCircuit:true};}return next(url,ctx);}});}
 // loadTemplates fetches /modular/environment/…: serve those from the GLB directory
