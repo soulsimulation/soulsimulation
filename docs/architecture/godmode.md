@@ -89,9 +89,12 @@ An edit that would bury a Soul, cut it off from the open ground, or change what 
 or uses is refused by name, before anything changes: `edit.would-bury`, `edit.would-cut-off`, `edit.in-use`.
 Setting what changes only how a thing looks or is named, never its shape, place or supports (its title, other names,
 description, uses or tint), is not an edit of a thing in use (#6905, #7607). A mountain or a hill that comes without
-walk boxes and states its own radius is judged by that radius, not by its kind's bounds (#11240). An edit is never
-repaired after the fact and never forced. The checker plans each edit off the clock thread on a frozen copy at the
-edit's planned version, with every moving body as the controller holds it that tick
+walk boxes and states its own radius is judged by that radius, not by its kind's bounds (#11240). A floor, a path, a
+painted patch or a mat that comes out at most a step (220 mm) higher or lower under a Soul who stands or walks freely
+there is no burying: they are raised or let down with it over half a second, as if they had walked onto it (#11410).
+Higher than that, with too little headroom, or under one who sits, lies, is being moved or holds something with others,
+it is refused as before. An edit is never repaired after the fact and never forced. The checker plans each edit off the
+clock thread on a frozen copy at the edit's planned version, with every moving body as the controller holds it that tick
 (`v2/crates/worldd/src/buildsafe.rs`, `sim::edit::safety`). A land edit under a standing Soul is refused
 `edit.terrain-under-soul`, and so is the undo of one.
 
@@ -103,6 +106,35 @@ under 5 cm tall, a pair that stood through each other before the edit, parts of 
 world's kinds declare, and a thing resting on another's top. A Soul's set-down is judged by the same rule. The overlap is
 judged when the edit is planned, off the clock: a thing another edit commits between that plan and this edit's commit
 is not judged against it again.
+
+What a thing stands in is not set aside where the thing stands on a floor and goes through a wall (#11587,
+`sim::edit::safety::overlap::walls`): a sofa half in the wall of its room is refused as any overlap is, with a free spot
+in that room. The wall is a box of what holds the thing, at any depth, that rises in front of a body on that floor. What
+belongs in a wall stays right: a lamp or a shelf on it stands on no floor, a door is in its slot, and a wall whose
+opening is cut in the same edit is not there. It is asked of a creator's edit and of an undo, not of a Soul's set-down.
+What stood through its building before the edit is nobody's fault, and that goes by pairs: a thing sunk more than 1 cm into
+the slab of its floor is not told of a wall either when it is moved.
+
+The free spot is a fact of the refusal too, with the operation it is for (not for a door, which belongs in an
+opening and not in front of the wall), and an edit that takes something away says in
+its receipt how many things went with it and which were a Soul's own ([intents](../../v2/docs/intents.md), rule 8).
+
+The world's own creator can say that an operation's thing is meant to stand through others (parameter 12, #11654,
+`sim::edit::safety::overlap::meant`): half a ship in a house, a rock through a wall. It then stands through whatever is
+there, with all it holds. The refusal without it says so, and names the operation. It is said of one edit and stored
+nowhere: moved into something else, the thing is asked about anew, and an undo puts it back as it stood. Nothing goes
+through a build or a part of one, and nothing else an edit is refused for changes: nobody is buried or shut in. A doorway
+or a stair that it shuts off is said and not refused, as for any edit, with the nearest spot that is clear of it.
+What stands on a floor of a building in a body's height has to be in that building, for its floors are cut by its own
+things alone: anything else there would be walked through, and would bury nobody. What is in a room or on a floor of it and
+goes past its outer wall has to be in the building itself, for the open ground is cut by nothing that a floor holds. Such a
+thing is refused with its place and turn in the building, which the client sends by itself; on the floors of two buildings
+at once it is refused, unless one is in the other, a stage in a house: then it is the inner one's. A floor that covers the
+ground (a terrace, a lawn) is no building's, and a part of something is never taken out of it for this. From a Soul, a
+helper or an operator the parameter is refused `edit.not-through`.
+Two limits: whether a thing goes past the wall is asked of the corners of its boxes, so one long box over a yard between
+two wings, with every corner in the house, is not seen; and a cellar that reaches out under the open ground counts as the
+house there. In both, people outside walk through the part that is over the ground.
 
 The world's own creator can say of an edit which things of the same file already stand here (parameter 10 of the edit
 intent, [intents](../../v2/docs/intents.md)). A pair of the file's things that stood through each other there may stand so

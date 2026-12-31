@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { movedSoul, table, verdictLine, exitCode, issueLine, setupMissing, mintTicket, askProvider, approveAt, onTheHolds, endOf, standsAt, godWorld, LIMITS, streamBehind, worldUp, STREAM_BEHIND_S } from './look.mjs';
+import { walkSeen, farWalks, wentFar, WALK_FAR, movedSoul, table, verdictLine, exitCode, issueLine, setupMissing, mintTicket, askProvider, approveAt, onTheHolds, endOf, standsAt, godWorld, LIMITS, streamBehind, worldUp, STREAM_BEHIND_S } from './look.mjs';
 import { STANDING_WORLD } from './made-worlds.mjs';
 
 test('a Soul moves: a step on the ground, or a walk begun; a turn on the spot or a new Soul is not one', () => {
@@ -197,4 +197,33 @@ test('#8040: the look waits for the world it draws to be up, and names what it l
   const down = await worldUp({ origin: 'https://example.test', world: 'eden', ms: 30, every: 5, request: async () => { throw Object.assign(new Error('fetch failed'), { cause: { code: 'ECONNREFUSED' } }); }, decode });
   assert.deepEqual(down, { up: false, why: 'ECONNREFUSED' });
   assert.equal(LIMITS.world, 120, 'the draw keeps its own 120 s');
+});
+
+test('the walk goes to something measured to be far off, never to what the Soul was born beside', async () => {
+  const here = { windmill: [{ id: 'w-1', metres: 90 }, { id: 'w-2', metres: 40 }], fountain: [{ id: 'f-1', metres: 2 }, { id: 'f-2', metres: 210 }], table: [{ id: 't-1' }], pond: [{ id: 'p-1', metres: WALK_FAR - 1 }] };
+  assert.deepEqual(await farWalks(['fountain', 'windmill', 'table', 'pond', 'nothing'], async (n) => ({ found: here[n] })), ['walk:f-2', 'walk:w-2']);
+  assert.deepEqual(await farWalks(['windmill'], async () => null), []);
+});
+
+test('the walk is seen by the drawn place alone, 1 m on', async () => {
+  assert.equal(wentFar([0, 0, 0], [0.6, 5, 0.8]), 1);
+  assert.equal(wentFar(null, [40, 0, 0]), null);
+  assert.equal(wentFar([0, 0, 0], [undefined, 0, 0]), null);
+  const run = async (acts, start = [0, 0, 0]) => {
+    let at = start; const sent = [], t0 = Date.now();
+    const got = await walkSeen(Object.keys(acts), {
+      at: async () => at, every: 5, left: () => 300 - (Date.now() - t0), ended: async (act) => acts[act].end ?? null,
+      send: async (act) => { sent.push(act); const a = acts[act]; if (a.refused) return { sent: null, why: a.refused }; if (a.goes) at = [at[0] + a.goes, 0, 0]; return { sent: act, sequence: act }; },
+    });
+    return { ...got, sent: sent.length };
+  };
+  const done = { done: true, s: 1, why: null }, no = { done: false, s: 1, why: 'souls:no-way' };
+  assert.deepEqual(await run({ a: { goes: 40 }, b: { goes: 40 } }), { seen: true, tried: [], sent: 1 });
+  // the look of 28 December 2026: 0.56 m to the fountain, and the world said done
+  assert.deepEqual(await run({ a: { goes: 0.56, end: done }, b: { goes: 40 } }), { seen: true, tried: ['walk 1 done, and it stood where it was'], sent: 2 });
+  assert.deepEqual(await run({ a: { refused: 'not-here' }, b: { goes: 2 } }), { seen: true, tried: ['walk 1 refused: not-here'], sent: 2 });
+  // a Soul that is told to walk and stands, or only turns, is a fault, whatever the page calls what it does
+  assert.deepEqual(await run({ a: {}, b: { goes: 40 } }), { seen: false, tried: ['walk 1 sent, no end yet'], sent: 1 });
+  assert.deepEqual(await run({ a: { end: done }, b: { goes: 0.4, end: no } }), { seen: false, tried: ['walk 1 done, and it stood where it was', 'walk 2 refused: souls:no-way'], sent: 2 });
+  assert.deepEqual(await run({ a: { goes: 40 } }, null), { seen: false, tried: ['the page does not draw it anywhere'], sent: 0 });
 });

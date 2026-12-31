@@ -1,4 +1,4 @@
-import {EDEN_VIEWER_PLACES} from './WorldEdenPlaceData.ts';
+import {EDEN_PLACE_NAMES} from './eden-place-names.ts';
 import {humanActivity} from './human-activity.ts';
 import { loadAlone } from './quietly.ts';
 import { DOING } from './v2-engine/doing.ts';
@@ -8,11 +8,11 @@ import { DOING } from './v2-engine/doing.ts';
  * under a known place reads as "East bench, Commons gathering lawn"; anything else becomes plain words.
  * Presentation only: never use these strings as identifiers. */
 const NAMES=new Map<string,string>();
-for(const p of EDEN_VIEWER_PLACES)if(p.name&&p.name!==p.id)NAMES.set(p.id,p.name);
-/** P7c: World's activity-spot labels (~22 KB br of /w/eden data) load beside the page instead of before its first frame
+for(const [id,name] of Object.entries(EDEN_PLACE_NAMES))if(name&&name!==id)NAMES.set(id,name);
+/** P7c: World's activity-spot labels (eden-spot-names.json) load beside the page instead of before its first frame
  * (a phone's arrival waits for every byte in front of it); until then those ids read as plain words. */
-export const placeNamesReady:Promise<void>=loadAlone(()=>import('../../../worlds/eden/activity-spots.v1.json',{with:{type:'json'}})).then((m:{default:{spots?:{id?:unknown;label?:unknown}[]}})=>{
- for(const s of m.default.spots??[])if(typeof s.id==='string'&&typeof s.label==='string'&&s.label)NAMES.set(s.id,s.label);
+export const placeNamesReady:Promise<void>=loadAlone(()=>import('./eden-spot-names.json',{with:{type:'json'}})).then((m:{default:Record<string,string>})=>{
+ for(const [id,label] of Object.entries(m.default))NAMES.set(id,label);
 },()=>{});
 
 const ID=/^[a-z0-9]+([-_:.][a-z0-9]+)+$/i;
@@ -55,7 +55,7 @@ const POSES:Record<string,string>={sit:'Sitting',walk:'Walking',idle:'Standing a
  hug:'Hugging',handshake:'Shaking hands','high-five':'High-fiving','fist-bump':'Fist-bumping',stargaze:'Stargazing','jumping-jacks':'Doing jumping jacks',
  pushups:'Doing push-ups',situps:'Doing sit-ups',bow:'Bowing',clap:'Clapping',nod:'Nodding','shake-head':'Shaking their head',
  cheer:'Cheering',point:'Pointing',jump:'Jumping',shrug:'Shrugging','look-around':'Looking around',slump:'Slumping',look:'Looking',
- touch:'Touching',operate:'Pressing',sing:'Singing','tell-story':'Telling a story'};
+ touch:'Touching','drink-at':'Drinking',operate:'Pressing',sing:'Singing','tell-story':'Telling a story'};
 /** Doings that only say the body's posture (the server's idle doing, and the new engine's card words: doing.ts `doingOf`);
  * a named pose the body is drawn in outranks them (trial of 0.137: "Standing" during a hug, while stargazing, at a gesture). */
 const POSTURE_DOINGS=new Set<string>([IDLE_DOING,'standing',DOING.sit,'walking']);

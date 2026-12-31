@@ -784,7 +784,7 @@ function fakeGithub({ sha, runs, jobs, logs = {} }) {
     if (path.includes('/workflows/ci.yml/runs?head_sha=')) return { workflow_runs: runs };
     const id = Number(/\/runs\/(\d+)\/jobs/.exec(path)?.[1]); return { jobs: Object.entries(jobs[id] || {}).map(([name, conclusion], i) => { ids[1000 + i] = name; return { id: 1000 + i, name, conclusion }; }) }; };
   const log = id => { const name = ids[id]; if (logs[name] instanceof Error) throw logs[name]; return logs[name] ?? tapLog(); };
-  const files = { '.github/workflows/ci.yml': here('../../.github/workflows/ci.yml'), '.github/scripts/ci-scope.mjs': '// picker\n', '.github/scripts/test-legs.mjs': here('../../.github/scripts/test-legs.mjs'), 'package.json': here('../../package.json'), 'tools/test-harness/web-suite.sh': here('./web-suite.sh'), 'tools/test-harness/web-loader.mjs': '// loader\n' };
+  const files = { '.github/workflows/ci.yml': here('../../.github/workflows/ci.yml'), '.github/scripts/ci-scope.mjs': '// picker\n', '.github/scripts/test-legs.mjs': here('../../.github/scripts/test-legs.mjs'), 'package.json': here('../../package.json'), 'tools/test-harness/web-suite.sh': here('./web-suite.sh'), 'tools/test-harness/web-loader.mjs': '// loader\n', 'tools/test-harness/idle-timers.mjs': '// timers\n' };
   const base = { ...files };
   return { api, log, calls, files, base, args: (extra = {}) => ({ repo: 'o/r', api, log, file: p => files[p] ?? null, baselineFile: p => base[p] ?? null, ...extra }) };
 }

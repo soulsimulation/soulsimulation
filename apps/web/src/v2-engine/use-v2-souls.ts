@@ -13,7 +13,7 @@ import type { V2Bridge } from './bridge.ts';
 import { followsConnection, PlayDelay } from '../play-delay.ts';
 import { FurtherBack } from '../further-back.ts';
 import { framesAt, handOver } from './hand-over.ts';
-import { setHandStep } from './hand-step.ts';
+import { setFirstStep, setHandStep } from './hand-step.ts';
 import { wireHands } from './picture-hands.ts';
 import { StreamLife, streamNotice } from './stream-health.ts';
 import { pictureLag } from '../live-target.ts';
@@ -30,8 +30,10 @@ import { bundledEntries, CarriedParts } from './take-parts.ts';
 import { setAssetSource } from '../gen-mesh/gltf-assets.ts';
 import { historyBase, setV2History, V2History } from './history.ts';
 import { nearHost, streamReadUrl } from './stream-cdn.ts';
-import { arrivalMark } from '../arrival-marks.ts';
+import { arrivalMark, arrivalOver } from '../arrival-marks.ts';
+import { earlyArrival } from '../early-arrival.ts';
 import { forgetAllText } from '../gen-mesh/kits/slide.ts';
+import { forgetLaidThen } from '../gen-mesh/kits/laid.ts';
 import { claimEarlyReader, replicaUrl, takeEarlyScene, v2Stream } from './early-stream.ts';
 import { pausesWhenHidden, watchHidden } from './hidden-pause.ts';
 import { lookClock } from './look-clock.ts';
@@ -66,6 +68,7 @@ export function useV2Souls(stream: string, worldId: string | undefined): Souls {
     let unwatchHidden: (() => void) | null = null, paused = false;
     // #4176: doors, lamps and the weather as v2 has them, brought to the page's entity layer by its own world diffs
     const world = new WorldState(), edges = new EdgeLog();
+    world.covered = () => !arrivalOver() && !earlyArrival.revealed();
     let said: readonly unknown[] = [], seenSpeech: unknown = null, seenTurns: unknown = null, shown: readonly unknown[] = [];
     // 0.133 V1: a creator's kinds that exist only in the new format, drawn by the entity layer from their records
     const kinds = new CreatorKinds((h) => apiPath(`/v2/uploads/${h}`), setAssetSource); // K3: the world's own uploads, through the front door
@@ -74,7 +77,7 @@ export function useV2Souls(stream: string, worldId: string | undefined): Souls {
       .then(value => { if (!stopped && value) kinds.appearances(value.rows); })
       .catch(error => console.warn('v2 canonical appearance:', error));
     setBuildNodes(() => kinds.seen); // 0.133 item 6: the creator panel's Build places, moves and removes from what the stream shows
-    const found = new WorldFound(); setBuildFound(() => found.found); // #8060: a fresh build is one after the world as found
+    const found = new WorldFound(); setBuildFound(found); // #8060: a fresh build is one after the world as found
     // K1 (0.135): a carried load moves with its carry's samples; construction parts draw from their own entries
     // W2: every content kind's bounds, for a placed thing no library def draws (stream-scene.ts entryLooks)
     const looks = entryLooks(KIND_BOUNDS, KIND_PLANS);
@@ -201,7 +204,7 @@ export function useV2Souls(stream: string, worldId: string | undefined): Souls {
       const now = [st.takes, said, st.ticker, st.edge, st.streamNotice, lastSouls, lastEntities, st.kernel];
       if (now.some((x, i) => x !== shown[i])) { shown = now; force((n) => n + 1); }
     });
-    return () => { stopped = true; look.stop(); hearEdits(null); unwatchHidden?.(); setCarryPage(null); setHandStep(null); setNativeBodyEntities(new Map()); bridge?.stop(); members?.stop(); setV2History(null); setBuildNodes(null); setBuildFound(null); releaseHeldKinds(); forgetAllText(); };
+    return () => { stopped = true; look.stop(); hearEdits(null); unwatchHidden?.(); setCarryPage(null); setHandStep(null); setFirstStep(null); setNativeBodyEntities(new Map()); bridge?.stop(); members?.stop(); setV2History(null); setBuildNodes(null); setBuildFound(null); releaseHeldKinds(); forgetAllText(); forgetLaidThen(); };
   }, [stream]);
   return s.current;
 }

@@ -618,13 +618,7 @@ fn a_restart_beside_an_away_cabin_places_the_body_out_of_it_and_it_walks() {
         ..seat.clone()
     };
     b.slots
-        .run(
-            cabin,
-            1,
-            &course,
-            vec![(0, seat), (1, there)],
-            &std::collections::BTreeSet::from([0]),
-        )
+        .run(cabin, 1, &course, vec![(0, seat), (1, there)])
         .expect("its run");
     let (x0, x1, z0, z1) = (
         off.x - 100_000,
@@ -635,7 +629,7 @@ fn a_restart_beside_an_away_cabin_places_the_body_out_of_it_and_it_walks() {
     b.slots
         .footprint(cabin, vec![[[x0, z0], [x1, z0], [x1, z1], [x0, z1]]]);
     let mut now = 11 * S;
-    assert!(!b.slots.at_own_stop(cabin, 1, now), "the cabin is away");
+    assert!(!b.slots.at_stop(cabin, 1, None, now), "the cabin is away");
     b.add_body_at(humanoid(), first, &placed)
         .expect("a body off its floor starts");
     b.begin(now);

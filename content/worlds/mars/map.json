@@ -810,8 +810,8 @@
   {
    "def": "mars-fidelity-toilet-1@1",
    "placed": 2,
-   "entry": "eden:toilet",
-   "forms": "own"
+   "entry": "eden:campus_building",
+   "forms": "base"
   },
   {
    "def": "mars-fidelity-tool-library-bookshelf-timber@1",
@@ -853,7 +853,8 @@
   {
    "def": "mars-water-tank@1",
    "placed": 1,
-   "waiting": "none: scenery, a building or a vehicle, or no entry fits yet"
+   "entry": "eden:mars_water_tank",
+   "forms": "own"
   },
   {
    "def": "mars-watering-can@1",
@@ -877,11 +878,25 @@
    "forms": "own"
   },
   {
+   "def": "mars-sketch-pad@1",
+   "placed": 1,
+   "template": "worlds/templates/mars-camp.json",
+   "entry": "mars:sketch_pad",
+   "forms": "base"
+  },
+  {
    "def": "mars-frame-stand@1",
    "placed": 1,
    "template": "worlds/templates/mars-camp.json (its rack yard), not mars-two",
    "kind": "mars:frame_stand",
    "forms": "own"
+  },
+  {
+   "def": "mars-pencil@2",
+   "placed": 1,
+   "template": "worlds/templates/mars-camp.json",
+   "entry": "mars:drawing_pencil",
+   "forms": "base"
   },
   {
    "def": "mars-rack-frame@1",
@@ -896,6 +911,13 @@
    "template": "worlds/templates/mars-camp.json (its rack yard), not mars-two",
    "kind": "mars:rack_beam",
    "forms": "own"
+  },
+  {
+   "def": "mars-book@1",
+   "placed": 1,
+   "template": "worlds/templates/mars-camp.json",
+   "entry": "mars:paperback",
+   "forms": "base"
   },
   {
    "def": "mars-rack-bay@1",

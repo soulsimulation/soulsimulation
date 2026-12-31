@@ -2,8 +2,29 @@
   "format": "souls-entry/1",
   "kind": "eden:wall_lean_boards",
   "owner": "thing",
+  "geometry": {"bounds_mm": [3300, 2250, 1026], "solids_mm": [[350, 300, 1300, 200, 0, 0, 2000]]},
   "motion": { "how": "fixed" },
   "loose": { "ever": true },
+  "looks": {
+    "model": "look:wall_lean_boards",
+    "shape": {
+      "round": 0,
+      "palette": {"wood":"#9a8468","tin":"#a9aca8"},
+      "tags": ["clutter"],
+      "shapes": [
+        {"kind":"box","at":[-500,850,280],"size":[900,1700,50],"tint":"tin","pitch":-13751,"collide":false},
+        {"kind":"box","at":[300,1000,300],"size":[220,2050,50],"tint":"wood","pitch":-13751,"collide":false},
+        {"kind":"box","at":[620,900,280],"size":[160,1850,50],"tint":"wood","pitch":-13751,"collide":false},
+        {"kind":"box","at":[1200,1100,320],"size":[60,2300,60],"tint":"wood","pitch":-13751,"collide":false},
+        {"kind":"box","at":[1620,1100,320],"size":[60,2300,60],"tint":"wood","pitch":-13751,"collide":false},
+        {"kind":"box","at":[1410,400,488],"size":[400,50,50],"tint":"wood","collide":false},
+        {"kind":"box","at":[1410,800,392],"size":[400,50,50],"tint":"wood","collide":false},
+        {"kind":"box","at":[1410,1200,296],"size":[400,50,50],"tint":"wood","collide":false},
+        {"kind":"box","at":[1410,1600,200],"size":[400,50,50],"tint":"wood","collide":false},
+        {"kind":"box","at":[1410,2000,104],"size":[400,50,50],"tint":"wood","collide":false}
+      ]
+    }
+  },
   "text": {
     "card": "Boards, a ladder and a sheet of tin that lean on a wall.",
     "supplies": "supplies",

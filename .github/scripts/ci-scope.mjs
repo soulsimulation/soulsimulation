@@ -43,11 +43,11 @@ import { TEST_LEGS, legDurations, legTestFiles } from './test-legs.mjs';
 /** v2/tools/ci.sh's legs: every package's tests but sim's and worldd's; Clippy and sim's tests; worldd's tests but
  * tests/edit_served.rs and the long and slow files (ci.sh WORLDD_LONG, WORLDD_SLOW); those long files (about 16 minutes
  * on 7 Dec: with them the worldd leg's tests took 30, #6793); the slow files (about 19 minutes on 20 Dec: with them the
- * worldd job took 42 to 44 of its 45, #8947); tests/edit_served.rs in two halves (31 to 39 minutes in one job on 21 Dec,
- * and past the v2 jobs' 45-minute limit on a slow runner, #9266); the WASM build against the native answers; the client and page
+ * worldd job took 42 to 44 of its 45, #8947); tests/edit_served.rs in three parts (31 to 39 minutes in one job on 21 Dec,
+ * #9266; in two, 33 to 44 on 29 Dec, and past the v2 jobs' 45-minute limit on a slow runner, #12154); the WASM build against the native answers; the client and page
  * tests against the built binaries; the steps that build in release, on one build (#9490: the body presets, the Eden
  * showcase plans and the entries runner, which took the client and rust legs to 22 and 21 minutes). */
-export const V2_LEGS = ['rust', 'sim', 'worldd', 'worldd-long', 'worldd-slow', 'worldd-edit-0', 'worldd-edit-1', 'wasm', 'client', 'optimised'];
+export const V2_LEGS = ['rust', 'sim', 'worldd', 'worldd-long', 'worldd-slow', 'worldd-edit-0', 'worldd-edit-1', 'worldd-edit-2', 'wasm', 'client', 'optimised'];
 
 /** What each v2 leg reads, so a change runs only the legs it can affect (when in doubt, a path runs the leg); KNOWN_READERS
  * below narrows three folders of it.
@@ -63,13 +63,17 @@ const v2Paths = extra => new RegExp(`^(?:${V2_EVERY}${extra ? `|${extra}` : ''})
 // The client pin (v2/client/release.json, K36b #6094, with the kit it carries) names a `soul` release, which the pick-up
 // job checks (PICKUP_PATHS). The client leg walks the pinned release against this checkout's world (#6399), so a pin
 // runs it too (#7969: a pin once merged with its walk unrun), and the optimised leg, whose showcase plans are applied
-// with that client; the other legs never read the pin.
+// with that client. The rust leg reads it too: its small Node tests measure the pinned release's turn prompt (ci.sh
+// away-scale), and a pin once merged with that row red (#12128). So does the wasm leg, whose history of facts
+// is read with the pinned client's decoder (tools/facts/history.mjs). The other legs of a pull request never read it.
+// Outside v2/ the pin picks the jobs whose tests run the pinned client too (JOBS: client-cli, playtest, decoder, launcher-fast);
+// ci-scope.test.mjs holds this to the jobs ci.yml gives the token that fetches it (#12128).
 // rust and sim also read the Soul Actions cases (packages/form-rules/cases): replica's rules and who-may tests and
 // sim's who-may test check each case on the Rust rules (#6364).
 const FORM_CASES = String.raw`packages/form-rules/cases/`;
 export const V2_PATHS = {
-  rust: v2Paths(String.raw`v2/(?:client/(?!release\.json$)|web/)|${FORM_CASES}`),
-  // sim runs whenever rust does (#9490): Clippy and the form rules in WASM moved to it from there.
+  rust: v2Paths(String.raw`v2/(?:client|web)/|${FORM_CASES}`),
+  // sim runs whenever rust does, but for the client pin alone (#9490): Clippy and the form rules in WASM moved to it from there.
   sim: v2Paths(String.raw`v2/(?:client/(?!release\.json$)|web/)|${FORM_CASES}`),
   // worldd also reads the slides' library: it serves it to its clients and tests that at its start it can (worldd/src/slides.rs, #9218).
   worldd: v2Paths(String.raw`content/library/pictures\.json$`),
@@ -77,7 +81,8 @@ export const V2_PATHS = {
   'worldd-slow': v2Paths(''),
   'worldd-edit-0': v2Paths(''),
   'worldd-edit-1': v2Paths(''),
-  wasm: v2Paths(String.raw`v2/client/test/compat/pinned/source\.mjs$`),
+  'worldd-edit-2': v2Paths(''),
+  wasm: v2Paths(String.raw`v2/client/(?:release\.json|test/compat/pinned/source\.mjs)$`),
   // client also exports Eden from its template and reads its showcase plans (ci.sh together-clear, standing-sweep-plans)
   client: v2Paths(String.raw`v2/(?:client/|web/)|worlds/(?:templates/eden-2026\.json$|patches/eden-2026-showcase-)`),
   // optimised applies the Eden showcase plans to current Eden with the pinned client (ci.sh showcase-plans, #7058), makes
@@ -122,9 +127,9 @@ const KIT_MODULES = SHARE.flatMap(path => {
   return posix.extname(path) ? [] : [String.raw`${quoted(path)}/[^/]*(?<!\.test)\.mjs`];
 }).join('|');
 /** What the ops-tools job tests (#6362): the release tools, the runner setup, v2's release and proxy tools, the world
- * kit's pack and the modules it carries, and the release and kit workflows; the connector's install, its unit and the
- * client pin (0.159). */
-export const OPS_PATHS = new RegExp(String.raw`^(?:tools/(?:release|ci|kit)/|v2/tools/ops/(?:release|proxy|tests)/|v2/tools/ops/(?:install\.sh|units/souls-mcp\.service)$|v2/client/release\.json$|\.github/workflows/(?:release(?:-v2)?|kit)\.yml$|(?:${KIT_MODULES})$)`);
+ * kit's pack and the modules it carries, and the release, client-ship and kit workflows; the connector's install, its
+ * unit, and the client pin (0.159) with the switch client-ship runs (#6099). */
+export const OPS_PATHS = new RegExp(String.raw`^(?:tools/(?:release|ci|kit)/|v2/tools/ops/(?:release|proxy|tests)/|v2/tools/ops/(?:install\.sh|units/souls-mcp\.service)$|v2/client/(?:release\.json|pin\.mjs|served/(?:serve|switch)\.mjs)$|\.github/workflows/(?:release(?:-v2)?|client-ship|kit)\.yml$|(?:${KIT_MODULES})$)`);
 export const PICKUP_PATHS = /^v2\/client\/(?:release\.json$|pin(?:\.test)?\.mjs$|test\/compat\/|served\/(?:switch|serve)\.mjs$)/;
 
 export const JOBS = [
@@ -138,11 +143,11 @@ export const JOBS = [
   // #6362: the launcher's light leg, on every change under tools/world-launcher (and every full-scope diff), so a pull
   // request that changes the launcher or the sign-in glue runs its tests: the files launcherFastFiles picks. `within`:
   // a run that keeps the launcher legs (the daily, manual and requested runs) runs those instead (lightOnly).
-  { name: 'launcher-fast', kind: 'launcher-fast', light: true, within: 'launcher', assets: true, steps: [], paths: /^tools\/world-launcher\// },
+  { name: 'launcher-fast', kind: 'launcher-fast', light: true, within: 'launcher', assets: true, steps: [], paths: /^(?:tools\/world-launcher\/|v2\/client\/release\.json$)/ },
   // #6362: the release and operations tools' own tests, when they or the release workflows change, and in the full runs.
   { name: 'ops-tools', kind: 'ops-tools', light: true, assets: false, steps: [], paths: OPS_PATHS },
   // paths: search-facts.test.mjs pins a hash of Eden's exported facts, which the exporter makes from the kinds and these packages (#11205).
-  { name: 'client-cli', kind: 'client-cli', light: true, assets: true, steps: ['V3-client-cli'], paths: /^(?:content\/kinds|packages\/(?:world-compiler|ground|generators)\/src|v2\/tools\/import-eden\/export)\// },
+  { name: 'client-cli', kind: 'client-cli', light: true, assets: true, steps: ['V3-client-cli'], paths: /^(?:(?:content\/kinds|packages\/(?:world-compiler|ground|generators)\/src|v2\/tools\/import-eden\/export)\/|v2\/client\/release\.json$)/ },
   // V3-mars-engine (`pnpm test:mars`): the page imports the renderer's engine modules under mars/viewer/engine. Picked by
   // apps/web (the scope map) and mars/ (unmapped: every job), and in the full runs. Never heavy: as the native leg it
   // replaces (#1162), its camera budgets are wall time, which a shared host under load misses.
@@ -168,7 +173,7 @@ export const JOBS = [
   // meal.test.mjs red on main), and the daily full run add it. The slow ones run in playtest-nightly below. It
   // also runs the media tools' tests (MEDIA), which need its ffmpeg or models, so a change to their folders adds it (#7684),
   // and the proof tools' page-reading tests (BROWSER), which need the Chromium it installs (#6497).
-  { name: 'playtest', kind: 'playtest', light: true, assets: true, steps: [], pathsOnly: true, paths: /^(tools\/playtest\/|content\/(kinds|activities)\/|tools\/(camera-reel|cdn|launch-video|mars-fidelity|mesh-floors|recording-meta|stream)\/|tools\/proof\/clip-(meta|privacy)|worlds\/core-assets\/[^/]*\.json$|\.github\/scripts\/playtest-tests\.mjs$)/ },
+  { name: 'playtest', kind: 'playtest', light: true, assets: true, steps: [], pathsOnly: true, paths: /^(tools\/playtest\/|content\/(kinds|activities)\/|tools\/(camera-reel|cdn|launch-video|mars-fidelity|mesh-floors|recording-meta|stream)\/|tools\/proof\/clip-(meta|privacy)|worlds\/core-assets\/[^/]*\.json$|\.github\/scripts\/playtest-tests\.mjs$|v2\/client\/release\.json$)/ },
   // The playtest tests over a minute each (NIGHTLY in playtest-tests.mjs): only the daily and manual full runs.
   { name: 'playtest-nightly', kind: 'playtest-nightly', light: true, assets: true, steps: [], fullOnly: true },
   // tools/floaters (#8771): its own npm package, outside the pnpm workspace, so no other job installs its lock file.
@@ -185,22 +190,23 @@ export const JOBS = [
   // The decoder tests (#5744): the two tests that read a built replica WASM package (SOULS_REPLICA_PKG), the launcher's
   // pinned editKinds decoder and the page's K41 edit batch. The job builds the package and fails if either skips.
   // `pathsOnly`: only the replica crate, the lockfile and the two tests' own files select it, and the full runs.
-  { name: 'decoder', kind: 'decoder', light: true, assets: false, steps: [], pathsOnly: true, paths: /^(v2\/crates\/replica\/|v2\/Cargo\.lock$|tools\/world-launcher\/canonical-appearance|apps\/web\/src\/v2-engine\/creator-build)/ },
-  // worldd's nightly tests (`ci.sh worldd-nightly`: the real-grips step-out, about 15 minutes), on
-  // their own runner so neither they nor tests/edit_served.rs (v2-worldd-edit-0 and -1) runs into the v2 jobs'
-  // 45-minute limit. `fullOnly`: no diff selects it, and only the daily and manual full runs (FULL_EVENTS) run it, the
+  { name: 'decoder', kind: 'decoder', light: true, assets: false, steps: [], pathsOnly: true, paths: /^(v2\/crates\/replica\/|v2\/Cargo\.lock$|v2\/client\/release\.json$|tools\/world-launcher\/canonical-appearance|apps\/web\/src\/v2-engine\/creator-build)/ },
+  // worldd's nightly tests (`ci.sh worldd-nightly` and `worldd-nightly-storeys`, about 28 minutes each: one leg with them
+  // all was cut at the limit on 27 Dec), on their own runners so neither they nor tests/edit_served.rs
+  // (v2-worldd-edit-0 to -2) runs into the v2 jobs' 45-minute limit. `fullOnly`: no diff selects it, and only the daily and manual full runs (FULL_EVENTS) run it, the
   // runs where ci.sh runs those tests.
   { name: 'v2-worldd-nightly', kind: 'v2', leg: 'worldd-nightly', assets: false, steps: [], fullOnly: true },
+  { name: 'v2-worldd-nightly-storeys', kind: 'v2', leg: 'worldd-nightly-storeys', assets: false, steps: [], fullOnly: true },
   // worldd's served slot exits (`ci.sh worldd-slots`: tests/slot_exits.rs's ignored tests, one at a time, about 14
   // minutes), full runs only like the nightly leg: on the worldd leg they took it past its 45-minute limit on 7 Dec (#6793).
   { name: 'v2-worldd-slots', kind: 'v2', leg: 'worldd-slots', assets: false, steps: [], fullOnly: true },
+  // Whether the live release's engine starts on what this build writes (#11651: `ci.sh goes-back-<k>`), full runs only: a
+  // release stands on the last of them. In five parts: in three and in four, one of them took its 45 minutes.
+  ...[0, 1, 2, 3, 4].map(k => ({ name: `v2-goes-back-${k}`, kind: 'v2', leg: `goes-back-${k}`, assets: false, steps: [], fullOnly: true })),
   // The walk of every committed template (#10160: `ci.sh walk`, v2/tools/walk-gate/walk.mjs), when a template changes. Its
   // gate step, V3-walk, is in the `packages` job, which is heavy, so a pull request left it to the daily run: a chalkboard that
   // sealed off a corner of Eden's market was green (#10143). `within`: the full runs' packages leg walks them already.
   { name: 'v2-walk', kind: 'v2', leg: 'walk', pnpm: true, within: 'packages', assets: false, steps: [], pathsOnly: true, paths: /^worlds\/templates\// },
-  // Two of worldd's facts tests on Eden's export (#10448: `ci.sh eden-uses`), when Eden's template changes: about ten
-  // minutes beside the walk. `within`: the full runs' v2-facts-worldd legs run them already.
-  { name: 'v2-eden-uses', kind: 'v2', leg: 'eden-uses', pnpm: true, within: 'v2', assets: false, steps: [], pathsOnly: true, paths: /^worlds\/templates\/eden-2026\.json$/ },
   // The speed bars (`ci.sh speed-bars`), full runs only: their release build of the tests, 11 to 15 minutes, took the
   // client leg to its 45-minute limit on 21 Dec (#5540).
   { name: 'v2-speed-bars', kind: 'v2', leg: 'speed-bars', assets: false, steps: [], fullOnly: true },
@@ -209,8 +215,9 @@ export const JOBS = [
   { name: 'v2-crowd-gate', kind: 'v2', leg: 'crowd-gate', pnpm: true, assets: false, steps: [], fullOnly: true },
   // The tests that read a world's exported facts file (#6365: `ci.sh facts-sim-<k>`, `facts-worldd-<k>`, sim's in five
   // parts and worldd's in seven, and `facts-tools` for the tools' crates (#7648), so each leg keeps about 15 minutes under the 45-minute limit, #11154), each on its own runner. `pnpm`: the leg
-  // exports the facts with the workspace's packages, so it runs the install the v2 legs skip.
-  ...[...[0, 1, 2, 3, 4].map(k => `sim-${k}`), ...[0, 1, 2, 3, 4, 5, 6].map(k => `worldd-${k}`), 'tools'].map(p => ({ name: `v2-facts-${p}`, kind: 'v2', leg: `facts-${p}`, pnpm: true, assets: false, steps: [], fullOnly: true })),
+  // exports the facts with the workspace's packages, so it runs the install the v2 legs skip. `pathsOnly`: the full runs, and
+  // a change of Eden's template, which alone turns them red (#10448).
+  ...[...[0, 1, 2, 3, 4].map(k => `sim-${k}`), ...[0, 1, 2, 3, 4, 5, 6].map(k => `worldd-${k}`), 'tools'].map(p => ({ name: `v2-facts-${p}`, kind: 'v2', leg: `facts-${p}`, pnpm: true, assets: false, steps: [], pathsOnly: true, paths: /^worlds\/templates\/eden-2026\.json$/ })),
 ];
 
 /** The runner a qualify job gets, as ci.yml's runs-on computes it: a heavy job goes to CI_HEAVY_RUNNER (one label, or a
@@ -301,6 +308,7 @@ export const LAUNCHER_NAMED = ['launcher.test.mjs', 'cutover.test.mjs', 'create-
 const ROOT = fileURLToPath(new URL('../../', import.meta.url));
 export function launcherFastFiles(changed, { files = legTestFiles('launcher', ROOT), seconds = legDurations('launcher'), base = TEST_LEGS.launcher.base } = {}) {
   const touched = new Set((changed ?? []).map(f => f.endsWith('.test.mjs') ? f : f.replace(/\.mjs$/, '.test.mjs')));
+  if (changed?.includes('v2/client/release.json')) touched.add(`${base}release-item.test.mjs`);   // it runs the pinned client's `news`
   return files.filter(f => seconds[f.slice(base.length)] < FAST_SECONDS || LAUNCHER_NAMED.includes(f.slice(base.length)) || touched.has(f));
 }
 

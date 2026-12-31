@@ -1,0 +1,38 @@
+{
+  "format": "souls-reaction-lists/1",
+  "about": "The closed lists of things reacting (Soul Actions SA-F15, #2853), one file shared with the engine (v2/crates/replica/src/kinds/reactions.rs): what may start a rule, what may be asked of the thing then, and what a rule may do. A rule never chooses, never moves a body and acts on no offer or activity. Each list grows only with the task that first needs a new member. `world_runs` are the triggers a world runs for a creator's kind. `names_taken` are the acts by whose name alone the engine knows something of a thing (`carried_kind` in kinds/defined.rs), and what: no rule has such a name.",
+  "triggers": {
+    "changed": { "means": "a field of this thing changes", "takes": ["field"], "carries_value": true },
+    "linked_changed": { "means": "a field of a thing linked to it by a named link changes", "takes": ["link", "field"], "carries_value": true },
+    "near_changed": { "means": "a field of a thing of the named kind changes that stands within within_mm of it, on one floor", "takes": ["kind", "field", "within_mm"], "carries_value": true },
+    "support_changed": { "means": "a field of the thing it rests on changes, or it comes to rest on a thing where that field differs", "takes": ["field"], "carries_value": true },
+    "rested": { "means": "something comes to rest on it", "takes": [], "carries_value": false },
+    "left": { "means": "something resting on it leaves", "takes": [], "carries_value": false },
+    "body_entered": { "means": "a body enters the place it is in; with within_mm, somebody comes that near it: once for each who comes, or with at_least once so many are there", "takes": [], "may": ["within_mm", "at_least"], "carries_value": false },
+    "body_left": { "means": "a body leaves the place it is in; with within_mm, the last of those that near it has gone", "takes": [], "may": ["within_mm"], "carries_value": false },
+    "unlinked": { "means": "the last who was tied to it by one of these links is tied no more, however that came: left, walked off, away, gone from the world; decided as the tick ends, so one who comes in the tick the last goes is there", "takes": ["links"], "carries_value": false },
+    "gestured": { "means": "somebody within within_mm of it begins this gesture (a move, as wave), at it or at nothing", "takes": ["gesture", "within_mm"], "carries_value": false },
+    "due": { "means": "a time it scheduled comes due: a timer one of its forms set, by name", "takes": ["timer"], "carries_value": false },
+    "world": { "means": "the world announces a change of light or weather (Engine v2 E6, #2755), or a new hour of its local day begins (0 to 23)", "takes": ["field"], "carries_value": true, "fields": ["light", "weather", "hour"], "values": { "light": ["dawn", "day", "evening", "dusk", "night"], "weather": ["clear", "cloudy", "rain", "wind", "fog", "storm"] } }
+  },
+  "world_runs": ["changed", "linked_changed", "near_changed", "body_entered", "body_left", "unlinked", "gestured", "world"],
+  "within_mm": [500, 20000],
+  "at_least": [2, 100],
+  "filters": ["is", "not"],
+  "needs": ["state", "sum", "any", "slot_free", "linked", "unlinked"],
+  "effects": {
+    "set": { "means": "set a field to a constant, or to the trigger's new value; setting a field to its own value is no change and triggers nothing", "takes": ["field", "to"], "types": ["bool", "enum", "int", "duration"] },
+    "add": { "means": "add a whole amount to an int field, held within its min and max", "takes": ["field", "by"], "types": ["int"] },
+    "rate": { "means": "set the rate per second of a timed field, settling its value at that time (Engine v2 F5, #2770)", "takes": ["field", "per_s"], "types": ["timed"] },
+    "timer": { "means": "have the world start one of its forms that a timer starts, after_us later", "takes": ["form", "after_us"], "may": ["keep_pending"], "types": [] }
+  },
+  "targets": ["this", "link"],
+  "most": 32,
+  "names_taken": { "take": "a thing with an act of this name can be carried" },
+  "trigger_value": { "trigger": "value" },
+  "refused": {
+    "acts_on_body": ["actor", "body", "bodies", "soul", "reparent", "walk_to", "move", "pose"],
+    "acts_on_offer": ["form", "forms", "offer", "act", "activity", "starts", "who"],
+    "draws": ["draw", "random", "choose", "pick", "chance", "roll"]
+  }
+}

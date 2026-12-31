@@ -23,9 +23,9 @@ mod gateways;
 use crate::engine::Engine;
 use replica::apply::Replica;
 use replica::edit::{self, Edit, Op, Ref, Refused, Spot, Unsafe, World};
-use replica::effects::{Actor, Cause, Change, Effect, Header, Part, Refusal};
+use replica::effects::{Actor, Body, Cause, Change, ChangeRec, Effect, Header, Part, Refusal};
 use replica::encode::{Name, Value};
-use replica::ids::{Id, Minter};
+use replica::ids::{Hash, Id, Minter};
 use replica::kinds::defined;
 use replica::kinds::sizes::Size;
 use replica::kinds::ways::{Border, Deck};
@@ -210,6 +210,16 @@ pub fn with_decks(
     (entries, ground): (&Json, Option<Id>),
 ) -> Result<(), Refused> {
     let tree = copy.tree();
+    // A copy of one that a start left without boxes (#12015) is put down here for the first time: it has its own, and no
+    // mark.
+    for op in &mut batch.ops {
+        if let Op::Place { kind, fields, .. } = op
+            && !fields.contains_key(&F_LINE)
+            && plain(kind.as_str()) != FLOOR
+        {
+            fields.remove(&F_LAID);
+        }
+    }
     if let Some(ground) = ground {
         gateways::with_gateways(batch, entries, tree, ground);
     }
@@ -282,6 +292,7 @@ pub fn with_decks(
     else {
         return Ok(());
     };
+    let planned = planned.only_where();
     let mut preview = copy.frozen();
     let mut minter = Minter::new(sim::edit::PROVISIONAL);
     let Ok(done) = sim::edit::commit(&mut preview, &mut minter, &planned, &[], 0) else {
@@ -441,13 +452,15 @@ pub fn left_off(before: &Tree, after: &Tree, ground: Id, entries: &Json) -> Vec<
 /// What a world records at its start, before its clock runs: the geometry its things lack ([`Engine::starting_geometry`]),
 /// what [`gateways::stand_in`] gives, and what [`stand_up`] does. The maps and the log both ask this, so they agree. Each
 /// body is as wide as what its record says it wears, by the world's `catalogue` of bodies; one that says nothing known
-/// counts as the widest.
+/// counts as the widest. What the first of them finds is kept in `once` for the other.
 pub fn at_start(
     engine: &Engine,
     (tree, header, now): (&Tree, &Header, Micros),
     catalogue: Option<&Catalogue>,
+    once: &Once,
 ) -> Result<Vec<Effect>, Refusal> {
     let mut effects = engine.starting_geometry(tree, now)?;
+    let first = first_boxes(tree, &effects);
     let bodies = crate::buildsafe::souls_in(tree, &engine.hand_rules().kinds);
     let size = |body: Id| {
         let n = tree.handle(body).and_then(|h| tree.node(h))?;
@@ -460,11 +473,63 @@ pub fn at_start(
     let (entries, bodies) = (engine.place_entries(), (&bodies[..], &sizes));
     // The gates first: what stands in an opening is a way through it by the time the rest is judged.
     let (gates, after) = gateways::stand_in((tree, header, now), &entries, bodies);
-    effects.extend(gates);
     let tree = after.as_ref().unwrap_or(tree);
-    effects.extend(stand_up((tree, header, now), &entries, bodies));
+    let (laid, open) = stand_up((tree, header, now), &entries, bodies, first, once);
+    without_boxes(&mut effects, &open);
+    effects.extend(gates);
+    effects.extend(laid);
     Ok(effects)
 }
+
+/// The things without boxes that `effects`, what a start writes, gives boxes, each with those (#12015).
+fn first_boxes(tree: &Tree, effects: &[Effect]) -> Vec<(Id, Value)> {
+    let changes = effects.iter().filter_map(|e| match &e.body {
+        Body::Changes(changes) => Some(changes),
+        _ => None,
+    });
+    let one = |c: &ChangeRec| match &c.change {
+        Change::Set {
+            node, field, to, ..
+        } if *field == F_SOLIDS => {
+            let n = tree.handle(*node).and_then(|h| tree.node(h))?;
+            let bare = !n.fields().contains_key(&F_SOLIDS);
+            let some = matches!(to, Value::Array(rows) if !rows.is_empty());
+            (bare && some).then(|| (*node, to.clone()))
+        }
+        _ => None,
+    };
+    changes.flatten().filter_map(one).collect()
+}
+
+/// Takes the boxes of the things `open` out of `effects`.
+fn without_boxes(effects: &mut Vec<Effect>, open: &BTreeSet<Id>) {
+    if open.is_empty() {
+        return;
+    }
+    effects.retain_mut(|e| {
+        let Body::Changes(changes) = &mut e.body else {
+            return true;
+        };
+        changes.retain(|c| {
+            !matches!(&c.change, Change::Set { node, field, .. }
+                if *field == F_SOLIDS && open.contains(node))
+        });
+        !changes.is_empty()
+    });
+}
+
+/// What [`given_boxes`] found at a start, and the lines it says: looking costs seconds in a large world, and a start asks
+/// twice, for its maps and for its log (#12015).
+#[derive(Clone, Debug)]
+pub struct Judged {
+    /// The world it was found for: its header and how far its tree was; and what was asked.
+    of: (Hash, u64, Vec<(Id, Value)>),
+    given: Result<Given, String>,
+    said: Vec<String>,
+}
+
+/// One start's [`Judged`], empty until it is asked for.
+pub type Once = OnceLock<Judged>;
 
 /// The Souls of a world as a start finds them, and the size of each body that is not of the usual one.
 type Bodies<'a> = (&'a [Who], &'a BTreeMap<Id, Size>);
@@ -505,7 +570,9 @@ impl<'a> Looks<'a> {
         let (tree, header) = self.of;
         let part = part_of(tree, header, effects)?;
         let (known, sizes) = (Known::of(&self.town), self.sizes.iter().copied());
-        let (one, mut all, _) = safety::guard_kept_classes(tree, header, &part, &known, sizes)?;
+        // A start fans out, as the town's own build does; an edit's look, the same code, never.
+        let look = || safety::guard_kept_classes(tree, header, &part, &known, sizes);
+        let (one, mut all, _) = sim::pieces::spread(sim::ground::START_THREADS, look)?;
         all.insert(Size::Standard, one);
         goes_on();
         Ok(all)
@@ -528,15 +595,47 @@ const GIVEN_MOST: usize = 20_000;
 /// ([`homes`]), stays so until it has an opening. Each that does is marked ([`Given`]), which its creator is told by, and
 /// said by its name in the world's log, never by a Soul's; and so is what cannot be looked at, which never holds up a
 /// start. A start's maps are cut from the same answer before its clock runs, `now` 0: that says nothing.
+///
+/// `first` are the things laid along no line that this start gives the boxes of their entry for the first time (#12015):
+/// a release gave their kind boxes since they were put down. The same rule holds for them, and one more, since nobody put
+/// them there as a wall: ground that had a way out keeps it, whoever is there. Each that is to stay as it was, walked
+/// through, is marked and said too, and given back beside the entries. Where it cannot be looked at, they all get them.
+/// One left so is looked at again with the next others that get their first boxes, not at each start.
 pub fn stand_up(
     (tree, header, now): (&Tree, &Header, Micros),
     entries: &Json,
     bodies: Bodies<'_>,
-) -> Vec<Effect> {
-    let mut open = Vec::new();
-    let given = given_boxes((tree, header), entries, bodies, &mut open);
-    let written = |(boxes, left): Given| {
+    first: Vec<(Id, Value)>,
+    once: &Once,
+) -> (Vec<Effect>, BTreeSet<Id>) {
+    let mut stay: BTreeSet<Id> = first.iter().map(|f| f.0).collect();
+    let of = (header.hash(), tree.next(), first);
+    let look = || {
+        let mut said = Vec::new();
+        let given = given_boxes((tree, header), entries, bodies, of.2.clone(), &mut said);
+        let of = of.clone();
+        Judged { of, given, said }
+    };
+    let judged = once.get_or_init(look).clone();
+    // The other asked about another world: this one is looked at by itself.
+    let Judged {
+        given,
+        said: mut open,
+        ..
+    } = match judged.of == of {
+        true => judged,
+        false => look(),
+    };
+    let mut written = |([boxes, first], mut left): Given| {
         let mut out = standing(tree, &boxes, now)?;
+        for (id, _) in first {
+            stay.remove(&id);
+            // One that an earlier start left without is marked no more.
+            let n = tree.handle(id).and_then(|h| tree.node(h));
+            if n.is_some_and(|n| sim::borders::held_back(n.fields())) {
+                left.insert(id, 0);
+            }
+        }
         for (id, mark) in left {
             let was = tree.handle(id).and_then(|h| tree.node(h));
             let mark = Value::Uint(mark);
@@ -549,19 +648,26 @@ pub fn stand_up(
     let effects = given.and_then(|g| written(g).map_err(|e| e.to_string()));
     let effects = effects.unwrap_or_else(|why| {
         open.push(format!(
-            "what was laid along a line gets no boxes at this start: {why}"
+            "what was laid along a line gets no boxes at this start, and what else has boxes for the first time gets \
+             them unlooked at: {why}"
         ));
+        stay.clear();
         Vec::new()
     });
     if now != 0 {
         open.iter().for_each(|l| eprintln!("worldd: {l}"));
     }
-    effects
+    (effects, stay)
 }
 
 /// The things a start gives boxes, with those, and the ones left open, each with its mark: somebody is in it
-/// ([`sim::borders::OPEN`]), or a gate ([`sim::borders::GATED`]), or somebody's home ([`sim::borders::HOME`]).
-type Given = (Vec<(Id, Value)>, BTreeMap<Id, u64>);
+/// ([`sim::borders::OPEN`]), or a gate ([`sim::borders::GATED`]), or somebody's home ([`sim::borders::HOME`]), or ground
+/// that nobody could come to or leave any more ([`sim::borders::SHUTS`]). Those given are two lists: what is laid along a
+/// line, and what has boxes for the first time along none.
+type Given = ([Vec<(Id, Value)>; 2], BTreeMap<Id, u64>);
+
+/// How many looks of a start may find ground shut off: each leaves open whatever stands in the ways that it found.
+const GROUND_LOOKS: usize = 6;
 
 /// How far from a thing's line the middle of a gate still stands in it, mm, however thin the thing is; in a thicker one, as
 /// far as its side. A chest beside a fence, or a gate between the ends of two, is further off.
@@ -623,11 +729,12 @@ fn given_boxes(
     (tree, header): (&Tree, &Header),
     entries: &Json,
     (bodies, sizes): Bodies<'_>,
+    mut first: Vec<(Id, Value)>,
     open: &mut Vec<String>,
 ) -> Result<Given, String> {
     let mut left = BTreeMap::new();
     let Some(ground) = crate::buildsafe::ground_in(tree) else {
-        return Ok((Vec::new(), left));
+        return Ok(([Vec::new(), first], left));
     };
     let mut given = sim::borders::bare(tree, ground, &of_kinds(entries, tree, stands));
     let gates = match given.is_empty() {
@@ -651,6 +758,11 @@ fn given_boxes(
         false
     });
     let more = |n: usize| format!("{n} more stay open until the next start");
+    let wait = |n: usize| {
+        format!(
+            "{n} more stay as they were until a start that gives something else its kind's boxes for the first time"
+        )
+    };
     let mut boxes = 0;
     let fits = given.iter().take_while(|(_, rows)| {
         boxes += match rows {
@@ -663,47 +775,119 @@ fn given_boxes(
     if !rest.is_empty() {
         open.push(more(rest.len()));
     }
-    // Those at home are asked for as a body of the usual size: whether they are shut in, not what fills their place.
-    let homes = match given.is_empty() {
-        true => Vec::new(),
-        false => homes(tree, entries),
+    // What an earlier start left without its boxes stays so while nothing else here gets any: nothing is looked at.
+    let stays = |id: Id| {
+        let n = tree.handle(id).and_then(|h| tree.node(h));
+        n.is_some_and(|n| n.fields().get(&F_LAID) == Some(&Value::Uint(sim::borders::SHUTS)))
     };
+    if given.is_empty() && first.iter().all(|f| stays(f.0)) {
+        return Ok(([given, Vec::new()], left));
+    }
+    // Those at home are asked for as a body of the usual size: whether they are shut in, not what fills their place.
+    // A bed that has its boxes for the first time is not asked: the ground beside it is another by its own boxes.
+    let mut homes = homes(tree, entries);
+    let new: BTreeSet<Id> = first.iter().map(|f| f.0).collect();
+    homes.retain(|w| !new.contains(&w.soul));
     let home: BTreeSet<Id> = homes.iter().map(|w| w.soul).collect();
     let mut by_size: BTreeMap<Size, Vec<Who>> = BTreeMap::from([(Size::Standard, homes)]);
     for w in bodies {
         let size = sizes.get(&w.body).copied().unwrap_or(Size::Standard);
         by_size.entry(size).or_default().push(w.clone());
     }
-    if given.is_empty() {
-        return Ok((given, left));
-    }
     let sizes = by_size.keys().copied().collect();
     let looks = Looks::new((tree, header), ground, sizes)?;
+    let mut ground_looks = GROUND_LOOKS;
     for most in LEFT_OPEN {
-        if given.is_empty() {
-            return Ok((given, left));
-        }
-        let guards = looks.at(standing(tree, &given, 0).map_err(|e| e.to_string())?)?;
+        let guards = loop {
+            if given.is_empty() && first.is_empty() {
+                return Ok(([given, first], left));
+            }
+            let mut effects = standing(tree, &given, 0).map_err(|e| e.to_string())?;
+            for (id, boxes) in &first {
+                let set = set_by_world(tree, *id, vec![(F_SOLIDS, boxes.clone())], 0);
+                effects.push(set.map_err(|e| e.to_string())?);
+            }
+            let guards = looks.at(effects)?;
+            let shut = match guards.get(&Size::Standard) {
+                Some(guard) if !first.is_empty() => guard.shut_off(tree, ground, WALKER),
+                _ => Vec::new(),
+            };
+            let mut out: BTreeMap<Id, Vec3> = BTreeMap::new();
+            for s in &shut {
+                let by = first.iter().filter(|f| s.by.contains(&f.0));
+                by.for_each(|f| {
+                    out.entry(f.0).or_insert(s.at);
+                });
+            }
+            if out.is_empty() {
+                // Said once, however often it is looked at from here on.
+                for s in shut.iter().filter(|s| s.by.is_empty()) {
+                    let why = format!(
+                        "what has its kind's boxes for the first time shuts off the ground at {}, and none of it was \
+                         found in the way there: they all get them",
+                        shown(s.at)
+                    );
+                    if !open.contains(&why) {
+                        open.push(why);
+                    }
+                }
+                break guards;
+            }
+            if ground_looks == 0 {
+                open.push(wait(first.len()));
+                left.extend(first.drain(..).map(|f| (f.0, sim::borders::SHUTS)));
+                continue;
+            }
+            ground_looks -= 1;
+            first.retain(|f| !out.contains_key(&f.0));
+            for (id, at) in out {
+                open.push(format!(
+                    "{} would have its kind's boxes for the first time, and would shut off the ground at {}: it stays \
+                     as it was, walked through, until a Soul has taken it away from there",
+                    called(tree, id),
+                    shown(at)
+                ));
+                left.insert(id, sim::borders::SHUTS);
+            }
+        };
+        let all: Vec<(Id, Value)> = given.iter().chain(&first).cloned().collect();
         // Each that stays open, with why: one with somebody's home in it and a Soul does for the home.
         let mut out: BTreeMap<Id, Option<Id>> = BTreeMap::new();
         for (size, guard) in &guards {
             let mut shut = guard.judge(by_size.get(size).map_or(&[][..], |b| b));
-            shut.retain(|s| !home.contains(&s.soul) || s.name != edit::IN_USE);
-            for (id, soul) in leave_open((tree, ground), &given, (guard, *size), &shut, most) {
+            // Whoever sits or lies in a thing, or holds it, is in no box's way for being there when that very thing has its
+            // boxes for the first time.
+            let its_own = |s: &Unsafe| s.thing.is_some_and(|u| first.iter().any(|f| f.0 == u.0));
+            shut.retain(|s| s.name != edit::IN_USE || !(home.contains(&s.soul) || its_own(s)));
+            for (id, soul) in leave_open((tree, ground), &all, (guard, *size), &shut, most) {
                 let why = out.entry(id).or_default();
                 *why = why.or(home.contains(&soul).then_some(soul));
             }
         }
         if out.is_empty() {
-            return Ok((given, left));
+            return Ok(([given, first], left));
         }
+        let along: BTreeSet<Id> = given.iter().map(|g| g.0).collect();
         given.retain(|(id, _)| !out.contains_key(id));
+        first.retain(|(id, _)| !out.contains_key(id));
         for (id, at_home) in out {
+            let (was, home, free) = match along.contains(&id) {
+                true => (
+                    "was laid before its kind stood in the way",
+                    sim::borders::HOME,
+                    "a start that finds an opening made in it",
+                ),
+                false => (
+                    "would have its kind's boxes for the first time",
+                    sim::borders::SHUTS,
+                    "a Soul has taken it away from there",
+                ),
+            };
             let (mark, why) = match at_home {
                 Some(what) => (
-                    sim::borders::HOME,
+                    home,
                     format!(
-                        "{} would be shut in: it stays open until a start that finds an opening made in it",
+                        "{} would be shut in: it stays open until {free}",
                         called(tree, what)
                     ),
                 ),
@@ -712,15 +896,18 @@ fn given_boxes(
                     "somebody is in it: it stays open until a start that finds nobody there".into(),
                 ),
             };
-            open.push(format!(
-                "{} was laid before its kind stood in the way, and {why}",
-                called(tree, id)
-            ));
+            open.push(format!("{} {was}, and {why}", called(tree, id)));
             left.insert(id, mark);
         }
     }
-    open.push(more(given.len()));
-    Ok((Vec::new(), left))
+    if !given.is_empty() {
+        open.push(more(given.len()));
+    }
+    if !first.is_empty() {
+        open.push(wait(first.len()));
+    }
+    left.extend(first.iter().map(|f| (f.0, sim::borders::SHUTS)));
+    Ok(([Vec::new(), Vec::new()], left))
 }
 
 /// Which of `given` are to stay open for each of `shut`, at most `most` for each, and whom each is for. For one who would
@@ -747,19 +934,42 @@ fn leave_open(
         by.into_iter().any(differ)
     };
     let parts: BTreeSet<Id> = given.iter().filter(parts).map(|g| g.0).collect();
+    // How far one laid along no line is from a point: the nearest side of its boxes.
+    let off = |id: Id, at: [i64; 2]| {
+        let boxes = guard.stands()?.0.filter(|b| b.0 == id);
+        boxes.map(|(_, b)| from_box(&b.ring, at)).min()
+    };
     let mut stay = Vec::new();
     for s in shut {
         let at = stood(tree, ground, s);
         let cut = s.name == edit::CUTS_OFF;
         let mut near: Vec<Id> = given.iter().map(|g| g.0).collect();
         near.sort_by_cached_key(|id| {
-            let far = sim::borders::how_far(tree, *id, at).unwrap_or(i64::MAX);
+            let far = sim::borders::how_far(tree, *id, at).or_else(|| off(*id, at));
+            let far = far.unwrap_or(i64::MAX);
             let not_it = cut && !parts.contains(id);
             (not_it, cut && sim::borders::opened(tree, *id), far, *id)
         });
         stay.extend(near.into_iter().take(most).map(|id| (id, s.soul)));
     }
     stay
+}
+
+/// Where `at`, µm, is on the plan, as a world's log says it.
+fn shown(at: Vec3) -> String {
+    let [x, z] = [at.x, at.z].map(|v| v as f64 / 1e6);
+    format!("({x:.1}, {z:.1}) m")
+}
+
+/// How far the point `at`, mm, is from the box whose corners are `ring`, µm: in mm, 0 within it.
+fn from_box(ring: &[[i64; 2]; 4], at: [i64; 2]) -> i64 {
+    let at = at.map(|v| v * 1000);
+    if sim::ground::scene::within(ring, at, 0) {
+        return 0;
+    }
+    let on = |[x, z]: [i64; 2]| Vec3::new(x, 0, z);
+    let side = |k: usize| sim::spots::to_segment(on(at), on(ring[k]), on(ring[(k + 1) % 4]));
+    (0..4).map(side).min().unwrap_or(i64::MAX) / 1000
 }
 
 /// Where on the plan of `ground` the one that `s` is about stands, mm.

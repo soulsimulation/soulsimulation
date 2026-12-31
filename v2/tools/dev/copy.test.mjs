@@ -174,7 +174,7 @@ test('a first start broken off before its world was whole begins anew, and one t
   for (const d of [half, whole]) {
     const left = await program(join(d, 'world'));
     for (const f of ['store', 'home', 'tmp']) mkdirSync(join(d, f));
-    for (const f of ['god.up', 'soul', 'mine.txt']) writeFileSync(join(d, f), '');
+    for (const f of ['god.up', 'soul.up', 'soul', 'mine.txt']) writeFileSync(join(d, f), '');
     writeFileSync(join(d, 'pids'), `${left.pid}\n`);
     writeFileSync(join(d, 'run'), JSON.stringify({ pid: 999_999, began: 'some day' }));   // a run that was killed with its watcher
     await hold(d, process.pid, 'empty', port, 1);
@@ -190,6 +190,11 @@ test('a first start broken off before its world was whole begins anew, and one t
   writeFileSync(join(busy, 'god.up'), '');
   await new Promise((ok) => s.listen(port, '127.0.0.1', ok));
   await assert.rejects(hold(busy, process.pid, '', port, 1), /is taken by another program: this world's address is .* for good/);
+  // A first start refused so leaves no folder of its own making, and one that was there stays.
+  const fresh = join(busy, 'new'), there = join(busy, 'there');
+  mkdirSync(there);
+  for (const d of [fresh, there]) await assert.rejects(hold(d, process.pid, 'empty', port, 1), /give --port and another first one/);
+  assert.deepEqual([existsSync(fresh), existsSync(there)], [false, true]);
   s.close();
   assert.deepEqual([existsSync(join(busy, 'run')), existsSync(join(busy, 'god.up'))], [false, true], 'refused, it is nobody\'s, and nothing is removed');
 });
@@ -260,6 +265,7 @@ test('--copy refuses what it cannot copy and what would lead it off this machine
     [['--copy', file('hand.json', '{"format":"souls-world/1","nodes":[]}')], /its nodes cannot be read/],
     [['--copy', 'pond-village'], /no public address/, { V2_PUBLIC_URL: 'https://world.example' }],
     [['--page'], /--page goes with --copy/],
+    [['--with-soul'], /--with-soul goes with --copy/],
     [['--copy', 'pond-village', '--page', '--port', '65530'], /at most 65500 with --page/],
   ]) {
     const r = run(args, env);
@@ -295,8 +301,12 @@ test('the copy\'s command opens no other home and asks no other world, and its a
   // stands in for the client: says what it was given
   const says = (as) => `console.log(JSON.stringify({ as: '${as}', words: process.argv.slice(2), command: process.env.SOULS_COMMAND, home: process.env.HOME, planted: process.env.PLANTED }))\n`;
   writeFileSync(join(d, 'home/soul.mjs'), says('fetched'));
-  writeFileSync(join(d, 'soul'), script(d, copy, { HOME: join(d, 'home') }), { mode: 0o700 });
+  // stands in for what starts the Soul: says so, and that it is done
+  const first = `{ echo started >> '${d}/first' && : > '${d}/soul.up'; }`, starts = () => (existsSync(join(d, 'first')) ? readFileSync(join(d, 'first'), 'utf8') : '');
+  writeFileSync(join(d, 'soul'), script(d, copy, { HOME: join(d, 'home') }, first), { mode: 0o700 });
   const run = (...words) => spawnSync(join(d, 'soul'), words, { encoding: 'utf8', cwd: home, env: { PATH: process.env.PATH, HOME: home, SOULS_HOME: home, PLANTED: 'x' } });
+  assert.equal(run('pair', other).status, 2);
+  assert.equal(starts(), '', 'nothing starts before a command is let through');
   assert.equal(JSON.parse(run('pair', copy).stdout).as, 'fetched', 'until the client has installed itself');
   writeFileSync(join(d, 'home/.souls/bin/eden.mjs'), says('installed'));
   for (const [named, ...words] of [
@@ -316,6 +326,7 @@ test('the copy\'s command opens no other home and asks no other world, and its a
     assert.equal(r.status, 0, r.stderr);
     assert.deepEqual(JSON.parse(r.stdout), { as: 'installed', words, command: join(d, 'soul'), home: join(d, 'home') });
   }
+  assert.equal(starts(), 'started\n', 'the first of them starts the Soul, and no later one');
 });
 
 const node = (id, kind, parent, more = {}) => ({ id, kind: `${kind}@1220aa`, parent, fields: {}, ...more });

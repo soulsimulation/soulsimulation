@@ -10,7 +10,7 @@ import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
 import {templateFromGltf} from './people.ts';
 import {CHARACTER_WIRE} from './character-wire.ts';
 import {HumanViews, setHumanGround, type SampledHuman} from './humans.ts';
-import {holdOf, type HoldPoint} from './held-hold.ts';
+import {holdOf, lentGrips, type HoldPoint} from './held-hold.ts';
 
 const box=(w:number,h:number,d:number)=>({min:[-w/2,0,-d/2] as const,max:[w/2,h,d/2] as const});
 const near=(got:readonly number[]|undefined,want:readonly number[],what='')=>assert(got&&got.length===want.length&&got.every((v,i)=>Math.abs(v-want[i])<1e-9),`${what}: ${got}, not ${want}`);
@@ -123,4 +123,29 @@ test('a thing the page cannot draw yet is in the hand as nothing, not as another
   assert.equal(meshes('cup',true),0,'its hands are known: the thing itself, or nothing');
   assert(meshes('cup',false)>0,'its hands are not known (its catalogue entry has not come): the stand-in, as before');
   assert.equal(meshes('thing',false),0,'one with no stand-in is not drawn as a hammer');
+});
+
+test('a borrowed grip holds for the borrower too, but for one at the rim of a broad kind (#11542)', () => {
+  const lent = (w: number, h: number, d: number, grip: [number, number, number]) => lentGrips([grip], { min: [-w / 2, 0, -d / 2], max: [w / 2, h, d / 2] });
+  for (const [what, w, h, d, grip] of [['a cup', 0.09, 0.09, 0.084, [0.062, 0.048, 0]], ['a kettle with its spout and handle', 0.56, 0.26, 0.2, [-0.135, 0.15, 0]],
+    ['a lamp by its pole', 0.44, 1.7, 0.44, [0, 0.9, 0]]] as const) assert.deepEqual(lent(w, h, d, [...grip]), [grip], what);
+  assert.deepEqual(lent(0.44, 0.915, 0.418, [0, 0.765, -0.2]), [], 'not a chair by its back');
+  assert.deepEqual(lentGrips([[0, 0.765, -0.2]]), [[0, 0.765, -0.2]], 'nothing known of its size: as it is');
+});
+
+test('one alone has a broad thing with a grip at each end, for two, as if it named neither (#12181)', () => {
+  const box = (w: number, h: number, d: number) => ({ min: [-w / 2, 0, -d / 2] as const, max: [w / 2, h, d / 2] as const });
+  const ends = (x: number): HoldPoint[] => [[-x, 0.44, 0], [x, 0.44, 0]], bench = box(1.37, 0.45, 0.31), sofa = box(2.1, 0.895, 0.88);
+  assert.deepEqual(holdOf(ends(0.665), bench), holdOf([], bench), 'a bench: by its near side, not from its middle');
+  assert.deepEqual(holdOf([[0, 0.7, -0.33], ...ends(1.035)], sofa), { grip: [0, 0.7, -0.33] }, 'a sofa: by its back');
+  for (const k of [0.5, 0.85]) { // drawn smaller, its ends may lie within one's arms: still held as at its own size
+    const at = (p: HoldPoint): HoldPoint => [p[0] * k, p[1] * k, p[2] * k], sized = (b: typeof bench) => ({ min: at(b.min), max: at(b.max) });
+    for (const [what, x, own] of [['bench', 0.665, bench], ['table', 0.575, box(1.17, 0.735, 0.77)]] as const)
+      assert.deepEqual(holdOf(ends(x).map(at), sized(own), k), holdOf([], sized(own), k), `a ${what} at ${k} of its size`);
+    assert.deepEqual(holdOf([[0, 0.7, -0.33], ...ends(1.035)].map((p) => at(p as HoldPoint)), sized(sofa), k), { grip: at([0, 0.7, -0.33]) }, `a sofa at ${k} of its size`);
+  }
+  const thin = holdOf([[-0.86, 0.044, 0], [0.86, 0.044, 0]], box(1.829, 0.089, 0.038)); // a plank: from above, its hands nearer together
+  assert.deepEqual(thin.pair?.map((p) => p.map((v) => +v.toFixed(3) + 0)), [[-0.35, 0.044, 0], [0.35, 0.044, 0]]);
+  const handles = holdOf([[-0.3, 0.5, 0], [0.3, 0.5, 0]], box(0.7, 0.6, 0.4)); // within one's arms: held by both
+  assert.deepEqual(handles.pair, [[-0.3, 0.5, 0], [0.3, 0.5, 0]]);
 });

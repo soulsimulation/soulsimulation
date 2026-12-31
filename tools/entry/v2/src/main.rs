@@ -500,6 +500,7 @@ fn role_kinds(kinds: &J) -> BTreeMap<String, ActivityKind> {
                 claims: vec![Want::One(Class::Manipulator)],
                 mv: None,
                 then: Vec::new(),
+                round: None,
                 stands: Vec::new(),
                 shape: None,
                 within: None,
@@ -537,6 +538,7 @@ fn role_kinds(kinds: &J) -> BTreeMap<String, ActivityKind> {
                 most: most.max(2),
                 beat: false,
                 follows: None,
+                across: false,
             },
         );
     }
@@ -1244,7 +1246,7 @@ impl Stage {
         };
         if self.slots.replace(id, places).is_ok() {
             for r in runs {
-                if let Err(e) = self.slots.run(id, r.slot, &r.course, r.stops, &r.own) {
+                if let Err(e) = self.slots.run(id, r.slot, &r.course, r.stops) {
                     eprintln!("a ride's seat run did not load: {}: {}", e.name, e.detail);
                 }
             }

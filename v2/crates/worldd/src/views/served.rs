@@ -30,6 +30,7 @@ use replica::ids::Id;
 
 use super::placed::PlacesAt;
 use super::subscription::{Hub, Request};
+use crate::round::Round;
 
 type R<T> = Result<T, Refusal>;
 
@@ -37,7 +38,7 @@ type R<T> = Result<T, Refusal>;
 const FRAME_MOST: usize = 64 * 1024;
 
 enum Cmd {
-    Record(Vec<u8>, Option<Arc<PlacesAt>>),
+    Record(Vec<u8>, Option<(Arc<PlacesAt>, Round)>),
     /// The records of the log this run began with are all read.
     LogEnds,
     Subscribe {
@@ -72,8 +73,8 @@ impl Feed {
     }
 
     /// One tick's record, with where the places bodies are held in are when it measures from them (#9150,
-    /// [`super::placed`]). Never waits.
-    pub fn record_with(&self, bytes: Vec<u8>, placed: Option<Arc<PlacesAt>>) {
+    /// [`super::placed`]), and who hears a sitter besides (#12145, [`crate::round`]). Never waits.
+    pub fn record_with(&self, bytes: Vec<u8>, placed: Option<(Arc<PlacesAt>, Round)>) {
         let _ = self.tx.send(Cmd::Record(bytes, placed));
     }
 
@@ -119,8 +120,9 @@ fn run(mut hub: Hub, rx: &Receiver<Cmd>) {
     while let Ok(cmd) = rx.recv() {
         match cmd {
             Cmd::Record(bytes, placed) => {
-                if let Some(at) = placed {
+                if let Some((at, round)) = placed {
                     hub.placed(at);
+                    hub.round(round);
                 }
                 let read = Part::read(&bytes).and_then(|p| hub.tick(&p));
                 if let Err(e) = read {

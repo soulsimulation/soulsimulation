@@ -12,9 +12,11 @@ import type { NativePose } from './recorded-carry.ts';
 import { entityId } from './entity-id.ts';
 import { layerDraws } from './layer-draws.ts';
 import { TICK_US } from './tick.ts';
+import type { SeatTurn } from './seat-turns.ts';
 import { ROW, STEP_US, type MovedRows } from './source/moving.ts';
 import { TICKS, type RecordedChunk } from './takes.ts';
 import { isBody, weatherOf, type OldWeather } from './world-state.ts';
+export { pastCarries } from './carry-page.ts';
 
 type Transition = NonNullable<Seeked['timeline']>['transitions'][number];
 /** How far apart a step of a body under way and its next one can be, world µs. The history keeps the first step a second or more
@@ -23,24 +25,27 @@ const STEPS_APART_US = 2 * TICKS * TICK_US;
 
 /** #10161: for each change of bundle `s` (its transitions by their place, its baseline -1), the next stored steps of the bodies
  *  that take one in it and are still under way; `later`, the bundle after it, holds the next steps of those at its end. Only a free body
- *  walks: one in a slot is where its slot is. */
+ *  walks: one in a slot is where its slot is. Who walks from one thing onto another (two pieces of a floor) leaves the one and is on
+ *  the other in the same moment (#11618): no end of the walk. */
 function nextSteps(s: Seeked, later: Seeked | null): Map<number, HistorySample[]> {
-  const out = new Map<number, HistorySample[]>(), under = new Map<string, { step: HistorySample; change: number }>(), own = s.timeline!.transitions.length, bodies = new Set<string>();
+  const out = new Map<number, HistorySample[]>(), under = new Map<string, { step: HistorySample; change: number }>(), own = s.timeline!.transitions.length, bodies = new Set<string>(), left = new Map<string, number>();
+  const back = (id: string, time: number) => { if ((left.get(id) ?? time) < time) under.delete(id); left.delete(id); };
   const take = (x: HistorySample, change: number) => {
     const was = under.get(x[0]);
     if (was && was.change < own && was.step[2] === null && x[2] === null && x[3] - was.step[3] <= STEPS_APART_US) out.set(was.change, [...(out.get(was.change) ?? []), x]);
     under.set(x[0], { step: x, change });
   };
   const read = (change: number, time: number, nodes: Seeked['nodes'], removed: string[], steps: HistorySample[]) => {
-    for (const id of removed) under.delete(id);
+    for (const id of removed) left.set(id, time);
     for (const n of nodes) {
       if (!isBody(n)) continue;
-      bodies.add(n.id);
+      bodies.add(n.id); back(n.id, time);
       const was = under.get(n.id)?.step;
       // it goes on to where it stopped (a walk that ended has no time of its own) and to where it came into another frame
       if (was && n.parent !== null && (n.at === null || n.parent !== was[1] || n.slot !== was[2])) take([n.id, n.parent, n.slot, time, ...n.pos], change);
       if (n.at === null) under.delete(n.id);
     }
+    for (const x of steps) back(x[0], time);
     for (const x of steps) if (bodies.has(x[0]) && x[3] > (under.get(x[0])?.step[3] ?? -Infinity)) take(x, change);
   };
   const as = (nodes: Seeked['nodes']) => nodes.flatMap((n): HistorySample[] => n.parent !== null && n.at !== null ? [[n.id, n.parent, n.slot, n.at, ...n.pos]] : []);
@@ -52,6 +57,18 @@ function nextSteps(s: Seeked, later: Seeked | null): Map<number, HistorySample[]
     for (const t of later.timeline.transitions) { if (t.at > later.timeline.from + STEPS_APART_US) break; read(own, t.at, t.nodes, t.removed, t.samples); }
   }
   return out;
+}
+
+/** #11618: where each body of these records stands still (a walk that ended has no time of its own). Its first step out of there is stored a tick
+ *  into it, up to seconds later: `from` gives the moment it set off, or it would creep there all the while, turned that way. */
+class Standing {
+  private readonly at = new Map<string, HistorySample>();
+  from(nodes: Seeked['nodes'], removed: string[], samples: HistorySample[], time: number): HistorySample[] {
+    const out = samples.flatMap((x): HistorySample[] => { const was = this.at.get(x[0]), off = x[3] - TICK_US; return was && x[2] === null && off > was[3] ? [[was[0], was[1], was[2], off, was[4], was[5], was[6]]] : []; });
+    for (const id of removed) this.at.delete(id);
+    for (const n of nodes) if (n.at !== null || n.parent === null || n.slot !== null || !isBody(n)) this.at.delete(n.id); else this.at.set(n.id, [n.id, n.parent, null, time, ...n.pos]);
+    return out;
+  }
 }
 
 /** Who was there at the end of bundle `s` and is not among `nodes`, the world as a later one begins. */
@@ -67,7 +84,8 @@ function leftSince(s: Seeked, nodes: Seeked['nodes']): string[] {
  *  and removals: future births, frames or membership are not applied to the baseline; bridge chunks are collected as
  *  each change lands. `first`: the window's first bundle, which plays from the moment asked for. `later`: the bundle after it,
  *  once that is read. `before`: the one played before it: where the world kept nothing between the two (#10378), nothing says who left
- *  in that time, so who is not in this one goes as it begins. */
+ *  in that time, so who is not in this one goes as it begins. `parts` has the whole bundle before the bridge makes a second of it: a
+ *  body turns to its hold before it has it. */
 export function feedBundle(s: Seeked, bridge: V2Bridge, parts: CarriedParts | undefined, take: () => void, first: boolean, step: number, later: Seeked | null = null, before: Seeked | null = null): void {
   const left = before?.thinned ? leftSince(before, s.nodes) : [];
   // #10161: a second of the past is made a moment after its end, but a walker's next step may be stored up to a second later. So the
@@ -95,15 +113,20 @@ export function feedBundle(s: Seeked, bridge: V2Bridge, parts: CarriedParts | un
     for (const n of nodes) if (n.roam && s.moved[n.id] && !given.has(n.id)) { given.add(n.id); over[n.id] = s.moved[n.id]; }
     return Object.keys(over).length ? { moved: over } : {};
   };
+  const standing = new Standing();
   const feed = (time: number, nodes: Seeked['nodes'], removed: string[], samples: Seeked['samples'], carryChanges: Seeked['carryChanges'], next: HistorySample[] = [], did: GesturesAt[] = []) => {
+    const off = standing.from(nodes, removed, samples, time);
     const message = { t: 'part' as const, p: { number: 0, from: time, to: time, nodes, removed, samples, carryChanges, ...(s.courses ? { courses: s.courses } : {}), ...movedOf(time, nodes, removed), ...(did.length ? { moves: did.flatMap((g) => g.moves), runEnds: did.flatMap((g) => g.runEnds) } : {}) } };
-    bridge.receive(ahead.length ? { ...message, p: { ...message.p, samples: [...ahead, ...samples] } } : message); ahead = next;
-    parts?.recorded.wholeTo(time); parts?.receive(message); take();
+    parts?.recorded.wholeTo(time); parts?.receive(message);
+    play.push(() => {
+      // (before the records: the bridge puts a body where its record has it first of all, and takes nothing earlier after that)
+      if (off.length) bridge.receive({ t: 'part', p: { number: 0, from: time, to: time, nodes: [], removed: [], samples: off } });
+      bridge.receive(ahead.length ? { ...message, p: { ...message.p, samples: [...ahead, ...samples] } } : message); ahead = next; take(); });
   };
-  const quiet = (q: number) => {
+  const play: (() => void)[] = [], quiet = (q: number) => play.push(() => {
     bridge.receive(ahead.length ? { t: 'part', p: { number: 0, from: q, to: q, nodes: [], removed: [], samples: ahead } } : { t: 'pointer', p: { newest: null, newestTo: null, period: 0, anchorWorld: 0, anchorWallMs: 0, quietUntil: q } });
     ahead = []; take();
-  };
+  });
   if (s.timeline) {
     const origin = s.timeline.from, changes = s.carryChanges ?? [], gestures = s.gestures ?? [], next = nextSteps(s, later);
     // #10161: a later bundle begins with where each body was just before it, often past its last step in the one before: it is there at its
@@ -128,11 +151,12 @@ export function feedBundle(s: Seeked, bridge: V2Bridge, parts: CarriedParts | un
     }
     const remaining = changes.filter((c) => c.at > last);
     if (remaining.length) feed(last = Math.max(last, ...remaining.map((c) => c.at)), [], [], [], remaining);
-    if (ahead.length) quiet(last);
+    play.push(() => { if (!ahead.length) return; bridge.receive({ t: 'part', p: { number: 0, from: last, to: last, nodes: [], removed: [], samples: ahead } }); ahead = []; take(); });
   } else {
     if (parts) throw Error('history: validated node timeline required for native carry playback');
     feed(first ? s.at : s.start, s.nodes, left, s.samples, s.carryChanges);
   }
+  for (const step of play) step();
 }
 
 /** #10286: the moves still under way as the bundle after `s` begins: those of `s` and those that were under way before it. */
@@ -159,7 +183,8 @@ export type PastThings = Record<string, { entry?: HeldEntry; pose: Pick<NativePo
    *  spot (it is hidden with the storey that one is on). */
   e?: Entity; inPlaceOf?: string }>;
 /** A picture made of a thing of the past; `step`: its glow and flame at page time (s), each frame it is drawn. */
-export type Made = Pick<HeldPicture, 'object' | 'dispose'> & { step?(t: number): void };
+export type Made = Pick<HeldPicture, 'object' | 'dispose'> & { step?(t: number): void; /** #11563: its slow parts as they were at world µs `us`. */ at?(us: number): void;
+  /** #12178: how far its ring of seats is round (null: the world moves none of them): what turns with it does so from the next `step`. */ ring?(t: SeatTurn | null): void };
 
 /** #9849: the things that are in a hand at any time in a past window, and where each is at a moment of it. Whether one is in
  *  a hand is read from what the bodies are drawn with (`entities`), so it is never in a hand and at a place at once. */

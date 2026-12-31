@@ -29,6 +29,13 @@ fn wave_world(
         json::parse(&std::fs::read_to_string(root.join("greetings/wave_together.json")).unwrap())
             .unwrap();
     super::member_steps::work(&mut entry, "moves");
+    // A post, 10 cm thick: it fits between the two where they are born.
+    let post = std::fs::read_to_string(root.join("scenery/pier_stump.json")).unwrap();
+    let thin = post
+        .replace("[300, 1100, 300]", "[100, 1100, 100]")
+        .replace("[0, 0, 150, 150, 0, 0, 1100]", "[0, 0, 50, 50, 0, 0, 1100]");
+    assert_ne!(thin, post);
+    std::fs::write(entries.join("pier_stump.json"), thin).unwrap();
     // Two required places: the world waits for both joined members before placing either.
     let json::Value::Obj(root) = &mut entry else {
         panic!("entry")
@@ -298,13 +305,25 @@ fn within<T>(seconds: u64, what: &str, mut read: impl FnMut() -> Option<T>) -> T
 
 /// A member another body keeps off its place walks there a bounded number of times, each walk said as one step, as any
 /// member's place walk ([`worldd::bodies::PLACES_AGAIN`]); then it is left off its place where it stands, and the
-/// moves begin, each still naming its member's join.
+/// moves begin, each still naming its member's join. The two stand round a post: such a ring stays round what stands in
+/// its middle (#11932), where any other is laid clear of a body at rest and nobody is kept off.
 #[test]
 fn a_member_kept_off_its_place_is_left_off_after_bounded_steps() {
     // The places, as a first world lays them for these two members: 9 m round a ring of two, each place well off
     // where any of the three is born, so the third can stand on one before the two are born.
     // Three Souls are seeded in both, as where each is born follows how many there are; here the third never acts.
-    let (w, mut server, mut hands, activity) = wave(&scratch("ms-off-a"), 3, 9000, None);
+    let author = creator(0xe6);
+    let round_a_post = |name: &str, stand: Option<Vec3>| {
+        let d = scratch(name);
+        let (w, server, hands, activity) = wave_world(&d, 3, 9000, stand, Some(author.0));
+        let [a, b] = [0, 1].map(|k: usize| body_at(&w, body_of(&w, hands[k].soul)));
+        let middle = ((a.x + b.x) / 2, (a.z + b.z) / 2);
+        let (_, rules) = served_copy(&w);
+        let post = on_ground(&w, &rules, "eden:pier_stump", middle);
+        super::member_bay::place(&w, &d.join("s"), author, &[post]);
+        (w, server, hands, activity)
+    };
+    let (w, mut server, mut hands, activity) = round_a_post("ms-off-a", None);
     let bodies: Vec<_> = hands[..2].iter().map(|h| body_of(&w, h.soul)).collect();
     let before: Vec<_> = bodies.iter().map(|b| body_at(&w, *b)).collect();
     join_all(&w, &mut hands[..2], activity);
@@ -319,7 +338,7 @@ fn a_member_kept_off_its_place_is_left_off_after_bounded_steps() {
     server.child.kill().unwrap();
     server.child.wait().unwrap();
     // The same two members in a second world, and a third Soul standing on the second member's place.
-    let (w, _server, mut hands, activity) = wave(&scratch("ms-off-b"), 3, 9000, Some(places[1]));
+    let (w, _server, mut hands, activity) = round_a_post("ms-off-b", Some(places[1]));
     let bodies: Vec<_> = hands.iter().map(|h| body_of(&w, h.soul)).collect();
     assert_eq!(
         bodies[..2]

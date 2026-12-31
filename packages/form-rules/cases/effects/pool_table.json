@@ -1,0 +1,1092 @@
+{
+ "format": "souls-effect-cases/1",
+ "about": "eden:pool_table (#12214): whoever joins has a cue in the hand and gives it back as it leaves; each shot counts, after five every ball is down and they are racked again; one whose cue is gone leaves too, and the cues are set out again once nobody plays.",
+ "cases": [
+  {
+   "name": "pool_table/two_take_a_cue_play_it_out_and_rack_again",
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "room": {
+      "loose": [
+       "b1",
+       "t1",
+       "b2",
+       "b3"
+      ]
+     },
+     "t1": {
+      "kind": "eden:pool_table"
+     },
+     "b1": {
+      "hands": {
+       "left": null,
+       "right": null
+      }
+     },
+     "b2": {
+      "hands": {
+       "left": null,
+       "right": null
+      }
+     },
+     "b3": {
+      "hands": {
+       "left": null,
+       "right": null
+      }
+     }
+    }
+   },
+   "do": [
+    {
+     "actor": "b1",
+     "act": {
+      "this": "t1",
+      "form": "play",
+      "args": {
+       "place": "break_end"
+      }
+     },
+     "receipt": "pc1",
+     "expect": {
+      "verdict": "yes",
+      "changes": [
+       {
+        "change": "link",
+        "node": "t1",
+        "link": "player",
+        "n": 1,
+        "end": "b1"
+       },
+       {
+        "change": "reparent",
+        "node": "b1",
+        "to": {
+         "node": "t1",
+         "slot": "break_end"
+        }
+       },
+       {
+        "change": "set",
+        "node": "t1",
+        "field": "cues",
+        "n": 31,
+        "to": 1
+       },
+       {
+        "change": "create",
+        "node": "pc1.0",
+        "kind": "eden:pool_cue",
+        "to": {
+         "node": "b1",
+         "hand": "left"
+        }
+       }
+      ],
+      "events": [
+       {
+        "event": "eden:joined_the_game",
+        "node": "t1",
+        "changes": [
+         0
+        ]
+       },
+       {
+        "event": "eden:took_a_place",
+        "node": "t1",
+        "changes": [
+         1
+        ]
+       },
+       {
+        "event": "eden:took_a_cue",
+        "node": "t1",
+        "changes": [
+         2
+        ]
+       },
+       {
+        "event": "eden:took_a_cue",
+        "node": "t1",
+        "changes": [
+         3
+        ]
+       },
+       {
+        "event": "eden:cues_due",
+        "node": "t1",
+        "changes": []
+       }
+      ],
+      "timers": [
+       {
+        "node": "t1",
+        "form": "set_out_cues",
+        "after_us": 600000000,
+        "event": 4
+       }
+      ]
+     }
+    },
+    {
+     "actor": "b2",
+     "act": {
+      "this": "t1",
+      "form": "play",
+      "args": {
+       "place": "side"
+      }
+     },
+     "receipt": "pc2",
+     "expect": {
+      "verdict": "yes",
+      "changes": [
+       {
+        "change": "link",
+        "node": "t1",
+        "link": "player",
+        "n": 1,
+        "end": "b2"
+       },
+       {
+        "change": "reparent",
+        "node": "b2",
+        "to": {
+         "node": "t1",
+         "slot": "side"
+        }
+       },
+       {
+        "change": "set",
+        "node": "t1",
+        "field": "cues",
+        "n": 31,
+        "to": 0
+       },
+       {
+        "change": "create",
+        "node": "pc2.0",
+        "kind": "eden:pool_cue",
+        "to": {
+         "node": "b2",
+         "hand": "left"
+        }
+       }
+      ],
+      "events": [
+       {
+        "event": "eden:joined_the_game",
+        "node": "t1",
+        "changes": [
+         0
+        ]
+       },
+       {
+        "event": "eden:took_a_place",
+        "node": "t1",
+        "changes": [
+         1
+        ]
+       },
+       {
+        "event": "eden:took_a_cue",
+        "node": "t1",
+        "changes": [
+         2
+        ]
+       },
+       {
+        "event": "eden:took_a_cue",
+        "node": "t1",
+        "changes": [
+         3
+        ]
+       },
+       {
+        "event": "eden:cues_due",
+        "node": "t1",
+        "changes": []
+       }
+      ],
+      "timers": [
+       {
+        "node": "t1",
+        "form": "set_out_cues",
+        "after_us": 600000000,
+        "event": 4
+       }
+      ]
+     }
+    },
+    {
+     "actor": "b3",
+     "act": {
+      "this": "t1",
+      "form": "play",
+      "args": {
+       "place": "side"
+      }
+     },
+     "receipt": "pc3",
+     "expect": {
+      "verdict": "no",
+      "reason": "slot_taken",
+      "need": 0
+     }
+    },
+    {
+     "actor": "b1",
+     "act": {
+      "this": "t1",
+      "form": "shoot"
+     },
+     "receipt": "pc4",
+     "expect": {
+      "verdict": "yes",
+      "changes": [
+       {
+        "change": "set",
+        "node": "t1",
+        "field": "racked",
+        "n": 28,
+        "to": 0
+       },
+       {
+        "change": "set",
+        "node": "t1",
+        "field": "shots",
+        "n": 30,
+        "to": 1
+       }
+      ],
+      "events": [
+       {
+        "event": "eden:shot_taken",
+        "node": "t1",
+        "changes": [
+         0
+        ]
+       },
+       {
+        "event": "eden:shot_taken",
+        "node": "t1",
+        "changes": [
+         1
+        ]
+       }
+      ],
+      "timers": []
+     }
+    },
+    {
+     "actor": "b2",
+     "act": {
+      "this": "t1",
+      "form": "shoot"
+     },
+     "receipt": "pc5",
+     "expect": {
+      "verdict": "yes",
+      "changes": [
+       {
+        "change": "set",
+        "node": "t1",
+        "field": "racked",
+        "n": 28,
+        "to": 0
+       },
+       {
+        "change": "set",
+        "node": "t1",
+        "field": "shots",
+        "n": 30,
+        "to": 2
+       }
+      ],
+      "events": [
+       {
+        "event": "eden:shot_taken",
+        "node": "t1",
+        "changes": [
+         0
+        ]
+       },
+       {
+        "event": "eden:shot_taken",
+        "node": "t1",
+        "changes": [
+         1
+        ]
+       }
+      ],
+      "timers": []
+     }
+    },
+    {
+     "actor": "b1",
+     "act": {
+      "this": "t1",
+      "form": "shoot"
+     },
+     "receipt": "pc6",
+     "expect": {
+      "verdict": "yes",
+      "changes": [
+       {
+        "change": "set",
+        "node": "t1",
+        "field": "racked",
+        "n": 28,
+        "to": 0
+       },
+       {
+        "change": "set",
+        "node": "t1",
+        "field": "shots",
+        "n": 30,
+        "to": 3
+       }
+      ],
+      "events": [
+       {
+        "event": "eden:shot_taken",
+        "node": "t1",
+        "changes": [
+         0
+        ]
+       },
+       {
+        "event": "eden:shot_taken",
+        "node": "t1",
+        "changes": [
+         1
+        ]
+       }
+      ],
+      "timers": []
+     }
+    },
+    {
+     "actor": "b2",
+     "act": {
+      "this": "t1",
+      "form": "shoot"
+     },
+     "receipt": "pc7",
+     "expect": {
+      "verdict": "yes",
+      "changes": [
+       {
+        "change": "set",
+        "node": "t1",
+        "field": "racked",
+        "n": 28,
+        "to": 0
+       },
+       {
+        "change": "set",
+        "node": "t1",
+        "field": "shots",
+        "n": 30,
+        "to": 4
+       }
+      ],
+      "events": [
+       {
+        "event": "eden:shot_taken",
+        "node": "t1",
+        "changes": [
+         0
+        ]
+       },
+       {
+        "event": "eden:shot_taken",
+        "node": "t1",
+        "changes": [
+         1
+        ]
+       }
+      ],
+      "timers": []
+     }
+    },
+    {
+     "actor": "b1",
+     "act": {
+      "this": "t1",
+      "form": "shoot"
+     },
+     "receipt": "pc8",
+     "expect": {
+      "verdict": "yes",
+      "changes": [
+       {
+        "change": "set",
+        "node": "t1",
+        "field": "racked",
+        "n": 28,
+        "to": 0
+       },
+       {
+        "change": "set",
+        "node": "t1",
+        "field": "shots",
+        "n": 30,
+        "to": 5
+       }
+      ],
+      "events": [
+       {
+        "event": "eden:shot_taken",
+        "node": "t1",
+        "changes": [
+         0
+        ]
+       },
+       {
+        "event": "eden:shot_taken",
+        "node": "t1",
+        "changes": [
+         1
+        ]
+       }
+      ],
+      "timers": []
+     }
+    },
+    {
+     "actor": "b2",
+     "act": {
+      "this": "t1",
+      "form": "shoot"
+     },
+     "receipt": "pc9",
+     "expect": {
+      "verdict": "no",
+      "reason": "field_differs",
+      "need": 1
+     }
+    },
+    {
+     "actor": "b3",
+     "act": {
+      "this": "t1",
+      "form": "rack"
+     },
+     "receipt": "pc10",
+     "expect": {
+      "verdict": "yes",
+      "changes": [
+       {
+        "change": "set",
+        "node": "t1",
+        "field": "racked",
+        "n": 28,
+        "to": 1
+       },
+       {
+        "change": "set",
+        "node": "t1",
+        "field": "shots",
+        "n": 30,
+        "to": 0
+       }
+      ],
+      "events": [
+       {
+        "event": "eden:balls_racked",
+        "node": "t1",
+        "changes": [
+         0
+        ]
+       },
+       {
+        "event": "eden:balls_racked",
+        "node": "t1",
+        "changes": [
+         1
+        ]
+       }
+      ],
+      "timers": []
+     }
+    },
+    {
+     "actor": "b2",
+     "act": {
+      "this": "t1",
+      "form": "shoot"
+     },
+     "receipt": "pc11",
+     "expect": {
+      "verdict": "yes",
+      "changes": [
+       {
+        "change": "set",
+        "node": "t1",
+        "field": "racked",
+        "n": 28,
+        "to": 0
+       },
+       {
+        "change": "set",
+        "node": "t1",
+        "field": "shots",
+        "n": 30,
+        "to": 1
+       }
+      ],
+      "events": [
+       {
+        "event": "eden:shot_taken",
+        "node": "t1",
+        "changes": [
+         0
+        ]
+       },
+       {
+        "event": "eden:shot_taken",
+        "node": "t1",
+        "changes": [
+         1
+        ]
+       }
+      ],
+      "timers": []
+     }
+    },
+    {
+     "actor": "b2",
+     "act": {
+      "this": "t1",
+      "form": "leave"
+     },
+     "receipt": "pc12",
+     "expect": {
+      "verdict": "yes",
+      "changes": [
+       {
+        "change": "unlink",
+        "node": "t1",
+        "link": "player",
+        "n": 1,
+        "end": "b2"
+       },
+       {
+        "change": "reparent",
+        "node": "b2",
+        "to": {
+         "node": "room"
+        }
+       },
+       {
+        "change": "set",
+        "node": "pc2.0",
+        "field": "cues",
+        "n": 28,
+        "to": 0,
+        "by": -1
+       },
+       {
+        "change": "set",
+        "node": "t1",
+        "field": "cues",
+        "n": 31,
+        "to": 1,
+        "by": 1
+       },
+       {
+        "change": "remove",
+        "node": "pc2.0"
+       }
+      ],
+      "events": [
+       {
+        "event": "eden:left_the_game",
+        "node": "t1",
+        "changes": [
+         0
+        ]
+       },
+       {
+        "event": "eden:stepped_away",
+        "node": "t1",
+        "changes": [
+         1
+        ]
+       },
+       {
+        "event": "eden:put_the_cue_back",
+        "node": "t1",
+        "changes": [
+         2,
+         3
+        ]
+       },
+       {
+        "event": "eden:put_the_cue_back",
+        "node": "t1",
+        "changes": [
+         4
+        ]
+       }
+      ],
+      "timers": []
+     }
+    },
+    {
+     "actor": "b3",
+     "act": {
+      "this": "t1",
+      "form": "leave"
+     },
+     "receipt": "pc13",
+     "expect": {
+      "verdict": "no",
+      "reason": "not_linked"
+     }
+    },
+    {
+     "actor": "b1",
+     "act": {
+      "this": "t1",
+      "form": "leave"
+     },
+     "receipt": "pc14",
+     "expect": {
+      "verdict": "yes",
+      "changes": [
+       {
+        "change": "unlink",
+        "node": "t1",
+        "link": "player",
+        "n": 1,
+        "end": "b1"
+       },
+       {
+        "change": "reparent",
+        "node": "b1",
+        "to": {
+         "node": "room"
+        }
+       },
+       {
+        "change": "set",
+        "node": "pc1.0",
+        "field": "cues",
+        "n": 28,
+        "to": 0,
+        "by": -1
+       },
+       {
+        "change": "set",
+        "node": "t1",
+        "field": "cues",
+        "n": 31,
+        "to": 2,
+        "by": 1
+       },
+       {
+        "change": "remove",
+        "node": "pc1.0"
+       }
+      ],
+      "events": [
+       {
+        "event": "eden:left_the_game",
+        "node": "t1",
+        "changes": [
+         0
+        ]
+       },
+       {
+        "event": "eden:stepped_away",
+        "node": "t1",
+        "changes": [
+         1
+        ]
+       },
+       {
+        "event": "eden:put_the_cue_back",
+        "node": "t1",
+        "changes": [
+         2,
+         3
+        ]
+       },
+       {
+        "event": "eden:put_the_cue_back",
+        "node": "t1",
+        "changes": [
+         4
+        ]
+       }
+      ],
+      "timers": []
+     }
+    }
+   ],
+   "after": {
+    "t1": {
+     "kind": "eden:pool_table",
+     "links": {
+      "player": []
+     },
+     "slots": {
+      "break_end": [],
+      "side": []
+     },
+     "fields": {
+      "cues": 2,
+      "racked": 0,
+      "shots": 1
+     }
+    },
+    "b1": {
+     "hands": {
+      "left": null,
+      "right": null
+     }
+    },
+    "b2": {
+     "hands": {
+      "left": null,
+      "right": null
+     }
+    }
+   }
+  },
+  {
+   "name": "pool_table/one_whose_cue_is_gone_leaves_and_cues_are_set_out",
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "room": {
+      "loose": [
+       "t1"
+      ]
+     },
+     "t1": {
+      "kind": "eden:pool_table",
+      "fields": {
+       "cues": 0
+      },
+      "links": {
+       "player": [
+        "b1"
+       ]
+      },
+      "slots": {
+       "side": [
+        "b1"
+       ]
+      }
+     },
+     "b1": {
+      "hands": {
+       "left": null,
+       "right": null
+      }
+     }
+    }
+   },
+   "do": [
+    {
+     "actor": "b1",
+     "act": {
+      "this": "t1",
+      "form": "leave"
+     },
+     "receipt": "pd1",
+     "expect": {
+      "verdict": "yes",
+      "changes": [
+       {
+        "change": "unlink",
+        "node": "t1",
+        "link": "player",
+        "n": 1,
+        "end": "b1"
+       },
+       {
+        "change": "reparent",
+        "node": "b1",
+        "to": {
+         "node": "room"
+        }
+       }
+      ],
+      "events": [
+       {
+        "event": "eden:left_the_game",
+        "node": "t1",
+        "changes": [
+         0
+        ]
+       },
+       {
+        "event": "eden:stepped_away",
+        "node": "t1",
+        "changes": [
+         1
+        ]
+       },
+       {
+        "event": "eden:put_the_cue_back",
+        "node": "t1",
+        "changes": []
+       },
+       {
+        "event": "eden:put_the_cue_back",
+        "node": "t1",
+        "changes": []
+       }
+      ],
+      "timers": []
+     }
+    },
+    {
+     "actor": "b1",
+     "act": {
+      "this": "t1",
+      "form": "set_out_cues"
+     },
+     "receipt": "pd2",
+     "expect": {
+      "verdict": "yes",
+      "changes": [
+       {
+        "change": "set",
+        "node": "t1",
+        "field": "cues",
+        "n": 31,
+        "to": 2
+       }
+      ],
+      "events": [
+       {
+        "event": "eden:cues_set_out",
+        "node": "t1",
+        "changes": [
+         0
+        ]
+       }
+      ],
+      "timers": []
+     }
+    }
+   ],
+   "after": {
+    "t1": {
+     "kind": "eden:pool_table",
+     "fields": {
+      "cues": 2
+     },
+     "links": {
+      "player": []
+     },
+     "slots": {
+      "side": []
+     }
+    }
+   }
+  },
+  {
+   "name": "pool_table/one_off_its_place_gives_the_cue_back",
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "room": {
+      "loose": [
+       "b1",
+       "t1"
+      ]
+     },
+     "t1": {
+      "kind": "eden:pool_table",
+      "fields": {
+       "cues": 1
+      }
+     },
+     "b1": {
+      "hands": {
+       "left": "c1",
+       "right": null
+      }
+     },
+     "c1": {
+      "kind": "eden:pool_cue"
+     }
+    }
+   },
+   "do": [
+    {
+     "actor": "b1",
+     "act": {
+      "this": "t1",
+      "form": "give_back"
+     },
+     "receipt": "pe1",
+     "expect": {
+      "verdict": "yes",
+      "changes": [
+       {
+        "change": "set",
+        "node": "c1",
+        "field": "cues",
+        "n": 28,
+        "to": 0,
+        "by": -1
+       },
+       {
+        "change": "set",
+        "node": "t1",
+        "field": "cues",
+        "n": 31,
+        "to": 2,
+        "by": 1
+       },
+       {
+        "change": "remove",
+        "node": "c1"
+       }
+      ],
+      "events": [
+       {
+        "event": "eden:put_the_cue_back",
+        "node": "t1",
+        "changes": [
+         0,
+         1
+        ]
+       },
+       {
+        "event": "eden:put_the_cue_back",
+        "node": "t1",
+        "changes": [
+         2
+        ]
+       }
+      ],
+      "timers": []
+     }
+    },
+    {
+     "actor": "b1",
+     "act": {
+      "this": "t1",
+      "form": "play",
+      "args": {
+       "place": "side"
+      }
+     },
+     "receipt": "pe2",
+     "expect": {
+      "verdict": "yes",
+      "changes": [
+       {
+        "change": "link",
+        "node": "t1",
+        "link": "player",
+        "n": 1,
+        "end": "b1"
+       },
+       {
+        "change": "reparent",
+        "node": "b1",
+        "to": {
+         "node": "t1",
+         "slot": "side"
+        }
+       },
+       {
+        "change": "set",
+        "node": "t1",
+        "field": "cues",
+        "n": 31,
+        "to": 1
+       },
+       {
+        "change": "create",
+        "node": "pe2.0",
+        "kind": "eden:pool_cue",
+        "to": {
+         "node": "b1",
+         "hand": "left"
+        }
+       }
+      ],
+      "events": [
+       {
+        "event": "eden:joined_the_game",
+        "node": "t1",
+        "changes": [
+         0
+        ]
+       },
+       {
+        "event": "eden:took_a_place",
+        "node": "t1",
+        "changes": [
+         1
+        ]
+       },
+       {
+        "event": "eden:took_a_cue",
+        "node": "t1",
+        "changes": [
+         2
+        ]
+       },
+       {
+        "event": "eden:took_a_cue",
+        "node": "t1",
+        "changes": [
+         3
+        ]
+       },
+       {
+        "event": "eden:cues_due",
+        "node": "t1",
+        "changes": []
+       }
+      ],
+      "timers": [
+       {
+        "node": "t1",
+        "form": "set_out_cues",
+        "after_us": 600000000,
+        "event": 4
+       }
+      ]
+     }
+    }
+   ],
+   "after": {
+    "t1": {
+     "kind": "eden:pool_table",
+     "fields": {
+      "cues": 1
+     },
+     "links": {
+      "player": [
+       "b1"
+      ]
+     },
+     "slots": {
+      "side": [
+       "b1"
+      ]
+     }
+    },
+    "b1": {
+     "hands": {
+      "left": "pe2.0",
+      "right": null
+     }
+    }
+   }
+  }
+ ]
+}

@@ -9,7 +9,7 @@ use i_overlay::core::overlay_rule::OverlayRule;
 use replica::encode::Value;
 use replica::ids::{Id, Scope, sha256};
 use replica::pose::{Frame, Quat, Support, Vec3};
-use replica::tree::{Handle, Tree};
+use replica::tree::{Handle, NodeRef, Tree};
 use replica::world_model::plain;
 
 use super::{BODY_HIGH, BODY_LOW, P, STEP, ccw, op};
@@ -47,6 +47,9 @@ pub fn solids_for_entry(entry: &replica::rules::json::Value) -> Result<Option<Va
         return Ok(None);
     };
     if let Some(solids) = geometry.get("solids_mm") {
+        if replica::kinds::follows::any(entry) {
+            return Ok(defined::solids_of(entry));
+        }
         if solids.arr().is_some_and(|rows| rows.is_empty()) {
             return Ok(Some(Value::Array(Vec::new())));
         }
@@ -159,6 +162,9 @@ pub struct Scene {
     /// Ground cover on the open ground (footpaths, lawns, beds, shores, piers): floors with no room whose every
     /// surface is within [`STEP`] of the ground. They are walked as the open ground, over water too (a pier).
     pub covers: Vec<Surface>,
+    /// Ground cover that lies on the land under it (#11470, [`lies_on_land`]): the land is stood on, and these say only
+    /// where it lies, so a change of the land or of a water under it reads it again.
+    pub laid: Vec<Surface>,
     /// The tops of the open ground's low boxes a body stands on (#5916, [`box_tops`]): each such box's outline at its
     /// top. Not ground cover: the open ground is cut as before, and where a body stands on one it stands on its top
     /// ([`Terrain::with_tops`]).
@@ -1007,17 +1013,26 @@ impl Terrain {
 
     /// The terrain `after` with this one's tiles where they are the same (shared, never copied), its tops none, and the
     /// boxes (`[x0, z0, x1, z1]` µm, one a tile) round the samples and cells that differ, each grown by one cell: the
-    /// ground a terrain edit changes (#8366). `None` when the two cannot be compared tile by tile: another tile size,
-    /// a tile that came or went, or a tile of other samples a side.
+    /// ground a terrain edit changes (#8366); of a tile that came or went, the whole tile (#11626). `None` when the two
+    /// cannot be compared tile by tile: another tile size, or a tile of other samples a side.
     pub fn changed(&self, after: &Terrain) -> Option<(Terrain, Vec<[i64; 4]>)> {
-        if self.side != after.side || self.tiles.len() != after.tiles.len() {
+        if self.side != after.side {
             return None;
         }
         let (mut tiles, mut boxes) = (std::collections::HashMap::new(), Vec::new());
-        let mut keys: Vec<&(i64, i64)> = after.tiles.keys().collect();
-        keys.sort();
+        let keys: std::collections::BTreeSet<&(i64, i64)> =
+            self.tiles.keys().chain(after.tiles.keys()).collect();
         for k in keys {
-            let (old, new) = (self.tiles.get(k)?, &after.tiles[k]);
+            let (old, new) = match (self.tiles.get(k), after.tiles.get(k)) {
+                (Some(old), Some(new)) => (old, new),
+                (old, new) => {
+                    let n = old.or(new).map_or(1, |t| t.n.max(1)) as i64;
+                    let ([x0, z0, x1, z1], step) = (tile_box(self.side, *k), self.side / n);
+                    boxes.push([x0 - step, z0 - step, x1 + step, z1 + step]);
+                    tiles.extend(new.map(|t| (*k, std::sync::Arc::clone(t))));
+                    continue;
+                }
+            };
             if old.n != new.n {
                 return None;
             }
@@ -1063,6 +1078,18 @@ impl Terrain {
             },
             boxes,
         ))
+    }
+
+    /// Whether the two have tiles at the same places.
+    pub(super) fn tiled_as(&self, other: &Terrain) -> bool {
+        self.tiles.len() == other.tiles.len()
+            && self.tiles.keys().all(|k| other.tiles.contains_key(k))
+    }
+
+    /// The box its tiles cover, µm, its far edges not on it, as [`Scene::of`] widens the squares cut by them.
+    pub(super) fn reach(&self) -> Option<[i64; 4]> {
+        let keys: Vec<(i64, i64)> = self.tiles.keys().copied().collect();
+        tiles_box(self.side, &keys).map(|b| [b[0], b[1], b[2] - 1_000, b[3] - 1_000])
     }
 
     /// The tops it carries whose bounds may come into the box `b` (µm), in their one order: each one's height and its
@@ -1140,6 +1167,28 @@ impl Terrain {
             u: fx - i * cell,
             v: fz - j * cell,
         })
+    }
+
+    /// Whether the terrain (its tops aside) is lower than `y` µm at a corner of the ring `ring` or at one of its own
+    /// samples inside it. A dip narrower than its samples, at the edge alone, is not seen.
+    fn lower(&self, ring: &[Xz], y: i64) -> bool {
+        let low = |p: &Xz| self.terrain_at(p[0], p[1]).is_some_and(|h| h < y);
+        let [x0, z0, x1, z1] = xz_bounds(ring);
+        ring.iter().any(low)
+            || self.tiles.iter().any(|((tx, tz), tile)| {
+                let (x, z, step) = (tx * self.side, tz * self.side, self.side / tile.n as i64);
+                // The samples of a row or a column that lie within the ring's bounds.
+                let within = |from: i64, a: i64, b: i64| {
+                    let first = (a - from + step - 1).div_euclid(step).max(0);
+                    first..=(b - from).div_euclid(step).min(tile.n as i64)
+                };
+                within(z, z0, z1).any(|j| {
+                    within(x, x0, x1).any(|i| {
+                        tile.height(i as usize, j as usize) < y
+                            && inside(ring, [x + i * step, z + j * step])
+                    })
+                })
+            })
     }
 
     /// The heights at a cell's four corners, µm: (i, j), (i + 1, j), (i, j + 1), (i + 1, j + 1).
@@ -1341,7 +1390,7 @@ impl Xform {
     }
 }
 
-pub(super) fn kind_of(tree: &Tree, h: Handle) -> String {
+pub(crate) fn kind_of(tree: &Tree, h: Handle) -> String {
     tree.node(h)
         .map(|n| plain(n.kind().as_str()).to_owned())
         .unwrap_or_default()
@@ -1673,7 +1722,12 @@ pub fn without_under_boxes<R>(f: impl FnOnce() -> R) -> R {
 
 /// The boxes of node `h` (an N1 `solids` row each), moved into the frame by `x`, and the box under its slots or its
 /// top ([`under_slots`]) when it has one.
-fn solids_of(tree: &Tree, h: Handle, x: &Xform, out: &mut Vec<Solid>) -> Result<(), String> {
+pub(crate) fn solids_of(
+    tree: &Tree,
+    h: Handle,
+    x: &Xform,
+    out: &mut Vec<Solid>,
+) -> Result<(), String> {
     solids_with_tops(tree, h, x, out, None)
 }
 
@@ -2008,11 +2062,18 @@ fn borne(tree: &Tree, floor: Handle) -> bool {
 
 /// A floor's surfaces (N1's `F_SURFACES`, in the frame of the floor's thing), moved by `x`: none while it is not
 /// [`braced`].
-fn surfaces_of(tree: &Tree, floor: Handle, x: &Xform) -> Result<Vec<Surface>, String> {
+pub(super) fn surfaces_of(tree: &Tree, floor: Handle, x: &Xform) -> Result<Vec<Surface>, String> {
     match braced(tree, floor) {
         true => surfaces_held(tree, floor, x),
         false => Ok(Vec::new()),
     }
+}
+
+/// The heights of a floor's surfaces, in the frame of the floor's thing.
+pub(super) fn tops_of(tree: &Tree, floor: Handle) -> impl Iterator<Item = i64> + '_ {
+    let all = tree.node(floor).and_then(|n| n.fields().get(&F_SURFACES));
+    let rows = all.map(row).unwrap_or(&[]).iter();
+    rows.filter_map(|s| um(row(s).first()?))
 }
 
 /// [`surfaces_of`] a floor whether it is [`braced`] or not: where it is, or would be, ground.
@@ -2137,6 +2198,24 @@ pub fn high_edges_by(
         }
     }
     out
+}
+
+/// The water the node `n` is, a named place of the open ground's: `None` for any other node.
+fn water_of(n: &NodeRef) -> Result<Option<Water>, String> {
+    let f = n.fields();
+    if plain(n.kind().as_str()) != PLACE
+        || !matches!(f.get(&F_PLACE_OF), Some(Value::Text(t)) if t.as_str() == WATER)
+    {
+        return Ok(None);
+    }
+    let points = |k| f.get(k).map(ring_mm).transpose();
+    Ok(Some(Water {
+        place: n.id(),
+        ring: points(&F_OUTLINE)?.unwrap_or_default(),
+        line: points(&F_LINE)?.unwrap_or_default(),
+        width: f.get(&F_LINE_WIDTH).and_then(um).unwrap_or(0),
+        level: f.get(&F_WATER_LEVEL).and_then(um).unwrap_or(0),
+    }))
 }
 
 /// The waters of `waters` that can be [`wet`] at a point within `by` of ring `ring`'s edge or inside it: a water whose
@@ -2851,7 +2930,7 @@ fn over_terrain(t: Option<&Terrain>, [x, z]: Xz, y: i64) -> i64 {
 /// Ground cover: the floor `floor` holds no room (no walls bound it) and every surface of it lies within [`STEP`] of
 /// the ground under it, read in `frame` (the open ground's, on its terrain `t`). Its surfaces in `frame` when it is;
 /// `None` when it is a floor of its own.
-fn cover_of(
+pub(super) fn cover_of(
     tree: &Tree,
     floor: Handle,
     frame: Handle,
@@ -2871,6 +2950,50 @@ fn cover_of(
     Ok(low.then_some(s))
 }
 
+/// How thick what is spread over the land may be, µm: sand, turf, a bed's earth, paving. A floor that lies higher over
+/// its thing's own level, or below it, is built, and is as flat as it was built.
+const SPREAD: i64 = 50_000;
+
+/// Whether the ground cover `floor`, its surfaces `s` in `frame` (the open ground's, on its terrain `t`), lies on the
+/// land under it and is no top of its own (#11470): it is spread ([`SPREAD`]) over the whole outline of its thing
+/// ([`F_OUTLINE`]), and the land in it is somewhere more than a [`STEP`] lower than that. The page draws it down on that
+/// land, so the land is what one stands on. Not so with a water in reach of it, no more than a body's height down: there
+/// it is dry over the water.
+fn lies_on_land(
+    tree: &Tree,
+    floor: Handle,
+    frame: Handle,
+    t: Option<&Terrain>,
+    s: &[Surface],
+) -> Result<bool, String> {
+    let thing = (tree.node(floor)).and_then(|n| tree.node(tree.handle(n.parent()?)?));
+    let outline = thing.and_then(|n| n.fields().get(&F_OUTLINE).map(ring_mm));
+    let (Some(t), Some(outline)) = (t, outline.transpose()?) else {
+        return Ok(false);
+    };
+    let points = |ring: &[Xz]| {
+        let mut p = ring.to_vec();
+        p.sort_unstable();
+        p
+    };
+    let own = surfaces_of(tree, floor, &Xform::IDENTITY)?;
+    let spread = matches!(&own[..], [f]
+        if (0..=SPREAD).contains(&f.y) && points(&f.ring) == points(&outline));
+    if !spread || !s.iter().any(|f| t.lower(&f.ring, f.y - STEP * 1000)) {
+        return Ok(false);
+    }
+    let mut waters = Vec::new();
+    for c in tree.children(frame).ok_or("no ground")? {
+        waters.extend(water_of(&tree.node(*c).ok_or("a node that is gone")?)?);
+    }
+    let down = 0..=BODY_HIGH * 1000;
+    let shore = |f: &Surface| {
+        let near = waters_near(&waters, &f.ring, 0);
+        near.iter().any(|w| down.contains(&(f.y - w.level)))
+    };
+    Ok(!s.iter().any(shore))
+}
+
 /// #8774: the surfaces of the floors `thing` holds, in the frame of `node`: none where it does not lie on that node.
 pub fn floors_held(tree: &Tree, thing: Id, node: Id) -> Vec<Surface> {
     let (Some(top), Some(frame)) = (tree.handle(thing), tree.handle(node)) else {
@@ -2885,6 +3008,38 @@ pub fn floors_held(tree: &Tree, thing: Id, node: Id) -> Vec<Surface> {
         return Vec::new();
     };
     let of = floors.filter_map(|f| surfaces_of(tree, *f, &x).ok());
+    of.flatten().collect()
+}
+
+/// As [`floors_held`] on the open ground `ground`, without those that lie on it as its cover ([`cover_of`]): the floors that
+/// are walked as floors of their own, and are cut by what `thing` holds and nothing else.
+pub(crate) fn floors_apart(tree: &Tree, thing: Id, ground: Id) -> Vec<Surface> {
+    let all = floors_held(tree, thing, ground);
+    let (Some(top), Some(frame)) = (tree.handle(thing), tree.handle(ground)) else {
+        return Vec::new();
+    };
+    let Ok(x) = xform_to(tree, top, frame) else {
+        return Vec::new();
+    };
+    let points = all.iter().flat_map(|s| &s.ring);
+    let none = [i64::MAX, i64::MAX, i64::MIN, i64::MIN];
+    let bb = points.fold(none, |b, p| {
+        [
+            b[0].min(p[0]),
+            b[1].min(p[1]),
+            b[2].max(p[0]),
+            b[3].max(p[1]),
+        ]
+    });
+    if all.is_empty() {
+        return all;
+    }
+    let land = Terrain::within(tree, ground, bb).ok().flatten();
+    let floors = tree.children(top).unwrap_or(&[]).iter();
+    let floors = floors.filter(|c| kind_of(tree, **c) == FLOOR);
+    let apart =
+        floors.filter(|c| !matches!(cover_of(tree, **c, frame, land.as_ref()), Ok(Some(_))));
+    let of = apart.filter_map(|c| surfaces_of(tree, *c, &x).ok());
     of.flatten().collect()
 }
 
@@ -2960,6 +3115,7 @@ fn things_below_on(
             && let Some(f) = footprints.as_deref_mut()
         {
             match cover_of(tree, h, frame, t)? {
+                Some(c) if lies_on_land(tree, h, frame, t, &c)? => s.laid.extend(c),
                 Some(c) => s.covers.extend(c),
                 None => {
                     let thing = n.parent().and_then(|p| tree.handle(p)).ok_or("a floor")?;
@@ -3722,22 +3878,8 @@ impl Scene {
         };
         let n = tree.node(c).ok_or("a node that is gone")?;
         if plain(n.kind().as_str()) == PLACE {
-            if n.fields()
-                .get(&F_PLACE_OF)
-                .is_some_and(|v| matches!(v, Value::Text(t) if t.as_str() == WATER))
-            {
-                let f = n.fields();
-                s.waters.push(Water {
-                    place: n.id(),
-                    ring: f
-                        .get(&F_OUTLINE)
-                        .map(ring_mm)
-                        .transpose()?
-                        .unwrap_or_default(),
-                    line: f.get(&F_LINE).map(ring_mm).transpose()?.unwrap_or_default(),
-                    width: f.get(&F_LINE_WIDTH).and_then(um).unwrap_or(0),
-                    level: f.get(&F_WATER_LEVEL).and_then(um).unwrap_or(0),
-                });
+            if let Some(w) = water_of(&n)? {
+                s.waters.push(w);
             } else if let Some(r) = n.fields().get(&F_OUTLINE) {
                 s.areas.push(ring_mm(r)?);
             }
@@ -3762,6 +3904,7 @@ impl Scene {
         self.solids.extend(part.solids);
         self.footprints.extend(part.footprints);
         self.covers.extend(part.covers);
+        self.laid.extend(part.laid);
         self.tops.extend(part.tops);
         self.doorways.extend(part.doorways);
         self.waters.extend(part.waters);

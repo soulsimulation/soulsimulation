@@ -23,10 +23,13 @@
 //!   ([`replica::schedule::course::Shape::Once`]) from now, and its steer ([`replica::schedule::F_STEER`]: who steers,
 //!   the loop it left and when, the wake). A replay or a restart reads the same course; [`restore`] hands each course
 //!   to the slots again. Its riders are carried because their frame is its slot; nothing is written per tick.
+//! - **Handing over** (#12171). Whoever steers or lands it does so until it first stands: out where it was steered to, or
+//!   at its home. From then on, and from a stop on, nobody does, and any rider's steer, land or stop is taken: they are
+//!   the one who steers from there. That moment is read from the course, so it is the same after a restart.
 //! - **Refusals** keep today's names: `not-aboard` (the body is not seated in it), `steered` (another rider still
-//!   aboard steers it), `out-of-bounds` (more than 1200 m from its home), `no-water-route` (no open water that way),
-//!   `no-landing-spot`, `not-aloft`, `on-its-course`, and `steer-needs-a-point` for a steer with no point. Nothing
-//!   moves on a refusal.
+//!   aboard has a steer or a landing under way: who, for how long and what helps), `out-of-bounds` (more than 1200 m
+//!   from its home), `no-water-route` (no open water that way), `no-landing-spot`, `not-aloft`, `on-its-course`, and
+//!   `steer-needs-a-point` for a steer with no point. Nothing moves on a refusal.
 //! - **Home again.** A steered thing standing at its home with nobody aboard takes up its own loop again from that
 //!   moment ([`settle`]), its boarding stop first: an entry of the world's. A course logged before holds were written
 //!   into it (standing away from home for good) is still sent home after [`HOLD`] by [`settle`].
@@ -191,6 +194,98 @@ pub(crate) fn point(params: &BTreeMap<u64, Value>) -> R<[i64; 2]> {
     }
 }
 
+/// Where a thing on a course can be steered to from where it is: what judges its steer, and what names the places it can
+/// go to when a steer names none (#11936), so that a place named is one the steer takes it to.
+pub struct Leads {
+    /// Where it is, in the frame it moves in.
+    pub here: Vec3,
+    home: Vec3,
+    punt: Id,
+    /// The waters of its ground; none where it has no ground or they cannot be read.
+    water: Option<(Vec<sim::ground::Water>, Option<sim::ground::Terrain>)>,
+}
+
+impl Leads {
+    /// Of `punt` at `now`; none for a thing on no course, and for one that goes from stop to stop, which nobody steers.
+    pub fn of(live: &Tree, punt: Id, now: Micros) -> Option<Leads> {
+        let node = live.node(live.handle(punt)?)?;
+        let fields = node.fields();
+        if fields.get(&F_CALLS).and_then(Calls::read).is_some() {
+            return None;
+        }
+        let course = fields.get(&F_COURSE).and_then(Course::read)?;
+        let steering = fields.get(&F_STEER).and_then(Steer::read);
+        let placed = node.place().map_or(Vec3::ZERO, |p| p.position);
+        let (here, _) = place_at(fields, placed, now);
+        Some(Leads::from(
+            live,
+            punt,
+            here,
+            home(&course, steering.as_ref()),
+        ))
+    }
+
+    /// As [`Leads::of`] gives them for one that lies at `here`, its home, for a test on a tree with no courses.
+    #[cfg(test)]
+    pub(crate) fn lying(live: &Tree, punt: Id, here: Vec3) -> Leads {
+        Leads::from(live, punt, here, here)
+    }
+
+    fn from(live: &Tree, punt: Id, here: Vec3, home: Vec3) -> Leads {
+        let ground = (live.handle(punt).and_then(|h| live.node(h))).and_then(|n| n.parent());
+        Leads {
+            here,
+            home,
+            punt,
+            water: ground.and_then(|g| punts::waters_of(live, g).ok()),
+        }
+    }
+
+    /// Where a steer toward `to` ends: there, or short of the first shore on the way; or why it goes nowhere.
+    pub fn to(&self, to: [i64; 2]) -> R<Vec3> {
+        let m = |v: i64| v as f64 / 1e6;
+        let far = |d: i64| i128::from(d) * i128::from(d);
+        if far(to[0] - self.home.x) + far(to[1] - self.home.z) > far(STEER_RANGE) {
+            return Err(refusal(
+                "out-of-bounds",
+                format!(
+                    "({:.0}, {:.0}) m is outside the world {} can travel",
+                    m(to[0]),
+                    m(to[1]),
+                    show(self.punt)
+                ),
+            ));
+        }
+        (self.water.as_ref())
+            .and_then(|(waters, terrain)| punts::reach(waters, terrain.as_ref(), self.here, to))
+            .ok_or_else(|| {
+                refusal(
+                    "no-water-route",
+                    format!(
+                        "there is no open water from here toward ({:.0}, {:.0}) m",
+                        m(to[0]),
+                        m(to[1])
+                    ),
+                )
+            })
+    }
+}
+
+/// The stop a thing on `course`, steered by `steering` when it is, goes back to.
+fn home(course: &Course, steering: Option<&Steer>) -> Vec3 {
+    steering.map_or_else(
+        || course.stations.first().map_or(Vec3::ZERO, |s| s.at),
+        Steer::home,
+    )
+}
+
+/// Until when the order that set `course` going is under way (#12171): the thing first stands then, where it was steered
+/// to or at its home. For a stop that is at once.
+fn under_way_until(course: &Course) -> R<Option<Micros>> {
+    let stops = course.load()?.next(course.t0, None, 1);
+    Ok(stops.first().map(|s| s.arrives))
+}
+
 /// `body` steers or lands `punt` at `now` on `live`, the seats in `slots`: the punt's entry, its new course handed to
 /// the slots. `None` for `punt` is refused `steer-needs-a-boat`.
 #[allow(clippy::too_many_arguments)]
@@ -245,47 +340,25 @@ pub fn act(
     if let Some(s) = &steering
         && s.by != body
         && slots.holders(punt).contains(&s.by)
+        && let Some(until) = under_way_until(&course)?.filter(|t| *t > now)
     {
         return Err(refusal(
             "steered",
-            format!("{} is steering {}", show(s.by), show(punt)),
+            format!(
+                "{} is steering {on} and it is under way for another {} s; next: ask them to send carrier:stop on {on}, \
+                 or wait until it stands, then send this again",
+                show(s.by),
+                (until - now + 999_999) / 1_000_000,
+                on = show(punt),
+            ),
         ));
     }
     let placed = node.place().map_or(Vec3::ZERO, |p| p.position);
     let (here, _) = place_at(fields, placed, now);
-    let home = steering.as_ref().map_or_else(
-        || course.stations.first().map_or(Vec3::ZERO, |s| s.at),
-        Steer::home,
-    );
+    let home = home(&course, steering.as_ref());
     let far = |d: i64| i128::from(d) * i128::from(d);
     let reached = match ask {
-        Ask::Steer => {
-            let to = point(params)?;
-            if far(to[0] - home.x) + far(to[1] - home.z) > far(STEER_RANGE) {
-                return Err(refusal(
-                    "out-of-bounds",
-                    format!(
-                        "({:.0}, {:.0}) m is outside the world {} can travel",
-                        to[0] as f64 / 1e6,
-                        to[1] as f64 / 1e6,
-                        show(punt)
-                    ),
-                ));
-            }
-            let no_route = || {
-                refusal(
-                    "no-water-route",
-                    format!(
-                        "there is no open water from here toward ({:.0}, {:.0}) m",
-                        to[0] as f64 / 1e6,
-                        to[1] as f64 / 1e6
-                    ),
-                )
-            };
-            let ground = node.parent().ok_or_else(no_route)?;
-            let (waters, terrain) = punts::waters_of(live, ground).map_err(|_| no_route())?;
-            Some(punts::reach(&waters, terrain.as_ref(), here, to).ok_or_else(no_route)?)
-        }
+        Ask::Steer => Some(Leads::from(live, punt, here, home).to(point(params)?)?),
         Ask::Land => {
             if params.contains_key(&1) {
                 let to = point(params)?;
@@ -341,6 +414,13 @@ pub fn plan(
         wake: Vec::new(),
     });
     s.by = body;
+    // Landed with riders still in it, it stands at its home as one that was never steered: the wake and the lap of the
+    // trip before are behind it, and its way home on the next is back along that one alone.
+    if steered && here == s.home() {
+        s.wake.clear();
+        s.own.t0 = now;
+        s.left = now;
+    }
     // Every course a rider's ask writes ends at its home, flown at the thing's own pace when that is faster than
     // rowing (a balloon's 3 m/s), so a rider is never held away from the stop it leaves at, by a hold or a restart.
     let speed = punts::ROWING.max(s.own.speed);
@@ -381,7 +461,7 @@ pub fn plan(
                         format!("{} is at its stop: rise to get off", show(punt))
                     }
                     Some(b) => format!(
-                        "{} flies its own course and lets riders off only at its stop; rise there: back at its stop at {b} us, in {} s",
+                        "{} flies its own course and lets riders off only at its stop; rise there: back at its stop in {} s",
                         show(punt),
                         (b - now + 999_999) / 1_000_000
                     ),
@@ -662,5 +742,54 @@ mod tests {
             .map(|t| table.at(t).unwrap().0)
             .find(|p| *p == at(30, -30));
         assert!(end.is_some(), "it comes to where it was steered last");
+    }
+
+    /// #12171: a second trip from the bank with the riders still in it comes home along its own wake, by its home once and
+    /// last, and never round the first trip again: a boat that waits at its bank, and a balloon first steered in mid-lap,
+    /// whose lap it then flew to its end; after a stop out there and after a landing on the way.
+    #[test]
+    fn i12171_a_second_trip_never_goes_round_the_first_again() {
+        use replica::schedule::course::{Shape, Station};
+        const M: i64 = 1_000_000;
+        let id = |n| Id::new(Scope([7; 16]), n).unwrap();
+        let at = |x: i64, z: i64| Vec3::new(x * M, 0, z * M);
+        let stands = |at, s: i64| Station { at, dwell: s * M };
+        let lap = |stations| Course {
+            stations,
+            shape: Shape::Loop,
+            speed: punts::ROWING,
+            t0: 0,
+            within: 1_000 * M,
+            going: Default::default(),
+        };
+        let boat = lap(vec![stands(at(0, 0), 600), stands(at(0, 1), 0)]);
+        let balloon = lap(vec![
+            stands(at(0, 0), 60),
+            stands(at(20, 0), 0),
+            stands(at(20, 20), 0),
+        ]);
+        // Steered 5 s in, on its bank; 80 s in, on its lap's first leg.
+        for (own, first) in [(boat, 5 * M), (balloon, 80 * M)] {
+            let here = |c: &Course, t| c.load().unwrap().at(t).unwrap().0;
+            let ask = |ask, c: &Course, s, to, t| {
+                plan(ask, id(1), c, s, id(2), here(c, t), to, t).unwrap()
+            };
+            let far = Some(at(-10, 10));
+            let (c, s) = ask(Ask::Steer, &own, None, far, first);
+            let (c, s) = ask(Ask::Land, &c, Some(s), None, first + 5 * M);
+            let landed = c.t0 + c.within + M;
+            assert_eq!(here(&c, landed), at(0, 0), "landed");
+
+            let to = at(-20, 0);
+            let (out, s) = ask(Ask::Steer, &c, Some(s), Some(to), landed);
+            let way: Vec<Vec3> = out.stations.iter().map(|s| s.at).collect();
+            assert_eq!(way, [at(0, 0), to, at(0, 0)], "out and home");
+            for what in [Ask::Stop, Ask::Land] {
+                let t = landed + 5 * M;
+                let (c, _) = ask(what, &out, Some(s.clone()), None, t);
+                let way: Vec<Vec3> = c.stations.iter().map(|s| s.at).collect();
+                assert_eq!(way, [here(&out, t), at(0, 0)], "{what:?}: straight home");
+            }
+        }
     }
 }

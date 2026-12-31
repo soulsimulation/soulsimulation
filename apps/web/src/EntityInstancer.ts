@@ -9,7 +9,8 @@ import { isShadowProxyMaterial, markShadowProxy } from './gen-mesh/shadow-proxy.
 
 type Part = { geometry: THREE.BufferGeometry; material: THREE.Material | THREE.Material[]; local: THREE.Matrix4; castShadow: boolean; receiveShadow: boolean; windMode?: string; name: string };
 type Pool = { key: string; /** The published kind it draws, for a look that draws the kind in its own way (rendering/look/grown-plants.ts). */ def: unknown; parts: Part[]; meshes: THREE.InstancedMesh[]; capacity: number; count: number; slots: Map<string, number>; free: number[]; radius: number; dirty: boolean;
-  /** Per part, only while its material asks to be drawn back to front (InstanceOrder.ts). */ orders: (InstanceOrder | null)[] | null };
+  /** Per part, only while its material asks to be drawn back to front (InstanceOrder.ts). */ orders: (InstanceOrder | null)[] | null;
+  /** Three numbers of each copy's own, where a part's material reads them (`userData.readsCopy`, gen-mesh/thing-wear.ts). */ own: Map<string, readonly number[]> | null };
 
 const tmp = new THREE.Matrix4(), tmp2 = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler(), v = new THREE.Vector3(), sc = new THREE.Vector3();
 const ZERO = new THREE.Matrix4().makeScale(0, 0, 0);
@@ -47,7 +48,7 @@ export class EntityInstancer {
     });
     // PERF-BATCH: the prototype's own radius; with every instance's position it bounds the pool (updateBounds)
     const box = new THREE.Box3().setFromObject(proto), radius = box.isEmpty() ? 1 : box.getBoundingSphere(new THREE.Sphere()).radius + box.getBoundingSphere(new THREE.Sphere()).center.length();
-    const pool: Pool = { key, def, parts, meshes: [], capacity: 0, count: 0, slots: new Map(), free: [], radius, dirty: true, orders: null };
+    const pool: Pool = { key, def, parts, meshes: [], capacity: 0, count: 0, slots: new Map(), free: [], radius, dirty: true, orders: null, own: null };
     this.pools.set(key, pool);
     this.grow(pool, 8); if (unseen(proto)) pool.meshes.forEach(comesNew);
   }
@@ -57,11 +58,21 @@ export class EntityInstancer {
   /** How far from its place an instance of `key` reaches, at scale 1. */
   radius(key: string) { return this.pools.get(key)?.radius ?? 0; }
 
+  /** The three numbers the materials of `key` read for its copy `id`; they stay with it until it is removed. */
+  own(key: string, id: string, numbers: readonly number[]) {
+    const pool = this.pools.get(key); if (!pool) return;
+    (pool.own ??= new Map()).set(id, numbers); const i = pool.slots.get(id); if (i !== undefined) this.number(pool, id, i);
+  }
+  /** Kept as the copies' colours: whatever moves copies about (WorldFarStandIns.ts) takes those along. */
+  private number(pool: Pool, id: string, i: number) {
+    const own = pool.own?.get(id); if (!own) return;
+    for (const { instanceColor: c } of pool.meshes) if (c) { c.setXYZ(i, own[0], own[1], own[2]); c.needsUpdate = true; }
+  }
   /** Place or move an instance: position, yaw (+ optional pitch/roll), uniform scale. */
   set(key: string, id: string, p: THREE.Vector3, yaw: number, s: number, tilt?: [number, number]) {
     const pool = this.pools.get(key); if (!pool) return;
     let i = pool.slots.get(id);
-    if (i === undefined) { i = pool.free.pop() ?? pool.count++; if (i >= pool.capacity) this.grow(pool, pool.capacity * 2); pool.slots.set(id, i); }
+    if (i === undefined) { i = pool.free.pop() ?? pool.count++; if (i >= pool.capacity) this.grow(pool, pool.capacity * 2); pool.slots.set(id, i); this.number(pool, id, i); }
     e.set(tilt?.[0] ?? 0, yaw, tilt?.[1] ?? 0, 'YXZ'); q.setFromEuler(e);
     tmp.compose(p, q, sc.set(s, s, s));
     for (let k = 0; k < pool.parts.length; k++) { tmp2.multiplyMatrices(tmp, pool.parts[k].local); pool.meshes[k].setMatrixAt(at(pool, k, i), tmp2); pool.meshes[k].instanceMatrix.needsUpdate = true; }
@@ -72,7 +83,9 @@ export class EntityInstancer {
     const pool = this.pools.get(key); if (!pool) return;
     const i = pool.slots.get(id); if (i === undefined) return;
     pool.meshes.forEach((m, k) => { m.setMatrixAt(at(pool, k, i), ZERO); m.instanceMatrix.needsUpdate = true; });
-    pool.slots.delete(id); pool.free.push(i); pool.dirty = true; this.revision++;
+    pool.slots.delete(id); pool.own?.delete(id); pool.free.push(i); pool.dirty = true; this.revision++;
+    // #10998: nobody is drawn by it any more: no mesh of it is drawn. It stays, for the next to come or to come back.
+    if (!pool.slots.size) { pool.count = 0; pool.free.length = 0; for (const m of pool.meshes) m.count = 0; }
   }
   /** PERF-BATCH: each pool's meshes get one bounding sphere around its placed instances, so a pool whose things are all
    *  off screen costs no draws (they were drawn always: Eden 2026 spent ~220 draws a frame on pools out of view). Call
@@ -111,18 +124,28 @@ export class EntityInstancer {
     pool.meshes[0].getMatrixAt(at(pool, 0, i), out); out.multiply(tmp.copy(pool.parts[0].local).invert());
     return true;
   }
+  /** The box round all parts of the copy that draws thing `id`, or null. */
+  boxOf(id: string): THREE.Box3 | null {
+    for (const pool of this.pools.values()) { const slot = pool.slots.get(id); if (slot !== undefined) return this.boxAt(pool, slot); }
+    return null;
+  }
+  private boxAt(pool: Pool, slot: number): THREE.Box3 {
+    const box = new THREE.Box3(), part = new THREE.Box3();
+    pool.meshes.forEach((m, i) => {
+      if (!m.geometry.boundingBox) m.geometry.computeBoundingBox();
+      m.getMatrixAt(at(pool, i, slot), tmp); box.union(part.copy(m.geometry.boundingBox!).applyMatrix4(tmp.premultiply(m.matrixWorld)));
+    });
+    return box;
+  }
   /** The thing drawn as copy `place` of one of these meshes (what a ray's hit on it names) and the box round all its parts,
    *  or null. */
   copyAt(mesh: THREE.Object3D, place: number): { id: string; box: THREE.Box3 } | null {
     for (const pool of this.pools.values()) {
-      const k = pool.meshes.indexOf(mesh as THREE.InstancedMesh); if (k < 0) continue;
+      let k = pool.meshes.indexOf(mesh as THREE.InstancedMesh);
+      if (k < 0) { k = pool.orders?.findIndex((o) => o?.round === mesh) ?? -1; if (k >= 0) place += pool.meshes[k].count; } // the nearest, in the rounder shape: the order's last
+      if (k < 0) continue;
       for (const [id, slot] of pool.slots) if (at(pool, k, slot) === place) {
-        const box = new THREE.Box3(), part = new THREE.Box3();
-        pool.meshes.forEach((m, i) => {
-          if (!m.geometry.boundingBox) m.geometry.computeBoundingBox();
-          m.getMatrixAt(at(pool, i, slot), tmp); box.union(part.copy(m.geometry.boundingBox!).applyMatrix4(tmp.premultiply(m.matrixWorld)));
-        });
-        return { id, box };
+        return { id, box: this.boxAt(pool, slot) };
       }
       return null;
     }
@@ -140,6 +163,10 @@ export class EntityInstancer {
       m.frustumCulled = false;  // instances spread across the world; per-instance culling is not worth it at this scale
       if (isShadowProxyMaterial(part.material)) markShadowProxy(m);   // a prototype's shadow proxy: drawn only in the shadow pass
       for (let i = 0; i < capacity; i++) m.setMatrixAt(i, ZERO);
+      if ([part.material].flat().some((x) => x.userData.readsCopy)) {
+        m.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(capacity * 3), 3); if (old[k]?.instanceColor) (m.instanceColor.array as Float32Array).set(old[k].instanceColor!.array);
+        m.userData.keepDetail = true;   // a flat card of it far off would take the numbers for a colour
+      }
       if (old[k]) { for (let i = 0; i < pool.capacity; i++) { old[k].getMatrixAt(i, tmp); m.setMatrixAt(i, tmp); } handOn(old[k], m); this.group.remove(old[k]); old[k].dispose(); }
       pool.dirty = true;
       m.count = pool.count;

@@ -9,7 +9,7 @@ import type { DrawnClip } from './activity-poses.ts';
 import { keepOwn, ownDrawing } from './own-drawings.ts';
 
 /** How the clip time follows the activity: a loop on take time (per-id phase), a one-shot from the activity's
- *  start (`since`), the first frame held, or a phase in [0, 1] given by the engine (sleepPose.standingFraction). */
+ *  start (`since`), the first frame held, or a phase in [0, 1] (how far getting up from the back has come). */
 export type ClipMode = 'loop' | 'once' | 'hold' | 'phase';
 export type LibraryPick = {
   clip: string;
@@ -36,8 +36,6 @@ export type PickContext = {
   /** Sitting on the grass (sit-ground or an overlay on it). */
   ground: boolean;
   speaking: boolean;
-  /** Engine sleep / wake on a mat (sleepPose): standingFraction 0 = lying, 1 = standing. */
-  sleep?: number;
   /** Surface swimming (buoyant) vs treading / bed-supported. */
   water?: 'swim' | 'tread';
   /** Ground speed m/s. */
@@ -75,7 +73,6 @@ keepOwn(CLIP_BODY, (d) => !!d.clip);
 export const ASLEEP_DOWN = 2, ASLEEP_UP = 1.7;
 
 export function libraryPick(c: PickContext): LibraryPick | null {
-  if (c.sleep !== undefined) return { clip: 'LayToIdle', mode: 'phase', body: 'lie' };
   if (c.water === 'swim') return { clip: 'Swim_Fwd_Loop', mode: 'loop', body: 'swim', rate: 0.85 };
   if (c.water === 'tread') return { clip: 'Swim_Idle_Loop', mode: 'loop', body: 'tread' };
   const a = c.activity;

@@ -29,6 +29,7 @@ pub mod index;
 pub mod intent_decode;
 pub mod intents;
 pub mod kinds;
+pub mod mood;
 pub mod move_check;
 pub mod moves;
 pub mod operator;
@@ -54,6 +55,7 @@ pub mod tree;
 pub mod unnamed;
 pub mod views;
 pub mod walk;
+pub mod weathered;
 pub mod who_may;
 pub mod wind_down;
 // R1's bindings import wasm-bindgen's glue, so the checker (T10, no imports) leaves them out.

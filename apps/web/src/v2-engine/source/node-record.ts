@@ -9,6 +9,7 @@ import { roamOf } from './moving.ts';
 import { encode } from './profile.ts';
 import { shapeFields } from './shape-fields.ts';
 import { skyFields } from './sky-record.ts';
+import { withColours } from '../../gen-mesh/own-ground.ts';
 import { wayRows, type NodeRec } from './source.ts';
 
 type Fields = Map<number, unknown>;
@@ -40,17 +41,18 @@ const READ = {
   made: (rec, f) => {
     const o = f.get(1), d = f.get(2), p = f.get(19);
     if (typeof o === 'string' && bytes(d)) (rec.defines = o), (rec.entry = d); // #3697: a creator's kind
+    // W3: its def's params (import-eden's field 19, today's JSON text); #11801: a placed thing's too, which has no origin. An undo leaves `{}` where none were: as none
+    if (bytes(p)) try { const v = JSON.parse(text.decode(p)); if (v && typeof v === 'object' && !Array.isArray(v) && Object.keys(v).length) rec.params = v; } catch { /* drawn with the def's defaults */ }
     if (!bytes(o)) return;
     rec.origin = text.decode(o);
     // W2 (0.135): the def it was imported from (import-eden's field 2), which the old page draws it by
     if (bytes(d) || typeof d === 'string') rec.def = typeof d === 'string' ? d : text.decode(d);
-    // W3: its def's params (import-eden's field 19, today's JSON text)
-    if (bytes(p)) try { const v = JSON.parse(text.decode(p)); if (v && typeof v === 'object' && !Array.isArray(v)) rec.params = v; } catch { /* drawn with the def's defaults */ }
   },
   // the defs the world defines itself, on the open ground (import-eden's field 102: [[ref, today's JSON text] …])
   defBodies: (rec, f) => { const own = f.get(102); if (Array.isArray(own)) rec.defBodies = own.flatMap((r) => (Array.isArray(r) && bytes(r[0]) && bytes(r[1]) ? [[text.decode(r[0]), text.decode(r[1])] as [string, string]] : [])); },
   // the open ground's palette (import-eden's field 103, `souls:<palette>`), which the page colours its ground by
-  groundPalette: (rec, f) => { const palette = f.get(103); if (typeof palette === 'string' && f.has(25)) rec.groundPalette = palette; },
+  // and its own colours (177, #11569) in that name
+  groundPalette: (rec, f) => { const palette = f.get(103), named = withColours(typeof palette === 'string' ? palette : '', f.get(177)); if (named && f.has(25)) rec.groundPalette = named; else if (!f.has(25) && f.has(177)) rec.ownColours = f.get(177); },
   shape: (rec, f) => { shapeFields(rec, f); },
   solids: (rec, f) => { if (Array.isArray(f.get(12))) rec.solids = rows(f.get(12)); },
   ways: (rec, f) => { const ways = wayRows(f.get(21), key); if (ways) rec.ways = ways; }, // E205: a floor's stair and ladder links (`sim::links::F_STAIRS`)
@@ -71,7 +73,7 @@ const READ = {
   named: (rec, f) => { if (f.has(NAME)) rec.name = refOf(f.get(NAME)); if (f.has(DESCRIPTION)) rec.description = refOf(f.get(DESCRIPTION)); },
   course: (rec, f) => { if (f.has(COURSE)) Object.assign(rec, courseOf(f.get(COURSE), encode)); }, // #3603: re-encoded canonically, as the record holds it
   seats: (rec, f) => { const seats = f.get(SEATS); if (seats instanceof Map) rec.seats = Object.fromEntries([...seats].map(([k, c]) => [num(k), encode(c)])); },
-  body: (rec, f) => { if (f.has(32)) rec.body = hex(f.get(32) as Uint8Array); },
+  body: (rec, f) => { const worn = f.get(32) as Uint8Array | undefined; if (worn?.length) rec.body = hex(worn); }, // no bytes: the worn body was taken off (#11615)
   look: (rec, f) => { if (bytes(f.get(33))) (rec as NodeRec & { look?: string }).look = text.decode(f.get(33) as Uint8Array); }, // V3: a Soul's own look's params (G2)
   // A place's name: the import's 32-byte hash, or (K18, #6069) a creator's words by reference, as are its aliases
   // (field 101) and description (106); a named place's building (107) and a labelled part's box (108).
@@ -110,6 +112,8 @@ export function nodeRecord(v: Map<number, unknown>, without: Partial<Record<Row,
     rot: ((pose?.get(3) as unknown[]) ?? [1 << 30, 0, 0, 0]).map(num) as NodeRec['rot'],
     at: moved ? num(moved.get(1)) : null,
   };
+  const on = pose?.get(4) as Fields | undefined; // #11471: what it stands on or floats in, which an edit that lifts it with the ground says again
+  if (on?.has(2)) rec.support = [num(on.get(1)), key(on.get(2) as IdValue), on.has(3) ? num(on.get(3)) : null];
   for (const [name, read] of ROWS) if (!without[name]) read(rec, f);
   return rec;
 }

@@ -777,6 +777,146 @@ async fn two_make_a_greeting_of_several_movements_in_order_and_together() {
     drop(process);
 }
 
+/// #11547: two in a round of twelve beats, a common movement on beat 0 and the creator's own on beat 6, metres apart, each
+/// where it stands: every one starts on its beat of the world's, both at one moment, and none is left out. Started again,
+/// the world goes on with the round on the same beats, from nothing but its count; after they leave nothing starts. In a
+/// rest one of them cheers with both hands, and its part goes on after it. A
+/// round that cannot be kept is refused as it is defined, by its path.
+#[tokio::test(flavor = "multi_thread")]
+async fn two_in_a_round_move_by_the_worlds_beat_and_again_after_a_restart() {
+    let (w, socket, process, scope, mut god) = opened("ownround", 2).await;
+    let table = format!(r#"{{"salute":{}}}"#, raised("[null,[180,90,190]]", ""));
+    let round = |l: &str, at: &str| {
+        let does = format!(r#""moves":[{l}],"round":{{"beats":12,"at":[{at}]}}"#);
+        of_two("mine:drill", &table, &does)
+    };
+    for (l, at, path, why) in [
+        (
+            r#""bow","salute""#,
+            "0,1",
+            "roles.one.round.at",
+            "less than a second",
+        ),
+        (
+            r#""sing","salute""#,
+            "0,6",
+            "roles.one.moves.0",
+            "takes 8 beats",
+        ),
+        (
+            r#""hug","salute""#,
+            "0,6",
+            "roles.one.moves.0",
+            "touches another Soul",
+        ),
+    ] {
+        god.refused(&w, &round(l, at), [path, why]).await;
+    }
+    let full = god.defines(&w, &round(r#""bow","salute""#, "0,6")).await;
+    let own = format!("{full}/salute");
+    let cheer = raised("[[180,90,190],[180,90,190]]", "");
+    let cheer = board(
+        "mine:post",
+        &format!(r#"{{"cheer_on":{cheer}}}"#),
+        &step("cheer_on"),
+    );
+    let post_kind = god.defines(&w, &cheer).await;
+    let post = god.places(&w, &post_kind, 6 * M).await;
+    let hands = |sequences: [u64; 2]| -> Vec<Hand> {
+        (1..=2)
+            .map(|n| {
+                let mut h = Hand::new(&socket, &w, Id::new(scope, n).unwrap());
+                h.sequence = sequences[n as usize - 1];
+                h
+            })
+            .collect()
+    };
+    let mut two = hands([0, 0]);
+    for (h, x) in two.iter_mut().zip([5_600_000, 8 * M]) {
+        walked(h, &w, x);
+    }
+    let bodies: Vec<Id> = two.iter().map(|h| body_of(&w, h.soul)).collect();
+    let row = served_row(&w, "mine:drill");
+    for r in row.get("roles").and_then(json::Value::arr).unwrap() {
+        let round = r.get("round").map(json::Value::to_json);
+        assert_eq!(round.as_deref(), Some(r#"{"beats":12,"at":[0,6]}"#));
+    }
+    begins(&w, &mut two, "mine:drill", &row);
+    // The starts of `body` in the round, by the beat of the world each is on.
+    let starts = |body: Id| -> Vec<u64> {
+        let mut out = Vec::new();
+        for r in told(&w, body) {
+            let Value::Map(r) = r else { panic!("a record") };
+            let (name, Value::Uint(at)) = (text(&r[&2]), &r[&7]) else {
+                panic!("{r:?}")
+            };
+            if name != own && name != "souls:bow" {
+                continue;
+            }
+            assert_eq!(at % 500_000, 0, "on a beat: {at}");
+            let beat = at / 500_000;
+            assert_eq!(beat % 12, if name == own { 6 } else { 0 }, "{name}");
+            assert_eq!(replica::effects::read_id(&r[&5]).unwrap(), body);
+            if out.last() != Some(&beat) {
+                out.push(beat);
+            }
+        }
+        out
+    };
+    let of_both = |n: usize| {
+        found("both go on", || {
+            let (a, b) = (starts(bodies[0]), starts(bodies[1]));
+            (a.len() >= n && b.len() >= n).then_some((a, b))
+        })
+    };
+    let (one, other) = of_both(3);
+    println!("one: {one:?}, other: {other:?}");
+    assert!(one.windows(2).all(|b| b[1] == b[0] + 6), "none left out");
+    assert_eq!(one[..3], other[..3], "both at one moment");
+
+    // In the rest after a salute of 1.4 s, written at most half a second ahead, both hands are its own: what it does with
+    // them is taken at once, and its part goes on after it.
+    let seen = one.len();
+    found("a salute", || {
+        let now = starts(bodies[0]);
+        (now.len() > seen && now.last()? % 12 == 6).then_some(())
+    });
+    std::thread::sleep(Duration::from_secs(2));
+    let got = does(&mut two[0], "mine:greet", post);
+    assert_eq!(got.kind, 1, "both hands in a rest: {got:?}");
+    let cheered = format!("{post_kind}/cheer_on");
+    assert!(names(&made(&w, bodies[0])).contains(&&*cheered));
+    let seen = starts(bodies[0]).len();
+    found("its part goes on", || {
+        (starts(bodies[0]).len() >= seen + 2).then_some(())
+    });
+    let other = starts(bodies[1]);
+    println!("after a cheer: {:?}, {other:?}", starts(bodies[0]));
+    assert!(other.windows(2).all(|b| b[1] == b[0] + 6), "{other:?}");
+
+    let sequences = [two[0].sequence, two[1].sequence];
+    drop(two);
+    drop(god.ws);
+    drop(process);
+    let process = serve_with(&w, &socket, None);
+    process.line("listening ", 120);
+    let mut two = hands(sequences);
+    let before = starts(bodies[0]).len();
+    let (one, other) = of_both(before + 3);
+    println!(
+        "started again: {:?}, {:?}",
+        &one[before..],
+        &other[before..]
+    );
+    let after = &one[before..before + 3];
+    assert!(after.windows(2).all(|b| b[1] == b[0] + 6), "{after:?}");
+    over(&w, &mut two, "mine:drill", true);
+    let last = starts(bodies[0]);
+    std::thread::sleep(Duration::from_secs(4));
+    assert_eq!(starts(bodies[0]), last, "after a leave nothing starts");
+    drop(process);
+}
+
 /// The baby of the creators' help: carried in one hand, and rocked with the hand that holds it, eight seconds unless told.
 const BABY: &str = r#"{"format": "souls-entry/1", "kind": "mine:baby", "owner": "thing",
  "points": {"grip": {"role": "grip", "at_mm": [0, 70, 0]}}, "geometry": {"bounds_mm": [170, 140, 100]},

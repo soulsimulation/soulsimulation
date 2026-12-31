@@ -30,7 +30,7 @@ fn facts(live: bool) -> String {
     facts_with(live, &[])
 }
 
-/// [`facts`] with the things `more` after its own, the same in both worlds.
+/// [`facts`] with the things and named places `more` after its own, the same in both worlds.
 fn facts_with(live: bool, more: &[String]) -> String {
     let mut f = json::parse(&testworld::generate(1, 0).unwrap().text).unwrap();
     let Json::Obj(top) = &mut f else {
@@ -58,8 +58,11 @@ fn facts_with(live: bool, more: &[String]) -> String {
         ))
         .unwrap()
     };
+    let more = more.iter().map(|t| json::parse(t).unwrap());
+    let (places, more): (Vec<Json>, Vec<Json>) = more.partition(|t| t.get("of").is_some());
     for (k, v) in top.iter_mut() {
         match (k.as_str(), v) {
+            ("places", Json::Arr(a)) => a.extend(places.iter().cloned()),
             ("kinds", Json::Arr(a)) => a.extend(["table", "small", "box", "mark"].map(kind)),
             ("things", Json::Arr(a)) => {
                 a.push(thing("table", "table", None, (4_000, 18_000)));
@@ -75,7 +78,7 @@ fn facts_with(live: bool, more: &[String]) -> String {
                     a.push(thing("held", "small", None, (20_000, 20_000)));
                     a.push(thing("mine", "small", None, (22_000, 20_000)));
                 }
-                a.extend(more.iter().map(|t| json::parse(t).unwrap()));
+                a.extend(more.iter().cloned());
             }
             _ => {}
         }
@@ -1216,6 +1219,133 @@ fn a_walk_to_a_point_on_a_node_asks_the_hiding_rule_and_for_a_floor() {
         .expect("a point on the open ground");
 }
 
+/// #11675: a Soul sent to a point where a table stands goes beside it. A place the world gives there (a member's in an
+/// activity, a seat's stand point) is that place or none: nobody sets out for a spot beside it.
+#[test]
+fn only_a_walk_a_soul_is_sent_on_goes_beside_what_stands_at_the_point() {
+    let table = r#"{"id": "desk", "def": "core-table@1", "ref": "core-table@1", "parent": null,
+        "pose": [4000, 0, 26000, 0], "world": [4000, 0, 26000, 0], "scale_ppm": 1000000, "name": "desk",
+        "solids": [[0, 0, 600, 400, 0, 0, 750, 0, 0]]}"#;
+    let (mut b, live, closed) = bench_with(&[table.to_owned()]);
+    let (walker, ground) = (live.nodes["walker"], b.town.ground);
+    let world = World {
+        tree: &live.tree,
+        closed: &closed,
+    };
+    let at = Vec3::new(4 * M, 0, 26 * M);
+    let sent = b
+        .goal(Some(&world), walker, ground, Some(at))
+        .expect("beside it");
+    let off = level(sent.point(), at);
+    assert_eq!(sent.node, ground);
+    assert!((600_000..=1_500_000).contains(&off), "{off} µm");
+    let given = b.goal(None, walker, ground, Some(at)).unwrap_err();
+    assert_eq!(given.name, "walk.no-ground-there", "{}", given.detail);
+    // The same where the walks start: the world's own (a wind-down's, a follower's), then a Soul's.
+    let asked = || Asked {
+        body: walker,
+        actor: Actor::Soul(walker),
+        ask: Ask::Walk {
+            node: ground,
+            point: Some(at),
+            gait: None,
+        },
+        fallbacks: Vec::new(),
+    };
+    let order = |n: u64| Id::new(Scope([0xc2; 16]), n).unwrap();
+    let own = b.start_own(vec![(order(1), asked())]);
+    let refused = own.iter().find_map(|(_, r)| r.as_ref().err());
+    assert_eq!(refused.map(|r| r.name), Some("walk.no-ground-there"));
+    let started = b.start_committed_in(&live.tree, vec![(order(2), asked())]);
+    assert!(started.iter().all(|(_, r)| r.is_ok()), "{started:?}");
+}
+
+/// #11941: from a deck 2.4 m up, a walk the world itself sends to a point of the ground under that deck (a follower's to
+/// where its leader stands) ends on the ground. The same point asked for by the Soul's own `walk x,z`, which names no
+/// floor, is the one on its own storey, as before.
+#[test]
+fn i11941_a_place_known_to_be_on_the_ground_is_walked_to_on_the_ground_from_a_deck_over_it() {
+    let steps: String = (1..12)
+        .map(|k| {
+            let (top, near) = (2_400 - 200 * k, 4_000 + 700 * (k - 1));
+            let far = near + 700;
+            format!(
+                r#",{{"level": 0, "y": {top},
+                    "polygon": [[-1500, {near}], [1500, {near}], [1500, {far}], [-1500, {far}]]}}"#
+            )
+        })
+        .collect();
+    let deck = format!(
+        r#"{{"id": "deck", "def": "core-table@1", "ref": "core-table@1", "parent": null,
+            "pose": [-16000, 0, -8000, 0], "world": [-16000, 0, -8000, 0], "scale_ppm": 1000000, "name": "deck",
+            "solids": [], "floors": [{{"level": 0, "y": 2400,
+                "polygon": [[-3000, -4000], [3000, -4000], [3000, 4000], [-3000, 4000]]}}{steps}]}}"#
+    );
+    let (mut b, live, _) = bench_on(&[deck], "deck/floor-0", [(0, 0), (1_500, -2_000)]);
+    let (walker, ground) = (live.nodes["walker"], b.town.ground);
+    let on = live.nodes["deck/floor-0"];
+    assert_eq!(
+        b.pose(walker).map(|p| p.0),
+        Some(on),
+        "it stands on the deck"
+    );
+    let asked = || Asked {
+        body: walker,
+        actor: Actor::Soul(walker),
+        ask: Ask::Walk {
+            node: ground,
+            point: Some(Vec3::new(-17 * M, 0, -9 * M)),
+            gait: None,
+        },
+        fallbacks: Vec::new(),
+    };
+    let order = |n: u64| Id::new(Scope([0xc2; 16]), n).unwrap();
+    let mut wrong = Vec::new();
+    for (n, what, want) in [
+        (1, "the world's own", ground),
+        (2, "the Soul's own, by the point alone", on),
+    ] {
+        let ask = vec![(order(n), asked())];
+        let started = match n {
+            1 => b.start_own(ask),
+            _ => b.start_committed_in(&live.tree, ask),
+        };
+        let to = b.runner.asks.get(&walker).map(|(t, _)| t.node);
+        println!("#11941 | {what} | {started:?} | goes to {to:?}");
+        if !started.iter().all(|(_, r)| r.is_ok()) || to != Some(want) {
+            wrong.push(what);
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:?}");
+}
+
+/// #11675: a point at a post, with ground within a walker's goal tolerance of it, is still the walk's own goal: the
+/// spot tables grant the nearest place to it, not one beside the post on the walker's side.
+#[test]
+fn a_walk_to_a_point_by_a_post_is_still_sent_to_the_point() {
+    let post = r#"{"id": "post", "def": "core-table@1", "ref": "core-table@1", "parent": null,
+        "pose": [4000, 0, 26000, 0], "world": [4000, 0, 26000, 0], "scale_ppm": 1000000, "name": "post",
+        "solids": [[0, 0, 50, 50, 0, 0, 2000, 0, 0]]}"#;
+    let (mut b, live, closed) = bench_with(&[post.to_owned()]);
+    let (walker, ground) = (live.nodes["walker"], b.town.ground);
+    let world = World {
+        tree: &live.tree,
+        closed: &closed,
+    };
+    let at = Vec3::new(4 * M + 100_000, 0, 26 * M);
+    let view = b.town.view_for(walker).unwrap();
+    let me = *b.runner.controller.body(walker).unwrap();
+    assert_eq!(
+        view.level_under(&me, at),
+        None,
+        "too near the post to stand"
+    );
+    let sent = b
+        .goal(Some(&world), walker, ground, Some(at))
+        .expect("within a goal's tolerance");
+    assert_eq!((sent.node, sent.point()), (ground, at));
+}
+
 /// #8833: a refusal's place to stand is told only to a Soul that may know it. A place on the floor of a closed
 /// container, or in it at any depth, and a place by a thing in one, are not told to a Soul the container keeps out,
 /// and are told to its owner, who sees in; a place on the open ground by a thing in the open is told to both; a node
@@ -1441,6 +1571,54 @@ fn a_walk_to_a_low_thing_beside_a_wall_ends_on_the_things_side_of_it() {
     assert!(level(to.point(), middle) < 1_000, "{to:?}");
 }
 
+/// #12211: one whose Soul is away is not put through a wall. Seated with walls on every side it keeps its seat, however
+/// often it is asked; on open ground the same seat lets it go.
+#[test]
+fn i12211_one_who_is_away_keeps_a_seat_with_no_way_out_of_it() {
+    let panel = |id: &str, x: i64, z: i64, half: (i64, i64)| solid(id, (x, z), half, 2_000);
+    let walled = [
+        solid("stool", (0, 12_000), (150, 150), 450),
+        panel("north", 0, 11_550, (500, 50)),
+        panel("south", 0, 12_450, (500, 50)),
+        panel("west", -450, 12_000, (50, 500)),
+        panel("east", 450, 12_000, (50, 500)),
+    ];
+    for (more, shut) in [(&walled[..1], false), (&walled[..], true)] {
+        let (mut b, live, closed) = bench_with(more);
+        b.closed = Arc::new(closed);
+        let (walker, stool, ground) = (
+            live.nodes["walker"],
+            live.nodes["stool"],
+            live.nodes["ground"],
+        );
+        b.add_place(place_at(stool, ground, (0, 12_000)))
+            .expect("its place");
+        let now = b.runner.now;
+        b.slots
+            .restore(
+                &mut b.runner.controller,
+                walker,
+                (stool, Some(1)),
+                None,
+                None,
+                Stance::Sit,
+                now,
+            )
+            .expect("held seated in it");
+        for asked in 0..3 {
+            let started = b.stand_away(&live.tree, walker);
+            println!("#12211: walled in {shut}, asked {asked}: {started:?}");
+            for _ in 0..200 {
+                let now = b.runner.now + 50_000;
+                b.step_jointly_in(&live.tree, now, &mut sim::controller::Alone);
+                b.start_committed_in(&live.tree, Vec::new());
+            }
+            let held = b.slots.held_by(walker);
+            assert_eq!(held, shut.then_some(stool), "walled in {shut}: {asked}");
+        }
+    }
+}
+
 /// #8812: a low thing wide enough to stand on, as the ground measures it (a mat 700 by 1800 mm, 50 mm high), is walked
 /// onto as before; one narrower than a body's footprint is walked up to.
 #[test]
@@ -1464,6 +1642,186 @@ fn a_walk_to_a_low_thing_a_body_stands_on_ends_on_it() {
     let (mat, strip) = (off("mat", 0), off("strip", 6 * M));
     assert!(strip > 500_000, "the strip: {strip} µm from its middle");
     assert!(mat < 1_000, "on the mat: {mat} µm from its middle");
+}
+
+/// #11708: a room so full that one body has room at its table, with a wide open doorway to the next room. The first who
+/// comes is at the table. With another there already, the next is told by its walk who stands there and what to do: it
+/// is neither sent to a place in the next room, 3 m off and in plain sight of the table, nor told that it has come.
+#[test]
+fn i11708_a_walk_to_a_table_in_a_full_room_is_told_who_stands_there() {
+    let filled = |id: &str, at: (i64, i64), half: (i64, i64), high: i64| {
+        solid(id, at, half, high)
+            .replace(
+                r#""parent": null"#,
+                r#""parent": "building", "slot": {"room": "r0c"}"#,
+            )
+            .replace(&format!(r#""world": [{}, 0, {}, 0], "#, at.0, at.1), "")
+    };
+    // About the north room's middle, (500, 3000): what is free is 1.2 m wide, from the table to the doorway in the
+    // room's east wall.
+    let full = [
+        filled("desk", (400, 0), (300, 300), 735),
+        filled("west", (-1_150, 0), (1_250, 600), 2_000),
+        filled("north", (-25, 1_750), (2_375, 1_150), 2_000),
+        filled("south", (-25, -1_750), (2_375, 1_150), 2_000),
+    ];
+    for taken in [false, true] {
+        let holder = if taken {
+            (1_550, 3_000)
+        } else {
+            (7_000, -4_700)
+        };
+        let (mut b, live, closed) = bench_on(&full, "building/floor-0", [(6_000, 3_000), holder]);
+        b.closed = Arc::new(closed);
+        let n = |name: &str| live.nodes[name];
+        let id = Id::new(Scope([0x88; 16]), 43).unwrap();
+        let asked = Asked {
+            body: n("walker"),
+            actor: Actor::Soul(n("walker")),
+            ask: Ask::Walk {
+                node: n("desk"),
+                point: None,
+                gait: None,
+            },
+            fallbacks: Vec::new(),
+        };
+        let started = b.start_committed_in(&live.tree, vec![(id, asked)]);
+        assert!(started.iter().all(|(_, r)| r.is_ok()), "{started:?}");
+        let ended = until_ended(&mut b, &live.tree, 4_000);
+        let (_, at) = b.pose(n("walker")).expect("standing");
+        let said = b.no_spot.get(&id).map(|r| r.detail.clone());
+        println!("#11708 taken {taken}: {ended:?} at {at:?}, {said:?}");
+        if !taken {
+            assert_eq!(ended, Some((id, Ok(()))));
+            assert!(at.x < 2_600_000, "in the table's room: {at:?}");
+            continue;
+        }
+        assert_eq!(ended, Some((id, Err("spot-none-free".to_owned()))));
+        let said = said.expect("why");
+        let who = replica::world_model::show(n("holder"));
+        assert!(said.contains(&format!("{who} is there; next: ")), "{said}");
+        assert!(said.len() <= 240, "{said}");
+    }
+}
+
+/// #12038: a Soul on its way past somebody is sent to a table where every place is taken, or to a point with no ground
+/// near it. Its walk is refused while it is inside the other's room: it steps straight back out, stands there with both
+/// bodies' room and stays, the refusal its Soul's. One stopped at the same place by its own Soul stays there (#5774).
+#[test]
+fn i12038_a_walk_refused_beside_somebody_steps_out_of_their_room() {
+    let full = [
+        ("desk", (400, 0), (300, 300), 735),
+        ("west", (-1_150, 0), (1_250, 600), 2_000),
+        ("north", (-25, 1_750), (2_375, 1_150), 2_000),
+        ("south", (-25, -1_750), (2_375, 1_150), 2_000),
+    ]
+    .map(|(id, at, half, high)| {
+        solid(id, at, half, high)
+            .replace(
+                r#""parent": null"#,
+                r#""parent": "building", "slot": {"room": "r0c"}"#,
+            )
+            .replace(&format!(r#""world": [{}, 0, {}, 0], "#, at.0, at.1), "")
+    });
+    let both = Size::Standard.apart_mm(Size::Standard) * 1_000;
+    let dist = |a: Vec3, b: Vec3| ((a.x - b.x).pow(2) + (a.z - b.z).pow(2)).isqrt();
+    for refused in [Some("spot-none-free"), Some("spot-none-near"), None] {
+        let (mut b, live, closed) =
+            bench_on(&full, "building/floor-0", [(6_000, 3_000), (1_550, 3_000)]);
+        b.closed = Arc::new(closed);
+        let n = |name: &str| live.nodes[name];
+        let (me, floor) = (n("walker"), n("building/floor-0"));
+        let other = Id::new(Scope([0x77; 16]), 12_038).unwrap();
+        let on = Frame {
+            node: floor,
+            slot: None,
+        };
+        let still = Vec3::new(6_000_000, 0, 0);
+        let stands = b.town.surfaces[&floor]
+            .place(other, on, still, Quat::IDENTITY)
+            .expect("placed");
+        b.add_body(humanoid(), stands).expect("added");
+        let order = |k: u64| Id::new(Scope([0x88; 16]), k).unwrap();
+        let walk = |node: Id, point: Option<Vec3>| Asked {
+            body: me,
+            actor: Actor::Soul(me),
+            ask: Ask::Walk {
+                node,
+                point,
+                gait: None,
+            },
+            fallbacks: Vec::new(),
+        };
+        let past = walk(floor, Some(Vec3::new(6_000_000, 0, -3_000_000)));
+        let started = b.start_committed_in(&live.tree, vec![(order(1), past)]);
+        assert!(started.iter().all(|(_, r)| r.is_ok()), "{started:?}");
+        let at = |b: &Bodies| b.pose(me).expect("standing").1;
+        let still = b.pose(other).expect("standing").1;
+        let step = |b: &mut Bodies| {
+            let now = b.runner.now + 50_000;
+            b.step_jointly_in(&live.tree, now, &mut sim::controller::Alone)
+        };
+        for _ in 0..400 {
+            if dist(at(&b), still) < both - 100_000 {
+                break;
+            }
+            step(&mut b);
+        }
+        let stopped = at(&b);
+        assert!(dist(stopped, still) < both - 100_000, "never beside it");
+        if refused.is_none() {
+            assert!(b.cancel(order(1)).is_some());
+        }
+        if let Some(name) = refused {
+            let ask = match name {
+                "spot-none-free" => walk(n("desk"), None),
+                _ => walk(floor, Some(Vec3::new(900 * M, 0, 900 * M))),
+            };
+            let started = b.start_committed_in(&live.tree, vec![(order(2), ask)]);
+            assert!(started.iter().all(|(_, r)| r.is_ok()), "{started:?}");
+            // The walk it was on gives way to the new order first; both can end in one tick.
+            let mut ended = Vec::new();
+            for _ in 0..400 {
+                ended.extend(step(&mut b));
+                if ended.len() >= 2 {
+                    break;
+                }
+            }
+            let gave_way = (order(1), Err("claim-taken".to_owned()));
+            assert_eq!(ended, vec![gave_way, (order(2), Err(name.to_owned()))]);
+        }
+        let mut asides = 0;
+        for _ in 0..200 {
+            step(&mut b);
+            asides += std::mem::take(&mut b.wind_log)
+                .iter()
+                .flat_map(|e| e.events.iter().flatten())
+                .filter(|v| v.name.as_str() == "souls:step-aside")
+                .count();
+        }
+        let end = at(&b);
+        let (was, gap, moved) = (dist(stopped, still), dist(end, still), dist(end, stopped));
+        println!(
+            "#12038 {refused:?}: {was} um from the other, then {gap}; moved {moved}, steps {asides}"
+        );
+        if refused.is_none() {
+            assert!(
+                moved <= 1_000 && asides == 0,
+                "it stays where it was stopped"
+            );
+            continue;
+        }
+        assert!(
+            gap >= both - 20_000,
+            "{gap} um from the other, inside both radii ({both})"
+        );
+        assert!(moved <= 1_000_000, "a step, no walk: {moved} um");
+        assert_eq!(asides, 1, "one step");
+        for _ in 0..200 {
+            step(&mut b);
+        }
+        assert_eq!(at(&b), end, "and there it stands");
+    }
 }
 
 /// #8812 point 3, by hand: why a walk to a thing on the Mars hall's projector table ended 1.42 m from the table. Prints
@@ -1808,4 +2166,251 @@ fn i11335_who_leads_another_by_the_hand_ends_a_walk_facing_the_way_it_went() {
             assert!(ahead.z > 990_000, "alone, to the post: {ahead:?}");
         }
     }
+}
+
+/// A place to stand on is walked to by standing on it. A lawn 24 m square whose corner nearest the walker, or whose
+/// middle too, is under a house: the walk ends on the lawn, beside the house. Before, it stepped back from the corner
+/// and was done outside. With that corner free it ends where it did, 0.6 m in. A lawn or a path that things cover whole
+/// is refused by name; one that one thing covers is walked to beside that; under a deck, it is stood on up there. A pond
+/// with a boat on its middle is no ground to stand on: it is walked to from its shore, as one without the boat.
+#[test]
+fn a_place_to_stand_on_is_walked_to_by_standing_on_it() {
+    let shape = "[[-12000, -12000], [12000, -12000], [12000, 12000], [-12000, 12000]]";
+    let place = |of: &str, shape: &str| {
+        format!(r#"{{"id": "place", "of": "{of}", "kind": "test", "name": "a place", {shape}}}"#)
+    };
+    let lawn = place("area", &format!(r#""polygon": {shape}"#));
+    let pond = place("water", &format!(r#""polygon": {shape}, "level": -200"#));
+    let line = r#""line": [[-12000, 12000], [12000, 12000]], "width": 0"#;
+    let path = place("path", line);
+    let house = |id: &str, at, half| solid(id, at, half, 2_500);
+    let corner = house("corner", (11_500, 11_500), (1_400, 1_700));
+    let middle = house("middle", (0, 0), (2_000, 2_000));
+    let over = house("over", (0, 0), (14_000, 14_000));
+    let west = house("west", (-7_000, 0), (7_000, 14_000));
+    let east = house("east", (7_000, 0), (7_000, 14_000));
+    let boat = house("boat", (0, 0), (2_000, 1_000));
+    // Where the walk is sent, mm, and how far that is from the place.
+    let sent = |more: &[String]| {
+        let (mut b, live, closed) = bench_at(more, [(22_000, 22_000), (28_000, -28_000)]);
+        let world = World {
+            tree: &live.tree,
+            closed: &closed,
+        };
+        let (walker, node) = (live.nodes["walker"], live.nodes["place"]);
+        let to = b.goal(Some(&world), walker, node, None);
+        let to = to.map(|t| {
+            let gap = select::gap(&live.tree, node, t.node, t.point()).unwrap();
+            ([t.point().x / 1_000, t.point().z / 1_000], gap / 1_000)
+        });
+        to.map_err(|e| (e.name, e.detail))
+    };
+    let on = |what: &str, more: &[String]| {
+        let to = sent(more);
+        println!("a walk to {what}: {to:?}");
+        to.unwrap_or_else(|e| panic!("{what}: {e:?}"))
+    };
+    let (free, gap) = on("a free lawn", std::slice::from_ref(&lawn));
+    assert!(free.iter().all(|v| (v - 11_576).abs() <= 1), "{free:?}");
+    assert_eq!(gap, 0);
+    for (what, more) in [
+        (
+            "a lawn, its corner built on",
+            vec![lawn.clone(), corner.clone()],
+        ),
+        (
+            "a lawn, its corner and its middle built on",
+            vec![lawn.clone(), corner.clone(), middle],
+        ),
+    ] {
+        let (at, gap) = on(what, &more);
+        assert_eq!(gap, 0, "{what}: on it");
+        // The house's near sides, x 10100 and z 9800: a body beside it, no more than 4 m from the corner.
+        let beside = at.iter().all(|v| *v > 7_000) && (at[0] < 10_100 || at[1] < 9_800);
+        assert!(beside, "{what}: beside the house: {at:?}");
+    }
+    let half_way = house("half-way", (0, 12_000), (2_000, 2_000));
+    let more = [path.clone(), half_way, corner.clone()];
+    let (at, gap) = on("a path, its middle and its near end built on", &more);
+    assert!(gap <= 600, "within a step of the path: {at:?}, {gap} mm");
+    for (what, place) in [("a lawn", &lawn), ("a path", &path)] {
+        let (at, gap) = on("one that one thing covers", &[place.clone(), over.clone()]);
+        assert!(gap > 0, "{what}: beside that thing: {at:?}");
+        let more = [place.clone(), west.clone(), east.clone()];
+        let (name, detail) = sent(&more).expect_err(what);
+        assert_eq!(name, "walk.no-ground-there", "{what}");
+        assert!(detail.contains("is built over"), "{what}: {detail}");
+    }
+    // Covered whole by a deck a step high, it is stood on up there.
+    let deck = r#"{"id": "deck", "def": "core-small@1", "ref": "core-small@1", "parent": null,
+        "pose": [0, 0, 0, 0], "world": [0, 0, 0, 0], "scale_ppm": 1000000, "name": "deck",
+        "floors": [{"level": 0, "y": 200,
+            "polygon": [[-13000, -13000], [13000, -13000], [13000, 13000], [-13000, 13000]]}]}"#;
+    let (at, gap) = on("a lawn under a deck", &[lawn.clone(), deck.to_owned()]);
+    assert_eq!(gap, 0, "on the deck over it: {at:?}");
+    let shore = on("a pond", std::slice::from_ref(&pond));
+    assert!(shore.1 >= 500, "from its shore: {shore:?}");
+    assert_eq!(on("a pond with a boat", &[pond, boat]), shore);
+
+    // Walked: done, on the lawn.
+    let more = [lawn, corner];
+    let (mut b, live, closed) = bench_at(&more, [(22_000, 22_000), (28_000, -28_000)]);
+    b.closed = Arc::new(closed);
+    let (walker, node) = (live.nodes["walker"], live.nodes["place"]);
+    let id = Id::new(Scope([0x88; 16]), 43).unwrap();
+    let asked = Asked {
+        body: walker,
+        actor: Actor::Soul(walker),
+        ask: Ask::Walk {
+            node,
+            point: None,
+            gait: None,
+        },
+        fallbacks: Vec::new(),
+    };
+    let started = b.start_committed_in(&live.tree, vec![(id, asked)]);
+    assert!(started.iter().all(|(_, r)| r.is_ok()), "{started:?}");
+    assert_eq!(until_ended(&mut b, &live.tree, 2_000), Some((id, Ok(()))));
+    assert_eq!(b.away_of.get(&id), Some(&(node, 0)), "on it");
+}
+
+/// What the search for a free place costs at its worst: a lawn 40 m square with 225 things that leave no room between
+/// them, each point round its edge and round its middle tried. Printed, with the same lawn free beside it; a walk asks
+/// for it twice, both as it starts.
+#[test]
+#[allow(clippy::disallowed_methods)]
+fn the_search_for_a_free_place_on_a_full_lawn_is_measured() {
+    let lawn = r#"{"id": "place", "of": "area", "kind": "test", "name": "a place",
+        "polygon": [[-20000, -20000], [20000, -20000], [20000, 20000], [-20000, 20000]]}"#;
+    let full = (0..225).map(|k| {
+        let at = (k % 15 * 2_800 - 19_600, k / 15 * 2_800 - 19_600);
+        solid(&format!("thing-{k}"), at, (1_300, 1_300), 2_500)
+    });
+    let full: Vec<String> = std::iter::once(lawn.to_owned()).chain(full).collect();
+    for (what, more) in [("free", &full[..1]), ("full", &full[..])] {
+        let (mut b, live, closed) = bench_at(more, [(24_000, 24_000), (28_000, -28_000)]);
+        let world = World {
+            tree: &live.tree,
+            closed: &closed,
+        };
+        let (walker, node) = (live.nodes["walker"], live.nodes["place"]);
+        let mut took: Vec<u128> = Vec::new();
+        for _ in 0..20 {
+            let from = std::time::Instant::now();
+            let to = b.goal(Some(&world), walker, node, None);
+            took.push(from.elapsed().as_micros());
+            assert_eq!(to.is_ok(), what == "free", "{what}: {to:?}");
+        }
+        took.sort_unstable();
+        println!(
+            "a {what} lawn: median {} us, most {} us",
+            took[10], took[19]
+        );
+    }
+}
+
+/// #11708: a walk to a room by its id, and to the table on its middle, from the next room, by the wall between them:
+/// 3.5 m through the wall and some 11 m by the doors. It goes round, as it does to the bare room. Before, the place it
+/// stood on was the cheapest, and the walk was done there, in the wrong room.
+#[test]
+fn i11708_a_walk_to_a_furnished_room_or_a_thing_in_it_ends_in_that_room() {
+    let table = solid("desk", (0, 0), (585, 385), 735)
+        .replace(
+            r#""parent": null"#,
+            r#""parent": "building", "slot": {"room": "r0c"}"#,
+        )
+        .replace(r#""world": [0, 0, 0, 0], "#, "");
+    let bare: &[String] = &[];
+    let furnished = std::slice::from_ref(&table);
+    for (what, more, target) in [
+        ("the bare room", bare, "building/r0c"),
+        ("the room", furnished, "building/r0c"),
+        ("its table", furnished, "desk"),
+    ] {
+        let floor = "building/floor-0";
+        // The north room's middle is (500, 3000); the other body is out of the way in the east room.
+        let (mut b, live, closed) = bench_on(more, floor, [(500, -500), (7_000, -4_700)]);
+        b.closed = Arc::new(closed);
+        let walker = live.nodes["walker"];
+        let id = Id::new(Scope([0x88; 16]), 41).unwrap();
+        let asked = Asked {
+            body: walker,
+            actor: Actor::Soul(walker),
+            ask: Ask::Walk {
+                node: live.nodes[target],
+                point: None,
+                gait: None,
+            },
+            fallbacks: Vec::new(),
+        };
+        let started = b.start_committed_in(&live.tree, vec![(id, asked)]);
+        assert!(started.iter().all(|(_, r)| r.is_ok()), "{started:?}");
+        let ended = until_ended(&mut b, &live.tree, 4_000);
+        let (on, at) = b.pose(walker).expect("standing");
+        println!("#11708 {what}: {ended:?} at {at:?}");
+        assert_eq!(ended, Some((id, Ok(()))), "{what}");
+        assert_eq!(on, live.nodes[floor], "{what}");
+        // The room is 4.8 m by 5.8 m clear, from z 100 mm.
+        let inside = at.z > 100_000 && (at.x - 500_000).abs() < 2_400_000;
+        assert!(inside, "{what}, in the north room: {at:?}");
+    }
+}
+
+/// A deck whose record stands 8 m beside it, as a floor of an imported place has its record at the world's origin. One
+/// who stands on it is no way off it and is not turned toward the record; from the ground the distance is to the
+/// deck's edge, and that is where one turns.
+#[test]
+fn a_floor_is_as_far_as_its_nearest_point_never_as_its_record() {
+    let deck = r#"{"id": "deck", "def": "core-small@1", "ref": "core-small@1", "parent": null,
+        "pose": [-36000, 0, 27000, 0], "world": [-36000, 0, 27000, 0], "scale_ppm": 1000000, "name": "deck",
+        "floors": [{"level": 0, "y": 2000,
+            "polygon": [[8000, -3000], [14000, -3000], [14000, 3000], [8000, 3000]]}]}"#;
+    let more = [deck.to_owned()];
+    let ahead = |b: &mut Bodies, live: &import_eden::Import| {
+        assert_eq!(until_ended(b, &live.tree, 3), None);
+        let pose = b.runner.controller.body(live.nodes["walker"]).unwrap().pose;
+        pose.orientation.rotate(Vec3::new(M, 0, 0)).unwrap()
+    };
+
+    // On the deck, facing +x, away from its record.
+    let (mut b, live, closed) = bench_on(&more, "deck/floor-0", [(9_000, 0), (13_000, 2_000)]);
+    let closed = Arc::new(closed);
+    b.closed = Arc::clone(&closed);
+    let world = World {
+        tree: &live.tree,
+        closed: &closed,
+    };
+    let (walker, floor) = (live.nodes["walker"], live.nodes["deck/floor-0"]);
+    assert_eq!(b.gap_of(Some(&world), floor, walker), Some(0));
+    b.face(Some(&world), walker, floor);
+    let kept = ahead(&mut b, &live);
+    assert!(kept.x > 999_000, "as it stood: {kept:?}");
+    let id = Id::new(Scope([0x88; 16]), 42).unwrap();
+    let asked = Asked {
+        body: walker,
+        actor: Actor::Soul(walker),
+        ask: Ask::Walk {
+            node: floor,
+            point: None,
+            gait: None,
+        },
+        fallbacks: Vec::new(),
+    };
+    let started = b.start_committed_in(&live.tree, vec![(id, asked)]);
+    assert!(started.iter().all(|(_, r)| r.is_ok()), "{started:?}");
+    let ended = until_ended(&mut b, &live.tree, 1_000);
+    assert_eq!(ended, Some((id, Ok(()))));
+    assert_eq!(b.away_of.get(&id), Some(&(floor, 0)), "on it");
+
+    // On the ground 22 m east of the deck's edge and 36 m from its record, facing +x.
+    let (mut b, live, closed) = bench_with(&more);
+    let world = World {
+        tree: &live.tree,
+        closed: &closed,
+    };
+    let (walker, floor) = (live.nodes["walker"], live.nodes["deck/floor-0"]);
+    assert_eq!(b.gap_of(Some(&world), floor, walker), Some(22_000));
+    b.face(Some(&world), walker, floor);
+    let turned = ahead(&mut b, &live);
+    assert!(turned.x < -999_900, "to the deck's edge, west: {turned:?}");
 }

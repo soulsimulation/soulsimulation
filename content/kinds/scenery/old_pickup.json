@@ -2,8 +2,37 @@
   "format": "souls-entry/1",
   "kind": "eden:old_pickup",
   "owner": "thing",
+  "geometry": {"bounds_mm": [2320, 1675, 5380], "solids_mm": [[0, 0, 900, 2600, 0, 420, 820], [0, 1850, 870, 750, 0, 780, 1120], [0, 350, 850, 750, 0, 780, 1620], [0, -1500, 820, 1050, 0, 810, 1150], [-860, -1500, 40, 1100, 0, 810, 1230], [860, -1500, 40, 1100, 0, 810, 1230], [0, -2560, 900, 40, 0, 810, 1230]]},
   "motion": { "how": "fixed" },
   "loose": { "ever": true },
+  "looks": {
+    "model": "look:old_pickup",
+    "shape": {
+      "round": 0,
+      "palette": {"paint":"#e4e2dc","rust":"#7d5a44","load":"#6f7f7c","glass":"#3a444a","tyre":"#2b2826","lamp":"#d8d3c0"},
+      "tags": ["vehicle","scenery"],
+      "shapes": [
+        {"kind":"box","at":[0,620,0],"size":[1800,400,5200],"tint":"paint","collide":true},
+        {"kind":"box","at":[0,950,1850],"size":[1740,340,1500],"tint":"paint","collide":true},
+        {"kind":"box","at":[0,1200,350],"size":[1700,840,1500],"tint":"paint","collide":true},
+        {"kind":"box","at":[0,1360,360],"size":[1730,400,1200],"tint":"glass","collide":false},
+        {"kind":"box","at":[0,1360,360],"size":[1400,400,1540],"tint":"glass","collide":false},
+        {"kind":"box","at":[0,1645,350],"size":[1720,60,1420],"tint":"paint","collide":false},
+        {"kind":"box","at":[0,980,-1500],"size":[1640,340,2100],"tint":"load","collide":true},
+        {"kind":"box","at":[-860,1020,-1500],"size":[80,420,2200],"tint":"paint","collide":true},
+        {"kind":"box","at":[860,1020,-1500],"size":[80,420,2200],"tint":"paint","collide":true},
+        {"kind":"box","at":[0,1020,-2560],"size":[1800,420,80],"tint":"rust","collide":true},
+        {"kind":"box","at":[0,550,2640],"size":[1840,200,100],"tint":"rust","collide":false},
+        {"kind":"box","at":[0,550,-2640],"size":[1840,180,100],"tint":"rust","collide":false},
+        {"kind":"box","at":[-620,920,2610],"size":[260,200,40],"tint":"lamp","collide":false},
+        {"kind":"box","at":[620,920,2610],"size":[260,200,40],"tint":"lamp","collide":false},
+        {"kind":"cyl","at":[-800,360,1700],"r":360,"h":240,"segments":8,"tint":"tyre","roll":90012,"collide":false},
+        {"kind":"cyl","at":[-800,360,-1600],"r":360,"h":240,"segments":8,"tint":"tyre","roll":90012,"collide":false},
+        {"kind":"cyl","at":[800,360,1700],"r":360,"h":240,"segments":8,"tint":"tyre","roll":90012,"collide":false},
+        {"kind":"cyl","at":[800,360,-1600],"r":360,"h":240,"segments":8,"tint":"tyre","roll":90012,"collide":false}
+      ]
+    }
+  },
   "text": {
     "card": "An old pickup truck, sun-bleached and rusty, a load under a tarp in its bed.",
     "rusty_truck": "rusty truck",

@@ -5,6 +5,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { sampleTake } from '../../../../mars/viewer/engine/take/replay.ts';
 import type { Take } from '../../../../mars/viewer/engine/take/types.ts';
+import type { HumanViews } from '../../../../mars/viewer/app/engine-view/humans.ts';
 import { pedallingFeet, steeringHands } from '../../../../mars/viewer/app/engine-view/recorded-games.ts';
 import { recordedTakeChunkSchema } from '@souls/protocol';
 import { entityOf, V2Bridge, type CourseAt } from './bridge.ts';
@@ -100,6 +101,24 @@ test('a rowing punt on its course is a `rowing-punt` fixture in the takes, which
   assert.ok(rec.carrier, 'still a ride');
 });
 
+test('two in a ride that has no places of its own and borrows another kind\'s entry stand at its two places, not one inside the other', () => {
+  // Eden's launch balloon: a kind drawn its own way, with neither an entry nor places, that names `eden:balloon` (field 27). The world
+  // places its riders by that entry
+  const entry = JSON.parse(readFileSync(new URL('../../../../content/kinds/rides/balloon.json', import.meta.url), 'utf8')) as { slots: Record<string, { at_mm: number[] }> };
+  const at = Object.values(entry.slots).map((s) => s.at_mm.map((v) => v / 1000)), own = { ...balloon, kind: 'eden:launch_balloon@1', slots: undefined, fields: { 27: 'eden:balloon' } };
+  const two = { ...body, id: 'b.8', slot: 2, soul: 'soul-abc-8', name: 'Bo' }, there = (nodes: object[]) => {
+    const b = new V2Bridge({ rulesVersion: 'test/1' }); b.courseAt = courseAt;
+    const defined = { ...world, id: 'w.2', kind: 'souls:kind@1', parent: 'w.0', defines: 'eden:balloon', entry: new TextEncoder().encode(JSON.stringify(entry)) };
+    b.receive({ t: 'snapshot', s: { nodes: [world, defined, ...nodes] as never, removed: [] } });
+    for (let n = 0; n < 6; n++) b.receive(part(n));
+    const c = b.view.takes.chunks[0], f = sampleTake(c.take as unknown as Take, 0), y = f.entities['e_festival'].p[1];
+    return ['v2_b_7', 'v2_b_8'].map((id) => { const p = f.entities[entityWithLook(id, defaultLookOf(id === 'v2_b_7' ? 'b.7' : 'b.8'))].p; return [p[0] - 10, p[1] - y, p[2]].map((x) => +x.toFixed(3)); });
+  };
+  assert.deepEqual(there([own, body, two]), [at[0], at[1]], 'each at its own place');
+  // a thing with places of its own keeps to them, whatever it borrows
+  assert.deepEqual(there([{ ...own, slots: [[1, 400, 300, 0, 0, 1], [2, -400, 300, 0, 0, 1]] }, body, two]), [[0.4, 0.3, 0], [-0.4, 0.3, 0]]);
+});
+
 // N14: a cable car at (20, 0, 0) m whose cabin seat (slot 1, declared 0.45 m up) moves with its cabin: its course (a
 // stand-in for the replica's) runs +z 1 m a second from T0, 0.45 m up, in the thing's frame.
 const cableCar = { id: 'w.6', kind: 'eden:cable_car@1', parent: 'w.0', slot: null, pos: [20_000_000, 0, 0] as [number, number, number], rot, at: null,
@@ -139,7 +158,10 @@ test('#10093: a car is drawn only for a ride that does not have its riders in or
     slots: { one: { admits: 'body', posture: 'sit', at_mm: [500, 980, stops[0][2]], stand: 'stop_0' }, two: { admits: 'body', posture: 'sit', at_mm: [-500, 980, stops[1][2]], stand: 'stop_1' } },
     ride: { seats: ['one', 'two'], stops: ['stop_0', 'stop_1'], returns: true, start: 'ride', speed_mm_s: 2000, ground: 'level' } });
   const rides: Record<string, object> = { cable_car: published('cable_car'), big_wheel: published('big_wheel'), carousel: published('carousel'),
-    engine: cab([2240, 5700, 8050], [1900, 0, -2400], [-1900, 0, -2400]), tram: cab([3000, 3200, 41000], [1900, 0, -20000], [1900, 0, 20000]) };
+    engine: cab([2240, 5700, 8050], [1900, 0, -2400], [-1900, 0, -2400]), tram: cab([3000, 3200, 41000], [1900, 0, -20000], [1900, 0, 20000]),
+    // #11632: built by an older revision, with a ride; the page has today's entry, which names none
+    sailboat: JSON.parse(readFileSync(new URL('../../../../content/kinds/vehicles/sailboat.json', import.meta.url), 'utf8')) as object };
+  assert.equal('ride' in rides.sailboat, false, "today's sailboat has no ride");
   const b = new V2Bridge({ rulesVersion: 'test/1' }); b.courseAt = seatAt;
   const nodes = Object.entries(rides).map(([kind, e], i) => {
     const slots = Object.values((e as { slots: Record<string, { at_mm: [number, number, number] }> }).slots).map((x, k) => [k + 1, ...x.at_mm, 0, 1]);
@@ -158,13 +180,13 @@ test('#10093: a car is drawn only for a ride that does not have its riders in or
     return Object.fromEntries([...defs].map(([ride, d]) => [ride, [...d].join()]));
   };
   const car = 'ride-cabin', own = 'ride-seat';
-  assert.deepEqual(drawn(), { cable_car: car, big_wheel: car, carousel: car, engine: car, tram: car }, 'before the page has the entries, a car');
+  assert.deepEqual(drawn(), { cable_car: car, big_wheel: car, carousel: car, engine: car, tram: car, sailboat: car }, 'before the page has the entries, a car');
   setKindEntries(new Map(Object.entries(rides).map(([kind, e]) => [`test:${kind}`, new TextEncoder().encode(JSON.stringify(e))])));
   try {
     // the cable car's cabins and the tram's seats leave the thing, which stays; the wheel's gondolas go round with
     // their riders and hang upright (#11025); the carousel's horses and the engine's cab have theirs.
     // On the same page: that it had no entry a part ago is not remembered as "no ride"
-    assert.deepEqual(drawn(), { cable_car: car, big_wheel: own, carousel: own, engine: own, tram: car });
+    assert.deepEqual(drawn(), { cable_car: car, big_wheel: own, carousel: own, engine: own, tram: car, sailboat: own });
   } finally { setKindEntries(new Map()); }
 });
 
@@ -508,9 +530,9 @@ test('#4932: the hands of whoever sits where a thing is driven from are on what 
   const bicycle = drawn('eden:bicycle@1', 'vehicles/bicycle.json', 1);
   // its bar is 0.42 m ahead of its middle and 0.95 m up; whoever faces +z has the right hand toward -x
   const still = bicycle(0.8);
-  near(still.hands.left, [0.2, 0.95, 0.42]); near(still.hands.right, [-0.2, 0.95, 0.42]);
+  near(still.hands.left!, [0.2, 0.95, 0.42]); near(still.hands.right, [-0.2, 0.95, 0.42]);
   const goesOn = bicycle(3);
-  near(goesOn.hands.left, [0.42, 0.95, 4 - 0.2]); near(goesOn.hands.right, [0.42, 0.95, 4 + 0.2]);
+  near(goesOn.hands.left!, [0.42, 0.95, 4 - 0.2]); near(goesOn.hands.right, [0.42, 0.95, 4 + 0.2]);
   assert.equal(goesOn.carryWeight, 1);
   // #10414: its feet are on the pedals its entry has on its cranks, each foot on its own side
   near(still.feet!.left, [0.15, 0.345, -0.23]); near(still.feet!.right, [-0.15, 0.345, 0.11]);
@@ -538,4 +560,28 @@ test('#10758: a rowed boat is drawn where the world has it, once it leaves its m
     assert.equal(who.activity, 'sit', `seated at ${s} s`); assert.ok(high, 'on a seat');
     assert.deepEqual([who.p[0], who.p[1] + high!, who.p[2]].map((x) => +x.toFixed(2)), [16, -.16, +(166.1 + gone).toFixed(2)], `at the oars at ${s} s`);
   }
+});
+
+// #11938: the page fetches the old engine's bicycle only for the old engine's own act. Nobody of the new engine is drawn by it or without it.
+test('#11938: a rider on the library\'s bicycle sits in its saddle with the feet on its own pedals, drawn the same whether the old engine\'s bicycle is here or not', async () => {
+  const { coursePlaces } = await import('./course-samples.ts'), { TakePeople } = await import('../../../../mars/viewer/app/engine-view/take-replay.ts'), { bikesReady, setHumanGround } = await import('../../../../mars/viewer/app/engine-view/humans.ts'), { template } = await import('./hand-reach-fixture.ts');
+  const goes: CourseAt = (_f, t) => [0n, 0n, BigInt(Math.round((Number(t) - T0) * 2)), 0n, 0n, 2_000_000n, 0n];
+  const bicycle = { id: 'w.80', kind: 'eden:bicycle@1', parent: 'w.0', slot: null, pos: [0, 0, 0] as [number, number, number], rot, at: null, course: new Uint8Array([3]), turns: true as const };
+  const b = new V2Bridge({ rulesVersion: 'test/1' }); b.receive({ t: 'snapshot', s: { nodes: [world, said(bicycle.kind, 'vehicles/bicycle.json'), bicycle, { ...body, parent: 'w.80', slot: 1 }], removed: [] } } as never);
+  for (let n = 0; n < 8; n++) { const p = part(n).p; b.receive({ t: 'part', p: { ...p, courses: coursePlaces(goes, [bicycle] as never, p.from, p.to) } } as never); }
+  const takes = b.view.takes.chunks.map((c) => c.take as unknown as Take).sort((x, y) => x.startTick - y.startTick), people = new TakePeople(takes[0], { heldPicture: () => null }); people.setTemplates([await template('casual')]);
+  const views = (people as unknown as { humans: HumanViews }).humans, set = views.setFrame.bind(views); views.setFrame = (s, ...more) => set(s.map(({ bodyModel: _, ...p }) => p as never), ...more); setHumanGround(() => 0);
+  try {
+    const drawn = () => takes.flatMap((take) => { people.setTake(take); return Array.from({ length: take.ticks }, (_, i) => {
+      people.show(i * DT, (take.startTick + i) * DT); people.group.updateMatrixWorld(true);
+      const e = people.frame!.entities[E], h = views.bodyObject(E)!, bones: number[] = []; let old = 0;
+      h.traverse((o) => { if ((o as { isBone?: boolean }).isBone) bones.push(...o.matrixWorld.elements); }); people.group.traverse((o) => { if (o.name === 'crank') old++; });
+      assert.equal(e.activity, 'sit'); assert.equal(old, 0, 'no bicycle of the old engine');
+      const [l, r] = ['FootL', 'FootR'].map((n) => h.getObjectByName(n)!.matrixWorld.elements.slice(12, 15)); return { bones, l, r, z: e.p[2] };
+    }); });
+    const before = drawn(); assert.ok(before.at(-1)!.z - before[0].z > 1.5, 'it is under way');
+    // the ankle is a little over and behind its pedal: left one behind, right one ahead, as the entry has them
+    for (const d of before.slice(10)) for (const [at, [x, y, z]] of [[d.l, [0.15, 0.345, -0.23]], [d.r, [-0.15, 0.345, 0.11]]] as const) assert.ok(Math.hypot(at[0] - x, at[1] - y, at[2] - (d.z + 0.2 + z)) < 0.15, `a foot on its pedal: ${at}, ${d.z}`);
+    await bikesReady(); assert.deepEqual(drawn(), before);
+  } finally { people.dispose(); setHumanGround(null); }
 });

@@ -11,7 +11,8 @@ import type { HumanViews as Views, SampledHuman } from './humans.ts';
 import { seatedSupportY } from './seated-ground.ts';
 
 // An exact historical module can run the same geometry witness counterfactually, without editing either source.
-const { HumanViews, setHumanGround } = await import(process.env.SEATED_HUMANS_SOURCE ?? './humans.ts') as typeof import('./humans.ts');
+const { HumanViews, setHumanGround, lapReady } = await import(process.env.SEATED_HUMANS_SOURCE ?? './humans.ts') as typeof import('./humans.ts');
+await lapReady?.();
 const rigDir = process.env.HUMAN_RIG_DIR ?? fileURLToPath(new URL('../../public/modular/environment/', import.meta.url));
 const templates = new Map<string, Promise<Template>>();
 function template(name: keyof typeof CHARACTER_WIRE) {
@@ -130,8 +131,8 @@ test('seated foot support does not retarget native hands, held objects or paired
       return skin(views, base.id).filter(p => /^(UpperArm|LowerArm|Wrist|Index|Middle|Ring|Pinky|Thumb)/.test(p.bone));
     };
     const a = draw(0), b = draw(.05); assert(a.length > 1000);
-    // (#11395: a hand that rests lies on its thigh, which goes up with the foot, by less than the floor; one with a goal stays there, checked above, and only its elbow gives)
-    assert(separation(a, b) < ('hands' in owner ? .015 : .045), 'lower support changes cannot acquire an existing hand/contact owner');
+    // (#11395: a hand that rests lies on its thigh, which goes up with the foot, at its front as far as the floor (#11419: 5.0 cm the cloth, 5.2 cm the finger on it); one with a goal stays there, checked above, and only its elbow gives)
+    assert(separation(a, b) < ('hands' in owner ? .015 : .055), 'lower support changes cannot acquire an existing hand/contact owner');
   } } finally { views.clear(); setHumanGround(null); }
 });
 
@@ -322,4 +323,59 @@ test('point to seat retains the old named target in the immutable seat origin an
     draw(4.25); assert.deepEqual(origin, saved, 'later samples do not mutate the old seat/point context');
     draw(1.12); assert(separation(expected, skin(views, base.id)) < 1e-5, 'backward seek reconstructs the same old target');
   } finally { people.dispose(); setHumanGround(null); }
+});
+
+test('who sits still has the pelvis and the legs set once, and anew as soon as the ground, the seat or the place is another one', async () => {
+  const sources = await Promise.all((['casual', 'punk', 'woman'] as const).map(template));
+  let asked = 0, up = 0; setHumanGround((x) => { asked++; return up + Math.max(0, .05 * (x - 1)); });
+  const kept = new HumanViews(); kept.setTemplates(sources);
+  const draw = (views: Views, at: number, over: Partial<SampledHuman> = {}) => { views.setFrame([{ ...base, activityAge: at, ...over }], 70 + at); views.render(1); return skin(views, base.id); };
+  const anew = (at: number, over: Partial<SampledHuman> = {}) => { const views = new HumanViews(); views.setTemplates(sources); try { return draw(views, at, over); } finally { views.clear(); } };
+  try {
+    draw(kept, 2); draw(kept, 2.02); let arms = 0, last = draw(kept, 2.04);
+    for (let i = 1; i <= 20; i++) {
+      const at = 2.04 + i / 30; asked = 0; const now = draw(kept, at);
+      assert(asked <= 12, `the ground is asked at a few places only, not under each point of the shoes: ${asked}`);
+      arms = Math.max(arms, separation(now, last)); last = now; assert(separation(now, anew(at)) < 1e-6, 'and it sits as a body drawn for the first time does');
+    }
+    assert(arms > 1e-5, 'meanwhile it breathes');
+    const others: [string, () => void, Partial<SampledHuman>][] = [['the ground comes up', () => { up = .04; }, {}], ['the seat is higher', () => {}, { seatHeight: .5 }], ['another place', () => {}, { p: [2, 0, -1] }], ['turned', () => {}, { yaw: 1 }]];
+    for (const [what, change, over] of others) {
+      const before = draw(kept, 3); change(); const now = draw(kept, 3, over);
+      assert(separation(now, before) > .005, what + ': it is drawn otherwise at once'); assert(separation(now, anew(3, over)) < 1e-6, what + ': as one drawn for the first time');
+      assert(separation(draw(kept, 3), anew(3)) < 1e-6, what + ': and back');
+    }
+    // in a seat that moves: the legs stand still against the body, over level ground or none near; over a slope they are fitted anew
+    for (const [what, bears, few] of [['level ground', () => 0, true], ['a slope', (x: number) => .1 * x, false], ['ground far below', (x: number) => -3 + .1 * x, true]] as const) {
+      setHumanGround((x) => { asked++; return bears(x); }); let most = 0;
+      for (let i = 0; i < 40; i++) {
+        const at = 5 + i / 30, over = { p: [1 + Math.sin(i / 9), 0, -1], yaw: Math.sin(i / 12) } as Partial<SampledHuman>; asked = 0; const now = draw(kept, at, over); if (i > 1) most = Math.max(most, asked);
+        assert(separation(now, anew(at, over)) < .0005, what + ': the same as one drawn for the first time');
+      }
+      if (few) assert(most <= 12, `${what}: ${most} questions in a picture`);
+    }
+  } finally { kept.clear(); setHumanGround(null); }
+});
+test('#11419: a resting hand is laid down where its fingers can be seen, by the size it has in the picture, and costs nothing beyond that', async () => {
+  const views = new HumanViews(); views.setTemplates([await template('casual')]); setHumanGround(() => 0);
+  const at = new THREE.Vector3(base.p[0], base.p[1] + .9, base.p[2]);
+  const hands = (view?: { away: number; fov: number; turned?: boolean }) => {
+    views.viewer = null;
+    if (view) {
+      const camera = new THREE.PerspectiveCamera(view.fov, 16 / 9, .1, 500); camera.position.copy(at).add(new THREE.Vector3(0, 0, view.away)); camera.lookAt(view.turned ? at.clone().add(new THREE.Vector3(0, 0, 2 * view.away)) : at); camera.updateMatrixWorld();
+      views.viewer = { eye: camera.position, frustum: new THREE.Frustum().setFromProjectionMatrix(new THREE.Matrix4().multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse)), nearM: 1e3, farM: 1e3 };
+    }
+    // (out of the view it is posed on one draw in 64)
+    for (let i = 0; i < 65; i++) { views.setFrame([base], 70); views.render(1); }
+    return skin(views, base.id).filter((p) => /^(Wrist|Index|Middle|Ring|Pinky|Thumb)/.test(p.bone));
+  };
+  try {
+    const laid = hands();
+    assert(separation(laid, hands({ away: 5, fov: 50 })) < 1e-4, 'near, as with nobody named who looks');
+    assert(separation(laid, hands({ away: 60, fov: 5 })) < 1e-4, 'far off through a close lens');
+    const clip = hands({ away: 40, fov: 50 }); assert(separation(laid, clip) > .01, 'too far off to tell the fingers: the clip');
+    assert(separation(clip, hands({ away: 5, fov: 50, turned: true })) < 1e-4, 'behind who looks: the clip');
+    let was = hands({ away: 9, fov: 50 }), most = 0; for (let away = 9.25; away <= 18; away += .25) { const now = hands({ away, fov: 50 }); most = Math.max(most, separation(was, now)); was = now; }
+    assert(most < .02, `no jump on the way out: ${(most * 100).toFixed(1)} cm in a quarter of a metre`);
+  } finally { views.clear(); setHumanGround(null); }
 });

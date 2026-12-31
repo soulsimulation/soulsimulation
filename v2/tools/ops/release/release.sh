@@ -54,7 +54,8 @@
 #                                  new build reads them (supervisor deploy.rs); a failed deploy leaves none staged.
 #                                  A world other than the canary whose rehearsal fails, or whose log's records cannot be
 #                                  counted, keeps its build and the other worlds move; the move then refuses before the
-#                                  gateway, and a rerun deploys only it.
+#                                  gateway, and a rerun deploys only it. A rehearsal that failed on entries whose kinds
+#                                  get another hash (#12025) is first made once more, on the world's own of these.
 #                                  A world whose socket does not answer before the move (#7527) is left as it is, named
 #                                  `left as it is: not serving before the move`, and news announces the release without it
 #                                  So is one whose directory row is archiving or archived with no fence (#7677: an
@@ -131,6 +132,8 @@
 #   rollback <to> <from> <world>...   `deploy rollback`: refuses unless each world is pinned to <from>, and a world on
 #                                  a store generation (#4954) unless <to> reads it. Exit 3 names those that did not go
 #                                  back whole: still on <from>, on <to> and not serving, or on neither
+#   rollback check <to> <from> <world>...   the same questions, but for whether <to> can read a world, which `deploy
+#                                  rollback` alone asks; says which build each world is pinned to, changes nothing
 #   reseed <sha> check|run [<label>]   Eden fresh on this release's build (reseed/reseed-eden.sh with this release's
 #                                  world-aside and kinds); with <label>, resumes that reseed. check changes nothing
 #   reseed-undo <label> check|run  undoes that reseed, with the undo the release it moved to carried
@@ -176,9 +179,11 @@ export WORLDS_ROOT
 ARTIFACTS=(worldd gatewayd page.tar client.tar directoryd origin.tar units.tar watch.tar mcp.tar proxy.tar)
 # The repository's templates kept as a genesis, not as facts (#9562), each `<name> <genesis> <map>`: `bundle` exports
 # their facts, so the generated 12 MB are never committed.
-EXPORTED=('eden-2026 worlds/templates/eden-2026.json content/worlds/eden/map.json')
-# Templates whose first copy, as the release before #9562 made it, `placement` keeps for good: .aside/<name>.own.
-FIRST_KEPT=(eden-2026)
+EXPORTED=('eden-2026 worlds/templates/eden-2026.json content/worlds/eden/map.json'
+  'mars-camp worlds/templates/mars-camp.json content/worlds/mars/map.json')
+# Templates whose first copy, as the release before it was exported made it (Eden: #9562, the camp: #11825),
+# `placement` keeps for good: .aside/<name>.own.
+FIRST_KEPT=(eden-2026 mars-camp)
 # Unit files a release does not lay (install.sh does); units.tar carries them so the move can say which are older here.
 UNITS_COMPARED=(worldd@.service souls-gateway@.service souls-agents.service souls-alarms.service souls-place.service souls-cost.service)
 # The front door's files (#6558): proxy.tar, unpacked to $LIB/proxy by the move; Caddy's folder, whose
@@ -234,7 +239,7 @@ artifact() { entries "$1" | awk -v n="$2" '$1 == n {print $2}'; }
 # its own head, which needs every v2 leg its paths select, and the queue's run checks that the combined code
 # compiles. Main's own push run is often cancelled by the next merge, and runs no leg its paths do not select.
 checks() {
-  local sha=$1 doc=${RELEASE_DOC:-$(dirname "$0")/../../../docs/release.md} names passed n queued missing=()
+  local sha=$1 doc=${RELEASE_DOC:-$(dirname "$0")/../../../docs/release.md} names passed n queued counted='' missing=()
   [[ $sha =~ ^[0-9a-f]{40}$ ]] || die "checks <full 40-hex sha>"
   names=$(sed -n '/<!-- release-checks -->/,/<!-- \/release-checks -->/s/^- `\([^`]*\)`.*/\1/p' "$doc")
   [ -n "$names" ] || die "no checks listed in $doc"
@@ -243,8 +248,9 @@ checks() {
   queued=$(gh api "repos/${GITHUB_REPOSITORY:?}/actions/runs?head_sha=$sha&event=merge_group&per_page=100" --jq \
     '[.workflow_runs[] | select(.name == "ci" and .conclusion == "success")] | length')
   if [ "${queued:-0}" -gt 0 ]; then
-    echo "checks: the merge queue's ci run passed at ${sha:0:12}, so ci-ok and the v2 legs count as passed"
-    passed=$(printf '%s\n' "$passed" "$(grep -xE 'ci-ok|v2-.+' <<< "$names")" | sort -u)
+    counted=$(grep -xE 'ci-ok|v2-.+' <<< "$names" | grep -vxF -- "$passed" || true)
+    echo "checks: the merge queue's ci run passed at ${sha:0:12}: that proves the combined code compiles, not that a v2 test passes on it"
+    passed=$(printf '%s\n' "$passed" "$counted" | sort -u)
   fi
   while IFS= read -r n; do
     grep -qxF -- "$n" <<< "$passed" || missing+=("$n")
@@ -253,7 +259,9 @@ checks() {
     for n in "${missing[@]}"; do echo "refused: release.missing-check: $n has not passed at ${sha:0:12}"; done
     exit 3
   fi
-  echo "checks: every listed check passed at ${sha:0:12}: $(tr '\n' ' ' <<< "$names")"
+  # one line, the last: release.yml's summary shows only that one
+  [ -z "$counted" ] || counted="; only counted by the merge queue's run, their tests not run at this commit (a full ci run there runs them): $(tr '\n' ' ' <<< "$counted")"
+  echo "checks: every listed check passed or counts at ${sha:0:12}: $(tr '\n' ' ' <<< "$names")$counted"
 }
 
 # launcher_bundle <bundle> <sha> <version> <cargo release dir>: launcher/ with its files.json, in manifest.json's form
@@ -858,10 +866,11 @@ bodies_worlds() {
   rm -rf "$tmp"
 }
 
-# One world's `worldd entries <plan|stage>`, by this release's worldd on this release's kinds; its status (3: refused).
+# One world's `worldd entries <plan|stage> [<its option>]`, by this release's worldd on this release's kinds; its status
+# (3: refused).
 # A stage writes <world>/entries.next only; the world's deploy swaps it in (or a stage that finds nothing removes it).
 entries_world() {
-  local act=$1 rel=$2 w=$3 f=$WORLDS_ROOT/worlds/$3 bin out s=0 within
+  local act=$1 rel=$2 w=$3 more=${4:-} f=$WORLDS_ROOT/worlds/$3 bin out s=0 within
   bin=$WORLDS_ROOT/builds/$(artifact "$rel/manifest.json" worldd)/worldd
   if [ ! -d "$f/entries" ] || [ ! -d "$rel/reseed/kinds" ]; then
     [ "$act" != stage ] || [ -e "$f/entries.swapping" ] || rm -rf "$f/entries.next"
@@ -870,7 +879,7 @@ entries_world() {
   fi
   # it reads the whole world from its disk (9 s for Eden's): one that does not come back is stopped, having staged nothing
   if command -v timeout > /dev/null; then within=(timeout -k 5 "$ENTRIES_WITHIN_S"); else within=(env); fi
-  out=$("${within[@]}" "$bin" entries "$act" --dir "$f" --kinds "$rel/reseed/kinds" 2>&1) || s=$?
+  out=$("${within[@]}" "$bin" entries "$act" --dir "$f" --kinds "$rel/reseed/kinds" ${more:+"$more"} 2>&1) || s=$?
   # the build's own lines (its rides, punts, stand points and header) are the world's start's to print, not this
   grep -E '^(entries|kept|refused|worldd entries)' <<< "$out" || true
   case $s in
@@ -1251,35 +1260,45 @@ move() {
       echo "move: $w $ARCHIVED_ROW_LEFT (set during the move)"
       continue
     fi
-    # its entries staged just before its deploy, which rehearses the new build on them and swaps them in at its
-    # restart; a refused or failed stage stages none, and the world deploys on its own entries
-    entries_world stage "$rel" "$w" || true
-    echo "move: deploy $w$([ "$w" = "$canary" ] && echo ' (the canary)')"
     leave=--leave-asleep
     [ "$w" != "$canary" ] || leave=
-    # deploy's last line is how it ended (supervisor deploy.rs `Ended`); `MovedAsleep` is a sleeper pinned, not started
-    if "$rel/bin/deploy" "$w" "$worldd" --window-s "${RELEASE_WINDOW_S:-60}" $leave | tee "$rel/deploy.out"; then
-      if [ "$(tail -n 1 "$rel/deploy.out")" = MovedAsleep ]; then echo asleep > "$rel/moved/$w"; else touch "$rel/moved/$w"; fi
-    else
+    local why own="" others
+    while :; do
+      # its entries staged just before its deploy, which rehearses the new build on them and swaps them in at its
+      # restart; a refused or failed stage stages none, and the world deploys on its own entries
+      entries_world stage "$rel" "$w" "$own" | tee "$rel/entries.out" || true
+      echo "move: deploy $w$([ "$w" = "$canary" ] && echo ' (the canary)')"
+      # deploy's last line is how it ended (supervisor deploy.rs `Ended`); `MovedAsleep` is a sleeper pinned, not started
+      if "$rel/bin/deploy" "$w" "$worldd" --window-s "${RELEASE_WINDOW_S:-60}" $leave | tee "$rel/deploy.out"; then
+        if [ "$(tail -n 1 "$rel/deploy.out")" = MovedAsleep ]; then echo asleep > "$rel/moved/$w"; else touch "$rel/moved/$w"; fi
+        break
+      fi
       # never left for a later deploy to take; but one killed as it swapped them (its note stands, #9483) may have put
       # the world's own there: the next stage, or deploy, gives them their name
       [ -e "$WORLDS_ROOT/worlds/$w/entries.swapping" ] || rm -rf "$WORLDS_ROOT/worlds/$w/entries.next"
       # A world other than the canary whose rehearsal failed, or whose log's records could not be counted (#9726), was
       # never pinned or restarted: it keeps its build and serves, and the other worlds move. Any other failure, and the
       # canary's, stops the move here.
-      local why
       case $(tail -n 1 "$rel/deploy.out") in
         'NotDeployed { why: "rehearsal.'*) why="its rehearsal failed" ;;
         'NotDeployed { why: "deploy.records-uncounted: '*) why="its log's records could not be counted" ;;
         *) why= ;;
       esac
+      # A rehearsal that failed on entries whose kinds get another hash (#12025) is made once more on the world's own of
+      # these: one world they do not fit never holds up a release.
+      others=$(sed -n 's/^entries: .*: change \([^ ]*\) .*; its kind gets another hash$/\1/p' "$rel/entries.out" | tr '\n' ' ')
+      if [ "$why" = "its rehearsal failed" ] && [ -z "$own" ] && [ -n "$others" ]; then
+        own=--keep-hashes
+        echo "move: $w: its rehearsal failed; once more on its own entries of ${others% }, whose kinds the release's give another hash"
+        continue
+      fi
       if [ "$w" != "$canary" ] && [ -n "$why" ]; then
         echo "move: $w keeps its build: $why; the other worlds move"
         kept+=("$w")
-        continue
+        break
       fi
       refuse "release.deploy-failed: $w (worlds after it keep their build; worlds before it keep this one)"
-    fi
+    done
   done
   # Every world moved before the gateway, the page and the services do: a rerun moves those that kept their build.
   [ ${#kept[@]} -eq 0 ] || refuse "release.deploy-failed: ${kept[*]} kept their build (refused before their pin, each named above); every other world moved"
@@ -1775,9 +1794,11 @@ service() {
 # name those that did not, by what their pin says. The pin moves before the restart, so a world whose old build then does
 # not start or answer is on <to> with nothing serving it: it did not stay. Nothing here removes a folder of builds/.
 rollback() {
-  local to=$1 from=$2 w i rel stayed=() down=() unknown=() bad=()
+  local look=
+  [ "${1:-}" != check ] || { look=1; shift; }
+  [ $# -gt 2 ] || die "rollback [check] <to> <from> <world>..."
+  local to=$1 from=$2 w i pin rel stayed=() down=() unknown=() bad=()
   shift 2
-  [ $# -gt 0 ] || die "rollback <to> <from> <world>..."
   [ "$to" != "$from" ] || refuse "rollback.same: to and from are one build"
   # The release that brought <from> carries the deploy tool that knows its schemas.
   rel=$(grep -l "\"name\":\"worldd\",\"hash\":\"$from\"" "$DATA"/releases/*/manifest.json 2> /dev/null | head -1 || true)
@@ -1791,12 +1812,22 @@ rollback() {
   if [ -n "$was" ] && [ -d "$(dirname "$was")/reseed/kinds" ]; then kinds=(--kinds "$(dirname "$was")/reseed/kinds"); fi
   directory_env
   for w in "$@"; do
-    echo "rollback: $w to ${to:0:16}… from ${from:0:16}…"
+    echo "rollback${look:+ check}: $w to ${to:0:16}… from ${from:0:16}…"
     # A world on a store generation (a rebuild's, #4954) runs only a build that reads it: one from before would claim
     # the old world's record, take its shipping over and stop on a restart gap at every start.
     if [ -f "$WORLDS_ROOT/worlds/$w/generation" ] && ! grep -qa 'generation-bad: ' "$WORLDS_ROOT/builds/$to/worldd"; then
       echo "refused: rollback.generation: $w is on store generation g/$(tr -d '[:space:]' < "$WORLDS_ROOT/worlds/$w/generation")/, which ${to:0:16}… cannot read (a build from before #4954)"
       stayed+=("$w")
+      continue
+    fi
+    if [ -n "$look" ]; then
+      pin=$("$rel/bin/deploy" pinned "$w" 2> /dev/null || true)
+      if [ "$pin" = "$from" ]; then
+        echo "rollback check: $w is pinned to ${from:0:16}…"
+      else
+        echo "refused: rollback.wrong-from: $w is pinned to ${pin:-a build that could not be read}, not ${from:0:16}…"
+        stayed+=("$w")
+      fi
       continue
     fi
     # a sleeper is pinned back and stays asleep (#6586)
@@ -1813,6 +1844,11 @@ rollback() {
       esac
     fi
   done
+  if [ -n "$look" ]; then
+    echo "rollback check: nothing was changed"
+    [ ${#stayed[@]} -eq 0 ] || refuse "rollback.would-stay: ${stayed[*]} would not go back (why is above, at each)"
+    return 0
+  fi
   [ ${#stayed[@]} -eq 0 ] || bad+=("rollback.stayed: ${stayed[*]} did not go back and stays on ${from:0:16}… (why is above, at each)")
   [ ${#down[@]} -eq 0 ] || bad+=("rollback.not-serving: ${down[*]} is pinned to ${to:0:16}… and was not seen to serve on it (why is above, at each): it may stand still. On the machine: world-health.sh <world> says whether it runs, deploy <world> $from takes it forward again")
   [ ${#unknown[@]} -eq 0 ] || bad+=("rollback.pin-unknown: ${unknown[*]} is pinned to neither build, or its pin could not be read: deploy pinned <world> says which")
@@ -2206,7 +2242,7 @@ placement() {
         cp -Rp "$tpl/$t" "$next/$t.own" || refuse "release.template-own: it could not be copied to keep; nothing renamed"
         keep+=("$t")
       fi
-      if [ -f "$rel/templates/$t/facts.json" ]; then echo "${sha:0:12} first placed the repository's $t (#9562)" > "$next/$t.exported"; fi
+      if [ -f "$rel/templates/$t/facts.json" ]; then echo "${sha:0:12} first placed the repository's $t" > "$next/$t.exported"; fi
     elif [ -f "$rel/templates/$t/facts.json" ] && [ ! -d "$tpl/.aside/$t.own" ]; then
       echo "warn: release.template-own: $t: the one kept is gone, and the catalogue's is the repository's by now: none is kept in its place"
     fi
@@ -2505,6 +2541,7 @@ remote() {
 # given to no other: a program that outlives the run (one that hangs, a unit it started) can never hold it.
 alone() {
   local me got how=-x
+  [ "$1 ${2:-}" != "rollback check" ] || return 0
   case "$1 ${3:-}" in "move "* | "rollback "* | "placement run" | "reseed run" | "reseed-undo run") ;; "placement check") how=-s ;; *) return 0 ;; esac
   command -v flock > /dev/null || return 0
   mkdir -p "$WORLDS_ROOT"

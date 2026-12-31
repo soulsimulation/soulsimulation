@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
-import {WorldDirector,candidates,landmarkPose,MIN_HOLD,MIN_CUT,LANDMARK_SCORE,type DirectorInput,type Landmark} from '../src/WorldDirector.ts';
+import {WorldDirector,activityScore,candidates,landmarkPose,ACTING,BREATH_EVERY,OVER_HOLD,LANDMARK_HOLD,STILL_HOLD,HANDS_LINGER,MIN_HOLD,MAX_HOLD,MIN_CUT,LANDMARK_SCORE,type DirectorInput,type Landmark} from '../src/WorldDirector.ts';
 import {WorldBroadcast,subjectFraction} from '../src/WorldBroadcast.ts';
 import {fakeStage,loaded} from './broadcast-stage-fake.ts';
+import {DRAWS} from '../src/v2-engine/draws.generated.ts';
 
 const L:Landmark[]=[{id:'commons',label:'Commons',p:[35,20,35],target:[8,1,0]},{id:'market',label:'Market',p:[83,12,42],target:[70,1,29]}];
 const body=(id:string,x:number,z:number,activity='idle',y=0)=>({id,p:[x,y,z],activity});
@@ -387,6 +388,43 @@ test('#7048: by day, Souls awake and none near the opening view: the first choic
   assert.deepEqual(run(by,near,0,7),['landmark:commons'],'an awake Soul near the opening view: the opening as before');
 });
 
+// #11377: a page that has stood on its world's heart with nobody awake goes on to other views before a sleeper has a turn.
+test('#11377: after the opening on the heart, everybody asleep: two views first, then a sleeper now and then; somebody awake far off: them at once', () => {
+  for(const daylight of [.8,.05])for(let seed=1;seed<=10;seed++){
+    const all=[body('a',-120,90,'sleep'),body('b',-140,60,'sleep')],by=(bodies:DirectorInput['bodies'])=>(t:number):DirectorInput=>({bodies,speaking:new Map(),now:t,landmarks:L3,daylight,asleep:new Set(['a','b'])});
+    const d=new WorldDirector(seed,{cast:true});d.openingShown=true;let slept=Infinity;for(let t=0;t<120;t+=.25)if(d.choose(by(all)(t))?.key.startsWith('soul:')){slept=t;break;}
+    assert.ok(slept>=28&&slept<56,`seed ${seed}, daylight ${daylight}: a sleeper after ${slept} s`);
+    const up=new WorldDirector(seed,{cast:true});up.openingShown=true;assert.equal(up.choose(by([...all,body('up',-60,130,'dance')])(0))?.key,'soul:up');
+  }
+});
+
+// #12020: live, Broadcast opened on a Soul who stood there labelled "Asleep" while three others were awake.
+test('#12020: while anybody is awake no Soul the world calls asleep is shown alone, also one who stands; a world with no view shows somebody all the same', () => {
+  const stands=[body('z1',-160,60,'idle'),body('z2',200,-90,'idle'),body('z3',150,150,'idle')],up=body('up',-120,90,'idle'),asleep=new Set(['z1','z2','z3']);
+  const by=(bodies:DirectorInput['bodies'],landmarks=L3,daylight=.8)=>(t:number):DirectorInput=>({bodies,speaking:new Map(),now:t,landmarks,daylight,asleep});
+  for(const daylight of [.8,.05])for(const stories of [false,true])for(let seed=1;seed<=20;seed++){
+    const say=`seed ${seed}, daylight ${daylight}, stories ${stories}`,keys=run(new WorldDirector(seed,{cast:true,stories}),t=>({...by([...stands,up],L3,daylight)(t),...(stories?{stories:[]}:{})}),0,120);
+    assert.equal(keys[0],'soul:up',say);assert.ok(!keys.some(k=>/^soul:z/.test(k)),say+': '+keys);
+  }
+  // one asleep beside the first view is nobody to open an empty town for
+  const beside=new WorldDirector(1,{cast:true});assert.equal(beside.choose(by([body('z1',10,5,'idle'),up])(0))?.key,'soul:up');
+  // whoever falls asleep on screen is not cut away from before the shot's least time
+  const d=new WorldDirector(1,{cast:true}),both=[up,body('z1',-60,130,'idle')],first=(t:number):DirectorInput=>({...by(both)(t),asleep:new Set()});const on=d.choose(first(0))!.key;
+  for(let t=.25;t<MIN_HOLD;t+=.25)assert.equal(d.choose({...first(t),asleep:t<1?new Set():new Set([on.slice(5)])})?.key,on,`${t} s`);
+  assert.ok(new WorldDirector(1).choose(by([...stands,up],[])(0)),'no view: somebody');
+});
+
+// #12020: 45 s and more into a shot of somebody at work, the view that came was only a wish: the tour showed an empty house instead.
+test('#12020: every view that comes while somebody is at something is itself on screen, also one far from them', () => {
+  let views=0;
+  for(let seed=1;seed<=10;seed++){
+    const d=new WorldDirector(seed,{cast:true});let last:unknown=null;
+    for(let t=0;t<240;t+=.25){const c=d.choose({bodies:[body('w',-120,90,'cook'),body('i',-118,91,'idle')],speaking:new Map(),now:t,landmarks:L3,daylight:.8,asleep:new Set()});
+      if(t>20&&c?.kind==='landmark'&&c!==last){views++;assert.equal(c.near,true,`seed ${seed}, ${t} s: ${c.key}`);}last=c;}
+  }
+  assert.ok(views>=10,'views looked at: '+views);
+});
+
 // #11099: the page took most sleepers for awake; told the truth, Broadcast showed nobody by day in a world asleep.
 test('#11099: by day, everybody asleep: a sleeper first and again now and then, never one in the water; somebody awake: as before', () => {
   const far=[body('a',-120,90,'sleep'),body('b',-140,60,'sleep'),body('c',-90,120,'lie')],floater={...body('f',-70,-70,'idle',-2),inWater:true},all=['a','b','c','f'];
@@ -415,6 +453,46 @@ test('#11099: by day, everybody asleep: a sleeper first and again now and then, 
   assert.deepEqual(run(d,stirs,2,MIN_CUT-.5),['soul:'+on],'not before a cut may come');assert.equal(run(d,stirs,MIN_CUT-.5,MIN_CUT+.5).at(-1),'soul:'+up.id);
   // the one on screen wakes: it stays on screen
   const e=new WorldDirector(1,{cast:true}),self=run(e,by(far),0,8)[0];assert.deepEqual(run(e,by(far.map(b=>'soul:'+b.id===self?{...b,activity:'idle'}:b),all.filter(k=>'soul:'+k!==self)),8,16),[self]);
+});
+
+// #12119: a quiet night: Broadcast went by turns between a sleeper and a dark view.
+test('#12119: by night, everybody asleep: the lit sights, all of them; a sleeper seldom and briefly, never two in a row; somebody awake comes first', () => {
+  const lit=Array.from({length:7},(_,k)=>({id:'lit'+k,label:'Lit place',p:[k*60,8,20] as const,target:[k*60,2,0] as const,rank:0})),dark=[{id:'dark',label:'Hall',p:[-100,8,20] as const,target:[-100,2,0] as const,rank:1}];
+  const sleepers=[body('a',-120,90,'sleep'),body('b',-102,3,'sleep'),body('c',185,3,'sleep')],all=['a','b','c'];
+  const by=(landmarks:DirectorInput['landmarks'],bodies=sleepers)=>(t:number):DirectorInput=>({bodies,speaking:new Map(),now:t,landmarks,daylight:.05,asleep:new Set(all)});
+  for(let seed=1;seed<=20;seed++){
+    const d=new WorldDirector(seed,{cast:true}),shots:{key:string;at:number}[]=[];let slept=0;
+    for(let t=0;t<600;t+=.25){const c=d.choose(by([...dark,...lit])(t));if(c&&shots.at(-1)?.key!==c.key)shots.push({key:c.key,at:t});if(c?.key.startsWith('soul:'))slept+=.25;}
+    const keys=shots.map(s=>s.key),say='seed '+seed+': '+keys.join(' ');
+    assert.ok(slept>0&&slept<600*.15,slept+' s of sleepers, '+say);assert.ok(new Set(keys.filter(k=>k.startsWith('soul:'))).size>=2,say);
+    shots.forEach((s,k)=>{if(s.key.startsWith('soul:'))assert.ok(!shots[k+1]?.key.startsWith('soul:')&&(shots[k+1]?.at??600)-s.at<=10,say);});
+    assert.equal(new Set(keys.filter(k=>k.startsWith('landmark:lit'))).size,7,say);assert.ok(!keys.slice(1).includes('landmark:dark'),say);
+    // somebody up, even one who stands idle in the dark: the camera is with them, no sleeper
+    const up=run(new WorldDirector(seed,{cast:true}),by([...dark,...lit],[...sleepers,body('up',-104,-4,'read')]),0,120);assert.equal(up[0],'soul:up',up.join());assert.ok(!up.some(k=>/^soul:[abc]$/.test(k)),up.join());
+  }
+  // a few lit ones among dark ones: those first, then the others too, or it would be the same three for the whole night
+  const few=run(new WorldDirector(5,{cast:true}),by([...dark,...lit.map((l,k)=>({...l,rank:k<3?0:1}))]),0,240).filter(k=>k.startsWith('landmark:'));
+  assert.deepEqual(few.slice(few[0]==='landmark:dark'?1:0).slice(0,3).sort(),['landmark:lit0','landmark:lit1','landmark:lit2'],few.join());assert.ok(new Set(few).size>=7,few.join());
+  // no light anywhere: the views there are, the same way; with too few of them as it was
+  for(const [n,most] of [[5,.15],[1,1]] as const){let slept=0;const d=new WorldDirector(4,{cast:true}),views=lit.slice(0,n).map(l=>({...l,rank:1}));for(let t=0;t<600;t+=.25)if(d.choose(by([...dark,...views])(t))?.key.startsWith('soul:'))slept+=.25;assert.ok(slept>0&&slept<600*most&&(n>1||slept>150),n+' views, '+slept+' s of sleepers');}
+  assert.ok(run(new WorldDirector(3,{cast:true}),by([...dark,lit[0]]),0,120).filter(k=>k.startsWith('soul:')).length>=3);
+});
+
+// #12235: by day in a world asleep a lone sleeper had every third turn, for as long as a view.
+test('#12235: by day, everybody asleep, views enough to go round: a sleeper seldom and briefly, no view again within 60 s; with fewer views, or somebody awake, as before', () => {
+  const views=(n:number,dull=0)=>Array.from({length:n},(_,k)=>({id:'v'+k,label:'Place',p:[k*60,8,20] as const,target:[k*60,2,0] as const,rank:1,...(k<dull&&{dull:true})}));
+  const sleepers=[body('a',-120,90,'sleep'),body('b',-102,3,'sleep'),body('c',185,3,'sleep')],all=['a','b','c'];
+  const watch=(seed:number,landmarks:DirectorInput['landmarks'],bodies=sleepers,stories=true)=>{const d=new WorldDirector(seed,{cast:true,stories}),shots:{key:string;at:number;to:number}[]=[],own=new Set<boolean>();
+    for(let t=0;t<600;t+=.25){const c=d.choose({bodies,speaking:new Map(),now:t,landmarks,daylight:.8,asleep:new Set(all),stories:[]});if(c?.kind==='landmark'&&!c.key.startsWith('thing:'))own.add(!!c.near);if(c&&shots.at(-1)?.key!==c.key)shots.push({key:c.key,at:t,to:t});if(shots.length)shots.at(-1)!.to=t+.25;}
+    return {shots,own,slept:shots.filter(s=>s.key.startsWith('soul:')).reduce((n,s)=>n+s.to-s.at,0),say:'seed '+seed+': '+shots.map(s=>s.key+' '+s.at).join(', ')};};
+  for(const stories of [true,false])for(let seed=1;seed<=20;seed++)for(const [n,dull] of [[5,0],[6,0],[8,2],[12,0]] as const){
+    const {shots,own,slept,say}=watch(seed,views(n,dull),sleepers,stories);assert.deepEqual([...own],[true],'the page films the view chosen here, not one of the tour\'s own');
+    assert.ok(slept>0&&slept<=600*.15,slept+' s of sleepers, '+say);assert.equal(new Set(shots.filter(s=>s.key.startsWith('soul:')).map(s=>s.key)).size,3,say);
+    shots.forEach((s,k)=>{if(s.key.startsWith('soul:'))return assert.ok(s.to-s.at<=10,say);const again=shots.slice(k+1).find(x=>x.key===s.key);assert.ok(!again||again.at-s.to>=60,say);assert.ok(s.to-s.at<=15.25,say);});
+  }
+  // too few views to go round for so long: a sleeper after two, as before
+  for(const v of [views(4),views(6,2)]){const {slept}=watch(3,v);assert.ok(slept>600*.2,v.length+' views, '+slept+' s');}
+  assert.ok(!watch(3,views(12),[...sleepers,body('up',-104,-4,'read')]).shots.some(s=>/^soul:[abc]$/.test(s.key)),'somebody awake');
 });
 
 // #11098: a Soul filmed for its walk came to rest and the director chose nothing: the page kept a dead picture until somebody moved.
@@ -468,5 +546,406 @@ test('#11098: two Souls whose places both stay covered, and no view: no change t
     const d=new WorldDirector(seed,{cast:true,stories:true}),heads:number[]=[];let key:string|undefined,since=0;
     for(let t=0;t<120;t+=.25){const c=d.choose({bodies:[body('a',0,0,'idle'),body('b',40,0,'idle')],speaking:new Map(),now:t,landmarks:[],daylight:.8,stories:[]});if(c&&c.key!==key){key=c.key;since=t;heads.push(t);}if(key&&t-since>=3)d.reject(key,t,true);}
     const gaps=heads.slice(2).map((x,i)=>x-heads[i+1]);assert.ok(heads.length>5&&gaps.every(g=>g>=6),`seed ${seed}: ${heads}`);
+  }
+});
+
+// #10945: what Souls do counts. (greetings of two are their pair's: a hug without its other half is nothing to film)
+test('every move the world can make counts as doing something, but for looking about and a greeting of two',()=>{
+  const quiet=new Set(['look','look-around','shrug','slump','stargaze','hug','high-five','fist-bump','handshake']);
+  const doing=new Set(Object.values(DRAWS).filter(d=>!d.hold&&d.activity).map(d=>d.activity!));
+  assert.ok(doing.size>30);
+  for(const a of doing)assert.equal(activityScore(a).score>=ACTING,!quiet.has(a),`${a}: ${activityScore(a).score}`);
+  for(const a of ['climb-up','climb-down','reach','own-loop:3','own-once:0'])assert.ok(activityScore(a).score>=ACTING,a);
+  for(const a of ['idle','walk','get-up','sleep','sit',''])assert.ok(activityScore(a).score<ACTING,a);
+});
+
+test('the camera goes to whoever pours or pushes, stays between two pushes, and leaves when they are done',()=>{
+  for(const does of ['clip:pour','operate','row']){
+    const d=new WorldDirector(2,{cast:true}),end=60;
+    // three moves of 3 s with 3 s between them, over and over, until 60 s; the two others only stand there
+    const input=(t:number):DirectorInput=>({bodies:[body('hands',30,0,t<end&&t%6<3?does:'idle'),body('b',0,0),body('c',-30,4)],speaking:new Map(),now:t,landmarks:L});
+    const on:string[]=[];for(let t=0;t<end;t+=.25)on.push(d.choose(input(t))?.key??'none');
+    const theirs=on.filter(k=>k==='soul:hands').length/on.length,runs=on.filter((k,i)=>k==='soul:hands'&&on[i-1]!==k).length;
+    assert.ok(theirs>=.35,`${does}: ${theirs} of the time`);assert.ok(runs<=3,`${does}: ${runs} times, not once a push`);
+    const after:string[]=[];for(let t=end+HANDS_LINGER+MIN_HOLD;t<end+60;t+=.25)after.push(d.choose(input(t))?.key??'none');
+    assert.ok(!after.includes('soul:hands'),`${does}: ${[...new Set(after)].join()}`);
+  }
+});
+
+// #10945: from one who only stands there the camera goes over to who does something, a ride's share used up or not
+test('one stands and one rides: the standing one is never on for longer than twelve seconds while the ride goes on',()=>{
+  for(const seed of [1,2,3]){
+    const d=new WorldDirector(seed,{cast:true}),runs:[string,number][]=[];
+    for(let t=0;t<300;t+=.25){
+      const c=d.choose({bodies:[{...body('rider',20+t,0,'sit'),riding:true},body('stands',0,0)],speaking:new Map(),now:t,landmarks:[]}),k=c?.kind==='subjects'?c.focus:'none';
+      if(runs.at(-1)?.[0]!==k)runs.push([k,0]);runs.at(-1)![1]+=.25;
+    }
+    const say=runs.map(([k,n])=>`${k} ${n}`).join(', '),stood=runs.slice(1).filter(r=>r[0]==='stands').map(r=>r[1]),rode=runs.slice(1,-1).filter(r=>r[0]==='rider').map(r=>r[1]);
+    assert.ok(stood.length>5&&Math.max(...stood)<=STILL_HOLD+1,say);assert.ok(Math.min(...rode)>=MIN_HOLD&&Math.max(...rode)<=OVER_HOLD+1,say);
+  }
+  // with somebody dancing too a ride keeps its quarter
+  const d=new WorldDirector(1,{cast:true});let ride=0,n=0;
+  for(let t=0;t<600;t+=.25){const c=d.choose({bodies:[{...body('rider',20+t,0,'sit'),riding:true},body('stands',0,0),body('dances',-30,0,'dance')],speaking:new Map(),now:t,landmarks:L});n++;if(c?.kind==='subjects'&&c.focus==='rider')ride++;}
+  assert.ok(ride/n<=.27&&ride>0,`${ride/n}`);
+});
+
+// #10945: a still scene changes soon, one where something goes on stays longer; a pair or a group is no exception
+const beside=(quiet:(t:number)=>ReturnType<typeof body>[],busy:(t:number)=>ReturnType<typeof body>[],speaking:(t:number)=>DirectorInput['speaking']=()=>new Map())=>{
+  const runs:[string,number][]=[];for(let seed=1;seed<=6;seed++){const d=new WorldDirector(seed,{cast:true});let last='';
+    for(let t=0;t<300;t+=.25){const c=d.choose({bodies:[...quiet(t),...busy(t)],speaking:speaking(t),now:t,landmarks:L,daylight:.8}),k=c?.kind!=='subjects'?'view':'ab'.includes(c.focus)?'busy':'quiet';if(k!==last)runs.push([k,0]);runs.at(-1)![1]+=.25;last=k;}}
+  const of=(k:string)=>runs.filter(r=>r[0]===k).map(r=>r[1]),air=(k:string)=>of(k).reduce((a,b)=>a+b,0)/1800;
+  return{longest:Math.max(0,...of('quiet')),quiet:air('quiet'),busy:air('busy'),view:air('view')};
+};
+const seated=(...ids:string[])=>(_:number)=>ids.map((id,i)=>body(id,i,0,'sit')),pair=(a:string)=>(_:number)=>[body('a',40,0,a),body('b',41.5,0,a)];
+test('#10945: several who sit together in silence are left after twelve seconds for somebody who does something, and not gone back to at once',()=>{
+  for(const ids of [['p','q'],['p','q','r','s']]){const s=beside(seated(...ids),pair('operate'));assert.ok(s.longest<=STILL_HOLD+1&&s.quiet<=.3&&s.busy>=.6,`${ids}: ${JSON.stringify(s)}`);}
+});
+test('#10945: one of them who begins something just after being left is not kept waiting for it',()=>{
+  const waits:number[]=[];for(let seed=1;seed<=12;seed++){const d=new WorldDirector(seed,{cast:true});let sat=false,left=-1,back=-1;
+    for(let t=0;t<200&&back<0;t+=.25){const c=d.choose({bodies:[body('p',0,0,left>=0&&t>=left+2?'operate':'sit'),body('q',1,0,'sit'),...pair('operate')(t)],speaking:new Map(),now:t,landmarks:[],daylight:.8});
+      const on=c?.kind==='subjects'&&'pq'.includes(c.focus);if(left<0){if(on)sat=true;else if(sat)left=t;}else if(on)back=t-left;}
+    waits.push(back);}
+  assert.ok(waits.every(w=>w>0&&w<=25),waits.join(' '));
+});
+// A recorded scene (120 s): eli and fay sit at a picnic table without a word; 55 m away ana fills a birdbath and ben tips it out, each with
+// pauses of up to ten seconds. One line for each change: second, who, activity, x, z
+const BIRDBATH:[number,string,string,number,number][]=[[0.0,"ana","idle",42.0,34.3],[0.0,"ben","idle",46.0,35.0],[0.0,"eli","sit",54.5,-21.8],[0.0,"fay","sit",55.5,-21.8],[1.38,"ben","walk",46.0,35.0],[1.56,"ben","walk",45.8,34.8],[1.75,"ben","walk",45.5,34.7],[1.93,"ben","walk",45.3,34.5],[2.12,"ben","walk",45.1,34.4],[2.31,"ben","walk",44.9,34.2],[2.49,"ben","walk",44.7,34.1],[2.68,"ben","walk",44.5,33.9],[2.87,"ben","operate",44.3,33.8],[3.98,"ben","idle",44.3,33.8],[6.58,"ana","walk",42.1,34.3],[6.77,"ana","walk",42.3,34.2],[6.95,"ana","walk",42.6,34.2],[7.14,"ana","walk",42.8,34.1],[7.32,"ana","walk",43.1,34.1],[7.51,"ana","walk",43.3,34.0],[7.69,"ana","walk",43.5,34.0],[8.06,"ana","clip:pour",43.7,33.9],[11.79,"ana","idle",43.7,33.9],[13.27,"ben","operate",44.3,33.8],[14.21,"ben","idle",44.3,33.8],[19.24,"ana","clip:pour",43.7,33.9],[22.94,"ana","idle",43.7,33.9],[23.13,"ben","operate",44.3,33.8],[24.24,"ben","idle",44.3,33.8],[24.8,"ana","clip:pour",43.7,33.9],[28.34,"ana","idle",43.7,33.9],[33.37,"ben","operate",44.3,33.8],[34.49,"ben","idle",44.3,33.8],[35.78,"ana","clip:pour",43.7,33.9],[39.5,"ana","idle",43.7,33.9],[43.59,"ben","operate",44.3,33.8],[44.71,"ben","idle",44.3,33.8],[46.75,"ana","clip:pour",43.7,33.9],[50.47,"ana","idle",43.7,33.9],[54.38,"ben","operate",44.3,33.8],[55.49,"ben","idle",44.3,33.8],[57.91,"ana","clip:pour",43.7,33.9],[61.64,"ana","idle",43.7,33.9],[64.81,"ben","operate",44.3,33.8],[65.73,"ben","idle",44.3,33.8],[68.89,"ana","clip:pour",43.7,33.9],[72.61,"ana","idle",43.7,33.9],[75.03,"ben","operate",44.3,33.8],[75.96,"ben","idle",44.3,33.8],[80.06,"ana","clip:pour",43.7,33.9],[83.78,"ana","idle",43.7,33.9],[85.07,"ben","operate",44.3,33.8],[86.18,"ben","idle",44.3,33.8],[91.77,"ana","clip:pour",43.7,33.9],[95.5,"ana","idle",43.7,33.9],[99.4,"ben","operate",44.3,33.8],[100.32,"ben","idle",44.3,33.8],[103.3,"ana","clip:pour",43.7,33.9],[106.84,"ana","idle",43.7,33.9],[109.81,"ben","operate",44.3,33.8],[110.74,"ben","idle",44.3,33.8],[114.47,"ana","clip:pour",43.7,33.9],[118.18,"ana","idle",43.7,33.9],[120.41,"ben","operate",44.3,33.8]];
+/** The scene as Broadcast plays it: the director is told what was on screen, and at `refused` s that the one on screen can't be filmed; after `told` s
+ *  from one side there is nothing new to show of a choice. */
+const birdbath=(seed:number,refused=Infinity,views:Landmark[]=[],told=Infinity)=>{
+  const d=new WorldDirector(seed,{cast:true}),shots:{who:string;from:number;to:number;stood:number}[]=[],now=new Map<string,ReturnType<typeof body>>();let i=0,open:{key:string;souls:string[];t0:number}|null=null,left=refused,side=0,turns=0,drawn=0;const scene=(w?:string)=>w==='ana'||w==='ben'?'work':w; // (`stood`: how long one picture stands; the two at work are in it together)
+  for(let t=0;t<120;t+=.05){
+    for(;i<BIRDBATH.length&&BIRDBATH[i][0]<=t;i++){const [,id,a,x,z]=BIRDBATH[i];now.set(id,body(id,x,z,a));}
+    const c=d.choose({bodies:[...now.values()],speaking:new Map(),now:t,landmarks:views,daylight:.8}),key=c?.key??'none',who=c?.kind!=='subjects'?'view':'eli fay'.includes(c.focus)?'silent':c.focus;
+    if(!open||open.key!==key||t-open.t0>=8){if(open)d.remember({key:open.key,souls:open.souls,t0:open.t0,t1:t,scale:'M',move:'still',view:open.souls.length?null:open.key,place:null,tier:null});if(open?.key!==key){d.noteCut(t);side=t;}open={key,souls:c?.kind==='subjects'?c.members:[],t0:t};}
+    if(t>=left&&c?.kind==='subjects'&&c.members.length===1){d.reject(key,t);left=Infinity;}
+    if(d.turns!==turns){turns=d.turns;side=t;if(d.anew)drawn=t;}
+    if(scene(shots.at(-1)?.who)!==scene(who))drawn=t;
+    if(c?.kind==='subjects'&&t-side>=told&&!d.goesOn(c,t))d.reject(key,t);
+    if(shots.at(-1)?.who!==who)shots.push({who,from:t,to:t,stood:0});const on=shots.at(-1)!;on.to=t;on.stood=Math.max(on.stood,t-drawn);
+  }
+  return shots;
+};
+test('#10945: on a recorded scene the silent two are not gone back to within half a minute, though those at work pause and one of them can\'t be filmed for a while',()=>{
+  for(const views of [[],L])for(const refused of [Infinity,24,29,31,55,64])for(let seed=1;seed<=4;seed++){
+    const shots=birdbath(seed,refused,views),quiet=shots.filter(s=>s.who==='silent'),say=`refused ${refused}, ${views.length} views, seed ${seed}: ${shots.map(s=>`${s.from.toFixed(0)} ${s.who}`).join(', ')}`;
+    for(let k=1;k<quiet.length;k++)assert.ok(quiet[k].from-quiet[k-1].to>=29,say);
+    assert.ok(quiet.reduce((a,s)=>a+s.to-s.from,0)<=.25*120&&quiet.every(s=>s.to-s.from<=STILL_HOLD+1),say);
+  }
+});
+test('#10945: on a recorded scene whoever is still at work is shown from another side, not barred for having been told, when only silence is left',()=>{
+  for(const views of [[],L])for(const told of [8.5,11,12])for(let seed=1;seed<=4;seed++){
+    const shots=birdbath(seed,Infinity,views,told),of=(who:string)=>shots.filter(s=>s.who===who),air=(l:typeof shots)=>l.reduce((a,s)=>a+s.to-s.from,0),say=`told ${told}, ${views.length} views, seed ${seed}: ${shots.map(s=>`${s.from.toFixed(0)} ${s.who}`).join(', ')}`;
+    assert.ok(of('silent').every(s=>s.to-s.from<=STILL_HOLD+1)&&air(of('silent'))<=.3*120,say);
+    assert.ok(air(of('ana'))+air(of('ben'))>=.55*120,say);
+  }
+});
+test('#10945: on a recorded scene a look elsewhere between those at work is short, the next one no sooner than forty seconds after; the silent two keep a turn, nobody the camera for long',()=>{
+  for(const told of [8.5,10,11,12,Infinity])for(let seed=1;seed<=4;seed++){
+    const shots=birdbath(seed,Infinity,L,told),of=(who:string)=>shots.filter(s=>s.who===who),air=(who:string)=>of(who).reduce((a,s)=>a+s.to-s.from,0),say=`told ${told}, seed ${seed}: ${shots.map(s=>`${s.from.toFixed(0)} ${s.who}`).join(', ')}`;
+    const looks=shots.slice(1).filter(s=>s.who==='view'||s.who==='silent');
+    assert.ok(looks.length>=2&&looks.every((s,k)=>s.to-s.from<=MIN_CUT+.5&&(!k||s.from-looks[k-1].to>=BREATH_EVERY-.5)),say);
+    assert.ok(air('silent')>=.1*120&&air('silent')<=.25*120&&air('ana')+air('ben')>=.6*120,say);
+    assert.ok(shots.every(s=>s.to-s.from<=MAX_HOLD+1),say);
+    // (side by side they are in one picture: over from one to the other is a new side, or it stands too long)
+    if(told<Infinity)assert.ok(shots.every(s=>s.stood<=15),`${say}; stood ${shots.map(s=>s.stood.toFixed(0))}`);
+  }
+});
+test('#10945: no look elsewhere while somebody there carries; it comes once the load is down, goes to the two who sit elsewhere, and back',()=>{
+  for(let seed=1;seed<=4;seed++){
+    const d=new WorldDirector(seed,{cast:true}),shots:{who:string;from:number;to:number}[]=[];
+    for(let t=0;t<200;t+=.25){
+      const on=t<44,bodies=[{...body('a',0,0,'operate'),carries:on},{...body('b',2,0,'operate'),carries:on},body('far',60,0,'sit'),body('too',61,0,'sit'),body('idle',-60,0,'idle')];
+      const c=d.choose({bodies,speaking:new Map(),now:t,landmarks:[],daylight:.8}),who=c?.kind!=='subjects'?'none':'ab'.includes(c.focus)?'work':c.focus==='idle'?'idle':'far';
+      if(shots.at(-1)?.who!==who)shots.push({who,from:t,to:t});shots.at(-1)!.to=t;
+    }
+    const say=`seed ${seed}: ${shots.map(s=>`${s.from} ${s.who}`).join(', ')}`,looks=shots.slice(1).filter(s=>s.who!=='work');
+    assert.ok(looks.length>=2&&looks.every((s,k)=>s.from>=44&&s.to-s.from<=(k?MIN_CUT:STILL_HOLD)+.5)&&shots.at(-1)!.who==='work',say);
+    assert.ok(shots.every(s=>s.who!=='idle'),say);
+  }
+});
+test('#10945: a ride nobody can be seen in, chosen and refused at once, does not put the look elsewhere off',()=>{
+  for(let seed=1;seed<=4;seed++){
+    const d=new WorldDirector(seed,{cast:true}),looks:number[]=[];let rides=0,was='';
+    for(let t=0;t<200;t+=.25){
+      const c=d.choose({bodies:[body('a',0,0,'operate'),body('far',60,0,'sit'),body('too',61,0,'sit'),{...body('r',0,80,'sit',20),riding:true}],speaking:new Map(),now:t,landmarks:[],daylight:.8})!;
+      if(c.kind!=='subjects')continue;
+      if(c.key.startsWith('ride:')){rides++;d.reject(c.key,t);continue;}
+      const who=c.focus==='a'?'a':'far';if(who!==was){d.noteCut(t);if(who==='far')looks.push(t);was=who;}
+    }
+    assert.ok(rides>=3&&looks.slice(1).every((t,k)=>t-looks[k]<=BREATH_EVERY+2*MIN_CUT+2),`seed ${seed}: ${rides} rides refused, looks at ${looks}`);
+  }
+});
+test('#10945: a line said long ago does not put the short look elsewhere off, one said now does',()=>{
+  const looks=(said:number,read?:number)=>{
+    const d=new WorldDirector(1,{cast:true}),shots:{who:string;from:number;to:number}[]=[];
+    for(let t=0;t<200;t+=.25){
+      const c=d.choose({bodies:[body('a',0,0,'operate'),body('b',2,0,'operate'),body('far',60,0,'sit'),body('too',61,0,'sit')],speaking:new Map([['a',{at:Math.min(t,said),thread:'x',...(read?{until:read}:{})}]]),now:t,landmarks:[],daylight:.8});
+      const who=c?.kind==='subjects'&&(c.focus==='far'||c.focus==='too')?'far':'work';
+      if(shots.at(-1)?.who!==who)shots.push({who,from:t,to:t});shots.at(-1)!.to=t;
+    }
+    return shots.filter(s=>s.who==='far'&&s.to<199&&s.to-s.from<=MIN_CUT).length;
+  };
+  assert.deepEqual([looks(0),looks(Infinity),looks(0,300)],[3,0,0],'and none while a long line can still be read');
+});
+test('#10945: beside one who plays and no picture can be had of, the neighbours take turns, not always the first by name',()=>{
+  const at=(x:number,z:number):Landmark=>({id:`v${x}`,label:'V',p:[x+10,20,z+10],target:[x,1,z]}),views=[at(20,20),at(-30,20),at(0,-40)];
+  for(let seed=1;seed<=4;seed++){
+    const d=new WorldDirector(seed,{cast:true}),air:Record<string,number>={};let key='',since=0;
+    for(let t=0;t<400;t+=.25){
+      const c=d.choose({bodies:[body('p',0,0,'operate'),body('q',2,0),body('r',-2,0),body('s',0,2)],speaking:new Map(),now:t,landmarks:views,daylight:.8})!;
+      if(c.key!==key){d.noteCut(t);key=c.key;since=t;}
+      if(c.kind!=='subjects')continue;
+      if(c.focus==='p')d.reject(c.key,t);else{air[c.focus]=(air[c.focus]??0)+1;if(t-since>=8)d.reject(c.key,t);}
+    }
+    const a=['q','r','s'].map(x=>air[x]??0);assert.ok(Math.max(...a)<=2.2*Math.min(...a),`seed ${seed}: ${a}`);
+  }
+});
+test('#10945: with nobody else, or others as silent as they are, those who sit together are shown as long as before',()=>{
+  const alone=beside(seated('p','q'),()=>[]),both=beside(seated('p','q'),pair('sit'));
+  assert.ok(alone.longest>=20&&alone.quiet>.5,JSON.stringify(alone));assert.ok(both.longest>=20&&Math.abs(both.quiet-both.busy)<.2,JSON.stringify(both));
+});
+test('#10945: a slow game, a meal, music and a talk with long pauses are no silence: nobody goes over from them after twelve seconds',()=>{
+  const moves=(what:string,every:number,lasts=2)=>(t:number)=>[body('p',0,0,t%every<lasts?what:'sit'),body('q',1,0,(t+every/2)%every<lasts?what:'sit')];
+  const cases:[string,(t:number)=>ReturnType<typeof body>[],((t:number)=>DirectorInput['speaking'])?][]=[
+    ['a move every 30 s',moves('operate',60)],['a clip of a move every 30 s',moves('clip:move-piece',60)],['a meal, a bite every 20 s',moves('eat',40)],
+    ['one plays, three listen',()=>[body('m',0,0,'play-guitar'),...seated('p','q','r')(0).map(b=>({...b,p:[b.p[0]+1.5,0,1]}))]],
+    ['a word every 25 s',seated('p','q'),t=>new Map([['p',{thread:'x',at:Math.floor(t/25)*25}]])]];
+  for(const [name,quiet,speaking] of cases){const s=beside(quiet,pair('operate'),speaking);assert.ok(s.longest>=20,`${name}: ${JSON.stringify(s)}`);}
+});
+
+test('#10945: who has a load in hand counts as at work, on foot too, and is not left in the middle of it; while somebody does something neither a Soul asleep alone nor a view with nobody there is shown', () => {
+  // the rack in Mars College: two carry a part every 35 s, four wait by it, three sleep far out, and the only view is of an empty house
+  const far: Landmark[] = [{ id: 'house', label: 'House', p: [130, 20, 130], target: [120, 1, 120] }];
+  const crew = (t: number, works: boolean): DirectorInput => { const on = works && t % 35 < 18, x = on ? (t % 35) * .8 : 0;
+    return { bodies: [{ ...body('a', x, 0, on ? 'walk' : 'idle'), carries: on }, { ...body('b', x + 2, 0, on ? 'walk' : 'idle'), carries: on }, body('c', 5, 4, 'idle'), body('d', 6, 4, 'idle'), body('e', 7, 4, 'idle'), body('f', -3, 3, 'idle'),
+      body('x', -110, 15, 'sleep'), body('y', -30, 87, 'sleep'), body('z', 60, 130, 'sleep')], speaking: new Map(), now: t, landmarks: far, daylight: .1 }; };
+  const film = (seed: number, works: (t: number) => boolean, to: number) => { const d = new WorldDirector(seed, { cast: true }), out: { t: number; k: string; carried: boolean }[] = []; let anew = false;
+    // (a shot asked for anew is a cut on the page, which says so)
+    for (let t = 0; t < to; t += .25) { const i = crew(t, works(t)), c = d.choose(i); if (d.anew && !anew) d.noteCut(t); anew = d.anew; out.push({ t, k: c?.kind === 'subjects' ? c.focus : 'view', carried: c?.kind === 'subjects' && !!i.bodies.find(b => b.id === c.focus)?.carries }); } return out; };
+  for (let seed = 1; seed <= 10; seed++) {
+    const shot = film(seed, () => true, 200), air = (f: (k: string) => boolean) => shot.filter(s => f(s.k)).length / shot.length;
+    assert.equal(air(k => 'xyz'.includes(k) || k === 'view'), 0, `seed ${seed}: sleepers and the empty house`);
+    assert.ok(air(k => k === 'a' || k === 'b') > .5, `seed ${seed}: the two who carry have ${air(k => k === 'a' || k === 'b')} of it`);
+    shot.forEach((s, i) => { if (i && shot[i - 1].carried && shot[i - 1].k !== s.k) assert.ok(s.t % 35 >= 18 || s.t % 35 === 0, `seed ${seed}: left at ${s.t} s, while it carries`); });
+    // when the work is long over, all is as it was: the sleepers and the view have their turns again
+    assert.ok(film(seed, t => t < 30, 400).some(s => s.t > 100 && s.k === 'view'), `seed ${seed}: the view comes back`);
+  }
+  const c = candidates(crew(5, true)).find(x => x.focus === 'a')!;
+  assert.equal(c.score, 6); assert.equal(c.phase, 'walking', 'the camera goes along with one who walks with a load');
+});
+
+test('#11994: a load handed on takes the camera along: who only stands by one who holds something is no scene that keeps it', () => {
+  // two carry a part and hand it up to two of the three who wait near them; those lift it for ten seconds, the first two stand
+  const at = (t: number): DirectorInput => { const below = t < 20, above = t >= 19 && t < 32;
+    return { bodies: [{ ...body('a', 0, 0, 'idle'), carries: below }, { ...body('b', 2, 0, 'idle'), carries: below }, { ...body('c', 1, 3, 'idle'), carries: above }, { ...body('d', 2, 3, 'idle'), carries: above }, body('e', 3, 3, 'idle')],
+      speaking: new Map(), now: t, landmarks: [], daylight: 1 }; };
+  for (let seed = 1; seed <= 20; seed++) {
+    const d = new WorldDirector(seed, { cast: true }); const late: string[] = [];
+    // (a shot begun just before keeps its shortest hold)
+    for (let t = 0; t < 32; t += .25) { const c = d.choose(at(t)), on = c?.kind === 'subjects' ? c.focus : 'view'; if (t > 20 + MIN_HOLD && !'cd'.includes(on)) late.push(`${t} s: ${on}`); }
+    assert.deepEqual(late, [], `seed ${seed}: it still films who only stands there`);
+  }
+  const of = (id: string) => candidates(at(25)).find(c => c.focus === id)!;
+  assert.equal(of('c').score, 6); assert.ok(of('a').score <= ACTING, `${of('a').key} ${of('a').score}`); assert.ok(of('a').score > 2.5, 'still a scene when the two who lift cannot be shown');
+});
+
+test('#11994: who takes a load up is filmed, also when they were on screen a moment ago and somebody who does nothing is now', () => {
+  // two carry one part after another, resting twelve seconds between two; two others, twenty metres off, climb while they rest, and then stand about
+  const at = (t: number): DirectorInput => { const u = t % 30, on = u < 18;
+    return { bodies: [{ ...body('a', 0, 0, 'idle'), carries: on }, { ...body('b', 2, 0, 'idle'), carries: on }, body('c', 20, 0, u >= 23 && u < 26 ? 'climb-up' : 'idle'), body('d', 21, 0, u >= 25 && u < 27 ? 'climb-up' : 'idle')],
+      speaking: new Map(), now: t, landmarks: [], daylight: 1 }; };
+  for (let seed = 1; seed <= 20; seed++) {
+    const d = new WorldDirector(seed, { cast: true }), late: string[] = []; let shot = { key: '', souls: [] as string[], t0: 0 };
+    // (the page tells it each shot once it is over)
+    const told = (c: ReturnType<typeof d.choose>, t: number) => { const key = c?.key ?? ''; if (key === shot.key) return; if (shot.key) d.remember({ key: shot.key, souls: shot.souls, t0: shot.t0, t1: t, scale: 'M', move: 'still', view: null, place: null, tier: null }); shot = { key, souls: c?.kind === 'subjects' ? [c.focus] : [], t0: t }; };
+    for (let t = 0; t < 180; t += .25) { const c = d.choose(at(t)), on = c?.kind === 'subjects' ? c.focus : 'view', u = t % 30; told(c, t); if (t > 30 && u > MIN_HOLD + HANDS_LINGER && u < 18 && !'ab'.includes(on)) late.push(`${t} s: ${on}`); }
+    assert.deepEqual(late, [], `seed ${seed}: they carry, and it films who does nothing`);
+  }
+});
+
+test('#11994: a walker\'s turn ends when somebody takes a load up, however lately they were on screen', () => {
+  // two carry for eighteen of every forty seconds; another, twenty metres off, walks from six seconds before that until ten seconds into it
+  const at = (t: number): DirectorInput => { const u = t % 40, k = (u + 6) % 40, on = u < 18, walks = k < 16;
+    return { bodies: [{ ...body('a', 0, 0, 'idle'), carries: on }, { ...body('b', 2, 0, 'idle'), carries: on }, body('c', walks ? 20 + k : 20, 0, walks ? 'walk' : 'idle'), body('d', 30, 20, 'idle')], speaking: new Map(), now: t, daylight: 1,
+      landmarks: [1, 2, 3].map(i => ({ id: 'v' + i, label: 'view', p: [60 * i, 5, 60] as [number, number, number], target: [0, 0, 0] as [number, number, number] })) }; };
+  for (let seed = 1; seed <= 20; seed++) {
+    const d = new WorldDirector(seed, { cast: true }), late: string[] = []; let shot = { key: '', souls: [] as string[], t0: 0 };
+    for (let t = 0; t < 300; t += .25) { const c = d.choose(at(t)), key = c?.key ?? '', f = c?.kind === 'subjects' ? c.focus : 'view', u = t % 40;
+      if (key !== shot.key) { if (shot.key) d.remember({ key: shot.key, souls: shot.souls, t0: shot.t0, t1: t, scale: shot.souls.length ? 'M' : 'W', move: 'still', view: shot.souls.length ? null : shot.key, place: null, tier: null }); shot = { key, souls: f === 'view' ? [] : [f], t0: t }; }
+      if (t > 40 && u > 4 && u < 18 && !'ab'.includes(f)) late.push(`${t} s: ${key}`); }
+    assert.deepEqual(late, [], `seed ${seed}: they carry, and it films who walks or stands`);
+  }
+});
+
+test('#10945, #11098: one reads where no shot of it is good and both views are far off: a view is shown, never nothing', () => {
+  const far: Landmark[] = [{ id: 'v', label: 'V', p: [130, 20, 130], target: [120, 1, 120] }, { id: 'w', label: 'W', p: [-130, 20, 90], target: [-120, 1, 80] }];
+  for (const daylight of [.8, 0]) for (let seed = 1; seed <= 8; seed++) {
+    const d = new WorldDirector(seed, { cast: true }); let none = 0, view = 0, n = 0;
+    for (let t = 0; t < 240; t += .25) { const c = d.choose({ bodies: [body('reader', 0, 0, 'read'), body('idles', 118, 118)], speaking: new Map(), now: t, landmarks: far, daylight }); n++; if (!c) none++; else if (c.kind === 'landmark') view++; else d.reject(c.key, t); }
+    assert.equal(none, 0, `seed ${seed}: nothing for ${none / 4} s`); assert.ok(view / n > .9, `seed ${seed}: a view for ${view / 4} s`);
+  }
+});
+
+test('#10945: in a world with views nobody holds the camera: a ride makes room when its share is used up, and no one, whatever they do, is on screen over 60 s without a cut while anything else can be shown', () => {
+  const at = (x: number, z: number): Landmark => ({ id: `v${x}`, label: 'V', p: [x + 10, 20, z + 10], target: [x, 1, z] }), views = [at(20, 20), at(-80, 20), at(0, -120)];
+  const rests: [string, DirectorInput['bodies']][] = [['three stand', [body('a', 0, 0), body('b', 30, 5), body('c', -20, 9)]], ['one sleeps', [body('a', 0, 0, 'sleep')]], ['nobody else', []]];
+  // (with stories, #6513, no view comes while Souls act, and a fresh picture of the same ones is the planner's: a ride has none)
+  for (const stories of [false, true]) for (const what of stories ? ['ride'] : ['ride', 'carry', 'dance', 'read', 'operate', 'talk']) for (const [rest, others] of stories ? rests.slice(0, 1) : rests) for (const [cx, r] of [[300, 60], [0, 90], [20, 15]]) for (let seed = 1; seed <= 3; seed++) {
+    const d = new WorldDirector(seed, { cast: true, stories }); let key = '', since = 0, longest = 0, on = 0, n = 0, anew = false;
+    for (let t = 0; t < 600; t += .25) {
+      const a = t * 2 / r, still = what === 'read' || what === 'dance' || what === 'talk' ? 0 : a, me = { ...body('r', cx + r * Math.cos(still), r * Math.sin(still), what === 'ride' ? 'sit' : what === 'carry' ? 'walk' : what === 'talk' ? 'idle' : what), ...(what === 'ride' ? { riding: true } : {}), ...(what === 'carry' ? { carries: 'x' } : {}) };
+      const c = d.choose({ bodies: [me, ...others] as DirectorInput['bodies'], speaking: what === 'talk' ? new Map([['r', { thread: 'x', at: Math.floor(t / 4) * 4 }]]) as never : new Map(), now: t, landmarks: views, daylight: .8, stories: [] }), mine = c?.kind === 'subjects' && c.focus === 'r'; n++;
+      if (mine) on++; if ((c?.key ?? '-') !== key || d.anew && !anew) { d.noteCut(t); key = c?.key ?? '-'; since = t; } else if (mine) longest = Math.max(longest, t - since); anew = d.anew;
+    }
+    const say = `${stories ? 'stories, ' : ''}${what}, ${rest}, round ${cx} at ${r} m, seed ${seed}: at most ${longest} s, ${Math.round(100 * on / n)} % of the time`;
+    assert.ok(longest <= 60, say); if (what === 'ride') assert.ok(longest <= 30 && on / n < .75, say); else assert.ok(on / n > .4, `shown for what it does: ${say}`);
+  }
+});
+
+test('#10945: one who is busy stays available: with nothing new to show of them another side, refused twice only a few seconds away, and a view meanwhile is a short look', () => {
+  const at = (x: number, z: number): Landmark => ({ id: `v${x}`, label: 'V', p: [x + 10, 20, z + 10], target: [x, 1, z] }), views = [at(20, 20), at(-30, 20), at(0, -40)];
+  for (const what of ['operate', 'dance', 'read']) for (let seed = 1; seed <= 5; seed++) {
+    const d = new WorldDirector(seed, { cast: true }), say = `${what}, seed ${seed}`; let key = '', since = 0, left = -Infinity, away = 0, on = 0, n = 0, sides = 0;
+    for (let t = 0; t < 300; t += .25) {
+      const c = d.choose({ bodies: [body('b', 0, 0, what), body('s', 6, 4, 'sleep')], speaking: new Map(), now: t, landmarks: views, daylight: .8, asleep: new Set(['s']) });
+      if (t < 20) continue; n++;
+      const mine = c?.kind === 'subjects' && c.focus === 'b'; assert.ok(c?.kind !== 'subjects' || mine, `${say}: ${c?.key} at ${t}`);
+      if (c!.key !== key) { d.noteCut(t); key = c!.key; since = t; if (!mine) left = t; else if (left > -Infinity) away = Math.max(away, t - left); }
+      if (mine) { on++; if (t - since >= 10 && (t - since) % 10 === 0) if (d.goesOn(c, t)) sides++; else d.reject(c.key, t); }
+    }
+    assert.ok(sides > 0, `${say}: another side ${sides} times`); assert.ok(on / n >= .6, `${say}: on screen ${Math.round(100 * on / n)} % of the time`); assert.ok(away <= 9, `${say}: away ${away} s`);
+  }
+});
+
+test('#10945: one who is busy, refused once where there is no view, is there again after six seconds', () => {
+  const d = new WorldDirector(1, { cast: true }), at = (t: number): DirectorInput => ({ bodies: [body('b', 0, 0, 'operate')], speaking: new Map(), now: t, landmarks: [] });
+  run(d, at, 0, 20); d.reject(d.choose(at(20))!.key, 20); for (let t = 20.25; t < 26; t += .25) assert.equal(d.choose(at(t)), null, `at ${t} s`); assert.deepEqual(run(d, at, 26, 60), ['soul:b']);
+});
+
+test('#10945: back from a view, one who is busy stays at least as long as before it while nobody else is', () => {
+  const at = (x: number, z: number): Landmark => ({ id: `v${x}`, label: 'V', p: [x + 10, 20, z + 10], target: [x, 1, z] }), views = [at(20, 20), at(-30, 20), at(0, -40)];
+  for (let seed = 1; seed <= 5; seed++) {
+    const d = new WorldDirector(seed, { cast: true }), on: number[] = []; let key = '', since = 0;
+    for (let t = 0; t < 300; t += .25) { const c = d.choose({ bodies: [body('b', 0, 0, 'operate')], speaking: new Map(), now: t, landmarks: views, daylight: .8 }); if (c!.key !== key) { if (key.startsWith('soul:')) on.push(t - since); d.noteCut(t); key = c!.key; since = t; } }
+    assert.ok(on.length > 2 && on.every((s) => s >= MAX_HOLD - .5), `seed ${seed}: ${on}`);
+  }
+});
+
+test('#10945: of two who are busy one with nothing new makes room for the other', () => {
+  const d = new WorldDirector(3, { cast: true }), at = (t: number): DirectorInput => ({ bodies: [body('a', 0, 0, 'operate'), body('b', 3, 0, 'operate')], speaking: new Map(), now: t, landmarks: [] });
+  run(d, at, 0, 20); const c = d.choose(at(20))!, was = (c as { focus: string }).focus;
+  assert.equal(d.goesOn(c, 20), false); d.reject(c.key, 20); run(d, at, 20.25, 27); assert.notEqual((d.choose(at(27)) as { focus: string }).focus, was);
+});
+
+test('#10945: one passed over while they did nothing is shown as soon as they begin something, not forty seconds later', () => {
+  const at = (x: number, z: number): Landmark => ({ id: `v${x}`, label: 'V', p: [x + 10, 20, z + 10], target: [x, 1, z] }), views = [at(20, 20), at(-30, 20), at(0, -40)];
+  for (let seed = 1; seed <= 8; seed++) {
+    const d = new WorldDirector(seed, { cast: true }); let refused = NaN, back = NaN;
+    for (let t = 0; t < 120 && Number.isNaN(back); t += .25) {
+      const c = d.choose({ bodies: [body('b', 0, 0, t >= refused + 7 ? 'operate' : 'sit')], speaking: new Map(), now: t, landmarks: views, daylight: 0 }), mine = c?.kind === 'subjects' && c.focus === 'b';
+      if (mine && Number.isNaN(refused)) { d.reject(c.key, t); refused = t; } else if (mine && t >= refused + 7) back = t;
+    }
+    assert.ok(back - refused <= 7 + 6.5, `seed ${seed}: refused at ${refused} s, begins 7 s later, shown ${back - refused - 7} s after that`);
+  }
+});
+
+test('#10945: while one plays and somebody stands with them, no second town view within thirty seconds: whoever is beside them is shown, and with them the one who plays', () => {
+  const at = (x: number, z: number): Landmark => ({ id: `v${x}`, label: 'V', p: [x + 10, 20, z + 10], target: [x, 1, z] }), views = [at(20, 20), at(-30, 20), at(0, -40)];
+  for (let seed = 1; seed <= 6; seed++) {
+    const d = new WorldDirector(seed, { cast: true }), starts: number[] = []; let key = '', since = 0;
+    for (let t = 0; t < 300; t += .25) {
+      const c = d.choose({ bodies: [body('p', 0, 0, 'operate'), body('q', 1, 0, 'idle'), body('far', 60, 0, 'idle')], speaking: new Map(), now: t, landmarks: views, daylight: .8 })!;
+      if (c.key !== key) { d.noteCut(t); key = c.key; since = t; if (c.kind === 'landmark' && t > 20) starts.push(t); }
+      if (c.kind === 'subjects' && t - since >= 8) { d.reject(c.key, t); since = t; }
+    }
+    assert.ok(starts.length && starts.every((t, i) => !i || t - starts[i - 1] >= 30), `seed ${seed}: views at ${starts}`);
+  }
+});
+
+test('#10945: a rider no picture shows is no choice while anybody else is there, nor somebody to go over to',()=>{
+  const at=(shut:boolean,others:boolean)=>(t:number):DirectorInput=>({bodies:[{...body('r',60,0,'sit',20),riding:true},...(others?[body('b',0,0)]:[])],speaking:new Map(),now:t,landmarks:[],...(shut?{shut:new Set(['r'])}:{})});
+  const d=()=>new WorldDirector(3,{cast:true});
+  assert.ok(run(d(),at(false,true),0,90).includes('ride:r'),'one who is seen has turns');
+  assert.ok(!run(d(),at(true,true),0,90).includes('ride:r'),'one who is not has none');
+  assert.deepEqual(run(d(),at(true,false),0,30),['ride:r'],'with nobody else there, still that one');
+});
+
+test('#12035: who is at an act the camera has no name for is somebody who does something, also between two of them', () => {
+  for (const seed of [1, 2, 3]) {
+    const d = new WorldDirector(seed, { cast: true }), on = { juggler: 0, stands: 0 };
+    // juggles for 20 s, 3 s to take the balls up again
+    for (let t = 0; t < 240; t += .25) { const c = d.choose({ bodies: [{ ...body('juggler', 0, 0), acts: t % 23 < 20 }, body('stands', 40, 0)], speaking: new Map(), now: t, landmarks: [] }); if (c?.kind === 'subjects') on[c.focus as 'juggler' | 'stands'] += .25; }
+    assert.ok(on.juggler >= 3 * on.stands, `${seed}: ${JSON.stringify(on)}`);
+  }
+});
+
+test('#12035: of several at acts with nothing new each is on screen as long as a still scene, one that is new as long as an eventful one', () => {
+  for (const does of ['eat', 'idle']) for (const seed of [1, 2, 3]) {
+    const d = new WorldDirector(seed, { cast: true }), runs: [string, number, number][] = [], turn = (t: number) => t >= 400;
+    // three at a table each, for ever; from 400 s on each begins something else every 20 s
+    for (let t = 0; t < 800; t += .25) {
+      const bodies = ['p', 'q', 'r'].map((id, i) => ({ ...body(id, i * 30, 0, turn(t) && Math.floor((t + i * 7) / 20) % 2 ? 'read' : does), acts: true }));
+      const c = d.choose({ bodies, speaking: new Map(), now: t, landmarks: [] }), k = c?.kind === 'subjects' ? c.focus : 'none'; if (runs.at(-1)?.[0] !== k) runs.push([k, 0, t]); runs.at(-1)![1] += .25;
+    }
+    const longest = (from: number, to: number) => Math.max(...runs.filter(r => r[2] >= from && r[2] + r[1] <= to).map(r => r[1])), say = `${does} ${seed}: ${runs.map(r => `${r[0]} ${r[1]}`).join(', ')}`;
+    assert.ok(longest(60, 400) <= LANDMARK_HOLD + .5, say); assert.ok(longest(400, 800) >= 20, say);
+  }
+});
+
+test('#12035: the only one at an act stays on screen, from other sides, with a short look elsewhere now and then; who begins something is gone to at once', () => {
+  const views: Landmark[] = Array.from({ length: 6 }, (_, i) => ({ id: 'v' + i, label: 'v' + i, p: [i * 60 - 150, 20, 80], target: [i * 60 - 150, 0, 0] }));
+  for (const [does, night] of [['stargaze', true], ['stargaze', false], ['eat', false], ['play-music', false], ['idle', false]] as const) for (const seed of [1, 2, 3, 4, 5]) {
+    const d = new WorldDirector(seed, { cast: true }), from = 700 + 3 * seed, runs: [string, number, number][] = [], others = ['s', 't'].map((id, i) => body(id, 60 + 30 * i, 0, night ? 'sleep' : 'idle')); let to = -1;
+    for (let t = 0; t < 900; t += .25) {
+      const w = body('w', 80, 20, t >= from && t < from + 60 ? 'operate' : night ? 'sleep' : 'idle');
+      const c = d.choose({ bodies: [{ ...body('one', 0, 0, does), acts: true }, ...others, w], speaking: new Map(), now: t, landmarks: views, daylight: night ? 0 : .8, asleep: new Set(night ? ['s', 't', ...(t < 690 ? ['w'] : [])] : []) });
+      const k = c?.kind !== 'subjects' ? 'view' : c.focus === 'one' ? 'one ' + d.turns : c.focus; if (runs.at(-1)?.[0] !== k) runs.push([k, 0, t]); runs.at(-1)![1] += .25; if (k === 'w' && to < 0) to = t - from;
+    }
+    const lone = runs.filter(r => r[2] + r[1] <= 700), share = lone.filter(r => r[0].startsWith('one')).reduce((a, r) => a + r[1], 0) / 700, say = `${does} ${seed}: ${runs.map(r => `${r[0]} ${r[1]}`).join(', ')}`;
+    assert.ok(share >= .7, say); assert.ok(Math.max(...lone.map(r => r[1])) <= MAX_HOLD + .5, say); assert.ok(Math.max(...lone.filter(r => r[2] >= 60).map(r => r[1])) <= STILL_HOLD + .5, say);
+    lone.forEach((r, i) => { if (r[0] === 'view' && r[2] > 60) { assert.ok(r[1] <= MIN_CUT + .5, say); assert.ok(lone[i - 1][0] !== 'view' && lone[i - 2][0] !== 'view', say); } });
+    assert.ok(lone.some(r => r[0] === 'view'), say); assert.ok(to >= 0 && to <= MIN_CUT, `${to} s, ${say}`);
+  }
+});
+
+test('#12035: while an act goes on, to begin something calls the camera, to stop does not; it goes to who began, and not to and fro', () => {
+  for (const seed of [1, 2, 3]) {
+    const run = (bodies: (t: number) => DirectorInput['bodies'], to = 900) => { const d = new WorldDirector(seed, { cast: true }), on: string[] = [];
+      for (let t = 0; t < to; t += .25) { const c = d.choose({ bodies: bodies(t), speaking: new Map(), now: t, landmarks: L, daylight: .8 }); on.push(c?.kind === 'subjects' ? c.focus : 'view'); } return on; };
+    const eats = (n: number) => Array.from({ length: n }, (_, i) => ({ ...body('e' + i, i * 40, 0, 'eat'), acts: true }));
+    // fourteen at a meal, one far off who works sixty seconds of every hundred: gone to as they begin, not as they stop
+    const many = run(t => [...eats(14), body('w', 700, 0, t % 100 < 60 ? 'operate' : 'idle')]), first = (from: number, to: number) => many.slice(from * 4, to * 4).findIndex((k, i, a) => k === 'w' && a[i - 1] !== 'w') / 4;
+    for (const t of [200, 300, 400, 500, 600, 700, 800]) { const at = many.slice(t * 4, (t + 7) * 4).includes('w'), stop = first(t + 60, t + 75); assert.ok(at, `${seed}: at ${t} s not gone to`); assert.ok(stop < 0, `${seed}: ${stop} s after they stopped at ${t + 60} s`); }
+    let turn = 0, most = 0; many.forEach((k, i) => { turn = i && k === many[i - 1] ? turn + .25 : .25; if (i > 280) most = Math.max(most, turn); }); assert.ok(most <= STILL_HOLD + .5, `${seed}: one for ${most} s`);
+    // one at a meal, one who touches something every twelve seconds
+    const two = run(t => [...eats(1), body('w', 80, 0, t % 12 < 1.5 ? 'touch' : 'idle')]), cuts = two.slice(400).filter((k, i, a) => i && k !== a[i - 1]).length / (two.length - 400) * 240; assert.ok(cuts <= 5, `${seed}: ${cuts} times a minute to and fro`);
+  }
+});
+
+test('#12035: no picture of the same long act stands on screen for more than about 25 s, whoever in it is meant and whatever the page finds', () => {
+  // the page: `sides`: a turn brings a cut; without, only a view or somebody outside the picture does (two who juggle side by side are in one picture)
+  for (const sides of [true, false]) for (const n of [1, 2]) for (const seed of [1, 2, 3]) {
+    const d = new WorldDirector(seed, { cast: true }); let shown = '', turns = 0, cut = 0, most = 0, soul = 0, all = 0;
+    for (let t = 0; t < 600; t += .25) {
+      const c = d.choose({ bodies: Array.from({ length: n }, (_, i) => ({ ...body('j' + i, i * 2, 0, 'juggle'), acts: true })), speaking: new Map(), now: t, landmarks: L, daylight: .8 }), on = c?.kind === 'subjects' ? 'them' : c?.key ?? '';
+      if (on !== shown || sides && d.turns > turns) { d.noteCut(t); cut = t; } shown = on; turns = d.turns;
+      if (t > 60) { all++; if (on === 'them') { soul++; most = Math.max(most, t - cut); } }
+    }
+    assert.ok(most <= 26, `${sides} ${n} ${seed}: ${most} s`); assert.ok(soul / all >= .7, `${sides} ${n} ${seed}: only ${soul / all} of the time them`);
+  }
+});
+
+test('#12035: a page that is slow to cut and refuses every view still gets to another side of the act', () => {
+  for (const slow of [0, 1.5, 2.5, 4]) for (const seed of [1, 2, 3]) {
+    const d = new WorldDirector(seed, { cast: true }); let want = '', due = -1, cut = 0, most = 0, asked = 0;
+    for (let t = 0; t < 900; t += .25) {
+      const c = d.choose({ bodies: [{ ...body('j0', 0, 0, 'juggle'), acts: true }], speaking: new Map(), now: t, landmarks: L, daylight: .8 });
+      if (c?.kind === 'landmark' && t > 10) { asked++; d.reject(c.key, t); want = ''; due = -1; continue; } // (and what it was about to cut to is off)
+      const on = `${c?.key} ${d.turns}`; if (on !== want) { want = on; due = t + slow; }
+      if (due >= 0 && t >= due) { d.noteCut(t); cut = t; due = -1; }
+      if (t > 60) most = Math.max(most, t - cut);
+    }
+    assert.ok(most <= 32, `${slow} ${seed}: one picture for ${most} s`); assert.ok(asked <= 90, `${slow} ${seed}: ${asked} views asked for`);
   }
 });

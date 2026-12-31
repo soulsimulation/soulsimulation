@@ -2,7 +2,7 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
-import {HumanViews,eachSkinnedWorld,type SampledHuman} from '../../../mars/viewer/app/engine-view/humans.ts';
+import {HumanViews,eachSkinnedWorld,keysReady,type SampledHuman} from '../../../mars/viewer/app/engine-view/humans.ts';
 import {templateFromGltf,type Template} from '../../../mars/viewer/app/engine-view/people.ts';
 import {pianoNotes,pianoHands} from '../../../mars/viewer/app/engine-view/piano-score.ts';
 import * as THREE from 'three';
@@ -11,6 +11,7 @@ import {HumanoidKit} from '../src/humanoid/compose.ts';
 const RIGS=(process.env.HG_RIGS??'casual,wire-casual,wire-punk,wire-woman,kit-masc,kit-fem').split(',');
 
 const DT=.05;
+await keysReady();
 const tpls:Record<string,Template>={};
 /** A GLB with its textures stripped (node has no image decoder). */
 async function glb(file:string){

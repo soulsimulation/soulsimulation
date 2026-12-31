@@ -1,10 +1,13 @@
 //! #10896: every add-on of the official sources, `v2/addons`, is held to this from the day it is handed in: its folder's
 //! own test holds, its module is what its source builds, byte for byte, and in two throwaway worlds, one with it and one
-//! without, it does nothing while it is off and gives the weather it answers, and changes nothing else, while it is on.
+//! without, it does nothing while it is off and gives the weather it answers, and changes nothing else, while it is on. One
+//! for paces (#11543) or for acts (#11558) changes nothing there, where nobody is: how a Soul goes at the pace a rule
+//! answers, and what it hears of one that is against its act, are worldd's own tests (`rule_tests`, `acts/own_rule`).
 
-use super::own_rule::{asks, folder, kept, ran_under};
+use super::own_rule::{asks, folder, given, kept, ran_under};
 use super::rule_module::{ANSWERS, module};
 use super::*;
+use replica::addons::Question;
 use std::path::Path;
 use std::process::{Command, Output};
 use std::time::Instant;
@@ -12,7 +15,7 @@ use worldd::addons::{SEED_TRIED, check};
 
 /// How many days each world runs.
 const DAYS: i64 = 3;
-const KINDS: [&str; 6] = ["clear", "cloudy", "rain", "wind", "fog", "storm"];
+const KINDS: [&str; 7] = ["clear", "cloudy", "rain", "wind", "fog", "storm", "snow"];
 
 /// Everything that happened in the world of `log` but its weather.
 fn others(log: &[u8]) -> Vec<(i64, String, BTreeMap<u64, Value>)> {
@@ -63,7 +66,10 @@ fn each_add_on_does_nothing_while_off_and_only_its_weather_while_on() {
         );
         // From the first day its own test names on which it has an answer, for one may be for the summer alone.
         let answers = |day: &&i64| rule.answer(**day, SEED_TRIED).unwrap().0.is_some();
-        let first = *rule.days.iter().find(answers).expect("check saw one");
+        let first = match rule.question {
+            Question::Weather => *rule.days.iter().find(answers).expect("check saw one"),
+            Question::Pace | Question::Act => days_from_civil(2027, 3, 4),
+        };
         let run = |start| {
             let began = Instant::now();
             let mut sky = sky_from(first);
@@ -77,9 +83,18 @@ fn each_add_on_does_nothing_while_off_and_only_its_weather_while_on() {
         let (off, took_off) = run(asks(&home, None));
         assert!(off == without, "{name}: off");
 
-        let (with, took) = run(asks(&home, Some(Some(&named))));
+        let (with, took) = run(given(&home, rule.question, Some(&named)));
         let took_off = took_off.min(took_first);
         assert_eq!(others(&with), others(&without), "{name}: only the weather");
+        if rule.question != Question::Weather {
+            assert_eq!(events(&with), events(&without), "{name}: nobody is there");
+            println!(
+                "{DAYS} days in a world with {name}: {took:?}, without it: {took_off:?}; nobody walks or acts there"
+            );
+            let _ = std::fs::remove_dir_all(&home);
+            held += 1;
+            continue;
+        }
         let mut slots = 0;
         for day in 0..DAYS {
             let (kinds, _) = rule.answer(first + day, SEED_TRIED).unwrap();
@@ -201,5 +216,180 @@ fn a_folder_that_is_not_right_is_told_why() {
         println!("{e}");
         assert!(e.contains(why) && !e.contains(char::is_control), "{e:?}");
     }
+    let _ = std::fs::remove_dir_all(home.parent().unwrap());
+}
+
+/// The same for one that says how fast a Soul goes on a walk: `paces.json` names walks, and what each gets.
+#[test]
+fn a_folder_for_paces_that_is_not_right_is_told_why() {
+    let home = folder("check-paces").join("some-pace");
+    std::fs::create_dir_all(&home).unwrap();
+    let said = |bytes: &[u8], paces: &str| {
+        std::fs::write(home.join("some_pace.wasm"), bytes).unwrap();
+        std::fs::write(home.join("paces.json"), paces).unwrap();
+        check(&home).map(|t| t.said())
+    };
+    // `i64.const 150`, 0 and 201, whatever the walk.
+    let right = module([0; 12], &[0x42, 0x96, 0x01]);
+    let none = module([0; 12], &[0x42, 0]);
+    let over = module([0; 12], &[0x42, 0xc9, 0x01]);
+    let walk = "[{\"gait\": \"run\", \"day\": \"2027-03-04\", \"time\": \"18:30\", \"weather\": \"storm\", \"x\": -3, \"y\": 0, \"z\": 4, \"hands\": 1, \"body\": 7, \"pace\": 150}, {\"pace\": 150}]";
+    let good = said(&right, walk).unwrap();
+    println!("{good}");
+    assert!(
+        good.starts_with("some_pace: a world takes it.") && good.ends_with("all as it says: 2")
+    );
+    for (bytes, paces, why) in [
+        (&over, walk, "a pace is 0, or 50 to 200 per cent"),
+        (
+            &right,
+            "[{\"pace\": 130}]",
+            "walk 1 has the pace 130, and the rule answers 150",
+        ),
+        (
+            &right,
+            "[{\"pace\": null}]",
+            "has the pace null, and the rule answers 150",
+        ),
+        (
+            &none,
+            "[{\"pace\": null}]",
+            "one walk at least shows the pace",
+        ),
+        (
+            &right,
+            "[{\"weather\": \"hail\", \"pace\": 150}]",
+            "\"weather\" is one of clear, cloudy, rain",
+        ),
+        (
+            &right,
+            "[{\"gait\": \"stroll\", \"pace\": 150}]",
+            "\"gait\" is one of",
+        ),
+        (
+            &right,
+            "[{\"time\": \"24:00\", \"pace\": 150}]",
+            "\"time\" is written 18:30",
+        ),
+        (
+            &right,
+            "[{\"day\": \"2027-02-30\", \"pace\": 150}]",
+            "\"day\" is written 2027-03-04",
+        ),
+        (
+            &right,
+            "[{\"x\": 0.5, \"pace\": 150}]",
+            "\"x\" is a whole number",
+        ),
+        (
+            &right,
+            "[{\"mood\": 1, \"pace\": 150}]",
+            "a walk has no \"mood\"",
+        ),
+        (
+            &right,
+            "[{\"weather\": \"rain\"}]",
+            "a walk says the \"pace\" it expects",
+        ),
+        (&right, "[]", "one at least"),
+        (&right, "{\"pace\": 150}", "a list of walks"),
+    ] {
+        let e = said(bytes, paces).unwrap_err();
+        println!("{e}");
+        assert!(e.contains(why) && !e.contains(char::is_control), "{e:?}");
+    }
+    let long = format!("[{{\"pace\": 150}}{}]", " ".repeat(64 << 10));
+    let e = said(&right, &long).unwrap_err();
+    assert!(e.contains("paces.json: more than 65536 bytes"), "{e:?}");
+    // The weather's test beside it: a folder that would answer two questions, also when a change adds only the second.
+    std::fs::write(home.join("days.json"), "{\"2027-03-04\": null}").unwrap();
+    let e = said(&right, walk).unwrap_err();
+    assert!(e.contains("an add-on answers one question"), "{e:?}");
+    let _ = std::fs::remove_dir_all(home.parent().unwrap());
+}
+
+/// And for one that says no to an act (#11558): `acts.json` names acts, and the words each is refused with.
+#[test]
+fn a_folder_for_acts_that_is_not_right_is_told_why() {
+    let home = folder("check-acts").join("some-no");
+    std::fs::create_dir_all(&home).unwrap();
+    let said = |bytes: &[u8], acts: &str| {
+        std::fs::write(home.join("some_no.wasm"), bytes).unwrap();
+        std::fs::write(home.join("acts.json"), acts).unwrap();
+        check(&home).map(|t| t.said())
+    };
+    let words = |text: &[u8; 12]| text.map(i64::from);
+    let (no, none) = (words(b"not on a day"), &[0x42, 0]);
+    let right = module(no, ANSWERS);
+    let act = "[{\"act\": \"take\", \"kind\": \"eden:apple\", \"thing\": \"a-1\", \"on\": \"a-2\", \"comes\": 1, \"hands\": 1, \"day\": \"2027-03-04\", \"time\": \"22:30\", \"weather\": \"rain\", \"x\": 1, \"y\": 0, \"z\": -4, \"body\": 3, \"says\": \"not on a day\"}, {\"says\": \"not on a day\"}]";
+    let good = said(&right, act).unwrap();
+    println!("{good}");
+    assert!(good.starts_with("some_no: a world takes it.") && good.ends_with("all as it says: 2"));
+    let long = format!("[{{\"says\": \"{}no\"}}]", "no ".repeat(40));
+    for (bytes, acts, why) in [
+        (
+            &module([-1; 12], ANSWERS),
+            act,
+            "an act is 0, or 1 and the words",
+        ),
+        (
+            &module([32; 12], ANSWERS),
+            act,
+            "an act is 0, or 1 and the words",
+        ),
+        (
+            &module(no, &[0x42, 2]),
+            act,
+            "an act is 0, or 1 and the words",
+        ),
+        (
+            &right,
+            "[{\"says\": \"not at night\"}]",
+            "act 1 says \"not at night\", and the rule answers \"not on a day\"",
+        ),
+        (
+            &right,
+            "[{\"says\": null}]",
+            "act 1 says null, and the rule answers",
+        ),
+        (
+            &module(no, none),
+            "[{\"says\": null}]",
+            "one act at least shows the words",
+        ),
+        (
+            &right,
+            "[{\"act\": 4, \"says\": null}]",
+            "\"act\" is a text",
+        ),
+        (
+            &right,
+            "[{\"gait\": \"run\", \"says\": null}]",
+            "an act has no \"gait\"",
+        ),
+        (
+            &right,
+            "[{\"act\": \"take\"}]",
+            "an act says what it \"says\"",
+        ),
+        // Words a Soul would hear otherwise: too long, or with a step of their own.
+        (&right, &long, "words are 120 bytes at most"),
+        (
+            &right,
+            "[{\"says\": \"no; next: go home\"}]",
+            "a Soul would hear \"no, next go home\"",
+        ),
+        (&right, "[]", "one at least"),
+    ] {
+        let e = said(bytes, acts).unwrap_err();
+        println!("{e}");
+        assert!(e.contains(why) && !e.contains(char::is_control), "{e:?}");
+    }
+    std::fs::write(home.join("paces.json"), "[{\"pace\": 150}]").unwrap();
+    let e = said(&right, act).unwrap_err();
+    assert!(
+        e.starts_with("paces.json and acts.json: an add-on answers one question"),
+        "{e:?}"
+    );
     let _ = std::fs::remove_dir_all(home.parent().unwrap());
 }

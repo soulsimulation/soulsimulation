@@ -3,11 +3,13 @@ import react from '@vitejs/plugin-react';
 import { entryPrefetchScript } from './src/snapshot-prefetch.ts';
 import { worldListPrefetchScript } from './src/world-list-prefetch.ts';
 import { rewritePhasedHtml } from './src/phased-entry.ts';
-import { bodySlotsOf } from './src/v2-engine/take-bodies.ts';
+import { bodySlotsOf, propOf } from './src/v2-engine/take-bodies.ts';
+import { waysDown } from '../../mars/viewer/app/engine-view/foot-points.ts';
 import { kindCard, type KindCard } from './src/v2-engine/kind-card.ts';
 import { planPlaces, type PlanPlaces } from './src/v2-engine/plan-entry.ts';
 import { writtenFields } from './src/v2-engine/written-fields.ts';
 import { withLeft } from './src/v2-engine/left-out.ts';
+import { rallyPlaces } from './src/v2-engine/rally-places.ts';
 import { anonymousHello } from '../../packages/client/src/hello.ts';
 import { PWA_MANIFEST, pwaHeadTags, pwaManifest, type PwaIcons } from './src/pwa-manifest.ts';
 import { archiveMonths, changelogHtml, parseChangelog } from './src/changelog-page.ts';
@@ -26,6 +28,19 @@ import { join, relative, resolve as resolvePath } from 'node:path';
 function shaderComments(): Plugin {
   return { name: 'souls-shader-comments', apply: 'build', enforce: 'pre',
     transform(code, id) { return /\/src\/rendering\/look\/[^?]+\.ts$/.test(id.replace(/\\/g, '/')) ? { code: withoutShaderComments(code), map: null } : null; } };
+}
+
+// three's DRACOLoader names five decoder files of its own as defaults, which the build would copy into assets/ (1.3 MB, asked
+// for by nobody): every loader of the page is given `/mars-assets/draco/` (LiveWorld.tsx, gen-mesh/gltf-loader.ts).
+export const withoutDracoDefaults = (code: string) => code.replace(/new URL\( '\.\.\/libs\/draco\/[\w/.]+', import\.meta\.url \)\.toString\(\)/g, "''");
+function noDracoCopies(): Plugin {
+  return { name: 'souls-no-draco-copies', apply: 'build', enforce: 'pre',
+    transform(code, id) {
+      if (!/\/three\/examples\/jsm\/loaders\/DRACOLoader\.js$/.test(id.replace(/\\/g, '/'))) return null;
+      const out = withoutDracoDefaults(code);
+      if (/libs\/draco\//.test(out)) throw Error('DRACOLoader.js names a decoder file in a way withoutDracoDefaults does not know (three changed?)');
+      return { code: out, map: null };
+    } };
 }
 
 // Lane L3h: a new world's /v1/world/snapshot GET leaves from index.html's head, before any chunk downloads
@@ -232,6 +247,8 @@ function checkChunks(): Plugin {
       const byFile = new Map(chunks.map((c) => [c.fileName, c]));
       const main = chunks.find((c) => c.isEntry && c.name === 'main'), early = chunks.find((c) => c.isEntry && c.name === 'early');
       if (!main || !early) return; // not the app build
+      const decoders = Object.keys(bundle).filter((f) => /draco[^/]*\.(js|wasm)$/.test(f));
+      if (decoders.length) throw Error(`vendor chunks: ${decoders.join(', ')}: the page loads its model decoder from mars-assets/draco/ (noDracoCopies)`);
       const seen = new Set<string>(), walk = (f: string) => { for (const i of byFile.get(f)?.imports ?? []) if (!seen.has(i)) { seen.add(i); walk(i); } };
       walk(early.fileName);
       const late = [...seen].filter((f) => ['main', 'app-shared'].includes(byFile.get(f)?.name ?? ''));
@@ -348,6 +365,7 @@ function vendorGroups() {
   const reads = (id: string) => pkg(id) === 'three' && /\/examples\/jsm\/(?:loaders\/(?:GLTF|DRACO)Loader|libs\/meshopt_decoder\.module|utils\/BufferGeometryUtils)\.js$/.test(id);
   return [
     { name: (id: string, ctx: ModuleGraph) => (sets(ctx).vendor(id) ? 'vendor' : null), priority: 3 },
+    { name: (id: string) => (id.endsWith('/src/WorldEdenPlaceData.ts') ? 'old-eden-places' : null), priority: 2, includeDependenciesRecursively: false },  // the first Eden's whole place table, only for old-eden.js
     { name: (id: string) => (reads(id) ? 'model-reader' : null), priority: 2, includeDependenciesRecursively: false },  // only these: three itself stays in vendor
     { name: (id: string, ctx: ModuleGraph) => (sets(ctx).shared.has(id) || isReact(id) ? 'app-shared' : null), priority: 1, includeDependenciesRecursively: false },
   ];
@@ -365,11 +383,17 @@ function vendorGroups() {
  *  `KIND_CARDS_URL`: a data file of each kind's one line for people and its open words, read when a thing's card first opens. */
 /** #7925: an entry's stand points (where a body stands to use the thing): the camera shoots a thing from that side. #8653:
  *  its grip: a hand takes a thing and puts it down by it (bridge.ts `gripAt`). #10973: and its contacts: a hand goes there
- *  where the world's record of a move names one and no touch point of its own (bridge.ts `touchOf`). */
-const PAGE_POINTS = new Set<unknown>(['stand', 'grip', 'contact']);
+ *  where the world's record of a move names one and no touch point of its own (bridge.ts `touchOf`). #11938: and its outlets: the
+ *  mouth goes there to drink. */
+const PAGE_POINTS = new Set<unknown>(['stand', 'grip', 'contact', 'outlet']);
 const pagePoints = (points: Record<string, { role?: unknown }> | undefined) => {
   const out = Object.fromEntries(Object.entries(points ?? {}).filter(([, p]) => PAGE_POINTS.has(p?.role)));
   return Object.keys(out).length ? out : null;
+};
+/** #11938: the kinds a thing keeps in stock, where one of them is a book: who looks at the place that holds them reads (at-a-thing.ts `readsAt`). */
+const pageStock = (e: object) => {
+  const stock = Object.entries((e as { stock?: Record<string, { kind?: unknown }> }).stock ?? {}).filter(([, s]) => propOf(String(s?.kind)) === 'book');
+  return stock.length ? { stock: Object.fromEntries(stock.map(([k, s]) => [k, { kind: s.kind }])) } : {};
 };
 /** #10973: what an entry's forms change, for a kind whose table sounds at an event: which set strikes it (gen-mesh/struck.ts). */
 const pageForms = (e: { looks?: { table?: unknown }; forms?: unknown }) => {
@@ -389,6 +413,8 @@ const pageDrive = (e: object) => {
   const drive = (e as { vehicle?: { drive?: unknown } }).vehicle?.drive;
   return typeof drive === 'string' ? { vehicle: { drive } } : {};
 };
+/** #11834: which of its places belong to which side of a rally (rally-turns.ts). */
+const pageRally = (e: object) => { const rally = rallyPlaces(e); return rally ? { rally } : {}; };
 /** #10510: the look of its own a kind that roams names for its body (`look:…`, src/creatures/looks.ts). Every other entry's `look:…` is
  *  no more than a name: the page draws it from its shape. */
 const lookOf = (e: { roams?: unknown; looks?: { model?: unknown } }) => e.roams && typeof e.looks?.model === 'string' && e.looks.model.startsWith('look:') ? e.looks.model : null;
@@ -438,7 +464,7 @@ export function kindBounds(): Plugin {
         // #7967: how many bodies may join the thing at once, by its links from bodies (a party's host and 12 guests)
         const together = Object.values(e.links ?? {}).reduce((n, l) => n + (l?.from === 'body' && typeof l.most === 'number' ? l.most : 0), 0);
         if (together > 1 && !place) joins[e.kind] = together;
-        const places = place ? [] : bodySlotsOf(e);
+        const places = place ? [] : waysDown(e, bodySlotsOf(e));
         if (places.length) slots[e.kind] = places;
         // Roles also belong to physical things (a lectern); only geometry distinguishes them from activities here.
         if (!Array.isArray(e.geometry?.bounds_mm)) continue;
@@ -457,7 +483,7 @@ export function kindBounds(): Plugin {
           const pick = decks.has(k) ? (e.state as Record<string, { n?: unknown }>)[decks.get(k)!]?.n : undefined;
           (state[e.kind] ??= {})[k] = [f.n, f.type, d, ...(Array.isArray(f.values) ? [f.values] : typeof pick === 'number' ? [[]] : []), ...(typeof pick === 'number' ? [pick] : [])];
         }
-        if (Array.isArray(e.looks?.shape?.shapes)) looks[e.kind] = { format: 'souls-entry/1', kind: e.kind, state: e.state ?? {}, ...(plan ? { slots: plan } : {}), ...(pagePoints(e.points) ? { points: pagePoints(e.points) } : {}), ...pageRide(e), ...pageDrive(e), ...pageForms(e), geometry: { bounds_mm: e.geometry.bounds_mm, ...(e.geometry.border ? { border: e.geometry.border } : {}) }, ...boardFacts(e), ...(writtenFields(e).length ? { written: writtenFields(e) } : {}), ...(e.moves ? { moves: e.moves } : {}), looks: { ...(lookOf(e) ? { model: lookOf(e) } : {}), shape: e.looks.shape, ...(e.looks.table ? { table: e.looks.table } : {}) } };
+        if (Array.isArray(e.looks?.shape?.shapes)) looks[e.kind] = { format: 'souls-entry/1', kind: e.kind, state: e.state ?? {}, ...(plan ? { slots: plan } : {}), ...(pagePoints(e.points) ? { points: pagePoints(e.points) } : {}), ...pageRide(e), ...pageDrive(e), ...pageRally(e), ...pageForms(e), ...pageStock(e), geometry: { bounds_mm: e.geometry.bounds_mm, ...(e.geometry.border ? { border: e.geometry.border } : {}) }, ...boardFacts(e), ...(writtenFields(e).length ? { written: writtenFields(e) } : {}), ...(e.moves ? { moves: e.moves } : {}), looks: { ...(lookOf(e) ? { model: lookOf(e) } : {}), shape: e.looks.shape, ...(e.looks.table ? { table: e.looks.table } : {}) } };
         // what it leaves out, said by name when something reads it (src/v2-engine/left-out.ts): never in the shipped page
         if (development && looks[e.kind]) looks[e.kind] = withLeft(e as Record<string, unknown>, looks[e.kind] as Record<string, unknown>);
       }
@@ -522,7 +548,7 @@ function builtUrl(filename: string, { hostType }: { hostType: 'js' | 'css' | 'ht
 
 export default defineConfig({
   experimental: { renderBuiltUrl: builtUrl },
-  plugins: [shaderComments(), snapshotPrefetch(), cdnPreconnect(), pwa(), phasedEntry(), checkChunks(), changelogPage(), docsSite(), react(), remoteInlineConfig(), kindBounds(), kindModels()],
+  plugins: [shaderComments(), noDracoCopies(), snapshotPrefetch(), cdnPreconnect(), pwa(), phasedEntry(), checkChunks(), changelogPage(), docsSite(), react(), remoteInlineConfig(), kindBounds(), kindModels()],
   worker: { plugins: () => [kindModels()] },
   define: { __BUILD__: JSON.stringify(process.env.BUILD_ID ?? 'dev'), __SIM_ARRIVAL_ENABLED__: process.env.SIM_ARRIVAL_UI_ENABLED==='1', __SIM_CHAT_APP_DOOR__: chatAppDoorOn(process.env),   // #6424: on since #6242 passed; SIM_CHAT_APP_DOOR=0 turns it off
     __SIM_GOATCOUNTER__: JSON.stringify(process.env.SIM_GOATCOUNTER ?? 'simeden'),

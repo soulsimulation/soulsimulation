@@ -1,0 +1,52 @@
+{
+  "schema": "catalog-conformance-supplement/1",
+  "note": "2026-12-30 (#12254). core-pool-table@1 took its balls and cues from its kind's entry, so it has a new hash. It has 8 draws instead of 1: its body, five balls that roll and two cues that are taken, each moving or going by itself. In the construction view and in one random sample it has 14 draws instead of 7, and 704 triangles as before. No budget or sample was relaxed.",
+  "findings": [
+    {
+      "def": "core-pool-table@1",
+      "hash": "f9184a9ca61ec1640d536e3efd5e925eb3c1af3f8bcb01a40ba40b44ae8d6af4",
+      "stage": "gallery-budget",
+      "code": "draws",
+      "detail": "8 > 4",
+      "fields": [
+        "defaults",
+        "params.sx.min",
+        "params.sx.max",
+        "params.sy.min",
+        "params.sy.max",
+        "params.sz.min",
+        "params.sz.max",
+        "params.vary.min",
+        "params.vary.max",
+        "params.condition=new",
+        "params.condition=worn",
+        "params.condition=damaged",
+        "size.scale.min",
+        "size.scale.max",
+        "random[1]"
+      ]
+    },
+    {
+      "def": "core-pool-table@1",
+      "hash": "f9184a9ca61ec1640d536e3efd5e925eb3c1af3f8bcb01a40ba40b44ae8d6af4",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "704 > 600",
+      "fields": [
+        "params.condition=construction",
+        "random[0]"
+      ]
+    },
+    {
+      "def": "core-pool-table@1",
+      "hash": "f9184a9ca61ec1640d536e3efd5e925eb3c1af3f8bcb01a40ba40b44ae8d6af4",
+      "stage": "gallery-budget",
+      "code": "draws",
+      "detail": "14 > 4",
+      "fields": [
+        "params.condition=construction",
+        "random[0]"
+      ]
+    }
+  ]
+}

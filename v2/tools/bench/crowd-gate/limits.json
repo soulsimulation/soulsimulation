@@ -8,11 +8,20 @@
    "bars": {
     "1": {
      "main": [
+      0,
+      0,
+      0,
       0
      ],
      "limit": [
+      0,
+      6,
+      6,
       1
-     ]
+     ],
+     "commit": "a8bf9637090654d0f9df10bea95a14a8cff8a105",
+     "seeds": 3,
+     "why": "with the three mends of 29 December together 18 seeds of each scene gave no walk without an answer; of all scenes' seeds one draw of three in a hundred is over 6 s late, and one walk may be all of it. None was not away; one is let pass, as before"
     },
     "2": {
      "main": [
@@ -71,6 +80,14 @@
      "limit": [
       0
      ]
+    },
+    "9": {
+     "main": [
+      0
+     ],
+     "limit": [
+      0
+     ]
     }
    }
   },
@@ -80,11 +97,20 @@
    "bars": {
     "1": {
      "main": [
-      0
+      0,
+      6.2,
+      4.8,
+      2
      ],
      "limit": [
-      2
-     ]
+      0,
+      20,
+      8,
+      3
+     ],
+     "commit": "a8bf9637090654d0f9df10bea95a14a8cff8a105",
+     "seeds": 20,
+     "why": "with the three mends of 29 December together, seeds 0 to 19 gave 0 / 9.6 / 5.1 / 1. Drawing 20 seeds of those again and again, one draw in twenty is over 20 s late, one in fifty over 3 not away. The latest single walk of the day's 111 different runs was 5.1 s; half as much again is let pass, 8 s. Never answered stays 0, whatever else moves"
     },
     "2": {
      "main": [
@@ -104,11 +130,14 @@
     },
     "4": {
      "main": [
-      1
+      10
      ],
      "limit": [
-      3
-     ]
+      17
+     ],
+     "commit": "6b4ed164a91cf649939668456918f7b0be3faa4a",
+      "seeds": 20,
+     "why": "6b4ed164a gave 10 and 0.203 gave 8 over seeds 0 to 19: 0.45 a seed, spread 0.75, so 20 seeds give 9, spread 3.3; one draw of 20 in a hundred is over 17"
     },
     "5": {
      "main": [
@@ -143,6 +172,17 @@
      "limit": [
       0
      ]
+    },
+    "9": {
+     "main": [
+      2
+     ],
+     "limit": [
+      0
+     ],
+     "commit": "a8bf9637090654d0f9df10bea95a14a8cff8a105",
+     "seeds": 20,
+     "why": "nobody is to stay inside another with no order left: 0.203 gave none over seeds 0 to 19; a8bf96370 gave 2 and none with walks refused beside somebody stepping out (#12038)"
     }
    }
   },
@@ -152,9 +192,15 @@
    "bars": {
     "1": {
      "main": [
+      0,
+      0,
+      0,
       0
      ],
      "limit": [
+      0,
+      0,
+      0,
       0
      ]
     },
@@ -215,6 +261,14 @@
      "limit": [
       0
      ]
+    },
+    "9": {
+     "main": [
+      0
+     ],
+     "limit": [
+      0
+     ]
     }
    }
   },
@@ -224,11 +278,20 @@
    "bars": {
     "1": {
      "main": [
+      0,
+      0,
+      0,
       1
      ],
      "limit": [
+      0,
+      6,
+      6,
       5
-     ]
+     ],
+     "commit": "a8bf9637090654d0f9df10bea95a14a8cff8a105",
+     "seeds": 3,
+     "why": "with the three mends of 29 December together 18 seeds of each scene gave no walk without an answer; of all scenes' seeds one draw of three in a hundred is over 6 s late, and one walk may be all of it. The last is what the three worst seeds gave"
     },
     "2": {
      "main": [
@@ -281,6 +344,14 @@
      ]
     },
     "8": {
+     "main": [
+      0
+     ],
+     "limit": [
+      0
+     ]
+    },
+    "9": {
      "main": [
       0
      ],

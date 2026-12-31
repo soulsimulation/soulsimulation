@@ -2,6 +2,22 @@
   "format": "souls-entry/1",
   "kind": "eden:mobile_home",
   "owner": "thing",
+  "areas": {
+    "living": { "at_mm": [0, 100, 3520], "radius_mm": 1760 },
+    "kitchen": { "at_mm": [0, 100, 400], "radius_mm": 1240 },
+    "bath": { "at_mm": [0, 100, -1800], "radius_mm": 840 },
+    "bedroom": { "at_mm": [0, 100, -4020], "radius_mm": 1260 }
+  },
+  "forms": {
+    "go_to_room": {
+      "who": "anyone",
+      "starts": "act",
+      "takes": { "room": { "type": "part" } },
+      "needs": [],
+      "steps": [{ "step": "walk_to", "point": { "arg": "room" } }],
+      "effects": []
+    }
+  },
   "motion": { "how": "fixed" },
   "loose": { "ever": true },
   "geometry": {"bounds_mm": [4200, 2850, 11000]},

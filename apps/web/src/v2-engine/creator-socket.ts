@@ -9,7 +9,7 @@
 // The token stays in memory only.
 import { Backoff, KEPT_MS, MailBox, BoxSocket, NothingOwned, V2OwnerMailbox, v2MailboxPlace, v2World, viewToken, type MailboxPlace } from './owner-mailbox.ts';
 import { session as pageSession } from '../auth-session.ts';
-import { asksExchangeFirst, godHint } from '../god-ui/god-early.ts';
+import { asksExchangeFirst, godHint, ownsHint } from '../god-ui/god-early.ts';
 import type { AgentInbox } from '../AgentMessageBox.tsx';
 import { readKept, turnedBy, turnedNote, type KeptEdit } from './kept-edits.ts';
 import { buildNodes } from './creator-build.ts';
@@ -26,7 +26,9 @@ export type Turn = [number, number, number, number];
  *  receipt maps it; a move keeps the thing's facing and slot when given them. */
 export type Op =
   | { op: 'place'; name: number; kind: string; parent: string; at: Spot; on?: boolean; fields?: Map<number, unknown> }
-  | { op: 'move'; node: string; at: Spot; rot?: Turn; slot?: number | null }
+  | { op: 'move'; node: string; at: Spot; rot?: Turn; slot?: number | null; /** What it goes on standing on or floating in (#11471). */ support?: [number, string, number | null] }
+  /** Rows into a node's array field, each in place of the one with its first two values (a tile of the ground, #11471). */
+  | { op: 'rows'; node: string; field: number; rows: unknown[] }
   | { op: 'remove'; node: string };
 /** What an edit asks: a batch of sets (weather and a lightning strike; an id or [] for where new Souls arrive, #5006), a build batch, or an undo or a redo of this creator's newest edit (G4), or of the one whose `first` is `of` (#10541).
  *  `kept` asks and changes nothing: the edits the world keeps for undo, the newest (null) or those before that `first` (#8862;
@@ -49,6 +51,8 @@ const AGAIN = new Set(['edit.stale', 'intent.seq-in-use']);
 /** The gateway's protocol version (v2/web/src/source/socket.ts `PROTOCOL`). */
 const PROTOCOL = 2;
 const EXPIRY = 9223372036854775807n;
+/** The most bytes the socket takes in a frame (`replica`'s intent_limits.txt `frame_bytes`); a larger edit is posted. */
+export const FRAME_MOST = 4096;
 /** G4's undo parameter (`replica::edit::wire`): `{5: 1}` undoes the newest edit, `{5: 2}` redoes; `{5: 1, 9: first}` the one
  *  of that `first` in the kept edits (#10541). */
 const UNDO = 5, WHICH = 9;
@@ -84,18 +88,20 @@ const IDENTITY: Turn = [1 << 30, 0, 0, 0];
 const whole = (v: number) => Math.round(v) || 0;
 /** A spot `{1: position, 2: orientation, 3: support, 4: slot}`: held by its slot when it has one, else on nothing (as a
  *  place `--at` and a move `--at` are). */
-function spotValue(s: Spot, rot: Turn = IDENTITY, slot: number | null = null, on: IdValue | null = null): Map<number, unknown> {
-  const support = on ? new Map<number, unknown>([[1, 1], [2, on], [3, 0]]) : new Map([[1, slot === null ? 0 : 2]]); // K41: on a surface, as a shape
+function spotValue(s: Spot, rot: Turn = IDENTITY, slot: number | null = null, on: IdValue | null = null, held?: [number, string, number | null]): Map<number, unknown> {
+  const support = held && slot === null ? new Map<number, unknown>([[1, held[0]], [2, idOf(held[1])], ...(held[2] === null ? [] : [[3, held[2]] as [number, unknown]])])
+    : on ? new Map<number, unknown>([[1, 1], [2, on], [3, 0]]) : new Map([[1, slot === null ? 0 : 2]]); // K41: on a surface, as a shape
   const m = new Map<number, unknown>([[1, [s.x, s.y, s.z].map(whole)], [2, rot.map(whole)], [3, support]]);
   if (slot !== null) m.set(4, slot);
   return m;
 }
 
 /** One build operation's value (`replica::edit::wire`): place `{1: 1, 2: name, 3: kind, 4: kind's hash, 5: parent, 6:
- *  spot, 8: fields}`, move `{1: 2, 2: node, 3: spot}`, remove `{1: 4, 2: node}`. */
+ *  spot, 8: fields}`, move `{1: 2, 2: node, 3: spot}`, remove `{1: 4, 2: node}`, rows `{1: 7, 2: node, 3: field, 4: rows}`. */
 export function opValue(o: Op): Map<number, unknown> {
   if (o.op === 'remove') return new Map<number, unknown>([[1, 4], [2, idOf(o.node)]]);
-  if (o.op === 'move') return new Map<number, unknown>([[1, 2], [2, idOf(o.node)], [3, spotValue(o.at, o.rot, o.slot ?? null)]]);
+  if (o.op === 'move') return new Map<number, unknown>([[1, 2], [2, idOf(o.node)], [3, spotValue(o.at, o.rot, o.slot ?? null, null, o.support)]]);
+  if (o.op === 'rows') return new Map<number, unknown>([[1, 7], [2, idOf(o.node)], [3, o.field], [4, o.rows]]);
   const [plain, h] = o.kind.split('@');
   const m = new Map<number, unknown>([[1, 1], [2, o.name], [3, plain]]);
   if (h) m.set(4, bytes(h));
@@ -181,6 +187,9 @@ export class CreatorSession {
   onOpen: () => void = () => {};
   /** #10039: told when an answer did not come in time: its owner drops the socket and opens a new one for the next. */
   onLost: (() => void) | null = null;
+  /** #11471: sends an edit over the socket's frame limit another way (`POST /v2/creator-edit`): null when the gateway took it,
+   *  else its refusal by name. The world's answer comes on this socket, as every other. */
+  bulk: ((b: Uint8Array) => Promise<string | null>) | null = null;
   private next: number;
   private readonly waiting = new Map<number, { asked: Asked; again: boolean; done: (f: Frame) => void }>();
   private readonly asks = new Map<number, (r: PrayerReply) => void>();
@@ -280,7 +289,9 @@ export class CreatorSession {
     const sequence = Math.max(this.next, Math.floor(this.clock()));
     this.next = sequence + 1;
     this.waiting.set(sequence, { asked, again, done });
-    this.sock.send(this.cbor.encode(intentOf(this.creator, sequence, this.latest, asked)));
+    const b = this.cbor.encode(intentOf(this.creator, sequence, this.latest, asked));
+    if (b.length <= FRAME_MOST || !this.bulk) { this.sock.send(b); return; }
+    void this.bulk(b).then((reason) => { if (reason && this.waiting.delete(sequence)) done({ t: 'refused', sequence, version: null, reason }); });
   }
 }
 
@@ -314,8 +325,35 @@ export async function creatorToken(place: MailboxPlace, post: typeof fetch = fet
 // demand), after the page's main has deleted the inline config, so a read here found none and named no gateway.
 const placeNow = (stream: string) => (stream === v2World() ? v2MailboxPlace() : null);
 
+/** The exchange asked beside the world's sign-in check (god-early.ts `exchangeBesideCheck`), until `who` takes it. */
+let early: { subject: string; at: number; asked: ReturnType<typeof creatorToken> } | null = null;
+/** How long that answer waits to be taken; after it `who` asks its own. */
+const EARLY_MS = 30_000;
+export function askEarly(subject: string, token: string, post: typeof fetch = fetch): void {
+  const stream = v2World(), place = stream ? placeNow(stream) : null;
+  if (!place || (early?.subject === subject && Date.now() - early.at < EARLY_MS)) return;
+  early = { subject, at: Date.now(), asked: creatorToken(place, post, async () => token) };
+  early.asked.catch(() => {});   // `who` asks again
+}
+/** The early exchange, once: only while its sign-in is still the one the hint's account is bound to. */
+function takeEarly(): ReturnType<typeof creatorToken> | null {
+  const e = early;
+  early = null;
+  return e && ownsHint(e.subject) && Date.now() - e.at < EARLY_MS ? e.asked : null;
+}
+
 /** The world as the page's stream reader has it (use-v2-souls.ts `__soulsV2`): its own node and its time now. */
 const worldNow = () => (window as unknown as { __soulsV2?: { world?: string | null; newestTo?: number | null } }).__soulsV2 ?? null;
+
+/** #11471: an edit over the socket's frame limit, to `/v2/creator-edit` beside it (gatewayd `bulk.rs`), which reads only such
+ *  ones: null when it was handed to the world, whose answer comes on the socket; else the refusal's name. */
+export async function postEdit(place: Pick<MailboxPlace, 'gateway'>, token: string, b: Uint8Array, post: typeof fetch = fetch): Promise<string | null> {
+  try {
+    const r = await post(new URL('creator-edit', place.gateway.replace(/^ws/, 'http')).href, { method: 'POST', headers: { authorization: `Bearer ${token}` }, body: b as Uint8Array<ArrayBuffer>, cache: 'no-store', credentials: 'omit', referrerPolicy: 'no-referrer' });
+    if (r.ok) return null;
+    return (await r.json().catch(() => ({})) as { refused?: string }).refused ?? CLOSED;
+  } catch { return CLOSED; }
+}
 
 /** Whether the exchange is worth asking: the directory's view token lists a creator grant for this account. A person
  *  with none (a visitor, an owner of Souls only) is not asked for, so a world with no creator (Eden: the gateway's
@@ -352,7 +390,8 @@ export class V2Creator {
       if (hinted) void this.mailbox().ready.catch(() => {});
       if (!hinted && !(await mayCreate(place))) return { creator: false as const, refused: 'not-the-creator' };
       try {
-        const got = await creatorToken(place);
+        // an early one that failed says nothing of this sign-in, whose token may be a newer one: asked again at once
+        const got = await ((hinted ? takeEarly()?.catch(() => creatorToken(place)) : null) ?? creatorToken(place));
         this.exchanged = { at: Date.now(), got };
         this.agentNow = got.agent ? { at: Date.now(), ...got.agent } : null;
         return { creator: true as const, grant: got.grant };
@@ -390,6 +429,7 @@ export class V2Creator {
         sock.onopen = () => {
           const s = new CreatorSession({ send: (b) => sock.send(b as Uint8Array<ArrayBuffer> | string) }, cborg as unknown as Cbor, idOf(grant.replace(/^creator-/, '')), token, Date.now() * 1000, () => Date.now() * 1000);
           s.onOpen = () => ok(s);
+          s.bulk = (b) => postEdit(place, token, b);
           s.onLost = () => { forget(); sock.close(); };
           sock.onmessage = (e) => { if (typeof e.data === 'string') s.text(e.data); else s.frame(new Uint8Array(e.data as ArrayBuffer)); };
           sock.onclose = () => { forget(); s.closed(); fail(new Error(s.outcome || 'the creator socket closed')); };

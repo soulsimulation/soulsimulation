@@ -156,6 +156,8 @@ export class FramePace {
   private readonly at: number[] = [];
   private readonly dt: number[] = [];
   private last: number | null = null;
+  /** The frame times in order: laid out in the same place each frame. */
+  private inOrder = new Float64Array(256);
   /** The p95 frame time over the window at the last frame (seconds; 0 before there are `least` frames). */
   p95 = 0;
   /** Each frame's clock (seconds); returns whether the page keeps time now. */
@@ -166,8 +168,10 @@ export class FramePace {
     let k = 0; while (k < this.at.length && now - this.at[k] > PACE.window) k++;
     if (k) { this.at.splice(0, k); this.dt.splice(0, k); }
     if (this.dt.length < PACE.least) { this.p95 = 0; return true; }
-    const s = [...this.dt].sort((a, b) => a - b);
-    this.p95 = s[Math.min(s.length - 1, Math.floor(.95 * s.length))];
+    const n = this.dt.length; if (this.inOrder.length < n) this.inOrder = new Float64Array(2 * n);
+    const s = this.inOrder; for (let i = 0; i < n; i++) s[i] = this.dt[i];
+    s.subarray(0, n).sort();
+    this.p95 = s[Math.min(n - 1, Math.floor(.95 * n))];
     return this.p95 <= PACE.p95;
   }
 }
