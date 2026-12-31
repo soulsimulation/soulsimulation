@@ -586,3 +586,26 @@ test('#11868: one asleep on the ground, its head on its knees, is well inside th
   }
   assert.ok(seen.has('C') && seen.has('M'), [...seen].join());
 });
+
+test('#11310: a phone turned, or a panel opened, in the middle of a shot of several in a room: the lens stays until the next cut', () => {
+  const { fov: most, upright: several } = INTERIOR.direct, souls: Vec3[] = [[0, 0, 0], [-1.4, 0, 0], [1.4, 0, 0]];
+  // (the wider limit is offered to an upright picture only, as the page does)
+  const film = (lens: Lens, t: number, aspect: number, cut: boolean) => lens.apply({ t, pose: { eye: [0, 1.5, 5], look: [0, 1, 0], fov: 50, cut }, aspect, beat: lens, kind: 'scene', wide: false, souls, cue: false, ask: { scale: 'M', move: 'still' }, most, ...(aspect < 1 ? { several } : {}), tall: 0.2 }).fov;
+  for (const turned of [1.07, 1.27, 16 / 9]) {
+    const lens = new Lens(), set = film(lens, 0, 0.46, true); assert.ok(set > most + 1, `${set}`);
+    for (let i = 1; i < 300; i++) assert.ok(Math.abs(film(lens, i / 30, i < 60 || i > 200 ? 0.46 : turned, false) - set) < 1e-9, `${turned}, ${(i / 30).toFixed(1)} s`);
+    assert.ok(film(lens, 10, turned, true) <= most + 1e-9, `${turned}: the next cut`);
+  }
+});
+
+test('#11310: a scene on a phone, in a room: the lens opens past the indoor limit where several Souls do not fit else; one alone is filmed as before, and nobody who comes or leaves changes the lens before the cut', () => {
+  const { fov: most, upright: several } = INTERIOR.direct, far: Vec3[] = [[0, 0, 0], [-1.4, 0, 0], [1.4, 0, 0]], [one] = far;
+  const shot = (lens: Lens, souls: Vec3[], o: { t?: number; z?: number; beat?: object; several?: number } = {}) => lens.apply({ t: o.t ?? 0, pose: { eye: [0, 1.5, o.z ?? 5], look: [0, 1, 0], fov: 50, cut: !o.t }, aspect: 0.46, beat: o.beat ?? lens, kind: souls.length > 1 ? 'scene' : 'soul', wide: false, souls, cue: false, ask: { scale: 'M', move: 'still' }, most, several: 'several' in o ? o.several : several, tall: 0.2 });
+  const lens = new Lens(), phone = shot(lens, far);
+  assert.ok(phone.fov > most && phone.fov <= several, `${phone.fov}`);
+  for (const p of far) assert.ok(onScreen(phone.eye, phone.look, phone.fov, 0.46, [p[0], 1.55, p[2]], 1));
+  for (let t = 0.1; t < 4; t += 0.1) assert.equal(shot(lens, [one], { t }).fov, phone.fov, `the others left, ${t} s`);
+  for (const z of [1.8, 2.5, 3, 5]) assert.deepEqual(shot(new Lens(), [one], { z }), shot(new Lens(), [one], { z, several: undefined }), `one alone, ${z} m`);
+  const alone = new Lens(), before = shot(alone, [one], { z: 2.5 }).fov;
+  for (let t = 0.1; t < 4; t += 0.1) assert.ok(Math.abs(shot(alone, far, { z: 2.5, t }).fov - before) < 1e-9, `the others came, ${t} s`);
+});
