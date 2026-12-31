@@ -10,8 +10,8 @@ This repository is `soulsimulation/soulsimulation` (renamed from `soulsimulation
 Souls, the engine and web app behind soul.game: persistent worlds, Souls driven by their owners' own agents at the
 edge, and god mode for world creators. The engine is `v2/` (`worldd`, `gatewayd`, `directoryd`); the site is the
 launcher (`tools/world-launcher`). The page and its renderer are `apps/web` (its invariants:
-[apps/web/AGENTS.md](apps/web/AGENTS.md)). The old engine is gone from the tree. **Code wins
-over docs**; fix a doc you find wrong. Start at [docs/README.md](docs/README.md).
+[apps/web/AGENTS.md](apps/web/AGENTS.md)). The old engine runs nowhere; what the page still takes from it stands in
+`apps/web/src/old-worlds` and `packages/engine-contract`. **Code wins over docs**; fix a doc you find wrong. Start at [docs/README.md](docs/README.md).
 
 ## Where the project is
 
@@ -34,10 +34,10 @@ over docs**; fix a doc you find wrong. Start at [docs/README.md](docs/README.md)
 
 - Node ≥ 22.18 runs TypeScript by type stripping: no `enum`, no parameter properties, no other non-erasable syntax.
   pnpm 10: `pnpm install --frozen-lockfile`, then `pnpm assets:pull` (media is not in git).
-- Local world: `v2/tools/dev/run.sh --port <port> --dir .local/dev` (dev sign-in, no model; needs `caddy`).
-  See [docs/development.md](docs/development.md).
-- Before a PR: `pnpm typecheck` (or `tsc -p` for the packages you touched), `node --test` on the affected test files,
-  and the walk and bundle checks below when your change can affect them. What to run when:
+- Local world: `v2/tools/dev/run.sh --port <port> --dir .local/dev` (dev sign-in, no model, no page; needs `caddy`);
+  with its page: `v2/tools/dev/run.sh --copy pond-village --page`. See [docs/development.md](docs/development.md).
+- Before a PR: `pnpm typecheck` (or `tsc -p` for the packages you touched), `node --test` on the affected test files (of `apps/web` with
+  `--import=./tools/test-harness/web-loader.mjs`), and the walk and bundle checks below when your change can affect them. What to run when:
   [docs/testing.md](docs/testing.md).
 
 ## Minds, money and data
