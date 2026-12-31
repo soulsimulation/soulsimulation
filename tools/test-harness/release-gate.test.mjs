@@ -606,7 +606,6 @@ test('scope: steps follow the changed areas; docs/tools never gate; anything unn
   assert.equal(scopeFor(['apps/server/src/a.ts']).resolved, 'full', 'apps/server is gone (#2839): an unnamed path');
   assert.deepEqual(scopeFor(['packages/kernel/src/a.ts']).steps, ['V1-types', 'V3-packages', 'V3-walk']);
   assert.deepEqual(scopeFor(['tools/world-launcher/launcher.mjs']).steps, ['V3-launcher-unit']);
-  assert.deepEqual(scopeFor(['tools/god-skill/a.mjs']).steps, ['V1-types', 'V3-packages', 'V4-web']);
   assert.deepEqual(scopeFor(['tools/client-eval/b.mjs']).steps, ['V3-client-cli']);
   assert.deepEqual(scopeFor(['tools/body-authoring/pip/robot.mjs']), { resolved: 'scoped', steps: ['V3-packages'], diff: { files: 1, byArea: { 'tools/body-authoring/': 1 }, unmapped: [], unmappedCount: 0 } });
   const none = scopeFor(['docs/a.md', 'tools/test-harness/x.mjs', 'tools/ops/y.sh', 'README.md', '']);

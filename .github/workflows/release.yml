@@ -1,9 +1,7 @@
 # One production release of the current main head, or of a pinned sha on main (input sha), by manual dispatch (#1402):
 #   preflight  required secrets/vars exist (fails fast, naming what is missing), the head is main, inputs are sane; with
 #              sha, that commit (an ancestor of origin/main, newer than the last release tag; release-pin.mjs check) is
-#              the release head of every job, main keeps moving and RELEASE_FREEZE is not consulted. The Soul client
-#              must be stamped at that head (release-client.mjs check): eden-sync.yml stamps it on main after each client
-#              change, so a release never makes a commit of its own that needs CI again (0.133 R13; #1969)
+#              the release head of every job, main keeps moving and RELEASE_FREEZE is not consulted
 #   v2         (v2=true, the default) Engine v2's release at the same sha: release-v2.yml, called twice. v2 builds and
 #              stages by hash; v2-move, once v2 has staged and before ship and eyes start (#5829: the page is walked
 #              against the origin, gateway and worlds it was built for), runs Eden's reseed when asked (reseed=fresh or
@@ -194,7 +192,6 @@ jobs:
           fi
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { fetch-depth: 0 }
-      # the client check runs inline.mjs --check, which needs Node 22's stripTypeScriptTypes
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with: { node-version: 22 }
       - id: refs
@@ -269,15 +266,8 @@ jobs:
           node tools/changelog/compile.mjs --check
           if [ "$RECEIPTS_ONLY" = true ]; then
             { echo "sha=$(git rev-parse HEAD)"; echo "label=$LABEL"; echo "date=$DATE"; } >> "$GITHUB_OUTPUT"
-            echo "Receipts only for v$VERSION at $(git rev-parse --short HEAD): nothing ships, no client stamp" >> "$GITHUB_STEP_SUMMARY"; exit 0
+            echo "Receipts only for v$VERSION at $(git rev-parse --short HEAD): nothing ships" >> "$GITHUB_STEP_SUMMARY"; exit 0
           fi
-          # #1969, 0.133 R13: the client is stamped on main by eden-sync.yml, before a release head is picked; the release
-          # only checks it, and makes no commit of its own that would need CI again.
-          stamp="$RUNNER_TEMP/stamp.txt"
-          node tools/world-launcher/deploy/ship/release-client.mjs check --version "$VERSION" > "$stamp" 2>&1 \
-            || { cat "$stamp"; echo "::error::$(grep -v '^client stamp' "$stamp" | tail -1)"; exit 1; }
-          cat "$stamp"
-          echo "Soul $(tail -1 "$stamp")" >> "$GITHUB_STEP_SUMMARY"
           # 0.133 R13: Engine v2's checks at the release head here, before either release stages or moves anything, so
           # a refusal stops both (main's copy of release.sh and its list, whatever the pin's tree holds). The tag was
           # checked above. release-v2 checks the same again when called.

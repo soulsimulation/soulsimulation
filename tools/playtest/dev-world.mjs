@@ -4,7 +4,7 @@
 // (tools/playtest/arena/new-engine/world.mjs). It uses four ports from <port> (page, directory, gateway, origin), and
 // serves its one world at /w/dev/ whatever the slug; the slug names its folder.
 //
-//   node tools/god-skill/dev-world.mjs <slug> <port> [--data <dir>] [--genesis <template>] [--fresh]
+//   node tools/playtest/dev-world.mjs <slug> <port> [--data <dir>] [--genesis <template>] [--fresh]
 //
 // `--genesis` is a committed template (worlds/templates/*.json); none seeds run.sh's own test world. Returns when run.sh
 // is ready; prints the page's URL. Nothing here starts the old server (apps/server).
@@ -12,7 +12,7 @@ import { isMain } from '../lib/is-main.mjs';
 import { rmSync } from 'node:fs';
 import { resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { startWorld as startV2 } from '../playtest/arena/new-engine/world.mjs';
+import { startWorld as startV2 } from './arena/new-engine/world.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 /** → {child, base (the world's page, no trailing slash), page, dataDir, pid, ...}: run.sh's process group is `child`. */

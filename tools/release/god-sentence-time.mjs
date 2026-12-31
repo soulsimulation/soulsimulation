@@ -11,7 +11,7 @@
 //      sees standing. And edit to shown: drawn and the camera at rest on it (a fresh build flies the
 //      camera there, fresh-build.ts; #8254: God Mode stays open over it, with the command's ticket at Done).
 //
-//   node tools/god-skill/e2e/god-sentence-time.mjs <world page url> --home <creator's souls home> [--dev-name ada]
+//   node tools/release/god-sentence-time.mjs <world page url> --home <creator's souls home> [--dev-name ada]
 //        [--storage <playwright storage state>] [--pair --directory <url> --gateway <ws url> [--approver Ada]]
 //        [--sentence "a cafe corner by the fountain"] [--repeats 3] [--most-ms 5000] [--out <file.json>]
 //
@@ -28,11 +28,11 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { isMain } from '../../lib/is-main.mjs';
-import { browsersPath, launchArgs } from '../../playtest/lib/platform.mjs';
-import { REPLICA_PKG, lastJson, seatClient } from '../../playtest/arena/new-engine/seat.mjs';
+import { isMain } from '../lib/is-main.mjs';
+import { browsersPath, launchArgs } from '../playtest/lib/platform.mjs';
+import { REPLICA_PKG, lastJson, seatClient } from '../playtest/arena/new-engine/seat.mjs';
 
-const root = resolve(dirname(fileURLToPath(import.meta.url)), '../../..');
+const root = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 export const SENTENCE = 'a cafe corner by the fountain';
 /** The stand-in agent's commands for the sentence (the god battery's `cafe`, soulsimulation/soul
  *  tools/creator-eval/scripted.json): each `run` is one creator command; `keep` names values from its JSON answer

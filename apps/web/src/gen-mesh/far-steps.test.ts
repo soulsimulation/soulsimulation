@@ -7,7 +7,7 @@ import { CORE_KIT, WorldModel, applyBatch, type DefInput } from '@souls/world-co
 import { meshFor, type MeshCtx } from './registry.ts';
 import { MaterialLib } from './materials.ts';
 import './scenery.mesh.ts';
-import { MARS_FAR_LAND } from '../../../../tools/god-skill/e2e/marsland-far-data.mjs';
+import { MARS_FAR_LAND } from '../fixtures/marsland-far-data.mjs';
 
 test('far-land/1 is built in steps, the ring round the world a spoke at a time, each way and each stretch of shrubs by itself', () => {
   const w = new WorldModel({ constants: { extent: 1200, ground: 'land' }, seed: 'far', state: { ground: { palette: 'desert' } } as never }); for (const d of CORE_KIT as DefInput[]) w.defineDef(d, 'core', 0);

@@ -78,8 +78,7 @@ export class ChildPool {
    *           command?: (w: object, port: number) => { cmd: string, args: string[], env?: object },
    *           healthPath?: (slug: string) => string, onChange?: (slug: string) => void, pidFile?: string, idleMs?: number,
    *           maxRunning?: number, minFreeMb?: number, busy?: (slug: string) => boolean,
-   *           decorate?: (c: { cmd: string, args: string[], env?: object }, world: object) => { cmd: string, args: string[], env?: object },
-   *           soulControllerCliFile?: string | null, soulSkillFile?: string | null, soulInstructionsFile?: string | null }} o
+   *           decorate?: (c: { cmd: string, args: string[], env?: object }, world: object) => { cmd: string, args: string[], env?: object } }} o
    * command: the world's program (tests: a stand-in world, fake-world.mjs). Absent: every world is refused (code
    * 'old-engine', #6380, #6563) and no process starts. A fork of an old world (a registry entry marked `fork`) is always
    * refused the same way (#6403: forks are removed).

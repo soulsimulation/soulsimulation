@@ -169,14 +169,11 @@ test('A4: ci-ok names what nothing checked, and fails when no job ran; a docs-on
   assert.deepEqual(unscopedFiles(['tools/world-launcher/launcher.mjs', 'tools/world-launcher/clerk-session.mjs', 'tools/release/post-check.mjs'], 'pull_request'), []);
   // a heavy leg left to the daily run checks nothing on the pull request; the repo job's tests check their sources
   assert.deepEqual(unscopedFiles(['tools/body-authoring/a.mjs', 'tools/proof/tier.mjs', 'tools/proof/tier.test.mjs'], 'pull_request'), ['tools/body-authoring/a.mjs']);
-  // tools/god-skill, which the page, its tests and the packages import, is checked by their jobs (#2839)
-  assert.deepEqual(unscopedFiles(['tools/god-skill/a.mjs'], 'pull_request'), []);
   // and the sources they import from their own folder (#6679), not a sibling they do not import
   assert.deepEqual(unscopedFiles(['tools/first-day/report.mjs', 'tools/first-day/script.mjs', 'tools/first-day/no-such.mjs'], 'pull_request'), ['tools/first-day/no-such.mjs']);
   // a running world's extension (#10541): its test runs in the repo job and checks its three sources, not a file it does not import
   assert.deepEqual(unscopedFiles(['extend', 'extension', 'extension.test', 'record', 'no-such'].map(f => `tools/worlds/extend/${f}.mjs`), 'pull_request'), ['tools/worlds/extend/no-such.mjs']);
   assert.deepEqual(repoTestImports('tools/x/x.test.mjs', () => "import { a } from './a.mjs';\nimport { b } from '../y/b.mjs';\n"), ['tools/x/a.mjs']);
-  assert.deepEqual(unscopedFiles(['tools/god-skill/a.mjs'], 'schedule'), []);
   assert.deepEqual(unscopedFiles(null, 'pull_request'), [], 'no diff: a full run');
   const repo = workflow.slice(workflow.indexOf('\n  repo:'), workflow.indexOf('\n  codex-files:'));
   for (const t of REPO_TESTS) assert.ok(repo.includes(`          ${t}\n`), `${t} is in the repo job's list`);
@@ -630,17 +627,6 @@ test('the daily run and manual runs check everything; pull request, merge group 
   const workflow = readFileSync(fileURLToPath(new URL('../workflows/ci.yml', import.meta.url)), 'utf8');
   assert.match(workflow, /ci-scope\.mjs --base "\$BASE" --head "\$HEAD_SHA" --event "\$EVENT"/);
   assert.match(workflow, /push:\n\s+branches: \[main\]/);
-});
-
-// #6562: tools/god-skill keeps only what kept code imports (the furnish recipes and libraries); its tests went with the
-// old god CLI, so no job runs them and none is left.
-test('no job runs god-skill tests, and tools/god-skill holds none', async () => {
-  assert.deepEqual(JOBS.filter(j => j.godSkill).map(j => j.name), []);
-  const workflow = readFileSync(fileURLToPath(new URL('../workflows/ci.yml', import.meta.url)), 'utf8');
-  assert.ok(!workflow.includes('GOD_SKILL'));
-  const { readdirSync } = await import('node:fs');
-  const root = fileURLToPath(new URL('../../tools/god-skill/', import.meta.url));
-  assert.deepEqual(readdirSync(root, { recursive: true }).filter(f => /\.test\.mjs$/.test(f) && !f.includes('node_modules')), []);
 });
 
 // The CI window (#913, docs/testing.md#ci-window).

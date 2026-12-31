@@ -16,7 +16,7 @@ import { FAR_SKY, FAR_SKY_GLSL, levelBeyond, LONG_AIR, pathBeyond, putBeyond, ro
 import { openSea, withinBox } from './scenery.mesh.ts';
 import { seaMurk, waterMaterial } from './water.ts';
 import { patchWaterSurface } from '../WorldWaterDetail.ts';
-import { MARS_FAR_LAND, MARS_PANORAMA } from '../../../../tools/god-skill/e2e/marsland-far-data.mjs';
+import { MARS_FAR_LAND, MARS_PANORAMA } from '../fixtures/marsland-far-data.mjs';
 
 function world(extent = 1200, farLand: unknown = MARS_FAR_LAND, panorama: unknown = MARS_PANORAMA) {
   const w = new WorldModel({ constants: { extent, ground: 'land' }, seed: 'far', state: { ground: { palette: 'desert' } } as never });

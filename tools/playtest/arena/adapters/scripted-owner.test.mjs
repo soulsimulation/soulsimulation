@@ -8,7 +8,6 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { validateScript, classify, matchRule, stepOutcome, turn, renderChat, ownerWokeOpen, waitWindowSec, bindPrev, keptOutput, OUTPUT_KEEP, firstCandidate } from './scripted-owner.mjs';
 import { seatActs } from '../../review/run.mjs';
-import { brief } from '../../../world-launcher/soul/eden.mjs';
 import { ADAPTERS } from '../seat.mjs';
 import { providerPolicy } from '../../lib/provider-policy.mjs';
 import { wakeText, onboardingText } from '../seat.mjs';
@@ -50,22 +49,16 @@ test('classify reads onboarding, nudges, wakes and typed chat from the harness t
   assert.equal(stepOutcome({ code: 0, stdout: JSON.stringify(sat) }, { waited: true }).ongoing, true, 'a seated sit is under way, not failed');
   assert.equal(stepOutcome({ code: 0, stdout: JSON.stringify({ ...sat, events: [] }) }, { waited: true }).why, 'still started after waiting');
   assert.equal(stepOutcome({ code: 0, stdout: JSON.stringify({ ...sat, events: [] }) }).ok, true, 'without --wait a started receipt is fine');
-  // eden.mjs brief() drops the receipt when its output passes 600 chars or the receipt fetch failed: never a done.
-  // Shapes produced by the real brief(), not hand-written, so a change to the CLI's output keeps this honest.
+  // A client's short answer may leave the receipt out (too long, or its fetch failed): never a done. The shapes are what
+  // the client of the old engine printed.
   const walking = { id: 'r2', capability: 'walk', phase: 'started', now: 'walking to the hall, 12 m left.' };
   const owner = [1, 2, 3].map((i) => ({ id: `m${i}`, text: `owner message ${i} `.repeat(12) }));
-  // eden 2.8.1 (#832) keeps the receipt beside long owner messages; before it, brief dropped it. Either way no done.
-  const kept = brief({ accepted: true, waited: '9s', receipt: walking, ownerMessages: owner });
-  const cut = { ...kept }; delete cut.receipt;
-  assert.equal(cut.done, false);
+  const cut = { accepted: true, waited: '9s', now: walking.now, done: false, ownerMessages: owner };
   assert.deepEqual(stepOutcome({ code: 0, stdout: JSON.stringify(cut) }, { waited: true }), { ok: false, why: 'receipt unknown after waiting: completion not confirmed' });
-  const fetchErr = brief({ accepted: true, waited: '60s', receipt: { error: 'HTTP 503' } });
-  assert.deepEqual(fetchErr, { accepted: true, waited: '60s' });
+  const fetchErr = { accepted: true, waited: '60s' };
   assert.equal(stepOutcome({ code: 0, stdout: JSON.stringify(fetchErr) }, { waited: true }).ok, false, 'a receipt-fetch error is not a completion');
   assert.equal(stepOutcome({ code: 0, stdout: JSON.stringify({ accepted: true, waited: '60s', receipt: { error: 'HTTP 503' } }) }, { waited: true }).ok, false, '--json form of the same error');
-  const finishedLong = brief({ accepted: true, waited: '20s', receipt: { ...walking, phase: 'completed', done: 'walked to the hall.' }, ownerMessages: owner });
-  delete finishedLong.receipt; // #836 keeps it here; the pre-#832 output (and a failed fetch) did not
-  assert.equal(finishedLong.done, 'walked to the hall.');
+  const finishedLong = { accepted: true, waited: '20s', done: 'walked to the hall.', ownerMessages: owner };
   assert.equal(stepOutcome({ code: 0, stdout: JSON.stringify(finishedLong) }, { waited: true }).ok, false, 'even a finished sentence without its receipt is unconfirmed');
   assert.equal(stepOutcome({ code: 0, stdout: JSON.stringify({ accepted: true, waited: '20s', receipt: { ...walking, phase: 'completed' }, ownerMessages: owner }) }, { waited: true }).ok, true, 'output that keeps its receipt (short brief, or --json in a script) counts');
   assert.equal(stepOutcome({ code: 0, stdout: JSON.stringify({ ...cut, events: [{ kind: 'activity.observed', action: { status: 'executing' } }] }) }, { waited: true }).ok, false, 'activity not tied to this receipt does not count');

@@ -6,9 +6,11 @@ import assert from 'node:assert/strict';
 import { copyFileSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { openLauncher } from './launcher.mjs';
 import { withWorldMeta } from './page-meta.mjs';
 import { testPort } from '../lib/test-port.ts';
+import { REPO_ROOT } from '../lib/paths.mjs';
 
 const indexHtml = new URL('../../apps/web/index.html', import.meta.url).pathname;
 /** What a text-only fetcher keeps: no script, no style, no tags. */
@@ -33,8 +35,9 @@ test('a text-only agent given a world\'s address finds its instructions and thei
   const dir = mkdtempSync(join(tmpdir(), 'launcher-agent-pointer-'));
   const webDir = join(dir, 'web'), templatesDir = join(dir, 'templates'); mkdirSync(webDir); mkdirSync(templatesDir);
   copyFileSync(indexHtml, join(webDir, 'index.html'));
-  copyFileSync(new URL('./soul/instructions.md', import.meta.url), join(dir, 'instructions.md'));
-  writeFileSync(join(dir, 'soul-client.json'), JSON.stringify({ name: 'eden.mjs', files: [{ name: 'instructions.md' }] }));   // the served set lists it
+  const clientDir = join(dir, 'client');   // the served set of the client the worlds serve (v2/client/release.json)
+  const { served } = await import(pathToFileURL(join(REPO_ROOT, 'v2/client/pin.mjs')).href);
+  await served({ out: clientDir });
   const P = await testPort(5), base = `http://127.0.0.1:${P + 4}`, fake = new URL('./fake-world.mjs', import.meta.url).pathname;
   const binding = join(dir, 'binding.json'), routesFile = join(dir, 'routes.json');
   const L = await openLauncher({ port: P + 4, range: [P, P + 3], dataDir: join(dir, 'data'), webDir, templatesDir, eager: 0, log: () => {}, cutoverBindingFile: binding,
@@ -43,7 +46,7 @@ test('a text-only agent given a world\'s address finds its instructions and thei
   const r = await fetch(`${base}/__sim/worlds`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ name: 'Eden' }) });
   assert.equal(r.status, 201); const eden = (await r.json()).slug;
   writeFileSync(routesFile, JSON.stringify({ schema: 'souls/world-routes/1', worlds: { eden: { canonical: true, stream: '/s/eden/' } } }));
-  writeFileSync(binding, JSON.stringify({ oldWorldId: `${eden}-1`, canonicalSlug: 'eden', routesFile, clientDir: dir }));
+  writeFileSync(binding, JSON.stringify({ oldWorldId: `${eden}-1`, canonicalSlug: 'eden', routesFile, clientDir }));
   await new Promise((ok) => setTimeout(ok, 1100));   // the launcher looks at the binding file once a second
 
   // the agent: only the address, a plain GET, no script run
@@ -55,5 +58,5 @@ test('a text-only agent given a world\'s address finds its instructions and thei
   assert.equal(line[1], want);
   const guide = await fetch(line[1]);
   assert.equal(guide.status, 200);
-  assert.match(await guide.text(), /\*\*Create and get approved\.\*\*[\s\S]*tell them to approve it there/, 'the instructions reach the pairing step');
+  assert.match(await guide.text(), /press\s+Approve[\s\S]*soul\.mjs pair /, 'the instructions reach the pairing step');
 });

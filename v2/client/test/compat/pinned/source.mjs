@@ -6,7 +6,7 @@
 // no replica library: a person's client fetches it from the world by build hash, so a test passes this checkout's
 // (`target/wasm-load/pkg`, or SOULS_REPLICA_PKG) as `--pkg`.
 //
-//   const client = await pinnedClient();     // {version, root, src, cli, daemon, module}
+//   const client = await pinnedClient();     // {version, root, src, cli, daemon, skill, module}
 //   const { request } = await client.module('daemon/client.mjs');
 //
 // Fetching needs gh's sign-in or GH_TOKEN (pin.mjs); SOUL_RELEASE_FROM names a local release file instead.
@@ -39,6 +39,8 @@ export async function pinnedClient({ pin = readPin(), release = pin, cache = CAC
   return {
     version: release.version, root, src,
     cli: join(src, 'cli', 'souls.mjs'), daemon: join(src, 'daemon', 'daemon.mjs'),
+    /** The skill the worlds serve with it. */
+    skill: join(at, 'set', 'skill.md'),
     /** One of the client's modules, by its path under `src/`. */
     module: (path) => import(pathToFileURL(join(src, path)).href),
   };

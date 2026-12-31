@@ -10,8 +10,8 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { loadavg } from 'node:os';
 import { resolve } from 'node:path';
-import { findPlaywright } from '../god-skill/lib/look.mjs';
-const { chromeLease } = await import(process.env.CHROME_LEASE_MODULE ?? '../god-skill/lib/chrome-lease.mjs');
+import { findPlaywright } from '../lib/browser/playwright.mjs';
+const { chromeLease } = await import(process.env.CHROME_LEASE_MODULE ?? '../lib/browser/chrome-lease.mjs');
 import { textureStorage } from './texture-storage.mjs';
 
 const args = process.argv.slice(2);

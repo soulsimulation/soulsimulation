@@ -3,7 +3,7 @@
 // God panel, Join as a Soul line. Chrome lease, real GPU. node walk-new.mjs <origin> <outDir>
 import {mkdirSync,writeFileSync} from 'node:fs';import {resolve} from 'node:path';import {createRequire} from 'node:module';
 import {startV7ClerkFixture} from './v7-clerk-fixture.mjs';
-const {chromeLease}=await import(process.env.CHROME_LEASE_MODULE??'../god-skill/lib/chrome-lease.mjs');
+const {chromeLease}=await import(process.env.CHROME_LEASE_MODULE??'../lib/browser/chrome-lease.mjs');
 const [origin,outArg]=process.argv.slice(2);const out=resolve(outArg);mkdirSync(out,{recursive:true});
 const arg=name=>{const i=process.argv.indexOf(name);return i<0?undefined:process.argv[i+1];};
 // The release walk exercises account-backed New Soul, so use production-shaped verified auth.

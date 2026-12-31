@@ -24,7 +24,7 @@ import './gen-mesh/scenery.mesh.ts';
 import type { SetWeather } from './WorldAtmosphere.ts';
 import { MARS_2026_NORTH_OFFSET } from './mars-fork.ts';
 
-// Gene's Mimos plan in V3 (tools/god-skill/scripts/mars-two/v3.mjs) and the backdrop's place in the fork (mars-2026-map.ts)
+// Gene's Mimos plan in V3 and the backdrop's place in the fork (mars-2026-map.ts)
 const O = [2.05645, -8.92635], NORTH = [0.4264952019559668, -0.9044898245467106], EAST = [0.9044898245467106, 0.4264952019559668];
 const AT = [40, -30];
 // mars-two world (x, z) → build (frame.mjs, BEARING 90): build = (z + 78, −x) → (N, E) = (x, z + 30) → V3 → fork

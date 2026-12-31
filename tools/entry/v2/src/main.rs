@@ -1,5 +1,5 @@
-//! The run gate's world on Engine v2 (#3314): `tools/entry/run.mjs --transport tools/entry/v2.mjs` drives this program
-//! the way the `today` transport drives a local world, one JSON request a line on stdin and one answer a line on stdout.
+//! The run gate's world on Engine v2 (#3314): `tools/entry/run.mjs` drives this program through `tools/entry/v2.mjs`,
+//! one JSON request a line on stdin and one answer a line on stdout.
 //!
 //! One body on open ground and the things the gate places, each beside the body, kept in a real T2 tree (0.135 E3):
 //! every thing is a node of its kind (K3's, as content defines it) with its fields, the body is a node whose hands

@@ -6,7 +6,7 @@
 // Writes one sheet per kind, <out>/<namespace>-<name>/sheet.png: the kind drawn once in its default state, then once per
 // other value of each state field, one field varied at a time, the rest left at their defaults, with the kind's points
 // (and slots) marked over it. A kind with no state fields is one frame. It runs headless (the library gallery's studio page
-// in headless Chrome, tools/god-skill/scripts/gallery.mjs) and prints one JSON line per kind: its sheet, frames and errors.
+// in headless Chrome, tools/entry/gallery.mjs) and prints one JSON line per kind: its sheet, frames and errors.
 // A kind the gallery captured no picture of fails, with the cause: a tag the gallery skips, or a gallery run that stopped
 // before it captured anything. With --plan it prints the frames it would draw and renders nothing. Sheets are attached to
 // a pull request, never committed.
@@ -34,7 +34,7 @@ const root = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 const MARK_ROLES = ['stand', 'grip', 'contact', 'outlet', 'slot'];
 const LEGEND = 'points: stand blue, grip orange, contact red, outlet green, slot purple';
 const MAX_COLS = 6;
-// The tags the library gallery leaves out of a sheet (tools/god-skill/scripts/gallery.mjs, its `defs` filter): a kind
+// The tags the library gallery leaves out of a sheet (tools/entry/gallery.mjs, its `defs` filter): a kind
 // shaped with one of them is never drawn.
 const GALLERY_SKIPS = ['body', 'marker', 'landform'];
 
@@ -157,7 +157,7 @@ export function loadEntries(target, rootDir) {
   return rows;
 }
 
-export function look(target, {root: rootDir = 'content/kinds', out, kind, plan = false, gallery = join(root, 'tools/god-skill/scripts/gallery.mjs')} = {}) {
+export function look(target, {root: rootDir = 'content/kinds', out, kind, plan = false, gallery = join(root, 'tools/entry/gallery.mjs')} = {}) {
   const outDir = resolve(out ?? join(root, '.local/look', new Date().toISOString().replace(/[:.]/g, '-')));
   const results = [];
   for (const {file, entry, errors} of loadEntries(target, rootDir)) {
@@ -422,7 +422,7 @@ export function lookBody(target, {root: rootDir = 'content/kinds', out, kind, fo
     writeFileSync(states, JSON.stringify(built.states));
     const title = `${entry.kind} · ${formName} (${sc.step.move}${sc.held ? ', held' : ''}) — 5 moments × 2 views — at contact: hand→target ${result.contact_distance_mm} mm` +
       `${result.arm_short_mm ? `, arm short by ${result.arm_short_mm} mm` : ''}${shift ? ` — point ${shift.point} moved by [${shift.by_mm}] mm` : ''} — red: the form's point, orange: the effector`;
-    const r = spawnSync(process.execPath, [join(root, 'tools/god-skill/scripts/gallery.mjs'), '--local', '--defs', defs, '--states', states, '--cols', '5', '--cw', '560', '--ch', '470',
+    const r = spawnSync(process.execPath, [join(root, 'tools/entry/gallery.mjs'), '--local', '--defs', defs, '--states', states, '--cols', '5', '--cw', '560', '--ch', '470',
       '--title', title, '--out', gdir], {cwd: root, encoding: 'utf8'});
     const gj = (() => { try { return JSON.parse(readFileSync(join(gdir, 'gallery.json'), 'utf8')); } catch { return null; } })();
     result.sheet = join(dir, 'sheet.png');

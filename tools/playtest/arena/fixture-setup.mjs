@@ -21,7 +21,7 @@ async function offered(cli, intent, left) {
 }
 export async function runFixtureSetup({ seat, setup, runDir, requestKey, now = Date.now }) {
   const started = now(), end = started + (setup.maxWallSec ?? 120) * 1000;
-  const cli = (seat.fixtureCliJson ?? seat.cliJson).bind(seat);
+  const cli = seat.cliJson.bind(seat);
   const rows = []; let error = null, me = null;
   try {
     // Let the previous model turn finish before moving its body, including a turn that outlived its request.

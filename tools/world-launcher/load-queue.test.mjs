@@ -8,7 +8,6 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { crawlerAgent, openLauncher } from './launcher.mjs';
 import { ChildPool, UNLOADED } from './children.mjs';
-import { BUSY_CODES } from './soul/eden.mjs';
 import { testPort } from '../lib/test-port.ts';
 
 const N = 50;
@@ -92,7 +91,7 @@ test('A6/A4/A3: a crawler fetching 50 world pages loads none; a visitor gets the
   } finally { await L.close(); }
 });
 
-test('A2: an act to a world fourth in the queue is held and served; past the hold it gets world.waking, which the client retries', { timeout: 60_000 }, async () => {
+test('A2: an act to a world fourth in the queue is held and served; past the hold it gets world.waking and Retry-After', { timeout: 60_000 }, async () => {
   // Each load is a node start plus the 500 ms boot: about 1–1.4 s each on a loaded machine, so four in a row passed a 6 s
   // hold. The hold is not what this half tests (the second half does, with a short one), so it is far above four loads.
   const { L, base } = await launcher(4, { bootMs: 500, loadParallel: 1, loadHoldMs: 30_000 });
@@ -108,7 +107,6 @@ test('A2: an act to a world fourth in the queue is held and served; past the hol
   try {
     const r = await act(b2, 'w01');
     assert.equal(r.status, 503); assert.equal(r.body.code, 'world.waking'); assert.equal(r.retry, '5');
-    assert.ok(BUSY_CODES.has('world.waking'), 'the Soul client waits out Retry-After and asks again');
     await until(() => L2.pool.status('w01').status === 'running', 5000, 'the load goes on');
     assert.equal((await act(b2, 'w01')).status, 200);
   } finally { await L2.close(); }

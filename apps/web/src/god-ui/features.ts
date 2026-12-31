@@ -1,5 +1,4 @@
-// G5 (Gene 2026-10-20): god features switched off for simplicity; the code stays. The page's copy of the switch the
-// server and the god CLI read (tools/god-skill/lib/features.mjs): keep the two in step.
+// G5 (Gene 2026-10-20): god features switched off for simplicity; the code stays.
 //   flags          reference flags: their poles in the world, Alt+click to drop one, the Flags list
 //   previews       a preview's ghost in the world (?preview=<id>) and the Previews list
 //   constitution   the Constitution in the God modal (owner and visitor)

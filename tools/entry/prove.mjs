@@ -6,7 +6,7 @@
 //
 // Runs, in order: the check gate (check.mjs), the entry's expected outcomes through the rules (its rule cases and
 // effect cases, @souls/form-rules), and the thing look gate (look.mjs, one sheet per kind). Prints one JSON verdict:
-// which gates ran, which passed, which failed and why, and which wait for a runner (run, body-look, find). Exits 0
+// which gates ran, which passed, which failed and why, and which wait for a runner (run, body-look). Exits 0
 // when no gate failed, 1 when one did (`failed` names it), 2 on a bad argument.
 //
 // Cases: a rule case belongs to a kind when the act's thing is of that kind; an effect case belongs to a family when
@@ -42,7 +42,7 @@ const {apply, effects} = await load('../../packages/form-rules/src/effects.ts');
 
 const ROOT = fileURLToPath(new URL('../../', import.meta.url));
 /** The gates that need a runner (Engine v2). The verdict names them as waiting. */
-export const RUNNER_GATES = Object.freeze(['run', 'body-look', 'find']);
+export const RUNNER_GATES = Object.freeze(['run', 'body-look']);
 
 /** The files a target names: a file or folder on disk, else a family under content/kinds. */
 export function filesOf(target) {
