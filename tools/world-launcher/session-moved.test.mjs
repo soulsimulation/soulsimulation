@@ -1,4 +1,4 @@
-// node --test tools/world-launcher/session-moved.test.mjs (launcher, a fake world and a fake directory)
+// node --test tools/world-launcher/session-moved.test.mjs (launcher and a fake directory)
 // The page's sign-in check on a moved world: GET /w/<slug>/v1/account/session answers {accountId, issuer, subject} from
 // the directory's POST /v1/account/session (which verifies the token), never 404, so a signed-in person is signed in.
 import { test } from 'node:test';
@@ -7,6 +7,7 @@ import { createServer } from 'node:http';
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { addWorld } from './ask-launcher.mjs';
 import { openLauncher } from './launcher.mjs';
 import { testPort } from '../lib/test-port.ts';
 
@@ -23,14 +24,13 @@ test('a moved world\'s sign-in check is the directory\'s, never 404', async (t) 
     send(200, { account: 'acct_1', principal: 'person' });
   });
   await new Promise((ok) => directory.listen(0, '127.0.0.1', ok));
-  const P = await testPort(5), base = `http://127.0.0.1:${P + 4}`, fake = new URL('./fake-world.mjs', import.meta.url).pathname;
+  const P = await testPort(), base = `http://127.0.0.1:${P}`;
   const binding = join(dir, 'binding.json'), routesFile = join(dir, 'routes.json');
-  const L = await openLauncher({ port: P + 4, range: [P, P + 3], dataDir: join(dir, 'data'), webDir, templatesDir, eager: 0, log: () => {}, cutoverBindingFile: binding,
-    v2DirectoryUrl: `http://127.0.0.1:${directory.address().port}`, command: (w, port) => ({ cmd: process.execPath, args: [fake], env: { ...process.env, WORLD_KEY: w.slug, PORT: String(port) } }) });
+  const L = await openLauncher({ port: P, dataDir: join(dir, 'data'), webDir, templatesDir, eager: 0, log: () => {}, cutoverBindingFile: binding,
+    v2DirectoryUrl: `http://127.0.0.1:${directory.address().port}` });
   t.after(async () => { await L.close(); directory.close(); rmSync(dir, { recursive: true, force: true }); });
 
-  const r = await fetch(`${base}/__sim/worlds`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ name: 'Eden' }) });
-  assert.equal(r.status, 201); const eden = (await r.json()).slug;
+  const eden = addWorld(L, 'Eden');
   writeFileSync(routesFile, JSON.stringify({ schema: 'souls/world-routes/1', worlds: { eden: { canonical: true, stream: '/s/eden/' } } }));
   writeFileSync(binding, JSON.stringify({ oldWorldId: `${eden}-1`, canonicalSlug: 'eden', routesFile, clientDir: dir }));
   await new Promise((ok) => setTimeout(ok, 1100));   // the launcher looks at the binding file once a second

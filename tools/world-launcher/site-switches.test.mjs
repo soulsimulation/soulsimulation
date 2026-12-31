@@ -2,20 +2,19 @@
 // #2540 A1/A2: the operator's site switches (op.mjs set-site). Uploads off refuses POST to the four upload routes with
 // 503 site.uploads-paused and nothing else; creation off refuses POST /__sim/worlds with 503 site.creation-paused and
 // nothing else; acts, viewing and asset reads pass; each change is an audit row and survives a launcher restart.
-// Fake world processes (fake-world.mjs), a temp data dir, free ports.
-import { test, after } from 'node:test';
+// A temp data dir, a stand-in directory, no ports.
+import { test, after, mock } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { addWorld, asker, makingWorlds } from './ask-launcher.mjs';
 import { openLauncher } from './launcher.mjs';
-import { testPort } from '../lib/test-port.ts';
 
-const P = await testPort(3), base = `http://127.0.0.1:${P}`, dir = mkdtempSync(join(tmpdir(), 'site-switches-'));
-const fake = new URL('./fake-world.mjs', import.meta.url).pathname;
-const command = (w, port) => ({ cmd: process.execPath, args: [fake], env: { ...process.env, WORLD_KEY: w.slug, PORT: String(port), FAKE_ACT: '1' } });
-const open = () => openLauncher({ port: P, range: [P + 1, P + 2], dataDir: join(dir, 'data'), command, eager: 0, log: () => {} });
+const dir = mkdtempSync(join(tmpdir(), 'site-switches-')), making = makingWorlds(mock, dir);
+const open = () => openLauncher({ listen: false, dataDir: join(dir, 'data'), eager: 0, log: () => {}, ...making });
 let L = await open();
+const base = L.url, fetch = (...a) => asker(L)(...a), maker = { authorization: 'Bearer dev:ada' };
 after(async () => { await L?.close(); rmSync(dir, { recursive: true, force: true }); });
 const post = (p, body, headers = {}) => fetch(`${base}${p}`, { method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body: typeof body === 'string' || body instanceof Uint8Array ? body : JSON.stringify(body ?? {}) });
 const setSite = async (b) => { const r = await post('/__sim/op/set-site', b); assert.equal(r.status, 200); return (await r.json()).site; };
@@ -28,25 +27,23 @@ const notPaused = async (r) => { const t = await r.text(); assert.doesNotMatch(t
 
 test('uploads off refuses the four upload routes and nothing else; creation off refuses creation and nothing else', async () => {
   assert.deepEqual(await site(), { uploads: true, creation: true }, 'both on by default');
-  const made = await post('/__sim/worlds', { name: 'Switch world' }); assert.equal(made.status, 201, await made.clone().text());
-  const { slug } = await made.json(), w = `/w/${slug}`;
+  const slug = addWorld(L, 'Switch world'), w = `/w/${slug}`;   // an old engine's world: its reads and acts pass the switch, and no program answers them
   const sha = 'a'.repeat(64), bytes = new Uint8Array([1, 2, 3]);
   const uploads = () => [post(`${w}/v1/god/assets`, bytes, { authorization: 'Bearer god_x' }), post(`${w}/v1/art/media`, bytes, { authorization: 'Bearer god_x' }), post(`${w}/v1/edge/body/uploads`, bytes, { authorization: 'Bearer s_x' }), post(`/__sim/worlds/${slug}/thumbnail`, bytes)];
   const others = () => [fetch(`${base}${w}/assets/${sha}.glb`), fetch(`${base}${w}/v1/god/assets/${sha}`), fetch(`${base}${w}/art/${sha}.png`), fetch(`${base}${w}/v1/world/snapshot`), post(`${w}/v1/edge/act`, { capability: 'wave' }, { authorization: 'Bearer sim_s_soul1_secret' })];
 
   assert.deepEqual(await setSite({ uploads: false }), { uploads: false, creation: true });
   for (const r of await Promise.all(uploads())) await paused(r, 'site.uploads-paused');
-  const [, , , snap, act] = await Promise.all(others().map((p) => p.then(notPaused)));
-  assert.equal(snap, 200, 'viewing passes'); assert.equal(act, 200, 'an act passes');
+  const passes = async () => assert.deepEqual(await Promise.all(others().map(async (p) => (await (await p).json()).code)), Array(5).fill('world.old-engine'), 'viewing passes, and an act');
+  await passes();
   assert.equal(await notPaused(await fetch(`${base}/__sim/worlds/${slug}/thumbnail`, { method: 'DELETE' })), 401, 'clearing a thumbnail is not an upload');
-  const second = await post('/__sim/worlds', { name: 'Still made' }); assert.equal(second.status, 201, 'creation is not refused by the uploads switch');
+  const second = await post('/__sim/worlds', { name: 'Still made' }, maker); assert.equal(second.status, 201, 'creation is not refused by the uploads switch');
   assert.deepEqual(await site(), { uploads: false, creation: true });
 
   assert.deepEqual(await setSite({ uploads: true, creation: false }), { uploads: true, creation: false });
-  await paused(await post('/__sim/worlds', { name: 'Not made' }), 'site.creation-paused');
+  await paused(await post('/__sim/worlds', { name: 'Not made' }, maker), 'site.creation-paused');
   for (const r of await Promise.all(uploads())) await notPaused(r);
-  const [, , , snap2, act2] = await Promise.all(others().map((p) => p.then(notPaused)));
-  assert.equal(snap2, 200); assert.equal(act2, 200);
+  await passes();
   assert.deepEqual(await site(), { uploads: true, creation: false });
   assert.equal((await post('/__sim/op/set-site', { uploads: 'off' })).status, 400, 'only booleans');
   assert.equal((await post('/__sim/op/set-site', { uploads: false }, { 'x-forwarded-for': '203.0.113.9' })).status, 403, 'operator only');
@@ -60,7 +57,7 @@ test('each change is an audit row and survives a launcher restart', async () => 
   ]);
   await L.close(); L = await open();
   assert.deepEqual(await site(), { uploads: true, creation: false }, 'read back from worlds.json');
-  await paused(await post('/__sim/worlds', { name: 'After restart' }), 'site.creation-paused');
+  await paused(await post('/__sim/worlds', { name: 'After restart' }, maker), 'site.creation-paused');
   assert.deepEqual(await setSite({ creation: true }), { uploads: true, creation: true });
-  assert.equal((await post('/__sim/worlds', { name: 'Open again' })).status, 201);
+  assert.equal((await post('/__sim/worlds', { name: 'Open again' }, maker)).status, 201);
 });

@@ -30,9 +30,8 @@ test('one command switches the old page to the v2 stream and --back switches it 
   writeFileSync(join(bodies, 'bodies.json'), '{"format":"souls/bodies/1","bodies":[]}');
   const model = `models/${'a'.repeat(64)}.glb`; writeFileSync(join(bodies, model), 'glb bytes');
   writeFileSync(join(data, 'worlds.json'), JSON.stringify({ schema: 'world-launcher-registry/1', legacyBases: [], worlds: [{ slug: 'eden', name: 'eden', template: 'empty', createdAt: 1, owner: 'synthetic-owner' }] }));
-  const P = await testPort(3), base = `http://127.0.0.1:${P}`, fake = new URL('./fake-world.mjs', import.meta.url).pathname, started = [];
-  const launcher = await openLauncher({ port: P, range: [P + 1, P + 2], dataDir: data, webDir, eager: 0, base: '/', log: () => {}, cutoverBindingFile: binding,
-    command: (w, port) => { started.push(w.slug); return { cmd: process.execPath, args: [fake], env: { ...process.env, WORLD_KEY: w.slug, PORT: String(port) } }; } });
+  const P = await testPort(), base = `http://127.0.0.1:${P}`;
+  const launcher = await openLauncher({ port: P, dataDir: data, webDir, eager: 0, base: '/', log: () => {}, cutoverBindingFile: binding });
   t.after(async () => { await launcher.close(); rmSync(dir, { recursive: true, force: true }); });
   const failed = async (...args) => { try { await run(...args); return null; } catch (e) { return JSON.parse(String(e.stderr)).code; } };
 
@@ -50,17 +49,17 @@ test('one command switches the old page to the v2 stream and --back switches it 
   assert.equal(catalogue.status, 200); assert.equal(catalogue.headers.get('content-type'), 'application/json');
   assert.equal(await (await fetch(`${base}/w/eden/v2/bodies/${model}`)).text(), 'glb bytes', 'a model from the body-assets folder');
   for (const path of ['../binding.json', 'models/..%2F..%2Fbinding.json', 'notes.txt']) assert.equal((await fetch(`${base}/w/eden/v2/bodies/${path}`)).status, 404, path);
-  // D2b: switched, the world's old process is never started; a view none published is the stream's (404 world.new-engine)
+  // D2b: a view none published is the stream's (404 world.new-engine)
   const snapshot = await fetch(`${base}/w/eden/v1/world/snapshot`);
   assert.equal(snapshot.status, 404); assert.equal((await snapshot.json()).code, 'world.new-engine');
-  assert.deepEqual(started, [], 'no old world process was started while switched');
 
   const back = await run('--binding', binding, '--back', '--port', String(P));
-  assert.deepEqual(back.page, { status: 200, v2Stream: null, v2Bodies: null, v2Gateway: null, v2Directory: null }, 'back: the page names none of them');
+  assert.deepEqual(back.page, { status: 503, v2Stream: null, v2Bodies: null, v2Gateway: null, v2Directory: null }, 'back: no program runs the old world, and the answer names none of them');
   assert.equal(back.engine, 'old');
   assert.equal(existsSync(join(staticDir, 'manifest.json')), false, 'back: the published views are removed');
-  assert.equal((await fetch(`${base}/w/eden/v1/world/snapshot`)).headers.get('x-souls-static'), null, 'back: the old world answers');
-  assert.notEqual((await fetch(`${base}/w/eden/v2/bodies/bodies.json`)).headers.get('content-type'), 'application/json', 'back: the body folder is not served');
+  const old = await fetch(`${base}/w/eden/v1/world/snapshot`);
+  assert.deepEqual([old.status, (await old.json()).code, old.headers.get('x-souls-static')], [503, 'world.old-engine', null], 'back: an old world again');
+  assert.equal((await fetch(`${base}/w/eden/v2/bodies/bodies.json`)).status, 503, 'back: the body folder is not served');
 
   assert.equal((await run('--binding', binding, '--port', String(P))).page.v2Stream, '/s/eden/', 'the same command with the binding alone switches it on again');
 });

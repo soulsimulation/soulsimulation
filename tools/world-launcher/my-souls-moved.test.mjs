@@ -1,4 +1,4 @@
-// node --test tools/world-launcher/my-souls-moved.test.mjs (MS, 0.132.1; launcher, fake worlds and a fake directory)
+// node --test tools/world-launcher/my-souls-moved.test.mjs (MS, 0.132.1; launcher and a fake directory)
 // My Souls on a moved world: the launcher lists the signed-in person's Souls of a world bound to the new engine from the
 // directory's own list (asked with that person's own sign-in), not from the world's old store; an old-engine world is
 // read as before; another person's Souls, a Soul's device and the account never appear.
@@ -9,6 +9,7 @@ import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import { addWorld } from './ask-launcher.mjs';
 import { openLauncher } from './launcher.mjs';
 import { directorySouls, v2SoulId } from './my-souls.mjs';
 import { testPort } from '../lib/test-port.ts';
@@ -73,18 +74,13 @@ test('GET /__sim/my-souls.json: a moved world\'s Souls come from the directory, 
     });
   });
   await new Promise((ok) => directory.listen(0, '127.0.0.1', ok));
-  const P = await testPort(5), base = `http://127.0.0.1:${P + 4}`, fake = new URL('./fake-world.mjs', import.meta.url).pathname;
+  const P = await testPort(), base = `http://127.0.0.1:${P}`;
   const binding = join(dir, 'binding.json'), routesFile = join(dir, 'routes.json');
-  const L = await openLauncher({ port: P + 4, range: [P, P + 3], dataDir: join(dir, 'data'), webDir, templatesDir, eager: 0, log: () => {}, cutoverBindingFile: binding,
-    v2DirectoryUrl: `http://127.0.0.1:${directory.address().port}`, command: (w, port) => ({ cmd: process.execPath, args: [fake], env: { ...process.env, WORLD_KEY: w.slug, PORT: String(port) } }) });
+  const L = await openLauncher({ port: P, dataDir: join(dir, 'data'), webDir, templatesDir, eager: 0, log: () => {}, cutoverBindingFile: binding,
+    v2DirectoryUrl: `http://127.0.0.1:${directory.address().port}` });
   t.after(async () => { await L.close(); directory.close(); rmSync(dir, { recursive: true, force: true }); });
 
-  const made = [];
-  for (const name of ['Eden', 'Old Field']) {
-    const r = await fetch(`${base}/__sim/worlds`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ name }) });
-    assert.equal(r.status, 201); made.push((await r.json()).slug);
-  }
-  const [eden, old] = made;
+  const eden = addWorld(L, 'Eden'), old = addWorld(L, 'Old Field');
   store(join(dir, 'data', 'worlds', eden, 'sim.db'), `${eden}-1`, 's_oldeden', 'dev:alice', 'Old Eden Soul');
   store(join(dir, 'data', 'worlds', old, 'sim.db'), `${old}-1`, 's_field', 'dev:alice', 'Field');
   const route = (canonical) => writeFileSync(routesFile, JSON.stringify({ schema: 'souls/world-routes/1', worlds: { eden: { canonical, stream: '/s/eden/' } } }));

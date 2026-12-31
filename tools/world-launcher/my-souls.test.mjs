@@ -1,4 +1,4 @@
-// node --test tools/world-launcher/my-souls.test.mjs (#2466; launcher and fake worlds on a free block of ports)
+// node --test tools/world-launcher/my-souls.test.mjs (#2466; no port)
 // The homepage's My Souls read: the signed-in account's own Souls across worlds and nobody else's; nothing signed out;
 // no owner id, token or token hash in the answer; the photo route serves only a live Soul's stored picture by its hash.
 import { test, after } from 'node:test';
@@ -8,17 +8,13 @@ import { mkdtempSync, mkdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import { addWorld, asker } from './ask-launcher.mjs';
 import { openLauncher } from './launcher.mjs';
 import { ownedSouls } from './my-souls.mjs';
-import { testPort } from '../lib/test-port.ts';
-const P0 = await testPort(5);
 
-const PORT = P0 + 4, RANGE = [P0, P0 + 3];
 const dir = mkdtempSync(join(tmpdir(), 'launcher-my-souls-'));
 const templatesDir = join(dir, 'templates'); mkdirSync(templatesDir);
 const webDir = join(dir, 'web'); mkdirSync(webDir);
-const fake = new URL('./fake-world.mjs', import.meta.url).pathname;
-const command = (w, port) => ({ cmd: process.execPath, args: [fake], env: { ...process.env, WORLD_KEY: w.slug, PORT: String(port) } });
 let L;
 after(async () => { await L?.close(); });
 
@@ -65,14 +61,8 @@ test('ownership is the world rule: a membership decides; a dev owner needs its m
 });
 
 test('GET /__sim/my-souls.json: the account\'s own Souls across worlds, never another account\'s, nothing signed out', async () => {
-  L = await openLauncher({ port: PORT, range: RANGE, dataDir: join(dir, 'data'), webDir, templatesDir, command, eager: 0, log: () => {} });
-  const base = `http://127.0.0.1:${PORT}`;
-  const slugs = [];
-  for (const name of ['North Field', 'South Field']) {
-    const r = await fetch(`${base}/__sim/worlds`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ name }) });
-    assert.equal(r.status, 201); slugs.push((await r.json()).slug);
-  }
-  const [north, south] = slugs;
+  L = await openLauncher({ listen: false, dataDir: join(dir, 'data'), webDir, templatesDir, eager: 0, log: () => {} });
+  const base = L.url, fetch = asker(L), north = addWorld(L, 'North Field'), south = addWorld(L, 'South Field');
   store(join(dir, 'data', 'worlds', north, 'sim.db'), `${north}-1`, [
     { id: 's_alice1', owner: 'dev:alice', name: 'Ada', description: 'Keeps bees', at: 2000 },
     { id: 's_bob1', owner: 'dev:bob', name: 'Bo', at: 1000 },
