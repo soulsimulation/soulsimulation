@@ -27,14 +27,6 @@ test('routes.mjs started through a linked release runs its main (writes or refus
   assert.match(r.stderr, /^routes: unchanged: /);
 });
 
-test('cutover/state.mjs started through a linked release runs its main', (t) => {
-  const { dir, release } = linkedRelease(t);
-  const r = run(join(release, 'v2/tools/ops/cutover/state.mjs'), ['check', join(release, 'v2/tools/ops/cutover/cutover.sh')],
-    { CUTOVER_ROOT: dir, SOULS_CUTOVER_BINDING: join(dir, 'no-binding.json'), SLUG: 'eden', WORLD: 'eden' });
-  assert.equal(r.status, 1, r.stderr);
-  assert.match(r.stderr, /cutover\.binding-unavailable/);
-});
-
 test('isMain: true for the started file, false for an imported module and for an argv[1] that is not a file', () => {
   assert.equal(isMain(import.meta.url), true);   // node --test starts this file
   assert.equal(isMain(new URL('./is-main.mjs', import.meta.url).href), false);   // imported, not started

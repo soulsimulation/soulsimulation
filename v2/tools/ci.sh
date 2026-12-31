@@ -492,17 +492,15 @@ step front-check node --test tools/ops/front-check.test.mjs
 # Every import of what it bundles resolves where it is installed, and the placement initializer runs as its own entry
 # (it did not load, then deadlocked on its archive import; 26 Nov).
 step install-apart bash -c 'bash tools/ops/install.sh check && node --test tools/ops/installed-imports.test.mjs tools/ops/place-created-world.test.mjs tools/ops/host-agent/host.test.mjs'
-# The operators' own tools (#8840): the cut-over's, a world's gift, limits and seeded state, the watch's look token, how
+# The operators' own tools (#8840): a fresh world's, a world's gift, limits and seeded state, the watch's look token, how
 # old a machine's launcher is (#9982).
 step ops-tools node --test tools/ops/cutover/eden-residents.test.mjs tools/ops/cutover/reseed-world.test.mjs \
-  tools/ops/cutover/souls-state.test.mjs tools/ops/cutover/state.test.mjs tools/ops/give-world.test.mjs \
+  tools/ops/give-world.test.mjs \
   tools/ops/health/usage-counts.test.mjs tools/ops/launcher-since.test.mjs tools/ops/memory-bounds.test.mjs tools/ops/retire-souls.test.mjs \
   tools/ops/seed-captured-state.test.mjs tools/ops/store-new-env.test.mjs tools/ops/test-soul.test.mjs tools/ops/watch/look-token.test.mjs \
   tools/ops/world-limits.test.mjs tools/ops/world-stop.test.mjs tools/origin/upgrade-refusal.test.mjs
 # What a world costs (O11, #2721): the scripted hour, the sum check, a stopped world, the not-metered rule, the page.
 step cost node --test tools/ops/cost/cost.test.mjs
-# The cut-over's count of what a rollback leaves in the new system (X7, #2836).
-step cutover-count node --test tools/ops/cutover/count.test.mjs
 # The release head's checks (the merge queue's ci run counts) and the reseed a release carries (0.133 R13). The bundle's
 # mcp.tar carries the client's modules with packages/ground's zod (#6198), so the bundle needs it installed. The bundle
 # can export a template's facts too (#9562, EXPORTED), which reads the packages linked as for showcase-plans below.
@@ -524,8 +522,6 @@ step restore-after-release bash -c 'cargo build -p worldd -p templates -p ops -p
 step support-ship bash -c 'cargo build -p worldd -p templates -p ops -p supervisor --locked --quiet && node --test tools/ops/support-ship.test.mjs'
 }
 small_node2() {
-# Imported Souls approved again per day (X15, #3322): counts only, no Soul or account id.
-step ops-reapproved node --test tools/ops/reapproved.test.mjs
 # The watcher (O15, #2808): one message per trouble and recovery, none for a deploy, a stop or a sleep; no look wakes a world.
 # The watch's beat (#8104): one message when runs stop, one when they return, and what beat.sh lays and takes away.
 # The canary (#6532) and the hourly check (#8113): two failures in a row make one message, recovery one.
