@@ -193,7 +193,9 @@ test('A1, A2: the box\'s message reaches a waiting agent within 2 s, twice; the 
     assert.ok(mail, JSON.stringify(got));
     assert.equal(mail.text, words);
     assert.equal(mail.id, m.id, 'the box knows its message by the id the agent got');
-    // Read by the agent: thinking, before any act.
+    // Handed to a reader is not read yet: the agent's next command says that it was. Then thinking, before any act.
+    assert.equal(m.state, 'waiting', 'given to its agent is not read by it');
+    await ask({ op: 'look' });
     await waitFor(() => m.state === 'thinking');
     // The agent acts for it (the mind is the agent's; the page has no such button). The first is taken; the second
     // is refused (the lamp is on already).
@@ -248,6 +250,7 @@ test('#3781: an ack with no --close shows its note under the open message; the a
   const m = put(ada, GRANT, 'turn the lamp off when you can');
   const got = await reader;
   assert.ok(got.events?.some((e: { kind: string; id: string }) => e.kind === 'mail' && e.id === m.id), JSON.stringify(got));
+  await ask({ op: 'look' }); // the agent's next command: it has read what it was handed
   await waitFor(() => m.state === 'thinking');
   const a = await ask({ op: 'ack', id: m.id, reply: 'on it, in a moment' });
   assert.deepEqual([a.ok, a.acked, a.open, a.closed], [true, m.id, true, undefined], JSON.stringify(a));
