@@ -25,6 +25,7 @@ export type GroundHost = {
   readonly rising: Map<string, number>; readonly live: Set<string>; readonly scatterPools: unknown; staticRevision: number;
   draw(e: Entity, ease: boolean, force?: boolean): void; reaches(e: Entity, tiles: Set<string>): boolean;
   squareSteps(key: string, terrain: Terrain, coloured: () => void): Generator<void, THREE.Mesh>; giveBack(mesh: THREE.Mesh): void;
+  otherColours(mesh: THREE.Mesh): boolean; recolour(mesh: THREE.Mesh, terrain: Terrain): Generator<void>;
 };
 const SQUARE_TILES = 4, STEP_MS = 4, LISTED = 64;
 
@@ -51,6 +52,8 @@ export class GroundMaker {
     if (us !== null) this.past = true;
     this.easeOn(us === null ? performance.now() : Infinity); this.work(us); this.carry();
   }
+  /** Ground that is coming softly has come, now. */
+  arrive(): void { this.easeOn(Infinity); }
   private easeOn(now: number): void { if (this.ease.busy) { (this.host.cover as { dirty: boolean }).dirty = true; if (this.ease.step(now)) for (const go of this.come.splice(0)) go(); } }
   /** The things that go up or down with the ground, as far as it has come. */
   private carry(): void {
@@ -107,6 +110,8 @@ export class GroundMaker {
       for (;;) { // also a square that is drawn for the first time meanwhile, on the old ground
         const key = [...keys].find((k) => inside(k) && (host.sectors.has(k) || land && !host.far && !host.coarse.has(k)) && !made.some((w) => w.key === k));
         if (key) { made.push({ key, mesh: yield* host.squareSteps(key, next, () => { coloured.add(key); }) }); yield; continue; }
+        // the ground got other colours after this one was begun: it takes them, and its shape stays
+        const old = made.find((w) => host.otherColours(w.mesh)); if (old) { coloured.delete(old.key); yield* host.recolour(old.mesh, next); continue; }
         const left = made.filter((w) => !coloured.has(w.key)); if (!left.length) break;
         // no answer in time: the colours they have; the finer ones may still come
         if (performance.now() > (late ||= performance.now() + COLOURS_LATE_MS)) for (const w of left) (w.mesh.userData.finish as () => void)();
