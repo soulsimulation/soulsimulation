@@ -24,7 +24,7 @@ export const SCOPE_RULES = [
   // The page's tests import the freeze yardstick (#8087), whose pinned numbers are apps/web/test/smooth-holds.test.mjs.
   ['tools/smooth/', ['V1-types', 'V4-web']],
   // CI's packages leg runs the body-authoring renderer tests (ci.yml).
-  ['tools/body-authoring/', ['V3-packages']],
+  ['tools/make/body-authoring/', ['V3-packages']],
   ['tools/', []],
   ['docs/', []],
   // Engine v2 (#2635): CI's `v2` job (ci-scope.mjs) is its check (K15, #2637)

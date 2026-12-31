@@ -83,7 +83,7 @@ function trianglesOf(mesh: THREE.SkinnedMesh, out: Tri[], camera: THREE.Vector3,
 
 /** A straight-on head-and-shoulders portrait of the look as an 8-bit RGB PNG (PORTRAIT_SIZE square). */
 /** `soulId` picks the background tint (portraitTint); without one the background is the first tint. */
-/** `pose` (for look sheets, tools/humanoid/render-looks.mjs): `yaw` turns the camera that many degrees about the body's
+/** `pose` (for look sheets, tools/make/humanoid/render-looks.mjs): `yaw` turns the camera that many degrees about the body's
  *  vertical axis (35 is three-quarter); `clip` at `time` seconds poses the body. Without them the output is today's, byte for byte. */
 export type PortraitPose = {yaw?: number; clip?: string; time?: number};
 export async function humanoidPortraitPNG(kit: HumanoidKit, params: unknown, size = PORTRAIT_SIZE, view: 'portrait' | 'full' | 'side' = 'portrait', soulId = '', pose: PortraitPose = {}): Promise<Uint8Array> {

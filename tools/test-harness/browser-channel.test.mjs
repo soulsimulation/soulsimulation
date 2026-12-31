@@ -12,7 +12,7 @@ const root = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 const SELF = 'tools/test-harness/browser-channel.test.mjs';
 // Files allowed to reach real Chrome, each with its reason.
 const ALLOW = new Map([
-  ['tools/floaters/preview.mjs', 'playwright-core with no browser download by design; set CHROME'],
+  ['tools/make/floaters/preview.mjs', 'playwright-core with no browser download by design; set CHROME'],
   ['v2/tools/stream-check/run.mjs', 'spawns a browser without Playwright; PATH Chromium first, set CHROME'],
   ['v2/tools/wasm-load/browser.mjs', 'spawns a browser without Playwright; PATH Chromium first, set CHROME'],
   ['v2/tools/hatch/hatch.browser.mjs', 'spawns a browser without Playwright; PATH Chromium first, set CHROME'],

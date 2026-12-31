@@ -1,4 +1,4 @@
-// The body importer (Engine v2 B13, #2744): admits a body from today's authoring kit (`tools/body-authoring`) and
+// The body importer (Engine v2 B13, #2744): admits a body from today's authoring kit (`tools/make/body-authoring`) and
 // writes it as a family kind the new engine loads.
 //
 // 1. Today's validator decides: it runs as a tool, in its own process, from a kit assembled exactly as a world serves
@@ -80,16 +80,16 @@ function kit(): string {
   const root = join(REPO, '.local/import-body'); mkdirSync(root, { recursive: true });
   const dir = mkdtempSync(join(root, 'kit-'));
   const files: [string, string][] = [
-    ['validate.mjs', 'tools/body-authoring/validate.mjs'],
-    ['rig.ts', 'tools/body-authoring/admit/rig.ts'],
-    ['upload-validation.ts', 'tools/body-authoring/admit/validate.ts'],
+    ['validate.mjs', 'tools/make/body-authoring/validate.mjs'],
+    ['rig.ts', 'tools/make/body-authoring/admit/rig.ts'],
+    ['upload-validation.ts', 'tools/make/body-authoring/admit/validate.ts'],
     ['action-profile.ts', 'packages/protocol/src/action-profile.ts'],
     ['motion.ts', 'packages/protocol/src/body-motion.ts'],
   ];
   for (const [to, from] of files) copyFileSync(join(REPO, from), join(dir, to));
-  const admission = readFileSync(join(REPO, 'tools/body-authoring/admit/admission.ts'), 'utf8')
-    .replace('../../../packages/protocol/src/body-motion.ts', './motion.ts')
-    .replace('../../../packages/protocol/src/action-profile.ts', './action-profile.ts');
+  const admission = readFileSync(join(REPO, 'tools/make/body-authoring/admit/admission.ts'), 'utf8')
+    .replace('../../../../packages/protocol/src/body-motion.ts', './motion.ts')
+    .replace('../../../../packages/protocol/src/action-profile.ts', './action-profile.ts');
   writeFileSync(join(dir, 'admission.ts'), admission);
   return dir;
 }
