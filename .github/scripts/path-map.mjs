@@ -22,7 +22,7 @@ export const SCOPE_RULES = [
   ['tools/client-eval/', ['V3-client-cli']],
   ['tools/world-launcher/', ['V3-launcher-unit']],
   // The page's tests import the freeze yardstick (#8087), whose pinned numbers are apps/web/test/smooth-holds.test.mjs.
-  ['tools/smooth/', ['V1-types', 'V4-web']],
+  ['tools/page/smooth/', ['V1-types', 'V4-web']],
   // CI's packages leg runs the body-authoring renderer tests (ci.yml).
   ['tools/make/body-authoring/', ['V3-packages']],
   ['tools/', []],

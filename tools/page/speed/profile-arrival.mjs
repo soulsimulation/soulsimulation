@@ -4,8 +4,8 @@
 // sampled V8 CPU profile from navigation to the card's ready signal. Writes arrival.cpuprofile (open in Chrome DevTools)
 // and summary.json: self time by original source file and by function (via the build's source maps when served), the
 // main-thread busy/idle split, the resource waterfall (start/end of each request) and the timing marks.
-//   node tools/speed/profile-arrival.mjs <world-url> --out <dir> [--cpu 4] [--mbps 60] [--interval 250]
-//   node tools/speed/profile-arrival.mjs <world-url> --out <dir> --analyze [--from ms] [--to ms]   (re-analyse a window)
+//   node tools/page/speed/profile-arrival.mjs <world-url> --out <dir> [--cpu 4] [--mbps 60] [--interval 250]
+//   node tools/page/speed/profile-arrival.mjs <world-url> --out <dir> --analyze [--from ms] [--to ms]   (re-analyse a window)
 //   --desktop: 1440x900 (or --size WxH) at --dpr (default 1), no touch, --cpu defaults to 1 and --mbps to 0 (unthrottled).
 //   --stranger: no local dev sign-in (default signs in as dev:admin on lane ports).
 //   --latency ms: added round trip with --mbps (default 40; ~150 is the laptop -> eden2 live path).
@@ -20,9 +20,9 @@
 import { mkdirSync, writeFileSync, readFileSync, readdirSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { createRequire } from 'node:module';
-import { findPlaywright } from '../lib/browser/playwright.mjs';
-import { launchArgs } from '../playtest/lib/platform.mjs';
-import { isMain } from '../lib/is-main.mjs';
+import { findPlaywright } from '../../lib/browser/playwright.mjs';
+import { launchArgs } from '../../playtest/lib/platform.mjs';
+import { isMain } from '../../lib/is-main.mjs';
 
 /** How long the tool waits, after the steady-frame window, for the pill to read Live (#5957): a slowed public load can
  *  read Live well over 10 s after the card, and the summary used to leave it out. */
@@ -34,7 +34,7 @@ export function arrivalWindow(marks, longtasks) {
 }
 
 async function main() {
-const { chromeLease } = await import(process.env.CHROME_LEASE_MODULE ?? '../lib/browser/chrome-lease.mjs');
+const { chromeLease } = await import(process.env.CHROME_LEASE_MODULE ?? '../../lib/browser/chrome-lease.mjs');
 
 const require = createRequire(import.meta.url);
 const args = process.argv.slice(2);
@@ -117,7 +117,7 @@ writeFileSync(resolve(out, 'meta.json'), JSON.stringify({ marks, resources, long
 }
 
 // ---- analysis: self time per node, mapped through source maps where the script has one
-const pnpm = resolve(import.meta.dirname, '../../node_modules/.pnpm'), smj = readdirSync(pnpm).find((d) => d.startsWith('source-map-js@'));
+const pnpm = resolve(import.meta.dirname, '../../../node_modules/.pnpm'), smj = readdirSync(pnpm).find((d) => d.startsWith('source-map-js@'));
 const { SourceMapConsumer } = require(resolve(pnpm, smj, 'node_modules/source-map-js'));
 const maps = new Map();
 const consumer = async (scriptUrl) => {

@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// How far two runs' frames are apart (#9590): node tools/look-proof/compare.mjs <run a> <run b>. Same file names are compared.
+// How far two runs' frames are apart (#9590): node tools/page/look-proof/compare.mjs <run a> <run b>. Same file names are compared.
 import { createRequire } from 'node:module';
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -19,7 +19,7 @@ export function difference(a, b) {
   return { size: true, any, clear, max, share: any / (w * h), shift };
 }
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  const { PNG } = createRequire(new URL('../../apps/web/package.json', import.meta.url))('pngjs'), [a, b] = process.argv.slice(2);
+  const { PNG } = createRequire(new URL('../../../apps/web/package.json', import.meta.url))('pngjs'), [a, b] = process.argv.slice(2);
   const files = readdirSync(a).filter((f) => f.endsWith('.png') && !f.startsWith('sheet-') && readdirSync(b).includes(f));
   if (!files.length) { console.error('compare: the two runs share no frame'); process.exit(1); }
   for (const f of files) { const d = difference(PNG.sync.read(readFileSync(join(a, f))), PNG.sync.read(readFileSync(join(b, f)))); console.log(d.size ? `${f}: shift ${d.shift.join(',')} px, ${d.any} pixels differ (${(d.share * 100).toFixed(3)}%), ${d.clear} by more than 8 of 255, largest ${d.max}` : `${f}: sizes differ`); }

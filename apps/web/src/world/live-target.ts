@@ -1,6 +1,6 @@
 // Where the live page means to be: the rule that gives the live clock (live-clock.ts) its target each frame, from the
 // takes its source last handed over. Pure: the caller says what time it is. The frame loop (LiveWorld.tsx), the freeze
-// yardstick (tools/smooth/holds.mjs) and the bridge's tests use this one rule. The one thing it keeps is `pictureLag`.
+// yardstick (tools/page/smooth/holds.mjs) and the bridge's tests use this one rule. The one thing it keeps is `pictureLag`.
 import type { LiveClock } from './live-clock.ts';
 import type { PlayDelay } from './play-delay.ts';
 import { musicHeard, type FurtherBack } from './further-back.ts';

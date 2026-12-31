@@ -195,7 +195,7 @@ self.onmessage = async (ev) => {
 
 type Job = { url: string; resolve: (b: ArrayBuffer) => void; reject: (e: Error) => void; cleanup: () => void; posted: boolean; early?: (bytes: number) => void };
 let worker: Worker | null | undefined;
-const stats = { delivered: 0, images: 0, failed: false, cdn: 0, get pending() { return jobs.size; } };   // probes (tools/speed)
+const stats = { delivered: 0, images: 0, failed: false, cdn: 0, get pending() { return jobs.size; } };   // probes (tools/page/speed)
 if (typeof window !== 'undefined') (window as unknown as { __assetWorker?: unknown }).__assetWorker = stats;
 const jobs = new Map<number, Job>();
 let next = 1;

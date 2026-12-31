@@ -266,7 +266,7 @@ export function ViewerFrame({ handle, state, dt, navigationOpen, onNavigationCha
   if (shownMs !== null && !arriving && !state?.loading && !catchingUp) reachedNow.current = true;
   const pillText = arriving || state?.loading || lost || settledReason ? status : catchingUp ? 'Catching up' : recorded ? was || clock ? `Earlier · ${was || clock}` : 'Earlier' : 'Live';
   // #7958: the arrival's last hops as the page's own marks (sim:catching-up, sim:live): the time to Live the release's
-  // look waits for, split by tools/speed/time-to-live.mjs
+  // look waits for, split by tools/page/speed/time-to-live.mjs
   useEffect(() => { if (pillText === 'Catching up') arrivalMark('catching-up'); else if (pillText === 'Live' && connected) arrivalMark('live'); }, [pillText, connected]);
   // #8120: what is missing is said, once a visit, for NEAR_NOTE_MS
   const nearOnly = !arriving && !!state?.nearOnly, [nearNote, setNearNote] = useState(false);

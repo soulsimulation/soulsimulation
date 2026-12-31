@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Is the light of the sky the same? (#10877) Draws the map of the sky's light with the code of this checkout and with that of another commit, for
 // four skies, in an empty headless page, reads every level back and prints how far they are apart, and what each cost the page and the card.
-//   node tools/look-proof/sky-light-compare.mjs <commit> <empty folder for the bundle>
+//   node tools/page/look-proof/sky-light-compare.mjs <commit> <empty folder for the bundle>
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';

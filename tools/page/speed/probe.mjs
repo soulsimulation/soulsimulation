@@ -5,13 +5,13 @@
 // long tasks, renderer.render CPU (incl. shadow pass), sampled GPU time (EXT_disjoint_timer_query_webgl2),
 // renderer.info (draw calls, triangles, programs, geometries, textures), scene counts and JS heap. One screenshot
 // per configuration (after the still window). Chrome lease held for the whole run; machine load is recorded.
-//   node tools/speed/probe.mjs <worldUrl> [--sizes 1440x900] [--dprs 1,2] [--seconds 6] [--mobile] [--cpu 4]
+//   node tools/page/speed/probe.mjs <worldUrl> [--sizes 1440x900] [--dprs 1,2] [--seconds 6] [--mobile] [--cpu 4]
 //        [--label before] [--out dir] [--name admin] [--settle-max 120] [--mbps 60]
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { loadavg } from 'node:os';
 import { resolve } from 'node:path';
-import { findPlaywright } from '../lib/browser/playwright.mjs';
-const { chromeLease } = await import(process.env.CHROME_LEASE_MODULE ?? '../lib/browser/chrome-lease.mjs');
+import { findPlaywright } from '../../lib/browser/playwright.mjs';
+const { chromeLease } = await import(process.env.CHROME_LEASE_MODULE ?? '../../lib/browser/chrome-lease.mjs');
 import { textureStorage } from './texture-storage.mjs';
 
 const args = process.argv.slice(2);

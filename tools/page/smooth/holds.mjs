@@ -2,7 +2,7 @@
 // live clock, without drawing, and counts the freezes a viewer would get. In model time: a loaded machine gives the same
 // numbers.
 //
-//   node --import=./tools/test-harness/web-loader.mjs tools/smooth/holds.mjs --trace <name | file | all> [--timer-only] [--delay fixed] [--json]
+//   node --import=./tools/test-harness/web-loader.mjs tools/page/smooth/holds.mjs --trace <name | file | all> [--timer-only] [--delay fixed] [--json]
 //
 // `<name>` is a made-up trace (traces.mjs: on-time, lab, edge, jitter, poor, stall), `<file>` a recorded one (#8085).
 // `--timer-only` hands a new chunk to the frame loop only on the page's 200 ms timer, as the page did before #8088.
@@ -20,18 +20,18 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { basename, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { LiveClock } from '../../apps/web/src/world/live-clock.ts';
-import { stepLive } from '../../apps/web/src/world/live-target.ts';
-import { PlayDelay } from '../../apps/web/src/world/play-delay.ts';
-import { FurtherBack } from '../../apps/web/src/world/further-back.ts';
-import { chunkAt, recordingTick, validChunks } from '../../apps/web/src/ground/WorldGeometry.ts';
-import { PLAY_DELAY, V2Bridge } from '../../apps/web/src/v2-engine/bridge.ts';
-import { framesAt, handOver } from '../../apps/web/src/v2-engine/hand-over.ts';
-import { stands } from '../../apps/web/src/v2-engine/still-time.ts';
-import { DT, TICK_US } from '../../apps/web/src/v2-engine/takes.ts';
-import { bodiesTick } from '../../apps/web/src/v2-engine/picture-hands.ts';
-import { CarriedParts } from '../../apps/web/src/v2-engine/take-parts.ts';
-import { sampleTake } from '../../apps/web/src/replay/take/replay.ts';
+import { LiveClock } from '../../../apps/web/src/world/live-clock.ts';
+import { stepLive } from '../../../apps/web/src/world/live-target.ts';
+import { PlayDelay } from '../../../apps/web/src/world/play-delay.ts';
+import { FurtherBack } from '../../../apps/web/src/world/further-back.ts';
+import { chunkAt, recordingTick, validChunks } from '../../../apps/web/src/ground/WorldGeometry.ts';
+import { PLAY_DELAY, V2Bridge } from '../../../apps/web/src/v2-engine/bridge.ts';
+import { framesAt, handOver } from '../../../apps/web/src/v2-engine/hand-over.ts';
+import { stands } from '../../../apps/web/src/v2-engine/still-time.ts';
+import { DT, TICK_US } from '../../../apps/web/src/v2-engine/takes.ts';
+import { bodiesTick } from '../../../apps/web/src/v2-engine/picture-hands.ts';
+import { CarriedParts } from '../../../apps/web/src/v2-engine/take-parts.ts';
+import { sampleTake } from '../../../apps/web/src/replay/take/replay.ts';
 import { askedDirectly, PERIOD, recorded, TRACES } from './traces.mjs';
 
 /** The page's timer: use-v2-souls.ts's setInterval, ms. */
