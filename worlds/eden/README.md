@@ -7,5 +7,5 @@ What the page and its tests still read of the first Eden. Today's Eden is made f
 | `places.v1.json` | the source of `apps/web/src/eden-place-names.ts` and `WorldEdenPlaceData.ts`; tests hold them together |
 | `activity-spots.v1.json` | page tests (`apps/web/test/world-activity-poses.test.ts`, `world-platform-floor.test.ts`) |
 | `rides/balloon-ride.v1.json` | mirrored in `apps/web/src/WorldBalloonRide.ts`; a test holds them together |
-| `assets/fixtures/shore-dock-proposal.v1.json` | `apps/web/src/WorldEdenPlaces.ts`; its bytes are pinned in `packages/engine-contract/src/shore-scene.ts` |
+| `assets/fixtures/shore-dock-proposal.v1.json` | a page test (`apps/web/src/WorldShore.test.ts`); its bytes are pinned in `packages/engine-contract/src/shore-scene.ts` |
 | `world.json` | no program |

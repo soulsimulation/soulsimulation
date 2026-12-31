@@ -28,6 +28,7 @@ export const HISTORY = [
   [/^v2\/client\/test\/compat\/released\//, 'clients released before'],
   [/^worlds\/.*\.json$|\/public\/engine\/[^/]+\.json$/, 'data pinned by its hash: a changed note would be another world'],
   [/^packages\/music\/history\//, 'what was taken from another repository, by its paths there'],
+  [/^tools\/world-launcher\/deploy\/sim-worlds-telemetry@\.service$/, 'a unit file on the machine, compared byte for byte at a release: its comment waits for the next change of it'],
 ];
 /** Names that look like a path of the tree and are something else: `[pattern, what]`. */
 const OTHER = [
