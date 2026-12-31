@@ -39,7 +39,7 @@ test("the old page's shell world is a row the launcher starts with, and its page
     assert.equal(shellWorld(data, { name: 'Hello hamlet', template: 'hello-hamlet' }), 'hello-hamlet-2', 'a folder used again keeps the world it has');
     l = await openLauncher({ listen: false, dataDir: data, webDir: web, devAuth: true, log: () => {}, cutoverBindingFile: binding });
     const ask = asker(l), page = async () => { const r = await ask(`/w/${slug}/`, { headers: { accept: 'text/html' } }), text = await r.text(); return { status: r.status, stream: /"v2Stream":"([^"]*)"/.exec(text)?.[1] ?? null }; };
-    assert.deepEqual(await page(), { status: 503, stream: null }, 'no program runs for it before the switch');
+    assert.deepEqual(await page(), { status: 200, stream: null }, 'before the switch its page names no stream');
     v2Switch({ binding, slug, stream: `/s/w/${slug}/views/`, routes: join(dir, 'routes.json'), client, staticDir: join(dir, 'static'), unit: false });
     let seen; for (const end = Date.now() + 10_000; (seen = await page()).stream === null && Date.now() < end;) await new Promise((r) => setTimeout(r, 100));   // the launcher looks at the binding once a second
     assert.deepEqual(seen, { status: 200, stream: `/s/w/${slug}/views/` });
