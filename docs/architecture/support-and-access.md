@@ -72,7 +72,8 @@ declares them today; an upper bunk could, and does not.
 
 ## What holds an assembly up
 
-`v2/crates/sim/src/structure/mod.rs` checks every change to an assembly before it applies. Each part must be:
+An assembly is a kind whose places admit a standing kind and a bearing one. A stand that holds frames is storage, not an
+assembly. `v2/crates/sim/src/structure/mod.rs` checks every change to an assembly before it applies. Each part must be:
 
 - **held** by at least the crew its kind asks for (`hold_crew`);
 - or, for a part that stands (a frame, a post), **braced**: each brace its kind names is joined at `brace_levels` or
