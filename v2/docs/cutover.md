@@ -362,7 +362,7 @@ Before the switch:
 - [ ] Gene's yes with the time; the preview has served about 2 hours with no missed bar (A5, the coordinator's).
 - [ ] R18 is in today's live release: today's launcher answers Eden's old clients by name, and `upgrade --rollback`
       returns a home to the old client. Without it, do not switch (old clients would keep acting in the old Eden).
-- [ ] X15's owner notice (`v2/docs/cutover/soul-owner-notice.md`) is posted on today's feed with
+- [ ] X15's owner notice is posted on today's feed with
       `node tools/world-launcher/op.mjs feed-post --port <launcher port> --kind announcement --title <its title> --body <its body>`.
 - [ ] `install-v2.yml apply` has shipped the origin files (O23's site pages among them).
 - [ ] The new system's settings in `/etc/souls/secrets.env`: `SOULS_BACKUP_URL` (the `s3:` form of today's
