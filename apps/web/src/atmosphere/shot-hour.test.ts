@@ -5,20 +5,20 @@ import { readFileSync } from 'node:fs';
 import { registerHooks } from 'node:module';
 import ts from 'typescript';
 import * as THREE from 'three';
-import { installNightLighting, nightLightStrength, windowsLitAt } from '../WorldNightLights.ts';
+import { installNightLighting, nightLightStrength, windowsLitAt } from '../light/WorldNightLights.ts';
 
 // These two existing modules use TS parameter properties. Compile the actual modules with
 // the already-installed TypeScript compiler so the focused test also runs in Node's strip-only mode.
-const transform = new Set(['../world-env.ts', '../WorldGeometry.ts'].map(path => new URL(path, import.meta.url).href));
+const transform = new Set(['../light/world-env.ts', '../ground/WorldGeometry.ts'].map(path => new URL(path, import.meta.url).href));
 const hooks = registerHooks({ load(url, context, next) {
   if (!transform.has(url)) return next(url, context);
   return { format: 'module', shortCircuit: true, source: ts.transpileModule(readFileSync(new URL(url), 'utf8'), { compilerOptions: { target: ts.ScriptTarget.ESNext, module: ts.ModuleKind.ESNext } }).outputText };
 } });
 const browserGlobal = globalThis as unknown as { location?: URL };
 browserGlobal.location ??= new URL('http://offline.invalid/w/fixture');
-const { parseShotHour, shotClockAt, GodWorldLiving, momentCuts, skyDrawn, whenShotClock } = await import('../world-env.ts');
-const { Daylight } = await import('../WorldGeometry.ts');
-const { createWorldAtmosphere } = await import('../WorldAtmosphere.ts');
+const { parseShotHour, shotClockAt, GodWorldLiving, momentCuts, skyDrawn, whenShotClock } = await import('../light/world-env.ts');
+const { Daylight } = await import('../ground/WorldGeometry.ts');
+const { createWorldAtmosphere } = await import('../light/WorldAtmosphere.ts');
 const { skyBodies } = await import('./astro.ts');
 hooks.deregister();
 
@@ -73,7 +73,7 @@ test('the same world at shot noon/night changes real sun, ambient, sky bodies, p
 });
 
 test('LiveWorld sends the shot clock to lighting/atmosphere and the real clock to world-time labels', () => {
-  const source = readFileSync(new URL('../LiveWorld.tsx', import.meta.url), 'utf8');
+  const source = readFileSync(new URL('../world/LiveWorld.tsx', import.meta.url), 'utf8');
   assert.match(source, /light\.update\(shotClockAt\(/);
   // 3.2: a visitor's time-of-day preview (visitor-hour.ts, view only) stands in for the shot hour when no shot hour is set
   // P7d: before its first take, an adopted early renderer's clock (the page's HTML clock, early-render.ts) stands in
@@ -98,7 +98,7 @@ test('r2.1 shot readiness waits for the first world clock, gives up at its bound
 });
 
 test('a world calendar dates the sky (Eden 2026: early June) and leaves the hour, year and bad values alone', async () => {
-  const { calendarClock } = await import('../world-env.ts');
+  const { calendarClock } = await import('../light/world-env.ts');
   const at = '2026-10-03T19:00:00.000Z', june = { time: { calendar: '06-05' } };
   assert.equal(calendarClock(at, june), '2026-06-05T19:00:00.000Z');
   assert.equal(calendarClock(at, null), at);

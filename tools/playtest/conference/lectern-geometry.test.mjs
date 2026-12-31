@@ -14,7 +14,7 @@ import {provenCases} from '../../entry/prove.mjs';
 import {chunkOf,TICK_US} from '../../../apps/web/src/v2-engine/takes.ts';
 import {TakePeople} from '../../../apps/web/src/replay/take-replay.ts';
 import {idPhase} from '../../../apps/web/src/people/activity-poses.ts';
-import {WorldIdleLife} from '../../../apps/web/src/WorldIdleLife.ts';
+import {WorldIdleLife} from '../../../apps/web/src/people/WorldIdleLife.ts';
 import {conferenceRenderedFacing} from '../../proof/drivers/conference-native-page.mjs';
 
 const entry=JSON.parse(await readFile(new URL('../../../content/kinds/hall/screen_lecture.json',import.meta.url),'utf8'));
@@ -255,7 +255,7 @@ test('facing observer calibrates actual production skin bases and sees applied i
   const { mergeRigBody } = await import('../../../apps/web/src/people/body-merge.ts');
   const { applyHumanFinish } = await import('../../../apps/web/src/people/human-presets/finish.ts');
   const { CHARACTER_WIRE, CHARACTER_CLIPS } = await import('../../../apps/web/src/people/character-wire.ts');
-  const { WorldIdleLife } = await import('../../../apps/web/src/WorldIdleLife.ts');
+  const { WorldIdleLife } = await import('../../../apps/web/src/people/WorldIdleLife.ts');
   const { createHash } = await import('node:crypto');
   const dir = process.env.HUMAN_RIG_DIR ?? new URL('../../../apps/web/public-assets/modular/environment/', import.meta.url).pathname;
   for (const name of ['casual', 'punk', 'woman']) await t.test(name, async () => {

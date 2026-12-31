@@ -7,7 +7,7 @@
 
 import { SpaceMap } from './space-map.ts';
 import { bodyKind, type MapNode } from './inputs.ts';
-import { loadAlone } from '../../quietly.ts';
+import { loadAlone } from '../../start/quietly.ts';
 import type { SpaceIn, SpaceOut } from './space-map.worker.ts';
 import type { MapOnce } from './once.ts';
 

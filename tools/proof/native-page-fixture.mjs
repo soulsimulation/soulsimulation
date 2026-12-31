@@ -64,7 +64,7 @@ export function verifyNativePageArtifacts(checkout, pin) {
   if (!m.template?.startsWith('worlds/templates/') || !git(root, 'ls-files', '--error-unmatch', '--', m.template)) fail('template');
   if (m.map && (!m.map.startsWith('content/worlds/') || !m.source?.[m.map] || !git(root, 'ls-files', '--error-unmatch', '--', m.map))) fail('map');
   if (m.map) inside(root, m.map);
-  for (const required of [m.template, 'apps/web/src/LiveWorld.tsx', 'tools/world-launcher/launcher.mjs', 'v2/tools/dev/run.sh']) if (!m.source?.[required]) fail('source-missing');
+  for (const required of [m.template, 'apps/web/src/world/LiveWorld.tsx', 'tools/world-launcher/launcher.mjs', 'v2/tools/dev/run.sh']) if (!m.source?.[required]) fail('source-missing');
   for (const [file, expected] of Object.entries(m.source)) if (hash(readFileSync(inside(root, file))) !== expected) fail('source-file');
   for (const path of ['apps/web/dist', 'apps/web/dist-assets', 'v2/target/wasm-load/pkg']) {
     if (!m.trees?.[path] || JSON.stringify(files(inside(root, path))) !== JSON.stringify(m.trees[path])) fail('artifact-files');

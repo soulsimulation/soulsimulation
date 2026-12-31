@@ -122,7 +122,7 @@ node tools/camera-reel/run.mjs --scene broadcast-live-eden --variants new
 Film a Broadcast scene with `--variants new`: since #5366 `old` (`?camera=old`) changes Follow only and films the same Broadcast. The runner prints the table below for a Broadcast scene and keeps it in
 `scene.json` `rundown`; `node tools/camera-reel/score.mjs <run or scene folder>` prints it again from the files.
 
-**The rundown.** A Broadcast page keeps `window.__soulsRundown` (apps/web/src/WorldBroadcast.ts), the last 400 shots,
+**The rundown.** A Broadcast page keeps `window.__soulsRundown` (apps/web/src/camera/WorldBroadcast.ts), the last 400 shots,
 always; a Broadcast take saves it with the camera's cost per frame as `<variant>.rundown.json`. One record per framing
 (a framing is the planner's choice and beat, a town view's move, or the ride shot of a choice);
 a record closes when the next opens, so the records cover the take with no gap.

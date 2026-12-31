@@ -712,7 +712,7 @@ function oneFence(binding, edge = { seen: () => false, appSet: () => null, table
       if (SERVED.has(path)) {
         // #4177: published for this stream: the page reads the file; not yet (or none): the old world's live view answers,
         // or, its process not running, none does (the page draws from the stream). The snapshot's wire forms (`?defs=ref`,
-        // `&cols=1`, `&v=<key>`; apps/web/src/snapshot-wire.ts) are answered with the plain one: an answer without
+        // `&cols=1`, `&v=<key>`; apps/web/src/world/snapshot-wire.ts) are answered with the plain one: an answer without
         // x-defs-ref and x-ground-ref is the plain snapshot to the page. Any other query passes through.
         const plain = !url.search || (path === '/v1/world/snapshot' && [...url.searchParams.keys()].every((k) => k === 'defs' || k === 'cols' || k === 'v'));
         let body = null;

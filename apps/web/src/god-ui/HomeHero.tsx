@@ -3,9 +3,9 @@
 // are in styles.css beside the page's frame, and main.tsx's HomeFrame draws it too (without the choices, which need the
 // list), so nothing moves when the list comes.
 import { useEffect, useRef, useState } from 'react';
-import { BASE } from '../base-path.ts';
-import { copyText } from '../clipboard.ts';
-import { countEvent } from '../visitor-counts.ts';
+import { BASE } from '../start/base-path.ts';
+import { copyText } from '../hud/clipboard.ts';
+import { countEvent } from '../start/visitor-counts.ts';
 
 /** The film: one muted loop on the CDN and the still it opens on (the loop's first frame). These two are the first
  *  13.6 s of the README's film, 960x540, 1.35 MB. To change the film, put the new files on the CDN and change these two

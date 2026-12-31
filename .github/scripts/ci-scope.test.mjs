@@ -204,7 +204,7 @@ test('the freeze yardstick alone runs the web suite, which pins its numbers (#80
 });
 
 test('the mars engine suite runs on apps/web changes, and in the full runs; not on a tools change', () => {
-  for (const f of ['apps/web/src/Shell.tsx', 'apps/web/src/replay/take/replay.ts']) assert.ok(names([f]).includes('mars-engine'), f);
+  for (const f of ['apps/web/src/hud/Shell.tsx', 'apps/web/src/replay/take/replay.ts']) assert.ok(names([f]).includes('mars-engine'), f);
   for (const f of ['tools/world-launcher/launcher.mjs', 'packages/kernel/src/x.ts', 'content/kinds/a.json']) assert.ok(!names([f]).includes('mars-engine'), f);
   assert.ok(names(null).includes('mars-engine'));
   assert.equal(JOBS.find(j => j.name === 'mars-engine').heavy, undefined, 'never heavy: its camera budgets are wall time (#1162)');
@@ -256,7 +256,7 @@ test('the soul-tools job runs on its own paths, full scope included, and on noth
   for (const f of ['tools/lib/test-port.ts', 'tools/mars-fidelity/drop-node.mjs', 'content/kinds/chair.json', 'packages/form-rules/src/index.ts']) assert.ok(names([f]).includes('soul-tools'), f);
   for (const f of ['apps/web/index.html', 'docs/testing.md', 'tools/world-launcher/launcher.mjs']) assert.ok(!names([f]).includes('soul-tools'), f);
   // #11205: tools tests import the page's modules or read its files by their text; a change there turned main red, unseen on its own pull request (#11155)
-  for (const f of ['apps/web/src/App.tsx', 'apps/web/src/v2-engine/source/worker.ts', 'apps/web/src/v2-engine/source/node-record.ts', 'apps/web/src/v2-engine/history-worker.ts', 'apps/web/src/cdn-manifest.json', 'apps/web/test/new-check.cpu.mjs']) assert.ok(names([f]).includes('soul-tools'), f);
+  for (const f of ['apps/web/src/App.tsx', 'apps/web/src/v2-engine/source/worker.ts', 'apps/web/src/v2-engine/source/node-record.ts', 'apps/web/src/v2-engine/history-worker.ts', 'apps/web/src/start/cdn-manifest.json', 'apps/web/test/new-check.cpu.mjs']) assert.ok(names([f]).includes('soul-tools'), f);
   assert.ok(names(['pnpm-lock.yaml']).includes('soul-tools'));
   assert.ok(!('paths' in jobsFor(['tools/lib/test-port.ts']).include.find(j => j.name === 'soul-tools')));
 });
@@ -854,7 +854,7 @@ test('low-risk: a diff confined to the allowlist runs soul-tools, kinds (and cli
 });
 
 test('low-risk: form-rules source keeps the web jobs, because apps/web imports it', () => {
-  assert.deepEqual(names(['packages/form-rules/src/looks.ts']).sort(), ['kinds', 'soul-tools', 'types-web', 'web-0', 'web-1', 'web-2', 'web-3']);
+  assert.deepEqual(names(['packages/form-rules/src/looks.ts']).sort(), ['kinds', 'mars-engine', 'soul-tools', 'types-web', 'web-0', 'web-1', 'web-2', 'web-3']);
   const importer = readFileSync(fileURLToPath(new URL('../../apps/web/src/gen-mesh/vocab-look.ts', import.meta.url)), 'utf8');
   assert.match(importer, /packages\/form-rules\/src\/looks\.ts/);
 });
@@ -1153,7 +1153,7 @@ test('a merge group compiles what it changed: v2 with cargo check, the web app w
   assert.deepEqual(g('v2/crates/worldd/src/acts.rs'), { rust: true, web: false });
   assert.deepEqual(g('v2/Cargo.lock'), { rust: true, web: false });
   assert.deepEqual(g('content/moves/nod.json'), { rust: true, web: false }, 'worldd includes the content moves');
-  assert.deepEqual(g('apps/web/src/LiveWorld.tsx'), { rust: false, web: true });
+  assert.deepEqual(g('apps/web/src/world/LiveWorld.tsx'), { rust: false, web: true });
   assert.deepEqual(g('pnpm-lock.yaml'), { rust: false, web: true });
   assert.deepEqual(g('docs/testing.md', 'v2/docs/TRUNK.md', 'v2/crates/sim/README.md'), { rust: false, web: false });
   assert.deepEqual(g('v2/client/served/serve.mjs'), { rust: false, web: false });
@@ -1177,7 +1177,7 @@ test('client-moved (#6216): under v2/client/ a PR changes only the world\'s side
   const side = new RegExp(/WORLD_SIDE: '([^']+)'/.exec(job)[1].replace(/\\\\/g, '\\'));
   const refused = (f) => f.startsWith('v2/client/') && !side.test(f);
   for (const f of ['v2/client/release.json', 'v2/client/README.md', 'v2/client/pin.mjs', 'v2/client/pin.test.mjs', 'v2/client/served/serve.mjs',
-    'v2/client/served/switch.mjs', 'v2/client/served/served.test.mjs', 'v2/client/served/switch.test.mjs', 'v2/client/test/compat/pinned/pinned.test.mjs', 'apps/web/src/main.tsx']) assert.equal(refused(f), false, f);
+    'v2/client/served/switch.mjs', 'v2/client/served/served.test.mjs', 'v2/client/served/switch.test.mjs', 'v2/client/test/compat/pinned/pinned.test.mjs', 'apps/web/src/start/main.tsx']) assert.equal(refused(f), false, f);
   for (const f of ['v2/client/src/cli/souls.mjs', 'v2/client/skill/SKILL.md', 'v2/client/skills/creator.md', 'v2/client/served/build.mjs', 'v2/client/served/eden.mjs',
     'v2/client/pin.mjs.bak', 'v2/client/test/other.test.mjs']) assert.equal(refused(f), true, f);
   assert.match(job, /select\(\.status != "removed"\)/, 'a deleted file is not client work (#7362)');

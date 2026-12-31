@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import type { Daylight } from '../../daylight.ts';
+import type { Daylight } from '../../light/daylight.ts';
 import { LookNext } from './index.ts';
 import { screenShade, shadeLean, shadeScale } from './screen-shade.ts';
 import { sceneFinish } from '../WorldLook.ts';

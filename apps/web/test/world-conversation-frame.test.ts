@@ -1,5 +1,5 @@
 import test from 'node:test';import assert from 'node:assert/strict';import * as THREE from 'three';
-import {conversationFrame} from '../src/WorldConversationFrame.ts';import {containingPlace} from '../src/WorldHover.ts';
+import {conversationFrame} from '../src/speech/WorldConversationFrame.ts';import {containingPlace} from '../src/hud/WorldHover.ts';
 test('group shot includes every speaker at desktop and phone aspects',()=>{
  const people=[{id:'a',p:[-3,0,0] as [number,number,number],yaw:0},{id:'b',p:[3,0,0] as [number,number,number],yaw:Math.PI},{id:'c',p:[0,0,2] as [number,number,number],yaw:0}];
  for(const aspect of [1280/720,390/844]){const camera=new THREE.PerspectiveCamera(45,aspect,.1,1000),shot=conversationFrame(people,camera,[],()=>0);assert.ok(shot);camera.position.copy(shot.position);camera.lookAt(shot.target);camera.updateMatrixWorld();

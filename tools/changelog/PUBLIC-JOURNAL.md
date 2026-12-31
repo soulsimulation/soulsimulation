@@ -31,7 +31,7 @@ verify the selected existing media URLs actually play and the poster is suitable
 rejected takes private. A continuous excerpt may illustrate a released feature, but must not be relabeled as an
 uncut complete take or production verification. Do not create substitute historical footage to fill a gap.
 
-Run `node --test apps/web/src/changelog-page.test.ts` and the web build. Review desktop and phone release → journal →
+Run `node --test apps/web/src/build/changelog-page.test.ts` and the web build. Review desktop and phone release → journal →
 media → return with real input; record proof through the repo proof workflow. Public publication does not depend on
 a live owner-board request. An empty array remains valid for text-only releases.
 

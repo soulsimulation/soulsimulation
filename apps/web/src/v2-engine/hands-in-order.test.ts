@@ -33,7 +33,7 @@ async function layerOf() {
   (globalThis as { location?: unknown }).location ??= new URL('http://offline.invalid/w/fixture');
   const index = new URL('../gen-mesh/index.ts', import.meta.url).href;
   const hook = registerHooks({ load(url, ctx, next) { return url === index ? { format: 'module', shortCircuit: true, source: "export { meshFor } from './registry.ts';" } : next(url, ctx); } });
-  const { WorldEntityLayer } = await import('../WorldEntityLayer.ts').finally(() => hook.deregister()); await import('../gen-mesh/kit.mesh.ts');
+  const { WorldEntityLayer } = await import('../world/WorldEntityLayer.ts').finally(() => hook.deregister()); await import('../gen-mesh/kit.mesh.ts');
   const model = new WorldModel({ constants: { ground: 'land', extent: 350 }, seed: 'hands' }); model.library = coreLibrary();
   const layer = new WorldEntityLayer((p) => p);
   Object.assign(layer, { model, seq: 1, now: 1000, signal: new AbortController().signal }); layer.active = true;

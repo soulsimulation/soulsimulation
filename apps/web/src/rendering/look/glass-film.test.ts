@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { LookNext, tiered, type LookFrameContext } from './index.ts';
 import { filmLight, filmOpacity, setFilmReflection } from './glass-film.ts';
-import { drawOrder } from '../../InstanceOrder.ts';
+import { drawOrder } from '../../drawing/InstanceOrder.ts';
 import type { LookTier } from './tiered.ts';
 import type { WorldLookEntry } from './record.ts';
 

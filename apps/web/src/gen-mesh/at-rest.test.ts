@@ -1,7 +1,7 @@
 // #10998: a thing whose looks table leaves it as built is one picture for all of its kind; one in use has its own.
 import test from 'node:test'; import assert from 'node:assert/strict'; import * as THREE from 'three';
 import { FAMILY_KITS } from '../../../../packages/world-compiler/src/core-kit/index.ts';
-import { instanceable } from '../EntityInstancer.ts';
+import { instanceable } from '../drawing/EntityInstancer.ts';
 import { atRest } from './at-rest.ts';
 import './kit.mesh.ts';
 import { MaterialLib } from './materials.ts';

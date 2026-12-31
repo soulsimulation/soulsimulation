@@ -170,6 +170,6 @@ adds to the page itself and logs that warning once.
 - soul.game's music starts by itself (Chrome is launched with autoplay allowed), but the world's soundscape waits
   for a click and is muted by default, so a stream carries the music only.
 - The page has no stream mode. It reads `?stream=<metres>` as how far from the camera it draws things
-  (`streamOption` in `apps/web/src/WorldEntityLayer.ts`), so the `?stream=1` the tool adds asks for one metre. Rehearse with
+  (`streamOption` in `apps/web/src/world/WorldEntityLayer.ts`), so the `?stream=1` the tool adds asks for one metre. Rehearse with
   `--record` and look at the picture before going live.
 - macOS only; one stream per machine.

@@ -13,7 +13,7 @@ import { Drift } from '../ground/drift.ts';
 import { landColours, ofEarth } from '../ground/earth.ts';
 import { meets, Still, type Square } from '../ground/still.ts';
 import { GroundStones } from '../ground/stones.ts';
-import { arrivalOver } from '../../../arrival-marks.ts';
+import { arrivalOver } from '../../../start/arrival-marks.ts';
 import { BEHIND_MS, behindCard } from '../behind-card.ts';
 import { farBy } from '../ground/far-desk.ts';
 import { farAir, farGround, farUniforms, rangesOf, readFarSky, rockPatch, rockUniforms, Skyline } from '../ground/skyline.ts';

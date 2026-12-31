@@ -34,7 +34,7 @@
 //   GET  /__sim/usage            loopback: the daily usage report from <data>/usage.sqlite, ?days=N (usage.mjs; op.mjs usage)
 //   GET  /__sim/health           the site owner's health page (health-dash.mjs): a data-free shell; ?json=1 = build, host, every
 //                                world, backups, arrivals, new errors, alerts, for loopback or a site owner's Clerk session
-//   POST /__sim/client-errors    a page's error beacon (apps/web/src/client-errors.ts); GET: the operator's summary (direct
+//   POST /__sim/client-errors    a page's error beacon (apps/web/src/start/client-errors.ts); GET: the operator's summary (direct
 //                                loopback only; op.mjs client-errors): top errors by count, world, browser, first/last seen, build
 //   POST /__sim/op/create-world|register-fork|remove-fork, /__sim/op/soul-…, /__sim/op/god-…  410 world.old-engine: they made
 //                                old-engine worlds (#6403) or reached Souls in one
@@ -71,7 +71,7 @@
 // --base /worlds puts all of the above under one path prefix (/worlds/, /worlds/__sim/…, /worlds/w/<slug>/…,
 // /worlds/assets/…), so one reverse-proxy rule serves the launcher beside another release on the same origin
 // without touching its /, /assets, /__sim, /v1 or /w/<its worlds>. The web build must be made with
-// `vite build --base <base>/` plus apps/web/src/base-path.ts (tools/world-launcher/deploy/release.sh does both).
+// `vite build --base <base>/` plus apps/web/src/start/base-path.ts (tools/world-launcher/deploy/release.sh does both).
 //
 // Production (lane P3; tools/world-launcher/deploy/): --base /worlds --public-origin https://sim.eden.art
 // --auth-env <path> --max-worlds N --max-running N --min-free-mb N --world-heap-mb N --create-limit N (--max-worlds,
@@ -1429,7 +1429,7 @@ export async function openLauncher(cfg = {}) {
         if (path === '/') { res.setHeader('vary', 'Accept'); res.setHeader('link', `<${publicOrigin}${B}/llms.txt>; rel="alternate"; type="text/markdown"`); const idx = wantsMarkdown(req.headers.accept) ? await siteIndex() : null;
           if (idx !== null) { res.writeHead(200, { 'content-type': 'text/markdown; charset=utf-8', 'cache-control': 'no-cache' }).end(req.method === 'HEAD' ? undefined : idx); return; } }
         if (path === '/' || path === '/index.html') { if (serveFile(res, join(webDir, 'index.html'), 'no-cache')) return; res.writeHead(500, { 'content-type': 'text/plain' }).end('The web app is not built: pnpm --filter @souls/web build'); return; }
-        // #896: the docs, llms.txt and the changelog's Markdown twin, all built into the web build (apps/web/src/docs-site.ts).
+        // #896: the docs, llms.txt and the changelog's Markdown twin, all built into the web build (apps/web/src/build/docs-site.ts).
         // A page answers as HTML, or as its Markdown twin at <path>.md or for `Accept: text/markdown`.
         if (path === '/llms-full.txt' && serveFile(res, join(webDir, 'llms-full.txt'), 'no-cache', req)) return;
         // #897: the root llms.txt is the build's docs index plus every listed world's reader (registry, per request)
@@ -1443,7 +1443,7 @@ export async function openLauncher(cfg = {}) {
         if ((path === '/changelog' || path === '/changelog/') && serveFile(res, join(webDir, 'changelog.html'), 'no-cache', req)) return;
         // #896: the site's own paths end here: a miss is a plain 404, never handed to a world (which could wake it)
         if (negotiated || path === '/llms.txt' || path === '/llms-full.txt') { res.removeHeader('vary'); json(res, 404, { ok: false, code: 'docs.not-found' }); return; }
-        // lane P4: the installable-app manifest beside the world list (apps/web/src/pwa-manifest.ts)
+        // lane P4: the installable-app manifest beside the world list (apps/web/src/build/pwa-manifest.ts)
         if (path === '/manifest.webmanifest' && serveFile(res, join(webDir, 'manifest.webmanifest'), 'public, max-age=3600', req)) return;
         if (path.startsWith('/assets/')) { const f = inside(webDir, path); if (f && serveFile(res, f, 'public, max-age=31536000, immutable', req)) return; }  // P1: req = ETag/304 + precompressed .br/.gz
         // this release's /modular (the humanoid kit and the environment GLBs; release.sh links the commit's own copy into

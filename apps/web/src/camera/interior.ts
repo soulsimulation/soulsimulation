@@ -59,7 +59,7 @@ import { ownRect } from '@souls/ground/cells';
 import { BLOCKED, CELL, DOOR, inRing, N, TILE, type Rooms, type Tile, type TileUpdate } from './space-map/space-map.ts';
 import { DEG, type Shot, type Space } from './planner/shots.ts';
 import { STEP, type Subject, type Vec3 } from './planner/subject.ts';
-import { bodyPoints, EMPTY } from '../broadcast-empty.ts';
+import { bodyPoints, EMPTY } from './broadcast-empty.ts';
 import { INTERIOR, lensFor, OLD, sizeFor, spanLens, toEdge } from './interior-numbers.ts';
 
 /** Broadcast's subject this frame: where its bodies stand (feet, the lead first), the places it is not filmed from, and the

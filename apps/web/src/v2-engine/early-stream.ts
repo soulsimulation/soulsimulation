@@ -7,8 +7,8 @@
 // Small on purpose: phase one loads it.
 import { makeReader } from './reader.ts';
 import { streamReadUrl } from './stream-cdn.ts';
-import { apiPath } from '../world-path.ts';
-import { arrivalMark } from '../arrival-marks.ts';
+import { apiPath } from '../start/world-path.ts';
+import { arrivalMark } from '../start/arrival-marks.ts';
 
 type PageConfig = { v2Stream?: unknown; v2Replica?: unknown; v2StreamOrigin?: unknown; v2Views?: unknown };
 const pageConfig = (): PageConfig | undefined => typeof window === 'undefined' ? undefined : (window as unknown as { __simConfig?: PageConfig }).__simConfig;

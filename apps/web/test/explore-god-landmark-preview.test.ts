@@ -4,8 +4,8 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import * as THREE from 'three';
-import {godTourViews, placeLabel} from '../src/world-env.ts';
-import {WorldPlacePreviews} from '../src/WorldPlacePreviews.ts';
+import {godTourViews, placeLabel} from '../src/light/world-env.ts';
+import {WorldPlacePreviews} from '../src/places/WorldPlacePreviews.ts';
 
 /** A 24 x 18 m hall at (60, 0, -40), built from 1 m tiles so slicing by radius is measurable. */
 function hall(){const root=new THREE.Group();root.name='entity-world';const things=new THREE.Group();root.add(things);

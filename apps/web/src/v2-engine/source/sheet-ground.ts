@@ -3,8 +3,8 @@
 // are here it answers from them, as in a smaller world; elsewhere from the two triangles of the 32 m cell, the very ones the
 // simple ground draws (FarGround.ts), so that what stands there stands on what is seen.
 import { TILE_M, TILE_N, Terrain, tileKey, tileOf } from '@souls/ground';
-import type { SquareForm } from '../../FarGround.ts';
-import { BLOCK_M } from '../../ground-size.ts';
+import type { SquareForm } from '../../ground/FarGround.ts';
+import { BLOCK_M } from '../../ground/ground-size.ts';
 import { NO_GROUND, type GroundMsg, type Sheet } from './far-ground.ts';
 
 /** A sheet's points and cells along a side, a cell's side, the sheet's; a square's cells, tiles and sheets' squares along a side. */

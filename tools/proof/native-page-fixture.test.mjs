@@ -16,7 +16,7 @@ function fixture(t, options = {}) {
   const root = mkdtempSync(join(parent, 'artifacts-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const write = (file, content = 'fixture') => { mkdirSync(dirname(join(root, file)), { recursive: true }); writeFileSync(join(root, file), content); };
-  for (const file of ['worlds/templates/hello-hamlet.json', 'apps/web/src/LiveWorld.tsx', 'tools/world-launcher/launcher.mjs', 'v2/tools/dev/run.sh', 'content/worlds/mars/map.json']) write(file);
+  for (const file of ['worlds/templates/hello-hamlet.json', 'apps/web/src/world/LiveWorld.tsx', 'tools/world-launcher/launcher.mjs', 'v2/tools/dev/run.sh', 'content/worlds/mars/map.json']) write(file);
   execFileSync('git', ['init', '-q', root]); execFileSync('git', ['-C', root, 'add', '.']);
   execFileSync('git', ['-C', root, '-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.com', 'commit', '-qm', 'fixture']);
   // Synthetic source repository; ordinary configured commit hooks remain enabled.
@@ -35,7 +35,7 @@ test('pinned product, template, browser-independent asset trees and executable b
 test('artifact receipts reject wrong pin, dirty product sources and path escapes', t => {
   const f = fixture(t); assert.throws(() => verifyNativePageArtifacts(f.root, { ...f.pin, hash: '0'.repeat(64) }), /artifact-pin/);
   assert.throws(() => verifyNativePageArtifacts(f.root, { ...f.pin, file: '../pin.json' }), /artifact-path/);
-  f.write('apps/web/src/LiveWorld.tsx', 'changed'); assert.throws(() => verifyNativePageArtifacts(f.root, f.pin), /source-pin/);
+  f.write('apps/web/src/world/LiveWorld.tsx', 'changed'); assert.throws(() => verifyNativePageArtifacts(f.root, f.pin), /source-pin/);
 });
 test('finite startup command is registered before failure and timeout escalates an owned group', async () => {
   const seen = [], events = [];

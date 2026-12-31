@@ -8,7 +8,7 @@ import { registerMesh, type MeshCtx } from './registry.ts';
 import { landGoesOn } from './beyond.ts';
 import { areaColourFor, areaPaintFor, groundBaseFor, groundRealismFor, laidSnow } from './ground-palette.ts';
 import { areasOf, mostlyOwn, SNOW } from './own-ground.ts';
-import { applyWorldRealism, applyMownTurf } from '../WorldEdenRealism.ts';
+import { applyWorldRealism, applyMownTurf } from '../ground/WorldEdenRealism.ts';
 import { EDGE_M, SOFT_LIFT, softAlong, softAway, softGround, softOrder, softSides } from './soft-ground.ts';
 import { Soup, layerOf, distEdge, drapeArea, drapeAreaSteps, h01, hf, inPoly, mix, rgb, scale, soupMesh, type RGB, type V3 } from './soup.ts';
 

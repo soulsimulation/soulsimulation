@@ -1,7 +1,7 @@
 // #10189: what the mouse finds (hover, click, wheel) goes by the triangle cells: the same things as three's own search over
 // every triangle, and the cells of a large model are made in slices.
 import test from 'node:test';import assert from 'node:assert/strict';import * as THREE from 'three';
-import {WorldVisibilityInstances} from '../src/WorldVisibilityInstances.ts';import {WorldHover} from '../src/WorldHover.ts';
+import {WorldVisibilityInstances} from '../src/drawing/WorldVisibilityInstances.ts';import {WorldHover} from '../src/hud/WorldHover.ts';
 
 const rng=(seed:number)=>(a:number,b:number)=>{seed=(Math.imul(seed,1103515245)+12345)>>>0;return a+(b-a)*seed/2**32;};
 const dome=(r:number,w=96,h=32)=>new THREE.SphereGeometry(r,w,h,0,2*Math.PI,0,Math.PI/2);

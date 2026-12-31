@@ -8,7 +8,7 @@
 // look is the one it was brought over with, which the directory lists. Initials stay only when the drawing fails.
 import type { HomeSoul } from './HomeSouls.tsx';
 import { portraitBody } from '../v2-engine/portrait-body.ts';
-import { loadAlone } from '../quietly.ts';
+import { loadAlone } from '../start/quietly.ts';
 
 /** A drawn portrait as a `data:` PNG URL, or null when it could not be drawn. */
 export type DrawPortrait = (soul: HomeSoul) => Promise<string | null>;

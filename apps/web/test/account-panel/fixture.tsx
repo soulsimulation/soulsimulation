@@ -1,10 +1,10 @@
 // Isolated UI fixture: real account component/hooks, synthetic directory and session only.
 import { createRoot } from 'react-dom/client';
-import { useSession, publishSession } from '../../src/auth-session.ts';
-import { SoulAccount } from '../../src/SoulAccount.tsx';
+import { useSession, publishSession } from '../../src/account/auth-session.ts';
+import { SoulAccount } from '../../src/account/SoulAccount.tsx';
 import { useV2AccountSouls, useV2OwnedSouls } from '../../src/v2-engine/owner-mailbox.ts';
-import type { AuthCtx } from '../../src/Shell.tsx';
-import type { Souls, Api } from '../../src/useSouls.ts';
+import type { AuthCtx } from '../../src/hud/Shell.tsx';
+import type { Souls, Api } from '../../src/souls/useSouls.ts';
 const api: Api = async () => { throw Error('Legacy account API must not be used'); };
 const sim = { me: null, conn: { replica: { souls: new Map() } } } as unknown as Souls;
 function App() {

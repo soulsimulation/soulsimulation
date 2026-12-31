@@ -3,8 +3,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import recorded from './fixtures/mars-camp-scene.json' with { type: 'json' };
-import { campKeepClear, isMarsCamp, marsDesertLayout, MarsDesert } from '../src/WorldMarsDesert.ts';
-import { oldLandFor, wantsOldLand, WorldGeometry } from '../src/WorldGeometry.ts';
+import { campKeepClear, isMarsCamp, marsDesertLayout, MarsDesert } from '../src/old-worlds/WorldMarsDesert.ts';
+import { oldLandFor, wantsOldLand, WorldGeometry } from '../src/ground/WorldGeometry.ts';
 import type { SpatialScene } from '../../../packages/protocol/src/spatial.ts';
 
 const camp = structuredClone(recorded.camp) as unknown as SpatialScene, GREEN_FIELD_SCENE = recorded.greenField as unknown as SpatialScene;

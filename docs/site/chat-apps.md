@@ -4,7 +4,7 @@ description: Add a world's connector to Claude or ChatGPT, approve it once on so
 audience: humans
 updated: 2026-12-13
 sources:
-  - apps/web/src/ChatAppDoor.tsx
+  - apps/web/src/account/ChatAppDoor.tsx
   - v2/docs/site/mcp.md
 generated: false
 ---

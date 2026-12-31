@@ -5,8 +5,8 @@ import * as THREE from 'three';
 import { skyBodies, moonPhase, civilMs } from '../src/atmosphere/astro.ts';
 import { GRADE_A, GRADE_B, setGrade, clearGrade } from '../src/atmosphere/grade.ts';
 import { Halos } from '../src/atmosphere/halos.ts';
-import { installNightLighting, NIGHT_MAP_BOUNDS } from '../src/WorldNightLights.ts';
-import { paintGroundOcclusion } from '../src/WorldGroundOcclusion.ts';
+import { installNightLighting, NIGHT_MAP_BOUNDS } from '../src/light/WorldNightLights.ts';
+import { paintGroundOcclusion } from '../src/ground/WorldGroundOcclusion.ts';
 
 test('moon phase (mean synodic month): new moon about 10–11 Oct 2026, full about 25–26 Oct', () => {
   const p = (iso: string) => moonPhase(civilMs(iso)!);

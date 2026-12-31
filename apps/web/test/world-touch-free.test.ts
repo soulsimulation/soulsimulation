@@ -3,9 +3,9 @@ import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import type { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { WorldTouchFree, inStickZone, stickDeflection, STICK_RADIUS, LONG_PRESS_MS, type TouchCamera } from '../src/touch/WorldTouchFree.ts';
-import { WorldRtsCamera, RISE_PER_PIXEL, farLimit } from '../src/WorldRtsCamera.ts';
-import { cameraSpeed, KEY_EASE } from '../src/WorldCameraSpeed.ts';
-import { createWorldOrbitControls, type NavigationContext } from '../src/WorldNavigation.ts';
+import { WorldRtsCamera, RISE_PER_PIXEL, farLimit } from '../src/camera/WorldRtsCamera.ts';
+import { cameraSpeed, KEY_EASE } from '../src/camera/WorldCameraSpeed.ts';
+import { createWorldOrbitControls, type NavigationContext } from '../src/camera/WorldNavigation.ts';
 
 // #891 touch Free camera. A 400 × 800 phone view: the stick zone is x ≤ 180, y ≥ 440.
 const VIEW = { left: 0, top: 0, width: 400, height: 800 };

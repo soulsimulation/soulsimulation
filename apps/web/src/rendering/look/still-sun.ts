@@ -12,7 +12,7 @@
  *
  *  Here is what every page knows of it: the question shaders ask, and when the map is wanted. The map itself is ./still-maps.ts. */
 import * as THREE from 'three';
-import { loadAlone } from '../../quietly.ts';
+import { loadAlone } from '../../start/quietly.ts';
 import { stillMap } from '../SunShadowCache.ts';
 import { lookWarn } from './material-hooks.ts';
 import { lookProbe, type LookFrame, type LookFrameContext } from './registry.ts';
@@ -47,7 +47,7 @@ export function stillSun(load = () => loadAlone(() => import('./still-maps.ts'))
       tellSunAt(light); tellSunRim(light.sun.shadow);
       if (!wholeShadows || !box || tier !== 'full' || !light.baked || renderer.capabilities.maxTextureSize < STILL_WIDE) { if (still) stop(); return; }
       if (!asked) { asked = true; void load().then((it) => { code = it; }, (e: unknown) => lookWarn('still-sun', e)); }
-      // until the world has a clock the page puts up a sun of its own (../../daylight.ts): a map for that one would hold half a world, and at night nothing would be added to it. A world without a clock keeps the page's own map
+      // until the world has a clock the page puts up a sun of its own (../../light/daylight.ts): a map for that one would hold half a world, and at night nothing would be added to it. A world without a clock keeps the page's own map
       if (!code || (daylight === null && !still?.ready)) return;
       (still ??= new code.StillSun(renderer, light.baked)).aim(box, light.sun, performance.now(), shot, camera);
     },

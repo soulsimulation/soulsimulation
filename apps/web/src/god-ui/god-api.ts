@@ -2,13 +2,13 @@
 // edits, undo/redo, flags, previews. One origin may front many worlds (the
 // launcher), so the token is kept per world and checked against the world id it
 // was minted for.
-import { BASE } from '../base-path.ts';
-import { apiPath, worldKey } from '../world-path.ts';
+import { BASE } from '../start/base-path.ts';
+import { apiPath, worldKey } from '../start/world-path.ts';
 import { isFlagDef } from './checklist.ts';
-import { userAuthHeaders, watchSession, session } from '../auth-session.ts';
+import { userAuthHeaders, watchSession, session } from '../account/auth-session.ts';
 import { statusPoll } from './status-poll.ts';
 import { v2PageWorldName, v2World } from '../v2-engine/owner-mailbox.ts';
-import { worldTitle } from '../world-title.ts';
+import { worldTitle } from '../start/world-title.ts';
 import type { V2Creator } from '../v2-engine/creator-socket.ts';
 export { isFlagDef };
 

@@ -22,8 +22,8 @@ import {FluteAudio} from './flute-audio.ts';
 // longer restarts sounds: a source that drops out of hearing keeps its voice, silent, for LINGER_MS and picks up where it
 // was if it is heard again, a source that follows the listener (the sea) is heard wherever the camera is, and a voice's
 // event clock never fires a backlog of notes when it comes back.
-import {audioSettings,setAudioSettings,subscribeAudioSettings} from '../audio-settings.ts';
-import { musicHeard } from '../further-back.ts';
+import {audioSettings,setAudioSettings,subscribeAudioSettings} from '../score/audio-settings.ts';
+import { musicHeard } from '../world/further-back.ts';
 import { kettleHeat, type WorldModel } from '@souls/world-compiler';
 import { accompanistOf, crackle, drumHits, PIANO_FADE, PIECE_COUNT, pianoEndAt, pianoNotes, pianoReadyAt, pieceNotes, recordNotes, sungNotes, type Accompanist } from '../people/piano-score.ts';
 import { RADIO_STATIONS, stationEvents, TUNE, type RadioEvent } from './radio-stations.ts';
@@ -35,13 +35,13 @@ import { nightOf } from './motion.ts';
 import { linkEnds } from './link-ends.ts';
 import { Strikes, StrikesThen, toldBy, type Struck } from './struck.ts';
 import { playSpeed, v2History } from '../v2-engine/history-now.ts';
-import { sharedCoverProbe, type CoverProbe } from '../world-env.ts';
-import { arrivalOver } from '../arrival-marks.ts';
-import { audible, audioFocus } from '../audio-focus.ts';
+import { sharedCoverProbe, type CoverProbe } from '../light/world-env.ts';
+import { arrivalOver } from '../start/arrival-marks.ts';
+import { audible, audioFocus } from '../score/audio-focus.ts';
 import { openPageSound } from './sound-start.ts';
 import { musicGesture, musicLevel, musicTap, musicLog, musicPlaying, musicState, musicTrackSeconds, nextPiece, syncMusic } from './music.ts';
 import type * as THREE from 'three';
-import { loadAlone } from '../quietly.ts';
+import { loadAlone } from '../start/quietly.ts';
 
 export { condition, distanceTo, falloff, emittersOf } from './sound-plan.ts';
 export type { SoundKind, SoundSpec } from './sound-plan.ts';

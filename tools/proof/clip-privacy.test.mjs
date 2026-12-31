@@ -11,15 +11,15 @@ import { REPO_ROOT } from '../lib/paths.mjs';
 const app = (file) => readFileSync(new URL(`../../apps/web/src/${file}`, import.meta.url), 'utf8');
 
 test('the wording watched for is the app\'s own: a copy change fails here, not in a published clip', () => {
-  const ask = /ask:`(Reconnect to [^`]*)`/.exec(app('soul-state.ts'))[1];
+  const ask = /ask:`(Reconnect to [^`]*)`/.exec(app('souls/soul-state.ts'))[1];
   assert.deepEqual(pageTextHits(ask, ''), ['reconnect-box']);
-  const prompt = /return `(Read \$\{base\}[^`]*)`/.exec(app('AgentMessageBox.tsx'))[1];
+  const prompt = /return `(Read \$\{base\}[^`]*)`/.exec(app('souls/AgentMessageBox.tsx'))[1];
   assert.deepEqual(pageTextHits(prompt, ''), ['start-prompt']);
 });
 
 test('the other prompts that print a URL are caught by the host: new Soul, God Mode\'s connect line, For agents', () => {
   const fill = (template) => template.replace(/\$\{\w+\}/g, 'http://127.0.0.1:4710/w/a/x.md');
-  const soul = /text:`(Read \$\{instructionsUrl\}[^`]*)`/.exec(app('auth-ui.ts'))[1];
+  const soul = /text:`(Read \$\{instructionsUrl\}[^`]*)`/.exec(app('account/auth-ui.ts'))[1];
   const god = /const line = [^`\n]*`(Read \$\{url\}[^`]*)`/.exec(app('god-ui/GodModal.tsx'))[1];
   const agents = /agentPrompt = [^`]*`(Read \$\{origin\}[^`]*)`/.exec(app('god-ui/HomeHero.tsx'))[1];
   for (const prompt of [soul, god, agents]) assert.deepEqual(pageTextHits(fill(prompt), '127.0.0.1'), ['page-host'], prompt);

@@ -1,4 +1,4 @@
-import type { PlayDelay } from '../../apps/web/src/play-delay.ts';
+import type { PlayDelay } from '../../apps/web/src/world/play-delay.ts';
 import type { V2Bridge } from '../../apps/web/src/v2-engine/bridge.ts';
 
 export type Arrival = { at: number; m: Parameters<V2Bridge['receive']>[0] };

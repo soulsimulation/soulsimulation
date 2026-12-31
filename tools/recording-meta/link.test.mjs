@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { placeTimeLink, readPlaceTimeLink, TICK_US } from './meta.mjs';
 import { TICK_US as PAGE_TICK_US } from '../../apps/web/src/v2-engine/takes.ts';
 import { momentTick } from '../../apps/web/src/v2-engine/moment-link.ts';
-import { linkPlace } from '../../apps/web/src/place-link.ts';
+import { linkPlace } from '../../apps/web/src/places/place-link.ts';
 
 test('L4: a sidecar\'s world, place and time make a link the page reads back to the same place and time', () => {
   assert.equal(TICK_US, PAGE_TICK_US);

@@ -3,11 +3,11 @@ import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import { buildSync } from 'esbuild';
-import type { Session } from '../auth-session.ts';
+import type { Session } from '../account/auth-session.ts';
 
 // Separate bundles model separate world documents; storage remains origin-shared.
-const code = buildSync({ stdin: { contents: 'export * from "./god-api.ts"; export {publishSession} from "../auth-session.ts";', resolveDir: fileURLToPath(new URL('.', import.meta.url)) }, bundle: true, platform: 'node', format: 'cjs', write: false }).outputFiles[0].text;
-type Api = typeof import('./god-api.ts') & Pick<typeof import('../auth-session.ts'), 'publishSession'>;
+const code = buildSync({ stdin: { contents: 'export * from "./god-api.ts"; export {publishSession} from "../account/auth-session.ts";', resolveDir: fileURLToPath(new URL('.', import.meta.url)) }, bundle: true, platform: 'node', format: 'cjs', write: false }).outputFiles[0].text;
+type Api = typeof import('./god-api.ts') & Pick<typeof import('../account/auth-session.ts'), 'publishSession'>;
 const account = (scope = 'one'): Session => ({ mode: 'clerk', ready: true, authed: true, scope, label: 'Same label', getToken: async () => scope, login() {}, logout() {} });
 function deferred<T>() { let resolve!: (value: T) => void; const promise = new Promise<T>(r => { resolve = r; }); return { promise, resolve }; }
 const response = (token: string) => Response.json({ token });

@@ -7,7 +7,7 @@ import { CHARACTER_WIRE } from '../people/character-wire.ts';
 import * as handsFollow from '../people/hands-follow.ts';
 import { HumanViews, setHumanGround } from '../people/humans.ts';
 import { palm, type Arm } from '../people/rig.ts';
-import { handsAtPlace, WorldIdleLife, type IdleSoul } from '../WorldIdleLife.ts';
+import { handsAtPlace, WorldIdleLife, type IdleSoul } from '../people/WorldIdleLife.ts';
 import { template } from './hand-reach-fixture.ts';
 
 type Seen = { arms: Arm[]; prop?: { kind: string; obj: THREE.Object3D } };

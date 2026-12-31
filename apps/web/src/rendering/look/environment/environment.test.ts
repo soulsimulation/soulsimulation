@@ -10,8 +10,8 @@ import { readSky, skyColours, skyOnGround, type SkyNow } from './sky-colours.ts'
 import { duskShare, skyShares } from './sky-light.ts';
 
 (globalThis as { location?: unknown }).location ??= new URL('http://offline.invalid/w/fixture');  // world-path.ts reads it on import
-const { Daylight } = await import('../../../daylight.ts');
-const { createWorldAtmosphere } = await import('../../../WorldAtmosphere.ts');
+const { Daylight } = await import('../../../light/daylight.ts');
+const { createWorldAtmosphere } = await import('../../../light/WorldAtmosphere.ts');
 const { lookExposure } = await import('../../WorldLook.ts');
 
 const TUNING = { sky: 1, skyHue: 1, ground: '#c08040', bounce: 0.5, nightSky: 1.5, nightLeast: 0, nightColour: '#ffffff' };

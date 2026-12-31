@@ -96,7 +96,7 @@ export async function waitLive(page, sec = 15) {
  *  second page read 23 s where the same machine alone takes about 10. Cookies stay, so a signed-in page is still signed in. */
 export const restPage = (page) => page.goto('about:blank').catch(() => {});
 
-/** The page's own marks on its way to Live (sim:<name>, apps/web/src/arrival-marks.ts), each at its first time in seconds
+/** The page's own marks on its way to Live (sim:<name>, apps/web/src/start/arrival-marks.ts), each at its first time in seconds
  *  since the page began, and how long its main thread was held till then. '' when the page has none. */
 export async function wayToLive(page) {
   return page.evaluate(async () => {

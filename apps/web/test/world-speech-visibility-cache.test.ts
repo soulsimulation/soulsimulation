@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import {WorldRenderedVisibility} from '../src/WorldRenderedVisibility.ts';
+import {WorldRenderedVisibility} from '../src/camera/WorldRenderedVisibility.ts';
 
 const pose={position:[0,0,6],target:[0,0,-6],fov:50};
 const subject={anchor:{p:[0,0,-6],yaw:0,points:[[0,0,-6]]}};

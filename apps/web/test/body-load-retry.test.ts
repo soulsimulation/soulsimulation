@@ -12,7 +12,7 @@ import {ThreeResources} from '../src/drawing/three-resources.ts';
 import {RETRY_DELAYS_MS, transientLoadError, withRetry} from '../src/drawing/retry.ts';
 import {HumanoidKit, humanoidKit} from '../src/humanoid/compose.ts';
 import {lookKey, resolveLook} from '../src/humanoid/look.ts';
-import {WorldBodyModels} from '../src/WorldBodyModels.ts';
+import {WorldBodyModels} from '../src/people/WorldBodyModels.ts';
 
 const PUBLIC = new URL('../public-assets/', import.meta.url).pathname;
 const ENV = PUBLIC + 'modular/environment/', KIT = PUBLIC + 'modular/humanoid/';

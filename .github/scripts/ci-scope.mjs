@@ -261,7 +261,7 @@ export const LOW_RISK = /^(?:tools\/entry|content\/(?:kinds|asks|moves|activitie
 const LOW_RISK_ROOT = file => /^[^/]+\.md$/.test(file) && !['AGENTS.md', 'CLAUDE.md'].includes(file);
 export const lowRisk = files => Array.isArray(files) && files.length > 0 && files.every(f => LOW_RISK.test(f) || LOW_RISK_ROOT(f));
 /** apps/web/src/gen-mesh/vocab-look.ts imports packages/form-rules/src/looks.ts: a change there keeps the web
- * typecheck, build and bundle comparison (types-web) and the web unit suite. */
+ * typecheck, build and bundle comparison (types-web) and the page's tests (the web unit suite and mars-engine). */
 export const LOW_RISK_WEB = /^packages\/form-rules\/src\//;
 
 /** Changelog fragments (changes/README.md). */
@@ -278,7 +278,7 @@ export function jobsFor(all, reason = all === null ? 'no usable base' : 'an empt
   // path map reads changes/ as unmapped and every PR with a fragment ran every job.
   const files = all.some(f => !FRAGMENT.test(f)) ? all.filter(f => !FRAGMENT.test(f)) : all;
   if (lowRisk(files)) {
-    const web = files.some(f => LOW_RISK_WEB.test(f)) ? ['types-web', 'web'] : [];
+    const web = files.some(f => LOW_RISK_WEB.test(f)) ? ['types-web', 'web', 'mars-engine'] : [];
     const include = JOBS.filter(job => web.includes(job.kind) || files.some(f => job.paths?.test(f))).map(strip).map(withTests(files));
     return { scope: include.length ? 'low-risk' : 'none', steps: [], include, diff: { files: files.length, lowRisk: true } };
   }

@@ -1,5 +1,5 @@
 import test from 'node:test';import assert from 'node:assert/strict';import * as THREE from 'three';
-import {WorldGeometry} from '../src/WorldGeometry.ts';import {InitialWorldReadiness} from '../src/InitialWorldReadiness.ts';import {StaticBatchOwner} from '../src/rendering/StaticBatchOwner.ts';
+import {WorldGeometry} from '../src/ground/WorldGeometry.ts';import {InitialWorldReadiness} from '../src/start/InitialWorldReadiness.ts';import {StaticBatchOwner} from '../src/rendering/StaticBatchOwner.ts';
 test('legacy campus/building attachments finish the finite gate before one batch preparation and first-frame reveal',async()=>{
  const geometry=new WorldGeometry(null),scene=new THREE.Scene();scene.add(geometry.group);const batches=new StaticBatchOwner(scene),abort=new AbortController(),gate=new InitialWorldReadiness(1),pending=new Map<string,(value:unknown)=>void>(),bytes:{url:string;loaded:number}[]=[];
  const loader={loadAsync:(url:string,onProgress?:(e:ProgressEvent)=>void)=>new Promise(resolve=>pending.set(url,v=>{onProgress?.({loaded:128,total:0,lengthComputable:false} as ProgressEvent);resolve(v);} ))};

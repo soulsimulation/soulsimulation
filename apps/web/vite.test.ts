@@ -15,7 +15,7 @@ import { slowestKind } from './src/v2-engine/things-then.ts';
 import { sidesOf } from './src/v2-engine/rally-turns.ts';
 import { sampleTake } from './src/replay/take/replay.ts';
 import type { Take } from './src/replay/take/types.ts';
-import { WorldGames } from './src/WorldGames.ts';
+import { WorldGames } from './src/things/WorldGames.ts';
 import { V2Bridge } from './src/v2-engine/bridge.ts';
 import { setKindEntries } from './src/v2-engine/kind-entries.ts';
 import { KIND_BOUNDS, KIND_SLOTS } from './src/v2-engine/source/kind-bounds.ts';
@@ -98,10 +98,10 @@ test('#6514: the first phase is the early entry and its static imports; past the
   const chunk = (fileName: string, bytes: number, imports: string[], modules: Record<string, number>) =>
     ({ fileName, name: fileName.replace(/-.*/, ''), code: 'x'.repeat(bytes), imports, modules: Object.fromEntries(Object.entries(modules).map(([id, n]) => [id, { renderedLength: n }])) });
   const chunks = [
-    chunk('early-a.js', 100, ['vendor-b.js', 'layer-c.js'], { '/src/early-entry.ts': 120 }),
+    chunk('early-a.js', 100, ['vendor-b.js', 'layer-c.js'], { '/src/start/early-entry.ts': 120 }),
     chunk('vendor-b.js', 5_000, [], { '/node_modules/three/build/three.core.js': 4_000, '/node_modules/zod/index.js': 2_000 }),
-    chunk('layer-c.js', 900, ['vendor-b.js'], { '/src/WorldEntityLayer.ts': 1_500 }),
-    chunk('main-d.js', 70_000, ['vendor-b.js'], { '/src/Shell.tsx': 90_000 }),   // phase two: not counted
+    chunk('layer-c.js', 900, ['vendor-b.js'], { '/src/world/WorldEntityLayer.ts': 1_500 }),
+    chunk('main-d.js', 70_000, ['vendor-b.js'], { '/src/hud/Shell.tsx': 90_000 }),   // phase two: not counted
   ];
   const p = phaseOne(chunks, 'early-a.js');
   assert.deepEqual(p.files.map((f) => f.file), ['early-a.js', 'vendor-b.js', 'layer-c.js']);
@@ -212,7 +212,7 @@ test('whatever reads the build\'s copy of an entry is among the readers asked ab
   const src = new URL('./src/', import.meta.url), found: Record<string, number> = {};
   for (const f of readdirSync(src, { recursive: true }) as string[]) { if (!/(?<!\.test)\.tsx?$/.test(f)) continue;
     const n = readFileSync(new URL(f, src), 'utf8').match(/\bkindEntry\(/g)?.length; if (n) found[f] = n; }
-  assert.deepEqual(found, { 'LiveWorld.tsx': 1 /* front */, 'camera/world-facts.ts': 2 /* tune, strikes */, 'v2-engine/bridge.ts': 3 /* contacts, outlets and grips, ride, drive, reads by one line; moved; whether there is one (#11542) */, 'v2-engine/creator-kinds.ts': 5 /* drawn, three times (its own; a stand without its thing, #11483; for a scene's own copy, #12009); whether there is one (#11542); whether there is one (#12109) */, 'v2-engine/rally-turns.ts': 1 /* rally */, 'v2-engine/struck-then.ts': 1 /* strikes */, 'v2-engine/things-then.ts': 1 /* slowest */ },
+  assert.deepEqual(found, { 'world/LiveWorld.tsx': 1 /* front */, 'camera/world-facts.ts': 2 /* tune, strikes */, 'v2-engine/bridge.ts': 3 /* contacts, outlets and grips, ride, drive, reads by one line; moved; whether there is one (#11542) */, 'v2-engine/creator-kinds.ts': 5 /* drawn, three times (its own; a stand without its thing, #11483; for a scene's own copy, #12009); whether there is one (#11542); whether there is one (#12109) */, 'v2-engine/rally-turns.ts': 1 /* rally */, 'v2-engine/struck-then.ts': 1 /* strikes */, 'v2-engine/things-then.ts': 1 /* slowest */ },
     'a new one goes into `readers` of the test above, then here');
 });
 

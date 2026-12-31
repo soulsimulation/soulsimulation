@@ -35,7 +35,7 @@ test('canonical held quantity, owner and arrival controls follow production palm
   (globalThis as {location?:unknown}).location??=new URL('http://offline.invalid/w/fixture');
   const index=new URL('../gen-mesh/index.ts',import.meta.url).href;
   const hook=registerHooks({load(url,context,next){return url===index?{format:'module',shortCircuit:true,source:"export {meshFor} from './registry.ts';"}:next(url,context);}});
-  const {WorldEntityLayer}=await import('../WorldEntityLayer.ts').finally(()=>hook.deregister());
+  const {WorldEntityLayer}=await import('../world/WorldEntityLayer.ts').finally(()=>hook.deregister());
   const layer=new WorldEntityLayer(p=>p);
   (layer as unknown as {model:WorldModel}).model=new WorldModel({constants:{ground:'land'},seed:'canonical-held'});
   (layer as unknown as {model:WorldModel}).model.library=coreLibrary();

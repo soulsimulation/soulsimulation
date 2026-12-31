@@ -1,7 +1,7 @@
 // Whether this page shows Build's boxes, and their code, which comes only where they are shown (edit-preview.ts). While it
 // is on its way, and where it does not come, Build is as it was before there were boxes.
 import type { Intersection, Object3D } from 'three';
-import { loadAlone } from '../quietly.ts';
+import { loadAlone } from '../start/quietly.ts';
 
 /** Whether every creator's page shows the boxes. The address decides for one page (`?boxes=1`, `?boxes=0`). */
 export const PREVIEW_BOXES = true;

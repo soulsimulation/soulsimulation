@@ -5,7 +5,7 @@ import { moveRec } from './source/move-record.ts';
 import { holdClimbFrom, holdLineAt, onLineAt, recordHoldClimb, standsAfter, type HoldClimb } from './take-holds.ts';
 import { activityAt, chunkOf, TICK_US, type Body } from './takes.ts';
 import { doingOf } from './doing.ts';
-import { doingText } from '../place-names.ts';
+import { doingText } from '../places/place-names.ts';
 import { sampleTake } from '../replay/take/replay.ts';
 import type { Take } from '../replay/take/types.ts';
 import { holdLinePose, limbAt, RAMP, type HoldLineTake } from '../people/hold-line-pose.ts';

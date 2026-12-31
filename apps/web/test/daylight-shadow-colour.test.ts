@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import { Daylight } from '../src/daylight.ts';
+import { Daylight } from '../src/light/daylight.ts';
 
 test('both shadow maps of the sun: one channel of colour, the depth as three makes it for soft shadows', () => {
   const light = new Daylight(new THREE.Scene(), { bakedShadow: true });

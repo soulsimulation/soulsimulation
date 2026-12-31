@@ -6,7 +6,7 @@ import type { Take } from '../replay/take/types.ts';
 import { ralliesReady, V2Bridge } from './bridge.ts';
 import { TICK_US, chunkOf, type Body } from './takes.ts';
 import { DT } from './tick.ts';
-import { SLOW, WorldGames, flightAt } from '../WorldGames.ts';
+import { SLOW, WorldGames, flightAt } from '../things/WorldGames.ts';
 
 const CONTACT = 1_000_000_000;
 const side = (x: number, yaw: number, exchange: object | undefined) => ({ p: [x, 0, 0], yaw, activity: 'idle', state: exchange ? { exchange } : {} }) as unknown as SampledEntity;

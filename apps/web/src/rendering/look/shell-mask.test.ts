@@ -9,8 +9,8 @@ import { resolveLook } from './record.ts';
 import { chooseSubjects } from './groups/reflections.ts';
 import { sortScene } from './ground-light.ts';
 import { placeModel, type PlacedModel } from '../../gen-mesh/placed-models.ts';
-import { lightKey, publishedLights, sharedNightLights } from '../../WorldNightLights.ts';
-import { GodWorldLiving } from '../../world-env.ts';
+import { lightKey, publishedLights, sharedNightLights } from '../../light/WorldNightLights.ts';
+import { GodWorldLiving } from '../../light/world-env.ts';
 
 const BOX: VolumeBox = [-40, -3, -40, 40, 37, 40], GRID = volumeGrid(BOX, 2);
 /** A half ball over the ground, with an arch `open` radians wide cut out of its foot, and a flat roof far out over the sand. */

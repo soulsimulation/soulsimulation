@@ -13,8 +13,8 @@ import { templateFromGltf } from '../people/people.ts';
 import { RecordedGaitContinuity } from '../replay/recorded-gait-continuity.ts';
 import { TakePeople } from '../replay/take-replay.ts';
 import { palm, type Arm } from '../people/rig.ts';
-import { WorldIdleLife, type IdleSoul } from '../WorldIdleLife.ts';
-import { WorldMotionHistory } from '../WorldMotionHistory.ts';
+import { WorldIdleLife, type IdleSoul } from '../people/WorldIdleLife.ts';
+import { WorldMotionHistory } from '../replay/WorldMotionHistory.ts';
 
 await seededLooksReady();
 export const Q = 2 ** 30, T0 = 1_000_000_000_000, PART = 500_000, FRAME = 1_000_000 / 60, AT = T0 + 6_000_000;

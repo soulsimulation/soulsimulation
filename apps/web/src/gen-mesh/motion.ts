@@ -9,7 +9,7 @@
 import type * as THREE from 'three';
 import type { Entity, StoredDef, WorldModel } from '@souls/world-compiler';
 // L1: the singular and plural light components share their pattern curves with pools and halos.
-import {defLights,flickers,lightPatternLevel,lightPhase} from '../WorldNightLights.ts';
+import {defLights,flickers,lightPatternLevel,lightPhase} from '../light/WorldNightLights.ts';
 import { hasFlames } from '../fx/flames.ts';
 import { floatOf } from './afloat.ts';
 import { variantOf } from './material-variants.ts';

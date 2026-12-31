@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { contextLocation } from '../WorldContextViews.ts';
+import { contextLocation } from '../places/WorldContextViews.ts';
 import { placeShot, thingFront, type SolidProbe, type V3 } from './place-shot.ts';
 
 type Box = { min: V3; max: V3 };

@@ -4,7 +4,7 @@
 import test from 'node:test'; import assert from 'node:assert/strict';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { LauncherHome, type LauncherList, type LauncherWorldCard } from './LauncherHome.tsx';
-import { NewSoulDialog } from '../BringAgent.tsx';
+import { NewSoulDialog } from '../account/BringAgent.tsx';
 import { HOME_FILM, HOME_HEADING, HOME_TEXT, HomeHero, agentPrompt, heroTargets } from './HomeHero.tsx';
 
 Object.assign(globalThis, { location: { origin: 'https://sim.example', pathname: '/', search: '', hash: '' } });

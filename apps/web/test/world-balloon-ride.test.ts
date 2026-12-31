@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {BALLOON_RIDE,BALLOON,ROUTE,CARRIER,routePoint,routePose,routeSeconds,seatWorld,ridesFromEdge,flightSeconds,previewState,parseRideOverride,WorldBalloonRide} from '../src/WorldBalloonRide.ts';
+import {BALLOON_RIDE,BALLOON,ROUTE,CARRIER,routePoint,routePose,routeSeconds,seatWorld,ridesFromEdge,flightSeconds,previewState,parseRideOverride,WorldBalloonRide} from '../src/things/WorldBalloonRide.ts';
 import {DRIFTERS,drifterAt} from '../src/atmosphere/balloons.ts';
 
 test('the route data file and the renderer agree byte for byte on vehicles and routes', () => {
