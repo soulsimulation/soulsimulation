@@ -187,8 +187,8 @@ jobs:
           tools/speed/profile-arrival.test.mjs
           tools/first-day/first-day.test.mjs
           tools/first-day/break.test.mjs
-          tools/worlds/purpose.test.mjs
-          tools/worlds/extend/extension.test.mjs
+          tools/make/worlds/purpose.test.mjs
+          tools/make/worlds/extend/extension.test.mjs
           tools/test-harness/e2e-controls/controls.test.mjs
           v2/tools/ops/runbook-check.test.mjs
           .github/scripts/tool-tests.test.mjs
@@ -559,8 +559,8 @@ jobs:
             floaters)
               # #8771: the Little Martians model tools, an npm package of their own: installed from its lock file with no
               # install scripts, then the model build on a made-up archive and the preview's bundle.
-              npm ci --prefix tools/floaters --ignore-scripts --no-audit --no-fund
-              node --test tools/floaters/floaters.test.mjs
+              npm ci --prefix tools/make/floaters --ignore-scripts --no-audit --no-fund
+              node --test tools/make/floaters/floaters.test.mjs
               ;;
             pickup)
               # K36b (#6094): the served client is the `soul` release v2/client/release.json names. Fetched and checked
@@ -650,7 +650,7 @@ jobs:
         shell: bash
         run: |
           shopt -s nullglob
-          files=(tools/body-authoring/*/*.test.mjs)
+          files=(tools/make/body-authoring/*/*.test.mjs)
           if [ ${#files[@]} -eq 0 ]; then echo "No body-authoring tests in this tree."; exit 0; fi
           node --experimental-transform-types --test --test-concurrency=1 "${files[@]}"
 

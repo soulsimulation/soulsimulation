@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 // @ts-expect-error a build tool without types
-import { fingerNames } from '../../../tools/humanoid/finger-joints.mjs';
+import { fingerNames } from '../../../tools/make/humanoid/finger-joints.mjs';
 
 const sides = (names: string[]) => names.flatMap((n) => [`${n}L`, `${n}R`]);
 const three = sides(['Hand', ...['Index', 'Middle', 'Ring', 'Pinky', 'Thumb'].flatMap((f) => [1, 2, 3].map((k) => f + k))]);

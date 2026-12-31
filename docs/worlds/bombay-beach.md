@@ -39,12 +39,12 @@ crosses neither the railway nor the wash; the foot track to the camp's halt cros
 
 ## How it is made
 
-- `tools/worlds/bombay-beach/layout.mjs` holds the numbers of the land and the streets, `town.mjs` those of the town: how full each part
+- `tools/make/worlds/bombay-beach/layout.mjs` holds the numbers of the land and the streets, `town.mjs` those of the town: how full each part
   of it is, what stands on a lot, the lanes, the named places. A rule fills the lots, the same way every time.
 - `kinds.mjs` holds the town's own small kinds. They are lists of plain boxes, so that the page draws all of one colour together:
   a hundred trailers cost what one does. A new colour or front costs as much as the first; `LOOKS` in `build.mjs` keeps their number small.
-- `node tools/worlds/bombay-beach/plan.mjs <out.svg>` draws the plan from it; with `--town` the town alone, lot by lot.
-- `node tools/worlds/bombay-beach/build.mjs` writes the template. `STAGE` in the layout picks its size: `whole` is 4 km
+- `node tools/make/worlds/bombay-beach/plan.mjs <out.svg>` draws the plan from it; with `--town` the town alone, lot by lot.
+- `node tools/make/worlds/bombay-beach/build.mjs` writes the template. `STAGE` in the layout picks its size: `whole` is 4 km
   square, `first` is 2.45 km from west to east and 2.7 km from north to south, with the camp, the road, the town and its beach. `--stage` tries the other one.
 
 Everything else is a thing of the core library, but for the signs, the mast and `soft-ground`, which `build.mjs` makes for this template.

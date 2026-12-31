@@ -168,11 +168,11 @@ test('A4: ci-ok names what nothing checked, and fails when no job ran; a docs-on
   // the old body's three cases (a launcher file, the sign-in glue, the release post-check) are each checked now
   assert.deepEqual(unscopedFiles(['tools/world-launcher/launcher.mjs', 'tools/world-launcher/clerk-session.mjs', 'tools/release/post-check.mjs'], 'pull_request'), []);
   // a heavy leg left to the daily run checks nothing on the pull request; the repo job's tests check their sources
-  assert.deepEqual(unscopedFiles(['tools/body-authoring/a.mjs', 'tools/proof/tier.mjs', 'tools/proof/tier.test.mjs'], 'pull_request'), ['tools/body-authoring/a.mjs']);
+  assert.deepEqual(unscopedFiles(['tools/make/body-authoring/a.mjs', 'tools/proof/tier.mjs', 'tools/proof/tier.test.mjs'], 'pull_request'), ['tools/make/body-authoring/a.mjs']);
   // and the sources they import from their own folder (#6679), not a sibling they do not import
   assert.deepEqual(unscopedFiles(['tools/first-day/report.mjs', 'tools/first-day/script.mjs', 'tools/first-day/no-such.mjs'], 'pull_request'), ['tools/first-day/no-such.mjs']);
   // a running world's extension (#10541): its test runs in the repo job and checks its three sources, not a file it does not import
-  assert.deepEqual(unscopedFiles(['extend', 'extension', 'extension.test', 'record', 'no-such'].map(f => `tools/worlds/extend/${f}.mjs`), 'pull_request'), ['tools/worlds/extend/no-such.mjs']);
+  assert.deepEqual(unscopedFiles(['extend', 'extension', 'extension.test', 'record', 'no-such'].map(f => `tools/make/worlds/extend/${f}.mjs`), 'pull_request'), ['tools/make/worlds/extend/no-such.mjs']);
   assert.deepEqual(repoTestImports('tools/x/x.test.mjs', () => "import { a } from './a.mjs';\nimport { b } from '../y/b.mjs';\n"), ['tools/x/a.mjs']);
   assert.deepEqual(unscopedFiles(null, 'pull_request'), [], 'no diff: a full run');
   const repo = workflow.slice(workflow.indexOf('\n  repo:'), workflow.indexOf('\n  codex-files:'));
@@ -210,11 +210,11 @@ test('the mars engine suite runs on apps/web changes, and in the full runs; not 
   assert.equal(JOBS.find(j => j.name === 'mars-engine').heavy, undefined, 'never heavy: its camera budgets are wall time (#1162)');
 });
 
-// tools/body-authoring builds the pinned shared presets (D028): the packages leg runs its renderer tests (ci.yml);
+// tools/make/body-authoring builds the pinned shared presets (D028): the packages leg runs its renderer tests (ci.yml);
 // nothing else, and no browser smoke.
 test('body-authoring changes run the packages leg, and nothing else', () => {
   for (const f of ['people/humans.ts', 'things/catalog/catalog.ts', 'replay/take/replay.ts', 'drawing/three-resources.ts']) assert.ok(names([`apps/web/src/${f}`]).includes('packages'), 'they draw with ' + f);
-  const files = ['tools/body-authoring/pip/robot.mjs'];
+  const files = ['tools/make/body-authoring/pip/robot.mjs'];
   assert.deepEqual(names(files), ['packages']);
   assert.equal(jobsFor(files).scope, 'scoped');
   assert.equal(smokeFor(files), false);
@@ -253,7 +253,7 @@ test('ci.yml: qualify runs-on reads the matrix flag, and smoke stays hosted (#11
 });
 
 test('the soul-tools job runs on its own paths, full scope included, and on nothing else (#1111)', () => {
-  for (const f of ['tools/lib/test-port.ts', 'tools/mars-fidelity/drop-node.mjs', 'content/kinds/chair.json', 'packages/form-rules/src/index.ts']) assert.ok(names([f]).includes('soul-tools'), f);
+  for (const f of ['tools/lib/test-port.ts', 'tools/make/mars-fidelity/drop-node.mjs', 'content/kinds/chair.json', 'packages/form-rules/src/index.ts']) assert.ok(names([f]).includes('soul-tools'), f);
   for (const f of ['apps/web/index.html', 'docs/testing.md', 'tools/world-launcher/launcher.mjs']) assert.ok(!names([f]).includes('soul-tools'), f);
   // #11205: tools tests import the page's modules or read its files by their text; a change there turned main red, unseen on its own pull request (#11155)
   for (const f of ['apps/web/src/App.tsx', 'apps/web/src/v2-engine/source/worker.ts', 'apps/web/src/v2-engine/source/node-record.ts', 'apps/web/src/v2-engine/history-worker.ts', 'apps/web/src/start/cdn-manifest.json', 'apps/web/test/new-check.cpu.mjs']) assert.ok(names([f]).includes('soul-tools'), f);
@@ -286,7 +286,7 @@ test('the kinds job (case files) runs only when a kind, the form rules or the en
 });
 
 test('#9806: the set-down job runs on an entry, a kind of the kit, a template or what draws them, and on nothing else; it pulls the stored meshes it reads', () => {
-  for (const f of ['content/kinds/furniture/table.json', 'packages/world-compiler/src/core-kit/families/mars.family.ts', 'packages/generators/src/kit.ts', 'apps/web/src/gen-mesh/kit.mesh.ts', 'worlds/templates/mars-two.json', 'content/worlds/mars/map.json', 'worlds/core-assets/renditions.json', 'v2/tools/import-eden/bake/bake.ts', 'tools/set-down/known.json', 'tools/entry/look.mjs', 'tools/mesh-floors/tops.mjs']) assert.ok(names([f]).includes('set-down'), f);
+  for (const f of ['content/kinds/furniture/table.json', 'packages/world-compiler/src/core-kit/families/mars.family.ts', 'packages/generators/src/kit.ts', 'apps/web/src/gen-mesh/kit.mesh.ts', 'worlds/templates/mars-two.json', 'content/worlds/mars/map.json', 'worlds/core-assets/renditions.json', 'v2/tools/import-eden/bake/bake.ts', 'tools/set-down/known.json', 'tools/entry/look.mjs', 'tools/make/mesh-floors/tops.mjs']) assert.ok(names([f]).includes('set-down'), f);
   for (const f of ['pnpm-lock.yaml', '.github/workflows/ci.yml', 'apps/web/src/main.ts', 'v2/crates/sim/src/lib.rs', 'packages/kernel/src/x.ts', 'tools/entry/check.mjs', 'worlds/patches/a/batch.json']) assert.ok(!names([f]).includes('set-down'), f);
   assert.ok(names(null).includes('set-down'), 'the daily and manual full runs run it');
   assert.equal(outputsFor(['tools/set-down/known.json']).unscoped, '');
@@ -326,17 +326,17 @@ test('#5744: the decoder job runs on a replica, lockfile or decoder-test change 
   assert.ok(names(null).includes('decoder'), 'the daily and manual full runs run it');
 });
 
-test('#8771: every file of tools/floaters is checked by the floaters job, which installs its lock file and runs the tools', () => {
+test('#8771: every file of tools/make/floaters is checked by the floaters job, which installs its lock file and runs the tools', () => {
   for (const f of ['package-lock.json', 'package.json', 'build-assets.mjs', 'sources.mjs', 'preview.mjs', 'preview-entry.ts']) {
-    const o = outputsFor([`tools/floaters/${f}`]);
+    const o = outputsFor([`tools/make/floaters/${f}`]);
     assert.deepEqual([o.matrix.map(j => j.name), o.any, o.unscoped], [['floaters'], 'true', ''], f);
   }
   for (const f of ['tools/floaters-x/a.mjs', 'apps/web/src/people/floaters.ts', 'pnpm-lock.yaml']) assert.ok(!names([f]).includes('floaters'), f);
   assert.ok(names(null).includes('floaters'), 'the daily and manual full runs run it');
   const workflow = readFileSync(fileURLToPath(new URL('../workflows/ci.yml', import.meta.url)), 'utf8');
   const leg = /^\s+floaters\)\n[\s\S]*?;;/m.exec(workflow)?.[0] ?? '';
-  assert.match(leg, /npm ci --prefix tools\/floaters --ignore-scripts/);
-  assert.match(leg, /node --test tools\/floaters\/floaters\.test\.mjs/);
+  assert.match(leg, /npm ci --prefix tools\/make\/floaters --ignore-scripts/);
+  assert.match(leg, /node --test tools\/make\/floaters\/floaters\.test\.mjs/);
 });
 
 const V2_NAMES = ['v2-rust', 'v2-sim', 'v2-worldd', 'v2-worldd-long', 'v2-worldd-slow', 'v2-worldd-edit-0', 'v2-worldd-edit-1', 'v2-worldd-edit-2', 'v2-wasm', 'v2-client', 'v2-optimised'];
@@ -711,9 +711,9 @@ test('heavy legs: pull_request, merge_group and push runs select none; the daily
     assert.deepEqual([main.matrix, main.daily], [FULL_RUN, []], `${event}: every heavy leg runs`);
   }
   // a change whose paths pick only heavy legs has nothing of its own to run, so it is never deferred
-  const only = run('--files', 'tools/body-authoring/a.test.mjs', '--event', 'pull_request', '--draft', 'true', '--labels', '[]');
-  assert.deepEqual([only.matrix, only.daily, only.deferred], [[], names(['tools/body-authoring/a.test.mjs']), 'false']);
-  assert.deepEqual(run('--files', 'tools/body-authoring/a.test.mjs', '--event', 'merge_group').matrix, []);
+  const only = run('--files', 'tools/make/body-authoring/a.test.mjs', '--event', 'pull_request', '--draft', 'true', '--labels', '[]');
+  assert.deepEqual([only.matrix, only.daily, only.deferred], [[], names(['tools/make/body-authoring/a.test.mjs']), 'false']);
+  assert.deepEqual(run('--files', 'tools/make/body-authoring/a.test.mjs', '--event', 'merge_group').matrix, []);
 });
 
 test('ci-ok: a ready pull_request with only light legs green passes; a failed leg or a deferred run still fails', () => {
@@ -1223,8 +1223,8 @@ test('every tools/playtest test file is in the playtest set or left out with a r
 test('a PR that only deletes files passes scope; one that adds an unchecked file still fails (found on PR 7163)', () => {
   const gone = ['tools/soul-repo/stage.mjs', 'tools/soul-repo/stage.test.mjs'];
   assert.deepEqual(unscopedFiles(gone, 'pull_request', gone), [], 'deleted: nothing left to check');
-  assert.deepEqual(unscopedFiles([...gone, 'tools/body-authoring/a.mjs'], 'pull_request', gone), ['tools/body-authoring/a.mjs'], 'an added unchecked file');
-  assert.deepEqual(unscopedFiles(['tools/body-authoring/a.mjs'], 'pull_request'), ['tools/body-authoring/a.mjs']);
+  assert.deepEqual(unscopedFiles([...gone, 'tools/make/body-authoring/a.mjs'], 'pull_request', gone), ['tools/make/body-authoring/a.mjs'], 'an added unchecked file');
+  assert.deepEqual(unscopedFiles(['tools/make/body-authoring/a.mjs'], 'pull_request'), ['tools/make/body-authoring/a.mjs']);
   const calls = [];
   const git = (...a) => { calls.push(a); return gone.join('\n') + '\n'; };
   assert.deepEqual(deletedFiles('main', 'HEAD', git), gone);

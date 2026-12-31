@@ -21,7 +21,7 @@ import {join, resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {promisify} from 'node:util';
 import {isMain} from '../lib/is-main.mjs';
-import {reader} from '../mesh-floors/tops.mjs';
+import {reader} from '../make/mesh-floors/tops.mjs';
 
 const root = resolve(fileURLToPath(new URL('../..', import.meta.url)));
 const read = f => JSON.parse(readFileSync(resolve(root, f), 'utf8'));

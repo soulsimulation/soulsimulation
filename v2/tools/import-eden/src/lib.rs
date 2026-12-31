@@ -689,7 +689,7 @@ const TREAD_DEPTH: i64 = 2 * STAND_CLEAR + 300;
 ///
 /// - **Seams.** Where two of its surfaces at one height face each other across a seam no wider than [`SEAM_MOST`],
 ///   the seam is floor. A partition's solids still stand on it, so only its doorways join the two.
-/// - **Entrance.** Today's page stepped up onto a mesh floor from the terrain by as much as 450 mm (`tools/mesh-floors`:
+/// - **Entrance.** Today's page stepped up onto a mesh floor from the terrain by as much as 450 mm (`tools/make/mesh-floors`:
 ///   "terrain-step"); N3 steps by [`FLIGHT_RISE_MOST`]. So the lowest storey of a thing on the open ground, standing
 ///   above a step but no more than two, gets a tread at half its height along each stretch of its edges with nothing
 ///   of the thing in front of it for [`TREAD_DEPTH`]: no surface of the storey, no floor or flight of the thing lower

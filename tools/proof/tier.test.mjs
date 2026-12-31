@@ -14,8 +14,8 @@ test('docs, process and CI changes are T0', () => {
 });
 
 test('body-authoring source of the pinned presets is T1; other tools stay T0', () => {
-  assert.deepEqual(tierForFile('tools/body-authoring/pip/robot.mjs', policy), { tier: 'T1', rule: 'tools/body-authoring/' });
-  assert.equal(tier(['tools/body-authoring/centaur/centaur.test.mjs', 'docs/a.md']), 'T1');
+  assert.deepEqual(tierForFile('tools/make/body-authoring/pip/robot.mjs', policy), { tier: 'T1', rule: 'tools/make/body-authoring/' });
+  assert.equal(tier(['tools/make/body-authoring/centaur/centaur.test.mjs', 'docs/a.md']), 'T1');
   assert.equal(tier(['tools/body-authoring-notes/x.md']), 'T0');
 });
 

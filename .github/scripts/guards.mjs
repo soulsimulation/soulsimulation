@@ -214,9 +214,9 @@ export function checkScrub(lines) {
 
 // ── main ────────────────────────────────────────────────────────────────────────────────────────────────────────
 // ── ledger ──────────────────────────────────────────────────────────────────────────────────────────────────────
-export const LEDGER_FILE = 'tools/body-authoring/admit/core-revisions.ts';
+export const LEDGER_FILE = 'tools/make/body-authoring/admit/core-revisions.ts';
 /** Where the ledger lived before (#2839): a base that predates the move is read there, so the move itself is checked. */
-export const PREVIOUS_LEDGER_FILES = ['apps/server/src/edge/body/core-revisions.ts'];
+export const PREVIOUS_LEDGER_FILES = ['tools/body-authoring/admit/core-revisions.ts', 'apps/server/src/edge/body/core-revisions.ts'];
 const LEDGER_ENTRY = /\{\s*id:\s*['"]([^'"]+)['"]\s*,\s*family:\s*['"]([^'"]+)['"]\s*,\s*n:\s*(\d+)\s*,\s*asset:\s*['"]([^'"]+)['"]\s*,?\s*\}/g;
 
 /** The entries of CORE_REVISIONS in `source`, comments ignored, so a commented-out entry reads as removed. */

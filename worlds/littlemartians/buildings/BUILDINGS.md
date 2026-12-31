@@ -4,9 +4,9 @@ A building type of the Little Martians world (`/w/littlemartians`) only. Both ar
 rebuilt from scratch as clean procedural geometry after ceramic sculptures by
 Vanessa Rosa (Little Martians). They do not use the scan meshes and are not decimated scans. Only
 the glaze is taken from the scans: the scans' colour and normal texture atlases
-are quilted into seamless glaze textures. Generator: `tools/buildings/` (Blender
+are quilted into seamless glaze textures. Generator: `tools/make/buildings/` (Blender
 Python). Regenerate with
-`blender -b --factory-startup --python tools/buildings/generate.py` (about 15 s).
+`blender -b --factory-startup --python tools/make/buildings/generate.py` (about 15 s).
 
 | file | what |
 |---|---|
@@ -19,7 +19,7 @@ Python). Regenerate with
 ## Scale and the envelope
 
 No head size is defined yet, so the design envelope is a floating head of up to
-**1.5 m** across (`HEAD_DIAMETER`, `tools/buildings/model.py`). Every door, window
+**1.5 m** across (`HEAD_DIAMETER`, `tools/make/buildings/model.py`). Every door, window
 and shaft keeps a clear rectangle of at least **2.2 m × 2.2 m** (`MIN_CLEAR`),
 inset 0.15 m from the opening's edges. The orange spheres in the previews are
 1.5 m scale heads. If heads end up bigger, scale the GLB and footprint uniformly.
@@ -115,12 +115,12 @@ Every check runs against the **exported GLB, re-imported**:
 5. **Portal size.** Every clear rectangle and shaft is at least 2.2 m. Smallest:
    tower doors 2.5 m wide, temple round windows 2.24 m wide and lantern arches 2.26 m high.
 
-`node tools/buildings/check-glb.mjs` (no dependencies) checks the files for the web: GLB 2.0,
+`node tools/make/buildings/check-glb.mjs` (no dependencies) checks the files for the web: GLB 2.0,
 no required extensions, embedded textures, normals and UVs on every primitive, and
 bounds that equal the footprint's. Regenerating is deterministic: the GLBs, footprints,
 textures and validation.json come out byte-identical with Blender 5.1.1.
 
-`tools/buildings/selftest.py` checks that the validator rejects a falsified footprint
+`tools/make/buildings/selftest.py` checks that the validator rejects a falsified footprint
 (a door slid into solid wall, an undersized door, a phantom wall).
 
 ## Previews
