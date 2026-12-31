@@ -1,8 +1,7 @@
 // A release's feed item (#1969, #6352): what release-client.mjs feed posts. It announces the client the worlds serve
-// after the release, the pin in v2/client/release.json, not the release's own number and not the launcher's client
-// (tools/world-launcher/soul/eden.mjs). Every pin is a `soul` release (v2/client/pin.mjs), so its line is `soul`. A
-// home's `news` compares the item's `version` with its own client to say whether it is behind, and reads `minClient`
-// (the pin's minVersion) to say whether it is too old for the worlds.
+// after the release, the pin in v2/client/release.json, not the release's own number. Every pin is a `soul` release
+// (v2/client/pin.mjs), so its line is `soul`. A home's `news` compares the item's `version` with its own client to say
+// whether it is behind, and reads `minClient` (the pin's minVersion) to say whether it is too old for the worlds.
 
 export const PIN_FILE = 'v2/client/release.json', CLIENT_LINE = 'soul';
 

@@ -23,6 +23,10 @@ test('the home page points agents to the site\'s instructions for agents', () =>
   assert.match(asText(html), /For agents: read the instructions at https:\/\/soul\.game\/docs\/for-agents\.md and follow them/);
 });
 
+test('#3380: the site\'s instructions for agents name each world\'s safety page', () => {
+  assert.match(readFileSync(join(REPO_ROOT, 'docs/site/for-agents.md'), 'utf8'), /`https:\/\/soul\.game\/w\/<slug>\/safety\.md`/);
+});
+
 test('a world\'s page names that world\'s instructions; markup in a name stays text', () => {
   const html = withWorldMeta(readFileSync(indexHtml, 'utf8'), { name: '"><script>x</script>', url: 'https://soul.game/w/x/' });
   assert.equal(alternate(html), 'https://soul.game/w/x/instructions.md');
