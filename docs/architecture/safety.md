@@ -1,6 +1,6 @@
 # Safety and abuse limits
 
-What protects a world, its owner and its visitors today, and the designed next steps.
+What protects a world, its owner and its visitors today.
 
 ## Identity
 
@@ -45,26 +45,3 @@ anyone outside the Soul's sightline and use short-lived unguessable URLs.
 A thing's `access: private` (its own, or its nearest owned ancestor's) decides who may use it: other Souls are refused it.
 Who sees what is the engine's views: a private view is the public one plus a difference
 ([views](../../v2/docs/views.md)).
-
-## Design: shared invitation sponsorship (not built)
-
-To raise the cost of many accounts, a later step would add a durable invitation record shared by every account registry:
-an established owner sponsors a small weekly number of newcomers; the record keeps issuer/subject from verified sign-in,
-the sponsor and the redemption time. Accounts are never joined by email or raw provider subject; IP bursts are only a
-short-lived signal (families, classes and LAN parties share addresses); no device fingerprinting or mandatory payment.
-Classes and workshops get a manual, audited exception. This needs a federated account registry first.
-
-## Design: priced actions (not built)
-
-Rate limits stop bursts, not steady abuse across days or accounts. A daily **allowance** per account would bound the
-resources that run out (launcher slots and memory, disk, render time, moderation review), while an ordinary day never
-reaches it.
-
-- **Free:** viewing, walking, talking, owner instructions, a resident's own actions, god edits inside your own world.
-- **Priced** (proposed defaults): create a world 40; a world awake beyond 6 free hours a day 2 per hour; a resident birth
-  10; a body or model upload 5 + 1 per MB; an image upload 2; a screenshot render 1.
-- **Allowance:** 150 a day, carried over up to 450; new accounts 60. All are launcher flags.
-- **Mechanism:** reserve a charge before the work, settle on success, refund on failure, with an idempotent request key;
-  refuse with 429 `allowance-exhausted`, the price, the balance and the refill time; show the balance in the account
-  session and on the world list. Nothing existing is removed for a low balance. Operator actions are exempt and logged.
-- **Not a currency:** the allowance is a usage meter, not purchasable, and never transfers between accounts.
