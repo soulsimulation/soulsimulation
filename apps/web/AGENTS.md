@@ -21,8 +21,8 @@ world behaviour goes there, never here. Constants, types and small functions of 
 ## Invariants
 
 - **Deterministic core.** Fixed `DT = 1/20` (`src/people/runtime.ts`); deterministic math and seeded RNG
-  (`packages/protocol/src/math.ts`, `rng.ts`); no `Date.now`, `Math.random`, DOM or three.js in the old engine's modules;
-  `zod` is its only runtime dependency. Refusals are named `Diagnostic`s that cite concrete objects.
+  (`packages/protocol/src/math.ts`, `rng.ts`); no `Date.now`, `Math.random`, DOM or three.js in the modules named above that
+  came from an old engine; `zod` is their only runtime dependency. Refusals are named `Diagnostic`s that cite concrete objects.
 - **Physical honesty.** Never bypass support, ownership or admission; never move anything through forbidden geometry;
   never teleport or silently respawn an actor. A refusal or a wait with a named reason beats a fake success.
 - **One movement path.** Renderers, pose adapters and cameras observe detached state and never own a second movement

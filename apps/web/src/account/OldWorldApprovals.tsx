@@ -1,5 +1,5 @@
-// Lane LAP (2026-10-21): the older worlds (/w/eden, mars, littlemartians, toy) show the same approval card as the new
-// worlds' god panel (god-ui/ApprovalDialog.tsx): top right, on top, Approve / Refuse, Ask again once a request timed out;
+// Mounts the approval card in every world page. A world of today asks through the directory (god-ui/V2PairDialog.tsx); the rest
+// of this file is for a world of the older engine (god-ui/ApprovalDialog.tsx): top right, on top, Approve / Refuse, Ask again once a request timed out;
 // when the body is ready it closes itself and the Shell's camera follows the new Soul (follow-soul-request.ts). It opens
 // from the agent's link (#approve/<id>) or, with no navigation, for a request the person's agent addressed to this window.
 // GoatCounter "soul paired" is counted by the card itself (god-ui/ApprovalDialog.tsx -> visitor-counts.ts countPairing).
