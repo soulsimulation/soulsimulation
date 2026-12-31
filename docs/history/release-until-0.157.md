@@ -28,7 +28,7 @@ and launcher base match. Do not start a new gate to compensate for a missing rec
 
 ## Historical dual-stage deployment
 
-This section and [`ship-dual-stage.sh`](#ship-dual-stagesh-historical) describe the old host. Current production does not use them.
+This section describes the old host. Current production does not use it, and its command, `ship-dual-stage.sh`, is gone.
 
 A release puts one exact commit on its target host. The historical deployment uses two launcher **stages**, each a
 `sim-worlds@<stage>` systemd unit running the world launcher under its keeper (`tools/world-launcher/keeper.mjs`):
@@ -310,8 +310,6 @@ gh release create receipts-v0.123 --prerelease --title "receipts 0.123" release-
 (`STEPS.txt`, `POSTLIVE.txt`, `ship-result.json`, `rehearse.json`, the check verdicts). `ship.log` and the raw logs
 stay on the runner, since tools tee'd into them can name the host. The step summary shows `ship-result.json`.
 
-The historical dual-stage command (`ship-dual-stage.sh`) is no longer run by the workflow.
-
 ### The eyes
 
 The GitHub runner has no GPU, so Chrome draws WebGL in SwiftShader, and the browser bars measure the emulator, not the
@@ -379,8 +377,7 @@ The site's public changelog page (`<base>/changelog`, currently `https://soul.ga
 rendered into the web build (`apps/web/changelog.html`, `apps/web/src/changelog-page.ts`). So that the page shows the
 release being shipped, the ship job first compiles the shipped fragments into a copy outside the tree
 (`tools/changelog/compile.mjs --out`) and the build renders that copy (`SIM_CHANGELOG_FILE`); the tree stays exactly
-HEAD. Publish then writes the same section, with the same date from preflight, into the committed `CHANGELOG.md`. A
-laptop `ship-dual-stage.sh` run renders the committed `CHANGELOG.md` unless you set `SIM_CHANGELOG_FILE` the same way.
+HEAD. Publish then writes the same section, with the same date from preflight, into the committed `CHANGELOG.md`.
 Beside it, the release owner writes the release proof manifest (`compile.mjs --proof-manifest release-proofs.json --range v<previous>..<sha> --version <v>`: each merged PR with a proof clip, its clip and meta links, tier and author) and attaches it to the GitHub Release (`gh release upload v<v> release-proofs.json`); it never changes the changelog.
 
 Configuration lives in GitHub, never in the repository; preflight names whatever is missing:
@@ -514,61 +511,6 @@ and the install command go to the world log. A release whose revision is already
 Tests run the whole command against a fake host, with the remote block under an empty environment:
 `node --test tools/world-launcher/ship-root.test.mjs`.
 
-## ship-dual-stage.sh (historical)
-
-The old dual-stage command, kept for the workflow above. Do not run it on the root-only host.
-
-```sh
-tools/world-launcher/deploy/ship-dual-stage.sh --label <n> [--dry-run] [--from <step>] [--no-probe] [--exclude-world <slug>] [--out <dir>]
-```
-
-| Option | Meaning |
-|---|---|
-| `--label <n>` | Release label: letters, digits, `-` and `_`. Names the backups (`pre-r<n>-<stage>-<time>`) and the output folder. |
-| `--dry-run` | Prints every step with its exact commands. Nothing runs and the host is not contacted. Exits 1 when preflight would stop a real run. |
-| `--from <step>` | Resumes at `<step>` after a fix, with the same label and outputs; earlier steps are skipped. |
-| `--no-probe` | Skips the three live-probe steps. |
-| `--exclude-world <slug>` | Leaves one `/worlds/w/<slug>/` world out of the arrival walks (repeatable). Unknown slugs fail. Backups, probe and activation are unchanged. |
-| `--out <dir>` | Output folder (default `$SHIP_OUT_ROOT/<label>`). |
-
-Environment:
-
-| Variable | Default | Used for |
-|---|---|---|
-| `SIM_DEPLOY_HOST` | none; required | SSH target of the production host (an SSH config alias works); `SIM_DEPLOY_USER` (default `root`) is prepended. Also read by `release.sh` |
-| `SHIP_ORIGIN` | `https://sim.eden.art` | Public origin the probe and walks load |
-| `SHIP_PROBE_CLI` | `.local/release-probe` | God folder of the release-probe world (below) |
-| `SHIP_LEGACY_RELEASE_FILE` | `.local/ship/LEGACY-RELEASE` | File that records the active legacy build after activation |
-| `SHIP_OUT_ROOT` | `.local/ship` | Parent of the output folder |
-| `SHIP_PROBE_READY_S` | `600` | How long to wait for the probe to be ready |
-| `MARS_WEB_SRC` | `.lane/mars-web` | Mars web asset overlay (see `release.sh`) |
-
-Steps, each checked by `ship/checks.mjs`:
-
-| Step | What it does | Pass when |
-|---|---|---|
-| preflight | Local only: clean tree, `node_modules`, Mars web assets, every ship tool present, the probe god folder, an unused output folder | nothing is missing |
-| backup | Copies `ship/compact-backup.sh`, `ship/compact-copy.py` and `ship/quick-check.mjs` to the host; makes a row-verified compact copy of every production and legacy database (`/srv/sim-worlds-data/release-backups/pre-r<n>-<stage>-<time>`); runs `PRAGMA quick_check` on each | every copied row matches its source; every database `ok` |
-| legacy-upload | `release.sh legacy`: builds and uploads `we-<sha12>-root` without activating it | exit 0 |
-| probe-start | Starts `release-probe.mjs` in the background (desktop and phone pages, god CLI edits in the probe world, `--expect-build we-<sha12>`); waits for `<out>/probe/ready` | ready in time |
-| release | `release.sh production --reload` | exit 0 |
-| legacy-activate | `sha256sum -c FILES.sha256` in the legacy release, `activate.sh legacy <release> --reload`, then writes the build to `SHIP_LEGACY_RELEASE_FILE` | exit 0 |
-| released | Touches `<out>/probe/released`; the probe watches 60 s more | — |
-| probe-check | Reads the probe's exit | 0 = pass; 1 = visitor bar missed (the release is live); 3 = the release rolled back |
-| walks | `ship/walk.mjs`: a fixed set of worlds on desktop at dpr 1 and 2, a smaller set on a phone | every arrival, 0 errors, 0 resyncs, picks ok |
-| poster | `ship/poster.mjs` three times on a phone, then `ship/poster-count.py` | a world frame every run, never blank after it |
-| stall | `ship/stall.mjs` four times on a phone | no frame gap over 1 s |
-| cdn-walk | `tools/cdn/cdn-walk.mjs` on three live pages, desktop and phone | PASS |
-
-Before the first change on the host, ship-dual-stage.sh reads the current and previous stage links and writes the rollback
-commands to `<out>/ROLLBACK.txt`. The output folder also holds `STEPS.txt` (one line per step), `ship.log`, and each
-step's logs, JSON and screenshots. Any failure stops the run: it prints what is live at that moment, the
-rollback commands and the `--from` that resumes. It never rolls back by itself; `activate.sh` already does that for a
-failed handover, and probe exit 3 reports it.
-
-Its tests stub every external command: `node --test tools/world-launcher/ship.test.mjs` (`SHIP_TEST=1` with `SHIP_SSH`,
-`SHIP_SCP`, `SHIP_NODE`, `SHIP_PYTHON`, `SHIP_RELEASE_SH` and `SHIP_BUILD`).
-
 ## release.sh
 
 ```sh
@@ -593,7 +535,7 @@ It runs from a clean checkout (`git status --porcelain --untracked-files=no` emp
    or different upload is refused, never overwritten. Use a new commit instead.
 6. **Installs** (`install.sh`, idempotent; not for legacy) and the server's Linux dependencies
    (`pnpm install --frozen-lockfile --filter @souls/server...`) as the `simworlds` user.
-7. **Activates** with `activate.sh` unless `--no-activate` (legacy is never activated by release.sh; ship-dual-stage.sh does it).
+7. **Activates** with `activate.sh` unless `--no-activate` (legacy is never activated by release.sh).
    Production refuses to activate without `/etc/sim-worlds/production-auth.env` ([auth](../operations/auth.md)).
 
 release.sh never prunes local or remote releases. Focused check: `node --test tools/test-harness/release-no-delete.test.mjs`.
