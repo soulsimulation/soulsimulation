@@ -11,8 +11,8 @@
 # lands it runs its paths' light set as the net. `gh workflow run ci.yml --ref <branch> -f pr=<n>` still runs a PR's
 # path-scoped CI by hand, but its checks don't count for the queue.
 # Pull request and push runs never run the qualify legs ci-scope.mjs marks `heavy: true` (lightOnly): the
-# full battery runs once a day on main (schedule, 06:23 UTC), on a manual run, and before a release in the remote gate,
-# not per change (Gene, 18 Nov: startup mode). A push to main runs the light set its paths pick. Push
+# full battery runs once a day on main (schedule, 06:23 UTC) and on a manual run, not per change (Gene, 18 Nov: startup
+# mode). A push to main runs the light set its paths pick. Push
 # runs share one concurrency group, `ci-main`: the one under way finishes, and of those waiting GitHub keeps the newest
 # (#9490: when each merge cancelled it, 47 of 60 runs were cancelled on 22 Dec and the cargo cache went unsaved); the daily
 # run has its own group, `ci-daily`, and is never cancelled (docs/testing.md#ci-window). GitHub creates scheduled runs hours
@@ -284,11 +284,6 @@ jobs:
         with:
           path: ${{ steps.pnpm-store.outputs.path }}
           key: pnpm-store-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}
-      # PRs do not carry a rebuilt eden.mjs (docs/testing.md#the-soul-client-file): every job tests the client built from
-      # this head's modules (soul/*.mjs, packages/form-rules/src/rules.ts), and a failure to inline fails the job
-      - name: Build eden.mjs from its modules
-        if: matrix.kind != 'v2'
-        run: node tools/world-launcher/soul/inline.mjs
       # Engine v2 (K15, #2637): the toolchain v2/rust-toolchain.toml pins, and a cargo cache keyed on it, the
       # workspace's manifest and its lockfile.
       # The decoder job (#5744) too, for the replica WASM package it builds.
@@ -445,7 +440,7 @@ jobs:
               fi
               # caddy for the site files' tests (check-soul-game, deploy/caddy/poster), which skip without it (#7684)
               PATH="$(bash .github/scripts/install-caddy.sh):$PATH"; export PATH
-              # this leg's share of tools/world-launcher/*.test.mjs, soul/*.test.mjs and deploy/caddy/*.test.mjs (test-legs.mjs)
+              # this leg's share of tools/world-launcher/*.test.mjs, deploy/*.test.mjs and deploy/caddy/*.test.mjs (test-legs.mjs)
               list=$(node .github/scripts/test-legs.mjs launcher "$TEST_LEG"); mapfile -t files <<< "$list"
               echo "launcher leg $TEST_LEG: ${#files[@]} files"
               # Playwright's full Chromium, not the headless shell: deploy/release-probe.test.mjs launches it, and runs on
@@ -491,8 +486,6 @@ jobs:
               ;;
             soul-tools)
               # #1111: not a gate step; picked by ci-scope.mjs from its own paths
-              # the launcher test that reads content/kinds
-              node --test --test-concurrency=4 tools/world-launcher/soul/card-search.test.mjs
               # the tools' own tests (tool-tests.mjs toolTests, #8840)
               mapfile -t files < <(node .github/scripts/tool-tests.mjs list | grep .)
               BRAIN_MODE=fake node --test --test-concurrency=4 "${files[@]}"

@@ -123,7 +123,7 @@ export async function cmdRun(a, hooks = null) {
     try { if (m.provision) writeJson(join(runDir, 'server', 'healthz-before.json'), { ...(await m.provision.healthz(base)), at: Date.now() }); } catch { /* recorded as missing */ }
     receipt(runDir, 1, 'provision', { ok: true, remote: true });
   } else if (from <= 1) {
-    if (!m.provision) throw new Error('arena/provision.mjs missing');
+    if (!m.provision) throw new Error('the engine module gives no provision');
     checkAbort('provision');
     if (scenario.world.kind !== 'dev') throw new Error(`world kind ${scenario.world.kind} is not available in this stage`);
     if (scenario.world.snapshot) throw new Error('world.snapshot seeds the old engine; a new-engine run starts from world.genesis (#7780)');
@@ -149,7 +149,7 @@ export async function cmdRun(a, hooks = null) {
     }
     // 2 seats
     if (from <= 2) {
-      if (!m.seat || !m.owner) throw new Error('arena/seat.mjs or owner.mjs missing');
+      if (!m.seat || !m.owner) throw new Error('the engine module gives no seat or no owner');
       ctx.owner = m.owner;
       // Keep each declared adapter; a missing provider fails instead of spending on another one.
       for (const s of scenario.seats) {

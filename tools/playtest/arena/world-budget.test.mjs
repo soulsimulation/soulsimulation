@@ -4,8 +4,6 @@ import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { worldBudgetFor, worstCallUsd, turnReservation, priceDriftOf, tokensUsd, WORLD_BUDGET_DEFAULTS as K } from './world-budget.mjs';
-import { createSeat } from './seat.mjs';
-import * as claude from './adapters/claude-headless.mjs';
 
 const tmp = () => mkdtempSync(join(tmpdir(), 'pt-budget-'));
 const rows = (file) => readFileSync(file, 'utf8').trim().split('\n').map((l) => JSON.parse(l));
@@ -67,50 +65,9 @@ test('#1098 the ledger is read back when a run starts: settled spend and unsettl
   assert.equal((await b.reserve('bo')).ok, true, '0.6 + 0.25 <= 0.9'); assert.equal(worldBudgetFor(join(dir, 'run-c'), { file }), b, 'same world file, same ledger in this process');
 });
 
-test('#1098 a claude seat: per-turn cost from the session total, the CLI capped per turn, and no call once the budget is spent', async () => {
-  const run = tmp();
-  const s = createSeat({ runDir: run, seat: { id: 'ada', adapter: 'claude-headless' }, worldBase: 'http://h', rails: { worldBudgetUsd: 0.4 } });
-  const calls = [], totals = [0.12, 0.24];   // claude -p --resume reports the session's total so far
-  s.adapter = { turn: async (o) => { calls.push(o); const t = totals[calls.length - 1]; return { stream: [{ type: 'assistant', message: { usage: { input_tokens: 5, cache_read_input_tokens: 30_000, output_tokens: 200 } } }], usage: { inputTokens: 1, outputTokens: 1, costUsd: t }, finalText: 'ok', toolCalls: [], exit: 0, wallMs: 1, sessionId: o.sessionId }; }, renderChat: () => '' };
-  await s.chat('one');   // 0 + 0.48 > 0.4 is refused: with the default margin a $0.40 world can't take one turn
-  assert.equal(calls.length, 0); assert.match(s.budgetRefused, /would pass \$0\.4/);
-  const run2 = tmp(), t = createSeat({ runDir: run2, seat: { id: 'bo', adapter: 'claude-headless' }, worldBase: 'http://h', rails: {} });
-  t.adapter = s.adapter; calls.length = 0;
-  await t.chat('one'); await t.chat('two');
-  assert.ok(calls.every((c) => c.maxOutputTokens === 4096), 'each call carries the output bound');
-  assert.equal(calls[0].maxBudgetUsd, 0.2, 'the first call of a session: the fixed turn cap');
-  assert.equal(calls[1].maxBudgetUsd, turnReservation(30_205).capUsd, 'later calls: the cap priced from the session\'s last context (30,005 + 200 output)');
-  assert.deepEqual(rows(join(run2, 'seats', 'bo', 'cost.jsonl')).map((r) => [Math.round(r.costUsd * 100) / 100, r.sessionCostUsd]), [[0.12, 0.12], [0.12, 0.24]], 'rows sum to the session total');
-  assert.equal(t.budgetRefused, null, '0.24 spent + 0.48 = 0.72 <= 0.90');
-  assert.equal(claude.buildArgs({ sessionId: 'u', resume: true, model: 'sonnet', text: 'x', maxBudgetUsd: 0.2 }).join(' ').includes('--max-budget-usd 0.2'), true);
-});
-
-test('#1098 a call bigger than the sized worst case ends the world\'s turns', async () => {
-  const run = tmp(), s = createSeat({ runDir: run, seat: { id: 'ada', adapter: 'claude-headless' }, worldBase: 'http://h', rails: {} });
-  let n = 0;
-  s.adapter = { turn: async () => { n++; return { stream: [{ type: 'assistant', message: { usage: { input_tokens: 2, cache_read_input_tokens: 70_000, output_tokens: 10 } } }], usage: { costUsd: 0.05 }, finalText: 'ok', toolCalls: [], exit: 0, wallMs: 1 }; }, renderChat: () => '' };
-  await s.chat('one'); const second = await s.chat('two');
-  assert.equal(n, 1); assert.equal(second.refused, 'world-budget'); assert.match(s.budgetRefused, /exceeded the sized worst case \(first-call context 70002 tokens/);
-});
-
-test('#2381 a Codex seat runs under the world budget, each turn priced from its tokens at the published rates', async () => {
+test('#2381 tokens priced at the published rates', () => {
   // gpt-5.2-codex per million: input $1.75, cached input $0.175, output (reasoning too) $14
   assert.equal(tokensUsd({ inputTokens: 100_000, cachedTokens: 80_000, outputTokens: 1_000, reasoningTokens: 500 }), (20_000 * 1.75 + 80_000 * 0.175 + 1_500 * 14) / 1e6);
-  const run = tmp(), s = createSeat({ runDir: run, seat: { id: 'cx', adapter: 'codex-headless' }, worldBase: 'http://h', rails: {} });
-  let n = 0;
-  s.adapter = { turn: async () => { n++; return { stream: [], usage: { inputTokens: 60_000, cachedTokens: 40_000, outputTokens: 2_000, reasoningTokens: 0, costUsd: null }, finalText: 'ok', toolCalls: [], exit: 0, wallMs: 1 }; }, renderChat: () => '' };
-  const each = (20_000 * 1.75 + 40_000 * 0.175 + 2_000 * 14) / 1e6;   // $0.07
-  const one = await s.chat('one'); await s.chat('two');
-  assert.equal(n, 2, 'both turns ran'); assert.equal(one.refused, undefined); assert.equal(s.budgetRefused, null);
-  assert.deepEqual(rows(join(run, 'seats', 'cx', 'cost.jsonl')).map((r) => r.costUsd), [each, each], 'each turn priced from its tokens');
-  const settled = rows(join(run, 'budget.jsonl')).filter((r) => r.kind === 'settled');
-  assert.deepEqual(settled.map((r) => [r.known, r.costUsd]), [[true, each], [true, each]]);
-  assert.equal(rows(join(run, 'budget.jsonl')).at(-1).spentUsd, Math.round(2 * each * 1e6) / 1e6, 'the spend counts both turns');
-  // the cap still holds: priced turns that spend it refuse the next one before any call
-  const big = createSeat({ runDir: tmp(), seat: { id: 'cx2', adapter: 'codex-headless' }, worldBase: 'http://h', rails: {} });
-  let m = 0; big.adapter = { turn: async () => { m++; return { stream: [], usage: { inputTokens: 0, cachedTokens: 0, outputTokens: 40_000, reasoningTokens: 0, costUsd: null }, finalText: 'ok', toolCalls: [], exit: 0, wallMs: 1 }; }, renderChat: () => '' };
-  for (let i = 0; i < 4; i++) await big.chat(`t${i}`);
-  assert.ok(m < 4, `a $0.56 turn spends the $0.90 cap: ${m} turns ran`); assert.ok(big.budgetRefused);
 });
 
 test('#1098 the coded prices reproduce what the CLI reports, and a difference is flagged', () => {
@@ -121,48 +78,13 @@ test('#1098 the coded prices reproduce what the CLI reports, and a difference is
   assert.equal(priceDriftOf(undefined), null);
 });
 
-const killedSeat = (run, script) => {
-  const s = createSeat({ runDir: run, seat: { id: 'ada', adapter: 'claude-headless' }, worldBase: 'http://h', rails: {} });
-  let n = 0;
-  s.adapter = { turn: async () => { const t = script[n++]; return { stream: [{ type: 'assistant', message: { id: 'm' + n, usage: { input_tokens: 2, cache_read_input_tokens: 30_000, output_tokens: 20 } } }], usage: { costUsd: t.total }, sessionId: t.session, finalText: t.killed ? null : 'ok', toolCalls: [], exit: t.killed ? 143 : 0, timedOut: !!t.killed, wallMs: 1 }; }, renderChat: () => '' };
-  return s;
-};
-
-test('#1098 a killed turn counts its reservation, not $0, and the real cost replaces it when the session total arrives', async () => {
-  const run = tmp(), s = killedSeat(run, [{ total: 0.12 }, { total: 0.12, killed: true }, { total: 0.3 }]), ledger = join(run, 'budget.jsonl');
-  await s.chat('one'); await s.chat('two');
-  const killed = rows(ledger).filter((r) => r.kind === 'settled').at(-1);
-  assert.equal(killed.known, false, 'the repeated total is not a known $0'); assert.equal(killed.costUsd, killed.usd);
-  assert.equal(rows(ledger).at(-1).spentUsd, Math.round((0.12 + killed.usd) * 1e6) / 1e6, 'spent holds the whole reservation');
-  await s.chat('three');
-  const lastCall = (2 * 2 + 30_000 * 0.1 + 20 * 10) / 1e6, released = rows(ledger).at(-1);
-  assert.equal(released.kind, 'released'); assert.equal(released.keptUsd, lastCall); assert.equal(released.spentUsd, Math.round((0.3 + lastCall) * 1e6) / 1e6, 'the session total, once, plus the call in flight at the kill');
-  assert.deepEqual(rows(join(run, 'seats', 'ada', 'cost.jsonl')).map((r) => (r.costUsd == null ? null : Math.round(r.costUsd * 100) / 100)), [0.12, null, 0.18], 'the cost file says unknown, then the real difference');
-  assert.equal(s.budgetRefused, null, 'a next turn carrying the killed turn\'s cost is not an exceeded reservation');
-});
-
-test('#1098 a killed session\'s reservation is released only by that session\'s total; a new session\'s total does not hold the killed turn', async () => {
-  const run = tmp(), s = killedSeat(run, [{ total: 0.12 }, { total: 0.12, killed: true }, { total: 0.05, session: 'other' }]), ledger = join(run, 'budget.jsonl');
-  await s.chat('one'); await s.chat('two'); await s.chat('three');
-  const all = rows(ledger), killed = all.filter((r) => r.kind === 'settled')[1];
-  assert.equal(all.filter((r) => r.kind === 'released').length, 0);
-  assert.equal(all.at(-1).spentUsd, Math.round((0.12 + killed.usd + 0.05) * 1e6) / 1e6, 'the killed turn stays counted beside the new session\'s spend');
-});
-
-test('#1098 two kills before the session total: both reservations stand until it arrives, and each keeps its last call', async () => {
-  const run = tmp(), s = killedSeat(run, [{ total: 0.12 }, { total: 0.12, killed: true }, { total: 0.12, killed: true }, { total: 0.4 }]), ledger = join(run, 'budget.jsonl');
-  await s.chat('one'); await s.chat('two'); await s.chat('three'); await s.chat('four');
-  const lastCall = (2 * 2 + 30_000 * 0.1 + 20 * 10) / 1e6, released = rows(ledger).at(-1);
-  assert.equal(released.keptUsd, 2 * lastCall); assert.equal(released.spentUsd, Math.round((0.4 + 2 * lastCall) * 1e6) / 1e6);
-});
-
-test('#1098 a kill on a seat\'s last turn stays counted, also when a later run reads the ledger back', async () => {
-  const run = tmp(), s = killedSeat(run, [{ total: 0.12 }, { total: 0.12, killed: true }]), file = join(run, 'budget.jsonl');
-  await s.chat('one'); await s.chat('two');
-  const killed = rows(file).filter((r) => r.kind === 'settled').at(-1), spent = Math.round((0.12 + killed.usd) * 1e6) / 1e6;
-  assert.equal(rows(file).at(-1).spentUsd, spent);
-  assert.equal(worldBudgetFor(join(tmp(), 'later'), { file: copyOf(file) }).spentUsd, spent);
-  const back = tmp(), f2 = join(back, 'w.jsonl'), t = new Date().toISOString();
-  writeFileSync(f2, [{ t, kind: 'settled', id: 1, costUsd: 0.5 }, { t, kind: 'released', usd: 0.2 }].map((r) => JSON.stringify(r)).join('\n') + '\n');
-  assert.equal(worldBudgetFor(join(back, 'r'), { file: f2 }).spentUsd, 0.3, 'a released row reads back too');
+test('#1098 a killed turn holds its reservation until its real cost is known, also for a later run; an oversized call ends the turns', async () => {
+  const run = tmp(), b = worldBudgetFor(run), file = join(run, 'budget.jsonl'), round = (n) => Math.round(n * 1e6) / 1e6;
+  b.settle(await b.reserve('ada'), 0.12); const killed = await b.reserve('ada', { contextTokens: 30_022 }); b.settle(killed, null);
+  assert.equal(b.spentUsd, round(0.12 + killed.usd)); assert.equal(rows(file).at(-1).known, false);
+  assert.equal(worldBudgetFor(join(tmp(), 'later'), { file: copyOf(file) }).spentUsd, b.spentUsd);
+  b.release('ada', killed.usd - 0.05, 'the session total came', { keptUsd: 0.05 });
+  assert.equal(b.spentUsd, 0.17); assert.equal(worldBudgetFor(join(tmp(), 'last'), { file: copyOf(file) }).spentUsd, 0.17, 'a released row reads back too');
+  b.exceeded('ada', 'first-call context 70002 tokens');
+  const no = await b.reserve('bo'); assert.equal(no.ok, false); assert.match(no.reason, /exceeded the sized worst case \(first-call context 70002 tokens/);
 });

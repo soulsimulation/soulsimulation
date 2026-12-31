@@ -57,7 +57,6 @@ Words used here:
 | The site and the page (`apps/web/`), god mode's page | Not the client |
 | How a world answers the served set: `v2/client/served/serve.mjs` (moves beside the origin, `v2/tools/origin/`), the release scripts | Serving is the world's job |
 | The ground model `packages/ground`, the furnishing recipes `packages/world-compiler/recipes/furnish/`, the kinds in `content/kinds` | The server, the page and the world compiler use them too. The creator command gets them through the kit, so there is one source |
-| The earlier client line of the old engine, `tools/world-launcher/soul/`, and `eden-sync.yml` | Retired line; not part of this move |
 | Playtests and tools that use a client (`tools/playtest/`, `tools/world-launcher/cutover.mjs`, the installer) | They take the pinned client release in place of building it from the tree |
 | The catalog design (K01), this page, the tranche and its tasks | The agenda is here |
 

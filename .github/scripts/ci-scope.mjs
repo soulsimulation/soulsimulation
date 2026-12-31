@@ -57,7 +57,7 @@ export const V2_LEGS = ['rust', 'sim', 'worldd', 'worldd-long', 'worldd-slow', '
  * pinned client's history (client/test/compat/pinned/source.mjs); client: the client's steps, and the page's own
  * stream reader and owner's box on a real world (apps/web/served). v2/docs is read by no leg (#7364: the pinned client carries its own
  * docs/site/mcp.md; the old copy in this repository that read this one is gone).
- * Files outside v2/ and content/ that a few v2 tests import (tools/world-launcher/soul) select no leg, as before; the daily full run on main runs every leg. */
+ * The daily full run on main runs every leg. */
 const V2_EVERY = String.raw`v2/(?!(?:client|docs)/)|content/(?:kinds|moves|worlds)/`;
 const v2Paths = extra => new RegExp(`^(?:${V2_EVERY}${extra ? `|${extra}` : ''})`);
 // The client pin (v2/client/release.json, K36b #6094, with the kit it carries) names a `soul` release, which the pick-up
@@ -154,7 +154,7 @@ export const JOBS = [
   // Also no suite of the path map (#1111). It runs the tools' own tests (tool-tests.mjs, #8840); one holds docs/site/client
   // to the client the pin names, so the pin picks it. Others import about a hundred of the page's modules, and with them the
   // kit's (core-kit), or read their files by their text, so both pick it (#11205).
-  { name: 'soul-tools', kind: 'soul-tools', light: true, assets: false, steps: [], paths: new RegExp(String.raw`^(?:(?:tools/world-launcher/soul|content|packages/form-rules|packages/world-compiler/src/core-kit|docs/site/client|apps/web/(?:src|test)|${TOOL_DIRS.join('|')})/|v2/client/release\.json$)`) },
+  { name: 'soul-tools', kind: 'soul-tools', light: true, assets: false, steps: [], paths: new RegExp(String.raw`^(?:(?:content|packages/form-rules|packages/world-compiler/src/core-kit|docs/site/client|apps/web/(?:src|test)|${TOOL_DIRS.join('|')})/|v2/client/release\.json$)`) },
   // The kinds' case files (packages/form-rules/cases) and the entry gates that run them (tools/entry): only when a kind,
   // an activity's short file (content/activities, #6478), a case, the form rules or the entry tools change (`pathsOnly`:
   // full scope on a pull request, merge group or push never adds it), and in the daily full run on main. Two entry tests
@@ -252,8 +252,8 @@ const withTests = files => job => job.kind === 'launcher-fast' ? { ...job, tests
 
 /** The low-risk paths: a change confined to them (every file) needs no browser smoke, walk or bundle job. Exact
  * prefixes, plus Markdown at the root other than the agent rules. Nothing in the packages the walk audits or the e2e
- * reads them; the readers outside them are the entry and form-rules tests and card-search.test.mjs, which the
- * soul-tools job runs (ci.yml), and apps/web, which imports packages/form-rules/src (LOW_RISK_WEB). */
+ * reads them; the readers outside them are the entry and form-rules tests, the tools' own tests, which the soul-tools
+ * job runs (ci.yml), and apps/web, which imports packages/form-rules/src (LOW_RISK_WEB). */
 export const LOW_RISK = /^(?:tools\/entry|content\/(?:kinds|asks|moves|activities)|packages\/form-rules|docs|changes)\//;
 const LOW_RISK_ROOT = file => /^[^/]+\.md$/.test(file) && !['AGENTS.md', 'CLAUDE.md'].includes(file);
 export const lowRisk = files => Array.isArray(files) && files.length > 0 && files.every(f => LOW_RISK.test(f) || LOW_RISK_ROOT(f));

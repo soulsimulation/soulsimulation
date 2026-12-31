@@ -77,7 +77,6 @@ else step web-build bash -c "cd '$SERVER/apps/web' && npx vite build"; [ -d "$(d
 
 # --- asset overlay from production URLs (resumable; sha256 manifest)
 step overlay retry node tools/playtest/arena/assets-overlay.mjs "$MARSWEB" --server-root "$SERVER"
-export PLAYTEST_MARS_WEB="$MARSWEB"
 
 # --- preflight (recorded) and the replay set (the box is dedicated: --force-machine records gate breaches)
 step preflight bash -c "node tools/playtest/playtest.mjs preflight --server-root '$SERVER' --force-machine > '$OUT/cloud-preflight.json'" || { say "preflight failed: see $OUT/cloud-preflight.json"; }

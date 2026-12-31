@@ -252,7 +252,7 @@ test('ci.yml: qualify runs-on reads the matrix flag, and smoke stays hosted (#11
 });
 
 test('the soul-tools job runs on its own paths, full scope included, and on nothing else (#1111)', () => {
-  for (const f of ['tools/lib/test-port.ts', 'tools/mars-fidelity/drop-node.mjs', 'tools/world-launcher/soul/eden.mjs', 'content/kinds/chair.json', 'packages/form-rules/src/index.ts']) assert.ok(names([f]).includes('soul-tools'), f);
+  for (const f of ['tools/lib/test-port.ts', 'tools/mars-fidelity/drop-node.mjs', 'content/kinds/chair.json', 'packages/form-rules/src/index.ts']) assert.ok(names([f]).includes('soul-tools'), f);
   for (const f of ['apps/web/index.html', 'docs/testing.md', 'tools/world-launcher/launcher.mjs']) assert.ok(!names([f]).includes('soul-tools'), f);
   // #11205: tools tests import the page's modules or read its files by their text; a change there turned main red, unseen on its own pull request (#11155)
   for (const f of ['apps/web/src/App.tsx', 'apps/web/src/v2-engine/source/worker.ts', 'apps/web/src/v2-engine/source/node-record.ts', 'apps/web/src/v2-engine/history-worker.ts', 'apps/web/src/cdn-manifest.json', 'apps/web/test/new-check.cpu.mjs']) assert.ok(names([f]).includes('soul-tools'), f);
@@ -270,7 +270,7 @@ test('the kinds job (case files) runs only when a kind, the form rules or the en
   // #11205: format.test.mjs and roams.test.mjs read these two of the page's files by their text
   for (const f of ['apps/web/src/v2-engine/creator-kinds.ts', 'apps/web/src/creatures/looks.ts']) assert.ok(names([f]).includes('kinds'), f);
   assert.ok(!names(['apps/web/src/main.ts']).includes('kinds'));
-  for (const f of ['pnpm-lock.yaml', '.github/workflows/ci.yml', 'packages/kernel/src/x.ts', 'content/worlds/eden/map.json', 'content/asks/a.json', 'tools/world-launcher/soul/eden.mjs']) assert.ok(!names([f]).includes('kinds'), f);
+  for (const f of ['pnpm-lock.yaml', '.github/workflows/ci.yml', 'packages/kernel/src/x.ts', 'content/worlds/eden/map.json', 'content/asks/a.json']) assert.ok(!names([f]).includes('kinds'), f);
   assert.ok(names(['pnpm-lock.yaml', 'content/kinds/chair.json']).includes('kinds'), 'full scope with a kind in it still runs the kinds');
   assert.ok(names(null).includes('kinds'), 'the daily and manual full runs run them');
   const job = jobsFor(['content/kinds/chair.json']).include.find(j => j.name === 'kinds');
@@ -837,11 +837,11 @@ test('low-risk: a diff confined to the allowlist runs soul-tools, kinds (and cli
   assert.deepEqual(names(['changes/a.md']), [], 'a fragment alone runs no job');
   assert.deepEqual(names(['docs/site/limits.md']), [], 'no other docs page runs a job');
   assert.deepEqual(names(['docs/site/client/talk.md', 'tools/docs/lint.mjs']), ['soul-tools'], '#8840: the client\'s generated pages and the docs tools run their tests');
-  // the soul-tools job runs the launcher test that reads content/kinds; the kinds job the entry and form-rules tests
+  // the soul-tools job runs the tools' own tests; the kinds job the entry and form-rules tests
   const workflow = readFileSync(fileURLToPath(new URL('../workflows/ci.yml', import.meta.url)), 'utf8');
   const tools = workflow.slice(workflow.indexOf('            soul-tools)'), workflow.indexOf('            kinds)'));
   const kinds = workflow.slice(workflow.indexOf('            kinds)'), workflow.indexOf('            v2)'));
-  assert.ok(tools.includes('tools/world-launcher/soul/card-search.test.mjs'));
+  assert.ok(tools.includes('tool-tests.mjs list'));
   for (const t of ['tools/entry/*.test.mjs', 'packages/form-rules/src/*.test.ts']) assert.ok(kinds.includes(t) && !tools.includes(t), t);
 });
 

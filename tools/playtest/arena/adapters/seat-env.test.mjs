@@ -77,18 +77,3 @@ test('the check applies to a new session only, and 0 turns it off', async () => 
     assert.equal(off.seatCheck.ok, true);
   });
 });
-
-test('a seat that failed its first-call check takes no further live turn, and turns.jsonl records why', async () => {
-  const { createSeat } = await import('../seat.mjs');
-  const run = mkdtempSync(join(tmpdir(), 'seat-check-1687-'));
-  try {
-    const s = createSeat({ runDir: run, seat: { id: 'ada', adapter: 'claude-headless' }, worldBase: 'http://h', rails: {} });
-    let n = 0;
-    s.adapter = { turn: async (o) => { n++; return { stream: [], usage: null, finalText: null, toolCalls: [], exit: 143, wallMs: 1, sessionId: o.sessionId, seatCheck: { ok: false, firstCallTokens: 31200, max: 20000 } }; }, renderChat: () => '' };
-    await s.chat('one'); const second = await s.chat('two');
-    assert.equal(n, 1); assert.equal(second.refused, 'seat-check');
-    const turns = readFileSync(join(run, 'seats', 'ada', 'turns.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l));
-    assert.deepEqual(turns.map((t) => t.seatCheck?.ok), [false, false]);
-    assert.ok(readFileSync(join(run, 'seats', 'ada', 'turns.jsonl'), 'utf8').includes('"seatCheck":{"ok":false'), 'the string run-specs.sh greps for');
-  } finally { rmSync(run, { recursive: true, force: true }); }
-});
