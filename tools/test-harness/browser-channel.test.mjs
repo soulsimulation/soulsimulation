@@ -1,6 +1,6 @@
 // Browser scripts launch Playwright's own Chromium (`channel: 'chromium'`), never the installed Google Chrome: a run
 // that hangs on real Chrome leaves a headless copy of Chrome.app alive, and macOS then shows the user's own Chrome as
-// open with no window. docs/testing.md#browser-channel
+// open with no window. docs/testing/e2e.md#browser-channel
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
@@ -32,7 +32,7 @@ export function realChromeHits(cwd = root) {
 test('no browser script launches the installed Google Chrome', () => {
   const hits = realChromeHits();
   assert.deepEqual(hits.map((h) => h.line.slice(0, 200)), [],
-    "use channel: 'chromium' (Playwright's own Chromium on the hardware GPU), see docs/testing.md#browser-channel");
+    "use channel: 'chromium' (Playwright's own Chromium on the hardware GPU), see docs/testing/e2e.md#browser-channel");
 });
 
 test('the allowlist names only files that still exist and still need it', () => {

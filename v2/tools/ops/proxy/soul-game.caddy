@@ -13,7 +13,7 @@
 # Since 0.132 Core (F4): the front door keeps the old home. Today's launcher serves every page and every API it has
 # always served: /, sign-in and account (/v1/account/*, /v1/auth/config), the world list, the site's pages, sitemap,
 # and each world's page, client files and API, a switched world's included. For a switched world the launcher itself
-# writes the v2 stream into the old page and serves the replica (tools/world-launcher/cutover.mjs; v2/docs/cutover.md).
+# writes the v2 stream into the old page and serves the replica (tools/world-launcher/cutover.mjs; v2/docs/runbook/reseed-and-binding.md).
 # Only these go to the new system:
 # - Streams: /s/* to the viewers' origin (7320), the stream a switched world's old page reads.
 # - A switched world's gateway: /w/<slug>/v2/(ws|creator-token|entries), its creator's (creator-upload|creator-edit|

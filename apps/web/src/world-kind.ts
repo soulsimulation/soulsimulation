@@ -1,4 +1,4 @@
-// Old worlds vs new worlds in one frontend (reconciliation with main e8, docs/god/MERGE-GUIDE.md).
+// Old worlds vs new worlds in one frontend (reconciliation with main e8).
 // Old worlds: the root-path /w/eden, /w/mars, /w/littlemartians (and the toy). They keep main's (e8) behaviour exactly.
 // Inline server config is authoritative: a migrated entity world may now use the old slug `eden`.
 // New worlds: anything made with "New world" — served under a prefix (BASE, e.g. /worlds) or under a key that is not

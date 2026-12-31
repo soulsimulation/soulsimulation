@@ -141,6 +141,10 @@ jobs:
         env:
           BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}
         run: node .github/scripts/gate-renames.mjs --base "$BASE" --head HEAD
+      # Every path and heading a document names is there, and every document a source file names (#12300). Here because a
+      # change to documents alone starts none of the engine's legs.
+      - name: Paths that documents name
+        run: node v2/tools/ci/no-dead-paths.mjs
       - name: Media manifest, CI scope, proof, merge train, restack, hooks, changelog, guard and conference seat tests
         # The conference seat tests read the pinned client (v2/client/pin.mjs, `gh release download`): without a token
         # gh meets the anonymous per-address rate limit and the tests fail. Read only, as the matrix legs' token.

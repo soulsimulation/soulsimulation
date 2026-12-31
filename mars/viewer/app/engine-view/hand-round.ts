@@ -2,7 +2,7 @@
 // thick, and which way it runs there (round-thing.ts); the hand is laid across it, the palm's skin on it (`layRound`), and the
 // fingers close until they touch it (`closeRound`). No kind is named, and a hand at a place with nothing round there is not
 // touched. The hand's place is the world's; how it is turned about the thing is the page's, a listed stand-in
-// (docs/architecture/camera-and-page.md).
+// (docs/architecture/people.md#stand-ins).
 
 import * as THREE from 'three';
 import { armTo, setWorldQuat, turn, type Arm } from './rig.ts';

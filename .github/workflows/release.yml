@@ -103,7 +103,7 @@ on:
         description: Why Engine v2 releases although the last scheduled ci run on main is not green or is over 36 h old (release-v2.yml's preflight; the first line of the summary). Empty = a real run stops there
         required: false
       reads_anyway_reason:
-        description: Why this release goes on although a world or the directory could not start again (release.unreadable, v2/docs/release.md, What a start reads); printed in the log. Empty = it stops there
+        description: Why this release goes on although a world or the directory could not start again (release.unreadable, docs/release.md, What a start reads); printed in the log. Empty = it stops there
         required: false
       front_door:
         description: 'Engine v2 only, the front door (#6558): install (the default: the owner''s yes of 7 Dec 2026, #6004) = the move installs it, checks it through the front door and puts the file before back on a failed check (unchanged: no reload; a failure only warns); compare = only say whether the live one is this release''s, and the one root command that installs it when not'
@@ -461,7 +461,7 @@ jobs:
               echo "::error::nothing was activated (no eyes, or ship.sh stopped before the activation); nothing to publish"
             fi
             # #5829: Engine v2 moved before ship started, and stays moved under the page that stayed live
-            [ "$DRY_RUN" != false ] || [ "$V2" != true ] || echo "Engine v2 is already live at ${SHA:0:12} (v2-move ran before ship): fix forward and dispatch again, or take it back with rollback-v2.yml (v2/docs/release.md)" >> "$GITHUB_STEP_SUMMARY"
+            [ "$DRY_RUN" != false ] || [ "$V2" != true ] || echo "Engine v2 is already live at ${SHA:0:12} (v2-move ran before ship): fix forward and dispatch again, or take it back with rollback-v2.yml (docs/release.md)" >> "$GITHUB_STEP_SUMMARY"
             exit 1
           fi
           # #7655: a dry run activates nothing, so its browser checks measured the live build, never this candidate
@@ -477,7 +477,7 @@ jobs:
               # #11394: the other way: the checks again, against the live build, and publish once they are green
               echo; echo "To check it again and publish it when green (a re-run of this run can't pass: the page is live):"; echo
               echo "    gh workflow run release.yml --ref main -f version=$VERSION -f go_on_from=$GITHUB_RUN_ID -f dry_run=false"
-              [ "$V2" != true ] || { echo; echo "Engine v2 moved before the page (v2-move): rollback-v2.yml takes it back (v2/docs/release.md)."; }; } >> "$GITHUB_STEP_SUMMARY"
+              [ "$V2" != true ] || { echo; echo "Engine v2 moved before the page (v2-move): rollback-v2.yml takes it back (docs/release.md)."; }; } >> "$GITHUB_STEP_SUMMARY"
             echo "::error::we-${SHA:0:12} is live and its browser checks failed or never reported. Rollback: $cmd"
           else
             echo "::error::the browser checks failed or never reported (dry run: nothing went live; they measured the live build, not we-${SHA:0:12})"
@@ -820,7 +820,7 @@ jobs:
           [ "$rc" = 0 ] && exit 0
           if [ "$DRY_RUN" = false ] && [ "$EYES_ONLY" != true ]; then
             { echo "The release IS live and its header controls fail (above): nothing is published. Decide; to roll back, the"
-              echo "summary of the ship job that put it live names rollback.yml's exact line (code only, no ssh), and rollback-v2.yml takes the engine back (v2/docs/release.md)."; } >> "$GITHUB_STEP_SUMMARY"
+              echo "summary of the ship job that put it live names rollback.yml's exact line (code only, no ssh), and rollback-v2.yml takes the engine back (docs/release.md)."; } >> "$GITHUB_STEP_SUMMARY"
             echo "::error::we-${SHA:0:12} is live and its header controls fail; nothing is published. See the summary for the rollback."
           else
             echo "::error::the live site's header controls fail (nothing was moved by this run)"

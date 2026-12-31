@@ -1,4 +1,4 @@
-// VOCAB-MECH pilot, worker 2: catalogue types inducted by following docs/god/VOCAB.md (see vocab.mjs for exemplars).
+// VOCAB-MECH pilot, worker 2: catalogue types inducted the same way (see vocab.mjs for exemplars).
 // Origin on the floor at the footprint centre, front +z, metres; Eden palettes; budgets per category (vocab.triBudget).
 import { box, cbox, cone, cyl, extrude, lathe, limb, sph, stand, surface, shelf, socket, sweep, tor, withRole as dslWithRole } from './dsl.mjs';
 import { presetDef, vocabDef } from './vocab-dsl.mjs';

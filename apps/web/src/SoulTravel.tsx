@@ -1,4 +1,4 @@
-// TRAVEL (M3, docs/sim/TRAVEL.md) on the world page. CARD-TRIM (Gene 2026-10-23 #17) removed the owner card's
+// TRAVEL (M3) on the world page. CARD-TRIM (Gene 2026-10-23 #17) removed the owner card's
 // "Travel to…"; a Soul travels from its agent (`node eden-agent.mjs travel <world>|home`). Everyone sees who is visiting: "Visiting from Alder" on a visitor's card, and a
 // visitors line under "Meet its Souls" (GET /v1/world/visitors). Names come from the site's world list.
 import {useEffect,useState} from 'react';
