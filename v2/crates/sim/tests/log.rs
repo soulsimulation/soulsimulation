@@ -1,5 +1,5 @@
 //! The log of effects (Engine v2 K4, #2668): 50 simulated power cuts, damage before the tail, a failed sync, the
-//! lock and the epoch. The 50 process kills and the sync table are `v2/tools/log-crash`.
+//! lock and the epoch. The 50 process kills and the sync table are `v2/tools/measure/log-crash`.
 //! Run with `cargo test -p sim --test log -- --nocapture` to see each power cut's seed and outcome.
 
 use sim::log::{FileStore, HEAD_LEN, HEADER_LEN, Log, Mem, Storage, Torn, crc32c, recover};

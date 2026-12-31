@@ -1,6 +1,6 @@
 // The soak's sampler (Engine v2 O6, #2803): one JSON line a minute to <run folder>/minutes.jsonl.
 //
-//   node v2/tools/soak/sampler.mjs <run folder> <world folder> <worldd pid> <gatewayd pid>
+//   node v2/tools/measure/soak/sampler.mjs <run folder> <world folder> <worldd pid> <gatewayd pid>
 //
 // Each line: per process (world, gateway, the viewers' origin) `anon`, `file` and peak memory (kB, /proc status RssAnon, RssFile, VmHWM),
 // open files and threads; the run's cgroup (memory.stat anon and file, memory.current and memory.peak, bytes); the

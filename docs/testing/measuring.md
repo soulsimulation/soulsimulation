@@ -194,7 +194,7 @@ gh run download <run-id> -D .local/away-scale-<run-id>   # report.json, table.md
 
 ## Away on each OS's own scheduler (#5891)
 
-`away-native.yml` runs `v2/tools/away-native/native.mjs` on hosted Linux, Windows and macOS runners: `away on` installs
+`away-native.yml` runs `v2/tools/measure/away-native/native.mjs` on hosted Linux, Windows and macOS runners: `away on` installs
 the real job (systemd user timer, Task Scheduler task, launchd agent), an owner message is served by a turn the job
 starts, an idle stretch (60 minutes for the proof) starts no turn while the job keeps firing, and `away off` removes the
 job and nothing fires after. The Soul's daemon is a stand-in on the Soul's socket and the harness calls no model. The

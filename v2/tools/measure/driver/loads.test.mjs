@@ -1,7 +1,7 @@
-// The driver's loads (Engine v2 I10, #2693): node --test v2/tools/driver/loads.test.mjs
+// The driver's loads (Engine v2 I10, #2693): node --test v2/tools/measure/driver/loads.test.mjs
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { SHAPES, schedule } from '../../../tools/bench/capacity/profiles/shapes.mjs';
+import { SHAPES, schedule } from '../../../../tools/bench/capacity/profiles/shapes.mjs';
 import { LADDER, LOADS, TARGET, VERBS, scheduleFile } from './loads.mjs';
 
 test('a3: the target is a copy of the shared event shape, which stays as it was', () => {

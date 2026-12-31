@@ -37,7 +37,7 @@ hold-load = []
 # time: `heap-count` counts bytes in use at each start-up stage; `heap-profile` writes a dhat profile once it settles.
 heap-count = []
 heap-profile = ["dep:dhat"]
-# A disk that stops answering, for a test box only (src/log_stall.rs, v2/tools/soak/log-stall/): the log's syncs
+# A disk that stops answering, for a test box only (src/log_stall.rs, v2/tools/measure/soak/log-stall/): the log's syncs
 # inside `$WORLDD_LOG_STALL`'s windows return only when the window ends.
 log-stall = []
 

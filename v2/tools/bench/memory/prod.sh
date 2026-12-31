@@ -47,7 +47,7 @@ history)
     GP=$!
     for _ in $(seq 60); do grep -q '^listening' "$D/gw.log" && break; sleep 1; done
     ADDR=$(sed -n 's/^listening //p' "$D/gw.log" | head -1)
-    node "$here/../../driver/loads.mjs" "${LOAD:-ladder-50-uneven}" --seed 1 --out "$D/schedule.txt" > /dev/null
+    node "$here/../../measure/driver/loads.mjs" "${LOAD:-ladder-50-uneven}" --seed 1 --out "$D/schedule.txt" > /dev/null
     log "load ${LOAD:-ladder-50-uneven} on $ADDR: $(head -1 "$D/schedule.txt" | cut -c1-160)"
     mkdir -p "$D/driver"
     "$B/driver" --schedule "$D/schedule.txt" --dir "$D/driver" --tokens "$W/souls.tokens" --remote "ws://$ADDR" \

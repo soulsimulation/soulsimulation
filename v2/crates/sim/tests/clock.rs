@@ -1,6 +1,6 @@
 //! The clock (Engine v2 K7, #2647) on a fake clock: world time never goes back (A2), and after an overrun the loop
 //! ticks back to back until caught up, skipping no world time (A3), with its durations, overruns and lag exposed
-//! (A5). `cargo test -p sim --test clock -- --nocapture`. The stall and restart (A1) is `v2/tools/stall-test`.
+//! (A5). `cargo test -p sim --test clock -- --nocapture`. The stall and restart (A1) is `v2/tools/measure/stall-test`.
 
 use replica::time::{Mapping, Micros, Tempo, TickRate, Timeline};
 use sim::clock::{Fake, Heartbeat, Ticker};

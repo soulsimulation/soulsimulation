@@ -3,7 +3,7 @@
 // (worldd/src/log_stall.rs), memory read every second. Then the world is killed (SIGKILL) and started again on its
 // folder, with no stall, to time the restart and check it serves. Linux only; nothing leaves loopback.
 //
-//   STALL=300:30,600:90 AGENTS=1000 SECONDS=900 node v2/tools/soak/log-stall/run.mjs <run folder> <bin> <facts>
+//   STALL=300:30,600:90 AGENTS=1000 SECONDS=900 node v2/tools/measure/soak/log-stall/run.mjs <run folder> <bin> <facts>
 //
 // <bin> holds a `log-stall` worldd, gatewayd and driver. Writes only into <run folder>: the world, its logs,
 // samples.jsonl (one line a second: the world's RssAnon, VmRSS and VmHWM in kB, and health.json's queues, ticks and
@@ -13,7 +13,7 @@ import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 
 const [dir, bin, facts] = process.argv.slice(2).map((p) => path.resolve(p));
-const V2 = path.resolve(path.dirname(new URL(import.meta.url).pathname), '../../..');
+const V2 = path.resolve(path.dirname(new URL(import.meta.url).pathname), '../../../..');
 const AGENTS = process.env.AGENTS ?? '1000';
 // RUN_SECONDS first: a bash parent counts an inherited SECONDS up, so through job.sh the run grew by the build's time.
 const SECONDS = Number(process.env.RUN_SECONDS ?? process.env.SECONDS ?? '900');
@@ -38,7 +38,7 @@ if (!fs.existsSync(path.join(W, 'views/world.json'))) {
   if (s.status !== 0) { say(`seed failed: ${s.status}`); process.exit(1); }
 }
 const sched = path.join(dir, 'schedule-all.txt');
-spawnSync('node', [path.join(V2, 'tools/driver/loads.mjs'), 'target-even', '--agents', AGENTS, '--seconds', String(SECONDS),
+spawnSync('node', [path.join(V2, 'tools/measure/driver/loads.mjs'), 'target-even', '--agents', AGENTS, '--seconds', String(SECONDS),
   '--seed', '1', '--out', sched], { stdio: 'ignore' });
 const lines = fs.readFileSync(sched, 'utf8').split('\n').filter(Boolean);
 // The driver's 15 s drain fits after the last act.

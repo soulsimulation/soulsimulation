@@ -2,7 +2,7 @@
 // slice on its square, Eden's own entries for what it holds, and the body's family, so walks, sits and forms have
 // real targets. The same recipe as client/served/e2e/world.test.mjs's `edenSlice`, with more seats.
 //
-//   node v2/tools/driver/slice.mjs --facts <testworld-s1-t0.facts.json> --out <folder>
+//   node v2/tools/measure/driver/slice.mjs --facts <testworld-s1-t0.facts.json> --out <folder>
 //
 // Writes <folder>/slice.facts.json and <folder>/entries/; then `worldd seed --facts <folder>/slice.facts.json
 // --entries <folder>/entries ...` and `gatewayd ... --entries <world>/entries` (README, "A served world").
@@ -10,7 +10,7 @@ import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const content = resolve(dirname(fileURLToPath(import.meta.url)), '../../../content/kinds');
+const content = resolve(dirname(fileURLToPath(import.meta.url)), '../../../../content/kinds');
 const opt = (k) => { const j = process.argv.indexOf(`--${k}`); return j < 0 ? null : process.argv[j + 1]; };
 const [factsIn, out] = [opt('facts'), opt('out')];
 if (!factsIn || !out) {

@@ -8,7 +8,7 @@
 # session that starts it:
 #
 #   systemd-run --user --unit souls-soak-<name> --setenv=PATH="$PATH" \
-#     bash v2/tools/soak/soak.sh <run folder> <Eden facts file>
+#     bash v2/tools/measure/soak/soak.sh <run folder> <Eden facts file>
 #
 # Env: HOURS (default 24), AGENTS (default 1000), SEED (default 1), RATE (default every4, the ladder's pace; `target`
 # runs the old `target` and `target-even` loads, speech withheld, no stream wait), READERS (default 20; 0 for none),
@@ -22,10 +22,10 @@
 # Stop it: `touch <run folder>/STOP` (the sampler and the driver stop within a minute) or `systemctl --user stop
 # <unit>`. Every process it starts ends with it, by pid. After the last hour it kills the world with SIGKILL and
 # times the restart (restart.txt): kill to the world's socket answering and its health saying it serves.
-# Read it: `node v2/tools/soak/collect.mjs <run folder>`.
+# Read it: `node v2/tools/measure/soak/collect.mjs <run folder>`.
 set -u
 D=$(realpath -m "${1:?run folder}") FACTS=$(realpath "${2:?Eden facts file}")
-HERE=$(cd "$(dirname "$0")" && pwd) V2=$(cd "$(dirname "$0")/../.." && pwd)
+HERE=$(cd "$(dirname "$0")" && pwd) V2=$(cd "$(dirname "$0")/../../.." && pwd)
 B=${BIN:-$D/bin} HOURS=${HOURS:-24} AGENTS=${AGENTS:-1000} SEED=${SEED:-1} RATE=${RATE:-every4} READERS=${READERS:-20}
 HS=${HOUR_SECONDS:-3600}
 WORLD_CPUS=${WORLD_CPUS:-36-46} DRIVER_CPUS=${DRIVER_CPUS:-47}
@@ -55,7 +55,7 @@ fi
 for arm in uneven even; do
   load=mix-$AGENTS-$arm-$RATE
   [ "$RATE" = target ] && { load=target; [ "$arm" = even ] && load=target-even; }
-  node "$V2/tools/driver/loads.mjs" "$load" --agents "$AGENTS" --seconds "$HS" --seed "$SEED" --out "$D/schedule-$arm.txt" > /dev/null
+  node "$V2/tools/measure/driver/loads.mjs" "$load" --agents "$AGENTS" --seconds "$HS" --seed "$SEED" --out "$D/schedule-$arm.txt" > /dev/null
   log "schedule $arm: $(head -1 "$D/schedule-$arm.txt" | cut -c1-220)"
 done
 
