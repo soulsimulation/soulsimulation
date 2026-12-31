@@ -4,7 +4,7 @@
 // the first one's world as its creator exported it, its kinds named as another release would name them. The last stays
 // (`--dir`, #10887): it is built in, stopped, killed and gone on with, its past is read as the page reads it, and it goes
 // on without that past too. An engine that cannot read it leaves it as it was, and --back puts one from before in its place.
-// Run as pair.smoke.mjs is; V2_BIN, V2_REPLICA_PKG and V2_WEB name prebuilt ones.
+// Run as pair.smoke.mjs is; V2_BIN and V2_REPLICA_PKG name prebuilt ones.
 import assert from 'node:assert/strict';
 import { execFile, spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';

@@ -69,7 +69,8 @@ export async function pinnedClient(out, { checkout = REPO_ROOT, from = process.e
   return served({ out, from, ...opts });
 }
 
-/** The production front door with this run's addresses and folders in place of the install's (as check-0132 builds it). */
+/** The production front door with this run's addresses and folders in place of the install's (as check-0132 builds it).
+ *  `web` stands for the install's page folder, which holds the body files alone: a run serves none there. */
 export function frontDoor(front, { base, launcher, directory, origin, web, slugs, caddyDir, checkout = REPO_ROOT }) {
   return `{\n\tadmin off\n\tauto_https off\n\tpersist_config off\n\tdefault_bind 127.0.0.1\n\tstorage file_system "${caddyDir}"\n}\n` + front
     .replaceAll('https://soul.game', base).replaceAll('localhost:@@PRODUCTION_PORT@@', `127.0.0.1:${launcher}`)
@@ -297,7 +298,7 @@ export async function startOldPage({ template = 'worlds/templates/hello-hamlet.j
     // the front door's, as on soul.game, where this page and its sign-in are, not run.sh's own page
     const port = await freePorts(requestedPort ?? undefined, requestedPort === null ? 50 : 1), launcher = port + 1, frontPort = port;
     world = await startWorld({ template: genesis.template, facts, ...bodyArgs.world, dir: join(dir, 'world'), history, port: await freePorts(port + 4, requestedPort === null ? 50 : 1),
-      checkout, signal, onSpawn, onCommand, readyMs: remaining(), env: { V2_BIN: bin ?? releaseBin(), V2_REPLICA_PKG: pkg, ...(pinnedArtifacts ? { V2_WEB: join(checkout, 'v2/web/dist'), CADDY: caddy } : {}), V2_PUBLIC_URL: `http://127.0.0.1:${frontPort}`, ...(maker ? { V2_CREATOR: maker } : {}) } });
+      checkout, signal, onSpawn, onCommand, readyMs: remaining(), env: { V2_BIN: bin ?? releaseBin(), V2_REPLICA_PKG: pkg, ...(pinnedArtifacts ? { CADDY: caddy } : {}), V2_PUBLIC_URL: `http://127.0.0.1:${frontPort}`, ...(maker ? { V2_CREATOR: maker } : {}) } });
     log(`new engine: ${world.page} (${(world.bootMs / 1000).toFixed(1)} s)`);
     // The world's start (with an engine build, minutes on a cold target) had its own time: the page's start has its
     // own from here, so the creator's wait below never gets what a build left of it (#8271).
@@ -326,7 +327,7 @@ export async function startOldPage({ template = 'worlds/templates/hello-hamlet.j
     mkdirSync(slugs, { recursive: true }); mkdirSync(caddyDir, { recursive: true }); writeFileSync(join(slugs, slug), '');
     const base = `http://127.0.0.1:${frontPort}`;
     writeFileSync(join(dir, 'Caddyfile'), frontDoor(front, { base, launcher, directory: world.directory.replace('http://', ''), origin: world.origin.replace('http://', ''),
-      web: join(checkout, 'v2/web/dist'), slugs, caddyDir, checkout }));
+      web: join(dir, 'web'), slugs, caddyDir, checkout }));
     procs.push(await start('caddy', caddy, ['run', '--adapter', 'caddyfile', '--config', join(dir, 'Caddyfile')], null,
       { dir, checkout, signal, onSpawn, remaining, env: { XDG_CONFIG_HOME: caddyDir, XDG_DATA_HOME: caddyDir } }));
     for (let i = 0; i < 100; i++) { if (await fetch(`${base}/__sim/healthz`, { signal: AbortSignal.any([signal, AbortSignal.timeout(remaining())].filter(Boolean)) }).then((r) => r.ok, () => false)) break; await sleep(100); }
@@ -371,7 +372,7 @@ async function withCreate({ world, genesis, maker, dir, marsWeb, launcher, front
     { dir, env: { BRAIN_MODE: 'fake', SOULS_CUTOVER_BINDING: binding, SOULS_V2_DIRECTORY: made.url } }));
   const base = `http://127.0.0.1:${frontPort}`;
   writeFileSync(join(dir, 'Caddyfile'), frontDoor(front, { base, launcher, directory: world.directory.replace('http://', ''), origin: world.origin.replace('http://', ''),
-    web: join(REPO_ROOT, 'v2/web/dist'), slugs, caddyDir }));
+    web: join(dir, 'web'), slugs, caddyDir }));
   procs.push(await start('caddy', process.env.CADDY ?? 'caddy', ['run', '--adapter', 'caddyfile', '--config', join(dir, 'Caddyfile')], null,
     { dir, env: { XDG_CONFIG_HOME: caddyDir, XDG_DATA_HOME: caddyDir } }));
   for (let i = 0; i < 100; i++) { if (await fetch(`${base}/__sim/healthz`).then((r) => r.ok, () => false)) break; await sleep(100); }

@@ -5,9 +5,9 @@ import { join, resolve } from 'node:path';
 import { test } from 'node:test';
 import { FLOATER_MODELS } from '../../../mars/viewer/engine/bodies/models.ts';
 import { CREATURE_IDS } from '../../../mars/viewer/engine/bodies/creatures.ts';
-import { bodyAssetFiles } from '../../web/body-assets.ts';
-import { decodeMesh } from '../../web/src/crowd/lod.ts';
-import { decodeBaked } from '../../web/src/crowd/bake.ts';
+import { bodyAssetFiles } from './body-assets.ts';
+import { decodeMesh } from './lod.ts';
+import { decodeBaked } from './bake.ts';
 import { pinnedScan, legacyBody, legacyDefaults, releasedCreature } from './presets.ts';
 const repo = resolve(import.meta.dirname, '../../..');
 

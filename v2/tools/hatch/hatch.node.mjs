@@ -2,12 +2,12 @@
 // world's 1,000 chess-move cases, at the kit's budget and over it, and must give the world's table byte for byte (same
 // verdicts, same counted steps, the same named refusal). World-side, beside hatch.browser.mjs: it reads only this
 // checkout's WASM build (target/wasm-load/pkg) and the cases the world's test wrote (target/tmp/hatch), no client code
-// (#7364: it was in the old client copy, now deleted). Run: node v2/web/src/hatch/hatch.node.mjs
+// (#7364: it was in the old client copy, now deleted). Run: node v2/tools/hatch/hatch.node.mjs
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
-const target = fileURLToPath(new URL('../../../target/', import.meta.url));
+const target = fileURLToPath(new URL('../../target/', import.meta.url));
 const pkg = `${target}wasm-load/pkg/`;
 const replica = await import(pathToFileURL(`${pkg}replica.js`).href);
 replica.initSync({ module: readFileSync(`${pkg}replica_bg.wasm`) });

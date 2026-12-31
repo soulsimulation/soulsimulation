@@ -32,7 +32,6 @@ pnpm install --frozen-lockfile
 pnpm assets:pull                       # media is not in git
 pnpm --filter @souls/web build         # the page (also writes the drawn-moves table)
 pnpm build:viewer                      # the people's character set
-npm --prefix v2/web ci                 # the body catalogue's tools (the local Eden of step 6)
 ```
 
 Each checkout builds in its own `v2/target`, whatever a cargo config above the repository says

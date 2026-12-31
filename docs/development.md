@@ -74,8 +74,8 @@ screenshot of one view: the page's `?shot=1&eye=x,y,z&at=x,y,z` mode (`tools/god
 launcher serves its character kit and animation clips to the page. The builder reuses a complete output when its
 input stamp matches, including the lockfile.
 
-What `run.sh` reads from the environment (its header has the rest): `V2_BIN`, `V2_REPLICA_PKG` and `V2_WEB` name
-prebuilt programs, replica package and page; `V2_SEED_SOULS=<n>` seeds n test Souls; `V2_CREATOR=<name>` makes
+What `run.sh` reads from the environment (its header has the rest): `V2_BIN` and `V2_REPLICA_PKG` name
+prebuilt programs and replica package; `V2_SEED_SOULS=<n>` seeds n test Souls; `V2_CREATOR=<name>` makes
 another test person the creator in Ada's place; `CADDY` names a caddy. `--facts <file>` seeds a template's world
 instead of the test world (`v2/tools/import-eden/export/export.ts --template <file>`), `--bodies <file>` its bodies,
 `--stock <file>` its stock (`content/worlds/<world>/stock.json`: what its containers hold, the title and first page each
@@ -303,7 +303,6 @@ what this run needs on this machine (linux-x64):
   fetches  the engine's programs, kit 2.48, built from these same sources: 28.3 MB, 72.2 MB unpacked
   fetches  caddy 2.10.0: 14.9 MB (yours is 2.6.2, too old: 2.10 or newer is needed; yours stays as it is)
   fetches  the Soul client 0.6.35: 13.9 MB
-  fetches  the npm packages of v2/web: about 126 MB unpacked
   builds   nothing of the engine
   once: the next start has them
 ```
@@ -311,7 +310,7 @@ what this run needs on this machine (linux-x64):
 - **It builds when** a file in `v2/` or `content/` differs from what every kit was built from, there are no programs for your
   machine (there are for Linux x64 and for Apple silicon Macs, below), GitHub is not reached, or a download is not whole. One
   sentence says which.
-- **Where it goes.** Into the checkout's ignored folders (`.local/`, `v2/target`, `v2/web/node_modules`); npm and cargo keep
+- **Where it goes.** Into the checkout's ignored folders (`.local/`, `v2/target`); npm and cargo keep
   their own caches in your home. An older `caddy` of yours stays as it is.
 - **What is checked.** The kit against the sha256 published beside it, then each file against the kit's own list; `caddy`
   against the sha512 written in `v2/tools/dev/ready.mjs`. The kit's sum finds a download that broke or was cut short. It does
@@ -432,8 +431,7 @@ or the field, never a value, an id or a path. A copy takes a file of 400 MB and 
   Disk, measured on the hosted machine: about 3 GB, of it 1.5 GB of build in the checkout, 1.3 GB of Rust toolchain and
   0.3 GB of cargo's downloads. A copy itself is about 50 MB while it runs.
   On a small Mac (Apple silicon, 3 processors, hosted): 14 and 12 minutes to the first copy (two runs), about 2.5 GB, and
-  8 after a one-line change in `sim` (measured once). The first start also installs the npm packages of `v2/web` and, for
-  the build, `wasm-bindgen`.
+  8 after a one-line change in `sim` (measured once). The first build also installs `wasm-bindgen`.
 - **Ports.** It takes four in a row from 7400; a second copy, or a machine where one is taken, needs another first one
   (`--port 7500`).
 - **What it is.** The copy is made from the repository's template (`worlds/templates/<name>/facts.json`; `--copy` with

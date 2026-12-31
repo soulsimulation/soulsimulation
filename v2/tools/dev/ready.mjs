@@ -209,7 +209,7 @@ async function engineFor({ checkout, env, host, from }) {
   } catch (e) { return { build: e.message, again }; }
 }
 
-/** What the run needs and has not: {engine, caddy, client, npm, stops}. Asks which kits there are and writes nothing. */
+/** What the run needs and has not: {engine, caddy, client, stops}. Asks which kits there are and writes nothing. */
 export async function look({ checkout = HERE, env = process.env, host = hostPlatform(), from = env.SOULS_KITS || KITS, page = false, client = true, pinned = CADDY } = {}) {
   const need = { host, caddy: caddyFor({ env, host, builds: () => sharedRoot(checkout), pinned }), stops: [] };
   if (need.caddy.stop) need.stops.push(need.caddy.stop);
@@ -219,18 +219,16 @@ export async function look({ checkout = HERE, env = process.env, host = hostPlat
   if (need.engine.build && noBuild(env)) need.stops.push(noBuild(env));
   const pin = JSON.parse(readFileSync(join(checkout, 'v2/client/release.json'), 'utf8'));
   if (client && !existsSync(join(checkout, '.local/soul-releases', `soul-client-${pin.version}-${pin.sha256}.tar`))) need.client = pin;
-  need.npm = !env.V2_WEB && !existsSync(join(checkout, 'v2/web/node_modules'));
   return need;
 }
 
 const COST = (again) => (again ? '2 to 8 minutes' : '4 to 14 minutes and about 3 GB of disk with Rust\'s own files');
 /** The plan in lines. */
-export function words({ host, engine, caddy, client, npm, stops }, pinned = CADDY) {
+export function words({ host, engine, caddy, client, stops }, pinned = CADDY) {
   const fetches = [
     engine.kit && `the engine's programs, kit ${engine.kit.version}, built from these same sources: ${MB(engine.kit.bytes)}${engine.kit.unpacked ? `, ${MB(engine.kit.unpacked)} unpacked` : ''}`,
     caddy.fetch && `caddy ${pinned.version}: ${MB(caddy.fetch.bytes)} (${caddy.why})`,
     client && `the Soul client ${client.version}: ${MB(client.bytes)}`,
-    npm && 'the npm packages of v2/web: about 126 MB unpacked',
   ].filter(Boolean);
   return [
     `what this run needs on this machine (${host}):`,

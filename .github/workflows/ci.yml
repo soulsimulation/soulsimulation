@@ -254,7 +254,7 @@ jobs:
           echo "freed in $((SECONDS - start)) s"
           df -h /
       # pnpm's version comes from package.json `packageManager` (pnpm@10.27.0). The `v2` job (Rust only) skips the install,
-      # but for the legs marked `pnpm` (the facts legs export with the workspace's packages, #6365).
+      # but for the legs marked `pnpm` (the facts legs export with the workspace's packages, #6365; the client leg runs the page's modules).
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         if: matrix.kind != 'v2' || matrix.pnpm
         # Instances on one host share a user and home, so the default dest would collide between concurrent jobs (#1162).
@@ -853,11 +853,6 @@ jobs:
           cargo build -p replica --release --target wasm32-unknown-unknown --locked --features vectors
           target/tools/bin/wasm-bindgen --target web --out-dir target/wasm-load/pkg target/wasm32-unknown-unknown/release/replica.wasm
           { echo "V2_BIN=$PWD/target/release"; echo "SOULS_REPLICA_PKG=$PWD/target/wasm-load/pkg"; } >> "$GITHUB_ENV"
-      # run.sh's own page, which the local world's front door serves the client files beside
-      - name: Build the engine's page
-        run: |
-          npm ci --prefix v2/web --no-audit --no-fund
-          (cd v2/web && V2_REPLICA_PKG="$SOULS_REPLICA_PKG" npx vite build --logLevel warn)
       - name: Install caddy
         run: bash .github/scripts/install-caddy.sh >> "$GITHUB_PATH"
       - name: Five bays, then the shade
@@ -940,11 +935,6 @@ jobs:
           cargo build -p replica --release --target wasm32-unknown-unknown --locked --features vectors
           target/tools/bin/wasm-bindgen --target web --out-dir target/wasm-load/pkg target/wasm32-unknown-unknown/release/replica.wasm
           { echo "V2_BIN=$PWD/target/release"; echo "SOULS_REPLICA_PKG=$PWD/target/wasm-load/pkg"; } >> "$GITHUB_ENV"
-      # run.sh's own page, which the local world's front door serves the client files beside
-      - name: Build the engine's page
-        run: |
-          npm ci --prefix v2/web --no-audit --no-fund
-          (cd v2/web && V2_REPLICA_PKG="$SOULS_REPLICA_PKG" npx vite build --logLevel warn)
       - name: Install caddy
         run: bash .github/scripts/install-caddy.sh >> "$GITHUB_PATH"
       - name: Seventy-five minutes, ten Souls

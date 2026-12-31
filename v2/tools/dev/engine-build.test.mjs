@@ -198,10 +198,9 @@ test('#7626: with cargo, a source put back with an old time is compiled again an
   assert.equal(run(second.bin), 'two'); assert.equal(run(join(second.shared, 'bin')), 'two');
 });
 
-test('#9623: run.sh\'s two tools answer in a checkout reached through a link (they did nothing and said nothing)', (t) => {
+test('#9623: run.sh\'s tool answers in a checkout reached through a link (it did nothing and said nothing)', (t) => {
   const root = mkdtempSync(join(tmpdir(), 'engine-link-')); t.after(() => rmSync(root, { recursive: true, force: true }));
   symlinkSync(join(import.meta.dirname, '../../..'), join(root, 'co'));
   const run = (...a) => execFileSync(process.execPath, [join(root, 'co/v2/tools/dev', a[0]), ...a.slice(1)], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
   assert.match(run('engine-build.mjs', '--key'), /^[0-9a-f]{40}-[0-9a-f]{12}\n$/);
-  assert.throws(() => run('page-reuse.mjs', 'fresh', join(root, 'no-page'), join(root, 'no-package')), /Command failed/, 'no page is not a fresh one');
 });

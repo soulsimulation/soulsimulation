@@ -17,8 +17,8 @@ import { validateUpload, BODY_UPLOAD_POLICY } from '../../../tools/body-authorin
 import { coreAsset } from '../../../tools/body-authoring/admit/core-revisions.ts';
 import { PIP_PRESET } from '../../../tools/body-authoring/admit/pip.ts';
 import { MONSTER_PRESET, GHOST_PRESET, CENTAUR_PRESET } from '../../../tools/body-authoring/admit/shared-bodies.ts';
-import { BODY_SOURCE_FILES } from '../../web/body-assets.ts';
-import { decodeBaked } from '../../web/src/crowd/bake.ts';
+import { BODY_SOURCE_FILES } from './body-assets.ts';
+import { decodeBaked } from './bake.ts';
 import { decoderBytes } from './decode-draco.ts';
 import { imported, measure, measured, SIZES_1, validate, write, type Report, type Imported } from './import-body.ts';
 

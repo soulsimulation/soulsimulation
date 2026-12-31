@@ -53,9 +53,10 @@ export const V2_LEGS = ['rust', 'sim', 'worldd', 'worldd-long', 'worldd-slow', '
  * below narrows three folders of it.
  * Every leg: the Rust workspace (v2/crates, v2/tools, the files at v2/'s root, any v2 folder not named below) and the
  * content the Rust tests and the served world load (content/kinds, moves, worlds). On top of that:
- * rust: its node steps import the pinned client and the page (tools/origin, web/src/home); sim: whatever runs rust, whose
- * Clippy and form rules in WASM it took over (#9490), and the hatch step runs web/src/hatch; wasm: tools/facts reads the
- * pinned client's history (client/test/compat/pinned/source.mjs); client: the client and page steps and the served e2e. v2/docs is read by no leg (#7364: the pinned client carries its own
+ * rust: its node steps import the pinned client and the page (tools/origin); sim: whatever runs rust, whose
+ * Clippy and form rules in WASM it took over (#9490), and the hatch step runs tools/hatch; wasm: tools/facts reads the
+ * pinned client's history (client/test/compat/pinned/source.mjs); client: the client and page steps and the served e2e, among
+ * them the page's own stream reader on a real world (apps/web/served). v2/docs is read by no leg (#7364: the pinned client carries its own
  * docs/site/mcp.md; the old copy in this repository that read this one is gone).
  * Files outside v2/ and content/ that a few v2 tests import (tools/world-launcher/soul) select no leg, as before; the daily full run on main runs every leg. */
 const V2_EVERY = String.raw`v2/(?!(?:client|web|docs)/)|content/(?:kinds|moves|worlds)/`;
@@ -84,7 +85,7 @@ export const V2_PATHS = {
   'worldd-edit-2': v2Paths(''),
   wasm: v2Paths(String.raw`v2/client/(?:release\.json|test/compat/pinned/source\.mjs)$`),
   // client also exports Eden from its template and reads its showcase plans (ci.sh together-clear, standing-sweep-plans)
-  client: v2Paths(String.raw`v2/(?:client/|web/)|worlds/(?:templates/eden-2026\.json$|patches/eden-2026-showcase-)`),
+  client: v2Paths(String.raw`v2/(?:client/|web/)|apps/web/(?:served/|src/v2-engine/(?:source/|(?:owner-mailbox|course-samples)\.ts$))|worlds/(?:templates/eden-2026\.json$|patches/eden-2026-showcase-)`),
   // optimised applies the Eden showcase plans to current Eden with the pinned client (ci.sh showcase-plans, #7058), makes
   // the page's bodies, and builds the entries runner and runs its tests on the kinds' cases (tools/entry/v2, v2.mjs and
   // v2-runner.test.mjs; #7672).
@@ -94,14 +95,13 @@ const WORLDD_LEGS = V2_LEGS.filter(leg => leg.startsWith('worldd'));
 /** Folders whose readers among the v2 legs are known (#9723): a file here runs those legs. A file in none of them runs the
  * legs V2_PATHS names, or every job when the path map does not name it. ci-scope.test.mjs finds each reader in the code, and
  * fails on one that no line of its table accounts for: a new reader's leg goes in here, or its file comes off the list.
- * mars/: the page and the prepared bodies are built from it; every other job of a full scope still runs. The one file the rust
- *   leg looks for (tools/dev/page-reuse.test.mjs) is off the list.
+ * mars/: the page and the prepared bodies are built from it; every other job of a full scope still runs.
  * worldd's tests: worldd's own legs, and Clippy and the format check on the sim leg. Off the list: the files that the
  *   crowd gate's check (rust), gatewayd's tests (rust) and the prepared bodies (optimised) read.
  * tools/ops: the small Node checks and the crate's tests (rust), Clippy (sim), and the served checks (client). Off the list:
  *   the backup crate and stores.json, which worldd is built with, and the crate's manifest. */
 export const KNOWN_READERS = [
-  { path: /^mars\/(?!viewer\/engine\/bodies\/models\.ts$)/, legs: ['client', 'optimised'] },
+  { path: /^mars\//, legs: ['client', 'optimised'] },
   { path: /^v2\/crates\/worldd\/tests\/(?!acts\/crowd_gate\.rs$|end_group\/|wear\.rs$)/, legs: ['sim', ...WORLDD_LEGS] },
   { path: /^v2\/tools\/ops\/(?!backup\/|stores\.json$|Cargo\.toml$)/, legs: ['rust', 'sim', 'client'] },
 ];
@@ -114,7 +114,7 @@ const legRuns = files => {
 /** What the sim crate's tests and the hatch step, which reads what they write, never read (#9723). When every changed file
  * lies here the sim leg leaves those two steps out (`skip`, ci.sh V2_SKIP) and keeps the rest: Clippy, the format check, the
  * form rules in WASM. A full run has no list of files, so it skips nothing. */
-export const NOT_SIM = /^(?:v2\/crates\/(?:worldd|gatewayd|directoryd|supervisor|assets|machines|listen)\/|v2\/tools\/ops\/|v2\/web\/(?!src\/hatch\/)|v2\/client\/|v2\/docs\/|apps\/|mars\/|docs\/)/;
+export const NOT_SIM = /^(?:v2\/crates\/(?:worldd|gatewayd|directoryd|supervisor|assets|machines|listen)\/|v2\/tools\/ops\/|v2\/web\/|v2\/client\/|v2\/docs\/|apps\/|mars\/|docs\/)/;
 /** What the pick-up job reads: the pin, the pick-up, K43's switch and the served addresses it uses, and the
  * compatibility tests against released clients (docs/design/soul-repository.md, section 6). */
 /** The modules the world kit carries, from the kit's own list (tools/kit/pack.mjs SHARE): the kit's test, which
@@ -181,7 +181,9 @@ export const JOBS = [
   // Rust workspace with v2/tools/ci.sh, on the toolchain v2/rust-toolchain.toml pins, without the pnpm install, in
   // V2_LEGS parallel legs (`ci.sh <leg>`): together the same checks as one `ci.sh` run, in about half the wall time.
   // Each leg by its own inputs (V2_PATHS): a client or page change skips the sim, worldd and WASM legs.
-  ...V2_LEGS.map(leg => ({ name: `v2-${leg}`, kind: 'v2', leg, assets: false, steps: [], paths: V2_PATHS[leg] })),
+  // The client and optimised legs run the install all the same (`pnpm`): the page's modules (ci.sh page-served) and the
+  // three.js the bodies are made with (body-presets).
+  ...V2_LEGS.map(leg => ({ name: `v2-${leg}`, kind: 'v2', leg, ...(['client', 'optimised'].includes(leg) ? { pnpm: true } : {}), assets: false, steps: [], paths: V2_PATHS[leg] })),
   // The pick-up check (K36b #6094): the `soul` release the pin names, fetched and checked by hash, its kit's protocol
   // the world's, and the compatibility tests with it. No Rust build. `pathsOnly`: only its own paths and the full runs.
   { name: 'pickup', kind: 'pickup', light: true, assets: false, steps: [], pathsOnly: true, paths: PICKUP_PATHS },
@@ -291,7 +293,7 @@ export const smokeFor = files => !files?.length || files.some(f => SMOKE_PATHS.t
 
 /** The release bundle check (#6367: release.sh bundle with the release's own install, no cargo): changes to what the
  *  bundle reads or installs, the release scripts and workflows; no diff or an empty one runs it too. */
-export const BUNDLE_PATHS = /^(?:v2\/client\/|packages\/|v2\/tools\/ops\/|v2\/tools\/origin\/|v2\/tools\/import-body\/|v2\/web\/package(?:-lock)?\.json$|tools\/world-launcher\/(?:canonical-appearance|world-machines|owner-overview-data)\.mjs$|tools\/world-launcher\/deploy\/|tools\/lib\/|worlds\/templates\/|\.github\/workflows\/(?:release|release-v2|ci)\.yml$|package\.json$|pnpm-(?:lock|workspace)\.yaml$)/;
+export const BUNDLE_PATHS = /^(?:v2\/client\/|packages\/|v2\/tools\/ops\/|v2\/tools\/origin\/|v2\/tools\/import-body\/|mars\/viewer\/package\.json$|tools\/world-launcher\/(?:canonical-appearance|world-machines|owner-overview-data)\.mjs$|tools\/world-launcher\/deploy\/|tools\/lib\/|worlds\/templates\/|\.github\/workflows\/(?:release|release-v2|ci)\.yml$|package\.json$|pnpm-(?:lock|workspace)\.yaml$)/;
 export const bundleFor = files => !files?.length || files.some(f => BUNDLE_PATHS.test(f));
 
 /** Events whose runs check everything regardless of the changed paths. */

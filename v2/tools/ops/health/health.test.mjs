@@ -150,7 +150,7 @@ test('a2: a planted restart loop under the real supervisor shows on the page as 
     assert.equal(shown.restarts.in_5_min, 5);
     assert.match(shown.restarts.last_exit, /^pin\.missing/);
     // The page asks every 30 s and each answer reads the record afresh: the loop shows within one period.
-    assert.match(readFileSync(join(V2, 'web', 'health.html'), 'utf8'), /setInterval\(load, 30_000\)/);
+    assert.match(readFileSync(join(V2, 'tools/ops/health/health.html'), 'utf8'), /setInterval\(load, 30_000\)/);
     console.log(`a2: restart-loop on the page ${Date.now() - planted} ms after the fifth failed start (page period 30 s)`);
     // #7783: a store that answers it holds no record of the world is refused for good: held with its reason, not retried.
     rmSync(join(root, 'directory'));

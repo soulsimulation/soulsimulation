@@ -7,7 +7,6 @@ import { createServer } from 'node:net';
 import { execFileSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { createTestRunner, runOwnedAttempt, journeyCap } from './owned-attempt.mjs';
-import { verifyAccountArtifacts } from './v2-account-fixture.mjs';
 import { createHash } from 'node:crypto';
 
 const parent = resolve('.local/proof-owned-attempt-tests'); mkdirSync(parent, { recursive: true });
@@ -312,14 +311,14 @@ test('public production preflight refuses a dirty helper, or reaches owned boot 
   writeFileSync(join(f.root, 'driver.mjs'), 'export default async c=>c.check("fixture",true,"corrected fixture");\n');
   git('add', '.'); git('commit', '-m', 'Correct fixture'); const head = git('rev-parse', 'HEAD');
   const port = await new Promise(resolve => { const s = createServer().listen(0, () => { const p = s.address().port; s.close(() => resolve(p)); }); });
-  const o = { ...f.o, toolRoot: undefined, sourceRoot: f.root, driver: { root: f.root, path: 'driver.mjs' }, world: { kind: 'v2-account', slug: 'owned-test', port, timeoutMs: 2000 },
+  const o = { ...f.o, toolRoot: undefined, sourceRoot: f.root, driver: { root: f.root, path: 'driver.mjs' }, world: { kind: 'native-page', slug: 'owned-test', port, timeoutMs: 2000 },
     cycle: { id: 'public-preflight', fix: { root: f.root, from, to: head, paths: ['driver.mjs'], scope: 'actual committed fixture correction' }, arms: { candidate: { root: f.root, head } }, plan: [{ arm: 'candidate', repeat: 1 }] } };
   delete o.journey;
   const dirty = execFileSync('git', ['status', '--porcelain'], { encoding: 'utf8' }).trim();
   if (dirty) await assert.rejects(runOwnedAttempt(o), /source-dirty/);
   else {
     const r = await runOwnedAttempt(o); assert.equal(r.status, 'BOOT_ABORT'); assert.equal(r.browserStarted, false);
-    assert.match(r.error, /v2-account-artifact-pin/, 'the world\'s own boot, which wants its built programs'); assert.equal(r.teardown.worldStopped, true); assert.equal(r.qualified, false);
+    assert.match(r.error, /native-page-artifact-pin/, 'the world\'s own boot, which wants its built programs'); assert.equal(r.teardown.worldStopped, true); assert.equal(r.qualified, false);
     assert.deepEqual(Object.keys(r.source).sort(), ['driver', 'product', 'tool']);
     await assert.rejects(runOwnedAttempt(o), /fresh-node-process-required/);
   }
@@ -366,73 +365,67 @@ for (const signalName of ['SIGINT','SIGTERM','SIGHUP']) test(`production browser
 });
 
 
-test('native-v2 monitors every child and retains death even after passing assertions', async t => {
+test('native page monitors every child and retains death even after passing assertions', async t => {
   const children=[];
   const f=setup(t,{boot:async o=>{
     for(let i=0;i<4;i++){const c=Object.assign(new EventEmitter(),{pid:undefined,exitCode:null,signalCode:null});children.push(c);o.onSpawn(c);}
-    return {child:children[0],children,base:`http://example.com:${o.port}`,dataDir:o.data};
+    return {child:children[0],children,base:`http://example.com:${o.port}`,viewer:`http://example.com:${o.port}/`,dataDir:o.data,recipe:{verify(){}}};
   },stop:async c=>{if(c.exitCode===null)c.exitCode=0;}});
-  f.o.world.kind='v2-account';f.o.journey=async c=>{children[2].exitCode=1;children[2].emit('exit',1);c.check('visible-assertion',true);};
+  f.o.world.kind='native-page';f.o.journey=async c=>{children[2].exitCode=1;children[2].emit('exit',1);c.check('visible-assertion',true);};
   const report=await f.runner(f.o);assert.equal(report.status,'FAIL');assert.equal(report.qualified,false);
   assert.equal(report.teardown.children.length,4);assert(report.teardown.children.every(c=>c.exited));assert.equal(report.teardown.children[2].exitCode,1);
 });
 
-test('native-v2 partial boot stops every registered child before browser creation', async t => {
+test('native page partial boot stops every registered child before browser creation', async t => {
   const children=[];const f=setup(t,{boot:async o=>{
     for(let i=0;i<3;i++){const c=Object.assign(new EventEmitter(),{exitCode:null,signalCode:null});children.push(c);o.onSpawn(c);}
     throw Error('third native service never ready');
-  }});f.o.world.kind='v2-account';const report=await f.runner(f.o);
+  }});f.o.world.kind='native-page';const report=await f.runner(f.o);
   assert.equal(report.status,'BOOT_ABORT');assert.equal(report.browserStarted,false);assert.equal(report.teardown.children.length,3);
   assert(children.every(c=>c.exitCode===0));assert(!existsSync(f.o.ledger+'.lock'));
 });
 
-test('native-v2 incomplete cleanup retains ownership lock and per-child evidence', async t => {
+test('native page incomplete cleanup retains ownership lock and per-child evidence', async t => {
   const children=[];const f=setup(t,{boot:async o=>{
     for(let i=0;i<4;i++){const c=Object.assign(new EventEmitter(),{exitCode:null,signalCode:null});children.push(c);o.onSpawn(c);}
-    return {child:children[0],children,base:`http://example.com:${o.port}`,dataDir:o.data};
+    return {child:children[0],children,base:`http://example.com:${o.port}`,viewer:`http://example.com:${o.port}/`,dataDir:o.data,recipe:{verify(){}}};
   },stop:async c=>{if(c===children[1])throw Error('owned child still live');c.exitCode=0;}});
-  f.o.world.kind='v2-account';const report=await f.runner(f.o);assert.equal(report.status,'CLEANUP_FAIL');assert.equal(report.qualified,false);
+  f.o.world.kind='native-page';const report=await f.runner(f.o);assert.equal(report.status,'CLEANUP_FAIL');assert.equal(report.qualified,false);
   assert.equal(report.teardown.children.length,4);assert.equal(report.teardown.children[1].exited,false);assert(existsSync(f.o.ledger+'.lock'));
 });
 
-test('native-v2 fixed recipe rejects arbitrary kind and tampered/source-mismatched artifact receipts', async t => {
-  const f=setup(t);await assert.rejects(f.runner({...f.o,world:{...f.o.world,kind:'existing-url'}}),/unknown-fixture-kind/);
-  const file=join(f.product,'artifact.json');writeFileSync(file,'{}');assert.throws(()=>verifyAccountArtifacts(f.product,{file:'artifact.json',hash:'0'.repeat(64)}),/artifact-pin/);
-  const git=(...args)=>execFileSync('git',['-C',f.product,...args],{encoding:'utf8'}).trim();
-  git('init','-q');git('add','fix.ts');git('-c','user.name=Test','-c','user.email=test@example.invalid','commit','-qm','Create isolated artifact fixture');
-  const body=JSON.stringify({schema:'v2-account-proof-artifacts/1',sourceHead:git('rev-parse','HEAD'),source:{'fix.ts':'0'.repeat(64)}});writeFileSync(file,body);
-  assert.throws(()=>verifyAccountArtifacts(f.product,{file:'artifact.json',hash:createHash('sha256').update(body).digest('hex')}),/artifact-source/);
-  assert.equal(f.children.length,0);
+test('a run rejects a kind of world it does not know', async t => {
+  const f=setup(t);await assert.rejects(f.runner({...f.o,world:{...f.o.world,kind:'existing-url'}}),/unknown-fixture-kind/);assert.equal(f.children.length,0);
 });
 
 
-test('native-v2 keeps expected negative HTTP and unrelated network errors in failed evidence', async t => {
+test('native page keeps expected negative HTTP and unrelated network errors in failed evidence', async t => {
   const children=[];const f=setup(t,{boot:async o=>{
     for(let i=0;i<4;i++){const child=Object.assign(new EventEmitter(),{exitCode:null,signalCode:null});children.push(child);o.onSpawn(child);}
-    return {child:children[0],children,base:`http://example.com:${o.port}`,dataDir:o.data};
+    return {child:children[0],children,base:`http://example.com:${o.port}`,viewer:`http://example.com:${o.port}/`,dataDir:o.data,recipe:{verify(){}}};
   },browser:async(o,paths,base)=>{
     let url=base;const page=Object.assign(new EventEmitter(),{url:()=>url,screenshot:async()=>Buffer.from('PNG'),locator:()=>({ariaSnapshot:async()=>'- account'}),goto:async value=>{
       url=value;page.emit('response',{status:()=>503,url:()=>base+'/v1/auth/config'});
       page.emit('requestfailed',{method:()=>'GET',url:()=>base+'/assets/missing.js',failure:()=>({errorText:'connection lost'})});
     }});return {page,close:async()=>{}};
-  }});f.o.world.kind='v2-account';f.o.journey=async c=>{c.expectHttp('/v1/auth/config',503,'explicit local test configuration');c.check('visible-control',true);};
+  }});f.o.world.kind='native-page';f.o.journey=async c=>{c.expectHttp('/v1/auth/config',503,'explicit local test configuration');c.check('visible-control',true);};
   const report=await f.runner(f.o);assert.equal(report.status,'FAIL');assert.match(report.error,/unexpected-network-error/);
   const network=JSON.parse(readFileSync(join(report.paths.dir,'network.json')));assert.equal(network.length,2);assert.equal(network[0].expected,true);assert.equal(network[1].expected,false);assert.equal(report.qualified,false);
 });
 
 
-test('native-v2 console errors require exact owned-origin HTTP evidence and narrow browser text', async t => {
+test('native page console errors require exact owned-origin HTTP evidence and narrow browser text', async t => {
   const text='Failed to load resource: the server responded with a status of 503 (Service Unavailable)';
   const sample=async({foreignResponse=false,foreignConsole=false,message=text}={})=>{
     const children=[];const f=setup(t,{boot:async o=>{
       for(let i=0;i<4;i++){const c=Object.assign(new EventEmitter(),{exitCode:null,signalCode:null});children.push(c);o.onSpawn(c);}
-      return {child:children[0],children,base:`http://example.com:${o.port}`,dataDir:o.data};
+      return {child:children[0],children,base:`http://example.com:${o.port}`,viewer:`http://example.com:${o.port}/`,dataDir:o.data,recipe:{verify(){}}};
     },browser:async(o,paths,base)=>{
       let url=base;const page=Object.assign(new EventEmitter(),{url:()=>url,screenshot:async()=>Buffer.from('PNG'),locator:()=>({ariaSnapshot:async()=>'- account'}),goto:async value=>{
         url=value;page.emit('response',{status:()=>503,url:()=>(foreignResponse?'https://other.example':base)+'/v1/auth/config'});
         page.emit('console',{type:()=>'error',text:()=>message,location:()=>({url:(foreignConsole?'https://other.example':base)+'/v1/auth/config',lineNumber:0,columnNumber:0})});
       }});return {page,close:async()=>{}};
-    }});f.o.world.kind='v2-account';f.o.journey=async c=>{c.expectHttp('/v1/auth/config',503,'explicit loopback provider absence');c.check('observed-page',true);};return f.runner(f.o);
+    }});f.o.world.kind='native-page';f.o.journey=async c=>{c.expectHttp('/v1/auth/config',503,'explicit loopback provider absence');c.check('observed-page',true);};return f.runner(f.o);
   };
   const expected=await sample();assert.equal(expected.status,'PASS');assert.equal(expected.qualified,false);
   const console=JSON.parse(readFileSync(join(expected.paths.dir,'console.json')));assert.equal(console[0].expected,true);assert.equal(console[0].location.lineNumber,0);
@@ -441,30 +434,30 @@ test('native-v2 console errors require exact owned-origin HTTP evidence and narr
   const unmatched=await sample({foreignConsole:true});assert.equal(unmatched.status,'FAIL');assert.match(unmatched.error,/unexpected-console-error/);
 });
 
-test('body recipe owns successful finite seed children and all three services without qualifying injection', async t => {
+test('native page owns successful finite seed children and all three services without qualifying injection', async t => {
   const services=[];let seed;const f=setup(t,{boot:async o=>{
     seed=Object.assign(new EventEmitter(),{exitCode:null,signalCode:null});o.onSpawn(seed,{transient:true});seed.exitCode=0;seed.emit('exit',0);
     for(let i=0;i<3;i++){const c=Object.assign(new EventEmitter(),{exitCode:null,signalCode:null});services.push(c);o.onSpawn(c);}
-    return {child:services[0],children:services,base:`http://example.com:${o.port}`,viewer:`http://example.com:${o.port}/?stream=/s/fixed/`,dataDir:o.data};
-  }});f.o.world.kind='v2-bodies';const report=await f.runner(f.o);
+    return {child:services[0],children:services,base:`http://example.com:${o.port}`,viewer:`http://example.com:${o.port}/?stream=/s/fixed/`,dataDir:o.data,recipe:{verify(){}}};
+  }});f.o.world.kind='native-page';const report=await f.runner(f.o);
   assert.equal(report.status,'PASS');assert.equal(report.qualified,false);assert.equal(report.injected,true);
   assert.equal(report.teardown.children.length,4);assert(report.teardown.children.every(c=>c.exited));assert.equal(seed.exitCode,0);
 });
 
-test('body recipe aborts abnormal finite child exit before opening the browser', async t => {
+test('native page aborts abnormal finite child exit before opening the browser', async t => {
   const services=[];const f=setup(t,{boot:async o=>{
     for(let i=0;i<3;i++){const c=Object.assign(new EventEmitter(),{exitCode:null,signalCode:null});services.push(c);o.onSpawn(c);}
     const command=Object.assign(new EventEmitter(),{exitCode:null,signalCode:null});o.onSpawn(command,{transient:true});command.exitCode=1;command.emit('exit',1);
-    return {child:services[0],children:services,base:`http://example.com:${o.port}`,viewer:`http://example.com:${o.port}/`,dataDir:o.data};
-  }});f.o.world.kind='v2-bodies';const report=await f.runner(f.o);
+    return {child:services[0],children:services,base:`http://example.com:${o.port}`,viewer:`http://example.com:${o.port}/`,dataDir:o.data,recipe:{verify(){}}};
+  }});f.o.world.kind='native-page';const report=await f.runner(f.o);
   assert.equal(report.status,'BOOT_ABORT');assert.equal(report.browserStarted,false);assert.equal(report.teardown.children.length,4);assert(report.teardown.children.every(c=>c.exited));
 });
 
-test('body recipe service death remains fatal after finite child success', async t => {
+test('native page service death remains fatal after finite child success', async t => {
   const services=[];const f=setup(t,{boot:async o=>{
     for(let i=0;i<3;i++){const c=Object.assign(new EventEmitter(),{exitCode:null,signalCode:null});services.push(c);o.onSpawn(c);}
-    return {child:services[0],children:services,base:`http://example.com:${o.port}`,viewer:`http://example.com:${o.port}/`,dataDir:o.data};
-  }});f.o.world.kind='v2-bodies';f.o.journey=async c=>{services[1].exitCode=0;services[1].emit('exit',0);c.check('observed',true);};
+    return {child:services[0],children:services,base:`http://example.com:${o.port}`,viewer:`http://example.com:${o.port}/`,dataDir:o.data,recipe:{verify(){}}};
+  }});f.o.world.kind='native-page';f.o.journey=async c=>{services[1].exitCode=0;services[1].emit('exit',0);c.check('observed',true);};
   const report=await f.runner(f.o);assert.equal(report.status,'FAIL');assert.equal(report.qualified,false);assert(report.teardown.children.every(c=>c.exited));
 });
 
@@ -472,11 +465,11 @@ test('body recipe service death remains fatal after finite child success', async
 async function abortSample(t, journey) {
   const services=[];const f=setup(t,{boot:async o=>{
     for(let i=0;i<3;i++){const c=Object.assign(new EventEmitter(),{exitCode:null,signalCode:null});services.push(c);o.onSpawn(c);}
-    return {child:services[0],children:services,base:`http://example.com:${o.port}`,viewer:`http://example.com:${o.port}/`,dataDir:o.data};
+    return {child:services[0],children:services,base:`http://example.com:${o.port}`,viewer:`http://example.com:${o.port}/`,dataDir:o.data,recipe:{verify(){}}};
   },browser:async(o,paths,base)=>{
     let url=base;const page=Object.assign(new EventEmitter(),{url:()=>url,screenshot:async()=>Buffer.from('PNG'),locator:()=>({ariaSnapshot:async()=>'- bodies'}),goto:async value=>{url=value;},reload:async()=>{}});
     return {page,close:async()=>{}};
-  }});f.o.world.kind='v2-bodies';
+  }});f.o.world.kind='native-page';
   f.o.journey=async c=>{const base=new URL(c.base).origin;const request=path=>({method:()=>'GET',url:()=>base+path,failure:()=>({errorText:'net::ERR_ABORTED'})});await journey({...c,base,request});c.check('observed',true);};
   const report=await f.runner(f.o);return {report,network:JSON.parse(readFileSync(join(report.paths.dir,'network.json')))};
 }

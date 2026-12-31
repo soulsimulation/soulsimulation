@@ -7,7 +7,7 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { isMain } from '../../../../tools/lib/is-main.mjs';
-import { bodyAssetFiles } from '../../../web/body-assets.ts';
+import { bodyAssetFiles } from '../../import-body/body-assets.ts';
 
 /** Writes the checked body files under `out`/assets/bodies/; the number written. Throws (body.assets-*) on any mismatch. */
 export function publishBodies(from: string, out: string): number {

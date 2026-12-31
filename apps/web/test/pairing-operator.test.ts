@@ -7,7 +7,7 @@ import test from 'node:test';
 // and a stand-in that answers as the directory does (v2/crates/directoryd/src/pairing/account.rs). No provider, network,
 // browser or real account is used.
 const ID = `aq_${'0'.repeat(32)}`;
-const PAGES = [['/pair', '../pair.html', '../src/pairing/card.ts'], ["the directory's own page", '../../../v2/web/src/pairing/card.html', '../../../v2/web/src/pairing/card.ts']] as const;
+const PAGES = [['/pair', '../pair.html', '../src/pairing/card.ts'], ["the directory's own page", '../../../v2/crates/directoryd/src/pairing/card.html', '../../../v2/web/src/pairing/card.ts']] as const;
 
 /** Opens the page for one login request, signs the test person in and gives its elements and what it posted. */
 async function opened(html: string, script: string, request: Record<string, unknown>, role: boolean) {
