@@ -20,8 +20,8 @@ import { REPO_ROOT } from '../../lib/paths.mjs';
 import { sleep } from '../lib/clock.mjs';
 import { browsersPath, launchArgs } from '../lib/platform.mjs';
 import { worldArrived } from '../lib/arrival.mjs';
-import { cameraShot } from '../../launch-video/scene.mjs';
-import { takeUrl } from '../../launch-video/capture.mjs';
+import { cameraShot } from '../../film/launch-video/scene.mjs';
+import { takeUrl } from '../../film/launch-video/capture.mjs';
 import { SIZE } from '../eden-showcase/showcase.mjs';
 import { startEden } from './measure.mjs';
 

@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Stage 3 of the conference (#5269): where the world put each body through a rehearsal, read back from the world's own
-// history after the run (the old page's history worker, as tools/launch-video/v2-history.mjs plays it), never from a
+// history after the run (the old page's history worker, as tools/film/launch-video/v2-history.mjs plays it), never from a
 // client's answer or the drawn page. It judges what the stage asks:
 // - both speakers' feet on the floor through their walk onto the lectern and off it (no platform, no drop);
 // - no step of a speaker's body over 150 mm in one tick in those windows, and the largest turn in one tick;

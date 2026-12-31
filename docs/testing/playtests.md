@@ -115,17 +115,17 @@ checkout's pairing card. run.sh's `/w/dev/` stays routed for tools that pair the
 the scene names (follow a Soul, a fixed pose, or a path of poses):
 
 ```sh
-node tools/launch-video/scene.mjs tools/launch-video/scenes/hamlet-stroll.json [--size 1280x720] [--keep]
+node tools/film/launch-video/scene.mjs tools/film/launch-video/scenes/hamlet-stroll.json [--size 1280x720] [--keep]
 ```
 
 A scene file names its genesis and the things it places, its Souls (paired and joined as above), commands before the take
-and beats during it (the new client's words), and the camera; the head of `tools/launch-video/scene.mjs` has its format
-and known limits. `tools/launch-video/capture.mjs` records one take of any local world page (the canvas and its sound),
+and beats during it (the new client's words), and the camera; the head of `tools/film/launch-video/scene.mjs` has its format
+and known limits. `tools/film/launch-video/capture.mjs` records one take of any local world page (the canvas and its sound),
 including a past span of its history (`--shot` with a range). It records a 2D copy of the canvas made after each drawn frame
-(a stream of the WebGL canvas itself has about 1 frame in 30 black), and refuses a clip with any all-black frame (`tools/launch-video/black-frames.mjs <clip>` counts them in any clip). A scene's camera may also be `{"plan": {...}}`: the scene
-plays, `tools/launch-video/shoot.mjs` plans the best move with `@souls/camera`'s pathfinder (`packages/camera`) from the
+(a stream of the WebGL canvas itself has about 1 frame in 30 black), and refuses a clip with any all-black frame (`tools/film/launch-video/black-frames.mjs <clip>` counts them in any clip). A scene's camera may also be `{"plan": {...}}`: the scene
+plays, `tools/film/launch-video/shoot.mjs` plans the best move with `@souls/camera`'s pathfinder (`packages/camera`) from the
 world's own folder (its solids from `facts.json`, its people from its history), and the take replays the span with that
-camera (`tools/launch-video/scenes/hamlet-planned.json`). `shoot.mjs --recording <scene dir> --describe` shows who moves
+camera (`tools/film/launch-video/scenes/hamlet-planned.json`). `shoot.mjs --recording <scene dir> --describe` shows who moves
 when, for choosing a shot by hand.
 
 The same command records a past span of a world's history on its page, at ×1 to ×8, from a fixed or path camera,
@@ -134,7 +134,7 @@ public stream, over the network, as soul.game serves a world, so it serves a liv
 `--world-dir` reads a local world's folder instead:
 
 ```sh
-node tools/launch-video/scene.mjs --span --page <page url> --from '<page url>#t=<µs>' --to '<…#t=<µs>>' \
+node tools/film/launch-video/scene.mjs --span --page <page url> --from '<page url>#t=<µs>' --to '<…#t=<µs>>' \
   --camera '{"follow":"<body id>"}' --speed 2
 ```
 
@@ -144,7 +144,7 @@ A staged scene's moment can be filmed again with another camera (#5780). Stage i
 history the page replays), then name the recording and the seconds of its take:
 
 ```sh
-node tools/launch-video/reshoot.mjs --recording hamlet-reshoot --from 2 --to 22 --aspect 9:16 --camera orbit \
+node tools/film/launch-video/reshoot.mjs --recording hamlet-reshoot --from 2 --to 22 --aspect 9:16 --camera orbit \
   --subject ada --lens 35 [--speed 2] [--framing close]
 ```
 
