@@ -365,7 +365,6 @@ function vendorGroups() {
   const reads = (id: string) => pkg(id) === 'three' && /\/examples\/jsm\/(?:loaders\/(?:GLTF|DRACO)Loader|libs\/meshopt_decoder\.module|utils\/BufferGeometryUtils)\.js$/.test(id);
   return [
     { name: (id: string, ctx: ModuleGraph) => (sets(ctx).vendor(id) ? 'vendor' : null), priority: 3 },
-    { name: (id: string) => (id.endsWith('/src/WorldEdenPlaceData.ts') ? 'old-eden-places' : null), priority: 2, includeDependenciesRecursively: false },  // the first Eden's whole place table, only for old-eden.js
     { name: (id: string) => (reads(id) ? 'model-reader' : null), priority: 2, includeDependenciesRecursively: false },  // only these: three itself stays in vendor
     { name: (id: string, ctx: ModuleGraph) => (sets(ctx).shared.has(id) || isReact(id) ? 'app-shared' : null), priority: 1, includeDependenciesRecursively: false },
   ];

@@ -12,7 +12,7 @@ const LAZY = [/\/WorldEdenExpansion\.ts'/, /\/old-eden\.ts'/, /eden-regions\/ind
 const INSIDE = ['old-eden.ts', 'WorldEdenExpansion.ts', 'WorldPlaceActivity.ts', 'WorldGroundDetails.ts'];
 const files = (d: string): string[] => readdirSync(d).flatMap((f) => { const p = join(d, f); return statSync(p).isDirectory() ? files(p) : /\.(ts|tsx|mjs)$/.test(f) && !/\.test\./.test(f) ? [p] : []; });
 
-test('no web module statically imports the old Eden expansion (only LiveWorld\'s dynamic import of old-eden.ts)', () => {
+test('no web module imports the old Eden expansion, and the page does not load it', () => {
   const bad: string[] = [];
   for (const f of files(SRC)) {
     if (INSIDE.some((x) => f.endsWith(`/${x}`))) continue;  // inside the lazy chunk
@@ -22,5 +22,5 @@ test('no web module statically imports the old Eden expansion (only LiveWorld\'s
     }
   }
   assert.deepEqual(bad, []);
-  assert.match(readFileSync(join(SRC, 'LiveWorld.tsx'), 'utf8'), /import\('\.\/old-eden\.ts'\)/);
+  assert.doesNotMatch(readFileSync(join(SRC, 'LiveWorld.tsx'), 'utf8'), /old-eden\.ts/);
 });

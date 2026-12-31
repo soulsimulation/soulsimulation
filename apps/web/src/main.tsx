@@ -34,10 +34,9 @@ const ClerkBridge=lazyPart('Sign-in',()=>import('./ClerkBridge.tsx').then(m=>m.d
 import {assetBytes} from './asset-bytes.ts';
 import initialAssets from './initial-assets.json';
 import {newWorld} from './world-kind.ts';
-import {forkInitialAssets,marsFork} from './mars-fork.ts';
 import {BACKDROP_BLOBS,MARS_CAMPUS_URL,prefetchBackdrop} from './backdrop-prefetch.ts';
 import { local } from './browser-storage.ts';
-if(!newWorld)assetBytes.expect(forkInitialAssets((initialAssets as {worlds?:Record<string,Record<string,number>>}).worlds?.[worldKey]??{}));  // MARSLAND-FORK: the Mars fork's own campus
+if(!newWorld)assetBytes.expect((initialAssets as {worlds?:Record<string,Record<string,number>>}).worlds?.[worldKey]??{});
 
 // Presentation gate only. Exact reviewed candidate builds may enable it;
 // current-owner capability/readiness and server authority remain mandatory.
@@ -115,7 +114,7 @@ function WorldRoot() {
 // manifest, nothing else does), so the manifest GET is no longer a round trip before the page starts.
 // (boot-assets.ts: installed once, here or earlier by P7b's early-entry.ts)
 installAssetTransport(); // the CDN transport, then the meter of the original asset URL, including its CDN attempt and origin fallback
-if(!newWorld&&worldKey==='mars'&&!marsFork&&!(location.pathname===BASE+'/'&&!location.hash))prefetchBackdrop(BACKDROP_BLOBS[MARS_CAMPUS_URL]!); // W3: campus starts with the page
+if(!newWorld&&worldKey==='mars'&&!(location.pathname===BASE+'/'&&!location.hash))prefetchBackdrop(BACKDROP_BLOBS[MARS_CAMPUS_URL]!); // W3: campus starts with the page
 const route=pageRoute(location.pathname,BASE,location.hash);if(route==='missing')document.title='No page here';
 if(route==='list')void loadAlone(()=>import('./LauncherRoot.tsx')).catch(()=>{});  // 25 Nov: the launcher's code loads beside the list, not after it
 if(route!=='missing')countPage(BASE);  // lane t4-analytics: GoatCounter (visitor-counts.ts), off locally and under automation

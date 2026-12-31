@@ -50,8 +50,7 @@ def build(base: str = '/worlds/'):
 
     env = {**os.environ, 'CI': '1', 'SIM_ASSETS_CDN_ENABLED': '1',
            'SIM_ASSETS_CDN_ORIGIN': 'https://cdn.soul.game', 'SIM_GOD_UPLOADS_CDN': '1',
-           'SIM_GOATCOUNTER': 'simeden', 'SIM_ARRIVAL_UI_ENABLED': '0',
-           'VITE_EDEN_EXPERIENCE_WORLD_IDS': 'pm-preview-eden-20261005'}
+           'SIM_GOATCOUNTER': 'simeden', 'SIM_ARRIVAL_UI_ENABLED': '0'}
     ok = run('install', ['pnpm', 'install', '--frozen-lockfile'], env)
     # media the web build bundles (tools/assets, not in git): the web set from the asset CDN, sha256-checked
     if ok and (source / 'tools/assets/manifest.json').exists():
@@ -72,12 +71,12 @@ def build(base: str = '/worlds/'):
             ok = run(build_id + '-seal', ['node', 'tools/world-launcher/deploy/prebuilt-web.mjs',
                      'seal', str(target), '-', pin['sourceSha'], build_id, web_base,
                      env['SIM_ASSETS_CDN_ENABLED'], env['SIM_ASSETS_CDN_ORIGIN'],
-                     env['VITE_EDEN_EXPERIENCE_WORLD_IDS'], env['SIM_ARRIVAL_UI_ENABLED'],
+                     env['SIM_ARRIVAL_UI_ENABLED'],
                      env['SIM_GOATCOUNTER'], env['SIM_GOD_UPLOADS_CDN']], env)
     receipt['status'] = 'PASS' if ok else 'FAIL'
     receipt['buildFlags'] = {k: env[k] for k in (
         'SIM_ASSETS_CDN_ENABLED', 'SIM_ASSETS_CDN_ORIGIN', 'SIM_GOD_UPLOADS_CDN',
-        'SIM_GOATCOUNTER', 'SIM_ARRIVAL_UI_ENABLED', 'VITE_EDEN_EXPERIENCE_WORLD_IDS', 'BUILD_ID') if k in env}
+        'SIM_GOATCOUNTER', 'SIM_ARRIVAL_UI_ENABLED', 'BUILD_ID') if k in env}
     (output / 'BUILD-RECEIPT.json').write_text(json.dumps(receipt, indent=2) + '\n')
     result = io.BytesIO()
     with tarfile.open(fileobj=result, mode='w:gz') as tar:
