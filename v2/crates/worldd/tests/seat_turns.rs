@@ -36,7 +36,7 @@ use worldd::answers::{self, JOIN};
 
 mod body_steps;
 use body_steps::parts;
-mod world_child;
+use testkit::world_child;
 use world_child::SpawnWorld;
 
 /// The world's end of the gateway's socket, as one Soul.

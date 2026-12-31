@@ -4,11 +4,13 @@
 #![allow(clippy::disallowed_methods, dead_code)]
 
 include!("walk_map/support.rs");
-include!("walk_map/positions.rs");
 include!("pending_lift_callback/daemon_fixture.rs");
 
-use replica::effects::Part;
+use replica::effects::{Actor, Part};
+use replica::intents::{Intent, Target};
 use replica::pose::Support;
+use testkit::served::live;
+use testkit::values::basis;
 
 fn distance(a: Vec3, b: Vec3) -> i64 {
     (i128::from(a.x - b.x).pow(2) + i128::from(a.z - b.z).pow(2)).isqrt() as i64

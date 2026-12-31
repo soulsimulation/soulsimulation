@@ -7,10 +7,11 @@
 //! Run with `cargo test -p worldd --test hearing -- --nocapture` to see the numbers.
 
 use std::collections::{BTreeMap, BTreeSet};
+use testkit::values::name;
 
 use replica::bodies::{Class, Family, Resource, SkillShape, Want};
 use replica::effects::{Actor, Body, Cause, Change, ChangeRec, Effect, Envelope, Part, Rest};
-use replica::encode::{Name, Value, decode, encode};
+use replica::encode::{Value, decode, encode};
 use replica::ids::{Hash, Id, Purpose, Scope as IdScope};
 use replica::pose::{Frame, Mode, Quat, Vec3};
 use replica::speech::{Reach, length_of};
@@ -35,10 +36,6 @@ const DT: Micros = 50_000;
 
 fn id(scope: u8, n: u64) -> Id {
     Id::new(IdScope([scope; 16]), n).expect("an id")
-}
-
-fn name(s: &str) -> Name {
-    Name::new(s).expect("a name")
 }
 
 fn floor() -> Id {

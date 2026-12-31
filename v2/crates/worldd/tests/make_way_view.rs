@@ -4,11 +4,11 @@
 //! queue head's, written under its order.
 
 use std::collections::{BTreeMap, BTreeSet};
+use testkit::values::name;
+use testkit::views::effect;
 
-use replica::effects::{
-    Actor, Body, Cause, Change, ChangeRec, Effect, Envelope, Event, Part, Rest,
-};
-use replica::encode::{Name, Value, encode};
+use replica::effects::{Actor, Cause, Change, Effect, Event, Part, Rest};
+use replica::encode::{Value, encode};
 use replica::ids::{Hash, Id, Purpose, Scope as IdScope};
 use replica::pose::{Frame, Pose, Quat, Support, Vec3};
 use replica::views::Level;
@@ -23,10 +23,6 @@ fn id(n: u64) -> Id {
     Id::new(IdScope([0x8e; 16]), n).expect("an id")
 }
 
-fn name(s: &str) -> Name {
-    Name::new(s).expect("a name")
-}
-
 fn part(effects: &[Effect]) -> Part {
     let v = Value::Map(BTreeMap::from([
         (
@@ -39,36 +35,6 @@ fn part(effects: &[Effect]) -> Part {
         ),
     ]));
     Part::read(&encode(&v).expect("bytes")).expect("a part")
-}
-
-fn effect(
-    sequence: u64,
-    node: Id,
-    actor: Actor,
-    changes: Vec<Change>,
-    events: Option<Vec<Event>>,
-) -> Effect {
-    Effect {
-        envelope: Envelope {
-            sequence,
-            at: 1_000_000 * (sequence as i64 + 1),
-            cause: Cause::World,
-            actor,
-            audience: Audience::Everyone,
-            node,
-        },
-        body: Body::Changes(
-            changes
-                .into_iter()
-                .map(|change| ChangeRec {
-                    change,
-                    rest: Rest::new(),
-                })
-                .collect(),
-        ),
-        events,
-        rest: Rest::new(),
-    }
 }
 
 /// Whether `bytes` holds `word`.

@@ -18,6 +18,7 @@ use std::os::unix::net::{UnixListener, UnixStream};
 use std::sync::mpsc::{Receiver, channel};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
+use testkit::values::{full, name};
 
 use import_eden::Import;
 use replica::apply::Replica;
@@ -25,7 +26,7 @@ use replica::bodies::{Class, Family, Resource};
 use replica::effects::{
     Actor, Body, Cause, Change, ChangeRec, Effect, Envelope, Header, Part, Rest, schema_hash,
 };
-use replica::encode::{Name, Value, decode, encode};
+use replica::encode::{Value, decode, encode};
 use replica::ids::{Hash, Id, Purpose, Scope, Version};
 use replica::intents::Intent;
 use replica::pose::{Frame, Pose, Quat, Support, Vec3};
@@ -63,14 +64,6 @@ fn catalogue() -> Catalogue {
 
 fn hash(hex: &str) -> [u8; 32] {
     skills::wear::hash_of(hex).unwrap()
-}
-
-fn name(s: &str) -> Name {
-    Name::new(s).unwrap()
-}
-
-fn full(plain: &str, n: u8) -> String {
-    format!("{plain}@1220{}{n:02x}", "00".repeat(31))
 }
 
 fn fullname(plain: &str) -> String {

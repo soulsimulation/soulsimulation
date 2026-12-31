@@ -28,7 +28,7 @@ mod projector_table;
 
 mod body_steps;
 use body_steps::{flat, in_world, parts, rows};
-mod world_child;
+use testkit::world_child;
 use world_child::SpawnWorld;
 
 /// How near a thing on a table a done walk to it ends, µm: half the table (0.385 m), a body's room and the spot

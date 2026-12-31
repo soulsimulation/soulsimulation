@@ -24,9 +24,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+use std::process::{Command, Stdio};
 use std::sync::Arc;
-use std::sync::mpsc::{Receiver, channel};
+use std::sync::mpsc::channel;
 use std::time::{Duration, Instant};
 
 use futures_util::{SinkExt, StreamExt};
@@ -41,15 +41,14 @@ use replica::pose::Vec3;
 use replica::rules::json;
 use replica::world_model::{plain, show};
 use sim::activity::carry::Load;
-use tokio::net::TcpStream;
 use tokio_tungstenite::tungstenite::Message;
-use tokio_tungstenite::{MaybeTlsStream, WebSocketStream};
 use worldd::answers;
 
-mod world_child;
+use testkit::served::Served;
+use testkit::values::int;
+use testkit::web::Ws;
+use testkit::world_child;
 use world_child::SpawnWorld;
-
-type Ws = WebSocketStream<MaybeTlsStream<TcpStream>>;
 
 const BUILD: [u8; 4] = [0x12, 0x20, 0xc4, 0x01];
 const M: i64 = 1_000_000;
@@ -68,10 +67,6 @@ fn plan(a: Vec3, b: Vec3) -> i64 {
     (i128::from(a.x - b.x).pow(2) + i128::from(a.z - b.z).pow(2)).isqrt() as i64
 }
 
-fn int(v: i64) -> Value {
-    u64::try_from(v).map_or_else(|_| Value::Nint(v.unsigned_abs() - 1), Value::Uint)
-}
-
 fn point(p: Vec3) -> BTreeMap<u64, Value> {
     BTreeMap::from([(1, Value::Array(vec![int(p.x), int(0), int(p.z)]))])
 }
@@ -81,27 +76,6 @@ fn text(v: Option<&Value>) -> String {
         Some(Value::Text(t)) => t.as_str().to_owned(),
         Some(Value::Bytes(b)) => String::from_utf8_lossy(b).into_owned(),
         _ => String::new(),
-    }
-}
-
-// --- The world ------------------------------------------------------------------------------------------------------
-
-/// A running `worldd serve`, its output lines on a channel. Its drop kills this child, by its own handle.
-struct Served {
-    child: Child,
-    lines: Receiver<String>,
-}
-
-impl Served {
-    fn line(&self, prefix: &str, secs: u64) -> String {
-        world_child::line(&self.lines, self.child.id(), prefix, secs)
-    }
-}
-
-impl Drop for Served {
-    fn drop(&mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
     }
 }
 

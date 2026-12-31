@@ -21,7 +21,7 @@ use replica::ids::{Id, Scope, Version};
 use replica::intents::{Intent, Target};
 use worldd::answers::{self, JOIN};
 
-mod world_child;
+use testkit::world_child;
 use world_child::SpawnWorld;
 
 /// The world's end of the gateway's socket, as one Soul.

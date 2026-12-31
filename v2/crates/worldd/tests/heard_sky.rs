@@ -5,11 +5,12 @@
 //! `cargo test -p worldd --test heard_sky -- --nocapture` prints the numbers.
 
 use std::collections::{BTreeMap, BTreeSet};
+use testkit::values::name;
 
 use import_eden::Import;
 use replica::bodies::{Class, Family, Resource, SkillShape, Want};
 use replica::effects::{Effect, Header, Part, read_id, schema_hash};
-use replica::encode::{Name, Value, encode};
+use replica::encode::{Value, encode};
 use replica::ids::{Hash, Id, Purpose, Scope};
 use replica::pose::{Frame, Quat, Vec3};
 use replica::sky::{self, Calendar, DAY_US, days_from_civil};
@@ -32,10 +33,6 @@ mod own_rule;
 mod rule_module;
 
 const LINEAGE: Scope = Scope([0xc5; 16]);
-
-fn name(s: &str) -> Name {
-    Name::new(s).unwrap()
-}
 
 /// Two legs and a voice.
 fn speaker() -> Family {

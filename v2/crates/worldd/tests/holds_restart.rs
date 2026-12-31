@@ -4,9 +4,9 @@
 //! (`resume-holds`) carries the line and each limb's contact on the way, so the page draws it on the holds.
 
 use std::collections::BTreeMap;
+use testkit::bodies::legs_and_hands as humanoid;
 
 use import_eden::Import;
-use replica::bodies::{Class, Family, Resource};
 use replica::effects::{Actor, Header, schema_hash};
 use replica::encode::{Name, Value, encode};
 use replica::ids::{Hash, Id, Purpose, Scope};
@@ -57,23 +57,6 @@ fn foot(base: Vec3) -> Vec3 {
 fn turned(base: Vec3, facing: Quat, p: Vec3) -> Vec3 {
     let d = facing.rotate(p).expect("a turn");
     Vec3::new(base.x + d.x, d.y, base.z + d.z)
-}
-
-fn humanoid() -> Family {
-    let r = |n: &str, class| Resource {
-        name: Name::new(n).unwrap(),
-        class,
-        slot: None,
-    };
-    Family {
-        name: Name::new("souls:humanoid").unwrap(),
-        resources: vec![
-            r("souls:leg-left", Class::Locomotion),
-            r("souls:leg-right", Class::Locomotion),
-            r("souls:hand-left", Class::Manipulator),
-            r("souls:hand-right", Class::Manipulator),
-        ],
-    }
 }
 
 /// N2's test world as a town, and its ground.

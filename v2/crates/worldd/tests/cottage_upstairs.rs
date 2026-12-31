@@ -11,11 +11,11 @@
 //! (`EDEN_FACTS` names another file).
 
 use std::collections::BTreeMap;
+use testkit::bodies::legs as humanoid;
 
 use import_eden::{F_DEF, F_LEVEL, FLOOR};
-use replica::bodies::{Class, Family, Resource};
 use replica::effects::Actor;
-use replica::encode::{Name, Value};
+use replica::encode::Value;
 use replica::ids::{Id, Scope};
 use replica::kinds::sizes::{Build, Size};
 use replica::pose::{Frame, Quat, Vec3};
@@ -29,20 +29,6 @@ const TICK: i64 = 50_000;
 
 fn id(n: u64) -> Id {
     Id::new(Scope([0x95; 16]), n).unwrap()
-}
-
-fn humanoid() -> Family {
-    Family {
-        name: Name::new("souls:humanoid").unwrap(),
-        resources: ["souls:leg-left", "souls:leg-right"]
-            .into_iter()
-            .map(|s| Resource {
-                name: Name::new(s).unwrap(),
-                class: Class::Locomotion,
-                slot: None,
-            })
-            .collect(),
-    }
 }
 
 fn facts() -> String {

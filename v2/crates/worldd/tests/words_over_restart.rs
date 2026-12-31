@@ -34,7 +34,7 @@ use replica::rules::json::{self, Value as Json};
 use tokio_tungstenite::tungstenite::Message;
 use worldd::answers;
 
-mod world_child;
+use testkit::world_child;
 use world_child::SpawnWorld;
 
 /// How many lines are said, fewer than an inbox keeps (64), and how long each speaker waits between two.

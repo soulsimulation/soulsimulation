@@ -23,6 +23,7 @@ members = [
     "tools/standing-sweep",
     "tools/stream-check",
     "tools/templates",
+    "tools/testkit",
     "tools/testworld",
     "tools/walk-gate",
     "tools/wasm-load",

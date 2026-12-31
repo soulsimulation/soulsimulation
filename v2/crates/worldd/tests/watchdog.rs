@@ -11,8 +11,8 @@ use std::sync::mpsc::channel;
 use std::time::{Duration, Instant};
 
 mod full_pipe;
-mod world_child;
 use full_pipe::fill;
+use testkit::world_child;
 use world_child::SpawnWorld;
 
 /// Runs `worldd --dir` with `args`, gathering its output lines until `done` holds for one, the process ends, or 20 s

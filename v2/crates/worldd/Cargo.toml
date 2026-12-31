@@ -50,6 +50,8 @@ backup = { path = "../../tools/ops/backup" }
 gatewayd = { path = "../gatewayd" }
 # A world made from a published template, rehearsed and served again as a release's deploy moves it (tests/serve.rs).
 templates = { path = "../../tools/templates" }
+# Helpers that several test files share (#12300).
+testkit = { path = "../../tools/testkit" }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "time"] }
 tokio-tungstenite = "0.29"
 futures-util = { version = "0.3", default-features = false, features = ["sink"] }

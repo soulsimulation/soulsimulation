@@ -12,11 +12,11 @@
 //! its own, answered done, at least 900 mm from where it stood.
 
 use std::collections::BTreeMap;
+use testkit::bodies::legs as humanoid;
 
 use import_eden::Import;
-use replica::bodies::{Class, Family, Resource};
 use replica::effects::{Actor, Header, schema_hash};
-use replica::encode::{Name, Value, encode};
+use replica::encode::{Value, encode};
 use replica::ids::{Hash, Id, Purpose, Scope};
 use replica::pose::{Frame, Quat, Vec3};
 use sim::ground::HUMAN_RADIUS;
@@ -32,18 +32,6 @@ const WIDTH: i64 = 2 * HUMAN_RADIUS * 1000;
 
 fn id(n: u64) -> Id {
     Id::new(Scope([0x56; 16]), n).unwrap()
-}
-
-fn humanoid() -> Family {
-    let r = |n: &str| Resource {
-        name: Name::new(n).unwrap(),
-        class: Class::Locomotion,
-        slot: None,
-    };
-    Family {
-        name: Name::new("souls:humanoid").unwrap(),
-        resources: vec![r("souls:leg-left"), r("souls:leg-right")],
-    }
 }
 
 /// N2's test world as a town, and its ground.

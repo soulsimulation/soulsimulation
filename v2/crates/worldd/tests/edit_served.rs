@@ -18,9 +18,9 @@ use std::collections::BTreeMap;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+use std::process::{Command, Stdio};
 use std::sync::Arc;
-use std::sync::mpsc::{Receiver, channel};
+use std::sync::mpsc::channel;
 use std::time::{Duration, Instant};
 
 use directoryd::accounts::principal_text;
@@ -34,32 +34,25 @@ use replica::edit::wire::{Asked, VERB, parameters, parameters_of};
 use replica::edit::{Op, Ref, Spot};
 use replica::effects::Actor;
 use replica::encode::{Name, Value, decode, encode, from_hex};
-use replica::ids::{Id, Scope, Version};
+use replica::ids::{Id, Scope};
 use replica::intents::{Hello, Intent, PROTOCOL, Target};
 use replica::pose::{Quat, Support, Vec3};
 use replica::rules::json;
 use replica::world_model::Audience;
 use tokio::net::TcpStream;
 use tokio_tungstenite::tungstenite::Message;
-use tokio_tungstenite::{MaybeTlsStream, WebSocketStream};
 use worldd::answers;
 
 mod body_steps;
-mod world_child;
+use testkit::files::scratch;
+use testkit::served::{Served, crew_mark, thing_slots};
+use testkit::values::{basis, int};
+use testkit::web::{Ws, put};
+use testkit::world_child;
 use world_child::SpawnWorld;
-
-type Ws = WebSocketStream<MaybeTlsStream<TcpStream>>;
 
 const BUILD: [u8; 4] = [0x12, 0x20, 0xab, 0xcd];
 const M: i64 = 1_000_000;
-
-fn scratch(tag: &str) -> PathBuf {
-    // Short: a Unix socket's path is at most 104 bytes on macOS.
-    let d = std::env::temp_dir().join(format!("{tag}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&d);
-    std::fs::create_dir_all(&d).expect("a scratch folder");
-    d
-}
 
 /// #6999: a served world on the test clock. `worldd serve` with `WORLDD_TEST_CLOCK=1` runs its ticks only when the
 /// test asks (on `<socket>.clock`), each after every intent the test has sent has reached it, so every act lands on a
@@ -279,26 +272,6 @@ async fn pass_async(w: &Seeded, d: Duration) {
             .unwrap()
             .run((d.as_micros() as i64 / TICK_US).max(1)),
         None => tokio::time::sleep(d).await,
-    }
-}
-
-/// A running `worldd serve`, its output lines on a channel.
-struct Served {
-    child: Child,
-    lines: Receiver<String>,
-}
-
-impl Served {
-    /// The first line starting with `prefix`, within `secs`.
-    fn line(&self, prefix: &str, secs: u64) -> String {
-        world_child::line(&self.lines, self.child.id(), prefix, secs)
-    }
-}
-
-impl Drop for Served {
-    fn drop(&mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
     }
 }
 
@@ -596,20 +569,6 @@ fn a_served_worlds_lines_are_read_in_the_order_it_wrote_them() {
     );
 }
 
-fn int(v: i64) -> Value {
-    u64::try_from(v).map_or_else(|_| Value::Nint(v.unsigned_abs() - 1), Value::Uint)
-}
-
-fn basis(lineage: Scope, sequence: u64) -> Value {
-    Version {
-        lineage,
-        zone: Id::new(lineage, 0).unwrap(),
-        epoch: 1,
-        sequence,
-    }
-    .to_value()
-}
-
 /// A wall 1 m long and 0.2 m thick, 2.5 m tall, on the open ground at (x, z) µm.
 fn wall(w: &Seeded, x: i64, z: i64) -> Op {
     let solid = Value::Array(
@@ -676,25 +635,6 @@ fn seeded_entries(w: &Seeded) -> Vec<(String, json::Value)> {
             let e = json::parse(&std::fs::read_to_string(f.ok()?.path()).ok()?).ok()?;
             Some((e.get("kind")?.str()?.to_owned(), e))
         })
-        .collect()
-}
-
-/// The slots of activity `name`'s entry that admit a thing, numbered as the entry orders them: what a running world
-/// gives an activity kind (`serve.rs` `thing_slots`, 0.135 C4).
-fn thing_slots(
-    entries: &[(String, json::Value)],
-    name: &str,
-) -> BTreeMap<u64, std::collections::BTreeSet<String>> {
-    let plain = name.split('@').next().unwrap_or(name);
-    let slots = entries
-        .iter()
-        .find(|(k, _)| format!("{k}_activity") == plain)
-        .and_then(|(_, e)| e.get("slots"))
-        .and_then(json::Value::obj);
-    (1..)
-        .zip(slots.unwrap_or(&[]))
-        .filter(|(_, (_, s))| s.get("admits").and_then(json::Value::str) == Some("thing"))
-        .map(|(n, _)| (n, ["thing".to_owned()].into()))
         .collect()
 }
 
@@ -1561,10 +1501,6 @@ async fn next(ws: &mut Ws) -> Value {
             return decode(&b).unwrap().value;
         }
     }
-}
-
-async fn put(ws: &mut Ws, bytes: Vec<u8>) {
-    ws.send(Message::Binary(bytes.into())).await.unwrap();
 }
 
 /// A gateway in this process, linked to the world's socket, with a token for each creator: its socket's URL and the
@@ -7441,27 +7377,6 @@ struct Hand {
     crew: Option<Id>,
     /// The world's test clock, when it is served on one ([`TestClock`], #7013).
     clock: Option<Arc<std::sync::Mutex<TestClock>>>,
-}
-
-/// #5373: a test Soul's walk names the crew it last acted in (walk parameter 4), as the client's `carry to` does, so a
-/// loaded carrier's walk walks its crew; its leave forgets it.
-fn crew_mark(crew: &mut Option<Id>, verb: &str, target: Option<Id>, p: &mut BTreeMap<u64, Value>) {
-    match (verb, target) {
-        ("activity:leave", _) => *crew = None,
-        (v, Some(t))
-            if v.starts_with("carry:")
-                || v.starts_with("part:")
-                || matches!(v, "activity:accept" | "activity:join" | "activity:start") =>
-        {
-            *crew = Some(t)
-        }
-        (v, _) if v.ends_with(":walk") => {
-            if let Some(c) = *crew {
-                p.entry(4).or_insert(c.to_value());
-            }
-        }
-        _ => {}
-    }
 }
 
 impl Hand {

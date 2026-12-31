@@ -10,6 +10,7 @@
 
 include!("landing_stranger/support.rs");
 
+use testkit::crate_world::crate_entry;
 use worldd::stalled::Tried;
 
 fn scratch(tag: &str) -> PathBuf {
@@ -20,23 +21,6 @@ fn scratch(tag: &str) -> PathBuf {
     let d = root.join(format!("{tag}-{}", std::process::id()));
     std::fs::create_dir_all(&d).unwrap();
     d.canonicalize().unwrap()
-}
-
-/// A two-grip load with no assembly roles or joint rules.
-fn crate_entry() -> json::Value {
-    json::parse(
-        r#"{
-      "format":"souls-entry/1", "kind":"test:crate", "owner":"thing",
-      "points": {
-        "left":{"role":"grip","at_mm":[0,300,-1000]},
-        "middle":{"role":"grip","at_mm":[0,300,0]},
-        "right":{"role":"grip","at_mm":[0,300,1000]}
-      },
-      "geometry":{"bounds_mm":[600,600,2000],"solids_mm":[[0,0,300,1000,0,0,600]]},
-      "motion":{"how":"two_hands"}, "loose":{"ever":true}
-    }"#,
-    )
-    .unwrap()
 }
 
 const CRATES: usize = 3;

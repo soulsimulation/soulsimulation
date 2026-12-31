@@ -26,7 +26,7 @@ use replica::intents::{Intent, Target};
 use replica::pose::Vec3;
 use worldd::answers::{self, JOIN};
 
-mod world_child;
+use testkit::world_child;
 use world_child::SpawnWorld;
 
 struct Served(Child);
