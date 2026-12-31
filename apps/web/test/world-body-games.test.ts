@@ -7,8 +7,8 @@ import {activityFrame,propFor,makeProp} from '../src/people/activity-poses.ts';
 import {validateBodyRig} from '../src/people/body-rig.ts';
 import {templateFromGltf} from '../src/people/people.ts';
 import {FloaterView} from '../src/people/floaters.ts';
-import {WorldGames} from '../src/WorldGames.ts';
-import {buildingUrl,parseSceneInfo,WorldGeometry} from '../src/WorldGeometry.ts';
+import {WorldGames} from '../src/things/WorldGames.ts';
+import {buildingUrl,parseSceneInfo,WorldGeometry} from '../src/ground/WorldGeometry.ts';
 import {sampleTake,type SampledEntity} from '../src/replay/take/replay.ts';
 import type {Take} from '../src/replay/take/types.ts';
 

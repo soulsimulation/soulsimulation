@@ -4,7 +4,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 
-const css = readFileSync(new URL('../src/world-chrome.css', import.meta.url), 'utf8');
+const css = readFileSync(new URL('../src/hud/world-chrome.css', import.meta.url), 'utf8');
 const rule = (selectorPart: string) => css.split('}').find(r => r.includes(selectorPart)) ?? '';
 
 test('the world page, its menus, its dialogs and the boot arrival select nothing and show no tap highlight', () => {

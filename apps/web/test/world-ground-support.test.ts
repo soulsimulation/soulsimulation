@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import {authoredBoundarySweepFraction} from '../src/camera/authored-boundaries.ts';
 import {Builder,Materials} from '../src/drawing/eden-regions-kit.ts';
-import {publishedGroundSampler} from '../src/WorldPublishedGround.ts';
+import {publishedGroundSampler} from '../src/ground/WorldPublishedGround.ts';
 import {WindPatches} from '../src/atmosphere/wind.ts';
 import {decorationGround} from '../src/old-worlds/content/assets/eden-imports/assets.ts';
 

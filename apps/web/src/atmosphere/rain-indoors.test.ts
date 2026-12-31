@@ -11,7 +11,7 @@ import { CORE_KIT, WorldModel, type Entity } from '@souls/world-compiler';
 import { meshFor, type MeshCtx } from '../gen-mesh/registry.ts';
 import { MaterialLib } from '../gen-mesh/materials.ts';
 import '../gen-mesh/building.mesh.ts';
-import { CoverProbe } from '../world-env.ts';
+import { CoverProbe } from '../light/world-env.ts';
 import { LEAVES, MOTES, RAIN_DROPS, RAIN_FAR, Rain } from './rain.ts';
 import { COVER_A, COVER_B, COVER_MAP } from './rain-cover.ts';
 

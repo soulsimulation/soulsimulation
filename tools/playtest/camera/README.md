@@ -22,12 +22,12 @@ PR evidence; do not put transient availability or run reports in these definitio
 |---|---|---|
 | Native public view | `v2/crates/worldd/src/views/{mod,index,served}.rs`; `v2/docs/views.md` | Existing audience-filtered projection; public immutable parts, no new engine callback |
 | Public stream reader | `apps/web/src/v2-engine/source/{worker,source}.ts` | Replica worker consumes pointer/snapshot/parts |
-| Served page selection | `apps/web/src/useSouls.ts`, `v2-engine/{early-stream,use-v2-souls}.ts` | Page config `v2Stream` selects native input; early reader is claimed by the bridge |
+| Served page selection | `apps/web/src/souls/useSouls.ts`, `v2-engine/{early-stream,use-v2-souls}.ts` | Page config `v2Stream` selects native input; early reader is claimed by the bridge |
 | Displayed world | `apps/web/src/v2-engine/{bridge,takes}.ts`, `LiveWorld.tsx` | Public native samples become takes; camera reads the same depicted entities as the renderer |
-| Automatic cameras | `apps/web/src/World{Follow,FollowMotion,Broadcast}.ts`, `camera-spring.ts` | Follow resolution/motion and Broadcast sampling in `LiveWorld.tsx` |
-| Geometry/manual input | `WorldCamera{Ground,RenderRoots}.ts`, `WorldRtsCamera.ts`, `WorldNavigation.ts`, `touch/WorldTouchFree.ts` under `apps/web/src/` | Clearance/visibility observations and real input ownership |
-| UI contracts | `apps/web/src/WorldViewer.ts`, `ViewerFrame.tsx`, `SoulCard.tsx`, `LiveWorld.tsx` | Follow, Broadcast, Orbit/Free, Explore and selection |
-| Existing trace | `apps/web/src/camera-trace.ts`, opt-in `camtrace` query | Input and changed-pose records plus Follow resolver cost, not all camera work |
+| Automatic cameras | `apps/web/src/camera/World{Follow,FollowMotion,Broadcast}.ts`, `camera-spring.ts` | Follow resolution/motion and Broadcast sampling in `LiveWorld.tsx` |
+| Geometry/manual input | `camera/WorldCamera{Ground,RenderRoots}.ts`, `camera/WorldRtsCamera.ts`, `camera/WorldNavigation.ts`, `touch/WorldTouchFree.ts` under `apps/web/src/` | Clearance/visibility observations and real input ownership |
+| UI contracts | `apps/web/src/world/WorldViewer.ts`, `ViewerFrame.tsx`, `SoulCard.tsx`, `LiveWorld.tsx` | Follow, Broadcast, Orbit/Free, Explore and selection |
+| Existing trace | `apps/web/src/camera/camera-trace.ts`, opt-in `camtrace` query | Input and changed-pose records plus Follow resolver cost, not all camera work |
 | Native served test world | `tools/playtest/arena/new-engine/{world,seat,old-page}.mjs` | Isolated fake/scripted world, apps/web page, test routing and owned cleanup |
 | Observer/video | `tools/playtest/observer/browser.mjs`, `tools/playtest/lib/{platform,arrival}.mjs` | Real Follow button, readiness/selection facts, recording sidecars, partial/failed takes |
 | Derived review media | `tools/playtest/runs/recording.mjs` | Hash-checked originals, labelled excerpts and contact-sheet indexes |

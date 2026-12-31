@@ -1,10 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { WorldBroadcast, followWeight, STAGE_WAIT } from '../src/WorldBroadcast.ts';
+import { WorldBroadcast, followWeight, STAGE_WAIT } from '../src/camera/WorldBroadcast.ts';
 import type { Entity } from '../src/things/catalog/types.ts';
 import type { SampledEntity } from '../src/replay/take/replay.ts';
 import { fakeStage, loaded } from './broadcast-stage-fake.ts';
-import { MIN_CUT } from '../src/WorldDirector.ts';
+import { MIN_CUT } from '../src/camera/WorldDirector.ts';
 
 const scene = { bounds: [-22,-22,22,22] as [number,number,number,number], levels: [], surfaces: [], obstacles: [], links: [] };
 const frame: Record<string, SampledEntity> = {

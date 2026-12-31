@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { publishSession, type Session } from '../auth-session.ts';
+import { publishSession, type Session } from '../account/auth-session.ts';
 Object.assign(globalThis, { window: globalThis, location: new URL('http://localhost:5960/w/eden/'),
   __simConfig: { v2Stream: '/s/w/x-0/views/a/b/', v2Gateway: '/v2/ws', v2Directory: '/' } });
 const { v2Retire } = await import('./owner-mailbox.ts');

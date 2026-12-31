@@ -505,7 +505,7 @@ export function scoreFiles(paths, cat = loadCatalogue()) {
 
 // ---------------------------------------------------------------- the Broadcast rundown (#6505)
 // The live director's yardstick: what a Broadcast take showed, from the page's rundown (`window.__soulsRundown`, one
-// record per framing, apps/web/src/WorldBroadcast.ts), the scene's scripted `events` and the take's scene.json (its
+// record per framing, apps/web/src/camera/WorldBroadcast.ts), the scene's scripted `events` and the take's scene.json (its
 // start, the seats' body ids, the commands' answers). README.md "The yardstick" has the table and its targets.
 
 /** The answer to a command says the world refused it (reel.mjs `receiptState`). */

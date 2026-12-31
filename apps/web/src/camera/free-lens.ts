@@ -1,6 +1,6 @@
 // #11104: the lens of the viewer's own camera. Broadcast films with many lenses, and whoever took the camera from it kept
 // the last shot's, so Free opened strangely close or wide by chance. Here it goes back to the page's own.
-import type { WorldCameraMode } from '../WorldBroadcast.ts';
+import type { WorldCameraMode } from './WorldBroadcast.ts';
 
 export const PAGE_LENS = 45;
 /** How long the way back takes, seconds: it begins and ends gently, so it does not read as a jump. */

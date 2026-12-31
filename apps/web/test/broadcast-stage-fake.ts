@@ -1,6 +1,6 @@
 // #5366: a stand-in for Broadcast's planner (camera/broadcast-page.ts) in tests that run without a page, where the real
 // one cannot load (it starts a worker). It films each choice's focus from a fixed offset, or answers `answer` instead.
-import type { StageLoader } from '../src/WorldBroadcast.ts';
+import type { StageLoader } from '../src/camera/WorldBroadcast.ts';
 
 type Entities = Record<string, { p: readonly number[] } | undefined>;
 /** `screens` (#7980): how many times Broadcast said the shot was covered near the lens; `moves`: whether the stand-in then

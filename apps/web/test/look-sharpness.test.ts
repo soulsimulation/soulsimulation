@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { LookSharpness, pace, SHARP } from '../src/look-sharpness.ts';
+import { LookSharpness, pace, SHARP } from '../src/drawing/look-sharpness.ts';
 
 /** What a picture took on an M1 Pro, by pixel ratio, in three large worlds with the look (ms); between them it goes with the pixels. */
 const EDEN = [[1.22, 21.7], [1.44, 25], [1.7, 29.4], [2, 35.7]], MARTIANS = [[1.22, 23.8], [1.44, 29.4], [1.7, 35.7], [2, 40]], EASY = [[1.22, 12], [2, 14]];

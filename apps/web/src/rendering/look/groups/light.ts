@@ -1,6 +1,6 @@
 // #9592: how strong the sun is against the fill. Multipliers on what daylight.ts computes, and the sun's share of the light (#10238).
 import type * as THREE from 'three';
-import type { Daylight } from '../../../daylight.ts';
+import type { Daylight } from '../../../light/daylight.ts';
 import { arrivalGate } from '../../../gen-mesh/lazy-assets.ts';
 import { BodyShadows, bodyShade, giveBack, stepPastBodies } from '../body-shadows.ts';
 import { insertShaderText } from '../material-hooks.ts';

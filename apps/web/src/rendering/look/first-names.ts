@@ -2,8 +2,8 @@
  *  material (#11553): what gen-mesh/ must know as well as first-load.ts. It names no other code of the look: a page that only draws a
  *  thing would then be cut into more files for it. */
 import type * as THREE from 'three';
-import { browserQuality } from '../../quality-tier.ts';
-import { pageWorldId, siteLook } from '../../inline-config.ts';
+import { browserQuality } from '../../drawing/quality-tier.ts';
+import { pageWorldId, siteLook } from '../../start/inline-config.ts';
 import type { LookTier } from './tiered.ts';
 
 /** The worlds with an entry in worlds.ts, named here too because the page must know before it has that file; look.test.ts holds

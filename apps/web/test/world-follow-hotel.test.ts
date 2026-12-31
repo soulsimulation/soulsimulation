@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import { WorldFollow } from '../src/WorldFollow.ts';
+import { WorldFollow } from '../src/camera/WorldFollow.ts';
 import { Builder, Materials } from '../src/drawing/eden-regions-kit.ts';
 import { SEAFRONT_HOTELS, HOTEL_Z, HOTEL_DEPTH, HOTEL_FH, HOTEL_WALL, hotelCoreLayout, hotelFlight, hotelFloorYs } from '../src/old-worlds/content/assets/eden-regions/hotel-core.ts';
 

@@ -399,7 +399,7 @@ test('#11015: what stands in a driven thing\'s basket goes and turns with it; wh
 // The page frames a rider with what the take marks as a carrier, and with nothing else (LiveWorld.tsx, ride-carriers.ts): so every kind that
 // carries somebody has the mark, live and looking back, under the name the page looks it up by; what lies in one has not.
 test('#11015: every ride of the library is marked as a carrier in the takes, live and looking back, and no load is', async () => {
-  const { coursePlaces, coursesOver } = await import('./course-samples.ts'), { feedBundle } = await import('./history-feed.ts'), { isRecordedCarrier, recordedCarriers } = await import('../ride-carriers.ts');
+  const { coursePlaces, coursesOver } = await import('./course-samples.ts'), { feedBundle } = await import('./history-feed.ts'), { isRecordedCarrier, recordedCarriers } = await import('../things/ride-carriers.ts');
   const dir = new URL('../../../../content/kinds/', import.meta.url), rides: { kind: string; vehicle?: object; ride?: { stops?: string[] } }[] = [];
   for (const f of readdirSync(dir, { recursive: true }) as string[]) if (f.endsWith('.json')) { const e = JSON.parse(readFileSync(new URL(f, dir), 'utf8')); if (e.ride || e.vehicle) rides.push(e); }
   const names = rides.map((e) => e.kind.slice(5));

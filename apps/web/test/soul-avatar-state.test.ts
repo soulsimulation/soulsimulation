@@ -1,7 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import {WorldSoulAvatars,soulAvatars,wantPortrait} from '../src/SoulAvatars.ts';
+import {WorldSoulAvatars,soulAvatars,wantPortrait} from '../src/souls/SoulAvatars.ts';
 
 test('portrait capture restores shared renderer state on success and render failure, before its pixels come back',async()=>{
  const previousDocument=globalThis.document;

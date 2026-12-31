@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createWorldViewerHandle, viewerPresentation, cameraModeAfterGesture, WORLD_VIEWER_CAPABILITIES, type WorldViewerPort } from '../src/WorldViewer.ts';
+import { createWorldViewerHandle, viewerPresentation, cameraModeAfterGesture, WORLD_VIEWER_CAPABILITIES, type WorldViewerPort } from '../src/world/WorldViewer.ts';
 
 test('presentation identifies the displayed frame, history and unavailable startup without inventing tick zero', () => {
   const input = { drawnTick: null, history: false, playing: false, cameraMode: 'broadcast' as const,

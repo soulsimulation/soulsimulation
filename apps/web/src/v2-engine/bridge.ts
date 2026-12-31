@@ -2,12 +2,12 @@
 // (source/worker.ts: the stream's pointer and parts, played on the replica's WASM in a worker), keeps the
 // public nodes and body samples it hands on, and keeps the page's `takes` and Souls list as the old socket would: the
 // last chunks of every Soul's body (takes.ts) and one PublicSoul a body. Nothing here draws or decides; LiveWorld does.
-import type { PlayDelay } from '../play-delay.ts';
-import { loadAlone } from '../quietly.ts';
-import type { FurtherBack } from '../further-back.ts';
+import type { PlayDelay } from '../world/play-delay.ts';
+import { loadAlone } from '../start/quietly.ts';
+import type { FurtherBack } from '../world/further-back.ts';
 import { GO_ON_US, STILL_US } from './still-time.ts';
 import { caughtUp, lateStep, type Late } from './late-step.ts';
-import { ownMadeChunk } from '../owned-live-chunks.ts';
+import { ownMadeChunk } from '../world/owned-live-chunks.ts';
 import { inTime, quickTransfers } from './hand-line.ts';
 import { offTheLine, overAnEdge } from '../people/seat-transition.ts';
 import { activityAt, chunkEnd, chunkOf, laddersOf, motionAt, positionAt, standingFacingAt, facingHandoffs, arrivals, TICK_US, type BeatGesture, heldToBeat, newestAt, type Body, type Frame, type RecordedChunk, type StandingFacing, type Thing, type Turn, type WorldSample } from './takes.ts';

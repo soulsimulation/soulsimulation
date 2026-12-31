@@ -15,7 +15,7 @@ test('ghost previews require the caller’s authenticated loader and cannot repa
   const outfile = join(dir, 'ghost.mjs');
   // Node has no Vite glob. No mesh is drawn in these admission/error tests;
   // the actual geometry class and its network/cancellation flow remain intact.
-  await build({entryPoints: [new URL('../src/WorldPreviewGhost.ts', import.meta.url).pathname], outfile,
+  await build({entryPoints: [new URL('../src/things/WorldPreviewGhost.ts', import.meta.url).pathname], outfile,
     bundle: true, platform: 'node', format: 'esm', logLevel: 'silent',
     define: {'import.meta.glob': '__testGlob'}, banner: {js: 'const __testGlob = () => ({});'}});
   const {WorldPreviewGhost} = await import(pathToFileURL(outfile).href);

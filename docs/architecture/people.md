@@ -17,7 +17,7 @@ in [`mars/AGENTS.md`](../../apps/web/AGENTS.md). How the world's stream reaches 
 | Pure solvers (numbers in, numbers out, no three.js) | `posture.ts`, `stair-gait.ts`, `frame-gait.ts` |
 | Things in hands | `held-entry.ts`, `held-projection.ts`, `held-hold.ts` |
 
-The page reaches this folder through `apps/web/src/people-kit.ts`. The composed characters of today's Souls (body, hair,
+The page reaches this folder through `apps/web/src/people/people-kit.ts`. The composed characters of today's Souls (body, hair,
 clothes) are made in `apps/web/src/humanoid/compose.ts` from the kit in
 [`apps/web/public-assets/modular/humanoid`](../../apps/web/public-assets/modular/humanoid/README.md).
 

@@ -5,14 +5,14 @@ import { registerHooks } from 'node:module';
 import ts from 'typescript';
 import * as THREE from 'three';
 import { defSchema } from '@souls/world-compiler';
-import { defLights, lightPhase, lightPatternLevel, PatternNightMap, installNightLighting, paintNightMap, worldNightBounds } from '../src/WorldNightLights.ts';
+import { defLights, lightPhase, lightPatternLevel, PatternNightMap, installNightLighting, paintNightMap, worldNightBounds } from '../src/light/WorldNightLights.ts';
 import { Halos } from '../src/atmosphere/halos.ts';
 import { animate, hasMotion } from '../src/gen-mesh/motion.ts';
 const hooks = registerHooks({ load(url, context, next) {
-  if (url !== new URL('../src/world-env.ts', import.meta.url).href) return next(url, context);
+  if (url !== new URL('../src/light/world-env.ts', import.meta.url).href) return next(url, context);
   return { format: 'module', shortCircuit: true, source: ts.transpileModule(readFileSync(new URL(url), 'utf8'), { compilerOptions: { target: ts.ScriptTarget.ESNext, module: ts.ModuleKind.ESNext } }).outputText };
 } });
-const { GodWorldLiving } = await import('../src/world-env.ts'); hooks.deregister();
+const { GodWorldLiving } = await import('../src/light/world-env.ts'); hooks.deregister();
 installNightLighting();
 const uniforms = THREE.ShaderLib.standard.uniforms;
 const sample = (map: THREE.DataTexture, x: number, z: number, bounds: { x0:number; z0:number; x1:number; z1:number }) => {

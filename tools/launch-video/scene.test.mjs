@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { bind, cameraMissed, cameraShot, checkScene, historyCovering, momentOf, namedCamera, namedShot, rangeShot } from './scene.mjs';
-import { parseShotTrack } from '../../apps/web/src/WorldShotTrack.ts';
+import { parseShotTrack } from '../../apps/web/src/camera/WorldShotTrack.ts';
 import { shotCameraMeta } from '../recording-meta/meta.mjs';
 import { capture, captureFields, takeSeconds, takeUrl } from './capture.mjs';
 

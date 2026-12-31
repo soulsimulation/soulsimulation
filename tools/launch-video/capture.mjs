@@ -6,7 +6,7 @@
 //        [--fps 60] [--mbps 30] [--hour HH:MM] [--settle 6] [--music on|off] [--headed]
 //        [--shot <shot.json> [--speed 1|2|4|8] [--step]] [--follow <soul id>]
 //
-// --shot:   a planned camera (`souls-shot/1`, apps/web/src/WorldShotTrack.ts). A range over the world's history
+// --shot:   a planned camera (`souls-shot/1`, apps/web/src/camera/WorldShotTrack.ts). A range over the world's history
 //           (fromTick..toTick, take ticks as `#t=` names them) is cued paused on its first frame and played at the
 //           world's own speed, and the take lasts exactly the range. A live track (`live: true`, `seconds`) starts its
 //           clock with the take. --speed plays a range faster (the page's own ×2, ×4, ×8), and the take is that much shorter.

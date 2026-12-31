@@ -92,7 +92,7 @@ class DuckRig extends Rig {
       mesh(sphere, orange, [0.08, -0.012, 0], [0.05, 0.016, 0.035]),
       mesh(sphere, dark, [0.035, 0.02, 0.048], [0.011, 0.011, 0.011]),
       mesh(sphere, dark, [0.035, 0.02, -0.048], [0.011, 0.011, 0.011]));
-    this.head.userData.portraitFace = true; // what a portrait frames (apps/web/src/SoulAvatars.ts)
+    this.head.userData.portraitFace = true; // what a portrait frames (apps/web/src/souls/SoulAvatars.ts)
     this.neck = group([0.13, 0.05, 0], mesh(sphere, white, [0, 0.06, 0], [0.045, 0.08, 0.045]), this.head);
     this.body = group([0, 0.2, 0], mesh(sphere, white, [0, 0, 0], [0.2, 0.12, 0.13]), this.tail, ...this.wings, this.neck);
     this.legs = [1, -1].map((side) => {

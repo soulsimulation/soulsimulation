@@ -11,7 +11,7 @@ import { meshFor, type MeshCtx } from './registry.ts';
 import { MaterialLib } from './materials.ts';
 import { addShadowProxy, proxiedCasters, setShadowCut, shadowProxyStats, ShadowProxyMesh, trackShadowProxies } from './shadow-proxy.ts';
 import { Builder, sharedGeometryCount } from './building-kit.ts';
-import { EntityInstancer } from '../EntityInstancer.ts';
+import { EntityInstancer } from '../drawing/EntityInstancer.ts';
 import { StaticBatchOwner } from '../rendering/StaticBatchOwner.ts';
 import './building.mesh.ts';
 

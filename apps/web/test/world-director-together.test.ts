@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { WorldDirector, HOLD_LIMIT, MIN_CUT, RETURN, type DirectorInput, type DirectorChoice, type Landmark } from '../src/WorldDirector.ts';
+import { WorldDirector, HOLD_LIMIT, MIN_CUT, RETURN, type DirectorInput, type DirectorChoice, type Landmark } from '../src/camera/WorldDirector.ts';
 import { stories, type Story, type StoryActivity } from '../src/camera/broadcast-interest.ts';
 
 // #7667, #7704: while Souls together (tier 1) are live on screen, neither the ride's share of the air, a scheduled town

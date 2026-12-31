@@ -12,7 +12,7 @@ import { CreatorKinds, setHeldKinds } from './creator-kinds.ts';
 const later = globalThis.setTimeout; globalThis.setTimeout = ((f: () => void, ms = 0) => { const t = later(f, ms); if (ms >= 6000) t.unref(); return t; }) as never; // the page's long waits don't hold this file open
 const index = new URL('../gen-mesh/index.ts', import.meta.url).href;
 const hook = registerHooks({ load(url, context, next) { return url === index ? { format: 'module', shortCircuit: true, source: "export {meshFor} from './registry.ts';" } : next(url, context); } });
-const { WorldEntityLayer } = await import('../WorldEntityLayer.ts').finally(() => hook.deregister());
+const { WorldEntityLayer } = await import('../world/WorldEntityLayer.ts').finally(() => hook.deregister());
 const { setAssetLoader } = await import('../gen-mesh/gltf-assets.ts'), { planEager } = await import('../gen-mesh/lazy-assets.ts');
 await import('../gen-mesh/mesh.mesh.ts'); await new Promise((r) => setTimeout(r, 1));
 

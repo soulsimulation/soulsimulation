@@ -1,4 +1,4 @@
-import {AUTHORED_CAMERA_CONTACT_PRECISION} from '../src/WorldAuthoredBoundaries.ts';
+import {AUTHORED_CAMERA_CONTACT_PRECISION} from '../src/camera/WorldAuthoredBoundaries.ts';
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import * as THREE from 'three';

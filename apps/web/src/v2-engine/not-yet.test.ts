@@ -1,7 +1,7 @@
 // #12168: a moment whose minute the world has not made again yet after a start is never drawn as an older one.
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { rewindWindow } from '../WorldGeometry.ts';
+import { rewindWindow } from '../ground/WorldGeometry.ts';
 import { DAY_US, dayIndexOf, walk, type DayIndex } from './history-keys.ts';
 import type { Seeked } from './history-worker.ts';
 import { V2History } from './history.ts';

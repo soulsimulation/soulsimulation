@@ -21,7 +21,7 @@
 import { coreLibrary, defSchema, type Entity, type StoredDef } from '@souls/world-compiler';
 import { GROUND_PALETTES as PALETTES, type Ground } from '@souls/ground';
 import { madeOf, placeRows, withAreas } from '../../gen-mesh/own-ground.ts';
-import { landIn, landOfTiles } from '../../ground-size.ts';
+import { landIn, landOfTiles } from '../../ground/ground-size.ts';
 import { inHand, placedOf, type WorldState } from '../world-state.ts';
 import { kindDef } from '../creator-kinds.ts';
 import type { PlanPlaces } from '../plan-entry.ts';

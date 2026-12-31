@@ -31,9 +31,9 @@ Object.assign(g, { document: doc, window: g, HTMLIFrameElement: class {}, IS_REA
   addEventListener: page.addEventListener.bind(page), removeEventListener: page.removeEventListener.bind(page), dispatchEvent: page.dispatchEvent.bind(page),
   WebSocket: class { readyState = 0; send() {} close() {} },
   __simConfig: { v2Stream: '/s/w/x-0/views/a/b/', v2Gateway: '/v2/ws', v2Directory: '/' } });
-const { publishSession } = await import('../auth-session.ts');
+const { publishSession } = await import('../account/auth-session.ts');
 const { createRoot } = await import('react-dom/client');
-const { SoulFocus } = await import('../SoulFocus.tsx');
+const { SoulFocus } = await import('../souls/SoulFocus.tsx');
 const { soulIdOf } = await import('./bridge.ts');
 const { grantOf, ANSWER_MS, LINE_MS } = await import('./soul-line.ts');
 const grant = `soul-${'ab'.repeat(16)}-1`, id = soulIdOf(grant);

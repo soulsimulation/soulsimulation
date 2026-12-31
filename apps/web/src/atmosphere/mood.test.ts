@@ -9,7 +9,7 @@ import { hazeOf, moodOf, northernLights, ownMoon, paintSky } from './mood.ts';
 import { MOON_R, SkyDome } from './sky.ts';
 
 (globalThis as unknown as { location?: URL }).location ??= new URL('http://offline.invalid/w/fixture');
-const { createWorldAtmosphere } = await import('../WorldAtmosphere.ts');
+const { createWorldAtmosphere } = await import('../light/WorldAtmosphere.ts');
 
 const EVENING = [['mood:zenith', 0x4a6fa5], ['mood:horizon', 0xffb0c0], ['mood:light', 0xffd8dc], ['mood:sun', 0xffa070], ['mood:sun-strength', 60], ['mood:haze', 0xffc4cc], ['mood:sight', 200]];
 
@@ -87,7 +87,7 @@ test('one sees as far as was said, and from above still the ground', () => {
 });
 
 test('in a world whose look has a sky of its own (Mars), a creator\'s colours are the ones seen, and that sky is back without them', async () => {
-  const { Daylight } = await import('../daylight.ts'), { LookNext } = await import('../rendering/look/index.ts');
+  const { Daylight } = await import('../light/daylight.ts'), { LookNext } = await import('../rendering/look/index.ts');
   const scene = new THREE.Scene(), light = new Daylight(scene), root = new THREE.Group(), camera = new THREE.PerspectiveCamera();
   root.userData.edenSkyPalette = 'clear-day'; scene.add(root);
   const atmosphere = createWorldAtmosphere(scene);

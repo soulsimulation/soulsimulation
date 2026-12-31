@@ -3,10 +3,10 @@
 // rivers (u = metres along the flow). Time comes from the clock in onBeforeRender, so no layer
 // hook is needed; motion is a pure function of wall time (every viewer sees the same thing).
 // Owner: L3. The entity layer can use `waterMaterial()` for lakes and the sea (patch 02).
-import { GLINT_HUE } from '../glint-hue.ts';
+import { GLINT_HUE } from '../light/glint-hue.ts';
 import * as THREE from 'three';
 import { shownTo } from '../atmosphere/sky-depth.ts';
-import { detailFromTheStart } from '../WorldWaterDetail.ts';
+import { detailFromTheStart } from '../light/WorldWaterDetail.ts';
 
 const shared = { uTime: { value: 0 }, uViewEnd: { value: 1e9 } };
 let last = -1;

@@ -57,7 +57,7 @@ Object.assign(g, { document: doc, window: g, localStorage, HTMLIFrameElement: cl
   __simConfig: { v2Stream: '/s/w/x-0/views/a/b/', v2Gateway: '/v2/ws', v2Directory: '/' } });
 const GRANT = `creator-${'2b'.repeat(16)}-7`;
 const { createRoot } = await import('react-dom/client');
-const { publishSession } = await import('../auth-session.ts');
+const { publishSession } = await import('../account/auth-session.ts');
 const { keepGodHint } = await import('./god-early.ts');
 const { v2Creator } = await import('./god-api.ts');
 const { godState, sendCommand, watchInbox } = await import('./god-store.ts');

@@ -2,7 +2,7 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import {installLookToneCurve,installMaterialDetail,setMaterialDetail,lookSettings,lookExposure,shadowFollowBox,stableShadowPCF,installStableShadowFilter,WorldPost} from './WorldLook.ts';
-import {setNightLightStrength,nightLightStrength} from '../WorldNightLights.ts';
+import {setNightLightStrength,nightLightStrength} from '../light/WorldNightLights.ts';
 
 void test('look settings: entity worlds on, ?look=flat off, phones keep the direct draw and no material detail',()=>{
  const on=lookSettings('',"full",true);

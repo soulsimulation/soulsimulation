@@ -12,7 +12,7 @@ import { sampleTake } from '../src/replay/take/replay.ts';
 import type { Take } from '../src/replay/take/types.ts';
 // @ts-expect-error the look gate is plain JS.
 import { shapeInMetres } from '../../../tools/entry/look.mjs';
-import { WorldEntityLayer } from '../src/WorldEntityLayer.ts';
+import { WorldEntityLayer } from '../src/world/WorldEntityLayer.ts';
 import { hangRoles } from '../src/gen-mesh/hanging.ts';
 import { buildKit, parseKitArgs } from '../src/gen-mesh/kit.mesh.ts';
 import { MaterialLib } from '../src/gen-mesh/materials.ts';

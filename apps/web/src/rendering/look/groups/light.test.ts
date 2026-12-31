@@ -9,7 +9,7 @@ import { resolveLook } from '../record.ts';
 import { WORLD_LOOKS } from '../worlds.ts';
 
 (globalThis as { location?: unknown }).location ??= new URL('https://example.org/w/test/');   // the page's address, which the sun's place asks for
-const { Daylight } = await import('../../../daylight.ts');
+const { Daylight } = await import('../../../light/daylight.ts');
 const near = (a: number, b: number, by = 1e-6) => assert.ok(Math.abs(a - b) <= by * Math.max(1, Math.abs(b)), `${a} is not ${b}`);
 
 void test('the sum on flat ground stays, and the sun has the share asked for where the page has its usual one', () => {

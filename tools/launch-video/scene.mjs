@@ -379,7 +379,7 @@ export function rangeShot(camera, { fromUs, toUs, aspect }) {
 }
 
 /** #6515: `follow:<body id>`, `wide:<thing id>`, `wide:<x>,<z>` or `broadcast`, a camera of the page's own named in the
- *  shot file (apps/web/src/WorldShotTrack.ts `ShotCamera`); null for any other text (a camera's JSON or its file). */
+ *  shot file (apps/web/src/camera/WorldShotTrack.ts `ShotCamera`); null for any other text (a camera's JSON or its file). */
 export function namedCamera(text) {
   const m = /^(follow|wide|broadcast)(?::(.*))?$/.exec(String(text ?? '').trim());
   if (!m) return null;
@@ -392,7 +392,7 @@ export function namedCamera(text) {
 /** A named camera over [fromUs, toUs] as a `souls-shot/1` range. */
 export const namedShot = (camera, { fromUs, toUs }) => ({ schema: 'souls-shot/1', fromTick: Math.round(fromUs / TICK_US), toTick: Math.round(toUs / TICK_US), dt: TICK_US / 1e6, move: Object.keys(camera)[0], camera });
 
-/** Refuses a take whose named camera found nothing (`none:<thing or body>`, apps/web/src/WorldShotTrack.ts): it shows
+/** Refuses a take whose named camera found nothing (`none:<thing or body>`, apps/web/src/camera/WorldShotTrack.ts): it shows
  *  whatever the page's camera stood at before. */
 export function cameraMissed(shown, out) {
   if (shown?.startsWith('none:')) throw new Error(`the page cannot tell where ${shown.slice(5)} is, so ${out} is no view of it: name another thing, or a point with wide:<x>,<z>`);

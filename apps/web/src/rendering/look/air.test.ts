@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import type { Daylight } from '../../daylight.ts';
+import type { Daylight } from '../../light/daylight.ts';
 import { installAtmosphereChunks } from '../../atmosphere/chunks.ts';
 import { airLight, readAirLight } from './air-light.ts';
 import { AirDust } from './air-dust.ts';

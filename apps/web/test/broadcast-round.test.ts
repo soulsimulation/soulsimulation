@@ -2,8 +2,8 @@
 // clear move the stage gives its wide in the same frame, and no frame goes without a shot.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { WorldBroadcast, ROUND_WAIT, type RundownRecord, type StageLoader } from '../src/WorldBroadcast.ts';
-import { Tracker } from '../src/broadcast-tracking.ts';
+import { WorldBroadcast, ROUND_WAIT, type RundownRecord, type StageLoader } from '../src/camera/WorldBroadcast.ts';
+import { Tracker } from '../src/camera/broadcast-tracking.ts';
 import { loaded } from './broadcast-stage-fake.ts';
 import type { Entity } from '../src/things/catalog/types.ts';
 import type { SampledEntity } from '../src/replay/take/replay.ts';

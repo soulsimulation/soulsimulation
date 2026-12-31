@@ -1,9 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { PerspectiveCamera, Vector3 } from 'three';
-import { WorldNavigation, createWorldOrbitControls, type NavigationContext } from '../src/WorldNavigation.ts';
-import { WorldRtsCamera } from '../src/WorldRtsCamera.ts';
-import { WorldFollow, FOLLOW_NEAR } from '../src/WorldFollow.ts';
+import { WorldNavigation, createWorldOrbitControls, type NavigationContext } from '../src/camera/WorldNavigation.ts';
+import { WorldRtsCamera } from '../src/camera/WorldRtsCamera.ts';
+import { WorldFollow, FOLLOW_NEAR } from '../src/camera/WorldFollow.ts';
 
 class Surface extends EventTarget {
   tagName='CANVAS'; isContentEditable=false; tabIndex=-1;

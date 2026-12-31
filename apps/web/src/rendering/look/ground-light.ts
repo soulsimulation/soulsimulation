@@ -20,14 +20,14 @@
 // that light in place of the open sky's.
 import * as THREE from 'three';
 import { GRADE_A } from '../../atmosphere/grade.ts';
-import type { Daylight } from '../../daylight.ts';
+import type { Daylight } from '../../light/daylight.ts';
 import { stillMap } from '../SunShadowCache.ts';
 import { floorSeen, HALL_DEEP, HALL_GLSL, planHall, LOOKS, outline, outlineGlsl, SEEN, onDome, onWalls, SUM_SHELL_GLSL, thickPanes, upFor, WALL_GLSL, WAYS, type HallPlan } from './hall-light.ts';
 import { groundUniforms } from './ground/surface.ts';
 import { plainly, programsThere, type Whole } from './first-picture.ts';
 import { lookWarn } from './material-hooks.ts';
 import { UNDO_TONE } from './inside-mirror.ts';
-import { arrivalMark } from '../../arrival-marks.ts';
+import { arrivalMark } from '../../start/arrival-marks.ts';
 import { AsPage } from './as-page.ts';
 import { placedFiles } from './placed-files.ts';
 import type { ShellMask } from './shell-mask.ts';

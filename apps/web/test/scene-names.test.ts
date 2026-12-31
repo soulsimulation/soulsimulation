@@ -1,7 +1,7 @@
 // #10946: what a scene is called: the first line of the rule whose fact is known; public facts only.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { distinctNames, doingWords, peopleWords, sceneName, SceneReader, sharedWords, type SceneFacts } from '../src/scene-names.ts';
+import { distinctNames, doingWords, peopleWords, sceneName, SceneReader, sharedWords, type SceneFacts } from '../src/camera/scene-names.ts';
 import type { NodeRec } from '../src/v2-engine/source/source.ts';
 const who = (...names: (string | null)[]) => names.map((name, i) => ({ id: `e${i}`, name }));
 const name = (f: SceneFacts) => { const n = sceneName(f); return [n.name, n.detail]; };

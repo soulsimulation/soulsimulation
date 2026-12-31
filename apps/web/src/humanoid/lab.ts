@@ -11,7 +11,7 @@ import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
 import {createRig, loadTemplates, type Rig, type Template} from '../people/people.ts';
 import {ThreeResources} from '../drawing/three-resources.ts';
 import {applyHumanFinish} from '../people/human-presets/finish.ts';
-import {WorldSoulAvatars, soulAvatars} from '../SoulAvatars.ts';
+import {WorldSoulAvatars, soulAvatars} from '../souls/SoulAvatars.ts';
 import {HumanoidKit} from './compose.ts';
 import {BODIES, describeLook, lookKey, PRESETS, resolveLook, type Look} from './look.ts';
 import {appearanceFromSeed} from './look-seeded.ts';

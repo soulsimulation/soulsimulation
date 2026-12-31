@@ -43,8 +43,8 @@
  * the viewport's projection); keep new camera code inside that span.
  */
 import * as THREE from 'three';
-import { WorldRenderedVisibility } from '../WorldRenderedVisibility.ts';
-import { cameraGround } from '../WorldCameraGround.ts';
+import { WorldRenderedVisibility } from './WorldRenderedVisibility.ts';
+import { cameraGround } from './WorldCameraGround.ts';
 import { entityOf } from '../v2-engine/bridge.ts';
 import type { PartRec, SnapshotRec } from '../v2-engine/source/source.ts';
 import { logTakesStream, takeCameraStream } from './stream-tap.ts';

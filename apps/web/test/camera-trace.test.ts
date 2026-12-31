@@ -2,8 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import * as THREE from 'three';
-import { CameraTrace, costSummary, overrides, percentile, toJsonl, type TraceRecord } from '../src/camera-trace.ts';
-import { WorldFollow } from '../src/WorldFollow.ts';
+import { CameraTrace, costSummary, overrides, percentile, toJsonl, type TraceRecord } from '../src/camera/camera-trace.ts';
+import { WorldFollow } from '../src/camera/WorldFollow.ts';
 
 const follow = (t: number, rule: string, eye: [number, number, number], desired: [number, number, number] = [0, 2, 8], extra: Record<string, unknown> = {}): TraceRecord =>
   ({ t, kind: 'frame', mode: 'follow', target: [0, 1, 0], eye, desired, rule: { name: rule, ...extra } });
@@ -47,8 +47,8 @@ test('T1, T2: frames are kept only when something changed; JSONL has one record 
 });
 
 test('T4: off by default: the trace is its own chunk, loaded only with ?camtrace, and sends nothing', () => {
-  const live = readFileSync(new URL('../src/LiveWorld.tsx', import.meta.url), 'utf8'), src = readFileSync(new URL('../src/camera-trace.ts', import.meta.url), 'utf8');
-  assert.match(live, /has\('camtrace'\)\)void import\('\.\/camera-trace\.ts'\)/);
+  const live = readFileSync(new URL('../src/world/LiveWorld.tsx', import.meta.url), 'utf8'), src = readFileSync(new URL('../src/camera/camera-trace.ts', import.meta.url), 'utf8');
+  assert.match(live, /has\('camtrace'\)\)void import\('\.\.\/camera\/camera-trace\.ts'\)/);
   assert.doesNotMatch(live, /^import [^;]*camera-trace/m, 'never a static import');
   assert.doesNotMatch(src, /fetch\(|sendBeacon|XMLHttpRequest|WebSocket|localStorage/, 'it never leaves the page');
 });

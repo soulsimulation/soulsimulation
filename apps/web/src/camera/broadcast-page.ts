@@ -17,8 +17,8 @@ import { bustInView, Moves, onScreen, want, type MoveIn, type MoveKind, SHARES }
 import { INTERIOR, sizeFor, spanLens } from './interior-numbers.ts';
 import { stories, type Story } from './broadcast-interest.ts';
 import type { Events, EventBody } from './broadcast-events.ts';
-import { loadAlone } from '../quietly.ts';
-import { errorText } from '../retry-import.ts';
+import { loadAlone } from '../start/quietly.ts';
+import { errorText } from '../start/retry-import.ts';
 
 /** `souls` (#6883): the Souls the shot films. `scale` (#6509, the sequences only): the scale its beat asked. `move`:
  *  the stage's own move on the planner's pose, else (#6512) the planner's arc or push round a still subject, asked by the

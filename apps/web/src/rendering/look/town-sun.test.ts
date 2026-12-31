@@ -1,8 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import { arrivalMark } from '../../arrival-marks.ts';
-import { pickQualityTier } from '../../quality-tier.ts';
+import { arrivalMark } from '../../start/arrival-marks.ts';
+import { pickQualityTier } from '../../drawing/quality-tier.ts';
 import { SunShadowCache, stillMap } from '../SunShadowCache.ts';
 import { NEAR_MOST, townShadePatch, townSun, townUniforms } from './town-shade.ts';
 import { builtBox, placesOf, TownSun, turnFor } from './town-sun.ts';

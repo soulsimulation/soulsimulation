@@ -1,5 +1,5 @@
 import type * as THREE from 'three';
-import { arrivalOver, whenMarked } from '../../arrival-marks.ts';
+import { arrivalOver, whenMarked } from '../../start/arrival-marks.ts';
 import { beforeLink } from '../../gen-mesh/texture-budget.ts';
 import type { StillShadow } from '../SunShadowCache.ts';
 import { sceneFinish } from '../WorldLook.ts';

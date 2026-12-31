@@ -13,8 +13,8 @@
 import * as THREE from 'three';
 import type { Entity, StoredDef } from '@souls/world-compiler';
 import { meshLodAsset, type LodMake } from './mesh-lod.ts';
-import { browserQuality, progressiveNearM } from '../quality-tier.ts';
-import { whenMarked } from '../arrival-marks.ts';
+import { browserQuality, progressiveNearM } from '../drawing/quality-tier.ts';
+import { whenMarked } from '../start/arrival-marks.ts';
 
 const qs = new URLSearchParams(typeof location !== 'undefined' ? location.search : '');
 export const LAZY = !qs.has('shot') && qs.get('assets') !== 'eager';

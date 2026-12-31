@@ -2,8 +2,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import { installNightLighting, paintOnlySources } from '../src/WorldNightLights.ts';
-import { paintGroundOcclusion, type WorldMapTexture } from '../src/WorldGroundOcclusion.ts';
+import { installNightLighting, paintOnlySources } from '../src/light/WorldNightLights.ts';
+import { paintGroundOcclusion, type WorldMapTexture } from '../src/ground/WorldGroundOcclusion.ts';
 
 const lib = THREE.ShaderLib.standard.uniforms as Record<string, { value: unknown }>;
 const lamp = { x: 10, z: 10, radius: 4, intensity: 1, color: '#ffcf8a', base: 0 };

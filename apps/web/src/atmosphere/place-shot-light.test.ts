@@ -7,17 +7,17 @@ import { registerHooks } from 'node:module';
 import ts from 'typescript';
 import * as THREE from 'three';
 
-const transform = new Set(['../world-env.ts', '../WorldGeometry.ts'].map(path => new URL(path, import.meta.url).href));
+const transform = new Set(['../light/world-env.ts', '../ground/WorldGeometry.ts'].map(path => new URL(path, import.meta.url).href));
 const hooks = registerHooks({ load(url, context, next) {
   if (!transform.has(url)) return next(url, context);
   return { format: 'module', shortCircuit: true, source: ts.transpileModule(readFileSync(new URL(url), 'utf8'), { compilerOptions: { target: ts.ScriptTarget.ESNext, module: ts.ModuleKind.ESNext } }).outputText };
 } });
 const browserGlobal = globalThis as unknown as { location?: URL };
 browserGlobal.location ??= new URL('http://offline.invalid/w/fixture');
-const { shotClockAt } = await import('../world-env.ts');
-const { Daylight } = await import('../WorldGeometry.ts');
-const { createWorldAtmosphere } = await import('../WorldAtmosphere.ts');
-const { PLACE_SHOT_MINUTES } = await import('../WorldPlacePreviews.ts');
+const { shotClockAt } = await import('../light/world-env.ts');
+const { Daylight } = await import('../ground/WorldGeometry.ts');
+const { createWorldAtmosphere } = await import('../light/WorldAtmosphere.ts');
+const { PLACE_SHOT_MINUTES } = await import('../places/WorldPlacePreviews.ts');
 const { MIST, SHEEN, ATMOS } = await import('./chunks.ts');
 const { GRADE_A, GRADE_B } = await import('./grade.ts');
 hooks.deregister();

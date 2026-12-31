@@ -4,7 +4,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { act } from 'react';
-import { publishSession, type Session } from '../auth-session.ts';
+import { publishSession, type Session } from '../account/auth-session.ts';
 
 /** A small DOM for real React mounting and click handlers, as home-souls-retire.test.tsx uses. */
 class Node_ {

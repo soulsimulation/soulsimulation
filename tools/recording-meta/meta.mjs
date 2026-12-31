@@ -93,7 +93,7 @@ export function writeRecordingMeta(clip, fields, opts = {}) {
   return metaPath(clip);
 }
 
-/** #6515: the camera of a `souls-shot/1` file (apps/web/src/WorldShotTrack.ts) as a clip's `camera` field: the page's own
+/** #6515: the camera of a `souls-shot/1` file (apps/web/src/camera/WorldShotTrack.ts) as a clip's `camera` field: the page's own
  *  camera it names, `{mode: 'follow', body}`, `{mode: 'wide', thing}` or `{mode: 'wide', at: [x, z]}`, `{mode:
  *  'broadcast', seed}` (the range's first tick), or a track's `{mode: 'shot', move}`. `shown`: what the page says it set
  *  (its canvas's `data-camera-shot`, in the capture's pacing): a Follow whose body was never drawn says it fell back to a

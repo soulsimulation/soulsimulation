@@ -2,7 +2,7 @@
 // it, never the world, and gives it to anyone who asks (`POST /v1/account/now`, v2/crates/directoryd/src/accounts/now.rs),
 // signed in or not. Asked for the one Soul whose card is open, while it is open, and never in a look back.
 import { useEffect, useState } from 'react';
-import { eitherSignal } from '../either-signal.ts';
+import { eitherSignal } from '../start/either-signal.ts';
 import { v2MailboxPlace, whenVisible } from './owner-mailbox.ts';
 
 /** How often an open card asks again. */

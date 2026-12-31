@@ -1,8 +1,8 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {recordedTakeChunkSchema} from '@souls/protocol';
-import {ownLiveChunk,ownedLiveChunk} from '../src/owned-live-chunks.ts';
-import {validChunks,chunkAt} from '../src/WorldGeometry.ts';
+import {ownLiveChunk,ownedLiveChunk} from '../src/world/owned-live-chunks.ts';
+import {validChunks,chunkAt} from '../src/ground/WorldGeometry.ts';
 import {sampleTake} from '../src/replay/take/replay.ts';
 import {recordedBody} from '../src/replay/recorded-body.ts';
 const body={family:'floater',type:'ceramic',model:'verdelis',radius:.5,hoverHeight:1};

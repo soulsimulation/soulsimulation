@@ -1,10 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import { SHUT, SHUT_ONCE, SLOW_LOOK, WorldBroadcast, spanInFrame } from '../src/WorldBroadcast.ts';
-import { WorldRenderedVisibility } from '../src/WorldRenderedVisibility.ts';
-import { COVER_AREA, COVER_GRID, EMPTY, EMPTY_GRID, acrossShare, coverShare, emptyWhy, EmptyWatch, FramePace, PACE, bodyPoints } from '../src/broadcast-empty.ts';
-import { MIN_CUT } from '../src/WorldDirector.ts';
+import { SHUT, SHUT_ONCE, SLOW_LOOK, WorldBroadcast, spanInFrame } from '../src/camera/WorldBroadcast.ts';
+import { WorldRenderedVisibility } from '../src/camera/WorldRenderedVisibility.ts';
+import { COVER_AREA, COVER_GRID, EMPTY, EMPTY_GRID, acrossShare, coverShare, emptyWhy, EmptyWatch, FramePace, PACE, bodyPoints } from '../src/camera/broadcast-empty.ts';
+import { MIN_CUT } from '../src/camera/WorldDirector.ts';
 import type { Entity } from '../src/things/catalog/types.ts';
 import type { SampledEntity } from '../src/replay/take/replay.ts';
 import { fakeStage, loaded } from './broadcast-stage-fake.ts';

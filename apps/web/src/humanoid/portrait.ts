@@ -7,7 +7,7 @@ import {deflateSync} from 'node:zlib';
 import {createRig} from '../people/people.ts';
 import type {HumanoidKit} from './compose.ts';
 import {resolveLook} from './look.ts';
-import {FACE_FILL, KIT_FACE, portraitTint} from '../SoulAvatars.ts';
+import {FACE_FILL, KIT_FACE, portraitTint} from '../souls/SoulAvatars.ts';
 
 export const PORTRAIT_SIZE = 256;
 // A change to framing or light here must bump AUTO_PORTRAIT_STYLE (apps/server/src/portrait/auto-portraits.ts) so stored portraits redraw.

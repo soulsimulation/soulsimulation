@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import * as THREE from 'three';
 import { StaticBatchOwner } from '../rendering/StaticBatchOwner.ts';
-import { EntityInstancer } from '../EntityInstancer.ts';
+import { EntityInstancer } from '../drawing/EntityInstancer.ts';
 import { setMaterialPatches } from '../rendering/look/material-hooks.ts';
 import { weather } from './thing-wear.ts';
 
