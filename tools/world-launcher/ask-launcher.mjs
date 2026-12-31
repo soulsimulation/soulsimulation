@@ -4,7 +4,9 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { request } from 'node:http';
 import { join } from 'node:path';
 import { Readable, duplexPair } from 'node:stream';
-import { slugFor } from './registry.mjs';
+import { DatabaseSync } from 'node:sqlite';
+import { slugFor, worldIdOf } from './registry.mjs';
+import { addGodToken } from './worldops.mjs';
 
 const BARE = new Set([204, 205, 304]);
 
@@ -28,10 +30,20 @@ export const asker = (launcher) => (address, { method = 'GET', headers = {}, bod
 /** A world in the launcher's list, as each one the old engine ran is there: a row and a
  *  folder, and no program. → its slug */
 export function addWorld(launcher, name, more = {}) {
-  const slug = slugFor(name, launcher.registry.slugs());
+  const slug = more.slug ?? slugFor(name, launcher.registry.slugs());
   launcher.registry.add({ slug, name, template: 'empty', port: null, createdAt: Date.now(), ...more });
   mkdirSync(launcher.registry.worldDir(slug), { recursive: true });
   return slug;
+}
+
+/** The store of a world the old engine ran, as far as the launcher reads it: `owner` is its god, `token` their agent's god
+ *  token. → the file */
+export function godStore(launcher, slug, owner = null, token = null) {
+  const file = join(launcher.registry.worldDir(slug), 'sim.db'), id = worldIdOf(launcher.registry.get(slug)), db = new DatabaseSync(file);
+  db.exec('CREATE TABLE world_meta_v1 (world_id TEXT PRIMARY KEY, body TEXT); CREATE TABLE god_tokens_v1 (world_id TEXT NOT NULL, token_hash TEXT NOT NULL, label TEXT, created_at INTEGER NOT NULL, last_used INTEGER, PRIMARY KEY (world_id, token_hash))');
+  db.prepare('INSERT INTO world_meta_v1 VALUES (?, ?)').run(id, JSON.stringify({ owner })); db.close();
+  if (token) addGodToken(file, id, token, `${owner}'s agent`);
+  return file;
 }
 
 /** The client a world serves its agents and its page, as a release writes the folder. → `dir` */
