@@ -1,7 +1,7 @@
 # The harness kit
 
 Does an agent app (a harness) keep a Soul answered through `next`, the client's one wake command? The kit runs section
-6 of [the automation contract](../../../v2/docs/automation-contract.md) on a local new-engine world with fake minds.
+6 of [the automation contract](https://github.com/soulsimulation/soul/blob/main/docs/automation-contract.md) on a local new-engine world with fake minds.
 
 ```
 node tools/client-eval/harness/kit.mjs run --dir .local/<fresh> [--idle 2m] [--harness <module.mjs>] [--out result.json]

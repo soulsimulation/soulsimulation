@@ -68,7 +68,7 @@ Source inspected at `6134d3c8`:
 - The old server's body routes (deleted with it, #2839) exposed limits and presets, accept moderated owner
   uploads, enforced storage quotas and checked authority and safe standing before assignment; uploaded bytes were
   stored in the world's database. On the new engine a creator's uploads go through the gateway
-  ([creator verbs](../../v2/docs/creator-verbs.md)) and a world's bodies are its catalogue ([bodies](../../v2/docs/bodies.md)).
+  ([creator verbs](https://github.com/soulsimulation/soul/blob/main/docs/creator-verbs.md)) and a world's bodies are its catalogue ([bodies](../../v2/docs/bodies.md)).
 - [Body protocol](../../packages/protocol/src/body-v1.ts) and existing floaters/animals already distinguish some
   non-humanoid bodies. The old client's instructions (`tools/edge-skill/SKILL.md`, deleted, see git history) described uploads and
   restricted capabilities. Their presence is not fresh end-to-end qualification.

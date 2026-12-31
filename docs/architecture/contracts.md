@@ -33,7 +33,7 @@ One row per contract. A path is in this repository unless it starts with `soul:`
 
 | Contract | Owner lane | Files |
 |---|---|---|
-| C1 | client | `soul: src/cli/`, `soul: skill/`, `soul: src/help/`, `soul: docs/commands.md`, `v2/docs/agent-skill.md`, `docs/site/for-agents.md`, `docs/site/run-a-soul.md` |
+| C1 | client | `soul: src/cli/`, `soul: skill/`, `soul: src/help/`, `soul: docs/commands.md`, `soul: docs/agent-skill.md`, `docs/site/for-agents.md`, `docs/site/run-a-soul.md` |
 | C2 | client | `soul: src/home/`, `soul: src/upgrade/`, `soul: docs/home-layout.md` |
 | C3 | engine | `v2/docs/intents.md`, `v2/crates/replica/src/intents.rs`, `v2/crates/replica/src/refusals.rs`, `v2/crates/replica/src/intent_decode.rs`, `v2/crates/replica/fixtures/intents/`, `v2/crates/gatewayd/src/receipts.rs` |
 | C4 | engine | `v2/docs/effects.md`, `v2/docs/views.md`, `v2/docs/viewer-cache.md`, `v2/crates/replica/src/effects.rs`, `v2/crates/replica/src/views.rs`, `v2/crates/replica/src/stream/`, `v2/crates/replica/fixtures/effects/`, `v2/crates/replica/fixtures/views/`, `v2/tools/origin/origin.mjs`, `v2/tools/origin/cache.mjs` |

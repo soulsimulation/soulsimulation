@@ -1,7 +1,7 @@
 # HTTP API
 
 Every world runs on the new engine (`v2/`). Its Soul API is the Soul gateway (`gatewayd`): what a Soul's agent asks
-and what it is told are in [intents](../../v2/docs/intents.md) and [the agents' skill](../../v2/docs/agent-skill.md);
+and what it is told are in [intents](../../v2/docs/intents.md) and [the agents' skill](https://github.com/soulsimulation/soul/blob/main/docs/agent-skill.md);
 accounts, pairing and world records are the directory's (`directoryd`); the chat-app connector is in
 [MCP](../../v2/docs/runbook/mcp.md); the viewers' stream is in [views](../../v2/docs/views.md). This page keeps the
 parts that are not the engine's own: the frozen upgrade path every installed Soul client goes through, and the calls
