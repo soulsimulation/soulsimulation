@@ -1,4 +1,4 @@
-// node --test tools/assets/mars-web.test.mjs — the character-set check and the build stamp (issue #395). No media needed.
+// node --test tools/assets/mars-web.test.mjs — the character-set check, the copy and its stamp (issue #395). No media needed.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { cpSync, existsSync, readFileSync, mkdirSync, mkdtempSync, rmSync, unlinkSync, utimesSync, writeFileSync } from 'node:fs';
@@ -27,48 +27,48 @@ test('missingCharacters names absent and wrong-sized files, and nothing when all
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
-test('the stamp changes with an input and ignores outputs and dependencies', () => {
+test('the stamp changes with a public file and with nothing else', () => {
   const dir = mkdtempSync(join(tmpdir(), 'mars-web-'));
   try {
     mkdirSync(join(dir, 'public/modular'), { recursive: true }); mkdirSync(join(dir, 'dist/client'), { recursive: true });
-    mkdirSync(join(dir, 'node_modules/x'), { recursive: true });
-    writeFileSync(join(dir, 'index.html'), '<p>'); writeFileSync(join(dir, 'public/modular/kit.json'), '{}');
-    const a = inputStamp(dir, []);
-    assert.equal(inputStamp(dir, []), a, 'stable');
-    writeFileSync(join(dir, 'dist/client/out.js'), 'x'); writeFileSync(join(dir, 'node_modules/x/i.js'), 'x');
-    assert.equal(inputStamp(dir, []), a, 'outputs and dependencies are not inputs');
+    writeFileSync(join(dir, 'public/modular/kit.json'), '{}');
+    const a = inputStamp(dir);
+    assert.equal(inputStamp(dir), a, 'stable');
+    writeFileSync(join(dir, 'dist/client/out.js'), 'x'); writeFileSync(join(dir, 'package.json'), '{}');
+    assert.equal(inputStamp(dir), a, 'the copy and the files beside public/ are not inputs');
     writeFileSync(join(dir, 'public/modular/kit.json'), '{"a":1}');
-    const b = inputStamp(dir, []);
+    const b = inputStamp(dir);
     assert.notEqual(b, a, 'a changed public file');
-    utimesSync(join(dir, 'index.html'), new Date(2001, 0, 1), new Date(2001, 0, 1));
-    assert.notEqual(inputStamp(dir, []), b, 'a touched source file');
+    utimesSync(join(dir, 'public/modular/kit.json'), new Date(2001, 0, 1), new Date(2001, 0, 1));
+    assert.notEqual(inputStamp(dir), b, 'a touched one');
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
-test('main builds when stale, skips when current, and fails or warns when the character set cannot be there', () => {
+test('main copies when stale, skips when current, and fails or warns when the character set cannot be there', () => {
   const viewer = mkdtempSync(join(tmpdir(), 'mars-web-'));
   try {
     const set = [{ path: 'modular/humanoid/kit.json', bytes: 2 }, { path: 'modular/environment/a.glb', bytes: 4 }];
-    const logs = [], log = (l) => logs.push(l);
-    let builds = 0;
-    const copy = (v) => { builds++; cpSync(join(v, 'public'), join(v, 'dist/client'), { recursive: true }); };
-    const run = (argv = [], build = copy) => main(argv, log, { viewer, set, extra: [], build });
-    assert.equal(run(['--check']), 1, '--check on a missing site fails');
-    assert.equal(run(), 0); assert.equal(builds, 0, 'media not pulled: warn, build nothing');
+    const logs = [], log = (l) => logs.push(l), out = join(viewer, 'dist/client');
+    const run = (argv = [], copy) => { logs.length = 0; const code = main(argv, log, { viewer, set, copy }); return { code, copied: logs.some(l => l.startsWith('mars-web: copied')) }; };
+    assert.equal(run(['--check']).code, 1, '--check on a missing site fails');
+    assert.deepEqual(run(), { code: 0, copied: false }, 'media not pulled: warn, copy nothing');
     assert.match(logs.at(-1), /^warning: 2 character files missing .*pnpm assets:pull/);
     mkdirSync(join(viewer, 'public/modular/humanoid'), { recursive: true }); mkdirSync(join(viewer, 'public/modular/environment'));
     writeFileSync(join(viewer, 'public/modular/humanoid/kit.json'), '{}'); writeFileSync(join(viewer, 'public/modular/environment/a.glb'), 'abcd');
-    assert.equal(run(), 0); assert.equal(builds, 1, 'first run builds');
-    assert.ok(existsSync(join(viewer, 'dist/client', STAMP)), 'and stamps');
-    assert.equal(run(['--check']), 0);
-    assert.equal(run(), 0); assert.equal(builds, 1, 'current: no build');
-    writeFileSync(join(viewer, 'index.html'), '<p>');
-    assert.equal(run(), 0); assert.equal(builds, 2, 'a changed input rebuilds');
-    unlinkSync(join(viewer, 'dist/client/modular/environment/a.glb'));
-    assert.equal(run(), 0); assert.equal(builds, 3, 'a character file gone from the site rebuilds, stamp or not');
-    assert.equal(run(['--force']), 0); assert.equal(builds, 4, '--force rebuilds');
-    const lossy = (v) => { copy(v); unlinkSync(join(v, 'dist/client/modular/humanoid/kit.json')); };
-    assert.equal(run(['--force'], lossy), 1, 'a build that leaves the set out fails');
+    mkdirSync(join(out, 'assets'), { recursive: true }); writeFileSync(join(out, 'assets/old.js'), 'x');
+    assert.deepEqual(run(), { code: 0, copied: true }, 'the first run copies');
+    assert.equal(readFileSync(join(out, 'modular/environment/a.glb'), 'utf8'), 'abcd');
+    assert.ok(!existsSync(join(out, 'assets')), 'and leaves nothing of an earlier build');
+    assert.ok(existsSync(join(out, STAMP)), 'and stamps');
+    assert.equal(run(['--check']).code, 0);
+    assert.deepEqual(run(), { code: 0, copied: false }, 'current: no copy');
+    writeFileSync(join(viewer, 'public/favicon.svg'), '<svg/>');
+    assert.deepEqual(run(), { code: 0, copied: true }, 'a changed input copies again');
+    unlinkSync(join(out, 'modular/environment/a.glb'));
+    assert.deepEqual(run(), { code: 0, copied: true }, 'a character file gone from the site copies again, stamp or not');
+    assert.deepEqual(run(['--force']), { code: 0, copied: true }, '--force copies');
+    const lossy = (v) => { cpSync(join(v, 'public'), out, { recursive: true }); unlinkSync(join(out, 'modular/humanoid/kit.json')); };
+    assert.equal(run(['--force'], lossy).code, 1, 'a copy that leaves the set out fails');
     assert.match(logs.at(-1), /left 1 character files out/);
   } finally { rmSync(viewer, { recursive: true, force: true }); }
 });
