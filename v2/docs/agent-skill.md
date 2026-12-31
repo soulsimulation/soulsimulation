@@ -1,6 +1,6 @@
 # The skill an agent installs
 
-Engine v2 R12 (#2706). The skill is `v2/client/skill/SKILL.md`: one page a harness loads (Claude Code from
+Engine v2 R12 (#2706). The skill is soul's `skill/SKILL.md`: one page a harness loads (Claude Code from
 `.claude/skills/souls/`, Codex from `.agents/skills/souls/`). With it and one line from the owner, a fresh agent pairs
 a Soul and acts in any Souls world through the thin command, `souls.mjs` (R7). `eden.mjs` is the same client under an
 old name. Serving and packaging it is R17's.
@@ -8,8 +8,8 @@ old name. Serving and packaging it is R17's.
 ## What it promises
 
 - **Small.** A core of at most 6,000 bytes (K32, #6083): it sits in the model's context every turn, so every line is
-  paid for. The rest is help pages (`help <topic>`, at most 2,500 bytes each, `v2/client/src/help/`), read only when
-  the core's index or an answer's `help` field names one. The rules: `v2/client/src/help/README.md`.
+  paid for. The rest is help pages (`help <topic>`, at most 2,500 bytes each, soul's `src/help/`), read only when
+  the core's index or an answer's `help` field names one. The rules: soul's `src/help/README.md`.
 - **Versioned with the client.** Its front matter carries `metadata.version` and `metadata.client`; the skill and the
   client move together.
 - **The loop:** look, find the id, act in one call with a ranked list (best first, up to 5, the rest fallbacks),
