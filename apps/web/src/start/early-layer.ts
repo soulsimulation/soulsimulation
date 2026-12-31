@@ -1,4 +1,4 @@
-// P7b lever E1 (team/lanes/t4-p7.md "P7b design"): on a phone-tier page of a new world with the early arrival (lever D),
+// P7b lever E1: on a phone-tier page of a new world with the early arrival (lever D),
 // the world's entity layer starts as soon as its own code and the snapshot are in (early-entry.ts, the page's first
 // loading phase), so the terrain and the near ring are built while React, the Shell and the rest of the page still
 // download (phased-entry.ts). LiveWorld then adopts that started layer instead of making its own. Everywhere else
@@ -40,7 +40,7 @@ export function takeEarlyLayer(): EarlyLayer | null {
 /** The started early layer without claiming it (early-render.ts draws it before LiveWorld exists). */
 export function peekEarlyLayer(): EarlyLayer | null { return claimed ? null : early; }
 
-// P7d (team/lanes/t4-p7.md "P7d design"): the early renderer's hand-over. early-render.ts (a chunk of its own, asked for
+// P7d: the early renderer's hand-over. early-render.ts (a chunk of its own, asked for
 // when the snapshot is in) makes the renderer, scene, camera, daylight and atmosphere for the early layer and draws the
 // arrival into a poster; LiveWorld adopts them (no second GL context, the programs already linked) and removes the
 // poster once it has drawn the world itself. Kept here (phase one, no imports) so LiveWorld never loads the renderer's code.

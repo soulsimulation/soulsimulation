@@ -43,8 +43,7 @@ const FRAME_HALF = 1.5 * IN;
 /**
  * Length of a straight 2x12 stringer under the Kit treads: its top edge through the back-bottom edges of
  * the tread boards (two 2x10 per tread, centred on the Kit tread), its lower corner on the ground, its top
- * end against the end frame's outer face (Kit tread 8's back edge lies on the frame line). Derivation in
- * YEAR_BUILD.md "Stair".
+ * end against the end frame's outer face (Kit tread 8's back edge lies on the frame line).
  */
 export function kitStringerGeometry(t: { treads: number; run: number; rise: number } = KIT_STAIR_2022) {
   const going = t.run / t.treads, riser = t.rise / t.treads;

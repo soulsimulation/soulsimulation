@@ -134,7 +134,7 @@ export class ComponentViews {
    * Solar panel (catalog-solar.ts: local x = length, y = frame depth, z = width): dark glass laminate
    * inside an aluminium frame, faint cell rows. Tilt is the engine pose (pitch / roll), like any part.
    * An installed tilted module also gets two plumb rear risers under its high edge, down to the level of
-   * its low edge (the rails' top; SOLAR_PAINT.md install_panel); a carried or flat one gets none.
+   * its low edge (the rails' top); a carried or flat one gets none.
    */
   private panel(e: Entity, l: number, t: number, w: number) {
     const g = solarPanelMesh(e.def, l, t, w, this.kit);

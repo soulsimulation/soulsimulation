@@ -1,4 +1,4 @@
-// The take's refusal / blocked-wait log (STUDIO_REPLAY.md "Refusal / blocked log"). No three.js: the chapter-set
+// The take's refusal / blocked-wait log. No three.js: the chapter-set
 // worker (app/studio/chapter-set.worker.ts) builds the log of every chapter off the main thread with it.
 import type { Take, TakeEvent } from './take/types.ts';
 

@@ -1,4 +1,4 @@
-// Poses on the rack structure (owner feedback §5/§7, HANDUP.md, YEAR_BUILD.md): where the hands and
+// Poses on the rack structure: where the hands and
 // feet of someone climbing a frame, standing on its bracing, or walking a beam go. Pure TS (no
 // three.js), a function of the engine's body point and the frame's pose — renderers only read.
 //

@@ -8,14 +8,14 @@ import type { Entity, WorldState } from '../../things/catalog/types.ts';
 /**
  * /2 (2026-09-28, W10): changes also carry hands (integer mm), baseActivity, on, speed (integer cm/s), contents.
  * /3 (2026-09-28, W20): `hands` and `speed` changes are thinned keyframes (INTERP_FIELDS), linearly interpolated
- * between consecutive keyframes of the same entity (TAKES_AND_PLANS.md "Thinned fields"); every other field is
+ * between consecutive keyframes of the same entity; every other field is
  * still a step (last value ≤ t). A /2 reader sees the same shapes, but holds each keyframe instead of interpolating.
  * /4 (2026-09-28, W22): `entities0` (every tracked entity as first recorded: def, kind, pose, phase / support, contents …
  * minus provenance / label / tags) and `removed` ([{ id, t }]), so an entity removed before the end (an emptied pile) is
  * drawable; pose tracks simplified at TRACK_TOL (4 mm / 8 mrad instead of 1 / 1; holds exact at both ends); `events` compacted (`compactEvents`):
  * a same-tick requested → validated → reserved → … lifecycle run is one event with `from: 'requested'` (lossless,
  * `expandEvents`), and a repeated blocked wait (same action, code, message) is one event at its first tick with `n` and
- * `until` (its last tick; the resumes in between are dropped). TAKES_AND_PLANS.md "Compact tracks, events and entities0".
+ * `until` (its last tick; the resumes in between are dropped).
  */
 export const TAKE_SCHEMA = 'mars-take/4';
 
@@ -104,7 +104,7 @@ export const SPEED_Q = 100; // a `speed` change is integer cm/s (mm/s changed al
 /**
  * mars-take/4 pose-track tolerance (quanta): position 4 mm per axis, angles 8 mrad, so the replay error (tol + ½ quantum)
  * is ≤ 4.5 mm / 8.5 mrad — inside 5 mm / 0.5°. (5 mm also fits the bound in spirit but flips a marginal start-heading
- * search of a directed orbit in camera-direct.test.ts; 1–4 mm keep it. TAKES_AND_PLANS.md.)
+ * search of a directed orbit in camera-direct.test.ts; 1–4 mm keep it.)
  */
 export const TRACK_TOL = { pos: 4, ang: 8 } as const;
 

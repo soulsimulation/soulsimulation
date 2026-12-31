@@ -1,6 +1,6 @@
 import { drawingItemObject } from './drawing.ts';
-// Small hand-held items and the folding table (owner feedback §12, things/catalog/catalog-items.ts,
-// ITEMS.md) as simple meshes inside their catalog boxes, local origin at the base centre (as every
+// Small hand-held items and the folding table (owner feedback §12, things/catalog/catalog-items.ts)
+// as simple meshes inside their catalog boxes, local origin at the base centre (as every
 // component). Containers get a food disc whose height follows `contents.fraction` (0 = hidden).
 // Placement is components.ts's job: resting items at their engine pose; items `in-hand` on the
 // holder's rendered palm with the catalog grip offset (attachHeld).

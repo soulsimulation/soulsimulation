@@ -1,4 +1,4 @@
-// Tables and small hand-held items (owner feedback §12, ITEMS.md). Registered into CATALOG by one
+// Tables and small hand-held items (owner feedback §12). Registered into CATALOG by one
 // line in catalog.ts (`...ITEM_ASSETS`). Kept in its own file so the construction catalog and this
 // one can change independently.
 //

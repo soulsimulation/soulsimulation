@@ -1,4 +1,4 @@
-// Paint progress on a paintable face (things/work/paint.ts, SOLAR_PAINT.md "Renderer contract"): the
+// Paint progress on a paintable face (things/work/paint.ts): the
 // entity's `paint = { face, color | texture, coverage, bands: [{ from, to, coverage }] }` drawn as one
 // colour or image quad per band on that face, 3 mm off it, as wide as the band's coverage (from the face's left
 // edge as seen by a painter facing it: coverage is an area fraction, not a mask, and the brush works
