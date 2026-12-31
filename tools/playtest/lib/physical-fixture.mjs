@@ -47,7 +47,7 @@ export function compilerSnapshot(snapshot) {
   return structuredClone({constants:snapshot.constants,state:snapshot.state,seed:snapshot.seed,seq,editSeq:0,defs:snapshot.defs,defRefs:snapshot.defRefs,entities:snapshot.entities,ground:snapshot.ground});
 }
 /**
- * physicalSnapshotSha256 for comparing a seeded fixture with the world it booted (arena/provision.mjs): Soul-body defs
+ * physicalSnapshotSha256 for comparing a seeded fixture with the world it booted: Soul-body defs
  * (humanoid, soul-body) that no entity uses are left out on both sides, because boot drops such a def (#883). Every
  * other def, entity, ground and state difference still counts. Frozen pins keep physicalSnapshotSha256.
  */

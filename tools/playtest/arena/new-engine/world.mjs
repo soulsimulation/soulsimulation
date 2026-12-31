@@ -1,7 +1,7 @@
 // A playtest world on the new engine (0.135 P1): a committed template (`worlds/templates/*.json`) exported to facts by
 // `v2/tools/import-eden/export/export.ts --template`, seeded and served by `v2/tools/dev/run.sh --facts` (worldd,
 // gatewayd, directoryd with the dev sign-in, the origin and the front door, all on loopback). Nothing starts
-// apps/server; arena/provision.mjs and tools/playtest/dev-world.mjs start their worlds here (#7780).
+// apps/server; arena/new-engine/director.mjs and tools/playtest/dev-world.mjs start their worlds here (#7780).
 //
 //   startWorld({ template, dir, port, history }) → { kind: 'v2', base, page, world, directory, gateway, dir, pid, facts }
 //   stopWorld(world) stops run.sh, which stops everything it started. A signal that ends the process through a served

@@ -29,9 +29,7 @@ Everything is created beside the clone, in its parent directory.
 2. `pnpm install --frozen-lockfile` in the clone and in `../server`. Build `../server/apps/web` unless
    `dist/.built-sha` already names that commit.
 3. `node tools/playtest/arena/assets-overlay.mjs ../mars-web --server-root ../server` builds the Mars web asset
-   overlay from the public site, resumably, with an `overlay-manifest.json` of url, bytes and sha256. It also sets
-   `PLAYTEST_MARS_WEB`. A dev world without an overlay would proxy those assets from an origin a sandboxed network may
-   not reach.
+   overlay from the public site, resumably, with an `overlay-manifest.json` of url, bytes and sha256.
 4. `playtest.mjs preflight --server-root ../server --force-machine` writes `cloud-preflight.json`. The play is skipped
    if preflight is not ok.
 5. The play itself is one of:

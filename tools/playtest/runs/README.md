@@ -79,14 +79,10 @@ follows results instead of a fixed clock (#888: the hamlet trio's "Say hello" fo
 ends when the last request closes). The scripted director has no pause or resume: an
 entry with `command` is refused at validation; end a run by cancelling it.
 
-`scripted-owner` (`arena/adapters/scripted-owner.mjs`) is a model-free seat adapter: it plays a Soul only through the
-world's served `eden.mjs` in the seat folder. Onboarding fetches the CLI from the world and runs `register`, `create` and
-`status`; owner cards reach it through the harness wake loop's `listen`; it answers each with `ack`, the matching rule's
-`eden.mjs` steps and `result done|failed` from those steps' real outcome. A `--wait` step counts as done only when its
-receipt completed or the world shows that receipt's activity under way; output without a readable receipt (CLI 2.8.0
-and earlier drop it from the brief form past 600 characters) is a failure, never a claimed success. When an owner card
-ends the wait while the receipt is still open, the step keeps checking that receipt (`receipt <id>` every 2 s; a `wait`
-returns at once while the card is unacknowledged) for the rest of its window (at most 60 s, as the CLI applies `--wait`) and is judged on that; the card is handled next turn. Rules are matched in order by a
+`scripted-owner` is a model-free seat (`arena/new-engine/director.mjs`; its script's rules: `arena/adapters/scripted-owner.mjs`):
+it plays a Soul only through the client the world serves. It is paired as an owner's agent is; an owner's message reaches
+it through that client, and it answers each with `ack`, the matching rule's steps, and done or failed from those
+steps' real outcome. Rules are matched in order by a
 case-insensitive regular expression on the card text; `close: "open"` leaves a request open while its activity
 continues, and `supersede` closes requests still open as failed when a later rule fires (an owner redirection).
 A refused or failed step stops its rule and fails the request, unless the step ends with `{"onRefused": "continue"}`
@@ -97,12 +93,8 @@ output, a refusal's included, reading own properties only, so a script can act o
 cannot bind is refused with no list of others (#1948), so a script recovers as an agent does, by `find` on its words
 (`hamlet-recover`): `[["act", "walk:cottage-knoll", {"onRefused": "continue"}], ["find", "Cottage Knoll"],
 ["act", "{{prev.found[0].act}}", "--wait", "60"]]`.
-The transcript shows the resolved command. A placeholder that does not resolve fails its step without running it, and
-that skipped step leaves no JSON for the step after it. It has
-no provider and no cost, and its transcript renders like a model seat's. Each CLI output is kept whole in the
-transcript up to 1 MiB; past that the tool result ends with a `[scripted-owner: output truncated: …]` line and carries
-`truncated: true`, which the scorer's `seatActs` passes on. Live casts stay on `playtest.mjs direct` and
-the souls-director skill.
+A placeholder that does not resolve fails its step without running it, and that skipped step leaves no JSON for the step
+after it. It has no provider and no cost. Live casts stay on `playtest.mjs direct` and the souls-director skill.
 
 A step `["resolve", "<words>"]` keeps its first candidate's id as `{resolved}` for the steps after it in that rule, so a
 script can reach offers whose ids differ every run (`give:<soul>`, `accept:<invitation>`) the way an agent does. A resolve

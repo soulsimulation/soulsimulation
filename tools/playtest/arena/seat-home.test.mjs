@@ -5,7 +5,6 @@ import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { projectAncestor, assertSeatHome } from './seat-home.mjs';
-import { Seat } from './seat.mjs';
 import { defaultRunsDir } from '../runs/lifecycle.mjs';
 import { REPO_ROOT } from '../../lib/paths.mjs';
 
@@ -23,12 +22,6 @@ test('a folder inside a checkout (or under a CLAUDE.md or AGENTS.md) names that 
   assert.equal(projectAncestor(athome, { home: join(root, 'home') }), null);
   assert.throws(() => assertSeatHome(seat, { home: root }), /seat\.home-in-project: .* \(it has \.git\)/);
   assert.doesNotThrow(() => assertSeatHome(plain, { home: join(root, 'nobody') }));
-});
-
-test('a live seat is refused inside this checkout; a scripted seat is not', () => {
-  const inRepo = join(REPO_ROOT, '.local', 'seat-home-test', 'bo');
-  assert.throws(() => new Seat({ dir: inRepo, seat: { id: 'bo', adapter: 'claude-headless' }, worldBase: 'http://127.0.0.1:1/w/x' }), /seat\.home-in-project/);
-  assert.doesNotThrow(() => new Seat({ dir: inRepo, seat: { id: 'bo', adapter: 'scripted-owner' }, worldBase: 'http://127.0.0.1:1/w/x' }));
 });
 
 test('runs default outside every checkout; SOULS_RUNS_DIR and SIM_SCRATCH still decide when set', () => {
