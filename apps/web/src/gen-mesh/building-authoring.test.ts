@@ -1,16 +1,10 @@
-// XP3: real meshes, library default regression, and the CLI's --on solver against fixture buildings.
+// XP3: real meshes, library default regression, and facade kits in the slots of fixture buildings.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import * as THREE from 'three';
 import { GENERATORS, type Value } from '@souls/generators';
 import { CORE_KIT, WorldModel, applyBatch, type Entity } from '@souls/world-compiler';
-// The old server's runQuery layout rows for the facade-kit test below, recorded once per anchor step (#6404).
-import recordedLayouts from '../fixtures/building-facade-layouts.json' with { type: 'json' };
-// @ts-expect-error CLI modules are plain JS; exercise the actual relation path, without HTTP.
-import { view } from '../../../../tools/god-skill/lib/mirror.mjs';
-// @ts-expect-error CLI modules are plain JS.
-import { solve } from '../../../../tools/god-skill/lib/solver.mjs';
 import { buildingLayout } from '../../../../packages/generators/src/building.ts';
 import fixtures from '../../../../packages/generators/src/fixtures/building-dress.json' with { type: 'json' };
 import defaults from './building-defaults.fixture.json' with { type: 'json' };
@@ -134,10 +128,9 @@ test('authored trim recolours the exterior sill and lintel vertices', () => {
   }
 });
 
-test('church and tea-house fixtures remove the unwanted ornaments and mount facade kits via place --on relations', () => {
+test('church and tea-house fixtures remove the unwanted ornaments and hold one facade kit in each of their slots', () => {
   for (const fixture of fixtures) {
     const model = world(), params = { ...fixture.params, ...flags };
-    const recorded = recordedLayouts.fixtures.find(f => f.name === fixture.name)!, rowsOf = (ids: number[]) => structuredClone(ids.map(i => recordedLayouts.rows[i]));
     const shell = model.defineDef({ schema: 'def/1', name: 'fixture-shell', version: 1, form: 'point', layer: 'solid', make: { kind: 'gen', gen: 'building/1' }, size: { box: [12, 15, 24] } }, 'b1', 1);
     const placed = applyBatch(model, { ops: [{ op: 'place', def: shell.ref, name: fixture.name, p: [30, 0, 40], r: 0.6, params: params as never }] }, 'b1', 1);
     assert.equal(placed.result.accepted, true, JSON.stringify(placed.result));
@@ -151,27 +144,19 @@ test('church and tea-house fixtures remove the unwanted ornaments and mount faca
     const def = model.defineDef({ schema: 'def/1', name: 'facade-kit', version: 1, form: 'point', layer: 'decor', anchor: 'base', tags: ['building-part'], make: { kind: 'gen', gen: 'kit/2', args: { shapes: [{ kind: 'box', at: [0, 0.5, 0.06], size: [1, 1, 0.12], color: '#224422', collide: false }] } }, size: { box: [1, 1, 0.12] } }, 'b1', 1);
     const anchors = baked.filter(s => /^(opening-|facade-|gable-|ridge$)/.test(s.id));
     assert.ok(anchors.some(s => s.id.startsWith('opening-')) && anchors.some(s => s.id.startsWith('gable-')) && anchors.some(s => s.id === 'ridge'));
-    assert.deepEqual(recorded.steps.map(st => st.slot), anchors.map(a => a.id), `${fixture.name}: the recorded layouts are for these anchors`);
     for (const [i, slot] of anchors.entries()) {
-      const step = recorded.steps[i];
-      const layout = { layout: { entities: rowsOf(step.obbs) } };
-      assert.deepEqual(layout.layout.entities.map(r => r.id), [...model.entities.keys()], `${fixture.name}/${slot.id}: one recorded row per entity`);
-      const v = view({ rows: layout.layout.entities, snapshot: { entities: [...model.entities.values()], defs: model.allDefs() }, extent: 1000 });
-      const solved = solve(v, { def: def.ref, form: 'point', layer: 'decor', box: [1, 1, 0.12] }, { on: `${fixture.name}/${slot.id}` });
-      const candidate = solved.items[0].candidates[0];
-      assert.deepEqual(candidate.in, { parent: fixture.name, slot: slot.id });
+      const candidate = { in: { parent: fixture.name, slot: slot.id }, p: [0, 0] };
       const name = `ornament-${i}`;
       const r = applyBatch(model, { ops: [{ op: 'place', def: def.ref, name, ...candidate }] }, 'b1', i + 2);
       assert.equal(r.result.accepted, true, `${fixture.name}/${slot.id}: ${JSON.stringify(r.result)}`);
       const child = [...model.entities.values()].find(e => e.name === name)!, pose = model.worldPose(child), hp = model.worldPose(host);
       assert.ok(Math.abs(pose.y - hp.y - slot.p[1]) < 0.001);
       assert.ok(Math.abs(pose.yaw - hp.yaw - slot.yaw) < 0.001);
-      const full = { layout: { entities: rowsOf(step.full) } };
-      assert.deepEqual(full.layout.entities.map(r => r.id), [...model.entities.keys()]);
-      const vv = view({ rows: full.layout.entities, snapshot: { entities: [...model.entities.values()] }, extent: 1000 });
-      assert.throws(() => solve(vv, { def: def.ref, form: 'point', layer: 'decor', box: [1, 1, 0.12] }, { on: `${fixture.name}/${slot.id}` }), /is full/);
+      const second = applyBatch(model, { ops: [{ op: 'place', def: def.ref, name: `${name}-second`, ...candidate }] }, 'b1', i + 2);
+      assert.equal(second.result.accepted, false);
+      assert.equal(second.result.failures?.[0].code, 'slot.full', `${fixture.name}/${slot.id}: a full slot refuses another`);
     }
-    console.log(`${fixture.name}: ${anchors.length} facade kits accepted from --on solver; no raw coordinate acts`);
+    console.log(`${fixture.name}: ${anchors.length} facade kits accepted, one a slot`);
   }
 });
 

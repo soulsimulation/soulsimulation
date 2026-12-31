@@ -20,7 +20,7 @@ node packages/conformance/bin/conformance.mjs --k 32 --out /tmp/conformance.json
 
 Geometry checks are not GPU rendering evidence. Semantic and prefab defs, async GLB assets, browser-only text, expanded
 children/shared surfaces and terrain drawn by shared ground are reported as explicit `qualificationGaps`. Qualify those
-in the gallery (`tools/god-skill/scripts/gallery.mjs`, see `tools/god-skill/scripts/gallery-contract.md`).
+in the gallery (`tools/entry/gallery.mjs`).
 
 ## The gate and its pins
 

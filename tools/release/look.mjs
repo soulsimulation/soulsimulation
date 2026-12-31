@@ -36,7 +36,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
 import { isMain } from '../lib/is-main.mjs';
 import { streamBehind } from '../ops/stream-pointer.mjs';
-import { godOpenOk, godOpenTakes } from '../god-skill/e2e/god-open-time.mjs';
+import { godOpenOk, godOpenTakes } from './god-open-time.mjs';
 import { STANDING_WORLD } from './made-worlds.mjs';
 import { chromium, launchOptions } from '../world-launcher/deploy/ship/browser.mjs';
 import { setupMissing, mintTicket, askProvider, useTicket, accountPost } from './test-person.mjs';

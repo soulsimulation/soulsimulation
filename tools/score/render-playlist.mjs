@@ -30,7 +30,7 @@ import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writ
 import { dirname, extname, join, resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { findPlaywright } from '../god-skill/lib/look.mjs';
+import { findPlaywright } from '../lib/browser/playwright.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 export const PLAYLIST_DIR = resolve(root, 'apps/web/src/score/playlist');

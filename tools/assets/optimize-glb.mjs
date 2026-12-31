@@ -4,7 +4,7 @@
 // (@gltf-transform, meshoptimizer, sharp, three's Draco decoder); an agent without the repo uses `npx @gltf-transform/cli`
 // (SKILL.md "Importing your own models").
 //
-//   node tools/god-skill/scripts/optimize-glb.mjs <file.glb|dir>… --out <dir> [--kind hero|scene|character|head|prop]
+//   node tools/assets/optimize-glb.mjs <file.glb|dir>… --out <dir> [--kind hero|scene|character|head|prop]
 //        [--tris N] [--tex N] [--quality q] [--force]
 //
 // Per file: decode (Draco too) → dedup → flatten + join (static files only; a skinned or animated file keeps its node
@@ -23,7 +23,7 @@ import { tmpdir } from 'node:os';
 import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../../..');
+const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 /** The god import budget (packages/generators/src/creation-limits.ts). */
 export const BUDGET = Object.freeze({ tris: 80_000, bytes: 3_000_000, texPx: 2048 });
 /** Targets per kind of thing: what littlemartians-two used, by what the viewer shows from the usual distance. */

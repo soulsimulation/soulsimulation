@@ -159,7 +159,7 @@ if [ -e "$OUT/STEPS.txt" ] && [ -n "$FROM" ] && ! head -1 "$OUT/STEPS.txt" | gre
 if [ "$DRY" = 0 ]; then mkdir -p "$OUT" || exit 1; exec > >(tee -a "$OUT/ship.log") 2>&1; [ -e "$OUT/STEPS.txt" ] || echo "$BUILD label $LABEL mode $MODE started $(date -u +%FT%TZ)" >> "$OUT/STEPS.txt"; rsh true || die "ssh to the host failed"; fi
 # Each browser tool takes its own Chrome lease; none of these may be inherited from another run.
 unset SIM_HEAVY_SLOT EDEN_GOD_NO_LEASE PHONE WIN CPU DESK
-export PLAYWRIGHT_BROWSERS_PATH="$BROWSERS" SHIP_PLAYWRIGHT_FROM="$TOOLS/apps/web" EDEN_GOD_PLAYWRIGHT_FROM="$TOOLS/apps/web" EDEN_GOD_NO_NPX=1 SIM_CHROME_LEASE="$TOOLS/tools/god-skill/lib/chrome-lease.mjs" CHROME_LEASE_SLOTS="${CHROME_LEASE_SLOTS:-3}"
+export PLAYWRIGHT_BROWSERS_PATH="$BROWSERS" SHIP_PLAYWRIGHT_FROM="$TOOLS/apps/web" EDEN_GOD_PLAYWRIGHT_FROM="$TOOLS/apps/web" EDEN_GOD_NO_NPX=1 SIM_CHROME_LEASE="$TOOLS/tools/lib/browser/chrome-lease.mjs" CHROME_LEASE_SLOTS="${CHROME_LEASE_SLOTS:-3}"
 
 # ---- 2 snapshot -----------------------------------------------------------------------------------------------------
 if step snapshot "read-only host metadata (every database by name, body-collections.sqlite too), ROLLBACK.txt"; then

@@ -69,7 +69,7 @@ node tools/playtest/arena/new-engine/old-page.mjs --template worlds/templates/ed
 the dev sign-in and the production front door, and binds the page to the new engine with
 `tools/world-launcher/v2-switch.mjs`, as on soul.game. `--template` names any `worlds/templates/*.json` (Eden's map
 is applied for `eden-2026.json`); `--create` starts with no world and lets the home page's New world make one. A
-screenshot of one view: the page's `?shot=1&eye=x,y,z&at=x,y,z` mode (`tools/god-skill/lib/look.mjs`).
+screenshot of one view: the page's `?shot=1&eye=x,y,z&at=x,y,z` mode.
 `pnpm build:viewer` (`tools/assets/mars-web.mjs`) generates the static site in `mars/viewer/dist/client`. The
 launcher serves its character kit and animation clips to the page. The builder reuses a complete output when its
 input stamp matches, including the lockfile.

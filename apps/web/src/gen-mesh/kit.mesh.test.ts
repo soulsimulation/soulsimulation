@@ -8,7 +8,7 @@ import { buildKit, parseKitArgs } from './kit.mesh.ts';
 import { MaterialLib } from './materials.ts';
 import { animate, bindMotionModel, setClockNight, quantizeGlow } from './motion.ts';
 import { WorldModel, applyBatch, defSchema, type Entity, type StoredDef } from '@souls/world-compiler';
-import examples from '../../../../tools/god-skill/scripts/gallery-language-examples.json' with { type: 'json' };
+import examples from './gallery-language-examples.json' with { type: 'json' };
 
 const square = [[-2, -2], [2, -2], [2, 2], [-2, 2]];
 const hole = [[-1, -1], [1, -1], [1, 1], [-1, 1]];

@@ -60,7 +60,7 @@ machine_gate() {
 # client.
 check_server_root() {
   local r="$1" miss=0 f
-  for f in tools/god-skill/dev-world.mjs apps/web/dist/index.html; do
+  for f in tools/playtest/dev-world.mjs apps/web/dist/index.html; do
     [ -e "$r/$f" ] || { echo "server root $r is missing $f"; miss=1; }
   done
   return "$miss"

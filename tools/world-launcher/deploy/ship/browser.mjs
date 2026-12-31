@@ -12,7 +12,7 @@ const TEAM_LEASE = process.env.SIM_CHROME_LEASE || '';
 /** Take a Chrome slot; returns release(). The team's shared lease when it exists, else this checkout's (same slots). */
 export async function lease(label) {
   if (TEAM_LEASE && existsSync(TEAM_LEASE)) return (await import(TEAM_LEASE)).chromeLease(label);
-  return (await import('../../../god-skill/lib/chrome-lease.mjs')).chromeLease(label, { waitMs: 45 * 60_000 });
+  return (await import('../../../lib/browser/chrome-lease.mjs')).chromeLease(label, { waitMs: 45 * 60_000 });
 }
 
 /** Playwright's chromium: this checkout's apps/web, else the canonical checkout's, else SHIP_PLAYWRIGHT_FROM. */

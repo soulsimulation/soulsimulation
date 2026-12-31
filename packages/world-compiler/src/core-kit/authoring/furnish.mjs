@@ -1,5 +1,5 @@
 // furnish: expand a building's rooms into a batch of furniture placements from data recipes
-// (tools/god-skill/recipes/furnish/<style>.json). Pure: reads the world model, returns ops + notes;
+// (packages/world-compiler/recipes/furnish/<style>.json). Pure: reads the world model, returns ops + notes;
 // L7 wires it into the CLI (`god furnish <house> [--style]`, dry-run first). Owner: L2 (buildings).
 //
 // Recipe format (furnish/1):
@@ -17,10 +17,10 @@
 import { readFileSync, existsSync, readdirSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { obbOverlap } from '../../../packages/world-compiler/src/index.ts';
+import { obbOverlap } from '../../index.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
-const RECIPES = resolve(here, '../recipes/furnish');
+const RECIPES = resolve(here, '../../../recipes/furnish');
 const FRONT_YAW = { s: 0, e: Math.PI / 2, n: Math.PI, w: -Math.PI / 2 };
 const FACE_YAW = { s: 0, e: Math.PI / 2, n: Math.PI, w: -Math.PI / 2 };
 const r3 = (v) => Math.round(v * 1000) / 1000;
@@ -40,8 +40,8 @@ const itemBoxes = (baked, p, y, yaw) => {
 // pose cuts them apart (a stool in the gap between a counter and a shelf that leaves the storeroom door in a nook) tries its
 // next pose or is dropped. The rule (how much room a body needs past a wall or a piece, as the walk raster sees it) is the
 // shared one in packages/generators/src/clearance.ts (lane BS1): 0.43 m from a wall piece, 0.50 m from a piece of furniture.
-export { roomKeys, approachOf, approachKeys, wayLabels, connectedPairs } from '../../../packages/generators/src/clearance.ts';
-import { roomKeys, approachKeys, wayGrid, pairsOf, seatSlides, seatSlidesLeft, SEAT_FAR, RASTER_SLOP } from '../../../packages/generators/src/clearance.ts';
+export { roomKeys, approachOf, approachKeys, wayLabels, connectedPairs } from '../../../../generators/src/clearance.ts';
+import { roomKeys, approachKeys, wayGrid, pairsOf, seatSlides, seatSlidesLeft, SEAT_FAR, RASTER_SLOP } from '../../../../generators/src/clearance.ts';
 
 /** The furnish styles (recipe files), sorted. */
 export const furnishStyles = () => readdirSync(RECIPES).filter((f) => f.endsWith('.json')).map((f) => f.slice(0, -5)).sort();

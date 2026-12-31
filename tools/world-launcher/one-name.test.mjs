@@ -11,8 +11,7 @@ import { pathToFileURL } from 'node:url';
 import { REPO_ROOT } from '../lib/paths.mjs';
 
 const read = (p) => readFileSync(new URL(`../../${p}`, import.meta.url), 'utf8');
-const SERVED = ['tools/god-skill/SKILL.md',
-  'apps/web/index.html', 'apps/web/changelog.html'];
+const SERVED = ['apps/web/index.html', 'apps/web/changelog.html'];
 const RETIRED = [/\bSim\b/, /\bEden worlds?\b/i, /\ban Eden world\b/i, /MMO World Simulator/, /\bEden Soul\b/, /\bin Eden\b(?! \d)/];
 /** Still allowed, by name, until #949: "open Sim window" (shared with the pinned CLIs' printed approval lines) and the
  *  headings of the legacy edge skill and the built-in edge stub (pinned by tests on T3 paths). Nothing else may. */

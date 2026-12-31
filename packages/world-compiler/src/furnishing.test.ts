@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { CORE_KIT, WorldModel, applyBatch, obbOverlap, type Refused } from './index.ts';
-import { furnishBatch, roomKeys, connectedPairs, wayLabels, approachOf } from '../../../tools/god-skill/lib/furnish.mjs';
+import { furnishBatch, roomKeys, connectedPairs, wayLabels, approachOf } from './core-kit/authoring/furnish.mjs';
 import { seatSlides } from '../../generators/src/clearance.ts';
 
 function fresh() {
@@ -101,7 +101,7 @@ test('a seat whose own front is shut in is dropped (the shop stool behind the co
   // is within 0.5 m of its front, one key per seat; the stool is dropped. FUZZ2 2026-10-22 tried reaching a placed seat at any
   // of its use-check standing spots (the stool got on from its back): the walk audit still sends a Soul to the first clear
   // spot (engine seatApproach, its front), so the fuzz walk world went 925 -> 990 bad; in the world a seat keeps the front key.
-  const recipe = JSON.parse(readFileSync(new URL('../../../tools/god-skill/recipes/furnish/shop.json', import.meta.url), 'utf8'));
+  const recipe = JSON.parse(readFileSync(new URL('../recipes/furnish/shop.json', import.meta.url), 'utf8'));
   recipe.rooms.shop.find((x: any) => x.name === 'display').try = [[0.78, 0.7, 's'], [0.3, 0.7, 's']];
   const f = furnishedShop(recipe);
   assert.ok(!f.placed.some((p: any) => p.name === 'shop-stool') && f.dropped.some((p: any) => p.name === 'shop-stool'), JSON.stringify(f.dropped));
