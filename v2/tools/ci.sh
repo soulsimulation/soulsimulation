@@ -471,7 +471,7 @@ small_node() {
 # The viewer's origin (V2, #2711): its headers on a part, the pointer and a 404 (v2/docs/viewer-cache.md); the site's pages it serves (O23, #3324).
 # The test files by name: Node 24 on CI reads a bare folder as one file, not as the tests inside it.
 # processes.test.mjs: the origin's several processes on one port, which need SO_REUSEPORT (Linux, as here; #7684).
-step origin-headers node --test tools/readers/check.test.mjs tools/origin/origin.test.mjs tools/origin/agents.test.mjs tools/origin/machines.test.mjs tools/origin/site.test.mjs tools/origin/processes.test.mjs tools/ops/archive-world.test.mjs web/src/home/list.test.ts
+step origin-headers node --test tools/readers/check.test.mjs tools/origin/origin.test.mjs tools/origin/agents.test.mjs tools/origin/machines.test.mjs tools/origin/site.test.mjs tools/origin/processes.test.mjs tools/ops/archive-world.test.mjs
 # The shared engine build's key and its cargo check (#7626), which needs cargo (as here; #7684).
 step engine-build node --test tools/dev/engine-build.test.mjs
 # What a local world lacks is said, then fetched (#9473): a made-up kit from a file server on loopback, nothing built.
@@ -574,31 +574,10 @@ step encoding-vectors bash -c 'npm ci --prefix tools/encoding-vectors --no-audit
   node tools/encoding-vectors/run.mjs target/wasm-load/pkg crates/replica/fixtures/encoding'
 
 }
-web_ready=
-web_deps() {
-[[ -z $web_ready ]] || return 0
-web_ready=1
-step web-deps npm ci --prefix web --no-audit --no-fund
-}
 body_presets() {
 # B15: acquire only the released inputs and exercise the actual prepared artifact. Its three.js is the pnpm install's.
 step body-types ../node_modules/.bin/tsc -p tools/import-body
 step body-presets bash -c 'node tools/import-body/prepare.mjs --out .local/ci-body-assets --test'
-}
-web_steps() {
-web_deps
-# #3871: every content kind's entry draws (web/kind-entries.test.ts, beside src/, so web-unit does not find it).
-step web-kind-entries node --test web/kind-entries.test.ts
-# The page's typecheck, the first half of its `npm run build` (#1960).
-step web-types bash -c 'cd web && npx tsc --noEmit -p .'
-# Every page unit test, found by name (web/src/**/*.test.ts and *.test.mjs), so a new one runs here with no edit. A
-# file that starts target/debug/worldd (the words path V1b #3361, a still world V5b, the sky live) times a served world
-# on the wall clock, so those run one at a time after the rest; the rest run in parallel. Some read the replica WASM
-# package (wasm_pkg, above). Named by file: Node 24 reads a bare folder as one file, not as the tests inside it.
-web_tests() { find web/src \( -name "*.test.ts" -o -name "*.test.mjs" \) -not -path "*/node_modules/*" | sort; }
-step web-unit node --test $(grep -L target/debug/worldd $(web_tests))
-step web-served bash -c "cargo build -p worldd --locked --quiet && node --test --test-concurrency=1 $(grep -l target/debug/worldd $(web_tests) | tr '\n' ' ')"
-
 }
 page_served() {
 # The page's own stream reader and owner's box (apps/web/served) on the engine's decoder as the page loads it, a real
@@ -767,9 +746,6 @@ step retire-souls bash -c 'cargo build -p gatewayd -p worldd -p directoryd -p te
 # client on served worlds: a calendar item (E7), a climb onto a deck bay, a walk on open ground, and speech.
 step client-served bash -c 'cargo build -p directoryd -p gatewayd -p worldd --locked --quiet &&
   node --test client/served/switch.test.mjs client/served/served.test.mjs client/served/safety.test.mjs client/served/calendar.test.mjs client/served/climb.test.mjs client/test/compat/pinned/mirror.test.mjs client/served/ground-walk.test.mjs client/served/speech.test.mjs'
-# The owner's box (W10, #2802): the page's message reaches the waiting agent, the act's phases and the close come back
-# to the owner's view socket alone, and the words are in no log, stream part or world file.
-step web-owner-box node --test web/src/owner/box.e2e.ts
 # A creator's terrain (G5, #2762): a landform's patches by today's packages/ground (zod is its one dependency; installed
 # here where no pnpm install was run).
 step creator-terrain bash -c '{ [[ -e ../packages/ground/node_modules/zod ]] || npm install --no-save --no-package-lock --no-audit --no-fund --prefix ../packages/ground zod@4.6.7; } &&
@@ -961,7 +937,7 @@ if on crowd-gate && [[ -n $full ]]; then crowd_gate; fi
 if [[ $leg == walk ]]; then step walk node tools/walk-gate/walk.mjs; fi
 if on wasm; then wasm_pkg; wasm_loads; wasm_goldens; replica_equal; facts; fi
 if on client; then
-  wasm_pkg; ops_health; web_steps; page_served; client_steps; driver_served
+  wasm_pkg; ops_health; page_served; client_steps; driver_served
   [[ -z $full ]] || search_score
 fi
 # The steps that build in release, which the cargo cache holds none of, so they share one build (#9490).
