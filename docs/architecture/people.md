@@ -2,7 +2,7 @@
 
 Where a body is, what it does and what its hands touch comes from the world. This page says how the page turns that
 into a pose, and lists what the page adds of its own ([stand-ins](#stand-ins)). The rules that bind this code are
-in [`mars/AGENTS.md`](../../apps/web/AGENTS.md). How the world's stream reaches the page is in
+in [`apps/web/AGENTS.md`](../../apps/web/AGENTS.md). How the world's stream reaches the page is in
 [The camera and the page](camera-and-page.md).
 
 ## Where it is
@@ -23,8 +23,8 @@ clothes) are made in `apps/web/src/humanoid/compose.ts` from the kit in
 
 ## The body
 
-- `BODY_MODEL` in `rig.ts` is an adult of 1.75 m: shoulders at 1.34 m, 0.62 m from shoulder to palm. `viewer/engine/body/model.ts`
-  holds the same measures for the modules still used there; `viewer/engine/test/body-model.test.ts` pins them.
+- `BODY_MODEL` in `rig.ts` is an adult of 1.75 m: shoulders at 1.34 m, 0.62 m from shoulder to palm. `people/body/model.ts`
+  holds the same measures for the modules still used there; `people/body/model.test.ts` pins them.
 - A character is scaled once, when it is loaded, so that its shoulders stand at that height, and its arms are fitted to that
   length. A composed look may have a height of its own; its measures scale with it.
 - The shoulder rises up to 5 cm for a hand well above it. The palm is a fixed point in the wrist's frame, so closing the
@@ -48,7 +48,7 @@ Each frame starts again from the clip's own pose, so nothing adds up.
 5. **Things in hand** are drawn as themselves, at the place and turn the world gives them in that hand.
 
 **Reach.** An arm that reaches bends at least a little: the reach is held at 0.97 arm lengths, for a carrier at 0.88. What
-happens beyond it is a rule in [`mars/AGENTS.md`](../../apps/web/AGENTS.md).
+happens beyond it is a rule in [`apps/web/AGENTS.md`](../../apps/web/AGENTS.md).
 
 **Postures** (`posture.ts`). From where the hands must go the solver picks how far the knees bend, the torso leans, the
 heels rise and whether one knee goes down: first the hands in reach, then the least effort. An activity has a style:
