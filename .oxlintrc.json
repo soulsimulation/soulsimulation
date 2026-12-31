@@ -1,0 +1,25 @@
+{
+  "plugins": ["eslint", "typescript", "oxc", "import"],
+  "categories": { "correctness": "off" },
+  "env": { "builtin": true, "browser": true, "node": true },
+  "ignorePatterns": ["**/dist/**", "**/dist-assets/**", "**/node_modules/**", "**/.local/**", "v2/target/**"],
+  "rules": {
+    "eslint/no-unused-vars": ["warn", { "args": "none", "caughtErrors": "none", "varsIgnorePattern": "^_", "ignoreRestSiblings": true }],
+    "eslint/no-unassigned-vars": "warn",
+    "eslint/no-unsafe-finally": "warn",
+    "eslint/no-unsafe-optional-chaining": "warn",
+    "eslint/no-cond-assign": "warn",
+    "eslint/no-var": "warn",
+    "eslint/no-self-assign": "warn",
+    "eslint/no-dupe-keys": "warn",
+    "eslint/no-dupe-else-if": "warn",
+    "eslint/use-isnan": "warn",
+    "eslint/valid-typeof": "warn",
+    "oxc/erasing-op": "warn",
+    "oxc/missing-throw": "warn",
+    "oxc/bad-comparison-sequence": "warn",
+    "oxc/const-comparisons": "warn",
+    "typescript/no-require-imports": "warn",
+    "import/namespace": "warn"
+  }
+}
