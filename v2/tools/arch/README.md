@@ -25,8 +25,8 @@ The self-test calls `guards.mjs`'s own `scrubLine`, so the last row is tested wi
 ## What the checks do not prove
 
 - **No static check proves that a system never writes across nodes.** T1's types give a system no method for it, and
-  T1's runner refuses a `Write` to another node at run time. That holds only for code a test runs. K2's `apply`
-  does not yet assert that the writer owns the target (K14's design asks for it; it is outside this task's Touches).
+  T1's runner refuses a `Write` to another node at run time. That holds only for code a test runs. A
+  served world's changes go through K2's `apply`, which refuses one to a node not the entry's own (`not-own-node`).
 - **The same-tick read is caught by sampling.** The runner runs each tick in two orders, and a read that both orders
   happen to see alike passes. The wall against shared state is T9's crate boundary (a creator's module cannot share
   memory with another).

@@ -22,5 +22,5 @@ public and the principal's own) and the directory's log, finding none of the acc
 control the same scan finds the principal's id in every acted entry. Its files are left under
 `v2/target/tmp/scan-ids-hour/` for a rerun of the tool by hand.
 
-Run it again once the pairing (W2) and the new world (G9) are merged, over their logs and views, with the account ids,
-subjects and emails of the people they signed in.
+The test covers W1's sign-in alone. Over the logs and views of pairing (W2) and of a created world (G9) it is run by
+hand, with the account ids, subjects and emails of the people they signed in.
