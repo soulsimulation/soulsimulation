@@ -48,7 +48,10 @@ Tests: `apps/web/src/visitor-counts.test.ts`.
 
 # Daily usage table
 
-Visitor counts say who looked. The usage table says which accounts and Souls acted, across every world, by UTC day.
+This table covers the old engine's worlds only (`worlds/<slug>/sim.db`). None of them runs any more, so it gains no new
+activity; the new engine's acts are counted from its gateways' receipts ([daily usage counts](usage-counts.md)).
+
+Visitor counts say who looked. The usage table says which accounts and Souls acted, in those worlds, by UTC day.
 It is operator data: it lives in `<data>/usage.sqlite` on the launcher's host and nothing in it is published.
 
 `tools/world-launcher/usage.mjs` runs in a child process of the launcher, 30 seconds after the launcher starts and

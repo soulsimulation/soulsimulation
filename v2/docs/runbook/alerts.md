@@ -275,7 +275,7 @@ anything else keeps what it was. So:
   message loses any world id (`a world` for one no longer on the machine), IP address, URL and absolute path
   (`publicText`, `scrubAddresses` in `watch.mjs`). Of a world's saved copies it says only that they need a look
   ([what to do](#what-is-trouble) has the command for the rest). The canary's messages go through the same sink.
-- `--sink discord-webhook`: the delivery (Gene, 29 Nov: alerts go to Discord), a post to one Discord channel's
+- `--sink discord-webhook`: the delivery (the owner, 29 Nov: alerts go to Discord), a post to one Discord channel's
   webhook. The URL is read at each send from the file `DISCORD_WEBHOOK_FILE` names (one line, mode 600, as the
   operator's `notify` keeps its channels), else from `DISCORD_WEBHOOK_URL`; never from the repository, never printed.
 - `--sink dry`: prints each message it would send, and counts it delivered.
@@ -296,9 +296,9 @@ sequence with stand-in worlds.
 
 ## Seeing the watcher itself
 
-A watcher that dies is silent. Each look writes `$WORLDS_ROOT/watcher.json` (`at_unix_ms`), and the site owner's
-health page (O21, `/ops/health`) shows it in each world's Watcher row: a time more than a couple of minutes old means
-the watcher has stopped looking. The watcher's own last run is in its state file (`last.at`, what it saw, what it
+A watcher that dies is silent. Each look writes `$WORLDS_ROOT/watcher.json` (`at_unix_ms`): a time older than the
+watcher's schedule means it has stopped looking. (The owners' health page would show it in each world's Watcher
+row, but soul.game does not serve that page: [operations](../../../docs/operations.md#what-watches-the-site).) The watcher's own last run is in its state file (`last.at`, what it saw, what it
 sent; nothing there of saved copies).
 
 ## The beat

@@ -21,7 +21,7 @@ is repaired; the page always retains a text fallback. There is no runtime availa
 
 URLs must be canonical HTTPS, without credentials, nondefault port, query or fragment. Media is restricted to
 `https://cdn.soul.game/public-journal/…` (soul.game's CDN) or this repository's proof-release assets: `releases/download/proofs/…` (the shared release) or
-`releases/download/proofs-<pr>/…` (a PR's own release, the `tools/proof/upload.mjs` default). Source links are
+`releases/download/proofs-<pr>/…` (a PR's own release, where proof was kept before `cdn.soul.game/proofs/`). Source links are
 restricted to this repository's PRs, exact commits or release tags. Unknown fields fail the build. All prose is
 escaped, including captions. These checks do not replace human publication review: never copy private board cards,
 plans, transcripts, host paths, account information, credentials, failed or rejected proof into the input.

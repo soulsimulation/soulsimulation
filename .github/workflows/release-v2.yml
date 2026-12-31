@@ -170,7 +170,7 @@ jobs:
           set -o pipefail
           git show "$SHA:v2/client/release.json" > "$RUNNER_TEMP/release.json"
           node v2/client/pin.mjs stale --release --pin "$RUNNER_TEMP/release.json" | tee "$RUNNER_TEMP/pin.txt"
-      - name: The checks a release head must pass (v2/docs/release.md)
+      - name: The checks a release head must pass (v2/tools/ops/release/release-checks.txt)
         env:
           GH_TOKEN: ${{ github.token }}
           SHA: ${{ steps.refs.outputs.sha }}

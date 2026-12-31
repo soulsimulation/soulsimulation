@@ -26,12 +26,12 @@ before automatic release and a visible reason if lowering is blocked. No holder 
 
 Continuous actual support, fixed-geometry collision, admission, ownership, consent, body exclusion and escape
 remain required throughout executed motion. No load passes through fixed geometry or is seated or lowered onto
-a Soul. [V1 acceptance](group-builds-v1.md) permits named safe pauses only with demonstrated recovery through
+a Soul. [V1 acceptance](group-builds.md) permits named safe pauses only with demonstrated recovery through
 supported actions. Progress comes from actual parts, connections, memberships and support. Restart must preserve
 identities, bodies, valid support, geometry/map agreement, pending authority and exactly-once effects. Exact
 animation continuation is not required: admitted return to a checkpoint or a named pause with demonstrated
-recovery is acceptable. No save editing or restart loop counts as recovery. See [group builds](group-builds.md),
-[intent rule 5](../../v2/docs/intents.md) and the [preserved V2 backlog](group-builds-v2.md).
+recovery is acceptable. No save editing or restart loop counts as recovery. See [group builds](group-builds.md)
+and [intent rule 5](../../v2/docs/intents.md).
 
 ## Replay
 

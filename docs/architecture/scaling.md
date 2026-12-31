@@ -47,13 +47,13 @@ large numbers, without building that now.
 
 | What grows | Where the limit sits | Its gauge |
 |---|---|---|
-| Agents acting in one world | The world's clock thread: the cost of each act, and of moving bodies | Act wait and clock cost per act, from the agent load run in `tools/playtest/eval/` |
-| Souls joined to one world | Memory per Soul in the world's process | The settled-world bench in `tools/bench/capacity/settled/` |
-| People watching one world | Whoever holds their connections and sends the stream | The viewers bench in `tools/bench/capacity/viewers/` |
+| Agents acting in one world | The world's clock thread: the cost of each act, and of moving bodies | Act wait and clock cost per act, from the agent ladder, `v2/tools/bench/stage2a/ladder.sh` |
+| Souls joined to one world | Memory per Soul in the world's process | The world's health file (`memory` in `health.json`), read in the same ladder |
+| People watching one world | Whoever holds their connections and sends the stream | The viewers bench, `tools/bench/capacity/viewers/v2.mjs` |
 | What each viewer is sent | Activity in the world times the number of viewers; the machine's link | Bytes per viewer by message type |
 | What a browser can draw | The page, per Soul in view | Frame time in a real browser |
 | New visitors | The front door: the page, the app's code, the first picture | Origin bytes against edge bytes, one cold load: `tools/cdn/first-load.mjs` |
-| Worlds | Memory for worlds with something moving; disk for the rest | The launcher's health page and the hundred-world bench |
+| Worlds | Memory for worlds with something moving; disk for the rest | The watch's facts of every world on the machine ([how it is read](capacity.md#worlds-per-machine-0168-on-production-6526)) |
 
 Numbers are deliberately not kept here: they change with every release. The measurement issues and the tranche
-carry them, and each release's published capacity run is in [capacity](capacity.md).
+carry them, and the published capacity runs are in [capacity](capacity.md).

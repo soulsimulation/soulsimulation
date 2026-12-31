@@ -41,9 +41,9 @@ retry and each failed path is printed with its reason as it happens, also with `
 | Consumer | How |
 |---|---|
 | Developers | `pnpm assets:pull` after cloning. |
-| Tests | `pretest` checks in the root, `apps/server` and `mars/viewer` (`test:engine`, `e2e`). |
+| Tests | The root's `pretest` checks the `web` and `runtime` sets. |
 | CI (`.github/workflows/ci.yml`) | Legs with `assets` pull into `~/.cache/sim-assets`. GitHub-hosted runners restore it from the Actions cache keyed by the manifest, saved only by a pull on `main`; self-hosted runners keep it on disk. |
-| Web build | `apps/web` `prebuild` checks the `web` set (Vite only warns on a missing `new URL()` asset). |
+| Web build | `apps/web` `prebuild` checks the files under `apps/web/` (Vite only warns on a missing `new URL()` asset). |
 | Release (`tools/world-launcher/deploy/release.sh`) | Pulls `web` into the worktree before the build and `web,runtime` into the archived release tree. |
 | Modal web build (`tools/world-launcher/deploy/modal-web-build.py`) | Pulls the `web` set after `pnpm install`. |
 

@@ -1,8 +1,9 @@
 # Installing Engine v2 beside today's system
 
 Engine v2 O17 (#2810). One script, `v2/tools/ops/install.sh`, puts the new programs on one Linux machine beside
-today's system. It serves nothing public and starts nothing but the alarm daemon and the cost meter's timer (below): the preview is a path on the public name that the proxy
-sends to these programs once the owner places its site file. Routing between the systems is O19 (`v2/tools/ops/proxy/README.md`); releases are O18.
+today's system. It serves nothing public and starts four things (below): the alarm daemon, the host agent and two
+timers. What the public name sends to these programs is the front door's ([the front door](../../tools/ops/proxy/README.md));
+moving a machine to a new build is a release's ([release](../../../docs/release.md)).
 
 ## What it makes
 
@@ -20,7 +21,7 @@ sends to these programs once the owner places its site file. Routing between the
 | The mailbox key (64 hex digits), written once, never overwritten: every world's gateway (`--mailbox 127.0.0.1:7310 --mailbox-key` in its `gateway-<world>.env`, from `place-world.sh`) reads its owners' messages from the directory (`--mailbox-key` in `directory.args`) with it, so a message typed on a Soul's card reaches its client. An install made before 25 Nov 2026 had none, and every send was refused `no-mailbox`: the next release's move makes it (0600, souls) and adds the flags (below) | `/etc/souls/mailbox.key` | root:souls, 640 (made by a release: souls, 600) |
 | Secrets, `KEY=value`, written once (empty), never overwritten | `/etc/souls/secrets.env` | root, 600 |
 | What the install made (its record; see below) | `/etc/souls/install.state` | root, 644 |
-| Units | `souls.slice`, `worldd@.service` (O1) and its drop-in `worldd@.service.d/10-install.conf`, `souls-gateway@.service`, `souls-directory.service`, `souls-origin.service`, `souls-agents.service`, `souls-alarms.service` and its drop-in `souls-alarms.service.d/10-install.conf` (a unit it starts), `souls-cost.service` and `souls-cost.timer` (#6588; it starts the timer) | root, 644 |
+| Units | `souls.slice`, `worldd@.service` (O1) and its drop-in `worldd@.service.d/10-install.conf`, `souls-gateway@.service`, `souls-directory.service`, `souls-origin.service`, `souls-agents.service`, `souls-place.service`, `souls-host.service` (it starts it), `souls-alarms.service` and its drop-in `souls-alarms.service.d/10-install.conf` (a unit it starts), `souls-cost.service` and `souls-cost.timer` (#6588; it starts the timer), `souls-usage.service` and `souls-usage.timer` (#8161; it starts the timer). `souls-mcp` and `souls-watch-look` are laid by a release, not by the install (#7304) | root, 644 |
 
 The view tier runs inside each world's process (`worldd`), so it has no unit of its own. Every program runs as
 `souls` in `souls.slice`, whose `MemoryMax` is 24 GB (14 GB until 24 Nov, 18 GB until 29 Nov, when 17 worlds filled it): eleven worlds at their measured peaks (Eden 1.7 GB, the others
@@ -74,7 +75,7 @@ done
 
 A world placed before 25 Nov 2026 has no `--mailbox`, so the owner's message box on a Soul's card answered
 `Message could not be sent (no-mailbox)`. Nothing is done by hand: every release's move applies it (`release.sh mailbox
-apply`, [release.md](../release.md)): the key made once (0600, the services' user), `--mailbox-key` added to
+apply`, [release](../../../docs/release.md)): the key made once (0600, the services' user), `--mailbox-key` added to
 `directory.args` and `--mailbox <the directory's --listen> --mailbox-key` to each `gateway-<world>.env` when missing,
 before the gateways and the directory restart on the release; after them it sends one owner's message through each
 world's gateway and stops with `release.mailbox-unreachable` unless each is accepted. `release.sh mailbox plan` (the
@@ -96,21 +97,19 @@ sudo find "/var/lib/souls/worlds/worlds/$w/inbox" -mindepth 1 -delete
 sudo systemctl start "souls-gateway@$w"
 ```
 
-**Does it fit beside today's system?** Production: 8 cores, 30.6 GB of memory, about 173 GB of disk free. Today's
-worlds use 6.3 GB, and their unit may use at most 26 GB (O14, `v2/docs/machines.md`). With the new system's 3 GB
-slice that is at most 29 GB of 30.6 GB, 9.3 GB at today's use. Yes.
-
 ## How it stays apart
 
-- It starts, enables and restarts nothing but the alarm daemon, `souls-alarms.service` (O2, #2731; runbook
-  [sleep-and-wake.md](sleep-and-wake.md)): it enables and starts it, and restarts it when its unit or drop-in
+- It starts and enables four things and no other. The first is the alarm daemon, `souls-alarms.service` (O2, #2731;
+  runbook [sleep-and-wake.md](sleep-and-wake.md)): it enables and starts it, and restarts it when its unit or drop-in
   changed. With no world asleep it only waits. Its drop-in (`souls-alarms.service.d/10-install.conf`) keeps it root,
   since it starts worlds, in the group souls with a group-writable socket, so worlds and gateways (the user souls)
   reach it, and gives it `/etc/souls/secrets.env`, where the store is set (0.133 ST2). Uninstall stops and disables
-  it. Beside it, the cost meter's timer, `souls-cost.timer` (#6588; runbook [read-the-cost.md](read-the-cost.md)): it
+  it. The second is the cost meter's timer, `souls-cost.timer` (#6588; runbook [read-the-cost.md](read-the-cost.md)): it
   enables and starts it; each minute it runs one sample as the user souls, which reads files and the units' state and
-  writes only `health/cost` under the worlds root. Uninstall stops and disables it too. Otherwise the one systemd call is `daemon-reload` when a unit file
-  changed.
+  writes only `health/cost` under the worlds root. The third is the daily usage counts' timer, `souls-usage.timer`
+  ([daily usage counts](../../../docs/operations/usage-counts.md)). The fourth is the host agent, `souls-host.service`,
+  which places new worlds ([below](#creating-served-worlds-w3b)). Uninstall stops and disables these too. Otherwise the
+  one systemd call is `daemon-reload` when a unit file changed.
 - It never reads or writes today's units, users, data, proxy, DNS or firewall. `install.sh check` (run by CI in
   `v2/tools/ci.sh` and by the workflow) plans into an empty folder and compares every path it would write, and every
   unit, user and port it names, with what today's installer and units name (read from
@@ -152,7 +151,7 @@ bash <bundle>/install.sh uninstall
 **On a machine that has worlds** (a folder under `/var/lib/souls/worlds/worlds`) an apply refuses, changing nothing,
 unless it is told so by name: `--machine-has-worlds`, in the workflow `-f machine_has_worlds=true` (#9982). It would
 put its own programs, origin and scripts over those the last release laid, and new worlds are then refused
-(`placement-build-mismatch`) until the next release. Such a machine moves by a release ([release.md](../release.md)).
+(`placement-build-mismatch`) until the next release. Such a machine moves by a release ([release](../../../docs/release.md)).
 
 ## The launcher alone
 
@@ -327,12 +326,6 @@ The check prints how many of the facts' things the table maps, of its rows: the 
 the same backup (Eden: 5,171 of 5,171); near 0 means the ids differ (a template bake, or another backup), so do not
 place it. Files are only added and are named by their hash, so a re-bake needs no delete; `models.json` goes last.
 
-## Not yet in it
-
-- Sleep and wake (O2, #2731) is not built; the install has no unit for it.
-- Log shipping (O3, #2732) runs inside `worldd`; its object-store keys go in `secrets.env` once it lands.
-- Pairing (W2, #2705) runs inside `directoryd`; it needs nothing more from the install.
-
 ## Creating served worlds (W3b)
 
 The directory asks for a placement through the machine's host agent (`souls-host.service`, which the install enables
@@ -385,13 +378,14 @@ Only allowlisted facts, public entry/move data, entry coordinates and exact runt
 Creator metadata, tokens, logs and seeded state are excluded. The published filtered checkpoint remains the world;
 the child verifies its manifest, sealed template header and compiled runtime pins before creating any output.
 
-The release owner configures `/etc/souls/placement.json` before activating the path unit: confirm the installed build
+The release owner configures `/etc/souls/placement.json` before the first create: confirm the installed build
 hash and trusted catalogue, directory/origin addresses and reserved gateway port range. The installed helper requires
 the fixed route metadata `/var/lib/souls/routes/worlds.json` and route output `/var/lib/souls-routes`. Installation
 never overwrites this operator configuration. The existing route service owns its launcher/public-origin settings.
 Each release then moves that pin with the library's `worldd` and `ops/` and republishes the catalogue's templates on its
-own build ([release.md](../release.md), New world). The inbox is root:souls 0770; the fixed
-parent, private status/authority files and attempts stay root-owned. The directory can write only the inbox there.
+own build ([release](../../../docs/release.md), New world). The inbox, which the operator's archive and restore use
+([world-archive.md](world-archive.md)), is root:souls 0770; the fixed parent, private status/authority files and
+attempts stay root-owned.
 Atomic token and retirement-notice replacement also needs the directory service's sandbox to permit writes to
 the fixed placed-world subtree `/var/lib/souls/worlds/worlds`, owned by the existing Souls account. This is subtree
 write permission, not file-only isolation; the private root-owned registry and exact-world authorization remain
@@ -403,7 +397,7 @@ an imported instance from a public slug or reuse an all-world token file. Unconf
 continues to use its configured file; a configured but unreadable/unknown mapping refuses closed. Preserve Eden's
 preview-only route while enabling new canonical worlds.
 
-After reviewing the install plan and configuration, the release owner may enable the path unit. A create reserves
+A create reserves
 its request, immutable name, creator and lineage durably, then reports that placement is pending. The page retains
 the same click key on a retryable response: selecting Create again checks that same request. A ready answer follows
 real native/gateway health, an advancing served stream and exact world authority publication. The initializer then
@@ -415,6 +409,7 @@ source refuses the route job and preserves the last map. Install this reviewed r
 An interrupted initializer leaves its owned pending world; it never fabricates a ready answer, reforks under
 a new identity, overwrites a running world's data or stops its clock. Malformed inbox entries are retained outside
 the inbox, so they cannot retrigger a failure loop or block an unrelated valid request.
+
 ## Private owner overview
 
 The origin serves `/ops` without today's launcher. Its HTML contains only the existing public provider fields;
@@ -438,7 +433,14 @@ The directory must use the same production provider and allowed application orig
 session bearer and configured application Origin to fixed `POST /v1/account/session`; there is no operator, local,
 header or test sign-in bypass. It never opens the account store or adds a second verifier. Owner removal and directory
 session revocation apply on the next request. No bearer is cached or written; only the bounded snapshot projection
-is retained privately, preserving today's last-valid/stale behavior. This change does not install a collector.
+is retained privately, preserving today's last-valid/stale behavior.
+
+Nothing installed collects the snapshot. An operator does, with their own signed-in `gh`:
+`node tools/world-launcher/owner-overview-collect.mjs <data dir>/owner-overview.json`. It writes a mode 0600 file only
+after all sources succeed; a failure keeps the old one, and one older than 24 hours shows as stale. Do not publish the
+snapshot or commit it, even when the GitHub records in it are public. On soul.game the front door sends `/ops` to
+today's launcher, which has the same page (`tools/world-launcher/owner-overview.mjs`) and reads the snapshot from its
+own data folder; without one the page says the data is unavailable. `/ops/*` serves no snapshot file or media.
 
 Missing or invalid settings or unavailable authority fail closed as `owner-access-unconfigured`; missing/invalid
 sessions receive `sign-in` (401), verified non-owners `not-owner` (403), and saturated authority work `busy` (429).

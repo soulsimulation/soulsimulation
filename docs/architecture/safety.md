@@ -1,6 +1,7 @@
 # Safety and abuse limits
 
-What protects a world, its owner and its visitors today, and the designed next steps.
+What protects a world, its owner and its visitors today. Words of one Soul that turn into actions of another's agent are in
+the [threat model](threat-model.md).
 
 ## Identity
 
@@ -24,11 +25,15 @@ Account caps limit one identity; they do not prove that two accounts are two peo
 
 ## Uploads and moderation
 
-Every uploaded file (Soul body models, god models and images, profile photos) passes one gate
-(`tools/body-authoring/admit/validate.ts`): format by magic bytes, size, triangle and texture budgets, malformed
-containers refused, metadata stripped (glTF `extras`, EXIF/XMP, PNG text chunks). A clean file comes back byte-identical,
-so its content address is stable. A classifier hook then allows, quarantines or rejects
-(`moderation/classifier.ts`; `SIM_UPLOAD_CLASSIFIER=heuristic` selects a local stub; a classifier error quarantines).
+Every uploaded file passes the gate of the program that takes it: a creator's models and pictures at the gateway and a
+Soul's picture at the directory, both by the engine's own check (`v2/crates/assets`: `check.rs`, `hold.rs`), and a
+world's list picture at the launcher (`tools/world-launcher/moderation/`). A gate knows the format by its first bytes,
+holds the file to its size, triangle and texture budgets, refuses malformed containers and strips metadata (glTF
+`extras`, EXIF/XMP, PNG text chunks). A clean file comes back byte-identical, so its content address is stable.
+
+A classifier then allows, holds or rejects the file; one that fails or takes too long holds it. **None is in force:** the
+engine ships only `none`, which allows everything, and so does the launcher unless `SIM_UPLOAD_CLASSIFIER=heuristic`
+selects its local stub.
 
 ## Model spend
 
@@ -39,32 +44,10 @@ each provider call) binds any model call a world makes.
 ## Privacy
 
 Owner words, private rules, journals, feedback, prompts and recovery details stay out of public projections
-([views](../../v2/docs/views.md)). Feedback and owner inboxes are readable only by the world owner. Eyes pictures hide
-anyone outside the Soul's sightline and use short-lived unguessable URLs.
+([views](../../v2/docs/views.md)). An owner's messages to their Soul and a Soul's prayers are kept by the directory, never
+in a world's log. Feedback and session reports go to the developers' queue, whose rows never name an account; their
+sender's owner can list and delete them.
 
 A thing's `access: private` (its own, or its nearest owned ancestor's) decides who may use it: other Souls are refused it.
 Who sees what is the engine's views: a private view is the public one plus a difference
 ([views](../../v2/docs/views.md)).
-
-## Design: shared invitation sponsorship (not built)
-
-To raise the cost of many accounts, a later step would add a durable invitation record shared by every account registry:
-an established owner sponsors a small weekly number of newcomers; the record keeps issuer/subject from verified sign-in,
-the sponsor and the redemption time. Accounts are never joined by email or raw provider subject; IP bursts are only a
-short-lived signal (families, classes and LAN parties share addresses); no device fingerprinting or mandatory payment.
-Classes and workshops get a manual, audited exception. This needs a federated account registry first.
-
-## Design: priced actions (not built)
-
-Rate limits stop bursts, not steady abuse across days or accounts. A daily **allowance** per account would bound the
-resources that run out (launcher slots and memory, disk, render time, moderation review), while an ordinary day never
-reaches it.
-
-- **Free:** viewing, walking, talking, owner instructions, a resident's own actions, god edits inside your own world.
-- **Priced** (proposed defaults): create a world 40; a world awake beyond 6 free hours a day 2 per hour; a resident birth
-  10; a body or model upload 5 + 1 per MB; an image upload 2; a screenshot render 1.
-- **Allowance:** 150 a day, carried over up to 450; new accounts 60. All are launcher flags.
-- **Mechanism:** reserve a charge before the work, settle on success, refund on failure, with an idempotent request key;
-  refuse with 429 `allowance-exhausted`, the price, the balance and the refill time; show the balance in the account
-  session and on the world list. Nothing existing is removed for a low balance. Operator actions are exempt and logged.
-- **Not a currency:** the allowance is a usage meter, not purchasable, and never transfers between accounts.

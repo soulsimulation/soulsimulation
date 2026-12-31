@@ -237,12 +237,12 @@ jobs:
           [[ "$DATE" =~ ^20[0-9]{2}-[01][0-9]-[0-3][0-9]$ ]] || { echo "::error::date must be YYYY-MM-DD (got '$DATE')"; exit 1; }
           node tools/changelog/compile.mjs --check
           # 0.133 R13: Engine v2's checks at the release head here, before either release stages or moves anything, so
-          # a refusal stops both (main's copy of release.sh and its list, whatever the pin's tree holds). The tag was
+          # a refusal stops both (main's copy of release.sh and its list release-checks.txt, whatever the pin's tree holds). The tag was
           # checked above. release-v2 checks the same again when called.
           if [ "$V2" = true ]; then
-            git show "$GITHUB_SHA:v2/tools/ops/release/release.sh" > "$RUNNER_TEMP/release-v2.sh"
-            git show "$GITHUB_SHA:v2/docs/release.md" > "$RUNNER_TEMP/release-v2.md"
-            if ! RELEASE_DOC="$RUNNER_TEMP/release-v2.md" bash "$RUNNER_TEMP/release-v2.sh" checks "$(git rev-parse HEAD)" > "$RUNNER_TEMP/v2-checks.txt" 2>&1; then
+            mkdir -p "$RUNNER_TEMP/release-v2"
+            for f in release.sh release-checks.txt; do git show "$GITHUB_SHA:v2/tools/ops/release/$f" > "$RUNNER_TEMP/release-v2/$f"; done
+            if ! bash "$RUNNER_TEMP/release-v2/release.sh" checks "$(git rev-parse HEAD)" > "$RUNNER_TEMP/v2-checks.txt" 2>&1; then
               cat "$RUNNER_TEMP/v2-checks.txt"; echo "::error::Engine v2's checks refused this head (above): neither release runs"; exit 1
             fi
             cat "$RUNNER_TEMP/v2-checks.txt"

@@ -9,9 +9,8 @@ Install Chromium into the workspace cache first:
 PLAYWRIGHT_BROWSERS_PATH="$PWD/.e2e/browsers" pnpm --filter mars-campus-viewer exec playwright install chromium
 ```
 
-On the test farm, main's Chromium (`chromium-1248`, Playwright 1.64.1) is already in Playwright's default folder for the
-farm user. A job leaves `PLAYWRIGHT_BROWSERS_PATH` unset, and on the farm's Ubuntu 20.04 it sets
-`PLAYWRIGHT_HOST_PLATFORM_OVERRIDE=ubuntu22.04-x64` (as `.github/workflows/release.yml` does) before it installs or launches.
+On Ubuntu 20.04, set `PLAYWRIGHT_HOST_PLATFORM_OVERRIDE=ubuntu22.04-x64` (as `.github/workflows/timed-run.yml` does)
+before Playwright installs or launches Chromium.
 
 ## Local smoke
 
@@ -29,7 +28,7 @@ node e2e/local-smoke.mjs --port 9950 --clip      # also one uncut, real-speed cl
 ```
 
 - **What it starts** (#6564): `tools/playtest/arena/new-engine/old-page.mjs --create` with the run's data under the
-  run directory: `v2/tools/dev/run.sh` (world, gateway, directory with the dev sign-in, origin), the launcher with no old world (it serves the page, `apps/web`, and makes worlds through the
+  run directory: `v2/tools/dev/run.sh` (world, gateway, directory with the dev sign-in, origin), the launcher (it serves the page, `apps/web`, and makes worlds through the
   directory), and the front door (`v2/tools/ops/proxy/soul-game.caddy`) on the port. run.sh alone serves no page at
   `/w/<slug>/`. Nothing runs on the old server. The run uses the port and the next seven; it refuses ports reserved
   in `e2e/config.mjs`, and ports in use. It needs `caddy` on `PATH` (or `CADDY`) and the engine's programs:
@@ -66,6 +65,41 @@ node e2e/local-smoke.mjs --port 9950 --clip      # also one uncut, real-speed cl
   It is a scripted e2e, so it proves the page loads and draws; a T2 change still needs a clip of its own journey
   (the `proof` skill).
 
+## A page that cannot start
+
+`node apps/web/test/boot-failure.browser.mjs [--dist apps/web/dist] [--shots]` serves
+a built app on 127.0.0.1 with forced faults (the entry missing at the host or the app CDN, the entry throwing, a needed
+chunk missing; a world page and the homepage; desktop and the two-phase phone load) and checks that `index.html`'s boot
+watch shows its message with a working Try again, and that a slow load, a CDN-to-host fallback, or another module
+script failing still opens with no message. The CI `smoke` job runs it after the local smoke.
+
+## The browser check scripts
+
+The check scripts in `apps/web/test` that are not `node --test` files (`*.cpu.mjs`, `*.browser.mjs`, `*.fake0.mjs`)
+are listed in `tools/test-harness/web-checks.json` (#6363): `cpu` is run by the web leg (`tools/test-harness/web-suite.sh`,
+after the unit tests, one at a time with the web loader; a non-zero exit or a line starting `skip:` fails it), `browser`
+by the `smoke` job, and `unrun` names, for each script no job runs yet, the issue that will run or delete it. A new
+script goes in one of the three in the same pull request: `tools/test-harness/web-checks.test.mjs` fails on a script
+in that folder that is in none of them. Run one by hand with `node --import=./tools/test-harness/web-loader.mjs
+apps/web/test/<file>`.
+
+The `browser` scripts other than `boot-failure.browser.mjs` (which runs on every smoke) run nightly, and on a manual
+full run of `ci`, in the smoke job's step "Browser checks (nightly)" (#6560): `node tools/test-harness/web-browser-checks.mjs
+--except boot-failure.browser.mjs` runs each from the repository root with no arguments and a three-minute limit,
+prints one line per script and fails on a non-zero exit, a `skip:` line or a script past its limit. A new browser
+script must run that way: no arguments, no world of its own beyond the built page (`apps/web/dist`), Playwright from
+`apps/web/package.json`.
+
+## Browser channel
+
+Scripts launch Playwright's own Chromium with `channel: 'chromium'` (the full build in new headless mode), never the
+installed Google Chrome (`channel: 'chrome'` or an `executablePath` into Chrome.app). On macOS it draws WebGL on the
+hardware GPU (ANGLE Metal); the bare default, the headless shell, falls back to SwiftShader, so always name the
+channel. A run that hangs on real Chrome leaves a headless copy of Chrome.app alive; macOS then treats the user's
+Chrome as open and shows no window. Install once per Playwright version in use:
+`pnpm --filter @souls/web exec playwright install chromium`. `tools/test-harness/browser-channel.test.mjs`
+fails on any new real-Chrome launch outside its short allowlist (renderers whose last fallback is Chrome).
+
 ## Client fixture scenarios (`e2e/scenarios/client-fixture-arrival.md`)
 
 Scenarios are Markdown files with front matter (`id`, `tier`, `fixture`, `critical_path`) and numbered steps of
@@ -73,7 +107,8 @@ actions plus `expect`, `expect-url`, `expect-console` and `screenshot` lines. An
 skill and writes screenshots, page text and a machine-readable summary under `.e2e/runs/` (gitignored); a scenario
 with a `runner` in its front matter runs as that command instead.
 
-`client-fixture-arrival.md` covers arrival, camera and selection, and leaving and re-entering an isolated world:
+`client-fixture-arrival.md` covers arrival, camera and selection, and leaving and re-entering an isolated world. No
+program in this repository starts its fixture: whoever runs it sets the fixture up.
 
 - The fixture is a private, test-flagged world started from a tracked genesis with fake minds, served on
   loopback port 7830. Read-only bundle proxies run on 7834 (candidate) and 7835 (control). Chrome is driven over

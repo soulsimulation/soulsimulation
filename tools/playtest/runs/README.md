@@ -6,6 +6,13 @@ SR1 (#750) is the lifecycle; SR2 (#751) adds world sources, setup and composed c
 control diagnostics; SR4 (#753) evaluates completed runs offline and compares repeats; SR5 (#754) records cameras and
 packages a run's evidence (see Recording).
 
+**What works on today's engine.** Scripted-owner seats, composed and directed casts, passive evidence, receipts,
+ownership and retention. Not working, though the code is here: `setup` and `world.timeOfDay`/`timeScale` (they call
+`/v1/god/mint`, `/v1/god/act` and `/v1/god/env`, which no program answers now; a spec with `setup` fails at that
+stage), `world.snapshot` (refused), live seats (refused by the seat module, whatever `controllers.allowLiveModels` says),
+and cameras with their recordings (every run is played passive). [Playtests](../../../docs/testing/playtests.md) says
+what to use for a recorded scene.
+
 ```bash
 node tools/playtest/runs/run.mjs validate tools/playtest/runs/specs/smoke-world.json
 node tools/playtest/runs/run.mjs start    tools/playtest/runs/specs/smoke-world.json
@@ -37,7 +44,7 @@ flags (`--scenario`, `--cast`, `--port`, `--duration`, `--name`).
 | `cast` | `scenario` | `scenario` runs its seats; `none` removes seats, god and their script events (world, director, observer and review only); an object `{seats, script}` replaces the scenario's seats and/or scripted direction, each in the scenario's own format (see Composed casts). |
 | `world.port`, `world.slug` | scenario's | Use a free port; a busy port is refused, never taken over. |
 | `world.timeOfDay`, `world.timeScale` | `12`, `0` | The world's time of day (hours 0-24, `"HH:MM"`, `"7pm"`) and clock speed (world hours per real hour; `0` pauses it), set through the god env route (`POST /v1/god/env` as the dev owner) right after provision, before any seat or camera, so every clip of the run is by day. `"keep"` leaves the world's own clock (real time in its zone; a set hour or speed puts a dev world on the dev-only accelerated clock, #1649). The receipt's `worldTime` has what was asked and the clock the world reported; a clock that could not be set is recorded there and the run goes on. |
-| `world.genesis` or `world.snapshot` | scenario's | World source: a genesis template or a frozen compiler snapshot (`arena/snapshot-seed.mjs`), a path under the server root. Its sha256 is in the receipt (`spec.effective.world.source`). |
+| `world.genesis` or `world.snapshot` | scenario's | World source: a genesis template (a path under the server root). A frozen compiler snapshot is refused. Its sha256 is in the receipt (`spec.effective.world.source`). |
 | `setup` | none | `{batches: [file or {id, ops, note}], maxWallSec: 120}`: god-edit batches applied after provision and before any seat (see Setup). |
 | `durationSec` | scenario's | Play duration override. |
 | `observer` | `{check: true, required: false, cameras: null, timeoutMs: 60000, mode: "cameras", record: null, recordSize: "compact", recordStart: "arrival", freeComposition: null}` | `mode`: `cameras` (browser cameras, the default), `passive` (world-truth evidence packs, no browser) or `off`. Bounded observer check (import plus one browser launch and close) in `cameras` mode; failure is recorded and cameras are disabled; `required: true` fails the start instead. `cameras`: `wide` and/or `free` beside the per-seat follow cameras. `record`: `true` or camera names (`wide`, `free`, `follow` for every seat, or a seat id). `recordSize`: `compact`, `viewport` or `{width, height}` (needs `record`). `recordStart`: `arrival` or `load`. See Recording. |
@@ -47,8 +54,8 @@ flags (`--scenario`, `--cast`, `--port`, `--duration`, `--name`).
 | `retention` | `{worldData: "keep", controllerState: "keep"}` | `delete` applies only after a completed run with clean cleanup. Failed and cancelled runs keep everything. |
 
 Refusals (`status: "refused"`) happen before any directory or process exists: unknown version or field, unsupported
-cast, non-dev world, draft measurement fixture, live controllers without opt-in, too many controllers, missing server
-files or web build, busy port, and the scenario runner's own preflight (providers, quota, machine gate). `validate`
+cast, non-dev world, draft measurement fixture, live controllers without opt-in, too many controllers, missing engine
+files, busy port, and the scenario runner's own preflight (providers, quota, machine gate). `validate`
 applies the same preflight as `start`; `start` runs it once and hands the result to the scenario runner.
 
 ## What a run writes
@@ -94,7 +101,7 @@ cannot bind is refused with no list of others (#1948), so a script recovers as a
 (`hamlet-recover`): `[["act", "walk:cottage-knoll", {"onRefused": "continue"}], ["find", "Cottage Knoll"],
 ["act", "{{prev.found[0].act}}", "--wait", "60"]]`.
 A placeholder that does not resolve fails its step without running it, and that skipped step leaves no JSON for the step
-after it. It has no provider and no cost. Live casts stay on `playtest.mjs direct` and the souls-director skill.
+after it. It has no provider and no cost.
 
 A step `["resolve", "<words>"]` keeps its first candidate's id as `{resolved}` for the steps after it in that rule, so a
 script can reach offers whose ids differ every run (`give:<soul>`, `accept:<invitation>`) the way an agent does. A resolve
@@ -123,7 +130,7 @@ scripted-owner Souls in the hamlet pond hall, with one redirection of Bo deliver
 
 ## Setup
 
-Setup batches are existing god-edit batches (`{ops: [...]}` as `eden-god.mjs act` takes them), applied through the world
+Setup batches are existing god-edit batches (`{ops: [...]}` as the client's god command takes them), applied through the world
 owner's own route: `POST /v1/god/mint` as the dev owner, then `POST /v1/god/act` per batch, the same validated
 `commitBatch` the god CLI uses. It runs after provision and before any seat exists, so it is never part of measured
 play. `setup.json` and the receipt record each batch's id, path, sha256 and outcome (edit seq, or the refusal code and

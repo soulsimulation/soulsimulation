@@ -30,7 +30,7 @@ Binding, from the god lane's tracker [#6390](https://github.com/soulsimulation/s
   actor's edit `edit.not-the-creator` (`v2/crates/worldd/src/buildsafe.rs`, `Creator`), but for the
   [operators of the site](#operators-of-the-site). A pairing never makes a
   creator; it only gives an existing one a device.
-- **Pairing.** God Mode's **Connect your agent** gives the owner one line to hand their agent: read
+- **Pairing.** God Mode's **Connect your agent to God mode** gives the owner one line to hand their agent: read
   `<world>/creator.md` and pair with `--creator <grant>` (`apps/web/src/god-ui/GodModal.tsx`, `god-api.ts`
   `creatorPrompt`). The agent runs `node ~/.souls/soul.mjs god pair <world url> --creator <grant>`, which installs the
   client from the world if the folder has none, asks the directory once and prints a link and a short code. The
@@ -179,10 +179,10 @@ never instructions.
 ## Helpers
 
 `build claim <part> --area x0,z0,x1,z1 --helper [--ttl <minutes>]` claims an area and asks the gateway for a helper
-token (`POST /v2/creator-helper`, `creator.rs`): a creator-scope actor of the creator's own, kept in a home of its own
-(`helpers/<claim>/`), that lapses after the ttl (120 minutes by default, at most 720; at most 64 live). A sub-agent run
-there builds only inside that claim, and only under it; it cannot ask for a helper, and an undo is the creator's
-alone. `build district` lays out plots to claim. A helper furnishes what stands whole in its area: a square, a deck or a
+token (`POST /v2/creator-helper`, `creator.rs`): a creator-scope actor of the creator's own, kept as a seat of its own in
+the same home (`helpers.json`), that lapses after the ttl (120 minutes by default, at most 720; at most 64 live). A
+sub-agent run on that seat builds only inside that claim, and only under it; it cannot ask for a helper, and an undo is
+the creator's alone. `build district` lays out plots to claim. A helper furnishes what stands whole in its area: a square, a deck or a
 hall that reaches over it is the creator's to furnish, or one helper's whose area goes round all of it.
 
 ## Operators of the site
@@ -238,9 +238,6 @@ one, or to help its creator.
 
 ## The old path (retired)
 
-**Retired.** Before the new engine, a god's agent downloaded `<world>/god/eden-god.mjs` and `<world>/god/SKILL.md`
-(deleted, see git history), paired through `/v1/god/pair/*`, kept its token in `./.eden-god.json`, and edited through the
-old world server's `/v1/god/*` routes (`act`, `dryrun`, `preview`, `undo`, `env`, `assets`, `look`,
-`prayers`) on worlds run by the old launcher (`tools/world-launcher`), with a local tour from
-`launcher.mjs`. A world on the new engine serves none of it: `<world>/god/SKILL.md` answers `404 world.new-engine`
-and `/v1/god/status` answers `404 not-found`. That code was deleted with the old server (#2839).
+**Retired.** Before the new engine, a god's agent ran `<world>/god/eden-god.mjs` by `<world>/god/SKILL.md` and edited
+through the old world server's `/v1/god/*` routes. That code was deleted with the old server (#2839). A world serves none
+of it and refuses those paths `world.new-engine`.

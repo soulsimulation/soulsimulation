@@ -21,11 +21,9 @@ Get the tier of the current diff with `node tools/proof/tier.mjs --base origin/m
   loading screen, first paint), or the journey is not on a world page (the world list, sign-in), pass `--from-load`:
   the take then starts at page creation. The sidecar's `start` (`arrival` or `load`) says which was used, and
   `upload.mjs --proof` copies it into proof.json `media[]`.
-- **By day.** On a local world URL the recorder sets the world to midday with its clock paused before the page opens
-  (`--time-of-day 12`, the default; the god env route as the dev owner). Dev worlds boot at 06:00 and run a world day
-  per real hour, so without it a world up for 40 minutes is at night. Setting it is one `world` entry in the world's god
-  history, and the clock stays paused afterwards. Pass another hour, or `--time-of-day keep` when the clock, the light
-  or the god history is what the change is about. The sidecar's `worldTime` says what was set.
+- **By day.** On a local world URL the recorder lights the picture as midday (`--time-of-day 12`, the default): the hour
+  goes on the page's address as `?hour=12:00` and the world's own clock is not touched. Pass another hour, or
+  `--time-of-day keep` when the clock or the light is what the change is about. The sidecar's `worldTime` says what was set.
 - **Real input.** Drive with `page.mouse`, `page.keyboard`, `page.touchscreen` or locator clicks, the way a user
   would. Do not call app internals from `page.evaluate` to make things happen on camera.
 - **Fake minds, isolated data.** Local worlds only, `BRAIN_MODE=fake`, a fresh data dir. Never record against a
@@ -38,53 +36,36 @@ Get the tier of the current diff with `node tools/proof/tier.mjs --base origin/m
 
 ## 1. Start a local world
 
-One command starts a local world of the new engine: N2's test world, its gateway, the directory with the dev sign-in,
-the viewers' origin and the page built from this checkout, all on loopback (`v2/tools/dev/run.sh`; its head lists
-what it needs and builds). No model runs: the engine has no mind.
+One command starts a world made from a committed template on this checkout's engine, with the page (`apps/web`) in
+front of it as on soul.game, all on loopback. No model runs: the engine has no mind.
 
 ```bash
-v2/tools/dev/run.sh --port 4710 --dir .local/proof > .local/proof.log 2>&1 &
-# wait for the line `ready http://127.0.0.1:4710` in .local/proof.log, then:
-#   the world              http://127.0.0.1:4710/w/dev/
-#   signed in as Ada, its creator   http://127.0.0.1:4710/w/dev/?as=Ada
-#   the homepage           http://127.0.0.1:4710/
+node tools/playtest/arena/new-engine/old-page.mjs --template worlds/templates/hello-hamlet.json --dir .local/proof > .local/proof.log 2>&1 &
+# wait for `ready http://127.0.0.1:<port>/w/hello-hamlet/` in .local/proof.log: that is the page; the next line
+# names the engine's own address, directory and gateway, where Souls pair (tools/playtest/arena/new-engine/seat.mjs)
+#   signed in as Ada, its creator   http://127.0.0.1:<port>/w/hello-hamlet/?as=Ada
 ```
+
+It runs `v2/tools/dev/run.sh --facts` (the engine; alone it serves no world page), the world launcher (the page), a second
+front door with soul.game's routes, and `tools/world-launcher/v2-switch.mjs`, as on soul.game. It needs
+`pnpm --filter @souls/web build` and `pnpm build:viewer` first. To look at one change, a throwaway copy with its page
+is shorter: `v2/tools/dev/run.sh --copy <template> --page` (`docs/development.md#try-an-engine-change`). Joined Souls
+start at the world's entry (0,0: in hello-hamlet that is inside a cottage, so walk them out).
 
 The dev sign-in is `as=<test person>` in the address and works on loopback only; on any other host the command
-refuses to start. Use a free port (the command takes four, from `--port`); `e2e/config.mjs` lists ports reserved for
-other harnesses. Stop it with `kill <pid>` of the command when done: it stops everything it started.
-
-On this page the recorder needs two flags until its arrival check and world-time route are re-pointed (#2838):
-`--from-load` (the take starts at page creation) and `--time-of-day keep`. For daylight, add `hour=12:00` to the
-address: it sets the sky and its light for the picture only.
-
-### The old page (apps/web) on a local new-engine world
-
-Most changes a viewer sees are on the old page, which soul.game serves for every moved world. One command brings it up
-on a world of the new engine made from a committed template:
-
-```bash
-node tools/playtest/arena/new-engine/old-page.mjs --template worlds/templates/hello-hamlet.json --dir .local/proof-old > .local/proof-old.log 2>&1 &
-# wait for `ready http://127.0.0.1:<port>/w/hello-hamlet/` in .local/proof-old.log: that is the old page; the next line
-# names the new engine's own page, directory and gateway, where Souls pair (tools/playtest/arena/new-engine/seat.mjs)
-```
-
-It runs `v2/tools/dev/run.sh --facts` (the engine), the world launcher's copy of the same template (the page's scenery
-and web app, until the old page draws them from the stream), a second front door with soul.game's routes, and
-`tools/world-launcher/v2-switch.mjs`, as on soul.game. It needs `pnpm --filter web build` and `pnpm build:viewer`
-first. Joined Souls start at the world's entry (0,0: in hello-hamlet that is inside a cottage, so walk them out). The
-recorder's `--time-of-day` works here as usual: on a page on the new engine it goes on the address as `?hour=HH:MM`,
-and the arrival check is the old page's own. Stop it with `kill <pid>`: it stops everything it started.
+refuses to start. `e2e/config.mjs` lists ports reserved for other harnesses. The recorder's `--time-of-day` goes on the
+address as `?hour=HH:MM`: it sets the sky and its light for the picture only. Stop it with `kill <pid>` of the command
+when done: it stops everything it started.
 
 ## Quick proof the app works: the local smoke
 
 Before recording, or as the whole proof of a T1 change that touches the server or web app, run the local smoke. It
-boots its own isolated launcher (fake minds, dev sign-in, data under the run dir) on a free port, opens the world list
-and one world, checks that a person is drawn with no console errors and no failed requests, and stops what it started:
+boots its own isolated launcher (fake minds, dev sign-in, data under the run dir) on a free port, makes a world on the
+New world page, opens it, checks that a person is drawn with no console errors and no failed requests, and stops what it started:
 
 ```bash
 node e2e/local-smoke.mjs --port 9950 --clip      # --build first on a fresh clone; omit --port for any free port
-# → .local/e2e/<timestamp>/summary.json, shots/1-world-list.png 2-world.png 3-person.png, clip.mp4
+# → .local/e2e/<timestamp>/summary.json, shots/2-world.png 3-person.png, clip.mp4
 node tools/proof/upload.mjs --pr $N .local/e2e/<timestamp>/summary.json .local/e2e/<timestamp>/shots/*.png
 ```
 
@@ -105,8 +86,8 @@ when the owner's message ends it. Keep that block when you copy the file.
 ## 3. Record
 
 ```bash
-node .claude/skills/proof/record.mjs --url 'http://127.0.0.1:4710/w/dev/?as=Ada&hour=12:00' --from-load \
-  --time-of-day keep --steps .e2e/proof/<slug>/steps.mjs --out .e2e/proof/<slug>/desktop.mp4 --viewport desktop
+node .claude/skills/proof/record.mjs --url 'http://127.0.0.1:<port>/w/hello-hamlet/?as=Ada' \
+  --steps .e2e/proof/<slug>/steps.mjs --out .e2e/proof/<slug>/desktop.mp4 --viewport desktop
 # layout or touch changed? also:
 node .claude/skills/proof/record.mjs --url '...' --steps .e2e/proof/<slug>/steps.mjs \
   --out .e2e/proof/<slug>/phone.mp4 --viewport phone

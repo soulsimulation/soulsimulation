@@ -1,10 +1,22 @@
-# mars/ — engine invariants
+# mars/: rules for drawing people and things
 
-Repository-wide rules: [../AGENTS.md](../AGENTS.md). Engine docs: [../docs/mars/README.md](../docs/mars/README.md).
-`mars/viewer` holds two things. The page (`apps/web`) draws people with its character kit and imports parts of its
-renderer, and `pnpm build:viewer` copies the static files the page loads them from. Its engine (`viewer/engine`) is the
-old engine's; no world runs it, since the old server was deleted (#2839). Worlds run on the new engine (`v2/`): put new world
-behaviour there, never in `viewer/engine`. The invariants below bind whatever is still changed here.
+Repository-wide rules: [../AGENTS.md](../AGENTS.md). How it works: [How the page draws people](../docs/architecture/people.md).
+`viewer/app/engine-view` is the renderer the page (`apps/web`) draws people and things with; `pnpm build:viewer` copies the
+static files the page loads. `viewer/engine` is what is left of an old engine: constants, types and small functions the page
+still uses. No world runs it. Worlds run on `v2/`: put new world behaviour there, never in `viewer/engine`.
+
+## Drawing
+
+- Renderers only read the world. Every pose is a deterministic function of the world's history and the entity id; nothing feeds
+  back. The clip's own pose is restored each frame, so nothing accumulates.
+- Bone lengths never change. A hand is in full contact within 1.02 arm lengths, fading to none at 1.25; beyond that the arm
+  hangs. Nothing stretches to reach.
+- What the page adds of its own is a listed stand-in ([the list](../docs/architecture/people.md#stand-ins)) and never contradicts
+  a world fact.
+- Metres, Y up, ground plane (x, z). `yaw` rotates (x, z) by `rot2(v, yaw)`: x' = x cos − z sin, z' = x sin + z cos. In
+  three.js, `object.rotation.y = -yaw`. A thing's local box origin is the base centre (x = length, y = height, z = depth).
+- Strip-types compatible TypeScript: no parameter properties, `enum`, `namespace` or decorators; relative imports carry the
+  `.ts` extension; `import type` for type-only imports.
 
 ## Invariants
 

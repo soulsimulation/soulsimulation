@@ -7,8 +7,9 @@ tool, write count) and `v2/crates/replica/src/history` (the bundle and day-index
 `v2/tools/archive/tests/archive.rs`. Seeking, the event index and the coarse levels are V4's (#2713), below; checks
 `v2/tools/archive/tests/seek.rs`. The page's history, scrub bar and links to a moment are V9's (#2719,
 `apps/web/src/v2-engine/history.ts`); `cargo run -p archive -- pack` archives a stream-check run's log into a folder it serves. Not
-here: ten-second shipping (O3), serving a restored world (O12), search by Soul (W6), removal (W7), the corpus check
-(V18).
+here: ten-second shipping (O3, [log shipping](runbook/log-shipping.md)), serving a restored world (O12,
+[restore](runbook/restore.md)), removal (W7, [audience.md](audience.md)). Search by Soul (W6, #2825) and the corpus
+check (V18, #2759) were not built.
 
 ## Forked worlds and checkpoint-based archives
 
@@ -305,12 +306,12 @@ a store path inside a value is a byte string, since text in v2 is always a name.
 
 ## The write sum
 
-R2 charges $4.50 a million writes (class A operations;
-[V-viewers-and-history.md](tranche/V-viewers-and-history.md), Fact 2). $2 is 444,444 writes a month. O3's designed
+R2 charges $4.50 a million writes (class A operations; read on 16 Nov 2026,
+<https://developers.cloudflare.com/r2/pricing/>). $2 is 444,444 writes a month. O3's designed
 shipping, one write each ten seconds, is 259,200 ($1.17), which leaves about 185,000 for everything here.
 
 Counted by `cargo run -p archive --release -- count` (W8's in-memory store), on the busiest scripted load there is
-(I10's driver, #2693, is not merged): the benches' world of 1,000 bodies and 10,000 things, with K5's restart load,
+when it was counted (I10's driver, #2693, came later): the benches' world of 1,000 bodies and 10,000 things, with K5's restart load,
 100 bodies taking a step each 50 ms tick and one of them speaking every minute. The busy hour is scaled by 720 hours;
 the quiet world, one act an hour, is counted over a day (its objects close by the day) and scaled by 30, with O3's
 ships counted as each ten seconds in which it made records. Both runs include building the world and a closing
@@ -340,7 +341,7 @@ cargo run -p archive --release -- restore <recorded state hash>        # the res
 
 ## The corpus
 
-`v2/tools/corpus/entries/1` is entry one of V18's recording corpus: one archive object (`segment.hex`) and one bundle
+`v2/tools/corpus/entries/1` is entry one, and the only one, of V18's recording corpus: one archive object (`segment.hex`) and one bundle
 (`bundle.hex`) as hex text (the path guard refuses binary files), and `entry.txt` naming the build, the schema's
 hash, the kinds (pinned by hash in their names), the root, the state hash the object replays to and the bundle's
 SHA-256. Written by `cargo run -p archive -- corpus <dir>` from a scripted world; decoded by the test above.
