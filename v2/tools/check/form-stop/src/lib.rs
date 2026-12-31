@@ -155,7 +155,8 @@ impl Stage {
         let thing = mint.mint().expect("an id");
         place(&mut c, &g, body, humanoid(), 0, AWAY).expect("placed");
         let (entry, form) = kind();
-        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../crates/replica/fixtures/moves");
+        let dir =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../crates/replica/fixtures/moves");
         let sink = sink.map(|p| {
             OpenOptions::new()
                 .create(true)
