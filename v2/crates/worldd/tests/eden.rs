@@ -6999,6 +6999,108 @@ fn a_join_under_a_wide_roof_is_born_on_its_floor() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// #11969: a change of body is held to the open ground, not to the world's entry. The entry lies in a hall whose one
+/// doorway, 1,000 mm, is too narrow for a large body (1,120 mm with its clearance), so on the large body's map no walk
+/// from the entry reaches anything outside. In the hall a standard Soul is not changed into a large one. Outside it is,
+/// on the open ground and in a second house with a doorway 1,500 mm wide, and as a large one it walks out of that house
+/// again. No Eden facts needed.
+#[test]
+// A real process on the real clock: its waits are real time.
+#[allow(clippy::disallowed_methods)]
+fn i11969_outside_a_hall_too_narrow_to_leave_a_change_is_as_before() {
+    let facts = r#"{
+  "format": "souls/import-eden/1",
+  "kinds": [{"ref": "core-hall@1", "hash": "aa", "name": "core:hall", "form": "point"}],
+  "things": [
+    {"id": "e_hall", "def": "core-hall@1", "ref": "core-hall@1", "parent": null, "pose": [0, 0, 0, 0],
+     "world": [0, 0, 0, 0], "scale_ppm": 1000000, "name": "hall",
+     "floors": [{"level": 0, "y": 0, "polygon": [[-6000, -6000], [6000, -6000], [6000, 6000], [-6000, 6000]]}],
+     "rooms": [{"id": "hall", "name": "Hall", "floor": 0, "pose": [0, 0, 0, 0], "height": 4000,
+                "polygon": [[-6000, -6000], [6000, -6000], [6000, 6000], [-6000, 6000]]}],
+     "openings": [{"id": "door", "kind": "door", "at": [0, 6050], "yaw": 0, "width": 1000, "height": 2100, "sill": 0,
+                   "level": 0, "from": "hall", "fromWall": true, "state": "always", "inRoom": [0, 0, 6050, 0]}],
+     "solids": [[-3300, 6050, 2800, 50, 0, 0, 4000, 5, 0], [3300, 6050, 2800, 50, 0, 0, 4000, 5, 0],
+                [0, -6050, 6100, 50, 0, 0, 4000, 5, 0], [6050, 0, 50, 6100, 0, 0, 4000, 5, 0],
+                [-6050, 0, 50, 6100, 0, 0, 4000, 5, 0]]},
+    {"id": "e_house", "def": "core-hall@1", "ref": "core-hall@1", "parent": null, "pose": [20000, 0, 0, 0],
+     "world": [20000, 0, 0, 0], "scale_ppm": 1000000, "name": "house",
+     "floors": [{"level": 0, "y": 0, "polygon": [[-6000, -6000], [6000, -6000], [6000, 6000], [-6000, 6000]]}],
+     "rooms": [{"id": "hall", "name": "Hall", "floor": 0, "pose": [0, 0, 0, 0], "height": 4000,
+                "polygon": [[-6000, -6000], [6000, -6000], [6000, 6000], [-6000, 6000]]}],
+     "openings": [{"id": "door", "kind": "door", "at": [0, 6050], "yaw": 0, "width": 1500, "height": 2100, "sill": 0,
+                   "level": 0, "from": "hall", "fromWall": true, "state": "always", "inRoom": [0, 0, 6050, 0]}],
+     "solids": [[-3425, 6050, 2675, 50, 0, 0, 4000, 5, 0], [3425, 6050, 2675, 50, 0, 0, 4000, 5, 0],
+                [0, -6050, 6100, 50, 0, 0, 4000, 5, 0], [6050, 0, 50, 6100, 0, 0, 4000, 5, 0],
+                [-6050, 0, 50, 6100, 0, 0, 4000, 5, 0]]}
+  ],
+  "doors": [],
+  "places": [{"id": "square.area", "of": "area", "kind": "square", "name": "the square",
+              "polygon": [[-30000, -30000], [40000, -30000], [40000, 30000], [-30000, 30000]]}],
+  "bake": {"things": 2, "doors": 0, "rooms": 2, "floors": 2, "floor surfaces": 2, "solids": 10, "slots": 0, "windows": 0, "doorways": 2},
+  "byRef": {"core-hall@1": 2}
+}"#;
+    let scratch = std::env::temp_dir().join(format!("eden-i11969-b-{}", std::process::id()));
+    std::fs::create_dir_all(&scratch).unwrap();
+    let (path, bodies) = (scratch.join("facts.json"), scratch.join("bodies.json"));
+    std::fs::write(&path, facts).unwrap();
+    std::fs::write(
+        &bodies,
+        format!(
+            r#"{{"format":"souls/bodies/1","bodies":[{{"preset":"bulky","hash":"{}","size":"large","height":1700,"hover":0}},{{"preset":"plain","hash":"{}","size":"standard","height":1700,"hover":0}}]}}"#,
+            "77".repeat(32),
+            "55".repeat(32)
+        ),
+    )
+    .unwrap();
+    let im = import_eden::load(facts).expect("the two houses load");
+    let (hall, house) = (im.nodes["e_hall/floor-0"], im.nodes["e_house/floor-0"]);
+    let ground = im.nodes["ground"];
+    let (served, dir, _) = seed_and_serve(
+        path.to_str().unwrap(),
+        &format!("{}/../../../content/kinds", env!("CARGO_MANIFEST_DIR")),
+        &["--bodies", bodies.to_str().unwrap()],
+        "0,0",
+        "i11969",
+        &[],
+    );
+    let mut soul = reconnect(&dir, 1, 0, im.nodes["world"].scope());
+    soul.act(JOIN, None, BTreeMap::new())
+        .expect("born in the hall");
+    let wear = |soul: &mut Client, preset: &str| {
+        let words = BTreeMap::from([(
+            worldd::words::WORDS,
+            Value::Bytes(preset.as_bytes().to_vec()),
+        )]);
+        let parameters = BTreeMap::from([(1, Value::Map(words))]);
+        soul.act_said(skills::wear::VERB, None, parameters, 120_000_000)
+    };
+    let walk = |soul: &mut Client, node: Id, x: u64, z: u64| {
+        let um = |m: u64| Value::Uint(m * 1_000_000);
+        let to = Value::Array(vec![um(x), um(0), um(z)]);
+        soul.act_said(
+            "eden:walk",
+            Some(node),
+            BTreeMap::from([(1, to)]),
+            120_000_000,
+        )
+    };
+    assert_eq!(end_pose(&dir).map(|p| p.0), Some(hall), "born in the hall");
+    let (name, words) = wear(&mut soul, "bulky").expect_err("a large body cannot leave the hall");
+    assert_eq!(name, "size-no-way-out", "{words}");
+    assert!(words.contains("Walk out first"), "{words}");
+    walk(&mut soul, ground, 0, 12).expect("a standard body walks out of the hall");
+    wear(&mut soul, "bulky").expect("changed on the open ground, outside the hall");
+    wear(&mut soul, "plain").expect("and back");
+    walk(&mut soul, house, 0, 0).expect("into the second house");
+    std::thread::sleep(Duration::from_secs(1));
+    assert_eq!(end_pose(&dir).map(|p| p.0), Some(house), "in the house");
+    wear(&mut soul, "bulky").expect("changed in the house, whose doorway a large body fits");
+    walk(&mut soul, ground, 20, 12).expect("a large body walks out of that house");
+    drop(served);
+    let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::remove_dir_all(&scratch);
+}
+
 /// #8855: a rise from a ride is in the public stream as the world has it: the Soul's motion passes out of the ride's
 /// place onto the ground, where the world stood it. A carousel (its seats move inside it) and a hot-air balloon (it
 /// flies its own course, here at 120 m/s so its lap is short), each boarded and left at its stop, on an open square of

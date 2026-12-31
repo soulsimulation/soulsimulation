@@ -3820,6 +3820,17 @@ impl Town {
         self.entry = entry;
     }
 
+    /// Whether a body of `size` may walk from `at` (µm, `node`'s frame) to the open ground somewhere, on its own map: true on
+    /// the open ground itself. `None` with no dry ground for it at `at`. It asks nothing of the world's entry, as
+    /// [`Floors::sealed`] does: the entry may lie in a place that size cannot leave, and all outside is sealed then (#11969).
+    ///
+    /// [`Floors::sealed`]: crate::mover::Floors::sealed
+    pub fn walks_out(&self, size: Size, node: Id, at: Vec3) -> Option<bool> {
+        let (map, ..) = self.geometry(size).ok()?;
+        let spot = map.spot_near(node, at, AT_EDGE)?;
+        Some(map.may_reach_node(spot.piece, self.ground))
+    }
+
     /// Whether `at` (µm, `node`'s frame) is dry ground no walk from `from` reaches, for a body of `size`: [`Floors::sealed`]
     /// with `from` for the world's entry. The edit checker's copy of the town has no entry of its own: a creator's
     /// arrival place is judged there from the served town's ([`Town::entry`], #5006).

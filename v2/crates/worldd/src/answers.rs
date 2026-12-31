@@ -3125,14 +3125,13 @@ impl WearRequest {
 }
 
 /// Refuses a change of body that would shut its wearer in: from where it stands the body it has walks to the open ground,
-/// and the one asked for finds a way too narrow for it somewhere before that. The fit check before asks only for a way out
-/// of the room. Whoever is shut in already, or whose ground is not known, is not held to it.
+/// and the one asked for finds every way there too narrow somewhere. The fit check before asks only for a way out of the
+/// room. Whoever is shut in already, or whose ground is not known, is not held to it, nor is anybody on the open ground.
 fn shut_in(town: &sim::walk::town::Town, w: &WearRequest) -> R<()> {
-    use sim::mover::Floors;
     let at = &w.basis.moved.pose;
-    let sealed = |build| town.sealed(at.frame.node, at.position, build);
-    if w.preset.build.size == w.basis.build.size || !sealed(w.preset.build) || sealed(w.basis.build)
-    {
+    let (old, new) = (w.basis.build.size, w.preset.build.size);
+    let out = |size| town.walks_out(size, at.frame.node, at.position);
+    if new == old || out(new) != Some(false) || out(old) != Some(true) {
         return Ok(());
     }
     Err(Refusal {
