@@ -4,7 +4,8 @@
 //! together (B9, B14), pushing and wheeling (E5), walking together (E9), driven vehicles (E12) and rides (N12).
 //! A [`Group`] is a view built from what the world already stores (a node whose frame moves, its children, the
 //! member links to it and its kind), never a record of its own. [`Scene::check`] refuses by name a group that would
-//! move something twice or hold someone in it. The fixtures are in [`fixtures`].
+//! move something twice or hold someone in it. The fixtures are in [`fixtures`]. No world runs the check: it stays because
+//! the tests of carrying (`sim::activity::carry`) and of rides (`sim::courses`) hold what they build against it.
 
 pub mod fixtures;
 
@@ -22,9 +23,6 @@ fn refuse<T>(name: &'static str, detail: impl Into<String>) -> R<T> {
         detail: detail.into(),
     })
 }
-
-/// The link from a walker's body to its group's node, when the group is a joint activity: B5's membership link.
-pub const WALKER_LINK: &str = crate::activity::MEMBER;
 
 /// How a member belongs to its group (rules 2 and 3).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

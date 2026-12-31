@@ -151,7 +151,6 @@ use replica::schedule::calls::{F_CALLS, on_its_way};
 use replica::tree::Tree;
 use replica::world_model::plain;
 pub use scene::{Doorway, Scene, Solid, Surface, Terrain, Water};
-use std::collections::hash_map::Entry;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 /// The clearance kept beyond the body's radius, mm.
@@ -1832,28 +1831,6 @@ pub fn moves_solid(before: &Tree, effects: &[replica::effects::Effect]) -> bool 
         Body::Transfer(TransferRec::Leave { node, .. }) => solid(*node),
         _ => false,
     })
-}
-
-/// Patches kept per node, node version and radius (G3, #2760, rebuilds one on an edit by asking with the new version).
-#[derive(Default)]
-pub struct Cache {
-    map: HashMap<(Id, u64, i64), Patch>,
-}
-
-impl Cache {
-    /// A floor node's patch at `version` for `radius`, cut from the tree only when it is not already kept.
-    pub fn floor(
-        &mut self,
-        tree: &Tree,
-        node: Id,
-        version: u64,
-        radius: i64,
-    ) -> Result<&Patch, String> {
-        Ok(match self.map.entry((node, version, radius)) {
-            Entry::Occupied(e) => e.into_mut(),
-            Entry::Vacant(e) => e.insert(cut_floor(&Scene::of(tree, node)?, radius, Turn::NONE)?),
-        })
-    }
 }
 
 #[cfg(test)]

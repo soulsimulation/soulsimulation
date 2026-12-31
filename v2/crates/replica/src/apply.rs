@@ -195,14 +195,9 @@ impl Replica {
         self.apply_touched(part, &[], &[]).map(drop)
     }
 
-    /// Applies a part of a view that declares the sequences it skipped ([`Tree::apply_gaps`]): a gap it did not
-    /// declare is still `sequence-gap`. The version stands after the part's last entry.
-    pub fn apply_gaps(&mut self, part: &Part, gaps: &[(u64, u64)]) -> R<()> {
-        self.apply_touched(part, gaps, &[]).map(drop)
-    }
-
-    /// [`Replica::apply_gaps`], with the subtrees the view carried in, each landed by the arrive of its sequence
-    /// ([`Tree::apply_view`]).
+    /// Applies a part of a view that declares the sequences it skipped ([`Tree::apply_view`]): a gap it did not
+    /// declare is still `sequence-gap`. The version stands after the part's last entry. The subtrees the view carried
+    /// in are each landed by the arrive of its sequence.
     pub fn apply_view(
         &mut self,
         part: &Part,

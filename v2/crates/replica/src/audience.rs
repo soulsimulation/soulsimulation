@@ -2,7 +2,9 @@
 //! reference, and removal in a history that is never rewritten. The rules are numbered in `v2/docs/audience.md`.
 //!
 //! This is the reference definition, run on the fixtures through T6's harness ([`State`]). The text store here is a
-//! stand-in for K16's; signing in (W1), removal end to end (W7) and who may act (F6) are not here.
+//! stand-in for K16's; signing in (W1), removal end to end (W7) and who may act (F6) are not here. The world runs
+//! [`scrub`], [`reference`] and [`link_type`]; [`Rule`], [`resolve`] and what goes with them stay, though only
+//! `tests/audience.rs` runs them, because they define what the served views must equal.
 
 use std::collections::{BTreeMap, BTreeSet};
 

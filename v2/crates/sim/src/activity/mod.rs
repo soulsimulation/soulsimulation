@@ -2647,24 +2647,8 @@ impl Activities {
     /// [in_way], 6: leaver, 7: [x, z]}`, said at the crew's node to its audience. Field 7 (#7270): the load is not kept
     /// but set down that far aside on the plan, µm, on the nearest clear ground (a carrier gone from the world). Its
     /// members are told (#8109): of `in_way`, None is a body kept from one of them, said as `souls:somebody`; so is a
-    /// `leaver` None inside (#9552).
-    #[allow(clippy::too_many_arguments)]
-    pub fn set_down_waiting(
-        &mut self,
-        tree: &mut Tree,
-        activity: Id,
-        load: Id,
-        why: &'static str,
-        what: (Option<Option<Id>>, Option<[i64; 2]>),
-        in_way: &[Option<Id>],
-        by: (Micros, Actor, Cause),
-    ) -> R<()> {
-        let rule = replica::edit::BURIES;
-        self.set_down_waiting_for(tree, activity, load, (rule, why), what, in_way, by)
-    }
-
-    /// [`Activities::set_down_waiting`] for the safety rule `rule` (field 3), the one its landing was refused by
-    /// (#7353: `edit.would-cut-off`, the bodies `in_way` those it would cut off).
+    /// `leaver` None inside (#9552). `rule` is field 3, the safety rule its landing was refused by (#7353:
+    /// `edit.would-cut-off`, the bodies `in_way` those it would cut off).
     #[allow(clippy::too_many_arguments)]
     pub fn set_down_waiting_for(
         &mut self,

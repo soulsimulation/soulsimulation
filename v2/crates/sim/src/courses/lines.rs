@@ -68,9 +68,6 @@ pub const COUPLES: i64 = 1_000_000;
 const PIECE: i64 = 11_250;
 /// How far off its circle a piece of a bend may lie, µm: a wide bend is laid in more pieces.
 const CHORD: i64 = 100_000;
-/// How long a line may stand between two stops, because something is in its way, before its riders may get off there, µs:
-/// long enough that somebody who only crosses its way is through, short enough that nobody is shut in.
-pub const STANDS: Micros = 20_000_000;
 const PPM: i128 = 1_000_000;
 
 /// What an entry's `ride` section says of a line.

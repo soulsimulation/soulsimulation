@@ -523,12 +523,8 @@ pub const OFF_GROUND: &str = "edit.off-ground";
 /// ([`crate::ground::open::off_ground`]), before any ground is cut for it: the walkers' maps are cut over the whole
 /// extent, so a thing 100 km off would have the edit's check cut squares for minutes and every edit after it wait.
 /// A thing no walker meets (a loose beam, placed or moved) is held to it too, by its origin: placed in millimetres
-/// where metres were meant, it would stand 24 km off, past anyone's reach.
-pub fn on_ground(copy: &Replica, ground: Id, part: &Part) -> Result<(), Refused> {
-    on_ground_as(copy, ground, part, false)
-}
-
-/// [`on_ground`], with `stood` as [`crate::ground::open::off_ground_as`] takes it.
+/// where metres were meant, it would stand 24 km off, past anyone's reach. `stood` is as
+/// [`crate::ground::open::off_ground_as`] takes it.
 fn on_ground_as(copy: &Replica, ground: Id, part: &Part, stood: bool) -> Result<(), Refused> {
     let before = copy.tree();
     let mut changed = crate::ground::changed(before, part);
@@ -677,31 +673,6 @@ pub fn commit_guarded_classes_with(
 /// same guards in the same order (the stamps, the terrain, each body's guard, the overlaps, the structure rule on the
 /// part it would write, its room). Never a second copy of a rule: both run [`guarded`] and then the write path's own
 /// check (`commit::check_guarded`). Not run: the replica's own apply, which takes what those guards admitted.
-#[allow(clippy::too_many_arguments)]
-pub fn check_guarded_classes(
-    live: &Replica,
-    minter: &mut Minter,
-    planned: &Planned,
-    bodies: &[Who],
-    at: Micros,
-    structure: &Structure,
-    classes: &BTreeMap<Id, Size>,
-    timed: &Defaults,
-) -> Result<(), Refused> {
-    check_guarded_classes_with(
-        live,
-        minter,
-        planned,
-        bodies,
-        at,
-        structure,
-        classes,
-        timed,
-        |_, _| Ok(()),
-    )
-}
-
-/// [`check_guarded_classes`] with a final check of the actual effects after freshness, body and overlap checks.
 #[allow(clippy::too_many_arguments)]
 pub fn check_guarded_classes_with(
     live: &Replica,

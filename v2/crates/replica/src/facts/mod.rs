@@ -455,33 +455,6 @@ impl Sheet {
     }
 }
 
-/// What a view is read from.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Source {
-    /// V1's numbered stream parts, in number order.
-    Parts,
-    /// V3's history bundles, in order of start.
-    Bundles,
-}
-
-/// The fact sheet of the seconds `t0..t1` of a view (rules 1 to 4): `files` are its parts or bundles, in order.
-pub fn fact_sheet<'a>(
-    header: &[u8],
-    source: Source,
-    files: impl IntoIterator<Item = &'a [u8]>,
-    t0: i64,
-    t1: i64,
-) -> R<Vec<u8>> {
-    let mut s = Sheet::new(header, t0, t1)?;
-    for f in files {
-        match source {
-            Source::Parts => s.part(f)?,
-            Source::Bundles => s.bundle(f)?,
-        }
-    }
-    s.finish()
-}
-
 // --- Reading and comparing sheets ---------------------------------------------------------------------------------
 
 /// A sheet's records as values, in order, read one at a time: the first is its `{1: format, 2: first, 3: end}`.

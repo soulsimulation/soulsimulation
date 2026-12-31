@@ -22,9 +22,6 @@
 use crate::rules::json::Value;
 use crate::rules::{MAX_HANDS, sees_audience};
 
-/// The closed list of `who` tests.
-pub const WHO: [&str; 4] = ["anyone", "holder", "world", "link"];
-
 /// A form's `who`, one of the closed list.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Who {

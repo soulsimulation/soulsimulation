@@ -26,7 +26,7 @@
 //!    so a page draws a body through each of them, not only through its state after the part (V6, #2715).
 //! 6. **A view's gaps are declared, never guessed.** A view skips the entries it does not hold (another audience's, or
 //!    outside its node; T7 rule 4), so its sequences jump. A part lists each jump before its entries as `[first,
-//!    count]`, and the reader's replica accepts exactly those (`Replica::apply_gaps`); a jump a part does not declare
+//!    count]`, and the reader's replica accepts exactly those (`Replica::apply_view`); a jump a part does not declare
 //!    is still refused as `sequence-gap`, so a lost part is never skipped. A stream with no gaps has no field 8.
 //! 7. **A subtree carried in lands with its arrive.** When an arrival lands in a view that did not hold its leave, the
 //!    view writes the subtree as it was in flight, and where it lands, before the arrive (T7 rule 4, views revision 2).

@@ -3977,12 +3977,7 @@ impl Town {
     /// A town on `tree` and its planner's copy (K18b, #3175), with the ground assembled once (#3672): the planner
     /// gets a clone of the assembled ground instead of a second assembly. Equal to [`Town::new`] then
     /// [`Town::copy`]: assembly reads only the tree, the ground and fresh versions, all the same for both.
-    pub fn with_planner(tree: Tree, ground: Id, doors: Doors) -> Result<(Town, Town), String> {
-        Town::with_planner_on(tree, ground, doors, 1)
-    }
-
-    /// As [`Town::with_planner`], assembled on at most `threads` threads (a world's start-up:
-    /// [`crate::ground::START_THREADS`]).
+    /// Assembled on at most `threads` threads (a world's start-up: [`crate::ground::START_THREADS`]).
     pub fn with_planner_on(
         tree: Tree,
         ground: Id,
