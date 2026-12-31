@@ -509,7 +509,7 @@ const REPO = fileURLToPath(new URL('../../', import.meta.url));
  * A new one fails the test below: find the leg that runs it (v2/tools/ci.sh), add it here, and see that the folder's `legs`
  * have it, or take the file it reads off the list. */
 const NAMED_BY = {
-  'mars/': [[/^v2\/web\//, ['client', 'optimised']], [/^v2\/tools\/import-body\//, ['optimised']], [/^v2\/tools\/ops\/cutover\/rehearse-switch\.mjs$/, []],
+  'mars/': [[/^v2\/web\//, ['client', 'optimised']], [/^v2\/tools\/import-body\//, ['optimised']],
     [/^tools\/entry\/draws\.mjs$/, []],   // draws.mjs: the kinds leg, which its own paths pick
     [/^v2\/tools\/dev\/copy-page\.mjs$/, []]],   // no v2 leg: ci.yml's smoke job (copy.smoke.mjs), which a change under mars/ alone starts only in the nightly full run
   'v2/crates/worldd/tests/': [[/^v2\/tools\/ci\.sh$/, WORLDD], [/^v2\/crates\/worldd\/src\/(?:.*\/)?tests\.rs$/, ['worldd']], [/^v2\/tools\/bench\/crowd-gate\/run\.sh$/, []]],
