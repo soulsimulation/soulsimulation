@@ -493,9 +493,8 @@ the port it began with, for the Soul knows the world by its address. Its path ha
 
 ## Layout
 
-What each folder is stands in the [documents' index](README.md). `mars/` is not the Mars world: it holds the people's
-character kit and renderer parts the page uses. Do not delete it as cosmetic cleanup
-([mars/AGENTS.md](../apps/web/AGENTS.md)).
+What each folder is stands in the [documents' index](README.md), the page's own folders in
+[apps/web/README.md](../apps/web/README.md).
 
 ## Changing the layout
 

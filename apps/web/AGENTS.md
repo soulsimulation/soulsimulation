@@ -1,9 +1,9 @@
-# mars/: rules for drawing people and things
+# apps/web: rules for the page
 
-Repository-wide rules: [../AGENTS.md](../../AGENTS.md). How it works: [How the page draws people](../../docs/architecture/people.md).
-`viewer/app/engine-view` is the renderer the page (`apps/web`) draws people and things with; `pnpm build:viewer` copies the
-static files the page loads. `viewer/engine` is what is left of an old engine: constants, types and small functions the page
-still uses. No world runs it. Worlds run on `v2/`: put new world behaviour there, never in `viewer/engine`.
+Repository-wide rules: [AGENTS.md](../../AGENTS.md). What lies where: [README.md](README.md). How people are drawn:
+[How the page draws people](../../docs/architecture/people.md). The page draws worlds and runs none: worlds run on `v2/`, so new
+world behaviour goes there, never here. Constants, types and small functions of an old engine lie among `src/people`,
+`src/things`, `src/ground/spatial`, `src/light/env`, `packages/protocol` and `packages/camera`; the page still uses them.
 
 ## Drawing
 
