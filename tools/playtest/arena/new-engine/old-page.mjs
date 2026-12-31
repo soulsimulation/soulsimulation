@@ -5,8 +5,8 @@
 //
 //   1. `v2/tools/dev/run.sh --facts`: the new engine's world from the template (world.mjs), its gateway, directory and
 //      origin; its Souls are paired and act there (seat.mjs).
-//   2. the launcher (dev sign-in, fake minds, its data under this run's folder) makes the page's shell world: its row
-//      and slug, with the stand-in world as its program (shell-launcher.mjs), served by the new engine once switched.
+//   2. the launcher (dev sign-in, its data under this run's folder) starts with the page's shell world in its list: a row
+//      and a slug (`shellWorld`), with no program of its own, served by the new engine once switched.
 //   3. a second front door, the production one (`v2/tools/ops/proxy/soul-game.caddy`) with this run's addresses, routes
 //      that world's page to the launcher and its stream, agents and pairing to run.sh's programs.
 //   4. `v2-switch.mjs` binds the world to the new engine's stream (run.sh's routes file gains its entry).
@@ -47,6 +47,7 @@ import { sleep } from '../../lib/clock.mjs';
 import { WORLD, freePorts, startWorld, stopWorld, runOwnedCommand } from './world.mjs';
 import { REPLICA_PKG } from './seat.mjs';
 import { publishCanonicalAppearance } from '../../../world-launcher/canonical-appearance.mjs';
+import { Registry, slugFor } from '../../../world-launcher/registry.mjs';
 
 export const FRONT_FILE = join(REPO_ROOT, 'v2/tools/ops/proxy/soul-game.caddy');
 export const MARS_WEB = join(REPO_ROOT, 'mars/viewer/dist/client');
@@ -267,10 +268,20 @@ export function bindCanonicalAppearance(bindingFile, slug, appearance) {
   writeFileSync(bindingFile+'.tmp',JSON.stringify(binding));renameSync(bindingFile+'.tmp',bindingFile);
 }
 
-/** `childRange` ('<from>-<to>'): the ports the launcher may give the page's shell world; default 100 above its own. */
-/** `shellWaitMs`: how long the launcher waits for that shell world to start, and lets its boot go without progress (its
- *  defaults, 90 s and 60 s, when not given). */
-export async function startOldPage({ template = 'worlds/templates/hello-hamlet.json', add = [], facts = null, dir, marsWeb = MARS_WEB, pkg = REPLICA_PKG, history = true, create = false, maker = null, bodies = null, log = () => {}, checkout = REPO_ROOT, bin = null, port: requestedPort = null, signal, onSpawn, onCommand, timeoutMs = 180000, caddy = process.env.CADDY ?? 'caddy', pinnedArtifacts = false, childRange = null, shellWaitMs = null } = {}) {
+/** The page's shell world: a row in the world list of the launcher whose data is `dataDir`, written before that launcher
+ *  starts (it reads the list then). The new engine serves it once v2-switch.mjs has bound it. → its slug */
+export function shellWorld(dataDir, { name, template }) {
+  const registry = new Registry(dataDir), slug = slugFor(name, registry.slugs());
+  registry.add({ slug, name, template, port: null, createdAt: Date.now() });
+  mkdirSync(registry.worldDir(slug), { recursive: true });
+  return slug;
+}
+
+/** The launcher's arguments, for the shell world and for --create. */
+const launcherArgs = (port, { dir, marsWeb, genesis }) => ['--port', String(port), '--data', join(dir, 'launcher'), '--dev-auth', '--range', `${port + 100}-${port + 120}`,
+  '--mars-web', marsWeb, ...(genesis.templatesDir ? ['--templates-dir', genesis.templatesDir] : [])];
+
+export async function startOldPage({ template = 'worlds/templates/hello-hamlet.json', add = [], facts = null, dir, marsWeb = MARS_WEB, pkg = REPLICA_PKG, history = true, create = false, maker = null, bodies = null, log = () => {}, checkout = REPO_ROOT, bin = null, port: requestedPort = null, signal, onSpawn, onCommand, timeoutMs = 180000, caddy = process.env.CADDY ?? 'caddy', pinnedArtifacts = false } = {}) {
   dir = resolve(dir);
   const bodyArgs=oldPageBodyArgs(bodies);
   if (create && checkout !== REPO_ROOT) throw Error('old-page: checkout binding requires ordinary world recipe');
@@ -306,14 +317,9 @@ export async function startOldPage({ template = 'worlds/templates/hello-hamlet.j
     if (history && create) await registerCreator(world);
     const binding = join(dir, 'binding.json');
     if (create) return await withCreate({ world, genesis, maker: maker ?? 'Ada', dir, marsWeb, launcher, frontPort, binding, front, procs, stop, setMade: (m) => { creating = m; }, log });
-    // the shell world's row: the launcher's create with the stand-in world as its program (shell-launcher.mjs, #7198)
-    const range = (childRange ?? `${launcher + 100}-${launcher + 120}`).split('-').map(Number);
-    procs.push(await start('launcher', process.execPath, [join(checkout, 'tools/playtest/arena/new-engine/shell-launcher.mjs'), JSON.stringify({ port: launcher, dataDir: join(dir, 'launcher'), devAuth: true,
-      range, marsWebDir: marsWeb, ...(genesis.templatesDir ? { templatesDir: genesis.templatesDir } : {}) })], /\[launcher\] http/, { dir, checkout, signal, onSpawn, remaining, env: { BRAIN_MODE: 'fake', SOULS_CUTOVER_BINDING: binding, SOULS_V2_DIRECTORY: world.directory, ...(shellWaitMs ? { SIM_ENSURE_WAIT_MS: String(shellWaitMs) } : {}) } }));   // MS: My Souls reads a moved world's Souls there
-    const made = await fetch(`http://127.0.0.1:${launcher}/__sim/worlds`, { signal: AbortSignal.any([signal, AbortSignal.timeout(remaining())].filter(Boolean)), method: 'POST', headers: { authorization: 'Bearer dev:Ada', 'content-type': 'application/json' },
-      body: JSON.stringify({ name: displayName(genesis.template), template: genesis.name }) }).then((r) => r.json());
-    if (!made?.slug) throw new Error(`the launcher made no world from ${genesis.name}: ${JSON.stringify(made).slice(0, 300)}`);
-    const slug = made.slug;
+    const slug = shellWorld(join(dir, 'launcher'), { name: displayName(genesis.template), template: genesis.name });
+    procs.push(await start('launcher', process.execPath, [join(checkout, 'tools/world-launcher/launcher.mjs'), ...launcherArgs(launcher, { dir, marsWeb, genesis })], /\[launcher\] http/,
+      { dir, checkout, signal, onSpawn, remaining, env: { SIM_PLACE_SHOTS_DRAW: '0', SOULS_CUTOVER_BINDING: binding, SOULS_V2_DIRECTORY: world.directory } }));   // MS: My Souls reads a moved world's Souls there
     log(`old page's shell: /w/${slug}/`);
     // the world under its slug's own name end to end: the directory's row (its creator, its label), the stream's path
     if (history) await registerCreator(world, { name: slug, label: displayName(genesis.template), bin: bin ?? v2Bin(), signal, onCommand, onSpawn, waitMs: remaining() });
@@ -366,8 +372,7 @@ async function withCreate({ world, genesis, maker, dir, marsWeb, launcher, front
   // one template localCreate makes, so the dialog has it to send (7 Dec, #6411: an empty list sent `empty`, refused)
   const offered = join(dir, 'new-engine-templates');
   mkdirSync(join(offered, genesis.name), { recursive: true }); writeFileSync(join(offered, genesis.name, 'template'), '');
-  procs.push(await start('launcher', process.execPath, [LAUNCHER, '--port', String(launcher), '--data', join(dir, 'launcher'), '--dev-auth', '--new-engine-templates', offered,
-    '--range', `${launcher + 100}-${launcher + 120}`, '--mars-web', marsWeb, ...(genesis.templatesDir ? ['--templates-dir', genesis.templatesDir] : [])], /\[launcher\] http/,
+  procs.push(await start('launcher', process.execPath, [LAUNCHER, ...launcherArgs(launcher, { dir, marsWeb, genesis }), '--new-engine-templates', offered], /\[launcher\] http/,
     { dir, env: { BRAIN_MODE: 'fake', SOULS_CUTOVER_BINDING: binding, SOULS_V2_DIRECTORY: made.url } }));
   const base = `http://127.0.0.1:${frontPort}`;
   writeFileSync(join(dir, 'Caddyfile'), frontDoor(front, { base, launcher, directory: world.directory.replace('http://', ''), origin: world.origin.replace('http://', ''),
