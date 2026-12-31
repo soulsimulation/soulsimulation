@@ -2,7 +2,7 @@
 // world's 1,000 chess-move cases, at the kit's budget and over it, and must give the world's table byte for byte (same
 // verdicts, same counted steps, the same named refusal). Needs v2/tools/ci.sh's WASM build (target/wasm-load/pkg) and
 // the cases the world's test wrote (target/tmp/hatch). The browser is $CHROME, else Chrome or Chromium on PATH or in
-// its usual macOS place. Run: node v2/web/src/hatch/hatch.browser.mjs
+// its usual macOS place. Run: node v2/tools/hatch/hatch.browser.mjs
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
