@@ -26,7 +26,7 @@ export const HISTORY = [
   [/^tools\/test-harness\/(renames|quarantine)\.json$/, 'removed tests, each with its reason'],
   [/^packages\/conformance\/conformance\/[^/]+\.json$/, 'pins, each with the note of its day'],
   [/^v2\/client\/test\/compat\/released\//, 'clients released before'],
-  [/^worlds\/.*\.json$|\/public\/engine\/[^/]+\.json$/, 'data pinned by its hash: a changed note would be another world'],
+  [/^worlds\/.*\.json$|\/public(?:-assets)?\/engine\/[^/]+\.json$/, 'data pinned by its hash: a changed note would be another world'],
   [/^packages\/music\/history\//, 'what was taken from another repository, by its paths there'],
   [/^tools\/world-launcher\/deploy\/sim-worlds-telemetry@\.service$/, 'a unit file on the machine, compared byte for byte at a release: its comment waits for the next change of it'],
 ];
