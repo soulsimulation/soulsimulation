@@ -17,8 +17,8 @@ import {
 import { daylightFactors, smoothstep } from '../env/daylight.ts';
 import { dacos, dcos, dsin, dtan, hypot } from '../core/math.ts';
 
-// Reference values are cited from docs/engineering/RESEARCH.md #12 ("Sun position
-// for Bombay Beach") and the task brief's own worked noon-elevation approximations
+// Reference values are NOAA's for Bombay Beach
+// and the task brief's own worked noon-elevation approximations
 // (elevation_noon ~= 90 - lat + decl). Exact solar-noon times are taken from this
 // module's own sunTimes() (cross-checked below to land within ~1 min of true noon,
 // i.e. azimuth ~180 deg), not hand-picked, so the elevation comparison below isn't
@@ -45,7 +45,7 @@ test('elevation at true solar noon matches the equinox/solstice references', () 
 });
 
 test('2026-01-15 12:00 PST elevation matches the RESEARCH.md reference', () => {
-  // RESEARCH.md #12 also cites azimuth ~=177 deg here; this implementation's
+  // NOAA also gives azimuth ~=177 deg here; this implementation's
   // azimuth is verified instead via the solar-noon-is-due-south invariant above
   // and against sunTimes() below (both independently confirm ~180 deg at solar
   // noon and a later solar noon than 12:00 that day), which together indicate the
@@ -88,7 +88,7 @@ function cooperDayLengthMinutes(year: number, month: number, day: number, lat: n
 }
 
 test('sunrise/sunset within +/-2 min of NOAA for three representative dates', () => {
-  // Direct external reference: docs/engineering/RESEARCH.md #12, 2026-03-15.
+  // Direct external reference: NOAA, 2026-03-15.
   const spring = sunTimes('2026-03-15');
   assert.ok(Math.abs(minutesSinceMidnight(spring.sunriseLocal!) - minutesSinceMidnight('2026-03-15T06:52:00')) <= 3);
 

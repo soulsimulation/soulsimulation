@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Playtest orchestrator: run | review | replay | compare | preflight. See DESIGN.md §1.
+// Playtest orchestrator: run | review | replay | compare | preflight. See docs/testing/playtests.md.
 import { isMain } from '../lib/is-main.mjs';
 import { mkdirSync, existsSync, readFileSync, writeFileSync, copyFileSync, cpSync } from 'node:fs';
 import { resolve, join, dirname, basename } from 'node:path';

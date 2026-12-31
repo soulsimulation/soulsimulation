@@ -14,7 +14,7 @@
 //!   the entries) still find it. A two-handed thing is a child of one hand's slot, and the other hand counts as full
 //!   while it is held ([`free_hands`]). A thing whose entry says neither is not taken (`thing-not-carried`).
 //! - **Refusals by name.** A body with no hands asking to take: `take-needs-hands`, before any claim, so it never gets
-//!   an imaginary grip (`docs/design/custom-bodies.md`). Not enough free hands: `hands-full`, also for a hand on a
+//!   an imaginary grip (`v2/docs/bodies.md`). Not enough free hands: `hands-full`, also for a hand on a
 //!   crew's load ([`on_load`]) and for a carrier whose grip takes more than it has free ([`free_for_grip`], #8800). A
 //!   put of a thing the body
 //!   does not hold: `not-held`. A put target filled at the check, or filled since (at contact): `slot-occupied`, and

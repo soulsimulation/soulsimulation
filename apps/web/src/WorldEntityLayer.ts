@@ -1164,7 +1164,7 @@ export class WorldEntityLayer {
   private overrides = new Map<string, THREE.Vector3>();
   /** BALLOON-BODY: the native twin's yaw (Core convention: rotation.y = -yaw), so the drawn cabin's door is Core's door. */
   private overrideYaw = new Map<string, number>();
-  /** #10758, a listed stand-in (docs/architecture/camera-and-page.md): how far a thing had drifted from its place, on the page alone, when the
+  /** #10758, a listed stand-in (docs/architecture/people.md#stand-ins): how far a thing had drifted from its place, on the page alone, when the
    *  world began to move it, and since when it glides onto the world's course. */
   private setOff = new Map<string, { x: number; z: number; yaw: number; t: number }>();
   /** #4932: how far each thing that rolls has gone (gen-mesh/rolling.ts); kept by id, so a thing drawn anew goes on from there. */

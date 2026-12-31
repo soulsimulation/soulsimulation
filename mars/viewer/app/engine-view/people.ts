@@ -158,7 +158,7 @@ function clip(gltf: GLTF, name: string) {
 
 /**
  * Clone, centre on x/z, feet at y=0 (campus-life.ts 139–177), scaled uniformly so the shoulder joints
- * stand at BODY_MODEL.shoulderHeight (the body model; POSES.md). The bounding box alone (1.75 m to the
+ * stand at BODY_MODEL.shoulderHeight (the body model). The bounding box alone (1.75 m to the
  * top) would make the punk rig's body 7 % smaller than the others (its hair spikes count as height):
  * fitted by shoulders, the crowns are at ≈ 1.75 (woman), 1.77 (casual) and 1.88 m (punk, hair tips).
  * A composed look with a `height` stands bodyScaleOf × that tall (shoulders and everything else scale with it).

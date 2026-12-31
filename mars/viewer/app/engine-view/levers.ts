@@ -1,7 +1,7 @@
 // #11068: two levers a driver swings to and fro by hand to drive a thing: a boat's oars, a hand car's bars. Each is a part of
 // the thing with the role `lever` and a pivot of its own; the entry's contact point on it is where its hand goes. The part
 // (apps/web/src/gen-mesh/rolling.ts) and the hand on it (`leverHands`) are turned by the one stroke worked out here, so a hand
-// is where its grip is drawn. A listed stand-in (docs/architecture/camera-and-page.md): the world says who drives, from where
+// is where its grip is drawn. A listed stand-in (docs/architecture/people.md#stand-ins): the world says who drives, from where
 // and whether the thing goes, not the stroke.
 //
 // The beat is the world's clock, and how far into the stroke the levers are follows from when the thing began to go and

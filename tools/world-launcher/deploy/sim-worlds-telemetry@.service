@@ -1,7 +1,7 @@
 # #2541: the telemetry collector for sim-worlds@<stage>: scrapes the launcher's loopback /__sim/metrics every 15 s into
 # /srv/sim-worlds-data/<stage>/telemetry, evaluates the alert rules after each scrape, and writes the firing rules that
 # page to alert-problems.json, which /__sim/healthz folds into hostOk/hostCodes (alert:<rule>) for the outside check.
-# install.sh installs it and never enables it. Enabling is the maintainer's step (docs/operations/telemetry.md):
+# install.sh installs it and never enables it. Enabling is the maintainer's step (docs/operations.md#what-watches-the-site):
 #   systemctl enable --now sim-worlds-telemetry@production
 [Unit]
 Description=Telemetry collector and alerts for the sim-worlds@%i launcher

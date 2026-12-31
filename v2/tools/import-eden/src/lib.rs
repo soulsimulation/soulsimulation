@@ -1,7 +1,7 @@
 //! Engine v2 N1 (#2649): Eden 2026's built content as a tree (K2's `replica::tree`), from the facts file that
 //! `export/export.ts` writes. Everything goes in through [`Tree::commit`], so T2's checks run on every change.
 //!
-//! The mapping (lane notes, "How Eden maps to the tree", `v2/docs/tranche/N-space-and-movement.md`):
+//! The mapping:
 //!
 //! - world -> open ground -> each thing placed at the world root. A thing's children are its plain children and those
 //!   in its slots (slot number = the slot's place in its bake, from 1). A room slot is not a slot: it is a room node.

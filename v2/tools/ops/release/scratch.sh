@@ -3,7 +3,7 @@
 # systemd: two Eden worlds seeded by `worldd seed`, placed as `place-world.sh` places them and served by `worldd
 # serve` from their pins (C1, #3365; O18b, #3498), each with its gateway, and a `systemctl` that plays systemd's part
 # (a unit is a loop that starts its program again 100 ms after it ends; `restart` ends it; `is-active` asks if it
-# runs). Linux or macOS. Docs: v2/docs/release.md.
+# runs). Linux or macOS. Docs: docs/release.md.
 #
 #   bash scratch.sh up <dir> <install bundle> <facts.json> <entries dir>
 #                                                   the machine: lib (the install bundle's programs), data, etc, and

@@ -1,6 +1,6 @@
 // A hand that holds a flat thing up from below: the palm lies flat on the underside, the fingers open, in place of a fist about an edge that
 // may lie against the next board. The world names one point for a hand, on the thing's edge at half its thickness, and neither the face the hand
-// is on nor which way the palm looks. So both are the page's: a listed stand-in (docs/architecture/camera-and-page.md). It goes by the
+// is on nor which way the palm looks. So both are the page's: a listed stand-in (docs/architecture/people.md#stand-ins). It goes by the
 // thing and the hand together: a flat piece (plate-thing.ts) that lies about level, with this arm's shoulder under it. A board at
 // the hip or one that stands is held as before. No kind is named.
 

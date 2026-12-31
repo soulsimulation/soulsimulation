@@ -11,7 +11,7 @@ import {wavePose,WAVE_BLEND_SECONDS,type WaveSample} from './wave-blend.ts';
 //
 // Only Idle/Walk clips exist, so everything else is a procedural pose layer on top of the clip
 // (after mixer.update, every frame; the clip values are restored first, so nothing accumulates).
-// Docs: docs/engineering/POSES.md. Layers, in order:
+// Docs: docs/architecture/people.md. Layers, in order:
 // - legs / pelvis (one of):
 //   · sit (sit / sit-down / stand-up, and eat / serve with baseActivity sit): body lowered onto the
 //     seat, thighs forward, feet on the ground; a `legs-crossed` variant for about half the people
