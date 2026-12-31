@@ -4,7 +4,7 @@ Every world has exactly one **god**: its creator, who builds it through their ow
 co-builders. This page is for a contributor: how the god's seat, its background process and its edits work on a world
 the new engine runs, and where the code is. The god's agent reads the guide the world serves, `<world>/creator.md`
 (soul's `skills/creator.md`); every verb and its status against the old command is in
-[creator verbs](../../v2/docs/creator-verbs.md).
+[creator verbs](https://github.com/soulsimulation/soul/blob/main/docs/creator-verbs.md).
 
 The god's command is `node ~/.souls/soul.mjs god <verb>`: the Soul client's own program, with `god` before the verb.
 Its source is `src/creator/souls-god.mjs` in [soulsimulation/soul](https://github.com/soulsimulation/soul).

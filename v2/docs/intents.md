@@ -432,11 +432,14 @@ where it stepped off.
     `edit.door-in-it`. In the JSON batch its `op` is `link-out`, with `link` an id's text and `field`; inside a field an
     id is its two values, `[{"hex": "<32 hex>"}, <counter>]`. A node is an id, or the
     temporary name of one placed earlier in the batch (an integer). A spot is
-    `{1: position, 2: orientation, 3: support, 4: slot}` as T4's pose writes them (4 left out when none). The kind is
-    split so no text is over the text limit. Any actor's edit reads; the world refuses one from anyone but its
+    `{1: position, 2: orientation, 3: support, 4: slot}` as T4's pose writes them (4 left out when none). A thing put in
+    another with no slot and no support, inside one of that thing's boxes, is raised to rest on that box's top (#7503).
+    The kind is split so no text is over the text limit. Any actor's edit reads; the world refuses one from anyone but its
     creator (`edit.not-the-creator`), checks the rest off the clock thread and answers each batch once (rule 8): a
     receipt mapping each name to the id the world minted, or the refusal's name and the operation that failed (a
-    thing whose solid would stand through another's: `edit.overlaps-thing`, #8001). A value for a thing's state is
+    thing whose solid would stand through another's: `edit.overlaps-thing`, #8001; a seat placed or moved with its stand
+    point in the clearance of a doorway or a stair, when the map the edit leaves has no ground within reach to take it
+    from: `edit.place-in-passage`, #7820, naming the seat and its slot). A value for a thing's state is
     held to the entry of the thing's kind (#9928): `true` or `false`, a whole number within its limits, a name of its
     list. A batch that is one set is refused `state.value` for a wrong one, with what the field takes. Any other batch
     is never refused for it, since nothing tells an import, a clone and a saved batch from what a creator writes by
