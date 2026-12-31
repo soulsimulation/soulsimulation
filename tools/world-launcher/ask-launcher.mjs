@@ -1,5 +1,8 @@
 // What the launcher's tests ask it with, and the worlds they give it.
+import { createHash } from 'node:crypto';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { request } from 'node:http';
+import { join } from 'node:path';
 import { Readable, duplexPair } from 'node:stream';
 import { slugFor } from './registry.mjs';
 
@@ -27,4 +30,39 @@ export function listed(launcher, name, more = {}) {
   const slug = slugFor(name, launcher.registry.slugs());
   launcher.registry.add({ slug, name, template: 'empty', port: null, createdAt: Date.now(), ...more });
   return slug;
+}
+
+/** The client a world serves its agents and its page, as a release writes the folder. → `dir` */
+export function servedClient(dir) {
+  mkdirSync(dir, { recursive: true });
+  const file = (name, text) => { writeFileSync(join(dir, name), text); return { name, bytes: Buffer.byteLength(text), sha256: createHash('sha256').update(text).digest('hex') }; };
+  const client = file('eden.mjs', 'test client'), skill = file('skill.md', 'test skill');
+  writeFileSync(join(dir, 'soul-client.json'), JSON.stringify({ ...client, contract: 'souls-v2/1', version: '3.0.0', skill, files: [client, skill, file('replica.js', 'test module'), file('replica_bg.wasm', 'test wasm')] }));
+  return dir;
+}
+
+/** What a launcher is opened with for `slugs`, worlds of its list that the new engine runs now: the binding and the
+ *  routes file, in `dir`. (A launcher that already runs sees a binding written later within a second.) */
+export function movedTo(dir, slugs) {
+  const routesFile = join(dir, 'routes.json'), cutoverBindingFile = join(dir, 'binding.json'), clientDir = servedClient(join(dir, 'client'));
+  writeFileSync(routesFile, JSON.stringify({ schema: 'souls/world-routes/1', worlds: Object.fromEntries(slugs.map((s) => [s, { canonical: true, stream: `/s/w/${s}/views/` }])) }));
+  writeFileSync(cutoverBindingFile, JSON.stringify({ schema: 'souls/cutover-binding/2', worlds: slugs.map((s) => ({ oldWorldId: `${s}-1`, canonicalSlug: s, routesFile, clientDir })) }));
+  return { cutoverBindingFile };
+}
+
+/** What a launcher is opened with where New world works: a binding and a routes file in `dir`, and a directory that makes
+ *  each world at once and routes it. The directory has no port either: `mock` (node:test's, or a test's `t.mock`) answers
+ *  the launcher's `fetch` of it, and hands every other fetch on. */
+export function makingWorlds(mock, dir) {
+  const routesFile = join(dir, 'routes.json'), cutoverBindingFile = join(dir, 'binding.json'), clientDir = servedClient(join(dir, 'client')), v2DirectoryUrl = 'http://directory.test';
+  const rows = new Map(), real = globalThis.fetch;
+  const route = (slug) => { const table = JSON.parse(readFileSync(routesFile, 'utf8')); table.worlds[slug] = { canonical: true, stream: `/s/w/${slug}/views/` }; writeFileSync(routesFile, JSON.stringify(table)); };
+  writeFileSync(routesFile, JSON.stringify({ schema: 'souls/world-routes/1', worlds: {} }));
+  writeFileSync(cutoverBindingFile, JSON.stringify({ oldWorldId: 'first-1', canonicalSlug: 'first', routesFile, clientDir }));
+  mock.method(globalThis, 'fetch', async (at, asked = {}) => {
+    if (!String(at).startsWith(`${v2DirectoryUrl}/`)) return real(at, asked);
+    if (asked.method === 'POST') { const { name, label, template } = JSON.parse(asked.body); rows.set(name, { name, label, template, creator: 'person', made: 1, ready: true }); route(name); return Response.json({ world: rows.get(name), epoch: 1 }); }
+    return Response.json({ worlds: [...rows.values()], templates: ['empty'] });
+  });
+  return { cutoverBindingFile, v2DirectoryUrl, v2CreatePollMs: 20 };
 }

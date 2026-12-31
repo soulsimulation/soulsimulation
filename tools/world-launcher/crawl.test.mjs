@@ -1,13 +1,12 @@
-// #894: robots.txt, sitemap.xml and the noindex rules, unit and through a real launcher with stand-in worlds.
+// #894: robots.txt, sitemap.xml and the noindex rules, unit and through a real launcher with worlds the new engine runs.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { CRAWLERS, NOINDEX, SECURITY_CONTACT, SITE_REDIRECTS, faviconAsset, robotsTxt, securityTxt, sitemapXml } from './crawl.mjs';
+import { asker, listed, movedTo } from './ask-launcher.mjs';
 import { openLauncher } from './launcher.mjs';
-import { standIn } from './stand-in.mjs';
-import { testPort } from '../lib/test-port.ts';
 
 test('robots.txt names every crawler, allows the site, disallows the private paths and points at the sitemap', () => {
   const t = robotsTxt({ origin: 'https://soul.game' });
@@ -51,28 +50,21 @@ test('terms and privacy go to their docs sections; the favicon is the built 32 p
   assert.equal(faviconAsset(['sim-icon-320-abcdef0123.png', 'sim-icon-32-x.png']), null);
 });
 
-const PORT = Number(process.env.CRAWL_TEST_PORT ?? await testPort(7)), RANGE = [PORT + 1, PORT + 6];
 const dir = mkdtempSync(join(tmpdir(), 'launcher-crawl-test-'));
 const templatesDir = join(dir, 'templates'); mkdirSync(templatesDir);
 writeFileSync(join(templatesDir, 'plain.json'), JSON.stringify({ schema: 'genesis/1', name: 'Plain', description: 'x', batches: [] }));
 const webDir = join(dir, 'web'); mkdirSync(webDir); writeFileSync(join(webDir, 'index.html'), '<!doctype html><title>Souls</title>'); writeFileSync(join(webDir, 'changelog.html'), '<!doctype html>'); writeFileSync(join(webDir, 'llms.txt'), '# Souls\n');
 const ICON = Buffer.from([0x89, 0x50, 0x4e, 0x47, 1, 2, 3]); mkdirSync(join(webDir, 'assets')); writeFileSync(join(webDir, 'assets', 'sim-icon-32-0123456789.png'), ICON); writeFileSync(join(webDir, 'assets', 'sim-icon-180-0123456789.png'), 'x');
-const born = join(dir, 'born.mjs');
-writeFileSync(born, `import { DatabaseSync } from 'node:sqlite'; import { join } from 'node:path';
-const db = new DatabaseSync(join(process.env.DATA_DIR, 'sim.db')); db.exec('CREATE TABLE IF NOT EXISTS world_meta_v1 (world_id TEXT PRIMARY KEY, body TEXT)');
-db.exec('CREATE TABLE IF NOT EXISTS god_tokens_v1 (world_id TEXT NOT NULL, token_hash TEXT NOT NULL, label TEXT, created_at INTEGER NOT NULL, last_used INTEGER, PRIMARY KEY (world_id, token_hash))');
-if (!db.prepare('SELECT 1 FROM world_meta_v1 WHERE world_id=?').get(process.env.WORLD_KEY + '-1')) db.prepare('INSERT INTO world_meta_v1 VALUES (?, ?)').run(process.env.WORLD_KEY + '-1', JSON.stringify({ owner: process.env.WORLD_OWNER_ID || null }));
-db.close(); await import(${JSON.stringify(new URL('./fake-world.mjs', import.meta.url).pathname)});`);
-const command = (w, port) => standIn(w, port, { script: born });
-let L;
-before(async () => { L = await openLauncher({ port: PORT, range: RANGE, dataDir: join(dir, 'data'), webDir, templatesDir, command, eager: 0, log: () => {} }); });
+let L, api;
+before(async () => { L = await openLauncher({ listen: false, dataDir: join(dir, 'data'), webDir, templatesDir, eager: 0, log: () => {}, ...movedTo(dir, ['garden', 'hidden-garden']) }); api = asker(L); });
 after(async () => { await L?.close(); });
-const api = (p, o = {}) => fetch(`http://127.0.0.1:${PORT}${p}`, o);
 const post = (p, body) => api(p, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
-const locs = async () => [...(await (await api('/sitemap.xml')).text()).matchAll(/<loc>([^<]+)<\/loc>/g)].map((m) => m[1].replace(`http://127.0.0.1:${PORT}`, ''));
+/** A world's page, as a browser or a crawler asks for it. */
+const page = (slug) => api(`/w/${slug}/`, { headers: { accept: 'text/html' } });
+const locs = async () => [...(await (await api('/sitemap.xml')).text()).matchAll(/<loc>([^<]+)<\/loc>/g)].map((m) => m[1].replace(L.url, ''));
 
 test('through the launcher: robots and sitemap answered without a world, a listed world indexable, an unlisted one noindex everywhere, flips at once', async () => {
-  const o = `http://127.0.0.1:${PORT}`;
+  const o = L.url;
   let r = await api('/robots.txt');
   assert.equal(r.status, 200); assert.match(r.headers.get('content-type'), /^text\/plain/); assert.equal(r.headers.get('x-robots-tag'), null);
   assert.match(await r.text(), new RegExp(`Sitemap: ${o}/sitemap.xml`));
@@ -83,16 +75,16 @@ test('through the launcher: robots and sitemap answered without a world, a liste
   for (const p of ['/', '/changelog']) { r = await api(p); assert.equal(r.status, 200, p); assert.equal(r.headers.get('x-robots-tag'), null, p); }
   r = await api('/__sim/worlds.json'); assert.equal(r.headers.get('x-robots-tag'), NOINDEX);
 
-  for (const name of ['Garden', 'Hidden Garden']) assert.equal((await post('/__sim/worlds', { name, template: 'plain' })).status, 201);
+  for (const name of ['Garden', 'Hidden Garden']) listed(L, name, { template: 'plain' });
   assert.equal((await post('/__sim/op/set-unlisted', { slug: 'hidden-garden', unlisted: true })).status, 200);
   assert.deepEqual(await locs(), ['/', '/changelog', '/w/garden/'], 'listed worlds only');
   assert.ok(!(await (await api('/robots.txt')).text()).includes('hidden-garden'), 'robots.txt never names an unlisted world');
-  r = await api('/w/garden/v1/config'); assert.equal(r.status, 200); assert.equal(r.headers.get('x-robots-tag'), null, 'a listed world passes its own headers');
-  r = await api('/w/hidden-garden/v1/config'); assert.equal(r.status, 200); assert.equal(r.headers.get('x-robots-tag'), NOINDEX, 'an unlisted world is noindex');
-  r = await api('/w/hidden-garden/v1/world/snapshot'); assert.equal(r.headers.get('x-robots-tag'), NOINDEX);
+  r = await page('garden'); assert.equal(r.status, 200); assert.equal(r.headers.get('x-robots-tag'), null, 'a listed world passes its own headers');
+  r = await page('hidden-garden'); assert.equal(r.status, 200); assert.equal(r.headers.get('x-robots-tag'), NOINDEX, 'an unlisted world is noindex');
+  r = await api('/w/hidden-garden/v1/world/seq'); assert.equal(r.headers.get('x-robots-tag'), NOINDEX);
   // #897: the root llms.txt lists listed worlds' readers; an unlisted world has none
   const llms = await (await api('/llms.txt')).text();
-  assert.ok(llms.includes(`(http://127.0.0.1:${PORT}/w/garden/llms.txt)`) && !llms.includes('hidden-garden'), llms);
+  assert.ok(llms.includes(`(${L.url}/w/garden/llms.txt)`) && !llms.includes('hidden-garden'), llms);
   for (const p of ['/w/hidden-garden/llms.txt', '/w/hidden-garden/llms%2Etxt', '/w/hidden-garden/%6Clms.txt']) { r = await api(p); assert.equal(r.status, 404, p); assert.equal((await r.json()).code, 'world.unlisted', p); }
   r = await api('/w/garden/llms.txt'); assert.notEqual((await r.text()).includes('world.unlisted'), true, 'a listed world answers its own reader');
   // #6198: the chat-app connector answers MCP behind the front door; the site's card and a world's /mcp (any method, the
@@ -107,10 +99,10 @@ test('through the launcher: robots and sitemap answered without a world, a liste
   // listing and unlisting apply at once, to both the sitemap and the header
   assert.equal((await post('/__sim/op/set-unlisted', { slug: 'hidden-garden', unlisted: false })).status, 200);
   assert.deepEqual((await locs()).sort(), ['/', '/changelog', '/w/garden/', '/w/hidden-garden/']);
-  assert.equal((await api('/w/hidden-garden/v1/config')).headers.get('x-robots-tag'), null);
+  assert.equal((await page('hidden-garden')).headers.get('x-robots-tag'), null);
   assert.equal((await post('/__sim/op/set-unlisted', { slug: 'garden', unlisted: true })).status, 200);
   assert.deepEqual(await locs(), ['/', '/changelog', '/w/hidden-garden/']);
-  assert.equal((await api('/w/garden/v1/config')).headers.get('x-robots-tag'), NOINDEX);
+  assert.equal((await page('garden')).headers.get('x-robots-tag'), NOINDEX);
 });
 
 test('through the launcher (#8160): /terms and /privacy redirect, /favicon.ico is the icon, security.txt answers, never a world', async () => {
