@@ -8,7 +8,7 @@ import {groundPoses,recordedBody} from '../src/replay/recorded-body.ts';
 import {FloaterView} from '../src/people/floaters.ts';
 import {sampleTake} from '../src/replay/take/replay.ts';
 import type {Take} from '../src/replay/take/types.ts';
-import {chunkOf,TICKS,type Body,type WorldSample} from '../src/v2-engine/takes.ts';
+import {chunkOf,type Body,type WorldSample} from '../src/v2-engine/takes.ts';
 
 const DT=0.05,B=100,HOVER=1.2,MM=1000;
 /** A Little Martian's record (v2/tools/import-body/presets.ts): the page's own 1.45 m beside the world's hover. */

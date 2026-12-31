@@ -5,7 +5,6 @@ import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { Terrain, TILE_M, TILE_N, tileKey, type Ground } from '@souls/ground';
 import { FarGround } from '../../ground/FarGround.ts';
-import { BLOCK_M } from '../../ground/ground-size.ts';
 import { NO_GROUND, type Sheet, type SquareName, type Tile } from './far-ground.ts';
 import { SheetGround } from './sheet-ground.ts';
 import { fixTerrain } from './scene-offer.ts';

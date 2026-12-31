@@ -6,9 +6,8 @@ import {fileURLToPath} from 'node:url';
 import * as THREE from 'three';
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
 import {CHARACTER_WIRE,CHARACTER_CLIPS} from './character-wire.ts';
-import {templateFromGltf,createRig} from './people.ts';
+import {templateFromGltf} from './people.ts';
 import {HumanViews,setHumanGround,type SampledHuman} from './humans.ts';
-import {idPhase} from './activity-poses.ts';
 
 const rigDir=process.env.HUMAN_RIG_DIR??fileURLToPath(new URL('../../public-assets/modular/environment/',import.meta.url));
 async function template(name:'woman'|'casual') {

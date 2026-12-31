@@ -7,7 +7,6 @@ import { readFileSync } from 'node:fs';
 import { registerHooks } from 'node:module';
 import * as THREE from 'three';
 import { WorldModel, coreLibrary, type Entity } from '@souls/world-compiler';
-import { sampleTake } from '../replay/take/replay.ts';
 import type { Take } from '../replay/take/types.ts';
 import { arrivalMark } from '../start/arrival-marks.ts';
 import { CarriedParts } from '../v2-engine/take-parts.ts';
