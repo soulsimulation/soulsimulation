@@ -87,7 +87,7 @@ decisions; task details remain in journals and private state.
 ## Execute and switch tools
 
 Cloud is the default once a clean task's setup, access and checks have actually worked. Use laptops for needed
-native/browser/audio proof or quiet measurements, and Modal for authorized release gates. Follow
+native/browser/audio proof or quiet measurements. Follow
 [development setup](../development.md) and [focused testing](../testing.md); reuse assets and passing evidence.
 
 Claude and Codex use the same repository instructions and issue/PR records. Before switching, checkpoint the branch,

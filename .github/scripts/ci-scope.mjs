@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Picks the CI jobs a change needs, from the same path map the release gate uses (`release-gate.mjs --scope auto`).
+// Picks the CI jobs a change needs, from the path map (path-map.mjs) and the jobs' own paths.
 //
 //   node .github/scripts/ci-scope.mjs --base <ref|sha> [--head <ref|sha>] [--event <name>]   (or --files a,b,c for tests)
 //
@@ -23,20 +23,19 @@
 // ci run (--green-at-head) has nothing left to do: no qualify leg, no smoke and no repo job (output `green`). `green --repo o/r --sha <sha> [--self <run id>] [--events a,b]` prints whether
 // the head's newest ci run (of those events, when given) passed; it reads GH_TOKEN and needs no gh CLI.
 // Pull request, merge_group and push runs never run the legs JOBS marks `heavy: true` (lightOnly): they run once a day
-// in the scheduled full run on main, on a manual run, and before a release in the remote gate, not per change.
+// in the scheduled full run on main, and on a manual run, not per change.
 import { execFileSync } from 'node:child_process';
 import { appendFileSync, readFileSync } from 'node:fs';
 import { join, posix, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { REQUIRED_STEPS, scopeFor } from '../../tools/test-harness/release-gate.mjs';
+import { STEPS, scopeFor } from './path-map.mjs';
 import { SHARE } from '../../tools/kit/pack.mjs';
 import { TOOL_DIRS } from './tool-tests.mjs';
 import { TEST_LEGS, legDurations, legTestFiles } from './test-legs.mjs';
 
-// The qualify matrix. `steps` are the gate steps that make a job relevant, and the job runs the same command as that
-// step in tools/test-harness/one-validation.sh (web: V4-web, launcher: V3-launcher-unit, client-cli: V3-client-cli);
-// `assets` says whether the job pulls media first. Keep this list and the case block in ci.yml in step;
-// ci-scope.test.mjs checks that every step the scope map can select has a job.
+// The qualify matrix. `steps` are the path map's suites (path-map.mjs) the job runs (web: V4-web, launcher:
+// V3-launcher-unit, client-cli: V3-client-cli); `assets` says whether the job pulls media first. Keep this list and the case block in ci.yml in step;
+// ci-scope.test.mjs checks that every suite the path map can select has a job.
 // `heavy: true` sends the job to the self-hosted pool CI_HEAVY_RUNNER when that variable is set (runnerFor, ci.yml's
 // qualify runs-on): the legs whose hosted median is over about 8 minutes. The short legs stay on ubuntu-latest, so one
 // run uses both pools at once (docs/testing.md#self-hosted-runners).
@@ -134,7 +133,7 @@ export const PICKUP_PATHS = /^v2\/client\/(?:release\.json$|pin(?:\.test)?\.mjs$
 
 export const JOBS = [
   // paths: a baseline or budget change is tools-only, so no step selects it, and this job is what compares it (#1117).
-  { name: 'types-web', kind: 'types-web', light: true, assets: true, steps: ['V1-types', 'V2-build-root', 'V2-build-worlds', 'V3-bundle'], paths: /^tools\/test-harness\/bundle-budget\// },
+  { name: 'types-web', kind: 'types-web', light: true, assets: true, steps: ['V1-types', 'V2-build-root', 'V3-bundle'], paths: /^tools\/test-harness\/bundle-budget\// },
   { name: 'packages', kind: 'packages', assets: true, heavy: true, steps: ['V3-packages', 'V3-walk'] },
   // V4-web in TEST_LEGS.web.legs duration-balanced legs (test-legs.mjs, #8363): one job ran 14 to 18 minutes of its 20.
   ...Array.from({ length: TEST_LEGS.web.legs }, (_, shard) => ({ name: `web-${shard}`, kind: 'web', shard, light: true, assets: true, steps: ['V4-web'] })),
@@ -152,7 +151,7 @@ export const JOBS = [
   // apps/web (the scope map) and mars/ (unmapped: every job), and in the full runs. Never heavy: as the native leg it
   // replaces (#1162), its camera budgets are wall time, which a shared host under load misses.
   { name: 'mars-engine', kind: 'mars-engine', assets: true, steps: ['V3-mars-engine'] },
-  // Also no gate step (#1111). It runs the tools' own tests (tool-tests.mjs, #8840); one holds docs/site/client to the client the pin names, so the pin picks it. Others import
+  // Also no suite of the path map (#1111). It runs the tools' own tests (tool-tests.mjs, #8840); one holds docs/site/client to the client the pin names, so the pin picks it. Others import
   // about a hundred of the page's modules, or read its files by their text, so the page's code picks it, and
   // the physical manifest's check reads the kit's lists of assets (core-kit/*.json) (#11205).
   { name: 'soul-tools', kind: 'soul-tools', light: true, assets: false, steps: [], paths: new RegExp(String.raw`^(?:(?:tools/(?:world-launcher/soul|physical-manifest)|content|packages/form-rules|packages/world-compiler/src/core-kit|docs/site/client|apps/web/(?:src|test)|${TOOL_DIRS.join('|')})/|docs/design/physical-coordination-manifest\.json$|v2/client/release\.json$)`) },
@@ -178,7 +177,7 @@ export const JOBS = [
   // tools/floaters (#8771): its own npm package, outside the pnpm workspace, so no other job installs its lock file.
   // `pathsOnly`: only a change in the folder and the full runs.
   { name: 'floaters', kind: 'floaters', light: true, assets: false, steps: [], pathsOnly: true, paths: /^tools\/floaters\// },
-  // Engine v2 (#2635, K15 #2637): no gate step (v2/ is scope `none`), picked by its own paths. It builds and tests the
+  // Engine v2 (#2635, K15 #2637): no suite of the path map (v2/ is scope `none`), picked by its own paths. It builds and tests the
   // Rust workspace with v2/tools/ci.sh, on the toolchain v2/rust-toolchain.toml pins, without the pnpm install, in
   // V2_LEGS parallel legs (`ci.sh <leg>`): together the same checks as one `ci.sh` run, in about half the wall time.
   // Each leg by its own inputs (V2_PATHS): a client or page change skips the sim, worldd and WASM legs.
@@ -203,7 +202,7 @@ export const JOBS = [
   // release stands on the last of them. In five parts: in three and in four, one of them took its 45 minutes.
   ...[0, 1, 2, 3, 4].map(k => ({ name: `v2-goes-back-${k}`, kind: 'v2', leg: `goes-back-${k}`, assets: false, steps: [], fullOnly: true })),
   // The walk of every committed template (#10160: `ci.sh walk`, v2/tools/walk-gate/walk.mjs), when a template changes. Its
-  // gate step, V3-walk, is in the `packages` job, which is heavy, so a pull request left it to the daily run: a chalkboard that
+  // suite, V3-walk, is in the `packages` job, which is heavy, so a pull request left it to the daily run: a chalkboard that
   // sealed off a corner of Eden's market was green (#10143). `within`: the full runs' packages leg walks them already.
   { name: 'v2-walk', kind: 'v2', leg: 'walk', pnpm: true, within: 'packages', assets: false, steps: [], pathsOnly: true, paths: /^worlds\/templates\// },
   // The speed bars (`ci.sh speed-bars`), full runs only: their release build of the tests, 11 to 15 minutes, took the
@@ -229,8 +228,8 @@ export function runnerFor(job, heavyRunner = '', lightRunner = '') {
 }
 
 /** Events whose runs leave the `heavy: true` legs to the daily full run (Gene, 18 Nov: startup mode, merge no slower than
- * lanes implement). The scheduled run on main (06:23 UTC) and manual runs check every job (FULL_EVENTS), and the remote
- * gate runs everything before a release (docs/testing.md#ci-window). Scheduled, manual and requested runs keep them. */
+ * lanes implement). The scheduled run on main (06:23 UTC) and manual runs check every job (FULL_EVENTS;
+ * docs/testing.md#ci-window). Scheduled, manual and requested runs keep them. */
 export const LIGHT_EVENTS = ['pull_request', 'merge_group', 'push'];
 
 /** The jobs a run of `event` does itself (`include`), and the names of the heavy legs it leaves to the daily run. */
@@ -267,13 +266,13 @@ export const FRAGMENT = /^changes\//;
 
 /** The jobs a diff needs. No diff (null: no usable base, or an unreadable one) and an empty diff run every job. A diff
  * confined to the low-risk paths runs only the jobs their own `paths` pick (soul-tools, the v2 legs for
- * content/kinds and moves) and, for form-rules source, the web jobs; any other diff is picked by the release gate's path
+ * content/kinds and moves) and, for form-rules source, the web jobs; any other diff is picked by the path
  * map, where an unmapped path (the lockfile, .github, content/ outside the low-risk folders ...) runs every job. A v2 leg
  * is left out of that only for a folder whose readers are known (KNOWN_READERS). */
 export function jobsFor(all, reason = all === null ? 'no usable base' : 'an empty diff') {
-  if (!all?.length) return { scope: 'full', steps: [...REQUIRED_STEPS], include: JOBS.map(strip).map(withTests(all)), diff: { reason } };
+  if (!all?.length) return { scope: 'full', steps: [...STEPS], include: JOBS.map(strip).map(withTests(all)), diff: { reason } };
   // A changelog fragment beside code selects nothing itself (the repo job checks fragments on every run); left in, the
-  // gate's map reads changes/ as unmapped and every PR with a fragment ran every job.
+  // path map reads changes/ as unmapped and every PR with a fragment ran every job.
   const files = all.some(f => !FRAGMENT.test(f)) ? all.filter(f => !FRAGMENT.test(f)) : all;
   if (lowRisk(files)) {
     const web = files.some(f => LOW_RISK_WEB.test(f)) ? ['types-web', 'web'] : [];
@@ -523,7 +522,7 @@ async function main(argv) {
   if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, `unscoped=${unscoped.join(' ')}\n`);
   if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY,
     `### CI scope: ${plan.scope}\n\nJobs: ${plan.include.map(j => '`' + j.name + '`').join(', ') || 'none (docs/tools only)'}; local smoke: ${out.smoke}; release bundle: ${out.bundle}\n` +
-    (own.daily.length ? `\nLeft to the daily full run on main (06:23 UTC) and the release gate: ${own.daily.map(n => '`' + n + '`').join(', ')}\n` : '') +
+    (own.daily.length ? `\nLeft to the daily full run on main (06:23 UTC): ${own.daily.map(n => '`' + n + '`').join(', ')}\n` : '') +
     (plan.deferred ? `\n**Full CI deferred** (${plan.why}): ${own.include.length} job(s) selected, none run. Mark the PR ready for review to run them (docs/testing.md#ci-window).\n` : ''));
   if (process.env.GITHUB_STEP_SUMMARY && unscoped.length) appendFileSync(process.env.GITHUB_STEP_SUMMARY, `\nChanged and checked by nothing: ${unscoped.map(f => '`' + f + '`').join(', ')}\n`);
 }

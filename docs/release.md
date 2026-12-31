@@ -37,8 +37,6 @@ service and data names stay `sim-*`. Every listed world runs the engine's `world
   it a run takes main's HEAD.
 - <a id="release-freeze"></a>**No freeze.** The repository variable `RELEASE_FREEZE` is read only when the input
   `sha` is empty (a run then refuses unless main's HEAD is the commit it names). Pin the sha instead.
-- **No required gate receipt.** The input `gate` defaults to `report`: the job `receipts` is skipped and nothing
-  waits for a Modal gate receipt. `gate=required` restores the old check ([accepted exceptions](#accepted-exceptions)).
 - **The nightly.** A release is main at a green nightly (`ci.yml`'s daily full-scope run on main, 06:23 UTC), or its
   summary says why not. `release-v2.yml`'s preflight prints the last completed full run's result, commit and age (the
   daily one, or one by hand with no PR; scheduled runs that stood down for it are skipped and counted, #8017; one
@@ -70,9 +68,7 @@ Add `-f reseed=fresh` when the new build cannot read Eden's store. The inputs:
 | `v2` | true | Also release the engine (the jobs `v2` and `v2-move`); `false` releases the page alone |
 | `reseed` | none | `fresh`, or a label to resume: Eden's reseed on this build before the move (`rollback-v2.yml -f reseed=<label> -f dry_run=false` undoes it) |
 | `eyes` | `gpu-runner` | Where the browser checks run: the `eyes` job on a `souls-timed` GPU runner, a GPU workstation (`laptop`), or the hosted runner (`runner`, no GPU) |
-| `gate` | `report` | `required` makes a real ship need the receipts release (the old path) |
 | `accept_host_codes`, `unload_still` | none | Passed to ship.sh (`--accept-host-codes`, such as `halted`; `--unload-still 0\|1`) |
-| `receipts`, `accept_exceptions`, `receipts_only` | none, false, false | The gate-receipt path, used only with `gate=required` ([history](history/release-until-0.157.md#the-release-workflow)) |
 | `feed_only` | false | Post the feed item of a release already live and tagged, and stop (the job `feed`) |
 | `eyes_only` | false | Run the walks, poster, stall, header controls and the look against the live build, and stop |
 | `go_on_from` | none | The id of a red run whose page is live: check it again and publish ([below](#going-on-after-a-red-check)) |
@@ -88,12 +84,10 @@ GitHub Release and changelog (`-f target=production -f dry_run=false`; [v2/docs/
 1. **preflight.** Main only; the inputs are sane; the tag `v<version>` does not exist; the pin or the freeze (above);
    `tools/changelog/compile.mjs --check`; the old client's stamp; with `v2`, the engine's checks at the head (main's
    copy of `v2/tools/ops/release/release.sh checks`), so a refusal stops both releases before anything moves.
-2. **receipts.** Skipped in a dry run and at `gate=report`. It runs for `receipts_only` or a real ship under
-   `gate=required`.
-3. **v2.** `release-v2.yml` with `part=stage`. Its job `preflight` checks the head again; its job `release` builds
+2. **v2.** `release-v2.yml` with `part=stage`. Its job `preflight` checks the head again; its job `release` builds
    `worldd`, `gatewayd`, `directoryd`, the ops tools, the templates tool and the page's WASM (`replica`), prepares the
    body assets, bundles them with the pinned client (`release.sh bundle`) and stages the bundle on the machine by hash.
-4. **v2-move.** `release-v2.yml` with `part=move`: its job `release` again, without the build. Eden's reseed when asked
+3. **v2-move.** `release-v2.yml` with `part=move`: its job `release` again, without the build. Eden's reseed when asked
    (its pre-check alone in a dry run); the read-only plans (the front door, first in the summary, with any of its install's own checks that would refuse, run read only,
    as a warning; the owner's mailbox,
    the kept inbox, the Eden alias, each world's library entries); then, in a real release, the move by canary (one
@@ -125,7 +119,7 @@ GitHub Release and changelog (`-f target=production -f dry_run=false`; [v2/docs/
      and names that file: the owner takes that site out, and the next such release installs it. Until then `domains`
      gives the warning `domains.not-ours` (souls.game's answers are not our file's), not a problem, so `ship` still
      runs; once our file answers, a wrong answer from it is a problem. The warning is retired when #4972 closes.
-5. **ship** and **eyes**, side by side, once v2-move has passed, so the new page is walked against the origin, gateway
+4. **ship** and **eyes**, side by side, once v2-move has passed, so the new page is walked against the origin, gateway
    and worlds it was built for. **ship** (the `production` environment) pulls media, builds the Mars web overlay and
    the changelog page with this release's section, waits up to 20 minutes for
    the eyes' probe, then runs [ship.sh](#shipsh) with `--no-eyes` (and `--no-switch` in a dry run). After the
@@ -138,10 +132,10 @@ GitHub Release and changelog (`-f target=production -f dry_run=false`; [v2/docs/
    takes them away. Edits that were not placed measure nothing (#9551): the verdict says `edits not measured`, with the
    reason, and eyes fails, as for any failed check. The two meet by commit status on the sha (`release/ship`, `release/eyes`);
    ship waits up to 45 minutes for the verdict and fails closed without a pass.
-6. **eden-check**, **controls** and **look**, once ship has passed. eden-check reads `/w/eden/`: it answers and names
+5. **eden-check**, **controls** and **look**, once ship has passed. eden-check reads `/w/eden/`: it answers and names
    the build it should. controls clicks every main header control on every moved world's page on the GPU runner, and
    fails on any console error or 4xx/5xx from the page's own origin. look is [the look](#the-look) at the real address.
-7. **publish.** Real releases only, once ship, v2-move, eden-check, controls and look passed: compiles `changes/` into
+6. **publish.** Real releases only, once ship, v2-move, eden-check, controls and look passed: compiles `changes/` into
    `CHANGELOG.md`, tags `v<version>` on the sha, creates the GitHub Release and opens the changelog commit as a pull
    request (`release/changelog-<version>`; the ruleset refuses a direct push to main).
 
@@ -341,9 +335,9 @@ dispatch. Start only when `gh run list --workflow release.yml --status in_progre
    Souls' home `SOULS_HOME=$S`; and its one Soul, named in every command (`--soul Ada`; `Ada next` to listen). A refusal
    by an agent's own safety check ends that seat, with nothing typed back. The Foreman and the creator are the
    operator's, never an agent's.
-8. **O** waits until `SOULS_HOME=$G node soul.mjs god describe` lists the ground; before that, `place` is refused
+7. **O** waits until `SOULS_HOME=$G node soul.mjs god describe` lists the ground; before that, `place` is refused
    `scene.where`.
-9. **O**, in the checkout, places one site at a time (#6499): site A first, site B only once pass 1 is over and its four
+8. **O**, in the checkout, places one site at a time (#6499): site A first, site B only once pass 1 is over and its four
    builders have left, the shade after pass 2. Each prints the plan's id, the Foreman's point, the four stations and the
    one act that opens the build (`open`, for `act --request-json`).
    `SOULS_HOME=$G node tools/playtest/rack-bay/site.mjs place --god '["node","<that folder>/soul.mjs","god"]' --list tools/playtest/rack-bay/fixtures/single-bay-east-final-sheet.json --plan mars:deck_single --at 4,8.5`
@@ -389,13 +383,6 @@ read in one release and written in the next, or is left out by the older engine.
   worlds="<world> ..." -f dry_run=false`; a reseed's undo is `-f reseed=<label> -f dry_run=false`. Without
   `dry_run=false` either only looks
   ([a rollback](../v2/docs/release.md#a-rollback)).
-
-## Accepted exceptions
-
-Only on the old path, with `gate=required`: a gate blocked only by blockers the maintainer accepted ships when the
-receipts release also holds `accepted-exceptions.json` and the dispatch says `accept_exceptions=true`
-(`root-release.mjs accepted`). The file's schema and the rules it is matched by:
-[history](history/release-until-0.157.md#accepted-exceptions).
 
 ## Configuration
 

@@ -1,9 +1,8 @@
 # Application checks on isolated runners, scoped to what a change touches. The daily scheduled run on main and manual
 # runs are full scope (every qualify job and the local smoke): the merge train lands T0-T2 PRs without re-testing them
 # only while main's latest full-scope run is green (.github/scripts/merge-train.mjs, mainCiState).
-# The job matrix is the release gate's CPU contract split for GitHub runners; `scope` picks jobs with the same path
-# map as `tools/test-harness/release-gate.mjs --scope auto` (.github/scripts/ci-scope.mjs). Branch protection requires
-# the single `ci-ok` check. The full Modal gate still qualifies releases (release.yml); CI is the per-PR check.
+# `scope` picks the jobs by path (.github/scripts/ci-scope.mjs, path-map.mjs). Branch protection requires the single
+# `ci-ok` check.
 # CI window (docs/testing.md#ci-window): every push to a ready (non-draft) pull request runs its jobs once, with no label;
 # a draft runs scope and repo, and ci-ok fails as "full CI deferred" when heavy jobs were selected, until it is marked
 # ready. Labels start no run. In the merge queue no test runs again: a PR enters only with its required checks green at
@@ -136,9 +135,9 @@ jobs:
         with: { fetch-depth: 0 }
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with: { node-version: 22 }
-      # #1462: a removed or renamed gate test is declared in tools/test-harness/renames.json in the same change, and a
-      # newly skipped one in quarantine.json, so a release never blocks on an intended rewrite (docs/testing/remote-gate.md#renames)
-      - name: Gate renames and skips declared
+      # #1462: a removed or renamed test is declared in tools/test-harness/renames.json in the same change, and a
+      # newly skipped one in quarantine.json, so no test disappears unsaid (docs/testing.md#renames)
+      - name: Renames and skips declared
         env:
           BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}
         run: node .github/scripts/gate-renames.mjs --base "$BASE" --head HEAD
@@ -428,9 +427,8 @@ jobs:
               ;;
             launcher)
               # V3-launcher-unit; each test file takes a free block of ports (tools/lib/test-port.ts).
-              # restic for backup-restic.test.mjs, the same pinned release binary the gate's image installs
-              # (modal_suite.py); without it that test skips (#1463: a skip is not proof). x86_64 only; elsewhere it skips
-              # and the release gate runs the step on Modal.
+              # restic for backup-restic.test.mjs, a pinned release binary; without it that
+              # test skips (#1463: a skip is not proof). x86_64 only; elsewhere it skips.
               if [ "$(uname -m)" = x86_64 ] && ! command -v restic >/dev/null; then
                 mkdir -p "$RUNNER_TEMP/bin"
                 # #1507: the release CDN 504s at times; retry with backoff, and still fail loudly once retries run out.

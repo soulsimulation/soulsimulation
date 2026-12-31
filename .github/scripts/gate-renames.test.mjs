@@ -6,13 +6,13 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { checkRenames, fileStep, main, tapTitle, testTitles } from './gate-renames.mjs';
 
-const Q = { schemaVersion: 1, entries: [], scopeExclusions: [{ step: 'V7', owner: 'o', reason: 'r' }, { step: 'V8', owner: 'o', reason: 'r' }] };
+const Q = { schemaVersion: 1, entries: [] };
 const R = (...entries) => ({ schemaVersion: 1, entries });
 const ren = (step, from, to, pr = '#9') => ({ step, from, to, reason: 'fixture rename', pr });
 const src = body => `import test, { describe, it } from 'node:test';\n${body}\n`;
 const WEB = 'apps/web/src/widget.test.ts';
 
-test('fileStep follows the gate commands in one-validation.sh; files the gate does not run are ignored', () => {
+test('fileStep names the suite a test file belongs to; other files are ignored', () => {
   const cases = {
     'apps/web/src/x.test.tsx': 'V4-web', 'apps/web/test/y.test.ts': 'V4-web',
     'packages/kernel/src/k.test.ts': 'V3-packages', 'packages/world-compiler/src/core-kit/c.test.ts': 'V3-packages', 'packages/world-compiler/src/core-kit/families/f.test.ts': 'V3-packages',
@@ -113,6 +113,18 @@ test('a literal title that becomes a run-time one (a table loop) is unchecked, n
   // `{ skip }` shorthand is a conditional skip, noted, never failed
   const sh = checkRenames([{ path: WEB, base: src("test('a', () => {});"), head: src("const skip = !process.env.X; test('a', { skip }, () => {});") }], R(), Q);
   assert.equal(sh.ok, true); assert.match(sh.notes[0], /conditional skip/);
+});
+
+test('a whole test file deleted on purpose takes one entry; the entry excuses nothing while the file stands', () => {
+  const file = (path, extra = {}) => ({ step: 'V4-web', file: path, removed: true, reason: 'went with its page', pr: '#9', ...extra });
+  const base = src("test('a', () => {}); describe('s', () => { it('b', () => {}); });");
+  const r = checkRenames([{ path: WEB, base, head: null }], R(file(WEB)), Q);
+  assert.equal(r.ok, true, JSON.stringify(r.problems)); assert.match(r.declared[0].from, /widget\.test\.ts, 3 test\(s\)/);
+  assert.equal(checkRenames([{ path: WEB, base, head: src("test('a', () => {});") }], R(file(WEB)), Q).ok, false, 'the file stands and lost a test');
+  assert.equal(checkRenames([{ path: WEB, base, head: null }], R(file('apps/web/src/other.test.ts')), Q).ok, false, 'another file');
+  for (const bad of [file(WEB, { reason: '' }), file(WEB, { pr: '9' }), file(WEB, { step: 'V3-launcher-unit' }), file(WEB, { from: 'a' }), file(WEB, { removed: undefined })])
+    assert.throws(() => checkRenames([], R(bad), Q));
+  assert.throws(() => checkRenames([], R(file(WEB), file(WEB)), Q), /duplicate/);
 });
 
 test('a newly unconditional skip or todo needs a quarantine entry; an existing or conditional one does not', () => {

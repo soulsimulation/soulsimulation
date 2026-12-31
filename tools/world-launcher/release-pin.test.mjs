@@ -1,5 +1,5 @@
-// release-pin.mjs: a release of a pinned sha while main keeps moving (release.yml -f sha), and gate.yml's default
-// baseline, the last release tag reachable from the candidate. Real git in a temporary repository.
+// release-pin.mjs: a release of a pinned sha while main keeps moving (release.yml -f sha), and the last
+// release tag reachable from a commit. Real git in a temporary repository.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
@@ -57,20 +57,17 @@ test('a pinned sha must be a full commit on origin/main and newer than the last 
   assert.equal(cli.status, 1); assert.match(cli.stderr, /not newer than the last release/);
 });
 
-test('the workflows: release.yml takes sha into every job through preflight, and gate.yml defaults its baseline to it', () => {
-  const release = readFileSync(join(ROOT, '.github/workflows/release.yml'), 'utf8'), gate = readFileSync(join(ROOT, '.github/workflows/gate.yml'), 'utf8');
+test('the workflow: release.yml takes sha into every job through preflight', () => {
+  const release = readFileSync(join(ROOT, '.github/workflows/release.yml'), 'utf8');
   assert.match(release, /^ {6}sha:\n {8}description: Pinned release head/m);
   assert.match(release, /release-pin\.mjs check "\$PIN" --main origin\/main/);
   assert.match(release, /git checkout -q --detach "\$PIN"/);
   assert.match(release, /if \[ -z "\$PIN" \] && \[ -n "\$FROZEN" \]/, 'the freeze is not consulted for a pinned sha');
   assert.match(release, /^run-name: release \$\{\{ inputs\.version \}\}\$\{\{ inputs\.sha && format\(' at \{0\}', inputs\.sha\) \|\| '' \}\}$/m);
   // every job after preflight reads its sha output, never main's HEAD
-  for (const job of ['receipts', 'ship', 'eyes', 'publish']) {
+  for (const job of ['ship', 'eyes', 'publish']) {
     const body = release.split(new RegExp(`^  ${job}:\\n`, 'm'))[1].split(/^ {2}[a-z]+:\n/m)[0];
     assert.match(body, /needs\.preflight\.outputs\.sha/, job);
     assert.doesNotMatch(body, /rev-parse HEAD/, job);
   }
-  assert.match(gate, /baseline=\$\(node tools\/world-launcher\/deploy\/ship\/release-pin\.mjs last "\$sha"/);
-  assert.doesNotMatch(gate, /--sort=-v:refname/);
-  assert.match(gate, /baseline="\$BASELINE_IN"/, 'an explicit -f baseline= still wins');
 });

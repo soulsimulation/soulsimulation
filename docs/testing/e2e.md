@@ -92,7 +92,7 @@ Rules for fixture runs:
 - Re-run a passing scenario only after a source change. Performance A/B samples are planned measurements
   (see [the speed tools](../../tools/speed/README.md)), not repeated smoke attempts.
 
-The release-time real-Chrome walks (V7) are separate; see [remote gate](remote-gate.md).
+The browser checks of a release are separate; see [the release](../release.md).
 
 ## Custom journeys with owned attempts
 

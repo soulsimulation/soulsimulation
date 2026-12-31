@@ -64,11 +64,11 @@ a night unless a core path is broken, saying why in the morning report. The reas
    head (`release-client.mjs check`) and refuses one from before that pull request merged, naming it; it never makes a
    commit of its own that would need CI again ([versioning](../process/versioning.md)).
 1. **Gate receipt.** The candidate commit has a clean full-scope receipt from the
-   [remote gate](../testing/remote-gate.md) (`tools/test-harness/release-gate.sh`), combined with the V7 browser walk
+   remote gate (`tools/test-harness/release-gate.sh`), combined with the V7 browser walk
    into a ship receipt (`tools/test-harness/ship-receipt.mjs`). Start the gate after the head's push-to-main CI run is
    green: the gate takes V1, V2-build-root, V3-client-cli, V3-launcher-unit, V4-web and V5 from that run and runs only
    V2-build-worlds, V3-harness, V3-walk, V3-bundle, V3-packages, V3-mars-engine and the V6 scenarios on Modal, about 30
-   minutes, while V7 runs locally ([CI evidence](../testing/remote-gate.md#ci-evidence)). Without a green CI run at the
+   minutes, while V7 runs locally (CI evidence). Without a green CI run at the
    head it runs the whole contract on Modal. Clean means no new failures, no blockers and no
    unexpected skips. A scoped candidate gate (`--scope auto`) is useful during development but never makes a ship
    receipt.

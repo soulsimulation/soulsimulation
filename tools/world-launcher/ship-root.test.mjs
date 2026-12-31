@@ -1,4 +1,4 @@
-// ship.sh: the root-only release command, run against a fake host. The git repository, the receipts and the verdicts are
+// ship.sh: the root-only release command, run against a fake host. The git repository and the verdicts are
 // real. ssh runs the remote block for real under an empty environment, on a host made of temp files with a fake systemctl
 // and curl. Build, browser and activation tools are stubs that log. Nothing leaves the machine.
 import { test } from 'node:test';
@@ -9,7 +9,7 @@ import { createHash } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { activationProblems, backupReceipt, receiptProblems } from './deploy/ship/root-release.mjs';
+import { activationProblems, backupReceipt } from './deploy/ship/root-release.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const SHIP = join(HERE, 'deploy/ship.sh');
@@ -29,13 +29,6 @@ function setup() {
   mkdirSync(repo); git(repo, 'init', '-q'); git(repo, 'symbolic-ref', 'HEAD', 'refs/heads/main'); writeFileSync(join(repo, 'a'), '1'); git(repo, 'add', 'a'); git(repo, 'commit', '-qm', 'one');
   git(repo, 'remote', 'add', 'origin', join(t, 'origin.git')); git(repo, 'push', '-q', 'origin', 'main'); git(repo, 'fetch', '-q', 'origin');
   const sha = git(repo, 'rev-parse', 'HEAD'), build = `we-${sha.slice(0, 12)}`;
-  // receipts
-  const receipts = join(t, 'receipts'), writeReceipts = (gate = {}, ship = {}) => {
-    const g = JSON.stringify({ refs: { candidate: { sha } }, scope: { resolved: 'full' }, status: 'pass', blockers: [], newFailures: [], unexpectedSkips: [], removed: [], ...gate });
-    writeFileSync(join(receipts, 'receipt.json'), g);
-    writeFileSync(join(receipts, 'ship-receipt.json'), JSON.stringify({ candidate: sha, status: 'pass', blockers: [], newFailures: 0, gate: { sha256: sha256(g) }, ...ship }));
-  };
-  mkdirSync(receipts); writeReceipts();
   // the fake host: a previous release, the keeper's record, four databases including body-collections.sqlite
   const keeperSource = 'keeper\n', activate = `printf 'activate\\t%s\\n' "$*" >> ${log}\n[ ! -e ${t}/fail-before-link ] || [ "$2" = ${root}/releases/${PREV} ] || exit 1\n[ ! -e ${t}/stray-link ] || { ln -sfn /elsewhere ${root}/production; exit 1; }\nln -sfn "$2" ${root}/production\n[ ! -e ${t}/fail-activate ] || [ "$2" = ${root}/releases/${PREV} ] || exit 1\n[ ! -e ${t}/fail-rollback ] || [ "$2" != ${root}/releases/${PREV} ] || exit 1`;
   const release = name => { mkdirSync(join(root, 'releases', name, 'tools/world-launcher/deploy'), { recursive: true }); writeFileSync(join(root, 'releases', name, 'tools/world-launcher/keeper.mjs'), keeperSource); script(join(root, 'releases', name, 'tools/world-launcher/deploy/activate.sh'), activate); };
@@ -63,12 +56,12 @@ function setup() {
   script(join(t, 'browsers/chromium-1/chrome-linux/chrome'), '');
   script(join(t, 'no-chromium/firefox-1/firefox/firefox'), '');
   mkdirSync(join(t, 'god'));
-  const env = { PATH: process.env.PATH, HOME: process.env.HOME, SIM_DEPLOY_ENV: '/nonexistent', SIM_DEPLOY_HOST: HOST, SIM_DEPLOY_USER: 'root', SHIP_ROOT: repo, SHIP_RECEIPTS: receipts,
+  const env = { PATH: process.env.PATH, HOME: process.env.HOME, SIM_DEPLOY_ENV: '/nonexistent', SIM_DEPLOY_HOST: HOST, SIM_DEPLOY_USER: 'root', SHIP_ROOT: repo,
     SHIP_PROBE_CLI: join(t, 'god'), PLAYWRIGHT_BROWSERS_PATH: join(t, 'browsers'), SHIP_ORIGIN: 'https://soul.test', SHIP_OUT_ROOT: join(t, 'out'), SHIP_RELEASE_DIR: join(t, 'lane'),
     SHIP_HOST_ROOT: root, SHIP_HOST_DATA: data, SHIP_HOST_CONF: conf, SHIP_HOST_TMP: join(t, 'host'), SHIP_SSH: join(t, 'stubs/ssh'), SHIP_SCP: join(t, 'stubs/scp'), SHIP_NODE: join(t, 'stubs/node'),
     SHIP_PYTHON: join(t, 'stubs/python'), SHIP_RELEASE_SH: join(t, 'stubs/release'), SHIP_CURL: join(fakebin, 'curl'), SHIP_WALK_SLUGS: 'eden mars' };
   const run = (args, more = {}) => spawnSync('bash', [SHIP, ...args], { env: { ...env, ...more }, encoding: 'utf8', timeout: 60_000 });
-  return { t, repo, sha, build, env, run, writeReceipts, root, out: join(t, 'out/0.123'), calls: () => readFileSync(log, 'utf8'), base: ['--label', '0.123', '--sha', sha] };
+  return { t, repo, sha, build, env, run, root, out: join(t, 'out/0.123'), calls: () => readFileSync(log, 'utf8'), base: ['--label', '0.123', '--sha', sha] };
 }
 
 test('--dry-run prints every step, touches nothing remote, writes nothing and never prints the host', () => {
@@ -95,11 +88,6 @@ test('every guard refuses before anything remote', () => {
     ['a dirty tree', s => writeFileSync(join(s.repo, 'a'), 'dirty'), {}, /uncommitted changes/],
     ['--sha is not HEAD', s => { writeFileSync(join(s.repo, 'b'), '1'); git(s.repo, 'add', 'b'); git(s.repo, 'commit', '-qm', 'two'); }, {}, /not --sha/],
     ['no host in the environment', () => {}, { SIM_DEPLOY_HOST: '' }, /SIM_DEPLOY_HOST is not set/],
-    ['no receipts folder', () => {}, { SHIP_RECEIPTS: '' }, /SHIP_RECEIPTS is not set/],
-    ['a gate receipt for another commit', s => s.writeReceipts({ refs: { candidate: { sha: 'f'.repeat(40) } } }), {}, /receipts are not clean/],
-    ['a gate with new failures', s => s.writeReceipts({ newFailures: [{ id: 'x' }] }), {}, /receipts are not clean/],
-    ['a scoped gate', s => s.writeReceipts({ scope: { resolved: 'auto' } }), {}, /receipts are not clean/],
-    ['a ship receipt for another gate', s => s.writeReceipts({}, { gate: { sha256: 'x' } }), {}, /receipts are not clean/],
     ['no probe god folder', () => {}, { SHIP_PROBE_CLI: '/nonexistent' }, /SHIP_PROBE_CLI/],
     ['a browsers path without Chromium', s => {}, 'no-chromium', /holds no Chromium/],
   ];
@@ -114,7 +102,7 @@ test('every guard refuses before anything remote', () => {
 
 test('a commit that is not on origin/main is refused', () => {
   const s = setup(); writeFileSync(join(s.repo, 'b'), '1'); git(s.repo, 'add', 'b'); git(s.repo, 'commit', '-qm', 'local only');
-  const sha = git(s.repo, 'rev-parse', 'HEAD'); s.writeReceipts({ refs: { candidate: { sha } } }, { candidate: sha });
+  const sha = git(s.repo, 'rev-parse', 'HEAD');
   const r = s.run(['--label', '0.123', '--sha', sha]);
   assert.equal(r.status, 1);
   assert.match(r.stdout, /not an ancestor of origin\/main/);
@@ -335,8 +323,7 @@ test('a second run into the same output folder is refused', () => {
   assert.match(r.stdout, /already holds a run/);
 });
 
-test('verdicts: receipts, a backup that dropped rows or missed a database, stale activation inputs', () => {
-  assert.deepEqual(receiptProblems(null, null, 'a', 'b').length > 0, true);
+test('verdicts: a backup that dropped rows or missed a database, stale activation inputs', () => {
   const snapshot = { candidate: 'a', at: new Date().toISOString(), remote: { databases: 2, databasePaths: ['accounts.sqlite', 'body-collections.sqlite'] } };
   const log = rows => [...rows, '/b/pre-r0123-production-x'].join('\n');
   const ok = '{"dropped":{}}', quick = 'ok /b/pre-r0123-production-x/accounts.sqlite\nok /b/pre-r0123-production-x/body-collections.sqlite\n';
@@ -361,11 +348,10 @@ test('#1340 a degraded Eden Eyes browser never stops a release: it is recorded i
   assert.equal(JSON.parse(readFileSync(join(s.out, 'ship-result.json'), 'utf8')).edenEyes, 'ok');
 });
 
-test('#1402 --no-switch: every step but the activation, the probe and healthz expect the live build, receipts not required', () => {
+test('#1402 --no-switch: every step but the activation, the probe and healthz expect the live build', () => {
   const s = setup();
-  const r = s.run([...s.base, '--no-switch'], { SHIP_RECEIPTS: '' });
+  const r = s.run([...s.base, '--no-switch']);
   assert.equal(r.status, 0, r.stdout + r.stderr);
-  assert.match(r.stdout, /receipts \(not required with --no-switch\): SHIP_RECEIPTS is not set/);
   const calls = s.calls();
   assert.doesNotMatch(calls, /^activate\t|host-activate|systemctl\tstart/m);
   assert.match(calls, /release\tproduction --no-activate base=\/ noinstall=1/, 'no install.sh: unit files and timers stay as they are');
@@ -399,71 +385,6 @@ test('#1402 --no-switch: a probe that sees another build is recorded, not called
   assert.equal(r.status, 1); assert.match(r.stdout, /holds a run in another mode/);
 });
 
-test('#1402 the publishable release receipt: ship.sh accepts a clean one for this commit and refuses any other', async () => {
-  const { publicReceipt } = await import('../test-harness/ship-receipt.mjs');
-  const s = setup(), dir = join(s.t, 'public'); mkdirSync(dir);
-  const gate = { schemaVersion: 1, status: 'pass', blockers: [], exclusions: ['V7'], scope: { resolved: 'full' }, refs: { candidate: { sha: s.sha }, baseline: { sha: 'b'.repeat(40) } }, newFailures: [], unexpectedSkips: [], removed: [], quarantined: [], startedAt: '2026-11-08T10:00:00.000Z', harness: { dir: '/Users/someone/gate' } };
-  const v7 = { schemaVersion: 1, step: 'V7', source: s.sha, dirty: false, status: 'pass', checks: [{ id: 'x', ok: true }], failed: [], at: '2026-11-08T10:30:00.000Z', ports: '5870-5879' };
-  const write = (g, v) => writeFileSync(join(dir, 'release-receipt.json'), JSON.stringify(publicReceipt(g, 'a'.repeat(64), v, 'c'.repeat(64))));
-  write(gate, v7);
-  // \b: a port after a quote, colon or space, never the same digits inside a commit sha's hex (1 run in ~1000)
-  const leak = /Users|someone|\b5870/;
-  assert.doesNotMatch(`{"source":"c778ae89${'0'.repeat(20)}e58706${'1'.repeat(6)}"}`, leak, 'a sha with 5870 in its hex is not a port');
-  assert.match('{"ports":"5870-5879"}', leak); assert.match('host:5870', leak);
-  assert.doesNotMatch(readFileSync(join(dir, 'release-receipt.json'), 'utf8'), leak, 'no path, name or port travels');
-  let r = s.run([...s.base, '--dry-run'], { SHIP_RECEIPTS: dir });
-  assert.equal(r.status, 0, r.stdout); assert.match(r.stdout, /the release receipt is clean for this commit/);
-  for (const [g, v] of [[{ ...gate, newFailures: [{}] }, v7], [{ ...gate, scope: { resolved: 'auto' } }, v7], [gate, { ...v7, dirty: true }], [gate, { ...v7, source: 'f'.repeat(40) }]]) {
-    write(g, v); r = s.run([...s.base, '--dry-run'], { SHIP_RECEIPTS: dir });
-    assert.equal(r.status, 1); assert.match(r.stdout, /release receipt is not clean/);
-  }
-});
-
-// #2262: release.yml holds only the release receipt (and the exceptions), so the same cases run on that folder too
-for (const releaseOnly of [false, true]) test(`accepted exceptions${releaseOnly ? ', from the release receipt alone' : ''}: a gate blocked only by blockers the maintainer accepted for this receipt and cut passes; nothing else does`, async () => {
-  const { publicReceipt } = await import('../test-harness/ship-receipt.mjs');
-  const s = setup(), dir = join(s.t, 'blocked'), exceptions = join(s.t, 'accepted-exceptions.json'); mkdirSync(dir);
-  let last;
-  const removed = [{ step: 'V6-party', id: 'S1 CLI: act "walk to the fountain"' }, { step: 'V6-party', id: 'S3 CLI: act look fountain' }];
-  const skip = { step: 'V3-launcher-unit', id: 'a read-only folder', status: 'skip' };
-  const v7 = { schemaVersion: 1, step: 'V7', source: s.sha, dirty: false, status: 'pass', checks: [{ id: 'x', ok: true }], failed: [], at: '2026-11-12T10:30:00.000Z' };
-  const write = (more = {}) => {
-    const g = { schemaVersion: 1, status: 'blocked', blockers: ['2 baseline assertions removed', '1 unexpected test skip(s)/TODO(s)'], exclusions: ['V7', 'V8'], scope: { resolved: 'full' },
-      refs: { candidate: { sha: s.sha }, baseline: { sha: 'b'.repeat(40) } }, newFailures: [], removed, unexpectedSkips: [skip], quarantined: [], startedAt: '2026-11-12T10:00:00.000Z', ...more };
-    const bytes = JSON.stringify(g); last = g; if (!releaseOnly) writeFileSync(join(dir, 'receipt.json'), bytes);
-    writeFileSync(join(dir, 'release-receipt.json'), JSON.stringify(publicReceipt(g, sha256(bytes), v7, 'c'.repeat(64))));
-    return sha256(bytes);
-  };
-  const accept = (hash, more = []) => writeFileSync(exceptions, JSON.stringify({ schema: 'accepted-exceptions/1', gate_sha256: hash, cut: s.sha, accepted_by: 'maintainer', date: '2026-11-12', exceptions: [
-    { kind: 'removed', tests: removed, reason: 'reworded to offered ids', ref: '#2149' }, { kind: 'unexpectedSkips', tests: [skip], reason: 'skips only on Modal', ref: '#2212' }, ...more] }));
-  const ship = () => s.run([...s.base, '--dry-run'], { SHIP_RECEIPTS: dir, SHIP_EXCEPTIONS: exceptions });
-  let hash = write(); accept(hash);
-  let r = ship();
-  assert.equal(r.status, 0, r.stdout); assert.match(r.stdout, /ACCEPTED removed \(#2149\)[\s\S]*V6-party: S3 CLI[\s\S]*apart from the exceptions the maintainer accepted/);
-  // without the file the same receipts refuse, as before
-  assert.match(s.run([...s.base, '--dry-run'], { SHIP_RECEIPTS: dir }).stdout, /release receipt is not clean/);
-  const refused = (want, name) => { r = ship(); assert.equal(r.status, 1, name); assert.match(r.stdout, want, name); assert.match(r.stdout, /blocked beyond the accepted exceptions/, name); };
-  accept(hash, []); writeFileSync(exceptions, readFileSync(exceptions, 'utf8').replace('"accepted_by":"maintainer"', '"accepted_by":"PENDING-GENE"'));
-  refused(/accepted_by is PENDING-GENE/, 'not yet accepted');
-  hash = write({ removed: [...removed, { step: 'V6-party', id: 'S5 read' }], blockers: ['3 baseline assertions removed', '1 unexpected test skip(s)/TODO(s)'] }); accept(hash);
-  refused(/not accepted: removed V6-party: S5 read/, 'one blocker uncovered');
-  write(); accept(hash);
-  refused(/different gate receipt/, 'hash mismatch');
-  const failure = { step: 'V5-server-full', id: 'a new failure' };
-  hash = write({ newFailures: [failure], blockers: ['1 new test failure(s)', '2 baseline assertions removed', '1 unexpected test skip(s)/TODO(s)'] }); accept(hash, [{ kind: 'newFailures', tests: [failure], reason: 'listed anyway', ref: '#1' }]);
-  refused(/new failures: never accepted[\s\S]*kind newFailures is never accepted[\s\S]*gate blocker is never accepted: 1 new test failure/, 'a new failure listed');
-  hash = write(); accept(hash); writeFileSync(join(dir, 'release-receipt.json'), JSON.stringify(publicReceipt(last, hash, { ...v7, status: 'fail', failed: ['x'] }, 'c'.repeat(64))));
-  refused(/the release receipt blocks beyond the accepted gate blockers/, 'a failing V7');
-  // a gate blocker other than the count lines is never accepted; a release receipt without the lists refuses
-  hash = write({ blockers: ['2 baseline assertions removed', '1 unexpected test skip(s)/TODO(s)', 'V5-server-full: candidate test file did not load: x'] }); accept(hash);
-  refused(/gate blocker is never accepted: (other|V5-server-full)/, 'another gate blocker');
-  if (releaseOnly) {
-    hash = write(); accept(hash); const rr = JSON.parse(readFileSync(join(dir, 'release-receipt.json'), 'utf8')); delete rr.gate.removedTests;
-    writeFileSync(join(dir, 'release-receipt.json'), JSON.stringify(rr));
-    refused(/does not list the gate's blockers and tests/, 'a release receipt from before #2262');
-  }
-});
-
 test('#1438 --no-eyes: the browser steps are skipped and recorded, SHIP_RELEASED_CMD runs right after the activation, the rest is unchanged', () => {
   const s = setup(), marker = join(s.t, 'released-at');
   const r = s.run([...s.base, '--no-eyes'], { SHIP_PROBE_CLI: '', SHIP_RELEASED_CMD: `test -L ${s.root}/production && basename "$(readlink ${s.root}/production)" > ${marker}` });
@@ -484,7 +405,7 @@ test('#1438 --no-eyes: the browser steps are skipped and recorded, SHIP_RELEASED
 
 test('#1438 --no-eyes --no-switch: the hook runs at the skipped activation; a failing hook stops the run; without --no-eyes the probe is still required', () => {
   let s = setup(), marker = join(s.t, 'hook');
-  let r = s.run([...s.base, '--no-switch', '--no-eyes'], { SHIP_RECEIPTS: '', SHIP_PROBE_CLI: '', SHIP_RELEASED_CMD: `touch ${marker}` });
+  let r = s.run([...s.base, '--no-switch', '--no-eyes'], { SHIP_PROBE_CLI: '', SHIP_RELEASED_CMD: `touch ${marker}` });
   assert.equal(r.status, 0, r.stdout + r.stderr);
   assert.ok(existsSync(marker)); assert.doesNotMatch(s.calls(), /^activate\t/m);
   assert.equal(JSON.parse(readFileSync(join(s.out, 'ship-result.json'), 'utf8')).status, 'staged');
@@ -497,7 +418,7 @@ test('#1438 --no-eyes --no-switch: the hook runs at the skipped activation; a fa
   s = setup(); r = s.run([...s.base, '--no-eyes'], { SHIP_PREACTIVATE_CMD: 'exit 1' });
   assert.equal(r.status, 1); assert.match(r.stdout, /STOPPED at step activate: SHIP_PREACTIVATE_CMD refused the activation/);
   assert.doesNotMatch(s.calls(), /^activate\t/m); assert.equal(readlinkSync(join(s.root, 'production')), join(s.root, 'releases', PREV));
-  s = setup(); r = s.run([...s.base, '--no-switch', '--no-eyes'], { SHIP_RECEIPTS: '', SHIP_PREACTIVATE_CMD: 'exit 1', SHIP_RELEASED_CMD: `touch ${marker}.2` });
+  s = setup(); r = s.run([...s.base, '--no-switch', '--no-eyes'], { SHIP_PREACTIVATE_CMD: 'exit 1', SHIP_RELEASED_CMD: `touch ${marker}.2` });
   assert.equal(r.status, 1); assert.ok(!existsSync(`${marker}.2`), 'no release is announced after a refusal');
   s = setup(); r = s.run(s.base, { SHIP_PROBE_CLI: '' });
   assert.equal(r.status, 1); assert.match(r.stdout, /REFUSED: SHIP_PROBE_CLI is not the release-probe god folder/);
@@ -610,7 +531,7 @@ test('ship.sh --unload-still: written on the host right before the activation (w
   s = setup(); r = s.run([...s.base, '--dry-run', '--unload-still', '1']);
   assert.match(r.stdout, /install\.sh\\? unload-still\\? production\\? 1/); assert.match(r.stdout, /journalctl.*unload-still\\*\\? 1/);
   assert.ok(!existsSync(join(s.t, 'host/data/launcher-settings.json'))); assert.ok(!r.stdout.includes(HOST));
-  s = setup(); r = s.run([...s.base, '--no-switch', '--unload-still', '1'], { SHIP_RECEIPTS: '' });
+  s = setup(); r = s.run([...s.base, '--no-switch', '--unload-still', '1']);
   assert.equal(r.status, 0, r.stdout + r.stderr);
   assert.ok(!existsSync(join(s.t, 'host/data/launcher-settings.json')), '--no-switch writes nothing');
   assert.doesNotMatch(s.calls(), /install\.sh unload-still/);

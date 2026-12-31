@@ -118,8 +118,7 @@ switching provider is not a reason to repeat a gate, rebuild unchanged artifacts
 is not an atomic filesystem lock: the owner confirms the assignment before starting competing writers.
 
 Use cloud execution for ordinary implementation/tests when its actual setup and access have been demonstrated.
-Use laptops for required native/browser/audio proof and quiet measurements; use Modal for the authorized release
-gate. Share read-only assets/caches, isolate mutable data and ports, and serialize scarce measurement resources.
+Use laptops for required native/browser/audio proof and quiet measurements. Share read-only assets/caches, isolate mutable data and ports, and serialize scarce measurement resources.
 Clean up a workspace only after its source and evidence are durable and its owner has finished.
 
 Use [approved models](development-coordinator.md#features-and-lanes) and verify actual
