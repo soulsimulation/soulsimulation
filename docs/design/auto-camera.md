@@ -1,7 +1,7 @@
 # The automatic camera as built
 
 How the page's two automatic cameras, Broadcast and Follow, choose and film their shots, for whoever has to change them.
-Checked against the code of 27 December 2026; code wins where they differ. A name in capitals is a constant in the file
+Checked against the code of 30 December 2026; code wins where they differ. A name in capitals is a constant in the file
 named beside it. Paths without a folder are under `apps/web/src/`. The camera only observes: it reads the frame the page
 draws and moves nothing in the world ([the camera and the page](../architecture/camera-and-page.md)).
 
@@ -36,6 +36,7 @@ nothing goes back. Its seed is the time the page loads (a take may give one), so
 |---|---|
 | Rooms: where the camera stands, how wide it looks | `camera/interior.ts` (`INTERIOR.direct` is Broadcast's, the rest Follow's) |
 | A move round a group, where it has room | `broadcast-tracking.ts`, asked by the first beat (`SEQUENCES.round`) |
+| The first picture of a world and the way from there to the first scene (not on phones) | `camera/heart.ts`, `camera/broadcast-opening.ts`, `camera/first-move.ts` |
 | The views: named places, an aerial over each cluster of Souls, the world itself | `camera/broadcast-views.ts`, settlements in `camera/places.ts` |
 | The moves over a view | `WorldTour.ts`, `broadcast-horizon.ts` |
 | The ride shot: of a balloon and what is as big | `WorldBroadcast.ts` (`riderPose`, `RIDER_DISTANCE` 14 m) |
@@ -59,23 +60,33 @@ This is the default. What `?director=stories` adds stands below it.
 - **Next to nothing there.** A view found in the world is measured by what stands in it: every built block as an upright board
   from the ground to its top, as the lens sees it (`fills`). One filled less than a quarter (`EMPTY_BESIDE`) of its settlement's
   fullest is not offered; what lies flat fills next to nothing. Each settlement's overview and views somebody named stay.
+- **Nothing new.** An act that has gone on for `NEWS` (60 s) with nothing new to it is shown as a still scene is: 12 s from one
+  side, then somebody else who is at something, or another side. While the same Souls at work stay on screen, a short look at
+  something else is due every `BREATH_EVERY` (40 s), then back (#12035).
 - **Draw.** A seeded draw among those within `BAND` (20 %) of the best; who, where and how was shown in the last `NOVELTY`
   (90 s) weighs less.
 - **Holds.** `MIN_HOLD` 8 s to `MAX_HOLD` 24 s, one Soul who only stands there `STILL_HOLD` 12 s
   from one side, then whoever does something (a ride too whose quarter is used up, for `OVER_HOLD` 15 s), or, where nobody
   does, the same one from another side; several who sit together, none of whom has done or said anything for `SOMEBODY_AT_IT`
-  40 s, the same 12 s, but only where somebody else does something, a conversation 12 to 36 s, a view `LANDMARK_HOLD` 14 s; a first framing at
+  40 s, the same 12 s, but only where somebody else does something, a conversation 12 to 36 s, a view `LANDMARK_HOLD` 14 s (8 s, `DULL_HOLD`, for one
+  with little in it); while somebody is busy no two views within `VIEW_AGAIN` (30 s); a first framing at
   most `HOLD_LIMIT` 28 s. No cut within `MIN_CUT` (6 s) of the last, whatever made it.
 - **No repeats.** No return to the same Souls within `RETURN` (120 s; the viewer's own 60 s) unless something new
   happened, no third shot in one 20 m place (`PLACE_RUN`). A bound gives way only when nothing else is left (`allowed`).
-- **Rides** take at most `RIDE_SHARE` (25 %) of a minute.
+- **Rides** take at most `RIDE_SHARE` (25 %) of a minute. At most `RIDE_CAST` (6) of those who ride in the same thing are one picture.
 - **The viewer's own Souls** are a lean in the draw, never a lock (`MINE_LEAN`), with a look at each every `MINE_EVERY`
   (180 s) and at most `MINE_CAP` (35 %) of the air time.
-- **Opening.** A view for `OPENING` (7 s); skipped at night when Souls are there, and by day when no Soul awake is near
-  the view. A phone films its first built picture instead (`firstShot` in `WorldBroadcast.ts`).
+- **Opening.** A world opens on its heart: one view from above of the settlement where the world has people arrive, else where
+  Souls live. It stands 2.5 s at least, then the camera travels once, slowly, with the lens unchanged, to the first scene;
+  every change after that is a cut (#11376, #11377). Where it cannot travel (too far, no clear way, less motion asked for, a page that
+  draws too slowly) it cuts. With nobody awake the view stands 15 s and other views follow (`OPENS`, `FIRST_MOVE`).
+  A phone, or a page where that part came too late, opens on a view for `OPENING` (7 s); skipped at night when Souls are there,
+  and by day when no Soul awake is near the view. A phone films its first built picture first (`firstShot` in `WorldBroadcast.ts`).
 - **Nobody doing anything.** Views, and after each a walker's turn (`castTurn`). By night, or in a world with one view, a
   Soul who stands idle has a turn too (`idleTurn`), a sleeper only when nobody there is awake (by day at most one every
-  `SLEEPER_EVERY`, 28 s). By night only views with a Soul within `VIEW_NEAR` (30 m) are shown, if any has one.
+  `SLEEPER_EVERY`, 28 s). By night only views with a Soul within `VIEW_NEAR` (30 m) are shown, if any has one. Where enough
+  views are a show by themselves (by night `SIGHTS` 3, lit ones first; by day with nobody awake `VIEWS_ALONE` 5), a sleeper has a turn
+  seldom and briefly: 8 s once no Soul has been on screen for `SLEEPER_NIGHT` (70 s) (#12119, #12235).
 - **Never nothing.** While somebody awake is there, something is shown (`always`). A choice nothing films for `STAGE_WAIT`
   (3 s) is dropped for the next.
 
@@ -118,6 +129,7 @@ or behind it, as there is room), and a Soul that stands may get one slow arc rou
 | Once over 35 % of the last 30 shots are wides or views, a group's wide is taken as a medium | `WIDE_CAP`, `WIDE_WINDOW` in `camera/broadcast-wides.ts` |
 | No framing past 25 s without a new beat; three or more Souls whole every 40 s | `SEQUENCES.hold`, `whole` |
 | In a room: at eye height (1.55 to 1.9 m), at most 5 m off, a lens of at most 58° | `INTERIOR.direct` in `camera/interior.ts` |
+| In a room several who are at something are also shown from another side, and a place where a face shows comes before one used just before | `camera/other-side.ts`, `camera/used-places.ts` |
 | Left as empty: nobody to be seen (4 s); something near fills the frame, the Soul is hidden, or a blank wall (2 s); a cover before the Soul (3 s). But for the first, not filmed from that place again for 60 s | `EMPTY` in `broadcast-empty.ts` |
 | That look costs rays, so it runs only while the page keeps time (95 % of its pictures within 33 ms) | `PACE` in `broadcast-empty.ts` |
 | A view's next move glides only where it begins under 40 m away and under 65 % of the way to its target; else a cut | `NEAR`, `NEAR_SHARE` in `WorldTour.ts` |
@@ -190,12 +202,17 @@ The guides: [recordings](../../tools/camera-reel/busy/README.md), [viewings](../
   builds are looked at side by side, by eye.
 - A film is kinder than live: a steady 32 pictures a second, nobody signed in, no interface in the picture.
 
+## Planned shots of recorded history
+
+`tools/launch-video` films a past moment with a planned camera (`packages/camera`, over `mars/viewer/engine/camera`). It tries
+every move, side and framing and scores how each reads. The planner only reads the world. A camera stays 0.3 m clear of solids
+(`MIN_CLEARANCE`) and crosses one only as a cut, never as motion. A shot that cannot be made is refused with its reasons, never a
+clipped camera. How to run it: [playtests](../testing/playtests.md).
+
 ## On the way
 
 Not in main; an issue number is no promise.
 
-- A world opens on its heart (#11376), and the camera travels once, slowly, from there to the first scene (#11377).
-- The director `newsroom`: it stays while a scene develops and cuts for a reason (#10945). The owner has approved its
-  pace; it is to become the default, and the switches of those that lost go (#10948).
+- Broadcast stays while a scene develops and cuts for a reason (#10945).
 - The camera on whoever speaks (#10938, second part).
 - Outdoors, one good place for a group that stands or sits together (#11109).
