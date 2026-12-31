@@ -11,7 +11,6 @@ import { testPort } from '../lib/test-port.ts';
 
 const scratch = new URL('../../.local/', import.meta.url);
 mkdirSync(scratch, { recursive: true });
-const fake = new URL('./fake-world.mjs', import.meta.url).pathname;
 const DAMAGED = { 'cut short': (s) => s.slice(0, s.length >> 1), empty: () => '', zeroed: (s) => '\0'.repeat(s.length) };
 
 function setup(t) {
@@ -19,15 +18,14 @@ function setup(t) {
   mkdirSync(data); mkdirSync(webDir);
   writeFileSync(join(webDir, 'index.html'), '<!doctype html><html><head><title>Souls</title></head><body></body></html>');
   t.after(async () => { for (const l of open) await l.close(); rmSync(dir, { recursive: true, force: true }); });
-  /** A launcher on this data: its port, what it said of the two files, and the old worlds it started. */
+  /** A launcher on this data: its port, and what it said of the two files. */
   const start = async () => {
-    const P = await testPort(3), said = [], started = [];
-    const launcher = await openLauncher({ port: P, range: [P + 1, P + 2], dataDir: data, webDir, eager: 0, base: '/', cutoverBindingFile: join(dir, 'binding.json'),
-      log: (s) => { if (/^(?:registry|cutover):/.test(s)) said.push(s); },
-      command: (w, port) => { started.push(w.slug); return { cmd: process.execPath, args: [fake], env: { ...process.env, WORLD_KEY: w.slug, PORT: String(port) } }; } });
+    const P = await testPort(), said = [];
+    const launcher = await openLauncher({ port: P, dataDir: data, webDir, eager: 0, base: '/', cutoverBindingFile: join(dir, 'binding.json'),
+      log: (s) => { if (/^(?:registry|cutover):/.test(s)) said.push(s); } });
     open.add(launcher);
     const get = async (path) => (await fetch(`http://127.0.0.1:${P}${path}`)).json();
-    return { P, said, started, slugs: async () => (await get('/__sim/worlds.json')).worlds.map((w) => w.slug).sort(),
+    return { P, said, slugs: async () => (await get('/__sim/worlds.json')).worlds.map((w) => w.slug).sort(),
       codes: async () => (await get('/__sim/healthz')).hostCodes ?? [], close: async () => { open.delete(launcher); await launcher.close(); } };
   };
   return { dir, data, start, list: join(data, 'worlds.json'), copy: join(data, 'worlds.json.kept'), binding: join(dir, 'binding.json') };
@@ -99,10 +97,7 @@ test('a damaged or lost binding file is answered from the last good one, at the 
   writeFileSync(routes, JSON.stringify({ schema: 'souls/world-routes/1', worlds: { eden: { stream: '/s/eden/', canonical: true } } }));
   const good = JSON.stringify({ oldWorldId: 'eden-1', canonicalSlug: 'eden', routesFile: routes, clientDir: client }) + '\n';
   const looked = () => new Promise((r) => setTimeout(r, 1100));   // the file is looked at once a second
-  const moved = async (l, how) => {
-    assert.equal((await pageFields(l.P, 'eden')).v2Stream, '/s/eden/', `${how}: the page names the new engine's stream`);
-    assert.deepEqual(l.started, [], `${how}: the old world is not started`);
-  };
+  const moved = async (l, how) => assert.equal((await pageFields(l.P, 'eden')).v2Stream, '/s/eden/', `${how}: the page names the new engine's stream`);
   // none was ever there: an ordinary launcher
   let l = await s.start();
   assert.equal((await pageFields(l.P, 'eden')).v2Stream, null);

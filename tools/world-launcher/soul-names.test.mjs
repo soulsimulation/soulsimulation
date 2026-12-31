@@ -8,6 +8,7 @@ import { createServer } from 'node:http';
 import { copyFileSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
+import { listed } from './ask-launcher.mjs';
 import { openLauncher } from './launcher.mjs';
 import { cbor, grantOf, soulNames } from './soul-names.mjs';
 import { withWorldMeta } from './page-meta.mjs';
@@ -190,16 +191,13 @@ test('a shared Soul link\'s card names the Soul, and a Soul the world names nowh
   const dir = mkdtempSync(join(tmpdir(), 'launcher-soul-names-'));
   const webDir = join(dir, 'web'), templatesDir = join(dir, 'templates'), dataDir = join(dir, 'data'); mkdirSync(webDir); mkdirSync(templatesDir);
   copyFileSync(new URL('../../apps/web/index.html', import.meta.url).pathname, join(webDir, 'index.html'));
-  const P = await testPort(5), base = `http://127.0.0.1:${P + 4}`, fake = new URL('./fake-world.mjs', import.meta.url).pathname;
+  const P = await testPort(), base = `http://127.0.0.1:${P}`;
   const world = await standIn(t), replica = replicaFiles(t, 240);
   const binding = join(dir, 'binding.json'), routesFile = join(dir, 'routes.json');
-  const L = await openLauncher({ port: P + 4, range: [P, P + 3], dataDir, webDir, templatesDir, eager: 0, log: () => {}, cutoverBindingFile: binding,
-    publicOrigin: base, soulNamesOrigin: world.origin,
-    command: (w, port) => ({ cmd: process.execPath, args: [fake], env: { ...process.env, WORLD_KEY: w.slug, PORT: String(port) } }) });
+  const L = await openLauncher({ port: P, dataDir, webDir, templatesDir, eager: 0, log: () => {}, cutoverBindingFile: binding,
+    publicOrigin: base, soulNamesOrigin: world.origin });
   t.after(async () => { await L.close(); rmSync(dir, { recursive: true, force: true }); });
-  const r = await fetch(`${base}/__sim/worlds`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ name: 'Eden' }) });
-  assert.equal(r.status, 201);
-  const eden = (await r.json()).slug;
+  const eden = listed(L, 'Eden');
   writeFileSync(routesFile, JSON.stringify({ schema: 'souls/world-routes/1', worlds: { eden: { canonical: true, stream: '/s/eden/' } } }));
   writeFileSync(binding, JSON.stringify({ oldWorldId: `${eden}-1`, canonicalSlug: 'eden', routesFile, clientDir: dirname(replica.js) }));
   await new Promise((ok) => setTimeout(ok, 1100));   // the launcher looks at the binding file once a second

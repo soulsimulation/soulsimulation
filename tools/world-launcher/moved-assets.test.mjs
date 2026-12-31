@@ -1,4 +1,4 @@
-// node --test tools/world-launcher/moved-assets.test.mjs (launcher, a fake world, a stand-in release and upload store)
+// node --test tools/world-launcher/moved-assets.test.mjs (launcher, a stand-in release and upload store)
 // A moved world has no old process (D2b), so its page's /asset-view/<sha>.glb and /assets/<sha>.<ext> are the
 // launcher's: a god's uploads from the shared upload store (immutable), a core mesh from the release (its rendition,
 // revalidated), the kept brotli copy when the browser takes it, and 404 no-store only when the asset is truly absent.
@@ -8,9 +8,9 @@ import { createHash } from 'node:crypto';
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { brotliCompressSync } from 'node:zlib';
+import { brotliCompressSync, brotliDecompressSync } from 'node:zlib';
+import { asker, listed } from './ask-launcher.mjs';
 import { openLauncher } from './launcher.mjs';
-import { testPort } from '../lib/test-port.ts';
 
 const sha = (b) => createHash('sha256').update(b).digest('hex');
 
@@ -29,13 +29,12 @@ test('a moved world\'s uploaded models and pictures, and its core meshes, are se
   writeFileSync(join(release, 'worlds/core-assets/index.json'), JSON.stringify({ schema: 'core-assets/1', assets: { [coreSha]: { ext: 'glb', kind: 'mesh', path: 'worlds/core-assets/core.glb' } } }));
   writeFileSync(join(release, 'worlds/core-assets/renditions.json'), JSON.stringify({ schema: 'core-renditions/1', renditions: { [coreSha]: { sha: renSha, path: 'worlds/core-assets/renditions/r.glb', bytes: ren.length } } }));
 
-  const P = await testPort(5), base = `http://127.0.0.1:${P + 4}`, fake = new URL('./fake-world.mjs', import.meta.url).pathname;
   const binding = join(dir, 'binding.json'), routesFile = join(dir, 'routes.json');
-  const L = await openLauncher({ port: P + 4, range: [P, P + 3], dataDir: join(dir, 'data'), webDir, templatesDir, eager: 0, log: () => {}, cutoverBindingFile: binding,
-    coreAssetRoot: release, assetDir: store, command: (w, port) => ({ cmd: process.execPath, args: [fake], env: { ...process.env, WORLD_KEY: w.slug, PORT: String(port) } }) });
+  const L = await openLauncher({ listen: false, dataDir: join(dir, 'data'), webDir, templatesDir, eager: 0, log: () => {}, cutoverBindingFile: binding,
+    coreAssetRoot: release, assetDir: store });
+  const base = L.url, fetch = asker(L);
   t.after(async () => { await L.close(); rmSync(dir, { recursive: true, force: true }); });
-  const r = await fetch(`${base}/__sim/worlds`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ name: 'Eden' }) });
-  assert.equal(r.status, 201); const eden = (await r.json()).slug;
+  const eden = listed(L, 'Eden');
   writeFileSync(routesFile, JSON.stringify({ schema: 'souls/world-routes/1', worlds: { eden: { canonical: true, stream: '/s/eden/' } } }));
   writeFileSync(binding, JSON.stringify({ oldWorldId: `${eden}-1`, canonicalSlug: 'eden', routesFile, clientDir: dir }));
   await new Promise((ok) => setTimeout(ok, 1100));   // the launcher looks at the binding file once a second
@@ -51,7 +50,7 @@ test('a moved world\'s uploaded models and pictures, and its core meshes, are se
   assert.equal(same.status, 304); await same.arrayBuffer();
   const br = await get(`/asset-view/${glbSha}.glb`, { 'accept-encoding': 'gzip, br' });
   assert.equal(br.headers.get('content-encoding'), 'br', 'the kept brotli copy when the browser takes it');
-  assert.deepEqual(Buffer.from(await br.arrayBuffer()), glb, 'fetch decodes it to the same bytes');
+  assert.deepEqual(brotliDecompressSync(Buffer.from(await br.arrayBuffer())), glb, 'it decodes to the same bytes');
 
   const pic = await get(`/assets/${jpgSha}.jpg`);
   assert.equal(pic.status, 200, 'an uploaded picture is served');
