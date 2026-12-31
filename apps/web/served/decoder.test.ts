@@ -72,6 +72,13 @@ test('public WASM keeps an opaque frame queryable; the reader draws it only afte
   await until(() => page.parts.length > 0);
   assert.deepEqual([page.errors, page.parts.length, page.parts[0]?.from, page.parts[0]?.to, page.parts[0]?.hash], [[], 1, 0, 500_000, true]);
   assert.equal(page.parts[0]!.nodes.find((n) => n.id === key(child))?.parent, key(root));
+
+  // a page that opens now: the pointer names the part already, and the baseline still makes up no time from it
+  const later = await readStream(base);
+  await until(() => later.parts.length > 0);
+  assert.deepEqual([later.errors, later.snapshots.length, later.parts.length, later.parts[0]?.from, later.parts[0]?.to], [[], 1, 1, 0, 500_000]);
+  assert.ok(!('from' in later.snapshots[0]!) && !('to' in later.snapshots[0]!), 'nor one that opens with the part written');
+  assert.deepEqual(later.snapshots[0]!.nodes.map((n) => n.id), [key(root)]);
 });
 
 test('an open reader of a stream from before generations plays its last part once, then goes over to the baseline that matches it', async () => {
