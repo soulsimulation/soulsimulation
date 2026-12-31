@@ -5,7 +5,7 @@
 //    it (`apps/server/src/edge/body/authoring.ts`). Its limits are today's (4 MiB, 10,000 triangles, two images of
 //    1024 pixels square); a refusal comes back with its code and, for a limit, the field, the measured value and the
 //    limit. Nothing here re-checks what it checks.
-// 2. The mesh is measured with the crowd's own loader (`v2/web/src/crowd/bake.ts`). A skinned body is posed through
+// 2. The mesh is measured as the crowd bakes it (`bake.ts`). A skinned body is posed through
 //    every clip it declares, held in place as the crowd holds it, at MEASURE_FPS: its footprint is the widest any
 //    vertex reaches from its root while it stands and walks (#6265: its LOCOMOTION clips, a stride, not just the idle
 //    pose; a gesture such as a dance still plays but does not widen its room on the ground; a body with no such clip
@@ -30,10 +30,10 @@ import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
-import * as THREE from '../../web/node_modules/three/build/three.module.js';
-import { inPlace, merge, parseModel, fitRigid, bakeModel } from '../../web/src/crowd/bake.ts';
+import * as THREE from '../../../mars/viewer/node_modules/three/build/three.module.js';
+import { inPlace, merge, parseModel, fitRigid, bakeModel } from './bake.ts';
 import { decodedGeometry } from './decode-draco.ts';
-import { encodeMesh, simplify, type LodMesh } from '../../web/src/crowd/lod.ts';
+import { encodeMesh, simplify, type LodMesh } from './lod.ts';
 import type { BodyMotion } from '../../../mars/viewer/engine/bodies/motion.ts';
 
 const REPO = resolve(import.meta.dirname, '../../..');

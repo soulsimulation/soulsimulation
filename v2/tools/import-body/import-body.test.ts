@@ -11,7 +11,7 @@ import { after, test } from 'node:test';
 import { deflateSync } from 'node:zlib';
 import { authorGhost } from '../../../tools/body-authoring/ghost/author.mjs';
 import { authorPip } from '../../../tools/body-authoring/robot/author.mjs';
-import { decodeMesh } from '../../web/src/crowd/lod.ts';
+import { decodeMesh } from './lod.ts';
 import { importBody, LOCOMOTION, measure, Refused, SIMPLE_TRIANGLES, SIZES } from './import-body.ts';
 
 const REPO = resolve(import.meta.dirname, '../../..');

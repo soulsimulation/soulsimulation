@@ -58,6 +58,8 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         if: ${{ !startsWith(inputs.action, 'launcher-') }}
         with: { node-version: 22 }
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        if: ${{ !startsWith(inputs.action, 'launcher-') }}
       - name: The test (nothing it writes is today's system's)
         if: ${{ !startsWith(inputs.action, 'launcher-') }}
         run: bash v2/tools/ops/install.sh check
@@ -76,12 +78,9 @@ jobs:
           target/tools/bin/wasm-bindgen --target web --out-dir target/wasm-load/pkg target/wasm32-unknown-unknown/release/replica.wasm
       - name: The pinned body assets
         if: ${{ !startsWith(inputs.action, 'launcher-') }}
-        # X2: the page folder holds only the body files; the pairing card is the old page's (soul-game.caddy). The new
-        # page is not built: its packages are installed for the preparation's renderer closure (three, zod) alone.
-        run: |
-          npm --prefix v2/web ci
-          node v2/tools/import-body/prepare.mjs --out "$RUNNER_TEMP/body-assets"
-          node v2/tools/ops/release/bodies.ts --from "$RUNNER_TEMP/body-assets" --out "$RUNNER_TEMP/page"
+        # X2: the page folder holds only the body files, made as a release makes them; the pairing card is the page's
+        # (soul-game.caddy).
+        run: bash v2/tools/ops/release/prepare.sh "$RUNNER_TEMP/page"
       - name: The served client
         if: ${{ !startsWith(inputs.action, 'launcher-') }}
         # The `soul` release v2/client/release.json pins, fetched and checked by hash (#7362), as release-v2 serves it;
