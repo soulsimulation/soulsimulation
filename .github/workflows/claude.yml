@@ -2,7 +2,7 @@
 # fixes to the PR branch. Only the repository's owner, members and collaborators can trigger it.
 # Not issue comments or issues: those triggers started about 1,480 runs a day, every one skipped (agents comment, open
 # and claim issues constantly; the job filters by body, which a trigger cannot), and none ever ran a job.
-# Uses the same CLAUDE_CODE_OAUTH_TOKEN secret as claude-review.yml.
+# Uses the same CLAUDE_CODE_OAUTH_TOKEN secret as first-day.yml and merge-train.yml.
 name: claude
 on:
   pull_request_review_comment:

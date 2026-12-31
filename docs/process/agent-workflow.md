@@ -177,7 +177,7 @@ reports a full journal entry as pass or fail for anyone who wants it.
 
 ## Review
 
-- **A separate agent reads every PR** under the [review contract](review.md), at its exact head. The `claude-review` workflow is switched off.
+- **A separate agent reads every PR** under the [review contract](review.md), at its exact head. None comes by itself.
   Answer each finding with a fix or a reason.
 - **Provider-neutral review.** If the default provider cannot run, an independent Claude or Codex reviewer may
   apply the same [review contract](review.md). Record the exact source SHA, reviewer/model, findings and their
@@ -201,7 +201,7 @@ Sign-off follows the [approval matrix](#the-merge-train): the coordinator signs 
 T4, policy and the six reserved decision categories. The development coordinator runs releases end to end as
 release owner ([release owner](../release.md#release-owner)); production deletes still need the maintainer's explicit yes. Delegation does not
 waive proof, budget or production safeguards. The only automation
-that runs on its own is CI (`ci`, `security`, `changelog`, `claude-review`, label sync), which checks work and never
+that runs on its own is CI (`ci`, `security`, `changelog`, label sync), which checks work and never
 starts it.
 
 ## Repository skills and agents
