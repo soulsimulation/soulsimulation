@@ -2,7 +2,7 @@
 // CreatorKinds still supplies missing canonical looks; this adapter never owns movement or infers rotation from travel.
 
 import {RecordedCarry} from './recorded-carry.ts';
-import type {NodeRec,PartRec,SnapshotRec} from './source/source.ts';
+import type {PartRec,SnapshotRec} from './source/source.ts';
 import { earlyIn } from './source/early-rows.ts';
 import { layerDraws, OLD_ENTITY } from './layer-draws.ts';
 import { HandLine, quickTransfers } from './hand-line.ts';

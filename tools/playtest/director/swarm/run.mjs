@@ -6,7 +6,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { now, setAnchor } from '../../lib/clock.mjs';
-import { readJson, writeJson } from '../../lib/jsonl.mjs';
+import { writeJson } from '../../lib/jsonl.mjs';
 import { sha256 } from '../../lib/hash.mjs';
 import { quota, quotaAllows } from '../../lib/quota.mjs';
 import { castPolicy, castToScenario, loadCast } from './cast.mjs';

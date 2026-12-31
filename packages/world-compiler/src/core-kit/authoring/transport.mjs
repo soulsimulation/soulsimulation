@@ -2,7 +2,7 @@
 // move carry `route` (follow a path ref at a speed) or hover/sway; boats float. Front +z.
 import { readFileSync } from 'node:fs';
 import { shapeInMetres } from '../../../../../tools/entry/look.mjs';
-import { box, cap, cbox, cone, cyl, kitDef, lathe, limb, rbox, seat, sph, tor } from './dsl.mjs';
+import { box, cap, cbox, cone, cyl, kitDef, lathe, limb, rbox, seat, sph } from './dsl.mjs';
 
 const WOOD = '#9a6b46', DWOOD = '#6e4a30', TYRE = '#262626', STEEL = '#7d8783';
 const veh = (name, description, tags, shapes, palette, extra = {}) => kitDef({ name, description, tags: ['transport', 'vehicle', ...tags], shapes, palette, round: 0.02, ...extra });

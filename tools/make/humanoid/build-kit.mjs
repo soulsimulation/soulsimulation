@@ -9,7 +9,7 @@
 //                                  rig's bone order), per-vertex _HINFO = [palette slot, finish role, roughness, flags]
 //   kit.json                    manifest: frames, parts (label, native frame, tris, bytes, sha256, licence, landmarks)
 //                               a frame's clipNames: the clips its rig carries (a move's drawing may name one, #8128)
-import {readFileSync, writeFileSync, mkdirSync, existsSync, rmSync, readdirSync} from 'node:fs';
+import {readFileSync, writeFileSync, mkdirSync, existsSync, readdirSync} from 'node:fs';
 import {createHash} from 'node:crypto';
 import {THREE, ENV_DIR, parseGlb} from './three.mjs';
 import {GlbWriter} from './glb.mjs';

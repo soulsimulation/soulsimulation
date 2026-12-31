@@ -4,7 +4,6 @@ import * as THREE from 'three';
 import { WorldRenderedVisibility } from '../src/camera/WorldRenderedVisibility.ts';
 import { answersNothing } from '../src/drawing/WorldVisibilityInstances.ts';
 import { WorldBroadcast } from '../src/camera/WorldBroadcast.ts';
-import type { Entity } from '../src/things/catalog/types.ts';
 import type { SampledEntity } from '../src/replay/take/replay.ts';
 
 // #2617: rays visit only the objects an XZ grid says their segment can meet (WorldVisibilityInstances.along). Every

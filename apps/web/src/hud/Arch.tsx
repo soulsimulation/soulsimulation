@@ -1,4 +1,3 @@
-import { apiPath, worldPath } from '../start/world-path.ts';
 import type { Souls } from '../souls/useSouls.ts';
 
 export function ArchPanel({ sim, cfg }: { sim: Souls; cfg: { publicUrl: string; worldId: string } }) {

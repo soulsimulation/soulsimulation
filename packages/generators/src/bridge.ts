@@ -6,7 +6,7 @@ import { pointInPoly } from '@souls/ground';
 import { bounds2, boxOfBounds, n } from './geom.ts';
 import { deckAt, type Span } from './road.ts';
 import { arcLengths, band, hyp, pathSig, round2, smoothPath, subPath, type AbsOBB, type AbsSurface, type TerrainQuery } from './terrain-query.ts';
-import type { Baked, Generator, Shape, Vec2 } from './types.ts';
+import type { Generator, Shape, Vec2 } from './types.ts';
 import type { Value } from './fields.ts';
 
 export type At = { sig: string; y0?: number; y1?: number; y?: number };

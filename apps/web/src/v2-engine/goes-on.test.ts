@@ -3,7 +3,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { sampleTake } from '../replay/take/replay.ts';
-import type { Take } from '../replay/take/types.ts';
 import { FurtherBack } from '../world/further-back.ts';
 import { LiveClock } from '../world/live-clock.ts';
 import { pictureLag, stepLive } from '../world/live-target.ts';

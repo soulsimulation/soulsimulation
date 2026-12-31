@@ -25,7 +25,7 @@
 // loopback; data lives under the run directory; Chromium comes from PLAYWRIGHT_BROWSERS_PATH, /opt/pw-browsers, or this
 // checkout's .e2e/browsers, never a personal profile. Teardown stops the Soul's client and every process group the
 // start made, and checks each of the run's ports is free again.
-import { spawn, spawnSync } from 'node:child_process';
+import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { dirname, join, relative, resolve } from 'node:path';

@@ -1,5 +1,4 @@
 // Carriers (a balloon, a punt, a cart): the facts of a ride in a recorded world, and the entity a catalogue makes of one.
-import { z } from 'zod';
 import type { Diagnostic } from '../actions/types.ts';
 import type { Entity } from '../catalog/types.ts';
 import { hypot, type Vec2, type Vec3 } from '../../../../../packages/protocol/src/math.ts';

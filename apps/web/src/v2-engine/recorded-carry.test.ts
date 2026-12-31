@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {RecordedCarry,worldPoint,type NativePose} from './recorded-carry.ts';
+import {RecordedCarry,worldPoint} from './recorded-carry.ts';
 import type {NodeRec,PartRec,SampleRec} from './source/source.ts';
 const Q=2**30,I:[number,number,number,number]=[Q,0,0,0];
 const node=(id:string,parent:string|null,pos:NodeRec['pos']=[0,0,0],extra:Partial<NodeRec>={}):NodeRec=>({id,parent,pos,kind:'test:part',rot:I,slot:null,at:null,...extra});
