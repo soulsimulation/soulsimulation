@@ -84,10 +84,11 @@ refuses it before anything changes: archive with no archive initializer (`503 ar
 world-authority map (`503 world-authority-required`) or one that does not name the world (`409 world-unplaced`).
 
 **Operator commands.** `node tools/world-launcher/op.mjs <command>` posts to `<B>/__sim/op/<command>`, accepted only
-from loopback on the launcher's machine: `create-world`, `set-claimable` (`--claimable false` makes a godless world
-unclaimable: claim, mint and pairing approval answer 403 `not-claimable`), `set-unlisted`, `archive-world`,
-`list-archive`, `restore-world`, `audit`, `register-fork`, `remove-fork`, plus test-Soul helpers. Archiving never
-deletes; the slug stays reserved, and a restore brings the world back at the same address with the same owner.
+from loopback on the launcher's machine: `set-claimable` (`--claimable false`: a godless world's card invites no
+claim), `set-unlisted`, `archive-world`, `list-archive`, `restore-world`, `audit`, plus test-Soul helpers.
+`create-world`, `register-fork` and `remove-fork` made worlds for the old engine and answer 410 `world.old-engine`.
+Archiving never deletes; the slug stays reserved, and a restore brings the world back at the same address with the same
+owner.
 
 A new-engine world's page shows a Soul's pairing request on the page the owner already has open (first day, 25 Nov):
 signed in, it asks the directory `POST /v1/pair/waiting` `{world}` every 2 s, with `world` the engine's name for it (the

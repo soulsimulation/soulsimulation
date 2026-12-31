@@ -3,14 +3,8 @@
 // words. Fake worlds on a free block of ports.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import { openLauncher } from './launcher.mjs';
 import { listenTimeoutMs, soulCeilings, SOUL_CEILINGS } from './flood.mjs';
 import { metricsText } from './metrics.mjs';
-import { testPort } from '../lib/test-port.ts';
-const P0 = await testPort(8);
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const soulReq = (tok, m = 'GET', ip) => ({ method: m, headers: { authorization: `Bearer sim_s_${tok}_x`, ...(ip ? { 'x-forwarded-for': ip } : {}) } });
@@ -113,111 +107,4 @@ test('refusals carry words: every ceiling refusal has a message a person can rea
     assert.ok(Number.isInteger(b.retryAfterMs) && b.retryAfterMs >= 1000 && b.retry_after >= 1, JSON.stringify(b));
     assert.ok(b.limit?.scope, JSON.stringify(b));
   }
-});
-
-function launcherWith(P, range, extra = {}) {
-  const dir = mkdtempSync(join(tmpdir(), 'srv-shed-'));
-  const templatesDir = join(dir, 'templates'); mkdirSync(templatesDir);
-  const webDir = join(dir, 'web'); mkdirSync(webDir); writeFileSync(join(webDir, 'index.html'), '<!doctype html>');
-  const fake = new URL('./fake-world.mjs', import.meta.url).pathname;
-  const command = (w, port) => ({ cmd: process.execPath, args: [fake], env: { ...process.env, WORLD_KEY: w.slug, PORT: String(port), FAKE_EDGE: '1' } });
-  return openLauncher({ port: P, range, dataDir: join(dir, 'data'), webDir, templatesDir, command, eager: 0, log: () => {}, prewarm: false, publicOrigin: 'http://sim.test', devAuth: true, ...extra });
-}
-
-test('through the launcher: 20 polite Souls at green are never refused nor slowed; 100 Souls (Stage B mix): amber hints, red refuses C2 by level, the budget never', async () => {
-  const P = P0, base = `http://127.0.0.1:${P}`;
-  const L = await launcherWith(P, [P0 + 1, P0 + 3]);
-  const listens = [];
-  try {
-    const { slug } = await (await fetch(`${base}/__sim/worlds`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ name: 'Shedder' }) })).json();
-    await (await fetch(`${base}/w/${slug}/v1/config`)).arrayBuffer();
-    // The level is the world's own (x-sim-load on its answers); the launcher learns it from them. Set it until the world's
-    // own answer says so, and never go on unset: a CI run (#1618, 2026-11-09) saw 0 of 114 amber reads hinted and 0 red
-    // refusals, so the world never answered amber or red (the set was refused or lost) and the test read that as no shedding.
-    const setLevel = async (l) => {
-      let last = null;
-      for (let i = 0; i < 50; i++) {
-        const r = await fetch(`${base}/w/${slug}/level?l=${l}`); await r.arrayBuffer();
-        const h = await fetch(`${base}/w/${slug}/healthz`); await h.arrayBuffer();
-        last = { level: r.status, healthz: h.status, load: h.headers.get('x-sim-load') };
-        if (r.status === 200 && last.load === l) return;
-        await sleep(200);
-      }
-      assert.fail(`the world never answered at ${l}: ${JSON.stringify(last)}; world ${JSON.stringify(L.pool.status(slug))}`);
-    };
-    const call = (i, path, method = 'GET') => fetch(`${base}/w/${slug}${path}`, { method, headers: { authorization: `Bearer sim_s_soul${i}_secret`, 'x-forwarded-for': `198.51.${i >> 8}.${i & 255}` } })
-      .then(async (r) => ({ path, status: r.status, hint: r.headers.get('x-sim-hint'), body: r.status >= 400 && r.status !== 404 ? await r.json().catch(() => null) : (await r.arrayBuffer(), null) }));
-    /** n Souls, each with one listener, then the Stage B mix (a read every 3–5 s, an act every 15–30 s) for `ms`. */
-    const phase = async (n, ms, from = 0) => {
-      const out = [], t0 = Date.now(), rnd = mulberry(n + ms);
-      await Promise.all(Array.from({ length: n }, async (_, k) => {
-        const i = from + k; let nextRead = rnd() * 3000, nextAct = rnd() * 15_000;
-        while (Date.now() - t0 < ms) {
-          const at = Date.now() - t0;
-          if (at >= nextRead) { out.push(await call(i, '/v1/edge/here')); nextRead = at + 3000 + rnd() * 2000; }
-          else if (at >= nextAct) { out.push(await call(i, '/v1/edge/act', 'POST')); nextAct = at + 15_000 + rnd() * 15_000; }
-          else await sleep(Math.min(nextRead, nextAct) - at);
-        }
-      }));
-      return out;
-    };
-    const listen = (i) => { listens.push(fetch(`${base}/w/${slug}/v1/edge/inbox/listen?timeoutMs=50000`, { headers: { authorization: `Bearer sim_s_soul${i}_secret`, 'x-forwarded-for': `198.51.${i >> 8}.${i & 255}` } }).then((r) => r.status).catch(() => 'closed')); };
-    // (a) 20 polite Souls at green: never refused, never slowed
-    for (let i = 0; i < 20; i++) listen(i);
-    const polite = await phase(20, 5000);
-    assert.ok(polite.length >= 20, `${polite.length} calls`);
-    assert.ok(polite.every((r) => r.status === 404 || r.status === 200), JSON.stringify(polite.find((r) => r.status !== 404 && r.status !== 200)));
-    assert.ok(polite.every((r) => !r.hint), 'no slow-down hint at green');
-    // (b) 100 Souls at green, amber, red
-    for (let i = 20; i < 100; i++) listen(i);
-    const green = await phase(100, 4000);
-    await setLevel('amber'); const amber = await phase(100, 4000);
-    await setLevel('red'); const red = await phase(100, 4000);
-    const reads = (rs) => rs.filter((r) => r.path === '/v1/edge/here'), acts = (rs) => rs.filter((r) => r.path === '/v1/edge/act');
-    const refused = (rs) => rs.filter((r) => r.status === 429 || r.status === 503);
-    console.log(`# launcher stageb: polite 20 -> ${polite.length} calls, 0 refused; N=100 green ${green.length} (${refused(green).length} refused), amber ${amber.length} (${refused(amber).length} refused, ${reads(amber).filter((r) => r.hint).length}/${reads(amber).length} reads hinted), red ${red.length} (${refused(red).length} refused: ${[...new Set(refused(red).map((r) => `${r.body?.code}/${r.body?.limit?.scope}`))]})`);
-    assert.equal(refused(green).length, 0); assert.ok(green.every((r) => !r.hint));
-    assert.equal(refused(amber).length, 0, 'amber: served');
-    assert.ok(reads(amber).length > 0 && reads(amber).every((r) => r.hint === 'soul.slow-down'), `amber: every C2 read carries the hint (${reads(amber).filter((r) => r.hint).length}/${reads(amber).length}; world ${JSON.stringify(L.pool.status(slug))})`);
-    assert.ok(acts(amber).every((r) => !r.hint), 'amber: acts carry no hint');
-    assert.ok(reads(red).length > 0 && reads(red).every((r) => r.status === 503 && r.body?.code === 'world.busy' && r.body.limit?.scope === 'load:red'), `red: C2 refused by the level: ${JSON.stringify(reads(red).filter((r) => r.body?.limit?.scope !== 'load:red'))}`);
-    assert.ok(reads(red).every((r) => /^The world is very busy \(red\)/.test(r.body.message) && r.body.retryAfterMs === 2000));
-    assert.ok(acts(red).every((r) => r.status === 404), 'red: C1 still goes to the world');
-    assert.ok(![...polite, ...green, ...amber, ...red].some((r) => r.body?.limit?.scope === 'world'), 'the world budget never tripped');
-    // healthz (public): the refusals by world and code, for sim-watch
-    const h = await (await fetch(`${base}/__sim/healthz`, { headers: { 'x-forwarded-for': '203.0.113.5' } })).json();
-    assert.equal(h.refused[slug]['world.busy'], reads(red).length); assert.equal(h.refused[slug]['client.rate'], undefined);
-    await setLevel('green');
-  } finally {
-    // the 100 listens are still open: their GETs are retried when the world stops under them, and a closing launcher
-    // must not boot it again (it did: an orphan world no one stopped)
-    await L.close(); await Promise.all(listens); await sleep(500);
-    assert.ok([...L.pool.kids.values()].every((k) => !['starting', 'running'].includes(k.status)), JSON.stringify([...L.pool.kids.values()].map((k) => k.status)));
-  }
-});
-
-test('through the launcher: a listen over its ceiling is held and served when the stale listener is released; at red it is refused at once', async () => {
-  const P = P0 + 4, base = `http://127.0.0.1:${P}`;
-  const L = await launcherWith(P, [P0 + 5, P0 + 7], { soulLimits: { soulListen: 1 } });
-  try {
-    const { slug } = await (await fetch(`${base}/__sim/worlds`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ name: 'Holder' }) })).json();
-    await (await fetch(`${base}/w/${slug}/v1/config`)).arrayBuffer();
-    const H = { authorization: 'Bearer sim_s_held_secret', 'x-forwarded-for': '203.0.113.20' };
-    // A asks for timeoutMs=0 (a peek) but the fake world holds every listen 30 s: past its deadline 5 s later
-    const a = fetch(`${base}/w/${slug}/v1/edge/inbox/listen?timeoutMs=0`, { headers: H }).then((r) => r.status, (e) => `closed:${e.cause?.code ?? e.name}`);
-    await sleep(600);
-    const bc = new AbortController(), t0 = performance.now();
-    const b = fetch(`${base}/w/${slug}/v1/edge/inbox/listen?timeoutMs=25000`, { headers: H, signal: bc.signal }).then((r) => r.status, () => 'aborted');
-    const aEnd = await a, released = performance.now() - t0;
-    assert.match(String(aEnd), /^closed/, 'the stale listener was released');
-    assert.ok(released > 3500 && released < 5300, `${released} ms`);
-    await sleep(200);
-    const m = await (await fetch(`${base}/__sim/metrics`)).text();
-    assert.match(m, new RegExp(`sim_world_listen_held_total\\{world="${slug}",outcome="served"\\} 1`));
-    // at red a third listen over the ceiling is refused at once (B holds the slot)
-    await (await fetch(`${base}/w/${slug}/level?l=red`)).arrayBuffer(); await (await fetch(`${base}/w/${slug}/healthz`)).arrayBuffer();
-    const s0 = performance.now(), r = await fetch(`${base}/w/${slug}/v1/edge/inbox/listen?timeoutMs=25000`, { headers: H }), ms = performance.now() - s0, body = await r.json();
-    assert.equal(r.status, 429); assert.equal(body.code, 'soul.busy'); assert.ok(ms < 50, `${ms} ms`); assert.equal(body.retryAfterMs, 5000); assert.match(body.message, /very busy: red/);
-    bc.abort(); await b;
-  } finally { await L.close(); }
 });

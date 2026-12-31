@@ -1,6 +1,6 @@
 // Production mode for the world launcher (lane P3): what changes when the launcher serves
 // sim.eden.art from eden2 instead of a laptop. Plain functions, no I/O beyond reading
-// /proc/meminfo and renaming a log; launcher.mjs and children.mjs call them.
+// /proc/meminfo and renaming a log; launcher.mjs calls them.
 //
 //   - slugs never collide with the worlds the existing release serves (EXISTING_WORLDS);
 //   - a world cap (registered) and a running cap, plus a free-memory floor, so eden2 stays healthy;

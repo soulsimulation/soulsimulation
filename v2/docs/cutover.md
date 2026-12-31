@@ -32,11 +32,9 @@ drawn from its stream alone (`v2-engine/source/stream-scene.ts`, 0.135 W2; a wor
 The launcher's user must be able to write `staticDir`.
 The snapshot's wire forms the page asks first (`?defs=ref&cols=1`, `&v=<key>`) get the published plain snapshot.
 
-**No old process for a moved world (0.134 D2b).** While a world is routed (switched), the launcher never starts, wakes,
-keeps alive or loads by alarm its old process, and a handover from the previous launcher releases that process and starts
-none (`children.mjs` `refuse`, code `new-engine`); one still running from before the switch is stopped within 30 s. Every
-request of the world is answered by the launcher: its page is the launcher's own (the inline config with its stream, as
-for a world with no old twin), a crawler's too; each view from the published files, else 404 `world.new-engine` (the page
+**No old process.** The launcher runs no world: one that is not routed answers 503 `world.old-engine`. While a world is
+routed (switched), every request of it is answered by the launcher: its page is the launcher's own
+(the inline config with its stream, as for a world with no old twin), a crawler's too; each view from the published files, else 404 `world.new-engine` (the page
 draws it from its stream); `/v1/me` with its sign-in; `/v1/world/visitors` as a world without travel (`available:
 false`); `/v1/world/seq` from the published snapshot (else seq 0); `/v1/world/context` (Explore's places) from the published snapshot
 too: each thing at the world's root, the ones with an authored meaning listed and every one found by a search (those

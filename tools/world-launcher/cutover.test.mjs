@@ -146,26 +146,6 @@ test('actual launcher fences stable identity and aliases, preserves reads/other 
   assert.equal((await shut.json()).code, 'cutover.activation-unavailable');
 });
 
-test('a mutation waiting for actual child boot is fenced again after activation changes', async t => {
-  const dir = mkdtempSync(new URL('o19c-boot-', scratch)), data = join(dir, 'data'), routesFile = join(dir, 'routes.json');
-  mkdirSync(data);
-  writeFileSync(join(data, 'worlds.json'), JSON.stringify({ worlds: [{ slug: 'eden', template: 'empty', createdAt: 1 }] }));
-  writeFileSync(routesFile, JSON.stringify({ schema: 'souls/world-routes/1', worlds: { eden: { gateway: 'http://127.0.0.1:7312', stream: '/s/eden/', canonical: false } } }));
-  const P = await testPort(2), hits = join(dir, 'hits');
-  let started;
-  const booting = new Promise(resolve => { started = resolve; });
-  const launcher = await openLauncher({ port: P, range: [P + 1, P + 1], dataDir: data, eager: 0, base: '/', log: () => {},
-    cutoverBinding: { oldWorldId: 'eden-1', canonicalSlug: 'eden', routesFile, clientDir: dir },
-    command: (w, port) => { started(); return { cmd: process.execPath, args: [new URL('./fake-world.mjs', import.meta.url).pathname],
-      env: { ...process.env, WORLD_KEY: w.slug, PORT: String(port), FAKE_ACT: '1', FAKE_BOOT_MS: '200', FAKE_HITS: hits } }; } });
-  t.after(async () => { await launcher.close(); rmSync(dir, { recursive: true, force: true }); });
-  const pending = fetch(`http://127.0.0.1:${P}/w/eden/v1/edge/act`, { method: 'POST', headers: { authorization: 'Bearer sim_s_soul1_secret' }, body: '{}' });
-  await Promise.race([booting, pending.then(r => { throw Error(`request answered ${r.status} before child boot`); })]);
-  activate(routesFile);
-  const r = await pending;
-  assert.equal(r.status, 409); assert.equal((await r.json()).code, 'world.new-engine');
-  assert.doesNotMatch(readFileSync(hits, 'utf8'), /\/v1\/edge\/act/, 'only startup health probes reached the old process');
-});
 
 test('first day, #7927: a search lists only places, the ones a newcomer means first', () => {
   // Eden's "park" (27 Nov): 51 things in id order, "Park pond lilies 3" first and Town Park 26th
@@ -306,7 +286,7 @@ test('W1: one binding file, two worlds: each switches and turns back alone, its 
   const act = (slug) => fetch(`${base}/w/${slug}/v1/edge/act`, { method: 'POST', headers: { 'content-type': 'application/json', authorization: 'Bearer sim_s_soul1_secret' }, body: '{}' });
   const settle = () => new Promise(r => setTimeout(r, 1100)); // the launcher looks at the binding file once a second
 
-  assert.equal((await page('eden')).v2Stream, '/s/eden/', 'Eden switched'); assert.equal(launcher.pool.status('eden').status, 'stopped', 'D2b: with no old process');
+  assert.equal((await page('eden')).v2Stream, '/s/eden/', 'Eden switched');
   await bare('mars', 'Mars not bound: its page names no stream');
   assert.equal((await act('mars')).status, 503, 'Mars is not fenced: no program runs it');
   assert.equal((await act('eden')).status, 409, 'Eden refuses old acts');
@@ -659,21 +639,6 @@ test('#6381: a new-engine world is listed running only while its gateway answers
   assert.deepEqual(row(await one('fresh')), ['not-answering', 'not-answering', 'new']);
 });
 
-test('D2b: the child pool refuses a moved world: ensure answers new-engine, and a handover releases its old process and starts none', async () => {
-  const { ChildPool, UNLOADED } = await import('./children.mjs');
-  const dir = mkdtempSync(new URL('d2b-pool-', scratch)), spawned = [];
-  try {
-    const pool = new ChildPool({ root: dir, range: [1, 1], logDir: join(dir, 'logs'), pidFile: join(dir, 'children.json'), prewarm: true, refuse: (w) => w.slug === 'eden',
-      command: (w) => { spawned.push(w.slug); return { cmd: join(dir, 'no-such-old-server'), args: [] }; } });
-    await assert.rejects(pool.ensure({ slug: 'eden' }), (e) => e.code === 'new-engine');
-    pool.adopt({ slug: 'eden' }, { port: 1 });   // the previous launcher's process of a world since moved
-    let released = 0;
-    assert.equal(await pool.takeOver('eden', async () => { released++; }), UNLOADED, 'released, then not started here');
-    assert.deepEqual([released, spawned, pool.status('eden').status], [1, [], 'stopped']);
-    await assert.rejects(pool.ensure({ slug: 'eden' }), (e) => e.code === 'new-engine');
-    await pool.closeAll();
-  } finally { rmSync(dir, { recursive: true, force: true }); }
-});
 
 test('#4159: a binding naming the stream CDN gives the routed page v2StreamOrigin; a malformed one refuses the binding', () => {
   const dir = mkdtempSync(new URL('stream-cdn-', scratch).pathname);

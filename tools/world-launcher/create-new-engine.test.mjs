@@ -297,7 +297,7 @@ test('W1: with the flag off, New world is not sent to the directory', async t =>
   const { stub, create } = await fixture(t, { launcher: { v2Create: false } });
   const out = await create({ name: 'Old Way', template: 'empty' }, 'Bearer dev:ada');
   assert.equal(stub.asks.length, 0);
-  assert.notEqual(out.body.engine, 'new'); assert.equal(out.body.code, 'boot-failed', 'the old create ran (its world command is refused here)');
+  assert.notEqual(out.body.engine, 'new'); assert.equal(out.body.code, 'world.old-engine', 'and none is made here');
 });
 
 test('26 Nov: a created world answers its agents: the bootstrap the client pairs from, its gateway\'s paths and its socket', async t => {
