@@ -5,8 +5,53 @@ model personas decide what each owner says and when. A browser observer records 
 review step scores every request against world truth. Use it to measure the Soul experience before and after a
 change. It is never part of CI.
 
-The method (what to measure, how to compare arms) is in [playtest method](../process/playtest-method.md). Live multi-Soul scenes directed from a
-chat session are in [swarm director](swarm-director.md).
+Playtests answer "can a person, through their agent, actually do this?" They are the evidence for T3 changes.
+
+## Running
+
+- **Use a quiet machine.** Arrival times, acknowledgement latency and frame-rate bars move a lot under load. Nothing
+  else runs on the machine during a battery or a ship check: no builds, test suites, other agents or background
+  indexing. A battery contaminated by other work is re-run, not scored.
+- **Two repeats per arm, or no verdict.** Compare baseline and candidate arms with at least two repeats each, and
+  report ranges, not single numbers. One seat's score moves by a hit from reviewer variance alone.
+- **Healthy seats only.** Seats are told to use one relative command per tool call from their own folder. A seat that
+  hasn't paired within a couple of minutes is restarted, not scored.
+- **Fake minds, isolated worlds.** Playtests run against a dev world with its own data directory. They never use real
+  people's worlds or Souls.
+- **Not in CI.** Playtests are run on purpose, for a change that needs them, with their budget stated up front.
+
+### On this machine
+
+- **Use a quiet machine.** The machine gate requires a 1-minute load under 10 and at least 6 GB of reclaimable memory.
+  A loaded machine produces slow client calls and false failures. `replay-set` waits for the gate (`--gate-wait-min`,
+  default 30) and stops if it never clears. `--force-machine` continues and records the breach.
+- **On a busy machine, use the hamlet battery.** Eden takes minutes to boot on a loaded host, so the m4-v1 score
+  then measures the host. `soul-eval.mjs run --battery m4-hamlet-v1 --seat <seat>` runs the m4-v1 items that have a
+  place of their kind in `hello-hamlet`, which boots in seconds; the battery file lists the items it leaves out and
+  why. Each episode's world boot time is in the report. Use m4-v1 on Eden for the full score on a quiet host.
+  `--battery harder-hamlet-v1` is the same port of harder-v1 (errands, a greeting, a refusal to recover from);
+  `harder-hamlet-v2` (#2477) has the same checks, with the cottage bench's wording and the 3600 s cap fixed.
+  On Eden, `harder-v2` (#2498) is harder-v1 with the errand's timeout at 600 s and the 3600 s cap; v1 stays as scored.
+- **Two repeats per arm.** Compare arms only on like-for-like repeats (scripted replay against scripted replay),
+  and fix acceptance bars and budgets before the baseline is measured.
+- Preflight checks Claude plan usage through the script named by `PLAYTEST_USAGE_PY`. If that script is absent the
+  check is skipped.
+
+## Judging
+
+- **Closure needs a target.** An act is done when the body reached the resolved target, not when the agent said it
+  was done or when the last step's verb matched. A wrong "done" is a failure even if the world looks fine.
+- **The body is the truth.** Judge what the Soul's body did in the world, then what the agent claimed. An agent's claim
+  ahead of its body is its own kind of bug.
+- **Every failure becomes a case.** A finding goes into the issue with its replay and, when it is fixed, into a
+  scenario so it stays fixed.
+- **Watch it.** The Reviewer's verdicts link to uncut clips of the moments they judge.
+
+## Directing
+
+For a live scene with several Souls, use the [swarm director](swarm-director.md): a cast file states each
+Soul's goal and a success condition the world can check. Directed runs are for exploring and demonstrating; measured
+claims come from batteries with repeats.
 
 ## Reunion
 
@@ -395,86 +440,6 @@ reported as unsure. `--score-only` rescores existing repeats, and `--dry-run` pr
 
 `freeze-bundle` writes `frozen/frozen.json`: each frozen run's replay scenario and baseline measures, without
 screenshots or transcripts. Machines without the original run folders can then run the set.
-
-## Measuring well
-
-- **Use a quiet machine.** The machine gate requires a 1-minute load under 10 and at least 6 GB of reclaimable memory.
-  A loaded machine produces slow client calls and false failures. `replay-set` waits for the gate (`--gate-wait-min`,
-  default 30) and stops if it never clears. `--force-machine` continues and records the breach.
-- **On a busy machine, use the hamlet battery.** Eden takes minutes to boot on a loaded host, so the m4-v1 score
-  then measures the host. `soul-eval.mjs run --battery m4-hamlet-v1 --seat <seat>` runs the m4-v1 items that have a
-  place of their kind in `hello-hamlet`, which boots in seconds; the battery file lists the items it leaves out and
-  why. Each episode's world boot time is in the report. Use m4-v1 on Eden for the full score on a quiet host.
-  `--battery harder-hamlet-v1` is the same port of harder-v1 (errands, a greeting, a refusal to recover from);
-  `harder-hamlet-v2` (#2477) has the same checks, with the cottage bench's wording and the 3600 s cap fixed.
-  On Eden, `harder-v2` (#2498) is harder-v1 with the errand's timeout at 600 s and the 3600 s cap; v1 stays as scored.
-- **Two repeats per arm.** Compare arms only on like-for-like repeats (scripted replay against scripted replay),
-  and fix acceptance bars and budgets before the baseline is measured.
-- Preflight checks Claude plan usage through the script named by `PLAYTEST_USAGE_PY`. If that script is absent the
-  check is skipped.
-
-## Timed runs
-
-Timed runs without a model (the walk gate, the scripted Soul eval, the eval's load mode, the capacity bench's client
-load, the meetup workload, the slopes tick profile) go to the `souls-timed` self-hosted runners through the manual
-`timed-run` workflow (`.github/workflows/timed-run.yml`): `ref`, `command` (`walk`, `eval-scripted`, `eval-load`,
-`bench-client`, `meetup` or `slopes-profile`), `repeats` (1 to 3) and allowlisted `args`. Each runner has cores of its
-own and takes one job; a run records its starting load and does not start while its own cores are busy. The last four
-put the world on two of the runner's physical cores and the load generator on the rest (one on a three-core runner, two
-on a four-core one), the split recorded in `timed-run.json`. For those, `cores` sets a core plan instead:
-`world=N` or `world=N,launcher=M` physical cores, with the load drivers on the rest. The launcher processes are then
-pinned apart, as the world's are. A plan that does not fit the runner's own cores is refused before the run starts.
-Each run's `cpuSplit` records the plan and each group's busy share of its own CPUs (`busy.<group>.mean` over the run,
-`peak5s` its busiest 5 s). An `eval-load` artifact also carries each world's own log
-(`eval-load/n<souls>-r<repeat>/server/world.log`), and `eval-load.log` names a world that exited on its own (exit code,
-signal) and its resident memory every 30 s.
-
-**`eval-load` with 100 to 500 agents: `--raw-from <k>` ([#2509](https://github.com/soulsimulation/soulsimulation/issues/2509)).** Souls 1 to k − 1 run the real client, with `serve` and a CLI call per command. Souls k and above are raw-HTTP Souls in the harness's own process:
-- each joins from its own documentation-range address, 8 at a time;
-- it reads the catalog and live picture once;
-- it acts by catalog id with the client's retry rules (`tools/bench/capacity/meetup/client-soul.mjs`), reading each act's receipt once;
-- its acts are the paced loop's, from the same seeded draws a real Soul in its place would make.
-
-Raw Souls get no owner messages, and the report says how else they differ. Every arm reports:
-- the driver's processor share (the harness, and everything on the load generator's cores);
-- acts achieved against intended;
-- act queue per tenth of agents by activity, busiest first, with the slow-down refusals that held an agent back.
-
-`--souls` goes up to 500. `--shape uniform` is the paced loop. Any other shape of `tools/bench/capacity/profiles/shapes.mjs` (`everyday`, `event`) drives the raw Souls by its seeded schedule: arrivals and stays, each agent's act times and kinds, walks gathered near one named place. Without `--raw-from` a shape makes every Soul raw. The report prints what the schedule offered.
-
-**Engine v2 benches: `command=v2-bench`.** A v2 task's timing bar (a tick time against a paired arm, say) is measured
-on a timed runner rather than a loaded workstation. `args` is `--bin <name>`, a `[[bin]]` of the ref's
-`v2/tools/bench/Cargo.toml`, then optionally `--` and the bench's own arguments, plain tokens of letters, digits and
-`. _ = / -` only (at most 20). The job installs the toolchain `v2/rust-toolchain.toml` pins with rustup in its per-run
-directory, builds the bench in release (untimed), then runs `cargo run -p bench --release --locked --bin <name> -- <args>`
-from `v2/` once per repeat, on the runner's own cores as `walk` does. Each repeat's stdout (the bench's table) is in the
-job summary, and the artifact `timed-run-v2-bench-<run>` holds `v2-bench-build.log`, `v2-bench-r<k>.log` and
-`timed-run.json` (each repeat's exit code, wall time, CPU count and the 1- and 5-minute load at its start and end).
-A bench that reads generated inputs names a prep after the bin: `--prep eden-facts` (#3185) installs the ref's
-packages (no media), then, before the build and untimed, writes N1's export of Eden into the per-run directory; the bench's
-arguments name it `@facts` (the walkers take their places from it; N18's labels of the old engine went with it, #7135). The prep's log is `v2-bench-prep.log`, and `timed-run.json` records each
-input's size and SHA-256. N15's scene:
-`gh workflow run timed-run.yml -f ref=<branch> -f command=v2-bench -f args='--bin walkers --prep eden-facts -- @facts uniform 1 1000 600'`.
-To test a change to the workflow itself, dispatch with `--ref` set to its branch:
-`gh workflow run timed-run.yml -f ref=agent/2697-view-tier -f command=v2-bench -f args='--bin view-tier -- 400 2' -f repeats=2`.
-
-The runners use a dedicated, unprivileged account: the
-args allowlist is not a security boundary, since a branch's own scripts run. Live-model seats and GPU work stay on a
-workstation.
-
-A counted scenario playtest (a T3 change's two repeats per arm) runs on runners in parallel instead of the workstation
-lock. Declare the bar on the issue first, as for a workstation run: the scenario, `base` and candidate branches, the
-items, the pass rule per cell and the load rule. Then dispatch `command=counted`, `ref` = the candidate branch,
-`base` = the base branch (`main` or an `agent/<name>` branch), `repeats` = cells per arm and
-`args=--scenario stair-foot`, with `runner=hosted` (the GitHub-hosted runners) or `souls-timed`:
-`gh workflow run timed-run.yml -f command=counted -f ref=agent/<n>-x -f base=main -f repeats=2 -f args='--scenario stair-foot' -f runner=hosted`.
-Each cell (`base-1`, `cand-1`, `base-2`, …) is its own job on its own runner, all at once. Its artifact
-`timed-run-counted-<run>-<cell>` holds the files the workstation session writes: `counted/<cell>/run.json`, its log,
-`<cell>.scores.json`, `<cell>.class.json` and the replay's `probe.log`. `timed-run.json` records the commit, the kit's
-sha256s, and the 1- and 5-minute load at the start and end of the cell with the runner's CPU count. The kit comes from
-`tools/playtest/counted/<scenario>/` at the workflow's commit, so both arms run the same bytes. The stair kit is #1367's
-declared kit byte for byte. Its starting load is recorded, not gated, since the items pass or fail. Pair `base-k` with
-`cand-k` and score them by the declared rule.
 
 ## Request ceilings on local test worlds
 
