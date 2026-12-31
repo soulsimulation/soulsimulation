@@ -12,7 +12,7 @@
 import { spawn } from 'node:child_process';
 import { existsSync, readFileSync, rmSync } from 'node:fs';
 import { atomicWrite, load, save, sleep } from './state.mjs';
-import { holder, liveness, lockStatus, parseHolder } from './locks.mjs';
+import { holder, liveness, lockStatus, parseHolder } from '../../lib/browser/locks.mjs';
 import { chromeCandidates } from './remote-look.mjs';
 
 import { godFile } from './seat.mjs';

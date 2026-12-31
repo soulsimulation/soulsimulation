@@ -379,8 +379,8 @@ upload models/manifest.json --dry                    # a folder of models: one m
 master into a **separate folder**; never overwrite the master, it is wanted again when the budgets loosen for
 hero objects with distance LODs. In this repo:
 ```
-node tools/god-skill/scripts/optimize-glb.mjs masters/heads --out library/heads --kind head
-node tools/god-skill/scripts/optimize-glb.mjs masters/temple.glb --out library --kind hero
+node tools/assets/optimize-glb.mjs masters/heads --out library/heads --kind head
+node tools/assets/optimize-glb.mjs masters/temple.glb --out library --kind hero
 ```
 `--kind` sets the targets (hero 76k tris / 2048 px · scene 30k / 1024 · character 40k / 1024 · head 25k / 1024 · prop 10k /
 1024, under 2k when placed many times); `--tris`, `--tex`, `--quality` override. The script refuses an `--out` inside the

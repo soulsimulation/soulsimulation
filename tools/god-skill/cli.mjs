@@ -3,7 +3,7 @@
 // SOURCE of the downloadable single file eden-god.mjs (built by build.mjs: `node build.mjs`).
 // State: ./.eden-god.json (world URL + god token + current group; private), ./.eden-god.cache.json
 // (the world mirror). Commands print short human text; add --json for machine output.
-import { acquireLock } from './lib/locks.mjs';
+import { acquireLock } from '../lib/browser/locks.mjs';
 import { doctor } from './lib/doctor.mjs';
 import { enterGodSeat, godFile, seatForRegister } from './lib/seat.mjs';
 import { catalog, line as catalogLine, recommend, taxonomy } from './lib/catalog.mjs';
@@ -1373,7 +1373,7 @@ export async function examples(name) {
   for (const ext of ['log', 'mjs']) { const r = await fetch(`${load().world}/god/examples/${name}.${ext}`); if (!r.ok) throw new Error(`the world did not serve ${name}.${ext} (${r.status})`); const t = await r.text(); writeFileSync(`examples/${name}.${ext}`, t); if (ext === 'log') out.push(t); }
   return `${out[0].trim()}\n(saved examples/${name}.log and examples/${name}.mjs)`;
 }
-export async function gallery() { return 'gallery: run `node tools/god-skill/scripts/gallery.mjs <world-url>` from the sim repo (it places every core def in a labelled grid and screenshots it).'; }
+export async function gallery() { return 'gallery: run `node tools/entry/gallery.mjs <world-url>` from the sim repo (it places every core def in a labelled grid and screenshots it).'; }
 
 // ---------------------------------------------------------------- flags, prayers, stream
 export async function flags() { const v = view(await mirror()); return v.rows.filter((r) => isFlagDef(v.def(r.def)?.ref ?? r.def)).map((r) => ({ name: `flag:${r.name}`, label: v.entity(r.id)?.state?.label ?? '', at: [r.pose[0], r.pose[2]] })); }
@@ -1511,7 +1511,7 @@ resume: omit id to resume the only paused build or active build with a dead lead
 mass:   site-local metres; h = wall/eave height, not total height. Gable/pyramid roofs add half the shorter side; flat adds none. Example: 26x12 h15 gable = 15 m walls + 6 m roof = 21 m total.
 batch:  plan '<batch>' · preview '<batch>' · commit <preview-id> · act '<batch>' · dryrun '<batch>' · request <clientRef>
 world:  sky [--palette p --sun s] · time [19:30|7pm] [--speed h/h] [--pause|--resume] · weather [--kind storm|rain|fog|wind|cloudy|clear|auto] [--intensity i] [--clouds --wind --rain --fog] [--minutes m] · strike [--at x,z|thing] ${godFeature('constitution') ? '· constitution <md> ' : ''}· expand <m> · export [file] · import <genesis.json> · define <def.json> · define-kit <kit.json> · furnish <house>[/room]
-models: upload <file.glb|png|jpg> --name n [--height m] [--tags a,b] [--license text] [--source text] [--description text] [--layer solid|decor] [--footprint fp.json] [--define] [--dry] · upload <manifest.json> [--dry] (god-upload-manifest/1: one entry per asset with file, name, height, tags, license, source, description, layer, footprint, define; budget 80 000 tris, 3 MB, 2048 px per file — reduce heavy GLBs first with tools/god-skill/scripts/optimize-glb.mjs; SKILL.md "Importing your own models")
+models: upload <file.glb|png|jpg> --name n [--height m] [--tags a,b] [--license text] [--source text] [--description text] [--layer solid|decor] [--footprint fp.json] [--define] [--dry] · upload <manifest.json> [--dry] (god-upload-manifest/1: one entry per asset with file, name, height, tags, license, source, description, layer, footprint, define; budget 80 000 tris, 3 MB, 2048 px per file — reduce heavy GLBs first with tools/assets/optimize-glb.mjs; SKILL.md "Importing your own models")
 thumb:  ${THUMBNAIL_HELP}
 inbox:  listen [--after message-id] [--timeout 25] [--once|--follow] · ack <message-id> [reply] [--failed] (a reply of up to 140 characters; --failed when it could not be done)
 pair:   register <world-url> · pair · ${godFeature('flags') ? 'flags · flag <label> --at x,z · ' : ''}prayers [--all] (answered too) · answer <id> <text> · status

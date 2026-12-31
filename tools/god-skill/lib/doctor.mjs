@@ -1,8 +1,8 @@
 // Local inventory is credential-free. Durable workflow files are state, never deleted as locks.
 import { existsSync, readdirSync, readFileSync, unlinkSync, statSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { breakLock, CHROME_LOCK, inspectLock, lockStatus, parseHolder } from './locks.mjs';
-import { chromeSlotDirs } from './chrome-lease.mjs';
+import { breakLock, CHROME_LOCK, inspectLock, lockStatus, parseHolder } from '../../lib/browser/locks.mjs';
+import { chromeSlotDirs } from '../../lib/browser/chrome-lease.mjs';
 import { call, load, ok } from './state.mjs';
 import { seatDir } from './seat.mjs';
 export function localDoctor({ fix = false, cwd = seatDir() ?? process.cwd(), chrome = CHROME_LOCK } = {}) {

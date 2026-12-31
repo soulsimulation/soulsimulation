@@ -29,7 +29,7 @@ export function samplePoints(d: StoredDef, k = 2, seed = 'EF4'): SweepPoint[] {
 export type RenderCheck = (d: StoredDef, params: Record<string, unknown>, baked: unknown, model: WorldModel, scale: number) => Promise<{ tris: number; draws: number; materials: number } | void> | { tris: number; draws: number; materials: number } | void;
 export async function conformance({ defs = coreLibrary().all(), library = coreLibrary(), k = 2, seed = 'EF4', render, onDef }: { defs?: readonly StoredDef[]; library?: DefLibrary; k?: number; seed?: string; render?: RenderCheck; onDef?: (ref: string) => void } = {}) {
   const findings: Finding[] = []; let samples = 0, placed = 0, bakedCount = 0, furnished = 0, rendered = 0;
-  const furnishPath = '../../../tools/god-skill/lib/furnish.mjs';
+  const furnishPath = '../../world-compiler/src/core-kit/authoring/furnish.mjs';
   const { furnishBatch } = await import(furnishPath);
   for (const d of [...defs].sort((a, b) => a.ref.localeCompare(b.ref))) {
     const base = new WorldModel({ constants: { ground: 'land', extent: 16_000 }, seed, assets: assetLookup }); base.library = library;

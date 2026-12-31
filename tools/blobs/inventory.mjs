@@ -8,8 +8,8 @@
 // --warm reloads the page once in the same context and records the second arrival (what caching buys a returning visitor).
 import { writeFileSync, mkdirSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
-import { findPlaywright } from '../god-skill/lib/look.mjs';
-import { chromeLease } from '../god-skill/lib/chrome-lease.mjs';
+import { findPlaywright } from '../lib/browser/playwright.mjs';
+import { chromeLease } from '../lib/browser/chrome-lease.mjs';
 
 const args = process.argv.slice(2);
 const [origin, outArg] = args.filter((a, i) => !a.startsWith('--') && !(args[i - 1] || '').startsWith('--'));

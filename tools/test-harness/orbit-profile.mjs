@@ -11,9 +11,9 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { createRequire } from 'node:module';
-import { findPlaywright } from '../god-skill/lib/look.mjs';
+import { findPlaywright } from '../lib/browser/playwright.mjs';
 import { settleKey } from './frame-cadence.mjs';
-const { chromeLease } = await import(process.env.CHROME_LEASE_MODULE ?? '../god-skill/lib/chrome-lease.mjs');
+const { chromeLease } = await import(process.env.CHROME_LEASE_MODULE ?? '../lib/browser/chrome-lease.mjs');
 // source-map-js is vite's own dependency: resolve it from where vite lives (pnpm puts a package's dependencies beside it)
 const webRequire = createRequire(new URL('../../apps/web/package.json', import.meta.url));
 const { SourceMapConsumer } = createRequire(webRequire.resolve('vite'))('source-map-js');

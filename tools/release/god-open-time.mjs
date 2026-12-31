@@ -3,7 +3,7 @@
 // `pointerdown` (performance.now) to the first God Mode frame drawn (`shown`) and to the line or the command box laid
 // out (`usable`), and every request the page made in between, with its start and end against the click.
 //
-//   node tools/god-skill/e2e/god-open-time.mjs <world page url> [--storage <playwright storage state>] [--dev-name <name>]
+//   node tools/release/god-open-time.mjs <world page url> [--storage <playwright storage state>] [--dev-name <name>]
 //        [--repeats n] [--out <file.json>] [--most-ms 2000] [--shown-ms 100] [--slow <ms>] [--settle <ms>]
 //
 // Signed in as the world's owner: locally, the page's dev sign-in and the directory's test person (`--dev-name ada`
@@ -17,10 +17,10 @@ import { writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { isMain } from '../../lib/is-main.mjs';
-import { browsersPath, launchArgs } from '../../playtest/lib/platform.mjs';
+import { isMain } from '../lib/is-main.mjs';
+import { browsersPath, launchArgs } from '../playtest/lib/platform.mjs';
 
-const root = resolve(dirname(fileURLToPath(import.meta.url)), '../../..');
+const root = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 
 /** In the page, before it loads: the click's pointerdown on God, then each frame until God Mode is usable. */
 export function watchGodOpen() {

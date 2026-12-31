@@ -20,7 +20,7 @@
 import { mkdirSync, writeFileSync, readFileSync, readdirSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { createRequire } from 'node:module';
-import { findPlaywright } from '../god-skill/lib/look.mjs';
+import { findPlaywright } from '../lib/browser/playwright.mjs';
 import { launchArgs } from '../playtest/lib/platform.mjs';
 import { isMain } from '../lib/is-main.mjs';
 
@@ -34,7 +34,7 @@ export function arrivalWindow(marks, longtasks) {
 }
 
 async function main() {
-const { chromeLease } = await import(process.env.CHROME_LEASE_MODULE ?? '../god-skill/lib/chrome-lease.mjs');
+const { chromeLease } = await import(process.env.CHROME_LEASE_MODULE ?? '../lib/browser/chrome-lease.mjs');
 
 const require = createRequire(import.meta.url);
 const args = process.argv.slice(2);

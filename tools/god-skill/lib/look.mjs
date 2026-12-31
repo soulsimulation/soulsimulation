@@ -15,47 +15,23 @@
 import { godFile } from './seat.mjs';
 import { spawn, spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, writeFileSync, rmSync, statSync, utimesSync } from 'node:fs';
-import { createRequire } from 'node:module';
 import { createServer } from 'node:net';
 import { dirname, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { COMPASS, compassKey } from './solver.mjs';
 import { withRemoteLook } from './remote-look.mjs'; // W2 remote look/fallback policy
 
 const GL_ARGS = process.env.EDEN_GOD_GL === 'swiftshader' ? ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] : ['--ignore-gpu-blocklist'];
 const PRESERVE = () => { const orig = HTMLCanvasElement.prototype.getContext; HTMLCanvasElement.prototype.getContext = function (type, attrs) { if (/webgl/.test(String(type))) attrs = { ...(attrs || {}), preserveDrawingBuffer: true }; return orig.call(this, type, attrs); }; };
-import { acquireLock, holder, liveness, lockStatus, parseHolder } from './locks.mjs';
+import { acquireLock, holder, liveness, lockStatus, parseHolder } from '../../lib/browser/locks.mjs';
 import { atomicWrite } from './state.mjs';
 import { listenerAt, readWarm, treeRssMb, warmStatus, writeWarm } from './warm.mjs';
-import { chromeLease as lease } from './chrome-lease.mjs';
+import { chromeLease as lease } from '../../lib/browser/chrome-lease.mjs';
+import { findPlaywright } from '../../lib/browser/playwright.mjs';
 import { startWire } from './wire.mjs';
 /** A few headless Chromes at a time on a shared machine (the lanes' lease slots); EDEN_GOD_NO_LEASE=1 skips it. */
 export const chromeLease = (holder = 'eden-god', o) => (process.env.EDEN_GOD_NO_LEASE ? Promise.resolve(() => {}) : lease(holder, o));
 const KEEPER = '.eden-god.look.json';
 const IDLE_MS = 20 * 60_000, MEM_EVERY_MS = 60_000, MAX_MB = () => Number(process.env.EDEN_GOD_KEEPER_MAX_MB ?? 1536);
-
-export function findPlaywright({ timeoutMs = 60_000 } = {}) { // first fetch of playwright-core (~10 MB) on a fresh or busy machine
-  const here = (() => { try { return dirname(fileURLToPath(import.meta.url)); } catch { return process.cwd(); } })();
-  const bases = [process.env.EDEN_GOD_PLAYWRIGHT_FROM, readWarm()?.pwFrom /* G1: the folder the warm keeper found */, process.cwd(), here, resolve(here, '../..'), resolve(here, '../../..'), resolve(here, '../../../apps/web'), resolve(here, '../../apps/web'), resolve(here, '../apps/web')].filter(Boolean);
-  for (const b of bases) {
-    const pkg = existsSync(resolve(b, 'package.json')) ? resolve(b, 'package.json') : resolve(b, 'noop.js');
-    for (const name of ['playwright-core', 'playwright', '@playwright/test']) {
-      try { const m = createRequire(pkg)(name); if (m?.chromium) return m; } catch { /* next */ }
-    }
-  }
-  // none next to the CLI (a god folder holds only eden-god.mjs): npx's own cache, fetched once (~10 MB, no browser;
-  // Google Chrome draws). The folder is remembered in the environment, so the keeper and shot children skip this.
-  if (process.env.EDEN_GOD_NO_NPX) return null;
-  try {
-    const r = spawnSync('npx', ['-y', '-p', 'playwright-core@1', '-c', 'echo "$PATH"'], { encoding: 'utf8', timeout: Math.max(1, Math.min(60_000, timeoutMs)), killSignal: 'SIGKILL', stdio: ['ignore', 'pipe', 'pipe'] });
-    const bin = (r.stdout ?? '').trim().split(':').find((d) => /[\\/]_npx[\\/][^\\/]+[\\/]node_modules[\\/]\.bin$/.test(d));
-    if (bin) {
-      const base = resolve(bin, '../..'), m = createRequire(resolve(base, 'noop.js'))('playwright-core');
-      if (m?.chromium) { process.env.EDEN_GOD_PLAYWRIGHT_FROM = base; return m; }
-    }
-  } catch { /* no npx */ }
-  return null;
-}
 
 /** Camera for a target box: from a compass side (or above), at a distance that frames it. */
 export function camera({ target, span, from = 's', dist, inside = false, height, tight = false }) {

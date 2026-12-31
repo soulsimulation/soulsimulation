@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Pixel + triangle gate. Run gallery.mjs before editing, then --compare <before-dir> after.
 // Intentional differences require {"def-name": "reason"} (or "def-name/phase") in --allow JSON.
-import { isMain } from '../../lib/is-main.mjs';
+import { isMain } from '../lib/is-main.mjs';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 

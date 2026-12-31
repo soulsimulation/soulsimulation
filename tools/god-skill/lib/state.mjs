@@ -3,7 +3,7 @@
 import { existsSync, readFileSync, writeFileSync, renameSync, unlinkSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import { AsyncLocalStorage } from 'node:async_hooks';
-import { acquireLock, holder } from './locks.mjs';
+import { acquireLock, holder } from '../../lib/browser/locks.mjs';
 import { fetchWithRetry } from './retry.mjs';
 import { wireFetch } from './wire.mjs';
 import { noticeOwnerInbox, noticeInboxHeader } from './inbox-notice.mjs';

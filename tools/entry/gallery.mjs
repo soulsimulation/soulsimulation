@@ -2,11 +2,11 @@
 // The library gallery (L4): every core point def in a labelled contact sheet — the visual gate for
 // the Eden look (rounded low-poly, recognisable silhouettes). Spec <eden4>/29 WP4, 33 §3.1.
 //
-//   node tools/god-skill/scripts/gallery.mjs <world-url> [--filter <q>] [--out <dir>] [--token <god>] [--walk]
+//   node tools/entry/gallery.mjs <world-url> [--filter <q>] [--out <dir>] [--token <god>] [--walk]
 //        sheet of the world's library (GET /v1/god/defs), rendered by the real mesh halves in a studio page
-//   node tools/god-skill/scripts/gallery.mjs --local [--filter <q>] [--walk]
+//   node tools/entry/gallery.mjs --local [--filter <q>] [--walk]
 //        same, from this checkout's core kit (no server)
-//   node tools/god-skill/scripts/gallery.mjs <world-url> --world [--cols 8]
+//   node tools/entry/gallery.mjs <world-url> --world [--cols 8]
 //        also place every def in a grid in that world and photograph the grid from the viewer
 //   --defs <file> local JSON def array; --compare <before-dir> [--allow <reasons.json>] gates pixels + triangles
 //   --states <file> JSON {<def name>: {frames: [{label, state}], marks: [{name, role, at}], sub}}: that def once per frame, its state
@@ -26,7 +26,7 @@ import { createRequire } from 'node:module';
 import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
-const root = resolve(dirname(fileURLToPath(import.meta.url)), '../../..');
+const root = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 const argv = process.argv.slice(2);
 const flag = (k, d) => { const i = argv.indexOf(`--${k}`); return i >= 0 ? argv[i + 1] : d; };
 const has = (k) => argv.includes(`--${k}`);
@@ -106,7 +106,7 @@ if (flag('studio-bundle')) writeFileSync(resolve(out, 'studio.js'), readFileSync
 writeFileSync(resolve(out, 'gallery-input.json'), JSON.stringify(defs));
 writeFileSync(resolve(out, 'studio.html'), `<!doctype html><meta charset=utf-8><style>body{margin:0;background:#efe9dc;font:12px system-ui;color:#2a2622}h1{font:600 15px system-ui;margin:0;padding:10px 12px}#sheet{position:relative}.lbl{position:absolute;box-sizing:border-box;padding:3px 7px;background:#f8f5ee;border-top:1px solid #e2dccd;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}.lbl b{font-weight:600;margin-right:6px}.lbl i{color:#8a8278;font-style:normal;font-size:11px}</style><h1 id=title></h1><div id=sheet></div><script src="./studio.js"></script>`);
 if (has('bundle-only')) { console.log(`studio bundle: ${resolve(out, 'studio.js')} (pixels not rendered)`); process.exit(0); }
-const { chromeLease } = await import(pathToFileURL(resolve(root, 'tools/god-skill/lib/chrome-lease.mjs')).href);
+const { chromeLease } = await import(pathToFileURL(resolve(root, 'tools/lib/browser/chrome-lease.mjs')).href);
 const launch = (args) => chromium.launch({ channel: 'chromium', headless: true, args });
 // Watchdog: page.evaluate has no timeout, so a wedged render would otherwise keep this process (and its browser) alive
 // for good. Exiting is enough: Playwright kills the browsers it launched when the process exits.

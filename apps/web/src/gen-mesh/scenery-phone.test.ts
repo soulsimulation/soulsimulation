@@ -10,7 +10,7 @@ import { meshFor, type MeshCtx } from './registry.ts';
 import { MaterialLib } from './materials.ts';
 import { landGoesOn } from './beyond.ts';
 import { openSea } from './scenery.mesh.ts';
-import { MARS_FAR_LAND, MARS_PANORAMA } from '../../../../tools/god-skill/e2e/marsland-far-data.mjs';
+import { MARS_FAR_LAND, MARS_PANORAMA } from '../fixtures/marsland-far-data.mjs';
 const index = new URL('./index.ts', import.meta.url).href, hook = registerHooks({ load(url, ctx, next) { return url === index ? { format: 'module', shortCircuit: true, source: "export { meshFor } from './registry.ts';" } : next(url, ctx); } });
 Object.assign(globalThis, { location: new URL('http://offline.invalid/w/fixture?quality=phone') });
 const { WorldEntityLayer } = await import('../WorldEntityLayer.ts').finally(() => hook.deregister());

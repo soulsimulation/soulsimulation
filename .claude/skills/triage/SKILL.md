@@ -61,7 +61,7 @@ Feasible: the bug is in a journey a local world can show. Not feasible: it needs
 physical device, a GPU, a specific account, or live model calls; say so in the comment instead.
 1. Build if needed (`pnpm install --frozen-lockfile && pnpm build`).
 2. Boot an isolated fake-mind world with the template closest to the report:
-   `node tools/god-skill/dev-world.mjs triage-$N 4730 --genesis worlds/templates/<t>.json --fresh`
+   `node tools/playtest/dev-world.mjs triage-$N 4730 --genesis worlds/templates/<t>.json --fresh`
    (the new engine through `v2/tools/dev/run.sh`, on four ports from 4730: `BRAIN_MODE=fake`, dev sign-in, its own
    data dir; it prints the page's URL and run.sh's pid). See [development](../../../docs/development.md#a-local-world-on-the-new-engine).
 3. Follow the reporter's steps with real input. If the behavior reproduces, record it with the `proof` skill

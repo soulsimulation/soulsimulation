@@ -76,7 +76,7 @@ const cli = (...a) => new Promise((ok) => execFile(process.execPath, ['eden-god.
 const snapshot = async () => (await fetch(`${base}/v1/world/snapshot`)).json();
 
 // ---------- the browser (the owner)
-const { chromeLease } = await import(process.env.CHROME_LEASE_MODULE ?? '../lib/chrome-lease.mjs');
+const { chromeLease } = await import(process.env.CHROME_LEASE_MODULE ?? '../../lib/browser/chrome-lease.mjs');
 const { chromium } = createRequire(resolve(root, 'apps/web/package.json'))('@playwright/test');
 const releaseLease = await chromeLease('god-modal-e2e');
 // Real GPU (Metal) headless Chromium; swiftshader starves on this shared machine.

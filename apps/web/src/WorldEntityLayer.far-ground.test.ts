@@ -156,7 +156,7 @@ test('a worker that never answers: a square waits a few seconds for its finer co
 });
 
 test('the horizon is built again only for the ground it is made from: the far land for the world\'s edge, the mountains for none', async () => {
-  const { MARS_FAR_LAND, MARS_PANORAMA } = await import('../../../tools/god-skill/e2e/marsland-far-data.mjs'); await import('./gen-mesh/scenery.mesh.ts');
+  const { MARS_FAR_LAND, MARS_PANORAMA } = await import('./fixtures/marsland-far-data.mjs'); await import('./gen-mesh/scenery.mesh.ts');
   const { createHash } = await import('node:crypto'), { meshFor } = await import('./gen-mesh/registry.ts');
   type L = { draw(e: unknown, ease: boolean, force?: boolean): void; build(e: unknown, def: unknown): THREE.Object3D; drawn: Map<string, { obj: THREE.Object3D }>; land: SheetGround | null; landFrom(l: SheetGround): void; dropFar(): void };
   const numbers = (o: THREE.Object3D) => { const out: string[] = []; o.traverse((c) => { const g = (c as THREE.Mesh).geometry; if (g) for (const [k, a] of Object.entries({ ...g.attributes, index: g.index })) if (a) { const n = (a as THREE.BufferAttribute).array; out.push(`${k} ${n.length} ${createHash('sha256').update(new Uint8Array(n.buffer, n.byteOffset, n.byteLength)).digest('hex')}`); } }); return out.join('\n'); };

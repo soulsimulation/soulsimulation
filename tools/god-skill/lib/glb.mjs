@@ -140,7 +140,7 @@ export function measureGlb(bytes) {
 }
 
 const MB = (n) => `${(n / 1e6).toFixed(2)} MB`;
-export const FIX = 'reduce it first: node tools/god-skill/scripts/optimize-glb.mjs <file> --out <dir> --kind hero|scene|character|head|prop (or, without the repo: npx @gltf-transform/cli optimize in.glb out.glb --simplify-error 0.01 --texture-size 1024 --texture-compress webp --compress meshopt), then upload the output';
+export const FIX = 'reduce it first: node tools/assets/optimize-glb.mjs <file> --out <dir> --kind hero|scene|character|head|prop (or, without the repo: npx @gltf-transform/cli optimize in.glb out.glb --simplify-error 0.01 --texture-size 1024 --texture-compress webp --compress meshopt), then upload the output';
 
 /**
  * The refusals the world would answer for this measurement under `budget` (none → an empty list), each with the

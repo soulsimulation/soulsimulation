@@ -5,7 +5,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { basename, dirname, resolve } from 'node:path';
 import { load } from './state.mjs';
-import { holder } from './locks.mjs';
+import { holder } from '../../lib/browser/locks.mjs';
 import { fetchWithRetry } from './retry.mjs';
 import { wireFetch } from './wire.mjs';
 import { DEFAULT_BUDGET, FIX, IMAGE_BUDGET, MANIFEST_SCHEMA, UPLOAD_FIELDS, adviceFor, budgetRefusals, describeMeasure, imageSize, measureGlb, readManifest, sniff } from './glb.mjs';

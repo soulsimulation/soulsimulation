@@ -6,8 +6,8 @@
 //   node tools/god-skill/e2e/camera-probe.mjs <worldUrl> [--sizes 1280x720,1366x768,1440x900] [--name gene] [--out dir]
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { findPlaywright } from '../lib/look.mjs';
-import { chromeLease } from '../lib/chrome-lease.mjs';
+import { findPlaywright } from '../../lib/browser/playwright.mjs';
+import { chromeLease } from '../../lib/browser/chrome-lease.mjs';
 
 const args = process.argv.slice(2);
 const url = args.find((a) => !a.startsWith('--'));
