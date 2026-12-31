@@ -73,12 +73,6 @@
 // without touching its /, /assets, /__sim, /v1 or /w/<its worlds>. The web build must be made with
 // `vite build --base <base>/` plus apps/web/src/base-path.ts (tools/world-launcher/deploy/release.sh does both).
 //
-// --old-worlds-root (stage `legacy`): the three original worlds at the site root, moved off
-// the laptop. No --base; only the forks eden/mars/littlemartians (op register-fork, removed in #6403), served at /w/<key> where the
-// laptop served them, and the root web build's "Sim" world list at /. Nothing new is created here (new worlds live under
-// /worlds). Root paths a world page asks for go where the laptop proxy sent them (tools/core/multiworld/proxy.mjs
-// worldForPath, deleted, see git history), with the laptop's public settings (INVITE_REQUIRED=0, SEED_NATIVES=0). The old->new redirect switch is <data>/redirects.json (redirects.mjs), read per request, off by default.
-//
 // Production (lane P3; tools/world-launcher/deploy/): --base /worlds --public-origin https://sim.eden.art
 // --auth-env <path> --max-worlds N --max-running N --min-free-mb N --world-heap-mb N --create-limit N (--max-worlds,
 // --max-running and --world-heap-mb are only shown, as is --worlds-mem-mb N). A host may still pass flags of the old
@@ -132,7 +126,6 @@ import { appFiles } from './app-files.mjs';
 import { movedAssets } from './moved-assets.mjs';
 import { placeShotKeeper, placeShots } from './place-shots.mjs';
 import { coverKeeper, pastTemplate, worldCovers } from './world-covers.mjs';
-import { legacyWorldFor, redirectSwitch } from './redirects.mjs';
 import { verifiedCreator } from './creator-auth.mjs';
 import { memAvailableMb, productionSettings } from './production.mjs';
 import { makeHandoff } from './handoff.mjs';
@@ -335,10 +328,6 @@ export async function openLauncher(cfg = {}) {
   const MAX_WORLDS = prod.maxWorlds;
   const behindProxy = publicOrigin !== origin;
   const B = prod.base, wp = (slug) => `${B}/w/${slug}`;
-  const oldRoot = cfg.oldWorldsRoot === true;
-  if (oldRoot && B) throw new Error('launcher: --old-worlds-root serves the original worlds at the site root; drop --base');
-  if (oldRoot && !authEnvFile) throw new Error('launcher: --old-worlds-root needs --auth-env (the original worlds sign in with Clerk)');
-  const redirects = oldRoot ? redirectSwitch(join(dataDir, 'redirects.json'), log) : null;
   const registry = new Registry(dataDir, { keep: true, log });
   // #4986: the web build's files as a set the asset CDN can hold whole; the routed page loads its code from the CDN once
   // the launcher has seen that set's marker there (cutover.mjs `appCdn`). `cfg.edgeFetch` stands in for fetch in tests.
@@ -1264,9 +1253,6 @@ export async function openLauncher(cfg = {}) {
         res.writeHead(200, { 'content-type': 'image/png', 'x-content-type-options': 'nosniff', 'cache-control': 'public, max-age=31536000, immutable', 'content-length': bytes.length }).end(req.method === 'HEAD' ? undefined : bytes); return;
       }
       if (path === '/__sim/templates.json' && req.method === 'GET') { json(res, 200, { templates: offeredTemplates() }); return; }
-      if (oldRoot && req.method === 'POST' && (path === '/__sim/worlds' || path === '/__sim/op/create-world')) {
-        json(res, 403, { ok: false, code: 'creation.elsewhere', message: 'This server keeps the original worlds. Make new worlds at /worlds/.', url: '/worlds/' }); return;
-      }
       if (path === '/__sim/worlds' && req.method === 'POST') {
         // #6403: with no directory to make it, a New world would be an old-engine world: refused, nothing made
         if (!v2CreateOn()) { json(res, 503, { ok: false, code: 'world.old-engine', message: 'New worlds are made by the directory, which this launcher is not bound to. Nothing was made.' }); return; }
@@ -1402,8 +1388,6 @@ export async function openLauncher(cfg = {}) {
         const hostOk = (host ? host.ok || (host.codes?.length > 0 && !hc.length) : true) && !wcodes.length, hostCodes = [...new Set([...hc, ...wcodes])];
         json(res, 200, { ok: true, service: 'world-launcher', build: BUILD, auth: auth ? 'clerk' : 'dev', worlds: registry.worlds.length, running: 0, maxWorlds: MAX_WORLDS, maxRunning: prod.maxRunning, site: registry.site() /* #2540 */,...(host || wcodes.length ? { hostOk, ...(hostOk ? {} : { hostCodes }) } : {}), clientErrorsNew: errors.newSinceRelease(), clientErrorsRate10m: errors.rate10m(), refused: refusedByWorld(), ...(direct(req) ? { memAvailableMb: memAvailableMb(), ...(host ? { host } : {}) } : {}) }); return;
       }
-      const to = redirects?.target(req, path, url);
-      if (to) { res.writeHead(302, { location: to, 'cache-control': 'no-store' }).end(); return; }
       const world = path.match(/^\/w\/([^/]+)(?:\/|$)/)?.[1];
       if (world) {
         if (!SLUG_RE.test(world)) { json(res, 404, { ok: false, code: 'world.not-served', message: notServed }); return; }
@@ -1475,9 +1459,8 @@ export async function openLauncher(cfg = {}) {
         }
         if (serveMarsStatic(req, res, path)) return;
       }
-      // #6360: a page ask that no rule above claimed is "No page here", but the stream's paths (/s/) and, at a legacy
-      // root, a path an original world owned
-      if (pageAsk(req, path) && !/^\/s(?:\/|$)/.test(path) && !(oldRoot && legacyWorldFor(path))) { noPage(req, res, path); return; }
+      // #6360: a page ask that no rule above claimed is "No page here", but the stream's paths (/s/)
+      if (pageAsk(req, path) && !/^\/s(?:\/|$)/.test(path)) { noPage(req, res, path); return; }
       json(res, 404, { ok: false, code: 'not-found' });
     } catch (e) {
       // #6382: the exception goes to the log only; the caller gets a fixed message and an id to quote
@@ -1661,7 +1644,7 @@ if (isMain(import.meta.url)) {
     const l = await openLauncher({ port: num('port'), dataDir: flag('data'), range: range?.length === 2 ? range : undefined,
       publicOrigin: flag('public-origin'), clerkSatellite: flag('clerk-satellite'), clerkLegacySatellites: flag('clerk-legacy-satellites'), clerkSignInUrl: flag('clerk-sign-in-url'), authEnvFile: flag('auth-env') ?? flag('auth-env-file'), devAuth: argv.includes('--dev-auth') ? true : undefined,
       maxWorlds: num('max-worlds'), maxRunning: num('max-running'), minFreeMb: num('min-free-mb'), worldHeapMb: num('world-heap-mb'), worldsMemMb: num('worlds-mem-mb'), createLimit: num('create-limit'), diskMinFreeMb: num('disk-min-free-mb'),
-      marsWebDir: flag('mars-web'), templatesDir: flag('templates-dir'), v2TemplatesDir: flag('new-engine-templates'), cobuilders: argv.includes('--cobuilders') ? true : undefined, v2Create: argv.includes('--create-on-new-engine') ? true : argv.includes('--no-create-on-new-engine') ? false : undefined, webDir: flag('web'), base: flag('base'), oldWorldsRoot: argv.includes('--old-worlds-root') ? true : undefined,
+      marsWebDir: flag('mars-web'), templatesDir: flag('templates-dir'), v2TemplatesDir: flag('new-engine-templates'), cobuilders: argv.includes('--cobuilders') ? true : undefined, v2Create: argv.includes('--create-on-new-engine') ? true : argv.includes('--no-create-on-new-engine') ? false : undefined, webDir: flag('web'), base: flag('base'),
       placeShotsDraw: process.env.SIM_PLACE_SHOTS_DRAW !== '0',
       ...(underKeeper ? { listen: false } : {}) });
     let stopping = false;
