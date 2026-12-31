@@ -75,61 +75,12 @@ v2 adapter turns the engine's public stream into that frame's input.
    carry node as its native parent, in nobody's hand slot (`v2/crates/sim/src/activity/carry/mod.rs`).
    `take-parts.ts` draws that load separately; `chunkOf` does not yet feed the carriers' hand targets or grip frames.
    Neither parenting relationship alone proves final-draw contact.
-   An empty boat drifts a little about its mooring on the page alone. When the world begins to move it, the page draws it
-   and its riders beside the world's place by that drift (up to 6 m on open water) and lets it go over two seconds, or a
-   second for each metre (`WorldEntityLayer.ts`, `setOff`): a listed stand-in, for the world says nothing of the drift.
-   A body in a place of a thing is drawn moved as that thing's own drawing moves (`drawn-frame.ts`: a boat's bob, a
-   see-saw's plank). It comes into that motion from the start of sitting down to its contact, and out of it from the start
-   of getting up to its contact, by the world's record of the move. Where one part of the thing carries the seat (the
-   plank), the body's feet stay on the ground the thing stands on, however low the seat goes: the shins swing out ahead.
-   **Stand-ins:** how the way in and out is eased, and where the feet are then.
    A chunk is built only once
    the world is past its end, so a body is never pushed past its newest sample.
    A thing on a course (a balloon, a punt) is in the chunks too (0.135 K4): a `vehicle` record with a `carrier`,
    under the page's id for that thing, where the replica's `courseAt` has it at each tick. The page's own layers draw
    it (the entity layer moves a god's balloon to it); the take only lets the camera follow it and frame a ride with it.
    A body in its slot rides with it, standing, activity `ride` (hands on the rim), which Broadcast scores as riding.
-   Whoever sits in the slot named by `vehicle.drive` of a thing with two hand levers (a boat's oars) has a hand on each
-   while it goes (`mars/viewer/app/engine-view/levers.ts`). The entry says which: two `contact` points, each on a part
-   of its shape with the role `lever` and a `pivot`. **A stand-in:** the world says that the thing goes and from when to
-   when, not how it is rowed, so the stroke is the page's own, one in 2 s by the world's clock. It moves nothing in the
-   world; replay and a page opened late draw the same instant alike.
-   Where a hand steers or pulls something round (a wheel's rim, a handlebar, an oar), `round-thing.ts` reads from the shape
-   the entry draws which way it runs there and how thick it is, and `hand-round.ts` lays the hand across it and closes the
-   fingers until they touch it. **A stand-in:** the world names the point, not the hand; how the hand is turned about the
-   thing (thumb up or toward the body's middle, the wrist at most 30 degrees to the side) is the page's. So is the lean of whoever
-   sits too far from it to reach (a bicycle's bar): from the hips, as far as both hands need, 40 degrees at most.
-   Whoever plays an instrument they hold (a guitar) is seen strumming it from its first to its last tick
-   (`mars/viewer/app/engine-view/held-strum.ts`, fetched with the first such instrument in a hand). **A stand-in:** the world says who holds it, in which hand and from when to
-   when it plays, not how it lies against the player: the broad end 44 cm below the shoulders and 14 cm to the strumming
-   side, its face turned 40 degrees to that hip and leant back 26, the neck rising to the other hand (`STANDS`); on the
-   thighs of one who sits 22 and 10 cm, 46 and 43 degrees (`SITS`); and the strumming palm 5 cm over its face
-   (`OVER_FACE`) are the page's own. The hand that holds it stays on the grip the world names.
-   Where a hand in a carry is on a flat piece of its load (`plate-thing.ts` reads it from the shape the entry draws), the piece
-   lies about level and the arm's shoulder is under it, the palm lies flat on the underside with the fingers open
-   (`hands-under.ts`). **A stand-in:** the world names one point for a hand, at the piece's edge and half its thickness, and
-   neither the face it is on nor which way the palm looks; so the page moves the palm up to 9 cm in from the edge. A load
-   at the hip or one that stands is held as the world says it. It ends when the world gives a hold on the thing's surface that
-   says which way the palm faces (#11590).
-   A place that hangs (a swing, a hammock) goes to and fro with whoever is in it (`mars/viewer/app/engine-view/hanging.ts`).
-   The entry says which: a part of its shape over the place, with the role `hang` and a `pivot`, the height it is hung at.
-   Two `contact` points on what it hangs by are where the hands hold on. **A stand-in:** the world says who is in the place
-   from when to when, not that it moves. The beat is that of a pendulum as long as the part hangs, by the world's clock, so a
-   live page, a page opened late and a replay have the same angle. It goes less far where a thing or a body is in its way.
-   A hand that pushes them (`push_along`) goes along: from where the entry's point is at that end of the way, to the drawn back there.
-   Whoever lies down on something higher than the ground, or gets up from it, goes over its edge: sits down on it, brings the
-   legs up, lies back (`overTheEdge` in `humans.ts`). **A stand-in:** the world records where the body stood, where it lies and
-   when it took and left the place, not the edge or the way over it.
-   A backpack is off for as long as its body lies on its back (`pack.ts`): it stands on the ground beside them, where they get
-   up, and the near hand is drawn on it as it goes down and up.
-   **A stand-in:** it is part of the look, and the world knows neither of it nor of where it stands, so it may stand in something
-   that is close to that side of a bed.
-   A thing that is thrown from hand to hand is in the hand of whoever has it, then in the air, then in the hand of the next
-   (`mars/viewer/app/engine-view/thrown-hands.ts`; the entry says which part it is with a `throw` row of its looks table). **A
-   stand-in:** the world says who threw it, who has it and since when it is on its way, not which hand or how the arm goes.
-   Holding it at the side, drawing back, letting go, reaching for it, picking it up in 0.9 s where it lies and letting it fall when
-   its holder leaves are the page's own, and so is the arc, as high as the entry says. All of it follows from the record and
-   the moment shown, so a replay and a page opened late draw the same throw.
 5. **The frame.** `LiveWorld.tsx` reads the chunks (`liveChunks`, line 763) and samples them at the depicted
    tick (`sampleTake` in `mars/viewer/engine/take/replay.ts`). It keeps the result as
    `shown.current.entities` (line 951): a position `p` and heading `yaw` for each take entity.
