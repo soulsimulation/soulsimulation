@@ -10,6 +10,9 @@ import { WorldModel, coreLibrary, applyBatch, type Entity } from '@souls/world-c
 import { setHandStep } from './v2-engine/hand-step.ts';
 import { unseen } from './rendering/newly-come.ts';
 
+// `planEager` gives the arrival card 30 s: a timer that long does not keep this file's process open.
+const timer = globalThis.setTimeout; globalThis.setTimeout = ((go: () => void, ms?: number) => { const t = timer(go, ms); if (ms! > 20_000) t.unref(); return t; }) as typeof setTimeout;
+
 type Drawn = { inst?: string; shown?: boolean; removing?: boolean; t0: number; dur: number; obj: THREE.Object3D; from: { p: THREE.Vector3; s: number }; to: { p: THREE.Vector3; s: number } };
 type Inner = { model: WorldModel; drawn: Map<string, Drawn>; now: number; seq: number; signal: AbortSignal };
 

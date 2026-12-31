@@ -70,8 +70,9 @@ export type MoveIn = {
   want?: Want;
   /** #6509: the beat's scale and movement; `souls[0]` is the Soul the scale is measured on. */
   ask?: Ask;
-  /** Indoors: the widest lens drawn, degrees tall, whatever a scale, a fit or a move asks. */
-  most?: number;
+  /** Indoors: the widest lens drawn, degrees tall, whatever a scale, a fit or a move asks; `several` is the one of a shot
+   *  cut to with more than one Soul, where it differs (#11310). */
+  most?: number; several?: number;
   /** Indoors: the share of the frame's height the shot's first Soul keeps at least, unless a Soul of the shot would be cropped. */
   tall?: number;
   /** The lens on screen before this frame (degrees), whoever filmed it: a shot that opens with no cut goes on with it. */

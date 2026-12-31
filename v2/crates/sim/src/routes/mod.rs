@@ -1811,6 +1811,12 @@ impl Map {
         parts.get(a as usize) == parts.get(b as usize)
     }
 
+    /// Whether any piece a body may walk to from piece `q` ([`Map::may_reach`]), `q` itself among them, is `node`'s.
+    pub fn may_reach_node(&self, q: u32, node: Id) -> bool {
+        (0..self.pieces.len() as u32)
+            .any(|k| self.pieces[k as usize].at.node == node && self.may_reach(q, k))
+    }
+
     /// Refuses (`link-no-room`) each link this map offers with no room for a whole body where `before` joined what it
     /// joins by ways with less in the way of each (#9127). Such a one is open only as its floor's last way
     /// ([`crate::links::last_way`]), and a change that leaves it so has shut it. It is the way itself, made worse, or

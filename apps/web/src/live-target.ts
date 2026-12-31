@@ -6,8 +6,9 @@ import type { PlayDelay } from './play-delay.ts';
 import { musicHeard, type FurtherBack } from './further-back.ts';
 
 /** What the rule reads of a source's takes (WorldGeometry.ts `LiveTakes`). `receivedAt` is performance.now(). */
-/** `quiet`: the newest chunk was made by a still world's pointer, not by a part; `back`: how much further back it plays. */
-export type TargetTakes = { serverTick: number; receivedAt: number; playDelay?: number; follow?: PlayDelay; back?: FurtherBack; quiet?: boolean };
+/** `quiet`: the newest chunk was made by a still world's pointer, not by a part; `back`: how much further back it plays;
+ *  `drawn`: the tick the page drew last, written here for the source, which keeps the chunks as far as this (#11507). */
+export type TargetTakes = { serverTick: number; receivedAt: number; playDelay?: number; follow?: PlayDelay; back?: FurtherBack; drawn?: { tick: number | null }; quiet?: boolean };
 
 /** Live playback sits this many ticks behind the server, so the next chunk has arrived before it is needed; a source
  *  with shorter chunks says how far (`playDelay`, the v2 bridge's, B3-4), or (#8093) has it follow the viewer's own
@@ -38,7 +39,7 @@ export function stepLive(clock: LiveClock, realS: number, t: TargetTakes | null,
   // frame is caught up at most MAX_RATE fast, never skipped; only far off (a hidden tab) is it one cut
   if (clock.tick === null) t?.follow?.start(now);
   const tick = clock.step(realS, target, tps, chunks.length ? chunks[0].fromTick : null, newest, heard);
-  if (back) back.tick = tick;
+  if (t?.drawn) t.drawn.tick = tick;
   if (tps > 0) { pictureLag.s = (target - tick) / tps; pictureLag.at = now; }
   // PlayDelay judges the connection as if the page were not further back, and a still world's chunks end ahead of the world
   const known = newest !== null && t?.quiet ? Math.min(newest, t.serverTick) : newest;
