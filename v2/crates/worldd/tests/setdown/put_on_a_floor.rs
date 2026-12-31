@@ -1465,8 +1465,10 @@ fn with_ledge() -> String {
 /// - **A wall beside a drop**, and an open edge, of a deck over open ground: the deck (before, the ground under it).
 /// - **The outside of the building's wall**: the ground, never the room behind it.
 /// - **The ground under a deck's edge** (#11386): the ground, at the point, for whoever is not on that deck: from the
-///   ground, and from a roof and an upper floor of a building (before, the deck's edge). The medium body has no way down
-///   from those two: it is refused, there and to the open ground alike, and stays.
+///   ground, and from a roof and an upper floor of a building (before, the deck's edge).
+///
+/// What starts on that roof and that upper floor is the standard body's alone: a medium one has no way down from there,
+/// and nobody is changed into it there (`i11969_…`).
 #[test]
 fn i11757_a_point_too_close_to_a_wall_is_walked_to_on_its_own_storey() {
     let mut r = Run::sized("wall", with_ledge(), "-30,14", Some("medium"));
@@ -1551,8 +1553,11 @@ fn i11757_a_point_too_close_to_a_wall_is_walked_to_on_its_own_storey() {
             ),
         ] {
             if class == "medium" {
-                // Up the stairs and the ladder as a standard body (they are too narrow for the larger one), and
-                // changed there, in the middle of the floor.
+                // Upstairs and on the roof there is no way down for it, so nobody is changed into it there (#11969).
+                if [high, roof].contains(&from.0) {
+                    continue;
+                }
+                // Up on the deck as a standard body, and changed there, in the middle of the floor.
                 r.wear("standard");
                 let on = r.id(from.0);
                 r.souls[1].0.walk(on, from.1);
@@ -1563,14 +1568,6 @@ fn i11757_a_point_too_close_to_a_wall_is_walked_to_on_its_own_storey() {
                 "#11757 | {class}, {what} | on {}, {off} mm from it | refused: {why:?} | end {end:?} |",
                 r.named(on)
             );
-            // The larger body has no way down, not even to the open ground: it is told so, and stays where it is.
-            if class == "medium" && want == "ground" && [high, roof].contains(&from.0) {
-                let told = why.is_some_and(|w| w.starts_with("spot-none-free: "));
-                if !told || on != r.id(from.0) {
-                    wrong.push(format!("{class}, {what}"));
-                }
-                continue;
-            }
             let most = if moved { 550 } else { 200 };
             if why.is_some() || on != r.id(want) || off > most || moved != says_off(&end, off) {
                 wrong.push(format!("{class}, {what}"));
@@ -1581,22 +1578,29 @@ fn i11757_a_point_too_close_to_a_wall_is_walked_to_on_its_own_storey() {
     let _ = std::fs::remove_dir_all(r.dir.parent().unwrap());
 }
 
-/// #11969, served: upstairs, where a large body has no way down (the stairs are 1,000 mm wide), a standard one is not
-/// changed into it: it is told so and stays as it is, and walks down. Outside it changes. Before, the room's doorway or
-/// the ladder to the roof was way out enough, and it could not leave the floor any more.
+/// #11969, served: upstairs and on the roof, where a medium body has no way down (the stairs and the ladder are too
+/// narrow for it), a standard one is not changed into it: it is told so and what to do, stays as it is, and walks down.
+/// On the open ground it changes. Before, it was changed up there and could not leave the floor any more.
 #[test]
 fn i11969_a_change_of_body_that_would_shut_its_wearer_in_is_refused() {
-    let mut r = Run::sized("shut-in", with_ledge(), "-30,14", Some("large"));
-    let (up, ground) = (r.id("building/floor-1"), r.id("ground"));
-    r.souls[1].0.walk(up, [5_000, STOREY, 4_700]);
-    let told = r.ask_wear("large").expect_err("it would be shut in");
-    println!("#11969 | {told}");
-    assert!(
-        told.starts_with("size-no-way-out") && told.contains("Walk out first"),
-        "{told}"
-    );
-    r.souls[1].0.walk(ground, [-30_000, 0, 14_000]);
-    r.wear("large");
+    let mut r = Run::sized("shut-in", with_ledge(), "-30,14", Some("medium"));
+    let ground = r.id("ground");
+    for (floor, at) in [
+        ("building/floor-1", [5_000, STOREY, 4_700]),
+        ("building/floor-2", [0, 2 * STOREY, 4_700]),
+    ] {
+        let up = r.id(floor);
+        r.souls[1].0.walk(up, at);
+        let told = r.ask_wear("medium").expect_err("it would be shut in");
+        println!("#11969 | {floor} | {told}");
+        assert!(
+            told.starts_with("size-no-way-out") && told.contains("Walk out first"),
+            "{floor}: {told}"
+        );
+        // Still the body that can: it walks down.
+        r.souls[1].0.walk(ground, [-30_000, 0, 14_000]);
+    }
+    r.wear("medium");
     let _ = std::fs::remove_dir_all(r.dir.parent().unwrap());
 }
 
