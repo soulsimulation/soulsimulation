@@ -2,7 +2,7 @@
   "plugins": ["eslint", "typescript", "oxc", "import"],
   "categories": { "correctness": "off" },
   "env": { "builtin": true, "browser": true, "node": true },
-  "ignorePatterns": ["**/dist/**", "**/dist-assets/**", "**/node_modules/**", "**/.local/**", "v2/target/**"],
+  "ignorePatterns": ["v2/tools/check/arch/seeded/**", "**/dist/**", "**/dist-assets/**", "**/node_modules/**", "**/.local/**", "v2/target/**"],
   "rules": {
     "eslint/no-unused-vars": ["warn", { "args": "none", "caughtErrors": "none", "varsIgnorePattern": "^_", "ignoreRestSiblings": true }],
     "eslint/no-unassigned-vars": "warn",
