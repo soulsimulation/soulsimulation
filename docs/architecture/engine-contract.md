@@ -14,6 +14,7 @@ What a Soul can stand on and climb, and what holds an assembly up, is one model 
 Taking part is a fifth order, alongside ranked fallbacks, a held stance, follow and standing in a queue.
 A Soul that joins a started activity asks for that activity's moves until it leaves. Each move the world gives it
 names its join as the cause. The world runs the entry's listed steps, never a Soul's mind.
+Bodies touch only inside an activity both Souls joined; an offer is how the other one is asked.
 
 Leave is always accepted. Joined construction may keep departure pending until the next physically safe
 **operation** checkpoint through general activity/entry semantics. It cannot wait for the entire building or

@@ -8,6 +8,9 @@ records, outside git. A reproducible command uses a repository-relative input, a
 privately, or a neutral placeholder. Describe capture environments as isolated baseline/candidate, with hardware
 class and measured load when relevant, without identifying the machine.
 
+The same holds for people: no owner's message, account id, email or token in a pull request, an issue, a log or a
+clip. Soul and world ids are public.
+
 Before **every** GitHub write or upload, review the exact outgoing payload, including quoted logs, handoffs,
 filenames and attachment metadata. Run:
 
