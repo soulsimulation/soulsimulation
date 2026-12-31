@@ -29,6 +29,7 @@ and JavaScript:
 
 ```sh
 pnpm typecheck                               # every package (tsc --noEmit)
+pnpm lint                                    # oxlint over the whole repository, a few rules (.oxlintrc.json); advice, in under a second
 node --test tools/world-launcher/agents-relay.test.mjs   # one file
 node --import=./tools/test-harness/web-loader.mjs --test apps/web/src/world/WorldEntityLayer.water.test.ts   # one web file, as CI runs it
 pnpm test:mars                               # the tests of engine, whose drawing modules the page uses
