@@ -9,7 +9,7 @@ fn a_blocked_way_is_named_in_one_place() {
     let listed = [
         ("worldd/src/assembly.rs", 1, "the constant itself"),
         (
-            "sim/src/activity/carry/mod.rs",
+            "sim/src/activity/carry/ways.rs",
             1,
             "the load's sweep: its caller states what was met (`met_at_rest`)",
         ),
