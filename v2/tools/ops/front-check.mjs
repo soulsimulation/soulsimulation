@@ -54,7 +54,6 @@ import { isMain } from '../../../tools/lib/is-main.mjs';
 import { readFileSync } from 'node:fs';
 import { setTimeout as pause } from 'node:timers/promises';
 import { DIRECTORY_WORLD_ROUTES } from '../../../tools/world-launcher/cutover.mjs';
-import { rows } from '../../web/src/home/list.ts';
 
 export const POINTS = ['worlds', 'client', 'aliases', 'domains', 'sign-in', 'headers', 'robots', 'list', 'address', 'site', 'stream', 'gateway', 'pairing', 'directory', 'agents', 'files'];
 // What goes where behind soul.game (#6338): the gateway's agent paths, and who answers /v1/account/* on production
@@ -62,6 +61,8 @@ export const FRONT_PATHS = JSON.parse(readFileSync(new URL('./proxy/front-paths.
 const PRODUCTION_FILE = 'soul-game-moved.caddy';
 // A path pattern made one concrete path: `uploads/1220[0-9a-f]{64}` asks for an upload nobody made
 export const concrete = (path) => path.replace(/\[[^\]]*\]\{(\d+)\}/g, (_, n) => '0'.repeat(Number(n))).replace(/\*$/, 'session');
+/** The worlds today's list shows, by their addresses: no unlisted one, each once. */
+export const listedSlugs = (list) => [...new Set((list.worlds ?? []).filter((w) => !w.unlisted && /^[a-z0-9][a-z0-9-]{0,62}$/.test(w.slug)).map((w) => w.slug))];
 const AGENT_OK = [200, 400, 401, 405];
 const UA = 'souls-front-check';
 const FORGED = '203.0.113.77';   // a documentation address (RFC 5737): no visitor has it
@@ -273,7 +274,7 @@ export async function frontCheck({ public: pub = 'https://soul.game', old = ['ht
       if (!names) {
         const list = await json(`${pub}/__sim/worlds.json`);
         if (!list) return bad('agents', '/__sim/worlds.json gave no list of worlds');
-        names = rows(null, list).map((row) => row.slug);
+        names = listedSlugs(list);
       }
       if (!names.length) return bad('agents', 'no listed world');
       const paths = FRONT_PATHS.gateway.paths.map(concrete);

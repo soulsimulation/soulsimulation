@@ -17,7 +17,7 @@ reads it from there:
 | every `worldd@<world>` (supervisor launch, worldd serve) | the install's drop-in `10-install.conf`, read after the unit's `directory.env`, so it wins |
 | `souls-alarms` (supervisor alarms) | its install drop-in (from 0.133 ST2; before, it read only `directory.env`) |
 | `souls-place` (place-created-world.mjs) | reads the file itself |
-| release.sh, reseed-eden.sh, reseed-eden-undo.sh, cutover.sh | read its store lines after `directory.env`, as systemd does |
+| release.sh, reseed-eden.sh, reseed-eden-undo.sh | read its store lines after `directory.env`, as systemd does |
 
 The settings, each in the offsite form `s3:https://<host>/<bucket>[/<prefix>]` (one value holds the endpoint, the
 bucket and the prefix), with the keys beside them:
@@ -48,7 +48,7 @@ alone (object read and write). Creating it and the token is the release owner's 
    `undo` removes it.
 3. Build the copy tool from the release's commit, `cargo build --release --locked -p ops --bin store-copy` in `v2/`,
    and put it at `/var/lib/souls/oneoff/store-copy` (root, 755), its SHA-256 noted in the release record.
-4. Run the install from this release (`install.sh apply`). Production has no `souls-alarms` unit yet: this step
+4. Run the install from this release (`install.sh apply`; since #9982 with `--machine-has-worlds`). Production has no `souls-alarms` unit yet: this step
    installs the alarm daemon for the first time (enables and starts it), with its drop-in reading secrets.env. The plan
    refuses until it does.
 

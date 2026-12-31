@@ -53,7 +53,7 @@ export const PAIR_WORLD = 'eden';
 export const DEVICE = 'souls-watch', LABEL = 'hourly check', SOUL_NAME = 'Doorcheck';
 /** The workflows that hold the test person (concurrency group `test-person`). */
 export const HOLDERS = { 'release.yml': 'a release is running', 'first-day.yml': 'a first-day run holds the test person' };
-/** The gateway's protocol (v2/web/src/source/socket.ts PROTOCOL; door.test.mjs keeps the two equal). */
+/** The gateway's protocol, as the engine and the page have it (door.test.mjs keeps them equal). */
 export const PROTOCOL = 2;
 const RUNBOOK = 'v2/docs/runbook/alerts.md, "The hourly check"';
 
@@ -70,7 +70,7 @@ export const asked = (state, now) => ({ ...state, door: { ...(state?.door ?? {})
 
 // ── The check.
 
-/** A gateway frame, as v2/web/src/source/socket.ts `frames` encodes them: the hello `{1: PROTOCOL, 2: b''}` and the
+/** A gateway frame, as the page encodes them (apps/web/src/v2-engine/owner-mailbox.ts): the hello `{1: PROTOCOL, 2: b''}` and the
  *  sign-in `{1: token}` (CBOR). */
 export const frames = {
   hello: () => Uint8Array.from([0xa2, 0x01, PROTOCOL, 0x02, 0x40]),

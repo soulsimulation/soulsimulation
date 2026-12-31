@@ -159,16 +159,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "birdseye"
-version = "0.0.0"
-dependencies = [
- "import-eden",
- "replica",
- "sim",
- "testworld",
-]
-
-[[package]]
 name = "bitflags"
 version = "2.13.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -218,15 +208,6 @@ name = "cfg-if"
 version = "1.0.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4e7648175b45a9a48536d676f68d918270699102aa8dab5496df06904c914600"
-
-[[package]]
-name = "compare-reach"
-version = "0.0.0"
-dependencies = [
- "import-eden",
- "replica",
- "sim",
-]
 
 [[package]]
 name = "cpufeatures"
@@ -639,17 +620,6 @@ name = "itoa"
 version = "1.0.19"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3bd1574e617a9a6c1f8f8181bd7e841e1f20e4277607ef28945765188d6284d4"
-
-[[package]]
-name = "keys"
-version = "0.0.0"
-dependencies = [
- "gatewayd",
- "replica",
- "sim",
- "tungstenite",
- "worldd",
-]
 
 [[package]]
 name = "lazy_static"

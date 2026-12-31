@@ -287,7 +287,10 @@
       }
      },
      "c1": {
-      "kind": "eden:watering_can"
+      "kind": "eden:watering_can",
+      "fields": {
+       "water": 5000
+      }
      },
      "pp1": {
       "kind": "eden:potted_plant",
@@ -367,6 +370,13 @@
       "changes": [
        {
         "change": "set",
+        "node": "c1",
+        "field": "water",
+        "n": 28,
+        "to": 1000
+       },
+       {
+        "change": "set",
         "node": "pp1",
         "field": "water",
         "n": 28,
@@ -382,7 +392,8 @@
         "event": "eden:watered",
         "node": "pp1",
         "changes": [
-         0
+         0,
+         1
         ]
        },
        {
@@ -991,6 +1002,91 @@
      }
     }
    }
+  },
+  {
+   "name": "a_can_with_250_g_leaves_250_g_in_the_pot_and_is_empty",
+   "state": {
+    "actor": "b1",
+    "now_us": 0,
+    "nodes": {
+     "room": {
+      "loose": [
+       "b1",
+       "p1"
+      ]
+     },
+     "b1": {
+      "hands": {
+       "left": null,
+       "right": "c1"
+      },
+      "effector_mm": [
+       0,
+       400,
+       300
+      ]
+     },
+     "p1": {
+      "kind": "eden:potted_plant",
+      "fields": {
+       "stage": "seed",
+       "water": {
+        "value": 398500,
+        "per_s": -15,
+        "set_us": 0
+       }
+      }
+     },
+     "c1": {
+      "kind": "eden:watering_can",
+      "fields": {
+       "water": 250
+      }
+     }
+    }
+   },
+   "do": [
+    {
+     "act": {
+      "this": "p1",
+      "form": "water"
+     },
+     "receipt": "w1",
+     "expect": {
+      "verdict": "yes",
+      "changes": [
+       {
+        "change": "set",
+        "node": "c1",
+        "field": "water",
+        "n": 28,
+        "to": 0
+       },
+       {
+        "change": "set",
+        "node": "p1",
+        "field": "water",
+        "n": 28,
+        "to": {
+         "value": 648500,
+         "per_s": -15,
+         "set_us": 0
+        }
+       }
+      ]
+     }
+    },
+    {
+     "act": {
+      "this": "p1",
+      "form": "water"
+     },
+     "receipt": "w2",
+     "expect": {
+      "verdict": "no"
+     }
+    }
+   ]
   }
  ]
 }

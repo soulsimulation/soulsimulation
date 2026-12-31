@@ -30,8 +30,8 @@ test('every move draws its drawing, and a move with none draws nothing: the page
   const known = new Set([...ACTIVITY_OVERLAYS, ...CYCLES, ...LYING, ...FACE_DOWN]);
   for (const move of moves) {
     const d = DRAWS[move], activity = gestureOf(`eden:${move}@1`);
-    // a hold is drawn with the member it reaches; a toss (#5064) from the held thing and the clock: neither is a pose
-    if (!d || d.hold || d.toss) { assert.equal(activity, null, `${move} plays no pose`); if (d?.toss) assert.ok(juggleFrom({ name: `eden:${move}@1`, start: 1, ends: [2, 3], target: 'set' })?.juggle, `${move} tosses the held thing`); continue; }
+    // a hold is drawn with the member it reaches; a toss (#5064) from the held thing and the clock: neither is a pose, unless the hold names one beside it (a dance hand in hand)
+    if (!d || (d.hold && !d.pose) || d.toss) { assert.equal(activity, null, `${move} plays no pose`); if (d?.toss) assert.ok(juggleFrom({ name: `eden:${move}@1`, start: 1, ends: [2, 3], target: 'set' })?.juggle, `${move} tosses the held thing`); continue; }
     assert.equal(activity, d.activity, move);
     assert.equal(d.activity, d.pose ?? (d.clip ? `clip:${move}` : `keys:${move}`), `${move}: a keyed or clip-drawn move has its own id space`);
     assert.ok(known.has(activity!), `${move}'s ${activity} is drawn`);
@@ -40,7 +40,7 @@ test('every move draws its drawing, and a move with none draws nothing: the page
     assert.equal(SEATED_GESTURES.has(activity!), d.seated_ok, `${move} over a seat`);
     assert.equal(LOOPS.has(activity!), d.loop, `${move} loops`);
   }
-  assert.equal(Object.keys(GESTURES).length, Object.values(DRAWS).filter((d) => !d.hold && !d.toss).length);
+  assert.equal(Object.keys(GESTURES).filter((id) => !id.startsWith('own-')).length, Object.values(DRAWS).filter((d) => d.activity).length);
 });
 
 // #8129: a move the page does not draw is not an action. Every move has a drawing file, but those drawn on a path of

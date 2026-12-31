@@ -2,7 +2,7 @@
 //! the form runner, and the chess-move check shipped beside it (`content/kinds/games/chess_move.wasm`, built from
 //! `hatch/chess-move` by its `build.sh`; #7333) runs on 1,000 generated cases
 //! in `replica`'s interpreter. The cases and the world's answers are written for the daemon's and the page's runs of
-//! the same WASM build (soul's `src/hatch` in its CI, `v2/web/src/hatch` run by v2/tools/ci.sh), which must give the
+//! the same WASM build (soul's `src/hatch` in its CI, `v2/tools/hatch` run by v2/tools/ci.sh), which must give the
 //! same verdicts at the same counted steps. Over its budget a hatch ends `hatch-over-budget`; a module with a float
 //! instruction or an import is refused at load; a fault is contained in its call. A hatch may answer several fields
 //! (#3713): an echo module's words come back as the chess table's own values, enums by name, and a word that does not
@@ -519,6 +519,31 @@ fn echo() -> Vec<u8> {
             ],
         ),
     ])
+}
+
+/// A table is made before the first counted step: a module may have one, of at most [`replica::hatch::TABLE_MOST`]
+/// entries, and one that asks for more is refused at load.
+#[test]
+fn a_modules_tables_are_limited_as_its_memory_is() {
+    // The echo with these tables of functions (flag 0: no most of their own), each of this many entries at its start.
+    let with = |tables: &[[u8; 2]]| {
+        let mut list = vec![tables.len() as u8];
+        for [low, high] in tables {
+            list.extend([0x70, 0, *low, *high]);
+        }
+        let mut m = echo();
+        // After the header, the type section (8 bytes) and the function section (4).
+        let mut section = vec![4, list.len() as u8];
+        section.extend(list);
+        m.splice(20..20, section);
+        Loaded::load(&m, &named(&m)).map(|_| ()).map_err(|r| r.name)
+    };
+    // 10,000, 10,001 and 1, each in two bytes.
+    let (most, past, one) = ([0x90, 0x4e], [0x91, 0x4e], [0x81, 0]);
+    assert_eq!(with(&[most]), Ok(()));
+    assert_eq!(with(&[past]), Err("hatch-module-tables"));
+    assert_eq!(with(&[one, one]), Err("hatch-module-tables"));
+    assert!(Loaded::load(CHESS, &named(CHESS)).is_ok());
 }
 
 #[test]

@@ -1,8 +1,9 @@
 import { local } from '../browser-storage.ts';
 import { notifyAccountChanged } from '../account-refresh.ts';
-// X2 (0.134): the pairing card's script, copied from v2/web/src/pairing/card.ts; the page is apps/web/pair.html.
+// X2 (0.134): the pairing card's script; the page is apps/web/pair.html.
 import { browserSession, localTestSignIn, sessionRequest, type BrowserSession } from './signin.ts';
-import { alreadyLine, answeredLine, askedAgo, askedHere, chatHost, deviceName, doneHref, FAULT_LINE, isChatApp, isFault, oneRefused, pairWords, refusedLine, returnOf, SOUL_IS, stillWaiting, suggestSoulName } from './words.ts';
+import { alreadyLine, answeredLine, askedAgo, askedHere, chatHost, deviceName, doneHref, FAULT_LINE, isChatApp, isFault, loginWords, oneRefused, pairWords, refusedLine, returnOf, SOUL_IS, stillWaiting, suggestSoulName } from './words.ts';
+import { NOT_OFFERED } from './not-offered.ts';
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const params = new URLSearchParams(location.search);
@@ -15,6 +16,8 @@ const here = !!back && askedHere(document.cookie, code, localTestSignIn(location
 let worldLabel = back?.world ?? '';
 /** The card's words for the request shown: a Soul's until a creator's request is shown (#5006 row 4). */
 let words = pairWords('soul');
+/** The card on screen says that this login acts as an operator of the site: only then does Approve send that it did. */
+let operator = false;
 /** Puts `words` on the card: its heading, its warning and the row that says what is asked. */
 const say = () => { $('heading').textContent = words.heading; $('warn').textContent = words.warn; $('soul-label').textContent = words.term; };
 let unsubscribe: (() => void) | undefined;
@@ -31,7 +34,7 @@ function invalidate() {
   for (const id of ['code', 'device', 'label', 'name', 'soul', 'age', 'connected']) $(id).textContent = '';
   nameShown(false); connectedShown(true); $('asked-code').hidden = false;
   for (const id of ['warn', 'label-row-label', 'label', 'soul-label', 'soul']) $(id).hidden = false;
-  words = pairWords('soul'); say();
+  words = pairWords('soul'); say(); operator = false;
   document.title = 'Approve a device'; $('approve').textContent = 'Approve this device';
   $('device-label').hidden = false; $('device').hidden = false;
 }
@@ -64,12 +67,13 @@ async function show() {
     }
     $('said').textContent = answeredLine(body.answered); return;
   }
-  if (status !== 200) { $('said').textContent = isFault(body.refused) ? 'This could not be checked just now. Reload this page in a few seconds.' : `Nothing to approve: ${body.refused}`; return; }
+  if (status !== 200) { $('said').textContent = isFault(body.refused) ? 'This could not be checked just now. Reload this page in a few seconds.' : body.refused === 'not-offered' ? NOT_OFFERED : `Nothing to approve: ${body.refused}`; return; }
   if (request) {
     const r = body.request;
-    $('heading').textContent = 'Connect this computer to your account';
+    words = loginWords(r.operator === true); say();
     $('code').textContent = r.confirm; $('device').textContent = r.device.name; $('label').textContent = r.agentLabel;
-    $('soul').textContent = 'Your account: this agent may list and adopt your Souls without another code.';
+    $('soul').textContent = words.what ?? '';
+    operator = r.operator === true;
     const seconds = Math.max(0, (Date.now() - r.createdAt) / 1000);
     $('age').textContent = `${askedAgo(seconds)}${seconds > 86400 ? ' — an older request; check carefully that you started it' : ''}`;
     $('connected').textContent = r.status === 'pending' ? 'Waiting for your approval. You can disconnect this agent on your account page.' : r.status;
@@ -207,10 +211,10 @@ $('approve').onclick = async () => {
   const again = () => { if (attempt === generation) $<HTMLButtonElement>('approve').disabled = false; };
   $<HTMLButtonElement>('approve').disabled = true;
   try {
-    const { status, body } = await post(request ? `${accountPath}/approve` : '/v1/pair/approve', { code, confirm: true });
+    const { status, body } = await post(request ? `${accountPath}/approve` : '/v1/pair/approve', { code, confirm: true, ...(operator ? { operator: true } : {}) });
     if (status === 200) notifyAccountChanged();
-    $('said').textContent = status === 200 ? request ? 'Approved. This computer can now connect to your account.' : words.approved
-      : refusedLine(body.refused);
+    $('said').textContent = status === 200 ? words.approved
+      : body.refused === 'not-offered' ? NOT_OFFERED : refusedLine(body.refused);
     if (status !== 200 && stillWaiting(body.refused)) again();
   } catch (e) { $('said').textContent = (e as Error).message; again(); }
 };

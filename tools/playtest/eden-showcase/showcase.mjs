@@ -132,7 +132,7 @@ export function presetsFor(n, catalogue, named = null) {
  *  → {snap(file) → bytes, close()} */
 async function heldPage({ page: url, view, log }) {
   const chromium = createRequire(resolve(REPO_ROOT, 'apps/web/package.json'))('@playwright/test').chromium;
-  const { chromeLease } = await import('../../god-skill/lib/chrome-lease.mjs');
+  const { chromeLease } = await import('../../lib/browser/chrome-lease.mjs');
   const release = await chromeLease('eden-showcase');
   const args = ['--ignore-gpu-blocklist'];
   const browser = await chromium.launch({ channel: 'chromium', args }).catch(() => chromium.launch({ args }));
@@ -159,7 +159,7 @@ async function heldPage({ page: url, view, log }) {
 async function takeShots({ page: url, views, out, log }) {
   const { shot, at } = viewsTrack(views);
   const chromium = createRequire(resolve(REPO_ROOT, 'apps/web/package.json'))('@playwright/test').chromium;
-  const { chromeLease } = await import('../../god-skill/lib/chrome-lease.mjs');
+  const { chromeLease } = await import('../../lib/browser/chrome-lease.mjs');
   const release = await chromeLease('eden-showcase');
   const taken = [];
   try {

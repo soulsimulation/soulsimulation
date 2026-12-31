@@ -157,14 +157,15 @@
         },
         {
           "step": "move",
-          "move": "slide",
+          "move": "craft",
           "at": {
             "arg": "cell"
-          }
+          },
+          "for_s": 9
         },
         {
           "step": "wait",
-          "us": 10000000
+          "us": 400000
         }
       ],
       "effects": [
@@ -207,12 +208,13 @@
         },
         {
           "step": "move",
-          "move": "slide",
-          "at": "bed"
+          "move": "craft",
+          "at": "bed",
+          "for_s": 9
         },
         {
           "step": "wait",
-          "us": 10000000
+          "us": 400000
         }
       ],
       "effects": [

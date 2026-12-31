@@ -1344,7 +1344,7 @@ fn a5_each_refusal_is_returned_before_anyone_moves() {
     assert_eq!(r.0, "crew.over-most");
 }
 
-/// The run as V14's trace (`v2/tools/birdseye/src/main.rs`): a `u32` header length, the header, zero bytes to a
+/// The run as V14's trace (`v2/tools/birdseye/README.md`): a `u32` header length, the header, zero bytes to a
 /// multiple of four, then per tick `x[n]` and `z[n]` as `i16` centimetres about the yard and site's middle, and
 /// `node[n]` as `u8`. Bodies 0 and 1 are the frames, 2 and 3 the beams, then the six carriers.
 fn trace(out: &str, rows: &[Vec<Vec3>]) {
@@ -1545,4 +1545,129 @@ fn i10278_a_second_activity_that_works_on_one_assembly_is_refused_and_the_open_o
     assert!(no.detail.contains(&show(second)), "{}", no.detail);
     w.t += 600_000_000;
     opens(&mut w, 2, site).expect("it is past its time");
+}
+
+/// #9142: nor is one of another kind opened there that works on the same parts, as what takes an assembly apart while it
+/// is being built, whichever came first. Who asks is told what ends the open one, not to join it: that is the other
+/// thing.
+#[test]
+fn i9142_what_would_undo_an_open_activity_is_refused_until_that_is_over() {
+    const OTHER: &str =
+        "test:undo@12200000000000000000000000000000000000000000000000000000000000000c19";
+    // A world with an assembly at which the crew and the other kind may be opened, and what opens one.
+    let set = || {
+        let mut w = world();
+        let kinds = [CREW_KIND, OTHER].map(|k| plain(k).to_owned());
+        for place in [w.bay, w.ground] {
+            let place = w.tree.node(w.tree.handle(place).unwrap()).unwrap();
+            let place = place.kind().as_str().to_owned();
+            let admits = &mut w.acts.rules.kinds.get_mut(&place).unwrap().children;
+            admits.extend(kinds.clone());
+        }
+        let mut other = crew_kind();
+        other.name = n(OTHER);
+        let rules = w.acts.rules.kinds[CREW_KIND].clone();
+        w.acts.rules.kinds.insert(OTHER.to_owned(), rules);
+        w.acts.header.kinds.push(other.name.clone());
+        w.acts.kinds.insert(other.name.clone(), other);
+        w.acts.set_worked(kinds.into_iter().collect());
+        w
+    };
+    let opens = |w: &mut W, soul: usize, kind: &str, at: Id| {
+        let ask = w.ask(soul);
+        w.sync();
+        let kind = n(kind);
+        w.acts.propose(&mut w.tree, &mut w.mint, ask, &kind, at)
+    };
+    for (first, then) in [(CREW_KIND, OTHER), (OTHER, CREW_KIND)] {
+        let mut w = set();
+        let (site, ground) = (w.bay, w.ground);
+        opens(&mut w, 0, first, site).expect("the first");
+        let no = opens(&mut w, 1, then, site).expect_err("one would undo the other");
+        assert_eq!(no.name, "activity-open-here");
+        let over = "it ends by itself when nobody joins it; next: ask again then";
+        assert!(no.detail.ends_with(over), "{}", no.detail);
+        assert!(!no.detail.contains("`join"), "{}", no.detail);
+        opens(&mut w, 1, then, ground).expect("on the open ground they share no parts");
+        w.t += 600_000_000;
+        opens(&mut w, 1, then, site).expect("the first is past its time");
+    }
+    // With somebody in it, it is over once they have left, and the refusal says so with the command.
+    let mut w = set();
+    let site = w.bay;
+    let crew = w.crew(site, &[0]);
+    let no = opens(&mut w, 1, OTHER, site).expect_err("somebody is in the first");
+    let over = format!(
+        "with 1 in it, and works on the same parts: one would undo the other; it is over once all who are in it have \
+         left it (`leave {}`); next: ask again then",
+        show(crew)
+    );
+    assert!(no.detail.ends_with(&over), "{}", no.detail);
+    w.leave(crew, 0).expect("left");
+    opens(&mut w, 1, OTHER, site).expect("the first is over");
+}
+
+/// #11433: an offered activity whose members the world gives their work is one activity, begun by the world as a proposed
+/// one: an accept joins it and neither begins it nor leaves a pair waiting. Its offer's lapse leaves it to whoever is in
+/// it, begun or not, and takes it only when nobody but the asker is.
+#[test]
+fn i11433_an_accepted_offer_of_worked_members_is_begun_by_the_world() {
+    let offered = |accepts: &[usize]| {
+        let mut w = world();
+        let bay = w.tree.node(w.tree.handle(w.bay).unwrap()).unwrap();
+        let bay = bay.kind().as_str().to_owned();
+        let admits = &mut w.acts.rules.kinds.get_mut(&bay).unwrap().children;
+        admits.insert(plain(CREW_KIND).to_owned());
+        w.acts.set_worked(std::collections::BTreeSet::from([
+            plain(CREW_KIND).to_owned()
+        ]));
+        let (mut due, site) = (DueList::new(), w.bay);
+        let ask = w.ask(0);
+        w.sync();
+        let asked = w.bodies[1..4].iter().copied().collect();
+        let (tree, mint, body) = (&mut w.tree, &mut w.mint, w.bodies[0]);
+        let (kind, role) = (n(CREW_KIND), n(ROLES[0]));
+        let offer = w
+            .acts
+            .offer(
+                tree, mint, &mut due, ask, body, &kind, &role, site, asked, None,
+            )
+            .expect("offered");
+        for k in accepts {
+            let (ask, body) = (w.ask(*k), w.bodies[*k]);
+            w.sync();
+            let (tree, mint) = (&mut w.tree, &mut w.mint);
+            let got = w
+                .acts
+                .accept(tree, mint, &mut w.c, &mut due, ask, body, offer)
+                .expect("accepted");
+            assert_eq!(got, offer, "one activity, whoever accepts");
+            assert!(!w.acts.started(offer), "the world begins it");
+        }
+        (w, due, offer)
+    };
+    let lapse = |w: &mut W, due: &mut DueList| {
+        while let Some(t) = due.fire(w.t + 6_000_000_000) {
+            w.sync();
+            w.acts
+                .lapse(&mut w.tree, &mut w.c, due, &t)
+                .expect("an offer's timer")
+                .expect("lapsed");
+        }
+    };
+
+    let (mut w, mut due, offer) = offered(&[1, 2]);
+    lapse(&mut w, &mut due);
+    assert_eq!(w.acts.members(offer).map(<[_]>::len), Some(3));
+    w.t += 7_000_000_000;
+    assert!(!w.acts.expiring(w.t), "it waits as long as they are in it");
+    let ask = w.ask(1);
+    w.sync();
+    w.acts
+        .start_members(&mut w.tree, &mut w.c, ask, offer)
+        .expect("begun by the world");
+
+    let (mut w, mut due, offer) = offered(&[]);
+    lapse(&mut w, &mut due);
+    assert!(w.acts.members(offer).is_none() && w.tree.handle(offer).is_none());
 }

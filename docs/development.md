@@ -69,13 +69,13 @@ node tools/playtest/arena/new-engine/old-page.mjs --template worlds/templates/ed
 the dev sign-in and the production front door, and binds the page to the new engine with
 `tools/world-launcher/v2-switch.mjs`, as on soul.game. `--template` names any `worlds/templates/*.json` (Eden's map
 is applied for `eden-2026.json`); `--create` starts with no world and lets the home page's New world make one. A
-screenshot of one view: the page's `?shot=1&eye=x,y,z&at=x,y,z` mode (`tools/god-skill/lib/look.mjs`).
-`pnpm build:viewer` (`tools/assets/mars-web.mjs`) generates the static site in `mars/viewer/dist/client`. The
-launcher serves its character kit and animation clips to the page. The builder reuses a complete output when its
-input stamp matches, including the lockfile.
+screenshot of one view: the page's `?shot=1&eye=x,y,z&at=x,y,z` mode.
+`pnpm build:viewer` (`tools/assets/mars-web.mjs`) copies `mars/viewer/public` to `mars/viewer/dist/client`. The
+launcher serves its character kit and animation clips to the page. A complete copy is reused while its input stamp
+matches.
 
-What `run.sh` reads from the environment (its header has the rest): `V2_BIN`, `V2_REPLICA_PKG` and `V2_WEB` name
-prebuilt programs, replica package and page; `V2_SEED_SOULS=<n>` seeds n test Souls; `V2_CREATOR=<name>` makes
+What `run.sh` reads from the environment (its header has the rest): `V2_BIN` and `V2_REPLICA_PKG` name
+prebuilt programs and replica package; `V2_SEED_SOULS=<n>` seeds n test Souls; `V2_CREATOR=<name>` makes
 another test person the creator in Ada's place; `CADDY` names a caddy. `--facts <file>` seeds a template's world
 instead of the test world (`v2/tools/import-eden/export/export.ts --template <file>`), `--bodies <file>` its bodies,
 `--stock <file>` its stock (`content/worlds/<world>/stock.json`: what its containers hold, the title and first page each
@@ -132,6 +132,126 @@ its speed, from about 2.3 on: with the walk of 2.8 above every walk looks like a
 walk. The page and the client do not tell a visitor yet that a world has paces of its own: keep them to a world you run
 for yourself.
 
+### A weather rule of its own
+
+A world you run yourself may have its weather from a small program of yours, a rule. `v2/addons/evening-rain` is one:
+rain every evening from 18:00 to 20:00, clear otherwise.
+
+```sh
+<folder>/rule on evening-rain          # its name in v2/addons, its folder, or a .wasm file somebody gave you
+<folder>/rule                          # used since when, or skipped since when and why; and what comes next
+<folder>/rule off                      # the engine's own again: weather, pace and acts
+<folder>/rule look storm.wasm          # somebody else's: what it may do and will do, nothing switched on
+```
+
+A world that stays (`--dir <folder>`) has this command beside `soul` and `god`. `on` checks the rule first and sets nothing
+when a check does not hold: it says which, and what to do. Then it starts the world again, waits until the world goes by the
+rule, and says in one line what the weather is now and when it is next another. The engine asks the rule for that, by the
+world's clock (`worldd addon --ahead`). A rule whose days hang on the world's seed is not guessed at. A creator's weather
+goes before a rule while it lasts.
+
+**To pass a rule on, send its `.wasm` file and say what it is for**: weather, pace or act. Another world needs no more.
+Often the file alone does not tell; the command says so, and takes the word after the file (`rule on storm.wasm
+weather`). A pack never carries a rule, for a pack holds no code. The file does not say who made it, so the command says
+so before it switches one on, with all the rule may decide and its mark, letters and digits that you and whoever sent it
+can compare. It is checked apart from your world first; one that does not pass is never run there.
+
+By hand, and for a throwaway copy, it is `worldd addon --dir <run>/world --weather <file.wasm>`, `--state` or `--clear`. That
+counts from the world's next start (`kill -USR1 <run.sh's process>`), and there from the moment the world had stopped: a
+start runs through the time a world missed. To make your own, copy the folder beside it in `v2/addons`, change `weather`
+in `rule.rs` and run `v2/addons/build.sh <folder>`; the head of `rule.rs` says what a rule is asked and what it answers.
+A rule is called as its folder is, with `_` for `-`. It is a WebAssembly module of at most 1 MiB that imports nothing and
+uses no floating-point numbers. The command tries it for every day of a year and says why it does not take one.
+
+- The rule is asked for a day at a time and must answer a day the same way every time. It gets the date and the world's
+  seed, and sees nothing else of the world, the network or your machine.
+- It cannot stop the world. A day it fails on, by a crash or by taking too long, has the engine's own weather, and the
+  world's log and `--state` say since when and why. A creator's weather still goes before it.
+- The world writes on its root which rule it goes by and since when, so its history says so, and the page tells a visitor:
+  the time panel has a line with the rule's name.
+- A copy leaves the rule off: a fork, `run.sh --copy <file>` and `god import` alike. It has the engine's own weather, says
+  which rule stayed behind, and has it again once you give it the rule with the command above. So a program somebody
+  else wrote never starts by itself in your world.
+- A world's whole folder is another matter: copied by hand or unpacked from an archive, it brings its `world.json` along,
+  and with it the wish for the rule. Run `worldd addon --dir <the folder> --clear` first if you do not want that program.
+- Only a server started with `worldd serve --addons`, as `run.sh` starts one, runs rules. The worlds on soul.game never do.
+
+Others may want yours too: [an add-on is handed in](../CONTRIBUTING.md#an-add-on-a-change-for-the-worlds-that-want-it) as
+its folder and nothing else. It then has a `days.json` as well, some days and the weather you expect of them
+(`{"2027-03-04": [0,0,0,0,0,0,0,0,0,2,0,0]}`, or `null` for a day it leaves to the engine, but one day at least with
+weather of its own), and its `rule.rs` takes in no other file and nothing of the environment.
+Once it is committed, `node v2/addons/check.mjs <folder> --worldd <path to worldd>` asks what the first check there will
+ask, and says what the rule costs a world.
+
+### A pace rule of its own
+
+Such a program may also say how fast a Soul goes on a walk. `v2/addons/rain-hurry` is one: 1.3 times as fast in the rain
+and 1.6 times in a storm, unless the Soul carries something.
+
+```sh
+worldd addon --dir <run>/world --pace v2/addons/rain-hurry/rain_hurry.wasm
+worldd addon --dir <run>/world --clear pace                    # the world's own pace again; the weather's rule stays
+```
+
+All that is said of a weather rule above holds for it, and a world may have one of each. What differs:
+
+- It is asked each time an act of a Soul's starts with a walk: a walk, or going to the thing it uses. It gets the gait,
+  the local date and time, the weather, where the body stands, how many things its hands hold, the body's number and the
+  world's seed. The head of its `rule.rs` has them in order.
+- It answers 0, the world's own pace, or 50 to 200 per cent of it. No walk goes below 0.7 or above 4 metres a second,
+  whatever it answers. The answer holds until that act ends, also when the rain stops on the way.
+- Who follows somebody keeps up with them, whatever pace that is. Only through a door does the world walk them after their
+  leader, at its own jog; and it walks whoever gives way at its own pace. Two or more who carry a load together go at the
+  engine's. A walk under way when the world stops goes on at the world's own pace.
+- A walk it fails for goes at the world's own pace. `--state` keeps saying since when and why until the next start.
+- Its own test is `paces.json`, a list of walks with the pace each gets: `[{"weather": "rain", "hands": 1, "pace": null}]`.
+  A walk may name `gait`, `day`, `time`, `weather`, `x`, `y`, `z` (metres), `hands` and `body`; what it leaves out is a
+  walk at noon on 1 January 2027 in clear weather, from the middle of the world, with free hands.
+- The page and the client do not tell a visitor yet that a world has such a rule.
+
+### A rule of its own that says no
+
+Such a program may also be against an act. `v2/addons/one-each` is one: a Soul that holds something takes nothing more
+into its hands, whether it reaches for it or somebody hands it over.
+
+```sh
+worldd addon --dir <run>/world --act v2/addons/one-each/one_each.wasm
+worldd addon --dir <run>/world --clear act                     # the engine's own word alone again
+```
+
+What is said of a weather rule holds for it too, and a world may have one of each. What differs:
+
+- It is asked last, once the engine has nothing against the act: who may, what it needs, the reach. Of a thing handed over
+  it is asked as soon as the offer is this Soul's to answer. So it can only add a no. What the engine refuses, no rule
+  allows.
+- It is asked for each act of a Soul's that a thing's entry describes (`take`, `sit`, `pour`, the body's own `pick_up`),
+  for each beat of a part that repeats, a drummer's, and as `accept` when a Soul says yes to a thing somebody hands over.
+- It is never asked of getting up, of a leave, or of putting down, putting into a thing's own place or letting go of
+  what a Soul holds, so no rule keeps somebody in a seat or a part, or a thing in their hands. An act that uses the
+  thing up is asked (a letter posted, a log on the fire, a book put back on the shelf), and so is one that takes one
+  thing for another.
+- Nor is it asked of what somebody in a vehicle does with it, `steer` above all, so nobody is kept out on the water.
+- Nor of a walk, which opens a shut door or gate as ever, of what the world does by itself, or of two or more who lift
+  a load together.
+- It is told one act and one kind at a time, never a group of them, so a rule lists the kinds it means. One against
+  boats goes by the boats' kinds and not by the act's name: into a canoe it is `ride`, into a sailboat `sail`.
+- It gets how many things the act puts into the Soul's hands and how many they hold, the local date and time, the
+  weather, where the body stands, the body's number and the world's seed; and as text the act, the kind and the id of the
+  thing it is done to, the kind and the id of the thing whose act it is, and the id of what the body stands on. The head of
+  its `rule.rs` has them in order. An apple is what the act is done to whether it is taken, picked up, taken out of a chest
+  or handed over, so a rule about apples looks at that kind and not at the act's name.
+- It answers 0, nothing against it, or 1 and its own words, of which the Soul hears 120 bytes: `rule-said-no: this
+  world's own rule one_each says no: "One each: put down what you hold first."; next: choose another act, or ask again
+  later`. They stand in quotes and on one line, and quotation marks, semicolons and a `next:` in them are changed, so
+  they never read as the engine's. Say in them what would help: other people's agents read them.
+- Where the engine looks for an act that leads on, it names none the rule is against as the next step. One it always names
+  (`next: open`) it still names.
+- An act it fails for goes on as the engine has it. `--state` keeps saying since when and why until the next start.
+- Its own test is `acts.json`, a list of acts with the words each is refused with, or `null`: `[{"act": "take", "comes": 1,
+  "hands": 1, "says": "One each, please."}]`. An act may name `act`, `kind`, `thing`, `of_kind`, `of_thing`, `on` and `comes`,
+  and of the Soul what a walk may. With no `of_kind` the act is the thing's own.
+- The page and the client do not tell a visitor yet that a world has such a rule.
+
 ## Try an engine change
 
 To walk a Soul about in a world that runs your change, to the engine or to a kind of thing (its entry in
@@ -148,9 +268,11 @@ Soul client (15 MB, once, checked by its hash) comes with `gh` when that is sign
 is not handed to the copy. `--client <folder>` serves a client you built and downloads none.
 
 It runs the engine of this checkout as it is on disk, committed or not, and builds it when no published kit has it. It
-serves a throwaway copy of the template's world on this machine only, and pairs one test Soul with it. When it is up it prints six lines: `ready` (the
+serves a throwaway copy of the template's world on this machine only. When it is up it prints six lines: `ready` (the
 address), `world`, `copy` (the template, the commit, how many files differ from it, the build), `soul` (the command
-that drives the test Soul), `god` (the command that acts as the copy's creator) and `end`. To keep the world and go on with
+that drives a test Soul), `god` (the command that acts as the copy's creator) and `end`. **It starts no Souls client:** the first
+`soul` command pairs the test Soul and starts its client, which takes some seconds, and the first `god` command the creator's.
+Each starts a client program on your machine, which runs until the copy ends. `--with-soul` starts the test Soul's with the copy. To keep the world and go on with
 it another day, give it a folder ([a copy that stays](#a-copy-that-stays)). In a second terminal, with
 the folder the `soul` line names:
 
@@ -181,7 +303,6 @@ what this run needs on this machine (linux-x64):
   fetches  the engine's programs, kit 2.48, built from these same sources: 28.3 MB, 72.2 MB unpacked
   fetches  caddy 2.10.0: 14.9 MB (yours is 2.6.2, too old: 2.10 or newer is needed; yours stays as it is)
   fetches  the Soul client 0.6.35: 13.9 MB
-  fetches  the npm packages of v2/web: about 126 MB unpacked
   builds   nothing of the engine
   once: the next start has them
 ```
@@ -189,7 +310,7 @@ what this run needs on this machine (linux-x64):
 - **It builds when** a file in `v2/` or `content/` differs from what every kit was built from, there are no programs for your
   machine (there are for Linux x64 and for Apple silicon Macs, below), GitHub is not reached, or a download is not whole. One
   sentence says which.
-- **Where it goes.** Into the checkout's ignored folders (`.local/`, `v2/target`, `v2/web/node_modules`); npm and cargo keep
+- **Where it goes.** Into the checkout's ignored folders (`.local/`, `v2/target`); npm and cargo keep
   their own caches in your home. An older `caddy` of yours stays as it is.
 - **What is checked.** The kit against the sha256 published beside it, then each file against the kit's own list; `caddy`
   against the sha512 written in `v2/tools/dev/ready.mjs`. The kit's sum finds a download that broke or was cut short. It does
@@ -251,7 +372,7 @@ pnpm install --frozen-lockfile && pnpm assets:pull     # once: about 600 MB of p
 v2/tools/dev/run.sh --copy pond-village --page
 ```
 
-The copy's address, on the line `page`, then shows the world as soul.game draws it, live, with the test Soul in it.
+The copy's address, on the line `page`, then shows the world as soul.game draws it, live, with the test Soul in it once it has joined.
 The page is built from this checkout, in some seconds and 30 MB, and again only when something in the checkout has
 changed (the engine's source aside). It asks nothing of any address but the copy's, and ends with it.
 For a picture before and one after, put `?shot&eye=<x>,<y>,<z>&at=<x>,<y>,<z>` (metres) behind the address: the camera stays there.
@@ -273,11 +394,20 @@ To see your change in a world of your own, made at whatever release, give `--cop
 v2/tools/dev/run.sh --copy mine.souls.json
 ```
 
-Its things stand where the file has them, each by this checkout's entry for its kind; one with no entry here is the
-shape the file gives. Souls arrive where they do in that world; `--at 12,-4` has them arrive at x 12, z -4 metres. The file is read once and never written, and no served world is asked anything.
+Its things stand where the file has them, each by this checkout's entry for its kind. The kinds and activities its
+creator made come with it, under the names they have there and with the models uploaded for them: a Soul uses them, and
+`<folder>/god` can change them and make more. A file an older client wrote has no models; its
+kinds are then drawn as plain shapes, and the line `from` names them. A picture in a frame is an address and stays one:
+the copy's page loads it, and any music, from the web.
+Souls arrive where they do in that world; `--at 12,-4` has them arrive at x 12, z -4 metres. The file is read once and never written, and no served world is asked anything.
 
 To keep what you built in a throwaway copy, export it to a full path: `<folder>/god export "$PWD/mine.souls.json"`. A short
 name is written into the copy's own folder, and goes away with it. The file holds the things, not the Soul or the past.
+`node ~/.souls/soul.mjs god import mine.souls.json --dry` says what would come into the served world your client is
+paired with and what would stay away; without `--dry` it is built there. In an empty world it comes with its land. In one
+that has things already, they stay as they are, land included: the file's come in beside them, and one that stands there
+already isn't built twice. What can't stand there is left out and named, and one `god undo --build` takes the whole import
+back. With a thing of a kind that world does not have, nothing is built until you say `--without-them`.
 
 What a public viewer of the world could not read is not in the copy, in its folder or in its log: Souls and what they
 held, accounts and past days, what lies in a closed container (a chest, a wardrobe), and the fields an entry keeps to
@@ -291,7 +421,7 @@ for (the file is from a newer release, say) nobody can tell. What is in such a t
 the kind. Look at that line before you show the copy, or anything from it, to somebody else.
 
 A file that is no world's export, or one this engine cannot read, ends the command with a sentence that names the kind
-or the field, never a value, an id or a path. A copy takes a file of 256 MB and 200,000 things at most.
+or the field, never a value, an id or a path. A copy takes a file of 400 MB and 200,000 things at most.
 `v2/tools/dev/export-file.mjs` holds the whole rule.
 
 - **What a build costs.** Measured on a Linux x64 machine with 6 build jobs, an empty compiler cache and the toolchain
@@ -301,8 +431,7 @@ or the field, never a value, an id or a path. A copy takes a file of 256 MB and 
   Disk, measured on the hosted machine: about 3 GB, of it 1.5 GB of build in the checkout, 1.3 GB of Rust toolchain and
   0.3 GB of cargo's downloads. A copy itself is about 50 MB while it runs.
   On a small Mac (Apple silicon, 3 processors, hosted): 14 and 12 minutes to the first copy (two runs), about 2.5 GB, and
-  8 after a one-line change in `sim` (measured once). The first start also installs the npm packages of `v2/web` and, for
-  the build, `wasm-bindgen`.
+  8 after a one-line change in `sim` (measured once). The first build also installs `wasm-bindgen`.
 - **Ports.** It takes four in a row from 7400; a second copy, or a machine where one is taken, needs another first one
   (`--port 7500`).
 - **What it is.** The copy is made from the repository's template (`worlds/templates/<name>/facts.json`; `--copy` with
@@ -375,7 +504,7 @@ the port it began with, for the Soul knows the world by its address. Its path ha
 | `apps/web` | The page: renderer, camera, sound, home, sign-in, panels |
 | `tools/world-launcher` | The launcher: serves the page and the home page, binds each world to the new engine |
 | `mars/viewer` | The people's character kit and renderer parts the page uses ([mars/AGENTS.md](../mars/AGENTS.md)) |
-| `packages/*` | Shared TypeScript: `protocol`, `client`, `kernel`, `library`, `generators`, `ground`, `world-compiler`, `conformance`, `camera`, `music`, `view-geometry`, `form-rules`, `engine-contract` |
+| `packages/*` | Shared TypeScript: `protocol`, `client`, `kernel`, `library`, `generators`, `ground`, `world-compiler`, `conformance`, `camera`, `music`, `form-rules`, `engine-contract` |
 
 ## Conventions
 

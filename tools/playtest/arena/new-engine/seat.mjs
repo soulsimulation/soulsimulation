@@ -22,10 +22,11 @@ let client = null, known = null;
 /** The client a seat runs (#7363): soul's source (`SOUL_CLIENT_SRC=<a soul checkout>/src`) where a run needs unreleased
  *  client code, else the release the worlds serve (v2/client/release.json), fetched by its hash and unpacked once
  *  (`pinnedClient`). Asked for when a seat first runs it, so a module that only imports this one fetches nothing.
- *  `{src, cli, pair, god}`: the client's source folder, its thin command, `pair.mjs` and the creator's command. */
+ *  `{src, cli, pair, god, skill}`: the client's source folder, its thin command, `pair.mjs`, the creator's command and
+ *  the skill an owner's agent reads. */
 export function seatClient() {
-  const of = (src) => ({ src, cli: join(src, 'cli/souls.mjs'), pair: join(src, 'pair/pair.mjs'), god: join(src, 'creator/souls-god.mjs') });
-  client ??= (process.env.SOUL_CLIENT_SRC ? Promise.resolve(of(resolve(process.env.SOUL_CLIENT_SRC))) : pinnedClient().then((c) => of(c.src)))
+  const of = (src, skill) => ({ src, skill, cli: join(src, 'cli/souls.mjs'), pair: join(src, 'pair/pair.mjs'), god: join(src, 'creator/souls-god.mjs') });
+  client ??= (process.env.SOUL_CLIENT_SRC ? Promise.resolve(of(resolve(process.env.SOUL_CLIENT_SRC), resolve(process.env.SOUL_CLIENT_SRC, '../skill/SKILL.md'))) : pinnedClient().then((c) => of(c.src, c.skill)))
     .then((c) => (known = c));
   return client;
 }

@@ -5,7 +5,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { GodWorldLiving } from './world-env.ts';
-import { installNightLighting, poolBase, UNDER_ROOF_GLSL, underRoofs } from './WorldNightLights.ts';
+import { installNightLighting, poolBase, storeyLayers, UNDER_ROOF_GLSL, underRoofs, type NightSource } from './WorldNightLights.ts';
 
 const [, args, body] = /float edenUnderRoof\(([^)]*)\)\s*\{([\s\S]*?)\n\}/.exec(UNDER_ROOF_GLSL)!;
 const fn = new Function('smoothstep', ...args.split(',').map((a) => a.trim().split(' ')[1]), body) as (s: (a: number, b: number, x: number) => number, rise: number, up: number) => number;
@@ -19,9 +19,19 @@ test('a roof over a lamp keeps none of its light; floors, tables, walls and ceil
 });
 test('the shader asks it with the way the surface faces in the world, and only where the rule is on', () => {
   installNightLighting(); const end = THREE.ShaderChunk.lights_fragment_end;
-  assert.equal(end.match(/edenUnderRoof\(/g)?.length, 1);
+  assert.equal(end.match(/edenUnderRoof\(/g)?.length, 2, 'the ground\'s lamps, and the upper share of small ones (#12091)'); assert.match(end, /if\(uEdenLightMap\.roofs>0\.5\)edenFrom\*=edenUnderRoof\(edenRise,/);
   assert.match(end, /if\(uEdenLightMap\.roofs>0\.5\)edenSum\*=edenUnderRoof\(vEdenNightWorld\.y-edenLight\.a,dot\(geometryNormal,viewMatrix\[1\]\.xyz\)\);/);
   assert.match(THREE.ShaderChunk.lights_pars_begin, /float edenUnderRoof\(/); assert.match(THREE.ShaderChunk.lights_fragment_begin, /vec3 geometryNormal = /);
+});
+test("#12091: a small lamp's upper share has a layer of its own, told by a uniform and never by a height; a floor's light still ends at the floor", () => {
+  const end = THREE.ShaderChunk.lights_fragment_end, clamp = THREE.MathUtils.clamp;
+  const floor = new Function("clamp", "edenRise", `return ${/edenFrom=(clamp\(\(edenRise[^;]+);/.exec(end)![1]}`) as (c: typeof clamp, rise: number) => number, small = new Function("clamp", "edenRise", `return ${/edenFrom=(clamp\(1\.0\+edenRise[^;]+);/.exec(end)![1]}`) as typeof floor;
+  assert.match(end, /if\(float\(edenI\)>=uEdenLightMap\.over\)\{\s*edenFrom=clamp\(1\.0\+edenRise/); assert.ok(!/edenFoot|edenUpper\.a-edenLight\.a/.test(end), "the ground's layer, which a street lamp on higher ground also fills, has no say in it");
+  assert.deepEqual([0, 2.8, 3, 4].map((y) => floor(clamp, y - 3)), [0, 0, 1, 1], "a floor 3 m up");
+  assert.deepEqual([0, 0.5, 0.8, 1.4].map((y) => +small(clamp, y - 0.8).toFixed(2)), [0, 0.5, 1, 1], "a lamp on a table: the grass, half way up, the table, a face");
+  const at = (base: number, over = false): NightSource => ({ x: 0, z: 0, radius: 3, intensity: 1, color: "#ffffff", base, ...(over ? { over } : {}) });
+  for (const [floors, own] of [[[], 1], [[3], 2], [[3, 6], 3]] as const) { const up = floors.map((b) => at(b)), low = at(0.8, true); storeyLayers(up, undefined, [low]); assert.deepEqual([up.map((s) => s.layer), low.layer, low.intensity], [floors.map((_, i) => i + 1), own, 1]); }
+  assert.ok(end.includes("edenI<=3;"), "two storeys and the small lamps");
 });
 test('ground stays lit on a hill however steep; on ground that climbs little a pool keeps its height', () => {
   assert.equal(poolBase(() => 0, 0, 0, 0, 3.2), 0); assert.equal(poolBase((x) => x * 0.2, 0, 0, 0, 3.2), 0, 'a gentle slope as before');
@@ -31,15 +41,15 @@ test('ground stays lit on a hill however steep; on ground that climbs little a p
   }
   assert.equal(kept(3.2 - poolBase(() => 0, 0, 0, 0, 3.2, 5.5), 1), 1, 'a bridge or balcony under a lamp 5.5 m high');
 });
-type Pool = { base: number; layer?: number };
+type Pool = { base: number; layer?: number; over?: boolean };
 /** A world's pools as the scan finds them and as the map gets them, and how often the ground was asked. */
 const world = (things: { def: object; pose?: object; id?: string; in?: object }[], groundAt: (x: number, z: number) => number, daylight = 0) => {
   let asked = 0; const defs = new Map<string, object>(), poses = new Map<string, object>();
   const entities = new Map(things.map((t, i) => { const def = `${t.id ?? 'lamp'}-${i}`; defs.set(def, t.def); poses.set(`e${i}`, t.pose ?? {}); return [`e${i}`, { id: `e${i}`, def, ...(t.in ? { in: t.in } : {}) }]; }));
   const model = { entities, state: {}, constants: { extent: 100 }, ground: () => ({ extent: [-100, -100, 100, 100] }), resolvedDef: (d: string) => defs.get(d), worldPose: (e: { id: string }) => ({ x: 0, y: 0, z: 0, yaw: 0, s: 1, ...poses.get(e.id) }) };
-  const living = new GodWorldLiving({ active: true, seq: 1, group: new THREE.Group(), model, groundAt: (x: number, z: number) => { asked++; return groundAt(x, z); } } as never), l = living as unknown as { sourcePools: Pool[]; roofBases(): number[] | null };
-  living.update(1000, daylight); const n = asked;
-  return { found: l.sourcePools, bases: () => l.roofBases(), asked: n, night: () => { asked = 0; living.update(1100, 0); return asked; } };
+  const living = new GodWorldLiving({ active: true, seq: 1, group: new THREE.Group(), model, groundAt: (x: number, z: number) => { asked++; return groundAt(x, z); } } as never), l = living as unknown as { sourcePools: Pool[]; sourceHalos: unknown[]; roofBases(): number[] | null };
+  const clock = performance.now; performance.now = () => 0; try { living.update(1000, daylight); } finally { performance.now = clock; } const n = asked; // the scan's 3 ms for floors never run out on a busy machine
+  return { found: l.sourcePools, marks: () => l.sourceHalos.length, bases: () => l.roofBases(), asked: n, night: () => { asked = 0; living.update(1100, 0); return asked; } };
 };
 const lamp = { components: { light: { range: 8 } } }, strand = { size: { box: [7, 0.4, 0.2] } };
 test('the world\'s lamps and strings of bulbs are painted from those heights', () => {
@@ -53,6 +63,16 @@ test('a world with a light on an upper storey is left as it was, and by day noth
   const desk = { def: {}, pose: { y: 3 } }, up = { def: lamp, pose: { y: 3.75 }, in: { parent: 'e1' } }, w = world([{ def: lamp }, desk, up], (x) => x);
   assert.deepEqual(w.found.map((s) => [s.layer ?? 0, s.base]), [[0, 0], [1, 3]]); assert.equal(w.bases(), null, 'no base is lifted'); assert.ok(w.asked < 8, `${w.asked} ground questions`);
   const day = world([{ def: lamp }], (x) => x, 1); assert.ok(day.asked < 8, `${day.asked} by day`); assert.ok(day.night() >= 16, 'asked when night falls'); assert.equal(day.night(), 0, 'and once');
+});
+test('#12091: a small lamp whose def names no light is no reason to leave the roofs lit: upstairs it glows, and lights once a large one does', () => {
+  const small = (lit = true) => ({ make: { args: { shapes: [{ kind: 'cone', at: [0, 0.1, 0], r: 0.02, h: 0.06, role: 'flame' }], looks_table: [{ part: 'flame', field: 'lit', do: 'flame', at: { true: 1000, false: 0 } }] } }, state: { lit: { default: lit } } });
+  const desk = { def: {}, pose: { y: 3 } }, below = { def: small(), pose: { y: 0.8 } }, up = (def: object) => ({ def, pose: { y: 3.75 }, in: { parent: 'e1' } });
+  for (const lit of [true, false]) {
+    const w = world([{ def: lamp }, desk, up(small(lit)), below], () => 0);
+    assert.deepEqual(w.found.map((p) => [p.layer ?? 0, p.base, !!p.over]), [[0, 0, false], [1, 0.8, true], [0, 0, false]], 'the street lamp and the one below, which has two shares'); assert.deepEqual(w.bases(), [0, 0.8, 0], 'the rule stands'); assert.equal(w.marks(), lit ? 3 : 2, 'each lit one glows');
+  }
+  assert.deepEqual(world([{ def: lamp }, desk, up(small()), up(lamp)], () => 0).found.map((p) => [p.layer ?? 0, p.base]), [[0, 0], [1, 3], [1, 3]], 'with a large one upstairs both light its floor');
+  assert.deepEqual(world([{ def: small(), pose: { y: 2.6 } }], () => 0).found.map((p) => [p.layer ?? 0, p.base]), [[1, 1.2], [0, 0]], 'hung over open ground it lights the ground');
 });
 test('a carried lantern set down on a deck 3 m up lights that deck, found there or brought there; the roof over it stays dark', () => {
   const lantern = { tags: ['recorded-item'], components: { light: { at: [0, 0.17, 0], range: 4 } } }, obj = new THREE.Group(), moving = new Set(['l']);

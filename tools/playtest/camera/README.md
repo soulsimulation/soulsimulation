@@ -21,7 +21,7 @@ PR evidence; do not put transient availability or run reports in these definitio
 | Role | Current source / reusable adapter | Boundary |
 |---|---|---|
 | Native public view | `v2/crates/worldd/src/views/{mod,index,served}.rs`; `v2/docs/views.md` | Existing audience-filtered projection; public immutable parts, no new engine callback |
-| Public stream reader | `v2/web/src/source/{worker,source}.ts` | Replica worker consumes pointer/snapshot/parts |
+| Public stream reader | `apps/web/src/v2-engine/source/{worker,source}.ts` | Replica worker consumes pointer/snapshot/parts |
 | Served page selection | `apps/web/src/useSouls.ts`, `v2-engine/{early-stream,use-v2-souls}.ts` | Page config `v2Stream` selects native input; early reader is claimed by the bridge |
 | Displayed world | `apps/web/src/v2-engine/{bridge,takes}.ts`, `LiveWorld.tsx` | Public native samples become takes; camera reads the same depicted entities as the renderer |
 | Automatic cameras | `apps/web/src/World{Follow,FollowMotion,Broadcast}.ts`, `camera-spring.ts` | Follow resolution/motion and Broadcast sampling in `LiveWorld.tsx` |
@@ -219,7 +219,7 @@ Before running, create a private `native-page-proof-artifacts/1` receipt with `c
 `root`, and SHA-256 `hash` as `world.artifacts`. The receipt identifies the selected product source, tracked world
 template, source hashes, exact web/viewer/replica trees, native binaries and Caddy executable. The product may be
 an older pinned build and must be labelled as such; it is never relabelled with the newer helper commit. Both
-native startup and the outer front door use the pinned Caddy; `V2_WEB` prevents an unowned rebuild of the product.
+native startup and the outer front door use the pinned Caddy.
 Mutable world, launcher, routing, client bundle, browser profile and outputs live only in the fresh owned attempt.
 
 Startup process groups and finite commands register with the owner before waiting. Finite children respond to

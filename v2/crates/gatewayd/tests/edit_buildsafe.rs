@@ -886,6 +886,7 @@ fn i8354_an_edit_that_swings_a_leaf_through_a_soul_is_refused_naming_it() {
         &planned,
         &door_entries(),
         &souls,
+        &|_| true,
         Minter::at(LINEAGE, 10_000),
     )
     .expect_err("refused");
@@ -904,6 +905,7 @@ fn i8354_an_edit_that_swings_a_leaf_through_a_soul_is_refused_naming_it() {
             &planned,
             &door_entries(),
             &away,
+            &|_| true,
             Minter::at(LINEAGE, 10_000)
         )
         .is_ok(),

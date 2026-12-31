@@ -35,7 +35,8 @@
 //!
 //! `--rehearse-only` runs the deploy's first step and stops: the build on a scratch copy of the world
 //! (`$WORLDS_ROOT/rehearsals/`), fed the recorded intents and probed by its own operator body there. It reads no pin,
-//! restarts nothing, takes no step lock and writes only under `rehearsals/`; exits 0 when the rehearsal passes.
+//! restarts nothing, takes no step lock and writes only under `rehearsals/`; exits 0 when the rehearsal passes. It
+//! says which kinds a creator made have words this build doesn't know (#11180), or `none`.
 //!
 //! `archived` prints the launch guard's verdict on the world (`supervisor::archive_guard`, as `supervisor launch` reads
 //! it): `archived <why>` when its start would be refused (its archive fence is set, or its directory row is archiving
@@ -218,15 +219,20 @@ fn main() {
             Ok(r) => {
                 println!(
                     "{:>7} ms  rehearsed on {} (removed since): {} records copied, {} recorded intents fed, {} named \
-                     ends ({} receipts, refused {:?}); served log kept: {}",
+                     ends{} ({} receipts, refused {:?}); served log kept: {}",
                     t0.elapsed().as_millis(),
                     r.scratch.display(),
                     r.copied,
                     r.fed,
                     r.ended,
+                    r.still_going(),
                     r.receipts,
                     r.refused,
                     r.served_kept
+                );
+                println!(
+                    "kinds with words this build doesn't know: {}",
+                    r.newer_words.as_deref().unwrap_or("none")
                 );
                 println!("Rehearsed");
             }

@@ -22,7 +22,8 @@
 //!    too.
 //! 3. The world's state must fit the earlier entry, by the rules of an upgrade the other way round
 //!    ([`super::unfit`], from the release's entry to the earlier one): a state field, slot or role only the release's
-//!    entry has, a narrowed range and the rest hold the kind, by the same names. A kind with no earlier entry is
+//!    entry has, a narrowed range and the rest hold the kind, by the same names. A value that the earlier entry left when it
+//!    went (#12205) is its own again where it comes from `entries.before`, and holds nothing. A kind with no earlier entry is
 //!    named with the number of its things. A kind the old build reads as it is (the last case of 2) is held too while
 //!    the world uses what only the release's entry has ([`in_use`]): a link of a type the earlier one lacks
 //!    (`entries.link-removed`), or a thing in a slot that only the release's forms take things out of
@@ -32,8 +33,9 @@
 //!    does not know a release may do so starts with none but those. So before it is asked anything, the world's set with
 //!    each of them as `boot` names it (from `entries.made`) is staged whole as `entries.back`, and what the release had
 //!    in their place is kept in `entries.made/left`, for the next release's move to know what the world's things hold.
-//!    An old build that says it starts with the release's ([`ENTRIES_FIT`]) makes the staged set go again: the steps
-//!    above and below hold for this world as for any. For any other that set is what goes back, whatever the old
+//!    An old build that says it starts with the release's ([`ENTRIES_FIT`]; where a release changed an entry's roles, that
+//!    it starts with those, [`ROLES_FIT`], #12025) makes the staged set go again: the steps above and below hold for this
+//!    world as for any. For any other that set is what goes back, whatever the old
 //!    build says, however late or not at all: nothing holds these, and what the world uses of the release's is said
 //!    (`unserved`). The other kinds go by the steps, and join the staged set in one step of the file system once the
 //!    old build was tried on the mix. Whatever is put back in such a world is an entry its start takes: the one
@@ -55,7 +57,7 @@
 //!
 //! `worldd entries unread --dir <a folder with entries/>` prints `unread <kind>: <why>` for each entry this build
 //! leaves out of the kinds its acts read fields from, `entries-fit` for a world made from a template that would start with
-//! them, then `entries-unread <n>`.
+//! them, and `entries-fit-roles` as it would with another activity than its header names, then `entries-unread <n>`.
 
 // Operations, not the engine: the check's limit is wall-clock time (the wall-clock rule, K7).
 #![allow(clippy::disallowed_methods)]
@@ -69,8 +71,8 @@ use replica::ids::sha256;
 use replica::rules::json::{self, Value as Json};
 use replica::world_model::plain;
 use supervisor::deploy::{
-    ENTRIES_BACK, ENTRIES_BACK_WITHIN, ENTRIES_BEFORE, ENTRIES_FIT, ENTRIES_NEXT,
-    ENTRIES_NOT_READY, UNREAD_END, asked, kept_served, settle_entries,
+    Asked, ENTRIES_BACK, ENTRIES_BACK_WITHIN, ENTRIES_BEFORE, ENTRIES_FIT, ENTRIES_NEXT,
+    ENTRIES_NOT_READY, ROLES_FIT, UNREAD_END, asked, kept_served, settle_entries,
 };
 use worldd::boot::{ENTRIES_MADE, LEFT};
 
@@ -127,7 +129,7 @@ pub(super) fn unread(args: &[String]) -> i32 {
         println!("unread {kind}: {why}");
     }
     if is_fork(Path::new(dir)) && worldd::boot::fork_fits(Path::new(dir)).is_ok() {
-        println!("{ENTRIES_FIT}");
+        println!("{ENTRIES_FIT}\n{ROLES_FIT}");
     }
     println!("{UNREAD_END}{}", left.len());
     0
@@ -481,17 +483,25 @@ fn mix(
     let read = std::cell::OnceCell::new();
     let things = || read.get_or_init(|| Things::read(dir));
     loop {
-        let of = World {
+        let of = |had: bool| World {
             things: &things,
             kept: world
                 .iter()
                 .filter(|(k, _)| !out.back.contains_key(*k))
                 .map(|(k, (_, _, e))| (k.as_str(), e))
                 .collect(),
+            again: false,
+            had,
         };
         let mut more = Vec::new();
         for (kind, e) in out.back.iter().filter(|(_, e)| !e.made) {
-            let mut why = unfit(kind, &e.now, &e.entry, &of, &mut Vec::new());
+            let mut why = unfit(
+                kind,
+                &e.now,
+                &e.entry,
+                &of(e.from == ENTRIES_BEFORE),
+                &mut Vec::new(),
+            );
             if e.lacks.is_some() {
                 why.extend(in_use(kind, &e.now, &e.entry, &things));
             }
@@ -512,6 +522,8 @@ fn mix(
             let of = World {
                 things: &things,
                 kept: Vec::new(),
+                again: false,
+                had: true,
             };
             out.lost
                 .extend(unfit(kind, &e.now, &e.entry, &of, &mut Vec::new()));
@@ -561,6 +573,24 @@ fn mix(
 fn is_fork(dir: &Path) -> bool {
     let meta = std::fs::read_to_string(dir.join("world.json")).unwrap_or_default();
     json::parse(&meta).is_ok_and(|m| m.get("fork") == Some(&Json::Bool(true)))
+}
+
+/// Whether the entries at `dir` make an activity by another hash than the world's header names it by: a release changed
+/// its roles (#12025). Also where that cannot be known.
+fn other_roles(dir: &Path) -> bool {
+    let read = || -> R<bool> {
+        let bytes = std::fs::read(dir.join("header")).map_err(io(dir))?;
+        let header = replica::effects::Header::read(&bytes)
+            .map_err(|e| format!("{}: {}", e.name, e.detail))?;
+        let facts = std::fs::read_to_string(dir.join("facts.json")).map_err(io(dir))?;
+        let mut entries = Vec::new();
+        serve::entries(&dir.join("entries"), &mut entries)?;
+        let built = serve::build_with(None, &facts, &entries)?;
+        let named = |a: &str| header.kinds.iter().any(|k| plain(k.as_str()) == plain(a));
+        let mut made = built.activities.iter().map(|a| &a.name);
+        Ok(made.any(|a| !header.kinds.contains(a) && named(a.as_str())))
+    };
+    read().unwrap_or(true)
 }
 
 /// The world's whole entries with `back`'s earlier entries, built at `<dir>/.entries.back.new`.
@@ -649,7 +679,8 @@ pub(super) fn run(args: &[String]) -> i32 {
         ENTRIES_NOT_READY
     };
     let changed = |f: &Fork| !(f.was.is_empty() && f.gone.is_empty());
-    let ends = |why: &str, changed: bool| match changed && !ask(None).is_ok_and(|a| a.fits) {
+    let starts = |a: &Asked| a.fits && (a.roles || !other_roles(dir));
+    let ends = |why: &str, changed: bool| match changed && !ask(None).is_ok_and(|a| starts(&a)) {
         true => refused(why),
         false => not(why),
     };
@@ -689,7 +720,7 @@ pub(super) fn run(args: &[String]) -> i32 {
     }
     let mut said = ask(None);
     if let Some(f) = &mut fork {
-        f.knows = said.as_ref().is_ok_and(|a| a.fits);
+        f.knows = said.as_ref().is_ok_and(starts);
         if let Some(why) = short.filter(|_| !f.knows) {
             return refused(&why);
         }

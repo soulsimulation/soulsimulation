@@ -14,7 +14,7 @@ const served = new Promise<string>((y) => { address = y; });
   address(url);
 });
 
-// Live bindings: set by init(), which the worker awaits before it plays anything (v2/web/src/source/worker.ts run()).
+// Live bindings: set by init(), which the worker awaits before it plays anything (source/worker.ts run()).
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export let StreamPlayer: any;
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -47,17 +47,19 @@ export const REPLICA_CDN_HANG_MS = 8_000;
  *  #4986: an address on the asset CDN carries the origin's copy after a `#` (`<cdn address>#<origin path>`,
  *  replica-cdn.ts): that one is loaded when the CDN's does not load (its module, in REPLICA_CDN_HANG_MS, or its WASM),
  *  so a viewer whose network cannot reach the CDN still gets the stream. */
-export default async function init(): Promise<void> {
+/** What it gives back is what the module's own start gave (its exports: source/room.ts). */
+export default async function init(): Promise<unknown> {
   const url = await served, at = url.indexOf('#'), origin = at < 0 ? '' : url.slice(at + 1);
   const load = async (from: string, hang = 0) => {
     let timer: ReturnType<typeof setTimeout> | undefined;
     const module = import(/* @vite-ignore */ from) as Promise<Replica>;
     const m = await (hang ? Promise.race([module, new Promise<never>((_, no) => { timer = setTimeout(() => no(Error(`replica: ${from} did not load in ${hang} ms`)), hang); })]).finally(() => clearTimeout(timer)) : module);
-    await m.default(); return m;
+    return { m, started: await m.default() };
   };
-  const m = await (at < 0 ? load(url) : load(url.slice(0, at), REPLICA_CDN_HANG_MS).catch((error: unknown) => {
+  const { m, started } = await (at < 0 ? load(url) : load(url.slice(0, at), REPLICA_CDN_HANG_MS).catch((error: unknown) => {
     if (!/^\/(?!\/)[A-Za-z0-9._/-]+\/replica\.js$/.test(origin) || origin.includes('..')) throw error;
     return load(new URL(origin, location.origin).href);
   }));
   ({ StreamPlayer, readPointer, historyAt, historyTimeline, courseAt, groundSheet, groundSquare, roamAt } = m);
+  return started;
 }

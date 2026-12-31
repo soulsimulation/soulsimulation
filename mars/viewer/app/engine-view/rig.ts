@@ -189,6 +189,53 @@ export function turn(bone: THREE.Object3D, axis: THREE.Vector3, angle: number, b
   applyWorld(bone, _qs.setFromAxisAngle(axis, angle), below);
 }
 
+/**
+ * #11159: the palm turned by `w` toward the world direction `to` about the forearm, as an arm does it: half in the forearm, half
+ * at the wrist, which stays where it is. A forearm that points along `to` leaves the palm as it is.
+ */
+export function palmToward(arm: Arm, to: THREE.Vector3, w: number) {
+  if (w <= 0 || !arm.curlAxis) return;
+  const along = arm.hand.getWorldPosition(V()).sub(arm.lower.getWorldPosition(V())).normalize();
+  const palm = V().crossVectors(arm.curlAxis, arm.palmLocal).applyQuaternion(arm.hand.getWorldQuaternion(new THREE.Quaternion())).projectOnPlane(along), goal = V().copy(to).projectOnPlane(along);
+  if (palm.lengthSq() < 1e-8 || goal.lengthSq() < 0.04) return;
+  // the less the forearm stands across `to`, the less there is to turn to: nothing where it points along it
+  const angle = Math.atan2(V().crossVectors(palm, goal).dot(along), palm.dot(goal)) * w * smooth((goal.length() - 0.2) / 0.5) * 0.5;
+  turn(arm.lower, along, angle); turn(arm.hand, along, angle);
+}
+
+/**
+ * #11159: where a palm is at share `k` of its way from `from` to `to`, by its shoulder: the straight line; but from an
+ * arm (`reach` long) stretched one way to one stretched the other (a hand held up goes down to hang) that line passes close by the
+ * shoulder, the arm would fold up and the elbow flip over, so the hand goes around, by the side the arm is on (`out`, a unit
+ * vector), as far from the shoulder as it is at either end.
+ */
+export function palmWay(from: THREE.Vector3, to: THREE.Vector3, shoulder: THREE.Vector3, out: THREE.Vector3, reach: number, k: number): THREE.Vector3 {
+  const line = V().copy(from).lerp(to, k), a = V().subVectors(from, shoulder), b = V().subVectors(to, shoulder), la = a.length(), lb = b.length(), chord = V().subVectors(b, a);
+  const near = V().copy(a).addScaledVector(chord, clamp01(-a.dot(chord) / Math.max(1e-9, chord.lengthSq()))).length(), ends = Math.min(la, lb);
+  const around = smooth((ends / reach - 0.5) / 0.2) * (1 - smooth((near / Math.max(1e-9, ends) - 0.35) / 0.35));
+  if (around <= 0) return line;
+  a.divideScalar(la); b.divideScalar(lb);
+  // two arcs over the middle, at one speed all the way
+  const mid = V().addVectors(a, b), far = a.angleTo(mid.addScaledVector(out, 0.5 * (1 - mid.length() / 2)).normalize()), rest = mid.angleTo(b), at = k * (far + rest);
+  const arc = (from: THREE.Vector3, to: THREE.Vector3, whole: number, part: number) => whole < 1e-4 ? V().copy(to) : V().copy(from).multiplyScalar(Math.sin(whole - part) / Math.sin(whole)).addScaledVector(to, Math.sin(part) / Math.sin(whole));
+  const way = at < far ? arc(a, mid, far, at) : arc(mid, b, rest, at - far);
+  return line.lerp(way.multiplyScalar(la + (lb - la) * k).add(shoulder), around);
+}
+
+/** Which way the upper arm points, a unit vector (world). */
+export const armWay = (arm: Arm) => arm.lower.getWorldPosition(V()).sub(arm.upper.getWorldPosition(V())).normalize();
+/**
+ * An arm blended `w` of the way from `rest` to `held` (the ways its upper arm points in each) that has far to go, as from hanging to
+ * over the head: bone by bone it comes round by the side, stretched out. It goes by the `front`, the elbow bent on the way. Nothing at
+ * either end, nothing for a short way, and nothing for a thing held low, whichever way a bent body's arm hangs.
+ */
+export function byTheFront(arm: Arm, rest: THREE.Vector3, held: THREE.Vector3, front: THREE.Vector3, w: number) {
+  const far = smooth(Math.min(rest.angleTo(held), Math.PI - held.angleTo(UP)) / 0.9 - 1.8), mid = 3 * w * (1 - w); if (!(mid * far > 0)) return;
+  const at = arm.upper.getWorldPosition(V()), way = V().copy(rest).multiplyScalar((1 - w) ** 2).addScaledVector(held, w * w).addScaledVector(front, mid).addScaledVector(UP, -mid / 2);
+  swing(arm.upper, arm.lower.getWorldPosition(V()), at.add(way), far);
+  turn(arm.lower, way.crossVectors(front, UP), 1.6 * w * mid * far);
+}
+
 /** Set `bone`'s world rotation (its parent stays). */
 export function setWorldQuat(bone: THREE.Object3D, q: THREE.Quaternion) {
   bone.parent!.getWorldQuaternion(_qp);

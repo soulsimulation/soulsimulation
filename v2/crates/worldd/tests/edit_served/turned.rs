@@ -114,7 +114,7 @@ fn world(tag: &str) -> (PathBuf, Seeded, Actor) {
 }
 
 /// A copy of the stopped world `w` beside it.
-fn twin(d: &Path, w: &Seeded, name: &str) -> Seeded {
+pub(super) fn twin(d: &Path, w: &Seeded, name: &str) -> Seeded {
     let dir = d.join(name);
     let copied = Command::new("cp").arg("-R").arg(&w.dir).arg(&dir).status();
     assert!(copied.expect("cp").success());
@@ -126,7 +126,7 @@ fn twin(d: &Path, w: &Seeded, name: &str) -> Seeded {
     }
 }
 
-fn state(w: &Seeded) -> State {
+pub(super) fn state(w: &Seeded) -> State {
     served_copy(w).0.tree().to_state()
 }
 
@@ -163,7 +163,7 @@ fn things(w: &Seeded, s: &State) -> BTreeMap<Id, NodeState> {
     nodes
 }
 
-fn same(w: &Seeded, what: &str, was: &State, is: &State) {
+pub(super) fn same(w: &Seeded, what: &str, was: &State, is: &State) {
     let (was_nodes, is_nodes) = (things(w, was), things(w, is));
     for (id, n) in &was_nodes {
         let now = is_nodes.get(id);
@@ -236,6 +236,19 @@ fn ended(w: &Seeded) -> Step {
         assert!(Instant::now() < end, "{s:?}");
         std::thread::sleep(Duration::from_millis(50));
     }
+}
+
+/// A world stopped before it wrote its first views is read from its log all the same.
+#[test]
+fn i10197_a_world_stopped_before_its_first_views_is_read_from_its_log() {
+    let (d, w, _) = world("unseen");
+    let was = state(&w);
+    let views = w.dir.join("views");
+    if views.exists() {
+        std::fs::remove_dir_all(&views).unwrap();
+    }
+    same(&w, "without its views", &was, &state(&w));
+    let _ = std::fs::remove_dir_all(&d);
 }
 
 #[test]
@@ -314,7 +327,7 @@ fn i10197_a_world_made_before_is_turned_at_the_start_it_was_asked_for() {
     // The copy is the world as it stood, and a start goes on from it.
     let back = twin(&d, &w, "back");
     std::fs::remove_dir_all(back.dir.join("checkpoints")).unwrap();
-    std::fs::remove_dir_all(back.dir.join("views")).unwrap();
+    let _ = std::fs::remove_dir_all(back.dir.join("views"));
     for e in std::fs::read_dir(w.dir.join(KEPT)).unwrap() {
         let from = e.unwrap().path();
         let to = back.dir.join(from.file_name().unwrap());
@@ -323,7 +336,6 @@ fn i10197_a_world_made_before_is_turned_at_the_start_it_was_asked_for() {
         assert!(copied.unwrap().success());
     }
     std::fs::remove_file(back.dir.join(tiles::STEP)).unwrap();
-    // It makes its views anew, a moment after it serves.
     let run = up(&back, &d.join("b"), &[]);
     let is = state(&back);
     drop(run);

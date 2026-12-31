@@ -3,10 +3,13 @@ import react from '@vitejs/plugin-react';
 import { entryPrefetchScript } from './src/snapshot-prefetch.ts';
 import { worldListPrefetchScript } from './src/world-list-prefetch.ts';
 import { rewritePhasedHtml } from './src/phased-entry.ts';
-import { bodySlotsOf } from './src/v2-engine/take-bodies.ts';
+import { bodySlotsOf, propOf } from './src/v2-engine/take-bodies.ts';
+import { waysDown } from '../../mars/viewer/app/engine-view/foot-points.ts';
 import { kindCard, type KindCard } from './src/v2-engine/kind-card.ts';
 import { planPlaces, type PlanPlaces } from './src/v2-engine/plan-entry.ts';
 import { writtenFields } from './src/v2-engine/written-fields.ts';
+import { withLeft } from './src/v2-engine/left-out.ts';
+import { rallyPlaces } from './src/v2-engine/rally-places.ts';
 import { anonymousHello } from '../../packages/client/src/hello.ts';
 import { PWA_MANIFEST, pwaHeadTags, pwaManifest, type PwaIcons } from './src/pwa-manifest.ts';
 import { archiveMonths, changelogHtml, parseChangelog } from './src/changelog-page.ts';
@@ -25,6 +28,19 @@ import { join, relative, resolve as resolvePath } from 'node:path';
 function shaderComments(): Plugin {
   return { name: 'souls-shader-comments', apply: 'build', enforce: 'pre',
     transform(code, id) { return /\/src\/rendering\/look\/[^?]+\.ts$/.test(id.replace(/\\/g, '/')) ? { code: withoutShaderComments(code), map: null } : null; } };
+}
+
+// three's DRACOLoader names five decoder files of its own as defaults, which the build would copy into assets/ (1.3 MB, asked
+// for by nobody): every loader of the page is given `/mars-assets/draco/` (LiveWorld.tsx, gen-mesh/gltf-loader.ts).
+export const withoutDracoDefaults = (code: string) => code.replace(/new URL\( '\.\.\/libs\/draco\/[\w/.]+', import\.meta\.url \)\.toString\(\)/g, "''");
+function noDracoCopies(): Plugin {
+  return { name: 'souls-no-draco-copies', apply: 'build', enforce: 'pre',
+    transform(code, id) {
+      if (!/\/three\/examples\/jsm\/loaders\/DRACOLoader\.js$/.test(id.replace(/\\/g, '/'))) return null;
+      const out = withoutDracoDefaults(code);
+      if (/libs\/draco\//.test(out)) throw Error('DRACOLoader.js names a decoder file in a way withoutDracoDefaults does not know (three changed?)');
+      return { code: out, map: null };
+    } };
 }
 
 // Lane L3h: a new world's /v1/world/snapshot GET leaves from index.html's head, before any chunk downloads
@@ -231,6 +247,8 @@ function checkChunks(): Plugin {
       const byFile = new Map(chunks.map((c) => [c.fileName, c]));
       const main = chunks.find((c) => c.isEntry && c.name === 'main'), early = chunks.find((c) => c.isEntry && c.name === 'early');
       if (!main || !early) return; // not the app build
+      const decoders = Object.keys(bundle).filter((f) => /draco[^/]*\.(js|wasm)$/.test(f));
+      if (decoders.length) throw Error(`vendor chunks: ${decoders.join(', ')}: the page loads its model decoder from mars-assets/draco/ (noDracoCopies)`);
       const seen = new Set<string>(), walk = (f: string) => { for (const i of byFile.get(f)?.imports ?? []) if (!seen.has(i)) { seen.add(i); walk(i); } };
       walk(early.fileName);
       const late = [...seen].filter((f) => ['main', 'app-shared'].includes(byFile.get(f)?.name ?? ''));
@@ -347,6 +365,7 @@ function vendorGroups() {
   const reads = (id: string) => pkg(id) === 'three' && /\/examples\/jsm\/(?:loaders\/(?:GLTF|DRACO)Loader|libs\/meshopt_decoder\.module|utils\/BufferGeometryUtils)\.js$/.test(id);
   return [
     { name: (id: string, ctx: ModuleGraph) => (sets(ctx).vendor(id) ? 'vendor' : null), priority: 3 },
+    { name: (id: string) => (id.endsWith('/src/WorldEdenPlaceData.ts') ? 'old-eden-places' : null), priority: 2, includeDependenciesRecursively: false },  // the first Eden's whole place table, only for old-eden.js
     { name: (id: string) => (reads(id) ? 'model-reader' : null), priority: 2, includeDependenciesRecursively: false },  // only these: three itself stays in vendor
     { name: (id: string, ctx: ModuleGraph) => (sets(ctx).shared.has(id) || isReact(id) ? 'app-shared' : null), priority: 1, includeDependenciesRecursively: false },
   ];
@@ -363,16 +382,39 @@ function vendorGroups() {
  *  `KIND_COVER` (#8371): what a kind says it is as ground cover (its entry's `ground`), for the page's ground cover.
  *  `KIND_CARDS_URL`: a data file of each kind's one line for people and its open words, read when a thing's card first opens. */
 /** #7925: an entry's stand points (where a body stands to use the thing): the camera shoots a thing from that side. #8653:
- *  and its grip: a hand takes a thing and puts it down by it (bridge.ts `gripAt`). */
+ *  its grip: a hand takes a thing and puts it down by it (bridge.ts `gripAt`). #10973: and its contacts: a hand goes there
+ *  where the world's record of a move names one and no touch point of its own (bridge.ts `touchOf`). #11938: and its outlets: the
+ *  mouth goes there to drink. */
+const PAGE_POINTS = new Set<unknown>(['stand', 'grip', 'contact', 'outlet']);
 const pagePoints = (points: Record<string, { role?: unknown }> | undefined) => {
-  const out = Object.fromEntries(Object.entries(points ?? {}).filter(([, p]) => p?.role === 'stand' || p?.role === 'grip'));
+  const out = Object.fromEntries(Object.entries(points ?? {}).filter(([, p]) => PAGE_POINTS.has(p?.role)));
   return Object.keys(out).length ? out : null;
 };
-/** #10093: what an entry says of its ride that the page asks: whether its riders sit in or on the thing (seat-turns.ts `needsCar`). */
-const pageRide = (e: object) => {
-  const ride = (e as { ride?: { ground?: unknown; returns?: unknown; stops?: unknown } }).ride;
-  return ride ? { ride: { ground: ride.ground, returns: ride.returns, stops: ride.stops } } : {};
+/** #11938: the kinds a thing keeps in stock, where one of them is a book: who looks at the place that holds them reads (at-a-thing.ts `readsAt`). */
+const pageStock = (e: object) => {
+  const stock = Object.entries((e as { stock?: Record<string, { kind?: unknown }> }).stock ?? {}).filter(([, s]) => propOf(String(s?.kind)) === 'book');
+  return stock.length ? { stock: Object.fromEntries(stock.map(([k, s]) => [k, { kind: s.kind }])) } : {};
 };
+/** #10973: what an entry's forms change, for a kind whose table sounds at an event: which set strikes it (gen-mesh/struck.ts). */
+const pageForms = (e: { looks?: { table?: unknown }; forms?: unknown }) => {
+  if (!Array.isArray(e.looks?.table) || !e.looks.table.some((r) => r?.do === 'sound' && r.event !== undefined)) return {};
+  const forms = Object.entries((e.forms ?? {}) as Record<string, { effects?: unknown }>).filter(([, f]) => Array.isArray(f?.effects));
+  return { forms: Object.fromEntries(forms.map(([k, f]) => [k, { effects: f.effects }])) };
+};
+/** #10093: what an entry says of its ride that the page asks: whether its riders sit in or on the thing (seat-turns.ts `needsCar`).
+ *  #11025: and where its seats stand, for which of its parts go round with them (`turningParts`). */
+const pageRide = (e: object) => {
+  const { ride, slots } = e as { ride?: { ground?: unknown; returns?: unknown; stops?: unknown; seats?: unknown }; slots?: Record<string, { at_mm?: unknown }> };
+  const at = (Array.isArray(ride?.seats) ? ride.seats : []).map((s) => slots?.[String(s)]?.at_mm).filter(Array.isArray);
+  return ride ? { ride: { ground: ride.ground, returns: ride.returns, stops: ride.stops, ...(at.length ? { seats_mm: at } : {}) } } : {};
+};
+/** #10758: from which of its places a thing is driven (bridge.ts `driveOf`: such a thing is drawn where its course has it). */
+const pageDrive = (e: object) => {
+  const drive = (e as { vehicle?: { drive?: unknown } }).vehicle?.drive;
+  return typeof drive === 'string' ? { vehicle: { drive } } : {};
+};
+/** #11834: which of its places belong to which side of a rally (rally-turns.ts). */
+const pageRally = (e: object) => { const rally = rallyPlaces(e); return rally ? { rally } : {}; };
 /** #10510: the look of its own a kind that roams names for its body (`look:…`, src/creatures/looks.ts). Every other entry's `look:…` is
  *  no more than a name: the page draws it from its shape. */
 const lookOf = (e: { roams?: unknown; looks?: { model?: unknown } }) => e.roams && typeof e.looks?.model === 'string' && e.looks.model.startsWith('look:') ? e.looks.model : null;
@@ -397,10 +439,10 @@ export function kindModels(): Plugin {
 }
 export function kindBounds(): Plugin {
   const dir = fileURLToPath(new URL('../../content/kinds', import.meta.url));
-  let build = false;
+  let build = false, development = false;
   return {
     name: 'souls-kind-bounds',
-    configResolved(c) { build = c.command === 'build'; },
+    configResolved(c) { build = c.command === 'build'; development = c.mode === 'development'; },
     transform(_code, id) {
       if (!id.endsWith('/src/v2-engine/source/kind-bounds.ts')) return null;
       const slots: Record<string, ReturnType<typeof bodySlotsOf>> = {}, plans: Record<string, PlanPlaces> = {};
@@ -408,23 +450,26 @@ export function kindBounds(): Plugin {
       const cover: Record<string, { cover: string; palettes?: string[] }> = {}, cards: Record<string, KindCard> = {};
       for (const family of readdirSync(dir)) for (const f of readdirSync(join(dir, family))) {
         if (!f.endsWith('.json')) continue;
-        const file = join(dir, family, f), e = JSON.parse(readFileSync(file, 'utf8')) as { kind?: unknown; roams?: unknown; owner?: unknown; roles?: unknown; state?: unknown; links?: Record<string, { from?: unknown; most?: unknown }>; points?: Record<string, { role?: unknown }>; geometry?: { bounds_mm?: unknown }; looks?: { shape?: { shapes?: unknown }; table?: unknown } };
+        const file = join(dir, family, f), e = JSON.parse(readFileSync(file, 'utf8')) as { kind?: unknown; roams?: unknown; owner?: unknown; roles?: unknown; state?: unknown; links?: Record<string, { from?: unknown; most?: unknown }>; points?: Record<string, { role?: unknown }>; geometry?: { bounds_mm?: unknown; border?: unknown }; looks?: { shape?: { shapes?: unknown }; table?: unknown } };
         this.addWatchFile(file);
         // #8371: what the kind is as ground cover (a thing or a place), as the world publishes it with the kind
         const g = (e as { ground?: { cover?: unknown; palettes?: unknown } }).ground;
         if (typeof e.kind === 'string' && (g?.cover === 'plants' || g?.cover === 'ground')) cover[e.kind] = { cover: g.cover, ...(Array.isArray(g.palettes) ? { palettes: g.palettes.map(String) } : {}) };
-        if (typeof e.kind !== 'string' || e.owner !== 'thing') continue;
-        const line = kindCard(e);
+        // #11008: a place with a shape of its own (a bridge, a reed bed) is drawn as it where a creator puts it at a point: of
+        // a place the page gets its size and its look, by the same lines as a thing's, and nothing else
+        const place = e.owner === 'place' && Array.isArray(e.geometry?.bounds_mm) && Array.isArray(e.looks?.shape?.shapes);
+        if (typeof e.kind !== 'string' || (e.owner !== 'thing' && !place)) continue;
+        const line = place ? null : kindCard(e);
         if (line) cards[e.kind] = line;
         // #7967: how many bodies may join the thing at once, by its links from bodies (a party's host and 12 guests)
         const together = Object.values(e.links ?? {}).reduce((n, l) => n + (l?.from === 'body' && typeof l.most === 'number' ? l.most : 0), 0);
-        if (together > 1) joins[e.kind] = together;
-        const places = bodySlotsOf(e);
+        if (together > 1 && !place) joins[e.kind] = together;
+        const places = place ? [] : waysDown(e, bodySlotsOf(e));
         if (places.length) slots[e.kind] = places;
         // Roles also belong to physical things (a lectern); only geometry distinguishes them from activities here.
         if (!Array.isArray(e.geometry?.bounds_mm)) continue;
         out[e.kind] = e.geometry.bounds_mm as number[];
-        const plan = planPlaces(e);
+        const plan = place ? null : planPlaces(e);
         if (plan) plans[e.kind] = plan;
         // #5766: a text field only where a face of its look shows it (a slide), for world-state.ts to hand its words on
         // #9129: a face that shows one slide of a deck (`shows: {"field", "slide"}`) names the deck's text field, and the
@@ -432,13 +477,15 @@ export function kindBounds(): Plugin {
         const decks = new Map<string, string>();
         for (const x of ((e.looks?.shape as { faces?: { shows?: unknown }[] } | undefined)?.faces ?? [])) { const s = x?.shows as { link?: unknown; field?: unknown; slide?: unknown } | null; if (s && typeof s === 'object' && !('link' in s) && typeof s.field === 'string' && typeof s.slide === 'string') decks.set(s.field, s.slide); }
         const shown = new Set<unknown>([...((e.looks?.shape as { faces?: { shows?: unknown }[] } | undefined)?.faces ?? []).map((x) => x?.shows), ...decks.keys()]);
-        for (const [k, f] of Object.entries((e.state ?? {}) as Record<string, { n?: unknown; type?: unknown; default?: unknown; values?: unknown }>)) {
+        for (const [k, f] of Object.entries((place ? {} : e.state ?? {}) as Record<string, { n?: unknown; type?: unknown; default?: unknown; values?: unknown }>)) {
           if (typeof f?.n !== 'number' || (f.type !== 'bool' && f.type !== 'int' && f.type !== 'enum' && !(f.type === 'text' && shown.has(k)))) continue;
           const d = typeof f.default === 'boolean' ? Number(f.default) : typeof f.default === 'number' || typeof f.default === 'string' ? f.default : null;
           const pick = decks.has(k) ? (e.state as Record<string, { n?: unknown }>)[decks.get(k)!]?.n : undefined;
           (state[e.kind] ??= {})[k] = [f.n, f.type, d, ...(Array.isArray(f.values) ? [f.values] : typeof pick === 'number' ? [[]] : []), ...(typeof pick === 'number' ? [pick] : [])];
         }
-        if (Array.isArray(e.looks?.shape?.shapes)) looks[e.kind] = { format: 'souls-entry/1', kind: e.kind, state: e.state ?? {}, ...(plan ? { slots: plan } : {}), ...(pagePoints(e.points) ? { points: pagePoints(e.points) } : {}), ...pageRide(e), geometry: { bounds_mm: e.geometry.bounds_mm }, ...boardFacts(e), ...(writtenFields(e).length ? { written: writtenFields(e) } : {}), looks: { ...(lookOf(e) ? { model: lookOf(e) } : {}), shape: e.looks.shape, ...(e.looks.table ? { table: e.looks.table } : {}) } };
+        if (Array.isArray(e.looks?.shape?.shapes)) looks[e.kind] = { format: 'souls-entry/1', kind: e.kind, state: e.state ?? {}, ...(plan ? { slots: plan } : {}), ...(pagePoints(e.points) ? { points: pagePoints(e.points) } : {}), ...pageRide(e), ...pageDrive(e), ...pageRally(e), ...pageForms(e), ...pageStock(e), geometry: { bounds_mm: e.geometry.bounds_mm, ...(e.geometry.border ? { border: e.geometry.border } : {}) }, ...boardFacts(e), ...(writtenFields(e).length ? { written: writtenFields(e) } : {}), ...(e.moves ? { moves: e.moves } : {}), looks: { ...(lookOf(e) ? { model: lookOf(e) } : {}), shape: e.looks.shape, ...(e.looks.table ? { table: e.looks.table } : {}) } };
+        // what it leaves out, said by name when something reads it (src/v2-engine/left-out.ts): never in the shipped page
+        if (development && looks[e.kind]) looks[e.kind] = withLeft(e as Record<string, unknown>, looks[e.kind] as Record<string, unknown>);
       }
       const url = build ? `import.meta.ROLLUP_FILE_URL_${this.emitFile({ type: 'asset', name: 'kind-looks.json', source: JSON.stringify(looks) })}` : 'null';
       const stateUrl = build ? `import.meta.ROLLUP_FILE_URL_${this.emitFile({ type: 'asset', name: 'kind-state.json', source: JSON.stringify(state) })}` : 'null';
@@ -501,7 +548,7 @@ function builtUrl(filename: string, { hostType }: { hostType: 'js' | 'css' | 'ht
 
 export default defineConfig({
   experimental: { renderBuiltUrl: builtUrl },
-  plugins: [shaderComments(), snapshotPrefetch(), cdnPreconnect(), pwa(), phasedEntry(), checkChunks(), changelogPage(), docsSite(), react(), remoteInlineConfig(), kindBounds(), kindModels()],
+  plugins: [shaderComments(), noDracoCopies(), snapshotPrefetch(), cdnPreconnect(), pwa(), phasedEntry(), checkChunks(), changelogPage(), docsSite(), react(), remoteInlineConfig(), kindBounds(), kindModels()],
   worker: { plugins: () => [kindModels()] },
   define: { __BUILD__: JSON.stringify(process.env.BUILD_ID ?? 'dev'), __SIM_ARRIVAL_ENABLED__: process.env.SIM_ARRIVAL_UI_ENABLED==='1', __SIM_CHAT_APP_DOOR__: chatAppDoorOn(process.env),   // #6424: on since #6242 passed; SIM_CHAT_APP_DOOR=0 turns it off
     __SIM_GOATCOUNTER__: JSON.stringify(process.env.SIM_GOATCOUNTER ?? 'simeden'),
@@ -510,7 +557,7 @@ export default defineConfig({
     // CDN4: god uploads via the pull-through Worker on cdn.soul.game/w/* (default on; needs the CDN switch above)
     __SIM_GOD_UPLOADS_CDN__: process.env.SIM_GOD_UPLOADS_CDN!=='0',
     __SIM_ASSETS_CDN_ORIGIN__: JSON.stringify(process.env.SIM_ASSETS_CDN_ORIGIN ?? 'https://cdn.soul.game') },
-  // #4153: the v2 stream reader's worker (src/v2-engine/source, copied from v2/web/src/source by X1) imports `replica` (the new engine's WASM)
+  // #4153: the v2 stream reader's worker (src/v2-engine/source) imports `replica` (the new engine's WASM)
   // and `cborg` (ours). #4177: the default build loads the replica the front door serves for a world routed to v2
   // (replica-served.ts), so no Rust build is needed and its bytes match the deployed v2; V2_REPLICA_PKG bundles a package.
   resolve: { alias: [

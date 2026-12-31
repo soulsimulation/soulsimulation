@@ -41,7 +41,6 @@ test('A2: each served file\'s version, length and hash equal the manifest\'s', (
   const manifest = JSON.parse(readFileSync(join(out, 'manifest.json'), 'utf8'));
   spawnSync('tar', ['-xf', join(out, 'artifacts/client.tar'), '-C', x]);
   const client = JSON.parse(readFileSync(join(x, 'soul-client.json'), 'utf8'));
-  // creator.md joins them once G7 (#2796) adds v2/client/skills/creator.md.
   assert.deepEqual(manifest.served.map((f) => f.served).sort(), client.files.map((f) => f.name));
   for (const n of ['eden.mjs', 'instructions.md', 'replica.js', 'replica_bg.wasm', 'skill.md']) assert.ok(client.files.some((f) => f.name === n), n);
   const rows = [];

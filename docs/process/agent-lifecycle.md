@@ -17,8 +17,8 @@ Durable product direction belongs in design docs; see [planning and intake](plan
 Apply [bounded execution](planning.md#bounded-execution) to one task issue
 ([template](../../.github/ISSUE_TEMPLATE/task.yml)) under [#6385](https://github.com/soulsimulation/soulsimulation/issues/6385).
 Before dispatch name the journey, binding choices, acceptance, exclusions, affected files, proof and
-[ceiling](development-coordinator.md#ceilings). The worker stops and reports at that limit. An issue does
-not grant implementation or release authority. Report new discoveries for [triage](development-coordinator.md#scope-and-discoveries)
+[ceiling](development-coordinator.md#features-and-lanes). The worker stops and reports at that limit. An issue does
+not grant implementation or release authority. Report new discoveries for [triage](development-coordinator.md#features-and-lanes)
 instead of silently taking on another task. With each release the coordinator posts a table of the
 tasks merged since the last one: ceiling, hours taken, and how each ended (done, stopped at the ceiling,
 stopped on scope).
@@ -87,8 +87,8 @@ tests (`V3-launcher-unit`) and the `tools/client-eval` tests (`V3-client-cli`). 
 walks and the full gate stay with the release. Launcher test files take free ports from
 `tools/lib/test-port.ts`, so they can run beside other jobs and local processes on one host.
 `proof-ok` always passes and posts nothing ([PR body](agent-workflow.md#pr-body)): `node tools/proof/tier.mjs` prints
-the tier, and the reviewer checks the proof against it. No review comes by itself: the `claude-review` workflow is
-switched off in the repository's settings. An independent reviewer must read every PR under the same
+the tier, and the reviewer checks the proof against it. No review comes by itself.
+An independent reviewer must read every PR under the same
 [review contract and required checks](agent-workflow.md#review), including whether the evidence supports each
 acceptance claim, with its source, reviewer and findings recorded explicitly. `@claude` in a PR review answers
 follow-ups, and the author answers each comment with a fix or a reason. Every engine-core change, consequential scope or contract change,

@@ -59,6 +59,8 @@ const RESERVED: &[Reserved] = &[
     r(crate::host::F_GIVES_WAY, "host::F_GIVES_WAY", On::Body),
     r(crate::walk::F_MANNER, "walk::F_MANNER", On::Body),
     r(crate::host::F_LETS_BY, "host::F_LETS_BY", On::Body),
+    // #10989: whether a Soul has wound down, written by the world alone.
+    r(crate::wind_down::F_AWAKE, "wind_down::F_AWAKE", On::Body),
     r(crate::sky::F_DAY_S, "sky::F_DAY_S", On::World),
     r(crate::sky::F_CIVIL_ORIGIN, "sky::F_CIVIL_ORIGIN", On::World),
     r(crate::sky::F_OFFSETS, "sky::F_OFFSETS", On::World),
@@ -92,6 +94,8 @@ const RESERVED: &[Reserved] = &[
     // #8641: a world's own paces, on its root, written by the world alone. Kept on things too, so no kind's state
     // takes the number.
     r(crate::paces::F_PACES, "paces::F_PACES", On::Thing),
+    // #10895: the rule of its own a world goes by, on its root, as the paces are.
+    r(crate::addons::F_ADDONS, "addons::F_ADDONS", On::Thing),
     r(crate::schedule::F_COURSE, "schedule::F_COURSE", On::Thing),
     r(crate::schedule::F_HOURS, "schedule::F_HOURS", On::Thing),
     r(crate::schedule::F_PLACE, "schedule::F_PLACE", On::Thing),
@@ -115,6 +119,14 @@ const RESERVED: &[Reserved] = &[
         "ground_palette::F_GROUND_PALETTE (import_eden::F_GROUND_PALETTE)",
         On::Thing,
     ),
+    // A world's own mood: its sky, light and haze as numbers, its ground's colours, and the fog of a creator's weather.
+    r(crate::mood::F_MOOD, "mood::F_MOOD", On::Thing),
+    r(
+        crate::mood::F_GROUND_COLOURS,
+        "mood::F_GROUND_COLOURS",
+        On::Thing,
+    ),
+    r(crate::mood::F_FOG, "mood::F_FOG", On::Thing),
     // Racks T6: a floor that is ground only while a part joined to its thing sits at its height.
     r(104, "import_eden::F_WHILE_JOINED", On::Thing),
     // The Soul catalog (docs/design/soul-catalog.md, K01 #6051): a creator's description of any node, a named
@@ -149,6 +161,14 @@ const RESERVED: &[Reserved] = &[
     r(144, "who_may::F_ACCESS (#3913)", On::Thing),
     // 0.134 R4: a creator's tint on a thing or one of its parts (`souls-god recolor`).
     r(crate::tint::F_TINT, "tint::F_TINT", On::Thing),
+    // #11553: how worn and how overgrown a thing looks.
+    r(crate::weathered::F_WORN, "weathered::F_WORN", On::Thing),
+    // #11801: the kind of its world whose picture a thing shows.
+    r(
+        crate::kinds::defined::F_SHOWN_AS,
+        "kinds::defined::F_SHOWN_AS",
+        On::Thing,
+    ),
     // #5068: what the world's default body is made of, on the world's root, written by the world alone. Kept on
     // things too, so no kind's state takes the number: an edit that names it on any node (a set, rows, a placed
     // thing's first fields, a link's row) is refused.
@@ -160,6 +180,12 @@ const RESERVED: &[Reserved] = &[
     // #10197: a world made before its tiles were kept in blocks, turned since; on its root, written by the world alone.
     // Kept on things too, as the one above.
     r(crate::tree::F_IN_BLOCKS, "tree::F_IN_BLOCKS", On::Thing),
+    // #11070: the mark of a floor that the world laid along its thing's line, and lays anew as either changes.
+    r(173, "sim::decks::F_LAID", On::Thing),
+    // #11141: the openings of a thing laid along a line that stands in the way along it.
+    r(172, "sim::borders::F_OPENINGS", On::Thing),
+    // #11383: the mark of a door that stands open only for those walking through it.
+    r(174, "sim::links::F_IN_PASSING", On::Thing),
 ];
 
 /// A thing's words, as a creator's naming pass sets them: its title (the import's name field, 4), its other names
@@ -176,14 +202,22 @@ pub fn sets_words(on: &std::collections::BTreeMap<u64, crate::encode::Value>, fi
 }
 
 /// Whether setting `field` on a node whose fields are `on` changes only how a thing looks or is named, never its shape,
-/// place or supports: its [`WORDS`] or its tint ([`crate::tint::F_TINT`]). The world moves, supports and seats nothing
-/// by them, so setting one is not an edit of the thing in use (BUILDSAFE, #6905, #7607). An activity's node is no thing
-/// ([`sets_words`]).
+/// place or supports: its [`WORDS`], its tint ([`crate::tint::F_TINT`]), how weathered it is
+/// ([`crate::weathered::F_WORN`]), the kind it is shown as ([`crate::kinds::defined::F_SHOWN_AS`]) or its ground's
+/// colours. The world moves, supports and seats nothing by them, so setting one is not an edit of the thing in use
+/// (BUILDSAFE, #6905, #7607). An activity's node is no thing ([`sets_words`]).
 pub fn sets_appearance(
     on: &std::collections::BTreeMap<u64, crate::encode::Value>,
     field: u64,
 ) -> bool {
-    (WORDS.contains(&field) || field == crate::tint::F_TINT)
+    (WORDS.contains(&field)
+        || [
+            crate::tint::F_TINT,
+            crate::weathered::F_WORN,
+            crate::kinds::defined::F_SHOWN_AS,
+            crate::mood::F_GROUND_COLOURS,
+        ]
+        .contains(&field))
         && crate::activity::Node::from_fields(on).is_err()
 }
 
@@ -197,7 +231,8 @@ pub fn on_things(n: u64) -> Option<&'static Reserved> {
     RESERVED.iter().find(|f| f.n == n && f.on == On::Thing)
 }
 
-/// The fields only the world writes, on its root (#6723) and on a thing it moves itself (#10179): an edit that sets one,
+/// The fields only the world writes, on its root (#6723), on a thing it moves itself (#10179) and on a body
+/// (#10989): an edit that sets one,
 /// or creates a node holding it, is refused with the refusal's name and words. `None` for every other field.
 pub fn world_only(field: u64) -> Option<(&'static str, &'static str)> {
     match field {
@@ -213,9 +248,17 @@ pub fn world_only(field: u64) -> Option<(&'static str, &'static str)> {
             crate::paces::REFUSED,
             "how fast a walk, a jog and a run go is set by the world's host (`worldd pace`), from the next start",
         )),
+        crate::addons::F_ADDONS => Some((
+            crate::addons::REFUSED,
+            "a rule of a world's own is set by the world's host (`worldd addon`), from the next start",
+        )),
         crate::roam::F_ROAM | crate::roam::F_ROAM_NOW => Some((
             crate::roam::WORLD_ONLY,
             "where a thing the world moves itself walks is written only by the world",
+        )),
+        crate::wind_down::F_AWAKE => Some((
+            crate::wind_down::REFUSED,
+            "whether a Soul is awake or has wound down is written only by the world",
         )),
         crate::tree::F_IN_BLOCKS => Some((
             crate::tree::IN_BLOCKS_REFUSED,
@@ -254,7 +297,11 @@ mod tests {
             assert!(sets_words(&thing, field), "{field} on a thing");
         }
         assert!(!sets_words(&thing, 13), "a thing's slots are not words");
-        for field in WORDS.into_iter().chain([crate::tint::F_TINT]) {
+        for field in WORDS.into_iter().chain([
+            crate::tint::F_TINT,
+            crate::weathered::F_WORN,
+            crate::kinds::defined::F_SHOWN_AS,
+        ]) {
             assert!(
                 sets_appearance(&thing, field),
                 "{field} is how a thing looks or is named"

@@ -774,6 +774,55 @@
       ]
     }
   },
+  "reactions": {
+    "everybody_left": {
+      "when": {
+        "on": "unlinked",
+        "links": [
+          "side_a",
+          "side_b"
+        ]
+      },
+      "do": [
+        {
+          "change": "set",
+          "field": "side_a_score",
+          "to": 0,
+          "event": "new_game"
+        },
+        {
+          "change": "set",
+          "field": "side_b_score",
+          "to": 0,
+          "event": "new_game"
+        },
+        {
+          "change": "set",
+          "field": "winner",
+          "to": "none",
+          "event": "new_game"
+        },
+        {
+          "change": "set",
+          "field": "phase",
+          "to": "playing",
+          "event": "new_game"
+        },
+        {
+          "change": "set",
+          "field": "turn",
+          "to": "side_a",
+          "event": "new_game"
+        },
+        {
+          "change": "set",
+          "field": "jack_out",
+          "to": false,
+          "event": "new_game"
+        }
+      ]
+    }
+  },
   "motion": {
     "how": "fixed"
   },
@@ -866,7 +915,7 @@
     "petanque": "petanque",
     "boules": "boules",
     "play": "play",
-    "howto_play": "Join a side at the throwing end. The sides take turns: any player of the side whose turn it is throws for a point, then the other side throws. Where the boules lie is not measured, so the side farther from the jack is not known and does not throw again. While nobody plays on the side whose turn it is, the other side takes the turn. The first side to 13 wins, and the piste says so by itself; a new game clears the count, and the side whose turn it is begins.",
+    "howto_play": "Join a side at the throwing end. The sides take turns: any player of the side whose turn it is throws for a point, then the other side throws. Where the boules lie is not measured, so the side farther from the jack is not known and does not throw again. While nobody plays on the side whose turn it is, the other side takes the turn. The first side to 13 wins, and the piste says so by itself; a new game clears the count, and the side whose turn it is begins. When the last player has left, the piste is ready for a new game by itself.",
     "side_a_has_won": "The game is over: side A has 13 and won. Leave the piste, or play again: new_game sets both counts back to 0.",
     "side_b_has_won": "The game is over: side B has 13 and won. Leave the piste, or play again: new_game sets both counts back to 0.",
     "game_is_over": "The game is over; winner says who won. To play again, new_game sets both counts back to 0.",

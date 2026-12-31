@@ -11,9 +11,11 @@ import type { Entity, StoredDef, WorldModel } from '@souls/world-compiler';
 // L1: the singular and plural light components share their pattern curves with pools and halos.
 import {defLights,flickers,lightPatternLevel,lightPhase} from '../WorldNightLights.ts';
 import { hasFlames } from '../fx/flames.ts';
+import { floatOf } from './afloat.ts';
 import { variantOf } from './material-variants.ts';
 import { pose, RouteCache, rand, seedOf, type BehaviorKind, type Plan, type Pose, type Surroundings, type V2 } from './creatures/behavior.ts';
 import { clearFor, giveWay, giveWayState, lookFor, peopleNear, peopleNow, setPeopleSource, type GiveWayState } from './creatures/give-way.ts';
+import { lightOn } from './light-on.ts';
 
 /** True if this entity needs per-frame motion (the layer only calls `animate` for these). */
 export function hasMotion(def: StoredDef): boolean {
@@ -32,6 +34,10 @@ const reducedLightMotion=typeof matchMedia==='function'?matchMedia('(prefers-red
 export function worldSeconds(t: number): number { return t > 1e8 ? t : (typeof performance !== 'undefined' ? performance.timeOrigin / 1000 : 0) + t; }
 /** The layer (or any of our builders) binds the world model so motion can read terrain and water. */
 export function bindMotionModel(m: WorldModel | null) { boundModel = m; }
+/** #11297: the world whose water the boats lie in, given when a boat is built (registry.ts). Its own, not `boundModel`: a world
+ *  may have boats and nothing that binds that one, and the lamps read their night from it. */
+let boatModel: WorldModel | null = null;
+export function bindBoatWater(def: Pick<StoredDef, 'tags' | 'anchor'>, m: WorldModel): void { if (isBoat(def)) boatModel = m; }
 
 /** Apply motion at world time `t` (seconds). `base` is the resting local transform the layer computed. */
 export function animate(obj: THREE.Object3D, entity: Entity, def: StoredDef, tIn: number, base: { y: number; yaw: number }) {
@@ -43,7 +49,7 @@ export function animate(obj: THREE.Object3D, entity: Entity, def: StoredDef, tIn
   const model = ud.rig?.model ?? ud.model ?? boundModel;
   const routed = !!c.route && !!model && routeStep(obj, entity, def, model, t, base);
   if (ud.rig) creatureStep(obj, ud.rig, entity, t, base);
-  if (isBoat(def)) { boatStep(obj, entity, def, model, t, base, phase, routed); if (c.light || c.lights) syncLightGlow(obj, entity, def, model, t); return; }
+  if (isBoat(def)) { boatStep(obj, def, boatModel ?? model, t, base, phase, routed); if (c.light || c.lights) syncLightGlow(obj, entity, def, model, t); return; }
   // VOCAB-MECH: a spinning part stops when its actuator is off (power on:false, play playing:false)
   if (c.spin && entity.state?.on !== false && entity.state?.playing !== false) {
     const target = c.spin.role ? obj.getObjectByName(`role:${c.spin.role}`) : obj, turn = (t * (c.spin.rpm / 60)) * Math.PI * 2;
@@ -174,6 +180,9 @@ function distToPath(x: number, z: number, path: [number, number][], within = Inf
  *  any clock. Lamps then light at dusk and go out at dawn on their own, whatever the sky palette says. */
 let clockNight: number | null = null;
 export function setClockNight(n: number | null) { clockNight = n === null || !Number.isFinite(n) ? null : Math.max(0, Math.min(1, n)); }
+/** The sky's palette at the moment the page shows; null: the one the model's state came with. Set with the clock above. */
+let skyPalette: string | null = null;
+export function setSkyPalette(name: string | null) { skyPalette = name; }
 export function nightOf(model: WorldModel | null): number {
   // r2.1: a world of kits and buildings binds no motion model (only meshes and animals do); its lamps still follow the clock
   if (!model) return clockNight ?? 0;
@@ -181,9 +190,9 @@ export function nightOf(model: WorldModel | null): number {
   return paletteNight(model);
 }
 function paletteNight(model: WorldModel): number {
-  const sky = model.state.sky as { palette?: string; sun?: number };
-  if (/night|midnight/.test(sky.palette ?? '')) return 1;
-  if (/dusk|dawn|twilight|sunset/.test(sky.palette ?? '')) return 0.6;
+  const sky = model.state.sky as { palette?: string; sun?: number }, palette = skyPalette ?? sky.palette ?? '';
+  if (/night|midnight/.test(palette)) return 1;
+  if (/dusk|dawn|twilight|sunset/.test(palette)) return 0.6;
   return Math.min(1, Math.max(0, (0.3 - (sky.sun ?? 0.6)) / 0.2));
 }
 
@@ -192,11 +201,14 @@ type Box = { c: [number, number]; half: [number, number]; yaw: number; y0: numbe
  *  first creatures took ~0.19 s of baking in one frame). Creatures build their obstacle lists over frames, within this
  *  much time per frame shared by all of them; a creature whose list is not complete holds still. */
 const OBSTACLE_FRAME_MS = 8;
+/** #11682: a list that only gets old is made anew within this much a frame, all creatures together, one after another. They all began in one
+ *  frame at arrival, so eight seconds later all were due in one frame again: 50 ms, every eight seconds. */
+const OBSTACLE_RENEW_MS = 3;
 let obstacleFrame = NaN, obstacleSpent = 0;
 /** Solid footprints near a point, cached per model change (entity count) and refreshed every 8 s. */
 class Obstacles {
   private boxes: Box[] = []; private key = ''; private at = -1e9; private done = false;
-  private job: NearJob | null = null; private jobKey = ''; private jobAt = 0;
+  private job: NearJob | null = null; private jobKey = '';
   private model: WorldModel; private cx: number; private cz: number; private reach: number; private skip: Set<string>;
   constructor(model: WorldModel, cx: number, cz: number, reach: number, skip: Set<string>) { this.model = model; this.cx = cx; this.cz = cz; this.reach = reach; this.skip = skip; }
   /** Build or refresh the list within this frame's share of OBSTACLE_FRAME_MS. False while there is no complete list for
@@ -205,12 +217,14 @@ class Obstacles {
   ready(t: number): boolean {
     const k = `${this.model.entities.size}`;
     if (!this.done || k !== this.key || t - this.at >= 8) {
-      if (!this.job || this.jobKey !== k) { this.job = { scan: null, near: [this.cx, this.cz, this.reach], i: 0, out: [] }; this.jobKey = k; this.jobAt = t; }
+      if (!this.job || this.jobKey !== k) { this.job = { scan: null, near: [this.cx, this.cz, this.reach], i: 0, out: [] }; this.jobKey = k; }
       if (t !== obstacleFrame) { obstacleFrame = t; obstacleSpent = 0; }
-      if (obstacleSpent < OBSTACLE_FRAME_MS) {
-        const t0 = performance.now(), finished = nearStep(this.model, this.job, t0 + OBSTACLE_FRAME_MS - obstacleSpent);
+      const renews = this.done && k === this.key, left = (renews ? OBSTACLE_RENEW_MS : OBSTACLE_FRAME_MS) - obstacleSpent;
+      if (left > 0) {
+        // (in a world that changes all the time a list made piece by piece begins again and again: four seconds late it is made in one go)
+        const t0 = performance.now(), late = renews && t - this.at >= 12;
+        if (nearStep(this.model, this.job, late ? Infinity : t0 + left, renews)) { this.keep(this.job.out, k, t); this.job = null; }
         obstacleSpent += performance.now() - t0;
-        if (finished) { this.keep(this.job.out, k, this.jobAt); this.job = null; }
       }
     }
     return this.done && this.key === k;
@@ -238,7 +252,7 @@ class Obstacles {
  *  object on every set / delete), the entity count and the terrain are the same. Creatures refresh their obstacles every
  *  8 s, staggered, so dropping it after each task re-scanned all ~5,000 entities on most frames of a quiet world. The
  *  2 s bound covers what the revisions do not see (a terrain edited in place); Obstacles already holds boxes for 8 s. */
-let solidScan: { model: WorldModel; entities: object | undefined; defs: object | undefined; size: number; terrain: unknown; solids: { id: string; fp: Box[] }[] | null; anchors: { e: Entity; d: StoredDef; bound: { x: number; z: number; radius: number } | null }[] | null; fps: Map<string, Box[] | null>; at: number } | null = null;
+let solidScan: { model: WorldModel; entities: object | undefined; defs: object | undefined; size: number; terrain: unknown; solids: { id: string; fp: Box[] }[] | null; anchors: { e: Entity; d: StoredDef; bound: { x: number; z: number; radius: number } | null }[] | null; /** `anchors` under way, over several frames. */ part: { left: Iterator<Entity>; out: { e: Entity; d: StoredDef; bound: { x: number; z: number; radius: number } | null }[] } | null; fps: Map<string, Box[] | null>; at: number } | null = null;
 const SOLID_SCAN_MS = 2000;
 /** A cheap rejection is valid only when it follows WorldModel.footprint's exact box contract. Generator output,
  * sidecars, stretched defs and children can extend arbitrarily beyond a root's nominal size/pose; keep those in the
@@ -253,7 +267,7 @@ function solidScanFor(model: WorldModel) {
   const c = solidScan;
   const now = performance.now(), entities = revisionOf(model.entities), defs = revisionOf(model.defs);
   if (c && c.model === model && c.size === model.entities.size && c.entities === entities && c.defs === defs && c.terrain === model.terrain && (now - c.at < SOLID_SCAN_MS || (entities === undefined && defs === undefined))) return c;
-  const fresh = { model, entities, defs, size: model.entities.size, terrain: model.terrain, solids: null, anchors: null, fps: new Map<string, Box[] | null>(), at: now };
+  const fresh = { model, entities, defs, size: model.entities.size, terrain: model.terrain, solids: null, anchors: null, part: null, fps: new Map<string, Box[] | null>(), at: now };
   solidScan = fresh;
   // a model without revisions (a plain Map in tests or fixtures) keeps the old rule: one scan per synchronous task
   if (entities === undefined || defs === undefined) queueMicrotask(() => { if (solidScan === fresh) solidScan = null; });
@@ -283,26 +297,29 @@ export function solidFootprints(model: WorldModel, near?: readonly [number, numb
 }
 /** A near-footprint list built over several calls: the same entries in the same order as solidFootprints(model, near). */
 type NearJob = { scan: object | null; near: readonly [number, number, number]; i: number; out: { id: string; fp: Box[] }[] };
-/** Continue `job` until performance.now() passes `until` after a footprint not yet in the scan; true when complete.
+/** Continue `job` until performance.now() passes `until`, looked at after a footprint not yet in the scan, and if `finely` after every 64 things too; true when complete.
  *  A new shared scan (an edit, or the 2 s bound) starts the list again; the model keeps every bake made so far. */
-function nearStep(model: WorldModel, job: NearJob, until: number): boolean {
+function nearStep(model: WorldModel, job: NearJob, until: number, finely = false): boolean {
   const c = solidScanFor(model);
   if (job.scan !== c) { job.scan = c; job.i = 0; job.out = []; }
+  finely &&= c.entities !== undefined && c.defs !== undefined; // a scan that is dropped after its task is never left half made
   if (!c.anchors) {
-    const anchors: NonNullable<NonNullable<typeof solidScan>['anchors']> = [];
-    for (const e of model.entities.values()) {
-      const d = model.resolvedDef(e.def); if (!d || d.layer !== 'solid' || d.make.kind === 'none') continue;
-      anchors.push({ e, d, bound: simpleSolidBound(model, e, d) });
+    const { left, out } = c.part ??= { left: model.entities.values(), out: [] };
+    for (let n = 1, next = left.next(); !next.done; n++, next = left.next()) {
+      const e = next.value, d = model.resolvedDef(e.def); if (d && d.layer === 'solid' && d.make.kind !== 'none') out.push({ e, d, bound: simpleSolidBound(model, e, d) });
+      if (finely && n % 64 === 0 && performance.now() >= until) return false;
     }
-    c.anchors = anchors;
+    c.anchors = out; c.part = null; c.at = performance.now();
   }
   const [x, z, reach] = job.near, anchors = c.anchors;
   return model.readPass(() => {
     while (job.i < anchors.length) {
       const a = anchors[job.i++];
-      if (a.bound && Math.hypot(a.bound.x - x, a.bound.z - z) > reach + a.bound.radius) continue;
-      const known = c.fps.has(a.e.id), fp = footprintOf(c, model, a.e, a.d); if (fp) job.out.push({ id: a.e.id, fp });
-      if (!known && job.i < anchors.length && performance.now() >= until) return false;
+      let look = finely && job.i % 64 === 0;
+      if (!a.bound || Math.hypot(a.bound.x - x, a.bound.z - z) <= reach + a.bound.radius) {
+        look ||= !c.fps.has(a.e.id); const fp = footprintOf(c, model, a.e, a.d); if (fp) job.out.push({ id: a.e.id, fp });
+      }
+      if (look && job.i < anchors.length && performance.now() >= until) return false;
     }
     return true;
   });
@@ -565,91 +582,47 @@ function routeStep(obj: THREE.Object3D, e: Entity, def: StoredDef, model: WorldM
 /** W2b: a boat — any def tagged boat that floats (rowing boats, canoes, sailboats, god-made boats; not a boat-shaped
  *  building on land). */
 export function isBoat(def: Pick<StoredDef, 'tags' | 'anchor'>): boolean { return def.anchor === 'float' && def.tags.includes('boat'); }
-const MOOR_WORDS = /pier|dock|jetty|pontoon|quay|wharf|marina|boardwalk|breakwater|landing|mooring/;
-type BoatRest = { x: number; z: number; drift: number; moored: boolean; size: number; beached?: boolean };
-/** Where a boat rests and how far it may drift: a boat within a few metres of land, a pier or a solid is moored
- *  (it sways on its lines, no drift); one on open water drifts on a slow loop, at most 40% of its clear water (≤ 6 m). */
-export function boatRest(model: WorldModel | null, e: Entity, def: StoredDef, x: number, z: number, scale = 1): BoatRest {
-  const box = def.size?.box ?? [2, 1, 3], size = Math.max(box[0], box[2]) * scale, half = Math.min(box[0], box[2]) * scale / 2;
-  if (!model) return { x, z, drift: 0, moored: true, size };
-  const boxes: Box[] = [];
-  for (const { id, fp } of boatSolids(model)) if (id !== e.id) for (const b of fp) if (Math.hypot(b.c[0] - x, b.c[1] - z) < 20 + Math.hypot(b.half[0], b.half[1])) boxes.push(b);
-  const half2 = model.constants.extent / 2 - 1;
-  const s = { free(px: number, pz: number, r: number) {
-    if (Math.abs(px) > half2 || Math.abs(pz) > half2) return false;
-    const g = model.terrain.sample(px, pz), wl = waterAt(model, px, pz); if (wl === null || wl - g < 0.25) return false;
-    for (const b of boxes) { if (b.y1 < wl + 0.05) continue; const dx = px - b.c[0], dz = pz - b.c[1], c = Math.cos(b.yaw), sn = Math.sin(b.yaw);
-      if (Math.abs(dx * c - dz * sn) < b.half[0] + r && Math.abs(dx * sn + dz * c) < b.half[1] + r) return false; }
-    return true;
-  } };
-  { const wl = waterAt(model, x, z); if (wl === null || wl - model.terrain.sample(x, z) < 0.15) return { x, z, drift: 0, moored: true, size, beached: true }; } // drawn up on the shore: still
-  let clear = 16;
-  rings: for (const r of [size / 2 + 0.8, size / 2 + 2, size / 2 + 3.5, 6, 9, 12, 16]) {
-    for (let k = 0; k < 12; k++) { const a = (k / 12) * Math.PI * 2; if (!s.free(x + Math.cos(a) * r, z + Math.sin(a) * r, half)) { clear = r - size / 2; break rings; } }
-  }
-  // piers and pontoons are walkable surfaces (not solids): a boat alongside one is moored to it
-  let pier = Infinity;
-  for (const m of moorings(model)) pier = Math.min(pier, distToPath(x, z, m.path) - m.w / 2 - size / 2);
-  const moored = clear < 2.6 || pier < 2.5;
-  return { x, z, moored, size, drift: moored ? 0 : Math.max(0, Math.min(6, clear * 0.4, (pier - 1) * 0.4)) };
-}
-let boatSolidScan: { model: WorldModel; key: string; at: number; list: readonly { id: string; fp: readonly Box[] }[] } | null = null;
-/** The solids' footprints for boats' water surveys, kept between frames (refreshed on any model change, or after 30 s). */
-function boatSolids(model: WorldModel) {
-  const key = `${model.entities.size}`, now = performance.now(), c = boatSolidScan;
-  if (c && c.model === model && c.key === key && c.list.length && now - c.at < 30000) return c.list;
-  const list = solidFootprints(model); boatSolidScan = { model, key, at: now, list };
-  return list;
-}
-let mooringScan: { model: WorldModel; size: number; list: { path: [number, number][]; w: number }[] } | null = null;
-/** Every pier, jetty or pontoon path in the world (scanned once per model change, shared by all boats). */
-function moorings(model: WorldModel) {
-  if (mooringScan?.model === model && mooringScan.size === model.entities.size) return mooringScan.list;
-  const list: { path: [number, number][]; w: number }[] = [];
-  model.readPass(() => { for (const p of model.entities.values()) {
-    const path = (p.shape as { path?: [number, number][] } | undefined)?.path; if (!path || path.length < 2) continue;
-    const pd = model.resolvedDef(p.def); if (!pd || !MOOR_WORDS.test(`${pd.name} ${pd.tags.join(' ')} ${(p as { name?: string }).name ?? ''}`)) continue;
-    list.push({ path, w: Number((p.params as Record<string, unknown> | undefined)?.width ?? pd.size?.box?.[2] ?? 2) });
-  } });
-  mooringScan = { model, size: model.entities.size, list };
-  return list;
-}
 /** Boats drawn afloat (not beached), for the water's ring ripples and wakes (WorldWaterDetail reads their drawn
  *  positions; render-time only). Left on removal from their parent; the reader also drops any no longer in its scene. */
 export const AFLOAT = new Set<THREE.Object3D>();
-/** At most one boat surveys its water per frame (none during the first seconds of arrival); drift then eases in. */
-/** Phones: boats sway in place, no water survey. */
-let surveyFrame = -1;
-const onPhone = () => (globalThis as { __soulsQuality?: { tier?: string } }).__soulsQuality?.tier === 'phone';
-/** Bob on the swell, roll and pitch; moored boats swing a little on their lines; free boats drift on a slow loop and
- *  turn with it. A pure function of world time and the entity's seed, like every motion here. */
-function boatStep(obj: THREE.Object3D, e: Entity, def: StoredDef, model: WorldModel | null, t: number, base: { y: number; yaw: number }, phase: number, routed: boolean) {
-  const ud = obj.userData as { boat?: BoatRest & { at?: number; born?: number; ms?: number } };
-  const x0 = obj.position.x, z0 = obj.position.z;
-  // a boat under way (rowed, towed, moved by a god) holds still on its lines; its water is surveyed once it has rested 1 s
-  if (!ud.boat || Math.abs(ud.boat.x - x0) > 0.05 || Math.abs(ud.boat.z - z0) > 0.05) ud.boat = { x: x0, z: z0, drift: 0, moored: true, size: ud.boat?.size ?? 3, at: t };
-  else if (ud.boat.at !== undefined && t - ud.boat.at > 1 && surveyFrame !== Math.floor(t * 60) && !onPhone()) { surveyFrame = Math.floor(t * 60); const a = performance.now(); ud.boat = { ...boatRest(model, e, def, x0, z0, obj.scale.x), born: t, ms: performance.now() - a }; }
-  const b = ud.boat; if (b.beached) { AFLOAT.delete(obj); obj.rotation.set(0, base.yaw, 0); return; }
+/** The water under a boat that rests at height `y`: how deep it is (none on land; endless with no world to ask) and how
+ *  far the boat lies in it, by its own hull (afloat.ts), never into the bed. Looked up when it has moved, and once a
+ *  second for an edit of the ground or the water under it. */
+type Under = { x: number; z: number; y: number; at: number; deep: number; level: number | null };
+function under(obj: THREE.Object3D, model: WorldModel | null, x: number, z: number, y: number, t: number): Under {
+  const ud = obj.userData as { under?: Under }, d = ud.under;
+  if (d && Math.abs(d.x - x) <= 0.05 && Math.abs(d.z - z) <= 0.05 && Math.abs(d.y - y) <= 0.01 && Math.abs(t - d.at) < 1) return d;
+  const level = model && waterAt(model, x, z);
+  return ud.under = { x, z, y, at: t, deep: !model ? Infinity : level === null ? 0 : Math.max(0, level - model.terrain.peek(x, z)), level };
+}
+const atLevel = (w: Under, y: number) => w.level !== null && Math.abs(y - w.level) <= 0.2;
+const draught = (obj: THREE.Object3D, w: Under, y: number) => atLevel(w, y) && w.deep > 0 ? Math.min((floatOf(obj)?.sinks ?? 0) * obj.scale.y, w.deep) : 0;
+/** In less water than this (m) a boat is drawn up on the shore: it is still. */
+const BEACHED = 0.15;
+/** Whether a boat at this place lies at the water, deep enough to float in: not on the shore, on a deck or in somebody's hands over it. */
+export function atWater(obj: THREE.Object3D, [x, y, z]: readonly number[], t: number): boolean { const model = boatModel ?? boundModel, w = under(obj, model, x, z, y, worldSeconds(t)); return w.deep >= BEACHED && (atLevel(w, y) || !model); }
+/** How far a boat goes to and fro where it lies (m): so little that nobody who gets in is seen to jump into it. */
+const SURGE = 0.03;
+
+/** Bob on the swell, roll and pitch, a short surge and a slow swing of the bow, where the world has the boat and nowhere
+ *  else. A pure function of world time and the entity's seed, like every motion here. */
+function boatStep(obj: THREE.Object3D, def: StoredDef, model: WorldModel | null, t: number, base: { y: number; yaw: number }, phase: number, routed: boolean) {
+  const x0 = obj.position.x, z0 = obj.position.z, rest = routed ? obj.position.y : base.y, w = under(obj, model, x0, z0, rest, t), down = draught(obj, w, rest);
+  if (w.deep < BEACHED) { AFLOAT.delete(obj); obj.position.y = rest - down; obj.rotation.set(0, base.yaw, 0); return; }
+  const box = def.size?.box ?? [2, 1, 3], size = Math.max(box[0], box[2]) * obj.scale.x, ud = obj.userData as { boat?: { size: number } }; if (ud.boat?.size !== size) ud.boat = { size };
   if (!AFLOAT.has(obj)) { AFLOAT.add(obj); const off = () => { AFLOAT.delete(obj); obj.removeEventListener('removed', off); }; obj.addEventListener('removed', off); }
-  const c = def.components, k = Math.max(0.5, Math.min(2, 3 / Math.max(1, b.size)));   // small boats move more
+  const c = def.components, k = Math.max(0.5, Math.min(2, 3 / Math.max(1, size)));   // small boats move more
   const T = Math.PI * 2, bob = c.hover?.bob ?? 0.05, period = c.hover?.period ?? 3.4;
   const swell = Math.sin((t * T) / period + phase) + 0.35 * Math.sin((t * T) / (period * 2.3) + phase * 1.7);
-  obj.position.y = (routed ? obj.position.y : base.y + (c.hover?.height ?? 0)) + bob * swell;
+  obj.position.y = rest + (routed ? 0 : c.hover?.height ?? 0) + bob * swell - down;
   obj.rotation.order = 'YXZ';
-  const roll = (b.moored ? 0.05 : 0.035) * k, pitch = 0.018 * k;
+  const roll = 0.05 * k, pitch = 0.018 * k;
   obj.rotation.z = roll * Math.sin((t * T) / (period * 1.27) + phase * 2.3) + (c.sway ? c.sway.amount * 0.3 * Math.sin((t * T) / c.sway.period + phase) : 0);
   obj.rotation.x = pitch * Math.sin((t * T) / (period * 0.93) + phase * 0.7);
   if (routed) return;
-  if (b.moored) {                       // on its lines: a short surge fore and aft and a slow swing of the bow
-    const surge = 0.12 * Math.sin((t * T) / 11 + phase), cy = Math.cos(base.yaw), sy = Math.sin(base.yaw);
-    obj.position.x = x0 + surge * sy; obj.position.z = z0 + surge * cy;
-    obj.rotation.y = base.yaw + 0.05 * Math.sin((t * T) / 17 + phase * 1.3);
-    return;
-  }
-  const ease = Math.min(1, (t - (b.born ?? t)) / 10), P = 180 + (phase / T) * 120, R = b.drift * ease * ease * (3 - 2 * ease);  // one slow loop every 3-5 minutes
-  obj.position.x = x0 + R * Math.sin((t * T) / P + phase);
-  obj.position.z = z0 + R * Math.sin((t * T) / (P * 1.37) + phase * 2);
-  obj.rotation.y = base.yaw + 0.35 * (R / Math.max(1e-6, b.drift)) * Math.sin((t * T) / (P * 0.9) + phase * 0.5);
+  const surge = SURGE * Math.sin((t * T) / 11 + phase), cy = Math.cos(base.yaw), sy = Math.sin(base.yaw);
+  obj.position.x = x0 + surge * sy; obj.position.z = z0 + surge * cy;
+  obj.rotation.y = base.yaw + 0.05 * Math.sin((t * T) / 17 + phase * 1.3);
 }
 
 /** Lamps glow at dusk and night; `state.on: false` (a fire's or candle's `lit: false`) darkens this one. Lane PERF-MATERIALS: a glow level is a shared
@@ -713,7 +686,7 @@ export function syncLightGlow(obj: THREE.Object3D, e: Entity, def: StoredDef, mo
     obj.traverse((c) => { const m = (c as THREE.Mesh).material as THREE.MeshStandardMaterial | undefined; if (m && (m as { emissive?: THREE.Color }).emissive && m.emissive.getHex() !== 0 && m.emissiveIntensity > 0 && !c.userData.shadowProxy) { parts.push({ mesh: c as THREE.Mesh, base: m, flame: isFlamePart(c), gain: m.userData.kitGlowIntensity ?? 1 }); } });  // PERF-BATCH: steadyPart decides whether a part merges or stays dynamic
     ud.glow = parts;
   }
-  const lights=defLights(def.components),off = e.state?.on === false || e.state?.lit === false || lights.every(l=>l.on===false);
+  const lights=defLights(def.components),off = !lightOn(e.state) || lights.every(l=>l.on===false);
   if (off) { for (const p of ud.glow) { steadyPart(p, false, !p.flame); setGlow(p, 0); } return; }
   const reduced=!!reducedLightMotion?.matches;
   const patterned=lights.some(l=>l.pattern&&l.pattern!=='steady'),flame=!patterned&&flickers(e.def); // W2: a flame's own glow flickers with its pool
@@ -733,7 +706,7 @@ function steadyWobble(t: number): number { return 0.03 * Math.sin((Math.floor(t 
  *  steadyGlowAt × its gain), or by its own pattern (a blink, a twinkle, a flame's flicker). */
 export function glowKind(obj: THREE.Object3D, e: Entity, def: StoredDef): 'off' | 'steady' | 'patterned' {
   const lights = defLights(def.components);
-  if (e.state?.on === false || e.state?.lit === false || lights.every((l) => l.on === false)) return 'off';   // a fire put out: `lit`
+  if (!lightOn(e.state) || lights.every((l) => l.on === false)) return 'off';   // a fire put out: `lit`
   void obj;
   return lights.some((l) => l.pattern && l.pattern !== 'steady') || flickers(e.def) ? 'patterned' : 'steady';
 }

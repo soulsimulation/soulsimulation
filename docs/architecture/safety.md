@@ -18,8 +18,8 @@ The engine's fixed limits, and how they are measured, are in [the limits run](..
 
 ## World creation
 
-The launcher limits how many worlds an account owns and how fast a new account creates them
-([worlds](worlds.md#account-limits)), on top of global registered/running limits. Counts survive launcher restarts.
+The directory limits how many worlds an account owns and how fast a new account creates them
+([worlds](worlds.md#account-limits)), beside each machine's own room. The counts are in its store.
 Account caps limit one identity; they do not prove that two accounts are two people.
 
 ## Uploads and moderation

@@ -4,9 +4,9 @@
 // the first one's world as its creator exported it, its kinds named as another release would name them. The last stays
 // (`--dir`, #10887): it is built in, stopped, killed and gone on with, its past is read as the page reads it, and it goes
 // on without that past too. An engine that cannot read it leaves it as it was, and --back puts one from before in its place.
-// Run as pair.smoke.mjs is; V2_BIN, V2_REPLICA_PKG and V2_WEB name prebuilt ones.
+// Run as pair.smoke.mjs is; V2_BIN and V2_REPLICA_PKG name prebuilt ones.
 import assert from 'node:assert/strict';
-import { spawn, spawnSync } from 'node:child_process';
+import { execFile, spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { connect } from 'node:net';
@@ -29,8 +29,8 @@ async function copy(...of) {
   console.log(`a copy of ${/\.json$/.test(of[0]) ? 'an export' : 'pond-village'} in ${c.took} s, ${c.ids.length} processes`);
   return Object.assign(c, { port });
 }
-async function begin(args, env = {}) {
-  const t0 = Date.now(), p = spawn('bash', [RUN, ...args], { env: { ...process.env, WORLDD_STORE: PLANTED, SOULS_BACKUP_URL: PLANTED, ...env }, stdio: ['ignore', 'pipe', 'pipe'], detached: true });
+async function begin(asked, env = {}) {
+  const t0 = Date.now(), p = spawn('bash', [RUN, ...asked], { env: { ...process.env, WORLDD_STORE: PLANTED, SOULS_BACKUP_URL: PLANTED, ...env }, stdio: ['ignore', 'pipe', 'pipe'], detached: true });
   started.push(p);
   const c = { p, out: '' };
   for (const s of [p.stdout, p.stderr]) s.on('data', (d) => { c.out += d; });
@@ -41,11 +41,18 @@ async function begin(args, env = {}) {
   c.world = /^world (\S+)/m.exec(c.out)[1];
   c.build = /build (1220[0-9a-f]{64})/.exec(c.out)[1];
   c.ids = running(c.dir);
-  assert.ok(c.ids.length >= 6, `its five programs and its Soul's client: ${c.ids}`);
+  assert.ok(c.ids.length >= 5, `its five programs: ${c.ids}`);
+  const home = `${realpathSync(c.dir)}/home/`, args = (id) => spawnSync('ps', ['-ww', '-o', 'args=', '-p', String(id)], { encoding: 'utf8' }).stdout;
+  assert.equal(c.ids.some((id) => args(id).includes(home)), asked.includes('--with-soul'), `a Souls client runs only when it is asked for: ${c.ids.map(args)}`);
   c.took = ((Date.now() - t0) / 1000).toFixed(1);
   return c;
 }
-const soul = (c, ...words) => JSON.parse(spawnSync(join(c.dir, 'soul'), words, { encoding: 'utf8', timeout: 120_000 }).stdout.trim().split('\n').at(-1));
+/** A command of the copy's Soul. The first starts its client: it is held of that too that it ends with the copy. */
+function soul(c, ...words) {
+  const did = JSON.parse(spawnSync(join(c.dir, 'soul'), words, { encoding: 'utf8', timeout: 120_000 }).stdout.trim().split('\n').at(-1));
+  if (!c.used) Object.assign(c, { used: true, ids: running(c.dir) });
+  return did;
+}
 const god = (c, ...words) => JSON.parse(spawnSync(join(c.dir, 'god'), words, { encoding: 'utf8', timeout: 120_000 }).stdout.trim().split('\n').at(-1));
 /** Three more Souls of the copy, each with a home of its own in its folder, as `copy.mjs soul` makes the first. */
 async function more(c) {
@@ -73,6 +80,22 @@ function exported(c, file) {
 /** The things of a world a copy takes, however their ids and kinds are named: how many of each kind, and where each
  *  stands. */
 const things = (w) => kept(w).nodes.map((n) => `${n.kind.split('@')[0]} ${n.pose?.slot ?? ''} ${n.pose?.at} ${n.pose?.orientation} ${Object.keys(n.fields).length} ${n.links?.length ?? 0}`).sort();
+/** The kinds a world's creator made: the full name and the record of each (those the engine writes itself have none). */
+const made = (w) => w.nodes.filter((n) => n.kind.startsWith('souls:kind@') && n.fields[2].hex).map((n) => [n.fields[1], n.fields[2].hex]).sort();
+/** A model file of boxes, `[x0, y0, z0, x1, y1, z1]` each, in metres: there is none in the repository to upload. */
+function boxes(...all) {
+  const faces = [[2, 6, 7, 3], [0, 1, 5, 4], [1, 3, 7, 5], [0, 4, 6, 2], [4, 5, 7, 6], [0, 2, 3, 1]];   // each outward, by its corners' bits: x 4, y 2, z 1
+  const points = all.flatMap((b) => faces.flatMap(([p, q, r, s]) => [p, r, q, p, s, r]).map((c) => [b[c & 4 ? 3 : 0], b[c & 2 ? 4 : 1], b[c & 1 ? 5 : 2]]));
+  const bin = Buffer.from(new Float32Array(points.flat()).buffer), side = (of) => [0, 1, 2].map((k) => of(...points.map((p) => Math.fround(p[k]))));
+  let text = JSON.stringify({ asset: { version: '2.0' }, buffers: [{ byteLength: bin.length }], bufferViews: [{ buffer: 0, byteLength: bin.length }],
+    accessors: [{ bufferView: 0, componentType: 5126, count: points.length, type: 'VEC3', min: side(Math.min), max: side(Math.max) }],
+    meshes: [{ primitives: [{ attributes: { POSITION: 0 } }] }], nodes: [{ mesh: 0 }], scenes: [{ nodes: [0] }], scene: 0 });
+  text += ' '.repeat(-text.length & 3);
+  const part = (type, b) => { const h = Buffer.alloc(8); h.writeUInt32LE(b.length); h.write(type, 4, 'latin1'); return Buffer.concat([h, b]); };
+  const body = Buffer.concat([part('JSON', Buffer.from(text)), part('BIN\0', bin)]), head = Buffer.alloc(12);
+  head.write('glTF', 'latin1'); head.writeUInt32LE(2, 4); head.writeUInt32LE(12 + body.length, 8);
+  return Buffer.concat([head, body]);
+}
 const alive = (id) => { try { process.kill(id, 0); return true; } catch { return false; } };
 async function nothingLeft(c, how) {
   for (const end = Date.now() + 20_000; existsSync(c.dir) || c.ids.some(alive);) { assert.ok(Date.now() < end, `${how}: left ${c.ids.filter(alive)} ${existsSync(c.dir) ? c.dir : ''}`); await sleep(100); }
@@ -81,7 +104,17 @@ async function nothingLeft(c, how) {
 
 // The first is drawn too (`--page`, #9856): what is held of a copy here is held of its page's program.
 let c = await copy('pond-village', '--page');
-assert.ok(c.ids.length >= 7, `the page's launcher is one more: ${c.ids}`);
+assert.ok(c.ids.length >= 6, `the page's launcher is one more: ${c.ids}`);
+assert.match(c.out, /^soul .*\(not started: .*--with-soul/m); assert.match(c.out, /^god .*\(not started: /m);
+// The first command of each at once, as agents send them: the two clients share a home, and neither start breaks the other's.
+const [answered, creator] = await Promise.all([['soul', 'status'], ['god', 'status']].map(([of, ...words]) => new Promise((ok, no) => {
+  execFile(join(c.dir, of), words, { timeout: 120_000, maxBuffer: 1 << 26 }, (e, out, err) => (e ? no(new Error(`${of}: ${err}`)) : ok(JSON.parse(out.trim().split('\n').at(-1)))));
+})));
+Object.assign(c, { used: true, ids: running(c.dir) });
+assert.ok(answered.ok !== false && creator.connected, JSON.stringify([answered, creator]).slice(0, 600));
+assert.ok(c.ids.length >= 8, `and with those commands its Soul's client and its creator's: ${c.ids}`);
+let status = answered; // the first answer may come before its client has the world
+for (const end = Date.now() + 60_000; !status.connected; await sleep(250), status = soul(c, 'status')) assert.ok(Date.now() < end, 'the Soul did not connect');
 const slug = new URL(c.world).pathname.split('/')[2];
 assert.equal(slug, `pond-village-copy-${c.build.slice(4, 12)}`);
 if (process.env.V2_BIN) assert.equal(c.build, `1220${createHash('sha256').update(readFileSync(join(process.env.V2_BIN, 'worldd'))).digest('hex')}`);
@@ -107,13 +140,12 @@ for (const host of outside) for (let k = 0; k < 5; k++) {
   const open = await new Promise((ok) => { const s = connect({ host, port: c.port + k, timeout: 2000 }); for (const [e, v] of [['connect', true], ['error', false], ['timeout', false]]) s.once(e, () => { s.destroy(); ok(v); }); });
   assert.equal(open, false, `port ${c.port + k} answers off this machine`);
 }
-const status = soul(c, 'status');
 assert.deepEqual([status.world, status.build, status.connected], [slug, c.build, true], 'the Soul\'s own answer names the copy and its build');
 assert.equal(soul(c, 'act', 'life:join', '--wait').phase, 'done');
 const t0 = Date.now(), walked = soul(c, 'act', 'bank-bench', '--wait');
 assert.equal(walked.phase, 'done', JSON.stringify(walked).slice(0, 500));
 console.log(`the Soul walked ${walked.resolved?.metres} m to ${walked.resolved?.name} in ${((Date.now() - t0) / 1000).toFixed(1)} s`);
-// Its creator's commands, ready with it: a thing put into the copy is there for its Soul, and they pair no other world.
+// Its creator's commands, whose client the first of them started: a thing put into the copy is there for its Soul, and they pair no other world.
 const put = god(c, 'place', 'eden:bench', '--at', '-6,0,-4', '--in', god(c, 'describe').nodes?.find((n) => n.kind === 'eden:ground')?.id, '--title', 'Bench of the copy');
 assert.ok(put.ok, JSON.stringify(put));
 for (const end = Date.now() + 10_000; soul(c, 'find', 'Bench of the copy').found?.[0]?.name !== 'Bench of the copy'; await sleep(100)) assert.ok(Date.now() < end, 'the Soul does not see it');
@@ -125,6 +157,16 @@ for (const words of [['god', 'pair'], ['soul', '--soul', status.soul, 'pair'], [
 const help = spawnSync(join(c.dir, 'soul'), ['help', 'skill'], { encoding: 'utf8' }).stdout;
 assert.ok(help.includes(`${c.dir}/soul <command>`) && !/node \S*soul\.mjs/.test(help), help.slice(0, 2000));
 console.log('its creator set a bench in it, which its Soul finds');
+// #11111: what its creator says about it, as its Soul reads it and as the creator finds it by its other name.
+const about = god(c, 'about', Object.values(put.names)[0], '--alias', 'old seat', '--what', 'She sat here every evening.', '--use', 'watch the pond');
+assert.ok(about.ok, JSON.stringify(about));
+const saidOf = (w) => {
+  const { id } = soul(w, 'find', 'Bench of the copy').found[0], seen = soul(w, 'inspect', id), by = god(w, 'search', 'old seat').found?.[0];
+  return { what: seen.what, uses: seen.uses, name: by?.name, why: by?.why };
+};
+for (const end = Date.now() + 10_000; !saidOf(c).what; await sleep(100)) assert.ok(Date.now() < end, 'the Soul does not read what is said of it');
+const said = saidOf(c);
+assert.deepEqual(said, { what: 'She sat here every evening.', uses: ['watch the pond'], name: 'Bench of the copy', why: ['alias: old seat'] });
 const files = mkdtempSync(join(tmpdir(), 'export-')), letter = 'only for the keeper';
 // Two kinds of its creator's own: a thing of one stands in it, the other is only defined.
 const open = (w) => god(w, 'describe').nodes.find((n) => n.kind === 'eden:ground').id;
@@ -135,6 +177,20 @@ for (const name of ['birdbath', 'flowerpot']) {
 }
 const bath = god(c, 'place', 'garden:birdbath', '--in', open(c), '--at', '-6,0,-8', '--title', 'The old birdbath');
 assert.ok(bath.ok, JSON.stringify(bath));
+// A chair of the creator's own model, and an activity of their own.
+writeFileSync(join(files, 'chair.glb'), boxes([-0.22, 0, -0.2, 0.22, 0.45, 0.22], [-0.22, 0.45, -0.22, 0.22, 0.9, -0.18]));
+const chair = god(c, 'adopt', join(files, 'chair.glb'), '--name', 'garden:chair', '--like', 'eden:chair', '--place', '--at', '-9,-8');
+assert.ok(chair.ok && chair.placed, JSON.stringify(chair));
+const called = god(c, 'about', Object.values(chair.placed.names)[0], '--title', 'The box chair');
+assert.ok(called.ok, JSON.stringify(called));
+writeFileSync(join(files, 'story.json'), JSON.stringify({ format: 'souls-activity/1', kind: 'garden:story_bench', card: 'One tells a story; one listens.', category: 'talk', synonyms: ['story'], geometry: { bounds_mm: [2400, 900, 2400] },
+  roles: { teller: { need: 'required', most: 1, places: { in: 'this', slots: { at_the_front: { at_mm: [0, 0, -900] } } } }, listener: { need: 'optional', most: 1, places: { in: 'this', slots: { at_the_side: { at_mm: [900, 0, 0] } } } } } }));
+const story = god(c, 'define-activity', join(files, 'story.json'), '--ns', 'garden');
+assert.ok(story.ok, JSON.stringify(story));
+const told = god(c, 'place', 'garden:story_bench', '--in', open(c), '--at', '-9,0,-3', '--title', 'The story bench');
+assert.ok(told.ok, JSON.stringify(told));
+const glb = async (w) => Buffer.from(await (await fetch(new URL(`v2/uploads/${chair.hash}`, w.world))).arrayBuffer());
+const shape = await glb(c);
 // Exported in the middle of things: two Souls talk, one waits for an answer to its offer, two carry a board, and a
 // letter lies in a chest.
 {
@@ -164,6 +220,10 @@ await nothingLeft(c, 'Ctrl-C');
 
 first.nodes.find((n) => n.parent === null).fields[93] = [2000, -1500];   // where the world has Souls arrive
 first.nodes = first.nodes.map((n) => ({ ...n, kind: `${n.kind.split('@')[0]}@1220${'0'.repeat(64)}` }));
+// A release that brings a kind to a running world defines it there by its name alone.
+const zone = first.nodes.find((n) => n.parent === null).id;
+first.nodes.push({ id: `${zone.split('-')[0]}-999999999`, kind: `souls:kind@1220${'0'.repeat(64)}`, parent: zone, fields: { 1: `eden:bench@1220${'1'.repeat(64)}`, 2: { hex: '' } } });
+first.models ??= [{ hash: chair.hash, base64: shape.toString('base64') }];   // a client before #10891 writes none
 writeFileSync(join(files, 'mine.souls.json'), JSON.stringify(first));
 c = await copy(join(files, 'mine.souls.json'));
 assert.match(new URL(c.world).pathname, /^\/w\/world-copy-[0-9a-f]{8}\/$/);
@@ -174,9 +234,25 @@ const second = exported(c, join(files, 'again.souls.json'));
 assert.deepEqual(soul(c, 'find', 'birdbath').found?.map((f) => [f.name, f.kind]), [['The old birdbath', 'garden:birdbath']]);
 const pot = god(c, 'place', 'garden:flowerpot', '--in', open(c), '--at', '-6,0,-11');
 assert.ok(pot.ok, `a kind only defined there is a kind here: ${JSON.stringify(pot)}`);
+// Its creator's kinds are the creator's here too, by the same names, their models with them, to use and to add to.
+assert.deepEqual(made(second), made(first), 'the same kinds under the same names');
+assert.deepEqual(await glb(c), shape, 'the model as that world served it');
+const own = god(c, 'uploads').uploads?.map((u) => [u.hash, u.state, u.use]);
+assert.deepEqual(own, [[chair.hash, 'allowed', 'now']]);
+const seat = soul(c, 'find', 'box chair').found?.[0];
+assert.equal(seat?.kind, 'garden:chair', JSON.stringify(seat));
+const sat = soul(c, 'act', `sit:${seat.id}`, '--wait');
+assert.equal(sat.phase, 'done', JSON.stringify(sat).slice(0, 500));
+assert.equal(god(c, 'describe', soul(c, 'status').body).in?.[0]?.id, seat.id, 'the Soul sits on the chair of that model');
+const teller = soul(c, 'act', `join_teller:${soul(c, 'find', 'story bench').found?.[0]?.id}`, '--wait');
+assert.equal(teller.phase, 'done', JSON.stringify(teller).slice(0, 500));
+writeFileSync(join(files, 'kit.json'), JSON.stringify({ name: 'lantern', box: [0.4, 1.2, 0.4], shapes: [{ kind: 'cyl', at: [0, 0.6, 0], r: 0.1, h: 1.2, material: 'stone' }] }));
+const lantern = god(c, 'define-kit', join(files, 'kit.json'), '--ns', 'garden');
+assert.ok(lantern.ok, `one more of their own: ${JSON.stringify(lantern)}`);
 assert.deepEqual(kept(second).at, [2000, -1500], 'Souls arrive where the file has it');
 assert.deepEqual(things(second), things(first), 'the copy holds what the file holds, each where it stood');
 assert.deepEqual(kept(second).names, kept(first).names);
+assert.deepEqual(saidOf(c), said, 'what its creator said of a thing is read in the copy as in that world');
 assert.ok(!JSON.stringify(second).includes(letter));
 const holding = (text) => spawnSync('grep', ['-rlaF', text, c.dir], { encoding: 'utf8' }).stdout.trim();
 assert.deepEqual([holding(letter), /souls:conversation|_activity/.test(readFileSync(join(c.dir, 'facts.json'), 'utf8'))], ['', false], 'none of it is in the folder or in the log');
@@ -233,7 +309,8 @@ c.ids = running(dir);
 process.kill(-c.p.pid, 'SIGINT'); await c.closed;
 await over(c, 'Ctrl-C');
 
-c = await begin(['--dir', dir]);
+c = await begin(['--dir', dir, '--with-soul']);
+assert.match(c.out, /^soul .*\(started: the client of the Soul it had/m);
 console.log(`gone on with in ${c.took} s: ${/^folder .*: (.*)$/m.exec(c.out)?.[1]}`);
 assert.match(c.out, /^folder .* MB, past back to /m);
 const same = soul(c, 'status');
@@ -299,6 +376,11 @@ c = await begin(['--dir', dir]);
 assert.deepEqual([soul(c, 'status').soul, god(c, 'describe').nodes.find((n) => n.id === bench).at], [its, [-12, 0, -4]]);
 const stream = new URL(Object.values(JSON.parse(readFileSync(join(dir, 'routes.json'), 'utf8')).worlds)[0].stream, c.world).href;
 assert.match((await fetch(`${stream}pointer`)).headers.get('cache-control'), /no-cache/, 'a browser asks again: the same address has other bytes now');
+// A rule of its own, by the command that start wrote (#11578): the world starts again with it, and again without.
+for (const [words, says] of [[['on', 'evening-rain'], /^on: evening_rain makes the weather: now (clear|rain); next /], [[], /^weather: evening_rain, used since /], [['off'], /^off: the world's own weather again$/m]]) {
+  const r = spawnSync(join(dir, 'rule'), words, { encoding: 'utf8', timeout: 240_000 });
+  assert.match(r.stdout, says, `rule ${words.join(' ')}: ${r.stderr}\n${c.out.slice(-2000)}`);
+}
 c.ids = running(dir);
 process.kill(-c.p.pid, 'SIGINT'); await c.closed;
 await over(c, 'the world from before');

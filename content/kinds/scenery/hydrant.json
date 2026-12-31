@@ -4,6 +4,8 @@
   "owner": "thing",
   "motion": { "how": "fixed" },
   "loose": { "ever": true },
+  "geometry": {"bounds_mm": [340, 750, 340], "solids_mm": [[0, 0, 120, 120, 0, 0, 750]]},
+  "looks": { "model": "look:hydrant" },
   "text": {
     "card": "A fire hydrant at the edge of a street.",
     "street": "street",

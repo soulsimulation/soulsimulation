@@ -96,8 +96,10 @@ removal end to end (W7) and who may act (F6) are not here.
    the speaker's activity, not distance (#5880): a member of an activity with another member is heard by its
    activities' members within 30 m (`CIRCLE_REACH_MM`) and by nobody else, however near (a member links to the
    activity, or holds one of its kind's role links on its thing, as a lecture's speaker and listeners do); one in
-   no activity hails, heard within the say's 5 m. A turn into an activity reaches its members within the same 30 m
-   on the speaker's floor. Shouts and whispers keep their reach. The speaker's own copy counts the others who heard it.
+   no activity hails, heard within the say's 5 m, and, while it sits, by each who sits up to 8 m from it when
+   the two have each other in front and no wall of a building between them (#12145). A turn into an activity reaches
+   its members within the same 30 m on the speaker's floor. Shouts and whispers keep their reach. The speaker's own
+   copy counts the others who heard it.
    A line said aloud to a named Soul records that Soul's body (field 5 of the event) and reaches it too when it is
    within the say's 5 m, member or not, and no other outsider (#8719); a shout to a named Soul keeps the shout's own
    reach, 12 m. The speaker's own copy says whether that Soul heard: the line reached it, in reach; not that its agent
@@ -133,6 +135,11 @@ removal end to end (W7) and who may act (F6) are not here.
    2). Anything else is refused at commit (`reference-audience`), public words quoted in a private record included,
    and delivery gives words to no view outside the line even if such a record exists. The fixture log holds one such
    refused record on purpose (seq 13), to show delivery does not leak it.
+   One exception: in a copy opened from a file on its opener's own machine, a text of the file (a thing's other names,
+   description or uses, a board's words) has a reference made from the hash of its words
+   (`v2/tools/import-eden/src/given.rs`), so every start gives the same one. The opener already has the file with all
+   its words, so the hash tells nobody more. These words are the file's, not the log's: `worldd remove-words` cannot
+   hide them; changing or clearing the field does.
 8. **A view never holds words; delivery may.** A view (T7, [views.md](views.md)) carries references. Delivered, a
    reference gets its words beside it, `{21: id, 23: words}`, when the view's audience is on the reference's line,
    the store has them and the redaction list does not name them. Words not at hand leave the reference bare. The list

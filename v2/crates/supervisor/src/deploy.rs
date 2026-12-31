@@ -4,8 +4,9 @@
 //! 1. **Rehearse** ([`rehearse`]): on a scratch copy of the world's folder, never the served one, the new build starts
 //!    as `worldd serve` from the log as it stood `window` records ago and is fed the intents those records took (the recorded inputs,
 //!    I4's [`ANSWERED`] rows), a tick's at a time, each once the last tick's own intents have ended or its wait has
-//!    passed. It passes when it starts, gives every fed intent a named end and answers the probe ([`Probe`]); one
-//!    left with no end is named (`rehearsal.unanswered: ...: <soul> <verb> <target> (sequence n)` with the copy's
+//!    passed. It passes when it starts, gives every fed intent a named end and answers the probe ([`Probe`]); an act the
+//!    copy accepted and says lasts past the rehearsal's longest wait has none to give and is named as still going; any
+//!    other left with no end is named (`rehearsal.unanswered: ...: <soul> <verb> <target> (sequence n)` with the copy's
 //!    last answer and the world's). Invariants, not hashes: two builds fed the same inputs need not write the same
 //!    bytes.
 //! 2. **Canary** ([`watch`]): the world's pin is set to the new build (one conditional write, W8) and the world is
@@ -1004,6 +1005,9 @@ pub struct Rehearsal {
     /// Fed intents that reached a named end, and how many were receipts.
     pub ended: usize,
     pub receipts: usize,
+    /// The others: accepted, and by the copy's own word they last past the rehearsal's longest wait (#11995), each with
+    /// how long it had left.
+    pub going: Vec<String>,
     /// The refusals among them, by name.
     pub refused: std::collections::BTreeMap<String, usize>,
     /// The served log: its length when the rehearsal began, and whether it still held every record of it after.
@@ -1012,6 +1016,23 @@ pub struct Rehearsal {
     /// An earlier rehearsal of this build left its scratch probe receipt and its copy is no longer served: the receipt
     /// was dropped with the copy (`rehearsal.probe-dropped`).
     pub dropped_probe: bool,
+    /// The kinds with words the build doesn't know, as its start on the copy named them ([`newer_words_said`]); none:
+    /// it knows every word.
+    pub newer_words: Option<String>,
+}
+
+impl Rehearsal {
+    /// What the timeline adds after the named ends: the acts still going, or nothing.
+    pub fn still_going(&self) -> String {
+        if self.going.is_empty() {
+            return String::new();
+        }
+        format!(
+            ", {} still going: {}",
+            self.going.len(),
+            self.going.join("; ")
+        )
+    }
 }
 
 /// One recorded intent a rehearsal feeds: its bytes, who asked it and its sequence (how its answers are matched to it),
@@ -1094,13 +1115,17 @@ fn show_target(v: &Value) -> String {
     show_id(v).map_or_else(|| "on a selector".to_owned(), |id| format!("on {id}"))
 }
 
-/// One answer as a rehearsal reads it: who asked, the sequence, its end, and its phase in a word (`receipt`,
-/// `refused <name>`, `accepted`, `resolved <outcome>`, `answered`).
+/// The field of an accepted answer that says how long its act has left at most, µs (`worldd::answers::LEFT`).
+const LEFT: u64 = 5;
+
+/// One answer as a rehearsal reads it: who asked, the sequence, its end, its phase in a word (`receipt`,
+/// `refused <name>`, `accepted`, `resolved <outcome>`, `answered`), and how long an accepted act has left ([`LEFT`]).
 struct Reply {
     actor: Option<Value>,
     sequence: u64,
     end: End,
     phase: String,
+    left: Option<Duration>,
 }
 
 fn read_reply(frame: &[u8]) -> Option<Reply> {
@@ -1118,21 +1143,35 @@ fn read_reply(frame: &[u8]) -> Option<Reply> {
         (_, End::Refused(r)) => format!("refused {r}"),
         _ => "answered".to_owned(),
     };
+    let left = match (a.get(&3), a.get(&LEFT)) {
+        (Some(Value::Uint(3)), Some(Value::Uint(us))) => Some(Duration::from_micros(*us)),
+        _ => None,
+    };
     Some(Reply {
         actor: a.get(&1).cloned(),
         sequence,
         end,
         phase,
+        left,
     })
 }
 
 /// One fed intent as a rehearsal has heard it: who asked and its sequence, its last answer's phase (`None` until one
-/// comes), and whether that was an end.
+/// comes), whether that was an end, and by when it ends at the latest as the copy said when it accepted it.
 struct Hearing {
     actor: Option<Value>,
     sequence: Option<u64>,
     last: Option<String>,
     ended: bool,
+    by: Option<Instant>,
+}
+
+impl Hearing {
+    /// Whether it is an act the copy accepted that lasts, by the copy's own word, past `most`, the rehearsal's longest
+    /// wait: a Soul's ten minutes of song (`for: 600`) end in no rehearsal of two (#11995).
+    fn going(&self, most: Instant) -> bool {
+        !self.ended && self.by.is_some_and(|by| by > most)
+    }
 }
 
 /// How many unanswered intents a rehearsal's refusal names before it counts the rest.
@@ -1151,6 +1190,7 @@ impl Heard {
             sequence: f.sequence,
             last: None,
             ended: false,
+            by: None,
         });
     }
 
@@ -1172,6 +1212,7 @@ impl Heard {
             })?;
         let h = &mut self.fed[i];
         h.last = Some(r.phase);
+        h.by = r.left.and_then(|left| Instant::now().checked_add(left));
         h.ended = matches!(r.end, End::Receipt | End::Refused(_));
         h.ended.then_some(r.end)
     }
@@ -1185,18 +1226,43 @@ impl Heard {
         self.fed.iter().all(|h| h.ended)
     }
 
+    /// The acts still going, each with how long it had left (#11995).
+    fn still_going(&self, fed: &[Vec<Fed>], most: Instant) -> Vec<String> {
+        let now = Instant::now();
+        let all = fed.iter().flatten().zip(&self.fed);
+        all.filter(|(_, h)| h.going(most))
+            .map(|(f, h)| {
+                let left =
+                    h.by.map_or(0, |by| by.saturating_duration_since(now).as_secs());
+                format!("{} with {left} s left", f.what)
+            })
+            .collect()
+    }
+
+    /// How long the last wait goes on: to `wait`, and while every open intent is one the copy accepted, for as long as
+    /// the copy said it has and `more` on top, `most` at the latest. The first of them to be late ends it.
+    fn last_wait(&self, wait: Instant, more: Duration, most: Instant) -> Instant {
+        let open = self.fed.iter().filter(|h| !h.ended);
+        open.map(|h| {
+            let by = h.by.and_then(|by| by.checked_add(more));
+            by.map_or(wait, |by| by.min(most).max(wait))
+        })
+        .min()
+        .unwrap_or(wait)
+    }
+
     fn ended(&self) -> usize {
         self.fed.iter().filter(|h| h.ended).count()
     }
 
     /// The first [`UNANSWERED_SHOWN`] fed intents with no end, in a line: what each is, the copy's last answer and the
     /// served world's; then how many more (#7898: a build that answers nothing names a few, not the whole window).
-    fn unanswered(&self, fed: &[Vec<Fed>]) -> String {
+    fn unanswered(&self, fed: &[Vec<Fed>], most: Instant) -> String {
         let open: Vec<_> = fed
             .iter()
             .flatten()
             .zip(&self.fed)
-            .filter(|(_, h)| !h.ended)
+            .filter(|(_, h)| !h.ended && !h.going(most))
             .collect();
         let mut line = open
             .iter()
@@ -1510,6 +1576,8 @@ pub(crate) fn rehearse_after(
     let (mut receipts, mut refused) = (0, std::collections::BTreeMap::new());
     // Each fed intent's state, in feeding order: sent, its last answer (`None` until one comes), ended.
     let mut heard = Heard::default();
+    // The longest the last tick may wait; set as it begins.
+    let mut most = Instant::now() + c.start_within;
     for (n, tick) in fed.iter().enumerate() {
         for f in tick {
             if !send(&mut s, &f.bytes) {
@@ -1522,7 +1590,8 @@ pub(crate) fn rehearse_after(
         // bound, not a tick's. Answers that come late count with a later tick's; the last tick waits for them all,
         // for as long as the world keeps an act open ([`ACT_WITHIN`]) on top of a tick's wait, within the start bound:
         // 0.147.0's Eden window ended on a god's edit that live had taken 7 s to check, and it was refused unanswered
-        // after a tick's 8 s.
+        // after a tick's 8 s. There an act the copy accepted has as long as the copy says ([`Heard::last_wait`]): a sit
+        // in a copy of Eden had not ended after those 18 s.
         let wait = if n == 0 {
             c.start_within
         } else if n + 1 == fed.len() {
@@ -1536,12 +1605,19 @@ pub(crate) fn rehearse_after(
         // never for this one (0.177's Eden: a dance's late `left` let the next two ticks be fed at once, so a light was
         // cut short by a push-up, the put-out after it was refused on the unlit fire, and the push-up never ended).
         let last = n + 1 == fed.len();
-        let until = Instant::now() + wait;
+        let begun = Instant::now();
+        let until = begun + wait;
+        most = begun + c.start_within;
         while !(if last {
             heard.all_ended()
         } else {
             heard.tick_ended(tick.len())
         }) {
+            let until = if last {
+                heard.last_wait(until, c.answer_within * 4, most)
+            } else {
+                until
+            };
             let Some(frame) = read_frame(&mut s, until.saturating_duration_since(Instant::now()))
             else {
                 break;
@@ -1554,11 +1630,13 @@ pub(crate) fn rehearse_after(
         }
     }
     let ended = heard.ended();
-    if ended < total {
+    let going = heard.still_going(&fed, most);
+    let answered = ended + going.len();
+    if answered < total {
         return Err(format!(
             "rehearsal.unanswered: {} of {total} recorded intents reached no named end: {}",
-            total - ended,
-            heard.unanswered(&fed)
+            total - answered,
+            heard.unanswered(&fed, most)
         ));
     }
     // Rehearsal owns a different identity from the live window, and uses the same recoverable lifecycle contract.
@@ -1592,10 +1670,14 @@ pub(crate) fn rehearse_after(
         fed: total,
         ended,
         receipts,
+        going,
         refused,
         served_len,
         served_kept: still_holds(served, &copied.found, served_len),
         dropped_probe,
+        newer_words: newer_words_said(
+            &std::fs::read_to_string(scratch.join("worldd.err")).unwrap_or_default(),
+        ),
     })
 }
 
@@ -1732,6 +1814,9 @@ pub const UNREAD_END: &str = "entries-unread ";
 /// What `worldd entries unread` says of a world made from a template that this build would start with the entries it has
 /// (#10234). A build that knows no entry of such a world but those it was made with has no such word.
 pub const ENTRIES_FIT: &str = "entries-fit";
+/// What it says besides where the build also starts such a world with entries whose roles a release changed (#12025):
+/// its header names the old activity by a hash those no longer give. A build from before does not start with them.
+pub const ROLES_FIT: &str = "entries-fit-roles";
 
 /// What a rollback does about the world's entries (#9512).
 #[derive(Clone, Copy, Debug)]
@@ -1780,6 +1865,14 @@ pub fn left_out_said(said: &str) -> BTreeMap<String, String> {
             Some((name.to_owned(), why.trim().to_owned()))
         })
         .collect()
+}
+
+/// The kinds a build's start named for words it doesn't know (#11180), from what it wrote (`worldd.err`); none: it named
+/// none.
+pub fn newer_words_said(said: &str) -> Option<String> {
+    said.lines()
+        .find_map(|l| l.strip_prefix("kinds with words this version doesn't know: "))
+        .map(|kinds| kinds.trim().to_owned())
 }
 
 /// `c` with only a rehearsal's environment ([`REHEARSAL_ENV`]).
@@ -1837,6 +1930,8 @@ pub struct Asked {
     pub left_out: BTreeMap<String, String>,
     /// It said of a world made from a template that it would start with these entries ([`ENTRIES_FIT`]).
     pub fits: bool,
+    /// It said it would also where the roles of one are others than its header names ([`ROLES_FIT`]).
+    pub roles: bool,
 }
 
 /// [`asked`], the kinds alone.
@@ -1885,6 +1980,7 @@ pub fn asked(
                         .map(|(k, why)| (k.to_owned(), why.to_owned()))
                         .collect(),
                     fits: said.lines().any(|l| l == ENTRIES_FIT),
+                    roles: said.lines().any(|l| l == ROLES_FIT),
                 });
             }
         }
@@ -1932,6 +2028,7 @@ pub fn asked(
     Ok(Asked {
         left_out: left_out_said(&said),
         fits: false,
+        roles: false,
     })
 }
 
@@ -2279,8 +2376,11 @@ impl Deploy<'_> {
             );
         }
         note(format!(
-            "rehearsed on a scratch copy: {} records copied, {} recorded intents fed, {} named ends",
-            r.copied, r.fed, r.ended
+            "rehearsed on a scratch copy: {} records copied, {} recorded intents fed, {} named ends{}",
+            r.copied,
+            r.fed,
+            r.ended,
+            r.still_going()
         ));
         let before = match records(&state) {
             Ok(n) => n,
@@ -3443,7 +3543,7 @@ mod tests {
         let fed: Vec<Vec<Fed>> = (1..=13).map(|n| vec![fed_of(None, n)]).collect();
         let mut heard = Heard::default();
         fed.iter().flatten().for_each(|f| heard.sent(f));
-        let line = heard.unanswered(&fed);
+        let line = heard.unanswered(&fed, Instant::now());
         assert_eq!(
             line.matches("the copy's last answer none").count(),
             10,
@@ -3459,7 +3559,216 @@ mod tests {
         let few = &fed[..10];
         let mut heard = Heard::default();
         few.iter().flatten().for_each(|f| heard.sent(f));
-        assert!(!heard.unanswered(few).contains("more"));
+        assert!(!heard.unanswered(few, Instant::now()).contains("more"));
+    }
+
+    /// The fake build of the two rows below: this test binary, run as their child.
+    const SITS: &str = "SOULS_REHEARSAL_SITS_CHILD";
+
+    /// The fake build, when this is it: a wave ends at once; a sit is accepted at once with `left` to go and gets its
+    /// receipt after `walk`, or no end when there is none.
+    fn sits(walk: Option<Duration>, left: Duration) {
+        let Some(sock) = std::env::var_os(SITS) else {
+            return;
+        };
+        let listener = std::os::unix::net::UnixListener::bind(sock).unwrap();
+        let (mut s, _) = listener.accept().unwrap();
+        let mut sitting = None::<(u64, Instant)>;
+        let answer = |s: &mut UnixStream, seq: u64, more: &[(u64, Value)]| {
+            let mut a = BTreeMap::from([(1, soul_actor(4)), (2, Value::Uint(seq))]);
+            a.extend(more.iter().cloned());
+            let f = Value::Map(BTreeMap::from([(2, Value::Map(a))]));
+            assert!(send(s, &encode(&f).unwrap()));
+        };
+        let receipt = [(3, Value::Uint(1))];
+        loop {
+            let frame = match read_or_closed(&mut s, Duration::from_millis(20)) {
+                Ok(f) => Some(f),
+                Err(true) => None,
+                Err(false) => std::process::exit(0),
+            };
+            if let Some((seq, at)) = sitting
+                && Instant::now() >= at
+            {
+                sitting = None;
+                answer(&mut s, seq, &receipt);
+            }
+            let Some(frame) = frame else { continue };
+            let Value::Map(m) = decode(&frame).unwrap().value else {
+                panic!("a map")
+            };
+            if let Some(n) = m.get(&wire::ASK) {
+                let a = Value::Map(BTreeMap::from([
+                    (1, Value::Uint(1)),
+                    (wire::ASK, n.clone()),
+                    (wire::IDS, Value::Array(vec![Value::Bytes(vec![1])])),
+                ]));
+                assert!(send(&mut s, &encode(&a).unwrap()));
+                continue;
+            }
+            let (Some(Value::Text(verb)), Some(Value::Uint(seq))) = (m.get(&2), m.get(&5)) else {
+                panic!("an intent")
+            };
+            if verb.as_str() != "sit" {
+                answer(&mut s, *seq, &receipt);
+                continue;
+            }
+            let id = Value::Array(vec![Value::Bytes(vec![0x9e; 16]), Value::Uint(9)]);
+            let left = Value::Uint(u64::try_from(left.as_micros()).unwrap());
+            answer(&mut s, *seq, &[(3, Value::Uint(3)), (4, id), (LEFT, left)]);
+            sitting = walk.map(|walk| (*seq, Instant::now() + walk));
+        }
+    }
+
+    /// A world that recorded `verbs`, each answered in a tick of its own, rehearsed with test `name` as its build, and
+    /// how long that took. A tick's wait is 0.8 s, the last one's 10.8 s, the start bound 20 s.
+    fn rehearse_a_sit(name: &str, verbs: &[&str]) -> (Result<Rehearsal, String>, Duration) {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = format!("sits-{}-{}", verbs.concat(), std::process::id());
+        let dir = std::env::temp_dir().join(dir);
+        let _ = std::fs::remove_dir_all(&dir);
+        let state = dir.join("w");
+        std::fs::create_dir_all(&state).unwrap();
+        let (mut log, _) = Log::open(FileStore::open(&log_path(&state)).unwrap(), 1).unwrap();
+        log.append(encode(&Value::Map(BTreeMap::new())).unwrap())
+            .unwrap();
+        for (seq, verb) in (1..).zip(verbs) {
+            let intent = Value::Map(BTreeMap::from([
+                (1, soul_actor(4)),
+                (2, Value::Text(Name::new(verb).unwrap())),
+                (5, Value::Uint(seq)),
+            ]));
+            let frame = answer_frame(Some(soul_actor(4)), seq, None);
+            let row = Value::Map(BTreeMap::from([(4, Value::Bytes(frame)), (5, intent)]));
+            let part = Value::Map(BTreeMap::from([(ANSWERED, Value::Array(vec![row]))]));
+            log.append(encode(&part).unwrap()).unwrap();
+        }
+        log.wait_durable(verbs.len() as u64 + 1).unwrap();
+        drop(log.close());
+        let exe = std::env::current_exe().unwrap();
+        let quoted = format!("'{}'", exe.to_string_lossy().replace('\'', "'\\''"));
+        let build = dir.join("build");
+        let run = format!("exec {quoted} --exact deploy::tests::{name} --nocapture");
+        let script = format!("#!/bin/sh\nexport {SITS}=\"$5\"\n{run}\n");
+        std::fs::write(&build, script).unwrap();
+        std::fs::set_permissions(&build, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let c = Canary {
+            window: Duration::from_secs(1),
+            start_within: Duration::from_secs(20),
+            answer_within: Duration::from_millis(200),
+            every: Duration::from_millis(100),
+        };
+        let from = Instant::now();
+        let scratch = dir.join("r");
+        let probe = &mut Probe::Ask(0);
+        let r = rehearse(&build, &state, &scratch, verbs.len(), &c, probe);
+        let took = from.elapsed();
+        let _ = std::fs::remove_dir_all(&dir);
+        (r, took)
+    }
+
+    /// A copy of Eden: a sit was accepted and had not ended when the last wait was over, and the build was refused
+    /// `rehearsal.unanswered: 1 of 6`. An accepted act has as long as the copy said, the last one fed or not.
+    #[test]
+    fn a_sit_after_a_long_walk_ends_in_the_time_the_copy_gave_it() {
+        const NAME: &str = "a_sit_after_a_long_walk_ends_in_the_time_the_copy_gave_it";
+        sits(Some(Duration::from_secs(13)), Duration::from_secs(14));
+        std::thread::scope(|s| {
+            for verbs in [&["wave", "sit"][..], &["wave", "sit", "wave"]] {
+                s.spawn(move || {
+                    let (r, took) = rehearse_a_sit(NAME, verbs);
+                    let r = r.expect("the walk was waited for");
+                    let all = verbs.len();
+                    assert_eq!((r.fed, r.ended, r.receipts), (all, all, all), "{r:?}");
+                    assert!(took >= Duration::from_secs(13), "{verbs:?}: {took:?}");
+                });
+            }
+        });
+    }
+
+    /// One accepted with 13 s to go that never ends is refused as before, once its time and a tick's wait are over,
+    /// before the start bound.
+    #[test]
+    fn an_accepted_act_without_an_end_is_refused_once_its_time_is_over() {
+        const NAME: &str = "an_accepted_act_without_an_end_is_refused_once_its_time_is_over";
+        sits(None, Duration::from_secs(13));
+        let (r, took) = rehearse_a_sit(NAME, &["wave", "sit", "wave", "wave"]);
+        let e = r.unwrap_err();
+        assert_eq!(
+            e,
+            "rehearsal.unanswered: 1 of 4 recorded intents reached no named end: soul 05:4 sit - (sequence 2): the \
+             copy's last answer accepted, the world's receipt"
+        );
+        assert!(took >= Duration::from_secs(13), "{took:?}");
+        assert!(took < Duration::from_secs(20), "{took:?}");
+    }
+
+    /// #11995: a Soul's last act in the window was asked for ten minutes, longer than any rehearsal waits, and every build
+    /// was refused for it. Accepted, with its time past the longest wait, it is named as still going and the build
+    /// passes. The wait is as long as it was, so one that ends sooner than it said still counts as ended.
+    #[test]
+    fn an_act_that_lasts_longer_than_a_rehearsal_is_still_going() {
+        const NAME: &str = "an_act_that_lasts_longer_than_a_rehearsal_is_still_going";
+        sits(None, Duration::from_secs(600));
+        let (r, took) = rehearse_a_sit(NAME, &["wave", "sit", "wave", "sit"]);
+        let r = r.expect("both sits are still going");
+        assert_eq!((r.fed, r.ended, r.receipts), (4, 2, 2), "{r:?}");
+        assert_eq!(r.going.len(), 2, "{r:?}");
+        let said = r.still_going();
+        assert!(
+            said.starts_with(", 2 still going: soul 05:4 sit - (sequence 2) with 5"),
+            "{said}"
+        );
+        assert!(took < Duration::from_secs(30), "{took:?}");
+    }
+
+    /// The last wait goes on for an accepted act that says how long it has, and never past the start bound, however
+    /// often it is accepted again. One never answered, or accepted with no time said, ends it where it always did.
+    #[test]
+    fn an_act_never_accepted_gets_no_more_time() {
+        let s = Duration::from_secs;
+        let accepted = |seq: u64, left: Option<u64>| {
+            let mut a = BTreeMap::from([
+                (1, soul_actor(1)),
+                (2, Value::Uint(seq)),
+                (3, Value::Uint(3)),
+            ]);
+            a.extend(left.map(|left| (LEFT, Value::Uint(left * 1_000_000))));
+            encode(&Value::Map(BTreeMap::from([(2, Value::Map(a))]))).unwrap()
+        };
+        let mut heard = Heard::default();
+        let now = Instant::now();
+        let waits = |heard: &Heard| heard.last_wait(now + s(18), s(8), now + s(120)) - now;
+        heard.sent(&fed_of(Some(soul_actor(1)), 1));
+        assert_eq!(waits(&heard), s(18), "never answered");
+        assert_eq!(heard.answer(&accepted(1, None)), None);
+        assert_eq!(waits(&heard), s(18), "no time said");
+        assert_eq!(heard.answer(&accepted(1, Some(60))), None);
+        let long = waits(&heard);
+        assert!((s(68)..s(100)).contains(&long), "its own 60 s: {long:?}");
+        for _ in 0..3 {
+            assert_eq!(heard.answer(&accepted(1, Some(500))), None);
+            assert_eq!(waits(&heard), s(120), "the start bound");
+        }
+        assert!(!heard.all_ended(), "accepted is no end");
+        let one = [vec![fed_of(Some(soul_actor(1)), 1)]];
+        let going = |most: u64| heard.still_going(&one, now + s(most)).len();
+        assert_eq!(going(120), 1, "it lasts past the longest wait");
+        assert_eq!(going(600), 0, "it had the time to end");
+        heard.sent(&fed_of(Some(soul_actor(1)), 2));
+        assert_eq!(waits(&heard), s(18), "one beside it was never answered");
+        let two = vec![vec![
+            fed_of(Some(soul_actor(1)), 1),
+            fed_of(Some(soul_actor(1)), 2),
+        ]];
+        let line = heard.unanswered(&two, now + s(120));
+        assert_eq!(line.matches("the copy's last answer none").count(), 1);
+        assert!(
+            !line.contains("accepted"),
+            "the long one is no fault: {line}"
+        );
+        assert_eq!(heard.answer(&accepted(2, Some(1))), None);
+        assert_eq!(waits(&heard), s(18), "a short one has the wait it had");
     }
 
     /// The fake build of the pacing test: this test binary, run as that test's child.

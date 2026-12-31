@@ -25,9 +25,10 @@ import { agentPaired } from './god-ui/god-agent-state.ts';
 import { ConstitutionBody } from './god-ui/Constitution.tsx';
 import { ForsakeWorld } from './god-ui/WorldOwnerOps.tsx';
 import { PrayersWaiting, soulIdOf, type PrayerSource } from './god-ui/Prayers.tsx';
-import { godFeature } from './god-ui/features.ts';
+import { godFeature, groundTool } from './god-ui/features.ts';
+import { refusedPlainly } from './god-ui/refused-plainly.ts';
 import { approvalFromHash, landingHash } from './god-ui/join-api.ts';
-import { closeApproval, closedApprovals, pickWindowApproval, useWindowApprovals } from './god-ui/window-approvals.ts';
+import { closeApproval, closedApprovals, pickWindowApproval, useRequestsHere, useWindowApprovals } from './god-ui/window-approvals.ts';
 import { OfferCard, offerFromHash } from './god-ui/OfferCard.tsx';
 import { countEvent } from './visitor-counts.ts';
 import './god-ui/god-panel.css';
@@ -50,7 +51,13 @@ const PHONE = () => typeof matchMedia === 'function' && matchMedia(SMALL_SCREEN)
 const openKey = () => 'sim.godPanel.open' + (PHONE() ? '.phone' : '');
 const INTRO_KEY = `sim.godIntro:${worldKey}`;
 /** A modal dialog other than God's own open on the page (a pairing card, Explore). */
-const OTHER_MODAL = 'dialog[open]:not([data-god-modal]), [role="dialog"][aria-modal="true"]:not([data-god-modal])';
+const OTHER_MODAL = 'dialog[open]:not([data-god-modal]), [role="dialog"][aria-modal="true"]:not([data-god-modal]), [data-pair-dialog]';
+/** How long God's own opening waits for the first word of whether a request waits here (#7772). */
+const WORD_MS = 6000;
+/** God Mode is open because it opened by itself, and the person has not touched it yet. */
+let byItself = false;
+/** What makes it the person's own (#11983); a screen reader or a voice presses with a click alone. */
+const TOUCHES = ['pointerdown', 'click', 'keydown', 'wheel', 'copy'] as const;
 /** Lane HF: the approval link's dialog was closed on this page (the panel can remount; it must not come back). */
 let approvalClosed = false;   // G4: God opens by itself once, for a new owner whose agent is not connected
 type Souls = { controls?: { target: { x: number; z: number } } };
@@ -81,7 +88,7 @@ export function GodPanel({ flagMode, onFlagMode, entitiesAt, soulName }: { flagM
   const [busy, setBusy] = useState<string | null>(null);
   const [note, setNote] = useState<{ text: string; bad?: boolean } | null>(null);
   const [ghost, setGhost] = useState<GhostSummary | null>(null);
-  const [build, setBuild] = useState<'place' | 'select' | null>(null);
+  const [build, setBuild] = useState<'place' | 'select' | 'ground' | null>(null);
   const endBuild = useCallback(() => setBuild(null), []);
   const owner = status?.you === 'owner' || status?.you === 'god';
   const seq = status?.seq;
@@ -191,7 +198,7 @@ export function GodPanel({ flagMode, onFlagMode, entitiesAt, soulName }: { flagM
     setAside: async (id, aside) => (await v2).setPrayerAside(id, aside),
     nameOf: (grant) => nameRef.current?.(soulIdOf(grant)) ?? null,
   } : undefined, [v2]);
-  const undoRedo = (which: 'undo' | 'redo') => v2 ? run(which, async () => (await v2).undo(which), (r) => r as string) : run(which, () => (which === 'undo' ? G.undo() : G.redo()), (r) => { const x = r as G.UndoResult; return x.accepted ? `${which === 'undo' ? 'Undid' : 'Redid'} edit ${x.reverted}.` : (x.failures?.[0]?.detail ?? `nothing to ${which}`); });
+  const undoRedo = (which: 'undo' | 'redo') => v2 ? run(which, () => v2.then((c) => c.undo(which)).catch((e: Error) => { throw new Error(refusedPlainly(e.message)); }), (r) => r as string) : run(which, () => (which === 'undo' ? G.undo() : G.redo()), (r) => { const x = r as G.UndoResult; return x.accepted ? `${which === 'undo' ? 'Undid' : 'Redid'} edit ${x.reverted}.` : (x.failures?.[0]?.detail ?? `nothing to ${which}`); });
 
   const signedIn = session.authed && !!status && status.you !== 'anonymous';
   // Lane HF (Gene 2026-10-20): the approval stays on screen and on top for everyone, the god included, whatever loads or
@@ -216,15 +223,35 @@ export function GodPanel({ flagMode, onFlagMode, entitiesAt, soulName }: { flagM
   useEffect(() => () => offerApproval(null), []);
   const approvalModal = shownId && !inCard && <ApprovalDialog id={shownId} signedIn={signedIn} onDone={approvalDone} signIn={!signedIn && <>{signInButton}{signInForm}</>} />;
   const canUndo = !!v2 || (edits ?? []).some((e) => !e.undone && e.kind !== 'undo' && e.ops.length > 0);
+  // A request that is a line on the page (#11909) lies under God Mode, a modal: one that opened by itself makes way, and
+  // has its one time again at the next visit; one the person opened, or has touched since, stays, and the line is there
+  // when they close it.
+  const asks = useRequestsHere();
+  useEffect(() => {
+    if (!god.open) return;
+    const theirs = (e: Event) => { if (!(e as KeyboardEvent).repeat) byItself = false; };   // a key held from before is not one
+    for (const t of TOUCHES) addEventListener(t, theirs, { capture: true, passive: true });
+    return () => { for (const t of TOUCHES) removeEventListener(t, theirs, { capture: true }); };
+  }, [god.open]);
+  useEffect(() => {
+    if (!god.open) byItself = false;
+    else if (byItself && asks.line) { closeGod(); try { local()?.removeItem(INTRO_KEY); } catch { /* storage off */ } }
+  }, [god.open, asks.line]);
   // a new owner whose agent is not connected yet: God opens by itself once (it shows the line to give the agent), but
-  // never over another dialog: a Soul's pairing card keeps the page, and approving it never needs God (#7772)
+  // never over another dialog, nor in a visit in which a request waited, card or line: approving it never needs God
+  // (#7772). So it waits for the first word of the list; one that does not come keeps it only WORD_MS.
   useEffect(() => {
     if (!owner || !status || shotMode || joinHash) return;
-    if ((status.agents ?? 0) > 0) return;
-    if (document.querySelector(OTHER_MODAL)) return;
-    try { if (localStorage.getItem(INTRO_KEY) === '1') return; localStorage.setItem(INTRO_KEY, '1'); } catch { return; }
-    openGod('agent');
-  }, [owner, status?.agents, joinHash]);   // eslint-disable-line react-hooks/exhaustive-deps
+    if ((status.agents ?? 0) > 0 || asks.waited) return;
+    const intro = () => {
+      if (document.querySelector(OTHER_MODAL)) return;
+      try { if (localStorage.getItem(INTRO_KEY) === '1') return; localStorage.setItem(INTRO_KEY, '1'); } catch { return; }
+      byItself = !godState().open; openGod('agent');
+    };
+    if (asks.known) { intro(); return; }
+    const t = setTimeout(intro, WORD_MS);
+    return () => clearTimeout(t);
+  }, [owner, status?.agents, joinHash, asks.known, asks.waited]);   // eslint-disable-line react-hooks/exhaustive-deps
   // the owner's agent inbox: the God button watches it; the modal keeps it fresh while open
   useEffect(() => { if (owner && god.open) return watchInbox(); }, [owner, god.open]);
   // #7516: the grant the world gives its owner, kept for the line God Mode shows before the world answers next time
@@ -330,6 +357,7 @@ export function GodPanel({ flagMode, onFlagMode, entitiesAt, soulName }: { flagM
     {v2 && <div className="gm-tool-group" role="group" aria-label="Build" data-build="1" title="Place, move and remove things yourself: each change is one edit">
       <button type="button" className="gm-tool" data-build-open="place" onClick={() => { setBuild('place'); closeGod(); }}>Place</button>
       <button type="button" className="gm-tool" data-build-open="select" onClick={() => { setBuild('select'); closeGod(); }}>Move or remove</button>
+      {groundTool() && <button type="button" className="gm-tool" data-build-open="ground" onClick={() => { setBuild('ground'); closeGod(); }}>Ground</button>}
     </div>}
   </>;
   // switched off by default (god-ui/features.ts); shown under the log when turned back on

@@ -10,11 +10,6 @@ import type { CameraPlan } from './plan.ts';
 export const CAMERA_TRACK_SCHEMA = 'mars-camera-track/1';
 export type CameraTrackData = CameraPlan & { schema: typeof CAMERA_TRACK_SCHEMA };
 
-export function toCameraTrack(id: string, takeId: string, plan: CameraPlan, kind = 'planned'): CameraTrack {
-  const data: CameraTrackData = { schema: CAMERA_TRACK_SCHEMA, ...plan };
-  return { id, takeId, kind, data };
-}
-
 export function trackData(track: CameraTrack): CameraTrackData {
   const d = track.data as CameraTrackData;
   if (!d || d.schema !== CAMERA_TRACK_SCHEMA) throw new Error(`camera track ${track.id}: data is not ${CAMERA_TRACK_SCHEMA}`);
@@ -120,28 +115,3 @@ export class SubjectTrackBuilder {
   }
 }
 
-/** Random-access reader over a SubjectTrack: `(i) → {ids, points}` for sample i. */
-export function subjectReader(st: SubjectTrack): (i: number) => { ids: string[]; points: Record<string, Vec3[]> } {
-  const byId = new Map<string, { at: number[]; flat: number[][] }>();
-  for (const [i, id, entry] of st.points) {
-    let e = byId.get(id);
-    if (!e) byId.set(id, (e = { at: [], flat: [] }));
-    const prev = e.flat.at(-1);
-    e.at.push(i); e.flat.push(prev && prev.length && entry.length ? entry.map((v, j) => v + prev[j]) : entry);
-  }
-  return (i) => {
-    const ids = st.sets[st.set[i]] ?? [];
-    const points: Record<string, Vec3[]> = {};
-    for (const id of ids) {
-      const e = byId.get(id);
-      if (!e || e.at[0] > i) continue;
-      let lo = 0, hi = e.at.length - 1;
-      while (lo < hi) { const m = (lo + hi + 1) >> 1; if (e.at[m] <= i) lo = m; else hi = m - 1; }
-      const f = e.flat[lo], out: Vec3[] = [];
-      if (!f.length) continue; // absent at this sample
-      for (let j = 0; j + 2 < f.length; j += 3) out.push([f[j] * st.q, f[j + 1] * st.q, f[j + 2] * st.q]);
-      points[id] = out;
-    }
-    return { ids, points };
-  };
-}

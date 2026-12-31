@@ -11,20 +11,36 @@
 //! - **Kinds.** The file names a kind by the revision of the build that wrote it. This build's kind of the same name is
 //!   meant ([`Given::kind`]); a kind neither the facts nor an entry has gets a row of its own ([`Given::rows`]), so its
 //!   things are what their fields say. A `souls:` kind this build does not know is refused.
+//! - **The kinds its creator made** (#10891) are the file's `souls:kind` nodes: they are defined here too, each revision
+//!   the things are of, before every thing ([`Given::own`]). So they are the creator's in this world as in that one, to
+//!   change and to export again. Each is read as a served world reads the definitions it holds, and refused for a word
+//!   this build doesn't know ([`defined::read_given`]). Where one names another kind by its revision, it names the one
+//!   this world has.
 //! - **The world and its ground** are the facts' own: the ground takes the file's fields, the world only its palette and
 //!   where new Souls arrive ([`CARRIED`]); its clock, calendar and weather are its own.
 
 use crate::json::Json;
 use crate::{F_ORIGIN, FLOOR, GROUND, R, ROOM, WINDOW, hex, i, kind_name, name, need, s};
+use replica::audience::REFERENCE;
 use replica::effects::Change;
 use replica::encode::{Value, to_hex};
-use replica::ids::{Id, sha256};
+use replica::ids::{Id, Scope, sha256};
+use replica::kinds::defined;
 use replica::pose::{Frame, Pose, Quat, Support, Vec3};
 use replica::world_model::{Audience, End, plain};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 /// The world node's fields a file carries over: its sky's palette and where new Souls arrive.
 const CARRIED: [u64; 2] = [89, 92];
+
+/// A kind the file defines, as this world holds it.
+struct Own<'a> {
+    /// The full name the file has it under, and its node there.
+    was: &'a str,
+    node: &'a str,
+    full: String,
+    bytes: Vec<u8>,
+}
 
 pub(crate) struct Given<'a> {
     nodes: &'a [Json],
@@ -53,6 +69,32 @@ pub(crate) struct Holds {
 
 fn kind_of(n: &Json) -> R<&str> {
     Ok(plain(s(n, "kind")?))
+}
+
+/// Whether a node is the definition of a kind.
+fn defines(n: &Json) -> bool {
+    kind_of(n) == Ok(plain(&defined::kind().0))
+}
+
+/// Every kind `text` names by its revision (`name@1220` and 64 hex digits): where the name begins and ends. Two never
+/// overlap: a name that stands right behind another begins where that one ends.
+fn revisions(text: &str) -> Vec<(usize, usize)> {
+    let b = text.as_bytes();
+    let named = |c: &u8| c.is_ascii_alphanumeric() || b"_-.:/".contains(c);
+    let mut last = 0;
+    text.match_indices("@1220")
+        .filter_map(|(at, _)| {
+            let end = at + 5 + 64;
+            let hex = b.get(at + 5..end)?;
+            let before = b.get(last..at)?;
+            let from = at - before.iter().rev().take_while(|c| named(c)).count();
+            if !hex.iter().all(u8::is_ascii_hexdigit) || from == at {
+                return None;
+            }
+            last = end;
+            Some((from, end))
+        })
+        .collect()
 }
 
 impl<'a> Given<'a> {
@@ -89,6 +131,62 @@ impl<'a> Given<'a> {
             .filter(|n| !matches!(s(n, "id"), Ok(id) if id == self.root || id == self.ground))
     }
 
+    /// The kinds the file defines, as this world holds them, each after those it names. `pinned`: the kinds this build
+    /// gives the world, by plain name.
+    fn own(&self, pinned: &BTreeMap<&str, Vec<&str>>) -> R<Vec<Own<'a>>> {
+        let mut left = Vec::new();
+        for n in self.made().filter(|n| defines(n)) {
+            let field = |k: u64| n.get("fields").and_then(|f| f.get(&k.to_string()));
+            let was = (field(defined::NAME).and_then(Json::str))
+                .ok_or("a kind its creator made has no name")?;
+            let text = (field(defined::ENTRY).and_then(|v| v.get("hex")?.str()))
+                .and_then(|h| String::from_utf8(hex(h).ok()?).ok())
+                .ok_or_else(|| format!("the kind {} cannot be read", plain(was)))?;
+            left.push((was, s(n, "id")?, text));
+        }
+        let mut out: Vec<Own> = Vec::new();
+        while !left.is_empty() {
+            let waits: BTreeSet<&str> = left.iter().map(|(was, ..)| *was).collect();
+            let (now, later): (Vec<_>, Vec<_>) = (left.into_iter()).partition(|(.., text)| {
+                (revisions(text).iter()).all(|&(a, b)| !waits.contains(&text[a..b]))
+            });
+            if now.is_empty() {
+                return Err("some kinds its creator made name each other's revisions".into());
+            }
+            for (was, node, text) in now {
+                let mut said = String::with_capacity(text.len());
+                let mut from = 0;
+                for (a, b) in revisions(&text) {
+                    let old = &text[a..b];
+                    let new = (out.iter().find(|o| o.was == old))
+                        .map(|o| o.full.as_str())
+                        .or_else(|| pinned.get(plain(old))?.first().copied());
+                    said.push_str(&text[from..a]);
+                    said.push_str(new.unwrap_or(old));
+                    from = b;
+                }
+                said.push_str(&text[from..]);
+                let d = defined::read_given(said.as_bytes(), &|_| false).map_err(
+                    |(name, detail)| {
+                        format!(
+                            "this build cannot read the kind {}: {name}: {detail}",
+                            plain(was)
+                        )
+                    },
+                )?;
+                // Two revisions that differed only in what they named may be one now.
+                out.push(Own {
+                    was,
+                    node,
+                    full: d.full,
+                    bytes: d.bytes,
+                });
+            }
+            left = later;
+        }
+        Ok(out)
+    }
+
     /// What the kinds of these nodes must hold.
     pub fn holds(&self) -> R<Holds> {
         let mut out = Holds::default();
@@ -119,6 +217,14 @@ impl<'a> Given<'a> {
             .map(|k| Ok(kind_name(s(k, "name")?)))
             .collect::<R<_>>()?;
         known.extend([GROUND, FLOOR, ROOM, WINDOW, crate::PLACE].map(str::to_owned));
+        // What the file defines is a kind of the world's tree, not one of its start.
+        known.insert(plain(&defined::kind().0).to_owned());
+        for n in self.made().filter(|n| defines(n)) {
+            let name = n
+                .get("fields")
+                .and_then(|f| f.get(&defined::NAME.to_string())?.str());
+            known.extend(name.map(|k| plain(k).to_owned()));
+        }
         let mut out = Vec::new();
         for n in self.made() {
             let kind = kind_of(n)?;
@@ -184,6 +290,11 @@ impl<'a> Given<'a> {
     /// A value as the export writes it (`plainValue` in the client's `genesis.mjs`).
     fn value(&self, v: &Json) -> R<Value> {
         let one = |k: &str| v.get(k).and_then(Json::str);
+        if let Some(h) = one("words") {
+            let h = hex(h).ok().and_then(|h| <[u8; 32]>::try_from(h).ok());
+            let h = h.ok_or("words by no hash")?;
+            return Ok(Value::Map([(REFERENCE, reference(&h).to_value())].into()));
+        }
         Ok(match v {
             Json::Int(n) => i(*n),
             Json::Str(t) => Value::Text(name(t).map_err(|_| "a name of no known form")?),
@@ -235,9 +346,19 @@ impl<'a> Given<'a> {
 
     /// This build's full name of a node's kind among `pinned`: the file's own when it is one, else the one of that
     /// plain name. Two may share it (a place's `eden:window` and a thing's): a part of a building is always written
-    /// alike, so a revision not found here is the thing's, and `parts` (a building's) comes last.
-    fn kind<'k>(n: &Json, pinned: &BTreeMap<&str, Vec<&'k str>>, parts: &[&str]) -> R<&'k str> {
+    /// alike, so a revision not found here is the thing's, and `parts` (a building's) comes last. A kind of `own` is the
+    /// revision the file has the thing of, else one of that name.
+    fn kind<'k>(
+        n: &Json,
+        pinned: &BTreeMap<&str, Vec<&'k str>>,
+        parts: &[&str],
+        own: &'k [Own],
+    ) -> R<&'k str> {
         let full = s(n, "kind")?;
+        let last = || own.iter().rfind(|o| plain(o.was) == plain(full));
+        if let Some(o) = own.iter().find(|o| o.was == full).or_else(last) {
+            return Ok(&o.full);
+        }
         let some = pinned.get(plain(full)).map_or(&[][..], Vec::as_slice);
         let own = some.iter().find(|k| **k == full);
         let thing = || some.iter().find(|k| !parts.contains(k));
@@ -254,11 +375,37 @@ impl<'a> Given<'a> {
         for k in kinds {
             pinned.entry(plain(k)).or_default().push(k);
         }
+        let own = self.own(&pinned)?;
         let mut out = Vec::new();
+        let mut defined_as = BTreeSet::new();
+        for o in &own {
+            if !defined_as.insert(o.full.as_str()) {
+                continue;
+            }
+            let create = Change::Create {
+                node: self.id(o.node)?,
+                kind: name(&defined::kind().0)?,
+                pose: Pose {
+                    frame: Frame {
+                        node: self.id(self.root)?,
+                        slot: None,
+                    },
+                    position: Vec3::new(0, 0, 0),
+                    orientation: Quat::IDENTITY,
+                    support: Support::None,
+                },
+                audience: Audience::Everyone,
+                fields: BTreeMap::from([
+                    (defined::NAME, Value::Text(name(&o.full)?)),
+                    (defined::ENTRY, Value::Bytes(o.bytes.clone())),
+                ]),
+            };
+            out.push((self.id(self.root)?, create));
+        }
         // A thing waits for what it is in, then for what it stands on.
         let mut there = BTreeSet::from([self.root, self.ground]);
         let mut waiting: BTreeMap<&str, Vec<&Json>> = BTreeMap::new();
-        let mut ready: VecDeque<&Json> = self.made().collect();
+        let mut ready: VecDeque<&Json> = self.made().filter(|n| !defines(n)).collect();
         let mut left = ready.len();
         while let Some(n) = ready.pop_front() {
             let parent = s(n, "parent")?;
@@ -272,7 +419,7 @@ impl<'a> Given<'a> {
             let id = s(n, "id")?;
             let create = Change::Create {
                 node: self.id(id)?,
-                kind: name(Self::kind(n, &pinned, parts)?)?,
+                kind: name(Self::kind(n, &pinned, parts, &own)?)?,
                 pose: self
                     .pose(n)
                     .map_err(|e| format!("where a {} stands: {e}", kind_of(n).unwrap_or("?")))?,
@@ -379,6 +526,28 @@ impl<'a> Given<'a> {
             },
         })
     }
+}
+
+/// The reference the words of hash `h` go by in this world (#11111). What a creator wrote about a thing (its other names,
+/// what it is, what it is for) is a reference in a world, and readers know such words by no other; only a title is known
+/// by its hash. Made from the hash, so every start gives the same one, and nothing beside [`names`] has to be kept.
+fn reference(h: &[u8; 32]) -> Id {
+    let (mut scope, mut counter) = ([0; 16], [0; 8]);
+    scope.copy_from_slice(&h[..16]);
+    counter.copy_from_slice(&h[16..24]);
+    let counter = u64::from_be_bytes(counter) >> 11;
+    Id::new(Scope(scope), counter).expect("53 bits")
+}
+
+/// The words of `names` that `r` refers to, if a file gave them.
+pub fn words_of(names: &BTreeMap<[u8; 32], String>, r: Id) -> Option<&str> {
+    let mut from = [0; 32];
+    from[..16].copy_from_slice(&r.scope().0);
+    names
+        .range(from..)
+        .take_while(|(h, _)| h[..16] == from[..16])
+        .find(|(h, _)| reference(h) == r)
+        .map(|(_, text)| text.as_str())
 }
 
 /// The words the nodes name, by their SHA-256; one that is not the hash of its words is refused.

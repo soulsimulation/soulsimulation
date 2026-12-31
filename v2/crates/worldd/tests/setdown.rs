@@ -613,11 +613,26 @@ impl Client {
         parameters: BTreeMap<u64, Value>,
         expiry: i64,
     ) {
+        self.send_at(verb, target.map(Target::Node), parameters, expiry);
+    }
+
+    /// An intent aimed at any `target`, a described spot among them.
+    fn send_to(&mut self, verb: &str, target: Option<Target>, parameters: BTreeMap<u64, Value>) {
+        self.send_at(verb, target, parameters, answers::now() + 60_000_000);
+    }
+
+    fn send_at(
+        &mut self,
+        verb: &str,
+        target: Option<Target>,
+        parameters: BTreeMap<u64, Value>,
+        expiry: i64,
+    ) {
         self.2 += 1;
         let i = Intent {
             actor: Actor::Soul(self.1),
             verb: name(verb),
-            target: target.map(Target::Node),
+            target,
             parameters,
             sequence: self.2,
             basis: Version {
@@ -1587,6 +1602,95 @@ fn i8813_a_soul_that_leaves_on_a_stair_puts_what_it_holds_at_its_height() {
     run.stop();
 }
 
+/// #11967: what Ada, over 1 m up a stair 3 m high, hears of the order `ask` sends then: of each of its first `answers`
+/// progress answers, whether it names an expected time, and how high she was. Before, nothing until she had landed.
+fn told_on_a_stair(tag: &str, answers: usize, ask: fn(&mut Client, Id)) -> Vec<(bool, i64)> {
+    let im = import_eden::load(&testworld::generate(1, 0).expect("the test world").text)
+        .expect("the test world loads");
+    let above = im.nodes["building/floor-1"];
+    let (run, mut a, _b) = serve_built(tag, Mem::with(Vec::new()), None, world_dining, false);
+    a.act(JOIN, None, BTreeMap::new()).expect("Ada joins");
+    let body = run.body_of(ada()).expect("born");
+    a.send("eden:walk", Some(above), upstairs(3_000_000));
+    // At most 1,200 looks, 50 ms apart.
+    let height = |run: &Run| poses(run, body).last().map_or(0, |p| p.position.y);
+    assert!(
+        (0..1_200).any(|_| {
+            std::thread::sleep(Duration::from_millis(50));
+            height(&run) > 1_000_000
+        }),
+        "she climbs"
+    );
+    ask(&mut a, above);
+    let second = a.2;
+    let mut told = Vec::new();
+    while told.len() < answers {
+        let mut len = [0u8; 4];
+        a.0.read_exact(&mut len).expect("an answer");
+        let mut frame = vec![0u8; u32::from_be_bytes(len) as usize];
+        a.0.read_exact(&mut frame).unwrap();
+        let progress = answers::progress_of(&frame).is_some_and(|(_, s)| s == second);
+        let Value::Map(m) = decode(&frame).unwrap().value else {
+            panic!("a frame")
+        };
+        let Some(Value::Map(answer)) = m.get(&2) else {
+            panic!("an answer")
+        };
+        if progress {
+            told.push((answer.contains_key(&answers::EXPECTED), height(&run)));
+        } else {
+            let of = answer.get(&2);
+            assert_ne!(
+                of,
+                Some(&Value::Uint(second)),
+                "told {told:?}, then it ended: {answer:?}"
+            );
+        }
+    }
+    println!("#11967 {tag}: {told:?}");
+    run.stop();
+    assert!(!told[0].0, "no expected time before its way is known");
+    assert!(told[0].1 < 2_900_000, "told on the stair: {told:?}");
+    told
+}
+
+/// A point on the building's upper floor, `z` µm in.
+fn upstairs(z: u64) -> BTreeMap<u64, Value> {
+    let at = [
+        Value::Nint(5_000_000 - 1),
+        Value::Uint(3_000_000),
+        Value::Uint(z),
+    ];
+    p(&[(1, Value::Array(at.to_vec()))])
+}
+
+/// #11967: a walk sent on a stair is told there, and again with its expected time once its way is known.
+#[test]
+fn i11967_a_walk_sent_on_a_stair_is_told_there() {
+    let told = told_on_a_stair("i11967-walk", 2, |a, above| {
+        a.send("eden:walk", Some(above), upstairs(2_000_000));
+    });
+    assert!(told[1].0, "the expected time, its way known");
+}
+
+/// #11967: so is a sit.
+#[test]
+fn i11967_a_sit_sent_on_a_stair_is_told_there() {
+    told_on_a_stair("i11967-sit", 1, |a, _| {
+        a.send("eden:sit", Some(chair()), BTreeMap::new());
+    });
+}
+
+/// #11967: so is a walk to a described spot, here halfway between two tables on the open ground.
+#[test]
+fn i11967_a_walk_to_a_described_spot_sent_on_a_stair_is_told_there() {
+    let told = told_on_a_stair("i11967-spot", 2, |a, _| {
+        let between = replica::select::Spot::Between(id(31), id(32));
+        a.send_to("eden:walk", Some(between.target()), BTreeMap::new());
+    });
+    assert!(told[1].0, "the expected time, its way known");
+}
+
 /// `[[name, value], ...]`: a form's arguments by name.
 fn named(pairs: &[(&str, Value)]) -> BTreeMap<u64, Value> {
     let a = pairs
@@ -2529,7 +2633,7 @@ mod makes {
         }
     }
 
-    /// #8827: the shipped big wheel stands 3 minutes at each of its 16 stops, 14 of them with the gondola out of reach of
+    /// #8827: the shipped big wheel stands at each of its 16 stops, 14 of them with the gondola out of reach of
     /// the platform. From the two where riders get off, and no other, a rider puts a thing down; up the wheel, the
     /// refusal says where one gets off. Refused too while it turns.
     #[test]
@@ -2566,11 +2670,11 @@ mod makes {
             runs.into_iter().next().expect("the gondola's run")
         };
         let table = run(0).course.load().unwrap();
-        let stops: Vec<i64> = table
+        // Each stop's station: the ones between are points of the wheel's circle it only passes (#11118).
+        let stops: Vec<(usize, i64)> = table
             .legs
             .iter()
-            .filter(|l| l.stop.is_some())
-            .map(|l| l.start + 1_000_000)
+            .filter_map(|l| Some((l.stop?, l.start + 1_000_000)))
             .collect();
         assert_eq!(stops.len(), 16);
         let gets_off: Vec<usize> = run(0).stops.iter().map(|(i, _)| *i).collect();
@@ -2585,7 +2689,7 @@ mod makes {
             h.put_told(here, who, &[], &entries)
         };
         let off = format!("by ({}, {}) mm", s.x / 1000 - 2_000, s.z / 1000 + 2_400);
-        for (i, t) in stops.iter().enumerate() {
+        for (i, t) in &stops {
             let up = table.at(*t).unwrap().0.y / 1000;
             let got = put(*t).map(|_| ());
             // #8833: where the rider gets off next, a fact beside the words: the wheel and the stand point in the
@@ -2599,9 +2703,9 @@ mod makes {
                 .map_err(|r| (r.name, r.detail));
             println!("#8827 stop {i}, {up} mm up: {got:?}; #8833 {fact:?}");
             match got {
-                Ok(()) => assert!(gets_off.contains(&i), "stop {i}, {up} mm up"),
+                Ok(()) => assert!(gets_off.contains(i), "stop {i}, {up} mm up"),
                 Err((name, why)) => {
-                    assert!(!gets_off.contains(&i), "stop {i}: {why}");
+                    assert!(!gets_off.contains(i), "stop {i}: {why}");
                     assert_eq!(name, "setdown.frame");
                     assert!(why.contains(&off), "{why}");
                     let f = fact.unwrap_or_else(|| panic!("stop {i}: a place as a fact: {why}"));
@@ -2616,7 +2720,8 @@ mod makes {
             }
         }
         // Between two stops, the second of them by the platform too.
-        let turning = stops[0] - 1_000_000 + sim::courses::rides::SEAT_STOP + 1_000_000;
+        let ride = sim::courses::rides::Ride::of(entries.get("test:rack").unwrap()).unwrap();
+        let turning = stops[0].1 - 1_000_000 + ride.stands.expect("the wheel says") + 1_000_000;
         assert_ne!(table.at(turning).unwrap().1, Vec3::ZERO);
         let t = put(turning).map(|_| ()).expect_err("it turns");
         // #8833: under way too, the fact is the same place on the wheel.
@@ -2641,13 +2746,13 @@ mod makes {
         let car = std::fs::read_to_string(file).unwrap();
         let entries = parse(&format!(r#"{{ "test:rack": {car} }}"#)).unwrap();
         // The red cabin, its stand point the valley station's, as the entry has them.
-        let at = Vec3::new(-6_793_000, 450_000, 58_500_000);
+        let at = Vec3::new(-1_293_000, 450_000, -5_500_000);
         let place = sim::slots::PlaceAt {
             thing: id(22),
             place: replica::moves::Place {
                 slot: 1,
                 height: at.y,
-                stand: [-5_000_000, 59_800_000],
+                stand: [1_793_000, 1_300_000],
             },
             point: at,
             facing: Quat::IDENTITY,
@@ -2673,7 +2778,7 @@ mod makes {
         };
         let valley = first(0, &|t| station(t) == Some(0));
         let up = first(valley, &|t| station(t).is_none());
-        let mountain = first(up, &|t| station(t) == Some(1));
+        let mountain = first(up, &|t| station(t) == Some(10));
         let down = first(mountain, &|t| station(t).is_none());
         let back = first(down, &|t| station(t) == Some(0));
         assert_ne!(table.at(up).unwrap().1, Vec3::ZERO, "under way up");
@@ -2706,7 +2811,7 @@ mod makes {
         let f = t.place.as_ref().expect("the next stop as a fact").stand;
         assert_eq!(
             (f.on, f.at[0], f.at[2], f.again, f.carried),
-            (id(22), 5_000_000, -59_500_000, true, true),
+            (id(22), 8_100_000, -93_100_000, true, true),
             "the mountain station, on the cable car"
         );
         let r = t.words_only();
@@ -2715,7 +2820,7 @@ mod makes {
             r.detail
         );
         assert_eq!(r.name, "setdown.frame", "{}", r.detail);
-        let off = format!("by ({}, {}) mm", s.x / 1000 + 5_000, s.z / 1000 - 59_500);
+        let off = format!("by ({}, {}) mm", s.x / 1000 + 8_100, s.z / 1000 - 93_100);
         assert!(r.detail.contains(&off), "{}", r.detail);
     }
 

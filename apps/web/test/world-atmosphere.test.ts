@@ -2,7 +2,8 @@ import './browser-url-fixture.ts';
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {weatherKindAt,targetFor,easeWeather,copyWeather,parseWeatherOverride,clockMs,regimeOf,WEATHER_KINDS,type WeatherState} from '../src/atmosphere/weather.ts';
-import {windModeOf} from '../src/atmosphere/wind.ts';
+import {applyWorldRealism, mergedRealismMaterial} from '../src/WorldEdenRealism.ts';
+import {WindPatches, windModeOf} from '../src/atmosphere/wind.ts';
 
 const DAY=86_400_000,HOUR=3_600_000,T0=Date.UTC(2026,9,7);
 
@@ -22,7 +23,7 @@ test('weather varies across days and every kind occurs, clear most often', () =>
   for (let d = 0; d < 400; d++) for (let s = 0; s < 8; s++) {
     const k = weatherKindAt(T0 + d * DAY + (s * 3 + 1) * HOUR); counts[k] = (counts[k] ?? 0) + 1;
   }
-  for (const k of WEATHER_KINDS) assert.ok((counts[k] ?? 0) > 40, `${k} occurs (${counts[k]})`);
+  for (const k of WEATHER_KINDS) assert.ok(k === 'snow' ? counts[k] === undefined : (counts[k] ?? 0) > 40, `${k} occurs (${counts[k]})`);   // snow only where a world says so (#11832)
   assert.ok(counts.clear > counts.rain && counts.clear > counts.fog, JSON.stringify(counts));
   const regimes = new Set(Array.from({length: 60}, (_, d) => regimeOf(20000 + d)));
   assert.ok(regimes.size >= 3);
@@ -37,7 +38,7 @@ test('rain is rare (~5% of the time), storms rarer still (Gene 2026-10-07)', () 
 });
 
 test('rendered weather eases gradually (minutes) and never jumps', () => {
-  const state: WeatherState = copyWeather({cloud:0,rain:0,wind:0,fog:0,mist:0,wet:0}, targetFor('clear', 12));
+  const state: WeatherState = copyWeather({cloud:0,rain:0,wind:0,fog:0,mist:0,wet:0,snow:0}, targetFor('clear', 12));
   const rain = targetFor('rain', 12);
   let worstStep = 0, t = 0, reached = -1;
   while (t < 900) {
@@ -51,7 +52,7 @@ test('rendered weather eases gradually (minutes) and never jumps', () => {
   easeWeather(state, targetFor('clear', 12), 1e6);
   assert.ok(Object.values(state).every(v => Number.isFinite(v) && v >= 0 && v <= 1));
   // Ground dries much more slowly than rain stops.
-  const wet = copyWeather({cloud:0,rain:0,wind:0,fog:0,mist:0,wet:0}, rain);
+  const wet = copyWeather({cloud:0,rain:0,wind:0,fog:0,mist:0,wet:0,snow:0}, rain);
   for (let i = 0; i < 60; i++) easeWeather(wet, targetFor('clear', 12), 1);
   assert.ok(wet.rain < .25 && wet.wet > .75, JSON.stringify(wet));
 });
@@ -170,6 +171,25 @@ test('soak: three simulated days of world clock stay finite, deterministic and r
   a.atmos.update({seconds: 99999, dt: 1, daylight: .8, camera: a.cam, eden: false, reducedMotion: false});
   assert.equal(a.sun.intensity, 2.6); assert.deepEqual((a.scene.background as THREE.Color).toArray(), [.5, .6, .7]);
   a.atmos.dispose(); b.atmos.dispose();
+});
+
+/** What three is given for a material: the text of its program, the key it keeps it under, and the values. */
+function writtenFor(m: THREE.Material) {
+  const {vertexShader, fragmentShader} = THREE.ShaderLib.standard, shader = {vertexShader, fragmentShader, uniforms: {} as Record<string, THREE.IUniform>};
+  m.onBeforeCompile(shader as never, null as never); return {text: shader.vertexShader + shader.fragmentShader, key: m.customProgramCacheKey(), uniforms: shader.uniforms};
+}
+test('grass, crowns and trunks in the wind share one program and keep their own values; cloth has its own', () => {
+  const root = new THREE.Group(), of = (name: string) => { const m = new THREE.MeshStandardMaterial(), o = new THREE.Mesh(new THREE.BoxGeometry(), m); o.name = name; root.add(o); return m; };
+  const [grass, crown, trunk, banner] = ['vegetation:blade:grass', 'vegetation:ball:leaf', 'vegetation:stem:bark', 'lamp post banners'].map(of), wind = new WindPatches(); assert.equal(wind.scan(root, 0), 4);
+  const [a, b, c, d] = [grass, crown, trunk, banner].map(writtenFor); assert.ok(a.text.includes('vEdenGust*uEdenGust'));
+  assert.equal(b.text, a.text); assert.equal(c.text, a.text); assert.equal(b.key, a.key); assert.equal(c.key, a.key); assert.notEqual(d.key, a.key); assert.notEqual(d.text, a.text);
+  assert.deepEqual([a, b, c].map((x) => x.uniforms.uEdenGust.value), [.32, .12, 0]); assert.notDeepEqual(b.uniforms.uEdenWindP.value, c.uniforms.uEdenWindP.value);
+  wind.dispose(); assert.deepEqual(crown.userData, {});
+});
+test('a crown and a trunk that look alike are not merged into one material for sharing a program', () => {
+  const root = new THREE.Group(), of = (name: string) => { const m = new THREE.MeshStandardMaterial({vertexColors: true}), o = new THREE.Mesh(new THREE.BoxGeometry(), m); o.name = name; root.add(o); return m; };
+  const crown = of('vegetation:ball:leaf'), trunk = of('vegetation:stem:bark'), other = of('vegetation:stem:bark'); applyWorldRealism(root, {classify: () => 'foliage', buildings: false}); new WindPatches().scan(root, 0);
+  const merged = mergedRealismMaterial(trunk); assert.ok(merged); assert.equal(mergedRealismMaterial(other), merged, 'two trunks are'); assert.notEqual(mergedRealismMaterial(crown), merged);
 });
 
 test('#8116: the first scan goes through the scene at once, a later one a walk a picture; a switched lamp is seen at once', () => {

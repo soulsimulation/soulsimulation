@@ -5,12 +5,12 @@
   "state": {"under_way":{"n":28,"type":"bool","default":false,"audience":{"rule":"everyone"}}},
   "points": {"door":{"role":"stand","at_mm":[-1600,0,0],"yaw_mdeg":90000}},
   "slots": {
-    "rider_1": {"admits":"body","most":1,"at_mm":[300,100,-300],"stand":"door"},
-    "rider_2": {"admits":"body","most":1,"at_mm":[300,100,300],"stand":"door"},
-    "rider_3": {"admits":"body","most":1,"at_mm":[-200,100,-300],"stand":"door"},
-    "rider_4": {"admits":"body","most":1,"at_mm":[-200,100,300],"stand":"door"}
+    "rider_1": {"admits":"body","most":1,"at_mm":[285,100,-285],"stand":"door"},
+    "rider_2": {"admits":"body","most":1,"at_mm":[285,100,285],"stand":"door"},
+    "rider_3": {"admits":"body","most":1,"at_mm":[-285,100,-285],"stand":"door"},
+    "rider_4": {"admits":"body","most":1,"at_mm":[-285,100,285],"stand":"door"}
   },
-  "geometry": {"bounds_mm":[6140,9550,6000]},
+  "geometry": {"bounds_mm":[6140,9550,6000],"solids_mm":[[0,0,670,670,0,0,1040]]},
   "forms": {
     "ride": {
       "who": "anyone",
@@ -61,13 +61,16 @@
         {"kind":"capsule","at":[-2950,6800,2],"r":120,"h":1300,"segments":5,"tint":"stripe"},
         {"kind":"capsule","at":[-1477,6800,-2554],"r":120,"h":1300,"segments":5,"tint":"stripe"},
         {"kind":"capsule","at":[1472,6800,-2556],"r":120,"h":1300,"segments":5,"tint":"stripe"},
-        {"kind":"extrude","at":[0,20,0],"polygon":[[-630,-630],[630,-630],[630,630],[-630,630]],"h":960,"tint":"basket"},
-        {"kind":"extrude","at":[0,1000,0],"polygon":[[-670,-670],[670,-670],[670,670],[-670,670]],"h":40,"tint":"rim"},
-        {"kind":"cyl","at":[-510,2150,-510],"r":20,"h":2215,"segments":3,"tint":"rope","pitch":6589,"yaw":44977},
-        {"kind":"cyl","at":[510,2150,-510],"r":20,"h":2215,"segments":3,"tint":"rope","pitch":6589,"yaw":-44977},
-        {"kind":"cyl","at":[-510,2150,510],"r":20,"h":2215,"segments":3,"tint":"rope","pitch":6589,"yaw":134989},
-        {"kind":"cyl","at":[510,2150,510],"r":20,"h":2215,"segments":3,"tint":"rope","pitch":6589,"yaw":-134989},
-        {"kind":"cyl","at":[0,2600,0],"r":250,"h":600,"segments":6,"tint":"burner","glow":500,"role":"flame"}
+        {"kind":"extrude","at":[0,20,0],"polygon":[[-630,-1],[-630,-630],[630,-630],[630,630],[-630,630],[-630,1],[-590,1],[-590,590],[590,590],[590,-590],[-590,-590],[-590,-1]],"h":960,"tint":"basket"},
+        {"kind":"extrude","at":[0,20,0],"polygon":[[-600,-600],[600,-600],[600,600],[-600,600]],"h":80,"tint":"rim"},
+        {"kind":"extrude","at":[0,1000,0],"polygon":[[-670,-1],[-670,-670],[670,-670],[670,670],[-670,670],[-670,1],[-570,1],[-570,570],[570,570],[570,-570],[-570,-570],[-570,-1]],"h":40,"tint":"rim"},
+        {"kind":"cyl","at":[-507,2192,-507],"r":20,"h":2300,"segments":3,"tint":"rope","pitch":6589,"yaw":44977},
+        {"kind":"cyl","at":[507,2192,-507],"r":20,"h":2300,"segments":3,"tint":"rope","pitch":6589,"yaw":-44977},
+        {"kind":"cyl","at":[-507,2192,507],"r":20,"h":2300,"segments":3,"tint":"rope","pitch":6589,"yaw":134989},
+        {"kind":"cyl","at":[507,2192,507],"r":20,"h":2300,"segments":3,"tint":"rope","pitch":6589,"yaw":-134989},
+        {"kind":"cyl","at":[0,2600,0],"r":250,"h":600,"segments":6,"tint":"burner","glow":500,"role":"flame","pivot":[0,2300,0]},
+        {"kind":"box","at":[0,2285,0],"size":[1411,30,30],"yaw":45000,"round":0,"tint":"rope"},
+        {"kind":"box","at":[0,2285,0],"size":[1411,30,30],"yaw":-45000,"round":0,"tint":"rope"}
       ],
       "round": 20,
       "palette": {"env":"#e8643a","stripe":"#f1c84b","basket":"#b08b5a","rim":"#6e4a30","rope":"#5a4632","burner":"#ffb36a"},

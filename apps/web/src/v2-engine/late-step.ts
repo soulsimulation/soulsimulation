@@ -3,7 +3,7 @@
 // way in the world, step for step, only later. Where it went is never made up.
 import { carryHeadings } from './carry-heading.ts';
 import { STILL_US } from './still-time.ts';
-import { riseLand } from './take-gestures.ts';
+import { riseLand, type SeatMove } from './take-gestures.ts';
 import { holdLineAt } from './take-holds.ts';
 import { positionAt, TICK_US, type Body, type WorldSample } from './takes.ts';
 
@@ -20,7 +20,7 @@ const seenAt = (l: Late | undefined, t: number): number => (!l || t < l.from || 
 const drawnAt = (l: Late, t: number): number => (t < l.from || t >= l.until ? t : l.at + (t - l.from) * (l.until - l.at) / (l.until - l.from));
 
 /** The last of `s` at or before t, by its index; -1: none. */
-const lastBy = (s: readonly WorldSample[], t: number): number => { let i = s.length - 1; while (i >= 0 && s[i]!.at > t) i--; return i; };
+export const lastBy = (s: readonly WorldSample[], t: number): number => { let i = s.length - 1; while (i >= 0 && s[i]!.at > t) i--; return i; };
 
 /** From when on the body has to be drawn at the moment the world says, for what it touches: it sits or rises, holds on, moves
  *  its hands, is given or carries something, goes along with a thing, or leaves. `head`: the picture's time now. A move of

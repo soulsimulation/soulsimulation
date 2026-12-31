@@ -47,7 +47,7 @@
 
 use std::borrow::Cow;
 use std::cell::{OnceCell, RefCell};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
 use replica::effects::{
@@ -65,7 +65,7 @@ use replica::time::Micros;
 use replica::timed::Timed;
 use replica::tree::Tree;
 use replica::world_model::{Audience, plain, show};
-use skills::form_runner::{Amount, Effect as Bound, Init, Of, Place, Step};
+use skills::form_runner::{Amount, Effect as Bound, Init, Of, Outcome, Place, Step, Weight};
 
 use crate::compare::{Boxes, Pairs};
 use crate::slots::{Entry, gone, in_slot, transfer, transfer_at};
@@ -611,6 +611,8 @@ fn things(e: &Bound, this: Id) -> Vec<Id> {
     match e {
         Bound::Set { .. }
         | Bound::Add { .. }
+        | Bound::AddWithin { .. }
+        | Bound::Draw { .. }
         | Bound::Link { .. }
         | Bound::Unlink { .. }
         | Bound::Timer { .. }
@@ -618,6 +620,7 @@ fn things(e: &Bound, this: Id) -> Vec<Id> {
         | Bound::End { .. }
         | Bound::RemoveHeld { .. }
         | Bound::TransferHeld { .. }
+        | Bound::Offer { .. }
         | Bound::Here => Vec::new(),
         Bound::Tie { to, .. } => vec![*to],
         Bound::Transfer { from, into, .. } => vec![of(from), of(into)],
@@ -660,6 +663,14 @@ fn mint(m: &mut Minter) -> R<Id> {
         name: "id-counter-exhausted",
         detail: e.to_string(),
     })
+}
+
+/// The name of `node`'s entry: the one it borrows ([`F_ENTRY`]), else its own kind's plain name.
+fn entry_of(view: &View, node: Id) -> Option<String> {
+    match view.field(node, F_ENTRY) {
+        Some(Value::Text(e)) => Some(plain(e.as_str()).to_owned()),
+        _ => view.kind(node).map(|k| plain(k.as_str()).to_owned()),
+    }
 }
 
 /// [`Cx::fields`], on a view alone.
@@ -826,6 +837,8 @@ impl Cx<'_> {
             e,
             Bound::Set { .. }
                 | Bound::Add { .. }
+                | Bound::AddWithin { .. }
+                | Bound::Draw { .. }
                 | Bound::Timed { .. }
                 | Bound::Timer { .. }
                 | Bound::Link { .. }
@@ -852,19 +865,26 @@ impl Cx<'_> {
     /// Field `name` of a thing of kind `kind` made with it set to `to` (#4104), read against that kind's own field
     /// of the name: its number and the value written. A whole number within its least and capacity (`out-of-range`),
     /// a flag, or one of its enum's values, written as a name in the made kind's namespace as a set writes one
-    /// (`not-allowed`). Refused `field-unknown` when the kind has no such field, or its fields are not loaded here (a
-    /// creator's kind, or a kind loaded only for its places, areas, stocks or rides), `value-type` for a value of
-    /// another type.
+    /// (`not-allowed`). A kind the world defines after its start (a creator's) is read from its record in the tree, as
+    /// its amounts are (#11041). Refused `field-unknown` when the kind has no such field, or its fields are not loaded
+    /// here (a kind loaded only for its places, areas, stocks or rides), `value-type` for a value of another type.
     fn init(&self, kind: &Name, name: &Name, to: &Init) -> R<(u64, Value)> {
-        let Some(fields) = of_kind(self.defs, kind.as_str()) else {
-            return refuse(
-                "field-unknown",
-                format!(
-                    "field {} of {}: kind not loaded",
-                    name.as_str(),
-                    kind.as_str()
-                ),
-            );
+        let own;
+        let fields = if let Some(fields) = of_kind(self.defs, kind.as_str()) {
+            fields
+        } else {
+            own = replica::kinds::defined::defined_named(self.view.tree, kind.as_str());
+            let Some(d) = &own else {
+                return refuse(
+                    "field-unknown",
+                    format!(
+                        "field {} of {}: kind not loaded",
+                        name.as_str(),
+                        kind.as_str()
+                    ),
+                );
+            };
+            &d.state
         };
         let (n, f) = fields
             .iter()
@@ -1137,6 +1157,7 @@ impl Cx<'_> {
             .iter()
             .map(|(name, to)| self.init(kind, name, to))
             .collect::<R<Vec<_>>>()?;
+        self.stands_as_made(kind, &inits)?;
         let mut fields = made_fields(self.view.tree, kind);
         fields.extend(place.fields);
         fields.extend(inits);
@@ -1154,6 +1175,20 @@ impl Cx<'_> {
                 rest: Rest::new(),
             }]),
         )])
+    }
+
+    /// Refused when a make gives a thing of `kind` a state that its boxes follow (#11564): the thing was judged where it
+    /// goes with the boxes it is made with. Its own forms change that state once it is there.
+    fn stands_as_made(&self, kind: &Name, inits: &[(u64, Value)]) -> R<()> {
+        let own = replica::kinds::defined::defined_named(self.view.tree, kind.as_str());
+        let followed = own.map_or_else(Vec::new, |d| replica::kinds::follows::fields(&d.entry));
+        match inits.iter().any(|(f, _)| followed.contains(f)) {
+            true => refuse(
+                "effect-not-built",
+                "what is made can't be given a state that its walk boxes follow (geometry.while); next: make it without, then set the state by a form of its own",
+            ),
+            false => Ok(()),
+        }
     }
 
     /// The entries effect `e` writes, in order, as one part: refused by name when it cannot be done. A thing it names
@@ -1191,6 +1226,64 @@ impl Cx<'_> {
                     rest: Rest::new(),
                 }]),
             )]),
+            // One of its outcomes, by weight (#2785): what it sets, all in one part, also when that is nothing.
+            Bound::Draw { outcomes } => {
+                let weighs = |o: &Outcome| -> R<u64> {
+                    let field = match o.weight {
+                        Weight::Is(n) => return Ok(n),
+                        Weight::Held(field) => field,
+                    };
+                    let l = self.limit(self.node, field)?;
+                    let has = self.view.amount(self.node, field).unwrap_or(l.default);
+                    Ok(u64::try_from(has).unwrap_or(0))
+                };
+                let weights = outcomes.iter().map(weighs).collect::<R<Vec<_>>>()?;
+                let total = weights.iter().fold(0u64, |t, w| t.saturating_add(*w));
+                if total == 0 {
+                    return refuse(
+                        "nothing-to-draw",
+                        "none of its outcomes weighs anything now",
+                    );
+                }
+                let r = super::chance::below(mint(m)?, self.now, total);
+                let drawn = super::chance::pick(&weights, r).and_then(|i| outcomes.get(i));
+                let sets = drawn
+                    .into_iter()
+                    .flat_map(|o| &o.sets)
+                    .map(|(field, to)| ChangeRec {
+                        change: Change::Set {
+                            node: self.node,
+                            field: *field,
+                            to: to.clone(),
+                            by: None,
+                        },
+                        rest: Rest::new(),
+                    });
+                Ok(vec![(
+                    self.node,
+                    Audience::Everyone,
+                    Body::Changes(sets.collect()),
+                )])
+            }
+            // One moved as far as its least and its capacity let it (#2853).
+            Bound::AddWithin { field, by } => {
+                let l = self.limit(self.node, *field)?;
+                let has = self.view.amount(self.node, *field).unwrap_or(l.default);
+                let to = has.saturating_add(*by).max(l.min.unwrap_or(0));
+                Ok(vec![(
+                    self.node,
+                    Audience::Everyone,
+                    Body::Changes(vec![ChangeRec {
+                        change: Change::Set {
+                            node: self.node,
+                            field: *field,
+                            to: value(l.max.map_or(to, |m| to.min(m))),
+                            by: None,
+                        },
+                        rest: Rest::new(),
+                    }]),
+                )])
+            }
             // A count moved by a whole number (C22): its value now (or its default) plus `by`, within its least and
             // its capacity, written as a plain set, as today's engine writes it; nothing balances it.
             Bound::Add { field, by } => {
@@ -1364,15 +1457,16 @@ impl Cx<'_> {
                     .iter()
                     .map(|(name, to)| self.init(kind, name, to))
                     .collect::<R<Vec<_>>>()?;
+                self.stands_as_made(kind, &inits)?;
                 let node = mint(m)?;
                 let mut fields = made_fields(self.view.tree, kind);
-                // A stock's take (#4837): the made thing carries the row at the top of the container's pile.
-                if let Some(s) = self
-                    .stocks
-                    .get(&self.node)
+                // A stock's take (#4837): the made thing carries the top row of the container's pile that is not out
+                // in the world (#11584).
+                if let Some(s) = entry_of(&self.view, self.node)
+                    .and_then(|e| self.stocks.pile(self.node, &e))
                     .filter(|s| s.kind == plain(kind.as_str()))
                 {
-                    fields.extend(s.carried(self.view.amount(self.node, s.count)));
+                    fields.extend(s.taken(self.view.amount(self.node, s.count), &self.view));
                 }
                 fields.extend(inits);
                 // Its kind's timed fields, set now (#6371), where the make writes none itself.
@@ -1659,6 +1753,11 @@ impl Cx<'_> {
                 Audience::Everyone,
                 Body::Changes(Vec::new()),
             )]),
+            // The world makes the give itself (`Forms::emit`, #10932): here it is only asked whether there is one to make.
+            Bound::Offer { kind, to, .. } => self.offered(kind, to).map(|_| {
+                let nothing = Body::Changes(Vec::new());
+                vec![(self.node, Audience::Everyone, nothing)]
+            }),
             Bound::Here => match self.view.at(self.body) {
                 Some(f) if f.node == self.node && f.slot.is_some() => refuse(
                     "body-seated",
@@ -1671,6 +1770,55 @@ impl Cx<'_> {
                 )]),
             },
         }
+    }
+
+    /// What an `offer` of kind `kind` to the holders of role link `to` offers, and whom it asks (#10932): the first thing
+    /// of the kind in the body's hands that everybody sees and no other run has in use, and every holder of that role
+    /// but the body itself. `not-held`, `offer-not-for-all` (each it holds is shown to some alone), `offer-to-nobody`.
+    pub fn offered(&self, kind: &Name, to: &Name) -> R<(Id, BTreeSet<Id>)> {
+        let mut held: Vec<Id> = self.view.held_by(self.body);
+        held.retain(|t| {
+            let of = self.view.kind(*t);
+            of.is_some_and(|k| plain(k.as_str()) == plain(kind.as_str()))
+                && !self.reserved.iter().any(|r| self.view.within(*r, *t))
+        });
+        if held.is_empty() {
+            return refuse(
+                "not-held",
+                format!(
+                    "{} holds no {}; next: take one in hand, then ask again",
+                    show(self.body),
+                    plain(kind.as_str())
+                ),
+            );
+        }
+        let Some(thing) = (held.into_iter()).find(|t| self.view.audience(*t) == Audience::Everyone)
+        else {
+            return refuse(
+                "offer-not-for-all",
+                format!(
+                    "the {} {} holds is not shown to everybody; next: give it yourself",
+                    plain(kind.as_str()),
+                    show(self.body)
+                ),
+            );
+        };
+        let mut asked: BTreeSet<Id> =
+            super::links::holders(&self.view, self.node, std::slice::from_ref(to))
+                .into_iter()
+                .collect();
+        asked.remove(&self.body);
+        if asked.is_empty() {
+            return refuse(
+                "offer-to-nobody",
+                format!(
+                    "nobody else holds {} at {}; next: wait until somebody joins there, or keep it",
+                    to.as_str(),
+                    show(self.node)
+                ),
+            );
+        }
+        Ok((thing, asked))
     }
 
     /// BUILDSAFE for a take, a put or a removal (C24): a thing another run reserves, or one holding such a thing (a seat a body

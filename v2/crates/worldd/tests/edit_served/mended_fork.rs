@@ -52,7 +52,7 @@ pub(super) fn goes_back(dir: &Path) {
 }
 
 /// The world [`made_from_empty`] made at `dir`, as the served tests know one.
-fn world_of(dir: &Path, ground: Id) -> Seeded {
+pub(super) fn world_of(dir: &Path, ground: Id) -> Seeded {
     let header =
         replica::effects::Header::read(&std::fs::read(dir.join("header")).unwrap()).unwrap();
     Seeded {
@@ -74,7 +74,7 @@ fn cube(kind: &str, side: i64) -> String {
 }
 
 /// The folder `at` with the body's entry and `more`, each `(file, text)`.
-fn library(at: &Path, more: &[(&str, String)]) -> PathBuf {
+pub(super) fn library(at: &Path, more: &[(&str, String)]) -> PathBuf {
     let content = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds");
     std::fs::create_dir_all(at).unwrap();
     std::fs::copy(content.join("body/humanoid.json"), at.join("humanoid.json")).unwrap();
@@ -186,9 +186,10 @@ fn a_world_made_from_a_template_gets_the_releases_mended_entry() {
     // The release before: a rack with a place 300 mm wide, a crate, a cup, a stool, a stand of one place and a box that
     // everyone sees into.
     let stand = rack(700, 400, "stand").replace("eden:trial_rack", "eden:trial_stand");
-    let two = stand.replace(
-        "\"stand\": \"front\" } }",
-        "\"stand\": \"front\" }, \"high\": { \"admits\": \"thing\", \"most\": 1, \"at_mm\": [300, 700, 200] } }",
+    let two = stand.replacen(
+        "\"slots\": { ",
+        "\"slots\": { \"high\": { \"admits\": \"thing\", \"most\": 1, \"at_mm\": [300, 700, 200] }, ",
+        1,
     );
     assert_ne!(two, stand);
     let open = rack(700, 400, "box").replace("eden:trial_rack", "eden:trial_box");
@@ -207,7 +208,7 @@ fn a_world_made_from_a_template_gets_the_releases_mended_entry() {
         ],
     );
     // The release: the rack's place is 50 mm higher and 400 mm wide, and the rack has a turn and says another name; the
-    // stand has a place more; the stool is wider; only the world's creator sees into the box.
+    // stand has a place more, before the one it had; the stool is wider; only the world's creator sees into the box.
     let release = library(
         &d.join("release"),
         &[
@@ -351,13 +352,18 @@ fn a_world_made_from_a_template_gets_the_releases_mended_entry() {
         "change eden:trial_rack ",
         "change eden:trial_stool ",
         "change eden:trial_box ",
+        "change eden:trial_stand ",
         "who is told what is in eden:trial_box, of the past as well: was everyone, now {",
     ] {
         assert!(said.contains(&format!("entries: w: {line}")), "{said}");
     }
+    // The stand's place more comes before the one it had, which gives its kind another hash: that goes too (#12025).
+    let rehashed = said
+        .lines()
+        .filter(|l| l.ends_with("; its kind gets another hash"));
+    assert_eq!(rehashed.count(), 1, "{said}");
     assert!(
-        said.contains("kept: entries.pin-changed: w: eden:trial_stand: ")
-            && said.contains("3 would change, 0 would be added"),
+        !said.contains("kept: ") && said.contains("4 would change, 0 would be added"),
         "{said}"
     );
     assert!(!dir.join("entries.made").exists(), "a plan writes nothing");
@@ -368,8 +374,8 @@ fn a_world_made_from_a_template_gets_the_releases_mended_entry() {
     assert_eq!(made["eden.trial_rack.json"], seeded["eden.trial_rack.json"]);
     assert_eq!(
         made.len(),
-        4,
-        "three entries and the list: {:?}",
+        5,
+        "four entries and the list: {:?}",
         made.keys()
     );
     drop(starts(&w, "s2"));
@@ -519,7 +525,7 @@ fn a_world_made_from_a_template_gets_the_releases_mended_entry() {
         "(from what the world was made with)",
         "unserved: entries.state-removed: w: eden:trial_rack: put back all the same: state field turn is gone",
         "entries: w: who is told what is in eden:trial_box, of the past as well: was {",
-        "entries: w: 3 put back for the old build, 0 kept",
+        "entries: w: 4 put back for the old build, 0 kept",
     ] {
         assert!(said.contains(line), "{line}: {said}");
     }
@@ -551,7 +557,7 @@ fn a_world_made_from_a_template_gets_the_releases_mended_entry() {
     let (code, said) = entries_cmd("stage", &dir, &release);
     println!("the next release:\n{said}");
     assert_eq!(code, 0, "{said}");
-    assert!(said.contains("3 changed and 0 added staged"), "{said}");
+    assert!(said.contains("4 changed and 0 added staged"), "{said}");
     assert!(!said.contains("entries.state-"), "{said}");
     supervisor::deploy::swap_entries(&dir, true).unwrap();
     told_again(starts(&w, "s5"), false);

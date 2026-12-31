@@ -28,8 +28,9 @@ export function watchConsole(page) {
   const errors = [];
   page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text().slice(0, 300)); });
   page.on('pageerror', (e) => errors.push(`pageerror: ${String(e.message ?? e).slice(0, 300)}`));
-  // which address failed, its path only (a console 404 does not say)
-  page.on('response', (r) => { if (r.status() >= 400) { try { errors.push(`${r.status()} ${new URL(r.url()).pathname.slice(0, 160)}`); } catch { /* not a URL */ } } });
+  // which address failed, its path only (a console 404 does not say); a long one keeps its end, which names the part
+  const cut = (path) => (path.length > 160 ? `${path.slice(0, 100)}…${path.slice(-59)}` : path);
+  page.on('response', (r) => { if (r.status() >= 400) { try { errors.push(`${r.status()} ${cut(new URL(r.url()).pathname)}`); } catch { /* not a URL */ } } });
   return { errors, since: (n) => errors.slice(n) };
 }
 
@@ -46,13 +47,30 @@ export function pageState(page) {
         prop: en.state?.prop ?? null, seatHeight: en.state?.seatHeight ?? null };
     }) : [];
     const speech = (v?.speech ?? []).slice(-12).map((x) => ({ soul: x.from?.soulId ?? null, who: x.from?.name ?? null, text: x.text ?? null, tick: x.tick }));
+    // #11402: what of it can be read on the screen, and where (a bubble over the head, the open card, a subtitle), and over whose head a
+    // mark says that they speak (the bubble itself, else the dot)
+    const readable = (el, ...within) => {   // at least half a line of it, inside the screen and every box it scrolls in
+      const r = el.getBoundingClientRect(), boxes = [{ top: 0, left: 0, bottom: innerHeight, right: innerWidth }, ...within.map((w) => w.getBoundingClientRect())];
+      const high = Math.min(r.bottom, ...boxes.map((b) => b.bottom)) - Math.max(r.top, ...boxes.map((b) => b.top)), wide = Math.min(r.right, ...boxes.map((b) => b.right)) - Math.max(r.left, ...boxes.map((b) => b.left));
+      return r.height > 0 && wide > 0 && high > Math.min(r.height, 16) / 2 && el.checkVisibility({ opacityProperty: true, visibilityProperty: true });
+    };
+    const over = (what) => [...document.querySelectorAll(`.world-speech-bubble > ${what}`)].filter((el) => readable(el)).map((el) => ({ soul: el.parentElement.dataset.soulId, text: el.textContent }));
+    const own = (el) => [...el.childNodes].filter((n) => n.nodeType === 3).map((n) => n.data).join('').trim(), bubbles = over('[data-speech-popup]');
+    const shown = {
+      words: [...bubbles.map((x) => ({ where: 'above', ...x })),
+        ...[...document.querySelectorAll('.human-panel .dlg-lines > li')].filter((li) => readable(li, li.parentElement, li.closest('.human-panel'))).map((li) => ({ where: 'card',
+          of: li.closest('.human-panel').querySelector('#soul-card-name')?.textContent?.trim() ?? null, who: li.querySelector('b')?.textContent ?? null, text: own(li) })),
+        ...[...document.querySelectorAll('.subtitles p > span')].filter((el) => readable(el)).map((el) => ({ where: 'subtitle',
+          who: el.querySelector('b') ? own(el.querySelector('b')).replace(/:$/, '') : null, text: own(el) }))],
+      marks: [...new Set([...bubbles, ...over('[data-speaking-dot]')].map((x) => x.soul))],
+    };
     const cam = globalThis.__soulsCamera;
     const chip = document.querySelector('.viewer-camera-chip');
     const card = document.querySelector('article.soul-card');
     const q = (s) => document.querySelector(s);
     return {
       at: Date.now(), url: location.href, title: document.title,
-      souls, speech,
+      souls, speech, shown,
       camera: cam ? { p: cam.p, pivot: cam.pivot } : null,
       chip: chip ? { camera: chip.dataset.camera ?? null, followSoul: chip.dataset.followSoul ?? null, text: chip.textContent?.trim() ?? '' } : null,
       navbar: [...document.querySelectorAll('.my-souls [aria-label^="Open "]')].map((b) => b.getAttribute('aria-label')),
@@ -72,6 +90,22 @@ export function pageState(page) {
 export async function waitLive(page, sec = 15) {
   const t0 = Date.now();
   try { await page.waitForFunction(() => /^Live/.test(document.querySelector('[data-viewer-status]')?.textContent?.trim() ?? ''), null, { timeout: sec * 1000 }); return (Date.now() - t0) / 1000; } catch { return null; }
+}
+
+/** A page of the walk's own that is not the one being timed stops drawing: a walk that timed Eden while it drew Eden in a
+ *  second page read 23 s where the same machine alone takes about 10. Cookies stay, so a signed-in page is still signed in. */
+export const restPage = (page) => page.goto('about:blank').catch(() => {});
+
+/** The page's own marks on its way to Live (sim:<name>, apps/web/src/arrival-marks.ts), each at its first time in seconds
+ *  since the page began, and how long its main thread was held till then. '' when the page has none. */
+export async function wayToLive(page) {
+  return page.evaluate(async () => {
+    const at = new Map(); for (const m of performance.getEntriesByType('mark')) if (m.name.startsWith('sim:') && !at.has(m.name)) at.set(m.name, m.startTime);
+    const end = at.get('sim:live') ?? performance.now(); let held = 0;
+    await new Promise((done) => { try { new PerformanceObserver((l, o) => { for (const e of l.getEntries()) if (e.startTime < end) held += e.duration; o.disconnect(); done(); }).observe({ type: 'longtask', buffered: true }); } catch { done(); } setTimeout(done, 500); });
+    const way = [...at].filter(([, t]) => t <= end).sort((x, y) => x[1] - y[1]).map(([n, t]) => `${n.slice(4)} ${(t / 1000).toFixed(1)}`);
+    return way.length ? `The page's own marks, s: ${way.join(', ')}; main thread held ${(held / 1000).toFixed(1)} s` : '';
+  }).catch(() => '');
 }
 
 /** Opens the Soul `id`'s card and keeps the person's camera on it, as the card's Follow does. → false when the card
@@ -133,9 +167,18 @@ export async function openTimed(page, url, { sec = 15, everyMs = 100 } = {}) {
   return { sec: at, response: await nav };
 }
 
+/** #11909: a request that did not come of this page's New Soul is a line on it, not a card. Says "It is mine" to the one
+ *  with `code`, or with the asked-for `name` (or to the first), so that its card comes up. → whether there was one to say it to. */
+export async function openLine(page, code = null, name = null) {
+  const lines = code ? page.locator(`[data-pair-mine="${code}"]`) : name ? page.locator('[data-pair-line]', { hasText: name }).locator('[data-pair-mine]') : page.locator('[data-pair-mine]');
+  if (!await lines.count().catch(() => 0)) return false;
+  return lines.first().click({ timeout: 5000 }).then(() => true, () => false);
+}
+
 /** The pending approval card on the page, the new engine's (`data-pair-request`, `scope` soul or creator) or the account
  *  card (`data-approval`). → {code, scope, name, text} or null */
-export function readCard(page, scope = 'soul') {
+export async function readCard(page, scope = 'soul') {
+  if (scope === 'soul') await openLine(page);
   return page.evaluate((scope) => {
     const shown = (el) => el.getClientRects().length > 0;
     for (const c of document.querySelectorAll('[data-pair-request][data-pair-state="pending"]')) {

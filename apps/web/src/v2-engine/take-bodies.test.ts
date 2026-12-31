@@ -109,7 +109,7 @@ test('the pure parts: seats, postures, props and what is held when', () => {
 
 test('a body with no body kind is the same default person on both pages', () => {
   // the v2 page's BODIES (crowd/bodies.ts), its people in its order, and its id hash (FNV-1a), which picks a default
-  // person by `hash(id) % defaults`: pinned here (X1), so this needs nothing from v2/web
+  // person by `hash(id) % defaults`: pinned here (X1)
   const v2Bodies = ['casual', 'punk', 'woman'];
   const v2Hash = (x: string) => { let h = 2166136261; for (let i = 0; i < x.length; i++) h = Math.imul(h ^ x.charCodeAt(i), 16777619); return h >>> 0; };
   assert.deepEqual([...LOOKS], v2Bodies, 'the v2 page\'s people, in its order');
@@ -241,7 +241,11 @@ test('whoever sits in the open car rests the feet on its floor: a contact point 
     assert.deepEqual(seatOf('eden:open_car@1', p.row, p), { height: p.row[2] - top, lie: false }, 'the body stands on the floor, its seat as high as a chair over it');
   }
   // What is pedalled has its cranks for the feet, and a chair stands on the ground.
-  for (const kind of ['vehicles/bicycle', 'vehicles/open_bus']) for (const p of bodySlotsOf(read(kind))) assert.equal(p.feet, undefined, kind);
+  for (const p of bodySlotsOf(read('vehicles/bicycle'))) assert.equal(p.feet, undefined, 'bicycle');
+  // #10926: whoever drives the bus has both hands on its wheel and the feet on its floor; its riders hold nothing, and have the floor that is drawn (#11278).
+  const bus = bodySlotsOf(read('vehicles/open_bus'));
+  assert.deepEqual(bus.map((p) => [p.row[0], p.holds, p.feet, p.line]), [[1, undefined, 620, undefined], [2, undefined, 620, undefined], [3, undefined, 620, undefined], [4, [700, 1290, 4620], 600, true]]);
+  assert.deepEqual(bodySlotsOf(read('vehicles/open_car')).filter((p) => p.line), [], 'the car goes by its own steering, along no line');
   // Turned about, the point before a place is before it still.
   const turned = { owner: 'thing', points: { rest: { role: 'contact', at_mm: [500, 150, 0] } }, slots: { a: { admits: 'body', posture: 'sit', at_mm: [0, 700, 0], yaw_mdeg: 90000 }, b: { admits: 'body', posture: 'sit', at_mm: [0, 700, 0], yaw_mdeg: -90000 } } };
   assert.deepEqual(bodySlotsOf(turned).map((p) => p.feet), [150, undefined]);

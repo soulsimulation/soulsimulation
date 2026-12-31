@@ -91,12 +91,25 @@ test('reservation from souls:reserves, known before the body arrives, gone with 
   assert.equal(f.of('a')!.ride, null);
 });
 
-test('a ride is the thing the body is a child of; on a course it moves; its size is its solids, scaled', () => {
+test('#11327: the thing a body only moves at (`souls:moves-at`) is reserved too, and stays so from one link to the other', () => {
+  const f = new WorldFacts();
+  f.snapshot(world);
+  const using = (t: number, ...links: [string, string][]) => { f.part(part(t, [node('a', 'souls:body@1', 'ground', { soul: 'soul-a', links })])); return f.of('a')!.reserved?.id ?? null; };
+  assert.equal(using(1, ['souls:moves-at', 'bench']), 'bench');
+  assert.equal(using(2, ['souls:reserves', 'bench']), 'bench');
+  assert.equal(using(3, ['souls:moves-at', 'balloon']), 'balloon');
+  assert.equal(using(4), null);
+  // read from the thing's end
+  f.part(part(5, [node('bench', 'core/bench@1', 'ground', { solids: [[0, 0, 900, 250, 0, 0, 450, 0, 0]], links: [['souls:moves-at', 'b']] })]));
+  assert.equal(f.of('b')!.reserved!.id, 'bench');
+});
+
+test('a ride is the thing the body is a child of; on a course it moves; its size is its own solids, not scaled again', () => {
   const f = new WorldFacts();
   f.snapshot(world);
   f.part(part(1, [node('b', 'souls:body@1', 'balloon', { soul: 'soul-b', slot: 2 })]));
   { const { pose, frame, ...ride } = f.of('b')!.ride!;
-    assert.deepEqual(ride, { id: 'balloon', kind: 'core/balloon@1', slot: 2, moving: true, course: true, seat: false, box: { cx: 0, cz: 0, hx: 2000, hz: 2000, y0: 0, y1: 24_000 } });
+    assert.deepEqual(ride, { id: 'balloon', kind: 'core/balloon@1', slot: 2, moving: true, course: true, seat: false, box: { cx: 0, cz: 0, hx: 1000, hz: 1000, y0: 0, y1: 12_000 } });
     assert.ok(pose && frame); }
   // a sample moves it back onto the ground between records
   f.part(part(2, [], { samples: [['b', 'ground', null, 2_500_000, 1, 2, 3]] }));
@@ -157,7 +170,8 @@ test('publicLinks keeps public member and reserves links, and kinds\' own links 
     [id(9), 'souls:member', 'not an id', everyone],
     [id(10), 'eden:player', id(11), everyone],
     [id(12), 'eden:player', id(13), some],
-  ], (v) => { if (!Array.isArray(v)) throw Error('id'); return key(v); }), [['souls:member', 'k5'], ['souls:reserves', 'k6'], ['eden:player', 'k11']]);
+    [id(14), 'souls:moves-at', id(15), everyone],
+  ], (v) => { if (!Array.isArray(v)) throw Error('id'); return key(v); }), [['souls:member', 'k5'], ['souls:reserves', 'k6'], ['eden:player', 'k11'], ['souls:moves-at', 'k15']]);
   assert.equal(publicLinks([], key), undefined);
   assert.equal(publicLinks(undefined, key), undefined);
 });
@@ -300,4 +314,54 @@ test('#6832: a thing whose kind the stream does not define reads the page\'s con
     assert.deepEqual(f.looks('e_harp2')!.state, { music: 'silent' });
     assert.deepEqual(f.looks('e_harp2')!.table, [moodRow]);
   } finally { setKindEntries(new Map()); }
+});
+
+test('#10941: a line reaches whom the world says it reaches: those near on the same floor, or the others of an activity and nobody else', () => {
+  // worldd/src/views/subscription.rs `within_reach`, `circle_of`: 5 m over the floor they share; an activity's members 30 m, however near the rest
+  const f = new WorldFacts(), at = (id: string, x: number, parent = 'ground', more = {}) => node(id, 'souls:body@1', parent, { soul: `soul-${id}`, pos: [x * 1e6, 0, 0], ...more }), reached = (b: string, mm = 5000, to: string | null = null) => f.hears(b, mm, to).sort();
+  f.snapshot(world);
+  f.part(part(1, [at('a', 0), at('b', 5), at('c', 1, 'f0'), at('d', 5.1), at('e', 29), at('g', 31), node('b', 'souls:body@1', 'bench', { soul: 'soul-b', slot: 0, pos: [5e6, 0, 0] })]));
+  assert.deepEqual([reached('a'), reached('c'), reached('a', 12_000), reached('nobody')], [['b'], [], ['b', 'd'], []], 'one on a bench is on its floor; one on another floor hears nothing');
+  // a sample moves it on
+  f.part(part(2, [], { samples: [['d', 'ground', null, 2.5e6, 4.9e6, 0, 0]] }));
+  assert.deepEqual(reached('a'), ['b', 'd']);
+  const dance = (...who: string[]) => node('dance', 'souls:dance@abc', 'ground', { crewMembers: who.map((b) => crew('one', b)), fields: { 2: 2 } });
+  f.part(part(3, [dance('a')]));
+  assert.deepEqual(reached('a'), ['b', 'd'], 'alone in one: as in none');
+  f.part(part(4, [dance('a', 'e', 'g')]));
+  assert.deepEqual([reached('a'), reached('b'), reached('a', 12_000)], [['e'], ['a', 'd'], ['b', 'd']], 'a shout keeps its reach');
+  // the one it names hears it too, member or not, when within the line's own reach, and nobody else is added; a thing hears nothing
+  assert.deepEqual([reached('a', 5000, 'b'), reached('a', 5000, 'g'), reached('b', 5000, 'e'), reached('a', 5000, 'c'), reached('a', 5000, 'bench'), reached('a', 5000, 'nobody')],
+    [['b', 'e'], ['e'], ['a', 'd'], ['e'], ['e'], ['e']]);
+  // and two who name nobody talk, on the page's own facts
+  const line = (at: number, body: string, to: string | null = null) => ({ t: 'said' as const, at, body, length: 1e6, reach: 5000, to, heard: [] });
+  f.part(part(5, [], { told: [line(5.5e6, 'b')] })); f.part(part(6, [], { told: [line(6.8e6, 'd')] }));
+  assert.deepEqual(f.happenings.now(6.9e6).filter((h) => h.what === 'talk').map((h) => h.who), [['b', 'd']]);
+  // but no talk with one named who is far off
+  f.part(part(20, [], { told: [line(19.8e6, 'b', 'g')] }));
+  assert.deepEqual(f.happenings.now(19.9e6).filter((h) => h.what !== 'activity').map((h) => [h.what, h.target]), [['line', 'g']]);
+});
+
+test('#10941: one in a seat hears from that seat, not from the middle of the row', () => {
+  // worldd/src/views/interest.rs `on_floor`: a seated body's record is at 0 in its thing's frame, and the thing says where its seats are
+  const f = new WorldFacts(), turned: [number, number, number, number] = [Math.round(Math.SQRT1_2 * 2 ** 30), 0, Math.round(Math.SQRT1_2 * 2 ** 30), 0]; // a quarter turn: the row lies along z
+  const sits = (id: string, slot: number) => node(id, 'souls:body@1', 'row', { soul: `soul-${id}`, slot, pos: [0, 0, 0] });
+  f.snapshot({ removed: [], nodes: [node('ground', 'eden:ground@1', null), node('row', 'core/bench@1', 'ground', { pos: [20e6, 0, 0], rot: turned, slots: [[1, -6000, 450, 0, 0, 1], [2, 6000, 450, 0, 0, 1], [3, 2000, 450, 0, 0, 1]] }),
+    sits('l', 1), sits('r', 2), sits('m', 3), node('s', 'souls:body@1', 'ground', { soul: 'soul-s', pos: [20e6, 0, 9e6] })] });
+  const reached = (b: string) => f.hears(b, 5000).sort();
+  assert.deepEqual([reached('l'), reached('r'), reached('m'), reached('s')], [['s'], ['m'], ['r'], ['l']], '12 m apart on one row; and one who stands by its end is heard there');
+  // the row is moved: its seats with it
+  f.part(part(1, [node('row', 'core/bench@1', 'ground', { pos: [60e6, 0, 0], rot: turned, slots: [[1, -6000, 450, 0, 0, 1], [2, 6000, 450, 0, 0, 1], [3, 2000, 450, 0, 0, 1]] })]));
+  assert.deepEqual([reached('l'), reached('r')], [[], ['m']]);
+});
+
+test('#10941: the facts hold what goes on, from the parts the page is given; a fault there stops no other fact', (c) => {
+  const f = new WorldFacts(), said = c.mock.method(console, 'error', () => {});
+  f.snapshot(world);
+  f.part(part(1, [], { told: [{ t: 'walk', at: 1.2e6, body: 'a', to: 'b' }, { t: 'said', at: 1.5e6, body: 'b', length: 2e6, reach: 5000, to: 'a', heard: [] }] }));
+  assert.deepEqual(f.happenings.now(1.6e6).map((h) => [h.what, h.who, h.target]), [['walk', ['a'], 'b'], ['line', ['b'], 'a'], ['talk', ['b', 'a'], null]]);
+  f.part(part(2, [])); // a part with nothing told (an older reader's) says nothing new
+  assert.deepEqual(f.happenings.over(1.6e6, 4e6).map((o) => [o.happening.what, o.at]), [['line', 3.5e6]]);
+  for (const n of [3, 4]) f.part(part(n, [node(`lamp${n}`, 'core/lamp@1', 'ground')], { told: [null as never] }));
+  assert.deepEqual([f.changesSince(-1).map((x) => x.id), said.mock.callCount()], [['lamp3', 'lamp4'], 1]);
 });

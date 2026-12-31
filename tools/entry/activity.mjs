@@ -13,7 +13,7 @@
 // into the place); a role near the activity with no posture and no slots stays where it is: link and unlink alone. A role standing on open ground near the activity (`in: "here"` with `slots`) gets its places and
 // stands and no form: it is joined through the activity's offer and accept. A role's `join` and `leave` add needs, steps and effects after the written ones and name their
 // events. `howto` writes the role's how-to line; `card`, `category` and `synonyms` the card. Everything else in the
-// entry (state, geometry, extra points, extra slots (a place a thing rests in, #8301's bread), extra forms, looks, text) is carried as written. The cases: per role (casesOf),
+// entry (state, geometry, extra points, extra slots (a place a thing rests in, #8301's bread), extra forms, reactions, moves, looks, text) is carried as written. The cases: per role (casesOf),
 // and for each form the file adds, every need met, each need unmet and done (ownFormCases, #7244); a form it cannot
 // write them for is named under `cases_not_written` with why, and one whose every-need-met and effect cases another file
 // gives is left to them.
@@ -27,8 +27,9 @@ import {fileURLToPath} from 'node:url';
 import {isMain} from '../lib/is-main.mjs';
 import {canonical, loadDir, parseEntry, validateEntry} from './format.mjs';
 
-/** The members of an activity's roles that are not roles: its now line and how long a proposal lasts (#6481). */
-const NOT_ROLES = ['now', 'lasts_s'];
+/** The members of an activity's roles that are not roles: its now line, how long a proposal lasts (#6481), and that two of
+ *  its members need the ground between them free (#11932). */
+const NOT_ROLES = ['now', 'lasts_s', 'across'];
 
 const ROOT = fileURLToPath(new URL('../../', import.meta.url));
 export const ACTIVITY_FORMAT = 'souls-activity/1';
@@ -36,9 +37,9 @@ export const ACTIVITIES_DIR = join(ROOT, 'content/activities');
 export const KINDS_DIR = join(ROOT, 'content/kinds');
 export const CASES_DIR = join(ROOT, 'packages/form-rules/cases');
 
-const TOP = ['format', 'kind', 'owner', 'card', 'category', 'synonyms', 'state', 'links', 'points', 'slots', 'geometry', 'roles', 'forms', 'motion', 'loose', 'looks', 'text'];
+const TOP = ['format', 'kind', 'owner', 'card', 'category', 'synonyms', 'state', 'links', 'points', 'slots', 'geometry', 'roles', 'forms', 'reactions', 'moves', 'motion', 'loose', 'looks', 'text'];
 /** A role's keys carried into the entry as written (format.mjs `roles` checks them). */
-const CARRIED = ['need', 'least', 'turns', 'crew', 'open', 'part', 'turn', 'leads', 'move', 'on_beat', 'follows'];
+const CARRIED = ['need', 'least', 'turns', 'crew', 'open', 'part', 'turn', 'leads', 'move', 'moves', 'round', 'on_beat', 'follows', 'handed'];
 const ROLE = [...CARRIED, 'most', 'places', 'join', 'leave', 'howto'];
 const EXTRA = ['events', 'needs', 'steps', 'effects'];
 const NAME = /^[a-z][a-z0-9_]*$/;
@@ -92,7 +93,7 @@ export function shortErrors(s) {
   const verbs = new Set();
   const anyShape = Object.entries(s.roles).some(([n, r]) => !NOT_ROLES.includes(n) && r?.places?.shape !== undefined);
   for (const [name, r] of Object.entries(s.roles)) {
-    if (NOT_ROLES.includes(name)) continue; // the activity's now line and how long a proposal lasts, carried as written
+    if (NOT_ROLES.includes(name)) continue; // the activity's own lines, carried as written
     const p = `roles.${name}`;
     if (!NAME.test(name)) err(p, 'a role\'s name is lower-case letters, digits and "_"');
     if (!isObj(r)) { err(p, 'a role is an object: {"need", "most", "places"}'); continue; }
@@ -199,7 +200,7 @@ export function expand(s, {from} = {}) {
         const stand = d.stand ?? `by_${slot}`;
         const yaw = d.yaw_mdeg !== undefined && {yaw_mdeg: d.yaw_mdeg};
         points[stand] = {role: 'stand', at_mm: d.stand_mm ?? d.at_mm, ...yaw};
-        slots[slot] = own ? {admits: 'body', posture: 'sit', most: 1, at_mm: d.at_mm, ...yaw, stand, ...(d.hands_at !== undefined && {hands_at: d.hands_at})} : {admits: 'body', most: 1, at_mm: d.at_mm, stand};
+        slots[slot] = own ? {admits: 'body', posture: 'sit', most: 1, at_mm: d.at_mm, ...yaw, stand, ...(d.hands_at !== undefined && {hands_at: d.hands_at})} : {admits: 'body', most: 1, at_mm: d.at_mm, ...(!standing && d.yaw_mdeg && yaw), stand}; // (on the thing one faces by the place's own yaw, not by its stand point's)
       }
       role.places = standing ? {in: 'here', slots: Object.keys(r.places.slots), within_mm: r.places.within_mm} : {in: 'this', slots: Object.keys(r.places.slots), ...(own && {posture: 'sit'})};
     }
@@ -259,11 +260,13 @@ export function expand(s, {from} = {}) {
     geometry: s.geometry,
     roles: entryRoles,
     forms: {...forms, ...s.forms},
+    ...(s.reactions !== undefined && {reactions: s.reactions}),
     motion: s.motion ?? {how: 'fixed'},
     loose: s.loose ?? {ever: true},
+    ...(s.moves !== undefined && {moves: s.moves}),
     ...(s.looks !== undefined && {looks: s.looks}),
     text: {card: s.card, ...Object.fromEntries(words.map((w) => [w, w.replace(/_/g, ' ')])), ...howtoText, ...s.text},
-    card: {text: 'card', category: s.category, synonyms: s.synonyms ?? []},
+    card: {text: 'card', category: s.category, ...(s.synonyms?.length && {synonyms: s.synonyms})},
     ...(Object.keys(howtos).length && {howtos}),
   };
   if (!Object.keys(entry.points).length) delete entry.points;

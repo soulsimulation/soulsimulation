@@ -75,7 +75,7 @@ fix.**
 | `stalled` | health file was rewritten between two reads 2.5 s apart and no tick was counted |
 | `lag` | oldest queued item is older than the declared bound, 5 s (`--lag-bound-ms`; a tick's budget is 50 ms) |
 | `restart-loop` | supervisor gave up serving it: five starts in five minutes |
-| `stream` | public stream (`health.json` `stream.state`) is `stopped`, still `recovering` more than 5 minutes after its last start, or `degraded` (its recovery refused, tried again) for more than 15 minutes, timed by the watcher from the run that first saw it (#8431): the world answers but no viewer sees it. The message names the fault |
+| `stream` | public stream (`health.json` `stream.state`) is `stopped`, still `recovering` more than 5 minutes after its last start, or `degraded` (refused at a start or while it served, and tried again) for more than 15 minutes, timed by the watcher from the run that first saw it (#8431): the world answers but no viewer sees it. The message names the fault |
 | `not-waking` | asleep, was to be started more than a minute ago, and is not up: the alarm daemon calls a start with no word from the world after 30 s lost (`not-up.json` under the worlds root; an archived world is never in it). Look at `journalctl -u worldd@<world>` and `-u souls-alarms` |
 | `no-alarm` | asleep for more than a minute with no line in the machine's alarm record, so no alarm and no act starts it. The alarm daemon looks once a minute (`no-alarm.json` under the worlds root; an archived world is never in it). Start it: `bash v2/tools/ops/world-start.sh <world>`; it sleeps again by itself. Was it stopped on purpose while it slept, by an install from before this was told: `bash v2/tools/ops/world-stop.sh <world>` once more, which writes the stop down |
 | `restarting` | started three times or more in the last 15 minutes (a world killed every few minutes never reaches `restart-loop`) |
@@ -454,14 +454,18 @@ canary's Souls folder, writes the Soul's two home files (`config.json`, `credent
 `CANARY_SOUL`, and runs the client in that folder: the client in the canary's Souls folder is given as
 `--client "$HOME/souls/soul.mjs"`. The steps, each with a 60 s limit and the whole run under 4 minutes, so runs never
 stack: `start`; `status` each second until it says connected, synced and in the world (`signin_s`); `act wave --wait`
-(`receipt_s`); `quit`, always, so each run measures a fresh connection.
+(`receipt_s`); `quit`, always, so each run measures a fresh connection. A wave refused as `intent.stale-seq`, and no
+other, is sent once more, as the client tells a person to; its line then says `first`, and the job is red with
+"first act refused, second taken": the Soul acts, and a person in its place would have been refused once.
 
 Each run appends one line to `canary.jsonl` (kept eight days in the Actions cache, `canary-state-*`): `at`, `ok`, the
-step that failed and its refusal's name, `signin_s`, `receipt_s`, the client's version, the version the world serves,
+step that failed and its refusal's name, `first` when the first act was numbered too low, `signin_s`, `receipt_s`, the client's version, the version the world serves,
 the world's build, and `woke: true` when the look (`WATCH_TOKEN`) said the world was asleep at the start (it then
-measures the wake too). The run's public log is one line of counts; each run's job summary has the day so far (UTC),
-the same as `node v2/tools/ops/watch/canary.mjs --day <YYYY-MM-DD> --out canary.jsonl`: runs, failures, median and
-worst seconds to the receipt, and the share of runs that woke the world. The last run of a day has the whole day.
+measures the wake too). The run's public log is one line of counts, with the step that failed and its refusal's name.
+A failed run is a red job in a green run, so a look at the workflow shows it and nobody is mailed every five minutes.
+Each run's job summary has the day so far (UTC), the same as
+`node v2/tools/ops/watch/canary.mjs --day <YYYY-MM-DD> --out canary.jsonl`: runs, failures, first
+acts refused for their number (`first_acts_refused`), median and worst seconds to the receipt, and the share of runs that woke the world. The last run of a day has the whole day.
 
 ### Making the test Soul (once, the owner)
 
@@ -488,9 +492,9 @@ Its messages go where the watcher's go: the Discord channel when `WATCH_DISCORD_
 
 ### What its messages mean
 
-Two failed runs in a row send one message; the first good run after them sends one; nothing in between. A message
-that could not be sent is sent on the next run. A failed run is a reason to look, never to restart anything: a
-restart by hand hides the cause.
+Two failed runs in a row send one message, and while it lasts one more each day; the first good run after them sends
+one. A message that could not be sent is sent on the next run. A failed run is a reason to look, never to restart
+anything: a restart by hand hides the cause.
 
 | message | what failed | where to look |
 |---|---|---|
@@ -500,6 +504,8 @@ restart by hand hides the cause.
 | `... at status: not-connected` | the client never connected in 60 s | the gateway of `release-probe`, the front door's socket route, and whether the world woke (the watcher's messages) |
 | `... at status: not-in-world` or `syncing` | connected, but its body is not in its copy in 60 s | the world's log; a body gone from the world |
 | `... at act: <refusal>` | the world refused the wave by that name | the world's log for that refusal |
+| the job's `first act refused, second taken` (no message) | the client was told a number too low at sign-in, and put it right after the refusal (#11824) | the client's release |
+| `... at act: intent.stale-seq` | the same, for two acts in a row: the Soul's acts are numbered below what the world has seen: a client that starts with no notes, after the gateway started anew (#11824) | the client's release: it is the client that numbers. An owner whose Soul starts on another computer meets the same |
 | `... at act: timeout` or `still-running` | the wave's receipt did not end in 60 s | a stalled world (the watcher's `stalled` or `lag`) |
 | `... at quit: <refusal>` | the client's background process did not end | the client's release (it ended with the runner) |
 | `Souls recovered: the canary Soul acts on production again (...)` | a good run after a told failure, with its two times | nothing |

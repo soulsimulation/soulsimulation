@@ -273,64 +273,45 @@ everything in place, and `--from <step>` resumes.
 | Step | Does | Writes |
 | --- | --- | --- |
 | preflight | server root, web build, CLI, Playwright, model CLIs, machine gate, plan usage | `preflight.json` |
-| provision | starts a local dev world from the scenario's genesis (dev auth, fake native minds), with its per-request record on; `--world <url>` uses a world already up elsewhere and skips this | `world.json`, `server/world.log`, `server/requests.jsonl` |
+| provision | starts a local dev world from the scenario's genesis (dev auth, fake native minds); `--world <url>` uses a world already up elsewhere and skips this | `world.json`, `server/world.log`, `server/requests.jsonl` |
 | seats | one folder per seat; the seat agent onboards from the world's served instructions, as a friend's agent would | `seats/<id>/seat.json` |
 | play | the director runs personas or a script against the seats; the observer samples world truth and screenshots | `personas/`, `evidence/`, `shots/`, transcripts |
-| close | stops seats; collects each seat's session record and prints #1752's measures per instruction; stops the world unless `--keep-world` | `close.json`, `record.json`, `seats/<id>/record/`, `MEASURES.md` |
+| close | stops seats; writes the run's record and prints #1752's measures per instruction; stops the world unless `--keep-world` | `close.json`, `record.json`, `seats/<id>/record/`, `MEASURES.md` |
 | review | oracles, reviewer scores, issues, feature requests, emergence | `oracles.jsonl`, `ledger.tsv`, `issues.*`, `feature-requests.*`, `emergence.json` |
 | develop | a draft spec per issue and feature request | `specs/<id>.md` |
 | report | report, player's-eye journal, metrics, replay record | `REPORT.md`, `journal.md`, `metrics.json`, `replay.json` |
 
 ### Seats
 
-A seat is a headless coding agent with its own folder and one session for the whole run. Two adapters exist:
-`claude-headless` (`claude -p`, no MCP, a short allowlist of relative-path tools) and `codex-headless`
-(`codex exec`). The harness writes only an identity seed and the record switch into the folder before onboarding. It never reads the seat's
-credentials afterwards. Seats are told to run one command per tool call, from the seat folder, with relative paths
-(`node eden.mjs ...`), and no `cd` or `&&` chains. Between turns a Claude seat keeps `node eden.mjs listen` running,
-and when it exits with messages the harness wakes the seat with that output, as Claude Code does for a finished
-background task. In the Soul eval (#2498) a listen that ends on serve's `plan-stopped` or `plan-finished` wake is a turn
-too, as the owner's scheduler gives one. Codex seats wake only when `wake: true`. An optional god seat sets itself up from the world's
-served god skill. Before each turn a Claude seat (god seat included) runs `claude auth status`; on a failure it checks once
-more after 5 s, and if that fails too the turn is not run. It is recorded in `turns.jsonl` with `authFailed: true` and
-listed in `infrastructure-invalid.jsonl` (check `H-g`), so a signed-out CLI never scores as the agent's failure. Only
-the pass or fail and the exit code are kept, never the status output.
+On the new engine a scenario's or a cast's seats are `scripted-owner` seats: no model, only the served client, by the
+rules of [their script](../../tools/playtest/runs/README.md) (`arena/new-engine/director.mjs`); a live seat is refused there.
+The battery's live seats and the onboarding runs (`arena/new-engine/live.mjs`, `onboard.mjs`) are headless `claude -p`
+agents, each with its own folder and one session for the whole run (`arena/adapters/claude-headless.mjs`: no MCP, a
+short allowlist of relative-path tools). The harness never reads a seat's credentials.
 
 A Claude seat starts from a clean environment, not the launcher's (#1687). It gets HOME, PATH, USER, LOGNAME, LANG,
 LC_ALL, TERM, SHELL, TMPDIR, CLAUDE_CONFIG_DIR, ANTHROPIC_API_KEY and CLAUDE_CODE_OAUTH_TOKEN, plus the seat's own
 settings. Add further names with `PLAYTEST_SEAT_ENV_PASS` (comma- or space-separated). An agent session's own variables
 can turn on extra tools: on #1098 they added about 14k tokens to every call. **Seat check:** when a new session's first
 call carries more input context than `PLAYTEST_SEAT_CTX_MAX` (default 20000 tokens; 0 turns the check off), that
-turn ends at once. The seat then takes no further live turn, and `turns.jsonl` records `seatCheck`. `run-specs.sh` stops
-the arm after such a run (exit 8). For #1098's CTRL the first call carried 17.4k.
+turn ends at once, and its record says so (`seatCheck`). `run-specs.sh` stops the arm after such a run (exit 8). For #1098's CTRL the first call carried 17.4k.
 
-### The full session record
+### The run's record
 
-Every seat runs with the client's full record on (#1773, client 2.29.0 and later): the harness writes an empty
-`.eden-record-on` into the seat folder with the identity seed, before the seat's first command (`.souls/` once a seat
-has moved into a Souls home). Nothing the agent sees changes. `seat.record: false` turns it off for one seat; a
-scenario's `record: false` skips the collecting.
-
-At close, while the world still answers, each seat's record is collected with `tools/soul-trace/collect.mjs` into
-`seats/<id>/record/`: the client's record and `serve` log, the seat's raw Claude Code transcript (its reasoning and tool
-calls, found under the seat's `CLAUDE_CONFIG_DIR`), the end state of every receipt and owner message, and the versions.
-`record.json` in the run folder names, per seat, that bundle, the harness's own turns, transcript and `listen.jsonl`, the
-persona's transcript (`personas/<id>/turns.jsonl`, the stand-in owner's messages and reasons), the observer's evidence
-packs, and the world's log and per-request record. **The bundles are private**: never attach one, or quotes from it, to
-an issue, a pull request or a proof. A proof is an analysing agent's written findings, checked with
-`tools/proof/publication.mjs`.
+At close, `record.json` in the run folder names, per seat, the Soul client's own command log, the harness's turns, transcript
+and `listen.jsonl`, the persona's transcript (`personas/<id>/turns.jsonl`, the stand-in owner's messages and reasons) and the
+observer's evidence packs, and beside them the world's log. A scenario's `record: false` skips it. **A seat's folder is
+private**: never attach it, or quotes from it, to an issue, a pull request or a proof. A proof is an analysing agent's
+written findings, checked with `tools/proof/publication.mjs`.
 
 **Measures.** The run prints, and writes to `MEASURES.md`, #1752's per-instruction measures and report
-(`tools/playtest/eval/measure.mjs`, `report.mjs`): success, model turns and API calls, world calls by route, first
-motion, client and server ms per call, refusals by code, tokens and cost. They are read from the collected record, so
-there is one recorder. An instruction runs from one owner message to the next. A message is judged when its words are
-an item of the scenario's `battery` (its `file`, or inline `items`), with that item's check against the observer's last
-sample in the window; other messages are listed but not judged. `firstMotion` is at the observer's `sampleSec`. Beside
-them, "Run facts" lists the agent's local lookups (`find`, `query`) that found nothing and how long each stretch of them
-took, and the world's own times from its per-request record.
+(`tools/playtest/eval/measure.mjs`, `report.mjs`): success, model turns and API calls, first motion, tokens and cost; what a
+run does not record reads `n/a`. An instruction runs from one owner message to the next. A message is judged when its words
+are an item of the scenario's `battery` (its `file`, or inline `items`), with that item's check against the observer's last
+sample in the window; other messages are listed but not judged. `firstMotion` is at the observer's `sampleSec`.
 
 `scenarios/session-1724-owner.json` is the shown run: #1724's five instructions, sent word for word by the
-`owner-1724` persona, on a fresh Eden 2026 world, one Sonnet seat, passive observer, deterministic review.
+`owner-1724` persona, on a fresh world from Eden's template, one Sonnet seat, passive observer, deterministic review.
 
 ### Personas
 
@@ -421,10 +402,10 @@ screenshots or transcripts. Machines without the original run folders can then r
 - **Use a quiet machine.** The machine gate requires a 1-minute load under 10 and at least 6 GB of reclaimable memory.
   A loaded machine produces slow client calls and false failures. `replay-set` waits for the gate (`--gate-wait-min`,
   default 30) and stops if it never clears. `--force-machine` continues and records the breach.
-- **On a busy machine, use the hamlet battery.** Eden 2026 takes minutes to boot on a loaded host, so the m4-v1 score
+- **On a busy machine, use the hamlet battery.** Eden takes minutes to boot on a loaded host, so the m4-v1 score
   then measures the host. `soul-eval.mjs run --battery m4-hamlet-v1 --seat <seat>` runs the m4-v1 items that have a
   place of their kind in `hello-hamlet`, which boots in seconds; the battery file lists the items it leaves out and
-  why. Each episode's world boot time is in the report. Use m4-v1 on Eden 2026 for the full score on a quiet host.
+  why. Each episode's world boot time is in the report. Use m4-v1 on Eden for the full score on a quiet host.
   `--battery harder-hamlet-v1` is the same port of harder-v1 (errands, a greeting, a refusal to recover from);
   `harder-hamlet-v2` (#2477) has the same checks, with the cottage bench's wording and the 3600 s cap fixed.
   On Eden, `harder-v2` (#2498) is harder-v1 with the errand's timeout at 600 s and the 3600 s cap; v1 stays as scored.
@@ -471,7 +452,7 @@ from `v2/` once per repeat, on the runner's own cores as `walk` does. Each repea
 job summary, and the artifact `timed-run-v2-bench-<run>` holds `v2-bench-build.log`, `v2-bench-r<k>.log` and
 `timed-run.json` (each repeat's exit code, wall time, CPU count and the 1- and 5-minute load at its start and end).
 A bench that reads generated inputs names a prep after the bin: `--prep eden-facts` (#3185) installs the ref's
-packages (no media), then, before the build and untimed, writes N1's export of Eden 2026 into the per-run directory; the bench's
+packages (no media), then, before the build and untimed, writes N1's export of Eden into the per-run directory; the bench's
 arguments name it `@facts` (the walkers take their places from it; N18's labels of the old engine went with it, #7135). The prep's log is `v2-bench-prep.log`, and `timed-run.json` records each
 input's size and SHA-256. N15's scene:
 `gh workflow run timed-run.yml -f ref=<branch> -f command=v2-bench -f args='--bin walkers --prep eden-facts -- @facts uniform 1 1000 600'`.
@@ -498,8 +479,7 @@ declared kit byte for byte. Its starting load is recorded, not gated, since the 
 
 ## Request ceilings on local test worlds
 
-Callers launch test worlds exactly as `arena/provision.mjs` `startWorld` does: the new engine's `v2/tools/dev/run.sh`
-(`arena/new-engine/world.mjs`) on four ports beginning at `<port>`, with the release defaults. Nothing under
+Callers launch test worlds exactly as `arena/new-engine/world.mjs` does: the new engine's `v2/tools/dev/run.sh` on four ports beginning at `<port>`, with the release defaults. Nothing under
 `tools/` starts the old server (`.github/scripts/old-server-gone.test.mjs`, #7780). See the current
 [scaling contract](../architecture/scaling.md) for the new engine's limits.
 

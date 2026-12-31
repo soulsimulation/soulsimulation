@@ -95,6 +95,20 @@ test('standing retargets begin at the previous drawn heading, including immediat
 });
 
 
+test('#12088: two who speak to one one after the other: it is never drawn turning faster than a body turns', () => {
+  const samples = [{ at: t0, p: [0, 0, 0] as [number, number, number] }];
+  for (const gap of [.05, .1, .2, .3, .45]) {
+    const turns = [{ at: t0 + 1e6, from: 0, to: Math.PI * .95 }, { at: t0 + (1 + gap) * 1e6, from: Math.PI * .95, to: -.4 }];
+    const at = (t: number) => motionAt(samples, t0 + t * 1e6, 0, turns).heading;
+    for (let t = .9; t < 2.2; t += 1 / 60) {
+      const by = Math.abs(Math.atan2(Math.sin(at(t + 1 / 60) - at(t)), Math.cos(at(t + 1 / 60) - at(t)))) * 60;
+      assert.ok(by <= TURN_RATE * 1.5 + 1e-6, `${gap} s apart: ${by.toFixed(1)} rad/s at ${t.toFixed(2)} s`);
+    }
+    assert.ok(Math.abs(Math.atan2(Math.sin(at(2.2) + .4), Math.cos(at(2.2) + .4))) < 1e-9, 'it ends turned to the second');
+  }
+});
+
+
 test('an unfinished turn keeps its origin through movement, retargets at the stop and samples without mutable history', () => {
   const samples = [{ at: t0, p: [0, 0, 0] as [number, number, number] },
     { at: t0 + 950_000, p: [0, 0, 0] as [number, number, number] },
@@ -226,4 +240,47 @@ test('P5d review: a seat sample a tick after the record\'s contact does not flic
 test('#9194: a body whose catalogue row gives a size class carries it in the take; a standard one has no word of it', () => {
   const take = chunkOf([{ ...walker, size: 'medium' }, stander], FROM, frame).take as unknown as Take, at = sampleTake(take, 0.5).entities;
   assert.deepEqual([at.v2_a_1.state.bodySize, at.v2_a_2.state.bodySize], ['medium', undefined]);
+});
+
+test('#11367: whoever has lain down lies there until the world says anything else of them, however late it tells the place', () => {
+  const s = 1_000_000, seat = { height: 1430, lie: true }, goes = { at: 2 * s, p: [0, 1430, 0], seat } as Body['samples'][number], edge = { at: 2 * s, p: [490, 1100, 600] } as Body['samples'][number];
+  const b = (more: Body['samples'], cut?: number): Body => ({ entity: 'e', soul: 's', name: 'Ada', heading: 0, samples: [{ ...edge, at: 0 }, edge, ...more], seatMoves: [{ kind: 'lie', start: s, contact: 2 * s, end: 2.6 * s, goes, ...(cut === undefined ? {} : { cut }) }] });
+  for (const t of [1.5, 2, 2.1, 2.5, 3.4]) assert.equal(activityAt(b([]), t * s), 'lie', `at ${t}`);
+  assert.equal(activityAt(b([{ ...goes, at: 3 * s }]), 3.4 * s), 'lie', 'and in the place once it is told');
+  assert.equal(activityAt(b([{ ...edge, at: 3 * s }]), 3.4 * s), 'idle', 'elsewhere, when the world has them there');
+  assert.equal(activityAt(b([], 1.5 * s), 2.5 * s), 'idle', 'not when it was given up');
+  // up again soon after (the record has the end already when one looks back): lying from the contact until then, the place told late or not
+  for (const more of [[], [{ ...goes, at: 2.35 * s }]]) assert.equal(activityAt(b(more, 2.4 * s), 2.2 * s), 'lie', 'a later end takes nothing back');
+  assert.equal(activityAt(b([], 2.4 * s), 2.5 * s), 'idle', 'and not after it');
+  assert.equal(activityAt(b([], 2 * s), 2.1 * s), 'idle', 'refused at the contact');
+});
+
+test('who lies on a thing is drawn at a move that is made lying, on a bench or in a hammock, and at no other; who sits there is not', () => {
+  const drawn = (height: number, lie: boolean, activity: string, t: number) => {
+    const b: Body = { entity: 'e', soul: 's', name: 'Ada', heading: 0, samples: [{ at: us(0), p: [0, 0, 0], seat: { height, lie } }], gestures: [{ start: us(2), end: us(4), activity }] };
+    return seatTake(b)(t).activity;
+  };
+  for (const [height, move] of [[460, 'situps'], [800, 'stargaze']] as const) {
+    assert.deepEqual([1, 3, 4.8].map((t) => drawn(height, true, move, t)), ['lie', move, 'lie'], `${move}: before, at and after it`);
+    assert.equal(drawn(height, false, move, 3), 'sit');
+  }
+  for (const other of ['pushups', 'yoga', 'dance']) assert.equal(drawn(460, true, other, 3), 'lie', other);
+});
+
+test('sit-ups in a run that gets up next end as the rise begins: never drawn on the ground beside the bench', () => {
+  // the record runs to the latest the move can end, past the rise (6 to 6.5 s) and the step off (7.1 s)
+  const b: Body = { ...seatBody({ lie: true }), gestures: [{ start: us(3), end: us(9.5), activity: 'situps', run: 'r1' }] };
+  b.seatMoves = b.seatMoves!.map((m) => ({ ...m, run: 'r1' }));
+  const at = seatTake(b);
+  assert.equal(at(4).activity, 'situps'); assert.equal(at(5.9).activity, 'situps');
+  for (const t of ticksIn(6.05, 9.4)) {
+    assert.notEqual(at(t).activity, 'situps', `take at ${t}`);
+    assert.notEqual(activityAt(b, us(t)), 'situps', `activityAt at ${t}`);
+  }
+  assert.equal(at(6.3).activity, 'lie', 'it lies while the rise begins');
+  // and whoever opens the page just then is told the same end
+  assert.equal((at(6.3).state.gestureSpan as { end: number } | undefined)?.end, us(6));
+  // another run's act goes on
+  const other: Body = { ...b, gestures: [{ start: us(3), end: us(6.4), activity: 'situps', run: 'r2' }] };
+  assert.equal(seatTake(other)(6.2).activity, 'situps');
 });

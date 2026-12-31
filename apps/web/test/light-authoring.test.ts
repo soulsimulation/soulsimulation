@@ -74,6 +74,7 @@ test('#5904: a string light lights the ground bulb by bulb along its whole lengt
   assert.ok(sample(map, -3.5, 0, bounds) > 150 && sample(map, 3.5, 0, bounds) > 150, 'lit to both ends, not one point');
   strand.def = 'mc-festoon-model@1'; living.update(5000, 0);
   assert.equal(living.lights, 8, 'a model that names no light: along the top of its box');
+  const { litPlaces: lit, edenLightSources: marks } = living.group.userData; assert.equal(marks.length, 0); assert.ok(lit.length === 8 && lit.every((l: unknown[]) => l[3] === 'strand'), 'it has no halo of its own, but each bulb is a place with light (#12119)');
   living.dispose();
 });
 

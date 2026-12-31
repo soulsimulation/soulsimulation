@@ -169,6 +169,84 @@
             "color": "#c4dfff",
             "glow": 0.8,
             "collide": false
+          },
+          {
+            "kind": "cyl",
+            "at": [
+              -2.5,
+              2.76,
+              0.0
+            ],
+            "r": 0.006,
+            "h": 0.06,
+            "segments": 5,
+            "color": "#524638",
+            "collide": false
+          },
+          {
+            "kind": "cyl",
+            "at": [
+              -1.5,
+              2.71,
+              0.0
+            ],
+            "r": 0.006,
+            "h": 0.16,
+            "segments": 5,
+            "color": "#524638",
+            "collide": false
+          },
+          {
+            "kind": "cyl",
+            "at": [
+              -0.5,
+              2.66,
+              0.0
+            ],
+            "r": 0.006,
+            "h": 0.26,
+            "segments": 5,
+            "color": "#524638",
+            "collide": false
+          },
+          {
+            "kind": "cyl",
+            "at": [
+              0.5,
+              2.66,
+              0.0
+            ],
+            "r": 0.006,
+            "h": 0.26,
+            "segments": 5,
+            "color": "#524638",
+            "collide": false
+          },
+          {
+            "kind": "cyl",
+            "at": [
+              1.5,
+              2.71,
+              0.0
+            ],
+            "r": 0.006,
+            "h": 0.16,
+            "segments": 5,
+            "color": "#524638",
+            "collide": false
+          },
+          {
+            "kind": "cyl",
+            "at": [
+              2.5,
+              2.76,
+              0.0
+            ],
+            "r": 0.006,
+            "h": 0.06,
+            "segments": 5,
+            "color": "#524638",
+            "collide": false
           }
         ]
       }

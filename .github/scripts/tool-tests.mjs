@@ -17,19 +17,18 @@ import { BY_HAND } from './tests-not-run.mjs';
 /** The folders whose test files, at any depth, the soul-tools job runs. A change to one picks the job (ci-scope.mjs). */
 export const TOOL_DIRS = ['scripts', 'tools/bench', 'tools/camera-reel', 'tools/cdn', 'tools/coordinator', 'tools/docs', 'tools/launch-video', 'tools/lib',
   'tools/mars-fidelity', 'tools/mesh-floors', 'tools/proof', 'tools/recording-meta', 'tools/score', 'tools/speed', 'tools/test-harness', 'v2/tools/bench/late-parts', 'v2/tools/bench/stage2a',
-  'v2/tools/creator-eval', 'worlds/patches'];
+  'worlds/patches'];
 /** Single files that run beside them. */
 const TOOL_FILES = ['.github/scripts/capacity-qualify.test.mjs', '.github/scripts/test-legs.test.mjs', '.github/scripts/timed-run.test.mjs'];
 /** Read the built page: the types-web job runs them, after its build. */
 const BUILT = /^tools\/test-harness\/bundle-budget\//;
 /** Too slow for a pull request: the packages job runs them, daily. */
-export const SLOW = ['tools/test-harness/release-gate.test.mjs',
-  'mars/viewer/app/engine-view/humans-gesture-ground.test.ts', 'mars/viewer/app/engine-view/humans-gesture-jump.test.ts'];
+export const SLOW = ['mars/viewer/app/engine-view/humans-gesture-ground.test.ts', 'mars/viewer/app/engine-view/humans-gesture-jump.test.ts'];
 
 export const toolTests = tracked => tracked.filter(f => /\.test\.mjs$/.test(f) && (TOOL_FILES.includes(f) || TOOL_DIRS.some(d => f.startsWith(`${d}/`)))
   && !BUILT.test(f) && ![...SLOW, ...MEDIA, ...BROWSER].includes(f));
 /** They import the page's modules as the browser build reads them: `node --import=./tools/test-harness/web-loader.mjs`. */
-export const rendererTests = tracked => tracked.filter(f => /^mars\/viewer\/(?:app|cinematography|lib)\/.*\.test\.ts$/.test(f) && !SLOW.includes(f));
+export const rendererTests = tracked => tracked.filter(f => /^mars\/viewer\/(?:app|lib)\/.*\.test\.ts$/.test(f) && !SLOW.includes(f));
 
 const ENDS = String.raw`(?:\.(?:test|spec|e2e)\.(?:mjs|cjs|js|ts|tsx|sh)|_test\.py)`;
 const TEST = new RegExp(`${ENDS}$`), NAMED = new RegExp(String.raw`[\w@.{},*/-]*${ENDS}\b`, 'g');
@@ -57,9 +56,8 @@ export function unrun(root, tracked) {
     ...named(read('v2/tools/import-body/prepare.mjs')), // ci.sh body-presets: `prepare.mjs --test`
     ...named(script('.', 'test:client')), ...named(script('mars/viewer', 'test:engine'), ['mars/viewer']),
     ...readdirSync(join(root, 'packages')).flatMap(p => named(script(`packages/${p}`, 'test'), [`packages/${p}`])),
-    'v2/web/src/**/*.test.{ts,mjs}', // ci.sh web_tests
   ].map(glob);
-  const listed = new Set([...webTestFiles(root), ...legTestFiles('launcher', root), ...playtestSet('ci', root), ...playtestSet('nightly', root), ...toolTests(tracked), ...rendererTests(tracked), ...SLOW, ...Object.keys(BY_HAND)]);
+  const listed = new Set([...webTestFiles(root), ...legTestFiles('launcher', root), ...playtestSet(root), ...toolTests(tracked), ...rendererTests(tracked), ...SLOW, ...Object.keys(BY_HAND)]);
   return tracked.filter(f => TEST.test(f) && !listed.has(f) && !globs.some(g => g.test(f)));
 }
 

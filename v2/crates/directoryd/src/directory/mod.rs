@@ -12,8 +12,8 @@
 //!   the store lets one through and the other is refused, `claimed-by-another`. A writer whose claim was taken (one
 //!   that paused and came back) is refused at its next ship, `claim-taken`: its write names the version it read, and
 //!   the claim in force no longer carries its token.
-//! - **The cached copy** is what this machine last read or wrote, for readers ([`Directory::cached_world`],
-//!   [`Directory::cached_soul`]). It decides nothing, and dropping it loses nothing.
+//! - **The cached copy** is what this machine last read or wrote, for readers ([`Directory::cached_world`]).
+//!   It decides nothing, and dropping it loses nothing.
 //!
 //! When a writer may claim (a lease passed with the record unchanged, rule 6) is the supervisor's (O1, O2). A world
 //! never waits on the directory: its tick runs whatever the store does.
@@ -118,12 +118,6 @@ impl<S: Store> Directory<S> {
     pub fn cached_world(&self, lineage: &[u8; 16], zone: Id) -> Option<WorldRecord> {
         let o = self.cache.get(&WorldRecord::key(lineage, zone))?;
         WorldRecord::read(&o.bytes).ok()
-    }
-
-    /// A Soul's record as this machine last saw it, for readers only. It decides nothing.
-    pub fn cached_soul(&self, soul: Id) -> Option<SoulRecord> {
-        let o = self.cache.get(&SoulRecord::key(soul))?;
-        SoulRecord::read(&o.bytes).ok()
     }
 
     /// Drops the cached copy. Nothing is lost: the store holds the truth.

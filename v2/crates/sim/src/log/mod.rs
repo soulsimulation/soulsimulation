@@ -308,13 +308,6 @@ impl<S: Storage + 'static> Log<S> {
         self.shared.marks().off_machine
     }
 
-    /// Moves the off-machine mark (O3, once it has shipped records `..n`); it never passes the durable mark.
-    pub fn set_off_machine(&self, n: u64) {
-        let mut m = self.shared.marks();
-        m.off_machine = m.off_machine.max(n.min(m.durable));
-        self.shared.moved.notify_all();
-    }
-
     /// Stops the writer once it has written what was handed to it, and gives the storage back.
     pub fn close(mut self) -> S {
         self.tx = None;

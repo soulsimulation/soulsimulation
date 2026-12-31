@@ -6,12 +6,15 @@
 //! - **Who:** the world's one creator, and nobody else (`edit.not-the-creator`).
 //! - **Marks:** an owner or access mark (`who_may::F_OWNER`, `F_ACCESS`, #3700) reads as one (`edit.owner-malformed`),
 //!   and a tint (`tint::F_TINT`, 0.134 R4) as rows of a part and a colour (`edit.tint-malformed`).
+//!   How weathered a thing is (`weathered::F_WORN`, #11553) is two whole numbers (`edit.weathered-malformed`).
+//!   What a thing is shown as (`kinds::defined::F_SHOWN_AS`, #11801) is a kind this world defines (`edit.shown-as`).
+//! - **Mood:** the world's own colours, light, haze and fog (`mood`) read as those (`edit.mood-malformed`).
 //! - **Roads:** how a way is driven (`road::F_ROAD`, #4932) reads as that (`edit.road-malformed`).
 //! - **Shape:** each length of the boxes and surfaces it writes on a thing is at most 1 km, as in a kind's own shape
 //!   (`edit.shape-too-large`, [`reach`], #10471). Those of what is drawn along a line or round an outline on the open
 //!   ground may lie anywhere on it (#10541).
-//! - **Size:** at most [`OPS_MOST`] operations (`edit.too-many-operations`) and [`NODES_MOST`] changed nodes, a removed
-//!   subtree counted whole (`edit.too-many-nodes`).
+//! - **Size:** at most [`OPS_MOST`] operations asked for, [`OPS_WITH_PARTS_MOST`] with the parts the world adds
+//!   (`edit.too-many-operations`), and [`NODES_MOST`] changed nodes, a removed subtree counted whole (`edit.too-many-nodes`).
 //! - **Structure:** a placed kind is known by its full `namespace:name@hash` (`edit.kind-unknown`), and the parent's
 //!   kind admits it in the slot named (`edit.child-not-admitted`), as T2 rule 5 says, or the entry the parent borrows
 //!   (field 27) does in that slot (#9050); so does a move's new slot.
@@ -32,6 +35,7 @@
 pub mod cells;
 pub mod claims;
 pub mod kept;
+pub mod openings;
 pub mod reach;
 pub mod wire;
 
@@ -39,15 +43,18 @@ use crate::apply::Replica;
 use crate::effects::{Actor, Cause, Effect};
 use crate::encode::{Name, Value, encoded_len};
 use crate::ids::{Id, sha256};
-use crate::kinds::defined;
+use crate::kinds::{defined, own_moves, reactions};
 use crate::pose::{Frame, Pose, Quat, Support, Vec3};
 use crate::read::Read;
 use crate::world_model::{Audience, End, Kind, plain, show, takes};
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 
-/// The most operations a batch may carry.
+/// The most operations a batch may ask for: read from the intent ([`wire`]), before anything is added to it.
 pub const OPS_MOST: usize = 256;
+/// The most operations a batch may come to with what the world adds to it: a building's floors, rooms, doors and ways,
+/// a part's joints.
+pub const OPS_WITH_PARTS_MOST: usize = 2 * OPS_MOST;
 /// The most nodes a batch may change.
 pub const NODES_MOST: usize = 4096;
 
@@ -152,6 +159,12 @@ pub enum Op {
         node: Ref,
         field: u64,
         rows: Vec<Value>,
+    },
+    /// A link away together with its row in its owner's `field` (#11801), what [`Op::Link`] made: an opening of a wall that
+    /// stands there. Never one alone, and never while a door hangs in it ([`openings`]).
+    LinkOut {
+        link: Id,
+        field: u64,
     },
 }
 
@@ -738,7 +751,8 @@ fn refuse<T>(
 }
 
 /// An edit that passed its checks on a copy, with what the clock thread confirms at commit: for each operation, the
-/// nodes whose stamps must be no later than the planned version, and the place parents that must still be there.
+/// nodes whose stamps must be no later than the planned version, and what must still be there: a place's parent, the
+/// definition of the kind a thing is shown as.
 #[derive(Clone, Debug)]
 pub struct Checked {
     pub edit: Edit,
@@ -746,6 +760,69 @@ pub struct Checked {
     pub parents: Vec<(usize, Id)>,
     /// Wall fields prepared off-clock, indexed by the operation that installs them.
     pub geometry: BTreeMap<usize, DoorGeometry>,
+    /// Given for an edit that brings things in as they stood in another world (#11065); none for any other.
+    pub stood: Option<Stood>,
+    /// What it puts through other things on purpose (#11654); none of one whose sender may not say so.
+    pub through: Option<Through>,
+}
+
+/// What an edit of the world's own creator puts through other things on purpose ([`wire::THROUGH`], #11654): these of its
+/// first `sent` operations, by their places in the batch. The rest the world has added to what was sent.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Through {
+    pub ops: BTreeSet<u64>,
+    pub sent: u64,
+}
+
+/// The things of a file that stand in this world already, as runs of ids (`[first, how many]`): an edit that brings in
+/// the next of them may stand those through these, for so they stood ([`wire::STOOD`], #11065).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Stood(pub Vec<(Id, u64)>);
+
+impl Stood {
+    /// Whether `id` is one of them.
+    pub fn holds(&self, id: Id) -> bool {
+        self.0.iter().any(|(first, n)| {
+            first.scope() == id.scope()
+                && (id.counter().checked_sub(first.counter())).is_some_and(|k| k < *n)
+        })
+    }
+}
+
+impl Checked {
+    /// This edit as it stood in another world, given what `stood` says is here of it: only the world's own `creator` may
+    /// say so of an edit. A helper under a claim, an operator of the site and a Soul are refused by name.
+    pub fn with_stood(self, stood: Option<Stood>, creator: Id) -> Result<Checked, Refused> {
+        if stood.is_some() && !self.by_its_own(creator) {
+            return refuse(
+                None,
+                "edit.not-as-it-stood",
+                "only the world's own creator brings things in as they stood; next: send it without that",
+            );
+        }
+        Ok(Checked { stood, ..self })
+    }
+
+    /// This edit with what it puts through other things on purpose: only the world's own `creator` may say so of an edit,
+    /// as in [`Checked::with_stood`].
+    pub fn with_through(self, through: Through, creator: Id) -> Result<Checked, Refused> {
+        let own = self.by_its_own(creator);
+        if !own && !through.ops.is_empty() {
+            return refuse(
+                None,
+                "edit.not-through",
+                "only the world's own creator puts a thing through others on purpose; next: send it without that",
+            );
+        }
+        let through = own.then_some(through);
+        Ok(Checked { through, ..self })
+    }
+
+    /// Whether it is the world's own `creator`'s, and not a helper's under a claim or an operator's of the site.
+    fn by_its_own(&self, creator: Id) -> bool {
+        let e = &self.edit;
+        e.actor == Actor::Creator(creator) && e.claim.is_none() && !crate::operator::acts(e.actor)
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -813,6 +890,89 @@ struct New {
     parent: Ref,
 }
 
+/// Refused `kind.too-many`: with what `ops` place, more things of the world would look at what is near them than it runs
+/// ([`reactions::NEAR_MOST`]). `new`: the kinds this batch defines.
+fn not_too_many_look<'a>(
+    tree: &crate::tree::Tree,
+    new: impl Iterator<Item = (&'a str, &'a crate::rules::json::Value)>,
+    ops: &[Op],
+) -> Result<(), Refused> {
+    if !ops.iter().any(|op| matches!(op, Op::Place { .. })) {
+        return Ok(());
+    }
+    let mut look: BTreeSet<String> = new
+        .filter(|(_, e)| reactions::looks_near(e))
+        .map(|(full, _)| full.to_owned())
+        .collect();
+    for (_, full, bytes) in defined::nodes(tree) {
+        if defined::stored(&full, &bytes).is_some_and(|d| reactions::looks_near(&d.entry)) {
+            look.insert(full);
+        }
+    }
+    let looks = |op: &Op| matches!(op, Op::Place { kind, .. } if look.contains(kind.as_str()));
+    let Some(first) = ops.iter().position(looks) else {
+        return Ok(());
+    };
+    let mut there = ops.iter().filter(|op| looks(op)).count();
+    let mut open = vec![tree.root()];
+    while let Some(h) = open.pop() {
+        let of_it = |n: &crate::tree::NodeRef<'_>| look.contains(n.kind().as_str());
+        there += usize::from(tree.node(h).as_ref().is_some_and(of_it));
+        open.extend(tree.children(h).unwrap_or(&[]));
+    }
+    if there <= reactions::NEAR_MOST {
+        return Ok(());
+    }
+    refuse(
+        Some(first),
+        "kind.too-many",
+        format!(
+            "{there} things that look at who is near them; a world has {} at most",
+            reactions::NEAR_MOST
+        ),
+    )
+}
+
+/// What hangs in each link of the tree: the doors whose field 7 names it (#11801).
+fn hung_in(tree: &crate::tree::Tree) -> BTreeMap<Id, Vec<Id>> {
+    let mut hung: BTreeMap<Id, Vec<Id>> = BTreeMap::new();
+    let mut open = vec![tree.root()];
+    while let Some(h) = open.pop() {
+        if let Some(n) = tree.node(h)
+            && let Some(Ok(link)) = n
+                .fields()
+                .get(&openings::F_HANGS)
+                .map(crate::effects::read_id)
+        {
+            hung.entry(link).or_default().push(n.id());
+        }
+        open.extend(tree.children(h).unwrap_or(&[]));
+    }
+    hung
+}
+
+/// What hangs in `link` as a batch leaves it: of those that did (`hung`) and those whose field 7 it wrote (`fields`), one
+/// that it does not take away (`gone`).
+pub(crate) fn hanging(
+    hung: &BTreeMap<Id, Vec<Id>>,
+    fields: &BTreeMap<(Ref, u64), Value>,
+    gone: &BTreeSet<Ref>,
+    link: Id,
+) -> Option<Ref> {
+    let names = |v: &Value| crate::effects::read_id(v).is_ok_and(|l| l == link);
+    let did = hung
+        .get(&link)
+        .into_iter()
+        .flatten()
+        .map(|id| Ref::Node(*id));
+    let still = did.filter(|r| fields.get(&(*r, openings::F_HANGS)).is_none_or(names));
+    let new = fields
+        .iter()
+        .filter(|((_, f), v)| *f == openings::F_HANGS && names(v));
+    let mut all = still.chain(new.map(|((r, _), _)| *r));
+    all.find(|r| !gone.contains(r))
+}
+
 /// Checks `edit` on `copy` (see the module's notes). Runs off the clock thread.
 pub fn check(mut edit: Edit, copy: &Replica, world: &World) -> Result<Checked, Refused> {
     if !claims::admits(&edit, copy, world.creator) {
@@ -822,11 +982,14 @@ pub fn check(mut edit: Edit, copy: &Replica, world: &World) -> Result<Checked, R
             "only the world's creator edits it, or a claim's helper under that claim",
         );
     }
-    if edit.ops.len() > OPS_MOST {
+    if edit.ops.len() > OPS_WITH_PARTS_MOST {
         return refuse(
             None,
             "edit.too-many-operations",
-            format!("{} operations, over {OPS_MOST}", edit.ops.len()),
+            format!(
+                "{} operations with their parts, over {OPS_WITH_PARTS_MOST}",
+                edit.ops.len()
+            ),
         );
     }
     let tree = copy.tree();
@@ -834,7 +997,7 @@ pub fn check(mut edit: Edit, copy: &Replica, world: &World) -> Result<Checked, R
     // this batch makes, checked and made canonical before anything else.
     let mut kinds = world.kinds.clone();
     kinds.extend(defined::kinds_in(tree));
-    let made = define(&mut edit, copy)?;
+    let made = define(&mut edit, copy, world)?;
     let mut defined_names: BTreeSet<String> = defined::nodes(tree)
         .into_iter()
         .map(|(_, full, _)| full)
@@ -846,21 +1009,59 @@ pub fn check(mut edit: Edit, copy: &Replica, world: &World) -> Result<Checked, R
     // Each new definition's forms create only kinds the world has, into slots that admit them, and fire no ring of
     // timers every tick (`kind.effects`): one record never makes every run fail (#3697 review).
     // A thing of a creator's kind stands as its kind's bounds say (#3697): its solids, unless the batch gives its own,
-    // so walkers go round it and the safety rule (G2) judges what it would bury, as a boot thing's.
+    // so walkers go round it and the safety rule (G2) judges what it would bury, as a boot thing's. One laid along a
+    // line or over an outline has none (#6732): its node stands at the ground's middle, and so would its box.
     let mut shapes = defined::solids_in(tree);
     shapes.extend(
         made.values()
             .filter_map(|(full, _, s, _)| Some((full.clone(), s.clone()?))),
     );
+    // Of the kinds the world has rules of, those it only knows (#11113) are none it can make yet.
+    let makes: BTreeMap<String, Kind> = if made.is_empty() {
+        BTreeMap::new()
+    } else {
+        let pins = copy.header().kinds.iter().map(Name::as_str);
+        let names = pins.chain(defined_names.iter().map(String::as_str));
+        names
+            .filter_map(|n| Some((n.to_owned(), kinds.get(n)?.clone())))
+            .collect()
+    };
     for (i, (_, k, _, entry)) in &made {
-        defined::effects_checked(entry, k, &kinds, &shapes).map_err(|(name, detail)| Refused {
+        defined::effects_checked(entry, k, &makes, &shapes).map_err(|(name, detail)| Refused {
             op: Some(*i),
             name,
             detail,
         })?;
     }
+    // Nor do its reactions and those of the kinds there set each other off without end (#2853).
+    if made
+        .values()
+        .any(|(_, _, _, e)| e.get(reactions::SECTION).is_some())
+    {
+        let there = defined::nodes(tree);
+        let there = there.iter().filter_map(|(_, full, bytes)| {
+            let d = defined::stored(full, bytes)?;
+            d.entry.get(reactions::SECTION)?;
+            Some((full.clone(), d.entry.clone()))
+        });
+        let new = made
+            .values()
+            .map(|(full, _, _, e)| (full.clone(), e.clone()));
+        let all: Vec<(String, crate::rules::json::Value)> = there.chain(new).collect();
+        let all: Vec<_> = all.iter().map(|(full, e)| (full.as_str(), e)).collect();
+        for (i, (full, ..)) in &made {
+            reactions::no_ring(&all, full).map_err(|(name, detail)| Refused {
+                op: Some(*i),
+                name,
+                detail,
+            })?;
+        }
+    }
+    let new = made.values().map(|(full, _, _, e)| (full.as_str(), e));
+    not_too_many_look(tree, new, &edit.ops)?;
     for op in &mut edit.ops {
         if let Op::Place { kind, fields, .. } = op
+            && !reach::DRAWN.iter().any(|f| fields.contains_key(f))
             && let Some(s) = shapes.get(kind.as_str())
         {
             fields.entry(SOLIDS).or_insert_with(|| s.clone());
@@ -870,6 +1071,20 @@ pub fn check(mut edit: Edit, copy: &Replica, world: &World) -> Result<Checked, R
         copy.header().kinds.contains(k)
             || defined::is_definition(k.as_str())
             || defined_names.contains(k.as_str())
+    };
+    // #11801: what a thing may be shown as: a kind this world defines, one this batch makes included.
+    let shows = |field: u64, v: &Value| {
+        let named = |n: &str| defined_names.iter().any(|f| f != n && plain(f) == n);
+        field != defined::F_SHOWN_AS
+            || *v == Value::Uint(0)
+            || defined::shown_as(Some(v)).is_some_and(named)
+    };
+    // The definitions that kind has in this world: one of them must still be there at the commit.
+    let shown_by = |field: u64, v: &Value| -> Option<Id> {
+        let name = defined::shown_as(Some(v)).filter(|_| field == defined::F_SHOWN_AS)?;
+        let mut all = defined::nodes(tree).into_iter();
+        all.rfind(|(_, full, _)| plain(full) == name)
+            .map(|(id, _, _)| id)
     };
     let mut definitions_gone: Vec<(usize, String)> = Vec::new();
     let mut new: BTreeMap<u64, New> = BTreeMap::new();
@@ -883,6 +1098,12 @@ pub fn check(mut edit: Edit, copy: &Replica, world: &World) -> Result<Checked, R
     let mut fields: BTreeMap<(Ref, u64), Value> = BTreeMap::new();
     let mut owned: BTreeMap<Ref, OwnedDoor> = BTreeMap::new();
     let mut written = 0usize;
+    // #11801: the links the batch takes away, what it moves, whose openings it writes, and which get a new one first.
+    let mut links_gone: BTreeSet<Id> = BTreeSet::new();
+    let mut moves: BTreeSet<Ref> = BTreeSet::new();
+    let mut opens: BTreeMap<Id, usize> = BTreeMap::new();
+    let mut linked: BTreeSet<Ref> = BTreeSet::new();
+    let hung: std::cell::OnceCell<BTreeMap<Id, Vec<Id>>> = std::cell::OnceCell::new();
     for (i, op) in edit.ops.iter().enumerate() {
         let here = Some(i);
         // The kind of a node the batch names, and its parent, as the batch has left it so far.
@@ -1065,6 +1286,13 @@ pub fn check(mut edit: Edit, copy: &Replica, world: &World) -> Result<Checked, R
                     if let Err(why) = crate::tint::check(*f, v) {
                         return refuse(here, "edit.tint-malformed", why);
                     }
+                    if let Err(why) = crate::weathered::check(*f, v) {
+                        return refuse(here, "edit.weathered-malformed", why);
+                    }
+                    if !shows(*f, v) {
+                        return refuse(here, "edit.shown-as", defined::SHOWN_AS_MEANT);
+                    }
+                    parents.extend(shown_by(*f, v).map(|id| (i, id)));
                     if let Err(why) = crate::road::check(*f, v) {
                         return refuse(here, "edit.road-malformed", why);
                     }
@@ -1076,6 +1304,13 @@ pub fn check(mut edit: Edit, copy: &Replica, world: &World) -> Result<Checked, R
                     // #8148: the ground's palette, on the open ground alone and a palette of the list
                     if let Err(why) = crate::ground_palette::check(*f, k, v) {
                         return refuse(here, crate::ground_palette::UNKNOWN, why);
+                    }
+                    let outlined = || {
+                        crate::arrival::is_ground(&pk)
+                            && initial_fields.contains_key(&crate::arrival::OUTLINE)
+                    };
+                    if let Err(why) = crate::mood::check(*f, k, false, outlined, v) {
+                        return refuse(here, crate::mood::MALFORMED, why);
                     }
                 }
                 if let Ref::Node(p) = parent {
@@ -1113,8 +1348,12 @@ pub fn check(mut edit: Edit, copy: &Replica, world: &World) -> Result<Checked, R
                     reads.push((i, *id));
                 }
                 changed.insert(*node);
+                moves.insert(*node);
             }
             Op::Set { node, field, to } => {
+                if *field == openings::F_DOORWAYS && linked.contains(node) {
+                    return refuse(here, openings::ROW, openings::SET_FIRST);
+                }
                 if *field == DOOR_GEOMETRY {
                     return refuse(
                         here,
@@ -1130,6 +1369,13 @@ pub fn check(mut edit: Edit, copy: &Replica, world: &World) -> Result<Checked, R
                 if let Err(why) = crate::ground_palette::check(*field, &k, to) {
                     return refuse(here, crate::ground_palette::UNKNOWN, why);
                 }
+                let on_ground = |p: Ref| named(p).is_ok_and(|(k, _)| crate::arrival::is_ground(&k));
+                let outlined = || {
+                    parent.is_some_and(on_ground) && value(*node, crate::arrival::OUTLINE).is_some()
+                };
+                if let Err(why) = crate::mood::check(*field, &k, parent.is_none(), outlined, to) {
+                    return refuse(here, crate::mood::MALFORMED, why);
+                }
                 if defined::is_definition(&k) {
                     return refuse(
                         here,
@@ -1144,6 +1390,13 @@ pub fn check(mut edit: Edit, copy: &Replica, world: &World) -> Result<Checked, R
                 if let Err(why) = crate::tint::check(*field, to) {
                     return refuse(here, "edit.tint-malformed", why);
                 }
+                if let Err(why) = crate::weathered::check(*field, to) {
+                    return refuse(here, "edit.weathered-malformed", why);
+                }
+                if !shows(*field, to) {
+                    return refuse(here, "edit.shown-as", defined::SHOWN_AS_MEANT);
+                }
+                parents.extend(shown_by(*field, to).map(|id| (i, id)));
                 if let Err(why) = crate::road::check(*field, to) {
                     return refuse(here, "edit.road-malformed", why);
                 }
@@ -1193,6 +1446,9 @@ pub fn check(mut edit: Edit, copy: &Replica, world: &World) -> Result<Checked, R
                 }
                 fields.insert((*node, *field), to.clone());
                 changed.insert(*node);
+                if let (openings::F_DOORWAYS, Ref::Node(id)) = (*field, node) {
+                    opens.insert(*id, i);
+                }
                 if *field == 7 {
                     if crate::effects::read_id(to).is_ok() {
                         doorways.insert(*node);
@@ -1213,6 +1469,9 @@ pub fn check(mut edit: Edit, copy: &Replica, world: &World) -> Result<Checked, R
                 }
                 if let Some((code, words)) = crate::fields::world_only(*field) {
                     return refuse(here, code, words);
+                }
+                if crate::mood::whole(*field) {
+                    return refuse(here, crate::mood::MALFORMED, crate::mood::SET_WHOLE);
                 }
                 if *field == crate::ground_palette::F_GROUND_PALETTE {
                     return refuse(
@@ -1269,6 +1528,12 @@ pub fn check(mut edit: Edit, copy: &Replica, world: &World) -> Result<Checked, R
                 if let Err(why) = crate::tint::check(*field, &to) {
                     return refuse(here, "edit.tint-malformed", why);
                 }
+                if let Err(why) = crate::weathered::check(*field, &to) {
+                    return refuse(here, "edit.weathered-malformed", why);
+                }
+                if !shows(*field, &to) {
+                    return refuse(here, "edit.shown-as", defined::SHOWN_AS_MEANT);
+                }
                 if let Err(why) = crate::road::check(*field, &to) {
                     return refuse(here, "edit.road-malformed", why);
                 }
@@ -1293,6 +1558,34 @@ pub fn check(mut edit: Edit, copy: &Replica, world: &World) -> Result<Checked, R
                 }
                 fields.insert((*node, *field), to);
                 changed.insert(*node);
+                if let (openings::F_DOORWAYS, Ref::Node(id)) = (*field, node) {
+                    opens.insert(*id, i);
+                }
+            }
+            Op::LinkOut { link, field } => {
+                if let Some((code, words)) = crate::fields::world_only(*field) {
+                    return refuse(here, code, words);
+                }
+                let there = tree.link(*link).filter(|_| !links_gone.contains(link));
+                let there = there
+                    .filter(|(_, ends, ..)| !ends.iter().any(|e| gone.contains(&Ref::Node(*e))));
+                let Some((ty, ends, owner, _)) = there else {
+                    return refuse(here, openings::MISSING, openings::not_here(*link));
+                };
+                let at = ends[usize::from(owner == End::Second)];
+                let door = hanging(hung.get_or_init(|| hung_in(tree)), &fields, &gone, *link);
+                let door = door.map(|d| (ref_text(d), d == Ref::Node(at)));
+                let now = value(Ref::Node(at), *field);
+                let to = match openings::taken_out((*link, ty.as_str()), *field, now.as_ref(), door)
+                {
+                    Ok(to) => to,
+                    Err((name, why)) => return refuse(here, name, why),
+                };
+                written = write_size(here, written, encoded_len(&to))?;
+                reads.extend(ends.map(|id| (i, id)));
+                fields.insert((Ref::Node(at), *field), to);
+                changed.insert(Ref::Node(at));
+                links_gone.insert(*link);
             }
             Op::Link {
                 name,
@@ -1328,6 +1621,12 @@ pub fn check(mut edit: Edit, copy: &Replica, world: &World) -> Result<Checked, R
                         "a tint's rows are [part, rgb], never a link's",
                     );
                 }
+                if *field == crate::weathered::F_WORN {
+                    return refuse(here, "edit.weathered-malformed", crate::weathered::MEANT);
+                }
+                if *field == defined::F_SHOWN_AS {
+                    return refuse(here, "edit.shown-as", defined::SHOWN_AS_MEANT);
+                }
                 if *field == crate::road::F_ROAD {
                     return refuse(
                         here,
@@ -1341,6 +1640,9 @@ pub fn check(mut edit: Edit, copy: &Replica, world: &World) -> Result<Checked, R
                         crate::arrival::UNKNOWN,
                         "the arrival is a place's id or none, never a link's row",
                     );
+                }
+                if crate::mood::whole(*field) {
+                    return refuse(here, crate::mood::MALFORMED, crate::mood::SET_WHOLE);
                 }
                 if *field == crate::ground_palette::F_GROUND_PALETTE {
                     return refuse(
@@ -1376,6 +1678,7 @@ pub fn check(mut edit: Edit, copy: &Replica, world: &World) -> Result<Checked, R
                     return refuse(here, "edit.link", "the owner's field is not a list of rows");
                 }
                 changed.insert(at);
+                linked.insert(at);
                 if let Some(door) = door {
                     named(*door)?;
                     let linked = match door {
@@ -1489,12 +1792,15 @@ pub fn check(mut edit: Edit, copy: &Replica, world: &World) -> Result<Checked, R
                     }
                 }
                 changed.extend([*door, *from]);
+                linked.insert(*from);
             }
             Op::Remove { node } => {
                 let (rk, parent) = named(*node)?;
                 if parent.is_none() {
                     return refuse(here, "edit.root", "the zone's root is not removed");
                 }
+                // The link a door hangs in, as the batch has left it: one it was taken out of before stays.
+                let hangs = value(*node, openings::F_HANGS);
                 if defined::is_definition(&rk) {
                     let full = match node {
                         Ref::Node(id) => tree
@@ -1578,18 +1884,23 @@ pub fn check(mut edit: Edit, copy: &Replica, world: &World) -> Result<Checked, R
                     changed.insert(wall);
                 }
                 // A door's removal also changes its passage's owner; concurrent edits to its rows must be stale.
-                if let Ref::Node(id) = node
-                    && let Some(link) = tree.handle(*id).and_then(|h| tree.node(h)).and_then(|n| {
-                        n.fields()
-                            .get(&7)
-                            .and_then(|v| crate::effects::read_id(v).ok())
-                    })
-                    && let Some((_, ends, owner, _)) = tree.link(link)
+                if let Some(link) = hangs.and_then(|v| crate::effects::read_id(&v).ok())
+                    && let Some((ty, ends, owner, _)) = tree.link(link)
                 {
-                    reads.push((
-                        i,
-                        ends[usize::from(owner == crate::world_model::End::Second)],
-                    ));
+                    let at = ends[usize::from(owner == crate::world_model::End::Second)];
+                    reads.push((i, at));
+                    // Its opening goes with it, link and row.
+                    if ty.as_str() == openings::DOORWAY {
+                        links_gone.insert(link);
+                        let rows = (Ref::Node(at), openings::F_DOORWAYS);
+                        let now = fields.get(&rows).cloned().or_else(|| {
+                            let n = tree.handle(at).and_then(|h| tree.node(h))?;
+                            n.fields().get(&openings::F_DOORWAYS).cloned()
+                        });
+                        if let Some(now) = now {
+                            fields.insert(rows, openings::without(&now, link));
+                        }
+                    }
                 }
                 // The subtree on the copy (a placed node's is in the batch), each node read and changed.
                 let mut stack: Vec<Ref> = vec![*node];
@@ -1625,6 +1936,42 @@ pub fn check(mut edit: Edit, copy: &Replica, world: &World) -> Result<Checked, R
             );
         }
     }
+    // #11801: the openings of a thing whose rows the batch wrote go together with their links, and their doors with them.
+    for (owner, i) in &opens {
+        let at = Ref::Node(*owner);
+        if gone.contains(&at) {
+            continue;
+        }
+        let h = tree.handle(*owner);
+        let there = h.and_then(|h| tree.links_of(h)).unwrap_or(&[]);
+        let links: Vec<Id> = there
+            .iter()
+            .filter(|e| !links_gone.contains(&e.link))
+            .filter_map(|e| Some((e.link, tree.link(e.link)?)))
+            .filter(|(_, (ty, ends, by, _))| {
+                ty.as_str() == openings::DOORWAY
+                    && ends[usize::from(*by == End::Second)] == *owner
+                    && !ends.iter().any(|e| gone.contains(&Ref::Node(*e)))
+            })
+            .map(|(link, _)| link)
+            .collect();
+        let door = |link: Id| {
+            let d = hanging(hung.get_or_init(|| hung_in(tree)), &fields, &gone, link)?;
+            Some((
+                ref_text(d),
+                d == at,
+                moves.contains(&d) || matches!(d, Ref::New(_)),
+            ))
+        };
+        let was = h.and_then(|h| tree.node(h));
+        let was = was
+            .as_ref()
+            .and_then(|n| n.fields().get(&openings::F_DOORWAYS));
+        let now = fields.get(&(at, openings::F_DOORWAYS));
+        if let Err((name, why)) = openings::go_together(was, now, &links, &links_gone, &door) {
+            return refuse(Some(*i), name, why);
+        }
+    }
     // `kind.in-use`: a removed definition's kind is still the kind of a thing the batch leaves (#3697).
     for (i, full) in &definitions_gone {
         let left = |r: Ref| {
@@ -1645,15 +1992,30 @@ pub fn check(mut edit: Edit, copy: &Replica, world: &World) -> Result<Checked, R
             }
             true
         };
+        // #11801: a thing that is only shown as it uses it too, while no other revision of that name stays.
+        let left_out = |f: &String| definitions_gone.iter().any(|(_, g)| g == f);
+        let last =
+            !(defined_names.iter()).any(|f| f != full && plain(f) == plain(full) && !left_out(f));
+        let shown = |r: Ref| {
+            let held = |id| tree.handle(id).and_then(|h| tree.node(h));
+            let now = match (fields.get(&(r, defined::F_SHOWN_AS)), r) {
+                (Some(v), _) => Some(v.clone()),
+                (None, Ref::Node(id)) => {
+                    held(id).and_then(|n| n.fields().get(&defined::F_SHOWN_AS).cloned())
+                }
+                (None, Ref::New(_)) => None,
+            };
+            last && defined::shown_as(now.as_ref()) == Some(plain(full))
+        };
         let placed = new
             .iter()
-            .filter(|(_, x)| x.kind == *full)
+            .filter(|(n, x)| x.kind == *full || shown(Ref::New(**n)))
             .map(|(n, _)| Ref::New(*n));
         let mut stack = vec![tree.root()];
         let mut users = Vec::new();
         while let Some(h) = stack.pop() {
             if let Some(n) = tree.node(h)
-                && n.kind().as_str() == full
+                && (n.kind().as_str() == full || shown(Ref::Node(n.id())))
             {
                 users.push(Ref::Node(n.id()));
             }
@@ -1683,6 +2045,19 @@ pub fn check(mut edit: Edit, copy: &Replica, world: &World) -> Result<Checked, R
                     .map(|(f, _, _, e)| (f.clone(), e.clone())),
             );
         for (by, entry) in kept {
+            if let Some((_, _, movement)) = (own_moves::references(&entry).into_iter())
+                .find(|(_, of, _)| of == full && by != *of)
+            {
+                return refuse(
+                    Some(*i),
+                    "kind.in-use",
+                    format!(
+                        "{} still uses the movement {movement} of {}; remove or change it first",
+                        plain(&by),
+                        plain(full)
+                    ),
+                );
+            }
             if defined::creates(&entry).contains(&full.as_str()) {
                 return refuse(
                     Some(*i),
@@ -1702,6 +2077,8 @@ pub fn check(mut edit: Edit, copy: &Replica, world: &World) -> Result<Checked, R
         reads,
         parents,
         geometry,
+        stood: None,
+        through: None,
     })
 }
 
@@ -1711,8 +2088,14 @@ pub fn check(mut edit: Edit, copy: &Replica, world: &World) -> Result<Checked, R
 /// By the operation that makes each definition: its full name, its rules and the solids a thing of it stands as.
 type Made = BTreeMap<usize, (String, Kind, Option<Value>, crate::rules::json::Value)>;
 
-fn define(edit: &mut Edit, copy: &Replica) -> Result<Made, Refused> {
+/// A kind of things that the `world` has rules of and neither pins nor defines is defined by its pin alone
+/// ([`asked`]), with an empty record, as a release defines a kind it adds. Only the world's own creator asks so: a
+/// helper under a claim and an operator of the site are refused by name.
+fn define(edit: &mut Edit, copy: &Replica, world: &World) -> Result<Made, Refused> {
     let tree = copy.tree();
+    let own = edit.actor == Actor::Creator(world.creator)
+        && edit.claim.is_none()
+        && !crate::operator::acts(edit.actor);
     let root = tree.node(tree.root()).map(|n| n.id());
     let boot = defined::namespaces(copy.header().kinds.iter().map(Name::as_str));
     let mut there: BTreeMap<String, Vec<u8>> = defined::nodes(tree)
@@ -1752,6 +2135,26 @@ fn define(edit: &mut Edit, copy: &Replica) -> Result<Made, Refused> {
                 "a kind is defined for everyone: every copy applies things of it".into(),
             ));
         }
+        if let Some(full) = asked(fields).map(str::to_owned) {
+            if !own {
+                return Err(no(
+                    "kind.not-the-creators",
+                    "only the world's own creator has it define a kind by its name, and not under a claim"
+                        .into(),
+                ));
+            }
+            let pins = copy.header().kinds.iter().map(Name::as_str);
+            let has = pins.chain(there.keys().map(String::as_str));
+            let (kind, name) = known_new(&full, &world.kinds, has).map_err(|(n, d)| no(n, d))?;
+            *fields = BTreeMap::from([
+                (defined::NAME, Value::Text(name)),
+                (defined::ENTRY, Value::Bytes(Vec::new())),
+            ]);
+            let nothing = crate::rules::json::Value::Obj(Vec::new());
+            made.insert(i, (full.clone(), kind.clone(), None, nothing));
+            there.insert(full, Vec::new());
+            continue;
+        }
         let Some(Value::Bytes(sent)) = fields.get(&defined::ENTRY) else {
             return Err(no(
                 "kind.invalid",
@@ -1790,11 +2193,63 @@ fn define(edit: &mut Edit, copy: &Replica) -> Result<Made, Refused> {
         let solids = defined::solids_of(&d.entry);
         made.insert(i, (d.full, d.kind, solids, d.entry));
     }
+    if made.is_empty() {
+        return Ok(made);
+    }
+    // #10933: a movement of another kind that a new record names is there, and the world's movements are not too many.
+    let before = defined::nodes(tree).into_iter().map(|(_, full, _)| full);
+    let all: Vec<_> = (before.chain(made.values().map(|(full, ..)| full.clone())))
+        .filter_map(|full| defined::stored(&full, there.get(&full)?))
+        .collect();
+    for (i, (_, _, _, entry)) in &made {
+        own_moves::fits(entry, &all).map_err(|(name, detail)| Refused {
+            op: Some(*i),
+            name,
+            detail,
+        })?;
+    }
     Ok(made)
 }
 
+/// The longest full pin a kind is asked for by, bytes: a longer one is none, so no refusal repeats it.
+const PIN_MOST: usize = 256;
+
+/// The full pin a `souls:kind` node's `fields` ask for a kind by, when they hold no record: that pin's bytes in the
+/// record's place, as a creator sends it, or an empty record beside the name, as the world keeps it.
+pub(crate) fn asked(fields: &BTreeMap<u64, Value>) -> Option<&str> {
+    let pin = match fields.get(&defined::ENTRY) {
+        Some(Value::Bytes(b)) if b.is_empty() => defined::named(fields)?,
+        Some(Value::Bytes(b)) => std::str::from_utf8(b).ok()?,
+        _ => return None,
+    };
+    (pin.len() <= PIN_MOST && crate::world_model::full_pin(pin).is_some()).then_some(pin)
+}
+
+/// The kind `full` that a world may define by its pin alone: one of things among `known`, where the world `has` none of
+/// that plain name.
+pub(crate) fn known_new<'k, 'a>(
+    full: &str,
+    known: &'k BTreeMap<String, Kind>,
+    mut has: impl Iterator<Item = &'a str>,
+) -> Result<(&'k Kind, Name), (&'static str, String)> {
+    if let Some(there) = has.find(|k| plain(k) == plain(full)) {
+        let why = format!("{there} is a kind of this world: place it by that name");
+        return Err(("kind.collision", why));
+    }
+    match (
+        known.get(full).filter(|k| k.owner == "thing"),
+        Name::new(full),
+    ) {
+        (Some(kind), Some(name)) => Ok((kind, name)),
+        _ => Err((
+            "edit.kind-unknown",
+            format!("{full} is no kind this world's release knows"),
+        )),
+    }
+}
+
 /// Whether the nodes a checked edit read are unchanged since it was planned, on `live`: the first that is not, as the
-/// refusal. Each place's parent must still be there.
+/// refusal. Each place's parent must still be there, and the definition of each kind a thing is shown as.
 pub fn confirm(live: &Replica, c: &Checked) -> Result<(), Refused> {
     for (i, id) in &c.reads {
         if live.stamp(*id) > c.edit.planned {
@@ -1832,14 +2287,30 @@ fn in_use_live(live: &Replica, c: &Checked) -> Result<(), Refused> {
             _ => None,
         })
         .collect();
-    in_use_on(live.tree(), &removed)
+    let shown = (c.edit.ops.iter())
+        .filter_map(|op| match op {
+            Op::Set {
+                node: Ref::Node(id),
+                field: defined::F_SHOWN_AS,
+                to,
+            } => Some((*id, to.clone())),
+            _ => None,
+        })
+        .collect();
+    in_use_on(live.tree(), &removed, &shown)
 }
 
 /// `kind.in-use` for removing `removed` (each with the operation that removes it, if any) from `tree`: a removed
 /// definition whose kind is still the kind of a thing left. An edit's commit and an undo or redo (`sim::edit::undo`,
 /// on the checker's copy and at the tick) both ask it, so no reversal removes a kind a thing still has (#3697
-/// re-review). Only removing a definition pays for the walk.
-pub fn in_use_on(tree: &crate::tree::Tree, removed: &[(Option<usize>, Id)]) -> Result<(), Refused> {
+/// re-review). `shown`: what the same edit leaves things shown as ([`defined::F_SHOWN_AS`], #11801), where it writes
+/// that; a definition that a thing left is only shown as is in use too, while no other revision of its name stays. Only
+/// removing a definition pays for the walk.
+pub fn in_use_on(
+    tree: &crate::tree::Tree,
+    removed: &[(Option<usize>, Id)],
+    shown: &BTreeMap<Id, Value>,
+) -> Result<(), Refused> {
     let gone: Vec<(Option<usize>, String)> = removed
         .iter()
         .filter_map(|(i, id)| {
@@ -1854,13 +2325,20 @@ pub fn in_use_on(tree: &crate::tree::Tree, removed: &[(Option<usize>, Id)]) -> R
         return Ok(());
     }
     let removed: BTreeSet<Id> = removed.iter().map(|(_, id)| *id).collect();
+    let stays: BTreeSet<String> = (defined::nodes(tree).into_iter())
+        .filter(|(id, _, _)| !removed.contains(id))
+        .map(|(_, full, _)| plain(&full).to_owned())
+        .collect();
     let mut stack = vec![tree.root()];
     while let Some(h) = stack.pop() {
         let Some(n) = tree.node(h) else { continue };
         if removed.contains(&n.id()) {
             continue;
         }
-        if let Some((i, full)) = gone.iter().find(|(_, f)| f == n.kind().as_str()) {
+        let shown = (shown.get(&n.id())).or_else(|| n.fields().get(&defined::F_SHOWN_AS));
+        let shown = defined::shown_as(shown).filter(|name| !stays.contains(*name));
+        let of = |f: &String| f == n.kind().as_str() || shown == Some(plain(f));
+        if let Some((i, full)) = gone.iter().find(|(_, f)| of(f)) {
             return refuse(
                 *i,
                 "kind.in-use",

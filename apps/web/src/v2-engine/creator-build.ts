@@ -8,9 +8,9 @@ import { placedOf } from './world-state.ts';
 import type { Asked, IdValue, Op, Spot, Turn } from './creator-socket.ts';
 import { turned as turnedBy } from './creator-catalogue.ts';
 
-/** A node as the stream reader keeps it (v2/web/src/source/source.ts NodeRec), the fields read here. */
+/** A node as the stream reader keeps it (source/source.ts NodeRec), the fields read here. */
 export type BuildNode = { id: string; kind: string; parent: string | null; pos?: [number, number, number]; rot?: [number, number, number, number];
-  slot?: number | null; slots?: number[][]; soul?: string | null; origin?: string; defines?: string; outline?: number[][]; tiles?: unknown[];
+  slot?: number | null; slots?: number[][]; soul?: string | null; origin?: string; defines?: string; outline?: number[][]; tiles?: unknown[]; /** Its own size, parts per million of its kind's. */ scale?: number; /** What it stands on or floats in (source.ts). */ support?: [number, string, number | null];
   placeName?: string | null; texts?: Record<number, string | null>; fields?: Record<number, unknown> };
 type Nodes = ReadonlyMap<string, BuildNode>;
 
@@ -27,23 +27,34 @@ export class WorldFound {
   /** The newest part the reader's first pointer named; null: none to play; undefined: no pointer yet. */
   private upTo: number | null | undefined = undefined;
   found = false;
+  /** The things creators placed since the world as found, by node, that nobody has asked for yet; the newest `BUILT`. */
+  private built = new Set<string>();
   take(m: unknown): void {
-    if (this.found) return;
+    if (this.found) { this.hear(m); return; }
     const msg = m as { t?: unknown; p?: { newest?: unknown; number?: unknown } } | null;
     if (msg?.t === 'pointer' && this.upTo === undefined) {
       this.upTo = typeof msg.p?.newest === 'number' ? msg.p.newest : null;
       this.found = this.upTo === null;
     } else if (msg?.t === 'part' && typeof this.upTo === 'number' && typeof msg.p?.number === 'number' && msg.p.number >= this.upTo) this.found = true;
   }
+  private hear(m: unknown): void {
+    const msg = m as { t?: unknown; p?: { happened?: { made?: string }[] }; s?: { passed?: { happened?: { made?: string }[] } } } | null;
+    for (const h of (msg?.t === 'part' ? msg.p?.happened : msg?.t === 'snapshot' ? msg.s?.passed?.happened : null) ?? []) if (h.made !== undefined) this.built.add(h.made);
+    for (const id of this.built) { if (this.built.size <= BUILT) break; this.built.delete(id); }
+  }
+  /** Each of them once. */
+  takeBuilt(): string[] { const out = [...this.built]; this.built.clear(); return out; }
   watch<W extends { addEventListener(type: 'message', fn: (e: MessageEvent) => void): void }>(w: W): W {
     w.addEventListener('message', (e) => this.take(e.data));
     return w;
   }
 }
-let foundOf: (() => boolean) | null = null;
+const BUILT = 300;
+let foundOf: WorldFound | null = null;
 /** Set by the v2 page's reader beside `setBuildNodes`; null on an old world. */
-export const setBuildFound = (f: (() => boolean) | null) => { foundOf = f; };
-export const buildFound = (): boolean => foundOf?.() ?? false;
+export const setBuildFound = (f: WorldFound | null) => { foundOf = f; };
+export const buildFound = (): boolean => foundOf?.found ?? false;
+export const takeBuilt = (): string[] => foundOf?.takeBuilt() ?? [];
 
 let headerAt: string | null = null;
 /** #5006 row 7: where the stream's header is (the kinds the world pins), noted from the reader's pointer as its worker
@@ -116,9 +127,9 @@ export function spotIn(nodes: Nodes, parent: string, at: [number, number, number
 /** Where a thing is in the world's frame, metres; null when the page cannot say. */
 export const placedAt = (nodes: Nodes, id: string): [number, number, number] | null => placedOf(nodes, id)?.p ?? null;
 
-/** The place of one thing of `kind` at `at` (metres, the world's frame) on the open ground, or why not. */
-export function placeOp(nodes: Nodes, kind: string, at: [number, number, number]): Op | { why: string } {
-  const parent = groundOf(nodes);
+/** The place of one thing of `kind` at `at` (metres, the world's frame) in `room`, else on the open ground; or why not. */
+export function placeOp(nodes: Nodes, kind: string, at: [number, number, number], room?: string): Op | { why: string } {
+  const parent = room ?? groundOf(nodes);
   const spot = parent ? spotIn(nodes, parent, at) : null;
   if (!parent || !spot) return { why: 'The world\'s ground is not loaded yet.' };
   return { op: 'place', name: 1, kind, parent, at: spot };

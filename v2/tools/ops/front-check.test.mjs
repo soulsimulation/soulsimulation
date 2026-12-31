@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { frontCheck } from './front-check.mjs';
+import { frontCheck, listedSlugs } from './front-check.mjs';
 
 const PUB = 'https://soul.game', ISSUER = 'https://clerk.soul.game';
 const answer = (status, body, headers = {}) => new Response(body === null ? null : JSON.stringify(body), { status, headers: { 'content-type': 'application/json', ...headers } });
@@ -241,4 +241,9 @@ test('list and headers: the world list is /__sim/worlds.json, never /v1/worlds',
   assert.ok(!good.asked.includes('/v1/worlds'), good.asked.join('\n'));
   const gone = await run(404);
   assert.match(gone.problems.join('\n'), /list: \/__sim\/worlds\.json answered 404 from today/);
+});
+
+test('agents: with no world named, every listed world is asked, once', () => {
+  assert.deepEqual(listedSlugs({ worlds: [{ slug: 'eden', name: 'Eden' }, { slug: 'mars-college-2027', souls: 3 }, { slug: 'hidden', unlisted: true }, { slug: 'eden' }, { slug: 'Bad Name' }] }), ['eden', 'mars-college-2027']);
+  assert.deepEqual(listedSlugs({}), []);
 });

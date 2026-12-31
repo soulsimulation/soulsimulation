@@ -1,0 +1,66 @@
+{
+  "about": "#11548: what a creator's kind may write under `reactions`. `entry` with `reactions` is taken; each row of `refused` is `near` with what the row says in its place, and is refused at `at` (below reactions.<name>). The engine's reader (v2/crates/replica/src/kinds/reactions.rs) and the entry check (tools/entry/format.mjs) are both asked them; `says` is in the engine's words.",
+  "entry": {
+    "format": "souls-entry/1", "kind": "yard:urn", "owner": "thing",
+    "state": {
+      "lit": {"n": 1, "type": "bool", "default": false, "audience": {"rule": "everyone"}},
+      "step": {"n": 2, "type": "int", "unit": "count", "default": 0, "min": 0, "max": 5, "audience": {"rule": "everyone"}},
+      "tune": {"n": 3, "type": "enum", "values": ["slow", "fast"], "default": "slow", "audience": {"rule": "everyone"}},
+      "heat": {"n": 4, "type": "timed", "unit": "mC", "default": {"value": 0, "per_s": 0, "set_us": 0}, "min": 0, "max": 90, "audience": {"rule": "everyone"}}
+    },
+    "links": {"bell": {"n": 1, "from": "thing", "most": 3, "audience": {"rule": "everyone"}}, "guest": {"n": 2, "from": "body", "most": 3, "audience": {"rule": "everyone"}}},
+    "forms": {
+      "cools": {"who": "world", "starts": "timer", "needs": [], "steps": [], "effects": [{"change": "set", "field": "lit", "to": false, "event": "cooled"}]},
+      "pour": {"who": "anyone", "starts": "act", "needs": [], "steps": [], "effects": [{"change": "set", "field": "lit", "to": true, "event": "poured"}]}
+    }
+  },
+  "near": {"when": {"on": "body_entered", "within_mm": 3000}, "do": [{"change": "set", "field": "lit", "to": true}]},
+  "taken": {
+    "wakes": {"when": {"on": "body_entered", "within_mm": 3000}, "needs": [{"need": "state", "field": "lit", "is": false}], "do": [{"change": "set", "field": "lit", "to": true}, {"change": "add", "field": "step", "by": 1, "event": "counted"}, {"change": "timer", "form": "cools", "after_us": 4000000}, {"change": "rate", "field": "heat", "per_s": 3}]},
+    "fills": {"when": {"on": "body_entered", "within_mm": 6000, "at_least": 5}, "do": [{"change": "set", "field": "tune", "to": "fast"}]},
+    "sleeps": {"when": {"on": "body_left", "within_mm": 3000}, "do": [{"change": "set", "field": "step", "to": 0}]},
+    "answers": {"when": {"on": "gestured", "gesture": "wave", "within_mm": 5000}, "do": [{"change": "set", "field": "lit", "to": true}]},
+    "follows": {"when": {"on": "near_changed", "kind": "yard:bell", "field": "rings", "within_mm": 900, "not": 0}, "do": [{"change": "add", "field": "step", "by": 1}]},
+    "hears": {"when": {"on": "linked_changed", "link": "bell", "field": "rings"}, "do": [{"change": "add", "field": "step", "by": -1}]},
+    "opens": {"when": {"on": "changed", "field": "step", "is": 3}, "do": [{"change": "set", "field": "tune", "to": "slow"}]},
+    "dusk": {"when": {"on": "world", "field": "light", "is": "dusk"}, "do": [{"change": "set", "field": "lit", "to": true}]},
+    "ends": {"when": {"on": "unlinked", "links": ["guest", "bell"]}, "do": [{"change": "set", "field": "step", "to": 0}, {"change": "timer", "form": "cools", "after_us": 50000}]},
+    "noon": {"when": {"on": "world", "field": "hour", "is": 12}, "do": [{"change": "set", "field": "lit", "to": false}]}
+  },
+  "refused": [
+    {"when": {"on": "near"}, "at": "when.on", "says": "\"near\" begins nothing"},
+    {"when": {"on": "rested"}, "at": "when.on", "says": "this world does not run"},
+    {"when": {"on": "due", "timer": "cools"}, "at": "when.on", "says": "next: write an act of the timer's name"},
+    {"when": {"on": "body_entered"}, "at": "when.within_mm", "says": "a whole number from 500 to 20000"},
+    {"when": {"on": "body_entered", "within_mm": 30000}, "at": "when.within_mm"},
+    {"when": {"on": "body_entered", "within_mm": 900, "at_least": 1}, "at": "when.at_least", "says": "a whole number from 2 to 100"},
+    {"when": {"on": "body_left", "within_mm": 900, "at_least": 2}, "at": "when.at_least", "says": "not a word"},
+    {"when": {"on": "changed", "field": "flame"}, "at": "when.field", "says": "one of lit, step, tune"},
+    {"when": {"on": "changed", "field": "heat"}, "at": "when.field", "says": "one of lit, step, tune"},
+    {"when": {"on": "changed", "field": "tune", "is": "mild"}, "at": "when.is", "says": "tune is never \"mild\""},
+    {"when": {"on": "world", "field": "light", "is": "sunset"}, "at": "when.is", "says": "one of dawn, day"},
+    {"when": {"on": "world", "field": "moon"}, "at": "when.field", "says": "one of light, weather, hour"},
+    {"when": {"on": "linked_changed", "link": "guest", "field": "a"}, "at": "when.link"},
+    {"when": {"on": "near_changed", "kind": "bell", "field": "a", "within_mm": 900}, "at": "when.kind"},
+    {"when": {"on": "gestured", "within_mm": 900}, "at": "when.gesture"},
+    {"when": {"on": "unlinked"}, "at": "when.links", "says": "a list of links of this kind: bell, guest"},
+    {"when": {"on": "unlinked", "links": []}, "at": "when.links"},
+    {"when": {"on": "unlinked", "links": ["guest", "host"]}, "at": "when.links"},
+    {"when": {"on": "unlinked", "links": "guest"}, "at": "when.links"},
+    {"when": {"on": "unlinked", "links": ["guest"], "is": 0}, "at": "when.is", "says": "not a word"},
+    {"needs": [{"need": "hand", "free": true}], "at": "needs.0", "says": "needs only what is so of the thing"},
+    {"needs": [{"need": "linked", "link": "guest", "end": "actor"}], "at": "needs.0", "says": "needs only what is so of the thing"},
+    {"do": [{"change": "reparent", "what": "actor", "into": "here"}], "at": "do.0.change", "says": "a reaction changes the thing it is written on"},
+    {"do": [{"change": "set", "field": "lit", "to": true, "target": {"link": "bell"}}], "at": "do.0.target", "says": "next: write one on the other thing"},
+    {"do": [{"change": "set", "field": "lit", "to": 3}], "at": "do.0.to"},
+    {"do": [{"change": "set", "field": "step", "to": 9}], "at": "do.0.to"},
+    {"do": [{"change": "set", "field": "step", "to": {"arg": "n"}}], "at": "do.0.to"},
+    {"do": [{"change": "set", "field": "step", "to": {"trigger": "value"}}], "at": "do.0.to"},
+    {"do": [{"change": "set", "field": "lit"}], "at": "do.0.to", "says": "\"set\" needs it"},
+    {"do": [{"change": "add", "field": "lit", "by": 1}], "at": "do.0.field", "says": "\"add\" is of a field"},
+    {"do": [{"change": "add", "field": "step", "by": 0}], "at": "do.0.by"},
+    {"do": [{"change": "timer", "form": "pour", "after_us": 50000}], "at": "do.0.form", "says": "names an act"},
+    {"do": [{"change": "timer", "form": "cools"}], "at": "do.0.after_us"},
+    {"do": [], "at": "do", "says": "a list of one change or more"}
+  ]
+}

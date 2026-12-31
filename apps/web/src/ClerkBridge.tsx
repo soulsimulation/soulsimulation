@@ -8,6 +8,7 @@ import { apiPath } from './world-path.ts';
 import { signOutAndReturn } from './clerk-sign-out.ts';
 import { clerkSatelliteOptions, startClerkSignIn, type ClerkSatellite } from './clerk-satellite.ts';
 import type { AuthCtx } from './Shell.tsx';
+import { boundSignIn, exchangeBesideCheck } from './god-ui/god-early.ts';
 
 export type ClerkBridgeProps = { publishableKey: string; satellite?: ClerkSatellite; issuer: string | undefined; onAuth(auth: AuthCtx): void; takePendingLogin(): boolean };
 
@@ -27,9 +28,10 @@ function Bridge({ satellite, issuer, onAuth, takePendingLogin }: ClerkBridgeProp
     if (!session.isLoaded || !session.isSignedIn || !subject) return;
     let active = true; const abort = new AbortController();
     void (async () => { for (let attempt = 0; active && attempt < 5; attempt++) { try { const token: string | null = await session.getToken(); if (!active || !token) return;
+      if (attempt === 0) void exchangeBesideCheck(subject, token);
       const response: Response = await fetch(apiPath('/v1/account/session'), { headers: { authorization: 'Bearer ' + token }, signal: abort.signal, cache: 'no-store' });
       const value: unknown = await response.json();
-      if (active && response.ok && value !== null && typeof value === 'object') { const candidate = value as Record<string, unknown>; if (candidate.subject === subject && typeof candidate.issuer === 'string' && candidate.issuer === issuer && typeof candidate.accountId === 'string' && candidate.accountId.startsWith('acct_')) { setBinding({ accountId: candidate.accountId, issuer: candidate.issuer, subject }); return; } }
+      if (active && response.ok && value !== null && typeof value === 'object') { const candidate = value as Record<string, unknown>; if (candidate.subject === subject && typeof candidate.issuer === 'string' && candidate.issuer === issuer && typeof candidate.accountId === 'string' && candidate.accountId.startsWith('acct_')) { boundSignIn(candidate.accountId, subject); setBinding({ accountId: candidate.accountId, issuer: candidate.issuer, subject }); return; } }
     } catch { /* retried */ } if (active) await new Promise<void>(yes => setTimeout(yes, 1000)); } })().finally(() => { if (active) setResolved(subject); }); return () => { active = false; abort.abort(); };
   }, [session.isLoaded, session.isSignedIn, subject, sessionId, issuer, resolveAttempt]);
   const accountId = binding && binding.subject === subject && binding.issuer === issuer ? binding.accountId : null;

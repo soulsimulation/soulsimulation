@@ -1,5 +1,5 @@
-//! The run gate's world on Engine v2 (#3314): `tools/entry/run.mjs --transport tools/entry/v2.mjs` drives this program
-//! the way the `today` transport drives a local world, one JSON request a line on stdin and one answer a line on stdout.
+//! The run gate's world on Engine v2 (#3314): `tools/entry/run.mjs` drives this program through `tools/entry/v2.mjs`,
+//! one JSON request a line on stdin and one answer a line on stdout.
 //!
 //! One body on open ground and the things the gate places, each beside the body, kept in a real T2 tree (0.135 E3):
 //! every thing is a node of its kind (K3's, as content defines it) with its fields, the body is a node whose hands
@@ -499,6 +499,8 @@ fn role_kinds(kinds: &J) -> BTreeMap<String, ActivityKind> {
                 place: name("souls:here"),
                 claims: vec![Want::One(Class::Manipulator)],
                 mv: None,
+                then: Vec::new(),
+                round: None,
                 stands: Vec::new(),
                 shape: None,
                 within: None,
@@ -536,6 +538,7 @@ fn role_kinds(kinds: &J) -> BTreeMap<String, ActivityKind> {
                 most: most.max(2),
                 beat: false,
                 follows: None,
+                across: false,
             },
         );
     }
@@ -1243,7 +1246,7 @@ impl Stage {
         };
         if self.slots.replace(id, places).is_ok() {
             for r in runs {
-                if let Err(e) = self.slots.run(id, r.slot, &r.course, r.stops, &r.own) {
+                if let Err(e) = self.slots.run(id, r.slot, &r.course, r.stops) {
                     eprintln!("a ride's seat run did not load: {}: {}", e.name, e.detail);
                 }
             }

@@ -12,8 +12,7 @@
 //             `new,wide=shot=wide`). `$a` to `$f` in a query are that seat's Soul id (`'new,mine=mine=$d'`: a
 //             page that leans toward seat d, #6508). Left to right in the side-by-side clip in this order.
 // --out       default .local/camera-reel/runs/<UTC stamp>/; one folder per scene.
-// --port      the first of 20 loopback ports (default 7440): the page's front door and launcher, the engine's four,
-//             and the launcher's shell worlds in the top ten.
+// --port      the first of 20 loopback ports (default 7440): the page's front door and launcher, and the engine's four.
 // --jobs      how many world templates run at once (default 1), each in its own process of this runner with its own 20
 //             ports (the first job's from --port, the next 20 above, …). For a machine with cores and a GPU to spare:
 //             the report's frame rates say whether it had them.
@@ -57,7 +56,7 @@ import { join, resolve } from 'node:path';
 import { isMain } from '../lib/is-main.mjs';
 import { REPO_ROOT } from '../lib/paths.mjs';
 import { startOldPage, releaseBin } from '../playtest/arena/new-engine/old-page.mjs';
-import { pairSeat, REPLICA_PKG } from '../playtest/arena/new-engine/seat.mjs';
+import { pairSeat } from '../playtest/arena/new-engine/seat.mjs';
 import { pairCreator } from '../playtest/rack-bay/rack-bay.mjs';
 import { exportFacts } from '../playtest/arena/new-engine/world.mjs';
 import { alignFrames, alignTakes, backIn, drawnFps, findKey, loadCatalogue, logRows, matchThing, parseHand, parseVariants, pickArgs, pickList, receiptState, reelClipFields, selectScenes, sideArgs, substitute, takeoffIn, TICK_S, variantUrl } from './reel.mjs';
@@ -81,9 +80,8 @@ function bodyCatalogue() {
   if (!existsSync(join(BODIES, 'bodies.json'))) execFileSync(process.execPath, [join(REPO_ROOT, 'v2/tools/import-body/presets.ts'), '--out', BODIES], { stdio: ['ignore', 'ignore', 'inherit'] });
   return BODIES;
 }
-/** How long a world may take to start (the new engine's world, then the launcher's page shell), and the launcher's
- *  wait for that shell (its own default is 90 s): Eden 2026 takes minutes on a busy machine (#5342). */
-const WORLD_START_MS = 600_000, SHELL_WAIT_MS = 540_000;
+/** How long a world may take to start: Eden 2026 takes minutes on a busy machine (#5342). */
+const WORLD_START_MS = 600_000;
 /** Recorded before the scene's clock starts, so every page shows its first tick. */
 const PREROLL_MS = 2000;
 /** --past: the pages open this long before the scene's first moment, so Follow has the subject before it starts. */
@@ -98,16 +96,6 @@ const clipWidth = (file) => Number(execFileSync('ffprobe', ['-v', 'error', '-sel
 
 class StageError extends Error {}
 const failStage = (why) => { throw new StageError(why); };
-
-/** The page the new engine serves (v2/web), built once: run.sh would rebuild it for every world otherwise. */
-function v2Web() {
-  const dist = join(REPO_ROOT, 'v2/web/dist');
-  if (!existsSync(join(dist, 'index.html'))) {
-    if (!existsSync(join(REPO_ROOT, 'v2/web/node_modules'))) execFileSync('npm', ['ci', '--prefix', join(REPO_ROOT, 'v2/web'), '--no-audit', '--no-fund'], { stdio: 'inherit' });
-    execFileSync('npx', ['vite', 'build', '--logLevel', 'warn'], { cwd: join(REPO_ROOT, 'v2/web'), stdio: 'inherit', env: { ...process.env, V2_REPLICA_PKG: REPLICA_PKG } });
-  }
-  return dist;
-}
 
 /** A world's facts with its map, exported once per run folder's machine (same template, same bytes). */
 function factsFor(world) {
@@ -229,7 +217,7 @@ export async function startWorld(name, { cat, out, port = 7440, bin, say = (s) =
     rmSync(wdir, { recursive: true, force: true });
     try {
       world.pageDir = wdir;
-      world.old = await startOldPage({ template: w.template, facts, bodies: bodyCatalogue(), dir: wdir, port, childRange: `${port + 10}-${port + 19}`, bin, pinnedArtifacts: true, timeoutMs: WORLD_START_MS, shellWaitMs: SHELL_WAIT_MS, log });
+      world.old = await startOldPage({ template: w.template, facts, bodies: bodyCatalogue(), dir: wdir, port, bin, pinnedArtifacts: true, timeoutMs: WORLD_START_MS, log });
       world.startS = +((Date.now() - t0) / 1000).toFixed(1);
       world.attempts.push({ ok: true, s: world.startS });
       log(`started in ${world.startS} s`);
@@ -483,7 +471,6 @@ if (isMain(import.meta.url)) {
   const stamp = new Date().toISOString().replace(/[-:]/g, '').replace(/\..*/, '');
   const out = resolve(o.out ?? join(REPO_ROOT, '.local/camera-reel/runs', stamp)), port = Number(o.port ?? 7440);
   const jobs = Math.max(1, Number(o.jobs ?? 1) || 1), worlds = byWorld(scenes);
-  v2Web();
   bodyCatalogue();  // once, before any world's job starts
   const bin = releaseBin(), t0 = Date.now(), report = { variants: variants.map((v) => v.name), jobs, load: os.loadavg().map((x) => +x.toFixed(1)), worlds: [], scenes: [] };
   // --part <world> (set by --jobs): this process is one world's job, its report and labels under _worlds/<world>/

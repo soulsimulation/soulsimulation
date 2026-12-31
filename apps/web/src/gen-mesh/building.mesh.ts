@@ -10,12 +10,14 @@
 import * as THREE from 'three';
 import { GENERATORS, type Value } from '@souls/generators';
 import { buildingFacadeSlots, type BuildingLayout } from '../../../../packages/generators/src/building.ts';
-import { Builder, hashStr, type Finish } from './building-kit.ts';
-import { buildingBuffers, beam, col, FACADE, FLOOR0, SLAB, type BuildingJob, type BuildingBuffers } from './building-buffers.ts';
+import { Builder, hashStr, type Finish, capSharedGeometries, letGo } from './building-kit.ts';
+import { buildingBuffers, beam, col, FACADE, FLOOR0, SLAB, HOUSE_PARTS, type BuildingJob, type BuildingBuffers, type HouseColours } from './building-buffers.ts';
 export { buildingBuffers, type BuildingJob, type BuildingBuffers } from './building-buffers.ts';
+import { recolourOf } from './vocab-look.ts';
 import { groundRealismFor } from './ground-palette.ts';
 import { registerMesh, type MeshCtx } from './registry.ts';
 import { decalGroups } from './faces.ts'; // XP8 hook
+import { houseWear } from '../rendering/look/first-names.ts';
 import { addShadowProxy, proxiedCasters, removeShadowProxies, setShadowCut } from './shadow-proxy.ts';
 // Z2: { def hash: the def hash its random facade details are drawn from }. A size-range or plan-footprint edit to a
 // library building changes its hash but not its look, so the edited def keeps the facade of the revision it replaced
@@ -39,9 +41,11 @@ registerMesh({
       // lane W1: the geometry may already have been made in a worker (prefetchBuilding, at the world's first build)
       const job = buildingJob(ctx, L, paint), mat = L.material in FACADE ? L.material : 'plaster';
       // W2b: old Eden's per-building finish; Eden's own look (the meadow ground) varies painted render
-      const finish = buildingFinish(mat, paint, col(ctx.params.roofColor, '#8a3b2a'), job.seed, groundRealismFor((ctx.model.state as { ground?: { palette?: string } }).ground?.palette));
-      const built = emitBuilding(L, takeBuilt(key) ?? buildingBuffers(job), ctx.materials, finish);
+      const finish = buildingFinish(mat, paint, col(ctx.params.roofColor, '#8a3b2a'), job.seed, groundRealismFor((ctx.model.state as { ground?: { palette?: string } }).ground?.palette), houseWear(ctx.params.wear)); // how it is drawn only: its colours fade by its own `wear` alone (building-buffers.ts)
+      const soups = takeBuilt(key) ?? buildingBuffers(job), built = emitBuilding(L, soups, ctx.materials, finish);
+      if (templateCap < TEMPLATE_CAP) for (const r of soups.raw) { letGo(r.p); if (r.n instanceof Float32Array) { letGo(r.n); letGo(r.c as Float32Array); } }   // the shapes hold copies; packed normals and colours they hold themselves (building-kit.ts emit)
       tpl = built.group;
+      if (job.over) tpl.traverse((o) => { if ((o as THREE.Mesh).isMesh) o.userData.partsMixed = true; }); // #12090: its colours are all in (vocab-look.ts)
       for (const group of decalGroups(ctx.params.decals, ctx.baked?.slots, L.yaw)) tpl.children[0].add(group); // XP8 hook: wall decals
       tpl.userData.tris = built!.tris;
       // lane PERF-MATERIALS: the building's ~10 casters cast as one position-only proxy (shadow-proxy.ts); every clone
@@ -50,7 +54,7 @@ registerMesh({
       // the oldest template leaves the map past the cap; its soups' geometry belongs to the shared geometry cache
       // (building-kit.ts, which releases by its own cap), so a clone still drawing it is not disturbed. Decals are the
       // template's own: released here (a clone still drawing one uploads it again, as before).
-      if (templates.size >= TEMPLATE_CAP) { const [k, old] = templates.entries().next().value!; templates.delete(k); disposeOwnGeometry(old); }
+      while (templates.size >= templateCap) { const [k, old] = templates.entries().next().value!; templates.delete(k); disposeOwnGeometry(old); }
       templates.set(key, tpl);
     }
     const g = tpl.clone(true);
@@ -68,6 +72,13 @@ registerMesh({
 // finished soups (takeBuilt). Same code, same data, same floats. No Worker (tests), a failed worker or
 // `?buildingWorker=0`: built in place, as before.
 const made = new Map<string, BuildingBuffers>(), waiting = new Map<string, Promise<void>>();
+/** #12105: the bytes of what is made and not taken yet: a page that keeps to a budget counts them with what it holds. */
+let madeBytes = 0;
+export const builtWaiting = (): number => madeBytes;
+const bytesOf = (b: BuildingBuffers): number => { let n = 0; for (const r of b.raw as unknown as Record<string, unknown>[]) for (const v of Object.values(r)) if (ArrayBuffer.isView(v)) n += v.byteLength; return n; };
+function keepMade(key: string, out: BuildingBuffers) { letGoMade(key); made.set(key, out); madeBytes += bytesOf(out); }
+function letGoMade(key: string): BuildingBuffers | null { const m = made.get(key) ?? null; if (m) { made.delete(key); madeBytes -= bytesOf(m); } return m; }
+function letGoAll() { made.clear(); madeBytes = 0; }
 let workers: Worker[] | null | undefined, nextJob = 0;
 const replies = new Map<number, (m: BuildingBuffers | null) => void>();
 let releaseWhenIdle = false;
@@ -75,7 +86,7 @@ function releaseIdleBuildingWorkers() {
   if (!releaseWhenIdle || replies.size) return;
   for (const w of workers ?? []) w.terminate();
   workers = undefined;
-  made.clear();
+  letGoAll();
   releaseWhenIdle = false;
 }
 function buildingReply(id: number, out: BuildingBuffers | null) {
@@ -97,7 +108,9 @@ function buildingWorkers(): Worker[] | null {
   }
   return workers;
 }
-function takeBuilt(key: string): BuildingBuffers | null { const m = made.get(key) ?? null; if (m) made.delete(key); return m; }
+const takeBuilt = letGoMade;
+/** #12105: what was made for a building nobody waits for any more. */
+export function dropBuilt(ctx: Pick<MeshCtx, 'def' | 'entity' | 'params' | 'args'>): void { letGoMade(templateKey(ctx, paintOf(ctx))); }
 /** Start this building's geometry in a worker; the promise settles when build() can take it (or must make it itself).
  *  null: nothing to wait for (already built, not a worker page, or the same building is already on its way). */
 export function prefetchBuilding(ctx: Pick<MeshCtx, 'def' | 'entity' | 'params' | 'args'>): Promise<void> | null {
@@ -110,15 +123,15 @@ export function prefetchBuilding(ctx: Pick<MeshCtx, 'def' | 'entity' | 'params' 
   const pending = waiting.get(key); if (pending) return pending;
   const id = ++nextJob, job = buildingJob(ctx, L, paint);
   const p = new Promise<void>((done) => {
-    replies.set(id, (out) => { if (out) made.set(key, out); waiting.delete(key); done(); });
+    replies.set(id, (out) => { if (out) keepMade(key, out); waiting.delete(key); done(); });
   });
   waiting.set(key, p);
   try { ws[id % ws.length].postMessage({ id, job }); } catch { buildingReply(id, null); }
   return p;
 }
 /** Drop geometry that was made but never taken (a world's first build is over). */
-export function clearBuildingPrefetch() { made.clear(); }
-/** For an isolated context page after layer.start/fill, never a live viewer: retire the
+export function clearBuildingPrefetch() { letGoAll(); }
+/** For an isolated context page after layer.start/fill, and a phone (#8120: two workers' memory), whose later builds start a fresh pool: retire the
  * geometry pool when all replies have arrived. Timed-out jobs may still finish, so do
  * not terminate them or delay capture. Built template geometry stays intact; a later
  * prefetch cancels pending retirement or creates a fresh pool after retirement. */
@@ -132,10 +145,22 @@ function paintOf(ctx: Pick<MeshCtx, 'def' | 'entity' | 'params'>): string {
   const painted = ctx.entity.state?.paint !== undefined && ctx.entity.state.paint !== paintDefault;
   return painted ? col(ctx.entity.state!.paint, '#f1e7d2') : col(ctx.params.wall, col(paintDefault, '#f1e7d2'));
 }
-const templateKey = (ctx: Pick<MeshCtx, 'def' | 'params' | 'args'>, paint: string) => `${ctx.def.hash}|${JSON.stringify(ctx.params)}|${paint}|${JSON.stringify(ctx.args)}`;
+/** #12090: the colours its creator gave parts of the house by name, or none; with them, `over`, what lies on the rest of it: the whole's colour
+ *  (`*`) and those of its storeys and slabs by name, which a part named is not to be mixed with. */
+function coloursOf(ctx: Partial<Pick<MeshCtx, 'entity'>>): Pick<BuildingJob, 'colours' | 'over'> | undefined {
+  const tint = recolourOf(ctx.entity?.state?.tint), own = HOUSE_PARTS.filter((p) => tint?.parts[p]);
+  if (!tint || !own.length) return undefined;
+  const over = { ...(tint.all ? { '*': tint.all } : {}), ...Object.fromEntries(Object.entries(tint.parts).filter(([p]) => /^(?:level|slab)-\d+$/.test(p))) };
+  return { colours: Object.fromEntries(own.map((p) => [p, tint.parts[p]])) as HouseColours, ...(Object.keys(over).length ? { over } : {}) };
+}
+const templateKey = (ctx: Pick<MeshCtx, 'def' | 'entity' | 'params' | 'args'>, paint: string) => { const own = coloursOf(ctx); return `${ctx.def.hash}|${JSON.stringify(ctx.params)}|${paint}|${JSON.stringify(ctx.args)}${own ? `|${JSON.stringify(own)}` : ''}`; };
 
 /** Templates kept (Eden 2026 has 233 distinct ones; the old cap of 64 disposed every live building's geometry three times during its build). */
 const TEMPLATE_CAP = 512;
+let templateCap = TEMPLATE_CAP;
+/** #8120: keep only a few houses' shapes beside those that stand in the picture (a phone in a world with very many things). */
+export const keptBuildings = () => templates.size;
+export function keepFewBuildings(few: boolean): void { templateCap = few ? 4 : TEMPLATE_CAP; capSharedGeometries(few ? 96 : undefined); }
 function disposeOwnGeometry(g: THREE.Object3D) { g.traverse((o) => { const m = o as THREE.Mesh; if (m.isMesh && !m.geometry.userData.sharedKey) m.geometry.dispose(); }); }
 
 // ---------------------------------------------------------------- the drawing
@@ -144,7 +169,7 @@ function disposeOwnGeometry(g: THREE.Object3D) { g.traverse((o) => { const m = o
  *  ashlar; wood: clapboard; plaster: limewash); in Eden's own look (the meadow ground) painted render varies as old
  *  Eden's districts did: some brick, dressed stone or clapboard. The roof colour picks clay tile, slate or shingle.
  *  Glass and metal buildings keep the plain kit. */
-export function buildingFinish(mat: string, paint: string, roofCol: string, seed: number, eden: boolean): Finish | null {
+export function buildingFinish(mat: string, paint: string, roofCol: string, seed: number, eden: boolean, wear = 0): Finish | null {
   if (mat === 'glass' || mat === 'metal') return null;
   const pick = (Math.imul(seed ^ 0x9e3779b9, 2654435761) >>> 0) / 4294967296;
   const hsl = { h: 0, s: 0, l: 0 }, hueOf = (c: string) => { new THREE.Color(c).getHSL(hsl, THREE.SRGBColorSpace); return hsl.h * 360; };
@@ -155,13 +180,13 @@ export function buildingFinish(mat: string, paint: string, roofCol: string, seed
     wall = warm ? (pick < 0.45 ? 0 : pick < 0.6 ? 1 : pick < 0.75 ? 2 : 4) : hsl.l > 0.82 ? (pick < 0.5 ? 3 : 4) : pick < 0.45 ? 3 : pick < 0.6 ? 2 : 4;
   }
   const hue = hueOf(roofCol), roof = hsl.s < 0.22 || hsl.l < 0.2 ? 1 : hue < 40 || hue > 330 ? 0 : 2;
-  return { wall, roof };
+  return { wall, roof, ...(wear >= 0.1 ? { wear: Math.min(3, Math.floor(wear * 10 + 1e-6)) / 10 } : {}) };
 }
 
-export function buildingJob(ctx: Pick<MeshCtx, 'def' | 'params' | 'args'>, L: BuildingLayout, paint: string): BuildingJob {
+export function buildingJob(ctx: Pick<MeshCtx, 'def' | 'params' | 'args'> & Partial<Pick<MeshCtx, 'entity'>>, L: BuildingLayout, paint: string): BuildingJob {
   // New switch defaults must not reshuffle the legacy random facade details; nor may `wear` (colours only) or decals (XP8 hook: a sign edit
-  // must leave the shutters, flower boxes and chimney where they were).
-  const legacyParams = Object.fromEntries(Object.entries(ctx.params).filter(([k]) => !ORNAMENTS.has(k) && k !== 'decals' && k !== 'wear'));
+  // must leave the shutters, flower boxes and chimney where they were). Nor an opening its creator changed (#11801).
+  const legacyParams = Object.fromEntries(Object.entries(ctx.params).filter(([k]) => !ORNAMENTS.has(k) && k !== 'decals' && k !== 'wear' && k !== 'openings'));
   // Nor may an authored plan's footprint annotation (plan.size: rooms resize with the building) or its landing strip
   // (plan.landing: two facing flights narrow, lane BSGEN 2026-10-21).
   const plan = legacyParams.plan as Record<string, unknown> | undefined;
@@ -176,7 +201,8 @@ export function buildingJob(ctx: Pick<MeshCtx, 'def' | 'params' | 'args'>, L: Bu
   const seed = hashStr(`${look}|${JSON.stringify(legacyParams)}|${paint}|${JSON.stringify(legacyArgs)}`);
   // Keep the library's original sill palette at its preset trim (drawBuilding)
   const presetTrim = (ctx.def.params.trim as { default?: unknown } | undefined)?.default ?? '#6b4a2b';
-  return { L, params: ctx.params as Record<string, Value>, presetTrim, paint, seed };
+  // `colours` and `over` only where a part is named
+  return { L, params: ctx.params as Record<string, Value>, presetTrim, paint, seed, ...coloursOf(ctx) };
 }
 function emitBuilding(L: BuildingLayout, made: BuildingBuffers, materials: MeshCtx['materials'], finish: Finish | null): { group: THREE.Group; tris: number } {
   const b = Builder.fromRaw(made.raw); b.finish = finish; // W2b: the building's surface finish (materials only)
@@ -233,7 +259,9 @@ function attachInteriorView(root: THREE.Object3D, L: BuildingLayout) {
   // PERF-BATCH: `decide(camera)` runs the cut decision for a camera and says whether it hides anything; the static batcher
   // (StaticBatchOwner) merges a building's storey meshes only while nothing is cut, and the entity layer re-decides every
   // frame before the draw (WorldEntityLayer.decideCuts). `rangeHook` on each mesh: its hooks only ever narrow the draw range.
-  root.userData.interior = { cut: () => hideAbove, floorOf, decide: (camera: THREE.Camera) => { decide(camera); return hideRoof || hideAbove !== Infinity || keepSlab !== -1; } };
+  // what stands in none of its rooms and on none of its floors (a roof, a spire, a clock on its front) is outdoors: seen from any distance
+  const rooms = new Set(['ground', ...L.rooms.map((r) => r.id)]); for (let k = 1; k < L.floors; k++) rooms.add(`floor-${k}`);
+  root.userData.interior = { cut: () => hideAbove, floorOf, outside: (slot: string) => slot !== '' && !rooms.has(slot), decide: (camera: THREE.Camera) => { decide(camera); return hideRoof || hideAbove !== Infinity || keepSlab !== -1; } };
   // lane PERF-MATERIALS: the whole building casts as its proxy while nothing of it is hidden; a cut (roof off, storeys
   // above the camera) hands the shadow back to the meshes, whose onBeforeShadow below hides the cut parts
   const proxies: THREE.Object3D[] = []; inner.traverse((o) => { if (o.userData.shadowProxy) proxies.push(o); });

@@ -35,7 +35,8 @@ import { frontCheck, POINTS } from '../front-check.mjs';
 const here = dirname(fileURLToPath(import.meta.url)), repo = resolve(here, '../../../..');
 const today = join(repo, 'tools/world-launcher/deploy/caddy');
 const a = process.argv.slice(2), opt = (k, d) => { const i = a.indexOf(k); return i >= 0 ? a[i + 1] : d; };
-const web = resolve(opt('--web', join(repo, 'v2/web/dist'))), todayWeb = resolve(opt('--today-web', join(repo, 'apps/web/dist')));
+if (!opt('--web')) { console.error('standin.mjs: --web <the install\'s page folder> is needed (v2/tools/ops/release/bodies.ts)'); process.exit(2); }
+const web = resolve(opt('--web')), todayWeb = resolve(opt('--today-web', join(repo, 'apps/web/dist')));
 mkdirSync(join(repo, '.local'), { recursive: true });
 const dir = mkdtempSync(join(repo, '.local', 'front-door-'));
 const P0 = await testPort(17);

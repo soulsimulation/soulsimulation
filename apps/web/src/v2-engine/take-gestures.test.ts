@@ -3,10 +3,11 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { sampleTake } from '../../../../mars/viewer/engine/take/replay.ts';
 import type { Take } from '../../../../mars/viewer/engine/take/types.ts';
+import { TakePeople } from '../../../../mars/viewer/app/engine-view/take-replay.ts';
 import { readFileSync } from 'node:fs';
 import { ACTIVITY_OVERLAYS, CYCLES, FACE_DOWN, LYING } from '../../../../mars/viewer/app/engine-view/activity-poses.ts';
 import { cut, endGesture, endReading, gestureAt, gestureFrom, gestureOf, LOOP_HOLD, readingFrom, reachesCut } from './take-gestures.ts';
-import { chunkOf, TICK_US, type Body } from './takes.ts';
+import { activityAt, chunkOf, heldToBeat, TICK_US, type Body } from './takes.ts';
 
 const FROM = 2000, t0 = FROM * TICK_US, frame = { rulesVersion: 'test/1', datetime: null };
 
@@ -88,14 +89,27 @@ test('0.134 B4: a gesture at the body itself (a wave where it stands) names no p
 
 test('an aimed gesture (0.134 B1) turns the standing body toward its target while it plays, then back', () => {
   // a lamp 6 m off along +z; the body last walked along +x, so it faces +x (yaw 0)
-  const g = gestureFrom({ name: 'eden:point', start: t0 + 200_000, ends: [t0 + 700_000] }, [0, 6000])!;
+  const g = gestureFrom({ name: 'eden:point', start: t0 + 100_000, ends: [t0 + 600_000] }, [0, 6000])!;
   const body: Body = { entity: 'v2_a_3', soul: 'soul-a-3', name: 'Cy', heading: 0, gestures: [g],
     samples: [{ at: t0 - 2_000_000, p: [-1000, 0, 0] }, { at: t0 - 1_000_000, p: [0, 0, 0] }] };
   const take = chunkOf([body], FROM, frame).take as unknown as Take, at = (s: number) => sampleTake(take, s).entities.v2_a_3;
-  assert.ok(Math.abs(at(0.1).yaw) < 0.01, 'before: as it walked');
+  assert.ok(Math.abs(at(0.05).yaw) < 0.01, 'before: as it walked');
   assert.equal(at(0.4).activity, 'point');
-  assert.ok(Math.abs(at(0.4).yaw - Math.PI / 2) < 0.01, `pointing, it faces the lamp: ${at(0.4).yaw}`);
-  assert.ok(Math.abs(at(0.9).yaw) < 0.01, 'after: back as it stood');
+  assert.ok(Math.abs(at(0.55).yaw - Math.PI / 2) < 0.02, `pointing, it faces the lamp: ${at(0.55).yaw}`);
+  assert.ok(Math.abs(at(0.95).yaw) < 0.02, 'after: back as it stood');
+  // #11307: as any standing body turns, a quarter round in 0.3 s, never in one tick
+  assert.ok(at(0.25).yaw > 0.3 && at(0.25).yaw < 1.3 && at(0.75).yaw > 0.3 && at(0.75).yaw < 1.3, `on its way there and back: ${at(0.25).yaw}, ${at(0.75).yaw}`);
+  // #11302: who walks off the other way as it ends turns to where they go as any other turn, too (half round, 0.76 rad in its fastest twentieth of a second)
+  const off: Body = { ...body, entity: 'v2_a_5', gestures: [{ ...g, end: t0 + 500_000 }], samples: [...body.samples, { at: t0 + 500_000, p: [0, 0, 0] }, { at: t0 + 3_000_000, p: [0, 0, -3000] }] };
+  const goes = chunkOf([off], FROM, frame).take as unknown as Take, yaws = Array.from({ length: 20 }, (_, k) => sampleTake(goes, k / 20).entities.v2_a_5.yaw), turn = (a: number, b: number) => Math.abs(Math.atan2(Math.sin(b - a), Math.cos(b - a)));
+  yaws.slice(1).forEach((y, k) => assert.ok(turn(yaws[k], y) < 0.8, `${((k + 1) / 20).toFixed(2)} s in, walking off, it turns by ${turn(yaws[k], y).toFixed(2)} rad in a twentieth`));
+  assert.ok(turn(yaws.at(-1)!, -Math.PI / 2) < 0.05, `then it faces where it walks: ${yaws.at(-1)}`);
+  // who has just sat down still turns into the seat: an act aimed at something meanwhile leaves that turn as it is
+  const sits = (gestures: Body['gestures']): Body => ({ ...body, node: 'n-6', entity: 'v2_a_6', gestures, samples: [...body.samples, { at: t0 + 100_000, p: [0, 0, 0], seat: { height: 450, lie: false, heading: Math.PI } }] }), other: Body = { ...body, node: 'n-7', entity: 'v2_a_7', gestures: [], samples: [{ at: t0 - 1_000_000, p: [0, 0, 900] }] };
+  const wave = gestureFrom({ name: 'eden:wave', start: t0 + 250_000, ends: [t0 + 900_000], target: 'n-7' })!, into = (gestures: Body['gestures']) => { const c = chunkOf([sits(gestures), other], FROM, frame).take as unknown as Take; return Array.from({ length: 20 }, (_, k) => sampleTake(c, k / 20).entities.v2_a_6.yaw); };
+  const [still, waving] = [into([]), into([wave])];
+  assert.ok(turn(still[0], still.at(-1)!) > 3, 'it does turn into the seat');
+  waving.forEach((y, k) => assert.ok(turn(y, still[k]) < 0.01, `${(k / 20).toFixed(2)} s in, waving from the seat, it is ${turn(y, still[k]).toFixed(2)} rad off the turn into it`));
   const seated: Body = { ...body, entity: 'v2_a_4', samples: [{ at: t0 - 1_000_000, p: [0, 0, 0], seat: { height: 450, lie: false } }] };
   assert.ok(Math.abs(sampleTake(chunkOf([seated], FROM, frame).take as unknown as Take, 0.4).entities.v2_a_4.yaw) < 0.01, 'seated, it keeps its seat\'s way');
   assert.equal(gestureFrom({ name: 'eden:clap', start: t0, ends: [t0 + 1] })!.toward, undefined, 'no target: unaimed');
@@ -141,7 +155,25 @@ test('0.134 T2: holding hands side by side, the left one holds with its right ha
   assert.deepEqual(at(0.5).v2_c.state.handHold, { with: 'v2_d', hand: 'right', since: FROM });
   assert.deepEqual(at(0.5).v2_d.state.handHold, { with: 'v2_c', hand: 'left', since: FROM });
   assert.deepEqual(at(1.5).v2_c.state.handHold, { with: 'v2_d', hand: 'right', since: FROM, release: FROM + 20 }, 'let go at 1 s');
-  assert.equal(at(4).v2_c.state.handHold ?? null, null, 'gone once the arms are down');
+  assert.equal(at(4.5).v2_c.state.handHold ?? null, null, 'gone once the arms are down and an idle gesture is back in full (3.3 s after)');
+});
+
+test('two who dance hand in hand face to face: both dance on the beat, each a hand in the other\'s on one side of them; the one left behind stops', async () => {
+  const g = (target: string) => ({ ...heldToBeat(gestureFrom({ name: 'eden:dance_hand_in_hand', start: t0, ends: [t0 + 600_000, Number.MAX_SAFE_INTEGER], target })!) });
+  // P at x 0 faces +x, R at x 600 faces back at it
+  const P: Body = { entity: 'v2_p', node: 'n-p', soul: 's-p', name: 'Pim', heading: 0, samples: [{ at: t0 - 1_000_000, p: [0, 0, 0] }], gestures: [g('n-r')] };
+  const R: Body = { entity: 'v2_r', node: 'n-r', soul: 's-r', name: 'Ro', heading: Math.PI, samples: [{ at: t0 - 1_000_000, p: [600, 0, 0] }], gestures: [g('n-p')] };
+  for (const b of [P, R]) endGesture(b.gestures!, t0, t0 + 3_000_000);
+  const take = chunkOf([P, R], FROM, frame, 160).take as unknown as Take, at = (s: number) => sampleTake(take, s).entities;
+  for (const id of ['v2_p', 'v2_r']) { assert.equal(at(1)[id].activity, 'dance'); assert.equal(at(1)[id].state.onBeat, 'dance'); assert.equal(at(3.5)[id].activity, 'idle', 'let go, it stands'); }
+  assert.deepEqual(at(1).v2_p.state.handHold, { with: 'v2_r', hand: 'left', since: FROM, facing: true, moves: true });
+  assert.deepEqual(at(1).v2_r.state.handHold, { with: 'v2_p', hand: 'right', since: FROM, facing: true, moves: true });
+  assert.equal(activityAt(P, t0 + 1_000_000), 'dance', 'so its card says it dances');
+  // what draws that hold is fetched for the first pair that needs it (facing-hold.ts)
+  const people = new TakePeople(take), drawn = () => (people as unknown as { humans: { facingHold?: { facingHold: unknown } } }).humans.facingHold; people.show(0, 0);
+  assert.equal(drawn(), undefined, 'not fetched before they dance');
+  people.show(1, 1); for (let i = 0; i < 200 && !drawn(); i++) await new Promise((r) => setTimeout(r, 5));
+  assert.equal(typeof drawn()?.facingHold, 'function', 'fetched as they do');
 });
 
 test('0.134 T2: a held hand let go (its record again, ended) ends that hold then', () => {

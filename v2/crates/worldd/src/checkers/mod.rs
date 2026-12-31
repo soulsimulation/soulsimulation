@@ -33,7 +33,6 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
 use std::time::Duration;
 
-pub mod budget;
 pub mod places;
 #[cfg(test)]
 mod tests;
@@ -390,46 +389,44 @@ pub(crate) fn start_held(
             Arc::clone(&publisher),
             Arc::clone(&rules),
         );
-        thread::Builder::new()
-            .name(format!("checker-{i}"))
-            .spawn(move || {
-                loop {
-                    let next = rx.lock().unwrap_or_else(PoisonError::into_inner).recv();
-                    let Ok(mut act) = next else { break };
-                    if !hold.is_zero() {
-                        thread::sleep(hold);
-                    }
-                    // #8822: in lockstep the copy is the one the clock pinned: the copy out as a first check was sent,
-                    // or the one a re-check's tick published (`answers`); on the live clock the newest there is.
-                    let copy = match (act.pinned.take(), act.recheck) {
-                        (Some(Pinned(copy)), _) => copy,
-                        (None, Some(v)) => publisher.wait_for(v, RECHECK_WAIT),
-                        (None, None) => publisher.latest(),
-                    };
-                    // A panic in one act's check refuses that act (no candidate stands); the thread goes on, and the
-                    // clock, which in lockstep waits for it, is answered (#8788).
-                    let checks = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                        #[cfg(test)]
-                        assert_ne!(act.id, tests::PANICS, "a test's panic in a check");
-                        if let Some(s) = act.spot.as_mut() {
-                            s.resolve(copy.tree(), act.body);
-                        }
-                        check(&*copy, &rules, &act)
-                    }))
-                    .unwrap_or_else(|_| Checks {
-                        act: act.id,
-                        cause: act.cause,
-                        actor: act.actor,
-                        version: copy.version(),
-                        rechecked: act.recheck.is_some(),
-                        candidates: Vec::new(),
-                    });
-                    if out.send((act, checks)).is_err() {
-                        break;
-                    }
+        sim::threads::at_start(&format!("checker-{i}"), move || {
+            loop {
+                let next = rx.lock().unwrap_or_else(PoisonError::into_inner).recv();
+                let Ok(mut act) = next else { break };
+                if !hold.is_zero() {
+                    thread::sleep(hold);
                 }
-            })
-            .unwrap_or_else(|e| panic!("a checker thread starts: {e}"));
+                // #8822: in lockstep the copy is the one the clock pinned: the copy out as a first check was sent,
+                // or the one a re-check's tick published (`answers`); on the live clock the newest there is.
+                let copy = match (act.pinned.take(), act.recheck) {
+                    (Some(Pinned(copy)), _) => copy,
+                    (None, Some(v)) => publisher.wait_for(v, RECHECK_WAIT),
+                    (None, None) => publisher.latest(),
+                };
+                // A panic in one act's check refuses that act (no candidate stands); the thread goes on, and the
+                // clock, which in lockstep waits for it, is answered (#8788).
+                let checks = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    #[cfg(test)]
+                    assert_ne!(act.id, tests::PANICS, "a test's panic in a check");
+                    if let Some(s) = act.spot.as_mut() {
+                        s.resolve(copy.tree(), act.body);
+                    }
+                    check(&*copy, &rules, &act)
+                }))
+                .unwrap_or_else(|_| Checks {
+                    act: act.id,
+                    cause: act.cause,
+                    actor: act.actor,
+                    version: copy.version(),
+                    rechecked: act.recheck.is_some(),
+                    candidates: Vec::new(),
+                });
+                if out.send((act, checks)).is_err() {
+                    break;
+                }
+            }
+        })
+        .unwrap_or_else(|e| panic!("{e}"));
     }
     (acts, checked)
 }

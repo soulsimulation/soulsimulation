@@ -19,7 +19,6 @@
     ],
     "resolveJsonModule": true,
     "isolatedModules": true,
-    "jsx": "react-jsx",
     "incremental": true,
     "paths": {
       "@/*": [
@@ -30,10 +29,7 @@
   },
   "include": [
     "app/**/*.ts",
-    "app/**/*.tsx",
-    "simulation/**/*.ts",
     "lib/**/*.ts",
-    "vite.config.ts",
     "engine/**/*.ts"
   ],
   "exclude": [

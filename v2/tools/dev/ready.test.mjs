@@ -4,12 +4,13 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { after, before, test } from 'node:test';
 import { hostPlatform, pack, PROGRAMS, readProtocol } from '../../../tools/kit/pack.mjs';
 import { engineBuild, engineTrees } from './engine-build.mjs';
+import { withZone, zoneHere } from './zone.mjs';
 import { CADDY, caddyFor, fetchCaddy, fetchKit, get, look, newEnough, words } from './ready.mjs';
 
 const REPO = join(import.meta.dirname, '../../..'), READY = join(import.meta.dirname, 'ready.mjs'), RUN = join(import.meta.dirname, 'run.sh');
@@ -53,7 +54,7 @@ const ready = (co, e, ...args) => spawnSync(process.execPath, [READY, '--checkou
 const never = () => { throw new Error('nothing may be built'); };
 
 before(async () => {
-  for (const k of ['SOULS_ENGINE_BUILDS', 'CARGO_TARGET_DIR', 'CARGO_BUILD_BUILD_DIR', 'CI', 'CADDY', 'V2_BIN', 'V2_REPLICA_PKG', 'V2_WEB']) delete process.env[k];
+  for (const k of ['SOULS_ENGINE_BUILDS', 'CARGO_TARGET_DIR', 'CARGO_BUILD_BUILD_DIR', 'CI', 'CADDY', 'V2_BIN', 'V2_REPLICA_PKG']) delete process.env[k];
   mkdirSync(www);
   // a process of its own: what is tested waits for git, which waits for this
   server = spawn(process.execPath, ['-e', `const { appendFileSync, readFileSync } = require('node:fs');
@@ -103,6 +104,18 @@ test('a changed file is built, said without asking for kits; a committed change 
   assert.ok(!requests().slice(before).some((r) => r.startsWith('GET') && r.endsWith('.tar.gz')));
   const elsewhere = await look({ checkout: co, env: env('changed'), from, host: OTHER });
   assert.equal(elsewhere.engine.build, `no published programs were built from these sources (the newest, kit ${VERSION}, are for ${hostPlatform()}, none for this machine (${OTHER}))`, 'no advice that would not help there');
+});
+
+test('an add-on of one\'s own in the sources of a release builds nothing, loose or committed; a shipped one that was changed does', async () => {
+  const co = checkout('addon'), rule = (name, text) => put(join(co, 'v2/addons', name, 'rule.rs'), text), at = () => look({ checkout: co, env: env('addon'), from });
+  rule('evening-rain', '// rain\n'); git(co, 'add', '-A'); git(co, 'commit', '-qm', 'shipped'); git(co, 'tag', 'v0.202');
+  await publishKit(co);
+  rule('sunday-storm', '// storm\n');
+  assert.equal((await at()).engine.kit?.version, VERSION, 'loose');
+  git(co, 'switch', '-qc', 'mine'); git(co, 'add', '-A'); git(co, 'commit', '-qm', 'mine');
+  assert.equal((await at()).engine.kit?.version, VERSION, 'committed on a branch');
+  rule('evening-rain', '// more rain\n');
+  assert.match((await at()).engine.build, /^1 file in v2\/ or content\/ changed since the last commit$/, 'and only the shipped one is counted');
 });
 
 test('a clone that does not hold the kit\'s commit goes by the sources its kit.json names', async () => {
@@ -224,4 +237,25 @@ test('run.sh tells an old caddy before anything begins, and --plan does nothing'
     assert.match(r.stderr, /stops {4}CADDY names caddy 2\.6\.2, too old: 2\.10 or newer is needed; without CADDY the right one is found or fetched\nrun\.sh: it stops here, before anything is fetched or built\n$/);
   }
   assert.deepEqual(readdirSync(tmp).filter((f) => f !== 'node-compile-cache'), [], 'no folder is made or left');
+});
+
+test('#11306: a new world is given its computer\'s zone, by a name the tz database has', () => {
+  const zones = join(root, 'zones/zoneinfo'), link = join(root, 'localtime');
+  for (const z of ['America/Los_Angeles', 'Asia/Kolkata', 'UTC']) put(join(zones, z), 'TZif2');
+  symlinkSync(join(zones, 'Asia/Kolkata'), link);
+  const here = (o) => zoneHere({ env: {}, link: join(root, 'none'), root: zones, says: 'Nowhere/Known', ...o });
+  assert.equal(here({ env: { TZ: 'America/Los_Angeles' }, link }), 'America/Los_Angeles', 'the word before the command comes first');
+  assert.equal(here({ link, says: 'Asia/Calcutta' }), 'Asia/Kolkata', 'not node\'s old name for it');
+  assert.equal(here({ says: 'UTC' }), 'UTC');
+  for (const TZ of ['../../etc/passwd', '/etc/passwd', 'EST5EDT,M3.2.0,M11.1.0', '']) assert.equal(here({ env: { TZ } }), null, TZ);
+  assert.equal(here({}), null, 'a container with no tz database');
+});
+
+test('#11306: the zone is named in world.json, and nothing else in it changes; one that names a zone keeps it', () => {
+  const text = '{"format": "souls/world/1", "name": "x", "big": 12345678901234567890}\n', given = withZone(text, 'Europe/Lisbon');
+  assert.equal(given, '{"time_zone": "Europe/Lisbon", "format": "souls/world/1", "name": "x", "big": 12345678901234567890}\n');
+  assert.equal(withZone(given, 'America/Los_Angeles'), given);
+  // run.sh names it once: between the seed of a new world and the end of that block, which one that is there never enters
+  const run = readFileSync(RUN, 'utf8'), born = run.indexOf('if [ ! -f world/world.json ]; then'), over = run.indexOf('\nfi\n', born), zone = run.indexOf('zone.mjs" world/world.json');
+  assert.ok(born > 0 && run.indexOf('" seed --facts', born) < zone && zone < over && run.indexOf('zone.mjs" world/world.json', zone + 1) < 0);
 });

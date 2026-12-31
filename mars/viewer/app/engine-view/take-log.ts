@@ -13,12 +13,6 @@ export const clockTenths = (s: number) => {
   return `${Math.floor(d / 600)}:${String(Math.floor((d % 600) / 10)).padStart(2, '0')}.${d % 10}`;
 };
 
-/** A chapter set's clock with tenths (sets run for hours): 1:37:42.9. */
-export const setClockTenths = (s: number) => {
-  const d = Math.round(s * 10), x = Math.floor(d / 10);
-  return `${Math.floor(x / 3600)}:${String(Math.floor((x % 3600) / 60)).padStart(2, '0')}:${String(x % 60).padStart(2, '0')}.${d % 10}`;
-};
-
 /** A repeated wait folds into the line before it when it starts within this many seconds of that line's end. */
 const REFOLD_S = 5;
 

@@ -11,6 +11,7 @@ use wasm_bindgen::prelude::wasm_bindgen;
 use crate::effects::{Actor, Refusal, read_id};
 use crate::encode::{Name, Value, decode, encode, to_hex};
 use crate::ids::{Id, sha256};
+use crate::pose::Quat;
 use crate::time::Micros;
 
 type R<T> = Result<T, Refusal>;
@@ -525,7 +526,7 @@ pub fn answer_detail(text: &str) -> Option<String> {
 
 /// `text` within `most` bytes with [`CUT_MARK`] at its end: cut at the last word that fits whole (at a character when
 /// its first word does not), the spaces and `,;:` before the cut left out.
-fn cut_at_word(text: &str, most: usize) -> String {
+pub fn cut_at_word(text: &str, most: usize) -> String {
     let room = most.saturating_sub(CUT_MARK.len());
     let mut end = 0;
     for (i, c) in text.char_indices() {
@@ -556,6 +557,9 @@ pub struct Said {
     pub what: String,
     /// The kind's own words for it.
     pub own: Option<String>,
+    /// Whether they are said in quotes in the detail, whose they are being told by `what`: a rule's of the world's own (#11558),
+    /// which have none in them. Field 13 has them bare.
+    pub quoted: bool,
     /// What the world adds after them, with its own `; ` before it.
     pub then: String,
     /// What to do next, in the world's words.
@@ -583,7 +587,10 @@ impl Said {
         format!(
             "{}{}{}",
             self.what,
-            own.map_or_else(String::new, |s| format!(": {s}")),
+            own.map_or_else(String::new, |s| match self.quoted {
+                true => format!(": \"{s}\""),
+                false => format!(": {s}"),
+            }),
             self.then
         )
     }
@@ -714,7 +721,8 @@ pub fn stand_words(at: [i64; 3], on: Option<Id>) -> String {
 /// A refusal's next step as a fact (its field 10, #9480), written by the code that refuses beside its words, from the
 /// one value its `; next:` is made of: an act the asker sends, a wait, or a thing to look for first. As `{1: act, 2:
 /// this, 3: [[argument, value], ...]}`, 3 left out when it takes none, or `{4: seconds}`, or the kinds to look for and
-/// where the act takes one from, `{5: [kind, ...], 6: set}` (#10067). It names only the thing asked of, one the act
+/// where the act takes one from, `{5: [kind, ...], 6: set}` (#10067), or the free spot for what an operation of an edit
+/// puts somewhere, `{7: operation, 8: parent, 9: [x, y, z]}` (#11587), 8 left out on the open ground. It names only the thing asked of, one the act
 /// was decided with (given, or chosen by the world for an argument left out), or the asker's own body, never one a
 /// closed container keeps from the asker, and only an act the refusing rules found nothing against as they refused. No
 /// step is no answer about steps: the words may still name one (what is not one act of the asker's, or was not
@@ -733,6 +741,21 @@ pub enum NextStep {
     /// act then takes it from: then the same act again. Never which thing, nor whether there is one: a client names one
     /// its own copy shows. Made by [`NextStep::find`].
     Find { kinds: Vec<Name>, set: FindIn },
+    /// Of an edit refused for a thing that would stand through another (`edit.overlaps-thing`, #11587): the same edit with
+    /// its operation `op`, which places or moves something, putting that at `at` instead, where nothing is in its way. `at`:
+    /// its origin in `parent`'s frame, µm, as the operation gives it; none where that is the open ground. `turn`: how it is
+    /// turned there, given where `parent` is not what the operation puts it in (#11654); then nothing says it is free there.
+    /// `meant`: as [`NextStep::Meant`], the other way to send it.
+    Put {
+        op: u64,
+        parent: Option<Id>,
+        at: [i64; 3],
+        turn: Option<Quat>,
+        meant: Option<u64>,
+    },
+    /// Of such an edit too: the same edit, saying of its operation `op` that it puts its thing through others on purpose
+    /// (`crate::edit::wire::THROUGH`, #11654), for who may say so.
+    Meant { op: u64 },
 }
 
 /// The most facts that a receipt says an undo or a redo left ([`Stayed`]); its words count the rest.
@@ -770,6 +793,32 @@ impl Stayed {
         m.extend(self.field.map(|n| (3, Value::Uint(n))));
         m.extend(self.other.map(|id| (5, id.to_value())));
         Value::Map(m.into_iter().collect())
+    }
+}
+
+/// What went with the things that an edit took away, beside the words that say it: `{1: how many things, 2: [[thing,
+/// Soul], ...], 3: how many of them are a Soul's own}`. 2 names those that are a Soul's own with whose each is, at most
+/// [`STAYED_MOST`], and is left out when there are none; 3 is left out where 2 has them all. What not everyone may see is
+/// in 1 alone. Of a check, what would go.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WentWith {
+    pub things: u64,
+    pub souls: Vec<(Id, Id)>,
+    pub souls_in_all: u64,
+}
+
+impl WentWith {
+    fn to_value(&self) -> Value {
+        let mut m = vec![(1, Value::Uint(self.things))];
+        if !self.souls.is_empty() {
+            let row =
+                |(thing, soul): &(Id, Id)| Value::Array(vec![thing.to_value(), soul.to_value()]);
+            m.push((2, Value::Array(self.souls.iter().map(row).collect())));
+        }
+        if self.souls_in_all > self.souls.len() as u64 {
+            m.push((3, Value::Uint(self.souls_in_all)));
+        }
+        map(m)
     }
 }
 
@@ -823,6 +872,22 @@ impl NextStep {
                 let set = Name::new(set.as_str()).expect("a plain word");
                 return map(vec![(5, Value::Array(kinds)), (6, Value::Text(set))]);
             }
+            NextStep::Put {
+                op,
+                parent,
+                at,
+                turn,
+                meant,
+            } => {
+                let numbers = |of: &[i64]| Value::Array(of.iter().map(|n| int(*n)).collect());
+                let mut m = vec![(7, Value::Uint(*op))];
+                m.extend(parent.map(|p| (8, p.to_value())));
+                m.push((9, numbers(at)));
+                m.extend(turn.map(|q| (10, numbers(&q.parts()))));
+                m.extend(meant.map(|op| (11, Value::Uint(op))));
+                return map(m);
+            }
+            NextStep::Meant { op } => return map(vec![(11, Value::Uint(*op))]),
             NextStep::Act { act, this, args } => (act, this, args),
         };
         let mut m = vec![(1, Value::Text(act.clone())), (2, this.to_value())];
@@ -844,7 +909,8 @@ impl NextStep {
     pub fn ids(&self) -> impl Iterator<Item = Id> + '_ {
         let (this, args) = match self {
             NextStep::Act { this, args, .. } => (Some(*this), Some(args)),
-            NextStep::Wait { .. } | NextStep::Find { .. } => (None, None),
+            NextStep::Put { parent, .. } => (*parent, None),
+            NextStep::Wait { .. } | NextStep::Find { .. } | NextStep::Meant { .. } => (None, None),
         };
         let given = args.into_iter().flatten().filter_map(|(_, v)| match v {
             StepArg::Thing(id) => Some(*id),
@@ -873,13 +939,18 @@ pub enum Answer {
     /// A receipt of something that went otherwise than it was asked: `{.., 8: words, 11: [name, ...]}` beside a
     /// receipt's own fields. 11 names what, 8 says it in words, UTF-8 bytes. An undo or a redo left something the edit
     /// had set as it is now, since the world has changed it by itself (`souls:weather`, #9771); an edit's state values
-    /// were brought to ones that their fields take (`souls:state-value`, #9928); nobody can board something an edit or an
-    /// undo put down where it lies (`souls:no-ground`, #10384); an undo or a redo left what somebody has changed since as
+    /// were brought to ones that their fields take (`souls:state-value`, #9928); a timer ended with the thing that an edit
+    /// put another in the place of (`souls:timer-ended`, #12143); nobody can board something an edit or an
+    /// undo put down where it lies (`souls:no-ground`, #10384); an edit shut off what was open (`souls:shuts-off`,
+    /// #11342); an undo or a redo left what somebody has changed since as
     /// it is now (`souls:changed-since`), or what went behind another on a line goes with it no more (`souls:gone-on`),
     /// and `12: [...]` says each as a fact ([`Stayed`]), left out when there is none; a thing set down counts as somebody
     /// else's now (`souls:counts-as`); the edit an undo or a redo turned was an operator's of the site
-    /// (`souls:operators-edit`), or to an operator the creator's (`souls:creators-edit`). A reader that knows none of
-    /// these reads a receipt.
+    /// (`souls:operators-edit`), or to an operator the creator's (`souls:creators-edit`); a Soul that joined could not
+    /// have what it wears (`souls:worn-gone`, #11034); an edit took more away than it named, for that was in what it named
+    /// (`souls:went-with`, #11587), and `14: {...}` says how much and whose as a fact ([`WentWith`]). `10: {...}` is what
+    /// can be sent next for it, in the form a refusal has ([`NextStep`]): where what an edit put into a way would stand
+    /// clear of it (#11654). A reader that knows none of these reads a receipt.
     ReceiptLeft {
         actor: Actor,
         sequence: u64,
@@ -889,6 +960,8 @@ pub enum Answer {
         left: Vec<Name>,
         words: String,
         stays: Vec<Stayed>,
+        went: Option<WentWith>,
+        next: Option<NextStep>,
     },
     /// `{1: actor, 2: sequence, 3: 2, 4: reason, 5: version now, 6: [node, ...] changed since the basis, 7: the
     /// failing operation, 8: detail}`: 6 left out when empty; 7, an edit's operation by its place in the batch (rule
@@ -934,6 +1007,13 @@ pub enum Answer {
         edits: Vec<crate::edit::kept::Edit>,
         older: u64,
     },
+    /// `{1: actor, 2: sequence, 3: 7, 4: what came of it}`: acts tried in a throwaway copy (#11555), as the copy's own
+    /// process told it (`worldd::tryout`). To the world's creator alone, neither logged nor kept.
+    Tried {
+        actor: Actor,
+        sequence: u64,
+        told: Value,
+    },
 }
 
 impl Answer {
@@ -972,6 +1052,8 @@ impl Answer {
                 left,
                 words,
                 stays,
+                went,
+                next,
             } => {
                 let mut m = head(a, sequence, 1);
                 let entries = entries.iter().map(|e| Value::Uint(*e));
@@ -983,6 +1065,7 @@ impl Answer {
                     m.push((6, Value::Map(names.collect())));
                 }
                 m.push((8, Value::Bytes(words.as_bytes().to_vec())));
+                m.extend(next.as_ref().map(|n| (10, n.to_value())));
                 m.push((11, Value::Array(left.collect())));
                 if !stays.is_empty() {
                     m.push((
@@ -990,6 +1073,7 @@ impl Answer {
                         Value::Array(stays.iter().map(Stayed::to_value).collect()),
                     ));
                 }
+                m.extend(went.as_ref().map(|w| (14, w.to_value())));
                 map(m)
             }
             Answer::Refused {
@@ -1055,6 +1139,15 @@ impl Answer {
                 let edits = edits.iter().map(crate::edit::kept::Edit::to_value);
                 m.push((4, Value::Array(edits.collect())));
                 m.push((5, Value::Uint(*older)));
+                map(m)
+            }
+            Answer::Tried {
+                actor: a,
+                sequence,
+                told,
+            } => {
+                let mut m = head(a, sequence, 7);
+                m.push((4, told.clone()));
                 map(m)
             }
         }

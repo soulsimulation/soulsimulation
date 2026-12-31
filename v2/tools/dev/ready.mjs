@@ -27,7 +27,7 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { hostPlatform, verifyFiles } from '../../../tools/kit/pack.mjs';
 import { isMain } from '../../../tools/lib/is-main.mjs';
-import { buildDirOf, complete, engineTrees, keyOf, PROGRAMS, publish, sharedRoot } from './engine-build.mjs';
+import { buildDirOf, complete, engineTrees, keyOf, ownAddons, PROGRAMS, publish, sharedRoot } from './engine-build.mjs';
 import { lacks } from './copy-page.mjs';
 
 const HERE = resolve(dirname(fileURLToPath(import.meta.url)), '../../..');
@@ -101,9 +101,9 @@ function treesHere(checkout, kits) {
   return new Map(kits.map((k, i) => [k.version, { v2: lines[2 * i], content: lines[2 * i + 1] }]).filter(([, t]) => t.v2 && t.content));
 }
 
-/** The kit built from `trees`, with what of it this machine fetches, or {why} in words: there is none for it. */
-export async function kitFor({ checkout, trees, host = hostPlatform(), from = KITS }) {
-  const kits = publishedKits(from), here = treesHere(checkout, kits), same = (t) => t?.v2 === trees.v2 && t?.content === trees.content;
+/** The kit built from `trees` (or from `all`, the same with every add-on counted), with what of it this machine fetches, or {why} in words: there is none for it. */
+export async function kitFor({ checkout, trees, all = trees, host = hostPlatform(), from = KITS }) {
+  const kits = publishedKits(from), here = treesHere(checkout, kits), same = (t) => !!t && [trees, all].some((of) => t.v2 === of.v2 && t.content === of.content);
   const at = (k, name) => `${from}/releases/download/kit-${k.version}/${name}`, about = async (k) => JSON.parse(await get(at(k, 'kit.json')));
   let kit = kits.find((k) => same(here.get(k.version)));
   for (const k of kit ? [] : kits.filter((x) => !here.has(x.version)).slice(0, 3)) if (same((await about(k).catch(() => null))?.sources)) { kit = k; break; }
@@ -196,18 +196,20 @@ async function engineFor({ checkout, env, host, from }) {
   if (env.CI) return { given: 'of the engine what this CI job has not built' };
   const trees = engineTrees(checkout), key = keyOf(trees), root = sharedRoot(checkout), again = existsSync(join(buildDirOf(checkout), 'engine-build.compiled'));
   if (complete(join(root, key))) return { here: true };
+  const all = engineTrees(checkout, { whole: true });
   const head = run('git', ['rev-parse', 'HEAD:v2', 'HEAD:content'], { cwd: checkout }).stdout.trim().split('\n');
-  if (head[0] !== trees.v2 || head[1] !== trees.content) {
-    const n = run('git', ['status', '--porcelain', '-uall', '--', 'v2', 'content'], { cwd: checkout }).stdout.trim().split('\n').length;
-    return { build: `${n} ${n === 1 ? 'file' : 'files'} in v2/ or content/ changed since the last commit`, again };
+  if (head[0] !== all.v2 || head[1] !== all.content) {
+    const own = ownAddons(checkout).map((name) => `:(exclude,literal)v2/addons/${name}`);
+    const n = run('git', ['status', '--porcelain', '-uall', '--', 'v2', 'content', ...own], { cwd: checkout }).stdout.split('\n').filter(Boolean).length;
+    if (n) return { build: `${n} ${n === 1 ? 'file' : 'files'} in v2/ or content/ changed since the last commit`, again };
   }
   try {
-    const kit = await kitFor({ checkout, trees, host, from });
+    const kit = await kitFor({ checkout, trees, all, host, from });
     return kit.why ? { build: kit.why, again } : { kit, root, key, again };
   } catch (e) { return { build: e.message, again }; }
 }
 
-/** What the run needs and has not: {engine, caddy, client, npm, stops}. Asks which kits there are and writes nothing. */
+/** What the run needs and has not: {engine, caddy, client, stops}. Asks which kits there are and writes nothing. */
 export async function look({ checkout = HERE, env = process.env, host = hostPlatform(), from = env.SOULS_KITS || KITS, page = false, client = true, pinned = CADDY } = {}) {
   const need = { host, caddy: caddyFor({ env, host, builds: () => sharedRoot(checkout), pinned }), stops: [] };
   if (need.caddy.stop) need.stops.push(need.caddy.stop);
@@ -217,18 +219,16 @@ export async function look({ checkout = HERE, env = process.env, host = hostPlat
   if (need.engine.build && noBuild(env)) need.stops.push(noBuild(env));
   const pin = JSON.parse(readFileSync(join(checkout, 'v2/client/release.json'), 'utf8'));
   if (client && !existsSync(join(checkout, '.local/soul-releases', `soul-client-${pin.version}-${pin.sha256}.tar`))) need.client = pin;
-  need.npm = !env.V2_WEB && !existsSync(join(checkout, 'v2/web/node_modules'));
   return need;
 }
 
 const COST = (again) => (again ? '2 to 8 minutes' : '4 to 14 minutes and about 3 GB of disk with Rust\'s own files');
 /** The plan in lines. */
-export function words({ host, engine, caddy, client, npm, stops }, pinned = CADDY) {
+export function words({ host, engine, caddy, client, stops }, pinned = CADDY) {
   const fetches = [
     engine.kit && `the engine's programs, kit ${engine.kit.version}, built from these same sources: ${MB(engine.kit.bytes)}${engine.kit.unpacked ? `, ${MB(engine.kit.unpacked)} unpacked` : ''}`,
     caddy.fetch && `caddy ${pinned.version}: ${MB(caddy.fetch.bytes)} (${caddy.why})`,
     client && `the Soul client ${client.version}: ${MB(client.bytes)}`,
-    npm && 'the npm packages of v2/web: about 126 MB unpacked',
   ].filter(Boolean);
   return [
     `what this run needs on this machine (${host}):`,

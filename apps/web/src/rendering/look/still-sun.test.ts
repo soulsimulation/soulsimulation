@@ -3,7 +3,12 @@ import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { SunShadowCache } from '../SunShadowCache.ts';
 import type { LookFrameContext } from './registry.ts';
-import { castersOf, fitSun, stillSun, StillSun, SUN_STEP } from './still-sun.ts';
+import * as maps from './still-maps.ts';
+import { stillSun } from './still-sun.ts';
+
+const { castersOf, fitSun, StillSun, SUN_STEP } = maps;
+/** The map's code, there at once. */
+const here = () => ({ then: (come: (it: typeof maps) => void) => { come(maps); } }) as unknown as Promise<typeof maps>;
 
 const BOX = [-108, -3, -76, 108, 58, 76] as const, WIDE = 3840, HIGH = 2880;
 const sunAt = (up: number, round = 20): [number, number, number] => { const u = up * Math.PI / 180, r = round * Math.PI / 180; return [Math.cos(u) * Math.sin(r), Math.sin(u), -Math.cos(u) * Math.cos(r)]; };
@@ -152,7 +157,7 @@ void test('a world still on its way: no empty map takes the place of the page\'s
 });
 
 void test('the sun the page puts up until the world has a clock begins no map: what comes after nightfall would be drawn again in every pass', () => {
-  const { keeper, state, still, scene, baked, mesh, passes, cache, map, sun, renderer } = rig(), look = stillSun(); keeper.dispose();
+  const { keeper, state, still, scene, baked, mesh, passes, cache, map, sun, renderer } = rig(), look = stillSun(here); keeper.dispose();
   const frame = (now: number, daylight: number | null) => {
     passes.length = 0; sun.position.set(...sunAt(30)).multiplyScalar(80); sun.intensity = daylight === null ? 2 : 2.6 * daylight; map.needsUpdate = true;
     look.frame!({ renderer, scene, light: { sun, baked }, daylight, tier: 'full', shot: false, record: { light: { wholeShadows: true }, subjects: { box: BOX } } } as unknown as LookFrameContext);
@@ -199,7 +204,7 @@ void test('a large model the page takes out of its still things for a moment kee
 
 /** The look as the page runs it: its frame, then its own pictures of the scene, then the page's. `aside` is one of those: another camera, the page's shadows switched off. */
 function looked() {
-  const r = rig(), { keeper, state, scene, baked, passes, cache, map, sun, renderer } = r, look = stillSun(), camera = new THREE.PerspectiveCamera(), above = new THREE.OrthographicCamera(); keeper.dispose();
+  const r = rig(), { keeper, state, scene, baked, passes, cache, map, sun, renderer } = r, look = stillSun(here), camera = new THREE.PerspectiveCamera(), above = new THREE.OrthographicCamera(); keeper.dispose();
   const render = map.render as unknown as (lights: THREE.Light[], root: THREE.Object3D, camera: THREE.Camera) => void, draw = (by: THREE.Camera) => { passes.length = 0; render.call(map, [sun, baked], scene, by); return passes.map((p) => ({ ...p })); };
   const aside = (hidden?: THREE.Object3D) => { const { needsUpdate } = map; map.needsUpdate = false; if (hidden) hidden.visible = false; try { return draw(above); } finally { map.needsUpdate = needsUpdate; if (hidden) hidden.visible = true; } };
   const frame = (now: number, shadows: boolean, between?: () => void) => {
@@ -282,4 +287,18 @@ void test('a world\'s stones outside are drawn in blocks, so that the square dra
   thrown(r, 0); const back = keeper.outside(scene); const blocks = scene.children.filter((c) => c !== stones && c.name === 'stones') as THREE.InstancedMesh[]; back();
   assert.equal(blocks.reduce((n, b) => n + b.count, 0), 400); assert.ok(blocks.length >= 100 && blocks.length < 160, `${blocks.length} blocks`); assert.ok(blocks.every((b) => b.frustumCulled && b.boundingSphere!.radius < 40));
   assert.deepEqual({ ...keeper.stats.outside, triangles: 0 }, { things: 0, copies: 400, blocks: blocks.length, triangles: 0 });
+});
+
+void test('the map\'s code comes only to a page that draws such a map, is asked for once, and until it is there, or if it never comes, the page goes on with its own', async () => {
+  const one = rig(), two = rig(); one.keeper.dispose(); two.keeper.dispose(); let asked = 0, come = () => {}, fail = () => {};
+  const coming = () => { asked++; return new Promise<typeof maps>((ok, no) => { come = () => { ok(maps); }; fail = () => { no(new Error('offline')); }; }); }, settle = () => new Promise((r) => { setImmediate(r); });
+  const frame = ({ scene, baked, cache, map, sun, renderer }: typeof one, look: ReturnType<typeof stillSun>, now: number, wholeShadows = true) => {
+    sun.position.set(...sunAt(30)).multiplyScalar(80); sun.intensity = 2; map.needsUpdate = true;
+    look.frame!({ renderer, scene, light: { sun, baked }, daylight: 1, tier: 'full', shot: false, record: { light: { wholeShadows }, subjects: { box: BOX } } } as unknown as LookFrameContext);
+    cache.prepare(true, now); map.render([sun, baked], scene);
+  };
+  const look = stillSun(coming); frame(one, look, 0, false); assert.equal(asked, 0);
+  for (let t = 16; t < 100; t += 16) frame(one, look, t); assert.equal(asked, 1); assert.notEqual(one.baked.shadow.mapSize.x, WIDE);
+  come(); await settle(); for (let t = 100; t < 300; t += 16) frame(one, look, t); assert.equal(one.baked.shadow.mapSize.x, WIDE); assert.equal(asked, 1);
+  const lost = stillSun(coming); frame(two, lost, 0); fail(); await settle(); for (let t = 16; t < 100; t += 16) frame(two, lost, t); assert.equal(asked, 2, 'not again and again'); assert.notEqual(two.baked.shadow.mapSize.x, WIDE); assert.ok(two.cache.stats.bakes > 0);
 });

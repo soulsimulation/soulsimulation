@@ -16,8 +16,10 @@ import * as THREE from 'three';
 import { levelAmong, watersNear } from '@souls/ground';
 import { eachCell } from '@souls/ground/cells';
 import type { Entity, WorldModel } from '@souls/world-compiler';
-import { blockTest, inPoly, shapeBox, shapeHits, type BlockCells, type BlockShape } from './block-test.ts';
-import { terrainColorFor, groundRealismFor } from './ground-palette.ts';
+import { blockTest, inPoly, shapeBox, shapeHits, throughBoard, type BlockCells, type BlockShape } from './block-test.ts';
+import { growthColorFor, groundRealismFor } from './ground-palette.ts';
+import { madeOf } from './own-ground.ts';
+import { realismMacro } from './ground-field.ts';
 
 export const COVER_CELL = 8;
 /** Instance kinds: tall grass clumps, short tufts, wildflowers. */
@@ -39,8 +41,9 @@ type Area = { kind: 'bare' | 'lawn' | 'mown' | 'meadow' | 'forest' | 'zone'; use
 export type CoverIndex = {
   model: WorldModel; palette: string; realism: boolean; base: number;
   blocked: (x: number, z: number) => boolean;
-  /** The blocked test narrowed to one rectangle's shapes (a cell deals a few hundred candidates against them). */
-  blockedIn: (x0: number, z0: number, x1: number, z1: number) => (x: number, z: number) => boolean;
+  /** The blocked test narrowed to one rectangle's shapes (a cell deals a few hundred candidates against them); with a plant's
+   *  foot and height also by the boards above the ground there (`low`). */
+  blockedIn: (x0: number, z0: number, x1: number, z1: number) => (x: number, z: number, y?: number, h?: number) => boolean;
   areas: Map<string, Area[]>;
   colour: (c: THREE.Color, y: number, slope: number, base: number, x?: number, z?: number) => void;
 };
@@ -55,19 +58,10 @@ export function vn(x: number, z: number, seed: number): number {
   return a + (b - a) * u + (c - a) * v + (a - b - c + d) * u * v;
 }
 const ss = (a: number, b: number, x: number) => { const t = Math.max(0, Math.min(1, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
-// The realism ground shader's lush / sun-dried macro field (WorldEdenRealism.ts edenHash / edenNoise), so a blade takes
-// the tone of the turf it stands in.
-const fr = Math.fround, fract = (v: number) => v - Math.floor(v);
-function edenHash(x: number, y: number) { let px = fract(fr(x * 123.34)), py = fract(fr(y * 456.21)); const d = px * (px + 45.32) + py * (py + 45.32); px = fr(px + d); py = fr(py + d); return fract(fr(px * py)); }
-function edenNoise(x: number, y: number) {
-  const ix = Math.floor(x), iy = Math.floor(y); let fx = x - ix, fy = y - iy; fx = fx * fx * (3 - 2 * fx); fy = fy * fy * (3 - 2 * fy);
-  const a = edenHash(ix, iy), b = edenHash(ix + 1, iy), c = edenHash(ix, iy + 1), d = edenHash(ix + 1, iy + 1);
-  return a + (b - a) * fx + (c + (d - c) * fx - (a + (b - a) * fx)) * fy;
-}
-export const realismMacro = (x: number, z: number) => edenNoise(x * 0.045, z * 0.045) * 0.65 + edenNoise(x * 0.14 + 7.3, z * 0.14 + 7.3) * 0.35;
+export { realismMacro };
 
 /** Does this palette grow anything? */
-export const coverPalette = (palette: string | undefined) => !!PALETTE[palette ?? 'grass'];
+export const coverPalette = (palette: string | undefined) => !!PALETTE[madeOf(palette) || 'grass'];
 
 /** The world's cover index: its palette, blocked ground and areas by 32 m cell. `blocked` is the scatters' own test. */
 export function coverIndex(model: WorldModel, blockedCells: BlockCells, blockCell: number, all: Iterable<Entity> = model.entities.values()): CoverIndex {
@@ -83,15 +77,20 @@ export function coverIndex(model: WorldModel, blockedCells: BlockCells, blockCel
     put({ kind, use: String(e.params?.use ?? ''), poly, bb: [x0, z0, x1, z1], edge: num(e.params?.edge, 1), size: (x1 - x0) * (z1 - z0), ...(typeof e.params?.color === 'string' ? { color: e.params.color } : {}) });
   }
   for (const l of areas.values()) l.sort((a, b) => a.size - b.size);   // the smallest area that holds a point speaks for it
-  return { model, palette, realism: groundRealismFor(palette), base: model.constants.base ?? 0, blocked: blockTest(blockedCells, blockCell, '\u0000cover'), blockedIn: (x0, z0, x1, z1) => narrowBlock(blockedCells, blockCell, x0, z0, x1, z1), areas, colour: terrainColorFor(palette) };
+  return { model, palette: madeOf(palette)!, realism: groundRealismFor(palette), base: model.constants.base ?? 0, blocked: blockTest(blockedCells, blockCell, '\u0000cover'), blockedIn: (x0, z0, x1, z1) => narrowBlock(blockedCells, blockCell, x0, z0, x1, z1), areas, colour: growthColorFor(palette) };
 }
+/** #11518: the same cover with these boards over the ground too: decks of the moment the page looks back to. */
+export const withBoards = (ix: CoverIndex, boards: readonly BlockShape[]): CoverIndex => ({ ...ix, blockedIn: (x0, z0, x1, z1) => {
+  const today = ix.blockedIn(x0, z0, x1, z1), near = boards.filter((s) => { const b = shapeBox(s); return b[0] <= x1 && b[2] >= x0 && b[1] <= z1 && b[3] >= z0; });
+  return near.length ? (x, z, y, h) => today(x, z, y, h) || (h !== undefined && near.some((s) => throughBoard(s.low!, y!, h) && shapeHits(s, x, z))) : today;
+} });
 function narrowBlock(cells: BlockCells, C: number, x0: number, z0: number, x1: number, z1: number) {
   const hit = new Set<BlockShape>();
   for (let gz = Math.floor(z0 / C); gz <= Math.floor(z1 / C); gz++) for (let gx = Math.floor(x0 / C); gx <= Math.floor(x1 / C); gx++) for (const s of cells.get(`${gx},${gz}`) ?? []) {
     if (hit.has(s)) continue; const b = shapeBox(s); if (b[0] <= x1 && b[2] >= x0 && b[1] <= z1 && b[3] >= z0) hit.add(s);
   }
   const list = [...hit];
-  return list.length ? (x: number, z: number) => { for (const s of list) if (shapeHits(s, x, z)) return true; return false; } : () => false;
+  return list.length ? (x: number, z: number, y?: number, h?: number) => { for (const s of list) if (s.low ? h !== undefined && throughBoard(s.low, y!, h) && shapeHits(s, x, z) : shapeHits(s, x, z)) return true; return false; } : () => false;
 }
 /** What a kind says it is as ground cover (#8371, its entry's `ground`): plants grown over an outline or ground laid on one,
  *  and the ground palettes whose ground it lays. The page keeps it on each thing of the kind (`cover`): stream-scene.ts
@@ -203,6 +202,11 @@ export function siteAt(ix: CoverIndex, x: number, z: number, verge: boolean): Si
   return { tall, tuft, flower, h: ht, short, r, g: gg, b, dry, drift };
 }
 
+/** How tall each kind stands at height 1 (ground-cover.ts draws them: a clump's seed heads, a tuft's blades, a flower's head),
+ *  and how much the survivors far off grow to fill in. */
+const TOP: Record<CoverKind, number> = { tall: 1.14, tuft: 0.28, flower: 0.48 }, GROWN = 1.15;
+const underWater = (waters: ReturnType<typeof watersNear>, m: WorldModel, x: number, z: number) => { const lvl = levelAmong(waters, m.ground().seaLevel, x, z); return lvl !== null && m.terrain.sample(x, z) < lvl + 0.08; };
+
 /** One cell's sites: a 2 m grid (the terrain picture's own vertex step, so heights interpolate onto its surface) (5 × 5) of siteAt, verges marked where a path, paving or footprint is within 1.3 m. */
 export type CellSites = (Site | null)[] & { y?: Float32Array };
 export function cellSites(ix: CoverIndex, ci: number, cj: number): CellSites {
@@ -225,6 +229,8 @@ export function cellKind(ix: CoverIndex, ci: number, cj: number, k: number, site
     const h = (Y[o] * (1 - fu) + Y[o + 1] * fu) * (1 - fv) + (Y[o + S + 1] * (1 - fu) + Y[o + S + 2] * fu) * fv;
     return Number.isFinite(h) ? h : m.terrain.sample(x, z);
   };
+  // the sites are 2 m apart: at a water's edge each plant asks for itself
+  const near = watersNear(m.ground(), x0, z0, x0 + COVER_CELL, z0 + COVER_CELL), wet = near.length ? near : null;
   const at = (x: number, z: number) => sites[Math.round(((z - z0) / COVER_CELL) * S) * (S + 1) + Math.round(((x - x0) / COVER_CELL) * S)];
   const kind = KINDS[k], step = STEP[kind], n1 = Math.round(COVER_CELL / step), list: number[][] = [];
   for (let j = 0; j < n1; j++) for (let i = 0; i < n1; i++) {
@@ -247,6 +253,7 @@ export function cellKind(ix: CoverIndex, ci: number, cj: number, k: number, site
       const dom = Math.floor(vn(x / 6 + 3.1, z / 6 + 1.7, 13) * FLOWER_COLOURS.length * 0.999), sp = h01(gi, gj, 81) < 0.72 ? dom : Math.floor(h01(gi, gj, 82) * FLOWER_COLOURS.length);
       _c.set(FLOWER_COLOURS[sp]); r = _c.r; g = _c.g; b = _c.b; sc = 0.75 + 0.5 * v; ht = (0.55 + 0.6 * w) * Math.max(0.7, s.h / 0.62);
     }
+    if (blocked(x, z, y, ht * TOP[kind] * GROWN) || (wet && underWater(wet, m, x, z))) continue;
     list.push([x, y, z, h01(gi, gj, 91 + k) * Math.PI * 2, sc, ht, r, g, b, h01(gi, gj, 101 + k)]);
   }
   list.sort((a, b) => a[9] - b[9]);

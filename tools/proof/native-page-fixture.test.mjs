@@ -20,7 +20,7 @@ function fixture(t, options = {}) {
   execFileSync('git', ['init', '-q', root]); execFileSync('git', ['-C', root, 'add', '.']);
   execFileSync('git', ['-C', root, '-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.com', 'commit', '-qm', 'fixture']);
   // Synthetic source repository; ordinary configured commit hooks remain enabled.
-  for (const path of ['apps/web/dist', 'v2/web/dist', 'mars/viewer/dist/client', 'v2/target/wasm-load/pkg']) write(path + '/fixture');
+  for (const path of ['apps/web/dist', 'mars/viewer/dist/client', 'v2/target/wasm-load/pkg']) write(path + '/fixture');
   for (const name of ['worldd', 'gatewayd', 'directoryd', 'testworld', 'assets-check', 'register-world']) write('v2/target/release/' + name);
   write('.gitignore', '.local/\n**/dist/\nv2/target/\n'); execFileSync('git', ['-C', root, 'add', '.gitignore']); execFileSync('git', ['-C', root, '-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.com', 'commit', '-qm', 'ignore outputs']);
   write('.local/caddy');
@@ -120,13 +120,13 @@ test('the existing page body option forwards one catalogue to native seed and la
 });
 test('body receipt evaluates the selected clean product normal consumer, not an ambient fallback', t => {
   const f=fixture(t);
-  for(const file of ['v2/web/body-assets.ts','mars/viewer/engine/bodies/models.ts','mars/viewer/engine/bodies/creatures.ts'])f.write(file,readFileSync(fileURLToPath(new URL('../../'+file,import.meta.url))));
+  for(const file of ['v2/tools/import-body/body-assets.ts','mars/viewer/engine/bodies/models.ts','mars/viewer/engine/bodies/creatures.ts'])f.write(file,readFileSync(fileURLToPath(new URL('../../'+file,import.meta.url))));
   execFileSync('git',['-C',f.root,'add','.']);execFileSync('git',['-C',f.root,'-c','user.name=Fixture','-c','user.email=fixture@example.com','commit','-qm','consumer']);
   mkdirSync(join(f.root,'.local/body-package'));
   assert.throws(()=>nativePageBodyPackage(f.root,'.local/body-package'),/ENOENT/,'selected real consumer refuses a missing manifest');
   f.write('.local/body-package/body-assets.json',JSON.stringify({format:'wrong',files:[]}));
   assert.throws(()=>nativePageBodyPackage(f.root,'.local/body-package'),/body.assets-manifest/,'normal consumer owns admission refusal');
   assert.throws(()=>nativePageBodyPackage(f.root,'.local/body-package',{consumer:{}}),/body-consumer/,'consumer receipt mismatch refuses before evaluation');
-  f.write('v2/web/body-assets.ts',readFileSync(join(f.root,'v2/web/body-assets.ts'),'utf8')+'\n// drift');
+  f.write('v2/tools/import-body/body-assets.ts',readFileSync(join(f.root,'v2/tools/import-body/body-assets.ts'),'utf8')+'\n// drift');
   assert.throws(()=>nativePageBodyPackage(f.root,'.local/body-package'),/body-consumer/,'changed consumer cannot be silently reused from module cache');
 });

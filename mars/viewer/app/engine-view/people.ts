@@ -31,7 +31,7 @@ export type Template = {
   jogSpeed?: number;
   sprintSpeed?: number;
   runSpeed?: number;
-  /** Uniform body scale of a composed core/humanoid@2 look (height / 1.75; engine bodies/humanoid.ts); absent = 1. */
+  /** Uniform body scale of a composed core/humanoid@2 look (height / 1.75); absent = 1. */
   bodyScale?: number;
 };
 

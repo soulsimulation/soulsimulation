@@ -122,9 +122,7 @@ test('E301.5: each plan draws a flat mark where each standing part\'s foot goes,
 });
 
 test('joined rows use the published build child and preserve every legacy place and stock pose', () => {
-  const build = entry('mars:deck_single').children.build;
-  assert.deepEqual(build, {kind: 'mars:carry_activity', most: 1});
-  assert.deepEqual(entry('mars:shade_site').children.build, build);
+  const build = {kind: 'mars:carry_activity', most: 1};
   for (const [bays, stair] of [
     [2, {bay: 1, side: 'l'}],
     [2, null],
@@ -137,7 +135,7 @@ test('joined rows use the published build child and preserve every legacy place 
     const joined = P.deckRow({...options, joined: true, kind: joinedKind});
     const {kind, children, ...layout} = joined;
     assert.equal(kind, joinedKind);
-    assert.deepEqual(children, {build});
+    assert.deepEqual(children, {build, take_apart: {kind: 'mars:take_apart_activity', most: 1}});
     // Serialized equality also covers slot and join ordering.
     assert.equal(P.write(layout), P.write({...legacy, kind: undefined}));
     assert.deepEqual(validateEntry(joined), []);
@@ -147,6 +145,18 @@ test('joined rows use the published build child and preserve every legacy place 
     assert.equal(stock.ok, true, JSON.stringify(stock));
     assert.deepEqual(stock, layoutStock(legacy, origin, {kindEntries: kinds}));
   }
+});
+
+// A client asks for either by the activity that the assembly's own entry admits: without one there it refuses the join.
+test('#9142: whatever the library builds by joins is taken down by joins', () => {
+  const work = (e, out) => Object.values(e.children ?? {}).filter(c => {
+    const state = kinds.get(c.kind.replace(/_activity$/, ''))?.state;
+    return state?.member_steps?.default === 'assembly' && (state.member_parts?.default === 'out') === out;
+  });
+  const plan = e => Object.values(e.slots ?? {}).some(s => s.at_mm && s.kinds?.some(k => kinds.has(k)));
+  const built = [...kinds.values()].filter(e => plan(e) && work(e, false).length);
+  assert.deepEqual(built.map(e => e.kind).sort(), ['mars:deck_row_2_storey_2', 'mars:deck_single', 'mars:shade_site']);
+  for (const e of built) assert.equal(work(e, true).length, 1, e.kind);
 });
 
 test('joined generation requires a creator namespace and refuses incompatible geometry', () => {
@@ -215,7 +225,7 @@ test('#9142: the row of two storeys stands on the 6.1 m frame: storey 1 as the o
   assert.deepEqual([e.slots.frame_1.turn_mdeg, e.slots.frame_2.turn_mdeg, e.slots.frame_3.turn_mdeg], [180000, undefined, undefined]);
   // Both end frames lie with their heads away from the row, and are raised from outside it: turn and lay together.
   assert.deepEqual([1, 2, 3].map(i => e.slots[`frame_${i}`].approach_mdeg), [180000, undefined, 180000]);
-  assert.deepEqual(e.children, {build: {kind: 'mars:carry_activity', most: 1}});
+  assert.deepEqual(e.children, {build: {kind: 'mars:carry_activity', most: 1}, take_apart: {kind: 'mars:take_apart_activity', most: 1}});
   const tall = kinds.get('mars:rack_upright_6m');
   assert.deepEqual(tall.geometry.ladders.map(l => [l.face, l.top_mm]), [['back', 3840], ['back', 1800], ['front', 1800], ['front', 3840]]);
   assert.equal(tall.state.symmetry.default, 'front_back');

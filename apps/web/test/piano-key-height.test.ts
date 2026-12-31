@@ -2,7 +2,7 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
-import {HumanViews,eachSkinnedWorld,type SampledHuman} from '../../../mars/viewer/app/engine-view/humans.ts';
+import {HumanViews,eachSkinnedWorld,keysReady,type SampledHuman} from '../../../mars/viewer/app/engine-view/humans.ts';
 import {templateFromGltf,type Template} from '../../../mars/viewer/app/engine-view/people.ts';
 import {pianoNotes,pianoHands} from '../../../mars/viewer/app/engine-view/piano-score.ts';
 import * as THREE from 'three';
@@ -11,6 +11,7 @@ import {HumanoidKit} from '../src/humanoid/compose.ts';
 const RIGS=(process.env.HG_RIGS??'casual,wire-casual,wire-punk,wire-woman,kit-masc,kit-fem').split(',');
 
 const DT=.05;
+await keysReady();
 const tpls:Record<string,Template>={};
 /** A GLB with its textures stripped (node has no image decoder). */
 async function glb(file:string){
@@ -49,7 +50,7 @@ const keys=piano.make.args.shapes.filter((s:{tint:string})=>s.tint==='keys'||s.t
 const KEYS=Math.max(...keys.map((s:{at:number[];size:number[]})=>s.at[1]+s.size[1]/2)),BENCH=piano.slots.find((s:{id:string})=>s.id==='bench').p[1];
 for(const rig of RIGS)for(const height of [1.65,1.75,1.85])for(const yaw of [0,Math.PI/2,Math.PI,-Math.PI/2])for(const floor of [0,.6])test(`piano key contact (${rig},${height}m,yaw${yaw},floor${floor}): score-struck fingers on keys without knee dip`,async()=>{
  const v=await views(rig,height),id='piano_height',forward=new THREE.Vector3(Math.cos(yaw),0,Math.sin(yaw));
- let maxStrikeError=0,minClearance=Infinity,maxDrop=0,maxKneel=0,samples=0,maxSkinPenetration=-Infinity,minPalmDown=Infinity,minThumbRadial=Infinity,maxReach=0,maxGoalError=0,skinSamples=0,worstSkin:{p:number[];depth:number;top:number}|null=null;
+ let maxStrikeError=0,minClearance=Infinity,maxDrop=0,maxKneel=0,samples=0,maxSkinPenetration=-Infinity,minPalmDown=Infinity,minThumbRadial=Infinity,minThumbsIn=Infinity,maxReach=0,maxGoalError=0,skinSamples=0,worstSkin:{p:number[];depth:number;top:number}|null=null;
  for(const note of pianoNotes(id,100,108))for(const age of [0,.09,.2]){
   const t=note.t+age,f:SampledHuman={id,p:[0,floor,0],yaw,walk:0,walkDist:0,activity:'play-piano',baseActivity:'sit',seatHeight:BENCH,activityAge:10};
   v.setFrame([f],t);v.render(1);
@@ -59,8 +60,10 @@ for(const rig of RIGS)for(const height of [1.65,1.75,1.85])for(const yaw of [0,M
   minClearance=Math.min(minClearance,...tips.map(p=>p.y-floor-KEYS));maxDrop=Math.max(maxDrop,b.pose.drop);maxKneel=Math.max(maxKneel,b.pose.kneel);samples++;
   const P=(name:string)=>holder.getObjectByName(name+side)!.getWorldPosition(new THREE.Vector3());
   const wrist=P('Wrist'),middle=P('Middle2'),fwd=middle.clone().sub(wrist).normalize(),across=P('Index2').sub(P('Pinky2'));across.addScaledVector(fwd,-across.dot(fwd)).normalize();
-  const normal=side==='R'?fwd.clone().cross(across).normalize():across.clone().cross(fwd).normalize(),thumbRadial=P('Thumb3').sub(middle).dot(across);
+  const normal=side==='R'?across.clone().cross(fwd).normalize():fwd.clone().cross(across).normalize(),thumbRadial=P('Thumb3').sub(middle).dot(across);
   minPalmDown=Math.min(minPalmDown,-normal.y);minThumbRadial=Math.min(minThumbRadial,thumbRadial);
+  // #11321: seen without the palm's formula: with the palms down the thumbs point to each other
+  const toRight=P('Thumb3').sub(middle).dot(new THREE.Vector3(-forward.z,0,forward.x));minThumbsIn=Math.min(minThumbsIn,side==='L'?toRight:-toRight);
   for(const arm of b.arms){maxReach=Math.max(maxReach,new THREE.Vector3(...arm.shoulder).distanceTo(new THREE.Vector3(...arm.palm))/arm.len);maxGoalError=Math.max(maxGoalError,arm.err??0);}
   eachSkinnedWorld(handSkin(holder),new THREE.Vector3(),q=>{const depth=q.dot(forward),lateral=q.x*-forward.z+q.z*forward.x;if(depth>=.47&&depth<=.63&&Math.abs(lateral)<=.65){const top=depth>=.555&&depth<=.625?KEYS:.7925;if((lateral<0)===(side==='L'))thisSkinGap=Math.min(thisSkinGap,q.y-floor-top);if(floor+top-q.y>maxSkinPenetration){maxSkinPenetration=floor+top-q.y;worstSkin={p:q.toArray(),depth,top};}skinSamples++;}});
   assert.ok(tips.every(p=>p.dot(forward)>.46&&p.dot(forward)<.64),'fingers stay over actual keyboard depth');
@@ -69,7 +72,7 @@ for(const rig of RIGS)for(const height of [1.65,1.75,1.85])for(const yaw of [0,M
  const skinRefs=(v as unknown as {views:Map<string,{surf:{hand:Map<number,{idx:number[]}[]>}}>}).views.get(id)!.surf.hand;
  const runtimeHandVertices=[1,-1].map(side=>(skinRefs.get(side)??[]).reduce((n,r)=>n+r.idx.length,0));
  console.log(JSON.stringify({rig,height,yaw,floor,runtimeHandVertices,keySurface:KEYS,bench:BENCH,samples,maxStrikeError,minClearance,maxDrop,maxKneel,maxSkinPenetration,minPalmDown,minThumbRadial,maxReach,maxGoalError,skinSamples,worstSkin}));
- assert.ok(skinSamples>0,'actual full hand skin overlaps keyboard');assert.ok(maxSkinPenetration<=.006,`skin penetrates key surface by ${maxSkinPenetration}`);assert.ok(minPalmDown>.95,'both palms face down');assert.ok(minThumbRadial>0,'both thumbs stay on radial side');assert.ok(maxReach<=.98,'attained arm reach remains clamped');assert.ok(maxGoalError<.006,'actual palms attain the fitted goal');
+ assert.ok(skinSamples>0,'actual full hand skin overlaps keyboard');assert.ok(maxSkinPenetration<=.006,`skin penetrates key surface by ${maxSkinPenetration}`);assert.ok(minPalmDown>.95,'both palms face down');assert.ok(minThumbRadial>0,'both thumbs stay on radial side');assert.ok(minThumbsIn>.02,`a thumb points ${(-minThumbsIn*100).toFixed(1)} cm away from the other hand`);assert.ok(maxReach<=.98,'attained arm reach remains clamped');assert.ok(maxGoalError<.006,'actual palms attain the fitted goal');
  assert.equal(maxKneel,0,'seated piano has no kneel');assert.ok(maxDrop<=.03,'no knee dip');assert.ok(minClearance>=-.002,'no finger below key surface');
 });
 
@@ -88,46 +91,39 @@ for(const rig of RIGS)for(const duration of [.1,.4,4])for(const activity of ['pl
 });
 
 import {TakePeople} from '../../../mars/viewer/app/engine-view/take-replay.ts';
-import {Runtime} from '../../../mars/viewer/engine/runtime/runtime.ts';
-import {Spatial} from '../../../mars/viewer/engine/spatial/service.ts';
-import {emptyWorld,human} from '../../../mars/viewer/engine/world/factory.ts';
-import {TakeRecorder} from '../../../mars/viewer/engine/take/recorder.ts';
-import {openGround} from '../../../mars/viewer/engine/test/frame-fixtures.ts';
+import {PersonRecording} from '../../../mars/viewer/app/engine-view/test-recording.ts';
 for(const activity of ['play-piano','play-music'])test(`recorded early piano stop (${activity}): take history retains duration/instrument and random access matches`,async()=>{
- const scene=openGround(),w=emptyWorld('piano-entry',scene),e=human('piano_take',0,0);w.entities[e.id]=e;e.human!.activity='sit';e.human!.seatHeight=BENCH;
- const rt=new Runtime(w,new Map(),{spatial:new Spatial(scene)},[]),rec=new TakeRecorder(rt,{rulesVersion:'piano-entry'});
- for(let k=0;k<50;k++){if(k===20){e.human!.activity=activity;e.human!.baseActivity='sit';e.human!.instrument='piano';}if(k===22){e.human!.activity='sit';delete e.human!.baseActivity;delete e.human!.instrument;}rt.step();}
- const take=rec.finish(),tpl=(await views('wire-woman') as unknown as {templates:Template[]}).templates;
+ const id='piano_take',recording=new PersonRecording('piano-entry',id,0,0,0,{activity:'sit',seatHeight:BENCH}),e=recording.person;
+ for(let k=0;k<50;k++){if(k===20){e.activity=activity;e.baseActivity='sit';e.instrument='piano';}if(k===22){e.activity='sit';delete e.baseActivity;delete e.instrument;}recording.step();}
+ const take=recording.whole(),tpl=(await views('wire-woman') as unknown as {templates:Template[]}).templates;
  const sequential=new TakePeople(take);sequential.setTemplates(tpl);for(let k=0;k<=25;k++)sequential.show(k*.05);
  const fresh=new TakePeople(take);fresh.setTemplates(tpl);fresh.show(25*.05);
- const view=(fresh as unknown as {humans:{views:Map<string,{prevDuration?:number;prevInstrument?:string}>}}).humans.views.get(e.id)!;
+ const view=(fresh as unknown as {humans:{views:Map<string,{prevDuration?:number;prevInstrument?:string}>}}).humans.views.get(id)!;
  assert.ok(Math.abs(view.prevDuration!-.1)<1e-9,'recorded two-tick piano entry duration');assert.equal(view.prevInstrument,'piano');
- const a=sequential.bones(e.id)[e.id].arms,b=fresh.bones(e.id)[e.id].arms;
+ const a=sequential.bones(id)[id].arms,b=fresh.bones(id)[id].arms;
  assert.ok(a.every((arm,i)=>Math.hypot(...arm.palm.map((x,j)=>x-b[i].palm[j]))<1e-6),'fresh post-interruption replay equals sequential playback');
  fresh.show(2);assert.equal(view.prevDuration,undefined,'settled idle omits release-only duration');assert.equal(view.prevInstrument,undefined,'settled idle omits release-only instrument');
 });
 
 test('the age and the time left that the piano sound reads come from the recorded run, live and on random access',async()=>{
- const scene=openGround(),w=emptyWorld('piano-age',scene),e=human('piano_age',0,0);w.entities[e.id]=e;e.human!.activity='sit';e.human!.seatHeight=BENCH;
- const rt=new Runtime(w,new Map(),{spatial:new Spatial(scene)},[]),rec=new TakeRecorder(rt,{rulesVersion:'piano-age'});
- for(let k=0;k<60;k++){if(k===20){e.human!.activity='play-piano';e.human!.baseActivity='sit';}if(k===44){e.human!.activity='sit';delete e.human!.baseActivity;}rt.step();}
- const take=rec.finish(),tpl=(await views('wire-woman') as unknown as {templates:Template[]}).templates;
+ const id='piano_age',recording=new PersonRecording('piano-age',id,0,0,0,{activity:'sit',seatHeight:BENCH}),e=recording.person;
+ for(let k=0;k<60;k++){if(k===20){e.activity='play-piano';e.baseActivity='sit';}if(k===44){e.activity='sit';delete e.baseActivity;}recording.step();}
+ const take=recording.whole(),tpl=(await views('wire-woman') as unknown as {templates:Template[]}).templates;
  const view=new TakePeople(take);view.setTemplates(tpl);
- const find=(p:TakePeople)=>{const k=(p as unknown as {acts:Map<string,{t:number[];v:string[]}>}).acts.get(e.id)!;const i=k.v.indexOf('play-piano');return [k.t[i],k.t[i+1]];};
+ const find=(p:TakePeople)=>{const k=(p as unknown as {acts:Map<string,{t:number[];v:string[]}>}).acts.get(id)!;const i=k.v.indexOf('play-piano');return [k.t[i],k.t[i+1]];};
  for(const t of [1.3,1.55,2.0]){view.show(t);const tick=view.frame!.tick,[s,end]=find(view);
-  assert.ok(Math.abs(view.activityAgeOf(e.id)!-(tick-s)*.05)<1e-9,`age at ${t}s is the depicted tick minus the recorded start`);
-  assert.ok(Math.abs(view.activityLeftOf(e.id)!-(end-tick)*.05)<1e-9,`time left at ${t}s reaches the recorded end`);
+  assert.ok(Math.abs(view.activityAgeOf(id)!-(tick-s)*.05)<1e-9,`age at ${t}s is the depicted tick minus the recorded start`);
+  assert.ok(Math.abs(view.activityLeftOf(id)!-(end-tick)*.05)<1e-9,`time left at ${t}s reaches the recorded end`);
   const fresh=new TakePeople(take);fresh.setTemplates(tpl);fresh.show(t);
-  assert.ok(Math.abs(fresh.activityAgeOf(e.id)!-view.activityAgeOf(e.id)!)<1e-9&&Math.abs(fresh.activityLeftOf(e.id)!-view.activityLeftOf(e.id)!)<1e-9,'random access agrees');}
- view.show(2.9);assert.equal(view.activityLeftOf(e.id),undefined,'the run after the last recorded change has no known end');
+  assert.ok(Math.abs(fresh.activityAgeOf(id)!-view.activityAgeOf(id)!)<1e-9&&Math.abs(fresh.activityLeftOf(id)!-view.activityLeftOf(id)!)<1e-9,'random access agrees');}
+ view.show(2.9);assert.equal(view.activityLeftOf(id),undefined,'the run after the last recorded change has no known end');
 });
 
 test('unrelated recorded drums: no piano instrument-history arrays or previous-duration metadata',async()=>{
- const scene=openGround(),w=emptyWorld('drum-history',scene),e=human('drummer',0,0);w.entities[e.id]=e;e.human!.activity='sit';
- const rt=new Runtime(w,new Map(),{spatial:new Spatial(scene)},[]),rec=new TakeRecorder(rt,{rulesVersion:'drum-history'});
- for(let k=0;k<30;k++){if(k===10){e.human!.activity='play-music';e.human!.baseActivity='sit';e.human!.instrument='drums';}if(k===12){e.human!.activity='sit';delete e.human!.baseActivity;delete e.human!.instrument;}rt.step();}
- const people=new TakePeople(rec.finish());people.setTemplates((await views('wire-woman') as unknown as {templates:Template[]}).templates);people.show(1);
+ const id='drummer',recording=new PersonRecording('drum-history',id,0,0,0,{activity:'sit'}),e=recording.person;
+ for(let k=0;k<30;k++){if(k===10){e.activity='play-music';e.baseActivity='sit';e.instrument='drums';}if(k===12){e.activity='sit';delete e.baseActivity;delete e.instrument;}recording.step();}
+ const people=new TakePeople(recording.whole());people.setTemplates((await views('wire-woman') as unknown as {templates:Template[]}).templates);people.show(1);
  const state=people as unknown as {acts:Map<string,{it?:number[];iv?:unknown[]}>;humans:{views:Map<string,{prevDuration?:number;prevInstrument?:string}>}};
- assert.equal(state.acts.get(e.id)?.it,undefined);assert.equal(state.acts.get(e.id)?.iv,undefined);
- assert.equal(state.humans.views.get(e.id)?.prevDuration,undefined);assert.equal(state.humans.views.get(e.id)?.prevInstrument,undefined);
+ assert.equal(state.acts.get(id)?.it,undefined);assert.equal(state.acts.get(id)?.iv,undefined);
+ assert.equal(state.humans.views.get(id)?.prevDuration,undefined);assert.equal(state.humans.views.get(id)?.prevInstrument,undefined);
 });

@@ -16,8 +16,8 @@ use replica::pose::{Frame, Quat, Support, Vec3, fixture};
 use replica::world_model::show;
 
 use super::{
-    PlaceAt, Request, STANDARD_BUILD, STANDARD_REACH, Slots, check_place_reach, clear_spot,
-    next_own, seated_shape, standing_reach,
+    PLACE_BY_NAME, PlaceAt, Request, STANDARD_BUILD, STANDARD_REACH, Slots, check_place_reach,
+    clear_spot, next_here, seated_shape, standing_reach,
 };
 use crate::controller::{Controller, Part, Stance};
 use crate::ground::Piece;
@@ -1514,6 +1514,86 @@ fn c19_three_bodies_share_a_thing_each_in_its_own_slot() {
     }
 }
 
+/// #10926: a place the world chooses for nobody, the nearest of three, beside two others. Whoever asks for a place of the
+/// thing and names none is given another; when it alone is free, they are refused, told of it and of how it is asked for.
+/// Whoever names it has it, and after that the thing is full as any other.
+#[test]
+fn i10926_a_place_the_world_chooses_for_nobody_is_taken_by_name_only() {
+    let mut w = world(chair());
+    for (slot, x) in [(2, -600_000), (3, 600_000)] {
+        let mut place = chair();
+        place.slot = slot;
+        let at = PlaceAt {
+            thing: w.chair,
+            point: Vec3::new(x, place.height, 0),
+            place,
+            facing: Quat::IDENTITY,
+            floor: fixture(1),
+            more: Vec::new(),
+            turns: Vec::new(),
+            yaw: 0,
+        };
+        w.slots.add(at).expect("a place");
+    }
+    // Two more, one before the middle place and one out of everybody's way.
+    for (x, z) in [(0, 900_000), (1_500_000, 900_000)] {
+        let id = w.mint.mint().expect("id");
+        let frame = Frame {
+            node: fixture(1),
+            slot: None,
+        };
+        let placed = w.floors[&fixture(1)]
+            .place(id, frame, Vec3::new(x, 0, z), Quat::IDENTITY)
+            .expect("placed");
+        w.c.add(family(), placed).expect("added");
+        w.bodies.push(id);
+    }
+    let ask = "slot_1 is free, and the act test:drive takes it";
+    w.slots.set_by_name(w.chair, [(1, ask.to_owned())]);
+    let sit = mv("souls:sit");
+    let asks = |w: &mut World, i: usize, slot: Option<u64>| {
+        let one = Request {
+            body: w.bodies[i],
+            thing: w.chair,
+            slot,
+            mv: &sit,
+            stance: Stance::Sit,
+        };
+        let did = w.slots.commit(
+            &mut w.c,
+            &mut w.due,
+            &mut w.mint,
+            &mut w.moves,
+            &Near,
+            &w.floors,
+            &[one],
+            0,
+        );
+        did.into_iter().next().expect("an answer").1
+    };
+    // The first stands 100 mm from the middle place's line: another is chosen for it.
+    for (i, slot) in [(0, 2), (1, 3)] {
+        asks(&mut w, i, None).expect("a place");
+        assert_eq!(w.slots.holder_in(w.chair, slot), Some(w.bodies[i]));
+    }
+    assert_eq!(w.slots.holder_in(w.chair, 1), None);
+    let only = asks(&mut w, 2, None).expect_err("it is chosen for nobody");
+    assert_eq!(only.name, PLACE_BY_NAME);
+    assert_eq!(
+        only.detail,
+        format!(
+            "{}: every place the world gives by itself is taken; only {ask}",
+            show(w.chair)
+        )
+    );
+    // Both sit by now, out of the way to the middle place.
+    run_near(&mut w, i64::MAX);
+    asks(&mut w, 2, Some(1)).expect("asked for by its name");
+    assert_eq!(w.slots.holder_in(w.chair, 1), Some(w.bodies[2]));
+    let full = asks(&mut w, 3, None).expect_err("all three are taken");
+    assert_eq!(full.name, "place-taken");
+}
+
 #[test]
 fn seat_ownership_changes_wake_once_for_take_and_release() {
     let mut w = world(chair());
@@ -1832,9 +1912,9 @@ fn a_looks_height_sets_the_standing_reach_a_place_is_judged_by() {
 
 /// #7427 review: a preset's own build is the reach its seats are judged by. A short preset that walks (hover 0, the
 /// shape of a small animal's from bodies.json) is refused a place above its own reach and seated at it; the reach a
-/// crew shares is the least of its members', and a retired body's build is forgotten.
+/// crew shares is anybody's (#9242), and a retired body's build is forgotten.
 #[test]
-fn a_short_presets_seat_reach_is_its_own_and_a_crews_is_the_least() {
+fn a_short_presets_seat_reach_is_its_own_and_a_crews_is_anybodys() {
     let sit = mv("souls:sit");
     let short = replica::kinds::sizes::Build {
         size: replica::kinds::sizes::Size::Small,
@@ -1859,11 +1939,11 @@ fn a_short_presets_seat_reach_is_its_own_and_a_crews_is_the_least() {
     let (a, b) = (w.bodies[0], w.bodies[1]);
     w.slots.admit(b, short);
     assert_eq!(w.slots.shared_reach(&[a]), STANDARD_REACH);
-    assert_eq!(w.slots.shared_reach(&[a, b]), reach);
-    assert_eq!(w.slots.shared_reach(&[b, a]), reach);
+    assert_eq!(w.slots.own_reach(b), reach);
+    assert_eq!(w.slots.shared_reach(&[a, b]), STANDARD_REACH);
     assert_eq!(w.slots.shared_reach(&[]), STANDARD_REACH);
     w.slots.forget_build(b);
-    assert_eq!(w.slots.reach_of(b), STANDARD_REACH);
+    assert_eq!(w.slots.own_reach(b), STANDARD_REACH);
 }
 
 /// A floor of one piece from (x0, z0) to (x1, z1), mm: what is left of the chair's floor once it has changed under a
@@ -2624,9 +2704,14 @@ fn e16_a_restart_seats_a_body_at_its_own_place() {
 /// N14: the chair as a cabin on a run along the floor, across and back between its own stop and one 3 m on (z), each
 /// a stop of 10 s, at 1 m/s; the far stop's stand point is in front of the seat there as at its own.
 fn cabin(w: &mut World) -> crate::courses::Table {
+    cabin_to(w, [0, 3_000_000])
+}
+
+/// [`cabin`], its far stop `up` above and `on` beyond (z) its own.
+fn cabin_to(w: &mut World, [up, on]: [i64; 2]) -> crate::courses::Table {
     use crate::courses::{Course, Shape, Station};
     let at = w.slots.place(w.chair).expect("the chair").clone();
-    let far = Vec3::new(at.point.x, at.point.y, at.point.z + 3_000_000);
+    let far = Vec3::new(at.point.x, at.point.y + up, at.point.z + on);
     let course = Course {
         stations: vec![
             Station {
@@ -2651,15 +2736,14 @@ fn cabin(w: &mut World) -> crate::courses::Table {
         ..at.clone()
     };
     w.slots
-        .run(
-            w.chair,
-            at.place.slot,
-            &course,
-            vec![(0, at), (1, there)],
-            &std::collections::BTreeSet::from([0]),
-        )
+        .run(w.chair, at.place.slot, &course, vec![(0, at), (1, there)])
         .expect("a run");
     course.load().expect("loads")
+}
+
+/// Where one stands who gets on that cabin at its first stop.
+fn by_it(w: &World) -> Option<Vec3> {
+    w.slots.place(w.chair)?.stand().ok()
 }
 
 fn rise_at(w: &mut World, b: Id, now: i64) -> Result<u64, replica::effects::Refusal> {
@@ -2719,7 +2803,7 @@ fn n14_a_seat_that_moves_with_its_cabin_is_boarded_and_left_only_at_a_stop() {
         name(sit_at(&mut w, 0, 9_000_000)),
         Err("boarding-frame-away")
     );
-    // Nor at the far stop, 3 m from where a form walks its rider (its own stand point): it is left there, not boarded.
+    // Nor at the far stop, 3 m from the stop the body is by.
     assert_eq!(
         name(sit_at(&mut w, 0, 14_000_000)),
         Err("boarding-frame-away")
@@ -2790,7 +2874,7 @@ fn i9016_a_moving_seat_is_judged_where_the_clock_has_it() {
     w.slots.set_clock(Some(clock));
     let r = w
         .slots
-        .boardable_seat(w.chair, now)
+        .boardable_seat(w.chair, by_it(&w), now)
         .expect_err("its cabin is away");
     let wait = replica::intents::NextStep::Wait { s: 15 };
     assert_eq!(r.next.as_deref(), Some(&wait), "{r}");
@@ -2822,10 +2906,13 @@ fn i9016_a_moving_seat_is_judged_where_the_clock_has_it() {
     assert_eq!(w.c.body(b).expect("a body").pose.support, Support::Slot);
     assert_eq!(w.slots.held_by(b), Some(w.chair), "still held in its place");
     let slot = w.slots.place(w.chair).expect("the chair").place.slot;
-    assert!(!w.slots.at_own_stop(w.chair, slot, now), "not boarded");
+    assert!(
+        !w.slots.at_stop(w.chair, slot, by_it(&w), now),
+        "not boarded"
+    );
     let r = w
         .slots
-        .boardable_seat(w.chair, now)
+        .boardable_seat(w.chair, by_it(&w), now)
         .expect_err("its cabin is away");
     assert_eq!(r.refusal.name, "boarding-frame-away");
     // Its one place is the rider's: no wait is named, as it would end in no place.
@@ -2834,9 +2921,71 @@ fn i9016_a_moving_seat_is_judged_where_the_clock_has_it() {
     // The clock no further than the tick: judged at the tick's start, nothing read past it.
     w.slots.set_clock(Some(now));
     let _ = w.slots.counted_late();
-    assert!(w.slots.boardable_seat(w.chair, now).is_ok());
+    assert!(w.slots.boardable_seat(w.chair, by_it(&w), now).is_ok());
     rise_at(&mut w, b, now).expect("rises at its own stop");
     assert_eq!(w.slots.counted_late(), None);
+}
+
+/// #12107: a cabin is boarded at each of its stops, by whoever is by it: one at the far stop is walked to the place
+/// there, gets on as it stands there, and is told in how many seconds it is back there while it stands at the other.
+/// One whose place nobody knows is let on at either.
+#[test]
+fn i12107_a_cabin_is_boarded_at_the_stop_one_is_by() {
+    let mut w = world(chair());
+    cabin(&mut w);
+    let slot = w.slots.place(w.chair).expect("the chair").place.slot;
+    let near = by_it(&w).expect("a stand point");
+    let far = Vec3::new(near.x, near.y, near.z + 3_000_000);
+    for (at, stands) in [
+        (near, near),
+        (far, far),
+        (Vec3::new(near.x, 0, near.z + 1_600_000), far),
+    ] {
+        let p = w.slots.place_by(w.chair, slot, Some(at)).expect("a place");
+        assert_eq!(
+            p.stand().expect("a stand point"),
+            stands,
+            "asked from {at:?}"
+        );
+    }
+    // It stands at the first stop from 0 s to 10 s, at the far one from 13 s to 23 s, and is back at 26 s.
+    let on = |from: Option<Vec3>, s: i64| {
+        let now = s * 1_000_000;
+        let is = w.slots.boardable_seat(w.chair, from, now);
+        assert_eq!(
+            is.is_ok(),
+            w.slots.at_stop(w.chair, slot, from, now),
+            "{s} s"
+        );
+        match is {
+            Ok(()) => 0,
+            Err(e) => match e.next.as_deref() {
+                Some(replica::intents::NextStep::Wait { s }) => *s,
+                next => panic!("{next:?}: {e}"),
+            },
+        }
+    };
+    let asked = [0, 11, 14, 25, 26];
+    assert_eq!(asked.map(|s| on(Some(near), s)), [0, 15, 12, 1, 0]);
+    assert_eq!(asked.map(|s| on(Some(far), s)), [13, 2, 0, 14, 13]);
+    assert_eq!(asked.map(|s| on(None, s)), [0, 2, 0, 1, 0]);
+}
+
+/// #12107: a lift's stops stand above each other: one on the ground is by the lower, one upstairs by the upper.
+#[test]
+fn i12107_a_lift_is_boarded_on_the_floor_one_is_on() {
+    let mut w = world(chair());
+    cabin_to(&mut w, [3_000_000, 0]);
+    let slot = w.slots.place(w.chair).expect("the chair").place.slot;
+    let low = by_it(&w).expect("a stand point");
+    let high = Vec3::new(low.x, low.y + 3_000_000, low.z);
+    // Below from 0 s to 10 s, above from 13 s to 23 s.
+    for (at, there) in [(low, [true, false]), (high, [false, true])] {
+        let is = [0, 14].map(|s| w.slots.at_stop(w.chair, slot, Some(at), s * 1_000_000));
+        assert_eq!(is, there, "asked from {at:?}");
+        let p = w.slots.place_by(w.chair, slot, Some(at)).expect("a place");
+        assert_eq!(p.walk_end().expect("a stand point"), at);
+    }
 }
 
 #[test]
@@ -2887,23 +3036,34 @@ fn n14_a_trip_ends_at_the_next_stop_and_a_board_waits_for_the_cabin() {
     assert!(w.slots.trip_ended(15_000_000).is_empty());
     // A form that sits is let walk to it only while the cabin waits at its own stop with a crossing's time left; else
     // the refusal says when it is back (a lap of 26 s: 10 s there, 3 s on, 10 s at the far stop, 3 s back).
-    assert!(w.slots.boardable_seat(w.chair, 0).is_ok());
+    assert!(w.slots.boardable_seat(w.chair, by_it(&w), 0).is_ok());
     for t in [9_000_000, 11_000_000, 14_000_000] {
-        let r = w.slots.boardable_seat(w.chair, t).expect_err("away");
+        let r = w
+            .slots
+            .boardable_seat(w.chair, by_it(&w), t)
+            .expect_err("away");
         assert_eq!(r.refusal.name, "boarding-frame-away");
         // #8184: and in whole seconds, rounded up, the words a Soul waits by; #9480: that wait its next step, in its
         // words and as the fact.
         let in_s = (26_000_000 - t + 999_999) / 1_000_000;
-        let said = format!("at 26000000 us, in {in_s} s; next: wait {in_s} s, then ask again");
+        let said = format!("at its stop in {in_s} s; next: wait {in_s} s, then ask again");
         assert!(r.refusal.detail.ends_with(&said), "{r}");
         let s = u64::try_from(in_s).expect("ahead");
         let wait = replica::intents::NextStep::Wait { s };
         assert_eq!(r.next.as_deref(), Some(&wait), "{r}");
         // True: asked again after that wait it may be boarded, a second sooner not.
-        let then = |s: i64| w.slots.boardable_seat(w.chair, t + s * 1_000_000).is_ok();
+        let then = |s: i64| {
+            w.slots
+                .boardable_seat(w.chair, by_it(&w), t + s * 1_000_000)
+                .is_ok()
+        };
         assert_eq!((then(in_s), then(in_s - 1)), (true, false), "asked at {t}");
     }
-    assert!(w.slots.boardable_seat(w.chair, 26_000_000).is_ok());
+    assert!(
+        w.slots
+            .boardable_seat(w.chair, by_it(&w), 26_000_000)
+            .is_ok()
+    );
 }
 
 /// #8184: what a refusal says of a trip's end is when the world then ends it. One cabin: between its stops, just
@@ -2950,7 +3110,6 @@ fn n14_trip_ends_at_says_when_the_world_then_ends_the_trip() {
             at.place.slot + 1,
             &quick,
             vec![(0, at.clone()), (1, at)],
-            &std::collections::BTreeSet::from([0]),
         )
         .expect("a second run");
     w.slots.trip_ends(w.chair, vec![(28, Value::Uint(0))]);
@@ -2977,13 +3136,20 @@ fn n14_trip_ends_at_says_when_the_world_then_ends_the_trip() {
     }
 }
 
-/// The shipped big wheel in `w`, its 16 gondolas of one place each registered and running: the wheel, and one gondola's
-/// table.
+/// The shipped big wheel in `w`, its 16 gondolas: the wheel, and one gondola's table.
 fn big_wheel(w: &mut World) -> (Id, crate::courses::Table) {
+    let (wheel, runs) = ring_of(w, "big_wheel.json");
+    assert_eq!(runs.len(), 16);
+    (wheel, runs[&1].clone())
+}
+
+/// The shipped ride of the entry `file` in `w`, its seats of one place each registered and running: the ride, and each
+/// seat's table.
+fn ring_of(w: &mut World, file: &str) -> (Id, BTreeMap<u64, crate::courses::Table>) {
     use replica::rules::json::{Value as Json, parse};
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds/rides");
-    let entry = parse(&std::fs::read_to_string(dir.join("big_wheel.json")).unwrap()).unwrap();
-    let wheel = w.mint.mint().expect("id");
+    let entry = parse(&std::fs::read_to_string(dir.join(file)).unwrap()).unwrap();
+    let ride = w.mint.mint().expect("id");
     let floor = fixture(1);
     let mm = |v: &Json| {
         let a = v.arr().unwrap();
@@ -3005,7 +3171,7 @@ fn big_wheel(w: &mut World) -> (Id, crate::courses::Table) {
             .get("at_mm")
             .unwrap());
         let p = PlaceAt {
-            thing: wheel,
+            thing: ride,
             place: Place {
                 slot: n,
                 height: at.y,
@@ -3023,13 +3189,84 @@ fn big_wheel(w: &mut World) -> (Id, crate::courses::Table) {
     }
     let runs =
         crate::courses::rides::seat_runs(&entry, &registered, &|p| Some(p), &|_, _| Some(0), 0);
-    assert_eq!(runs.len(), 16);
     for r in &runs {
         w.slots
-            .run(wheel, r.slot, &r.course, r.stops.clone(), &r.own)
+            .run(ride, r.slot, &r.course, r.stops.clone())
             .expect("a run");
     }
-    (wheel, runs[0].course.load().unwrap())
+    let tables = runs.iter().map(|r| (r.slot, r.course.load().unwrap()));
+    (ride, tables.collect())
+}
+
+/// #11280: whoever gets on a merry-go-round sits down on a horse that still stands. From its gate the far horse is a way
+/// of 6 s. With 4 s of the stop left, a Soul that asks stays where it is and is told when the ring stands again, long
+/// enough; it gets on then. With 8 s left it is on the horse where the ring has it. Before, it was handed in up to 5 m
+/// farther round.
+#[test]
+fn i11280_nobody_is_still_on_the_way_to_a_horse_as_it_goes() {
+    const S: i64 = 1_000_000;
+    for (left, at_once) in [(4 * S, false), (8 * S, true)] {
+        let point = Vec3::new(0, chair().height, 0);
+        // Body 0 stands at the gate.
+        let mut w = world_with(chair(), point, -5_000, 4_700_000);
+        let (ring, tables) = ring_of(&mut w, "carousel.json");
+        let (b, horse) = (w.bodies[0], &tables[&1]);
+        let ask = |w: &mut World, now: i64| {
+            let sit = mv("souls:sit");
+            let req = [Request {
+                body: b,
+                thing: ring,
+                slot: Some(1),
+                mv: &sit,
+                stance: Stance::Sit,
+            }];
+            let out = w.slots.commit(
+                &mut w.c,
+                &mut w.due,
+                &mut w.mint,
+                &mut w.moves,
+                &Near,
+                &w.floors,
+                &req,
+                now,
+            );
+            out.into_iter().next().expect("its answer").1
+        };
+        let stop = horse.next(0, None, 1)[0].leaves;
+        let mut t = stop - left;
+        if !at_once {
+            let stood = w.c.body(b).expect("a body").pose;
+            let no = ask(&mut w, t).expect_err("the ring is about to go");
+            let back = horse.next(stop + 1, None, 1)[0].arrives;
+            let s = (back - t + S - 1) / S;
+            println!("#11280 asked {left} us before it goes: {no}");
+            assert_eq!(no.name, "boarding-frame-away");
+            let said = format!("stop in {s} s; next: wait {s} s, then ask again");
+            assert!(no.detail.ends_with(&said), "{no}");
+            assert_eq!(w.c.body(b).expect("a body").pose, stood, "not moved");
+            assert_eq!(w.slots.held_by(b), None);
+            t += s * S;
+        }
+        let n = ask(&mut w, t).expect("gets on");
+        let contact = w.moves.record(n).expect("in progress").contact_at();
+        let way = contact - t;
+        assert!(way > 5 * S, "a long way: {way} us");
+        while t < contact {
+            run_near_until(&mut w, t + 1);
+            let gave = w.c.step(&w.floors, 50_000, t + 50_000);
+            assert!(gave.refused.is_empty());
+            t += 50_000;
+        }
+        let feet = w.c.body(b).expect("a body").pose.position;
+        run_near_until(&mut w, contact + 1);
+        assert_eq!(w.c.body(b).expect("a body").pose.support, Support::Slot);
+        assert_eq!(w.slots.held_by(b), Some(ring));
+        assert!(matches!(horse.stopped(contact), Ok(Some(_))), "it stands");
+        let on = horse.at(contact).expect("on its run").0;
+        let off = [feet.x - on.x, feet.z - on.z].map(i64::abs);
+        println!("#11280 in after {way} us, {off:?} um from its horse");
+        assert!(off.iter().all(|d| *d <= 30_000), "{off:?}");
+    }
 }
 
 /// N14 review: a big wheel's gondolas share one stand point, so the free-slot choice was always gondola 1, aloft 14
@@ -3047,16 +3284,16 @@ fn n14_a_big_wheel_is_boarded_at_whichever_gondola_waits_at_the_platform() {
         .unwrap()
         .start
         + 1;
-    assert!(!w.slots.at_own_stop(wheel, 1, t), "gondola 1 is aloft");
+    assert!(!w.slots.at_stop(wheel, 1, None, t), "gondola 1 is aloft");
     let waiting: Vec<u64> = (1..=16)
-        .filter(|s| w.slots.at_own_stop(wheel, *s, t))
+        .filter(|s| w.slots.at_stop(wheel, *s, None, t))
         .collect();
     assert_eq!(
         waiting.len(),
         2,
         "two gondolas wait at the platform: {waiting:?}"
     );
-    assert!(w.slots.boardable_seat(wheel, t).is_ok());
+    assert!(w.slots.boardable_seat(wheel, None, t).is_ok());
     // A sit naming no gondola takes one of those two.
     let body = w.bodies[0];
     let sit = mv("souls:sit");
@@ -3089,12 +3326,13 @@ fn n14_a_big_wheel_is_boarded_at_whichever_gondola_waits_at_the_platform() {
 /// is there, and a second sooner none is. With every gondola taken it is told so, and to wait for no cabin.
 #[test]
 fn i9480_the_wait_for_a_cabin_is_for_the_next_with_a_free_place() {
+    use crate::links::boarding::CROSSING;
     const S: i64 = 1_000_000;
     let mut w = world(chair());
     let (wheel, table) = big_wheel(&mut w);
     let sit = mv("souls:sit");
     let riders: Vec<u64> = (1..=16)
-        .filter(|s| w.slots.at_own_stop(wheel, *s, 0))
+        .filter(|s| w.slots.at_stop(wheel, *s, None, 0))
         .collect();
     assert!(!riders.is_empty() && riders.len() <= w.bodies.len());
     for (k, slot) in riders.iter().enumerate() {
@@ -3121,7 +3359,8 @@ fn i9480_the_wait_for_a_cabin_is_for_the_next_with_a_free_place() {
     }
     let slots = &w.slots;
     let back = |slot: u64, now| {
-        next_own(&slots.runs[&(wheel, slot)], now).expect("every gondola comes round")
+        next_here(&slots.runs[&(wheel, slot)], None, now, CROSSING)
+            .expect("every gondola comes round")
     };
     // When the next gondola not in `but` is back, and which are back then.
     let next = |now: i64, but: &[u64]| {
@@ -3145,10 +3384,11 @@ fn i9480_the_wait_for_a_cabin_is_for_the_next_with_a_free_place() {
     println!("#9480 at {t}: {riders:?} full, back at {full}; {them:?} at {first}; then {second}");
     assert!(full < first && first < second);
     for (taken, at) in [(Vec::new(), first), (them, second)] {
-        let ask = |now| slots.boardable_seat_unless(wheel, now, None, &|s| taken.contains(&s));
+        let ask =
+            |now| slots.boardable_seat_unless(wheel, None, now, None, &|s| taken.contains(&s));
         let r = ask(t).expect_err("none at the platform");
         let s = (at - t + S - 1) / S;
-        let said = format!("stop at {at} us, in {s} s; next: wait {s} s, then ask again");
+        let said = format!("stop in {s} s; next: wait {s} s, then ask again");
         assert!(r.refusal.detail.ends_with(&said), "{r}");
         let wait = replica::intents::NextStep::Wait {
             s: u64::try_from(s).expect("ahead"),
@@ -3158,13 +3398,13 @@ fn i9480_the_wait_for_a_cabin_is_for_the_next_with_a_free_place() {
         let free = |now| {
             (1..=16)
                 .filter(|g| !taken.contains(g) && !slots.full(wheel, *g))
-                .any(|g| slots.at_own_stop(wheel, g, now))
+                .any(|g| slots.at_stop(wheel, g, None, now))
         };
         assert_eq!((free(t + s * S), free(t + (s - 1) * S)), (true, false));
         assert!(ask(t + s * S).is_ok(), "asked again then");
     }
     let r = slots
-        .boardable_seat_unless(wheel, t, None, &|_| true)
+        .boardable_seat_unless(wheel, None, t, None, &|_| true)
         .expect_err("none at the platform");
     assert_eq!(r.refusal.name, "boarding-frame-away");
     assert_eq!(r.next, None, "{r}");
@@ -3173,7 +3413,7 @@ fn i9480_the_wait_for_a_cabin_is_for_the_next_with_a_free_place() {
     // A rider's own place is free to it: with every other taken, the wait is for its own gondola.
     let (rider, own) = (w.bodies[0], riders[0]);
     let r = slots
-        .boardable_seat_unless(wheel, t, Some(rider), &|s| s != own)
+        .boardable_seat_unless(wheel, None, t, Some(rider), &|s| s != own)
         .expect_err("none at the platform");
     let s = u64::try_from((back(own, t) - t + S - 1) / S).expect("ahead");
     let wait = replica::intents::NextStep::Wait { s };
@@ -6320,6 +6560,14 @@ fn i7292_a_way_over_is_measured_from_where_a_mover_is() {
 /// #7373: places reached by a line of holds.
 mod holds;
 
+/// #11089: the height on the way onto a seat and off it.
+mod seat_height;
+
+/// #11181: the way into a boat and out of it.
+mod over_water;
+/// #11559: a place on a thing that has fallen over.
+mod overturned;
+
 /// #8000: a body held in a place gives BUILDSAFE the rise its seat would give it ([`Slots::rise_of`]): the seat, its
 /// body's own place in it, its thing's boxes and other seats, and whether it stood. A body held in no place has none.
 /// One that stood in a place of several rises from its own place; one seated there, from the seat's stand point.
@@ -6967,6 +7215,58 @@ fn i10182_nobody_new_gets_on_a_line_whose_wait_is_over() {
         held.contains("it stands now for somebody or something"),
         "{held}"
     );
+}
+
+/// #10926: a line that nobody drives is got on at the stop it stands at, however little of that stop was left when it came
+/// to stand there and however far whoever asks has to walk; on its way it is its next stop alone that is named.
+#[test]
+fn i10926_one_that_nobody_drives_is_got_on_where_it_stands_for_as_long_as_it_stands() {
+    use crate::courses::{Course, Shape, Station};
+    const S: i64 = 1_000_000;
+    let mut w = world(chair());
+    let home = w.slots.place(w.chair).expect("the chair").point;
+    let far = Vec3::new(home.x, home.y, home.z + 30 * S);
+    let station = |at| Station { at, dwell: 10 * S };
+    let course = Course {
+        stations: vec![station(home), station(far)],
+        shape: Shape::ThereAndBack,
+        speed: S,
+        t0: 0,
+        within: 300 * S,
+        going: Default::default(),
+    };
+    let [here, there] = [w.bodies[0], w.bodies[1]];
+    let stops = vec![(0, here, home), (1, there, far)];
+    let calls = |w: &mut World, c: &Course| {
+        let done = (w.slots).calls(w.chair, c, home, stops.clone(), 60 * S);
+        done.expect("a course");
+    };
+    let from = |z: i64| Vec3::new(home.x, home.y, home.z + z * S);
+    let asks = |w: &World, now: i64, z: i64| {
+        (w.slots).boardable_from(w.chair, now, from(z), crate::gaits::WALK.speed)
+    };
+    // Its stop has half a second left; undriven, its clock stands still there.
+    let stood = course.clocked(9 * S + S / 2, 0, 0).expect("a clock");
+    calls(&mut w, &course);
+    assert!(
+        asks(&w, 9 * S + S / 2, -400).is_err(),
+        "driven, it is gone before they are there"
+    );
+    w.slots.stays(w.chair, true);
+    calls(&mut w, &stood);
+    assert!(asks(&w, 12 * S, -400).is_ok(), "kept with its calls");
+    assert!(asks(&w, 500 * S, -400).is_ok(), "from far off, and late");
+    assert!(w.slots.boardable(w.chair, 500 * S).is_ok());
+    // On its way to the far stop, asked for from beside the other: it comes there no more by itself.
+    calls(&mut w, &course);
+    let told = asks(&w, 20 * S, -2).expect_err("on its way");
+    let said = format!("is on its way; its next stop is {}, 32 m off", show(there));
+    assert!(told.refusal.detail.contains(&said), "{told}");
+    // Somebody drives it again.
+    w.slots.stays(w.chair, false);
+    let told = asks(&w, 20 * S, -2).expect_err("on its way");
+    let said = format!("is on its way; you are at {}", show(here));
+    assert!(told.refusal.detail.contains(&said), "{told}");
 }
 
 /// #10182, #4932: a walker keeps apart from whoever rides where the thing is now. One who passes the place where a rider

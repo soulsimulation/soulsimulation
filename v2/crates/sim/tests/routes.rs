@@ -14,7 +14,8 @@ use replica::ids::Id;
 use replica::pose::Vec3;
 use replica::world_model::show;
 use sim::links::{Building, Kind};
-use sim::routes::{ALL, CLIMB, HANDS, Hop, Map, Route, Spot};
+use sim::routes::reach::Reach;
+use sim::routes::{ALL, CLIMB, HANDS, Hop, Map, Route, Scratch, Spot};
 use std::collections::BTreeMap;
 
 /// Eden's walking body: every ability but wading and swimming (N11c, #3218: [`ALL`] now crosses water too).
@@ -862,7 +863,8 @@ fn eden_lone_walks_over_a_floor_stay_within_their_measure() {
     for (start, goal) in [
         ([-153_474, 80_987], [-137_305, 81_157]),
         ([-127_057, 76_864], [-137_172, 80_872]),
-        ([34_977, 14_351], [32_444, 6_567]),
+        // This goal is 1.1 m from the postbox at (32.75, 6.95), which nobody walks through any more (#11386).
+        ([34_977, 14_351], [32_444, 5_867]),
     ] {
         let mm = |p: [i64; 2]| Vec3::new(p[0] * 1000, 0, p[1] * 1000);
         let body = t.surfaces[&ground]
@@ -1107,4 +1109,48 @@ fn the_start_and_goal_legs_go_round_what_stands_on_their_piece() {
             r.length
         );
     }
+}
+
+/// #11751: one search gone on with from goal to goal says of every goal what a route of its own says: whether there is a
+/// way, and its least cost. The line a body walks along it is the same too, but for the few goals with two ways of one
+/// cost, where the other may have been taken. From places on floors and in the open, for a body that wades and swims and
+/// one that does not, over goals with and without a way.
+#[test]
+fn one_search_from_a_place_measures_every_goal_as_its_own_route_does() {
+    let im = testworld();
+    let mut map = Map::build(&im.tree, im.nodes["ground"], &version_of).expect("the map");
+    let all: Vec<u32> = (0..map.counts().0 as u32).collect();
+    let mut seed = Seed(11_751);
+    let (mut ways, mut none, mut unlike, mut other) = (0, 0, Vec::new(), Vec::new());
+    for n in 0..60 {
+        let has = [DRY, ALL, 0][n % 3];
+        let from = place(&map, &all, &mut seed);
+        let mut reach = Reach::new(from, has);
+        let mut sc = Scratch::default();
+        for _ in 0..60 {
+            let to = place(&map, &all, &mut seed);
+            let own = map
+                .route(&im.tree, from, to, has)
+                .ok()
+                .map(|r| (map.walked(&r, from, to), r.length));
+            let one = map.reached(&mut sc, &mut reach, &im.tree, to);
+            *if own.is_some() { &mut ways } else { &mut none } += 1;
+            if own.map(|o| o.1) != one.map(|o| o.1) {
+                unlike.push((has, from, to, own, one));
+            }
+            if let (Some((a, _)), Some((b, _))) = (own, one)
+                && a != b
+            {
+                other.push((a.abs_diff(b) * 1000 / a, a, b));
+            }
+        }
+    }
+    other.sort_unstable();
+    println!("{ways} goals with a way, {none} without, another line {other:?}");
+    assert!(ways > 500 && none > 100, "both kinds are met");
+    assert!(unlike.is_empty(), "{} unlike: {unlike:?}", unlike.len());
+    assert!(
+        other.len() * 100 <= ways && other.last().is_none_or(|o| o.0 <= 50),
+        "another line for one goal in a hundred at most, by a twentieth at most: {other:?}"
+    );
 }

@@ -3,19 +3,21 @@
   "kind": "eden:pool_table",
   "owner": "thing",
   "state": { "racked": { "n": 28, "type": "bool", "default": true, "audience": { "rule": "everyone" } },
-    "carry_crew": { "n": 29, "type": "int", "unit": "count", "default": 2, "audience": { "rule": "everyone" } }
+    "carry_crew": { "n": 29, "type": "int", "unit": "count", "default": 2, "audience": { "rule": "everyone" } },
+    "shots": { "n": 30, "type": "int", "unit": "count", "default": 0, "min": 0, "max": 5, "audience": { "rule": "everyone" } },
+    "cues": { "n": 31, "type": "int", "unit": "count", "default": 2, "min": 0, "max": 10, "audience": { "rule": "everyone" } }
   },
   "links": { "player": { "n": 1, "from": "body", "most": 2, "audience": { "rule": "everyone" } } },
   "points": {
     "by_break_end": { "role": "stand", "at_mm": [-1600, 0, 0] },
     "by_side": { "role": "stand", "at_mm": [-600, 0, 1100] },
-    "cue_ball": { "role": "contact", "at_mm": [-600, 800, 0] },
+    "cue_ball": { "role": "contact", "at_mm": [-600, 900, 0] },
     "grip_left": { "role": "grip", "at_mm": [-1120, 530, 0], "hand_offsets_mm": [[0, 0, -250], [0, 0, 250]] },
     "grip_right": { "role": "grip", "at_mm": [1120, 530, 0], "hand_offsets_mm": [[0, 0, -250], [0, 0, 250]] }
   },
   "slots": {
-    "break_end": { "admits": "body", "most": 1, "at_mm": [-1350, 0, 0], "stand": "by_break_end" },
-    "side": { "admits": "body", "most": 1, "at_mm": [-600, 0, 750], "stand": "by_side" }
+    "break_end": { "admits": "body", "most": 1, "at_mm": [-1350, 0, 0], "yaw_mdeg": 90000, "stand": "by_break_end" },
+    "side": { "admits": "body", "most": 1, "at_mm": [-600, 0, 750], "yaw_mdeg": 180000, "stand": "by_side" }
   },
   "geometry": { "bounds_mm": [2554, 912, 1352], "tops": [{ "top_mm": 775, "size_mm": [1050, 990], "at_mm": [-50, 0] }] },
   "forms": {
@@ -28,11 +30,19 @@
           "select": { "of": "free_slots", "in": "this", "anchor": "me", "order": "nearest", "rank": 1 }
         }
       },
-      "needs": [{ "need": "slot_free", "slot": { "arg": "place" } }],
+      "needs": [
+        { "need": "slot_free", "slot": { "arg": "place" } },
+        { "need": "hand", "holds_none": "eden:pool_cue", "says": "a_cue_already" },
+        { "need": "hand", "free": true, "says": "hand_for_the_cue" },
+        { "need": "state", "field": "cues", "at_least": 1, "says": "no_cue_left" }
+      ],
       "steps": [{ "step": "walk_to", "point": { "arg": "place" } }],
       "effects": [
         { "change": "link", "link": "player", "from": "actor", "event": "joined_the_game" },
-        { "change": "reparent", "what": "actor", "into": { "arg": "place" }, "event": "took_a_place" }
+        { "change": "reparent", "what": "actor", "into": { "arg": "place" }, "event": "took_a_place" },
+        { "change": "set", "field": "cues", "by": -1, "event": "took_a_cue" },
+        { "change": "create", "kind": "eden:pool_cue", "into": "actor_hand", "event": "took_a_cue" },
+        { "change": "timer", "form": "set_out_cues", "after_us": 600000000, "keep_pending": true, "event": "cues_due" }
       ]
     },
     "leave": {
@@ -42,7 +52,22 @@
       "steps": [],
       "effects": [
         { "change": "unlink", "link": "player", "from": "actor", "event": "left_the_game" },
-        { "change": "reparent", "what": "actor", "into": "here", "event": "stepped_away" }
+        { "change": "reparent", "what": "actor", "into": "here", "event": "stepped_away" },
+        { "change": "transfer", "field": "cues", "from": { "held": "eden:pool_cue" }, "into": "this", "amount": "room", "event": "put_the_cue_back" },
+        { "change": "remove", "what": { "held": "eden:pool_cue" }, "event": "put_the_cue_back" }
+      ]
+    },
+    "give_back": {
+      "who": "anyone",
+      "starts": "act",
+      "needs": [
+        { "need": "unlinked", "link": "player", "end": "actor", "says": "leave_gives_it_back" },
+        { "need": "hand", "holds": "eden:pool_cue" }
+      ],
+      "steps": [{ "step": "walk_to", "point": "by_side" }],
+      "effects": [
+        { "change": "transfer", "field": "cues", "from": { "held": "eden:pool_cue" }, "into": "this", "amount": "room", "event": "put_the_cue_back" },
+        { "change": "remove", "what": { "held": "eden:pool_cue" }, "event": "put_the_cue_back" }
       ]
     },
     "rack": {
@@ -50,18 +75,33 @@
       "starts": "act",
       "needs": [],
       "steps": [
-        { "step": "walk_to", "point": "by_break_end" },
-        { "step": "move", "move": "slide", "at": "cue_ball" },
-        { "step": "wait", "us": 10000000 }
+        { "step": "move", "move": "craft", "at": "cue_ball", "for_s": 9 },
+        { "step": "wait", "us": 400000 }
       ],
-      "effects": [{ "change": "set", "field": "racked", "to": true, "event": "balls_racked" }]
+      "effects": [
+        { "change": "set", "field": "racked", "to": true, "event": "balls_racked" },
+        { "change": "set", "field": "shots", "to": 0, "event": "balls_racked" }
+      ]
     },
     "shoot": {
       "who": { "link": "player" },
       "starts": "act",
-      "needs": [{ "need": "hand", "free": true }],
+      "needs": [
+        { "need": "hand", "holds": "eden:pool_cue", "says": "cue_put_down" },
+        { "need": "state", "field": "shots", "at_most": 4, "says": "rack_first" }
+      ],
       "steps": [{ "step": "move", "move": "slide", "at": "cue_ball" }],
-      "effects": [{ "change": "set", "field": "racked", "to": false, "event": "shot_taken" }]
+      "effects": [
+        { "change": "set", "field": "racked", "to": false, "event": "shot_taken" },
+        { "change": "set", "field": "shots", "by": 1, "event": "shot_taken" }
+      ]
+    },
+    "set_out_cues": {
+      "who": "world",
+      "starts": "timer",
+      "needs": [{ "need": "state", "field": "cues", "at_most": 0, "says": "cues_enough" }],
+      "steps": [],
+      "effects": [{ "change": "set", "field": "cues", "to": 2, "event": "cues_set_out" }]
     }
   },
   "roles": { "player": { "need": "required", "open": true, "places": { "in": "this", "slots": ["break_end", "side"] } } },
@@ -69,16 +109,71 @@
   "loose": { "ever": true },
   "looks": {
     "model": "look:pool_table",
-    "shape": {"shapes":[{"kind":"box","at":[0,620,0],"size":[2240,190,1140],"round":0,"tint":"wood"},{"kind":"box","at":[0,760,0],"size":[2100,30,1000],"round":0,"tint":"felt"},{"kind":"box","at":[0,800,560],"size":[2040,40,40],"round":0,"tint":"rail"},{"kind":"box","at":[0,800,-560],"size":[2040,40,40],"round":0,"tint":"rail"},{"kind":"box","at":[1100,800,0],"size":[40,40,1140],"round":0,"tint":"rail"},{"kind":"box","at":[-1100,800,0],"size":[40,40,1140],"round":0,"tint":"rail"},{"kind":"cyl","at":[-1080,790,-540],"r":70,"h":40,"segments":6,"tint":"pocket"},{"kind":"cyl","at":[1080,790,-540],"r":70,"h":40,"segments":6,"tint":"pocket"},{"kind":"cyl","at":[-1080,790,540],"r":70,"h":40,"segments":6,"tint":"pocket"},{"kind":"cyl","at":[1080,790,540],"r":70,"h":40,"segments":6,"tint":"pocket"},{"kind":"cyl","at":[0,790,-570],"r":70,"h":40,"segments":6,"tint":"pocket"},{"kind":"cyl","at":[0,790,570],"r":70,"h":40,"segments":6,"tint":"pocket"},{"kind":"box","at":[-900,250,-420],"size":[100,440,100],"round":0,"tint":"wood"},{"kind":"box","at":[900,250,-420],"size":[100,440,100],"round":0,"tint":"wood"},{"kind":"box","at":[-900,250,420],"size":[100,440,100],"round":0,"tint":"wood"},{"kind":"box","at":[900,250,420],"size":[100,440,100],"round":0,"tint":"wood"},{"kind":"sphere","at":[500,800,0],"r":28,"segments":4,"tint":"ball","role":"fill"},{"kind":"sphere","at":[560,800,35],"r":28,"segments":4,"tint":"ball2","role":"fill"},{"kind":"sphere","at":[560,800,-35],"r":28,"segments":4,"tint":"ball","role":"fill"},{"kind":"sphere","at":[620,800,0],"r":28,"segments":4,"tint":"ball2","role":"fill"},{"kind":"sphere","at":[-600,800,0],"r":28,"segments":4,"tint":"cue"},{"kind":"cyl","at":[-1050,815,175],"r":12,"h":743,"segments":4,"tint":"cue","pitch":90757,"yaw":109664},{"kind":"cyl","at":[700,860,660],"r":12,"h":808,"segments":4,"tint":"cue","pitch":84339,"yaw":-84282}],"palette":{"wood":"#5e3d27","felt":"#2f6b4a","rail":"#4a2f1e","pocket":"#2b2623","ball":"#d23b2c","ball2":"#e6c23a","cue":"#f2ead8"},"tags":["furniture","game"]},
-    "table": [{ "part": "fill", "field": "racked", "do": "slide", "axis": "x", "at": { "true": 0, "false": -700 } }]
+    "shape": {"shapes":[{"kind":"box","at":[0,620,0],"size":[2240,190,1140],"round":0,"tint":"wood"},{"kind":"box","at":[0,760,0],"size":[2100,30,1000],"round":0,"tint":"felt"},{"kind":"box","at":[0,800,560],"size":[2040,40,40],"round":0,"tint":"rail"},{"kind":"box","at":[0,800,-560],"size":[2040,40,40],"round":0,"tint":"rail"},{"kind":"box","at":[1100,800,0],"size":[40,40,1140],"round":0,"tint":"rail"},{"kind":"box","at":[-1100,800,0],"size":[40,40,1140],"round":0,"tint":"rail"},{"kind":"cyl","at":[-1080,790,-540],"r":70,"h":40,"segments":6,"tint":"pocket"},{"kind":"cyl","at":[1080,790,-540],"r":70,"h":40,"segments":6,"tint":"pocket"},{"kind":"cyl","at":[-1080,790,540],"r":70,"h":40,"segments":6,"tint":"pocket"},{"kind":"cyl","at":[1080,790,540],"r":70,"h":40,"segments":6,"tint":"pocket"},{"kind":"cyl","at":[0,790,-570],"r":70,"h":40,"segments":6,"tint":"pocket"},{"kind":"cyl","at":[0,790,570],"r":70,"h":40,"segments":6,"tint":"pocket"},{"kind":"box","at":[-900,265,-420],"size":[100,530,100],"round":0,"tint":"wood"},{"kind":"box","at":[900,265,-420],"size":[100,530,100],"round":0,"tint":"wood"},{"kind":"box","at":[-900,265,420],"size":[100,530,100],"round":0,"tint":"wood"},{"kind":"box","at":[900,265,420],"size":[100,530,100],"round":0,"tint":"wood"},{"kind":"sphere","at":[500,800,0],"r":28,"segments":4,"tint":"ball","role":"shoot.1"},{"kind":"sphere","at":[560,800,35],"r":28,"segments":4,"tint":"ball2","role":"shoot.2"},{"kind":"sphere","at":[560,800,-35],"r":28,"segments":4,"tint":"ball","role":"shoot.3"},{"kind":"sphere","at":[620,800,0],"r":28,"segments":4,"tint":"ball2","role":"shoot.4"},{"kind":"sphere","at":[-600,800,0],"r":28,"segments":4,"tint":"cue","role":"slide"},{"kind":"cyl","at":[-1050,815,175],"r":12,"h":743,"segments":4,"tint":"cue","pitch":90757,"yaw":109664,"role":"shoot.5"},{"kind":"cyl","at":[700,860,660],"r":12,"h":808,"segments":4,"tint":"cue","pitch":84339,"yaw":-84282,"role":"shoot.6"}],"palette":{"wood":"#5e3d27","felt":"#2f6b4a","rail":"#4a2f1e","pocket":"#2b2623","ball":"#d23b2c","ball2":"#e6c23a","cue":"#f2ead8"},"tags":["furniture","game"]},
+    "table": [
+      { "part": "slide", "field": "shots", "do": "slide", "axis": "x", "range": [0, 1], "to": [0, 1044], "over_us": 600000 },
+      { "part": "slide", "field": "shots", "do": "slide", "axis": "x", "range": [1, 2], "to": [0, -88], "over_us": 600000 },
+      { "part": "slide", "field": "shots", "do": "slide", "axis": "z", "range": [1, 2], "to": [0, -147], "over_us": 600000 },
+      { "part": "slide", "field": "shots", "do": "slide", "axis": "x", "range": [2, 3], "to": [0, 378], "over_us": 600000 },
+      { "part": "slide", "field": "shots", "do": "slide", "axis": "z", "range": [2, 3], "to": [0, 445], "over_us": 600000 },
+      { "part": "slide", "field": "shots", "do": "slide", "axis": "x", "range": [3, 4], "to": [0, 164], "over_us": 600000 },
+      { "part": "slide", "field": "shots", "do": "slide", "axis": "z", "range": [3, 4], "to": [0, -406], "over_us": 600000 },
+      { "part": "slide", "field": "shots", "do": "slide", "axis": "x", "range": [4, 5], "to": [0, -471], "over_us": 600000 },
+      { "part": "slide", "field": "shots", "do": "slide", "axis": "z", "range": [4, 5], "to": [0, 397], "over_us": 600000 },
+      { "part": "shoot.1", "field": "shots", "do": "slide", "axis": "x", "range": [0, 1], "to": [0, -240], "over_us": 1200000 },
+      { "part": "shoot.1", "field": "shots", "do": "slide", "axis": "x", "range": [0, 1], "to": [0, 120], "over_us": 600000 },
+      { "part": "shoot.1", "field": "shots", "do": "slide", "axis": "z", "range": [0, 1], "to": [0, 640], "over_us": 1200000 },
+      { "part": "shoot.1", "field": "shots", "do": "slide", "axis": "z", "range": [0, 1], "to": [0, -320], "over_us": 600000 },
+      { "part": "shoot.2", "field": "shots", "do": "slide", "axis": "x", "range": [0, 1], "to": [0, 440], "over_us": 1200000 },
+      { "part": "shoot.2", "field": "shots", "do": "slide", "axis": "x", "range": [0, 1], "to": [0, -220], "over_us": 600000 },
+      { "part": "shoot.2", "field": "shots", "do": "slide", "axis": "z", "range": [0, 1], "to": [0, 590], "over_us": 1200000 },
+      { "part": "shoot.2", "field": "shots", "do": "slide", "axis": "z", "range": [0, 1], "to": [0, -295], "over_us": 600000 },
+      { "part": "shoot.3", "field": "shots", "do": "slide", "axis": "x", "range": [0, 1], "to": [0, -480], "over_us": 1200000 },
+      { "part": "shoot.3", "field": "shots", "do": "slide", "axis": "x", "range": [0, 1], "to": [0, 240], "over_us": 600000 },
+      { "part": "shoot.3", "field": "shots", "do": "slide", "axis": "z", "range": [0, 1], "to": [0, -310], "over_us": 1200000 },
+      { "part": "shoot.3", "field": "shots", "do": "slide", "axis": "z", "range": [0, 1], "to": [0, 155], "over_us": 600000 },
+      { "part": "shoot.4", "field": "shots", "do": "slide", "axis": "x", "range": [0, 1], "to": [0, 600], "over_us": 1200000 },
+      { "part": "shoot.4", "field": "shots", "do": "slide", "axis": "x", "range": [0, 1], "to": [0, -300], "over_us": 600000 },
+      { "part": "shoot.4", "field": "shots", "do": "slide", "axis": "z", "range": [0, 1], "to": [0, -320], "over_us": 1200000 },
+      { "part": "shoot.4", "field": "shots", "do": "slide", "axis": "z", "range": [0, 1], "to": [0, 160], "over_us": 600000 },
+      { "part": "shoot.3", "field": "shots", "do": "slide", "axis": "x", "range": [1, 2], "to": [0, -640], "over_us": 1200000 },
+      { "part": "shoot.3", "field": "shots", "do": "slide", "axis": "x", "range": [1, 2], "to": [0, 320], "over_us": 600000 },
+      { "part": "shoot.3", "field": "shots", "do": "slide", "axis": "z", "range": [1, 2], "to": [0, -760], "over_us": 1200000 },
+      { "part": "shoot.3", "field": "shots", "do": "slide", "axis": "z", "range": [1, 2], "to": [0, 380], "over_us": 600000 },
+      { "part": "shoot.3", "field": "shots", "do": "show", "range": [1, 2], "to": [1, 0], "over_us": 1200000 },
+      { "part": "shoot.2", "field": "shots", "do": "slide", "axis": "x", "range": [2, 3], "to": [0, 600], "over_us": 1200000 },
+      { "part": "shoot.2", "field": "shots", "do": "slide", "axis": "x", "range": [2, 3], "to": [0, -300], "over_us": 600000 },
+      { "part": "shoot.2", "field": "shots", "do": "slide", "axis": "z", "range": [2, 3], "to": [0, 420], "over_us": 1200000 },
+      { "part": "shoot.2", "field": "shots", "do": "slide", "axis": "z", "range": [2, 3], "to": [0, -210], "over_us": 600000 },
+      { "part": "shoot.2", "field": "shots", "do": "show", "range": [2, 3], "to": [1, 0], "over_us": 1200000 },
+      { "part": "shoot.4", "field": "shots", "do": "slide", "axis": "x", "range": [3, 4], "to": [0, 320], "over_us": 1200000 },
+      { "part": "shoot.4", "field": "shots", "do": "slide", "axis": "x", "range": [3, 4], "to": [0, -160], "over_us": 600000 },
+      { "part": "shoot.4", "field": "shots", "do": "slide", "axis": "z", "range": [3, 4], "to": [0, -760], "over_us": 1200000 },
+      { "part": "shoot.4", "field": "shots", "do": "slide", "axis": "z", "range": [3, 4], "to": [0, 380], "over_us": 600000 },
+      { "part": "shoot.4", "field": "shots", "do": "show", "range": [3, 4], "to": [1, 0], "over_us": 1200000 },
+      { "part": "shoot.1", "field": "shots", "do": "slide", "axis": "x", "range": [4, 5], "to": [0, -760], "over_us": 1200000 },
+      { "part": "shoot.1", "field": "shots", "do": "slide", "axis": "x", "range": [4, 5], "to": [0, 380], "over_us": 600000 },
+      { "part": "shoot.1", "field": "shots", "do": "slide", "axis": "z", "range": [4, 5], "to": [0, 500], "over_us": 1200000 },
+      { "part": "shoot.1", "field": "shots", "do": "slide", "axis": "z", "range": [4, 5], "to": [0, -250], "over_us": 600000 },
+      { "part": "shoot.1", "field": "shots", "do": "show", "range": [4, 5], "to": [1, 0], "over_us": 1200000 },
+      { "part": "shoot.6", "field": "cues", "do": "show", "range": [0, 1], "to": [0, 1] },
+      { "part": "shoot.5", "field": "cues", "do": "show", "range": [1, 2], "to": [0, 1] }
+    ]
   },
   "text": {
-    "card": "A pool table for two players: rack the balls, take turns to shoot.",
+    "card": "A pool table for two players: take a cue, rack the balls, take turns to shoot.",
     "game": "game",
     "billiards": "billiards",
     "snooker": "snooker",
     "play": "play",
-    "howto_game": "Two join, one racks the balls, then each shoots in turn.",
+    "howto_game": "Two join and take a cue, one racks the balls, then each shoots in turn; after five shots every ball is down.",
+    "a_cue_already": "you hold a cue already: give it back first",
+    "leave_gives_it_back": "you play: leave the game, and the cue goes back with you",
+    "hand_for_the_cue": "a cue comes with the place: free one hand first",
+    "no_cue_left": "both cues are out: others are set out within ten minutes",
+    "cue_put_down": "your cue is not in your hand: pick it up, or leave and join again",
+    "rack_first": "every ball is down: rack them first",
+    "cues_enough": "a cue still lies on the table",
     "cue_ball": "cue ball",
     "break_end": "break end"
   },

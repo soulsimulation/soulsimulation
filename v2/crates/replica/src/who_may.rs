@@ -22,9 +22,6 @@
 use crate::rules::json::Value;
 use crate::rules::{MAX_HANDS, sees_audience};
 
-/// The closed list of `who` tests.
-pub const WHO: [&str; 4] = ["anyone", "holder", "world", "link"];
-
 /// A form's `who`, one of the closed list.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Who {
@@ -503,6 +500,48 @@ pub fn ownership(
         },
         |id| n(id).and_then(|x| x.parent()),
     )
+}
+
+/// #11537: the ends that a thing's marks give its links of type `ty`: whoever `own` named, on the thing or on the nearest
+/// thing round it that names somebody, is the owner an entry's `owner` asks for, whatever links there are (none, where
+/// that is a group or the world's god: no Soul is). `None` where the links count: another type, or nobody is named.
+/// What is public inside keeps its owner; what is private and names nobody has none, as [`kept_from`] keeps all out.
+/// A thing whose `entry` has a form that makes its owner (a locker that is claimed) is theirs who did it, in anybody's
+/// house: only a mark on the thing itself comes before that.
+pub fn owner_by_mark(
+    tree: &crate::tree::Tree,
+    node: crate::ids::Id,
+    entry: &crate::rules::json::Value,
+    ty: &str,
+) -> Option<Vec<crate::ids::Id>> {
+    use crate::rules::json::Value as Json;
+    if ty != crate::audience::OWNS {
+        return None;
+    }
+    let is = |e: &Json, k: &str, v: &str| e.get(k).and_then(Json::str) == Some(v);
+    let forms = entry.get("forms").and_then(Json::obj).unwrap_or(&[]);
+    let mut effects = forms
+        .iter()
+        .flat_map(|(_, f)| f.get("effects").and_then(Json::arr).unwrap_or(&[]));
+    let far = match effects.any(|e| is(e, "change", "link") && is(e, "link", "owner")) {
+        true => 1,
+        false => crate::world_model::DEPTH_LIMIT as usize + 1,
+    };
+    let n = |id| tree.handle(id).and_then(|h| tree.node(h));
+    std::iter::successors(Some(node), |id| n(*id)?.parent())
+        .take(far)
+        .find_map(|id| {
+            let node = n(id)?;
+            let f = node.fields();
+            let owner = f.get(&F_OWNER).and_then(|v| Owner::read(v).ok()).flatten();
+            match owner {
+                Some(Owner::Soul(soul)) => Some(vec![soul]),
+                Some(_) => Some(Vec::new()),
+                None => {
+                    matches!(f.get(&F_ACCESS), Some(crate::encode::Value::Uint(2))).then(Vec::new)
+                }
+            }
+        })
 }
 
 /// [`ownership_by`] on a copy read through [`crate::read::Read`] (a checker's): a node's record keeps its fields at

@@ -9,6 +9,10 @@
 //! - A Soul on the building's upper floor, within the listeners' distance of the lectern on the level, is still refused
 //!   `together.too-far`, not on one floor.
 //!
+//! #11933: an offer answered by, or made by, a Soul in the hall's chair, with the shipped dance, partner dance and round
+//! of applause: near enough, so what is said is who sits and has to get up; after that the same yes is taken. What is
+//! done with the hands alone is taken from the chair. From the upper floor it is still another floor.
+//!
 //! `cargo test -p worldd --test join in_slot -- --nocapture`.
 
 use std::collections::BTreeMap;
@@ -47,6 +51,17 @@ const WALKER: &str = "test:walker";
 const LECTURE: &str = "test:lecture";
 const SPEAKER: &str = "test:speaker";
 const LISTENER: &str = "test:listener";
+const DANCE: &str = "test:dance_together";
+const PARTNERS: &str = "test:partner_dance";
+const APPLAUSE: &str = "test:round_of_applause";
+/// The shipped activities (#11933), each under `content/kinds/<file>.json`.
+const SHIPPED: [(&str, &str); 3] = [
+    (DANCE, "together/dance_together"),
+    (PARTNERS, "together/partner_dance"),
+    (APPLAUSE, "applause/round_of_applause"),
+];
+/// Every kind of this world, by its plain name.
+const KINDS: [&str; 6] = [PLACE, WALKER, LECTURE, DANCE, PARTNERS, APPLAUSE];
 /// A chair's seat: slot 1, 450 mm up, stood 300 mm in front of it.
 const CHAIR: &str = include_str!("../../../replica/fixtures/seats/chair.diag");
 /// The lectern's standing slot: slot 1, 100 mm up, stood 520 mm in front of it (the hall lecture's `lectern`).
@@ -57,10 +72,7 @@ fn name(s: &str) -> Name {
 }
 
 fn full(plain: &str) -> String {
-    let n = [PLACE, WALKER, LECTURE]
-        .iter()
-        .position(|k| *k == plain)
-        .unwrap();
+    let n = KINDS.iter().position(|k| *k == plain).unwrap();
     format!("{plain}@1220{}{:02x}", "00".repeat(31), n + 1)
 }
 
@@ -73,6 +85,8 @@ fn lecture() -> ActivityKind {
         place: name("souls:here"),
         claims: Vec::new(),
         mv: None,
+        then: Vec::new(),
+        round: None,
         stands: Vec::new(),
         shape: None,
         within,
@@ -97,7 +111,23 @@ fn lecture() -> ActivityKind {
         most: 121,
         beat: false,
         follows: None,
+        across: false,
     }
+}
+
+/// The shipped activity `file` as `worldd::activity_kinds` reads it, named `plain`.
+fn shipped((plain, file): (&str, &str)) -> ActivityKind {
+    let path = format!(
+        "{}/../../../content/kinds/{file}.json",
+        env!("CARGO_MANIFEST_DIR")
+    );
+    let entry = replica::rules::json::parse(&std::fs::read_to_string(path).unwrap()).unwrap();
+    let kind = entry.get("kind").and_then(Json::str).unwrap().to_owned();
+    let mut k = worldd::activity_kinds::activity_kinds(&[(kind, entry)])
+        .unwrap()
+        .remove(0);
+    k.name = name(&full(plain));
+    k
 }
 
 fn humanoid() -> Family {
@@ -202,12 +232,7 @@ fn header(zone: Id) -> Header {
         (5, Value::Uint(0)),
         (
             6,
-            Value::Array(
-                [PLACE, WALKER, LECTURE]
-                    .iter()
-                    .map(|k| Value::Text(name(&full(k))))
-                    .collect(),
-            ),
+            Value::Array(KINDS.iter().map(|k| Value::Text(name(&full(k)))).collect()),
         ),
         (7, Value::Array(Vec::new())),
     ]));
@@ -226,9 +251,15 @@ fn tree_rules() -> TreeRules {
     TreeRules {
         sizes: Default::default(),
         kinds: BTreeMap::from([
-            (full(PLACE), k("place", &["body", LECTURE])),
+            (
+                full(PLACE),
+                k("place", &["body", LECTURE, DANCE, PARTNERS, APPLAUSE]),
+            ),
             (full(WALKER), k("family", &[])),
             (full(LECTURE), k("activity", &[])),
+            (full(DANCE), k("activity", &[])),
+            (full(PARTNERS), k("activity", &[])),
+            (full(APPLAUSE), k("activity", &[])),
         ]),
         souls: (1..=4).map(soul).collect(),
         audiences: BTreeMap::new(),
@@ -442,6 +473,31 @@ impl Client {
         }
     }
 
+    /// An offer of the shipped activity `plain` to Soul `to`, on the ground.
+    fn offer(&mut self, plain: &str, to: u64) -> Result<Vec<u64>, String> {
+        let p = [
+            (1, Value::Text(name(&full(plain)))),
+            (2, Value::Text(name("eden:one"))),
+            (3, Value::Array(vec![soul(to).to_value()])),
+        ];
+        self.act("activity:offer", Some(ground()), &p)
+    }
+
+    fn accept(&mut self, open: Id) -> Result<Vec<u64>, String> {
+        self.act("activity:accept", Some(open), &[])
+    }
+
+    /// Walks to `seat` and sits in it.
+    fn sit(&mut self, seat: Id) {
+        self.act("eden:walk", Some(seat), &[])
+            .expect("walks to the chair");
+        self.act("eden:sit", Some(seat), &[]).expect("sits");
+    }
+
+    fn rise(&mut self) {
+        self.act("eden:rise", None, &[]).expect("gets up");
+    }
+
     fn join(&mut self, open: Id, role: &str) -> Result<Vec<u64>, String> {
         self.act("activity:join", Some(open), &[(1, Value::Text(name(role)))])
     }
@@ -458,7 +514,8 @@ impl Run {
     fn start(tag: &str) -> Run {
         let mut cfg = Config::new(LINEAGE, 1);
         cfg.bodies = Some(Box::new(|_: &Placed| bodies()));
-        cfg.engine = Some((tree_rules(), vec![lecture()]));
+        let kinds = [lecture()].into_iter().chain(SHIPPED.map(shipped));
+        cfg.engine = Some((tree_rules(), kinds.collect()));
         let rules = Rules {
             kinds: Json::Obj(Vec::new()).into(),
             moves: Json::Obj(Vec::new()),
@@ -484,8 +541,8 @@ impl Run {
         Client(s, soul(n), 0)
     }
 
-    /// The lecture the entries numbered `seq` created.
-    fn created(&self, seq: &[u64]) -> Id {
+    /// The activity of kind `plain` the entries numbered `seq` created.
+    fn created(&self, plain: &str, seq: &[u64]) -> Id {
         let log = self.store.0.lock().unwrap().bytes.clone();
         recover(&log)
             .unwrap()
@@ -496,14 +553,12 @@ impl Run {
             .filter(|e| seq.contains(&e.envelope.sequence))
             .find_map(|e| match e.body {
                 Body::Changes(cs) => cs.into_iter().find_map(|c| match c.change {
-                    Change::Create { node, kind, .. } if kind.as_str() == full(LECTURE) => {
-                        Some(node)
-                    }
+                    Change::Create { node, kind, .. } if kind.as_str() == full(plain) => Some(node),
                     _ => None,
                 }),
                 _ => None,
             })
-            .unwrap_or_else(|| panic!("no lecture created in {seq:?}"))
+            .unwrap_or_else(|| panic!("no {plain} created in {seq:?}"))
     }
 
     /// Whether the log's last row of `soul`'s body has it resting in a slot.
@@ -543,6 +598,7 @@ fn e106_a_lecture_at_the_lectern_is_joined_standing_and_seated_and_refused_upsta
     let mut c: Vec<Client> = (1..=4).map(|n| run.client(n)).collect();
     let kind = [(1, Value::Text(name(&full(LECTURE))))];
     let open = run.created(
+        LECTURE,
         &c[0]
             .act("activity:propose", Some(ground()), &kind)
             .expect("the speaker proposes the lecture from the lectern"),
@@ -570,6 +626,82 @@ fn e106_a_lecture_at_the_lectern_is_joined_standing_and_seated_and_refused_upsta
     standing.expect("a listener standing in the hall joins");
     seated.expect("a Soul seated in the hall joins as a listener");
     for r in [upstairs, risen] {
+        let r = r.expect_err("upstairs is another floor");
+        assert!(
+            r.starts_with("together.too-far") && r.contains("not on one floor"),
+            "{r}"
+        );
+    }
+    run.stop();
+}
+
+/// #11933 with Soul 2 standing in the hall, Soul 3 in the chair 2.8 m from it, and Soul 4 in the chair upstairs.
+#[test]
+fn i11933_a_yes_with_one_of_the_two_in_a_chair_says_who_has_to_get_up() {
+    const YOU: &str = "together.not-standing: you are sitting; stand up first; next: stand";
+    const THEY: &str = "together.not-standing: they are sitting; ask them to stand up first";
+    let run = Run::start("chair");
+    let mut c: Vec<Client> = (1..=4).map(|n| run.client(n)).collect();
+    // One that is over already has nobody left in it.
+    let leave = |c: &mut [Client], open: Id| {
+        for k in [2, 1] {
+            let _ = c[k].act("activity:leave", Some(open), &[]);
+        }
+    };
+    c[2].sit(chair());
+    assert!(run.seated(soul(3)), "Soul 3 is seated");
+
+    // Done with the hands alone: taken from the chair, and it stays seated.
+    let clap = run.created(APPLAUSE, &c[1].offer(APPLAUSE, 3).expect("offered"));
+    let got = c[2].accept(clap);
+    println!("i11933: applause from the chair: {got:?}");
+    got.expect("applause is made sitting");
+    assert!(run.in_slot(soul(3)), "still in the chair");
+    leave(&mut c, clap);
+
+    // Partners walk to each other's hand, and dancing takes the legs.
+    let pairs = run.created(PARTNERS, &c[1].offer(PARTNERS, 3).expect("offered"));
+    let got = c[2].accept(pairs);
+    println!("i11933: a partner dance from the chair: {got:?}");
+    assert_eq!(got, Err(YOU.to_owned()));
+    leave(&mut c, pairs);
+    let dance = run.created(DANCE, &c[1].offer(DANCE, 3).expect("offered"));
+    let got = c[2].join(dance, "eden:other");
+    println!("i11933: a dance joined from the chair: {got:?}");
+    assert_eq!(got, Err(YOU.to_owned()));
+    let got = c[2].accept(dance);
+    println!("i11933: a dance accepted from the chair: {got:?}");
+    assert_eq!(got, Err(YOU.to_owned()));
+    assert!(run.in_slot(soul(3)), "nobody moved");
+    c[2].rise();
+    c[2].accept(dance)
+        .expect("the same yes, on its feet, is taken");
+    leave(&mut c, dance);
+
+    // The one who asks sits: the one who says yes is told so.
+    c[2].sit(chair());
+    assert!(run.seated(soul(3)), "Soul 3 is seated again");
+    let dance = run.created(
+        DANCE,
+        &c[2].offer(DANCE, 2).expect("offered from the chair"),
+    );
+    let got = c[1].accept(dance);
+    println!("i11933: a dance offered from the chair: {got:?}");
+    assert_eq!(got, Err(THEY.to_owned()));
+    c[2].rise();
+    c[1].accept(dance)
+        .expect("the same yes, once they stand, is taken");
+    leave(&mut c, dance);
+
+    // Two storeys: another floor, sitting or standing.
+    c[3].sit(upper_chair());
+    assert!(run.seated(soul(4)), "Soul 4 is seated");
+    let dance = run.created(DANCE, &c[1].offer(DANCE, 4).expect("offered"));
+    let seated = c[3].accept(dance);
+    c[3].rise();
+    let risen = c[3].accept(dance);
+    println!("i11933: upstairs, seated: {seated:?}; standing: {risen:?}");
+    for r in [seated, risen] {
         let r = r.expect_err("upstairs is another floor");
         assert!(
             r.starts_with("together.too-far") && r.contains("not on one floor"),

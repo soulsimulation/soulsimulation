@@ -3,13 +3,13 @@
 // local front door (v2/tools/ops/proxy/soul-game.caddy with this run's addresses, as v2/tools/dev/run.sh places it),
 // switched with tools/world-launcher/v2-switch.mjs. Local only: loopback ports, fake minds, its own folder.
 //
-//   node tools/release/check-0132.mjs --bin <dir> --pkg <replica pkg> --card <new page build> [--facts <eden facts>]
+//   node tools/release/check-0132.mjs --bin <dir> --pkg <replica pkg> [--card <page folder>] [--facts <eden facts>]
 //        [--agents 100] [--seconds 600] [--only 2,3,4] [--out <dir>] [--keep]
 //
 //   --bin    worldd, gatewayd, directoryd and driver, release builds of the head under check
 //   --pkg    replica's wasm-bindgen package of the same head (target/wasm-load/pkg): the page's and the client's
-//   --card   the install's page folder (the body files, v2/tools/ops/release/bodies.ts); the pairing card (/pair) is the
-//            old page's pair.html (apps/web/dist, X2)
+//   --card   the install's page folder (the body files, v2/tools/ops/release/bodies.ts; without it an empty one); the
+//            pairing card (/pair) is the page's pair.html (apps/web/dist, X2)
 //   --facts  Eden's facts (v2/tools/import-eden/export/export.ts; exported here when not given)
 //   --world-root  the world's folder's parent (default /dev/shm on Linux, else the out folder)
 //   --gl soft  SwiftShader even where there is a GPU (line 2 is then not reported)
@@ -35,10 +35,11 @@ import { pinnedClient } from '../lib/pinned-client.mjs';
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 const argv = process.argv.slice(2), opt = (k, d) => { const i = argv.indexOf(`--${k}`); return i >= 0 ? argv[i + 1] : d; };
 const BIN = resolve(opt('bin', join(repo, 'v2/target/release'))), PKG = resolve(opt('pkg', join(repo, 'v2/target/wasm-load/pkg')));
-const CARD = resolve(opt('card', join(repo, 'v2/web/dist'))), AGENTS = Number(opt('agents', 100)), SECONDS = Number(opt('seconds', 600));
+const AGENTS = Number(opt('agents', 100)), SECONDS = Number(opt('seconds', 600));
 const MARS_WEB = resolve(opt('mars-web', join(repo, 'mars/viewer/dist/client')));
 const ONLY = new Set(opt('only', '2,3,4').split(',')), KEEP = argv.includes('--keep');
 const OUT = resolve(opt('out', join(repo, '.local/check-0132', new Date().toISOString().replace(/[:.]/g, '-'))));
+const CARD = resolve(opt('card', join(OUT, 'card')));
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const log = (s) => console.log(`check-0132: ${s}`);
 const need = (ok, what) => { if (!ok) { console.error(`check-0132: ${what}`); process.exit(2); } };
@@ -53,6 +54,7 @@ need(/@pairing path \/v1\/pair\//.test(FRONT) && !/\(v2_world\)/.test(FRONT), 't
 const { chromium } = createRequire(join(repo, 'apps/web/package.json'))('@playwright/test');
 
 mkdirSync(join(OUT, 'logs'), { recursive: true });
+if (!opt('card')) mkdirSync(CARD);
 const procs = [];
 const stop = () => { for (const p of procs) try { p.kill(); } catch { /* gone */ } };
 process.on('exit', stop);

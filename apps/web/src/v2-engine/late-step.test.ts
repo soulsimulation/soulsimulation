@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { setCarryHeading } from './carry-heading.ts';
 import { CATCH_UP, caughtUp, lateStep } from './late-step.ts';
+import { toItsLanding, toItsSeat } from './seat-ways.ts';
 import { motionAt, positionAt, TICK_US, type Body, type WorldSample } from './takes.ts';
 
 const S = 1_000_000, V = 1400;
@@ -94,4 +95,50 @@ test('#9792 a body that carries a load with others is not late: the load is wher
   setCarryHeading((e) => (e === 'v2_b' ? 0 : null));
   try { assert.equal(lateStep(body(), KNOWN, HEAD), undefined); } finally { setCarryHeading(null); }
   assert.ok(lateStep(body(), KNOWN, HEAD));
+});
+
+test('#11303 who gets up goes on to where the world said they land when the parts that take them there come late', () => {
+  const eased = (u: number) => u * u * (3 - 2 * u), rise = { kind: 'rise' as const, start: 8 * S, contact: 9 * S, end: 9.3 * S, land: 10.4 * S, lands: [1330, 0, -50] as [number, number, number] };
+  // the world's own steps: 1.33 m in 1.4 s, eased
+  const steps = (to: number): WorldSample[] => [{ at: 5 * S, p: [0, 0, 0], seat: { height: 500, lie: true } as never }, ...Array.from({ length: Math.round((to - 9) / .05) }, (_, i): WorldSample => { const k = eased((i + 1) * .05 / 1.4); return { at: Math.round((9 + (i + 1) * .05) * S), p: [1330 * k, 0, -50 * k] }; })];
+  const all = steps(10.4);
+  for (const known of [9.05, 9.2, 9.5, 10, 10.35]) { const had = steps(known), drawn = toItsLanding(had, [rise]);
+    assert.equal(had.length, steps(known).length); // (what the page keeps stays what the world told)
+    for (let t = 9 * S + TICK_US; t < 12 * S; t += 20_000) { const [a, b] = [positionAt(drawn, t)!, positionAt(all, t)!]; assert.ok(Math.hypot(a[0] - b[0], a[2] - b[2]) < 1, `known to ${known} s, at ${t / S}: ${a[0]} mm, the world ${b[0]}`); } }
+  // nothing is made up: no landing said, given up, still in the place, or down already
+  for (const [s, m] of [[steps(9.5), { ...rise, lands: undefined }], [steps(9.5), { ...rise, cut: 9.4 * S }], [steps(9), rise], [all, rise]] as const) assert.equal(toItsLanding(s as WorldSample[], [m]), s);
+});
+
+test('#11713 the way onto a seat is the world\'s own, from its last word of it to the contact; and none is made up', () => {
+  const eased = (u: number) => u * u * (3 - 2 * u), seat = { at: 9.6 * S, p: [0, 0, 0] as [number, number, number], seat: { height: 500 } as never }, sit = { kind: 'sit' as const, start: 9 * S, contact: 9.6 * S, end: 10.2 * S, goes: seat };
+  const way = (t: number): number => 500 * (1 - eased(Math.min(1, Math.max(0, (t / S - 9) / .6)))), told = (...at: number[]): WorldSample[] => at.map((t) => ({ at: t * S, p: [0, 0, way(t * S)] }));
+  for (const had of [told(8, 9.1), told(8, 9.2, 9.4), [...told(8, 9.3), seat]]) for (const thinned of [true, false]) { const drawn = toItsSeat(had, [sit], undefined, thinned);
+    for (let t = had.filter((x) => !x.seat).at(-1)!.at; t < 9.6 * S - TICK_US; t += 10_000) assert.ok(Math.abs(positionAt(drawn, t)![2] - way(t)) < 4, `at ${t / S}: ${positionAt(drawn, t)![2]} mm, the world ${way(t)}`); }
+  // the history left out the end of the walk: on to where so long a glide begins, then onto the seat
+  const far: WorldSample[] = [{ at: 8.5 * S, p: [0, 0, 1260] }, seat]; assert.ok(Math.abs(positionAt(toItsSeat(far, [sit], undefined, true), 9 * S)![2] - 560) < 1);
+  // told nothing since it began, live (the world does not glide it); given up; a seat under way; up a line of holds; long since still
+  const stood = told(8.9), moving = { ...seat, on: () => [0, 0, 0] as [number, number, number] };
+  for (const [s, m, climbs, thinned] of [[stood, sit, undefined, false], [told(9.1), { ...sit, cut: 9.3 * S }, undefined, true], [told(9.1), { ...sit, goes: moving }, undefined, true], [told(9.1), sit, [{ start: 9 * S }], true], [told(5), sit, undefined, true]] as const)
+    assert.equal(toItsSeat(s as WorldSample[], [m], climbs as never, thinned), s);
+});
+
+for (const [what, deck] of [
+  ['a boat, a bus or a wheel under way', (t: number) => [5000 * (t / S - 8), 0, 300 * (t / S - 8)]],
+  ['a litter others hold up, and lift', (t: number) => [900 * (t / S - 8), 400 + 250 * Math.sin(t / S), 0]],
+] as const) test(`#11713 onto a seat on ${what}: the way is the deck's, with no jump, also from the history`, () => {
+  const eased = (u: number) => u * u * (3 - 2 * u), on = (z: number) => (t: number): [number, number, number] => { const d = deck(t); return [d[0], d[1], d[2] + z]; };
+  const seat = { at: 9.6 * S, p: on(0)(9.6 * S), seat: { height: 500 } as never, on: on(0) }, sit = { kind: 'sit' as const, start: 9 * S, contact: 9.6 * S, end: 10.2 * S, goes: seat };
+  const way = (t: number) => 500 * (1 - eased(Math.min(1, Math.max(0, (t / S - 9) / .6)))), told = (...at: number[]): WorldSample[] => at.map((t) => ({ at: t * S, p: on(way(t * S))(t * S), on: on(way(t * S)) }));
+  const jump = (s: WorldSample[], from: number) => { let most = 0; for (let t = from; t < 10 * S; t += 33_333) { const [a, b, d, e] = [positionAt(s, t)!, positionAt(s, t + 33_333)!, deck(t), deck(t + 33_333)]; most = Math.max(most, Math.hypot(...[0, 1, 2].map((i) => b[i]! - a[i]! - (e[i]! - d[i]!)))); } return most; };
+  for (const [had, thinned] of [[told(8, 9.1), false], [told(8.8, 9.1), true], [told(8.9), true]] as const) {
+    const s = [...had, seat], drawn = toItsSeat(s, [sit], undefined, thinned); assert.ok(jump(s, 9 * S) > 300, 'the world\'s words alone do jump');
+    const most = jump(drawn, had.at(-1)!.at); assert.ok(most < 60, `${most} mm in a picture`);
+    for (let t = had.at(-1)!.at + TICK_US; t < 9.6 * S; t += TICK_US) { const p = positionAt(drawn, t)!, q = on(way(t))(t); assert.ok(Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2]) < 4, `at ${t / S}`); }
+  }
+  // a longer way, of which the history left out the walk: no jump on it either
+  const far: WorldSample[] = [{ at: 8.4 * S, p: on(1260)(8.4 * S), on: on(1260) }, seat], walked = toItsSeat(far, [sit], undefined, true); assert.ok(jump(walked, 8.4 * S) < 60, `${jump(walked, 8.4 * S)} mm`);
+  // stepping in from ground that stands: the world has no glide there
+  // (nor from what others hold up onto a seat that stands)
+  const still = { ...seat, p: [0, 0, 0] as [number, number, number], on: () => null }, held: WorldSample[] = [...told(9.1), still]; assert.equal(toItsSeat(held, [{ ...sit, goes: still }], undefined, true), held);
+  const ashore: WorldSample[] = [{ at: 9.1 * S, p: [0, 0, 500] }, seat]; assert.equal(toItsSeat(ashore, [sit], undefined, true), ashore);
 });

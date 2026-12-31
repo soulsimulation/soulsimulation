@@ -29,7 +29,7 @@ test('the site\'s own provider fields, as the pairing card reads them; none unde
   assert.equal(got.status, 200);
   assert.equal(got.cache, 'no-store');
   assert.deepEqual(got.body, { authProvider: 'clerk', clerkPublishableKey: PUBLISHABLE_KEY, clerkIssuer: ISSUER }, 'the public fields only, never another line of the file');
-  // what the card checks before it loads the provider (v2/web/src/source/signin.ts providerScript): clerk, a key whose
+  // what the card checks before it loads the provider (apps/web/src/pairing/signin.ts providerScript): clerk, a key whose
   // encoded host is the provider's Frontend API, and an https issuer
   const api = Buffer.from(got.body.clerkPublishableKey.replace(/^pk_(live|test)_/, ''), 'base64').toString().replace(/\$$/, '');
   assert.equal(`https://${api}`, got.body.clerkIssuer);

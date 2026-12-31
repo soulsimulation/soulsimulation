@@ -60,13 +60,10 @@ test('the keeper serves the launcher of the linked release', async () => {
   const s = status(); assert.equal(s.keeper.pid, keeper.pid); assert.match(s.keeper.sha, /^[0-9a-f]{64}$/); assert.equal(s.active.build, 'we-a');
 });
 test('reload hands over to the new release with no refused connection and no 5xx', async () => {
-  // the 0.130 switch (install.sh unload-still): the new generation reads <data>/launcher-settings.json at its start, so the
-  // reload turns unloading on with no restart; the first launcher, started without the file, said the default. (The file
-  // is removed after: later tests' new generations start from the default again.)
+  // a host may still have the settings file of the old worlds' processes (install.sh unload-still): it stops nothing
   writeFileSync(join(data, 'launcher-settings.json'), '{"unloadStill":1}\n');
   const { out: h, bad, slowest } = await watch(() => handover(B));
   unlinkSync(join(data, 'launcher-settings.json'));
-  assert.match(keeper.logs(), /unload-still 0 \(the default\)[\s\S]*launcher-settings\.json: unloadStill 1[\s\S]*unload-still 1 \(launcher-settings\.json\)/, 'the first launcher had no file; the reload read it and turned unloading on');
   assert.equal(h.state, 'done', JSON.stringify(h)); assert.equal(h.from, 'we-a'); assert.equal(h.to, 'we-b');
   assert.deepEqual(h.worlds, {}, 'no world process to hand over');
   assert.deepEqual(bad, [], 'a visitor saw an error');

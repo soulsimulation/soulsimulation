@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "name": "mars-bombay-beach",
-  "totals": {"things": 2378, "roots": 1888, "seats": 723, "unreachable": 6, "oneWay": 0, "noRoom": 0, "goalless": 4, "float": 50, "unusable": 0},
+  "totals": {"things": 2378, "roots": 1888, "seats": 723, "unreachable": 6, "oneWay": 0, "noRoom": 0, "goalless": 4, "float": 50, "unusable": 0, "farDown": 0},
   "places": {
     "boat-2": {"float": 1},
     "classroom-folding-table": {"float": 1},
@@ -124,5 +124,6 @@
     ["tool-library-low-table e_702a28eb", "2.8", "tool-library-low-table"],
     ["tool-workshop-folding-table e_227ddc89", "0.4", "tool-workshop-folding-table"]
   ],
-  "unusable": []
+  "unusable": [],
+  "farDown": []
 }

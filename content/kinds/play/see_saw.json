@@ -11,7 +11,10 @@
       "audience": { "rule": "everyone" }
     }
   },
-  "links": { "rider": { "n": 1, "from": "body", "most": 2, "audience": { "rule": "everyone" } } },
+  "links": {
+    "rider_1": { "n": 1, "from": "body", "most": 1, "audience": { "rule": "everyone" } },
+    "rider_2": { "n": 2, "from": "body", "most": 1, "audience": { "rule": "everyone" } }
+  },
   "points": {
     "by_end_1": { "role": "stand", "at_mm": [0, 0, -1900] },
     "by_end_2": { "role": "stand", "at_mm": [0, 0, 1900] }
@@ -22,53 +25,90 @@
   },
   "geometry": { "bounds_mm": [500, 895, 3560] },
   "forms": {
-    "ride": {
+    "ride_end_1": {
       "who": "anyone",
       "starts": "act",
-      "takes": {
-        "place": {
-          "type": "slot",
-          "select": { "of": "free_slots", "in": "this", "anchor": "me", "order": "nearest", "rank": 1 }
-        }
-      },
-      "needs": [{ "need": "slot_free", "slot": { "arg": "place" } }],
-      "steps": [{ "step": "walk_to", "point": { "arg": "place" } }, { "step": "sit", "slot": { "arg": "place" } }],
+      "needs": [{ "need": "unlinked", "link": "rider_1", "says": "end_1_taken" }, { "need": "slot_free", "slot": "end_1" }, { "need": "unlinked", "link": "rider_2", "end": "actor", "says": "you_sit_at_end_2" }],
+      "steps": [{ "step": "walk_to", "point": "end_1" }, { "step": "sit", "slot": "end_1" }],
       "effects": [
-        { "change": "link", "link": "rider", "from": "actor", "event": "got_on" },
-        { "change": "reparent", "what": "actor", "into": { "arg": "place" }, "event": "sat_down" }
+        { "change": "link", "link": "rider_1", "from": "actor", "event": "got_on" },
+        { "change": "reparent", "what": "actor", "into": "end_1", "event": "sat_down" },
+        { "change": "set", "field": "low_end", "to": "end_1", "event": "end_1_went_down" }
       ]
     },
-    "get_off": {
-      "who": { "link": "rider" },
+    "get_off_end_1": {
+      "who": { "link": "rider_1" },
       "starts": "act",
       "needs": [],
       "steps": [{ "step": "rise" }],
       "effects": [
-        { "change": "unlink", "link": "rider", "from": "actor", "event": "got_off" },
-        { "change": "reparent", "what": "actor", "into": "here", "event": "stood_up" }
+        { "change": "unlink", "link": "rider_1", "from": "actor", "event": "got_off" },
+        { "change": "reparent", "what": "actor", "into": "here", "event": "stood_up" },
+        { "change": "set", "field": "low_end", "to": "end_2", "event": "end_2_went_down" }
       ]
     },
     "push_off_end_1": {
-      "who": { "link": "rider" },
+      "who": { "link": "rider_1" },
       "starts": "act",
-      "needs": [{ "need": "state", "field": "low_end", "is": "end_1" }],
+      "needs": [
+        { "need": "linked", "link": "rider_2", "says": "nobody_opposite" },
+        { "need": "state", "field": "low_end", "is": "end_1", "says": "you_are_up" }
+      ],
       "steps": [{ "step": "wait", "us": 2000000 }],
       "effects": [{ "change": "set", "field": "low_end", "to": "end_2", "event": "end_2_went_down" }]
     },
-    "push_off_end_2": {
-      "who": { "link": "rider" },
+    "ride_end_2": {
+      "who": "anyone",
       "starts": "act",
-      "needs": [{ "need": "state", "field": "low_end", "is": "end_2" }],
+      "needs": [{ "need": "unlinked", "link": "rider_2", "says": "end_2_taken" }, { "need": "slot_free", "slot": "end_2" }, { "need": "unlinked", "link": "rider_1", "end": "actor", "says": "you_sit_at_end_1" }],
+      "steps": [{ "step": "walk_to", "point": "end_2" }, { "step": "sit", "slot": "end_2" }],
+      "effects": [
+        { "change": "link", "link": "rider_2", "from": "actor", "event": "got_on" },
+        { "change": "reparent", "what": "actor", "into": "end_2", "event": "sat_down" },
+        { "change": "set", "field": "low_end", "to": "end_2", "event": "end_2_went_down" }
+      ]
+    },
+    "get_off_end_2": {
+      "who": { "link": "rider_2" },
+      "starts": "act",
+      "needs": [],
+      "steps": [{ "step": "rise" }],
+      "effects": [
+        { "change": "unlink", "link": "rider_2", "from": "actor", "event": "got_off" },
+        { "change": "reparent", "what": "actor", "into": "here", "event": "stood_up" },
+        { "change": "set", "field": "low_end", "to": "end_1", "event": "end_1_went_down" }
+      ]
+    },
+    "push_off_end_2": {
+      "who": { "link": "rider_2" },
+      "starts": "act",
+      "needs": [
+        { "need": "linked", "link": "rider_1", "says": "nobody_opposite" },
+        { "need": "state", "field": "low_end", "is": "end_2", "says": "you_are_up" }
+      ],
       "steps": [{ "step": "wait", "us": 2000000 }],
       "effects": [{ "change": "set", "field": "low_end", "to": "end_1", "event": "end_1_went_down" }]
     }
   },
-  "roles": { "rider": { "need": "required", "open": true, "places": { "in": "this", "slots": ["end_1", "end_2"] } } },
+  "roles": {
+    "rider_1": {
+      "need": "required",
+      "open": true,
+      "turn": { "field": "low_end", "is": "end_1" },
+      "places": { "in": "this", "slots": ["end_1"] }
+    },
+    "rider_2": {
+      "need": "required",
+      "open": true,
+      "turn": { "field": "low_end", "is": "end_2" },
+      "places": { "in": "this", "slots": ["end_2"] }
+    }
+  },
   "motion": { "how": "fixed" },
   "loose": { "ever": true },
   "looks": {
     "model": "look:see_saw",
-    "shape": {"shapes":[{"kind":"cyl","at":[0,300,0],"r":180,"h":500,"segments":8,"tint":"frame","roll":90000},{"kind":"box","at":[0,150,0],"size":[460,260,360],"round":0,"tint":"frame"},{"kind":"box","at":[0,500,0],"size":[240,20,3560],"round":0,"tint":"plank","role":"boom","pivot":[0,490,0]},{"kind":"torus","at":[0,720,-1400],"r":150,"r2":25,"segments":6,"tint":"handle","yaw":90000,"arc":180000,"role":"boom","pivot":[0,490,0]},{"kind":"torus","at":[0,720,1400],"r":150,"r2":25,"segments":6,"tint":"handle","yaw":90000,"arc":180000,"role":"boom","pivot":[0,490,0]}],"palette":{"frame":"#7d8783","plank":"#d9534f","handle":"#2b2b2b"},"tags":["play","see-saw","playground","seat"],"round":20},
+    "shape": {"shapes":[{"kind":"cyl","at":[0,300,0],"r":180,"h":500,"segments":8,"tint":"frame","roll":90000},{"kind":"box","at":[0,150,0],"size":[460,260,360],"round":0,"tint":"frame"},{"kind":"box","at":[0,500,0],"size":[240,20,3560],"round":0,"tint":"plank","role":"boom","pivot":[0,490,0]},{"kind":"torus","at":[0,720,-970],"r":150,"r2":25,"segments":6,"tint":"handle","yaw":90000,"arc":180000,"role":"boom","pivot":[0,490,0]},{"kind":"torus","at":[0,720,970],"r":150,"r2":25,"segments":6,"tint":"handle","yaw":90000,"arc":180000,"role":"boom","pivot":[0,490,0]},{"kind":"cyl","at":[0,615,-1120],"r":25,"h":220,"segments":8,"tint":"handle","pivot":[0,490,0],"role":"boom"},{"kind":"cyl","at":[0,615,-820],"r":25,"h":220,"segments":8,"tint":"handle","pivot":[0,490,0],"role":"boom"},{"kind":"cyl","at":[0,615,820],"r":25,"h":220,"segments":8,"tint":"handle","pivot":[0,490,0],"role":"boom"},{"kind":"cyl","at":[0,615,1120],"r":25,"h":220,"segments":8,"tint":"handle","pivot":[0,490,0],"role":"boom"}],"palette":{"frame":"#7d8783","plank":"#d9534f","handle":"#2b2b2b"},"tags":["play","see-saw","playground","seat"],"round":20},
     "table": [
       {
         "part": "boom",
@@ -86,13 +126,19 @@
     "seesaw": "seesaw",
     "teeter_totter": "teeter totter",
     "play": "play",
-    "howto_ride": "Two get on, one at each end; whoever is down pushes off."
+    "howto_ride": "Two get on, one at each end, and an end goes down as somebody sits on it. Whoever is down pushes off and goes up, then the other does. Alone you sit there with your end down until somebody sits opposite.",
+    "nobody_opposite": "Nobody sits at the other end yet: it takes two to go up and down.",
+    "you_are_up": "Your end is up: whoever sits at the end that is down pushes off.",
+    "end_1_taken": "Somebody sits at this end already: ask for the other, ride_end_2. If that is you, get_off_end_1 lets you down.",
+    "end_2_taken": "Somebody sits at this end already: ask for the other, ride_end_1. If that is you, get_off_end_2 lets you down.",
+    "you_sit_at_end_1": "You sit at the other end: get_off_end_1 first.",
+    "you_sit_at_end_2": "You sit at the other end: get_off_end_2 first."
   },
   "card": { "text": "card", "category": "playground", "synonyms": ["seesaw", "teeter_totter", "play"] },
   "howtos": {
     "ride": {
       "text": "howto_ride",
-      "steps": [{ "form": "ride" }, { "form": "push_off_end_1" }, { "form": "push_off_end_2" }, { "form": "get_off" }]
+      "steps": [{ "form": "ride_end_1" }, { "form": "push_off_end_1" }, { "form": "get_off_end_1" }]
     }
   }
 }

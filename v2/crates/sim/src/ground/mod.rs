@@ -79,8 +79,10 @@
 //!   doorway or a step meets the open ground's plan from its height above it, and an outline step steps down to it.
 //!   So Eden's 94 floors of buildings on its hills (a cottage 10.3 m up) are joined to the open ground like the
 //!   town's. A box on the open ground is measured from the ground under its middle (#3241), so a fence or a tree on
-//!   a hill blocks at its foot as on flat ground; a doorway's wall and passage are read against the boxes at the
-//!   doorway's height above the ground.
+//!   a hill blocks at its foot as on flat ground. What hangs over a doorway is measured from the ground under that
+//!   doorway, and an upper floor from the ground its building's lowest room stands on (#11408,
+//!   `scene::Terrain::ground_on`): a house in a hollow is entered, and walked under, as on level land, though its
+//!   upper parts lie nearer 0 than its foot.
 //! - **Steep cells.** A 1 m cell whose slope is above [`STEEP`] (a rise over run of 0.5774, today's) is taken from
 //!   the open ground before its cover is added back: no centre stands on it, so the mover slides along its edge and
 //!   a route goes round it. Cells are taken as they are, not grown by the radius: a body's edge may hang over one.
@@ -129,6 +131,7 @@ pub(crate) use headroom::Headroom;
 pub mod open;
 pub mod scene;
 pub mod sizes;
+pub mod stands;
 
 #[cfg(test)]
 mod resting_parts;
@@ -148,7 +151,6 @@ use replica::schedule::calls::{F_CALLS, on_its_way};
 use replica::tree::Tree;
 use replica::world_model::plain;
 pub use scene::{Doorway, Scene, Solid, Surface, Terrain, Water};
-use std::collections::hash_map::Entry;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 /// The clearance kept beyond the body's radius, mm.
@@ -261,9 +263,14 @@ fn quat(mdeg: i64) -> Result<Quat, String> {
 
 /// Moves a node-frame point (µm) by the turn and puts it on the millimetre grid.
 fn on_grid(q: &Quat, t: &Turn, p: [i64; 2]) -> Result<P, String> {
-    let r = q
-        .rotate(Vec3::new(p[0], 0, p[1]))
-        .map_err(|e| format!("{e:?}"))?;
+    // The open ground isn't turned: a turn by nothing gives the same point back (#10130: asked of every corner of every
+    // box, twelve times a box).
+    let r = match *q == Quat::IDENTITY {
+        true => Vec3::new(p[0], 0, p[1]),
+        false => q
+            .rotate(Vec3::new(p[0], 0, p[1]))
+            .map_err(|e| format!("{e:?}"))?,
+    };
     let (x, z) = (mm(r.x + t.dx_um), mm(r.z + t.dz_um));
     let ok = |v: i64| i32::try_from(v).ok().filter(|v| v.abs() < 1 << 29);
     Ok(P::new(
@@ -535,6 +542,11 @@ impl Door {
             self.point(a0, n1),
         ]
     }
+    /// The passage through it, [`PASSAGE_REACH`] past a wall grown by `d` on each side.
+    fn passage(&self, d: i64) -> [P; 4] {
+        let reach = d + PASSAGE_REACH;
+        self.rect(-self.half, self.half, self.n0 - reach, self.n1 + reach)
+    }
 }
 
 fn inside_convex(r: &[P], p: P) -> bool {
@@ -549,8 +561,9 @@ fn inside_convex(r: &[P], p: P) -> bool {
 
 /// A scene on the grid, grown for one radius: what every cut of it (a floor's, or each square's) takes away.
 /// A grown box: its outline, its height span, its bounds, whether it is walked round when low (#5916),
-/// and whether its underside is cut against the terrain instead of a single height.
-type GrownBox = (Vec<P>, i64, i64, [i32; 4], bool, bool);
+/// whether its underside is cut against the terrain instead of a single height, and that underside's own height, which
+/// a doorway measures from the ground under itself ([`door_on`]).
+type GrownBox = (Vec<P>, i64, i64, [i32; 4], bool, bool, i64);
 
 struct Grown {
     headroom: Headroom,
@@ -611,6 +624,201 @@ fn prepare(s: &Scene, radius: i64, t: Turn) -> Result<Grown, String> {
     prepare_on(s, radius, t, None)
 }
 
+/// A box's outline on the grid, and the same grown by `d` mm: what is cut round it.
+fn box_on(
+    b: &Solid,
+    d: i64,
+    g: &dyn Fn([i64; 2]) -> Result<P, String>,
+) -> Result<(Vec<P>, Vec<P>), String> {
+    let r: Vec<P> = b.ring.iter().map(|p| g(*p)).collect::<Result<_, _>>()?;
+    let gr = match grow_box(&b.ring, d) {
+        Some(oct) => hull(oct.iter().map(|p| g(*p)).collect::<Result<_, _>>()?),
+        None => grow(&r, d),
+    };
+    Ok((r, gr))
+}
+
+/// The open ground's height under the middle of box `b`, µm.
+pub(crate) fn under(b: &Solid, terrain: Option<&Terrain>) -> i64 {
+    let (x, z) = b
+        .ring
+        .iter()
+        .fold((0, 0), |(x, z), p| (x + p[0] / 4, z + p[1] / 4));
+    Terrain::ground(terrain, x, z, b.y0)
+}
+
+/// The open ground's height under the doorway `dw`, µm, where its building stands ([`Terrain::ground_on`]).
+fn under_door(dw: &Doorway, terrain: Option<&Terrain>) -> i64 {
+    Terrain::ground_on(terrain, dw.at[0], dw.at[1], dw.y, dw.foot)
+}
+
+/// The doorway `dw` on the grid, the open ground under it at `ground` (µm), as deep as the boxes `flat` beside it make
+/// it: each its outline, its underside's height and how far its top stands over the ground under it. What hangs over
+/// the doorway is measured from the doorway's own ground (#11408), never from the ground under the box's middle or from
+/// 0: that is the room a body going through it has, in a hollow, on a slope and on a terrace alike.
+fn door_on<'a>(
+    dw: &Doorway,
+    ground: i64,
+    flat: impl IntoIterator<Item = &'a (Vec<P>, i64, i64)>,
+    g: &dyn Fn([i64; 2]) -> Result<P, String>,
+) -> Result<Door, String> {
+    let (at, o) = (g(dw.at)?, g([0, 0])?);
+    let unit = |v: [i64; 2]| -> Result<[i64; 2], String> {
+        let e = g(v)?;
+        Ok([i64::from(e.x - o.x), i64::from(e.y - o.y)])
+    };
+    // The axes are a metre long in µm, so on the grid they are millimetres per metre.
+    let (along, across) = (unit(dw.along)?, unit(dw.across)?);
+    let mut door = Door {
+        link: dw.link,
+        at,
+        along,
+        across,
+        half: dw.width / 2000,
+        y: dw.y,
+        ground,
+        n0: -DOOR_HALF_DEPTH,
+        n1: DOOR_HALF_DEPTH,
+        step: dw.step,
+    };
+    if dw.step {
+        // A step has no depth and is floor on one side and ground on the other: nothing is taken from either.
+        (door.n0, door.n1) = (0, 0);
+        return Ok(door);
+    }
+    // Its depth is the wall's: the boxes either side of the opening, just past its edges.
+    let flank = sides(&door);
+    for (r, y0, y1) in flat {
+        if spans(*y0 - ground, *y1, dw.y - ground) && flank.iter().any(|f| inside_convex(r, *f)) {
+            // A box of the door's own wall runs along it. One that meets the opening end-on (a corridor's side
+            // wall starting at the jamb) runs through it, and would make the whole corridor doorway.
+            let cs: Vec<(i64, i64)> = r.iter().map(|p| door.coords(*p)).collect();
+            let span = |f: fn(&(i64, i64)) -> i64| {
+                cs.iter().map(f).max().unwrap_or(0) - cs.iter().map(f).min().unwrap_or(0)
+            };
+            if span(|c| c.1) > span(|c| c.0) {
+                continue;
+            }
+            for (_, n) in cs {
+                door.n0 = door.n0.min(n);
+                door.n1 = door.n1.max(n);
+            }
+        }
+    }
+    Ok(door)
+}
+
+/// Leaves the open ground's scene `s` the boxes alone that its cut on the squares `near` takes reads (#10130), in their
+/// order: those that come into one as grown for a body of `radius` mm, those beside a doorway, which set its depth, and
+/// those that stand in the passage of a doorway that comes into one. A scene of a few squares reaches metres past
+/// them all round, for the doorways' sake: most of its boxes are none of these.
+fn read_by(s: &mut Scene, near: &dyn Fn(&[i64; 4]) -> bool, radius: i64) -> Result<(), String> {
+    let g = |p: [i64; 2]| on_grid(&Quat::IDENTITY, &Turn::NONE, p);
+    let (d, terrain) = (radius + CUT_ROOM, s.terrain.as_ref());
+    let past = past(d);
+    let mut on = Vec::with_capacity(s.solids.len());
+    for b in &s.solids {
+        let r = b.ring.iter().map(|p| g(*p));
+        on.push(bounds(&r.collect::<Result<Vec<P>, _>>()?));
+    }
+    let wide = |b: &[i32; 4], by: i32| [b[0] - by, b[1] - by, b[2] + by, b[3] + by];
+    let um = |b: [i32; 4]| b.map(|v| i64::from(v) * 1000);
+    let mut read: Vec<bool> = on.iter().map(|b| near(&um(wide(b, past)))).collect();
+    let mut flat = Vec::new();
+    for dw in &s.doorways {
+        let ground = under_door(dw, terrain);
+        let sides = sides(&door_on(dw, ground, &[], &g)?);
+        flat.clear();
+        for ((b, bb), read) in s.solids.iter().zip(&on).zip(&mut read) {
+            if sides.iter().any(|p| meets_box(bb, &[p.x, p.y, p.x, p.y])) {
+                *read = true;
+                let r = b.ring.iter().map(|p| g(*p)).collect::<Result<_, _>>()?;
+                flat.push((r, b.y0, b.y1 - under(b, terrain)));
+            }
+        }
+        let window = bounds(&door_on(dw, ground, &flat, &g)?.passage(d));
+        if near(&um(window)) {
+            for (bb, read) in on.iter().zip(&mut read) {
+                *read |= meets_box(&wide(bb, past), &window);
+            }
+        }
+    }
+    let mut read = read.into_iter();
+    s.solids.retain(|_| read.next().unwrap_or(true));
+    Ok(())
+}
+
+/// How far past a box's outline it may reach once grown by `d`, mm: an octagon's corners lie less than a tenth of that
+/// past its faces ([`grow_box`]).
+fn past(d: i64) -> i32 {
+    (d + d / 10 + 4) as i32
+}
+
+/// The two points beside a doorway's opening where a box of its wall lies ([`door_on`]).
+fn sides(door: &Door) -> [P; 2] {
+    [-door.half - 50, door.half + 50].map(|a| door.point(a, 0))
+}
+
+/// What the open ground's cut reads of the boxes about a doorway of it: the ground under it, how deep it is
+/// ([`door_on`]) and what stands in its passage ([`meets`]). A doorway that reads the same before and after a change
+/// changes no square (#10130).
+#[derive(PartialEq, Eq)]
+struct Jambs {
+    ground: i64,
+    depth: [i64; 2],
+    posts: Vec<Vec<P>>,
+}
+
+/// [`Jambs`] of the open ground's doorway `dw`, of the boxes `solids` about it on `terrain`, for a body of `radius` mm.
+fn jambs<'a>(
+    dw: &Doorway,
+    terrain: Option<&Terrain>,
+    solids: impl Iterator<Item = &'a Solid>,
+    radius: i64,
+) -> Result<Jambs, String> {
+    let g = |p: [i64; 2]| on_grid(&Quat::IDENTITY, &Turn::NONE, p);
+    let d = radius + CUT_ROOM;
+    let ground = under_door(dw, terrain);
+    // Only a box about the opening's two sides can set its depth, and only one whose bounds, grown, meet the passage
+    // can stand in it: no more of the others is read than their corners.
+    let mut near = Vec::new();
+    for b in solids {
+        let r = b
+            .ring
+            .iter()
+            .map(|p| g(*p))
+            .collect::<Result<Vec<P>, _>>()?;
+        near.push((b, bounds(&r), r));
+    }
+    let sides = sides(&door_on(dw, ground, &[], &g)?);
+    let mut flat = Vec::new();
+    for (b, bb, r) in &near {
+        if sides.iter().any(|p| meets_box(bb, &[p.x, p.y, p.x, p.y])) {
+            flat.push((r.clone(), b.y0, b.y1 - under(b, terrain)));
+        }
+    }
+    let door = door_on(dw, ground, &flat, &g)?;
+    let window = bounds(&door.passage(d));
+    let past = past(d);
+    let mut posts = Vec::new();
+    for (b, [x, z, u, v], _) in &near {
+        if !meets_box(&[x - past, z - past, u + past, v + past], &window) {
+            continue;
+        }
+        let lift = under(b, terrain);
+        let top = (b.y1 - lift).max(scene::box_over_lowest(terrain, b));
+        let (_, grown) = box_on(b, d, &g)?;
+        if spans(b.y0 - ground, top, door.y - ground) && meets_box(&bounds(&grown), &window) {
+            posts.push(grown);
+        }
+    }
+    Ok(Jambs {
+        ground,
+        depth: [door.n0, door.n1],
+        posts,
+    })
+}
+
 /// The high edges of one ground cover ([`scene::high_edges`]).
 type HighEdges<'a> = &'a dyn Fn(&scene::Surface) -> Vec<(scene::Xz, scene::Xz)>;
 
@@ -639,24 +847,16 @@ fn prepare_on(
     let mut flat = Vec::with_capacity(s.solids.len());
     let tops: BTreeSet<(i64, &[[i64; 2]])> = s.tops.iter().map(|t| (t.y, &t.ring[..])).collect();
     for b in &s.solids {
-        let r: Vec<P> = b.ring.iter().map(|p| g(*p)).collect::<Result<_, _>>()?;
-        let gr = match grow_box(&b.ring, d) {
-            Some(oct) => hull(oct.iter().map(|p| g(*p)).collect::<Result<_, _>>()?),
-            None => grow(&r, d),
-        };
+        let (r, gr) = box_on(b, d, &g)?;
         let bb = bounds(&gr);
         // On the open ground a box is measured from the ground under its middle, as a footprint is (#3241): a fence
         // on a hill spans the body at its foot as on flat ground. The open ground's plan, cut at 0, meets it there.
         let lift = if s.open {
-            let (x, z) = b
-                .ring
-                .iter()
-                .fold((0, 0), |(x, z), p| (x + p[0] / 4, z + p[1] / 4));
-            Terrain::ground(s.terrain.as_ref(), x, z, b.y0)
+            under(b, s.terrain.as_ref())
         } else {
             0
         };
-        flat.push((r, b.y0 - lift, b.y1 - lift));
+        flat.push((r, b.y0, b.y1 - lift));
         // On the open ground a box's top is how far it stands over the ground where that lies lowest under it (#5916):
         // on a slope its downhill side is higher than its middle, and a body there would stand inside it. A low box is
         // stood on only where its top can carry a body: low all over, wide enough, of a thing that can't be carried, on
@@ -680,62 +880,20 @@ fn prepare_on(
         let contour = s.open
             && top > BODY_LOW * 1000
             && (s.terrain.is_some() || b.y0 - lift >= BODY_HIGH * 1000);
-        boxes.push((gr, b.y0 - lift, top, bb, !stood, contour));
+        boxes.push((gr, b.y0 - lift, top, bb, !stood, contour, b.y0));
     }
     let mut never = Vec::new();
     let mut doors = Vec::new();
-    let o = g([0, 0])?;
     for dw in &s.doorways {
-        let at = g(dw.at)?;
-        let unit = |v: [i64; 2]| -> Result<[i64; 2], String> {
-            let e = g(v)?;
-            Ok([i64::from(e.x - o.x), i64::from(e.y - o.y)])
+        let ground = if s.open {
+            under_door(dw, s.terrain.as_ref())
+        } else {
+            0
         };
-        // The axes are a metre long in µm, so on the grid they are millimetres per metre.
-        let (along, across) = (unit(dw.along)?, unit(dw.across)?);
-        let mut door = Door {
-            link: dw.link,
-            at,
-            along,
-            across,
-            half: dw.width / 2000,
-            y: dw.y,
-            ground: if s.open {
-                Terrain::ground(s.terrain.as_ref(), dw.at[0], dw.at[1], dw.y)
-            } else {
-                0
-            },
-            n0: -DOOR_HALF_DEPTH,
-            n1: DOOR_HALF_DEPTH,
-            step: dw.step,
-        };
+        let door = door_on(dw, ground, &flat, &g)?;
         if dw.step {
-            // A step has no depth and is floor on one side and ground on the other: nothing is taken from either.
-            (door.n0, door.n1) = (0, 0);
             doors.push(door);
             continue;
-        }
-        // Its depth is the wall's: the boxes either side of the opening, just past its edges.
-        let flank = [
-            door.point(-door.half - 50, 0),
-            door.point(door.half + 50, 0),
-        ];
-        for (r, y0, y1) in &flat {
-            if spans(*y0, *y1, dw.y - door.ground) && flank.iter().any(|f| inside_convex(r, *f)) {
-                // A box of the door's own wall runs along it. One that meets the opening end-on (a corridor's side
-                // wall starting at the jamb) runs through it, and would make the whole corridor doorway.
-                let cs: Vec<(i64, i64)> = r.iter().map(|p| door.coords(*p)).collect();
-                let span = |f: fn(&(i64, i64)) -> i64| {
-                    cs.iter().map(f).max().unwrap_or(0) - cs.iter().map(f).min().unwrap_or(0)
-                };
-                if span(|c| c.1) > span(|c| c.0) {
-                    continue;
-                }
-                for (_, n) in cs {
-                    door.n0 = door.n0.min(n);
-                    door.n1 = door.n1.max(n);
-                }
-            }
         }
         let rect = door.rect(-door.half, door.half, door.n0, door.n1);
         let gr = grow(&rect, d);
@@ -809,7 +967,9 @@ fn prepare_on(
         }
     }
     let mut areas = Vec::new();
-    for a in s.areas.iter().filter(|a| !a.is_empty()) {
+    // What lies on the land is no top, and the ground reaches as far as it does all the same (#11470).
+    let laid = s.laid.iter().map(|l| &l.ring);
+    for a in s.areas.iter().chain(laid).filter(|a| !a.is_empty()) {
         areas.push(bounds(
             &a.iter().map(|p| g(*p)).collect::<Result<Vec<_>, _>>()?,
         ));
@@ -842,7 +1002,7 @@ fn cut_level(
     let hit = |b: &[i32; 4]| window.is_none_or(|w| meets_box(b, &w));
     let terrain = whole.is_some();
     let mut clip: Vec<Vec<P>> = whole.unwrap_or_default();
-    for (r, y0, y1, bb, round, contour) in &g.boxes {
+    for (r, y0, y1, bb, round, contour, _) in &g.boxes {
         if !(terrain && *contour) && blocks(*y0, *y1, *round, y) && hit(bb) {
             clip.push(r.clone());
         }
@@ -899,19 +1059,20 @@ fn meets(
     within: Option<[i32; 4]>,
     out: &mut Vec<Meet>,
 ) {
-    let reach = g.d + PASSAGE_REACH;
+    let around: Vec<[i32; 4]> = shapes.iter().map(|sh| bounds(&sh[0])).collect();
     for door in &g.doors {
-        if (door.y - door.ground - y).abs() >= BODY_LOW * 1000 {
+        // A step of exactly [`STEP`] is one ([`scene`] makes it): the ground joins it too.
+        if (door.y - door.ground - y).abs() > STEP * 1000 {
             continue;
         }
-        let q0 = door.rect(-door.half, door.half, door.n0 - reach, door.n1 + reach);
+        let q0 = door.passage(g.d);
         let window = bounds(&q0);
         if within.is_some_and(|w| !meets_box(&w, &window)) {
             continue;
         }
         let mut clip = Vec::new();
-        for (r, y0, y1, bb, _, _) in &g.boxes {
-            if spans(*y0, *y1, door.y - door.ground) && meets_box(bb, &window) {
+        for (r, _, y1, bb, .., y0) in &g.boxes {
+            if spans(*y0 - door.ground, *y1, door.y - door.ground) && meets_box(bb, &window) {
                 clip.push(r.clone());
             }
         }
@@ -939,6 +1100,10 @@ fn meets(
         // side of the wall and the part of the narrowest width that reaches it.
         let mut parts = Vec::new();
         for (k, sh) in shapes.iter().enumerate() {
+            // One that lies past the passage holds no part of it (#10130).
+            if !meets_box(&around[k], &window) {
+                continue;
+            }
             let both = shapes_op(&passage, sh, OverlayRule::Intersect);
             for part in &both {
                 let cs: Vec<(i64, i64)> = part[0].iter().map(|p| door.coords(*p)).collect();
@@ -1209,20 +1374,25 @@ impl OpenGround {
         let threads = fan_out(threads, squares.len());
         let chunk = squares.len().div_ceil(threads).max(1);
         let f = &f;
+        let rest = crate::pieces::rest();
         std::thread::scope(|s| {
             let parts: Vec<_> = squares
                 .chunks(chunk)
                 .map(|c| {
-                    s.spawn(move || {
+                    crate::threads::part(s, move || {
+                        crate::pieces::take(rest);
                         c.iter()
-                            .map(|&(i, j)| ((i, j), f(i, j)))
+                            .map(|&(i, j)| {
+                                crate::pieces::next();
+                                ((i, j), f(i, j))
+                            })
                             .collect::<Vec<_>>()
                     })
                 })
                 .collect();
             parts
                 .into_iter()
-                .flat_map(|h| h.join().unwrap_or_else(|e| std::panic::resume_unwind(e)))
+                .flat_map(crate::threads::Part::join)
                 .collect()
         })
     }
@@ -1534,6 +1704,13 @@ fn standing_in(tree: &Tree, parent: Id) -> Vec<Id> {
 
 fn changed_with(before: &Tree, part: &Part, ends: bool) -> Vec<Id> {
     let mut ids = Vec::new();
+    // Each parent's standing places are looked for once, however many of its things the part names, and each node is
+    // named once (#10130).
+    let mut asked = BTreeSet::new();
+    let mut standing_in = |parent: Id| match asked.insert(parent) {
+        true => standing_in(before, parent),
+        false => Vec::new(),
+    };
     for e in &part.effects {
         let changes = match &e.body {
             Body::Changes(changes) => changes,
@@ -1562,7 +1739,7 @@ fn changed_with(before: &Tree, part: &Part, ends: bool) -> Vec<Id> {
                     .and_then(|h| before.node(h))
                     .and_then(|n| n.parent());
                 for p in [from, Some(pose.frame.node)].into_iter().flatten() {
-                    ids.extend(standing_in(before, p));
+                    ids.extend(standing_in(p));
                 }
                 continue;
             }
@@ -1575,13 +1752,13 @@ fn changed_with(before: &Tree, part: &Part, ends: bool) -> Vec<Id> {
                 // As a transfer's, a standing place beside a part a creator places, removes or moves is read again.
                 Change::Create { node, pose, .. } | Change::Reparent { node, pose, .. } => {
                     ids.push(*node);
-                    ids.extend(standing_in(before, pose.frame.node));
+                    ids.extend(standing_in(pose.frame.node));
                 }
                 Change::Remove { node } => {
                     ids.push(*node);
                     let parent = before.handle(*node).and_then(|h| before.node(h));
                     if let Some(p) = parent.and_then(|n| n.parent()) {
-                        ids.extend(standing_in(before, p));
+                        ids.extend(standing_in(p));
                     }
                 }
                 Change::Set { node, field, .. } | Change::Rows { node, field, .. }
@@ -1619,6 +1796,8 @@ fn changed_with(before: &Tree, part: &Part, ends: bool) -> Vec<Id> {
             }
         }
     }
+    let mut seen = BTreeSet::new();
+    ids.retain(|id| seen.insert(*id));
     ids
 }
 
@@ -1644,34 +1823,14 @@ pub fn moves_solid(before: &Tree, effects: &[replica::effects::Effect]) -> bool 
     effects.iter().any(|e| match &e.body {
         Body::Changes(changes) => changes.iter().any(|c| match &c.change {
             Change::Remove { node } | Change::Reparent { node, .. } => solid(*node),
+            // What stands of a thing follows its state (#11564).
+            Change::Set { field, .. } => matches!(*field, scene::F_SOLIDS | scene::F_SURFACES),
             _ => false,
         }),
         // A take into a hand or a put out of one is written as a transfer (its leave names the thing).
         Body::Transfer(TransferRec::Leave { node, .. }) => solid(*node),
         _ => false,
     })
-}
-
-/// Patches kept per node, node version and radius (G3, #2760, rebuilds one on an edit by asking with the new version).
-#[derive(Default)]
-pub struct Cache {
-    map: HashMap<(Id, u64, i64), Patch>,
-}
-
-impl Cache {
-    /// A floor node's patch at `version` for `radius`, cut from the tree only when it is not already kept.
-    pub fn floor(
-        &mut self,
-        tree: &Tree,
-        node: Id,
-        version: u64,
-        radius: i64,
-    ) -> Result<&Patch, String> {
-        Ok(match self.map.entry((node, version, radius)) {
-            Entry::Occupied(e) => e.into_mut(),
-            Entry::Vacant(e) => e.insert(cut_floor(&Scene::of(tree, node)?, radius, Turn::NONE)?),
-        })
-    }
 }
 
 #[cfg(test)]

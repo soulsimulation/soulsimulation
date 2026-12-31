@@ -37,7 +37,7 @@ export const SHARE = [
   'content/kinds/**',
   'packages/ground/src',
   'content/ground/palettes.json',          // packages/ground/src/palettes.ts reads it: the ground's palettes (#8148)
-  'tools/god-skill/recipes/furnish',
+  'packages/world-compiler/recipes/furnish',   // under its old name in the kit (KIT_NAMES)
   'tools/world-launcher/owner-overview-data.mjs',   // v2/tools/origin/ops.mjs imports it
   'tools/world-launcher/world-machines.mjs',        // v2/tools/origin/world-routes.mjs imports it (#6537)
   'v2/tools/origin',
@@ -45,7 +45,12 @@ export const SHARE = [
   'v2/client/served/serve.mjs',
   'tools/entry/format.mjs',     // the client's define-activity carries these three and checks its copies (#7307)
   'tools/entry/activity.mjs',
+  'tools/entry/own-moves.mjs',             // format.mjs imports it: a kind's own movements (#10933)
+  'content/own-moves.json',                // own-moves.mjs reads its limits from it
+  'content/reactions.json',                // and what a thing may begin by itself (#11548)
   'packages/form-rules/placements.json',   // format.mjs reads it
+  'packages/form-rules/shapes.json',       // what a page draws of a shape: the client's check of a creator's kind (#11032)
+  'packages/form-rules/look-seeded.mjs',   // the varied look a Soul has by itself: the client fills in with it what an owner did not say (#11487)
   'packages/form-rules/cases/changes_over_time.json',   // the client's local check is held to the same answers (#8184)
   'tools/lib/is-main.mjs',                 // format.mjs and activity.mjs import it
   // The machine's host agent (#6591): the directory writes a world's files and asks for its archive only through it,
@@ -57,6 +62,14 @@ export const SHARE = [
   'v2/tools/ops/archive-data.mjs',
   'v2/tools/ops/proxy/route-config.mjs',
 ];
+
+/** Folders that moved here and keep their old name in the kit: the client's code names them by it. */
+export const KIT_NAMES = { 'packages/world-compiler/recipes/furnish/': 'tools/god-skill/recipes/furnish/' };
+/** A shared file's path under the kit's share/. */
+export function kitName(file) {
+  const moved = Object.keys(KIT_NAMES).find(folder => file.startsWith(folder));
+  return moved ? KIT_NAMES[moved] + file.slice(moved.length) : file;
+}
 
 const sha256 = bytes => createHash('sha256').update(bytes).digest('hex');
 
@@ -144,7 +157,7 @@ export async function pack({ version, commit, bin, pkg, out, platform = hostPlat
     const names = [
       ...LIBRARY.map(f => put(join(pkg, f), `lib/${f}`)),
       ...PROGRAMS.map(putProgram(stage, put, bin, platform)),
-      ...shareFiles().map(f => put(join(ROOT, f), `share/${f}`)),
+      ...shareFiles().map(f => put(join(ROOT, f), `share/${kitName(f)}`)),
     ];
     const files = names.map(name => {
       const bytes = readFileSync(join(stage, name));

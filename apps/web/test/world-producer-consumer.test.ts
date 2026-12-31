@@ -5,8 +5,7 @@ import { readFileSync } from 'node:fs';
 import { recordedTakeStreamSchema, scenePublicationSchema } from '@souls/protocol';
 import { hashOf } from '@souls/engine-contract';
 import { sampleTake } from '../../../mars/viewer/engine/take/replay.ts';
-import { floaterBodiesOfTake } from '../../../mars/viewer/engine/bodies/index.ts';
-import { validChunks, chunkAt, parseSceneInfo, WorldGeometry, mergeWindow, MAX_PAST_CHUNKS, recordingTick } from '../src/WorldGeometry.ts';
+import { validChunks, chunkAt, parseSceneInfo, WorldGeometry, mergeWindow, MAX_PAST_CHUNKS, recordingTick, oldLandFor } from '../src/WorldGeometry.ts';
 
 // The old server's four-world Core fixtures (apps/server/test/fixtures/w.ts), recorded once as JSON and trimmed (#6404; the
 // fixture's `source` says how).
@@ -16,6 +15,7 @@ test('real four-world Core JSON fixtures feed the actual World decoder, geometry
   for (const f of await fixtures) {
     const before = hashOf(f), stream = recordedTakeStreamSchema.parse(f.stream);
     scenePublicationSchema.parse(f.scene);
+    await oldLandFor(f.scene);
     const chunks = validChunks(stream.chunks), info = parseSceneInfo(f.scene);
     assert.equal(chunks.length, stream.chunks.length, f.key);
     const lifecycle = chunks.find(c => c.take.removed?.some(r => r.id === f.entityId))!;
@@ -28,7 +28,7 @@ test('real four-world Core JSON fixtures feed the actual World decoder, geometry
     const frame = sampleTake(picked.chunk.take, localSeconds);
     assert.ok(frame.entities[f.entityId], f.key + ' historical actor exists');
     assert.equal(sampleTake(lifecycle.take, remove.t * lifecycle.take.dt).entities[f.entityId], undefined);
-    assert.equal(floaterBodiesOfTake(lifecycle.take).size > 0, f.key === 'littlemartians');
+    assert.equal(Object.values({ ...lifecycle.take.finalState.entities, ...lifecycle.take.entities0 }).some(e => e.body?.family === 'floater'), f.key === 'littlemartians');
     const geometry = new WorldGeometry(info.scene, info.ground);
     try {
       const publicViewerInput = JSON.stringify({ scene: info, chunks, frame, geometry: geometry.group.toJSON() });

@@ -16,6 +16,7 @@
 //   facts.roomAt(floor, x, z)       // the room of `floor` that holds the point (mm, the floor's frame), or null
 //   facts.version                   // goes up whenever anything changed: a planner can skip work while it stands
 //   facts.changesSince(version)     // #6510: things added, removed or with a published state field changed since then
+//   facts.happenings                // #10941: what goes on, when it started and ends, what is announced (happenings.ts)
 //
 // What each answer is read from (all of it public, at the page's audience):
 //
@@ -24,12 +25,12 @@
 //   An activity's members are the union of both. Its node may be private while the links are not: then `kind` is
 //   null and the roles unknown. `started` is its field 2 (1 proposed, 2 started), null when the node is not public.
 // - **reserved**: the thing a body is walking to use or using (a bench, a load, a ride), from its `souls:reserves`
-//   link (`sim::forms`), written when the form is accepted, so it is known before the body arrives. A form that only
-//   takes a seat still links the whole thing.
+//   or `souls:moves-at` link (`sim::forms`), written when the form is accepted, so it is known before the body
+//   arrives. A form that only takes a seat still links the whole thing.
 // - **ride**: the thing whose frame holds the body (a balloon's or a wheel's seat, a bench's, a group's carried
 //   rider), from the tree, never from a footprint. `moving` is true for a thing on a course or with moving seats
 //   (fields 80 and 88): `course` says the thing itself travels, `seat` that the body's own seat moves with its cabin.
-//   `box` is the thing's size from its solids (field 12), scaled (field 23). `pose` is where the thing was placed in
+//   `box` is the thing's size from its solids (field 12). `pose` is where the thing was placed in
 //   the world (metres, unit quaternion) and `frame` its parent's pose: a course's places are in that frame (C10).
 // - **place**: the floor the body stands on (an `eden:floor`, its level from field 5), the room that holds it (an
 //   `eden:room` ancestor, else the room of that floor whose outline, field 11, holds the body's point) and the
@@ -40,7 +41,7 @@
 // Positions are kept from node records and motion samples, so `place` follows a walk between parts; `roomAt` answers
 // for any point the camera has interpolated itself. Units: positions µm in node records and samples, mm in outlines,
 // solids and every answer here.
-import type { NodeRec, PartRec, SampleRec, SaidRec, SnapshotRec } from '../v2-engine/source/source.ts';
+import { USES, type NodeRec, type PartRec, type SampleRec, type SaidRec, type SnapshotRec } from '../v2-engine/source/source.ts';
 import type { Happened } from '../v2-engine/source/sound-record.ts';
 import { mul, rotate } from './space-map/inputs.ts';
 import { entityId } from '../v2-engine/entity-id.ts';
@@ -49,6 +50,11 @@ import { kindState, type Fields, type StateDef } from '../v2-engine/source/kinds
 import { kindEntriesGeneration, kindEntry } from '../v2-engine/kind-entries.ts';
 import type { LookRow } from '../../../../packages/form-rules/src/looks.ts';
 import { strikesOf, type Strike, type Struck } from '../gen-mesh/struck.ts';
+import { Happenings } from './happenings.ts';
+
+/** Whom a line said aloud reaches (v2/crates/worldd/src/words.rs): a `say`, mm, by one in an activity with others reaches its members
+ *  so far, mm, and nobody else. */
+const SAY_REACH_MM = 5_000, CIRCLE_REACH_MM = 30_000;
 
 export type Member = { body: string; role: string | null; soul: string | null };
 export type Activity = {
@@ -96,14 +102,14 @@ type Node = {
   id: string; kind: string; plain: string; parent: string | null; slot: number | null;
   pos: [number, number, number]; rot: [number, number, number, number]; at: number;
   soul: string | null; links?: [string, string][]; crew?: Member[]; state?: number; origin?: string;
-  solids?: number[][]; scale?: number; moving: boolean; course: boolean; seats?: number[]; outline?: number[][]; level?: number; name?: string | null;
+  solids?: number[][]; slots?: number[][]; moving: boolean; course: boolean; seats?: number[]; outline?: number[][]; level?: number; name?: string | null;
   /** #6510: its published state, as text: its plain fields, and its texts whose words are known. */
   sig?: string; texts?: Record<number, string>;
   /** #6832: its plain fields (the same record the stream gave), from which a thing's state is read (`looks`). */
   fields?: Fields;
 };
 
-const MEMBER = 'souls:member', RESERVES = 'souls:reserves';
+const MEMBER = 'souls:member';
 /** `eden:floor@…` → `floor`. */
 const plainOf = (kind: string) => kind.split('@')[0].split(':').pop() ?? '';
 const nameOf = (kind: string) => plainOf(kind) || null;
@@ -131,7 +137,7 @@ function slim(n: NodeRec): Node {
     ...(n.crewMembers ? { crew: n.crewMembers.map((m) => ({ body: m.body, role: m.role, soul: m.soul })) } : {}),
     ...(typeof state === 'number' ? { state } : {}),
     ...(n.solids ? { solids: n.solids } : {}),
-    ...(n.scale ? { scale: n.scale } : {}),
+    ...(n.slots ? { slots: n.slots } : {}),
     moving: !!(n.course || n.seats), course: !!n.course,
     ...(n.seats ? { seats: Object.keys(n.seats).map(Number) } : {}),
     ...(plain === 'room' && n.outline ? { outline: n.outline } : {}),
@@ -168,8 +174,9 @@ function restated(a: Node, b: Node): boolean {
   return false;
 }
 
-/** The box around a thing's solids `[cx, cz, hx, hz, yaw mdeg, y0, y1, …]`, mm in its frame, scaled; null with none. */
-export function boxOf(solids: number[][] | undefined, scalePpm?: number): Box | null {
+/** The box around a thing's solids `[cx, cz, hx, hz, yaw mdeg, y0, y1, …]`, mm in its frame, as large as it is (the world
+ *  writes them so, whatever its size); null with none. */
+export function boxOf(solids: number[][] | undefined): Box | null {
   if (!solids?.length) return null;
   let x0 = Infinity, x1 = -Infinity, z0 = Infinity, z1 = -Infinity, y0 = Infinity, y1 = -Infinity;
   for (const [cx, cz, hx, hz, yaw = 0, b = 0, t = 0] of solids) {
@@ -178,8 +185,7 @@ export function boxOf(solids: number[][] | undefined, scalePpm?: number): Box | 
     x0 = Math.min(x0, cx - ex); x1 = Math.max(x1, cx + ex); z0 = Math.min(z0, cz - ez); z1 = Math.max(z1, cz + ez);
     y0 = Math.min(y0, b); y1 = Math.max(y1, t);
   }
-  const k = scalePpm ? scalePpm / 1e6 : 1;
-  return { cx: ((x0 + x1) / 2) * k, cz: ((z0 + z1) / 2) * k, hx: ((x1 - x0) / 2) * k, hz: ((z1 - z0) / 2) * k, y0: y0 * k, y1: y1 * k };
+  return { cx: (x0 + x1) / 2, cz: (z0 + z1) / 2, hx: (x1 - x0) / 2, hz: (z1 - z0) / 2, y0, y1 };
 }
 
 /** Whether point (x, z) lies inside polygon `ring` (`[x, z]` rows). */
@@ -204,6 +210,8 @@ function intoFrame(pos: [number, number, number], rot: [number, number, number, 
 export class WorldFacts {
   /** Goes up whenever a snapshot or part changed anything this module answers from. */
   version = 0;
+  /** #10941: what each Soul and group is doing, since when, and when it ends. It has a `version` of its own. */
+  readonly happenings = new Happenings((speaker, reach, to) => this.hears(speaker, reach, to));
   private nodes = new Map<string, Node>();
   /** Nodes holding links of either type, and activity nodes (those with members): the few the indexes are built from. */
   private linked = new Set<string>();
@@ -237,9 +245,13 @@ export class WorldFacts {
   private looked = false;
 
   /** A baseline (a first look, a catch-up): what it holds is no change. */
-  snapshot(s: SnapshotRec): void { this.looked = true; this.apply(s.nodes, s.removed, [], [], null); }
+  snapshot(s: SnapshotRec): void { this.looked = true; this.apply(s.nodes, s.removed, [], [], null); this.hear(() => this.happenings.snapshot(s)); }
 
-  part(p: PartRec): void { const first = !this.looked; this.looked = true; this.apply(p.nodes, p.removed, p.samples, p.said ?? [], first ? null : p.to, p.happened); }
+  part(p: PartRec): void { const first = !this.looked; this.looked = true; this.apply(p.nodes, p.removed, p.samples, p.said ?? [], first ? null : p.to, p.happened); this.hear(() => this.happenings.part(p)); }
+
+  /** #10941: a fault in what goes on is said once and stops nothing else the camera reads. */
+  private hear(f: () => void): void { try { f(); } catch (e) { if (!this.unheard) console.error(e); this.unheard = true; } }
+  private unheard = false;
 
   /** #6510: the changes told after `version` (a `version` read earlier; -1 or less for every one kept), oldest first.
    *  The first look is no change: nothing is told until a part has been read after it. */
@@ -357,7 +369,7 @@ export class WorldFacts {
         else if (isBody(id) !== isBody(other)) [body, end] = isBody(id) ? [id, other] : [other, id];
         if (!body || !end) continue;
         if (type === MEMBER) add(end, { body, role: null, soul: this.nodes.get(body)?.soul ?? null });
-        else if (type === RESERVES) this.reservedBy.set(body, end);
+        else if (USES.has(type)) this.reservedBy.set(body, end);
       }
     }
     for (const a of this.byActivity.values()) {
@@ -491,13 +503,13 @@ export class WorldFacts {
     const id = this.reservedBy.get(body);
     if (!id) return null;
     const t = this.nodes.get(id);
-    return { id, kind: t?.kind ?? null, box: boxOf(t?.solids, t?.scale), pose: t ? this.pose(id) : null };
+    return { id, kind: t?.kind ?? null, box: boxOf(t?.solids), pose: t ? this.pose(id) : null };
   }
 
   private ride(n: Node): Ride | null {
     const p = n.parent ? this.nodes.get(n.parent) : undefined;
     if (!p || PLACES.has(p.plain)) return null;
-    return { id: p.id, kind: p.kind, slot: n.slot, moving: p.moving, box: boxOf(p.solids, p.scale), course: p.course,
+    return { id: p.id, kind: p.kind, slot: n.slot, moving: p.moving, box: boxOf(p.solids), course: p.course,
       seat: n.slot !== null && !!p.seats?.includes(n.slot), pose: this.pose(p.id), frame: this.pose(p.parent) };
   }
 
@@ -515,6 +527,33 @@ export class WorldFacts {
       n = this.nodes.get(n.parent);
     }
     return { p, q };
+  }
+
+  /** #10941: where a body is, one in a seat at that seat's own point: its record says only which seat (worldd views/interest.rs `on_floor`). */
+  private feet(id: string): Pose['p'] | null {
+    const n = this.nodes.get(id), up = n && n.slot !== null && n.parent ? this.nodes.get(n.parent) : undefined;
+    const seat = up?.slots?.find((s) => s[0] === n!.slot), on = seat ? this.pose(up!.id, true) : null;
+    if (!seat || !on) return this.pose(id, true)?.p ?? null;
+    const r = rotate(on.q, [n!.pos[0] / 1e6 + seat[1] / 1e3, n!.pos[1] / 1e6 + seat[2] / 1e3, n!.pos[2] / 1e6 + seat[3] / 1e3]);
+    return [on.p[0] + r[0], on.p[1] + r[1], on.p[2] + r[2]];
+  }
+
+  /** #10941: the bodies that a line `speaker` says aloud now reaches, `reach` mm far. The stream's line names no hearers; the world's
+   *  view tier works them out for its Souls, and so does this, by its rule (worldd views/subscription.rs `circle_of`, `within_reach`, `reaches`):
+   *  over the floor they share; a `say` by a member of an activity with others reaches those members and nobody else, but
+   *  for `to`, the Soul it is said to, when that one is within the line's own reach. */
+  hears(speaker: string, reach: number, to: string | null = null): string[] {
+    this.build();
+    const me = this.nodes.get(speaker), p = me && this.feet(speaker), floor = this.place(me).floor;
+    if (!p) return [];
+    const within = (id: string, mm: number) => {
+      const q = id === speaker ? null : this.feet(id);
+      return !!q && Math.hypot(q[0] - p[0], q[2] - p[2]) <= mm / 1000 && this.place(this.nodes.get(id)).floor === floor;
+    };
+    const circle = new Set(reach === SAY_REACH_MM ? this.activitiesOf.get(speaker)?.flatMap((a) => a.members.map((m) => m.body)) : []);
+    circle.delete(speaker);
+    const out = [...(circle.size ? circle : this.bodyBySoul.values())].filter((id) => within(id, circle.size ? CIRCLE_REACH_MM : reach));
+    return to && !out.includes(to) && this.nodes.get(to)?.soul && within(to, reach) ? [...out, to] : out;
   }
 
   private place(n: Node | undefined): Place {

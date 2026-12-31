@@ -1,4 +1,3 @@
-// X1 (0.134): copied from v2/web/src/source/changed.ts, so the old page's stream reader needs nothing from v2/web.
 /** More changed nodes than this in one part are read from one snapshot rather than one query each, where the replica
  * cannot answer several nodes in one query (an older one). */
 export const BULK = 64;
@@ -32,4 +31,23 @@ export function readChanged<I, V, R>(
     try { nodes.push(rec(one(id))); } catch { removed.push(key(id)); }
   }
   return { nodes, removed };
+}
+
+/** How many nodes of a whole world are read at once. */
+export const WORLD_BATCH = 512;
+
+/** Every live node of the replica's copy in id order, each through `rec` as it is read: the ids (its query 5: every node it has
+ *  had since its baseline), then the nodes a few hundred at a time (query 7). One snapshot of them all is the same nodes, but
+ *  costs a big world's worker 60 MB of WASM memory that is never given back and as much again in Maps, which a phone does not have
+ *  (#8120). `snapshot` where the replica does not answer (an older one). Query 5 names what changed ABOVE a version: a node of
+ *  version 0 would be left out, but a baseline gives every node its own version, and nothing in the engine writes a 0. */
+export function everyNode<R>(query: (which: number, arg: unknown) => unknown, snapshot: () => Map<number, unknown>[], rec: (v: Map<number, unknown>) => R): R[] {
+  type Id = [Uint8Array, number | bigint];
+  const order = ([a, m]: Id, [b, n]: Id) => { for (let i = 0; i < a.length && i < b.length; i++) if (a[i] !== b[i]) return a[i]! - b[i]!; return a.length - b.length || (m < n ? -1 : m > n ? 1 : 0); };
+  try {
+    const ids = (query(5, 0) as [Id, unknown][]).map(([id]) => id).sort(order), out: R[] = [];
+    for (let i = 0; i < ids.length; i += WORLD_BATCH) for (const v of query(7, ids.slice(i, i + WORLD_BATCH)) as Map<number, unknown>[]) out.push(rec(v));
+    if (out.length) return out;
+  } catch { /* an older replica: below */ }
+  return snapshot().map(rec);
 }

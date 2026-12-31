@@ -50,11 +50,11 @@ test('B1: a click sets the pivot under the cursor at once and moves neither the 
   }finally{f.rts.dispose();}
 });
 
-test('B1: a double-click flies (unchanged)', () => {
+test('B1: a double-click flies there and lands at a person\'s height, 8 m before it (#10950)', () => {
   const f=rig();try{
     const t=f.rts.pivot.clone();f.rts.clickPivot({clientX:1200,clientY:700,pointerType:'mouse'});f.fire('dblclick',{clientX:1200,clientY:700});
-    for(let i=0;i<70;i++)f.frame();
-    assert.ok(f.rts.pivot.distanceTo(t)>3,'the double-click flew to its point');assert.ok(Math.abs(f.camera.position.distanceTo(f.rts.pivot)-16)<1e-6,'and came in to 16 m');
+    for(let i=0;i<110;i++)f.frame();
+    assert.ok(f.rts.pivot.distanceTo(t)>3,'the double-click flew to its point');assert.ok(Math.abs(f.camera.position.y-1.7)<1e-6,'at eye height');assert.ok(Math.abs(Math.hypot(f.camera.position.x-f.rts.pivot.x,f.camera.position.z-f.rts.pivot.z)-8)<1e-6);
   }finally{f.rts.dispose();}
 });
 

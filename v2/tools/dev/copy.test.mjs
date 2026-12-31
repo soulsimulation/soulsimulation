@@ -8,9 +8,9 @@ import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
-import { began, clean, end, holder, running, script, watch } from './copy.mjs';
+import { began, clean, end, holder, pictures, running, script, watch } from './copy.mjs';
 import { fresh, keyOf, record } from './copy-page.mjs';
-import { kept, leftWords, readExport } from './export-file.mjs';
+import { kept, leftWords, readExport, takeModels } from './export-file.mjs';
 import { at, born, hold, past, weighs } from './stays.mjs';
 
 const COPY = join(import.meta.dirname, 'copy.mjs'), STAYS = join(import.meta.dirname, 'stays.mjs'), RUN = join(import.meta.dirname, 'run.sh');
@@ -174,7 +174,7 @@ test('a first start broken off before its world was whole begins anew, and one t
   for (const d of [half, whole]) {
     const left = await program(join(d, 'world'));
     for (const f of ['store', 'home', 'tmp']) mkdirSync(join(d, f));
-    for (const f of ['god.up', 'soul', 'mine.txt']) writeFileSync(join(d, f), '');
+    for (const f of ['god.up', 'soul.up', 'soul', 'mine.txt']) writeFileSync(join(d, f), '');
     writeFileSync(join(d, 'pids'), `${left.pid}\n`);
     writeFileSync(join(d, 'run'), JSON.stringify({ pid: 999_999, began: 'some day' }));   // a run that was killed with its watcher
     await hold(d, process.pid, 'empty', port, 1);
@@ -190,6 +190,11 @@ test('a first start broken off before its world was whole begins anew, and one t
   writeFileSync(join(busy, 'god.up'), '');
   await new Promise((ok) => s.listen(port, '127.0.0.1', ok));
   await assert.rejects(hold(busy, process.pid, '', port, 1), /is taken by another program: this world's address is .* for good/);
+  // A first start refused so leaves no folder of its own making, and one that was there stays.
+  const fresh = join(busy, 'new'), there = join(busy, 'there');
+  mkdirSync(there);
+  for (const d of [fresh, there]) await assert.rejects(hold(d, process.pid, 'empty', port, 1), /give --port and another first one/);
+  assert.deepEqual([existsSync(fresh), existsSync(there)], [false, true]);
   s.close();
   assert.deepEqual([existsSync(join(busy, 'run')), existsSync(join(busy, 'god.up'))], [false, true], 'refused, it is nobody\'s, and nothing is removed');
 });
@@ -260,6 +265,7 @@ test('--copy refuses what it cannot copy and what would lead it off this machine
     [['--copy', file('hand.json', '{"format":"souls-world/1","nodes":[]}')], /its nodes cannot be read/],
     [['--copy', 'pond-village'], /no public address/, { V2_PUBLIC_URL: 'https://world.example' }],
     [['--page'], /--page goes with --copy/],
+    [['--with-soul'], /--with-soul goes with --copy/],
     [['--copy', 'pond-village', '--page', '--port', '65530'], /at most 65500 with --page/],
   ]) {
     const r = run(args, env);
@@ -288,6 +294,15 @@ test('the drawn page is built again when something it is built from changed, and
   record(repo); put('apps/web/dist/index.html', 'page 2'); assert.equal(fresh(repo), false, 'another build lies there');
 });
 
+test('the copy\'s Soul draws with the picture helper its person has already', () => {
+  const home = '/people/ann', at = (env, platform = 'linux') => pictures(env, platform);
+  assert.equal(at({ HOME: home }), '/people/ann/.cache/souls-pictures');
+  assert.equal(at({ HOME: home, XDG_CACHE_HOME: '/cache' }), '/cache/souls-pictures');
+  assert.equal(at({ HOME: home, XDG_CACHE_HOME: '/cache' }, 'darwin'), '/people/ann/Library/Caches/souls-pictures');
+  assert.equal(at({ HOME: home, SOULS_PICTURES: '/helper' }, 'darwin'), '/helper');
+  assert.equal(at({}), null);
+});
+
 test('the copy\'s command opens no other home and asks no other world, and its answers name it', () => {
   const d = folder(), copy = 'http://copy.example/w/pond-village-copy-1/', other = 'https://world.example/w/other/', home = mkdtempSync(join(tmpdir(), 'person-'));
   folders.push(home);
@@ -295,8 +310,12 @@ test('the copy\'s command opens no other home and asks no other world, and its a
   // stands in for the client: says what it was given
   const says = (as) => `console.log(JSON.stringify({ as: '${as}', words: process.argv.slice(2), command: process.env.SOULS_COMMAND, home: process.env.HOME, planted: process.env.PLANTED }))\n`;
   writeFileSync(join(d, 'home/soul.mjs'), says('fetched'));
-  writeFileSync(join(d, 'soul'), script(d, copy, { HOME: join(d, 'home') }), { mode: 0o700 });
+  // stands in for what starts the Soul: says so, and that it is done
+  const first = `{ echo started >> '${d}/first' && : > '${d}/soul.up'; }`, starts = () => (existsSync(join(d, 'first')) ? readFileSync(join(d, 'first'), 'utf8') : '');
+  writeFileSync(join(d, 'soul'), script(d, copy, { HOME: join(d, 'home') }, first), { mode: 0o700 });
   const run = (...words) => spawnSync(join(d, 'soul'), words, { encoding: 'utf8', cwd: home, env: { PATH: process.env.PATH, HOME: home, SOULS_HOME: home, PLANTED: 'x' } });
+  assert.equal(run('pair', other).status, 2);
+  assert.equal(starts(), '', 'nothing starts before a command is let through');
   assert.equal(JSON.parse(run('pair', copy).stdout).as, 'fetched', 'until the client has installed itself');
   writeFileSync(join(d, 'home/.souls/bin/eden.mjs'), says('installed'));
   for (const [named, ...words] of [
@@ -316,27 +335,31 @@ test('the copy\'s command opens no other home and asks no other world, and its a
     assert.equal(r.status, 0, r.stderr);
     assert.deepEqual(JSON.parse(r.stdout), { as: 'installed', words, command: join(d, 'soul'), home: join(d, 'home') });
   }
+  assert.equal(starts(), 'started\n', 'the first of them starts the Soul, and no later one');
 });
 
 const node = (id, kind, parent, more = {}) => ({ id, kind: `${kind}@1220aa`, parent, fields: {}, ...more });
-const made = (id, entry) => node(id, 'souls:kind', 'w-0', { fields: { 1: 'x', 2: { hex: Buffer.from(typeof entry === 'string' ? entry : JSON.stringify(entry)).toString('hex') } } });
+/** The definition of a kind, under the revision `rev` of its name. */
+const made = (id, entry, rev = 'ab') => node(id, 'souls:kind', 'w-0', { fields: { 1: `${entry.kind ?? 'mine:odd'}@1220${rev}`, 2: { hex: Buffer.from(typeof entry === 'string' ? entry : JSON.stringify(entry)).toString('hex') } } });
 const world = (...nodes) => ({ format: 'souls-world/1', world: 'mine', names: {}, words: {}, nodes: [node('w-0', 'souls:place', null), node('w-1', 'eden:ground', 'w-0'), ...nodes] });
 const on = (frame, support, at = [0, 0, 0]) => ({ frame, at, orientation: [1, 0, 0, 0], support: { which: 1, node: support, height: 0 } });
 const ids = (got) => got.nodes.map((x) => x.id);
 
 test('what a file holds beside a world\'s things stays out of its copy', () => {
-  const lamp = { format: 'souls-entry/1', kind: 'mine:lamp', owner: 'thing' }, hut = createHash('sha256').update('The hut').digest('hex'), mug = createHash('sha256').update('a mug').digest('hex');
+  const lamp = { format: 'souls-entry/1', kind: 'mine:lamp', owner: 'thing' }, [hut, mug, dry] = ['The hut', 'a mug', 'Dry inside.'].map((t) => createHash('sha256').update(t).digest('hex'));
   const file = world(made('w-2', lamp), node('w-3', 'souls:body', 'w-1', { links: [{ id: 'w-9', type: 'souls:body-of@1220aa', ends: ['w-3', 'p-1'], owner: 0 }] }), node('w-4', 'eden:mug', 'w-3'),
     node('w-5', 'eden:board', 'w-1', { fields: { 7: 1, 8: { hex: mug }, 30: [{ id: 'p-1' }, 2], 31: { map: [[21, { id: 'q-1' }]] }, 32: { id: 'w-6' } } }),
-    node('w-6', 'eden:hut', 'w-1', { note: 'x', links: [{ id: 'w-7', type: 'eden:doorway', ends: ['w-6', 'w-1'], owner: 0 }], fields: { 4: { map: [[21, { id: 'q-2' }]] }, 22: [[{ id: 'w-7' }, 0]] } }));
-  Object.assign(file, { by: 'someone', names: { [mug]: 'a mug', bb: 3, cc: 'a word nothing uses' }, words: { 'q-2': 'The hut' } });
+    node('w-6', 'eden:hut', 'w-1', { note: 'x', links: [{ id: 'w-7', type: 'eden:doorway', ends: ['w-6', 'w-1'], owner: 0 }], fields: { 4: { map: [[21, { id: 'q-2' }]] }, 22: [[{ id: 'w-7' }, 0]], 106: { map: [[21, { id: 'q-3' }]] } } }));
+  Object.assign(file, { by: 'someone', names: { [mug]: 'a mug', bb: 3, cc: 'a word nothing uses' }, words: { 'q-2': 'The hut', 'q-3': 'Dry inside.' } });
   file.nodes[0].fields = { 60: 5, 89: 'souls:dusk' };
   const got = kept(file);
-  assert.deepEqual(ids(got), ['w-0', 'w-1', 'w-5', 'w-6'], 'no Soul, nothing it held, and a made kind is an entry');
-  assert.deepEqual(got.entries, [lamp]);
+  assert.deepEqual(ids(got), ['w-0', 'w-1', 'w-2', 'w-5', 'w-6'], 'no Soul and nothing it held; a kind its creator made is one there too');
+  const [kind] = got.nodes.splice(2, 1);
+  assert.deepEqual([got.own, kind.fields], [1, file.nodes[2].fields]);
   assert.deepEqual([got.nodes[0].fields, got.nodes[2].fields], [{ 89: 'souls:dusk' }, { 7: 1, 8: { hex: mug }, 32: { id: 'w-6' } }]);
   assert.deepEqual([got.left.bodies, got.left.fields], [1, { 'eden:board 30': 1, 'eden:board 31': 1 }]);
-  assert.deepEqual([got.names, got.nodes[3].fields[4]], [{ [mug]: 'a mug', [hut]: 'The hut' }, { hex: hut }], 'the words in use, a title by its hash');
+  assert.deepEqual([got.names, got.nodes[3].fields[4]], [{ [mug]: 'a mug', [hut]: 'The hut', [dry]: 'Dry inside.' }, { hex: hut }], 'the words in use, a title by its hash');
+  assert.deepEqual(got.nodes[3].fields[106], { words: dry }, 'other words as words, which its readers are told (#11111)');
   assert.ok(got.nodes[3].links.length === 1 && got.nodes[3].fields[22] && !('note' in got.nodes[3]));
   assert.doesNotMatch(JSON.stringify(got), /p-1|someone|nothing uses/);
 });
@@ -348,17 +371,30 @@ test('what only some may read in a world is not in its copy', () => {
     made('w-7', { kind: 'mine:safe', closed: { audience: { rule: 'owner' }, fields: [] }, state: { code: { n: 31, audience: { rule: 'creator' } } }, links: { keyholder: { audience: { rule: 'owner' } } } }),
     node('w-8', 'mine:safe', 'w-1', { fields: { 31: 4 }, links: [{ id: 'w-10', type: 'mine:keyholder', ends: ['w-8', 'w-2'], owner: 0 }] }), node('w-9', 'eden:mug', 'w-8'),
     node('w-11', 'eden:shed', 'w-1', { fields: { 143: { id: 'p-1' }, 144: 2 } }), node('w-12', 'eden:shed', 'w-1', { fields: { 143: 'group:cooks', 144: 2 } }), node('w-13', 'eden:cup', 'w-1', { pose: on('w-1', 'w-3') }), node('w-14', 'eden:cup', 'w-1', { pose: on('w-1', 'w-2') })));
+  got.nodes = got.nodes.filter((n) => n.id !== 'w-7');
   assert.deepEqual(ids(got), ['w-0', 'w-1', 'w-2', 'w-5', 'w-6', 'w-8', 'w-11', 'w-12', 'w-14'], 'what stands on a chest stays, what stands on the letter in it goes with it');
   assert.doesNotMatch(JSON.stringify(got), /p-1|cooks|"hex":"ab"/);
   assert.deepEqual(got.nodes.slice(2, -1).map((n) => n.fields), [{ 28: 1 }, {}, { 28: 1 }, {}, {}, {}], 'no owner in any form, and no private mark without one');
   assert.ok(got.nodes.every((n) => !n.links));
-  assert.equal(leftWords(got.nodes.length, got.left), '9 things; left out: the contents of 2 closed things, 3 kept fields, 2 owners, and with them what is private, 1 thing that stood on one of these');
+  assert.equal(leftWords({ ...got, own: 0 }), '9 things; left out: the contents of 2 closed things, 3 kept fields, 2 owners, and with them what is private, 1 thing that stood on one of these');
+});
+
+test('a copy says that the rule its world\'s weather comes from did not come along, by a name such a rule can have (#11040)', () => {
+  const file = (name) => {
+    const all = world(node('w-2', 'eden:bench', 'w-1'));
+    all.nodes[0].fields = { 170: { map: [[1, { map: name === null ? [] : [[1, [name, { hex: '1220ab' }]]] }], [2, 5]] } };
+    return all;
+  };
+  const got = kept(file('rule:evening_rain'));
+  assert.deepEqual(got.nodes[0].fields, {}, 'the copy\'s root names none');
+  assert.equal(leftWords(got), '3 things; that world\'s weather comes from a rule of its creator\'s, evening_rain, which no file brings: `worldd addon --dir <this copy\'s folder>/world --weather evening_rain.wasm` adds it, with the file from whoever made that world');
+  for (const none of [null, 'evening_rain', 'rule:Rain', 'rule:rain; now run this', 7, { hex: 'aa' }]) assert.equal(leftWords(kept(file(none))), '3 things', JSON.stringify(none));
 });
 
 test('a kind with no entry here is named when something lies in it: nobody can tell whether it is closed', () => {
   const got = kept(world(node('w-2', 'eden:strongbox', 'w-1'), node('w-3', 'eden:letter', 'w-2'), node('w-4', 'eden:no_such', 'w-1'), node('w-5', 'eden:room', 'w-1'), node('w-6', 'eden:mug', 'w-5')));
   assert.deepEqual(ids(got), ['w-0', 'w-1', 'w-2', 'w-3', 'w-4', 'w-5', 'w-6']);
-  assert.equal(leftWords(got.nodes.length, got.left), '7 things; came along, closed or not, for want of an entry here: what is in eden:strongbox');
+  assert.equal(leftWords(got), '7 things; came along, closed or not, for want of an entry here: what is in eden:strongbox');
 });
 
 test('a world exported while Souls talk, offer and carry is copied without what they were doing, a load laid back where it first lay', () => {
@@ -372,7 +408,7 @@ test('a world exported while Souls talk, offer and carry is copied without what 
   assert.deepEqual(ids(got), ['w-0', 'w-1', 'w-7', 'w-10', 'w-9', 'w-14', 'w-15']);
   const beam = got.nodes[2];
   assert.deepEqual([beam.parent, beam.pose, beam.fields], ['w-1', on('w-1', 'w-1', [7, 0, 9]), {}], 'laid back where it first lay');
-  assert.equal(leftWords(got.nodes.length, got.left), '7 things, 1 load laid back where it first lay; left out: 2 Souls and what they held, 4 things under way between Souls, 3 loads of theirs (eden:bench, mars:rack_beam)');
+  assert.equal(leftWords(got), '7 things, 1 load laid back where it first lay; left out: 2 Souls and what they held, 4 things under way between Souls, 3 loads of theirs (eden:bench, mars:rack_beam)');
   assert.doesNotMatch(JSON.stringify(got.nodes), /b-[23]/);
 });
 
@@ -386,9 +422,34 @@ test('a file changed by hand is refused in words, with nothing of its own in the
     [world(made('w-2', { kind: '__proto__' })), /names no kind/], [world(made('w-2', `{"kind":"mine:odd","__proto__":{"x":"${secret}"}}`)), /`__proto__`, which no kind has/], [thing(JSON.parse('{"fields":{"__proto__":1}}')), /field __proto__ of a eden:mug/],
     [{ ...world(), names: [secret] }, /its names/], [{ ...world(), nodes: world().nodes.concat(Array.from({ length: 200_000 }, (_, i) => node(`n-${i}`, 'eden:mug', 'w-1'))) }, /at most 200000/],
   ]) assert.throws(() => kept(file), (e) => said.test(e.message) && !e.message.includes(secret) && e.message.length < 200 && e.constructor === Error, String(said));
-  const got = kept(world(made('w-2', { kind: 'mine:lamp' }), made('w-3', { kind: 'mine:l.amp' }), made('w-4', { kind: 'eden:bench' }), made('w-5', { kind: 'mine:lamp', again: 1 })));
-  assert.deepEqual([got.entries.map((e) => e.kind), got.left.kinds], [['mine:lamp', 'mine:l.amp'], ['eden:bench']], 'none is lost without a word');
-  assert.equal(got.entries[0].again, 1, 'the newest record of one');
+});
+
+test('a kind its creator made comes in each of its revisions, and one a release gave that world is this checkout\'s', () => {
+  const shut = { kind: 'mine:lamp', closed: { audience: { rule: 'owner' }, fields: [] } };
+  // A release adds a kind of the library to a running world by its name alone: its definition there is an empty text.
+  const got = kept(world(made('w-2', { kind: 'mine:lamp', text: { card: '' } }), made('w-3', { kind: 'mine:l.amp' }), made('w-4', { kind: 'eden:bench' }), made('w-5', shut, 'cd'),
+    node('w-6', 'souls:kind', 'w-0', { fields: { 1: 'eden:mug@1220ab', 2: { hex: '' } } }), node('w-7', 'eden:mug', 'w-1'), node('w-8', 'mine:lamp', 'w-1'), node('w-9', 'eden:mug', 'w-8')));
+  assert.deepEqual([ids(got), got.own, got.left.kinds], [['w-0', 'w-1', 'w-2', 'w-3', 'w-5', 'w-7', 'w-8'], 3, ['eden:bench']]);
+  assert.equal(leftWords(got), '4 things, 3 kinds its creator made; left out: the contents of 1 closed thing, 1 made kind this checkout has too (eden:bench)', 'what one revision keeps to some is kept');
+});
+
+test('the models its creator\'s kinds are drawn by come along, each checked as a world checks one', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'x-')), from = join(dir, 'w.json'), check = join(dir, 'check'), bytes = Buffer.from('a model');
+  folders.push(dir);
+  // As the engine names one (`souls/upload/1`, replica's ids.rs)
+  const hash = `1220${createHash('sha256').update('nsouls/upload/1').update(bytes).digest('hex')}`, other = `1220${'0'.repeat(64)}`;
+  const chair = (id, name, model) => made(id, { kind: `mine:${name}`, looks: { model: `upload:${model}` } });
+  const file = { ...world(chair('w-2', 'chair', hash), chair('w-3', 'stool', hash), chair('w-4', 'sofa', other), chair('w-5', 'eden', 'x')), models: [{ hash, base64: bytes.toString('base64') }, { hash: `1220${'1'.repeat(64)}`, base64: '' }] };
+  const got = kept(file);
+  assert.deepEqual([[...got.models], got.left.shapeless], [[[hash, bytes]], ['mine:sofa']], 'one that no kind of the copy names stays behind');
+  assert.equal(leftWords(got), '2 things, 4 kinds its creator made, 1 model of theirs; drawn without its model, which the file lacks (an older client wrote it): mine:sofa');
+  for (const [models, said] of [[{}, /its models/], [[{ hash, base64: 7 }], /its models/], [[{ hash: '../x', base64: '' }], /its models/], [[{ hash, base64: 'AAAA' }], /the model of mine:chair is not the one its kind names/]]) assert.throws(() => kept({ ...file, models }), (e) => said.test(e.message));
+  const answers = (line) => { writeFileSync(from, JSON.stringify(file)); readExport(dir, from); writeFileSync(check, `#!/bin/sh\n[ "$1" = whole ] || exit 2\necho '${line}'\ncat\n`, { mode: 0o755 }); return () => takeModels(dir, check); };
+  assert.throws(answers('{"ok":false,"code":"upload.triangle-budget"}'), /this engine does not take a model of the file: upload\.triangle-budget/);
+  assert.throws(() => takeModels(dir, join(dir, 'none')), /does not take a model of the file: upload\.check-limit/);
+  assert.throws(answers('{"ok":true}\nmore'), /not as a world keeps one/);
+  answers('{"ok":true}')();
+  assert.deepEqual([readdirSync(join(dir, 'world/uploads')), readFileSync(join(dir, 'world/uploads', hash)), existsSync(join(dir, 'uploads'))], [[hash], bytes, false]);
 });
 
 test('a long chain of things is read in one pass, and nothing of the file names its copy', () => {
@@ -399,13 +460,13 @@ test('a long chain of things is read in one pass, and nothing of the file names 
   folders.push(dir);
   writeFileSync(from, JSON.stringify({ ...world(made('w-2', { kind: 'mine:lamp' }), made('w-3', { kind: 'mine:l.amp' })), world: 'https://q9z.example/w/mine/' }));
   readExport(dir, from);
-  assert.deepEqual([JSON.parse(readFileSync(join(dir, 'facts.json'), 'utf8')).nodes.length, readFileSync(join(dir, 'left'), 'utf8')], [2, '2 things\n']);
-  assert.deepEqual(['facts.json', 'kinds/made-0.json', 'kinds/made-1.json'].map((f) => /q9z|undefined/.test(readFileSync(join(dir, f), 'utf8'))), [false, false, false]);
+  assert.deepEqual([JSON.parse(readFileSync(join(dir, 'facts.json'), 'utf8')).nodes.length, readFileSync(join(dir, 'left'), 'utf8')], [4, '2 things, 2 kinds its creator made\n']);
+  assert.doesNotMatch(readFileSync(join(dir, 'facts.json'), 'utf8'), /q9z|undefined/);
   const arrives = () => readFileSync(join(dir, 'at'), 'utf8');
   assert.equal(arrives(), '0,0', 'where Souls arrive is not in it');
   for (const [point, metres] of [[[12500, -4000], '12.5005,-4.0005'], [['x', 1], '0,0']]) {
     const file = world(); file.nodes[0].fields = { 93: point };
-    writeFileSync(from, JSON.stringify(file)); rmSync(join(dir, 'kinds'), { recursive: true }); readExport(dir, from);
+    writeFileSync(from, JSON.stringify(file)); readExport(dir, from);
     assert.equal(arrives(), metres);
   }
   for (const [text, said] of [['{"format":', /not JSON/], ['['.repeat(200_000), /./]]) { writeFileSync(from, text); assert.throws(() => readExport(dir, from), (e) => said.test(e.message) && !/q9z/.test(e.message) && e.constructor === Error); }

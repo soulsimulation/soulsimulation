@@ -4,7 +4,7 @@
 //     pews, lockers, hospital beds, school desks, boards, shop counters, shelving, display cases, theatre seats,
 //     bleachers, gravestones, tents, fuel pumps, cell bars, vault doors ….
 //  2. FURNISHED TYPES: a building/1 def with an explicit floor plan (`plan` default), a furnish recipe
-//     (tools/god-skill/recipes/furnish/<name>.json, so `furnish <it>` refurnishes after a resize) and `contents`: the
+//     (packages/world-compiler/recipes/furnish/<name>.json, so `furnish <it>` refurnishes after a resize) and `contents`: the
 //     recipe laid out at build time by the same furnishBatch the god's `furnish` runs, so placing the type places
 //     its furniture too (each piece its own entity: Souls sit, buy, open). `layers` = LAYERS defaults (opening hours,
 //     an owner placeholder; prices sit on the counters/fridges among the contents). Outdoor recreation types are sets.
@@ -12,10 +12,11 @@
 import { writeFileSync, readFileSync, existsSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { box, cbox, cyl, cone, sph, tor, limb, lathe, seat, stand, surface, shelf, hang, bedSlot, withRole as dslWithRole } from './dsl.mjs';
+import { box, cbox, cyl, cone, sph, tor, limb, lathe, seat, stand, surface, shelf, hang, bedSlot, wedge, withRole as dslWithRole } from './dsl.mjs';
 import { vocabDef, setDef } from './vocab-dsl.mjs';
 import { GENERATORS } from '../../../../generators/src/index.ts';
-import { furnishBatch } from '../../../../../tools/god-skill/lib/furnish.mjs';
+import { shapeInMetres } from '../../../../../tools/entry/look.mjs';
+import { furnishBatch } from './furnish.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const PI = Math.PI;
@@ -27,6 +28,11 @@ const when = (w, shapes) => shapes.map((s) => (s.__cbox ? { ...s, o: { ...s.o, w
 const legs4 = (w, d, h, c, r = 0.025) => [[-1, -1], [1, -1], [-1, 1], [1, 1]].map(([a, b]) => cyl([a * w / 2, h / 2, b * d / 2], r, h, c, { seg: 5 }));
 
 // ======================================================================= 1. FIXTURES
+/** A gable: two wedges back to back, `h` high over `y0` and `half` wide on each side of the middle. */
+const gable = (y0, h, half, z, thick, c, o = {}) => [-1, 1].map((side) => wedge([side * half / 2, y0 + h / 2, z], [thick, h, half], c, { round: 0, yaw: side * PI / 2, ...o }));
+/** The tub's parts as its kind's entry draws them, those that stand on the floor and the others. */
+const TUB = ((shapes) => ({ foot: shapes.filter((s) => s.at[1] < 0.05), rest: shapes.filter((s) => s.at[1] >= 0.05) }))(
+  shapeInMetres(JSON.parse(readFileSync(new URL('../../../../../content/kinds/washing/bathtub.json', import.meta.url), 'utf8')).looks.shape).shapes.map((s) => (s.kind === 'extrude' ? { ...s, round: 0 } : s)));
 const BATH = { category: 'furniture.bath', tags: ['furniture', 'bath'] };
 const fixtures = [
   vocabDef({ ...BATH, name: 'toilet', synonyms: ['loo', 'wc', 'lavatory', 'water closet', 'john', 'commode'],
@@ -38,11 +44,10 @@ const fixtures = [
   vocabDef({ ...BATH, name: 'bathtub', synonyms: ['bath', 'tub', 'clawfoot tub', 'bathing tub', 'soaking tub'],
     description: 'A white bathtub (0.8 × 1.7 m, 0.6 m tall) with chrome taps; fill it and empty it, and lie in it. Variants: built-in, clawfoot.',
     variants: ['built-in', 'clawfoot'], actuators: [['fill', { default: 0 }]], label: 'the bath', ranges: { sx: [0.85, 1.2], sy: [0.9, 1.1], sz: [0.85, 1.25] },
-    shapes: [...when('variant=built-in', [cbox([0, 0.28, 0], [0.8, 0.56, 1.7], 'porcelain')]),
-      ...when('variant=clawfoot', [cbox([0, 0.4, 0], [0.76, 0.42, 1.62], 'porcelain'), ...[[-0.3, -0.65], [0.3, -0.65], [-0.3, 0.65], [0.3, 0.65]].map(([x, z]) => sph([x, 0.1, z], 0.07, 'brass', { seg: 5 }))]),
-      cbox([0, 0.57, 0], [0.62, 0.04, 1.5], 'inside'), ...withRole('fill', [0, 0.3, 0], [box([0, 0.5, 0], [0.6, 0.06, 1.46], 'water')]),
-      cyl([0, 0.7, -0.78], 0.025, 0.25, 'chrome', { seg: 5 }), cyl([0, 0.82, -0.7], 0.02, 0.14, 'chrome', { seg: 5, pitch: PI / 2 })],
-    palette: { porcelain: C.porcelain, inside: '#dfe4e4', water: '#8ec5d6', chrome: C.chrome, brass: C.brass }, slots: [bedSlot('soak', [0, 0.35, 0])], components: { bed: {} } }),
+    // #11741: hollow, as its kind's entry has it; on feet it stands a little off the floor, its rim, its inside and its taps where they were
+    shapes: [...when('variant=built-in', TUB.foot), ...when('variant=clawfoot', [...TUB.foot.map((s) => ({ ...s, at: [s.at[0], 0.09, s.at[2]], h: s.at[1] + s.h - 0.09 })),
+      ...[[-0.26, -0.68], [0.26, -0.68], [-0.26, 0.68], [0.26, 0.68]].map(([x, z]) => sph([x, 0.07, z], 0.06, 'brass', { seg: 5 }))]), ...TUB.rest],
+    palette: { porcelain: C.porcelain, inside: '#dfe4e4', water: '#8ec5d6', chrome: C.chrome, brass: C.brass }, extraArgs: { v: 2 } /* a part that moves is see-through only in the kit's contract 2: the water */, slots: [bedSlot('soak', [0, 0.1, 0.23], PI)], components: { bed: {} } }),
   vocabDef({ ...BATH, name: 'shower', synonyms: ['shower stall', 'shower cubicle', 'walk-in shower', 'shower cabin', 'wet room'],
     description: 'A glass shower cubicle (0.9 × 0.9 m, 2.1 m tall) with a tray, a chrome head and a door; switch it on and the water runs. Stand in it.',
     actuators: [['power', { default: false }]], label: 'the shower', ranges: { sx: [0.9, 1.4], sy: [0.95, 1.1], sz: [0.9, 1.4] },
@@ -136,12 +141,14 @@ fixtures.push(
     description: 'A service counter (2 × 0.7 m, 1 m tall): one Soul serves from behind it, customers stand in front. Variants: shop (a till), bar (beer taps and a foot rail), cafe (a coffee machine and a cake dome), reception (a bell and a raised ledge), bank (a glass screen).',
     variants: ['shop', 'bar', 'cafe', 'reception', 'bank'], ranges: { sx: [0.6, 2], sy: [0.9, 1.15], sz: [0.9, 1.3] },
     shapes: [cbox([0, 0.5, 0], [2.0, 1.0, 0.7], 'body'), cbox([0, 1.02, 0], [2.06, 0.05, 0.76], 'top'), box([0, 0.5, 0.355], [1.9, 0.9, 0.01], 'panel'),
-      ...when('variant=shop', [cbox([-0.55, 1.12, -0.05], [0.4, 0.16, 0.36], 'till'), cbox([-0.55, 1.26, -0.12], [0.3, 0.16, 0.04], 'till', { pitch: -0.4 }), box([-0.55, 1.26, -0.1], [0.24, 0.1, 0.005], 'screen', { pitch: -0.4, glow: 0.6 })]),
-      ...when('variant=bar', [box([0, 0.12, 0.42], [1.9, 0.04, 0.04], 'brass'), ...[-0.3, 0, 0.3].flatMap((x) => [cyl([x, 1.2, -0.15], 0.03, 0.3, 'brass', { seg: 6 }), box([x, 1.33, -0.1], [0.03, 0.08, 0.1], 'tap')]), ...[0.6, 0.72, 0.84].map((x) => cyl([x, 1.12, 0.05], 0.035, 0.15, 'beer', { seg: 6 }))]),
+      ...when('variant=shop', [cbox([-0.55, 1.12, -0.05], [0.4, 0.16, 0.36], 'till'), cbox([-0.55, 1.26, -0.12], [0.3, 0.16, 0.04], 'till', { pitch: -0.4 }), box([-0.55, 1.26, -0.096], [0.24, 0.1, 0.005], 'screen', { pitch: -0.4, glow: 0.6 }),
+        // #11005: the apples of the kind's entry, in their bowl; the other counters have none
+        cyl([0.55, 1.06, 0.15], 0.15, 0.06, 'bowl', { r2: 0.11, seg: 12, collide: false }), ...[[0.5, 0.12], [0.6, 0.17], [0.56, 0.09], [0.54, 0.19]].map(([x, z]) => sph([x, 1.12, z], 0.04, 'apple', { seg: 8, collide: false }))]),
+      ...when('variant=bar', [box([0, 0.12, 0.42], [1.9, 0.04, 0.04], 'brass'), ...[-0.8, 0.8].map((x) => box([x, 0.12, 0.38], [0.03, 0.03, 0.06], 'brass')), ...[-0.3, 0, 0.3].flatMap((x) => [cyl([x, 1.2, -0.15], 0.03, 0.3, 'brass', { seg: 6 }), box([x, 1.33, -0.1], [0.03, 0.08, 0.1], 'tap')]), ...[0.6, 0.72, 0.84].map((x) => cyl([x, 1.12, 0.05], 0.035, 0.15, 'beer', { seg: 6 }))]),
       ...when('variant=cafe', [cbox([-0.55, 1.25, -0.12], [0.5, 0.42, 0.4], 'machine'), box([-0.55, 1.2, 0.09], [0.3, 0.12, 0.02], 'chrome'), cyl([0.5, 1.07, 0.05], 0.2, 0.04, 'chrome', { seg: 10 }), lathe([0.5, 1.09, 0.05], [[0.18, 0], [0.18, 0.12], [0.12, 0.22], [0, 0.26]], 'glass', { seg: 10 }), cyl([0.5, 1.13, 0.05], 0.12, 0.08, 'cake', { seg: 8 })]),
       ...when('variant=reception', [cbox([0, 1.12, 0.25], [2.0, 0.2, 0.25], 'body'), cbox([0, 1.23, 0.25], [2.06, 0.03, 0.3], 'top'), sph([0.6, 1.27, 0.25], 0.04, 'brass', { seg: 6 })]),
       ...when('variant=bank', [box([0, 1.45, 0.05], [2.0, 0.8, 0.02], 'glass'), ...[-1, 0, 1].map((x) => box([x, 1.45, 0.05], [0.04, 0.82, 0.05], 'brass')), box([0, 1.07, 0.15], [0.4, 0.04, 0.2], 'brass')])],
-    palette: { body: C.walnut, top: '#c9b38a', panel: '#6b4a32', till: '#3a3d42', screen: '#7fe0a0', brass: C.brass, tap: C.soot, beer: '#d9a63a', machine: '#2f3236', chrome: C.chrome, glass: '#d8eef0', cake: '#c47a5a' },
+    palette: { body: C.walnut, top: '#c9b38a', panel: '#6b4a32', till: '#3a3d42', screen: '#7fe0a0', brass: C.brass, tap: C.soot, beer: '#d9a63a', machine: '#2f3236', chrome: C.chrome, glass: '#d8eef0', cake: '#c47a5a', bowl: '#c9b38a', apple: '#b5322a' },
     slots: [surface('top', [0.3, 1.05, 0.15], 6), stand('server', [0, 0, -0.7], 0), stand('customer', [0, 0, 0.75], PI)], components: { surface: { height: 1.04 }, workstation: { kind: 'serve' } } }),
   vocabDef({ category: 'furniture.storage', tags: ['furniture', 'shop'], name: 'shop-shelving', synonyms: ['shelving', 'gondola', 'shop shelves', 'store shelf', 'aisle shelf', 'display shelving', 'shelf unit'],
     description: 'A shop shelving unit (2 × 1.6 × 0.55 m) with four shelves of goods; stand in front to browse, take something. Rows of them make supermarket aisles. Variants: groceries, goods, bottles, books, empty.',
@@ -199,7 +206,7 @@ fixtures.push(
     description: 'Aluminium bleachers (6 × 2.6 m, 1.5 m high): three stepped benches for 18 spectators, with a back rail; line a pitch, a court or a parade route with them.',
     ranges: { sx: [0.5, 3], sy: [0.8, 1.2], sz: [0.8, 1.2] },
     shapes: [...[0, 1, 2].flatMap((k) => [box([0, 0.45 + k * 0.45, 0.85 - k * 0.8], [6.0, 0.05, 0.32], 'bench'), box([0, 0.2 + k * 0.45, 1.05 - k * 0.8], [6.0, 0.04, 0.4], 'step')]),
-      ...[-2.95, -1, 1, 2.95].flatMap((x) => [limb([x, 0.04, 1.2], [x, 1.4, -0.9], 0.04, 'iron', { kind: 'cyl', seg: 4 }), box([x, 0.75, -0.9], [0.06, 1.5, 0.06], 'iron')]), box([0, 1.85, -1.1], [6.0, 0.05, 0.05], 'iron')],
+      ...[-2.95, -1, 1, 2.95].flatMap((x) => [limb([x, 0.04, 1.2], [x, 1.4, -0.9], 0.04, 'iron', { kind: 'cyl', seg: 4 }), box([x, 0.75, -0.9], [0.06, 1.5, 0.06], 'iron'), limb([x, 1.45, -0.9], [x, 1.85, -1.1], 0.025, 'iron', { kind: 'cyl', seg: 4 })]), box([0, 1.85, -1.1], [6.0, 0.05, 0.05], 'iron')],
     palette: { bench: '#c9ccd0', step: '#9aa0a4', iron: '#5a5f62' },
     slots: [0, 1, 2].flatMap((k) => [-2.5, -1.5, -0.5, 0.5, 1.5, 2.5].map((x, i) => seat(`seat-${k + 1}-${i + 1}`, [x, 0.5 + k * 0.45, 0.85 - k * 0.8], 0, 0.28))), components: { seat: {} } }),  // SEATDEF: height = over the bench's own footboard (0.22 m lower)
   vocabDef({ category: 'public.monument', tags: ['public', 'cemetery'], name: 'gravestone', synonyms: ['headstone', 'tombstone', 'grave', 'grave marker', 'tomb', 'burial stone'],
@@ -216,9 +223,9 @@ fixtures.push(
     description: 'A two-person tent (2.2 × 2.6 m, 1.3 m tall) with a door flap that opens and a sleeping mat inside; pitch a few round a campfire. Variants: ridge, dome.',
     variants: ['ridge', 'dome'], actuators: ['door'], label: 'the tent flap', ranges: { sx: [0.8, 1.6], sy: [0.8, 1.4], sz: [0.8, 1.6] },
     shapes: [box([0, 0.02, 0], [1.9, 0.04, 2.3], 'floor'), cbox([0, 0.06, -0.2], [1.2, 0.05, 1.8], 'mat'),
-      ...when('variant=ridge', [cbox([-0.5, 0.62, 0], [0.06, 1.42, 2.4], 'canvas', { roll: -0.72 }), cbox([0.5, 0.62, 0], [0.06, 1.42, 2.4], 'canvas', { roll: 0.72 }), cbox([0, 0.62, -1.2], [1.95, 1.2, 0.04], 'canvas2'), cyl([0, 1.3, 0], 0.03, 2.5, 'pole', { seg: 5, pitch: PI / 2 })]),
+      ...when('variant=ridge', [cbox([-0.5, 0.62, 0], [0.06, 1.42, 2.4], 'canvas', { roll: -0.72 }), cbox([0.5, 0.62, 0], [0.06, 1.42, 2.4], 'canvas', { roll: 0.72 }), ...gable(0.04, 1.13, 0.98, -1.2, 0.04, 'canvas2', { collide: true }), cyl([0, 1.2, 0], 0.03, 2.5, 'pole', { seg: 5, pitch: PI / 2 }), ...[-1.18, 1.18].map((z) => cyl([0, 1.25, z], 0.02, 0.16, 'pole', { seg: 5, collide: false }))]),
       ...when('variant=dome', [lathe([0, 0, -0.1], [[1.05, 0], [1.0, 0.5], [0.75, 0.95], [0.35, 1.22], [0, 1.3]], 'canvas', { seg: 9 }), ...[0, 1].map((i) => tor([0, 0, -0.1], 1.05, 0.02, 'pole', { seg: 10, yaw: i * PI / 2 + PI / 4, pitch: PI / 2 }))]),
-      ...withRole('door', [-0.5, 0, 1.15], [cbox([0, 0.55, 1.12], [1.0, 1.05, 0.03], 'flap')])],
+      ...withRole('door', [-0.5, 0, 1.15], [box([0, 0.315, 1.12], [1.0, 0.58, 0.03], 'flap'), ...gable(0.595, 0.5, 0.5, 1.12, 0.03, 'flap')])],
     palette: { canvas: '#d06a3a', canvas2: '#b85a30', flap: '#e08a50', floor: '#4a4f42', mat: '#3f6b8a', pole: '#5a5f62' },
     slots: [bedSlot('sleep', [0, 0.1, -0.3]), stand('door', [0, 0, 1.6], PI)], components: { bed: {}, place: { kind: 'tent', enclosed: true, capacity: 2 } } }),
   vocabDef({ category: 'public.sport', tags: ['public', 'sport'], name: 'basketball-hoop', synonyms: ['basketball net', 'hoop', 'basket', 'backboard', 'netball post'],
@@ -265,13 +272,13 @@ fixtures.push(
   vocabDef({ category: 'furniture.kitchen', tags: ['furniture', 'laundry'], name: 'washing-machine', synonyms: ['washer', 'laundry machine', 'tumble dryer', 'dryer', 'washer dryer'],
     description: 'A front-loading washing machine (0.6 × 0.85 × 0.6 m) with a round glass door and a dial; switch it on and the drum spins. For kitchens, bathrooms, laundrettes and hotels.',
     actuators: [['power', { default: false }]], label: 'the washing machine', ranges: { sx: [0.9, 1.1], sy: [0.9, 1.1], sz: [0.9, 1.1] },
-    shapes: [cbox([0, 0.43, 0], [0.6, 0.85, 0.6], 'body'), cyl([0, 0.42, 0.3], 0.2, 0.03, 'chrome', { seg: 12, pitch: PI / 2 }), ...withRole('blade', [0, 0.42, 0.31], [cyl([0, 0.42, 0.31], 0.16, 0.01, 'glass', { seg: 10, pitch: PI / 2 }), box([0, 0.42, 0.317], [0.24, 0.03, 0.005], 'clothes')]),
+    shapes: [cbox([0, 0.43, 0], [0.6, 0.85, 0.6], 'body'), cyl([0, 0.42, 0.297], 0.2, 0.03, 'chrome', { seg: 12, pitch: PI / 2 }), ...withRole('blade', [0, 0.42, 0.31], [cyl([0, 0.42, 0.31], 0.16, 0.01, 'glass', { seg: 10, pitch: PI / 2 }), box([0, 0.42, 0.317], [0.24, 0.03, 0.005], 'clothes')]),
       box([0, 0.78, 0.301], [0.56, 0.1, 0.005], 'panel'), cyl([0.18, 0.78, 0.305], 0.035, 0.02, 'chrome', { seg: 8, pitch: PI / 2 })],
     palette: { body: '#f2f2ee', chrome: C.chrome, glass: '#3b4b55', clothes: '#c46a43', panel: '#d8dcdc' }, slots: [surface('top', [0, 0.86, 0], 3), stand('front', [0, 0, 0.6], PI)], components: { spin: { axis: 'z', rpm: 40, role: 'blade' }, surface: { height: 0.86 } } }),
 );
 
 // ======================================================================= 2. FURNISHED TYPES
-// Recipe items (furnish/1, tools/god-skill/lib/furnish.mjs): `try` = [fx, fz, face] fractions of the room's free range in
+// Recipe items (furnish/1, packages/world-compiler/src/core-kit/authoring/furnish.mjs): `try` = [fx, fz, face] fractions of the room's free range in
 // the building frame (fx 0 = west wall … 1 = east; fz 0 = back wall … 1 = front wall; face s = toward the front door).
 const T = (s) => s.split(' ').map((t) => { const [x, z, f] = t.split(','); return [Number(x), Number(z), f ?? 's']; });
 const it = (name, def, tries, extra = {}) => ({ name, def: [].concat(def).map((d) => (d.includes('/') ? d : `core/${d}@1`)), try: T(tries), ...extra });
@@ -298,7 +305,7 @@ const OFFICE = (n = 4) => [...Array.from({ length: n }, (_, i) => { const cols =
 const buildingDefaults = (o) => ({ ...buildingParamsDefaults(), ...o });
 let BP;
 const buildingParamsDefaults = () => (BP ??= Object.fromEntries(Object.entries(GENERATORS['building/1'].params).filter(([, f]) => f.default !== undefined).map(([k, f]) => [k, f.default])));
-const RECIPE_DIR = resolve(here, '../../../../../tools/god-skill/recipes/furnish');
+const RECIPE_DIR = resolve(here, '../../../recipes/furnish');
 const coreKit = () => {
   const dir = resolve(here, '..'), out = new Map();
   for (const f of ['furniture', 'props', 'kitchen', 'work', 'signage', 'civic', 'play', 'plants', 'vocab', 'vocab-2', 'vocab-w1', 'vocab-w2']) {

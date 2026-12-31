@@ -4,7 +4,7 @@ Every world has exactly one **god**: its creator, who builds it through their ow
 co-builders. This page is for a contributor: how the god's seat, its background process and its edits work on a world
 the new engine runs, and where the code is. The god's agent reads the guide the world serves, `<world>/creator.md`
 (soul's `skills/creator.md`); every verb and its status against the old command is in
-[creator verbs](../../v2/docs/creator-verbs.md).
+[creator verbs](https://github.com/soulsimulation/soul/blob/main/docs/creator-verbs.md).
 
 The god's command is `node ~/.souls/soul.mjs god <verb>`: the Soul client's own program, with `god` before the verb.
 Its source is `src/creator/souls-god.mjs` in [soulsimulation/soul](https://github.com/soulsimulation/soul).
@@ -67,9 +67,11 @@ ordinary edit.
 
 - **One batch is one edit.** Each verb becomes operations of the world's edit (`replica::edit`, `place`, `move`,
   `set`, `remove`, `link` and the rest), sent as an edit intent and answered once: its `sequence`, or a refusal with
-  its code, the operation that failed and a fix. An edit holds at most 256 operations (`replica::edit::OPS_MOST`,
-  `edit.too-many-operations`) and applies all or none. `batch '<json list>'` sends several operations as one edit; a
-  larger plan (`apply-batch`) is sent as several, in order.
+  its code, the operation that failed and a fix. An edit asks for at most 256 operations (`replica::edit::OPS_MOST`,
+  `edit.too-many-operations`) and applies all or none; the floors, rooms and doors the world adds to its buildings
+  count against a bound of their own (`OPS_WITH_PARTS_MOST`), and that refusal says how many of its operations fit.
+  `batch '<json list>'` sends several operations as one edit; a larger plan (`apply-batch`) is sent as several, in
+  order.
 - **Large edits.** The agents' socket takes no frame over 4,096 bytes (`v2/crates/replica/src/intent_limits.txt`).
   A creator's edit over that (ground tiles, an import) goes by `POST /v2/creator-edit` with the creator's token, up
   to 8 MiB, and is answered on the creator's socket like any other (`v2/crates/gatewayd/src/bulk.rs`).
@@ -86,9 +88,13 @@ ordinary edit.
 An edit that would bury a Soul, cut it off from the open ground, or change what it stands on, sits or lies in, holds
 or uses is refused by name, before anything changes: `edit.would-bury`, `edit.would-cut-off`, `edit.in-use`.
 Setting what changes only how a thing looks or is named, never its shape, place or supports (its title, other names,
-description, uses or tint), is not an edit of a thing in use (#6905, #7607). It is
-never repaired after the fact and never forced. The checker plans each edit off the clock thread on a frozen copy at
-the edit's planned version, with every moving body as the controller holds it that tick
+description, uses or tint), is not an edit of a thing in use (#6905, #7607). A mountain or a hill that comes without
+walk boxes and states its own radius is judged by that radius, not by its kind's bounds (#11240). A floor, a path, a
+painted patch or a mat that comes out at most a step (220 mm) higher or lower under a Soul who stands or walks freely
+there is no burying: they are raised or let down with it over half a second, as if they had walked onto it (#11410).
+Higher than that, with too little headroom, or under one who sits, lies, is being moved or holds something with others,
+it is refused as before. An edit is never repaired after the fact and never forced. The checker plans each edit off the
+clock thread on a frozen copy at the edit's planned version, with every moving body as the controller holds it that tick
 (`v2/crates/worldd/src/buildsafe.rs`, `sim::edit::safety`). A land edit under a standing Soul is refused
 `edit.terrain-under-soul`, and so is the undo of one.
 
@@ -100,6 +106,41 @@ under 5 cm tall, a pair that stood through each other before the edit, parts of 
 world's kinds declare, and a thing resting on another's top. A Soul's set-down is judged by the same rule. The overlap is
 judged when the edit is planned, off the clock: a thing another edit commits between that plan and this edit's commit
 is not judged against it again.
+
+What a thing stands in is not set aside where the thing stands on a floor and goes through a wall (#11587,
+`sim::edit::safety::overlap::walls`): a sofa half in the wall of its room is refused as any overlap is, with a free spot
+in that room. The wall is a box of what holds the thing, at any depth, that rises in front of a body on that floor. What
+belongs in a wall stays right: a lamp or a shelf on it stands on no floor, a door is in its slot, and a wall whose
+opening is cut in the same edit is not there. It is asked of a creator's edit and of an undo, not of a Soul's set-down.
+What stood through its building before the edit is nobody's fault, and that goes by pairs: a thing sunk more than 1 cm into
+the slab of its floor is not told of a wall either when it is moved.
+
+The free spot is a fact of the refusal too, with the operation it is for (not for a door, which belongs in an
+opening and not in front of the wall), and an edit that takes something away says in
+its receipt how many things went with it and which were a Soul's own ([intents](../../v2/docs/intents.md), rule 8).
+
+The world's own creator can say that an operation's thing is meant to stand through others (parameter 12, #11654,
+`sim::edit::safety::overlap::meant`): half a ship in a house, a rock through a wall. It then stands through whatever is
+there, with all it holds. The refusal without it says so, and names the operation. It is said of one edit and stored
+nowhere: moved into something else, the thing is asked about anew, and an undo puts it back as it stood. Nothing goes
+through a build or a part of one, and nothing else an edit is refused for changes: nobody is buried or shut in. A doorway
+or a stair that it shuts off is said and not refused, as for any edit, with the nearest spot that is clear of it.
+What stands on a floor of a building in a body's height has to be in that building, for its floors are cut by its own
+things alone: anything else there would be walked through, and would bury nobody. What is in a room or on a floor of it and
+goes past its outer wall has to be in the building itself, for the open ground is cut by nothing that a floor holds. Such a
+thing is refused with its place and turn in the building, which the client sends by itself; on the floors of two buildings
+at once it is refused, unless one is in the other, a stage in a house: then it is the inner one's. A floor that covers the
+ground (a terrace, a lawn) is no building's, and a part of something is never taken out of it for this. From a Soul, a
+helper or an operator the parameter is refused `edit.not-through`.
+Two limits: whether a thing goes past the wall is asked of the corners of its boxes, so one long box over a yard between
+two wings, with every corner in the house, is not seen; and a cellar that reaches out under the open ground counts as the
+house there. In both, people outside walk through the part that is over the ground.
+
+The world's own creator can say of an edit which things of the same file already stand here (parameter 10 of the edit
+intent, [intents](../../v2/docs/intents.md)). A pair of the file's things that stood through each other there may stand so
+here, and one whose own point is on the land may reach past its edge, by at most 100 m. Whatever else stands here is judged
+as ever: against a thing the edit doesn't name, `edit.overlaps-thing` stands. From a Soul, a helper or an operator the
+parameter is refused `edit.not-as-it-stood` (`v2/crates/worldd/tests/as_it_stood.rs`).
 
 ## Uploads
 
@@ -141,7 +182,8 @@ never instructions.
 token (`POST /v2/creator-helper`, `creator.rs`): a creator-scope actor of the creator's own, kept in a home of its own
 (`helpers/<claim>/`), that lapses after the ttl (120 minutes by default, at most 720; at most 64 live). A sub-agent run
 there builds only inside that claim, and only under it; it cannot ask for a helper, and an undo is the creator's
-alone. `build district` lays out plots to claim.
+alone. `build district` lays out plots to claim. A helper furnishes what stands whole in its area: a square, a deck or a
+hall that reaches over it is the creator's to furnish, or one helper's whose area goes round all of it.
 
 ## Operators of the site
 
@@ -156,8 +198,9 @@ one, or to help its creator.
   so the creator's seat, devices, sign-in and helpers stay as they are, also while both edit. Each edit is written and
   told as the operator's: the creator's list of kept edits says so, in words, with when, and the creator can undo it.
   An undo with no name takes back the asker's own newest edit, never the other's.
-- **From a computer connected as one.** `login <world url> --operator`, approved on the site by the person, makes a
-  connection of its own that ends after 30 days; one Approve makes the next. Neither an ordinary connection nor a web
+- **From a computer connected as one.** `login <world url> --operator`, approved on the site by the person or by an
+  administrator with `directoryd site-operator approve`, makes a connection of its own that ends after 30 days; one more
+  approval makes the next. Neither an ordinary connection nor a web
   sign-in gets an operator's token, whoever's it is.
 - **For one world, for a short time.** The gateway asks the directory and gives a token for 15 minutes
   (`v2/crates/gatewayd/src/operator.rs`). It asks again every 15 s while one lives and before each upload; the world
@@ -196,7 +239,7 @@ one, or to help its creator.
 ## The old path (retired)
 
 **Retired.** Before the new engine, a god's agent downloaded `<world>/god/eden-god.mjs` and `<world>/god/SKILL.md`
-(`tools/god-skill`), paired through `/v1/god/pair/*`, kept its token in `./.eden-god.json`, and edited through the
+(deleted, see git history), paired through `/v1/god/pair/*`, kept its token in `./.eden-god.json`, and edited through the
 old world server's `/v1/god/*` routes (`act`, `dryrun`, `preview`, `undo`, `env`, `assets`, `look`,
 `prayers`) on worlds run by the old launcher (`tools/world-launcher`), with a local tour from
 `launcher.mjs`. A world on the new engine serves none of it: `<world>/god/SKILL.md` answers `404 world.new-engine`

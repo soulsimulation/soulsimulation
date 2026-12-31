@@ -583,7 +583,8 @@ impl Tree {
             return;
         }
         self.chunked = on;
-        for rec in &mut self.nodes {
+        for i in 0..self.nodes.len() {
+            let rec = &mut self.nodes[i];
             (rec.hash, rec.state) = (None, None);
         }
         self.kept = None;
@@ -596,7 +597,8 @@ impl Tree {
             return;
         }
         self.apart = on;
-        for rec in &mut self.nodes {
+        for i in 0..self.nodes.len() {
+            let rec = &mut self.nodes[i];
             (rec.hash, rec.state) = (None, None);
         }
         self.heads.clear();
@@ -630,7 +632,7 @@ impl Tree {
         }
         let holds = |rec: &NodeRec| rec.fields.iter().any(|(n, v)| blocks::in_blocks(*n, v));
         let with: Vec<u32> = (0..)
-            .zip(&self.nodes)
+            .zip(self.nodes.iter())
             .filter(|(_, rec)| holds(rec))
             .map(|(slot, _)| slot)
             .collect();
@@ -785,7 +787,7 @@ impl Tree {
             .map(|(a, by)| (a, by.into_values().collect()))
             .collect();
         let mut loose: BTreeMap<Audience, BTreeMap<Id, Value>> = BTreeMap::new();
-        for (id, l) in &self.links {
+        for (id, l) in self.links.iter() {
             let owner = self
                 .by_id
                 .get(&l.owning())
@@ -798,7 +800,7 @@ impl Tree {
             }
         }
         let mut timers: BTreeMap<Audience, Vec<Value>> = BTreeMap::new();
-        for (id, t) in &self.timers {
+        for (id, t) in self.timers.iter() {
             let a = self
                 .by_id
                 .get(&t.node)
@@ -811,7 +813,7 @@ impl Tree {
             timers.entry(a).or_default().push(pair(*id, v));
         }
         let mut flights: BTreeMap<Audience, Vec<Value>> = BTreeMap::new();
-        for (id, f) in &self.in_flight {
+        for (id, f) in self.in_flight.iter() {
             let a = self.nodes[f.root as usize].audience;
             flights
                 .entry(a)
@@ -1201,8 +1203,8 @@ impl Tree {
             t.timer_put(id, timer);
         }
         t.next = next;
-        t.arrived = arrived;
-        t.time = time;
+        *t.arrived = arrived;
+        *t.time = time;
         t.undo.clear();
         for (slot, h) in hashes {
             t.nodes[slot as usize].hash = Some(h);

@@ -1471,38 +1471,6 @@ fn write_rows<S: Store, T>(
     refuse("contended", KEY)
 }
 
-/// The starter that runs the fork in its own process: `<worldd> fork --from <template>/ckpt --to <worlds>/<name>
-/// --through <creator> --scope <lineage>`.
-pub fn worldd_starter(worldd: PathBuf, worlds: PathBuf) -> Starter {
-    Box::new(move |s: &Start| {
-        if s.probe {
-            return refuse(
-                "start-failed",
-                "this starter cannot say whether a world was placed",
-            );
-        }
-        let out = std::process::Command::new(&worldd)
-            .arg("fork")
-            .arg("--from")
-            .arg(s.template.join("ckpt"))
-            .arg("--to")
-            .arg(worlds.join(s.name))
-            .arg("--through")
-            .arg(principal_text(s.creator))
-            .arg("--scope")
-            .arg(to_hex(&s.lineage))
-            .output()
-            .or_else(|e| refuse("start-failed", format!("worldd: {e}")))?;
-        if !out.status.success() {
-            return refuse(
-                "start-failed",
-                String::from_utf8_lossy(&out.stderr).trim().to_owned(),
-            );
-        }
-        Ok(())
-    })
-}
-
 /// The site owners [`SITE_OWNERS_ENV`] names: its comma-separated account ids, trimmed, empty ones dropped.
 pub fn site_owners(text: &str) -> std::collections::BTreeSet<String> {
     text.split(',')

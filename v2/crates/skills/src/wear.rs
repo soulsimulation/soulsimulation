@@ -97,13 +97,25 @@ pub fn look_build(params: &[u8]) -> Build {
     }
 }
 
+/// The look `params` at the default body's height, everything else as it is; as it was when it is that tall already.
+pub fn look_at_usual_height(params: &[u8]) -> Vec<u8> {
+    let read = std::str::from_utf8(params).ok();
+    match read.and_then(|t| json::parse(t).ok()) {
+        Some(Json::Obj(mut look)) if look_height_mm(params) != DEFAULT.height_mm => {
+            look.retain(|(key, _)| key != "height");
+            Json::Obj(look).to_json().into_bytes()
+        }
+        _ => params.to_vec(),
+    }
+}
+
 /// A body's build from its node's `fields`: the preset its [`BODY`] hash names in `catalogue` (none, or an unknown
 /// hash, is `body-unknown`), else its [`LOOK`]'s ([`look_build`]), else [`DEFAULT`].
 pub fn built(
     catalogue: Option<&Catalogue>,
     fields: &BTreeMap<u64, Value>,
 ) -> Result<Build, &'static str> {
-    match (fields.get(&BODY), fields.get(&LOOK), catalogue) {
+    match (worn(fields), fields.get(&LOOK), catalogue) {
         (Some(worn), _, Some(c)) => c.build_of(Some(worn)),
         (Some(_), _, None) => Err("body-unknown"),
         (None, Some(Value::Bytes(look)), _) => Ok(look_build(look)),
@@ -237,6 +249,13 @@ pub fn change(body: Id, hash: &[u8; 32]) -> Change {
     }
 }
 
+/// What a body whose node holds `fields` wears by [`BODY`]: nothing where the field is absent or holds no bytes. No world
+/// writes no bytes yet (#11615): one that does can then go back to this release and starts.
+pub fn worn(fields: &BTreeMap<u64, Value>) -> Option<&Value> {
+    let nothing = |v: &&Value| !matches!(v, Value::Bytes(b) if b.is_empty());
+    fields.get(&BODY).filter(nothing)
+}
+
 /// Where a body stands for a look, from its node's fields.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Look {
@@ -269,7 +288,7 @@ pub fn look_params(parameters: &BTreeMap<u64, Value>) -> Result<&[u8], &'static 
 
 /// What a look `params` does to a body whose node holds `fields`.
 pub fn look(fields: &BTreeMap<u64, Value>, params: &[u8]) -> Look {
-    match (fields.get(&BODY), fields.get(&LOOK)) {
+    match (worn(fields), fields.get(&LOOK)) {
         (Some(_), _) => Look::WearsBody,
         (None, Some(Value::Bytes(b))) if b == params => Look::Worn,
         _ => Look::Write,
@@ -371,6 +390,11 @@ mod tests {
         assert_eq!(look(&fields, params), Look::Worn);
         fields.insert(BODY, Value::Bytes(vec![1; 32]));
         assert_eq!(look(&fields, params), Look::WearsBody);
+        // No bytes are none worn (#11615): it stands in its look.
+        fields.insert(BODY, Value::Bytes(Vec::new()));
+        assert_eq!(worn(&fields), None);
+        assert_eq!(look(&fields, params), Look::Worn);
+        assert_eq!(built(None, &fields), Ok(look_build(params)));
         let body = Id::new(Scope([1; 16]), 7).unwrap();
         assert!(matches!(
             look_change(body, params),
@@ -419,6 +443,13 @@ mod tests {
             assert_eq!(h(absent), DEFAULT.height_mm, "{absent}");
         }
         assert_eq!(look_height_mm(&[0xff]), DEFAULT.height_mm);
+        let usual = |t: &str| String::from_utf8(look_at_usual_height(t.as_bytes())).unwrap();
+        assert_eq!(
+            usual(r##"{"hair":"bob","height":1.9,"skin":"#ffffff"}"##),
+            r##"{"hair":"bob","skin":"#ffffff"}"##
+        );
+        assert_eq!(usual(r#"{"hair": "bob"}"#), r#"{"hair": "bob"}"#);
+        assert_eq!(look_at_usual_height(&[0xff]), [0xff]);
         let b = look_build(br#"{"height":1.5}"#);
         assert_eq!(
             (b.size, b.height_mm, b.hover_mm),

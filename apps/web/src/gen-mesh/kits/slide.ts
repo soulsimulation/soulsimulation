@@ -60,22 +60,34 @@ export type Laid = { pad: number; title: { size: number; rows: string[] }; body:
 
 const FONT = (weight: string, px: number) => `${weight} ${px}px 'Helvetica Neue', Arial, sans-serif`;
 
+const segmenter = typeof Intl !== 'undefined' && 'Segmenter' in Intl ? new Intl.Segmenter(undefined, { granularity: 'grapheme' }) : null;
+/** The whole characters of `s` as a reader sees them (a family, a flag, a letter with its accents is one). */
+export const letters = (s: string): string[] => (segmenter ? Array.from(segmenter.segment(s), (x) => x.segment) : [...s]);
+
 /** `text` broken into rows no wider than `width` at `px`, at its words; a word wider than a row alone is broken
- *  between its characters. */
-export function wrap(text: string, width: number, px: number, weight: string, measure: Measure): string[] {
+ *  between its characters, each row's end found by halving. It stops once there are more than `most` rows. */
+export function wrap(text: string, width: number, px: number, weight: string, measure: Measure, most = Infinity): string[] {
   const rows: string[] = [];
   let row = '';
   for (const word of text.split(' ').filter(Boolean)) {
+    if (rows.length > most) break;
     const next = row ? `${row} ${word}` : word;
     if (measure(next, px, weight) <= width) { row = next; continue; }
     if (row) rows.push(row);
     row = word;
-    while (measure(row, px, weight) > width && row.length > 1) {
-      let k = row.length - 1;
-      while (k > 1 && measure(row.slice(0, k), px, weight) > width) k--;
-      rows.push(row.slice(0, k));
-      row = row.slice(k);
+    if (measure(word, px, weight) <= width) continue;
+    let rest = letters(word);
+    const fits = (k: number) => measure(rest.slice(0, k).join(''), px, weight) <= width;
+    while (rest.length > 1 && rows.length <= most) {
+      let lo = 1, hi = 2; // `lo` characters go on the row (one always does), `hi` do not
+      while (hi <= rest.length && fits(hi)) { lo = hi; hi *= 2; }
+      hi = Math.min(hi, rest.length + 1);
+      while (hi - lo > 1) { const k = (lo + hi) >> 1; if (fits(k)) lo = k; else hi = k; }
+      if (lo >= rest.length) break;
+      rows.push(rest.slice(0, lo).join(''));
+      rest = rest.slice(lo);
     }
+    row = rest.join('');
   }
   if (row) rows.push(row);
   return rows;
@@ -92,7 +104,7 @@ function ellipsis(text: string, width: number, px: number, weight: string, measu
  *  of `lead` × size each within `height`; at the smallest size, the rows that fit, the last ended with an ellipsis.
  *  `width(px)` is a row's room at that size. */
 function fitLines(lines: string[], o: { largest: number; height: number; rowsMost: number; lead: number; weight: string; width: (px: number) => number; measure: Measure }): { size: number; rows: Row[] } {
-  const rowsAt = (px: number) => lines.flatMap((l) => wrap(l, o.width(px), px, o.weight, o.measure).map((text, i) => ({ text, starts: i === 0 })));
+  const rowsAt = (px: number) => lines.flatMap((l) => wrap(l, o.width(px), px, o.weight, o.measure, o.rowsMost).map((text, i) => ({ text, starts: i === 0 })));
   const smallest = Math.min(SLIDE_LIMITS.smallest, o.largest);
   for (let px = o.largest; px > smallest; px -= 2) {
     const rows = rowsAt(px);
@@ -138,12 +150,17 @@ export function layPicture(w: number, h: number, pw: number, ph: number): { word
 }
 
 type Picture = { image: CanvasImageSource; w: number; h: number };
+/** The most pixels per metre of a written face: at half a metre from the eye a screen 1080 px high shows about 2600. */
+const PX_PER_M = 2600;
 export function drawSlide(canvas: HTMLCanvasElement, slide: Slide | null, f: Face, picture?: Picture | null): void {
   const ch = 512, full = Math.max(256, Math.min(2048, Math.round(ch * (f.w / Math.max(f.h, 0.05)))));
-  canvas.width = full; canvas.height = ch;
+  // An empty face is one colour: 4 px hold it. A written one gets no more px than can be told apart from close by.
+  const k = Math.min(1, f.h * PX_PER_M / ch);
+  canvas.width = slide ? Math.round(full * k) : 4; canvas.height = slide ? Math.round(ch * k) : 4;
   const placed = slide && picture ? layPicture(full, ch, picture.w, picture.h) : null, cw = placed ? placed.words : full;
   const g = canvas.getContext('2d');
   if (!g) return;
+  if (slide && k < 1) g.scale(canvas.width / full, canvas.height / ch); // laid out as on the full canvas
   g.fillStyle = slide ? f.bg ?? '#f4f1e8' : f.off ?? '#101418';
   g.fillRect(0, 0, full, ch);
   if (!slide) return;
@@ -176,10 +193,14 @@ const words = new Map<string, string | null>();
 const shown = new Map<string, Shown>();
 const at = (entity: string, field: string) => `${entity}\u0000${field}`;
 
-/** The words a thing's text field shows now (null: empty), as CreatorKinds last handed them. */
-export const wordsOf = (entity: string, field: string): string | null => words.get(at(entity, field)) ?? null;
+/** #12209: while one looks back, what faces showed at that moment: these come before today's, which are kept beside them. */
+let then: ReadonlyMap<string, string | null> = new Map();
+const held = (k: string) => (then.has(k) ? then.get(k) : words.get(k));
+
+/** The words a thing's text field shows now (null: empty), as CreatorKinds last handed them, or at the moment looked back to. */
+export const wordsOf = (entity: string, field: string): string | null => held(at(entity, field)) ?? null;
 /** The same, but undefined when no words were ever handed for it: null is a face that is known to be empty. */
-export const wordsHanded = (entity: string, field: string): string | null | undefined => words.get(at(entity, field));
+export const wordsHanded = (entity: string, field: string): string | null | undefined => held(at(entity, field));
 
 /** A thing's text field as its node holds it (`texts[n]`, #5766): its words, null while they are unknown (the part's
  *  text file did not bring them: what was shown stays), or undefined when the field is empty. Its faces draw them. */
@@ -192,7 +213,17 @@ export function showWords(entity: string, field: string, w: string | null): void
   const k = at(entity, field);
   if (words.has(k) && words.get(k) === w) return;
   words.set(k, w);
-  for (const [key, s] of shown) if (key.startsWith(`${k}\u0000`)) s.redraw(slideOf(w));
+  if (!then.has(k)) redrawn(k);
+}
+const redrawn = (k: string) => { for (const [key, s] of shown) if (key.startsWith(`${k}\u0000`)) s.redraw(slideOf(held(k) ?? null)); };
+
+/** #12209: the words of the moment looked back to, `[thing, field, words]` (null: the face was off); none: the present. Faces
+ *  whose words this changes draw them. */
+export function showThen(said: readonly (readonly [string, string, string | null])[] = []): void {
+  const was = then, next = new Map(said.map(([entity, field, w]) => [at(entity, field), w]));
+  const changed = [...new Set([...was.keys(), ...next.keys()])].map((k) => [k, held(k) ?? null] as const);
+  then = next;
+  for (const [k, w] of changed) if ((held(k) ?? null) !== w) redrawn(k);
 }
 
 /** A face drawn for a thing's field (its `index`th): replaces the one that thing's last build drew there, which lets
@@ -205,6 +236,18 @@ export function faceShows(entity: string, field: string, index: number, s: Shown
   s.redraw(slideOf(wordsOf(entity, field)));
 }
 
+/** The thing's last build drew no such face: the one before it lets go of its picture. */
+export function faceGone(entity: string, field: string, index: number): void {
+  const key = `${at(entity, field)}\u0000${index}`;
+  shown.get(key)?.dispose(); shown.delete(key);
+}
+
+/** A thing left the part that is drawn: its faces let go of their pictures; its words stay, and its next build paints them again. */
+export function letGoFaces(entity: string): void {
+  const prefix = `${entity}\u0000`;
+  for (const [k, s] of [...shown]) if (k.startsWith(prefix)) { shown.delete(k); s.dispose(); }
+}
+
 /** A thing left the world (the stream no longer holds it): its words go, and its faces let go of their pictures. */
 export function forgetText(entity: string): void {
   const prefix = `${entity}\u0000`;
@@ -215,7 +258,7 @@ export function forgetText(entity: string): void {
 /** The page left the world (or changed to another): every thing's words and faces go. */
 export function forgetAllText(): void {
   for (const s of shown.values()) s.dispose();
-  shown.clear(); words.clear();
+  shown.clear(); words.clear(); then = new Map();
 }
 
 /** How many words and faces are kept (for tests: nothing outlives its thing or its world). */

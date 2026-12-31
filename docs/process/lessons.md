@@ -11,7 +11,7 @@ Things this project learned the hard way. Each one is now a rule somewhere; this
 - **Closure rules need targets, not verbs.** "Done" must mean the body reached the resolved target. Most wrong results
   were a "done" ahead of the body.
 - **Gate spend is a count problem.** Gating every iteration against a freshly re-run baseline multiplies cost. Cache
-  the baseline, gate the release head, scope candidates ([Modal policy](modal-policy.md)).
+  the baseline, gate the release head, scope candidates.
 - **One board, one lock.** Work spread across many status documents and lease files caused scheduling mistakes. Issues
   and PRs are the one board; the release workflow's concurrency group is the one lock.
 - **Scripted e2e isn't proof of use.** A script that drives the page proves the script works. Only a walk on the real

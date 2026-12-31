@@ -412,7 +412,8 @@
      "room": {
       "loose": [
        "b1",
-       "p1"
+       "p1",
+       "s1"
       ]
      },
      "p1": {
@@ -433,13 +434,19 @@
       ]
      },
      "c1": {
-      "kind": "eden:watering_can"
+      "kind": "eden:watering_can",
+      "fields": {
+       "water": 5000
+      }
      },
      "bk1": {
       "kind": "eden:basket",
       "fields": {
        "fruit": 0
       }
+     },
+     "s1": {
+      "kind": "eden:sink"
      }
     },
     "moves": {
@@ -521,6 +528,13 @@
       "changes": [
        {
         "change": "set",
+        "node": "c1",
+        "field": "water",
+        "n": 28,
+        "to": 1000
+       },
+       {
+        "change": "set",
         "node": "p1",
         "field": "water",
         "n": 28,
@@ -536,7 +550,8 @@
         "event": "eden:watered",
         "node": "p1",
         "changes": [
-         0
+         0,
+         1
         ]
        },
        {
@@ -676,6 +691,20 @@
     },
     {
      "act": {
+      "this": "c1",
+      "form": "fill",
+      "args": {
+       "from": "s1"
+      }
+     },
+     "now_us": 129600000000,
+     "receipt": "rs8_fill",
+     "expect": {
+      "verdict": "yes"
+     }
+    },
+    {
+     "act": {
       "this": "p1",
       "form": "water"
      },
@@ -684,6 +713,13 @@
      "expect": {
       "verdict": "yes",
       "changes": [
+       {
+        "change": "set",
+        "node": "c1",
+        "field": "water",
+        "n": 28,
+        "to": 3704
+       },
        {
         "change": "set",
         "node": "p1",
@@ -701,7 +737,8 @@
         "event": "eden:watered",
         "node": "p1",
         "changes": [
-         0
+         0,
+         1
         ]
        },
        {
@@ -841,6 +878,20 @@
     },
     {
      "act": {
+      "this": "c1",
+      "form": "fill",
+      "args": {
+       "from": "s1"
+      }
+     },
+     "now_us": 216000000000,
+     "receipt": "rs14_fill",
+     "expect": {
+      "verdict": "yes"
+     }
+    },
+    {
+     "act": {
       "this": "p1",
       "form": "water"
      },
@@ -849,6 +900,13 @@
      "expect": {
       "verdict": "yes",
       "changes": [
+       {
+        "change": "set",
+        "node": "c1",
+        "field": "water",
+        "n": 28,
+        "to": 3704
+       },
        {
         "change": "set",
         "node": "p1",
@@ -866,7 +924,8 @@
         "event": "eden:watered",
         "node": "p1",
         "changes": [
-         0
+         0,
+         1
         ]
        },
        {
@@ -1168,6 +1227,20 @@
     },
     {
      "act": {
+      "this": "c1",
+      "form": "fill",
+      "args": {
+       "from": "s1"
+      }
+     },
+     "now_us": 388800000000,
+     "receipt": "rs_water_108h_fill",
+     "expect": {
+      "verdict": "yes"
+     }
+    },
+    {
+     "act": {
       "this": "p1",
       "form": "water"
      },
@@ -1178,6 +1251,13 @@
       "receipt": "rs_water_108h",
       "actor": "b1",
       "changes": [
+       {
+        "change": "set",
+        "node": "c1",
+        "field": "water",
+        "n": 28,
+        "to": 2408
+       },
        {
         "change": "set",
         "node": "p1",
@@ -1195,7 +1275,8 @@
         "event": "eden:watered",
         "node": "p1",
         "changes": [
-         0
+         0,
+         1
         ]
        },
        {
@@ -1467,7 +1548,8 @@
      "room": {
       "loose": [
        "b1",
-       "p1"
+       "p1",
+       "s1"
       ]
      },
      "p1": {
@@ -1488,7 +1570,13 @@
       ]
      },
      "c1": {
-      "kind": "eden:watering_can"
+      "kind": "eden:watering_can",
+      "fields": {
+       "water": 5000
+      }
+     },
+     "s1": {
+      "kind": "eden:sink"
      }
     },
     "moves": {
@@ -1531,7 +1619,8 @@
         "event": "eden:watered",
         "node": "p1",
         "changes": [
-         0
+         0,
+         1
         ]
        },
        {
@@ -1579,6 +1668,20 @@
     },
     {
      "act": {
+      "this": "c1",
+      "form": "fill",
+      "args": {
+       "from": "s1"
+      }
+     },
+     "now_us": 72000000000,
+     "receipt": "rw2_fill",
+     "expect": {
+      "verdict": "yes"
+     }
+    },
+    {
+     "act": {
       "this": "p1",
       "form": "water"
      },
@@ -1591,7 +1694,8 @@
         "event": "eden:watered",
         "node": "p1",
         "changes": [
-         0
+         0,
+         1
         ]
        },
        {
@@ -1691,6 +1795,20 @@
     },
     {
      "act": {
+      "this": "c1",
+      "form": "fill",
+      "args": {
+       "from": "s1"
+      }
+     },
+     "now_us": 144000000000,
+     "receipt": "rw3_fill",
+     "expect": {
+      "verdict": "yes"
+     }
+    },
+    {
+     "act": {
       "this": "p1",
       "form": "water"
      },
@@ -1765,6 +1883,20 @@
     },
     {
      "act": {
+      "this": "c1",
+      "form": "fill",
+      "args": {
+       "from": "s1"
+      }
+     },
+     "now_us": 216000000000,
+     "receipt": "rw4_fill",
+     "expect": {
+      "verdict": "yes"
+     }
+    },
+    {
+     "act": {
       "this": "p1",
       "form": "water"
      },
@@ -1814,7 +1946,8 @@
      "room": {
       "loose": [
        "b1",
-       "p1"
+       "p1",
+       "s1"
       ]
      },
      "p1": {
@@ -1840,7 +1973,13 @@
       ]
      },
      "c1": {
-      "kind": "eden:watering_can"
+      "kind": "eden:watering_can",
+      "fields": {
+       "water": 5000
+      }
+     },
+     "s1": {
+      "kind": "eden:sink"
      }
     },
     "moves": {
@@ -1922,6 +2061,20 @@
     },
     {
      "act": {
+      "this": "c1",
+      "form": "fill",
+      "args": {
+       "from": "s1"
+      }
+     },
+     "now_us": 144000000000,
+     "receipt": "rw2_fill",
+     "expect": {
+      "verdict": "yes"
+     }
+    },
+    {
+     "act": {
       "this": "p1",
       "form": "water"
      },
@@ -1934,7 +2087,8 @@
         "event": "eden:watered",
         "node": "p1",
         "changes": [
-         0
+         0,
+         1
         ]
        },
        {
@@ -3353,6 +3507,176 @@
      }
     }
    }
+  },
+  {
+   "name": "a_can_with_250_g_leaves_250_g_in_the_bed_and_is_empty",
+   "state": {
+    "actor": "b1",
+    "now_us": 0,
+    "nodes": {
+     "room": {
+      "loose": [
+       "b1",
+       "p1"
+      ]
+     },
+     "b1": {
+      "hands": {
+       "left": null,
+       "right": "c1"
+      },
+      "effector_mm": [
+       0,
+       400,
+       300
+      ]
+     },
+     "p1": {
+      "kind": "eden:planter",
+      "fields": {
+       "stage": "seed",
+       "water": {
+        "value": 398500,
+        "per_s": -15,
+        "set_us": 0
+       }
+      }
+     },
+     "c1": {
+      "kind": "eden:watering_can",
+      "fields": {
+       "water": 250
+      }
+     }
+    }
+   },
+   "do": [
+    {
+     "act": {
+      "this": "p1",
+      "form": "water"
+     },
+     "receipt": "w1",
+     "expect": {
+      "verdict": "yes",
+      "changes": [
+       {
+        "change": "set",
+        "node": "c1",
+        "field": "water",
+        "n": 28,
+        "to": 0
+       },
+       {
+        "change": "set",
+        "node": "p1",
+        "field": "water",
+        "n": 28,
+        "to": {
+         "value": 648500,
+         "per_s": -15,
+         "set_us": 0
+        }
+       }
+      ]
+     }
+    },
+    {
+     "act": {
+      "this": "p1",
+      "form": "water"
+     },
+     "receipt": "w2",
+     "expect": {
+      "verdict": "no"
+     }
+    }
+   ]
+  },
+  {
+   "name": "a_bed_takes_only_what_it_has_room_for",
+   "state": {
+    "actor": "b1",
+    "now_us": 0,
+    "nodes": {
+     "room": {
+      "loose": [
+       "b1",
+       "p1"
+      ]
+     },
+     "b1": {
+      "hands": {
+       "left": null,
+       "right": "c1"
+      },
+      "effector_mm": [
+       0,
+       400,
+       300
+      ]
+     },
+     "p1": {
+      "kind": "eden:planter",
+      "fields": {
+       "stage": "seed",
+       "water": {
+        "value": 3000000,
+        "per_s": -15,
+        "set_us": 0
+       }
+      }
+     },
+     "c1": {
+      "kind": "eden:watering_can",
+      "fields": {
+       "water": 2500
+      }
+     }
+    }
+   },
+   "do": [
+    {
+     "act": {
+      "this": "p1",
+      "form": "water"
+     },
+     "receipt": "w1",
+     "expect": {
+      "verdict": "yes",
+      "changes": [
+       {
+        "change": "set",
+        "node": "c1",
+        "field": "water",
+        "n": 28,
+        "to": 1500
+       },
+       {
+        "change": "set",
+        "node": "p1",
+        "field": "water",
+        "n": 28,
+        "to": {
+         "value": 4000000,
+         "per_s": -15,
+         "set_us": 0
+        }
+       }
+      ]
+     }
+    },
+    {
+     "act": {
+      "this": "p1",
+      "form": "water"
+     },
+     "receipt": "w2",
+     "expect": {
+      "verdict": "no"
+     }
+    }
+   ]
   }
  ]
 }

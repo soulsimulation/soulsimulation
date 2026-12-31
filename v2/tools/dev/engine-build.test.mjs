@@ -6,7 +6,7 @@ import { execFileSync } from 'node:child_process';
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { engineBuild, engineKey, PROGRAMS } from './engine-build.mjs';
+import { engineBuild, engineKey, engineTrees, ownAddons, PROGRAMS } from './engine-build.mjs';
 
 const git = (cwd, ...a) => execFileSync('git', a, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
 function checkout(root, name) {
@@ -35,6 +35,26 @@ test('the key is the trees of v2/ and content/ on disk, ignored files left out',
   const edited = engineKey(co); assert.notEqual(edited, clean, 'an uncommitted v2/ edit is a new version');
   writeFileSync(join(co, 'content/move.json'), '{"a":1}\n'); assert.notEqual(engineKey(co), edited, 'content/ is in the key');
   assert.equal(git(co, 'status', '--porcelain', '--', 'v2/crates'), 'M v2/crates/a.rs', 'the checkout\'s own index is untouched');
+});
+
+// 27 Dec 2026: a player's own add-on in the sources of a release made the next start build the engine for 4 to 14 minutes.
+test('an add-on of one\'s own does not count, loose or committed; a shipped one does', (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'engine-build-')); t.after(() => rmSync(root, { recursive: true, force: true }));
+  const co = checkout(root, 'a'), addon = (name, text) => { mkdirSync(join(co, 'v2/addons', name), { recursive: true }); writeFileSync(join(co, 'v2/addons', name, 'rule.rs'), text); };
+  const commit = (text) => { git(co, 'add', '-A'); git(co, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', text); };
+  addon('evening-rain', '// rain\n'); writeFileSync(join(co, 'v2/addons/build.sh'), '# builds\n'); commit('shipped'); git(co, 'tag', 'v0.202');
+  const released = engineKey(co);
+  addon('sunday storm*', '// storm\n'); addon('fog', '// fog\n');
+  assert.deepEqual([ownAddons(co).sort(), engineKey(co)], [['fog', 'sunday storm*'], released], 'loose');
+  commit('mine');
+  assert.deepEqual([ownAddons(co).sort(), engineKey(co)], [['fog', 'sunday storm*'], released], 'committed, on top of the release');
+  assert.equal(engineTrees(co, { whole: true }).v2, git(co, 'rev-parse', 'HEAD:v2'), 'whole, as a kit names them');
+  assert.equal(git(co, 'status', '--porcelain'), '', 'the checkout\'s own index is untouched');
+  addon('evening-rain', '// more rain\n'); assert.notEqual(engineKey(co), released, 'a changed shipped one');
+  addon('evening-rain', '// rain\n'); assert.equal(engineKey(co), released);
+  writeFileSync(join(co, 'v2/addons/build.sh'), '# other\n'); assert.notEqual(engineKey(co), released, 'a file beside the add-ons');
+  git(co, 'checkout', '-q', '--', 'v2/addons/build.sh'); git(co, 'tag', 'v0.203');
+  assert.deepEqual([ownAddons(co), engineKey(co).split('-')[0]], [[], git(co, 'rev-parse', 'HEAD:v2')], 'in the next release they are shipped, and count');
 });
 
 test('a scratch index keeps racy file timestamps detectable', (t) => {
@@ -178,10 +198,9 @@ test('#7626: with cargo, a source put back with an old time is compiled again an
   assert.equal(run(second.bin), 'two'); assert.equal(run(join(second.shared, 'bin')), 'two');
 });
 
-test('#9623: run.sh\'s two tools answer in a checkout reached through a link (they did nothing and said nothing)', (t) => {
+test('#9623: run.sh\'s tool answers in a checkout reached through a link (it did nothing and said nothing)', (t) => {
   const root = mkdtempSync(join(tmpdir(), 'engine-link-')); t.after(() => rmSync(root, { recursive: true, force: true }));
   symlinkSync(join(import.meta.dirname, '../../..'), join(root, 'co'));
   const run = (...a) => execFileSync(process.execPath, [join(root, 'co/v2/tools/dev', a[0]), ...a.slice(1)], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
   assert.match(run('engine-build.mjs', '--key'), /^[0-9a-f]{40}-[0-9a-f]{12}\n$/);
-  assert.throws(() => run('page-reuse.mjs', 'fresh', join(root, 'no-page'), join(root, 'no-package')), /Command failed/, 'no page is not a fresh one');
 });

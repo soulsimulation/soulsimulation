@@ -18,9 +18,13 @@ import { apiPath } from '../world-path.ts';
 import { mergeStatic } from './static-merge.ts';
 import { preciseBounds } from './fast-geometry.ts';
 import { addShadowProxy } from './shadow-proxy.ts';
+import { mirrorPlainLight } from './plain-metal.ts';
+import { LOOK_WORLDS } from '../rendering/look/first-names.ts';
+import { pageWorldId } from '../inline-config.ts';
 import { captureTexturePreparation, compileModel, fitTextures, uploadTextures } from './texture-budget.ts';
 import { decodedImagesOf, fetchInWorker, warmAssetWorker } from './asset-fetch.ts';
 import { early } from './lazy-assets.ts';
+import { modelLoads } from './model-loads.ts';
 import { levelSource, placeModel, type PlacedModel } from './placed-models.ts';
 
 /** Whose loader reads the files: the one LiveWorld hands over, or the page's own, whose code comes with the first model (gltf-loader.ts). `key`: what a
@@ -47,7 +51,9 @@ const failed = new Set<string>();
 /** Load (once) and parse a GLB by sha. Rejects on 404 or a parse error; a failure is retried after 30 s.
  *  A load still in flight on a loader that has since been replaced (LiveWorld re-mounts its scene on a new welcome and
  *  aborts the old scene's LoadingManager) is not reused, and its abort is not a failure: the new scene loads it again. */
-export function loadAsset(sha: string): Promise<GLTF> { return load(sha, prepare); }
+export function loadAsset(sha: string): Promise<GLTF> { return load(sha, mirrorsPlainLight(sha) ? prepareBrought : prepare); }
+/** Not in a world with a look of its own (LOOK_WORLDS), on no device: what stands there was made for that look. */
+export const mirrorsPlainLight = (sha: string, world = pageWorldId) => sources.has(sha) && !LOOK_WORLDS.has(world ?? '');
 /** Another level of detail of a file already shown (rendering/look/detail-levels.ts), by sha or address: loaded the same way, but its meshes stay as
  *  they are in the file (nothing merged, no shadow proxy, no pass over its vertices), and it is decoded off the main thread. */
 export const loadLevel = (file: string) => { if (!/^[0-9a-f]{64}$/.test(file)) setAssetSource(file, new URL(file, location.href).href); return load(file, dress, code().then((c) => c.decodeBeside())); };
@@ -63,12 +69,13 @@ function load(sha: string, prepare: (g: GLTF) => void, ready?: Promise<unknown>)
   // A download/resize may outlive its view. It may populate the shared asset cache, but must not prepare GPU work in
   // whichever unrelated world happens to be current when it finishes.
   const preparation = captureTexturePreparation();
-  const entry: { p: Promise<GLTF>; by: object | null; settled: boolean } = { p: download(r, assetUrl(sha), ready).then(async (g) => { stage('fit'); await fitTextures(g); stage('prepare'); prepare(g); stage('compile'); await compileModel(g, preparation); stage('upload'); await uploadTextures(g, preparation); stage('done'); return g; }), by: r.key, settled: false };
+  const entry: { p: Promise<GLTF>; by: object | null; settled: boolean } = { p: modelLoads.take(() => download(r, assetUrl(sha), ready).then(async (g) => { stage('fit'); await fitTextures(g); stage('prepare'); prepare(g); stage('compile'); await compileModel(g, preparation); stage('upload'); await uploadTextures(g, preparation); stage('done'); return g; })), by: r.key, settled: false };
   cache.set(sha, entry);
   // Only pending requests need their loader identity. A settled cache entry must not retain the old view through
   // GLTFLoader.manager's progress callbacks; the shared parsed asset itself remains reusable.
   entry.p.then(() => { entry.settled = true; entry.by = null; }, (e: unknown) => {
     if (cache.get(sha) !== entry) return;
+    stage('failed');
     if ((e as { name?: string })?.name === 'AbortError' || entry.by !== reader().key) { cache.delete(sha); return; }
     entry.settled = true; entry.by = null; failed.add(sha); setTimeout(() => { if (cache.get(sha) === entry) cache.delete(sha); failed.delete(sha); }, 30_000);
   });
@@ -139,10 +146,13 @@ function parseWithImages(l: GLTFLoader, buffer: ArrayBuffer, path: string): Prom
   return parsed.then((g) => { release(); return g; }, (e: unknown) => { release(); throw e; });
 }
 export function assetFailed(sha: string) { return failed.has(sha); }
+/** Code on its way that draws something in the world (fx/given-off-late.ts): a still waits for it as for a model. */
+const parts = new Set<Promise<unknown>>();
+export function settlesWith(part: Promise<unknown>) { parts.add(part); const gone = () => { parts.delete(part); }; part.then(gone, gone); }
 /** W1: shot readiness includes parsing, texture upload and attached GLBs, without a fixed delay. */
 export async function whenAssetsSettled() {
   for (;;) {
-    const pending = [...cache.values()].filter(e => !e.settled).map(e => e.p);
+    const pending: Promise<unknown>[] = [...[...cache.values()].filter(e => !e.settled).map(e => e.p), ...parts];
     if (!pending.length) return;
     await Promise.allSettled(pending);
   }
@@ -169,6 +179,13 @@ function prepare(g: GLTF) {
   g.userData.bounds = box.isEmpty() ? new THREE.Box3(new THREE.Vector3(-0.5, 0, -0.5), new THREE.Vector3(0.5, 1, 0.5)) : box;
   // lane PERF2: and its opaque casters become one shadow-only proxy (shadow-proxy.ts); after the bounds, which fit the model
   if (!g.animations.length) try { g.userData.shadowCasters = addShadowProxy(g.scene); } catch (e) { console.warn('shadow proxy skipped', e); }
+}
+
+/** A model a creator brought (`sources`): its metal has something to mirror in the plain look too (plain-metal.ts). */
+function prepareBrought(g: GLTF) {
+  dress(g);   // first: it takes the metal from painted packs
+  g.scene.traverse((o) => { const m = (o as THREE.Mesh).material; if (m) for (const mat of Array.isArray(m) ? m : [m]) mirrorPlainLight(mat); });
+  prepare(g);
 }
 
 export type ModelInstance = {

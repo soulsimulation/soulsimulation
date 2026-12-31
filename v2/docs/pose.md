@@ -71,7 +71,7 @@ so that flying, throwing and moving decks need no new stored shape. Code: `v2/cr
     is zero: a catch ends the motion on purpose.
 11. **A controller takes a velocity in three dimensions, in the axes of the frame the body is in** (its parent's,
     rule 1, not the body's own facing; facing is B1's separate input), **and a mode** (`ControllerInput`). Only
-    walking on a surface is built; any other mode is `mode-not-built`.
+    walking on a surface is built.
 12. **Regions have kinds** (ground, water, air); a T2 link between two regions names the move that crosses it.
 
 ## Records and the fixtures

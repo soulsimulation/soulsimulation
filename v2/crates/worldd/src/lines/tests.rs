@@ -26,6 +26,7 @@ fn kept_at(by: i64) -> Kept {
         along: vec!["a".into()],
         calls_at: vec!["b".into()],
         hauls: Vec::new(),
+        driver: None,
         stands: 20 * M,
         waits: 60 * M,
         returns: false,
@@ -57,12 +58,13 @@ fn kept_at(by: i64) -> Kept {
         under: Some(under),
         lay: false,
         said: Calls::default(),
-        put: Vec3::ZERO,
+        put: (Vec3::ZERO, Quat::IDENTITY),
         others: Vec::new(),
         hauls: Vec::new(),
         wrote: None,
         draws: Vec::new(),
         rest: Micros::MIN,
+        turning: Micros::MIN,
     }
 }
 
@@ -109,6 +111,43 @@ fn i10182_a_line_keeps_the_world_awake_for_who_stands_on_its_way() {
     let one = Id::new(replica::ids::Scope([7; 16]), 1).unwrap();
     k.under.as_mut().unwrap().wall = Some((30 * M, one));
     assert!(k.awake(&|| Vec::new()));
+}
+
+/// #10926: one that is driven from its place 4, with nobody there: the world is awake until that is said of it and it has
+/// come to its stop, and not for as long as it stands there. One that goes by itself is asked nothing of the kind.
+#[test]
+fn i10926_a_line_nobody_drives_keeps_the_world_awake_until_it_stands() {
+    let thing = Id::new(replica::ids::Scope([7; 16]), 1).unwrap();
+    let (slots, here) = (Slots::new(), |_: Id| false);
+    let mut k = kept();
+    let found = Found {
+        section: Section {
+            along: vec!["a".into()],
+            calls_at: vec!["b".into()],
+            hauls: Vec::new(),
+            driver: None,
+            stands: 20 * M,
+            waits: 60 * M,
+            returns: false,
+            speed: 8 * M,
+            turn: None,
+        },
+        things: Vec::new(),
+        way: None,
+        stops: Vec::new(),
+    };
+    k.found = Some(found);
+    assert!(!k.turns(&slots, &here, thing) && !k.goes_alone());
+    k.found.as_mut().unwrap().section.driver = Some(4);
+    assert!(k.turns(&slots, &here, thing), "nobody drives it any more");
+    k.under.as_mut().unwrap().line.drives(false);
+    assert!(!k.turns(&slots, &here, thing), "said of it");
+    assert!(k.goes_alone(), "it goes to its stop");
+    let line = &mut k.under.as_mut().unwrap().line;
+    line.stands = true;
+    assert!(!k.goes_alone() && !k.turns(&slots, &here, thing));
+    let before = [500_000, 70 * M];
+    assert!(!k.awake(&|| vec![(before, 300_000)]), "it stands there");
 }
 
 /// Somebody stands so near before a stop that the thing cannot leave it: it comes to a stand inside its stop, never past
@@ -296,6 +335,7 @@ fn coupled(at: i64) -> Under {
         along: vec!["a".into()],
         calls_at: vec!["b".into()],
         hauls: vec!["c".into()],
+        driver: None,
         stands: 20 * M,
         waits: 60 * M,
         returns: true,
@@ -330,7 +370,8 @@ fn coupled(at: i64) -> Under {
             top: 2 * M,
             doors: Vec::new(),
         };
-        Behind::new(&of, 6 * M, own, b.stations.clone(), Vec3::ZERO).unwrap()
+        let put = (Vec3::ZERO, Quat::IDENTITY);
+        Behind::new(&of, 6 * M, own, b.stations.clone(), put).unwrap()
     });
     let behind: Vec<Behind> = behind.collect();
     assert_eq!(behind.len(), 2, "both are coupled");

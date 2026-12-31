@@ -24,7 +24,6 @@
   "ignorePatterns": [
     "dist/**",
     "node_modules/**",
-    "simulation/env.d.ts",
     ".cloudflare/**",
     "**/.wrangler/**"
   ],

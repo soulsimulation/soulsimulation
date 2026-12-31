@@ -5,15 +5,15 @@
   "state": {
     "music": {"n":28,"type":"enum","values":["silent","calm","happy","sad"],"default":"silent","audience":{"rule":"everyone"}}
   },
-  "links": {"player":{"n":1,"from":"soul","most":1,"audience":{"rule":"everyone"}}},
-  "points": {"player":{"role":"stand","at_mm":[0,0,450]}},
+  "links": {"player":{"n":1,"from":"soul","most":1,"within_mm":1000,"audience":{"rule":"everyone"}}},
+  "points": {"player":{"role":"stand","at_mm":[0,0,600]},"keys":{"role":"contact","at_mm":[0,858,60]}},
   "geometry": {"bounds_mm":[1100,1000,450]},
   "forms": {
     "play": {
       "who": "anyone",
       "starts": "act",
       "needs": [{"need":"state","field":"music","is":"silent"},{"need":"unlinked","link":"player"}],
-      "steps": [{"step":"walk_to","point":"player"}],
+      "steps": [{"step":"walk_to","point":"player"},{"step":"move","move":"touch","at":"keys"}],
       "effects": [
         {"change":"link","link":"player","from":"actor","event":"took_up_playing"},
         {"change":"set","field":"music","to":"calm","event":"played_calm"}
@@ -23,7 +23,7 @@
       "who": "anyone",
       "starts": "act",
       "needs": [{"need":"state","field":"music","is":"silent"},{"need":"unlinked","link":"player"}],
-      "steps": [{"step":"walk_to","point":"player"}],
+      "steps": [{"step":"walk_to","point":"player"},{"step":"move","move":"touch","at":"keys"}],
       "effects": [
         {"change":"link","link":"player","from":"actor","event":"took_up_playing"},
         {"change":"set","field":"music","to":"happy","event":"played_happy"}
@@ -33,7 +33,7 @@
       "who": "anyone",
       "starts": "act",
       "needs": [{"need":"state","field":"music","is":"silent"},{"need":"unlinked","link":"player"}],
-      "steps": [{"step":"walk_to","point":"player"}],
+      "steps": [{"step":"walk_to","point":"player"},{"step":"move","move":"touch","at":"keys"}],
       "effects": [
         {"change":"link","link":"player","from":"actor","event":"took_up_playing"},
         {"change":"set","field":"music","to":"sad","event":"played_sad"}

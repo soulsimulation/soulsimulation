@@ -34,10 +34,11 @@ export function linkPlace(search: string): LinkPlace | null {
 /** How far back and up the camera stands from a linked point, m: a person there fills a fair part of the picture. */
 const BACK = 22, UP = 12;
 
-/** The camera looking at (x, z) on the ground, or null when the point is off a world `extent` m across. */
+/** The camera looking at (x, z), or null when the point is off the map. `ground` is the height there, null outside the
+ *  world's ground, wherever that lies (WorldEntityLayer.groundAt); `extent` is null while no world is read, and then
+ *  no point is off it. */
 export function pointPose(x: number, z: number, ground: number | null, extent: number | null): { target: [number, number, number]; eye: [number, number, number] } | null {
-  const half = extent !== null && Number.isFinite(extent) && extent > 0 ? extent / 2 : Infinity;
-  if (Math.abs(x) > half || Math.abs(z) > half) return null;
+  if (ground === null && extent !== null) return null;
   const y = ground ?? 0;
   return { target: [x, y, z], eye: [x, y + UP, z + BACK] };
 }
@@ -60,6 +61,12 @@ const said = new Set<string>(), listeners = new Set<(n: string | null) => void>(
 export function sayLinkNote(text: string): void {
   if (said.has(text)) return;
   said.add(text); note = text;
+  for (const f of listeners) f(note);
+}
+/** Takes the note `text` back, once what it says is no longer so (#12168). */
+export function endLinkNote(text: string): void {
+  if (note !== text) return;
+  note = null;
   for (const f of listeners) f(note);
 }
 export function linkNote(): string | null { return note; }

@@ -861,6 +861,8 @@ fn start_world_of(
     souls: u64,
 ) -> answers::World {
     let mut cfg = Config::new(LINEAGE, 1);
+    // Rung 0 replays the log and holds it against its last part's state (#11928).
+    cfg.state_every = 0;
     cfg.measures = false;
     cfg.bodies = Some(Box::new(move |p: &Placed| bodies_of(souls, p)));
     cfg.engine = Some((

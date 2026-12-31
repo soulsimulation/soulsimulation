@@ -9,8 +9,6 @@ import { templateFromGltf } from './people.ts';
 import { HumanViews, setHumanGround, type SampledHuman } from './humans.ts';
 import { TakePeople } from './take-replay.ts';
 import { recordedHeldSet, recordedConsumeMove } from './held-entry.ts';
-import { addAll, emptyWorld, human } from '../../engine/world/factory.ts';
-import { provingGround } from '../../engine/scenes/proving-ground.ts';
 import { chunkOf } from '../../../../apps/web/src/v2-engine/takes.ts';
 import type { Take } from '../../engine/take/types.ts';
 
@@ -47,39 +45,6 @@ test('take replay delivers sampled held records to the human view through forwar
   } finally { people.dispose(); }
 });
 
-test('actual replay preserves the previous native hand-record projection for absent, falsy and present owners at the sampled clock', () => {
-  const source = chunkOf([{ entity: 'person', soul: 'soul', name: 'Person', heading: 0, samples: [{ at: 0, p: [0, 0, 0] }] }],
-    120, { rulesVersion: 'held-test', datetime: null }, 40).take as unknown as Take;
-  const present = { handActuator: { target: 'lamp', at: [0, 1, 0], startTick: 120 },
-    handTransferV1: { mode: 'take', hand: 'right', startTick: 120, reach: .65 },
-    wateringV1: { item: 'can', target: 'bed', stage: 'pour', face: 0, hold: [0, 1, 0], seconds: 1, levelAfter: .5, startTick: 120 },
-    letGoV1: { startTick: 120, seconds: 1.1 },
-    cupV1: { item: 'cup', stage: 'drink', face: 0, hand: 'right', startTick: 120, cupYaw: 0, spin: 0 } };
-  const states = [{}, { handActuator: null, handTransferV1: false, wateringV1: 0, letGoV1: '', cupV1: undefined }, present];
-  for (const state of states) {
-    const take = structuredClone(source);
-    for (const [key, value] of Object.entries(state)) take.changes.push([0, 'person', key, value]);
-    const people = new TakePeople(take), views = (people as unknown as { humans: HumanViews }).humans;
-    let actual: SampledHuman | undefined;
-    views.setFrame = frame => { actual = frame[0]; };
-    try {
-      // Fractional sample time catches accidentally using the render clock, integer ticks or chunk-relative time.
-      people.show(.675, 9000);
-      const time = (120 + 13.5) * .05; // preserve the old expression's exact floating-point result
-      const old: Partial<SampledHuman> = state === present ? {
-        handActuator: present.handActuator as SampledHuman['handActuator'], handActuatorTime: time,
-        transfer: present.handTransferV1 as SampledHuman['transfer'], transferTime: time,
-        watering: present.wateringV1 as SampledHuman['watering'], wateringTime: time,
-        letGo: present.letGoV1, letGoTime: time, cup: present.cupV1 as SampledHuman['cup'], cupTime: time,
-      } : {};
-      for (const field of ['handActuator', 'transfer', 'watering', 'letGo', 'cup'] as const) {
-        assert.deepEqual(actual![field], old[field], field + ' keeps the previous exact truthiness and key');
-        assert.equal(actual![`${field}Time`], old[`${field}Time`], field + ' keeps its recorded take clock');
-      }
-    } finally { people.dispose(); }
-  }
-});
-
 const rigDir = process.env.HUMAN_RIG_DIR ?? fileURLToPath(new URL('../../public/modular/environment/', import.meta.url));
 async function productionTemplate() {
   const loader = new GLTFLoader();
@@ -88,6 +53,27 @@ async function productionTemplate() {
   const wire = CHARACTER_WIRE.woman, mesh = await load(wire.mesh), clips = await load(wire.clips);
   mesh.animations = clips.animations; return templateFromGltf('woman', mesh);
 }
+
+// #12031: what only the old engine wrote is read nowhere any more. Should such a record turn up after all, the body is drawn as without it.
+test('a record of the old engine in a take changes nothing, and a body at one of its acts is drawn standing: no error, no missing body', async () => {
+  const source = await productionTemplate(), clean = chunkOf([{ entity: 'person', soul: 'soul', name: 'Person', heading: .25, samples: [{ at: 0, p: [1000, 0, -1000] }], gestures: [{ start: 500_000, end: 1_500_000, activity: 'nod' }] }],
+    0, { rulesVersion: 'held-test', datetime: null }, 40).take as unknown as Take;
+  const old = { handActuator: { target: 'lamp', at: [1.3, 1, -1], startTick: 4 }, itemTransferV1: { item: 'cup', mode: 'pick-up', startTick: 4 }, heldItemsV1: { right: 'cup' },
+    handTransferV1: { mode: 'take', hand: 'right', startTick: 4, reach: .65 }, carryContactV1: { item: 'crate' }, wateringV1: { item: 'can', target: 'bed', stage: 'pour', face: 0, hold: [1.3, 1, -1], seconds: 1, levelAfter: .5, startTick: 4 },
+    letGoV1: { startTick: 4, seconds: 1.1 }, cupV1: { item: 'cup', stage: 'drink', face: 0, hand: 'right', startTick: 4, cupYaw: 0, spin: 0 }, rps: { start: 4, shoot: 20, shape: 'rock' },
+    sleepPose: { mat: 'mat', standingFraction: 0 }, grip: { entity: 'beam', slot: 'lift-far' }, proneYaw: .4, phaseK: .5 };
+  const draw = (take: Take) => { const people = new TakePeople(take), views = (people as unknown as { humans: HumanViews }).humans; people.setTemplates([source]);
+    const setFrame = views.setFrame.bind(views); views.setFrame = (all, ...more) => setFrame(all.map(({ bodyModel: _, ...p }) => p as SampledHuman), ...more);
+    try { return [.1, .3, .6, 1.2, 1.7].map((t) => { people.show(t, t); const body = views.bodyObject('person'); assert(body, `a body at ${t} s`);
+      const head = body.getObjectByName('Head')!.getWorldPosition(new THREE.Vector3()); return { points: views.meshPoints('person', 1), head: head.y }; }); } finally { people.dispose(); } };
+  setHumanGround(() => 0);
+  try {
+    const plain = draw(clean), stray = structuredClone(clean); for (const [key, value] of Object.entries(old)) stray.changes.push([4, 'person', key, value]); stray.changes.sort((a, b) => a[0] - b[0]);
+    for (const [i, d] of draw(stray).entries()) assert(JSON.stringify(d) === JSON.stringify(plain[i]), `picture ${i} is the same as without them`);
+    for (const activity of ['rps', 'operate', 'lie-down', 'prone-wait', 'prone-reach', 'push-up', 'kneel-up']) { const take = structuredClone(clean); take.changes = [...take.changes.filter((c) => c[0] === 0), [1, 'person', 'activity', activity], ...Object.entries(old).map(([key, value]) => [1, 'person', key, value] as Take['changes'][number])];
+      for (const [i, d] of draw(take).entries()) assert(Math.abs(d.head - plain[0].head) < .25 && d.points.every((p) => p.p.every(Number.isFinite)), `${activity}: it stands, head at ${d.head.toFixed(2)} m, picture ${i}`); }
+  } finally { setHumanGround(null); }
+});
 
 test('consume observation is stored and cleared on a production human without gaining pose authority', async () => {
   const source = await productionTemplate(), plain = new HumanViews(), observed = new HumanViews();
@@ -104,10 +90,6 @@ test('consume observation is stored and cleared on a production human without ga
     assert.deepEqual(observed.meshPoints(person.id, 1), points, 'metadata adds no consume pose, hand or root displacement');
     observed.setFrame([person], 70);
     assert.equal(observed.consumeMoveOf(person.id), undefined, 'legacy sampled input clears a prior observation');
-    observed.setFrame([{ ...person, consumeMove: record }], 70);
-    const world = addAll(emptyWorld('consume-test', provingGround()), human(person.id, 1, -1));
-    observed.onTick(world);
-    assert.equal(observed.consumeMoveOf(person.id), undefined, 'old tick input makes no consume claim');
   } finally { plain.clear(); observed.clear(); setHumanGround(null); }
 });
 
@@ -116,12 +98,7 @@ test('held metadata adds no pose, attachment or movement authority over standing
   old.setTemplates([source]); current.setTemplates([source]); setHumanGround(() => 0);
   const controls: Partial<SampledHuman>[] = [{ activity: 'nod' }, { activity: 'nod', baseActivity: 'sit', seatHeight: .45 },
     { activity: 'nod', hands: { left: [1.15, 1.1, -.8] } },
-    { activity: 'handshake', partner: 'partner' }, { activity: 'idle', handHold: { with: 'partner', hand: 'left', since: 0 } as SampledHuman['handHold'], handGameTick: 1400, handGameDt: .05 },
-    { activity: 'idle', handActuator: { target: 'switch', at: [1.3, 1.1, -1], startTick: 1395 }, handActuatorTime: 70 },
-    { activity: 'idle', transfer: { mode: 'take', hand: 'right', startTick: 1395, reach: .65 }, transferTime: 70 },
-    { activity: 'idle', watering: { item: 'can', target: 'bed', stage: 'pour', face: .25, hold: [1.3, 1.1, -1], seconds: 1, levelAfter: .5, startTick: 1395 }, wateringTime: 70 },
-    { activity: 'idle', letGo: { startTick: 1395, seconds: 1.1 }, letGoTime: 70 },
-    { activity: 'idle', cup: { item: 'cup', stage: 'drink', face: .25, hand: 'right', startTick: 1395, sips: 1, from: 1, sip: .5, cupYaw: 0, spin: 0 }, cupTime: 70 }];
+    { activity: 'handshake', partner: 'partner' }, { activity: 'idle', handHold: { with: 'partner', hand: 'left', since: 0 } as SampledHuman['handHold'], handGameTick: 1400, handGameDt: .05 }];
   try {
     for (const control of controls) for (const observation of [held(0, 2), held(500_000, 1), held(1_000_000, 0), held(1_500_000), held(0, 2)]) {
       const person: SampledHuman = { id: 'metadata-person', p: [1, 0, -1], yaw: .25, walk: 0, walkDist: 0, activityAge: .7, ...control };

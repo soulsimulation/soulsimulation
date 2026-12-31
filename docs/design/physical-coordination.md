@@ -176,40 +176,10 @@ and is a discovery source, never a wholesale upgrade. Full refs and original rep
 research archive; the original source lineage is not assumed available in a clean public checkout. The inventory
 issue must publish sanitized provenance/fixtures needed by future workers before assigning recovery work.
 
-**The manifest (PC01, [#680](https://github.com/soulsimulation/soulsimulation/issues/680)).**
-[`physical-coordination-manifest.json`](physical-coordination-manifest.json) is the finite inventory, pinned to
-`main` `df69a3ca`. It has:
-
-- one row for each of the 68 Lab selector ids;
-- one row for the hidden `raise-cancel-proof` route;
-- 14 rows for native primitives and generated builds;
-- 14 rows for asset needs.
-
-Each row names:
-
-- its class: `runnable`, `refusal-probe` or `showcase`;
-- its current source;
-- its primitives and assets;
-- its in-tree evidence;
-- the PC issue that owns the remaining work.
-
-The Lab proof grades listed in the manifest are historical.
-
-The two historical failures are recorded in the tree with their exact causes. Their rows stay `unresolved`.
-- **Kitchen** stops at `carry.path-occupied`.
-- **West house** stops at `carry.gather-stuck`.
-
-Both causes come from `FULL_RED` in `mars/viewer/engine/test/year-build-houses.test.ts`.
-
-The candidate refs above are not objects in this repository, so the manifest lists each one as a missing-source
-blocker, with the PCs it blocks. After a pnpm install, run `node tools/physical-manifest/check.mjs`. CI runs
-`node --test tools/physical-manifest/check.test.mjs` in the `soul-tools` job. The check reports:
-- a selector id is missing or extra;
-- a source or research path, catalog id or library def does not exist;
-- the pinned source or a reachable research baseline is not a commit in this repository, or a ref listed as missing
-  is in fact present (`git cat-file`, failing closed).
-
-Add a row when you add a scenario.
+**The manifest (PC01, [#680](https://github.com/soulsimulation/soulsimulation/issues/680))** listed the 68 scenarios of the
+old engine's Lab, with the primitives, assets and evidence of each. The Lab is deleted, and the list and its check went with
+it. The last commit that holds them, for whoever wants an example of one: `ef897d1085`
+(`docs/design/physical-coordination-manifest.json`, `mars/viewer/app/lab`).
 
 ## Interactive asset coverage
 

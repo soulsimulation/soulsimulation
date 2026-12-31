@@ -256,6 +256,66 @@ fn an_old_approval_never_takes_the_seat_from_a_newer_one_and_one_token_stands() 
     );
 }
 
+/// A poll and a revoke take one lock, so one comes first: whichever it is, no key opens the Soul after the revoke, and
+/// the approval that the owner gives next does.
+#[test]
+fn a_disconnected_soul_has_no_key_until_its_owner_approves_again() {
+    let (p, tokens) = store();
+    let file = || std::fs::read_to_string(&tokens).expect("the tokens file");
+    let Poll::Token { grant, .. } = pair(&p, "acct_owner", "studio laptop", None, false, T0) else {
+        panic!("a token")
+    };
+    let Poll::Token { grant: other, .. } = pair(&p, "acct_owner", "phone", None, false, T0) else {
+        panic!("a token")
+    };
+    let approved = |soul: &str, now: u64| {
+        let (secret, code) = ask(&p, "garage mini", Some(soul), false, now);
+        p.approve("acct_owner", &code, now).expect("approved");
+        (secret, code)
+    };
+    let (theirs, _) = approved(&other, T0 + 10);
+
+    // The revoke first: two devices were approved, and neither has a key by it, however often it asks.
+    let waiting = [approved(&grant, T0 + 10), approved(&grant, T0 + 11)];
+    p.revoke("acct_owner", &grant).expect("revoked");
+    for (secret, code) in &waiting {
+        for now in [T0 + 20, T0 + 40] {
+            assert_eq!(p.poll(secret, now), Poll::Refused("declined".into(), None));
+        }
+        assert_eq!(
+            p.approve("acct_owner", code, T0 + 41).map_err(|(e, _)| e),
+            Err("already-declined")
+        );
+    }
+    assert!(!file().contains(&grant), "{}", file());
+    let alone = |now: &str| {
+        let souls = p.souls("acct_owner").expect("souls");
+        assert!(souls.contains(&(grant.clone(), None)), "{now}: {souls:?}");
+    };
+    alone("revoked first");
+
+    // The poll first: its device has a key, which ends with the revoke and is not handed over once more.
+    let (secret, _) = approved(&grant, T0 + 50);
+    let Poll::Token { token, .. } = p.poll(&secret, T0 + 51) else {
+        panic!("what the owner approves after a revoke connects")
+    };
+    let hash = to_hex(&sha256(token.as_bytes()));
+    assert!(file().contains(&hash));
+    p.revoke("acct_owner", &grant).expect("revoked");
+    assert_eq!(
+        p.poll(&secret, T0 + 60),
+        Poll::Refused("delivered".into(), None)
+    );
+    assert!(!file().contains(&grant), "{}", file());
+    alone("polled first");
+
+    // Another account ends nothing, and another Soul's approval stands.
+    let (secret, _) = approved(&grant, T0 + 70);
+    assert_eq!(p.revoke("acct_other", &grant), Err("not-yours"));
+    assert!(matches!(p.poll(&secret, T0 + 71), Poll::Token { .. }));
+    assert!(matches!(p.poll(&theirs, T0 + 71), Poll::Token { .. }));
+}
+
 #[test]
 fn a_request_is_approved_once() {
     let (p, _) = store();
@@ -733,10 +793,10 @@ fn the_world_page_lists_its_creators_request_only_to_the_grant_holder() {
     p.ask_world(&soul, "eden").expect("its world");
     let mine = asked("creator", Some(creator), T0 + 1);
     let codes = |holds: &dyn Fn(&str) -> bool| -> Vec<(String, Option<String>)> {
-        p.waiting("eden", here, T0 + 2, holds)
+        p.waiting("acct_owner", "eden", Some(here), T0 + 2, holds)
             .expect("the list")
             .into_iter()
-            .map(|(code, _, _, soul, ..)| (code, soul))
+            .map(|w| (w.code, w.soul))
             .collect()
     };
     assert_eq!(
@@ -3324,6 +3384,169 @@ fn first_day_a_declined_request_ends_its_agents_wait_and_leaves_the_page() {
     );
 }
 
+/// #11909: two people with two accounts on one network press New Soul at once. A request that brings the mark of a page
+/// is offered to that page's person alone, from any network; another's look, approval or decline is refused and leaves it
+/// waiting. One without a mark is listed to both as nobody's, and the code is its proof, as before.
+#[test]
+fn a_new_souls_card_is_only_the_persons_whose_page_asked_for_it() {
+    use crate::accounts::serve::{App, now};
+    use serde_json::{Value, json};
+    let (pairing, _) = store();
+    let app = App {
+        store: crate::accounts::store::Store::open(std::path::Path::new(":memory:")).unwrap(),
+        verifier: None,
+        test_sign_in: true,
+        view_key: None,
+        origin: None,
+        mailbox_key: None,
+        pairing: Some(pairing),
+        log: Mutex::new(Box::new(std::io::sink())),
+        worlds: None,
+    };
+    let here: std::net::IpAddr = "192.0.2.7".parse().expect("an address");
+    let away: std::net::IpAddr = "198.51.100.9".parse().expect("an address");
+    let post = |from: std::net::IpAddr, path: &str, body: Value| -> (u16, Value) {
+        let body = body.to_string();
+        let (status, _, text, _) =
+            route::route(&app, "POST", path, None, body.as_bytes(), Some(from))
+                .expect("a pairing path");
+        (status, serde_json::from_str(&text).unwrap_or_default())
+    };
+    let mark = |who: &str| {
+        let (status, given) = post(
+            here,
+            "/v1/pair/mark",
+            json!({"test_person": who, "world": "eden"}),
+        );
+        assert_eq!(status, 200, "{given}");
+        given["mark"].as_str().expect("a mark").to_owned()
+    };
+    let ask = |from: std::net::IpAddr, name: &str, world: &str, mark: Option<&str>| {
+        let secret = to_hex(&random::<32>());
+        let (status, asked) = post(
+            from,
+            "/v1/pair/request",
+            json!({"secret_hash": to_hex(&sha256(secret.as_bytes())), "device": "laptop", "label": "Claude Code",
+                   "new": true, "name": name, "world": world, "scope": "soul", "for": mark}),
+        );
+        assert_eq!(status, 200, "{asked}");
+        let code = asked["code"].as_str().expect("a code").to_owned();
+        (secret, code, asked["marked"].clone())
+    };
+    let listed = |who: &str| -> Vec<(String, bool, bool)> {
+        let (status, list) = post(
+            here,
+            "/v1/pair/waiting",
+            json!({"test_person": who, "world": "eden"}),
+        );
+        assert_eq!(status, 200, "{list}");
+        let rows = list["waiting"].as_array().expect("a list");
+        rows.iter()
+            .map(|w| {
+                let is = |k: &str| w[k].as_bool().expect("a yes or no");
+                (
+                    w["code"].as_str().unwrap().to_owned(),
+                    is("yours"),
+                    is("near"),
+                )
+            })
+            .collect()
+    };
+    let answer = |path: &str, who: &str, code: &str| {
+        post(
+            away,
+            path,
+            json!({"test_person": who, "code": code, "confirm": true}),
+        )
+    };
+    let refused = (403, json!({"refused": "not-offered"}));
+    let p = app.pairing.as_ref().unwrap();
+
+    // Signed out there is no mark.
+    assert_eq!(post(here, "/v1/pair/mark", json!({"world": "eden"})).0, 401);
+    let (adas, bens) = (mark("Ada"), mark("Ben"));
+    assert_ne!(adas, bens);
+    let (secret_a, fern, took) = ask(here, "Fern", "eden", Some(&adas));
+    assert_eq!(took, json!(true));
+    let (secret_b, moss, _) = ask(here, "Moss", "eden", Some(&bens));
+    assert_eq!(listed("Ada"), vec![(fern.clone(), true, true)]);
+    assert_eq!(listed("Ben"), vec![(moss.clone(), true, true)]);
+    assert_eq!(listed("Cleo"), vec![], "nobody else sees either");
+    // Another person holding the code: refused each way, and the request still waits.
+    for path in ["/v1/pair/show", "/v1/pair/approve", "/v1/pair/decline"] {
+        assert_eq!(answer(path, "Ben", &fern), refused, "{path}");
+    }
+    assert_eq!(p.poll(&secret_a, now() + 2), Poll::Pending);
+    // Each approves their own and owns it alone.
+    for (who, code) in [("Ada", &fern), ("Ben", &moss)] {
+        assert_eq!(answer("/v1/pair/approve", who, code).0, 200, "{who}");
+        let (_, souls) = post(here, "/v1/account/souls", json!({"test_person": who}));
+        assert_eq!(souls["souls"].as_array().map(Vec::len), Some(1), "{souls}");
+    }
+    assert!(matches!(p.poll(&secret_b, now() + 2), Poll::Token { .. }));
+    // An answered one is not told to another either.
+    assert_eq!(answer("/v1/pair/show", "Ben", &fern), refused);
+
+    // Ada's mark ended with her approval: the text used again makes a request without one.
+    let (secret, again, took) = ask(here, "Reed", "eden", Some(&adas));
+    assert_eq!(took, json!(false));
+    for who in ["Ada", "Ben"] {
+        assert_eq!(listed(who), vec![(again.clone(), false, true)], "{who}");
+    }
+    assert_eq!(answer("/v1/pair/show", "Ben", &again).0, 200);
+    assert_eq!(answer("/v1/pair/approve", "Ben", &again).0, 200);
+    assert!(matches!(p.poll(&secret, now() + 2), Poll::Token { .. }));
+
+    // Asked from another network (Ada's text, passed on): her page alone lists it, and says it is not near.
+    let adas = mark("Ada");
+    let (_, passed_on, _) = ask(away, "Dune", "eden", Some(&adas));
+    assert_eq!(listed("Ada"), vec![(passed_on, true, false)]);
+    assert_eq!(listed("Ben"), vec![]);
+    // A mark of another world, or none of ours, is none.
+    for (world, bad) in [("mars", adas.as_str()), ("eden", "0123456789abcdef")] {
+        assert_eq!(ask(here, "Vale", world, Some(bad)).2, json!(false));
+    }
+}
+
+/// #11909: a mark stands for a day, an account keeps its newest sixteen, and a request that names a Soul is listed to
+/// the account that holds it alone.
+#[test]
+fn a_pages_mark_ends_and_a_named_souls_request_is_its_holders() {
+    let (p, _) = store();
+    let here: std::net::IpAddr = "192.0.2.7".parse().expect("an address");
+    let asked = |soul: Option<&str>, at: u64| {
+        let (_, code) = ask(&p, "laptop", soul, false, at);
+        p.ask_world(&code, "eden").expect("its world");
+        p.ask_from(&code, here, at);
+        code
+    };
+    let first = p.mark("acct_owner", "eden", T0).expect("a mark");
+    let code = asked(None, T0);
+    let end = T0 + souls::MARK_FOR;
+    assert_eq!(p.ask_marked(&code, &first, "eden", end - 1), Ok(true));
+    assert_eq!(p.ask_marked(&code, &first, "eden", end), Ok(false));
+    for _ in 0..16 {
+        p.mark("acct_owner", "eden", T0 + 1).expect("a mark");
+    }
+    assert_eq!(p.ask_marked(&code, &first, "eden", T0 + 2), Ok(false));
+    assert_eq!(p.mark("acct_owner", "Not A World", T0), Err("world"));
+    // answered, so that the list below holds the named Soul's alone (its mark was brought a day after T0)
+    assert_eq!(p.decline("acct_owner", &code, T0 + 3), Ok(Declined::Done));
+
+    let soul = "soul-0123456789abcdef0123456789abcdef-1";
+    p.register(soul, "acct_owner").expect("registered");
+    let named = asked(Some(soul), T0 + 700);
+    let codes = |who: &str| -> Vec<(String, bool)> {
+        p.waiting(who, "eden", Some(here), T0 + 701, |_| false)
+            .expect("the list")
+            .into_iter()
+            .map(|w| (w.code, w.yours))
+            .collect()
+    };
+    assert_eq!(codes("acct_owner"), vec![(named, true)]);
+    assert_eq!(codes("acct_other"), vec![]);
+}
+
 /// A request refused for another reason before the decline is left as it is, and the answer says why.
 #[test]
 fn first_day_a_decline_after_another_refusal_says_that_refusal() {
@@ -4676,7 +4899,7 @@ fn t6591_worlds_on_two_machines_pair_and_revoke_through_their_own_host_agents_an
 }
 
 #[test]
-#[allow(clippy::disallowed_methods)] // The pairing is held to a wall-time bound.
+#[allow(clippy::disallowed_methods)] // It waits for a pairing on another thread, within a bound.
 fn t6591_a_machine_slow_to_take_its_files_holds_no_pairing_on_another_machine() {
     let (mut p, _) = store();
     let (garden, forest, stand_in) = two_machines(&mut p);
@@ -4688,19 +4911,88 @@ fn t6591_a_machine_slow_to_take_its_files_holds_no_pairing_on_another_machine() 
     std::thread::scope(|s| {
         let revoke = s.spawn(|| p.revoke("acct_owner", &there.1));
         std::thread::sleep(std::time::Duration::from_millis(200));
-        assert!(!revoke.is_finished(), "the revoke waits on its machine");
-        let started = std::time::Instant::now();
-        let here = pair_in(&p, "acct_owner", "garden");
-        assert!(
-            started.elapsed() < std::time::Duration::from_secs(1),
-            "a pairing on the first machine waited {:?}",
-            started.elapsed()
-        );
-        assert!(read(&garden).contains(&token_line(&here)));
+        let pair = s.spawn(|| pair_in(&p, "acct_owner", "garden"));
+        // However long the disk takes, a pairing on the first machine ends while the second still holds the revoke.
+        for _ in 0..3_000 {
+            if pair.is_finished() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        let (paired, waits) = (pair.is_finished(), !revoke.is_finished());
+        // The machine is let go before anything is judged: the revoke it holds would never end, nor this test.
         stand_in.held.lock().unwrap().clear();
+        assert!(waits, "the revoke waits on its machine");
+        assert!(
+            paired,
+            "a pairing on the first machine waits for the second"
+        );
+        assert!(read(&garden).contains(&token_line(&pair.join().unwrap())));
         assert_eq!(revoke.join().unwrap(), Ok(()));
     });
     assert!(!read(&forest).contains(&token_line(&there)));
+}
+
+/// A poll whose world's machine is slow to take the key's file, and refuses it in the end, gives the Soul back to the
+/// approval, unless the owner disconnected the Soul in the meantime.
+#[test]
+#[allow(clippy::disallowed_methods)] // It waits for a poll on another thread to have reached the machine.
+fn an_approval_whose_key_did_not_reach_its_world_stands_until_the_soul_is_disconnected() {
+    for revoked in [false, true] {
+        let (mut p, _) = store();
+        let (_, forest, stand_in) = two_machines(&mut p);
+        p.reconcile_current_authority().unwrap();
+        let (_, grant) = pair_in(&p, "acct_owner", "forest");
+        let (secret, code) = ask(&p, "garage mini", Some(&grant), false, T0 + 10);
+        p.ask_world(&code, "forest").unwrap();
+        p.approve("acct_owner", &code, T0 + 10).expect("approved");
+        let is = |state: &str| {
+            let sql = "SELECT state = ?2 FROM pair_requests_v1 WHERE code = ?1";
+            let db = p.db.lock().unwrap();
+            db.query_row(sql, params![code, state], |r| r.get::<_, bool>(0))
+                .expect("the request")
+        };
+        // Within a bound; the machine answers before a wait fails, or the poll it holds would never end.
+        let wait = |what: &str, done: &dyn Fn() -> bool| {
+            for _ in 0..1_000 {
+                if done() {
+                    return;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            stand_in.held.lock().unwrap().clear();
+            panic!("{what}");
+        };
+        stand_in.held.lock().unwrap().insert("m2".into());
+        std::thread::scope(|s| {
+            let poll = s.spawn(|| p.poll(&secret, T0 + 20));
+            wait("the poll never came to its machine", &|| is("delivered"));
+            let revoke = revoked.then(|| s.spawn(|| p.revoke("acct_owner", &grant)));
+            wait("the revoke never came to the store", &|| {
+                !revoked || p.stored_hashes().is_empty()
+            });
+            stand_in.failing.lock().unwrap().insert("m2".into());
+            stand_in.held.lock().unwrap().clear();
+            assert_eq!(poll.join().unwrap(), Poll::Pending);
+            if let Some(revoke) = revoke {
+                assert_eq!(revoke.join().unwrap(), Err("tokens-file"));
+            }
+        });
+        stand_in.failing.lock().unwrap().clear();
+        assert!(copy_until_done(&p, std::time::Duration::from_secs(10)));
+        let got = p.poll(&secret, T0 + 40);
+        let text = std::fs::read_to_string(&forest).unwrap();
+        if revoked {
+            assert_eq!(got, Poll::Refused("delivered".into(), None));
+            assert_eq!(p.stored_hashes(), vec![]);
+            assert!(!text.contains(&grant), "{text}");
+        } else {
+            let Poll::Token { token, .. } = got else {
+                panic!("the same approval, once its machine answers: {got:?}")
+            };
+            assert!(text.contains(&token_line(&(token, grant.clone()))));
+        }
+    }
 }
 
 #[test]

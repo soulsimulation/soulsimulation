@@ -1,4 +1,4 @@
-// node --test tools/world-launcher/share-card.test.mjs (launcher, a fake world, the web build's own index.html)
+// node --test tools/world-launcher/share-card.test.mjs (launcher, the web build's own index.html)
 // #8158: every page shared the home page's picture, and a shared Soul (a `#soul/<id>` fragment) had no card at all. A
 // world's page now carries its own cover, and a Soul's link is a path (`/w/<slug>/soul/<id>`) with its own card.
 import { test } from 'node:test';
@@ -6,9 +6,9 @@ import assert from 'node:assert/strict';
 import { copyFileSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { addWorld, asker } from './ask-launcher.mjs';
 import { openLauncher } from './launcher.mjs';
 import { soulPathId, withWorldMeta } from './page-meta.mjs';
-import { testPort } from '../lib/test-port.ts';
 
 const indexHtml = new URL('../../apps/web/index.html', import.meta.url).pathname;
 const tag = (html, k) => new RegExp(`<meta (?:property|name)="${k}" content="([^"]*)"`).exec(html)?.[1] ?? null;
@@ -40,13 +40,11 @@ test('the launcher serves each world\'s own cover, and a Soul\'s path its card, 
   const dir = mkdtempSync(join(tmpdir(), 'launcher-share-card-'));
   const webDir = join(dir, 'web'), templatesDir = join(dir, 'templates'), dataDir = join(dir, 'data'); mkdirSync(webDir); mkdirSync(templatesDir);
   copyFileSync(indexHtml, join(webDir, 'index.html'));
-  const P = await testPort(5), base = `http://127.0.0.1:${P + 4}`, fake = new URL('./fake-world.mjs', import.meta.url).pathname;
   const binding = join(dir, 'binding.json'), routesFile = join(dir, 'routes.json');
-  const L = await openLauncher({ port: P + 4, range: [P, P + 3], dataDir, webDir, templatesDir, eager: 0, log: () => {}, cutoverBindingFile: binding,
-    publicOrigin: base, command: (w, port) => ({ cmd: process.execPath, args: [fake], env: { ...process.env, WORLD_KEY: w.slug, PORT: String(port) } }) });
+  const L = await openLauncher({ listen: false, dataDir, webDir, templatesDir, eager: 0, log: () => {}, cutoverBindingFile: binding });
+  const base = L.url, fetch = asker(L);
   t.after(async () => { await L.close(); rmSync(dir, { recursive: true, force: true }); });
-  const make = async (name) => { const r = await fetch(`${base}/__sim/worlds`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ name }) }); assert.equal(r.status, 201); return (await r.json()).slug; };
-  const eden = await make('Eden'), other = await make('Willow Hollow');
+  const eden = addWorld(L, 'Eden'), other = addWorld(L, 'Willow Hollow');
   const shas = {};
   for (const [slug, c] of [[eden, 'a'], [other, 'b']]) {   // a drawn cover each, as coverKeeper keeps them
     const sha = c.repeat(64); shas[slug] = sha; mkdirSync(join(dataDir, 'covers', slug), { recursive: true });
@@ -59,8 +57,8 @@ test('the launcher serves each world\'s own cover, and a Soul\'s path its card, 
 
   const bot = { headers: { 'user-agent': 'Twitterbot/1.0', accept: '*/*' } };
   const got = {};
-  // Eden is on the new engine (the launcher's page, as every new world's); the other is an old-engine world whose running
-  // process serves its own front page, so only its Soul path is the launcher's
+  // Eden is on the new engine (the launcher's page, as every new world's); the other is an old-engine world, which only
+  // its Soul path answers
   for (const [slug, name, paths] of [[eden, 'Eden', ['/', '/soul/s_Avery']], [other, 'Willow Hollow', ['/soul/s_Avery']]]) {
     for (const path of paths.map((p) => `/w/${slug}${p}`)) {
       const r = await fetch(`${base}${path}`, bot);

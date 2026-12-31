@@ -18,6 +18,8 @@
 //! - **Ground stays under what stands on it by now** (#10541): an undo that takes tiles off the open ground from under a
 //!   thing ([`safety::from_under`]), or makes it higher or lower where something stands ([`terrain::undone`]), leaves the
 //!   ground as it is, by the same rule as a shape that something else stands in.
+//! - **A floor laid along a line stays on it** (#11070, `crate::decks`): where an undo would leave one off its thing's
+//!   line, or off the ground or the water under it, the thing stays as it is, and so does what lies under it.
 //! - Not here: a body in the way, which the guard judges for the spot found (`super::check`).
 
 use super::{part_from, part_on, refused};
@@ -29,12 +31,14 @@ use replica::ids::Id;
 use replica::pose::{Pose, Vec3};
 use replica::rules::json::Value as Json;
 use replica::tree::Tree;
+use sim::decks::F_LAID;
 use sim::edit::safety::{self, SEARCH_TESTS, Search, Stood};
 use sim::edit::terrain;
 use sim::edit::undo::{Aside, Asides, Held};
 use sim::ground::open::off_ground;
 use sim::ground::scene::{
-    F_OPEN_DOOR_LINK, F_SLOTS, same_spot, slot_has_places, slot_holders, slot_most, slot_spots,
+    F_OPEN_DOOR_LINK, F_PLACE_OF, F_SLOTS, same_spot, slot_has_places, slot_holders, slot_most,
+    slot_spots,
 };
 use sim::structure::Structure;
 use std::cell::Cell;
@@ -333,6 +337,35 @@ fn keeps_ground(
     Ok(None)
 }
 
+/// Has the things laid along a line whose floors `effects` would leave off it, or off the ground under it, stay as they
+/// are, in `held`, with all that would change where such a floor lies (#11070); whether it does.
+fn keeps_decks(w: &World<'_>, effects: &[Effect], held: &mut Held) -> Result<bool, Refused> {
+    let tree = w.copy.tree();
+    if !tree.ever_held(F_LAID) {
+        return Ok(false);
+    }
+    let mut after = tree.frozen();
+    let part = part_on(w.copy, effects.to_vec())?;
+    let applied = after.apply(w.copy.header(), &part);
+    applied.map_err(|r| refused(r.name, r.detail))?;
+    let off = crate::decks::left_off(tree, &after, w.ground, w.entries);
+    let Some([by, _]) = off.first().copied() else {
+        return Ok(false);
+    };
+    let (poses, shaped) = posed(effects);
+    let water = |id: &Id| {
+        let n = after.handle(*id).and_then(|h| after.node(h));
+        n.is_some_and(|n| n.fields().contains_key(&F_PLACE_OF))
+    };
+    let under = |id: &Id| *id == w.ground || water(id) || off.iter().flatten().any(|o| o == id);
+    let stays = |id: Id| (id, Some(by).filter(|by| *by != id));
+    held.places
+        .extend(poses.into_keys().filter(&under).map(stays));
+    held.shapes
+        .extend(shaped.into_iter().filter(&under).map(stays));
+    Ok(true)
+}
+
 /// What an undo or a redo that would write `writes` on the world `w` writes so that nothing it puts back stands through
 /// another thing on its open ground (the module's notes); `without` says what it writes with some left as they are.
 /// Those that `stood` through each other are in nobody's way.
@@ -346,8 +379,9 @@ pub fn settle(
     let unchecked = |e: String| refused("edit.unsafe-check", e);
     let (mut effects, mut exact) = writes;
     let (mut asides, mut held) = (Asides::new(), Held::default());
+    let decks = keeps_decks(w, &effects, &mut held)?;
     let mut land = keeps_ground(w, &effects, stood, &mut held)?;
-    if held.shapes.contains_key(&ground) {
+    if decks || held.shapes.contains_key(&ground) {
         (effects, exact) = without(&held)?;
     }
     let tests = Cell::new(SEARCH_TESTS);
@@ -409,6 +443,7 @@ pub fn settle(
                     within: REACH,
                     by: &way.through,
                     tests: &tests,
+                    clear_of: &[],
                 };
                 let at = elsewhere(&after, ground, (id, &pose, &tried[..]), search)?;
                 let is_new = !tried.contains(&at) && stands(&mut after, copy, &effects, id, at);

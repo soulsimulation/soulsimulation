@@ -3,9 +3,9 @@
 //   ?json=1     the numbers, for the operator on loopback or a Clerk session (Authorization Bearer, or the __session cookie)
 //               whose account is a site owner: SIM_SITE_OWNERS (comma list), else CATALOG_GENE_OWNER_ID, else the god of
 //               the flagship world eden-2026. Anyone else: 401 (not signed in) or 403 (signed in, not an owner).
-// The JSON never waits on a slow world: every world /healthz has a 200 ms budget (in parallel, frozen worlds are skipped and
-// keep their last answer), Souls come from the launcher's cached stats (refreshed in the background), the last god edit is
-// found by a chunked read-only scan that runs between requests. Target: < 300 ms server time (`ms` in the JSON).
+// The JSON asks no world: the launcher runs none (a row's process figures are those of a stopped one), Souls and things are
+// the registry's, the last god edit is found by a chunked read-only scan that runs between requests. Target: < 300 ms
+// server time (`ms` in the JSON).
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, readdirSync, readFileSync, statSync, statfsSync } from 'node:fs';
@@ -22,7 +22,7 @@ function readCgroup(dir) {
   const field = (text, k) => Number(new RegExp(`^${k} (\\d+)$`, 'm').exec(text)?.[1] ?? 0);
   return { workingBytes: num('memory.current') - field(stat, 'inactive_file'), maxBytes: num('memory.max'), oomKills: field(events, 'oom_kill') };
 }
-const WORLD_BUDGET_MS = 200, EDIT_CHUNK = 20_000, FLAGSHIP = 'eden-2026';
+const EDIT_CHUNK = 20_000, FLAGSHIP = 'eden-2026';
 const readJson = (f) => { try { return JSON.parse(readFileSync(f, 'utf8')); } catch { return null; } };
 const iso = (t) => (Number.isFinite(t) && t > 0 ? new Date(t).toISOString() : null);
 const run = (cmd, args, ms = 1500) => new Promise((done) => {
@@ -55,10 +55,9 @@ export function lastBackup(dir, stage, timer, backupRoot) {
 }
 
 /**
- * @param {{ dataDir: string, build: string, base: string, registry: any, pool: any, live: Map<string, number>,
- *           stats: Map<string, any>, refreshStats: (w: any) => Promise<void>, errors: any, hostHealth: () => any,
+ * @param {{ dataDir: string, build: string, base: string, registry: any, errors: any, hostHealth: () => any,
  *           auth: any, verify: (authorization: string) => Promise<string|null>, worldOwner: (slug: string) => string|null,
- *           wp: (slug: string) => string, backupRoot?: string, now?: () => number }} o
+ *           backupRoot?: string, now?: () => number }} o
  */
 export function healthDash(o) {
   const now = o.now ?? Date.now;
@@ -149,31 +148,6 @@ export function healthDash(o) {
   }
 
   // ---------- worlds
-  const tick = new Map();   // slug → { at, tickMs, clockRate } (the last answer; a world that did not answer in time keeps it)
-  async function worldHealth(w, st) {
-    if (st.status !== 'running' || st.frozen || !st.port) return;
-    try {
-      const r = await fetch(`http://127.0.0.1:${st.port}${o.wp(w.slug)}/healthz`, { signal: AbortSignal.timeout(WORLD_BUDGET_MS) });
-      if (!r.ok && r.status !== 503) return;
-      const h = await r.json();
-      if (!r.ok) { if (h.glitches) tick.set(w.slug, { ...tick.get(w.slug), glitches: h.glitches }); return; }   // halted: its counts, and the last tick numbers stand
-      tick.set(w.slug, { at: now(), tickMs: h.tickMs ?? null, clockRate: typeof h.clockRate === 'number' ? h.clockRate : null, glitches: h.glitches ?? null });
-    } catch { /* slow or busy: keep the last answer */ }
-  }
-  let rssCache = { at: 0, v: new Map() };
-  async function rssOf(pids) {
-    const v = new Map();
-    if (LINUX) {
-      for (const pid of pids) { try { const kb = Number(/^VmRSS:\s+(\d+)/m.exec(readFileSync(`/proc/${pid}/status`, 'utf8'))?.[1]); if (kb) v.set(pid, Math.round(kb / 1024)); } catch { /* exited */ } }
-      return v;
-    }
-    if (!pids.length) return v;
-    if (now() - rssCache.at < 5000) return rssCache.v;
-    const out = await run('ps', ['-o', 'pid=,rss=', '-p', pids.join(',')], WORLD_BUDGET_MS);
-    for (const line of String(out ?? '').split('\n')) { const [p, r] = line.trim().split(/\s+/).map(Number); if (p && r) v.set(p, Math.round(r / 1024)); }
-    rssCache = { at: now(), v };
-    return v;
-  }
 
   // The last god edit per world: the newest `world-edit` event, found without a long synchronous scan. Each pass reads at
   // most EDIT_CHUNK sequence numbers per world (new events since the last pass first, then further back until one is found).
@@ -245,22 +219,15 @@ export function healthDash(o) {
   async function json() {
     const t0 = performance.now(), t = now();
     const host = o.hostHealth();
-    const worlds = o.registry.worlds.map((w) => ({ w, st: o.pool.status(w.slug), kid: o.pool.kids?.get(w.slug) }));
-    for (const { w, st } of worlds) if (st.status === 'running' && !st.frozen) o.refreshStats(w).catch(() => {});   // not awaited: the cached Souls answer
-    const pids = worlds.map((x) => x.st.pid).filter(Boolean);
-    const [rss, caddyNow] = await Promise.all([rssOf(pids), caddyState(), ...worlds.map(({ w, st }) => worldHealth(w, st))]);
+    const caddyNow = await caddyState();
     scanEdits();
 
-    const rows = worlds.map(({ w, st, kid }) => {
-      const s = o.stats.get(w.slug), h = tick.get(w.slug);
-      // #2233 A3/A4: the world's state, its ticks computed and jumped in the last hour, its time in memory, Pss and last load
-      const ticks = o.ticksLastHour?.(w.slug) ?? { computed: null, jumped: null };
-      return { slug: w.slug, name: w.name ?? w.slug, template: w.template ?? null, status: st.status, state: o.stateOf?.(w.slug) ?? null, viewers: o.live.get(w.slug) ?? 0,
-        ticksComputed1h: ticks.computed, ticksJumped1h: ticks.jumped, inMemorySec24h: st.inMemorySec24h ?? 0, pssMb: st.pssMb ?? null, lastLoad: st.lastLoad ? { reason: st.lastLoad.reason, at: iso(st.lastLoad.at) } : null,
-        lastVisit: iso(kid?.lastUsed ?? w.lastLookAt ?? null), rssMb: st.pid ? rss.get(st.pid) ?? null : null, souls: s?.souls ?? w.souls ?? null,
-        entities: s?.entities ?? w.entities ?? null, tickMs: h?.tickMs ?? null, clockRate: h?.clockRate ?? null, tickAt: iso(h?.at), lastEdit: iso(editAt(w.slug)),
-        glitches: h?.glitches ?? null, ...(st.halted ? { halted: true } : {}), restarts: st.restarts ?? 0, ...(st.restartsByReason ? { restartsByReason: st.restartsByReason } : {}), watchdogPort: st.healthPort ?? null, ...(st.held ? { held: st.held } : {}), ...(o.ceilings ? { limits: o.ceilings.limits(w.slug), refused: o.ceilings.refused(w.slug) } : {}), upSince: iso(st.upSince), lastExit: st.lastExit ? { code: st.lastExit.code ?? null, signal: st.lastExit.signal ?? null, at: iso(st.lastExit.at) } : null };
-    }).sort((a, b) => (b.viewers - a.viewers) || String(b.lastVisit ?? '').localeCompare(String(a.lastVisit ?? '')));
+    // no world has a process here: its row keeps every field, with a stopped world's figures
+    const rows = o.registry.worlds.map((w) => ({ slug: w.slug, name: w.name ?? w.slug, template: w.template ?? null, status: 'stopped', state: 'unloaded', viewers: 0,
+      ticksComputed1h: null, ticksJumped1h: null, inMemorySec24h: 0, pssMb: null, lastLoad: null, lastVisit: iso(w.lastLookAt ?? null), rssMb: null, souls: w.souls ?? null,
+      entities: w.entities ?? null, tickMs: null, clockRate: null, tickAt: null, lastEdit: iso(editAt(w.slug)), glitches: null, restarts: 0, watchdogPort: null,
+      ...(o.ceilings ? { limits: o.ceilings.limits(w.slug), refused: o.ceilings.refused(w.slug) } : {}), upSince: null, lastExit: null }))
+      .sort((a, b) => String(b.lastVisit ?? '').localeCompare(String(a.lastVisit ?? '')));
 
     const keeper = readJson(join(o.dataDir, 'keeper.json'));
     const st = stages().map((s) => {
@@ -278,8 +245,7 @@ export function healthDash(o) {
       host: { load: loadavg().map((x) => Math.round(10 * x) / 10), cpus: cpus().length, cpuPct: cpuPct(), memory: mem, units: units(host), disk: disk(),
         uptimeH: Math.round(uptime() / 360) / 10, caddy: caddyNow, check: host ? { ok: host.ok, at: host.at ?? null, stale: !!host.stale, problems: host.problems ?? [], codes: host.codes ?? [] } : null },
       stages: st, drill: drill(),
-      worlds: rows, totals: { worlds: rows.length, running: rows.filter((r) => r.status === 'running').length, viewers: rows.reduce((n, r) => n + r.viewers, 0),
-        ...Object.fromEntries(['awake', 'still', 'unloaded'].map((x) => [x, rows.filter((r) => r.state === x).length])), memory: worldsMemory() },
+      worlds: rows, totals: { worlds: rows.length, running: 0, viewers: 0, awake: 0, still: 0, unloaded: rows.length, memory: { usedMb: 0, waitingMb: 0, figureMb: o.worldsMemMb || null } },
       arrivals: errs.arrivals,
       errors: { newSinceRelease: errs.newSinceRelease, kinds: errs.kinds, top: errs.top.filter((r) => r.new).slice(0, 8).map((r) => ({ kind: r.kind, message: r.message, source: r.source, count: r.count, visitors: r.visitors, first: r.first, last: r.last, worlds: Object.keys(r.worlds ?? {}).slice(0, 4) })) },
       watch: watch ? { at: iso(watch.at), ...(watch.down !== undefined ? { down: watch.down } : {}) } : null,
@@ -289,12 +255,6 @@ export function healthDash(o) {
     return out;
   }
 
-  /** #2233 A4: memory the worlds use (running Pss, loading and waiting estimates) against the figure (null: none set). */
-  function worldsMemory() {
-    const m = o.pool.memUse?.() ?? { running: 0, loading: 0, waiting: 0 };
-    return { usedMb: m.running + m.loading, waitingMb: m.waiting, figureMb: o.worldsMemMb || null };
-  }
-
   function alerts(d, t) {
     const a = [], bad = (text) => a.push({ level: 'bad', text }), warn = (text) => a.push({ level: 'warn', text });
     const ago = (s) => (s ? (t - Date.parse(s)) / 3_600_000 : Infinity);
@@ -302,12 +262,6 @@ export function healthDash(o) {
     if (LINUX && !d.host.check) warn('host check has never run (sim-worlds-health timer)');
     if (d.host.caddy && d.host.caddy !== 'active') bad(`caddy is ${d.host.caddy}`);
     if (d.host.disk && d.host.disk.freePct < 15) bad(`disk free ${d.host.disk.freePct}%`);
-    for (const r of d.worlds) {
-      if (r.status === 'failed' || r.status === 'restarting') bad(`${r.slug}: ${r.status} (restarts ${r.restarts})`);
-      if (r.halted) bad(`${r.slug}: halted, its clock has stopped and visitors get 503 (op.mjs glitches --world ${r.slug})`);
-      if (r.tickMs && r.tickMs.avg > 50) warn(`${r.slug}: ticks average ${r.tickMs.avg} ms (budget 50 ms)`);
-      if (typeof r.clockRate === 'number' && r.clockRate < 0.9) warn(`${r.slug}: clock running at ${Math.round(100 * r.clockRate)}%`);
-    }
     for (const s of d.stages) {
       if (s.backup && s.backup.ok === false) bad(`${s.stage} backup failed${s.backup.error ? `: ${String(s.backup.error).slice(0, 120)}` : ''}`);
       const hu = s.hourlyTimer?.enabled && s.hourlyTimer.result && s.hourlyTimer.result !== 'success' ? s.hourlyTimer.result : null, hr = s.hourly?.ok === false ? s.hourly.error ?? s.hourly.failed?.[0] ?? 'see backup-hourly-last.json' : null;

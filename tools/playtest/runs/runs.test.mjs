@@ -13,7 +13,7 @@ import { execFileSync } from 'node:child_process';
 import { cmdRun } from '../playtest.mjs';
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-let nextPort = 43170;
+let nextPort = 23170; // below 32768: no outgoing connection takes a port there, and each file here has its own
 function fixture({ seats = [{ id: 'pip', adapter: 'codex-headless', model: 'm' }], kind = 'dev' } = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'soul-runs-'));
   const serverRoot = join(dir, 'root');

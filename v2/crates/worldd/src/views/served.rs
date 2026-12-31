@@ -30,6 +30,7 @@ use replica::ids::Id;
 
 use super::placed::PlacesAt;
 use super::subscription::{Hub, Request};
+use crate::round::Round;
 
 type R<T> = Result<T, Refusal>;
 
@@ -37,7 +38,7 @@ type R<T> = Result<T, Refusal>;
 const FRAME_MOST: usize = 64 * 1024;
 
 enum Cmd {
-    Record(Vec<u8>, Option<Arc<PlacesAt>>),
+    Record(Vec<u8>, Option<(Arc<PlacesAt>, Round)>),
     /// The records of the log this run began with are all read.
     LogEnds,
     Subscribe {
@@ -72,8 +73,8 @@ impl Feed {
     }
 
     /// One tick's record, with where the places bodies are held in are when it measures from them (#9150,
-    /// [`super::placed`]). Never waits.
-    pub fn record_with(&self, bytes: Vec<u8>, placed: Option<Arc<PlacesAt>>) {
+    /// [`super::placed`]), and who hears a sitter besides (#12145, [`crate::round`]). Never waits.
+    pub fn record_with(&self, bytes: Vec<u8>, placed: Option<(Arc<PlacesAt>, Round)>) {
         let _ = self.tx.send(Cmd::Record(bytes, placed));
     }
 
@@ -119,8 +120,9 @@ fn run(mut hub: Hub, rx: &Receiver<Cmd>) {
     while let Ok(cmd) = rx.recv() {
         match cmd {
             Cmd::Record(bytes, placed) => {
-                if let Some(at) = placed {
+                if let Some((at, round)) = placed {
                     hub.placed(at);
+                    hub.round(round);
                 }
                 let read = Part::read(&bytes).and_then(|p| hub.tick(&p));
                 if let Err(e) = read {
@@ -204,7 +206,7 @@ pub fn listen(feed: Feed, path: &Path) -> R<()> {
         .spawn(move || {
             for (conn, stream) in (1u64..).zip(listener.incoming().flatten()) {
                 let feed = feed.clone();
-                std::thread::spawn(move || serve(&feed, conn, stream));
+                sim::threads::for_one("views", move || serve(&feed, conn, stream));
             }
         })
         .map_err(|e| Refusal {
@@ -220,7 +222,7 @@ pub fn serve(feed: &Feed, conn: u64, mut stream: UnixStream) {
         return;
     };
     let (out, items) = channel::<Vec<u8>>();
-    std::thread::spawn(move || {
+    let answering = sim::threads::for_one("views-answers", move || {
         for f in items {
             let len = u32::try_from(f.len()).unwrap_or(u32::MAX).to_be_bytes();
             if write.write_all(&len).is_err() || write.write_all(&f).is_err() {
@@ -228,6 +230,9 @@ pub fn serve(feed: &Feed, conn: u64, mut stream: UnixStream) {
             }
         }
     });
+    if !answering {
+        return;
+    }
     loop {
         let mut len = [0u8; 4];
         if stream.read_exact(&mut len).is_err() {
@@ -247,6 +252,7 @@ pub fn serve(feed: &Feed, conn: u64, mut stream: UnixStream) {
         let Some(Value::Uint(n)) = m.remove(&1) else {
             continue;
         };
+        sim::threads::served();
         let cmd = match m.remove(&2) {
             Some(request) => Cmd::Subscribe {
                 conn,
@@ -380,70 +386,63 @@ mod tests {
 
         let (ours, mut gateway) = UnixStream::pair().unwrap();
         std::thread::spawn(move || serve(&feed, 1, ours));
+        // Bounds a hung test alone: each read below waits for a frame that is due.
+        gateway
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .unwrap();
         // Subscribes to the toggled thing's node at counts, as soul `body` (the gateway resolved its audience).
-        let request = Value::Map(
-            [
-                (
-                    1,
-                    Value::Array(vec![Value::Map([(1, thing.to_value())].into())]),
-                ),
-                (2, Value::Uint(4)),
-                (3, Value::Uint(1_000)),
-            ]
-            .into(),
-        );
-        let f = encode(&Value::Map(
-            [
-                (1, Value::Uint(7)),
-                (2, request),
-                (3, Value::Array(vec![body.to_value()])),
-            ]
-            .into(),
-        ))
-        .unwrap();
-        let len = u32::try_from(f.len()).unwrap().to_be_bytes();
-        gateway.write_all(&len).unwrap();
-        gateway.write_all(&f).unwrap();
-        // The frames as they come, read whole on a thread of their own: a short read timeout could end a read between
-        // a frame's length and its bytes, and the next read would start inside the frame.
-        let (frames, got) = channel();
-        let closer = gateway.try_clone().unwrap();
-        std::thread::spawn(move || {
-            while let Some(m) = read(&mut gateway) {
-                if frames.send(m).is_err() {
-                    return;
-                }
+        let subscribe = |gateway: &mut UnixStream, n: u64| {
+            let scope = Value::Map([(1, thing.to_value())].into());
+            let request = Value::Map(
+                [
+                    (1, Value::Array(vec![scope])),
+                    (2, Value::Uint(4)),
+                    (3, Value::Uint(1_000)),
+                ]
+                .into(),
+            );
+            let f = encode(&Value::Map(
+                [
+                    (1, Value::Uint(n)),
+                    (2, request),
+                    (3, Value::Array(vec![body.to_value()])),
+                ]
+                .into(),
+            ))
+            .unwrap();
+            let len = u32::try_from(f.len()).unwrap().to_be_bytes();
+            gateway.write_all(&len).unwrap();
+            gateway.write_all(&f).unwrap();
+        };
+        // What comes up to and with the grant of subscription `n`: each item's subscription and kind.
+        let to_grant = |gateway: &mut UnixStream, n: u64| {
+            let mut items = Vec::new();
+            while items.last() != Some(&(n, 5)) {
+                let m = read(gateway).unwrap_or_else(|| panic!("the grant of {n}: {items:?}"));
+                let (Some(Value::Uint(to)), Some(k)) = (m.get(&1), m.get(&2).and_then(kind)) else {
+                    panic!("an item: {m:?}")
+                };
+                items.push((*to, k));
             }
-        });
-
-        // Each commit's record reaches the tier after its sync; the first read after the subscription opens it. The
-        // node's count is sent once a world second (subscription rule 3): the toggles go on until it comes, whatever
-        // the load. Each is answered after its own tick, so 1000 of them span at least 10 world seconds: the bound is
-        // world time, never the machine's clock.
-        let mut kinds = Vec::new();
-        let mut seq = 0;
-        while !kinds.contains(&4) && seq < 1000 {
-            seq += 1;
-            let (reply, answer) = channel();
-            assert!(world.door().arrive(toggle(body, thing, seq), reply));
-            answer
-                .recv_timeout(Duration::from_secs(5))
-                .expect("an answer");
-            for m in got.try_iter() {
-                assert_eq!(
-                    m.get(&1),
-                    Some(&Value::Uint(7)),
-                    "under the gateway's number"
-                );
-                kinds.extend(m.get(&2).and_then(kind));
-            }
-        }
-        assert_eq!(kinds.first(), Some(&5), "the grant first: {kinds:?}");
+            items
+        };
+        // The grant is read before the thing is toggled (#11436): it is switched on once and never off, so nothing
+        // else would be committed for a subscription that came after.
+        subscribe(&mut gateway, 7);
+        assert_eq!(to_grant(&mut gateway, 7), vec![(7, 5)], "the grant first");
+        let (reply, answer) = channel();
+        assert!(world.door().arrive(toggle(body, thing, 1), reply));
+        answer
+            .recv_timeout(Duration::from_secs(5))
+            .expect("an answer");
+        // A record goes to the tier before its answers leave, and the tier reads one thing after another: all that
+        // the toggle's brings the first subscription comes before the grant of one asked for now.
+        subscribe(&mut gateway, 8);
+        let items = to_grant(&mut gateway, 8);
         assert!(
-            kinds.contains(&4),
-            "the node's count, from a committed part: {kinds:?}"
+            items.contains(&(7, 4)),
+            "the node's count, from a committed part: {items:?}"
         );
-        let _ = closer.shutdown(std::net::Shutdown::Both);
         world.stop();
     }
 

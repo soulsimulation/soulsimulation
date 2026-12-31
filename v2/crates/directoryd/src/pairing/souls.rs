@@ -23,7 +23,10 @@
 //!   ([`Pairing::note_look`]), and the Souls file says `look <grant> <params hex>` for each unretired Soul with one, so
 //!   the world births its body wearing it. Only the params travel: never a picture.
 
+pub mod retire_list;
+
 use super::{Choice, Pairing, is_creator_grant, is_name, is_soul_grant};
+use crate::accounts::random;
 use replica::encode::to_hex;
 use replica::ids::sha256;
 use rusqlite::{OptionalExtension, params};
@@ -58,8 +61,42 @@ pub fn look_text(look: &serde_json::Value) -> Result<String, &'static str> {
 /// How long a pending request shows on the world page of a signed-in person asking from its address (seconds).
 pub const WAITING_WITHIN: u64 = 600;
 
-/// The tables this module adds to the pairing store.
+/// How long a page's mark stands (#11909), seconds: a day.
+pub const MARK_FOR: u64 = 86_400;
+/// The most marks one account keeps; a new one past it ends the oldest.
+const MARKS_MOST: i64 = 16;
+
+/// Whether `text` is a page's mark ([`Pairing::mark`]): 16 lowercase hex digits, unlike any code.
+fn is_mark(text: &str) -> bool {
+    text.len() == 16 && text.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+}
+
+/// A pending request as a signed-in person's world page lists it ([`Pairing::waiting`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Waiting {
+    pub code: String,
+    pub device: String,
+    pub label: String,
+    pub soul: Option<String>,
+    pub age: u64,
+    pub former: Option<String>,
+    pub name: Option<String>,
+    /// #11909: known to be this account's own: asked with its page's mark, or for a Soul or a creator's seat it holds.
+    /// Any other is one asked from the same network, whose code alone says whose it is.
+    pub yours: bool,
+    /// Asked from the same address as the page that lists it (false too once that address is forgotten).
+    pub near: bool,
+}
+
+/// The tables this module adds to the pairing store. #11909: `pair_marks_v1` holds the marks pages gave out, by hash;
+/// `pair_request_marks_v1` the account each marked request is for.
 pub(super) const SCHEMA: &str = "
+    CREATE TABLE IF NOT EXISTS pair_marks_v1(mark_hash TEXT PRIMARY KEY, account TEXT NOT NULL, world TEXT NOT NULL,
+      at INTEGER NOT NULL);
+    CREATE INDEX IF NOT EXISTS pair_marks_v1_account ON pair_marks_v1(account, at);
+    CREATE TABLE IF NOT EXISTS pair_request_marks_v1(code TEXT PRIMARY KEY, mark_hash TEXT NOT NULL,
+      account TEXT NOT NULL, at INTEGER NOT NULL);
+    CREATE INDEX IF NOT EXISTS pair_request_marks_v1_account ON pair_request_marks_v1(account, at);
     CREATE TABLE IF NOT EXISTS pair_request_worlds_v1(code TEXT PRIMARY KEY, world TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS pair_request_formers_v1(code TEXT PRIMARY KEY, former TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS pair_request_names_v1(code TEXT PRIMARY KEY, name TEXT NOT NULL);
@@ -245,39 +282,127 @@ impl Pairing {
         }
     }
 
-    /// The Soul requests still pending for `world`, asked from `from` in the last [`WAITING_WITHIN`] seconds, newest
-    /// first: `(code, device, label, soul, age, former, name)`. The card shows the code for the owner to match.
-    /// A creator's request (G7) is listed too, its creator grant as `soul`, but only to the account that `holds` that
+    /// A mark for the page of the signed-in `account` at `world` (#11909): New Soul's text carries it, the agent's request
+    /// brings it along ([`Pairing::ask_marked`]), and only this account is offered that request. It ends with the approval
+    /// of a request that carries it, or after [`MARK_FOR`] seconds. Only its hash is kept.
+    pub fn mark(&self, account: &str, world: &str, now: u64) -> Result<String, &'static str> {
+        if !is_world(world) {
+            return Err("world");
+        }
+        let bytes: [u8; 16] = random();
+        let mark = to_hex(&bytes[..8]);
+        let mut db = self.db.lock().expect("the store");
+        let tx = store(db.transaction())?;
+        store(tx.execute(
+            "DELETE FROM pair_marks_v1 WHERE at <= ?1",
+            params![now.saturating_sub(MARK_FOR) as i64],
+        ))?;
+        store(tx.execute(
+            "INSERT OR REPLACE INTO pair_marks_v1(mark_hash, account, world, at) VALUES (?1, ?2, ?3, ?4)",
+            params![to_hex(&sha256(mark.as_bytes())), account, world, now as i64],
+        ))?;
+        store(tx.execute(
+            "DELETE FROM pair_marks_v1 WHERE account = ?1 AND rowid NOT IN
+               (SELECT rowid FROM pair_marks_v1 WHERE account = ?1 ORDER BY at DESC, rowid DESC LIMIT ?2)",
+            params![account, MARKS_MOST],
+        ))?;
+        store(tx.commit())?;
+        Ok(mark)
+    }
+
+    /// Keeps whose a pending request (by its code) is, when it brings the mark of a page of the same world (#11909).
+    /// A mark that ended, or of another world, is none: the request stands as one without a mark. Says whether it took.
+    pub fn ask_marked(
+        &self,
+        code: &str,
+        mark: &str,
+        world: &str,
+        now: u64,
+    ) -> Result<bool, &'static str> {
+        if !is_mark(mark) {
+            return Ok(false);
+        }
+        store(self.db.lock().expect("the store").execute(
+            "INSERT OR REPLACE INTO pair_request_marks_v1(code, mark_hash, account, at)
+               SELECT ?1, mark_hash, account, ?4 FROM pair_marks_v1 WHERE mark_hash = ?2 AND world = ?3 AND at > ?5",
+            params![
+                code,
+                to_hex(&sha256(mark.as_bytes())),
+                world,
+                now as i64,
+                now.saturating_sub(MARK_FOR) as i64
+            ],
+        ))
+        .map(|n| n > 0)
+    }
+
+    /// The account a marked request (by its code, as stored) is for; `None` for one without a mark.
+    pub(super) fn marked_for(&self, code: &str) -> Result<Option<String>, &'static str> {
+        store(
+            self.db
+                .lock()
+                .expect("the store")
+                .query_row(
+                    "SELECT account FROM pair_request_marks_v1 WHERE code = ?1",
+                    params![code],
+                    |r| r.get(0),
+                )
+                .optional(),
+        )
+    }
+
+    /// #11909: a marked request is its account's alone to see and to answer: `not-offered` to any other, and the request
+    /// stays as it was. Without a mark the code is the proof, as before.
+    pub(super) fn offered(&self, account: &str, code: &str) -> Result<(), &'static str> {
+        match self.marked_for(code)? {
+            Some(theirs) if theirs != account => Err("not-offered"),
+            _ => Ok(()),
+        }
+    }
+
+    /// The requests still pending for `world` that `account`'s page there shows, asked in the last [`WAITING_WITHIN`]
+    /// seconds, newest first. Its own ([`Waiting::yours`], #11909): those asked with its page's mark, from any
+    /// address, and those from its address for a Soul it holds. From its address too, not known to be its own: those with
+    /// no mark, for a new Soul or one whose holder is not known. One known to be another account's is never listed.
+    /// A creator's request (G7) is listed, its creator grant as `soul`, but only to the account that `holds` that
     /// grant (the world's owner, who alone can approve it) and only when it names this world or none (#5006 row 3).
-    #[allow(clippy::type_complexity)]
     pub fn waiting(
         &self,
+        account: &str,
         world: &str,
-        from: std::net::IpAddr,
+        from: Option<std::net::IpAddr>,
         now: u64,
         holds: impl Fn(&str) -> bool,
-    ) -> Result<
-        Vec<(
-            String,
-            String,
-            String,
-            Option<String>,
-            u64,
-            Option<String>,
-            Option<String>,
-        )>,
-        &'static str,
-    > {
-        let mut codes: Vec<(String, u64)> = {
+    ) -> Result<Vec<Waiting>, &'static str> {
+        // each with when it was asked, and whether from the page's own address
+        let mut codes: Vec<(String, u64, bool)> = {
             let a = self.askers.lock().expect("askers");
             a.iter()
-                .filter(|(_, (ip, at))| *ip == from && now.saturating_sub(*at) < WAITING_WITHIN)
-                .map(|(c, (_, at))| (c.clone(), *at))
+                .filter(|(_, (ip, at))| {
+                    Some(*ip) == from && now.saturating_sub(*at) < WAITING_WITHIN
+                })
+                .map(|(c, (_, at))| (c.clone(), *at, true))
                 .collect()
         };
+        {
+            let db = self.db.lock().expect("the store");
+            let mut marked = store(db.prepare(
+                "SELECT code, at FROM pair_request_marks_v1 WHERE account = ?1 AND at > ?2",
+            ))?;
+            let rows = store(marked.query_map(
+                params![account, now.saturating_sub(WAITING_WITHIN) as i64],
+                |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)),
+            ))?;
+            for row in rows {
+                let (code, at) = store(row)?;
+                if !codes.iter().any(|(c, ..)| *c == code) {
+                    codes.push((code, at.max(0) as u64, false));
+                }
+            }
+        }
         codes.sort_by(|a, b| b.1.cmp(&a.1));
         let mut out = Vec::new();
-        for (code, _) in codes {
+        for (code, _, near) in codes {
             let row: Option<(String, String, Option<String>, i64, String)> = {
                 let db = self.db.lock().expect("the store");
                 store(
@@ -293,19 +418,44 @@ impl Pairing {
                     .optional(),
                 )?
             };
-            // A creator's request only for the account holding its grant: nobody else could approve it.
-            let row = row.filter(|(.., soul, _, scope)| {
-                scope != "creator"
-                    || soul
-                        .as_deref()
-                        .is_some_and(|g| is_creator_grant(g) && holds(g))
+            let Some((device, label, soul, created, scope)) = row else {
+                continue;
+            };
+            let yours = if scope == "creator" {
+                // Only for the account holding its grant: nobody else could approve it.
+                if !soul
+                    .as_deref()
+                    .is_some_and(|g| is_creator_grant(g) && holds(g))
+                {
+                    continue;
+                }
+                true
+            } else {
+                // Whose it is, as far as the directory knows: the mark's account, or the named Soul's holder.
+                let owner = match (self.marked_for(&code)?, &soul) {
+                    (Some(a), _) => Some(a),
+                    (None, Some(g)) => self.soul_of(g)?.map(|(a, _)| a),
+                    (None, None) => None,
+                };
+                if owner.as_deref().is_some_and(|a| a != account) {
+                    continue;
+                }
+                owner.is_some()
+            };
+            let former = self.former_of(&code)?.map(|(_, f)| f);
+            let name = self.name_of(&code)?;
+            let age = now.saturating_sub(created.max(0) as u64);
+            out.push(Waiting {
+                code,
+                device,
+                label,
+                soul,
+                age,
+                former,
+                name,
+                yours,
+                near,
             });
-            if let Some((device, label, soul, created, _)) = row {
-                let former = self.former_of(&code)?.map(|(_, f)| f);
-                let name = self.name_of(&code)?;
-                let age = now.saturating_sub(created.max(0) as u64);
-                out.push((code, device, label, soul, age, former, name));
-            }
         }
         Ok(out)
     }
@@ -779,10 +929,24 @@ impl Pairing {
 
     /// The owner of the unretired Soul `grant`, if it is `account`'s; refused by name otherwise.
     fn owned(&self, account: &str, grant: &str) -> Result<(), &'static str> {
-        match self.soul_of(grant)? {
+        Self::owned_in(&self.db.lock().expect("the store"), account, grant)
+    }
+
+    /// [`Pairing::owned`] read in `db`, which the caller holds: what it then writes is of the owner read here.
+    fn owned_in(db: &rusqlite::Connection, account: &str, grant: &str) -> Result<(), &'static str> {
+        let row: Option<(String, bool)> = store(
+            db.query_row(
+                "SELECT s.account, p.retired_at IS NOT NULL FROM paired_souls_v1 s
+                   LEFT JOIN soul_profiles_v1 p ON p.grant_text = s.grant_text WHERE s.grant_text = ?1",
+                params![grant],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional(),
+        )?;
+        match row {
             None => Err("unknown-soul"),
             Some((owner, _)) if owner != account || !is_soul_grant(grant) => Err("not-yours"),
-            Some(_) if self.retired(grant)? => Err("soul-retired"),
+            Some((_, true)) => Err("soul-retired"),
             Some(_) => Ok(()),
         }
     }
@@ -1165,8 +1329,24 @@ impl Pairing {
         grants: &[String],
         now: u64,
     ) -> Result<(), &'static str> {
+        self.retire_checked(account, grants, now, |_| Ok(true))
+            .map(|_| ())
+    }
+
+    /// [`Pairing::retire_many`] once `may`, asked in the same transaction, says so; whether it did. What `may` writes
+    /// there stands or falls with the retire. Nothing is written when it says no.
+    fn retire_checked(
+        &self,
+        account: &str,
+        grants: &[String],
+        now: u64,
+        may: impl FnOnce(&rusqlite::Connection) -> Result<bool, &'static str>,
+    ) -> Result<bool, &'static str> {
         let mut db = self.db.lock().expect("the store");
         let tx = store(db.transaction())?;
+        if !may(&tx)? {
+            return Ok(false);
+        }
         let mut worlds = std::collections::BTreeSet::new();
         for grant in grants {
             worlds.extend(Self::retire_row(&tx, account, grant, now)?);
@@ -1178,7 +1358,7 @@ impl Pairing {
         })?;
         drop(db);
         let _ = self.flush_worlds(&worlds, true);
-        Ok(())
+        Ok(true)
     }
 
     /// The store's half of a retire: the token's hash and world tokens go, the profile is marked retired. The worlds

@@ -1,5 +1,5 @@
 // Stage 4 (#4175): what a v2 Soul says, as the old page shows speech. The v2 reader hands on each part's `souls:said`
-// events (v2/web/src/source/source.ts SaidRec); the old page's speech layer and its dialogue dock read `talk` lines
+// events (source/source.ts SaidRec); the old page's speech layer and its dialogue dock read `talk` lines
 // (@souls/protocol TalkLine), and a take's events carry them as marks. Pure: the bridge keeps the lines, once each.
 
 /** One `souls:said` as the reader posts it (only the fields read here). A private turn carries no words. */

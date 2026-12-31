@@ -48,7 +48,7 @@ use replica::world_model::{Kind, plain};
 use sim::edit::safety::Who;
 use sim::ground::Versions;
 use sim::ground::scene::{
-    F_LINE, F_LINE_WIDTH, F_OUTLINE, F_SLOTS, F_SOLIDS, F_UNDER_OPEN, GROUND,
+    F_LINE, F_LINE_WIDTH, F_OUTLINE, F_SLOTS, F_SOLIDS, F_UNDER_OPEN, FLOOR, GROUND,
 };
 use sim::links::Doors;
 use sim::walk::town::{Basis, Rebuilt, Town};
@@ -63,7 +63,11 @@ const FAMILY: &str = "family";
 
 /// The zone's open ground on `copy`: the first node of the open ground's kind, breadth first from the root.
 pub fn open_ground(copy: &Replica) -> Option<Id> {
-    let tree = copy.tree();
+    ground_in(copy.tree())
+}
+
+/// [`open_ground`] of a tree.
+pub(crate) fn ground_in(tree: &Tree) -> Option<Id> {
     let mut queue = VecDeque::from([tree.root()]);
     while let Some(h) = queue.pop_front() {
         let n = tree.node(h)?;
@@ -370,6 +374,146 @@ pub fn rest_as_kinds(
     }
 }
 
+/// How near a thing's height is to a surface to lie on it, µm: a page and a client read the ground's height in steps of
+/// their own.
+const RESTS: i64 = 10_000;
+
+/// Whether an entry says that its things float: a vehicle on deep water, or a look tagged as a boat (#11249).
+fn floats(entry: &Json) -> bool {
+    let at = |path: &[&str]| path.iter().try_fold(entry, |v, k| v.get(k));
+    at(&["vehicle", "ground"]).and_then(Json::str) == Some("deep_water")
+        || at(&["looks", "shape", "tags"])
+            .and_then(Json::arr)
+            .is_some_and(|tags| tags.iter().any(|t| t.str() == Some("boat")))
+}
+
+/// Where a thing that floats is, or is put, µm: its own height, the ground's there, and the level of the water that floats
+/// it there, if any ([`sim::courses::punts::level_at`]).
+#[derive(Clone, Copy)]
+struct Afloat {
+    y: i64,
+    ground: i64,
+    level: Option<i64>,
+}
+
+impl Afloat {
+    /// How high it rests there.
+    fn rests(self) -> i64 {
+        self.level.unwrap_or(self.ground)
+    }
+
+    /// The height it gets where it is put as `self` says, moved there from `from` or new (#11249). Put at the ground's
+    /// height it rests. Moved as high over the ground as it was (a move by a distance keeps that), it rests where it
+    /// rested before; one that hung over where it would rest hangs as far over it. Any other height is somebody's own.
+    fn put(self, from: Option<Afloat>) -> i64 {
+        let near = |a: i64, b: i64| (a - b).abs() <= RESTS;
+        if near(self.y, self.ground) {
+            return self.level.unwrap_or(self.y);
+        }
+        let Some(from) = from.filter(|f| near(self.y - self.ground, f.y - f.ground)) else {
+            return self.y;
+        };
+        let over = from.y - from.rests();
+        // Under where it would rest: a wreck in the water, a hull half in the ground. On dry land no water holds it.
+        if over < -RESTS && !(from.level.is_some() && self.level.is_none()) {
+            return self.y;
+        }
+        self.rests() + if over > RESTS { over } else { 0 }
+    }
+}
+
+/// What floats lies on the water (#11249). Whoever places a thing gives the height of the ground where nothing else is
+/// said; in a pond that is its bed. So a thing whose entry says that it [`floats`], placed or moved on the open ground
+/// `ground`, gets the height [`Afloat::put`] says. A page, a client and a program of a creator's own then need no rule of
+/// their own for it. Not asked of an edit that brings things in as they stood ([`replica::edit::Stood`]): a file's
+/// things are found again by the exact place it says.
+///
+/// Left as stated: a height given on purpose (a wreck a little over the bed, a boat on a crane), one that is only
+/// turned, a place into a slot or into another thing, and what is not there. The waters are those of `tree`, before the
+/// edit.
+pub fn float_as_kinds(
+    edit: &mut replica::edit::Edit,
+    entries: &Json,
+    tree: &Tree,
+    ground: Option<Id>,
+) {
+    use replica::edit::{Op, Ref};
+    use replica::encode::Value;
+    use replica::kinds::defined;
+    use sim::courses::punts::{level_at, waters_of};
+    let Some(ground) = ground else { return };
+    let mut made: BTreeMap<String, bool> = BTreeMap::new();
+    for op in &edit.ops {
+        if let Op::Place { kind, fields, .. } = op
+            && defined::is_definition(kind.as_str())
+            && let Some(Value::Bytes(b)) = fields.get(&defined::ENTRY)
+        {
+            // Its full name may be left to the world, which gives it only when it checks the edit.
+            let d = match defined::named(fields) {
+                Some(full) => defined::stored(full, b),
+                None => defined::read(b, &|_| false).ok().map(Arc::new),
+            };
+            if let Some(d) = d {
+                made.insert(d.full.clone(), floats(&d.entry));
+            }
+        }
+    }
+    let mut known = |kind: &str, fields: &BTreeMap<u64, Value>| {
+        if let Some(entry) = entries.get(import_eden::entry_name(kind, fields)) {
+            return floats(entry);
+        }
+        *made
+            .entry(kind.to_owned())
+            .or_insert_with(|| defined::entry_named(tree, kind).is_some_and(|entry| floats(&entry)))
+    };
+    // The ground is read once, and only for an edit that places or moves what floats.
+    let mut land = None;
+    for op in &mut edit.ops {
+        let (at, from) = match op {
+            Op::Place {
+                kind,
+                parent,
+                at,
+                fields,
+                ..
+            } if *parent == Ref::Node(ground) && known(kind.as_str(), fields) => (at, None),
+            Op::Move {
+                node: Ref::Node(id),
+                at,
+            } => {
+                let Some(n) = tree.handle(*id).and_then(|h| tree.node(h)) else {
+                    continue;
+                };
+                if n.parent() != Some(ground) || !known(n.kind().as_str(), n.fields()) {
+                    continue;
+                }
+                (at, n.place().map(|p| p.position))
+            }
+            _ => continue,
+        };
+        if at.slot.is_some() {
+            continue;
+        }
+        let Some((waters, terrain)) = land.get_or_insert_with(|| waters_of(tree, ground).ok())
+        else {
+            return;
+        };
+        let afloat = |p: Vec3| Afloat {
+            y: p.y,
+            ground: terrain
+                .as_ref()
+                .and_then(|t| t.height_at(p.x, p.z))
+                .unwrap_or(0),
+            level: level_at(waters, terrain.as_ref(), p.x, p.z),
+        };
+        let to = at.position;
+        if from.is_some_and(|f| (f.x, f.z) == (to.x, to.z)) {
+            continue;
+        }
+        at.position.y = afloat(to).put(from.map(afloat));
+    }
+}
+
 /// A building placed new brings its rooms (#5006, row 20): each place of a kind whose entry keeps a `building` section
 /// (`import_eden::placed`) gets, in the same batch, its walls, floors, rooms, windows, doors, doorways and stairs, as
 /// a template's building has them, so a Soul can walk in, up and out of one a creator placed. A place of a kind whose
@@ -383,7 +527,7 @@ pub fn rest_as_kinds(
 /// Left as it is: a place that gives its own solids (a clone's or an import's copy, which brings its own rooms in its
 /// next edits), one whose batch already places a floor in it, a kind the world does not let hold a floor, every place
 /// in a world that pins no floor or room kind, and a helper's edit under a build claim. The world reserved the parts'
-/// ids when it took the edit in ([`parts_ids`]); a batch its parts would take over `OPS_MOST` is refused at the
+/// ids when it took the edit in ([`parts_ids`]); a batch its parts would take over `OPS_WITH_PARTS_MOST` is refused at the
 /// building's place, saying so. A plan the mapping cannot read refuses the edit
 /// (`edit.building-plan`), never placing a shell. Gives the batch names of the parts it placed, which
 /// [`stand_as_kinds`] leaves as the plan has them (a structural window is no furniture window's box).
@@ -406,21 +550,7 @@ pub fn with_buildings(
     let (Some(floor), Some(room)) = (pinned(FLOOR), pinned(ROOM)) else {
         return Ok(BTreeSet::new());
     };
-    // The creator's kinds this batch defines, by full name, before any of its places is read.
-    let batch: BTreeMap<String, Arc<defined::Defined>> = edit
-        .ops
-        .iter()
-        .filter_map(|op| match op {
-            Op::Place { kind, fields, .. } if defined::is_definition(kind.as_str()) => {
-                let full = defined::named(fields)?;
-                let Some(replica::encode::Value::Bytes(b)) = fields.get(&defined::ENTRY) else {
-                    return None;
-                };
-                Some((full.to_owned(), defined::stored(full, b)?))
-            }
-            _ => None,
-        })
-        .collect();
+    let batch = defined_here(edit);
     let creators = |k: &str| {
         batch
             .get(k)
@@ -487,8 +617,8 @@ pub fn with_buildings(
         };
         // A kind that declares ways (racks, lane C: a frame's ladders and standing places, a sheet's top, a stair
         // flight) brings the floors and the stair and ladder links the import gives a seeded thing of it. A creator's
-        // record brings only those: `defined::read` refuses a `building` section, and none is read from one here.
-        if own.is_some() || entry.get("building").is_none() {
+        // record says either these or a `building` section (#11540), checked when it was read (`kinds::building`).
+        if entry.get("building").is_none() {
             if fields.contains_key(&F_SOLIDS)
                 || floored.contains(name)
                 || !admits(kind.as_str(), FLOOR, None)
@@ -504,15 +634,15 @@ pub fn with_buildings(
                         plain(kind.as_str())
                     ),
                 })?;
-            if edit_len + added.len() + more.len() > replica::edit::OPS_MOST {
+            if edit_len + added.len() + more.len() > replica::edit::OPS_WITH_PARTS_MOST {
                 return Err(replica::edit::Refused {
                     op: Some(k),
                     name: "edit.too-many-operations",
                     detail: format!(
-                        "{} brings {} parts (its floors and their ways), which takes this batch over {}: place fewer in one batch",
+                        "{} brings {} parts (its floors and their ways), which takes this batch over {} with its parts: its first {k} operations fit in one",
                         plain(kind.as_str()),
                         more.len(),
-                        replica::edit::OPS_MOST
+                        replica::edit::OPS_WITH_PARTS_MOST
                     ),
                 });
             }
@@ -524,6 +654,17 @@ pub fn with_buildings(
             || !admits(kind.as_str(), FLOOR, None)
         {
             continue;
+        }
+        // Its parts are as large as its kind says, whatever size it is drawn at.
+        if own.is_some() && fields.contains_key(&import_eden::F_SCALE) {
+            return Err(replica::edit::Refused {
+                op: Some(k),
+                name: "edit.building-plan",
+                detail: format!(
+                    "{}: a building with rooms has the size its kind says; next: define it at the size you want",
+                    plain(kind.as_str())
+                ),
+            });
         }
         let door = pinned(DOOR).filter(|d| admits(kind.as_str(), plain(d), Some("thing")));
         let parts = Parts {
@@ -543,15 +684,15 @@ pub fn with_buildings(
                     ),
                 }
             })?;
-        if edit_len + added.len() + more.len() > replica::edit::OPS_MOST {
+        if edit_len + added.len() + more.len() > replica::edit::OPS_WITH_PARTS_MOST {
             return Err(replica::edit::Refused {
                 op: Some(k),
                 name: "edit.too-many-operations",
                 detail: format!(
-                    "{} brings {} parts (floors, rooms, doors and their ways), which takes this batch over {}: place fewer buildings in one batch",
+                    "{} brings {} parts (floors, rooms, doors and their ways), which takes this batch over {} with its parts: its first {k} operations fit in one",
                     plain(kind.as_str()),
                     more.len(),
-                    replica::edit::OPS_MOST
+                    replica::edit::OPS_WITH_PARTS_MOST
                 ),
             });
         }
@@ -582,8 +723,18 @@ pub fn with_buildings(
 /// the judgement off for a place whose floors and ways were added from its fields. A place's own kind's bounds are always judged, as
 /// well as any it borrows: a drawn thing never lands on a Soul by borrowing a kind with smaller bounds, or none.
 ///
+/// A place of the land (its entry's `owner` is `place`: a hill, a mountain) that comes with an explicitly empty field 12
+/// and states its own radius (`radius` in field 19, whole metres) is judged by that radius, never by more than its
+/// kind's bounds (#11240): it has no walk box and the page draws it as land, and its kind's bounds are those of the
+/// largest, so a mountain of 60 m was refused for a Soul 190 m away. Without the empty list, without such a radius,
+/// drawn at a scale of its own, or with boxes after the batch, the kind's bounds stand. A radius that is not true lets
+/// no box onto a Soul: there is none, and one set later is judged where it stands.
+///
 /// A path or area thing on the open ground (one carrying a line or an outline, fields 16 and 11) is judged by that
-/// shape in the world's frame instead (#6732): its node stands at the frame's origin, wherever its shape runs.
+/// shape in the world's frame instead (#6732): its node stands at the frame's origin, wherever its shape runs. One no
+/// higher than a step ([`sim::ground::STEP`]: a path, a painted patch, a lawn) is walked on and buries nobody (#11240).
+/// Any other thing no higher than a step (a mat, a low platform) buries nobody of whom `free` says that they stand or walk
+/// freely on their feet (#11410): the ground as it comes out there has the last word, and raises them, or refuses.
 ///
 /// A set of a thing's part field that would turn the part through a Soul is refused `edit.in-the-swing` first
 /// (#8354, [`crate::swing::edit_clear`]).
@@ -592,6 +743,7 @@ pub fn bounds_clear(
     planned: &sim::edit::Planned,
     entries: &Json,
     souls: &[Who],
+    free: &dyn Fn(replica::ids::Id) -> bool,
     names: replica::ids::Minter,
 ) -> Result<(), replica::edit::Refused> {
     use replica::edit::{Op, Ref, Unsafe};
@@ -627,8 +779,24 @@ pub fn bounds_clear(
                 .is_some_and(|n| empty(n.fields().get(&F_SOLIDS)))
         }
     };
-    // (operation, node, bounds, whether they are a borrowed kind's over a field 12 the batch found or placed empty).
-    let bounded: Vec<(usize, Ref, [i64; 3], bool)> = ops
+    let land = |entry: &str| {
+        entries
+            .get(entry)
+            .and_then(|e| e.get("owner")?.str())
+            .is_some_and(|o| o == "place")
+    };
+    // What the bounds say of a thing whose field 12 the batch found or placed empty, and still finds empty after it.
+    #[derive(Clone, Copy)]
+    enum Unboxed {
+        /// As of any other: they are judged.
+        Judged,
+        /// Nothing: they are a borrowed kind's.
+        Skipped,
+        /// No more than the radius the thing states (#11240): they are a place's of the land.
+        Stated,
+    }
+    // (operation, node, bounds, what they say of it unboxed).
+    let bounded: Vec<(usize, Ref, [i64; 3], Unboxed)> = ops
         .iter()
         .enumerate()
         .flat_map(|(i, op)| match op {
@@ -640,10 +808,15 @@ pub fn bounds_clear(
                     Some(Value::Text(e)) => bounds(plain(e.as_str())),
                     _ => None,
                 };
-                let skips = empty(fields.get(&F_SOLIDS));
+                let kind = plain(kind.as_str());
+                let (own, lends) = match empty(fields.get(&F_SOLIDS)) {
+                    true if land(kind) => (Unboxed::Stated, Unboxed::Skipped),
+                    true => (Unboxed::Judged, Unboxed::Skipped),
+                    false => (Unboxed::Judged, Unboxed::Judged),
+                };
                 [
-                    bounds(plain(kind.as_str())).map(|b| (i, Ref::New(*name), b, false)),
-                    lent.map(|b| (i, Ref::New(*name), b, skips)),
+                    bounds(kind).map(|b| (i, Ref::New(*name), b, own)),
+                    lent.map(|b| (i, Ref::New(*name), b, lends)),
                 ]
             }
             Op::Set {
@@ -651,7 +824,13 @@ pub fn bounds_clear(
                 field: import_eden::F_ENTRY,
                 to: Value::Text(e),
             } => [
-                bounds(plain(e.as_str())).map(|b| (i, *node, b, placed_empty(*node))),
+                bounds(plain(e.as_str())).map(|b| {
+                    let unboxed = match placed_empty(*node) {
+                        true => Unboxed::Skipped,
+                        false => Unboxed::Judged,
+                    };
+                    (i, *node, b, unboxed)
+                }),
                 None,
             ],
             _ => [None, None],
@@ -682,7 +861,7 @@ pub fn bounds_clear(
             ))
         })
         .collect();
-    for (i, node, [w, h, d], skips) in bounded {
+    for (i, node, [w, h, d], unboxed) in bounded {
         let id = match node {
             Ref::New(name) => done.names.get(&name).copied(),
             Ref::Node(id) => Some(id),
@@ -690,15 +869,20 @@ pub fn bounds_clear(
         let Some(th) = id.and_then(|id| tree.handle(id)) else {
             continue;
         };
-        // An explicitly empty field 12, as placed or found and still after the batch: no walk box, so the lent kind's
-        // bounds stand over nothing.
-        if skips
-            && tree
-                .node(th)
-                .is_some_and(|n| empty(n.fields().get(&F_SOLIDS)))
-        {
-            continue;
-        }
+        let still = tree
+            .node(th)
+            .map(|n| n.fields())
+            .filter(|f| empty(f.get(&F_SOLIDS)));
+        let [w, d] = match (unboxed, still) {
+            // An explicitly empty field 12, as placed or found and still after the batch: no walk box, so the lent
+            // kind's bounds stand over nothing.
+            (Unboxed::Skipped, Some(_)) => continue,
+            (Unboxed::Stated, Some(f)) => {
+                let wide = stated_width(f).unwrap_or(i64::MAX);
+                [w.min(wide), d.min(wide)]
+            }
+            _ => [w, d],
+        };
         // A path or area thing on the open ground (#6732) is judged by its line or outline, in the world's frame, as
         // the scene reads it: its node stands at the frame's origin, so bounds about that origin would refuse it for a
         // Soul standing there, however far away it runs. A Soul whose feet are over its shape, from the open ground
@@ -709,6 +893,9 @@ pub fn bounds_clear(
             .filter(|n| n.parent() == ground)
             .and_then(|n| Shape::of(n.fields()));
         if let Some(shape) = shape {
+            if h <= sim::ground::STEP {
+                continue;
+            }
             for (who, at) in &feet {
                 if (0..=h * 1000).contains(&at.y) && shape.holds([at.x, at.z]) {
                     let u = Unsafe {
@@ -746,7 +933,7 @@ pub fn bounds_clear(
             let inside = p.x.abs() * 2 <= w * 1000
                 && p.z.abs() * 2 <= d * 1000
                 && (0..=h * 1000).contains(&p.y);
-            if inside {
+            if inside && !(h <= sim::ground::STEP && free(who.body)) {
                 let u = Unsafe {
                     name: replica::edit::BURIES,
                     soul: who.soul,
@@ -765,6 +952,20 @@ pub fn bounds_clear(
         }
     }
     Ok(())
+}
+
+/// How wide the land of a place is by the radius its parameters state (field 19, whole metres), mm: none for one that
+/// states none, or that is drawn at a scale of its own.
+fn stated_width(fields: &BTreeMap<u64, replica::encode::Value>) -> Option<i64> {
+    let Some(replica::encode::Value::Bytes(said)) = fields.get(&import_eden::F_PARAMS) else {
+        return None;
+    };
+    if fields.contains_key(&import_eden::F_SCALE) {
+        return None;
+    }
+    let said = import_eden::json::parse_skipping_fractions(std::str::from_utf8(said).ok()?).ok()?;
+    let radius = said.get("radius")?.int().filter(|r| *r > 0)?;
+    radius.checked_mul(2_000)
 }
 
 /// The shape of a path or area thing (#6732): its outline (field 11) or its line (field 16) as wide as field 17 says,
@@ -845,33 +1046,53 @@ pub fn ids_most(entries: &Json) -> BTreeMap<String, u64> {
         .collect()
 }
 
+/// The creator's kinds `edit` defines, by full name, as its places of them read them: a definition sent without its full
+/// name has the one its record gives. One the world will refuse is read as one it holds: with nothing it can't be read
+/// by, so nothing is built from a section that is wrong, and the check says what is.
+pub(crate) fn defined_here(
+    edit: &replica::edit::Edit,
+) -> BTreeMap<String, Arc<replica::kinds::defined::Defined>> {
+    use replica::kinds::defined;
+    let definition = |op: &replica::edit::Op| {
+        let replica::edit::Op::Place { kind, fields, .. } = op else {
+            return None;
+        };
+        if !defined::is_definition(kind.as_str()) {
+            return None;
+        }
+        let Some(replica::encode::Value::Bytes(b)) = fields.get(&defined::ENTRY) else {
+            return None;
+        };
+        match defined::named(fields) {
+            Some(full) => defined::stored(full, b),
+            None => defined::read(b, &|_| false).ok().map(Arc::new),
+        }
+    };
+    let all = edit.ops.iter().filter_map(definition);
+    all.map(|d| (d.full.clone(), d)).collect()
+}
+
 /// How many ids `edit`'s places of building kinds may mint with their parts beyond its own operations' ([`ids_most`]),
 /// as [`with_buildings`] would add them, and its places of parts the joints [`crate::edit_joins`] adds. Under a build
 /// claim no building brings parts, but a part placed into a bay's slot is still joined: the count is the same, at most
-/// a few ids more than are minted. A creator's kind (#6859), not in `most`, counts the floors and ways its definition
-/// declares, read from `tree` or from this edit's own definitions, as [`with_buildings`] reads it.
+/// a few ids more than are minted. A creator's kind (#6859), not in `most`, counts the building (#11540) or the floors and
+/// ways its definition declares, read from `tree` or from this edit's own definitions, as [`with_buildings`] reads it.
 pub fn parts_ids(
     edit: &replica::edit::Edit,
     most: &BTreeMap<String, u64>,
     tree: &replica::tree::Tree,
 ) -> u64 {
     use replica::kinds::defined;
+    let batch = std::cell::LazyCell::new(|| defined_here(edit));
     let own = |kind: &str| {
-        edit.ops
-            .iter()
-            .find_map(|op| match op {
-                replica::edit::Op::Place {
-                    kind: k, fields, ..
-                } if defined::is_definition(k.as_str()) && defined::named(fields) == Some(kind) => {
-                    match fields.get(&defined::ENTRY) {
-                        Some(replica::encode::Value::Bytes(b)) => defined::stored(kind, b),
-                        _ => None,
-                    }
-                }
-                _ => None,
-            })
+        batch
+            .get(kind)
+            .cloned()
             .or_else(|| defined::defined_named(tree, kind))
-            .and_then(|d| import_eden::placed::way_ids_most(&d.entry))
+            .and_then(|d| {
+                import_eden::placed::ids_most(&d.entry)
+                    .or_else(|| import_eden::placed::way_ids_most(&d.entry))
+            })
     };
     edit.ops
         .iter()
@@ -996,6 +1217,8 @@ pub struct Committed {
 pub struct BodySnapshot {
     pub bodies: Arc<Vec<Who>>,
     pub classes: BTreeMap<Id, Size>,
+    /// The locked doors and who may undo each (#11442).
+    pub locks: Arc<sim::links::locks::Locks>,
     pub movers: Vec<sim::controller::BuildBasis>,
     pub map: Option<Arc<MapBasis>>,
 }
@@ -1022,6 +1245,10 @@ pub struct PreparedMaps {
     pub rebinds: Vec<sim::controller::PreparedRebind>,
     /// The (class, node) surfaces `rebinds` were placed on, kept for a reprepare (B12b) and released off the clock.
     pub surfaces: sim::walk::town::RebindSurfaces,
+    /// What a refusal calls the floors the change concerns (#11070), for who is told who stands there.
+    called: Option<Called>,
+    /// The guard on what stands of an act's things, where their state says so (#11564).
+    pub standing: Option<Box<crate::follows::Judged>>,
     /// How often `rebinds` were placed anew at the write itself ([`Self::placed_here`]).
     pub here: u32,
 }
@@ -1072,7 +1299,9 @@ impl PreparedMaps {
             sim::edit::commit_classes(&mut preview, &mut reserved, planned, souls, 0, classes)?
                 .part;
         let kept = kept.and_then(|k| k.reuse(&part, source.ground, &source.stamp, &source.basis));
-        Self::prepare_rebuilt(copy, part, source, movers, kept)
+        let edit = &planned.checked.edit;
+        let named = told(edit.actor, edit.claim.is_some());
+        Self::prepare_rebuilt(copy, part, source, movers, kept, named)
     }
 
     /// The same preparation for an undo's or a redo's part, whose guard on the checker's town built the ground `kept`
@@ -1085,7 +1314,10 @@ impl PreparedMaps {
         movers: &[sim::controller::BuildBasis],
     ) -> Result<Self, replica::edit::Refused> {
         let kept = kept.and_then(|k| k.reuse(&part, source.ground, &source.stamp, &source.basis));
-        Self::prepare_rebuilt(copy, part, source, movers, kept)
+        // Nobody undoes under a claim.
+        let by = part.effects.first().map(|e| e.envelope.actor);
+        let named = by.is_some_and(|by| told(by, false));
+        Self::prepare_rebuilt(copy, part, source, movers, kept, named)
     }
 
     /// The same preparation for a part already made off the clock (a set-down's, #3604), not an edit's plan.
@@ -1095,7 +1327,20 @@ impl PreparedMaps {
         source: &MapBasis,
         movers: &[sim::controller::BuildBasis],
     ) -> Result<Self, replica::edit::Refused> {
-        Self::prepare_rebuilt(copy, part, source, movers, None)
+        Self::prepare_rebuilt(copy, part, source, movers, None, false)
+    }
+
+    /// [`PreparedMaps::prepare_part`] with the ground `kept` that the part's guard built (#9242): installed when it is for
+    /// this part on this basis ([`sim::edit::PlannedMap::reuse`]), else built here.
+    pub fn prepare_kept(
+        copy: &Replica,
+        part: Arc<Part>,
+        kept: sim::edit::PlannedMap,
+        source: &MapBasis,
+        movers: &[sim::controller::BuildBasis],
+    ) -> Result<Self, replica::edit::Refused> {
+        let kept = kept.reuse(&part, source.ground, &source.stamp, &source.basis);
+        Self::prepare_rebuilt(copy, part, source, movers, kept, false)
     }
 
     /// The same preparation on a tree that is not the published copy's (#9369: a copy of the checker's own town's), on a
@@ -1112,7 +1357,7 @@ impl PreparedMaps {
         let rebuilt = Self::cut_on((tree, header), &part, source)?;
         let affected = movers.iter().filter(|b| rebuilt.affects(b, source.ground));
         near.extend(affected.map(|b| b.moved.id));
-        Self::rebound(rebuilt, part, source, movers)
+        Self::rebound(rebuilt, part, source, movers, None)
     }
 
     fn cut_on(
@@ -1136,19 +1381,22 @@ impl PreparedMaps {
     }
 
     /// The ground for `part`: `kept` when the plan's guard already built it (#3743), else built here; then the rebinds.
+    /// `named`: a refusal says who stands in the way, and on what.
     fn prepare_rebuilt(
         copy: &Replica,
         part: Arc<Part>,
         source: &MapBasis,
         movers: &[sim::controller::BuildBasis],
         kept: Option<Rebuilt>,
+        named: bool,
     ) -> Result<Self, replica::edit::Refused> {
         let rebuilt = match kept {
             Some(r) => r,
             None => Self::cut_on((copy.tree(), copy.header()), &part, source)?,
         };
         crate::measures::EDIT_CHECKS.cuts(sim::edit::safety::cuts());
-        Self::rebound(rebuilt, part, source, movers)
+        let called = named.then(|| called(copy.tree(), &rebuilt.touched));
+        Self::rebound(rebuilt, part, source, movers, called)
     }
 
     fn rebound(
@@ -1156,10 +1404,11 @@ impl PreparedMaps {
         part: Arc<Part>,
         source: &MapBasis,
         movers: &[sim::controller::BuildBasis],
+        called: Option<Called>,
     ) -> Result<Self, replica::edit::Refused> {
         let (surfaces, rebinds) = rebuilt
             .prepare_rebind_surfaces(movers, source.ground)
-            .map_err(not_placed)?;
+            .map_err(|r| not_placed(r, movers, called.as_ref()))?;
         let (live, worker) = rebuilt.into_pair();
         let checker = Some(live.copy());
         Ok(Self {
@@ -1172,6 +1421,8 @@ impl PreparedMaps {
             checker,
             rebinds,
             surfaces,
+            called,
+            standing: None,
             here: 0,
         })
     }
@@ -1192,26 +1443,65 @@ impl PreparedMaps {
         &mut self,
         current: &[sim::controller::BuildBasis],
     ) -> Result<(), replica::edit::Refused> {
+        let refused = |r| not_placed(r, current, self.called.as_ref());
         if self.surfaces.hold(current) {
-            self.rebinds = self.surfaces.place(current).map_err(not_placed)?;
+            self.rebinds = self.surfaces.place(current).map_err(refused)?;
             return Ok(());
         }
         let (surfaces, rebinds) = self
             .live()?
             .prepare_rebind_surfaces(current, self.ground)
-            .map_err(not_placed)?;
+            .map_err(refused)?;
         (self.surfaces, self.rebinds) = (surfaces, rebinds);
         Ok(())
     }
 }
 
-/// A change refused for a body it leaves with no place (#9747): the world's own log names the body, the answer does not,
-/// since who asked may not know of it.
-fn not_placed(r: sim::walk::town::NotPlaced) -> replica::edit::Refused {
+/// What a refusal calls the floors a change concerns, each by its node.
+type Called = BTreeMap<Id, String>;
+
+/// Whether a refusal may tell `actor` which Soul stands in the way of its change (#11070): the world's creator, who sees
+/// every body. Not a claim's helper, which edits `under_claim`, nor an operator of the site: a body may be one they cannot
+/// see (#9747).
+fn told(actor: Actor, under_claim: bool) -> bool {
+    matches!(actor, Actor::Creator(_)) && !under_claim && !replica::operator::acts(actor)
+}
+
+/// Each of `floors` as a refusal calls it: the thing it is a floor of, or itself for one that is no thing's part.
+fn called(tree: &Tree, floors: &BTreeSet<Id>) -> Called {
+    let thing = |floor: Id| {
+        let n = tree.handle(floor).and_then(|h| tree.node(h));
+        let part = n.filter(|n| plain(n.kind().as_str()) == FLOOR);
+        part.and_then(|n| n.parent()).unwrap_or(floor)
+    };
+    let named = |floor: &Id| (*floor, crate::decks::called(tree, thing(*floor)));
+    floors.iter().map(named).collect()
+}
+
+/// A change refused for a body it leaves with no place, or one at another height (#9747): the world's own log names the
+/// body. The answer does too, with what it is on, for who has the floors `called` ([`told`]); it names nobody to anybody
+/// else.
+fn not_placed(
+    r: sim::walk::town::NotPlaced,
+    movers: &[sim::controller::BuildBasis],
+    called: Option<&Called>,
+) -> replica::edit::Refused {
+    let show = replica::world_model::show;
+    let mut detail = r.detail.clone();
+    if let (Some(body), Some(called)) = (r.body, called) {
+        let on = movers.iter().find(|b| b.moved.id == body);
+        let on = on.map(|b| b.moved.pose.frame.node);
+        let on = on.map(|n| match called.get(&n) {
+            Some(thing) => format!(" is on {thing}"),
+            None => format!(" is on node {}", show(n)),
+        });
+        let on = on.unwrap_or_default();
+        detail = format!("Soul {}{on}: {}", show(body), r.detail);
+    }
     if let Some(body) = r.body {
         eprintln!(
             "worldd: a change has no ground for {}: {}: {}",
-            replica::world_model::show(body),
+            show(body),
             r.name,
             r.detail
         );
@@ -1219,7 +1509,7 @@ fn not_placed(r: sim::walk::town::NotPlaced) -> replica::edit::Refused {
     replica::edit::Refused {
         op: None,
         name: r.name,
-        detail: r.detail,
+        detail,
     }
 }
 
@@ -1298,6 +1588,7 @@ impl Moving {
         let now = Arc::new(BodySnapshot {
             bodies: Arc::new(moving(bodies)),
             classes,
+            locks: Arc::clone(&bodies.town.locks),
             movers: bodies
                 .runner
                 .controller
@@ -1541,6 +1832,9 @@ pub struct TownCopy {
     classes: BTreeSet<Size>,
     /// Whether the town is another than when [`TownCopy::if_changed`] was last asked.
     changed: bool,
+    /// How many parts have been put on it, and the looks now and then whether they left it as one built whole.
+    parts: u64,
+    looks: crate::town_compare::Looks,
     /// The world's entry as the walkers' town took it ([`Town::entry`]). The town above keeps none: only the copy places
     /// are filed on is given it ([`crate::edit_places::Projection::stands_after`], #10384).
     pub entry: Option<(Id, Vec3)>,
@@ -1563,6 +1857,8 @@ impl TownCopy {
             pending: Vec::new(),
             classes: BTreeSet::new(),
             changed: false,
+            parts: 0,
+            looks: Default::default(),
             entry: None,
         }
     }
@@ -1619,6 +1915,7 @@ impl TownCopy {
                     continue;
                 }
                 self.changed = true;
+                self.parts += 1;
                 // The ground prepared for the edit, as the walkers' town installs it (#3743).
                 if let Some(r) = map
                     && town.install(r, &p).is_ok()
@@ -1667,7 +1964,22 @@ impl TownCopy {
             self.changed = true;
         }
         crate::measures::EDIT_CHECKS.cuts(sim::edit::safety::cuts());
-        self.built.as_mut().and_then(|(_, _, t)| t.as_mut())
+        let town = self.built.as_mut().and_then(|(_, _, t)| t.as_mut())?;
+        // A served test's look after every part, not one an hour (`crate::town_compare`).
+        #[cfg(debug_assertions)]
+        if self.changed && !whole && std::env::var_os("WORLDD_TEST_TOWN_COMPARED").is_some() {
+            let differs = town.kept().differences();
+            let same = differs.as_ref().is_ok_and(Vec::is_empty);
+            let says = if same { "as built whole" } else { "DIFFERS" };
+            eprintln!("worldd: test-town: {} parts on it: {says}", self.parts);
+            if !same {
+                eprintln!("worldd: test-town: {differs:.1500?}");
+            }
+        }
+        if idle {
+            self.looks.idle(town, self.parts);
+        }
+        Some(town)
     }
 }
 /// #8844: where a Soul's body is, as a node and a point in its frame: its pose's place; in a slot, where
@@ -1711,8 +2023,10 @@ fn held_at(
     }
     let given = |thing: Id, slot: u64| points.and_then(|f| f(tree, thing, slot));
     let local = sim::setdown::body_on(tree, frame, pose.position, &given, now).ok()?;
+    // By the town, which has the land read: the tree alone would read every floor of the world, for each body in a place.
+    let deck = |thing| town.deck_under(thing);
     let (floor, point, _) =
-        crate::edit_places::on_floor(tree, Some(town.ground), frame.node, local)?;
+        crate::edit_places::on_floor_with(tree, Some(town.ground), (frame.node, local), deck)?;
     Some((floor, point))
 }
 
@@ -1849,6 +2163,16 @@ mod i9097_held_at_tests {
                     .unwrap(),
                 ),
                 ("things", J::Arr(a)) => {
+                    // Things all over the ground, which nobody asks of.
+                    for k in 0..200 {
+                        let (x, z) = (5_000 * (k % 20), 20_000 + 5_000 * (k / 20));
+                        a.push(
+                            parse(&format!(
+                                r#"{{"id":"far-{k}","def":"core-stage@1","ref":"core-stage@1","parent":null,"pose":[{x},0,{z},0],"world":[{x},0,{z},0],"scale_ppm":1000000,"name":"far-{k}"}}"#
+                            ))
+                            .unwrap(),
+                        );
+                    }
                     for (id, x, course) in [("stage", -5_000, ""), ("raft", 5_000, r#","course":{"stations":[[300000000,0,0,10000000],[400000000,0,0,10000000]],"shape":2,"speed":1000000,"t0":0,"within":1000000000}"#)] {
                         a.push(
                             parse(&format!(
@@ -1892,6 +2216,14 @@ mod i9097_held_at_tests {
         let (x, z) = (-5_000_000, -10_000_000);
         let at = held_at(&town, Some(&*points), 50_000_000, seated(stage)).expect("placed");
         assert_eq!(at.0, ground, "on the open ground");
+        // The clock asks this of each body in a place, some ticks of a carry: it reads the thing, not the world.
+        town.tree.reset_reads();
+        held_at(&town, Some(&*points), 50_000_000, seated(stage)).expect("placed again");
+        let (nodes, _) = town.tree.reads();
+        assert!(
+            (1..100).contains(&nodes),
+            "{nodes} nodes read, with 200 things elsewhere"
+        );
         assert!(
             (at.1.x - x).abs() <= 1 && (at.1.z - (z - 3_000_000)).abs() <= 1,
             "3 m along the stage, not at its origin: {at:?}"
@@ -2137,6 +2469,39 @@ mod checker_town_tests {
         ])))
         .unwrap();
         Part::read(&bytes).unwrap()
+    }
+
+    /// #10130: nothing is said of a ground that is as one built whole; one that was not cut for what its tree holds is
+    /// said in one line.
+    #[test]
+    fn a_ground_not_renewed_is_said_in_one_line() {
+        let facts = testworld::generate(1, 0).unwrap();
+        let im = import_eden::load(&facts.text).unwrap();
+        let (root, ground) = (im.nodes["world"], im.nodes["ground"]);
+        let building = im.nodes["building"];
+        let header = import_eden::header(root, &im.rules).unwrap();
+        let next = im.tree.to_state().next;
+        let doors = Doors::new(header.clone(), im.rules, next);
+        let mut town = Town::new(im.tree, ground, doors).unwrap();
+        let line = crate::town_compare::said(&town.kept(), 1, std::time::Duration::ZERO);
+        let same = "worldd: edit-check.town-compared: as the ground built whole, after 1 parts, ";
+        assert!(line.starts_with(same), "{line}");
+        assert!(line.ends_with(" of them at work"), "{line}");
+        let mut tree = town.tree.frozen();
+        tree.apply(&header, &set_solids(&header, building, next, Vec::new()))
+            .unwrap();
+        town.tree = tree;
+        let line = crate::town_compare::said(&town.kept(), 2, std::time::Duration::ZERO);
+        assert!(
+            line.starts_with("worldd: edit-check.town-differs: "),
+            "{line}"
+        );
+        assert!(
+            line.contains(" from the ground built whole, after 2 parts, "),
+            "{line}"
+        );
+        assert!(line.contains(" at x "), "the place: {line}");
+        assert!(!line.contains('\n'), "{line}");
     }
 
     /// #9127: the list of the crossings kept open with no room for a whole body follows the edits: a box across the
@@ -2422,5 +2787,73 @@ mod checker_town_tests {
         let both = [(thing, 1_468), (other, 1_579)];
         assert_eq!(high(&both, next + 9), [true, true], "two at one version");
         assert_eq!(high(&[(thing, 1_681)], next + 9), [true], "and one more");
+    }
+}
+
+#[cfg(test)]
+mod afloat {
+    use super::Afloat;
+
+    const fn at(y: i64, ground: i64, level: Option<i64>) -> Afloat {
+        Afloat { y, ground, level }
+    }
+
+    /// A pond, dry land and a river, and a move from one to the other by a distance: as high over the ground as before.
+    const POND: Afloat = at(0, -1_400_000, Some(-200_000));
+    const LAND: Afloat = at(0, 300_000, None);
+    const RIVER: Afloat = at(0, -1_000_000, Some(500_000));
+
+    fn by(from: Afloat, y: i64, to: Afloat) -> i64 {
+        let from = Afloat { y, ..from };
+        let sent = y - from.ground + to.ground;
+        Afloat { y: sent, ..to }.put(Some(from))
+    }
+
+    /// #11249: what the page's `movedTo` (apps/web/src/v2-engine/on-water.ts) says of the same places.
+    #[test]
+    fn i11249_one_moved_by_a_distance_rests_where_it_rested() {
+        assert_eq!(by(POND, -200_000, LAND), 300_000, "from the water to land");
+        assert_eq!(by(LAND, 300_000, POND), -200_000, "and back");
+        assert_eq!(by(POND, -200_000, RIVER), 500_000, "to a higher water");
+        assert_eq!(by(POND, -1_400_000, RIVER), 500_000, "from the bed");
+        assert_eq!(by(LAND, 2_300_000, POND), 1_800_000, "2 m over both");
+        // The water sank by 0.3 m since, rose by 0.4 m, or its bed was dug 0.5 m deeper and the boat with it.
+        let sunk = at(0, -1_400_000, Some(-500_000));
+        assert_eq!(by(sunk, -200_000, LAND), 600_000, "0.3 m over both");
+        assert_eq!(by(POND, -600_000, LAND), 300_000, "it comes up");
+        let dug = at(0, -1_900_000, Some(-200_000));
+        assert_eq!(by(dug, -700_000, LAND), 300_000, "and here");
+        // The water was taken away: the boat hangs over the dry bed, and as far over the land.
+        let gone = at(0, -1_400_000, None);
+        assert_eq!(by(gone, -200_000, LAND), 1_500_000, "as far over the land");
+    }
+
+    /// A height given on purpose stays, and so does the one that the page has worked out.
+    #[test]
+    fn i11249_a_height_of_its_own_stays() {
+        for (to, ys) in [
+            (POND, [-1_100_000, -200_000, 1_800_000]),
+            (LAND, [0, 300_000, 2_300_000]),
+            (RIVER, [-600_000, 500_000, 2_500_000]),
+        ] {
+            for y in ys {
+                let to = Afloat { y, ..to };
+                assert_eq!(to.put(None), y, "placed");
+                for from in [POND, LAND, RIVER] {
+                    let from = Afloat {
+                        y: from.rests(),
+                        ..from
+                    };
+                    if y - to.ground != from.y - from.ground {
+                        assert_eq!(to.put(Some(from)), y, "moved there");
+                    }
+                }
+            }
+        }
+        // A wreck in the water and a hull half in the ground, moved along: the same height again is on purpose too.
+        assert_eq!(by(POND, -1_100_000, POND), -1_100_000);
+        assert_eq!(by(LAND, 0, LAND), 0);
+        // Water too shallow to float it is no water to it: at the ground's height it stays there.
+        assert_eq!(at(-250_000, -250_000, None).put(None), -250_000);
     }
 }

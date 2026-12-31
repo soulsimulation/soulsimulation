@@ -7,9 +7,9 @@
     "carry_crew": { "n": 29, "type": "int", "unit": "count", "default": 2, "audience": { "rule": "everyone" } }
   },
   "points": {
-    "user": { "role": "stand", "at_mm": [-100, 0, 1050], "yaw_mdeg": 180000 },
+    "user": { "role": "stand", "at_mm": [-1010, 0, 200], "yaw_mdeg": 100000 },
     "power": { "role": "contact", "at_mm": [-100, 1080, -150] },
-    "keys": { "role": "contact", "at_mm": [-100, 775, 80] },
+    "keys": { "role": "contact", "at_mm": [-320, 775, 80] },
     "grip_left": { "role": "grip", "at_mm": [-700, 730, 0], "hand_offsets_mm": [[0, 0, -200], [0, 0, 200]] },
     "grip_right": { "role": "grip", "at_mm": [700, 730, 0], "hand_offsets_mm": [[0, 0, -200], [0, 0, 200]] }
   },
@@ -35,8 +35,8 @@
       "needs": [{ "need": "state", "field": "computer_on", "is": true, "says": "computer_off" }],
       "steps": [
         { "step": "walk_to", "point": "user" },
-        { "step": "move", "move": "press", "at": "keys" },
-        { "step": "wait", "us": 60000000 }
+        { "step": "move", "move": "craft", "at": "keys", "for_s": 57 },
+        { "step": "wait", "us": 2400000 }
       ],
       "effects": []
     }
@@ -45,7 +45,7 @@
   "loose": { "ever": true },
   "looks": {
     "model": "look:office_desk",
-    "shape": {"shapes":[{"kind":"box","at":[0,730,0],"size":[1400,40,700],"round":0,"tint":"top"},{"kind":"extrude","at":[480,40,0],"polygon":[[-170,-280],[170,-280],[170,280],[-170,280]],"h":640,"tint":"body"},{"kind":"box","at":[-650,360,-300],"size":[40,720,40],"round":0,"tint":"iron"},{"kind":"box","at":[-650,360,300],"size":[40,720,40],"round":0,"tint":"iron"},{"kind":"box","at":[-650,50,0],"size":[40,40,620],"round":0,"tint":"iron"},{"kind":"box","at":[480,150,315],"size":[300,20,10],"round":0,"tint":"iron"},{"kind":"box","at":[480,360,315],"size":[300,20,10],"round":0,"tint":"iron"},{"kind":"box","at":[480,570,315],"size":[300,20,10],"round":0,"tint":"iron"},{"kind":"cyl","at":[-100,800,-180],"r":100,"h":30,"segments":6,"tint":"iron"},{"kind":"box","at":[-100,920,-180],"size":[40,200,30],"round":0,"tint":"iron"},{"kind":"box","at":[-100,1080,-170],"size":[560,340,30],"round":0,"tint":"case"},{"kind":"box","at":[-100,1080,-152],"size":[520,300,5],"round":0,"tint":"screen","role":"screen"},{"kind":"box","at":[-100,765,80],"size":[440,20,140],"round":0,"tint":"case"},{"kind":"box","at":[250,765,100],"size":[60,20,100],"round":0,"tint":"case"}],"palette":{"top":"#9a6b43","body":"#d8d2c4","iron":"#3b3d40","case":"#2b2d30","screen":"#7fc8e8","dark":"#15171a","pad":"#2f3a4a"},"tags":["furniture","work","office"]},
+    "shape": {"shapes":[{"kind":"box","at":[0,730,0],"size":[1400,40,700],"round":0,"tint":"top"},{"kind":"extrude","at":[480,40,0],"polygon":[[-170,-280],[170,-280],[170,280],[-170,280]],"h":640,"tint":"body"},{"kind":"box","at":[-650,360,-300],"size":[40,720,40],"round":0,"tint":"iron"},{"kind":"box","at":[-650,360,300],"size":[40,720,40],"round":0,"tint":"iron"},{"kind":"box","at":[-650,50,0],"size":[40,40,620],"round":0,"tint":"iron"},{"kind":"box","at":[480,150,315],"size":[300,20,10],"round":0,"tint":"iron"},{"kind":"box","at":[480,360,315],"size":[300,20,10],"round":0,"tint":"iron"},{"kind":"box","at":[480,570,315],"size":[300,20,10],"round":0,"tint":"iron"},{"kind":"cyl","at":[-100,782,-180],"r":100,"h":66,"segments":6,"tint":"iron"},{"kind":"box","at":[-100,920,-180],"size":[40,200,30],"round":0,"tint":"iron"},{"kind":"box","at":[-100,1080,-170],"size":[560,340,30],"round":0,"tint":"case"},{"kind":"box","at":[-100,1080,-152],"size":[520,300,5],"round":0,"tint":"screen","role":"screen"},{"kind":"box","at":[-100,765,80],"size":[440,20,140],"round":0,"tint":"case"},{"kind":"box","at":[250,765,100],"size":[60,20,100],"round":0,"tint":"case"}],"palette":{"top":"#9a6b43","body":"#d8d2c4","iron":"#3b3d40","case":"#2b2d30","screen":"#7fc8e8","dark":"#15171a","pad":"#2f3a4a"},"tags":["furniture","work","office"]},
     "table": [
       {
         "part": "screen",

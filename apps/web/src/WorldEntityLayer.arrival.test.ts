@@ -10,6 +10,9 @@ import { WorldModel, coreLibrary, applyBatch, type Entity } from '@souls/world-c
 import { setHandStep } from './v2-engine/hand-step.ts';
 import { unseen } from './rendering/newly-come.ts';
 
+// `planEager` gives the arrival card 30 s: a timer that long does not keep this file's process open.
+const timer = globalThis.setTimeout; globalThis.setTimeout = ((go: () => void, ms?: number) => { const t = timer(go, ms); if (ms! > 20_000) t.unref(); return t; }) as typeof setTimeout;
+
 type Drawn = { inst?: string; shown?: boolean; removing?: boolean; t0: number; dur: number; obj: THREE.Object3D; from: { p: THREE.Vector3; s: number }; to: { p: THREE.Vector3; s: number } };
 type Inner = { model: WorldModel; drawn: Map<string, Drawn>; now: number; seq: number; signal: AbortSignal };
 
@@ -147,6 +150,16 @@ test('#8653: a thing made in a place of a thing already there (`inPlace`) is on 
   const [e] = f.place(1, 'engine', 'core/chair@2', false, true), d = f.d(e.id)!, at = f.model.worldPose(e);
   f.frame();
   assert.ok(f.shown(d)); assert.deepEqual(d.obj.position.toArray(), [at.x, at.y, at.z]); assert.equal(d.obj.scale.x, at.s);
+});
+
+test('the page opens with an older state of the world: what stands there today gets the places of what has been taken away since (#10759)', async (t) => {
+  const { arrivalGate, eagerShas, planEager } = await import('./gen-mesh/lazy-assets.ts'); Object.assign(globalThis, { innerWidth: 1280, innerHeight: 720 });
+  const f = await fixture(); t.after(() => { f.layer.dispose(); planEager({ entities: [] }, () => undefined, () => null); }); planEager({ entities: [] }, () => undefined, () => null);
+  Object.assign(f.layer, { opensOn: () => ({ eye: [0, 12, 40], target: [0, 0, 0] }) });
+  const camp = (c: string) => Array.from({ length: 24 }, (_, i) => { const asset = c.repeat(62) + String(i).padStart(2, '0'); return { asset, def: { ref: `${c}${i}@1`, name: `${c}${i}`, hash: asset, layer: 'solid', tags: [], components: {}, size: { box: [6, 6, 6] }, make: { kind: 'mesh', asset } }, e: { id: `e_${c}${i}`, def: `${c}${i}@1`, in: { parent: 'world' }, p: [i - 12, 0, 0] } }; });
+  const was = camp('a'), now = camp('b'), files = (c: typeof was) => c.map((x) => x.asset).sort(), diff = (seq: number, upserts: typeof was, removes: string[]) => f.layer.applyEdge([{ type: 'edge', kind: 'world-diff', seq, by: 'engine', diff: { upserts: upserts.map((x) => x.e), removes, defs: upserts.map((x) => x.def), tiles: [] } } as never]);
+  diff(11, was, []); assert.deepEqual(eagerShas().sort(), files(was), 'as many as the plan has places');
+  diff(12, now, was.map((x) => x.e.id)); assert.deepEqual(eagerShas().sort(), files(now)); assert.deepEqual(arrivalGate.left().sort(), files(now), 'the card waits for those, and for no other');
 });
 
 test('what stood in the world before the visitor came stands there when the cover goes; what is placed while they watch falls (#10759)', async (t) => {

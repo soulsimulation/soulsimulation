@@ -93,10 +93,10 @@ test('size params: defaults are today\'s body; they combine with presets; edits 
   assert.ok(Math.min(...bs) >= 0.97 && Math.max(...bs) <= 1.03, 'seeded builds stay subtle'); assert.ok(looks.every(l => l.walkSpeed === 1.35), 'seeds keep today\'s walking speed');
   const b = L.lookBody(tall); assert.ok(bodyV1Schema.safeParse(b).success); assert.equal(b.params.height, 1.85);
 });
-test('the def\'s size params equal the engine\'s body dims (ranges and defaults)', async () => {
-  const {HUMANOID_DIM_RANGES, HUMANOID_DEFAULT_DIMS} = await import('../../../mars/viewer/engine/bodies/humanoid.ts');
+test('the def\'s size params keep their ranges and defaults', () => {
+  const DIMS: Record<string, [number, number, number]> = {height: [1.5, 2, 1.75], build: [.88, 1.1, 1], walkSpeed: [.9, 1.4, 1.35], headSize: [.94, 1.08, 1], shoulders: [.88, 1.15, 1], chest: [.88, 1.2, 1], hips: [.88, 1.2, 1], weight: [.8, 1.6, 1]};
   for (const k of L.SIZE_KEYS) {
     const f = L.HUMANOID_PARAMS[k] as {type: string; min: number; max: number; default: number};
-    assert.equal(f.type, 'number'); assert.deepEqual([f.min, f.max], [...HUMANOID_DIM_RANGES[k]], k); assert.equal(f.default, HUMANOID_DEFAULT_DIMS[k], k);
+    assert.equal(f.type, 'number'); assert.deepEqual([f.min, f.max, f.default], DIMS[k], k);
   }
 });

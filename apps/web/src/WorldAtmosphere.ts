@@ -11,12 +11,15 @@ import {findAnchors,underCover} from './atmosphere/finder.ts';
 import {insideBuilding} from './atmosphere/indoors.ts';
 import {installAtmosphereChunks,ATMOS,MIST,SHEEN,DUST,NOISE_MAP} from './atmosphere/chunks.ts';
 import {desertDustAt,parseDustOverride,DESERT_DUST_SEED,type DustSample} from './atmosphere/desert-dust.ts';
-import {SkyDome,bowSunGate} from './atmosphere/sky.ts';
+import {SkyDome,bowSunGate,MOON_R} from './atmosphere/sky.ts';
 import {RainbowThings} from './atmosphere/rainbow-things.ts';
 import {skyLook,type SkyLook} from './atmosphere/palettes.ts';
+import {hasSky,hazeOf,moodOf,MoodLight,northernLights,ownMoon,paintSky,type Mood} from './atmosphere/mood.ts';
 import {COVER_A,updateRainCover,rainCoverRendering,disposeRainCover} from './atmosphere/rain-cover.ts';
 import {MotionPatches,ROTOR,RIPPLE,SKY_OBJECTS} from './atmosphere/motion.ts';
 import {Rain} from './atmosphere/rain.ts';
+import type {Snow} from './atmosphere/snow.ts';
+import {loadAlone} from './quietly.ts';
 import {Halos,type HaloSource} from './atmosphere/halos.ts';
 import {registerFx} from './fx/debug.ts';
 import {Lighthouse} from './atmosphere/lighthouse.ts';
@@ -35,7 +38,7 @@ import {type WeatherState,type WeatherKind,type WeatherOverride,weatherKindAt,ta
  * Own objects live directly under the scene root (never inside a camera
  * visibility/raycast root). Other modules are found by traversing the given
  * scene at most once every few seconds; with `eden` false every change is
- * restored. URL overrides for review: `?weather=clear|cloudy|rain|wind|fog` (applied at once),
+ * restored. URL overrides for review: `?weather=clear|cloudy|rain|wind|fog|storm|snow` (applied at once),
  * `cycle` (45 s each), `afterrain` (rain clearing → wet ground, rainbow), `off` (atmosphere fully off).
  *
  * Map (atmosphere/): weather.ts deterministic schedule + easing (pure); chunks.ts fog-chunk patch
@@ -57,7 +60,8 @@ export type AtmosphereFrame={seconds:number;dt:number;daylight:number|null;camer
  /** #10225: this frame shows another moment, not the next one (a jump in time): its sky and weather are there at once.
   *  So are they while a world opens: its set weather comes after the first frame, and a visitor saw fog roll in over a clear world. */
  cut?:boolean};
-/** A god's weather as set (apps/server god/world-env.ts): channels 0..1; kind 'storm' brings lightning. */
+/** A god's weather as set (apps/server god/world-env.ts): channels 0..1; kind 'storm' brings lightning, and while it
+ *  snows `rain` is how much snow falls (#11832). */
 export type SetWeather={kind:string;clouds:number;rain:number;wind:number;fog:number;intensity:number};
 export type AtmosphereInspection={bow:number;rainbowThings:number;rainbowThing:number;sun:number[];rainCover:number;profile:'eden'|'world';dust:({profile:'mars-desert';seed:number}&DustSample)|null;set:boolean;lightning:number;active:boolean;rotor:boolean;fountainWater:number;skyClouds:number;kind:WeatherKind|null;state:WeatherState;windMaterials:number;windModes:Record<string,number>;smokeSources:number;flowers:number;meadow:number;roofs:number;water:number;harbour:boolean;scans:number;lightCollects:number;lightRefreshes:number;drawCalls:number};
 const SCAN_AT=[0,1.5,5,12,25,45];
@@ -92,14 +96,19 @@ export function createWorldAtmosphere(scene:THREE.Scene):{update(frame:Atmospher
  installAtmosphereChunks();sky.uniforms.uNoise.value=NOISE_MAP.value;
  const fog=new THREE.FogExp2(0xffffff,0);const ownsFog=!scene.fog;if(ownsFog)scene.fog=fog;
  const lights:{sun:ScaledNumber|null;hemi:ScaledNumber|null;sunLight:THREE.DirectionalLight|null}={sun:null,hemi:null,sunLight:null};
+ let hemiLight:THREE.HemisphereLight|null=null;const moodLight=new MoodLight(()=>lights.sunLight?.color??null,()=>hemiLight?.color??null);
  const background=new TintedColor(()=>(scene.background as THREE.Color|null)?.isColor?scene.background as THREE.Color:null);
  const rainbowThings=new RainbowThings();
+ // #11832: the falling snow, there once a world has some; `snowAt`: when to ask for it (again)
+ let snow:Snow|null=null,snowAt=-Infinity;
+ /** How much falls, rain or snow: what keeps birds and butterflies down. */
+ const falling=()=>Math.max(state.rain,state.snow);
  const cWarm=new THREE.Color(),cSky=new THREE.Color(),cGrey=new THREE.Color(),cFog=new THREE.Color(),cTmp=new THREE.Color(),sunDir=new THREE.Vector3();
  const dustColor=new THREE.Color('#c4a57e'),dustSample=desertDustAt(0);let desert=false,dustScheduled=false;
  let driftX=0,driftZ=0;
  const wind=new WindPatches(),motion=new MotionPatches();let sailAngle=0,ferrisAngle=0;
- const own=(o:THREE.Object3D)=>o===root;
- const state:WeatherState={cloud:0,rain:0,wind:0,fog:0,mist:0,wet:0},target:WeatherState={...state};
+ const own=(o:THREE.Object3D)=>o===root||o.name==='copies in view';   // the look's second meshes: the same plants once more
+ const state:WeatherState={cloud:0,rain:0,wind:0,fog:0,mist:0,wet:0,snow:0},target:WeatherState={...state};
  let worldBalloons=false,worldFog=false;
  let profile:'eden'|'world'='eden',setWeather:SetWeather|null=null,lastSet:SetWeather|null=null,godChangeAt=-Infinity,indoorsOf:AtmosphereFrame['indoors']=undefined,lastFlash=0,flashCell=-1;
  let clockAt=0,clockNow=0,active=false,closed=false,initialised=false,expansionSeen=-1,scans=0,nextScan=0,kind:WeatherKind|null=null,lastFound={flowers:0,meadow:0,roofs:0,water:0,harbour:false};
@@ -145,24 +154,26 @@ export function createWorldAtmosphere(scene:THREE.Scene):{update(frame:Atmospher
  }
  function scanAnchors(){
   const f=findAnchors(scene,own,!fauna.ducksPlaced);covers=f.covers;
-  if(f.sun&&f.sun!==lights.sunLight){lights.sun?.restore();const sun=f.sun;lights.sun=new ScaledNumber(()=>sun.intensity,v=>{sun.intensity=v;});lights.sunLight=sun;}
-  if(f.hemi&&!lights.hemi){const hemi=f.hemi;lights.hemi=new ScaledNumber(()=>hemi.intensity,v=>{hemi.intensity=v;});}
+  if(f.sun&&f.sun!==lights.sunLight){lights.sun?.restore();moodLight.restore();const sun=f.sun;lights.sun=new ScaledNumber(()=>sun.intensity,v=>{sun.intensity=v;});lights.sunLight=sun;}
+  if(f.hemi&&!lights.hemi){const hemi=hemiLight=f.hemi;lights.hemi=new ScaledNumber(()=>hemi.intensity,v=>{hemi.intensity=v;});}
   if(f.flowers.length)fauna.setFlowers(f.flowers);if(f.water.length)fauna.setWater(f.water);if(f.harbour)fauna.setGulls(f.harbour.x,f.harbour.z);if(f.roofs.length)fauna.setPerches(f.roofs);if(f.meadow.length)fireflies.setSites(f.meadow);if(f.lamps.length)fireflies.setLamps(f.lamps);smoke.setSources(f.smoke);
   lastFound={flowers:f.flowers.length,meadow:f.meadow.length,roofs:f.roofs.length,water:f.water.length,harbour:!!f.harbour};
  }
  /** What a world's builders publish on their groups: the balloons' landing, the sky palette (MARSLAND-FAR), and (W2b) a god
   *  world's drifting balloons and its sea fog band (GodWorldLiving publishes them): the first of each in scene order. */
  function scanPublished(){
-  let landing:readonly number[]|null=null,pal:unknown=null,tracks:unknown=null,band:unknown=null;
+  let landing:readonly number[]|null=null,pal:unknown=null,own:unknown=null,at:THREE.Object3D|null=null,tracks:unknown=null,band:unknown=null;
   scene.traverse(o=>{const u=o.userData;if(!u)return;const p=u.edenBalloonLanding;
    if(!landing&&Array.isArray(p)&&p.length===3&&p.every(Number.isFinite)){o.updateWorldMatrix(true,false);landing=new THREE.Vector3(...p as [number,number,number]).applyMatrix4(o.matrixWorld).toArray();}
-   if(pal===null&&typeof u.edenSkyPalette==='string')pal=u.edenSkyPalette;
+   if(pal===null&&typeof u.edenSkyPalette==='string'){pal=u.edenSkyPalette;at=o;own=u.edenSkyMood;}
    if(o===root)return;if(tracks===null&&Array.isArray(u.edenBalloonTracks))tracks=u.edenBalloonTracks;if(band===null&&Array.isArray(u.edenFogBand))band=u.edenFogBand;});
   balloons.setLanding(landing);
   worldBalloons=Array.isArray(tracks)&&tracks.length>0;worldFog=Array.isArray(band)&&band.length>=4;
   if(worldBalloons)balloons.setTracks(tracks as number[][]);else balloons.setTracks(null);
-  fogBanks.setBand(worldFog?(band as number[]).slice(0,4):null,worldFog?Number((band as number[])[4]??0):0);palLook=skyLook(pal);desert=pal==='mars-desert';
+  fogBanks.setBand(worldFog?(band as number[]).slice(0,4):null,worldFog?Number((band as number[])[4]??0):0);palAt=at;setPalette(pal);setMood(own);
  }
+ function setMood(rows:unknown){if(rows===moodShown)return;moodShown=rows;mood=moodOf(rows);sky.wear({moon:!!mood?.moon,aurora:!!mood?.aurora},phoneTier());scene.userData.moonMine=!!mood?.moon;scene.userData.skyMine=hasSky(mood);scene.userData.lightMine=mood&&(mood.sun||mood.light)?{sun:!!mood.sun,light:!!mood.light}:null;}
+ function setPalette(pal:unknown){palShown=pal;palLook=skyLook(pal);desert=pal==='mars-desert';}
  function scanLighthouses(){
   // W2: a god world's lighthouses (GodWorldLiving publishes their lanterns); at most four beam pairs
   const lanterns:THREE.Vector3[]=[];scene.traverse(o=>{const l=o.userData?.edenLighthouses;if(o===root||!Array.isArray(l))return;o.updateWorldMatrix(true,false);for(const a of l)if(Array.isArray(a)&&a.length===3&&a.every(Number.isFinite)&&lanterns.length<4)lanterns.push(new THREE.Vector3(a[0],a[1],a[2]).applyMatrix4(o.matrixWorld));});
@@ -171,16 +182,17 @@ export function createWorldAtmosphere(scene:THREE.Scene):{update(frame:Atmospher
  }
  function deactivate(){disposeRainCover();rainbowThings.apply(0);
   if(!active)return;active=false;WIND.value.y=0;root.visible=false;
-  lights.sun?.restore();lights.hemi?.restore();background.restore();clearGrade();halos.mesh.visible=false;fog.density=0;DUST.value.x=DUST.value.w=0;MIST.value.x=0;MIST.value.w=0;ATMOS.value.x=0;SHEEN.value.w=0;RIPPLE.value.y=0;SURF.value.y=0;SKY_OBJECTS.value.x=SKY_OBJECTS.value.y=0;SKY_OBJECTS.value.z=1;ROTOR.value.w=sailAngle=0;
+  lights.sun?.restore();lights.hemi?.restore();moodLight.restore();background.restore();clearGrade();halos.mesh.visible=false;fog.density=0;DUST.value.x=DUST.value.w=0;MIST.value.x=0;MIST.value.w=0;ATMOS.value.x=0;SHEEN.value.w=0;RIPPLE.value.y=0;SURF.value.y=0;SKY_OBJECTS.value.x=SKY_OBJECTS.value.y=0;SKY_OBJECTS.value.z=1;ROTOR.value.w=sailAngle=0;
  }
  /** Clouds dim the sun and grey the sky; fog/mist thicken the air; rain wets the ground. */
  function applyWeather(frame:AtmosphereFrame,day:number){
+  moodLight.apply(mood,day);
   const base=background.sample();
   skyWanted=!!base;sky.mesh.visible=skyWanted;
   if(base){
    overcast(base,cGrey);cSky.copy(base).lerp(cGrey,state.cloud*.8);
    cFog.copy(cGrey).multiplyScalar(1.08+.1*day).lerp(cSky,.35);
-   cTmp.copy(cSky).lerp(cFog,Math.min(1,state.fog*.9+state.rain*.25));background.write(cTmp);
+   cTmp.copy(cSky).lerp(cFog,Math.min(1,state.fog*.9+state.rain*.25+state.snow*.5));background.write(cTmp);
    fog.color.copy(cFog);SHEEN.value.x=cSky.r;SHEEN.value.y=cSky.g;SHEEN.value.z=cSky.b;
    // Sky dome: zenith = the (weathered) background, hazier toward the horizon.
    sky.uniforms.uZenith.value.copy(cTmp).multiplyScalar(.94);
@@ -192,6 +204,7 @@ export function createWorldAtmosphere(scene:THREE.Scene):{update(frame:Atmospher
    sky.uniforms.uCloudShade.value.copy(cGrey).multiplyScalar(.88-.24*day);
    // MARSLAND-FAR: a palette's own sky by day (clouds and fog fade it back to the weathered default)
    if(palLook){const k=day*(1-.85*state.cloud)*(1-state.fog);sky.uniforms.uZenith.value.lerp(palLook.zenith,k);sky.uniforms.uHorizon.value.lerp(palLook.horizon,k);fog.color.lerp(palLook.horizon,k*.6);}
+   if(mood)paintSky(mood,sky.uniforms.uZenith.value,sky.uniforms.uHorizon.value,fog.color,day,state.cloud,state.fog);   // #11569: a creator's own colours
    if(dustScheduled){
     cWarm.copy(dustColor).multiplyScalar(.12+.88*day);fog.color.copy(cWarm);
     sky.uniforms.uZenith.value.lerp(cWarm,dustSample.intensity*.55);
@@ -202,7 +215,7 @@ export function createWorldAtmosphere(scene:THREE.Scene):{update(frame:Atmospher
   // Fog is a ground layer: looking down from high up (overview) passes through less of it.
   mistWanted=Math.min(1,state.mist+state.fog*.35);
   forCamera(frame.camera);
-  lights.sun?.apply((1-.72*state.cloud)*(1-dustSample.intensity*.85));lights.hemi?.apply((1-.1*state.cloud-.08*state.fog)*(1-dustSample.intensity*.18));
+  lights.sun?.apply((mood?.sunStrength??1)*(1-.72*state.cloud)*(1-dustSample.intensity*.85));lights.hemi?.apply((mood?.lightStrength??1)*(1-.1*state.cloud-.08*state.fog)*(1-dustSample.intensity*.18));
   // Cloud shadows drift downwind; fewer but crisper in fair weather, broad and faint under overcast.
   const drift=frame.reducedMotion?0:(2+6*state.wind)*.011*Math.min(frame.dt,.25);driftX=(driftX+WIND.value.z*drift)%1000;driftZ=(driftZ+WIND.value.w*drift)%1000;
   ATMOS.value.x=desert?0:day*(.28*(1-state.cloud)+.1)*(1-state.fog*.8);ATMOS.value.y=.74-state.cloud*.42;ATMOS.value.z=-driftX;ATMOS.value.w=-driftZ;
@@ -243,8 +256,8 @@ export function createWorldAtmosphere(scene:THREE.Scene):{update(frame:Atmospher
   const u=sky.uniforms,b=bodies;
   if(b){const sunUp=smooth(-1.2,.8,b.sunElevation);u.uSun.value.set(b.sun.x,b.sun.y,b.sun.z,sunUp*(1-state.fog*.9));
    if(lights.sunLight)u.uSunColor.value.copy(lights.sunLight.color);
-   const moonUp=smooth(-1.5,1.5,Math.asin(Math.max(-1,Math.min(1,b.moon.y)))*180/Math.PI);
-   u.uMoon.value.set(b.moon.x,b.moon.y,b.moon.z,moonUp*(.3+.7*(1-day))*(1-state.fog*.85));
+   const moonUp=smooth(-1.5,1.5,Math.asin(Math.max(-1,Math.min(1,b.moon.y)))*180/Math.PI),moonSeen=(.3+.7*(1-day))*(1-state.fog*.85);
+   u.uMoon.value.set(b.moon.x,b.moon.y,b.moon.z,moonUp*moonSeen);
    u.uMoonLight.value.set(b.illumination,1-smooth(.05,.4,day),1-.75*b.illumination,0);
    u.uStarRot.value.copy(b.starRotation);
    // warm band on the sun's side at dawn/dusk, into a rosy-violet afterglow in the blue hour; less under cloud
@@ -255,34 +268,38 @@ export function createWorldAtmosphere(scene:THREE.Scene):{update(frame:Atmospher
    u.uDusk.value.set(cWarm.r,cWarm.g,cWarm.b,dusk+glow.strength*.12*(1-state.fog));
    u.uCloudLit.value.lerp(cTmp.setRGB(...glow.rgb).multiplyScalar(.95),glow.strength*.28*(1-state.fog));
    sky.uniforms.uBow.value.y*=1-.5*b.illumination*moonUp;
+   if(mood?.moon)ownMoon(mood.moon,MOON_R,b,moonSeen,u);
    setGrade(day,b.warmth,b.blueHour,state.cloud);
-  }else{u.uSun.value.w=0;u.uMoon.value.w=0;u.uDusk.value.w=0;u.uMoonLight.value.set(0,0,1,0);setGrade(day,0,0,state.cloud);}
+  }else{u.uSun.value.w=0;u.uMoon.value.w=0;u.uMoonUp.value=0;u.uDusk.value.w=0;u.uMoonLight.value.set(0,0,1,0);setGrade(day,0,0,state.cloud);}
+  u.uStars.value.set(u.uBow.value.y,mood?.stars??1);u.uBow.value.y*=u.uStars.value.y;
+  if(mood?.aurora)northernLights(mood.aurora,u,day,state.cloud,state.fog,frame.reducedMotion?0:frame.seconds);
   halos.update(frame.reducedMotion?0:frame.seconds,Math.pow(1-day,1.5),frame.reducedMotion);
   sky.follow(frame.camera);
  }
  /** Camera-dependent parts, redone for every render of the scene (the viewer camera, and on-demand eyes /
   * overhead / map snapshots): fog is a ground layer (thin from high up, none for orthographic map views),
   * and rain/sky follow whichever camera is drawing. */
- const camAt=new THREE.Vector3();let mistWanted=0,rainWanted=false,covers:number[]=[];
+ const camAt=new THREE.Vector3();let mistWanted=0,rainWanted=false,snowWanted=false,covers:number[]=[];
  function forCamera(camera:THREE.Camera){
   const ortho=!!(camera as THREE.OrthographicCamera).isOrthographicCamera;camera.getWorldPosition(camAt);
   const indoors=!ortho&&(profile==='world'?!!indoorsOf?.(camAt.x,camAt.y,camAt.z):insideBuilding(camAt.x,camAt.y,camAt.z)||underCover(covers,camAt));
   const layer=ortho?0:(indoors?.25:1)/(1+Math.max(0,camAt.y-6)/10);
   // the haze of clear air lies low too: unchanged up to 40 m, 0.72 of it at 100 m, 0.48 at 300 m, 0.36 at 1,000 m (#10677)
   const thin=.3+.7/(1+Math.max(0,camAt.y-40)/90);
-  fog.density=ortho?0:(.0009*(palLook?.fog??1)+state.cloud*.0006)*thin+(state.fog*.022+state.rain*.0055)*layer;
+  fog.density=ortho?0:hazeOf(mood,(.0009*(palLook?.fog??1)+state.cloud*.0006)*thin,(state.fog*.022+state.rain*.0055+state.snow*.016)*layer,camAt.y);
   // The dust layer is spatially uneven and ground-biased in the shared fog chunk.
   // Suppress it inside rooms, and omit it from map renders; a heavy episode stays navigable.
   DUST.value.x=dustScheduled&&!ortho?dustSample.intensity*(indoors?.06:1):0;
   DUST.value.w=!ortho&&inLongView()?1:0;
   const drift=frameDustDrift;DUST.value.y=drift;DUST.value.z=drift*.375;
   MIST.value.x=ortho||indoors?0:mistWanted;
-  sky.uniforms.uBow.value.w=Math.min(.9,state.fog*.9*layer+state.rain*.25);
+  sky.uniforms.uBow.value.w=Math.min(.9,state.fog*.9*layer+state.rain*.25+state.snow*.6);
   // No rain, leaves or motes for a camera indoors / under a roof (they are camera-local and would fall through ceilings).
   rain.lines.visible=rainWanted&&!ortho&&!indoors;rain.uniforms.uCam.value.copy(camAt);
+  if(snow){snow.points.visible=snowWanted&&!ortho&&!indoors;snow.uniforms.uCam.value.copy(camAt);}
   sky.mesh.visible=skyWanted&&!ortho;if(!ortho){sky.mesh.position.copy(camAt);sky.mesh.updateMatrix();sky.mesh.updateMatrixWorld(true);}
  }
- let skyWanted=false,palLook:SkyLook|null=null,frameDustDrift=0;
+ let skyWanted=false,palLook:SkyLook|null=null,palAt:THREE.Object3D|null=null,palShown:unknown=null,mood:Mood|null=null,moodShown:unknown=null,frameDustDrift=0;
  // Capture the callback value; disposal restores this exact function, and invocation below supplies its Scene receiver.
  const previousBeforeRender=Reflect.get(scene,'onBeforeRender') as THREE.Object3D['onBeforeRender'];
  const beforeRender:THREE.Object3D['onBeforeRender']=function(this:THREE.Object3D,renderer,s,camera,geometry,material,group){
@@ -306,6 +323,9 @@ export function createWorldAtmosphere(scene:THREE.Scene):{update(frame:Atmospher
    // `eden` means the expansion is in the scene this frame: scan now so wind patches compile with its pre-warm.
    if(expansionSeen<0){expansionSeen=seconds;nextScan=seconds;}
    if(step<scanSteps.length)goOn();else if(seconds>=nextScan)scan(seconds);
+   // #11318: a creator's palette shows in the frame its publisher names it, not with the next scan.
+   if(palAt&&palAt.userData.edenSkyPalette!==palShown)setPalette(palAt.userData.edenSkyPalette);
+   if(palAt)setMood(palAt.userData.edenSkyMood);
    // Lamp switches publish a new source array. Refresh just the halos immediately;
    // unchanged frames compare a few publisher references, not every world entity.
    if(lightPublishers.some(p=>p.node!==scene&&!p.node.parent))collectLights();
@@ -324,7 +344,8 @@ export function createWorldAtmosphere(scene:THREE.Scene):{update(frame:Atmospher
    else if(!initialised||Math.abs(seconds-clockAt)>=1){clockAt=seconds;clockNow=clockMs(frame.clock)??Date.now();const hour=frame.daylight===null?null:hourOf(clockNow);
     kind=override?.kind==='cycle'?cycleKind(seconds):override?override.kind as WeatherKind:setWeather?setKind(setWeather):weatherKindAt(clockNow);targetFor(kind,hour,target);
     // a god's set weather: its channels exactly (morning mist kept from the kind; wet follows rain)
-    if(setWeather&&!override){target.cloud=setWeather.clouds;target.rain=setWeather.rain;target.wind=setWeather.wind;target.fog=setWeather.fog;target.wet=setWeather.rain>.1?Math.min(1,setWeather.rain*1.2):0;}
+    if(setWeather&&!override){target.cloud=setWeather.clouds;target.rain=setWeather.rain;target.wind=setWeather.wind;target.fog=setWeather.fog;target.wet=setWeather.rain>.1?Math.min(1,setWeather.rain*1.2):0;
+     if(kind==='snow'){target.snow=setWeather.rain;target.rain=target.wet=0;}}
     if(desert){target.mist=0;target.wet=0;}
     if(!initialised&&override?.from)targetFor(override.from,hour,state);}
    const ms=clockNow;
@@ -334,7 +355,7 @@ export function createWorldAtmosphere(scene:THREE.Scene):{update(frame:Atmospher
    if(dustScheduled){
     // Clock-derived channels have no browser-session easing and never inherit dawn mist/rain/wetness.
     kind=dustSample.kind==='heavy'?'wind':'clear';
-    state.cloud=state.rain=state.fog=state.mist=state.wet=0;state.wind=.16+dustSample.intensity*1.6;initialised=true;
+    state.cloud=state.rain=state.fog=state.mist=state.wet=state.snow=0;state.wind=.16+dustSample.intensity*1.6;initialised=true;
    }else if(photoFrame)copyWeather(state,target);
    else if(!initialised){if(!override?.from)copyWeather(state,target);initialised=true;}else easeWeather(state,target,frame.dt*weatherEaseRate(!!setWeather,seconds-godChangeAt,override?.kind==='cycle'));
    windDirection(dustScheduled?dustSample.worldMs/1000:seconds,ms);
@@ -344,7 +365,7 @@ export function createWorldAtmosphere(scene:THREE.Scene):{update(frame:Atmospher
    EDEN_WATER_DAYLIGHT.value=day;
    applyWeather(frame,day);
    // WEATHER-FX: what roofs, ceilings and canopies shelter stays dry (the cover map; parked when dry).
-   updateRainCover(lastRenderer,scene,frame.camera,seconds,!desert&&(state.wet>.02||state.rain>.02),phoneTier(),root);
+   updateRainCover(lastRenderer,scene,frame.camera,seconds,!desert&&(state.wet>.02||state.rain>.02)||state.snow>.02,phoneTier(),root);
    if(!active){active=true;if(!root.parent)scene.add(root);root.visible=true;}
    const t=seconds%7200;
    // Less frequent strong decorative spells; reported weather and native facts stay unchanged.
@@ -356,8 +377,8 @@ export function createWorldAtmosphere(scene:THREE.Scene):{update(frame:Atmospher
    if(!still){const a=seconds/170,b=seconds/97;SKY_OBJECTS.value.x=WIND.value.z*14*Math.sin(a)-WIND.value.w*5*Math.sin(b);SKY_OBJECTS.value.y=WIND.value.w*14*Math.sin(a)+WIND.value.z*5*Math.sin(b);}
    SKY_OBJECTS.value.z=(1-.5*state.cloud-.15*state.rain)*(.3+.7*day);
    RIPPLE.value.x=t;RIPPLE.value.y=still?0:1;MIST.value.y=still?0:seconds%600;SHEEN.value.w=still?0:state.rain;
-   const birds=still?0:Math.max(0,Math.min(1,(day-.15)/.35))*(1-state.rain*.9)*(1-state.fog*.6)*(1-Math.max(0,state.wind-.7)*1.5);
-   const butterflies=still?0:Math.max(0,Math.min(1,(day-.4)/.3))*(1-state.rain)*(1-state.cloud*.5)*(1-state.wind*.6);
+   const birds=still?0:Math.max(0,Math.min(1,(day-.15)/.35))*(1-falling()*.9)*(1-state.fog*.6)*(1-Math.max(0,state.wind-.7)*1.5);
+   const butterflies=still?0:Math.max(0,Math.min(1,(day-.4)/.3))*(1-falling())*(1-state.cloud*.5)*(1-state.wind*.6);
    fauna.update(t,birds,butterflies,day,still?0:1);
    // the lighthouse sweeps from dusk to dawn, its beam stronger in mist and fog
    lighthouse.update(still?0:t,profile==='eden'?Math.pow(1-day,1.5):0,state.fog+state.mist*.5+state.rain*.3);lighthouse.group.visible=profile==='eden';
@@ -368,7 +389,7 @@ export function createWorldAtmosphere(scene:THREE.Scene):{update(frame:Atmospher
    SURF.value.x=still?0:t;SURF.value.y=1;SURF.value.z=state.wind;
    ferrisAngle=nextFerrisAngle(ferrisAngle,frame.dt,frame.daylight===null||hourOf(ms)>=7&&hourOf(ms)<19,still);
    if(!still){DECORATIVE_MOTION.value.set(seconds,ferrisAngle);balloons.update(t);}balloons.mesh.visible=profile==='eden'||worldBalloons;
-   fireflies.update(t,still?0:Math.max(0,1-day*3)*(1-state.rain)*(1-state.wind*.7),fireflies.uniforms.uFly.value.z);
+   fireflies.update(t,still?0:Math.max(0,1-day*3)*(1-falling())*(1-state.wind*.7),fireflies.uniforms.uFly.value.z);
    if(desert){fauna.mesh.visible=false;fireflies.points.visible=false;}
    smoke.update(t,still?0:1-state.rain*.5,smoke.uniforms.uSmoke.value.z,day,WIND.value.z,WIND.value.w,state.wind);
    // Autumn leaves blow through in wind (a few drift down on any breezy day).
@@ -376,10 +397,12 @@ export function createWorldAtmosphere(scene:THREE.Scene):{update(frame:Atmospher
    // Rain comes in heavier and lighter spells (smooth, tens of seconds) rather than at a constant rate.
    const spell=.72+.18*Math.sin(seconds*.037+1.3)+.1*Math.sin(seconds*.11+.4);
    // Sunlit pollen/seed motes drift near the camera on fair, breezy-but-not-windy days.
-   const motes=still?0:smooth(.45,.8,day)*(1-smooth(.35,.7,state.cloud))*(1-smooth(.6,.9,state.wind))*(1-state.rain)*(1-state.fog);
+   const motes=still?0:smooth(.45,.8,day)*(1-smooth(.35,.7,state.cloud))*(1-smooth(.6,.9,state.wind))*(1-falling())*(1-state.fog);
    // ... and in a real wind the same particles become fine dust skimming low over the ground (desert setting); dry ground only.
-   const dust=still?0:smooth(.65,.95,state.wind)*(1-smooth(.15,.4,state.wet));
-   rain.update2(dustScheduled?dustSample.worldMs/1000:seconds,still?0:state.rain*spell,desert?0:leaves,day,frame.camera,WIND.value.z,WIND.value.w,visualWind,desert?(still?0:dustSample.intensity):Math.max(motes,dust),desert?1:dust>motes?1:0);rainWanted=rain.lines.visible;
+   const dust=still?0:smooth(.65,.95,state.wind)*(1-smooth(.15,.4,state.wet))*(1-state.snow);
+   rain.update2(dustScheduled?dustSample.worldMs/1000:seconds,still?0:state.rain*spell,desert?0:leaves,day,frame.camera,WIND.value.z,WIND.value.w,visualWind,desert?(still?0:dustSample.intensity):Math.max(motes,dust),desert?1:dust>motes?1:0,phoneTier());rainWanted=rain.lines.visible;
+   if(target.snow>0&&!snow&&seconds>=snowAt){snowAt=seconds+15;loadAlone(()=>import('./atmosphere/snow.ts')).then(m=>{if(!closed&&!snow)root.add((snow=new m.Snow()).points);},()=>{/* asked again above */});}
+   if(snow){snow.update(seconds,frame.dt,still?0:state.snow*(.6+.4*spell),day,frame.camera,WIND.value.z,WIND.value.w,visualWind,halos.mesh,1-day);snowWanted=snow.points.visible;}
   },
   photo(clock:string|null,daylight:number|null){
    if(closed||!active||!lastFrame||photoFrame)return ()=>{};
@@ -390,7 +413,7 @@ export function createWorldAtmosphere(scene:THREE.Scene):{update(frame:Atmospher
   },
   onLightning:null as ((strength:number,dir:THREE.Vector3)=>void)|null,
   inspect(){return {bow:sky.uniforms.uBow.value.x,rainbowThings:rainbowThings.count,rainbowThing:rainbowThings.strength,sun:sunDir.toArray(),rainCover:COVER_A.value.w,profile,dust:desert?{profile:'mars-desert' as const,seed:DESERT_DUST_SEED,...dustSample}:null,set:!!setWeather,lightning:lastFlash,active,kind,state:{...state},rotor:motion.rotorFound,fountainWater:motion.waterFound,skyClouds:motion.skyClouds,windMaterials:wind.count,windModes:wind.modes(),smokeSources:smoke.sourceCount,flowers:lastFound.flowers,meadow:lastFound.meadow,roofs:lastFound.roofs,water:lastFound.water,harbour:lastFound.harbour,scans,lightCollects,lightRefreshes,drawCalls:root.children.filter(o=>o.visible).length};},
-  dispose(){if(closed)return;closed=true;if(scene.userData.skyNow===skyNow)delete scene.userData.skyNow;if(review&&(globalThis as Record<string,unknown>).edenAtmosphere===api)delete (globalThis as Record<string,unknown>).edenAtmosphere;deactivate();wind.dispose();motion.dispose();fauna.dispose();balloons.dispose();fireflies.dispose();smoke.dispose();sky.dispose();rain.dispose();halos.dispose();lighthouse.dispose();for(const b of beacons)b.dispose();fogBanks.dispose();root.removeFromParent();if(ownsFog&&scene.fog===fog)scene.fog=null;if(scene.onBeforeRender===beforeRender)scene.onBeforeRender=previousBeforeRender;},
+  dispose(){if(closed)return;closed=true;if(scene.userData.skyNow===skyNow)delete scene.userData.skyNow;delete scene.userData.skyMine;delete scene.userData.lightMine;delete scene.userData.moonMine;if(review&&(globalThis as Record<string,unknown>).edenAtmosphere===api)delete (globalThis as Record<string,unknown>).edenAtmosphere;deactivate();wind.dispose();motion.dispose();fauna.dispose();balloons.dispose();fireflies.dispose();smoke.dispose();sky.dispose();rain.dispose();snow?.dispose();halos.dispose();lighthouse.dispose();for(const b of beacons)b.dispose();fogBanks.dispose();root.removeFromParent();if(ownsFog&&scene.fog===fog)scene.fog=null;if(scene.onBeforeRender===beforeRender)scene.onBeforeRender=previousBeforeRender;},
  };
  // Review hook (only with ?weather=… or ?atmos in the URL): window.edenAtmosphere.inspect() in the console.
  const review=typeof location!=='undefined'&&/[?&](weather|dust|atmos)\b/.test(location.search);

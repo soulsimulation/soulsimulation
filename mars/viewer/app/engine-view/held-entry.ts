@@ -1,3 +1,5 @@
+import { commonMove } from './own-drawings.ts';
+
 /** Public native held records, carried as discrete take state. These are observations, never grip targets. */
 export type HeldValue = null | boolean | number | string | { readonly [key: string]: HeldValue } | readonly HeldValue[];
 export type HeldEntry = {
@@ -8,6 +10,8 @@ export type HeldEntry = {
   /** Native parent-local micrometres and quaternion [w,x,y,z] scaled by 2^30, without reinterpretation. */
   readonly pos: readonly [number, number, number];
   readonly rot: readonly [number, number, number, number];
+  /** #11544: how large it is, parts per million of its kind's own size; absent for one as large as its kind. */
+  readonly scale?: number;
   readonly fields?: Readonly<Record<string, HeldValue>>;
   /** Existing public state translation; raw fields above remain authoritative. */
   readonly state?: Readonly<Record<string, boolean | number | string>>;
@@ -54,7 +58,7 @@ const json = (v: unknown): boolean => v === null || typeof v === 'boolean' || ty
 
 /** Validate and detach recorded metadata, preserving absent resources, contact and endings. */
 export function recordedConsumeMove(value: unknown): ConsumeMove | undefined {
-  if (!object(value) || typeof value.name !== 'string' || value.name.slice(value.name.indexOf(':') + 1).split('@')[0] !== 'consume'
+  if (!object(value) || typeof value.name !== 'string' || commonMove(value.name) !== 'consume'
     || typeof value.body !== 'string' || !value.body || !(value.target === null || typeof value.target === 'string')
     || !Number.isSafeInteger(value.start) || !Array.isArray(value.ends) || !value.ends.length
     || !value.ends.every((end, i, ends) => Number.isSafeInteger(end) && end >= (i ? ends[i - 1] : value.start as number))) return undefined;

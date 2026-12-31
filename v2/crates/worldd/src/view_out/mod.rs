@@ -87,7 +87,9 @@ mod grounds;
 #[cfg(test)]
 mod tests;
 
-pub use backup::{Drain as BackupDrain, State as BackupState, beside as backup_beside};
+pub use backup::{
+    Drain as BackupDrain, Spool as BackupSpool, State as BackupState, beside as backup_beside,
+};
 
 use std::fs;
 use std::io::Write as _;
@@ -183,7 +185,7 @@ pub mod io {
         pub(super) static KILL_SYNC_AT: Cell<u64> = const { Cell::new(0) };
         /// A staged kill has come: a dead process removes nothing.
         pub(super) static KILLED: Cell<bool> = const { Cell::new(false) };
-        /// While true, a sync on this thread waits: a disk that answers when the test says so.
+        /// While true, a sync on this thread, or on one beside it, waits: a disk that answers when the test says so.
         pub(super) static HELD: std::cell::RefCell<Option<std::sync::Arc<std::sync::atomic::AtomicBool>>> =
             const { std::cell::RefCell::new(None) };
     }
@@ -245,6 +247,42 @@ pub mod io {
     }
     /// A file's sync, counted, and a wait of the stream's own unless inside a [`stage`]; timed when the profile is on.
     pub(super) fn sync(f: &std::fs::File) -> std::io::Result<()> {
+        counted(f, std::fs::File::sync_all)
+    }
+    /// The sync of one of many files, counted as [`sync`]: they are all on the disk once [`flush`] has been asked after
+    /// the last of them. On a Mac this one hands the file to the drive, which may still hold it in its own memory; each
+    /// `sync_all` there makes the drive write out all it holds, whoever's it is. Elsewhere it is `sync_all`.
+    pub(super) fn sync_one(f: &std::fs::File) -> std::io::Result<()> {
+        #[cfg(target_vendor = "apple")]
+        {
+            counted(f, |f| rustix::fs::fsync(f).map_err(Into::into))
+        }
+        #[cfg(not(target_vendor = "apple"))]
+        {
+            sync(f)
+        }
+    }
+    /// What `files`, each synced by [`sync_one`], left with a drive is on it for good: on a Mac, asked once for each drive
+    /// they are on (`fcntl(2)`, `F_FULLFSYNC`: what was synced to the same device before is kept too once it returns).
+    pub(super) fn flush(files: &[&std::fs::File]) -> std::io::Result<()> {
+        #[cfg(target_vendor = "apple")]
+        {
+            use std::os::unix::fs::MetadataExt;
+            let mut drives = std::collections::BTreeSet::new();
+            for f in files {
+                if drives.insert(f.metadata()?.dev()) {
+                    f.sync_all()?;
+                }
+            }
+        }
+        #[cfg(not(target_vendor = "apple"))]
+        let _ = files;
+        Ok(())
+    }
+    fn counted(
+        f: &std::fs::File,
+        sync: impl Fn(&std::fs::File) -> std::io::Result<()>,
+    ) -> std::io::Result<()> {
         #[cfg(test)]
         if let Some(held) = HELD.with_borrow(Clone::clone) {
             while held.load(std::sync::atomic::Ordering::Acquire) {
@@ -261,14 +299,14 @@ pub mod io {
         }
         let here = HERE.get();
         if here == 0 {
-            return f.sync_all();
+            return sync(f);
         }
         COUNTS[1].fetch_add(1, Relaxed);
         if here == 1 && STAGED.get() == 0 {
             COUNTS[2].fetch_add(1, Relaxed);
         }
         let t = super::prof::on().then(std::time::Instant::now);
-        let done = f.sync_all();
+        let done = sync(f);
         if let Some(t) = t {
             SYNC_NS.fetch_add(t.elapsed().as_nanos() as u64, Relaxed);
         }
@@ -823,6 +861,16 @@ pub fn write_text(path: &Path, bytes: &[u8]) -> R<()> {
         WRITES.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
     ));
     whole_via(path, &PathBuf::from(tmp), bytes)
+}
+
+/// As [`write_whole`], whole for every reader but not synced: only for what the next start writes again whatever a power
+/// cut left of it.
+pub fn write_unsynced(path: &Path, bytes: &[u8]) -> R<()> {
+    let mut tmp = path.as_os_str().to_owned();
+    tmp.push(".tmp");
+    fs::write(&tmp, bytes).map_err(io)?;
+    self::io::wrote(bytes.len());
+    fs::rename(&tmp, path).map_err(io)
 }
 
 fn whole_via(path: &Path, tmp: &Path, bytes: &[u8]) -> R<()> {
@@ -2250,9 +2298,13 @@ fn beside<'scope, T: Send + 'scope>(
     #[cfg(test)]
     let panics = tests::PANICS.take();
     let kind = self::io::kind();
+    #[cfg(test)]
+    let held = self::io::HELD.with_borrow(Clone::clone);
     match std::thread::Builder::new().spawn_scoped(s, move || {
         #[cfg(test)]
         assert!(!panics, "a step a test makes panic");
+        #[cfg(test)]
+        self::io::HELD.set(held);
         self::io::set_kind(kind);
         write()
     }) {
@@ -2394,8 +2446,9 @@ impl<'a> Group<'a> {
         self.last = Some(Self::written(path, bytes, None, taking)?);
         Ok(())
     }
-    /// Every file of `groups` synced, on threads beside this one: one wait. A thread a file up to [`SYNC_THREADS`]; past
-    /// it each takes the next when it is done, most often one the disk wrote with the last.
+    /// Every file of `groups` synced, on threads beside this one. A thread a file up to [`SYNC_THREADS`]: one wait; past
+    /// it each takes the next when it is done, most often one the disk wrote with the last. On a Mac the drive is then
+    /// asked once, for all of them, to write out what it still holds ([`io::flush`]).
     fn sync(groups: &mut [Group<'_>]) -> R<()> {
         let files: Vec<&fs::File> = groups
             .iter()
@@ -2414,18 +2467,19 @@ impl<'a> Group<'a> {
                     .map(|_| {
                         beside(s, move || {
                             while let Some(f) = rest.get(next.fetch_add(1, Ordering::Relaxed)) {
-                                self::io::sync(f).map_err(io)?;
+                                self::io::sync_one(f).map_err(io)?;
                             }
                             Ok(())
                         })
                     })
                     .collect();
-                let mut done = self::io::sync(first).map_err(io);
+                let mut done = self::io::sync_one(first).map_err(io);
                 for h in others {
                     done = done.and(h.join("a file's sync panicked"));
                 }
                 done
-            })
+            })?;
+            self::io::flush(&files).map_err(io)
         })?;
         for p in groups
             .iter_mut()
@@ -2499,8 +2553,13 @@ const TOGETHER: usize = 16;
 /// Bytes past which a step is large: a new generation's seed and baseline (tens of MB in a big world), never a usual
 /// part. A part is not written together with a large step after it: it would be named only once that is on the disk.
 const LARGE: u64 = 1 << 20;
-/// The most threads that sync files beside the part writer's own ([`Group::sync`]).
-const SYNC_THREADS: usize = 31;
+/// The most threads that sync files beside the part writer's own ([`Group::sync`]): with that one, half the files that
+/// [`TOGETHER`] steps write, seven or eight a step. A disk writes in one go what it is asked for at the same time, and
+/// only then what it is asked for after: with 31 a full group waited for a slow disk four times over, now twice (#10970).
+/// Not more: the worlds of a machine share its disk, so all are behind at the same moment, and they share one limit of
+/// threads, so what one world takes, the others don't have. A fixed number, since a world that asked how many are free
+/// would be told the same as all the others at that moment. Where a thread cannot be had, the files wait in turn.
+const SYNC_THREADS: usize = 63;
 
 /// One step of the public stream's disk writes, in the order the stream's thread made it: done by the part writer's
 /// thread ([`PublicWriter::write_beside`]), those that wait together ([`Disk::together`]), or here, at once, when there is
@@ -2857,7 +2916,7 @@ struct FilesThread {
 }
 
 impl FilesThread {
-    /// The first step the thread refused: once one is, it does nothing more, and the stream stops (`stream-write`).
+    /// The first step the thread refused: once one is, it does nothing more, and this writer ends (`stream-write`).
     fn refused(&self) -> R<()> {
         match &*self
             .refused
@@ -3354,6 +3413,18 @@ impl<S: ObjectStore> PublicWriter<S> {
         closed: Closed,
         spool: Option<(PathBuf, String)>,
     ) -> R<Self> {
+        let spool = spool.map(|(dir, store)| BackupSpool::new(dir, store));
+        Self::open_on(start, store, closed, spool)
+    }
+    /// [`PublicWriter::open_spooled`] on a spool as it is: a new one, or the one of a writer before this one in the
+    /// same process ([`PublicWriter::spool`]), whose backup and clean-up go on for this writer and are not started again:
+    /// two backups of one chain would each take the other's head for a stranger's and stop for good.
+    pub fn open_on(
+        start: PublicStart<'_>,
+        store: S,
+        closed: Closed,
+        spool: Option<BackupSpool>,
+    ) -> R<Self> {
         let PublicStart {
             root,
             header,
@@ -3466,7 +3537,7 @@ impl<S: ObjectStore> PublicWriter<S> {
             hides: true,
             unnames: unnames_new(),
             keeps: keeps_new(),
-            spool: spool.map(|(dir, store)| backup::Spool::new(dir, store)),
+            spool,
             fresh: false,
             fresh_at: 0,
             anew: None,
@@ -3977,7 +4048,9 @@ impl<S: ObjectStore> PublicWriter<S> {
         let words = if let Some(store) = &self.text {
             refs.into_iter()
                 .filter_map(|r| {
-                    let w = store.read(r, &[]).ok()?;
+                    // #11111: else the words of the file the world was opened from.
+                    let given = || crate::views::names::given_words(self.names.as_ref()?, r);
+                    let w = store.read(r, &[]).ok().or_else(given)?;
                     written.insert(r);
                     Some(Value::Array(vec![r.to_value(), Value::Bytes(w)]))
                 })
@@ -4864,6 +4937,10 @@ impl<S: ObjectStore> PublicWriter<S> {
     /// R15: what a stop waits on, bounded, for the backup to hold the spool's head; none before [`Self::back_up`].
     pub fn drainer(&self) -> Option<BackupDrain> {
         self.spool.as_ref()?.drainer()
+    }
+    /// The spool with its threads, for the writer that takes this one's place ([`PublicWriter::open_on`]).
+    pub fn spool(&self) -> Option<BackupSpool> {
+        self.spool.clone()
     }
     pub fn public_player(&self) -> &PublicPlayer {
         &self.player
@@ -5791,7 +5868,8 @@ impl<S: ObjectStore> PublicWriter<S> {
         Ok((bytes.len() <= early::MOST).then_some(bytes))
     }
     /// Refused (`stream-write`) once a part's write was refused after it was played ([`PublicWriter::flush`]): what
-    /// it would write next would name a part, or a chain, that is not on the disk. A restart recovers from the disk.
+    /// it would write next would name a part, or a chain, that is not on the disk. A writer opened anew recovers from
+    /// the disk: a restart's, or the same process's (`serve.rs`, the public stream's thread).
     fn whole_on_disk(&self) -> R<()> {
         if let Some(f) = &self.files {
             f.refused()?;
@@ -6287,6 +6365,7 @@ impl<S: ObjectStore> PublicWriter<S> {
         });
         files.durable = self.cursor;
         self.sheets(self.generation_dir(), None)?;
+        self.named.handed(); // #11186: it waits from here until its pointer is named
         self.send(Op::Part(Box::new(files)))?;
         // #7986: what the part's text gave a reader, held from now on (a cut that failed before here wrote none)
         self.held = Some(held);

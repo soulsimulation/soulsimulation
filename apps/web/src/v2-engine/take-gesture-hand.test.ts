@@ -99,7 +99,7 @@ test('each one-hand gesture recorded on the left is posed on the left arm; on th
 // #10451: a handshake, a high five, a fist bump and a point without an aim too: the world names the right hand their content
 // touches with, and the left while the right holds something; drawn on the right arm all the same, no hand made them.
 test('every gesture the page draws on one arm follows the recorded hand', () => {
-  for (const activity of new Set(Object.values(GESTURES))) {
+  for (const activity of new Set(Object.values(GESTURES).filter((id) => !id.startsWith('own-')))) {
     const f = activityFrame(activity, 'idle', 1.2, 'v2_a', { since: 0.6 });
     const oneArm = !!f?.hands && !f.hands[0] && !!f.hands[1];
     assert.equal(oneArm, ONE_HAND_GESTURES.has(activity), `${activity}: one arm ${oneArm}`);
@@ -115,7 +115,14 @@ test('eating is posed on the recorded hand while the other rests; on the right, 
     assert.equal(moved.mouth, f.mouth); assert.equal(onRecordedHand(f, 'right'), f); assert.equal(onRecordedHand(f, undefined), f);
   }
   const both = [...LOOPED].filter((a) => { const f = activityFrame(a, 'idle', 1.2, 'v2_a', { since: 0.6 }); return !!f && onRecordedHand(f, 'left') !== f; });
-  assert.deepEqual(both, ['eat'], 'the only drawing of a move that goes on that works with one hand today');
+  assert.deepEqual(both.sort(), ['eat', 'handwork'], 'the drawings of a move that goes on that work with one hand today');
+});
+test('work at a bench is posed on the recorded hand while the other lies by; on the right, or with no hand named, as before', () => {
+  for (const base of ['idle', 'sit', 'sit-ground']) for (const at of [0.2, 1.2, 1.7]) {
+    const f = activityFrame('handwork', base, at, 'v2_a', { since: at })!, moved = onRecordedHand(f, 'left')!;
+    assert.deepEqual([moved.hands, moved.rest], [[f.hands![1], f.hands![0]], [false, true]], `${base} at ${at}`);
+    assert.deepEqual(moved.work, { ...f.work!, off: [f.work!.off[1], f.work!.off[0]] }); assert.equal(onRecordedHand(f, 'right'), f); assert.equal(onRecordedHand(f, undefined), f);
+  }
 });
 
 test('the hand of a move that goes on is named while the other hand takes a thing, and after it; then while the arm comes back', () => {

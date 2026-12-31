@@ -1,12 +1,13 @@
 // Each world's look values, by world id. One person owns the numbers; a lane adds its own block's lines and no others.
 // `on: true` turns the look on for everyone: the project owner's call.
+import { dome, domeOnPhones } from './worlds/verdelis-eden-dome.ts';
 import type { WorldLookEntry } from './record.ts';
 import { tiered } from './tiered.ts';
 
 export const WORLD_LOOKS: Readonly<Record<string, WorldLookEntry>> = {
   'verdelis-eden-1': {
     on: true,
-    phone: [],
+    phone: ['detail', 'subjects', 'glass', 'ground'], // of the ground: what is tended, a hair nearer, #11399
 
     // what the look applies to: one line per subject (groups/subjects.ts)
     subjects: {
@@ -17,7 +18,7 @@ export const WORLD_LOOKS: Readonly<Record<string, WorldLookEntry>> = {
       orbs: ['*kit:glass:2', '*kit:glass:3', '*kit:glass:4'],
 
       // lamps
-      lamps: ['entity garden-bubble-*'],
+      lamps: ['entity garden-bubble-*', '*kit:paint:4*'], // and what the kit's painted shapes with the strongest glow draw
 
       // bodies that throw a sun shadow, #10211
       bodies: tiered(['body:*'], []),
@@ -60,11 +61,12 @@ export const WORLD_LOOKS: Readonly<Record<string, WorldLookEntry>> = {
     glints: { lamps: 6 },
 
     // halos, #9602
+    glow: { on: true, amber: tiered(1, 0) },
     halos: { strength: 0.3, reach: 2.7, start: 0.3, crowd: 1 },
 
     // ceramic, #9607
     ceramic: {
-      of: ['eden-ceramic'],
+      of: ['eden-ceramic'], lift: 1.5, // bars and arches as pale as bone, as in the artist's picture
       // the Little Martians' heads; off until the pictures are approved; 0.5 is meant
       scans: { of: ['verdelis', 'kalama', 'kweku', 'mycos', 'ada', 'shuijing', 'nyx'].map((of) => `body:${of}`), share: 0, rough: 0.28, matt: [0.65, 0.9] },
       trim: [{ of: 'eden-seal', colour: '#8c9080', rough: 0.85, metal: 0 }, { of: 'eden-metal', colour: '#8c8274', rough: 0.8, metal: 0.15 }],
@@ -83,7 +85,7 @@ export const WORLD_LOOKS: Readonly<Record<string, WorldLookEntry>> = {
     // ground, #9942
     ground: {
       of: ['entity-terrain *', 'lawn *', 'far land: ground', 'far land: ground beyond'], tended: ['lawn garden-soil'], earth: true, plants: ['kit plant foliage', 'grown forms'], // leaves the world draws, and the plants of #9941: what they are, not which
-      rocks: ['scatter*mars-rock-litter*', 'scatter*mars-boulder*', 'scatter*slab-outcrop*', 'scatter*basalt-blocks*'], instead: ['scatter*sand-ripples*'],
+      rocks: ['scatter*mars-rock-litter*', 'scatter*mars-boulder*', 'scatter*slab-outcrop*', 'scatter*basalt-blocks*'], instead: ['scatter*sand-ripples*'], boulders: ['*garden-boulder-*'],
       ripples: 1, crust: 0.9, lumps: 1, grains: 1, sparkle: 0, bedrock: 1, stones: 1, stoneColors: ['#6b5c55', '#786459', '#856a5c', '#8c6e5e', '#977766'],
       dustColor: '#a17f69', sandColor: '#574a43', rockColor: '#a48c79', sand: 0.85, own: 0.12, ownTended: 0.62, tendedLight: 0.68,
       border: 4, dust: 0.9, drift: 0.42, skyline: 1, wind: 25,
@@ -99,7 +101,7 @@ export const WORLD_LOOKS: Readonly<Record<string, WorldLookEntry>> = {
     air: { tint: '#ffe2c4', beams: 4, open: 0.03, sky: 0.12, glow: 0.015, specks: 800, haze: 5000 },
 
     // light from the ground, #9945
-    bounce: { strength: 1, lamps: 0.5, across: 256 },
+    bounce: { strength: 1, lamps: 0.5, lampsFar: 0.7, lampsHigh: 20, lampsTint: '#ffe7f6', wallsTint: 0.25, wallsTone: '#ffeceb', wallsToned: 1, wallsDay: 3.5, floorDay: 2.7, across: 256 },
 
     // motion, #9946: slow, but plain to see within a few seconds
     motion: { sway: tiered(0.5, 0), leaf: 0.025, period: 5.5 },
@@ -108,7 +110,7 @@ export const WORLD_LOOKS: Readonly<Record<string, WorldLookEntry>> = {
     sky: { kind: 'mars-held' },
 
     // levels of detail, #9606
-    detail: {},
+    detail: { edgePx: 80, many: tiered([dome], [domeOnPhones]) },
 
     // scanned surfaces, #9609 and #9610
     surface: { maps: tiered(['body:verdelis', 'body:kalama'].map((of) => ({ of, px: { map: 2048, normalMap: 2048 } })), []) },
@@ -122,6 +124,7 @@ export const WORLD_LOOKS: Readonly<Record<string, WorldLookEntry>> = {
     // a curve that keeps a thing's own colour; the exposures give today's brightness back, by night in a dark room too
     tone: { curve: 'neutral', exposure: 1.2, nightExposure: 1.5 },
     subjects: { box: [18, -3, -48, 166, 24, 96] },
+    light: { townShadows: 2880 }, // #11785
     // no light volume: it keeps one direction a cell for all lamps, so in a small room with several of them the walls and the
     // ceiling go dark and blotched (the café by night: 44 % darker than the page has it)
   },

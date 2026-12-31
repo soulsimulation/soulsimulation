@@ -1,19 +1,37 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
-import { checkPhaseOne, grownSinceMain, kindBounds, kindModels, phaseOne, PHASE_ONE_CEILING } from './vite.config.ts';
+import { readFileSync, readdirSync } from 'node:fs';
+import { checkPhaseOne, grownSinceMain, kindBounds, kindModels, phaseOne, PHASE_ONE_CEILING, withoutDracoDefaults } from './vite.config.ts';
 import { LOOKS } from './src/creatures/looks.ts';
+import { thingFront } from './src/camera/place-shot.ts';
+import { movedLook } from './src/v2-engine/moved-bodies.ts';
+import { hearLeftOut, loudCopy, marked, ofDrawing, withLeft } from './src/v2-engine/left-out.ts';
+import { strikesOf } from './src/gen-mesh/struck.ts';
+import { kindDef } from './src/v2-engine/creator-kinds.ts';
+import { propOf } from './src/v2-engine/take-bodies.ts';
+import { readsAt } from '../../mars/viewer/app/engine-view/at-a-thing.ts';
+import { rideFacts, turningParts } from './src/v2-engine/seat-turns.ts';
+import { slowestKind } from './src/v2-engine/things-then.ts';
+import { sidesOf } from './src/v2-engine/rally-turns.ts';
+import { sampleTake } from '../../mars/viewer/engine/take/replay.ts';
+import type { Take } from '../../mars/viewer/engine/take/types.ts';
+import { WorldGames } from './src/WorldGames.ts';
+import { V2Bridge } from './src/v2-engine/bridge.ts';
+import { setKindEntries } from './src/v2-engine/kind-entries.ts';
+import { KIND_BOUNDS, KIND_SLOTS } from './src/v2-engine/source/kind-bounds.ts';
+import { TICK_US } from './src/v2-engine/takes.ts';
+import { DT } from './src/v2-engine/tick.ts';
 
 // #8653: 145 kinds declare the one point a hand holds them by; the page's copy dropped it, so a hand went to a thing's foot
 // and the thing was drawn its grip's height inside the table it was taken from or put on.
-test('#8653: a kind\'s grip goes with its looks, with where a body stands, and no other point does', async () => {
+test('#8653, #10973, #11938: a kind\'s grip, its contacts and its outlets go with its looks, with where a body stands, and no other point does', async () => {
   const plugin = kindBounds(), emitted = new Map<string, string>(), read: string[] = [];
   const context = { addWatchFile(f: string) { read.push(f); }, emitFile(a: { name: string; source: string }) { emitted.set(a.name, a.source); return a.name; } };
   (plugin.configResolved as (c: { command: string }) => void)({ command: 'build' });
   (plugin.transform as (this: typeof context, code: string, id: string) => unknown).call(context, '', '/src/v2-engine/source/kind-bounds.ts');
   type Points = Record<string, { role?: string }>;
   const looks = JSON.parse(emitted.get('kind-looks.json')!) as Record<string, { points?: Points }>;
-  const kept = (p: Points | undefined) => Object.fromEntries(Object.entries(p ?? {}).filter(([, x]) => x.role === 'grip' || x.role === 'stand'));
+  const kept = (p: Points | undefined) => Object.fromEntries(Object.entries(p ?? {}).filter(([, x]) => x.role === 'grip' || x.role === 'stand' || x.role === 'contact' || x.role === 'outlet'));
   let grips = 0;
   for (const f of read) { const e = JSON.parse(readFileSync(f, 'utf8')) as { kind: string; points?: Points }; if (!looks[e.kind]) continue;
     assert.deepEqual(looks[e.kind].points ?? {}, kept(e.points), e.kind); grips += Object.values(e.points ?? {}).filter((x) => x.role === 'grip').length; }
@@ -28,11 +46,22 @@ test('#10093: what an entry says of its ride goes with its looks', () => {
   (plugin.configResolved as (c: { command: string }) => void)({ command: 'build' });
   (plugin.transform as (this: typeof context, code: string, id: string) => unknown).call(context, '', '/src/v2-engine/source/kind-bounds.ts');
   const looks = JSON.parse(emitted.get('kind-looks.json')!) as Record<string, { ride?: object; points?: Record<string, object> }>; const rides: string[] = [];
-  for (const f of read) { const e = JSON.parse(readFileSync(f, 'utf8')) as { kind: string; ride?: { ground: string; returns: boolean; stops?: string[] }; points?: Record<string, object> }; if (!looks[e.kind]) continue;
+  for (const f of read) { const e = JSON.parse(readFileSync(f, 'utf8')) as { kind: string; ride?: { ground: string; returns: boolean; stops?: string[]; seats?: string[] }; slots?: Record<string, { at_mm?: number[] }>; points?: Record<string, object> }; if (!looks[e.kind]) continue;
     // The page's copy is JSON: a ride without stops of its own (#10182: it calls at stops that stand in the world) has none there.
-    assert.deepEqual(looks[e.kind].ride, e.ride && JSON.parse(JSON.stringify({ ground: e.ride.ground, returns: e.ride.returns, stops: e.ride.stops })), e.kind);
+    assert.deepEqual(looks[e.kind].ride, e.ride && JSON.parse(JSON.stringify({ ground: e.ride.ground, returns: e.ride.returns, stops: e.ride.stops, ...(e.ride.seats?.length ? { seats_mm: e.ride.seats.map((s) => e.slots![s].at_mm) } : {}) })), e.kind);
     for (const s of e.ride?.stops ?? []) assert.deepEqual(looks[e.kind].points?.[s], e.points![s], `${e.kind}: where its stop ${s} is`); if (e.ride) rides.push(e.kind); }
   assert.ok(rides.length >= 4 && rides.includes('eden:open_bus'), `the rides: ${rides}`);
+});
+
+test('#10758: from which place a thing is driven goes with its looks', () => {
+  const plugin = kindBounds(), emitted = new Map<string, string>(), read: string[] = [];
+  const context = { addWatchFile(f: string) { read.push(f); }, emitFile(a: { name: string; source: string }) { emitted.set(a.name, a.source); return a.name; } };
+  (plugin.configResolved as (c: { command: string }) => void)({ command: 'build' });
+  (plugin.transform as (this: typeof context, code: string, id: string) => unknown).call(context, '', '/src/v2-engine/source/kind-bounds.ts');
+  const looks = JSON.parse(emitted.get('kind-looks.json')!) as Record<string, { vehicle?: object }>, driven: string[] = [];
+  for (const f of read) { const e = JSON.parse(readFileSync(f, 'utf8')) as { kind: string; vehicle?: { drive: string } }; if (!looks[e.kind]) continue;
+    assert.deepEqual(looks[e.kind].vehicle, e.vehicle && { drive: e.vehicle.drive }, e.kind); if (e.vehicle) driven.push(e.kind); }
+  assert.ok(driven.includes('eden:rowing_boat') && driven.includes('eden:open_car'), `the driven things: ${driven}`);
 });
 
 test('physical entries with roles retain their shape, state and declared slot posture; activities stay object-free', async () => {
@@ -101,6 +130,37 @@ test('past the ceiling the build also names the first phase files that grew sinc
   assert.throws(() => checkPhaseOne({ total: 2, modules }, 1), /Grown since main \(source bytes\): unknown/);
 });
 
+// #11008: the build kept the looks of things only, so a place put at a point (a bridge, a reed bed) stood as a box of its solids.
+test('#11008: every thing and place whose entry says how it looks reaches the page with that look, and none of them is a box', async () => {
+  const { kindDef } = await import('./src/v2-engine/creator-kinds.ts');
+  const plugin = kindBounds(), emitted = new Map<string, string>(), read: string[] = [];
+  const context = { addWatchFile(f: string) { read.push(f); }, emitFile(a: { name: string; source: string }) { emitted.set(a.name, a.source); return a.name; } };
+  (plugin.configResolved as (c: { command: string }) => void)({ command: 'build' });
+  const { code } = (plugin.transform as (this: typeof context, code: string, id: string) => { code: string }).call(context, '', '/src/v2-engine/source/kind-bounds.ts');
+  const bounds = JSON.parse(code.match(/export const KIND_BOUNDS = (.*);/)![1]) as Record<string, number[]>;
+  const looks = JSON.parse(emitted.get('kind-looks.json')!) as Record<string, { looks: object }>, enc = new TextEncoder(), places: string[] = [];
+  for (const f of read) {
+    const e = JSON.parse(readFileSync(f, 'utf8')) as { kind: string; owner?: string; geometry?: { bounds_mm?: unknown }; looks?: { shape?: { shapes?: unknown[] } } };
+    if ((e.owner !== 'thing' && e.owner !== 'place') || !e.geometry?.bounds_mm || !e.looks?.shape?.shapes?.length) continue;
+    assert.ok(looks[e.kind] && bounds[e.kind], `${e.kind} says how it looks, and the page is not told`); // a look without its size is never read (take-parts.ts `define`)
+    const d = kindDef(`${e.kind}@1220${'a'.repeat(12)}`, enc.encode(JSON.stringify(looks[e.kind])));
+    assert.ok(d && !d.def.name.endsWith('-box'), `${e.kind} would stand as a box`);
+    if (e.owner !== 'place') continue;
+    places.push(e.kind);
+    const { shape, table } = e.looks as { shape: object; table?: unknown };
+    assert.deepEqual(looks[e.kind].looks, { shape, ...(table ? { table } : {}) }, `${e.kind}: with what its state shows (wildflowers once picked)`);
+  }
+  assert.ok(places.length >= 10, `${places.length} places`);
+});
+
+// #12076: the page has the places of the kinds it is built with from here, not from their entries: without it whoever goes down a slide has the legs through it.
+test('a place that slopes away reaches the page with where the feet go (#12076)', () => {
+  const context = { addWatchFile() {}, emitFile: (a: { name: string }) => a.name }, plugin = kindBounds(); (plugin.configResolved as (c: { command: string }) => void)({ command: 'build' });
+  const { code } = (plugin.transform as unknown as (this: typeof context, code: string, id: string) => { code: string }).call(context, '', '/src/v2-engine/source/kind-bounds.ts');
+  const places = Object.entries(JSON.parse(code.match(/export const KIND_SLOTS = (.*);/)![1]) as Record<string, { row: number[]; down?: number[] }[]>).flatMap(([k, all]) => all.filter((p) => p.down).map((p) => [k, p.row[0], ...p.down!.map(Math.round)]));
+  assert.deepEqual(places, [['eden:slide', 1, 816, -458, 330, -1640]], 'a kind that has come to slope away goes into this list, and is looked at from the side');
+});
+
 test('a kind whose entry names a look of its own is said with it: beside its shape, and to the workers (#10510)', () => {
   const emitted = new Map<string, string>(), context = { addWatchFile() {}, emitFile(a: { name: string; source: string }) { emitted.set(a.name, a.source); return a.name; } };
   const of = (plugin: ReturnType<typeof kindBounds>, id: string) => { (plugin.configResolved as ((c: { command: string }) => void) | undefined)?.({ command: 'build' }); return (plugin.transform as unknown as (this: typeof context, code: string, id: string) => { code: string } | null).call(context, '', id); };
@@ -111,4 +171,129 @@ test('a kind whose entry names a look of its own is said with it: beside its sha
   assert.equal(of(kindModels(), '/src/v2-engine/source/worker.ts'), null);
   of(kindBounds(), '/src/v2-engine/source/kind-bounds.ts'); const looks = JSON.parse(emitted.get('kind-looks.json')!) as Record<string, { looks: { model?: string } }>;
   assert.deepEqual(Object.fromEntries(Object.entries(looks).flatMap(([k, e]) => e.looks.model ? [[k, e.looks.model]] : [])), Object.fromEntries(Object.entries(models).filter(([k]) => looks[k])));
+});
+
+// #10758: the page reads the build's shortened copy of an entry, and a field missing there makes what reads it do nothing, without a
+// word. So whatever reads an entry on the page is asked here with the whole entry and with the copy. A new reader goes into this list.
+test('what the page reads of an entry is the same in the build\'s copy of it', () => {
+  const plugin = kindBounds(), emitted = new Map<string, string>(), read: string[] = [];
+  const context = { addWatchFile(f: string) { read.push(f); }, emitFile(a: { name: string; source: string }) { emitted.set(a.name, a.source); return a.name; } };
+  (plugin.configResolved as (c: { command: string }) => void)({ command: 'build' });
+  (plugin.transform as (this: typeof context, code: string, id: string) => unknown).call(context, '', '/src/v2-engine/source/kind-bounds.ts');
+  type Entry = { kind: string; vehicle?: { drive?: unknown }; points?: Record<string, { role?: string; at_mm?: number[] }> };
+  const points = (e: Entry, role: string) => Object.entries(e.points ?? {}).filter(([, p]) => p.role === role).map(([k, p]) => [k, p.at_mm]);
+  const drawn = (e: Entry) => {
+    const d = kindDef(`${e.kind}@00000000000000000001`, new TextEncoder().encode(JSON.stringify(e))); if (!d) return null;
+    const { make, size, palette, state, tags } = d.def as unknown as Record<string, unknown>;
+    return { make, size, palette, state, tags, fields: d.fields, texts: d.texts, grips: Object.values(d.points ?? {}).filter((p) => p.role === 'grip') /* all the page reads of its points: in a hand, and lent to a kind with no entry (#11542) */ };
+  };
+  const readers: Record<string, (e: Entry) => unknown> = { drawn, strikes: (e) => strikesOf(e as never), front: (e) => thingFront(e as never, 0), ride: (e) => rideFacts(e as never),
+    turning: (e) => { const t = turningParts(e as never); return t && { ...t, parts: [...t.parts] }; },
+    drive: (e) => typeof e.vehicle?.drive === 'string', moved: (e) => movedLook(e.kind, new TextEncoder().encode(JSON.stringify(e))).size_mm, grips: (e) => points(e, 'grip'), contacts: (e) => points(e, 'contact'), rally: (e) => sidesOf(new TextEncoder().encode(JSON.stringify(e))), slowest: (e) => slowestKind([{ kind: '', defines: e.kind, entry: new TextEncoder().encode(JSON.stringify(e)) } as never]), outlets: (e) => points(e, 'outlet'),
+    reads: (e) => Object.keys(e.points ?? {}).map((contact) => readsAt({ name: 'souls:look@1', contact }, () => JSON.parse(JSON.stringify(e)), propOf)).filter(Boolean).length > 0 };
+  const looks = JSON.parse(emitted.get('kind-looks.json')!) as Record<string, Entry>, lost: Record<string, string[]> = {};
+  for (const f of read) { const e = JSON.parse(readFileSync(f, 'utf8')) as Entry, copy = looks[e.kind]; if (!copy) continue;
+    for (const [name, ask] of Object.entries(readers)) if (JSON.stringify(ask(e)) !== JSON.stringify(ask(copy))) (lost[name] ??= []).push(e.kind); }
+  assert.deepEqual(lost, {});
+  // and a field that was left out is not even asked for: what a reader would do with it may only show in a world
+  const gaps = [/^moved: looks\.model$/ /* only what roams has one: the test before */], asked = new Set<string>(), parse = JSON.parse;
+  for (const f of read) { const e = parse(readFileSync(f, 'utf8')) as Entry & Record<string, unknown>, copy = looks[e.kind]; if (!copy) continue;
+    const { left, ...rest } = withLeft(e, copy as unknown as Record<string, unknown>);
+    for (const [name, ask] of Object.entries(readers)) { const said = (field: string) => { if (!(name === 'drawn' && ofDrawing(field)) && !gaps.some((g) => g.test(`${name}: ${field}`))) asked.add(`${e.kind}: ${name} asks for ${field}`); };
+      const heard = loudCopy(rest, left as string[], said) as unknown as Entry;
+      if (name !== 'drawn' && name !== 'moved' && name !== 'rally') { ask(heard); continue; }
+      JSON.parse = (t: string, r?: Parameters<typeof parse>[1]) => { const v = parse(t, r); return v?.format === 'souls-entry/1' ? loudCopy(v, left as string[], said) : v; }; // these three read its bytes themselves
+      try { ask(rest as unknown as Entry); } finally { JSON.parse = parse; } } }
+  assert.deepEqual([...asked].slice(0, 12), [], 'the build\'s copy has left out what these ask for (kindBounds)');
+});
+
+// A reader that is not asked above can miss a field unseen, as the boat's, the wheel's and the chime's did.
+test('whatever reads the build\'s copy of an entry is among the readers asked above', () => {
+  const src = new URL('./src/', import.meta.url), found: Record<string, number> = {};
+  for (const f of readdirSync(src, { recursive: true }) as string[]) { if (!/(?<!\.test)\.tsx?$/.test(f)) continue;
+    const n = readFileSync(new URL(f, src), 'utf8').match(/\bkindEntry\(/g)?.length; if (n) found[f] = n; }
+  assert.deepEqual(found, { 'LiveWorld.tsx': 1 /* front */, 'camera/world-facts.ts': 2 /* tune, strikes */, 'v2-engine/bridge.ts': 3 /* contacts, outlets and grips, ride, drive, reads by one line; moved; whether there is one (#11542) */, 'v2-engine/creator-kinds.ts': 5 /* drawn, three times (its own; a stand without its thing, #11483; for a scene's own copy, #12009); whether there is one (#11542); whether there is one (#12109) */, 'v2-engine/rally-turns.ts': 1 /* rally */, 'v2-engine/struck-then.ts': 1 /* strikes */, 'v2-engine/things-then.ts': 1 /* slowest */ },
+    'a new one goes into `readers` of the test above, then here');
+});
+
+test('a development build says which field its copy has left out, and the shipped one has none of it', async () => {
+  const built = (mode: string) => { const plugin = kindBounds(), out = new Map<string, string>(), context = { addWatchFile() {}, emitFile(a: { name: string; source: string }) { out.set(a.name, a.source); return a.name; } };
+    (plugin.configResolved as (c: { command: string; mode: string }) => void)({ command: 'build', mode }); (plugin.transform as (this: typeof context, code: string, id: string) => unknown).call(context, '', '/src/v2-engine/source/kind-bounds.ts');
+    return JSON.parse(out.get('kind-looks.json')!) as Record<string, Record<string, unknown>>; };
+  assert.ok(Object.values(built('production')).every((e) => !('left' in e)));
+  const wheel = built('development')['eden:big_wheel'], said: string[] = [], parse = JSON.parse;
+  const bytes = marked(new Map([['eden:big_wheel', new TextEncoder().encode(JSON.stringify(wheel))]])).get('eden:big_wheel')!;
+  try {
+    hearLeftOut((l) => { said.push(l); }); const e = JSON.parse(new TextDecoder().decode(bytes)) as { ride: Record<string, unknown>; howtos?: unknown };
+    void e.ride.ground; void e.ride.seats; void e.ride.seats; void e.howtos; await Promise.resolve();
+    assert.deepEqual(said.map((l) => l.split(' is read')[0]), ['eden:big_wheel: "ride.seats"', 'eden:big_wheel: "howtos"']);
+    kindDef('eden:big_wheel@00000000000000000001', bytes); await Promise.resolve(); assert.equal(said.length, 2, `the drawing does without: ${said.slice(2)}`);
+  } finally { JSON.parse = parse; }
+});
+
+// three's loader names five decoder files beside itself, and the build copied all of them (1.3 MB) into every release, though each
+// loader of the page is told where its decoder is.
+test('the build takes no copy of three\'s own model decoders, and every loader says where its decoder is', () => {
+  const three = readFileSync(new URL('./node_modules/three/examples/jsm/loaders/DRACOLoader.js', import.meta.url), 'utf8');
+  assert.match(three, /libs\/draco\//);
+  const out = withoutDracoDefaults(three);
+  assert.doesNotMatch(out, /libs\/draco\//);
+  assert.equal(out.length < three.length && out.includes('setDecoderPath'), true);
+  const files = (d: URL): URL[] => readdirSync(d, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? files(new URL(`${e.name}/`, d)) : /\.tsx?$/.test(e.name) && !/\.test\./.test(e.name) ? [new URL(e.name, d)] : []));
+  let made = 0;
+  for (const f of files(new URL('./src/', import.meta.url))) for (const line of readFileSync(f, 'utf8').split('\n')) if (/new DRACOLoader\(/.test(line)) { made++; assert.match(line, /new DRACOLoader\(\w*\)\.setDecoderPath\(/, f.pathname.split('/src/')[1]); }
+  assert.ok(made >= 2, `${made} loaders`);
+});
+
+// #11834: a world sends no entry of a content kind, the page has them in the build's shortened copy alone. A court known from that copy has
+// its rally: every row on a whole entry was green while no page ever drew one. Nothing above has fetched the rally's code.
+const COURT = 'eden:tennis_court', zero = 1_000_000_000_000;
+/** The court as the shipped page has it: nothing here reads the whole entry. */
+const copy = (() => {
+  const built = new Map<string, string>(), context = { addWatchFile() {}, emitFile(a: { name: string; source: string }) { built.set(a.name, a.source); return a.name; } }, plugin = kindBounds();
+  (plugin.configResolved as (c: { command: string }) => void)({ command: 'build' });
+  const { code } = (plugin.transform as (this: typeof context, code: string, id: string) => { code: string }).call(context, '', '/src/v2-engine/source/kind-bounds.ts');
+  const table = (name: string) => JSON.parse(new RegExp(`export const ${name} = (.*);`).exec(code)![1]) as Record<string, never>;
+  KIND_SLOTS[COURT] = table('KIND_SLOTS')[COURT]; KIND_BOUNDS[COURT] = table('KIND_BOUNDS')[COURT];
+  return (JSON.parse(built.get('kind-looks.json')!) as Record<string, { state: Record<string, { n: number }>; slots?: unknown; roles?: unknown }>)[COURT];
+})();
+
+/** Two who joined a side each, on a court of the seed's: side A serves at 1 s, B returns at 2.5 s. `link`: what the second one joined as. */
+function play(link = 'side_b') {
+  setKindEntries(new Map([[COURT, new TextEncoder().encode(JSON.stringify(copy))]]));
+  const b = new V2Bridge({ rulesVersion: 'test/1' }), { turn, strokes } = copy.state;
+  const node = (id: string, kind: string, extra: object) => ({ id, kind, parent: null, slot: null, pos: [0, 0, 0], rot: [2 ** 30, 0, 0, 0], at: null, ...extra });
+  const court = (at: number, said: object) => node('w.1', 'core:tennis_court@1', { at, fields: { 27: `${COURT}@1`, ...said } });
+  const player = (slot: number, as: string) => node(`b.${slot}`, 'souls:body@1', { parent: 'w.1', slot, at: zero, soul: `soul-${slot}`, links: [[`town:${as}`, 'w.1']] });
+  b.receive({ t: 'snapshot', s: { nodes: [court(zero, {}), player(1, 'side_a'), player(3, link)], removed: [] } } as never);
+  for (let n = 0; n < 12; n++) {
+    const from = zero + n * 500_000, hit = n === 2 ? ['side_b', 1] : n === 5 ? ['side_a', 2] : null;
+    b.receive({ t: 'part', p: { number: n, from, to: from + 500_000, nodes: hit ? [court(from, { [turn.n]: `town:${hit[0]}`, [strokes.n]: hit[1] })] : [], removed: [], samples: [] } } as never);
+  }
+  const games = new WorldGames();
+  return (seconds: number) => {
+    const tick = zero / TICK_US + seconds / DT, c = b.view.takes.chunks.find((x) => x.fromTick <= tick && x.toTick > tick)!;
+    const { entities } = sampleTake(c.take as unknown as Take, (tick - c.fromTick) * DT);
+    games.update(entities, tick);
+    return { balls: games.group.children.length, players: Object.values(entities).map((e) => e.state.exchange as { ready: boolean; count: number } | undefined) };
+  };
+}
+
+test('the copy says which place is on which side, and has neither the slots nor the roles', () => {
+  assert.deepEqual((copy as { rally?: unknown }).rally, ['side_a', 'side_a', 'side_b', 'side_b']);
+  assert.ok(!copy.slots && !copy.roles, 'the whole entry would prove nothing');
+});
+
+test('two on a court the page knows from its build alone: they stand ready before the serve, and the ball flies', async () => {
+  play()(1); // it sees two at a court, and asks for the rally's code itself
+  for (let i = 0; i < 200 && !play()(0.5).players.some(Boolean); i++) await new Promise((r) => setTimeout(r, 20));
+  const at = play();
+  assert.deepEqual(at(0.5).players.map((x) => x?.ready), [true, false], 'before the serve: A has the ball, B waits for it');
+  assert.equal(at(0.5).balls, 0);
+  assert.ok([1.8, 2, 2.2].some((t) => at(t).balls === 1), 'the serve is in the air');
+  assert.deepEqual(at(3).players.map((x) => x?.count), [2, 2]);
+});
+
+test('who only stands on the court without a ball is in no rally', () => {
+  assert.deepEqual(play('player')(3).players.filter(Boolean), []);
 });

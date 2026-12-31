@@ -1,6 +1,5 @@
 import test from 'node:test';import assert from 'node:assert/strict';
 import {ROLLING_GRIPPER,QUADRUPED_TORSO,ACTION_PROFILES,isActionProfile,hasRollingProfile,hasDeclaredProfile,rollingActionProblem,profileActionProblem,ROLLING_ACTIONS,QUADRUPED_ACTIONS} from '../bodies/action-profile.ts';
-import {admitFloaters} from '../bodies/policy.ts';
 
 test('quadruped-torso/1 is additive: rolling-gripper/1 wording and disposition are unchanged',()=>{
  assert.deepEqual(ACTION_PROFILES,[ROLLING_GRIPPER,QUADRUPED_TORSO]);assert.ok(isActionProfile(QUADRUPED_TORSO)&&!isActionProfile('invented/1'));
@@ -27,11 +26,4 @@ test('quadruped-torso/1 refuses seats, prone poses, swimming, rides, running and
  assert.match(profileActionProblem(c,'body_motion_v1',{motion:'dance'})??'',/^This four-legged profile uses its authored standing dance clip/);
  assert.equal(profileActionProblem(c,'body_motion_v1',{motion:'rest'}),null);
  assert.equal(profileActionProblem(c,'swim_to',{}),'This four-legged body has no admitted swim_to adapter; use ground movement, upright standby, dance or its hands.');
-});
-
-test('native admission refuses a declared-profile body anywhere in the params, and leaves humanoids alone',()=>{
- const bodies:Record<string,any>={c:{family:'humanoid',type:'humanoid',actionProfile:QUADRUPED_TORSO,modelUrl:'/m.glb'},h:undefined};
- const at=admitFloaters('sit',{actor:'c'},id=>bodies[id]);assert.equal(at.status,'refuses');assert.equal(at.reason,'body.unsupported');assert.match(at.note??'',/four-legged/);
- assert.equal(admitFloaters('sit',{actor:'h'},id=>bodies[id]).status==='refuses'&&admitFloaters('sit',{actor:'h'},id=>bodies[id]).reason==='body.unsupported',false);
- assert.notEqual(admitFloaters('walk_to',{actor:'c',to:[1,1]},id=>bodies[id]).reason,'body.unsupported');
 });

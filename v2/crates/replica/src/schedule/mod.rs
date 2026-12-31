@@ -19,7 +19,8 @@
 //! `window-too-long` (over [`WINDOW_MOST`] local days), and the track's own load refusals.
 //!
 //! Not here: reminders (the world never schedules for a mind), posting and interest (`sim::calendar`), the
-//! calendar's page, any start time or condition on an intent.
+//! calendar's page, any start time or condition on an intent. [`hours`] and [`calendar`] have no reader outside the
+//! tests yet: they stay because the fields they read are published already.
 
 pub mod calls;
 pub mod course;

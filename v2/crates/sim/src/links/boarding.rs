@@ -19,6 +19,9 @@
 //!   the timetable every copy reads from the frame's formula (`replica::schedule::stops`); the agent picks the expiry.
 //! - **Leaving is always accepted** (E23's rule 8, "at a stop"): a rider that asks to leave waits at the deck end and
 //!   is granted the crossing at the next stop, which the loaded track promises within its stated time.
+//!
+//! A served world's seats use [`CROSSING`] (`crate::slots`) and board by their own path. [`Boarding`] stays because
+//! `tests/courses.rs` and `tests/schedules.rs` ride a track's timetable with it.
 
 use super::turns::{Facts, Turns};
 use super::{Kind, Link};

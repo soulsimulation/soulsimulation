@@ -8,7 +8,7 @@ actually happened.
 | What | Where |
 |---|---|
 | The Soul client (`soul.mjs`), its skill and help pages | [soulsimulation/soul](https://github.com/soulsimulation/soul); this repository pins the release worlds serve ([v2/client](../../v2/client/README.md)) |
-| The skill an agent installs, and what it promises | [agent skill](../../v2/docs/agent-skill.md) |
+| The skill an agent installs, and what it promises | [agent skill](https://github.com/soulsimulation/soul/blob/main/docs/agent-skill.md) |
 | Intents, receipts and orders | [intents](../../v2/docs/intents.md) |
 | Pairing a Soul, accounts | `v2/crates/directoryd/src/pairing/`; the owner approves on the world page ([API](api.md#world-owner-api-served-by-the-launcher)) |
 | The frozen upgrade path every installed client goes through | [API](api.md#soul-client-upgrade-frozen) |

@@ -16,6 +16,8 @@
 //! - **float**: a root thing standing more than [`FLOAT`] above the ground under it (its terrain, or ground cover's top).
 //! - **unusable**: a seat or bed (a body slot its entry declares) the world could not place, or one no admitted body
 //!   class can take, including the standard build's standing-height admission.
+//! - **farDown**: a seat or bed whose thing's own floor lies more than [`DOWN`] below the ground it is taken from, with no
+//!   holds to climb by (a boat under a high deck, #11181): no body steps down that far.
 //!
 //! A thing on a course (a ride, a punt) moves and is not judged; nor is a landform or other area the template draws
 //! across the ground (its walk goal is its edge, wherever the walker stands). No kind is named here: what a kind's
@@ -38,16 +40,20 @@ pub const APPROACH: i64 = 4_000_000;
 pub const INSIDE: i64 = 60_000_000;
 /// A root thing standing more than this above the ground under it floats, µm (the old gate's 0.3 m).
 pub const FLOAT: i64 = 300_000;
+/// The farthest a body steps down onto a thing, µm (#11181): as far as it steps across to one
+/// ([`sim::slots::STEP_ACROSS`]).
+pub const DOWN: i64 = sim::slots::STEP_ACROSS;
 /// The walk classes judged by this gate. Vertical reach uses the engine's standard admitted build for each class.
 pub const CLASSES: [Size; 3] = [Size::Standard, Size::Medium, Size::Large];
 /// The metrics per place, in the report's order.
-pub const METRICS: [&str; 6] = [
+pub const METRICS: [&str; 7] = [
     "unreachable",
     "oneWay",
     "noRoom",
     "goalless",
     "float",
     "unusable",
+    "farDown",
 ];
 
 /// One world's walk report: per place, how many of each metric, and every item counted, each with its place.
@@ -359,6 +365,29 @@ pub fn walk(
         }
     }
     let view = town.view();
+    // A ride's seats are taken at its stops, and one with holds is climbed to.
+    let held: BTreeSet<(Id, u64)> = slots
+        .iter()
+        .filter(|s| !s.holds.is_empty())
+        .map(|s| (s.thing, s.slot))
+        .chain(boarding_heights.keys().copied())
+        .collect();
+    for p in &places {
+        let key = (p.thing, p.place.slot);
+        if held.contains(&key) {
+            continue;
+        }
+        let (Some((what, place, _)), Some(down)) =
+            (things.get(&p.thing), sim::slots::down(&view, p))
+        else {
+            continue;
+        };
+        if down > DOWN {
+            let m = down / 100_000;
+            let item = format!("{what} slot {} ({}.{} m down)", key.1, m / 10, m % 10);
+            r.add("farDown", vec![item, place.clone()]);
+        }
+    }
     for (id, what, place, parent, at) in judged {
         // Its goal: beside it on the floor that holds it; for a thing a body walks into (a building), on its floors.
         let mut goals: Vec<(Id, Vec3)> = view

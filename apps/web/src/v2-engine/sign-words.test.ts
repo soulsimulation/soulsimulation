@@ -31,7 +31,7 @@ const Q = 1 << 30;
 function page(kind: string, origin?: string, def = newest(`eden:${kind}`), params?: Json) {
   const k = new CreatorKinds(), e = entry(kind), id = `t.${kind}`, eid = origin ?? entityId(id);
   k.addFollows(Object.fromEntries(ENTRIES));
-  const defs = new Map<string, unknown>(LIB.map((d) => [d.ref, d]));
+  const defs = new Map<string, unknown>([...LIB, def].map((d) => [d.ref, d]));
   const entities = new Map<string, Json>(origin ? [[origin, { id: origin, def: def.ref, p: [3, 0, 4], yaw: 1, ...(params ? { params } : {}) }]] : []);
   const layer = { seq: 1, model: { entities, defs, resolvedDef: (r: string) => defs.get(r) } };
   let seq = 1;
@@ -150,6 +150,61 @@ test('#9330: a picture address an act can write is loaded only from this site; a
   for (const url of ['/\t/elsewhere.example/x.png', '/\n/elsewhere.example/x.png', '/\\elsewhere.example/x.png']) assert.equal(signMediaPath(signState(def, kind, { 1: url })!.media), null, JSON.stringify(url));
   assert.equal(signState(def, kind, { 1: '/media/x.png' })!.media, '/media/x.png');
   assert.equal(signState(def, { textFields: { picture: 1 } }, { 1: 'https://elsewhere.example/x.png' })!.media, 'https://elsewhere.example/x.png');
+  const eleven = Array.from({ length: 11 }, (_, i) => `${'  '.repeat(i)}🟦`).join('\n');
+  assert.deepEqual(signState(def, kind, { 1: eleven, 2: 'T' }), { media: '', text: eleven, blank: false, title: 'T' }, 'every row and every space of it');
+  assert.equal(signState(def, kind, {})!.blank, true, 'nothing painted yet: an empty canvas, not a stand-in');
+  assert.equal(signState(def, { textFields: { picture: 1 } }, {})!.blank, undefined, 'one no act can paint keeps the picture it came with');
+});
+
+/** The page with one thing of the world's scene of `kind` that borrows `entry` (field 27) and is drawn by `def`. */
+function borrower(kind: string, borrows: string, def: typeof LIB[number]) {
+  const k = new CreatorKinds(), id = 't.borrower', eid = 'e_0badcafe';
+  k.addFollows(Object.fromEntries(ENTRIES));
+  const defs = new Map<string, unknown>(LIB.map((d) => [d.ref, d])), entities = new Map<string, Json>([[eid, { id: eid, def: def.ref, p: [3, 0, 4], yaw: 1 }]]);
+  let seq = 1;
+  return (texts: Record<number, string | null>) => {
+    k.apply([{ id: 'root', kind: 'souls:world', parent: null, pos: [0, 0, 0], rot: [Q, 0, 0, 0], slot: null },
+      { id, kind: `${kind}@1220aa`, parent: 'root', pos: [3000, 0, 4000], rot: [Q, 0, 0, 0], slot: null, origin: eid, gone: false, fields: { 27: borrows }, texts }] as unknown as Parameters<typeof k.apply>[0], []);
+    for (const x of (k.next({ seq: 1, model: { entities, defs, resolvedDef: (r: string) => defs.get(r) } } as never, seq++)?.diff as { upserts: Json[] } | undefined)?.upserts ?? []) entities.set(x.id as string, x);
+    return entities.get(eid)!.state as Json | undefined;
+  };
+}
+test('#11612: a thing with a part that hangs is drawn by its own shape where the older model has none that does, and by that model where it has', () => {
+  type Shapes = { args: { shapes: { role?: string }[] } };
+  const swinging = (d: { make?: unknown }) => (d.make as Shapes).args.shapes.some((s) => s.role === 'hang');
+  // a town's swing of boxes that stand still (the world's own def), and one a creator puts down there beside it
+  const boxes = { ...newest('eden:swings'), ref: 'sea-swing@1', name: 'sea-swing', make: { kind: 'gen', gen: 'kit/2', args: { v: 2, shapes: [{ kind: 'box', at: [0, 1.5, 0], size: [3, 3, 1], tint: 'pole' }] } } } as typeof LIB[number];
+  const town = page('sea_swing', 'e_0badcafe', boxes); town.feed({});
+  assert.notEqual(town.def().ref, boxes.ref); assert.ok(swinging(town.def())); assert.equal(town.feed({}), undefined, 'and it stays so');
+  const put = page('sea_swing', undefined, boxes); put.feed({}); assert.ok(swinging(put.def()));
+  for (const origin of ['e_0badcafe', undefined]) { const lib = newest('eden:swings'), p = page('swings', origin, lib); p.feed({}); assert.ok(swinging(lib)); assert.equal(p.def().ref, lib.ref, 'the library\'s swings go to and fro themselves'); }
+});
+test('a thing that borrows another kind\'s entry shows the words an act writes there; its own words always win', () => {
+  const easel = LIB.find((d) => d.ref === 'core-easel@2') ?? LIB.find((d) => d.name === 'core-easel')!, f = entry('mural_panel').state!;
+  assert.equal(ENTRIES.has('eden:garden_bed'), false, 'it has no entry of its own');
+  const says = borrower('eden:garden_bed', 'eden:mural_panel', easel), work = '🟦　🟦\n　🟥';
+  assert.deepEqual(says({}), { media: '', text: '', blank: true, title: '' }, 'empty until somebody paints on it');
+  assert.deepEqual(says({ [f.picture.n]: work, [f.title.n]: 'Signal' }), { media: '', text: work, blank: false, title: 'Signal' });
+  assert.deepEqual(says({ [f.picture.n]: null, [f.title.n]: null }), { media: '', text: work, blank: false, title: 'Signal' }, 'words not here yet leave what is drawn');
+  assert.equal(says({ [f.picture.n]: '🟩\n🟩' })!.text, '🟩\n🟩', 'painted over');
+  // one with words of its own that borrows as well: its own field is read, by its own number
+  const board = borrower('eden:chalkboard', 'eden:mural_panel', newest('eden:chalkboard')), words = entry('chalkboard').state!.words.n;
+  assert.equal(board({ [words]: 'Bread' })!.text, 'Bread');
+  // and one that borrows an entry no act writes in keeps the pictures it came with
+  const wall = borrower('eden:gallery_wall', 'eden:screen', easel);
+  assert.equal(wall({}), undefined);
+});
+
+test('#11766: the easel shows what is painted on it by its own entry, and what was painted while it borrowed the wall panel\'s', () => {
+  const easel = newest('eden:easel'), own = entry('easel').state!, was = entry('mural_panel').state!, work = '🟦　🟦\n　🟥';
+  assert.deepEqual([own.picture.n, own.title.n], [was.picture.n, was.title.n], 'a painting is kept under the numbers it was saved by');
+  for (const [goes, f] of [['eden:easel', own], ['eden:mural_panel', was]] as const) {
+    const says = borrower('eden:easel', goes, easel);
+    assert.deepEqual(says({}), { media: '', text: '', blank: true, title: '' }, `${goes}: empty until somebody paints on it`);
+    assert.deepEqual(says({ [f.picture.n]: work, [f.title.n]: 'Signal' }), { media: '', text: work, blank: false, title: 'Signal' }, goes);
+    assert.deepEqual(says({ [f.picture.n]: null, [f.title.n]: null }), { media: '', text: work, blank: false, title: 'Signal' }, `${goes}: words not here yet leave what is drawn`);
+    assert.equal(says({ [f.picture.n]: '🟩\n🟩' })!.text, '🟩\n🟩', `${goes}: painted over`);
+  }
 });
 
 /** Kinds whose entry has words for everyone and no face, with no library sign either: nothing on the page can show them
@@ -168,4 +223,17 @@ test('#9330: every library kind with words for everyone shows them, or is listed
     if (!faces && !says) missing.push(kind);
   }
   assert.deepEqual(missing.sort(), NO_FACE);
+});
+
+test('#11624: a scene\'s drawing with words printed on it keeps them until others are written, and has them again once those are wiped', () => {
+  const printed = { ref: 'town-board@1', name: 'town-board', version: 1, form: 'point', params: {}, components: {}, make: { kind: 'gen', gen: 'kit/2', args: { v: 2, shapes: [{ kind: 'box', at: [0, 1, 0], size: [2, 1, 0.1], faces: [{ side: 'front', text: ['Welcome'] }] }] } } };
+  const p = page('welcome_board', 'e_0badcafe', printed as unknown as typeof LIB[number]);
+  p.feed({});
+  assert.equal(p.entity().def, 'town-board@1', 'as the scene drew it');
+  p.feed({ words: 'Market on Sunday' });
+  assert.ok(hasTextFaces(p.def()), 'drawn with a face for what was written');
+  assert.equal(wordsOf(p.eid, 'words'), 'Market on Sunday');
+  p.feed({});
+  assert.equal(p.entity().def, 'town-board@1', 'its own words again');
+  p.forget();
 });

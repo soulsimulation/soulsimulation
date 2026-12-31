@@ -56,6 +56,8 @@ pub struct Mark {
     /// carry ends it may stand on no floor's ground (part way off a bench), so a standing spot it asks waits for that.
     pub carried: bool,
     pub staying: bool,
+    /// It lies on a floor (#11528): a crossing lands beside it where the end is wide enough.
+    pub lies: bool,
     pub spot: Option<(Target, Id)>,
     /// It stands on a floor's ground with no skill running on it: at rest, neither seated nor on its way somewhere.
     /// Such a body keeps both radii from the spot tables' places though it asks for no place (#5617).
@@ -73,6 +75,9 @@ pub struct Mark {
     pub place_of: Option<Id>,
     /// The live touch partner of this place walk, if any.
     pub place_partner: Option<Id>,
+    /// It is down on the floor `node` (#11884), sitting there or lying, by its act or after it: the line it takes, from
+    /// near the head to near the feet of one that lies, else `at` twice.
+    pub down: Option<[Vec3; 2]>,
 }
 
 /// One leg of a walk: walk to `to` (µm, in the frame of the node the body stands on), then cross `link`, or arrive.

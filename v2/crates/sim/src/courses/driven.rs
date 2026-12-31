@@ -8,6 +8,8 @@
 //!   into, a wall, a stair, water, a bench, a way too narrow, stops the thing too, and no second map is kept. The place
 //!   each rider steps off to must hold a body as well, so wherever it stops everybody can get out. Only the ground its
 //!   own standing cut out of that map is judged by what else is about it.
+//! - **Room for each other** ([`Parked`]). Where a steer lets it stand at another place near the point ([`Search::near`]),
+//!   it comes to one that leaves whatever stands or comes to stand there its own room, each with its riders beside it.
 //! - **Level enough** ([`SLOPE`], [`EDGE`]), over its own length and width.
 //! - **The way** ([`Seek`]). Bends no tighter than its turning circle, and wider for its speed where there is room, and
 //!   straights, backing where it must, searched in slices off the clock along a line over the open ground. There is said to be no way only where the ground does not join
@@ -220,6 +222,38 @@ impl Make {
     }
 }
 
+/// A thing that stands at a place or is on its way to stand there, and is on no map of it: whatever else comes to stand
+/// leaves it room there. What only goes by that place is in nobody's way by this, before it stands or after.
+#[derive(Clone, Debug)]
+pub struct Parked {
+    pub make: Make,
+    pub at: Pose,
+}
+
+impl Parked {
+    /// Whether a thing of `make` that stands at `p` leaves this one room and has room beside it, `more` µm besides: once
+    /// the walkers' ground is cut round either, all of the other and its riders' places beside it are on that ground, so
+    /// everybody can get out and each can move off.
+    pub fn leaves(&self, make: &Make, p: Pose, more: i64) -> bool {
+        let far = |m: &Make| {
+            let stands = m.stands.iter().map(|s| len(*s)).max();
+            m.reach().max(stands.unwrap_or(0))
+        };
+        let room = CUT + more;
+        let off = len([0, 1].map(|k| p.at[k] - self.at.at[k]));
+        if off >= far(make) + far(&self.make) + room {
+            return true;
+        }
+        let free = |(one, at): (&Make, Pose), (other, there): (&Make, Pose)| {
+            let axes = axes(at.yaw);
+            let mut points = one.spots.iter().chain(&one.stands);
+            points.all(|&s| other.off(there, put(at.at, axes, s)) >= room)
+        };
+        let (new, this) = ((make, p), (&self.make, self.at));
+        free(new, this) && free(this, new)
+    }
+}
+
 /// The ground a thing is driven over, as the walkers have it now: shared, so it can be read off the clock.
 #[derive(Clone)]
 pub struct Ground {
@@ -292,7 +326,8 @@ impl Ground {
     /// the ground under it is level enough.
     pub fn clear(&self, make: &Make, p: Pose) -> bool {
         let axes = axes(p.yaw);
-        self.apart(make, p) && self.room(make, p, axes) && self.level(make, p, axes)
+        let open = |q| self.open(q);
+        self.apart(make, p) && self.room(make, p, axes, open) && self.level(make, p, axes)
     }
 
     /// Of what stands about on no map, all that comes within `by` of `p`, and little that does not: told by its place
@@ -309,15 +344,23 @@ impl Ground {
         near.all(|(q, r)| make.off(p, q) >= r)
     }
 
-    /// Whether the walkers' ground has room for it, and for those who step off it.
-    fn room(&self, make: &Make, p: Pose, axes: [Xz; 2]) -> bool {
-        (make.spots.iter()).all(|&s| self.open(put(p.at, axes, s))) && self.beside(make, p, axes)
+    /// Whether the walkers' ground has room for it, and for those who step off it, where `open` says whether a body could
+    /// stand at a point ([`Ground::open`]). They are asked first: they are few, and stand farthest out.
+    fn room(&self, make: &Make, p: Pose, axes: [Xz; 2], mut open: impl FnMut(Xz) -> bool) -> bool {
+        self.beside(make, p, axes, &mut open)
+            && (make.spots.iter()).all(|&s| open(put(p.at, axes, s)))
     }
 
     /// Whether it has room beside it for those who step off it.
-    fn beside(&self, make: &Make, p: Pose, axes: [Xz; 2]) -> bool {
+    fn beside(
+        &self,
+        make: &Make,
+        p: Pose,
+        axes: [Xz; 2],
+        mut open: impl FnMut(Xz) -> bool,
+    ) -> bool {
         let near = |(q, r): (Xz, i64)| len([p.at[0] - q[0], p.at[1] - q[1]]) <= r;
-        self.from.is_some_and(near) || (make.stands.iter()).all(|&s| self.open(put(p.at, axes, s)))
+        self.from.is_some_and(near) || (make.stands.iter()).all(|&s| open(put(p.at, axes, s)))
     }
 
     fn level(&self, make: &Make, p: Pose, axes: [Xz; 2]) -> bool {
@@ -531,6 +574,11 @@ impl Swept {
         Swept::new(make, &poses.collect::<Vec<_>>())
     }
 
+    /// What goes over it.
+    pub fn make(&self) -> &Make {
+        &self.make
+    }
+
     /// Each pose, with the course's own time of it.
     pub fn poses(&self) -> impl Iterator<Item = (Micros, Pose)> + '_ {
         self.poses.iter().map(|&(t, p, _)| (t, p))
@@ -645,6 +693,13 @@ pub enum Found {
     /// It has no room at the point itself, whichever way it faces ([`Stand`]); and the nearest place where it has. No way
     /// was looked for, to either.
     Full(Xz),
+    /// It would have room at the point but for what stands or comes to stand there before it ([`Parked`]), and no other
+    /// place as near as the steer allows will do; and the nearest where it has room, if there is one close by: farther
+    /// off, or behind a wall or on a road, where it is not stood unasked.
+    Taken(Option<Xz>),
+    /// The same, there being such places and no way to any that was tried; and the nearest to the point that a way was
+    /// found to, where it has room beside all that.
+    Kept(Xz),
 }
 
 mod blocks;
@@ -652,7 +707,7 @@ mod blocks;
 mod judge;
 mod seek;
 mod ways;
-pub use seek::{Seek, Stand};
+pub use seek::{Room, Seek, Stand};
 pub use ways::{Road, Search};
 
 /// The course that goes the way `poses` once from world time `t0`, over the heights `y` gives, from a stand to a stand:

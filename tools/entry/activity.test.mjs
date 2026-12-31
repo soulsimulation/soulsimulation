@@ -26,6 +26,11 @@ test('A1: each short file expands to its hand-written entry, apart from form nam
   assert.ok(lines.findIndex((l) => l.startsWith('  "looks"')) <= 30);
 });
 
+test('every short file says all its entry says, so writing an entry anew loses nothing', () => {
+  // A generated entry changed by hand (a quiz's solid parts, #11449) differs from its short file, and is lost when written again.
+  assert.deepEqual(check().filter((r) => r.differences.length), []);
+});
+
 test('A1: the forms written for a role', () => {
   const e = expand(party());
   assert.deepEqual(Object.keys(e.forms), ['join_host', 'leave_host', 'join_guest', 'leave_guest']);
@@ -42,6 +47,20 @@ test('A1: the forms written for a role', () => {
   const d = expand(s);
   assert.deepEqual(d.forms.join_guest.effects.map((x) => x.event), ['joined_as_guest', 'sat_down']);
   assert.deepEqual(d.forms.leave_host.effects.map((x) => x.event), ['left_as_host', 'left_place']);
+});
+
+test('#10933: a short file may bring movements of its own, and a role\'s move may be one', () => {
+  const s = party();
+  s.moves = {sway: {claims: ['locomotion'], blocks: ['locomotion'], cancels_on: ['claim_taken'], effector: 'hand', reach_mm: 600,
+    phases: {start_up_us: 1000000, recovery_us: 1000000}, seated: true,
+    draw: {keys: [{at_permille: 0, hands: null}, {at_permille: 500, hands: null, side_mrad: 200}, {at_permille: 1000, hands: null}]}}};
+  s.roles.guest.move = 'sway';
+  const e = expand(s);
+  assert.deepEqual(e.moves, s.moves);
+  assert.equal(e.roles.guest.move, 'sway');
+  assert.deepEqual(validateEntry(e), []);
+  s.moves.sway.draw.keys[1].side_mrad = 5000;
+  assert.match(validateEntry(expand(s)).map((x) => x.path).join(), /^moves\.sway/);
 });
 
 test('A3: an unknown key, or a role with no link count, is refused by name', () => {
@@ -144,6 +163,12 @@ test('#6760: standing places on open ground expand to their hand-written entries
   assert.deepEqual(validateEntry(lasting), []);
   assert.deepEqual(casesOf(lasting), casesOf(e));
   assert.ok(validateEntry({...lasting, roles: {...lasting.roles, lasts_s: 0}}).some((x) => x.path === 'roles.lasts_s'));
+  // #11932: and that two of its members need the ground between them free.
+  const across = expand({...s, roles: {...s.roles, across: true}});
+  assert.equal(across.roles.across, true);
+  assert.deepEqual(validateEntry(across), []);
+  assert.deepEqual(casesOf(across), casesOf(e));
+  for (const bad of [false, 1, 'yes']) assert.ok(validateEntry({...across, roles: {...across.roles, across: bad}}).some((x) => x.path === 'roles.across'));
   // A standing place takes no join, leave or how-to, and needs its distance.
   s.roles.starter.join = {};
   s.roles.starter.howto = {lead: 'Lead.'};
@@ -179,7 +204,7 @@ test('#8139: a role near the activity may be given a place to stand as it joins:
   assert.deepEqual(join_.steps, [{step: 'walk_to', point: {arg: 'place'}}]);
   assert.deepEqual(join_.effects.map((x) => x.change), ['link', 'reparent']);
   assert.deepEqual(e.forms.leave_player.steps, [], 'it may be elsewhere by then: its leave moves nothing');
-  assert.deepEqual(e.forms.leave_player.effects.map((x) => x.change), ['unlink']);
+  assert.deepEqual(e.forms.leave_player.effects.map((x) => x.change), ['unlink', 'transfer', 'remove'], 'it gives back what it was lent (#12224), and is not moved');
   assert.deepEqual(Object.keys(e.slots), ['in_front', 'beside', 'at_the_stand'], 'the places a join gives come first');
   const at = join_.takes.place.of.map((n) => e.points[e.slots[n].stand].at_mm);
   assert.ok(Math.hypot(at[0][0] - at[1][0], at[0][2] - at[1][2]) >= 1000, 'two players stand a metre or more apart');
@@ -328,4 +353,14 @@ test('#8533: a form another file names only in a refusal (the meal\'s world-time
   assert.ok(rules.includes('shared_meal/finish_every_need_met') && !rules.some((n) => n.includes('pass_bread')), rules.join(', '));
   const v = provenCases([JSON.parse(readFileSync(join(out, 'shared_meal.json'), 'utf8'))], {cases});
   assert.deepEqual(v.findings, []);
+});
+
+test('#10932: who stands at a place of the activity faces as it says there; places in the open, and one that faces as the thing does, stay as they were', () => {
+  const role = (x, yaw, where = 'this') => ({need: 'required', most: 1, places: {in: where, ...(where === 'here' && {within_mm: 3000}), slots: {[x < 0 ? 'left' : 'right']: {at_mm: [x, 0, 0], ...(yaw !== undefined && {yaw_mdeg: yaw})}}}});
+  const said = (left, right) => ({format: 'souls-activity/1', kind: 'fixture:hello', category: 'ceremony', synonyms: ['greeting'], card: 'Two greet.', geometry: {bounds_mm: [2400, 40, 900]}, roles: {left, right}});
+  const e = expand(said(role(-700, 90000), role(700, 270000)));
+  assert.equal(e.slots.left.yaw_mdeg, 90000); assert.equal(e.slots.right.yaw_mdeg, 270000); assert.equal(e.points.by_left.yaw_mdeg, 90000);
+  assert.ok(!('yaw_mdeg' in expand(said(role(-700, 90000, 'here'), role(700, 270000, 'here'))).slots.left));
+  const plain = expand(said(role(-700, 0), role(700)));
+  assert.ok(!('yaw_mdeg' in plain.slots.left) && !('yaw_mdeg' in plain.slots.right));
 });

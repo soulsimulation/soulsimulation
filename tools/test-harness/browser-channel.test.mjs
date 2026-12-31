@@ -12,14 +12,10 @@ const root = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 const SELF = 'tools/test-harness/browser-channel.test.mjs';
 // Files allowed to reach real Chrome, each with its reason.
 const ALLOW = new Map([
-  ['tools/world-launcher/soul/eden.mjs', 'tries chromium first; Chrome is the last fallback on hosts without it'],
-  ['tools/world-launcher/soul/render.mjs', 'tries chromium first; Chrome is the last fallback on hosts without it'],
-  ['tools/god-skill/lib/remote-look.mjs', 'only checks whether Chrome is installed to pick a local or remote look'],
-  ['tools/god-skill/eden-god.mjs', 'bundled copy of lib/remote-look.mjs'],
   ['tools/floaters/preview.mjs', 'playwright-core with no browser download by design; set CHROME'],
   ['v2/tools/stream-check/run.mjs', 'spawns a browser without Playwright; PATH Chromium first, set CHROME'],
   ['v2/tools/wasm-load/browser.mjs', 'spawns a browser without Playwright; PATH Chromium first, set CHROME'],
-  ['v2/web/src/hatch/hatch.browser.mjs', 'spawns a browser without Playwright; PATH Chromium first, set CHROME'],
+  ['v2/tools/hatch/hatch.browser.mjs', 'spawns a browser without Playwright; PATH Chromium first, set CHROME'],
 ]);
 const REAL_CHROME = String.raw`channel:[[:space:]]*['"]chrome['"]|Google Chrome\.app/Contents/MacOS`; // git grep -E (POSIX: no \s)
 const REAL_CHROME_JS = /channel:\s*['"]chrome['"]|Google Chrome\.app\/Contents\/MacOS/;

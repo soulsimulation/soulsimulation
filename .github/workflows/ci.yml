@@ -1,9 +1,8 @@
 # Application checks on isolated runners, scoped to what a change touches. The daily scheduled run on main and manual
 # runs are full scope (every qualify job and the local smoke): the merge train lands T0-T2 PRs without re-testing them
 # only while main's latest full-scope run is green (.github/scripts/merge-train.mjs, mainCiState).
-# The job matrix is the release gate's CPU contract split for GitHub runners; `scope` picks jobs with the same path
-# map as `tools/test-harness/release-gate.mjs --scope auto` (.github/scripts/ci-scope.mjs). Branch protection requires
-# the single `ci-ok` check. The full Modal gate still qualifies releases (release.yml); CI is the per-PR check.
+# `scope` picks the jobs by path (.github/scripts/ci-scope.mjs, path-map.mjs). Branch protection requires the single
+# `ci-ok` check.
 # CI window (docs/testing.md#ci-window): every push to a ready (non-draft) pull request runs its jobs once, with no label;
 # a draft runs scope and repo, and ci-ok fails as "full CI deferred" when heavy jobs were selected, until it is marked
 # ready. Labels start no run. In the merge queue no test runs again: a PR enters only with its required checks green at
@@ -12,8 +11,8 @@
 # lands it runs its paths' light set as the net. `gh workflow run ci.yml --ref <branch> -f pr=<n>` still runs a PR's
 # path-scoped CI by hand, but its checks don't count for the queue.
 # Pull request and push runs never run the qualify legs ci-scope.mjs marks `heavy: true` (lightOnly): the
-# full battery runs once a day on main (schedule, 06:23 UTC), on a manual run, and before a release in the remote gate,
-# not per change (Gene, 18 Nov: startup mode). A push to main runs the light set its paths pick. Push
+# full battery runs once a day on main (schedule, 06:23 UTC) and on a manual run, not per change (Gene, 18 Nov: startup
+# mode). A push to main runs the light set its paths pick. Push
 # runs share one concurrency group, `ci-main`: the one under way finishes, and of those waiting GitHub keeps the newest
 # (#9490: when each merge cancelled it, 47 of 60 runs were cancelled on 22 Dec and the cargo cache went unsaved); the daily
 # run has its own group, `ci-daily`, and is never cancelled (docs/testing.md#ci-window). GitHub creates scheduled runs hours
@@ -52,13 +51,18 @@ concurrency:
 # and not only when the lockfile next changes.
 env:
   CARGO_PROFILE_DEV_DEBUG: line-tables-only
+  # A fetch that gets under 1,000 bytes/s for a minute is ended by git, and the checkout tries again (three tries in all).
+  GIT_HTTP_LOW_SPEED_LIMIT: 1000
+  GIT_HTTP_LOW_SPEED_TIME: 60
 jobs:
   # scope, repo and ci-ok (and the required security, fragment and merge_group proof jobs) run on
   # CI_LIGHT_RUNNER when set (a label, or a JSON label list), else GitHub-hosted. Unset it to go back to hosted runners.
+  # These jobs run a change from a fork on hosted machines, whatever the variables say (workflow-pipes.test.mjs holds every
+  # workflow to that). What it changes in the workflows themselves is read before its checks are approved.
   scope:
     # A merge group runs nothing: ci-ok reports the PR's own result (below).
     if: github.event_name != 'merge_group'
-    runs-on: ${{ vars.CI_LIGHT_RUNNER && (startsWith(vars.CI_LIGHT_RUNNER, '[') && fromJSON(vars.CI_LIGHT_RUNNER) || vars.CI_LIGHT_RUNNER) || 'ubuntu-latest' }}
+    runs-on: ${{ github.event.pull_request && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || vars.CI_LIGHT_RUNNER && (startsWith(vars.CI_LIGHT_RUNNER, '[') && fromJSON(vars.CI_LIGHT_RUNNER) || vars.CI_LIGHT_RUNNER) || 'ubuntu-latest' }}
     timeout-minutes: 5
     permissions:
       contents: read
@@ -124,16 +128,16 @@ jobs:
   repo:
     needs: scope
     if: needs.scope.outputs.green != 'true'
-    runs-on: ${{ vars.CI_LIGHT_RUNNER && (startsWith(vars.CI_LIGHT_RUNNER, '[') && fromJSON(vars.CI_LIGHT_RUNNER) || vars.CI_LIGHT_RUNNER) || 'ubuntu-latest' }}
+    runs-on: ${{ github.event.pull_request && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || vars.CI_LIGHT_RUNNER && (startsWith(vars.CI_LIGHT_RUNNER, '[') && fromJSON(vars.CI_LIGHT_RUNNER) || vars.CI_LIGHT_RUNNER) || 'ubuntu-latest' }}
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { fetch-depth: 0 }
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with: { node-version: 22 }
-      # #1462: a removed or renamed gate test is declared in tools/test-harness/renames.json in the same change, and a
-      # newly skipped one in quarantine.json, so a release never blocks on an intended rewrite (docs/testing/remote-gate.md#renames)
-      - name: Gate renames and skips declared
+      # #1462: a removed or renamed test is declared in tools/test-harness/renames.json in the same change, and a
+      # newly skipped one in quarantine.json, so no test disappears unsaid (docs/testing.md#renames)
+      - name: Renames and skips declared
         env:
           BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}
         run: node .github/scripts/gate-renames.mjs --base "$BASE" --head HEAD
@@ -154,6 +158,7 @@ jobs:
           .github/scripts/ci-main.test.mjs
           .github/scripts/gate-renames.test.mjs
           .github/scripts/guards.test.mjs
+          v2/addons/check.test.mjs
           .github/scripts/client-copy-gone.test.mjs
           .github/scripts/old-server-gone.test.mjs
           tools/test-harness/browser-channel.test.mjs
@@ -190,7 +195,7 @@ jobs:
   # from the API, no checkout. A file deleted here is not client work (#7317 removes the old copy), so it passes.
   client-moved:
     if: github.event_name == 'pull_request' || inputs.pr != ''
-    runs-on: ${{ vars.CI_LIGHT_RUNNER && (startsWith(vars.CI_LIGHT_RUNNER, '[') && fromJSON(vars.CI_LIGHT_RUNNER) || vars.CI_LIGHT_RUNNER) || 'ubuntu-latest' }}
+    runs-on: ${{ github.event.pull_request && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || vars.CI_LIGHT_RUNNER && (startsWith(vars.CI_LIGHT_RUNNER, '[') && fromJSON(vars.CI_LIGHT_RUNNER) || vars.CI_LIGHT_RUNNER) || 'ubuntu-latest' }}
     timeout-minutes: 5
     permissions:
       contents: read
@@ -218,7 +223,7 @@ jobs:
     # CI_HEAVY_RUNNER when it is set; a `light` one on CI_LIGHT_RUNNER when that is set; every other job, and every job
     # while they are unset, runs on ubuntu-latest, so a run
     # uses both pools at once. The value is one runner label (`souls-ci`) or a JSON array (`["self-hosted","souls-ci"]`).
-    runs-on: ${{ matrix.heavy && vars.CI_HEAVY_RUNNER && (startsWith(vars.CI_HEAVY_RUNNER, '[') && fromJSON(vars.CI_HEAVY_RUNNER) || vars.CI_HEAVY_RUNNER) || matrix.light && vars.CI_LIGHT_RUNNER && (startsWith(vars.CI_LIGHT_RUNNER, '[') && fromJSON(vars.CI_LIGHT_RUNNER) || vars.CI_LIGHT_RUNNER) || 'ubuntu-latest' }}
+    runs-on: ${{ github.event.pull_request && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || matrix.heavy && vars.CI_HEAVY_RUNNER && (startsWith(vars.CI_HEAVY_RUNNER, '[') && fromJSON(vars.CI_HEAVY_RUNNER) || vars.CI_HEAVY_RUNNER) || matrix.light && vars.CI_LIGHT_RUNNER && (startsWith(vars.CI_LIGHT_RUNNER, '[') && fromJSON(vars.CI_LIGHT_RUNNER) || vars.CI_LIGHT_RUNNER) || 'ubuntu-latest' }}
     # a launcher leg passes in about 9 min on hosted runners; 40 fails a hung test file in time to keep the merge queue moving.
     # Every other kind: about 2x the p95 of its green runs, and never under 1.5x the slowest (the 100 green runs before
     # 21 Nov, job wall time in minutes, p95/max): v2 10.0/29.6 (a cold cargo build) -> 45;
@@ -248,7 +253,7 @@ jobs:
           echo "freed in $((SECONDS - start)) s"
           df -h /
       # pnpm's version comes from package.json `packageManager` (pnpm@10.27.0). The `v2` job (Rust only) skips the install,
-      # but for the legs marked `pnpm` (the facts legs export with the workspace's packages, #6365).
+      # but for the legs marked `pnpm` (the facts legs export with the workspace's packages, #6365; the client leg runs the page's modules).
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         if: matrix.kind != 'v2' || matrix.pnpm
         # Instances on one host share a user and home, so the default dest would collide between concurrent jobs (#1162).
@@ -279,11 +284,6 @@ jobs:
         with:
           path: ${{ steps.pnpm-store.outputs.path }}
           key: pnpm-store-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}
-      # PRs do not carry a rebuilt eden.mjs (docs/testing.md#the-soul-client-file): every job tests the client built from
-      # this head's modules (soul/*.mjs, packages/form-rules/src/rules.ts), and a failure to inline fails the job
-      - name: Build eden.mjs from its modules
-        if: matrix.kind != 'v2'
-        run: node tools/world-launcher/soul/inline.mjs
       # Engine v2 (K15, #2637): the toolchain v2/rust-toolchain.toml pins, and a cargo cache keyed on it, the
       # workspace's manifest and its lockfile.
       # The decoder job (#5744) too, for the replica WASM package it builds.
@@ -302,7 +302,7 @@ jobs:
       # of, and its 9 GB took them 3 to 7 minutes to restore for nothing (#7648).
       - name: Restore cargo cache
         id: cargo-cache
-        if: (matrix.kind == 'v2' && !startsWith(matrix.leg, 'facts-worldd-') && matrix.leg != 'facts-tools' && matrix.leg != 'speed-bars' && matrix.leg != 'crowd-gate' && matrix.leg != 'walk' && matrix.leg != 'eden-uses') || matrix.kind == 'decoder' || matrix.kind == 'ops-tools'
+        if: (matrix.kind == 'v2' && !startsWith(matrix.leg, 'facts-worldd-') && matrix.leg != 'facts-tools' && matrix.leg != 'speed-bars' && matrix.leg != 'crowd-gate' && matrix.leg != 'walk') || matrix.kind == 'decoder' || matrix.kind == 'ops-tools'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
@@ -376,8 +376,8 @@ jobs:
           TEST_LEG: ${{ matrix.shard }}
           TESTS: ${{ matrix.tests }}
           # The v2 legs' full-run steps (v2/tools/ci.sh `full`: the nightly tests, the speed bars) on a manual full run
-          # too; the daily run sets them by its event.
-          V2_FULL: ${{ github.event_name == 'workflow_dispatch' && inputs.pr == '' && '1' || '' }}
+          # too; the daily run sets them by its event. The facts legs are nothing without them, whichever run has them.
+          V2_FULL: ${{ (github.event_name == 'workflow_dispatch' && inputs.pr == '' || startsWith(matrix.leg, 'facts-')) && '1' || '' }}
           # The rust leg, on the run that saves the cargo cache below, also builds what the other legs find in it (ci.sh).
           V2_SAVES_CACHE: ${{ matrix.kind == 'v2' && matrix.leg == 'rust' && github.ref == 'refs/heads/main' && steps.cargo-cache.outputs.cache-hit != 'true' && '1' || '' }}
           # The pick-up's and the v2-client leg's download of a `soul` release (v2/client/pin.mjs; the served set's A2
@@ -389,7 +389,7 @@ jobs:
           # 0.159: ops-tools starts the pinned release's chat-app connector as souls-mcp.service starts it.
           # #7364: web and decoder (creator-build's placeOps), v2-rust (origin's pair address) and v2-wasm (facts-history's
           # `history`) read the pinned client too.
-          GH_TOKEN: ${{ (contains(fromJSON('["pickup","playtest","playtest-nightly","client-cli","launcher","launcher-fast","ops-tools","web","decoder"]'), matrix.kind) || (matrix.kind == 'v2' && contains(fromJSON('["client","optimised","worldd-nightly","rust","wasm"]'), matrix.leg))) && (secrets.SOUL_READ_TOKEN || github.token) || '' }}
+          GH_TOKEN: ${{ (contains(fromJSON('["pickup","playtest","client-cli","launcher","launcher-fast","ops-tools","web","decoder"]'), matrix.kind) || (matrix.kind == 'v2' && contains(fromJSON('["client","optimised","worldd-nightly","rust","wasm"]'), matrix.leg))) && (secrets.SOUL_READ_TOKEN || github.token) || '' }}
         shell: bash
         run: |
           case "$CHECK_KIND" in
@@ -399,7 +399,7 @@ jobs:
               # V3-bundle's comparison, on the build above, so growth is seen on the PR that causes it (#1117)
               node tools/test-harness/bundle-budget/budget.mjs --check
               # The Mars viewer's static site holds the people's character set (/modular); without it no world
-              # draws people (issue #395). Build it as the first run does, then fail if the set is missing.
+              # draws people (issue #395). Lay it out as the first run does, then fail if the set is missing.
               pnpm build:viewer
               node tools/assets/mars-web.mjs --check
               # the build settings' own test, and the bundle comparison's, which reads the build above (#8840)
@@ -422,9 +422,8 @@ jobs:
               ;;
             launcher)
               # V3-launcher-unit; each test file takes a free block of ports (tools/lib/test-port.ts).
-              # restic for backup-restic.test.mjs, the same pinned release binary the gate's image installs
-              # (modal_suite.py); without it that test skips (#1463: a skip is not proof). x86_64 only; elsewhere it skips
-              # and the release gate runs the step on Modal.
+              # restic for backup-restic.test.mjs, a pinned release binary; without it that
+              # test skips (#1463: a skip is not proof). x86_64 only; elsewhere it skips.
               if [ "$(uname -m)" = x86_64 ] && ! command -v restic >/dev/null; then
                 mkdir -p "$RUNNER_TEMP/bin"
                 # #1507: the release CDN 504s at times; retry with backoff, and still fail loudly once retries run out.
@@ -441,7 +440,7 @@ jobs:
               fi
               # caddy for the site files' tests (check-soul-game, deploy/caddy/poster), which skip without it (#7684)
               PATH="$(bash .github/scripts/install-caddy.sh):$PATH"; export PATH
-              # this leg's share of tools/world-launcher/*.test.mjs, soul/*.test.mjs and deploy/caddy/*.test.mjs (test-legs.mjs)
+              # this leg's share of tools/world-launcher/*.test.mjs, deploy/*.test.mjs and deploy/caddy/*.test.mjs (test-legs.mjs)
               list=$(node .github/scripts/test-legs.mjs launcher "$TEST_LEG"); mapfile -t files <<< "$list"
               echo "launcher leg $TEST_LEG: ${#files[@]} files"
               # Playwright's full Chromium, not the headless shell: deploy/release-probe.test.mjs launches it, and runs on
@@ -487,10 +486,6 @@ jobs:
               ;;
             soul-tools)
               # #1111: not a gate step; picked by ci-scope.mjs from its own paths
-              node --test --test-concurrency=4 tools/soul-runtime/*.test.mjs tools/soul-trace/*.test.mjs
-              # the launcher test that reads content/kinds
-              node --test --test-concurrency=4 tools/world-launcher/soul/card-search.test.mjs
-              node --test tools/physical-manifest/check.test.mjs
               # the tools' own tests (tool-tests.mjs toolTests, #8840)
               mapfile -t files < <(node .github/scripts/tool-tests.mjs list | grep .)
               BRAIN_MODE=fake node --test --test-concurrency=4 "${files[@]}"
@@ -518,26 +513,21 @@ jobs:
               ;;
             playtest)
               # tools/playtest's unit tests (#6669), picked by tools/playtest changes (ci-scope.mjs) and the full runs; the
-              # slow ones are playtest-nightly's, and the files left out, with why, are in .github/scripts/playtest-tests.mjs.
-              # The story and shot tests make JPEGs with ImageMagick or ffmpeg (tools/playtest/lib/platform.mjs imageTool);
-              # the hosted image has neither.
-              if ! command -v magick >/dev/null && ! command -v convert >/dev/null && ! command -v ffmpeg >/dev/null; then
-                sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends imagemagick >/dev/null
-              fi
-              # ffmpeg and ffprobe for the recordings' tests, tools/playtest's and the media tools' (playtest-tests.mjs MEDIA), which skip without them (#7684).
+              # files left out, with why, are in .github/scripts/playtest-tests.mjs.
+              # The story and shot tests make JPEGs with ImageMagick or ffmpeg (tools/playtest/lib/platform.mjs imageTool), and the
+              # recordings' tests, tools/playtest's and the media tools' (playtest-tests.mjs MEDIA), skip without ffmpeg and ffprobe
+              # (#7684); the hosted image has none of them. One install for both, and the downloads apart from it with a limit of
+              # their own and one more try: a second install once hung until the job's end, before any test (#12128).
               if ! command -v ffmpeg >/dev/null || ! command -v ffprobe >/dev/null; then
-                sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends ffmpeg >/dev/null
+                fetch() { sudo timeout -k 5 90 bash -c 'apt-get -qq "$@" update && apt-get -qq -y --no-install-recommends --download-only "$@" install imagemagick ffmpeg >/dev/null' _ -o Acquire::Retries=2 -o Acquire::http::Timeout=20; }
+                fetch || { echo "the packages did not come within 90 s: once more"; fetch; }
+                sudo env DEBIAN_FRONTEND=noninteractive NEEDRESTART_SUSPEND=1 apt-get -qq -y --no-install-recommends --no-download install imagemagick ffmpeg >/dev/null
               fi
               ffmpeg -version | head -1 && ffprobe -version | head -1
               # Playwright's Chromium for the proof tools' tests that read a real page (playtest-tests.mjs BROWSER, #6497).
               pnpm --filter @souls/web exec playwright install --only-shell chromium
-              mapfile -t files < <(node .github/scripts/playtest-tests.mjs ci)
+              mapfile -t files < <(node .github/scripts/playtest-tests.mjs)
               BRAIN_MODE=fake node --test --test-concurrency=2 "${files[@]}"
-              ;;
-            playtest-nightly)
-              mapfile -t files < <(node .github/scripts/playtest-tests.mjs nightly | grep .)
-              if [ ${#files[@]} -eq 0 ]; then echo "no slow playtest tests"; exit 0; fi
-              BRAIN_MODE=fake node --test --test-concurrency=1 "${files[@]}"
               ;;
             v2)
               # Engine v2 (K15, #2637): not a gate step; picked by ci-scope.mjs from its own paths
@@ -566,10 +556,9 @@ jobs:
               ;;
             floaters)
               # #8771: the Little Martians model tools, an npm package of their own: installed from its lock file with no
-              # install scripts, then the model build on a made-up archive, the preview's bundle and the policy table.
+              # install scripts, then the model build on a made-up archive and the preview's bundle.
               npm ci --prefix tools/floaters --ignore-scripts --no-audit --no-fund
               node --test tools/floaters/floaters.test.mjs
-              node tools/floaters/policy-table.mjs
               ;;
             pickup)
               # K36b (#6094): the served client is the `soul` release v2/client/release.json names. Fetched and checked
@@ -639,6 +628,7 @@ jobs:
           path: |
             .local/crowd-gate/crowd-gate.json
             .local/crowd-gate/crowd-gate.log
+            .local/crowd-gate/part-*
           include-hidden-files: true
           if-no-files-found: warn
           retention-days: 90
@@ -851,11 +841,6 @@ jobs:
           cargo build -p replica --release --target wasm32-unknown-unknown --locked --features vectors
           target/tools/bin/wasm-bindgen --target web --out-dir target/wasm-load/pkg target/wasm32-unknown-unknown/release/replica.wasm
           { echo "V2_BIN=$PWD/target/release"; echo "SOULS_REPLICA_PKG=$PWD/target/wasm-load/pkg"; } >> "$GITHUB_ENV"
-      # run.sh's own page, which the local world's front door serves the client files beside
-      - name: Build the engine's page
-        run: |
-          npm ci --prefix v2/web --no-audit --no-fund
-          (cd v2/web && V2_REPLICA_PKG="$SOULS_REPLICA_PKG" npx vite build --logLevel warn)
       - name: Install caddy
         run: bash .github/scripts/install-caddy.sh >> "$GITHUB_PATH"
       - name: Five bays, then the shade
@@ -893,7 +878,7 @@ jobs:
       # Same dest, store path and key as the qualify legs, so this job reads main's pnpm store entry (restore only).
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with: { dest: '${{ runner.temp }}/setup-pnpm' }
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with: { node-version: 22 }
       - name: Locate the pnpm store
         id: pnpm-store
@@ -938,11 +923,6 @@ jobs:
           cargo build -p replica --release --target wasm32-unknown-unknown --locked --features vectors
           target/tools/bin/wasm-bindgen --target web --out-dir target/wasm-load/pkg target/wasm32-unknown-unknown/release/replica.wasm
           { echo "V2_BIN=$PWD/target/release"; echo "SOULS_REPLICA_PKG=$PWD/target/wasm-load/pkg"; } >> "$GITHUB_ENV"
-      # run.sh's own page, which the local world's front door serves the client files beside
-      - name: Build the engine's page
-        run: |
-          npm ci --prefix v2/web --no-audit --no-fund
-          (cd v2/web && V2_REPLICA_PKG="$SOULS_REPLICA_PKG" npx vite build --logLevel warn)
       - name: Install caddy
         run: bash .github/scripts/install-caddy.sh >> "$GITHUB_PATH"
       - name: Seventy-five minutes, ten Souls
@@ -990,12 +970,12 @@ jobs:
   # B1-8: in a merge group the combined code must still compile. Two PRs green at their own heads can combine into a red
   # main (#4220 + #4291: a struct field one added and the other did not set). Compile only, no tests: `cargo check` of
   # the v2 workspace and `tsc -p apps/web`, each only when the group changed what it builds from (ci-scope.mjs
-  # groupChecks), on the self-hosted pool (GROUP_CHECK_RUNNER, else souls-heavy), with the toolchain and cargo target kept per
-  # runner on its host so a check is incremental.
+  # groupChecks), on the runner GROUP_CHECK_RUNNER names (JSON: a label, or a list of labels), else on a hosted one. The
+  # toolchain and cargo target are kept per runner on its host, so on a self-hosted one a check is incremental.
   # ci-ok waits for it in a merge group; it never runs on a pull request or a push.
   group-check:
     if: github.event_name == 'merge_group'
-    runs-on: ${{ fromJSON(vars.GROUP_CHECK_RUNNER || '["self-hosted","souls-heavy"]') }}
+    runs-on: ${{ fromJSON(vars.GROUP_CHECK_RUNNER || '"ubuntu-latest"') }}
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -1074,7 +1054,7 @@ jobs:
   # that ran. In a merge group it waits for group-check alone: the PR entered the queue only with ci-ok green at its own
   # head, and the group's combined code must compile (B1-8).
   ci-ok:
-    runs-on: ${{ vars.CI_LIGHT_RUNNER && (startsWith(vars.CI_LIGHT_RUNNER, '[') && fromJSON(vars.CI_LIGHT_RUNNER) || vars.CI_LIGHT_RUNNER) || 'ubuntu-latest' }}
+    runs-on: ${{ github.event.pull_request && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || vars.CI_LIGHT_RUNNER && (startsWith(vars.CI_LIGHT_RUNNER, '[') && fromJSON(vars.CI_LIGHT_RUNNER) || vars.CI_LIGHT_RUNNER) || 'ubuntu-latest' }}
     needs: [scope, repo, client-moved, qualify, smoke, client-builds, memory-flat, release-bundle, group-check]
     if: always()
     timeout-minutes: 5

@@ -18,6 +18,11 @@ pub fn flat(a: [i64; 2], b: [i64; 2]) -> i64 {
 
 /// How far point `q` is from the closed quadrilateral `ring` (convex, its corners in order), across x and z: 0 inside.
 pub fn to_ring(q: [i64; 2], ring: &[[i64; 2]; 4]) -> i64 {
+    flat(q, on_ring(q, ring))
+}
+
+/// The point of the closed quadrilateral `ring` (as [`to_ring`]'s) nearest `q`: `q` itself inside.
+pub fn on_ring(q: [i64; 2], ring: &[[i64; 2]; 4]) -> [i64; 2] {
     let edge = |a: [i64; 2], b: [i64; 2]| {
         let (d, w) = (
             [i128::from(b[0] - a[0]), i128::from(b[1] - a[1])],
@@ -27,7 +32,7 @@ pub fn to_ring(q: [i64; 2], ring: &[[i64; 2]; 4]) -> i64 {
     };
     let sides: Vec<i128> = (0..4).map(|i| edge(ring[i], ring[(i + 1) % 4]).0).collect();
     if sides.iter().all(|&c| c >= 0) || sides.iter().all(|&c| c <= 0) {
-        return 0;
+        return q;
     }
     (0..4)
         .map(|i| {
@@ -35,10 +40,22 @@ pub fn to_ring(q: [i64; 2], ring: &[[i64; 2]; 4]) -> i64 {
             let len = (d[0] * d[0] + d[1] * d[1]).max(1);
             let t = (d[0] * w[0] + d[1] * w[1]).clamp(0, len);
             let near = |k: usize| a[k] + i64::try_from(d[k] * t / len).unwrap_or(0);
-            flat(q, [near(0), near(1)])
+            [near(0), near(1)]
         })
-        .min()
-        .unwrap_or(i64::MAX)
+        .min_by_key(|p| flat(q, *p))
+        .unwrap_or(q)
+}
+
+/// Whether the straight line from `a` to `b` meets the box `ring` (its corners in order), its edge too.
+pub fn crosses(ring: &[[i64; 2]; 4], a: [i64; 2], b: [i64; 2]) -> bool {
+    [(ring[0], ring[1]), (ring[1], ring[2]), (a, b)]
+        .into_iter()
+        .all(|(p, q)| {
+            let n = [i128::from(q[1] - p[1]), i128::from(p[0] - q[0])];
+            let along = |v: &[i64; 2]| n[0] * i128::from(v[0]) + n[1] * i128::from(v[1]);
+            let (r, l) = (ring.each_ref().map(along), [along(&a), along(&b)]);
+            r.iter().min() <= l.iter().max() && l.iter().min() <= r.iter().max()
+        })
 }
 
 /// Whole millimetres `[x, y, z]` in µm.
@@ -248,17 +265,28 @@ fn refusal(name: &'static str, detail: impl Into<String>) -> Refusal {
 /// a move with no `at` and no `toward` is at [`AT_SELF`]; one whose `at`, or with no `at` whose `toward`, is a thing
 /// argument is at [`AT_ARG`], that thing (returned). A point of this thing named by `at` stays as it is. An argument
 /// not given as a thing is refused `arg-missing`. The two points are added to the copy's points, at its origin, so the
-/// binder knows them; the world's reach measures them (`worldd`'s `Sight`, the run gate's world).
+/// binder knows them; the world's reach measures them (`worldd`'s `Sight`, the run gate's world). The steps of an act's
+/// `stages` are resolved as its own are (#11112): one thing argument in all.
 pub fn targets(entry: &Json, form: &str, args: &Args) -> Result<(Json, Option<Id>), Refusal> {
     let mut e = entry.clone();
     let mut thing = None;
-    let steps = obj_mut(&mut e, "forms")
-        .and_then(|fs| obj_mut(fs, form))
-        .and_then(|f| obj_mut(f, "steps"));
-    let Some(Json::Arr(steps)) = steps else {
-        return Ok((e, None));
-    };
-    for s in steps.iter_mut() {
+    let mut steps: Vec<&mut Json> = Vec::new();
+    if let Some(Json::Obj(f)) = obj_mut(&mut e, "forms").and_then(|fs| obj_mut(fs, form)) {
+        for (k, v) in f.iter_mut() {
+            match (k.as_str(), v) {
+                ("steps", Json::Arr(all)) => steps.extend(all),
+                ("stages", Json::Arr(stages)) => {
+                    for stage in stages {
+                        if let Some(Json::Arr(all)) = obj_mut(stage, "steps") {
+                            steps.extend(all);
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    for s in steps {
         let kind = s.get("step").and_then(Json::str);
         if !matches!(kind, Some("move" | "take" | "put")) || s.get("move").is_none() {
             continue;

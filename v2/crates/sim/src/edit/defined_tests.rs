@@ -391,11 +391,14 @@ fn each_check_at_commit_refuses_by_name() {
     );
 }
 
+/// What a form does that changes nothing: a form with nothing to do is refused (#11112).
+const WAITS: &str = r#""steps":[{"step":"wait","us":1000000}]"#;
+
 /// A record whose `tray` slot admits `admits` (a JSON list's items) and whose `sprout` form creates `makes` into it and
-/// starts `leaf` by timer after `after_us`; `leaf` starts `sprout` again after `back_us`, or nothing when `None`.
+/// starts `leaf` by timer after `after_us`; `leaf` starts `sprout` again after `back_us`, or only waits when `None`.
 fn pod(admits: &str, makes: &str, after_us: u64, back_us: Option<u64>) -> String {
-    let leaf = back_us.map_or(String::new(), |us| {
-        format!(r#"{{"change":"timer","form":"sprout","after_us":{us}}}"#)
+    let leaf = back_us.map_or(WAITS.to_owned(), |us| {
+        format!(r#""effects":[{{"change":"timer","form":"sprout","after_us":{us}}}]"#)
     });
     format!(
         r#"{{"format":"souls-entry/1","kind":"gene:pod","owner":"thing",
@@ -403,7 +406,7 @@ fn pod(admits: &str, makes: &str, after_us: u64, back_us: Option<u64>) -> String
   "forms":{{"sprout":{{"who":"anyone","effects":[
     {{"change":"create","kind":"{makes}","into":"tray"}},
     {{"change":"timer","form":"leaf","after_us":{after_us}}}]}},
-   "leaf":{{"who":"anyone","effects":[{leaf}]}}}}}}"#
+   "leaf":{{"who":"anyone",{leaf}}}}}}}"#
     )
 }
 
@@ -505,10 +508,11 @@ fn chain(forms: usize, timers: usize, ring: bool) -> String {
         } else {
             ring.then_some(0)
         };
-        let effects = next.map_or(String::new(), |n| {
-            vec![format!(r#"{{"change":"timer","form":"f{n}","after_us":1}}"#); timers].join(",")
+        let does = next.map_or(WAITS.to_owned(), |n| {
+            let timer = format!(r#"{{"change":"timer","form":"f{n}","after_us":1}}"#);
+            format!(r#""effects":[{}]"#, vec![timer; timers].join(","))
         });
-        format!(r#""f{i}":{{"who":"anyone","effects":[{effects}]}}"#)
+        format!(r#""f{i}":{{"who":"anyone",{does}}}"#)
     };
     let forms = (0..forms).map(form).collect::<Vec<_>>().join(",");
     format!(
@@ -633,6 +637,119 @@ fn an_undo_or_redo_leaves_a_kind_a_thing_still_has() {
         assert_eq!(left(&turn(&mut w, false)), stays);
         assert_eq!(w.live.tree().handle(def).is_none(), gone);
     }
+}
+
+/// #11801: a thing shown as another kind of its world, with other boxes, as a house whose wall was opened: only a kind
+/// the world defines will do; while it is shown so, that kind's definition stays, by an edit and by an undo; and one undo
+/// gives back the thing's own picture and boxes, and one redo the others.
+#[test]
+fn i11801_what_a_thing_is_shown_as_is_a_kind_in_use_and_is_undone_with_its_boxes() {
+    use crate::edit::undo::{Fact, Found, Why};
+    use defined::F_SHOWN_AS;
+    const F_SOLIDS: u64 = 12;
+    let mut w = W::new();
+    let (_, name) = w.define(1, BIRDBATH).expect("defined");
+    let at = Ref::Node(w.room);
+    let made = w.edit(vec![place(1, &full(&name), at, BTreeMap::new())]);
+    let bath = made.expect("placed")[&1];
+    let wide = BIRDBATH.replace("gene:birdbath", "gene:birdbath_wide");
+    let set = |field, to| {
+        let node = Ref::Node(bath);
+        Op::Set { node, field, to }
+    };
+    let as_wide = || set(F_SHOWN_AS, Value::Text(full("gene:birdbath_wide")));
+    assert_eq!(w.code(vec![as_wide()]), "edit.shown-as", "no such kind yet");
+    let (def, wide_full) = w.define(1, &wide).expect("defined");
+    for bad in [Value::Uint(1), Value::Array(Vec::new())] {
+        assert_eq!(w.code(vec![set(F_SHOWN_AS, bad)]), "edit.shown-as");
+    }
+    let has = |w: &W| {
+        let t = w.live.tree();
+        let n = t.node(t.handle(bath).expect("live")).expect("a node");
+        [F_SHOWN_AS, F_SOLIDS].map(|k| n.fields().get(&k).cloned())
+    };
+    let row = [0, 0, 600, 100, 0, 0, 3_000].map(Value::Uint).to_vec();
+    let boxes = Value::Array(vec![Value::Array(row)]);
+    let before = has(&w)[1].clone();
+    assert!(before.is_some() && before != Some(boxes.clone()));
+    w.edit(vec![as_wide(), set(F_SOLIDS, boxes.clone())])
+        .expect("shown as the wide one");
+    let shown = Some(Value::Text(full("gene:birdbath_wide")));
+    let open = [shown, Some(boxes)];
+    assert_eq!(has(&w), open);
+    // Nothing is of that kind, and still it is in use.
+    let remove = || Op::Remove {
+        node: Ref::Node(def),
+    };
+    assert_eq!(w.code(vec![remove()]), "kind.in-use");
+    let creator = Actor::Creator(w.world.creator);
+    let turn = |w: &mut W, redo: bool| {
+        w.at += 1_000;
+        let (live, world, rule) = (&mut w.live, &w.world, &mut |_: &_, _: &_| Ok(()));
+        let r = match redo {
+            true => w.history.redo(live, world, creator, w.at, rule),
+            false => w.history.undo(live, world, creator, w.at, rule),
+        };
+        r.expect("undone or redone").stays.len()
+    };
+    let own = [Some(Value::Uint(0)), before];
+    for round in 0..2 {
+        assert_eq!(turn(&mut w, false), 0, "round {round}: nothing stays");
+        assert_eq!(has(&w), own);
+        assert_eq!(turn(&mut w, true), 0);
+        assert_eq!(has(&w), open);
+    }
+    // Shown as itself again and the definition taken away in one edit, or shown so and defined in one: both go.
+    let shut = own[1].clone().expect("its own boxes");
+    w.edit(vec![
+        set(F_SHOWN_AS, Value::Uint(0)),
+        set(F_SOLIDS, shut.clone()),
+        remove(),
+    ])
+    .expect("nothing is shown as it now");
+    let root = w.root;
+    w.edit(vec![define_op(1, root, &wide), as_wide()])
+        .expect("defined and shown in one edit");
+    assert_eq!(turn(&mut w, false), 0, "and undone in one");
+    let t = w.live.tree();
+    let left = defined::nodes(t)
+        .into_iter()
+        .any(|(_, f, _)| f == wide_full);
+    assert!(!left, "its definition is gone");
+    assert_eq!(has(&w)[0], Some(Value::Uint(0)));
+    // An older edit undone by its number, out of its turn, shows nothing as a kind that is gone since: the look stays,
+    // and the boxes with it. Once the definition is back, it is undone whole.
+    let (def, _) = w.define(1, &wide).expect("defined again");
+    assert_eq!(has(&w), own);
+    w.edit(vec![
+        as_wide(),
+        set(F_SOLIDS, open[1].clone().expect("boxes")),
+    ])
+    .expect("shown as the wide one");
+    w.edit(vec![set(F_SHOWN_AS, Value::Uint(0)), set(F_SOLIDS, shut)])
+        .expect("shown as itself");
+    let (number, _) = *w.history.steps().last().expect("that edit");
+    w.edit(vec![Op::Remove {
+        node: Ref::Node(def),
+    }])
+    .expect("nothing is shown as it");
+    let by_number = |w: &mut W| {
+        w.at += 1_000;
+        let (live, world, rule) = (&mut w.live, &w.world, &mut |_: &_, _: &_| Ok(()));
+        let (of, found) = ((false, Some(number)), Found::default());
+        let r = w
+            .history
+            .turn(of, live, world, creator, w.at, &found, rule)
+            .expect("answered");
+        r.stays.iter().map(|s| (s.fact, s.why)).collect::<Vec<_>>()
+    };
+    let (look, boxes) = (Fact::Field(F_SHOWN_AS), Fact::Field(F_SOLIDS));
+    let stay = [(look, Why::Nowhere), (boxes, Why::With(bath))];
+    assert_eq!(by_number(&mut w), stay);
+    assert_eq!(has(&w), own);
+    assert_eq!(turn(&mut w, false), 0, "the definition is back");
+    assert_eq!(by_number(&mut w), []);
+    assert_eq!(has(&w), open);
 }
 
 /// #9876: the first value of a state of a creator's kind is undone to the default of the revision the thing was placed

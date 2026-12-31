@@ -43,7 +43,7 @@ export const LINK_STEP_M = 0.7;
 
 // ---------------------------------------------------------------------------------------------- ways through a room
 // Every doorway and stair end on a room's floor, and every piece's approach, must stay reachable from the others for a
-// body (lane SEALED; moved here from tools/god-skill/lib/furnish.mjs so plans, stairs and furnishing share it). The room is
+// body (lane SEALED; moved here from packages/world-compiler/src/core-kit/authoring/furnish.mjs so plans, stairs and furnishing share it). The room is
 // a 0.1 m grid in its own frame; a cell is free inside the room polygon and clearR(raster) or more from every blocker
 // (as an expanded box). Keys are 0.45 m inside each doorway and the planner's step-off point LINK_STEP_M beyond each
 // stair end.

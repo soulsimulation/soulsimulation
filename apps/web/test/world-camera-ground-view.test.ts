@@ -58,9 +58,6 @@ test('an orbit or a flight held on its pivot stays on it at the ground',()=>{
 test('Follow, and a target set by somebody else, are not this camera\'s to correct',()=>{
  const f=rig(()=>0);try{f.controls.target.set(4,1,-3);assert.equal(f.rts.raised(1),false);f.frame();f.follow();const pivot=f.rts.pivot.clone();assert.equal(f.rts.raised(1),false);assert.ok(f.rts.pivot.equals(pivot));}finally{f.done();}
 });
-test('settling the pivot after a zoom does not turn the view',()=>{
- const f=rig((x,z)=>Math.sin(x*.7+1)*.5+Math.cos(z*.9)*.5-1,{y:14,gaze:-25});try{const before=f.camera.getWorldDirection(new THREE.Vector3());assert.ok(f.rts.reanchor());f.frame();assert.ok(before.angleTo(f.camera.getWorldDirection(new THREE.Vector3()))*180/Math.PI<1e-4);}finally{f.done();}
-});
 test('a solid thing stops the eye and leaves the head where it was turned',()=>{
  const camera=new THREE.PerspectiveCamera(),from=new THREE.Vector3(0,1.7,2),target=new THREE.Vector3(0,1.7,-10);camera.position.set(0,1.7,-2);camera.lookAt(3,4,-10);const q=camera.quaternion.clone(),b=new WorldAuthoredBoundaries();
  b.bind({body:{scene:{authoredBoundaries:{...authoredBoundaryDeclarationV1('test',[{id:'wall',buildingId:'house',c:[0,1.5,0],half:[3,1.5,.1],yaw:0}]),acceptedAtTick:0}}}});

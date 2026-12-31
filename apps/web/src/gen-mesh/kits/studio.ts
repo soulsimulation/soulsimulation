@@ -1,7 +1,7 @@
 // The gallery studio (L4): renders library defs with the real mesh halves (kit/2, creature rigs and
 // gaits, any registered builder) into one contact sheet — one WebGL canvas, one viewport per def,
 // no world, no terrain — so the sheet is cheap to photograph even on a loaded machine.
-// Bundled by tools/god-skill/scripts/gallery.mjs (esbuild) together with every *.mesh.ts.
+// Bundled by tools/entry/gallery.mjs (esbuild) together with every *.mesh.ts.
 import * as THREE from 'three';
 import { GENERATORS, type Value } from '@souls/generators';
 import { WorldModel, type StoredDef } from '@souls/world-compiler';

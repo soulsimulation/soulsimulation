@@ -1,10 +1,10 @@
 #!/usr/bin/env node
 // World launcher (spec <eden4>/29 WP6): one local Node process that keeps a
-// registry of entity worlds, runs one Sim server per world on a private port,
-// and fronts them all on one origin.
+// registry of worlds and fronts them all on one origin. It runs no world: the
+// new engine does (v2/), and the launcher serves their pages and lists.
 //
 //   node tools/world-launcher/launcher.mjs [--port 4980] [--data <dir>] [--range 5101-5149]
-//        [--auth-env <clerk.env> --public-origin https://sim.eden.art] [--soul-skill <skill.md>] [--soul-instructions <instructions.md>]
+//        [--auth-env <clerk.env> --public-origin https://sim.eden.art]
 //        [--templates-dir <dir>]   genesis templates from another folder (default worlds/templates; a staged scene's own)
 //        [--new-engine-templates <dir>]  the new engine's published templates (SOULS_V2_TEMPLATES; default the directory's)
 //
@@ -17,16 +17,16 @@
 //   GET  /__sim/templates.json   genesis templates (worlds/templates/*.json) + the empty plain; where New world goes to
 //                                the new engine, its published templates instead (also worlds.json's `templates`)
 //   GET  /__sim/my-souls.json    my-souls/1 (#2466): the signed-in account's own Souls across these worlds (my-souls.mjs), read
-//                                from each world's store (a sleeping world stays asleep; a moved world's from the v2 directory; `whole: false` when that could not be read, #9875); 401 signed out. GET /__sim/soul-photo/
+//                                from each world's store (a moved world's from the v2 directory; `whole: false` when that could not be read, #9875); 401 signed out. GET /__sim/soul-photo/
 //                                <slug>/<soulId>/<sha256>.png: a live Soul's stored photo or portrait by its hash, immutable
-//   POST /__sim/worlds           {name, template} → creates, waits for /healthz → {slug, url}
+//   POST /__sim/worlds           {name, template} → {slug, url}
 //                                with a cutover binding (or --create-on-new-engine, SOULS_V2_CREATE=1; off: --no-create-on-new-engine,
-//                                SOULS_V2_CREATE=0): the directory's create makes it
+//                                SOULS_V2_CREATE=0, then 503 world.old-engine): the directory's create makes it
 //                                on the new engine, owned by the signed-in person; served and listed once its route is (0.135 W1)
 //   GET  /__sim/worlds/<slug>    one world + what the launcher has seen (looks, agent, previews)
 //   GET  /__sim/app-files.json   the web build's own files (assets/: name, bytes, sha256) and their set id, public: what
 //                                tools/cdn/mirror-first-load.mjs copies to the asset CDN (#4986, app-files.mjs)
-//   GET  /__sim/launcher         children, ports, pids, restarts (diagnostics; direct local requests only)
+//   GET  /__sim/launcher         its settings and its registry's worlds (diagnostics; direct local requests only)
 //   GET  /__sim/whoami           {address}: the address this request is keyed on (first X-Forwarded-For entry, else the peer)
 //   GET  /__sim/healthz          {ok, build, worlds, running, caps, memAvailableMb} (also /healthz); clientErrorsNew = error kinds
 //                                pages first reported since this build went live (client-errors.mjs)
@@ -36,82 +36,69 @@
 //                                world, backups, arrivals, new errors, alerts, for loopback or a site owner's Clerk session
 //   POST /__sim/client-errors    a page's error beacon (apps/web/src/client-errors.ts); GET: the operator's summary (direct
 //                                loopback only; op.mjs client-errors): top errors by count, world, browser, first/last seen, build
-//   POST /__sim/op/create-world  operator only (direct loopback requests; anything through a reverse proxy is refused):
-//                                {name, template, owner | ownerOf, godName?, slug?, unlisted?} → a world born owned by an existing account
-//                                (`owner` = account id, or `ownerOf` = the slug of a world whose god it is). CLI: op.mjs
-//   POST /__sim/op/register-fork, /__sim/op/remove-fork  410 world.old-engine: forks of the old worlds are removed (#6403)
+//   POST /__sim/op/create-world|register-fork|remove-fork, /__sim/op/soul-…, /__sim/op/god-…  410 world.old-engine: they made
+//                                old-engine worlds (#6403) or reached Souls in one
 //   POST /__sim/op/set-claimable operator only: {slug, claimable} → a world with no god that nobody may claim (false)
 //   POST /__sim/op/set-unlisted  operator only: {slug, unlisted} → left out of worlds.json (the public list), still served
-//   POST /__sim/op/set-heap      operator only: {slug, worldHeapMb: MB|null} → that world's heap cap from its next boot
+//   POST /__sim/op/set-heap      operator only: {slug, worldHeapMb: MB|null} → recorded; no world runs here to use it
 //   POST /__sim/op/set-site      operator only: {uploads?, creation?: boolean} → #2540 site switches, at once (worlds.json
 //                                `site`, an audit row): off answers POST to the upload routes 503 site.uploads-paused and
 //                                POST /__sim/worlds 503 site.creation-paused, with Retry-After; healthz `site` shows both
-//   POST /__sim/op/set-read-workers operator only: {slug, readWorkers: 0-4|null} → Stage B read workers from its next boot
-//                                (0 = off; null = the launcher's default: 1 with SIM_READ_WORKER=1, else off)
+//   POST /__sim/op/set-read-workers operator only: {slug, readWorkers: 0-4|null} → recorded, as set-heap
 //                                at its URL (listing.mjs; bench worlds, dev and test addresses and "… (scratch)" names are unlisted by default)
 //                                (#8240: a world with no old twin: set in its directory row, POST /v1/worlds/operator/settings)
-//   POST /__sim/op/archive-world operator only: {slug, reason?} → stop it, move <data>/worlds/<slug> to <data>/archive/<id>/world,
+//   POST /__sim/op/archive-world operator only: {slug, reason?} → move <data>/worlds/<slug> to <data>/archive/<id>/world,
 //                                unregister it (never deletes; worldops.mjs). restore-world {id} puts it back; list-archive;
 //                                audit {slug?} reads <data>/audit.jsonl
 //   POST /__sim/worlds/<slug>/unlisted the world's owner (signed in, or their own agent's god token): {unlisted: true|false}
 //                                (a world with no old twin: its creator, signed in, set in the directory: routeOnlyUnlisted)
 //   POST|DELETE /__sim/worlds/<slug>/thumbnail  the world's owner (signed in, or their own agent's god token) or a signed-in site owner: a 16:9 JPEG as
-//                                the body (thumbnail.mjs), or DELETE to fall back to the template's default; never wakes the world
+//                                the body (thumbnail.mjs), or DELETE to fall back to the template's default
 //   GET  /__sim/thumbs/<slug>/<sha>.jpg, /__sim/thumbs/_template/<sha>.jpg  the world list's pictures, immutable (#887)
-//   POST /__sim/op/soul-pending|soul-approve|soul-message|soul-inbox|soul-delete, /__sim/op/set-test  operator only: TEST Souls
-//                                on worlds flagged test (op-souls.mjs, apps/server/src/op-souls.ts); /__sim/op/god-pending|
-//                                god-approve: the owner's god pairing on a scratch test world (the release probe's god folder)
+//   POST /__sim/op/set-test      operator only: {slug, test}: a scratch world the usage report leaves out (worldops.mjs)
 //   POST /__sim/worlds/<slug>/archive  the world's owner (signed in, or their own agent's god token): {confirm: <slug>, reason?}
 //   co-builders and handoff (handoff.mjs), under /__sim/worlds/<slug>/ (co-builders OFF unless --cobuilders or
 //   SIM_COBUILDERS=1; one god per world, Gene 2026-10-16): owner: GET cobuilders, POST cobuilders/invite {to?},
 //   cobuilders/remove {account}, transfer {to?}, offers/cancel; anyone with the link: GET offer?code=, POST offer/accept
 //   {code} (signed in: that is the consent); a co-builder's agent: POST cobuild/pair/start|poll, approved by the co-builder
 //   (POST cobuild/pair/approve {code}).
-//   /w/<slug>/*                  proxied to that world (HTTP, SSE, WebSocket); started on demand. A world with only a new-engine route (no registry row,
-//                                no binding; cutover.mjs withRouteOnly) starts nothing: its old page is built here (D2);
-//                                nor does a world its binding routes to the new engine (moved, D2b): answered here alone,
-//                                its /asset-view/<sha>.glb and /assets/<sha>.<ext> from the release and the upload store (moved-assets.mjs)
+//   /w/<slug>/*                  a world's page, files and reads, answered here: a world with only a new-engine route (no registry
+//                                row, no binding; cutover.mjs withRouteOnly, D2) and one its binding routes there (moved, D2b);
+//                                its /asset-view/<sha>.glb and /assets/<sha>.<ext> from the release and the upload store (moved-assets.mjs).
+//                                Its agents' paths go on to its own gatewayd. A registry world no route names has its page, and
+//                                503 world.old-engine for the rest
 //
 // --base /worlds puts all of the above under one path prefix (/worlds/, /worlds/__sim/…, /worlds/w/<slug>/…,
 // /worlds/assets/…), so one reverse-proxy rule serves the launcher beside another release on the same origin
-// without touching its /, /assets, /__sim, /v1 or /w/<its worlds>. Worlds then run with WORLD_PATH=<base>/w/<slug>
-// (their API, WebSocket, skill and CLI URLs carry the prefix) and the web build must be made with
+// without touching its /, /assets, /__sim, /v1 or /w/<its worlds>. The web build must be made with
 // `vite build --base <base>/` plus apps/web/src/base-path.ts (tools/world-launcher/deploy/release.sh does both).
 //
-// --old-worlds-root (stage `legacy`): the three original worlds at the site root, moved off
-// the laptop. No --base; only the forks eden/mars/littlemartians (op register-fork, removed in #6403), served at /w/<key> where the
-// laptop served them, and the root web build's "Sim" world list at /. Nothing new is created here (new worlds live under
-// /worlds). Root paths a world page asks for go where the laptop proxy sent them (tools/core/multiworld/proxy.mjs
-// worldForPath, deleted, see git history), with the laptop's public settings (INVITE_REQUIRED=0, SEED_NATIVES=0). The old->new redirect switch is <data>/redirects.json (redirects.mjs), read per request, off by default.
-//
 // Production (lane P3; tools/world-launcher/deploy/): --base /worlds --public-origin https://sim.eden.art
-// --auth-env <path> --max-worlds N --max-running N --min-free-mb N --world-heap-mb N --create-limit N
-// --worlds-mem-mb N (#2233: the memory all worlds together may use; install.sh capacity sets it). Children run edge
-// minds; dev auth only on an http origin. --disk-min-free-mb N (#2538, off when absent): an overload guard against filling
+// --auth-env <path> --max-worlds N --max-running N --min-free-mb N --world-heap-mb N --create-limit N (--max-worlds,
+// --max-running and --world-heap-mb are only shown, as is --worlds-mem-mb N). A host may still pass flags of the old
+// worlds' processes (--eager, --unload-still, …) and keep <data>/launcher-settings.json: they change nothing. Dev auth
+// only on an http origin. --disk-min-free-mb N (#2538, off when absent): an overload guard against filling
 // the disk, not a limit on anyone; under N MB free on the data disk (read at most every 30 s), POST /__sim/worlds answers
 // 503 host.disk-low with Retry-After and healthz raises the host code `disk`.
 //
 // Sign-in: dev auth (local names) by default. With --auth-env <file> (or SIM_AUTH_ENV_FILE) every world signs in
-// with Clerk: children read the file by path (node --env-file), dev tokens are refused, all worlds share one
-// account registry (<data>/accounts.sqlite), and POST /__sim/worlds needs the creator's Clerk session token —
-// the new world is claimed for them at birth. The launcher itself learns only the public Clerk settings.
+// with Clerk: dev tokens are refused, all worlds share one account registry (<data>/accounts.sqlite), and
+// POST /__sim/worlds needs the creator's Clerk session token. The launcher itself learns only the public Clerk settings.
 // --public-origin is the origin people use (it must be one of CLERK_AUTHORIZED_PARTIES).
 //
-// Every world serves ONE skill at /w/<slug>/SKILL.md (God mode + Soul mode). Its Soul mode points at the Soul client
-// and its guides, served as is by every world (/eden.mjs, /skill.md, /instructions.md). By default these are the
-// pinned copies in tools/world-launcher/soul/ (SOURCES.json: shas and provenance); --soul-skill / --soul-instructions
-// override them. The legacy client (/eden-agent.mjs) is not served (#1754).
+// Every world serves the Soul client v2/client/release.json pins, with its guides (/soul.mjs, /eden.mjs, /skill.md,
+// /instructions.md); cutover.mjs answers for them.
 //
 // Under the keeper (keeper.mjs; deploy/sim-worlds@.service) the launcher is one *generation*: it does not listen; the
-// keeper passes it each connection, and on a release (systemctl reload) a newer generation adopts this one's running worlds
-// and takes them over one at a time (handover below), so the port never closes and no world has two writers.
+// keeper passes it each connection, and on a release (systemctl reload) a newer generation takes its place (handover below), so
+// the port never closes. The keeper outlives releases: its messages about worlds to hand over are answered with none.
 //
-// Local only: binds 127.0.0.1, edge minds (owners' agents think; the world pays for none), no credentials, no tunnels.
+// Local only: binds 127.0.0.1, no credentials, no tunnels.
 import { isMain } from '../lib/is-main.mjs';
 import { authorizedPartiesOverride, publicAuthEnvironment } from './clerk-public-env.mjs';
 import { satelliteSettings, primarySignInPage } from './clerk-satellite.mjs';
 import { execFileSync } from 'node:child_process';
-import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { Agent, createServer, request } from 'node:http';
 // Requests to a world (and its read workers) each get a new loopback connection: with a kept-alive one, a world whose loop
 // stalls closes the idle socket just as the next request is written on it (ECONNRESET on a reused socket, seen at N = 24
@@ -125,131 +112,50 @@ import { readGlitches } from './glitches.mjs';
 import { usageRollup } from './usage.mjs';
 import { ownerOverview } from './owner-overview.mjs';
 import { connect, isIP } from 'node:net';
-import { createReadStream, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, statfsSync, writeFileSync } from 'node:fs';
+import { createReadStream, existsSync, readdirSync, readFileSync, statSync, statfsSync } from 'node:fs';
 import { monitorEventLoopDelay } from 'node:perf_hooks';
-import { brotliCompressSync, brotliDecompressSync, gunzipSync, gzipSync, constants as zlibConstants } from 'node:zlib';
+import { brotliCompressSync, gzipSync, constants as zlibConstants } from 'node:zlib';
 import { dirname, extname, join, normalize, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
-import { FORK_SLUGS, NEW_ENGINE_TITLES, RESERVED, Registry, SLUG_RE, cachedTemplates, isTimeZone, listNewEngineTemplates, readWorkersOf, slugFor, worldHeapMb, worldIdOf } from './registry.mjs';
-import { ChildPool, PSS_EVERY_MS, UNLOADED, compileCacheDir, worldState } from './children.mjs';
+import { NEW_ENGINE_TITLES, Registry, SLUG_RE, cachedTemplates, isTimeZone, listNewEngineTemplates, readWorkersOf, slugFor, worldHeapMb, worldIdOf } from './registry.mjs';
 import { canonicalRequest } from './world-urls.mjs';
 import { lookSwitch } from './look-switch.mjs';
-import { DIRECTORY_WORLD_ROUTES, cutoverFence, routeOnlyId, searchPlaces, searchText, withV2Stream } from './cutover.mjs';
+import { DIRECTORY_WORLD_ROUTES, cutoverFence, routeOnlyId, searchPlaces, searchText } from './cutover.mjs';
 import { appFiles } from './app-files.mjs';
 import { movedAssets } from './moved-assets.mjs';
 import { placeShotKeeper, placeShots } from './place-shots.mjs';
 import { coverKeeper, pastTemplate, worldCovers } from './world-covers.mjs';
-import { legacyWorldFor, redirectSwitch } from './redirects.mjs';
 import { verifiedCreator } from './creator-auth.mjs';
-import { creationPolicy, checkAccountCreation } from './creation-policy.mjs';
-import { EXISTING_WORLDS, decorateCommand, memAvailableMb, productionSettings } from './production.mjs';
+import { memAvailableMb, productionSettings } from './production.mjs';
 import { makeHandoff } from './handoff.mjs';
-import { MicroCache, launcherFlood, listenTimeoutMs, refusalBody, requestClass, short, soulCeilings } from './flood.mjs';
+import { launcherFlood, listenTimeoutMs, refusalBody, requestClass, soulCeilings } from './flood.mjs';
 import { readLive, serveMetrics } from './metrics.mjs';   // lane L7
 import { readAlertProblems } from './telemetry/alerts.mjs';   // #2541
 import { defaultSiteLog, newEngineClock, soulPathId, withInlineConfig, withWorldClock, withWorldMeta } from './page-meta.mjs';
 import { soulNames } from './soul-names.mjs';
 import { addresses, partsOf, slugOf, thingsJson, thingsLines, worldThings } from './things.mjs';
 import { addressKey, forwardedAddress } from './address-key.mjs';
-import { archiveWorld, archivedSlugs, audit, listArchive, readAudit, restoreWorld, tokenLabel } from './worldops.mjs';
+import { archiveWorld, archivedSlugs, audit, listArchive, readAudit, restoreWorld, tokenLabel, opSetTest } from './worldops.mjs';
 import { isUnlisted, publicWorlds } from './listing.mjs';
 import { NOINDEX, SITE_REDIRECTS, faviconAsset, robotsTxt, securityTxt, sitemapXml } from './crawl.mjs';
 import { siteLlmsTxt, worldLlmsTxt } from './mcp-card.mjs';
-import { opSoul, opSetTest } from './op-souls.mjs';
 import { accountSouls, directorySouls, soulPhoto } from './my-souls.mjs';
 import { THUMB, THUMB_CACHE, THUMB_PATH, adminVetoes, clearThumbnail, intakeThumbnail, pruneThumbnails, rateRefusal, templateThumbs, thumbnailFile, thumbnailOf, thumbnailRate, writeThumbnail } from './thumbnail.mjs';
-// The host check's last result, if the sim-worlds-health timer runs; stale (>30 min) counts as not ok.
-/** <data>/launcher-settings.json (written by deploy/install.sh unload-still), read once at each launcher's start, so a
- *  reload (the keeper's new generation) picks up a change without touching the stage's conf: { unloadStill: 0|1 }.
- *  Absent: {}. Unreadable or a bad value: {} (the args' defaults), said in the log. */
-export function launcherSettings(dataDir, log = () => {}) {
-  const f = join(dataDir, 'launcher-settings.json');
-  let j; try { j = JSON.parse(readFileSync(f, 'utf8')); } catch (e) { if (e.code !== 'ENOENT') log(`launcher-settings.json unreadable (${e.message}); the args' defaults apply`); return {}; }
-  const v = j?.unloadStill;
-  if (v !== 0 && v !== 1 && v !== true && v !== false) { log(`launcher-settings.json: unloadStill must be 0 or 1 (got ${JSON.stringify(v)}); the args' defaults apply`); return {}; }
-  log(`launcher-settings.json: unloadStill ${v ? 1 : 0}`);
-  return { unloadStill: v === 1 || v === true };
-}
-/** The world's heap cap (lane L1, LOAD-CONTRACT §4: per world from the registry, registry.mjs worldHeapMb). A node child gets
- *  it as its own command-line flag, so a NODE_OPTIONS the auth env file sets (tests' preloads) still applies and a heap
- *  flag there loses to this one; any other command gets it in NODE_OPTIONS. */
-export function withHeap(d, heapMb) {
-  const flag = `--max-old-space-size=${heapMb}`;
-  // one cap only: any heap flag already in the child's NODE_OPTIONS goes (an env file's loses to the command line anyway)
-  if (d.env.NODE_OPTIONS) { const rest = d.env.NODE_OPTIONS.split(/\s+/).filter((o) => o && !/^--max-old-space-size(=|$)/.test(o)).join(' '); if (rest) d.env.NODE_OPTIONS = rest; else delete d.env.NODE_OPTIONS; }
-  if (d.cmd === process.execPath || /(^|\/)node(\.exe)?$/.test(d.cmd)) d.args = [flag, ...d.args.filter((a) => !a.startsWith('--max-old-space-size'))];
-  else d.env.NODE_OPTIONS = [d.env.NODE_OPTIONS, flag].filter(Boolean).join(' ');
-  d.env.SIM_WORLD_HEAP_MB = String(heapMb);
-  return d;
-}
-/** How a world the launcher cannot reach right now is reported (children.mjs ensure() error codes; LOAD-CONTRACT §4). */
-const WORLD_CODES = { held: 'world.held', starting: 'world.waking', capacity: 'world.waking', 'new-engine': 'world.new-engine', 'old-engine': 'world.old-engine' };   // #6380, #6563: no old-engine child: a world runs only with an injected command (tests)   // D2b: a moved world, never started here   // #2367 A2: no room after a wait: retriable, world.waking   // #2233 A2: no room to load it: retriable   // #2304: a load past the hold: retriable
-/** The dark soul.slow-down hint on C2 reads at amber (lane srv-shed; LOAD-CONTRACT §2b "Refusal shapes"). */
-const SLOW_DOWN_HINT = Object.freeze({ header: 'soul.slow-down', retryAfterMs: 5000, message: 'The world is busy and asked you to slow down for 5 s between reads' });
-/** LOAD-CONTRACT §1 levels; at HOT ones the proxy sheds C2 and caches C3 for 2 s. After a restart, C1/C2 ramp up over RAMP_MS. */
-const LEVELS = ['green', 'amber', 'red', 'black'], HOT = new Set(['red', 'black']), RAMP_MS = 60_000;
-/** A viewer's arrival reads (#2308 follow-up): a snapshot part is content-addressed and immutable (kept for the world
- *  process's life, at most PART_TTL_MS); /v1/config is the world's public settings, kept as briefly as a C3 read. */
-const PART_PATH = /^\/v1\/world\/part\/[0-9a-f]{32}$/, PART_TTL_MS = 3600_000;
-/** #2515 (E3): the world page is built at most once per PAGE_TTL_MS for every arrival (a 2 s old world clock or snapshot
- *  key on it costs one snapshot miss, which the snapshot route answers with the current world). */
-const PAGE_TTL_MS = 2000;
-/** #2515 (E3): what the CDN may keep of a public answer that is the same for every caller without a token (as the world's
- *  /v1/config, apps/server/src/http.ts): 5 s, then served stale for 30 s while it asks again. docs/operations/cdn.md */
+/** #2515 (E3): what the CDN may keep of a public answer that is the same for every caller without a token: 5 s, then served stale for 30 s while it asks again. docs/operations/cdn.md */
 const EDGE_BRIEF = { 'cloudflare-cdn-cache-control': 'max-age=5, stale-while-revalidate=30' };
-/** Only a public answer is shared between callers: none that sets a cookie or says it is private or not to be kept. */
-const shareable = (r) => !r.headers['set-cookie'] && !/\b(private|no-store)\b/i.test(String(r.headers['cache-control'] ?? ''));
+// The host check's last result, if the sim-worlds-health timer runs; stale (>30 min) counts as not ok.
 function hostHealth(dataDir) {
   try { const h = JSON.parse(readFileSync(join(dataDir, 'host-health.json'), 'utf8')); const stale = Date.now() - Date.parse(h.at) > 30 * 60e3; return stale ? { ...h, ok: false, stale: true, codes: ['stale'] } : h; } catch { return null; }
 }
 
 const here = dirname(fileURLToPath(import.meta.url));
 export const ROOT = resolve(here, '../..');
-/** The Soul CLI and guides every world serves unless overridden (tools/world-launcher/soul/SOURCES.json). */
 /** Keep-alive idle timeout of the public server: longer than Caddy's upstream idle timeout (2 min). */
 export const KEEP_ALIVE_MS = 130_000;
-/** Freeze a world nobody has asked anything for this long (children.mjs freezeIdle; --sleep-ms, 0 = never). Lane P3.
- *  #2235: 0 by default; world time must never stop, and no world yet proves it may (see freezeIdle). */
-export const SLEEP_MS = 0;
-/** A world asleep this long more exits, giving its memory back; its next visit cold-boots it (children.mjs releaseIdle;
- *  SIM_WORLD_IDLE_EXIT_MIN minutes, 0 = never and the default since #2235, which also needs sleep on). Lane SLEEP. */
-export function idleExitMs(env = process.env) {
-  const v = Number(env.SIM_WORLD_IDLE_EXIT_MIN ?? 0);
-  return Number.isFinite(v) && v >= 0 ? v * 60_000 : 0;
-}
-/** Reads that only report on a world (health, config, the homepage's numbers): answered, but not a visit. */
-// the Eyes render worker inside a world (apps/server/src/edge/eyes, user agent tag EdenEyes/1, same test as isEyesAgent in
-// browser-config.mjs) is the world looking at itself: its page and socket neither keep the world awake nor count as use
-const EYES_UA = /EdenEyes\/1/;
-export const eyesAgent = (ua) => typeof ua === 'string' && EYES_UA.test(ua);
-/** #2304 A4: declared crawlers and link-preview fetchers. They get a world's page (or what a loaded world answers) and
- *  never load a world. EdenEyes/1 (above) is not one: it is the world's own renderer and loads as before. */
+/** #2304 A4: declared crawlers and link-preview fetchers. */
 const CRAWLER_UA = /Googlebot|Google-InspectionTool|GoogleOther|AdsBot-Google|Mediapartners-Google|Storebot-Google|bingbot|BingPreview|msnbot|DuckDuckBot|DuckAssistBot|Baiduspider|YandexBot|YandexImages|Yeti\/|Sogou|Exabot|SeznamBot|Applebot|PetalBot|facebookexternalhit|facebookcatalog|meta-externalagent|Facebot|Twitterbot|LinkedInBot|Slackbot|Slack-ImgProxy|Discordbot|TelegramBot|WhatsApp|SkypeUriPreview|Pinterestbot|redditbot|Embedly|Iframely|vkShare|Mastodon\/|Bluesky Cardyb|Snap URL Preview|GPTBot|ChatGPT-User|OAI-SearchBot|ClaudeBot|Claude-User|Claude-SearchBot|anthropic-ai|PerplexityBot|Perplexity-User|CCBot|Bytespider|Amazonbot|AhrefsBot|SemrushBot|MJ12bot|DotBot|DataForSeoBot|BLEXBot|ia_archiver|archive\.org_bot|Qwantbot|MojeekBot|Google-Extended|cohere-ai|Diffbot|YouBot/i;
-export const crawlerAgent = (ua) => typeof ua === 'string' && !EYES_UA.test(ua) && CRAWLER_UA.test(ua);
-const PASSIVE_READ = /\/w\/[a-z][a-z0-9-]{0,31}\/(?:healthz|v1\/config|v1\/god\/status|v1\/world\/souls)\/?$/;
-/** #1997: a resident client's (`serve`'s) background traffic: its 2 s live poll and its held listen, wait and event stream.
- *  None of it is a use, keeps the world busy, or wakes or boots a sleeping world. 'live' (the poll) is answered from the
- *  last live picture while the world sleeps (it cannot change then); 'hold' (a long-poll) waits here until the world wakes. */
-const RESIDENT_READ = /^\/v1\/edge\/(live|inbox\/listen|wait|events)\/?$/;
-export function residentRead(rest, method) {
-  if (method !== 'GET' && method !== 'HEAD') return null;
-  const m = RESIDENT_READ.exec(rest);
-  return m ? (m[1] === 'live' ? 'live' : 'hold') : null;
-}
-/** #2299: a kept live picture (apps/server/src/edge/catalog/live.ts) with its clock moved on to `now` by wall time: the
- *  world's minutes at its realMsPerWorldMinute (a paused clock stays), sampled at `now`. */
-export function advanceClock(pic, now) {
-  const c = pic?.clock;
-  if (!c || !Number.isFinite(c.at)) return pic;
-  if (!c.paused && c.realMsPerWorldMinute > 0 && typeof c.worldDateTime === 'string') {
-    const t = Date.parse(c.worldDateTime) + (now - c.at) / c.realMsPerWorldMinute * 60_000;
-    if (Number.isFinite(t)) { const d = new Date(t), iso = d.toISOString(); Object.assign(c, { worldDateTime: iso, time: iso.slice(11, 16), minuteOfDay: d.getUTCHours() * 60 + d.getUTCMinutes(), weekdayUTC: d.getUTCDay() }); }
-  }
-  c.at = now; if (Number.isFinite(pic.at)) pic.at = now;
-  return pic;
-}
-export const SOUL = { controllerCli: join(here, 'soul/eden.mjs'), skill: join(here, 'soul/skill.md'), instructions: join(here, 'soul/instructions.md') };
+export const crawlerAgent = (ua) => typeof ua === 'string' && CRAWLER_UA.test(ua);
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.json': 'application/json', '.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp', '.glb': 'model/gltf-binary', '.bin': 'application/octet-stream', '.wasm': 'application/wasm', '.woff2': 'font/woff2', '.ico': 'image/x-icon', '.webmanifest': 'application/manifest+json', '.md': 'text/markdown; charset=utf-8', '.txt': 'text/plain; charset=utf-8' };
 /** #896: does this Accept header prefer Markdown? text/markdown with q > 0 and above text/html's q (a tie goes to the one
  *  listed first); media types are case-insensitive. Browsers never name text/markdown, so they get HTML. */
@@ -284,8 +190,6 @@ const launcherTiming = (res, desc) => { const t0 = res.req?.simT0; return `launc
 const json = (res, status, body, headers = {}) => { res.writeHead(status, { 'content-type': 'application/json', 'cache-control': 'no-store', 'x-robots-tag': NOINDEX, 'server-timing': launcherTiming(res, 'answered'), ...headers }).end(JSON.stringify(body)); };
 const BUILD = (() => { try { return readFileSync(join(dirname(fileURLToPath(import.meta.url)), '../../BUILD'), 'utf8').trim(); } catch { return 'dev'; } })();
 /** Direct requests from this machine (not through a reverse proxy, which adds x-forwarded-for). */
-/** World routes that make someone a world's god while it has none (blocked on a world marked not claimable). */
-const CLAIM_PATHS = new Set(['/v1/god/claim', '/v1/god/mint', '/v1/god/pair/approve']);
 const sameName = (a, b) => String(a ?? '').trim().toLowerCase() === String(b ?? '').trim().toLowerCase();
 const direct = (req) => !req.headers['x-forwarded-for'] && ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(req.socket.remoteAddress ?? '');
 /** #2540: a world's upload routes (POST): god assets, art media, bodies. The world thumbnail is the launcher's own route. */
@@ -298,11 +202,9 @@ const SITE_PAUSED = {
 
 /**
  * @param {{ port?: number, dataDir?: string, range?: [number, number], root?: string, webDir?: string,
- *           templatesDir?: string, marsWebDir?: string, eager?: number, idleMs?: number, sleepMs?: number, exitMs?: number, command?: Function, log?: (s: string) => void,
+ *           templatesDir?: string, marsWebDir?: string, log?: (s: string) => void,
  *           publicOrigin?: string, devAuth?: boolean, authEnvFile?: string, clerkSatellite?: string, clerkSignInUrl?: string, clerkLegacySatellites?: string, clerkAuthorizedParties?: string, maxWorlds?: number, maxRunning?: number,
  *           minFreeMb?: number, worldHeapMb?: number, createLimit?: number, diskMinFreeMb?: number, diskFreeMb?: () => number, base?: string,
- *           soulSkill?: string, soulInstructions?: string, maxWorldsPerAccount?: number,
- *           newAccountHours?: number, newAccountWorldLimit?: number, newAccountCreateLimit?: number, newAccountWindowMinutes?: number,
  *           placeShotsDraw?: boolean }} cfg
  * Without the production fields the launcher behaves as it always did locally (dev auth, 200 worlds, origin = bind).
  */
@@ -415,9 +317,6 @@ export async function openLauncher(cfg = {}) {
   const flood = process.env.SIM_FLOOD === '0' ? () => null : launcherFlood({ log, limits: cfg.floodLimits });   // P2 coarse ceiling, see flood.mjs
   // lane L1, LOAD-CONTRACT §2b: exact ceilings on the Soul API per address, Soul, account and world (registry `limits`)
   const ceilings = soulCeilings({ limitsFor: (slug) => ({ ...(cfg.soulLimits ?? {}), ...(registry.get(slug)?.limits ?? {}) }), log });
-  const c3 = new MicroCache();
-  const pageFlights = new Map();   // #2515: the world page being asked of the world now, by its key: arrivals meanwhile wait for it
-  const partCache = new MicroCache({ maxEntries: 256, maxTotalBytes: 64 * 2 ** 20 });   // snapshot parts: long-lived, so bounded in bytes too
   const errors = clientErrors({ dir: join(dataDir, 'client-errors'), build: BUILD, log, limits: cfg.clientErrorLimits });   // lane ERR, client-errors.mjs
   const feed = platformFeed({ dataDir, log, shipped: shippedFrom(join(webDir, 'changelog.html')) });   // #1876: the platform feed, feed.mjs; #6353: only releases that shipped
   const usage = usageRollup({ dataDir, log, startMs: cfg.usageStartMs, everyMs: cfg.usageEveryMs });   // #1942: <data>/usage.sqlite, usage.mjs
@@ -429,10 +328,6 @@ export async function openLauncher(cfg = {}) {
   const MAX_WORLDS = prod.maxWorlds;
   const behindProxy = publicOrigin !== origin;
   const B = prod.base, wp = (slug) => `${B}/w/${slug}`;
-  const oldRoot = cfg.oldWorldsRoot === true;
-  if (oldRoot && B) throw new Error('launcher: --old-worlds-root serves the original worlds at the site root; drop --base');
-  if (oldRoot && !authEnvFile) throw new Error('launcher: --old-worlds-root needs --auth-env (the original worlds sign in with Clerk)');
-  const redirects = oldRoot ? redirectSwitch(join(dataDir, 'redirects.json'), log) : null;
   const registry = new Registry(dataDir, { keep: true, log });
   // #4986: the web build's files as a set the asset CDN can hold whole; the routed page loads its code from the CDN once
   // the launcher has seen that set's marker there (cutover.mjs `appCdn`). `cfg.edgeFetch` stands in for fetch in tests.
@@ -442,15 +337,8 @@ export async function openLauncher(cfg = {}) {
   /** D2b (0.134): a registry world its binding routes to the new engine (switched): the launcher never starts, wakes or
    *  keeps its old process; its page, views and reads are answered here (oldCold). A world turned back is old again. */
   const moved = (w) => !!w && !w.routeOnly && !!cutover?.v2Stream(w);
-  const accountPolicy = creationPolicy(cfg);
   /** Handover state (keeper.mjs): 'active' → 'preparing' → 'retired' (or back to 'active' when the next one fails). */
-  let phase = 'active', retiredTo = null, gate = null, retiredPidFile = null, handBack = null;
-  /** After a failed canary: resolves true once this launcher is retired (the keeper switched back), false after 30 s. */
-  const handedBack = () => (retiredTo ? Promise.resolve(true) : handBack ? Promise.race([handBack.p.then(() => true), new Promise((r) => setTimeout(() => r(false), 30_000).unref())]) : Promise.resolve(false));
-  /** The canary world under test here: { slug, passed: Promise<boolean> }. A request that failed on it waits for the verdict. */
-  let canaryRun = null;
-  const waitHandBack = async (slug, e) => (e.code === 'handed-back' || canaryRun?.slug === slug) && (await canaryRun?.passed) === false && handedBack();
-  const adopting = Array.isArray(cfg.adopt) ? cfg.adopt : null;
+  let phase = 'active', retiredTo = null, gate = null;
   const createLimit = cfg.createLimit ?? Infinity, made = new Map(), issued = new Map();   // issued (W1): key → {slug, at} of creates begun here
   /** #2538: free MB on the data disk, read at most every 30 s (cfg.diskFreeMb: tests' fake reading); low under --disk-min-free-mb. */
   const diskMinFreeMb = cfg.diskMinFreeMb ?? 0, diskFree = cfg.diskFreeMb ?? (() => { const s = statfsSync(dataDir); return Math.floor(Number(s.bavail) * Number(s.bsize) / 1048576); });
@@ -463,95 +351,17 @@ export async function openLauncher(cfg = {}) {
     let disk = null; try { const s = statfsSync(dataDir); disk = { free: s.bavail * s.bsize, size: s.blocks * s.bsize }; } catch { /* left out: "no data", not 0 */ }
     return { loopDelayP99Ms: p99, worldsCreated, diskFreeBytes: disk?.free, diskSizeBytes: disk?.size };
   };
-  /** Open WebSocket (upgraded) connections per world: a world someone is watching never goes to sleep. */
-  const live = new Map();
-  /** HTTP requests in flight per world (a god's long-poll listen): such a world is not idle either. */
-  const httpLive = new Map();
-  /** #1997: resident long-polls waiting here for their sleeping world to wake (slug -> wake callbacks), and resident
-   *  requests in flight to a world (slug -> responses), ended cleanly when it falls asleep under them. */
-  const parked = new Map(), residents = new Map();
-  /** #2299: a still world leaves memory (--unload-still 1; off by default, and 0 is today's behaviour). The world's
-   *  GET /__sim/still (#2241) is read before every stop and recorded beside the registry (<data>/horizons.json: slug ->
-   *  { still, untilWallMs, moveWallMs, at }); a world stopped while still is *unloaded*: no keep-alive boots it, and the
-   *  alarm loads it at moveWallMs, or at untilWallMs while a resident reads it. Times are cfg-overridable for tests.
-   *  #2367 A1: the alarm loads it leadMs before its next deadline of any kind (a reminder, a plan step, a body's move:
-   *  untilWallMs), listener or not, so the deadline is met by the world running, not by its next visitor. */
-  // the 0.130 switch: an explicit cfg.unloadStill (--unload-still) wins; else <data>/launcher-settings.json, read once here
-  const fileSettings = cfg.unloadStill !== undefined ? {} : launcherSettings(dataDir, log);
-  const unloadStill = cfg.unloadStill !== undefined ? cfg.unloadStill === true : fileSettings.unloadStill === true;
-  log(`unload-still ${unloadStill ? 1 : 0} (${cfg.unloadStill !== undefined ? 'the --unload-still arg' : fileSettings.unloadStill !== undefined ? 'launcher-settings.json' : 'the default'})`);
-  // #2490: dueGraceMs, how long past its deadline (or its late load) an alarm-loaded world is kept from being unloaded to
-  // make room; loadMs, the load time the alarm plans with until the pool has measured some (ChildPool.loadMs)
-  const STILL = { dueGraceMs: cfg.stillDueGraceMs ?? 5000, loadMs: cfg.stillLoadMs ?? 5000, leadMs: cfg.stillLeadMs ?? 30_000, quietMs: cfg.stillQuietMs ?? 600_000, horizonMs: cfg.stillHorizonMs ?? 600_000, servedMs: cfg.stillServedMs ?? 30_000, listenerMs: cfg.stillListenerMs ?? 600_000, everyMs: cfg.stillEveryMs ?? 15_000, alarmMs: cfg.stillAlarmMs ?? 1000 };
-  const horizonsFile = join(dataDir, 'horizons.json');
-  const horizons = new Map((() => { try { return Object.entries(JSON.parse(readFileSync(horizonsFile, 'utf8'))); } catch { return []; } })());
-  const saveHorizons = () => { try { writeFileSync(`${horizonsFile}.tmp`, JSON.stringify(Object.fromEntries(horizons), null, 1) + '\n'); renameSync(`${horizonsFile}.tmp`, horizonsFile); } catch (e) { log(`horizons: ${e.message}`); } };
-  const unloaded = (slug) => unloadStill && horizons.get(slug)?.still === true;
-  /** #2233: each running world's last still answer ({ ...answer, at }), read at most every 30 s (readStill), and its tick
-   *  counters as seen then (slug -> [{ at, computed, jumped }], the last hour), for the state `still` and the health page. */
-  const stillSeen = new Map(), tickSeen = new Map();
-  /** #2233 A3: one state per world (awake, still, unloaded, starting, failed). */
-  const stateOf = (slug) => worldState(pool.status(slug), pool.status(slug).status === 'running' ? stillSeen.get(slug) : null);
-  /** #2233 A4: ticks computed and jumped in the last hour, from the world's own counters on GET /__sim/still (#2298 A5:
-   *  ticksComputed, ticksJumped); null until the world reports them. */
-  function ticksLastHour(slug, now = Date.now()) {
-    const t = (tickSeen.get(slug) ?? []).filter((x) => now - x.at <= 3_600_000);
-    if (!t.length) return { computed: null, jumped: null };
-    const d = (f) => { let n = 0; for (let i = 1; i < t.length; i++) n += t[i][f] >= t[i - 1][f] ? t[i][f] - t[i - 1][f] : t[i][f]; return n; };   // a restart resets them
-    return { computed: d('computed'), jumped: d('jumped') };
-  }
-  /** Per world: the last request that was neither a resident read nor a passive one (an act, a god call, a page), and the
-   *  last resident read seen (a listener). Unknown before this launcher started: its start counts as the last use. */
-  const usedAt = new Map(), residentAt = new Map(), startedAt = Date.now();
-  /** Per unloaded world: the cursor each resident long-poll (kind and token) held when the world was unloaded under it.
-   *  The same ask again is answered "nothing new" here; any other cursor loads the world (it may have more to give). */
-  const caught = new Map();
-  /** #2231: Soul API calls held here while their world boots (slug -> count). At most bootHoldMax per world (past it,
-   *  503 world.busy); each waits at most its own deadline: a listen's or wait's timeout, any other call bootHoldMs. */
-  // #2304: and as long as it waits for a load slot; a call to a world unloaded, waiting or loading is held up to
-  // loadHoldMs (--load-hold-ms, default 45 s) in all, then answered world.waking with a Retry-After (never a failure)
-  const bootHeld = new Map(), BOOT_HOLD_MAX = cfg.bootHoldMax ?? 200, BOOT_HOLD_MS = cfg.loadHoldMs ?? cfg.bootHoldMs ?? 45_000;
   /** What the launcher sees go past, per world (not persisted beyond the registry's own fields). */
   const seen = new Map();
   const seenOf = (slug) => { let s = seen.get(slug); if (!s) { s = { looks: registry.get(slug)?.looks ?? 0, lastLookAt: registry.get(slug)?.lastLookAt ?? null, agentSeenAt: registry.get(slug)?.agentSeenAt ?? null, previews: [] }; seen.set(slug, s); } return s; };
-  const stats = new Map();   // slug → { at, god, entities, seq }
-  // Travel between worlds (M3, docs/sim/TRAVEL.md): worlds reach each other only through this launcher's loopback relay,
-  // with a key made fresh for this run and handed to the children in their environment.
-  const siteKey = randomBytes(32).toString('hex');
-  const siteOk = (req) => { const h = String(req.headers['x-sim-site-key'] ?? ''); return direct(req) && h.length === siteKey.length && timingSafeEqual(Buffer.from(h), Buffer.from(siteKey)); };
-  const pool = new ChildPool({ root, range, site: { url: `${origin}${prod.base}`, key: siteKey }, logDir: join(dataDir, 'logs'), pidFile: join(dataDir, 'children.json'), libraryDir: join(dataDir, 'library'), compileCache: cfg.compileCache === false || process.env.SIM_COMPILE_CACHE === '0' ? null : compileCacheDir(dataDir, BUILD), cobuilders: cfg.cobuilders ?? process.env.SIM_COBUILDERS === '1', idleMs: cfg.idleMs, marsWebDir, publicOrigin, auth: auth?.child, soulControllerCliFile: resolve(cfg.soulControllerCli ?? SOUL.controllerCli), soulSkillFile: resolve(cfg.soulSkill ?? SOUL.skill), soulInstructionsFile: resolve(cfg.soulInstructions ?? SOUL.instructions), command: cfg.command, healthPath: (s) => `${wp(s)}/healthz`,
-    maxRunning: prod.maxRunning, minFreeMb: prod.minFreeMb, worldsMemMb: prod.worldsMemMb, still: (k) => stillSeen.get(k.slug) ?? null, /* #2367 A2 */ roomWaitMs: cfg.roomWaitMs, refreshStill: () => lookAtWorlds(), /* handover pre-warm: only world commands that know SIM_STANDBY (this release's own) */ prewarm: cfg.prewarm ?? (!cfg.command && process.env.SIM_PREWARM !== '0'), busy: (slug) => (live.get(slug) ?? 0) > 0 || (httpLive.get(slug) ?? 0) > 0 || heldForDue(slug), /* #2490 */ sleepMs: cfg.sleepMs ?? SLEEP_MS, exitMs: cfg.exitMs ?? idleExitMs(), decorate: (c, w) => { const d = decorateCommand({ ...c, env: { ...c.env, WEB_DIR: webDir } }, { ...prod, worldHeapMb: 0 }); withHeap(d, worldHeapMb(w, prod.worldHeapMb)); if (Number.isInteger(w?.loadBaselineMs) && w.loadBaselineMs >= 0) d.env.SIM_LOAD_BASELINE_MS = String(w.loadBaselineMs); /* LOAD-CONTRACT §1: per-world quiet-baseline pin (lane L2) */ return d; }, /* lane L1: the guard (guard.mjs; cfg.guard overrides its numbers, false: off) and the watchdog port (real worlds, a range of 2 per running world) */ log, guard: cfg.guard || undefined, /* Stage B (lane B-port): read workers per world (registry readWorkers, SIM_READ_WORKER=1) */ readWorkers: (w) => readWorkersOf(w, cfg.readWorkerEnv ?? process.env), healthPorts: cfg.healthPorts ?? (!cfg.command && range[1] - range[0] + 1 >= 2 * prod.maxRunning),   /* (a second port per running world: only where the range has one for each) */
-    /* worlds serve the same web build, with its --base */ onChange: (slug) => { const s = pool.status(slug); if (s.port && registry.get(slug) && registry.get(slug).port !== s.port) registry.update(slug, { port: s.port }); if (unloadStill && s.status === 'running') loaded(slug); wakeParked(slug); },
-    /* #2304: at most loadParallel worlds load at once, in order of reason */ loadParallel: cfg.loadParallel ?? 4,
-    /* D2b (0.134): a world moved to the new engine never gets an old process */ refuse: (w) => moved(w),
-    ...(unloadStill ? { beforeStop: (k) => recordHorizon(k), afterRelease: (slug) => moveOnHandover(slug) } : {}) });
-  const worldEnv = (w) => ({ ...w, dataDir: registry.worldDir(w.slug), bodyCollectionPath: join(dataDir, 'body-collections.sqlite'), templateFile: w.template && w.template !== 'empty' ? templateList({ all: true }).find((t) => t.id === w.template)?.file ?? null : null });
-
   // ---------- reads
-  async function refreshStats(w) {
-    const st = pool.status(w.slug);
-    if (st.status !== 'running') return;
-    const prev = stats.get(w.slug);
-    if (prev && Date.now() - prev.at < 3000) return;
-    try {
-      const r = await fetch(`http://127.0.0.1:${st.port}${wp(w.slug)}/v1/god/status`, { signal: AbortSignal.timeout(1500) });
-      if (!r.ok) return;
-      const s = await r.json();
-      // who lives here (the public list the world page shows): the homepage's Souls count
-      const souls = await fetch(`http://127.0.0.1:${st.port}${wp(w.slug)}/v1/world/souls`, { signal: AbortSignal.timeout(1500) }).then((x) => (x.ok ? x.json() : null)).then((d) => (Array.isArray(d?.souls) ? d.souls.length : null)).catch(() => null);
-      stats.set(w.slug, { at: Date.now(), god: !!s.hasOwner, entities: s.entities, seq: s.seq, souls: souls ?? prev?.souls ?? w.souls ?? null });
-      // #1649: the world's own zone wins (its owner may have changed it); the registry keeps it for the next boot
-      const zone = isTimeZone(s.timeZone) && s.timeZone !== w.timeZone ? { timeZone: s.timeZone } : {};
-      if (w.god !== !!s.hasOwner || w.entities !== s.entities || (souls !== null && w.souls !== souls) || zone.timeZone) registry.update(w.slug, { god: !!s.hasOwner, entities: s.entities, seq: s.seq, ...(souls !== null ? { souls } : {}), ...zone });
-    } catch { /* busy; keep the cached numbers */ }
-  }
   /** The Souls the world list shows. A world the new engine runs: the Souls in it now, from the directory's world list
    *  (its row's `souls`, the world's own count, at most 30 s old there; asked at most every 10 s here), else none: the
    *  registry's figure is the old engine's (26 Nov), as is its "things" (`entities`), so a moved world lists none. Any
    *  other world: the old process's last count. */
   const soulsOf = (w) => {
     const v2 = w.routeOnly ? w.slug : cutover?.v2World(w);   // (moved: one read of the routes file)
-    if (!v2) return stats.get(w.slug)?.souls ?? w.souls ?? null;
+    if (!v2) return w.souls ?? null;
     const n = directory.rows.get(v2)?.souls;
     return Number.isSafeInteger(n) && n >= 0 ? n : null;
   };
@@ -590,11 +400,12 @@ export async function openLauncher(cfg = {}) {
     const st = ok ? 'running' : 'not-answering';
     return { status: st, state: st };
   };
+  /** What is shown of a registry world as a process: none runs here (a world the new engine runs says its own, v2Status). */
+  const NO_PROCESS = Object.freeze({ status: 'stopped', state: 'unloaded' });
   const describe = (w) => {
-    const st = pool.status(w.slug), s = stats.get(w.slug), t = templateList({ all: true }).find((x) => x.id === w.template);
-    // two worlds with the same shown name are told apart by their slug (the address people see), e.g. "Mars · my-mars-2"
+    const t = templateList({ all: true }).find((x) => x.id === w.template);
     const twin = registry.worlds.some((x) => x !== w && sameName(x.name, w.name)), v2 = moved(w);
-    return { nameTag: twin ? w.slug : null, claimable: w.claimable !== false, unlisted: isUnlisted(w), key: w.slug, worldKey: w.slug, slug: w.slug, name: w.name, basePath: wp(w.slug), configPath: `${wp(w.slug)}/v1/config`, url: auth ? `${wp(w.slug)}/` : `${wp(w.slug)}/?dev=1`, template: w.template, templateName: t?.name ?? (w.template === 'empty' ? 'Empty plain' : w.template), createdAt: w.createdAt, owner: w.owner ?? null, god: s?.god ?? w.god ?? false, entities: v2 ? null : s?.entities ?? w.entities ?? null, seq: v2 ? null : s?.seq ?? w.seq ?? null, souls: soulsOf(w), activities: activitiesOf(w), timeZone: w.timeZone ?? null, godName: (s?.god ?? w.god) ? (w.godName ?? null) : null, ...thumbView(w), status: st.status, state: stateOf(w.slug), restarts: st.restarts ?? 0, ...(v2 ? { ...v2Status(w), engine: 'new' } : {}) };   // #2233 A3: state; status kept for old readers; D2b: a moved world is on the new engine, as a world with no old twin: #6381 its status its gateway's, its seq none (the registry's is the old engine's)
+    return { nameTag: twin ? w.slug : null, claimable: w.claimable !== false, unlisted: isUnlisted(w), key: w.slug, worldKey: w.slug, slug: w.slug, name: w.name, basePath: wp(w.slug), configPath: `${wp(w.slug)}/v1/config`, url: auth ? `${wp(w.slug)}/` : `${wp(w.slug)}/?dev=1`, template: w.template, templateName: NEW_ENGINE_TITLES[w.template]?.name ?? t?.name ?? w.template, createdAt: w.createdAt, owner: w.owner ?? null, god: w.god ?? false, entities: v2 ? null : w.entities ?? null, seq: v2 ? null : w.seq ?? null, souls: soulsOf(w), activities: activitiesOf(w), timeZone: w.timeZone ?? null, godName: w.god ? (w.godName ?? null) : null, ...thumbView(w), ...NO_PROCESS, restarts: 0, ...(v2 ? { ...v2Status(w), engine: 'new' } : {}) };   // #2233 A3: state; status kept for old readers; D2b: a moved world is on the new engine, as a world with no old twin: #6381 its status its gateway's, its seq none (the registry's is the old engine's)
   };
   /** #8156: a template's one-line description: the plain one the New world dialog shows, else its genesis file's. */
   const templateDescription = (id) => (id ? NEW_ENGINE_TITLES[id]?.description || templateList({ all: true }).find((t) => t.id === id)?.description || '' : '');
@@ -604,7 +415,7 @@ export async function openLauncher(cfg = {}) {
     // D2: the directory names the worlds with no old twin, and counts the Souls in every world the new engine runs; the
     // list waits for it only until it has answered once; null while nothing can be listed for want of that answer
     const asked = cutover?.routeOnly().length || registry.worlds.some(moved) ? directoryWorlds() : null;
-    await Promise.all([...registry.worlds.map(refreshStats), directory.answered ? null : asked]);
+    if (!directory.answered) await asked;
     // each world's count once (the sort compares many times, and a moved world's is a read of the routes file)
     const all = [...registry.worlds, ...routeOnlyWorlds()], souls = new Map(all.map((w) => [w, soulsOf(w)]));
     const shown = publicWorlds(all, (w) => souls.get(w));
@@ -613,23 +424,15 @@ export async function openLauncher(cfg = {}) {
     return { contract: 'local-worlds/1', launcher: 'world-launcher/1', worlds: shown.map((w) => (w.routeOnly ? describeRouteOnly(w) : describe(w))), templates: offeredTemplates(), ...(v2CreateOn() ? { createAsk: true } : {}), limits: { maxWorlds: MAX_WORLDS, maxRunning: prod.maxRunning, childPorts: range }, auth: auth ? auth.public : { provider: 'dev' } };
   }
 
-  /** A world the site admin marked not claimable, while it still has no god: nobody may claim it or mint for it. */
-  const claimLocked = (w) => w.claimable === false && !(safeOwner(w.slug) ?? (stats.get(w.slug)?.god || w.god));
   const safeOwner = (slug) => { try { return worldOwner(slug); } catch { return null; } };
   /** Worlds being archived right now: no request may wake them again. */
   const closing = new Set();
 
   // ---------- who is asking (for the owner's own operations)
-  /** The signed-in account behind an Authorization header: Clerk (verified here) or, locally, the world's dev sign-in. */
-  async function whoIs(w, authorization) {
+  /** The signed-in account behind an Authorization header: Clerk's, verified here; the local dev sign-in owns no world of the registry. */
+  async function whoIs(authorization) {
     if (!/^Bearer\s+\S+/i.test(authorization ?? '')) return null;
-    if (auth) return verifiedCreator(authorization, auth.child, publicOrigin, root);
-    try {
-      const p = await pool.ensure(worldEnv(w));
-      const r = await fetch(`http://127.0.0.1:${p}${wp(w.slug)}/v1/me`, { headers: { authorization }, signal: AbortSignal.timeout(5000) });
-      const id = r.ok ? (await r.json())?.me?.userId : null; // the world's /v1/me (auth.me): { me: { userId, … } }
-      return typeof id === 'string' && id ? id : null;
-    } catch { return null; }
+    return auth ? verifiedCreator(authorization, auth.child, publicOrigin, root) : null;
   }
   /** {account, via, cobuilder?}: a god token of this world (the owner's agent, or a co-builder's), or a signed-in person. */
   async function actorOf(w, authorization) {
@@ -640,7 +443,7 @@ export async function openLauncher(cfg = {}) {
       const co = /^cobuilder:([^:]+):/.exec(label);
       return co ? { account: co[1], via: 'token', cobuilder: true } : { account: safeOwner(w.slug), via: 'token' };
     }
-    const id = await whoIs(w, authorization);
+    const id = await whoIs(authorization);
     return id ? { account: id, via: 'session' } : null;
   }
   const isOwner = (w, a) => !!a?.account && !a.cobuilder && a.account === safeOwner(w.slug);
@@ -648,16 +451,16 @@ export async function openLauncher(cfg = {}) {
   // ---------- archive-first delete (H4): the owner (their browser or their own agent) or the operator
   async function archive(w, by, reason) {
     closing.add(w.slug);
-    try { const r = await archiveWorld({ registry, pool, dataDir }, w.slug, by, reason); seen.delete(w.slug); stats.delete(w.slug); log(`archived ${w.slug} → ${r.archive} (by ${by})`); return [200, { ok: true, ...r }]; }
+    try { const r = archiveWorld({ registry, dataDir }, w.slug, by, reason); seen.delete(w.slug); log(`archived ${w.slug} → ${r.archive} (by ${by})`); return [200, { ok: true, ...r }]; }
     finally { closing.delete(w.slug); }
   }
   // Gene 2026-10-16: one god per world; co-builders are off unless asked for (--cobuilders or SIM_COBUILDERS=1).
   const cobuilders = cfg.cobuilders ?? process.env.SIM_COBUILDERS === '1';
   // lane DASH: the site owner's health page (health-dash.mjs)
-  const dash = healthDash({ dataDir, build: BUILD, base: B, registry, pool, live, stats, refreshStats, errors, ceilings, hostHealth: () => hostHealth(dataDir), auth, wp, stateOf, ticksLastHour, worldsMemMb: prod.worldsMemMb,
+  const dash = healthDash({ dataDir, build: BUILD, base: B, registry, errors, ceilings, hostHealth: () => hostHealth(dataDir), auth, worldsMemMb: prod.worldsMemMb,
     verify: (a) => (auth ? verifiedCreator(a, auth.child, publicOrigin, root) : Promise.resolve(null)), worldOwner: safeOwner });
   const overview = ownerOverview({ dataDir, auth, base: B, allowed: dash.allowed });
-  const handoff = makeHandoff({ registry, pool, dataDir, wp, publicOrigin, actorOf, isOwner, closing, log, cobuilders });
+  const handoff = makeHandoff({ registry, dataDir, wp, publicOrigin, actorOf, isOwner, closing, log, cobuilders });
   async function ownerArchive(w, body, authorization) {
     const a = await actorOf(w, authorization);
     if (!isOwner(w, a)) return [403, { ok: false, code: 'forbidden', message: "only this world's owner (or the site admin) may archive it" }];
@@ -666,92 +469,6 @@ export async function openLauncher(cfg = {}) {
   }
 
   // ---------- create
-  let creating = Promise.resolve(), creationsClosed = false;   // closed: a handover is taking the registry (prepareHandover)
-  /** `op.owner`: the operator's create (direct loopback only, below): the world is born owned by that existing account
-   *  (WORLD_OWNER_ID on its first boot only matters while it has no store yet), with no sign-in and no claim. */
-  async function createWorld(body, authorization, op = null) {
-    if (!op && auth && !/^Bearer\s+\S+/i.test(authorization ?? '')) return [401, { ok: false, code: 'signin-required', message: 'sign in first: a new world belongs to whoever makes it' }];
-    const creator = !op && auth ? await verifiedCreator(authorization, auth.child, publicOrigin, root) : null;
-    if (!op && auth && !creator) return [401, { ok: false, code: 'signin-required', message: 'your sign-in was not accepted; sign in again' }];
-    const name = typeof body?.name === 'string' ? body.name.trim().replace(/\s+/g, ' ') : '';
-    if (!name || name.length > 40) return [400, { ok: false, code: 'invalid', message: 'name: 1–40 characters' }];   // the form's limit, and the new engine's label
-    // Hidden fixtures remain unavailable to public creation; only the existing
-    // direct-loopback operator route may explicitly select one.
-    const templates = templateList({ all: !!op });
-    const template = typeof body?.template === 'string' ? body.template : 'empty';
-    const t = templates.find((x) => x.id === template);
-    if (!t) return [400, { ok: false, code: 'invalid', message: `unknown template ${template}; one of ${templates.map((x) => x.id).join(', ')}` }];
-    if (!op && creator) {
-      const db = new DatabaseSync(auth.child.registryPath, { readOnly: true });
-      let account;
-      try { account = db.prepare('SELECT created_at FROM provider_accounts_v1 WHERE account_id=?').get(creator); }
-      finally { db.close(); }
-      // Read actual world ownership for old registry rows too: pre-cap worlds did not persist owner in worlds.json.
-      const worlds = registry.worlds.filter(w => !w.fork && worldOwner(w.slug) === creator);
-      const refusal = checkAccountCreation(accountPolicy, { createdAt: account?.created_at, worlds });
-      if (refusal) { const { status, ...body } = refusal; return [status, body]; }
-    }
-    // the name the creator chose to show as this world's god on the homepage (optional; never their account id or email)
-    const godName = typeof body?.godName === 'string' ? body.godName.trim().replace(/\s+/g, ' ').replace(/[^\p{L}\p{N} _'.-]/gu, '').slice(0, 32) : '';
-    // The label is self-chosen text, so one person must not be able to wear another god's label on the homepage.
-    const verifiedOwner = op?.owner ?? creator;
-    if (godName && verifiedOwner) {
-      const key = godName.toLocaleLowerCase();
-      if (registry.worlds.some((w) => !w.fork && typeof w.godName === 'string' && w.godName.toLocaleLowerCase() === key && worldOwner(w.slug) !== verifiedOwner))
-        return [409, { ok: false, code: 'god-name-taken', message: `"${godName}" is already shown as the god of someone else's world; choose another name to show.` }];
-    }
-    if (registry.worlds.length >= MAX_WORLDS) return [409, { ok: false, code: 'full', message: `this launcher holds at most ${MAX_WORLDS} worlds` }];
-    const taken = new Set([...registry.slugs(), ...archivedSlugs(dataDir)]);
-    // An operator may choose the slug (e.g. eden-2026 under /worlds/w/); the public path always derives one from the name.
-    // Never a reserved or old-world key, never one in use or archived, never over an existing world directory.
-    const chosen = op && typeof body?.slug === 'string' && body.slug ? body.slug : null;
-    if (chosen && (!SLUG_RE.test(chosen) || RESERVED.has(chosen) || EXISTING_WORLDS.includes(chosen) || FORK_SLUGS.includes(chosen)))
-      return [400, { ok: false, code: 'invalid', message: `slug ${JSON.stringify(chosen)}: lowercase a-z0-9-, starting with a letter, not a reserved name` }];
-    if (chosen && (taken.has(chosen) || existsSync(registry.worldDir(chosen))))
-      return [409, { ok: false, code: 'exists', message: `slug ${chosen} is in use, archived, or has data on disk` }];
-    // #1649: the world's time zone, chosen in the New world dialog (the creator's browser zone by default); the world
-    // records it at its first real-time boot (WORLD_TIME_ZONE). Absent: the world's migration default.
-    const timeZone = body?.timeZone === undefined || body?.timeZone === null || body?.timeZone === '' ? null : body.timeZone;
-    if (timeZone !== null && !isTimeZone(timeZone)) return [400, { ok: false, code: 'time.zone-invalid', message: `timeZone: an IANA time zone name, e.g. "America/New_York"; got ${JSON.stringify(String(timeZone).slice(0, 64))}` }];
-    const slug = chosen ?? slugFor(name, taken);
-    const entry = { slug, name, template: t.id, port: null, createdAt: Date.now(), ...(timeZone ? { timeZone } : {}), ...(typeof body?.creator === 'string' && body.creator ? { createdBy: body.creator.slice(0, 40) } : {}), ...(op && typeof body?.unlisted === 'boolean' ? { unlisted: body.unlisted } : {}) };
-    if (creationsClosed) return [503, { ok: false, code: 'handover', message: 'a new release is starting; try again in a minute' }];
-    rmSync(registry.worldDir(slug), { recursive: true, force: true });
-    mkdirSync(registry.worldDir(slug), { recursive: true });
-    registry.add(entry);
-    const t0 = performance.now();
-    const bornOwner = op?.owner ?? creator;
-    try { await pool.ensure(bornOwner ? { ...worldEnv(entry), bornOwner } : worldEnv(entry)); }
-    catch (e) {
-      await pool.stop(slug); pool.kids.delete(slug); registry.remove(slug); rmSync(registry.worldDir(slug), { recursive: true, force: true });
-      if (e.code === 'capacity') return [503, { ok: false, code: 'capacity', message: e.message }];
-      return [500, { ok: false, code: 'boot-failed', message: e.message }];
-    }
-    const ms = Math.round(performance.now() - t0);
-    // The creator is the one god: the new world claims them now, with their own sign-in (Clerk: required).
-    let owner = op ? op.owner : null;
-    if (op) {
-      const got = worldOwner(slug);
-      if (got !== op.owner) {
-        await pool.stop(slug); pool.kids.delete(slug); registry.remove(slug); rmSync(registry.worldDir(slug), { recursive: true, force: true });
-        return [500, { ok: false, code: 'owner-mismatch', message: `the new world booted owned by ${got ?? 'nobody'}, not ${op.owner}; removed` }];
-      }
-    } else if (authorization) {
-      const port = pool.status(slug).port;
-      const r = await fetch(`http://127.0.0.1:${port}${wp(slug)}/v1/god/claim`, { method: 'POST', headers: { authorization, 'content-type': 'application/json' }, body: '{}', signal: AbortSignal.timeout(15_000) }).catch((e) => ({ ok: false, status: 0, json: async () => ({ message: e.message }) }));
-      const d = await r.json().catch(() => ({}));
-      if (r.ok && (!creator || d.owner === creator)) owner = d.owner ?? null;
-      else if (auth) {
-        await pool.stop(slug); pool.kids.delete(slug); registry.remove(slug); rmSync(registry.worldDir(slug), { recursive: true, force: true });
-        return [r.status === 403 ? 403 : 401, { ok: false, code: 'signin-required', message: `the new world could not make you its god: ${d.message ?? r.status}; sign in again and retry` }];
-      } else log(`created ${slug} unclaimed: the creator's dev sign-in was refused (${r.status})`);
-    }
-    if (owner && godName) registry.update(slug, { godName });
-    log(`created ${slug} (${t.id}) on :${pool.status(slug).port} in ${ms} ms${op ? `, owned by ${op.owner} (operator)` : owner ? ', claimed by its creator' : ''}`);
-    await refreshStats(entry);
-    return [201, { ok: true, slug, url: auth ? `${wp(slug)}/?new=1` : `${wp(slug)}/?dev=1&new=1`, bootMs: ms, claimed: !!owner, ...(op ? { owner } : {}), world: describe(entry) }];
-  }
-
   // ---------- operator (direct loopback only)
   /** The god of a world, read from its own store (read-only), or null. */
   function worldOwner(slug) {
@@ -761,27 +478,6 @@ export async function openLauncher(cfg = {}) {
     try { const r = db.prepare('SELECT body FROM world_meta_v1 WHERE world_id=?').get(worldIdOf(registry.get(slug))); return r ? JSON.parse(r.body).owner ?? null : null; }
     finally { db.close(); }
   }
-  /** Under Clerk: is this an account of the shared registry (account id only; nothing else is read)? */
-  function accountExists(id) {
-    if (!auth) return true;
-    if (!existsSync(auth.child.registryPath)) return false;
-    const db = new DatabaseSync(auth.child.registryPath, { readOnly: true });
-    try { return !!db.prepare('SELECT 1 FROM provider_accounts_v1 WHERE account_id=?').get(id); }
-    finally { db.close(); }
-  }
-  async function opCreateWorld(body) {
-    let owner = typeof body?.owner === 'string' ? body.owner.trim() : '';
-    if (!owner && typeof body?.ownerOf === 'string') {
-      const of = registry.get(body.ownerOf); if (!of) return [404, { ok: false, code: 'not-found', message: `no world ${body.ownerOf}` }];
-      owner = worldOwner(of.slug) ?? '';
-      if (!owner) return [409, { ok: false, code: 'no-owner', message: `${of.slug} has no god` }];
-    }
-    if (!/^[A-Za-z0-9_:.-]{3,96}$/.test(owner)) return [400, { ok: false, code: 'invalid', message: 'owner (account id) or ownerOf (slug of a world it owns) is required' }];
-    if (!accountExists(owner)) return [404, { ok: false, code: 'no-account', message: `no account ${owner} in this launcher's account registry` }];
-    const run = creating.then(() => createWorld(body, undefined, { owner })); creating = run.catch(() => {});
-    return run.then((out) => { if (out[0] === 201) worldsCreated++; return out; });
-  }
-
   /** Site admin: mark a world claimable or not (only matters while it has no god). */
   function opSetClaimable(body) {
     const w = registry.get(typeof body?.slug === 'string' ? body.slug : '');
@@ -838,8 +534,7 @@ export async function openLauncher(cfg = {}) {
     if (auth) { const id = await verifiedCreator(authorization, auth.child, publicOrigin, root); return id ? { account: id, via: 'session' } : null; }
     return tok.startsWith('dev:') && tok.length > 4 ? { account: `dev:${tok.slice(4, 40)}`, via: 'session' } : null;
   }
-  // #2466: the homepage's My Souls: the signed-in account's Souls in every world here, read from each world's own store (a
-  // sleeping world stays asleep). A running world's own /v1/me gives its current photo (an uploaded one outranks the portrait).
+  // #2466: the homepage's My Souls: the signed-in account's Souls in every world here, read from each world's own store.
   async function mySouls(authorization) {
     const tok = /^Bearer\s+(\S+)$/i.exec(authorization ?? '')?.[1];
     if (!tok || tok.startsWith('god_')) return null;
@@ -859,18 +554,7 @@ export async function openLauncher(cfg = {}) {
     const answer = async (here) => { const { souls: there, whole } = await newEngine; return { souls: [...here, ...there], whole }; };
     const opts = { file: (w) => join(registry.worldDir(w.slug), 'sim.db'), worldId: worldIdOf, url: (w) => describe(w).url,
       photo: (w, id, hash) => `${B}/__sim/soul-photo/${w.slug}/${encodeURIComponent(id)}/${hash}.png` };
-    const souls = accountSouls(worlds, account, opts);
-    const live = [...new Set(souls.flatMap((s) => s.worlds.map((x) => x.slug)))].filter((slug) => pool.status(slug).status === 'running');
-    if (!live.length) return answer(souls);
-    const current = new Map();
-    await Promise.all(live.map(async (slug) => {
-      try {
-        const r = await fetch(`http://127.0.0.1:${pool.status(slug).port}${wp(slug)}/v1/me`, { headers: { authorization }, signal: AbortSignal.timeout(3000) });
-        const me = r.ok ? await r.json() : null;
-        current.set(slug, new Map((Array.isArray(me?.souls) ? me.souls : []).flatMap((s) => typeof s?.profile?.photo?.hash === 'string' ? [[s.id, s.profile.photo.hash]] : [])));
-      } catch { /* its stored portrait stands */ }
-    }));
-    return answer(accountSouls(worlds, account, { ...opts, current }));
+    return answer(accountSouls(worlds, account, opts));
   }
   // MS (0.132.1): the directory's list of the person's own Souls (`POST /v1/account/souls`), asked with their own sign-in
   // as the directory checks it (a local dev sign-in as its test person, as the page's view-token exchange does), so it
@@ -1023,14 +707,14 @@ export async function openLauncher(cfg = {}) {
   const worldAt = async (slug) => { if (!registry.get(slug)) await listingKnown(); return registry.get(slug) ?? routeOnlyWorld(slug); };
   const routeOnlyWorlds = () => (cutover?.routeOnly() ?? []).map(routeOnlyWorld).filter(Boolean);
   /** Whether a world is served without an old process: a world with no old twin, or (D2b, 0.134) a moved world, one its
-   *  binding routes to the new engine, whose old process is never started (the pool's `refuse`). Its page is the
+   *  binding routes to the new engine, which has no old process. Its page is the
    *  launcher's own and its views the published ones, else none: the page draws it from its stream (0.135 W2, with the
    *  world's own defs since #4588), so nothing of it waits for, or wakes, an old process (cutover.mjs handle `cold`). */
   const oldCold = (w) => !!w && (!!w.routeOnly || moved(w));
   /** A world with no old twin as the world list shows it (the fields `describe` gives an old world's row). */
   const describeRouteOnly = (w) => ({ nameTag: null, claimable: false, unlisted: isUnlisted(w), key: w.slug, worldKey: w.slug, slug: w.slug, name: w.name,
     basePath: wp(w.slug), configPath: `${wp(w.slug)}/v1/config`, url: auth ? `${wp(w.slug)}/` : `${wp(w.slug)}/?dev=1`, template: w.template,
-    templateName: templateList({ all: true }).find((x) => x.id === w.template)?.name ?? w.template, createdAt: w.createdAt, owner: null, god: w.god,
+    templateName: NEW_ENGINE_TITLES[w.template]?.name ?? templateList({ all: true }).find((x) => x.id === w.template)?.name ?? w.template, createdAt: w.createdAt, owner: null, god: w.god,
     entities: null, seq: null, souls: soulsOf(w), activities: activitiesOf(w), timeZone: null, godName: null, ...thumbView(w), ...v2Status(w), restarts: 0, engine: 'new' });
   /** The page config of a world the new engine runs (routed, with or without an old twin), else null: every field an old
    *  world's config gives (apps/server http.ts configOf), from the launcher's sign-in, the registry (or the directory's
@@ -1309,21 +993,6 @@ export async function openLauncher(cfg = {}) {
   const serveMarsStatic = (req, res, path) => { const f = marsStatic(path); return !!f && serveFile(res, f, MARS_STATIC_CACHE, req); };
 
   // ---------- proxy
-  // Shared static files (/modular, /engine, …) come from a running world on this release's server.
-  const oldWorldPort = async (path) => {
-    const slug = legacyWorldFor(path), w = slug && registry.get(slug);
-    if (!w) return anyRunning();
-    try { return await pool.ensure(worldEnv(w)); } catch { return anyRunning(); }
-  };
-  const anyRunning = () => {
-    const up = registry.worlds.filter((w) => pool.status(w.slug).status === 'running' && !moved(w));   // D2b: never a moved world's
-    let w = up[0];
-    if (!w) { w = registry.worlds.find((x) => pool.state(x.slug)?.frozen && !moved(x)); if (w) pool.thaw(pool.state(w.slug)); }   // all asleep: wake one
-    return w ? pool.status(w.slug).port ?? null : null;
-  };
-  // P2: a public page GET must not rewrite worlds.json synchronously each time (a look loop would): one save per 2 s at most
-  let saveTimer = null;
-  const saveSoon = () => { if (saveTimer) return; saveTimer = setTimeout(() => { saveTimer = null; registry.save(); }, 2000); saveTimer.unref?.(); };
   // P2: a refusal is held for a second before it is sent, so a flooder that waits for each answer (every HTTP client does)
   // sends at most one request a second per connection instead of thousands: the cheapest work for this shared loop is a
   // timer. At most 2,000 refusals are held at once; past that the connection is closed at once.
@@ -1335,74 +1004,8 @@ export async function openLauncher(cfg = {}) {
     const timer = setTimeout(() => { finish(); if (!res.destroyed) json(res, flooded.status, flooded.body, flooded.headers); }, 1000);
     res.once('close', finish);
   }
-  function observe(slug, req, url) {
-    const s = seenOf(slug), rest = url.pathname.slice(wp(slug).length) || '/';
-    // `god look` loads the page with ?shot=1 (29 WP0): count it as a look.
-    if (req.method === 'GET' && (rest === '/' || rest === '') && url.searchParams.get('shot') === '1') { s.looks++; s.lastLookAt = Date.now(); const w = registry.get(slug); if (w) { Object.assign(w, { looks: s.looks, lastLookAt: s.lastLookAt }); saveSoon(); } }
-    // an agent (not a browser) using a god token
-    const auth = req.headers.authorization ?? '', ua = req.headers['user-agent'] ?? '';
-    if (!s.agentSeenAt && rest.startsWith('/v1/god/') && /^Bearer god_/i.test(auth) && !/Mozilla\//.test(ua)) { s.agentSeenAt = Date.now(); registry.update(slug, { agentSeenAt: s.agentSeenAt }); }
-    return rest;
-  }
-  // the client hung up while we waited (a world booting, a retry, a hand-back): nothing is sent on its behalf, or a
-  // long-poll listen would reach the world as a ghost and could supersede the agent's real listener
+  // the client hung up while we waited: nothing is sent on its behalf
   const clientGone = (req, res) => res.destroyed || req.socket.destroyed;
-  const c3Key = (req, slug, url) => `${slug} ${url.pathname}${url.search} ${req.headers['accept-encoding'] ?? ''} ${req.headers.authorization ? short(req.headers.authorization) : ''}`;
-  // ---------- #1997: a resident client lets its world sleep (see residentRead). A world sleeps when it is frozen, or stopped
-  // (exited, or never started here), or being stopped (thawed only to save and exit: resident traffic must not boot it again);
-  // one starting, held or failed is not asleep, and its resident requests go on as before.
-  const sleeping = (slug) => { const k = pool.state(slug); return !k || !!k.frozen || k.status === 'stopped' || !!k.stopped || !!k.stopping; };
-  /** The last live picture each caller got (the micro-cache's key), kept to answer the poll while the world sleeps. */
-  const liveKept = new Map();
-  const keepLive = (key, r) => { liveKept.delete(key); liveKept.set(key, r); if (liveKept.size > 512) liveKept.delete(liveKept.keys().next().value); };
-  function asleepLive(req, res, slug, url, cold = false) {
-    const r = liveKept.get(c3Key(req, slug, url));
-    if (!r) { asleepRetry(res, slug); return; }
-    const { 'server-timing': _t, ...headers } = r.headers;
-    // #2299: an unloaded world's picture is as it was (nothing moves in a still world), its clock moved on by wall time
-    let body = r.body; if (cold) { const enc = headers['content-encoding']; try { const raw = enc === 'gzip' ? gunzipSync(body) : enc === 'br' ? brotliDecompressSync(body) : enc ? null : body; if (raw) { const out = Buffer.from(JSON.stringify(advanceClock(JSON.parse(String(raw)), Date.now()))); body = enc === 'gzip' ? gzipSync(out) : enc === 'br' ? brotliCompressSync(out) : out; } } catch { /* the picture as kept */ } }
-    const tag = cold ? 'unloaded' : 'asleep';
-    res.writeHead(200, robotsOf(slug, { ...headers, 'content-length': String(body.length), 'server-timing': launcherTiming(res, tag), 'x-sim-cache': tag })).end(req.method === 'HEAD' ? undefined : body);
-  }
-  /** Nothing new from a sleeping world: a busy answer the client waits out and asks again (never a world-down error). */
-  function asleepRetry(res, slug) {
-    json(res, 503, { ...refusalBody('world.busy', 'The world is asleep (nobody has acted in it for a while) and has nothing new; ask again. An act wakes it.', 1000, 'asleep'), slug }, { 'retry-after': '1' });
-  }
-  /** How long a resident long-poll waits here for its world: its own deadline (at least 5 s, so a client asking with none
-   *  does not spin); a stream (no deadline) 30 s, under the 45 s a resident waits for a stream's next frame. */
-  const residentHoldMs = (rest, search) => /\/events\/?$/.test(rest) ? 30_000 : Math.max(5000, listenTimeoutMs(rest, search));
-  /** Park a resident long-poll until its world is awake: true once it is, false at `ms` or when the client goes. */
-  function park(req, res, slug, ms) {
-    return new Promise((done) => {
-      let set = parked.get(slug); if (!set) parked.set(slug, set = new Set());
-      const end = (v) => { clearTimeout(timer); parked.get(slug)?.delete(go); res.off('close', gone); done(v); };
-      const go = () => end(true), gone = () => end(false), timer = setTimeout(() => end(false), ms);
-      set.add(go); res.once('close', gone);
-    });
-  }
-  /** A world woke (thawed, or a use is booting it): its parked long-polls go to it. */
-  function wakeParked(slug) {
-    const set = parked.get(slug);
-    if (!set || sleeping(slug)) return;
-    parked.delete(slug); for (const go of set) go();
-  }
-  /** A parked long-poll goes to the world with what is left of its own deadline, so its client's timeout is never reached. */
-  function withDeadlineLeft(reqUrl, rest, search, spentMs) {
-    const q = new URLSearchParams(search), left = Math.max(0, listenTimeoutMs(rest, search) - spentMs);
-    if (/\/wait\/?$/.test(rest)) q.set('timeout', String(Math.floor(left / 1000)));
-    else if (/\/inbox\/listen\/?$/.test(rest)) q.set('timeoutMs', String(left));
-    else return reqUrl;
-    return `${reqUrl.split('?')[0]}?${q}`;
-  }
-  /** The world fell asleep under resident requests (a listen, a wait, a stream it no longer answers): each ends as a retry
-   *  (not yet answered) or a normal end (a stream), and the client's next ask waits here for the world to wake. */
-  function endResidents(slug) {
-    for (const res of residents.get(slug) ?? []) {
-      if (!res.headersSent) asleepRetry(res, slug);
-      else if (res.simStream) { res.on('error', () => {}); res.end(); }   // (a frozen world writes nothing more; its pipe ends at close)
-      else res.destroy();
-    }
-  }
   /** #2304 A3: a world's page (the web build's, with the world's own title and links) and the build's files, served here
    *  for a world that is not up. False: not a page or a file of the build (the caller loads the world, or refuses). */
   function worldPage(req, res, slug, w, rest, filesOnly = false) {
@@ -1414,129 +1017,6 @@ export async function openLauncher(cfg = {}) {
     let html; try { html = readFileSync(join(webDir, 'index.html'), 'utf8'); } catch { return false; }
     sendPage(req, res, w, pageMeta(w, slug, rest), (meta) => withWorldMeta(html, meta), robotsOf(slug, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-cache', ...head }));
     return true;
-  }
-  // ---------- #2299: still worlds leave memory (unloadStill; the contract is #2241's GET /__sim/still)
-  /** The world's own answer to "am I still, and until when", or null (no answer in 2 s, or a world without the route). */
-  async function readStill(port, slug) {
-    let s = null;
-    try { const r = await fetch(`http://127.0.0.1:${port}/__sim/still`, { signal: AbortSignal.timeout(2000) }); s = r.ok ? await r.json() : null; } catch { /* none */ }
-    if (slug) {
-      const at = Date.now();
-      if (s) stillSeen.set(slug, { ...s, at }); else stillSeen.delete(slug);
-      if (Number.isFinite(s?.ticksComputed) && Number.isFinite(s?.ticksJumped)) { const t = (tickSeen.get(slug) ?? []).filter((x) => at - x.at <= 3_600_000); t.push({ at, computed: s.ticksComputed, jumped: s.ticksJumped }); tickSeen.set(slug, t); }
-    }
-    return s;
-  }
-  /** #2233: every 30 s, each running world's still answer and Pss (the memory figure's sum reads it at most this often). */
-  async function lookAtWorlds() {
-    await Promise.all(registry.worlds.map(({ slug }) => { const k = pool.state(slug); return k?.status === 'running' && k.child && k.port && !k.frozen ? readStill(k.port, slug) : (stillSeen.delete(slug), null); }));
-    pool.memUse();
-  }
-  /** Before every stop (pool beforeStop): the world's horizon, recorded; a world that was not still, or did not say, is due at once. */
-  async function recordHorizon(k) {
-    if (!k.port || !registry.get(k.slug)) return;
-    const s = await readStill(k.port, k.slug), at = Date.now(), num = (v) => (Number.isFinite(v) ? v : null);
-    horizons.set(k.slug, s?.still === true ? { still: true, untilWallMs: num(s.untilWallMs), moveWallMs: num(s.moveWallMs), at } : { still: false, dueAt: at, at });
-    saveHorizons();
-  }
-  /** #2304 A5 (the next launcher, in a handover): the previous launcher has stopped `slug` and recorded its horizon. A
-   *  world that was still, with no visitor there or here, is not moved: it stays unloaded (false) and loads on this
-   *  release when next needed. Anything else is moved as before. */
-  function moveOnHandover(slug) {
-    let h = null; try { h = JSON.parse(readFileSync(horizonsFile, 'utf8'))[slug] ?? null; } catch { /* none: moved */ }
-    if (canaryRun?.slug === slug || h?.still !== true || h.visited || (live.get(slug) ?? 0) > 0 || (httpLive.get(slug) ?? 0) > 0 || (bootHeld.get(slug) ?? 0) > 0) return true;
-    horizons.set(slug, h); saveHorizons();
-    log(`${slug} left unloaded on this release: still, with no visitor`);
-    return false;
-  }
-  /** The world runs again: its recorded horizon and what its long-polls held are history. */
-  function loaded(slug) { if (pool.state(slug)?.stopped) return; caught.delete(slug); if (horizons.delete(slug)) saveHorizons(); }
-  /** A resident long-poll's kind, who asks (its token, never kept in the clear) and from which cursor. */
-  function holdAsk(req, rest, url) {
-    const q = url.searchParams, kind = /\/events\/?$/.test(rest) ? 'events' : /\/wait\/?$/.test(rest) ? 'wait' : 'listen';
-    const cursor = kind === 'events' ? req.headers['last-event-id'] ?? q.get('cursor') ?? q.get('after') : q.get('after');
-    return { kind, key: `${kind} ${req.headers.authorization ? short(req.headers.authorization) : '-'} ${kind === 'events' ? q.get('kinds') ?? '' : ''}`, cursor: String(cursor ?? '') };
-  }
-  /** "Nothing new" from an unloaded world, in each long-poll's own shape (never a 503: the world is merely still). */
-  function nothingNew(res, kind, cursor) {
-    if (res.writableEnded || res.destroyed) return;
-    res.on('error', () => {});
-    const h = { 'server-timing': launcherTiming(res, 'unloaded'), 'x-sim-cache': 'unloaded' };
-    if (kind === 'events') { if (!res.headersSent) res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache', ...h }); res.on('error', () => {}); res.end(': nothing new (the world is still)\n\n'); return; }
-    if (res.headersSent) { res.destroy(); return; }
-    json(res, 200, kind === 'wait' ? { events: [], cursor } : { inbox: null, backlog: [] }, h);
-  }
-  /** A world still for long enough leaves memory (A1): its ordinary clean stop, its horizon recorded on the way out. */
-  async function unloadSweep() {
-    if (!unloadStill || phase !== 'active' || gate || pool.closing || pool.fenced) return [];
-    const quiet = (slug, k) => k && k.status === 'running' && k.child && !k.frozen && !k.adopted && !k.ready && !k.stopped && !k.stopping && !closing.has(slug)
-      && !(live.get(slug) > 0) && !(httpLive.get(slug) > 0) && !(bootHeld.get(slug) > 0)
-      && Date.now() - (usedAt.get(slug) ?? startedAt) >= STILL.quietMs && Date.now() - (k.upSince ?? 0) >= STILL.servedMs;
-    const out = await Promise.all(registry.worlds.map(async ({ slug }) => {
-      const k = pool.state(slug);
-      if (!quiet(slug, k)) return null;
-      const s = await readStill(k.port, slug);
-      if (s?.still !== true || (Number.isFinite(s.untilWallMs) && s.untilWallMs - Date.now() < STILL.horizonMs) || !quiet(slug, k)) return null;
-      const stopping = pool.stop(slug);   // k.stopped from here: resident reads stay here, an act waits for the stop and loads it
-      // its resident long-polls in flight end as "nothing new"; the same ask again is held here (they held no news)
-      const held = new Map(); caught.set(slug, held);
-      for (const res of residents.get(slug) ?? []) { const a = res.simResident; if (!a) continue; held.set(a.key, a.kind === 'events' ? res.simLastId ?? a.cursor : a.cursor); nothingNew(res, a.kind, a.cursor); }
-      await stopping;
-      log(`${slug} unloaded: still${Number.isFinite(s.untilWallMs) ? ` until ${new Date(s.untilWallMs).toISOString()}` : ''}${Number.isFinite(s.moveWallMs) ? `, a body moves at ${new Date(s.moveWallMs).toISOString()}` : ''}`);
-      return slug;
-    }));
-    return out.filter(Boolean);
-  }
-  /** The alarm (A2): an unloaded world loads when a body is due to move or its next deadline nears (#2367 A1); one
-   *  unloaded while not still loads once there is room (#2475 A1). #2490: deadlines that fall together are loaded in
-   *  deadline order, each early enough that it and every world behind it can load in time, loadParallel at a time at the
-   *  pool's measured load time; before its deadline a load starts only into room (or with one world to unload for it, one
-   *  a pass), so it never holds a load slot waiting; and a world so loaded is not unloaded for room until its deadline
-   *  is dueGraceMs past (dueHeld), so early loads never unload one another. */
-  const alarmLoading = new Set(), dueHeld = new Map();
-  const heldForDue = (slug, now = Date.now()) => { const u = dueHeld.get(slug); if (u == null) return false; if (now < u) return true; dueHeld.delete(slug); return false; };
-  function alarmScan(now = Date.now()) {
-    if (!unloadStill || phase !== 'active' || gate || pool.closing || pool.fenced) return [];
-    const due = [], deadlines = []; let roomed = false;
-    for (const [slug, h] of horizons) {
-      const w = registry.get(slug);
-      if (!w || moved(w)) { horizons.delete(slug); saveHorizons(); continue; }   // D2b: a moved world has no alarm here
-      if (!sleeping(slug) || pool.state(slug)?.stopping || alarmLoading.has(slug)) continue;
-      // #2475 A1: a world stopped while not still (unloaded to make room, or not saying) is due at once: it loads again
-      // as soon as there is room, in the background rank, one per pass, and never unloads another world for it
-      if (!h.still) {
-        if (roomed || !pool.roomFor(slug).ok) continue;
-        roomed = true; alarmLoading.add(slug); due.push(slug);
-        pool.ensure(worldEnv(w), { passive: true, reason: 'background', timeoutMs: 0 }).then((p) => log(`${slug} loaded by its alarm (unloaded while not still; room now) on :${p}`), (e) => log(`${slug}: its alarm could not load it: ${e.message}`)).finally(() => alarmLoading.delete(slug));
-        continue;
-      }
-      // #2367 A1: any deadline (a reminder is one: edge.reminder.* in the world's horizon)
-      const dueAt = Math.min(h.moveWallMs ?? Infinity, h.untilWallMs ?? Infinity);
-      if (Number.isFinite(dueAt)) deadlines.push({ slug, w, h, dueAt });
-    }
-    // #2490: startAt[j] = min(dueAt[j] - leadMs, startAt[j + parallel] - loadMs): world j and the ones behind it in the
-    // load slots each load before their own deadline (a fixed lead loaded a burst late: the 15 Nov #2301 re-run, p50 59 s)
-    deadlines.sort((a, b) => a.dueAt - b.dueAt || (a.slug < b.slug ? -1 : 1));
-    const par = pool.o.loadParallel > 0 ? pool.o.loadParallel : Infinity, loadMs = pool.loadMs() ?? STILL.loadMs, startAt = [];
-    for (let j = deadlines.length - 1; j >= 0; j--) startAt[j] = Math.min(deadlines[j].dueAt - STILL.leadMs, j + par < deadlines.length ? startAt[j + par] - loadMs : Infinity);
-    const early = []; let unloading = false;
-    for (const [j, { slug, w, h, dueAt }] of deadlines.entries()) {
-      if (startAt[j] > now) continue;
-      if (now < dueAt) {
-        const r = pool.roomFor(slug, [...pool.loadWaiting.map((x) => x.k.world), ...early]);
-        if (!r.ok) { if (r.low || unloading || !pool.roomVictim(slug, now)) continue; unloading = true; }
-        early.push(worldEnv(w));
-      }
-      const listener = now - (residentAt.get(slug) ?? -Infinity) < STILL.listenerMs;
-      const why = h.moveWallMs != null && h.moveWallMs === dueAt ? 'a body is due to move' : listener ? 'its next event, with a listener' : 'its next deadline';
-      const ahead = Math.max(0, Math.round((dueAt - now) / 1000));
-      alarmLoading.add(slug); due.push(slug);
-      // #2304: in the load queue behind acts and visitors: a listener's alarm, then a wind-down step
-      pool.ensure(worldEnv(w), { passive: true, reason: why === 'a body is due to move' && !listener ? 'winddown' : 'listener', timeoutMs: 0 })
-        .then((p) => { dueHeld.set(slug, Math.max(dueAt, Date.now()) + STILL.dueGraceMs); log(`${slug} loaded by its alarm (${why}${ahead ? `, asked ${ahead} s before it` : ''}) on :${p}`); }, (e) => log(`${slug}: its alarm could not load it: ${e.message}`))
-        .finally(() => alarmLoading.delete(slug));
-    }
-    return due;
   }
   /** #896: the published docs pages the build lists (docs/pages.json), for the sitemap; re-read when the build changes. */
   let docsList = { at: -1, pages: [] };
@@ -1566,43 +1046,26 @@ export async function openLauncher(cfg = {}) {
    *  reaches a world. */
   function mcpNotHere(req, res) { json(res, 404, { code: 'mcp.not-here', message: 'This server does not answer MCP: the front door routes it to the chat-app connector.' }); }
   function robotsOf(slug, headers) { const w = slug ? registry.get(slug) : null; return w && isUnlisted(w) ? { ...headers, 'x-robots-tag': NOINDEX } : headers; }
-  function proxyHttp(req, res, targetPort, { tee, path, retry, soul, maxBody = 0, slug = null, noindex = false, onData, keep, pageStream = null, pageBodies = null, host = '127.0.0.1' } = {}) {
+  function proxyHttp(req, res, targetPort, { path, noindex = false, host = '127.0.0.1' } = {}) {
     if (clientGone(req, res)) return;
     const sent = performance.now();
     // Behind Caddy (a public origin other than our own) keep the visitor's x-forwarded-for, so per-person limits in
     // the worlds see people, not the proxy; locally it is set to the connecting address as before.
     const xff = behindProxy && req.headers['x-forwarded-for'] ? req.headers['x-forwarded-for'] : (req.socket.remoteAddress ?? '127.0.0.1');
     const up = request({ agent: WORLD_AGENT, hostname: host, port: targetPort, path: path ?? req.url, method: req.method, headers: { ...hopless(req.headers), 'x-forwarded-for': xff } }, (r) => {
-      if (res.headersSent) { r.resume(); return; }   // #2299: answered here meanwhile ("nothing new" as its world unloaded)
       // hop-by-hop headers stay on their hop: an upstream `connection: keep-alive` would turn this server's own choice
       // back on (forward() closes after its response; Node lets a user connection header override that)
-      const { connection: _c, 'keep-alive': _k, 'x-sim-account': account, ...headers } = r.headers;
+      const { connection: _c, 'keep-alive': _k, 'x-sim-account': _a, ...headers } = r.headers;
       // #1750 A2: the launcher's own wait (ceilings, a waking world) and the world's whole answer as seen from here, after the
       // world's own `world;dur` and `queue;dur`: upstream minus world is the hop and the world's event-loop wait before it read the request
       const now = performance.now(), mine = `launcher;dur=${((req.simT0 !== undefined ? sent - req.simT0 : 0)).toFixed(1)}, upstream;dur=${(now - sent).toFixed(1)}`;
       headers['server-timing'] = headers['server-timing'] ? `${headers['server-timing']}, ${mine}` : mine;
-      if (soul && account) ceilings.learn(soul, account);   // lane L1: the account a Soul token belongs to (never shown to the client)
-      if (slug) sawLoad(slug, r.headers['x-sim-load']);
-      if (keep) keep(r);   // #2515: the world page, kept for the next arrivals
-      if (pageStream && r.statusCode === 200 && /^text\/html\b/.test(headers['content-type'] ?? '') && !headers['content-encoding']) {
-        const chunks = []; r.on('data', (c) => chunks.push(c)); r.on('error', () => res.destroy());
-        // B3-1: the whole page is sent with its length, so a chunked answer's transfer-encoding goes (both is an invalid response)
-        const { 'transfer-encoding': _te, ...whole } = headers;
-        r.on('end', () => { const body = Buffer.from(withV2Stream(Buffer.concat(chunks).toString('utf8'), pageStream, pageBodies)); res.writeHead(200, robotsOf(slug, { ...whole, 'content-length': String(body.length) })).end(body); });
-        return;
-      }
-      res.writeHead(r.statusCode ?? 502, noindex ? { ...headers, 'x-robots-tag': NOINDEX } : robotsOf(slug, headers));
-      if (tee && (r.statusCode ?? 0) < 300) { const chunks = []; r.on('data', (c) => { if (chunks.length < 64) chunks.push(c); }); r.on('end', () => { try { tee(JSON.parse(Buffer.concat(chunks).toString('utf8'))); } catch { /* not json */ } }); }
-      if (onData) r.on('data', onData);
+      res.writeHead(r.statusCode ?? 502, noindex ? { ...headers, 'x-robots-tag': NOINDEX } : headers);
       r.pipe(res);
     });
-    // A world that was just handed over (or restarted) refused the connection before answering: a GET/HEAD is asked again
-    // once (the retry waits for the world to be back), so a page or poll in flight sees a short wait, not an error.
-    up.on('error', (e) => { if (process.env.SIM_PROXY_DEBUG === '1' && !clientGone(req, res)) log(`proxy ${req.method} ${(path ?? req.url).split('?')[0]}: ${e.code ?? e.message} reused=${up.reusedSocket} headersSent=${res.headersSent}`); if (!res.headersSent && retry) retry(); else if (!res.headersSent) json(res, 502, { ok: false, code: 'world.unavailable' }); else res.destroy(); });
+    up.on('error', (e) => { if (process.env.SIM_PROXY_DEBUG === '1' && !clientGone(req, res)) log(`proxy ${req.method} ${(path ?? req.url).split('?')[0]}: ${e.code ?? e.message} reused=${up.reusedSocket} headersSent=${res.headersSent}`); if (!res.headersSent) json(res, 502, { ok: false, code: 'world.unavailable' }); else res.destroy(); });
     req.on('aborted', () => up.destroy()); res.on('close', () => up.destroy());
-    // lane L1: a Soul API body without a content-length is cut off at its ceiling (one with one was refused before)
-    if (maxBody > 0 && !req.readableEnded) { let n = 0; req.on('data', (c) => { n += c.length; if (n > maxBody) { up.destroy(); req.unpipe(up); if (!res.headersSent) json(res, 413, { ok: false, code: 'request.too-large', message: `a request body may be at most ${Math.round(maxBody / 1024)} KB` }, { connection: 'close' }); } }); }
-    if (req.readableEnded) up.end(); else req.pipe(up);   // a retried GET: its (empty) body was already read
+    if (req.readableEnded) up.end(); else req.pipe(up);
   }
   /** #2393: a browser asking for one of a world's pages (not the Soul API, MCP, the launcher's routes or a file). */
   // #6360: the site's own "No page here", static: no script, nothing loaded from elsewhere, the path escaped
@@ -1612,49 +1075,9 @@ export async function openLauncher(cfg = {}) {
       .end(req.method === 'HEAD' ? undefined : `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>No page here</title><body style="font:16px system-ui;max-width:640px;margin:12vh auto;padding:0 20px"><h1>No page here</h1><p>There is nothing at ${shown}.</p><p><a href="${B}/">See the worlds</a></p>`);
   };
   const pageAsk = (req, rest) => (req.method === 'GET' || req.method === 'HEAD') && !/^\/(?:v1|mcp|__)(?:\/|$)/.test(rest) && !extname(rest) && String(req.headers.accept ?? '').includes('text/html');
-  /** #2393: a page asked of a world still loading (or waiting for room) gets a small page that names the world and asks
-   *  again by itself every `s` seconds (a meta refresh: no script, nothing loaded from elsewhere) until the world answers.
-   *  Still a 503 with Retry-After, so nothing caches or indexes it. */
-  function wakingPage(req, res, slug, s) {
-    const name = String(registry.get(slug)?.name ?? slug).replace(/[<>&"']/g, (c) => `&#${c.charCodeAt(0)};`);
-    const body = Buffer.from(`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="refresh" content="${s}"><meta name="robots" content="noindex"><title>${name} is waking up · Souls</title><style>:root{color-scheme:light dark}body{font:16px/1.5 system-ui,sans-serif;max-width:560px;margin:18vh auto;padding:0 20px}p{opacity:.75}</style></head><body><h1>${name} is waking up</h1><p>This world was resting and is loading now. This page tries again every ${s} seconds and opens the world as soon as it is ready.</p></body></html>`);
-    res.writeHead(503, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store', 'retry-after': String(s), 'x-robots-tag': NOINDEX, 'x-sim-cache': 'waking', 'content-length': String(body.length), 'server-timing': launcherTiming(res, 'answered') }).end(req.method === 'HEAD' ? undefined : body);
-  }
-  /** ensure() refused: a world handed over (or going back) is asked through the keeper, any other is answered 503. */
-  async function unreachable(req, res, slug, e, rest = null) {
-    if (e.code === 'handed-over' && retiredTo) { forward(req, res); return; }
-    // our canary failed and the world is going back to the previous launcher: wait for the keeper to switch back
-    if (await waitHandBack(slug, e)) { forward(req, res); return; }
-    if ((e.code === 'capacity' || e.code === 'starting') && rest != null && pageAsk(req, rest)) { ceilings.note(slug, 'world.waking', e.code === 'capacity' ? 'memory' : 'boot'); wakingPage(req, res, slug, e.code === 'capacity' ? 15 : 5); return; }
-    if (e.code === 'capacity') { ceilings.note(slug, 'world.waking', 'memory'); json(res, 503, { ...refusalBody('world.waking', `The world is waiting for room to load: ${e.message}. It asked you to wait 15 s`, 15_000, 'memory'), slug }, { 'retry-after': '15', 'cache-control': 'no-store' }); return; }
-    json(res, 503, { ok: false, code: WORLD_CODES[e.code] ?? 'world.unavailable', slug, message: e.message }, { 'retry-after': e.code === 'held' ? '60' : e.code === 'starting' ? '5' : '3', ...(e.code === 'starting' ? { 'cache-control': 'no-store' } : {}) });
-  }
-  /** #2231: hold a Soul API call until its booting world listens, at most `ms` (the call's own deadline). Resolves with
-   *  the ms it waited, or null once it was answered here (over the world's cap, past its deadline, a refused boot) or its
-   *  client went. The world's boot goes on either way; a held call never starts or stops one. */
-  async function holdForBoot(req, res, slug, w, ms, passive) {
-    const n = bootHeld.get(slug) ?? 0;
-    if (n >= BOOT_HOLD_MAX) {
-      ceilings.note(slug, 'world.busy', 'boot');
-      json(res, 503, { ...refusalBody('world.busy', `The world is starting up and ${n} calls are already waiting for it. It asked you to wait 5 s`, 5000, 'boot'), slug }, { 'retry-after': '5', 'cache-control': 'no-store' });
-      return null;
-    }
-    bootHeld.set(slug, n + 1);
-    const t0 = Date.now();
-    let gone, out;
-    const left = new Promise((r) => { gone = () => r('gone'); res.once('close', gone); });
-    try { out = await Promise.race([pool.ensure(worldEnv(w), { timeoutMs: Math.max(1, ms), passive, reason: passive ? 'listener' : 'act' }).then(() => 'up'), left]); }
-    catch (e) { out = e; }
-    finally { res.off('close', gone); const m = (bootHeld.get(slug) ?? 1) - 1; if (m > 0) bootHeld.set(slug, m); else bootHeld.delete(slug); }
-    if (out === 'gone' || clientGone(req, res)) return null;
-    if (out === 'up') return Date.now() - t0;
-    if (out?.code !== 'starting') { await unreachable(req, res, slug, out); return null; }
-    const b = pool.status(slug).boot, s = (x) => Math.round(x / 1000);
-    ceilings.note(slug, 'world.waking', 'boot');
-    json(res, 503, { ...refusalBody('world.waking', `The world is still loading${b ? ` (for ${s(Date.now() - b.since)} s${b.stage ? `, at ${b.stage}` : ''})` : pool.status(slug).status === 'waiting' ? ' (waiting for its turn to load)' : ''}; this call waited ${s(Date.now() - t0)} s for it, its own limit. It asked you to wait 5 s`, 5000, 'boot'), slug }, { 'retry-after': '5', 'cache-control': 'no-store' });
-    return null;
-  }
-  async function toWorld(req, res, slug, url, retried = false) {
+  /** A registry world no route sends to the new engine: nothing here runs it. */
+  const oldEngine = (res, slug) => json(res, 503, { ok: false, code: 'world.old-engine', slug, message: `world ${slug} would run on the old engine, which this launcher does not start` }, { 'retry-after': '3' });
+  async function toWorld(req, res, slug, url) {
     const w = registry.get(slug);
     if (cutover?.handle(req, res, w, url, { cold: oldCold(w), config: () => movedConfig(w) })) return;
     if (w && closing.has(slug)) { json(res, 503, { ok: false, code: 'world.closing', slug }, { 'retry-after': '5' }); return; }
@@ -1676,54 +1099,22 @@ export async function openLauncher(cfg = {}) {
     }
     // #2540: uploads paused site-wide: a POST to one of the world's upload routes is answered here (reads and everything else pass)
     if (req.method === 'POST' && UPLOAD_ROUTE.test(url.pathname.slice(wp(slug).length)) && !registry.site().uploads) { res.shouldKeepAlive = false; json(res, 503, ...SITE_PAUSED.uploads); return; }
-    // lane L1 (LOAD-CONTRACT §4): the Soul API of a world just restarted or at red/black is answered here at once, and
-    // that of a booting world waits here for it (#2231), both before the ceilings: a boot is not a client's fault
-    const edgeRest = url.pathname.slice(wp(slug).length) || '/', edgeCls = !retried && edgeRest.startsWith('/v1/edge/') ? requestClass(edgeRest, req.method) : null;
-    let held = edgeCls ? admission(slug, { cls: edgeCls, soul: ceilings.soulOf(req) }) : null, path;
-    // #2231: a call to a booting world waits here for it (up to its own deadline, bootHoldMax per world) and is then
-    // admitted as any other; a listen or wait goes on with what is left of its deadline
-    if (held?.scope === 'boot') {
-      const waited = await holdForBoot(req, res, slug, w, edgeCls === 'listen' ? listenTimeoutMs(edgeRest, url.search) : BOOT_HOLD_MS, !!residentRead(edgeRest, req.method));
-      if (waited == null) return;
-      if (edgeCls === 'listen') path = withDeadlineLeft(req.url, edgeRest, url.search, waited);
-      held = admission(slug, { cls: edgeCls, soul: ceilings.soulOf(req) });
-    }
-    // Stage B (lane B-port): shedding is for a world that cannot answer. At red/black a C2 read its read workers answer
-    // (live.json lists them, lag ≤ READ_SHED_LAG_GENS) goes to them instead of being refused here (counted by level)
-    if (held?.scope?.startsWith('load:') && readTarget(slug, w, edgeRest, req.method, url.search, { maxLagGens: READ_SHED_LAG_GENS })) held = null;
-    if (held) { ceilings.note(slug, held.code, held.scope); json(res, 503, { ...refusalBody(held.code, held.message, held.s * 1000, held.scope), slug }, { 'retry-after': String(held.s), 'cache-control': 'no-store' }); return; }
-    // lane L1: the Soul API's ceilings (flood.mjs soulCeilings), answered at once without the world
-    // lane B-serve: a C2 read the world's read workers will answer is exempt from the world budget (main's share); it is
-    // charged if it reaches main after all (no worker by the time it is routed, a fallback, a worker that forwarded it)
-    const toWorker = !retried && !!readTarget(slug, w, edgeRest, req.method, url.search);
-    // lane srv-shed: a listen over its listen ceiling is held up to listenHoldMs for a slot (the oldest listener on that
-    // key released first once it is past its own deadline) and answered; refused at once only at red/black
-    const level = levelOf(slug);
-    let gated = retried ? null : ceilings.check(req, slug, edgeRest, behindProxy, { toWorker, level, deadlineMs: edgeCls === 'listen' ? listenTimeoutMs(edgeRest, url.search) : 0, evict: () => res.destroy() });
+    // lane L1: the Soul API's ceilings (flood.mjs soulCeilings), answered at once without the world; a listen over its
+    // listen ceiling is held up to listenHoldMs for a slot (the oldest listener on that key released first once it is
+    // past its own deadline) and answered
+    const edgeRest = url.pathname.slice(wp(slug).length) || '/', listen = edgeRest.startsWith('/v1/edge/') && requestClass(edgeRest, req.method) === 'listen';
+    let gated = ceilings.check(req, slug, edgeRest, behindProxy, { deadlineMs: listen ? listenTimeoutMs(edgeRest, url.search) : 0, evict: () => res.destroy() });
     if (gated?.hold) { gated = await gated.hold(() => clientGone(req, res)); if (!gated) return; if (clientGone(req, res)) { gated.release?.(); return; } }
     if (gated?.refuse) { json(res, gated.refuse.status, gated.refuse.body, gated.refuse.headers); return; }
-    // lane srv-shed (LOAD-CONTRACT §2b): at amber a C2 read is served, marked with the dark soul.slow-down hint (headers
-    // only; no refusal, the world's own admission still applies)
-    if (edgeCls === 'C2' && level === 'amber') { res.setHeader('x-sim-hint', SLOW_DOWN_HINT.header); res.setHeader('x-sim-hint-retry-after-ms', String(SLOW_DOWN_HINT.retryAfterMs)); res.setHeader('x-sim-hint-message', SLOW_DOWN_HINT.message); }
     if (gated) res.once('close', gated.release);
-    // P2: one flooding visitor or agent is refused here (every world shares this loop), before its world is contacted: a
-    // refusal neither boots nor wakes a sleeping world, keeps it awake, counts as its use, nor counts as a look or an agent
-    const flooded = retried ? null : flood(req, url.pathname.slice(wp(slug).length) || '/', behindProxy, slug);
+    // P2: one flooding visitor or agent is refused here (every world shares this loop)
+    const flooded = flood(req, url.pathname.slice(wp(slug).length) || '/', behindProxy, slug);
     if (flooded) { refuseSlowly(req, res, flooded); return; }
-    // a monitor's or the homepage's read (health, config, status, no token) is answered, waking the world if it sleeps, but
-    // is not a visit: it neither keeps the world awake nor counts as its last use (lane P3; sim-watch polls every 5 min)
-    // #2304 A3/A4: a world that is not up serves its page and the web build's files from here, without loading it: to a
-    // declared crawler always (and nothing else: a crawler never loads a world, nor thaws one), to anyone with
-    // --unload-still. The world loads when the page's live connection or its first data request arrives.
-    // 24 Nov: a visitor's page of a world routed to the new engine whose old process is not awake (oldCold) is the launcher's own
-    // (routeOnlyPage: the world's inline config with its stream), with the build's files, and loads nothing: the bare
-    // page said "There is no world at this address" (its /v1/config is the new client's), and loading the old world for
-    // its page cost about 3 s and made the page depend on it (#4561).
-    const crawler = crawlerAgent(req.headers['user-agent']), k0 = pool.state(slug);
-    // Its other old reads are answered as a world's with no old twin (its sign-in here, the rest 404 world.new-engine), so
-    // none of them (the page's visitors, context, seq) wakes it either: the page draws the world from its stream.
+    // 24 Nov: a world routed to the new engine: its page is the launcher's own (routeOnlyPage: the world's inline config
+    // with its stream), with the build's files (#4561). Its other old reads are answered as a world's with no old twin
+    // (its sign-in here, the rest 404 world.new-engine): the page draws the world from its stream.
     // D2b (0.134): every request of a moved world is answered here, a crawler's too: anything else is 404 world.new-engine
-    // (Explore's place pictures among them: the page keeps those places as text), and its old process never starts.
+    // (Explore's place pictures among them: the page keeps those places as text).
     if (moved(w)) {
       if (routeOnlyPage(req, res, w, edgeRest) || worldPage(req, res, slug, w, edgeRest, true)) return;
       if (movedAsset(req, res, edgeRest) || shots.serve(req, res, slug, edgeRest)) return;
@@ -1732,231 +1123,14 @@ export async function openLauncher(cfg = {}) {
       if (req.method === 'POST' && edgeRest === '/v1/world/context/views') { await noPictures(req, res, slug, w); return; }
       json(res, 404, { ok: false, code: 'world.new-engine', slug, message: 'This world runs on the new engine; this old route is not served for it.' }, { 'cache-control': 'no-store' }); return;
     }
-    // #8158: a shared Soul's path is the launcher's page (its card; the old world serves no such path)
-    if (soulPathId(edgeRest) && worldPage(req, res, slug, w, edgeRest)) return;
-    if (crawler ? pool.status(slug).status !== 'running' : unloadStill && !k0?.child && !k0?.adopted) {
-      // #4561: a visitor's page of a routed world is never the bare one (its /v1/config is the new client's: "There is no
-      // world at this address"); with no old views published it loads the world (above: published, the launcher's page)
-      if (worldPage(req, res, slug, w, edgeRest, !crawler && !!cutover?.v2Stream(w))) return;
-      if (crawler) { json(res, 503, { ok: false, code: 'world.unloaded', slug, message: 'This world is not loaded; its page is served without it.' }, { 'retry-after': '3600', 'cache-control': 'no-store' }); return; }
-    }
-    const resident = residentRead(edgeRest, req.method);
-    const passive = !!resident || (PASSIVE_READ.test(url.pathname) && (req.method === 'GET' || req.method === 'HEAD') && !req.headers.authorization) || eyesAgent(req.headers['user-agent']);
-    const ask = resident === 'hold' ? holdAsk(req, edgeRest, url) : null;
-    if (unloadStill) { if (resident) residentAt.set(slug, Date.now()); else if (!passive) usedAt.set(slug, Date.now()); }
-    // #2299: an unloaded world (still) never answers its residents 503: the poll gets the kept picture, its clock moved on;
-    // a long-poll at the cursor it held when the world unloaded is held here and answered "nothing new" at its deadline.
-    // Anything this launcher cannot answer truly (no picture kept for the caller, another cursor) loads the world.
-    const cold = !!resident && sleeping(slug) && unloaded(slug);
-    // #2475 A2: a live poll of a world unloaded while not still (to make room; its alarm loads it once there is room) is
-    // answered as an unloaded one: its kept picture with the clock moved on, never the picture as kept
-    const roomOut = resident === 'live' && !cold && unloadStill && sleeping(slug) && horizons.has(slug);
-    const hold = cold ? (resident === 'live' ? liveKept.has(c3Key(req, slug, url)) : caught.get(slug)?.get(ask.key) === ask.cursor) : !!resident && sleeping(slug);
-    // #1997: a resident's poll or long-poll never wakes or boots a sleeping world: the poll gets the last live picture, a
-    // long-poll waits here for the world to wake (then goes on with what is left of its own deadline) or ends as a retry
-    if (hold) {
-      if (resident === 'live') { asleepLive(req, res, slug, url, cold || roomOut); return; }
-      const t0 = Date.now();
-      if (!(await park(req, res, slug, residentHoldMs(edgeRest, url.search)))) { if (!clientGone(req, res)) { if (unloaded(slug) && sleeping(slug)) nothingNew(res, ask.kind, ask.cursor); else asleepRetry(res, slug); } return; }
-      path = withDeadlineLeft(req.url, edgeRest, url.search, Date.now() - t0);
-    }
-    let p;
-    // #2304: the load's place in the queue (an act or god call first) and the hold, past which the answer is world.waking
-    const reason = resident ? 'listener' : passive ? 'background' : edgeRest.startsWith('/v1/god/') ? 'god' : req.headers.authorization || /^\/(?:v1\/(?:edge|god|agent)\/|mcp\b)/.test(edgeRest) ? 'act' : 'visitor';
-    try { p = await pool.ensure(worldEnv(w), { passive, reason, timeoutMs: BOOT_HOLD_MS, why: `${req.method} ${edgeRest.split('/').slice(0, 3).join('/') || '/'}${resident ? ` ${resident}` : ''}` }); }   // (no ids or codes)
-    catch (e) { await unreachable(req, res, slug, e, edgeRest); return; }
-    if (clientGone(req, res)) return;   // before httpLive: a closed response never fires 'close' again to undo it
-    // a request in flight (a god's long-poll listen, a slow upload) keeps the world awake (pool busy), and its end counts as
-    // use; a resident's does neither (#1997), and is ended cleanly if the world falls asleep under it (endResidents)
-    if (resident) { let s = residents.get(slug); if (!s) residents.set(slug, s = new Set()); s.add(res); res.simStream = /\/events\/?$/.test(edgeRest); res.simResident = ask; res.once('close', () => s.delete(res)); }
-    else {
-      httpLive.set(slug, (httpLive.get(slug) ?? 0) + 1);
-      res.once('close', () => { const n = (httpLive.get(slug) ?? 1) - 1; if (n > 0) httpLive.set(slug, n); else httpLive.delete(slug); const k = pool.state(slug); if (k && !passive) k.lastUsed = Date.now(); });
-    }
-    const rest = retried ? url.pathname : observe(slug, req, url);
-    if (req.method === 'POST' && CLAIM_PATHS.has(rest) && claimLocked(w)) { json(res, 403, { ok: false, code: 'not-claimable', message: 'this world is not open for claiming' }); return; }
-    const tee = req.method === 'POST' && rest === '/v1/god/preview' ? (body) => { if (typeof body?.id !== 'string') return; const s = seenOf(slug); s.previews.unshift({ id: body.id, accepted: !!body.accepted, summary: body.summary ?? null, failures: body.failures ?? null, at: Date.now() }); s.previews.length = Math.min(s.previews.length, 20); } : undefined;
-    const again = !retried && (req.method === 'GET' || req.method === 'HEAD') ? () => void toWorld(req, res, slug, url, true).catch(() => { if (!res.headersSent) json(res, 502, { ok: false, code: 'world.unavailable' }); }) : undefined;
-    const lim = ceilings.limits(slug);
-    if (gated?.cls === 'C3' && req.method === 'GET') { void cachedRead(req, res, p, slug, url, HOT.has(levelOf(slug)) ? Math.max(lim.c3CacheMs, 2000) : lim.c3CacheMs); return; }
-    // #2308 follow-up: a viewer's other arrival reads. Keyed as a C3 read (its token, if any, is part of the key) and by the
-    // world process (a restart may be a new build); config also by the host headers its URLs are made from.
-    if (req.method === 'GET' && (rest === '/v1/config' || PART_PATH.test(rest))) {
-      const st = pool.status(slug), gen = `${st.pid ?? ''}:${st.upSince ?? ''}`, part = rest !== '/v1/config';
-      const key = `${c3Key(req, slug, url)} ${gen}${part ? '' : ` ${req.headers['x-forwarded-host'] ?? ''} ${req.headers['x-forwarded-proto'] ?? ''} ${req.headers.host ?? ''}`}`;
-      void cachedRead(req, res, p, slug, url, part ? PART_TTL_MS : HOT.has(levelOf(slug)) ? Math.max(lim.c3CacheMs, 2000) : lim.c3CacheMs, { cache: part ? partCache : c3, key, storable: shareable });
-      return;
-    }
-    // #2515 (E3): the world page. It is the same for every caller (no cookie, nonce or per-caller value) and every query, so
-    // it is kept by its path, the world process and the host headers its URLs are made from, never by the query (a random
-    // one would pass the cache) or the cookie. Only an answer the world marks as its page (X-Sim-Page), from a GET that
-    // reached it, is kept; arrivals while it is asked wait for it (a wave costs one build). The world's other routes are
-    // proxied as before. Its robots tag is the world's own rule, set for each request. Only a GET that asks for HTML (a
-    // browser's arrival) is a page: any other GET, such as a long-poll, never waits behind another caller's flight.
-    // #4177: the page of a world routed to v2 names its stream in its inline config (written as it leaves, never kept)
-    let keep, pageStream = null, pageBodies = null;
-    if (req.method === 'GET' && /\btext\/html\b/.test(String(req.headers.accept ?? '')) && !/^\/(?:v1|mcp|__)(?:\/|$)/.test(edgeRest) && !extname(edgeRest)) {
-      const st = pool.status(slug), pageKey = `page ${slug} ${edgeRest} ${st.pid ?? ''}:${st.upSince ?? ''} ${req.headers['x-forwarded-host'] ?? ''} ${req.headers['x-forwarded-proto'] ?? ''} ${req.headers.host ?? ''}`;
-      pageStream = cutover?.v2Stream(w) ?? null; pageBodies = pageStream ? { ...cutover.v2Fields(w), ...looks.of(slug) } : null;   // B3-2b: v2Bodies, v2Gateway, v2Directory; look
-      // #4177: at route time the old world's static views are published beside the stream (once; cutover.mjs publish)
-      if (pageStream && p) void cutover.publish(w, async (path) => { const r = await fetch(`http://127.0.0.1:${p}${path}`, { signal: AbortSignal.timeout(10_000) }); return { status: r.status, body: Buffer.from(await r.arrayBuffer()) }; })
-        .then((m) => { if (m?.unwritable) log(`cutover: ${slug}'s static views held in memory, served as published: cutover.static-unwritable (${m.unwritable}); give the binding a staticDir under the unit's ReadWritePaths`); })
-        .catch((e) => log(`cutover: ${slug}'s static views not published (${e?.message ?? e})`));
-      let kept = c3.peek(pageKey, PAGE_TTL_MS), tag = 'hit';
-      if (!kept && !retried && pageFlights.has(pageKey)) { kept = await pageFlights.get(pageKey); tag = 'shared'; if (clientGone(req, res)) return; }
-      if (kept) {
-        const { 'server-timing': _t, 'x-robots-tag': _r, ...headers } = kept.headers;
-        if (headers['x-sim-page'] !== 'index' || req.url.includes('?')) headers['x-robots-tag'] = NOINDEX;   // as apps/server/src/http.ts (INDEXABLE)
-        const body = pageStream ? Buffer.from(withV2Stream(kept.body.toString('utf8'), pageStream, pageBodies)) : kept.body;
-        res.writeHead(200, robotsOf(slug, { ...headers, 'content-length': String(body.length), 'server-timing': launcherTiming(res, 'cache'), 'x-sim-cache': tag })).end(body);
-        return;
-      }
-      // the first arrival asks the world; the flight ends with the kept page, or with nothing (not the page, an error, gone)
-      let done = () => {};
-      if (!retried && !pageFlights.has(pageKey)) {
-        const flight = new Promise((y) => { done = (v) => { if (pageFlights.get(pageKey) === flight) pageFlights.delete(pageKey); y(v); }; });
-        pageFlights.set(pageKey, flight); res.once('close', () => done(null));
-      }
-      keep = (u) => {
-        if (u.statusCode !== 200 || !/^(index|world)$/.test(u.headers['x-sim-page'] ?? '') || u.headers['content-encoding'] || !shareable({ headers: u.headers })) { done(null); return; }
-        const chunks = []; u.on('data', (c) => chunks.push(c)); u.on('error', () => done(null));
-        u.on('end', () => {
-          const { connection: _c, 'keep-alive': _k, 'transfer-encoding': _t, 'x-sim-account': _a, ...headers } = u.headers, body = Buffer.concat(chunks), r = { status: 200, headers: { ...headers, 'content-length': String(body.length) }, body };
-          if (body.length <= c3.maxBytes) c3.keep(pageKey, r);
-          done(r);
-        });
-      };
-    }
-    // #2299: the last event id a resident's stream was sent (the cursor it holds if its world unloads under it)
-    const onData = unloadStill && ask?.kind === 'events' ? (c) => { const m = String(c).match(/(?:^|\n)id: ?([^\r\n]*)/g); if (m) res.simLastId = m.at(-1).replace(/^\n?id: ?/, ''); } : undefined;
-    const opts = { tee, path, retry: again, soul: gated?.soul, slug, onData, keep, pageStream, pageBodies, maxBody: rest.startsWith('/v1/edge/') && !rest.startsWith('/v1/edge/body/uploads') ? lim.maxBodyKb * 1024 : 0 };
-    // Boot, throttling and pool waits may have crossed the switch. Admission is checked again before forwarding.
-    if (cutover?.handle(req, res, w, url)) return;
-    // Stage B (lane B-port): a C2 read the world's read workers answer goes to their port (only with read workers on)
-    const rp = retried ? null : readTarget(slug, w, rest, req.method, url.search);
-    if (rp) { proxyRead(req, res, slug, rp, p, { ...opts, worldDeferred: !!gated?.worldDeferred }); return; }
-    if (gated?.worldDeferred) { const no = ceilings.chargeWorld(slug); if (no) { json(res, no.refuse.status, no.refuse.body, no.refuse.headers); return; } }
-    proxyHttp(req, res, p, opts);
-  }
-  // ---------- Stage B (lane B-port; LOAD-CONTRACT §4 readPort): C2 reads to the world's read workers. Only for a world
-  // whose read workers are on (registry readWorkers, SIM_READ_WORKER=1): otherwise nothing here runs and every request
-  // goes to main exactly as before. The world says in live.json (pid-checked, re-read at most once a second) which
-  // ports and which routes its workers answer; `around` (C1) and every C1 stay on main; while the workers serve the
-  // spike's subset (read.subset) only query-less GETs of those routes go there. A worker error, a 5xx or no answer in
-  // READ_TIMEOUT_MS: asked of main once, counted. The ceilings apply unchanged; the proxy's red/black C2 shed does not
-  // apply to a read the workers answer while their lag is ≤ READ_SHED_LAG_GENS (cfg.readShedLagGens, default 2).
-  const READ_TIMEOUT_MS = 2000, READ_LIVE_MS = 1000, READ_LIVE_MAX_AGE_MS = 10_000, READ_SHED_LAG_GENS = cfg.readShedLagGens ?? 2;
-  const READ_GET = /^\/v1\/edge\/(here|observe|capabilities|view)$/;
-  const captionOnly = (search) => { const q = new URLSearchParams(search ?? ''); return ['only', '1', 'true'].includes(q.get('alt') ?? '') && !q.has('gaze'); };
-  const readStats = new Map();   // slug -> { routed, fallback, lastFallback }
-  const readLives = new Map();   // slug -> { at, pid, live, rr }
-  function readTarget(slug, w, rest, method, search, { maxLagGens = Infinity } = {}) {
-    if (!readWorkersOf(w, cfg.readWorkerEnv ?? process.env)) return null;
-    const name = method === 'GET' ? (rest === '/healthz/read' ? 'healthz' : READ_GET.exec(rest)?.[1]) : null;
-    if (!name) return null;
-    const k = pool.state(slug), pid = k?.child?.pid ?? k?.adopted?.pid, now = Date.now();
-    if (!pid) return null;
-    let e = readLives.get(slug);
-    if (!e || e.pid !== pid || now - e.at >= READ_LIVE_MS) {
-      const v = readLive(registry.worldDir(slug));
-      e = { at: now, pid, live: v && v.pid === pid ? v : null, rr: e?.rr ?? 0 }; readLives.set(slug, e);
-    }
-    const r = e.live?.read, ports = Array.isArray(r?.ports) ? r.ports.filter((x) => Number.isInteger(x) && x > 0) : [];
-    if (!r || !ports.length || now - e.live.at > READ_LIVE_MAX_AGE_MS) return null;
-    if (name !== 'healthz' && (!r.routes?.includes(name) || (r.subset && search))) return null;
-    // a view's picture is drawn by main's render worker (and served from main), a gaze is an attention write: main's.
-    // The workers compute the caption (?alt=only) only (lane B-serve)
-    if (name === 'view' && !captionOnly(search)) return null;
-    if (!(Number(r.lagGens) <= maxLagGens)) return null;
-    return ports[e.rr++ % ports.length];
-  }
-  function proxyRead(req, res, slug, readPort, mainPort, opts) {
-    if (clientGone(req, res)) return;
-    let st = readStats.get(slug); if (!st) readStats.set(slug, st = { routed: 0, routedBy: {}, fallback: 0, lastFallback: null, mainAnswered: 0, fallbackRefused: 0 });
-    st.routed++; const lv = levelOf(slug); st.routedBy[lv] = (st.routedBy[lv] ?? 0) + 1;
-    let settled = false, fellBack = false;
-    const xff = behindProxy && req.headers['x-forwarded-for'] ? req.headers['x-forwarded-for'] : (req.socket.remoteAddress ?? '127.0.0.1');
-    const fallback = (why) => {
-      if (settled) return; settled = fellBack = true; clearTimeout(timer); up.destroy();
-      st.fallback++; st.lastFallback = { why, at: Date.now() };
-      if (clientGone(req, res)) return;
-      // a worker fallback is main's work: it takes the world budget (refused when that is spent)
-      if (opts.worldDeferred) { const no = ceilings.chargeWorld(slug); if (no) { st.fallbackRefused++; json(res, no.refuse.status, no.refuse.body, no.refuse.headers); return; } }
-      proxyHttp(req, res, mainPort, opts);
-    };
-    const sent = performance.now();   // #1750: for Server-Timing `launcher` and `upstream` (as proxyHttp)
-    const up = request({ agent: WORLD_AGENT, hostname: '127.0.0.1', port: readPort, path: req.url, method: req.method, headers: { ...hopless(req.headers), 'x-forwarded-for': xff } }, (r) => {
-      if (settled) { r.resume(); return; }
-      if ((r.statusCode ?? 502) >= 500 && r.statusCode !== 503) { r.resume(); fallback(`status ${r.statusCode}`); return; }
-      settled = true; clearTimeout(timer);
-      // the worker handed it to main itself (over its intents port: not ready, lagging, a main-only read): main's work,
-      // counted against the world budget after the fact (the answer is already main's)
-      if (opts.worldDeferred && r.headers['x-sim-read'] !== 'worker') { ceilings.chargeWorld(slug, { force: true }); st.mainAnswered++; }
-      const { connection: _c, 'keep-alive': _k, 'x-sim-account': account, ...headers } = r.headers;
-      // #1750 A2: the launcher's own wait (ceilings, a waking world) and the world's whole answer as seen from here, after the
-      // world's own `world;dur` and `queue;dur`: upstream minus world is the hop and the world's event-loop wait before it read the request
-      const now = performance.now(), mine = `launcher;dur=${((req.simT0 !== undefined ? sent - req.simT0 : 0)).toFixed(1)}, upstream;dur=${(now - sent).toFixed(1)}`;
-      headers['server-timing'] = headers['server-timing'] ? `${headers['server-timing']}, ${mine}` : mine;
-      if (opts.soul && account) ceilings.learn(opts.soul, account);
-      sawLoad(slug, r.headers['x-sim-load']);
-      res.writeHead(r.statusCode ?? 502, robotsOf(slug, headers));
-      r.pipe(res);
-    });
-    const timer = setTimeout(() => fallback('timeout'), READ_TIMEOUT_MS);
-    // (after a fallback the destroyed request errors too: main is answering by then, so that is ignored)
-    up.on('error', (e) => { if (!settled) fallback(e.code ?? 'error'); else if (fellBack) return; else if (!res.headersSent) json(res, 502, { ok: false, code: 'world.unavailable' }); else res.destroy(); });
-    res.on('close', () => { if (!settled) { settled = true; clearTimeout(timer); up.destroy(); } });
-    up.end();   // GETs only: no body
-  }
-  // ---------- lane L1: admission during boot and under load (LOAD-CONTRACT §1, §4)
-  /** The world's load level: its X-Sim-Load header on a response in the last 10 s, else its live.json (guard look). */
-  const loads = new Map();   // slug -> { level, at }
-  function sawLoad(slug, level) { if (typeof level === 'string' && LEVELS.includes(level)) loads.set(slug, { level, at: Date.now() }); }
-  function levelOf(slug) { const h = loads.get(slug); if (h && Date.now() - h.at < 10_000) return h.level; return pool.status(slug).level ?? 'green'; }
-  /** null (go on), or why this Soul API call is not sent on now: world.starting (scope boot) while the world boots or
-   *  waits to restart, which toWorld holds (#2231); world.busy for C1/C2 during the 60 s ramp after a restart (a share admitted that grows
-   *  25 % -> 100 %, by Soul so one Soul is not admitted and refused in turn) and for C2 at red/black (C3 is micro-cached). */
-  function admission(slug, gated) {
-    const st = pool.status(slug), now = Date.now();
-    if (st.status === 'starting' || st.status === 'restarting' || st.status === 'waiting') return { code: 'world.starting', scope: 'boot', s: 5, message: 'The world is starting up. It asked you to wait 5 s' };
-    if (st.status !== 'running') return null;
-    const heavy = gated.cls === 'C1' || gated.cls === 'C2';
-    if (heavy && st.rampFrom && now - st.rampFrom < RAMP_MS) {
-      const age = now - st.rampFrom, share = 0.25 + 0.75 * (age / RAMP_MS);
-      const at = gated.soul ? (parseInt(createHash('sha256').update(gated.soul).digest('hex').slice(0, 8), 16) / 2 ** 32) : Math.random();
-      if (at >= share) { const s = Math.max(1, Math.ceil(((at - 0.25) / 0.75 * RAMP_MS - age) / 1000)); return { code: 'world.busy', scope: 'ramp', s, message: `The world has just restarted and is letting Souls back in a few at a time. It asked you to wait ${s} s` }; }
-    }
-    const level = levelOf(slug);
-    if (gated.cls === 'C2' && HOT.has(level)) { const s = level === 'black' ? 5 : 2; return { code: 'world.busy', scope: `load:${level}`, s, message: `The world is very busy (${level}) and asked you to wait ${s} s before reading again; actions still go through` }; }
-    return null;
+    // an old world no route sends to the new engine: its page (a shared Soul's too, #8158) and the build's files, nothing else
+    if (worldPage(req, res, slug, w, edgeRest)) return;
+    if (crawlerAgent(req.headers['user-agent'])) { json(res, 503, { ok: false, code: 'world.unloaded', slug, message: 'This world is not loaded; its page is served without it.' }, { 'retry-after': '3600', 'cache-control': 'no-store' }); return; }
+    oldEngine(res, slug);
   }
   /** lane srv-shed: the ceilings' refusals since this launcher started, by world then code (worlds with none left out).
    *  Public on /__sim/healthz (counts only, no Soul, account or address): sim-watch alerts on their growth. */
   function refusedByWorld() { const out = {}; for (const w of registry.worlds) { const r = ceilings.refused(w.slug); if (Object.keys(r).length) out[w.slug] = r; } return out; }
-  /** A C3 public read from the micro-cache (LOAD-CONTRACT §2): one world call per URL per ttl, shared by every caller. */
-  async function cachedRead(req, res, p, slug, url, ttlMs, { cache = c3, key = c3Key(req, slug, url), storable } = {}) {
-    const xff = behindProxy && req.headers['x-forwarded-for'] ? req.headers['x-forwarded-for'] : (req.socket.remoteAddress ?? '127.0.0.1');
-    let r;
-    try {
-      r = await cache.get(key, ttlMs, () => new Promise((yes, no) => {
-        // One flight serves every caller waiting on it, so it always asks for the whole answer: a world's 304 to one would be the others' empty page.
-        const { 'if-none-match': _inm, ...asked } = hopless(req.headers);
-        const up = request({ agent: WORLD_AGENT, hostname: '127.0.0.1', port: p, path: req.url, method: 'GET', headers: { ...asked, 'x-forwarded-for': xff } }, (u) => {
-          const chunks = []; u.on('data', (c) => chunks.push(c)); u.on('error', no);
-          u.on('end', () => { sawLoad(slug, u.headers['x-sim-load']); const { connection: _c, 'keep-alive': _k, 'transfer-encoding': _t, 'x-sim-account': _a, ...headers } = u.headers; const body = Buffer.concat(chunks); yes({ status: u.statusCode ?? 502, headers: { ...headers, 'content-length': String(body.length) }, body }); });
-        });
-        up.setTimeout(30_000, () => up.destroy(new Error('timeout'))); up.on('error', no); up.end();
-      }), storable);
-    } catch { if (!res.headersSent) json(res, 502, { ok: false, code: 'world.unavailable' }); return; }
-    if (r.status === 200 && residentRead(url.pathname.slice(wp(slug).length), 'GET') === 'live') keepLive(key, r);   // #1997
-    if (clientGone(req, res)) return;
-    const tag = r.status === 200 ? r.headers.etag : undefined;
-    // #1737: a kept answer cost the world nothing this time, so it does not repeat the world's time for it (Server-Timing);
-    // #1750: a kept or shared answer says the launcher gave it (`launcher;dur=…;desc=cache`)
-    const { 'server-timing': timing, ...plain } = r.headers, headers = r.cache !== 'miss' ? { ...plain, 'server-timing': launcherTiming(res, 'cache') } : timing === undefined ? plain : { ...plain, 'server-timing': timing };
-    if (tag && String(req.headers['if-none-match'] ?? '').split(',').some((t) => t.trim().replace(/^W\//, '') === tag)) { const { 'content-length': _l, 'content-type': _t, ...kept } = headers; res.writeHead(304, robotsOf(slug, { ...kept, 'x-sim-cache': r.cache })).end(); return; }
-    res.writeHead(r.status, robotsOf(slug, { ...headers, 'x-sim-cache': r.cache })).end(req.method === 'HEAD' ? undefined : r.body);
-  }
   /** Retired (a newer launcher serves now): anything still arriving here, on a connection opened before the switch,
    *  goes to the keeper's port, i.e. to the newer launcher; the connection closes after this response. */
   function forward(req, res) { res.shouldKeepAlive = false; proxyHttp(req, res, port, { path: req.url }); }
@@ -1987,7 +1161,7 @@ export async function openLauncher(cfg = {}) {
     }
     dash.noteWatch(req);   // lane DASH: sim-watch's last check (and what it saw down)
     try {
-      // B3-2c: the site's public sign-in fields, in the shape the new system's pages read them (v2/web/src/source/signin.ts
+      // B3-2c: the site's public sign-in fields, in the shape the new system's pages read them (apps/web/src/pairing/signin.ts
       // SignInConfig, as v2/tools/origin/site.mjs answers): the pairing card (`/pair`, the directory's) then signs in with
       // this site's own provider session, the one the old page holds, and approves with it as a bearer. No secret here.
       if (path === '/v1/auth/config' && (req.method === 'GET' || req.method === 'HEAD')) {
@@ -2032,9 +1206,7 @@ export async function openLauncher(cfg = {}) {
       }
       if (outside) {
         if (path === '/healthz' && direct(req)) { json(res, 200, { ok: true, service: 'world-launcher', base: B, build: BUILD }); return; }
-        const p = (req.method === 'GET' || req.method === 'HEAD') && /^\/(modular|mars-assets|engine|browser|models|history|2020|world-assets)\/|^\/data\/manifest\.json$/.test(path) && anyRunning();
         if ((req.method === 'GET' || req.method === 'HEAD') && serveMarsStatic(req, res, path)) return;
-        if (p) { proxyHttp(req, res, p, { noindex: true }); return; }
         json(res, 404, { ok: false, code: 'not-found', message: `this server answers under ${B}/` }); return;
       }
       // Independently proxyable primary sign-in route; never derives trusted settings from request headers.
@@ -2081,13 +1253,9 @@ export async function openLauncher(cfg = {}) {
         res.writeHead(200, { 'content-type': 'image/png', 'x-content-type-options': 'nosniff', 'cache-control': 'public, max-age=31536000, immutable', 'content-length': bytes.length }).end(req.method === 'HEAD' ? undefined : bytes); return;
       }
       if (path === '/__sim/templates.json' && req.method === 'GET') { json(res, 200, { templates: offeredTemplates() }); return; }
-      if (oldRoot && req.method === 'POST' && (path === '/__sim/worlds' || path === '/__sim/op/create-world')) {
-        json(res, 403, { ok: false, code: 'creation.elsewhere', message: 'This server keeps the original worlds. Make new worlds at /worlds/.', url: '/worlds/' }); return;
-      }
       if (path === '/__sim/worlds' && req.method === 'POST') {
-        // #6403: with no directory to make it, a New world would be an old-engine world: refused, nothing made (as the
-        // pool refuses one, unless the launcher has an injected world program)
-        if (!v2CreateOn() && !cfg.command) { json(res, 503, { ok: false, code: 'world.old-engine', message: 'New worlds are made by the directory, which this launcher is not bound to. Nothing was made.' }); return; }
+        // #6403: with no directory to make it, a New world would be an old-engine world: refused, nothing made
+        if (!v2CreateOn()) { json(res, 503, { ok: false, code: 'world.old-engine', message: 'New worlds are made by the directory, which this launcher is not bound to. Nothing was made.' }); return; }
         if (!registry.site().creation) { res.shouldKeepAlive = false; json(res, 503, ...SITE_PAUSED.creation); return; }   // #2540
         if (diskLow()) { json(res, 503, refusalBody('host.disk-low', 'The host\'s disk is nearly full, so new worlds are paused to keep the existing ones running. Nothing was made. Try again in 10 minutes.', 600_000, 'disk'), { 'retry-after': '600', 'cache-control': 'no-store' }); return; }   // #2538
         const chunks = []; let n = 0;
@@ -2098,8 +1266,7 @@ export async function openLauncher(cfg = {}) {
         const recent = (made.get(who) ?? []).filter((t) => Date.now() - t < 10 * 60_000);
         // W1: asking again for a world this launcher began (the key it gave back, within 10 minutes) is not another create
         for (const [k, v] of issued) if (Date.now() - v.at > 10 * 60_000) issued.delete(k);
-        const v2Create = v2CreateOn();
-        const again = v2Create && (typeof body?.key === 'string' && body.key !== body.ask ? issued.get(body.key)?.slug === body.slug : typeof body?.ask === 'string' && issued.has(body.ask) && typeof body.name === 'string' && couldBe(body.name.trim(), issued.get(body.ask).slug));
+        const again = (typeof body?.key === 'string' && body.key !== body.ask ? issued.get(body.key)?.slug === body.slug : typeof body?.ask === 'string' && issued.has(body.ask) && typeof body.name === 'string' && couldBe(body.name.trim(), issued.get(body.ask).slug));
         if (!again && recent.length >= createLimit) { json(res, 429, { ok: false, code: 'slow-down', message: `at most ${createLimit} new worlds per 10 minutes from one place` }, { 'retry-after': '120' }); return; }
         // counted from the ask, so creates still in flight count; given back (this one slot) when the answer is a plain
         // refusal or the create throws
@@ -2108,58 +1275,39 @@ export async function openLauncher(cfg = {}) {
         let out = null;
         try {
           // W1: on the new engine the directory makes creates one at a time itself, and placement may take minutes
-          const run = v2Create ? createOnNewEngine(body, req.headers.authorization) : creating.then(() => createWorld(body, req.headers.authorization));
-          if (!v2Create) creating = run.catch(() => {});
-          out = await run;
+          out = await createOnNewEngine(body, req.headers.authorization);
         } finally { if (!again && (!out || (out[0] >= 400 && !out[1].key))) giveBack(); }
         if (out[1].key) issued.set(out[1].key, { slug: out[1].slug, at: issued.get(out[1].key)?.at ?? Date.now() });
         else if (out[0] !== 201) { issued.delete(body?.key); issued.delete(body?.ask); }   // finally refused: nothing left to resume; a 201 may be lost on its way (#9899)
         if (out[0] === 201) worldsCreated++;
         json(res, out[0], out[1], out[1].retry_after ? { 'retry-after': String(out[1].retry_after) } : {}); return;
       }
-      if (path === '/__sim/op/create-world' && req.method === 'POST') {
-        // operator only: a request through the reverse proxy carries x-forwarded-for and is refused
+      // #6403: forks of the old worlds are removed, and so are the operator's create, which made an old-engine world, and the
+      // commands that reached a test Soul or a god's pairing in one; their routes stay only to say so
+      const goneOp = path.match(/^\/__sim\/op\/(create-world|register-fork|remove-fork|soul-(?:pending|approve|message|inbox|delete)|god-(?:pending|approve))$/)?.[1];
+      if (goneOp && req.method === 'POST') {
         if (!direct(req)) { json(res, 403, { ok: false, code: 'local-only', message: 'operator commands are accepted only from this machine' }); return; }
-        const chunks = []; for await (const c of req) chunks.push(c);
-        let body; try { body = JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}'); } catch { json(res, 400, { ok: false, code: 'bad-json' }); return; }
-        const out = await opCreateWorld(body); json(res, out[0], out[1]); return;
+        json(res, 410, { ok: false, code: 'world.old-engine', message: goneOp === 'create-world' ? 'This command made worlds for the old engine, which is gone; New world on the site makes one on the new engine. Nothing was made.' : /-fork$/.test(goneOp) ? 'Forks of the old worlds are removed; nothing was registered or removed.' : 'This command reached a world of the old engine, which is gone. Nothing was done.' }); return;
       }
-      // #6403: forks of the old worlds are removed; their routes stay only to say so
-      if (/^\/__sim\/op\/(register-fork|remove-fork)$/.test(path) && req.method === 'POST') {
-        if (!direct(req)) { json(res, 403, { ok: false, code: 'local-only', message: 'operator commands are accepted only from this machine' }); return; }
-        json(res, 410, { ok: false, code: 'world.old-engine', message: 'Forks of the old worlds are removed; nothing was registered or removed.' }); return;
-      }
-      const siteOp = path.match(/^\/__sim\/op\/(set-claimable|set-unlisted|set-heap|set-read-workers|set-limits|set-site|resume-world|archive-world|restore-world|list-archive|audit)$/)?.[1];
+      const siteOp = path.match(/^\/__sim\/op\/(set-claimable|set-unlisted|set-heap|set-read-workers|set-limits|set-site|set-test|resume-world|archive-world|restore-world|list-archive|audit)$/)?.[1];
       if (siteOp && req.method === 'POST') {
         if (!direct(req)) { json(res, 403, { ok: false, code: 'local-only', message: 'operator commands are accepted only from this machine' }); return; }
         const chunks = []; for await (const c of req) chunks.push(c);
         let body; try { body = JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}'); } catch { json(res, 400, { ok: false, code: 'bad-json' }); return; }
-        const out = await ({ 'set-claimable': opSetClaimable, 'set-unlisted': opSetUnlisted,
+        const out = await ({ 'set-claimable': opSetClaimable, 'set-unlisted': opSetUnlisted, 'set-test': (b) => opSetTest({ body: b, registry, dataDir, log }),
           // lane L1: one world's Soul API ceilings (flood.mjs SOUL_CEILINGS names; positive numbers; null drops one), at once
           'set-limits': (b) => { const w = registry.get(typeof b?.slug === 'string' ? b.slug : ''); if (!w) return [404, { ok: false, code: 'not-found', message: 'no world by that slug' }]; const ch = b?.limits; const names = Object.keys(ceilings.limits(w.slug)); if (!ch || typeof ch !== 'object' || Object.entries(ch).some(([k, v]) => !names.includes(k) || (v !== null && !(Number.isFinite(v) && v > 0)))) return [400, { ok: false, code: 'bad-limits', message: `limits: {${names.join(', ')}}: positive numbers, or null for the default` }]; const next = { ...(w.limits ?? {}) }; for (const [k, v] of Object.entries(ch)) if (v === null) delete next[k]; else next[k] = v; registry.update(w.slug, { limits: Object.keys(next).length ? next : undefined }); log(`limits ${w.slug} ${JSON.stringify(next)} (operator)`); return [200, { ok: true, slug: w.slug, limits: ceilings.limits(w.slug) }]; },
           // lane L1: one world's heap cap (MB, 256-8192; null = the launcher's default); applies from its next boot
           'set-heap': (b) => { const w = registry.get(typeof b?.slug === 'string' ? b.slug : ''); if (!w) return [404, { ok: false, code: 'not-found', message: 'no world by that slug' }]; const mb = b?.worldHeapMb; if (mb !== null && !(Number.isInteger(mb) && mb >= 256 && mb <= 8192)) return [400, { ok: false, code: 'bad-heap', message: 'worldHeapMb: an integer 256-8192, or null for the default' }]; registry.update(w.slug, { worldHeapMb: mb ?? undefined }); log(`heap ${w.slug} ${mb ?? 'default'} MB (operator; from its next boot)`); return [200, { ok: true, slug: w.slug, heapMb: worldHeapMb(registry.get(w.slug), prod.worldHeapMb) }]; },
           'set-read-workers': (b) => { const w = registry.get(typeof b?.slug === 'string' ? b.slug : ''); if (!w) return [404, { ok: false, code: 'not-found', message: 'no world by that slug' }]; const n = b?.readWorkers; if (n !== null && !(Number.isInteger(n) && n >= 0 && n <= 4)) return [400, { ok: false, code: 'bad-read-workers', message: 'readWorkers: an integer 0-4, or null for the default' }]; registry.update(w.slug, { readWorkers: n ?? undefined }); log(`read workers ${w.slug} ${n ?? 'default'} (operator; from its next boot)`); return [200, { ok: true, slug: w.slug, readWorkers: readWorkersOf(registry.get(w.slug)) }]; },
-          // lane L1: end a world's hold (the restart breaker: 5 failures in 30 min); its next visit boots it
-          'resume-world': (b) => { const w = registry.get(typeof b?.slug === 'string' ? b.slug : ''); if (!w) return [404, { ok: false, code: 'not-found', message: 'no world by that slug' }]; const was = pool.status(w.slug).held ?? null; if (!pool.resume(w.slug)) return [409, { ok: false, code: 'not-held', message: `${w.slug} is not held` }]; log(`resumed ${w.slug} (operator)`); return [200, { ok: true, slug: w.slug, was }]; },
+          // lane L1: ended a world's hold; no world has a process here to hold
+          'resume-world': (b) => { const w = registry.get(typeof b?.slug === 'string' ? b.slug : ''); if (!w) return [404, { ok: false, code: 'not-found', message: 'no world by that slug' }]; return [409, { ok: false, code: 'not-held', message: `${w.slug} is not held` }]; },
           'archive-world': (b) => { const w = registry.get(typeof b?.slug === 'string' ? b.slug : ''); return w ? archive(w, 'operator', b?.reason) : [404, { ok: false, code: 'not-found', message: 'no world by that slug' }]; },
           'restore-world': (b) => { const r = restoreWorld({ registry, dataDir }, b?.id, 'operator'); if (r[0] === 200) log(`restored ${r[1].slug} from ${r[1].id} (operator)`); return r; },
           'list-archive': () => [200, { ok: true, archive: listArchive(dataDir) }],
           // #2540: the site switches (uploads, creation: true on, false paused), at once, kept in worlds.json, audited
           'set-site': (b) => { const ch = Object.fromEntries(['uploads', 'creation'].filter((k) => b?.[k] !== undefined).map((k) => [k, b[k]])); if (!Object.keys(ch).length || Object.values(ch).some((v) => typeof v !== 'boolean')) return [400, { ok: false, code: 'bad-site', message: 'uploads, creation: true (on) or false (off)' }]; const before = registry.site(), site = registry.setSite(ch); audit(dataDir, { op: 'set-site', by: 'operator', before, site }); log(`site ${JSON.stringify(site)} (operator)`); return [200, { ok: true, site }]; },
           'audit': (b) => [200, { ok: true, audit: readAudit(dataDir, typeof b?.slug === 'string' ? b.slug : undefined) }] })[siteOp](body); json(res, out[0], out[1]); return;
-      }
-      // lane OPS2: the operator's TEST-Soul commands and the test-world flag (op-souls.mjs), direct loopback only
-      const soulOp = path.match(/^\/__sim\/op\/(?:soul-(pending|approve|message|inbox|delete)|(set-test)|(god-pending|god-approve))$/);
-      if (soulOp && req.method === 'POST') {
-        if (!direct(req)) { json(res, 403, { ok: false, code: 'local-only', message: 'operator commands are accepted only from this machine' }); return; }
-        const chunks = []; let n = 0;
-        for await (const c of req) { n += c.length; if (n > 16_384) { json(res, 413, { ok: false, code: 'too-large' }); return; } chunks.push(c); }
-        let body; try { body = JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}'); } catch { json(res, 400, { ok: false, code: 'bad-json' }); return; }
-        const out = soulOp[2] ? opSetTest({ body, registry, dataDir, log }) : await opSoul({ verb: soulOp[1] ?? soulOp[3], body, registry, dataDir, log,
-          ensure: (w) => pool.ensure(worldEnv(w)),
-          call: async (w, p, sub, b) => { const r = await fetch(`http://127.0.0.1:${p}${wp(w.slug)}${sub}`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-sim-site-key': siteKey }, body: JSON.stringify(b), signal: AbortSignal.timeout(30_000) }); return [r.status, await r.json().catch(() => ({ ok: false, code: 'bad-reply' }))]; } });
-        json(res, out[0], out[1]); return;
       }
       const own = path.match(/^\/__sim\/worlds\/([a-z][a-z0-9-]{0,31})\/(archive|unlisted|offer|offer\/accept|offers\/cancel|transfer|cobuilders|cobuilders\/(?:invite|remove)|cobuild\/pair\/(?:start|poll|approve))$/);
       if (own && (req.method === 'POST' || req.method === 'GET')) {
@@ -2195,45 +1343,7 @@ export async function openLauncher(cfg = {}) {
         if (serveFile(res, file, THUMB_CACHE, req)) return;
         json(res, 404, { ok: false, code: 'not-found' }); return;
       }
-      if (path.startsWith('/__sim/site/')) {
-        // the worlds' travel relay: this machine only, with the run's site key
-        if (!siteOk(req)) { json(res, 404, { ok: false, code: 'not-found' }); return; }
-        // #717: another world's admitted body bytes, by content address: GET only, binary, at most 4 MiB, never JSON-parsed.
-        // The world answers only with the site key, only for active admitted bytes; the reader verifies the sha256 itself.
-        // The source is the definition's stable world id (a reslug keeps it); a slug or an alias still resolves.
-        const bodyRead = path.match(/^\/__sim\/site\/body\/([a-z][a-z0-9-]{0,63})\/(body_[a-f0-9]{64}\.glb)$/);
-        if (bodyRead && req.method === 'GET') {
-          const w = registry.worlds.find((x) => worldIdOf(x) === bodyRead[1]) ?? registry.get(registry.resolveSlug(bodyRead[1]));
-          if (!w || w.fork) { json(res, 404, { ok: false, code: 'body.source-unavailable' }); return; }
-          let p; try { p = await pool.ensure(worldEnv(w)); } catch { json(res, 503, { ok: false, code: 'body.source-unavailable' }); return; }
-          try {
-            const r = await fetch(`http://127.0.0.1:${p}${wp(w.slug)}/v1/site/body/${bodyRead[2]}`, { headers: { 'x-sim-site-key': siteKey }, signal: AbortSignal.timeout(30_000) });
-            if (!r.ok || r.headers.get('content-type') !== 'model/gltf-binary') { json(res, r.status === 410 ? 410 : 404, { ok: false, code: r.status === 410 ? 'body.withdrawn' : 'body.source-unavailable' }); return; }
-            const parts = []; let n = 0;
-            for await (const c of r.body) { n += c.length; if (n > 4 * 1024 * 1024) { json(res, 413, { ok: false, code: 'body.too-large' }); return; } parts.push(c); }
-            res.writeHead(200, { 'content-type': 'model/gltf-binary', 'content-length': n, 'cache-control': 'no-store' }); res.end(Buffer.concat(parts, n));
-          } catch { json(res, 504, { ok: false, code: 'body.source-unavailable' }); }
-          return;
-        }
-        if (path === '/__sim/site/worlds' && req.method === 'GET') { json(res, 200, { worlds: registry.worlds.filter((w) => !w.fork).map((w) => ({ slug: w.slug, name: w.name })) }); return; }
-        if (path === '/__sim/site/relay' && req.method === 'POST') {
-          const chunks = []; let n = 0;
-          for await (const c of req) { n += c.length; if (n > 256_000) { json(res, 413, { ok: false, code: 'too-large' }); return; } chunks.push(c); }
-          let body; try { body = JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}'); } catch { json(res, 400, { ok: false, code: 'bad-json' }); return; }
-          if (typeof body?.path !== 'string' || !/^\/v1\/site\/(arrive|where|where-is|presence|release)$/.test(body.path)) { json(res, 400, { ok: false, code: 'invalid', message: 'not a site path' }); return; }
-          const w = typeof body.to === 'string' ? registry.get(body.to) : null;
-          if (!w || w.fork) { json(res, 404, { ok: false, code: 'travel.unknown-world', message: `There is no world "${String(body.to ?? '').slice(0, 40)}" on this site.` }); return; }
-          let p; try { p = await pool.ensure(worldEnv(w)); } catch (e) { json(res, 503, { ok: false, code: e.code === 'capacity' ? 'travel.capacity' : 'travel.unreachable', message: `${w.name} cannot take anyone right now: ${e.message}` }); return; }
-          try {
-            const r = await fetch(`http://127.0.0.1:${p}${wp(w.slug)}${body.path}`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-sim-site-key': siteKey }, body: JSON.stringify(body.body ?? {}), signal: AbortSignal.timeout(55_000) });
-            const data = await r.json().catch(() => ({ ok: false, code: 'travel.unreachable' }));
-            log(`travel relay ${body.path} → ${w.slug}: ${r.status}${data?.code ? ` ${data.code}` : ''}`);
-            json(res, r.status, data);
-          } catch (e) { json(res, 504, { ok: false, code: 'travel.unreachable', message: `${w.name} did not answer: ${e.message}` }); }
-          return;
-        }
-        json(res, 404, { ok: false, code: 'not-found' }); return;
-      }
+      if (path.startsWith('/__sim/site/')) { json(res, 404, { ok: false, code: 'not-found' }); return; }   // the old worlds' travel relay
       const one = path.match(/^\/__sim\/worlds\/([a-z][a-z0-9-]{0,31})(\/previews)?$/);
       if (one && req.method === 'GET') {
         const w = registry.get(one[1]);
@@ -2241,24 +1351,20 @@ export async function openLauncher(cfg = {}) {
         const v2 = w || one[2] ? null : routeOnlyWorld(one[1]);
         if (v2) { await lookGateways([v2]); json(res, 200, { world: describeRouteOnly(v2), seen: { looks: 0, lastLookAt: null, agentSeenAt: null, previews: 0 } }); return; }
         if (!w) { json(res, 404, { ok: false, code: 'not-found' }); return; }
-        await Promise.all([refreshStats(w), lookGateways([w])]);
+        await lookGateways([w]);
         const s = seenOf(w.slug);
         if (one[2]) {
-          // previews are the god's unpublished plans: only for a holder of this world's god token
-          if (pool.state(w.slug)?.frozen) pool.thaw(pool.state(w.slug));   // asleep: the token is checked by the world itself
-          const st = pool.status(w.slug); const auth = req.headers.authorization;
-          const okToken = st.status === 'running' && auth && await fetch(`http://127.0.0.1:${st.port}/w/${w.slug}/v1/god/edits?limit=1`, { headers: { authorization: auth }, signal: AbortSignal.timeout(2000) }).then((r) => r.ok, () => false);
-          if (!okToken) { json(res, 401, { ok: false, code: 'unauthorized', message: 'a god token for this world is required' }); return; }
-          json(res, 200, { previews: s.previews }); return;
+          // the god's unpublished plans in an old world: its own process told who may see them
+          json(res, 401, { ok: false, code: 'unauthorized', message: 'a god token for this world is required' }); return;
         }
         json(res, 200, { world: describe(w), seen: { looks: s.looks, lastLookAt: s.lastLookAt, agentSeenAt: s.agentSeenAt, previews: s.previews.length } }); return;
       }
       if (path === '/__sim/launcher' && req.method === 'GET') {
         if (!direct(req)) { json(res, 404, { ok: false, code: 'not-found' }); return; }
-        json(res, 200, { origin, publicOrigin: prod.publicOrigin, devAuth: prod.devAuth, dataDir, range, maxWorlds: MAX_WORLDS, maxRunning: prod.maxRunning, minFreeMb: prod.minFreeMb, memAvailableMb: memAvailableMb(), placeShots: shotKeeper?.status() ?? null, covers: coverKeep?.status() ?? null, children: registry.worlds.map((w) => ({ slug: w.slug, viewers: live.get(w.slug) ?? 0, ...(unloaded(w.slug) && pool.status(w.slug).status !== 'running' ? { unloaded: horizons.get(w.slug) } : {}), heapMb: w.fork ? (w.worldHeapMb ?? cfg.forkHeapMb ?? 1536) : worldHeapMb(w, prod.worldHeapMb), ...pool.status(w.slug), state: stateOf(w.slug) })), worldsMemMb: prod.worldsMemMb, memory: pool.memUse() }); return;
+        json(res, 200, { origin, publicOrigin: prod.publicOrigin, devAuth: prod.devAuth, dataDir, range, maxWorlds: MAX_WORLDS, maxRunning: prod.maxRunning, minFreeMb: prod.minFreeMb, memAvailableMb: memAvailableMb(), placeShots: shotKeeper?.status() ?? null, covers: coverKeep?.status() ?? null, children: registry.worlds.map((w) => ({ slug: w.slug, viewers: 0, heapMb: w.fork ? (w.worldHeapMb ?? cfg.forkHeapMb ?? 1536) : worldHeapMb(w, prod.worldHeapMb), ...NO_PROCESS })), worldsMemMb: prod.worldsMemMb }); return;
       }
       // lane L7: Prometheus text for the worlds and the launcher (LOAD-CONTRACT §5), loopback only
-      if (path === '/__sim/metrics' && req.method === 'GET') { if (!direct(req)) { json(res, 404, { ok: false, code: 'not-found' }); return; } serveMetrics(res, { launcher: { build: BUILD, maxRunning: prod.maxRunning, maxWorlds: MAX_WORLDS, memAvailableMb: memAvailableMb(), ...launcherGauges() }, clientErrors: errors, worlds: registry.worlds.map((w) => ({ slug: w.slug, ...pool.status(w.slug), viewers: live.get(w.slug) ?? 0, refused: ceilings.refused(w.slug), listenHeld: ceilings.held(w.slug), ...(readStats.has(w.slug) ? { read: { ...readStats.get(w.slug) } } : {}), live: readLive(registry.worldDir(w.slug)) })) }); return; }
+      if (path === '/__sim/metrics' && req.method === 'GET') { if (!direct(req)) { json(res, 404, { ok: false, code: 'not-found' }); return; } serveMetrics(res, { launcher: { build: BUILD, maxRunning: prod.maxRunning, maxWorlds: MAX_WORLDS, memAvailableMb: memAvailableMb(), ...launcherGauges() }, clientErrors: errors, worlds: registry.worlds.map((w) => ({ slug: w.slug, status: NO_PROCESS.status, viewers: 0, refused: ceilings.refused(w.slug), listenHeld: ceilings.held(w.slug), live: readLive(registry.worldDir(w.slug)) })) }); return; }
       // #1150: every world's recoveries and halts from its own store, asleep or not; ?world= adds that world's records. Loopback only.
       if (path === '/__sim/glitches' && req.method === 'GET') {
         if (!direct(req)) { json(res, 404, { ok: false, code: 'not-found' }); return; }
@@ -2275,17 +1381,13 @@ export async function openLauncher(cfg = {}) {
         json(res, 200, { address: isIP(a) ? a : null }); return;
       }
       if ((path === '/__sim/healthz' || path === '/healthz') && (req.method === 'GET' || req.method === 'HEAD')) {
-        const running = registry.worlds.filter((w) => pool.status(w.slug).status === 'running').length;
         const host = hostHealth(dataDir); // deploy/host-health.mjs (timer): `hostOk` (+ short `hostCodes` when not ok) public, the numbers loopback-only
-        // lane L1: the guard's findings now, not at the timer's next run: wedged, held, crashloop, bootSlow, halted (codes public, texts loopback)
-        const worldProblems = pool.problems(), wcodes = [...new Set([...worldProblems.map((x) => x.code), ...readAlertProblems(dataDir).map((x) => x.code), ...(diskLow() ? ['disk'] : []), ...(cutover?.kept?.() ? ['binding-kept'] : []) /* #9991 */])];   // #2541: firing telemetry alerts too; #2538: the launcher's own disk floor raises `disk` now
+        const wcodes = [...new Set([...readAlertProblems(dataDir).map((x) => x.code), ...(diskLow() ? ['disk'] : []), ...(cutover?.kept?.() ? ['binding-kept'] : []) /* #9991 */])];   // #2541: firing telemetry alerts too; #2538: the launcher's own disk floor raises `disk` now
         // the alerts file read now supersedes the timer's copy of it, so a resolved alert clears at once
         const hc = host && !host.ok ? (host.codes ?? []).filter((c) => !c.startsWith('alert:')) : [];
         const hostOk = (host ? host.ok || (host.codes?.length > 0 && !hc.length) : true) && !wcodes.length, hostCodes = [...new Set([...hc, ...wcodes])];
-        json(res, 200, { ok: true, service: 'world-launcher', build: BUILD, auth: auth ? 'clerk' : 'dev', worlds: registry.worlds.length, running, maxWorlds: MAX_WORLDS, maxRunning: prod.maxRunning, site: registry.site() /* #2540 */,...(host || wcodes.length ? { hostOk, ...(hostOk ? {} : { hostCodes }) } : {}), ...(direct(req) && worldProblems.length ? { worldProblems } : {}), clientErrorsNew: errors.newSinceRelease(), clientErrorsRate10m: errors.rate10m(), refused: refusedByWorld(), ...(direct(req) ? { memAvailableMb: memAvailableMb(), loads: pool.loadStats(), ...(host ? { host } : {}) } : {}) }); return;
+        json(res, 200, { ok: true, service: 'world-launcher', build: BUILD, auth: auth ? 'clerk' : 'dev', worlds: registry.worlds.length, running: 0, maxWorlds: MAX_WORLDS, maxRunning: prod.maxRunning, site: registry.site() /* #2540 */,...(host || wcodes.length ? { hostOk, ...(hostOk ? {} : { hostCodes }) } : {}), clientErrorsNew: errors.newSinceRelease(), clientErrorsRate10m: errors.rate10m(), refused: refusedByWorld(), ...(direct(req) ? { memAvailableMb: memAvailableMb(), ...(host ? { host } : {}) } : {}) }); return;
       }
-      const to = redirects?.target(req, path, url);
-      if (to) { res.writeHead(302, { location: to, 'cache-control': 'no-store' }).end(); return; }
       const world = path.match(/^\/w\/([^/]+)(?:\/|$)/)?.[1];
       if (world) {
         if (!SLUG_RE.test(world)) { json(res, 404, { ok: false, code: 'world.not-served', message: notServed }); return; }
@@ -2357,16 +1459,8 @@ export async function openLauncher(cfg = {}) {
         }
         if (serveMarsStatic(req, res, path)) return;
       }
-      // Anything else a world page asks for (Mars assets, engine files, …): any running world serves it (base stripped).
-      // Original worlds at the root: the world the laptop proxy sent that path to (woken if asleep), as before the move.
-      // #6360: a page ask that no rule above claimed is "No page here", answered here; no world is asked or woken.
-      // The stream (/s/) and, at a legacy root, a path an original world owns still go on to a world.
-      if (pageAsk(req, path) && !/^\/s(?:\/|$)/.test(path) && !(oldRoot && legacyWorldFor(path))) { noPage(req, res, path); return; }
-      const p = oldRoot ? await oldWorldPort(path) : anyRunning();
-      const rootWorld = p && registry.worlds.find(w => pool.status(w.slug).port === p);
-      if (rootWorld && cutover?.handle(req, res, rootWorld, url)) return;
-      // #894: whichever world answers a root path (it may be unlisted) is never indexed under the site's root
-      if (p) { proxyHttp(req, res, p, { path: B ? path + url.search : undefined, noindex: true }); return; }
+      // #6360: a page ask that no rule above claimed is "No page here", but the stream's paths (/s/)
+      if (pageAsk(req, path) && !/^\/s(?:\/|$)/.test(path)) { noPage(req, res, path); return; }
       json(res, 404, { ok: false, code: 'not-found' });
     } catch (e) {
       // #6382: the exception goes to the log only; the caller gets a fixed message and an id to quote
@@ -2414,85 +1508,15 @@ export async function openLauncher(cfg = {}) {
     const slot = ceilings.socket(slug, behindProxy ? addressKey(req.headers['x-forwarded-for']) : null);   // #2543
     if (!slot) { socket.end('HTTP/1.1 429 Too Many Requests\r\nRetry-After: 5\r\nConnection: close\r\n\r\n'); return; }
     socket.once('close', slot.release);
-    const eyes = eyesAgent(req.headers['user-agent']);
-    // #2304 A4: a crawler's socket never loads a world
-    if (crawlerAgent(req.headers['user-agent']) && pool.status(slug).status !== 'running') { socket.end('HTTP/1.1 503 Service Unavailable\r\nRetry-After: 3600\r\nConnection: close\r\n\r\n'); return; }
-    const attach = async (again) => {
-      let p; try { p = await pool.ensure(worldEnv(w), { passive: eyes, reason: eyes ? 'background' : 'visitor' }); }
-      catch (e) { if ((e.code === 'handed-over' && retiredTo) || (await waitHandBack(slug, e))) pipeUpgrade(req, socket, head, port); else socket.end('HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\n\r\n'); return; }
-      // a world being handed over may refuse once (its old process just stopped): ask again, which waits for the new one
-      pipeUpgrade(req, socket, head, p, again ? () => void attach(false) : undefined);
-    };
-    await attach(true);
-    if (eyes) return; // not a watcher: never holds the world awake (busy) nor counts as use
-    live.set(slug, (live.get(slug) ?? 0) + 1);
-    let gone = false;
-    const left = () => { if (gone) return; gone = true; const n = (live.get(slug) ?? 1) - 1; if (n > 0) live.set(slug, n); else live.delete(slug); const k = pool.state(slug); if (k) k.lastUsed = Date.now(); };
-    socket.once('end', left); socket.once('close', left);
+    // an old world no route sends to the new engine: nothing here runs it (a crawler is told to come back much later)
+    socket.end(`HTTP/1.1 503 Service Unavailable\r\n${crawlerAgent(req.headers['user-agent']) ? 'Retry-After: 3600\r\n' : ''}Connection: close\r\n\r\n`);
   });
-  // declared before listen(): a request that arrives while orphans are reaped below must not hit its temporal dead zone (P2)
+  // declared before listen(): a request that arrives at once must not hit its temporal dead zone (P2)
   let closed = false;
   // Under the keeper the port is the keeper's: connections arrive through accept() instead of listen().
   if (cfg.listen !== false) await new Promise((yes, no) => { server.once('error', no); server.listen(port, '127.0.0.1', yes); });
-  if (adopting) {
-    // a handover: these worlds still run under the previous launcher; proxy to them until takeOver() (no orphan reaping:
-    // every child in children.json is alive and owned by it)
-    for (const a of adopting) { const w = registry.get(a.slug); if (w && Number.isInteger(a.port) && Number.isInteger(a.pid)) pool.adopt(worldEnv(w), a); }
-    log(`adopted ${pool.kids.size} running world(s) from the previous launcher: ${[...pool.kids.keys()].join(', ') || 'none'}`);
-  } else for (const r of await pool.reapOrphans()) log(`stopped ${r.slug} (pid ${r.pid}) left running by an earlier launcher`);
   log(`${origin}${B}/  (data ${dataDir}, worlds ${registry.worlds.length}/${MAX_WORLDS}, running cap ${prod.maxRunning}, children ${range[0]}–${range[1]}, sign-in ${auth ? `Clerk for ${publicOrigin}` : 'dev names'}, build ${BUILD})`);
 
-  // Eagerly wake the most recent worlds so the homepage numbers are live; the rest start on first visit.
-  // lane L1 (LOAD-CONTRACT §4): every running world is looked at (wedged: restarted); what the guard finds (wedged, held,
-  // crashloop, bootSlow) is in /__sim/healthz at once and in <data>/world-problems.json for deploy/host-health.mjs
-  if (cfg.guard !== false) pool.startGuard();
-  if (cfg.guard !== false && !pool.o.healthPorts && !cfg.command) log(`no watchdog ports: children ${range[0]}-${range[1]} has ${range[1] - range[0] + 1} ports for ${prod.maxRunning} running worlds (2 each needed); liveness from live.json and the main /healthz only`);
-  const problemsFile = join(dataDir, 'world-problems.json');
-  const writeProblems = () => { try { writeFileSync(`${problemsFile}.tmp`, JSON.stringify({ at: new Date().toISOString(), problems: pool.problems() }) + '\n'); renameSync(`${problemsFile}.tmp`, problemsFile); } catch { /* next time */ } };
-  writeProblems(); const problemsTimer = setInterval(writeProblems, cfg.problemsEveryMs ?? 10_000); problemsTimer.unref();
-  // #2304 A5: with --unload-still nothing loads at start but what an alarm or a request asks for
-  const wakeRecent = () => { if (unloadStill) return; for (const w of [...registry.worlds].filter((x) => !moved(x)).sort((a, b) => b.createdAt - a.createdAt).slice(0, cfg.eager ?? 4)) if (pool.status(w.slug).status !== 'running') pool.ensure(worldEnv(w), { reason: 'background' }).then((p) => log(`woke ${w.slug} on :${p}`), (e) => log(`could not wake ${w.slug}: ${e.message}`)); };
-  if (!adopting) wakeRecent();   // a handover wakes nothing until it has taken over (takeOverAll)
-  // #2235: every registered world keeps living. Every keepAliveMs, one registered world with no process (never booted
-  // since this launcher started, put to sleep to make room, or crashed past its restarts) is booted, most recent first,
-  // and only into free room: a keep-alive boot never puts another world to sleep, so when the registry does not fit, the
-  // oldest worlds wait until room frees, and a visitor's boot still evicts the least recently used idle world. A world
-  // that comes back catches up the time it was away (apps/server/src/clock-catchup.ts). On for real worlds; off with
-  // --eager 0 or a custom command (tests and harnesses that boot what they use) unless keepAlive is set. A held world
-  // (the breaker) stays held.
-  const keepAlive = cfg.keepAlive ?? (!cfg.command && (cfg.eager ?? 4) > 0);
-  let keeping = false, keepAliveFrom = !adopting;   // a handover keeps nothing alive until it has taken over
-  const keepAliveOnce = () => {
-    if (keeping || !keepAliveFrom || phase !== 'active' || gate || pool.closing || pool.fenced) return;
-    // (a failed takeover, still adopted, or a world going back to the previous launcher: ensure refuses those, so they
-    // are passed over rather than picked every round ahead of older worlds)
-    // #2299: a world unloaded as still is not booted here (its alarm or its next use loads it); a crashed one still is
-    const w = [...registry.worlds].sort((a, b) => b.createdAt - a.createdAt).find((x) => !pool.refused(x) && ['stopped', 'asleep', 'failed'].includes(pool.status(x.slug).status) && !pool.state(x.slug)?.adopted && !pool.state(x.slug)?.handedBack && !unloaded(x.slug));
-    if (!w || !pool.roomFor(w.slug).ok) return;
-    keeping = true;
-    pool.ensure(worldEnv(w), { passive: true, reason: 'background' }).then((p) => log(`kept ${w.slug} living on :${p}`), (e) => log(`could not keep ${w.slug} living: ${e.message}`)).finally(() => { keeping = false; });
-  };
-  const keepAliveTimer = keepAlive ? setInterval(keepAliveOnce, cfg.keepAliveMs ?? 15_000) : null;
-  keepAliveTimer?.unref();
-  // idle worlds sleep (frozen in place) and wake on their next request; see ChildPool.freezeIdle
-  const sleepMs = cfg.sleepMs ?? SLEEP_MS;
-  // ...and a world asleep for exitMs more exits (its memory given back) and cold-boots on its next request; see ChildPool.releaseIdle
-  const exitMs = pool.o.exitMs ?? 0;
-  let releasing = false;
-  const sweep = sleepMs > 0 ? setInterval(() => {
-    for (const slug of pool.freezeIdle()) { log(`${slug} is asleep (nobody for ${sleepMs / 1000} s)`); endResidents(slug); }
-    if (exitMs > 0 && !releasing) {
-      releasing = true;
-      pool.releaseIdle().then((slugs) => { for (const slug of slugs) log(`${slug} gave its memory back (asleep for ${exitMs / 60_000} min: process exited; its next visit wakes it)`); }, (e) => log(`releasing idle worlds: ${e.message}`)).finally(() => { releasing = false; });
-    }
-  }, Math.min(15_000, Math.max(250, Math.min(sleepMs, exitMs || sleepMs) / 4))) : null;
-  sweep?.unref();
-  // #2299: still worlds leave memory (unloadSweep) and come back on their alarm (alarmScan); the alarms are the recorded
-  // horizons, read back from <data>/horizons.json at start, so they survive a restart of this launcher
-  let unloading = false;
-  // D2b: an old process of a world switched while it ran (the binding is read again live) is stopped: it saves and exits
-  const retireMoved = () => { for (const w of registry.worlds) { const k = pool.state(w.slug); if (k?.child && !k.adopted && !k.stopping && !k.stopped && moved(w)) { log(`${w.slug} runs on the new engine: its old process stops`); pool.stop(w.slug).catch((e) => log(`${w.slug}: its old process did not stop: ${e.message}`)); } } };
-  const lookTimer = setInterval(() => { retireMoved(); lookAtWorlds().catch(() => {}); }, cfg.lookEveryMs ?? PSS_EVERY_MS); lookTimer.unref?.();   // #2233
   // #5038: a moved world's Explore pictures are drawn ahead of its visitors, in the background, after a release and after
   // its places change (place-shots.mjs placeShotKeeper: one run at a time, its own process, never in a world's); a run
   // starts only with 2 GB beyond the worlds' floor free. On for the launcher run as a program (the host's), unless
@@ -2506,127 +1530,59 @@ export async function openLauncher(cfg = {}) {
     worlds: () => [...registry.worlds, ...routeOnlyWorlds()].filter((w) => !w.fork && !isUnlisted(w) && thumbView(w).thumbnailSource !== 'owner' && !closing.has(w.slug))
       .map((w) => ({ slug: w.slug, targets: (w.routeOnly ? null : cutover?.publishedPlaces(w)?.places)?.map((p) => p.target) ?? [] })),
     page: (slug) => `${publicOrigin}${wp(slug)}/`, canStart: () => memAvailableMb() >= (prod.minFreeMb ?? 0) + 2048 }) : null;
-  const stillTimer = unloadStill ? setInterval(() => { if (unloading) return; unloading = true; unloadSweep().catch((e) => log(`unloading still worlds: ${e.message}`)).finally(() => { unloading = false; }); }, STILL.everyMs) : null;
-  const alarmTimer = unloadStill ? setInterval(() => alarmScan(), STILL.alarmMs) : null;
-  stillTimer?.unref(); alarmTimer?.unref();
-  if (unloadStill) log(`still worlds unload after ${STILL.quietMs / 60_000} quiet min; ${[...horizons.values()].filter((h) => h.still).length} unloaded, alarms from ${horizonsFile}`);
-
   return {
-    server, url: origin, registry, pool, dataDir, auth: auth?.public ?? { provider: 'dev' }, build: BUILD,
-    /** #2299 (tests): one unload pass and one alarm pass now, and the recorded horizons. */
-    still: { sweep: unloadSweep, alarms: alarmScan, horizons, look: lookAtWorlds, stateOf },
+    server, url: origin, registry, dataDir, auth: auth?.public ?? { provider: 'dev' }, build: BUILD,
     /** Keeper: a connection accepted on the public port, passed to this launcher. */
     accept(socket) { server.emit('connection', socket); socket.resume(); },
-    /** Keeper, step 1: finish creations, hold new boots and writes, report the running worlds for the next launcher. */
+    /** Keeper, step 1: hold creations and operator changes, freeze the registry; no world runs here to report. */
     async prepareHandover() {
       if (phase !== 'active') throw new Error(`cannot prepare a handover while ${phase}`);
       phase = 'preparing'; let open; gate = { p: new Promise((r) => { open = r; }), open };
-      // creations in flight finish first (new ones wait at the gate). A creation's boot is never abandoned (a failed one
-      // deletes its new world), so creations that do not finish in time fail prepare: nothing is touched, it serves on.
-      const createBy = Date.now() + (cfg.prepareCreateWaitMs ?? 15_000);
-      for (let c = null; c !== creating;) {
-        c = creating; let timer;
-        const ok = await Promise.race([c.then(() => true), new Promise((r) => { timer = setTimeout(() => r(false), Math.max(0, createBy - Date.now())); })]).finally(() => clearTimeout(timer));
-        // the keeper gave up (resume) while creations drained: that launcher is active again; pause and close nothing
-        if (phase !== 'preparing' || gate?.open !== open) throw new Error('handover abandoned while preparing');
-        if (!ok) {
-          log(`handover: a world creation is still in progress after ${(cfg.prepareCreateWaitMs ?? 15_000) / 1000} s; not preparing`);
-          if (phase === 'preparing' && gate?.open === open) { phase = 'active'; const g = gate; gate = null; g.open(); }
-          throw new Error(`a world creation is still in progress after ${(cfg.prepareCreateWaitMs ?? 15_000) / 1000} s: handover not prepared, this launcher serves on`);
-        }
-      }
-      if (phase !== 'preparing' || gate?.open !== open) throw new Error('handover abandoned while preparing');
-      creationsClosed = true; pool.pause();   // (same tick as the drain: no creation can reach the registry or a boot after it)
-      // a world stuck booting must not hold the keeper's 60 s prepare: its boot is abandoned (process killed and seen gone)
-      // and reported; if that cannot be proven, prepare fails and this launcher serves on (one writer, no handover)
-      const abandoned = await pool.settled({ waitMs: cfg.prepareBootWaitMs ?? 25_000, goneMs: 10_000, still: () => phase === 'preparing' && gate?.open === open });   // (with the creation drain: <= 50 s, under the keeper's 60 s)
-      for (const b of abandoned) log(`handover: ${b.slug} was still booting${b.pid ? ` (pid ${b.pid})` : ''}; boot stopped, it is not handed over and starts fresh on its next visit`);
-      // the keeper gave up (resume) while this waited: stay serving, freeze nothing
-      if (phase !== 'preparing' || gate?.open !== open) throw new Error('handover abandoned while preparing');
-      registry.frozen = true; pool.savePids(); const pidFile = pool.o.pidFile; pool.o.pidFile = null; gate.pidFile = pidFile;
-      return { children: pool.handoverList(), abandoned };
+      registry.frozen = true;
+      return { children: [], abandoned: [] };
     },
     /** Keeper: the next launcher failed before it served anyone; carry on as before. */
     resumeHandover() {
       if (phase !== 'preparing') return;
-      phase = 'active'; creationsClosed = false; registry.frozen = false; if (gate.pidFile !== undefined) pool.o.pidFile = gate.pidFile; pool.savePids(); registry.save();
-      const g = gate; gate = null; pool.unpause(); g.open();
+      phase = 'active'; registry.frozen = false; registry.save();
+      const g = gate; gate = null; g.open();
       log('handover abandoned: serving on as before');
     },
-    /** Keeper, step 3: the next launcher serves new connections; anything still arriving here is forwarded to it. No
-     *  world starts here again. Idle connections are NOT closed here: the proxy in front (Caddy) may be sending a request
+    /** Keeper, step 3: the next launcher serves new connections; anything still arriving here is forwarded to it. Idle connections are NOT closed here: the proxy in front (Caddy) may be sending a request
      *  on one at this very instant, and a POST whose connection closes under it cannot be replayed (Caddy answers 502;
      *  measured 4 in ~9800 requests at one switch). Each connection instead closes cleanly after its next response
      *  (forward() answers with Connection: close), and whatever is still idle closes at exit. */
     retire() {
-      phase = 'retired'; retiredTo = port; pool.fence(); errors.flush(); retiredPidFile = gate?.pidFile ?? retiredPidFile;
-      const g = gate; gate = null; g?.open(); handBack?.open();
+      phase = 'retired'; retiredTo = port; errors.flush();
+      const g = gate; gate = null; g?.open();
     },
-    /** Keeper, canary failed (the next launcher could not run its first world and has stopped it): serve again as
-     *  before, booting that world here on this release's code. The other worlds never left this launcher. */
-    async unretire(slug) {
+    /** Keeper: the next launcher could not go on (an older release's canary world): serve again as before. */
+    async unretire() {
       if (phase !== 'retired') throw new Error(`cannot unretire while ${phase}`);
-      phase = 'active'; retiredTo = null; pool.unfence(); creationsClosed = false; registry.frozen = false; pool.o.pidFile = retiredPidFile; pool.savePids(); registry.save();
-      log(`the next launcher's canary failed: serving on as before${slug ? `, booting ${slug} here again` : ''}`);
-      const w = slug ? registry.get(slug) : null;
-      return w ? pool.ensure(worldEnv(w)) : null;
+      phase = 'active'; retiredTo = null; registry.frozen = false; registry.save();
+      log("the next launcher's canary failed: serving on as before");
+      return null;
     },
-    /** Keeper, step 4 (on the old launcher): stop one world so the next one can boot it on the same data. */
-    async releaseWorld(slug) {
+    /** Keeper, step 4 (on the old launcher): stop one world for the next one. None runs here. */
+    async releaseWorld() {
       if (phase !== 'retired') throw new Error('release before retire');
-      // #2304 A5: a world with a visitor here is moved by the next launcher even if still (its recorded horizon says so)
-      const visited = (live.get(slug) ?? 0) > 0 || (httpLive.get(slug) ?? 0) > 0 || (bootHeld.get(slug) ?? 0) > 0;
-      await pool.stop(slug);
-      if (unloadStill && visited && horizons.has(slug)) { horizons.get(slug).visited = true; saveHorizons(); }
-      return pool.status(slug);
+      return { status: NO_PROCESS.status };
     },
-    /** Keeper, step 4 (on the new launcher): take every adopted world over, `concurrency` at a time; per-world results. */
-    async takeOverAll(release, { concurrency = 1, canary = false } = {}) {
-      const todo = [...pool.kids.values()].filter((k) => k.adopted).map((k) => k.slug), out = {};
-      const one = async (slug) => {
-        const t0 = performance.now();
-        try {
-          const p = await pool.takeOver(slug, release);
-          if (p === UNLOADED) { out[slug] = { ok: true, unloaded: true, ms: Math.round(performance.now() - t0) }; return; }   // #2304 A5
-          const k = pool.state(slug);
-          // ms: the world's visible pause (old process stopping + new one opening); totalMs adds the pre-warm before it
-          const total = Math.round(performance.now() - t0);
-          out[slug] = { ok: true, ms: k?.pauseStart ? Date.now() - k.pauseStart : total, totalMs: total, port: p, ...(k?.lastWarm ? { warm: k.lastWarm } : {}) }; log(`took over ${slug} on :${p} in ${out[slug].ms} ms${k?.releaseMs != null ? ` (previous process stopped in ${k.releaseMs} ms)` : ''}${k?.lastWarm?.ok ? ` (pre-warmed ${k.lastWarm.ms} ms before)` : ''}`);
-        } catch (e) { out[slug] = { ok: false, ms: Math.round(performance.now() - t0), error: e.message }; log(`could not take over ${slug}: ${e.message}`); }
-      };
-      // canary: one world moves first and must also answer its config (as the release's boot smoke asks); if it cannot,
-      // nothing else moves and the keeper hands back to the previous launcher, which boots that one world again
-      if (canary && todo.length) {
-        const pick = todo.find((s) => !registry.get(s)?.fork) ?? todo[0];
-        todo.splice(todo.indexOf(pick), 1);
-        let verdict; canaryRun = { slug: pick, passed: new Promise((r) => { verdict = r; }) };
-        await one(pick);
-        if (out[pick].ok) {
-          const r = await fetch(`http://127.0.0.1:${out[pick].port}${wp(pick)}/v1/config`, { signal: AbortSignal.timeout(10_000) }).catch((e) => ({ ok: false, status: e.message }));
-          if (!r.ok) { out[pick] = { ...out[pick], ok: false, error: `canary: /v1/config answered ${r.status}` }; await pool.stop(pick); }
-        }
-        if (!out[pick].ok) { let open; handBack = { p: new Promise((r) => { open = r; }), open }; pool.handBack(pick); verdict(false); log(`canary ${pick} failed on this release: handing back`); return { worlds: out, canaryFailed: pick }; }
-        out[pick].canary = true; verdict(true); canaryRun = null;
-      }
-      const lanes = Array.from({ length: Math.max(1, concurrency) }, async () => { while (todo.length) await one(todo.shift()); });
-      await Promise.all(lanes);
-      wakeRecent(); keepAliveFrom = true;
-      return { worlds: out };
-    },
+    /** Keeper, step 4 (on the new launcher): take the previous one's worlds over. None runs. */
+    async takeOverAll() { return { worlds: {} }; },
     /** Open (non-upgraded) requests still being answered here. */
     busy() { let n = 0; for (const s of sockets) if (s.simBusy && !s.simUpgraded) n++; return n; },
     /** Stop. When systemd holds the port (keeper under socket activation, SIM_PORT_HELD=1), new connections wait in its
      *  backlog for the next keeper, so this launcher can end its own gently first: each connection ends after its next
-     *  answer (Connection: close; none is cut under a request the proxy is sending), requests in flight finish while
-     *  their worlds still run, and only connections idle through `idleMs` (or anything after `drainMs`) are cut. Without
+     *  answer (Connection: close; none is cut under a request the proxy is sending), requests in flight finish, and only connections idle through `idleMs` (or anything after `drainMs`) are cut. Without
      *  a held port every moment here is refused connections, so it stops at once, as before. After a handover (`gentle`)
      *  the keeper's port is served by the next launcher, so that exit is gentle too. */
     close: async ({ drainMs = 3_000, idleMs = 1_500, gentle = process.env.SIM_PORT_HELD === '1' } = {}) => {
-      if (closed) return; closed = true; shotKeeper?.close(); coverKeep?.close(); clearInterval(sweep); clearInterval(keepAliveTimer); clearInterval(stillTimer); clearInterval(lookTimer); clearInterval(alarmTimer); errors.flush();
+      if (closed) return; closed = true; shotKeeper?.close(); coverKeep?.close(); errors.flush();
       const live = () => [...sockets].filter((s) => !s.simUpgraded);
       if (gentle) for (const t0 = Date.now(); live().length && Date.now() - t0 < drainMs && (Date.now() - t0 < idleMs || live().some((s) => s.simBusy));) await new Promise((r) => setTimeout(r, 20));
       const done = new Promise((r) => server.close(() => r()));   // (Node's close() also cuts idle connections: only now)
-      clearInterval(problemsTimer); loopDelay.disable(); for (const s of sockets) s.destroy(); await pool.closeAll(); await done;
+      loopDelay.disable(); for (const s of sockets) s.destroy(); await done;
     },
   };
 }
@@ -2659,8 +1615,6 @@ export function clerkAuth(envFile, dataDir, publicOrigin, cfg = {}) {
  *   take-over        adopt → own every world (asks release)   exit                            (keeper is gone: stop)
  */
 function serveKeeper(l, stop) {
-  let n = 0; const waiting = new Map();
-  const ask = (m) => new Promise((yes, no) => { const id = ++n; waiting.set(id, { yes, no }); process.send({ ...m, id }); });
   process.on('message', (m, handle) => {
     if (!m || typeof m !== 'object') return;
     if (m.t === 'conn') { if (handle) l.accept(handle); return; }
@@ -2668,10 +1622,9 @@ function serveKeeper(l, stop) {
     if (m.t === 'prepare') reply(l.prepareHandover());
     else if (m.t === 'resume') l.resumeHandover();
     else if (m.t === 'retire') l.retire();
-    else if (m.t === 'release') reply(l.releaseWorld(m.slug).then((st) => ({ slug: m.slug, status: st.status })));
-    else if (m.t === 'release-done') { const w = waiting.get(m.id); waiting.delete(m.id); if (w) (m.ok ? w.yes() : w.no(new Error(m.error ?? 'the previous launcher could not stop it'))); }
-    else if (m.t === 'take-over') reply(l.takeOverAll((slug) => ask({ t: 'release', slug }), { concurrency: Number(process.env.SIM_HANDOVER_CONCURRENCY ?? 1), canary: m.canary === true }));
-    else if (m.t === 'unretire') reply(l.unretire(m.slug).then((p) => ({ slug: m.slug ?? null, port: p ?? null })));
+    else if (m.t === 'release') reply(l.releaseWorld().then((st) => ({ slug: m.slug, status: st.status })));
+    else if (m.t === 'take-over') reply(l.takeOverAll());
+    else if (m.t === 'unretire') reply(l.unretire().then(() => ({ slug: m.slug ?? null, port: null })));
     else if (m.t === 'exit') {
       // the last forwarded responses finish (up to 10 s), then this generation is gone
       const t0 = Date.now(); const done = () => (l.busy() === 0 || Date.now() - t0 > 10_000 ? stop('handed over', true) : setTimeout(done, 100)); done();
@@ -2688,15 +1641,14 @@ if (isMain(import.meta.url)) {
   const underKeeper = process.env.SIM_KEEPER === '1' && typeof process.send === 'function';
   try {
     const num = (k) => (flag(k) === undefined ? undefined : Number(flag(k)));
-    const l = await openLauncher({ port: num('port'), dataDir: flag('data'), range: range?.length === 2 ? range : undefined, eager: num('eager'),
+    const l = await openLauncher({ port: num('port'), dataDir: flag('data'), range: range?.length === 2 ? range : undefined,
       publicOrigin: flag('public-origin'), clerkSatellite: flag('clerk-satellite'), clerkLegacySatellites: flag('clerk-legacy-satellites'), clerkSignInUrl: flag('clerk-sign-in-url'), authEnvFile: flag('auth-env') ?? flag('auth-env-file'), devAuth: argv.includes('--dev-auth') ? true : undefined,
-      maxWorlds: num('max-worlds'), maxRunning: num('max-running'), minFreeMb: num('min-free-mb'), worldHeapMb: num('world-heap-mb'), worldsMemMb: num('worlds-mem-mb'), idleMs: num('idle-ms'), sleepMs: num('sleep-ms'), unloadStill: flag('unload-still') === undefined ? undefined : num('unload-still') === 1, loadParallel: num('load-parallel'), loadHoldMs: num('load-hold-ms'), exitMs: flag('idle-exit-min') === undefined ? undefined : num('idle-exit-min') * 60_000, createLimit: num('create-limit'), diskMinFreeMb: num('disk-min-free-mb'),
-      maxWorldsPerAccount: num('max-worlds-per-account'), newAccountHours: num('new-account-hours'), newAccountWorldLimit: num('new-account-world-limit'), newAccountCreateLimit: num('new-account-create-limit'), newAccountWindowMinutes: num('new-account-window-minutes'),
-      marsWebDir: flag('mars-web'), templatesDir: flag('templates-dir'), v2TemplatesDir: flag('new-engine-templates'), cobuilders: argv.includes('--cobuilders') ? true : undefined, v2Create: argv.includes('--create-on-new-engine') ? true : argv.includes('--no-create-on-new-engine') ? false : undefined, webDir: flag('web'), base: flag('base'), oldWorldsRoot: argv.includes('--old-worlds-root') ? true : undefined, soulSkill: flag('soul-skill'), soulInstructions: flag('soul-instructions'),
+      maxWorlds: num('max-worlds'), maxRunning: num('max-running'), minFreeMb: num('min-free-mb'), worldHeapMb: num('world-heap-mb'), worldsMemMb: num('worlds-mem-mb'), createLimit: num('create-limit'), diskMinFreeMb: num('disk-min-free-mb'),
+      marsWebDir: flag('mars-web'), templatesDir: flag('templates-dir'), v2TemplatesDir: flag('new-engine-templates'), cobuilders: argv.includes('--cobuilders') ? true : undefined, v2Create: argv.includes('--create-on-new-engine') ? true : argv.includes('--no-create-on-new-engine') ? false : undefined, webDir: flag('web'), base: flag('base'),
       placeShotsDraw: process.env.SIM_PLACE_SHOTS_DRAW !== '0',
-      ...(underKeeper ? { listen: false, adopt: process.env.SIM_ADOPT ? JSON.parse(process.env.SIM_ADOPT) : null } : {}) });
+      ...(underKeeper ? { listen: false } : {}) });
     let stopping = false;
-    const stop = (why, gentle) => { if (stopping) return; stopping = true; console.log(`[launcher] ${why}: stopping worlds…`); void l.close(gentle ? { gentle } : {}).then(() => process.exit(0)); };
+    const stop = (why, gentle) => { if (stopping) return; stopping = true; console.log(`[launcher] ${why}: stopping…`); void l.close(gentle ? { gentle } : {}).then(() => process.exit(0)); };
     for (const sig of ['SIGINT', 'SIGTERM']) process.on(sig, () => stop(sig));
     if (underKeeper) serveKeeper(l, stop);
   } catch (e) { console.error(`[launcher] refused: ${e.message}`); process.exitCode = 1; if (underKeeper) process.disconnect?.(); }

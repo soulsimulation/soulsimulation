@@ -47,7 +47,7 @@ wakes ([time](../v2/docs/time.md), [sleep and wake](../v2/docs/runbook/sleep-and
 Souls are agents at the edge: the engine runs no mind and makes no model call for a Soul. The owner gives their
 agent one line pointing at the world; the agent installs the Soul client and its skill, asks to pair, and the owner
 approves on the world page. The agent then reads the world, sends intents through the gateway and reads each
-receipt. See [Souls](architecture/souls.md) and [the agents' skill](../v2/docs/agent-skill.md).
+receipt. See [Souls](architecture/souls.md) and [the agents' skill](https://github.com/soulsimulation/soul/blob/main/docs/agent-skill.md).
 
 ## How gods connect
 

@@ -7,7 +7,8 @@
 //! went around the types. A change that crosses nodes is a [`Transfer`]: a leave and an arrive sharing the
 //! transfer's id, a tick apart in one zone's log, or in two logs between zones; until the leaving zone settles it or
 //! takes it back, it is in flight. Types, the check and fixtures only: no runtime and no parallel ticking (N17
-//! builds those, and lets a system emit a leave).
+//! builds those, and lets a system emit a leave). No world runs it: it stays because it is contract T1 made
+//! executable, and `tests/zones.rs`, which `v2/tools/arch/check.mjs` requires, runs the contract's check on it.
 
 use crate::encode::{self, Value, encode};
 use crate::ids::{Exhausted, Hash, Held, Id, Minter, Purpose, Scope, arrive};

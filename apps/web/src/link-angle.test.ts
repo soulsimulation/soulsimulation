@@ -18,7 +18,7 @@ function framed(search: string, { filmed = 34.3, kept = null as Kept, pin = null
   const position = point(), target = point(), current = { cameraMode: 'broadcast', setCameraMode() {} };
   const run = new Function('linkPlace', 'pointPose', 'location', 'entityLayer', 'entityView', 'shotMode', 'shotPin', 'camera', 'controls', 'context', 'adopted', 'worldArrivalPose', 'broadcast', 'sayLinkNote', 'LINK_NOTES', 'logicalFov',
     `let entityWorldFramed=false,arrivalPending=null;${code}\nframeEntityWorld();return logicalFov;`);
-  const angle = run(linkPlace, pointPose, { search }, { active: true, groundAt: () => 0, worldExtent: () => 1000 }, { current: kept }, !!pin, () => pin,
+  const angle = run(linkPlace, pointPose, { search }, { active: true, groundAt: (x: number) => Math.abs(x) > 500 ? null : 0, worldExtent: () => 1000 }, { current: kept }, !!pin, () => pin,
     { position, aspect: 16 / 9, lookAt() {} }, { target }, { current }, null, () => ({ target: [0, 0, 0], eye: [9, 9, 9], opening: null }), {}, () => {}, {}, filmed) as number;
   return { angle, mode: current.cameraMode, eye: position.p };
 }

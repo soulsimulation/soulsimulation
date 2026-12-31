@@ -20,8 +20,8 @@
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { findPlaywright } from '../god-skill/lib/look.mjs';
-import { chromeLease } from '../god-skill/lib/chrome-lease.mjs';
+import { findPlaywright } from '../lib/browser/playwright.mjs';
+import { chromeLease } from '../lib/browser/chrome-lease.mjs';
 import { manifestAsset, readCdnManifest } from '../../apps/web/src/cdn-assets.ts';
 import { judgePage, uploadOf, v2UploadOf } from './cdn-walk-page.mjs';
 import { originCacheClass, originCacheProblem } from './origin-cache.mjs';

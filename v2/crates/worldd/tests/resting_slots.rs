@@ -601,6 +601,7 @@ fn what_was_put_there_goes_to_its_place_with_the_next_start() {
     let facts = import_eden::FactPlaces {
         kinds: [("test:shelf".to_owned(), with_a_front())].into(),
         things: [thing].into(),
+        ..Default::default()
     };
     let engine = engine.with_laid(&std::sync::Arc::new(facts));
     let before = standing(&tree, held, thing).unwrap();
@@ -803,6 +804,9 @@ fn eden_s_next_start_counts_the_places_its_things_get() {
     let mut after = im.tree.frozen();
     apply(&mut after, &header, effects);
     let mut counts: BTreeMap<String, usize> = BTreeMap::new();
+    let hob = [1, 0, 900, 50, 0, 2];
+    let oven = [2, 0, 1330, 0, 0, 1];
+    let mut stoves = std::collections::BTreeSet::new();
     let (mut stack, mut things) = (vec![after.root()], 0);
     while let Some(h) = stack.pop() {
         stack.extend(after.children(h).unwrap_or(&[]));
@@ -814,6 +818,12 @@ fn eden_s_next_start_counts_the_places_its_things_get() {
         things += 1;
         let now = slots_field(&after, node.id());
         let was = slots_field(&im.tree, node.id());
+        // #11271: the new oven follows the hob. A pot already on the hob keeps its place.
+        if name == "eden:stove" {
+            assert!(stoves.insert(node.id()));
+            assert_eq!(was, Some(listed(&[&hob])));
+            assert_eq!(now, Some(listed(&[&hob, &oven])));
+        }
         if was.is_some() && was != now {
             *counts.entry(format!("{name}: more places")).or_default() += 1;
         }
@@ -826,13 +836,75 @@ fn eden_s_next_start_counts_the_places_its_things_get() {
         }
     }
     println!("added: Eden: {things} things with an entry: {counts:?}");
-    let changed: Vec<_> = (counts.iter())
-        .filter(|(what, _)| what.ends_with("more places"))
-        .collect();
-    let lockers = "eden:lockers: more places".to_owned();
-    assert_eq!(changed, [(&lockers, &5)], "the lockers alone");
+    assert_eq!(stoves.len(), 22);
+    assert_eq!(
+        counts,
+        BTreeMap::from([
+            ("eden:lockers: more places".to_owned(), 5),
+            ("eden:stove: more places".to_owned(), 22),
+        ]),
+        "only lockers and stoves gain places, and no entry lacks a point"
+    );
     let again = engine.starting_geometry(&after, 0).unwrap();
     assert!(again.is_empty(), "the next start writes none");
+
+    // The Commons pot starts on a table. On a separate copy put it, with food, on the
+    // original hob before start. This exercises slot admission, not a Soul's approach.
+    let (stove, pot) = (im.nodes["e_27ef4863"], im.nodes["e_42b433c8"]);
+    let mut occupied = im.tree.frozen();
+    let entry = |id| {
+        let n = im.tree.node(im.tree.handle(id).unwrap()).unwrap();
+        import_eden::entry_name(n.kind().as_str(), n.fields()).to_owned()
+    };
+    assert_eq!(entry(stove), "eden:stove");
+    assert_eq!(entry(pot), "eden:pot");
+    assert_eq!(slots_field(&occupied, stove), Some(listed(&[&hob])));
+    let contents = |t: &Tree| sim::forms::amounts::in_slot_now(t, &[], stove, 1);
+    assert_eq!(contents(&occupied), None);
+    let takes = sim::forms::amounts::place_takes;
+    assert!(takes(&occupied, &im.rules, pot, stove, 1).is_none());
+    let mut log = sim::slots::hands::Log::new(header.clone(), im.rules.clone(), occupied.next());
+    let to = Frame {
+        node: stove,
+        slot: Some(1),
+    };
+    let transfer = Id::new(Scope([95; 16]), 1).unwrap();
+    let audience = occupied
+        .node(occupied.handle(pot).unwrap())
+        .unwrap()
+        .audience();
+    let put = sim::slots::hands::transfer(&header, pot, audience, to, transfer);
+    let food = Body::Changes(vec![ChangeRec {
+        change: Change::Set {
+            node: pot,
+            field: 28,
+            to: Value::Uint(7),
+            by: None,
+        },
+        rest: Rest::new(),
+    }]);
+    log.write(&mut occupied, 0, vec![(pot, audience, food)])
+        .unwrap();
+    log.write(&mut occupied, 0, put.to_vec()).unwrap();
+    let check = |t: &Tree| {
+        let n = t.node(t.handle(pot).unwrap()).unwrap();
+        assert_eq!(contents(t), Some(pot));
+        assert_eq!((n.parent(), n.slot()), (Some(stove), Some(1)));
+        assert_eq!(n.fields().get(&28), Some(&Value::Uint(7)));
+        assert_eq!(
+            standing(t, pot, stove).unwrap(),
+            Vec3::new(0, 900_000, 50_000)
+        );
+        let place = n.place().unwrap();
+        assert_eq!(place.support, Support::Slot);
+        place
+    };
+    let before = check(&occupied);
+    let start = engine.starting_geometry(&occupied, 0).unwrap();
+    apply(&mut occupied, &header, start);
+    assert_eq!(slots_field(&occupied, stove), Some(listed(&[&hob, &oven])));
+    assert_eq!(check(&occupied), before);
+    assert!(engine.starting_geometry(&occupied, 0).unwrap().is_empty());
 }
 
 /// #7748 (review): a body seated in a body's place is never moved at start, even where the place's row is long (names

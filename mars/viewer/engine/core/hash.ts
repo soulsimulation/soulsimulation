@@ -17,7 +17,6 @@ const PHYSICS_TEXT_KEEP = 2;
  *  trusted as the cache entry for that hash (was a second full sha256 of ~3.4 MB per god edit). A copy (a decoded
  *  snapshot) is another object and is still checked. */
 const TRUSTED_PHYSICS = new WeakSet<object>();
-export function trustPhysicsText(v: object) { TRUSTED_PHYSICS.add(v); }
 /** G1 (tranche 2026-10-19): the stable text of entity-physics parts, by identity. A part is never mutated (a changed
  *  entity gets a new part), so nextEntityPhysics fills this once per part and a new physics value re-serialises only
  *  its changed parts (was the whole ~3 MB, three times per god edit on Eden 2026). Output is byte-identical. */
@@ -35,13 +34,6 @@ function physicsText(v: Record<string, unknown>): { levels: string; byEntity: st
   return hit;
 }
 const isPhysics = (v: Record<string, unknown>) => v.version === 'entity-physics/1' && typeof v.hash === 'string' && (v.hash as string).length === 64;
-
-/** Pin the existing native serializer's selection at an owned checkpoint boundary.
- * This intentionally preserves physicsText's existing validation/cache semantics;
- * callers retain scalar strings, never perform a later cache lookup. */
-export function selectPhysicsTextForCapture(value: Record<string, unknown>): Readonly<Record<'levels' | 'byEntity' | 'assets', string>> | undefined {
-  return isPhysics(value) ? Object.freeze({ ...physicsText(value) }) : undefined;
-}
 
 /** Where the stable text goes: appended to a string, or handed on in pieces (a streamed hash) once it passes `flushAt`.
  *  Pieces are whole tokens (JSON.stringify output, punctuation, cached texts), so a piece never splits a surrogate pair. */
@@ -121,10 +113,6 @@ let nativeSha256: ((text: string) => string) | undefined;
 /** An incremental digest with the same semantics (UTF-8 of the whole text), for streamed hashes. */
 export type Sha256Stream = { update(piece: string): void; digest(): string; /** an independent stream with this state (optional) */ copy?(): Sha256Stream };
 let nativeSha256Stream: (() => Sha256Stream) | undefined;
-export function setSha256Provider(provider?: (text: string) => string, stream?: () => Sha256Stream) {
-  nativeSha256 = provider;
-  nativeSha256Stream = provider ? stream : undefined;
-}
 
 /** SHA-256 of a UTF-8 string, hex encoded. */
 export function sha256(text: string): string {
@@ -175,93 +163,3 @@ export function hashStable(value: unknown, known?: ReadonlyMap<object, string>):
 
 export const hashOf = (value: unknown) => hashStable(value);
 
-/** Consume already-canonical JSON text pieces, preserving the writer's yield points.
- * Pieces never split a Unicode surrogate pair. Hosts use the existing native stream;
- * the portable fallback retains text and uses the same SHA implementation. */
-export function* hashCanonicalSteps(tokens: Generator<string | void, void, void>): Generator<void, string, void> {
-  const stream = nativeSha256Stream?.();
-  const parts: string[] = [];
-  for (const token of tokens) {
-    if (typeof token !== 'string') { yield; continue; }
-    if (stream) stream.update(token); else parts.push(token);
-  }
-  return stream ? stream.digest() : sha256(parts.join(''));
-}
-
-/** Where hashStableResumable can pick up next time: the sorted keys and values it hashed, and the digest state after
- *  the first `n` of them (inside the object's opening brace). The state is only ever copied, never updated. */
-export type ResumeMark = { keys: string[]; values: unknown[]; n: number; state: Sha256Stream };
-/**
- * hashStable(value, known) of a plain object (S1 V7b, take final states), resuming the digest after the longest run of
- * leading (sorted) keys whose values are the very objects the call that left `mark` hashed (an idle god world's base,
- * entity table and entity physics: ~5 MB of its ~5 MB text). Same bytes in the same order, so the same digest; without
- * a native stream that can copy its state it is plain hashStable.
- */
-export function hashStableResumable(value: Record<string, unknown>, known: ReadonlyMap<object, string> | undefined, mark: ResumeMark | undefined): { hash: string; mark?: ResumeMark } {
-  const mk = nativeSha256Stream;
-  if (!mk || (known?.has(value)) || isPhysics(value)) return { hash: hashStable(value, known) };
-  const keys = Object.keys(value).filter((k) => value[k] !== undefined).sort();
-  let c = 0;   // leading keys that are the same objects as last time
-  if (mark) while (c < keys.length && c < mark.keys.length && mark.keys[c] === keys[c] && value[keys[c]] === mark.values[c] && value[keys[c]] !== null && typeof value[keys[c]] === 'object') c++;
-  let h: Sha256Stream, start: number, at: Sha256Stream | undefined;
-  if (mark && mark.n <= c && mark.state.copy) { h = mark.state.copy(); start = mark.n; if (start === c) at = mark.state; }
-  else { h = mk(); if (!h.copy) return { hash: hashStable(value, known) }; h.update('{'); start = 0; }
-  const out = new Sink((piece) => h.update(piece));
-  for (let i = start; ; i++) {
-    if (i === c && !at) { out.end(); at = h.copy!(); }
-    if (i === keys.length) break;
-    if (i) out.put(',');
-    out.put(JSON.stringify(keys[i]));
-    out.put(':');
-    writeStable(value[keys[i]], out, known);
-  }
-  out.put('}');
-  out.end();
-  return { hash: h.digest(), mark: { keys, values: keys.map((k) => value[k]), n: c, state: at! } };
-}
-
-/** Where hashPhysicsResumable can pick up next time: the assets and the sorted entity ids and parts it hashed, and the
- *  digest state before every PHYSICS_MARK_EVERY-th entity of byEntity. States are only ever copied, never updated, so a
- *  mark may be shared by later marks and resumed from by more than one next value. */
-export type PhysicsHashMark = { assetKeys: string[]; assetValues: unknown[]; ids: string[]; parts: unknown[]; states: Sha256Stream[] };
-const PHYSICS_MARK_EVERY = 16;
-/**
- * srv-hub-physics item 2: hashStable({levels, byEntity, assets}, known) of entity physics (entity-physics.ts), resuming
- * the digest at the last checkpoint before the first entity of byEntity (sorted) whose part is not the very one the call
- * that left `mark` hashed, when the assets are the very same too. The text is `{"assets":…,"byEntity":{…},"levels":…}`:
- * same bytes in the same order, so the same digest. A one-entity god edit hashes the entities from its checkpoint on
- * plus the levels (on average half the ~3 MB, was all of it); without a native stream that can copy its state it is
- * plain hashStable.
- */
-export function hashPhysicsResumable(p: { levels: unknown; byEntity: Record<string, unknown>; assets: Record<string, unknown> }, known: ReadonlyMap<object, string> | undefined, mark: PhysicsHashMark | undefined): { hash: string; mark?: PhysicsHashMark } {
-  const mk = nativeSha256Stream;
-  const fresh = mk?.();
-  if (!fresh?.copy) return { hash: hashStable({ levels: p.levels, byEntity: p.byEntity, assets: p.assets }, known) };
-  const assetKeys = Object.keys(p.assets).filter((k) => p.assets[k] !== undefined).sort(), assetValues = assetKeys.map((k) => p.assets[k]);
-  const ids = Object.keys(p.byEntity).filter((k) => p.byEntity[k] !== undefined).sort(), parts = ids.map((k) => p.byEntity[k]);
-  const same = (a: readonly unknown[], b: readonly unknown[]) => { if (a.length !== b.length) return false; for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false; return true; };
-  let c = 0;   // leading entities that are the same parts as last time (after the same assets)
-  if (mark && same(mark.assetKeys, assetKeys) && same(mark.assetValues, assetValues)) {
-    while (c < ids.length && c < mark.ids.length && ids[c] === mark.ids[c] && parts[c] === mark.parts[c]) c++;
-  } else mark = undefined;
-  const block = mark ? Math.min(Math.floor(c / PHYSICS_MARK_EVERY), mark.states.length - 1) : -1;
-  const states = mark ? mark.states.slice(0, block + 1) : [];
-  let h: Sha256Stream;
-  const out = new Sink((piece) => h.update(piece));
-  let start: number;
-  if (block >= 0) { h = states[block]!.copy!(); start = block * PHYSICS_MARK_EVERY; }
-  else {
-    h = fresh; start = 0;
-    out.put('{"assets":'); writeStable(p.assets, out, known); out.put(',"byEntity":{');
-  }
-  for (let i = start; i < ids.length; i++) {
-    if (i % PHYSICS_MARK_EVERY === 0 && i / PHYSICS_MARK_EVERY >= states.length) { out.end(); states.push(h.copy!()); }
-    if (i) out.put(',');
-    out.put(JSON.stringify(ids[i]));
-    out.put(':');
-    writeStable(parts[i], out, known);
-  }
-  out.put('},"levels":'); writeStable(p.levels, out, known); out.put('}');
-  out.end();
-  return { hash: h.digest(), mark: { assetKeys, assetValues, ids, parts, states } };
-}

@@ -1,14 +1,10 @@
 // One body model (OWNER_DECISIONS 2026-09-28 "One body model"; docs/engineering/BODY_MODEL.md).
-// The single source of truth for where a Mars person's hands can be: hand-up (construction/handup.ts),
-// hand-held items and eating (items/body.ts), solar (construction/solar.ts), fastening aloft
-// (construction/aloft.ts), paint (work/paint.ts) and station reach (construction/access.ts) import
-// these numbers; the renderer scales the rig's arm bones to `armLength` from `shoulderHeight` once per
-// template (W9) and a Playwright test pins measured rig reach to this model within 2 cm. Since
+// The single source of truth for where a Mars person's hands can be; the renderer scales the rig's arm
+// bones to `armLength` from `shoulderHeight` once per template (W9) and a Playwright test pins measured rig reach to this model within 2 cm. Since
 // 2026-09-28 ("Body model = the measured rig") the model IS the measured rig: a 1.75 m person with the
 // rigs' 1.34 m shoulders; test/body-model.test.ts checks it is internally consistent. Heights are above the feet (the person's ground point, `pose.p`), horizontal
-// distances from the body axis. Anything outside is refused by the engine, never interpolated.
-import { datan2, dcos, dsin, type Vec2, type Vec3 } from '../core/math.ts';
-import type { Entity } from '../world/types.ts';
+// distances from the body axis. Anything outside is refused, never interpolated.
+import { dcos, dsin, type Vec3 } from '../core/math.ts';
 
 /** Shoulder-height band above the feet for a posture, and how far the shoulders may lean out horizontally. */
 export type Posture = { lo: number; hi: number; lean: number };
@@ -176,39 +172,15 @@ export const BODY_MODEL = {
   carryHand: { up: 1.0, side: 0.16, fwd: 0.28 },
 } as const;
 
-/** How far a hand is outside the envelope of `pz` for a person standing at `feet` (≤ 0 = inside): the
- *  horizontal distance beyond the shoulders' lean and the height outside their band, against the arm. */
-export function postureGap(pz: Posture, feet: readonly number[], hand: readonly number[]): number {
-  const dx = hand[0] - feet[0], dz = hand[2] - feet[2];
-  const dh = Math.max(0, Math.sqrt(dx * dx + dz * dz) - pz.lean);
-  const rel = hand[1] - feet[1];
-  const dv = Math.max(0, pz.lo - rel, rel - pz.hi);
-  return Math.sqrt(dh * dh + dv * dv) - BODY_MODEL.armLength;
-}
-
-/** Highest a hand `r` m out horizontally from the feet reaches in posture `pz`, above the feet, floored to the mm
- *  (so `postureGap` there is ≤ 0); −Infinity when r is beyond lean + arm. Straight up (r ≤ lean) it is hi + arm. */
-export function postureTop(pz: Posture, r: number): number {
-  const dh = Math.max(0, r - pz.lean);
-  if (dh > BODY_MODEL.armLength) return -Infinity;
-  return Math.floor((pz.hi + Math.sqrt(BODY_MODEL.armLength * BODY_MODEL.armLength - dh * dh)) * 1000) / 1000;
-}
-
 // ---- body frame and landmarks (world points) ----
 // A person's frame is their ground point `pose.p` (body axis, level height), forward f = (cos yaw, sin yaw)
 // and right r = (−sin yaw, cos yaw) in (x, z); heights are above the ground point, lowered by `drop` while seated.
 export type Hand = 'left' | 'right';
-export const HANDS: readonly Hand[] = ['left', 'right'];
 export const otherHand = (h: Hand): Hand => (h === 'left' ? 'right' : 'left');
 /** +1 right, −1 left (along r). */
 export const sideOf = (h: Hand) => (h === 'right' ? 1 : -1);
 
 export type BodyFrame = { o: Vec3; f: [number, number]; r: [number, number]; drop: number };
-
-export function bodyFrame(e: Entity, drop = 0): BodyFrame {
-  const c = dcos(e.pose.yaw), s = dsin(e.pose.yaw);
-  return { o: e.pose.p, f: [c, s], r: [-s, c], drop };
-}
 
 /** World point `fwd` ahead, `right` to the right and `up` above the ground point (seated drop applied). */
 export function at(b: BodyFrame, fwd: number, right: number, up: number): Vec3 {
@@ -216,72 +188,8 @@ export function at(b: BodyFrame, fwd: number, right: number, up: number): Vec3 {
 }
 
 const M = BODY_MODEL;
-export const chestPoint = (b: BodyFrame) => at(b, M.chestFwd, 0, M.chestHeight);
-export const shoulderPoint = (b: BodyFrame, h: Hand) => at(b, 0, sideOf(h) * M.shoulderHalf, M.shoulderHeight);
-export const mouthPoint = (b: BodyFrame) => at(b, M.mouthFwd, 0, M.mouthHeight);
 /** Empty hand hanging at the side. */
 export const restHand = (b: BodyFrame, h: Hand) => at(b, M.restHand.fwd, sideOf(h) * M.restHand.side, M.restHand.up);
 /** Hand carrying a small item (walking, sitting): in front of the hip. */
 export const carryHand = (b: BodyFrame, h: Hand) => at(b, M.carryHand.fwd, sideOf(h) * M.carryHand.side, M.carryHand.up);
-/** Both empty hands [left, right] hanging at the hips of person `e` (where the renderer puts hands no engine point drives). */
-export const restHands = (e: Entity): [Vec3, Vec3] => { const b = bodyFrame(e); return [restHand(b, 'left'), restHand(b, 'right')]; };
 
-// ---- prone receiver: the lying body, exact (heading-aware) ----
-/**
- * A body lying prone at station S (`feet`, deck top), its axis along the unit `heading` (xz), turned `turn` rad off the
- * edge normal `out` (the lip is `back` behind … ahead of S along `out`). f / r = the axis / its right; `lip` = the lip's
- * distance along the axis (proneLipAlong); `yaw` = the axis as a world yaw (`human.proneYaw`).
- */
-export type ProneFrame = { feet: Vec3; f: Vec2; r: Vec2; out: Vec2; turn: number; lip: number; yaw: number };
-
-export function proneFrame(feet: Vec3, out: Vec2, heading: Vec2): ProneFrame {
-  const turn = datan2(out[0] * heading[1] - out[1] * heading[0], out[0] * heading[0] + out[1] * heading[1]);
-  return { feet, f: heading, r: [-heading[1], heading[0]], out, turn, lip: proneLipAlong(turn), yaw: datan2(heading[1], heading[0]) };
-}
-
-/** World point `a` along the axis, `s` to the right, `up` above the deck. */
-export function proneAt(b: ProneFrame, a: number, s: number, up: number): Vec3 {
-  return [b.feet[0] + b.f[0] * a + b.r[0] * s, b.feet[1] + up, b.feet[2] + b.f[1] * a + b.r[1] * s];
-}
-
-/**
- * The lying body tipped `deg` (0 … tipMax) over the lip: the tip joint, the shoulder midpoint, the shoulder joints
- * [left, right] (±shoulderHalf across), the head's centre, and the torso's unit direction / belly normal in (along, up).
- */
-export function pronePoints(b: ProneFrame, deg: number) {
-  const P = BODY_MODEL.prone;
-  const ja = b.lip + P.tipPast;
-  const [sa, su] = proneShoulderRel(deg);
-  const len = Math.sqrt(sa * sa + su * su);
-  const dir: [number, number] = [sa / len, su / len]; // tip joint → shoulders
-  const belly: [number, number] = [dir[1], -dir[0]]; // the front of the torso (down, lying flat)
-  const mid = proneAt(b, ja + sa, 0, P.tipUp + su);
-  const hs = BODY_MODEL.shoulderHalf;
-  return {
-    joint: proneAt(b, ja, 0, P.tipUp),
-    mid,
-    shoulders: [proneAt(b, ja + sa, -hs, P.tipUp + su), proneAt(b, ja + sa, hs, P.tipUp + su)] as [Vec3, Vec3],
-    head: proneAt(b, ja + sa + P.head.on * dir[0], 0, P.tipUp + su + P.head.on * dir[1]),
-    /** (along, up) at axis distance `a` from the tip joint along the torso, `k` towards the belly */
-    torso: (t: number, k: number, s: number) => proneAt(b, ja + t * dir[0] + k * belly[0], s, P.tipUp + t * dir[1] + k * belly[1]),
-    len,
-  };
-}
-
-/**
- * How far `hand` (world) is beyond the reach of the lying body's `side` shoulder (≤ 0 = reachable): the smallest tip
- * (5° steps, 0 … tipMax) at which the hand is within arm + girdle of that shoulder joint, or the least miss over all
- * tips. `tip` = that tip in degrees. The reach-down cap (hands ≤ reachDown below the deck) is separate.
- */
-export function proneReachGap(b: ProneFrame, hand: Vec3, side: Hand): { gap: number; tip: number } {
-  const P = BODY_MODEL.prone, R = BODY_MODEL.armLength + P.girdle, j = side === 'left' ? 0 : 1;
-  let best = { gap: Infinity, tip: P.tipMax as number };
-  for (let deg = 0; deg <= P.tipMax + 1e-9; deg += 5) {
-    const s = pronePoints(b, deg).shoulders[j];
-    const dx = hand[0] - s[0], dy = hand[1] - s[1], dz = hand[2] - s[2];
-    const g = Math.sqrt(dx * dx + dy * dy + dz * dz) - R;
-    if (g <= 0) return { gap: g, tip: deg };
-    if (g < best.gap) best = { gap: g, tip: deg };
-  }
-  return best;
-}

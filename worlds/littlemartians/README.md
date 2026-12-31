@@ -16,6 +16,4 @@ share coordinates; movement, clearance and admission remain engine operations.
 `world.json` holds place customs and character descriptions, not action order.
 The server requires the verified owner before seeding; one day is 72,000 ticks.
 
-Activity admission: `tools/floaters/POLICY.md`. Continuous movement/restart tests:
-the old engine's world tests (deleted with it, #2839).
-Lab `/l/littlemartians` is a separate paused browser-only snapshot.
+Its activity rules and movement tests were the old engine's and are deleted with it.

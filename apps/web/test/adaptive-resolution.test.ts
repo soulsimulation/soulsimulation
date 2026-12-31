@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { AdaptiveResolution, MIN_PIXEL_RATIO, softwareRenderer, worldResolution } from '../src/adaptive-resolution.ts';
+import { AdaptiveResolution, MIN_PIXEL_RATIO, PHONE_PACE, softwareRenderer, worldResolution } from '../src/adaptive-resolution.ts';
 
 const fakeRenderer = () => { const r = { ratio: 0, setPixelRatio(v: number) { r.ratio = v; } }; return r; };
 /** Frames every `ms` (with a little jitter) for `seconds`, from performance.now() as the controller's own clock. */
@@ -112,9 +112,11 @@ test('a software renderer starts at the floor; shot mode stays at 1', () => {
 });
 
 test('software renderer strings', () => {
-  for (const s of ['ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (LLVM 10.0.0) (0x0000C0DE)), SwiftShader driver)', 'llvmpipe (LLVM 15.0.7, 256 bits)', 'Google SwiftShader', 'Software Rasterizer'])
+  for (const s of ['ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (LLVM 10.0.0) (0x0000C0DE)), SwiftShader driver)', 'llvmpipe (LLVM 15.0.7, 256 bits)', 'Google SwiftShader', 'Software Rasterizer',
+    'Microsoft Basic Render Driver', 'ANGLE (Microsoft, Microsoft Basic Render Driver (0x0000008C) Direct3D11 vs_5_0 ps_5_0, D3D11)', 'ANGLE (Microsoft Basic Render Driver Direct3D11 vs_5_0 ps_5_0)'])
     assert.equal(softwareRenderer(s), true, s);
-  for (const s of ['ANGLE (Apple, ANGLE Metal Renderer: Apple M3 Max, Unspecified Version)', 'NVIDIA GeForce RTX 3080/PCIe/SSE2', 'ANGLE (Intel, Mesa Intel(R) UHD Graphics 620 (KBL GT2), OpenGL 4.6)', '', null])
+  for (const s of ['ANGLE (Apple, ANGLE Metal Renderer: Apple M3 Max, Unspecified Version)', 'NVIDIA GeForce RTX 3080/PCIe/SSE2', 'ANGLE (Intel, Mesa Intel(R) UHD Graphics 620 (KBL GT2), OpenGL 4.6)',
+    'ANGLE (Intel, Intel(R) UHD Graphics 620 (0x00005917) Direct3D11 vs_5_0 ps_5_0, D3D11)', 'ANGLE (NVIDIA, NVIDIA GeForce RTX 3080 (0x00002206) Direct3D11 vs_5_0 ps_5_0, D3D11)', 'ANGLE (Qualcomm, Adreno (TM) 690 Direct3D11 vs_5_0 ps_5_0, D3D11)', '', null])
     assert.equal(softwareRenderer(s), false, String(s));
 });
 
@@ -139,4 +141,20 @@ test('a phone and a screen of few pixels a point are judged as before, look or n
 test('with the look the opening is waited for: what goes on behind the card says nothing', () => {
   const a = worldResolution(fakeRenderer() as never, 2, true, false)!; let t = performance.now(); assert.ok(t < 19_000, 'the arrival still goes on');
   for (const end = t + 15_000; t < end; t += 300) a.frame(t, true); assert.deepEqual(a.log, []);
+});
+
+test('#8120: a page that says its least ratio never gets softer, however slow it is, and is raised to it at once', () => {
+  const a = worldResolution(fakeRenderer() as never, 1.5, true, false)!, slow = fillBound(a, 45);
+  let t = performance.now(); const go = (s: number, least?: number) => { for (const end = t + s * 1000; t < end; t += slow()) a.frame(t, false, least); };
+  go(90, 500 / 390); assert.equal(a.pixelRatio, 1.29); assert.ok(a.log.every((e) => e.ratio >= 1.29), JSON.stringify(a.log));
+  go(60); assert.ok(a.pixelRatio < 1, `without it ${a.pixelRatio}`);
+  go(0.1, 500 / 390); assert.equal(a.pixelRatio, 1.29); go(0.1, 9); assert.equal(a.pixelRatio, 1.5, 'nor above what the page draws at most');
+});
+
+test('#8120: a phone steers for 24 to 30 a second: it keeps its size while that holds, and goes softer only below', () => {
+  const at = (ms: (r: number) => number, pace?: typeof PHONE_PACE) => { const a = worldResolution(fakeRenderer() as never, 1.5, true, false)!; if (pace) a.pace = pace; stretches(a, [300, () => ms(a.pixelRatio)]); return a; };
+  // an iPhone 12 in Eden: some 33 ms, of which the pixels take a tenth
+  const eden = (r: number) => 33.3 + (r > 1.2 ? 4 : 0); assert.deepEqual(at(eden, PHONE_PACE).log, []); assert.ok(Math.min(...at(eden).log.map((e) => e.ratio)) < 1.3, 'as it was, it went down for a pace it never reached');
+  const heavy = (r: number) => 10 + 45 * (r / 1.5) ** 2, soft = at(heavy, PHONE_PACE); assert.ok(heavy(soft.pixelRatio) < 1000 / 24 && soft.pixelRatio > 1.1, `${soft.pixelRatio}`);
+  const relieved = worldResolution(fakeRenderer() as never, 1.5, true, false)!; relieved.pace = PHONE_PACE; stretches(relieved, [60, () => heavy(relieved.pixelRatio)], [150, () => 25]); assert.equal(relieved.pixelRatio, 1.5, 'and back up where there is room');
 });

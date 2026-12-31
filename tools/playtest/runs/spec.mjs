@@ -7,7 +7,6 @@ import { providerPolicy, assertMeasurementReady } from '../lib/provider-policy.m
 import { sha256 } from '../lib/hash.mjs';
 import { REPO_ROOT } from '../../lib/paths.mjs';
 import { validateScenario } from '../scenarios/lib/validate.mjs';
-import { validateDiagnostics } from './diagnostics.mjs';
 import { RECORD_SIZES } from '../observer/browser.mjs';
 import { normalizeCast, castPolicy } from '../director/swarm/cast.mjs';
 import { validateScript } from '../arena/adapters/scripted-owner.mjs';
@@ -17,7 +16,7 @@ import { worldTimeRequest } from './setup.mjs';
 export const SPEC_VERSION = 1;
 const CAMERAS = ['wide', 'free'];
 const OBSERVER_MODES = ['off', 'passive', 'cameras'];
-const TOP = new Set(['soulRun', 'name', 'scenario', 'cast', 'world', 'durationSec', 'observer', 'limits', 'controllers', 'retention', 'setup', 'evaluation', 'diagnostics']);
+const TOP = new Set(['soulRun', 'name', 'scenario', 'cast', 'world', 'durationSec', 'observer', 'limits', 'controllers', 'retention', 'setup', 'evaluation']);
 const CASTS = ['scenario', 'none'];
 // The scripted director delivers cards and chat; it has no pause or resume (end is the run's own cancellation).
 const DIRECTOR_COMMANDS = { scripted: [] };
@@ -43,7 +42,7 @@ export function readSpec(file) {
 }
 
 /** Static validation: no process, port or directory is touched. Returns {ok, errors, effective, scenario, policy}. */
-export function validateSpec(spec, { specPath = null, cwd = process.cwd(), serverRoot = REPO_ROOT, toolsRoot = REPO_ROOT } = {}) {
+export function validateSpec(spec, { specPath = null, cwd = process.cwd(), serverRoot = REPO_ROOT } = {}) {
   const errors = [];
   const fail = (code, message) => errors.push({ code, message });
   if (!spec || typeof spec !== 'object' || Array.isArray(spec)) return { ok: false, errors: [{ code: 'spec.not-object', message: 'spec must be a JSON object' }] };
@@ -147,9 +146,6 @@ export function validateSpec(spec, { specPath = null, cwd = process.cwd(), serve
   if (errors.length) return { ok: false, errors };
   const effectiveScenario = applyOverrides(scenario, { cast, world: spec.world, durationSec: spec.durationSec, observer });
   if (composed) for (const m of validateScenario(effectiveScenario)) fail('cast.scenario', `composed scenario: ${m}`);
-  // Diagnostics (SR3): opt-in trace capture per seat; off unless named. Capability and availability are recorded.
-  const diag = validateDiagnostics(spec.diagnostics, effectiveScenario.seats ?? [], { root: toolsRoot });
-  for (const e of diag.errors) errors.push(e);
   let policy = null;
   try { policy = providerPolicy(effectiveScenario); } catch (e) { fail('controllers.policy', e.message); }
   const controllerList = [...(effectiveScenario.seats ?? []).map((s) => ({ id: s.id, adapter: s.adapter ?? 'claude-headless', model: s.model ?? null, effort: s.effort ?? null })), ...(effectiveScenario.god ? [{ id: 'god', adapter: effectiveScenario.god.adapter ?? 'claude-headless', model: effectiveScenario.god.model ?? null, effort: effectiveScenario.god.effort ?? null }] : [])];
@@ -157,7 +153,7 @@ export function validateSpec(spec, { specPath = null, cwd = process.cwd(), serve
   if (policy?.required?.length && controllers.allowLiveModels !== true) fail('controllers.live-model', `this run needs live model providers (${policy.required.join(', ')}) for ${[...controllerList.map((c) => `${c.id}:${c.adapter}`), ...(policy.claude && !controllerList.length ? ['director/reviewer'] : [])].join(', ')}; set controllers.allowLiveModels only with explicit authorization, or use cast "none" with a scripted director and deterministic review`);
   if (errors.length) return { ok: false, errors };
 
-  const effective = { soulRun: SPEC_VERSION, name: spec.name ?? `${scenario.name}${cast === 'none' ? '-world' : ''}`, scenario: { path: scenarioPath, sha256: sha256(scenarioText), name: scenario.name }, cast, world: { port: effectiveScenario.world.port, slug: effectiveScenario.world.slug ?? null, genesis: effectiveScenario.world.genesis ?? null, snapshot: effectiveScenario.world.snapshot ?? null, time: worldTime.time, source: { kind: sourceKey, path: sourceRel, sha256: sha256(readFileSync(sourcePath)) } }, setup: setup ? { maxWallSec: setup.maxWallSec ?? 120, batches: batches.map(({ id, path, sha256: h, ops }) => ({ id, path, sha256: h, ops: ops.length })) } : null, durationSec: effectiveScenario.durationSec ?? null, observer, limits, controllers, retention, ...(evaluation ? { evaluation: { questions } } : {}), ...(diag.effective ? { diagnostics: diag.effective } : {}) };
+  const effective = { soulRun: SPEC_VERSION, name: spec.name ?? `${scenario.name}${cast === 'none' ? '-world' : ''}`, scenario: { path: scenarioPath, sha256: sha256(scenarioText), name: scenario.name }, cast, world: { port: effectiveScenario.world.port, slug: effectiveScenario.world.slug ?? null, genesis: effectiveScenario.world.genesis ?? null, snapshot: effectiveScenario.world.snapshot ?? null, time: worldTime.time, source: { kind: sourceKey, path: sourceRel, sha256: sha256(readFileSync(sourcePath)) } }, setup: setup ? { maxWallSec: setup.maxWallSec ?? 120, batches: batches.map(({ id, path, sha256: h, ops }) => ({ id, path, sha256: h, ops: ops.length })) } : null, durationSec: effectiveScenario.durationSec ?? null, observer, limits, controllers, retention, ...(evaluation ? { evaluation: { questions } } : {}) };
   return { ok: true, errors: [], effective, scenario: effectiveScenario, controllers: controllerList, policy, setup: setup ? { maxWallSec: setup.maxWallSec ?? 120, batches } : null };
 }
 
@@ -182,8 +178,7 @@ function validateDirected(spec, { specPath, cwd, serverRoot, errors }) {
   if (!(limits.maxWallSec > 0)) fail('limits.maxWallSec', 'limits.maxWallSec must be positive');
   if (!(observer.timeoutMs > 0)) fail('observer.timeoutMs', 'observer.timeoutMs must be positive');
   if (observer.cameras != null && !(Array.isArray(observer.cameras) && observer.cameras.every((c) => CAST_CAMERAS.includes(c)))) fail('observer.cameras', `observer.cameras: a subset of ${CAST_CAMERAS.join(', ')} for a directed cast`);
-  // Scenario-only fields (SR3 diagnostics, SR5 recording, observer modes) are not carried to a cast yet: refuse, never ignore.
-  if (spec.diagnostics != null) fail('diagnostics.directed', 'diagnostics are not supported with a directed cast yet');
+  // Scenario-only fields (SR5 recording, observer modes) are not carried to a cast yet: refuse, never ignore.
   for (const k of Object.keys(spec.observer ?? {})) if (!(k in DEFAULTS.observer)) fail('observer.unknown-field', `observer.${k} is unknown`);
   for (const k of ['record', 'recordSize', 'freeComposition']) if (spec.observer?.[k] != null) fail('observer.directed', `observer.${k} is not supported with a directed cast yet`);
   if (spec.observer?.mode != null && spec.observer.mode !== 'cameras') fail('observer.directed', `observer.mode ${spec.observer.mode} is not supported with a directed cast yet`);

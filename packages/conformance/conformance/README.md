@@ -20,7 +20,7 @@ node packages/conformance/bin/conformance.mjs --k 32 --out /tmp/conformance.json
 
 Geometry checks are not GPU rendering evidence. Semantic and prefab defs, async GLB assets, browser-only text, expanded
 children/shared surfaces and terrain drawn by shared ground are reported as explicit `qualificationGaps`. Qualify those
-in the gallery (`tools/god-skill/scripts/gallery.mjs`, see `tools/god-skill/scripts/gallery-contract.md`).
+in the gallery (`tools/entry/gallery.mjs`).
 
 ## The gate and its pins
 
@@ -69,6 +69,15 @@ relax budgets, samples or gap checks to make a sweep pass.
 | `standing-parts-raise-20261220.json` | `mars:rack_upright_6m` (#9133): it names its foot and how many raise it (four); no finding changes |
 | `building-wear-20261224.json` | building/1's new param `wear` (#10526): two endpoints more and other random points on every building; no revision changed, and the triangles do not depend on it |
 | `painted-grounds-20261225.json` | painted grounds cut on the land's 2 m squares (#10581, #10676): `core-beach-strip@1` and `core-shore@1` have more triangles at 24 sizes, 9 of them over the budget for the first time; no revision changed |
+| `library-drawings-20261226.json` | the mended library drawings (#11220): 11 revisions with new hashes, their known overruns named again; two have 12 and 60 triangles more in the construction view |
+| `library-hammock-20261226.json` | the hammock's cloth and ropes hang as a part of their own (#11225): 12 draws instead of 11 under construction and in one random sample |
+| `library-ten-20261226.json` | mended library drawings (#11269): 6 revisions with new hashes, their known overruns named again |
+| `library-six-20261226.json` | mended library drawings (#11281): 5 revisions with new hashes, their known overruns named again |
+| `library-hammock-20261227.json` | the hammock's cloth is hollow and at the height one lies at (#11264): one new hash, the same 12 draws under construction and in one random sample |
+| `library-parts-20261226.json` | 33 library drawings with the parts their entries move or show (#11005): known overruns named again, one draw more in five construction views, the drinking fountain's water over the triangle budget in two samples, and the shop counter's 6 draws |
+| `upright-street-20261229.json` | `core-drinking-fountain@2` and `core-postbox@2` (#11386): their @1 with a walk box on the turned body; the known overruns under construction named again |
+| `hollow-bathtub-20261229.json` | `core-bathtub@1` (#11741): hollow, drawn from its kind's entry; its known draw overrun named again |
+| `pool-table-cue-20261230.json` | `core-pool-table@1` (#12254): five balls that roll and two cues that are taken, each a draw of its own; its known triangle overrun named again |
 
 Known findings are documented, not fixed: published revisions are immutable so existing worlds keep their geometry.
 Repair a range or budget in a new revision and pin what remains.

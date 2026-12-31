@@ -40,6 +40,8 @@ export interface WorldViewerHandle {
   selectEntity(id: string | null): boolean;
   /** `now`: the world's take tick now where the caller knows it better than the stream does (moment-link.ts landingNow). */
   seek(tick: number, now?: number): Promise<void>;
+  /** The world's take tick now as the stream has it, drawn or not; null before its first part. */
+  streamNow?(): number | null;
   live(): void;
   setPlaying(playing: boolean): boolean;
   setManualNavigation?(mode: ManualNavigation): void;
@@ -63,6 +65,8 @@ export interface WorldViewerState {
   playback: 'live' | 'playing' | 'paused';
   loading: boolean;
   assetDownloads?:AssetDownloadProgress;
+  /** #8120: only what is near is drawn (a phone in a world with very many things). */
+  nearOnly?: boolean;
   room?:{id:string;name:string;soulIds:readonly string[]}|null;
   unavailableReason: string | null;
   /** All movement keys/pointers are scoped to the viewport, never document keys. */
@@ -109,6 +113,8 @@ export interface WorldViewerPort {
   select(soulId: string | null, entityId: string | null): void;
   /** `now`: the world's take tick now where the caller knows it better than the stream does (moment-link.ts landingNow). */
   seek(tick: number, now?: number): Promise<void>;
+  /** The world's take tick now as the stream has it, drawn or not; null before its first part. */
+  streamNow?(): number | null;
   live(): void;
   setPlaying(playing: boolean): boolean;
   setManualNavigation?(mode: ManualNavigation): void;
@@ -139,6 +145,7 @@ export function createWorldViewerHandle(current: () => WorldViewerPort): WorldVi
     selectSoul: id => { const p = current(); if (id !== null && !p.hasSoul(id)) return false; p.select(id, null); return true; },
     selectEntity: id => { const p = current(); if (id !== null && !p.hasEntity(id)) return false; p.select(null, id); return true; },
     seek: (tick, now) => Number.isFinite(tick) ? current().seek(tick, now) : Promise.resolve(),
+    streamNow: () => current().streamNow?.() ?? null,
     live: () => current().live(),
     setPlaying: playing => current().setPlaying(playing),
     setManualNavigation: mode => { if(mode==='free'||mode==='orbit')current().setManualNavigation?.(mode); },
@@ -152,6 +159,8 @@ export function viewerPresentation(input: {
   cameraMode: WorldCameraMode; soulId: string | null; entityId: string | null;
   loading: boolean; unavailableReason: string | null;
   assetDownloads?:AssetDownloadProgress;
+  /** #8120: only what is near is drawn (a phone in a world with very many things). */
+  nearOnly?: boolean;
   room?:{id:string;name:string;soulIds:readonly string[]}|null;
   manualNavigation?: ManualNavigation; inputOwned?: boolean; soulIds?:readonly string[];
   speechAnchors?: readonly WorldSpeechAnchor[];
@@ -169,6 +178,7 @@ export function viewerPresentation(input: {
     playback: input.history ? input.playing ? 'playing' : 'paused' : 'live',
     loading: input.loading, unavailableReason: input.unavailableReason,
     ...(input.assetDownloads?{assetDownloads:{...input.assetDownloads}}:{}),
+    ...(input.nearOnly?{nearOnly:true}:{}),
     ...(input.room!==undefined?{room:input.room}:{}),
     inputScope: 'viewport-pointer',
     ...(input.manualNavigation ? {manualNavigation:input.manualNavigation} : {}),

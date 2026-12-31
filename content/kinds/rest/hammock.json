@@ -50,6 +50,13 @@
         { "change": "reparent", "what": "actor", "into": "here", "event": "stood_by" }
       ]
     },
+    "watch_sky": {
+      "who": { "link": "sleeper" },
+      "starts": "act",
+      "needs": [{ "need": "linked", "link": "sleeper", "says": "lie_down_first" }],
+      "steps": [{ "step": "move", "move": "stargaze", "for_s": 60 }],
+      "effects": []
+    },
     "swing": {
       "who": "anyone",
       "starts": "act",
@@ -76,53 +83,25 @@
       "shapes": [
         { "kind": "cyl", "at": [-1600, 900, 0], "r": 70, "h": 1800, "segments": 6, "tint": "wood" },
         { "kind": "cyl", "at": [1600, 900, 0], "r": 70, "h": 1800, "segments": 6, "tint": "wood" },
-        {
-          "kind": "cyl",
-          "at": [-1300, 1175, 0],
-          "r": 12,
-          "h": 885,
-          "segments": 3,
-          "tint": "rope",
-          "pitch": 137281,
-          "yaw": 90012
-        },
-        {
-          "kind": "cyl",
-          "at": [1300, 1175, 0],
-          "r": 12,
-          "h": 885,
-          "segments": 3,
-          "tint": "rope",
-          "pitch": 137281,
-          "yaw": -90012
-        },
-        {
-          "kind": "sphere",
-          "at": [0, 850, 0],
-          "r": 1000,
-          "segments": 8,
-          "tint": "cloth",
-          "scale": [1000, 220, 400],
-          "role": "body",
-          "pivot": [0, 850, 0]
-        },
-        {
-          "kind": "sphere",
-          "at": [0, 860, 0],
-          "r": 950,
-          "segments": 8,
-          "tint": "stripe",
-          "scale": [1000, 200, 280],
-          "role": "body",
-          "pivot": [0, 860, 0]
-        }
+        { "kind": "extrude", "at": [-750, 774, 0], "polygon": [[-380, -18], [-260, -4], [-150, 0], [150, 0], [260, -4], [380, -18], [380, -6], [260, 8], [150, 12], [-150, 12], [-260, 8], [-380, -6]], "h": 1500, "tint": "cloth", "pitch": 90000, "yaw": 90000, "round": 0, "role": "hang", "pivot": [0, 1500, 0] },
+        { "kind": "box", "at": [0, 776, 0], "size": [1500, 8, 200], "round": 0, "tint": "stripe", "role": "hang", "pivot": [0, 1500, 0] },
+        { "kind": "extrude", "at": [-750, 774, 0], "polygon": [[-380, -18], [-260, -4], [-150, 0], [150, 0], [260, -4], [380, -18], [380, -6], [260, 8], [150, 12], [-150, 12], [-260, 8], [-380, -6]], "h": 500, "tint": "cloth", "pitch": 85000, "yaw": -90000, "round": 0, "role": "hang", "pivot": [0, 1500, 0] },
+        { "kind": "box", "at": [-999, 798, 0], "size": [500, 8, 200], "round": 0, "tint": "stripe", "roll": -5000, "role": "hang", "pivot": [0, 1500, 0] },
+        { "kind": "cyl", "at": [-1248, 836, 0], "r": 18, "h": 800, "segments": 4, "tint": "rope", "pitch": 90000, "role": "hang", "pivot": [0, 1500, 0] },
+        { "kind": "cyl", "at": [-1424, 1168, -190], "r": 12, "h": 842, "segments": 3, "tint": "rope", "pitch": 142036, "yaw": 137223, "role": "hang", "pivot": [0, 1500, 0] },
+        { "kind": "cyl", "at": [-1424, 1168, 190], "r": 12, "h": 842, "segments": 3, "tint": "rope", "pitch": 142036, "yaw": 42800, "role": "hang", "pivot": [0, 1500, 0] },
+        { "kind": "extrude", "at": [750, 774, 0], "polygon": [[-380, -18], [-260, -4], [-150, 0], [150, 0], [260, -4], [380, -18], [380, -6], [260, 8], [150, 12], [-150, 12], [-260, 8], [-380, -6]], "h": 500, "tint": "cloth", "pitch": 85000, "yaw": 90000, "round": 0, "role": "hang", "pivot": [0, 1500, 0] },
+        { "kind": "box", "at": [999, 798, 0], "size": [500, 8, 200], "round": 0, "tint": "stripe", "roll": 5000, "role": "hang", "pivot": [0, 1500, 0] },
+        { "kind": "cyl", "at": [1248, 836, 0], "r": 18, "h": 800, "segments": 4, "tint": "rope", "pitch": 90000, "role": "hang", "pivot": [0, 1500, 0] },
+        { "kind": "cyl", "at": [1424, 1168, -190], "r": 12, "h": 842, "segments": 3, "tint": "rope", "pitch": 142036, "yaw": -137223, "role": "hang", "pivot": [0, 1500, 0] },
+        { "kind": "cyl", "at": [1424, 1168, 190], "r": 12, "h": 842, "segments": 3, "tint": "rope", "pitch": 142036, "yaw": -42800, "role": "hang", "pivot": [0, 1500, 0] }
       ],
       "palette": { "wood": "#7a5a3c", "rope": "#d8c49a", "cloth": "#c8553d", "stripe": "#f2ead8" },
       "tags": ["furniture", "bed"]
     },
     "table": [
       {
-        "part": "body",
+        "part": "hang",
         "field": "swaying",
         "do": "rotate",
         "axis": "x",
@@ -133,6 +112,8 @@
   },
   "text": {
     "card": "A canvas hammock slung between two posts; one lies or sleeps in it and it sways.",
+    "lie_down_first": "Lie down in it first, then you can watch the sky from here.",
+    "howto_watch_sky": "Lie down in it first, then look up at the sky for a minute. You stay lying there.",
     "nap": "nap",
     "hanging_bed": "hanging bed",
     "bed": "bed"

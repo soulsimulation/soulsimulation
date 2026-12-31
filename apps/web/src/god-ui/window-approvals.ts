@@ -1,9 +1,11 @@
 // Lane PUX (Gene 2026-10-20: "it would be nice if the approval request comes up in your existing window"): the signed-in
 // page asks the world, every few seconds while it is visible, which Soul requests are waiting for this account (requests
 // an agent addressed with this person's window code). GodPanel shows the newest one the person has not closed in this tab.
-import { useEffect, useState } from 'react';
+import { useEffect, useState, useSyncExternalStore } from 'react';
+import { local as safeLocal, session as safeSession } from '../browser-storage.ts';
 import { worldKey } from '../world-path.ts';
 import * as J from './join-api.ts';
+import type { WaitingPair } from './V2PairDialog.tsx';
 
 export const WINDOW_POLL_MS = 2000; // PAIR: worst case 2 s + one request, under the 3 s bar (was 4500: the modal took 0-4.5 s, walked 4.3 s)
 const KEY = `sim.approvalsClosed:${worldKey}`;
@@ -23,7 +25,24 @@ export function closeApproval(id: string, storage: Pick<Storage, 'getItem' | 'se
   try { storage?.setItem(KEY, JSON.stringify([...next].slice(-20))); } catch { /* private mode: this tab only */ }
   return next;
 }
-function safeSession(): Storage | null { try { return typeof sessionStorage === 'undefined' ? null : sessionStorage; } catch { return null; } }
+/** #11909: New Soul was opened in this tab, so its person expects an agent's request; kept over a reload, until a Soul
+ *  came of it ([`newSoulCame`]) or for [`ASKED_MS`]. */
+export const ASKED_MS = 60 * 60_000;
+const askedKey = (world: string) => `sim.newSoulAsked:${world}`;
+/** `world`: the home page names the world its New Soul is for; this tab's page of that world then waits. */
+export function newSoulAsked(storage: Pick<Storage, 'getItem' | 'setItem'> | null = safeSession(), now = Date.now(), world: string = worldKey): void {
+  if (newSoulAwaited(storage, now, world) !== null) return;   // opened again while still waiting: since the first time
+  try { storage?.setItem(askedKey(world), String(now)); } catch { /* private mode: the small line only */ }
+}
+export function newSoulCame(storage: Pick<Storage, 'removeItem'> | null = safeSession()): void {
+  try { storage?.removeItem(askedKey(worldKey)); } catch { /* as above */ }
+}
+/** Since when this tab's person waits for their agent's request, or null. */
+export function newSoulAwaited(storage: Pick<Storage, 'getItem'> | null = safeSession(), now = Date.now(), world: string = worldKey): number | null {
+  try { const at = Number(storage?.getItem(askedKey(world)) || NaN); return now - at >= 0 && now - at < ASKED_MS ? at : null; } catch { return null; }
+}
+/** #11909: a request closed here as not this person's stays closed in every tab of this browser (`safeLocal`). */
+export { safeLocal, safeSession };
 
 /** The Soul's picture only from this site or https (the server builds it; never a script URL). */
 export const safePhoto = (url: string | null | undefined) => typeof url === 'string' && (/^https:\/\//.test(url) || /^\/(?!\/)/.test(url)) ? url : null;
@@ -87,4 +106,39 @@ export function useWindowApprovals(enabled: boolean, requests = false): (J.Appro
     return () => { live = false; clearTimeout(timer); document.removeEventListener('visibilitychange', onVisible); };
   }, [enabled, requests]);
   return waiting;
+}
+
+/** The codes closed here: this tab's cards, and those said not to be this person's in any tab (#11909). */
+export const closedHere = () => new Set([...closedApprovals(), ...closedApprovals(safeLocal())]);
+
+/** #7772, #11909: what this world's waiting list has told the page (V2PairDialog.tsx says it, GodPanel.tsx reads it before
+ *  God Mode opens by itself). `known`: it has answered. `waited`: a request waited here at some time of this visit. `line`:
+ *  one is a line on the page now, which a modal would lie over. */
+let here = { known: false, waited: false, line: false };
+const readers = new Set<() => void>();
+const tell = (said: Partial<typeof here>) => {
+  const next = { ...here, ...said };
+  if (next.known === here.known && next.waited === here.waited && next.line === here.line) return;
+  here = next; for (const f of [...readers]) f();
+};
+/** The list answered: the codes waiting now. */
+export function listSaid(codes: Iterable<string>): void { const closed = closedHere(); tell({ known: true, waited: here.waited || [...codes].some((c) => !closed.has(c)) }); }
+/** Whether a request is a line on the page now; the answer ends it. */
+export function lineHere(line: boolean): () => void { tell({ line }); return () => tell({ line: false }); }
+export const useRequestsHere = () => useSyncExternalStore((f) => { readers.add(f); return () => { readers.delete(f); }; }, () => here, () => here);
+
+/** First run (#5764): a card still asking whose request has left the waiting list was answered somewhere else, most
+ *  often on the agent's pairing link. The Soul it made is the one Soul of the person's on this world (`now`) that was
+ *  not theirs when the card opened (`before`); null while there is not exactly one. */
+export function approvedElsewhere(before: ReadonlySet<string> | null, now: readonly { id: string }[]): string | null {
+  if (!before) return null;
+  const fresh = now.filter((s) => !before.has(s.id));
+  return fresh.length === 1 ? fresh[0].id : null;
+}
+
+/** #6304 A3: the card shown (`active`) was replaced: it left the directory's list (`listed`, its last answer) and a
+ *  newer request for the same seat (the same grant) is waiting (`next`). That one is shown in its place; the old card
+ *  goes. A new Soul's request has no grant to match, and keeps its own card. */
+export function replacedBy(active: WaitingPair | null, next: WaitingPair | null, listed: ReadonlySet<string> | null): WaitingPair | null {
+  return active && next && listed && next.code !== active.code && !listed.has(active.code) && !!active.soul && next.soul === active.soul ? next : null;
 }

@@ -11,10 +11,10 @@ import { checkStep, arrivalChecks, soulClocks, seenDone, saysOnItsWay, placedChe
 import { parseVerdict, judgePrompt } from './judge.mjs';
 import { stepPassed, findingsOf, confusingOf, markdown, pathsTable, publicText, walkOf } from './report.mjs';
 import { targetsOf, PLAYBOOK, SOUL_NAME, farPlace, WORLD_FIRST_KIND, placedExpect } from './script.mjs';
-import { worldSkipped, liveChecks, LIVE_BOUND_SEC, endStep, stepSeven, stopAll } from './first-day.mjs';
+import { worldSkipped, liveChecks, keepsFilm, LIVE_BOUND_SEC, endStep, stepSeven, stopAll } from './first-day.mjs';
 import { company, COMPANY_NAME, HEARING_M } from './company.mjs';
 import { archiveMadeSince, allArchived, OWN_WORLDS } from '../release/made-worlds.mjs';
-import { thingIds, cameraOnThings, clearSide, settingsMissing, thingsOnPage, openGod, closeGod, godCheck, GOD_PANEL, GOD_BUTTON } from './page.mjs';
+import { watchConsole, thingIds, cameraOnThings, clearSide, settingsMissing, thingsOnPage, openGod, closeGod, godCheck, GOD_PANEL, GOD_BUTTON } from './page.mjs';
 
 const init = (extra = {}) => ({ type: 'system', subtype: 'init', cwd: '/tmp/first-day-agent-x', skills: ['debug'], slash_commands: ['debug'], mcp_servers: [], memory_paths: { auto: '/nowhere/memory/' }, ...extra });
 
@@ -87,6 +87,37 @@ test('the agent gets a terminal\'s environment, not this session\'s', () => {
 });
 
 const soulAt = (p, extra = {}) => ({ souls: [{ id: 's_1', name: 'Juniper', p, yaw: 0, doing: 'standing', activity: 'idle', ...extra }], speech: [], navbar: [], text: '' });
+
+test('#11402: a greeting counts over the head, on the Soul\'s own open card or as its subtitle, and only with a mark over its head', () => {
+  const s7b = PLAYBOOK.find((s) => s.id === 'S7b'), long = `Hello there! ${'I have just arrived at the fire. '.repeat(8)}`.trim();
+  const at = (words, marks, { text = 'Hello! Nice to meet you.', soul = 's_1', tick = 7 } = {}) => ({ ...soulAt([0, 0, 0]), speech: [{ soul, who: 'Juniper', text, tick }], shown: { words, marks } });
+  const says = (after, { before = soulAt([0, 0, 0]), trail = [] } = {}) => checkStep(s7b, { before, after, trail, soul: { id: 's_1' } }).find((c) => c.check === 'words-shown');
+  const card = { where: 'card', of: 'Juniper', who: 'Juniper', text: 'Hello! Nice to meet you.' };
+  assert.match(says(at([{ where: 'above', soul: 's_1', text: '🔒 Hello! Nice to meet you.' }], ['s_1'])).detail, /over its head/);
+  assert.deepEqual([says(at([card], ['s_1'])).ok, says(at([card], ['s_1'])).detail], [true, '"Hello! Nice to meet you." on its open card, and a mark over its head']);
+  assert.equal(says(at([{ where: 'subtitle', who: 'Juniper', text: 'Nice to meet you.' }], ['s_1'])).ok, true, 'a subtitle shows a line part by part');
+  assert.equal(says(at([{ where: 'above', soul: 's_1', text: `${long.slice(0, 157).trimEnd()}…` }], ['s_1'], { text: long })).ok, true, 'a bubble cuts a long line');
+  assert.equal(says(at([card], []), { trail: [at([card], ['s_1'])] }).ok, true, 'the mark goes when it has spoken');
+  // what must stay red
+  assert.match(says(at([], ['s_1'])).detail, /anywhere on the screen/);
+  assert.match(says(at([card], [])).detail, /no mark over its head/);
+  assert.equal(says(at([card], ['s_2'])).ok, false, 'another Soul\'s mark');
+  assert.equal(says(at([{ ...card, who: 'Companion' }], ['s_1'])).ok, false, 'another Soul\'s words');
+  assert.equal(says(at([{ ...card, of: 'Companion' }], ['s_1'])).ok, false, 'another Soul\'s card');
+  assert.equal(says(at([{ ...card, text: 'Good evening.' }], ['s_1'])).ok, false, 'other words');
+  assert.equal(says(at([card], ['s_1']), { before: at([card], ['s_1']) }).ok, false, 'what it said before the ask');
+  assert.equal(says({ ...soulAt([0, 0, 0]), speech: [{ soul: 's_1', text: 'Hello!', tick: 7 }] }).ok, false, 'a page that could not be read');
+  assert.match(judgePrompt({ ...s7b, images: ['a.png'] }), /open card/);
+});
+
+test('a part of the stream asked for before it is written is named as that in the report, with the end of its address', () => {
+  const heard = {}, w = watchConsole({ on: (what, fn) => { heard[what] = fn; } }), part = `/s/w/x/views/${'a'.repeat(180)}/g/${'b'.repeat(64)}/12`;
+  heard.response({ status: () => 404, url: () => `https://x${part}` });
+  assert.match(w.errors[0], /^404 \/s\/w\/x\/views\/a+…b+\/12$/);
+  const said = (consoleErrors) => findingsOf([{ id: 'S6', title: 'x', checks: [], consoleErrors }], { repro: () => 'r' }).find((x) => /console error/.test(x.title)).expected;
+  assert.match(said(w.errors), /404 on \/views\/.*still missing after 10 s/);
+  assert.equal(said(['404 /things.json']), 'No console errors.');
+});
 
 test('step checks read movement, nearness, posture, speech and banners from the page state', () => {
   const d = { checks: ['moved', 'near', 'seated', 'spoke', 'held', 'facing'], near: [10, 0] };
@@ -533,6 +564,27 @@ test('#8054: S7a asks for the named place farther from where the Soul stands', (
   assert.equal(farPlace(s7a, null).ask, 'Walk to the fountain.', 'no position: the first place');
   const plain = PLAYBOOK.find((s) => s.id === 'S7b');
   assert.equal(farPlace(plain, [0, 0, 0]), plain, 'a step with one ask is asked as it is');
+});
+
+test('a step that was Live too late says where the page spent the time, and its signed-out film is kept', () => {
+  const way = 'The page\'s own marks, s: entity-built 5.6, live 16.8; main thread held 11.2 s';
+  const checks = liveChecks({ limitSec: 15 }, 16.8, 'blocker', way), step = { id: 'S2', title: 'Open Eden', expect: 'x', verdict: 'pass', pass: true, checks, shots: [] };
+  const [f] = findingsOf([step], { repro: () => 'r' });
+  assert.equal(f.seen, `Live in 16.8 s (target 15 s). ${way}`);
+  assert.doesNotMatch(f.title, /marks/, 'the title stays one short line');
+  assert.equal(keepsFilm([step]), true, 'a minor check that failed keeps it too');
+  assert.equal(keepsFilm([{ ...step, checks: liveChecks({ limitSec: 15 }, 9, 'blocker', way) }]), false, 'nothing failed: no film');
+  assert.equal(keepsFilm([{ ...step, checks: [{ check: 'no-console-errors', ok: false, severity: 'minor' }] }]), false, 'a console error alone');
+  assert.equal(keepsFilm([{ ...step, pass: false, checks: [] }]), true, 'failed by eye');
+  assert.equal(keepsFilm([{ ...step, id: 'S6b' }]), false, 'a signed-in step\'s film shows the account and never leaves the run');
+});
+
+test('the walk rests its own other pages before it times the signed-out one, and photographs the town and then the Soul', () => {
+  const src = readFileSync(new URL('./first-day.mjs', import.meta.url), 'utf8');
+  const rest = src.indexOf('await restPage(page); outBrowser = await openBrowser('), timed = src.indexOf("def('S2')");
+  assert.ok(rest > 0 && rest < timed, 'the signed-in page rests first');
+  assert.ok(src.indexOf('await restPage(keeper)') > 0 && src.indexOf('await restPage(keeper)') < rest, 'so does the page that lists the account\'s worlds');
+  assert.match(src, /\[3, 10\]/);
 });
 
 test('#8054: a world step waits for Live up to the look\'s bound; its target is minor, and the loading screen is never judged', async () => {

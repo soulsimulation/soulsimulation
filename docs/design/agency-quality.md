@@ -131,8 +131,8 @@ Their contribution to a particular delay is unmeasured. Inventory actual install
 generalizing from the source. A closed historical issue is not current behavioral qualification.
 
 These source leads were inspected at main `9c0862b0621d0cffbb8473f6c5dc9143fb5da8b3`: the
-[managed supervisor](../../tools/soul-runtime/supervisor.mjs),
-[thin skill](../../tools/world-launcher/soul/skill.md),
+managed supervisor (`tools/soul-runtime`, deleted, see git history),
+the thin skill (`tools/world-launcher/soul/skill.md`, deleted, see git history),
 the old server's request admission and activity offers (deleted with it, #2839). They are audit inputs, not
 incident traces.
 

@@ -3,7 +3,7 @@
 
 /** The name a body's card shows: its node's, else "Soul" and the node's number. */
 export const nameOf = (id: string, n: { name?: string | null }) => n.name ?? `Soul ${id.split('.').pop()}`;
-/** What a Soul is doing, derived from the copy as the v2 page derives its status (v2/web/src/souls/souls.ts), never sent. */
+/** What a Soul is doing, derived from the copy, never sent. */
 export type Doing = 'speaking' | 'walking' | 'standing' | Wound | (typeof DOING)[keyof typeof DOING] | `aboard — takes off in\u00a0${number}\u00a0s` | `${'carrying' | 'holding'} ${string}`;
 /** The world's wind-down words (B16). */
 export type Wound = 'idle' | 'zombie' | 'asleep';
@@ -14,7 +14,7 @@ const WALKING_US = 1_000_000;
 /** What the card and label say for the activity the body is drawn with (takes.ts `activityAt`): first day, 25 Nov, they
  *  said "Seated" for a rider standing in a balloon's basket and "Standing" for a dancer. */
 export const DOING = {
-  sit: 'sitting', lie: 'lying down', ride: 'riding', 'climb-up': 'climbing', 'climb-down': 'climbing down', dance: 'dancing', read: 'reading', 'jumping-jacks': 'exercising',
+  sit: 'sitting', 'sit-ground': 'sitting', 'get-down': 'sitting', lie: 'lying down', 'lie-ground': 'lying down', 'lay-down': 'lying down', 'kneel-ground': 'kneeling', ride: 'riding', 'climb-up': 'climbing', 'climb-down': 'climbing down', dance: 'dancing', read: 'reading', 'jumping-jacks': 'exercising',
   pushups: 'exercising', situps: 'exercising', yoga: 'doing yoga', stretch: 'stretching',
 } as const;
 

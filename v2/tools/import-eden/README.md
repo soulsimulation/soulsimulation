@@ -1,6 +1,6 @@
 # import-eden
 
-Engine v2 N1 (#2649): Eden 2026's built content as a tree of nodes and links (K2's `replica::tree`), for the walkers of
+Engine v2 N1 (#2649): Eden's built content as a tree of nodes and links (K2's `replica::tree`), for the walkers of
 win 1 and the named places of win 3. Two steps, both run by hand:
 
 1. **Export** (TypeScript, `export/export.ts`), from the repository root:
@@ -31,7 +31,7 @@ win 1 and the named places of win 3. Two steps, both run by hand:
    key, with tint, variation and stretch left on the instance), and writes each picture as binary glTF named by its T3
    hash (`souls/model/1`, then the bytes; `1220` and 64 hex digits) under `.local/import-eden/models/worlds/models/`, with
    `models.json`: every kind with its model, or the reason it has none, and its state table (state field → the named
-   parts it changes), and `things`: each thing's model by today's id, the table v2/web's thing layer draws from (V8). A part shown only in some state is drawn into the one model as a group named `when:<condition>`,
+   parts it changes), and `things`: each thing's model by today's id (V8). A part shown only in some state is drawn into the one model as a group named `when:<condition>`,
    so no change of state needs another model. Runtime effects (fire, falling water, shadow proxies) and the page's
    runtime data are left out, so two runs give the same bytes. `--write-records` adds the models to the licence records
    (`tools/cdn/approved-derivatives.json`, `generated`), and the dry run
@@ -43,7 +43,7 @@ win 1 and the named places of win 3. Two steps, both run by hand:
    Its kind carries `fit` (`[scale, x, y, z]`, today's `instantiate`: centred on x and z, standing on y = 0, its largest
    extent matched to the def's box, from the core index's measured bounds) and `flat` for a model a few centimetres
    thick, drawn a hair towards the camera as today. Its licence is its file's (`modelRecord`: served-public or a
-   reviewed CC0 derivative), so it is not added to `generated`. v2/web loads every model with the meshopt decoder and
+   reviewed CC0 derivative), so it is not added to `generated`. The page loads every model with the meshopt decoder and
    keeps WebP and AVIF textures.
 4. **Words** (TypeScript, `export/about.ts`, K17 #6068), from the repository root:
    `node v2/tools/import-eden/export/about.ts --template <file> --world <name> --out <batch.json>`. The load keeps only
@@ -132,5 +132,5 @@ place, standing on it, and the load prints it under "left out of a full slot" wi
 has one slot of that kind (a desk's, a table's or a counter's top, a building's roof). The 8 on a top stay on it
 where they were. The 21 on a roof are put on the roof's floor by C27 below, like the thing that holds the slot.
 
-Tests: `cargo test -p import-eden` runs a small world written in the test. The Eden 2026 test needs the exported file:
+Tests: `cargo test -p import-eden` runs a small world written in the test. The Eden test needs the exported file:
 `cargo test -p import-eden --release -- --ignored --nocapture`.

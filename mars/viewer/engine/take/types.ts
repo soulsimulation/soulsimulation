@@ -22,10 +22,6 @@ export const TAKE_SCHEMA = 'mars-take/4';
 /** Quantised pose sample: [tick, x mm, y mm, z mm, yaw mrad] or + [pitch mrad, roll mrad] when non-zero. */
 export type PoseSample = number[];
 
-/** A `hands` change value: the engine's human.hands in integer millimetres (a missing hand is free / at rest). A keyframe
- *  since mars-take/3 (INTERP_FIELDS). */
-export type TakeHands = { left?: [number, number, number]; right?: [number, number, number] };
-
 /**
  * Discrete state change: [tick, entityId, field, value]. Fields: present, activity, level, task, grip, phase,
  * support, reservedBy, connections, equipment, paint; since mars-take/2 also hands (TakeHands, mm), baseActivity,

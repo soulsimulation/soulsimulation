@@ -389,6 +389,14 @@ test('#3358: a read ahead asks the worker for the window\'s first bundle, from t
     assert.equal(posted.length, n + 1, 'the same window is not asked for twice');
     await link.prepare(first / TICK_US - 100, null, true); // a link to before the world began: its day at once, then from the first moment
     assert.deepEqual(posted.slice(n + 1).map((m) => [m.at, m.floor]), [[first - 100 * TICK_US - 10_000_000, day * DAY], [first, first]]);
+    // a browser that asks to save data: a link's moment is read, nothing on a guess
+    const before = Object.getOwnPropertyDescriptor(globalThis, 'navigator'), m = posted.length;
+    Object.defineProperty(globalThis, 'navigator', { value: { connection: { saveData: true } }, configurable: true });
+    try {
+      await h.prepare(back, now / TICK_US); await h.foresee(now - 60_000_000, now); assert.equal(posted.length, m);
+      await link.prepare(back, null, true); assert.equal(posted.length, m + 1);
+    } finally { if (before) Object.defineProperty(globalThis, 'navigator', before); else delete (globalThis as { navigator?: unknown }).navigator; }
+    await h.foresee(now - 60_000_000, now); assert.deepEqual([posted.length, posted.at(-1)!.ahead], [m + 2, 'newest']);
   } finally {
     globalThis.fetch = realFetch; (globalThis as { location?: unknown }).location = realLocation;
   }
@@ -402,6 +410,51 @@ test('recorded carry windows retain full pose, independent membership and exact 
  const parts=new CarriedParts({apply:()=>{}},bundledEntries({load:{kind:'fixture:load',points:{g:{at_mm:[0,0,0]}},geometry:{bounds_mm:[1000,1000,3000]}}})),h=new V2History('/history/',()=>w as unknown as Worker,{rulesVersion:'fixture'},undefined,parts),from=T0/TICK_US;await h.chunks(from,from+2*TICKS,2);const recorded=h.carry(T0+1e6)!;assert(recorded);const f=carryPageAt(T0+1e6,recorded.bodies,recorded.parts)!;assert.deepEqual(f.errors,[]);assert.equal(Object.keys(f.bodies).length,1);assert.equal(f.observations[0].members?.[0].body,'b.7');assert(Math.abs(f.observations[0].pose!.q[2]-Math.SQRT1_2)<1e-8);h.stop();
 });
 
+test('looking back, whoever carries with others is turned as the world has them, whatever way they step, and turns there before the hold, not in it', async () => {
+  const [{ CarriedParts, bundledEntries }] = await Promise.all([import('./take-parts.ts')]);
+  (globalThis as { location?: unknown }).location ??= { href: 'http://127.0.0.1/w/x/' };
+  // stands facing +x, is turned to its hold a tenth of a second after it took it (as the world does it), steps 0.3 m one way and back with the thing, is turned
+  // about between two ticks as it passes over its head, and lets go
+  const YAW = 2.5, OVER = -.9, HOLD = T0 + 5_000_000, ROUND = HOLD + 1_600_000, OFF = T0 + 7_000_000, step = TICK_US, turned = (yaw: number): [number, number, number, number] => [Math.round(Math.cos(yaw / 2) * Q), 0, Math.round(-Math.sin(yaw / 2) * Q), 0], rot = (t: number) => turned(t < ROUND ? YAW : OVER);
+  const x = (t: number) => { const s = (t - HOLD) / 1e6; return Math.round(1e6 * (s < .5 ? 0 : s < .8 ? s - .5 : s < 1 ? .3 : s < 1.3 ? 1.3 - s : 0)); };
+  const table = { ...place, id: 'table', kind: 'fixture:table', parent: 'w.0' }, crew = { ...place, id: 'crew', kind: 'mars:carry', parent: 'w.0' }, member = { body: 'b.7', role: 'souls:front', soul: 's', link: 'l', intent: 'i' };
+  const grips = (sinceUs: number, phase: string) => ({ crew: 'crew', load: 'table', phase, sinceUs, holds: [{ body: 'b.7', grip: 'point:g', gripUm: [0, 0, 0] as [number, number, number], handsUm: [[0, 0, -200000], [0, 0, 200000]] as [[number, number, number], [number, number, number]] }] });
+  const transitions = Array.from({ length: (OFF - HOLD) / step + 1 }, (_, i) => HOLD + i * step).map((at) => ({ at, removed: [], nodes: at === HOLD + 2 * step || at === ROUND ? [{ ...body(0), rot: rot(at), at }] : [], samples: at < HOLD + 2 * step ? [] : [['b.7', 'w.0', null, at, x(at), 0, 0, rot(at)]] as Seeked['samples'] }));
+  const w = { onmessage: null as null | ((e: MessageEvent) => void), postMessage(m: { seq: number; at: number }) {
+    const s: Seeked = { seq: m.seq, at: m.at, start: T0, length: BUNDLE, next: null, nodes: [place, body(0), table, crew], samples: [], carryChanges: [{ at: HOLD, node: 'crew', members: [member] }, { at: HOLD, node: 'crew', grips: grips(HOLD, 'souls:carry') }, { at: OFF, node: 'crew', grips: grips(OFF, 'souls:released') }], timeline: { from: T0, transitions } };
+    queueMicrotask(() => w.onmessage?.({ data: { t: 'seeked', s } } as MessageEvent));
+  }, terminate() {} };
+  const h = new V2History('/history/', () => w as unknown as Worker, { rulesVersion: 'fixture' }, undefined, new CarriedParts({ apply: () => {} }, bundledEntries({ table: { kind: 'fixture:table', points: { g: { at_mm: [0, 0, 0] } }, geometry: { bounds_mm: [2000, 40, 900] } } })));
+  const from = T0 / TICK_US, got = await h.chunks(from, from + 9 * TICKS, 9), apart = (a: number, b: number) => Math.abs(Math.atan2(Math.sin(a - b), Math.cos(a - b)));
+  assert.equal(got.length, 9);
+  const yaws = got.flatMap((c) => Array.from({ length: TICKS }, (_, k) => [(c.fromTick + k) * TICK_US, sampleTake(c.take as unknown as Take, k * .05).entities[E].yaw] as const)), most = yaws.slice(1).map(([t, y], i) => [apart(y, yaws[i][1]), (t - HOLD) / 1e6]).reduce((a, b) => b[0] > a[0] ? b : a);
+  for (const [t, y] of yaws) { const way = t < HOLD || t > ROUND - 600_000 && t < ROUND ? null : t < ROUND ? YAW : OVER; if (way !== null) assert.ok(apart(y, way) < .002, `${(t - HOLD) / 1e6} s into its hold it faces ${y.toFixed(2)}, the world says ${way}`); }
+  assert.ok(apart(yaws[0][1], 0) < .002, 'and before it the way it stood');
+  assert.ok(most[0] < 24 * Math.PI / 180, `${(most[0] * 180 / Math.PI).toFixed(0)} degrees in one tick, ${most[1]} s from the hold`);
+  h.stop();
+});
+test('looking back, who stood sets off when it did, walks on from one piece of a floor to the next, and goes round where it walks back', async () => {
+  (globalThis as { location?: unknown }).location ??= { href: 'http://127.0.0.1/w/x/' };
+  // where it is, m: 1.4 m/s from 3.7 s, over the edge at 4.3 s, where it stands; back from 5 s; and from 6 s there and back, turning about at 7 s, as a second of the drawing begins
+  const EDGE = .84, FLOOR = 1e6, um = (m: number) => Math.round(m * 1e6), stands = (x: number, parent: string) => ({ ...body(um(x) - (parent === 'w.1' ? FLOOR : 0)), parent, at: null });
+  const at = (s: number, nodes: Seeked['nodes'], removed: string[] = []) => ({ at: T0 + um(s), removed, nodes, samples: nodes.filter((n) => n.at !== null).map((n) => [n.id, n.parent, null, n.at, ...n.pos]) as Seeked['samples'] });
+  const steps = (s: number, x: number, parent: string) => [{ ...stands(x, parent), at: T0 + um(s) }];
+  // the world keeps the first step a tick into it, and the others a second apart; who comes onto the other piece leaves the first
+  const transitions = [at(3.75, steps(3.75, .07, 'w.0')), at(4.3, [stands(EDGE, 'w.1')], ['b.7']), at(5.05, steps(5.05, EDGE - .07, 'w.1')), at(5.55, [stands(.07, 'w.1')]), at(6.05, steps(6.05, .14, 'w.1')), at(7, steps(7, 1.4, 'w.1')), at(8, [stands(0, 'w.1')])];
+  const w = { onmessage: null as null | ((e: MessageEvent) => void), postMessage(m: { seq: number; at: number }) {
+    const s: Seeked = { seq: m.seq, at: m.at, start: T0, length: BUNDLE, next: null, nodes: [place, { ...place, id: 'w.1', pos: [FLOOR, 0, 0] }, stands(0, 'w.0')], samples: [], timeline: { from: T0, transitions } };
+    queueMicrotask(() => w.onmessage?.({ data: { t: 'seeked', s } } as MessageEvent));
+  }, terminate() {} };
+  const h = new V2History('/history/', () => w as unknown as Worker, { rulesVersion: 'fixture' }), from = T0 / TICK_US, got = await h.chunks(from, from + 9 * TICKS, 9);
+  assert.equal(got.length, 9);
+  const drawn = got.flatMap((c) => Array.from({ length: TICKS }, (_, k) => ({ s: (c.fromTick + k - from) * TICK_US / 1e6, e: sampleTake(c.take as unknown as Take, k * .05).entities[E] })));
+  for (const { s, e } of drawn) if (s < 3.7 || s > 4.3 && s < 5) assert.ok(Math.abs(e.p[0] - (s < 4 ? 0 : EDGE)) < .001, `at ${s} s it still stands: ${e.p[0].toFixed(2)} m`);
+  drawn.slice(1).forEach(({ s, e }, i) => {
+    const was = drawn[i].e, turn = Math.abs(Math.atan2(Math.sin(e.yaw - was.yaw), Math.cos(e.yaw - was.yaw))) * 180 / Math.PI, far = Math.hypot(e.p[0] - was.p[0], e.p[2] - was.p[2]);
+    assert.ok(turn < 50 && far < .1, `at ${s} s it turns ${turn.toFixed(0)} degrees and goes ${far.toFixed(2)} m in one tick`);
+  });
+  h.stop();
+});
 test('validated timeline preserves within-bundle birth, reparent/full rotation and removal at native times',async()=>{
  const {CarriedParts,bundledEntries}=await import('./take-parts.ts');
  (globalThis as{location?:unknown}).location??={href:'http://fixture.invalid/w/history/'};
@@ -445,6 +498,24 @@ test('#9849: looking back, a thing taken and laid down elsewhere is where it was
     if (at < down) { seen.before++; assert.deepEqual(pose!.p, [2, .5, 0]); } else { seen.after++; assert.deepEqual(pose!.p, [3, 0, 1]); assert.equal(Math.abs(pose!.q[2]), 1, 'turned as it was laid'); }
   }
   assert(seen.before > 500 && seen.hand > 500 && seen.after > 500, JSON.stringify(seen)); h.stop();
+});
+
+test('#11563: a gate that began to rise in the bundle before the window is known to be on its way; with no slow kind that bundle is not read', async () => {
+  const { CarriedParts } = await import('./take-parts.ts'); (globalThis as { location?: unknown }).location ??= { href: 'http://fixture.invalid/w/history/' };
+  const opened = T0 + 58e6, gate = (open: number) => ({ ...place, id: 'gate', kind: 'x:gate@a', parent: 'w.0', fields: { 40: open } });
+  for (const slow of [true, false]) {
+    const kind = { ...place, id: 'k', kind: 'souls:kind@1', parent: 'w.0', fields: {}, defines: 'x:gate@a', entry: new TextEncoder().encode(JSON.stringify({ looks: { table: [{ part: 'bars', field: 'open', ...(slow && { over_us: 4_000_000 }) }] } })) }, asked: number[] = [];
+    const w = { onmessage: null as null | ((e: MessageEvent) => void), postMessage(m: { seq: number; at: number }) {
+      const start = T0 + Math.floor((m.at - T0) / BUNDLE) * BUNDLE, first = start === T0; asked.push(start);
+      const s = { seq: m.seq, at: m.at, start, length: BUNDLE, next: start + BUNDLE < T0 + 3 * BUNDLE ? start + BUNDLE : null, nodes: [place, body(0), kind, gate(first ? 0 : 1)], samples: [], carryChanges: [],
+        timeline: { from: start, transitions: first ? [{ at: opened, nodes: [gate(1)], removed: [], samples: [] }] : [] } } as unknown as Seeked;
+      queueMicrotask(() => w.onmessage?.({ data: { t: 'seeked', s } } as MessageEvent));
+    }, terminate() {} };
+    const h = new V2History('/history/', () => w as unknown as Worker, { rulesVersion: 'fixture' }, undefined, new CarriedParts({ apply: () => {} })), from = (T0 + BUNDLE + 1e6) / TICK_US;
+    await h.chunks(from, from + 3 * TICKS, 3);
+    const sets = h.carry(T0 + BUNDLE + 2e6)!.sets.filter((x) => x.id === 'gate');
+    assert.deepEqual([asked.includes(T0), sets.map((x) => [x.at, x.was.fields?.[40]])], slow ? [true, [[opened, 0]]] : [false, []], slow ? 'slow' : 'at once'); h.stop();
+  }
 });
 
 test('#6357: a worker that fails (its script would not load) rejects the waiting seek, and the next seek makes a new worker', async () => {
@@ -543,4 +614,36 @@ test('#10378: who left while the world kept nothing is gone from the next kept m
   assert.deepEqual(there, [-5, -4, -3, -2, -1, 0, 1, 2, 3, 4, 5, 6].map((t) => [t, t < 0 ? 3 : 1]));
   const moved = (t: number) => h.moved((T0 + HOUR + t * S) / 1000).map((b) => b.id);
   assert.deepEqual([moved(-2), moved(-0.1), moved(0.1), moved(3)], [['a.1'], ['a.1'], [], []]);
+});
+
+// #11025: a wheel or a merry-go-round moves on by one seat every three minutes. The past read the way of a thing, not of its seats: its
+// riders sat where the seats were built and the ring under them stood as the live copy last had it.
+test('#11025: looking back over a step of a ring, its riders and the ring go round together, a ring nobody rides too', async () => {
+  (globalThis as { location?: unknown }).location ??= { href: 'http://127.0.0.1/w/x/' };
+  const { nodeRec } = await import('./history-nodes.ts'), { coursesOver } = await import('./course-samples.ts'), { decode, encode } = await import('cborg');
+  const { seatTurnAt, setSeatTurns } = await import('./seat-turns.ts'), { setV2History } = await import('./history.ts'), { layerId } = await import('./entity-id.ts');
+  const R = 3_000_000, STEP = Math.PI / 3, HALF = STEP / 2, six = [0, 1, 2, 3, 4, 5], id = (n: number) => [new Uint8Array(16).fill(7), n] as [Uint8Array, number];
+  const on = (k: number, a: number) => [Math.round(R * Math.sin(k * STEP + a)), 1_000_000, Math.round(R * Math.cos(k * STEP + a))];
+  const turned = (t: number) => HALF + STEP * Math.min(1, Math.max(0, (t - T0 - 30_000_000) / 2_500_000)); // stands half a step on, and from 0:30 goes one on
+  const courseAt = ((f: Uint8Array, t: bigint) => [...on(decode(f) as number, turned(Number(t))).map(BigInt), 0n, 0n, 0n]) as never;
+  const ring = (n: number, x: number) => ({ ...nodeRec(new Map<number, unknown>([[1, id(n)], [2, 'test:ring@1'], [3, id(0)], [6, new Map([[88, new Map(six.map((k) => [k + 1, k]))]])],
+    [7, new Map<number, unknown>([[2, [x, 0, 0]], [3, [Q, 0, 0, 0]]])]])), slots: six.map((k) => { const p = on(k, 0); return [k + 1, p[0] / 1000, p[1] / 1000, p[2] / 1000, 0, 1]; }) });
+  const floor = nodeRec(new Map<number, unknown>([[1, id(0)], [2, 'souls:place@1'], [7, new Map<number, unknown>([[2, [0, 0, 0]], [3, [Q, 0, 0, 0]]])]]));
+  const ridden = ring(1, 0), empty = ring(2, 20_000_000), rider = { ...body(0), parent: ridden.id, slot: 2 }, nodes = [floor, ridden, empty, rider];
+  assert.deepEqual(Object.values(ridden.seats!), six.map((k) => encode(k)), 'the past reads the way of each seat');
+  const w = { onmessage: null as null | ((e: MessageEvent) => void), postMessage(m: { seq: number; at: number }) {
+    const s = { seq: m.seq, at: m.at, start: T0, length: BUNDLE, next: null, nodes, samples: [], courses: coursesOver(courseAt, nodes as never, [], T0, T0 + BUNDLE) } as unknown as Seeked;
+    queueMicrotask(() => w.onmessage?.({ data: { t: 'seeked', s } } as MessageEvent)); }, terminate() {} };
+  const h = new V2History('/s/x/history/', () => w as unknown as Worker, { rulesVersion: 'test/1' });
+  setV2History(h); setSeatTurns({ at: () => ({ axis: 'y', angle: 2 }), entities: () => [] }); // the live copy knows only the last minutes
+  try {
+    const from = (T0 + 26_000_000) / TICK_US, got = await h.chunks(from, from + 12 * TICKS, 12); assert.equal(got.length, 12);
+    for (const s of [27, 30.5, 31.5, 33, 36]) {
+      const tick = T0 / TICK_US + Math.round(s / 0.05), c = got.find((x) => x.fromTick <= tick && tick < x.toTick)!, a = turned(tick * TICK_US);
+      const p = sampleTake(c.take as unknown as Take, (tick - c.fromTick) * 0.05).entities[E].p, seat = on(1, a);
+      assert.ok(Math.hypot(p[0] - seat[0] / 1e6, p[2] - seat[2] / 1e6) < 0.03, `the rider on its seat at ${s} s`);
+      for (const n of [ridden, empty]) { const t = seatTurnAt(layerId(n), tick * TICK_US); assert.equal(t?.axis, 'y'); assert.ok(Math.abs(t!.angle - a) < 0.01, `the ring at ${s} s: ${t!.angle}, not ${a}`); }
+    }
+    assert.equal(seatTurnAt(layerId(ridden), T0 + 600_000_000)?.angle, 2, 'outside the past window the live copy answers');
+  } finally { setV2History(null); setSeatTurns(null); }
 });

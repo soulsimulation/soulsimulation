@@ -27,10 +27,10 @@
 use super::Turn;
 use super::scene::{
     Doorway, F_LINE, F_LINE_WIDTH, F_OUTLINE, F_WHILE_JOINED, FLOOR, Scene, Solid, Surface,
-    TREAD_DEPTH, Terrain, Water, Xz, drawn_box, high_edges, kind_of, looks_about, may_fill,
-    ring_mm, span_of, surfaces_held, um, xform_to,
+    TREAD_DEPTH, Terrain, Water, Xz, carried, drawn_box, high_edges_by, kind_of, looks_about,
+    may_fill, ring_mm, span_of, surfaces_held, um, xform_to,
 };
-use super::{BODY_HIGH, Meet, OpenGround, Piece, SQUARE, Wet, prepare_on};
+use super::{BODY_HIGH, Meet, OpenGround, Piece, SQUARE, Wet, jambs, prepare_on, read_by};
 use replica::ids::Id;
 use replica::pose::Vec3;
 use replica::tree::{Handle, Tree};
@@ -132,8 +132,12 @@ pub fn looking(tree: &Tree, ground: Id, floors: &BTreeSet<Id>) -> BTreeSet<Id> {
 }
 
 /// The bounds, on the ground `gh`, of the floors of the thing at `h`, and of those in it, that may depend on what
-/// stands about them, one that is no ground now for what lies over it among them. `None`: it has none.
+/// stands about them, one that is no ground now for what lies over it among them. `None`: it has none. Nor has what is
+/// carried: it is in no scene, wherever its bearer goes, until it is put down, which reads it again.
 fn floors_about(tree: &Tree, gh: Handle, h: Handle) -> Result<Option<[i64; 4]>, String> {
+    if carried(tree, h) {
+        return Ok(None);
+    }
     let mut bb = None;
     if kind_of(tree, h) != FLOOR {
         for &c in tree.children(h).unwrap_or(&[]) {
@@ -190,6 +194,31 @@ pub struct Recut {
     pub near: Vec<Id>,
     /// Where the open ground's terrain changed (#8366): a box round each tile's changed samples. Empty when it did not.
     pub terrain_at: Vec<[i64; 4]>,
+    /// Whether tiles came or went (#11626): the squares are those a whole build cuts now, and `gone` those it no
+    /// longer does.
+    pub tiled: bool,
+    pub gone: Vec<(i32, i32)>,
+}
+
+/// The squares the open ground is cut in before a change, `[least i, least j, most i, most j]`, all of that box; and how
+/// a whole build's are read from the scene as the change leaves it, asked only where the index cannot tell.
+pub struct Edge<'a> {
+    pub was: [i32; 4],
+    pub now: &'a dyn Fn() -> Result<Option<[i32; 4]>, &'static str>,
+}
+
+/// The squares of the box `a` that are not in `b`, as boxes that share none: the rows past it whole, then what lies
+/// beside it in its own rows.
+fn past(a: [i32; 4], b: [i32; 4]) -> Vec<[i32; 4]> {
+    let (j0, j1) = (a[1].max(b[1]), a[3].min(b[3]));
+    let of = [
+        [a[0], a[1], a[2], a[3].min(b[1] - 1)],
+        [a[0], a[1].max(b[3] + 1), a[2], a[3]],
+        [a[0], j0, a[2].min(b[0] - 1), j1],
+        [a[0].max(b[2] + 1), j0, a[2], j1],
+    ];
+    let holds = |b: &[i32; 4]| b[0] <= b[2] && b[1] <= b[3];
+    of.into_iter().filter(holds).collect()
 }
 
 impl Index {
@@ -202,9 +231,43 @@ impl Index {
             .collect()
     }
 
-    /// Each child's part of the open ground's scene, in no set order (#6290: the box what stands on it covers).
-    pub fn scenes(&self) -> impl Iterator<Item = &Scene> {
-        self.parts.values().map(|p| &*p.scene)
+    /// A box (x and z, µm) that the squares a whole build cuts always cover, whatever the body's radius
+    /// ([`super::OpenGround::squares`], #6290): every box's footprint, each water's outline, the ground cover and the
+    /// places' outlines, ungrown, 1 mm in from their edges for rounding onto the millimetre grid; and the terrain's
+    /// tiles.
+    pub fn inner(&self) -> Option<[i64; 4]> {
+        let mut bb = None;
+        for s in self.parts.values().map(|p| &p.scene) {
+            s.solids.iter().for_each(|b| ring_bb(&mut bb, &b.ring));
+            let waters = s.waters.iter().filter(|w| w.ring.len() >= 3);
+            waters.for_each(|w| ring_bb(&mut bb, &w.ring));
+            let covers = s.covers.iter().chain(&s.laid);
+            covers.for_each(|c| ring_bb(&mut bb, &c.ring));
+            s.areas.iter().for_each(|a| ring_bb(&mut bb, a));
+        }
+        let of = bb.map(|b| [b[0] + 1000, b[1] + 1000, b[2] - 1000, b[3] - 1000]);
+        let tiles = self.terrain.as_deref().and_then(Terrain::reach);
+        tiles.map(|t| join(of, t)).or(of)
+    }
+
+    /// The box of squares a whole build cuts for a body of `radius` mm, where the index alone can tell: that of
+    /// [`Index::inner`], when nothing that is there comes past it, however it is grown.
+    fn edge(&self, radius: i64) -> Option<[i32; 4]> {
+        let sq = |b: [i64; 4]| b.map(|v| v.div_euclid(SQUARE * 1000));
+        let bbs = self.parts.values().filter_map(|p| p.bb);
+        let least = self.inner()?;
+        let most = (bbs.chain(self.gates.iter().map(door_bb)))
+            .fold(least, |m, b| join(Some(m), grow(b, affect(radius))));
+        if sq(least) != sq(most) {
+            return None;
+        }
+        let [a, b, c, d] = sq(least).map(|v| i32::try_from(v).ok());
+        Some([a?, b?, c?, d?])
+    }
+
+    /// How high the land lies at (x, z), µm: none off its tiles, or without any.
+    pub fn land_at(&self, x: i64, z: i64) -> Option<i64> {
+        self.terrain.as_ref()?.height_at(x, z)
     }
 
     /// #8852: the boxes of each child's part of the scene whose bounds meet `bb` (x and z, µm: least, then most), but
@@ -234,6 +297,40 @@ impl Index {
             .flat_map(|(k, p)| p.scene.solids.iter().map(move |s| (*k, s)))
     }
 
+    /// The boxes of the child `k` of the ground, where its part of the scene meets `bb` as in [`Self::boxes_near`]:
+    /// asked for by name, so nothing else that stands on the ground is gone through (#12145).
+    pub fn boxes_of(&self, k: Id, bb: [i64; 4]) -> &[super::scene::Solid] {
+        (self.parts.get(&k))
+            .filter(|p| p.bb.is_some_and(|b| meets(&b, &bb)))
+            .map_or(&[], |p| &p.scene.solids)
+    }
+
+    /// What stands on the ground in the box `bb` (x and z, µm: least, then most), for bodies that keep `room` from it.
+    pub fn built_near(&self, bb: [i64; 4], room: i64) -> Built {
+        let mut built = Built::default();
+        for (k, p) in self.parts.iter() {
+            if !p.bb.is_some_and(|b| meets(&grow(b, room), &bb)) {
+                continue;
+            }
+            let s = &p.scene;
+            let boxes = (s.solids.iter().map(|b| &b.ring[..]))
+                .chain(s.footprints.iter().map(|f| &f.ring[..]))
+                .filter_map(ring_bounds)
+                .map(|b| grow(b, room))
+                .filter(|b| meets(b, &bb))
+                .map(|b| (*k, b));
+            built.boxes.extend(boxes);
+            built.waters.extend(s.waters.iter().cloned());
+        }
+        built
+    }
+
+    /// The children of the ground whose part of the scene, their floors with it, meets `bb` (as [`Self::solids_near`]).
+    pub fn near(&self, bb: [i64; 4]) -> impl Iterator<Item = Id> {
+        let near = move |(k, p): (&Id, &Part)| p.bb.is_some_and(|b| meets(&b, &bb)).then_some(*k);
+        self.parts.iter().filter_map(near)
+    }
+
     /// The child of the ground whose part of the scene holds the doorway `link` (a step off one of its floors, a
     /// doorway it places), if one does (#8213).
     pub fn holder(&self, link: Id) -> Option<Id> {
@@ -243,22 +340,32 @@ impl Index {
             .map(|(k, _)| *k)
     }
 
-    /// The open ground's own doorways (its gates), as the index holds them: for tests.
-    #[cfg(test)]
+    /// The open ground's own doorways (its gates), as the index holds them.
     pub fn gates(&self) -> &[Doorway] {
         &self.gates
     }
 
-    /// Each child's part of the scene, by child, as text: for tests, which hold an index cut alone against a whole one.
-    #[cfg(test)]
+    /// Each child's part of the scene, by child, as text: what holds an index cut alone against a whole one reads them.
+    /// Without those that give the scene nothing: such a thing placed is no change of the ground, and no index lists it
+    /// before the next whole one.
     pub fn parts(&self) -> BTreeMap<Id, String> {
         let text = |p: &Part| format!("{:?} {:?}", p.bb, p.scene);
-        self.parts.iter().map(|(k, p)| (*k, text(p))).collect()
+        let nothing = Part {
+            scene: Arc::new(Scene {
+                open: true,
+                ..Scene::default()
+            }),
+            bb: None,
+            about: None,
+        };
+        let nothing = text(&nothing);
+        (self.parts.iter().map(|(k, p)| (*k, text(p))))
+            .filter(|(_, p)| *p != nothing)
+            .collect()
     }
 
     /// The children whose floors that may depend on what stands about them, as `whole` has them, reach past what is
-    /// kept of them here ([`Part::about`]): a change beside one of those would not be seen (#9584). For tests.
-    #[cfg(test)]
+    /// kept of them here ([`Part::about`]): a change beside one of those would not be seen (#9584).
     pub fn unwatched(&self, whole: &Index) -> Vec<Id> {
         let kept = |k: &Id| self.parts.get(k).and_then(|p| p.about);
         let within =
@@ -313,6 +420,29 @@ fn door_bb(d: &Doorway) -> [i64; 4] {
     )
 }
 
+/// What stands on the open ground in a part of it ([`Index::built_near`]).
+#[derive(Default)]
+pub struct Built {
+    /// The bounds of each box and of each building's footprint, with the room a body keeps from it, and the child of
+    /// the ground whose it is.
+    boxes: Vec<(Id, [i64; 4])>,
+    waters: Vec<Water>,
+}
+
+impl Built {
+    /// Whether something stands at `q` (µm) on dry ground: what floats on a water takes no ground.
+    pub(crate) fn holds(&self, q: Xz) -> bool {
+        self.at(q).next().is_some() && !super::scene::wet(&self.waters, q)
+    }
+
+    /// The children of the ground that stand at `q` (µm), one of them once for each of its boxes there.
+    pub fn at(&self, q: Xz) -> impl Iterator<Item = Id> {
+        let over = move |b: &[i64; 4]| b[0] <= q[0] && q[0] <= b[2] && b[1] <= q[1] && q[1] <= b[3];
+        let boxes = self.boxes.iter();
+        boxes.filter(move |(_, b)| over(b)).map(|(k, _)| *k)
+    }
+}
+
 /// How far past a cover's bounds what changed may make its edge high, µm: more than [`high_edges`] looks beyond it.
 const EDGE_REACH: i64 = 100_000;
 
@@ -340,6 +470,11 @@ impl<'a> Edges<'a> {
     }
 
     fn high(&self, c: &Surface) -> Vec<(Xz, Xz)> {
+        self.high_by(c, &|_| true)
+    }
+
+    /// [`Edges::high`] of the sides alone whose bounds `asked` takes.
+    fn high_by(&self, c: &Surface, asked: &dyn Fn([i64; 4]) -> bool) -> Vec<(Xz, Xz)> {
         let Some(raw) = self.raw else {
             return Vec::new();
         };
@@ -349,7 +484,7 @@ impl<'a> Edges<'a> {
             let waters = scenes().flat_map(|s| s.waters.iter().cloned()).collect();
             (raw.with_tops(&covers), waters)
         });
-        high_edges(raw, lifted, waters, c)
+        high_edges_by(raw, lifted, waters, c, asked)
     }
 }
 
@@ -358,7 +493,7 @@ fn bounds(s: &Scene) -> Option<[i64; 4]> {
     for b in &s.solids {
         ring_bb(&mut bb, &b.ring);
     }
-    for f in s.footprints.iter().chain(&s.covers) {
+    for f in s.footprints.iter().chain(&s.covers).chain(&s.laid) {
         ring_bb(&mut bb, &f.ring);
     }
     for d in &s.doorways {
@@ -381,21 +516,24 @@ fn bounds(s: &Scene) -> Option<[i64; 4]> {
 fn reaches(s: &Scene) -> Vec<[i64; 4]> {
     let mut out: Vec<[i64; 4]> = Vec::new();
     out.extend(s.solids.iter().filter_map(|b| ring_bounds(&b.ring)));
-    for f in s.footprints.iter().chain(&s.covers) {
+    for f in s.footprints.iter().chain(&s.covers).chain(&s.laid) {
         along(&f.ring, &mut out);
     }
     out.extend(s.doorways.iter().map(door_bb));
-    for w in &s.waters {
-        let mut bb = ring_bounds(&w.ring);
-        ring_bb(&mut bb, &w.line);
-        out.extend(bb.map(|b| grow(b, w.width / 2)));
-    }
+    out.extend(s.waters.iter().filter_map(water_bb));
     // A place's outline says only how far the ground is cut (`OpenGround::squares`), never how: whether that moves is
     // seen at the two corners of its bounds, the least and the most, and no square between them comes out otherwise.
     for b in s.areas.iter().filter_map(|a| ring_bounds(a)) {
         out.extend([[b[0], b[1], b[0], b[1]], [b[2], b[3], b[2], b[3]]]);
     }
     out
+}
+
+/// The box a water lies in (µm).
+fn water_bb(w: &Water) -> Option<[i64; 4]> {
+    let mut bb = ring_bounds(&w.ring);
+    ring_bb(&mut bb, &w.line);
+    bb.map(|b| grow(b, w.width / 2))
 }
 
 /// What a child gives the scene of the squares within `window` (µm): of its boxes those that come into it, in their
@@ -409,6 +547,7 @@ fn within(s: &Scene, window: &[i64; 4]) -> Scene {
         solids: s.solids.iter().filter(near).cloned().collect(),
         footprints: s.footprints.clone(),
         covers: s.covers.clone(),
+        laid: s.laid.clone(),
         tops: s.tops.clone(),
         doorways: s.doorways.clone(),
         waters: s.waters.clone(),
@@ -450,6 +589,7 @@ fn roofed(
             };
             // Where the ground lies nowhere far enough under it no body stands under it.
             if s.y1 > c.y
+                && s.y0 - c.y < super::headroom::HIGH
                 && meets(&b, &bb)
                 && own.iter().any(|o| meets(&grow(*o, SQUARE * 1000), &b))
                 && terrain.lowest(b) <= s.y0 - BODY_HIGH * 1000
@@ -588,6 +728,18 @@ pub fn off_ground(
     ground: Id,
     changed: &[Id],
 ) -> Result<Option<String>, String> {
+    off_ground_as(before, after, ground, changed, false)
+}
+
+/// [`off_ground`]; with `stood`, for things that come as they stood in another world (#11065), one whose own point lies
+/// within the extent may reach past it, up to [`REACH`] (a hill whose foot runs over the land's edge).
+pub fn off_ground_as(
+    before: &Tree,
+    after: &Tree,
+    ground: Id,
+    changed: &[Id],
+    stood: bool,
+) -> Result<Option<String>, String> {
     let (Some(gb), Some(ga)) = (before.handle(ground), after.handle(ground)) else {
         return Ok(None);
     };
@@ -689,7 +841,12 @@ pub fn off_ground(
         let Some(b) = reach(after, ga, h)? else {
             continue;
         };
-        if past(b, extent) {
+        let over_the_edge = || {
+            let own = super::scene::xform_to(after, h, ga).ok();
+            own.is_some_and(|x| !past([x.pos.x, x.pos.z, x.pos.x, x.pos.z], extent))
+                && !past(b, grow(extent, REACH))
+        };
+        if past(b, extent) && !(stood && over_the_edge()) {
             return Ok(Some(format!(
                 "{} reaches {}, past the open ground's {}",
                 show(k),
@@ -792,6 +949,7 @@ impl Index {
         let gh = tree.handle(ground).ok_or("no such ground")?;
         let mut parts = BTreeMap::new();
         for &c in tree.children(gh).ok_or("the ground")? {
+            crate::pieces::next();
             let id = tree.node(c).ok_or("a node that is gone")?.id();
             parts.insert(id, Part::of(tree, gh, c, terrain.as_deref())?);
         }
@@ -825,6 +983,11 @@ impl Index {
             }
             up = p;
         }
+    }
+
+    /// The bounds of the part of the scene that the ground's child `k` gives, for one it lists.
+    pub fn bounds(&self, k: Id) -> Option<Option<[i64; 4]>> {
+        self.parts.get(&k).map(|p| p.bb)
     }
 
     /// The open ground it indexes.
@@ -894,7 +1057,8 @@ impl Index {
     /// that held them in the tree they were changed on, [`Index::children`]), for a body of `radius` mm; `cut`: the squares cut so far, with their meets. `None` when the whole open
     /// ground must be built again, with why (see the module's notes). `terrain`: the change sets the ground's tiles
     /// too ([`crate::ground::terrain_only`]), cut again where they differ (#8366). `beside`: whom the change may
-    /// reach beside it.
+    /// reach beside it. `edge`: the squares the ground has, all of one box; without it a change that brings tiles or
+    /// takes some builds the whole ground.
     #[allow(clippy::too_many_arguments)]
     pub fn recut(
         &self,
@@ -904,6 +1068,7 @@ impl Index {
         changed: &[Id],
         radius: i64,
         terrain: bool,
+        edge: Option<Edge<'_>>,
         cut: &dyn Fn((i32, i32)) -> Option<Vec<Meet>>,
     ) -> Result<Recut, &'static str> {
         let gh = after.handle(self.ground).ok_or("no ground")?;
@@ -918,15 +1083,20 @@ impl Index {
         // Each changed child's bounds, before and after, and each changed gate's: each is cut again about itself
         // (#5216), never all that lies between two changes far apart.
         let mut changed_bbs: Vec<[i64; 4]> = Vec::new();
-        // #8366: new tiles are cut again where their samples differ, the rest of the terrain shared as it was. A tile
-        // that came or went, or another tile size, moves the squares' extent: the whole ground is built.
+        // #8366: new tiles are cut again where their samples differ, the rest of the terrain shared as it was. One that
+        // came or went is cut again all over, and may move the squares' extent (#11626, below). Another tile size
+        // builds the whole ground.
+        let mut tiled = None;
         let (now, terrain_at) = match (terrain, &self.terrain) {
             (false, t) => (t.clone(), Vec::new()),
             (true, Some(old)) => {
                 let new = Terrain::of(after, self.ground)
                     .map_err(|_| "the terrain")?
                     .ok_or("the terrain came or went")?;
-                let (t, at) = old.changed(&new).ok_or("terrain tiles that came or went")?;
+                let (t, at) = old.changed(&new).ok_or("terrain tiles of another size")?;
+                if !old.tiled_as(&new) {
+                    tiled = Some(edge.ok_or("terrain tiles that came or went")?);
+                }
                 (Some(Arc::new(t)), at)
             }
             (true, None) => return Err("the terrain came or went"),
@@ -942,9 +1112,9 @@ impl Index {
                 }
                 _ => None,
             };
-            // Its part of the open ground is as it was: only what stands beside it reads otherwise (below).
-            if beside.only
-                && let (Some(old), Some(new)) = (&old, &new)
+            // Its part of the open ground is as it was: only what stands beside it reads otherwise (below). So of a
+            // house whose room lost a doorway's other end, with the thing taken from beside it (#10130).
+            if let (Some(old), Some(new)) = (&old, &new)
                 && new.reads_as(old)
             {
                 parts.insert(k, new.clone());
@@ -953,7 +1123,7 @@ impl Index {
             }
             for p in old.iter().chain(&new) {
                 // A place's outline only widens the squares cut (`OpenGround::squares`), which the town's edge check
-                // reads ([`crate::walk::town`]'s `inner`); a water is cut with its squares when every other water
+                // reads ([`Index::inner`]); a water is cut with its squares when every other water
                 // keeps its index (below); ground cover within its outline, and its neighbours' edges (below).
                 changed_bbs.extend(reaches(&p.scene));
             }
@@ -1111,6 +1281,28 @@ impl Index {
             widest,
             waters: Arc::new(waters),
         };
+        // Tiles that came or went (#11626): the squares a whole build cuts now. Those past the box as it was are cut for
+        // the first time, those it leaves are gone, and none is cut past it.
+        let sq = SQUARE * 1000;
+        let (mut bound, mut gone) = (None, Vec::new());
+        if let Some(Edge { was, now }) = &tiled {
+            let is = match index.edge(radius) {
+                Some(is) => is,
+                None => now()?.ok_or("the open ground's edge")?,
+            };
+            if super::squares_in(is) > super::SQUARES_MOST {
+                return Err("a ground whose parts lie apart");
+            }
+            for b in past(is, *was) {
+                let [i0, j0, i1, j1] = b.map(|v| i64::from(v) * sq);
+                // Grown below by as much, it holds these squares and no others.
+                changed_bbs.push(grow([i0, j0, i1 + sq - 1, j1 + sq - 1], -affect(radius)));
+            }
+            for b in past(*was, is) {
+                gone.extend((b[1]..=b[3]).flat_map(|j| (b[0]..=b[2]).map(move |i| (i, j))));
+            }
+            bound = Some(is.map(i64::from));
+        }
         if changed_bbs.is_empty() {
             return Ok(Recut {
                 squares: Vec::new(),
@@ -1119,31 +1311,68 @@ impl Index {
                 gates_moved,
                 near: reread,
                 terrain_at,
+                tiled: tiled.is_some(),
+                gone,
             });
         }
-        // Each change, grown, and every doorway near it (a box beside one sets its depth), as the squares it meets
-        // (least i, least j, most i, most j). Changes whose squares meet are cut together, from one scene of the box
-        // about them; changes apart are cut apart. The squares that no change meets are left as they are, between two
-        // changes (#5216) and beside a long one (#10541).
+        // Each change, grown, with each doorway near it that reads otherwise for it (a box beside one sets its depth, one
+        // in its passage its width), as the squares they meet (least i, least j, most i, most j). Changes that share a
+        // square are cut together, from one scene of the box about them; changes apart are cut apart. The squares that
+        // no change meets are left as they are, between two changes (#5216) and beside a long one (#10541).
         let doors = index.doorways(gh, after);
-        let sq = SQUARE * 1000;
         type Group = ([i64; 4], BTreeSet<(i64, i64)>);
         let mut groups: Vec<Group> = Vec::new();
+        // Whether each doorway reads otherwise, asked once and only of one near a change (#10130): most doorways of a
+        // street stand near what changed and read as they did, and then no square of theirs is another for it.
+        let mut was: BTreeMap<Id, Vec<&Doorway>> = BTreeMap::new();
+        let old = self.parts.values().flat_map(|p| &p.scene.doorways);
+        for d in old.chain(self.gates.iter()) {
+            was.entry(d.link).or_default().push(d);
+        }
+        let read = |of: &Index, d: &Doorway| {
+            let about = grow(door_bb(d), affect(radius));
+            let near = |b: &Option<[i64; 4]>| b.is_some_and(|b| meets(&b, &about));
+            let parts = of.parts.values().filter(|p| near(&p.bb));
+            let boxes = parts.flat_map(|p| &p.scene.solids);
+            let boxes = boxes.filter(|b| near(&ring_bounds(&b.ring)));
+            jambs(d, of.terrain.as_deref(), boxes, radius).ok()
+        };
+        let otherwise = |d: &Doorway| {
+            let stood = was.get(&d.link).is_some_and(|w| w.contains(&d));
+            let (a, b) = (read(self, d), read(&index, d));
+            !stood || a.is_none() || a != b
+        };
+        let mut asked: Vec<Option<bool>> = vec![None; doors.len()];
         for bb in changed_bbs {
-            let mut affect = grow(bb, affect(radius));
-            for d in &doors {
+            let own = grow(bb, affect(radius));
+            let mut of = vec![own];
+            for (d, asked) in doors.iter().zip(&mut asked) {
                 let b = door_bb(d);
-                if meets(&b, &affect) {
-                    affect = join(Some(affect), b);
+                if meets(&b, &own) && *asked.get_or_insert_with(|| otherwise(d)) {
+                    of.push(b);
                 }
             }
-            let mut group = affect.map(|v| v.div_euclid(sq));
-            // By row, then along it, as they are cut.
-            let [i0, j0, i1, j1] = group;
-            let mut met: BTreeSet<_> = (j0..=j1)
-                .flat_map(|j| (i0..=i1).map(move |i| (j, i)))
-                .collect();
-            while let Some(k) = groups.iter().position(|(g, _)| meets(g, &group)) {
+            let mut met: BTreeSet<(i64, i64)> = BTreeSet::new();
+            for b in of {
+                // By row, then along it, as they are cut.
+                let [i0, j0, i1, j1] = b.map(|v| v.div_euclid(sq));
+                let [a, b, c, d] = bound.unwrap_or([i64::MIN, i64::MIN, i64::MAX, i64::MAX]);
+                let (i0, j0, i1, j1) = (i0.max(a), j0.max(b), i1.min(c), j1.min(d));
+                met.extend((j0..=j1).flat_map(|j| (i0..=i1).map(move |i| (j, i))));
+            }
+            let held = |g, &(j, i): &(i64, i64)| Some(join(g, [i, j, i, j]));
+            let Some(mut group) = met.iter().fold(None, held) else {
+                continue;
+            };
+            // Only those that share a square: the scene of two apart would hold all that stands between them (#10130).
+            let shares = |(g, of): &Group, group: &[i64; 4], met: &BTreeSet<_>| {
+                let (few, many) = match of.len() < met.len() {
+                    true => (of, met),
+                    false => (met, of),
+                };
+                meets(g, group) && few.iter().any(|s| many.contains(s))
+            };
+            while let Some(k) = groups.iter().position(|g| shares(g, &group, &met)) {
                 let (g, mut of) = groups.swap_remove(k);
                 group = join(Some(group), g);
                 if of.len() > met.len() {
@@ -1154,23 +1383,32 @@ impl Index {
             groups.push((group, met));
         }
         let edges = Edges::of(&index.parts, index.terrain.as_deref());
-        let mut out = Vec::new();
-        let mut headroom = super::Headroom::default();
+        let mut each = Vec::new();
         for (_, met) in groups {
             let mut squares = Vec::new();
             let mut window: Option<[i64; 4]> = None;
             for (j, i) in met {
                 let s = (i as i32, j as i32);
-                cut(s).ok_or("a square not cut before")?;
+                if bound.is_none() {
+                    cut(s).ok_or("a square not cut before")?;
+                }
                 window = Some(join(window, square_bb(s)));
                 squares.push(s);
             }
-            let window = grow(window.ok_or("no square")?, SELECT + 2 * self.widest);
+            each.push((squares, window.ok_or("no square")?));
+        }
+        // Each group is cut by itself: what it reads is shared, and nothing it makes is.
+        let widest = 2 * self.widest;
+        let cut_group = |(squares, window): &(Vec<(i32, i32)>, [i64; 4])| {
+            let window = grow(*window, SELECT + widest);
             let mut scene = Scene {
                 open: true,
                 terrain: Terrain::within(after, self.ground, window).map_err(|_| "the terrain")?,
                 ..Scene::default()
             };
+            // Whether a box comes into a square of the group (by a few millimetres more than a cut's window).
+            let boxes: Vec<_> = (squares.iter().map(|s| grow(square_bb(*s), 8_000))).collect();
+            let near = |b: &[i64; 4]| boxes.iter().any(|s| meets(s, b));
             // Each water of this scene's index in the whole scene's waters, which lists every child's in order.
             let (mut all_waters, mut water_at) = (0u32, Vec::new());
             for &c in after.children(gh).ok_or("no ground")? {
@@ -1195,21 +1433,24 @@ impl Index {
                     .cloned(),
             );
             let terrain = scene.terrain.clone();
+            read_by(&mut scene, &near, radius).map_err(|_| "the scene")?;
             let only = squares.iter().copied().collect();
             let mut open = OpenGround(
                 prepare_on(
                     &scene,
                     radius,
                     Turn::NONE,
-                    Some((&only, &|c| edges.high(c))),
+                    Some((&only, &|c| {
+                        edges.high_by(c, &|side| near(&grow(side, affect(radius))))
+                    })),
                 )
                 .map_err(|_| "the scene")?,
                 None,
             );
             open.1 = terrain;
-            for (i, j) in squares {
+            let mut out = Vec::new();
+            for &(i, j) in squares {
                 let p = open.cut_square(i, j);
-                headroom.update((i, j), open.headroom());
                 let on = open.on_terrain(&p.pieces);
                 // Its wet pieces too (#5602): what stands on a shore takes its ground from the water as from the dry.
                 let wet = open
@@ -1219,6 +1460,14 @@ impl Index {
                     .collect();
                 out.push(((i, j), p.pieces, p.meets, on, wet));
             }
+            Ok((out, open.headroom().clone()))
+        };
+        let mut out = Vec::new();
+        let mut headroom = super::Headroom::default();
+        for group in crate::pieces::each(&each, cut_group) {
+            let (cut, room) = group?;
+            cut.iter().for_each(|(at, ..)| headroom.update(*at, &room));
+            out.extend(cut);
         }
         // In one order whatever the groups': by square, z then x, as one box of squares is listed.
         out.sort_by_key(|(s, ..)| (s.1, s.0));
@@ -1229,6 +1478,8 @@ impl Index {
             gates_moved,
             near: reread,
             terrain_at,
+            tiled: tiled.is_some(),
+            gone,
         })
     }
 

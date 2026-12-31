@@ -1,7 +1,7 @@
 # HTTP API
 
 Every world runs on the new engine (`v2/`). Its Soul API is the Soul gateway (`gatewayd`): what a Soul's agent asks
-and what it is told are in [intents](../../v2/docs/intents.md) and [the agents' skill](../../v2/docs/agent-skill.md);
+and what it is told are in [intents](../../v2/docs/intents.md) and [the agents' skill](https://github.com/soulsimulation/soul/blob/main/docs/agent-skill.md);
 accounts, pairing and world records are the directory's (`directoryd`); the chat-app connector is in
 [MCP](../../v2/docs/runbook/mcp.md); the viewers' stream is in [views](../../v2/docs/views.md). This page keeps the
 parts that are not the engine's own: the frozen upgrade path every installed Soul client goes through, and the calls
@@ -43,8 +43,7 @@ Every installed client upgrades through these parts, so they never change (#1938
 - The retired `POST /v1/edge/resolve` (#1910), which only a client from before `find` calls, answers HTTP 410
   `{ok:false, code:"gone", message:"resolve was removed, and this Soul client still uses it. Run: node eden.mjs upgrade", run}`.
 
-`tools/world-launcher/soul-upgrade-compat.test.mjs` upgrades the released 2.32.0 client to head through them, and shows it
-printing the refusal. `v2/client/test/compat/upgrade-compat.test.mjs` (from v2/ alone) runs the released 2.36.2 client
+`v2/client/test/compat/upgrade-compat.test.mjs` (from v2/ alone) runs the released 2.36.2 client
 against the new engine's answers: it prints the refusal, and a home it keeps comes across by `upgrade`, its Souls paired
 again by their former ids and their memory untouched, and back by `upgrade --rollback` (R18, #2821). The directory
 side of that pairing is directoryd's: `POST /v1/pair/request` takes `former` and `world` in place of `soul`, the owner's
@@ -85,16 +84,22 @@ refuses it before anything changes: archive with no archive initializer (`503 ar
 world-authority map (`503 world-authority-required`) or one that does not name the world (`409 world-unplaced`).
 
 **Operator commands.** `node tools/world-launcher/op.mjs <command>` posts to `<B>/__sim/op/<command>`, accepted only
-from loopback on the launcher's machine: `create-world`, `set-claimable` (`--claimable false` makes a godless world
-unclaimable: claim, mint and pairing approval answer 403 `not-claimable`), `set-unlisted`, `archive-world`,
-`list-archive`, `restore-world`, `audit`, `register-fork`, `remove-fork`, plus test-Soul helpers. Archiving never
-deletes; the slug stays reserved, and a restore brings the world back at the same address with the same owner.
+from loopback on the launcher's machine: `set-claimable` (`--claimable false`: a godless world's card invites no
+claim), `set-unlisted`, `archive-world`, `list-archive`, `restore-world`, `audit`, `set-test`. The routes that made or
+reached a world of the old engine (`create-world`, `register-fork`, `soul-approve` and the like) answer 410
+`world.old-engine`.
+Archiving never deletes; the slug stays reserved, and a restore brings the world back at the same address with the same
+owner.
 
 A new-engine world's page shows a Soul's pairing request on the page the owner already has open (first day, 25 Nov):
 signed in, it asks the directory `POST /v1/pair/waiting` `{world}` every 2 s, with `world` the engine's name for it (the
-inline config's `v2World`, else the page's slug; never the stream's folder, which on soul.game is the world's id). The directory answers `{waiting: [{code, device, label, soul, age, former}]}`: that
-world's Soul requests still pending, asked in the last ten minutes from the same address as the page (the address is kept
-in memory only, never stored). The card shows the code for the owner to match against the agent's before Approve; the
+inline config's `v2World`, else the page's slug; never the stream's folder, which on soul.game is the world's id). The directory answers `{waiting: [{code, device, label, soul, age, former, yours, near}]}`: that
+world's Soul requests still pending, asked in the last ten minutes. New Soul's text carries a mark of the page it was copied
+from (`POST /v1/pair/mark` `{world}` → `{mark}`, in the text as `instructions.md?for=<mark>`), and the agent's request brings
+it as `for`: such a request is `yours: true` on that person's pages, from any network, and nobody else sees or answers it
+(403 `not-offered`). One with no mark (client 0.6.43 and older, or an agent that began by itself) is `yours: false` and listed
+to pages at the same address as the agent (`near`; the address is kept in memory only, never stored): a small line with its
+code, or, on a page whose person pressed New Soul and still waits, a card that asks to compare the code (#11909). The card shows the code for the owner to match against the agent's before Approve; the
 agent's own link (`/pair?code=…`) still works from anywhere. A request answered there leaves the waiting list; the open
 card then reads `POST /v1/account/souls` again, and the one Soul of the person's on that world that was not theirs when
 the card opened is the approved one: the card says it is arriving, closes when its body is in the picture and the camera

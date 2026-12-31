@@ -113,6 +113,8 @@ use replica::encode::{self, Name};
 use replica::hatch::Loaded;
 use replica::host::{Answers, Hatch, Host, Progress, Read, Skill};
 use replica::ids::Id;
+use replica::kinds::defined::TIME_MOST_US;
+use replica::kinds::newer;
 use replica::pose::{Quat, Vec3};
 use replica::rules::json::Value;
 use replica::time::Micros;
@@ -139,10 +141,9 @@ pub enum Step {
         at: Vec3,
         on: Option<Id>,
         approach: bool,
-        /// The way the body faces once there (0.135): its stand point's `yaw_mdeg` turning the node's +z, 1 m long,
-        /// in the node's axes and turned with `at` ([`turn`]). None: toward the point, or the thing's origin for a
+        /// The way the body faces once there (0.135, [`Facing`]). None: toward the point, or the thing's origin for a
         /// body standing on the point (the world's turn, `sim::forms`).
-        face: Option<Vec3>,
+        face: Option<Facing>,
     },
     /// A move by name toward a point of the node (or of thing `on`); with no point, the move's own contact. With
     /// `repeat`, µs, the move starts again as each ends, with no pause, until that long has passed since the step
@@ -258,7 +259,7 @@ fn a_name(t: &str) -> Result<Name, Refusal> {
 /// A place the kind declares by name, as µm in its frame (F14): a point (`points.<name>.at_mm`); a slot, at its stand
 /// point when it names one, else at its own `at_mm`; or a placed area (`areas.<name>.at_mm`). Points, slots and areas
 /// share one namespace. Anything else is `point-unknown`.
-fn point(entry: &Value, p: &str) -> Result<Vec3, Refusal> {
+pub fn point(entry: &Value, p: &str) -> Result<Vec3, Refusal> {
     let at = |section: &str, name: &str| {
         entry
             .get(section)
@@ -295,21 +296,32 @@ fn point(entry: &Value, p: &str) -> Result<Vec3, Refusal> {
     }
 }
 
-/// The way a body standing at point `p` faces (0.135): the point's `yaw_mdeg` (a slot's: its stand point's) turning
-/// the kind's +z, 1 m long, in the kind's axes; none when the point names no yaw.
-fn facing(entry: &Value, p: &str) -> Result<Option<Vec3>, Refusal> {
+/// The way a body faces at the end of a walk to a stand point (0.135).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Facing {
+    /// The point's written `yaw_mdeg` (0 too) turning the node's +z, 1 m long, in the node's axes and turned with the
+    /// point ([`turn`]).
+    Way(Vec3),
+    /// The point says no yaw: toward the thing, from wherever the walk ended (#11930). A walk is done up to
+    /// [`crate::route::AT_GOAL`] short of its point, so whoever came past the thing stood facing the point, away from it.
+    Thing,
+}
+
+/// The way a body standing at point `p` faces ([`Facing`]; a slot's: its stand point's); none when `p` is no stand point
+/// and names no yaw (an area).
+fn facing(entry: &Value, p: &str) -> Result<Option<Facing>, Refusal> {
     let points = entry.get("points");
     let stand = entry
         .get("slots")
         .and_then(|s| s.get(p))
         .and_then(|s| s.get("stand"))
         .and_then(Value::str);
-    let yaw = points
+    let to = points
         .and_then(|s| s.get(p))
-        .or_else(|| stand.and_then(|s| points.and_then(|x| x.get(s))))
-        .and_then(|x| x.get("yaw_mdeg"));
-    let Some(Value::Int(mdeg)) = yaw else {
-        return Ok(None);
+        .or_else(|| stand.and_then(|s| points.and_then(|x| x.get(s))));
+    let Some(Value::Int(mdeg)) = to.and_then(|x| x.get("yaw_mdeg")) else {
+        let stands = to.and_then(|x| x.get("role")).and_then(Value::str) == Some("stand");
+        return Ok(stands.then_some(Facing::Thing));
     };
     let bad = |e: replica::pose::PoseRefusal| Refusal {
         name: "point-unturnable",
@@ -320,7 +332,8 @@ fn facing(entry: &Value, p: &str) -> Result<Option<Vec3>, Refusal> {
         detail: format!("{p}: yaw_mdeg out of range"),
     })?;
     let q = Quat::from_yaw_mdeg(mdeg).map_err(bad)?;
-    q.rotate(Vec3::new(0, 0, 1_000_000)).map(Some).map_err(bad)
+    let way = q.rotate(Vec3::new(0, 0, 1_000_000)).map_err(bad)?;
+    Ok(Some(Facing::Way(way)))
 }
 
 /// A move named in a form: a bare name is in the `souls` namespace, as the engine's moves are (B2).
@@ -910,12 +923,26 @@ pub fn turn(steps: &mut [Step], q: Quat) -> Result<(), Refusal> {
                 detail: format!("{}: {e:?}", point.as_str()),
             };
             *at = q.rotate(*at).map_err(unturnable)?;
-            if let Some(f) = face {
+            if let Some(Facing::Way(f)) = face {
                 *f = q.rotate(*f).map_err(unturnable)?;
             }
         }
     }
     Ok(())
+}
+
+/// What an outcome of a draw weighs: a whole number, or what a whole-number field of the thing holds then.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Weight {
+    Is(u64),
+    Held(u64),
+}
+
+/// One outcome of a draw: its weight and the fields of the node it sets.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Outcome {
+    pub weight: Weight,
+    pub sets: Vec<(u64, encode::Value)>,
 }
 
 /// One effect of a form, bound. The world works each out at the effect's instant, against the tree (`sim::forms`).
@@ -925,6 +952,11 @@ pub enum Effect {
     Set { field: u64, to: encode::Value },
     /// Field `field` of the node moved by `by` (`set ... by`, C22): refused when that leaves the kind's bounds.
     Add { field: u64, by: i64 },
+    /// Field `field` of the node moved by `by`, as far as the kind's bounds let it (`add`, #2853's word): one that is at
+    /// its end stays as it is.
+    AddWithin { field: u64, by: i64 },
+    /// One of `outcomes`, drawn by the world by their weights at the effect's instant (`draw`, #2785).
+    Draw { outcomes: Vec<Outcome> },
     /// An amount of field `field` moved from `from` to `into` (F4): the least of what is asked and what the source has
     /// above its least (more than the room the target has left is refused, never moved in part), written as the
     /// source's and the target's sets in one part.
@@ -1030,6 +1062,10 @@ pub enum Effect {
     /// and the one command each sends next, its `leave`. Bound last, after the form's own effects. It changes nothing
     /// and releases no one: each member leaves by its own leave.
     End { why: Name, roles: Vec<Name> },
+    /// What the actor holds of kind `kind` offered to the holders of the node's role `to` by its role `by` (their link
+    /// types, #10932): the world makes the actor's own give of it, as if it had asked itself. It changes nothing: each
+    /// of them takes it by its own yes, or leaves it.
+    Offer { kind: Name, to: Name, by: Name },
 }
 
 /// A thing an effect names: the node the form is done at, or a thing argument, bound to its id.
@@ -1153,6 +1189,39 @@ fn namespace(entry: &Value) -> &str {
         .and_then(Value::str)
         .and_then(|k| k.split_once(':'))
         .map_or("souls", |(ns, _)| ns)
+}
+
+/// The list `key` of `v`; empty when it has none.
+fn list<'a>(v: &'a Value, key: &str) -> &'a [Value] {
+    v.get(key).and_then(Value::arr).unwrap_or(&[])
+}
+
+/// One outcome of a `draw` (#2785): `weight`, a whole number from 0 or `{"field": <a whole-number field>}`, and `set`,
+/// each a field and its value as a `set` has them.
+fn outcome(entry: &Value, o: &Value, args: &Args) -> Result<Outcome, Refusal> {
+    let weight = match o.get("weight") {
+        Some(Value::Int(n)) => u64::try_from(*n).ok().map(Weight::Is),
+        Some(w) => match w.get("field").and_then(Value::str) {
+            Some(f) => Some(Weight::Held(field_n(entry, f)?)),
+            None => None,
+        },
+        None => None,
+    };
+    let Some(weight) = weight else {
+        return refuse(
+            "effect-malformed",
+            "draw.outcomes: a weight is a whole number from 0 or {\"field\": name}",
+        );
+    };
+    let sets = list(o, "set").iter().map(|s| -> Result<_, Refusal> {
+        let name = set_field(s, args)?;
+        let to = s.get("to").unwrap_or(&Value::Null);
+        Ok((field_n(entry, name)?, set_to(entry, name, to, args)?))
+    });
+    Ok(Outcome {
+        weight,
+        sets: sets.collect::<Result<_, _>>()?,
+    })
 }
 
 /// The value a `set` writes to field `field` (F14), as the entry format allows it: a whole number (refused
@@ -1348,14 +1417,17 @@ pub fn args_in(
 }
 
 /// The arguments `form` of `entry` states a value for that `args` does not give, each at that value (#10154): so an act
-/// that leaves one out runs as if it had given it ([`replica::rules::stated_value`]). One given is kept as it is.
-pub fn fill_stated(entry: &Value, form: &str, args: &mut Args) {
+/// that leaves one out runs as if it had given it ([`replica::rules::stated_value`]). One given is kept as it is. A
+/// thing that states to be who acts is `body` (#11272).
+pub fn fill_stated(entry: &Value, form: &str, body: Id, args: &mut Args) {
     let takes = entry
         .get("forms")
         .and_then(|f| f.get(form)?.get("takes")?.obj())
         .unwrap_or(&[]);
     for (k, take) in takes {
+        let thing = take.get("type").and_then(Value::str) == Some("thing");
         let stated = match replica::rules::stated_value(take) {
+            Some(_) if thing => Some(Arg::Node(body)),
             Some(Value::Int(n)) => i64::try_from(*n).ok().map(Arg::Int),
             Some(Value::Str(t)) => Some(Arg::Name(t.clone())),
             _ => None,
@@ -1396,7 +1468,8 @@ pub fn bind_effects_in(
 /// `remove`, and `link` and `unlink` (`from`: `"actor"`, `{"next": <role>}` to link, or `"all"` to unlink; an
 /// unlink of the actor's may pass its link on, `"to": {"next": <role>}`) of a
 /// link the kind declares (F15), a `timer` (a form of the node the world starts later, C24), a `set` with a `rate`
-/// ([`Effect::Timed`], C24) and a `reparent` no step carries (C24). Refused: `effect-not-built` for any other change
+/// ([`Effect::Timed`], C24), a `reparent` no step carries (C24), an `offer` ([`Effect::Offer`], #10932), an `add` ([`Effect::AddWithin`]) and a
+/// `draw` ([`Effect::Draw`]). Refused: `effect-not-built` for any other change
 /// (a link not seen by everyone T8's), `field-unknown`, `slot-unknown`, `link-unknown`,
 /// `form-unknown`, `arg-missing`, `out-of-range` and `not-allowed` for a value the field does not take,
 /// `effect-malformed` for a value that is no value at all, an amount that is not a whole number (zero or more) or
@@ -1411,6 +1484,10 @@ pub fn bind_effects_args(entry: &Value, form: &str, args: &Args) -> Result<Vec<E
     let Some(f) = entry.get("forms").and_then(|fs| fs.get(form)) else {
         return refuse("form-unknown", form);
     };
+    // #11180: whoever starts it, a timer or a role's part too.
+    if let Some(word) = newer::of_act(entry, form) {
+        return refuse(newer::REFUSED, newer::says(form, word));
+    }
     let effects = f.get("effects").and_then(Value::arr).unwrap_or(&[]);
     // The form's `reparent` into `into`, if it has one: its index.
     let reparent = |into: &Value| {
@@ -1504,6 +1581,22 @@ pub fn bind_effects_args(entry: &Value, form: &str, args: &Args) -> Result<Vec<E
                     detail: "set.by: a whole number".into(),
                 })?,
             },
+            ("draw", _) => Effect::Draw {
+                outcomes: (list(e, "outcomes").iter())
+                    .map(|o| outcome(entry, o, args))
+                    .collect::<Result<_, _>>()?,
+            },
+            ("add", _) => Effect::AddWithin {
+                field: field_n(entry, text(e.get("field"), "add.field")?)?,
+                by: match e.get("by") {
+                    Some(Value::Int(n)) => i64::try_from(*n).ok(),
+                    _ => None,
+                }
+                .ok_or_else(|| Refusal {
+                    name: "effect-malformed",
+                    detail: "add.by: a whole number".into(),
+                })?,
+            },
             ("transfer", _) if e.get("from").and_then(|f| f.get("held")).is_some() => {
                 if e.get("into").and_then(Value::str) != Some("this") || e.get("into_field").is_some() {
                     return refuse(
@@ -1567,8 +1660,22 @@ pub fn bind_effects_args(entry: &Value, form: &str, args: &Args) -> Result<Vec<E
             ("link" | "unlink", _) => link(entry, change, e)?,
             ("timer", _) => {
                 let form = text(e.get("form"), "timer.form")?;
-                let after = match e.get("after_us") {
-                    Some(Value::Int(n)) if *n > 0 => i64::try_from(*n).ok(),
+                let given = (e.get("after_us").and_then(|v| v.get("arg"))).and_then(Value::str);
+                let after = match (given, e.get("after_us")) {
+                    // The length the act is given, within what a written one may be.
+                    (Some(a), _) => match args.get(a) {
+                        Some(Arg::Int(n)) if (1..=TIME_MOST_US).contains(&i128::from(*n)) => {
+                            Some(*n)
+                        }
+                        None => return refuse("arg-missing", a),
+                        _ => {
+                            return refuse(
+                                "arg-malformed",
+                                format!("{a}: a wait, 1 to {TIME_MOST_US} µs"),
+                            );
+                        }
+                    },
+                    (None, Some(Value::Int(n))) if *n > 0 => i64::try_from(*n).ok(),
                     _ => None,
                 }
                 .ok_or_else(|| Refusal {
@@ -1595,6 +1702,7 @@ pub fn bind_effects_args(entry: &Value, form: &str, args: &Args) -> Result<Vec<E
                 }
             }
             ("reparent", _) => reparent_alone(entry, e, args)?,
+            ("offer", _) => offer(entry, f, e)?,
             (other, _) => return refuse("effect-not-built", other),
         });
         // A stock's take (#6369): a make into the actor's hand by the form a stock of this entry names as its `take`,
@@ -1617,6 +1725,23 @@ pub fn bind_effects_args(entry: &Value, form: &str, args: &Args) -> Result<Vec<E
         out.push(end);
     }
     Ok(out)
+}
+
+/// An `offer` of what the actor holds of a kind to a role of the node (#10932), bound as the entry says it
+/// ([`replica::kinds::handed::offered`]): `effect-malformed` where it does not, so a role that does not say it is handed
+/// that kind by the actor's role is never asked.
+fn offer(entry: &Value, form: &Value, e: &Value) -> Result<Effect, Refusal> {
+    let [held, to, by] =
+        replica::kinds::handed::offered(entry, form, e).map_err(|(at, why)| Refusal {
+            name: "effect-malformed",
+            detail: format!("offer.{at}: {why}"),
+        })?;
+    let kind = text(entry.get("kind"), "kind")?;
+    Ok(Effect::Offer {
+        kind: a_name(held)?,
+        to: a_name(&replica::audience::link_type(kind, to))?,
+        by: a_name(&replica::audience::link_type(kind, by))?,
+    })
 }
 
 /// A form's `ends` (#6929): the text key of why its activity is over once its effects are written, bound to
@@ -2429,6 +2554,9 @@ pub fn hatch_no(entry: &Value, hatch: &Hatch) -> Refusal {
 pub struct Limits {
     pub walk: Micros,
     pub step_move: Micros,
+    /// The longest movement of a creator's kind the run makes, with its margin (#10933), 0 when it makes none: such a
+    /// movement may last a minute, so its step is given that when it is more ([`Limits::of_move`]).
+    pub own_move: Micros,
     /// The walk's free speed, µm a second, and the world's tick, µs (N7's walk needs both).
     pub speed: i64,
     pub tick: Micros,
@@ -2442,10 +2570,18 @@ impl Default for Limits {
         Limits {
             walk: 60_000_000,
             step_move: 10_000_000,
+            own_move: 0,
             speed: 1_400_000,
             tick: 50_000,
             on_spot: false,
         }
+    }
+}
+
+impl Limits {
+    /// The deadline of a move step.
+    pub fn of_move(&self) -> Micros {
+        self.step_move.max(self.own_move)
     }
 }
 
@@ -2487,6 +2623,8 @@ pub enum Woke {
     /// Others keep the body from the place it walks to (#10315): that walk is planned again from where it stands
     /// ([`Runner::place_walk`]).
     Crowded,
+    /// The body walks this step first, then makes the move, or takes the posture, the runner asked for (#11864).
+    First(Step),
     /// The Soul leaves the run.
     Leave,
 }
@@ -2842,6 +2980,16 @@ impl Runner {
         }
     }
 
+    /// Makes the step in progress the run's last: what was to follow it is done already (#11808).
+    pub fn last_is_this(&mut self) {
+        self.steps.truncate(self.at + 1);
+    }
+
+    /// Puts `walk` after the walk in progress (#11864): the run goes on there before it ends.
+    pub fn walk_next(&mut self, walk: Step) {
+        self.steps.insert((self.at + 1).min(self.steps.len()), walk);
+    }
+
     /// The step after the one in progress, if the run has not ended and there is one.
     pub fn next_step(&self) -> Option<&Step> {
         self.step()?;
@@ -3003,7 +3151,10 @@ impl Runner {
                 });
                 if !approach && !self.past {
                     let next = self.steps.get(self.at + 1);
+                    // One told from where the body stood (#11864) is planned once: from where it is by then, it is
+                    // another place.
                     self.goal = stands_in
+                        .filter(|_| on != Some(host.body()))
                         .filter(|_| matches!(next, Some(Step::Move { .. })))
                         .map(|p| (p, to));
                 }
@@ -3133,7 +3284,7 @@ impl Runner {
                 self.again_move = false;
                 self.recorded = self.since;
                 self.timer =
-                    Some(host.set_timer(self.limits.step_move, name("souls:form-deadline")));
+                    Some(host.set_timer(self.limits.of_move(), name("souls:form-deadline")));
                 Next::Move {
                     name: mv,
                     node: on.unwrap_or(self.node),
@@ -3247,6 +3398,7 @@ impl Runner {
         }
         let step = self.steps.get(self.at).cloned();
         // A move is left at its next phase boundary; anything else at once. A run left has no effect from then on.
+        // (A hand move repeated for a while is left at once by the world itself: `sim::forms::Forms::leave`.)
         if why == Woke::Leave {
             if matches!(
                 step,
@@ -3298,6 +3450,15 @@ impl Runner {
         match (why, step) {
             (Woke::Planning, Some(Step::WalkTo { .. }) | None) if self.planning => self.begin(host),
             (Woke::Start, _) if self.at == 0 && self.timer.is_none() => self.begin(host),
+            // The world has the body walk to free ground before the step it asked for (#11864).
+            (Woke::First(walk), Some(Step::Move { .. } | Step::Settle { .. })) => {
+                self.steps.insert(self.at, walk);
+                self.hand = self.hand.map(|h| h + usize::from(h >= self.at));
+                if let Some(t) = self.timer.take() {
+                    host.clear_timer(t);
+                }
+                self.begin(host)
+            }
             // The walk again, a whole one: its plan is asked at the next wake, once the world aims it at the place.
             (Woke::Crowded, _) => {
                 let Some(walk) = self.place_walk() else {
@@ -3355,7 +3516,7 @@ impl Runner {
                     host.clear_timer(t);
                 }
                 self.timer =
-                    Some(host.set_timer(self.limits.step_move, name("souls:form-deadline")));
+                    Some(host.set_timer(self.limits.of_move(), name("souls:form-deadline")));
                 // A record again once REWRITE_US have passed since the last, so a viewer who comes in mid-dance (a
                 // page opened, reloaded or caught up) is given it within that long; else none.
                 let now = host.now();

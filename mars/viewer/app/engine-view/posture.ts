@@ -49,12 +49,15 @@ export type Dims = {
    */
   lieHip: number;
   chestDepth: number;
+  /** #11292: the trunk as it is made and dressed, for whoever holds this body (hug-pose.ts). */
+  trunk?: import('./hug-pose.ts').Trunk;
   /** Surface of the left foot relative to its ankle (f, up; standing, a sample of skinned vertices): how low it reaches when pitched. */
   foot: [number, number][];
 };
 
 export type Style = 'knees' | 'hips' | 'up' | 'walk' | 'lean' | 'stand';
-export type Target = { f: number; up: number; lat: number };
+/** `side`: whose shoulder reaches for it (1 right, -1 left), if not the one on its own side of the body. */
+export type Target = { f: number; up: number; lat: number; side?: 1 | -1 };
 export type Posture = { drop: number; bend: number; rise: number; kneel: number };
 export const NEUTRAL: Posture = { drop: 0, bend: 0, rise: 0, kneel: 0 };
 
@@ -144,18 +147,33 @@ export function reachDown(d: Dims, t: Target, least: number, most: number, turns
 }
 /** #9788: and with its hips down by `drop`: what is still short then a bend beyond `most` makes up for, the more the lower it is (one that
  *  squats bends over its knees), up to 20 degrees more from 0.3 m on. */
-export const reachBend = (d: Dims, t: Target, least: number, most: number, turns: number, drop: number) => bendFor(d, { ...t, up: t.up + drop }, least, most + 20 * DEG * Math.min(1, drop / 0.3), turns).bend;
-function bendFor(d: Dims, t: Target, least: number, most: number, turns: number): { bend: number; short: number } {
-  const side = t.lat >= 0 ? 1 : -1;
-  const far = (bend: number) => {
+export const reachBend = (d: Dims, t: Target, least: number, most: number, turns: number, drop: number) => bendFor(d, { ...t, up: t.up + drop }, least, lowMost(most, drop), turns).bend;
+const lowMost = (most: number, drop: number) => most + 20 * DEG * Math.min(1, drop / 0.3);
+/** #11415: for a thing no bend up to `most` brings near enough, how much farther a body goes, 0 to 2 and by the least that does: up to 1 it
+ *  bends FAR_BEND more and its hips no longer go back for it, up to 2 it steps in, and its hips come forward by FAR_IN. */
+export function reachFar(d: Dims, thing: Target, least: number, upright: number, turns: number, drop: number): { bend: number; far: number } | null {
+  const t = { ...thing, up: thing.up + drop }, most = lowMost(upright, drop);
+  const near = bendFor(d, t, least, most, turns); if (near.short <= 0) return null;
+  const at = (far: number) => bendFor(d, t, least, most + FAR_BEND * Math.min(1, far), turns, far);
+  if (at(2).short > near.short - 0.05) return null; // (beside the feet a step ahead brings nothing nearer)
+  let lo = 0, hi = 2;
+  for (let i = 0; i < 12; i++) { const mid = (lo + hi) / 2; if (at(mid).short <= 0) hi = mid; else lo = mid; }
+  return { bend: at(hi).bend, far: hi };
+}
+const FAR_BEND = 15 * DEG, FAR_IN = 0.32;
+/** How far ahead of where a bend has them (`back`, m) the hips are of a body that goes `far`. */
+export const farIn = (back: number, far: number) => back * Math.min(1, far) + FAR_IN * Math.max(0, far - 1);
+function bendFor(d: Dims, t: Target, least: number, most: number, turns: number, far = 0): { bend: number; short: number } {
+  const side = t.side ?? (t.lat >= 0 ? 1 : -1);
+  const past = (bend: number) => {
     const s = shoulderAt(d, { ...NEUTRAL, bend }), turn = turns * reachTurn(bend - least), on = d.shHalf * Math.sin(turn);
-    return Math.hypot(t.f - s.f - on * Math.cos(bend), t.up - s.up + on * Math.sin(bend), t.lat - side * d.shHalf * Math.cos(turn)) - REACH_ARM * d.armLen;
+    return Math.hypot(t.f - s.f - (far > 0 ? farIn(s.back, far) : 0) - on * Math.cos(bend), t.up - s.up + on * Math.sin(bend), t.lat - side * d.shHalf * Math.cos(turn)) - REACH_ARM * d.armLen;
   };
   const n = Math.max(1, Math.ceil((most - least) / DEG)), step = (most - least) / n;
-  let best = least, short = far(least), before = short;
+  let best = least, short = past(least), before = short;
   if (short <= 0) return { bend: least, short };
   for (let i = 1; i <= n; i++) {
-    const bend = least + i * step, now = far(bend);
+    const bend = least + i * step, now = past(bend);
     if (now <= 0) return { bend: bend - step * now / (now - before), short: now };
     if (now < short) [best, short] = [bend, now];
     before = now;
@@ -237,8 +255,3 @@ export function loadPosture(d: Dims, ts: Target[], reach: number): Posture {
  *  pulled down faster than they would fall. */
 export const downTime = (depth: number) => Math.max(0.3, Math.sqrt(6 * Math.max(0, depth) / 9.81));
 
-/** Move `cur` toward `goal` at most `rate` × full range per call (drop in m, bend in rad, kneel 0–1). */
-export function approach(cur: Posture, goal: Posture, k: number): Posture {
-  const step = (a: number, b: number, max: number) => a + Math.max(-max, Math.min(max, b - a));
-  return { drop: step(cur.drop, goal.drop, 0.55 * k), bend: step(cur.bend, goal.bend, 1.6 * k), rise: step(cur.rise, goal.rise, RISE_MAX * k), kneel: step(cur.kneel, goal.kneel, k) };
-}

@@ -8,13 +8,11 @@ import { fullScope, mainCiState } from './merge-train.mjs';
 const jobs = names => names.map(name => ({ name, conclusion: 'success' }));
 const all = jobs(['scope', 'repo', ...JOBS.map(j => j.name), 'ci-ok']);
 
-test('readers of main still take an older run\'s marker job as full scope: merge train and release gate', () => {
+test('readers of main still take an older run\'s marker job as full scope', () => {
   assert.equal(coveredByQueue(jobs(['scope', 'repo', COVERED_JOB, 'ci-ok'])), true);
   assert.equal(coveredByQueue([{ name: COVERED_JOB, conclusion: 'skipped' }]), false);
   assert.equal(fullScope({ event: 'push' }, jobs(['scope', 'repo', COVERED_JOB, 'ci-ok'])), true);
   assert.equal(fullScope({ event: 'push' }, jobs(['scope', 'repo', 'ci-ok'])), false);
-  const gate = readFileSync(new URL('../../tools/test-harness/release-gate.mjs', import.meta.url), 'utf8');
-  assert.ok(gate.includes(`j.name === '${COVERED_JOB}' && j.conclusion === 'success'`), 'release-gate ciEvidence names the marker job');
 });
 
 test('ci.yml: nothing stands in for main\'s full run; a push run under way finishes and the newest waits, the daily run in its own group', () => {

@@ -24,7 +24,8 @@ export class SheetGround {
   private asked = '';
   // the tile asked for last: a square's mesh asks for the same one thousands of times in a row
   private lastX = NaN; private lastZ = NaN; private last: Float32Array | undefined;
-  private tileAt(tx: number, tz: number): Float32Array | undefined {
+  /** A tile's full heights, m; undefined where they are not held (only squares near the camera are). */
+  tileAt(tx: number, tz: number): Float32Array | undefined {
     if (tx !== this.lastX || tz !== this.lastZ) { this.lastX = tx; this.lastZ = tz; this.last = this.full.get(at(Math.floor(tx / PER), Math.floor(tz / PER)))?.get(tileKey(tx, tz)); }
     return this.last;
   }
