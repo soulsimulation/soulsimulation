@@ -111,8 +111,8 @@ export function nativePageRecipe(checkout, world, children, onSpawn, verify, bod
 }
 export async function startNativePageFixture({ checkout, data, log, port, artifacts, signal, onSpawn, timeoutMs = 180000 }) {
   const until = Date.now() + timeoutMs; signal?.throwIfAborted();
-  for (const p of nativePagePorts(port).slice(0, 8)) if (!await portFree(p)) fail('occupied-port');
   const root = resolve(checkout), m = verifyNativePageArtifacts(root, artifacts), children = [];
+  for (const p of nativePagePorts(port).slice(0, 8)) if (!await portFree(p)) fail('occupied-port');
   if (Date.now() >= until) fail('startup-timeout');
   const commandRecords = []; let ordinal = 0;
   const onCommand = event => { const id = ++ordinal; const record = { ...event, id }; commandRecords.push(record); writeFileSync(join(data, '..', `command-native-${id}.json`), JSON.stringify(record, null, 2), { flag: 'wx', mode: 0o600 }); return id; };
