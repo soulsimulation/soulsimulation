@@ -24,7 +24,8 @@ The issue is the unit of responsibility; the PR is the unit of integration.
 
 Plans for individual tasks, briefs and status notes live in the issue and its comments, never in the tree. Do not maintain
 a second task-status table in the repo. An aspiration does not need an issue for every imagined feature: promote it when
-there is a useful next decision, investigation or implementation to assign.
+there is a useful next decision, investigation or implementation to assign. Roadmap themes are not delivery dates or
+authorization. Keep speculative alternatives and non-goals in the design doc.
 
 ## The issue
 
@@ -47,7 +48,9 @@ tier, tries a reproduction on a fake-mind world, and marks it ready for an agent
   [limit](development-coordinator.md#features-and-lanes) ([template](../../.github/ISSUE_TEMPLATE/task.yml)). Inspect open
   PRs and claims for shared contracts and assumptions. Sequence coupled changes or agree the interface first; a text merge
   can succeed while semantics conflict. Use separate mutable data and ports, share read-only assets, and reserve quiet
-  measurement slots.
+  measurement slots. Check again when a shared contract changes and at integration; do not continuously synchronize
+  independent branches or repeatedly rebase just because main moved. Escalate semantic conflicts to the coordinator and the
+  relevant owner.
 
 ### Bounded execution
 
@@ -67,7 +70,8 @@ every speculative child up front.
   Stop at the endpoint, a requested review stop, an actual blocker needing access or a decision, or the agreed budget.
   Continue independent authorized work while a decision is pending.
 - Record whether a time limit means active work or elapsed time; never substitute one for the other. A goal is complete only
-  when its endpoint is met, and conveys no extra merge, release, spending or approval authority.
+  when its endpoint is met, and conveys no extra merge, release, spending or approval authority. Do not claim that
+  unattended continuation has been enabled when it has not.
 - If no coordinator is assigned, a worker finishes its bounded assignment and records an integration handoff without
   self-appointing as release owner.
 
@@ -93,8 +97,8 @@ the original experience.
   rather than living on a long branch. Remove the flag in a follow-up once the feature ships.
 - **Write the change with its tests.** Iterate with `node --test` on the touched files and `tsc -p` of the touched packages
   ([testing](../testing.md)). Run the walk, bundle or conformance check when your change can affect it. Never run a live
-  model locally; never point a test at production data. Test files take free ports from `tools/lib/test-port.ts`, so they
-  can run beside other jobs.
+  model locally; never point a test at production data. Launcher test files take free ports from
+  `tools/lib/test-port.ts`, so they can run beside other jobs.
 - **Keep the agent's context small:** read with search and line ranges, run focused commands, and summarise large outputs in
   a file under `.local/` instead of pasting them. Start a fresh session rather than letting one grow without bound.
 - A change in behaviour updates its doc in the same PR.
@@ -118,7 +122,7 @@ Two PRs that both append to one shared file conflict every time. So nothing a PR
 | T1 | server or package logic, nothing visible | focused tests and typecheck |
 | T2 | visible UI or behaviour | T1 plus one uncut, real-speed clip of the changed journey on a fake-mind world (phone too when layout changed); the `proof` skill records it |
 | T3 | Soul behaviour, navigation, engines, shared or brittle code | T2 plus a scenario playtest with two repeats per arm and one independent read (a second model's where the task says so) |
-| T4 | the release head | a green full run of CI on `main`, live walks, cdn-walk, changelog |
+| T4 | the release head | a green full run of CI on `main` (or the reason in one line), live walks, cdn-walk, changelog |
 
 **Proof levels are not equal.** A unit test proves the code does what the test says. A scripted e2e proves a script
 can drive the page. Only a walk on the real URL with real input proves a person can do it. Don't call a visible change
@@ -154,8 +158,9 @@ milestone; the `epic` skill runs a bounded tranche with review stops only when r
 name, commit trailer or green check alone does not establish human review. The PR should concisely identify the agent
 tool/model when known, the actual review receipt and any maintainer decision being relied on. Record uncertainty rather than
 infer a model from the task's requested model. Use existing provider co-author trailers where accurate; preserve meaningful
-contribution attribution in squash messages. Do not invent accounts, reviewer identities or historical attribution. Do not
-expose private session links or raw chats. An automated reviewer is identified as automated; a tool running as the
+contribution attribution in squash messages. Do not invent accounts, reviewer identities or historical attribution. Preserve
+private/noreply email settings and existing human/source credits. A previous approval applies only within its stated scope.
+Do not expose private session links or raw chats. An automated reviewer is identified as automated; a tool running as the
 maintainer does not supply fresh approval. Existing history is not rewritten for cosmetic attribution changes.
 
 ## Review
@@ -262,12 +267,13 @@ child's own fork point, as an ordinary merge commit that is never forced. A real
 
 ## After the merge
 
-A qualified implementation lands at merge; a release follows on its own ([release](../release.md)). Report merged and
-released separately. Close an issue only when its acceptance is evidenced, or explicitly record why it is
-superseded/not planned. Split partial outcomes or link remaining criteria instead of marking them done. Keep historical
-findings intact with a prominent superseding note where necessary. A failed or missing proof remains failed or unverified
-after the paperwork changes. With each release the coordinator posts a table of the tasks merged since the last one: ceiling,
-hours taken, and how each ended (done, stopped at the ceiling, stopped on scope).
+`main` is always releasable. A qualified implementation lands at merge; a release is a separate step with its own
+approval ([release](../release.md)). Report merged and released separately. Close an issue only when its acceptance is
+evidenced, or explicitly record why it is superseded/not planned. Split partial outcomes or link remaining criteria
+instead of marking them done. Keep historical findings intact with a prominent superseding note where necessary. A
+failed or missing proof remains failed or unverified after the paperwork changes. With each release the coordinator
+posts a table of the tasks merged since the last one: ceiling, hours taken, and how each ended (done, stopped at the
+ceiling, stopped on scope).
 
 ## Handoff
 
@@ -282,7 +288,8 @@ checkpoint with:
 
 Public handoffs use relative paths and neutral resource labels; run the [publication check](publication-privacy.md) on them.
 For long work, include an ETA range with its scope, confidence and observation time, or state what prevents an estimate:
-unknown is better than an invented date.
+unknown is better than an invented date. Update it when new evidence changes the result, blocker or estimate; do not spend
+model turns refreshing unchanged status.
 
 Confirm the outgoing writer has stopped before reusing its workspace. Resume existing jobs and valid evidence;
 switching provider is not a reason to repeat a gate, rebuild unchanged artifacts or discard work. Clean up a workspace only
@@ -290,8 +297,10 @@ after its source and evidence are durable and its owner has finished. On a remot
 isolated test data; never copy credentials or bypass hooks.
 
 Use cloud execution for ordinary implementation/tests when its actual setup and access have been demonstrated. Use laptops
-for required native/browser/audio proof and quiet measurements. Verify that a model is actually available. Unknown usage is
-not zero, and one provider's meter cannot measure another. Never silently fall back to separately billed API access or start
+for required native/browser/audio proof and quiet measurements. Use approved models within the maintainer's
+limits, and verify that they are actually available. Report each provider's usage with its source, observation time, quota or
+reset if available, and unknown fields: unknown usage is not zero, and one provider's meter cannot measure another.
+Cross-provider delegation is optional, bounded and recorded. Never silently fall back to separately billed API access or start
 recursive worker pools.
 
 ## Who starts agents
@@ -301,17 +310,23 @@ bounded, expiring in-session watch is a wait, not a scheduled agent. The maintai
 development owner to select and start bounded workers within that agenda. A launch records scope, worker ceiling,
 budget/resource policy, stopping point, and merge/release authority. Delegation does not waive proof, budget or production
 safeguards. The only automation that runs on its own is CI, scheduled checks, label sync, the merge train and restack, which
-check and land work and never start it.
+check and land work and never start it. Do not silently interrupt another owner to free capacity.
 
 **What the maintainer can say to a running coordinator:** "Reduce to two" stops new dispatch and checkpoints/drains excess
 workers at safe boundaries. "Pause new work" lets existing work reach a recoverable checkpoint. "Stop now" interrupts
 execution, then checks active processes and leaves exact resume instructions; a production activation still needs a safe
 recovery decision. None of these instructions authorizes deleting unfinished work, skipping checks or abandoning an active
-deployment unsafely. Silence never grants spend, a change to production or anything only the maintainer can do.
+deployment unsafely.
+
+**What the coordinator asks the maintainer.** When a task needs the maintainer, the coordinator asks asynchronously, in
+plain words, with a recommendation and what happens if nobody answers, and parks only the blocked work. It does not
+bring engineering decisions or terms the maintainer would have to look up. Silence never grants spend, a change to
+production or anything only the maintainer can do.
 
 Routine engineering choices within scope belong to the coordinator. Record the reason for any test expectation, baseline or
 skill version change. Destructive production actions (deleting worlds, data, releases or backups) need the maintainer's
 explicit yes. Agents never change permission settings, secrets or other projects' services.
+Do not expose credentials in issues or ask the maintainer to paste them into chat.
 
 ## Lessons
 

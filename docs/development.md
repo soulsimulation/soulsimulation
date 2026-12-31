@@ -517,19 +517,22 @@ lose its implementation or invalidate proof without review. Keep the normal tier
 
 - `.worktrees/` may hold isolated issue worktrees and `.local/` private run data, operational mappings and retained records;
   git ignores both. Actual machine paths, SSH targets, credentials and private resource identifiers do not belong in shared
-  docs, issues, proof or screenshots.
+  docs, issues, proof or screenshots. Keep credential files opaque; let their configured tools load them.
 - Pause writers and reach a safe checkpoint for active release operations. Snapshot each worktree's branch, HEAD, tracked
-  diff, untracked files, evidence and jobs, with a private old-to-new path map. Do not clean, reset, prune or rewrite shared
+  diff, untracked files, evidence and jobs, with a private old-to-new path map. Preserve unfinished work and
+  accepted or failed receipts. Do not clean, reset, prune or rewrite shared
   history to make a move.
 - Prefer same-filesystem renames. Move the main checkout and linked worktrees, then run `git worktree repair` from the new
   main checkout with the actual worktree paths. Confirm refs, diffs and untracked files survived.
 - Repair symlinks, generated dependency launchers and private mappings. Do not blindly replace historical source SHAs, public
   domains, world names or evidence hashes.
 - Verify hooks remain enabled, dependencies execute, assets resolve and a local world starts. A relocation does not justify
-  repeating a paid check, rebuilding unchanged assets or declaring old failures passed.
+  repeating a paid check, rebuilding unchanged assets or declaring old failures passed. Report exactly which source or
+  artifact was exercised. A later fast-forward of main is a separate source update and is recorded separately.
 
 A directory move is not a repository transfer or a production deployment, and adds no approval, spending, scheduling or
-deployment authority.
+deployment authority. Do not patch provider databases or copy credentials. Check the actual launcher, GitHub, browser and
+quota capabilities; a saved environment name is not qualification.
 
 ## Conventions
 

@@ -141,7 +141,7 @@ client's skill and help; the playtest personas and rubric) are product content, 
 | `v2/tools/scan-ids` | Checks that no account identity reaches a world's log or views |
 | `v2/tools/away-native` | Away on each system's own scheduler, end to end |
 | `v2/tools/birdseye`, `body-script` | A run seen from above; bodies driven from a script |
-| `v2/tools/teardown` | Stops a test's programs, then removes their folder |
+| `v2/tools/testkit`, `teardown` | Helpers of the engine's tests; stops a test's programs, then removes their folder |
 
 ### `packages/`
 

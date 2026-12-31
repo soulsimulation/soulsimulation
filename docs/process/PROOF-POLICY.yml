@@ -31,7 +31,7 @@ tiers:
     required: [T2, scenario playtest with repeats_per_arm repeats per arm, reviewer agent pass, maintainer sign-off]
   T4:
     typical: release head
-    required: [a green full run of CI on main, live walks, cdn-walk, changelog]
+    required: [a green full run of CI on main (or the reason in one line), live walks, cdn-walk, changelog]
     not_required: [re-running checks that already passed on the same tree]
 
 # What the `proof-ok` check (.github/workflows/proof-check.yml, tools/proof/acceptance.mjs) reports on a PR at each

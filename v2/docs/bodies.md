@@ -805,7 +805,7 @@ A released core revision is never re-pinned: a changed body is a new entry with 
 `tools/body-authoring/admit/core-revisions.ts`, and `.github/scripts/guards.mjs ledger` passes only an append.
 A missing entry must not silently imply support, and bodies without hands must not acquire imaginary grips. World rules
 may narrow platform limits and choose supported families; they cannot relax global safety limits. Client animation
-observes the authoritative body; it cannot move it. No author script runs at runtime.
+observes the authoritative body; it cannot move it. No runtime author script is required.
 
 A Soul uses `wear <preset-or-hash>`. Successful native admission records field32's content hash; refused fit keeps
 the previous body, and so does a change that would shut its wearer in: `size-no-way-out` where the old body walks to the
