@@ -166,7 +166,7 @@ export const SCRUB_RULES = [
     || [...line.matchAll(/(?<![\w.%+-])([\w.-]+)@(\d{1,3}(?:\.\d{1,3}){3})(?![\w.])/g)].some(m => privateIPv4(m[2]))],
   // Engine v2 K14 (#2648): nothing outside v2/ imports from it, and the pnpm workspace names no path under it (the v2
   // job does not run on such a change).
-  ['import from v2/ [tranche #2635, K14: nothing outside v2/ imports from it] fix: keep v2/ apart and read what it exports as data (v2/tools/arch/README.md)', (line, file) => file != null && !file.startsWith('v2/')
+  ['import from v2/ [tranche #2635, K14: nothing outside v2/ imports from it] fix: keep v2/ apart and read what it exports as data (v2/tools/check/arch/README.md)', (line, file) => file != null && !file.startsWith('v2/')
     && (/(?:\bfrom\s*|\bimport\s*\(?\s*|\brequire\s*\(\s*)['"`](?:[^'"`]*\/)?v2\//.test(line) || (file === 'pnpm-workspace.yaml' && /(?:^|[\s'"/])v2\//.test(line)))],
   // Not URL userinfo (`user:pw@host`), systemd instance units (`name@instance.service`) or matrix products (`a@np.dot(`).
   ['email address', line => [...line.matchAll(/(?<![\w.%+:\/-])[A-Za-z0-9._%+-]+@[A-Za-z0-9-]{2,}(?:\.[A-Za-z0-9-]+)*\.(?!(?:service|socket|timer|target|mount|path)\b)[A-Za-z]{2,}\b(?![(\[.])/g)].some(m => !ALLOWED_EMAIL.test(m[0]))],

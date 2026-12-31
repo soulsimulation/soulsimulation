@@ -261,8 +261,8 @@ fn a4_objects_and_bundles_hold_text_references_and_no_words() {
     assert_eq!(words(&v, planted.as_bytes(), &SAID).len(), 2);
 }
 
-/// Entry one of V18's corpus: `v2/tools/corpus/entries/1`.
-const ENTRY: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tools/corpus/entries/1");
+/// Entry one of V18's corpus: `v2/tools/check/corpus/entries/1`.
+const ENTRY: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tools/check/corpus/entries/1");
 
 fn hex(path: &str) -> Vec<u8> {
     let t = std::fs::read_to_string(format!("{ENTRY}/{path}")).expect("the corpus file");

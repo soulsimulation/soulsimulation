@@ -1,6 +1,6 @@
 //! The encoding profile against its vectors (Engine v2 T0, #2639). Each file in `fixtures/encoding/` holds a value in
 //! diagnostic notation (then ` # ` and words) and, on its second line, the value's one byte form as hex.
-//! `v2/tools/encoding-vectors` runs the same files through the WASM build and a JavaScript library.
+//! `v2/tools/check/encoding-vectors` runs the same files through the WASM build and a JavaScript library.
 
 use replica::encode::{
     MAX_DEPTH, MAX_RESERVE, Value, decode, encode, from_hex, parse_diagnostic, to_hex,
