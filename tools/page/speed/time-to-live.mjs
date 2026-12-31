@@ -1,14 +1,14 @@
 // Time to Live (#7958): how long a world's page takes to say Live, as the release's look waits for it (tools/release/
 // look.mjs: the pill says Live and the stream gives a tick), split into hops by the page's own marks (sim:<name>,
 // apps/web/src/start/arrival-marks.ts). A visitor's read-only loads: no sign-in, no dev flags, nothing written.
-//   node tools/speed/time-to-live.mjs <world-url> [--gl software|gpu] [--warm] [--loads 3] [--out loads.json]
-//   node tools/speed/time-to-live.mjs --table a.json b.json ...   (one column per file: each hop's median, s)
+//   node tools/page/speed/time-to-live.mjs <world-url> [--gl software|gpu] [--warm] [--loads 3] [--out loads.json]
+//   node tools/page/speed/time-to-live.mjs --table a.json b.json ...   (one column per file: each hop's median, s)
 // --gl software is the look's own drawing (SwiftShader, as on the CI runner); gpu is the machine's graphics card.
 // --warm: each timed load follows one untimed load in the same browser context (the returning visitor's cache).
 import { readFileSync, writeFileSync } from 'node:fs';
 import { parseArgs } from 'node:util';
-import { isMain } from '../lib/is-main.mjs';
-import { chromium, launchOptions } from '../world-launcher/deploy/ship/browser.mjs';
+import { isMain } from '../../lib/is-main.mjs';
+import { chromium, launchOptions } from '../../world-launcher/deploy/ship/browser.mjs';
 
 /** The hops, in arrival order: [name, its end in ms since navigation, from a load]. A hop is its end less the latest
  *  end before it, so the hops of one load add up to its time to Live. */

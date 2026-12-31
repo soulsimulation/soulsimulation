@@ -2,12 +2,12 @@
 // frame's clock and every stream request (#8085, tranche #8086). It only watches: one headless viewer at a time, no
 // sign-in, no click, nothing written to the world.
 //
-//   node tools/smooth/capture.mjs <world-url> --out <folder> [--seconds 300] [--query '' --query streamcdn=0 --query '']
-//   node tools/smooth/capture.mjs --report <folder>/run-1.json [<folder>/run-2.json ...]
+//   node tools/page/smooth/capture.mjs <world-url> --out <folder> [--seconds 300] [--query '' --query streamcdn=0 --query '']
+//   node tools/page/smooth/capture.mjs --report <folder>/run-1.json [<folder>/run-2.json ...]
 //
 // One run for each `--query` (what is added to the address), one after the other. Any world page does: soul.game's or a
 // local one. Each run writes `run-<n>.json` (everything below) and `run-<n>-<cdn|origin|local>.jsonl`, the arrival trace
-// the yardstick plays: node --import=./tools/test-harness/web-loader.mjs tools/smooth/holds.mjs --trace <that file>
+// the yardstick plays: node --import=./tools/test-harness/web-loader.mjs tools/page/smooth/holds.mjs --trace <that file>
 //
 // Read from the page each frame: `__soulsLive` (the tick drawn, its target, the newest chunk the frame loop has) and
 // `__soulsV2` (parts counted, the world time reached, the newest chunk made). Arrivals are seen once a frame, so their
@@ -19,10 +19,10 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { loadavg } from 'node:os';
 import { join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
-import { isMain } from '../lib/is-main.mjs';
-import { worldArrived, worldBase } from '../playtest/lib/arrival.mjs';
-import { launchArgs } from '../playtest/lib/platform.mjs';
-import { chromium, launchOptions, lease, readGl, softwareGl } from '../world-launcher/deploy/ship/browser.mjs';
+import { isMain } from '../../lib/is-main.mjs';
+import { worldArrived, worldBase } from '../../playtest/lib/arrival.mjs';
+import { launchArgs } from '../../playtest/lib/platform.mjs';
+import { chromium, launchOptions, lease, readGl, softwareGl } from '../../world-launcher/deploy/ship/browser.mjs';
 
 /** World µs a tick, and ticks a second. */
 const TICK_US = 50_000, TPS = 20;
@@ -145,14 +145,14 @@ export function table(runs) {
 }
 
 /** The trace of a run, in the tranche's format (#8086). */
-export const traceOf = (run) => [{ world: run.world, via: run.via, period: run.period, note: `${run.began.slice(0, 16)}Z, ${run.renderer}${softwareGl(run.renderer) ? ' (software)' : ''}; tools/smooth/capture.mjs` },
+export const traceOf = (run) => [{ world: run.world, via: run.via, period: run.period, note: `${run.began.slice(0, 16)}Z, ${run.renderer}${softwareGl(run.renderer) ? ' (software)' : ''}; tools/page/smooth/capture.mjs` },
   ...arrivalsOf(run.frames, run.period).map((a) => ({ ...a, t: Math.round(a.t * 10) / 10 }))].map((l) => JSON.stringify(l)).join('\n') + '\n';
 
 const kindOf = (file) => (file === 'pointer' ? 'pointer' : /^\d+$/.test(file) ? 'part' : /^\d+\.text$/.test(file) ? 'words' : 'other');
 
 /** Watches `url` in `browser` for `seconds` after the page has arrived. */
 async function watch(browser, url, seconds) {
-  const { decode } = await import(new URL('../../apps/web/node_modules/cborg/cborg.js', import.meta.url).href);
+  const { decode } = await import(new URL('../../../apps/web/node_modules/cborg/cborg.js', import.meta.url).href);
   const pointer = (bytes) => { const p = decode(bytes, { useMaps: true }), n = (k) => (p.get(k) == null ? null : Number(p.get(k))); return { to: Math.max(n(4) ?? -Infinity, n(7) ?? -Infinity), world: n(5), wallMs: n(6) }; };
   const site = new URL(url), world = /\/w\/([^/]+)/.exec(site.pathname)?.[1] ?? 'world';
   const ctx = await browser.newContext({ viewport: { width: 1280, height: 720 }, locale: 'en-US' });

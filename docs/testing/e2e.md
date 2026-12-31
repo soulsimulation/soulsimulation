@@ -124,7 +124,7 @@ Rules for fixture runs:
   because it holds a port, and never point scenarios at production worlds or production data.
 - Build the browser bundle under test from a committed tree and record its path and hash with the fixture.
 - Re-run a passing scenario only after a source change. Performance A/B samples are planned measurements
-  (see [the speed tools](../../tools/speed/README.md)), not repeated smoke attempts.
+  (see [the speed tools](../../tools/page/speed/README.md)), not repeated smoke attempts.
 
 The browser checks of a release are separate; see [the release](../release.md).
 

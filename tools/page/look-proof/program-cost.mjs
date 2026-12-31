@@ -1,12 +1,12 @@
 #!/usr/bin/env node
 // What each of the page's programs costs a graphics card that has never seen it (#10877). Two steps, one headless browser at a time:
-//   node tools/look-proof/program-cost.mjs dump <template.json> <folder> <name>=<built page folder> ... [--id <world id>]     a local test world, opened once with each
+//   node tools/page/look-proof/program-cost.mjs dump <template.json> <folder> <name>=<built page folder> ... [--id <world id>]     a local test world, opened once with each
 //        built page (--id: under this world's name, for the look goes by it); writes <folder>/<name>.json: the text of every program, in the order asked for, and what it was first drawn into
-//   node tools/look-proof/program-cost.mjs alone <programs.json> <out.json> [--together] [--cut <cuts.mjs>] [--only <name>,<name>]
+//   node tools/page/look-proof/program-cost.mjs alone <programs.json> <out.json> [--together] [--cut <cuts.mjs>] [--only <name>,<name>]
 //        an empty page builds them again, their text made new each time: one after the other, alone (time to build, time of the first draw, of the
 //        second), or with --together all asked for at once as the page does. --cut: a module whose `cuts` ({name: (fragment, vertex) => [fragment,
 //        vertex]}) are tried on each program too, to see which part of the text costs the time.
-//   node tools/look-proof/program-cost.mjs visit <template.json> <folder> <name>=<built page folder> ... [--id <world id>] [--rounds 2]     whole first visits by turns, each in
+//   node tools/page/look-proof/program-cost.mjs visit <template.json> <folder> <name>=<built page folder> ... [--id <world id>] [--rounds 2]     whole first visits by turns, each in
 //        a browser of its own with shader text no card has seen: when the page's first cover goes, how long the page stood still before that, and a picture 6 s later
 // The times are the card's and its driver's: run it on the machine you want to know about, alone. No world but a local one, nothing is uploaded.
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
@@ -85,7 +85,7 @@ const playwright = async () => { const m = await of('tools/playtest/lib/platform
 const open = (chromium) => chromium.launch({ headless: true, channel: 'chromium', args: ['--ignore-gpu-blocklist', '--enable-gpu', ...(process.platform === 'darwin' ? ['--use-angle=metal'] : [])] });
 
 if (mode === 'dump') {
-  const id = value('--id'), [template, folder, ...pages] = rest, chromium = await playwright(), { startOldPage } = await of('tools/playtest/arena/new-engine/old-page.mjs'), { serveBuild } = await of('tools/look-proof/serve.mjs'); let b = null, world = null, code = 0;
+  const id = value('--id'), [template, folder, ...pages] = rest, chromium = await playwright(), { startOldPage } = await of('tools/playtest/arena/new-engine/old-page.mjs'), { serveBuild } = await of('tools/page/look-proof/serve.mjs'); let b = null, world = null, code = 0;
   mkdirSync(join(folder, 'world'), { recursive: true });
   try {
     world = await startOldPage({ template: resolve(template), dir: resolve(folder, 'world'), pkg: process.env.V2_REPLICA_PKG, bin: process.env.V2_BIN, timeoutMs: 580_000, log: () => {} }); say('the test world stands');
@@ -98,7 +98,7 @@ if (mode === 'dump') {
     }
   } catch (e) { say('FAILED', String(e.stack ?? e).slice(0, 900)); code = 1; } finally { await b?.close().catch(() => {}); await world?.stop().catch(() => {}); } process.exit(code);
 } else if (mode === 'visit') {
-  const id = value('--id'), rounds = Number(value('--rounds') ?? 2), [template, folder, ...pages] = rest, chromium = await playwright(), { startOldPage } = await of('tools/playtest/arena/new-engine/old-page.mjs'), { serveBuild } = await of('tools/look-proof/serve.mjs'); let b = null, world = null, code = 0; const rows = [];
+  const id = value('--id'), rounds = Number(value('--rounds') ?? 2), [template, folder, ...pages] = rest, chromium = await playwright(), { startOldPage } = await of('tools/playtest/arena/new-engine/old-page.mjs'), { serveBuild } = await of('tools/page/look-proof/serve.mjs'); let b = null, world = null, code = 0; const rows = [];
   mkdirSync(join(folder, 'world'), { recursive: true });
   try {
     world = await startOldPage({ template: resolve(template), dir: resolve(folder, 'world'), pkg: process.env.V2_REPLICA_PKG, bin: process.env.V2_BIN, timeoutMs: 580_000, log: () => {} }); say('the test world stands');

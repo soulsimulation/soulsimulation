@@ -11,7 +11,7 @@ import { answerFrom, fillFrom, Kept } from './kept.mjs';
 import { takeLock } from './lock.mjs';
 import { sheet } from './sheet.mjs';
 
-const HELP = `node tools/look-proof/look-proof.mjs [options]
+const HELP = `node tools/page/look-proof/look-proof.mjs [options]
   --dist <dir>            serve this build of apps/web on the real world address (else the page as released)
   --dist-before <dir>     another build for the "before" frames
   --set <names>           ${Object.keys(SETS).join(', ')}
@@ -59,7 +59,7 @@ const timeOnce = (tab, o) => tab.evaluate((n) => window.__lookProof.time(n), o.f
 async function main() {
   const o = parseArgs(process.argv.slice(2));
   if (o.help) return console.log(HELP);
-  const { chromium } = createRequire(new URL('../../apps/web/package.json', import.meta.url))('@playwright/test');
+  const { chromium } = createRequire(new URL('../../../apps/web/package.json', import.meta.url))('@playwright/test');
   const out = resolve(o.out), pages = pagesOf(o), dist = o.dist && resolve(o.dist), distBefore = o.distBefore ? resolve(o.distBefore) : dist;
   for (const d of [dist, distBefore]) if (d) readFileSync(join(d, 'index.html'));
   mkdirSync(out, { recursive: true });

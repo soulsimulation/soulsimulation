@@ -1,9 +1,9 @@
-// #8085: what the arrival capture (tools/smooth/capture.mjs) makes of the frames it recorded, on made-up frames whose
+// #8085: what the arrival capture (tools/page/smooth/capture.mjs) makes of the frames it recorded, on made-up frames whose
 // arrivals and freezes are known. The browser half is not run here.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { arrivalsOf, holdsOf, hopOf, numbers, partTimes, traceOf } from '../../../tools/smooth/capture.mjs';
-import { recorded } from '../../../tools/smooth/traces.mjs';
+import { arrivalsOf, holdsOf, hopOf, numbers, partTimes, traceOf } from '../../../tools/page/smooth/capture.mjs';
+import { recorded } from '../../../tools/page/smooth/traces.mjs';
 
 const PERIOD = 500_000, FRAME = 20;
 /** 60 s of frames at 50 a second. Every `every` ms the world time reached moves on by as much; `still` by quiet time.

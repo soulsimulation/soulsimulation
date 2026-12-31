@@ -199,8 +199,8 @@ test('a package change runs packages and types-web; no old-server or mars engine
 
 // The page's people, things and replay: their suite (V3-mars-engine) runs on a page change, not on others.
 test('the freeze yardstick alone runs the web suite, which pins its numbers (#8087)', () => {
-  for (const f of ['tools/smooth/holds.mjs', 'tools/smooth/traces.mjs']) assert.deepEqual(names([f]), ['types-web', ...LEGS('web')], f);
-  assert.deepEqual(unscopedFiles(['tools/smooth/traces.mjs'], 'pull_request'), []);
+  for (const f of ['tools/page/smooth/holds.mjs', 'tools/page/smooth/traces.mjs']) assert.deepEqual(names([f]), ['types-web', ...LEGS('web')], f);
+  assert.deepEqual(unscopedFiles(['tools/page/smooth/traces.mjs'], 'pull_request'), []);
 });
 
 test('the mars engine suite runs on apps/web changes, and in the full runs; not on a tools change', () => {

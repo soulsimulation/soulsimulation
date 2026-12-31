@@ -1,10 +1,10 @@
-// #8087: the freeze yardstick (tools/smooth/holds.mjs) on the made-up traces `on-time` and `edge`, pinned so its numbers
+// #8087: the freeze yardstick (tools/page/smooth/holds.mjs) on the made-up traces `on-time` and `edge`, pinned so its numbers
 // do not drift unseen. A change to the page's bridge, clock or hand-off that is meant to move them moves the pins with it.
 import assert from 'node:assert/strict';
 import { PlayDelay } from '../src/world/play-delay.ts';
 import { test } from 'node:test';
-import { arrivalsOf, FRAME, holdsOf, lost, measure, play, SETTLE } from '../../../tools/smooth/holds.mjs';
-import { askedDirectly, recorded, TRACES } from '../../../tools/smooth/traces.mjs';
+import { arrivalsOf, FRAME, holdsOf, lost, measure, play, SETTLE } from '../../../tools/page/smooth/holds.mjs';
+import { askedDirectly, recorded, TRACES } from '../../../tools/page/smooth/traces.mjs';
 
 const pins = (r) => ({ freezesPer10s: +r.freezesPer10s.toFixed(2), runsWithFreezes: r.runsWithFreezes, shorterPer10s: +r.shorterPer10s.toFixed(2), longestMs: Math.round(r.longestMs), heldFrames: r.heldFrames, latencyMs: Math.round(r.latencyMs) });
 
