@@ -9,11 +9,12 @@ import { StreamRing } from './StreamRing.ts';
 import { HeldBudget } from './held-budget.ts';
 import { PHONE_NEAR_BUILD } from './quality-tier.ts';
 import { buildingBuffers, type BuildingBuffers } from './gen-mesh/building-buffers.ts';
+import { packRaw } from './gen-mesh/building-kit.ts';
 
 const g = globalThis as unknown as { location?: unknown; Worker?: unknown }; g.location ??= new URL('http://offline.invalid/w/fixture');
 let asked = 0, answered = 0, ended = 0, one = 0;
-/** The building workers, in this thread: each job is answered a little later. */
-g.Worker = class { onmessage?: (e: { data: { id: number; out: BuildingBuffers } }) => void; terminate() { ended++; } postMessage({ id, job }: { id: number; job: Parameters<typeof buildingBuffers>[0] }) { asked++; setTimeout(() => { const out = buildingBuffers(job); answered++; one = Math.max(one, out.raw.reduce((n, r) => n + Object.values(r).reduce((q: number, v) => q + (ArrayBuffer.isView(v) ? v.byteLength : 0), 0), 0)); this.onmessage?.({ data: { id, out } }); }, 0); } };
+/** The building workers, in this thread: each job is answered a little later, packed as building.worker.ts packs it. */
+g.Worker = class { onmessage?: (e: { data: { id: number; out: BuildingBuffers } }) => void; terminate() { ended++; } postMessage({ id, job }: { id: number; job: Parameters<typeof buildingBuffers>[0] }) { asked++; setTimeout(() => { const made = buildingBuffers(job), out = { ...made, raw: packRaw(made.raw) }; answered++; one = Math.max(one, out.raw.reduce((n, r) => n + Object.values(r).reduce((q: number, v) => q + (ArrayBuffer.isView(v) ? v.byteLength : 0), 0), 0)); this.onmessage?.({ data: { id, out } }); }, 0); } };
 const index = new URL('./gen-mesh/index.ts', import.meta.url).href;
 const hook = registerHooks({ load(url, ctx, next) { return url === index ? { format: 'module', shortCircuit: true, source: "export { meshFor } from './registry.ts';" } : next(url, ctx); } });
 const { WorldEntityLayer, loadNearPart } = await import('./WorldEntityLayer.ts').finally(() => hook.deregister()); await loadNearPart();
@@ -38,6 +39,9 @@ test('a cut into a town asks for a few houses ahead, counts what waits, and leav
   await settle(0, 90_000); assert.equal(self.drawn.size, 0);
   await frame(0, 150); assert.ok(asked <= 6, `${asked} asked for at once`);
   await settle(0, 150); assert.ok(self.drawn.size > 5); const stand = [...self.drawn.keys()].filter((id) => { const m = model.resolvedDef(model.entities.get(id)!.def)!.make as { kind: string; gen?: string }; return m.kind === 'gen' && m.gen === 'building/1'; });
+  // what the page gives back of a worker's answer is never what a shape holds: an empty normal or colour, and the card draws nothing of the house
+  let shapes = 0; for (const id of stand) (self.drawn.get(id) as { obj: THREE.Object3D }).obj.traverse((o) => { const at = (o as THREE.Mesh).geometry?.attributes; if (at) { shapes++; for (const [name, a] of Object.entries(at)) assert.ok(a.array.length >= a.count * a.itemSize, `${o.name}: ${name} holds ${a.array.length} numbers for ${a.count} corners`); } });
+  assert.ok(shapes >= stand.length && stand.length > 0);
   // the budget goes by the real clock: on a slow machine one house may be made and then lie outside the reach again, so more may be asked for than stand
   assert.deepEqual(stand.filter((id) => !ever.has(id)), [], 'every house that stands was made by a worker, none on the page itself'); assert.ok(asked >= stand.length && asked <= stand.length + 6, `${asked} asked for, ${stand.length} stand`); assert.equal(asked, ever.size, 'no house was made twice'); assert.ok(asked > 6, 'the workers made the rest one after another');
   await settle(0, 90_000); for (let k = 0; k < 24; k++) for (let i = 0; i < 3; i++) await frame(0, k % 2 ? 2700 : 150);   // from one town to the other and back before either is finished
