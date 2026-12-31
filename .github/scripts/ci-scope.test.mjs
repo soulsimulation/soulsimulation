@@ -387,7 +387,7 @@ test('affected paths: a page-only change runs the client, optimised, rust and si
   for (const f of ['tools/entry/v2/src/main.rs', 'tools/entry/v2.mjs', 'tools/entry/v2-runner.test.mjs']) assert.ok(V2_PATHS.optimised.test(f) && names([f]).includes('v2-optimised') && names([f]).includes('kinds'), f);
 });
 test('affected paths: a change of the page\'s stream reader, or of its tests on a real world, runs the client leg, which runs them', () => {
-  for (const f of ['apps/web/src/v2-engine/source/worker.ts', 'apps/web/served/live.test.ts']) {
+  for (const f of ['apps/web/src/v2-engine/source/worker.ts', 'apps/web/src/v2-engine/owner-mailbox.ts', 'apps/web/src/v2-engine/course-samples.ts', 'apps/web/served/live.test.ts']) {
     assert.deepEqual(names([f]).filter(n => n.startsWith('v2')), ['v2-client'], f);
     assert.equal(jobsFor([f]).include.find(j => j.leg === 'client').pnpm, true, 'they import the page\'s modules');
   }

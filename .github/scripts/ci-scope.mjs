@@ -85,7 +85,7 @@ export const V2_PATHS = {
   'worldd-edit-2': v2Paths(''),
   wasm: v2Paths(String.raw`v2/client/(?:release\.json|test/compat/pinned/source\.mjs)$`),
   // client also exports Eden from its template and reads its showcase plans (ci.sh together-clear, standing-sweep-plans)
-  client: v2Paths(String.raw`v2/(?:client/|web/)|apps/web/(?:served|src/v2-engine/source)/|worlds/(?:templates/eden-2026\.json$|patches/eden-2026-showcase-)`),
+  client: v2Paths(String.raw`v2/(?:client/|web/)|apps/web/(?:served/|src/v2-engine/(?:source/|(?:owner-mailbox|course-samples)\.ts$))|worlds/(?:templates/eden-2026\.json$|patches/eden-2026-showcase-)`),
   // optimised applies the Eden showcase plans to current Eden with the pinned client (ci.sh showcase-plans, #7058), makes
   // the page's bodies, and builds the entries runner and runs its tests on the kinds' cases (tools/entry/v2, v2.mjs and
   // v2-runner.test.mjs; #7672).
