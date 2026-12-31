@@ -1,6 +1,6 @@
 // ANI: animals give way to people. Gene 2026-10-20: "the horses just walk right through the souls".
-// Animals are scenery drawn on the client from a pure function of wall-clock time (behavior.ts for god worlds,
-// eden-imports/animals.ts for old Eden); the server never simulates them. So the cheapest fix is visual: when an
+// Animals are scenery drawn on the client from a pure function of wall-clock time (behavior.ts);
+// the server never simulates them. So the cheapest fix is visual: when an
 // animal's routine spot comes within `clear` metres of a Soul's drawn figure, the drawn animal is eased out of the
 // way (it walks around the Soul, or steps aside while grazing) and eases back onto its routine once the Soul has
 // passed. No physics, no server state, nothing replayed: a few multiply-adds per animal per frame against the

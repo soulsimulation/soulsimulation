@@ -18,8 +18,7 @@ export const INDOOR_RECTS:readonly (readonly [string,number,number,number,number
  ['eden-yurt',64.5,-21.5,70.5,-15.5,3.3],
  ['eden-tower-house',67.3,18.3,70.7,21.7,9.0],
  // The Buildings & Interiors lane's new buildings (café, music room, games room, bakery, chapel, clinic, bathhouse, potting
- // shed): footprint and ceiling from their plans (eden-interiors/buildings.ts). Written down here because the plans draw
- // whole rooms and this file is in the page's first load; indoors.test.ts holds the two together.
+ // shed): footprint and ceiling from the plans they were drawn from; indoors.test.ts holds them to those.
  ['int-cafe',98.5,21,104.5,29,3.27],
  ['int-music-room',98.6,55.5,103.6,62.5,3.37],
  ['int-games-room',84,-21.5,89,-17.5,3.17],
