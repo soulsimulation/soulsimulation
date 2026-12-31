@@ -1,7 +1,7 @@
 // #12206: a thing thrown from hand to hand: in the hand of whoever has it, through the air, into the hand of the next. The
 // world says who threw it, who has it and since when it is on its way (the `throw` row of the kind's looks table names the
 // three fields, how long the throw takes to leave the hand and to arrive, and where the thing lies while nobody stands
-// there); how the arm goes is a listed stand-in (docs/architecture/camera-and-page.md). All of it follows from that record and the
+// there); how the arm goes is a listed stand-in (docs/architecture/people.md#stand-ins). All of it follows from that record and the
 // moment shown, so a replay, a seek and a page opened in the middle draw the same throw. The part (apps/web/src/gen-mesh/
 // thrown.ts) and the hand on it are placed by the one path worked out here, so the thing is where the hand is drawn.
 

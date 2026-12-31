@@ -1,6 +1,6 @@
 /**
- * Solar position for Bombay Beach, CA (spec §19; see docs/engineering/RESEARCH.md #12
- * for the cited NOAA GML formulas this implements — the classic NOAA Solar Calculator
+ * Solar position for Bombay Beach, CA (the
+ * NOAA GML formulas: the classic NOAA Solar Calculator
  * spreadsheet method, Meeus/Spencer Fourier approximations, accurate to roughly
  * 0.01-0.1 deg and sunrise/sunset within about a minute for |lat| <= 72).
  *
@@ -20,7 +20,7 @@ export const BOMBAY_BEACH = { lat: 33.3506, lon: -115.7295 };
 
 /** Default calendar date used by the studio when no date is supplied (spec §19
  * asks for "a plausible season date"): mid-March, matching the sunrise/sunset
- * reference case in RESEARCH.md #12. `world/factory.ts`'s emptyWorld() picks
+ * reference case. `world/factory.ts`'s emptyWorld() picks
  * 2026-03-01 for the same reason, independently — both are early-season 2026
  * defaults and do not need to match exactly. */
 export const DEFAULT_SCENE_DATE = '2026-03-15';
@@ -188,7 +188,7 @@ function formatLocalDateTime(year: number, month: number, day: number, minutesOf
 // NOAA / Spencer solar ephemeris (day-angle gamma, equation of time, declination).
 // Same structure as the NOAA Solar Calculator spreadsheet: local calendar
 // date/time in, with the local UTC offset folded into `time_offset` — no
-// separate UTC date conversion is needed (RESEARCH.md #12).
+// separate UTC date conversion is needed.
 // ---------------------------------------------------------------------------
 
 type Ephemeris = { eqtimeMin: number; declRad: number };
@@ -279,7 +279,7 @@ export function solarPosition(
   } else {
     // Standard NOAA form (solareqns.PDF): x = (sin(lat)cos(zen) - sin(decl)) /
     // (cos(lat)sin(zen)); az = 180 +/- acos(x), sign by the hour-angle side.
-    // (RESEARCH.md's "cos(180-az) = -(...)" is the same identity with az on the
+    // ("cos(180-az) = -(...)" is the same identity with az on the
     // other side of the equation; this is the form actually used by the NOAA
     // spreadsheet and is the one verified against hand-computed spherical
     // astronomy below in env-sun.test.ts.)
@@ -347,8 +347,8 @@ export function sunDirectionVector(elevationDeg: number, azimuthDeg: number, nor
 }
 
 // ---------------------------------------------------------------------------
-// Sun-behind windows for camera direction (OWNER_FEEDBACK_2026-09-28 §11,
-// docs/engineering/CAMERA_DIRECT.md). Additive: nothing above depends on it.
+// Sun-behind windows for camera direction (OWNER_FEEDBACK_2026-09-28 §11).
+// Additive: nothing above depends on it.
 // ---------------------------------------------------------------------------
 
 /**

@@ -31,7 +31,7 @@ export function strumAt(set: HeldSet | undefined, body: NativeHands | undefined,
   if (weight > 0) return { id: entry.id, hand: held.hand, weight, seconds: (playing ? us : set.observedAt) / 1e6 };
 }
 
-// Listed stand-ins (AGENTS.md; docs/architecture/camera-and-page.md): the world says who holds the instrument, in which
+// Listed stand-ins (AGENTS.md; docs/architecture/people.md#stand-ins): the world says who holds the instrument, in which
 // hand, and from when to when it is played, not how it lies against the player. These are the page's own, for a player
 // of any side: ahead, up, and out to the side of the hand that strums.
 /** `down`, `out`: the middle of the instrument's broad end from the middle of the shoulders, m, down and out to the strumming

@@ -8,7 +8,7 @@ import * as THREE from 'three';
 import type { Rig } from './people.ts';
 
 /**
- * The one body model (OWNER_DECISIONS "One body model", POSES.md "Body model"): the renderer's copy.
+ * The one body model (docs/architecture/people.md#the-body): the renderer's copy.
  * The engine mirrors these numbers in engine/body/model.ts; e2e/poses.spec.ts measures the loaded rig
  * through the lab `bones()` / `probe()` hooks and pins it to them within 2 cm. Metres above the soles.
  */

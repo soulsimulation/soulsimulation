@@ -14,7 +14,7 @@ code from the **sampled tick** (never wall time), so a replay draws the same hea
 | `mars/viewer/engine/world/types.ts` | one optional field: `Entity.body?: { family: 'humanoid' \| 'floater'; model?; radius?; hoverHeight? }` |
 | `mars/viewer/app/engine-view/floaters.ts` | `FloaterView` (add / update / remove / sync) and `KinScenery` for three.js |
 | `mars/viewer/engine/test/floaters.test.ts` | floater body, drawn pose and model table tests |
-| `tools/floaters/shots/` | renders from `preview.mjs`, used to check facing, scale, hover and bob (generated, not tracked) |
+| `shots/`, beside this page | renders from `preview.mjs`, used to check facing, scale, hover and bob (generated, not tracked) |
 
 Tools (isolated npm package; `npm install` here, nothing in the workspace):
 `node build-assets.mjs --archive <3d-models-dir> [--force]` rebuilds the models from a local copy of the Little

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # One release of Engine v2 is one commit (Engine v2 O18, #2811): built once, staged by hash, moved by canary, rolled
-# back by a workflow. `.github/workflows/release-v2.yml` and `rollback-v2.yml` run it; docs: v2/docs/release.md.
+# back by a workflow. `.github/workflows/release-v2.yml` and `rollback-v2.yml` run it; docs: docs/release.md.
 #
 # On the runner:
 #   bash release.sh checks <sha>                       refuses `release.missing-check: <name>` for each check of
@@ -655,7 +655,7 @@ can_read() {
   (umask 077; printf %s "$bad" > "$note.new" && mv -f "$note.new" "$note") || true
   [ "$unasked" = 0 ] || echo "warn: release.reads: $unasked of $asked could not be asked whether they can start again (${note##*/} on the machine names each and why)"
   [ "$cannot" != 0 ] || return 0
-  [[ ${RELEASE_READS_ANYWAY:-} = *[![:space:]]* ]] || refuse "release.unreadable: $cannot of $asked could not start again: nothing was restarted (${note##*/} on the machine names each and why; if that is wrong, v2/docs/release.md, What a start reads)"
+  [[ ${RELEASE_READS_ANYWAY:-} = *[![:space:]]* ]] || refuse "release.unreadable: $cannot of $asked could not start again: nothing was restarted (${note##*/} on the machine names each and why; if that is wrong, docs/release.md, What a start reads)"
   echo "warn: release.unreadable: $cannot of $asked could not start again (${note##*/} on the machine names each and why), and the release goes on: $RELEASE_READS_ANYWAY"
 }
 # The units a move restarts whose start reads the backup's settings: these worlds', and the directory's.
@@ -2448,7 +2448,7 @@ publish() {
 # `[id]`, a path its last name only. Lines about worlds that then read the same are one line with its count, `(3 worlds)`.
 # What a build said on its scratch copy, which a refusal ends with, is left out whole: it may hold a world's words.
 # <file>, when given, gets each line as it was (0600, the last 20,000 lines): both are read there, on the machine.
-# One line is let through: the front door's install command, for a person to run as v2/docs/release.md writes it.
+# One line is let through: the front door's install command, for a person to run as docs/release.md writes it.
 # The commands themselves are free to name a world: nothing they print reaches the log another way.
 public() {
   local keep=/dev/null u=-u id='[0-9a-f]{32}' n e=() end='([^A-Za-z0-9.-]|$)'

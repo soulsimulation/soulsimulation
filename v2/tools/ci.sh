@@ -81,7 +81,7 @@ step format cargo fmt --all --check
 no_kind_names
 # The architecture's own rules (K14, #2648): a self-test on seeded violations, then the tree (v2/tools/arch/README.md).
 step arch node tools/arch/check.mjs
-# No document or skill names a path that is gone (V3, #4039): a self-test, then docs/ and .claude/ on X8's delete list.
+# Every path a document names exists (V3, #4039; every document since #12300). ci.yml's `repo` job runs it on every change.
 step no-dead-paths node tools/ci/no-dead-paths.mjs
 }
 # On the sim leg, with rust_checks: every change that runs the rust leg runs it too. With them the rust leg took 15 to 18 minutes (#9490).

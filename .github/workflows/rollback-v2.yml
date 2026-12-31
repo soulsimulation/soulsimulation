@@ -1,7 +1,7 @@
 # Takes Engine v2 worlds back from a bad build (Engine v2 O18, #2811), with no shell on the machine: for each world,
 # O7's `deploy rollback`, which refuses (rollback.wrong-from, changing nothing) unless the world is pinned to `from`,
 # and refuses a build that cannot read what the bad one wrote. Code rolls back; data never does. Docs:
-# v2/docs/release.md#a-rollback.
+# docs/release.md#a-rollback.
 #   gh workflow run rollback-v2.yml --ref main -f to=<good build> -f from=<live build> -f worlds="<world> ..." -f dry_run=false
 # Without dry_run=false it is a dry run: it says which build each world is pinned to, and changes nothing.
 # A reseed's undo (0.133 R13), on the machine, by the undo the release the reseed moved Eden to carries: Eden's old
