@@ -19,7 +19,7 @@ const T=await import(pathToFileURL(require.resolve('three').replace('/build/thre
 export const MONSTER_MANIFEST={type:'humanoid',license:'owned',rightsConfirmed:true,rig:'quaternius/1',name:'Grumble the monster',
  description:'A stocky moss-green monster with mismatched horns, a toothy grin and big clawed hands that can carry things.'};
 
-export function authorMonster({source=join(root,'mars/viewer/public/modular/environment/animated-casual.glb'),out}={}){
+export function authorMonster({source=join(root,'apps/web/public-assets/modular/environment/animated-casual.glb'),out}={}){
  const src=readFileSync(resolve(source)),size=src.readUInt32LE(12),original=JSON.parse(src.toString('utf8',20,20+size)),binary=src.subarray(28+size);
  if(original.nodes?.[61]?.name!=='Root'||original.skins?.[0]?.joints?.length!==62)throw Error('Use the repository canonical animated-casual.glb source; this example is not a general rig converter.');
  const nodes=structuredClone(original.nodes.slice(0,62));nodes.push({name:'GrumbleRig',children:[61]});

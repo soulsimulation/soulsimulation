@@ -1,6 +1,6 @@
 # mars/: rules for drawing people and things
 
-Repository-wide rules: [../AGENTS.md](../AGENTS.md). How it works: [How the page draws people](../docs/architecture/people.md).
+Repository-wide rules: [../AGENTS.md](../../AGENTS.md). How it works: [How the page draws people](../../docs/architecture/people.md).
 `viewer/app/engine-view` is the renderer the page (`apps/web`) draws people and things with; `pnpm build:viewer` copies the
 static files the page loads. `viewer/engine` is what is left of an old engine: constants, types and small functions the page
 still uses. No world runs it. Worlds run on `v2/`: put new world behaviour there, never in `viewer/engine`.
@@ -11,7 +11,7 @@ still uses. No world runs it. Worlds run on `v2/`: put new world behaviour there
   back. The clip's own pose is restored each frame, so nothing accumulates.
 - Bone lengths never change. A hand is in full contact within 1.02 arm lengths, fading to none at 1.25; beyond that the arm
   hangs. Nothing stretches to reach.
-- What the page adds of its own is a listed stand-in ([the list](../docs/architecture/people.md#stand-ins)) and never contradicts
+- What the page adds of its own is a listed stand-in ([the list](../../docs/architecture/people.md#stand-ins)) and never contradicts
   a world fact.
 - Metres, Y up, ground plane (x, z). `yaw` rotates (x, z) by `rot2(v, yaw)`: x' = x cos − z sin, z' = x sin + z cos. In
   three.js, `object.rotation.y = -yaw`. A thing's local box origin is the base centre (x = length, y = height, z = depth).
@@ -20,8 +20,8 @@ still uses. No world runs it. Worlds run on `v2/`: put new world behaviour there
 
 ## Invariants
 
-- **Deterministic core.** Fixed `DT = 1/20` (`viewer/engine/runtime/runtime.ts`); deterministic math (`core/math.ts`)
-  and seeded RNG (`core/rng.ts`, state in `world.rng`); no `Date.now`, `Math.random`, DOM or three.js in the engine;
+- **Deterministic core.** Fixed `DT = 1/20` (`src/people/runtime.ts`); deterministic math and seeded RNG
+  (`packages/protocol/src/math.ts`, `rng.ts`); no `Date.now`, `Math.random`, DOM or three.js in the old engine's modules;
   `zod` is its only runtime dependency. Refusals are named `Diagnostic`s that cite concrete objects.
 - **Physical honesty.** Never bypass support, ownership or admission; never move anything through forbidden geometry;
   never teleport or silently respawn an actor. A refusal or a wait with a named reason beats a fake success.
@@ -38,7 +38,8 @@ still uses. No world runs it. Worlds run on `v2/`: put new world behaviour there
 From the repo root:
 
 ```sh
-pnpm test:mars                                   # engine suite (node --test engine/test/*.test.ts)
-pnpm --filter mars-campus-viewer typecheck
-pnpm --filter mars-campus-viewer lint
+pnpm test:mars                          # the tests of src/people, src/things and src/replay
+bash tools/test-harness/web-suite.sh    # all the others
+pnpm --filter @souls/web exec tsc --noEmit -p .
+pnpm --filter @souls/web lint
 ```

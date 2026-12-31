@@ -14,7 +14,7 @@ import {learnOwn, ownActivity} from '../things/own-drawings.ts';
 import {BEAT_US} from '../v2-engine/takes.ts';
 import {gestureFrom, gestureNow} from '../v2-engine/take-gestures.ts';
 
-const rigDir = process.env.HUMAN_RIG_DIR ?? fileURLToPath(new URL('../../../../mars/viewer/public/modular/environment/', import.meta.url));
+const rigDir = process.env.HUMAN_RIG_DIR ?? fileURLToPath(new URL('../../public-assets/modular/environment/', import.meta.url));
 async function template(name: string) {
   const loader = new GLTFLoader();
   loader.register(() => ({name:'stays-test-material', loadMaterial:async()=>new THREE.MeshStandardMaterial()}));

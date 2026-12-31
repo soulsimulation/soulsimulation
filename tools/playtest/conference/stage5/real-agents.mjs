@@ -270,7 +270,7 @@ export function preflight() {
     claude: version.status === 0 ? String(version.stdout).trim() : null, authExit: auth.status,
     loggedIn: a.loggedIn ?? null, authMethod: a.authMethod ?? null, subscriptionType: a.subscriptionType ?? null, authKeys: Object.keys(a),
     apiKeyInEnv: !!process.env.ANTHROPIC_API_KEY, chromium: false,
-    built: Object.fromEntries([['web', 'apps/web/dist/index.html'], ['viewer', 'mars/viewer/dist/client/modular/humanoid/kit.json'], ['nodeModules', 'node_modules']]
+    built: Object.fromEntries([['web', 'apps/web/dist/index.html'], ['viewer', 'apps/web/dist-assets/modular/humanoid/kit.json'], ['nodeModules', 'node_modules']]
       .map(([k, f]) => [k, existsSync(join(REPO_ROOT, f))])),
     replicaPkg: existsSync(join(REPLICA_PKG, 'replica.js')),
   };

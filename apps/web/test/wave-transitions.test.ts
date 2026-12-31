@@ -14,7 +14,7 @@ const raised=(t:number,waves:readonly (readonly [number,number])[])=>Math.min(1,
  *  120 degrees). The steepest tick is 0.15 of the way: 0.30 m, measured 0.27. A tick left out there is 0.5 m, a wave without its way over 1 m. */
 const allowed=(t0:number,t1:number,waves:readonly (readonly [number,number])[])=>.08+1.5*Math.abs(raised(t1,waves)-raised(t0,waves));
 async function glb(file:string){
- const source=readFileSync(new URL('../../../mars/viewer/public/modular/environment/'+file,import.meta.url));
+ const source=readFileSync(new URL('../public-assets/modular/environment/'+file,import.meta.url));
  const len=source.readUInt32LE(12),j=JSON.parse(source.subarray(20,20+len).toString()),bin=source.subarray(20+len);
  j.materials=j.materials?.map(()=>({pbrMetallicRoughness:{baseColorFactor:[.5,.5,.5,1]}}));delete j.textures;delete j.images;delete j.samplers;
  let json=Buffer.from(JSON.stringify(j));json=Buffer.concat([json,Buffer.alloc((4-json.length%4)%4,32)]);const h=Buffer.from(source.subarray(0,20));h.writeUInt32LE(20+json.length+bin.length,8);h.writeUInt32LE(json.length,12);const b=Buffer.concat([h,json,bin]);
@@ -23,7 +23,7 @@ async function glb(file:string){
 const templates=new Map<string,Template>();
 async function views(rig:string){
  if(!templates.has(rig)){
-  if(rig.startsWith('kit-')){const kit=new HumanoidKit(new GLTFLoader(),'/modular/humanoid/',async url=>{const b=readFileSync(new URL('../../../mars/viewer/public'+url,import.meta.url));return b.buffer.slice(b.byteOffset,b.byteOffset+b.byteLength) as ArrayBuffer;});templates.set(rig,await kit.template({frame:rig.split('-')[1],preset:rig.split('-')[1]==='fem'?'woman':'casual',...(rig.endsWith('-low')?{height:1.65,build:.92}:rig.endsWith('-high')?{height:1.85,build:1.1}:{})} as never));}
+  if(rig.startsWith('kit-')){const kit=new HumanoidKit(new GLTFLoader(),'/modular/humanoid/',async url=>{const b=readFileSync(new URL('../public-assets'+url,import.meta.url));return b.buffer.slice(b.byteOffset,b.byteOffset+b.byteLength) as ArrayBuffer;});templates.set(rig,await kit.template({frame:rig.split('-')[1],preset:rig.split('-')[1]==='fem'?'woman':'casual',...(rig.endsWith('-low')?{height:1.65,build:.92}:rig.endsWith('-high')?{height:1.85,build:1.1}:{})} as never));}
   else{const wire=CHARACTER_WIRE[rig==='fallback'?'casual':rig as keyof typeof CHARACTER_WIRE],g=await glb(wire.mesh);g.animations=(await glb(wire.clips)).animations.filter(c=>rig!=='fallback'||c.name!=='Wave').map(c=>c.clone());templates.set(rig,templateFromGltf('wave-'+rig,g));}
  }
  const v=new HumanViews();v.setTemplates([templates.get(rig)!]);return v;

@@ -14,7 +14,7 @@ import {HumanoidKit, humanoidKit} from '../src/humanoid/compose.ts';
 import {lookKey, resolveLook} from '../src/humanoid/look.ts';
 import {WorldBodyModels} from '../src/WorldBodyModels.ts';
 
-const PUBLIC = new URL('../../../mars/viewer/public/', import.meta.url).pathname;
+const PUBLIC = new URL('../public-assets/', import.meta.url).pathname;
 const ENV = PUBLIC + 'modular/environment/', KIT = PUBLIC + 'modular/humanoid/';
 const buf = (b: Buffer) => b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength) as ArrayBuffer;
 const noWait = {wait: async () => {}};

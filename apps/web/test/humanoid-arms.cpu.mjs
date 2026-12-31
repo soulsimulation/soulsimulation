@@ -8,7 +8,7 @@ const ROOT=new URL('../../../',import.meta.url).pathname,M=ROOT;
  registerHooks({load(url,ctx,next){if(url.startsWith('file://'+M)&&url.endsWith('.ts')){const src=readFileSync(new URL(url),'utf8');return {format:'module',source:esbuild.transformSync(src,{loader:'ts',format:'esm'}).code,shortCircuit:true};}return next(url,ctx);}});}
 const THREE=await import('three');const {GLTFLoader}=await import('three/addons/loaders/GLTFLoader.js');
 const {HumanoidKit}=await import('../src/humanoid/compose.ts');const {createRig}=await import(M+'apps/web/src/people/people.ts');
-const kit=new HumanoidKit(new GLTFLoader(),'/modular/humanoid/',async url=>{const b=readFileSync(M+'mars/viewer/public'+url);return b.buffer.slice(b.byteOffset,b.byteOffset+b.byteLength);});
+const kit=new HumanoidKit(new GLTFLoader(),'/modular/humanoid/',async url=>{const b=readFileSync(M+'apps/web/public-assets'+url);return b.buffer.slice(b.byteOffset,b.byteOffset+b.byteLength);});
 const ok=(name,v,detail='')=>{assert.ok(v,name+' '+detail);console.log('ok',name,detail);};
 const HAND=/^(Wrist|Thumb\d|Index\d|Middle\d|Ring\d|Pinky\d)([LR])$/,BODY=/^(Hips|Body|Abdomen|UpperLeg[LR]|LowerLeg[LR])$/;
 const BUILDS={slim:{shoulders:0.95,chest:0.93,hips:0.94,weight:0.86,build:0.94},average:{},heaviest:{shoulders:1.06,chest:1.2,hips:1.2,weight:1.6,build:1.1}};

@@ -10,7 +10,7 @@ import { templateFromGltf } from './people.ts';
 import { HumanViews, setHumanGround, type SampledHuman } from './humans.ts';
 import { ACT_BLEND, LIE_DOWN } from './posture-transition.ts';
 
-const root = process.env.HUMAN_RIG_DIR ?? fileURLToPath(new URL('../../../../mars/viewer/public/modular/environment/', import.meta.url));
+const root = process.env.HUMAN_RIG_DIR ?? fileURLToPath(new URL('../../public-assets/modular/environment/', import.meta.url));
 const loader = new GLTFLoader();
 loader.register(() => ({ name: 'posture-test-material', loadMaterial: async () => new THREE.MeshStandardMaterial() }));
 const read = async (name: string) => { const b = await readFile(`${root}/${name}`); return loader.parseAsync(b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength), ''); };

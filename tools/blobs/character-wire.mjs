@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Lane W3 (2026-10-19): the character GLBs on the wire, shared instead of sent three times.
 //   node tools/blobs/character-wire.mjs [--check]
-// The three source GLBs (mars/viewer/public/modular/environment/animated-{casual,punk,woman}.glb) stay byte-identical:
+// The three source GLBs (apps/web/public-assets/modular/environment/animated-{casual,punk,woman}.glb) stay byte-identical:
 // presets, the body-admission rig, golden tests and the studio read them. Beside them this writes what the viewer loads:
 //   animated-<name>.mesh.glb  the source without its animations (the raw glTF JSON with `animations` removed and the
 //                             unused accessors/bufferViews dropped: every node, mesh, primitive, material and skin index
@@ -18,7 +18,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '../..');
-export const DIR = join(ROOT, 'mars/viewer/public/modular/environment');
+export const DIR = join(ROOT, 'apps/web/public-assets/modular/environment');
 export const MODULE = join(ROOT, 'apps/web/src/people/character-wire.ts');
 export const RIGS = { casual: 'ual', punk: 'ual', woman: 'ual-woman' };
 

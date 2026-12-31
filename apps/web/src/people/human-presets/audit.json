@@ -2,7 +2,7 @@
   "status": "READ_ONLY_LITERAL_GLB_METADATA",
   "sourceGLBs": {
     "casual": {
-      "path": "<worktrees>/world/mars/viewer/public/modular/environment/animated-casual.glb",
+      "path": "<worktrees>/world/apps/web/public-assets/modular/environment/animated-casual.glb",
       "sha256": "67adf57862cff4cfa02fac223b87e7f66e178ad1b94bd4cd77167b9efb583590",
       "bytes": 1857308,
       "jsonSHA256": "7dd1a6e6fc2a15ee39d9f125db762fa7652355581faabe940c7f36f9384ad27b",
@@ -674,7 +674,7 @@
       "extensionsUsed": []
     },
     "punk": {
-      "path": "<worktrees>/world/mars/viewer/public/modular/environment/animated-punk.glb",
+      "path": "<worktrees>/world/apps/web/public-assets/modular/environment/animated-punk.glb",
       "sha256": "0ed3ebd87144d372b84c0524a2f843c3eb4391573eeb420e29f8cb80ab1a7f0b",
       "bytes": 1807856,
       "jsonSHA256": "731c15a9f6b7f7f1e46c6d45c804610140287f7034d02d4ca3af6a66c7674834",
@@ -1401,7 +1401,7 @@
       "extensionsUsed": []
     },
     "woman": {
-      "path": "<worktrees>/world/mars/viewer/public/modular/environment/animated-woman.glb",
+      "path": "<worktrees>/world/apps/web/public-assets/modular/environment/animated-woman.glb",
       "sha256": "679d905e85b5becd8a822a60c4741a67bbd6382b2198fd51b361de42a8532a63",
       "bytes": 1917076,
       "jsonSHA256": "4ed6f8e3bf96381981df5fa4b97ec5ef2bce015adb420137446c8abe4f784a37",

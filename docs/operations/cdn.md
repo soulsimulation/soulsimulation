@@ -107,7 +107,7 @@ node tools/cdn/publish.mjs --dry-run --out <dir>/cdn-plan.json --manifest <dir>/
 ```
 
 The plan records each object's path, bytes, SHA-256, licence evidence, encoding and encoded hash, plus excluded files
-and totals. It inventories `mars/viewer/public`, the Mars web overlay, `worlds/` and `apps/web/public`. Hidden
+and totals. It inventories `apps/web/public-assets`, the Mars web overlay, `worlds/` and `apps/web/public`. Hidden
 entries, secret-named files, nested symlinks and `node_modules` are never opened. Brotli output is cached in
 `$EDEN_CDN_BR_CACHE` (default a temp directory). `--identity` writes an identity-only plan; `--base <manifest>` keeps
 that manifest's world-scoped section.

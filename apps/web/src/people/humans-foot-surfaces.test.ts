@@ -9,7 +9,7 @@ import {CHARACTER_WIRE,CHARACTER_CLIPS} from './character-wire.ts';
 import {templateFromGltf,createRig} from './people.ts';
 import {HumanViews,setHumanGround} from './humans.ts';
 
-const rigDir=process.env.HUMAN_RIG_DIR??fileURLToPath(new URL('../../../../mars/viewer/public/modular/environment/',import.meta.url));
+const rigDir=process.env.HUMAN_RIG_DIR??fileURLToPath(new URL('../../public-assets/modular/environment/',import.meta.url));
 async function template(name:'woman'|'casual') {
   const loader=new GLTFLoader(),wire=CHARACTER_WIRE[name];
   const load=async(file:string,sha:string)=>{const b=await readFile(rigDir+'/'+file);assert.equal(createHash('sha256').update(b).digest('hex'),sha);return loader.parseAsync(b.buffer.slice(b.byteOffset,b.byteOffset+b.byteLength),'');};

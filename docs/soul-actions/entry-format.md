@@ -2029,7 +2029,7 @@ page data beside the catalog, read by no engine, so it changes without a new mov
 - `{"clip": "<name>", "mode": "loop" | "once", "fit_us": n, "body": "stand" | "seat"}`
   ([#8128](https://github.com/soulsimulation/soulsimulation/issues/8128)): a library clip the rig carries, a whole-body
   animation as data. `clip` must be one the humanoid kit's manifest lists for every frame
-  (`mars/viewer/public/modular/humanoid/kit.json`, each frame's `clipNames`); `loop` repeats it, `once` plays it from the
+  (`apps/web/public-assets/modular/humanoid/kit.json`, each frame's `clipNames`); `loop` repeats it, `once` plays it from the
   move's start and holds its last frame (`fit_us`, only with `once`: stretched to end that long after the start);
   `body` says where it is drawn, standing or on a seat, and the body's own posture is drawn anywhere else. Its activity
   id is `clip:<move>`; it takes no pose flags (it is whole-body, loops by its mode and may overlay a seat when its body

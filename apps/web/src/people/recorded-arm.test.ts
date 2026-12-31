@@ -15,7 +15,7 @@ import {DRAWS} from '../v2-engine/draws.generated.ts';
 import {gestureFrom} from '../v2-engine/take-gestures.ts';
 import {chunkOf} from '../v2-engine/takes.ts';
 
-const rigDir = process.env.HUMAN_RIG_DIR ?? fileURLToPath(new URL('../../../../mars/viewer/public/modular/environment/', import.meta.url));
+const rigDir = process.env.HUMAN_RIG_DIR ?? fileURLToPath(new URL('../../public-assets/modular/environment/', import.meta.url));
 async function template(name: string) {
   const loader = new GLTFLoader();
   loader.register(() => ({name:'held-through-test-material', loadMaterial:async()=>new THREE.MeshStandardMaterial()}));

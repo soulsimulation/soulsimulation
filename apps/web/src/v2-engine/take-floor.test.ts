@@ -129,7 +129,7 @@ test('a contact point says it first, and a shape with faults in it is no floor',
   for (const bad of [null, 'floor', {}, [null, 7, {}], [{ ...floor, at: [0, 300] }], [{ ...floor, size: [1000, Number.NaN, 1000] }], [{ ...floor, scale: [0, 0, 0] }], [{ ...floor, scale: 'wide' }], [{ kind: 'cyl', at: [0, 300, 0] }]]) assert.equal(feet(bad), undefined, JSON.stringify(bad));
 });
 
-const rigs = process.env.HUMAN_RIG_DIR ?? fileURLToPath(new URL('../../../../mars/viewer/public/modular/environment/', import.meta.url));
+const rigs = process.env.HUMAN_RIG_DIR ?? fileURLToPath(new URL('../../public-assets/modular/environment/', import.meta.url));
 async function template(name: 'casual' | 'woman', height: number) {
   const read = async (file: string) => { const b = await readFile(rigs + '/' + file), l = new GLTFLoader(); l.register(() => ({ name: 'take-floor-material', loadMaterial: async () => new THREE.MeshStandardMaterial() })); return l.parseAsync(b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength) as ArrayBuffer, ''); };
   const wire = CHARACTER_WIRE[name], mesh = await read(wire.mesh); mesh.animations = (await read(wire.clips)).animations; mesh.scene.userData.humanoid = { look: { height } };

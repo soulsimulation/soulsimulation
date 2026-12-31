@@ -14,7 +14,7 @@ import {OWN_LIMITS, drawnFrom, learnOwn, ownActivity, type OwnPlace} from '../th
 import {templateFromGltf} from './people.ts';
 import {blendFrames} from './posture-transition.ts';
 
-const rigDir = process.env.HUMAN_RIG_DIR ?? fileURLToPath(new URL('../../../../mars/viewer/public/modular/environment/', import.meta.url));
+const rigDir = process.env.HUMAN_RIG_DIR ?? fileURLToPath(new URL('../../public-assets/modular/environment/', import.meta.url));
 async function template(name: string) {
   const loader = new GLTFLoader();
   loader.register(() => ({name:'own-places-material', loadMaterial:async()=>new THREE.MeshStandardMaterial()}));

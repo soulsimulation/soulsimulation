@@ -13,7 +13,7 @@ import { seatedSupportY } from './seated-ground.ts';
 // An exact historical module can run the same geometry witness counterfactually, without editing either source.
 const { HumanViews, setHumanGround, lapReady } = await import(process.env.SEATED_HUMANS_SOURCE ?? './humans.ts') as typeof import('./humans.ts');
 await lapReady?.();
-const rigDir = process.env.HUMAN_RIG_DIR ?? fileURLToPath(new URL('../../../../mars/viewer/public/modular/environment/', import.meta.url));
+const rigDir = process.env.HUMAN_RIG_DIR ?? fileURLToPath(new URL('../../public-assets/modular/environment/', import.meta.url));
 const templates = new Map<string, Promise<Template>>();
 function template(name: keyof typeof CHARACTER_WIRE) {
   let result = templates.get(name);

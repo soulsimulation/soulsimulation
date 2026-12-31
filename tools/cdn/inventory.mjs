@@ -139,7 +139,7 @@ async function filesUnder(dir) {
 }
 export function defaultRoots(root) {
   return [
-    { dir: join(root, 'mars/viewer/public'), prefixes: ['/', '/mars-assets/', '/worlds/'], pages: ['/w/eden', '/w/mars', '/w/littlemartians', '/worlds'] },
+    { dir: join(root, 'apps/web/public-assets'), prefixes: ['/', '/mars-assets/', '/worlds/'], pages: ['/w/eden', '/w/mars', '/w/littlemartians', '/worlds'] },
     { dir: join(root, '.lane/mars-web'), prefixes: ['/', '/mars-assets/', '/worlds/'], pages: ['/w/eden', '/w/mars', '/w/littlemartians', '/worlds'], overlay: true },
     { dir: join(root, 'worlds'), prefixes: ['/world-assets/', '/worlds/world-assets/'], pages: ['/w/eden', '/w/mars', '/w/littlemartians', '/worlds'] },
     { dir: join(root, 'apps/web/public'), prefixes: ['/', '/worlds/'], pages: ['/w/eden', '/w/mars', '/w/littlemartians', '/worlds'] },

@@ -24,7 +24,7 @@ const APART = JSON.parse(readFileSync(new URL('../../../content/kinds/together/p
 const MOST = .15;
 /** How much farther than in the picture before or after it (m): a sweep grows by 2 cm at most from one to the next. */
 const OUT = .04;
-const files = new URL('../../../mars/viewer/public/modular/humanoid/', import.meta.url);
+const files = new URL('../public-assets/modular/humanoid/', import.meta.url);
 const kit = new HumanoidKit(new GLTFLoader(), '/', async (url) => { const b = readFileSync(new URL(url.slice(1), files)); return b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength) as ArrayBuffer; });
 await seededLooksReady();
 const us = (t: number) => T0 + Math.round(t * 1e6), turned = (rad: number) => [Math.round(Math.cos(rad / 2) * Q), 0, Math.round(Math.sin(rad / 2) * Q), 0];

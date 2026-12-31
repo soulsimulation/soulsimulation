@@ -3,10 +3,10 @@
 //   are clustered while preserving material and UV seams (`lod.ts`);
 // - one texture of bone matrices, every clip baked once at BAKE_FPS: a row per frame, three texels per bone (the top
 //   three rows of `bone world × bone inverse`).
-// three.js is the one the page's body code resolves (mars/viewer), so a creature's rig and this file share one copy.
-import * as THREE from '../../../mars/viewer/node_modules/three/build/three.module.js';
-import { GLTFLoader, type GLTF } from '../../../mars/viewer/node_modules/three/examples/jsm/loaders/GLTFLoader.js';
-import { DRACOLoader } from '../../../mars/viewer/node_modules/three/examples/jsm/loaders/DRACOLoader.js';
+// three.js is the one the page's body code resolves (apps/web), so a creature's rig and this file share one copy.
+import * as THREE from '../../../apps/web/node_modules/three/build/three.module.js';
+import { GLTFLoader, type GLTF } from '../../../apps/web/node_modules/three/examples/jsm/loaders/GLTFLoader.js';
+import { DRACOLoader } from '../../../apps/web/node_modules/three/examples/jsm/loaders/DRACOLoader.js';
 import { buildCreature } from '../../../apps/web/src/people/creatures.ts';
 import { CREATURES, type CreatureId } from '../../../apps/web/src/people/bodies/creatures.ts';
 import type { BodyMotion } from '../../../packages/protocol/src/body-motion.ts';

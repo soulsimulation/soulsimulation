@@ -47,13 +47,13 @@ export const DEFAULT_CHECKS = ['ci-ok', 'gitleaks', 'path-guard', 'scrub-guard',
 const AWAITING = '<!-- merge-train:awaiting-approval -->';
 const MAIN_RED = '<!-- merge-train:main-red';
 /**
- * Paths that always take the strict path (rebase and re-test), whatever their tier: the engine (the vendored Mars
- * engine, the engine packages and kernel, the world compiler), conformance pins, the lockfile, the walk and bundle
+ * Paths that always take the strict path (rebase and re-test), whatever their tier: the engine (the page's
+ * people, things and replay, the engine packages and kernel, the world compiler), conformance pins, the lockfile, the walk and bundle
  * baselines, and the workflows. The release gate's scope map (SCOPE_RULES) has no engine-specific rule to derive this
  * from: it maps all of packages/ to the same steps.
  */
 export const STRICT_PATHS = [
-  [/^(mars\/|packages\/(engine-[^/]+|kernel|world-compiler)\/)/, 'engine-sensitive paths'],
+  [/^(apps\/web\/(?:public-assets|src\/(?:people|things|replay))\/|packages\/(engine-[^/]+|kernel|world-compiler)\/)/, 'engine-sensitive paths'],
   [/^packages\/conformance\//, 'conformance pins'],
   [/^pnpm-lock\.yaml$/, 'lockfile'],
   [/^(?:v2\/tools\/walk-gate\/baseline\/|tools\/test-harness\/bundle-budget\/baseline\.json$)/, 'walk or bundle baseline'],

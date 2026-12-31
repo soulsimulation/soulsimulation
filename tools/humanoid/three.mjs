@@ -10,5 +10,5 @@ export const THREE=await import(url('build/three.module.js'));
 export const {GLTFLoader}=await import(url('examples/jsm/loaders/GLTFLoader.js'));
 export const SkeletonUtils=await import(url('examples/jsm/utils/SkeletonUtils.js'));
 export const BufferGeometryUtils=await import(url('examples/jsm/utils/BufferGeometryUtils.js'));
-export const ENV_DIR=new URL('../../mars/viewer/public/modular/environment/',import.meta.url).pathname;
+export const ENV_DIR=new URL('../../apps/web/public-assets/modular/environment/',import.meta.url).pathname;
 export async function parseGlb(bytes){return new Promise((ok,no)=>new GLTFLoader().parse(bytes.buffer.slice(bytes.byteOffset,bytes.byteOffset+bytes.byteLength),'',ok,no));}

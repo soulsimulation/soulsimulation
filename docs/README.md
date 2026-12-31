@@ -96,7 +96,7 @@ client's skill and help; the playtest personas and rubric) are product content, 
 | `worlds/` | `templates` (the worlds a new world is made from), `patches` (dated changes to live worlds), `core-assets`, `render`, and the sources of Eden and Little Martians |
 | `packages/` | Shared TypeScript (below) |
 | `tools/` | Command line tools for media, content, tests, proof, playtests and releases (below) |
-| `mars/viewer` | Not the Mars world: the people's character kit and renderer parts the page uses, and what is left of an older engine ([mars/AGENTS.md](../mars/AGENTS.md)) |
+| `mars/viewer` | Not the Mars world: the people's character kit and renderer parts the page uses, and what is left of an older engine ([mars/AGENTS.md](../apps/web/AGENTS.md)) |
 | `docs/` | These pages |
 | `changes/` | Changelog entries of the next release; a release moves them into `CHANGELOG.md` |
 | `e2e/` | The local smoke and the browser scenarios |

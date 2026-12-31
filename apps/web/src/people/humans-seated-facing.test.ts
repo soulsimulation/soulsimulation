@@ -9,7 +9,7 @@ import {CHARACTER_WIRE} from './character-wire.ts';
 import {HumanViews, setHumanGround} from './humans.ts';
 
 // Real production skeletons and clips: the seated loops carry no track for the whole-body bone.
-const rigDir = process.env.HUMAN_RIG_DIR ?? fileURLToPath(new URL('../../../../mars/viewer/public/modular/environment/', import.meta.url));
+const rigDir = process.env.HUMAN_RIG_DIR ?? fileURLToPath(new URL('../../public-assets/modular/environment/', import.meta.url));
 async function template(name: string) {
   const loader = new GLTFLoader();
   loader.register(() => ({name:'seated-facing-test-material', loadMaterial:async()=>new THREE.MeshStandardMaterial()}));

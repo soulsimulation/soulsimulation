@@ -16,8 +16,8 @@ import { dirname, join } from 'node:path';
 const names = files => jobsFor(files).include.map(j => j.name);
 /** Full scope from a diff: every job but the path-only ones (the kinds' case files, F1). */
 const FULL = JOBS.filter(j => !j.pathsOnly && !j.fullOnly).map(j => j.name);
-/** What a change under mars/ alone runs: full scope, less the v2 legs that never read it (#9723). */
-const MARS = FULL.filter(n => !n.startsWith('v2-') || ['v2-client', 'v2-optimised'].includes(n));
+/** What a change of the people's character set (apps/web/public-assets/) alone runs: full scope, less the v2 legs that never read it (#9723). */
+const CHARACTERS = FULL.filter(n => !n.startsWith('v2-') || ['v2-client', 'v2-optimised'].includes(n));
 // Every job a diff can select: all but the full-run-only ones (v2-worldd-nightly and -storeys, v2-worldd-slots, v2-goes-back, v2-speed-bars),
 // and the templates' walk and the facts legs, which only a template selects (#10160, #10448).
 const BY_DIFF = JOBS.filter(j => !j.fullOnly && j.name !== 'v2-walk' && !j.name.startsWith('v2-facts-')).map(j => j.name);
@@ -203,7 +203,7 @@ test('the freeze yardstick alone runs the web suite, which pins its numbers (#80
   assert.deepEqual(unscopedFiles(['tools/smooth/traces.mjs'], 'pull_request'), []);
 });
 
-test('the mars engine suite runs on apps/web and mars/ changes, and in the full runs; not on a tools change', () => {
+test('the mars engine suite runs on apps/web changes, and in the full runs; not on a tools change', () => {
   for (const f of ['apps/web/src/Shell.tsx', 'apps/web/src/replay/take/replay.ts']) assert.ok(names([f]).includes('mars-engine'), f);
   for (const f of ['tools/world-launcher/launcher.mjs', 'packages/kernel/src/x.ts', 'content/kinds/a.json']) assert.ok(!names([f]).includes('mars-engine'), f);
   assert.ok(names(null).includes('mars-engine'));
@@ -463,9 +463,9 @@ test('ci.yml: the v2 job skips the pnpm install and runs v2/tools/ci.sh on the p
   assert.match(qualify, /key: v2-cargo-.*hashFiles\('v2\/rust-toolchain\.toml', 'v2\/Cargo\.lock'\)/);
 });
 
-test('unmapped paths (lockfile, .github) run every job; mars/ every job but the v2 legs that never read it (#9723)', () => {
+test('unmapped paths (lockfile, .github) run every job; the character set every job but the v2 legs that never read it (#9723)', () => {
   for (const f of ['pnpm-lock.yaml', '.github/workflows/ci.yml']) assert.deepEqual(names([f]), FULL, f);
-  assert.deepEqual(names(['mars/viewer/x.js']), MARS);
+  assert.deepEqual(names(['apps/web/public-assets/x.js']), CHARACTERS);
 });
 
 // #9723: folders whose readers are known run those legs only.
@@ -513,9 +513,9 @@ const REPO = fileURLToPath(new URL('../../', import.meta.url));
  * A new one fails the test below: find the leg that runs it (v2/tools/ci.sh), add it here, and see that the folder's `legs`
  * have it, or take the file it reads off the list. */
 const NAMED_BY = {
-  'mars/': [[/^v2\/web\//, ['client', 'optimised']], [/^v2\/tools\/import-body\//, ['optimised']],
+  'apps/web/public-assets/': [[/^v2\/web\//, ['client', 'optimised']], [/^v2\/tools\/import-body\//, ['optimised']],
     [/^tools\/entry\/draws\.mjs$/, []],   // draws.mjs: the kinds leg, which its own paths pick
-    [/^v2\/tools\/dev\/copy-page\.mjs$/, []]],   // no v2 leg: ci.yml's smoke job (copy.smoke.mjs), which a change under mars/ alone starts only in the nightly full run
+    [/^v2\/tools\/dev\/copy-page\.mjs$/, []]],   // no v2 leg: ci.yml's smoke job (copy.smoke.mjs), which a change of the character set alone starts too: it lies under apps/web
   'v2/crates/worldd/tests/': [[/^v2\/tools\/ci\.sh$/, WORLDD], [/^v2\/crates\/worldd\/src\/(?:.*\/)?tests\.rs$/, ['worldd']], [/^v2\/tools\/bench\/crowd-gate\/run\.sh$/, []]],
   'v2/tools/ops/': [[/^v2\/Cargo\.toml$/, ['rust', 'sim']], [/^v2\/tools\/ci\.sh$/, ['rust', 'client']], [/^v2\/tools\/origin\//, ['rust']], [/^v2\/crates\/supervisor\/tests\/unit\.rs$/, ['rust']],
     [/^v2\/tools\/templates\/publish\.test\.mjs$/, ['client']], [/^v2\/client\/served\/served\.test\.mjs$/, ['client']],
@@ -523,12 +523,12 @@ const NAMED_BY = {
     [/^v2\/(?:crates\/supervisor\/runs\/|tools\/bench\/stage2a\/|tools\/dev\/run\.sh$)/, []]],
 };
 test('#9723: each place in the code that names a file of a known folder is run by one of the folder\'s legs', () => {
-  const NAMES = { 'mars/': /(?<![\w/.-])(?:(?:\.\.\/)+)?(mars\/(?:viewer|scripts)\/[\w./-]*)/g, 'v2/crates/worldd/tests/': /worldd\/tests\/([\w./-]*)/g, 'v2/tools/ops/': /(?:tools\/|\.\.\/)ops\/([\w@./-]*)/g };
+  const NAMES = { 'apps/web/public-assets/': /(?<![\w/.-])(?:(?:\.\.\/)+)?(apps\/web\/public-assets\/[\w./-]*)/g, 'v2/crates/worldd/tests/': /worldd\/tests\/([\w./-]*)/g, 'v2/tools/ops/': /(?:tools\/|\.\.\/)ops\/([\w@./-]*)/g };
   const legsOf = f => KNOWN_READERS.find(k => k.path.test(f))?.legs, seen = Object.fromEntries(Object.keys(NAMES).map(k => [k, 0]));
   for (const [file, code] of CODE()) for (const [folder, re] of Object.entries(NAMES)) {
     if (file.startsWith(folder)) continue;
     for (const [, rest] of code.matchAll(re)) {
-      const target = folder === 'mars/' ? rest : folder + rest, legs = legsOf(`${target}/`) && legsOf(target);   // (a folder may be named without its slash)
+      const target = folder === 'apps/web/public-assets/' ? rest : folder + rest, legs = legsOf(`${target}/`) && legsOf(target);   // (a folder may be named without its slash)
       if (!legs) continue;   // off the list: it runs every leg
       seen[folder]++;
       const by = NAMED_BY[folder].find(([who]) => who.test(file));
@@ -574,7 +574,7 @@ test('#9723: no crate is built with the ops crate, and sim is built with none of
     assert.doesNotMatch(code, /"(?:\{\w*\})?\/?\.\.(?:\/\.\.)?\/?"/, file);
   // nor open a file there
   for (const [file, code] of CODE()) if (file.endsWith('.rs') && [...built].some(c => file.startsWith(`${c}/`)))
-    for (const [, crate] of code.matchAll(/"[^"\n]*\.\.\/((?:v2\/crates\/)?(?:worldd|gatewayd|directoryd|supervisor|assets|machines|listen|ops|client|apps|mars|docs))\//g)) assert.fail(`${file} opens ${crate}`);
+    for (const [, crate] of code.matchAll(/"[^"\n]*\.\.\/((?:v2\/crates\/)?(?:worldd|gatewayd|directoryd|supervisor|assets|machines|listen|ops|client|apps|docs))\//g)) assert.fail(`${file} opens ${crate}`);
 });
 test('#9723: the sim leg leaves its tests out only when nothing changed that they read, and ci.sh knows the word', () => {
   const skip = files => jobsFor(files).include.find(j => j.leg === 'sim')?.skip;
@@ -888,7 +888,7 @@ test('low-risk: a merge group of two allowlist PRs is scoped; one with an unmapp
   const a = ['tools/entry/format.mjs', 'changes/sa-f6c.md'], b = ['content/kinds/kitchen/kettle.json', 'packages/form-rules/cases/kettle.json', 'changes/sa-d3.md'];
   const group = run('--files', [...a, ...b].join(','), '--event', 'merge_group');
   assert.deepEqual([group.scope, group.matrix, group.smoke, group.deferred, group.any], ['low-risk', ['ops-tools', 'client-cli', 'soul-tools', 'kinds', 'set-down', 'template-clear', 'playtest', ...V2_NAMES], 'false', 'false', 'true']);
-  const mixed = run('--files', [...a, ...b, 'mars/viewer/x.js', 'changes/mars.md'].join(','), '--event', 'merge_group');
+  const mixed = run('--files', [...a, ...b, 'vendor/x.js', 'changes/mars.md'].join(','), '--event', 'merge_group');
   assert.deepEqual([mixed.scope, mixed.matrix, mixed.smoke], ['full', JOBS.filter(j => !j.heavy && !j.fullOnly && BY_DIFF_AND_PLAYTEST.includes(j.name)).map(j => j.name), 'false'], 'an unmapped path outside the smoke paths selects no smoke');
 });
 
@@ -1234,7 +1234,7 @@ test('a PR that only deletes files passes scope; one that adds an unchecked file
 
 test('the release bundle check runs on what the release bundle reads or installs, and with no diff (#6367)', () => {
   for (const f of ['packages/ground/src/forms.ts', 'v2/client/release.json', 'v2/tools/ops/release/release.sh', 'v2/tools/ops/install.sh',
-    'v2/tools/import-body/prepare.mjs', 'mars/viewer/package.json', '.github/workflows/release-v2.yml', '.github/workflows/ci.yml',
+    'v2/tools/import-body/prepare.mjs', 'apps/web/package.json', '.github/workflows/release-v2.yml', '.github/workflows/ci.yml',
     'pnpm-lock.yaml', 'package.json', 'tools/world-launcher/canonical-appearance.mjs', 'tools/lib/is-main.mjs',
     'v2/tools/origin/origin.mjs', 'worlds/templates/park/facts.json']) assert.equal(bundleFor([f]), true, f);
   for (const f of ['apps/web/src/main.ts', 'v2/crates/sim/src/lib.rs', 'docs/testing.md', 'changes/x.md',
@@ -1248,7 +1248,7 @@ test('the release bundle check runs on what the release bundle reads or installs
 
 test('the release bundle check runs on what the release bundle reads or installs, and with no diff (#6367)', () => {
   for (const f of ['packages/ground/src/forms.ts', 'v2/client/release.json', 'v2/tools/ops/release/release.sh', 'v2/tools/ops/install.sh',
-    'v2/tools/import-body/prepare.mjs', 'mars/viewer/package.json', '.github/workflows/release-v2.yml', '.github/workflows/ci.yml',
+    'v2/tools/import-body/prepare.mjs', 'apps/web/package.json', '.github/workflows/release-v2.yml', '.github/workflows/ci.yml',
     'pnpm-lock.yaml', 'package.json']) assert.equal(bundleFor([f]), true, f);
   for (const f of ['apps/web/src/main.ts', 'v2/crates/sim/src/lib.rs', 'docs/testing.md', 'changes/x.md'])
     assert.equal(bundleFor([f]), false, f);
