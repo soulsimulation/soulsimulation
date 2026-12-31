@@ -41,7 +41,7 @@ import { startWorld, stopWorld } from '../arena/new-engine/world.mjs';
 import { pairSeat } from '../arena/new-engine/seat.mjs';
 import { placeBoard } from '../arena/new-engine/battery.mjs';
 import { streamViewer, closeViewers, pageKey } from '../observer/new-engine/stream.mjs';
-import { worldOf } from '../../launch-video/scene.mjs';
+import { worldOf } from '../../film/launch-video/scene.mjs';
 
 export const INTENTION = 'Host one round of cards in the library hall this evening: a table for four, a chair for anyone late, and the hall left ready for whoever comes next.';
 

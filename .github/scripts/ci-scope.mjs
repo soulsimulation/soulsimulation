@@ -174,7 +174,7 @@ export const JOBS = [
   // meal.test.mjs red on main), and the daily full run add it. It
   // also runs the media tools' tests (MEDIA), which need its ffmpeg or models, so a change to their folders adds it (#7684),
   // and the proof tools' page-reading tests (BROWSER), which need the Chromium it installs (#6497).
-  { name: 'playtest', kind: 'playtest', light: true, assets: true, steps: [], pathsOnly: true, paths: /^(tools\/playtest\/|content\/(kinds|activities)\/|tools\/(camera-reel|cdn|launch-video|make\/(?:mars-fidelity|mesh-floors)|recording-meta|stream)\/|tools\/proof\/clip-(meta|privacy)|worlds\/core-assets\/[^/]*\.json$|\.github\/scripts\/playtest-tests\.mjs$|v2\/client\/release\.json$)/ },
+  { name: 'playtest', kind: 'playtest', light: true, assets: true, steps: [], pathsOnly: true, paths: /^(tools\/playtest\/|content\/(kinds|activities)\/|tools\/(cdn|film|make\/(?:mars-fidelity|mesh-floors))\/|tools\/proof\/clip-(meta|privacy)|worlds\/core-assets\/[^/]*\.json$|\.github\/scripts\/playtest-tests\.mjs$|v2\/client\/release\.json$)/ },
   // tools/make/floaters (#8771): its own npm package, outside the pnpm workspace, so no other job installs its lock file.
   // `pathsOnly`: only a change in the folder and the full runs.
   { name: 'floaters', kind: 'floaters', light: true, assets: false, steps: [], pathsOnly: true, paths: /^tools\/make\/floaters\// },

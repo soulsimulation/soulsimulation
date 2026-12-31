@@ -194,7 +194,7 @@ export function subjectFraction(pose: CameraPose, aspect: number, p: readonly nu
 }
 
 /** #6505: Broadcast's rundown, `window.__soulsRundown`: one record per framing, the last RUNDOWN_KEEP, always kept (a few
- *  numbers a shot) for the camera reel's yardstick (tools/camera-reel/score.mjs `scoreRundown`). Times are wall seconds
+ *  numbers a shot) for the camera reel's yardstick (tools/film/camera-reel/score.mjs `scoreRundown`). Times are wall seconds
  *  (`Date.now() / 1000`); a record closes when the next opens, so records cover the time Broadcast films with no gap.
  *  `cut`: the record began with a cut. `souls`: the page's ids of the bodies the shot is of, its subject first (empty for
  *  a town view). `scale` is measured once, SCALE_AFTER s after the record opens (or when it closes, if sooner): `A` a

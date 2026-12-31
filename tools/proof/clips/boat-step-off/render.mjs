@@ -1,13 +1,13 @@
 // A true 60 fps take of a kept scene's history (#6951): the page's clock is Playwright's, advanced 1/60 s a frame, and
 // each frame is the canvas as drawn at that moment, never a copy of the one before. Stage the scene first
-// (`tools/launch-video/scene.mjs tools/proof/clips/boat-step-off/scene.json --keep`), then:
+// (`tools/film/launch-video/scene.mjs tools/proof/clips/boat-step-off/scene.json --keep`), then:
 //   node tools/proof/clips/boat-step-off/render.mjs <checkout> <page url> <run.json> <from s> <to s> <camera json> <out dir> [size]
 // and join the frames (ffmpeg -framerate 60 -i <out>/f%05d.jpg).
 import { createRequire } from 'node:module';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 const [src, url, runFile, from, to, cameraJson, out, size = '1280x720'] = process.argv.slice(2);
-const { takeUrl } = await import(`${src}/tools/launch-video/capture.mjs`);
-const { rangeShot } = await import(`${src}/tools/launch-video/scene.mjs`);
+const { takeUrl } = await import(`${src}/tools/film/launch-video/capture.mjs`);
+const { rangeShot } = await import(`${src}/tools/film/launch-video/scene.mjs`);
 const { worldArrived } = await import(`${src}/tools/playtest/lib/arrival.mjs`);
 const chromium = createRequire(`${src}/apps/web/package.json`)('@playwright/test').chromium;
 const run = JSON.parse(readFileSync(runFile, 'utf8'));

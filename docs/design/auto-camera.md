@@ -181,21 +181,21 @@ and why).
 # the tests beside the file you change, then the types
 node --test apps/web/src/camera/broadcast-sequences.test.ts && pnpm typecheck
 # a busy half hour of a local Eden with scripted minds, as a recording
-node tools/camera-reel/busy/busy.mjs a --out .local/busy/A
+node tools/film/camera-reel/busy/busy.mjs a --out .local/busy/A
 # many viewings of a recording in Node, no browser: who was shown, when, for how long
-node tools/camera-reel/replay/recording.mjs --history .local/busy/A/world/world/history --from <ISO time> --minutes 10 --pkg <replica package> --out .local/busy/A.rec
-node tools/camera-reel/replay/contest.mjs --rec .local/busy/A.rec --name "Eden, busy A, 16 Souls" --out .local/busy/contest --directors today --code "mine=<checkout>"
+node tools/film/camera-reel/replay/recording.mjs --history .local/busy/A/world/world/history --from <ISO time> --minutes 10 --pkg <replica package> --out .local/busy/A.rec
+node tools/film/camera-reel/replay/contest.mjs --rec .local/busy/A.rec --name "Eden, busy A, 16 Souls" --out .local/busy/contest --directors today --code "mine=<checkout>"
 # the same minutes on film, one picture every 2 s, and two directors as A and B without their names
-node tools/camera-reel/films/film.mjs --recording .local/busy/A --from 0 --to 90 --hour 12:00 --out today.mp4
-node tools/camera-reel/films/film.mjs --recording .local/busy/A --from 0 --to 90 --hour 12:00 --query director=stories --out stories.mp4
-node tools/camera-reel/films/sheets.mjs --film today.mp4 --out sheets --cuts
-node tools/camera-reel/films/pair.mjs --first today=today.mp4 --second stories=stories.mp4 --out pair
+node tools/film/camera-reel/films/film.mjs --recording .local/busy/A --from 0 --to 90 --hour 12:00 --out today.mp4
+node tools/film/camera-reel/films/film.mjs --recording .local/busy/A --from 0 --to 90 --hour 12:00 --query director=stories --out stories.mp4
+node tools/film/camera-reel/films/sheets.mjs --film today.mp4 --out sheets --cuts
+node tools/film/camera-reel/films/pair.mjs --first today=today.mp4 --second stories=stories.mp4 --out pair
 # one staged scene and its rundown's numbers
-node tools/camera-reel/run.mjs --scene broadcast-live-eden --variants new
+node tools/film/camera-reel/run.mjs --scene broadcast-live-eden --variants new
 ```
 
-The guides: [recordings](../../tools/camera-reel/busy/README.md), [viewings](../../tools/camera-reel/replay/README.md),
-[films](../../tools/camera-reel/films/README.md), [staged scenes](../../tools/camera-reel/README.md).
+The guides: [recordings](../../tools/film/camera-reel/busy/README.md), [viewings](../../tools/film/camera-reel/replay/README.md),
+[films](../../tools/film/camera-reel/films/README.md), [staged scenes](../../tools/film/camera-reel/README.md).
 
 - The replay draws nothing: walls in the picture, backs and empty pictures show only on film. The whole score is a hint.
 - `film.mjs --build <built page>` films another build. `pair.mjs` takes two directors of one build only; films of two
@@ -204,7 +204,7 @@ The guides: [recordings](../../tools/camera-reel/busy/README.md), [viewings](../
 
 ## Planned shots of recorded history
 
-`tools/launch-video` films a past moment with a planned camera (`packages/camera`, over `packages/camera/src`). It tries
+`tools/film/launch-video` films a past moment with a planned camera (`packages/camera`, over `packages/camera/src`). It tries
 every move, side and framing and scores how each reads. The planner only reads the world. A camera stays 0.3 m clear of solids
 (`MIN_CLEARANCE`) and crosses one only as a cut, never as motion. A shot that cannot be made is refused with its reasons, never a
 clipped camera. How to run it: [playtests](../testing/playtests.md).

@@ -39,7 +39,7 @@ export type Moment = {
 /** One bundle's public timeline: its state at `from`, then each change (`nodes` changed, `removed` gone). */
 export type Timeline = { from: number; nodes: NodeRec[]; transitions: { at: number; nodes: NodeRec[]; removed: string[] }[] };
 
-/** #5781's link (tools/recording-meta/meta.mjs `placeTimeLink`, PR #5804): `/w/<world>?at=<x>,<z>#t=<µs>`, metres to
+/** #5781's link (tools/film/recording-meta/meta.mjs `placeTimeLink`, PR #5804): `/w/<world>?at=<x>,<z>#t=<µs>`, metres to
  *  a tenth. `site` is the page's origin ('' for a path). */
 export function momentLink(world: string, x: number, z: number, at: number, site = ''): string {
   const m = (v: number) => String(Math.round(v * 10) / 10);
