@@ -1,4 +1,4 @@
-// #8151 (tools/release/god-sentence-time.mjs; tools/god-skill holds no tests, #6562): the sentence timer's pure parts: the stand-in agent's script, the message it heard, and the three times.
+// #8151 (tools/release/god-sentence-time.mjs): the sentence timer's pure parts: the stand-in agent's script, the message it heard, and the three times.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { CAFE, fill, mailOf, pick, sentenceOk, takeTimes } from './god-sentence-time.mjs';
