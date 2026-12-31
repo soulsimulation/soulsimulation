@@ -2,9 +2,9 @@
 // and its return from the record and the clock only, the same after a jump in time as played through.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { sampleTake } from '../../../../mars/viewer/engine/take/replay.ts';
-import type { Take } from '../../../../mars/viewer/engine/take/types.ts';
-import { GESTURE_RETURN } from '../../../../mars/viewer/app/engine-view/activity-poses.ts';
+import { sampleTake } from '../replay/take/replay.ts';
+import type { Take } from '../replay/take/types.ts';
+import { GESTURE_RETURN } from '../people/activity-poses.ts';
 import { cut, gestureFrom } from './take-gestures.ts';
 import { GESTURE_SPAN_TAIL, TICK_US, chunkOf, gestureSpanRec, type Body } from './takes.ts';
 

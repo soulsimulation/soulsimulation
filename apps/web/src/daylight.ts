@@ -1,14 +1,14 @@
 // P7d: the world's daylight (sky colour, sun, fill) in its own module, so a phone's early renderer (early-render.ts) can
 // light the first frame without WorldGeometry's code. WorldGeometry re-exports it.
 import * as THREE from 'three';
-import { solarPosition } from '../../../mars/viewer/engine/env/sun.ts';
+import { solarPosition } from './light/env/sun.ts';
 import { siteNorthOffset } from './site-north.ts';
 import { sunSite } from './sun-site.ts';
 import { glintUnder } from './glint-hue.ts';
 import {createEdenDaylight} from './atmosphere/visual-transitions.ts';
 import {shadowFollowBox,installStableShadowFilter,installBakedSunShadow} from './rendering/WorldLook.ts';
-import { daylightFactors } from '../../../mars/viewer/engine/env/daylight.ts';
-import { fitNearPlane } from '../../../mars/viewer/lib/depth-fit.ts';
+import { daylightFactors } from './light/env/daylight.ts';
+import { fitNearPlane } from './drawing/depth-fit.ts';
 const DAY_SKY = new THREE.Color('#a6bed0'), NIGHT_SKY = new THREE.Color('#121a2b'), DUSK_SKY = new THREE.Color('#d99a6c');
 const SUN_WHITE = new THREE.Color('#fff2dc'), SUN_WARM = new THREE.Color('#ffb36b');
 
@@ -100,7 +100,7 @@ export class Daylight {
     scene.add(this.fill, this.fill.target);
     scene.background = DAY_SKY.clone();
     // Depth precision (flickering layered surfaces): fit every perspective camera's near plane to its height
-    // above the ground just before the scene is drawn (lib/depth-fit.ts). Chained with any existing hook.
+    // above the ground just before the scene is drawn (drawing/depth-fit.ts). Chained with any existing hook.
     const previous = this.previousBeforeRender = scene.onBeforeRender;
     this.beforeRender = function (this: THREE.Object3D, renderer, s, camera, geometry, material, group) { fitNearPlane(camera); previous.call(this, renderer, s, camera, geometry, material, group); };
     scene.onBeforeRender = this.beforeRender;

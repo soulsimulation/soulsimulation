@@ -71,6 +71,8 @@ const v2Paths = extra => new RegExp(`^(?:${V2_EVERY}${extra ? `|${extra}` : ''})
 // rust and sim also read the Soul Actions cases (packages/form-rules/cases): replica's rules and who-may tests and
 // sim's who-may test check each case on the Rust rules (#6364).
 const FORM_CASES = String.raw`packages/form-rules/cases/`;
+/** What the prepared bodies are made from outside v2 (v2/tools/import-body): the creatures, their poses and the water they swim in, and the motion's numbers. */
+const BODY_SOURCES = String.raw`apps/web/src/(?:people/(?:bodies/|creatures\.ts$)|ground/spatial/ground\.ts$)|packages/protocol/src/(?:body-motion|action-profile|math)\.ts$`;
 export const V2_PATHS = {
   rust: v2Paths(String.raw`v2/client/|${FORM_CASES}`),
   // sim runs whenever rust does, but for the client pin alone (#9490): Clippy and the form rules in WASM moved to it from there.
@@ -88,7 +90,7 @@ export const V2_PATHS = {
   // optimised applies the Eden showcase plans to current Eden with the pinned client (ci.sh showcase-plans, #7058), makes
   // the page's bodies, and builds the entries runner and runs its tests on the kinds' cases (tools/entry/v2, v2.mjs and
   // v2-runner.test.mjs; #7672).
-  optimised: v2Paths(String.raw`v2/client/|worlds/(?:templates/eden-2026\.json$|patches/eden-2026-showcase-)|${FORM_CASES}|tools/entry/v2`),
+  optimised: v2Paths(String.raw`v2/client/|worlds/(?:templates/eden-2026\.json$|patches/eden-2026-showcase-)|${FORM_CASES}|tools/entry/v2|${BODY_SOURCES}`),
 };
 const WORLDD_LEGS = V2_LEGS.filter(leg => leg.startsWith('worldd'));
 /** Folders whose readers among the v2 legs are known (#9723): a file here runs those legs. A file in none of them runs the
@@ -127,8 +129,8 @@ const KIT_MODULES = SHARE.flatMap(path => {
 }).join('|');
 /** What the ops-tools job tests (#6362): the release tools, the runner setup, v2's release and proxy tools, the world
  * kit's pack and the modules it carries, and the release, client-ship and kit workflows; the connector's install, its
- * unit, and the client pin (0.159) with the switch client-ship runs (#6099). */
-export const OPS_PATHS = new RegExp(String.raw`^(?:tools/(?:release|ci|kit)/|v2/tools/ops/(?:release|proxy|tests)/|v2/tools/ops/(?:install\.sh|units/souls-mcp\.service)$|v2/client/(?:release\.json|pin\.mjs|served/(?:serve|switch)\.mjs)$|\.github/workflows/(?:release(?:-v2)?|client-ship|kit)\.yml$|(?:${KIT_MODULES})$)`);
+ * unit, and the client pin (0.159) with the switch client-ship runs (#6099); the camera, which a release's stage draws with. */
+export const OPS_PATHS = new RegExp(String.raw`^(?:tools/(?:release|ci|kit)/|v2/tools/ops/(?:release|proxy|tests)/|v2/tools/ops/(?:install\.sh|units/souls-mcp\.service)$|v2/client/(?:release\.json|pin\.mjs|served/(?:serve|switch)\.mjs)$|packages/(?:camera/src/|protocol/src/math\.ts$)|\.github/workflows/(?:release(?:-v2)?|client-ship|kit)\.yml$|(?:${KIT_MODULES})$)`);
 export const PICKUP_PATHS = /^v2\/client\/(?:release\.json$|pin(?:\.test)?\.mjs$|test\/compat\/|served\/(?:switch|serve)\.mjs$)/;
 
 export const JOBS = [
@@ -146,15 +148,16 @@ export const JOBS = [
   // #6362: the release and operations tools' own tests, when they or the release workflows change, and in the full runs.
   { name: 'ops-tools', kind: 'ops-tools', light: true, assets: false, steps: [], paths: OPS_PATHS },
   // paths: search-facts.test.mjs pins a hash of Eden's exported facts, which the exporter makes from the kinds and these packages (#11205).
-  { name: 'client-cli', kind: 'client-cli', light: true, assets: true, steps: ['V3-client-cli'], paths: /^(?:(?:content\/kinds|packages\/(?:world-compiler|ground|generators)\/src|v2\/tools\/import-eden\/export)\/|v2\/client\/release\.json$)/ },
-  // V3-mars-engine (`pnpm test:mars`): the page imports the renderer's engine modules under mars/viewer/engine. Picked by
+  // Its search tests also draw with the camera and make the prepared bodies.
+  { name: 'client-cli', kind: 'client-cli', light: true, assets: true, steps: ['V3-client-cli'], paths: new RegExp(String.raw`^(?:(?:content/kinds|packages/(?:world-compiler|ground|generators|camera)/src|v2/tools/import-eden/export)/|${BODY_SOURCES}|v2/client/release\.json$)`) },
+  // V3-mars-engine (`pnpm test:mars`): the tests of the page's people, things and replay. Picked by
   // apps/web (the scope map) and mars/ (unmapped: every job), and in the full runs. Never heavy: as the native leg it
   // replaces (#1162), its camera budgets are wall time, which a shared host under load misses.
   { name: 'mars-engine', kind: 'mars-engine', assets: true, steps: ['V3-mars-engine'] },
   // Also no suite of the path map (#1111). It runs the tools' own tests (tool-tests.mjs, #8840); one holds docs/site/client
   // to the client the pin names, so the pin picks it. Others import about a hundred of the page's modules, and with them the
-  // kit's (core-kit), or read their files by their text, so both pick it (#11205).
-  { name: 'soul-tools', kind: 'soul-tools', light: true, assets: false, steps: [], paths: new RegExp(String.raw`^(?:(?:content|packages/form-rules|packages/world-compiler/src/core-kit|docs/site/client|apps/web/(?:src|test)|${TOOL_DIRS.join('|')})/|v2/client/release\.json$)`) },
+  // kit's (core-kit), the camera's and six of protocol's, or read their files by their text, so both pick it (#11205).
+  { name: 'soul-tools', kind: 'soul-tools', light: true, assets: false, steps: [], paths: new RegExp(String.raw`^(?:(?:content|packages/camera/src|packages/form-rules|packages/world-compiler/src/core-kit|docs/site/client|apps/web/(?:src|test)|${TOOL_DIRS.join('|')})/|packages/(?:protocol/src/(?:action-profile|body-motion|hash|math|rng|spatial)|engine-contract/src/office-stair-guards)\.ts$|v2/client/release\.json$)`) },
   // The kinds' case files (packages/form-rules/cases) and the entry gates that run them (tools/entry): only when a kind,
   // an activity's short file (content/activities, #6478), a case, the form rules or the entry tools change (`pathsOnly`:
   // full scope on a pull request, merge group or push never adds it), and in the daily full run on main. Two entry tests

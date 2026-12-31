@@ -34,7 +34,7 @@ import * as THREE from '../../../mars/viewer/node_modules/three/build/three.modu
 import { inPlace, merge, parseModel, fitRigid, bakeModel } from './bake.ts';
 import { decodedGeometry } from './decode-draco.ts';
 import { encodeMesh, simplify, type LodMesh } from './lod.ts';
-import type { BodyMotion } from '../../../mars/viewer/engine/bodies/motion.ts';
+import type { BodyMotion } from '../../../packages/protocol/src/body-motion.ts';
 
 const REPO = resolve(import.meta.dirname, '../../..');
 /** Today's body admission limits (`apps/server/src/edge/body/admission.ts`, 0.134 D3: a copy, so this tool keeps
@@ -83,13 +83,13 @@ function kit(): string {
     ['validate.mjs', 'tools/body-authoring/validate.mjs'],
     ['rig.ts', 'tools/body-authoring/admit/rig.ts'],
     ['upload-validation.ts', 'tools/body-authoring/admit/validate.ts'],
-    ['action-profile.ts', 'mars/viewer/engine/bodies/action-profile.ts'],
-    ['motion.ts', 'mars/viewer/engine/bodies/motion.ts'],
+    ['action-profile.ts', 'packages/protocol/src/action-profile.ts'],
+    ['motion.ts', 'packages/protocol/src/body-motion.ts'],
   ];
   for (const [to, from] of files) copyFileSync(join(REPO, from), join(dir, to));
   const admission = readFileSync(join(REPO, 'tools/body-authoring/admit/admission.ts'), 'utf8')
-    .replace('../../../mars/viewer/engine/bodies/motion.ts', './motion.ts')
-    .replace('../../../mars/viewer/engine/bodies/action-profile.ts', './action-profile.ts');
+    .replace('../../../packages/protocol/src/body-motion.ts', './motion.ts')
+    .replace('../../../packages/protocol/src/action-profile.ts', './action-profile.ts');
   writeFileSync(join(dir, 'admission.ts'), admission);
   return dir;
 }

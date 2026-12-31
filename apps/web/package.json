@@ -22,7 +22,8 @@
     "three": "^0.187.0",
     "tone": "15.1.22",
     "@souls/generators": "workspace:*",
-    "meshoptimizer": "^1.1.1"
+    "meshoptimizer": "^1.1.1",
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "esbuild": "0.28.2",

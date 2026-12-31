@@ -4,7 +4,7 @@
 // (node:zlib); the server runs it in a child process (apps/server/src/portrait/render-worker.mjs).
 import * as THREE from 'three';
 import {deflateSync} from 'node:zlib';
-import {createRig} from '../../../../mars/viewer/app/engine-view/people.ts';
+import {createRig} from '../people/people.ts';
 import type {HumanoidKit} from './compose.ts';
 import {resolveLook} from './look.ts';
 import {FACE_FILL, KIT_FACE, portraitTint} from '../SoulAvatars.ts';

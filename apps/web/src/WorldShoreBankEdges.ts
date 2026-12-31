@@ -1,4 +1,4 @@
-import type {NativeShoreTerrainInput} from '../../../mars/viewer/app/engine-view/content/environment/native-shore-terrain.ts';
+import type {NativeShoreTerrainInput} from './old-worlds/content/environment/native-shore-terrain.ts';
 /** The closure mesh's name (WorldGeometry). */
 export const SHORE_BANK_EDGE_NAME='Captured shore north/south visual bank edge closure (no support)';
 /** The flat backdrop a cosmetic landscape replaces: the outside-ground planes and the bank closure that only joins the

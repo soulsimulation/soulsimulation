@@ -1,9 +1,9 @@
 import * as THREE from 'three';
-import { sampleTake, type TakeFrame } from '../../../mars/viewer/engine/take/replay.ts';
-import type { Take } from '../../../mars/viewer/engine/take/types.ts';
-import type { Entity } from '../../../mars/viewer/engine/world/types.ts';
-import { projectPlatformFrame } from '../../../mars/viewer/app/engine-view/recorded-platforms.ts';
-import type { PlatformFloor } from '../../../mars/viewer/lib/platform-floor.ts';
+import { sampleTake, type TakeFrame } from './replay/take/replay.ts';
+import type { Take } from './replay/take/types.ts';
+import type { Entity } from './things/catalog/types.ts';
+import { projectPlatformFrame } from './replay/recorded-platforms.ts';
+import type { PlatformFloor } from './ground/platform-floor.ts';
 
 /** P1 phones: the people view of a new world's first frames, while the people renderer (people-kit.ts: TakePeople and
  *  the Mars viewer's humans, fixtures and components behind it, ~100 KB compressed) is still downloading after the

@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import {clone} from 'three/addons/utils/SkeletonUtils.js';
-import {floaterModel} from '../../../mars/viewer/engine/bodies/models.ts';
+import {floaterModel} from './people/bodies/models.ts';
 export const soulAvatars={images:new Map<string,string>(),sources:new Map<string,{entityId:string;model:string;bodyRoot:string}>(),events:new EventTarget(),wanted:new Map<string,number>()};
 /** A portrait shown on the page (a SoulAvatar mounted): the world draws portraits only for these. → its release */
 export function wantPortrait(id:string){soulAvatars.wanted.set(id,(soulAvatars.wanted.get(id)??0)+1);return()=>{const n=(soulAvatars.wanted.get(id)??1)-1;if(n>0)soulAvatars.wanted.set(id,n);else soulAvatars.wanted.delete(id);};}

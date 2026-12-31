@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import * as THREE from 'three';
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
-import {eachSkinnedWorld,restNeed,computeBodySphere} from '../../../mars/viewer/app/engine-view/humans.ts';
+import {eachSkinnedWorld,restNeed,computeBodySphere} from '../src/people/humans.ts';
 
 async function rig(name:string){
  const source=readFileSync(new URL(`../../../mars/viewer/public/modular/environment/animated-${name}.glb`,import.meta.url));

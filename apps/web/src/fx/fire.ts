@@ -1,4 +1,4 @@
-// W2: old Eden's animated fire (mars/viewer/app/engine-view/fire.ts), ported for entity worlds without its point light
+// W2: old Eden's animated fire (apps/web/src/things/fire.ts), ported for entity worlds without its point light
 // (the night map's flickering pool lights it instead; a per-fire PointLight recompiles every material). A glowing coal
 // bed, crossed flame tongues shaded by scrolling value noise (one draw), rising embers and thin smoke (GPU-animated
 // points, one draw each). Size classes: 'candle' is one tongue; 'torch' adds embers; 'full' adds the coal bed and smoke.

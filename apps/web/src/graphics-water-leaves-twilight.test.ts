@@ -2,10 +2,10 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import {createEdenDaylight,visualDaylight,leafSpell,visualWindStrength,TWILIGHT_WORLD_HOURS} from './atmosphere/visual-transitions.ts';
-import {sunTimes,parseLocalDateTime} from '../../../mars/viewer/engine/env/sun.ts';
+import {sunTimes,parseLocalDateTime} from './light/env/sun.ts';
 import {Rain,LEAVES} from './atmosphere/rain.ts';
-import {createConnectedNativeShore} from '../../../mars/viewer/app/engine-view/content/environment/connected-native-shore.ts';
-import {EDEN_WATER_DAYLIGHT} from '../../../mars/viewer/app/engine-view/content/environment/eden-water-readability/daylight.ts';
+import {createConnectedNativeShore} from './old-worlds/content/environment/connected-native-shore.ts';
+import {EDEN_WATER_DAYLIGHT} from './light/eden-water-readability/daylight.ts';
 import {shoreBankEdgePositions} from './WorldShoreBankEdges.ts';
 // Exact normalized public ground fixture SHA0a1ee95b2a7770996e6c098c048bb8b1b03fbbb69acc4ab18c4e2941f474441e.
 const row=[-3.5,-3.5,-3.5,-3.5,-3.5,-3.5,-3.5,-3.5,-3.5,-3.5,-3.5,-3.5,-3.2,-2.9,-2.6,-2.3,-2,-1.87,-1.74,-1.6099999999999999,-1.48,-1.35,-1.22,-1.0899999999999999,-0.96,-0.8300000000000001,-0.7,-0.5700000000000001,-0.43999999999999995,-0.31000000000000005,-0.17999999999999994,-0.050000000000000044,0,0,0];
@@ -41,7 +41,7 @@ void test('one-third fewer leaves, smooth seeded light/heavy spells, rain/motes 
  assert.equal(rain.uniforms.uRain.value.w,leafSpell(50,1));rain.update2(50,0,0,1,new THREE.PerspectiveCamera(),1,0,0);assert.equal(rain.lines.visible,false);rain.dispose();
 });
 void test('actual Daylight Eden opt-in resets same-clock cache and smooth hemi tint, legacy solar factor retained',async()=>{
- const {Daylight}=await import('./WorldGeometry.ts');const {solarPosition}=await import('../../../mars/viewer/engine/env/sun.ts');const {daylightFactors}=await import('../../../mars/viewer/engine/env/daylight.ts');
+ const {Daylight}=await import('./WorldGeometry.ts');const {solarPosition}=await import('./light/env/sun.ts');const {daylightFactors}=await import('./light/env/daylight.ts');
  const scene=new THREE.Scene(),d=new Daylight(scene);const stamp=sunTimes('2026-10-09T12:00').sunriseLocal!;
  d.update(stamp);assert.equal(d.daylight,daylightFactors(solarPosition(stamp).elevationDeg).daylight);
  d.setNightLighting(true);d.update(stamp);assert.ok(Math.abs(d.daylight!-.5)<1e-12);

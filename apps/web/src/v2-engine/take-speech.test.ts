@@ -1,8 +1,8 @@
 // #4175: what a v2 Soul says reaches the old page's speech layer (its `talk` lines) and the take's events, in order, once.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { takeEvents } from '../../../../mars/viewer/engine/take/replay.ts';
-import type { Take } from '../../../../mars/viewer/engine/take/types.ts';
+import { takeEvents } from '../replay/take/replay.ts';
+import type { Take } from '../replay/take/types.ts';
 import { V2Bridge } from './bridge.ts';
 import { TICK_US } from './takes.ts';
 import { hearersOf, isPublic, talkOf } from './take-speech.ts';

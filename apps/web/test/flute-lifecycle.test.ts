@@ -1,4 +1,4 @@
-import {test} from 'node:test';import assert from 'node:assert/strict';import{readFileSync}from'node:fs';import{GLTFLoader}from'three/addons/loaders/GLTFLoader.js';import{HumanViews,type SampledHuman}from'../../../mars/viewer/app/engine-view/humans.ts';import{templateFromGltf}from'../../../mars/viewer/app/engine-view/people.ts';
+import {test} from 'node:test';import assert from 'node:assert/strict';import{readFileSync}from'node:fs';import{GLTFLoader}from'three/addons/loaders/GLTFLoader.js';import{HumanViews,type SampledHuman}from'../src/people/humans.ts';import{templateFromGltf}from'../src/people/people.ts';
 async function views(){
  const source=readFileSync(new URL('../../../mars/viewer/public/modular/environment/animated-casual.glb',import.meta.url));
  const jsonSize=source.readUInt32LE(12),json=JSON.parse(source.subarray(20,20+jsonSize).toString()),binHeader=20+jsonSize;

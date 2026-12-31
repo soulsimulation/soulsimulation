@@ -5,7 +5,7 @@
 // on held notes, and a soft in-breath where a phrase ends. Through the microphone: a little presence, light compression
 // and a touch of room reverb. Each note is scheduled once at the AudioContext time of its world second, the same moment
 // the piano's note sounds, so the voice never drifts from the music. Works in an OfflineAudioContext too (renderVoice).
-import type { SungNote, Syllable } from '../../../../mars/viewer/app/engine-view/piano-score.ts';
+import type { SungNote, Syllable } from '../people/piano-score.ts';
 
 /** Formants of sung vowels (an alto/mezzo singer): centre Hz, boost dB, bandwidth Hz. */
 type Formants = [number, number, number][];

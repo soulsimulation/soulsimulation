@@ -3,8 +3,8 @@
 // id, which the record says in the body's public link.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { sampleTake } from '../../../../mars/viewer/engine/take/replay.ts';
-import type { Take } from '../../../../mars/viewer/engine/take/types.ts';
+import { sampleTake } from '../replay/take/replay.ts';
+import type { Take } from '../replay/take/types.ts';
 import { V2Bridge } from './bridge.ts';
 import { nodeRec, nodesOf } from './history-nodes.ts';
 import { V2History } from './history.ts';

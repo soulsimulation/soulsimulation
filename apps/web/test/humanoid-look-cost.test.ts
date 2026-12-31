@@ -7,7 +7,7 @@ import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
 import {HumanoidKit} from '../src/humanoid/compose.ts';
 import {posedPoints,skinMatrices} from '../src/humanoid/arms.ts';
 import {calfMissing} from '../src/humanoid/calves.ts';
-import {createRig} from '../../../mars/viewer/app/engine-view/people.ts';
+import {createRig} from '../src/people/people.ts';
 const kit=new HumanoidKit(new GLTFLoader(),'/modular/humanoid/',async url=>{const b=readFileSync(new URL('../../../mars/viewer/public'+url,import.meta.url));return b.buffer.slice(b.byteOffset,b.byteOffset+b.byteLength) as ArrayBuffer;});
 
 test('posedPoints gives the places SkinnedMesh.getVertexPosition gives, bit for bit',async()=>{

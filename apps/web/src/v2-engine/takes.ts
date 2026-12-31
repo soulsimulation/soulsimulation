@@ -1,5 +1,5 @@
 // Stage 3 of the 0.131 recovery plan (#4153): the old page draws a world the new engine runs. The page does not run an
-// engine: it samples recorded take chunks (mars/viewer/engine/take/replay.ts). This module turns the new engine's public
+// engine: it samples recorded take chunks (apps/web/src/replay/take/replay.ts). This module turns the new engine's public
 // body samples (source/'s reader: world time in µs, positions in µm) into those chunks, so LiveWorld, its
 // renderer and its camera stay as they are. Pure: no page, no socket, no clock.
 //
@@ -9,24 +9,24 @@
 
 import { playedAt, soloAt } from './played-at.ts';
 import { heldAt, heldEntriesAt, instrumentOf, postureOf, type Held, type Plays, type Seat } from './take-bodies.ts';
-import type { LieIn } from '../../../../mars/viewer/app/engine-view/lie-in.ts';
-import { feetTimes } from '../../../../mars/viewer/app/engine-view/foot-points.ts';
-import { STAYS, type Hangs } from '../../../../mars/viewer/app/engine-view/hanging.ts';
-import { LYING } from '../../../../mars/viewer/app/engine-view/activity-poses.ts';
-import type { Levers, Pulls } from '../../../../mars/viewer/app/engine-view/levers.ts';
-import type { HeldSet, ConsumeMove } from '../../../../mars/viewer/app/engine-view/held-entry.ts';
-import { DRINK_AT } from '../../../../mars/viewer/app/engine-view/at-a-thing.ts';
+import type { LieIn } from '../people/lie-in.ts';
+import { feetTimes } from '../people/foot-points.ts';
+import { STAYS, type Hangs } from '../people/hanging.ts';
+import { LYING } from '../people/activity-poses.ts';
+import type { Levers, Pulls } from '../people/levers.ts';
+import type { HeldSet, ConsumeMove } from '../people/held-entry.ts';
+import { DRINK_AT } from '../people/at-a-thing.ts';
 import { GESTURES, LOOPS, SEATED_GESTURES, riseLand, consumeAt, glideOf, gestureHandAt, loopHandAt, moveHandAt, juggleAt, pointAimAt, gestureNow, pressAt, touchAt, otherTouchAt, takenAt, reachesAt, reachesCut, REACH, REACH_IN, REACH_HOLD, REACH_OUT, type Gesture, type SeatMove } from './take-gestures.ts';
-import { juggleBallsOut } from '../../../../mars/viewer/engine/items/juggle-pattern.ts';
+import { juggleBallsOut } from '../things/items/juggle-pattern.ts';
 import { markOf, type Talk } from './take-speech.ts';
-import type { HoldLineTake } from '../../../../mars/viewer/app/engine-view/hold-line-pose.ts';
+import type { HoldLineTake } from '../people/hold-line-pose.ts';
 import { standsAfter, holdLineAt, ladderClimbs, onLineAt, type HoldClimb } from './take-holds.ts';
 
 import { DT, TICK_US } from './tick.ts';
 export { DT, TICK_US };
 /** Ticks a chunk: one second, as the old server streams them. */
 export const TICKS = 20;
-/** The take's quanta (mars/viewer/engine/take/types.ts): mm, mrad, cm/s. */
+/** The take's quanta (apps/web/src/replay/take/types.ts): mm, mrad, cm/s. */
 const POS_Q = 1000, ANG_Q = 1000, SPEED_Q = 100;
 /** Slower than this (m/s) a body stands. */
 const WALKING = 0.05;
@@ -108,7 +108,7 @@ export type RecordedChunk = { fromTick: number; toTick: number; take: Record<str
  *  The world carries a climber straight up at the foot, then across to the face and onto the floor there. */
 export type Ladder = { link: string; foot: [number, number]; face: [number, number]; y0: number; y1: number };
 
-/** E205: the take's `on` for a climb (mars/viewer/app/engine-view/frame-gait.ts `ladderOf` reads it; kept here so the
+/** E205: the take's `on` for a climb (apps/web/src/people/frame-gait.ts `ladderOf` reads it; kept here so the
  *  take's chunk does not load the renderer's pose code): `ladder:<link>|ax,az,hx,hz,ground,top,ex,ez`, metres, world. */
 export function ladderOn(link: string, l: { axis: [number, number]; hold: [number, number]; ground: number; top: number; exit: [number, number] }): string {
   const f = (v: number) => (Math.round(v * 1000) / 1000).toString();
@@ -267,7 +267,7 @@ export function positionAt(s: readonly WorldSample[], t: number): [number, numbe
 
 import { downThere, groundAt, restAt, type OnGround, type Rest } from './asleep-ground.ts';
 import { DOING } from './doing.ts';
-import { KNEELS } from '../../../../mars/viewer/app/engine-view/kneels.ts';
+import { KNEELS } from '../people/kneels.ts';
 import { carryHeadings, type CarryHeading } from './carry-heading.ts'; // a native carry's facing; here, beside its one use
 
 /** Ground speed (m/s) and heading at t: of the segment around t; heading of the last segment that moved before it.
@@ -655,7 +655,7 @@ export function facingHandoffs(samples: readonly WorldSample[], heading: number,
 }
 
 /** How long a let-go hand hold stays in the take after it ends, µs: the old renderer lowers both arms over it
- *  (mars/viewer/engine/social/hand-hold.ts RELEASE_SECONDS), and an idle gesture held off meanwhile is back in full (hand-games.ts
+ *  (apps/web/src/people/social/hand-hold.ts RELEASE_SECONDS), and an idle gesture held off meanwhile is back in full (hand-games.ts
  *  HOLD_OFF, FADE): 0.9 + 1 + 1.4 s. At 2.6 s a hand jumped by half that gesture (#12068). */
 const HOLD_TAIL = 3_300_000;
 

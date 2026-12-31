@@ -4,8 +4,8 @@ import * as THREE from 'three';
 import { WorldRenderedVisibility } from '../src/WorldRenderedVisibility.ts';
 import { answersNothing } from '../src/WorldVisibilityInstances.ts';
 import { WorldBroadcast } from '../src/WorldBroadcast.ts';
-import type { Entity } from '../../../mars/viewer/engine/world/types.ts';
-import type { SampledEntity } from '../../../mars/viewer/engine/take/replay.ts';
+import type { Entity } from '../src/things/catalog/types.ts';
+import type { SampledEntity } from '../src/replay/take/replay.ts';
 
 // #2617: rays visit only the objects an XZ grid says their segment can meet (WorldVisibilityInstances.along). Every
 // answer, and so every Broadcast choice, must be what visiting every object gives.

@@ -7,11 +7,11 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
-import {HumanViews,type SampledHuman} from '../../../mars/viewer/app/engine-view/humans.ts';
-import {templateFromGltf,type Template} from '../../../mars/viewer/app/engine-view/people.ts';
-import {hashId} from '../../../mars/viewer/app/engine-view/people-light.ts';
-import {easedOut,gaitSegments,lastFullStride,walkWeightAt} from '../../../mars/viewer/app/engine-view/walk-ease.ts';
-import {POS_Q,type PoseSample} from '../../../mars/viewer/engine/take/types.ts';
+import {HumanViews,type SampledHuman} from '../src/people/humans.ts';
+import {templateFromGltf,type Template} from '../src/people/people.ts';
+import {hashId} from '../src/people/people-light.ts';
+import {easedOut,gaitSegments,lastFullStride,walkWeightAt} from '../src/people/walk-ease.ts';
+import {POS_Q,type PoseSample} from '../src/replay/take/types.ts';
 
 const DT=.05;
 let tpl:Template|null=null;

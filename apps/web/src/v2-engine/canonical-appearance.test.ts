@@ -7,7 +7,7 @@ import {readFileSync} from 'node:fs';import {registerHooks} from 'node:module';
 import * as THREE from 'three';
 import '../gen-mesh/kit.mesh.ts';
 import {weather} from '../gen-mesh/thing-wear.ts';import {entityId} from './entity-id.ts';
-import {heldProjections} from '../../../../mars/viewer/app/engine-view/held-projection.ts';
+import {heldProjections} from '../people/held-projection.ts';
 // Production emitter + real source definitions; the fixture decoder has a single independent retained native answer.
 import {canonicalAppearance} from '../../../../tools/world-launcher/canonical-appearance.mjs';
 const KIND='eden:soup_bowl@12207564419b011f4ce981686d39b826d5d31c2efb240185c0fead65f515f3cd162f';

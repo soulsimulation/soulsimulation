@@ -482,9 +482,7 @@ jobs:
               pnpm test:client
               ;;
             mars-engine)
-              # V3-mars-engine: the renderer's engine modules the page imports (mars/viewer/engine), formerly the native leg
-              pnpm test:mars
-              # the renderer's tests beside its sources (tool-tests.mjs rendererTests, #8840)
+              # V3-mars-engine: the tests of the page's people, things and replay (tool-tests.mjs rendererTests, #8840); by hand `pnpm test:mars`
               mapfile -t files < <(node .github/scripts/tool-tests.mjs renderer | grep .)
               node --import=./tools/test-harness/web-loader.mjs --test --test-concurrency=4 "${files[@]}"
               ;;

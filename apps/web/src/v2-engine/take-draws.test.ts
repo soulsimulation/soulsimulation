@@ -3,13 +3,13 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
-import { sampleTake } from '../../../../mars/viewer/engine/take/replay.ts';
-import type { Take } from '../../../../mars/viewer/engine/take/types.ts';
-import { libraryPick } from '../../../../mars/viewer/app/engine-view/clip-library.ts';
-import { ACTIVITY_OVERLAYS, CYCLES, FACE_DOWN, LYING, POSE_IDS, RETURNS, activityFrame, type KeyedDrawing } from '../../../../mars/viewer/app/engine-view/activity-poses.ts';
+import { sampleTake } from '../replay/take/replay.ts';
+import type { Take } from '../replay/take/types.ts';
+import { libraryPick } from '../people/clip-library.ts';
+import { ACTIVITY_OVERLAYS, CYCLES, FACE_DOWN, LYING, POSE_IDS, RETURNS, activityFrame, type KeyedDrawing } from '../people/activity-poses.ts';
 import { drawsOf, moduleOf } from '../../../../tools/entry/draws.mjs';
 import { DRAWS } from './draws.generated.ts';
-import { recordedHeldSet } from '../../../../mars/viewer/app/engine-view/held-entry.ts';
+import { recordedHeldSet } from '../people/held-entry.ts';
 import { GESTURES, LOOP_HOLD, LOOPS, SEATED_GESTURES, gestureFrom, gestureOf, juggleFrom } from './take-gestures.ts';
 import { chunkOf, TICK_US, type Body } from './takes.ts';
 

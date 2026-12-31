@@ -1,6 +1,6 @@
 import test from 'node:test';import assert from 'node:assert/strict';
-import {fluteNotes,pianoNotes,FLUTE_FADE} from '../../../mars/viewer/app/engine-view/piano-score.ts';
-import {activityFrame} from '../../../mars/viewer/app/engine-view/activity-poses.ts';
+import {fluteNotes,pianoNotes,FLUTE_FADE} from './people/piano-score.ts';
+import {activityFrame} from './people/activity-poses.ts';
 import {FluteAudio} from './gen-mesh/flute-audio.ts';
 
 test('flute melody composes on the unchanged piano clock, with finite entry and partial release',()=>{

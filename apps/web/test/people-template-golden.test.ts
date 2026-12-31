@@ -7,8 +7,8 @@ import {readFileSync} from 'node:fs';
 import {createHash} from 'node:crypto';
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
 import type * as THREE from 'three';
-import {createRig,templateFromGltf,templateFromGltfAsync} from '../../../mars/viewer/app/engine-view/people.ts';
-import {HumanViews} from '../../../mars/viewer/app/engine-view/humans.ts';
+import {createRig,templateFromGltf,templateFromGltfAsync} from '../src/people/people.ts';
+import {HumanViews} from '../src/people/humans.ts';
 
 async function load(name:string){
  const source=readFileSync(new URL(`../../../mars/viewer/public/modular/environment/animated-${name}.glb`,import.meta.url));

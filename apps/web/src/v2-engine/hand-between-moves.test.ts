@@ -11,12 +11,12 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { V2Bridge } from './bridge.ts';
 import { setKindEntries } from './kind-entries.ts';
 import { seededLooksReady } from './take-bodies.ts';
-import type { Take } from '../../../../mars/viewer/engine/take/types.ts';
-import { CHARACTER_WIRE } from '../../../../mars/viewer/app/engine-view/character-wire.ts';
-import { HumanViews, setHumanGround } from '../../../../mars/viewer/app/engine-view/humans.ts';
-import { templateFromGltf } from '../../../../mars/viewer/app/engine-view/people.ts';
-import { TakePeople } from '../../../../mars/viewer/app/engine-view/take-replay.ts';
-import { sampleOne, sampleTake } from '../../../../mars/viewer/engine/take/replay.ts';
+import type { Take } from '../replay/take/types.ts';
+import { CHARACTER_WIRE } from '../people/character-wire.ts';
+import { HumanViews, setHumanGround } from '../people/humans.ts';
+import { templateFromGltf } from '../people/people.ts';
+import { TakePeople } from '../replay/take-replay.ts';
+import { sampleOne, sampleTake } from '../replay/take/replay.ts';
 
 await seededLooksReady();
 const Q = 2 ** 30, T0 = 1_000_000_000_000, PART = 500_000, FRAME = 1_000_000 / 60;

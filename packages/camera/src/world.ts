@@ -1,7 +1,7 @@
 // World in: the solids a camera may not enter and cannot see through, as plain data.
 // A god world's `/v1/scene` carries no obstacles (its buildings live in the entity model), so the camera's world is
 // built from the model's own footprints (the boxes navigation already uses). Nothing here reads a renderer.
-import type { Obstacle, SpatialScene } from '../../../mars/viewer/engine/spatial/types.ts';
+import type { Obstacle, SpatialScene } from '../../protocol/src/spatial.ts';
 
 /** A world-frame footprint box as `WorldModel.footprint` returns it (yaw turns the other way from the engine's OBB2). */
 export type Footprint = { c: readonly [number, number]; half: readonly [number, number]; yaw: number; y0: number; y1: number };

@@ -2,7 +2,7 @@ import type {Entity} from '../../../packages/engine-contract/src/index.ts';
 import {admitBodyGLB,bindBodyDefinition} from './admission.ts';
 import {validateUpload,BODY_UPLOAD_POLICY} from './validate.ts';
 import {coreAsset} from './core-revisions.ts';
-import {ROLLING_GRIPPER} from '../../../mars/viewer/engine/bodies/action-profile.ts';
+import {ROLLING_GRIPPER} from '../../../packages/protocol/src/action-profile.ts';
 
 // Immutable authored pip@1 (core-revisions.ts). A changed Pip is a new preset id (pip-2); saves keep their original bytes.
 export const PIP_ASSET=coreAsset('pip');

@@ -5,7 +5,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { sampleTake, replayFinalState } from '../../../mars/viewer/engine/take/replay.ts';
+import { sampleTake, replayFinalState } from '../src/replay/take/replay.ts';
 import { validChunks, chunkAt, parseSceneInfo, WorldGeometry } from '../src/WorldGeometry.ts';
 
 type Recorded = { chunks: unknown[]; residentPose: number[]; scene: unknown };

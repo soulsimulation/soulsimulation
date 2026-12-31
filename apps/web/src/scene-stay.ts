@@ -3,9 +3,9 @@
 // loaded once the line is due: until then Broadcast is as it was. It reads and turns Broadcast's own state (`b`), as one with it.
 import { softTurn } from './soft-turn.ts';
 import type * as THREE from 'three';
-import type { CameraPose } from '../../../mars/viewer/engine/camera/shots.ts';
-import type { SampledEntity } from '../../../mars/viewer/engine/take/replay.ts';
-import type { Entity } from '../../../mars/viewer/engine/world/types.ts';
+import type { CameraPose } from '../../../packages/camera/src/shots.ts';
+import type { SampledEntity } from './replay/take/replay.ts';
+import type { Entity } from './things/catalog/types.ts';
 import { speakingNow } from './dialogue-speaking.ts';
 import { liftHorizon } from './broadcast-horizon.ts';
 import type { inFrame, WorldBroadcast } from './WorldBroadcast.ts';

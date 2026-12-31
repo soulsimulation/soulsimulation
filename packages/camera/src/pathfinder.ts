@@ -3,11 +3,11 @@
 // through one, the subject in sight) and scores what is left on how it reads: sight, faces, size in frame, smooth
 // motion, nobody else cutting across the foreground, a level horizon, room ahead of a walker, some parallax. No renderer, no image, no model: the same call
 // plans a shot of recorded history offline, and its moves and scores are what a live camera can hold itself to.
-import { CameraWorld, nearestSolid } from '../../../mars/viewer/engine/camera/geom.ts';
-import { planCameraTrack, type CameraPlan } from '../../../mars/viewer/engine/camera/plan.ts';
-import type { Sampler, ShotSpec, SubjectPose } from '../../../mars/viewer/engine/camera/shots.ts';
-import { CAMERA_TRACK_SCHEMA, type CameraTrackData } from '../../../mars/viewer/engine/camera/track.ts';
-import type { SpatialScene } from '../../../mars/viewer/engine/spatial/types.ts';
+import { CameraWorld, nearestSolid } from './geom.ts';
+import { planCameraTrack, type CameraPlan } from './plan.ts';
+import type { Sampler, ShotSpec, SubjectPose } from './shots.ts';
+import { CAMERA_TRACK_SCHEMA, type CameraTrackData } from './track.ts';
+import type { SpatialScene } from '../../protocol/src/spatial.ts';
 import { anchorAt, anchorTrack, FRAMINGS, MOVES, moveSpec, type Anchor, type Framing, type MoveKind } from './moves.ts';
 
 type Vec3 = [number, number, number];

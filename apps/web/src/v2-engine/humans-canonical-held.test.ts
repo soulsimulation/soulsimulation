@@ -8,12 +8,12 @@ import {registerHooks} from 'node:module';
 import * as THREE from 'three';
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
 import {WorldModel,coreLibrary} from '@souls/world-compiler';
-import {HumanViews,setHumanGround,type SampledHuman} from '../../../../mars/viewer/app/engine-view/humans.ts';
-import {templateFromGltf} from '../../../../mars/viewer/app/engine-view/people.ts';
-import {TakePeople} from '../../../../mars/viewer/app/engine-view/take-replay.ts';
+import {HumanViews,setHumanGround,type SampledHuman} from '../people/humans.ts';
+import {templateFromGltf} from '../people/people.ts';
+import {TakePeople} from '../replay/take-replay.ts';
 import {chunkOf} from './takes.ts';
-import type {Take} from '../../../../mars/viewer/engine/take/types.ts';
-import {CHARACTER_WIRE} from '../../../../mars/viewer/app/engine-view/character-wire.ts';
+import type {Take} from '../replay/take/types.ts';
+import {CHARACTER_WIRE} from '../people/character-wire.ts';
 import {CreatorKinds,setHeldKinds,entityId} from './creator-kinds.ts';
 import '../gen-mesh/kit.mesh.ts';
 

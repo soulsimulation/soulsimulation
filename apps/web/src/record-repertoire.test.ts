@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { pianoNotes, pieceNotes, recordNotes, PIECE_COUNT, PIANO_STEP } from '../../../mars/viewer/app/engine-view/piano-score.ts';
+import { pianoNotes, pieceNotes, recordNotes, PIECE_COUNT, PIANO_STEP } from './people/piano-score.ts';
 import { RECORD_SLEEVES } from '../../../packages/world-compiler/src/core-kit/hand-music.ts';
 import { EXPANDED_RECORD_SLEEVES } from '../../../packages/world-compiler/src/core-kit/record-repertoire.ts';
 

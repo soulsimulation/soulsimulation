@@ -2,8 +2,8 @@ import {AUTHORED_CAMERA_CONTACT_PRECISION} from '../src/WorldAuthoredBoundaries.
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import * as THREE from 'three';
-import {Builder,Materials} from '../../../mars/viewer/app/engine-view/content/assets/eden-regions/kit.ts';
-import {authoredBoundarySweepFraction} from '../../../mars/viewer/lib/authored-boundaries.ts';
+import {Builder,Materials} from '../src/drawing/eden-regions-kit.ts';
+import {authoredBoundarySweepFraction} from '../src/camera/authored-boundaries.ts';
 // A front wall of 10 by 9.3 m with a door of 1.2 by 2.3 m to each balcony: every wall and guard is drawn and registered from the same numbers.
 type Balcony={x:number;floorY:number;width:number;depth:number;index:string};
 const plan:Balcony[]=[{x:-2,floorY:3.12,width:2.6,depth:1.2,index:'1:0'},{x:1.3,floorY:3.12,width:2.6,depth:1.2,index:'1:1'},{x:-2,floorY:6.22,width:2.6,depth:1.2,index:'2:0'}];

@@ -1,8 +1,8 @@
 // B2-4: world diffs and speech share the page's edge log; a world already still when the page opens is drawn.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { sampleTake } from '../../../../mars/viewer/engine/take/replay.ts';
-import type { Take } from '../../../../mars/viewer/engine/take/types.ts';
+import { sampleTake } from '../replay/take/replay.ts';
+import type { Take } from '../replay/take/types.ts';
 import { BEHIND_US, CHUNK, V2Bridge } from './bridge.ts';
 import { TICK_US, TICKS } from './takes.ts';
 import { defaultLookOf, entityWithLook } from './take-bodies.ts';

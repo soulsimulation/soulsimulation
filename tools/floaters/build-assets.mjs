@@ -274,7 +274,7 @@ async function main() {
   const manifest = {
     schema: 'littlemartians-characters/1',
     generatedBy: 'tools/floaters/build-assets.mjs',
-    note: 'Static scanned heads for the floater body family: no rig, no skins, no morph targets; bob, tilt and yaw are applied in code (mars/viewer/engine/bodies/pose.ts).',
+    note: 'Static scanned heads for the floater body family: no rig, no skins, no morph targets; bob, tilt and yaw are applied in code (apps/web/src/people/bodies/pose.ts).',
     facingConvention: 'facing.yaw (radians, about +Y) is applied to the loaded glTF scene inside an orientation group, exactly as flock.html ORIENT does, so the face points along the group\'s -Z travel direction.',
     totalBytes: entries.reduce((s, e) => s + e.bytes, 0),
     models: entries,

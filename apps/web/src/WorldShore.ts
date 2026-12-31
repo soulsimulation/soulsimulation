@@ -1,12 +1,12 @@
 // Web and loaded-rig consumers share exactly one recorded-contact decoder.
-export {shoreDepiction,type ShoreDepiction} from '../../../mars/viewer/app/engine-view/recorded-shore.ts';
+export {shoreDepiction,type ShoreDepiction} from './replay/recorded-shore.ts';
 // Selected render metadata only. Core capture hashing/binding lives in WorldSceneHistory.
 import {hashOf} from '../../../packages/engine-contract/src/hash.ts';
 import {nativeShoreSceneV1Schema,decodeShoreAppearanceSourceV1,type NativeShoreSceneV1} from '../../../packages/engine-contract/src/shore-scene.ts';
-import {inspectNativeShoreTerrain} from '../../../mars/viewer/app/engine-view/content/environment/native-shore-terrain.ts';
-import type {ShoreDesign} from '../../../mars/viewer/app/engine-view/shore-preview.ts';
-import {inspectConnectedNativeShore} from '../../../mars/viewer/app/engine-view/content/environment/connected-native-shore.ts';
-import type {SpatialScene} from '../../../mars/viewer/engine/spatial/types.ts';
+import {inspectNativeShoreTerrain} from './old-worlds/content/environment/native-shore-terrain.ts';
+import type {ShoreDesign} from './ground/shore-preview.ts';
+import {inspectConnectedNativeShore} from './old-worlds/content/environment/connected-native-shore.ts';
+import type {SpatialScene} from '../../../packages/protocol/src/spatial.ts';
 /** The connected commons spatial scene (Core f870 shore placed west of the unmodified commons); WorldCommons binds the same hash. */
 const CONNECTED_COMMONS_SCENE='fb9116a3d8f05b27d4f5358625859176a33f7543d8087bb7b27b209ef6f5a7ba',CONNECTED_BOUNDS=[-62,-30,30,30] as const;
 /** The producer's expansion rule (engine-mars connected-shore.ts): each dry ground is a flat level-0 axis-aligned

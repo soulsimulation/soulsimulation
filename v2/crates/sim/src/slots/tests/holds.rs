@@ -653,7 +653,7 @@ fn a_grip_above_the_place_takes_both_hands_at_the_top_and_until_the_feet_leave_i
     let hands = names(["souls:hand-left", "souls:hand-right"]);
     let at = |d: i64| d;
     let standard = HandReach::of(Build::STANDARD);
-    // with none, #7510's contacts (mars/viewer/app/engine-view/humans-hold-line.test.ts prints the same)
+    // with none, #7510's contacts (apps/web/src/people/humans-hold-line.test.ts prints the same)
     let plain = crate::slots::holds::contacts(
         fixture(1),
         &ladder,

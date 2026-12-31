@@ -2,8 +2,8 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { sampleTake } from '../../../mars/viewer/engine/take/replay.ts';
-import type { Take } from '../../../mars/viewer/engine/take/types.ts';
+import { sampleTake } from './replay/take/replay.ts';
+import type { Take } from './replay/take/types.ts';
 import { carrierPoses, recordedCarriers } from './ride-carriers.ts';
 import { V2Bridge } from './v2-engine/bridge.ts';
 import { bodySlotsOf } from './v2-engine/take-bodies.ts';

@@ -5,8 +5,8 @@
     "isolatedModules": true, "allowImportingTsExtensions": true
   },
   "files": [
-    "../../mars/viewer/engine/test/floaters.test.ts",
-    "../../mars/viewer/app/engine-view/floaters.ts",
+    "../../apps/web/src/people/floaters.test.ts",
+    "../../apps/web/src/people/floaters.ts",
     "preview-entry.ts"
   ]
 }

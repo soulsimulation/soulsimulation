@@ -1,7 +1,7 @@
 // Entry 36: a singer at a microphone sings the melody of the music she sings along with, on the same score clock.
 import test from 'node:test'; import assert from 'node:assert/strict';
-import { PIANO_STEP, accompanistOf, pianoNotes, sungNotes, voiceAt } from '../../../mars/viewer/app/engine-view/piano-score.ts';
-import { activityFrame, MIC_HAND, SING_LET_GO } from '../../../mars/viewer/app/engine-view/activity-poses.ts';
+import { PIANO_STEP, accompanistOf, pianoNotes, sungNotes, voiceAt } from './people/piano-score.ts';
+import { activityFrame, MIC_HAND, SING_LET_GO } from './people/activity-poses.ts';
 
 test('the sung notes are the pianist\'s melody an octave down, at the same onsets, for every viewer', () => {
   for (const seed of ['h_a', 'h_b', 'h_cb33a8d209', 'h_2a6daed123']) {

@@ -2,9 +2,9 @@
 // whose records name no hand is the take it always was.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { sampleTake } from '../../../../mars/viewer/engine/take/replay.ts';
-import type { Take } from '../../../../mars/viewer/engine/take/types.ts';
-import { LOOPED, ONE_HAND_GESTURES, activityFrame, onRecordedHand } from '../../../../mars/viewer/app/engine-view/activity-poses.ts';
+import { sampleTake } from '../replay/take/replay.ts';
+import type { Take } from '../replay/take/types.ts';
+import { LOOPED, ONE_HAND_GESTURES, activityFrame, onRecordedHand } from '../people/activity-poses.ts';
 import { GESTURES, HAND_RETURN, gestureFrom, gestureHandAt, moveHandAt, loopHandAt, reachAt } from './take-gestures.ts';
 import { chunkOf, TICK_US, type Body } from './takes.ts';
 

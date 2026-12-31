@@ -3,13 +3,13 @@
 // within budget; the heaviest garment combination is no heavier than today's heaviest look; old keys are unchanged.
 // Run: node apps/web/test/humanoid-garments.cpu.mjs
 import assert from 'node:assert/strict';import {readFileSync} from 'node:fs';
-const ROOT=new URL('../../../',import.meta.url).pathname,M=ROOT+'mars/viewer/';
+const ROOT=new URL('../../../',import.meta.url).pathname,M=ROOT;
 {const {registerHooks,createRequire}=await import('node:module');const esbuild=createRequire(new URL('../package.json',import.meta.url))('esbuild');
  registerHooks({load(url,ctx,next){if(url.startsWith('file://'+M)&&url.endsWith('.ts')){const src=readFileSync(new URL(url),'utf8');return {format:'module',source:esbuild.transformSync(src,{loader:'ts',format:'esm'}).code,shortCircuit:true};}return next(url,ctx);}});}
 const {GLTFLoader}=await import('three/addons/loaders/GLTFLoader.js');
 const {HumanoidKit}=await import('../src/humanoid/compose.ts');
 const L={...await import('../src/humanoid/look.ts'),...await import('../src/humanoid/look-seeded.ts')};
-const kit=new HumanoidKit(new GLTFLoader(),'/modular/humanoid/',async url=>{const b=readFileSync(M+'public'+url);return b.buffer.slice(b.byteOffset,b.byteOffset+b.byteLength);});
+const kit=new HumanoidKit(new GLTFLoader(),'/modular/humanoid/',async url=>{const b=readFileSync(M+'mars/viewer/public'+url);return b.buffer.slice(b.byteOffset,b.byteOffset+b.byteLength);});
 const ok=(name,v,detail='')=>{assert.ok(v,name+' '+detail);console.log('ok',name,detail);};
 const P=k=>L.HUMANOID_PARAMS[k].values,geos=look=>kit['geometries'](L.resolveLook(look)),tris=g=>g.index.count/3;
 const OPTIONS=['sleeves','hem','legs','feet','legFit','skirt','pattern','bottomPattern'];
@@ -76,7 +76,7 @@ ok('pattern ids: existing kept, bottom ×16',L.paletteOf(L.resolveLook({pattern:
 // #7940: seated, a hem drapes: every hem vertex lies within 9 cm of the body (2 cm off it, and a maxi's flare at its hem) (lap, thighs, shins, or across between the
 // legs), and none hangs below the seat's top (the lowest point of the seated hips and thighs) other than along the shins
 // and calves; slim and heavy, midi, maxi and tunic
-{const {createRig}=await import(M+'app/engine-view/people.ts'),THREE=await import('three');
+{const {createRig}=await import(M+'apps/web/src/people/people.ts'),THREE=await import('three');
  const BODIES=[{shoulders:0.95,chest:0.93,hips:0.94,weight:0.86,build:0.94},{shoulders:1.06,chest:1.15,hips:1.2,weight:1.6,build:1.1}];let far=0,low=0,fw='',lw='';
  for(const frame of P('frame'))for(const body of BODIES)for(const [skirt,hem] of [['midi','auto'],['maxi','auto'],['none','tunic']]){
   const look={frame,top:'tank',bottom:'slacks',legs:'shorts',...body},[head,top,b,shoes]=await geos({...look,skirt,hem}),plain=(await geos(look))[2];
@@ -102,7 +102,7 @@ if(d>far){far=d;fw=`${frame}/${body.weight}/${skirt}/${hem}`;}if(p.y<seat){let b
  ok('seated, no hem hangs below the seat',low<=0.01,`lowest ${(low*100).toFixed(1)} cm under the seat's top (${lw})`);}
 // #7940: standing and mid-stride, a midi or maxi covers the knees: at each knee vertex's height, the vertex lies inside the
 // hem's cross-section there (its 16 columns cut at that height); slim and heaviest bodies, both frames
-{const {createRig}=await import(M+'app/engine-view/people.ts'),THREE=await import('three');
+{const {createRig}=await import(M+'apps/web/src/people/people.ts'),THREE=await import('three');
  const BODIES=[{shoulders:0.95,chest:0.93,hips:0.94,weight:0.86,build:0.94},{shoulders:1.06,chest:1.15,hips:1.2,weight:1.6,build:1.1}];let out=0,total=0,where='';
  for(const frame of P('frame'))for(const body of BODIES)for(const skirt of ['midi','maxi'])for(const [pose,time] of [['stand',0.4],['walk',0.3],['walk',0.75]]){
   const look={frame,top:'tank',bottom:'slacks',legs:'shorts',...body},[head,top,b]=await geos({...look,skirt}),plain=(await geos(look))[2],rig=await kit.rig(frame);

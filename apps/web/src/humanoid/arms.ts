@@ -5,7 +5,7 @@
 // angle that clears it at the hand's distance from the shoulder. Other clips (sitting, carrying, waving, tools) keep their
 // arms: their hands go where their contacts say.
 import * as THREE from 'three';
-import {createRig, type Template} from '../../../../mars/viewer/app/engine-view/people.ts';
+import {createRig, type Template} from '../people/people.ts';
 
 /** The clips whose hands hang or swing at the body's sides. */
 export const REST_CLIPS = ['Idle', 'Idle_Neutral', 'Idle_LookAround_Loop', 'Idle_Tired_Loop', 'Idle_Talking_Loop', 'Walk', 'Run', 'Jog_Fwd_Loop', 'Sprint_Loop'] as const;

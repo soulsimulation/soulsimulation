@@ -5,10 +5,16 @@
 /** The suites. V3-walk and V3-packages are both the packages job's, V3-bundle is types-web's. */
 export const STEPS = ['V1-types', 'V2-build-root', 'V3-packages', 'V3-mars-engine', 'V3-client-cli', 'V3-launcher-unit', 'V3-walk', 'V3-bundle', 'V4-web'];
 export const SCOPE_RULES = [
-  // The page imports mars/viewer/engine's modules; CI's mars-engine leg runs their suite (V3-mars-engine).
+  // The body-authoring tests and one of world-compiler's use these of the page's modules, so the packages job runs too.
+  ...['people/', 'things/', 'replay/', 'ground/spatial/', 'drawing/retry.ts', 'drawing/three-resources.ts']
+    .map(path => [`apps/web/src/${path}`, ['V1-types', 'V2-build-root', 'V3-bundle', 'V3-mars-engine', 'V3-packages', 'V4-web']]),
+  // The page's people, things and replay have their own suite (V3-mars-engine), run by CI's mars-engine leg.
   ['apps/web/', ['V1-types', 'V2-build-root', 'V3-bundle', 'V3-mars-engine', 'V4-web']],
   // Owned music inputs feed the generated web playlist as well as package composition checks.
   ['packages/music/', ['V1-types', 'V2-build-root', 'V3-bundle', 'V3-packages', 'V4-web']],
+  // The page draws with the camera and with these modules of two other packages.
+  ...['packages/camera/', 'packages/engine-contract/src/office-stair-guards.ts', ...['action-profile', 'body-motion', 'hash', 'math', 'rng', 'spatial'].map(n => `packages/protocol/src/${n}.ts`)]
+    .map(path => [path, ['V1-types', 'V2-build-root', 'V3-bundle', 'V3-mars-engine', 'V3-packages', 'V3-walk', 'V4-web']]),
   // V3-walk audits fixed world fixtures and a fresh Eden genesis, which the packages produce.
   ['packages/', ['V1-types', 'V3-packages', 'V3-walk']],
   ['tools/client-eval/', ['V3-client-cli']],

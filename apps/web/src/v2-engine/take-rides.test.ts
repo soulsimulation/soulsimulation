@@ -3,10 +3,10 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { sampleTake } from '../../../../mars/viewer/engine/take/replay.ts';
-import type { Take } from '../../../../mars/viewer/engine/take/types.ts';
-import type { HumanViews } from '../../../../mars/viewer/app/engine-view/humans.ts';
-import { pedallingFeet, steeringHands } from '../../../../mars/viewer/app/engine-view/recorded-games.ts';
+import { sampleTake } from '../replay/take/replay.ts';
+import type { Take } from '../replay/take/types.ts';
+import type { HumanViews } from '../people/humans.ts';
+import { pedallingFeet, steeringHands } from '../things/recorded-games.ts';
 import { recordedTakeChunkSchema } from '@souls/protocol';
 import { entityOf, V2Bridge, type CourseAt } from './bridge.ts';
 import { drivenThings } from './driven-things.ts';
@@ -564,7 +564,7 @@ test('#10758: a rowed boat is drawn where the world has it, once it leaves its m
 
 // #11938: the page fetches the old engine's bicycle only for the old engine's own act. Nobody of the new engine is drawn by it or without it.
 test('#11938: a rider on the library\'s bicycle sits in its saddle with the feet on its own pedals, drawn the same whether the old engine\'s bicycle is here or not', async () => {
-  const { coursePlaces } = await import('./course-samples.ts'), { TakePeople } = await import('../../../../mars/viewer/app/engine-view/take-replay.ts'), { bikesReady, setHumanGround } = await import('../../../../mars/viewer/app/engine-view/humans.ts'), { template } = await import('./hand-reach-fixture.ts');
+  const { coursePlaces } = await import('./course-samples.ts'), { TakePeople } = await import('../replay/take-replay.ts'), { bikesReady, setHumanGround } = await import('../people/humans.ts'), { template } = await import('./hand-reach-fixture.ts');
   const goes: CourseAt = (_f, t) => [0n, 0n, BigInt(Math.round((Number(t) - T0) * 2)), 0n, 0n, 2_000_000n, 0n];
   const bicycle = { id: 'w.80', kind: 'eden:bicycle@1', parent: 'w.0', slot: null, pos: [0, 0, 0] as [number, number, number], rot, at: null, course: new Uint8Array([3]), turns: true as const };
   const b = new V2Bridge({ rulesVersion: 'test/1' }); b.receive({ t: 'snapshot', s: { nodes: [world, said(bicycle.kind, 'vehicles/bicycle.json'), bicycle, { ...body, parent: 'w.80', slot: 1 }], removed: [] } } as never);
