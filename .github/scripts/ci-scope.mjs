@@ -53,8 +53,8 @@ export const V2_LEGS = ['rust', 'sim', 'worldd', 'worldd-long', 'worldd-slow', '
  * below narrows three folders of it.
  * Every leg: the Rust workspace (v2/crates, v2/tools, the files at v2/'s root, any v2 folder not named below) and the
  * content the Rust tests and the served world load (content/kinds, moves, worlds). On top of that:
- * rust: its node steps import the pinned client and the page (tools/origin, web/src/home); sim: whatever runs rust, whose
- * Clippy and form rules in WASM it took over (#9490), and the hatch step runs web/src/hatch; wasm: tools/facts reads the
+ * rust: its node steps import the pinned client and the page (tools/origin); sim: whatever runs rust, whose
+ * Clippy and form rules in WASM it took over (#9490), and the hatch step runs tools/hatch; wasm: tools/facts reads the
  * pinned client's history (client/test/compat/pinned/source.mjs); client: the client and page steps and the served e2e, among
  * them the page's own stream reader on a real world (apps/web/served). v2/docs is read by no leg (#7364: the pinned client carries its own
  * docs/site/mcp.md; the old copy in this repository that read this one is gone).
@@ -114,7 +114,7 @@ const legRuns = files => {
 /** What the sim crate's tests and the hatch step, which reads what they write, never read (#9723). When every changed file
  * lies here the sim leg leaves those two steps out (`skip`, ci.sh V2_SKIP) and keeps the rest: Clippy, the format check, the
  * form rules in WASM. A full run has no list of files, so it skips nothing. */
-export const NOT_SIM = /^(?:v2\/crates\/(?:worldd|gatewayd|directoryd|supervisor|assets|machines|listen)\/|v2\/tools\/ops\/|v2\/web\/(?!src\/hatch\/)|v2\/client\/|v2\/docs\/|apps\/|mars\/|docs\/)/;
+export const NOT_SIM = /^(?:v2\/crates\/(?:worldd|gatewayd|directoryd|supervisor|assets|machines|listen)\/|v2\/tools\/ops\/|v2\/web\/|v2\/client\/|v2\/docs\/|apps\/|mars\/|docs\/)/;
 /** What the pick-up job reads: the pin, the pick-up, K43's switch and the served addresses it uses, and the
  * compatibility tests against released clients (docs/design/soul-repository.md, section 6). */
 /** The modules the world kit carries, from the kit's own list (tools/kit/pack.mjs SHARE): the kit's test, which

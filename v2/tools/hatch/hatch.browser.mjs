@@ -11,7 +11,7 @@ import { tmpdir } from 'node:os';
 import { basename, delimiter, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const target = fileURLToPath(new URL('../../../target/', import.meta.url));
+const target = fileURLToPath(new URL('../../target/', import.meta.url));
 const pkg = `${target}wasm-load/pkg/`;
 const doc = readFileSync(`${target}tmp/hatch/run.json`, 'utf8');
 const want = readFileSync(`${target}tmp/hatch/native.txt`, 'utf8');

@@ -7,7 +7,7 @@ import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
-const target = fileURLToPath(new URL('../../../target/', import.meta.url));
+const target = fileURLToPath(new URL('../../target/', import.meta.url));
 const pkg = `${target}wasm-load/pkg/`;
 const replica = await import(pathToFileURL(`${pkg}replica.js`).href);
 replica.initSync({ module: readFileSync(`${pkg}replica_bg.wasm`) });

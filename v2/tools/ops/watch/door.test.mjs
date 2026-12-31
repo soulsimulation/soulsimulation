@@ -253,9 +253,12 @@ test('a world\'s gateway: the hello answered, then the view token answered by na
   assert.deepEqual([...frames.signIn('v'.repeat(300)).slice(0, 5)], [0xa1, 0x01, 0x79, 0x01, 0x2c]);
 });
 
-test('the gateway\'s protocol is the page\'s', () => {
-  const page = readFileSync(join(HERE, '../../../web/src/source/socket.ts'), 'utf8');
-  assert.equal(Number(/^const PROTOCOL = (\d+);/m.exec(page)[1]), PROTOCOL);
+test('the gateway\'s protocol is the engine\'s and the page\'s', () => {
+  assert.equal(Number(/^pub const PROTOCOL: u64 = (\d+);/m.exec(readFileSync(join(HERE, '../../../crates/replica/src/intents.rs'), 'utf8'))?.[1]), PROTOCOL);
+  for (const f of ['owner-mailbox.ts', 'member-turns.ts', 'creator-socket.ts']) {
+    const page = readFileSync(join(HERE, '../../../../apps/web/src/v2-engine', f), 'utf8');
+    assert.equal(Number(/^const PROTOCOL = (\d+);/m.exec(page)?.[1]), PROTOCOL, f);
+  }
 });
 
 test('a world read: its bootstrap, its stream\'s pointer, its gateway', async () => {
