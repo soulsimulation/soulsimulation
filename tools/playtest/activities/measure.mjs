@@ -38,8 +38,8 @@ import { lineFor, commandFrom } from '../join-once/join-once.mjs';
 import { exportFacts } from '../arena/new-engine/world.mjs';
 import { wear } from '../arena/new-engine/strangers-hall-seat.mjs';
 import { pairCreator, stageLive } from '../rack-bay/rack-bay.mjs';
-import { cameraShot } from '../../launch-video/scene.mjs';
-import { takeUrl } from '../../launch-video/capture.mjs';
+import { cameraShot } from '../../film/launch-video/scene.mjs';
+import { takeUrl } from '../../film/launch-video/capture.mjs';
 
 const exec = promisify(execFile);
 /** World time each scenario takes part for (s): the issue's 60 s, so eleven fit one sitting. */

@@ -248,8 +248,8 @@ export async function staged({ site, owner, dir, name, record = 300, size = '128
       out.playS = (Date.now() - p0) / 1000; save();
     };
     if (record > 0) {
-      const { capture } = await import('../../launch-video/capture.mjs');
-      const { cameraShot } = await import('../../launch-video/scene.mjs');
+      const { capture } = await import('../../film/launch-video/capture.mjs');
+      const { cameraShot } = await import('../../film/launch-video/scene.mjs');
       const [w, h] = size.split('x').map(Number);
       let playing = null;
       out.clip = { file: join(dir, 'rack-bay.mp4'), camera: yard.camera, seconds: record };

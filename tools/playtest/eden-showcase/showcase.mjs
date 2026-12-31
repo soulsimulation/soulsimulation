@@ -45,8 +45,8 @@ import { exportFacts } from '../arena/new-engine/world.mjs';
 import { pairSeat } from '../arena/new-engine/seat.mjs';
 import { wear } from '../arena/new-engine/strangers-hall-seat.mjs';
 import { pairCreator } from '../rack-bay/rack-bay.mjs';
-import { bind, cameraShot } from '../../launch-video/scene.mjs';
-import { takeUrl } from '../../launch-video/capture.mjs';
+import { bind, cameraShot } from '../../film/launch-video/scene.mjs';
+import { takeUrl } from '../../film/launch-video/capture.mjs';
 
 export const TEMPLATE = 'worlds/templates/eden-2026.json';
 export const MAP = 'content/worlds/eden/map.json';

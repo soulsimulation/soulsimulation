@@ -12,7 +12,7 @@
 // --bodies: a built body catalogue (v2/tools/import-body/presets.ts --out <dir>). Each Soul wears the preset the cast
 // names for it (`walk` to a spot clear of the benches, then `wear <preset>`, through its own client, its receipt read)
 // as part of the cast's setup, before its owner speaks: no seat is told of it. The seats run in Claude Code's safe mode,
-// so a session below this checkout is given none of its skills or agents; a session that is ends the run. --film: the take path's clip (tools/launch-video/capture.mjs: the GPU canvas, black frames refused), 1280x720
+// so a session below this checkout is given none of its skills or agents; a session that is ends the run. --film: the take path's clip (tools/film/launch-video/capture.mjs: the GPU canvas, black frames refused), 1280x720
 // at 30 fps, uncut, real speed; the page's drawn frames a second are in verdict.json's `film.pacing`.
 //
 // A seat is a folder holding the client the world serves (`soul.mjs`) and the served skill (`skill.md`), paired and
@@ -197,12 +197,12 @@ export async function dress(seat, preset, [x, z]) {
 /** The film's frame rate: the take's container rate, which the page's drawn frames must keep. */
 export const FILM_FPS = 30;
 
-/** The hall filmed by the take path (tools/launch-video/capture.mjs, as strangers.mjs films): the world's canvas on the
+/** The hall filmed by the take path (tools/film/launch-video/capture.mjs, as strangers.mjs films): the world's canvas on the
  *  GPU, a 2D copy of each drawn frame, a clip with a black frame refused, 1280x720 at FILM_FPS, uncut and at real speed,
  *  from CAMERA, until stop(). A screencast of the page (Playwright's recordVideo) kept 18 distinct frames a second in a
  *  25 fps file (#5788). → {playing: resolves as the take starts, stop() → the take's sidecar} */
 async function film({ url, dir, seconds, log }) {
-  const { capture } = await import('../../../launch-video/capture.mjs'), { cameraShot } = await import('../../../launch-video/scene.mjs');
+  const { capture } = await import('../../../film/launch-video/capture.mjs'), { cameraShot } = await import('../../../film/launch-video/scene.mjs');
   let end = null;
   const until = new Promise((r) => { end = r; });
   let take = null;
