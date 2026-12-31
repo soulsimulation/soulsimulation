@@ -38,6 +38,7 @@
    "soul-feed.test.mjs": 7,
    "owner-overview-auth.test.mjs": 7,
    "ship.test.mjs": 6,
+   "ship-checks.test.mjs": 0.5,
    "soul-cli-lifecycle.test.mjs": 5,
    "soul-cli-card-bound.test.mjs": 5,
    "soul-cli-reports.test.mjs": 4,
