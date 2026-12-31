@@ -79,9 +79,8 @@ export function setWeatherOf(state: WorldStateLike, tick = NaN): SetWeather | nu
 }
 
 /** #10225: whether the page draws the living sky: a world's own in the past as live, but for an old recording that names no
- *  scenery (on plain ground); the old landscape's, which is drawn only live, live only. */
-export const skyDrawn = (o: { god: boolean; expansion: boolean; past: boolean; scene: string | null }): boolean =>
-  o.god ? o.scene !== 'history-unbound' : o.expansion && !o.past;
+ *  scenery (on plain ground). */
+export const skyDrawn = (o: { god: boolean; scene: string | null }): boolean => o.god && o.scene !== 'history-unbound';
 
 /** #10225: whether the sky is cut to the moment a frame shows, not eased to it: at each jump of the time shown, `seconds` of the
  *  world, while looking back and as the page comes back to live. A live world's own jumps still ease (clockEaser). */

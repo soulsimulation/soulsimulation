@@ -3,7 +3,6 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {BALLOON_RIDE,BALLOON,ROUTE,CARRIER,routePoint,routePose,routeSeconds,seatWorld,ridesFromEdge,flightSeconds,previewState,parseRideOverride,WorldBalloonRide} from '../src/WorldBalloonRide.ts';
 import {DRIFTERS,drifterAt} from '../src/atmosphere/balloons.ts';
-import {Terrain} from '../../../mars/viewer/app/engine-view/content/assets/eden-regions/terrain.ts';
 
 test('the route data file and the renderer agree byte for byte on vehicles and routes', () => {
   const file = JSON.parse(readFileSync(new URL('../../../worlds/eden/rides/balloon-ride.v1.json', import.meta.url), 'utf8'));
@@ -22,11 +21,11 @@ test('the flight leaves from and returns to the launch meadow, at rest, and neve
   assert.ok(maxStep < 2.5, `max ${maxStep.toFixed(2)} m per half second`);
 });
 
-test('aloft the basket stays clear of terrain, rooftops and the drifting balloons', () => {
-  const terrain = new Terrain(() => 0), T = routeSeconds(ROUTE);
+test('aloft the basket stays clear of the ground, rooftops and the drifting balloons', () => {
+  const T = routeSeconds(ROUTE);
   for (let t = 60; t <= T - 60; t += 2) {
     const {p} = routePose(ROUTE, t), inner = p[0] > -100 && p[0] < 105 && p[2] > -65 && p[2] < 85;
-    const ground = inner ? 12 : Math.max(0, terrain.height(p[0], p[2]));
+    const ground = inner ? 12 : 0;
     assert.ok(p[1] - ground > 12, `t=${t} (${p[0].toFixed(0)},${p[2].toFixed(0)}) basket ${p[1].toFixed(1)} over ${ground.toFixed(1)}`);
     // the drifting balloons loop on their own clock, so check every point of every loop against the envelope centre
     if (t % 10 === 0) for (const d of DRIFTERS) for (let s = 0; s < d.period; s += 10) { const q = drifterAt(d, s); assert.ok(Math.hypot(q[0] - p[0], q[1] - (p[1] + 8.7), q[2] - p[2]) > 4.2 + d.s + 6, `near drifter at t=${t}`); }

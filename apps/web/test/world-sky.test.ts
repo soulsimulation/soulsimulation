@@ -79,19 +79,3 @@ test('lighthouse: sweeps once every 12 s, only at night', async () => {
   l.update(3, 1, 0); assert.equal(l.group.visible, true); assert.ok(Math.abs(l.angle - Math.PI / 2) < 1e-6);
   l.dispose();
 });
-
-test('ground details: grass mask keeps paths, buildings and the lake clear; the meadow follows a low camera only', async () => {
-  const { groundMask, createWorldGroundDetails } = await import('../src/WorldGroundDetails.ts');
-  const m = groundMask(), B = [-100, -65, 105, 85], W = Math.round((B[2] - B[0]) / 0.5), at = (x: number, z: number) => m[Math.floor((z - B[1]) / 0.5) * W + Math.floor((x - B[0]) / 0.5)];
-  assert.equal(at(50, 4), 3, 'east spine path');
-  assert.equal(at(34, 15), 0, 'house 1');
-  assert.equal(at(-81, 1), 0, 'lake');
-  assert.equal(at(-10, 60), 1, 'south lawn grass');
-  // This test exercises mask/altitude culling on a flat supplied surface.
-  const d = createWorldGroundDetails(() => 0), cam = new THREE.PerspectiveCamera();
-  cam.position.set(-10, 1.7, 60); cam.updateMatrixWorld(); d.meadow.follow(cam);
-  assert.ok(d.meadow.counts.tufts > 1000 && d.meadow.counts.blooms > 50, JSON.stringify(d.meadow.counts));
-  cam.position.set(-10, 60, 60); cam.updateMatrixWorld(); d.meadow.follow(cam);
-  assert.equal(d.meadow.counts.tufts, 0);
-  d.dispose();
-});

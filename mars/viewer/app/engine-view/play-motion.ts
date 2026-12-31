@@ -1,8 +1,8 @@
 import * as THREE from 'three';
 // todo (leisure): playground seats that move with the people on them. The engine keeps a rider seated at the spot (pose.p,
 // seatHeight); the viewer swings the rider about the swing's top bar, and the scenery seat (decorative-motion.ts kind
-// 'swing-seat') turns by the same angle in the same frame. An empty seat hangs at rest. Seats are Eden's playground
-// (eden-regions/south.ts); a rider elsewhere only leans. The see-saw is the world's thing: its plank follows the kind's
+// 'swing-seat') turns by the same angle in the same frame. An empty seat hangs at rest. Seats are Eden's playground;
+// a rider elsewhere only leans. The see-saw is the world's thing: its plank follows the kind's
 // `low_end` and its riders ride the plank (gen-mesh/vocab-look.ts, WorldEntityLayer.drawnMoveAt; #8444).
 
 /** Saddle top above the ground (m): the rider's seat height on the old engine's bicycle (bicycle.ts, which is fetched as somebody rides one). */

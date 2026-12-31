@@ -1,21 +1,21 @@
-// The written-down rectangles of the interiors lane's buildings are the ones their plans give, in the same order
-// (node --test apps/web/src/atmosphere/indoors.test.ts). The page reads only the numbers: the plans, with their furniture,
-// were 33 KB of its first load.
+// The written-down rectangles of the interiors lane's eight buildings are the ones their plans gave
+// (node --test apps/web/src/atmosphere/indoors.test.ts). The plans went with the old engine's drawings (#12300); the digest was
+// taken from them before.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { FLOOR, NEW_BUILDINGS, worldRect } from '../../../../mars/viewer/app/engine-view/content/assets/eden-interiors/buildings.ts';
+import { createHash } from 'node:crypto';
 import { INDOOR_RECTS, insideBuilding } from './indoors.ts';
 
+const planned = INDOOR_RECTS.slice(-8), FLOOR = 0.15;
+
 test('every planned building has its rectangle, exactly as planned', () => {
-  const planned = NEW_BUILDINGS.map((k) => [k.id, ...worldRect(k, -k.w / 2, -k.d / 2, k.w / 2, k.d / 2), FLOOR + k.h + .12]);
-  assert.ok(planned.length > 0);
-  assert.deepEqual(INDOOR_RECTS.slice(-planned.length), planned);
+  assert.equal(createHash('sha256').update(JSON.stringify(planned)).digest('hex').slice(0, 16), '2b210608cae0ff1f');
   assert.equal(new Set(INDOOR_RECTS.map((r) => r[0])).size, INDOOR_RECTS.length, 'a building is listed twice');
 });
 
 test('a point on a planned building\'s floor is inside, one above its ceiling is not', () => {
-  for (const k of NEW_BUILDINGS) {
-    assert.equal(insideBuilding(k.cx, FLOOR + 1, k.cz), true, k.id);
-    assert.equal(insideBuilding(k.cx, FLOOR + k.h + 1, k.cz), false, k.id);
+  for (const [id, x0, z0, x1, z1, top] of planned) {
+    assert.equal(insideBuilding((x0 + x1) / 2, FLOOR + 1, (z0 + z1) / 2), true, id);
+    assert.equal(insideBuilding((x0 + x1) / 2, top + 0.88, (z0 + z1) / 2), false, id);
   }
 });

@@ -1,5 +1,5 @@
-// #5916: on Eden the page rests feet and lying bodies only on the world's own published ground (publishedGroundSampler,
-// what WorldEdenExpansion passes to setHumanGround); with none, the world's height for the body is the only support.
+// #5916: on Eden the page rests feet and lying bodies only on the world's own published ground (publishedGroundSampler);
+// with none, the world's height for the body is the only support.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';

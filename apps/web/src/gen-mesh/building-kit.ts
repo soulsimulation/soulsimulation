@@ -1,5 +1,4 @@
-// Geometry kit for building/1's mesh half, ported from the Eden interiors kit
-// (mars/viewer/app/engine-view/content/assets/eden-interiors/kit.ts): every part is accumulated as a
+// Geometry kit for building/1's mesh half, ported from the first Eden's interiors kit: every part is accumulated as a
 // flat-shaded, vertex-coloured triangle soup per (group, layer) and emitted as ONE mesh per pair, so a
 // furnished storey costs a handful of draws. Groups are storeys ('level-0', 'level-1', …) and 'roof',
 // so the interior view can hide the roof and the floors above the camera. Owner: L2.

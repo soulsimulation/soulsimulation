@@ -136,7 +136,7 @@ test('CDN2: every /blobs/assets/ file the web client names has a BLOBS record an
   }
   const blobs = JSON.parse(await readFile(new URL('./served-blobs.json', import.meta.url), 'utf8')).objects;
   const manifest = JSON.parse(await readFile(new URL('../../apps/web/src/cdn-manifest.json', import.meta.url), 'utf8')).assets;
-  assert.ok(named.size >= 3);
+  assert.ok(named.size >= 2);
   for (const path of named) {
     const r = blobs.find(b => b.blob === path);
     assert.ok(r, `${path}: add it to served-blobs.json`);

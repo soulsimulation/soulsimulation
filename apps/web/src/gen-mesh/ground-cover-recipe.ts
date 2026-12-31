@@ -1,6 +1,6 @@
 // Ground cover recipe (lane W4): where tall grass, short tufts and wildflowers grow in an entity world, and how tall,
 // dense and what colour, as a pure function of the world model (ground palette, terrain, water, areas, footprints).
-// Old Eden drew its field from a hand-painted mask (WorldGroundDetails.ts); here the same look comes from the world's
+// Old Eden drew its field from a hand-painted mask; here the same look comes from the world's
 // own recipe, so every world gets it, god-built ones included:
 //  - the ground palette sets the base (meadow and grass grow it, garden a little less; desert, dust, sand, snow, rock and
 //    playa grow none), shore, water, steep rock and snow stay bare;
