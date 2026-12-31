@@ -94,7 +94,7 @@ back: a `soul` release, taken here by the pin.
 
 | In the kit | Holds |
 |---|---|
-| `lib/` | the library, `replica.js` and `replica_bg.wasm`, built from `v2/crates/replica` |
+| `lib/` | the library, `replica.js` and `replica_bg.wasm`, the build of `v2/crates/replica` |
 | `bin/linux-x64/` | the world programs the client's tests start (`PROGRAMS` in `tools/kit/pack.mjs`), built in release mode |
 | `share/` | the files the client's creator commands and tests share with this repository (`SHARE` in `tools/kit/pack.mjs`) |
 
