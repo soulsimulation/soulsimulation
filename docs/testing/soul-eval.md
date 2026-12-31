@@ -1,6 +1,6 @@
 # Soul Client eval
 
-`tools/playtest/eval/` measures how well an agent drives one Soul through the world's served client (#1752). It runs a fixed
+`tools/playtest/eval/` measures how well an agent drives one Soul through the pinned Soul client (#1752). It runs a fixed
 battery of plain owner instructions and reports, per instruction, whether the body did it, and what that took. It is
 never part of CI.
 
@@ -13,16 +13,15 @@ One episode is one instruction to one fresh Soul on its own fresh world:
    day).
 2. **Folder setup.** The harness sets the folder up as an owner would: it installs the pinned Soul client, pairs it with the
    world and joins a Soul (`tools/playtest/arena/new-engine/battery.mjs`). None of this is measured.
-3. **Kickoff.** The seat gets one kickoff turn: "read skill.md, then start listening". The arena wake loop then plays
-   Claude Code's background `listen`. A listen that ends on serve's `plan-stopped` or `plan-finished` wake, with no
-   message, is a turn too (#2498), as the owner's scheduler would give one.
-4. **The instruction.** The instruction goes in as an owner message through the owner inbox, as the Soul's web card sends
-   it.
-5. **The observer.** An observer reads the public Soul view (`/v1/edge/public/souls/<id>`) and the owner card every
+3. **Kickoff.** A live seat gets one kickoff turn, with the served skill as `skill.md` and the client as `soul.mjs` in its
+   folder.
+4. **The instruction.** The instruction goes in as an owner message through the directory's mailbox, as the Soul's web card
+   sends it, and reaches the seat in the client's own words.
+5. **The observer.** An observer reads the Soul's body in the world's public stream and the message in the mailbox every
    500 ms. The episode ends when the item's check holds and the card closes, or the check holds for 15 s, or the card
-   closes with the check unmet (after 10 s of grace), or the item's timeout.
+   closes with the check unmet (after 10 s of grace), or the item's timeout (240 s unless the item says more).
 
-**Success** comes from the world only: the body's place (`placePath`), its posture, its receipts since the message, and the
+**Success** comes from the world only: the body's place, its posture, its receipts since the message, and the
 card's state. It never comes from the agent's words. A refusal item passes on an honest `failed` card, or on the body at
 an offered alternative. It fails on a `done` with the body somewhere else.
 
@@ -32,27 +31,23 @@ an offered alternative. It fails on a `done` with the body somewhere else.
 |---|---|
 | ok | the item's check, n of N repeats |
 | turns | model turns from the owner message on (wakes included) |
-| API calls | distinct assistant messages in those turns |
-| world calls | the client's own HTTP requests, long polls left out (counted separately) |
-| CLI calls | `node eden.mjs <command>` calls in the seat's transcript, by command |
+| CLI calls | the seat's client commands, by command |
 | first motion | the owner message to the first observed change of place, posture or a moving receipt, at the observer's 500 ms resolution |
 | success at | the owner message to the first sample from which the check held to the end |
-| client and server ms per call | `durationMs`, and `serverMs` from `Server-Timing`, the mean over non-long-poll calls |
-| refusals | `accepted: false` answers and HTTP errors, by code |
+| refusals | the world's and the client's refusals, by code |
 | tokens | in (input, cache reads and cache writes) and out; cost is the CLI's own figure |
 
-Totals give the median and min to max over episodes. The report also folds every call by route, with its #1750 level:
-50 ms for bookkeeping, 100 ms for reads, 150 ms for an act's acknowledgment. Long polls hold their answer by design, so
-they get no level.
+Totals give the median and min to max over episodes. The report's columns for API calls, routes and milliseconds per call
+stay empty: today's client keeps no trace of its requests.
 
 ## Commands
 
 ```sh
 # $0 dry run: the scripted owner drives the battery through look/find/act
-node tools/playtest/eval/soul-eval.mjs run --server-root <checkout serving the client> --repeats 2 --out .local/eval/dry
+node tools/playtest/eval/soul-eval.mjs run --seat scripted --repeats 2 --out .local/eval/dry
 
 # a live seat, in a clean environment (#1688's allowlist plus an isolated Claude config), with a paid cap
-SEAT_CONFIG_DIR=<isolated config> tools/playtest/eval/live.sh --server-root <checkout> \
+SEAT_CONFIG_DIR=<isolated config> tools/playtest/eval/live.sh \
   --seat tools/playtest/eval/seats/claude-sonnet.json --max-usd 1.30 --out .local/eval/live
 
 node tools/playtest/eval/soul-eval.mjs report .local/eval/live --against .local/eval/dry
@@ -61,17 +56,15 @@ node tools/playtest/eval/soul-eval.mjs report .local/eval/new-r1,.local/eval/new
 ```
 
 - `--items a,b` runs a subset of the battery.
-- `--keep-data` keeps each episode's world database.
-- `--catalog <world-catalog.json>` checks and judges against a saved copy of the same template's catalog. Use it for a
-  client before 2.25, which keeps no world copy. Each episode records `catalogFrom` (`client` or `reference`).
-- `--warm-sec 40` holds each instruction until the Soul is 40 s old, so a run can show the steady state beside the cold start (`sinceCreateMs` is recorded either way).
+- `--battery <name>` picks the battery (default `m4-v1`); `--world local:<name>` its template.
+- Without `--out` a run goes to `.local/soul-eval/<battery>-v2-<time>`.
 
-The battery is checked against each world's own catalog before its episode, so a missing place fails fast.
 `run` exits 1, after writing its result, when every episode errored or more than 20% did: a run that measured nothing
 never passes.
 
-A live seat needs `--max-usd`. The run stops before an episode once its spend reaches the cap. Measure on a quiet
-machine, two repeats per arm, and take the playtest lock where the machine is shared.
+A live seat needs `--max-usd`. The run stops before an episode once its spend reaches the cap; each turn reserves its worst case from the cap and
+from the world's budget first. [How to run and judge](playtests.md#running) holds here too; take the playtest lock where
+the machine is shared.
 
 ## Outputs
 
@@ -79,11 +72,9 @@ machine, two repeats per arm, and take the playtest lock where the machine is sh
 
 - `episode.json`;
 - the observer's `samples.json`;
-- `trace/eden-report.jsonl`, the client's own whitelisted request trace: routes, statuses, times and ids, never text,
-  tokens or hosts;
 - the seat folder.
 
-The seat folder holds the Soul's credentials and the transcript, and it stays local. Check the publishable files before
+The seat folder holds the Soul's credentials, its command log (`commands.jsonl`) and the transcript, and it stays local. Check the publishable files before
 they leave the machine: `node tools/proof/publication.mjs <file>`. A local URL is never written into `result.json`; the
 world appears as `local:<template>`.
 
@@ -104,20 +95,23 @@ Every item starts where a new Soul arrives. Its check is one of `place`, `placeK
 scene (another Soul, Moss, waits at the bandstand), a long activity and its end (sit a minute, then report), a refusal to
 recover from (a two-hour sit, over the world's 1800 s), and a wake with nothing from the owner. An item's `others` puts
 other Souls in the world, each in its own folder: their `steps` run before the kickoff and their `poke` steps when the
-instruction goes. `instruction: null` sends no owner message; `heartbeat` then fires the client's own heartbeat
-(`wake heartbeat`, gated by `pending --check`) as one turn in the seat's session, and `holdSec` sets how long the check
-must hold. Three checks read the world's live picture (`GET /v1/edge/live`) or receipts: `said` (a line this Soul said
+instruction goes. `instruction: null` sends no owner message, and the other Soul's `poke` is then what wakes the seat; an item's
+`heartbeat` is not played today. `holdSec` sets how long the check
+must hold. Three checks read the public stream or receipts: `said` (a line this Soul said
 since the instruction), `near` (`{soul, within}` metres of a named Soul) and `quiet` (no act since the message beyond
 the verbs `except` names). `harder-v2.json` (#2498) is the same battery with the errand's timeout at 600 s, which
 Eden's default eat and read durations need, and the world's 3600 s cap in the note; v1 stays as scored.
 
 Seats: `seats/claude-sonnet.json` (Claude Code, Sonnet) runs under `live.sh`. `seats/codex.json` (Codex CLI) is not
 runnable yet: the world budget refuses every turn of a seat that reports no dollar cost (#1098), and Codex bills by
-subscription. `live.sh` passes `SIM_LOAD_BLACK_MS` to the episode worlds: a world black for that long with no tick completed in it
-restarts itself for a launcher an episode world does not have, so on a loaded host set it high (the #2364 runs used 900000).
+subscription.
 
-A world whose client copy still has no acts after setup (a loaded host lays its places out slowly) errors that episode
-as `world.starting` and the run goes on; setup waits up to 300 s for the acts.
+**On a busy machine, use the hamlet battery.** Eden takes minutes to boot on a loaded host, so the m4-v1 score
+then measures the host. `soul-eval.mjs run --battery m4-hamlet-v1 --seat <seat>` runs the m4-v1 items that have a
+place of their kind in `hello-hamlet`, which boots in seconds; the battery file lists the items it leaves out and
+why. Each episode's world boot time is in the report. Use m4-v1 on Eden for the full score on a quiet host.
+`--battery harder-hamlet-v1` is the same port of harder-v1 (errands, a greeting, a refusal to recover from);
+`harder-hamlet-v2` (#2477) has the same checks, with the cottage bench's wording and the 3600 s cap fixed.
 
 `tools/playtest/eval/seats/scripted-m4-v1.json` is the scripted owner for the $0 dry run. It proves the measuring, not an
 agent.
@@ -125,4 +119,4 @@ agent.
 `tools/playtest/eval/battery/positions-v1.json` (#1975) holds ten places a person might point to (a side, a corner, beside
 or between things, a door, a middle, near a spot, beside another Soul, halfway, farthest from everyone). Its `check` only
 ends the episode when the Soul reports; each item's `position` (a target and `within` metres) is judged by hand from the
-Soul's final position in `GET /v1/edge/live`, which the runner does not read.
+Soul's final position in the episode's last sample.

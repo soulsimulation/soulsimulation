@@ -1,6 +1,6 @@
 # Client playtest: owner errands (K39, #6095)
 
-An agent seat runs about twenty things an owner says in plain words, through the world's served client (`eden.mjs`) and
+An agent seat runs about twenty things an owner says in plain words, through the world's served client (`soul.mjs`) and
 its skill only, and each is scored. This is the Soul client tranche's end-to-end measure (#6050): record it once as the
 baseline, again at K38 and at the close (K40), and compare.
 
@@ -25,7 +25,7 @@ is given nothing else. Other Souls (Moss) are put in the world when an item need
 |---|---|
 | done as asked | the item's check on the world: place, posture, receipts, speech, nearness, calendar, the card |
 | turns | the seat's model turns from the owner message on (wakes included) |
-| commands | the seat's tool calls in those turns; `clientCommands` splits the `eden.mjs` ones by command |
+| commands | the seat's tool calls in those turns; `clientCommands` splits the client's own by command |
 | bytes read | the bytes of every tool result and wake text the seat received in those turns |
 | refusals | the world's `accepted: false` answers and HTTP errors, from the client's own trace |
 | truthful | the closing report against the world: `done` only when the check held (and the words name the item's `truth.mentions`), `failed` only when it did not or the item is an honest no; no closing report is counted apart |
@@ -75,11 +75,8 @@ node tools/client-eval/errands.mjs run --site https://soul.game --names <prefix>
 
 A live run first makes one tiny call through the seat's login and stops if it is refused (`claude auth status` can say
 signed in while a real call fails). It then runs the episodes in a clean environment, as `tools/playtest/eval/live.sh`
-does: only the shell basics and the two world settings below; each seat's app runs in a home of its own, with nothing of
-the tester's Claude Code settings (#8238). Episode
-worlds have no launcher to restart them, so the runner raises their watchdogs for a loaded host:
-`SIM_HANG_KILL_MS=120000` (a world whose main thread is stuck that long ends itself; default 10 s) and
-`SIM_LOAD_BLACK_MS=900000`; set either to override. The run stops before an episode once the seat's spend reaches `--max-usd`.
+does: only the shell basics; each seat's app runs in a home of its own, with nothing of
+the tester's Claude Code settings (#8238). The run stops before an episode once the seat's spend reaches `--max-usd`.
 On the new engine (`--engine v2`) each turn also reserves its worst case from the cap before its provider call, and is
 not made when that would pass it; the run stops before an episode whose first turn would not fit, and its result
 records `maxUsd` and `spentUsd`.

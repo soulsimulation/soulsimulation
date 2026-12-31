@@ -1,11 +1,14 @@
 # Playtests
 
-`tools/playtest/` plays a Souls world the way real people do. Coding agents act as the Souls' owners ("seats"), and
-model personas decide what each owner says and when. A browser observer records what a visitor would see, and the
-review step scores every request against world truth. Use it to measure the Soul experience before and after a
-change. It is never part of CI.
-
 Playtests answer "can a person, through their agent, actually do this?" They are the evidence for T3 changes.
+`tools/playtest/` plays Souls in a local world as their owners' agents would, and judges each request by what the world
+shows. It is never part of CI.
+
+- **Scenarios and casts** ([below](#commands)): scripted seats, no model, on a throwaway world.
+- **Batteries**: [the Soul eval](soul-eval.md), one instruction to one fresh Soul at a time, scripted or live.
+- **Rehearsals and other local runs** ([below](#on-a-local-world)): each a command of its own.
+- **Several Souls directed from a console**: [the swarm director](swarm-director.md).
+- **A first day on soul.game** with a live agent that knows nothing: the `first-day` skill.
 
 ## Running
 
@@ -19,23 +22,13 @@ Playtests answer "can a person, through their agent, actually do this?" They are
 - **Fake minds, isolated worlds.** Playtests run against a dev world with its own data directory. They never use real
   people's worlds or Souls.
 - **Not in CI.** Playtests are run on purpose, for a change that needs them, with their budget stated up front.
+- **Declare the bar on the issue first**: the scenario, `base` and candidate branches, the items, the pass rule per cell
+  and the load rule. Fix acceptance bars and budgets before the baseline is measured.
+- **Like for like.** Compare arms only on like-for-like repeats (scripted replay against scripted replay).
 
-### On this machine
-
-- **Use a quiet machine.** The machine gate requires a 1-minute load under 10 and at least 6 GB of reclaimable memory.
-  A loaded machine produces slow client calls and false failures. `replay-set` waits for the gate (`--gate-wait-min`,
-  default 30) and stops if it never clears. `--force-machine` continues and records the breach.
-- **On a busy machine, use the hamlet battery.** Eden takes minutes to boot on a loaded host, so the m4-v1 score
-  then measures the host. `soul-eval.mjs run --battery m4-hamlet-v1 --seat <seat>` runs the m4-v1 items that have a
-  place of their kind in `hello-hamlet`, which boots in seconds; the battery file lists the items it leaves out and
-  why. Each episode's world boot time is in the report. Use m4-v1 on Eden for the full score on a quiet host.
-  `--battery harder-hamlet-v1` is the same port of harder-v1 (errands, a greeting, a refusal to recover from);
-  `harder-hamlet-v2` (#2477) has the same checks, with the cottage bench's wording and the 3600 s cap fixed.
-  On Eden, `harder-v2` (#2498) is harder-v1 with the errand's timeout at 600 s and the 3600 s cap; v1 stays as scored.
-- **Two repeats per arm.** Compare arms only on like-for-like repeats (scripted replay against scripted replay),
-  and fix acceptance bars and budgets before the baseline is measured.
-- Preflight checks Claude plan usage through the script named by `PLAYTEST_USAGE_PY`. If that script is absent the
-  check is skipped.
+The machine gate requires a 1-minute load under 10 and at least 6 GB of reclaimable memory. `--force-machine` continues
+and records the breach. Preflight checks Claude plan usage through the script named by `PLAYTEST_USAGE_PY`. If that
+script is absent the check is skipped.
 
 ## Judging
 
@@ -53,86 +46,68 @@ For a live scene with several Souls, use the [swarm director](swarm-director.md)
 Soul's goal and a success condition the world can check. Directed runs are for exploring and demonstrating; measured
 claims come from batteries with repeats.
 
-## Reunion
-
-`tools/playtest/runs/specs/reunion.json` measures what a Soul carries across a restart. Two Souls in Souls homes meet: each
-first card names the other, says they both start on the green, and offers two places, `walk:knoll` or `walk:flag-orchard`.
-They name the one they choose by its walk id, then a second card sends each to its own place for the evening
-(`walk:lab-pond-hall`, `walk:cottage`). A last card with `restart` then restarts each resident client, drops what the last
-chat left unread and opens a new chat; they carry on (#1606). `director.worldTime` sets the clock when play starts, not before
-onboarding: 15:00 at 120 to 1 puts the end of the first card at 23:00 and of the evening card at 05:00, and the last card at
-06:40 the next day, past both midnight and the 06:00 turn of the world day. Its recall scorer (`runs/questions/reunion-recall.mjs`) read the old client's transcripts and went with #7806; it scored recall beside M2,
-M6 and M7: both Souls finished a walk to the id they each named, using the other's name. `here` shows a near Soul's name to
-anyone, so a name alone passes nothing, and a Soul that never parted from the place, or read the plan back from the world,
-leaves the run unknown, as does a last move by `run` or `jog`, whose ids aren't walk ids. A first day that didn't happen (no
-shared plan, or no walk away) is `unknown` with an uncertainty starting `invalid-day-1:`, so an arm can stop there before
-paying for another run. The baseline arm is `reunion-baseline.json`: the same scenario with `briefBytes: 0` on both seats.
-`reunion-dry.json` plays both seats with scripted owners and no model, and should pass before any paid arm. Its seats are live: it needs the coordinator's go-ahead and the model budget.
-
 ## Commands
 
 ```sh
 node tools/playtest/playtest.mjs preflight [--server-root <dir>]
 node tools/playtest/playtest.mjs run <scenario.json> [--seed n] [--out <dir>] [--from <step>] [--server-root <dir>] [--keep-world] [--world <url>]
-node tools/playtest/playtest.mjs review <run-dir> [--from <step>]       # re-run review/develop/report on a run
+node tools/playtest/playtest.mjs review <run-dir> [--from <step>]       # re-run review/develop/report on a run (deterministic scenarios: no model calls)
 node tools/playtest/playtest.mjs replay <run-dir> --mode scripted|live [--out <dir>]
 node tools/playtest/playtest.mjs compare <runA> <runB>
 node tools/playtest/playtest.mjs replay-set [--repeats 2] [--baseline <dir>] [--only <labels>] [--frozen <bundle.json>]
     [--runs-root <dir>] [--out <dir>] [--dry-run] [--score-only] [--force-machine]
 node tools/playtest/playtest.mjs freeze-bundle [--runs-root <dir>] [--out <file>] [--baseline <replay-set dir>]
 node tools/playtest/playtest.mjs direct <cast.json> ...                 # see swarm-director.md
-node tools/playtest/playtest.mjs review <run-dir>   # re-score a run (deterministic scenarios: no model calls)
 node tools/playtest/scenarios/lib/validate.mjs [file...]               # check scenarios and casts against their genesis
 ```
 
+**What plays today.** `run` and `direct` start a world with `v2/tools/dev/run.sh` from the scenario's template and take
+only `scripted-owner` seats: a live seat, a god seat and `world.snapshot` are refused. The observer is the public
+stream; no camera is opened. Most committed scenarios, the frozen set and the reunion specs name live seats
+(`claude-headless`, `codex-headless`), so today they are refused; those with scripted seats are `scenarios/soul-runs/`,
+`scenarios/session-1724-dry.json` and the casts whose names end in `-scripted` or `-plan`.
+
 To run a scenario as an owned Soul Run (a versioned spec that references it, refusals before anything starts, a
 resource ledger, cleanup on completion, failure and Ctrl-C, retention and a terminal `run-receipt.json`), use
-`node tools/playtest/runs/run.mjs validate|start|cleanup`, offline `evaluate|compare` of finished runs, opt-in trace diagnostics (`correlate|inspect`), and recorded cameras with offline `preview|package` (SR5); see [tools/playtest/runs/README.md](../../tools/playtest/runs/README.md).
-A run can also choose the world source (genesis or frozen snapshot), apply god-edit setup batches before play, and
-compose its cast and scripted direction in the spec; the model-free `scripted-owner` seat adapter plays a Soul through the
-world's served `eden.mjs` from a per-seat script, so composed scenes need no live model. `playtest.mjs run` behaves as
-before for existing scenarios; a scripted direction entry with `seat: "*"` is now a broadcast.
-A frozen snapshot needs no genesis beside it. After boot the runner checks that the world is physically the
-snapshot it seeded, ignoring only Soul-body defs that no entity uses, because boot drops those.
+`node tools/playtest/runs/run.mjs validate|start|cleanup`; see [tools/playtest/runs/README.md](../../tools/playtest/runs/README.md).
+A run can compose its cast and scripted direction in the spec. A scripted direction entry with `seat: "*"` is a broadcast.
 
-### On the new engine
+Everything prints JSON on stdout and logs to stderr. `--server-root` is the Souls checkout whose engine the dev worlds
+run (default this one). Pass `--out` or `--runs-root` for where runs go.
 
-The parts above speak the old world. Their new-engine versions sit beside them (0.135 P1), and the old ones stay until
-each new one does the same job:
+## On a local world
 
 - `tools/playtest/arena/new-engine/world.mjs`: a playtest world is a committed template (`worlds/templates/*.json`) exported
-  with `v2/tools/import-eden/export/export.ts --template` and served by `v2/tools/dev/run.sh --facts`. Nothing starts
-  the old server.
-- `tools/playtest/arena/new-engine/seat.mjs`: a seat is paired as `v2/client/served/e2e` pairs one (the new client's
-  `pair.mjs`, approved by a test person), joins with `life:join`, and acts only through `v2/client/src/cli/souls.mjs`.
-- `tools/playtest/observer/new-engine/`: the observer plays the public stream with the old page's own stream worker, and reads
-  the gateway's answers to each seat's intents through `souls.mjs events`.
+  with `v2/tools/import-eden/export/export.ts --template` and served by `v2/tools/dev/run.sh --facts`.
+- `tools/playtest/arena/new-engine/seat.mjs`: a seat runs the pinned Soul client (`v2/client/release.json`): it is paired
+  and approved by a test person, joins with `life:join`, and acts only through the client's commands.
+- `tools/playtest/observer/new-engine/`: the observer plays the public stream with the page's own stream worker, and reads
+  the gateway's answers to each seat's intents through the client's `events`.
 
-`soul-eval.mjs run --battery <b> --seat scripted --engine v2` runs a battery there, each item on its own world
+`soul-eval.mjs run --battery <b> --seat scripted` runs a battery there, each item on its own world
 (`arena/new-engine/battery.mjs`). An item's `board` places a notice board in its genesis, and its `calendar` is posted
 there by a second scripted Soul before the instruction; `calendarInterest` is judged by the notice's `interested`
 links in the public stream.
 
-With `--seat tools/playtest/eval/seats/claude-sonnet.json` the battery's seat is a live agent (0.133 Q1,
-`arena/new-engine/live.mjs`): Claude Code (`claude -p`) in the seat's folder, with the served skill as `skill.md` and an
-`eden.mjs` that runs the new client for that home and logs each command. Each owner message is one turn. Each episode
+With `--seat tools/playtest/eval/seats/claude-sonnet.json` the battery's seat is a live agent (`arena/new-engine/live.mjs`): Claude Code (`claude -p`) in the seat's folder, with the served skill as `skill.md` and an
+`soul.mjs` that runs the new client for that home and logs each command. Each owner message is one turn. Each episode
 lists its world intents (`intents`: act, words, touches, calendar writes) and its refusals by cause. Live seats use the
 existing Claude login, each in a home of its own with an empty `~/.claude` (nothing of the tester's settings, sandbox or
 rules, #8238), signed in through the login keychain or the long-lived token. Only runs that test the models use them.
 
-`node tools/playtest/arena/new-engine/onboard.mjs [--only 1,2] [--out <dir>]` (0.133 Q1 b) starts a fresh live agent from
+`node tools/playtest/arena/new-engine/onboard.mjs [--only 1,2] [--out <dir>]` starts a fresh live agent from
 the one-line prompt in `docs/site/for-agents.md`. The world serves the pinned release's client files (`v2/client/pin.mjs served`) in
 front of a hello-hamlet world that has two apples and a second Soul, Moss, who accepts what it is offered. The harness
 approves the pairing code the agent prints, as its owner would, then sends twenty plain asks, one turn each. Each ask
-is one-call, retry, refused or no-intent, from the agent's own `node eden.mjs` calls. The agent's folder is a new temp
+is one-call, retry, refused or no-intent, from the agent's own client calls. The agent's folder is a new temp
 folder outside the checkout: the client finds its home by walking up from its folder, and a checkout can sit below a
 real Souls home.
 
 `node tools/playtest/arena/new-engine/smoke.mjs [--template <file>] [--seats n]` runs all three on a throwaway world under
 `.local/playtest-v2/` and prints one line per check.
 
-`node tools/playtest/arena/new-engine/old-page.mjs [--template <file>]` brings up the old page (apps/web) on such a world
-(0.135 P5; the proof skill's section 1). With history on (its default) it registers the world's creator (Ada) in the
+`node tools/playtest/arena/new-engine/old-page.mjs [--template <file>]` brings up the page (apps/web) on such a world
+(the proof skill's section 1). With history on (its default) it registers the world's creator (Ada) in the
 world's store itself, so creator edits are taken; no `register-world` by hand. The world is served under its slug's own
 name end to end, as on soul.game: its stream path (`/s/w/<slug>/…`, the name the page asks the directory for pairing
 requests and Souls under), its directory row (with the template's display name) and its page; `/pair` serves this
@@ -153,13 +128,13 @@ world's own folder (its solids from `facts.json`, its people from its history), 
 camera (`tools/launch-video/scenes/hamlet-planned.json`). `shoot.mjs --recording <scene dir> --describe` shows who moves
 when, for choosing a shot by hand.
 
-The same command records a past span of a world's history on its old page, at ×1 to ×8, from a fixed or path camera,
+The same command records a past span of a world's history on its page, at ×1 to ×8, from a fixed or path camera,
 or a follow or planned one. A planned camera reads the world's people from its public history and its solids from its
-public stream, over the network, as soul.game serves a world (0.135 P7), so it serves a live world's highlights;
+public stream, over the network, as soul.game serves a world, so it serves a live world's highlights;
 `--world-dir` reads a local world's folder instead:
 
 ```sh
-node tools/launch-video/scene.mjs --span --page <old page url> --from '<old page url>#t=<µs>' --to '<…#t=<µs>>' \
+node tools/launch-video/scene.mjs --span --page <page url> --from '<page url>#t=<µs>' --to '<…#t=<µs>>' \
   --camera '{"follow":"<body id>"}' --speed 2
 ```
 
@@ -180,9 +155,6 @@ checked on what the page drew: every Soul's place at three ticks matches the sce
 within 1 cm, and the subject is never off the frame 3 s or more, the eye never under the ground. A Soul in a scene file
 may wear a body preset (`"body": "pip"`) when `scene.mjs --bodies <dir>` names a built catalogue
 (`v2/tools/import-body/presets.ts --out <dir>`). World history that was not staged is not re-shot yet.
-
-Everything prints JSON on stdout and logs to stderr. `--server-root` is the Souls checkout whose server the dev worlds
-run from (it needs a built `apps/web/dist`). Pass it explicitly, and pass `--out` or `--runs-root` for where runs go.
 
 ### A local Eden with the showcase plans
 
@@ -316,10 +288,10 @@ everything in place, and `--from <step>` resumes.
 
 | Step | Does | Writes |
 | --- | --- | --- |
-| preflight | server root, web build, CLI, Playwright, model CLIs, machine gate, plan usage | `preflight.json` |
-| provision | starts a local dev world from the scenario's genesis (dev auth, fake native minds); `--world <url>` uses a world already up elsewhere and skips this | `world.json`, `server/world.log`, `server/requests.jsonl` |
-| seats | one folder per seat; the seat agent onboards from the world's served instructions, as a friend's agent would | `seats/<id>/seat.json` |
-| play | the director runs personas or a script against the seats; the observer samples world truth and screenshots | `personas/`, `evidence/`, `shots/`, transcripts |
+| preflight | server root, client pin, Playwright, model CLIs, machine gate, plan usage | `preflight.json` |
+| provision | starts a local dev world from the scenario's genesis (dev sign-in, no model); `--world <url>` uses a world already up elsewhere and skips this | `world.json`, `server/world.log`, `server/requests.jsonl` |
+| seats | one folder per seat; the seat is paired, named and joined through the pinned client | `seats/<id>/seat.json` |
+| play | the director runs personas or a script against the seats; the observer samples what the public stream shows | `personas/`, `evidence/`, transcripts |
 | close | stops seats; writes the run's record and prints #1752's measures per instruction; stops the world unless `--keep-world` | `close.json`, `record.json`, `seats/<id>/record/`, `MEASURES.md` |
 | review | oracles, reviewer scores, issues, feature requests, emergence | `oracles.jsonl`, `ledger.tsv`, `issues.*`, `feature-requests.*`, `emergence.json` |
 | develop | a draft spec per issue and feature request | `specs/<id>.md` |
@@ -327,8 +299,8 @@ everything in place, and `--from <step>` resumes.
 
 ### Seats
 
-On the new engine a scenario's or a cast's seats are `scripted-owner` seats: no model, only the served client, by the
-rules of [their script](../../tools/playtest/runs/README.md) (`arena/new-engine/director.mjs`); a live seat is refused there.
+A scenario's or a cast's seats are `scripted-owner` seats: no model, only the served client, by the
+rules of [their script](../../tools/playtest/runs/README.md#composed-casts-and-the-scripted-owner-adapter) (`arena/new-engine/director.mjs`); a live seat is refused there.
 The battery's live seats and the onboarding runs (`arena/new-engine/live.mjs`, `onboard.mjs`) are headless `claude -p`
 agents, each with its own folder and one session for the whole run (`arena/adapters/claude-headless.mjs`: no MCP, a
 short allowlist of relative-path tools). The harness never reads a seat's credentials.
@@ -338,7 +310,7 @@ LC_ALL, TERM, SHELL, TMPDIR, CLAUDE_CONFIG_DIR, ANTHROPIC_API_KEY and CLAUDE_COD
 settings. Add further names with `PLAYTEST_SEAT_ENV_PASS` (comma- or space-separated). An agent session's own variables
 can turn on extra tools: on #1098 they added about 14k tokens to every call. **Seat check:** when a new session's first
 call carries more input context than `PLAYTEST_SEAT_CTX_MAX` (default 20000 tokens; 0 turns the check off), that
-turn ends at once, and its record says so (`seatCheck`). `run-specs.sh` stops the arm after such a run (exit 8). For #1098's CTRL the first call carried 17.4k.
+turn ends at once, and its record says so (`seatCheck`).
 
 ### The run's record
 
@@ -354,8 +326,7 @@ run does not record reads `n/a`. An instruction runs from one owner message to t
 are an item of the scenario's `battery` (its `file`, or inline `items`), with that item's check against the observer's last
 sample in the window; other messages are listed but not judged. `firstMotion` is at the observer's `sampleSec`.
 
-`scenarios/session-1724-owner.json` is the shown run: #1724's five instructions, sent word for word by the
-`owner-1724` persona, on a fresh world from Eden's template, one Sonnet seat, passive observer, deterministic review.
+`scenarios/session-1724-dry.json` has #1724's five instructions with a scripted seat, on a fresh world from Eden's template.
 
 ### Personas
 
@@ -368,9 +339,9 @@ desires and complaints. Seats are scheduled from separate seeded RNGs, and no pe
 
 ### Observer and evidence
 
-The observer polls the public and owner routes for each Soul (place, posture, activity, receipts) and keeps follow
-and wide browser cameras open. Each request gets `evidence/<requestId>.json`: what was sent, the ack and result,
-body samples, receipts, screenshots, linked chat turns and server errors, up to its budget cutoff. Facts observed
+The observer reads each Soul's body in the public stream (`observer/new-engine/stream.mjs`); it opens no browser, and a
+scenario that asks for cameras is played without them. Each request gets `evidence/<requestId>.json`: what was sent, the
+ack and result, body samples, receipts and linked chat turns, up to its budget cutoff. Facts observed
 after the cutoff are diagnostic only.
 
 ### Review
@@ -396,7 +367,7 @@ after the cutoff are diagnostic only.
   an answer word counts only when the genesis places a thing by that word within that radius of the place, not merely
   near where the Soul stood. A word that names nothing placed (an alias such as "hill") still counts. The scenario
   validator holds every `answer.anyOf` word to the same truth. Older run folders without `targets[]` score as before.
-- **Developer** (`review/developer.mjs`) reads the server source (read-only tools) and writes a spec per issue marked
+- **Developer** (`review/developer.mjs`) reads the engine's source (read-only tools) and writes a spec per issue marked
   `DRAFT — NOT IMPLEMENTED`. It never edits files.
 
 ## Scenarios
@@ -419,7 +390,7 @@ after the cutoff are diagnostic only.
 }
 ```
 
-- `world.kind` must be `dev`. Every seat needs an `id`, an `adapter`, a `soulName` and (for Claude) a `model`.
+- `world.kind` must be `dev`. The example is a committed scenario with a live seat, which `run` refuses today. Every seat needs an `id`, an `adapter`, a `soulName` and (for Claude) a `model`.
 - A seat may set `briefBytes` (a whole number, `0` for none): the harness writes it into the seat's Souls home
   `config.json` once the mind has made the home, and again before each turn and restart, so an arm can run without the
   pre-turn brief. Reunion's baseline arm (`reunion-baseline.json`) uses `0`; `seat.json` records it.
@@ -427,25 +398,20 @@ after the cutoff are diagnostic only.
   `script: [{ "seat", "atSec", "channel": "chat"|"card", "text", "budgetSec", "expect"? }]`. A seat's scripted
   requests must not overlap their budgets.
 - **Batteries** are scripted scenarios that send the same basic requests to every seat and are scored by oracles
-  (`basics-walk-act-*.json`). The old engine's frozen journey fixtures (`scenarios/unified/`) went with #7806.
+  (`basics-walk-act-*.json`).
 
 ## Frozen sets and scorecards
 
-`review/scorecard.mjs` names a frozen set of runs (batteries and persona runs). `replay-set` replays each one as a
+`review/scorecard.mjs` names a frozen set of runs (batteries and persona runs). Their seats are live ones, so `replay-set`
+prints its plan (`--dry-run`) and rescores (`--score-only`) today, and plays nothing until the set has scripted seats. `replay-set` replays each one as a
 scripted replay that sends the original requests on the original channels, `--repeats` times (default two), one after
 another. It writes `SCORECARD.md` and `replay-set.json`. The scorecard reports the measures with their thresholds
 against a baseline, plus a no-new-bugs verdict. W counts and physical-oracle failures must not rise on any frozen run,
 and H must not fall on any battery seat. A change counts only if every repeat shows it, and repeats that disagree are
-reported as unsure. `--score-only` rescores existing repeats, and `--dry-run` prints the plan.
+reported as unsure. It waits for the machine gate (`--gate-wait-min`, default 30) and stops if it never clears.
 
 `freeze-bundle` writes `frozen/frozen.json`: each frozen run's replay scenario and baseline measures, without
 screenshots or transcripts. Machines without the original run folders can then run the set.
-
-## Request ceilings on local test worlds
-
-Callers launch test worlds exactly as `arena/new-engine/world.mjs` does: the new engine's `v2/tools/dev/run.sh` on four ports beginning at `<port>`, with the release defaults. Nothing under
-`tools/` starts the old server (`.github/scripts/old-server-gone.test.mjs`, #7780). See the current
-[scaling contract](../architecture/scaling.md) for the new engine's limits.
 
 ## Tests
 

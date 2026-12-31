@@ -6,6 +6,10 @@ director gathers everyone in the room, gives each seat its turn in order, and nu
 A console (stdin, or a script in headless runs) lets you redirect seats mid-scene. It is built on the
 [playtest framework](playtests.md) (`tools/playtest/director/swarm/`) and writes a normal run folder.
 
+**Seats are scripted today.** The world is one of the new engine, and only `scripted-owner` seats play on it (no model
+runs): a cast with a live seat is refused. No camera is opened. `smoke-duo.json`, `seven-dwarves.json` and the podium casts
+name no adapter, which means live seats; `hamlet-trio-scripted.json` and the `s3-…` casts play.
+
 ## Run
 
 ```sh
@@ -15,7 +19,7 @@ node tools/playtest/playtest.mjs direct <cast.json> --server-root <souls-checkou
 
 | Option | Meaning |
 | --- | --- |
-| `--server-root` | Souls checkout whose server runs the dev world (needs a built `apps/web/dist`) |
+| `--server-root` | Souls checkout whose engine runs the dev world (default: this one) |
 | `--world <url>` | use an existing world instead of provisioning one (same as cast `world.kind: "url"`) |
 | `--headless` | no stdin console; the cast's `console.script` plays it |
 | `--script <file>` | a console script file |
@@ -24,8 +28,7 @@ node tools/playtest/playtest.mjs direct <cast.json> --server-root <souls-checkou
 | `--force-machine` | continue past a failed machine gate and record it |
 | `--keep-world` | leave the dev world running after the scene |
 
-Steps: preflight, provision (or attach to `--world`), seats onboarding in parallel, cameras (follow per seat plus one
-wide), planner, orchestrator with the console, close, verdict, then metrics, journal and `story.html`. Reviewer and
+Steps: preflight, provision (or attach to `--world`), seats onboarding in parallel, planner, orchestrator with the console, close, verdict, then metrics, journal and `story.html`. Reviewer and
 developer are off by default. `node tools/playtest/playtest.mjs review <run-dir>` adds them later.
 
 Outputs in the run folder: `director/directions.jsonl` (every direction and its reason), `director/commands.jsonl`
@@ -33,11 +36,11 @@ Outputs in the run folder: `director/directions.jsonl` (every direction and its 
 time, outcome `applied`, `held` or `refused` with the reason, and the request ids of the cards it sent; it keeps each command's text as typed, so do not paste secrets into the
 console, and a journal write failure warns once without stopping the run),
 `director/verdict.json` and
-`director/VERDICT.md` (checks plus per-seat cost), `REPORT.md`, `story.html`, and the usual seats, evidence and shots
+`director/VERDICT.md` (checks plus per-seat cost), `REPORT.md`, `story.html`, and the usual seats and evidence
 folders. Re-verify a finished run with `node tools/playtest/director/swarm/verify.mjs <run-dir>`.
 
 Test the director without a world or model: `node --test tools/playtest/director/swarm/test/*.test.mjs`. Example
-casts are in `tools/playtest/scenarios/casts/` (`smoke-duo.json` is the smallest). `scenarios/lib/validate.mjs`
+casts are in `tools/playtest/scenarios/casts/`. `scenarios/lib/validate.mjs`
 checks a cast's room and podium against its genesis template.
 
 ## Console
@@ -68,13 +71,13 @@ Script entries are `{ "atSec": n, "line": "..." }` or `{ "at": "go:<seat>" | "pr
   "podium": { "label": "the lectern", "pos": [0, 0], "radiusM": 2, "ref": "<template op name>" },  // optional
   "order": ["doc", "grumpy"],                    // presentation order (default: seat order)
   "seats": [{ "id": "doc", "soulName": "Doc", "character": "One paragraph.", "topic": "what they present",
-              "adapter": "claude-headless", "model": "haiku", "effort": "low", "economy": "lean" }],
+              "adapter": "scripted-owner", "script": { }, "economy": "lean" }],   // the script: tools/playtest/runs/README.md
   "economy": { "lean": { "maxTurnsPerDirection": 2, "maxTurnWallSec": 480, "guidance": "..." } },  // merged over defaults
   "timing": { "truthPollSec": 5, "gatherMaxSec": 900, "nudgeAfterSec": 150, "maxNudges": 3, "quietSec": 25,
               "speakTimeoutSec": 240, "maxSpeakNudges": 1, "prepareAhead": true, "presentWaitSec": 120 },
   "orchestrator": { "planner": null, "plannerEffort": "medium" },   // planner: a model name, or null for templates
   "success": { "allPresent": true, "minChars": 40, "inOrder": true, "eachOnce": true, "fromPodium": false },
-  "observer": { "sampleSec": 15, "cameras": ["follow", "wide"], "viewport": [1024, 640], "dpr": 1 },
+  "observer": { "sampleSec": 15 },
   "rails": { "onboardWallSec": 600, "onboardTimeoutSec": 540, "onboardConcurrency": 4, "quotaStopPct": 90,
              "maxTurnsPerRequest": 6, "maxTurnWallSec": 480 },
   "console": { "script": [{ "at": "go:doc", "line": "redirect grumpy: talk about the piano.", "expect": ["piano"] }] }
@@ -83,7 +86,7 @@ Script entries are `{ "atSec": n, "line": "..." }` or `{ "at": "go:<seat>" | "pr
 
 Required: `kind: "cast"`, a lowercase `name`, `world` (a `dev` world needs `genesis`), `brief`, `room.label` and
 `room.match`, and seats with a unique lowercase `id`, `soulName` and `character`. Seats default to `claude-headless`,
-`haiku`, `low` effort and `lean` economy. `success.fromPodium` needs a `podium`. Every economy level allows a seat
+`haiku`, `low` effort and `lean` economy, so name `scripted-owner` and its `script` in each. `success.fromPodium` needs a `podium`. Every economy level allows a seat
 turn 480 s of wall time; `lean`, `normal` and `rich` differ in turns per direction and in the words the direction
 carries. Shorter walls cut turns off mid-walk on a loaded host.
 
@@ -104,4 +107,5 @@ The verdict reads world truth only:
 ## Live runs from a chat session
 
 This page is the measured director, for playtests someone asks to measure; looking after several Souls by hand from
-any chat is the client's `help director` pages, which the `souls-director` skill points to.
+any chat is the client's `help director` pages ([director](../site/client/director.md)), which the `souls-director` skill
+points to.

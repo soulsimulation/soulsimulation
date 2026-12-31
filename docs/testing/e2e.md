@@ -9,9 +9,8 @@ Install Chromium into the workspace cache first:
 PLAYWRIGHT_BROWSERS_PATH="$PWD/.e2e/browsers" pnpm --filter mars-campus-viewer exec playwright install chromium
 ```
 
-On the test farm, main's Chromium (`chromium-1248`, Playwright 1.64.1) is already in Playwright's default folder for the
-farm user. A job leaves `PLAYWRIGHT_BROWSERS_PATH` unset, and on the farm's Ubuntu 20.04 it sets
-`PLAYWRIGHT_HOST_PLATFORM_OVERRIDE=ubuntu22.04-x64` (as `.github/workflows/release.yml` does) before it installs or launches.
+On Ubuntu 20.04, set `PLAYWRIGHT_HOST_PLATFORM_OVERRIDE=ubuntu22.04-x64` (as `.github/workflows/timed-run.yml` does)
+before Playwright installs or launches Chromium.
 
 ## Local smoke
 
@@ -29,7 +28,7 @@ node e2e/local-smoke.mjs --port 9950 --clip      # also one uncut, real-speed cl
 ```
 
 - **What it starts** (#6564): `tools/playtest/arena/new-engine/old-page.mjs --create` with the run's data under the
-  run directory: `v2/tools/dev/run.sh` (world, gateway, directory with the dev sign-in, origin), the launcher with no old world (it serves the page, `apps/web`, and makes worlds through the
+  run directory: `v2/tools/dev/run.sh` (world, gateway, directory with the dev sign-in, origin), the launcher (it serves the page, `apps/web`, and makes worlds through the
   directory), and the front door (`v2/tools/ops/proxy/soul-game.caddy`) on the port. run.sh alone serves no page at
   `/w/<slug>/`. Nothing runs on the old server. The run uses the port and the next seven; it refuses ports reserved
   in `e2e/config.mjs`, and ports in use. It needs `caddy` on `PATH` (or `CADDY`) and the engine's programs:
@@ -68,7 +67,7 @@ node e2e/local-smoke.mjs --port 9950 --clip      # also one uncut, real-speed cl
 
 ## A page that cannot start
 
-(#5604) `node apps/web/test/boot-failure.browser.mjs [--dist apps/web/dist] [--shots]` serves
+`node apps/web/test/boot-failure.browser.mjs [--dist apps/web/dist] [--shots]` serves
 a built app on 127.0.0.1 with forced faults (the entry missing at the host or the app CDN, the entry throwing, a needed
 chunk missing; a world page and the homepage; desktop and the two-phase phone load) and checks that `index.html`'s boot
 watch shows its message with a working Try again, and that a slow load, a CDN-to-host fallback, or another module
@@ -108,7 +107,8 @@ actions plus `expect`, `expect-url`, `expect-console` and `screenshot` lines. An
 skill and writes screenshots, page text and a machine-readable summary under `.e2e/runs/` (gitignored); a scenario
 with a `runner` in its front matter runs as that command instead.
 
-`client-fixture-arrival.md` covers arrival, camera and selection, and leaving and re-entering an isolated world:
+`client-fixture-arrival.md` covers arrival, camera and selection, and leaving and re-entering an isolated world. No
+program in this repository starts its fixture: whoever runs it sets the fixture up.
 
 - The fixture is a private, test-flagged world started from a tracked genesis with fake minds, served on
   loopback port 7830. Read-only bundle proxies run on 7834 (candidate) and 7835 (control). Chrome is driven over

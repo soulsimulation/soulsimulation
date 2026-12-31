@@ -64,7 +64,7 @@ body:
       description: So parallel agents can spot overlap before they start. Paths or globs, one per line.
       placeholder: |
         apps/web/src/hud/*
-        packages/protocol/src/seat.ts
+        packages/protocol/src/station-v2.ts
   - type: textarea
     id: out_of_scope
     attributes:

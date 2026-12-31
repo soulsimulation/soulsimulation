@@ -1,7 +1,7 @@
 # Development
 
-Setup, the one command for a local world, and the repository's layout. For directory responsibilities in more detail,
-see [repository layout](development/repository-layout.md).
+Setup, the one command for a local world, and how to try a change. The folders are listed in the
+[documents' index](README.md).
 
 The checkout can live independently of any strategy workspace. Use repository-relative commands and the
 [workspace recovery guide](process/workspace-relocation.md) when moving an existing installation.
@@ -493,17 +493,9 @@ the port it began with, for the Soul knows the world by its address. Its path ha
 
 ## Layout
 
-| Where | What |
-|---|---|
-| `v2/crates` | The engine: `sim` (the world's rules), `worldd` (one process per world), `gatewayd` (the Soul gateway), `directoryd` (accounts, worlds, sign-in), `replica` (the page's copy of the world, built to WASM), `supervisor`, `assets`, `machines`, `listen`, `skills` |
-| `v2/tools` | Its tools: `dev/run.sh` (a local world), `ops` (the runbook's commands, units, the front door), `origin` (the viewers' stream), `import-eden`, `templates`, benches |
-| `v2/client` | The pin of the Soul client release the worlds serve (source: the `soulsimulation/soul` repository) |
-| `v2/docs` | The engine's contracts and the operator's [runbook](../v2/docs/runbook/README.md) |
-| `content/kinds` | Kinds as data: each thing's entry, forms and cases |
-| `apps/web` | The page: renderer, camera, sound, home, sign-in, panels |
-| `tools/world-launcher` | The launcher: serves the page and the home page, binds each world to the new engine |
-| `mars/viewer` | The people's character kit and renderer parts the page uses ([mars/AGENTS.md](../mars/AGENTS.md)) |
-| `packages/*` | Shared TypeScript: `protocol`, `client`, `kernel`, `library`, `generators`, `ground`, `world-compiler`, `conformance`, `camera`, `music`, `form-rules`, `engine-contract` |
+What each folder is stands in the [documents' index](README.md). `mars/` is not the Mars world: it holds the people's
+character kit and renderer parts the page uses. Do not delete it as cosmetic cleanup
+([mars/AGENTS.md](../mars/AGENTS.md)).
 
 ## Changing the layout
 
