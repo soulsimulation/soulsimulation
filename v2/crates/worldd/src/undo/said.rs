@@ -8,7 +8,7 @@ use replica::edit::claims::{F_CLAIMS, F_DISTRICTS};
 use replica::effects::Actor;
 use replica::encode::{Name, Value};
 use replica::ids::Id;
-use replica::intents::{STAYED_MOST, Stayed, answer_detail};
+use replica::intents::{NextStep, STAYED_MOST, Stayed, WentWith, answer_detail};
 use replica::kinds::defined;
 use replica::rules::json::Value as Json;
 use replica::sky;
@@ -52,11 +52,14 @@ const STILL_UNDONE: &str =
 /// How many of the facts left the words name; the rest are counted.
 const NAMED_MOST: usize = 3;
 
-/// What a receipt says of what was left.
+/// What a receipt says of what was left, of what went with the things an edit took away ([`crate::went_with`]), and what
+/// can be sent next.
 pub struct Said {
     pub left: Vec<Name>,
     pub words: String,
     pub stays: Vec<Stayed>,
+    pub went: Option<WentWith>,
+    pub next: Option<NextStep>,
 }
 
 impl Said {
@@ -106,6 +109,8 @@ pub fn and(said: Option<Said>, more: Option<(&'static str, String)>) -> Option<S
             left: vec![name(n)],
             words,
             stays: Vec::new(),
+            went: None,
+            next: None,
         });
     };
     all.left.push(name(n));
@@ -129,6 +134,8 @@ pub fn said(
         left: Vec::new(),
         words: String::new(),
         stays: Vec::new(),
+        went: None,
+        next: None,
     };
     if r.weather_stays {
         out.left.push(name(WEATHER));

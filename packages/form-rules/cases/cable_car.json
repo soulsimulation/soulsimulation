@@ -1,6 +1,6 @@
 {
  "format": "souls-form-cases/1",
- "about": "eden:cable_car (eden-cable-car@1, 1 placed, scenery today): two cabins of six between the valley and the mountain station.",
+ "about": "eden:cable_car (eden-cable-car@1, 1 placed): two cabins of six between the valley and the mountain station; others get on while some ride (#12107). While its cabins are away from the stop one is by, the world says when they are back.",
  "cases": [
   {
    "name": "cable_car_ride_standing_still_free_seat",
@@ -59,7 +59,7 @@
    }
   },
   {
-   "name": "cable_car_ride_while_under_way_is_refused",
+   "name": "cable_car_ride_while_others_ride",
    "act": {
     "this": "t1",
     "form": "ride",
@@ -111,17 +111,7 @@
     ]
    },
    "expect": {
-    "verdict": "no",
-    "reason": "field_differs",
-    "need": 0,
-    "detail": {
-     "field": "under_way",
-     "found": true,
-     "wanted": {
-      "is": false
-     }
-    },
-    "fix": null
+    "verdict": "yes"
    }
   },
   {
@@ -231,7 +221,7 @@
    "expect": {
     "verdict": "no",
     "reason": "slot_taken",
-    "need": 1,
+    "need": 0,
     "detail": {
      "node": "t1",
      "slot": "red_cabin"
@@ -301,7 +291,7 @@
    }
   },
   {
-   "name": "cable_car_board_while_under_way_is_refused",
+   "name": "cable_car_board_while_others_ride",
    "act": {
     "this": "t1",
     "form": "board",
@@ -353,17 +343,7 @@
     ]
    },
    "expect": {
-    "verdict": "no",
-    "reason": "field_differs",
-    "need": 0,
-    "detail": {
-     "field": "under_way",
-     "found": true,
-     "wanted": {
-      "is": false
-     }
-    },
-    "fix": null
+    "verdict": "yes"
    }
   },
   {
@@ -473,7 +453,7 @@
    "expect": {
     "verdict": "no",
     "reason": "slot_taken",
-    "need": 1,
+    "need": 0,
     "detail": {
      "node": "t1",
      "slot": "red_cabin"

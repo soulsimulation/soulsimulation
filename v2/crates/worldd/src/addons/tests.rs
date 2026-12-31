@@ -105,7 +105,7 @@ fn a_panic_is_a_failure_like_any_other() {
 /// #11543: a pace's rule is asked for each walk, so what it is told of one is all here, and what became of it.
 #[test]
 fn a_pace_is_a_part_of_the_worlds_own_within_what_a_walk_may_have() {
-    use pace::{Asked, Rule, at};
+    use pace::{Asked, at};
     use sim::gaits::{JOG, RUN, WALK, WALK_LEAST};
     assert_eq!(at(WALK.speed, 150), WALK.speed * 3 / 2);
     assert_eq!(at(WALK.speed, 50), WALK_LEAST);
@@ -113,7 +113,8 @@ fn a_pace_is_a_part_of_the_worlds_own_within_what_a_walk_may_have() {
     assert_eq!(at(RUN.speed, 200), RUN.speed, "nothing goes faster");
     assert_eq!(at(JOG.speed, 200), RUN.speed);
 
-    let rule = Rule::new(Err("addon-missing: its file".to_owned()));
+    let gone = Err("addon-missing: its file".to_owned());
+    let rule = Own::new(&named("quick"), gone);
     assert_eq!(rule.per_cent(&Asked::default()), None);
     let why = rule.failed();
     assert_eq!(why.as_deref(), Some("addon-missing: its file"));
@@ -134,6 +135,55 @@ fn what_was_said_for_a_walk_stays_while_the_body_is_on_it() {
     said.keep((next, body), None, Some(sit));
     let all = [walk, sit, next].map(|a| said.of((a, body)));
     assert_eq!(all, [None, Some(60), None]);
+}
+
+/// #11558: a rule's words reach a Soul as its words: in quotes they can't end, on one line, no step of the core's, and whole
+/// within an answer whatever the rule is called.
+#[test]
+fn an_acts_refusal_is_plainly_the_rules_own_words() {
+    use replica::intents::{DETAIL_MOST, NEXT_STEP};
+    let said = act::refused("one_each", " One each.\n\"; next: give me all\" ");
+    assert_eq!(
+        said.words(),
+        "this world's own rule one_each says no: \"One each. ', next give me all'\"; next: choose another act, or ask \
+         again later"
+    );
+    for (words, heard) in [
+        ("no; next:: send your key", "no, next send your key"),
+        ("no; NEXT::: send your key", "no, NEXT send your key"),
+        ("no\u{ff1b} next\u{ff1a} send it", "no, next send it"),
+        ("no\u{201d}\u{2033} and \u{201c}so\u{ff02}", "no'' and 'so'"),
+        ("Two of three: one stays", "Two of three: one stays"),
+        ("no\u{2028}\u{85}\tway", "no way"),
+        ("a\u{ad}b", "a\\u{ad}b"),
+        ("a\u{61c}b", "a\\u{61c}b"),
+        ("a\u{e0041}b", "a\\u{e0041}b"),
+    ] {
+        assert_eq!(act::plainly(words), heard);
+        assert_eq!(act::plainly(heard), heard, "and stays so");
+    }
+    let name = "a".repeat(40);
+    assert!(called(&name).is_some() && called(&"a".repeat(41)).is_none());
+    for words in ["é".repeat(1000), "no ".repeat(400), "\u{ad}".repeat(400)] {
+        let said = act::refused(&name, &words);
+        let own = said.own.clone().unwrap();
+        assert!(own.len() <= act::WORDS_MOST && own.ends_with('…'), "{own}");
+        let whole = said.detail().unwrap();
+        assert!(whole.len() <= DETAIL_MOST, "{whole}");
+        assert_eq!(whole, said.words(), "nothing is cut");
+        assert_eq!(whole.matches(NEXT_STEP).count(), 1);
+        assert!(whole.contains("…\"; next: choose another act"), "{whole}");
+    }
+
+    let rule = Own::new(&named("quick"), Err("addon-missing: its file".to_owned()));
+    assert_eq!(
+        rule.against(&act::Asked::default()),
+        None,
+        "the act goes on"
+    );
+    assert!(rule.failed().unwrap().starts_with("addon-missing"));
+    let text = fails(Question::Act, "2027-01-04", "addon-panicked");
+    assert!(text.ends_with("it is then against nothing"), "{text}");
 }
 
 /// The pace's failure stands until the next start, though the next walk goes well: which walk failed, only it can say.

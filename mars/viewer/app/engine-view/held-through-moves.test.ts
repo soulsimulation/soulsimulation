@@ -10,11 +10,12 @@ import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
 import {templateFromGltf} from './people.ts';
 import {CHARACTER_WIRE} from './character-wire.ts';
 import {HumanViews, setHumanGround, type SampledHuman} from './humans.ts';
-import {TakePeople} from './take-replay.ts';
+import {TakePeople, strumReady} from './take-replay.ts';
 import {DRAWS} from '../../../../apps/web/src/v2-engine/draws.generated.ts';
 import {gestureFrom} from '../../../../apps/web/src/v2-engine/take-gestures.ts';
 import {chunkOf} from '../../../../apps/web/src/v2-engine/takes.ts';
 
+await strumReady();
 const rigDir = process.env.HUMAN_RIG_DIR ?? fileURLToPath(new URL('../../public/modular/environment/', import.meta.url));
 async function template(name: string) {
   const loader = new GLTFLoader();
@@ -135,4 +136,44 @@ test('#10451: the free hand makes the move while the other one holds, as it does
       });
     }
   } finally {setHumanGround(null);}
+});
+
+test('a solo uses one real neck grip and moves the other hand only while the held state plays', async () => {
+  const rig = await template('casual');
+  for (const slot of [1, 2] as const) {
+    const state = (music: string, observedAt: number) => ({ observedAt, entries: [
+      { ...holds([slot]).entries[0], kind: 'fixture:instrument@1', state: { music } },
+    ] });
+    const body = { entity: 'one', node: 'b', soul: 's', name: 'P', heading: 0, samples: [{ at: 0, p: [0, 0, 0] }],
+      held: [{ at: 0, prop: 'guitar' }], gestures: [], heldEntries: [state('silent', 0), state('calm', 1e6), state('silent', 3e6)],
+      look: { family: 'humanoid', model: 'casual', params: {}, nativeBody: 'b', nativeKindHash: kindHash, nativeResources: resources } };
+    const { take } = chunkOf([body] as unknown as Parameters<typeof chunkOf>[0], 0, { rulesVersion: 'solo', datetime: null }, 100);
+    const visible = new Set<THREE.Group>(), grip = [0, .8, 0] as const;
+    const people = new TakePeople(take as unknown as ConstructorParameters<typeof TakePeople>[0], { heldPicture: (_, mode) => {
+      const object = new THREE.Group();
+      if (mode !== 'probe') visible.add(object);
+      return { object, grip, bounds: { min: [-.19, -.1, -.045], max: [.19, 1.07, .052] }, dispose: () => { visible.delete(object); } };
+    } });
+    people.setTemplates([rig]);
+    people.setBodyTemplates(new Map([['casual', rig]]));
+    const sample = (at: number) => {
+      people.show(at, 10 + at);
+      const arms = (people as unknown as { humans: HumanViews }).humans.bones().one.arms as { side: string; palm: number[] }[];
+      const palm = (side: string) => new THREE.Vector3(...arms.find(a => a.side === side)!.palm);
+      assert.equal(visible.size, 1);
+      const [object] = visible;
+      assert(object.localToWorld(new THREE.Vector3(...grip)).distanceTo(palm(slot === 1 ? 'left' : 'right')) < .001);
+      return palm(slot === 1 ? 'right' : 'left').y;
+    };
+    const span = (start: number) => {
+      const y = Array.from({ length: 32 }, (_, i) => sample(start + i / 30));
+      return Math.max(...y) - Math.min(...y);
+    };
+    try {
+      assert(span(1.5) > .09, 'the free hand crosses the strings');
+      assert(span(3.6) < .04, 'the stroke ends when the instrument falls silent');
+      assert(Math.abs(sample(.1) - sample(.8)) < .04, 'seeking back before the solo restores the carry');
+      assert(span(1.5) > .09, 'the stroke returns on a seek');
+    } finally { people.dispose(); }
+  }
 });

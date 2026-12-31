@@ -27,7 +27,8 @@
 //!   target the asker's walk does not reach (a pocket of ground walled in by a desk's legs and the chairs round it,
 //!   #4072). Where the rings have no such place within [`CLOSE`] of it on its own side of every wall (a small room
 //!   full of furniture), the floor that near is looked over on rings [`REACH_PITCH`] apart before one farther out is
-//!   given ([`Table::refine`], #11708). A place of the overflow with a wall between it and the target is behind that wall
+//!   given ([`Table::refine`], #11708). Where that gives none either, its whole room is, and last the mouths of its
+//!   doorways ([`Table::anywhere`], #12085): whoever is sent into a room gets in where a body can stand in it at all. A place of the overflow with a wall between it and the target is behind that wall
 //!   ([`Granted::behind`]): a walk that ends out of doors is no arrival at a thing in a room.
 //! - **From where its walk leaves** (0.137 trial): an asker not on a standing point (a body left a little inside an
 //!   obstacle's cut, over a stump or against a basin) asks from the nearest point of the ground its walk leaves from
@@ -46,6 +47,11 @@
 //!   off the ring's grid, so it can block up to three places, more than a holder's one; in a full room with no
 //!   overflow that can leave none free. One seated or lying (the controller's rested bodies, which have no mark),
 //!   carried or on its way keeps none. Read from the marks the tables already take, at the first ask a pass answers.
+//! - **Whoever is down on the floor** (#11884): who sits or lies there, with an act running or none, takes up the floor
+//!   it is on, one that lies all along its length ([`Spots::down`]). It keeps from that line the room one that stands
+//!   keeps from its point (#11992), so nobody is granted a place in it or between two that lie side by side, the target's
+//!   own spot neither, but to a crew's member, placed by its load, and to one walking to a thing's own place (a
+//!   bed's stand point at a sleeper's feet), which has no other.
 //! - **A crew's member holding a claim** (#6940). A crew's member keeps no rest room (#5605), but one at rest with a
 //!   hand on what it holds is never stepped aside by the world. No place within [`HOLDER_ROOM`] of where it stands,
 //!   the walk's own room for two bodies, is granted to an asker in no crew, the target's own spot neither: the walk
@@ -60,7 +66,8 @@
 //!   deck) ends on it ([`within_footprint`], #4072). When the walk reaches no such place clear of every doorway and
 //!   stair, it goes to the nearest one at a doorway's mouth ([`Ground::mouth`]: within [`CLEAR`] of its end, on the
 //!   room's side, never in the doorway or on a stair), as a person steps just inside a kitchen's door to reach its
-//!   table when its chairs and counter leave floor only there (#5003's Eden audit). The spot tables never give one.
+//!   table when its chairs and counter leave floor only there (#5003's Eden audit). The spot tables give one only in a
+//!   room with no other floor to stand on.
 //!
 //! - **Overflow** (0.133 A2-5, a crowded meetup ends as near as the crowd allows, never refused). When every place
 //!   of a target is held or kept for another's room, and one of those its walk reaches, the asker is granted the
@@ -218,6 +225,9 @@ pub const NUDGE: i64 = 200_000;
 struct Stay<'a> {
     still: &'a [(Id, Vec3, Size)],
     holders: &'a [(Id, Vec3)],
+    /// Those down on the floor, each with the line it takes (#11884); empty for an asker in a crew or on its way to a
+    /// thing's own place.
+    down: &'a [(Id, [Vec3; 2], Size)],
     /// Per body, the thing or activity whose places it stands among ([`Spots::places_of`]).
     places_of: &'a BTreeMap<Id, Id>,
 }
@@ -227,6 +237,7 @@ struct Stay<'a> {
 ///
 /// - a body at rest keeps both radii (and 140 mm more for any pair but two standard bodies, or a fine place, #5617);
 /// - a crew's member holding a claim keeps the walk's room for two bodies ([`HOLDER_ROOM`], #6940);
+/// - one down on the floor keeps the room of a body at rest from all of the line it takes (#11884, #11992);
 /// - a member at rest of the asker's own activity keeps a body's room too, but the place is stepped straight off it,
 ///   by at most [`NUDGE`] in all, when that leaves the point clear of every room above and on ground the asker stands
 ///   on (#6950): its shape's place, as near as the members allow, never inside one. A place on another node's frame
@@ -239,6 +250,7 @@ fn stand(stay: Stay, asker: Id, size: Size, p: &Place, g: &dyn Ground, node: Id)
     let room = |s: Size| still_room(size, s, fine);
     let level = |w: Vec3, q: Vec3| (w.y - q.y).abs() < LEVEL;
     let within = |w: Vec3, s: Size, q: Vec3| kept_by_standing(size, q, fine, s, w);
+    let mine = stay.places_of.get(&asker);
     // Clear of every body that stays, each by its own room.
     let clear = |q: Vec3| {
         !stay.still.iter().any(|&(_, w, s)| within(w, s, q))
@@ -246,8 +258,10 @@ fn stand(stay: Stay, asker: Id, size: Size, p: &Place, g: &dyn Ground, node: Id)
                 .holders
                 .iter()
                 .any(|&(who, w)| who != asker && level(w, q) && flat(w, q) < HOLDER_ROOM)
+            && !(stay.down.iter()).any(|&(who, [a, b], s)| {
+                who != asker && level(a, q) && to_segment(q, a, b) < room(s)
+            })
     };
-    let mine = stay.places_of.get(&asker);
     let mut q = p.world;
     for &(who, w, s) in stay.still {
         if !within(w, s, q) {
@@ -545,6 +559,9 @@ pub trait ClassGround {
     fn in_passage_itself(&self, size: Size, node: Id, p: Vec3) -> bool {
         self.passage(size, node, p)
     }
+    fn mouth(&self, _size: Size, _node: Id, _p: Vec3) -> bool {
+        false
+    }
     fn walk(&mut self, size: Size, an: Id, a: Vec3, bn: Id, b: Vec3) -> Option<i64>;
     fn may_reach(&self, _size: Size, _an: Id, _a: Vec3, _bn: Id, _b: Vec3) -> bool {
         true
@@ -576,6 +593,9 @@ impl Ground for Selected<'_> {
     }
     fn in_passage_itself(&self, node: Id, p: Vec3) -> bool {
         self.ground.in_passage_itself(self.size, node, p)
+    }
+    fn mouth(&self, node: Id, p: Vec3) -> bool {
+        self.ground.mouth(self.size, node, p)
     }
     fn walk(&mut self, an: Id, a: Vec3, bn: Id, b: Vec3) -> Option<i64> {
         self.ground.walk(self.size, an, a, bn, b)
@@ -619,6 +639,9 @@ impl ClassGround for Standard<'_> {
     }
     fn in_passage_itself(&self, _size: Size, node: Id, p: Vec3) -> bool {
         self.0.in_passage_itself(node, p)
+    }
+    fn mouth(&self, _size: Size, node: Id, p: Vec3) -> bool {
+        self.0.mouth(node, p)
     }
     fn walk(&mut self, size: Size, an: Id, a: Vec3, bn: Id, b: Vec3) -> Option<i64> {
         (size == Size::Standard)
@@ -702,6 +725,8 @@ pub struct Place {
     behind: bool,
     /// It lies in another room than the target, farther from it than [`CLOSE`] ([`Table::rooms`]).
     away: bool,
+    /// Found in the target's own room ([`Table::anywhere`]): what stands between it and the target is no wall.
+    inside: bool,
     /// Where one asker stood when it asked, by the target already ([`Table::where_it_stands`]): that asker's alone.
     stood: bool,
     /// Its ways out ([`ways_out`], computed on first need, #6040).
@@ -727,6 +752,13 @@ pub struct Table {
     roomed: bool,
     /// Whether closer places were looked for ([`Table::refine`]), and any were found.
     refined: Option<bool>,
+    /// Whether the target's room was looked over for any place at all ([`Table::anywhere`]): clear of its doorways, and
+    /// at their mouths.
+    looked: [bool; 2],
+    /// Whether that found any for one asker's sake, since the table was made.
+    grown: bool,
+    /// Whether walls divide every place from the target and none is in its room ([`Table::sides`]).
+    divided: bool,
 }
 
 /// An asker, as its mark of the last tick says: where it stands (µm, its node's frame), what it asks, for which order,
@@ -803,6 +835,9 @@ pub struct Spots {
     /// [`HOLDER_ROOM`] of one is kept from an asker in no crew: its walk could end there only by moving the holder off
     /// what it holds.
     pub holding: Vec<(Id, Id, Vec3, Size)>,
+    /// Whoever is down on the floor (#11884): who, the node, the line it takes there ([`crate::walk::Mark::down`]) and
+    /// its class.
+    pub down: Vec<(Id, Id, [Vec3; 2], Size)>,
     /// Per asker, the thing whose place it asks for, as the marks of this pass say (#5605): two places of one thing
     /// keep no room from each other, as the thing's def spaced them. Per body that asks for no place, the activity it
     /// belongs to whose places others ask for (#6950): those places keep no room from where it stands.
@@ -916,6 +951,7 @@ impl Table {
                     joined: None,
                     behind: false,
                     away: false,
+                    inside: false,
                     stood: false,
                     ways: Default::default(),
                 });
@@ -960,6 +996,7 @@ impl Table {
                         joined: None,
                         behind: false,
                         away: false,
+                        inside: false,
                         stood: false,
                         ways: Default::default(),
                     });
@@ -990,19 +1027,28 @@ impl Table {
                     joined: None,
                     behind: false,
                     away: false,
+                    inside: false,
                     stood: false,
                     ways: Default::default(),
                 });
             }
         }
-        Table {
+        let mut table = Table {
             clear,
             places,
             sided: false,
             roomed: false,
             // One in a passage has its fine rings as far out already.
             refined: passage.then_some(false),
+            looked: [false; 2],
+            grown: false,
+            divided: false,
+        };
+        if table.places.is_empty() && !table.refine(g, target) {
+            let _ = table.anywhere(g, target, false) || table.anywhere(g, target, true);
+            table.grown = false;
         }
+        table
     }
 
     /// The grounds a crowded target `t` overflows onto ([`Ground::overflow_at`]), each with its points; `own` is the
@@ -1011,7 +1057,7 @@ impl Table {
         let mut walls = own.walls(g, t, OVERFLOW);
         if !own.clear {
             // Every place of the rings behind a wall: the closer ones say on which side the target lies, if any.
-            let all = own.places.iter().all(|p| through(&walls, p.at, t.point()));
+            let all = (own.places.iter()).all(|p| !p.inside && through(&walls, p.at, t.point()));
             if all && !own.refine(g, t) {
                 walls.clear();
             }
@@ -1197,6 +1243,7 @@ impl Table {
                     joined: None,
                     behind: false,
                     away: false,
+                    inside: false,
                     stood: false,
                     ways: Default::default(),
                 });
@@ -1208,6 +1255,9 @@ impl Table {
             sided: false,
             roomed: false,
             refined: Some(false),
+            looked: [false; 2],
+            grown: false,
+            divided: false,
         }
     }
 
@@ -1278,18 +1328,36 @@ impl Table {
             self.sides(&*g, t);
             self.rooms(&*g, t);
         }
-        let mut walks = Walks::new();
-        let found = self.nearest_by(g, ask, a, blocked, Some(false), &mut walks);
-        if self.refined.is_some()
-            || found.is_ok_and(|(i, _)| close(&self.places[i]))
-            || no_ways(&walks) >= MISSES_MOST
-            || !self.refine(&*g, t)
-        {
-            return found;
+        if self.divided && [false, true].iter().any(|&m| self.anywhere(&*g, t, m)) {
+            self.sides(&*g, t);
+            self.rooms(&*g, t);
         }
-        self.sides(&*g, t);
-        self.rooms(&*g, t);
-        self.nearest_by(g, ask, a, blocked, Some(false), &mut walks)
+        let mut walks = Walks::new();
+        let mut found = self.nearest_by(g, ask, a, blocked, Some(false), &mut walks);
+        if self.refined.is_none()
+            && !found.is_ok_and(|(i, _)| close(&self.places[i]))
+            && no_ways(&walks) < MISSES_MOST
+            && self.refine(&*g, t)
+        {
+            self.sides(&*g, t);
+            self.rooms(&*g, t);
+            found = self.nearest_by(g, ask, a, blocked, Some(false), &mut walks);
+        }
+        // Not one of them can be walked to, and for no crowd's sake: anywhere in its room, then.
+        for mouths in [false, true] {
+            let shut = |(i, p): (usize, &Place)| p.stood || p.off() || walks.get(&i) == Some(&None);
+            if found.is_ok()
+                || no_ways(&walks) >= MISSES_MOST
+                || !self.places.iter().enumerate().all(shut)
+                || !self.anywhere(&*g, t, mouths)
+            {
+                continue;
+            }
+            self.sides(&*g, t);
+            self.rooms(&*g, t);
+            found = self.nearest_by(g, ask, a, blocked, Some(false), &mut walks);
+        }
+        found
     }
 
     /// Looks for places closer to a target `t` nobody stands on, once: on rings [`REACH_PITCH`] apart out to [`CLOSE`],
@@ -1329,6 +1397,7 @@ impl Table {
                     joined: None,
                     behind: false,
                     away: false,
+                    inside: false,
                     stood: false,
                     ways: Default::default(),
                 });
@@ -1336,6 +1405,73 @@ impl Table {
         }
         let any = !found.is_empty();
         self.refined = Some(any);
+        self.sided &= !any;
+        self.roomed &= !any;
+        self.places.append(&mut found);
+        any
+    }
+
+    /// Looks for a place anywhere in the room of a target `t` that has none (a small room full of furniture), once: on
+    /// rings [`REACH_PITCH`] apart from the target out to the end of its room, at most as far as its rings go, on walkable
+    /// ground, none within half a [`PITCH`] of another. Clear of doorways and stairs; with `mouths`, at a doorway's mouth
+    /// ([`Ground::mouth`]), for a room whose only free floor is there: whoever is sent into a room gets in where a body can
+    /// stand in it at all. They are numbered on, on its ring 0, and keep a fine place's room. A target in no room has none.
+    /// Whether it found any.
+    fn anywhere(&mut self, g: &dyn Ground, t: Target, mouths: bool) -> bool {
+        if std::mem::replace(&mut self.looked[usize::from(mouths)], true) {
+            return false;
+        }
+        let Some(room) = Table::own_room(g, t) else {
+            return false;
+        };
+        let to = t.point();
+        let mut k = (self.places.iter().filter(|p| p.ring == 0))
+            .map(|p| p.k)
+            .max()
+            .unwrap_or(0);
+        let mut found: Vec<Place> = Vec::new();
+        for ring in 1..=RINGS * PITCH / REACH_PITCH {
+            let n = 6_283 * ring / 1_000;
+            let mut in_it = false;
+            for j in 0..n {
+                let off = Quat::from_yaw_mdeg(j * 360_000 / n)
+                    .and_then(|q| q.rotate(Vec3::new(0, 0, ring * REACH_PITCH)))
+                    .unwrap_or(Vec3::ZERO);
+                let p = Vec3::new(to.x + off.x, to.y, to.z + off.z);
+                if !g.in_room(room, t.node, p) {
+                    continue;
+                }
+                in_it = true;
+                if found.iter().any(|q| flat(q.at, p) < PITCH / 2) {
+                    continue;
+                }
+                let Some((at, world)) = g.stand(t.node, p) else {
+                    continue;
+                };
+                if g.passage(t.node, at) != mouths || mouths && !g.mouth(t.node, at) {
+                    continue;
+                }
+                k = k.saturating_add(1);
+                found.push(Place {
+                    ring: 0,
+                    k,
+                    at,
+                    holder: None,
+                    world,
+                    joined: None,
+                    behind: false,
+                    away: false,
+                    inside: true,
+                    stood: false,
+                    ways: Default::default(),
+                });
+            }
+            if !in_it {
+                break;
+            }
+        }
+        let any = !found.is_empty();
+        self.grown |= any;
         self.sided &= !any;
         self.roomed &= !any;
         self.places.append(&mut found);
@@ -1359,14 +1495,27 @@ impl Table {
     }
 
     /// Marks each place a wall divides from the target `t` ([`Ground::walls`]), once a table. Where walls divide every
-    /// place from it (a target inside a thing of several boxes), they say nothing of its side, and none is marked.
+    /// place from it (a target inside a thing of several boxes, a full room), they say nothing of its side: then its room
+    /// does, if it is in one, and a place out of that room farther off than [`CLOSE`] is marked.
     fn sides(&mut self, g: &dyn Ground, t: Target) {
         if std::mem::replace(&mut self.sided, true) {
             return;
         }
-        let walls = self.dividing(g, t);
+        let walls = self.walls(g, t, 0);
+        let cut = |p: &Place| !p.inside && through(&walls, p.at, t.point());
+        let laid = || self.places.iter().filter(|p| !p.stood);
+        let all = laid().all(cut);
+        let room = (all && !walls.is_empty())
+            .then(|| Table::own_room(g, t))
+            .flatten();
+        let out = |p: &Place| room.is_some_and(|r| !g.in_room(r, t.node, p.at));
+        let divided = room.is_some() && laid().all(out);
+        self.divided = divided;
         for p in &mut self.places {
-            p.behind = through(&walls, p.at, t.point());
+            p.behind = match all {
+                true => out(p) && flat(p.at, t.point()) > CLOSE,
+                false => cut(p),
+            };
         }
     }
 
@@ -1374,7 +1523,7 @@ impl Table {
     fn dividing(&self, g: &dyn Ground, t: Target) -> Vec<[[i64; 2]; 4]> {
         let mut walls = self.walls(g, t, 0);
         let laid = || self.places.iter().filter(|p| !p.stood);
-        if laid().all(|p| through(&walls, p.at, t.point())) {
+        if laid().all(|p| !p.inside && through(&walls, p.at, t.point())) {
             walls.clear();
         }
         walls
@@ -1469,6 +1618,7 @@ impl Table {
             joined: None,
             behind: false,
             away: false,
+            inside: false,
             stood: true,
             ways: Default::default(),
         };
@@ -2275,6 +2425,7 @@ impl Spots {
         let mut still: Option<Vec<(Id, Vec3, Size)>> = None;
         // Where each crew's member holding a claim stands, in the ground's frame (#6940), read the same way.
         let mut holders: Option<Vec<(Id, Vec3)>> = None;
+        let mut down: Option<Vec<(Id, [Vec3; 2], Size)>> = None;
         if self.invalid_geometry {
             let holders: Vec<_> = self.held.iter().map(|(&id, &h)| (id, h)).collect();
             for (who, h) in holders {
@@ -2484,9 +2635,9 @@ impl Spots {
                 });
             }
         }
-        // One with closer places that nobody holds any more is made again when it is asked next, as if it had been
-        // dropped ([`Spots::sweep`]): what a pass grants never depends on that.
-        let stays = |tb: &Table| tb.refined != Some(true) || tb.held();
+        // One with closer places, or with more of its room for one asker's sake, that nobody holds any more is made again
+        // when it is asked next, as if it had been dropped ([`Spots::sweep`]): what a pass grants never depends on that.
+        let stays = |tb: &Table| tb.refined != Some(true) && !tb.grown || tb.held();
         for m in self.owners.values_mut() {
             m.retain(|_, tb| stays(tb));
         }
@@ -2533,6 +2684,19 @@ impl Spots {
                             grounds.start(size, node, p).map(|(_, world)| (who, world))
                         })
                         .collect()
+                }),
+            };
+            // An end that lies where nobody stands (a head over a kerb) counts as far as the other.
+            let sent = self.crews.contains(&a.who) || self.places_of.contains_key(&a.who);
+            let down: &[(Id, [Vec3; 2], Size)] = match sent {
+                true => &[],
+                false => down.get_or_insert_with(|| {
+                    let line = |&(who, node, ends, size): &(Id, Id, [Vec3; 2], Size)| {
+                        let on = ends.map(|p| grounds.start(size, node, p).map(|(_, w)| w));
+                        let one = on[0].or(on[1])?;
+                        Some((who, on.map(|w| w.unwrap_or(one)), size))
+                    };
+                    self.down.iter().filter_map(line).collect()
                 }),
             };
             let t = a.target;
@@ -2620,6 +2784,7 @@ impl Spots {
             let stay = Stay {
                 still,
                 holders,
+                down,
                 places_of: &self.places_of,
             };
             let kept = |held: &BTreeMap<Id, Held>, g: &dyn Ground, p: &Place| -> bool {
@@ -2806,6 +2971,16 @@ impl Spots {
                             .chain(still.iter().map(|&(_, w, s)| (w, s)))
                             .filter(|(w, _)| flat(*w, round.centre_world) <= reach)
                             .map(|(w, s)| (w, (r + s.radius_mm() + 140) * 1000))
+                            .chain((down.iter()).filter(|d| d.0 != a.who).flat_map(
+                                |&(_, [a, b], s)| {
+                                    let part = |k: i64| {
+                                        let on = |a: i64, b: i64| a + (b - a) * k / 4;
+                                        Vec3::new(on(a.x, b.x), a.y, on(a.z, b.z))
+                                    };
+                                    let room = (r + s.radius_mm() + 140) * 1000;
+                                    [0, 1, 2, 3, 4].map(|k| (part(k), room))
+                                },
+                            ))
                             .collect();
                         if let Some((i, cost)) = otb.nearest_round(&mut g, a, asker, round, &held) {
                             found = Ok((i, cost, Some(k)));
@@ -2864,6 +3039,7 @@ impl Spots {
                             let stay = Stay {
                                 still,
                                 holders,
+                                down,
                                 places_of: &self.places_of,
                             };
                             stand(stay, a.who, *size, p, &g, t.node).map_or((p.at, p.world), |q| {

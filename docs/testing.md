@@ -95,12 +95,11 @@ It needs cargo and the workspace's packages (the facts are the repository's own 
 request that changes a file under `worlds/templates/` (job `v2-walk`, about 7 minutes), on the nightly's `facts-sim-2`
 leg (`v2/tools/ci.sh`, step `walk-gate`) and as the release gate's V3-walk. A baseline change, better or
 worse, is in the same pull request as the change that moves it, with one line saying why. A change of Eden's own template
-also runs two of its facts tests (job `v2-eden-uses`, about 10 minutes): each water has its punt at its landing, and a medium body
-can use what a standard one can.
+also runs every test that reads its facts (the jobs `v2-facts-*`, up to half an hour side by side).
 
 ## Crowd gate
 
-`v2/tools/bench/crowd-gate/run.sh [--fast]` serves Eden 2026 in lockstep in one process, with standard, medium and
+`v2/tools/bench/crowd-gate/run.sh [--fast]` serves Eden in lockstep in one process, with standard, medium and
 large bodies (5 : 5 : 1), and runs four scenes of ten world-minutes (`mingle-24`, `event-60`, `indoors-12`, and
 `gather-50`: 10, 35 and 5 bodies all called to one place, twice) over three
 seeds (`--fast`: one). It prints a table per scene against absolute bars (answers, stalls, stuck orders, bodies too
@@ -117,7 +116,13 @@ It fails when the run did not finish, a scene or a bar is missing, the world had
 give together on one commit of main: the run is deterministic, but any change to the walk sends every body another way,
 as another seed does. Bodies too close at rest in `event-60` are rare, about one pair in two seeds, so three seeds say
 little of them: that bar is counted over twenty, and its limit is set by hand with its reason beside it, not from the
-three worst. How long such pairs stood so is reported, with no limit yet. The leg's runs go side by side, four at a time.
+three worst. How long such pairs stood so is reported, with no limit yet. Most of them are a pause in passing. Those
+where neither has an order left stay so until the next one, so they have a bar of their own from the same runs, and none
+is allowed. The first bar in `event-60` is
+counted over the same twenty. It has four figures, for they are not equally bad: walks that never got an answer (none is
+allowed, in any scene; a walk whose time is not up when the run ends is not counted), how many seconds too late the late ones
+came, all together, how late the latest one alone was, and Souls who were told but did not get 5 m away at the end. Its
+limits are set by hand, but in `indoors-12`, where nobody is late. The leg's runs go side by side, four at a time.
 A limit is never under the bar itself, so a bar main meets fails the leg only when it is missed.
 A change that makes a figure better records new limits in the same pull request (`check.mjs --record`). Every bar is
 read in world time from the log, so the machine's speed moves none of them; the tick's wall time (`tick p99`) does
@@ -404,8 +409,8 @@ on the toolchain `v2/rust-toolchain.toml` pins, with a cargo cache keyed on that
 `CARGO_PROFILE_DEV_DEBUG=line-tables-only`, which the key's `lt` names, so the target and the cache stay small, #8947; every leg
 restores it; `v2-rust` saves it on main, on a miss: an entry saved from a pull request would evict main's); they skip the pnpm install. `v2-rust` runs the small Node checks
 and every package's tests but sim's and worldd's; `v2-sim` (with Clippy, the format check and the other rules that build nothing) and `v2-worldd` run those two packages' tests, all but
-worldd's `tests/edit_served.rs`, which runs in two halves, every second test of its list each, as `v2-worldd-edit-0` and
-`-1` (31 to 39 minutes in one job on 21 Dec, and past the 45-minute limit on a slow runner, #9266), and worldd's long test files (`v2/tools/ci.sh`
+worldd's `tests/edit_served.rs`, which runs in three parts, every third test of its list each, as `v2-worldd-edit-0` to
+`-2` (31 to 39 minutes in one job on 21 Dec, #9266; in two, 33 to 44 on 29 Dec, and past the 45-minute limit on a slow runner, #12154), and worldd's long test files (`v2/tools/ci.sh`
 `WORLDD_LONG`, about 16 minutes on 7 Dec), which run as `v2-worldd-long` (#6793), and its slow ones (`WORLDD_SLOW`,
 about 19 minutes on 20 Dec: with them `v2-worldd` took 42 to 44 of its 45 minutes), which run as `v2-worldd-slow`
 (#8947). A new test file runs in `v2-worldd`; one that takes minutes there moves to a list by its time in that job's
@@ -421,7 +426,7 @@ leaves, longest stop with no reason published, ticks with a body over loose stoc
 run, to the "Nightly battery" comment. An edit_served test marked `#[ignore = "gap: #n"]` fails for that open issue and
 does not run; it has a row there too, NOT PROVED with the issue's number, so a green leg is not every build proved. No test
 only reports: a leg that runs a test fails with it, and a red full run comments on the "Nightly battery" issue, naming each
-job that failed or was cut off at its time limit (`.github/scripts/nightly-report.mjs`, #9136). Thirteen more legs only those runs have, `v2-facts-sim-0` to `-4`, `v2-facts-worldd-0` to `-6` (`ci.sh facts-<crate>-<k>`:
+job that failed or was cut off at its time limit (`.github/scripts/nightly-report.mjs`, #9136). Thirteen more legs only those runs have, and a pull request that changes Eden's template (#10448), `v2-facts-sim-0` to `-4`, `v2-facts-worldd-0` to `-6` (`ci.sh facts-<crate>-<k>`:
 sim's each every fifth chosen test, worldd's first five each every fifth of `tests/eden.rs`, its last two the other test programs; each builds only the
 programs it runs, #11154) and `v2-facts-tools` (the tools' crates' facts tests, #7648), so each leg keeps about 15 minutes under the 45-minute limit on a hosted runner;
 #6365), export Eden's (with Eden's map for worldd's, so each thing names its entry), the Mars camp's and the Mars campus's facts files with

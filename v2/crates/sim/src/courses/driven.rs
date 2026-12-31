@@ -326,7 +326,8 @@ impl Ground {
     /// the ground under it is level enough.
     pub fn clear(&self, make: &Make, p: Pose) -> bool {
         let axes = axes(p.yaw);
-        self.apart(make, p) && self.room(make, p, axes) && self.level(make, p, axes)
+        let open = |q| self.open(q);
+        self.apart(make, p) && self.room(make, p, axes, open) && self.level(make, p, axes)
     }
 
     /// Of what stands about on no map, all that comes within `by` of `p`, and little that does not: told by its place
@@ -343,15 +344,23 @@ impl Ground {
         near.all(|(q, r)| make.off(p, q) >= r)
     }
 
-    /// Whether the walkers' ground has room for it, and for those who step off it.
-    fn room(&self, make: &Make, p: Pose, axes: [Xz; 2]) -> bool {
-        (make.spots.iter()).all(|&s| self.open(put(p.at, axes, s))) && self.beside(make, p, axes)
+    /// Whether the walkers' ground has room for it, and for those who step off it, where `open` says whether a body could
+    /// stand at a point ([`Ground::open`]). They are asked first: they are few, and stand farthest out.
+    fn room(&self, make: &Make, p: Pose, axes: [Xz; 2], mut open: impl FnMut(Xz) -> bool) -> bool {
+        self.beside(make, p, axes, &mut open)
+            && (make.spots.iter()).all(|&s| open(put(p.at, axes, s)))
     }
 
     /// Whether it has room beside it for those who step off it.
-    fn beside(&self, make: &Make, p: Pose, axes: [Xz; 2]) -> bool {
+    fn beside(
+        &self,
+        make: &Make,
+        p: Pose,
+        axes: [Xz; 2],
+        mut open: impl FnMut(Xz) -> bool,
+    ) -> bool {
         let near = |(q, r): (Xz, i64)| len([p.at[0] - q[0], p.at[1] - q[1]]) <= r;
-        self.from.is_some_and(near) || (make.stands.iter()).all(|&s| self.open(put(p.at, axes, s)))
+        self.from.is_some_and(near) || (make.stands.iter()).all(|&s| open(put(p.at, axes, s)))
     }
 
     fn level(&self, make: &Make, p: Pose, axes: [Xz; 2]) -> bool {

@@ -53,7 +53,7 @@ A release costs about two hours: about 50 minutes of build and deploy, about 20 
 first-day walk of at most 15 minutes that uses real usage (three paths, step 7 and step 8; the explore phase only when
 asked). So never release just because a lane finished, and release at most once
 a night unless a core path is broken, saying why in the morning report. The reasons:
-[release cadence](../process/development-coordinator.md#release-cadence).
+[release cadence](../process/development-coordinator.md#release).
 
 ## Release order
 

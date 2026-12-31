@@ -1561,7 +1561,7 @@ fn a_thing_whose_room_has_floor_only_by_its_doorway_is_acted_at_from_the_doorway
     let mut g = Kitchen { room: true };
     let p = within_footprint(&mut g, t, &ring, false, REACH, from).expect("a place");
     assert!(!g.passage(node(), p), "clear of the doorway: {p:?}");
-    // The spot tables never give a mouth: a plain walk there is granted a place clear of every passage.
+    // The spot tables give no mouth while there is a place: a plain walk there is granted one clear of every passage.
     let mut g = Kitchen { room: false };
     let mut spots = Spots::new();
     let ask = Ask {
@@ -1575,6 +1575,105 @@ fn a_thing_whose_room_has_floor_only_by_its_doorway_is_acted_at_from_the_doorway
     spots.write(&mut g, &[ask], 0).unwrap();
     let granted = spots.of(node(), &t).expect("answered").expect("granted");
     assert!(!g.passage(node(), granted), "{granted:?}");
+}
+
+/// A room 8 m by 4 m round the origin, floor to stand on only in the strips `free` (x and z, least and most, µm), of which
+/// those nearer its west end than a metre are a doorway's mouth. Out of the room all else is open ground, or none.
+struct Full {
+    free: Vec<[i64; 4]>,
+    open: bool,
+    /// Whether nobody can walk anywhere.
+    cut_off: bool,
+}
+
+const IN: [i64; 2] = [4_000_000, 2_000_000];
+
+impl Ground for Full {
+    fn stand(&self, _: Id, p: Vec3) -> Option<(Vec3, Vec3)> {
+        let free = |r: &[i64; 4]| p.x >= r[0] && p.z >= r[1] && p.x <= r[2] && p.z <= r[3];
+        (self.open && self.room(node(), p).is_none() || self.free.iter().any(free))
+            .then_some((p, p))
+    }
+    fn passage(&self, _: Id, p: Vec3) -> bool {
+        self.room(node(), p).is_some() && p.x < 1_000_000 - IN[0]
+    }
+    fn mouth(&self, n: Id, p: Vec3) -> bool {
+        self.passage(n, p)
+    }
+    fn walls(&self, _: Id, _: Vec3, _: i64) -> Vec<[[i64; 2]; 4]> {
+        // The room's own, and a cupboard in it between its middle and its east end.
+        let wall = |x: i64, z: i64, hx: i64, hz: i64| box_ring(hx, hz).map(|p| [p.x + x, p.z + z]);
+        vec![
+            wall(2_000_000, 0, 100_000, 1_000_000),
+            wall(0, IN[1] + 50_000, IN[0], 50_000),
+            wall(0, -IN[1] - 50_000, IN[0], 50_000),
+            wall(IN[0] + 50_000, 0, 50_000, IN[1]),
+            wall(-IN[0] - 50_000, 0, 50_000, IN[1]),
+        ]
+    }
+    fn room(&self, _: Id, p: Vec3) -> Option<Id> {
+        (p.x.abs() <= IN[0] && p.z.abs() <= IN[1]).then(node)
+    }
+    fn walk(&mut self, _: Id, a: Vec3, _: Id, b: Vec3) -> Option<i64> {
+        (!self.cut_off).then(|| flat(a, b))
+    }
+}
+
+/// #12085: a room's only free floor is a strip 0.1 m wide at its end, behind a cupboard; then one by its doorway alone. A
+/// walk to its middle ends there, by the doorway only where there is no other; with neither, none is in the room.
+#[test]
+fn a_room_is_entered_where_a_body_can_stand_in_it_at_all() {
+    let (east, mouth) = (
+        [3_450_000, -300_000, 3_550_000, 300_000],
+        [-3_550_000, -300_000, -3_450_000, 300_000],
+    );
+    let sent = |free: &[[i64; 4]], many: u64| {
+        let mut g = Full {
+            free: free.to_vec(),
+            open: true,
+            cut_off: false,
+        };
+        let mut spots = Spots::new();
+        let id = |n| Id::new(replica::ids::Scope([0x85; 16]), n).unwrap();
+        let asks: Vec<Ask> = (1..=many)
+            .map(|n| Ask {
+                who: id(n),
+                order: id(n + 100),
+                node: node(),
+                from: Vec3::new(-9_000_000, 0, 0),
+                target: target(0),
+                carried: false,
+            })
+            .collect();
+        for _ in 0..many {
+            spots.write(&mut g, &asks, 0).unwrap();
+        }
+        let got = asks.iter().map(|a| spots.granted(a.who, &target(0)));
+        let got: Vec<_> = got.map(|a| a.expect("answered")).collect();
+        println!("#12085 {many} into {free:?}: {got:?}");
+        got
+    };
+    let one = |free: &[[i64; 4]]| sent(free, 1).remove(0).expect("granted");
+    let inside = |p: Vec3| p.x.abs() <= IN[0] && p.z.abs() <= IN[1];
+    for free in [&[east][..], &[mouth, east]] {
+        let p = one(free);
+        assert!(inside(p.at) && p.at.x > 0 && !p.behind, "{p:?}");
+    }
+    let p = one(&[mouth]);
+    assert!(inside(p.at) && !p.behind, "{p:?}");
+    let p = one(&[]);
+    assert!(!inside(p.at) && p.behind, "no arrival: {p:?}");
+    // The strip, 0.6 m long, takes one, and one of 1.4 m two, a body's room apart. Whoever finds no room there is told that
+    // no place is free, and does not stop in the doorway.
+    let long = [3_450_000, -700_000, 3_550_000, 700_000];
+    for (strip, takes) in [(east, 1), (long, 2)] {
+        let all = sent(&[mouth, strip], 3);
+        let at_the_end = |p: &Granted| inside(p.at) && p.at.x > 0 && !p.behind;
+        let in_it = all.iter().flatten().filter(|p| at_the_end(p)).count();
+        assert_eq!(in_it, takes, "{all:?}");
+        let told: Vec<_> = all.iter().filter_map(|a| a.as_ref().err()).collect();
+        assert_eq!(told, vec![&"spot-none-free"; 3 - takes], "{all:?}");
+    }
 }
 
 /// world-memory-growth: Souls walking about for ten minutes of world time keep only the tables of the last minute and
@@ -2730,4 +2829,47 @@ fn one_who_stands_by_a_thing_already_is_at_it() {
     // Nobody else there: a place nearer the table is walked to, as before.
     let free = run((1_200_000, 0), &[]).expect("a place");
     assert!(flat(free.at, Vec3::ZERO) < 1_200_000, "{free:?}");
+}
+
+/// #12085: what is looked for in a room because one asker can walk to no place there is not left for the next: sent to a
+/// point by the doorway, a Soul stands further in, as it would had it asked alone, and not in the doorway's mouth.
+#[test]
+fn a_place_by_a_doorway_is_not_left_by_one_who_got_none() {
+    let id = |n| Id::new(replica::ids::Scope([0x86; 16]), n).unwrap();
+    let to = target(-3_500_000);
+    // What each of those who ask one after another is told; `false`, one who can walk nowhere.
+    let told = |walks: &[bool]| {
+        let mut spots = Spots::new();
+        let one = |(n, walks): (usize, &bool)| {
+            let mut g = Full {
+                free: vec![
+                    // (at the doorway's mouth, beside the point they are sent to, which nobody can stand on)
+                    [-3_300_000, -300_000, -3_100_000, 300_000],
+                    [-1_500_000, -300_000, -1_400_000, 300_000],
+                    // (where they ask from)
+                    [-9_050_000, -50_000, -8_950_000, 50_000],
+                ],
+                open: false,
+                cut_off: !walks,
+            };
+            let ask = Ask {
+                who: id(n as u64 + 1),
+                order: id(n as u64 + 101),
+                node: node(),
+                from: Vec3::new(-9_000_000, 0, 0),
+                target: to,
+                carried: false,
+            };
+            spots.write(&mut g, &[ask], 0).unwrap();
+            spots.granted(ask.who, &to).expect("answered")
+        };
+        let told: Vec<_> = walks.iter().enumerate().map(one).collect();
+        println!("#12085 {walks:?} told {told:?}");
+        told
+    };
+    let alone = told(&[true]).remove(0).expect("granted");
+    assert!(alone.at.x > -1_600_000, "further in: {alone:?}");
+    let after = told(&[false, true]);
+    assert!(after[0].is_err(), "{after:?}");
+    assert_eq!(after[1].map(|g| (g.at, g.behind)), Ok((alone.at, false)));
 }

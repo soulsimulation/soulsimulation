@@ -297,6 +297,14 @@ impl Index {
             .flat_map(|(k, p)| p.scene.solids.iter().map(move |s| (*k, s)))
     }
 
+    /// The boxes of the child `k` of the ground, where its part of the scene meets `bb` as in [`Self::boxes_near`]:
+    /// asked for by name, so nothing else that stands on the ground is gone through (#12145).
+    pub fn boxes_of(&self, k: Id, bb: [i64; 4]) -> &[super::scene::Solid] {
+        (self.parts.get(&k))
+            .filter(|p| p.bb.is_some_and(|b| meets(&b, &bb)))
+            .map_or(&[], |p| &p.scene.solids)
+    }
+
     /// What stands on the ground in the box `bb` (x and z, µm: least, then most), for bodies that keep `room` from it.
     pub fn built_near(&self, bb: [i64; 4], room: i64) -> Built {
         let mut built = Built::default();
@@ -1375,8 +1383,7 @@ impl Index {
             groups.push((group, met));
         }
         let edges = Edges::of(&index.parts, index.terrain.as_deref());
-        let mut out = Vec::new();
-        let mut headroom = super::Headroom::default();
+        let mut each = Vec::new();
         for (_, met) in groups {
             let mut squares = Vec::new();
             let mut window: Option<[i64; 4]> = None;
@@ -1388,7 +1395,12 @@ impl Index {
                 window = Some(join(window, square_bb(s)));
                 squares.push(s);
             }
-            let window = grow(window.ok_or("no square")?, SELECT + 2 * self.widest);
+            each.push((squares, window.ok_or("no square")?));
+        }
+        // Each group is cut by itself: what it reads is shared, and nothing it makes is.
+        let widest = 2 * self.widest;
+        let cut_group = |(squares, window): &(Vec<(i32, i32)>, [i64; 4])| {
+            let window = grow(*window, SELECT + widest);
             let mut scene = Scene {
                 open: true,
                 terrain: Terrain::within(after, self.ground, window).map_err(|_| "the terrain")?,
@@ -1436,9 +1448,9 @@ impl Index {
                 None,
             );
             open.1 = terrain;
-            for (i, j) in squares {
+            let mut out = Vec::new();
+            for &(i, j) in squares {
                 let p = open.cut_square(i, j);
-                headroom.update((i, j), open.headroom());
                 let on = open.on_terrain(&p.pieces);
                 // Its wet pieces too (#5602): what stands on a shore takes its ground from the water as from the dry.
                 let wet = open
@@ -1448,6 +1460,14 @@ impl Index {
                     .collect();
                 out.push(((i, j), p.pieces, p.meets, on, wet));
             }
+            Ok((out, open.headroom().clone()))
+        };
+        let mut out = Vec::new();
+        let mut headroom = super::Headroom::default();
+        for group in crate::pieces::each(&each, cut_group) {
+            let (cut, room) = group?;
+            cut.iter().for_each(|(at, ..)| headroom.update(*at, &room));
+            out.extend(cut);
         }
         // In one order whatever the groups': by square, z then x, as one box of squares is listed.
         out.sort_by_key(|(s, ..)| (s.1, s.0));

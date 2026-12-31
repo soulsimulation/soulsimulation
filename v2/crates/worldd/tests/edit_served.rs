@@ -4337,6 +4337,8 @@ async fn a_seated_soul_stretches_and_slumps_from_its_seat_and_its_jump_is_refuse
     assert_eq!(rose.kind, 1, "still seated, so it rises: {rose:?}");
 }
 
+#[path = "edit_served/across_a_table.rs"]
+mod across_a_table;
 #[path = "edit_served/added_kind_made.rs"]
 mod added_kind_made;
 #[path = "edit_served/added_place.rs"]
@@ -4369,6 +4371,8 @@ mod follows;
 mod fork_start;
 #[path = "edit_served/free_ground.rs"]
 mod free_ground;
+#[path = "edit_served/gets_up.rs"]
+mod gets_up;
 #[path = "edit_served/ground_palette.rs"]
 mod ground_palette;
 #[path = "edit_served/hand_up.rs"]
@@ -4391,6 +4395,8 @@ mod one_place;
 mod openings;
 #[path = "edit_served/operator.rs"]
 mod operator;
+#[path = "edit_served/overturned.rs"]
+mod overturned;
 #[path = "edit_served/room_in_a_place.rs"]
 mod room_in_a_place;
 #[path = "edit_served/tied_to_hidden.rs"]
@@ -4472,6 +4478,8 @@ mod goes_back;
 mod helper_area;
 #[path = "edit_served/kinds_shown.rs"]
 mod kinds_shown;
+#[path = "edit_served/leftover_value.rs"]
+mod leftover_value;
 #[path = "edit_served/library_use.rs"]
 mod library_use;
 #[path = "edit_served/lines.rs"]
@@ -4480,6 +4488,8 @@ mod lines;
 mod live_cut_off;
 #[path = "edit_served/live_ground.rs"]
 mod live_ground;
+#[path = "edit_served/made_anew.rs"]
+mod made_anew;
 #[path = "edit_served/member_bay.rs"]
 mod member_bay;
 #[path = "edit_served/member_choice.rs"]
@@ -4508,6 +4518,8 @@ mod member_variants;
 mod member_wait;
 #[path = "edit_served/mended_fork.rs"]
 mod mended_fork;
+#[path = "edit_served/mended_rounds.rs"]
+mod mended_rounds;
 #[path = "edit_served/panel_stage.rs"]
 mod panel_stage;
 #[path = "edit_served/parts_anywhere.rs"]
@@ -4530,6 +4542,8 @@ mod roams;
 mod set_clear;
 #[path = "edit_served/sleepers.rs"]
 mod sleepers;
+#[path = "edit_served/stand_beside.rs"]
+mod stand_beside;
 #[path = "edit_served/stands_back.rs"]
 mod stands_back;
 #[path = "edit_served/stands_still.rs"]

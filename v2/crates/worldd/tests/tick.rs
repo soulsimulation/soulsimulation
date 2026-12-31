@@ -745,6 +745,28 @@ impl sim::clock::Clock for Set {
     fn sleep_until(&mut self, _: i64) {}
 }
 
+/// A disk that takes 20 ms before each write: the log's writer is behind the clock, as on a busy machine.
+struct LateDisk(Mem);
+
+impl Storage for LateDisk {
+    fn append(&mut self, bytes: &[u8]) -> Result<(), Refusal> {
+        std::thread::sleep(Duration::from_millis(20));
+        self.0.append(bytes)
+    }
+
+    fn sync(&mut self) -> Result<(), Refusal> {
+        self.0.sync()
+    }
+
+    fn read(&mut self) -> Result<Vec<u8>, Refusal> {
+        self.0.read()
+    }
+
+    fn truncate(&mut self, len: u64) -> Result<(), Refusal> {
+        self.0.truncate(len)
+    }
+}
+
 /// #11928: a free-running world's log holds the world's state once a second, not every tick. A world that falls quiet
 /// gets it in one part more, then writes nothing, and only then may sleep; one killed between two loses nothing but that
 /// word; one stopped between two has it in its last part.
@@ -754,8 +776,16 @@ fn i11928_the_log_holds_the_state_once_a_second_and_in_the_last_part() {
     let store = Mem::with(Vec::new());
     let mut cfg = Config::new(LINEAGE, 1);
     cfg.clock = Some(Box::new(Set(time.clone())));
+    // Every tick waits for its planner, else a loaded machine's log also notes which answers came late, for a replay.
+    cfg.planner_wait = Some(Duration::from_secs(20));
     cfg.bodies = Some(Box::new(|p: &Placed| bodies(p, false)));
-    let w = answers::start(lamp_world().replica, toggles::rules(), store.clone(), cfg).unwrap();
+    let w = answers::start(
+        lamp_world().replica,
+        toggles::rules(),
+        LateDisk(store.clone()),
+        cfg,
+    )
+    .unwrap();
     // The world run to `tick`, where it stands then, and its log so far.
     let go = |tick: i64| {
         time.store(tick * 50_000, std::sync::atomic::Ordering::Release);
@@ -767,9 +797,11 @@ fn i11928_the_log_holds_the_state_once_a_second_and_in_the_last_part() {
         }
         let ran = run_to(&w, tick);
         assert_eq!(ran.tick, tick, "within 30 s");
+        // All the clock handed the writer, which may not have begun with the last of it.
+        let written = usize::try_from(w.quiet.read().2).unwrap();
         for _ in 0..6_000 {
             let d = store.0.lock().unwrap();
-            if d.durable == d.bytes.len() {
+            if d.durable == d.bytes.len() && recover(&d.bytes).unwrap().records.len() >= written {
                 return (ran, d.bytes.clone());
             }
             drop(d);
@@ -1425,13 +1457,8 @@ fn cabin_config(open: i64, planned: BTreeMap<u64, u64>, late: BTreeMap<u64, u64>
             ..at.clone()
         };
         let slot = at.place.slot;
-        b.slots.run(
-            chair(),
-            slot,
-            &course,
-            vec![(0, at), (1, there)],
-            &std::collections::BTreeSet::from([0]),
-        )?;
+        b.slots
+            .run(chair(), slot, &course, vec![(0, at), (1, there)])?;
         Ok(b)
     }));
     cfg

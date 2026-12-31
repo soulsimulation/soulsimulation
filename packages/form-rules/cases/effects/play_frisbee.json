@@ -1,6 +1,6 @@
 {
  "format": "souls-effect-cases/1",
- "about": "A frisbee game in turn: one player alone cannot throw; three players take the ends and throw every way round; a frisbee left at an empty end is fetched from each end; everyone leaves.",
+ "about": "A frisbee game in turn: one player alone cannot throw; three players take the ends and throw every way round; a frisbee left at an empty end is fetched from each end; everyone leaves; one still in the air is not thrown on.",
  "cases": [
   {
    "name": "frisbee_three_players_every_throw_and_fetch",
@@ -82,7 +82,8 @@
        }
       ],
       "timers": []
-     }
+     },
+     "now_us": 3000000
     },
     {
      "act": {
@@ -93,8 +94,10 @@
      "receipt": "fr2",
      "expect": {
       "verdict": "no",
-      "reason": "not_linked"
-     }
+      "reason": "not_linked",
+      "need": 1
+     },
+     "now_us": 6000000
     },
     {
      "act": {
@@ -139,7 +142,8 @@
        }
       ],
       "timers": []
-     }
+     },
+     "now_us": 9000000
     },
     {
      "act": {
@@ -184,7 +188,8 @@
        }
       ],
       "timers": []
-     }
+     },
+     "now_us": 12000000
     },
     {
      "act": {
@@ -202,6 +207,24 @@
         "field": "disc",
         "n": 28,
         "to": "end_b"
+       },
+       {
+        "change": "set",
+        "node": "f1",
+        "field": "thrown_by",
+        "n": 29,
+        "to": "end_a"
+       },
+       {
+        "change": "set",
+        "node": "f1",
+        "field": "since_throw",
+        "n": 30,
+        "to": {
+         "value": 0,
+         "per_s": 1000000,
+         "set_us": 15000000
+        }
        }
       ],
       "events": [
@@ -211,9 +234,38 @@
         "changes": [
          0
         ]
+       },
+       {
+        "event": "eden:threw_the_frisbee",
+        "node": "f1",
+        "changes": [
+         1
+        ]
+       },
+       {
+        "event": "eden:threw_the_frisbee",
+        "node": "f1",
+        "changes": [
+         2
+        ]
        }
       ],
       "timers": []
+     },
+     "now_us": 15000000
+    },
+    {
+     "act": {
+      "this": "f1",
+      "form": "throw_from_end_b_to_corner"
+     },
+     "actor": "b2",
+     "receipt": "fr5a",
+     "now_us": 16999999,
+     "expect": {
+      "verdict": "no",
+      "reason": "field_differs",
+      "need": 2
      }
     },
     {
@@ -232,6 +284,24 @@
         "field": "disc",
         "n": 28,
         "to": "corner"
+       },
+       {
+        "change": "set",
+        "node": "f1",
+        "field": "thrown_by",
+        "n": 29,
+        "to": "end_b"
+       },
+       {
+        "change": "set",
+        "node": "f1",
+        "field": "since_throw",
+        "n": 30,
+        "to": {
+         "value": 0,
+         "per_s": 1000000,
+         "set_us": 18000000
+        }
        }
       ],
       "events": [
@@ -241,10 +311,25 @@
         "changes": [
          0
         ]
+       },
+       {
+        "event": "eden:threw_the_frisbee",
+        "node": "f1",
+        "changes": [
+         1
+        ]
+       },
+       {
+        "event": "eden:threw_the_frisbee",
+        "node": "f1",
+        "changes": [
+         2
+        ]
        }
       ],
       "timers": []
-     }
+     },
+     "now_us": 18000000
     },
     {
      "act": {
@@ -262,6 +347,24 @@
         "field": "disc",
         "n": 28,
         "to": "end_a"
+       },
+       {
+        "change": "set",
+        "node": "f1",
+        "field": "thrown_by",
+        "n": 29,
+        "to": "corner"
+       },
+       {
+        "change": "set",
+        "node": "f1",
+        "field": "since_throw",
+        "n": 30,
+        "to": {
+         "value": 0,
+         "per_s": 1000000,
+         "set_us": 21000000
+        }
        }
       ],
       "events": [
@@ -271,10 +374,25 @@
         "changes": [
          0
         ]
+       },
+       {
+        "event": "eden:threw_the_frisbee",
+        "node": "f1",
+        "changes": [
+         1
+        ]
+       },
+       {
+        "event": "eden:threw_the_frisbee",
+        "node": "f1",
+        "changes": [
+         2
+        ]
        }
       ],
       "timers": []
-     }
+     },
+     "now_us": 21000000
     },
     {
      "act": {
@@ -292,6 +410,24 @@
         "field": "disc",
         "n": 28,
         "to": "corner"
+       },
+       {
+        "change": "set",
+        "node": "f1",
+        "field": "thrown_by",
+        "n": 29,
+        "to": "end_a"
+       },
+       {
+        "change": "set",
+        "node": "f1",
+        "field": "since_throw",
+        "n": 30,
+        "to": {
+         "value": 0,
+         "per_s": 1000000,
+         "set_us": 24000000
+        }
        }
       ],
       "events": [
@@ -301,10 +437,25 @@
         "changes": [
          0
         ]
+       },
+       {
+        "event": "eden:threw_the_frisbee",
+        "node": "f1",
+        "changes": [
+         1
+        ]
+       },
+       {
+        "event": "eden:threw_the_frisbee",
+        "node": "f1",
+        "changes": [
+         2
+        ]
        }
       ],
       "timers": []
-     }
+     },
+     "now_us": 24000000
     },
     {
      "act": {
@@ -322,6 +473,24 @@
         "field": "disc",
         "n": 28,
         "to": "end_b"
+       },
+       {
+        "change": "set",
+        "node": "f1",
+        "field": "thrown_by",
+        "n": 29,
+        "to": "corner"
+       },
+       {
+        "change": "set",
+        "node": "f1",
+        "field": "since_throw",
+        "n": 30,
+        "to": {
+         "value": 0,
+         "per_s": 1000000,
+         "set_us": 27000000
+        }
        }
       ],
       "events": [
@@ -331,10 +500,25 @@
         "changes": [
          0
         ]
+       },
+       {
+        "event": "eden:threw_the_frisbee",
+        "node": "f1",
+        "changes": [
+         1
+        ]
+       },
+       {
+        "event": "eden:threw_the_frisbee",
+        "node": "f1",
+        "changes": [
+         2
+        ]
        }
       ],
       "timers": []
-     }
+     },
+     "now_us": 27000000
     },
     {
      "act": {
@@ -352,6 +536,24 @@
         "field": "disc",
         "n": 28,
         "to": "end_a"
+       },
+       {
+        "change": "set",
+        "node": "f1",
+        "field": "thrown_by",
+        "n": 29,
+        "to": "end_b"
+       },
+       {
+        "change": "set",
+        "node": "f1",
+        "field": "since_throw",
+        "n": 30,
+        "to": {
+         "value": 0,
+         "per_s": 1000000,
+         "set_us": 30000000
+        }
        }
       ],
       "events": [
@@ -361,10 +563,25 @@
         "changes": [
          0
         ]
+       },
+       {
+        "event": "eden:threw_the_frisbee",
+        "node": "f1",
+        "changes": [
+         1
+        ]
+       },
+       {
+        "event": "eden:threw_the_frisbee",
+        "node": "f1",
+        "changes": [
+         2
+        ]
        }
       ],
       "timers": []
-     }
+     },
+     "now_us": 30000000
     },
     {
      "act": {
@@ -375,8 +592,10 @@
      "receipt": "fr11",
      "expect": {
       "verdict": "no",
-      "reason": "field_differs"
-     }
+      "reason": "field_differs",
+      "need": 0
+     },
+     "now_us": 33000000
     },
     {
      "act": {
@@ -420,7 +639,8 @@
        }
       ],
       "timers": []
-     }
+     },
+     "now_us": 36000000
     },
     {
      "act": {
@@ -450,7 +670,8 @@
        }
       ],
       "timers": []
-     }
+     },
+     "now_us": 39000000
     },
     {
      "act": {
@@ -495,7 +716,8 @@
        }
       ],
       "timers": []
-     }
+     },
+     "now_us": 42000000
     },
     {
      "act": {
@@ -539,7 +761,8 @@
        }
       ],
       "timers": []
-     }
+     },
+     "now_us": 45000000
     },
     {
      "act": {
@@ -569,7 +792,8 @@
        }
       ],
       "timers": []
-     }
+     },
+     "now_us": 48000000
     },
     {
      "act": {
@@ -587,6 +811,24 @@
         "field": "disc",
         "n": 28,
         "to": "corner"
+       },
+       {
+        "change": "set",
+        "node": "f1",
+        "field": "thrown_by",
+        "n": 29,
+        "to": "end_a"
+       },
+       {
+        "change": "set",
+        "node": "f1",
+        "field": "since_throw",
+        "n": 30,
+        "to": {
+         "value": 0,
+         "per_s": 1000000,
+         "set_us": 51000000
+        }
        }
       ],
       "events": [
@@ -596,10 +838,25 @@
         "changes": [
          0
         ]
+       },
+       {
+        "event": "eden:threw_the_frisbee",
+        "node": "f1",
+        "changes": [
+         1
+        ]
+       },
+       {
+        "event": "eden:threw_the_frisbee",
+        "node": "f1",
+        "changes": [
+         2
+        ]
        }
       ],
       "timers": []
-     }
+     },
+     "now_us": 51000000
     },
     {
      "act": {
@@ -643,7 +900,8 @@
        }
       ],
       "timers": []
-     }
+     },
+     "now_us": 54000000
     },
     {
      "act": {
@@ -673,7 +931,8 @@
        }
       ],
       "timers": []
-     }
+     },
+     "now_us": 57000000
     },
     {
      "act": {
@@ -718,7 +977,8 @@
        }
       ],
       "timers": []
-     }
+     },
+     "now_us": 60000000
     },
     {
      "act": {
@@ -763,7 +1023,8 @@
        }
       ],
       "timers": []
-     }
+     },
+     "now_us": 63000000
     },
     {
      "act": {
@@ -781,6 +1042,24 @@
         "field": "disc",
         "n": 28,
         "to": "corner"
+       },
+       {
+        "change": "set",
+        "node": "f1",
+        "field": "thrown_by",
+        "n": 29,
+        "to": "end_a"
+       },
+       {
+        "change": "set",
+        "node": "f1",
+        "field": "since_throw",
+        "n": 30,
+        "to": {
+         "value": 0,
+         "per_s": 1000000,
+         "set_us": 66000000
+        }
        }
       ],
       "events": [
@@ -790,10 +1069,25 @@
         "changes": [
          0
         ]
+       },
+       {
+        "event": "eden:threw_the_frisbee",
+        "node": "f1",
+        "changes": [
+         1
+        ]
+       },
+       {
+        "event": "eden:threw_the_frisbee",
+        "node": "f1",
+        "changes": [
+         2
+        ]
        }
       ],
       "timers": []
-     }
+     },
+     "now_us": 66000000
     },
     {
      "act": {
@@ -837,7 +1131,8 @@
        }
       ],
       "timers": []
-     }
+     },
+     "now_us": 69000000
     },
     {
      "act": {
@@ -867,7 +1162,8 @@
        }
       ],
       "timers": []
-     }
+     },
+     "now_us": 72000000
     },
     {
      "act": {
@@ -912,7 +1208,8 @@
        }
       ],
       "timers": []
-     }
+     },
+     "now_us": 75000000
     },
     {
      "act": {
@@ -930,6 +1227,24 @@
         "field": "disc",
         "n": 28,
         "to": "end_a"
+       },
+       {
+        "change": "set",
+        "node": "f1",
+        "field": "thrown_by",
+        "n": 29,
+        "to": "end_b"
+       },
+       {
+        "change": "set",
+        "node": "f1",
+        "field": "since_throw",
+        "n": 30,
+        "to": {
+         "value": 0,
+         "per_s": 1000000,
+         "set_us": 78000000
+        }
        }
       ],
       "events": [
@@ -939,10 +1254,25 @@
         "changes": [
          0
         ]
+       },
+       {
+        "event": "eden:threw_the_frisbee",
+        "node": "f1",
+        "changes": [
+         1
+        ]
+       },
+       {
+        "event": "eden:threw_the_frisbee",
+        "node": "f1",
+        "changes": [
+         2
+        ]
        }
       ],
       "timers": []
-     }
+     },
+     "now_us": 78000000
     },
     {
      "act": {
@@ -986,7 +1316,8 @@
        }
       ],
       "timers": []
-     }
+     },
+     "now_us": 81000000
     },
     {
      "act": {
@@ -1016,7 +1347,8 @@
        }
       ],
       "timers": []
-     }
+     },
+     "now_us": 84000000
     },
     {
      "act": {
@@ -1034,6 +1366,24 @@
         "field": "disc",
         "n": 28,
         "to": "end_b"
+       },
+       {
+        "change": "set",
+        "node": "f1",
+        "field": "thrown_by",
+        "n": 29,
+        "to": "corner"
+       },
+       {
+        "change": "set",
+        "node": "f1",
+        "field": "since_throw",
+        "n": 30,
+        "to": {
+         "value": 0,
+         "per_s": 1000000,
+         "set_us": 87000000
+        }
        }
       ],
       "events": [
@@ -1043,10 +1393,25 @@
         "changes": [
          0
         ]
+       },
+       {
+        "event": "eden:threw_the_frisbee",
+        "node": "f1",
+        "changes": [
+         1
+        ]
+       },
+       {
+        "event": "eden:threw_the_frisbee",
+        "node": "f1",
+        "changes": [
+         2
+        ]
        }
       ],
       "timers": []
-     }
+     },
+     "now_us": 87000000
     },
     {
      "act": {
@@ -1090,7 +1455,8 @@
        }
       ],
       "timers": []
-     }
+     },
+     "now_us": 90000000
     },
     {
      "act": {
@@ -1120,7 +1486,8 @@
        }
       ],
       "timers": []
-     }
+     },
+     "now_us": 93000000
     },
     {
      "act": {
@@ -1164,7 +1531,8 @@
        }
       ],
       "timers": []
-     }
+     },
+     "now_us": 96000000
     }
    ],
    "after": {
@@ -1181,7 +1549,13 @@
       "corner": []
      },
      "fields": {
-      "disc": "corner"
+      "disc": "corner",
+      "thrown_by": "corner",
+      "since_throw": {
+       "value": 0,
+       "per_s": 1000000,
+       "set_us": 87000000
+      }
      }
     }
    }

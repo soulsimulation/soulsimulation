@@ -96,6 +96,15 @@ test('a place that names a kind larger than its room is worth a look, and is not
   assert.deepEqual(said('any-shelf', {fits_mm: [1, 1, 1]}), [[], []], 'names no kind: the world asks the size');
 });
 
+test('#12096: a place for several on a tall thing that states no room of its own is worth a look: the world lets one in', () => {
+  const of = (file, change) => { const e = JSON.parse(readFileSync(`${root}content/kinds/${file}.json`, 'utf8')); change(e); const f = join(dir, 'several.json'); writeFileSync(f, JSON.stringify(e)); return C.checkFiles([f], [f, `${root}content/kinds/body/humanoid.json`])[0].warnings.map(w => [w.rule, w.path]); };
+  const roomless = e => { delete e.slots.red_cabin.fits_mm; };
+  assert.deepEqual(of('rides/cable_car', () => {}), [], 'its cabins state their room');
+  assert.deepEqual(of('rides/cable_car', roomless), [['place-holds-one', 'slots.red_cabin.fits_mm']]);
+  assert.deepEqual(of('rides/cable_car', e => { roomless(e); e.slots.red_cabin.most = 1; }), [], 'it says one');
+  assert.deepEqual(of('containers/tent', () => {}), [], 'a low thing is the room itself');
+});
+
 test('#9210: a dancer\'s moves on its own place are no change to the floor, and four sit in at the card table at once', () => {
   const of = f => C.checkText(readFileSync(`${root}content/kinds/${f}.json`, 'utf8')).warnings;
   assert.deepEqual([of('together/dance_floor'), of('games/card_table'), of('seating/bench')], [[], [], []]);

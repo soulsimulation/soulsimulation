@@ -472,6 +472,8 @@ fn same_ground_form_walk_keeps_the_planned_doorway_links() {
         swing_sets: Default::default(),
         sit_walks: BTreeMap::new(),
         goals: BTreeSet::new(),
+        over: BTreeSet::new(),
+        by_place: BTreeMap::new(),
         walk_moves: BTreeMap::new(),
         planning: &planning,
         makes: &makes,
@@ -994,6 +996,8 @@ fn c34_a_named_area_resolves_onto_its_rooms_floor_not_by_nearness() {
         swing_sets: Default::default(),
         sit_walks: BTreeMap::new(),
         goals: BTreeSet::new(),
+        over: BTreeSet::new(),
+        by_place: BTreeMap::new(),
         walk_moves: BTreeMap::new(),
         planning: &planning,
         makes: &makes,
@@ -1111,6 +1115,8 @@ fn a_point_on_a_drawn_things_outline_is_not_fitted_again() {
         swing_sets: Default::default(),
         sit_walks: BTreeMap::new(),
         goals: BTreeSet::new(),
+        over: BTreeSet::new(),
+        by_place: BTreeMap::new(),
         walk_moves: BTreeMap::new(),
         planning: &planning,
         makes: &makes,
@@ -1180,6 +1186,8 @@ fn a_point_upstairs_is_on_the_upper_floor() {
         approaches: Default::default(),
         swing_sets: Default::default(),
         goals: BTreeSet::new(),
+        over: BTreeSet::new(),
+        by_place: BTreeMap::new(),
         walk_moves: BTreeMap::new(),
         sit_walks: BTreeMap::new(),
         planning: &planning,
@@ -1382,6 +1390,8 @@ fn a_walk_to_a_world_drawn_things_point_is_laid_on_its_outline() {
         approaches: Default::default(),
         swing_sets: Default::default(),
         goals: BTreeSet::new(),
+        over: BTreeSet::new(),
+        by_place: BTreeMap::new(),
         walk_moves: BTreeMap::new(),
         planning: &planning,
         makes: &makes,
@@ -1853,6 +1863,8 @@ fn a_thing_directly_above_or_below_is_out_of_reach() {
         approaches: Default::default(),
         swing_sets: Default::default(),
         goals: BTreeSet::new(),
+        over: BTreeSet::new(),
+        by_place: BTreeMap::new(),
         walk_moves: BTreeMap::new(),
         planning: &planning,
         makes: &makes,
@@ -2016,6 +2028,8 @@ fn i8300_an_outer_door_swings_through_a_soul_on_either_floor_and_none_a_storey_u
             approaches: Default::default(),
             swing_sets: Default::default(),
             goals: BTreeSet::new(),
+            over: BTreeSet::new(),
+            by_place: BTreeMap::new(),
             walk_moves: BTreeMap::new(),
             planning: &planning,
             makes: &makes,
@@ -2115,6 +2129,8 @@ fn i8354_the_place_clear_of_a_walled_doors_swing_has_room_and_is_reached() {
         approaches: Default::default(),
         swing_sets: BTreeMap::from([(opener, (door, vec![(6, replica::encode::Value::Uint(1))]))]),
         goals: BTreeSet::new(),
+        over: BTreeSet::new(),
+        by_place: BTreeMap::new(),
         walk_moves: BTreeMap::new(),
         planning: &planning,
         makes: &makes,
@@ -2252,6 +2268,8 @@ fn i8563_a_reach_through_the_root_never_goes_through_a_shut_wall() {
         approaches: Default::default(),
         swing_sets: BTreeMap::new(),
         goals: BTreeSet::new(),
+        over: BTreeSet::new(),
+        by_place: BTreeMap::new(),
         walk_moves: BTreeMap::new(),
         planning: &planning,
         makes: &makes,
@@ -2354,6 +2372,8 @@ fn i8563_a_door_at_the_root_with_its_point_in_its_doorway_is_approached_clear_of
         approaches: Default::default(),
         swing_sets: BTreeMap::from([(opener, (door, open.clone()))]),
         goals: BTreeSet::new(),
+        over: BTreeSet::new(),
+        by_place: BTreeMap::new(),
         walk_moves: BTreeMap::new(),
         planning: &planning,
         makes: &makes,
@@ -2469,6 +2489,8 @@ fn an_aimed_move_names_a_visible_thing_and_never_a_hidden_one() {
             swing_sets: Default::default(),
             sit_walks: BTreeMap::new(),
             goals: BTreeSet::new(),
+            over: BTreeSet::new(),
+            by_place: BTreeMap::new(),
             walk_moves: BTreeMap::new(),
             planning: &planning,
             makes: &makes,
@@ -2598,6 +2620,8 @@ fn e13_a_seated_body_reaches_from_its_seat_wherever_the_thing_is() {
         approaches: Default::default(),
         swing_sets: Default::default(),
         goals: BTreeSet::new(),
+        over: BTreeSet::new(),
+        by_place: BTreeMap::new(),
         walk_moves: BTreeMap::new(),
         planning: &planning,
         makes: &makes,
@@ -2753,6 +2777,8 @@ fn e21_reach_to_a_seated_body_is_from_its_seat() {
         approaches: Default::default(),
         swing_sets: Default::default(),
         goals: BTreeSet::new(),
+        over: BTreeSet::new(),
+        by_place: BTreeMap::new(),
         walk_moves: BTreeMap::new(),
         planning: &planning,
         makes: &makes,
@@ -3176,7 +3202,7 @@ fn a_here_selector_ranks_the_same_from_the_cells_as_from_every_node() {
 }
 
 /// The entries under `content/kinds`, by kind, as the world reads them, and as texts for the import.
-fn content_kinds() -> (Json, Vec<(String, String)>) {
+pub(super) fn content_kinds() -> (Json, Vec<(String, String)>) {
     fn walk(dir: &std::path::Path, out: &mut Vec<(String, Json)>) {
         let mut paths: Vec<_> = std::fs::read_dir(dir)
             .unwrap()
@@ -4236,6 +4262,8 @@ fn i8187_on_ground_at(raise_mm: i64) {
             approaches: Default::default(),
             swing_sets: Default::default(),
             goals: BTreeSet::new(),
+            over: BTreeSet::new(),
+            by_place: BTreeMap::new(),
             walk_moves: BTreeMap::new(),
             planning: &planning,
             makes: &makes,
@@ -5652,6 +5680,8 @@ fn i9048_a_can_on_a_box_on_a_turned_ride_is_read_where_the_run_has_it() {
             swing_sets: Default::default(),
             sit_walks: BTreeMap::new(),
             goals: BTreeSet::new(),
+            over: BTreeSet::new(),
+            by_place: BTreeMap::new(),
             walk_moves: BTreeMap::new(),
             planning: &planning,
             makes: &makes,
@@ -5711,7 +5741,7 @@ fn i9048_a_held_things_place_is_its_riders_plus_its_offset() {
         let here = Here::of(&tree, &kinds, now);
         let h = tree.handle(can).unwrap();
         assert!(
-            here.near(can_at).any(|(c, p)| *c == h && *p == can_at),
+            here.near(can_at).any(|(c, p, _)| *c == h && *p == can_at),
             "the here index places the can where it is at {now} µs"
         );
     }
@@ -6282,7 +6312,7 @@ fn a_thing_the_world_moves_is_found_where_its_walk_has_it() {
         if now % (50 * M) == 0 {
             let here = Here::of(&tree, &kinds, now);
             let h = tree.handle(thing).unwrap();
-            assert!(here.near(want).any(|(n, p)| *n == h && *p == want));
+            assert!(here.near(want).any(|(n, p, _)| *n == h && *p == want));
         }
         far = far.max((on.x - at.x).abs() + (on.z - at.z).abs());
     }
@@ -6346,7 +6376,7 @@ fn a_thing_the_world_moves_upstairs_is_found_where_its_walk_has_it() {
         if now % (50 * M) == 0 {
             let here = Here::of(&tree, &kinds, now);
             let h = of(&tree, room);
-            assert!(here.near(want).any(|(n, p)| *n == h && same(*p, want)));
+            assert!(here.near(want).any(|(n, p, _)| *n == h && same(*p, want)));
         }
         far = far.max((want.x - still.x).abs() + (want.z - still.z).abs());
     }
@@ -6712,6 +6742,8 @@ fn i11715_a_reach_between_two_floors_is_measured_in_one_frame() {
         approaches: Default::default(),
         swing_sets: Default::default(),
         goals: BTreeSet::new(),
+        over: BTreeSet::new(),
+        by_place: BTreeMap::new(),
         walk_moves: BTreeMap::new(),
         planning: &planning,
         makes: &makes,
@@ -6893,6 +6925,8 @@ fn i11715_a_touch_goes_to_another_floor_only_through_a_doorway() {
         approaches: Default::default(),
         swing_sets: Default::default(),
         goals: BTreeSet::new(),
+        over: BTreeSet::new(),
+        by_place: BTreeMap::new(),
         walk_moves: BTreeMap::new(),
         planning: &planning,
         makes: &makes,

@@ -1,11 +1,16 @@
 import assert from 'node:assert/strict';
 import { afterEach, beforeEach, test } from 'node:test';
+import * as THREE from 'three';
 import { WorldBroadcast } from '../src/WorldBroadcast.ts';
 import { arrivalMark } from '../src/arrival-marks.ts';
 import { BOWS, FIRST_MOVE, FirstMove, measure, Opener, OPENS, Search, wayBy, type Look, type Drawn } from '../src/camera/first-move.ts';
 import { Lens, NEAR, Sequences, SEQUENCES, type Beat } from '../src/camera/broadcast-sequences.ts';
 import { onScreen, SHARES, type MoveIn } from '../src/camera/broadcast-moves.ts';
 import { fakeStage, loaded } from './broadcast-stage-fake.ts';
+import { loadIndoors } from '../src/camera/interior-load.ts';
+
+// (as on a page whose indoor camera has come)
+await loadIndoors();
 
 // #11377: once an opening the camera travels from the overview to the first scene, then only cuts.
 // The page looks for a way for a few milliseconds a picture. Here each look at the clock is 0.05 ms later, so every picture does the same share of the search on a fast machine and on a busy one.
@@ -366,4 +371,24 @@ test('the way is looked for against what the world says stands there, drawn yet 
   assert.ok(blind.way.length > 200 && blind.through, 'the posts stand in the way that is taken without the world\'s word');
   assert.ok(knows.asked > 0 && knows.way.length > 200 && !knows.through, 'round them'); assert.deepEqual(cuts(knows.f), []);
   assert.equal((globalThis as unknown as { __soulsFirstMove: { rounds: number } }).__soulsFirstMove.rounds, 0, 'known from the start, so not gone round late');
+});
+
+// #12235: the director's own row passed while on the page, which runs it without stories and with its memory filled, one view stood 56 s.
+test('#12235: by day with nobody awake the page goes round all views, none for more than 20 s, none back within 60 s', async () => {
+  const mat = new THREE.MeshBasicMaterial({ side: THREE.DoubleSide });
+  for (const n of [5, 9]) {
+    const stage = fakeStage(), page = new WorldBroadcast(stage, 9), ground = new THREE.Mesh(new THREE.BoxGeometry(1200, .2, 400), mat), root = new THREE.Group(); ground.position.y = -.1; root.add(ground); root.updateMatrixWorld(true);
+    const views = Array.from({ length: n }, (_, k) => ({ id: 'n' + k, label: 'N' + k, type: 'panorama', p: [k * 80, 6, 30] as const, target: [k * 80, 1, 0] as const }));
+    const frame = { a: { p: [400, 0, 60], yaw: 0, pitch: 0, roll: 0, activity: 'sleep', state: {} } } as never, records = { a: { kind: 'human' } } as never;
+    page.hints = () => ({ soulEntity: () => null, views, daylight: .8, sleep: () => new Map([['a', true]]) }) as never; await loaded();
+    const left = new Map<string, number>(), seen = new Set<string>(); let was = '', at = 0;
+    for (let t = 0; t < 400; t += .25) {
+      const shot = page.sample(frame, records, { bounds: [-22, -22, 600, 60], levels: [], surfaces: [], obstacles: [], links: [] } as never, 100 + t * 20, .05, 16 / 9, t, .25, [root])?.shot ?? '';
+      const now = shot.startsWith('tour') ? shot.split(':').pop()! : ''; if (now === was) continue;
+      if (was) { assert.ok(t - at <= 20, `${n} views: ${was} for ${t - at} s`); left.set(was, t); }
+      if (now) { seen.add(now); const l = left.get(now); assert.ok(l === undefined || t - l >= 60, `${n} views: ${now} back after ${t - l!} s`); }
+      was = now; at = t;
+    }
+    assert.equal(seen.size, n);
+  }
 });

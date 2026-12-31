@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import { readFileSync } from 'node:fs';
 import { coreLibrary } from '@souls/world-compiler';
 import { placeBox, placesOf, bareAt, PLACE_LEAST, type Box, type Spot } from './places.ts';
-import { viewsFor, worldOrbit, builtPlaces, clusters, aerial, astray, fills, AREA_MIN, EMPTY_BESIDE, type ViewsIn } from './broadcast-views.ts';
+import { viewsFor, worldOrbit, builtPlaces, clusters, aerial, most, astray, fills, AREA_MIN, EMPTY_BESIDE, type ViewsIn } from './broadcast-views.ts';
 
 type Op = { op: string; def: string & { name: string }; p?: number[]; in?: unknown };
 /** What stands in a template (placed on the ground, 1.5 m or higher, as `standing` reads the page's world), and the box round all of it. */
@@ -51,9 +51,18 @@ test('one settlement: the views are those of before, to the last digit', () => {
   const sun = [.5, .7, .5];
   for (const name of ['eden-2026', 'littlemartians-two']) for (const light of [null, sun]) {
     const w = world(name), c = w.spots[40], d = w.spots[90], bodies = [0, 4, 9].flatMap(k => [at(c.x + k, c.z + 3), at(d.x - k, d.z + 6)]);
-    const before = [worldOrbit(w.all, w.spots.length, () => null, light), ...builtPlaces(things(w.spots), light), ...clusters(bodies).flatMap(cl => aerial(cl, .1, light) ?? [])];
+    const before = [worldOrbit(w.all, w.spots.length, () => null, light), ...builtPlaces(things(w.spots), light), ...clusters(bodies).flatMap(cl => aerial(most(cl, bodies), .1, light) ?? [])];
     assert.ok(before.length >= 5); assert.deepEqual(viewsFor(look(w, { bodies, sun: light })), before, name);
   }
+});
+
+test('#12243: where only things far off are named, the place where most is built is shown too; where one of them stands in it, or many are named, as before', () => {
+  const w = world('littlemartians-two'), alone = viewsFor(look(w)), named = (id: string, x: number, z: number) => ({ id, label: id, p: [x + 12, 6, z + 12] as const, target: [x, 1, z] as const }), out = w.all[2] + 200;
+  const far = [named('mast', out, 0), named('hut', out + 40, 0)], ids = (n: typeof far) => viewsFor(look(w, { named: n })).map(v => v.id);
+  assert.ok(alone.length >= 2); assert.deepEqual(ids(far), ['mast', 'hut', ...alone.map(v => v.id)]);
+  assert.deepEqual(viewsFor(look(w, { named: far })).slice(2), alone, 'the same views as where nothing is named');
+  const s = w.spots[40]; assert.deepEqual(ids([...far, named('tower', s.x, s.z)]), ['mast', 'hut', 'tower']);
+  assert.deepEqual(ids([0, 1, 2, 3].map(k => named(`far${k}`, out + 40 * k, 0))), ['far0', 'far1', 'far2', 'far3']);
 });
 
 test('Souls who stand apart on open ground are no view; those of them who are together are', () => {

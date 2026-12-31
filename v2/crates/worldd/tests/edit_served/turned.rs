@@ -114,7 +114,7 @@ fn world(tag: &str) -> (PathBuf, Seeded, Actor) {
 }
 
 /// A copy of the stopped world `w` beside it.
-fn twin(d: &Path, w: &Seeded, name: &str) -> Seeded {
+pub(super) fn twin(d: &Path, w: &Seeded, name: &str) -> Seeded {
     let dir = d.join(name);
     let copied = Command::new("cp").arg("-R").arg(&w.dir).arg(&dir).status();
     assert!(copied.expect("cp").success());
@@ -126,7 +126,7 @@ fn twin(d: &Path, w: &Seeded, name: &str) -> Seeded {
     }
 }
 
-fn state(w: &Seeded) -> State {
+pub(super) fn state(w: &Seeded) -> State {
     served_copy(w).0.tree().to_state()
 }
 
@@ -163,7 +163,7 @@ fn things(w: &Seeded, s: &State) -> BTreeMap<Id, NodeState> {
     nodes
 }
 
-fn same(w: &Seeded, what: &str, was: &State, is: &State) {
+pub(super) fn same(w: &Seeded, what: &str, was: &State, is: &State) {
     let (was_nodes, is_nodes) = (things(w, was), things(w, is));
     for (id, n) in &was_nodes {
         let now = is_nodes.get(id);

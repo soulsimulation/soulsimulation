@@ -50,7 +50,7 @@ const KINDS:Record<string,Kind>={
 export class Halos{
  readonly mesh:THREE.InstancedMesh;
  readonly uniforms={uHalo:{value:new THREE.Vector4(0,0,800,0)},uPatternTime:{value:new THREE.Vector2()}};
- private count=0;private key='';
+ private count=0;private key='';private all:readonly HaloSource[]=[];private readonly from=new THREE.Vector3(Infinity,0,0);private choseAt=-Infinity;
  private sourceIndices:number[]=[];private sourceHeights:number[]=[];private moveMatrix=new THREE.Matrix4();
  constructor(max=640){
   const g=new THREE.PlaneGeometry(1,1);g.setAttribute('aHalo',new THREE.InstancedBufferAttribute(new Float32Array(max*4),4));
@@ -58,13 +58,24 @@ export class Halos{
   const m=new THREE.ShaderMaterial({vertexShader:VERT,fragmentShader:FRAG,uniforms:this.uniforms,transparent:true,depthWrite:false,depthTest:true,blending:THREE.AdditiveBlending,fog:false});
   this.mesh=new THREE.InstancedMesh(g,m,max);this.mesh.count=0;this.mesh.name='atmosphere: lamp glow';this.mesh.frustumCulled=false;
   this.mesh.renderOrder=1e6+1;this.mesh.userData.cameraTransparent=true;this.mesh.raycast=()=>{};this.mesh.visible=false;
+  const eye=new THREE.Vector3();this.mesh.onAfterRender=(_r,_s,camera)=>this.choose(eye.setFromMatrixPosition(camera.matrixWorld),performance.now());
  }
  /** Place a sprite at every published light (rebuilt only when the set changes). */
  setSources(list:readonly HaloSource[]){
-  const key=JSON.stringify(list);if(key===this.key)return;this.key=key;
+  const key=JSON.stringify(list);if(key===this.key)return;this.key=key;this.all=list.slice();this.place();
+ }
+ /** #12091: where more lights are published than there are places, those that look largest from the camera have them: chosen
+  *  again once it has gone 8 m, at most twice a second. */
+ choose(camera:THREE.Vector3,nowMs:number){
+  if(this.all.length<=this.mesh.instanceMatrix.count||nowMs-this.choseAt<500||this.from.distanceToSquared(camera)<64)return;
+  this.choseAt=nowMs;this.from.copy(camera);this.place();
+ }
+ private place(){
+  const list=this.all,order=list.map((_,i)=>i),near=(i:number)=>{const [x,y,z,kind,s]=list[i],f=this.from;return (KINDS[kind]?.size??0)*Math.max(.6,Math.min(1.5,s))/Math.max(1,Math.hypot(x-f.x,y-f.y,z-f.z));};
+  if(list.length>this.mesh.instanceMatrix.count&&this.from.x<Infinity){const large=order.map(near);order.sort((a,b)=>large[b]-large[a]);}
   const attr=this.mesh.geometry.getAttribute('aHalo') as THREE.InstancedBufferAttribute,patterns=this.mesh.geometry.getAttribute('aPattern') as THREE.InstancedBufferAttribute,m=new THREE.Matrix4(),c=new THREE.Color();let n=0;
-  const placed:number[][]=[];this.sourceIndices=[];this.sourceHeights=[];let input=-1;
-  for(const [x,y,z,kind,scale,pattern,phase,color] of list){input++;this.sourceIndices[input]=-1;const k=KINDS[kind];if(!k||n>=attr.count)continue;const s=Number.isFinite(scale)?scale:1,hy=y+k.height(s);
+  const placed:number[][]=[];this.sourceIndices=[];this.sourceHeights=[];
+  for(const input of order){const [x,y,z,kind,scale,pattern,phase,color]=list[input];this.sourceIndices[input]=-1;const k=KINDS[kind];if(!k||n>=attr.count)continue;const s=Number.isFinite(scale)?scale:1,hy=y+k.height(s);
    // Each portable anchor is one actual emitter; colocated physical emitters may
    // later separate, so they must not be folded into a scenery duplicate.
    if(kind!=='portable'&&placed.some(p=>Math.abs(p[0]-x)<.3&&Math.abs(p[1]-hy)<.3&&Math.abs(p[2]-z)<.3))continue;if(kind!=='portable')placed.push([x,hy,z]);

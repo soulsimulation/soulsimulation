@@ -44,6 +44,16 @@ impl Unstick for Town {
         of(to)?.back(of(from)?.point(p).ok()?).ok()
     }
 
+    fn level(&self, link: Id) -> bool {
+        let Some([Some(a), Some(b)]) =
+            (self.buildings.iter().find_map(|b| b.link(link))).map(|l| l.ends)
+        else {
+            return false;
+        };
+        self.seen_from(a.floor, a.middle(), b.floor)
+            .is_some_and(|p| (p.y - b.middle().y).abs() <= crate::ground::STEP * 1000)
+    }
+
     fn nearest(&self, node: Id, at: Vec3) -> Option<Vec3> {
         let s = self.surfaces.get(&node)?;
         s.nearest(at).map(|(_, p)| p)

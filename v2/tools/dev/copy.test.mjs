@@ -190,6 +190,11 @@ test('a first start broken off before its world was whole begins anew, and one t
   writeFileSync(join(busy, 'god.up'), '');
   await new Promise((ok) => s.listen(port, '127.0.0.1', ok));
   await assert.rejects(hold(busy, process.pid, '', port, 1), /is taken by another program: this world's address is .* for good/);
+  // A first start refused so leaves no folder of its own making, and one that was there stays.
+  const fresh = join(busy, 'new'), there = join(busy, 'there');
+  mkdirSync(there);
+  for (const d of [fresh, there]) await assert.rejects(hold(d, process.pid, 'empty', port, 1), /give --port and another first one/);
+  assert.deepEqual([existsSync(fresh), existsSync(there)], [false, true]);
   s.close();
   assert.deepEqual([existsSync(join(busy, 'run')), existsSync(join(busy, 'god.up'))], [false, true], 'refused, it is nobody\'s, and nothing is removed');
 });

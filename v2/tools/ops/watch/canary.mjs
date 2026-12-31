@@ -160,13 +160,13 @@ export function decide(state, line) {
 
 const median = (xs) => { const s = [...xs].sort((a, b) => a - b), m = s.length >> 1; return s.length ? (s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2) : null; };
 
-/** One UTC day's runs (`day` is YYYY-MM-DD): runs, failures, the median and worst seconds to the receipt, the share of
- *  runs that woke the world. The daily health line (#6527) calls it. */
+/** One UTC day's runs (`day` is YYYY-MM-DD): runs, failures, first acts refused for their number (#11824), the median
+ *  and worst seconds to the receipt, the share of runs that woke the world. The daily health line (#6527) calls it. */
 export function daySummary(lines, day) {
   const of = lines.filter((l) => typeof l?.at === 'string' && l.at.startsWith(day));
   const r = of.map((l) => l.receipt_s).filter((x) => typeof x === 'number');
   return {
-    day, runs: of.length, failures: of.filter((l) => !l.ok).length,
+    day, runs: of.length, failures: of.filter((l) => !l.ok).length, first_acts_refused: of.filter((l) => l.first).length,
     receipt_median_s: median(r), receipt_worst_s: r.length ? Math.max(...r) : null,
     woke_share: of.length ? Math.round((of.filter((l) => l.woke === true).length / of.length) * 100) / 100 : null,
   };

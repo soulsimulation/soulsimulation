@@ -30,15 +30,18 @@ test('#11183: every rider of a shipped ride or vehicle has room over the head an
     const geo = new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute(at, 3)); geo.computeBoundingSphere();
     const drawn = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ side: THREE.DoubleSide }));
     const free = (from: THREE.Vector3, to: THREE.Vector3) => new THREE.Raycaster(from, to).intersectObject(drawn)[0]?.distance ?? Infinity;
-    for (const [slot, s] of riders) {
-      const name = `${f.replace('.json', '')} ${slot}`; if (s.posture === 'lie' && !CLOSED[name]) continue;
+    // #12096: a gondola has two, the second 560 mm beside the first (the world's row `i12096_every_place_holds_as_many_as_it_says`)
+    const all = f === 'big_wheel.json' ? riders.flatMap(([n, s]) => [[n, s, ''], [n, { ...s, at_mm: [s.at_mm[0] - 560, s.at_mm[1], s.at_mm[2]] }, ' second']] as const) : riders.map(([n, s]) => [n, s, ''] as const);
+    for (const [slot, s, which] of all) {
+      const name = `${f.replace('.json', '')} ${slot}${which}`; if (s.posture === 'lie' && !CLOSED[name]) continue;
       const how = s.posture === 'sit' ? 'sit' as const : 'stand' as const, yaw = (s.yaw_mdeg ?? 0) / 180_000 * Math.PI, ahead = new THREE.Vector3(Math.sin(yaw), 0, Math.cos(yaw)), aside = new THREE.Vector3(ahead.z, 0, -ahead.x);
       const point = (x: number, y: number, z: number) => new THREE.Vector3(...s.at_mm.map((v) => v / 1000)).addScaledVector(aside, x).addScaledVector(ahead, z).add(new THREE.Vector3(0, y, 0));
       const over = Math.min(...[-0.15, 0, 0.15].flatMap((x) => [-0.1, 0, 0.05].map((z) => free(point(x, 0.12, z), new THREE.Vector3(0, 1, 0)) + 0.12)));
       const before = Math.min(...[-0.15, 0, 0.15].map((x) => free(point(x, CHEST[how], 0), ahead)));
       if (f === 'big_wheel.json') { const feet = bodySlotsOf(e).find((b) => b.row[0] === Object.keys(e.slots).indexOf(slot) + 1)?.feet ?? 0, floor = s.at_mm[1] - Math.round((free(point(0, -0.1, 0.4), new THREE.Vector3(0, -1, 0)) + 0.1) * 1000);
         const wall = Math.round((free(point(0, (feet - s.at_mm[1]) / 1000 + 0.05, 0.2), ahead) + 0.2) * 1000); if (wall < 780) wrong.push(`${name}: the car's wall ${wall} mm before the seat; the toes of a rider of 2 m reach 737`);
-        if (Math.abs(feet - floor) > 25) wrong.push(`${name}: feet at ${feet} mm, the car's floor at ${floor}`); }
+        if (Math.abs(feet - floor) > 25) wrong.push(`${name}: feet at ${feet} mm, the car's floor at ${floor}`);
+        const side = Math.round(Math.min(...[-1, 1].map((k) => free(point(0, 0.3, 0), aside.clone().multiplyScalar(k)))) * 1000); if (side < 260) wrong.push(`${name}: the car's side ${side} mm from the middle of the rider, whose shoulder is at 250`); }
       seats += 1; const tight = over < OVER[how] || before < BEFORE;
       if (tight && CLOSED[name]) closed.add(name); else if (tight) wrong.push(`${name}: ${Math.round(over * 1000)} mm over the point, ${Math.round(before * 1000)} mm before the chest`);
     }

@@ -53,6 +53,9 @@ fn entry_of(kind: &str) -> Json {
         }
         "eden:workbench" => include_str!("../../../../../content/kinds/furniture/workbench.json"),
         "eden:pot" => include_str!("../../../../../content/kinds/kitchen/pot.json"),
+        "eden:cup" => include_str!("../../../../../content/kinds/kitchen/cup.json"),
+        "eden:kettle" => include_str!("../../../../../content/kinds/kitchen/kettle.json"),
+        "eden:tap" => include_str!("../../../../../content/kinds/kitchen/tap.json"),
         "eden:hand_spindle" => include_str!("../../../../../content/kinds/fibre/hand_spindle.json"),
         ask_first::POST => ask_first::POST_ENTRY,
         "eden:notice_board" => {
@@ -243,6 +246,11 @@ struct Round {
 
 impl Round {
     fn new(things: Vec<Thing>) -> Self {
+        Round::on(things, None)
+    }
+
+    /// [`Round::new`], on a server started with `addons`.
+    fn on(things: Vec<Thing>, addons: Option<worldd::addons::Start>) -> Self {
         let old = world();
         let header = header_of(&old, &things);
         let mut initial = Replica::restored(header.clone(), old.tree().frozen(), old.version());
@@ -278,6 +286,7 @@ impl Round {
         let store = Mem::default();
         let mut cfg = Config::new(LINEAGE, 1);
         cfg.lockstep = true;
+        cfg.addons = addons;
         cfg.text = Some(std::sync::Arc::new(
             worldd::words::in_memory(LINEAGE).unwrap(),
         ));
@@ -921,6 +930,186 @@ fn a_dumbbell_is_built_taken_apart_and_the_next_one_built() {
         Some("take_apart_2kg: thing.none-selected")
     );
     r.world.stop();
+}
+
+/// Asks `form` of `thing` as one who knows nothing of the kinds does (#11935): refused, it does what the refusal names
+/// next, word for word, and asks again. The acts it took, in order.
+fn by_refusals_only(r: &mut Round, thing: Id, form: &str) -> Vec<String> {
+    let first = r.said.len();
+    let goal = (thing, form.to_owned(), Vec::<(String, Id)>::new());
+    let mut ask = goal.clone();
+    for _ in 0..16 {
+        let args: Vec<(&str, Value)> = (ask.2.iter())
+            .map(|(k, id)| (k.as_str(), id.to_value()))
+            .collect();
+        r.act(ask.0, &ask.1, &args, 25);
+        let ok = r.said.last().is_some_and(|(_, end)| end.is_ok());
+        if ok && ask == goal {
+            break;
+        }
+        if ok {
+            ask = goal.clone();
+            continue;
+        }
+        // `form [on thing] [with argument thing]`, and what comes after it is for later.
+        let way = r.way();
+        let now = way
+            .split_once(", then ")
+            .map_or(way.as_str(), |(now, _)| now);
+        let words: Vec<&str> = now.split(' ').collect();
+        let named = |s: &str| {
+            [130, 131, 133]
+                .map(id)
+                .into_iter()
+                .find(|i| replica::world_model::show(*i) == s)
+                .unwrap_or_else(|| panic!("a thing of this world: {way}"))
+        };
+        let after = |w: &str| words.iter().position(|x| *x == w).map(|i| i + 1);
+        let on = after("on").map_or(ask.0, |i| named(words[i]));
+        let args = after("with").map(|i| (words[i].to_owned(), named(words[i + 1])));
+        ask = (on, words[0].to_owned(), args.into_iter().collect());
+    }
+    r.ends()[first..].to_vec()
+}
+
+/// #11935: an empty cup says which kettle fills it and how far that is; one who does only what the refusals say
+/// drinks from it.
+#[test]
+fn i11935_an_empty_cup_names_the_nearest_kettle() {
+    let kettle = beside();
+    let mut r = Round::new(vec![
+        (it(), "eden:cup", it_at(), count(28, 0), None),
+        (kettle, "eden:kettle", beside_at(), count(28, 500), None),
+    ]);
+    r.act(it(), "take", &[], 10).act(it(), "sip", &[], 10);
+    let [cup, by] = [it(), kettle].map(replica::world_model::show);
+    assert_eq!(
+        r.why,
+        format!(
+            "its water is 0; it must be at least 50; the nearest that raises it is {by}, 1 m away; next: pour on {by} \
+             with into {cup}"
+        )
+    );
+    let took = by_refusals_only(&mut r, it(), "sip");
+    assert_eq!(
+        took.last().map(String::as_str),
+        Some("sip: yes"),
+        "{took:?}"
+    );
+    assert_eq!(
+        r.field(it(), 28),
+        Some(Value::Uint(200)),
+        "one sip of 250 g"
+    );
+    r.world.stop();
+}
+
+/// #11935: with that kettle empty as well, the cup says so, and that it is filled first; what fills the kettle is the
+/// kettle's own to say.
+#[test]
+fn i11935_an_empty_cup_and_an_empty_kettle_lead_to_the_tap() {
+    let (kettle, tap) = (beside(), id(133));
+    let tap_at = Vec3::new(at1().x + 1_000_000, 0, at1().z + 1_500_000);
+    let mut r = Round::new(vec![
+        (it(), "eden:cup", it_at(), count(28, 0), None),
+        (kettle, "eden:kettle", beside_at(), count(28, 0), None),
+        (tap, "eden:tap", tap_at, BTreeMap::new(), None),
+    ]);
+    r.act(it(), "take", &[], 10).act(it(), "sip", &[], 10);
+    let [cup, by] = [it(), kettle].map(replica::world_model::show);
+    assert_eq!(
+        r.why,
+        format!(
+            "its water is 0; it must be at least 50; the nearest that raises it is {by}, 1 m away, and its water is \
+             out; next: fill on {by}, then pour on {by} with into {cup}"
+        )
+    );
+    let took = by_refusals_only(&mut r, it(), "sip");
+    assert_eq!(
+        took.last().map(String::as_str),
+        Some("sip: yes"),
+        "{took:?}"
+    );
+    assert!(took.contains(&"fill: yes".to_owned()), "{took:?}");
+    r.world.stop();
+}
+
+/// #11935: a kettle shut away in a wardrobe is not told, and that nothing else is there is.
+#[test]
+fn i11935_an_empty_cup_says_when_nothing_fills_it() {
+    let (wardrobe, cup) = (it(), beside());
+    let mut r = Round::new(vec![
+        (wardrobe, "eden:wardrobe", it_at(), BTreeMap::new(), None),
+        (id(133), "eden:kettle", Vec3::ZERO, count(28, 500), Some(1)),
+        (cup, "eden:cup", beside_at(), count(28, 0), None),
+    ]);
+    r.act(cup, "take", &[], 10).act(cup, "sip", &[], 10);
+    assert_eq!(
+        r.why,
+        "its water is 0; it must be at least 50; nothing that raises its water is out in this world for you now"
+    );
+    r.world.stop();
+}
+
+/// #11935, a thing that is no drink: a grill with no charcoal names its own act, as before.
+#[test]
+fn i11935_a_grill_with_no_charcoal_names_its_own_act() {
+    let mut r = Round::new(vec![(it(), "eden:camp_grill", it_at(), count(28, 0), None)]);
+    let took = by_refusals_only(&mut r, it(), "light");
+    assert_eq!(
+        took,
+        ["light: field_differs", "lay_charcoal: yes", "light: yes"]
+    );
+    r.world.stop();
+}
+
+/// #11558: an empty cup beside a full kettle, taken and drunk from, on a server started with `addons`.
+fn drinks_empty(addons: Option<worldd::addons::Start>) -> Round {
+    let mut r = Round::on(
+        vec![
+            (it(), "eden:cup", it_at(), count(28, 0), None),
+            (beside(), "eden:kettle", beside_at(), count(28, 500), None),
+        ],
+        addons,
+    );
+    r.act(it(), "take", &[], 10).act(it(), "sip", &[], 10);
+    r
+}
+
+/// #11558: the acts a refusal of the core's names there are not asked of a world's own rule, so where there is one it
+/// names none; where there is none the kettle is named.
+#[test]
+fn i11558_an_empty_cup_names_no_act_where_a_rule_may_say_no() {
+    let own = |rule| Some(super::own_rule::kept("cup", rule));
+    let free = drinks_empty(own(None));
+    assert_eq!(free.ends(), ["take: yes", "sip: field_differs"]);
+    assert!(free.why.contains("next: pour on "), "{}", free.why);
+    free.world.stop();
+    // It lets the cup be taken, and is against all else.
+    let ruled = drinks_empty(own(Some(super::own_rule::says_back(3).as_slice())));
+    assert_eq!(ruled.ends(), ["take: yes", "sip: field_differs"]);
+    assert_eq!(ruled.why, "its water is 0; it must be at least 50");
+    ruled.world.stop();
+}
+
+/// #11558: a world with no rule writes the same, whether or not its server runs rules. Its events are held by their names:
+/// they carry the clock's time at which each of the two worlds ran.
+#[test]
+fn i11558_a_world_without_a_rule_writes_the_same_on_a_server_that_runs_them() {
+    let [plain, runs] = [None, Some(super::own_rule::kept("none", None))].map(|addons| {
+        let r = drinks_empty(addons);
+        let wrote: Vec<_> = (logged(&r.store).into_iter())
+            .map(|e| {
+                let events = e.events.iter().flatten();
+                let names: Vec<_> = events.map(|e| e.name.as_str().to_owned()).collect();
+                (e.envelope, e.body, names)
+            })
+            .collect();
+        r.world.stop();
+        wrote
+    });
+    assert!(!plain.is_empty());
+    assert_eq!(plain, runs);
 }
 
 #[path = "ask_first.rs"]

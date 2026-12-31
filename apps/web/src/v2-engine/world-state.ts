@@ -62,7 +62,8 @@ const F_WEATHER = 75, F_CLOUD = 76, F_RAIN = 77, F_WIND = 78, F_WEATHER_NEXT = 7
 const F_MOOD = 176, F_FOG = 178;
 /** #3695: the creator's last lightning strike, `[x mm, z mm, world µs]` (the panel's Lightning, the agent's `strike`). */
 const F_STRIKE = 69;
-const KINDS = new Set(['clear', 'cloudy', 'rain', 'wind', 'fog', 'storm']);
+/** While it snows (#11832) `rain` is how much snow falls. */
+const KINDS = new Set(['clear', 'cloudy', 'rain', 'wind', 'fog', 'storm', 'snow']);
 
 const whole = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) ? v : typeof v === 'bigint' ? Number(v) : typeof v === 'boolean' ? (v ? 1 : 0) : null);
 const plainName = (k: string) => k.split('@')[0].split(':').pop() ?? '';
@@ -637,6 +638,11 @@ export class WorldState {
    *  other in a hand is, to be drawn where the world has them once they are set down. */
   knows(held: readonly EntityLike[]): void {
     for (const e of held) { this.stash.set(e.id, e); if (this.holding.has(e.id)) this.handOut.add(e.id); }
+  }
+
+  /** #12270: what the layer takes out before its first build, not by a diff of this: its record is kept all the same (`stash`). */
+  leaves(layer: LayerLike, ids: readonly string[]): void {
+    for (const id of ids) { const e = layer.model?.entities.get(id); if (e && this.hidden.has(id)) this.stash.set(id, e); }
   }
 
   /** Every thing's state read again from its fields (the kinds' state table has arrived: `setKindFields`). */

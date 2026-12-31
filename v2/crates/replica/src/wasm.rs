@@ -384,8 +384,8 @@ pub fn wire_entry(frame: &[u8]) -> Result<String, JsError> {
 /// reads it. `words`, when given, is parameter 1 as T8's `{23: words}` (a say or a whisper, V1b). C10 (#3414): `target`
 /// may be one id per verb, split by spaces; `args`, the first verb's thing arguments as `name=<id>` split by spaces, is
 /// parameter 1 as C2's `[[name, id], ...]`. E26 (#3329): `params`, a JSON object of numbered parameters for an engine
-/// act (`activity:offer`): a whole number, a name, an id (`<scope hex>-<counter>`), or a list of those. `reflex`, when
-/// true, marks it as sent by the client on its own standing consent, not by its agent (field 12, #3764). `replaces`, an
+/// act (`activity:offer`): a whole number, a name, an id (`<scope hex>-<counter>`), bytes (`{"hex": "<hex>"}`, #11615), or
+/// a list of those. `reflex`, when true, marks it as sent by the client on its own standing consent, not by its agent (field 12, #3764). `replaces`, an
 /// earlier sequence of the same Soul, is field 10: what a `souls:cancel` ends (#3705). A target `<kind>@<node id>` is
 /// I5's free-slot selector instead of a node: any free slot of that kind in that node, nearest (a sit by kind, #3178).
 #[wasm_bindgen(js_name = wireIntent)]
@@ -718,11 +718,14 @@ fn ops_of(text: &str) -> Result<Vec<Op>, String> {
     batch_of(text).map(|(ops, _)| ops)
 }
 
-/// What goes with a batch: the claim it is sent under, and what stands here of the file it brings in.
-type With = (Option<Name>, Option<crate::edit::Stood>);
+/// What goes with a batch: the claim it is sent under, what stands here of the file it brings in, and which of its
+/// operations put their things through others on purpose.
+type With = (Option<Name>, Option<crate::edit::Stood>, BTreeSet<u64>);
 
-/// A batch as [`ops_of`] reads it, or `{"claim": "<claim id>", "stood": [["<id>", <how many>], ...], "ops": [...]}`: the
-/// batch sent under a build claim (#3701), or as it stood in another world ([`crate::edit::wire::STOOD`], #11065).
+/// A batch as [`ops_of`] reads it, or `{"claim": "<claim id>", "stood": [["<id>", <how many>], ...], "through": [n, ...],
+/// "ops": [...]}`: the batch sent under a build claim (#3701), as it stood in another world
+/// ([`crate::edit::wire::STOOD`], #11065), or with its operations `n`, counted from 0, through others on purpose
+/// ([`crate::edit::wire::THROUGH`], #11654).
 fn batch_of(text: &str) -> Result<(Vec<Op>, With), String> {
     let v = json::parse(text)?;
     match v.get("ops") {
@@ -748,9 +751,20 @@ fn batch_of(text: &str) -> Result<(Vec<Op>, With), String> {
                         .ok_or("what stands here of a batch's file is a list of [id, how many]")?,
                 )),
             };
-            Ok((ops_in(ops)?, (claim, stood)))
+            let through = match v.get("through") {
+                None => BTreeSet::new(),
+                Some(rows) => (rows.arr())
+                    .and_then(|a| {
+                        let ops = a.iter().map(|n| uint_of(Some(n), "an operation").ok());
+                        ops.collect()
+                    })
+                    .ok_or(
+                        "what a batch puts through others is a list of its operations' places",
+                    )?,
+            };
+            Ok((ops_in(ops)?, (claim, stood, through)))
         }
-        None => Ok((ops_in(&v)?, (None, None))),
+        None => Ok((ops_in(&v)?, With::default())),
     }
 }
 
@@ -1011,8 +1025,8 @@ pub fn wire_edit_asked(
     let id = Id::new(scope, counter).ok_or_else(|| JsError::new("id-counter-exhausted"))?;
     // A step's batch may be sent under a claim (`{"claim", "ops"}`, #3701), as a batch may.
     let (asked, with) = match asked {
-        "undo" => (Asked::Undo, (None, None)),
-        "redo" => (Asked::Redo, (None, None)),
+        "undo" => (Asked::Undo, With::default()),
+        "redo" => (Asked::Redo, With::default()),
         "step" => {
             let (ops, with) =
                 batch_of(ops).map_err(|e| JsError::new(&format!("edit-batch: {e}")))?;
@@ -1049,7 +1063,7 @@ pub fn wire_turn_of(
     } else {
         Asked::UndoOf(first)
     };
-    edit_intent(id, true, sequence, basis, &asked, &(None, None), false)
+    edit_intent(id, true, sequence, basis, &asked, &With::default(), false)
 }
 
 /// #8862: the creator's question for the edits the world still keeps for undo: the newest with no `before`, else those
@@ -1069,7 +1083,7 @@ pub fn wire_edits_kept(
     );
     let id = Id::new(scope, counter).ok_or_else(|| JsError::new("id-counter-exhausted"))?;
     let asked = crate::edit::wire::Asked::Kept(before);
-    edit_intent(id, true, sequence, basis, &asked, &(None, None), false)
+    edit_intent(id, true, sequence, basis, &asked, &With::default(), false)
 }
 
 /// #11555: a creator's question what comes of `acts`, each a Soul's intent as `wireIntent` makes it, in hexadecimal, a
@@ -1097,7 +1111,7 @@ pub fn wire_try(
     let asked = crate::edit::wire::Asked::Try(acts, again);
     // As the world reads it, so that too many are refused here.
     crate::edit::wire::asked(&crate::edit::wire::parameters_of(&asked)).map_err(js)?;
-    edit_intent(id, true, sequence, basis, &asked, &(None, None), false)
+    edit_intent(id, true, sequence, basis, &asked, &With::default(), false)
 }
 
 /// #11555: what came of tried acts, from an answer frame (kind 7), as JSON: `{"rows": [{"act"?, "answer"?, "from_ms",
@@ -1257,11 +1271,12 @@ fn edit_intent(
     sequence: u64,
     basis: &[u8],
     asked: &crate::edit::wire::Asked,
-    (claim, stood): &With,
+    (claim, stood, through): &With,
     check: bool,
 ) -> Result<Vec<u8>, JsError> {
-    use crate::edit::wire::{parameters_of, with_check, with_claim, with_stood};
+    use crate::edit::wire::{parameters_of, with_check, with_claim, with_stood, with_through};
     let parameters = with_claim(parameters_of(asked), claim.as_ref());
+    let parameters = with_through(parameters, through);
     let intent = Intent {
         actor: if creator {
             Actor::Creator(id)
@@ -2576,6 +2591,10 @@ fn numbered(
                     Some(Target::Node(id)) => Value::Map(BTreeMap::from([(21, id.to_value())])),
                     _ => return Err(JsError::new("param-unsupported")),
                 },
+                // #11615: bytes as they are, as `{"hex": "<hex>"}`: a join's "no body" is none of them.
+                ("hex", Json::Str(h)) => {
+                    Value::Bytes(from_hex(h).map_err(|_| JsError::new("param-unsupported"))?)
+                }
                 _ => return Err(JsError::new("param-unsupported")),
             },
             // E14b: a slot of another thing, `{"node": "<id>", "slot": n}` (the slot's number in that thing's entry,

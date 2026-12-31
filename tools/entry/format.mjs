@@ -69,6 +69,10 @@ export const ROW_ENDS = Object.freeze(['first', 'last']);
  *  the origin at the centre of its footprint on the ground, x right, y up, z to the front; `bounds_mm` is [width, height,
  *  depth], so x runs from -width/2 to width/2, y from 0 to height, z from -depth/2 to depth/2. */
 export const POINT_MARGIN_MM = 100;
+/** #12041: what a hand of whoever plays the thing does at a `contact` point (`plays`). The page draws by it; the world does not read it. */
+export const PLAYS = Object.freeze(['press', 'pluck', 'hold', 'strike', 'beat']);
+/** How high the shoulders of a standard body are over its feet and over what it sits on, and how far from the middle between them a hand gets, a stick in it too, mm. */
+const SHOULDERS_MM = { stand: 1340, sit: 500 }, PLAYS_WITHIN_MM = 750, STICK_MM = 250;
 export const STAND_MARGIN_MM = 2000;
 export const POSTURES = Object.freeze(['sit', 'lie']);
 export const WHO = Object.freeze(['anyone', 'holder', 'world']);
@@ -476,7 +480,8 @@ export function validateEntry(entry) {
   for (const [name, pt] of Object.entries(points)) {
     const p = `points.${name}`;
     if (!isObj(pt)) { err(p, 'a point is an object'); continue; }
-    only(pt, ['role', 'at_mm', 'yaw_mdeg', 'connector', 'mates', 'brace', 'hand_offsets_mm', 'part'], p, err);
+    only(pt, ['role', 'at_mm', 'yaw_mdeg', 'connector', 'mates', 'brace', 'hand_offsets_mm', 'part', 'plays'], p, err);
+    if (pt.plays !== undefined && !(pt.role === 'contact' && PLAYS.includes(pt.plays))) err(`${p}.plays`, `on a contact point only, what a hand of whoever plays the thing does there: ${PLAYS.join(', ')}`);
     // #8300: a point on a moving part moves with it; the part is one `geometry.parts` declares.
     if (pt.part !== undefined && !(typeof pt.part === 'string' && isObj(entry.geometry?.parts?.[pt.part]))) err(`${p}.part`, 'a moving part geometry.parts declares');
     if (!POINT_ROLES.includes(pt.role)) err(`${p}.role`, `must be one of ${POINT_ROLES.join(', ')}`);
@@ -501,7 +506,7 @@ export function validateEntry(entry) {
     const p = `slots.${name}`;
     if (name in points) err(p, `"${name}" is already a point; a part's name is used once`);
     if (!isObj(s)) { err(p, 'a slot is an object'); continue; }
-    only(s, ['admits', 'posture', 'most', 'at_mm', 'yaw_mdeg', 'turn_mdeg', 'approach_mdeg', 'stand', 'board_mm', 'fits_mm', 'apart_mm', 'arrange', 'kinds', 'row', 'place', 'end', 'joins', 'holds_mm', 'grips_mm', 'places_mm', 'hang', 'hands_at', 'by_name'], p, err);
+    only(s, ['admits', 'posture', 'most', 'at_mm', 'yaw_mdeg', 'turn_mdeg', 'approach_mdeg', 'stand', 'board_mm', 'fits_mm', 'apart_mm', 'arrange', 'kinds', 'row', 'place', 'end', 'joins', 'holds_mm', 'grips_mm', 'places_mm', 'hang', 'hands_at', 'by_name', 'edge_mm', 'length_mm', 'slope_mdeg'], p, err);
     if (s.joins !== undefined) placeJoins(name, s.joins, slots, p, err);
     // #8301: the point a body in a sitting place works at with its hands (a diner's bowl), a contact of this kind
     if (s.hands_at !== undefined && !(s.admits === 'body' && s.posture === 'sit' && typeof s.hands_at === 'string' && points[s.hands_at]?.role === 'contact')) err(`${p}.hands_at`, "a sitting place's only: names a point whose role is contact, the one a body in it works at with its hands");
@@ -523,6 +528,12 @@ export function validateEntry(entry) {
     if (s.fits_mm !== undefined) vec(s.fits_mm, `${p}.fits_mm`, err, true);
     if (s.stand !== undefined && points[s.stand]?.role !== 'stand') err(`${p}.stand`, 'names a point whose role is stand');
     if (s.board_mm !== undefined && !(s.admits === 'body' && s.stand !== undefined && isInt(s.board_mm) && s.board_mm > 0)) err(`${p}.board_mm`, "a body's slot with a stand point only: how far from the slot, in whole millimetres above zero, the clear ground it is got onto from may be when no body can stand at its stand point (a boat afloat)");
+    // #11741: a place to lie in, not only on: over how high an edge one gets in, how far it goes on from its point to the feet and to the head, and how
+    // steeply it rises under the back. Drawn by the page; the world reads none of them
+    const lies = s.admits === 'body' && s.posture === 'lie';
+    if (s.edge_mm !== undefined && !(lies && s.stand !== undefined && isInt(s.edge_mm) && Array.isArray(s.at_mm) && s.edge_mm > s.at_mm[1] && s.edge_mm <= 1100)) err(`${p}.edge_mm`, "a lying place with a stand point only: how high the edge is one gets in over, in whole millimetres in the thing's frame, above the place's own point and at most 1100");
+    if (s.length_mm !== undefined && !(lies && Array.isArray(s.length_mm) && s.length_mm.length === 2 && s.length_mm.every(n => isInt(n) && n >= 300 && n <= 3000))) err(`${p}.length_mm`, 'a lying place only: how far it goes on from its point, [to the end at the feet, to the end at the head], each 300 to 3000 whole millimetres');
+    if (s.slope_mdeg !== undefined && !(lies && s.length_mm !== undefined && isInt(s.slope_mdeg) && s.slope_mdeg >= 0 && s.slope_mdeg <= 60000)) err(`${p}.slope_mdeg`, 'a lying place that says its length only: how steeply it rises from its point to the end at the head, 0 to 60000 millidegrees');
     // #5883: how far apart a body slot's places are, when it holds several (E16's grid, a body's clearance at least)
     if (s.apart_mm !== undefined && !(s.admits === 'body' && isInt(s.most) && s.most > 1 && isInt(s.apart_mm) && s.apart_mm > 0)) err(`${p}.apart_mm`, "a body's slot of several places only: how far apart its places are, in whole millimetres above zero");
     if (s.arrange !== undefined) arrange(s, points, `${p}.arrange`, err);
@@ -573,6 +584,7 @@ export function validateEntry(entry) {
   if (boxes > SOLIDS_MOST) err('geometry.solids_mm', `kind.too-many: ${boxes} boxes; a kind has at most ${SOLIDS_MOST}`);
   rows(slots, err);
   places(entry, points, slots, err);
+  played(entry, points, slots, err);
   if (entry.geometry !== undefined) {
     if (!isObj(entry.geometry)) err('geometry', 'an object');
     else {
@@ -1145,6 +1157,7 @@ function begins(w, p, ctx, err) {
   if (w.on === 'gestured' && !(typeof w.gesture === 'string' && w.gesture)) err(`${p}.gesture`, 'the move somebody makes, as "wave"');
   if (w.on === 'near_changed' && !(typeof w.kind === 'string' && KIND.test(w.kind.split('@')[0]))) err(`${p}.kind`, 'a kind, "namespace:name"');
   if (w.on === 'linked_changed' && ctx.links[w.link]?.from !== 'thing') err(`${p}.link`, 'names a link of this kind declared "from": "thing"');
+  if (w.on === 'unlinked' && !(Array.isArray(w.links) && w.links.length > 0 && w.links.every((l) => typeof l === 'string' && Object.hasOwn(ctx.links, l)))) err(`${p}.links`, `a list of links of this kind: ${Object.keys(ctx.links).join(', ')}`);
   if (!def.carries_value) return;
   const own = w.on === 'changed', plain = ['bool', 'enum', 'int', 'duration'];
   const looks = own ? Object.keys(ctx.state).filter((f) => plain.includes(ctx.state[f]?.type)) : def.fields;
@@ -1234,6 +1247,8 @@ function vehicle(entry, err) {
 const LINE_STANDS_MS = 5000;
 /** How long any other ride stands at a stop at most, ms. */
 const STANDS_MOST_MS = 600_000;
+/** The most points a ride there and back passes between its two stops (`ride.way_mm`). */
+const WAY_MOST = 64;
 
 /** A ride's line (#10182): its stops lie apart in the world, so the whole thing goes from one to the next with its riders. */
 function line(entry, r, slots, points, err) {
@@ -1265,7 +1280,7 @@ function line(entry, r, slots, points, err) {
 function ride(entry, err) {
   const r = entry.ride, slots = isObj(entry.slots) ? entry.slots : {}, points = isObj(entry.points) ? entry.points : {}, forms = isObj(entry.forms) ? entry.forms : {};
   if (!isObj(r)) { err('ride', 'an object: {"seats", "stops", "returns", "start", "speed_mm_s", "ground"}, or with a "line" for stops that lie apart'); return; }
-  only(r, r.line === undefined ? ['seats', 'stops', 'returns', 'start', 'speed_mm_s', 'stands_ms', 'ground'] : ['seats', 'line', 'returns', 'speed_mm_s', 'turn_mm', 'ground'], 'ride', err);
+  only(r, r.line === undefined ? ['seats', 'stops', 'way_mm', 'returns', 'start', 'speed_mm_s', 'stands_ms', 'ground'] : ['seats', 'line', 'returns', 'speed_mm_s', 'turn_mm', 'ground'], 'ride', err);
   if (entry.owner !== 'thing') err('owner', 'a ride is a thing');
   if (!Array.isArray(entry.geometry?.bounds_mm)) err('geometry.bounds_mm', 'a ride says its size: the bounds');
   speed(r, 'ride', err);
@@ -1274,6 +1289,9 @@ function ride(entry, err) {
   if (r.line !== undefined) { line(entry, r, slots, points, err); return; }
   if (!Array.isArray(r.stops) || r.stops.length < 2) err('ride.stops', 'two or more stand points, in the order of the trip');
   else r.stops.forEach((n, i) => { if (points[n]?.role !== 'stand') err(`ride.stops.${i}`, 'names a point of this kind whose role is stand'); });
+  // #11661: where it goes between its two stops, when not straight (a cable car's rope)
+  if (r.way_mm !== undefined && !(r.returns === true && Array.isArray(r.stops) && r.stops.length === 2 && Array.isArray(r.way_mm) && r.way_mm.length > 0 && r.way_mm.length <= WAY_MOST
+    && r.way_mm.every(q => Array.isArray(q) && q.length === 3 && q.every(isInt)))) err('ride.way_mm', `a ride there and back between two stops only: 1 to ${WAY_MOST} points it passes from the first to the last, each [x, y, z] in whole millimetres in the thing's frame, where one would stand if it stopped there`);
   if (typeof r.returns !== 'boolean') err('ride.returns', 'true if the trip goes back the way it came, false if it ends at the last stop');
   if (r.stands_ms !== undefined && !(isInt(r.stands_ms) && r.stands_ms >= LINE_STANDS_MS && r.stands_ms <= STANDS_MOST_MS)) err('ride.stands_ms', `how long it stands at each stop, whole milliseconds, ${LINE_STANDS_MS} to ${STANDS_MOST_MS}`);
   const f = forms[r.start];
@@ -1386,6 +1404,19 @@ function places(entry, points, slots, err) {
     if (axis >= 0) err(path.includes('.places_mm.') ? path : `${path}.at_mm`, `${'xyz'[axis]} = ${at[axis]} mm is more than ${margin} mm outside the thing's bounds (${lo[axis]} to ${hi[axis]} mm on ${'xyz'[axis]}, in its own frame)`);
   }
 }
+
+/** #12041: a point a hand plays at is one of a thing the page can tell the player of, and that hand gets there from a place to sit or stand at it. */
+function played(entry, points, slots, err) {
+  const at = Object.entries(points).filter(([, q]) => isObj(q) && PLAYS.includes(q.plays) && vec3(q.at_mm)); if (!at.length) return;
+  if (!isObj(entry.links?.player) || !isObj(entry.state?.music)) err(`points.${at[0][0]}.plays`, 'nobody is seen playing it: the page shows whoever the link "player" names while the state "music" is not "silent", and this kind has not both');
+  const from = [...Object.entries(points).filter(([, q]) => isObj(q) && q.role === 'stand').map(([n, q]) => [`stands at points.${n}`, q.at_mm, SHOULDERS_MM.stand]),
+    ...Object.entries(slots).filter(([, s]) => isObj(s) && s.admits === 'body' && s.posture === 'sit').map(([n, s]) => [`sits in slots.${n}`, s.at_mm, SHOULDERS_MM.sit])].filter(([, q]) => vec3(q));
+  for (const [name, q] of from.length ? at : []) {
+    const most = PLAYS_WITHIN_MM + (q.plays === 'beat' ? STICK_MM : 0), [who, off] = from.map(([who, f, up]) => [who, Math.hypot(q.at_mm[0] - f[0], q.at_mm[1] - f[1] - up, q.at_mm[2] - f[2])]).sort((a, b) => a[1] - b[1])[0];
+    if (off > most) err(`points.${name}.at_mm`, `out of reach: ${Math.ceil(off)} mm from the shoulders of whoever ${who}, the nearest place to play it from; a hand gets ${most} mm`);
+  }
+}
+const vec3 = q => Array.isArray(q) && q.length === 3 && q.every(isInt);
 
 /** Does this slot of the entry admit a thing of this kind? A slot that names no kinds admits any thing; a body's slot none. */
 export function admits(entry, slotName, kind) {
@@ -1501,11 +1532,16 @@ function bounds(f, path, err) {
  *  sized by how many hold it). */
 function roles(entry, err) {
   const table = section(entry, 'roles', err), links = isObj(entry.links) ? entry.links : {}, slots = isObj(entry.slots) ? entry.slots : {};
-  const named = Object.keys(table).filter(n => n !== 'now' && n !== 'lasts_s');
+  const isAcross = (n) => n === 'across' && !isObj(table[n]);
+  const named = Object.keys(table).filter(n => n !== 'now' && n !== 'lasts_s' && !isAcross(n));
   if (named.length > ROLES_MOST) err('roles', `kind.too-many: ${named.length} roles; an activity has at most ${ROLES_MOST}`);
   for (const n of named) if (n.length > ROLE_NAME_MOST) err(`roles.${n.slice(0, ROLE_NAME_MOST)}…`, `a role's name is a short plain word, ${ROLE_NAME_MOST} letters at most`);
   for (const [name, r] of Object.entries(table)) {
     if (name === 'now') continue; // the activity's now line, a member of this section (below), never a role
+    if (isAcross(name)) { // #11932: two of its members need the ground between them free; a role may have the name
+      if (r !== true) err('roles.across', 'true, or left out');
+      continue;
+    }
     if (name === 'lasts_s') { // #6481: how long a proposal of this activity lasts, s (else 60; 180 with a shape), never a role
       if (!(isInt(r) && r > 0)) err('roles.lasts_s', 'how long a proposal lasts: a whole number of seconds above zero');
       continue;
@@ -1513,7 +1549,7 @@ function roles(entry, err) {
     const p = `roles.${name}`;
     if (!(isObj(links[name]) && (links[name].from === 'body' || links[name].from === 'soul'))) err(p, 'a role is a link type of this kind whose from end is a body or a Soul');
     if (!isObj(r)) { err(p, 'a role is an object: {"need", "places"}'); continue; }
-    only(r, ['need', 'least', 'turns', 'crew', 'places', 'move', 'moves', 'on_beat', 'follows', 'open', 'part', 'turn', 'leads', 'handed'], p, err);
+    only(r, ['need', 'least', 'turns', 'crew', 'places', 'move', 'moves', 'round', 'on_beat', 'follows', 'open', 'part', 'turn', 'leads', 'handed'], p, err);
     // #6373: how many members the role needs before the activity starts (absent: none when optional, else one), and
     // `turns: false` when its members are never turned to face the others (hands on a load).
     if (r.least !== undefined && !(isInt(r.least) && r.least >= 0)) err(`${p}.least`, 'a whole number, zero or more, or left out');
@@ -1533,7 +1569,7 @@ function roles(entry, err) {
     if (r.leads !== undefined) {
       if (!Array.isArray(r.leads) || !r.leads.length) err(`${p}.leads`, 'a list of this kind\'s other roles, never empty');
       else r.leads.forEach((n, i) => {
-        if (typeof n !== 'string' || n === name || n === 'now' || n === 'lasts_s' || !(n in table) || r.leads.indexOf(n) < i) err(`${p}.leads.${i}`, 'names another role of this kind, once');
+        if (typeof n !== 'string' || n === name || n === 'now' || n === 'lasts_s' || isAcross(n) || !(n in table) || r.leads.indexOf(n) < i) err(`${p}.leads.${i}`, 'names another role of this kind, once');
       });
     }
     // #10932: what an act's step may offer whoever holds this role, and whose; without it nothing is ever offered here.

@@ -7,7 +7,7 @@ import { eitherSignal } from '../either-signal.ts';
 import init, { historyTimeline } from 'replica';
 import * as replica from 'replica';
 import { decode } from './source/profile.ts';
-import { gesturesOf, lateWords, nodesOf, type GesturesAt } from './history-nodes.ts';
+import { gesturesOf, lateWords, linksIn, nodesOf, withLinks, type GesturesAt } from './history-nodes.ts';
 import { coursesOn, coursesOver, type CoursePlaces } from './course-samples.ts';
 import { rowsKept, type MovedRows } from './source/moving.ts';
 import { happenedIn, type Happened } from './source/sound-record.ts';
@@ -100,9 +100,10 @@ ready().catch(() => null);
  *  bundles written since, and one just after a read ahead asks nothing again. */
 const days = dayKeeper((day: number, base: URL): Promise<DayIndex | null> => get(new URL(dayIndexKey(day), base)).then((b) => b && dayIndexOf(decode(b) as Map<number, unknown>)), Date.now);
 /** An older copy of today's does when it names a bundle that starts after `at`: the one that holds `at` is whole then. */
-const dayIndex = (base: URL, day: number, today: number, at: number) => {
-  const old = day === today ? days.kept(day, (ix) => (ix?.at(-1)?.[0] ?? -Infinity) > at) : undefined;
-  return old ? Promise.resolve(old) : days(day, today, base);
+const dayIndex = async (base: URL, day: number, today: number, at: number) => {
+  const old = day === today ? days.kept(day, (ix) => (ix?.at(-1)?.[0] ?? -Infinity) > at) : undefined, ix = old ?? await days(day, today, base);
+  if (ix?.unsure) days.forget(day); // #12168: it is written again as the world makes that day again
+  return ix;
 };
 /** #3358: the stored bytes of the bundles read last (a bundle's key names it for good), so a bundle read ahead, or
  *  read by the seek before, is not fetched again. A failed read is not kept. `from` to `to`: the moments it is read for;
@@ -171,9 +172,10 @@ async function readMinute(found: { key: string; sha: Uint8Array }, stored: Uint8
   if(typeof historyTimeline!=='function')throw Error('history: served replica lacks validated node timeline');
   const out=decode(historyTimeline(await head,inflated,found.sha,BigInt(from),BigInt(to))) as Map<number,unknown>;
   const late=lateWords(saidLate,found.key,out.get(8));if(late)console.warn(late);
-  const read=nodesOf(extent,replica.roamAt),nodes=(out.get(2) as Map<number,unknown>[]).map(read);
+  const read=nodesOf(extent,replica.roamAt),stood=(out.get(2) as Map<number,unknown>[]).map(read);
   const motion=(nodes:HistoryNode[],at:number):HistorySample[]=>nodes.flatMap(n=>n.parent&&n.at===at?[[n.id,n.parent,n.slot,at,...n.pos,n.rot] as HistorySample]:[]);
-  const transitions:HistoryTransition[]=(out.get(3) as Map<number,unknown>[]).map(t=>{const at=num(t.get(1)),nodes=(t.get(2) as Map<number,unknown>[]).map(read);return{at,nodes,removed:(t.get(3) as IdValue[]).map(key),samples:motion(nodes,at)};});
+  const told:HistoryTransition[]=(out.get(3) as Map<number,unknown>[]).map(t=>{const at=num(t.get(1)),nodes=(t.get(2) as Map<number,unknown>[]).map(read);return{at,nodes,removed:(t.get(3) as IdValue[]).map(key),samples:motion(nodes,at)};});
+  const {nodes,transitions}=withLinks(linksIn(extent),num(out.get(1)),stood,told,(at,nodes)=>({at,nodes,removed:[],samples:[]}));
   const start=num(out.get(4)),length=num(out.get(5)),view=extent.get(6);
   const happened=view instanceof Map?happenedIn((view.get(8) as unknown[]|undefined)??[]).filter(h=>h.field!==undefined&&h.at>=start):[];
   const courses=replica.courseAt?coursesOver(replica.courseAt,nodes,transitions,start,start+length):{};

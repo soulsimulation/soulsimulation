@@ -6,7 +6,7 @@ set -euo pipefail
 cd "$(dirname "$0")/$1"
 name=${1//-/_}
 out=${2:-$name.wasm}
-built=$(mktemp -d)
+built=$(mktemp -d "${TMPDIR:-/tmp}/addon.XXXXXX") # by its name: without one, a Mac takes a folder that a sandbox keeps shut
 trap 'rm -rf "$built"' EXIT
 rustc --edition 2024 --crate-type cdylib --crate-name "$name" --target wasm32-unknown-unknown -C opt-level=s \
   -C lto=fat -C panic=abort -C codegen-units=1 -C strip=symbols -C link-arg=-zstack-size=16384 \

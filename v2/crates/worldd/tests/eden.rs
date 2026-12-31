@@ -5050,7 +5050,9 @@ fn i3890_the_river_stone_bridge_is_crossed_from_each_bank() {
                 "the ground"
             }
         );
-        if w.done.is_err() || !on_deck || past != 1 || wet > 0 || to_end > 2.5 {
+        // (#11970: over it, not on its last planks)
+        let over = end.is_some_and(|e| e.0 != deck);
+        if w.done.is_err() || !on_deck || past != 1 || wet > 0 || to_end > 2.5 || !over {
             wrong.push(*at);
         }
     }
@@ -5360,7 +5362,7 @@ fn punts(facts: &str, tag: &str) -> Vec<Punt> {
     punts
 }
 
-/// #10448: each of Eden's waters has its punt where its rider steps off on foot. `ci.sh eden-uses` runs it when Eden's
+/// #10448: each of Eden's waters has its punt where its rider steps off on foot. The facts legs run it when Eden's
 /// template changes: a path laid otherwise takes a punt away without a word, or leaves it under a jetty.
 #[test]
 #[ignore = "needs the generated Eden 2026 facts file and a built worldd (see the module doc)"]
@@ -5459,8 +5461,8 @@ fn stand_on_something(heights: &[(f64, Option<f64>)]) {
 /// #3603 A2 and A3, served full Eden through the gateway. One Soul boards the commons punt in its boarding stop and
 /// steers it out over the pond. A second Soul on the bank asks to board while the punt stands out on the water, away
 /// from its stop: refused `boarding-frame-away`, and its body has not moved. The rider lands the punt; standing at
-/// its home the second Soul boards the other seat. The first rider steered it, so it is the driver: the second's steer
-/// and land are refused `steered`, and the driver's steer is taken. The driver lands it; both rise at the plank.
+/// its home the second Soul boards the other seat. The first rider steers it out again: while that is under way the
+/// second's steer and land are refused `steered`. The first lands it; both rise at the plank.
 #[test]
 #[ignore = "needs the generated Eden 2026 facts file and a built worldd (see the module doc)"]
 fn p2_only_the_driver_steers_and_nobody_boards_the_punt_offshore() {
@@ -5542,11 +5544,11 @@ fn two_in_a_punt(mooring: usize, tag: &str) {
         }
     }
     println!("the second Soul boards seat 2 at home: {second:?}");
+    let steered = driver.act("carrier:steer", Some(punt), point(ox, oz));
     let not_driver = passenger.act("carrier:steer", Some(punt), point(ox - 0.2, oz - 2.0));
     let not_driver_land = passenger.act("carrier:land", Some(punt), BTreeMap::new());
-    let steered = driver.act("carrier:steer", Some(punt), point(ox, oz));
     println!(
-        "the passenger steers: {not_driver:?}, lands: {not_driver_land:?}; the driver steers: {steered:?}"
+        "the driver steers: {steered:?}; the passenger steers: {not_driver:?}, lands: {not_driver_land:?}"
     );
     std::thread::sleep(Duration::from_secs(5));
     let landed = driver.act("carrier:land", Some(punt), BTreeMap::new());
@@ -7914,8 +7916,8 @@ const SEATS: &[(&str, &str, &str, &str, &str)] = &[
         "see-saw",
         "23.0,106.0",
         "e_a75004f7",
-        "eden:ride",
-        "eden:get_off",
+        "eden:ride_end_1",
+        "eden:get_off_end_1",
     ),
     (
         "swing after",
@@ -8892,7 +8894,12 @@ const AT_THE_PARK: &[Ask] = &[
         "park-climbing-frame",
         "eden:climb",
     ),
-    ask("see-saw", "ride the see-saw", "park-see-saw", "eden:ride"),
+    ask(
+        "see-saw",
+        "ride the see-saw",
+        "park-see-saw",
+        "eden:ride_end_1",
+    ),
     ask(
         "sandpit",
         "build a sandcastle",

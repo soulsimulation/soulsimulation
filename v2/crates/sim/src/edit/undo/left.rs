@@ -17,7 +17,7 @@
 //!   are named ([`Why::GoneOn`]), and what to do about it. One that goes behind that very one again keeps the place it
 //!   has there ([`Why::Behind`]).
 //! - **What only makes sense together goes together** ([`together`]), or stays together: which entry a thing borrows and
-//!   everything it has by it, what it is shown as and its boxes, its owner and who may use it, the ends of a link and
+//!   everything it has by it, what it is drawn by and its boxes, its owner and who may use it, the ends of a link and
 //!   what the edit wrote on them, and the things that take turns in one slot.
 //! - **Nothing is shown again as a kind whose definition is gone since** ([`Why::Nowhere`], #11801): it keeps its look,
 //!   and its boxes with it.
@@ -41,6 +41,7 @@ use crate::edit::is_body;
 use crate::edit::terrain::lies_otherwise;
 use crate::ground::scene::{F_TILES, PLACE, Terrain};
 use replica::activity;
+use replica::edit::claims::F_PARAMS;
 use replica::edit::{IN_USE, Refused, in_use_on, rows_cut, rows_written};
 use replica::effects::{Actor, Body, Change, Part, TransferRec};
 use replica::encode::{Name, Value, encode};
@@ -549,7 +550,7 @@ fn together(tree: &Tree, writes: &[Write], part: &Part, left: &mut [Left]) {
         };
         join(&some(&|k| [F_OWNER, F_ACCESS].contains(&k)));
         // #11801: a house's picture and its walls' boxes, else one shows an opening that the other has not.
-        join(&some(&|k| [F_SHOWN_AS, F_SOLIDS].contains(&k)));
+        join(&some(&|k| [F_SHOWN_AS, F_PARAMS, F_SOLIDS].contains(&k)));
         // A field that is cut and laid on again (`Tree::rows_to`).
         for pair in fields.windows(2).filter(|p| sets(p[0]) == sets(p[1])) {
             join(pair);

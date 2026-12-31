@@ -95,13 +95,7 @@ export function posterMesh(p: { t: string; d: string; n: string; paper: number; 
   if (posterAgeK(p.age) > 0.6) g.getObjectByName('tape-3')!.visible = false;
   return g;
 }
-/** A rolled sheet: a paper tube along local x, `len` long, radius `r` (a spiral end cap reads as paper). */
-export function rollMesh(paper: number): THREE.Mesh {
-  const m = new THREE.Mesh(new THREE.CylinderGeometry(1, 1, 1, 16, 1, false), new THREE.MeshStandardMaterial({ color: PAPERS[paper % PAPERS.length].paper, roughness: 0.9, metalness: 0 }));
-  m.name = 'poster-roll'; return m;
-}
 /** The world day the viewer is showing (set by the live view from the depicted tick; null = unknown, posters look fresh). */
 let shownDay: number | null = null;
 export function setPosterDay(day: number | null) { const changed = day !== shownDay; shownDay = day; return changed; }
-export const posterDay = () => shownDay;
 export const posterAgeDays = (day: number) => shownDay === null ? 0 : Math.max(0, shownDay - day);

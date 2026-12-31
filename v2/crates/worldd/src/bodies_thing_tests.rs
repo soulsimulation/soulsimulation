@@ -1571,6 +1571,54 @@ fn a_walk_to_a_low_thing_beside_a_wall_ends_on_the_things_side_of_it() {
     assert!(level(to.point(), middle) < 1_000, "{to:?}");
 }
 
+/// #12211: one whose Soul is away is not put through a wall. Seated with walls on every side it keeps its seat, however
+/// often it is asked; on open ground the same seat lets it go.
+#[test]
+fn i12211_one_who_is_away_keeps_a_seat_with_no_way_out_of_it() {
+    let panel = |id: &str, x: i64, z: i64, half: (i64, i64)| solid(id, (x, z), half, 2_000);
+    let walled = [
+        solid("stool", (0, 12_000), (150, 150), 450),
+        panel("north", 0, 11_550, (500, 50)),
+        panel("south", 0, 12_450, (500, 50)),
+        panel("west", -450, 12_000, (50, 500)),
+        panel("east", 450, 12_000, (50, 500)),
+    ];
+    for (more, shut) in [(&walled[..1], false), (&walled[..], true)] {
+        let (mut b, live, closed) = bench_with(more);
+        b.closed = Arc::new(closed);
+        let (walker, stool, ground) = (
+            live.nodes["walker"],
+            live.nodes["stool"],
+            live.nodes["ground"],
+        );
+        b.add_place(place_at(stool, ground, (0, 12_000)))
+            .expect("its place");
+        let now = b.runner.now;
+        b.slots
+            .restore(
+                &mut b.runner.controller,
+                walker,
+                (stool, Some(1)),
+                None,
+                None,
+                Stance::Sit,
+                now,
+            )
+            .expect("held seated in it");
+        for asked in 0..3 {
+            let started = b.stand_away(&live.tree, walker);
+            println!("#12211: walled in {shut}, asked {asked}: {started:?}");
+            for _ in 0..200 {
+                let now = b.runner.now + 50_000;
+                b.step_jointly_in(&live.tree, now, &mut sim::controller::Alone);
+                b.start_committed_in(&live.tree, Vec::new());
+            }
+            let held = b.slots.held_by(walker);
+            assert_eq!(held, shut.then_some(stool), "walled in {shut}: {asked}");
+        }
+    }
+}
+
 /// #8812: a low thing wide enough to stand on, as the ground measures it (a mat 700 by 1800 mm, 50 mm high), is walked
 /// onto as before; one narrower than a body's footprint is walked up to.
 #[test]
@@ -1653,6 +1701,126 @@ fn i11708_a_walk_to_a_table_in_a_full_room_is_told_who_stands_there() {
         let who = replica::world_model::show(n("holder"));
         assert!(said.contains(&format!("{who} is there; next: ")), "{said}");
         assert!(said.len() <= 240, "{said}");
+    }
+}
+
+/// #12038: a Soul on its way past somebody is sent to a table where every place is taken, or to a point with no ground
+/// near it. Its walk is refused while it is inside the other's room: it steps straight back out, stands there with both
+/// bodies' room and stays, the refusal its Soul's. One stopped at the same place by its own Soul stays there (#5774).
+#[test]
+fn i12038_a_walk_refused_beside_somebody_steps_out_of_their_room() {
+    let full = [
+        ("desk", (400, 0), (300, 300), 735),
+        ("west", (-1_150, 0), (1_250, 600), 2_000),
+        ("north", (-25, 1_750), (2_375, 1_150), 2_000),
+        ("south", (-25, -1_750), (2_375, 1_150), 2_000),
+    ]
+    .map(|(id, at, half, high)| {
+        solid(id, at, half, high)
+            .replace(
+                r#""parent": null"#,
+                r#""parent": "building", "slot": {"room": "r0c"}"#,
+            )
+            .replace(&format!(r#""world": [{}, 0, {}, 0], "#, at.0, at.1), "")
+    });
+    let both = Size::Standard.apart_mm(Size::Standard) * 1_000;
+    let dist = |a: Vec3, b: Vec3| ((a.x - b.x).pow(2) + (a.z - b.z).pow(2)).isqrt();
+    for refused in [Some("spot-none-free"), Some("spot-none-near"), None] {
+        let (mut b, live, closed) =
+            bench_on(&full, "building/floor-0", [(6_000, 3_000), (1_550, 3_000)]);
+        b.closed = Arc::new(closed);
+        let n = |name: &str| live.nodes[name];
+        let (me, floor) = (n("walker"), n("building/floor-0"));
+        let other = Id::new(Scope([0x77; 16]), 12_038).unwrap();
+        let on = Frame {
+            node: floor,
+            slot: None,
+        };
+        let still = Vec3::new(6_000_000, 0, 0);
+        let stands = b.town.surfaces[&floor]
+            .place(other, on, still, Quat::IDENTITY)
+            .expect("placed");
+        b.add_body(humanoid(), stands).expect("added");
+        let order = |k: u64| Id::new(Scope([0x88; 16]), k).unwrap();
+        let walk = |node: Id, point: Option<Vec3>| Asked {
+            body: me,
+            actor: Actor::Soul(me),
+            ask: Ask::Walk {
+                node,
+                point,
+                gait: None,
+            },
+            fallbacks: Vec::new(),
+        };
+        let past = walk(floor, Some(Vec3::new(6_000_000, 0, -3_000_000)));
+        let started = b.start_committed_in(&live.tree, vec![(order(1), past)]);
+        assert!(started.iter().all(|(_, r)| r.is_ok()), "{started:?}");
+        let at = |b: &Bodies| b.pose(me).expect("standing").1;
+        let still = b.pose(other).expect("standing").1;
+        let step = |b: &mut Bodies| {
+            let now = b.runner.now + 50_000;
+            b.step_jointly_in(&live.tree, now, &mut sim::controller::Alone)
+        };
+        for _ in 0..400 {
+            if dist(at(&b), still) < both - 100_000 {
+                break;
+            }
+            step(&mut b);
+        }
+        let stopped = at(&b);
+        assert!(dist(stopped, still) < both - 100_000, "never beside it");
+        if refused.is_none() {
+            assert!(b.cancel(order(1)).is_some());
+        }
+        if let Some(name) = refused {
+            let ask = match name {
+                "spot-none-free" => walk(n("desk"), None),
+                _ => walk(floor, Some(Vec3::new(900 * M, 0, 900 * M))),
+            };
+            let started = b.start_committed_in(&live.tree, vec![(order(2), ask)]);
+            assert!(started.iter().all(|(_, r)| r.is_ok()), "{started:?}");
+            // The walk it was on gives way to the new order first; both can end in one tick.
+            let mut ended = Vec::new();
+            for _ in 0..400 {
+                ended.extend(step(&mut b));
+                if ended.len() >= 2 {
+                    break;
+                }
+            }
+            let gave_way = (order(1), Err("claim-taken".to_owned()));
+            assert_eq!(ended, vec![gave_way, (order(2), Err(name.to_owned()))]);
+        }
+        let mut asides = 0;
+        for _ in 0..200 {
+            step(&mut b);
+            asides += std::mem::take(&mut b.wind_log)
+                .iter()
+                .flat_map(|e| e.events.iter().flatten())
+                .filter(|v| v.name.as_str() == "souls:step-aside")
+                .count();
+        }
+        let end = at(&b);
+        let (was, gap, moved) = (dist(stopped, still), dist(end, still), dist(end, stopped));
+        println!(
+            "#12038 {refused:?}: {was} um from the other, then {gap}; moved {moved}, steps {asides}"
+        );
+        if refused.is_none() {
+            assert!(
+                moved <= 1_000 && asides == 0,
+                "it stays where it was stopped"
+            );
+            continue;
+        }
+        assert!(
+            gap >= both - 20_000,
+            "{gap} um from the other, inside both radii ({both})"
+        );
+        assert!(moved <= 1_000_000, "a step, no walk: {moved} um");
+        assert_eq!(asides, 1, "one step");
+        for _ in 0..200 {
+            step(&mut b);
+        }
+        assert_eq!(at(&b), end, "and there it stands");
     }
 }
 

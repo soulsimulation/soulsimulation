@@ -3567,7 +3567,7 @@ fn a_refusal_for_no_room_says_the_amount_the_act_names_alone() {
     assert_eq!((b.things()[&pitcher], b.things()[&id(101)]), (400, 950));
 }
 
-/// #9728: every leave content ships (a dancer's, a drummer's, a chess player's), its thing gone since it started: each
+/// #9728: every leave content ships (a dancer's, a drummer's, a pianist's), its thing gone since it started: each
 /// effect is written at the body, or on what the body holds, or falls away; none is refused. Every other form that
 /// writes on its thing is refused `thing-missing`, one that takes a link down on its way too.
 #[test]
@@ -3655,7 +3655,7 @@ fn i9728_every_shipped_leave_goes_through_with_its_thing_gone() {
         mixed.len()
     );
     for what in [
-        "chess_table leave_white",
+        "piano stop",
         "drum_kit stop",
         "dance_floor stop_playing",
         "wardrobe step_out",

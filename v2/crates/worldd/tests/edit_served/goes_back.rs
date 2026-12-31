@@ -10,6 +10,8 @@
 //!
 //! A test may end between a release's entries going in and the start that would take them. A rollback puts such a world's
 //! own entries back whole before the older engine starts ([`its_own_back`]), so that engine gets them here too.
+//! A world made from a template gets the entries it was made with where that engine would not start with the release's
+//! ([`as_made_back`]), by the rollback's own command.
 
 use super::*;
 use std::sync::Mutex;
@@ -52,6 +54,26 @@ fn its_own_back(dir: &Path) -> std::io::Result<bool> {
     Ok(true)
 }
 
+/// The rest of what a rollback does to them, where a release changed entries the world was made with (`entries.made`, a
+/// world from a template): this build, the one being left, makes ready what `by` starts with (`worldd entries back`),
+/// and that goes in. An engine from before #12025 starts with none whose roles are others than the world's header names.
+/// Whether a set went in, or why the rollback would be refused.
+fn as_made_back(by: &Path, dir: &Path, room: &Path) -> Result<bool, String> {
+    use supervisor::deploy::{ENTRIES_BACK, ENTRIES_NOT_READY};
+    if !dir.join("entries.made").is_dir() {
+        return Ok(false);
+    }
+    let (code, said) = entries_back::done(entries_back::back(dir, by, room));
+    if code == ENTRIES_NOT_READY {
+        return Err(said);
+    }
+    let ready = dir.join(ENTRIES_BACK).is_dir();
+    if ready {
+        mended_fork::goes_back(dir);
+    }
+    Ok(ready)
+}
+
 /// The kept world `kept` under the engine `by`, on a copy at `at`; `rolled_back`, with its entries as a rollback to
 /// that engine leaves them.
 fn tried(by: &Path, kept: &Path, at: &Path, rolled_back: bool) -> Did {
@@ -61,7 +83,13 @@ fn tried(by: &Path, kept: &Path, at: &Path, rolled_back: bool) -> Did {
     if rolled_back {
         let name = kept.file_name().unwrap().to_string_lossy();
         match its_own_back(&dir) {
-            Ok(false) => {}
+            Ok(false) => match as_made_back(by, &dir, &at.join("r")) {
+                Ok(false) => {}
+                Ok(true) => {
+                    println!("{name}: the entries it was made with put back, as a rollback does")
+                }
+                Err(why) => return Did::NoStart(format!("the rollback is refused: {why}")),
+            },
             Ok(true) => println!("{name}: its own entries put back, as a rollback does"),
             Err(e) => println!("{name}: its own entries NOT put back: {e}"),
         }

@@ -1,7 +1,7 @@
 // #11376: the heart of a world and the one view of it that the world opens on (heart.ts).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { heartOf, heartView, heartViews, standsOf, type Stand } from './heart.ts';
+import { heartOf, heartView, heartViews, homeViews, litViews, standsOf, type HeartIn, type Stand } from './heart.ts';
 
 const house = (x: number, z: number, half = 5, high = 6): Stand => ({ x, z, a: half, b: half, cos: 1, sin: 0, y0: 0, y1: high, weight: 2 * half });
 /** A settlement: houses in rows about a point. */
@@ -136,4 +136,29 @@ test('upright the camera stands back until most of the heart is in it, but not m
   assert.ok(d(a.view) > 112 && d(a.view) <= 1.3 * across + .1, `a large town: ${d(a.view)} m, ${across} on a computer`);
   // (a small place is in it already, and nothing takes the camera nearer than it stood)
   const one = [house(10, 10, 12)], b = see(one, phone); assert.ok(b.heart > .8 && d(b.view) > d(see(one, 16 / 9).view), `one house: ${b.heart}, ${d(b.view)} m`);
+});
+
+/** All steps of the search at once. */
+const atHome = (i: Partial<HeartIn>) => { const all = homeViews({ stands: [], ground: flat, aspect: 16 / 9, ...i }); for (;;) { const s = all.next(); if (s.done) return s.value; } };
+test('#12120: where Souls live in the smaller of two settlements, every view is of that one: spots apart from each other, and its heart from another side than the page opens on', () => {
+  const town = village(-400, 0, 6), camp = village(300, 40, 4), souls = [[260, 0], [420, 60]] as const, i = { stands: [...town, ...camp], souls }, views = atHome(i)!;
+  assert.ok(views.length >= 4, `${views.length} views`);
+  for (const v of views) { assert.ok(Math.hypot(v.target[0] - 300, v.target[2] - 40) < 80 && v.p[0] > 200, `${v.id} looks at ${v.target}`); assert.ok(camp.every(s => Math.hypot(s.x - v.p[0], s.z - v.p[2]) > 5 || v.p[1] > s.y1), v.id); }
+  for (const v of views) assert.ok(v.id === 'home:heart' ? v.reach === undefined : Math.abs(v.reach! - Math.hypot(5, 5)) < 1e-9, `${v.id} says how far its house reaches: ${v.reach}`);
+  assert.equal(new Set(views.map(v => v.id)).size, views.length); assert.deepEqual(atHome({ ...i, stands: [...i.stands].reverse() }), views, 'in whatever order its things come');
+  const side = (v: { p: readonly number[]; target: readonly number[] }) => Math.atan2(v.p[2] - v.target[2], v.p[0] - v.target[0]) * 180 / Math.PI, open = heartView({ ...i, ground: flat, aspect: 16 / 9 })!, other = views.find(v => v.id === 'home:heart')!;
+  assert.ok(Math.abs((side(other) - side(open) + 540) % 360 - 180) >= 70, 'another side');
+});
+test('#12120: with one settlement (and a lone hut far from it), Souls in both, none anywhere, or nothing built, Broadcast finds its views itself, as before', () => {
+  const town = village(-400, 0, 6), camp = village(300, 40, 4), both = [...town, ...camp];
+  for (const [name, i] of Object.entries({ one: { stands: camp, souls: [[300, 40]] }, both: { stands: both, souls: [[300, 40], [-400, 0]] }, nobody: { stands: both }, far: { stands: both, souls: [[0, 600]] }, hut: { stands: [...camp, house(0, 300)], souls: [[300, 40]] }, bare: { souls: [[0, 0]] } } as Record<string, Partial<HeartIn>>)) assert.equal(atHome(i), null, name);
+});
+
+test('#12119: a night\'s sights are where the lights are, most light first, apart from each other, and where Souls live; a lamp in a hand is no place', () => {
+  const camp = village(0, 0, 5, 30), town = village(500, 0, 6), stands = [...camp, ...town], lamp = (x: number, z: number, kind = 'lamp') => [x, 0, z, kind, 1] as const;
+  const all = (souls: HeartIn['souls'], lights: readonly (readonly unknown[])[]) => { const s = litViews({ stands, ground: flat, aspect: 16 / 9, souls }, lights); for (;;) { const n = s.next(); if (n.done) return n.value; } };
+  const lights = [lamp(8, 0), lamp(-52, 45), lamp(-50, 47), lamp(-48, 44, 'fire'), lamp(52, -45), lamp(54, -47), lamp(30, 60, 'portable'), lamp(500, 10), lamp(502, 10), lamp(504, 10), lamp(506, 12)];
+  const at = (v: { target: readonly number[] }) => (['fire', 'pair', 'one'] as const)[[[-50, 45], [53, -46], [8, 0]].findIndex(([x, z]) => Math.hypot(v.target[0] - x, v.target[2] - z) < 16)];
+  assert.deepEqual(all([[0, 0]], lights).map(at), ['fire', 'pair', 'one']); assert.deepEqual(all([[0, 0]], [...lights].reverse()), all([[0, 0]], lights));
+  assert.ok(all([], lights)[0].target[0] > 450, 'nobody lives anywhere: the most light of all'); assert.deepEqual(all([[0, 0]], []), []);
 });

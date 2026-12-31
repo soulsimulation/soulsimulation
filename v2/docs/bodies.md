@@ -138,7 +138,9 @@ hatch (F8) is rule 11. The controller (B1) is summarised under [The controller](
    left out where not everybody may be told of that thing, and 3 where no end is known: the thing stands for something else
    and does not know for how long, or looks for another way. It is written again only when one of them changes, and is empty
    once the walker may go on or no longer wants to. While an end is known the walk does not count as making no progress;
-   after it, or with none, it climbs and ends as any other. Whoever has a part in an activity does not show it. A walk held near its goal by a body at rest nearer it sets field 49 (1)
+   after it, or with none, it climbs and ends as any other. Whoever has a part in an activity does not show it. **Turned to who
+   speaks (#12088).** A body that stands free is turned to whoever says a line to it by name, as the two of a give are;
+   of two lines in one tick the first turns it, and nothing of it is kept. A walk held near its goal by a body at rest nearer it sets field 49 (1)
    on its own body and is done short of it (a form's walk before a sit, a move or a hand's contact only within 0.3 m of
    its goal, or 0.465 m when a body at rest stands on the goal, so that step still reaches; farther off it stays held, #7261); the world writes its `souls:move-ended` as
    `done.as-near-as-the-crowd-allows` and takes the field off; so does a walk that reached the place it was granted
@@ -243,7 +245,7 @@ hatch (F8) is rule 11. The controller (B1) is summarised under [The controller](
    sealed pocket, at least a body's room from every other body and from where another walk-out or step aside is
    going, by a straight line that leaves only the cut it stands in and never crosses ground it may stand on into
    another; with none within 5 m it waits, held, and is asked again a second later, #7145); else, near a seat, seated again in the seat it was
-   climbing out of when that seat is free and, moving with a cabin, at its own stop (`resume-seated`,
+   climbing out of when that seat is free and, moving with a cabin, at the stop it is by (`resume-seated`,
    `resume-seated-other`); else, still near a seat, placed at once at its floor's nearest legal point at least a body's width from every
    other body there (`resume-placed`). A body logged seated whose seat is still there sits in it again; with its seat
    taken it stands at the seat's stand point, or the nearest legal point to it (`resume-stood`). A body that cannot be
@@ -569,7 +571,7 @@ within it behind or beside the seat's place is in the way too. A crossing alone 
   climb's own rule from where it is, over water or the boxes of the thing it is over (both `climb-out`); else to the floor's nearest
   legal point when that line is as clean (`resume-nearest`); else it is never carried through a cut: it is seated
   again in the seat it was climbing out of, so its next rise climbs out or is refused by name, or, with no such seat
-  free (a seat moving with its cabin counts only at its own stop, `Slots::at_own_stop`), placed at the floor's nearest
+  free (a seat moving with its cabin counts only at the stop the body is by, `Slots::at_stop`), placed at the floor's nearest
   legal point (`resume-placed`), where its next walk is answered. Rule 9 above has the whole restart rule. A thing's
   boxes are refreshed when an edit changes anything under it.
 - **A taken stand point.** A rise never lands on a standing body (P4e): `slots::rise_point` passes over each point
@@ -579,6 +581,12 @@ within it behind or beside the seat's place is in the way too. A crossing alone 
   place, seated and unanswered (`place-way-crossing`), until it is clear; riders leaving a cabin at its stop are not
   held.
   `slots::clear_spot` finds the nearest clear point for a body that walks there. It never appears there.
+
+**A place on a thing that has fallen over is not offered** (#11559). Where a thing is turned so far that its top points
+more to the side, or down, than up (more than 45 degrees off level, `PlaceAt::overturned`), none of its places is offered,
+counted free or chosen; named, it is refused `place-overturned`, and so is a queue for it. A thing that only leans is
+used as it is. Read from the thing's turn as its places are filed, so one set upright again offers them at once; a body
+in such a place keeps it and leaves it as any. A place on a course (a wheel's cabin, a boat) is never judged so.
 
 **A place nobody can stand at is not offered** (#8794). Where no body the world has a walk map for finds ground that a
 walk reaches within a sit's reach of a place's stand point (`places::ground_at`: that point already stepped clear,
@@ -818,6 +826,10 @@ is one), then that record, then what a new Soul is born in. The join the world r
 never keeps it out: with a body that is no longer among the world's it is born as a new Soul, with one too large for
 where Souls arrive in the usual size with its look, and the join's receipt says so (`souls:worn-gone`). Retiring a Soul
 for good erases its records; a fork reads none of its parent's.
+
+So a Soul gets out of a body it wears by leaving and joining with a look and a body of no bytes (#11615; the client's
+`look set <look> --rejoin`): it is born a person, also where the world names a body for it, and its new body never had
+field 32. A field 32 of no bytes reads as none (`skills::wear::worn`, and on the page); no world writes it yet.
 
 A humanoid look made in today's editor (core/humanoid@2 params: hair, skin, top, ...) rides on the default body as the
 body node's field 33 (`skills::wear::LOOK`, engine-reserved on bodies in `replica::fields`), the params as UTF-8 JSON.

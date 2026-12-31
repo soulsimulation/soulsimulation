@@ -75,7 +75,7 @@ fix.**
 | `stalled` | health file was rewritten between two reads 2.5 s apart and no tick was counted |
 | `lag` | oldest queued item is older than the declared bound, 5 s (`--lag-bound-ms`; a tick's budget is 50 ms) |
 | `restart-loop` | supervisor gave up serving it: five starts in five minutes |
-| `stream` | public stream (`health.json` `stream.state`) is `stopped`, still `recovering` more than 5 minutes after its last start, or `degraded` (its recovery refused, tried again) for more than 15 minutes, timed by the watcher from the run that first saw it (#8431): the world answers but no viewer sees it. The message names the fault |
+| `stream` | public stream (`health.json` `stream.state`) is `stopped`, still `recovering` more than 5 minutes after its last start, or `degraded` (refused at a start or while it served, and tried again) for more than 15 minutes, timed by the watcher from the run that first saw it (#8431): the world answers but no viewer sees it. The message names the fault |
 | `not-waking` | asleep, was to be started more than a minute ago, and is not up: the alarm daemon calls a start with no word from the world after 30 s lost (`not-up.json` under the worlds root; an archived world is never in it). Look at `journalctl -u worldd@<world>` and `-u souls-alarms` |
 | `no-alarm` | asleep for more than a minute with no line in the machine's alarm record, so no alarm and no act starts it. The alarm daemon looks once a minute (`no-alarm.json` under the worlds root; an archived world is never in it). Start it: `bash v2/tools/ops/world-start.sh <world>`; it sleeps again by itself. Was it stopped on purpose while it slept, by an install from before this was told: `bash v2/tools/ops/world-stop.sh <world>` once more, which writes the stop down |
 | `restarting` | started three times or more in the last 15 minutes (a world killed every few minutes never reaches `restart-loop`) |
@@ -464,8 +464,8 @@ the world's build, and `woke: true` when the look (`WATCH_TOKEN`) said the world
 measures the wake too). The run's public log is one line of counts, with the step that failed and its refusal's name.
 A failed run is a red job in a green run, so a look at the workflow shows it and nobody is mailed every five minutes.
 Each run's job summary has the day so far (UTC), the same as
-`node v2/tools/ops/watch/canary.mjs --day <YYYY-MM-DD> --out canary.jsonl`: runs, failures, median and
-worst seconds to the receipt, and the share of runs that woke the world. The last run of a day has the whole day.
+`node v2/tools/ops/watch/canary.mjs --day <YYYY-MM-DD> --out canary.jsonl`: runs, failures, first
+acts refused for their number (`first_acts_refused`), median and worst seconds to the receipt, and the share of runs that woke the world. The last run of a day has the whole day.
 
 ### Making the test Soul (once, the owner)
 

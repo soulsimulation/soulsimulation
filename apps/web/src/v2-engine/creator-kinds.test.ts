@@ -175,7 +175,7 @@ test('V2: a creator\'s thing of a kind the world has is drawn with that kind\'s 
   k.apply([root, node('aa11.5', 'eden:bench@1220aa', [1_000_000, 0, 1_000_000], { origin: 'e_bench1' }), node('cc22.7', 'eden:bench', [4_000_000, 0, 2_000_000])], []);
   const d = k.next(layer, 1)!;
   assert.deepEqual(d.diff.defs, [], 'the world has the def already');
-  assert.deepEqual(d.diff.upserts, [{ id: entityId('cc22.7'), def: 'core/bench@1', in: { parent: 'world' }, p: [4, 0, 2], r: 0 }]);
+  assert.deepEqual(d.diff.upserts, [{ id: entityId('cc22.7'), def: 'core/bench@1', in: { parent: 'world' }, by: 'v2', p: [4, 0, 2], r: 0 }]);
   for (const e of d.diff.upserts as { id: string }[]) layer.model.entities.set(e.id, e);
   // moved by the creator: sent again at its new place
   k.apply([node('cc22.7', 'eden:bench', [5_000_000, 0, 2_000_000])], []);
