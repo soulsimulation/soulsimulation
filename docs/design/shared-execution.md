@@ -234,7 +234,7 @@ Sockets, reciprocal connections and structural support are not part of this cont
 
 There is no new logger. The existing records carry the shared fields as follows.
 
-- **soul-trace** (`tools/soul-trace/tap.mjs`) `receipt` facts gain one optional whitelisted field:
+- **soul-trace** (`tools/soul-trace/tap.mjs`, deleted, see git history) `receipt` facts gain one optional whitelisted field:
   `shared: {invite, revision, op, role, phase}`. This is the operation's phase (`pending`, `started`, `stopping`,
   `blocked` or `ended`), not the receipt's phase. Each member's tap records only that member's own HTTP exchanges,
   so a member's trace holds their own receipts and refusals and never another owner's prompts or tool calls.

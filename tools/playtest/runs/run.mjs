@@ -3,7 +3,6 @@
 //   node tools/playtest/runs/run.mjs validate <spec.json> | --scenario <file> [--cast none] [--port n]
 //   node tools/playtest/runs/run.mjs start    <spec.json> | --scenario <file> [--cast none] [--port n] [--duration s] [--name x] [--out dir] [--server-root dir] [--force-machine]
 //   node tools/playtest/runs/run.mjs cleanup  <runDir> [--world-data] [--controller-state]
-//   node tools/playtest/runs/run.mjs inspect   <runDir> --seat <id>     (diagnostics: the local inspector, read-only)
 //   node tools/playtest/runs/run.mjs preview   <runDir> --camera <c> --from <s> --to <s>   (offline: labelled excerpt, never full proof)
 //   node tools/playtest/runs/run.mjs preview   <runDir> --camera <c> --auto [--seconds 20]   (start from the run's first act)
 //   node tools/playtest/runs/run.mjs package   <runDir> [--select <camera|preview file>]…   (offline: local index + selected projection)
@@ -78,22 +77,6 @@ async function main() {
     const select = []; for (let i = 2; i < argv.length; i++) if (argv[i] === '--select') select.push(argv[++i]);
     const r = packageRun(argv[1], { select });
     print(r); return r.ok ? 0 : 1;
-  }
-  if (cmd === 'inspect') {
-    // The viewer is a separate choice: the existing local inspector (#624) over one seat's trace file. It reads the file
-    // only; it does not start, stop or listen for any controller or world.
-    if (!argv[1] || !flag('seat')) throw new Error('inspect <runDir> --seat <id> [--port n]');
-    const { traceCapability, TRACE } = await import('./diagnostics.mjs');
-    const { readJson } = await import('../lib/jsonl.mjs');
-    const rd = resolve(argv[1]), rc = readJson(`${rd}/run-receipt.json`, null);
-    const entry = rc?.diagnostics?.capture?.seats?.[flag('seat')];
-    if (!entry) { print({ ok: false, error: `no trace for seat ${flag('seat')} in this run (diagnostics off or seat not traced)` }); return 2; }
-    const cap = traceCapability();
-    if (!cap.inspector) { print({ ok: false, error: cap.inspectorReason }); return 2; }
-    const { startInspector } = await import(`${REPO_ROOT}/${TRACE.inspector}`);
-    const h = await startInspector({ file: `${rd}/${entry.file}`, port: flag('port') ? Number(flag('port')) : 0 });
-    log(`inspector for ${rc.runId}/${flag('seat')}: ${h.url ?? h}`); log('Ctrl-C stops the inspector; the run and its trace are unaffected');
-    await new Promise((r) => process.on('SIGINT', r)); await h.close?.(); return 0;
   }
   console.error('usage: run.mjs validate|start <spec.json> | --scenario <file> [--cast none] [--port n] [--duration s] [--out dir] | cleanup <runDir> [--world-data] [--controller-state] | inspect <runDir> --seat <id> [--port n]');
   return 2;

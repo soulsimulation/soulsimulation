@@ -40,7 +40,6 @@
    "ship.test.mjs": 6,
    "soul-cli-lifecycle.test.mjs": 5,
    "soul-cli-card-bound.test.mjs": 5,
-   "soul-cli-reports.test.mjs": 4,
    "soul-memory.test.mjs": 4,
    "soul-wake-travel.test.mjs": 4,
    "health-dash-auth.test.mjs": 4,

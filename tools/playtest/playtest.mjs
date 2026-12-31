@@ -201,14 +201,13 @@ export async function cmdRun(a, hooks = null) {
       if (ctx.god) { try { await ctx.god.stop(); closed.god = infoOf(ctx.god); } catch (e) { closed.god = { error: e.message }; } }
       if (ctx.sampler) { try { await ctx.sampler.stop?.(); } catch { /* ignore */ } }
       if (ctx.browser) { try { await ctx.browser.close(); } catch { /* ignore */ } }
-      // #1774: per seat, the collected session record beside the persona's transcript, the evidence and the world's logs;
-      // then #1752's measures per instruction, read from that record (record/record.mjs). Before the world stops: collect
-      // reads the receipts' and messages' end states from it.
+      // #1774: per seat, the client's command log beside the persona's transcript, the evidence and the world's log; then
+      // #1752's measures per instruction (record/record.mjs).
       if (scenario.record !== false) {
         try {
           const { finishRunRecord } = await import('./record/record.mjs');
-          const rr = await finishRunRecord({ runDir, scenario, world: ctx.world ?? {}, seats: ctx.seats.map((s) => ({ id: infoOf(s).id, folder: s.folder, dir: s.dir, soulId: infoOf(s).soulId, commands: s.commands?.() ?? null })), log });
-          closed.record = { ok: true, seats: rr.index.seats.map((x) => ({ id: x.id, bundle: !!x.bundle, records: x.records })), episodes: rr.index.episodes.length };
+          const rr = await finishRunRecord({ runDir, scenario, world: ctx.world ?? {}, seats: ctx.seats.map((s) => ({ id: infoOf(s).id, dir: s.dir, soulId: infoOf(s).soulId, commands: s.commands?.() ?? null })), log });
+          closed.record = { ok: true, seats: rr.index.seats.map((x) => ({ id: x.id, bundle: !!x.bundle })), episodes: rr.index.episodes.length };
           process.stdout.write(rr.md);
         } catch (e) { closed.record = { ok: false, error: String(e.message).slice(0, 300) }; log('run record failed', e.message); }
       }

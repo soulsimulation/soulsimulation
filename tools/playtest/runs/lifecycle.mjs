@@ -9,7 +9,6 @@ import { createHash } from 'node:crypto';
 import { createLedger } from './ledger.mjs';
 import { validateSpec, portFree } from './spec.mjs';
 import { applySetup, applyWorldTime } from './setup.mjs';
-import { attachTrace, checkTap, summarizeTraces } from './diagnostics.mjs';
 import { writeJson, readJson } from '../lib/jsonl.mjs';
 import { outsideCheckout } from '../arena/seat-home.mjs';
 import { startProcessSampler } from './proc-cost.mjs';
@@ -45,7 +44,7 @@ function bytesUnder(dir) {
 
 /** Static checks plus capability checks that create nothing: server files, the world port, the scenario runner's own
  *  preflight (providers, quota, machine gate). Returns {ok, errors, checks}. */
-export async function preflightRun({ validation, serverRoot, scenarioPreflight, tapCheck = checkTap }) {
+export async function preflightRun({ validation, serverRoot, scenarioPreflight }) {
   const errors = [];
   const files = { server: 'v2/tools/dev/run.sh', controllerCli: 'v2/client/release.json' };   // #7780: the new engine's world and the client it serves
   const checks = { files: {} };
@@ -62,11 +61,6 @@ export async function preflightRun({ validation, serverRoot, scenarioPreflight, 
         ...(checks.scenario.allow?.allowed === false ? [`quota: ${checks.scenario.allow.note}`] : []), ...(checks.scenario.error ? [checks.scenario.error] : [])];
       errors.push({ code: 'preflight.scenario', message: `scenario preflight refused: ${why.join('; ') || 'see checks.scenario'}` });
     }
-  }
-  if (validation.effective.diagnostics?.trace) {
-    // The preload must load cleanly with capture off, or every traced CLI call would fail: checked before anything starts.
-    checks.diagnostics = await tapCheck();
-    if (!checks.diagnostics.ok) errors.push({ code: 'diagnostics.tap', message: `trace preload does not load: ${checks.diagnostics.error}` });
   }
   return { ok: errors.length === 0, errors, checks };
 }
@@ -116,7 +110,7 @@ export function defaultRunsDir(env = process.env) {
  *  signal: an AbortSignal the caller aborts on SIGINT/SIGTERM. execute/scenarioPreflight/importer are injectable. */
 export async function startRun({ spec, specPath = null, specSha256 = null, serverRoot, outDir = null, signal = null, log = () => {},
   execute = null, scenarioPreflight = null, observerImporter, loadModules = null, setupFn = applySetup, worldTimeFn = applyWorldTime, toolsRoot, tapCheck, processSampler = startProcessSampler }) {
-  const validation = validateSpec(spec, { specPath, serverRoot, ...(toolsRoot ? { toolsRoot } : {}) });
+  const validation = validateSpec(spec, { specPath, serverRoot });
   if (!validation.ok) return { status: 'refused', stage: 'validate', errors: validation.errors };
   const pre = await preflightRun({ validation, serverRoot, scenarioPreflight, ...(tapCheck ? { tapCheck } : {}) });
   if (!pre.ok) return { status: 'refused', stage: 'preflight', errors: pre.errors, checks: pre.checks };
@@ -144,9 +138,6 @@ export async function startRun({ spec, specPath = null, specSha256 = null, serve
   const directed = !!validation.cast;
   const scenarioFile = join(runDir, directed ? 'cast.effective.json' : 'scenario.effective.json');
   if (!directed) {
-    // Diagnostics capture (opt-in, SR3): traced seats get their preload and trace file before the scenario is written.
-    const diagnostics = attachTrace(validation.scenario, { effective: eff.diagnostics, runId: receipt.runId, runDir, ...(toolsRoot ? { root: toolsRoot } : {}) });
-    if (diagnostics) { receipt.diagnostics = diagnostics; save(); }
     // Recording sidecars carry the run's provenance (#754); the runner adds world, camera and clock fields.
     if (eff.observer.record != null) validation.scenario.observer = { ...(validation.scenario.observer ?? {}), recordMeta: { runId: receipt.runId, attempt: 1, worldTimeRequested: eff.world.time ?? null, specSha256: specSha256 ?? null, effectiveSpecSha256: sha256Of(JSON.stringify(eff)), source: { commit: receipt.source?.commit ?? null, dirtyTrackedFiles: receipt.source?.dirtyTrackedFiles ?? null } } };
   }
@@ -216,7 +207,6 @@ export async function startRun({ spec, specPath = null, specSha256 = null, serve
     cost: { wallMs: endedAt - t0, executeMs: execMs, lifecycleOverheadMs: execMs == null ? null : endedAt - t0 - execMs, runnerCpuUserMs: Math.round((usage1.userCPUTime - usage0.userCPUTime) / 1000), runnerCpuSystemMs: Math.round((usage1.systemCPUTime - usage0.systemCPUTime) / 1000), runnerMaxRssMb: Math.round(usage1.maxRSS / 1024), runDirBytes: bytesUnder(runDir), processes },
     evidence: summarizeEvidence(playtestDir), ...(eff.observer.record != null || existsSync(join(playtestDir, 'recordings')) ? { recordings: summarizeRecordings(playtestDir) } : {}),
   });
-  if (receipt.diagnostics) receipt.diagnostics.capture.result = summarizeTraces(runDir, receipt.diagnostics);
   if (!cleanup.ok && receipt.status === 'completed') { receipt.status = 'failed'; receipt.reason = `cleanup incomplete: ${cleanup.failed.join(', ')}`; }
   save();
   return receipt;

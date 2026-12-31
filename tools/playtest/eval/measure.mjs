@@ -1,25 +1,6 @@
-// Soul Client eval (#1752): the pure measures. Everything here reads what an episode retained (the client's own request
-// trace, the seat's turns and transcript, the observer's samples of the public Soul view, the owner card) and returns
+// Soul Client eval (#1752): the pure measures. Everything here reads what an episode retained (the seat's turns and transcript, the observer's samples of the public Soul view, the owner card) and returns
 // numbers. Nothing reads the agent's own words to decide success: checks read the world (place, posture, receipts) and the
 // card's state, never its text.
-
-// ---- routes and the service level (#1750: p99.9 server-side; 50 ms bookkeeping, 100 ms reads, 150 ms an act's acknowledgment)
-
-/** A route as the report groups it: ids in path segments become `:id`, so one receipt read is one route. */
-export function normRoute(route) {
-  const [path, query] = String(route ?? '').split('?');
-  const segs = path.split('/').map((s) => (/^(?:[a-z]{1,4}_[\w.-]+|[0-9a-f-]{16,}|\d+)$/i.test(s) && !/^v\d+$/.test(s) ? ':id' : s));
-  return segs.join('/') + (query ? `?${query}` : '');
-}
-/** Long polls hold the answer open by design (wait, listen, a stream): their time is not a handler's, so no level applies. */
-export const isLongPoll = (route) => /\/(?:wait|listen|stream|follow)(?:\/|\?|$)/.test(route) || /[?&]timeout(?:Ms)?(?:&|$)/.test(route);
-/** The level a route is held to, in server ms, or null (long polls, setup). */
-export function serviceLevel(method, route) {
-  if (isLongPoll(route)) return null;
-  if (method === 'POST' && /\/v1\/edge\/(?:act|plan)(?:\?|$)/.test(route)) return { kind: 'act', ms: 150 };
-  if (method === 'GET') return { kind: 'read', ms: 100 };
-  return { kind: 'bookkeeping', ms: 50 };
-}
 
 export function quantile(xs, q) {
   const a = xs.filter((x) => Number.isFinite(x)).sort((x, y) => x - y);
@@ -31,39 +12,6 @@ export const spread = (xs) => {
   const a = xs.filter((x) => Number.isFinite(x));
   return a.length ? { median: r1(quantile(a, 0.5)), min: r1(Math.min(...a)), max: r1(Math.max(...a)), n: a.length } : { median: null, min: null, max: null, n: 0 };
 };
-
-/** The http records of one trace (soul-trace/1) from `sinceMs` (local wall ms) on. */
-export const httpSince = (records, sinceMs = 0, untilMs = Infinity) => records.filter((r) => r?.v === 'soul-trace/1' && r.kind === 'http' && r.at >= sinceMs && r.at <= untilMs);
-
-/** Per route: count, statuses, client and server ms (p50/p99/p99.9/max), its level and how many calls missed it. */
-export function routeStats(http) {
-  const by = new Map();
-  for (const r of http) {
-    const route = `${r.method} ${normRoute(r.route)}`;
-    const e = by.get(route) ?? { route, method: r.method, n: 0, status: {}, client: [], server: [] };
-    e.n++; e.status[r.status ?? 'none'] = (e.status[r.status ?? 'none'] ?? 0) + 1;
-    if (Number.isFinite(r.durationMs)) e.client.push(r.durationMs);
-    if (Number.isFinite(r.serverMs)) e.server.push(r.serverMs);
-    by.set(route, e);
-  }
-  return [...by.values()].sort((a, b) => b.n - a.n).map(({ client, server, ...e }) => {
-    const path = e.route.slice(e.method.length + 1), level = serviceLevel(e.method, path);
-    return { ...e, longPoll: isLongPoll(path), level: level?.kind ?? null, levelMs: level?.ms ?? null,
-      clientMs: { p50: r1(quantile(client, 0.5)), p99: r1(quantile(client, 0.99)), max: r1(client.length ? Math.max(...client) : null) },
-      serverMs: { p50: r1(quantile(server, 0.5)), p99: r1(quantile(server, 0.99)), p999: r1(quantile(server, 0.999)), max: r1(server.length ? Math.max(...server) : null), n: server.length },
-      overLevel: level ? server.filter((s) => s > level.ms).length : null };
-  });
-}
-
-/** Refusals by code: an answer the world gave as `accepted: false`, or an HTTP error with its code. */
-export function refusalCounts(http) {
-  const out = {};
-  for (const r of http) {
-    const code = r.facts?.accepted === false ? r.facts.code ?? 'refused' : r.status >= 400 ? r.facts?.code ?? `http.${r.status}` : null;
-    if (code) out[code] = (out[code] ?? 0) + 1;
-  }
-  return out;
-}
 
 // ---- the seat's side: model turns, API calls, tokens, CLI calls
 

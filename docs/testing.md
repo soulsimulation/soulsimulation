@@ -392,11 +392,9 @@ which runs everything before a release. Until 18 Nov a push covered by a full me
 measured on one hosted run (`test-leg-durations.json`); a missing or stale entry only unbalances the legs, never drops
 or repeats a file. The old engine's Soul Action test legs were retired in #2839.
 
-**Soul runtime and trace tests.** `tools/soul-runtime/*.test.mjs` and `tools/soul-trace/*.test.mjs` run as the CI job
-`soul-tools`, with the tools' own tests one and a half to two minutes hosted. It is picked by its own paths (`tools/soul-runtime`,
-`tools/soul-trace`, `tools/world-launcher/soul`, `content`, `packages/form-rules`, and the page's code, `apps/web/src` and
-`apps/web/test`, which the tools' tests import or read, #11205) and by every full-scope run, and a failure blocks through
-`ci-ok`.
+**The job `soul-tools`** runs the tools' own tests, one and a half to two minutes hosted. It is picked by its own paths
+(`tools/world-launcher/soul`, `content`, `packages/form-rules`, and the page's code, `apps/web/src` and `apps/web/test`, which
+the tools' tests import or read, #11205) and by every full-scope run, and a failure blocks through `ci-ok`.
 
 **Every test file runs in some job** (#8840). `.github/scripts/tool-tests.test.mjs`, in the `repo` job, reads the commands
 of the jobs and fails with the name of each `*.test.*` file that none of them runs. `soul-tools` also runs the tests in

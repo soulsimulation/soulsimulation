@@ -493,7 +493,6 @@ jobs:
               ;;
             soul-tools)
               # #1111: not a gate step; picked by ci-scope.mjs from its own paths
-              node --test --test-concurrency=4 tools/soul-runtime/*.test.mjs tools/soul-trace/*.test.mjs
               # the launcher test that reads content/kinds
               node --test --test-concurrency=4 tools/world-launcher/soul/card-search.test.mjs
               node --test tools/physical-manifest/check.test.mjs

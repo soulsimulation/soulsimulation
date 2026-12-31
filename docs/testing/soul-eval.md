@@ -11,9 +11,8 @@ One episode is one instruction to one fresh Soul on its own fresh world:
 1. **A fresh world.** A local episode boots a fake-mind world from the battery's template (Eden's, `eden-2026`), on its own data
    directory. Episodes don't share crowding, context or budget. Each world keeps its own model budget (default $0.50 a
    day).
-2. **Folder setup.** The harness sets the folder up as an owner would. It fetches the world's served `eden.mjs` and
-   `skill.md`, runs `register` and `create`, and turns on the client's own trace: `.eden-report-on` in the Soul's runtime
-   folder, which writes `.eden-report.jsonl`, `soul-trace/1`. Then it starts `serve`. None of this is measured.
+2. **Folder setup.** The harness sets the folder up as an owner would: it installs the pinned Soul client, pairs it with the
+   world and joins a Soul (`tools/playtest/arena/new-engine/battery.mjs`). None of this is measured.
 3. **Kickoff.** The seat gets one kickoff turn: "read skill.md, then start listening". The arena wake loop then plays
    Claude Code's background `listen`. A listen that ends on serve's `plan-stopped` or `plan-finished` wake, with no
    message, is a turn too (#2498), as the owner's scheduler would give one.

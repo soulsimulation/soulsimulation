@@ -14,7 +14,6 @@ import * as scriptedOwner from './adapters/scripted-owner.mjs';
 import { worldBudgetFor, priceDriftOf, callUsd, tokensUsd, CODEX_USD_PER_MTOK } from './world-budget.mjs';
 const TOKEN_PRICED = { 'codex-headless': CODEX_USD_PER_MTOK };   // #2381: adapters that report tokens and no dollars
 import { assertSeatHome } from './seat-home.mjs';
-import { recordOn } from '../record/switch.mjs';
 
 export const ADAPTERS = { 'claude-headless': claude, 'codex-headless': codex, 'scripted-owner': scriptedOwner };
 export const LIVE_ADAPTERS = new Set(['claude-headless', 'codex-headless']);
@@ -90,7 +89,7 @@ export class Seat {
       let up = true;
       for (let i = 0; i < 100 && up; i++) { up = (await cli('serve', '--status')).serving; if (up) await sleep(100); }   // a stopping serve still answers
       if (up) throw new Error(`seat ${this.seat.id}: serve did not stop`);
-      if (this.seat.home && existsSync(join(this.folder, '.eden-agent.json'))) { await cli('import'); if (this.seat.record !== false) this.info.recordOn = recordOn(this.folder); }
+      if (this.seat.home && existsSync(join(this.folder, '.eden-agent.json'))) await cli('import');
       this.ownerSettings();
       if (!(await cli('serve')).serving) throw new Error(`seat ${this.seat.id}: serve did not come back`);
       this.info.sessionId = null; this.save();
@@ -176,7 +175,7 @@ export class Seat {
     let r;
     try {
       r = await this.adapter.turn({ cwd: this.folder, sessionId: this.info.sessionId, resume: !first, model: this.info.model ?? undefined, effort: this.info.effort,
-        text, allowedTools: this.allowedTools, maxWallSec: this.rails.maxTurnWallSec, prevCumulative: this.cumulative, script: this.seat.script, diagnostics: this.seat.diagnostics,
+        text, allowedTools: this.allowedTools, maxWallSec: this.rails.maxTurnWallSec, prevCumulative: this.cumulative, script: this.seat.script,
         ...(hold ? { maxBudgetUsd: hold.capUsd, maxOutputTokens: this.budget.maxOutputTokens } : {}) });
     } catch (e) { if (hold) this.budget.settle(hold, null); throw e; }
     const ended = now();
@@ -302,10 +301,7 @@ export class Seat {
     const args = [this.cli.file, ...this.cli.listen(this.lastListenId)];
     const cmdLine = `node ${args.join(' ')}`;
     const startedAt = now();
-    // Soul Runs diagnostics (#752): a traced seat's harness listen carries the same passive preload as its commands, so
-    // the trace sees each owner message's delivery. Untraced seats get no extra argument or environment.
-    const tr = this.seat.diagnostics?.trace;
-    const h = start('node', tr ? ['--import', tr.tap, ...args] : args, { cwd: this.folder, env: tr ? { SOUL_TRACE_FILE: tr.file, SOUL_TRACE_RUN: tr.run, SOUL_TRACE_SEAT: tr.seat } : undefined, onExit: ({ code, signal, stdout, stderr }) => {
+    const h = start('node', args, { cwd: this.folder, onExit: ({ code, signal, stdout, stderr }) => {
       const killed = h.killedByUs; if (this.listener === h) this.listener = null;
       const msgs = listenMessages(stdout), planWoke = !msgs.length && !!this.rails.planWakes && planWake(stdout);   // #2498: as an owner's scheduler would
       appendJsonl(join(this.dir, 'listen.jsonl'), { ...now(), startMono: startedAt.mono, cmd: cmdLine, code, signal, killedByUs: !!killed, messages: msgs.map((m) => m.id), stdout: killed ? undefined : stdout, stderr: stderr.slice(-500) || undefined });
@@ -345,8 +341,6 @@ export function createSeat({ runDir, seat, worldBase, rails }) {
     const identity = newIdentity();
     writeFileSync(join(s.folder, '.eden-agent.json'), JSON.stringify({ identity }) + '\n', { mode: 0o600 });
     s.info.ownerIdentity = identity;
-    // #1774: the client's full session record (#1773), on before the seat's first command; seat.record false turns it off
-    if (seat.record !== false) s.info.recordOn = recordOn(s.folder);
   }
   s.save();
   return s;
