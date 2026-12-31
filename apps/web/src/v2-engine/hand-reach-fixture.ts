@@ -20,7 +20,7 @@ await seededLooksReady();
 export const Q = 2 ** 30, T0 = 1_000_000_000_000, PART = 500_000, FRAME = 1_000_000 / 60, AT = T0 + 6_000_000;
 export const TABLE = 'fixture:table@1', CUP = 'fixture:cup@1', BODY = 'souls:humanoid@1', enc = (v: unknown) => new TextEncoder().encode(JSON.stringify(v));
 export const family = { kind: BODY, resources: [{ name: 'souls:hand-left', class: 2 as const, slot: 1 }, { name: 'souls:hand-right', class: 2 as const, slot: 2 }] };
-export const rigDir = process.env.HUMAN_RIG_DIR ?? fileURLToPath(new URL('../../../../mars/viewer/public/modular/environment/', import.meta.url));
+export const rigDir = process.env.HUMAN_RIG_DIR ?? fileURLToPath(new URL('../../public-assets/modular/environment/', import.meta.url));
 export async function template(name: string) {
   const loader = new GLTFLoader();
   loader.register(() => ({ name: 'hand-after-a-reach-material', loadMaterial: async () => new THREE.MeshStandardMaterial() }));

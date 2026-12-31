@@ -10,7 +10,7 @@ import { templateFromGltf, type Template } from './people.ts';
 import { HumanViews, setHumanGround, type SampledHuman } from './humans.ts';
 import { leverHands, type Levers } from './levers.ts';
 
-const rigDir = process.env.HUMAN_RIG_DIR ?? fileURLToPath(new URL('../../../../mars/viewer/public/modular/environment/', import.meta.url));
+const rigDir = process.env.HUMAN_RIG_DIR ?? fileURLToPath(new URL('../../public-assets/modular/environment/', import.meta.url));
 async function template(name: 'casual' | 'punk' | 'woman', height: number): Promise<Template> {
   const wire = CHARACTER_WIRE[name], load = async (file: string) => { const b = await readFile(rigDir + '/' + file); return new GLTFLoader().parseAsync(b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength), ''); };
   const mesh = await load(wire.mesh); mesh.animations = (await load(wire.clips)).animations;

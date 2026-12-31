@@ -10,7 +10,7 @@ import { HumanViews, bikesReady, setHumanGround, type SampledHuman } from './hum
 import { pedallingFeet } from '../things/recorded-games.ts';
 import { CRANK_TURN_M, crankTurn, goneAt } from './way-gone.ts';
 
-const rigDir = process.env.HUMAN_RIG_DIR ?? fileURLToPath(new URL('../../../../mars/viewer/public/modular/environment/', import.meta.url));
+const rigDir = process.env.HUMAN_RIG_DIR ?? fileURLToPath(new URL('../../public-assets/modular/environment/', import.meta.url));
 /** One of the page's own bodies, as tall as a composed look says (people.ts bodyScaleOf). */
 async function template(name: 'casual' | 'punk' | 'woman', height: number): Promise<Template> {
   const wire = CHARACTER_WIRE[name], load = async (file: string) => { const b = await readFile(rigDir + '/' + file); return new GLTFLoader().parseAsync(b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength), ''); };

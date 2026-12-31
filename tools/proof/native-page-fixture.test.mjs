@@ -20,7 +20,7 @@ function fixture(t, options = {}) {
   execFileSync('git', ['init', '-q', root]); execFileSync('git', ['-C', root, 'add', '.']);
   execFileSync('git', ['-C', root, '-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.com', 'commit', '-qm', 'fixture']);
   // Synthetic source repository; ordinary configured commit hooks remain enabled.
-  for (const path of ['apps/web/dist', 'mars/viewer/dist/client', 'v2/target/wasm-load/pkg']) write(path + '/fixture');
+  for (const path of ['apps/web/dist', 'apps/web/dist-assets', 'v2/target/wasm-load/pkg']) write(path + '/fixture');
   for (const name of ['worldd', 'gatewayd', 'directoryd', 'testworld', 'assets-check', 'register-world']) write('v2/target/release/' + name);
   write('.gitignore', '.local/\n**/dist/\nv2/target/\n'); execFileSync('git', ['-C', root, 'add', '.gitignore']); execFileSync('git', ['-C', root, '-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.com', 'commit', '-qm', 'ignore outputs']);
   write('.local/caddy');

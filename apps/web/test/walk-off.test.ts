@@ -15,7 +15,7 @@ import type { Take } from '../src/replay/take/types.ts';
 import { palm, type Arm } from '../src/people/rig.ts';
 import { HumanoidKit } from '../src/humanoid/compose.ts';
 
-const files = process.env.HUMANOID_DIR ? new URL(`file://${process.env.HUMANOID_DIR}/`) : new URL('../../../mars/viewer/public/modular/humanoid/', import.meta.url);
+const files = process.env.HUMANOID_DIR ? new URL(`file://${process.env.HUMANOID_DIR}/`) : new URL('../public-assets/modular/humanoid/', import.meta.url);
 const kit = new HumanoidKit(new GLTFLoader(), '/', async (url) => { const b = readFileSync(new URL(url.slice(1), files)); return b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength) as ArrayBuffer; });
 const recorded = JSON.parse(readFileSync(new URL('./fixtures/walk-off.json', import.meta.url), 'utf8')) as Record<'stretch' | 'cup', Take[]>;
 const cup: HeldPictureFactory = () => { const object = new THREE.Mesh(new THREE.BoxGeometry(.08, .1, .08), new THREE.MeshBasicMaterial()); return { object, grip: [0, 0, 0], bounds: { min: [-.04, -.05, -.04], max: [.04, .05, .04] }, dispose() { object.geometry.dispose(); } } as never; };

@@ -21,11 +21,11 @@ const Q=2**30;
 /** #11345: a bowl held by its rim stands beside the hand, the rim where the fingers close: 25 mm beside the palm and 20 mm back, m. */
 const BESIDE=.025;
 test('canonical held quantity, owner and arrival controls follow production palms without moving the rig',async()=>{
-  const dir=process.env.HUMAN_RIG_DIR??fileURLToPath(new URL('../../../../mars/viewer/public/modular/environment/',import.meta.url));
+  const dir=process.env.HUMAN_RIG_DIR??fileURLToPath(new URL('../../public-assets/modular/environment/',import.meta.url));
   const manifest=JSON.parse(readFileSync(new URL('../../../../tools/assets/manifest.json',import.meta.url),'utf8'));
   const loader=new GLTFLoader(); // Production texture-free GLBs retain their real palette materials and merged draw.
   const load=async(file:string)=>{
-    const bytes=await readFile(dir+'/'+file),pin=manifest.files.find((f:{path:string})=>f.path==='mars/viewer/public/modular/environment/'+file);
+    const bytes=await readFile(dir+'/'+file),pin=manifest.files.find((f:{path:string})=>f.path==='apps/web/public-assets/modular/environment/'+file);
     assert(pin);assert.equal(createHash('sha256').update(bytes).digest('hex'),pin.sha256);
     return loader.parseAsync(bytes.buffer.slice(bytes.byteOffset,bytes.byteOffset+bytes.byteLength),'');
   };

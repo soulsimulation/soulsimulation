@@ -3,7 +3,7 @@ import {mkdtempSync,readFileSync,rmSync} from 'node:fs';import {tmpdir} from 'no
 import {admitBodyGLB} from '../admit/admission.ts';
 import {templateFromGltf} from '../../../apps/web/src/people/people.ts';import {HumanViews} from '../../../apps/web/src/people/humans.ts';
 const require=createRequire(new URL('../../../apps/web/package.json',import.meta.url));const moduleRoot=require.resolve('three').replace('/build/three.cjs','');const T=await import(pathToFileURL(moduleRoot+'/build/three.module.js').href);const {GLTFLoader}=await import(pathToFileURL(moduleRoot+'/examples/jsm/loaders/GLTFLoader.js').href);
-const dir=mkdtempSync(join(tmpdir(),'soul-robot-'));execFileSync(process.execPath,['tools/body-authoring/robot/author.mjs','mars/viewer/public/modular/environment/animated-casual.glb',dir],{cwd:resolve('.')});
+const dir=mkdtempSync(join(tmpdir(),'soul-robot-'));execFileSync(process.execPath,['tools/body-authoring/robot/author.mjs','apps/web/public-assets/modular/environment/animated-casual.glb',dir],{cwd:resolve('.')});
 const bytes=readFileSync(join(dir,'pip.glb')),manifest=JSON.parse(readFileSync(join(dir,'manifest.json')));process.on('exit',()=>rmSync(dir,{recursive:true,force:true}));
 const load=()=>new GLTFLoader().parseAsync(bytes.buffer.slice(bytes.byteOffset,bytes.byteOffset+bytes.byteLength),'');
 const angle=q=>{const f=new T.Vector3(0,0,1).applyQuaternion(q);return Math.atan2(f.x,f.z);};

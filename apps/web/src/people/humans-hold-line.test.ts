@@ -2,7 +2,7 @@
 // the hold the world names (hold-line-pose.ts), beside it by the listed stand-in only.
 import test from'node:test';import assert from'node:assert/strict';import{readFile}from'node:fs/promises';import{fileURLToPath}from'node:url';import{createHash}from'node:crypto';import*as THREE from'three';import{GLTFLoader}from'three/addons/loaders/GLTFLoader.js';
 import{CHARACTER_WIRE,CHARACTER_CLIPS}from'./character-wire.ts';import{templateFromGltf}from'./people.ts';import{HumanViews,setHumanGround}from'./humans.ts';
-const dir=process.env.HUMAN_RIG_DIR??fileURLToPath(new URL('../../../../mars/viewer/public/modular/environment/',import.meta.url));
+const dir=process.env.HUMAN_RIG_DIR??fileURLToPath(new URL('../../public-assets/modular/environment/',import.meta.url));
 async function template(name:'woman'|'casual'){const loader=new GLTFLoader(),wire=CHARACTER_WIRE[name];const load=async(file:string,hash:string)=>{const b=await readFile(dir+'/'+file);assert.equal(createHash('sha256').update(b).digest('hex'),hash);return loader.parseAsync(b.buffer.slice(b.byteOffset,b.byteOffset+b.byteLength),'');};const mesh=await load(wire.mesh,wire.meshSHA256);mesh.animations=(await load(wire.clips,CHARACTER_CLIPS[wire.clips].sha256)).animations;return templateFromGltf(name,mesh);}
 import{holdLinePose,limbAt,type HoldLineTake}from'./hold-line-pose.ts';
 // A leaning ladder of seven holds 0.3 m apart into a place, world metres, facing +x; the world glides the body through

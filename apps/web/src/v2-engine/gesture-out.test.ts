@@ -19,7 +19,7 @@ import { TakePeople } from '../replay/take-replay.ts';
 await seededLooksReady();
 const Q = 2 ** 30, T0 = 1_000_000_000_000, PART = 500_000, FRAME = 1_000_000 / 60, OFF = T0 + 10_000_000;
 const BODY = 'souls:humanoid@1', family = { kind: BODY, resources: [{ name: 'souls:hand-left', class: 2 as const, slot: 1 }, { name: 'souls:hand-right', class: 2 as const, slot: 2 }] };
-const rigDir = process.env.HUMAN_RIG_DIR ?? fileURLToPath(new URL('../../../../mars/viewer/public/modular/environment/', import.meta.url));
+const rigDir = process.env.HUMAN_RIG_DIR ?? fileURLToPath(new URL('../../public-assets/modular/environment/', import.meta.url));
 async function template(name: string) {
   const loader = new GLTFLoader();
   loader.register(() => ({ name: 'gesture-out-material', loadMaterial: async () => new THREE.MeshStandardMaterial() }));

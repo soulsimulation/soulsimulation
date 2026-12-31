@@ -12,7 +12,7 @@ import {HumanViews, setHumanGround, type SampledHuman} from './humans.ts';
 async function template(height?:number) {
   const loader = new GLTFLoader();
   loader.register(() => ({name:'contact-test-material',loadMaterial:async()=>new THREE.MeshStandardMaterial()}));
-  const root = process.env.HUMAN_RIG_DIR ?? fileURLToPath(new URL('../../../../mars/viewer/public/modular/environment/', import.meta.url));
+  const root = process.env.HUMAN_RIG_DIR ?? fileURLToPath(new URL('../../public-assets/modular/environment/', import.meta.url));
   const read = async (name:string) => { const b=await readFile(root+'/'+name);return loader.parseAsync(b.buffer.slice(b.byteOffset,b.byteOffset+b.byteLength),''); };
   const mesh=await read('animated-casual.mesh.glb'), clips=await read('clips-ual.glb');
   mesh.animations=clips.animations;if(height)mesh.scene.userData.humanoid={look:{height}};

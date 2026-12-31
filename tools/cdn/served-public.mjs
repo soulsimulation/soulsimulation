@@ -51,7 +51,7 @@ export async function coreSet(root = ROOT) {
   return { assets, pins };
 }
 
-const MODULAR = 'mars/viewer/public/modular';
+const MODULAR = 'apps/web/public-assets/modular';
 const MODULAR_RIGHTS = {
   environment: 'CC0-1.0: Quaternius animated people and Universal Animation Library clips (modular/ASSETS.md); eden-*.glb packs from Quaternius/Kenney CC0 sources (team/asset-scouting/SOURCES.csv, mars/scripts/imports/export_pack.py)',
 };
@@ -66,7 +66,7 @@ async function glbsUnder(dir, rel = '') {
   }
   return out;
 }
-/** CDN3: every GLB under mars/viewer/public/modular, which the origin serves publicly at `/modular/**` and
+/** CDN3: every GLB under apps/web/public-assets/modular, which the origin serves publicly at `/modular/**` and
  *  `/worlds/modular/**`, with the exact version queries the client puts on them (`queries`), read from the client's own
  *  pinned URL expressions: character wire files `?v=<sha256[0:12]>` (character-wire.ts), the single-file fallback
  *  characters `?v=<tag>` (people.ts characterUrl), the Eden packs `?v=<IMPORTS_TAG>` (eden-imports/assets.ts).

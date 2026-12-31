@@ -16,7 +16,7 @@ import { TakePeople } from '../replay/take-replay.ts';
 
 await seededLooksReady();
 const Q = 2 ** 30, T0 = 1_000_000_000_000, PART = 500_000, FRAME = 1_000_000 / 30, S = T0 + 6_000_000;
-const rigDir = process.env.HUMAN_RIG_DIR ?? fileURLToPath(new URL('../../../../mars/viewer/public/modular/environment/', import.meta.url));
+const rigDir = process.env.HUMAN_RIG_DIR ?? fileURLToPath(new URL('../../public-assets/modular/environment/', import.meta.url));
 async function template(name: string) {
   const loader = new GLTFLoader();
   loader.register(() => ({ name: 'bite-drawn-material', loadMaterial: async () => new THREE.MeshStandardMaterial() }));

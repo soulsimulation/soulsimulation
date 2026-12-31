@@ -402,7 +402,7 @@ jobs:
               pnpm --filter @souls/web build
               # V3-bundle's comparison, on the build above, so growth is seen on the PR that causes it (#1117)
               node tools/test-harness/bundle-budget/budget.mjs --check
-              # The Mars viewer's static site holds the people's character set (/modular); without it no world
+              # The static files beside the page hold the people's character set (/modular); without it no world
               # draws people (issue #395). Lay it out as the first run does, then fail if the set is missing.
               pnpm build:viewer
               node tools/assets/mars-web.mjs --check
@@ -412,7 +412,7 @@ jobs:
             packages)
               # --no-bail: every package's tests run and a red one fails the job at the end; with pnpm's default the first
               # red package stopped the rest (28 Nov: camera's red left conformance and others unrun).
-              pnpm -r --no-bail --filter '!./mars/viewer' test
+              pnpm -r --no-bail test
               # the tools' and the renderer's tests too slow for a pull request (tool-tests.mjs SLOW, #8840)
               mapfile -t files < <(node .github/scripts/tool-tests.mjs nightly | grep .)
               node --import=./tools/test-harness/web-loader.mjs --test --test-concurrency=2 "${files[@]}"

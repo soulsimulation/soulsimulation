@@ -1,10 +1,12 @@
 // The path map: which suites a change needs, by folder. ci-scope.mjs picks the CI jobs from it, and tools/proof/tier.mjs
-// prints it beside a change's proof tier. Paths no rule names (root files, the lockfile, mars/, worlds/, vendor/, infra/,
+// prints it beside a change's proof tier. Paths no rule names (root files, the lockfile, worlds/, vendor/, infra/,
 // e2e/, .github/ ...) select every suite; docs, Engine v2 and the other tools select none here (ci-scope.mjs picks their
 // own jobs by path).
 /** The suites. V3-walk and V3-packages are both the packages job's, V3-bundle is types-web's. */
 export const STEPS = ['V1-types', 'V2-build-root', 'V3-packages', 'V3-mars-engine', 'V3-client-cli', 'V3-launcher-unit', 'V3-walk', 'V3-bundle', 'V4-web'];
 export const SCOPE_RULES = [
+  // The people's character set, their models and the campus scenes: the page, the prepared bodies, the launcher and the kinds' tools read them, so every suite.
+  ['apps/web/public-assets/', null],
   // The body-authoring tests and one of world-compiler's use these of the page's modules, so the packages job runs too.
   ...['people/', 'things/', 'replay/', 'ground/spatial/', 'drawing/retry.ts', 'drawing/three-resources.ts']
     .map(path => [`apps/web/src/${path}`, ['V1-types', 'V2-build-root', 'V3-bundle', 'V3-mars-engine', 'V3-packages', 'V4-web']]),
@@ -33,7 +35,7 @@ export function scopeFor(files) {
   const byArea = {}, unmapped = [], picked = new Set();
   for (const file of files.filter(Boolean)) {
     const rule = ROOT_DOCS.test(file) ? ['docs/', []] : SCOPE_RULES.find(([prefix]) => file.startsWith(prefix));
-    if (!rule) { unmapped.push(file); continue; }
+    if (!rule?.[1]) { unmapped.push(file); continue; }
     byArea[rule[0]] = (byArea[rule[0]] || 0) + 1;
     for (const step of rule[1]) picked.add(step);
   }

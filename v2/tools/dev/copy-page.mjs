@@ -20,7 +20,7 @@ import { isMain } from '../../../tools/lib/is-main.mjs';
 
 const REPO = resolve(fileURLToPath(new URL('../../../', import.meta.url)));
 /** The media the page draws with: its own, the world library's models and the people's bodies (tools/assets/README.md). */
-export const MEDIA = ['apps/web/**', 'worlds/core-assets/**', 'mars/viewer/public/**'];
+export const MEDIA = ['apps/web/src/**', 'worlds/core-assets/**', 'apps/web/public-assets/**'];
 const sha = (bytes) => createHash('sha256').update(bytes).digest('hex');
 
 /** One hash of what the page of `repo` is built from, or null where git cannot say. */

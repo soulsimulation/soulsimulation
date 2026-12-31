@@ -4,8 +4,8 @@ import {readFile} from 'node:fs/promises';
 import {createHash} from 'node:crypto';
 import {fileURLToPath} from 'node:url';
 // three is the viewer's (tools/ has no package of its own), as the facing observer test below imports it
-import * as THREE from '../../../mars/viewer/node_modules/three/build/three.module.js';
-import {GLTFLoader} from '../../../mars/viewer/node_modules/three/examples/jsm/loaders/GLTFLoader.js';
+import * as THREE from '../../../apps/web/node_modules/three/build/three.module.js';
+import {GLTFLoader} from '../../../apps/web/node_modules/three/examples/jsm/loaders/GLTFLoader.js';
 import {HumanViews,setHumanGround} from '../../../apps/web/src/people/humans.ts';
 import {templateFromGltf} from '../../../apps/web/src/people/people.ts';
 import {CHARACTER_WIRE,CHARACTER_CLIPS} from '../../../apps/web/src/people/character-wire.ts';
@@ -18,7 +18,7 @@ import {WorldIdleLife} from '../../../apps/web/src/WorldIdleLife.ts';
 import {conferenceRenderedFacing} from '../../proof/drivers/conference-native-page.mjs';
 
 const entry=JSON.parse(await readFile(new URL('../../../content/kinds/hall/screen_lecture.json',import.meta.url),'utf8'));
-const rigDir=process.env.HUMAN_RIG_DIR??fileURLToPath(new URL('../../../mars/viewer/public/modular/environment/',import.meta.url));
+const rigDir=process.env.HUMAN_RIG_DIR??fileURLToPath(new URL('../../../apps/web/public-assets/modular/environment/',import.meta.url));
 const metre=(v)=>v.map(n=>n/1000);
 const old=structuredClone(entry);
 // The counterfactual: the same lectern with its speaker at the standing place used before #4934 (350 mm behind).
@@ -250,14 +250,14 @@ test('named point and immutable clap return clear wood on complete production sk
 
 test('facing observer calibrates actual production skin bases and sees applied idle attention before restore', async t => {
   const { readFile } = await import('node:fs/promises');
-  const { GLTFLoader } = await import('../../../mars/viewer/node_modules/three/examples/jsm/loaders/GLTFLoader.js');
+  const { GLTFLoader } = await import('../../../apps/web/node_modules/three/examples/jsm/loaders/GLTFLoader.js');
   const { createRig, templateFromGltf } = await import('../../../apps/web/src/people/people.ts');
   const { mergeRigBody } = await import('../../../apps/web/src/people/body-merge.ts');
   const { applyHumanFinish } = await import('../../../apps/web/src/people/human-presets/finish.ts');
   const { CHARACTER_WIRE, CHARACTER_CLIPS } = await import('../../../apps/web/src/people/character-wire.ts');
   const { WorldIdleLife } = await import('../../../apps/web/src/WorldIdleLife.ts');
   const { createHash } = await import('node:crypto');
-  const dir = process.env.HUMAN_RIG_DIR ?? new URL('../../../mars/viewer/public/modular/environment/', import.meta.url).pathname;
+  const dir = process.env.HUMAN_RIG_DIR ?? new URL('../../../apps/web/public-assets/modular/environment/', import.meta.url).pathname;
   for (const name of ['casual', 'punk', 'woman']) await t.test(name, async () => {
     const loader = new GLTFLoader(), wire = CHARACTER_WIRE[name];
     const load = async (file, hash) => { const b = await readFile(dir + '/' + file); assert.equal(createHash('sha256').update(b).digest('hex'), hash); return loader.parseAsync(b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength), ''); };

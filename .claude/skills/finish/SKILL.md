@@ -29,7 +29,7 @@ style, forbidden paths, release rules.
    `pnpm typecheck`, focused `node --test` / `pnpm --filter <pkg> test` for the touched packages, `pnpm --filter
    @souls/web build` when the client changed. The full `pnpm check` can exceed the 10-minute foreground limit: run it
    detached (`nohup setsid pnpm check > .e2e/check.log 2>&1 &`) and poll the log.
-4. **UI?** Changes under `apps/web`, `mars/viewer`, client packages or anything a visitor sees mean Phase 4 applies.
+4. **UI?** Changes under `apps/web`, client packages or anything a visitor sees mean Phase 4 applies.
 5. **Open PR?** `REPO=${GITHUB_REPOSITORY:-$(git remote get-url origin | sed -E 's#\.git$##; s#.*[:/]([^/]+/[^/]+)$#\1#')}`,
    `OWNER=${REPO%%/*}`, `BRANCH=$(git branch --show-current)`, then
    `gh api "repos/$REPO/pulls?head=$OWNER:$BRANCH&state=open" --jq '.[0].number // empty'`.

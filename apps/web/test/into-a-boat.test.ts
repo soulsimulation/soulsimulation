@@ -17,7 +17,7 @@ import { TICK_US, onItsFloor, positionAt } from '../src/v2-engine/takes.ts';
 import { SITS, cutSeatMoves, seatMoveFrom } from '../src/v2-engine/take-gestures.ts';
 
 const Q = 2 ** 30, T0 = 1_000_000_000_000, PART = 500_000, IN = 2, WALK = 1.4, CLIMB = .7;
-const files = process.env.HUMANOID_DIR ? new URL(`file://${process.env.HUMANOID_DIR}/`) : new URL('../../../mars/viewer/public/modular/humanoid/', import.meta.url);
+const files = process.env.HUMANOID_DIR ? new URL(`file://${process.env.HUMANOID_DIR}/`) : new URL('../public-assets/modular/humanoid/', import.meta.url);
 const kit = new HumanoidKit(new GLTFLoader(), '/', async (url) => { const b = readFileSync(new URL(url.slice(1), files)); return b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength) as ArrayBuffer; });
 const entry = (name: string) => JSON.parse(readFileSync(new URL(`../../../content/kinds/${name}.json`, import.meta.url), 'utf8'));
 await seededLooksReady(); // (else the first body's record names no look, and the later ones' do)

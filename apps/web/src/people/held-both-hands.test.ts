@@ -34,7 +34,7 @@ test('where hands hold a thing: its one grip, its two grips, else its middle or 
   near(holdOf([]).grip,[0,0,0],'nothing known of it yet');
 });
 
-const rigDir = process.env.HUMAN_RIG_DIR ?? fileURLToPath(new URL('../../../../mars/viewer/public/modular/environment/', import.meta.url));
+const rigDir = process.env.HUMAN_RIG_DIR ?? fileURLToPath(new URL('../../public-assets/modular/environment/', import.meta.url));
 async function template(name: string) {
   const loader = new GLTFLoader();
   loader.register(() => ({name:'both-hands-test-material', loadMaterial:async()=>new THREE.MeshStandardMaterial()}));

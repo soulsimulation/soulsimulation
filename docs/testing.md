@@ -267,7 +267,7 @@ and custom journeys with owned attempts.
   form-rules tests over `packages/form-rules/cases`. Only a change under `content/kinds/`, `content/activities/`,
   `packages/form-rules/` or `tools/entry/`, or to one of two files of the page that read the kinds, picks it; a full-scope diff (the lockfile, `.github/`, an unmapped path) does not (`pathsOnly` in
   `ci-scope.mjs`). The daily full run always runs it.
-- **A change in a folder whose readers are known runs only the v2 legs that read it** (#9723): `mars/`, worldd's own tests
+- **A change in a folder whose readers are known runs only the v2 legs that read it** (#9723): `apps/web/public-assets/`, worldd's own tests
   and `v2/tools/ops/` (`KNOWN_READERS` in `ci-scope.mjs`). Any other file runs what it did, and one no rule names runs every
   job. `ci-scope.test.mjs` looks for each reader in the code: when it names a new one, find the leg that runs it, then add
   that leg to the folder's or take the file off the list. The sim leg also leaves out the sim crate's tests and the hatch

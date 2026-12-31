@@ -25,7 +25,7 @@ import { RecordedGaitContinuity } from '../src/replay/recorded-gait-continuity.t
 const Q = 2 ** 30, T0 = 1_000_000_000_000, PART = 500_000, rot = [Q, 0, 0, 0], CELL = .02, TOUCH = .01, IN = 2, UP = 9, LAST = 14;
 const world = { id: 'w.0', kind: 'souls:place@1', parent: null, slot: null, pos: [0, 0, 0], rot, at: null };
 const entry = (name: string) => JSON.parse(readFileSync(new URL(`../../../content/kinds/rest/${name}.json`, import.meta.url), 'utf8')), hammock = entry('hammock');
-const files = process.env.HUMANOID_DIR ? new URL(`file://${process.env.HUMANOID_DIR}/`) : new URL('../../../mars/viewer/public/modular/humanoid/', import.meta.url);
+const files = process.env.HUMANOID_DIR ? new URL(`file://${process.env.HUMANOID_DIR}/`) : new URL('../public-assets/modular/humanoid/', import.meta.url);
 const kit = new HumanoidKit(new GLTFLoader(), '/', async (url) => { const b = readFileSync(new URL(url.slice(1), files)); return b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength) as ArrayBuffer; });
 const LOOKS = { plain: { frame: 'fem', hair: 'bob', height: 1.7 }, 'with a backpack': { frame: 'fem', hair: 'bob', height: 1.7, bag: 'backpack' }, 'with a satchel': { frame: 'fem', hair: 'bob', height: 1.7, bag: 'satchel' }, small: { frame: 'fem', hair: 'short', height: 1.5 }, tall: { frame: 'masc', height: 2 } };
 

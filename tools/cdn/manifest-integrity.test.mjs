@@ -24,13 +24,13 @@ function manifestFile(alias, entry, core, renditions, modulars = []) {
     return ren ? ren.path : asset.path;
   }
   if (alias.startsWith('/blobs/')) return alias;   // BLOBS: checked against served-blobs.json below
-  // CDN3: /modular (root, /worlds, legacy /mars-assets) from mars/viewer/public/modular; a query must be one the
+  // CDN3: /modular (root, /worlds, legacy /mars-assets) from apps/web/public-assets/modular; a query must be one the
   // record says the client puts on that file.
   const modular = /^(?:\/worlds|\/mars-assets)?\/modular\/([^?]+)(\?.*)?$/.exec(alias);
   if (modular) {
     assert.equal(entry.of, undefined, `${alias}: only hash aliases may be renditions`);
     if (modular[2]) assert.ok(modulars.find(r => r.url === '/modular/' + modular[1])?.queries?.includes(modular[2]), `${alias}: query not recorded for this file`);
-    return 'mars/viewer/public/modular/' + modular[1];
+    return 'apps/web/public-assets/modular/' + modular[1];
   }
   const named = /^(?:\/worlds)?\/world-assets\/(.+)$/.exec(alias);
   assert.ok(named, `${alias}: unknown prepared manifest alias`);
@@ -40,7 +40,7 @@ function manifestFile(alias, entry, core, renditions, modulars = []) {
 
 async function actualWorldBytes(path) {
   const parts = path.split('/');
-  assert.ok(parts[0] === 'worlds' || path.startsWith('mars/viewer/public/modular/'), `${path}: file must be inside repo worlds/ or mars/viewer/public/modular/`);
+  assert.ok(parts[0] === 'worlds' || path.startsWith('apps/web/public-assets/modular/'), `${path}: file must be inside repo worlds/ or apps/web/public-assets/modular/`);
   assert.ok(parts.length > 1 && parts.every(p => /^[a-zA-Z0-9][a-zA-Z0-9._-]*$/.test(p)), `${path}: unsafe world file path`);
   let file = root;
   for (const [i, part] of parts.entries()) {
@@ -80,7 +80,7 @@ test('every prepared CDN alias matches independently hashed on-disk world files'
     const record = entry.licence === 'served-public' ? served.objects.find(r => r.sha256 === entry.sha256) : reviewed.derivatives.find(d => d.sha256 === entry.sha256);
     assert.ok(record && record.bytes === entry.bytes, `${alias}: no ${entry.licence} record for these bytes`);
     if (/^\/(?:worlds\/)?world-assets\//.test(alias)) namedCount++;
-    else if (path.startsWith('mars/viewer/public/modular/')) modularCount++;
+    else if (path.startsWith('apps/web/public-assets/modular/')) modularCount++;
     else canonicalCount++;
   }
   // CDN2 (Gene, 2026-10-20): the whole core set, private Mars College and Little Martians files included, is published.

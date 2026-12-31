@@ -13,7 +13,7 @@ import {activityFrame, idPhase} from './activity-poses.ts';
 import {blendFrames} from './posture-transition.ts';
 
 // Production meshes and each rig's actual CHARACTER_WIRE clip pack, not ankle-only diagnostics.
-const rigDir = process.env.HUMAN_RIG_DIR ?? fileURLToPath(new URL('../../../../mars/viewer/public/modular/environment/', import.meta.url));
+const rigDir = process.env.HUMAN_RIG_DIR ?? fileURLToPath(new URL('../../public-assets/modular/environment/', import.meta.url));
 async function template(name: string) {
   const loader = new GLTFLoader();
   loader.register(() => ({name:'gesture-test-material', loadMaterial:async()=>new THREE.MeshStandardMaterial()}));

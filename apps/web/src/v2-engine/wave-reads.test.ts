@@ -24,7 +24,7 @@ const family = { kind: BODY, resources: [{ name: 'souls:hand-left', class: 2 as 
 /** The library's wave: a start and a way back, µs. */
 const record = JSON.parse(await readFile(new URL('../../../../content/moves/wave.json', import.meta.url), 'utf8')) as { phases: { start_up_us: number; recovery_us: number } };
 const UP = record.phases.start_up_us, LASTS = UP + record.phases.recovery_us;
-const rigDir = process.env.HUMAN_RIG_DIR ?? fileURLToPath(new URL('../../../../mars/viewer/public/modular/environment/', import.meta.url));
+const rigDir = process.env.HUMAN_RIG_DIR ?? fileURLToPath(new URL('../../public-assets/modular/environment/', import.meta.url));
 async function template(name: string) {
   const loader = new GLTFLoader();
   loader.register(() => ({ name: 'wave-reads-material', loadMaterial: async () => new THREE.MeshStandardMaterial() }));

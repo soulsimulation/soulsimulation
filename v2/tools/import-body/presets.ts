@@ -106,7 +106,7 @@ export async function importPresets(out: string, media = REPO) {
       const m = await measure(bytes, LITTLE_MARTIANS_MOTION);
       installRevisions(model.id, medium([imported(bytes, report, m, SIZES_1)], imported(bytes, report, m)), { yaw: model.facingYaw, motion: LITTLE_MARTIANS_MOTION });
     }
-    const casual = join(media, 'mars/viewer/public/modular/environment/animated-casual.glb');
+    const casual = join(media, 'apps/web/public-assets/modular/environment/animated-casual.glb');
     const authors: [string, () => { bytes: Uint8Array; manifest: object }][] = [
       ['pip', () => authorPip({ source: casual })], ['monster', () => authorMonster({ source: casual })],
       ['ghost', () => authorGhost()], ['centaur', () => authorCentaur({ source: casual })],
@@ -152,7 +152,7 @@ export async function importPresets(out: string, media = REPO) {
     const defaults = ['animated-casual.mesh.glb', 'animated-punk.mesh.glb', 'animated-woman.mesh.glb', 'clips-ual.glb', 'clips-ual-woman.glb'];
     const manifest = JSON.parse(readFileSync(join(REPO, 'tools/assets/manifest.json'), 'utf8'));
     for (const file of defaults) {
-      const path = 'mars/viewer/public/modular/environment/' + file, pin = manifest.files.find((f: { path: string }) => f.path === path), bytes = readFileSync(join(media, path));
+      const path = 'apps/web/public-assets/modular/environment/' + file, pin = manifest.files.find((f: { path: string }) => f.path === path), bytes = readFileSync(join(media, path));
       if (!pin || pin.symlink || bytes.length !== pin.bytes || sha(bytes) !== pin.sha256) throw Error('body.default-source-pin');
       copyFileSync(join(media, path), join(out, file));
     }

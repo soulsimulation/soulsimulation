@@ -159,7 +159,7 @@ Four files and one generated table. No page code, no engine code beyond one list
    { "clip": "Celebration", "mode": "once", "fit_us": 3000000, "body": "stand" }
    ```
 
-   The clips are each frame's `clipNames` in `mars/viewer/public/modular/humanoid/kit.json` (`Celebration`,
+   The clips are each frame's `clipNames` in `apps/web/public-assets/modular/humanoid/kit.json` (`Celebration`,
    `Yes`, `Drink`, `Idle_FoldArms_Loop`, `Interact`, `Farm_Watering`, ...). `mode` is `loop` or `once`; `fit_us`
    (only with `once`) stretches it to end that long after the move starts, so make it the move's length (its
    phases added up). `body` is `stand` or `seat`. Otherwise name a pose the page has (`{"pose": "<id>", ...}`,

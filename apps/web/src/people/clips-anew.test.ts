@@ -10,7 +10,7 @@ import { HumanViews, setHumanGround, type SampledHuman } from './humans.ts';
 import { createRig, templateFromGltf } from './people.ts';
 
 async function template(name: 'casual' | 'woman') {
-  const dir = process.env.HUMAN_RIG_DIR ?? fileURLToPath(new URL('../../../../mars/viewer/public/modular/environment/', import.meta.url));
+  const dir = process.env.HUMAN_RIG_DIR ?? fileURLToPath(new URL('../../public-assets/modular/environment/', import.meta.url));
   const loader = new GLTFLoader(); loader.register(() => ({ name: 'clips-anew-material', loadMaterial: async () => new THREE.MeshStandardMaterial() }));
   const load = async (file: string) => { const b = await readFile(dir + '/' + file); return loader.parseAsync(b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength), ''); };
   const wire = CHARACTER_WIRE[name], mesh = await load(wire.mesh), clips = await load(wire.clips); mesh.animations = clips.animations; return templateFromGltf(name, mesh);

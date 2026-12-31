@@ -22,7 +22,7 @@ export const HIND_OFFSET=.24;
 const LEG=['UpperLeg','LowerLeg','Foot'],HIND={UpperLeg:'HindUpperLeg',LowerLeg:'HindLowerLeg',Foot:'HindFoot'};
 
 /** `stance:'canonical'` keeps the human Idle's staggered stance (a test variant that admission refuses). */
-export function authorCentaur({source=join(root,'mars/viewer/public/modular/environment/animated-casual.glb'),out,hindOffset=HIND_OFFSET,stance='square'}={}){
+export function authorCentaur({source=join(root,'apps/web/public-assets/modular/environment/animated-casual.glb'),out,hindOffset=HIND_OFFSET,stance='square'}={}){
  const src=readFileSync(resolve(source)),size=src.readUInt32LE(12),original=JSON.parse(src.toString('utf8',20,20+size)),binary=src.subarray(28+size);
  if(original.nodes?.[61]?.name!=='Root'||original.skins?.[0]?.joints?.length!==62)throw Error('Use the repository canonical animated-casual.glb source; this example is not a general rig converter.');
  const nodes=structuredClone(original.nodes.slice(0,62));nodes.push({name:'JuniperRig',children:[61]});

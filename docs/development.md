@@ -71,7 +71,7 @@ the dev sign-in and the production front door, and binds the page to the new eng
 `tools/world-launcher/v2-switch.mjs`, as on soul.game. `--template` names any `worlds/templates/*.json` (Eden's map
 is applied for `eden-2026.json`); `--create` starts with no world and lets the home page's New world make one. A
 screenshot of one view: the page's `?shot=1&eye=x,y,z&at=x,y,z` mode.
-`pnpm build:viewer` (`tools/assets/mars-web.mjs`) copies `mars/viewer/public` to `mars/viewer/dist/client`. The
+`pnpm build:viewer` (`tools/assets/mars-web.mjs`) copies `apps/web/public-assets` to `apps/web/dist-assets`. The
 launcher serves its character kit and animation clips to the page. A complete copy is reused while its input stamp
 matches.
 
@@ -495,7 +495,7 @@ the port it began with, for the Soul knows the world by its address. Its path ha
 
 What each folder is stands in the [documents' index](README.md). `mars/` is not the Mars world: it holds the people's
 character kit and renderer parts the page uses. Do not delete it as cosmetic cleanup
-([mars/AGENTS.md](../mars/AGENTS.md)).
+([mars/AGENTS.md](../apps/web/AGENTS.md)).
 
 ## Changing the layout
 

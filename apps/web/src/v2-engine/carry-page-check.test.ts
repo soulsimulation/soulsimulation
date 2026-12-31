@@ -172,7 +172,7 @@ const revive = (_: string, v: unknown) => {
 };
 
 async function productionTemplates() {
-  const dir = process.env.HUMAN_RIG_DIR ?? fileURLToPath(new URL('../../../../mars/viewer/public/modular/environment/', import.meta.url));
+  const dir = process.env.HUMAN_RIG_DIR ?? fileURLToPath(new URL('../../public-assets/modular/environment/', import.meta.url));
   const loader = new GLTFLoader();
   const load = async (file: string, hash: string) => {
     const bytes = readFileSync(dir + '/' + file);

@@ -2,7 +2,7 @@
 
 Where a body is, what it does and what its hands touch comes from the world. This page says how the page turns that
 into a pose, and lists what the page adds of its own ([stand-ins](#stand-ins)). The rules that bind this code are
-in [`mars/AGENTS.md`](../../mars/AGENTS.md). How the world's stream reaches the page is in
+in [`mars/AGENTS.md`](../../apps/web/AGENTS.md). How the world's stream reaches the page is in
 [The camera and the page](camera-and-page.md).
 
 ## Where it is
@@ -19,7 +19,7 @@ in [`mars/AGENTS.md`](../../mars/AGENTS.md). How the world's stream reaches the 
 
 The page reaches this folder through `apps/web/src/people-kit.ts`. The composed characters of today's Souls (body, hair,
 clothes) are made in `apps/web/src/humanoid/compose.ts` from the kit in
-[`mars/viewer/public/modular/humanoid`](../../mars/viewer/public/modular/humanoid/README.md).
+[`apps/web/public-assets/modular/humanoid`](../../apps/web/public-assets/modular/humanoid/README.md).
 
 ## The body
 
@@ -48,7 +48,7 @@ Each frame starts again from the clip's own pose, so nothing adds up.
 5. **Things in hand** are drawn as themselves, at the place and turn the world gives them in that hand.
 
 **Reach.** An arm that reaches bends at least a little: the reach is held at 0.97 arm lengths, for a carrier at 0.88. What
-happens beyond it is a rule in [`mars/AGENTS.md`](../../mars/AGENTS.md).
+happens beyond it is a rule in [`mars/AGENTS.md`](../../apps/web/AGENTS.md).
 
 **Postures** (`posture.ts`). From where the hands must go the solver picks how far the knees bend, the torso leans, the
 heels rise and whether one knee goes down: first the hands in reach, then the least effort. An activity has a style:

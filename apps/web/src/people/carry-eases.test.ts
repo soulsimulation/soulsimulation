@@ -16,7 +16,7 @@ import { CHARACTER_CLIPS, CHARACTER_WIRE } from './character-wire.ts';
 import { HumanViews, setHumanGround, type SampledHuman } from './humans.ts';
 import { templateFromGltf } from './people.ts';
 
-const dir = process.env.HUMAN_RIG_DIR ?? fileURLToPath(new URL('../../../../mars/viewer/public/modular/environment/', import.meta.url));
+const dir = process.env.HUMAN_RIG_DIR ?? fileURLToPath(new URL('../../public-assets/modular/environment/', import.meta.url));
 async function template(name: 'woman' | 'casual') {
   const loader = new GLTFLoader(), wire = CHARACTER_WIRE[name];
   const load = async (file: string, hash: string) => { const b = await readFile(`${dir}/${file}`); assert.equal(createHash('sha256').update(b).digest('hex'), hash); return loader.parseAsync(b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength) as ArrayBuffer, ''); };

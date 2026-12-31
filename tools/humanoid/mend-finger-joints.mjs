@@ -9,7 +9,7 @@ import { basename } from 'node:path';
 import { THREE, parseGlb } from './three.mjs';
 import { fingerNames } from './finger-joints.mjs';
 
-const KIT = new URL('../../mars/viewer/public/modular/humanoid/', import.meta.url), kit = JSON.parse(readFileSync(new URL('kit.json', KIT), 'utf8'));
+const KIT = new URL('../../apps/web/public-assets/modular/humanoid/', import.meta.url), kit = JSON.parse(readFileSync(new URL('kit.json', KIT), 'utf8'));
 const rigs = {};
 for (const frame of Object.keys(kit.frames)) { let s; (await parseGlb(readFileSync(new URL(`rig-${frame}.glb`, KIT)))).scene.traverse((o) => { if (o.isSkinnedMesh) s = o.skeleton; }); rigs[frame] = { names: s.bones.map((b) => b.name), ib: s.boneInverses }; }
 

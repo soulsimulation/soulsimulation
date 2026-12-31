@@ -112,14 +112,14 @@ export function browsersDir(env = process.env, exists = existsSync) {
   return join(ROOT, '.e2e/browsers');
 }
 
-const INSTALL = 'PLAYWRIGHT_BROWSERS_PATH="$PWD/.e2e/browsers" pnpm --filter mars-campus-viewer exec playwright install chromium';
+const INSTALL = 'PLAYWRIGHT_BROWSERS_PATH="$PWD/.e2e/browsers" pnpm --filter @souls/web exec playwright install chromium';
 const BUILDS = [
   { what: 'the web app', file: 'apps/web/dist/index.html', args: ['--filter', '@souls/web', 'build'] },
 ];
 
 /** The static overlay (.lane/mars-web, MARS_WEB_DIR, else the viewer build), pinned so preflight and serving use one directory. */
 export function smokeMarsWeb(root, explicit, env = process.env, exists = existsSync) {
-  return resolve(explicit ?? (exists(join(root, '.lane/mars-web')) ? join(root, '.lane/mars-web') : env.MARS_WEB_DIR ?? join(root, 'mars/viewer/dist/client')));
+  return resolve(explicit ?? (exists(join(root, '.lane/mars-web')) ? join(root, '.lane/mars-web') : env.MARS_WEB_DIR ?? join(root, 'apps/web/dist-assets')));
 }
 
 export function missingSmokeKit(marsWeb, exists = existsSync) {
@@ -135,7 +135,7 @@ export function preflight(a, marsWeb, { root = ROOT, exists = existsSync, spawnC
     const r = spawnCmd('pnpm', b.args, { cwd: root, stdio: 'inherit' });
     if (r.status !== 0 || !exists(join(root, b.file))) missing.push(`building ${b.what} failed: pnpm ${b.args.join(' ')}`);
   }
-  const viewer = join(root, 'mars/viewer/dist/client');
+  const viewer = join(root, 'apps/web/dist-assets');
   if (missingSmokeKit(marsWeb, exists).length && marsWeb === viewer && a.build) {
     console.log('[smoke] building viewer static assets: pnpm build:viewer');
     const r = spawnCmd('pnpm', ['build:viewer'], { cwd: root, stdio: 'inherit' });

@@ -8,7 +8,7 @@ import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
 import {createRig,hideBareBones,templateFromGltf} from './people.ts';
 import {CHARACTER_WIRE} from './character-wire.ts';
 
-const rigDir=process.env.HUMAN_RIG_DIR??fileURLToPath(new URL('../../../../mars/viewer/public/modular/environment/',import.meta.url));
+const rigDir=process.env.HUMAN_RIG_DIR??fileURLToPath(new URL('../../public-assets/modular/environment/',import.meta.url));
 const loader=new GLTFLoader();
 loader.register(()=>({name:'bare-bones-test-material',loadMaterial:async()=>new THREE.MeshStandardMaterial()}));
 const read=async(file:string)=>{const b=await readFile(rigDir+'/'+file);return loader.parseAsync(b.buffer.slice(b.byteOffset,b.byteOffset+b.byteLength),'');};

@@ -7,8 +7,8 @@
 // merge train reads as proof that main is green (mainCiState in merge-train.mjs). Pull request, merge_group and push
 // runs (ci.yml only takes pushes to main) stay scoped to their paths (a merge group's diff is every PR in it).
 // A diff confined to the low-risk paths (LOW_RISK: entry, content, form-rules, docs, changelog fragments) runs only
-// their own tests; any other diff goes through the path map, where paths no rule names (root files, the lockfile, mars/,
-// worlds/, vendor/, .github/ ...) run every job (mars/: every job but the v2 legs that never read it, KNOWN_READERS); docs and tools-only changes run none (ci-ok still reports). A changelog
+// their own tests; any other diff goes through the path map, where paths no rule names (root files, the lockfile,
+// worlds/, vendor/, .github/ ...) run every job (the character set, apps/web/public-assets/: every job but the v2 legs that never read it, KNOWN_READERS); docs and tools-only changes run none (ci-ok still reports). A changelog
 // fragment beside other files selects nothing itself. The v2 legs each run on their own inputs (V2_PATHS).
 // No diff, an unreadable one or an empty one runs every job. Writes `matrix`, `any`, `scope` and `smoke` to $GITHUB_OUTPUT.
 // `smoke` (the browser local smoke, e2e/local-smoke.mjs) runs when apps/web, e2e, v2/ (the world's programs) or
@@ -96,13 +96,13 @@ const WORLDD_LEGS = V2_LEGS.filter(leg => leg.startsWith('worldd'));
 /** Folders whose readers among the v2 legs are known (#9723): a file here runs those legs. A file in none of them runs the
  * legs V2_PATHS names, or every job when the path map does not name it. ci-scope.test.mjs finds each reader in the code, and
  * fails on one that no line of its table accounts for: a new reader's leg goes in here, or its file comes off the list.
- * mars/: the page and the prepared bodies are built from it; every other job of a full scope still runs.
+ * apps/web/public-assets/: the prepared bodies are built from it; every other job of a full scope still runs.
  * worldd's tests: worldd's own legs, and Clippy and the format check on the sim leg. Off the list: the files that the
  *   crowd gate's check (rust), gatewayd's tests (rust) and the prepared bodies (optimised) read.
  * tools/ops: the small Node checks and the crate's tests (rust), Clippy (sim), and the served checks (client). Off the list:
  *   the backup crate and stores.json, which worldd is built with, and the crate's manifest. */
 export const KNOWN_READERS = [
-  { path: /^mars\//, legs: ['client', 'optimised'] },
+  { path: /^apps\/web\/public-assets\//, legs: ['client', 'optimised'] },
   { path: /^v2\/crates\/worldd\/tests\/(?!acts\/crowd_gate\.rs$|end_group\/|wear\.rs$)/, legs: ['sim', ...WORLDD_LEGS] },
   { path: /^v2\/tools\/ops\/(?!backup\/|stores\.json$|Cargo\.toml$)/, legs: ['rust', 'sim', 'client'] },
 ];
@@ -115,7 +115,7 @@ const legRuns = files => {
 /** What the sim crate's tests and the hatch step, which reads what they write, never read (#9723). When every changed file
  * lies here the sim leg leaves those two steps out (`skip`, ci.sh V2_SKIP) and keeps the rest: Clippy, the format check, the
  * form rules in WASM. A full run has no list of files, so it skips nothing. */
-export const NOT_SIM = /^(?:v2\/crates\/(?:worldd|gatewayd|directoryd|supervisor|assets|machines|listen)\/|v2\/tools\/ops\/|v2\/client\/|v2\/docs\/|apps\/|mars\/|docs\/)/;
+export const NOT_SIM = /^(?:v2\/crates\/(?:worldd|gatewayd|directoryd|supervisor|assets|machines|listen)\/|v2\/tools\/ops\/|v2\/client\/|v2\/docs\/|apps\/|docs\/)/;
 /** What the pick-up job reads: the pin, the pick-up, K43's switch and the served addresses it uses, and the
  * compatibility tests against released clients (docs/process/versioning.md, "Compatibility tests"). */
 /** The modules the world kit carries, from the kit's own list (tools/kit/pack.mjs SHARE): the kit's test, which
@@ -151,7 +151,7 @@ export const JOBS = [
   // Its search tests also draw with the camera and make the prepared bodies.
   { name: 'client-cli', kind: 'client-cli', light: true, assets: true, steps: ['V3-client-cli'], paths: new RegExp(String.raw`^(?:(?:content/kinds|packages/(?:world-compiler|ground|generators|camera)/src|v2/tools/import-eden/export)/|${BODY_SOURCES}|v2/client/release\.json$)`) },
   // V3-mars-engine (`pnpm test:mars`): the tests of the page's people, things and replay. Picked by
-  // apps/web (the scope map) and mars/ (unmapped: every job), and in the full runs. Never heavy: as the native leg it
+  // apps/web (the scope map), and in the full runs. Never heavy: as the native leg it
   // replaces (#1162), its camera budgets are wall time, which a shared host under load misses.
   { name: 'mars-engine', kind: 'mars-engine', assets: true, steps: ['V3-mars-engine'] },
   // Also no suite of the path map (#1111). It runs the tools' own tests (tool-tests.mjs, #8840); one holds docs/site/client
@@ -294,7 +294,7 @@ export const smokeFor = files => !files?.length || files.some(f => SMOKE_PATHS.t
 
 /** The release bundle check (#6367: release.sh bundle with the release's own install, no cargo): changes to what the
  *  bundle reads or installs, the release scripts and workflows; no diff or an empty one runs it too. */
-export const BUNDLE_PATHS = /^(?:v2\/client\/|packages\/|v2\/tools\/ops\/|v2\/tools\/origin\/|v2\/tools\/import-body\/|mars\/viewer\/package\.json$|tools\/world-launcher\/(?:canonical-appearance|world-machines|owner-overview-data)\.mjs$|tools\/world-launcher\/deploy\/|tools\/lib\/|worlds\/templates\/|\.github\/workflows\/(?:release|release-v2|ci)\.yml$|package\.json$|pnpm-(?:lock|workspace)\.yaml$)/;
+export const BUNDLE_PATHS = /^(?:v2\/client\/|packages\/|v2\/tools\/ops\/|v2\/tools\/origin\/|v2\/tools\/import-body\/|apps\/web\/package\.json$|tools\/world-launcher\/(?:canonical-appearance|world-machines|owner-overview-data)\.mjs$|tools\/world-launcher\/deploy\/|tools\/lib\/|worlds\/templates\/|\.github\/workflows\/(?:release|release-v2|ci)\.yml$|package\.json$|pnpm-(?:lock|workspace)\.yaml$)/;
 export const bundleFor = files => !files?.length || files.some(f => BUNDLE_PATHS.test(f));
 
 /** Events whose runs check everything regardless of the changed paths. */
@@ -474,7 +474,7 @@ export async function greenCommand({ repo, sha, self, events = [] }, opts = {}) 
  * `tsc -p apps/web` when a file the web app type-checks changed. No diff (null), the workflows or this script: both.
  */
 export const GROUP_RUST = /^(v2\/(?!client\/|docs\/)|content\/(moves|kinds)\/|tools\/ops\/)/;
-export const GROUP_WEB = /^(apps\/web\/|packages\/|mars\/|tsconfig[^/]*\.json$|package\.json$|pnpm-lock\.yaml$)/;
+export const GROUP_WEB = /^(apps\/web\/|packages\/|tsconfig[^/]*\.json$|package\.json$|pnpm-lock\.yaml$)/;
 const GROUP_BOTH = /^\.github\/(workflows\/ci\.yml|scripts\/ci-scope\.mjs)$/;
 export function groupChecks(files) {
   if (!files) return { rust: true, web: true };

@@ -27,7 +27,7 @@ export function reachingMoves(dir = root + 'content/kinds', out = new Set()) {
 }
 
 /** The library clips the rig carries (#8128): the clips every frame of the humanoid kit lists in its manifest. */
-export function rigClips(kit = root + 'mars/viewer/public/modular/humanoid/kit.json') {
+export function rigClips(kit = root + 'apps/web/public-assets/modular/humanoid/kit.json') {
   const frames = Object.values(JSON.parse(readFileSync(kit, 'utf8')).frames).map(f => new Set(f.clipNames ?? []));
   return new Set([...frames[0] ?? []].filter(c => frames.every(f => f.has(c))));
 }
