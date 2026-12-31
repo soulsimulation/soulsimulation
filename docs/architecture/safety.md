@@ -48,6 +48,12 @@ Owner words, private rules, journals, feedback, prompts and recovery details sta
 in a world's log. Feedback and session reports go to the developers' queue, whose rows never name an account; their
 sender's owner can list and delete them.
 
+Joining or organizing shared work, or owning a world, gives nobody another owner's private prompts, agent trace or
+media. Records of several participants are put together only when each owner agreed.
+
+A page served on a person's own computer that shows private data checks host and origin on every request, and its key
+before it gives any private data: loopback alone is not protection. Text from a world is drawn as text, never as HTML.
+
 A thing's `access: private` (its own, or its nearest owned ancestor's) decides who may use it: other Souls are refused it.
 Who sees what is the engine's views: a private view is the public one plus a difference
 ([views](../../v2/docs/views.md)).
