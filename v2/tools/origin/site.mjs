@@ -2,7 +2,7 @@
 // stream files, so they keep answering once today's launcher is gone. The front door (ops/proxy/soul-game.caddy) sends
 // these paths here:
 //
-//   GET /changelog, /changelog/   the page's changelog.html (v2/web builds it from CHANGELOG.md); with an Accept that
+//   GET /changelog, /changelog/   the page folder's changelog.html, 404 where it has none; with an Accept that
 //                                 prefers Markdown, changelog.md, as today's launcher negotiates it
 //   GET /changelog.md             the page's changelog.md
 //   GET /v1/feed?after=&limit=    the platform feed in today's shape (tools/world-launcher/feed.mjs): {items:[{id, at,

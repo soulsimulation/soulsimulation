@@ -533,7 +533,7 @@ behind the local front door (`v2/tools/ops/proxy/soul-game.caddy` with the run's
 
 ```sh
 node tools/release/check-0132.mjs --bin <release worldd, gatewayd, directoryd, driver> --pkg <replica wasm package> \
-  --card <v2/web build> [--mars-web <mars/viewer/dist/client>] [--facts <eden facts>] [--agents 100] [--seconds 600] \
+  [--mars-web <mars/viewer/dist/client>] [--facts <eden facts>] [--agents 100] [--seconds 600] \
   [--only 2,3,4] [--keep]
 ```
 

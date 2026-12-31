@@ -858,11 +858,6 @@ jobs:
           cargo build -p replica --release --target wasm32-unknown-unknown --locked --features vectors
           target/tools/bin/wasm-bindgen --target web --out-dir target/wasm-load/pkg target/wasm32-unknown-unknown/release/replica.wasm
           { echo "V2_BIN=$PWD/target/release"; echo "SOULS_REPLICA_PKG=$PWD/target/wasm-load/pkg"; } >> "$GITHUB_ENV"
-      # run.sh's own page, which the local world's front door serves the client files beside
-      - name: Build the engine's page
-        run: |
-          npm ci --prefix v2/web --no-audit --no-fund
-          (cd v2/web && V2_REPLICA_PKG="$SOULS_REPLICA_PKG" npx vite build --logLevel warn)
       - name: Install caddy
         run: bash .github/scripts/install-caddy.sh >> "$GITHUB_PATH"
       - name: Five bays, then the shade
@@ -945,11 +940,6 @@ jobs:
           cargo build -p replica --release --target wasm32-unknown-unknown --locked --features vectors
           target/tools/bin/wasm-bindgen --target web --out-dir target/wasm-load/pkg target/wasm32-unknown-unknown/release/replica.wasm
           { echo "V2_BIN=$PWD/target/release"; echo "SOULS_REPLICA_PKG=$PWD/target/wasm-load/pkg"; } >> "$GITHUB_ENV"
-      # run.sh's own page, which the local world's front door serves the client files beside
-      - name: Build the engine's page
-        run: |
-          npm ci --prefix v2/web --no-audit --no-fund
-          (cd v2/web && V2_REPLICA_PKG="$SOULS_REPLICA_PKG" npx vite build --logLevel warn)
       - name: Install caddy
         run: bash .github/scripts/install-caddy.sh >> "$GITHUB_PATH"
       - name: Seventy-five minutes, ten Souls

@@ -29,8 +29,7 @@ node e2e/local-smoke.mjs --port 9950 --clip      # also one uncut, real-speed cl
 ```
 
 - **What it starts** (#6564): `tools/playtest/arena/new-engine/old-page.mjs --create` with the run's data under the
-  run directory: `v2/tools/dev/run.sh` (world, gateway, directory with the dev sign-in, origin; it builds `v2/web`
-  each start), the launcher with no old world (it serves the page, `apps/web`, and makes worlds through the
+  run directory: `v2/tools/dev/run.sh` (world, gateway, directory with the dev sign-in, origin), the launcher with no old world (it serves the page, `apps/web`, and makes worlds through the
   directory), and the front door (`v2/tools/ops/proxy/soul-game.caddy`) on the port. run.sh alone serves no page at
   `/w/<slug>/`. Nothing runs on the old server. The run uses the port and the next seven; it refuses ports reserved
   in `e2e/config.mjs`, and ports in use. It needs `caddy` on `PATH` (or `CADDY`) and the engine's programs:

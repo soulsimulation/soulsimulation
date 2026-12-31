@@ -468,8 +468,8 @@ test('ci.yml: the v2 job skips the pnpm install and runs v2/tools/ci.sh on the p
 });
 
 test('unmapped paths (lockfile, .github) run every job; mars/ every job but the v2 legs that never read it (#9723)', () => {
-  for (const f of ['pnpm-lock.yaml', '.github/workflows/ci.yml', 'mars/viewer/engine/bodies/models.ts']) assert.deepEqual(names([f]), FULL, f);
-  assert.deepEqual(names(['mars/viewer/x.js']), MARS);
+  for (const f of ['pnpm-lock.yaml', '.github/workflows/ci.yml']) assert.deepEqual(names([f]), FULL, f);
+  for (const f of ['mars/viewer/x.js', 'mars/viewer/engine/bodies/models.ts']) assert.deepEqual(names([f]), MARS, f);
 });
 
 // #9723: folders whose readers are known run those legs only.
@@ -543,7 +543,7 @@ test('#9723: each place in the code that names a file of a known folder is run b
   for (const [folder, n] of Object.entries(seen)) assert.ok(n > 0, `${folder}: the search finds its readers`);
   // named in parts, or only looked for: these files are off the list
   const wear = /\[\['worldd', '(\w+)'/.exec(readFileSync(join(REPO, 'v2/tools/import-body/prepare.mjs'), 'utf8'));
-  for (const f of [`v2/crates/worldd/tests/${wear[1]}.rs`, 'v2/crates/worldd/tests/acts/crowd_gate.rs', 'v2/crates/worldd/tests/end_group/mod.rs', 'v2/tools/ops/stores.json', 'v2/tools/ops/backup/src/lib.rs', 'mars/viewer/engine/bodies/models.ts']) {
+  for (const f of [`v2/crates/worldd/tests/${wear[1]}.rs`, 'v2/crates/worldd/tests/acts/crowd_gate.rs', 'v2/crates/worldd/tests/end_group/mod.rs', 'v2/tools/ops/stores.json', 'v2/tools/ops/backup/src/lib.rs']) {
     assert.ok(existsSync(join(REPO, f)), f);
     assert.equal(legsOf(f), undefined, f);
   }

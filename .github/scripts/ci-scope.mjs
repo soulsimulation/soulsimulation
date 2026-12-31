@@ -95,14 +95,13 @@ const WORLDD_LEGS = V2_LEGS.filter(leg => leg.startsWith('worldd'));
 /** Folders whose readers among the v2 legs are known (#9723): a file here runs those legs. A file in none of them runs the
  * legs V2_PATHS names, or every job when the path map does not name it. ci-scope.test.mjs finds each reader in the code, and
  * fails on one that no line of its table accounts for: a new reader's leg goes in here, or its file comes off the list.
- * mars/: the page and the prepared bodies are built from it; every other job of a full scope still runs. The one file the rust
- *   leg looks for (tools/dev/page-reuse.test.mjs) is off the list.
+ * mars/: the page and the prepared bodies are built from it; every other job of a full scope still runs.
  * worldd's tests: worldd's own legs, and Clippy and the format check on the sim leg. Off the list: the files that the
  *   crowd gate's check (rust), gatewayd's tests (rust) and the prepared bodies (optimised) read.
  * tools/ops: the small Node checks and the crate's tests (rust), Clippy (sim), and the served checks (client). Off the list:
  *   the backup crate and stores.json, which worldd is built with, and the crate's manifest. */
 export const KNOWN_READERS = [
-  { path: /^mars\/(?!viewer\/engine\/bodies\/models\.ts$)/, legs: ['client', 'optimised'] },
+  { path: /^mars\//, legs: ['client', 'optimised'] },
   { path: /^v2\/crates\/worldd\/tests\/(?!acts\/crowd_gate\.rs$|end_group\/|wear\.rs$)/, legs: ['sim', ...WORLDD_LEGS] },
   { path: /^v2\/tools\/ops\/(?!backup\/|stores\.json$|Cargo\.toml$)/, legs: ['rust', 'sim', 'client'] },
 ];

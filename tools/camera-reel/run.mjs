@@ -57,7 +57,7 @@ import { join, resolve } from 'node:path';
 import { isMain } from '../lib/is-main.mjs';
 import { REPO_ROOT } from '../lib/paths.mjs';
 import { startOldPage, releaseBin } from '../playtest/arena/new-engine/old-page.mjs';
-import { pairSeat, REPLICA_PKG } from '../playtest/arena/new-engine/seat.mjs';
+import { pairSeat } from '../playtest/arena/new-engine/seat.mjs';
 import { pairCreator } from '../playtest/rack-bay/rack-bay.mjs';
 import { exportFacts } from '../playtest/arena/new-engine/world.mjs';
 import { alignFrames, alignTakes, backIn, drawnFps, findKey, loadCatalogue, logRows, matchThing, parseHand, parseVariants, pickArgs, pickList, receiptState, reelClipFields, selectScenes, sideArgs, substitute, takeoffIn, TICK_S, variantUrl } from './reel.mjs';
@@ -98,16 +98,6 @@ const clipWidth = (file) => Number(execFileSync('ffprobe', ['-v', 'error', '-sel
 
 class StageError extends Error {}
 const failStage = (why) => { throw new StageError(why); };
-
-/** The page the new engine serves (v2/web), built once: run.sh would rebuild it for every world otherwise. */
-function v2Web() {
-  const dist = join(REPO_ROOT, 'v2/web/dist');
-  if (!existsSync(join(dist, 'index.html'))) {
-    if (!existsSync(join(REPO_ROOT, 'v2/web/node_modules'))) execFileSync('npm', ['ci', '--prefix', join(REPO_ROOT, 'v2/web'), '--no-audit', '--no-fund'], { stdio: 'inherit' });
-    execFileSync('npx', ['vite', 'build', '--logLevel', 'warn'], { cwd: join(REPO_ROOT, 'v2/web'), stdio: 'inherit', env: { ...process.env, V2_REPLICA_PKG: REPLICA_PKG } });
-  }
-  return dist;
-}
 
 /** A world's facts with its map, exported once per run folder's machine (same template, same bytes). */
 function factsFor(world) {
@@ -483,7 +473,6 @@ if (isMain(import.meta.url)) {
   const stamp = new Date().toISOString().replace(/[-:]/g, '').replace(/\..*/, '');
   const out = resolve(o.out ?? join(REPO_ROOT, '.local/camera-reel/runs', stamp)), port = Number(o.port ?? 7440);
   const jobs = Math.max(1, Number(o.jobs ?? 1) || 1), worlds = byWorld(scenes);
-  v2Web();
   bodyCatalogue();  // once, before any world's job starts
   const bin = releaseBin(), t0 = Date.now(), report = { variants: variants.map((v) => v.name), jobs, load: os.loadavg().map((x) => +x.toFixed(1)), worlds: [], scenes: [] };
   // --part <world> (set by --jobs): this process is one world's job, its report and labels under _worlds/<world>/

@@ -207,12 +207,12 @@ jobs:
           cargo install wasm-bindgen-cli --version "$bindgen_version" --locked --root target/tools --quiet
           cargo build -p replica --release --target wasm32-unknown-unknown --locked
           target/tools/bin/wasm-bindgen --target web --out-dir target/wasm-load/pkg target/wasm32-unknown-unknown/release/replica.wasm
-          npm --prefix web ci --no-audit --no-fund && npm --prefix web run build
+          npm --prefix web ci --no-audit --no-fund   # the body catalogue's packages (import-body/presets.ts)
           case "$(uname -m)" in x86_64) arch=amd64;; aarch64) arch=arm64;; *) echo "::error::no caddy build for $(uname -m)"; exit 1;; esac
           base="https://github.com/caddyserver/caddy/releases/download/v$CADDY_VERSION" tgz="caddy_${CADDY_VERSION}_linux_$arch.tar.gz"
           mkdir -p "$PER_RUN/bin" && curl -sSfL "$base/$tgz" -o "$PER_RUN/$tgz" && curl -sSfL "$base/caddy_${CADDY_VERSION}_checksums.txt" -o "$PER_RUN/caddy-checksums.txt"
           (cd "$PER_RUN" && grep " $tgz\$" caddy-checksums.txt | sha512sum -c -) && tar -xzf "$PER_RUN/$tgz" -C "$PER_RUN/bin" caddy
-          { echo "V2_BIN=$PWD/target/release"; echo "V2_REPLICA_PKG=$PWD/target/wasm-load/pkg"; echo "SOULS_REPLICA_PKG=$PWD/target/wasm-load/pkg"; echo "V2_WEB=$PWD/web/dist"; echo "CADDY=$PER_RUN/bin/caddy"; } >> "$GITHUB_ENV"
+          { echo "V2_BIN=$PWD/target/release"; echo "V2_REPLICA_PKG=$PWD/target/wasm-load/pkg"; echo "SOULS_REPLICA_PKG=$PWD/target/wasm-load/pkg"; echo "CADDY=$PER_RUN/bin/caddy"; } >> "$GITHUB_ENV"
           # as the check-0132 job: ci.yml's group check keeps its cargo cache in the shared home from other runners at the
           # same time, not this job's (its cargo is in the per-run directory); and the launcher's page shell takes the
           # machine-wide Chrome lease (tools/god-skill/lib/chrome-lease.mjs, /tmp/eden-chrome-lease.<slot>), shared by design
@@ -370,9 +370,6 @@ jobs:
           cargo install wasm-bindgen-cli --version "$bindgen_version" --locked --root target/tools --quiet
           cargo build -p replica --release --target wasm32-unknown-unknown --locked
           target/tools/bin/wasm-bindgen --target web --out-dir target/wasm-load/pkg target/wasm32-unknown-unknown/release/replica.wasm
-      - name: Build the new page
-        working-directory: src
-        run: npm --prefix v2/web ci --no-audit --no-fund && npm --prefix v2/web run build
       - name: Caddy
         run: |
           case "$(uname -m)" in x86_64) arch=amd64;; aarch64) arch=arm64;; *) echo "::error::no caddy build for $(uname -m)"; exit 1;; esac
@@ -388,7 +385,7 @@ jobs:
         working-directory: src
         run: |
           set +e
-          setsid node tools/release/check-0132.mjs --bin v2/target/release --pkg v2/target/wasm-load/pkg --card v2/web/dist \
+          setsid node tools/release/check-0132.mjs --bin v2/target/release --pkg v2/target/wasm-load/pkg \
             --out "$OUT" --agents "$INPUT_AGENTS" --seconds "$INPUT_SECONDS" --only "$INPUT_ONLY" > "$PER_RUN/check.log" 2>&1 &
           pid=$!; echo "$pid" > "$PER_RUN/check.pgid"
           wait "$pid"; code=$?

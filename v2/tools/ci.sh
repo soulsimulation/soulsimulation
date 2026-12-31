@@ -474,7 +474,6 @@ small_node() {
 step origin-headers node --test tools/readers/check.test.mjs tools/origin/origin.test.mjs tools/origin/agents.test.mjs tools/origin/machines.test.mjs tools/origin/site.test.mjs tools/origin/processes.test.mjs tools/ops/archive-world.test.mjs web/src/home/list.test.ts
 # The shared engine build's key and its cargo check (#7626), which needs cargo (as here; #7684).
 step engine-build node --test tools/dev/engine-build.test.mjs
-step page-reuse node --test tools/dev/page-reuse.test.mjs
 # What a local world lacks is said, then fetched (#9473): a made-up kit from a file server on loopback, nothing built.
 step ready node --test tools/dev/ready.test.mjs
 # What a copy says and does about the time its computer slept (#10888).

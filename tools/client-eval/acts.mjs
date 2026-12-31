@@ -9,8 +9,8 @@
 //
 //   node tools/client-eval/acts.mjs run --dir .local/<fresh> [--out <results.json>]
 //
-// `run` starts tools/playtest/arena/new-engine/world.mjs's world of `TEMPLATE` (run.sh: V2_BIN, V2_REPLICA_PKG and
-// V2_WEB name prebuilt parts; SOULS_REPLICA_PKG the client's replica package), pairs two seats (Wren, measured; Otto,
+// `run` starts tools/playtest/arena/new-engine/world.mjs's world of `TEMPLATE` (run.sh: V2_BIN and V2_REPLICA_PKG
+// name prebuilt parts; SOULS_REPLICA_PKG the client's replica package), pairs two seats (Wren, measured; Otto,
 // who only offers a handshake and to hold hands, and takes a seat first), runs `ERRANDS` in order and prints one line per errand and the
 // summary. Fake minds, loopback only, everything under `--dir`. `--out` writes the summary (no addresses or ids).
 //

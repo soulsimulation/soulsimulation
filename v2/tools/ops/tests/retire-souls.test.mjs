@@ -148,13 +148,11 @@ test('a figure nobody lives in goes by its id, and one account\'s Souls go by th
   const base = realpathSync(mkdtempSync(join(tmpdir().length > 40 ? '/tmp' : tmpdir(), 'retire-'))), dir = join(base, 'pond');
   let c = null, agent = null;
   t.after(async () => { if (c && c.p.exitCode === null && c.p.signalCode === null) await stop(c); agent?.kill('SIGTERM'); rmSync(base, { recursive: true, force: true }); });
-  mkdirSync(join(base, 'page'));
-  writeFileSync(join(base, 'page/index.html'), '<!doctype html><title>no page is looked at here</title>');
   const port = await freePorts(undefined, undefined, 6), key = randomBytes(32).toString('hex'), host = { key: join(base, 'host.key'), port: port + 5 }, refuse = join(base, 'refuse');
   writeFileSync(host.key, key, { mode: 0o600 });
   agent = spawn(process.execPath, ['--input-type=module', '-e', HOST, String(host.port), key, join(dir, 'world'), refuse], { stdio: ['ignore', 'pipe', 'inherit'] });
   await new Promise((ok, fail) => { agent.stdout.once('data', ok); agent.once('exit', (code) => fail(new Error(`the host agent's stand-in ended (${code})`))); });
-  const env = { V2_BIN: mapped(base, dir, host), V2_REPLICA_PKG: PKG, V2_WEB: join(base, 'page') };
+  const env = { V2_BIN: mapped(base, dir, host), V2_REPLICA_PKG: PKG };
   c = await begin(['--copy', 'pond-village', '--dir', dir, '--port', String(port)], env);
   const god = command(join(dir, 'god')), directory = `http://${['127', 0, 0, 1].join('.')}:${port + 1}`;
   const did = (a) => { assert.ok(a.ok && (a.phase ?? 'done') === 'done', JSON.stringify(a).slice(0, 800)); return a; };
