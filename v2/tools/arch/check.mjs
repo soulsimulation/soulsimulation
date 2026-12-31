@@ -124,9 +124,10 @@ export function floats(file, src) {
 // G1e (#3532): the served-edit test drives a real gateway. These dependencies stay test-only;
 // listing them here never permits them in worldd's normal or build dependencies, or in another crate.
 // templates: test-only: tests/serve.rs rehearses a world forked from a published template (#5066).
+// testkit: test-only: the helpers that several of worldd's test files share (#12300).
 // directoryd: test-only: gatewayd's tests/creator.rs asks the real directory who a session is (#9787).
 export const DEV_ALLOWED = {
-  worldd: ['gatewayd', 'tokio', 'tokio-tungstenite', 'futures-util', 'axum', 'templates'],
+  worldd: ['gatewayd', 'tokio', 'tokio-tungstenite', 'futures-util', 'axum', 'templates', 'testkit'],
   gatewayd: ['directoryd'],
 };
 

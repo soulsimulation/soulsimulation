@@ -124,12 +124,8 @@ use replica::pose::{Frame, HandOff, Pose, Quat, Support, Vec3};
 use replica::rules::json::{self, Value as Json};
 use sim::controller::Stance;
 use sim::recorder::Input;
-use tokio::net::TcpStream;
 use tokio_tungstenite::tungstenite::Message;
-use tokio_tungstenite::{MaybeTlsStream, WebSocketStream};
 use worldd::answers;
-
-type Ws = WebSocketStream<MaybeTlsStream<TcpStream>>;
 
 // ---- The limits (the header says where each comes from) ----
 
@@ -167,6 +163,7 @@ enum Said {
 }
 
 use Said::{Fail, NoResult, Pass};
+use testkit::web::Ws;
 
 type Checks = Vec<(&'static str, Said)>;
 

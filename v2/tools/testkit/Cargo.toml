@@ -1,0 +1,17 @@
+[package]
+name = "testkit"
+version = "0.0.0"
+edition.workspace = true
+publish.workspace = true
+description = "Helpers that several of worldd's test files share (#12300). For tests only."
+
+[dependencies]
+replica = { path = "../../crates/replica" }
+sim = { path = "../../crates/sim" }
+worldd = { path = "../../crates/worldd" }
+import-eden = { path = "../import-eden" }
+testworld = { path = "../testworld" }
+libc = "0.2"
+tokio = { version = "1", features = ["net", "time"] }
+tokio-tungstenite = "0.29"
+futures-util = { version = "0.3", default-features = false, features = ["sink"] }

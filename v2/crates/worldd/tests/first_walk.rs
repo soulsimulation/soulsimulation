@@ -31,7 +31,7 @@ use replica::pose::{Pose, Quat, Support, Vec3};
 use replica::world_model::Audience;
 use worldd::answers::{self, JOIN};
 
-mod world_child;
+use testkit::world_child;
 use world_child::SpawnWorld;
 
 /// The world's end of the gateway's socket, as one Soul or as the world's creator: who acts, the last sequence it used,

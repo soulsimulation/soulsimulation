@@ -47,7 +47,7 @@ use worldd::answers::{self, JOIN};
 
 mod body_steps;
 use body_steps::{Row, STEP, flat, in_world, jumps, jumps_over, parts, rows, rows_at};
-mod world_child;
+use testkit::world_child;
 use world_child::SpawnWorld;
 
 /// The world's end of the gateway's socket, as one Soul: its socket, id, last sequence and the world's lineage.

@@ -19,30 +19,29 @@
 use std::collections::BTreeMap;
 use std::io::{BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+use std::process::{Command, Stdio};
 use std::sync::Arc;
-use std::sync::mpsc::{Receiver, channel};
+use std::sync::mpsc::channel;
 use std::time::{Duration, Instant};
 
-use futures_util::{SinkExt, StreamExt};
 use gatewayd::receipts::Receipts;
 use gatewayd::token::{Grant, Token, Tokens};
 use gatewayd::{Gateway, Log, resume, socket, world_link};
-use replica::effects::{Actor, Body, Cause, Change, Effect, Part};
-use replica::encode::{Name, Value, decode, encode, from_hex};
+use replica::effects::{Actor, Body, Cause, Change, Effect};
+use replica::encode::{Name, Value, encode, from_hex};
 use replica::ids::{Id, Scope, Version};
 use replica::intents::{Hello, Intent, PROTOCOL, Target};
 use replica::rules::json;
 use replica::world_model::plain;
-use tokio::net::TcpStream;
-use tokio_tungstenite::tungstenite::Message;
-use tokio_tungstenite::{MaybeTlsStream, WebSocketStream};
 use worldd::answers;
 
-mod world_child;
+use testkit::files::scratch;
+use testkit::log::effects;
+use testkit::served::Served;
+use testkit::values::int;
+use testkit::web::{Ws, next, put};
+use testkit::world_child;
 use world_child::SpawnWorld;
-
-type Ws = WebSocketStream<MaybeTlsStream<TcpStream>>;
 
 const BUILD: [u8; 4] = [0x12, 0x20, 0xb1, 0x00];
 const GAME: &str = "eden:turn_test_activity";
@@ -118,14 +117,6 @@ const ENTRY: &str = r#"{
   }
 }"#;
 
-fn scratch(tag: &str) -> PathBuf {
-    // Short: a Unix socket's path is at most 104 bytes on macOS.
-    let d = std::env::temp_dir().join(format!("{tag}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&d);
-    std::fs::create_dir_all(&d).expect("a scratch folder");
-    d
-}
-
 /// N2's test world with the board standing on the open ground beside where the Souls are born, and the folder of
 /// entries: the game and the body.
 fn world(d: &Path) -> String {
@@ -170,25 +161,6 @@ fn world(d: &Path) -> String {
         }
     }
     f.to_json()
-}
-
-/// A running `worldd serve`, its output lines on a channel.
-struct Served {
-    child: Child,
-    lines: Receiver<String>,
-}
-
-impl Served {
-    fn line(&self, prefix: &str, secs: u64) -> String {
-        world_child::line(&self.lines, self.child.id(), prefix, secs)
-    }
-}
-
-impl Drop for Served {
-    fn drop(&mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
-    }
 }
 
 /// `worldd seed` of `facts` with the entries in `d`, two Souls born at [`BORN`]; then `worldd serve` on `socket`.
@@ -259,20 +231,6 @@ fn game_kind(dir: &Path) -> Value {
         Value::Text(Name::new(p).unwrap()),
         Value::Bytes(from_hex(hex).unwrap()),
     ])
-}
-
-/// Every effect the world's log holds now.
-fn effects(dir: &Path) -> Vec<Effect> {
-    let bytes = std::fs::read(dir.join("log")).unwrap_or_default();
-    let Ok(r) = sim::log::recover(&bytes) else {
-        return Vec::new();
-    };
-    r.records
-        .into_iter()
-        .filter(|r| !sim::recorder::is_input(r))
-        .filter_map(|r| Part::read(&r).ok())
-        .flat_map(|p| p.effects)
-        .collect()
 }
 
 /// The first id `find` picks from the log's effects, within 20 s (the log reaches the disk beside the answer).
@@ -375,27 +333,6 @@ async fn activities_become(dir: &Path, want: u64) -> Option<u64> {
         }
         tokio::time::sleep(Duration::from_millis(250)).await;
     }
-}
-
-fn int(v: i64) -> Value {
-    u64::try_from(v).map_or_else(|_| Value::Nint(v.unsigned_abs() - 1), Value::Uint)
-}
-
-async fn next(ws: &mut Ws) -> Value {
-    loop {
-        let m = tokio::time::timeout(Duration::from_secs(90), ws.next())
-            .await
-            .expect("an answer within 90 s")
-            .expect("the socket is open")
-            .expect("a message");
-        if let Message::Binary(b) = m {
-            return decode(&b).unwrap().value;
-        }
-    }
-}
-
-async fn put(ws: &mut Ws, bytes: Vec<u8>) {
-    ws.send(Message::Binary(bytes.into())).await.unwrap();
 }
 
 /// One Soul on its own connection through the gateway, signed in with its own token.

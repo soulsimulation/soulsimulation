@@ -1269,6 +1269,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "testkit"
+version = "0.0.0"
+dependencies = [
+ "futures-util",
+ "import-eden",
+ "libc",
+ "replica",
+ "sim",
+ "testworld",
+ "tokio",
+ "tokio-tungstenite",
+ "worldd",
+]
+
+[[package]]
 name = "testworld"
 version = "0.0.0"
 dependencies = [
@@ -1717,6 +1732,7 @@ dependencies = [
  "skills",
  "supervisor",
  "templates",
+ "testkit",
  "testworld",
  "tikv-jemalloc-ctl",
  "tikv-jemallocator",

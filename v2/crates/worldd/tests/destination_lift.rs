@@ -1,9 +1,8 @@
 //! #7761: a two-grip crate lift prepares, aborts, and retries without losing canonical support.
 use replica::activity::ActivityKind;
 use replica::apply::Replica;
-use replica::bodies::{Class, Family, Resource};
 use replica::effects::{Actor, Body, Cause, Change, ChangeRec, Effect, Envelope, Part, Rest};
-use replica::encode::{Name, Value};
+use replica::encode::Value;
 use replica::ids::{Id, Scope};
 use replica::pose::{Frame, Pose, Quat, Support, Vec3};
 use replica::rules::json::{Value as Json, parse};
@@ -13,6 +12,8 @@ use sim::links::Doors;
 use sim::walk::town::Town;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
+use testkit::bodies::hands_and_voice as humanoid;
+use testkit::values::{full, name};
 use worldd::bodies::Bodies;
 use worldd::engine::{Act, Engine, Verb};
 
@@ -21,34 +22,9 @@ const WALKER: &str = "test:walker";
 const CRATE: &str = "test:load";
 const CARRY: &str = "test:carry";
 const OPEN_GROUND: &str = "eden:ground";
-fn name(s: &str) -> Name {
-    Name::new(s).unwrap()
-}
-
-fn full(plain: &str, n: u8) -> String {
-    format!("{plain}@1220{}{n:02x}", "00".repeat(31))
-}
 
 fn fullname(plain: &str) -> String {
     kinds().into_iter().find(|(p, _)| *p == plain).unwrap().1
-}
-
-fn humanoid() -> Family {
-    let r = |n: &str, class, slot| Resource {
-        name: name(n),
-        class,
-        slot,
-    };
-    Family {
-        name: name("souls:humanoid"),
-        resources: vec![
-            r("souls:leg-left", Class::Locomotion, None),
-            r("souls:leg-right", Class::Locomotion, None),
-            r("souls:hand-left", Class::Manipulator, Some(1)),
-            r("souls:hand-right", Class::Manipulator, Some(2)),
-            r("souls:voice", Class::Voice, None),
-        ],
-    }
 }
 
 fn ground() -> Id {

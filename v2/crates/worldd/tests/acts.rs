@@ -12,6 +12,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::io::{Read, Write};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::time::Duration;
+use testkit::values::{full, name};
 
 use import_eden::Import;
 use replica::activity::ActivityKind;
@@ -52,14 +53,6 @@ fn progress_once(frame: &[u8]) -> bool {
 }
 
 const LINEAGE: Scope = Scope([0xc2; 16]);
-
-fn name(s: &str) -> Name {
-    Name::new(s).unwrap()
-}
-
-fn full(plain: &str, n: u8) -> String {
-    format!("{plain}@1220{}{n:02x}", "00".repeat(31))
-}
 
 const PLACE: &str = "souls:place";
 const WALKER: &str = "test:walker";

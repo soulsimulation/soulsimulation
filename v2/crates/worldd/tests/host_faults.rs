@@ -13,6 +13,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::mpsc::{Receiver, channel};
 use std::time::{Duration, Instant};
+use testkit::files::scratch;
 
 use replica::effects::{Actor, Part};
 use replica::encode::{Name, Value, decode, encode, from_hex};
@@ -23,21 +24,13 @@ use worldd::answers;
 
 mod end_group;
 mod full_pipe;
-mod world_child;
 use end_group::end_group;
 use full_pipe::fill;
+use testkit::world_child;
 use world_child::SpawnWorld;
 
 fn worldd() -> Command {
     Command::new(env!("CARGO_BIN_EXE_worldd"))
-}
-
-fn scratch(tag: &str) -> PathBuf {
-    // Short: a Unix socket's path is at most 104 bytes on macOS.
-    let d = std::env::temp_dir().join(format!("{tag}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&d);
-    std::fs::create_dir_all(&d).expect("a scratch folder");
-    d
 }
 
 /// The small file system test `name` fills, emptied: `$WORLDD_SMALL_DISKS/<name>`, mounted there beforehand (ci.yml

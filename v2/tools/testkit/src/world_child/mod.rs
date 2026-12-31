@@ -113,7 +113,6 @@ mod starter {
 /// checkout or the build folder, whose paths run as long as the folder they sit in and can pass the socket-path limit
 /// (104 bytes on macOS, 108 on Linux; `views-socket` then refuses the world's start). `tag` names one run, so it is
 /// unique to the test process. A served world binds `s` here and its views `s.views` beside it.
-#[allow(dead_code)]
 pub fn socket_dir(tag: &str) -> std::path::PathBuf {
     let d = std::env::temp_dir().join(format!("souls-{tag}"));
     std::fs::create_dir_all(&d).expect("a folder for the test's sockets");
@@ -130,7 +129,7 @@ pub fn socket_dir(tag: &str) -> std::path::PathBuf {
 /// every line of stdout the world wrote after it: what a start says of itself on stderr is there once the test reads
 /// `listening`. Two threads, one for each pipe, do not keep that order (#9548).
 // A real process on the real clock.
-#[allow(dead_code, clippy::disallowed_methods)]
+#[allow(clippy::disallowed_methods)]
 pub fn lines(
     out: std::process::ChildStdout,
     err: std::process::ChildStderr,
@@ -203,7 +202,7 @@ pub fn lines(
 /// the process `pid` ended, or that it still runs, and the last lines it printed: a world that refuses its start says
 /// why and ends, and the test's failure is then all there is to read (#9548).
 // A real process on the real clock.
-#[allow(dead_code, clippy::disallowed_methods)]
+#[allow(clippy::disallowed_methods)]
 pub fn line(lines: &Receiver<String>, pid: u32, prefix: &str, secs: u64) -> String {
     const LAST: usize = 40;
     let end = std::time::Instant::now() + std::time::Duration::from_secs(secs);
@@ -223,7 +222,7 @@ pub fn line(lines: &Receiver<String>, pid: u32, prefix: &str, secs: u64) -> Stri
 /// How the child `pid` ended, read without reaping it (its `Drop` still waits for it): an exit code or a signal, or
 /// that it is still running. Its pipes close as it exits, so the end is looked for a little while.
 // A real process on the real clock.
-#[allow(dead_code, clippy::disallowed_methods)]
+#[allow(clippy::disallowed_methods)]
 pub fn ended(pid: u32) -> String {
     let until = std::time::Instant::now() + std::time::Duration::from_secs(2);
     loop {

@@ -31,12 +31,10 @@ use replica::pose::Vec3;
 use replica::rules::json;
 use replica::world_model::plain;
 use sim::activity::carry::Load;
-use tokio::net::TcpStream;
+use testkit::values::int;
+use testkit::web::Ws;
 use tokio_tungstenite::tungstenite::Message;
-use tokio_tungstenite::{MaybeTlsStream, WebSocketStream};
 use worldd::answers;
-
-type Ws = WebSocketStream<MaybeTlsStream<TcpStream>>;
 
 const BUILD: [u8; 4] = [0x12, 0x20, 0xc4, 0x01];
 const M: i64 = 1_000_000;
@@ -61,10 +59,6 @@ const START_S: u64 = 5;
 
 fn plan(a: Vec3, b: Vec3) -> i64 {
     (i128::from(a.x - b.x).pow(2) + i128::from(a.z - b.z).pow(2)).isqrt() as i64
-}
-
-fn int(v: i64) -> Value {
-    u64::try_from(v).map_or_else(|_| Value::Nint(v.unsigned_abs() - 1), Value::Uint)
 }
 
 fn point(p: Vec3) -> BTreeMap<u64, Value> {

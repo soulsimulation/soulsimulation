@@ -6,34 +6,19 @@
 //!
 //! In process, through the world's bodies ([`worldd::bodies::Bodies`]), as `worldd serve` answers the gateway's walk.
 
-use replica::bodies::{Class, Family, Resource};
 use replica::effects::Actor;
-use replica::encode::Name;
 use replica::ids::{Id, Scope};
 use replica::kinds::sizes::{Build, Size};
 use replica::pose::{Frame, Quat, Vec3};
 use sim::links::{Building, Doors, Kind};
 use sim::walk::town::Town;
+use testkit::bodies::legs as humanoid;
 use worldd::bodies::{Ask, Asked, Bodies};
 
 const TICK: i64 = 50_000;
 
 fn id(n: u64) -> Id {
     Id::new(Scope([0x90; 16]), n).unwrap()
-}
-
-fn humanoid() -> Family {
-    Family {
-        name: Name::new("souls:humanoid").unwrap(),
-        resources: ["souls:leg-left", "souls:leg-right"]
-            .into_iter()
-            .map(|s| Resource {
-                name: Name::new(s).unwrap(),
-                class: Class::Locomotion,
-                slot: None,
-            })
-            .collect(),
-    }
 }
 
 #[test]

@@ -16,6 +16,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::mpsc::{Receiver, channel};
 use std::time::{Duration, Instant};
+use testkit::values::name;
 
 use replica::activity::ActivityKind;
 use replica::apply::Replica;
@@ -34,17 +35,13 @@ use sim::log::{FileStore, Log};
 use worldd::answers::{self, STATE};
 use worldd::loose::{Ends, lives};
 
-mod world_child;
+use testkit::world_child;
 use world_child::SpawnWorld;
 
 const SECOND: Micros = 1_000_000;
 /// The test entry's kind and its lifetime loose.
 const KIND: &str = "testworld:box";
 const LIFE: Micros = 10 * SECOND;
-
-fn name(s: &str) -> Name {
-    Name::new(s).expect("a name")
-}
 
 fn facts() -> String {
     testworld::generate(1, 0).expect("the test world").text

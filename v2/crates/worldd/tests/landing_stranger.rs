@@ -9,6 +9,9 @@
 //! The load is a plain two-grip crate with no assembly roles: the rule is the general one. Adapted from the #5735
 //! walk-map cases (b3, b5) on the V1 integration branch.
 #![allow(clippy::disallowed_methods)]
+use replica::encode::decode;
+use testkit::crate_world::crate_entry;
+use testkit::served::{last_row, read_answer, rest, socket_answer};
 
 include!("landing_stranger/support.rs");
 
@@ -26,23 +29,6 @@ fn scratch(tag: &str) -> PathBuf {
 
 fn p(x: i64, z: i64) -> Vec3 {
     Vec3::new(-36 * M + x, 0, 30 * M + z)
-}
-
-/// A two-grip load with no assembly roles or joint rules.
-fn crate_entry() -> json::Value {
-    json::parse(
-        r#"{
-      "format":"souls-entry/1", "kind":"test:crate", "owner":"thing",
-      "points": {
-        "left":{"role":"grip","at_mm":[0,300,-1000]},
-        "middle":{"role":"grip","at_mm":[0,300,0]},
-        "right":{"role":"grip","at_mm":[0,300,1000]}
-      },
-      "geometry":{"bounds_mm":[600,600,2000],"solids_mm":[[0,0,300,1000,0,0,600]]},
-      "motion":{"how":"two_hands"}, "loose":{"ever":true}
-    }"#,
-    )
-    .unwrap()
 }
 
 /// N2's test world with the crate lying on the open ground, away from its buildings.
@@ -328,7 +314,6 @@ impl Case {
 
 include!("landing_stranger/sitter.rs");
 include!("landing_stranger/early_answer.rs");
-include!("landing_stranger/positions.rs");
 include!("landing_stranger/released_map.rs");
 include!("landing_stranger/driven_round.rs");
 include!("landing_stranger/owed_landing.rs");

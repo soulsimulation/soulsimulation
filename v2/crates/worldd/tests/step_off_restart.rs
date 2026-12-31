@@ -5,11 +5,11 @@
 //! taken away meanwhile, or somebody stands in the way, the start does as it did before.
 
 use std::collections::BTreeMap;
+use testkit::bodies::legs as humanoid;
 
 use import_eden::Import;
-use replica::bodies::{Class, Family, Resource};
 use replica::effects::{Actor, Header, schema_hash};
-use replica::encode::{Name, Value, encode};
+use replica::encode::{Value, encode};
 use replica::ids::{Hash, Id, Purpose, Scope};
 use replica::moves::Place;
 use replica::pose::{Frame, Pose, Quat, Support, Vec3};
@@ -36,18 +36,6 @@ fn stander() -> Id {
 }
 fn sitter() -> Id {
     id(3)
-}
-
-fn humanoid() -> Family {
-    let r = |n: &str| Resource {
-        name: Name::new(n).unwrap(),
-        class: Class::Locomotion,
-        slot: None,
-    };
-    Family {
-        name: Name::new("souls:humanoid").unwrap(),
-        resources: vec![r("souls:leg-left"), r("souls:leg-right")],
-    }
 }
 
 /// A thing with one row of places on an open ground, its boxes mm in its own frame, and a chair 5 m west of it.

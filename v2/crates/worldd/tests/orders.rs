@@ -4,11 +4,12 @@
 //!
 //! `cargo test -p worldd --test orders -- --nocapture` prints the head's path.
 use std::collections::BTreeMap;
+use testkit::values::name;
 
 use import_eden::json::{self, Json};
 use replica::bodies::{Class, Family, Resource};
 use replica::effects::{Actor, Header, schema_hash};
-use replica::encode::{Name, Value, encode};
+use replica::encode::{Value, encode};
 use replica::ids::{Hash, Id, Purpose, Scope};
 use replica::intents::{Intent, Target};
 use replica::moves::Place;
@@ -20,9 +21,7 @@ use sim::walk::town::Town;
 use worldd::bodies::{Ask, Asked, Bodies};
 
 const TICK: i64 = 50_000;
-fn name(s: &str) -> Name {
-    Name::new(s).unwrap()
-}
+
 fn id(n: u64) -> Id {
     Id::new(Scope([0x93; 16]), n).unwrap()
 }

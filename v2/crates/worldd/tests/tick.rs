@@ -9,11 +9,12 @@ use std::collections::BTreeMap;
 use std::sync::mpsc::{Receiver, channel};
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
+use testkit::values::name;
 
 use import_eden::Import;
 use replica::bodies::{Class, Family, Resource, SkillShape};
 use replica::effects::{Actor, Header, Part, Refusal, fixture_bytes, read_id, schema_hash};
-use replica::encode::{Name, Value, decode, encode};
+use replica::encode::{Value, decode, encode};
 use replica::host::{Host, Progress, Skill};
 use replica::ids::{Hash, Id, Purpose, Scope, Version};
 use replica::intents::{Intent, Target};
@@ -46,10 +47,6 @@ const LINEAGE: Scope = Scope([0x18; 16]);
 const CHAIR: &str = include_str!("../../replica/fixtures/seats/chair.diag");
 /// Ten minutes of 50 ms ticks.
 const TEN_MINUTES: i64 = 12_000;
-
-fn name(s: &str) -> Name {
-    Name::new(s).unwrap()
-}
 
 fn humanoid() -> Family {
     let r = |n: &str| Resource {

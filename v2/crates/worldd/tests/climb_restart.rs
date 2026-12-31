@@ -5,11 +5,12 @@
 //! water or its own thing's boxes, never another cut); with no clean way it is left there, and the others start.
 
 use std::collections::BTreeMap;
+use testkit::bodies::legs as humanoid;
+use testkit::values::b64;
 
 use import_eden::Import;
-use replica::bodies::{Class, Family, Resource};
 use replica::effects::{Actor, Header, schema_hash};
-use replica::encode::{Name, Value, encode};
+use replica::encode::{Value, encode};
 use replica::ids::{Hash, Id, Purpose, Scope};
 use replica::kinds::sizes::{Build, Size};
 use replica::moves::Place;
@@ -24,18 +25,6 @@ const S: i64 = 1_000_000;
 
 fn id(n: u64) -> Id {
     Id::new(Scope([0x3d; 16]), n).unwrap()
-}
-
-fn humanoid() -> Family {
-    let r = |n: &str| Resource {
-        name: Name::new(n).unwrap(),
-        class: Class::Locomotion,
-        slot: None,
-    };
-    Family {
-        name: Name::new("souls:humanoid").unwrap(),
-        resources: vec![r("souls:leg-left"), r("souls:leg-right")],
-    }
 }
 
 /// N2's test world as a town, and its ground.
@@ -1232,25 +1221,6 @@ fn ground_sealed_off_from_the_main_ground_is_named_sealed() {
         !view.sealed(ground, Vec3::ZERO) && view.sealed(ground, OUTSIDE),
         "the entry's part is the main ground, whatever its size"
     );
-}
-
-/// Standard base64, for the terrain written in a test.
-fn b64(bytes: &[u8]) -> String {
-    const A: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    let mut s = String::new();
-    for c in bytes.chunks(3) {
-        let n = (u32::from(c[0]) << 16)
-            | (u32::from(*c.get(1).unwrap_or(&0)) << 8)
-            | u32::from(*c.get(2).unwrap_or(&0));
-        for k in 0..4 {
-            if k <= c.len() {
-                s.push(A[(n >> (18 - 6 * k) & 63) as usize] as char);
-            } else {
-                s.push('=');
-            }
-        }
-    }
-    s
 }
 
 /// A small island in a large sea: four 16 m terrain tiles under one sea at -0.2 m, the bed 1 m down everywhere but

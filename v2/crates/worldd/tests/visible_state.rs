@@ -37,7 +37,7 @@ use replica::intents::{Intent, Target};
 use replica::rules::json::{self, Value as Json};
 use worldd::answers::{self, JOIN};
 
-mod world_child;
+use testkit::world_child;
 use world_child::SpawnWorld;
 
 /// The entries' state fields read here (their `n`): a lamp's and a screen's `on`, a door's `open`.

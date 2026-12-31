@@ -25,16 +25,17 @@ use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::mpsc::channel;
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
+use testkit::bodies::hands_and_voice as humanoid;
+use testkit::values::name;
 
 use import_eden::Import;
 use replica::activity::{ActivityKind, MEMBER, OFFER_DECLINED};
 use replica::apply::Replica;
-use replica::bodies::{Class, Family, Resource};
 use replica::effects::{
     Actor, Body, Cause, Change, ChangeRec, Effect, Envelope, Header, Part, Rest, fixture_bytes,
     read_id, schema_hash,
 };
-use replica::encode::{Name, Value, decode, encode};
+use replica::encode::{Value, decode, encode};
 use replica::ids::{Hash, Id, Purpose, Scope, Version};
 use replica::intents::{Intent, Target};
 use replica::pose::{Frame, Pose, Quat, Support, Vec3};
@@ -57,10 +58,6 @@ const LINEAGE: Scope = Scope([0xe2; 16]);
 const PLACE: &str = "souls:place";
 /// A Soul's body: the kind the view tier follows (#8719).
 const WALKER: &str = "souls:body";
-
-fn name(s: &str) -> Name {
-    Name::new(s).unwrap()
-}
 
 /// The conversation's kind, as the fixture writes it.
 fn conversation() -> ActivityKind {
@@ -99,24 +96,6 @@ fn kinds() -> Vec<(&'static str, String)> {
 
 fn full(plain: &str) -> String {
     kinds().into_iter().find(|(p, _)| *p == plain).unwrap().1
-}
-
-fn humanoid() -> Family {
-    let r = |n: &str, class, slot| Resource {
-        name: name(n),
-        class,
-        slot,
-    };
-    Family {
-        name: name("souls:humanoid"),
-        resources: vec![
-            r("souls:leg-left", Class::Locomotion, None),
-            r("souls:leg-right", Class::Locomotion, None),
-            r("souls:hand-left", Class::Manipulator, Some(1)),
-            r("souls:hand-right", Class::Manipulator, Some(2)),
-            r("souls:voice", Class::Voice, None),
-        ],
-    }
 }
 
 /// N2's test world as a town and its ground (the replica's zone is rooted at that ground).

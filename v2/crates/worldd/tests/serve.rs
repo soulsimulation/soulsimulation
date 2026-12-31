@@ -11,6 +11,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::mpsc::{Receiver, channel};
 use std::time::{Duration, Instant};
+use testkit::files::scratch;
 
 use replica::audience::references;
 use replica::effects::{Actor, Body, Change, Part};
@@ -23,8 +24,8 @@ use sim::text::{Grade, Store};
 use worldd::answers::{self, STATE};
 
 mod full_pipe;
-mod world_child;
 use full_pipe::fill;
+use testkit::world_child;
 use world_child::{SpawnWorld, ended};
 
 thread_local! {
@@ -46,14 +47,6 @@ fn progress_once(frame: &[u8]) -> bool {
 
 fn worldd() -> Command {
     Command::new(env!("CARGO_BIN_EXE_worldd"))
-}
-
-fn scratch(tag: &str) -> PathBuf {
-    // Short: a Unix socket's path is at most 104 bytes on macOS.
-    let d = std::env::temp_dir().join(format!("{tag}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&d);
-    std::fs::create_dir_all(&d).expect("a scratch folder");
-    d
 }
 
 /// A running `worldd serve`, its stdout and stderr lines on one channel.

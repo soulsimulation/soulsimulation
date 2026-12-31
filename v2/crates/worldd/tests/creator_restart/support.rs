@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex, Weak};
 use std::sync::mpsc::{Receiver, channel};
 use std::time::{Duration, Instant};
 
-use futures_util::{SinkExt, StreamExt};
+use futures_util::StreamExt;
 use gatewayd::receipts::Receipts;
 use gatewayd::token::{Grant, Token, Tokens};
 use gatewayd::{Gateway, Log, resume, socket, world_link};
@@ -15,30 +15,21 @@ use replica::edit::wire::{VERB, parameters};
 use replica::edit::{Op, Ref, Spot};
 use replica::effects::Actor;
 use replica::encode::{Name, Value, decode, encode};
-use replica::ids::{Id, Scope, Version};
+use replica::ids::{Id, Scope};
 use replica::intents::{Hello, Intent, PROTOCOL};
 use replica::pose::{Quat, Support, Vec3};
 use replica::rules::json;
 use replica::world_model::Audience;
-use tokio::net::TcpStream;
 use tokio_tungstenite::tungstenite::Message;
-use tokio_tungstenite::{MaybeTlsStream, WebSocketStream};
 
-#[path = "../world_child/mod.rs"]
-mod world_child;
+use testkit::world_child;
 use world_child::SpawnWorld;
-
-type Ws = WebSocketStream<MaybeTlsStream<TcpStream>>;
+use testkit::files::scratch;
+use testkit::served::thing_slots;
+use testkit::values::basis;
+use testkit::web::{Ws, put};
 
 const BUILD: [u8; 4] = [0x12, 0x20, 0xab, 0xcd];
-
-fn scratch(tag: &str) -> PathBuf {
-    // Short: a Unix socket's path is at most 104 bytes on macOS.
-    let d = std::env::temp_dir().join(format!("{tag}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&d);
-    std::fs::create_dir_all(&d).expect("a scratch folder");
-    d
-}
 
 struct Served {
     child: Arc<Mutex<Child>>,
@@ -201,16 +192,6 @@ fn served_file(w: &Seeded, path: &Path) -> Vec<u8> {
     }
 }
 
-fn basis(lineage: Scope, sequence: u64) -> Value {
-    Version {
-        lineage,
-        zone: Id::new(lineage, 0).unwrap(),
-        epoch: 1,
-        sequence,
-    }
-    .to_value()
-}
-
 fn edit_batch_intent(
     w: &Seeded,
     actor: Actor,
@@ -245,23 +226,6 @@ fn seeded_entries(w: &Seeded) -> Vec<(String, json::Value)> {
             let e = json::parse(&std::fs::read_to_string(f.ok()?.path()).ok()?).ok()?;
             Some((e.get("kind")?.str()?.to_owned(), e))
         })
-        .collect()
-}
-
-fn thing_slots(
-    entries: &[(String, json::Value)],
-    name: &str,
-) -> BTreeMap<u64, std::collections::BTreeSet<String>> {
-    let plain = name.split('@').next().unwrap_or(name);
-    let slots = entries
-        .iter()
-        .find(|(k, _)| format!("{k}_activity") == plain)
-        .and_then(|(_, e)| e.get("slots"))
-        .and_then(json::Value::obj);
-    (1..)
-        .zip(slots.unwrap_or(&[]))
-        .filter(|(_, (_, s))| s.get("admits").and_then(json::Value::str) == Some("thing"))
-        .map(|(n, _)| (n, ["thing".to_owned()].into()))
         .collect()
 }
 
@@ -461,10 +425,6 @@ async fn next(ws: &mut Ws) -> Value {
             return decode(&b).unwrap().value;
         }
     }
-}
-
-async fn put(ws: &mut Ws, bytes: Vec<u8>) {
-    ws.send(Message::Binary(bytes.into())).await.unwrap();
 }
 
 async fn gateway(socket: &Path, creators: &[Actor]) -> (String, Vec<Token>) {
