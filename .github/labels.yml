@@ -18,7 +18,7 @@
 
 # area
 - { name: "area:web", color: "bfd4f2", description: "Browser client (apps/web)" }
-- { name: "area:server", color: "bfd4f2", description: "World server (apps/server)" }
+- { name: "area:server", color: "bfd4f2", description: "World server (v2/crates)" }
 - { name: "area:souls", color: "bfd4f2", description: "Soul agents, intents, brain" }
 - { name: "area:engine", color: "bfd4f2", description: "Engines, navigation, kernel, protocol (packages/)" }
 - { name: "area:god", color: "bfd4f2", description: "World building tools (god skill, launcher)" }
