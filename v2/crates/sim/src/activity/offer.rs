@@ -1385,11 +1385,7 @@ impl Activities {
     /// writes `souls:offer-lapsed` naming the bodies that did not answer, addressed to the asker, and ends the offer's
     /// node if nobody accepted. A pair's lapse, when it has not started, ends its node the same way, and the asker's
     /// next pair may start.
-    pub fn lapse(
-        &mut self,
-        tree: &mut Tree,
-        t: &Timer,
-    ) -> Option<R<()>> {
+    pub fn lapse(&mut self, tree: &mut Tree, t: &Timer) -> Option<R<()>> {
         let pair = match t.name.as_str() {
             OFFER_TIMER => false,
             PAIR_TIMER => true,
@@ -1499,12 +1495,7 @@ impl Activities {
         Ok(())
     }
 
-    fn lapse_pair(
-        &mut self,
-        tree: &mut Tree,
-        pair: Id,
-        now: Micros,
-    ) -> R<()> {
+    fn lapse_pair(&mut self, tree: &mut Tree, pair: Id, now: Micros) -> R<()> {
         let Some(p) = self.offers.pairs.remove(&pair) else {
             return Ok(());
         };
