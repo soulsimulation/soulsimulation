@@ -837,6 +837,9 @@ fn i11753_the_other_needs_of_what_is_full_are_asked() {
     r.world.stop();
 }
 
+/// How an act ended: done, or the name and the words of its refusal.
+type Ended = Result<(), (String, String)>;
+
 /// Two walkers, each with one of `kind` holding `much` in its hand, and `more`: both do `form` with `arg` at once.
 /// How each ended, with the words of a refusal.
 fn two_at_once(
@@ -844,7 +847,7 @@ fn two_at_once(
     more: Vec<Thing>,
     form: &str,
     arg: (&str, Id),
-) -> (Round, [Result<(), (String, String)>; 2]) {
+) -> (Round, [Ended; 2]) {
     let (one, two) = (it(), id(134));
     let by_w2 = Vec3::new(at2().x, 0, at2().z - 600_000);
     let mut things = vec![
