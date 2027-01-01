@@ -1026,7 +1026,8 @@ async function run(stream: URL) {
   setInterval(tick, POLL_MS);
 }
 
-scope.onmessage = (e: MessageEvent<{ few: number } | { stream: string } | { hidden: boolean } | { want: [number, number][] } | { edited: number }>) => {
+scope.onmessage = (e: MessageEvent<{ here: true } | { few: number } | { stream: string } | { hidden: boolean } | { want: [number, number][] } | { edited: number }>) => {
+  if ('here' in e.data) { scope.postMessage(e.data); return; }   // the page's boot watch (index.html) asks whether this file has come
   if ('few' in e.data) { few = e.data.few; return; }
   if ('edited' in e.data) { edited?.(e.data.edited); return; }
   if ('want' in e.data) { land?.want(e.data.want); return; }
