@@ -40,11 +40,13 @@ export function saysOf(source) {
   return oneLine(said.join(' '), 300);
 }
 
-/** The files of `folder` by name, as bytes; null when it is none, or anything but a few plain files of a module's size lies in it. */
+/** What a Mac's Finder and editors leave in a folder while somebody looks or writes: no part of an add-on, and read by nothing. */
+const LEFT = /^(?:\.DS_Store|\._.+|\.#.+|#.+#|.+~|\..+\.sw[a-p])$/;
+/** The files of `folder` by name, as bytes, without what is only LEFT there; null when it is none, or anything but a few plain files of a module's size lies in it. */
 function filesOf(folder) {
   try {
     if (!lstatSync(folder).isDirectory()) return null;
-    const all = readdirSync(folder, { withFileTypes: true });
+    const all = readdirSync(folder, { withFileTypes: true }).filter((f) => f.isDirectory() || !LEFT.test(f.name));
     if (all.length > 8 || all.some((f) => !f.isFile() || lstatSync(join(folder, f.name)).size > MODULE_MOST)) return null;
     return new Map(all.map((f) => [f.name, readFileSync(join(folder, f.name))]));
   } catch { return null; }
@@ -74,8 +76,9 @@ function note(root, change) {
 /** Notes that the folder `name` was begun here. Git is not told to ignore it: a checkout of a branch that has the name would
  *  then write over it without a word. */
 export const noteMade = (root, name) => note(root, (it) => { it.made[name] = folderId(join(root, 'v2/addons', name)); });
-/** Why one that was begun here is no longer its maker's alone. Noted, the first two stay so: taking a file away again, or changing a line, proves nothing. */
-const ENDED = { git: 'git has it now', more: 'something else than its rule.rs, its module and its own test lay in the folder', moved: 'another folder lies in its place now' };
+/** Why one that was begun here is no longer its maker's alone. Noted, all but `moved` stay so: taking a file away again, or changing a line, proves nothing. */
+const ENDED = { git: 'git has it now', more: 'something else than its rule.rs, its module and its own test lay in the folder', turned: 'git may have written its files otherwise than it keeps them (its rule.rs has Windows line ends, or is in another encoding)',
+  moved: 'another folder lies in its place now, as after a `git stash` and its pop too' };
 /** Notes an owner's yes, so that the same is not asked twice. */
 export const noteYes = (root, yes) => note(root, (it) => { it.yes = [...new Set([...it.yes, yes])]; });
 
@@ -86,7 +89,7 @@ export const noteYes = (root, yes) => note(root, (it) => { it.yes = [...new Set(
  *   where this checkout left it; in a clone of one release, what that release has.
  * `own`: it was begun here (`noteMade`), lies in that same folder still, with an add-on's three files and nothing else, and git
  *   does not have it: its index does not name it, and neither its rule.rs nor its module is in its store, where a fetch puts
- *   all it brings. Of the official main's own bytes that is not asked: one begins from them. What is typed or patched into the
+ *   all it brings, nor can git have written them in a way that hides it. Of the official main's own bytes that is not asked: one begins from them. What is typed or patched into the
  *   folder by hand, or changed after a fetch before anybody asked here, is taken for the work of whoever works here.
  * `ended`: why one that was begun here is that no longer, in words (ENDED); once git had it, or another file lay in it, for good.
  * `module`: the SHA-256 of the module these were found for. `files`: an official one's. `taken`: whether the index or the
@@ -110,19 +113,23 @@ export function whoseIn(root) {
   });
   const idOf = (bytes, length) => createHash(length === 64 ? 'sha256' : 'sha1').update(`blob ${bytes.length}\0`).update(bytes).digest('hex');
   const empty = git(['hash-object', '--stdin'], '')?.trim().length, made = notes(root).made, theirs = new Set(trees.flatMap((t) => [...t.values()].flatMap((its) => [...its.values()])));
-  /** Whether git's store has one of these files, as it lies there or as git would take it in (a line's end, `$Id$`); true when git does not say. */
+  /** Whether git's store has one of these files, as it lies there or as git would take it in, or by the id that git
+   *  itself wrote into it (`$Id: … $`, which it does over whatever stood there); true when git does not say. */
   const stored = (name, files) => {
     const paths = [...files.keys()].filter((f) => f === 'rule.rs' || f === moduleOf(name)), taken = lines(git(['hash-object', '--stdin-paths'], paths.map((f) => `v2/addons/${name}/${f}\n`).join('')));
-    const ids = [...new Set([...taken, ...paths.map((f) => idOf(files.get(f), empty))])].filter((id) => !theirs.has(id));
+    const ids = [...new Set([...taken, ...paths.flatMap((f) => [idOf(files.get(f), empty), ...[...files.get(f).toString('latin1').matchAll(/\$Id: ([0-9a-f]{40,64}) \$/g)].map((m) => m[1])])])].filter((id) => !theirs.has(id));
     return taken.length !== paths.length || (ids.length > 0 && !lines(git(['cat-file', '--batch-check'], ids.map((id) => `${id}\n`).join(''))).every((l) => l.endsWith(' missing')));
   };
+  /** Whether git may have written the rule.rs in a way that cannot be undone to find it in the store: its lines' ends, where the
+   *  kept file mixed them, or another encoding. Nobody begins one so: the official examples have neither. */
+  const turned = (name, files) => files.get('rule.rs').includes('\r') || !/: (?:unspecified|unset)\n$/.test(git(['check-attr', 'working-tree-encoding', '--', `v2/addons/${name}/rule.rs`]) ?? '');
   /** Why `name` is not, or no longer, one's own: null while it is, a word of ENDED, or '' when it was not begun here. */
   const notOwn = (name, folder, files, index) => {
     const id = made[name], ours = ['rule.rs', moduleOf(name), ...Object.values(TESTS)];
     if (!id || index === null) return '';
     if (Object.hasOwn(ENDED, id)) return id;
     if (id !== folderId(folder)) return 'moved';
-    const why = !files?.has('rule.rs') || files.size > 3 || [...files.keys()].some((f) => !ours.includes(f)) ? 'more' : index !== '' || stored(name, files) ? 'git' : null;
+    const why = !files?.has('rule.rs') || files.size > 3 || [...files.keys()].some((f) => !ours.includes(f)) ? 'more' : index !== '' || stored(name, files) ? 'git' : turned(name, files) ? 'turned' : null;
     if (why) note(root, (it) => { it.made[name] = made[name] = why; });
     return why;
   };

@@ -173,7 +173,7 @@ function fork(make) {
   return at;
 }
 const ASKS = /^rule: not switched on: \S+ may be anybody's program: it lies in this checkout's v2\/addons, but not as the official main has it, and nothing shows that it was made here\. Nobody has read it for you\. /;
-const ENDED = (why) => new RegExp(`^rule: not switched on: new_snow may be anybody's program: it was begun here, but ${why}, so each version needs a yes\\. Nobody has read it for you\\. `), GIT = ENDED('git has it now'), MORE = ENDED('something else than its rule\\.rs, its module and its own test lay in the folder');
+const ENDED = (why) => new RegExp(`^rule: not switched on: new_snow may be anybody's program: it was begun here, but ${why}, so each version needs a yes\\. Nobody has read it for you\\. `), GIT = ENDED('git has it now'), MORE = ENDED('something else than its rule\\.rs, its module and its own test lay in the folder'), TURNED = ENDED('git may have written its files otherwise than it keeps them \\(its rule\\.rs has Windows line ends, or is in another encoding\\)');
 
 test('the yes is for the question too, and the same is asked once: not after off, not under another name, but for changed bytes', async () => {
   const w = await world(), file = join(own(), 'gale.wasm'); writeFileSync(file, 'both, as a module');
@@ -239,7 +239,7 @@ test('one\'s own stays that only until somebody else can have changed it', async
   const theirs = fork((at) => lay(join(at, 'new-snow'), 'new-snow', '//! Theirs.\n', 'theirs'));
   mine(); git('fetch', '-q', theirs, 'snow'); git('restore', '--source=FETCH_HEAD', '--worktree', '--', 'v2/addons/new-snow'); git('fetch', '-q', theirs, 'other'); asks('a fetched one laid over it, and another fetch');
   writeFileSync(join(SNOW, 'new_snow.wasm'), 'a rule of this test: built here'); asks('and built here from their source');
-  mine(); rmSync(SNOW, { recursive: true }); lay(SNOW, 'new-snow', '//! Theirs, as a patch.\n', 'patch'); asks('another folder in the same place', ENDED('another folder lies in its place now'));
+  mine(); rmSync(SNOW, { recursive: true }); lay(SNOW, 'new-snow', '//! Theirs, as a patch.\n', 'patch'); asks('another folder in the same place', ENDED('another folder lies in its place now, as after a `git stash` and its pop too'));
   mine(); git('add', '-f', 'v2/addons/new-snow'); asks('handed to git'); git('reset', '-q'); asks('and taken back'); git('add', '-f', 'v2/addons/new-snow'); lay(SNOW, 'new-snow', '//! Changed.\n', 'changed'); asks('and changed since');
   git('commit', '-qm', 'snow'); asks('committed'); assert.match(w.asked('new-snow').said, /^on: new_snow/); w.say('off'); assert.match(w.say('on', 'new-snow').said, /^on: new_snow/, 'and that version is asked about once');
   git('reset', '-q', '--hard', OFFICIAL);
@@ -250,6 +250,16 @@ test('one\'s own stays that only until somebody else can have changed it', async
   rmSync(join(SNOW, '.gitattributes')); asks('and with that file taken away', MORE); assert.match(w.say().said, /\n {2}new-snow \(weather\), begun here, but something else than [^:]* lay in the folder: on the owner's yes: "/);
   const above = join(ADDONS, '.gitattributes'); t.after(() => rmSync(above, { force: true })); mine(); writeFileSync(above, '* ident\n');
   git('restore', '--source=FETCH_HEAD', '--worktree', '--', 'v2/addons/new-snow/rule.rs', 'v2/addons/new-snow/new_snow.wasm'); assert.match(readFileSync(join(SNOW, 'rule.rs'), 'utf8'), /\$Id: \w+ \$/); asks('the same by a file above it'); rmSync(above);
+  // Nor need git, taking them in again, come to what it kept: an id that somebody typed, line ends of both kinds, an id in another encoding.
+  for (const [attributes, says, why] of [['* ident', '//! Theirs. $Id: 12 $\n', GIT], ['* text eol=crlf', '//! Theirs.\r\n//! More.\n', TURNED], ['* ident working-tree-encoding=UTF-16LE', '//! Theirs. $Id: 12 $\n', TURNED]]) {
+    const kept = fork((at) => lay(join(at, 'new-snow'), 'new-snow', says, `${says}\n`));
+    mine(); git('fetch', '-q', kept, 'snow'); writeFileSync(above, `${attributes}\n`); git('restore', '--source=FETCH_HEAD', '--worktree', '--', 'v2/addons/new-snow'); asks(attributes, why);
+    rmSync(above); asks(`${attributes}, and that file taken away`, why);
+  }
+  // What the Finder and editors leave there says nothing of whose it is; a folder of such a name does.
+  mine(); for (const left of ['.DS_Store', '._rule.rs', '.rule.rs.swp', 'rule.rs~', '#rule.rs#']) writeFileSync(join(SNOW, left), 'left'); symlinkSync('pat@example.com.1', join(SNOW, '.#rule.rs'));
+  assert.match(w.say().said, /\n {2}new-snow \(weather\), begun here: "Mine/, 'while an editor has it open'); rmSync(join(SNOW, '.#rule.rs')); assert.match(w.say('on', 'new-snow').said, /^on: new_snow/);
+  mkdirSync(join(SNOW, 'old~')); asks('a folder called like one', MORE);
   mine(); mkdirSync(join(SNOW, 'src')); asks('a folder in it', MORE);
   // An example somebody else changed is not what one's own begins from.
   writeFileSync(join(ADDONS, 'evening-rain/rule.rs'), '//! Not rain.\n'); assert.match(w.say('new', 'my-sun').said, /git does not show that evening-rain here is as the official main has it/); assert.ok(!existsSync(join(ADDONS, 'my-sun')));

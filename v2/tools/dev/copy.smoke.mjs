@@ -8,7 +8,7 @@
 import assert from 'node:assert/strict';
 import { execFile, spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { appendFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { connect } from 'node:net';
 import { networkInterfaces, tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -376,10 +376,17 @@ c = await begin(['--dir', dir]);
 assert.deepEqual([soul(c, 'status').soul, god(c, 'describe').nodes.find((n) => n.id === bench).at], [its, [-12, 0, -4]]);
 const stream = new URL(Object.values(JSON.parse(readFileSync(join(dir, 'routes.json'), 'utf8')).worlds)[0].stream, c.world).href;
 assert.match((await fetch(`${stream}pointer`)).headers.get('cache-control'), /no-cache/, 'a browser asks again: the same address has other bytes now');
-// A rule of its own, by the command that start wrote (#11578): the world starts again with it, and again without.
-for (const [words, says] of [[['on', 'evening-rain'], /^on: evening_rain makes the weather: now (clear|rain); next /], [[], /^weather: evening_rain, used since /], [['off'], /^off: the world's own weather again$/m]]) {
-  const r = spawnSync(join(dir, 'rule'), words, { encoding: 'utf8', timeout: 240_000 });
-  assert.match(r.stdout, says, `rule ${words.join(' ')}: ${r.stderr}\n${c.out.slice(-2000)}`);
+// A rule of its own, by the command that start wrote (#11578): the world starts again with it, and again without. This one comes
+// from elsewhere, so it is refused first, and what is run then is the command that the refusal ends with, as a player's agent
+// would after its owner's yes. That yes holds for the same rule by its name too, also in a checkout that has no official main.
+const friends = join(dir, '../from-a-friend/evening-rain'), rule = join(dir, 'rule');
+cpSync(join(import.meta.dirname, '../../addons/evening-rain'), friends, { recursive: true });
+const typed = (line) => { const r = spawnSync('bash', ['-c', line], { encoding: 'utf8', timeout: 240_000 }); return r.stdout + r.stderr; };
+const no = typed(`${rule} on ${friends}`), named = /^rule: not switched on: evening_rain may be anybody's program: .* Only after their own yes, to this one: (.+)$/m.exec(no)?.[1];
+assert.ok(named, no);
+for (const [line, says] of [[named, /^on: evening_rain makes the weather: now (clear|rain); next /m], [rule, /^weather: evening_rain, used since /m], [`${rule} off`, /^off: the world's own weather again$/m], [`${rule} on evening-rain`, /^on: evening_rain makes the weather: now /m], [`${rule} off`, /^off: the world's own weather again$/m]]) {
+  const said = typed(line);
+  assert.match(said, says, `${line}: ${said}\n${c.out.slice(-2000)}`);
 }
 c.ids = running(dir);
 process.kill(-c.p.pid, 'SIGINT'); await c.closed;
