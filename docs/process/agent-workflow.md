@@ -53,6 +53,14 @@ tier, tries a reproduction on a fake-mind world, and marks it ready for an agent
   independent branches or repeatedly rebase just because main moved. Escalate semantic conflicts to the coordinator and the
   relevant owner.
 
+### The plan, and the parts of the project
+
+- **The plan.** [#6385](https://github.com/soulsimulation/soulsimulation/issues/6385) and its linked trackers
+  specify outcomes, candidate order and holds. A task on a list does not launch a worker.
+- **Parts:** engine, world model, Soul Actions, Soul gateway and Soul API, Soul client, creator client, public
+  stream, scene renderer, camera, app shell, identity and directory, infrastructure. Every task names its part, its
+  tranche and any release or live proof it needs.
+
 ### Bounded execution
 
 A worker owns the requested outcome, not an open-ended engineering domain. Record the authorized endpoint (for example, a

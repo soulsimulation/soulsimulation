@@ -43,6 +43,13 @@ opens production: it clicks, and never submits a form or signs in. What measures
 
 Don't re-run a check that passed on the same tree.
 
+## Rules for checks
+
+- **Required checks** (main's ruleset): `ci-ok`, `gitleaks`, `path-guard`, `scrub-guard`, `proof-ok` and `fragment`.
+  `proof-ok` and `fragment` can only pass.
+- **Objects are tested when they change.** A kind's case files run when that kind is added or edited, when the
+  rules that read it change, and nightly. Keep case files to a small sample per kind.
+
 ## Unit tests and typecheck
 
 Every world runs on the new engine, `v2/` (Rust: `worldd`, `gatewayd`, `directoryd`, the page's replica). Its checks:

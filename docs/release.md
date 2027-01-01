@@ -22,6 +22,23 @@ How the version lines relate: [versioning](process/versioning.md).
 | preflight names a missing variable or secret (also Eyes' browser) | [Configuration](release/setup.md#configuration) |
 | you change `release.sh` and have no machine to try it on | [Proving it without a machine](release/setup.md#proving-it-without-a-machine) |
 
+## Rules for every release
+
+- A release needs the owner's approval, given for it or as a standing approval whose conditions all hold. A release is main at the moment
+  it is cut. A real release run on a nightly that is not green or is over 36 hours
+  old asks for its input `nightly_red_reason`: give the reason in one line and go on. It is built by the release run
+  (the engine in `release-v2.yml`'s job `release`, the page in `release.yml`'s job `ship`), deployed, then looked at in a real
+  browser on the real address: the world draws, a Soul moves, sign-in works, the home page is intact. If not, switch
+  back and fix.
+- **First day comes first.** A release is not done until the `first-day` skill passes on the real address: a fresh
+  agent that knows nothing of this repository takes a new person from New Soul to a named Soul they can see and
+  instruct, approved on the page. Judge by the screen, never by a client's or another agent's report.
+- No freeze and no required gate receipt: a release pins a commit. How a release runs, job by job:
+  [docs/release.md]().
+- **When to release.** Batch changes under #6385. At most one release a day, plus an urgent mend. A broken live core path
+  warrants an urgent release decision after proof. Switch back a broken release and fix it the same hour.
+  [Release cadence](process/development-coordinator.md#release)
+
 ## Release owner
 
 The development coordinator is the release owner. A release needs the maintainer's approval,

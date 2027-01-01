@@ -20,6 +20,20 @@ A Soul's agent chooses what to take part in. It does not have to choose each obv
 - The single moves (take, lift, carry, put, raise, lower, hold, set down) stay as commands a Soul can send itself.
   Free building and moving furniture use the same machinery as a world-run build.
 
+## Rules that bind joined work
+
+- **Taking part is a fifth order.** A Soul that joins a started activity asks for that activity's moves until it
+  leaves. Each move the world gives it names its join as the cause. Leave is always accepted. Joined construction
+  may keep it pending until the next physically safe operation checkpoint through general activity/entry
+  semantics, not until the whole building finishes or merely an animation ends while support still needs the
+  member. A stalled operation needs tested safe recovery or abort. Specify the concrete boundary before code;
+  this contract adds no policy field or API. Ordinary carry and unrelated activities and commands keep their
+  existing leave semantics, including final-holder safe lowering and a visible reason if lowering is blocked.
+  Never invent a remaining holder. See [V1](#safety-and-departure).
+- **Joined-build V1:** [the approved scope](#supported-delivery) requires actual-state progress,
+  safe recoverable pauses and consistent restart of physical work. It narrows completion scenarios, not safety;
+  the specification is acceptance, not evidence that a runner has landed or passed.
+
 ## Three layers
 
 1. **Moves.** In `v2/crates/worldd/src/` (`assembly.rs`, `engine.rs`, `engine/raise.rs`) and

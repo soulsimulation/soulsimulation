@@ -74,9 +74,9 @@ for (const doc of DOCS) {
 }
 
 test('a name changed to one no workflow has fails', () => {
-  const agents = readFileSync(join(ROOT, 'AGENTS.md'), 'utf8');
-  assert.ok(agents.includes("`release.yml`'s job `ship`"), 'AGENTS.md names the job ship of release.yml');
-  const changed = agents.replace("`release.yml`'s job `ship`", "`release.yml`'s job `ship-page`");
+  const page = readFileSync(join(ROOT, 'docs/release.md'), 'utf8');
+  assert.ok(page.includes("`release.yml`'s job `ship`"), 'docs/release.md names the job ship of release.yml');
+  const changed = page.replace("`release.yml`'s job `ship`", "`release.yml`'s job `ship-page`");
   assert.deepEqual(missing(changed, names), [['job', 'ship-page']]);
   assert.deepEqual(missing('see `relase.yml`', names), [['file', 'relase.yml']]);
   assert.deepEqual(missing('the input\n  `gates`, the variable `RELEASE_FROZEN`', names), [

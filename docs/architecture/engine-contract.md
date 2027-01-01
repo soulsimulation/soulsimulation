@@ -9,6 +9,18 @@ rather than under `v2/docs`: taking part, which binds it ([AGENTS.md](../../AGEN
 replay.
 What a Soul can stand on and climb, and what holds an assembly up, is one model too: [support and access](support-and-access.md).
 
+## God mode build safety and seats
+
+- **BUILDSAFE:** god edits that would cut off or bury a Soul (stand where it stands, put it inside a building,
+  change the seat, bed or thing it uses) are refused, not repaired (`v2/crates/sim/src/edit/safety/mod.rs`, checked
+  by `v2/crates/gatewayd/tests/edit_buildsafe.rs`). Never add a separate after-the-fact walk fix.
+- **SEATDEF:** seat heights come from the kind's model geometry (`v2/crates/replica/src/moves.rs`). A changed
+  definition is a new revision; old revisions keep their bytes (`v2/crates/replica/src/kinds/defined.rs`). A seat is
+  refused only above the body's standing reach (`place-out-of-reach`, `v2/crates/sim/src/slots/mod.rs`); a place
+  reached by a line of holds (`holds_mm`, `v2/crates/sim/src/slots/holds.rs`) by its lowest hold's height; a place
+  a hand puts at or takes from, only within an arm of the shoulder at one of its kind's stand points, at the place
+  or at a grip of the thing put or taken (`v2/crates/sim/src/slots/hand_places.rs`).
+
 ## Taking part in an activity
 
 Taking part is a fifth order, alongside ranked fallbacks, a held stance, follow and standing in a queue.

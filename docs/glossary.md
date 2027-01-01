@@ -34,6 +34,11 @@ Terms as used in this repository. The words a visitor or an agent meets are defi
 | **Model budget** | Per world, rolling 24 h: default $0.50, at most $1, reserved before each provider call |
 | **CDN** | `cdn.soul.game`: immutable, content-addressed media |
 
+## The terms the rules use
+
+- **Terms:** intent (what a Soul's controller asks), receipt (the world's record of one intent, through its
+  phases), event and event log (what happened), kind (a sort of thing), Soul API, Soul gateway.
+
 ## Old names still in code
 
 The old engine and its server are deleted (#2839). These words remain in some code, tools and design documents; do not
