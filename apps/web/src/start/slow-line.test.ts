@@ -8,12 +8,13 @@ class FakeWorker { onmessage = null; onerror = null; constructor() { worker = th
 const set = (k: string, value: unknown) => Object.defineProperty(globalThis, k, { configurable: true, value });
 set('Worker', FakeWorker); set('location', new URL('https://world.example/w/slow?slowline=1')); set('window', Object.assign(globalThis, { __simConfig: { v2Stream: '/s/w/slow/' } }));
 const { slowBy, SLOW_AT_ONCE } = await import('./slow-line.ts'), { arrivalMark } = await import('./arrival-marks.ts'), { fetchInWorker } = await import('../gen-mesh/asset-fetch.ts');
+delete (globalThis as { __simConfig?: unknown }).__simConfig;   // the page takes its config away once it has read it
 const turn = () => new Promise<void>((ok) => setTimeout(ok, 5));
 
 test('a line is judged by what has come over it', () => {
   const came = (transferSize: number, ms: number) => [{ transferSize, requestStart: 100, responseEnd: 100 + ms }];
   assert.equal(slowBy(came(1.7e6, 2900)), true, '5 Mbit/s'); assert.equal(slowBy(came(1.7e6, 400)), false, '34 Mbit/s');
-  assert.equal(slowBy(came(5e4, 900)), false, 'too little to tell'); assert.equal(slowBy([{ transferSize: 0, requestStart: 0, responseEnd: 5 }]), false, 'from the cache');
+  assert.equal(slowBy(came(5e4, 900)), undefined, 'too little to tell'); assert.equal(slowBy([{ transferSize: 0, requestStart: 0, responseEnd: 5 }]), undefined, 'from the cache');
 });
 
 test('on a slow line no sculpture is asked for before the stream\'s first state, then a few at a time in the order of the plan', async () => {
