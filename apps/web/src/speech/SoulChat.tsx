@@ -46,7 +46,8 @@ export function SoulChat({log,version,tick,worldName,handle,cameraMode,poseOf,he
   for(const r of log.rows){if(r.p!==undefined)continue;if(now-r.at>HERE_MS||r.replay){r.p=null;r.place=null;continue;}if(places){r.p=poseOf(r.soulId);r.place=r.p?places.of(r.p):null;}}
   return chatGroups(tick===null?log.rows:log.rows.filter(r=>r.tick<=tick),open);
  },[log,version,upTo,open,places]);// eslint-disable-line react-hooks/exhaustive-deps -- `upTo` says when the picture's tick changes what is shown
- const ids=new Set(groups.map(g=>g.soulId)),colours=new Map([...ids].map(id=>[id,soulColours.liked(id)]));
+ // no two who talk here have one colour while there is another left, whoever spoke last first; the subtitles take the same
+ const colours=useMemo(()=>soulColours.of([...new Set(groups.map(g=>g.soulId).reverse())],'soul chat'),[groups]);
  // the words the subtitles show now: their row is lit, so that the two are read as one
  const said=new Set((subtitlesOnAir()?.speaking??[]).map(s=>s.soulId)),lit=new Set<string>();
  if(said.size)for(let i=groups.length-1,left=new Set(said);i>=0&&left.size&&i>groups.length-40;i--){const g=groups[i]!;if(g.kind==='said'&&left.delete(g.soulId))lit.add(g.lines.at(-1)!.key);}
@@ -89,7 +90,7 @@ type Press={follow:(id:string)=>void;look:(r:ChatRow)=>void;unfold:(key:string)=
 const sameGroup=(a:{g:ChatGroup;colour:string;lit:string|null;full:ReadonlySet<string>;fresh:boolean;press:Press},b:typeof a)=>a.colour===b.colour&&a.lit===b.lit&&a.full===b.full&&a.fresh===b.fresh&&!a.press===!b.press&&a.g.more===b.g.more&&a.g.place===b.g.place&&a.g.name===b.g.name&&a.g.lines.length===b.g.lines.length&&a.g.lines.at(-1)===b.g.lines.at(-1);
 const Group=memo(function Group({g,colour,lit,full,press}:{g:ChatGroup;colour:string;lit:string|null;full:ReadonlySet<string>;fresh:boolean;press:Press}){
  const style={'--soul':colour} as CSSProperties;
- if(g.kind==='came')return <p className="chat-came" style={style}><bdi>{g.name}</bdi> came to the world <time>{clock(g.at)}</time></p>;
+ if(g.kind==='came')return <p className="chat-came" style={style}><span><bdi>{g.name}</bdi> came to the world</span><time>{clock(g.at)}</time></p>;
  const line=(r:ChatRow)=>{const cut=full.has(r.key)?null:shortLine(r.text);
   return <p key={r.key} className={`chat-line${lit===r.key?' lit':''}`} dir="auto" title={press&&r.p?'Look at where this is said':undefined} onClick={press&&r.p?()=>{if(!String(getSelection()??''))press.look(r);}:undefined} data-look={press&&r.p?'':undefined}>{cut??r.text}{cut&&press&&<button type="button" className="chat-more" onClick={e=>{e.stopPropagation();press.whole(r.key);}}>all of it</button>}</p>;};
  return <article className="chat-group" style={style}>

@@ -30,9 +30,9 @@ html.soul-chat-open.calm-view{background:#0f100e}
 .chat-more,.human-world .soul-chat button.chat-more{margin:.1em 0;min-height:0;border:0;padding:0;background:none;color:var(--dim);font:inherit;font-size:.9em;text-align:left}
 .human-world .soul-chat .chat-line button.chat-more{display:inline;margin-left:.4em;text-decoration:underline;text-underline-offset:2px}
 .human-world .soul-chat button.chat-more:hover{color:var(--fg)}
-.chat-came{margin:0 0 .85em;color:var(--dim)}
+.chat-came{display:flex;align-items:baseline;justify-content:space-between;gap:.6em;margin:0 0 .85em;color:var(--dim)}
 .chat-came bdi{color:var(--soul)}
-.chat-came time{font-size:.82em;margin-left:.3em}
+.chat-came time{flex:none;font-size:.82em;font-variant-numeric:tabular-nums}
 .chat-here{padding:1.5em 1.1em 1.6em;color:var(--dim)}
 .chat-here h3{margin:0 0 .5em;font:inherit;font-size:.9em}
 .chat-here ul{list-style:none;margin:0;padding:0;display:grid;gap:.34em}
