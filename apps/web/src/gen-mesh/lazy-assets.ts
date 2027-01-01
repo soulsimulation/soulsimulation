@@ -15,6 +15,7 @@ import type { Entity, StoredDef } from '@souls/world-compiler';
 import { meshLodAsset, type LodMake } from './mesh-lod.ts';
 import { browserQuality, progressiveNearM } from '../drawing/quality-tier.ts';
 import { whenMarked } from '../start/arrival-marks.ts';
+import { slowLine } from '../start/slow-line.ts';
 
 const qs = new URLSearchParams(typeof location !== 'undefined' ? location.search : '');
 export const LAZY = !qs.has('shot') && qs.get('assets') !== 'eager';
@@ -190,6 +191,8 @@ export function planEager(snap: { entities: Entity[]; assetBytes?: Record<string
 /** The arrival gate (lane PERF): true while the eager GLBs (nearest the arrival) are not yet drawn, for at most GATE_MS.
  *  ViewerFrame keeps the arrival card (and its byte bar) up meanwhile. Old worlds never plan, so it is always false. */
 const GATE_MS = PHONE ? 3_000 : 30_000;
+/** On a slow line, from when everything else is ready: the largest in view stand by then, and the rest come in the same order without the card. */
+const SLOW_GATE_MS = 8_000;
 const eagerLeft = new Set<string>(); let gateUntil = 0;
 /** #10759: the same for what was placed since the world began, at most LATE_MS after everything else is ready (`ready`; under 2 s with
  *  the frame that takes the card away). How large their files are nobody has said: each counts as UNKNOWN_BYTES of the plan. */
@@ -203,7 +206,7 @@ export const arrivalGate = {
   /** Whether it waits for what was placed since the world began (planLate). */
   late: (): boolean => LAZY && lateLeft.size > 0 && performance.now() < Math.min(gateUntil, lateUntil),
   /** But for these files the card would go now (ViewerFrame). */
-  ready() { if (lateUntil !== Infinity) return; lateUntil = performance.now() + LATE_MS; setTimeout(notifyGate, LATE_MS + 50); },
+  ready() { if (lateUntil !== Infinity) return; if (slowLine()) { gateUntil = Math.min(gateUntil, performance.now() + SLOW_GATE_MS); setTimeout(notifyGate, SLOW_GATE_MS + 50); } lateUntil = performance.now() + LATE_MS; setTimeout(notifyGate, LATE_MS + 50); },
   subscribe(fn: () => void) { gateListeners.add(fn); return () => { gateListeners.delete(fn); }; },
   left: () => [...eagerLeft, ...lateLeft],
 };

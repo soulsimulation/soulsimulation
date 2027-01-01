@@ -7,6 +7,7 @@
 // caller keeps FileLoader.
 import { assetBytes } from '../start/asset-bytes.ts';
 import { cdnRoute, onCdnByte, type CdnRoute } from '../start/cdn-assets.ts';
+import { sculptureTurn } from '../start/slow-line.ts';
 import { modelLoads } from './model-loads.ts';
 
 const OFF = typeof location !== 'undefined' && new URLSearchParams(location.search).get('assetworker') === '0';
@@ -243,17 +244,21 @@ export function fetchInWorker(url: string, signal?: AbortSignal, early?: (bytes:
       if (job.posted) { try { w.postMessage({ id, cancel: true }); } catch { /* the worker may already have failed */ } }
       reject(signal?.reason ?? new DOMException('asset request aborted', 'AbortError'));
     };
-    const cleanup = () => signal?.removeEventListener('abort', cancel);
+    let giveBack = () => {};
+    const cleanup = () => { signal?.removeEventListener('abort', cancel); giveBack(); };
     const job = { url: abs, resolve, reject, cleanup, posted: false, early };
     jobs.set(id, job); signal?.addEventListener('abort', cancel, { once: true });
     if (signal?.aborted) { cancel(); return; }
     void cdnRoute(abs).catch(() => null).then((cdn: CdnRoute | null) => {
       if (jobs.get(id) !== job) return;   // cancelled or the worker failed while the manifest was loading
-      try { job.posted = true; w.postMessage({ id, url: abs, ...(cdn ? { cdn } : {}), images: !NO_IMAGES && !early, ...(modelLoads.cap ? { cap: modelLoads.cap } : {}) }); }
-      catch {
-        jobs.delete(id); cleanup(); assetBytes.done(abs, false);
-        reject(Object.assign(new Error(`asset worker unavailable (${abs})`), { unavailable: true }));
-      }
+      giveBack = sculptureTurn(() => {   // on a slow line, after what the first picture needs
+        try { job.posted = true; w.postMessage({ id, url: abs, ...(cdn ? { cdn } : {}), images: !NO_IMAGES && !early, ...(modelLoads.cap ? { cap: modelLoads.cap } : {}) }); }
+        catch {
+          jobs.delete(id); cleanup(); assetBytes.done(abs, false);
+          reject(Object.assign(new Error(`asset worker unavailable (${abs})`), { unavailable: true }));
+        }
+      });
+      if (jobs.get(id) !== job) giveBack();   // refused at once: its turn was not noted yet
     });
   });
 }
