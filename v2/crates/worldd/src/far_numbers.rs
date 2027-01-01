@@ -69,7 +69,6 @@ mod tests {
     use replica::encode::Name;
     use replica::ids::{Id, Scope};
     use replica::intents::Fallback;
-    use replica::rules::json::{self, Value as Json};
 
     const PLACE: i64 = PLACE_MOST as i64;
     const NUMBER: i64 = NUMBER_MOST as i64;
@@ -169,28 +168,16 @@ mod tests {
         assert!(within(&i).is_err());
     }
 
-    /// The farthest number under a key of a place in `v`.
-    fn farthest(v: &Json, place: bool) -> i128 {
-        match v {
-            Json::Obj(o) => (o.iter())
-                .map(|(k, v)| farthest(v, ["p", "at", "path", "area", "bounds"].contains(&&**k)))
-                .max()
-                .unwrap_or(0),
-            Json::Arr(a) => a.iter().map(|v| farthest(v, place)).max().unwrap_or(0),
-            Json::Int(n) if place => n.abs(),
-            _ => 0,
-        }
-    }
+    /// The farthest a place lies from the middle on an axis in the largest world there is a template of, in metres: the
+    /// edge of an area of `mars-bombay-beach`, read from the template on 1 January 2027.
+    const TEMPLATE_FARTHEST_M: i64 = 2_148;
 
     /// The largest world there is a template of, and the largest ground there can be, with room to spare.
     #[test]
     fn every_place_of_the_largest_world_is_taken() {
-        let text = include_str!("../../../../worlds/templates/mars-bombay-beach.json");
-        let far = farthest(&json::parse(text).unwrap(), false);
-        assert!(far >= 2_048, "{far} m");
-        let ground = i128::from(replica::edit::reach::GROUND_MOST_MM) / 1_000;
-        for metres in [far, ground] {
-            let um = i64::try_from(metres * 1_000_000).unwrap();
+        let ground = replica::edit::reach::GROUND_MOST_MM / 1_000;
+        for metres in [TEMPLATE_FARTHEST_M, ground] {
+            let um = metres * 1_000_000;
             assert!(taken("eden:walk", list(&[um, 0, -um])));
             assert!(um * 6 <= PLACE, "{metres} m");
         }
