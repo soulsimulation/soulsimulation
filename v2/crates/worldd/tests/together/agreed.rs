@@ -137,16 +137,35 @@ fn i8136_it_begins_when_the_other_is_over_for_all() {
     c.run.stop();
 }
 
-/// Three agree and two of them are busy: nothing begins until the second of the two is free.
+/// Three agree and two of them are busy, in a dance of three: nothing begins until the second of the two is free.
 #[test]
 fn i8136_it_waits_for_each_who_is_busy() {
-    let (mut c, first, then) = Crowd::agreed(DANCE, GROUP, &[1, 2]);
+    let mut c = Crowd::of(12);
+    let first = c.offers(1, DANCE, &[2, 3]);
+    c.says_yes(2, first);
+    c.says_yes(3, first);
+    c.pass(SECOND);
+    let then = c.offers(4, GROUP, &[1, 2]);
+    c.says_yes(1, then);
+    c.says_yes(2, then);
     c.leaves(1, first);
     c.pass(2 * SECOND);
     assert!(!c.begun(then), "Soul 2 still dances");
     c.leaves(2, first);
     c.pass(SECOND);
     c.began_after(first, then, "two busy");
+    assert_eq!(members(&c.run, then), [soul(4), soul(1), soul(2)]);
+    c.run.stop();
+}
+
+/// A dance of two is over for both when one leaves (#12053): what both agreed to begins with both.
+#[test]
+fn i8136_it_begins_with_both_whom_one_leave_frees() {
+    let (mut c, first, then) = Crowd::agreed(DANCE, GROUP, &[1, 2]);
+    assert!(!c.begun(then));
+    c.leaves(1, first);
+    c.pass(SECOND);
+    c.began_after(first, then, "one leave frees two");
     assert_eq!(members(&c.run, then), [soul(4), soul(1), soul(2)]);
     c.run.stop();
 }
