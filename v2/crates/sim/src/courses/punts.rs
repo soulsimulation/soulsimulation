@@ -685,8 +685,8 @@ pub fn reach_whole(
             // Up to the edge itself, of the lanes that are held.
             let held = |ahead_of: i64, on: Option<&Terrain>| {
                 let [x, z] = ahead(ahead_of);
-                (sides.iter().zip(&afloat))
-                    .any(|(s, &afloat)| (afloat || must) && !floating(&waters, on, x + s[0], z + s[1]))
+                let dry = |s: &Xz| !floating(&waters, on, x + s[0], z + s[1]);
+                (sides.iter().zip(&afloat)).any(|(s, &afloat)| (afloat || must) && dry(s))
             };
             let mut shore = false;
             while at + EDGE <= next && take(row) {
