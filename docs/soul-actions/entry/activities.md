@@ -69,7 +69,8 @@ the word, and in any activity of three or more, they stay round what stands in t
 An activity at its own thing stays there.
 A role's move whose last phase holds (`hold_hand`, 0.134 T2) lasts until a member leaves or walks; then both are let go.
 So is a touch of two (a handshake, a hug; not a wave, which only aims) that one of them leaves or walks away from while its
-moves run.
+moves run. What goes on with the beat and was begun by an offer (a dance) is over for the last one too when the other of two
+leaves (#12053).
 In place of `move`, a role may name `moves`, 2 to 8 in order ([#10932](https://github.com/soulsimulation/soulsimulation/issues/10932)): `"moves": ["wave", "clap", "bow"]`, common ones and the
 kind's own. All members make their first at one moment, and each next one when the one before has ended for all; whoever
 has a shorter list waits, and one refused a movement (its hands are full) goes on with the next. After the last the
@@ -284,7 +285,11 @@ other key is refused by name. A role has `need`, `most` (its link's most) and `p
   join walking there and sitting, its leave rising; `hands_at` (optional) names the contact point that place's hands
   work at (each diner's own bowl), given to the role's part `on: "this"`; `{"in": "here", "posture": "sit", "within_mm"}` is a seat near the activity: a member who stands up off it keeps
   its link while it stays within `within_mm` of the activity in its place (to use a thing there, then sit back down),
-  and loses it beyond that, told why (`souls:out-of-reach`, #7943);
+  and loses it beyond that, told why (`souls:out-of-reach`, #7943). So does a member with no place of its own
+  (`{"in": "here", "within_mm"}`, a toast's guest), and, where the role's **link** says `within_mm` (a dancer), a member
+  who steps off one of the thing's own slots: it is given a place again by the same join, unless that join asks for one
+  who is not in the role yet, and it gives the role up by taking a seat of another thing (#8136). A role on the thing's own slots
+  whose link names no distance ends as the member leaves its place. Whoever is out is told so alone;
   `{"in": "here", "within_mm", "slots": {...}}` are standing places on open ground, written as the slots and stands
   are, with no form: a member joins through the activity's offer and accept, so such a role takes no `join`, `leave`
   or `howto`, and has no case file. `{"in": "here", "within_mm"}` (no posture, no slots) is a member who stays where

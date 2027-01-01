@@ -102,7 +102,7 @@ pub(super) type Seen = (Vec<(Id, String, BTreeMap<u64, Value>)>, BTreeSet<Id>);
 pub(super) struct Game {
     pub(super) world: answers::World,
     initial: Replica,
-    store: Mem,
+    pub(super) store: Mem,
     seq: Vec<u64>,
     t: i64,
     /// Where each player stands as built, and whether the world has the closed locker ([`Game::standing`]).

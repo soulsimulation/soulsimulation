@@ -585,13 +585,11 @@ fn begins(w: &Seeded, hands: &mut [Hand], plain: &str, row: &json::Value) {
     }
 }
 
-/// Both leave the activity `plain`, or it ended with its movements.
+/// One leaves the activity `plain`, which is over for the other as well on the beat (#12053), or it ended with its movements.
 fn over(w: &Seeded, hands: &mut [Hand], plain: &str, beat: bool) {
     if beat {
-        let (a, ..) = live(w, plain).expect("it goes on until they leave");
-        for h in hands.iter_mut() {
-            asks(h, "activity:leave", a, None);
-        }
+        let (a, ..) = live(w, plain).expect("it goes on until one leaves");
+        asks(&mut hands[0], "activity:leave", a, None);
     }
     found("nobody is in it", || {
         live(w, plain)

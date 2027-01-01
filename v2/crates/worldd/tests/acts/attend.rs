@@ -2495,9 +2495,10 @@ fn join_the_dance(world: &answers::World, soul: Id, n: u64, t: i64) -> Ran {
     run_to(world, t + 900, Some((t + 1, join)))
 }
 
-/// The first walker dances on Eden's dance floor, steps off its place by its own rise and walks away, and joins
-/// again; the second joins too. Leaving its place ends its `dancer` link in that tick, so the floor counts only the
-/// bodies on it, and it joins again as a new dancer, not refused `already_linked`. The world's state digest at the end.
+/// The first walker dances on Eden's dance floor, steps off its place by its own rise, goes 10 m from the floor's middle
+/// and is a dancer still (#8136): its link says how far it may go. It joins again and has a place, by the same one link.
+/// Then it goes 20 m off and is out, told why; it joins again, and the second joins too. The world's state digest at the
+/// end.
 fn walk_off_and_join_again(tag: &str) -> [u8; 32] {
     let (world, store, initial, _) = hall_world(
         tag,
@@ -2530,8 +2531,8 @@ fn walk_off_and_join_again(tag: &str) -> [u8; 32] {
     );
     assert!(matches!(done, Some(Ok(_))), "stepped off: {done:?}");
     assert!(seated.is_empty(), "off its place: {seated:?}");
-    assert_eq!(dancers(&r), 0, "no longer a dancer");
-    assert!(off.is_some() && off == unlinked, "in the same tick");
+    assert_eq!(dancers(&r), 1, "off its place, a dancer still");
+    assert!(off.is_some() && unlinked.is_none(), "its link kept");
     let walk = intent_bytes(w1(), 3, "eden:walk", Some(ground()), point(at1()));
     let (done, t, _) = run_to(&world, t + 400, Some((t + 1, walk)));
     let r = replay(&initial, &store);
@@ -2540,9 +2541,30 @@ fn walk_off_and_join_again(tag: &str) -> [u8; 32] {
         dancers(&r)
     );
     assert!(matches!(done, Some(Ok(_))), "walked away: {done:?}");
-    assert_eq!(dancers(&r), 0, "still no dancer");
+    assert_eq!(dancers(&r), 1, "a few steps off: a dancer still");
+    let why = || near_member::told_at(&store, dance_floor(), "souls:activity-ended");
+    assert!(why().is_empty(), "nothing is over");
 
     let (done, t, seated) = join_the_dance(&world, w1(), 4, t);
+    let r = replay(&initial, &store);
+    println!("{tag}: back on the floor {done:?} by tick {t}, seated {seated:?}");
+    assert!(matches!(done, Some(Ok(_))), "a place again: {done:?}");
+    assert_eq!(seated, vec![(w1(), dance_floor())]);
+    assert_eq!(dancers(&r), 1, "one dancer, one link");
+
+    let rise = intent_bytes(w1(), 5, "eden:rise", None, BTreeMap::new());
+    let (done, t, _) = run_to(&world, t + 300, Some((t + 1, rise)));
+    assert!(matches!(done, Some(Ok(_))), "stepped off: {done:?}");
+    let far = Vec3::new(at1().x, 0, at1().z + 10_000_000);
+    let walk = intent_bytes(w1(), 6, "eden:walk", Some(ground()), point(far));
+    let (done, t, _) = run_to(&world, t + 900, Some((t + 1, walk)));
+    println!("{tag}: 20 m off {done:?} by tick {t}, told {:?}", why());
+    assert!(matches!(done, Some(Ok(_))), "walked off: {done:?}");
+    assert_eq!(dancers(&replay(&initial, &store)), 0, "out");
+    let out = Some(Value::Text(name("souls:out-of-reach")));
+    assert_eq!(why(), vec![out], "told why, once");
+
+    let (done, t, seated) = join_the_dance(&world, w1(), 7, t);
     let r = replay(&initial, &store);
     println!(
         "{tag}: join again {done:?} by tick {t}, seated {seated:?}, dancers {}",
@@ -2567,8 +2589,8 @@ fn walk_off_and_join_again(tag: &str) -> [u8; 32] {
     end.state
 }
 
-/// A dancer who steps off the dance floor and walks away is no longer one of its dancers, from the tick it leaves its
-/// place; it joins again, and the floor counts the bodies on it. The same steps in a second world give the same state
+/// A dancer who steps off the dance floor is one of its dancers while it stays near and has a place again when it comes
+/// back; beyond the reach it is out, and it joins again. The same steps in a second world give the same state
 /// digest.
 #[test]
 fn dance_a_dancer_who_walks_off_the_floor_leaves_the_dance_and_joins_again() {

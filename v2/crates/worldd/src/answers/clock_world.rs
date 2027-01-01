@@ -825,22 +825,29 @@ impl Clock {
             .collect();
         // #7943: a near role's member gone beyond its reach is told why, at the thing
         // (#9221: or why a link held only about the thing ended)
-        let told = |node: Id, why: &str, at: u64| {
-            vec![replica::effects::Event {
-                name: Name::new(sim::activity::ENDED).expect("a name"),
-                fields: BTreeMap::from([
-                    (1, node.to_value()),
-                    (2, Value::Text(Name::new(why).expect("a name"))),
-                ]),
-                changes: vec![at],
-                rest: Rest::new(),
-            }]
-        };
-        let plain = |(node, link): &(Id, Id)| {
-            let mut e = taken_down(tree, *node, *link, now)?;
-            e.events = why.get(link).map(|w| told(*node, w, 0));
-            Some(e)
-        };
+        // #8136: why a member is out is for that member alone, in an entry of its own: the others stay, and read as
+        // theirs an end that names nobody.
+        let told: Vec<Effect> = ends
+            .iter()
+            .filter_map(|(node, link)| {
+                let why = why.get(link)?;
+                let who = tree.link(*link)?.1.into_iter().find(|e| e != node)?;
+                let mut e = taken_down(tree, *node, *link, now)?;
+                e.envelope.audience = replica::world_model::Audience::Of(who);
+                e.body = Body::Changes(Vec::new());
+                e.events = Some(vec![replica::effects::Event {
+                    name: Name::new(sim::activity::ENDED).expect("a name"),
+                    fields: BTreeMap::from([
+                        (1, node.to_value()),
+                        (2, Value::Text(Name::new(why).expect("a name"))),
+                    ]),
+                    changes: Vec::new(),
+                    rest: Rest::new(),
+                }]);
+                Some(e)
+            })
+            .collect();
+        let plain = |(node, link): &(Id, Id)| taken_down(tree, *node, *link, now);
         let mut unlinks: Vec<Effect> = ends.iter().filter_map(plain).collect();
         self.forms.record_membership(tree, &mut unlinks);
         if written.is_empty() {
@@ -850,16 +857,6 @@ impl Clock {
             // it, the other links only taken down. Refused, every link is still taken down: none stays with one gone.
             let taken = acts::unlinked(&written);
             let mut effects = written;
-            for e in &mut effects {
-                let Body::Changes(c) = &e.body else { continue };
-                let far = c.iter().enumerate().find_map(|(i, r)| match r.change {
-                    Change::Unlink { link } => Some((i, *why.get(&link)?)),
-                    _ => None,
-                });
-                if let Some((i, w)) = far {
-                    e.events = Some(told(e.envelope.node, w, i as u64));
-                }
-            }
             effects.extend(
                 ends.iter()
                     .filter(|(_, l)| !taken.contains(l))
@@ -872,6 +869,9 @@ impl Clock {
                 );
                 self.write_own(unlinks, "links left with their place");
             }
+        }
+        if !told.is_empty() {
+            self.write_own(told, "members told why they are out");
         }
         // Their own part, after the unlinks: a set refused never keeps a link alive.
         if !left.is_empty() {
