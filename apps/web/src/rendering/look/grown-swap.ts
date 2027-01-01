@@ -3,8 +3,8 @@
  *  first. The grown plant comes out of the published one, which then goes inside it: as high as before, in the same place, and no picture lacks one. */
 import * as THREE from 'three';
 
-/** Seconds one plant takes, and so many more begin with each picture. */
-const SECONDS = 1, A_PICTURE = 4;
+/** Seconds one plant takes; so many begin in a second, and with one picture at most. */
+const SECONDS = 1, A_SECOND = 240, A_PICTURE = 8;
 /** How narrow and how low a plant is where nobody sees it: inside the other. */
 const THIN = 0.5, LOW = 0.9;
 const ease = (x: number) => { const t = Math.min(1, Math.max(0, x)); return t * t * (3 - 2 * t); };
@@ -28,7 +28,7 @@ export class Leaving {
   constructor(of: THREE.InstancedMesh, whose: (string | undefined)[], group: THREE.Object3D) {
     this.of = of; this.whose = whose; whose.forEach((id, i) => { if (id === undefined) return; const had = this.all.get(id); if (had) had.push(i); else this.all.set(id, [i]); });
     const m = this.mesh = new THREE.InstancedMesh(of.geometry, of.material, of.instanceMatrix.count);
-    m.name = 'published plants, leaving'; m.instanceColor = of.instanceColor; m.receiveShadow = of.receiveShadow; m.castShadow = false; m.renderOrder = of.renderOrder; m.layers.mask = of.layers.mask; m.frustumCulled = false; m.raycast = () => {};
+    m.name = 'published plants, leaving'; m.instanceColor = of.instanceColor; m.receiveShadow = of.receiveShadow; m.castShadow = false; m.renderOrder = of.renderOrder; m.layers.mask = of.layers.mask; m.frustumCulled = false; m.raycast = () => {}; m.onBeforeRender = () => {};   // in-view.ts leaves it: it is there for a moment
     Object.assign(m.userData, { keepDetail: true, cameraTransparent: true, ...(of.userData.edenWindMode !== undefined && { edenWindMode: of.userData.edenWindMode }) }); group.add(m);
   }
   /** Before a picture. `moving`: the plants that are changing now. */
@@ -56,7 +56,7 @@ export class Turns {
   /** True while there is more to come. A page that stood still goes on where it was. */
   step(now: number): boolean {
     const dt = Math.min(0.05, Math.max(0, now - this.last) / 1000); this.last = now;
-    for (let n = 0; n < A_PICTURE && this.next < this.line.length; this.next++) { const one = this.line[this.next]; if (!one.gone()) { this.under.push(one); n++; } }
+    for (let n = Math.max(0, A_PICTURE - Math.ceil(dt * A_SECOND)); n < A_PICTURE && this.next < this.line.length; this.next++) { const one = this.line[this.next]; if (!one.gone()) { this.under.push(one); n++; } }
     this.under = this.under.filter((one) => { if (one.gone()) return false; one.move(one.come = Math.min(1, Math.max(1e-3, one.come + dt / SECONDS))); return one.come < 1; });
     return this.next < this.line.length || this.under.length > 0;
   }

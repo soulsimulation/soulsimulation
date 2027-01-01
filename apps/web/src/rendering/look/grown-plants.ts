@@ -93,8 +93,8 @@ export function undrawn(mesh: THREE.InstancedMesh, shadows = false): () => void 
   const hooks = (['onBeforeRender', 'onAfterRender', 'onBeforeShadow', 'onAfterShadow'] as const).slice(0, shadows ? 2 : 4), had = hooks.map((k) => Object.getOwnPropertyDescriptor(mesh, k)), own = hooks.map((k) => mesh[k] as (...a: unknown[]) => void);
   const take = () => { if (taken < 0) { taken = mesh.count; mesh.count = 0; } }, give = () => { if (taken >= 0) { mesh.count = taken; taken = -1; } };
   hooks.forEach((k, i) => { mesh[k] = (i % 2 ? (...a: unknown[]) => { give(); own[i].apply(mesh, a); } : (...a: unknown[]) => { own[i].apply(mesh, a); take(); }) as never; });
-  if (!shadows) mesh.userData.undrawn = true;
-  return () => { give(); if (!shadows) delete mesh.userData.undrawn; hooks.forEach((k, i) => { if (had[i]) Object.defineProperty(mesh, k, had[i]); else delete (mesh as Partial<THREE.InstancedMesh>)[k]; }); };
+  mesh.userData.undrawn = true;   // who draws copies of it on his own account (in-view.ts) stops
+  return () => { give(); delete mesh.userData.undrawn; hooks.forEach((k, i) => { if (had[i]) Object.defineProperty(mesh, k, had[i]); else delete (mesh as Partial<THREE.InstancedMesh>)[k]; }); };
 }
 
 /** What the page's own camera sees, to the sides, above and below; nearer and farther are no matter here. */
