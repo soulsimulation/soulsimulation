@@ -3315,3 +3315,70 @@ fn a_copy_let_go_is_sent_again(lost: bool) {
     assert!(!bundles_and_rows(&store.store).0.contains(&last), "it went");
     assert_eq!(push(&mut a, 2..4), last, "and is made again");
 }
+
+/// #12168: a fork's open makes its whole history again. An edge from a checkpoint makes the latest minutes meanwhile: each
+/// finished one is the remake's own, byte for byte, and they are named before the open has read its first record.
+#[test]
+fn i12168_a_forks_latest_minutes_are_there_before_its_open_is_through() {
+    use archive::live::{Edge, Said};
+    use replica::history::events::ClosedKinds;
+    let (_scratch, mut fork, base) = w3c_fork("latest");
+    let mut raws = vec![fork.head.clone()];
+    for n in 1..=60u64 {
+        let at = 90_000_000 + n as i64 * 20_000_000;
+        let raw = w3c_set(&fork.header, &mut fork.tree, at, n);
+        w3c_append(&mut fork, &raw);
+        raws.push(raw);
+    }
+    // The run before was killed: the store names its first minutes, and holds all that its log held until then.
+    let store = Memory::default();
+    let mut a = Archiver::open_based(&store, PREFIX, &base).unwrap();
+    for (n, raw) in raws.iter().enumerate().take(40) {
+        a.push(n as u64, raw.clone()).unwrap();
+    }
+    a.flush().unwrap();
+    drop(a);
+    let whole = Memory::default();
+    let mut a = Archiver::open_based(&whole, PREFIX, &base).unwrap();
+    for (n, raw) in raws.iter().enumerate() {
+        a.push(n as u64, raw.clone()).unwrap();
+    }
+    a.flush().unwrap();
+    let truth = bundles_and_rows(&whole).1;
+
+    let (tx, rx) = std::sync::mpsc::channel();
+    let rx = Cell::new(Some(rx));
+    let edge = |_: &&Memory, found: archive::live::Found| {
+        let mut tree = base.tree().unwrap();
+        sim::checkpoint::replay(&mut tree, &fork.header, &raws[..30], 0).unwrap();
+        let nothing = (ClosedKinds::default(), None);
+        let mut edge = Edge::based(&tree, &fork.header, nothing, Redactions::default(), &found);
+        for (n, raw) in raws.iter().enumerate().skip(30) {
+            edge.feed(n as u64, raw).unwrap();
+        }
+        tx.send(Said::Minutes(edge.take(true).unwrap())).unwrap();
+        Ok(rx.take())
+    };
+    let mut a = Archiver::open_based_keeping(
+        &store,
+        PREFIX,
+        &base,
+        Redactions::default(),
+        ClosedKinds::default(),
+        None,
+        Some(&edge),
+    )
+    .unwrap();
+    // The open read the 40 records of its closed objects only: the other 20 are the edge's.
+    assert_eq!(a.source_cursor(), 40);
+    assert_eq!(bundles_and_rows(&store).1, truth, "all is there, as the remake has it");
+    let index = store.get(&format!("{PREFIX}bundles/00000000/index")).unwrap();
+    let index = DayIndex::read(&index.unwrap().bytes).unwrap();
+    assert_eq!(index.unsure, []);
+    for (n, raw) in raws.iter().enumerate().skip(40) {
+        a.push(n as u64, raw.clone()).unwrap();
+    }
+    a.caught_up().unwrap();
+    a.flush().unwrap();
+    assert_eq!(bundles_and_rows(&store).1, truth);
+}
