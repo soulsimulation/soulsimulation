@@ -15,11 +15,12 @@ use super::*;
 use form_runner::Effect as Bound;
 
 /// The refusals of an effect that are told as the act starts.
-const KNOWN: [&str; 9] = [
+const KNOWN: [&str; 10] = [
     "not-a-thing",
     "link-full",
     "out-of-range",
     "no-room",
+    amounts::NOTHING_TO_MOVE,
     "hands-full",
     "take-needs-hands",
     "child-not-admitted",
@@ -40,7 +41,8 @@ pub struct Asking<'a> {
 
 impl Forms {
     /// The first of `act`'s effects the landing would refuse as the world stands, by its number, with the refusal
-    /// ([`KNOWN`]). None for a leave, which is always taken. It writes nothing and mints no id of the world's.
+    /// ([`KNOWN`]). None for a leave, which is always taken. It writes nothing and mints no id of the world's. An act whose
+    /// wish is true already gives [`amounts::NOTHING_NEEDED`], which is an end, not a refusal: the caller calls it done.
     pub fn refused_ahead(
         &mut self,
         tree: &Tree,
@@ -67,6 +69,12 @@ impl Forms {
         now: Micros,
     ) -> Option<(usize, Refusal)> {
         self.refused_on(out, tree, controller, mint, act, now)
+    }
+
+    /// Whether `node` has any of its amount `field` to give, as `tree` stands after this tick's entries (#11753).
+    pub fn gives(&self, tree: &Tree, node: Id, field: &Name) -> bool {
+        let out = self.out.as_slice();
+        amounts::gives(&amounts::View { tree, out }, &self.limits, node, field)
     }
 
     /// [`Forms::refused_ahead`] after the entries `out` of this tick, which are as they were when it returns.
@@ -133,6 +141,25 @@ impl Forms {
                 kinds: &kinds,
                 rules: &self.hand_rules,
             };
+            // #11753: what it is for is so already; told as it starts, and no refusal to whoever reads the name.
+            if n == 0 && cx.already(act.effects) {
+                found = Some((
+                    0,
+                    Refusal {
+                        name: amounts::NOTHING_NEEDED,
+                        detail: amounts::FULL_ALREADY.to_owned(),
+                    },
+                ));
+                break;
+            }
+            // Nothing of it would move, and nothing makes room by itself on the way.
+            if n == 0
+                && !act.effects.iter().any(|e| cx.changes_by_itself(e))
+                && let Some(none) = cx.nothing_to_move(act.effects)
+            {
+                found = Some(none);
+                break;
+            }
             match cx.entries(&mut mint, e) {
                 Ok(entries) => {
                     out.extend(entries.into_iter().map(|(node, audience, body)| Effect {

@@ -1810,6 +1810,12 @@ pub struct Acts {
     told: BTreeMap<Id, ToldAct>,
     /// #9767: the seat each run's act was given of several equally near, by its intent ([`Acts::given_seat`]).
     evenly: BTreeMap<Id, (Id, u64)>,
+    /// #11753: the words of the acts just asked that were done as they started, their wish being true already, by intent
+    /// ([`Acts::needless`]).
+    needless: BTreeMap<Id, String>,
+    /// #11753: what each run that only moves amounts is asked of, by its intent: the thing, the form and its arguments, for
+    /// the words of one that finds its source empty as it lands ([`Acts::stocked_since`]).
+    sources: BTreeMap<Id, (Id, String, skills::form_runner::Args)>,
     /// #11276: the acts just started that are a vehicle's own steer, by intent: the vehicle and where to, as the
     /// engine's steer reads it ([`Acts::steers`]).
     steers: BTreeMap<Id, Steered>,
@@ -1976,6 +1982,16 @@ pub(crate) fn soul_of(tree: &Tree, body: Id) -> Id {
         .iter()
         .find(|e| plain(tree.ty(e)) == "souls:body-of")
         .map_or(body, |e| e.other)
+}
+
+/// Whether form `form` of `entry` moves amounts from one thing to another and does nothing else (#11753).
+fn moves_amounts(entry: &Json, form: &str) -> bool {
+    let f = entry.get("forms").and_then(|f| f.get(form));
+    let effects = f.and_then(|f| f.get("effects")).and_then(Json::arr);
+    effects.is_some_and(|es| {
+        !es.is_empty()
+            && (es.iter()).all(|e| e.get("change").and_then(Json::str) == Some("transfer"))
+    })
 }
 
 /// The moves a form's step may name: every move content declares, and the body's own (C23, [`crate::moves`]).
@@ -2388,6 +2404,8 @@ impl Acts {
             runs: BTreeMap::new(),
             told: BTreeMap::new(),
             evenly: BTreeMap::new(),
+            needless: BTreeMap::new(),
+            sources: BTreeMap::new(),
             steers: BTreeMap::new(),
             everyones: BTreeMap::new(),
             toward: BTreeMap::new(),
@@ -2964,6 +2982,25 @@ impl Acts {
         let (n, refusal) =
             self.forms
                 .refused_ahead(tree, &bodies.runner.controller, &self.mint, &asking, now)?;
+        if refusal.name == sim::forms::amounts::NOTHING_TO_MOVE
+            && let Some(skills::form_runner::Effect::Transfer {
+                field,
+                from: skills::form_runner::Of::Node(from),
+                ..
+            }) = effects.get(n)
+        {
+            let words = self.stocked_near(
+                (tree, Some(bodies)),
+                (body, node),
+                (entry, form, all),
+                (*from, field),
+                now,
+            );
+            return Some(Told::from(Refusal {
+                name: refusal.name,
+                detail: words.unwrap_or(refusal.detail),
+            }));
+        }
         let way = match effects.get(n) {
             Some(skills::form_runner::Effect::Add { field, by }) => crate::needs::past_limit(
                 tree,
@@ -2987,6 +3024,129 @@ impl Acts {
                 ..told
             },
             None => Told::from(refusal),
+        })
+    }
+
+    /// #11753: the words of act `intent`, just asked, that was done as it started because its wish was true already: once.
+    pub fn needless(&mut self, intent: Id) -> Option<String> {
+        self.needless.remove(&intent)
+    }
+
+    /// #11753: whether an amount that form `form` of `entry` at `node` moves is kept from somebody, so that its end, which
+    /// everybody gets, may not tell that it is full.
+    fn moves_kept(
+        &self,
+        tree: &Tree,
+        node: Id,
+        entry: &Json,
+        form: &str,
+        all: &skills::form_runner::Args,
+    ) -> bool {
+        let Ok(effects) = skills::form_runner::bind_effects_args(entry, form, all) else {
+            return true;
+        };
+        effects.iter().any(|e| match e {
+            skills::form_runner::Effect::Transfer {
+                field,
+                into,
+                into_field,
+                ..
+            } => {
+                let into = match into {
+                    skills::form_runner::Of::This => node,
+                    skills::form_runner::Of::Node(id) => *id,
+                };
+                self.amount_kept(tree, into, into_field.as_ref().unwrap_or(field), None)
+            }
+            _ => false,
+        })
+    }
+
+    /// Whether amount `field` of `id` is kept from `soul`; from anybody at all, for none. So is one of a thing that is gone.
+    fn amount_kept(&self, tree: &Tree, id: Id, field: &Name, soul: Option<Id>) -> bool {
+        let Some(n) = tree.handle(id).and_then(|h| tree.node(h)) else {
+            return true;
+        };
+        let kind = import_eden::entry_name(n.kind().as_str(), n.fields());
+        let kind = kind.split_once('@').map_or(kind, |(k, _)| k);
+        let field = field.as_str();
+        let field = field.split_once(':').map_or(field, |(_, f)| f);
+        (self.kinds.get(kind))
+            .is_some_and(|e| crate::closed::field_kept(tree, (kind, e), field, id, soul))
+    }
+
+    /// #11753: the words of the run of `intent`, by `body`, that found its source empty as it landed (somebody else had the
+    /// last of it): as one is told before it walks ([`Acts::stocked_near`]). None when it is no longer known what it was
+    /// asked of, after a restart.
+    fn stocked_since(
+        &self,
+        tree: &Tree,
+        bodies: Option<&Bodies>,
+        body: Id,
+        (node, form, all): &(Id, String, skills::form_runner::Args),
+        now: Micros,
+    ) -> Option<String> {
+        let entry = entry_in(&self.kinds, tree, &tree.node(tree.handle(*node)?)?)?;
+        let effects = skills::form_runner::bind_effects_args(&entry, form, all).ok()?;
+        let from = |e| match e {
+            &skills::form_runner::Effect::Transfer {
+                ref field,
+                from: skills::form_runner::Of::Node(from),
+                ..
+            } => Some((from, field)),
+            _ => None,
+        };
+        let mut of = effects.iter().filter_map(from);
+        let (from, field) = of.find(|(from, field)| !self.forms.gives(tree, *from, field))?;
+        let asked = (&*entry, form.as_str(), all);
+        self.stocked_near((tree, bodies), (body, *node), asked, (from, field), now)
+    }
+
+    /// #11753: what an act is told whose source `from` has none of `field` to give: that, and the nearest thing its
+    /// argument may be instead that has some, however far, or that none is out in the world. None when `from` is no
+    /// argument of the act. Every node is walked over once, only for these words.
+    fn stocked_near(
+        &self,
+        (tree, bodies): (&Tree, Option<&Bodies>),
+        (body, node): (Id, Id),
+        (entry, form, all): (&Json, &str, &skills::form_runner::Args),
+        (from, field): (Id, &Name),
+        now: Micros,
+    ) -> Option<String> {
+        let arg = (all.iter()).find_map(|(k, a)| {
+            matches!(a, skills::form_runner::Arg::Node(n) if *n == from).then_some(k)
+        })?;
+        let select = (entry.get("forms")?.get(form)?.get("takes")?.get(arg)?).get("select")?;
+        let kinds: Vec<&str> = match select.get("kind")? {
+            Json::Arr(l) => l.iter().filter_map(Json::str).collect(),
+            k => k.str().into_iter().collect(),
+        };
+        let none = sim::forms::amounts::none_to_give(from, field);
+        let show = replica::world_model::show;
+        let who = (soul_of(tree, body), body);
+        // One whose amount is not the asker's to read is never named as having some.
+        let kept = |id: Id| self.amount_kept(tree, id, field, Some(who.0));
+        let may = |id: Id| {
+            id != from
+                && id != node
+                && !pick::in_anothers_hand(tree, bodies, id, body)
+                && replica::who_may::kept_from(tree, id, who).is_none()
+                && self.closed.tells_of(tree, id, Some(body))
+                && self.forms.gives(tree, id, field)
+                && !kept(id)
+        };
+        let pose = bodies.and_then(|b| b.runner.controller.body(body).map(|b| b.pose));
+        let at = body_where(tree, &self.kinds, body, pose.as_ref(), now);
+        let at = body_measured(tree, body, at)?;
+        let near = pick::Here::of(tree, &self.kinds, now).nearest(tree, &kinds, at, &may);
+        Some(match near {
+            Some((thing, metres)) => format!(
+                "{none}; the nearest that has some is {by}, {} m away; next: {form} on {} with {arg} {by}",
+                metres.max(1),
+                show(node),
+                by = show(thing),
+            ),
+            None => format!("{none}; no other it may come from has any now"),
         })
     }
 

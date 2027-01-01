@@ -296,6 +296,7 @@ impl Forms {
             return Ok(());
         };
         let mut offered: Vec<Offered> = Vec::new();
+        let mut full = false;
         for (n, e) in (0u64..).zip(&fr.effects) {
             // Each make here takes its own place, in the effects' order, whether or not it is written now.
             let place = match e {
@@ -340,6 +341,15 @@ impl Forms {
                 kinds: &fr.kinds,
                 rules: &self.hand_rules,
             };
+            // #11753: as it lands too, an act that only moves amounts and finds none to move is refused, never called done;
+            // one whose target is full by now is done, and says that nothing was needed.
+            if n == 0 && !fr.noted.leave {
+                full = cx.already(&fr.effects);
+                if let Some((_, r)) = cx.nothing_to_move(&fr.effects) {
+                    self.out.truncate(len);
+                    return Err(r);
+                }
+            }
             // #6929: an activity over is told to each member at its own node, the effect's key on the first.
             if let form_runner::Effect::End { why, roles } = e {
                 let view = amounts::View {
@@ -493,6 +503,9 @@ impl Forms {
         }
         self.pending.extend(keys);
         self.offered.extend(offered);
+        if full && let Some(fr) = self.runs.get_mut(&run) {
+            fr.words = Some(amounts::FULL_ALREADY.to_owned());
+        }
         Ok(())
     }
 }

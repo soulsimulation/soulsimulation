@@ -725,7 +725,7 @@ impl Forms {
                             w.moves.touch(n, replica::moves::Touch { on: node, at, to });
                         }
                         if let Some(words) = w.moves.afar(n) {
-                            fr.afar = Some(words.to_owned());
+                            fr.words = Some(words.to_owned());
                         }
                         // A repeated move (a dance for a minute) is a record for viewers at its first move and again
                         // every `REWRITE_US` (a viewer who comes in mid-dance draws it from the next), each planned to
@@ -1044,7 +1044,7 @@ impl Forms {
             .filter(|(r, n, ..)| *r == run && *n == how)
             .map_or_else(Default::default, |(.., why, stated)| (Some(why), stated));
         let why = why
-            .or_else(|| fr.afar.clone().filter(|_| how.as_str() == "done"))
+            .or_else(|| fr.words.clone().filter(|_| how.as_str() == "done"))
             .or_else(|| fr.runner.words(&how).map(str::to_owned));
         self.ended.push(Ended {
             run,

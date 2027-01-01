@@ -944,7 +944,7 @@ impl Forms {
                 runner,
                 walk: None,
                 mv: None,
-                afar: None,
+                words: None,
                 held: link.map(|l| (node, l)),
                 slots_held: taken,
                 spots: match moves {

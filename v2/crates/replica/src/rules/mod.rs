@@ -1104,6 +1104,51 @@ pub fn chosen_act(
     }
 }
 
+/// Whether `need` of act `act` stands in the way of nothing (#11753): the act only fills (`"amount": "room"`), all it fills
+/// is full already, and the need is about one of the amounts it moves (a can to be filled that must not be full, a
+/// source that must have some). What the act is for is so, so a world does not refuse it for that; its other needs (what
+/// is in the hand, where the actor stands) are asked as ever. `state` is the input's own, as in [`decide_parts`].
+pub fn needless(kinds: &Value, act: &Value, state: &Value, need: &Value) -> bool {
+    let nodes = state.get("nodes");
+    let this = js_text(act.get("this"));
+    let args = act.get("args");
+    let form = has(nodes, &this)
+        .and_then(|n| n.get("kind"))
+        .and_then(Value::str)
+        .and_then(|k| kinds.get(k))
+        .and_then(|e| has(e.get("forms"), &js_text(act.get("form"))));
+    let Some(form) = form else {
+        return false;
+    };
+    let mut moved: Vec<(String, String)> = Vec::new();
+    for e in effects_of(form) {
+        match e.get("change").and_then(Value::str) {
+            Some("timer") if e.get("keep_pending") == Some(&Value::Bool(true)) => {}
+            Some("transfer") if e.get("amount").and_then(Value::str) == Some("room") => {
+                match measure(kinds, nodes, &this, args, e, state.get("now_us")) {
+                    Ok(m) if m.room == Some(0) => {
+                        moved.extend([(m.from, m.field), (m.into, m.into_field)]);
+                    }
+                    _ => return false,
+                }
+            }
+            _ => return false,
+        }
+    }
+    match need.get("need").and_then(Value::str) {
+        Some("room" | "enough") => !moved.is_empty(),
+        Some("state") if need.get("link").is_none() => {
+            let of = match need.get("of") {
+                None => Some(this),
+                of => resolve(of, args),
+            };
+            let field = need.get("field").and_then(Value::str);
+            (moved.iter()).any(|(id, f)| Some(id) == of.as_ref() && Some(f.as_str()) == field)
+        }
+        _ => false,
+    }
+}
+
 /// [`decide`] with the input's four parts given apart, so many cases can share one set of kinds.
 pub fn decide_parts(
     kinds: Option<&Value>,

@@ -56,6 +56,14 @@ fn entry_of(kind: &str) -> Json {
         "eden:cup" => include_str!("../../../../../content/kinds/kitchen/cup.json"),
         "eden:kettle" => include_str!("../../../../../content/kinds/kitchen/kettle.json"),
         "eden:tap" => include_str!("../../../../../content/kinds/kitchen/tap.json"),
+        "eden:rain_collector" => {
+            include_str!("../../../../../content/kinds/water/rain_collector.json")
+        }
+        "eden:pitcher" => include_str!("../../../../../content/kinds/water/pitcher.json"),
+        "eden:potted_plant" => {
+            include_str!("../../../../../content/kinds/garden/potted_plant.json")
+        }
+        "eden:birdbath" => include_str!("../../../../../content/kinds/garden/birdbath.json"),
         "eden:hand_spindle" => include_str!("../../../../../content/kinds/fibre/hand_spindle.json"),
         ask_first::POST => ask_first::POST_ENTRY,
         "eden:notice_board" => {
@@ -358,6 +366,40 @@ impl Round {
         act.to_owned()
     }
 
+    /// Sends the `n`th act of `who`, for the next tick: its answers come as the round is run on.
+    fn asks(
+        &self,
+        (who, n): (Id, u64),
+        thing: Id,
+        form: &str,
+        arg: Option<(&str, Id)>,
+    ) -> std::sync::mpsc::Receiver<Vec<u8>> {
+        let named = arg.map_or_else(BTreeMap::new, |(k, v)| {
+            let pair = vec![Value::Bytes(k.as_bytes().to_vec()), v.to_value()];
+            BTreeMap::from([(1, Value::Array(vec![Value::Array(pair)]))])
+        });
+        let (reply, rx) = std::sync::mpsc::channel();
+        let bytes = intent_bytes(who, n, &format!("eden:{form}"), Some(thing), named);
+        let tick = self.now + 1;
+        (self.world.events)
+            .send(answers::Event::ArrivalAt { tick, bytes, reply })
+            .unwrap();
+        rx
+    }
+
+    /// What the last act's end says of it in the log, where everybody reads it: how it ended, and its words.
+    fn end_words(&self) -> (String, String) {
+        let text = |v: Option<&Value>| match v {
+            Some(Value::Bytes(b)) => String::from_utf8_lossy(b).into_owned(),
+            _ => String::new(),
+        };
+        (logged(&self.store).iter().rev())
+            .flat_map(|e| e.events.iter().flatten())
+            .find(|ev| ev.name.as_str() == answers::FORM_ENDED)
+            .map(|ev| (text(ev.fields.get(&2)), text(ev.fields.get(&8))))
+            .expect("an act has ended")
+    }
+
     /// `seconds` more, in which nobody acts.
     fn wait(&mut self, seconds: i64) -> &mut Self {
         self.now = run_to(&self.world, self.now + seconds * SECOND, None).1;
@@ -588,6 +630,301 @@ fn a_bed_is_watered_with_what_is_in_the_can_and_an_empty_can_is_refused() {
             "water: field_differs"
         ]
     );
+    r.world.stop();
+}
+
+/// #11753: a can filled at a rain barrel with nothing in it is not filled, and is not told so: it says the barrel is
+/// dry and which one has water, whether the barrel was named or picked as the nearest; filled there, it holds more.
+#[test]
+fn i11753_a_can_is_not_filled_at_a_dry_barrel() {
+    let (can, dry, wet) = (it(), beside(), id(133));
+    let wet_at = Vec3::new(at1().x + 1_000_000, 0, at1().z + 1_500_000);
+    let mut r = Round::new(vec![
+        (can, "eden:watering_can", it_at(), count(28, 0), None),
+        (
+            dry,
+            "eden:rain_collector",
+            beside_at(),
+            BTreeMap::new(),
+            None,
+        ),
+        (wet, "eden:rain_collector", wet_at, count(28, 3_000), None),
+    ]);
+    r.act(can, "take", &[], 10).act(can, "fill", &[], 20);
+    let said = r.why.clone();
+    r.act(can, "fill", &[("from", dry.to_value())], 20);
+    assert_eq!(r.why, said, "named or picked, the same");
+    let [can_id, dry_id, wet_id] = [can, dry, wet].map(replica::world_model::show);
+    assert_eq!(
+        said,
+        format!(
+            "{dry_id} has no water to give, so nothing would change; the nearest that has some is {wet_id}, 2 m away; \
+             next: fill on {can_id} with from {wet_id}"
+        )
+    );
+    assert_eq!(r.field(can, 28), Some(Value::Uint(0)), "still empty");
+    r.act(can, "fill", &[("from", wet.to_value())], 20);
+    assert_eq!(r.field(can, 28), Some(Value::Uint(3_000)), "what was there");
+    assert_eq!(r.field(wet, 28), Some(Value::Uint(0)));
+    assert_eq!(
+        r.ends(),
+        [
+            "take: yes",
+            "fill: nothing-to-move",
+            "fill: nothing-to-move",
+            "fill: yes"
+        ]
+    );
+    r.world.stop();
+}
+
+/// What everybody is told of an act whose wish was true already.
+const FULL: &str = sim::forms::amounts::FULL_ALREADY;
+
+/// Water in `mg` in the soil of a plant, drying at `per_s`.
+fn soil(mg: i64, per_s: i64) -> BTreeMap<u64, Value> {
+    let t = replica::timed::Timed {
+        value: mg,
+        per_s,
+        set_us: 0,
+    };
+    BTreeMap::from([(28, t.to_value())])
+}
+
+/// #11753, as decided: what is to be filled is full already, so the act is done and says that nothing was needed, and
+/// whatever goes on after it (a plan, a routine) goes on. Nothing is moved, whoever's act it is and whichever side says
+/// it: the can's or the bed's, by the entry's own need or by the amounts, the source full or dry. Before, a can poured on
+/// a wet plant was refused `no-room`, and filling a full can by its need (`field_differs`).
+#[test]
+fn i11753_what_is_full_already_is_done_and_says_so() {
+    type Full = (
+        &'static str,
+        u64,
+        &'static str,
+        BTreeMap<u64, Value>,
+        &'static str,
+        bool,
+    );
+    let wet = || soil(4_000_000, 0);
+    // (held, how much, what stands there, its fields, the act, whether it is the held thing's)
+    let rows: [Full; 12] = [
+        (
+            "eden:watering_can",
+            2_000,
+            "eden:potted_plant",
+            wet(),
+            "water",
+            true,
+        ),
+        (
+            "eden:watering_can",
+            2_000,
+            "eden:potted_plant",
+            wet(),
+            "water",
+            false,
+        ),
+        (
+            "eden:watering_can",
+            2_000,
+            "eden:potted_plant",
+            soil(4_000_000, -15),
+            "water",
+            true,
+        ),
+        (
+            "eden:watering_can",
+            2_000,
+            "eden:potted_plant",
+            soil(3_999_500, 0),
+            "water",
+            true,
+        ),
+        (
+            "eden:watering_can",
+            0,
+            "eden:potted_plant",
+            wet(),
+            "water",
+            true,
+        ),
+        (
+            "eden:watering_can",
+            2_000,
+            "eden:birdbath",
+            count(28, 3_000),
+            "top_up",
+            false,
+        ),
+        (
+            "eden:watering_can",
+            5_000,
+            "eden:rain_collector",
+            count(28, 4_000),
+            "fill",
+            true,
+        ),
+        (
+            "eden:watering_can",
+            5_000,
+            "eden:rain_collector",
+            count(28, 0),
+            "fill",
+            true,
+        ),
+        (
+            "eden:kettle",
+            1_700,
+            "eden:rain_collector",
+            count(28, 4_000),
+            "fill",
+            true,
+        ),
+        ("eden:kettle", 500, "eden:cup", count(28, 250), "pour", true),
+        ("eden:kettle", 0, "eden:cup", count(28, 250), "pour", true),
+        (
+            "eden:pitcher",
+            1_000,
+            "eden:rain_collector",
+            count(28, 4_000),
+            "draw",
+            false,
+        ),
+    ];
+    for (held, much, there, fields, form, its) in rows {
+        println!("{held} with {much}, {there} {fields:?}: {form}");
+        let was = fields[&28].clone();
+        let mut r = Round::new(vec![
+            (it(), held, it_at(), count(28, much), None),
+            (beside(), there, beside_at(), fields, None),
+        ]);
+        r.act(it(), "take", &[], 10);
+        r.act(if its { it() } else { beside() }, form, &[], 20);
+        assert_eq!(r.ends(), ["take: yes", &format!("{form}: yes")]);
+        assert_eq!(r.end_words(), ("done".to_owned(), FULL.to_owned()));
+        assert_eq!(r.field(it(), 28), Some(Value::Uint(much)), "none moved");
+        assert_eq!(r.field(beside(), 28), Some(was), "nor here");
+        r.world.stop();
+    }
+}
+
+/// #11753: only the amounts are not asked of what is full: a full can that is not in the hand is not filled by who
+/// only stands by it, and a kettle that is not full is emptied before it is filled, as its entry has it.
+#[test]
+fn i11753_the_other_needs_of_what_is_full_are_asked() {
+    let barrel = |n| {
+        (
+            beside(),
+            "eden:rain_collector",
+            beside_at(),
+            count(28, n),
+            None,
+        )
+    };
+    let mut r = Round::new(vec![
+        (it(), "eden:watering_can", it_at(), count(28, 5_000), None),
+        barrel(4_000),
+    ]);
+    r.act(it(), "fill", &[], 20);
+    assert!(r.ends()[0] != "fill: yes", "{:?}", r.ends());
+    r.world.stop();
+    let mut r = Round::new(vec![
+        (it(), "eden:kettle", it_at(), count(28, 500), None),
+        barrel(4_000),
+    ]);
+    r.act(it(), "take", &[], 10).act(it(), "fill", &[], 20);
+    assert_eq!(r.ends(), ["take: yes", "fill: field_differs"]);
+    r.world.stop();
+}
+
+/// How an act ended: done, or the name and the words of its refusal.
+type Ended = Result<(), (String, String)>;
+
+/// Two walkers, each with one of `kind` holding `much` in its hand, and `more`: both do `form` with `arg` at once.
+/// How each ended, with the words of a refusal.
+fn two_at_once(
+    (kind, much): (&'static str, u64),
+    more: Vec<Thing>,
+    form: &str,
+    arg: (&str, Id),
+) -> (Round, [Ended; 2]) {
+    let (one, two) = (it(), id(134));
+    let by_w2 = Vec3::new(at2().x, 0, at2().z - 600_000);
+    let mut things = vec![
+        (one, kind, it_at(), count(28, much), None),
+        (two, kind, by_w2, count(28, much), None),
+    ];
+    things.extend(more);
+    let mut r = Round::new(things);
+    let final_of = |rx: std::sync::mpsc::Receiver<Vec<u8>>| {
+        rx.try_iter()
+            .find(|f| answers::progress_of(f).is_none())
+            .expect("answered")
+    };
+    let took = [
+        r.asks((w1(), 1), one, "take", None),
+        r.asks((w2(), 1), two, "take", None),
+    ];
+    r.wait(10);
+    for rx in took {
+        assert!(answer_in(&final_of(rx)).1.is_ok(), "in hand");
+    }
+    let did = [
+        r.asks((w1(), 2), one, form, Some(arg)),
+        r.asks((w2(), 2), two, form, Some(arg)),
+    ];
+    r.wait(40);
+    let ends = did.map(|rx| {
+        let a = final_of(rx);
+        let ended = answer_in(&a).1;
+        ended
+            .map(|_| ())
+            .map_err(|name| (name, crate::place_on_another::detail_in(&a)))
+    });
+    println!("two at once, {form}: {ends:?}");
+    (r, ends)
+}
+
+/// #11753: two fill at one barrel at once. Who comes second finds it dry as it fills, and is told which has water, as one
+/// is before it walks; before, only that it should use another.
+#[test]
+fn i11753_the_second_at_a_barrel_is_told_which_has_water() {
+    let (barrel, other) = (id(133), id(135));
+    let mid = Vec3::new((at1().x + at2().x) / 2, 0, at1().z + 1_500_000);
+    let far = Vec3::new(at1().x + 5_000_000, 0, at1().z);
+    let more = vec![
+        (barrel, "eden:rain_collector", mid, count(28, 3_000), None),
+        (other, "eden:rain_collector", far, count(28, 4_000), None),
+    ];
+    let (r, ends) = two_at_once(("eden:watering_can", 0), more, "fill", ("from", barrel));
+    let refused: Vec<_> = ends.iter().filter_map(|e| e.as_ref().err()).collect();
+    let [(name, words)] = refused[..] else {
+        panic!("one of the two: {ends:?}")
+    };
+    let show = replica::world_model::show;
+    assert_eq!(name, "nothing-to-move");
+    assert!(
+        words.contains(&format!("{} has no water to give", show(barrel)))
+            && words.contains(&format!("the nearest that has some is {}", show(other)))
+            && words.ends_with(&format!("with from {}", show(other))),
+        "{words}"
+    );
+    assert_eq!(r.field(barrel, 28), Some(Value::Uint(0)));
+    r.world.stop();
+}
+
+/// #11753: two pour into one cup at once. It is full when the second's water would land: done, none of it gone, and its
+/// end says that nothing was needed.
+#[test]
+fn i11753_a_cup_filled_by_another_meanwhile_is_done() {
+    let cup = id(133);
+    let mid = Vec3::new((at1().x + at2().x) / 2, 0, at1().z + 1_000_000);
+    let more = vec![(cup, "eden:cup", mid, count(28, 0), None)];
+    let (r, ends) = two_at_once(("eden:kettle", 500), more, "pour", ("into", cup));
+    assert_eq!(ends, [Ok(()), Ok(())]);
+    assert_eq!(r.end_words(), ("done".to_owned(), FULL.to_owned()));
+    let left = [it(), id(134)].map(|k| r.field(k, 28));
+    assert!(left.contains(&Some(Value::Uint(500))) && left.contains(&Some(Value::Uint(250))));
     r.world.stop();
 }
 

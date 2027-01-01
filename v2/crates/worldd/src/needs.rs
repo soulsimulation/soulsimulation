@@ -630,6 +630,21 @@ fn decided_needs(entry: &Value, form: &str) -> Option<(Value, Vec<usize>)> {
     Some((e, kept))
 }
 
+/// Takes need `i` of form `form` out of the first of `kinds`, the entry an act is decided on; false when it has none such.
+fn leave_need_out(kinds: &mut Value, form: &str, i: usize) -> bool {
+    if let Value::Obj(kinds) = kinds
+        && let Some((_, Value::Obj(e))) = kinds.first_mut()
+        && let Some((_, Value::Obj(fs))) = e.iter_mut().find(|(k, _)| k == "forms")
+        && let Some((_, Value::Obj(f))) = fs.iter_mut().find(|(k, _)| k == form)
+        && let Some((_, Value::Arr(needs))) = f.iter_mut().find(|(k, _)| k == "needs")
+        && i < needs.len()
+    {
+        needs.remove(i);
+        return true;
+    }
+    false
+}
+
 /// The needs that read the thing's own fields and links, asked again as a walk to it ends ([`still`], #9214), as is a
 /// need that a place the act does not take itself is free. The rest are the body's own (its hands), which a walk does not
 /// change, or of the place the act takes, which the sit itself asks.
@@ -1090,9 +1105,9 @@ fn decide_near(
         .map(|n| plain(import_eden::entry_name(n.kind().as_str(), n.fields())).to_owned())
         .unwrap_or_default();
     let narrowed = decided_needs(entry, form);
-    let (form_entry, index): (&Value, Option<&[usize]>) = match &narrowed {
-        Some((e, kept)) => (e, Some(kept)),
-        None => (entry, None),
+    let (form_entry, mut index): (&Value, Vec<usize>) = match &narrowed {
+        Some((e, kept)) => (e, kept.clone()),
+        None => (entry, (0..needs.len()).collect()),
     };
     // The kinds R2 reads: the world's, with this kind's entry as this act binds it.
     let mut by_kind: Vec<(String, Value)> = Vec::new();
@@ -1113,7 +1128,21 @@ fn decide_near(
     ]);
     let asker = Value::object([("sees", Value::s("all"))]);
     let mut by_kind = Value::Obj(by_kind);
-    let verdict = decide_parts(Some(&by_kind), Some(&act), Some(&state), Some(&asker));
+    let mut verdict = decide_parts(Some(&by_kind), Some(&act), Some(&state), Some(&asker));
+    // #11753: what somebody asks for that is so already (a can to be filled that is full) is not refused for the amounts it
+    // would have moved. What the world does by itself is: its acts use such a need to know when to stop.
+    while !by_world
+        && body != node
+        && verdict.get("verdict").and_then(Value::str) == Some("no")
+        && let Some(Value::Int(i)) = verdict.get("need")
+        && let Ok(i) = usize::try_from(*i)
+        && let Some(n) = index.get(i).and_then(|k| needs.get(*k))
+        && replica::rules::needless(&by_kind, &act, &state, n)
+        && leave_need_out(&mut by_kind, form, i)
+    {
+        index.remove(i);
+        verdict = decide_parts(Some(&by_kind), Some(&act), Some(&state), Some(&asker));
+    }
     if verdict.get("verdict").and_then(Value::str) != Some("no") {
         return Ok(());
     }
@@ -1138,7 +1167,7 @@ fn decide_near(
     };
     let i = usize::try_from(i)
         .ok()
-        .map(|i| index.and_then(|k| k.get(i).copied()).unwrap_or(i));
+        .map(|i| index.get(i).copied().unwrap_or(i));
     // What is in a place found taken, read only now: the things the asker may be told of, for the words and their step.
     let filling = match reason {
         "slot_taken" => s.filling(&state, &verdict, closed, by_world),

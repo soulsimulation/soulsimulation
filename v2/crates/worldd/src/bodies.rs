@@ -2489,6 +2489,10 @@ fn place_half_width(tree: &Tree, node: Id) -> Option<(i64, bool)> {
 /// the river ends.
 const INNER_REACH: i64 = 20_000_000;
 
+/// How much nearer a place a walk to it must be able to come for its end not to be its arrival
+/// ([`Bodies::place_goes_on`]), mm: the metre its goal is stepped back by from an edge nobody can stand at.
+const OFF_PLACE_MM: i64 = 1_000;
+
 /// How far round a point of a place (a walker on a floor within it, its edge nearest the walker) [`ground_within`] looks
 /// for the place's ground, µm: across the largest building's floor to its walls.
 const OFF_FLOOR: i64 = 30_000_000;

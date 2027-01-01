@@ -741,7 +741,14 @@ impl Acts {
     ///
     /// #8941: a sit refused at its wait's bound (`place-way-taken`) names the body then in its way; with either kept
     /// from the other by the one hiding rule (`tree`'s), its words say "somebody", as the wait's own words do.
-    pub fn ended(&mut self, tree: &Tree, now: Micros) -> Vec<(Id, String, Option<String>)> {
+    ///
+    /// #11753: an act that found its source empty as it landed names the nearest that has some, as before a walk.
+    pub fn ended(
+        &mut self,
+        tree: &Tree,
+        bodies: Option<&Bodies>,
+        now: Micros,
+    ) -> Vec<(Id, String, Option<String>)> {
         self.short.clear();
         self.stated.clear();
         let named = std::mem::take(&mut self.forms.way_named);
@@ -768,6 +775,12 @@ impl Acts {
                     (why, held) => why.or(held),
                 };
                 let id = self.runs.remove(&e.run)?;
+                let asked = self.sources.remove(&id);
+                let asked =
+                    asked.filter(|_| e.how.as_str() == sim::forms::amounts::NOTHING_TO_MOVE);
+                let stocked =
+                    asked.and_then(|of| self.stocked_since(tree, bodies, e.body, &of, now));
+                let why = stocked.or(why);
                 if let Some((t, _)) = self.timer_runs.remove(&id) {
                     self.timer_over(tree, t, e.how.as_str(), now);
                 }

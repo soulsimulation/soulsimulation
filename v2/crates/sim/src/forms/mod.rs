@@ -435,8 +435,9 @@ struct FormRun {
     walk: Option<Driver>,
     /// The move in progress the runner asked for.
     mv: Option<Instance>,
-    /// The words of its last move made from afar (#5063, [`crate::moves::Moves::afar`]), for its end.
-    afar: Option<String>,
+    /// What its end says though it is done: the words of its last move made from afar (#5063, [`crate::moves::Moves::afar`]),
+    /// or that what it was to fill was full by the time it landed (#11753).
+    words: Option<String>,
     /// The thing it reserves and the link's id, while the link stands.
     held: Option<(Id, Id)>,
     /// The seats it reserves in place of its whole thing ([`slots_taken`], #4575): each one's thing and slot. Empty
