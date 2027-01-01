@@ -23,7 +23,7 @@ boats where they lie; it ends short of what is in its way. How much room there i
 that is under way: that one counts where it is moored. With less than 2 m to go the steer is refused `no-water-route`, naming
 what is in its way. A boat is at most 80 m long and 80 m wide: a larger kind of a creator's own is refused when it is
 defined, at `geometry.bounds_mm`, and a larger boat's steer `no-water-route`, each saying so. One steer looks at a counted
-amount of water (`LOOKS`), so a very large boat goes less far in one: 15 m at the least where the water is open, then
+amount of water (`LOOKS`), so a very large boat goes less far in one: the largest some 5 m, then
 steer it again. It holds there for two minutes, or is sent back at once (`carrier:land`), and returns to its mooring. Its riders get off at its
 mooring alone: a rise before that is refused `boarding-frame-away`, naming `carrier:land`. A
 restart changes none of this.

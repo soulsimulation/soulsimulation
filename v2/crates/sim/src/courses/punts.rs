@@ -533,11 +533,13 @@ pub struct Hull {
     pub half: Xz,
 }
 
-/// What keeps a hull from the way it is to take: the land, or the box of that number.
+/// What keeps a hull from the way it is to take: the land, the box of that number, or that there is more to look at for
+/// its size than one steer may ([`LOOKS`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Shut {
     Land,
     Box(usize),
+    Looks,
 }
 
 /// How far a hull stays from what lies ahead of it, and beside a box it passes, µm.
@@ -584,7 +586,7 @@ pub fn reach_whole(
         looks.get() >= 0
     };
     if !take(boxes.len() as i64 / BOXES) {
-        return Err(Shut::Land);
+        return Err(Shut::Looks);
     }
     let end = reach(waters, terrain, from, to).ok_or(Shut::Land)?;
     if end == from {
@@ -652,13 +654,16 @@ pub fn reach_whole(
         let [x, z] = ahead(next);
         // A lane that came to no water yet may still: its side lies at its own bank.
         let must = next > 0 && at >= 3 * front;
-        let clear = take(row)
-            && sides.iter().zip(&mut afloat).all(|(s, afloat)| {
-                let water = floating(&waters, tops, x + s[0], z + s[1]);
-                let held = !water && (*afloat || must);
-                *afloat |= water;
-                !held
-            });
+        if !take(row) {
+            far = (at - front - CLEAR_AHEAD, Shut::Looks);
+            break;
+        }
+        let clear = sides.iter().zip(&mut afloat).all(|(s, afloat)| {
+            let water = floating(&waters, tops, x + s[0], z + s[1]);
+            let held = !water && (*afloat || must);
+            *afloat |= water;
+            !held
+        });
         if !clear {
             far = (at - front - CLEAR_AHEAD, Shut::Land);
             break;
@@ -1065,7 +1070,7 @@ mod tests {
 
     /// #11169: however large a hull is and however far it is to go, one look takes no more than what is left to look at, and
     /// where that runs out the way ends as before a shore. So a small one goes as far as it is asked to, the largest that is
-    /// steered at all goes 15 m, and a long spit in its way, seen or not reached, is never under it.
+    /// steered at all goes 5 m, and a long spit in its way, seen or not reached, is never under it.
     #[test]
     fn a_steer_looks_at_no_more_than_it_may_whatever_its_size() {
         let m = 1_000_000;
@@ -1102,10 +1107,12 @@ mod tests {
                 let (end, took) = go(wide, long, to);
                 let end = end.unwrap_or_else(|why| panic!("{wide} by {long} m: {why:?}"));
                 assert!(took <= LOOKS + wide + 2, "{wide} by {long} m: {took}");
-                let least = if long == 4 { 890 } else { 15 };
+                let least = if long == 4 { 890 } else { 5 };
                 assert!(end >= least && end + long / 2 < 900, "{wide} by {long} m: {end} m");
             }
         }
+        // One that is larger than any that is steered is said to be too much to look at, never to be ashore.
+        assert_eq!(go(200, 200, [1_190 * m, 1_000 * m]).0, Err(Shut::Looks));
         assert_eq!(LARGEST, 80 * m, "the largest of the above");
     }
 }

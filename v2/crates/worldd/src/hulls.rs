@@ -184,6 +184,7 @@ pub fn way(
     };
     let what = match shut {
         Shut::Land => "the shore or a pier".to_owned(),
+        Shut::Looks => "more shore than one steer looks at for a boat so large".to_owned(),
         Shut::Box(n) => {
             let closed = crate::closed::Closed::of(about.entries.obj().unwrap_or(&[]));
             let id = there[n].0;

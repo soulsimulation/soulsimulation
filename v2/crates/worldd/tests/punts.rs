@@ -370,14 +370,15 @@ fn eden_boats_and_the_ways_they_have() {
             failed.push(name);
         }
     }
-    // Those in the canal lie at its banks, and it is 6.6 m wide: a straight way off the bank comes to the other one soon, so
-    // one steer takes none of them along it. Two do, out into the middle and then along it, under its two bridges and up to
-    // the next boat moored across its width.
-    for (name, least) in [
-        ("land-canal-canoe-north", 0.0),
-        ("land-canal-boat-south", 0.0),
-        ("canal-rowing-boat", 0.0),
-        ("canal-narrowboat-1", 0.0),
+    // Three of the four in the canal lie at its banks since #11760, so that they are boarded at their side, and it is 6.6 m
+    // wide: a straight way off a bank comes to the other one soon, and a second steer, from the middle, goes along it under
+    // its two bridges. The least of each is a tenth or so under what was measured on 1 Jan 2027: 49.8 and 73.2, 14.9 and
+    // 38.3, 14.9 and 73.1, 49.8 and 62.0 m. `lay` is where it lay across the canal before, m.
+    for (name, lay, least) in [
+        ("land-canal-canoe-north", 136.5, [44.0, 65.0]),
+        ("land-canal-boat-south", 136.5, [13.0, 34.0]),
+        ("canal-rowing-boat", 137.8, [13.0, 65.0]),
+        ("canal-narrowboat-1", 135.2, [44.0, 55.0]),
     ] {
         let (id, here) = boat(name);
         let m = |v: i64| v as f64 / 1e6;
@@ -394,8 +395,12 @@ fn eden_boats_and_the_ways_they_have() {
         let out: Vec<Vec3> = out.into_iter().flat_map(|far| all(here, far)).collect();
         let two = out.iter().flat_map(|&p| all(p, 400_000_000));
         let two = two.map(off).fold(0.0, f64::max);
-        println!("canal {name}: {one:.1} m off in one steer, {two:.1} m in two");
-        if two <= least || held.contains(&id) {
+        let lay = Vec3::new((lay * 1e6) as i64, here.y, here.z);
+        let once = all(lay, 400_000_000).map(off).fold(0.0, f64::max);
+        println!(
+            "canal {name}: {one:.1} m off in one steer, {two:.1} m in two; {once:.1} m in one from where it lay before"
+        );
+        if one < least[0] || two < least[1] || held.contains(&id) {
             failed.push(name);
         }
     }
