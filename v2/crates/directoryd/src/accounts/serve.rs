@@ -3170,7 +3170,14 @@ mod request_log_tests {
             .flat_map(|s| [read(1, 1_000 + s), read(2, 1_000 + s)])
             .flatten()
             .collect();
-        assert_eq!(lines.len(), 4, "two told, the count, and one told again: {lines:?}");
-        assert!(lines[2].ends_with("as told before, 121 times in the last 60 s\n"), "{lines:?}");
+        assert_eq!(
+            lines.len(),
+            4,
+            "two told, the count, and one told again: {lines:?}"
+        );
+        assert!(
+            lines[2].ends_with("as told before, 121 times in the last 60 s\n"),
+            "{lines:?}"
+        );
     }
 }

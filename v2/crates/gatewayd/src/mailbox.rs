@@ -251,7 +251,8 @@ pub async fn run(gw: Arc<Gateway>) {
             continue;
         }
         if let Some(mb) = gw.mailbox.get()
-            && let Some(lines) = http(mb, "GET", "/v1/mailbox/open", "", "", &gw.agents_here()).await
+            && let Some(lines) =
+                http(mb, "GET", "/v1/mailbox/open", "", "", &gw.agents_here()).await
         {
             // Asked again at the next read while the directory says the message waits still.
             for (grant, id) in gw.post_mail(read_open(&lines)) {

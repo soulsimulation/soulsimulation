@@ -230,13 +230,19 @@ mod tests {
         drop(before);
         for _ in 0..2 {
             let s = Store::open(&path).expect("opened, and opened again");
-            assert_eq!(s.mail("m_open").unwrap().unwrap().ends, Some(T0 + OPEN_MOST_S));
+            assert_eq!(
+                s.mail("m_open").unwrap().unwrap().ends,
+                Some(T0 + OPEN_MOST_S)
+            );
             assert_eq!(s.mail("m_done").unwrap().unwrap().ends, None);
         }
         let s = Store::open(&path).expect("the store");
         let new = s.mail_put(SOUL, "come", T0 + 60).unwrap().unwrap();
         let open = s.mail_open(T0 + OPEN_MOST_S).unwrap();
-        assert!(open.len() == 1 && open[0].id == new, "the old one ended, the new one waits");
+        assert!(
+            open.len() == 1 && open[0].id == new,
+            "the old one ended, the new one waits"
+        );
         drop(s);
         let _ = std::fs::remove_dir_all(dir);
     }

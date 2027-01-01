@@ -882,7 +882,9 @@ impl Gateway {
         let held = hub.grants.get(&grant.key());
         for live in held.iter().flat_map(|h| h.sessions.values()) {
             if live.mailed.contains(id) {
-                let _ = live.mail.try_send(format!(r#"{{"taken":{{"id":"{id}"}}}}"#));
+                let _ = live
+                    .mail
+                    .try_send(format!(r#"{{"taken":{{"id":"{id}"}}}}"#));
             }
         }
     }

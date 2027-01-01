@@ -69,7 +69,15 @@ impl Site {
         let agent = Token::issue(soul(1)).unwrap();
         let app = directory_on(&dir, 0, &directory);
         let (starts, world) = (0, JoinSet::new());
-        let mut site = Site { dir, app, starts, directory, at, agent, world };
+        let mut site = Site {
+            dir,
+            app,
+            starts,
+            directory,
+            at,
+            agent,
+            world,
+        };
         site.start_world().await;
         site
     }
@@ -158,7 +166,12 @@ async fn up(gw: &Gateway, want: bool) {
 
 async fn connect(url: &str, token: &str) -> Ws {
     let (mut ws, _) = tokio_tungstenite::connect_async(url).await.unwrap();
-    let hello = Hello { protocol: PROTOCOL, build: BUILD.to_vec(), refused: None, other: None };
+    let hello = Hello {
+        protocol: PROTOCOL,
+        build: BUILD.to_vec(),
+        refused: None,
+        other: None,
+    };
     let hello = hello.to_bytes().unwrap();
     ws.send(Message::Binary(hello.into())).await.unwrap();
     let sign_in = BTreeMap::from([(1, Value::Text(Name::new(token).unwrap()))]);
@@ -177,7 +190,9 @@ async fn page(url: &str) -> Ws {
 }
 
 async fn say(ws: &mut Ws, text: &str) {
-    ws.send(Message::Text(text.to_owned().into())).await.unwrap();
+    ws.send(Message::Text(text.to_owned().into()))
+        .await
+        .unwrap();
 }
 
 /// The text frames of the named kind that `ws` is given within `wait`.
@@ -198,20 +213,33 @@ fn has(frame: &str, id: &str) -> bool {
 }
 
 #[tokio::test]
-async fn a_message_left_hours_ago_is_given_after_the_directory_the_gateway_and_the_world_started_again() {
+async fn a_message_left_hours_ago_is_given_after_the_directory_the_gateway_and_the_world_started_again()
+ {
     let mut site = Site::open("restarts").await;
     let at = unix_now() - 9 * HOUR;
-    let put = site.store().mail_put(&soul(1).to_text(), "come to the library", at);
+    let put = site
+        .store()
+        .mail_put(&soul(1).to_text(), "come to the library", at);
     let id = put.unwrap().unwrap();
     // One for a Soul whose agent is not here is never in the answer.
-    let other = site.store().mail_put(&soul(2).to_text(), "wave", at).unwrap().unwrap();
+    let other = site
+        .store()
+        .mail_put(&soul(2).to_text(), "wave", at)
+        .unwrap()
+        .unwrap();
 
     let (gw, url) = site.start_gateway().await;
     let mut ws = site.agent(&url).await;
     let is_it = |got: &[String], when: &str| {
         assert_eq!(got.len(), 1, "once, {when}: {got:?}");
-        assert!(has(&got[0], &id) && got[0].contains(mailbox::WAITS), "{when}: {got:?}");
-        assert!(got[0].contains(&format!("\"at\":{at}")), "the time it was written: {got:?}");
+        assert!(
+            has(&got[0], &id) && got[0].contains(mailbox::WAITS),
+            "{when}: {got:?}"
+        );
+        assert!(
+            got[0].contains(&format!("\"at\":{at}")),
+            "the time it was written: {got:?}"
+        );
     };
     is_it(&given(&mut ws, "mail", ROUND).await, "at the sign-in");
     assert_eq!(gw.agents_here(), soul(1).to_text());
@@ -226,24 +254,40 @@ async fn a_message_left_hours_ago_is_given_after_the_directory_the_gateway_and_t
     site.start_world().await;
     up(&gw, true).await;
     let mut ws = site.agent(&url).await;
-    is_it(&given(&mut ws, "mail", ROUND).await, "after the world's restart");
+    is_it(
+        &given(&mut ws, "mail", ROUND).await,
+        "after the world's restart",
+    );
 
     // Another gateway in the place of the first.
     drop(ws);
     let (_gw, url) = site.start_gateway().await;
     let (mut ws, mut page) = (site.agent(&url).await, page(&url).await);
-    is_it(&given(&mut ws, "mail", ROUND).await, "after the gateway's restart");
+    is_it(
+        &given(&mut ws, "mail", ROUND).await,
+        "after the gateway's restart",
+    );
 
     // A client that knows a message may wait reads it: it keeps waiting, and its answer, hours old or not, is taken.
-    say(&mut ws, &format!(r#"{{"read":{{"id":"{id}","waits":true}}}}"#)).await;
+    say(
+        &mut ws,
+        &format!(r#"{{"read":{{"id":"{id}","waits":true}}}}"#),
+    )
+    .await;
     tokio::time::sleep(ROUND).await;
     assert_eq!(site.store().mail(&id).unwrap().unwrap().ends, None);
-    let close = format!(r#"{{"close":{{"id":"{id}","state":"done","outcome":"arrived","reply":"Here."}}}}"#);
+    let close = format!(
+        r#"{{"close":{{"id":"{id}","state":"done","outcome":"arrived","reply":"Here."}}}}"#
+    );
     say(&mut ws, &close).await;
     assert_eq!(given(&mut page, "close", ROUND).await, [close]);
     drop(ws);
     let mut ws = site.agent(&url).await;
-    assert_eq!(given(&mut ws, "mail", ROUND).await, Vec::<String>::new(), "answered once");
+    assert_eq!(
+        given(&mut ws, "mail", ROUND).await,
+        Vec::<String>::new(),
+        "answered once"
+    );
     assert_eq!(site.store().mail(&other).unwrap().unwrap().state, "open");
     let _ = std::fs::remove_dir_all(&site.dir);
 }
@@ -255,7 +299,10 @@ async fn a_message_read_by_a_client_that_knows_no_waiting_ends_fifteen_minutes_a
     let site = Site::open("released").await;
     let put = |words: &str| {
         let at = unix_now() - 9 * HOUR;
-        site.store().mail_put(&soul(1).to_text(), words, at).unwrap().unwrap()
+        site.store()
+            .mail_put(&soul(1).to_text(), words, at)
+            .unwrap()
+            .unwrap()
     };
     let (read, unread) = (put("come to the library"), put("say \"waits\":true"));
     let (_gw, url) = site.start_gateway().await;
@@ -264,15 +311,31 @@ async fn a_message_read_by_a_client_that_knows_no_waiting_ends_fifteen_minutes_a
     say(&mut ws, &format!(r#"{{"read":{{"id":"{read}"}}}}"#)).await;
     say(&mut ws, r#"{"read":{"id":"m_notmine"}}"#).await;
     tokio::time::sleep(ROUND).await;
-    let ends = site.store().mail(&read).unwrap().unwrap().ends.expect("it has an end now");
-    assert!(ends.abs_diff(unix_now() + OPEN_MOST_S) < 10, "15 minutes from the read: {ends}");
-    assert_eq!(site.store().mail(&unread).unwrap().unwrap().ends, None, "nobody read it: kept");
+    let ends = site
+        .store()
+        .mail(&read)
+        .unwrap()
+        .unwrap()
+        .ends
+        .expect("it has an end now");
+    assert!(
+        ends.abs_diff(unix_now() + OPEN_MOST_S) < 10,
+        "15 minutes from the read: {ends}"
+    );
+    assert_eq!(
+        site.store().mail(&unread).unwrap().unwrap().ends,
+        None,
+        "nobody read it: kept"
+    );
     // The next start within that time: given again, and no longer as one that waits.
     drop(ws);
     let mut ws = site.agent(&url).await;
     let again = given(&mut ws, "mail", ROUND).await;
     let of = |id: &str| again.iter().find(|f| has(f, id)).unwrap();
-    assert!(!of(&read).contains(mailbox::WAITS) && of(&unread).contains(mailbox::WAITS), "{again:?}");
+    assert!(
+        !of(&read).contains(mailbox::WAITS) && of(&unread).contains(mailbox::WAITS),
+        "{again:?}"
+    );
     // A start after it: the one nobody read, alone. Nothing old comes as new, and nothing unread is lost.
     drop(ws);
     assert_eq!(site.store().mail_open(ends).unwrap().len(), 1);
@@ -296,21 +359,39 @@ async fn the_owner_takes_a_message_back_and_a_full_box_is_said() {
     // Another Soul's grant is not the page's to take from.
     say(&mut page, &format!("take {}\n{id}", soul(2).to_text())).await;
     let no = given(&mut page, "take", ROUND).await;
-    assert_eq!(no, [format!(r#"{{"take":{{"id":"{id}","refused":"not-yours"}}}}"#)]);
+    assert_eq!(
+        no,
+        [format!(
+            r#"{{"take":{{"id":"{id}","refused":"not-yours"}}}}"#
+        )]
+    );
 
     say(&mut page, &format!("take {me}\n{id}")).await;
     let close = format!(r#"{{"close":{{"id":"{id}","state":"failed","outcome":"taken-back"}}}}"#);
     assert_eq!(given(&mut page, "close", ROUND).await, [close]);
-    assert_eq!(given(&mut ws, "taken", ROUND).await, [format!(r#"{{"taken":{{"id":"{id}"}}}}"#)]);
+    assert_eq!(
+        given(&mut ws, "taken", ROUND).await,
+        [format!(r#"{{"taken":{{"id":"{id}"}}}}"#)]
+    );
     say(&mut page, &format!("take {me}\n{id}")).await;
     let over = given(&mut page, "take", ROUND).await;
-    assert_eq!(over, [format!(r#"{{"take":{{"id":"{id}","refused":"over"}}}}"#)]);
+    assert_eq!(
+        over,
+        [format!(r#"{{"take":{{"id":"{id}","refused":"over"}}}}"#)]
+    );
     drop(ws);
     let mut ws = site.agent(&url).await;
-    assert_eq!(given(&mut ws, "mail", ROUND).await, Vec::<String>::new(), "never given again");
+    assert_eq!(
+        given(&mut ws, "mail", ROUND).await,
+        Vec::<String>::new(),
+        "never given again"
+    );
 
     for _ in 0..WAITING_MOST {
-        site.store().mail_put(&me, "wave", unix_now()).unwrap().unwrap();
+        site.store()
+            .mail_put(&me, "wave", unix_now())
+            .unwrap()
+            .unwrap();
     }
     say(&mut page, &format!("put {me}\none more")).await;
     let full = given(&mut page, "sent", ROUND).await;
@@ -324,7 +405,12 @@ async fn the_owner_takes_a_message_back_and_a_full_box_is_said() {
 async fn the_directory_tells_the_messages_of_the_souls_it_is_asked_for() {
     let site = Site::open("asked").await;
     let (a, b) = (soul(1).to_text(), soul(2).to_text());
-    let put = |s: &str| site.store().mail_put(s, "wave", unix_now()).unwrap().unwrap();
+    let put = |s: &str| {
+        site.store()
+            .mail_put(s, "wave", unix_now())
+            .unwrap()
+            .unwrap()
+    };
     let (of_a, of_b) = (put(&a), put(&b));
     let at = site.at.clone();
     let ask = |method: &'static str, path: &'static str, soul: String, body: String| {
@@ -347,16 +433,29 @@ async fn the_directory_tells_the_messages_of_the_souls_it_is_asked_for() {
     assert_eq!(all.matches(mailbox::WAITS).count(), 2, "{all}");
     let mine = open(format!("{a}\n{}", soul(3).to_text())).await;
     assert!(has(&mine, &of_a) && !has(&mine, &of_b), "{mine}");
-    let ends = |soul: &str| ask("POST", "ends", soul.to_owned(), format!(r#"{{"id":"{of_a}"}}"#));
+    let ends = |soul: &str| {
+        ask(
+            "POST",
+            "ends",
+            soul.to_owned(),
+            format!(r#"{{"id":"{of_a}"}}"#),
+        )
+    };
     assert_eq!(ends(&b).await, r#"{"ends":false}"#, "another Soul's");
     assert_eq!(ends(&a).await, r#"{"ends":true}"#);
     let mine = open(a.clone()).await;
-    assert!(has(&mine, &of_a) && !mine.contains(mailbox::WAITS), "{mine}");
+    assert!(
+        has(&mine, &of_a) && !mine.contains(mailbox::WAITS),
+        "{mine}"
+    );
     // A full Soul's messages each, for more Souls than one answer holds: cut, and the newest are in it.
     let (store, long) = (site.store(), "x".repeat(2000));
     for n in 10..360 {
         for _ in 0..5 {
-            store.mail_put(&soul(n).to_text(), &long, unix_now() - HOUR).unwrap().unwrap();
+            store
+                .mail_put(&soul(n).to_text(), &long, unix_now() - HOUR)
+                .unwrap()
+                .unwrap();
         }
     }
     let all = open(String::new()).await;
