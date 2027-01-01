@@ -35,6 +35,7 @@ use replica::ids::Id;
 use replica::kinds::sizes::Size;
 use replica::pose::{Support, Vec3};
 use replica::time::Micros;
+use sim::controller::Stance;
 use sim::orders::{DISPLACED, Order, What};
 use sim::walk::node_of;
 
@@ -181,7 +182,8 @@ fn standing(b: &Bodies, body: Id) -> Option<(Id, Vec3)> {
 }
 
 /// Where a follower comes to `leader`, and whether that one is in a place: on a floor, where it stands; along a trail
-/// (not `beside`, a hand held), in a place that stays where it is, where one stands to get into it, on that floor.
+/// (not `beside`, a hand held), in a place that stays where it is, where one stands by it, on that floor: of a slot of
+/// several (a dance floor, a long bench), by the one it is in, which may be far from the first.
 fn led_at(b: &Bodies, leader: Id, beside: bool) -> Option<(Id, Vec3, bool)> {
     if let Some((node, at)) = standing(b, leader) {
         return Some((node, at, false));
@@ -192,7 +194,9 @@ fn led_at(b: &Bodies, leader: Id, beside: bool) -> Option<(Id, Vec3, bool)> {
     if b.slots.moves(place.thing) {
         return None;
     }
-    Some((place.floor, place.walk_end().ok()?, true))
+    let (.., k) = b.slots.spot_of(leader)?;
+    let by = place.walk_end_of(k, Stance::Stand).ok()?;
+    Some((place.floor, by, true))
 }
 
 /// Whether paused `follower` has a move or a skill of its own: a walk that is not the world's `walk`, a sit, lie or
