@@ -7,6 +7,7 @@ import { ScatterPools } from '../../drawing/ScatterPools.ts';
 import type { GrownKind } from './growth/plan.ts';
 import { partOf } from './growth/shapes.ts';
 import { grownPlants, growHere } from './grown-plants.ts';
+import { leavingAs, shapedAbout } from './grown-swap.ts';
 import { sortScene } from './ground-light.ts';
 import { setTextureRenderer } from '../../gen-mesh/texture-budget.ts';
 import type { LookFrameContext } from './registry.ts';
@@ -256,6 +257,11 @@ void test('nothing of a wood is made before the first picture stands; then its p
   assert.equal(copies(v.clay), 30); assert.ok(!v.clay.userData.undrawn);
 });
 
+void test('a published plant goes into the middle of the grown crown, its lowest points too, and is small there when it goes', () => {
+  const at = new THREE.Matrix4().makeTranslation(7, 0, -3), middle = new THREE.Vector3(7, 4, -3), low = new THREE.Vector3(), out = new THREE.Matrix4(); let last = Infinity;
+  for (const come of [0.5, 0.7, 0.9, 0.999]) { low.set(1, 2, 0).applyMatrix4(shapedAbout(at, middle, leavingAs(come), out)); const far = low.distanceTo(middle); assert.ok(far <= last); last = far; }
+  assert.ok(last < 0.35 * Math.hypot(1, 2), `${last}`); assert.deepEqual(leavingAs(1), [0, 0]);
+});
 void test('a draw that broke off half way leaves no old count of the far ones behind', () => {
   const v = view(24); (v.ctx.record as unknown as { plants: { kinds: GrownKind[] } }).plants.kinds = [{ ...kind, woods: true }];
   const afar = () => v.instancer.group.children.filter((o): o is THREE.InstancedMesh => o.name === 'grown forms, far'), hook = (m: THREE.InstancedMesh) => m.onBeforeRender(null!, v.scene, v.ctx.camera, m.geometry, m.material as THREE.Material, null!);

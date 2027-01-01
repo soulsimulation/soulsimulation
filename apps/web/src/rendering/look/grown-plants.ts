@@ -345,14 +345,14 @@ class Kind {
   /** Before a picture, while they change. */
   follow() {
     if (!this.leaving.size) return;
-    for (const l of this.leaving.values()) l.follow(this.moved, (id) => this.placed.get(id)?.at, (id) => this.placed.get(id)?.come ?? 1); this.moved.clear();
+    for (const l of this.leaving.values()) l.follow(this.moved, (id) => this.placed.get(id)?.spheres.reduce((a, b) => b.center.y > a.center.y ? b : a).center, (id) => this.placed.get(id)?.come ?? 1); this.moved.clear();
   }
   /** All have changed. Its shadows are asked for, and the published ones stay until they can be there; then `settle`. */
   shade() { this.state = 'shading'; for (const p of this.placed.values()) { p.come = 1; this.stand(p); } for (const l of this.leaving.values()) l.dispose(); this.leaving.clear(); if (this.mesh) this.mesh.castShadow = true; }
   settle() { this.state = 'here'; for (const undo of this.hidden.values()) undo(); this.hidden.clear(); }
   /** Puts a plant where it stands, as wide as it is by now. */
-  private stand(p: Placed) { const at = p.come < 1 ? shapedAbout(p.at, p.at, grownAs(p.come), Kind.as) : p.at; for (const i of p.ids) { this.mesh!.setMatrixAt(i, at); this.mesh!.setVisibleAt(i, !p.far && p.come > 0 && p.scale > 1e-4); } }
-  private static readonly as = new THREE.Matrix4();
+  private stand(p: Placed) { const at = p.come < 1 ? shapedAbout(p.at, Kind.foot.setFromMatrixPosition(p.at), grownAs(p.come), Kind.as) : p.at; for (const i of p.ids) { this.mesh!.setMatrixAt(i, at); this.mesh!.setVisibleAt(i, !p.far && p.come > 0 && p.scale > 1e-4); } }
+  private static readonly as = new THREE.Matrix4(); private static readonly foot = new THREE.Vector3();
   private square(m: THREE.InstancedMesh) { const old = this.rounded.get(m); if (old && m.geometry !== old) { m.geometry.dispose(); m.geometry = old; } this.rounded.delete(m); }
   private replaces(m: THREE.InstancedMesh) { return m.userData.shadowProxy === true || lookMatches([`instances:${this.rule.part}`], null, m); }
 
