@@ -363,29 +363,10 @@ impl Engine {
                 // floor, would be counted dancing while it stood 80 m off at a piano (trial of 25 Nov). It is
                 // refused here, before anyone moves; it walks over and accepts again. One in a seat is on the floor its
                 // seat stands on, as for a join (#11933).
-                if let Some((kind, asker)) = e.offered(offer).filter(|(k, _)| k.beat)
-                    && let Some(within) = e
-                        .offered_roles(offer)
-                        .and_then(|[_, other]| kind.role(other))
-                        .and_then(|r| r.within)
+                if let Some((kind, asker)) = e.offered(offer)
+                    && let Some(other) = e.offered_roles(offer).and_then(|[_, r]| kind.role(r))
                 {
-                    let at = |b: Id| join_place(&*c, &*slots, b);
-                    let apart = match (at(asker), at(a.body)) {
-                        (Some((n0, p0)), Some((n1, p1))) if n0 == n1 => Some(plan_gap(p0, p1)),
-                        _ => None,
-                    };
-                    let most = i128::from(within) * 2;
-                    if apart.is_none_or(|d| d > most) {
-                        return Err(refusal(
-                            "together.too-far",
-                            format!(
-                                "{}: {} from {}, its places are within {most} µm of each other: stand and walk over first",
-                                plain(kind.name.as_str()),
-                                apart.map_or("not on one floor".into(), |d| format!("{d} µm")),
-                                show(asker),
-                            ),
-                        ));
-                    }
+                    near_enough::in_step((&*c, &*slots), kind, other, asker, a.body)?;
                 }
                 // #11932: the places the two will take, on free ground; refused here, before anyone moves, where a thing
                 // stands between them and there is none.
@@ -402,55 +383,9 @@ impl Engine {
                     }
                     _ => Vec::new(),
                 };
-                if let Some((kind, asker)) = e.offered(offer).filter(|(k, _)| !k.beat) {
-                    let mut feet = Feet::of(c, &tree, &self.entries, [asker, a.body], now);
-                    let pair = [asker, a.body];
-                    let mut steps = Vec::new();
-                    for (b, p) in pair.into_iter().zip(ahead) {
-                        // A seated member is placed where it sits (`Bodies::take_places`).
-                        let seated = c.body(b).is_none_or(|m| m.pose.frame.slot.is_some());
-                        if let (Some(p), false, Some((_, now))) = (p, seated, feet.0.get_mut(&b)) {
-                            let (dx, dz) = (i128::from(now[0] - p.x), i128::from(now[1] - p.z));
-                            steps.push((
-                                b,
-                                i64::try_from((dx * dx + dz * dz).isqrt()).unwrap_or(i64::MAX),
-                            ));
-                            *now = [p.x, p.z];
-                        }
-                    }
-                    let all = kind.roles.iter();
-                    for (mv, listed) in all.flat_map(|r| r.moves().map(|m| (m, r.at_own_place()))) {
-                        let of = |m: &&Move| m.name == *mv && sim::moves::at_other(m, listed);
-                        let Some(m) = self.library.iter().find(of) else {
-                            continue;
-                        };
-                        if let Some((b, step)) = steps.iter().find(|(_, s)| *s > m.reach) {
-                            return Err(refusal(
-                                "together.too-far",
-                                format!(
-                                    "{}: {} stands {step} µm from its place, it steps at most {} µm: walk up first",
-                                    mv.as_str(),
-                                    show(*b),
-                                    m.reach
-                                ),
-                            ));
-                        }
-                        let held = Effector::Held;
-                        match feet.distance(asker, &held, None, a.body, &m.contact) {
-                            Some(d) if d <= m.reach => {}
-                            d => {
-                                return Err(refusal(
-                                    "together.too-far",
-                                    format!(
-                                        "{}: {} µm apart, it reaches {} µm: stand closer, facing each other",
-                                        mv.as_str(),
-                                        d.map_or("not on one floor".into(), |d| d.to_string()),
-                                        m.reach
-                                    ),
-                                ));
-                            }
-                        }
-                    }
+                if let Some((kind, asker)) = e.offered(offer) {
+                    let feet = Feet::of(c, &tree, &self.entries, [asker, a.body], now);
+                    near_enough::in_reach(&*c, &self.library, kind, [asker, a.body], feet, ahead)?;
                 }
                 // #11933: near enough, but one of the two rests where the activity's moves need its legs: said as it is,
                 // to the one who answers first.

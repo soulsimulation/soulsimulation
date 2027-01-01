@@ -4,7 +4,7 @@
 use super::*;
 
 /// One second in ticks.
-const SECOND: i64 = 20;
+pub(super) const SECOND: i64 = 20;
 
 /// [`lockstep_of`], each body with the acts of content's own body entry.
 fn with_acts(store: Mem, souls: u64) -> answers::World {
@@ -20,14 +20,14 @@ fn with_acts(store: Mem, souls: u64) -> answers::World {
 }
 
 /// A lockstep world with Souls 1 to `souls` where [`at`] has them, and what its Souls send.
-struct Crowd {
-    run: Run,
+pub(super) struct Crowd {
+    pub(super) run: Run,
     sent: BTreeMap<u64, u64>,
-    tick: i64,
+    pub(super) tick: i64,
 }
 
 impl Crowd {
-    fn of(souls: u64) -> Crowd {
+    pub(super) fn of(souls: u64) -> Crowd {
         let store = Mem::with(Vec::new());
         let world = with_acts(store.clone(), souls);
         let run = Run {
@@ -43,7 +43,7 @@ impl Crowd {
     }
 
     /// The world stopped and started again from its log.
-    fn started_again(self) -> Crowd {
+    pub(super) fn started_again(self) -> Crowd {
         let Crowd { run, sent, tick } = self;
         let store = run.store.clone();
         run.stop();
@@ -56,10 +56,22 @@ impl Crowd {
     }
 
     /// Soul `n` sends `verb` at `target` in the next tick.
-    fn send(&mut self, n: u64, verb: &str, target: Id, p: &[(u64, Value)]) {
+    pub(super) fn send(&mut self, n: u64, verb: &str, target: Id, p: &[(u64, Value)]) {
+        self.send_until(n, verb, target, p, i64::MAX);
+    }
+
+    /// [`Crowd::send`], the intent expiring at `expiry`.
+    pub(super) fn send_until(
+        &mut self,
+        n: u64,
+        verb: &str,
+        target: Id,
+        p: &[(u64, Value)],
+        expiry: Micros,
+    ) {
         let sequence = self.sent.entry(n).or_default();
         *sequence += 1;
-        let bytes = intent_bytes(n, *sequence, verb, target, p);
+        let bytes = intent_until(n, *sequence, verb, target, p, expiry);
         let tick = self.tick + 1;
         let (reply, _) = std::sync::mpsc::channel();
         self.run
@@ -69,11 +81,11 @@ impl Crowd {
             .unwrap();
     }
 
-    fn walk(&mut self, n: u64, (x, z): (i64, i64)) {
+    pub(super) fn walk(&mut self, n: u64, (x, z): (i64, i64)) {
         self.send(n, "eden:walk", ground(), &[(1, walk_to(x, z))]);
     }
 
-    fn pass(&mut self, ticks: i64) {
+    pub(super) fn pass(&mut self, ticks: i64) {
         self.tick += ticks;
         run_to(&self.run.world, self.tick);
     }

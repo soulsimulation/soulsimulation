@@ -15,8 +15,11 @@
 //!   first pair renewed to it. All of it is world time, fired on the world's ticks, never the wall clock.
 //! - **Accepting is joining**, an ordinary intent of the Soul asked ([`Activities::accept`]). Each acceptor makes a
 //!   pair with the asker, with its own expiry: the first one joins the offer's own node, each later one a new node.
-//!   Pairs are held in order of arrival; the one at the front starts when both its bodies are free: at once, or when
-//!   the pair before it is left.
+//!   Each starts when its bodies are free: at once, or by itself in the tick after the last of them has come free,
+//!   whatever held it ([`Activities::begin_agreed`], #8136). Of those that can begin the earliest yes goes first; one
+//!   that can't yet keeps no other waiting. What was said last counts: an order given after the yes goes before the
+//!   agreement, one older than the yes gives way to it. Whatever waits tells its members why, from the first tick on.
+//!   Its node says that it was agreed to (`replica::activity::F_AGREED`), so it waits on over a restart.
 //! - **A kind that takes more than two** (`most`, 0.134 T3: a dance offered to several): the first accept makes the
 //!   pair as above, and each later one joins that same activity, taking its role's claims at once if it has started.
 //!   Each accept takes the role [`ActivityKind::next_role`] gives: a free place, the fewest members, then the kind's
@@ -57,14 +60,14 @@
 //!   giver keeps the thing. A Soul's own give is held to none of the three.
 //!
 //! Not here: lasting groups, a gesture at someone who did not join (E11), swapping and lending (E24's rest), the
-//! gateway's verbs for an accept and a decline (I7), charging an offer per body asked (I8), open offers across a
-//! restart.
+//! gateway's verbs for an accept and a decline (I7), charging an offer per body asked (I8), offers still open to
+//! answers across a restart.
 
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet};
 
 use replica::activity::{
-    ALREADY, ActivityKind, F_EXPIRES, MEMBER, Member, Node, OFFER, OFFER_DECLINED, OFFER_LAPSED,
-    State,
+    ALREADY, ActivityKind, F_AGREED, F_EXPIRES, MEMBER, Member, Node, OFFER, OFFER_DECLINED,
+    OFFER_LAPSED, State,
 };
 use replica::effects::{Actor, Cause, Change, Refusal};
 use replica::encode::{Name, Value};
@@ -74,8 +77,8 @@ use replica::time::Micros;
 use replica::tree::Tree;
 use replica::world_model::{Audience, End, plain, show};
 
-use super::{Activities, Ask, Bound, Live, R, Turn, create, minted, name, refuse};
-use crate::controller::{Controller, facing_toward};
+use super::{Activities, Ask, Bound, Live, R, Turn, create, minted, name, refuse, shape_of};
+use crate::controller::{Controller, Driver, facing_toward};
 use crate::slots::hands::{free_hands, hands, transfer};
 use crate::timers::{DueList, Timer};
 
@@ -95,6 +98,40 @@ pub const ASK_AGAIN: Micros = 60_000_000;
 /// How long an offer stays open at most, as a count of its kind's `proposal_lasts` from the offer: the bound on the
 /// renewals its accepts make, so an offer no one finishes answering still lapses.
 pub const OPEN_MOST: i64 = 5;
+
+/// Why an agreed activity does not begin yet: what its members are told, and whom it waits for.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Waits {
+    pub why: Refusal,
+    pub who: Vec<Id>,
+}
+
+/// An agreed activity as the world judges it ([`Ready`]).
+#[derive(Clone, Copy, Debug)]
+pub struct Agreed<'a> {
+    pub kind: &'a ActivityKind,
+    pub members: &'a [Member],
+    /// Who asked for it, and the intent of the first yes to it: what the asker ordered before that is older than what
+    /// was agreed.
+    pub asker: Id,
+    pub yes: Id,
+}
+
+impl Agreed<'_> {
+    /// The intent that made it agreed for `m`: its own yes, or, for who asked, the first yes it got.
+    pub fn since(&self, m: &Member) -> Id {
+        match m.body == self.asker {
+            true => self.yes,
+            false => m.intent,
+        }
+    }
+}
+
+/// The world's word on whether the members of an agreed activity may begin it now ([`Activities::begin_agreed`]).
+pub type Ready<'a> = dyn FnMut(&Tree, &Controller, Agreed<'_>) -> Result<(), Waits> + 'a;
+
+/// What [`Activities::begin_agreed`] found: each activity that began, by whose yes, and each that waits, why.
+pub type Looked = (Vec<(Id, Ask)>, Vec<(Id, Waits)>);
 
 /// The due list's name for an offer's expiry.
 const OFFER_TIMER: &str = "souls:offer-lapse";
@@ -163,9 +200,12 @@ pub(super) struct Pair {
     asker: Id,
     body: Id,
     soul: Id,
-    intent: Id,
+    /// The intent of the first yes.
+    yes: Id,
     expires: Micros,
-    timer: Id,
+    /// Its lapse. None for one a restart brought back ([`Activities::agreed_before`]): that one ends at its node's
+    /// expiry, as any activity no offer waits on.
+    timer: Option<Id>,
     sequence: u64,
 }
 
@@ -175,12 +215,15 @@ pub(super) struct Offers {
     pub(super) open: BTreeMap<Id, Open>,
     /// Pairs accepted and not started, by their activity.
     pub(super) pairs: BTreeMap<Id, Pair>,
-    /// Each asker's waiting pairs, in order of arrival.
-    pub(super) queues: BTreeMap<Id, VecDeque<Id>>,
     /// What each timer is for: an offer or a pair, by its activity.
     pub(super) timers: BTreeMap<Id, Id>,
     /// Why each waiting pair's last start was refused, by its activity: said when a member asks it to act.
     pub(super) why: BTreeMap<Id, Refusal>,
+    /// What the members of each waiting pair were last told it waits for, by its activity: the reason's name, and whom.
+    told: BTreeMap<Id, (&'static str, Vec<Id>)>,
+    /// The waiting pairs whose start was refused though nothing named here kept them: tried again once a member has come
+    /// free.
+    refused: BTreeSet<Id>,
     /// #7343: the offers that ended because their kind was withdrawn ([`Activities::end_withdrawn_offers`]): an
     /// answer to one is refused `kind-withdrawn`. With the bodies it asked (#8969): to anyone else it is an offer that
     /// is not there, as one that never was. Each is kept until the offer's lapse time and dropped then (#8991): its
@@ -647,8 +690,8 @@ impl Activities {
     }
 
     /// `ask.soul`, asked with `body`, accepts `offer` in time: its pair with the asker, the offer's own node for the
-    /// first to accept and a new one for each after, expiring after the kind's `proposal_lasts`. The pair waits its
-    /// turn behind the asker's earlier pairs and starts when both bodies are free, perhaps now. Returns the pair's
+    /// first to accept and a new one for each after, expiring after the kind's `proposal_lasts`. The pair
+    /// starts when both bodies are free, perhaps now. Returns the pair's
     /// activity. `offer-missing`, `not-asked`, `offer-answered`, `offer-expired`, `offer-withdrawn`.
     #[allow(clippy::too_many_arguments)]
     pub fn accept(
@@ -723,6 +766,14 @@ impl Activities {
                 to: at(expires),
                 by: None,
             });
+            if !worked {
+                changes.push(Change::Set {
+                    node: offer,
+                    field: F_AGREED,
+                    to: Value::Uint(1),
+                    by: None,
+                });
+            }
             (offer, node, changes)
         } else {
             let (pair, asker_link) = (minted(mint)?, minted(mint)?);
@@ -743,8 +794,12 @@ impl Activities {
                 ],
             };
             self.pair(&o.kind, &mut node);
+            let mut made = create(&self.rules, pair, &o.kind, o.place, o.audience, &node);
+            if let Change::Create { fields, .. } = &mut made {
+                fields.insert(F_AGREED, Value::Uint(1));
+            }
             let changes = vec![
-                create(&self.rules, pair, &o.kind, o.place, o.audience, &node),
+                made,
                 Change::Link {
                     link: asker_link,
                     ty: name(MEMBER),
@@ -821,18 +876,15 @@ impl Activities {
                 asker: o.asker,
                 body,
                 soul: ask.soul,
-                intent: ask.intent,
+                yes: ask.intent,
                 expires,
-                timer,
+                timer: Some(timer),
                 sequence,
             },
         );
-        self.offers
-            .queues
-            .entry(o.asker)
-            .or_default()
-            .push_back(pair);
-        self.advance(tree, c, due, body, ask.at);
+        // What waited for either before this yes is looked at with the tick's others, each by its own turn.
+        self.freed.extend([body, o.asker]);
+        self.begin_at_yes(tree, c, due, pair, None, ask.at);
         Ok(pair)
     }
 
@@ -972,11 +1024,12 @@ impl Activities {
             // Its first pair, still waiting for a body held elsewhere, waits as long as the crew forms.
             if let Some(p) = self.offers.pairs.get_mut(&offer)
                 && to > p.expires
+                && let Some(timer) = p.timer
             {
-                due.cancel((p.expires, p.timer));
+                due.cancel((p.expires, timer));
                 due.set(Timer {
                     node: p.body,
-                    id: p.timer,
+                    id: timer,
                     due: to,
                     name: name(PAIR_TIMER),
                 })?;
@@ -990,7 +1043,8 @@ impl Activities {
             .get(&offer)
             .is_some_and(|l| l.node.state == State::Proposed)
         {
-            self.advance(tree, c, due, body, ask.at);
+            self.freed.insert(body);
+            self.begin_at_yes(tree, c, due, offer, Some(body), ask.at);
         }
         Ok(offer)
     }
@@ -1359,13 +1413,7 @@ impl Activities {
     /// writes `souls:offer-lapsed` naming the bodies that did not answer, addressed to the asker, and ends the offer's
     /// node if nobody accepted. A pair's lapse, when it has not started, ends its node the same way, and the asker's
     /// next pair may start.
-    pub fn lapse(
-        &mut self,
-        tree: &mut Tree,
-        c: &mut Controller,
-        due: &mut DueList,
-        t: &Timer,
-    ) -> Option<R<()>> {
+    pub fn lapse(&mut self, tree: &mut Tree, t: &Timer) -> Option<R<()>> {
         let pair = match t.name.as_str() {
             OFFER_TIMER => false,
             PAIR_TIMER => true,
@@ -1373,7 +1421,7 @@ impl Activities {
         };
         let target = self.offers.timers.remove(&t.id)?;
         Some(if pair {
-            self.lapse_pair(tree, c, due, target, t.due)
+            self.lapse_pair(tree, target, t.due)
         } else {
             self.lapse_offer(tree, target, t.due)
         })
@@ -1475,21 +1523,11 @@ impl Activities {
         Ok(())
     }
 
-    fn lapse_pair(
-        &mut self,
-        tree: &mut Tree,
-        c: &mut Controller,
-        due: &mut DueList,
-        pair: Id,
-        now: Micros,
-    ) -> R<()> {
+    fn lapse_pair(&mut self, tree: &mut Tree, pair: Id, now: Micros) -> R<()> {
         let Some(p) = self.offers.pairs.remove(&pair) else {
             return Ok(());
         };
-        self.offers.why.remove(&pair);
-        if let Some(q) = self.offers.queues.get_mut(&p.asker) {
-            q.retain(|x| *x != pair);
-        }
+        self.no_longer_waits(pair);
         let waiting = self
             .live
             .get(&pair)
@@ -1526,74 +1564,303 @@ impl Activities {
             )?;
             self.live.remove(&pair);
         }
-        self.advance(tree, c, due, p.asker, now);
         Ok(())
     }
 
-    /// Starts the waiting pairs that `body` is in, in order of arrival, while their bodies are free: as a pair's own
-    /// body or as any member joined to it (a crew's side, 0.135 C5). A pair whose start is refused waits on, its
-    /// refusal kept to be said ([`Activities::unstarted_why`]), until its turn comes again or its own expiry. A pair
-    /// no longer waiting (gone, or started another way) holds no one's queue up.
-    pub(super) fn advance(
+    /// Starts `pair` with the yes just said to it. Left to the tick's look ([`Activities::begin_agreed`]) where another
+    /// one agreed to earlier may begin with one of its members, and where `joined`, the last of several to say yes, began
+    /// none of this before and somebody is at something: what it ordered since its own yes goes before.
+    fn begin_at_yes(
         &mut self,
         tree: &mut Tree,
         c: &mut Controller,
         due: &mut DueList,
-        body: Id,
+        pair: Id,
+        joined: Option<Id>,
         now: Micros,
     ) {
-        let mut askers: BTreeSet<Id> = self
-            .offers
-            .pairs
-            .iter()
-            .filter(|(pair, p)| {
-                p.body == body
-                    || self
-                        .live
-                        .get(pair)
-                        .is_some_and(|l| l.node.members.iter().any(|m| m.body == body))
-            })
-            .map(|(_, p)| p.asker)
+        if self.earlier_may_begin(pair) || joined.is_some_and(|body| self.would_cut(c, pair, body))
+        {
+            return;
+        }
+        if let Err(w) = self.stops(pair) {
+            self.offers.why.insert(pair, w.why);
+        } else if let Err(r) = self.begin_pair(tree, c, due, pair, now) {
+            self.offers.why.insert(pair, r);
+        }
+    }
+
+    /// Whether another pair, agreed to before `pair`, has a member of it and neither lacks one nor is held elsewhere.
+    fn earlier_may_begin(&self, pair: Id) -> bool {
+        let Some((p, l)) = self.offers.pairs.get(&pair).zip(self.live.get(&pair)) else {
+            return false;
+        };
+        let mine = |b: Id| l.node.members.iter().any(|m| m.body == b);
+        self.offers.pairs.iter().any(|(other, o)| {
+            o.sequence < p.sequence
+                && (self.live.get(other))
+                    .is_some_and(|l| l.node.members.iter().any(|m| mine(m.body)))
+                && self.stops(*other).is_ok()
+        })
+    }
+
+    /// Whether a start of `pair` would end what a member other than `but` is at: a walk, an act of its own.
+    fn would_cut(&self, c: &Controller, pair: Id, but: Id) -> bool {
+        let Some(l) = self.live.get(&pair) else {
+            return false;
+        };
+        let kind = &self.kinds[&l.kind];
+        l.node.members.iter().filter(|m| m.body != but).any(|m| {
+            let Some((role, claims)) = kind.role(&m.role).zip(c.claims(m.body)) else {
+                return false;
+            };
+            let taken = claims.plan(Driver::MAX, &shape_of(kind, role, l.bound));
+            taken.is_ok_and(|t| !t.cancelled.is_empty())
+        })
+    }
+
+    /// `pair` waits no more: it began, or is gone.
+    pub(super) fn no_longer_waits(&mut self, pair: Id) -> Option<Pair> {
+        self.offers.why.remove(&pair);
+        self.offers.told.remove(&pair);
+        self.offers.refused.remove(&pair);
+        self.offers.pairs.remove(&pair)
+    }
+
+    /// What keeps waiting `pair` from beginning, whatever its members are at: a role nobody has, or members another
+    /// activity holds. Who still makes its last move in one it has left is not free yet: its hand would be missing.
+    fn stops(&self, pair: Id) -> Result<(), Waits> {
+        let Some(l) = self.live.get(&pair).filter(|l| !l.node.members.is_empty()) else {
+            let why = Refusal {
+                name: "activity-missing",
+                detail: show(pair),
+            };
+            return Err(Waits { why, who: vec![] });
+        };
+        self.filled(l).map_err(|why| Waits { why, who: vec![] })?;
+        let held = self.holds_of(&l.kind);
+        let elsewhere =
+            |b: &Id| held.contains_key(b) || self.leaving.values().any(|lv| lv.body == *b);
+        let who: Vec<Id> = (l.node.members.iter().map(|m| m.body))
+            .filter(elsewhere)
             .collect();
-        askers.insert(body);
-        for asker in askers {
-            while let Some(pair) = self
-                .offers
-                .queues
-                .get(&asker)
-                .and_then(|q| q.front().copied())
-            {
-                let started = match self.offers.pairs.get(&pair) {
-                    None => true,
-                    Some(_) if self.started(pair) => true,
-                    Some(p) => {
-                        let ask = Ask {
-                            soul: p.soul,
-                            intent: p.intent,
-                            at: now,
-                        };
-                        match self.start(tree, c, ask, pair) {
-                            Ok(()) => true,
-                            Err(r) => {
-                                self.offers.why.insert(pair, r);
-                                false
-                            }
-                        }
+        let Some(first) = who.first() else {
+            return Ok(());
+        };
+        let detail = match held.get(first) {
+            Some(other) => format!("{} is held by {}", show(*first), show(*other)),
+            None => format!("{} ends its last move in the one it left", show(*first)),
+        };
+        let why = Refusal {
+            name: "body-in-activity",
+            detail,
+        };
+        Err(Waits { why, who })
+    }
+
+    /// The same, and then what `ready` says of its members.
+    fn waits_for(
+        &self,
+        tree: &Tree,
+        c: &Controller,
+        pair: Id,
+        ready: &mut Ready<'_>,
+    ) -> Result<(), Waits> {
+        self.stops(pair)?;
+        let Some((p, l)) = self.offers.pairs.get(&pair).zip(self.live.get(&pair)) else {
+            return Ok(());
+        };
+        let agreed = Agreed {
+            kind: &self.kinds[&l.kind],
+            members: &l.node.members,
+            asker: p.asker,
+            yes: p.yes,
+        };
+        ready(tree, c, agreed)
+    }
+
+    /// Starts `pair`, which nothing keeps waiting: asked by who said the first yes, or, once that one has left, by one
+    /// still in it.
+    fn begin_pair(
+        &mut self,
+        tree: &mut Tree,
+        c: &mut Controller,
+        due: &mut DueList,
+        pair: Id,
+        now: Micros,
+    ) -> R<Ask> {
+        let Some((p, l)) = self.offers.pairs.get(&pair).zip(self.live.get(&pair)) else {
+            return refuse("activity-missing", show(pair));
+        };
+        let members = &l.node.members;
+        let Some(by) = (members.iter().find(|m| m.soul == p.soul)).or_else(|| members.first())
+        else {
+            return refuse("roles-unfilled", show(pair));
+        };
+        let ask = Ask {
+            soul: by.soul,
+            intent: by.intent,
+            at: now,
+        };
+        self.start(tree, c, ask, pair)?;
+        if let Some(p) = self.no_longer_waits(pair)
+            && let Some(timer) = p.timer
+        {
+            self.offers.timers.remove(&timer);
+            due.cancel((p.expires, timer));
+        }
+        Ok(ask)
+    }
+
+    /// Whether any agreed activity waits for somebody: whom ([`Activities::begin_agreed`] asks what each is at).
+    pub fn agreed_members(&self) -> BTreeSet<Id> {
+        let waiting = self.offers.pairs.keys().filter_map(|p| self.live.get(p));
+        waiting
+            .flat_map(|l| l.node.members.iter().map(|m| m.body))
+            .collect()
+    }
+
+    /// Whether somebody an agreed activity waits for has come free since [`Activities::begin_agreed`] last ran (#8136):
+    /// let go by any driver ([`Controller::take_freed`]) or by an activity. Nothing to look at while nobody has.
+    pub fn agreed_free(&self, c: &Controller) -> bool {
+        let free = |b: &Id| self.freed.contains(b) || c.freed().contains(b);
+        self.offers.pairs.keys().any(|pair| {
+            (self.live.get(pair)).is_some_and(|l| l.node.members.iter().any(|m| free(&m.body)))
+        })
+    }
+
+    /// Whether the tick has something to do for an agreed activity though nobody has come free: nothing keeps it waiting
+    /// any more, or something else than its members were last told.
+    pub fn agreed_changed(&self, tree: &Tree, c: &Controller, ready: &mut Ready<'_>) -> bool {
+        self.offers.pairs.keys().any(|pair| {
+            if (self.live.get(pair)).is_none_or(|l| l.node.state == State::Started) {
+                return true;
+            }
+            match self.waits_for(tree, c, *pair, ready) {
+                Ok(()) => !self.offers.refused.contains(pair),
+                Err(w) => !self.was_told(*pair, &w),
+            }
+        })
+    }
+
+    /// Whether the members of `pair` were last told that it waits for `w`: for that reason, and for those.
+    fn was_told(&self, pair: Id, w: &Waits) -> bool {
+        (self.offers.told.get(&pair))
+            .is_some_and(|(name, who)| *name == w.why.name && *who == w.who)
+    }
+
+    /// Nobody waits for any of those who have come free: they are forgotten.
+    pub fn none_waited(&mut self, c: &mut Controller) {
+        self.freed.clear();
+        c.take_freed();
+    }
+
+    /// Looks at every agreed activity that waits, the earliest yes first, and starts each that nothing keeps waiting
+    /// (#8136): one that can't begin yet keeps no other from it. The one place that answers a body's coming free,
+    /// however it did: an activity left (with a move running, once that has ended), ended or taken away, an act of its
+    /// own over. The world asks once a tick, after the tick's leaves and ends: one taken out of several activities at
+    /// once is out of all of them by then, and begins none.
+    ///
+    /// `ready` is the world's word on the members of one: none is at something it ordered after its yes, and each is
+    /// where its yes would be taken. Answers what began, by whose yes, and each that waits for something else than its
+    /// members were last told, to be told.
+    pub fn begin_agreed(
+        &mut self,
+        tree: &mut Tree,
+        c: &mut Controller,
+        due: &mut DueList,
+        now: Micros,
+        ready: &mut Ready<'_>,
+    ) -> Looked {
+        let mut freed = std::mem::take(&mut self.freed);
+        freed.extend(c.take_freed());
+        let (mut begun, mut waits) = (Vec::new(), Vec::new());
+        let mut turns: Vec<(u64, Id)> = (self.offers.pairs.iter())
+            .map(|(pair, p)| (p.sequence, *pair))
+            .collect();
+        turns.sort_unstable();
+        for (_, pair) in turns {
+            let Some(l) = self
+                .live
+                .get(&pair)
+                .filter(|l| l.node.state != State::Started)
+            else {
+                // Gone, or started another way.
+                self.no_longer_waits(pair);
+                continue;
+            };
+            let free = l.node.members.iter().any(|m| freed.contains(&m.body));
+            if let Err(w) = self.waits_for(tree, c, pair, ready) {
+                self.offers.refused.remove(&pair);
+                self.offers.why.insert(pair, w.why.clone());
+                if !self.was_told(pair, &w) {
+                    let told = (w.why.name, w.who.clone());
+                    self.offers.told.insert(pair, told);
+                    waits.push((pair, w));
+                }
+                continue;
+            }
+            if self.offers.refused.contains(&pair) && !free {
+                continue;
+            }
+            match self.begin_pair(tree, c, due, pair, now) {
+                Ok(ask) => begun.push((pair, ask)),
+                Err(r) => {
+                    self.offers.why.insert(pair, r.clone());
+                    self.offers.refused.insert(pair);
+                    let w = Waits {
+                        why: r,
+                        who: vec![],
+                    };
+                    if !self.was_told(pair, &w) {
+                        self.offers.told.insert(pair, (w.why.name, vec![]));
+                        waits.push((pair, w));
                     }
-                };
-                if !started {
-                    break;
-                }
-                if let Some(q) = self.offers.queues.get_mut(&asker) {
-                    q.pop_front();
-                }
-                self.offers.why.remove(&pair);
-                if let Some(p) = self.offers.pairs.remove(&pair) {
-                    self.offers.timers.remove(&p.timer);
-                    due.cancel((p.expires, p.timer));
                 }
             }
         }
+        // What a start that was refused had taken and let go again frees nobody.
+        c.take_freed();
+        (begun, waits)
+    }
+
+    /// #8136: the activities of `agreed`, read from a checkpoint and not started, wait again for their members to be
+    /// free, in the order of their first yes, and are looked at with the first [`Activities::begin_agreed`]. Their offers
+    /// are not restored: nobody more says yes, and each ends at its own expiry ([`Activities::expire`]).
+    pub(super) fn agreed_before(&mut self, agreed: Vec<Id>) {
+        let mut pairs = Vec::new();
+        for pair in agreed {
+            let Some(node) = self.live.get(&pair).map(|l| &l.node) else {
+                continue;
+            };
+            let Some(asker) = node.members.first() else {
+                continue;
+            };
+            let yes = node.members.get(1).unwrap_or(asker);
+            let p = Pair {
+                offer: pair,
+                asker: asker.body,
+                body: yes.body,
+                soul: yes.soul,
+                yes: yes.intent,
+                expires: node.expires,
+                timer: None,
+                sequence: 0,
+            };
+            pairs.push((yes.link, pair, p));
+        }
+        pairs.sort_by_key(|(link, pair, _)| (*link, *pair));
+        // Before every yes said from here on, whose order is its entry's in the log.
+        for (turn, (_, pair, mut p)) in (0..).zip(pairs) {
+            p.sequence = turn;
+            self.freed.insert(p.asker);
+            self.offers.pairs.insert(pair, p);
+        }
+    }
+
+    /// Whether a waiting pair stands for `a` with a lapse of its own: not one a restart brought back.
+    pub(super) fn pair_lapses(&self, a: Id) -> bool {
+        (self.offers.pairs.get(&a)).is_some_and(|p| p.timer.is_some())
     }
 }
 

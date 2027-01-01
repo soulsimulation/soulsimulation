@@ -776,6 +776,8 @@ pub struct Controller {
     bounded: BTreeMap<Id, i64>,
     /// The hands of each body that hold something, as the world last said ([`Controller::set_full_hands`]).
     full_hands: BTreeMap<Id, BTreeSet<Name>>,
+    /// The bodies a driver has let go of since this was last taken ([`Controller::take_freed`]).
+    freed: BTreeSet<Id>,
 }
 
 /// Moves `body` from one of the controller's maps to the other, at rest in `pose`, for the driver steering it.
@@ -1556,7 +1558,19 @@ impl Controller {
         let s = self.slot(body)?;
         let held = s.claims.end(driver);
         s.neutral(&held);
+        self.freed.insert(body);
         Ok(())
+    }
+
+    /// The bodies some driver has let go of ([`Controller::release`]), whatever it was, since this was last asked: what
+    /// waits for one of them may go on now (#8136).
+    pub fn take_freed(&mut self) -> BTreeSet<Id> {
+        std::mem::take(&mut self.freed)
+    }
+
+    /// The same, left to be taken.
+    pub fn freed(&self) -> &BTreeSet<Id> {
+        &self.freed
     }
 
     /// What one step of `input` for `dt` would do to a copy of `body` on `surface`: a dry run that moves nothing.

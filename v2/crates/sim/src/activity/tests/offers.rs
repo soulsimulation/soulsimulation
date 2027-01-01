@@ -82,7 +82,7 @@ impl World {
     pub(super) fn lapse_until(&mut self, before: Micros) {
         while let Some(t) = self.due.fire(before) {
             self.acts
-                .lapse(&mut self.tree, &mut self.c, &mut self.due, &t)
+                .lapse(&mut self.tree, &t)
                 .expect("an offer's timer")
                 .expect("lapsed");
         }

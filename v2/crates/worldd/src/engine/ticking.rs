@@ -1,8 +1,71 @@
 //! What the engine does in a tick, and what follows when a goal is over or a body has gone.
 
+use sim::activity::WaitSaid;
+use sim::activity::offer::Agreed;
+
 use super::*;
 
 impl Engine {
+    /// #8136: what some have agreed to begins once the last of them is free, whatever let go of them: looked at after the
+    /// tick's leaves and ends, when somebody it waits for has come free, or it waits for something else than before. Why
+    /// one waits is told to its members, from the first tick on, once for each reason and whom it names.
+    fn begin_agreed(
+        &mut self,
+        live: &Tree,
+        (c, slots, town): (&mut Controller, &Slots, &sim::walk::town::Town),
+        tree: &mut Option<Tree>,
+        now: Micros,
+    ) {
+        let at_own = std::mem::take(&mut self.at_own);
+        let (library, entries) = (&self.library, &self.entries);
+        let mut ready = |tree: &Tree, c: &Controller, what: Agreed<'_>| {
+            near_enough::agreed(
+                (c, slots),
+                (&library[..], tree, &**entries),
+                what,
+                &at_own,
+                now,
+            )
+        };
+        let seen = tree.as_ref().unwrap_or(live);
+        if !self.activities.agreed_free(c) && !self.activities.agreed_changed(seen, c, &mut ready) {
+            self.activities.none_waited(c);
+            return;
+        }
+        let tr = tree.get_or_insert_with(|| live.frozen());
+        self.activities.next = tr.next();
+        let (begun, waits) = (self.activities).begin_agreed(tr, c, &mut self.due, now, &mut ready);
+        for (activity, w) in waits {
+            let w = near_enough::told(w);
+            let said = WaitSaid {
+                kept: false,
+                summary: None,
+                somebody: false,
+                leaving: &[],
+                who: &w.who,
+            };
+            let told = (self.activities).member_wait(tr, activity, now, (&w.why, None), said);
+            if let Err(r) = told {
+                eprintln!("worldd: why {} waits was not told: {r}", show(activity));
+            }
+        }
+        for (activity, ask) in begun {
+            // As a start by a yes does ([`Engine::act`]): whose hands are on the part, and the kept holds on it end.
+            let who: Vec<Id> = (self.activities.members(activity).unwrap_or_default().iter())
+                .map(|m| m.body)
+                .collect();
+            let by = (now, Actor::Soul(ask.soul), Cause::Intent(ask.intent));
+            let part = (tr.handle(activity).and_then(|h| tr.node(h))).and_then(|n| n.parent());
+            let done = (self.hold_on_part(tr, (c, town), activity, &who, true, by))
+                .and_then(|()| part.map_or(Ok(()), |p| self.unkeep(tr, p, activity, ask)));
+            if let Err(r) = done {
+                eprintln!("worldd: the holds of {} were not said: {r}", show(activity));
+            }
+        }
+        self.activities.next = tr.next();
+        self.begin_moves(tr, c, now);
+    }
+
     /// The engine's part of a tick at `now`: its due timers (a leave let go, an offer or a pair lapsed), then one
     /// sample of each carry between its carriers, checked against the fixed geometry of its ground as the walkers'
     /// ground `versions` have it (0.135 C7).
@@ -86,7 +149,7 @@ impl Engine {
                 .fire(c, &mut self.moves, &mut self.due, &t)
                 .is_none()
             {
-                let _ = self.activities.lapse(tr, c, &mut self.due, &t);
+                let _ = self.activities.lapse(tr, &t);
             }
         }
         // #11349: a dance goes on by itself after a restart, from the next beat. #11547: after a rest in a round, its next
@@ -133,6 +196,7 @@ impl Engine {
                 self.begin_moves(tr, c, now);
             }
         }
+        self.begin_agreed(live, (c, slots, town), &mut tree, now);
         // 0.135 C3: loads found riding at a restart are set down where their carry last had them.
         // #9464: all are held at the first tick, and one is set down a tick, the first at once: each tick is saved
         // before the next begins, so a start cut short leaves less for the one after it.

@@ -336,6 +336,33 @@ impl Activities {
         self.start_as(tree, c, ask, activity, false)
     }
 
+    /// Refuses `l` while a role it needs is free. #6373: each needs its `least` members (none for an optional role).
+    pub(super) fn filled(&self, l: &Live) -> R<()> {
+        let open: Vec<&str> = self.kinds[&l.kind]
+            .roles
+            .iter()
+            .filter(|r| l.node.members.iter().filter(|m| m.role == r.name).count() < r.least)
+            .map(|r| r.name.as_str())
+            .collect();
+        match open.is_empty() {
+            true => Ok(()),
+            false => refuse("roles-unfilled", open.join(", ")),
+        }
+    }
+
+    /// Refuses `l` while another activity holds a member of it, naming that one.
+    pub(super) fn held_elsewhere(&self, l: &Live) -> R<()> {
+        for m in &l.node.members {
+            if let Some(other) = self.holds_of(&l.kind).get(&m.body) {
+                return refuse(
+                    "body-in-activity",
+                    format!("{} is held by {}", show(m.body), show(*other)),
+                );
+            }
+        }
+        Ok(())
+    }
+
     /// Starts a parent membership scope after the world's entry and plan admission. Required roles and the
     /// member's ask are checked normally; only child activities may claim and move these bodies.
     pub fn start_members(
@@ -369,16 +396,7 @@ impl Activities {
             return refuse("activity-expired", show(activity));
         }
         let kind = &self.kinds[&l.kind];
-        // #6373: each role needs its `least` members (none for an optional role).
-        let open: Vec<&str> = kind
-            .roles
-            .iter()
-            .filter(|r| l.node.members.iter().filter(|m| m.role == r.name).count() < r.least)
-            .map(|r| r.name.as_str())
-            .collect();
-        if !open.is_empty() {
-            return refuse("roles-unfilled", open.join(", "));
-        }
+        self.filled(l)?;
         if members_only {
             let audience = l.audience;
             self.write(
@@ -410,14 +428,7 @@ impl Activities {
             self.member_scopes.insert(activity);
             return Ok(());
         }
-        for m in &l.node.members {
-            if let Some(other) = self.holds_of(&l.kind).get(&m.body) {
-                return refuse(
-                    "body-in-activity",
-                    format!("{} is held by {}", show(m.body), show(*other)),
-                );
-            }
-        }
+        self.held_elsewhere(l)?;
         let shapes: Vec<_> = l
             .node
             .members

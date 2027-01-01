@@ -489,6 +489,16 @@ impl Engine {
         Ok(effects)
     }
 
+    /// Whom the agreed activities wait for (#8136), for [`Engine::at_own`].
+    pub fn agreed_members(&self) -> BTreeSet<Id> {
+        self.activities.agreed_members()
+    }
+
+    /// Whether an agreed activity may begin at the next tick (#8136): the world doesn't sleep before it has looked.
+    pub fn agreed_free(&self, c: &Controller) -> bool {
+        self.activities.agreed_free(c)
+    }
+
     /// The earliest due time of the activities and the boats on their loops (O2: when a sleeping world must be up).
     pub fn next_due(&self) -> Option<Micros> {
         // B10: an unstarted activity's expiry is due too, so a sleeping world wakes to end it.

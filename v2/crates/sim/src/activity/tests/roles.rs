@@ -16,6 +16,30 @@ use super::{Activities, BOOK, PAIR, World, n, part, world};
 use crate::activity::ENDED;
 use crate::timers::DueList;
 
+/// A creator removes `thing`: the tree takes what is under it and every link with it.
+pub(super) fn taken_away(w: &mut World, thing: Id, at: Micros) {
+    let e = Effect {
+        envelope: Envelope {
+            sequence: w.tree.to_state().next,
+            at,
+            cause: Cause::World,
+            actor: Actor::World,
+            audience: Audience::Everyone,
+            node: thing,
+        },
+        body: Body::Changes(vec![ChangeRec {
+            change: Change::Remove { node: thing },
+            rest: Rest::new(),
+        }]),
+        events: None,
+        rest: Rest::new(),
+    };
+    let header = w.acts.header.clone();
+    w.tree
+        .commit(&header, &part(&header, &[e]), &w.acts.rules)
+        .expect("removed");
+}
+
 /// A game board: the fixture's book, on the ground, taking the pair as its child, the pair's roles' links on it.
 pub(super) fn board(w: &mut World) -> Id {
     board_of(w, [Some(1), Some(1)])
@@ -221,7 +245,7 @@ fn b10_a_lapsed_offer_takes_its_askers_link_down_and_the_ground_binds_nothing() 
 
 impl World {
     /// Soul `who` offers the pair at `place` in `role` to `asked`.
-    fn offer_at(
+    pub(super) fn offer_at(
         &mut self,
         who: usize,
         place: Id,
@@ -419,27 +443,7 @@ fn b10_a_board_removed_mid_game_lets_both_players_go_at_once() {
         .expect("offered");
     let game = w.accept(1, offer, 2_000).expect("accepted");
     assert!(w.acts.started(game) && w.held(b0) && w.held(b1));
-    // A creator removes the board: the tree takes the game's node and every link with it.
-    let e = Effect {
-        envelope: Envelope {
-            sequence: w.tree.to_state().next,
-            at: 3_000,
-            cause: Cause::World,
-            actor: Actor::World,
-            audience: Audience::Everyone,
-            node: board,
-        },
-        body: Body::Changes(vec![ChangeRec {
-            change: Change::Remove { node: board },
-            rest: Rest::new(),
-        }]),
-        events: None,
-        rest: Rest::new(),
-    };
-    let header = w.acts.header.clone();
-    w.tree
-        .commit(&header, &part(&header, &[e]), &w.acts.rules)
-        .expect("the board removed");
+    taken_away(&mut w, board, 3_000);
     assert!(w.tree.handle(game).is_none(), "the game went with it");
     assert!(w.acts.stranded(&w.tree));
     w.acts.next = w.tree.to_state().next;

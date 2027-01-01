@@ -111,6 +111,7 @@ pub(crate) mod tilt;
 use lowering::Departure;
 pub(crate) use lowering::LandingProof;
 mod named;
+mod near_enough;
 mod occupied;
 pub(crate) use occupied::changes_material;
 mod penetration;
@@ -1026,6 +1027,9 @@ pub struct Engine {
     /// #8305: the start of the newest tick due by the clock as this tick began, when the clock gives one (the world's
     /// own reading on a free-running clock, the recording's in a replay); given at each tick. See [`Engine::opened`].
     pub(crate) newest_due: Option<Micros>,
+    /// #8136: of those an agreed activity waits for ([`Engine::agreed_members`]), who is at something it ordered itself
+    /// this tick, and since which intent: the clock's word, for it knows the bodies' orders.
+    pub at_own: crate::own_orders::Since,
     /// The world's clock runs in lockstep: it waits for each result asked of another thread (#9493: a place for a load
     /// that hangs), so two runs write the same records. Given at each tick.
     pub(crate) lockstep: bool,
@@ -2535,6 +2539,7 @@ impl Engine {
         Engine {
             controller_tick: None,
             newest_due: None,
+            at_own: BTreeMap::new(),
             lockstep: false,
             counted_late: None,
             activities: Activities::new(header.clone(), rules.clone(), 0, kinds.clone()),

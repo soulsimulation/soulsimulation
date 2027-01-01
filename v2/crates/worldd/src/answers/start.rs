@@ -1046,6 +1046,7 @@ pub fn start<S: Storage + 'static>(
         #[cfg(test)]
         at_approach: cfg.at_approach,
         follow_walks: crate::follow_walks::Walks::default(),
+        own_orders: crate::own_orders::OwnOrders::default(),
         headings: BTreeMap::new(),
         besides_checked: false,
         down_late: BTreeMap::new(),

@@ -1650,7 +1650,7 @@ fn i11433_an_accepted_offer_of_worked_members_is_begun_by_the_world() {
         while let Some(t) = due.fire(w.t + 6_000_000_000) {
             w.sync();
             w.acts
-                .lapse(&mut w.tree, &mut w.c, due, &t)
+                .lapse(&mut w.tree, &t)
                 .expect("an offer's timer")
                 .expect("lapsed");
         }

@@ -51,6 +51,7 @@ pub mod needs;
 pub mod no_reach;
 pub mod opens_nothing;
 pub mod orders;
+pub mod own_orders;
 pub mod paces;
 pub mod parts;
 pub mod passing;

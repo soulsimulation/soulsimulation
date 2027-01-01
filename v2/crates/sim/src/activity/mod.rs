@@ -550,6 +550,8 @@ pub struct WaitSaid<'a> {
     /// The bodies whose leaves wait for this (#9545), or waited, when it says the wait is over: `9: [body, ...]` on the
     /// event, left out when there are none. None is one a member may not see, said as `souls:somebody` (#9552).
     pub leaving: &'a [Option<Id>],
+    /// Whom an activity agreed to waits for (#8136), members of it: `11: [body, ...]` on the event, left out when none.
+    pub who: &'a [Id],
 }
 
 /// Who turns to face its activity's middle (#423, [`Activities::turns`]).
@@ -591,6 +593,9 @@ pub struct Activities {
     leaving: BTreeMap<Id, Leaving>,
     /// Offers still open or with pairs waiting (E8), and their bookkeeping.
     offers: offer::Offers,
+    /// Who an activity let go of, or left waiting without one who was not free, since [`Activities::begin_agreed`] last
+    /// ran (#8136); who a driver let go of, the controller knows.
+    freed: BTreeSet<Id>,
     /// Activities started since [`Activities::begin_moves`] last ran, whose roles' moves are still to be aimed.
     begun: Vec<Id>,
     /// Each dancing activity's first beat, µs (0.134 T3), and the members whose move was refused there, not tried
@@ -827,6 +832,7 @@ impl Activities {
             talking: BTreeMap::new(),
             leaving: BTreeMap::new(),
             offers: offer::Offers::default(),
+            freed: BTreeSet::new(),
             begun: Vec::new(),
             beats: BTreeMap::new(),
             stalled: BTreeSet::new(),
@@ -1048,7 +1054,7 @@ impl Activities {
         Some(match self.offers.why.get(&activity) {
             Some(r) => format!("its start was refused {}: {}", r.name, r.detail),
             None if self.offers.pairs.contains_key(&activity) => {
-                "its pair waits behind its asker's earlier one".to_owned()
+                "the world looks at the next tick whether its members are free".to_owned()
             }
             None if l.node.members.len() > 1 => {
                 "nobody has started it yet, or a role it needs is still free".to_owned()
@@ -1503,7 +1509,7 @@ impl Activities {
 
     /// Whether an offer or a waiting pair stands for `a`: its own timers end it.
     fn timed_by_offer(&self, a: Id) -> bool {
-        self.offers.open.contains_key(&a) || self.offers.pairs.contains_key(&a)
+        self.offers.open.contains_key(&a) || self.pair_lapses(a)
     }
 
     /// Whether `a` (live as `l`) was not started by its expiry, `now`: it is joined and started no more. The one reading
@@ -1856,12 +1862,7 @@ impl Activities {
         self.unclaimed.remove(&activity);
         self.member_scopes.remove(&activity);
         self.offers.open.remove(&activity);
-        if self.offers.pairs.remove(&activity).is_some() {
-            for q in self.offers.queues.values_mut() {
-                q.retain(|p| *p != activity);
-            }
-        }
-        self.offers.why.remove(&activity);
+        self.no_longer_waits(activity);
         // #8991: an offer ended with its withdrawn kind keeps its lapse timer, which forgets it at its lapse time.
         let withdrawn = &self.offers.withdrawn;
         self.offers
@@ -1871,8 +1872,15 @@ impl Activities {
         self.ending.remove(&activity);
         self.step.remove(&activity);
         self.begun.retain(|a| *a != activity);
-        self.holding.retain(|_, a| *a != activity);
-        self.talking.retain(|_, a| *a != activity);
+        for held in [&mut self.holding, &mut self.talking] {
+            held.retain(|body, a| {
+                let on = *a != activity;
+                if !on {
+                    self.freed.insert(*body);
+                }
+                on
+            });
+        }
         self.stalled.retain(|(a, _)| *a != activity);
         self.far.retain(|(a, _), _| *a != activity);
         self.own.retain(|(a, _)| *a != activity);
@@ -1968,7 +1976,9 @@ impl Activities {
         })?;
         // An empty reason takes the wait back, whatever the activity's state: a field never outlives its wait. Before it
         // starts there is one thing to wait for: more members (#10180).
-        let to_start = matches!(tested, Some(Tested::Members { .. }));
+        // Nor one agreed to, which begins once its members are free and there (#8136).
+        let to_start = matches!(tested, Some(Tested::Members { .. }))
+            || self.offers.pairs.contains_key(&activity);
         if live.node.state != State::Started && !reason.name.is_empty() && !to_start {
             return refuse("activity-not-started", show(activity));
         }
@@ -1989,6 +1999,10 @@ impl Activities {
         if !said.leaving.is_empty() {
             let who = said.leaving.iter().map(|b| said_as(*b)).collect();
             fields.insert(9, Value::Array(who));
+        }
+        if !said.who.is_empty() {
+            let who = said.who.iter().map(|b| b.to_value()).collect();
+            fields.insert(11, Value::Array(who));
         }
         if let Some((slot, _)) = summary {
             fields.insert(8, Value::Uint(slot));
@@ -3261,9 +3275,12 @@ impl Activities {
         if let Some(d) = driver {
             let _ = c.release(body, d);
         }
+        // #8136: what waits for it is looked at again, and one not started that it leaves may begin without it.
+        self.freed.insert(body);
+        if let Some(l) = (self.live.get(&activity)).filter(|l| l.node.state == State::Proposed) {
+            self.freed.extend(l.node.members.iter().map(|m| m.body));
+        }
         let Some((n, record)) = instance.and_then(|n| moves.record(n).map(|r| (n, r))) else {
-            // Let go now: a pair accepted from its offer and waiting for this body starts (E8).
-            self.advance(tree, c, due, body, ask.at);
             return Ok(ask.at);
         };
         let bound = ask.at.saturating_add(within);

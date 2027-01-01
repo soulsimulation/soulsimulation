@@ -203,6 +203,24 @@ impl Clock {
                         }
                 })
             });
+            // #8136: what was agreed never ends what one of them has ordered since: a walk, a seat, an act, also one taken
+            // since the last tick.
+            let waited = e.agreed_members();
+            if let Some(newest) = Id::new(self.lineage, self.next_intent) {
+                let (moving, forming) = (&self.moving, &self.forming);
+                e.at_own = self.own_orders.look(&waited, newest, |body| {
+                    let moves = moving.iter().filter(|(_, m)| m.body == body);
+                    let acts = forming.iter().filter(|(_, act, ..)| act.body == body);
+                    let taken = moves.map(|(id, _)| *id).chain(acts.map(|(id, ..)| *id));
+                    crate::own_orders::At {
+                        order: (taken.chain(b.own_order(body)))
+                            .chain(forms.newest_intent(body))
+                            .max(),
+                        down: forms.is_down(live, body) && b.slots.held_by(body).is_none(),
+                        asleep: b.asleep(body),
+                    }
+                });
+            }
             e.tick(
                 self.replica.tree(),
                 &mut b.runner.controller,

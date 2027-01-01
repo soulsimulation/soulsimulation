@@ -936,6 +936,16 @@ impl Bodies {
             .collect()
     }
 
+    /// The newest intent of its Soul's that `body` is at (#8136): a walk or a seat it takes or waits for, and its standing
+    /// order.
+    pub(crate) fn own_order(&self, body: Id) -> Option<Id> {
+        let waits = self.waiting.iter().chain(self.approach.values());
+        let waits = waits.filter(|w| w.body == body).map(|w| w.id);
+        let live = self.live.get(&body).map(|(id, _)| *id);
+        let order = self.orders.open(body).map(|o| o.intent);
+        waits.chain(live).chain(order).max()
+    }
+
     pub(crate) fn wear_basis(&self, body: Id) -> R<sim::controller::BuildBasis> {
         let basis = self
             .runner
