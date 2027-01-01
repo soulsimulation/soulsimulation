@@ -4,6 +4,7 @@
 // and it never comes back. It adds no request and reads or writes no storage: once per page load.
 import { useEffect, useState } from 'react';
 import { whenMarked } from '../start/arrival-marks.ts';
+import { onAir } from '../start/on-air.ts';
 import { newest, readBody, type Body } from './soul-state.ts';
 
 export const STRANGER_LINE_MS = 10_000;
@@ -24,11 +25,11 @@ export function awakeCount(souls: Iterable<{ id: string; body?: unknown }>, bodi
   return n;
 }
 
-/** A page that is a picture (`?shot`), a clean feed (`?feed`) or inside another page never shows the line. */
-function plainPage(): boolean {
+/** A page that is a picture (`?shot`), a clean feed (`?feed`), a live stream (`?onair`) or inside another page never shows the line. */
+export function plainPage(): boolean {
   try {
     const q = new URLSearchParams(location.search);
-    if (q.has('shot') || q.has('feed')) return false;
+    if (q.has('shot') || q.has('feed') || onAir(location.search)) return false;
     return window.self === window.top;
   } catch { return false; }
 }

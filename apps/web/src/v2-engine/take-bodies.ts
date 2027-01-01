@@ -13,6 +13,7 @@ import type { HeldSet } from '../people/held-entry.ts';
 import { MANIPULATOR, resourcesOf, type DefaultFamily } from './source/family-record.ts';
 import { isPlayer } from './source/source.ts';
 import { floorUnder } from './take-floor.ts';
+import { picturePart } from '../start/drawn-part.ts';
 
 /** #10414: the tops of the two pedals of the thing a body drives, as built, and the thing's own middle, m from the body's
  *  ground point: how far ahead of it, (how high,) how far to its right. */
@@ -307,9 +308,9 @@ export function defaultHandsOf(node: { kind: string; body?: string }, family: De
 }
 
 let seeded: ((seed: number) => unknown) | null = null, loading: Promise<void> | null = null;
-/** #7620: loads the seeded looks (humanoid/look-seeded.ts, a chunk of their own, kept off the page's first load). */
+/** #7620: loads the seeded looks (humanoid/look-seeded.ts, a chunk of their own, kept off the page's first load). If they never come, the default person stays. */
 export const seededLooksReady = (): Promise<void> =>
-  (loading ??= import('../humanoid/look-seeded.ts').then((m) => { seeded = m.appearanceFromSeed; }));
+  (loading ??= picturePart('Faces of Souls', () => import('../humanoid/look-seeded.ts')).then((m) => { seeded = m.appearanceFromSeed; }, () => {}));
 /** #7620: the look a Soul that has none of its own wears on a new-engine world: L4's seeded look, by its page id
  *  (`s_<hex>-<n>`), so the home's My Souls draws the same face from the same id (god-ui/home-portraits.ts). Null until
  *  [`seededLooksReady`] has loaded them (asked for here), the page's default person meanwhile. */

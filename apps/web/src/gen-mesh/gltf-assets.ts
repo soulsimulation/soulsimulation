@@ -26,6 +26,7 @@ import { decodedImagesOf, fetchInWorker, warmAssetWorker } from './asset-fetch.t
 import { early } from './lazy-assets.ts';
 import { modelLoads } from './model-loads.ts';
 import { levelSource, placeModel, type PlacedModel } from './placed-models.ts';
+import { picturePart } from '../start/drawn-part.ts';
 
 /** Whose loader reads the files: the one LiveWorld hands over, or the page's own, whose code comes with the first model (gltf-loader.ts). `key`: what a
  *  load still under way is known by. */
@@ -37,8 +38,9 @@ export function setAssetLoader(loader: GLTFLoader): () => void {
   return () => { if (shared === owner) shared = null; };
 }
 const reader = (): Reader => shared ??= { key: {}, manager: THREE.DefaultLoadingManager, loader: null };
-/** The browser keeps the file; if it did not come, the next model asks for it again. */
-const code = () => import('./gltf-loader.ts');
+/** If it did not come, the next model asks for it again. */
+let codeAsked: Promise<typeof import('./gltf-loader.ts')> | null = null;
+const code = () => codeAsked ??= picturePart('Models', () => import('./gltf-loader.ts')).catch((e: unknown) => { codeAsked = null; throw e; });
 async function loaderOf(r: Reader): Promise<GLTFLoader> { if (r.loader) return r.loader; const { makeLoader } = await code(); return r.loader ??= makeLoader(); }
 /** GLB source identities select a mutable viewer representation; other stored objects retain their hash URL. */
 /** 0.133 V1: a model the world does not serve itself (a v2 creator kind's upload, v2-engine/creator-kinds.ts), by its sha. */
