@@ -2,8 +2,8 @@
 // A model's walkable tops (#5906), for any GLB: its upward-facing horizontal faces with enough area and headroom
 // (`extractFloorPatches`, the rule the shipped mesh floors use), fitted as the viewer fits the model (base-centred,
 // uniform scale on its largest axis to the def's box), written as an entry's `geometry.floors` rows
-// (`{top_mm, size_mm: [x, z], at_mm: [x, z]}`, whole mm in the model's frame; docs/soul-actions/entry-format.md
-// section 7). A top within two steps of the model's base (`STEP_UP_MM`, the engine's `sim::ground::scene` entrance
+// (`{top_mm, size_mm: [x, z], at_mm: [x, z]}`, whole mm in the model's frame; docs/soul-actions/entry/shape.md).
+// A top within two steps of the model's base (`STEP_UP_MM`, the engine's `sim::ground::scene` entrance
 // rule) is stepped onto from the ground; a higher one is listed apart: it is floor only with a declared stair, ramp
 // or ladder. Offline and read-only: it reads one GLB and prints JSON.
 //

@@ -16,7 +16,7 @@ const wrong = rows => validateEntry(entry(rows)).filter(e => e.path.startsWith('
 const steam = {like: 'steam', from: [0, 240, 0]};
 
 test('the rows the guide shows are right', () => {
-  const guide = readFileSync(fileURLToPath(new URL('../../docs/soul-actions/entry-format.md', import.meta.url)), 'utf8'), shown = JSON.parse(`{${/"gives_off": \[\n[^`]*\n\]/.exec(guide)[0]}}`).gives_off;
+  const guide = readFileSync(fileURLToPath(new URL('../../docs/soul-actions/entry/looks.md', import.meta.url)), 'utf8'), shown = JSON.parse(`{${/"gives_off": \[\n[^`]*\n\]/.exec(guide)[0]}}`).gives_off;
   assert.equal(shown.length, 4);
   assert.deepEqual(validateEntry({...entry(shown), state: {...base.state, ...fields, struck: fields.lit = {...fields.lit}}}).filter(e => e.path.startsWith('looks.gives_off')), []);
 });

@@ -362,7 +362,7 @@ fn children(v: &Value) -> Result<String, String> {
         let k = c
             .get("kind")
             .ok_or(format!("entry-value: child {n} names no kind"))?;
-        // The format bounds every child (`docs/soul-actions/entry-format.md` section 11): a whole number above zero.
+        // The format bounds every child (`docs/soul-actions/entry/state.md` section 11): a whole number above zero.
         let most = match c.get("most") {
             Some(Value::Int(m)) if *m > 0 => *m,
             _ => {

@@ -5,7 +5,7 @@ import {readFileSync} from 'node:fs';
 import {fileURLToPath} from 'node:url';
 import {PLAYS, validateEntry} from './format.mjs';
 
-const guide = readFileSync(fileURLToPath(new URL('../../docs/soul-actions/entry-format.md', import.meta.url)), 'utf8');
+const guide = readFileSync(fileURLToPath(new URL('../../docs/soul-actions/entry/moves.md', import.meta.url)), 'utf8');
 const harp = () => JSON.parse(/A harp one stands at, whole:\n\n```json\n([\s\S]*?)\n```/.exec(guide)[1]);
 const refused = (change) => { const e = harp(); change(e); return validateEntry(e); };
 

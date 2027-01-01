@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // The entry format (Soul Actions SA-F1, #2842): one kind as data, written for Engine v2 and validated here.
-// Page: docs/soul-actions/entry-format.md. Nothing in the running server reads this yet.
+// Pages: docs/soul-actions/entry-format.md and docs/soul-actions/entry/. Nothing in the running server reads this yet.
 //
 //   node tools/entry/format.mjs content/kinds            validate every entry under a folder (or named files)
 //

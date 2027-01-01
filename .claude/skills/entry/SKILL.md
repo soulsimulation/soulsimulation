@@ -55,7 +55,7 @@ case is `{name, state, do: [{act, receipt, expect}], after}`, each act with its 
 the keys you want compared (`verdict`, `reason`, `need`, `detail`, `fix`, `read`, `changes`, `events`, `timers`);
 copy the shape of `detail` for each reason from the examples' cases. An effect case's `changes` and `after` hold
 values as the world stores them (a bool is `1` or `0`); a `timer` effect is an event with `"changes": []` and one
-entry of `timers`. [Writing a case by hand](../../../docs/soul-actions/entry-format.md#writing-a-case-by-hand) has
+entry of `timers`. [Writing a case by hand](../../../docs/soul-actions/entry/checking.md#writing-a-case-by-hand) has
 every encoding.
 
 **An activity as one short file** (`content/activities/<name>.json`, `souls-activity/1`): `node

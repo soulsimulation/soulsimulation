@@ -82,12 +82,12 @@ pub fn checked(entry: &Json) -> Result<(), String> {
 mod tests {
     use crate::kinds::defined::{read, read_new};
 
-    /// The harp of the guide, whole (`docs/soul-actions/entry-format.md`; the entry check's side:
+    /// The harp of the guide, whole (`docs/soul-actions/entry/moves.md`; the entry check's side:
     /// `tools/entry/played.test.mjs`).
     fn harp() -> String {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
         let guide =
-            std::fs::read_to_string(root.join("docs/soul-actions/entry-format.md")).unwrap();
+            std::fs::read_to_string(root.join("docs/soul-actions/entry/moves.md")).unwrap();
         let (_, from) = guide
             .split_once("A harp one stands at, whole:\n\n```json\n")
             .expect("the example");

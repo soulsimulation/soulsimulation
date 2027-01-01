@@ -447,7 +447,7 @@ impl Move {
         Ok(Hash::of(Purpose::Move, &bytes))
     }
 
-    /// Reads a `souls-move/1` entry (SA-D4, `content/moves`, `docs/soul-actions/entry-format.md`), as R2's JSON, and
+    /// Reads a `souls-move/1` entry (SA-D4, `content/moves`, `docs/soul-actions/entry/moves.md`), as R2's JSON, and
     /// checks it as [`Move::from_value`] does. Its name is in the `souls` namespace, as a form's bare move name is.
     /// Each class it claims is one resource of that class; `claim_taken` in `cancels_on` makes a claim on any class it
     /// claims cancel it (reach at contact is always asked, `sim::moves`). Its phases keep the entry's order, start-up

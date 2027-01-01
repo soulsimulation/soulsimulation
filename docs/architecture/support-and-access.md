@@ -3,7 +3,7 @@
 One model covers every place a body stands and every way between two of them: a cottage's stair, a rack's second
 storey, a stage, a rink. The engine reads all of it from facts a kind or a building gives (floors, links, holds,
 joints). No rule names a kind. This page says what the parts are and where each is read. The fields themselves are in the
-[entry format](../soul-actions/entry-format.md).
+entry format: [shape](../soul-actions/entry/shape.md) and [places](../soul-actions/entry/places.md).
 
 ## Terms
 

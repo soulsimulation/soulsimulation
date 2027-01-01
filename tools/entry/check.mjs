@@ -9,7 +9,7 @@
 // same shape: true of a correct entry, worth a look, and never a refusal. Everything the format (format.mjs) already refuses
 // is reported under the rule it breaks; the rules the format cannot see are checked here. Nothing here reads a
 // float or a clock, and nothing here names a part of today's engine. Rules, and which the format already makes
-// impossible to break: docs/soul-actions/entry-format.md ("The check gate").
+// impossible to break: docs/soul-actions/entry/checking.md ("The check gate").
 import { isMain as isMainModule } from '../lib/is-main.mjs';
 import {existsSync, readFileSync} from 'node:fs';
 import {join, relative} from 'node:path';

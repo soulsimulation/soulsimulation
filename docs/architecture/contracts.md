@@ -39,7 +39,7 @@ One row per contract. A path is in this repository unless it starts with `soul:`
 | C4 | engine | `v2/docs/effects.md`, `v2/docs/views.md`, `v2/docs/viewer-cache.md`, `v2/crates/replica/src/effects.rs`, `v2/crates/replica/src/views.rs`, `v2/crates/replica/src/stream/`, `v2/crates/replica/fixtures/effects/`, `v2/crates/replica/fixtures/views/`, `v2/tools/origin/origin.mjs`, `v2/tools/origin/cache.mjs` |
 | C5 | search | `v2/docs/world-model.md`, `v2/docs/ids.md`, `v2/crates/replica/src/kinds/`, `v2/crates/replica/src/world_model.rs`, `v2/crates/replica/fixtures/world-model/`, `v2/crates/replica/fixtures/kinds/`, `content/kinds/` |
 | C6 | engine | `v2/docs/bodies.md`, `v2/docs/pose.md`, `v2/crates/replica/src/bodies.rs`, `v2/crates/replica/src/pose.rs`, `v2/crates/replica/src/moves.rs`, `v2/crates/skills/src/` |
-| C7 | activities | `docs/soul-actions/entry-format.md`, `tools/entry/format.mjs`, `tools/entry/check.mjs`, `packages/form-rules/`, `v2/crates/replica/src/activity.rs`, `v2/crates/replica/src/group/`, `v2/crates/replica/fixtures/activities/` |
+| C7 | activities | `docs/soul-actions/entry-format.md`, `docs/soul-actions/entry/`, `tools/entry/format.mjs`, `tools/entry/check.mjs`, `packages/form-rules/`, `v2/crates/replica/src/activity.rs`, `v2/crates/replica/src/group/`, `v2/crates/replica/fixtures/activities/` |
 | C8 | god | `soul: docs/creator-verbs.md`, `soul: src/creator/`, `v2/crates/replica/src/edit/`, `v2/crates/gatewayd/src/creator.rs`, `v2/crates/gatewayd/src/bulk.rs`, `v2/crates/gatewayd/src/uploads.rs` |
 | C9 | search | `soul: src/find/`, `v2/crates/replica/src/query.rs`, `v2/crates/replica/src/select/`, `v2/crates/replica/src/index/` |
 | C10 | page | `apps/web/src/v2-engine/`, `docs/architecture/camera-and-page.md` |
