@@ -86,6 +86,7 @@ impl Clock {
         self.forms.forms.counts_written();
         if let Some(e) = self.engine.as_mut() {
             e.gives_written(|b| self.forms.acting(b));
+            e.ashore_written();
         }
         // #11331: what acts begun before the start still reserve, each in a part of its own as below.
         for e in self.forms.freed(self.replica.tree(), now) {
@@ -480,7 +481,7 @@ impl Clock {
     pub(super) fn still_free(&self, effects: &[Effect], by: &[Id]) -> R<()> {
         self.bodies.as_ref().map_or(Ok(()), |b| {
             let (c, tree) = (&b.runner.controller, self.replica.tree());
-            // #4932, #10182: what the world puts down has its riders in it: they stay where they are.
+            // #4932, #10182, #11169: what the world puts down has its riders in it: they stay where they are.
             let e = self.engine.as_ref();
             let down = |n: Id| e.is_some_and(|e| e.puts_down(n));
             let puts = |e: &Effect| match &e.body {

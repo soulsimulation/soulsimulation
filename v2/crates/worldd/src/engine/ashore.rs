@@ -40,6 +40,12 @@ impl Engine {
         ];
         out.push(entry(live, thing, what, now, world.0, world.1)?);
         self.out.extend(out);
+        self.ashore.insert(thing);
         Ok(())
+    }
+
+    /// What was put down ashore is written, or was refused: from now on nothing takes a boat from under whoever sits in it.
+    pub(crate) fn ashore_written(&mut self) {
+        self.ashore.clear();
     }
 }
