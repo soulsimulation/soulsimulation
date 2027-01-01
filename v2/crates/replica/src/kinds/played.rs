@@ -86,8 +86,7 @@ mod tests {
     /// `tools/entry/played.test.mjs`).
     fn harp() -> String {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
-        let guide =
-            std::fs::read_to_string(root.join("docs/soul-actions/entry/moves.md")).unwrap();
+        let guide = std::fs::read_to_string(root.join("docs/soul-actions/entry/moves.md")).unwrap();
         let (_, from) = guide
             .split_once("A harp one stands at, whole:\n\n```json\n")
             .expect("the example");
