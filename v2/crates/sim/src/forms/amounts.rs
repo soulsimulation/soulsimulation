@@ -83,6 +83,24 @@ pub(super) fn past(field: u64, node: Id, by: Option<i64>, most: bool) -> String 
     }
 }
 
+/// The refusal of an act whose transfers would all move nothing, its sources having none ([`Cx::nothing_to_move`]).
+pub const NOTHING_TO_MOVE: &str = "nothing-to-move";
+
+/// Whether `node` has any of its amount `field` to give: more than its least.
+pub(super) fn gives(view: &View<'_>, limits: &Limits, node: Id, field: &Name) -> bool {
+    fields_of(view, limits, node).is_some_and(|fs| {
+        (fs.iter().find(|(_, l)| l.name == *field && l.int))
+            .is_some_and(|(n, l)| view.amount(node, *n).unwrap_or(l.default) > l.min.unwrap_or(0))
+    })
+}
+
+/// What [`NOTHING_TO_MOVE`] says: which thing has none of what.
+pub fn none_to_give(from: Id, field: &Name) -> String {
+    let field = field.as_str();
+    let field = field.split_once(':').map_or(field, |(_, f)| f);
+    format!("{} has no {field} to give, so nothing would change", show(from))
+}
+
 /// What a `no-room` refusal says to do.
 const MAKE_ROOM: &str = "make room in it, or give it to one that has room";
 
@@ -829,6 +847,53 @@ impl Cx<'_> {
         };
         self.lands(self.of(*into), into_field.as_ref().unwrap_or(field))
             .is_ok_and(|l| l.per_s.is_some_and(|p| p != 0))
+    }
+
+    /// What an act made of transfers alone is refused for when they would all move nothing though it asks for some
+    /// (#10165), with the first such transfer's number: a can filled at a dry barrel, a bed at its most watered. It would be
+    /// called done with nothing changed. None when any of them moves something, when it asks for none, and when it has
+    /// another effect, which stands by itself (a place left, a plant fed).
+    pub fn nothing_to_move(&self, effects: &[Bound]) -> Option<(usize, Refusal)> {
+        let mut found = None;
+        for (i, e) in effects.iter().enumerate() {
+            let Bound::Transfer {
+                field,
+                from,
+                into,
+                into_field,
+                amount,
+            } = e
+            else {
+                return None;
+            };
+            if matches!(amount, Amount::Units(n) if *n <= 0) {
+                continue;
+            }
+            let (from, into) = (self.of(*from), self.of(*into));
+            // One that cannot be worked out is refused by its own name, as it is written.
+            let (nf, src) = self.named(from, field).ok()?;
+            let dst = self.lands(into, into_field.as_ref().unwrap_or(field)).ok()?;
+            let has = self.view.amount(from, nf).unwrap_or(src.default);
+            if has > src.min.unwrap_or(0) {
+                let scale =
+                    unit_scale(src.unit.as_ref().map(Name::as_str), dst.unit.as_deref())?;
+                let full = dst.max.is_some_and(|m| m.saturating_sub(dst.has) < scale);
+                // A count past the room is `no-room` already, by its own rule.
+                if !full || !matches!(amount, Amount::Room) {
+                    return None;
+                }
+                found.get_or_insert_with(|| {
+                    let detail = format!("{}; next: {MAKE_ROOM}", no_room(into, amount));
+                    (i, Refusal { name: "no-room", detail })
+                });
+                continue;
+            }
+            found.get_or_insert_with(|| {
+                let detail = format!("{}; next: use one that has some", none_to_give(from, field));
+                (i, Refusal { name: NOTHING_TO_MOVE, detail })
+            });
+        }
+        found
     }
 
     /// Whether effect `e` writes on the run's own thing, or takes from it or puts into it.

@@ -290,7 +290,7 @@ impl Bodies {
         // A walker already within it on its ground, or with no such point nearer it, is there. One within it on a floor
         // (a building or a deck standing on it) walks out onto its ground ([`ground_within`], #7123).
         if let Some((half, area)) = place_half_width(tree, node)
-            && let Some((frame, at)) = self.pose(body)
+            && let Some((frame, at)) = self.sets_out_from(body)
             && let Some(ground) = tree
                 .handle(node)
                 .and_then(|h| tree.node(h))
@@ -420,6 +420,38 @@ impl Bodies {
                     .unwrap_or(t)),
             },
         }
+    }
+
+    /// Where a walk of `body` sets out from: where it stands, or, for one the world itself is moving onto a floor (the step
+    /// off a seat, a climb out), where that lands (#10165). On the way there it is over the seat, where nobody stands, so
+    /// from there the map knows no way to anywhere.
+    fn sets_out_from(&self, body: Id) -> Option<(Id, Vec3)> {
+        let c = &self.runner.controller;
+        (c.carried(body).then(|| c.landings().find(|(who, ..)| *who == body)))
+            .flatten()
+            .map(|(_, node, at)| (node, at))
+            .or_else(|| self.pose(body))
+    }
+
+    /// #10165: where `body`, whose walk to place `node` (a lawn, a square, a wood, a lake) has ended, is to go on to: what a
+    /// walk there from here aims at now, when that is nearer the place than here by more than [`OFF_PLACE_MM`]. None on
+    /// the place, as near it as a walk gets (a lake's shore), and for a walk to anything else.
+    pub(super) fn place_goes_on(
+        &mut self,
+        world: Option<&World<'_>>,
+        body: Id,
+        node: Id,
+    ) -> Option<Target> {
+        place_half_width(&self.town.tree, node)?;
+        let (frame, at) = self.pose(body)?;
+        let gap = |b: &Self, on: Id, p: Vec3| select::gap(&b.town.tree, node, on, p).ok();
+        let here = gap(self, frame, at)?;
+        if here <= OFF_PLACE_MM * 1_000 {
+            return None;
+        }
+        let to = self.goal(world, body, node, None).ok()?;
+        let there = gap(self, to.node, to.point())?;
+        (here - there > OFF_PLACE_MM * 1_000).then_some(to)
     }
 
     /// #8513: where thing `node` is now, for a walk's start, its end and its answer alike: read from the world's tree

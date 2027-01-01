@@ -2964,6 +2964,25 @@ impl Acts {
         let (n, refusal) =
             self.forms
                 .refused_ahead(tree, &bodies.runner.controller, &self.mint, &asking, now)?;
+        if refusal.name == sim::forms::amounts::NOTHING_TO_MOVE
+            && let Some(skills::form_runner::Effect::Transfer {
+                field,
+                from: skills::form_runner::Of::Node(from),
+                ..
+            }) = effects.get(n)
+        {
+            let words = self.stocked_near(
+                (tree, bodies),
+                (body, node),
+                (entry, form, all),
+                (*from, field),
+                now,
+            );
+            return Some(Told::from(Refusal {
+                name: refusal.name,
+                detail: words.unwrap_or(refusal.detail),
+            }));
+        }
         let way = match effects.get(n) {
             Some(skills::form_runner::Effect::Add { field, by }) => crate::needs::past_limit(
                 tree,
@@ -2987,6 +3006,50 @@ impl Acts {
                 ..told
             },
             None => Told::from(refusal),
+        })
+    }
+
+    /// #10165: what an act is told whose source `from` has none of `field` to give: that, and the nearest thing its
+    /// argument may be instead that has some, however far, or that none is out in the world. None when `from` is no
+    /// argument of the act. Every node is walked over once, only for these words.
+    fn stocked_near(
+        &self,
+        (tree, bodies): (&Tree, &Bodies),
+        (body, node): (Id, Id),
+        (entry, form, all): (&Json, &str, &skills::form_runner::Args),
+        (from, field): (Id, &Name),
+        now: Micros,
+    ) -> Option<String> {
+        let arg = (all.iter())
+            .find_map(|(k, a)| matches!(a, skills::form_runner::Arg::Node(n) if *n == from).then_some(k))?;
+        let select = (entry.get("forms")?.get(form)?.get("takes")?.get(arg)?).get("select")?;
+        let kinds: Vec<&str> = match select.get("kind")? {
+            Json::Arr(l) => l.iter().filter_map(Json::str).collect(),
+            k => k.str().into_iter().collect(),
+        };
+        let none = sim::forms::amounts::none_to_give(from, field);
+        let show = replica::world_model::show;
+        let who = (soul_of(tree, body), body);
+        let may = |id: Id| {
+            id != from
+                && id != node
+                && !pick::in_anothers_hand(tree, Some(bodies), id, body)
+                && replica::who_may::kept_from(tree, id, who).is_none()
+                && self.closed.tells_of(tree, id, Some(body))
+                && self.forms.gives(tree, id, field)
+        };
+        let pose = bodies.runner.controller.body(body).map(|b| b.pose);
+        let at = body_where(tree, &self.kinds, body, pose.as_ref(), now);
+        let at = body_measured(tree, body, at)?;
+        let near = pick::Here::of(tree, &self.kinds, now).nearest(tree, &kinds, at, &may);
+        Some(match near {
+            Some((thing, metres)) => format!(
+                "{none}; the nearest that has some is {by}, {} m away; next: {form} on {} with {arg} {by}",
+                metres.max(1),
+                show(node),
+                by = show(thing),
+            ),
+            None => format!("{none}; no other it may come from has any now"),
         })
     }
 

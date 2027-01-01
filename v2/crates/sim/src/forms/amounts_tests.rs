@@ -1526,8 +1526,8 @@ fn a_blend_of_no_mint_moves_the_green_and_leaves_the_mint() {
 
 /// #4103 review: a blend of four green and no mint leaves the mint well empty; the recover after it moves the green
 /// back and nothing of the mint, writing the mint's two fields as they are, never refused (the reference's `measure`
-/// takes the least of what is asked and what is there, and only `no_room` refuses), and the caddy blends again. Between
-/// two things the same: a pour from an empty source is done, with its two sets by 0.
+/// takes the least of what is asked and what is there, and only `no_room` refuses), and the caddy blends again. An act
+/// that moves nothing at all is not done (#10165): a pour from an empty source ends by name and writes nothing.
 #[test]
 fn a_recover_with_nothing_of_one_leaf_moves_the_other_and_the_caddy_blends_again() {
     let mut b = Bench::new(1, 1, &[8]);
@@ -1585,14 +1585,9 @@ fn a_recover_with_nothing_of_one_leaf_moves_the_other_and_the_caddy_blends_again
         b.flush();
     }
     let how = b.p.forms.ended.pop().expect("ended").how;
-    assert_eq!(how.as_str(), "done");
-    assert_eq!(
-        last_sets(&b),
-        vec![
-            (pitcher, AMOUNT, Value::Uint(0), Some(0)),
-            (mug, AMOUNT, Value::Uint(950), Some(0))
-        ]
-    );
+    assert_eq!(how.as_str(), super::amounts::NOTHING_TO_MOVE);
+    let sets = last_sets(&b);
+    assert!(sets.is_empty(), "nothing written: {sets:?}");
 }
 
 /// A transfer's two fields are whole numbers of one unit, as the reference measures them: a field of another unit is

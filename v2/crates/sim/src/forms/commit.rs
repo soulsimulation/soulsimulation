@@ -340,6 +340,14 @@ impl Forms {
                 kinds: &fr.kinds,
                 rules: &self.hand_rules,
             };
+            // #10165: as it lands too, an act that only moves amounts and would move none is refused, never called done.
+            if n == 0
+                && !fr.noted.leave
+                && let Some((_, r)) = cx.nothing_to_move(&fr.effects)
+            {
+                self.out.truncate(len);
+                return Err(r);
+            }
             // #6929: an activity over is told to each member at its own node, the effect's key on the first.
             if let form_runner::Effect::End { why, roles } = e {
                 let view = amounts::View {

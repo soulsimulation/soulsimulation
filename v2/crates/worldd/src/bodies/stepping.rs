@@ -509,6 +509,36 @@ impl Bodies {
                         }
                     }
                 }
+                // #10165: a walk to a place (a lawn, a square, a lake) is done only where it can come no nearer it. One that
+                // can is sent on, at most [`WALK_AGAIN`] times; then it ends stopped short, unless others stand there.
+                if how.is_ok()
+                    && !behind
+                    && !self.short.contains(&id)
+                    && !self.stopped_short.contains_key(&id)
+                    && let Some(&(t, None)) = self.walked_to.get(&id)
+                    && let Some(to) = self.place_goes_on(world, body, t)
+                {
+                    let n = self.walked_again.get(&id).copied().unwrap_or(0);
+                    let (on, at) = (to.node, to.point());
+                    if n < WALK_AGAIN {
+                        self.walked_again.insert(id, n + 1);
+                        let walk =
+                            Box::new(Route::sent(self.pace((id, body), None), self.runner.tick));
+                        if self.runner.send(body, walk, to, id).is_ok() {
+                            continue;
+                        }
+                    }
+                    let crowd =
+                        self.beside_taken(body, on, at) || self.taken_by(body, on, at).is_some();
+                    let by = if crowd {
+                        self.short.insert(id);
+                        HeldOff::Crowd
+                    } else {
+                        HeldOff::Ground
+                    };
+                    let mm = self.gap_of(world, t, body).unwrap_or(0);
+                    self.stopped_short.insert(id, (mm, by));
+                }
                 // #11914: a walk to a Soul in a place, or to a thing with every place taken, that ended nearer whoever
                 // is in one than two bodies keep (it sat down meanwhile) goes on to a point beside it; with none, it is
                 // done as near as the others allow.
