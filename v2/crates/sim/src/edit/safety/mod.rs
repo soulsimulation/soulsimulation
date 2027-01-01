@@ -1188,7 +1188,7 @@ impl Guard {
             return false;
         };
         let was = s.before.pieces_of(&s.places, &s.before.map.rises, w);
-        // Getting up or sitting down it is over no ground for a moment, beside a stool say: it counts where the ground
+        // Getting up it is over no ground for a moment, close beside the thing it was on: it counts where the ground
         // nearest to it is.
         if was.is_empty() && w.pose.frame.slot.is_none() && w.crossing.is_none() {
             let node = w.pose.frame.node;
