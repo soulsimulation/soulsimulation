@@ -2501,6 +2501,12 @@ impl Ladder {
                 continue;
             };
             let (order, speed, wleg) = (w.order, w.speed, w.leg);
+            // One sent again while it is held there is planned only once it has landed: till then the ladder keeps the walk
+            // it is on, its goal and its clock, and what it does and says is for the order that runs. Its clock starts as
+            // the hold does, so [`END`] comes before the hold's own bound (`controller::HOLD_MAX`), however often it is
+            // sent again.
+            let runs_now = runner.asks.get(&who).filter(|_| held);
+            let order = runs_now.map_or(order, |&(_, o)| o);
             let last = wleg + 1 == w.legs.len();
             let p = body.pose.position;
             let gap = len(p, leg.to);

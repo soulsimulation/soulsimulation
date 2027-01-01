@@ -2237,6 +2237,8 @@ mod small_room;
 mod source_text;
 #[path = "acts/spoken_as_one_rises.rs"]
 mod spoken_as_one_rises;
+#[path = "acts/stair_end_blocked.rs"]
+mod stair_end_blocked;
 #[path = "acts/stand_covered.rs"]
 mod stand_covered;
 #[path = "acts/timer_world_form.rs"]
