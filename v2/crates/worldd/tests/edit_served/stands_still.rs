@@ -117,8 +117,45 @@ fn a_deck_goes_up_where_people_and_stools_stand_for_good() {
         ..Beside::default()
     };
     let lay = somewhere(plan, 5);
+    let came = goes_up_beside("still-pen", plan, &lay, &crew, &beside, usize::MAX);
+    done(&came);
+    // The crew goes on between two tries of the world: who is in there at the second is led out from the beginning.
+    assert_eq!(came.unwarned, 0, "moved without a word before: {came:?}");
+}
+
+/// One who sits in there and takes the seat again each time is out of it all the same when the part goes in, also where
+/// the crew goes on between two tries of the world.
+#[test]
+fn nobody_who_sits_down_again_is_shut_in() {
+    let plan = PLANS[1];
+    let crew = Crew::of(vec![USUAL; 4]);
+    // The first is the seat, inside; the others stand close about the frames, open to the west.
+    let stools = [
+        (300, 0),
+        (1_500, -1_400),
+        (1_500, -700),
+        (1_500, 0),
+        (1_500, 700),
+        (1_500, 1_400),
+        (-1_500, -1_400),
+        (-1_500, 1_400),
+        (1_000, -1_750),
+        (1_000, 1_750),
+        (-1_000, -1_750),
+        (-1_000, 1_750),
+    ]
+    .map(|(x, z)| ("eden:stool", (x, z, 0)));
+    let beside = Beside {
+        things: stools.to_vec(),
+        souls: vec![(-3_000, -4_000), (0, 1_448), (0, -1_448)],
+        at: At::Sits,
+        insists: true,
+        until: Some(330),
+        ..Beside::default()
+    };
+    let lay = somewhere(plan, 5);
     done(&goes_up_beside(
-        "still-pen",
+        "still-sits-again",
         plan,
         &lay,
         &crew,
