@@ -155,3 +155,86 @@ test("a world's own kind that is no entry, or half a court, is no court, and the
     assert.ok([...tracks.values()].every((t) => t.exchanges === undefined), text);
   }
 });
+
+// #12296. Counting just the first landing missed a second bounce during the backswing.
+for (const span of [6.25, 12.5]) test(`one receiving bounce through a late answer, ${span * 2} m between players`, () => {
+  const a = side(-span, 0, undefined), b = side(span, Math.PI, undefined);
+  for (const gap of [1.75, 2.1, 2.4, 2.5, 3.1, 3.5]) {
+    const at = (s: number) => flightAt(a, b, s, gap)!;
+    let last = at(0), landings = 0, crossings = 0, rising = false;
+    for (let ms = 1; ms <= gap * 1000; ms++) {
+      const p = at(ms / 1000);
+      assert.ok(p && p[0] > last[0], `missing or stalled at ${ms} ms`);
+      if (last[0] < 0 && p[0] >= 0) {
+        crossings++;
+        assert.ok(p[1] > 1.07 + .077, 'clears the net');
+      }
+      if (last[1] > .08 && p[1] <= .08) {
+        landings++;
+        assert.ok(p[0] > 0 && p[0] < span, 'inside the receiving court');
+      }
+      if (p[1] > last[1] && !rising && landings) assert.ok(last[1] < .08, 'no lift after a dip in midair');
+      rising = p[1] > last[1];
+      last = p;
+    }
+    assert.equal(crossings, 1);
+    assert.equal(landings, 1, `at ${gap} s`);
+    // The take may expose the reply anywhere in the first tick after it was recorded.
+    for (let ms = 0; ms < 50; ms++) {
+      const s = gap - .55 + ms / 1000;
+      assert.deepEqual(at(s), flightAt(a, b, s), 'no jump when the reply first appears');
+    }
+  }
+});
+
+test('a volley can meet the strings without a bounce, a missed ball settles without another lift', () => {
+  const [a, b] = ends();
+  let grounded = false, rebounds = 0;
+  for (let ms = 0; ms < 6000; ms++) {
+    const t = ms / 1000;
+    if (t <= 1.2) assert.ok(flightAt(a, b, t, 1.2)![1] > .08);
+    const h = flightAt(a, b, t)![1];
+    if (grounded && h > .08) rebounds++;
+    grounded = h <= .08;
+  }
+  assert.equal(rebounds, 1);
+  assert.ok(grounded);
+});
+
+test('a 3.1 s return eases into the backswing even when the new turn appears 40 ms late', () => {
+  const games = new WorldGames();
+  const stroke = { host: 'court', count: 3, ready: false, contact: CONTACT, arriving: null };
+  const waiting = { ...stroke, ready: true, contact: null };
+  const serve = { a: side(-6.25, 0, stroke), b: side(6.25, Math.PI, waiting) };
+  const reply = {
+    a: side(-6.25, 0, { ...waiting, count: 4, arriving: CONTACT }),
+    b: side(6.25, Math.PI, { ...stroke, count: 4, contact: CONTACT + 3_100_000 }),
+  };
+  let previous = flightAt(serve.a, serve.b, 0)!, speed = 0;
+  for (let frame = 1; frame <= 186; frame++) {
+    const t = frame / 60;
+    games.update(t < 2.59 ? serve : reply, (CONTACT / 1e6 + t) / DT);
+    assert.equal(games.group.children.length, 1);
+    const p = games.group.children[0].position;
+    const next = 60 * Math.hypot(p.x - previous[0], p.z - previous[2]);
+    // The old change from cruise to roll shed over 3 m/s in a single picture.
+    if (frame > 1) assert.ok(Math.abs(next - speed) < 1, 'no sudden braking at frame ' + frame);
+    previous = [p.x, p.y, p.z];
+    speed = next;
+  }
+  const contact = flightAt(reply.b, reply.a, 0)!;
+  previous.forEach((x, i) => assert.ok(Math.abs(x - contact[i]) < 1e-9));
+});
+
+test('when the whole flight is slower than the usual roll the ball still moves forward', () => {
+  const a = side(0, 0, undefined);
+  for (const distance of [1, 2, 3]) {
+    const b = side(distance, 0, undefined);
+    let x = flightAt(a, b, 0)![0];
+    for (let frame = 1; frame <= 105; frame++) {
+      const next = flightAt(a, b, frame / 60, 1.75)![0];
+      assert.ok(next > x);
+      x = next;
+    }
+  }
+});
