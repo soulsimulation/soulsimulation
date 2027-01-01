@@ -45,7 +45,7 @@ async fn a_start_keeps_the_date_a_worlds_sky_is_drawn_on() {
     let root = seeded.node(seeded.root()).unwrap().fields();
     assert_eq!(Presentation::read(root).date, Some([6, 5]), "as seeded");
     let (mut sequence, mut planned) = (0, 0);
-    let starts: [(Vec<(u64, Value)>, [i64; 2]); 2] = [
+    let starts = [
         (
             vec![
                 palette("souls:eden-summer"),
