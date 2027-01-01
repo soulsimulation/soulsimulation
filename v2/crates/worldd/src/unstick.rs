@@ -128,6 +128,7 @@ impl Unstuck {
                 );
             }
         }
+        self.ladder.sent_again(runner);
         self.ladder.after(runner, town);
         self.ladder.forget_ended(runner);
         self.written()

@@ -1484,6 +1484,20 @@ impl Ladder {
         );
     }
 
+    /// Keeps each walker carried over a link for the order that runs on it now. One sent again there is planned only
+    /// once it has landed, so until then the ladder would climb for the order it replaced, and the new one would end
+    /// with no word of who stands in its way. Its clock goes on: it starts as the hold does, so that [`END`] comes
+    /// before the hold's own bound (`controller::HOLD_MAX`), and nobody stands on a staircase for ever by asking again.
+    pub fn sent_again(&mut self, runner: &Runner) {
+        for (who, w) in &mut self.walkers {
+            if let Some(&(_, order)) = runner.asks.get(who)
+                && runner.controller.carrying(*who).is_some()
+            {
+                w.order = order;
+            }
+        }
+    }
+
     /// The order the ladder keeps `who`'s walk for.
     pub fn order(&self, who: Id) -> Option<Id> {
         self.walkers.get(&who).map(|w| w.order)
