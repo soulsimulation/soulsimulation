@@ -9,27 +9,33 @@ use super::*;
 const AT: [i64; 2] = [10 * M, 5 * M];
 const SECOND: i64 = 1_000_000;
 
-/// A thing one wanders on: its entry's file and name, its half width and half depth in µm, and its solids.
+/// A thing one wanders on, an area as a creator lays one: its entry's file and name, its half width and half depth in µm,
+/// and whether two beds stand on it with a way a metre wide between them.
 struct Ground {
     file: &'static str,
     entry: &'static str,
     half: [i64; 2],
-    solids: &'static str,
+    beds: bool,
 }
 
 const LAWN: Ground = Ground {
     file: "floors/lawn.json",
     entry: "eden:lawn",
     half: [10 * M, 10 * M],
-    solids: "[]",
+    beds: false,
 };
 
-/// Its two beds stand in the way, the gravel between them is a metre wide.
+/// Longer than wide, as most are: its places are laid on its own outline.
+const LONG_LAWN: Ground = Ground {
+    half: [15 * M, 6 * M],
+    ..LAWN
+};
+
 const GARDEN: Ground = Ground {
     file: "plants/flower_garden.json",
     entry: "eden:flower_garden",
     half: [3 * M, 1_500_000],
-    solids: "[[-1700, 0, 1200, 1200, 0, 0, 600, 0, 0], [1700, 0, 1200, 1200, 0, 0, 600, 0, 0]]",
+    beds: true,
 };
 
 /// The small world with `g` in it and `souls` Souls a little way off; its directory's socket and the thing.
@@ -47,15 +53,28 @@ fn world_with(tag: &str, g: &Ground, souls: u64) -> (Seeded, PathBuf, Served, Id
         panic!("facts")
     };
     let [x, z] = AT.map(|v| v / 1000);
+    let [w, d2] = g.half.map(|v| v / 1000);
     let kind = format!(
-        r#"{{"ref": "core-ground@1", "hash": "{}", "name": "core:ground", "form": "point"}}"#,
+        r#"{{"ref": "core-ground@1", "hash": "{}", "name": "core:ground", "form": "area", "layer": "surface"}}"#,
         "ab".repeat(32)
     );
+    let area = format!(
+        "[[{}, {}], [{}, {}], [{}, {}], [{}, {}]]",
+        x - w, z - d2, x + w, z - d2, x + w, z + d2, x - w, z + d2
+    );
+    let solids = match g.beds {
+        true => format!(
+            r#", "solids": [[{}, {z}, 1200, 1200, 0, 0, 600, 0, 0], [{}, {z}, 1200, 1200, 0, 0, 600, 0, 0]]"#,
+            x - 1700,
+            x + 1700
+        ),
+        false => String::new(),
+    };
     let thing = format!(
         r#"{{"id": "e_thing", "def": "core-ground@1", "ref": "core-ground@1", "parent": null,
-          "pose": [{x}, 0, {z}, 0], "world": [{x}, 0, {z}, 0], "scale_ppm": 1000000, "name": "thing",
-          "entry": "{}", "state": {{}}, "solids": {}}}"#,
-        g.entry, g.solids
+          "pose": [0, 0, 0, 0], "world": [0, 0, 0, 0], "scale_ppm": 1000000, "name": "thing",
+          "worldShape": true, "entry": "{}", "shape": {{"area": {area}}}{solids}}}"#,
+        g.entry
     );
     for (k, v) in top.iter_mut() {
         if let json::Value::Arr(rows) = v {
@@ -146,6 +165,11 @@ fn all_wander(tag: &str, g: &Ground, souls: u64, least: i64, most: i64) {
 #[test]
 fn i12300_a_soul_wanders_over_the_lawn() {
     all_wander("wanderlawn", &LAWN, 1, 35 * M, 90);
+}
+
+#[test]
+fn i12300_a_soul_wanders_over_a_long_lawn() {
+    all_wander("wanderlong", &LONG_LAWN, 1, 40 * M, 90);
 }
 
 #[test]
