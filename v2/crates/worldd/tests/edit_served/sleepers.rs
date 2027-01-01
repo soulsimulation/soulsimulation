@@ -497,6 +497,46 @@ fn i11441_a_mat_on_an_open_site_takes_nobody_until_the_build_is_over() {
     assert_eq!(got.kind, 1, "they are up: {got:?}");
 }
 
+/// #11972: one goes to bed in the evening and one is left standing, and their agents say nothing more. In the morning the
+/// first is asleep in its bed, never having stirred, and the second out on open ground as ever. The world stopped and
+/// started in the night changes nothing of it, and an act of the first gets it up.
+#[test]
+fn i11972_one_sent_to_bed_is_in_bed_in_the_morning_and_one_left_standing_walks_out() {
+    let winds = "60,20,4,8,90";
+    let mut y = yard("11972-bed", 2, winds, Some((4_000, 0)));
+    let mat = y.mat.unwrap();
+    let (mut one, mut two) = (y.hand(0), y.hand(1));
+    let (lies, stands) = (body_of(&y.w, one.soul), body_of(&y.w, two.soul));
+    y.goes(&mut two, at((-10_000, 0)));
+    let got = one.act("eden:lie", mat, BTreeMap::new());
+    assert_eq!(got.kind, 1, "{got:?}");
+    pass(&y.w, Duration::from_secs(2));
+    let bed = *y.rows(lies).last().unwrap();
+    assert!(bed.1 == mat && bed.3, "it lies in the mat: {bed:?}");
+    let stood = y.rows(stands).last().unwrap().2;
+    let slept = y.falls_asleep(stands, 400);
+    println!("ROW {} mm from where it stood", flat(slept, stood) / 1000);
+    assert!(flat(slept, stood) > 3_000_000, "it walked out");
+    assert_eq!(y.words(lies), ["souls:asleep"], "never wandered");
+    let last = *y.rows(lies).last().unwrap();
+    assert_eq!((last.1, last.2, last.3), (mat, bed.2, true), "in its bed");
+    // The night's restart.
+    drop((one, two));
+    let tick = world_tick(&y.w);
+    y.starts_again(tick, winds);
+    let mut one = y.hand(0);
+    pass(&y.w, Duration::from_secs(120));
+    assert_eq!(y.words(lies), ["souls:asleep"], "it slept on");
+    let last = *y.rows(lies).last().unwrap();
+    assert_eq!((last.1, last.2, last.3), (mat, bed.2, true), "in its bed");
+    let got = one.act("eden:get_up", mat, BTreeMap::new());
+    assert_eq!(got.kind, 1, "{got:?}");
+    pass(&y.w, Duration::from_secs(2));
+    assert_eq!(y.words(lies), ["souls:asleep", "souls:awake"]);
+    let up = *y.rows(lies).last().unwrap();
+    assert!(up.1 != mat && !up.3, "up: {up:?}");
+}
+
 /// A shade that stands, somebody asleep in a mat under its cloth. Nobody takes it down over them, and the refusal names
 /// no other place for it. Its creator may still remove it by hand, and the sleeper lies on.
 #[test]

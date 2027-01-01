@@ -12,6 +12,8 @@
 //!   now tries again every `leg_min`.
 //! - **Asleep** on arrival (or at the latest `bound` after Wander started, where it stands): it lies down there, and
 //!   nothing is issued again: a sleeping body is on no due list and costs no tick time (K9).
+//! - **In bed** (#11972): who lies in a place of a thing when the rule would move it (a bed, a bunk, a hammock, a mat) stays
+//!   there and is Asleep at once: no Wander, no walk. Who only sits there winds down as anybody does.
 //! - **Kept ground** (#11441): nobody lies down where others are at work ([`Ground::kept`]), also when its time is up. It
 //!   walks off that ground first, as every walk goes, and lies down once it is clear. With no way out it stays standing
 //!   and looks again `leg_min` later, or sooner once that ground has changed ([`WindDown::look_again`]).
@@ -225,6 +227,8 @@ pub trait Ground {
     fn walking(&self, body: Id) -> bool;
     /// On a ride or a boat: it sleeps where it is.
     fn aboard(&self, body: Id) -> bool;
+    /// It lies in a place of a thing that bodies lie in: a bed, a bunk, a hammock, a mat.
+    fn abed(&self, body: Id) -> bool;
     /// Dry, walkable ground with room for a body (`lying`: room to lie down).
     fn clear(&self, p: [i64; 2], lying: bool) -> bool;
     /// It is on ground others work on, where nobody lies down to sleep now.
@@ -372,6 +376,20 @@ impl WindDown {
         if let Some((s, _)) = self.souls.get_mut(&body).filter(|(s, _)| s.slept) {
             s.spot = Some(spot);
         }
+    }
+
+    /// A body asleep in a bed gets up at `now`, and its agent didn't act (its client was away too long for the place it
+    /// had): it winds down as anybody does (#11972). It is asleep by its word until the rule's next move.
+    pub fn got_up(&mut self, body: Id, now: Micros) {
+        let Some((mut s, _)) = self.souls.get(&body).copied().filter(|(s, _)| s.slept) else {
+            return;
+        };
+        s = State {
+            part: s.part,
+            ..State::owned(s.last)
+        };
+        let due = self.due(body, &s, now);
+        self.souls.insert(body, (s, due));
     }
 
     /// Something was done at `at` in a joint activity that `body` takes part in: it is silent from then at the earliest. One
@@ -641,6 +659,13 @@ impl WindDown {
     fn one(&mut self, body: Id, s: &mut State, now: Micros, g: &dyn Ground) -> Option<Order> {
         let kn = self.knobs;
         let order = |phase, what| Some(Order { body, phase, what });
+        // It sleeps in its bed (#11972), unless others work on that ground: then it goes off it as anybody does.
+        if g.abed(body) && !g.kept(body) {
+            s.wander.get_or_insert(now);
+            s.zombie.get_or_insert(now);
+            s.slept = true;
+            return order(Phase::Asleep, Vec::new());
+        }
         let Some(wander) = s.wander else {
             // Wander begins: the body stands.
             s.wander = Some(now);
