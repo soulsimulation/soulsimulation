@@ -50,7 +50,7 @@ const LATE: Record<string, readonly [alone: number, reloads: number, why?: strin
 };
 test('#11100: every part the page fetches late has chosen whether its failure reloads the page', () => {
   const src = new URL('../', import.meta.url), found: Record<string, number[]> = {};
-  for (const f of readdirSync(src, { recursive: true }) as string[]) { if (!/(?<!\.test)\.(tsx?|mjs)$/.test(f) || /^old-worlds\/content\/.*-check\.mjs$/.test(f)) continue;
+  for (const f of readdirSync(src, { recursive: true }) as string[]) { if (!/(?<!\.test)\.(tsx?|mjs)$/.test(f)) continue;
     const code = readFileSync(new URL(f, src), 'utf8').split('\n').filter((l) => !/^\s*(\/\/|\*|\/\*)/.test(l)).join('\n');
     const all = code.match(/(?<!typeof )\bimport\((?:\/\*.*?\*\/ ?)?['"\w][^()]*\)(?!\.[A-Z])/g)?.length ?? 0, alone = code.match(/loadAlone\(\(\) ?=> ?import\(/g)?.length ?? 0;
     if (all) found[f] = [alone, all - alone]; }

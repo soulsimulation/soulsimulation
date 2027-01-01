@@ -1,7 +1,8 @@
-//! The world the benches build (K2's `tree`, K5's `restart`): a place of rooms, each with bodies holding a cup and
-//! linked to their Souls, and cups on its floor owned by those Souls. Built through `commit`, part by part.
+//! The world that `resync`, the `restart_ids` test and archive's `script` build: a place of rooms, each with bodies
+//! holding a cup and linked to their Souls, and cups on its floor owned by those Souls. Built through `commit`, part
+//! by part.
 
-// Each bench uses part of it.
+// Each of them uses part of it.
 #![allow(dead_code)]
 
 use replica::effects::{
