@@ -1957,11 +1957,18 @@ pub fn check(mut edit: Edit, copy: &Replica, world: &World) -> Result<Checked, R
             .collect();
         let door = |link: Id| {
             let d = hanging(hung.get_or_init(|| hung_in(tree)), &fields, &gone, link)?;
-            Some((
-                ref_text(d),
-                d == at,
-                moves.contains(&d) || matches!(d, Ref::New(_)),
-            ))
+            let held = match d {
+                Ref::Node(id) => tree.handle(id).and_then(|h| tree.node(h)),
+                Ref::New(_) => None,
+            };
+            let was = held.and_then(|n| n.fields().get(&crate::tree::F_SCALE).cloned());
+            let now = fields.get(&(d, crate::tree::F_SCALE)).or(was.as_ref());
+            Some(openings::Hung {
+                door: ref_text(d),
+                itself: d == at,
+                moves: moves.contains(&d) || matches!(d, Ref::New(_)),
+                sizes: [was.as_ref(), now].map(openings::size),
+            })
         };
         let was = h.and_then(|h| tree.node(h));
         let was = was
