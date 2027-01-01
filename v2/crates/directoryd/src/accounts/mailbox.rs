@@ -2,15 +2,24 @@
 //! the accounts, never in a world's log. The page's box (W10) puts one through the gateway.
 //!
 //! A message is `open` until the Soul's daemon closes it with the outcome of the act that served it (`done` or
-//! `failed`, and the outcome's name), through the gateway. One still open [`OPEN_MOST_S`] after it was put is closed
-//! `failed`, outcome `expired`, the next time the mailbox is read.
+//! `failed`, and the outcome's name), through the gateway. One to a Soul waits until then, however long its agent is
+//! away: at most [`WAITING_MOST`] of them and [`WAITING_BYTES`] for each Soul, and a further one is refused. What ends by
+//! itself, closed `failed`, outcome `expired`, the next time the mailbox is read: a command to a world's creator,
+//! [`OPEN_MOST_S`] after it was put, and a message [`OPEN_MOST_S`] after a client read it that knows no longer wait
+//! ([`Store::mail_ends`]): that client would hand its agent the same message again at every start.
 
 use super::random;
 use super::store::{Store, StoreError};
 use rusqlite::{OptionalExtension, params};
 
-/// A message not closed in this many seconds closes `failed`.
+/// A message that ends by itself does so this many seconds after it was put, or read.
 pub const OPEN_MOST_S: u64 = 15 * 60;
+/// The most messages that wait for one Soul, and their most bytes together.
+pub const WAITING_MOST: i64 = 20;
+pub const WAITING_BYTES: i64 = 10_000;
+/// Why a message was not put: not in the form, or as many wait for that Soul as may.
+pub const FORM: &str = "mail-form";
+pub const FULL: &str = "mail-full";
 /// The longest message, in bytes.
 pub const TEXT_MOST: usize = 2000;
 
@@ -25,6 +34,8 @@ pub struct Mail {
     /// `open`, `done` or `failed`.
     pub state: String,
     pub outcome: Option<String>,
+    /// When it closes by itself; none: it waits for its Soul.
+    pub ends: Option<u64>,
 }
 
 fn name_like(s: &str, most: usize) -> bool {
@@ -34,30 +45,60 @@ fn name_like(s: &str, most: usize) -> bool {
 }
 
 impl Store {
-    /// Puts a message for `soul`; its id. `None` for a Soul or a text not in the form.
-    pub fn mail_put(&self, soul: &str, text: &str, now: u64) -> Result<Option<String>, StoreError> {
+    /// Puts a message for `soul`; its id, or why it was not put ([`FORM`], [`FULL`]).
+    pub fn mail_put(
+        &self,
+        soul: &str,
+        text: &str,
+        now: u64,
+    ) -> Result<Result<String, &'static str>, StoreError> {
         if !name_like(soul, 100) || text.is_empty() || text.len() > TEXT_MOST {
-            return Ok(None);
+            return Ok(Err(FORM));
         }
         let id = format!("m_{}", replica::encode::to_hex(&random::<8>()));
         let db = self.db.lock().expect("the store");
+        let ends = soul
+            .starts_with("creator-")
+            .then_some((now + OPEN_MOST_S) as i64);
+        if ends.is_none() {
+            let (n, bytes): (i64, i64) = db.query_row(
+                "SELECT COUNT(*), COALESCE(SUM(LENGTH(CAST(text AS BLOB))), 0) FROM mailbox_v1
+                 WHERE state = 'open' AND soul = ?1 AND (ends IS NULL OR ends > ?2)",
+                params![soul, now as i64],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )?;
+            if n >= WAITING_MOST || bytes + text.len() as i64 > WAITING_BYTES {
+                return Ok(Err(FULL));
+            }
+        }
         db.execute(
-            "INSERT INTO mailbox_v1(id, soul, text, at, state) VALUES (?1, ?2, ?3, ?4, 'open')",
-            params![id, soul, text, now as i64],
+            "INSERT INTO mailbox_v1(id, soul, text, at, state, ends) VALUES (?1, ?2, ?3, ?4, 'open', ?5)",
+            params![id, soul, text, now as i64, ends],
         )?;
-        Ok(Some(id))
+        Ok(Ok(id))
     }
 
-    /// Every open message, oldest first, after closing those open too long as `failed`.
+    /// A client that knows no message older than [`OPEN_MOST_S`] read `soul`'s open message `id`: it ends that long after
+    /// its first read.
+    pub fn mail_ends(&self, id: &str, soul: &str, now: u64) -> Result<bool, StoreError> {
+        let db = self.db.lock().expect("the store");
+        let n = db.execute(
+            "UPDATE mailbox_v1 SET ends = ?3 WHERE id = ?1 AND soul = ?2 AND state = 'open' AND ends IS NULL",
+            params![id, soul, (now + OPEN_MOST_S) as i64],
+        )?;
+        Ok(n == 1)
+    }
+
+    /// Every open message, oldest first, after closing those whose end has come as `failed`.
     pub fn mail_open(&self, now: u64) -> Result<Vec<Mail>, StoreError> {
         let db = self.db.lock().expect("the store");
         db.execute(
             "UPDATE mailbox_v1 SET state = 'failed', outcome = 'expired', closed_at = ?1
-             WHERE state = 'open' AND at + ?2 <= ?1",
-            params![now as i64, OPEN_MOST_S as i64],
+             WHERE state = 'open' AND ends <= ?1",
+            params![now as i64],
         )?;
         let mut q = db.prepare(
-            "SELECT id, soul, text, at, state, outcome FROM mailbox_v1 WHERE state = 'open' ORDER BY at, id",
+            "SELECT id, soul, text, at, state, outcome, ends FROM mailbox_v1 WHERE state = 'open' ORDER BY at, id",
         )?;
         let rows = q.query_map([], row)?.collect::<Result<_, _>>()?;
         Ok(rows)
@@ -90,7 +131,7 @@ impl Store {
         let db = self.db.lock().expect("the store");
         Ok(db
             .query_row(
-                "SELECT id, soul, text, at, state, outcome FROM mailbox_v1 WHERE id = ?1",
+                "SELECT id, soul, text, at, state, outcome, ends FROM mailbox_v1 WHERE id = ?1",
                 params![id],
                 row,
             )
@@ -106,6 +147,7 @@ fn row(r: &rusqlite::Row) -> rusqlite::Result<Mail> {
         at: r.get::<_, i64>(3)? as u64,
         state: r.get(4)?,
         outcome: r.get(5)?,
+        ends: r.get::<_, Option<i64>>(6)?.map(|t| t as u64),
     })
 }
 
@@ -126,56 +168,62 @@ mod tests {
     }
 
     #[test]
-    fn a4_a_message_closes_with_its_outcome_or_failed_after_15_minutes() {
+    fn a_message_waits_for_its_soul_and_a_store_opened_again_still_has_it() {
         let (s, dir) = store();
-        let a = s
-            .mail_put(SOUL, "come to the library", T0)
-            .unwrap()
-            .unwrap();
-        let b = s.mail_put(SOUL, "wave at Ada", T0 + 60).unwrap().unwrap();
-        assert_eq!(s.mail_open(T0 + 60).unwrap().len(), 2);
+        let put = |s: &Store, to: &str, at| s.mail_put(to, "come to the library", at).unwrap();
+        let (a, b) = (put(&s, SOUL, T0).unwrap(), put(&s, SOUL, T0 + 60).unwrap());
+        drop(s);
+        let s = Store::open(&dir.join("accounts.db")).expect("the store again");
+        let week = T0 + 7 * 86_400;
+        let open = s.mail_open(week).unwrap();
+        assert_eq!(
+            open.iter().map(|m| (&m.id, m.at)).collect::<Vec<_>>(),
+            [(&a, T0), (&b, T0 + 60)],
+            "both, oldest first, with the time each was written"
+        );
         // Only its own Soul closes it, once, with a state and an outcome in the form.
-        assert!(
-            !s.mail_close(&a, "soul-other-1", "done", "completed", T0 + 61)
-                .unwrap()
-        );
-        assert!(
-            !s.mail_close(&a, SOUL, "maybe", "completed", T0 + 61)
-                .unwrap()
-        );
-        assert!(
-            s.mail_close(&a, SOUL, "done", "completed", T0 + 61)
-                .unwrap()
-        );
-        assert!(!s.mail_close(&a, SOUL, "failed", "again", T0 + 62).unwrap());
+        let close = |soul: &str, state: &str| s.mail_close(&a, soul, state, "completed", week).unwrap();
+        assert!(!close("soul-other-1", "done"));
+        assert!(!close(SOUL, "maybe"));
+        assert!(close(SOUL, "done"));
+        assert!(!close(SOUL, "failed"));
         let m = s.mail(&a).unwrap().unwrap();
-        assert_eq!(
-            (m.state.as_str(), m.outcome.as_deref()),
-            ("done", Some("completed"))
-        );
-        // Not closed in 15 minutes: closed `failed`, `expired`, at the next read.
-        let open = s.mail_open(T0 + 60 + OPEN_MOST_S - 1).unwrap();
-        assert_eq!(
-            open.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(),
-            [b.as_str()]
-        );
-        assert!(s.mail_open(T0 + 60 + OPEN_MOST_S).unwrap().is_empty());
+        assert_eq!((m.state.as_str(), m.outcome.as_deref()), ("done", Some("completed")));
+        // Read by a client that knows no longer wait: it ends 15 minutes after the first read, and no earlier.
+        assert!(!s.mail_ends(&b, "soul-other-1", week).unwrap());
+        assert!(s.mail_ends(&b, SOUL, week).unwrap());
+        assert!(!s.mail_ends(&b, SOUL, week + 600).unwrap());
+        assert_eq!(s.mail_open(week + OPEN_MOST_S - 1).unwrap().len(), 1);
+        assert!(s.mail_open(week + OPEN_MOST_S).unwrap().is_empty());
         let m = s.mail(&b).unwrap().unwrap();
-        assert_eq!(
-            (m.state.as_str(), m.outcome.as_deref()),
-            ("failed", Some("expired"))
-        );
-        assert!(
-            !s.mail_close(&b, SOUL, "done", "completed", T0 + 61 + OPEN_MOST_S)
-                .unwrap()
-        );
+        assert_eq!((m.state.as_str(), m.outcome.as_deref()), ("failed", Some("expired")));
+        // A command to a world's creator ends by itself, as before.
+        put(&s, "creator-2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b-1", week).unwrap();
+        assert_eq!(s.mail_open(week + OPEN_MOST_S - 1).unwrap().len(), 1);
+        assert!(s.mail_open(week + OPEN_MOST_S).unwrap().is_empty());
+        drop(s);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_soul_has_so_many_messages_waiting_and_a_further_one_is_refused() {
+        let (s, dir) = store();
+        let ids: Vec<String> = (0..WAITING_MOST)
+            .map(|n| s.mail_put(SOUL, "wave", T0 + n as u64).unwrap().unwrap())
+            .collect();
+        assert_eq!(s.mail_put(SOUL, "wave", T0 + 90).unwrap(), Err(FULL));
+        assert!(s.mail_put("soul-other-1", "wave", T0 + 90).unwrap().is_ok(), "each Soul its own");
+        assert!(s.mail_close(&ids[0], SOUL, "failed", "taken-back", T0 + 91).unwrap());
+        assert!(s.mail_put(SOUL, "wave", T0 + 92).unwrap().is_ok(), "one went, one fits");
+        let long = "x".repeat(TEXT_MOST);
+        for _ in 0..WAITING_BYTES as usize / TEXT_MOST {
+            assert!(s.mail_put("soul-long-1", &long, T0).unwrap().is_ok());
+        }
+        assert_eq!(s.mail_put("soul-long-1", "x", T0).unwrap(), Err(FULL));
         // Out of form: no Soul, no text, too long.
-        assert_eq!(s.mail_put("", "x", T0).unwrap(), None);
-        assert_eq!(s.mail_put(SOUL, "", T0).unwrap(), None);
-        assert_eq!(
-            s.mail_put(SOUL, &"x".repeat(TEXT_MOST + 1), T0).unwrap(),
-            None
-        );
+        for (soul, text) in [("", "x"), (SOUL, ""), (SOUL, &*"x".repeat(TEXT_MOST + 1))] {
+            assert_eq!(s.mail_put(soul, text, T0).unwrap(), Err(FORM));
+        }
         drop(s);
         let _ = std::fs::remove_dir_all(dir);
     }

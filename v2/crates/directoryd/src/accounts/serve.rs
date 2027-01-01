@@ -646,6 +646,8 @@ struct RequestLog {
     /// Empty reads since the last line that told them, and when the first of them came (wall-clock seconds).
     empty: u64,
     since: Option<u64>,
+    /// What the last read that found some was told as: messages may wait for hours, so the same again is counted too.
+    last: String,
 }
 
 impl RequestLog {
@@ -658,7 +660,11 @@ impl RequestLog {
         note: &str,
         now: u64,
     ) -> Option<String> {
-        if !(method == "GET" && path == "/v1/mailbox/open" && status == 200 && note == EMPTY_READ) {
+        let read = method == "GET" && path == "/v1/mailbox/open" && status == 200;
+        if !read || (note != EMPTY_READ && note != self.last) {
+            if read {
+                self.last = note.to_owned();
+            }
             return Some(format!("directoryd: {method} {path} {status} {note}\n"));
         }
         self.empty += 1;
@@ -667,7 +673,7 @@ impl RequestLog {
             let n = std::mem::take(&mut self.empty);
             self.since = None;
             format!(
-                "directoryd: GET /v1/mailbox/open 200 {EMPTY_READ}, {n} times in the last {} s\n",
+                "directoryd: GET /v1/mailbox/open 200 {note}, {n} times in the last {} s\n",
                 now - since
             )
         })
@@ -901,11 +907,19 @@ fn mailbox(req: &Request, app: &App) -> Option<(u16, Value, String)> {
         |_: super::store::StoreError| (500, json!({"refused": "store"}), "store".to_string());
     match (req.method.as_str(), req.path.as_str()) {
         ("GET", "/v1/mailbox/open") if gateway() => Some(match app.store.mail_open(now()) {
-            Ok(m) => {
+            Ok(mut m) => {
+                // The gateway names the Souls it has a socket for, a grant a line; one that names none is told of all.
+                let here = String::from_utf8_lossy(&req.body);
+                let here: std::collections::BTreeSet<&str> = here.lines().collect();
+                m.retain(|m| here.is_empty() || here.contains(m.soul.as_str()));
                 let lines: String = m
                     .iter()
                     .map(|m| {
-                        let frame = json!({"mail": {"id": m.id, "text": m.text, "at": m.at}});
+                        let mut frame = json!({"mail": {"id": m.id, "text": m.text, "at": m.at}});
+                        // it has no end: the client keeps it until its Soul answered
+                        if m.ends.is_none() {
+                            frame["mail"]["waits"] = json!(true);
+                        }
                         format!("{} {} {frame}\n", m.soul, m.id)
                     })
                     .collect();
@@ -926,6 +940,13 @@ fn mailbox(req: &Request, app: &App) -> Option<(u16, Value, String)> {
             }
             Err(e) => store(e),
         }),
+        ("POST", "/v1/mailbox/ends") if gateway() => {
+            let (id, soul) = (text(&body(), "id"), req.soul.clone().unwrap_or_default());
+            Some(match app.store.mail_ends(&id, &soul, now()) {
+                Ok(set) => (200, json!({"ends": set}), format!("ends {set}")),
+                Err(e) => store(e),
+            })
+        }
         ("POST", "/v1/mailbox/close") if gateway() => {
             let b = body().get("close").cloned().unwrap_or(Value::Null);
             let (id, soul) = (text(&b, "id"), req.soul.clone().unwrap_or_default());
@@ -972,6 +993,7 @@ fn mailbox(req: &Request, app: &App) -> Option<(u16, Value, String)> {
         | (
             "POST",
             "/v1/mailbox/close"
+            | "/v1/mailbox/ends"
             | "/v1/mailbox/pray"
             | "/v1/mailbox/prayers"
             | "/v1/mailbox/answer"
@@ -985,12 +1007,12 @@ fn mailbox(req: &Request, app: &App) -> Option<(u16, Value, String)> {
                     .store
                     .mail_put(&text(&b, "soul"), &text(&b, "text"), now())
                 {
-                    Ok(Some(id)) => (200, json!({"id": id}), "put".to_string()),
-                    Ok(None) => (
-                        400,
-                        json!({"refused": "mail-form"}),
-                        "mail-form".to_string(),
-                    ),
+                    Ok(Ok(id)) => (200, json!({"id": id}), "put".to_string()),
+                    // 200: the gateway reads no other answer, and the owner is to be told why
+                    Ok(Err(why)) => {
+                        let status = if why == super::mailbox::FULL { 200 } else { 400 };
+                        (status, json!({"refused": why}), why.to_string())
+                    }
                     Err(e) => store(e),
                 },
             )
