@@ -180,3 +180,74 @@ fn one_held_at_the_blocked_end_of_a_staircase_goes_on_or_says_who_stands_there()
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
+
+/// Sent to the other side in the middle of free stairs: till it lands, the ladder's goal is the floor it is carried to,
+/// and after that the floor the newest order goes to. A build that waits for whoever comes down reads that goal.
+#[test]
+fn one_sent_back_in_the_middle_of_a_staircase_goes_where_the_newest_order_says() {
+    for from in [0, 1] {
+        let world = world_of(zone_place(), built());
+        let mut s = Stairs::new(from);
+        s.send(1, 1 - from, 0);
+        while !(1_000_000..2_000_000).contains(&s.height()) {
+            s.tick(&world);
+        }
+        s.send(2, from, 0);
+        let (there, back) = (s.way.nodes[1 - from], s.way.nodes[from]);
+        let mut ticks = 0;
+        while s.b.runner.controller.carrying(who()).is_some() {
+            let goes = s.b.unstuck.ladder.goes_to(who());
+            assert_eq!(goes, Some(there), "from {from}, carried on");
+            s.tick(&world);
+            ticks += 1;
+            assert!(ticks < 400, "it lands");
+        }
+        // Planned anew from the floor it stands on.
+        while s.b.unstuck.ladder.order(who()) != Some(id(2)) {
+            s.tick(&world);
+            ticks += 1;
+            assert!(ticks < 400, "it is planned");
+        }
+        let l = &s.b.unstuck.ladder;
+        let now = (l.order(who()), l.goes_to(who()));
+        assert_eq!(now, (Some(id(2)), Some(back)), "from {from}, landed");
+    }
+}
+
+/// Those at the end sleep there: it is told so, after an order given anew too.
+#[test]
+fn one_held_by_who_sleeps_at_the_end_of_a_staircase_is_told_so() {
+    for again in [false, true] {
+        let world = world_of(zone_place(), built());
+        let mut s = Stairs::new(0);
+        s.send(1, 1, 0);
+        while !(1_000_000..2_000_000).contains(&s.height()) {
+            s.tick(&world);
+        }
+        s.close(1, Others::Idle);
+        let now = s.b.runner.now;
+        let mut placed = s.b.placed();
+        placed.retain(|b, _| *b != who());
+        for p in placed.values_mut() {
+            p.1 = Some(sim::controller::Stance::Lie);
+        }
+        let none = &[] as &[Effect];
+        s.b.wind_resume(none, |_| None, &placed, now, now, &BTreeMap::new());
+        assert!(OTHERS.iter().all(|o| s.b.asleep(id(*o))), "they sleep");
+        let mut order = 1;
+        let end = (0..1_200).find_map(|k| {
+            let ended = s.tick(&world);
+            if again && order == 1 && s.b.runner.controller.held(who()) && k > 100 {
+                order = 2;
+                s.send(2, 1, 0);
+            }
+            let end = ended.into_iter().find(|(o, _)| *o == id(order));
+            end.map(|(_, how)| (k, how))
+        });
+        let said = s.b.no_spot.get(&id(order)).map(|r| r.detail.clone());
+        println!("asleep, again {again}: {end:?}, {said:?}");
+        let (_, how) = end.expect("an end");
+        assert_eq!(how, Err("goal-unreachable".into()));
+        assert!(said.is_some_and(|t| t.contains("asleep in the way")));
+    }
+}
