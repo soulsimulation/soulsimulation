@@ -168,7 +168,6 @@ pub(super) struct Pair {
     asker: Id,
     body: Id,
     soul: Id,
-    intent: Id,
     expires: Micros,
     /// Its lapse. None for one a restart brought back ([`Activities::agreed_before`]): that one ends at its node's
     /// expiry, as any activity no offer waits on.
@@ -845,7 +844,6 @@ impl Activities {
                 asker: o.asker,
                 body,
                 soul: ask.soul,
-                intent: ask.intent,
                 expires,
                 timer: Some(timer),
                 sequence,
@@ -1390,8 +1388,6 @@ impl Activities {
     pub fn lapse(
         &mut self,
         tree: &mut Tree,
-        c: &mut Controller,
-        due: &mut DueList,
         t: &Timer,
     ) -> Option<R<()>> {
         let pair = match t.name.as_str() {
@@ -1401,7 +1397,7 @@ impl Activities {
         };
         let target = self.offers.timers.remove(&t.id)?;
         Some(if pair {
-            self.lapse_pair(tree, c, due, target, t.due)
+            self.lapse_pair(tree, target, t.due)
         } else {
             self.lapse_offer(tree, target, t.due)
         })
@@ -1506,8 +1502,6 @@ impl Activities {
     fn lapse_pair(
         &mut self,
         tree: &mut Tree,
-        c: &mut Controller,
-        due: &mut DueList,
         pair: Id,
         now: Micros,
     ) -> R<()> {
@@ -1788,7 +1782,6 @@ impl Activities {
                 asker: asker.body,
                 body: yes.body,
                 soul: yes.soul,
-                intent: yes.intent,
                 expires: node.expires,
                 timer: None,
                 sequence: 0,

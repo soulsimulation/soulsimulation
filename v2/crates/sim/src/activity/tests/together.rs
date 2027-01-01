@@ -298,7 +298,7 @@ fn t1_a_declined_or_lapsed_handshake_moves_nobody() {
     let _ = w.offer_to(0, 1, 3_000);
     while let Some(t) = w.due.fire(3_000 + LASTS + 1) {
         w.acts
-            .lapse(&mut w.tree, &mut w.c, &mut w.due, &t)
+            .lapse(&mut w.tree, &t)
             .expect("an offer's timer")
             .expect("lapsed");
     }

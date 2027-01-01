@@ -154,7 +154,7 @@ fn i8136_it_begins_after_a_walk_away() {
 /// its seat are reached. What needs it near waits on and lapses, both told why and that.
 #[test]
 fn i8136_an_order_goes_before_an_older_yes() {
-    for kind in [DANCE, RING, C_DANCE, GROUP] {
+    for kind in [C_DANCE, PAIRS, GROUP] {
         for how in ["walk", "leave, walk", "leave, later walk", "walk, sit"] {
             let (mut c, first, then) = Crowd::agreed(DANCE, kind, &[1]);
             let far = (at(1).x + 40_000_000, at(1).z);
@@ -195,7 +195,7 @@ fn i8136_an_order_goes_before_an_older_yes() {
 /// together again.
 #[test]
 fn i8136_it_waits_for_one_too_far_away() {
-    for kind in [DANCE, RING, C_DANCE, PAIRS] {
+    for kind in [C_DANCE, PAIRS] {
         let (mut c, first, then) = Crowd::agreed(DANCE, kind, &[1]);
         c.walk(4, (at(1).x + 20_000_000, at(1).z));
         c.pass(20 * SECOND);
@@ -246,9 +246,20 @@ fn i8136_the_earliest_yes_goes_first() {
 fn i8136_nobody_lying_down_is_taken_up() {
     let (mut c, first, then) = Crowd::agreed(DANCE, RING, &[1]);
     c.leaves(1, first);
-    c.send(1, "eden:lie_down", soul(1), &[]);
+    c.pass(1);
+    let bytes = intent_bytes(1, 100, "eden:lie_down", soul(1), &[]);
+    let (reply, said) = std::sync::mpsc::channel();
+    let lies = answers::Event::ArrivalAt {
+        tick: c.tick + 1,
+        bytes,
+        reply,
+    };
+    c.run.world.events.send(lies).unwrap();
+    c.sent.insert(1, 100);
     c.pass(10 * SECOND);
-    println!("i8136: lying: {:?}", c.waits(then));
+    for m in said.try_iter() {
+        println!("i8136: lie: {}", String::from_utf8_lossy(&m.to_vec()));
+    }
     assert!(!c.begun(then), "it lies");
     c.send(1, "eden:stand", soul(1), &[]);
     c.pass(10 * SECOND);

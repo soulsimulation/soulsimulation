@@ -141,7 +141,7 @@ impl Engine {
                 .fire(c, &mut self.moves, &mut self.due, &t)
                 .is_none()
             {
-                let _ = self.activities.lapse(tr, c, &mut self.due, &t);
+                let _ = self.activities.lapse(tr, &t);
             }
         }
         // #11349: a dance goes on by itself after a restart, from the next beat. #11547: after a rest in a round, its next

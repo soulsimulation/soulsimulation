@@ -1981,7 +1981,9 @@ impl Activities {
         })?;
         // An empty reason takes the wait back, whatever the activity's state: a field never outlives its wait. Before it
         // starts there is one thing to wait for: more members (#10180).
-        let to_start = matches!(tested, Some(Tested::Members { .. }));
+        // Nor one agreed to, which begins once its members are free and there (#8136).
+        let to_start = matches!(tested, Some(Tested::Members { .. }))
+            || self.offers.pairs.contains_key(&activity);
         if live.node.state != State::Started && !reason.name.is_empty() && !to_start {
             return refuse("activity-not-started", show(activity));
         }

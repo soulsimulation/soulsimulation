@@ -22,7 +22,7 @@ fn with_acts(store: Mem, souls: u64) -> answers::World {
 /// A lockstep world with Souls 1 to `souls` where [`at`] has them, and what its Souls send.
 pub(super) struct Crowd {
     pub(super) run: Run,
-    sent: BTreeMap<u64, u64>,
+    pub(super) sent: BTreeMap<u64, u64>,
     pub(super) tick: i64,
 }
 
