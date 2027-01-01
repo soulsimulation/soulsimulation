@@ -44,6 +44,7 @@
 //   POST /__sim/op/set-site      operator only: {uploads?, creation?: boolean} → #2540 site switches, at once (worlds.json
 //                                `site`, an audit row): off answers POST to the upload routes 503 site.uploads-paused and
 //                                POST /__sim/worlds 503 site.creation-paused, with Retry-After; healthz `site` shows both
+//                                (each world's gateway asks healthz at a creator's upload: gatewayd src/site.rs)
 //   POST /__sim/op/set-read-workers operator only: {slug, readWorkers: 0-4|null} → recorded, as set-heap
 //                                at its URL (listing.mjs; bench worlds, dev and test addresses and "… (scratch)" names are unlisted by default)
 //                                (#8240: a world with no old twin: set in its directory row, POST /v1/worlds/operator/settings)
