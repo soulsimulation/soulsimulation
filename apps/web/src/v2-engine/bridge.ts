@@ -1189,11 +1189,13 @@ export class V2Bridge {
         const by = seat.lie && row && this.declaredSlot(thing, slot)?.by; if (by) { const x = by[0] / 1000 - row[1] / 1000, z = by[2] / 1000 - row[3] / 1000, s = Math.sin(half * 2), c = Math.cos(half * 2); seat.beside = [x * s + z * c, z * s - x * c]; }
         // #4932: whoever sits where the thing is driven from holds what it is steered by
         const declared = this.declaredSlot(thing, slot), high = seat.height;
-        const from = (at: readonly number[]): [number, number, number] => [(at[2] - row![3]) / 1000, (at[1] - row![2] + high) / 1000, (row![1] - at[0]) / 1000];
-        if (declared?.holds && row && !row[4]) {
+        // (ahead of the sitter as its place faces, up, and to its right)
+        const along = (x: number, z: number): [number, number] => [x * ts + z * tc, z * ts - x * tc], ts = Math.sin(half * 2), tc = Math.cos(half * 2);
+        const from = (at: readonly number[]): [number, number, number] => { const [f, r] = along(at[0] - row![1], at[2] - row![3]); return [f / 1000, (at[1] - row![2] + high) / 1000, r / 1000]; };
+        if (declared?.holds && row) {
           seat.holds = from(declared.holds);
           // #11076: and what is round there: its hands lie across it (hand-round.ts)
-          if (declared.rounds) { const round = (x: Round | null): Round | null => x && { at: from(x.at), along: [x.along[2], x.along[1], -x.along[0]], r: x.r / 1000 }; seat.rounds = [round(declared.rounds[0]), round(declared.rounds[1])]; }
+          if (declared.rounds) { const round = (x: Round | null): Round | null => x && { at: from(x.at), along: [along(x.along[0], x.along[2])[0], x.along[1], along(x.along[0], x.along[2])[1]], r: x.r / 1000 }; seat.rounds = [round(declared.rounds[0]), round(declared.rounds[1])]; }
         }
         // #10414: and has its feet on the pedals, if the thing has any
         if (declared?.pedals && row && !row[4]) seat.pedals = { at: [from(declared.pedals[0]), from(declared.pedals[1])], of: [-row[3] / 1000, row[1] / 1000] };

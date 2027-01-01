@@ -19,8 +19,9 @@ const num = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : 0
 export function roundAt(shapes: unknown, at: readonly number[]): Round | null {
   let best: Round | null = null, far = NEAR;
   for (const s of Array.isArray(shapes) ? shapes as (Shape | null)[] : []) {
-    if (!s || !three(s.at) || s.scale !== undefined || s.arc !== undefined || typeof s.r !== 'number') continue;
-    const rim = s.kind === 'torus' || s.kind === 'ring', r = rim ? s.r2 : s.kind === 'cyl' && (s.r2 === undefined || s.r2 === s.r) ? s.r : null;
+    if (!s || !three(s.at) || s.scale !== undefined || typeof s.r !== 'number') continue;
+    const rim = s.kind === 'torus' || s.kind === 'ring'; if (s.arc !== undefined && !rim) continue;
+    const r = rim ? s.r2 : s.kind === 'cyl' && (s.r2 === undefined || s.r2 === s.r) ? s.r : null;
     if (typeof r !== 'number' || !(r > 0) || r > THICKEST) continue;
     // the piece's own axes in the thing's frame, as the page turns it (gen-mesh/kit.mesh.ts: yaw, then pitch, then roll)
     const [p, y, l] = [s.pitch, s.yaw, s.roll].map((v) => num(v) / 180_000 * Math.PI), [cp, sp, cy, sy, cl, sl] = [Math.cos(p), Math.sin(p), Math.cos(y), Math.sin(y), Math.cos(l), Math.sin(l)];
@@ -29,8 +30,10 @@ export function roundAt(shapes: unknown, at: readonly number[]): Round | null {
     let on: P3, along: P3;
     if (rim) {
       // a torus stands as it is built, a ring lies flat
-      const [A, B] = s.kind === 'torus' ? [X, Y] : [Z, X], u = dot(A), v = dot(B), n = Math.hypot(u, v); if (n < 1) continue;
-      on = mix(A, u / n * s.r, B, v / n * s.r); along = mix(A, -v / n, B, u / n);
+      const [A, B] = s.kind === 'torus' ? [X, Y] : [X, Z], u = dot(A), v = dot(B); if (Math.hypot(u, v) < 1) continue;
+      // part of a rim (a handle's loop) is round as far as it is drawn: from its first end, `arc` on
+      const arc = s.arc === undefined ? 2 * Math.PI : num(s.arc) / 180_000 * Math.PI, a = (Math.atan2(v, u) + 2 * Math.PI) % (2 * Math.PI), by = a <= arc ? a : a - arc < 2 * Math.PI - a ? arc : 0;
+      on = mix(A, Math.cos(by) * s.r, B, Math.sin(by) * s.r); along = mix(A, -Math.sin(by), B, Math.cos(by));
     } else { const h = num(s.h) / 2; along = Y; on = mix(Y, Math.max(-h, Math.min(h, dot(Y))), Y, 0); }
     const off = Math.hypot(...on.map((v, i) => v - d[i])); if (off >= far) continue;
     far = off; best = { at: on.map((v, i) => v + (s.at as P3)[i]) as P3, along, r };
