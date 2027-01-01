@@ -20,7 +20,8 @@
 // somebody else's program, a pull request that somebody fetched to try it among them, so nobody guesses whose it is. It is
 // checked in an empty folder first. Then the first `on` refuses: a line says what is known of who made it, what it may decide,
 // and its mark, to compare with whoever sent it; and names the one way on, which says that the world's owner has said yes.
-// Two of four fresh agents had switched a stranger's rule on unasked while that line was only said (#8641). A yes is to those
+// Two of four fresh agents had switched a stranger's rule on unasked while that line was only said (#8641). A later one,
+// refused, took its owner's wish to have the rule for the yes; so the refusal says that it is not. A yes is to those
 // bytes, for that question, in that world, and is noted, so the same is asked once. Nothing here can tell a yes that was given
 // from one that an agent makes up, and `worldd addon` by hand asks nobody.
 //
@@ -226,7 +227,7 @@ async function on(w, given, ...more) {
     const { name, module, mend, question } = ok, does = QUESTIONS[question], ours = () => told(w, question)?.module === module, will = foretell(w, question, ok.file);
     const already = ours() && wished(w, question)?.module === module && !told(w, question).skipped_since;
     const yes = yesTo(w, ok), asks = !already && !known(rule, ok) && !notes(CHECKOUT).yes.includes(yes);
-    if (asks && said !== codeOf(yes)) refuse(`not switched on${said ? ', that yes was to another program, another question or another world' : ''}: ${unknown(ok, rule)}. With it: ${will}. Tell the owner of this world all this and ask them. Only after their own yes, to this one: ${command(w)} on ${asWord(given)}${word ? ` ${word}` : ''} ${YES} ${codeOf(yes)}`);
+    if (asks && said !== codeOf(yes)) refuse(`not switched on${said ? ', that yes was to another program, another question or another world' : ''}: ${unknown(ok, rule)}. With it: ${will}. Tell the owner of this world all this and ask them, also when they asked for it before hearing this: that was not the yes. Only after their own yes, to this one: ${command(w)} on ${asWord(given)}${word ? ` ${word}` : ''} ${YES} ${codeOf(yes)}`);
     if (asks) noteYes(CHECKOUT, yes);
     const set = already ? { ok } : inWorld(w, `--${question}`, ok.file);
     if (!set.ok) refuse(`not switched on, the engine does not take it: ${set.said}. ${mend}`);

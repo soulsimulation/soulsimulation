@@ -3,13 +3,17 @@
 From nothing to one running test, a local world, and your change in it. The folders are in the
 [repository map](repository-map.md), the page's own in [apps/web/README.md](../apps/web/README.md).
 
+**Get the sources with `git clone`, not as a zip**: `run.sh` asks git which engine they are, and stops in a plain zip with "not a
+git repository". If a zip is all you have, run `git init && git add -A && git commit -m sources` in it first, before
+any command here, `rule new` among them.
+
 | When you want to… | Open |
 |---|---|
 | start a task: a worktree, and what it lacks | [A worktree for one task](#a-worktree-for-one-task) |
 | run one test, in JavaScript or Rust | [One test](#one-test); which checks a change needs: [testing](testing.md) |
 | have a world on your machine | [A local world](#a-local-world); pairing, the page, the options: [local world](development/local-world.md) |
 | walk a Soul about in your change | [Try an engine change](#try-an-engine-change); downloads, its creator, pictures before and after, keeping it: [a copy in full](development/engine-change.md) |
-| give a world you run a new thing, its own weather, pace or refusals | [its own things, paces and rules](development/own-world.md) |
+| give a world you run an add-on: its own weather, pace or refusals, made by you or a friend; or a new thing | [its own things, paces and rules](development/own-world.md) |
 | know why the engine is or is not built again | [engine builds](development/engine-change.md#engine-builds-on-your-machine) |
 | set up a cloud machine, change the layout, move a checkout, change the TypeScript version | [the checkout](development/checkout.md) |
 | find a file that is not where an issue or an old branch says | [A path that is gone](#a-path-that-is-gone) |

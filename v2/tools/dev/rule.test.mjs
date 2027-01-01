@@ -148,7 +148,7 @@ test('a friend\'s file is taken as it comes: what it is and may do is said befor
 test('a stranger\'s rule is not switched on the first time: nothing is set, and the yes is to that program in that world alone', async () => {
   const w = await world(), other = await world(), file = join(own(), 'storm.wasm'); writeFileSync(file, 'a rule of this test, one');
   const first = w.say('on', file).said, code = first.split(' ').at(-1);
-  assert.match(first, /^rule: not switched on: storm may be anybody's program: .*does not say who made it\. .* With it: now .* ask them\. Only after their own yes, to this one: \S+\/rule on \S+storm\.wasm --my-owner-said-yes [0-9a-f]{8}$/);
+  assert.match(first, /^rule: not switched on: storm may be anybody's program: .*does not say who made it\. .* With it: now .* ask them, also when they asked for it before hearing this: that was not the yes\. Only after their own yes, to this one: \S+\/rule on \S+storm\.wasm --my-owner-said-yes [0-9a-f]{8}$/);
   for (const words of [[file], [file, '--my-owner-said-yes'], [file, '--my-owner-said-yes', 'yes'], [file, 'weather', '--my-owner-said-yes', '00000000']]) assert.ok(!w.say('on', ...words).ok, words.join(' '));
   assert.ok(!other.say('on', file, '--my-owner-said-yes', code).ok, 'another world, another yes');
   writeFileSync(file, 'a rule of this test, two'); assert.match(w.say('on', file, '--my-owner-said-yes', code).said, /that yes was to another program/);
