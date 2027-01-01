@@ -113,6 +113,10 @@ pub const CONTENT: [(&str, &str); 53] = [
         "press",
         include_str!("../../../../content/moves/press.json"),
     ),
+    (
+        "pull_up",
+        include_str!("../../../../content/moves/pull_up.json"),
+    ),
     ("pump", include_str!("../../../../content/moves/pump.json")),
     (
         "push_along",

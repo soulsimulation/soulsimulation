@@ -32,7 +32,7 @@ const holds=(slots:readonly Slot[],at=0)=>({observedAt:at,entries:slots.map(slot
 const picture=()=>{const object=new THREE.Mesh(new THREE.BoxGeometry(.2,.09,.2),new THREE.MeshBasicMaterial());return {object,grip:[-.09,0,0] as const,bounds:{min:[-.1,-.045,-.1] as const,max:[.1,.045,.1] as const},dispose(){object.geometry.dispose();}};};
 const acts=[...new Set(Object.values(DRAWS).flatMap(d=>d.activity?[d.activity]:[]))];
 /** What the whole body leaves the ground or lies down for: the hold goes with it. */
-const OFF_ITS_FEET=new Set(['pushups','situps','stargaze','jump','yoga']);
+const OFF_ITS_FEET=new Set(['pushups','situps','stargaze','jump','yoga','pull-ups']);
 
 test('#10451: a held thing is drawn as itself, its hand at it, through every move the page draws', async t => {
   setHumanGround(()=>0);

@@ -31,6 +31,7 @@ export const DRAWS: Readonly<Record<string, Drawing>> = {
   "point": {"activity":"point","pose":"point","whole_body":false,"loop":false,"seated_ok":true,"pair":false,"hold":false},
   "pour": {"activity":"clip:pour","clip":{"clip":"Farm_Watering","mode":"loop","body":"stand"},"whole_body":true,"loop":true,"seated_ok":false,"pair":false,"hold":false},
   "press": {"activity":"operate","pose":"operate","whole_body":false,"loop":false,"seated_ok":true,"pair":false,"hold":false},
+  "pull_up": {"activity":"pull-ups","pose":"pull-ups","whole_body":true,"loop":false,"seated_ok":false,"pair":false,"hold":false},
   "pump": {"activity":"lift-weights","pose":"lift-weights","whole_body":true,"loop":false,"seated_ok":false,"pair":false,"hold":false},
   "push_along": {"activity":"operate","pose":"operate","whole_body":false,"loop":false,"seated_ok":true,"pair":false,"hold":false},
   "push_ups": {"activity":"pushups","pose":"pushups","whole_body":true,"loop":false,"seated_ok":false,"pair":false,"hold":false},
