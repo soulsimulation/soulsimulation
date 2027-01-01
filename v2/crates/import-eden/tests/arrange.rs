@@ -1,5 +1,5 @@
 //! A slot names its arrangement (#6479): the entries' places through `body_slots_of`, as a served world registers
-//! them. A1: today's grids are byte-equal to main's (a frozen copy of main's `more_places`); A2: the audience floor's
+//! them. A1: today's grids are the places of main's (a frozen copy of main's `more_places`), filled wide first (#8136); A2: the audience floor's
 //! rows; A4: every place a clearance from the rest and inside its space.
 
 use replica::pose::Vec3;
@@ -46,8 +46,21 @@ fn main_more_places(
         .collect()
 }
 
-/// A1: the dance hall's 24 places and the dance floor's 120 are main's, place for place, and every other slot of
-/// several places with no `arrange` in the library too; their facings are the slot's own.
+/// #8136: `main`'s places in the order they are filled: every second one in each of the grid's directions first, then
+/// those between, main's order kept within both.
+fn wide_first(mut main: Vec<Vec3>, apart: Option<i64>) -> Vec<Vec3> {
+    let pitch = apart.map_or(560_000, |a| a.max(560_000));
+    let row = pitch * 866_025 / 1_000_000;
+    main.sort_by_key(|p| {
+        let b = p.z / row;
+        let a = (p.x - b * pitch / 2) / pitch;
+        a % 2 != 0 || b % 2 != 0
+    });
+    main
+}
+
+/// A1: the dance hall's 24 places and the dance floor's 120 are main's, filled wide first ([`wide_first`]), and every
+/// other slot of several places with no `arrange` in the library too; their facings are the slot's own.
 #[test]
 fn a1_todays_grids_are_mains() {
     for (path, kind, most, fits, apart) in [
@@ -72,6 +85,7 @@ fn a1_todays_grids_are_mains() {
             .find(|s| !s.more.is_empty())
             .expect("a slot of several");
         let main = main_more_places(Vec3::ZERO, most, Some(fits), Some(apart));
+        let main = wide_first(main, Some(apart));
         assert_eq!(main.len() as u64, most - 1, "{kind}: main's count");
         assert_eq!(floor.more, main, "{kind}: main's places");
         assert_eq!(
@@ -95,7 +109,7 @@ fn a1_todays_grids_are_mains() {
                 ] {
                     assert_eq!(
                         import_eden::more_places(at, most, Some(size), apart),
-                        main_more_places(at, most, Some(size), apart),
+                        wide_first(main_more_places(at, most, Some(size), apart), apart),
                         "{most} in {size:?}, {apart:?} apart, at {at:?}"
                     );
                 }
