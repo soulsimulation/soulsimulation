@@ -7,6 +7,9 @@
 .subtitles b{font-weight:800;margin-right:.45em;color:var(--soul,#fff)}
 .subtitles i{font-style:normal;margin:0 .3em 0 0}.subtitles b i:last-child{margin:0 0 0 .3em}
 @media (max-width:1000px){.subtitles{--row:2}}
+/* a stream: larger, in two rows, near the foot of the picture (the size is set in Subtitles.tsx) */
+.subtitles.air{--row:2;bottom:max(calc(4vh + var(--sa-b)),calc(var(--above,0px) + 8px));line-height:1.28}
+.subtitles.air p{max-width:min(34em,100%);text-wrap:balance}
 /* touch: above the "Now showing" chip, whether it is there or not */
 @media (min-width:701px) and (pointer:coarse){.subtitles{bottom:max(calc(136px + var(--sa-b)),calc(var(--above,0px) + 8px))}}
 @media (max-width:700px){.subtitles{left:calc(8px + var(--sa-l));right:calc(8px + var(--sa-r));bottom:max(calc(16px + var(--sa-b)),calc(var(--foot,0px) + 10px),calc(var(--above,0px) + 8px));font-size:17px;text-align:left}

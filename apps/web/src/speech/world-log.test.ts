@@ -55,6 +55,8 @@ test('a game both leave has no winner; an instrument is one line while it is pla
 test('nods, waves and looks are no news; one sits down once it stays, and not where it is known to be busy', () => {
   const t = world(); t.at(0); t.act(1, 'a', 'wave_at', 'b'); t.act(1, 'a', 'nod'); t.act(1, 'c', 'light', 'Campfire');
   t.w.on = [seat('b', 'Bench', 2), seat('c', 'Campfire', 2)]; t.at(2); t.at(5); t.at(12); t.at(13); assert.deepEqual(t.lines().sort(), ['Bo sits down · Bench', 'Cy lights the fire · Campfire']);
+  // (to write somewhere is no news, and hides nothing: who sits there is told)
+  const d = world(); d.at(0); d.act(1, 'a', 'write', 'School desk'); d.w.on = [seat('a', 'School desk', 1)]; d.at(2); d.at(12); assert.deepEqual(d.lines(), ['Ann sits down · School desk']);
 });
 
 test('nothing of those who talk in private, nothing of a body that is nobody, no words made of an id', () => {

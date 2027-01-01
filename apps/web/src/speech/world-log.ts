@@ -151,9 +151,9 @@ export class WorldLog{
    const who=this.souls(v,[d.body])?.[0],thing=who&&d.to&&!v.soul(d.to)?v.thing(d.to):null;if(!who||!thing)continue;
    if(atForm(thing.kind)){this.at(v,d.to!,thing,who,d.act);continue;}
    const form=actForm(d.act,thing.kind)??'[is|are] busy';
+   if(!form)continue;
    // (whoever does something at a thing is known to be there: its seat is no news)
-   this.again.set(`at|${who.id}|${d.to}`,v.now);
-   if(form)this.deed(v,who,form,d.to!,thing,d.at,1);
+   this.again.set(`at|${who.id}|${d.to}`,v.now);this.deed(v,who,form,d.to!,thing,d.at,1);
   }
  }
  private deed(v:LogView,who:LogSoul,form:string,id:string,thing:{name:string;p:Point|null},at:number,weight:0|1){

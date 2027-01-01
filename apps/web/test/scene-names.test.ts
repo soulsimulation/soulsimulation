@@ -117,3 +117,9 @@ test('read from the stream: near a place outside, never near a room; a region on
   assert.equal(where(1), 'Washroom', 'in it'); assert.equal(where(-5), null, 'outside, near the room only: nothing is said');
   assert.equal(where(31), 'Campfire clearing'); assert.equal(where(40), 'near Campfire clearing', 'before the region it stands in'); assert.equal(where(120), 'East end');
 });
+test('read from the stream: of two rooms one above the other, the one whose floor and ceiling hold them', () => {
+  const rows = [{ id: 'top', kind: 'x:t' }, { id: 'ground', kind: 'x:a', parent: 'top' }, { id: 'house', kind: 'x:h', parent: 'ground' }, { id: 'f0', kind: 'x:f', parent: 'house' }, { id: 'f1', kind: 'x:f', parent: 'house' },
+    { id: 'living', kind: 'x:r', parent: 'f0', placeName: 'Living room', outline: box(0, 0, 4), fields: { 9: 2600 } }, { id: 'bed', kind: 'x:r', parent: 'f1', pos: [0, 2_900_000, 0], placeName: 'Bedroom', outline: box(0, 0, 2), fields: { 9: 2600 } }, body('a', 'Ada')];
+  const where = (y: number) => read(rows, ['a'], { a: { p: [1, y, 1] } }).place;
+  assert.equal(where(.1), 'Living room', 'the smaller room is above them'); assert.equal(where(1.7), 'Living room'); assert.equal(where(2.9), 'Bedroom');
+});

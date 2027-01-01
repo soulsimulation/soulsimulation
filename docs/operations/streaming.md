@@ -180,6 +180,7 @@ adds to the page itself and logs that warning once.
   between it, quieter, what Souls do.
 - The camera on air: a drag, the wheel or a key takes it, and after 20 s without one Broadcast goes on. A click in the chat on a
   Soul, on a place or on what was done sends it there, and it stays there until key **B** or "Back to automatic" at the chat's foot.
+- The subtitles are larger there, a share of the picture, in two rows at most, so that they can be read on a phone.
 - On air the words are subtitles with the free camera too, unless that browser was set to Bubbles or Off (the camera menu's
   "Conversation", on the page without `onair`).
 - On air the page never asks for the words of private conversations, so a browser signed in as an owner shows none either.
