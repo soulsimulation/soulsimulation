@@ -183,16 +183,15 @@ export class WorldPlacePreviews{
    // the first shot for 0.7-1.6 s on a cold context
    if(world&&!this.warmed){
     const eye=fitPlacePreviewCamera(extent,new THREE.Vector3(Math.sin(az0)*Math.cos(el),Math.sin(el),Math.cos(az0)*Math.cos(el)),W/H);
-    const warm=await step('warm',()=>{
-     const swapped:[THREE.Object3D&{material:unknown},unknown][]=[];
-     renderer.setRenderTarget(check);let occlusion:Promise<unknown>,masks:Promise<unknown>;
-     try{live.traverse(o=>{const m=o as THREE.Object3D&{material?:unknown};if(m.material){swapped.push([m as THREE.Object3D&{material:unknown},m.material]);m.material=black;}});occlusion=renderer.compileAsync(live,eye);
-      for(const [o] of swapped)o.material=white;masks=renderer.compileAsync(live,eye);}
+    // three sets of programs, each asked for in a step of its own: together they kept the page 0.25 s
+    const sets:(()=>Promise<unknown>)[]=[black,white].map(one=>()=>{
+     const swapped:[THREE.Object3D&{material:unknown},unknown][]=[];renderer.setRenderTarget(check);
+     try{live.traverse(o=>{const m=o as THREE.Object3D&{material?:unknown};if(m.material){swapped.push([m as THREE.Object3D&{material:unknown},m.material]);m.material=one;}});return renderer.compileAsync(live,eye);}
      finally{for(const [o,m] of swapped)o.material=m;}
-     renderer.setRenderTarget(target);const undo=this.pose();let lit:Promise<unknown>;try{lit=renderer.compileAsync(live,eye);}finally{undo();}
-     return{linked:Promise.all([occlusion,masks,lit])};  // linked beside the page: not a part of the step
     });
-    if(!warm)return null;await warm.v.linked.catch(()=>{});this.warmed=true;
+    sets.push(()=>{renderer.setRenderTarget(target);const undo=this.pose();try{return renderer.compileAsync(live,eye);}finally{undo();}});
+    const linked:Promise<unknown>[]=[];for(const set of sets){const asked=await step('warm',()=>({linked:set()}));if(!asked)return null;linked.push(asked.v.linked.catch(()=>{}));}  // linked beside the page: not a part of a step
+    await Promise.all(linked);this.warmed=true;
    }
    mask.overrideMaterial=white;let best:THREE.PerspectiveCamera|null=null,bestHidden=2,turn=0;
    // a room ("Inside: …") is pictured from its own tour eye, standing inside it: from above it would be the roof
