@@ -78,7 +78,7 @@ rain every evening from 18:00 to 20:00, clear otherwise.
 
 ```sh
 <folder>/rule on evening-rain          # its name in v2/addons, its folder, or a .wasm file somebody gave you
-<folder>/rule                          # used since when, or skipped since when and why; and what comes next
+<folder>/rule                          # used since when, or skipped since when and why; what comes next; the add-ons there are
 <folder>/rule off                      # the engine's own again: weather, pace and acts
 <folder>/rule look storm.wasm          # somebody else's: what it may do and will do, nothing switched on
 ```
@@ -123,7 +123,7 @@ its folder and nothing else. It then has a `days.json` as well, some days and th
 (`{"2027-03-04": [0,0,0,0,0,0,0,0,0,2,0,0]}`, or `null` for a day it leaves to the engine, but one day at least with
 weather of its own), and its `rule.rs` takes in no other file and nothing of the environment.
 Once it is committed, `node v2/addons/check.mjs <folder> --worldd <path to worldd>` asks what the first check there will
-ask, and says what the rule costs a world.
+ask, and says what the rule costs a world. When it finds nothing wrong, it ends with a text for the pull request.
 
 ## A pace rule of its own
 

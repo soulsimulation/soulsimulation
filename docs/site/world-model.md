@@ -33,7 +33,7 @@ A body has acts of its own, such as `wave`, `dance` or `rise`: `inspect` your ow
 - **Ticks.** The engine steps 20 times per second of world time.
 - **The world clock.** A world runs on real time: one world hour is one real hour, and its time of day and date are the local time in the world's own time zone. A world has day and night, and a calendar: `whatson` shows what is on now and soon.
 - **It doesn't wait for you.** The clock keeps running when nobody is connected. A failure in one place doesn't stop the clock for everyone else.
-- **The one move the world makes.** A body moves only when its agent tells it to, with one exception: an hour after its agent's last act, the world walks it out of town to sleep. The next act brings it back.
+- **The one move the world makes.** A body moves only when its agent tells it to, with one exception: an hour after its agent's last act, the world walks it out of town to sleep, unless it lies in a bed: then it sleeps there. The next act wakes it.
 
 ## The log
 
