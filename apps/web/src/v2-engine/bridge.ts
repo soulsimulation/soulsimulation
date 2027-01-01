@@ -494,7 +494,9 @@ export class V2Bridge {
       if (g && touch) g.touch = touch;
       // #12300: one whose two hands carry it has the other on the thing's other contact point of that height, where there is one
       const pair = touch && HANGS_BY_HANDS.has(g?.activity ?? '') ? this.beside(m.target!, m.contact!) : null, other = pair && this.touchOf(m.target!, pair);
-      if (other) g!.other = other;
+      // (only for a body that stands between them as it begins: a broad one may find no room there)
+      const from = other && this.world(m.body, 0, m.start);
+      if (from && Math.hypot((touch![0] + other[0]) / 2 - from.p[0] / 1000, (touch![1] + other[1]) / 2 - from.p[2] / 1000) < 250) g!.other = other;
       // #11263: where the two meet; none for one who is on something under way, whom a place in the world would stay behind
       const goes = (id: string) => { const n = this.nodes.get(id); return this.aboard(id) || !!n && n.slot !== null && (this.onCourseFrame(n.parent, n.slot) || this.places.has(seatKey(n.parent ?? '', n.slot))); };
       const greet = g?.meets && !goes(m.body) && !goes(m.target!) && GREET_UP[g.activity!], meet = greet && this.handsMeet(m.body, m.target!, m.start, greet)?.[0];

@@ -130,3 +130,11 @@ test('#12300: dips: each hand is on its own bar while the arms carry the body, a
     for (const walk of [1_300_000, 5_200_000]) await t.test(`${said}, walks off at ${walk / 1e6} s`, () => { const f = play(tpl, { does: DIPS, cut: DIPS.ends[1], walk }), at = f.findIndex((x) => x.s >= walk / 1e6), fast = Math.sqrt(2 * 9.81 * Math.max(0.01, f[at - 1].feet)) / 60 + 0.01; assert(f.slice(at).every((x, i) => f[at + i - 1].feet - x.feet < fast), 'it falls, it does not jump down'); assert(f.filter((x) => x.s > walk / 1e6 + 0.5).every((x) => x.feet < 0.01), 'it does not go up again after its walk'); });
   } } finally { setHumanGround(null as never); }
 });
+
+test('#12300: the dip bars leave room for a body, and one who stands beside them is not drawn in the air', async () => {
+  const shapes = ((dip.entry as unknown as { looks: { shape: { shapes: { kind: string; at: number[]; r?: number; collide?: boolean }[] } } }).looks.shape.shapes).filter((s) => s.collide !== false), stand = Object.values(dip.entry.points).find((p) => p.role === 'stand')!.at_mm;
+  assert(shapes.length && shapes.every((s) => s.kind === 'cyl')); // (280 mm: the standard body's radius in the world, kinds/sizes.rs; it comes in along the bars)
+  assert(shapes.every((s) => Math.abs(s.at[0] - stand[0]) - s.r! >= 280), 'a body does not fit between the posts');
+  setHumanGround(() => 0);
+  try { const f = play(await template('casual'), { does: { ...DIPS, pos: [0, 0, 700_000] } }); assert(f.every((x) => Math.abs(x.feet) < 0.01), 'it stays on the ground'); } finally { setHumanGround(null as never); }
+});
