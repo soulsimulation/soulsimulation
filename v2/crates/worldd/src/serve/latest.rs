@@ -20,6 +20,8 @@ pub(super) struct Latest {
     pub(super) handover: Arc<Handover>,
     /// The world's checkpoints.
     pub(super) checkpoints: PathBuf,
+    /// How long it waits before it begins ([`SETTLES`]).
+    pub(super) waits: Duration,
     /// The log's end when the world started: what is before it is on the disk.
     pub(super) end: u64,
     pub(super) header: Header,
@@ -30,6 +32,9 @@ pub(super) struct Latest {
     pub(super) text: Option<Arc<sim::text::Store>>,
 }
 
+/// A start takes its most memory about when the world begins to listen. An edge begun then added some 200 MB to a closed
+/// Eden's 1.4 GB; begun this much later it added nothing to the peak (#12168).
+pub(super) const SETTLES: Duration = Duration::from_secs(12);
 /// How often it looks for more records once it has come to the log's end.
 const LOOKS: Duration = Duration::from_millis(250);
 /// How many of its answers wait for the archiver's thread, which may wait for the store: past them it waits itself.
@@ -84,6 +89,8 @@ impl Latest {
         tx: &SyncSender<Minutes>,
     ) -> Result<std::convert::Infallible, Ended> {
         let began = Instant::now();
+        std::thread::sleep(self.waits);
+        alive(tx)?;
         // Durable records only, as the archiver's: those there at the start, and those handed on since.
         let end = || self.handover.end().max(self.end);
         let redactions = self.redactions();

@@ -189,7 +189,9 @@ a store path inside a value is a byte string, since text in v2 is always a name.
    empty store writes. A build that does not know the key reads the rows as ever.
    **The latest minutes come first.** Meanwhile a second maker (`v2/crates/archive/src/live.rs`,
    `v2/crates/worldd/src/serve/latest.rs`) goes on from one of the world's two checkpoints on a thread of its own, reads
-   the log after it and then follows the log, so its work does not grow with the world's age. Its minutes are the run's
+   the log after it and then follows the log, so its work does not grow with the world's age. It begins twelve
+   seconds after it is asked, when what the start itself needs of memory has passed its most, and its copies of the world
+   share what does not differ. Its minutes are the run's
    own, under the same keys. They are stored only when the first of them is no later than the newest minute that the store
    has and an index names, oldest first, each day named before anything of the next is stored: **between two minutes in the
    store none is ever lacking unsaid**, since a run that is killed leaves no word of it. Once they are, the last day's

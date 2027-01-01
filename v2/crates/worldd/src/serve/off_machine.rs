@@ -1052,6 +1052,7 @@ pub(super) fn off_machine(
             log: dir.join("log"),
             handover: Arc::clone(&handover),
             checkpoints: dir.join("checkpoints"),
+            waits: SETTLES,
             end,
             header: built.header.clone(),
             closed,

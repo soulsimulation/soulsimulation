@@ -1414,6 +1414,7 @@ impl Staged {
                 log: self.dir.join("log"),
                 handover: Arc::clone(&handover),
                 checkpoints: self.dir.join("checkpoints"),
+                waits: Duration::ZERO,
                 end: self.parts.len() as u64,
                 header: self.header.clone(),
                 closed: Default::default(),

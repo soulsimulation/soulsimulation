@@ -80,7 +80,7 @@ pub struct Edge {
 
 impl Edge {
     /// An edge that goes on from `state`, a checkpoint's, in an archive that is not based; `closed` and `kept` as the
-    /// archiver has them ([`Archiver::keeping_fields`]). It holds the state twice, as any [`Bundler`].
+    /// archiver has them ([`Archiver::keeping_fields`]).
     pub fn new(
         state: State,
         header: &Header,
