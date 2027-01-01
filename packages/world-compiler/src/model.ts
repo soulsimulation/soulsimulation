@@ -142,11 +142,12 @@ export class WorldModel {
   // ---------- defs ----------
 
   /** Normalise, hash and store a def. Idempotent by hash. Returns the stored record. */
-  defineDef(input: DefInput, by: string, born: number): StoredDef {
+  /** `known`: the hash of the whole input, where the input is a shortened one of the core library (core-hashes.ts). */
+  defineDef(input: DefInput, by: string, born: number, known?: string): StoredDef {
     this.slotMemo?.clear();
     const def: Def = defSchema.parse(input);
     const { budget: _b, ...hashable } = def;
-    const hash = hashOf(hashable);
+    const hash = known ?? hashOf(hashable);
     const existing = this.defs.get('sha:' + hash);
     if (existing) return this.store(existing, true);
     const shared = this.library?.get('sha:' + hash);

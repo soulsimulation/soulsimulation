@@ -37,7 +37,9 @@ pub const F_WEATHER_UNTIL: u64 = 65;
 /// How the sky is drawn (V19c, #3521; 88 to 90 since #3695, as the clock's mapping holds 66 to 68 on the same node):
 /// settings no rule reads, carried for a page to draw today's sky. The month and
 /// day the sky is drawn on, `[month, day]`, whatever the calendar's date (today's `state.time.calendar`: Eden's sky is
-/// always 5 June); the year and the hour stay the calendar's.
+/// always 5 June); the year and the hour stay the calendar's. On a ride the number is its seats' courses
+/// ([`crate::schedule::F_SEAT_COURSES`]). A world started before its starts told the two apart may hold an empty map
+/// here: it reads as no date, and the date is set again as at first.
 pub const F_SKY_DATE: u64 = 88;
 /// The sky palette's name (today's `state.sky.palette`, as `souls:<palette>`).
 pub const F_PALETTE: u64 = 89;
@@ -355,6 +357,8 @@ mod tests {
             Presentation::default()
         );
         assert!(Presentation::default().fields().is_empty());
+        let emptied = BTreeMap::from([(F_SKY_DATE, Value::Map(BTreeMap::new()))]);
+        assert_eq!(Presentation::read(&emptied), Presentation::default());
         let bad = BTreeMap::from([
             (F_SKY_DATE, Value::Array(vec![int(2), int(30)])),
             (F_MIST, Value::Array(vec![int(DAY_US), int(1), int(50)])),

@@ -8,6 +8,10 @@
 //!   "1220<64 hex>", "state": "allowed" | "held", "format": "glb" | "png" | "jpeg", "bytes": n}` (a held upload's
 //!   `reason` too), the hash being `souls/upload/1` over the stripped bytes; a refusal is `422 {"refused":
 //!   "upload.<name>", "detail": ..}`, and nothing is kept.
+//! - **Paused for the whole site (#2540):** while the operator's switch is off, every upload is refused
+//!   `site.uploads-paused` (503, `retry-after: 600`) before its file is looked at, as the launcher refuses its own
+//!   upload routes, and while the switch cannot be read, `site.uploads-unread` (503, `retry-after: 60`)
+//!   ([`crate::site`]); reading, listing and removing go on.
 //! - **Kept by hash:** an allowed upload's bytes in `<dir>/<hash>`, a held one's in `<dir>/held/<hash>`, so they
 //!   outlast a restart. Releasing or removing a held upload is W9's. The bytes are on the disk only: this process
 //!   keeps none once written (#6583).
@@ -89,8 +93,8 @@ use replica::intents::Intent;
 use replica::kinds::defined;
 use replica::rules::json;
 
-use crate::Gateway;
 use crate::token::{Grant, Token};
+use crate::{Gateway, site};
 
 /// Where a creator uploads.
 pub const PATH: &str = "/v2/creator-upload";
@@ -127,6 +131,8 @@ pub struct Uploads {
     /// Where the world writes what its recorded past needs, and the most bytes of that counted apart.
     past: PathBuf,
     past_most: u64,
+    /// Where the site's switch is asked ([`crate::site`]); none, and uploads are never paused.
+    site: Option<String>,
 }
 
 /// The longest an edit naming an upload keeps it from removal after it passed here, µs, whatever its expiry says.
@@ -247,6 +253,7 @@ impl Uploads {
             naming: Mutex::new(naming),
             past: history::beside(dir),
             past_most: MOST_PAST_BYTES,
+            site: None,
         })
     }
 
@@ -333,6 +340,14 @@ impl Uploads {
     pub fn with_past_most(self, bytes: u64) -> Uploads {
         Uploads {
             past_most: bytes,
+            ..self
+        }
+    }
+
+    /// These uploads refused while the site at `url` has uploads paused ([`crate::site`]).
+    pub fn paused_by(self, url: String) -> Uploads {
+        Uploads {
+            site: Some(url),
             ..self
         }
     }
@@ -489,6 +504,22 @@ fn refuse(status: StatusCode, name: &str, detail: &str) -> Response {
     )
 }
 
+/// An upload refused for the whole site, as the launcher answers it, with this program's own two fields in front.
+fn by_site(code: &str, words: &str, after_s: u32) -> Response {
+    let (code, words) = (quoted(code), quoted(words));
+    let mut answer = json(
+        StatusCode::SERVICE_UNAVAILABLE,
+        format!(
+            "{{\"refused\":{code},\"detail\":{words},\"ok\":false,\"code\":{code},\"message\":{words},\
+             \"retry_after\":{after_s},\"retryAfterMs\":{after_s}000,\"limit\":{{\"scope\":\"site\"}}}}"
+        ),
+    );
+    answer
+        .headers_mut()
+        .insert(header::RETRY_AFTER, after_s.into());
+    answer
+}
+
 /// `POST /v2/creator-upload`.
 pub async fn upload(State(gw): State<Arc<Gateway>>, headers: HeaderMap, body: Bytes) -> Response {
     let Some(up) = gw.uploads.get() else {
@@ -509,6 +540,26 @@ pub async fn upload(State(gw): State<Arc<Gateway>>, headers: HeaderMap, body: By
         return refused;
     }
     let size = body.len();
+    if let Some(url) = up.site.clone() {
+        let asked = tokio::task::spawn_blocking(move || site::paused(&url)).await;
+        match asked.unwrap_or_else(|_| Err("the question stopped".to_owned())) {
+            Ok(false) => {}
+            Ok(true) => {
+                (gw.log)(&format!(
+                    "gatewayd: upload of {size} bytes refused {}",
+                    site::PAUSED
+                ));
+                return by_site(site::PAUSED, site::WORDS, site::AFTER_S);
+            }
+            Err(why) => {
+                (gw.log)(&format!(
+                    "gatewayd: upload of {size} bytes refused {}: {why}",
+                    site::UNREAD
+                ));
+                return by_site(site::UNREAD, site::UNREAD_WORDS, site::UNREAD_AFTER_S);
+            }
+        }
+    }
     // #6471: over the world's quota, refused before the check's child starts; the same file again counts nothing. The
     // world is asked what only its past needs once every file together is over: until then none need be counted apart.
     let figures = |apart: BTreeSet<String>| {
