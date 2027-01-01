@@ -48,8 +48,9 @@ with half the limit. The coordinator chooses and writes the line.
 
 ## Landing
 
-A change lands when its required checks are green and an independent reader has approved that exact head. A script does it; it
-needs no word from the coordinator, who can hold a change by name with a reason. A lane has at most two changes waiting. When
+A change lands when its required checks are green and, for code, an independent reader has approved that exact head. A script
+does it; it needs no word from the coordinator, who can hold a change by name with a reason. Some changes wait for the
+maintainer's approval too: [what the train holds](agent-workflow.md#the-merge-train). A lane has at most two changes waiting. When
 more than ten read changes wait, landing comes before anything new.
 
 Main does not close. A release pins its commit; landing pauses at most until the release's test run has started.

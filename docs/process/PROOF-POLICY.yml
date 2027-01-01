@@ -1,4 +1,5 @@
-# How much proof a change needs. Agents, the PR review workflow and CI all read this one file.
+# How much proof a change needs. Agents, reviewers and the merge train all read this one file. Who reads a change and who
+# signs it is the same at every tier: docs/process/agent-workflow.md#review.
 #
 # A change's tier is the highest tier any changed path maps to (`paths`, first match per file wins). A `tier:Tn`
 # label on the PR can raise it, never lower it. T4 is the release head only (release.yml), not a path tier.
@@ -8,8 +9,8 @@
 #   node tools/proof/tier.mjs                      tier of the working tree's diff against origin/main
 #   node tools/proof/tier.mjs --base <ref> [--label tier:T3] [--json]
 #
-# Changing a knob or a mapping is a reviewed one-line PR, not a new brief. It computes T3 (the first `paths` rule), so
-# it waits for the maintainer, who lands it with an approval and `proof:waived`.
+# Changing a knob or a mapping is a one-line PR, not a new brief. It computes T3 (the first `paths` rule), so the merge
+# train holds it for the maintainer's approval.
 version: 1
 
 tiers:
@@ -18,25 +19,24 @@ tiers:
     required: [lint]
     not_required: [tests, video]
   T1:
-    typical: server or package logic with no visible change
+    typical: engine (v2/), server or package logic with no visible change
     required: [focused node --test of touched files, typecheck of touched packages]
     not_required: [browser, video]
   T2:
     typical: visible UI or behaviour
     required: [T1, one uncut real-speed clip of the changed journey on a fake-mind world (desktop; phone too when layout changed)]
     not_required: [playtest]
-  # T3 needs the maintainer's sign-off.
+  # The merge train holds T3 and T4 until the maintainer has approved (tools/proof/gate.mjs).
   T3:
-    typical: Soul behaviour, navigation or engine, shared or brittle code
-    required: [T2, scenario playtest with repeats_per_arm repeats per arm, reviewer agent pass, maintainer sign-off]
+    typical: Soul behaviour, navigation, the shared protocol, shared or brittle code
+    required: [T2, scenario playtest with repeats_per_arm repeats per arm]
   T4:
     typical: release head
     required: [a green full run of CI on main (or the reason in one line), live walks, cdn-walk, changelog]
     not_required: [re-running checks that already passed on the same tree]
 
-# What the `proof-ok` check (.github/workflows/proof-check.yml, tools/proof/acceptance.mjs) reports on a PR at each
-# tier. These are advice: proof-ok fails only without an issue link and a one-line summary, on a privacy finding, or
-# at T3-T4 until the maintainer signs off (docs/process/agent-workflow.md#pr-body). The fuller journal entry
+# What `node tools/proof/acceptance.mjs check` looks for in a PR's text at each tier. All of it is advice: the `proof-ok`
+# check always passes and reads none of it (docs/process/agent-workflow.md#pr-body). The fuller journal entry
 # (.github/pull_request_template.md):
 #   problem     a Problem section with a real statement (who is affected, what is wrong or missing)
 #   issue       the Problem section links its issue (Closes #n)
@@ -47,7 +47,7 @@ tiers:
 #   clip        a video link in the PR (uncut, real speed; the proof skill records it, tools/proof/upload.mjs hosts it)
 #   proof_json  a link to the proof.json machine summary; it validates and agrees with the checklist
 #               (clip and proof.json links count only on a proof host: this repository's proofs releases, GitHub
-#               attachments or the SIM_PROOF_PUBLIC_URL CDN; proof-check fetches proof.json from nowhere else)
+#               attachments or the SIM_PROOF_PUBLIC_URL CDN; acceptance.mjs fetches proof.json from nowhere else)
 #   playtest    proof.json `playtest.arms`, each with at least knobs.repeats_per_arm repeats
 #   review      proof.json `review`: the reviewer-agent pass and its verdict
 pr_checks:
@@ -62,7 +62,7 @@ pr_checks:
 # (*.test.ts, *.test.mjs) or maps to T0 (docs, changelog fragments); otherwise the file falls through to the next rule.
 paths:
   # T3: this file. It sets every other change's tier and which PRs wait for the maintainer, so changing it is at least
-  # the highest tier it governs. (proof-check reads the base branch's copy, so a PR never lowers its own tier.)
+  # the highest tier it governs. (The train reads main's copy, so a PR never lowers its own tier.)
   - { glob: "docs/process/PROOF-POLICY.yml", tier: T3 }
   # T3: engines and the shared protocol
   - { prefix: "packages/kernel/", tier: T3 }
@@ -81,12 +81,8 @@ paths:
   - { prefix: "vendor/", tier: T1 }
   - { prefix: "infra/", tier: T1 }
   - { prefix: "e2e/", tier: T1 }
-  # Engine v2 (#2635): everything under v2/, its docs included, is T1 until the cut-over: focused tests and posted
-  # tables, no clip, no playtest. Its CI is the `v2` job alone and its scope in the path map is `none` (K15, #2637).
-  # Written now, switched on by X8 (#2839) at the cut-over, above this line and in this order:
-  #   - { prefix: "v2/crates/sim/", tier: T3 }
-  #   - { prefix: "v2/crates/replica/", tier: T3 }
-  #   - { prefix: "v2/crates/skills/", tier: T3 }
+  # The engine: everything under v2/, its docs included, is T1: focused tests and posted tables, no clip, no playtest.
+  # Its CI is the `v2` job alone and its scope in the path map is `none` (K15, #2637).
   - { prefix: "v2/", tier: T1 }
   - { glob: "package.json", tier: T1 }
   - { glob: "pnpm-lock.yaml", tier: T1 }

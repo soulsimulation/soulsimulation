@@ -142,10 +142,10 @@ launcher (`tools/world-launcher`). The page and its renderer are `apps/web` (its
 - **Pull requests.** Link the task, summarize the change and give evidence against acceptance. For a
   visible change inspect the served page and include a short, uncut, real-speed clip. Follow the
   [motion review](docs/design/constitution.md#reviewing-motion) for movement and timing.
-- **Merging.** Preserve the [approval matrix and queue](docs/process/agent-workflow.md#the-merge-train).
-  Engine-core changes, consequential scope or contract changes and tasks requiring review get a fresh
-  independent read covering the final patch. Resolve findings before merge. Policy changes and adoption
-  of outside contributions remain with the project owner. Respect all required checks and sign-offs.
+- **Merging.** Every change to code, the engine core included, gets one fresh reader who did not write it; their GO on the
+  final patch is the sign-off. Documents and data need none. Resolve findings before merge. Policy changes and adoption of
+  outside contributions remain with the project owner. Respect all required checks and
+  [what the train holds](docs/process/agent-workflow.md#the-merge-train).
 - **Completion.** A qualified implementation lands at merge. Deployment and live proof are separate.
   Tick a proof only with evidence for the criterion on the intended build. Keep missing checks visible.
   A feature is finished when somebody who did not build it has seen its scene work in main, and its lane has cleaned up.

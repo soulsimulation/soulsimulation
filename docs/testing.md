@@ -396,9 +396,7 @@ the client pick-up check. Other client and page inputs can also select `v2-rust`
 or `v2-wasm` for the pinned client compatibility source. The Rust legs have no path selection for `v2/docs`.
 A change only under `v2/` runs v2 legs
 alone, has scope `none` in the path map (no walk, bundle or conformance tests) and is T1, its docs included. The
-strict tiers for the core (`v2/crates/sim`, `replica`, `skills` T3) are written in
-`docs/process/PROOF-POLICY.yml` as a comment and are not switched on (#2839). The publication check and the secret
-scanner always apply. Later tasks add their steps to a leg in `v2/tools/ci.sh`, not new jobs.
+publication check and the secret scanner always apply. Later tasks add their steps to a leg in `v2/tools/ci.sh`, not new jobs.
 
 ### Pre-push quick check
 
@@ -477,7 +475,7 @@ check a branch: `node .github/scripts/gate-renames.mjs --base origin/main`.
 | Anything that can move geometry, navigation or god builds | add the walk gate |
 | Web app | `pnpm --filter @souls/web build`, the bundle gate, the local smoke, an uncut clip of the changed journey |
 | Library defs, generators, compiler | `library.test.ts` and `catalogue-checks.test.ts` (budgets and holds), conformance, plus a supplement when a revision changes |
-| Soul behaviour, navigation, engines | the above plus a scenario playtest with two repeats per arm |
+| Soul behaviour, navigation, the shared protocol | the above plus a scenario playtest with two repeats per arm |
 | Release head | a green full run of CI on main, then the release workflow ([the release](release.md)) |
 
 Don't re-run a check that passed on the same tree.
@@ -487,8 +485,7 @@ Don't re-run a check that passed on the same tree.
 A PR's tier comes from the paths it changes, mapped in [process/PROOF-POLICY.yml](process/PROOF-POLICY.yml);
 `node tools/proof/tier.mjs` prints the tier of your diff, and a `tier:Tn` label can raise it. In short: T0 (docs,
 tools) needs lint; T1 (logic) focused tests and typecheck; T2 (visible behaviour) adds an uncut real-speed clip on a
-fake-mind world; T3 (Soul behaviour, navigation, engines) adds a scenario playtest, a reviewer pass and maintainer
-sign-off; T4 is the release head. A task ends at merge; its capability is done when it has been walked on the real URL
+fake-mind world; T3 (Soul behaviour, navigation, the shared protocol) adds a scenario playtest; T4 is the release head. A task ends at merge; its capability is done when it has been walked on the real URL
 with real input ([agent workflow](process/agent-workflow.md)).
 
 ### Recording a proof clip on a GPU runner

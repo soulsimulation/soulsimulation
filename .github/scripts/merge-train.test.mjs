@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { awaitHead, blocker, conflicts, releaseFreeze, dropped, DROPPED, dropRunNote, failingGroupRun, groupRuns, reportDrop, staleAutoMerge, STALE_AUTO_MERGE_MS, enqueueArgs, fullScope, HEAD_WAIT_MS, holdAction, landingMode, mainCiState, maintainerApproved, MIXED_CAP, next, parseChecks, queued, queueRequired, summarizeChecks, wait, DEFAULT_CHECKS } from './merge-train.mjs';
 import { JOBS } from './ci-scope.mjs';
+import { APPROVED_LABEL } from '../../tools/proof/gate.mjs';
 
 const M = 'owner';
 
@@ -156,6 +157,23 @@ test('next: oldest eligible PR first; an unapproved T3 is skipped with one comme
   assert.match(comments[0].body, /T3, so it waits/);
 });
 
+test('next: a PR that touches a page only the maintainer merges waits for them at T0, renames included, and goes once they approve', () => {
+  for (const file of ['AGENTS.md', 'docs/process/agent-workflow.md', '.claude/settings.json', '.claude/agents/lane.md']) {
+    const t = train({ files: ['docs/a.md', file] }), r = t.run();
+    assert.equal(r.pr, '', file);
+    assert.deepEqual(r.skipped, [{ pr: 20, tier: 'T0', why: 'awaiting-approval' }], file);
+    assert.equal(t.comments.length, 1);
+    assert.ok(t.comments[0].body.includes(`touches \`${file}\`, which only the maintainer merges, so it waits`), t.comments[0].body);
+    assert.equal(train({ files: [file], approved: true }).run().pr, 20, file);
+    assert.equal(blocker({ pr: { state: 'open' }, tier: 'T0', files: [file], approved: false, defaultBranch: 'main' }), 'awaiting-approval', file);
+  }
+  const moved = train({ files: [{ filename: 'docs/old.md', previous_filename: 'AGENTS.md' }] }).run();
+  assert.deepEqual(moved.skipped, [{ pr: 20, tier: 'T0', why: 'awaiting-approval' }]);
+  assert.equal(train({ files: ['apps/web/AGENTS.md', '.claude/skills/proof/SKILL.md'] }).run().pr, 20);
+  // The label counts only from the maintainer; train() gives no event for it, so nobody is known to have added it.
+  assert.equal(train({ files: ['AGENTS.md'], labels: [APPROVED_LABEL] }).run().pr, '');
+});
+
 // A one-PR queue for next(): PR 20 is behind main (mergeable_state 'behind'), with every required check green on its
 // head, unless the overrides say otherwise. `mainRuns` are ci.yml runs on main (push unless they say otherwise); the
 // ids in `full` ran every qualify job.
@@ -170,7 +188,7 @@ function train({ files, labels = [], approved = false, mainRuns = [run(2, 'succe
     gh: path => path === 'repos/o/r' ? { default_branch: 'main' } : path.includes('/actions/workflows/ci.yml/runs') ? { workflow_runs: mainRuns } : the,
     ghAll: path => {
       if (path.startsWith('repos/o/r/issues?')) return [{ number: 20, pull_request: {} }];
-      if (path.includes('/files')) return files.map(filename => ({ filename }));
+      if (path.includes('/files')) return files.map(f => typeof f === 'string' ? { filename: f } : f);
       if (path.includes('/reviews')) return approved ? [{ user: { login: M }, state: 'APPROVED' }] : [];
       if (path.includes('/check-runs')) {
         const pending = headReads++ < pendingPolls;

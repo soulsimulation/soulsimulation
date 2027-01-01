@@ -3,7 +3,7 @@
 # Queue mode (the `merge_queue` rule on main, read on every pick, so adding or removing the rule is the whole switch)
 #   merge:ready          every pickable PR is enqueued by the pick itself, in one pass (#7400), through auto-merge at
 #                        its head: no rebase and no re-test here, behind main or not. The PR enters once its required
-#                        checks are green at its head; proof-ok is one of them, so T3-T4 still wait for the maintainer.
+#                        checks are green at its head. What needs the maintainer (step 3 below) is not picked before.
 #                        The queue then tests the combination (merge_group runs: group-check) and lands it; the
 #                        nightly run is the net after merging. Non-strict landing, main-red fallback and the label
 #                        flow's rebase and re-test steps below do not apply
@@ -61,11 +61,11 @@
 #                        fragment (changelog) and proof-ok (repo variable MERGE_TRAIN_CHECKS overrides the list).
 #                        A failure or a 60-minute timeout removes merge:ready with a comment; fix and relabel
 #     3. merge           T0-T2 (tools/proof/tier.mjs over the PR's files and tier:Tn labels): squash, automatically.
-#                        T3-T4: only after the maintainer's approving review, or, on a PR the maintainer authored
-#                        (GitHub forbids self-approval), the approved:maintainer label added by the maintainer.
-#                        Until then the PR stays labelled and queued, with one comment saying so. The gate is
-#                        enforced by the required proof-ok check (tools/proof/gate.mjs), so a merge outside the train
-#                        cannot skip it either; the train only applies the same rule to choose what to queue
+#                        T3-T4, and any PR that touches a page only the maintainer merges (MAINTAINER_PATHS in
+#                        tools/proof/gate.mjs): only after the maintainer's approving review, or, on a PR the
+#                        maintainer authored (GitHub forbids self-approval), the approved:maintainer label added by
+#                        the maintainer. Until then the PR keeps merge:ready and waits, with one comment saying so.
+#                        Only the train asks this: no required check does, so a merge outside the train is not held
 #   needs:rebase         rebase by hand, push, remove needs:rebase and relabel merge:ready (queue mode: only for a real
 #                        conflict, and the pick takes it off once GitHub reports none)
 #
@@ -113,9 +113,8 @@ on:
 permissions:
   contents: read
 jobs:
-  # merge:ready added, or a maintainer approval (or their approved:maintainer label) that may unblock a waiting T3/T4
-  # PR: start main's train (no PR code or secrets used here). The gate itself is the required proof-ok check
-  # (tools/proof/gate.mjs).
+  # merge:ready added, or a maintainer approval (or their approved:maintainer label) that may unblock a waiting PR:
+  # start main's train (no PR code or secrets used here). The gate itself is tools/proof/gate.mjs, which the train asks.
   kick:
     if: >-
       github.event.pull_request.head.repo.full_name == github.repository && (

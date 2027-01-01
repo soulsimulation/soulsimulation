@@ -1,17 +1,21 @@
-// The maintainer gate: a T3 or T4 PR merges only with the maintainer's sign-off. The required `proof-ok` check
-// (acceptance.mjs pr, .github/workflows/proof-check.yml) enforces it, so neither `gh pr merge --auto` nor a manual
-// merge can land a gated PR without the maintainer; the merge train reads the same rule to decide what to queue.
+// The maintainer gate: the merge train holds a T3 or T4 PR, and one that touches a page only the maintainer merges, until
+// the maintainer has signed off. Only the train (and the advice of acceptance.mjs) asks it: no required check does, so a
+// direct `gh pr merge` is not held (docs/process/agent-workflow.md#the-merge-train).
 //
 // Sign-off is either
 //   - the maintainer's latest decisive review (approved / changes requested / dismissed) is an approval, or
 //   - the `approved:maintainer` label is on the PR and the maintainer added it (the latest `labeled` event's actor),
 //     for PRs the maintainer authored, which GitHub does not let them approve.
-// The check trusts the GitHub identity: an approval or label made with the maintainer's account counts as theirs.
+// The gate trusts the GitHub identity: an approval or label made with the maintainer's account counts as theirs.
 export const APPROVED_LABEL = 'approved:maintainer';
 const TIERS = ['T0', 'T1', 'T2', 'T3', 'T4'];
 
 /** T3 and T4 need the maintainer's sign-off; T0-T2 merge on green. */
 export const needsSignOff = tier => TIERS.indexOf(tier) >= 3;
+
+/** What only the maintainer merges, whatever its tier (PROOF-POLICY.yml, the fifth, is T3 by its own rule). */
+const MAINTAINER_PATHS = /^(?:AGENTS\.md|docs\/process\/agent-workflow\.md|\.claude\/settings\.json|\.claude\/agents(?:\/.*)?)$/;
+export const maintainerPaths = files => files.filter(f => MAINTAINER_PATHS.test(f));
 
 /** Who most recently added `name` to an issue or PR, from its events (null if never). */
 export function labelAddedBy(events, name) {
@@ -39,7 +43,7 @@ export function maintainerSignOff({ reviews = [], events = [], labels = [], main
     return { ok: false, via: null, detail: `\`${APPROVED_LABEL}\` was added by ${by ? `@${by}` : 'someone unknown'}, not @${maintainer}; it does not count`, warning: null };
   }
   const why = last?.state === 'CHANGES_REQUESTED' ? `@${maintainer} requested changes` : last?.state === 'DISMISSED' ? `@${maintainer}'s approval was dismissed` : `no approval from @${maintainer} yet`;
-  return { ok: false, via: null, detail: `${why}: T3 and T4 need @${maintainer}'s approving review, or the \`${APPROVED_LABEL}\` label added by them on a PR they authored`, warning: null };
+  return { ok: false, via: null, detail: `${why}: this change needs @${maintainer}'s approving review, or the \`${APPROVED_LABEL}\` label added by them on a PR they authored`, warning: null };
 }
 
 export const maintainerApproved = args => maintainerSignOff(args).ok;

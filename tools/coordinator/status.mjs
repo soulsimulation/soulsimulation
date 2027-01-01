@@ -21,6 +21,7 @@ import { isMain } from '../lib/is-main.mjs';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { DEFAULT_CHECKS, READY, REBASE, blocker, maintainerApproved, APPROVED_LABEL } from '../../.github/scripts/merge-train.mjs';
+import { maintainerPaths, needsSignOff } from '../proof/gate.mjs';
 import { loadPolicy, tierFor } from '../proof/tier.mjs';
 
 /** `--since`: an ISO time, or a span back from `now` (30m, 6h, 2d). */
@@ -86,17 +87,18 @@ export async function collect({ repo, since, maintainer = repo.split('/')[0], re
     const n = i.number;
     const [pr, files] = await Promise.all([api.get(`repos/${repo}/pulls/${n}`).then(p => p[0] ?? p), api.get(`repos/${repo}/pulls/${n}/files?per_page=100`)]);
     const labels = (pr.labels ?? []).map(l => l.name);
-    const { tier } = tierFor(pages(files).flatMap(f => [f.filename, f.previous_filename]).filter(Boolean), policy, labels);
+    const paths = pages(files).flatMap(f => [f.filename, f.previous_filename]).filter(Boolean);
+    const { tier } = tierFor(paths, policy, labels), gated = needsSignOff(tier) || maintainerPaths(paths).length > 0;
     const sha = pr.head.sha;
     const [runs, statuses, workflowRuns, reviews, events] = await Promise.all([
       api.get(`repos/${repo}/commits/${sha}/check-runs?per_page=100`).then(p => pages(p, 'check_runs')),
       api.get(`repos/${repo}/commits/${sha}/statuses?per_page=100`).then(p => pages(p)),
       api.get(`repos/${repo}/actions/runs?head_sha=${sha}&per_page=100`).then(p => pages(p, 'workflow_runs')),
-      ['T3', 'T4'].includes(tier) ? api.get(`repos/${repo}/pulls/${n}/reviews?per_page=100`).then(p => pages(p)) : [],
-      ['T3', 'T4'].includes(tier) && labels.includes(APPROVED_LABEL) ? api.get(`repos/${repo}/issues/${n}/events?per_page=100`).then(p => pages(p)) : [],
+      gated ? api.get(`repos/${repo}/pulls/${n}/reviews?per_page=100`).then(p => pages(p)) : [],
+      gated && labels.includes(APPROVED_LABEL) ? api.get(`repos/${repo}/issues/${n}/events?per_page=100`).then(p => pages(p)) : [],
     ]);
-    const approved = ['T3', 'T4'].includes(tier) ? maintainerApproved({ reviews, events, labels, maintainer }) : false;
-    return { number: n, title: pr.title, tier, head: sha.slice(0, 8), waits: blocker({ pr, tier, approved, defaultBranch: repoInfo.default_branch }), checks: checkStates({ runs, statuses, workflowRuns, required }) };
+    const approved = gated ? maintainerApproved({ reviews, events, labels, maintainer }) : false;
+    return { number: n, title: pr.title, tier, head: sha.slice(0, 8), waits: blocker({ pr, tier, files: paths, approved, defaultBranch: repoInfo.default_branch }), checks: checkStates({ runs, statuses, workflowRuns, required }) };
   }));
   const needsRebase = pages(rebasePages).filter(i => i.pull_request).map(i => ({ number: i.number, title: i.title })).sort((a, b) => a.number - b.number);
   return { repo, since, merged, ready, needsRebase, actions: queueDepth([...pages(queued, 'workflow_runs'), ...pages(running, 'workflow_runs')]) };

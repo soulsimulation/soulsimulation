@@ -34,12 +34,11 @@ import { appendFileSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { loadPolicy, tierFor } from '../../tools/proof/tier.mjs';
-import { APPROVED_LABEL, maintainerApproved } from '../../tools/proof/gate.mjs';
+import { APPROVED_LABEL, maintainerApproved, maintainerPaths, needsSignOff } from '../../tools/proof/gate.mjs';
 import { FULL_EVENTS, JOBS, lowRisk } from './ci-scope.mjs';
 import { coveredByQueue } from './ci-main.mjs';
 
-// The maintainer gate itself is tools/proof/gate.mjs, enforced by the required `proof-ok` check; the train uses the same
-// rule only to leave unapproved T3-T4 PRs queued instead of waiting on a check that will fail.
+// The maintainer gate is tools/proof/gate.mjs. Only the train holds a PR by it: no required check does.
 export { APPROVED_LABEL, maintainerApproved };
 
 export const READY = 'merge:ready', REBASE = 'needs:rebase';
@@ -66,13 +65,13 @@ const rank = t => ['T0', 'T1', 'T2', 'T3', 'T4'].indexOf(t);
 export const ownBranch = (pr, repo) => pr.head?.repo?.full_name === repo;
 
 /** Why a ready PR cannot go now, or null when it can. */
-export function blocker({ pr, tier, approved, defaultBranch }) {
+export function blocker({ pr, tier, files = [], approved, defaultBranch }) {
   const labels = (pr.labels ?? []).map(l => l.name ?? l);
   if (pr.state && pr.state !== 'open') return 'closed';
   if (pr.draft) return 'draft';
   if (labels.includes(REBASE)) return 'needs-rebase';
   if (pr.base?.ref && pr.base.ref !== defaultBranch) return 'not-default-branch';
-  if (rank(tier) >= 3 && !approved) return 'awaiting-approval';
+  if ((needsSignOff(tier) || maintainerPaths(files).length) && !approved) return 'awaiting-approval';
   return null;
 }
 
@@ -394,16 +393,17 @@ export function next({ repo, maintainer, notifyIssue, freeze = null, api = { gh,
       }
     }
     const { tier } = tierFor(files, policy, labels);
+    const owned = maintainerPaths(files);
     let approved = false;
-    if (rank(tier) >= 3) {
+    if (needsSignOff(tier) || owned.length) {
       approved = maintainerApproved({ reviews: api.ghAll(`repos/${repo}/pulls/${n}/reviews?per_page=100`),
         events: labels.includes(APPROVED_LABEL) ? api.ghAll(`repos/${repo}/issues/${n}/events?per_page=100`) : [], labels, maintainer });
     }
-    const why = blocker({ pr, tier, approved, defaultBranch });
+    const why = blocker({ pr, tier, files, approved, defaultBranch });
     if (why === 'awaiting-approval') {
       const comments = api.ghAll(`repos/${repo}/issues/${n}/comments?per_page=100`);
       if (!comments.some(c => String(c.body).startsWith(AWAITING))) {
-        api.comment(repo, n, `${AWAITING}\nMerge train: this PR is ${tier}, so it waits for @${maintainer}'s approving review (or, on a PR they authored, the \`${APPROVED_LABEL}\` label added by them). It stays queued and goes on the next run after approval.`);
+        api.comment(repo, n, `${AWAITING}\nMerge train: this PR ${owned.length ? `touches \`${owned[0]}\`, which only the maintainer merges` : `is ${tier}`}, so it waits for @${maintainer}'s approving review (or, on a PR they authored, the \`${APPROVED_LABEL}\` label added by them). It stays queued and goes on the next run after approval.`);
       }
     }
     if (why) { skipped.push({ pr: n, tier, why }); continue; }

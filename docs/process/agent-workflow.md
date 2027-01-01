@@ -62,10 +62,9 @@ every speculative child up front.
 
 - Finish one active implementation before pulling another. Keep necessary stacks shallow and explicit; do not build on an
   unresolved product assumption.
-- Review findings and routine compatibility repairs within the acceptance belong to the current task. Optional cleanup,
-  general frameworks and substantial out-of-scope prerequisites need the coordinator's approval before implementation;
-  Gene is asked only where it changes a priority or spend. What to do with a find outside the task:
-  [features and lanes](development-coordinator.md#features-and-lanes).
+- Review findings and routine compatibility repairs within the acceptance belong to the current task, and so does
+  whatever its scene needs in its zone. Outside the zone: [how work is done](../../AGENTS.md#how-work-is-done). The
+  maintainer is asked only where it changes a priority or spend.
 - Continue through routine milestones, focused checks, proof and review corrections without asking whether to continue.
   Stop at the endpoint, a requested review stop, an actual blocker needing access or a decision, or the agreed budget.
   Continue independent authorized work while a decision is pending.
@@ -119,9 +118,9 @@ Two PRs that both append to one shared file conflict every time. So nothing a PR
 | Tier | Typical change | Proof |
 |---|---|---|
 | T0 | docs, tools, process, CI | lint |
-| T1 | server or package logic, nothing visible | focused tests and typecheck |
+| T1 | engine (`v2/`), server or package logic, nothing visible | focused tests and typecheck |
 | T2 | visible UI or behaviour | T1 plus one uncut, real-speed clip of the changed journey on a fake-mind world (phone too when layout changed); the `proof` skill records it |
-| T3 | Soul behaviour, navigation, engines, shared or brittle code | T2 plus a scenario playtest with two repeats per arm and one independent read (a second model's where the task says so) |
+| T3 | Soul behaviour, navigation, the shared protocol, shared or brittle code | T2 plus a scenario playtest with two repeats per arm |
 | T4 | the release head | a green full run of CI on `main` (or the reason in one line), live walks, cdn-walk, changelog |
 
 **Proof levels are not equal.** A unit test proves the code does what the test says. A scripted e2e proves a script
@@ -165,16 +164,16 @@ maintainer does not supply fresh approval. Existing history is not rewritten for
 
 ## Review
 
-**A separate agent reads every PR** at its exact head. None comes by itself. Every engine-core change, consequential
-scope or contract change, T3 change or task requiring a read needs independent review covering the final patch. The change's
-author cannot supply its only review.
+**Every change to code gets one reader** who did not write it, agent or person, and who reads the final patch at its exact
+head. Their GO is the sign-off, at every tier. Ask for one: none comes by itself. Documents and data need no reader unless
+the task asks for one; workflows and scripts are code.
 
 What a reviewer checks:
 
 1. **Correctness.** Does the change do what the issue asks, and nothing it shouldn't? Read the diff against the code
    around it, not just the description.
 2. **Proof matches the tier.** The PR's tier comes from [PROOF-POLICY.yml](PROOF-POLICY.yml). A T2 change without a
-   clip, or a T3 change without repeats, is not ready. Does the evidence support each acceptance claim?
+   clip, or a T3 change without its playtest, is not ready. Does the evidence support each acceptance claim?
 3. **Invariants.** Engine determinism, no second movement path, BUILDSAFE refusal of unsafe edits, seat heights from
    geometry, the model budget, fake minds in tests ([AGENTS.md](../../AGENTS.md)).
 4. **Baselines and pins.** A walk or bundle baseline change, or a conformance supplement, is its own commit with a
@@ -220,43 +219,32 @@ every ready PR into the queue at its head, with no rebase and no re-test, behind
   `gh workflow run merge-train.yml --ref main` starts one.
 - A PR with any file outside the low-risk paths (`LOW_RISK` in `.github/scripts/ci-scope.mjs`) waits, keeping its label,
   while eight such PRs are queued or set to auto-merge.
-- The train holds T3 and T4 until they are signed off; a direct `gh pr merge` does not. It takes only this repository's own
-  branches; a maintainer merges a fork's PR, naming the commit they read.
+- It takes only this repository's own branches; a maintainer merges a fork's PR, naming the commit they read.
 
-**Sign-off by tier** ([PROOF-POLICY.yml](PROOF-POLICY.yml), `node tools/proof/tier.mjs`):
+**Who signs.** The [reader's GO](#review) is the sign-off for code at every tier, and with green required checks the change
+lands. The coordinator may hold one by name, with the reason. The author never signs.
 
-- **T0–T2** merge automatically once every required check is green.
-- **T3** requires coordinator sign-off after the repo steward posts the bar at the current head, except for
-  the maintainer-reserved decisions below.
-- **T4 and maintainer-reserved decisions** require Gene's approval.
+**What the train asks beyond that.** It holds T3, T4 and every PR that touches a file under 3 below, until the maintainer has
+approved: his approving review, or on a PR he authored the label `approved:maintainer` added by him
+(`tools/proof/gate.mjs`). A review or label from any other identity does not count. The development coordinator may sign T3
+outside the six decisions below (maintainer decision, 2026-11-06), once the reader's GO, the proof and green required checks
+stand at the current head; approving reviews and `proof:waived` are not delegated. Only the train holds: a direct
+`gh pr merge` is not stopped, so never use one to get past it.
 
-**Approval matrix (maintainer decision, 2026-11-06).** The development coordinator may sign T3 PRs once the
-repo steward posts the bar at the current head: independent approval, required proof and green required checks.
-This delegation covers all T3 work outside the reserved decisions, not only flag-gated, test-only or low-risk
-changes. The independent reader's approval of the exact head is the sign-off for T3; the coordinator
-may hold a change by name, with the reason. The author never signs; approving reviews and `proof:waived` are not
-delegated by this rule.
-
-Gene signs T4 and retains these six decision categories:
+**Only the maintainer decides** (T4, the release head, is his too: [release owner](../release.md#release-owner)):
 1. Production data deletes or restores.
 2. Money: raising model budgets, Modal caps or paid plans, or adding a paid service.
 3. Policy: `AGENTS.md`, `docs/process/PROOF-POLICY.yml`, `docs/process/agent-workflow.md`,
-   `.claude/settings.json` and `.claude/agents/*`. Agents may draft these PRs; Gene merges them.
+   `.claude/settings.json` and `.claude/agents/*`. Agents may draft these PRs; he merges them.
 4. Hosts and accounts: DNS, services that are not Soul's, SSH keys, GitHub organization/plan/settings and bot identities.
 5. Irreversible third-party publishing, such as registry submissions, outreach or posts.
-6. Product decisions Gene has not already made: high-level priorities and wishes, and hardware purchases.
+6. Product decisions he has not already made: high-level priorities and wishes, and hardware purchases.
    Engineering choices, design notes and the order of work inside the plan included, are the coordinator's
-   (Gene, 6 December 2026); it says what it decided in the daily update.
+   (6 December 2026); it says what it decided in the daily update.
 
 The coordinator owns routine gates, approved releases, tags, release notes, runner variables, worktree pruning,
-label hygiene, stale issue/PR closure and CI triage within the authorized agenda and existing budgets; Gene is
-notified of routine engineering choices. Outside adoption, policy and each release remain explicit
-maintainer decisions. Release execution follows [release owner](../release.md#release-owner).
-T4 approval remains reserved to Gene; it is distinct from executing an approved release.
-
-**Enforcement limitation:** `tools/proof/gate.mjs`, which the train reads, recognizes only the maintainer's GitHub
-identity: his approving review, or on a PR he authored the label `approved:maintainer` added by him. A label from a separate
-identity does not satisfy it until the gate and identity setup support it; do not bypass a failing required check.
+label hygiene, stale issue/PR closure and CI triage within the authorized agenda and existing budgets. Adopting outside
+work stays with the maintainer. Do not bypass a failing required check.
 
 **Stacked PRs.** Keep stacks short-lived: a stacked branch lands within about 4 hours or merges into `main` early, and
 the integrator lands the base first, so fixes never sit off `main` while later work builds on them. When a PR

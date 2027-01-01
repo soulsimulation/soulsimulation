@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { APPROVED_LABEL, labelAddedBy, maintainerSignOff, needsSignOff } from './gate.mjs';
+import { APPROVED_LABEL, labelAddedBy, maintainerPaths, maintainerSignOff, needsSignOff } from './gate.mjs';
 import { loadPolicy, tierFor } from './tier.mjs';
 
 const M = 'maint';
@@ -15,6 +15,12 @@ test('only T3 and T4 need sign-off', () => {
   assert.equal(needsSignOff(tierFor(['packages/kernel/src/a.ts'], policy).tier), true);
   assert.equal(needsSignOff(tierFor(['docs/a.md'], policy, ['tier:T3']).tier), true);
   assert.equal(needsSignOff(tierFor(['apps/web/src/a.ts'], policy, ['tier:T0']).tier), false);
+});
+
+test('the pages only the maintainer merges are named whatever their tier, and nothing beside them', () => {
+  const own = ['AGENTS.md', 'docs/process/agent-workflow.md', '.claude/settings.json', '.claude/agents/lane.md', '.claude/agents/a/b.md'];
+  assert.deepEqual(maintainerPaths([...own, 'docs/a.md']), own);
+  assert.deepEqual(maintainerPaths(['apps/web/AGENTS.md', 'docs/AGENTS.md', 'AGENTS.md.txt', 'docs/process/agent-workflow.mdx', '.claude/settings.json.md', '.claude/skills/proof/SKILL.md', '.claude/agents-old/x.md']), []);
 });
 
 test('the maintainer\'s latest decisive review decides', () => {

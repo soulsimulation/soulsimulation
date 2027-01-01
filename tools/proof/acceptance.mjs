@@ -2,9 +2,9 @@
 // Reads the acceptance checklist of an issue or PR (the PR body is the journal entry) and validates the proof.json
 // machine summary against it, for the tier the change needs (docs/process/PROOF-POLICY.yml `pr_checks`).
 //
-// Advisory (process rule 6, docs/process/agent-workflow.md#pr-body): the journal-entry checks only warn. What blocks
-// (`result.required`) is the minimum body (an issue link and a one-line summary), a publication-privacy finding and,
-// at T3-T4, the maintainer's sign-off. `result.ok` stays the full journal verdict, reported as advice.
+// Advice (docs/process/agent-workflow.md#pr-body): no check on GitHub runs this; the `proof-ok` check always passes.
+// `result.required` is the minimum body (an issue link and a one-line summary), a publication-privacy finding and the
+// maintainer's sign-off where the merge train asks it (gate.mjs). `result.ok` is the full journal verdict.
 //
 //   node tools/proof/acceptance.mjs check --body pr.md [--issue issue.md] [--proof proof.json] [--tier T2 |
 //        --files a,b | --base <ref>] [--label tier:T3 ...] [--head <sha>] [--repo owner/name] [--json] [--comment out.md]
@@ -13,9 +13,8 @@
 //        > .e2e/journal/<n>/proof.json      (issue: from --issue-number or a .e2e/journal/<n>/ path; commit: the
 //                                            git HEAD of the current directory, so run it from the PR's worktree)
 //   node tools/proof/acceptance.mjs pr --repo owner/name --pr <n> [--head <sha>] [--comment out.md]
-//        [--summary file] [--output file]          (proof-check.yml: reads the PR, its files, issue and proof.json
-//                                                   with `gh api`; prints the report; writes ok=true|false; T3-T4
-//                                                   also need the maintainer's sign-off, tools/proof/gate.mjs)
+//        [--summary file] [--output file]          (reads the PR, its files, issue and proof.json with `gh api`;
+//                                                   prints the report; writes ok=true|false)
 //
 // Clip and proof.json links count only on a proof host (proofHostProblem, #765): the proof CDN (PROOF_CDN,
 // tools/proof/upload.mjs), GitHub attachments, or the SIM_PROOF_PUBLIC_URL endpoint. Others are ignored with a warning,
@@ -41,7 +40,7 @@ import { isMain } from '../lib/is-main.mjs';
 import { execFileSync } from 'node:child_process';
 import { readFileSync, writeFileSync, appendFileSync } from 'node:fs';
 import { POLICY_PATH, loadPolicy as loadTierPolicy, tierFor } from './tier.mjs';
-import { APPROVED_LABEL, labelAddedBy, maintainerSignOff, needsSignOff } from './gate.mjs';
+import { APPROVED_LABEL, labelAddedBy, maintainerPaths, maintainerSignOff, needsSignOff } from './gate.mjs';
 import { assertPublishable, publicationFindings } from './publication.mjs';
 
 export { labelAddedBy };
@@ -489,9 +488,8 @@ async function fetchProof(url, fetchImpl = fetch) {
 }
 
 /**
- * proof-check's verdict for one PR: the journal-entry check for its tier and, at T3-T4, the maintainer gate
- * (tools/proof/gate.mjs). The gate is part of `proof-ok` because the `main` ruleset requires no approving review (T0-T2
- * merge on green), so this required check is what stops `gh pr merge --auto` landing a T3/T4 PR without the maintainer.
+ * The verdict for one PR: the journal-entry check for its tier and the maintainer gate (tools/proof/gate.mjs). Advice:
+ * the `proof-ok` check does not run it, and only the merge train holds a PR by the gate.
  */
 export async function prMode({ repo, pr, head, gh = ghJson, fetchImpl = fetch, policy = loadChecks(), maintainer = process.env.SIM_MAINTAINER || repo.split('/')[0] }) {
   const warningsOut = [];
@@ -509,7 +507,7 @@ export async function prMode({ repo, pr, head, gh = ghJson, fetchImpl = fetch, p
   const waived = waivedBy === maintainer;
   // The maintainer gate. A maintainer's waiver is itself their sign-off.
   let gate = null;
-  if (needsSignOff(t.tier)) {
+  if (needsSignOff(t.tier) || maintainerPaths(files).length) {
     gate = waived ? { ok: true, detail: `waived by @${maintainer} (\`proof:waived\`)` }
       : maintainerSignOff({ reviews: gh(`repos/${repo}/pulls/${pr}/reviews?per_page=100`, ['--paginate', '--slurp']).flat(),
         events: labels.includes(APPROVED_LABEL) ? prEvents() : [], labels, maintainer, head: headSha });
