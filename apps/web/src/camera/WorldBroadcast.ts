@@ -17,7 +17,7 @@ import { BALLOON } from '../things/WorldBalloonRide.ts';
 import { liftHorizon } from './broadcast-horizon.ts';
 import { sequencesOn, storiesFirst } from './stream-tap.ts';
 import type { BroadcastStage, StageRound, StageShot } from './broadcast-page.ts';
-import type { SignPose } from './floor-sign.ts';
+import type { FacePose } from './floor-face.ts';
 import { Tracker } from './broadcast-tracking.ts';
 import type { Sequences } from './broadcast-sequences.ts';
 import { FIGURE_WAIT, FIRST, firstPose, OVERVIEW_LATE, OVERVIEW_STANDS, Waiting, wantedOf, type FirstPicture, type FirstTour, type Overview } from './broadcast-opening.ts';
@@ -637,7 +637,7 @@ export class WorldBroadcast {
     (globalThis as unknown as { __soulsBroadcastEmptyGate?: unknown }).__soulsBroadcastEmptyGate = { paced, p95Ms: Math.round(this.pace.p95 * 1000) };
     // (#7964: a page that does not keep time still measures where the Souls are on the frame, with no ray: an empty wide
     // costs it nothing to leave)
-    if (out?.pose && !this.behind && this.framing && this.framing.beat !== 'sign' && emptyMode() !== 'off' && this.empty.due(wallSeconds)) {
+    if (out?.pose && !this.behind && this.framing && emptyMode() !== 'off' && this.empty.due(wallSeconds)) {
       const t = performance.now(); this.watchEmpty(out.pose, this.framing, frame, aspect, wallSeconds, paced || wallSeconds - this.lookedAt >= SLOW_LOOK ? renderRoots : []);
       // (#7924: the check's own cost per frame it works on, ms, last 600)
       const c = ((globalThis as unknown as { __soulsBroadcastEmptyCost?: number[] }).__soulsBroadcastEmptyCost ??= []); c.push(performance.now() - t); if (c.length > 600) c.shift();
@@ -782,7 +782,7 @@ export class WorldBroadcast {
       // (#10946: the channels too are of those who can be filmed; of all of them, whomever the first move can go to)
       const film = wait.size ? bodies.filter(b => !wait.has(b.id)) : bodies;
       const stay = scenes?.wanted ? scenes.scenes({ bodies: film, speaking, now: wallSeconds, landmarks: [], stories: told }, frame, records, tick, dt, !!hints?.past) : null;
-      // #10938: what has a floor, by the world's facts (not behind an overview, nor with a viewer's own channel)
+      // #10938: what one has the floor of, by the world's facts (not behind an overview, nor with a viewer's own channel)
       const floors = to || stay ? null : this.stage?.floors?.(withSouls(frame, records, this.souls), speaking, wallSeconds, !!hints?.past).filter(x => !x.members.some(id => wait.has(id)));
       const go = wallSeconds < this.owed && here.some(id => awake(frame[id]));
       for (const [id, until] of this.shut) if (until <= wallSeconds) this.shut.delete(id);
@@ -881,10 +881,11 @@ export class WorldBroadcast {
         this.stage.refuse(); this.round = null; this.tracker.reset();
         out = film();
       }
-      if (out && out !== 'reject' && 'sign' in out && out.sign) {
-        const read = this.signShot(choice, { ...out, sign: out.sign }, frame, tick, wallSeconds, aspect, renderRoots);
-        if (read) return read;
-        this.stage.unread(); out = film();
+      // #10938: from near who has the floor; with no place for it the page films them as anybody else
+      while (out && out !== 'reject' && 'near' in out && out.near) {
+        const near = this.nearShot(choice, { ...out, near: out.near }, frame, tick, wallSeconds, aspect, renderRoots);
+        if (near) return near;
+        out = this.stage.unread(wallSeconds) ? film() : 'reject';
       }
       // (#10945: a cut to a picture with something right before the lens isn't shown: from another place at once, twice at most)
       const rides = choice.key.startsWith('ride:');
@@ -967,22 +968,22 @@ export class WorldBroadcast {
       scale: first && moving.pose.position[1] - first[1] >= AERIAL_ABOVE ? 'A' : 'W' };
     return { pose: moving.pose, shot: `${choice.label}:round-${moving.type}`, round: true as const };
   }
-  /** #10938: a face that shows something new, or of who has the floor, from the first place it can be seen from: nothing of the drawn scene and no body before it, and with
-   *  Souls in it a picture `watchEmpty` lets stand (a page of a sign is no picture of Souls, and is not watched). One place for the whole shot. */
-  private signOn: { beat: unknown; pose: SignPose } | null = null;
-  private signShot(choice: DirectorChoice & { kind: 'subjects' }, s: StageShot & { sign: NonNullable<StageShot['sign']> }, frame: Record<string, SampledEntity>, tick: number, now: number, aspect: number, roots: readonly THREE.Object3D[]) {
-    const cut = this.signOn?.beat !== s.beat;
+  /** #10938: who has the floor, or the few round them, from the first near place they can be seen from: nothing of the drawn scene and no body before
+   *  them, and a picture `watchEmpty` lets stand. One place for the whole shot. */
+  private nearOn: { beat: unknown; pose: FacePose } | null = null;
+  private nearShot(choice: DirectorChoice & { kind: 'subjects' }, s: StageShot & { near: NonNullable<StageShot['near']> }, frame: Record<string, SampledEntity>, tick: number, now: number, aspect: number, roots: readonly THREE.Object3D[]) {
+    const cut = this.nearOn?.beat !== s.beat;
     if (cut) {
       this.rendered.prepare(roots);
-      const pose = this.rendered.evaluate(() => this.stage!.signPose(s.sign, aspect, Object.values(frame).map(e => e.p), (q, as) => this.rendered.clear(q, .4) && !(s.souls.length && this.lookAt({ position: as.eye, target: as.look, fov: as.fov }, s.souls, frame, aspect, true).looked), (q, p) => this.rendered.reach(q, p)));
-      broadcastLog(pose ? 'sign' : 'sign-unread', choice.key);
+      const pose = this.rendered.evaluate(() => this.stage!.facePose(s.near, aspect, (q, as) => this.rendered.clear(q, .4) && !this.lookAt({ position: as.eye, target: as.look, fov: as.fov }, s.souls, frame, aspect, true).looked, (q, p) => this.rendered.reach(q, p)));
+      broadcastLog(pose ? 'near' : 'near-none', choice.key);
       if (!pose) return null;
-      this.signOn = { beat: s.beat, pose };
+      this.nearOn = { beat: s.beat, pose };
     }
-    const { eye, look, fov } = this.signOn!.pose;
+    const { eye, look, fov } = this.nearOn!.pose;
     this.round = null; this.lastTick = tick; this.opening = null; this.blank = null; this.staged = s.lead; this.lastBeat = null;
-    this.framing = { path: 'planner', id: `${choice.key}|sign|${s.beat.why}`, cut, key: choice.key, why: choice.why ?? s.beat.why, tier: choice.tier ?? null, ask: 'M', beat: s.beat.why, souls: s.souls, move: 'still' };
-    return { pose: { position: [...eye], target: [...look], fov } as CameraPose, shot: `${choice.label}:sign`, planned: { shot: 'sign', reason: 'sign', high: false, cut } };
+    this.framing = { path: 'planner', id: `${choice.key}|near|${s.beat.why}`, cut, key: choice.key, why: choice.why ?? s.beat.why, tier: choice.tier ?? null, ask: s.beat.wide ? 'W' : 'C', beat: s.beat.why, souls: s.souls, move: 'still' };
+    return { pose: { position: [...eye], target: [...look], fov } as CameraPose, shot: `${choice.label}:near`, planned: { shot: 'near', reason: 'near', high: false, cut } };
   }
   /** #6505: a held view is the framing already open (no record of its own). */
   rundownHeld(): Framing | null { return this.rundown.current; }

@@ -1,8 +1,7 @@
-// #10938: the place near a face: in front, past the heads round it, and for the whole shot; with none, or for one who walks, the planner films them.
+// #10938: the place near a face: in front, past the heads round it, and for the whole shot; or none.
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { FACE, facePose, facePlaces, hidden, wholePlaces, type FaceAsk, type FaceBody } from './floor-face.ts';
-import { FloorPage, signPose, type FloorActivity } from './floor-page.ts';
 
 const SEATS: FaceBody[] = [[0, .62, -90], [0, -.62, 90], [-.62, 0, 0], [.62, 0, 180]].map(([x, z, yaw], i) => ({ id: 'abcd'[i]!, p: [x!, 0, z!], yaw: yaw! * Math.PI / 180, sits: true }));
 const ask = (on: FaceBody[], was: FaceAsk['was'] = null): FaceAsk => ({ on, others: SEATS, was, took: () => {} });
@@ -24,14 +23,4 @@ test('what is drawn before the face, or too near the lens, gives another place, 
   const b = SEATS[0]!, free = facePose(ask([b]), 16 / 9, () => true, () => Infinity)!, other = facePose(ask([b]), 16 / 9, (e) => e[0] * free.eye[0] < 0, () => Infinity)!;
   assert.ok(free.eye[0] * other.eye[0] < 0); assert.equal(facePose(ask([b]), 16 / 9, () => true, () => .5), null);
   assert.ok(FACE.far.every((d) => d >= 2.5), 'never nearer than a few steps');
-});
-test('the beat: a place of its own while they stay where they are; with none, or once somebody walks off, the planner films them', () => {
-  const entities = (x = 0) => Object.fromEntries(SEATS.map((b) => [b.id, { p: [b.p[0]! + x, 0, b.p[2]!] as [number, number, number], yaw: b.yaw, activity: 'sit' }]));
-  const act: FloorActivity = { id: 't', started: true, members: ['a', 'b', 'c', 'd'], floor: { holders: ['a'], all: [], kept: true, members: [], started: true, signs: [] } };
-  const p = new FloorPage(), at = (t: number, e = entities()) => { const c = p.on([act], () => true, new Map(), t)[0]!; return p.beat({ key: 'floor:t', focus: c.focus, members: c.members }, null, { speaking: new Map(), acting: new Map(), entities: e }, t, -Infinity)!; };
-  const whole = at(0); assert.ok(whole.sign && 'on' in whole.sign && whole.sign.on.length === 4);
-  assert.ok(signPose(whole.sign, 16 / 9, [], () => true, () => Infinity)); assert.equal(at(1).beat, whole.beat, 'one place for the shot');
-  p.unread(); assert.equal(at(1.1).sign, null, 'no place: the planner'); assert.equal(at(2).sign, null);
-  const face = at(9); assert.ok(face.sign && 'on' in face.sign && face.sign.on[0]!.id === 'a' && face.beat.lead === 'a');
-  assert.equal(at(10, entities(.3)).beat, face.beat, 'who leans or shifts a chair is still there'); assert.equal(at(11, entities(2)).sign, null, 'who goes is followed');
 });

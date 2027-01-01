@@ -1,66 +1,64 @@
-// #10938: what Broadcast makes of an activity somebody has the floor of: what the director is offered, which beat is filmed, where a screen is read from.
+// #10938: what Broadcast makes of an activity that one has the floor of: what the director is offered, and which picture is taken when.
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { FloorPage, gestures, ON, type FloorActivity } from './floor-page.ts';
-import { bodiesBefore, signPlaces, signPoints } from './floor-sign.ts';
+import { FLOOR, FloorPage, type FloorActivity } from './floor-page.ts';
 import { candidates, WorldDirector, type DirectorInput } from './WorldDirector.ts';
 
-const sign = (page: string) => ({ at: [0, 2.4, -3] as [number, number, number], out: [0, 0, 1] as [number, number, number], w: 3.12, h: 1.755, page });
-const talk = (holders: string[], page = '1', all: string[] = []): FloorActivity => ({ id: 'n1', started: true, members: ['ann', 'bob', 'cat'], floor: { holders, all, kept: true, members: [], started: true, signs: [sign(page)] } });
-const yes = () => true, none = new Map<string, { at: number }>();
-
-test('an activity somebody has the floor of is offered with who has it first; one nobody has is offered a moment longer, then its end, then no more', () => {
-  const p = new FloorPage();
-  for (let t = 0; t <= 30; t++) assert.deepEqual(p.on([talk(['bob'])], yes, none, t).map((x) => [x.focus, x.members, x.over]), [['bob', ['bob', 'ann', 'cat'], undefined]]);
-  assert.equal(p.on([talk([])], yes, none, 30 + ON.gap)[0]!.over, undefined, 'the floor passes on');
-  assert.equal(p.on([], yes, none, 31 + ON.gap)[0]!.over, true, 'its end');
-  assert.deepEqual(p.on([], yes, none, 31 + ON.gap + ON.tail), []);
-  const q = new FloorPage(); q.on([talk(['bob'])], yes, none, 0);
-  assert.deepEqual(q.on([], yes, none, ON.gap + 1), [], 'one that hardly was has no end');
-  assert.deepEqual(new FloorPage().on([{ ...talk(['bob']), started: false }, { ...talk([]), id: 'n2' }, { ...talk(['bob']), id: 'n3', floor: null }], yes, none, 0), [], 'not begun, nobody has it, no floor at all');
-  assert.deepEqual(new FloorPage().on([talk(['bob'])], (id) => id === 'bob', none, 0), [], 'one alone is filmed as ever');
-});
-
-test('a talk: the whole, the speaker, the screen soon after a new slide, the speaker, the whole now and then and at the end; no picture shorter than 8 s', () => {
-  const p = new FloorPage(), cuts: [number, string, string][] = []; let was: unknown = null, cut = -Infinity;
-  for (let t = 0; t < 90; t += .25) {
-    const on = p.on(t < 60 ? [talk(['bob'], t < 20 ? '1' : '2')] : [], yes, none, t), c = on[0]; if (!c) break;
-    const b = p.beat({ key: 'floor:n1', focus: c.focus, members: c.members, tier: 1 }, { id: 'g', members: ['ann', 'bob', 'cat'] }, { speaking: new Map(t < 58 ? [['bob', t - 1]] : []), acting: new Map() }, t, cut);
-    if (!b) break;
-    if (b.beat !== was) { cuts.push([t, b.sign ? 'sign' : b.beat.kind, b.beat.lead]); was = b.beat; cut = t; }
+type Body = { p: number[]; yaw: number; activity: string };
+const talk = (holders: string[], members = ['ann', 'bob', 'cat']): FloorActivity => ({ id: 'n1', floor: { holders, started: true, members: members.map((body) => ({ body, role: null })) } });
+const body = (x: number, z: number, activity = 'sit'): Body => ({ p: [x, 0, z], yaw: 0, activity });
+const CLOSE = { ann: body(0, 0), bob: body(1, 0), cat: body(0, 1) }, HALL = { ...CLOSE, cat: body(0, 12) };
+const none = new Map<string, { at: number }>();
+/** The pictures of `seconds`: who, the whole or not, when. */
+function film(seconds: number, at: (t: number) => { holders: string[]; says?: string; bodies?: Record<string, Body> }, refuse: (whole: boolean) => boolean = () => false) {
+  const p = new FloorPage(), out: [number, string][] = []; let was: unknown = null, cut = -Infinity;
+  for (let t = 0; t < seconds; t += .25) {
+    const { holders, says, bodies = CLOSE } = at(t), on = p.on([talk(holders)], bodies, none, t)[0];
+    let b = on ? p.beat(on.id, new Map(says ? [[says, t - 1]] : []), bodies, t, cut) : null;
+    if (!on) p.leave();
+    while (b && b.beat !== was && refuse(!!b.beat.wide)) b = p.unread(t) ? p.beat('n1', new Map(), bodies, t, cut) : null;
+    if ((b?.beat ?? null) !== was || !out.length) { was = b?.beat ?? null; cut = t; out.push([t, b ? b.beat.wide ? 'whole' : b.lead : '-']); }
   }
-  assert.deepEqual(cuts.map((c) => c.slice(1)).filter((c, i, l) => i === 0 || c.join() !== l[i - 1]!.join()), [['scene', 'g'], ['member', 'bob'], ['sign', 'bob'], ['member', 'bob'], ['scene', 'g'], ['member', 'bob'], ['scene', 'g']]);
-  const s = cuts.find((c) => c[1] === 'sign')![0]; assert.ok(s > 20 && s <= 24, `the screen at ${s}`);
-  for (let i = 1; i < cuts.length; i++) assert.ok(cuts[i]![0] - cuts[i - 1]![0] >= 8, `${cuts[i - 1]} to ${cuts[i]}`);
+  return out;
+}
+
+test('it is offered while one alone has the floor, with others, and a moment longer; else what goes on there is filmed as ever', () => {
+  const p = new FloorPage(), on = (a: FloorActivity, t: number, bodies: Record<string, Body> = CLOSE) => p.on([a], bodies, none, t).map((x) => x.members.join());
+  assert.deepEqual(on(talk(['bob']), 0), ['bob,ann,cat']);
+  assert.deepEqual(on(talk([]), FLOOR.gap), ['bob,ann,cat'], 'the floor passes on');
+  assert.deepEqual(on(talk([]), FLOOR.gap + .1), []);
+  for (const a of [talk(['ann', 'bob']), talk([]), talk(['bob'], ['bob']), { ...talk(['bob']), floor: null }, { id: 'n1', floor: { ...talk(['bob']).floor!, started: false } }]) assert.deepEqual(new FloorPage().on([a], CLOSE, none, 0), []);
+  for (const act of ['walk', 'dance', 'play-tennis']) assert.deepEqual(new FloorPage().on([talk(['bob'])], { ...CLOSE, bob: body(1, 0, act) }, none, 0), [], act);
 });
 
-test('a screen that can be read from nowhere is left out: whoever has the floor is filmed, and it is not asked for again until it changes', () => {
-  const p = new FloorPage(); let refused = 0;
-  for (let t = 0; t < 60; t += .25) {
-    const c = p.on([talk(['bob'], t < 15 ? '1' : '2')], yes, none, t)[0]!, ask = () => p.beat({ key: 'floor:n1', focus: c.focus, members: c.members }, null, { speaking: new Map(), acting: new Map() }, t, -Infinity)!;
-    let b = ask(); if (b.sign) { refused++; p.unread(); b = ask(); }
-    assert.equal(b.sign, null);
-  }
-  assert.equal(refused, 1);
+test('one speaks on: the face, the few together now and then, no picture shorter than its time; in a hall the face alone', () => {
+  const near = film(120, () => ({ holders: ['bob'], says: 'bob' }));
+  assert.deepEqual(near.slice(0, 4).map((c) => c[1]), ['bob', 'whole', 'bob', 'bob']);
+  for (const c of [near, film(120, () => ({ holders: ['bob'], bodies: HALL }))]) for (let i = 1; i < c.length; i++) assert.ok(c[i]![0] - c[i - 1]![0] >= FLOOR.cut, c.join(' '));
+  assert.ok(film(120, () => ({ holders: ['bob'], bodies: HALL })).every((c) => c[1] === 'bob'));
 });
 
-test('gestures: a listener who claps reacts, one who sits, talks or listens does not', () => {
-  assert.deepEqual(['clap', 'mars:wave', 'nod', 'sit', 'listen', 'talk', 'idle', 'present', undefined].map(gestures), [true, true, true, false, false, false, false, false, false]);
+test('the floor stood empty for longer than its moment: it goes on with the face of who has it next, not with the whole', () => {
+  const c = film(60, (t) => ({ holders: t < 10 ? ['bob'] : t < 30 ? [] : ['cat'] }));
+  assert.deepEqual(c.slice(0, 3).map((x) => x[1]), ['bob', '-', 'cat']); assert.ok(c[2]![0] <= 30.25, c.join(' '));
 });
 
-test('the places a screen is read from: whole in the picture, filling most of it, square on first; a body before it counts', () => {
-  for (const aspect of [16 / 9, 9 / 16]) for (const q of signPlaces(sign('1'), aspect)) {
-    const t = Math.tan(q.fov * Math.PI / 360), d = Math.hypot(q.look[0] - q.eye[0], q.look[2] - q.eye[2]), fx = (q.look[0] - q.eye[0]) / d, fz = (q.look[2] - q.eye[2]) / d;
-    for (const c of signPoints(sign('1')).slice(1)) { const x = c[0] - q.eye[0], z = c[2] - q.eye[2], deep = x * fx + z * fz; assert.ok(Math.abs(-x * fz + z * fx) / deep < t * aspect && Math.abs(c[1] - q.eye[1]) / deep < t); }
-  }
-  const q = signPlaces(sign('1'), 16 / 9)[0]!, pts = signPoints(sign('1')); assert.ok(Math.abs(q.eye[0]) < 1e-9 && q.eye[2] > 0);
-  assert.equal(bodiesBefore(q.eye, pts, [[0, 0, 0]]), 0, 'heads on the floor are below the line');
-  assert.ok(bodiesBefore(q.eye, pts, [[0, 1, 0]]) > 0, 'one on a stage is not');
+test('another has it, or speaks while who has it is silent: that face next', () => {
+  const faces = (c: [number, string][]) => c.map((x) => x[1]).filter((x) => x !== 'whole');
+  assert.deepEqual(faces(film(30, (t) => ({ holders: [t < 12 ? 'bob' : 'ann'], bodies: HALL }))).slice(0, 2), ['bob', 'ann']);
+  assert.deepEqual(faces(film(20, (t) => ({ holders: ['bob'], says: t < 12 ? 'bob' : 'cat', bodies: HALL }))), ['bob', 'cat']);
+});
+
+test('with no near place the whole becomes the face, and the face is left to the page for a while; so is one who walks off', () => {
+  assert.ok(film(60, () => ({ holders: ['bob'] }), (whole) => whole).every((c) => c[1] === 'bob'));
+  assert.ok(film(60, () => ({ holders: ['bob'] }), () => true).every((c) => c[1] === '-'));
+  const c = film(20, (t) => ({ holders: ['bob'], bodies: { ...HALL, bob: body(1 + Math.max(0, t - 9), 0, t < 9 ? 'talk' : 'walk') } }));
+  assert.deepEqual(c.map((x) => x[1]), ['bob', '-']); assert.ok(c[1]![0] <= 11, c.join(' '));
 });
 
 const at = (id: string, x: number, activity: string) => ({ id, p: [x, 0, 0], activity });
 const input = (now: number, more: Partial<DirectorInput> = {}): DirectorInput => ({ bodies: [at('ann', 0, 'sit'), at('bob', 2, 'present'), at('cat', 3, 'listen'), at('dan', 60, 'talk'), at('eve', 61, 'talk')], speaking: new Map([['dan', { thread: 't', at: now - 2 }], ['eve', { thread: 't', at: now - 4 }]]), now, landmarks: [], daylight: 1, ...more }) as DirectorInput;
-const floors = [{ id: 'n1', focus: 'bob', members: ['bob', 'ann', 'cat'], performs: false, last: -Infinity }];
+const floors = [{ id: 'n1', focus: 'bob', members: ['bob', 'ann', 'cat'], last: -Infinity }];
 
 test('without a floor every choice is as it was; with one its members are in it and nowhere else, and everybody else is offered as before', () => {
   assert.deepEqual(candidates(input(0, { floors: [] })), candidates(input(0)));

@@ -8,7 +8,7 @@ import { SpaceWorkerState } from './space-map/space-map.worker.ts';
 import type { MapNode } from './space-map/inputs.ts';
 import type { Vec3 } from './planner/subject.ts';
 import type { ActivityFloor } from './world-facts.ts';
-import { FLOOR } from './floor-shots.ts';
+import { FLOOR } from './floor-page.ts';
 import { FACE, hidden, type FaceBody } from './floor-face.ts';
 import { loadIndoors } from './interior-load.ts';
 
@@ -40,7 +40,7 @@ async function film(seed: number, slow: number, seconds: number): Promise<{ shot
   for (const id of ids) stage.follow.world.nodeOf.set(id, node(id));
   const facts = stage.follow.world.facts; let who = 'v2_n_0';
   facts.withFloor = () => ['table'];
-  facts.floor = (id) => (id === 'table' ? { holders: [node(who)], all: [], kept: true, started: true, signs: [], members: ids.map((id) => ({ body: node(id), role: 'player' })) } satisfies ActivityFloor : null);
+  facts.floor = (id) => (id === 'table' ? { holders: [node(who)], started: true, members: ids.map((id) => ({ body: node(id), role: 'player' })) } satisfies ActivityFloor : null);
   const entities = Object.fromEntries(ids.map((id) => [id, { p: SEATS[id]!.p, yaw: SEATS[id]!.yaw, activity: 'sit' }])), shots: Shot[] = [];
   let eye: Vec3 = [-4.9, 2.1, 7.3], look: Vec3 = [0, 1.4, 2.4], shown = 45, cutAt = -Infinity, beat: unknown = null, set: import('./planner/planner.ts').Pose | null = null;
   for (let i = 0; i < seconds * fps; i++) {
@@ -48,12 +48,12 @@ async function film(seed: number, slow: number, seconds: number): Promise<{ shot
     const on = stage.floors(entities, new Map(), t)[0]!;
     const out = stage.shot({ key: 'floor:table', focus: on.focus, members: on.members, tier: 1 }, { id: on.focus, entities, chunks: [], tick: t * 20, dt: 1 / fps, step: 1 / fps, fov: 45, shown, aspect: 16 / 9, roots: [] }, eye, look, t, cutAt, () => true);
     assert.ok(out && out !== 'reject' && !('round' in out), `a picture at ${t} s`);
-    const whole = 'on' in out.beat && out.beat.on === 'group', cut = out.sign ? out.beat !== beat : out.pose.cut; beat = out.beat;
+    const whole = 'on' in out.beat && out.beat.on === 'group', cut = out.beat !== beat; beat = out.beat;
     // (as WorldBroadcast does: a place of its own, for the whole shot; here nothing is drawn that hides anybody)
-    if (out.sign && cut) { const q = stage.signPose(out.sign, 16 / 9, [], () => true, () => Infinity); assert.ok(q, `a place at ${t} s`); set = { ...out.pose, ...q }; }
-    const pose = out.sign ? set! : out.pose;
+    if (out.near && cut) { const q = stage.facePose(out.near, 16 / 9, () => true, () => Infinity); assert.ok(q, `a place at ${t} s`); set = { ...out.pose, ...q }; }
+    const pose = out.near ? set! : out.pose;
     if (!shots.length || cut) {
-      assert.ok(out.sign, 'four round a table are filmed from near');
+      assert.ok(out.near, 'four round a table are filmed from near');
       if (!whole) { assert.ok(off(pose.eye, out.lead) <= 60, `seed ${seed}, ${t} s: ${out.lead} from ${off(pose.eye, out.lead)} degrees off its face`); assert.ok(!hidden(pose.eye, bodies.find((b) => b.id === out.lead)!, bodies), 'no head before the face'); assert.ok(Math.hypot(pose.eye[0] - SEATS[out.lead]!.p[0], pose.eye[2] - SEATS[out.lead]!.p[2]) <= Math.max(...FACE.far) + .01); }
       shots.push({ t, lead: out.lead, whole }); cutAt = t;
     }

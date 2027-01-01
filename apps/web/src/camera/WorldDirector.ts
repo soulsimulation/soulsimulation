@@ -78,10 +78,10 @@ export type DirectorInput = {
 };
 /** #6506: `tier` 1 is Souls together (a story, a conversation, a paired gesture); `why` what made it a choice, for the
  *  rundown; `story` the story a candidate is made from. */
-/** #10938: an activity somebody has the floor of, or several perform (floor-page.ts); `last`: a member's newest line. */
-export type DirectorFloor = { id: string; focus: string; members: readonly string[]; performs: boolean; last: number; over?: true };
-/** One that goes on is stayed with for so long (s) before something else that happens may take it, and may come back so soon after. */
-export const FLOOR_HOLD = 90, FLOOR_RETURN = 30;
+/** #10938: an activity somebody has the floor of (floor-page.ts); `last`: a member's newest line. */
+export type DirectorFloor = { id: string; focus: string; members: readonly string[]; last: number };
+/** One that goes on is stayed with for so long (s) before something else that happens may take it. */
+export const FLOOR_HOLD = 90;
 const ofFloor = (c: { key: string }) => c.key.startsWith('floor:');
 export type SubjectChoice = { kind: 'subjects'; key: string; label: string; score: number; focus: string; members: string[]; phase: string; twoShot: boolean;
   tier?: 1 | 2 | 3 | 4; why?: string; story?: Story;
@@ -368,7 +368,7 @@ export function candidates(input: DirectorInput): SubjectChoice[] {
   for (const a of input.floors ?? []) {
     const at = a.members.filter(id => byId.has(id) && !inFloor.has(id)); if (!at.length || !at.includes(a.focus)) continue;
     a.members.forEach(id => inFloor.add(id));
-    out.push({ kind: 'subjects', key: 'floor:' + a.id, label: a.performs ? 'performing' : 'floor', score: a.performs ? 8.5 : 9 + (input.now - a.last < SPEECH_RECENT ? 3 : 0), focus: a.focus, members: at.slice(0, STORY_CAST), phase: 'presenting', twoShot: false, tier: 1 });
+    out.push({ kind: 'subjects', key: 'floor:' + a.id, label: 'floor', score: 9 + (input.now - a.last < SPEECH_RECENT ? 3 : 0), focus: a.focus, members: at.slice(0, STORY_CAST), phase: 'presenting', twoShot: false, tier: 1 });
   }
   if (inFloor.size) for (let i = out.length - 1; i >= 0; i--) if (!ofFloor(out[i]) && inFloor.has(out[i].focus)) out.splice(i, 1);
   // One group per cluster: keep the best-scoring anchor of each overlapping group.
@@ -517,7 +517,7 @@ export class WorldDirector {
    *  on screen has had nothing to see for a while: it is left at once, not held to MIN_CUT after its cut. */
   reject(key: string, now: number, atOnce = false) {
     // (#10945: whoever is busy is soon there again: from another place, or with something new to show)
-    const on = this.current, busy = this.cast && on?.kind === 'subjects' && on.key === key && !key.startsWith('ride:') && on.members.some(id => this.atItAt.has(id));
+    const on = this.current, busy = key.startsWith('floor:') || this.cast && on?.kind === 'subjects' && on.key === key && !key.startsWith('ride:') && on.members.some(id => this.atItAt.has(id));
     if (on?.kind === 'subjects' && on.key === key) this.refusedFrom.set(on.focus, now);
     const until = now + (busy ? MIN_HOLD : BAN_SECONDS), raw = this.talkRaw.get(key) ?? (this.heldTalk?.id === key ? this.heldTalk.rawKey : undefined);
     // A downstream solver can reject the still-held choice after its partition disappeared.
@@ -1125,7 +1125,8 @@ export class WorldDirector {
     const left = this.left(c), mine = !!input.mine?.size && c.members.some(id => input.mine!.has(id));
     // (#7724: Souls together, tier 1, come back within it only for an event new to them: begun since they left, and not
     // a new key over an event of theirs already on then; a fresh key or a development is no new event)
-    if (now - left < (ofFloor(c) ? FLOOR_RETURN : mine ? MINE_RETURN : RETURN) && !(c.tier === 1 ? this.newToThem(c, input, left) : this.developed(c, input, left))) return 1;
+    // (#10938: nor is a floor somebody has again a return: left at its longest, it cools first)
+    if (!ofFloor(c) && now - left < (mine ? MINE_RETURN : RETURN) && !(c.tier === 1 ? this.newToThem(c, input, left) : this.developed(c, input, left))) return 1;
     const f = input.bodies.find(b => b.id === c.focus), place = f ? cell(f.p) : null, last = mem.filter(r => !r.view).slice(-PLACE_RUN);
     if (place && c.tier !== 1 && last.length === PLACE_RUN && last.every(r => r.place === place && r.key !== c.key)) return 5;
     return 0;

@@ -2,8 +2,8 @@
 // out of doors, from five to eight metres and at a standing head's height: of people round a table that was a back, a profile, or the head of
 // whoever sits opposite. Here the place is near and in front, between two heads or well over them, and stands for the whole shot.
 // Plain geometry; the caller says what is clear in the drawn scene.
-import type { SignPose } from './floor-sign.ts';
 type Vec3 = [number, number, number];
+export type FacePose = { eye: Vec3; look: Vec3; fov: number };
 /** `yaw`: the way it faces, from +x towards +z (radians). `sits`: how high its face and the top of its head are. */
 export type FaceBody = { id: string; p: readonly number[]; yaw: number; sits: boolean };
 /** What is filmed: `on` its face (one), or all of `bodies` that are in it (a whole); `others` may stand in the way. `was`: the place before it, and who was filmed from there. */
@@ -30,7 +30,7 @@ export function hidden(eye: readonly number[], b: FaceBody, others: readonly Fac
   });
 }
 const crowds = (eye: readonly number[], all: readonly FaceBody[]) => all.some((o) => Math.hypot(eye[0]! - o.p[0]!, eye[2]! - o.p[2]!) < FACE.room && eye[1]! < topY(o) + .6);
-type Place = SignPose & { cost: number };
+type Place = FacePose & { cost: number };
 
 /** The places one face is filmed from, the best first: each sees it, by the heads round it. */
 export function facePlaces(a: FaceAsk): Place[] {
@@ -58,7 +58,7 @@ export function wholePlaces(a: FaceAsk, aspect: number): Place[] {
   return out.sort((p, q) => p.cost - q.cost);
 }
 /** The first of them with room for the lens and nothing of the drawn scene before the face (the faces, of a whole). */
-export function facePose(a: FaceAsk, aspect: number, clear: (eye: Vec3, as: SignPose) => boolean, reach: (eye: Vec3, to: Vec3) => number): SignPose | null {
+export function facePose(a: FaceAsk, aspect: number, clear: (eye: Vec3, as: FacePose) => boolean, reach: (eye: Vec3, to: Vec3) => number): FacePose | null {
   const whole = a.on.length > 1, sees = (eye: Vec3, b: FaceBody, down: number) => { const q: Vec3 = [b.p[0]!, faceY(b) - down, b.p[2]!]; return reach(eye, q) >= Math.hypot(q[0] - eye[0], q[1] - eye[1], q[2] - eye[2]) - .3; };
   let left = 24;
   for (const q of whole ? wholePlaces(a, aspect) : facePlaces(a)) {

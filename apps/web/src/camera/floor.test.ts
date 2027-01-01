@@ -13,25 +13,22 @@ const m = (body: string, role: string) => ({ body, role });
 
 test('a role has the floor, a link passes it, a thing in the hand gives it', () => {
   const talk = floorRule(entry('hall/screen_lecture'))!, panel = floorRule(entry('hall/panel_table'))!, toast = floorRule(entry('celebration/toast'))!;
-  assert.deepEqual(floorNow(talk, {}, [m('l', 'listener'), m('s', 'speaker')], none, none), { holders: ['s'], all: [], kept: true });
-  assert.deepEqual(floorNow(panel, {}, [m('a', 'speaker'), m('b', 'speaker')], (l) => (l === 'floor' ? ['b'] : []), none).holders, ['b']);
-  assert.deepEqual(floorNow(panel, {}, [m('a', 'speaker')], none, none), { holders: [], all: [], kept: true });
-  assert.deepEqual(floorNow(toast, { raised: false }, [m('p', 'proposer'), m('g', 'guest')], none, (l) => (l === 'mic' ? ['g'] : [])).holders, ['g']);
+  assert.deepEqual(floorNow(talk, {}, [m('l', 'listener'), m('s', 'speaker')], none, none), ['s']);
+  assert.deepEqual(floorNow(panel, {}, [m('a', 'speaker'), m('b', 'speaker')], (l) => (l === 'floor' ? ['b'] : []), none), ['b']);
+  assert.deepEqual(floorNow(panel, {}, [m('a', 'speaker')], none, none), []);
+  assert.deepEqual(floorNow(toast, { raised: false }, [m('p', 'proposer'), m('g', 'guest')], none, (l) => (l === 'mic' ? ['g'] : [])), ['g']);
+  assert.deepEqual(floorNow(toast, { raised: true }, [m('p', 'proposer'), m('g', 'guest')], none, (l) => (l === 'mic' ? ['g'] : [])), [], 'all raise their glass: nobody has it alone');
 });
 
-test('whose turn it is, by the role\'s name or by `is`; those whose part is on perform together', () => {
-  const chess = floorRule(entry('games/chess_table'))!, draughts = floorRule(entry('games/checkers_table'))!, dance = floorRule(entry('together/dance_floor'))!;
-  assert.deepEqual(floorNow(chess, { turn: 'black' }, [m('w', 'white'), m('b', 'black')], none, none).holders, ['b']);
-  assert.deepEqual(floorNow(draughts, { turn: 'dark' }, [m('d', 'dark'), m('l', 'light')], none, none).holders, ['d']);
-  const two = [m('d', 'dj'), m('x', 'dancer')];
-  assert.deepEqual(floorNow(dance, { playing: true }, two, none, none), { holders: [], all: ['d', 'x'], kept: false });
-  assert.deepEqual(floorNow(dance, { playing: false }, two, none, none).all, []);
+test('whose turn it is, by the role\'s name or by `is`; where all only perform there is no floor', () => {
+  const chess = floorRule(entry('games/chess_table'))!, draughts = floorRule(entry('games/checkers_table'))!;
+  assert.deepEqual(floorNow(chess, { turn: 'black' }, [m('w', 'white'), m('b', 'black')], none, none), ['b']);
+  assert.deepEqual(floorNow(draughts, { turn: 'dark' }, [m('d', 'dark'), m('l', 'light')], none, none), ['d']);
+  for (const k of ['together/dance_floor', 'together/hug']) assert.equal(floorRule(entry(k)), undefined, k);
 });
 
-test('a face that shows words is a sign; an entry with no floor has no rule; the page\'s copy says the same', () => {
+test('the page\'s copy of an entry says the same', () => {
   const talk = floorRule(entry('hall/screen_lecture'))!;
-  assert.deepEqual(talk.signs, [{ fields: [34, 35], at: [0, 2.4, -3.175], w: 3.12, h: 1.755, yaw: 0, pitch: 0 }]);
-  assert.equal(floorRule(entry('together/hug')), undefined);
   assert.deepEqual(floorRule({ floor: talk }), talk);
 });
 
@@ -41,24 +38,14 @@ const part = (n: number, nodes: NodeRec[], extra: Partial<PartRec> = {}): PartRe
 const crew = (role: string, body: string) => ({ role, body, soul: `soul-${body}`, link: `l-${body}`, intent: null }) as never;
 const bytes = (path: string) => new TextEncoder().encode(JSON.stringify(entry(path)));
 
-test('the world facts: a floor that passes, a slide that changes', () => {
-  setKindEntries(new Map([['eden:panel_table', bytes('hall/panel_table')], ['eden:screen_lecture', bytes('hall/screen_lecture')]]));
+test('the world facts: a floor that passes', () => {
+  setKindEntries(new Map([['eden:panel_table', bytes('hall/panel_table')]]));
   const f = new WorldFacts(), body = (id: string, links: [string, string][] = []) => node(id, 'souls:body@1', { soul: `soul-${id}`, ...(links.length ? { links } : {}) });
   const table = node('p', 'eden:panel_table@1', { fields: { 2: 2 }, crewMembers: [crew('speaker', 'a'), crew('speaker', 'b')] });
   f.snapshot({ removed: [], nodes: [node('ground', 'eden:ground@1', { parent: null }), body('a', [['eden:floor', 'p']]), body('b'), table] } as never);
   assert.deepEqual(f.floor('p')!.holders, ['a']);
   f.part(part(1, [body('a'), body('b', [['eden:floor', 'p']])]));
   assert.deepEqual(f.floor('p')!.holders, ['b']);
-  // (a quarter turn about the vertical: the screen behind the lectern stands at -x, facing +x)
-  const turned = { pos: [10_000_000, 0, 0] as [number, number, number], rot: [Math.round(Q * Math.SQRT1_2), 0, Math.round(Q * Math.SQRT1_2), 0] as [number, number, number, number] };
-  const talk = (shown: number) => node('t', 'eden:screen_lecture@1', { ...turned, fields: { 2: 2, 35: shown }, texts: { 34: 'one' }, crewMembers: [crew('speaker', 'a')] });
-  f.part(part(2, [talk(1)]));
-  const one = f.floor('t')!.signs[0];
-  assert.ok(Math.abs(one.at[0] - 6.825) < 1e-3 && Math.abs(one.at[1] - 2.4) < 1e-3 && one.out[0] > .999, JSON.stringify(one));
-  f.part(part(3, [body('b')])); assert.equal(f.floor('t')!.signs[0].page, one.page);
-  f.part(part(4, [], { happened: [{ at: 4e6, node: 't', field: 35, to: 2 }] })); const two = f.floor('t')!.signs[0].page; assert.notEqual(two, one.page);
-  f.part(part(5, [talk(2)])); assert.equal(f.floor('t')!.signs[0].page, two, 'its record then says the same: no second change');
-  f.part(part(6, [], { happened: [{ at: 6e6, node: 't', field: 34, to: NaN }] })); assert.notEqual(f.floor('t')!.signs[0].page, two);
   assert.equal(f.floor('a'), null);
 });
 

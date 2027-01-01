@@ -5,7 +5,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { WorldBroadcast, openGroundScene } from './WorldBroadcast.ts';
-import { FLOOR } from './floor-shots.ts';
+import { FLOOR } from './floor-page.ts';
+import { MIN_CUT } from './WorldDirector.ts';
 import { speakingNow } from '../speech/dialogue-speaking.ts';
 import type { Vec3 } from './planner/subject.ts';
 import type { ActivityFloor } from './world-facts.ts';
@@ -39,7 +40,7 @@ async function film(seed: number, seconds: number): Promise<Shot[]> {
   const on = stage as InstanceType<typeof page.BroadcastStage>, facts = on.follow.world.facts; let t = 0;
   for (const id of ids) on.follow.world.nodeOf.set(id, node(id));
   await on.floorPart();
-  const table = (who: string, of: readonly (readonly [string, unknown])[]) => ({ holders: [node(who)], all: [], kept: true, started: true, signs: [], members: of.map(([id]) => ({ body: node(id), role: 'player' })) }) satisfies ActivityFloor;
+  const table = (who: string, of: readonly (readonly [string, unknown])[]) => ({ holders: [node(who)], started: true, members: of.map(([id]) => ({ body: node(id), role: 'player' })) }) satisfies ActivityFloor;
   facts.withFloor = () => ['cards', 'chess'];
   facts.floor = (id) => id === 'cards' ? table(CARDS[TURNS.filter((x) => x[0] <= t % 60).pop()![1]]![0], CARDS) : id === 'chess' ? table(CHESS[Math.floor(t / 20) % 2]![0], CHESS) : null;
   const records = Object.fromEntries(ids.map((id) => [id, { id, kind: 'human' }])) as never, scene = openGroundScene([-120, -60, 60, 60]), roots = drawn(), shots: Shot[] = [];
@@ -57,6 +58,6 @@ async function film(seed: number, seconds: number): Promise<Shot[]> {
 for (const seed of [1, 2, 3]) test(`two tables play, seed ${seed}: no picture of them is left before its time, and who has the turn is shown`, async () => {
   const shots = (await film(seed, 120)).filter((s) => s.t > 15), say = shots.map((s) => `${s.t.toFixed(1)} ${s.key} ${s.why} ${s.souls}`).join('\n');
   for (const s of shots) { assert.ok(s.key.startsWith('floor:'), say); assert.ok(s.souls.length && s.souls.every((id) => ids.includes(id)), `whom it shows are bodies of the page:\n${say}`); }
-  assert.ok(shots.slice(1).every((s, i) => s.t - shots[i]!.t >= FLOOR.cut - .1), `none shorter than ${FLOOR.cut} s:\n${say}`);
+  assert.ok(shots.slice(1).every((s, i) => s.t - shots[i]!.t >= (s.key === shots[i]!.key ? FLOOR.cut : MIN_CUT) - .1), `none shorter than its time:\n${say}`);
   assert.ok(new Set(shots.filter((s) => s.souls.length === 1).map((s) => s.souls[0])).size >= 3, `the faces of those who have the turn:\n${say}`);
 });

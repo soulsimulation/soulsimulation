@@ -79,9 +79,6 @@ export type SubjectIn = {
    *  shot is chosen afresh among those that frame the subject clearly differently from the view in hand, and moved to
    *  (#5771: a new angle on the same subject is a move, not a cut). */
   fresh?: true;
-  /** #10938: with `fresh`: this frame begins another picture (the floor passed on, or the whole again), not a wish: it is cut to as soon as the
-   *  spacing of cuts allows, however many a minute had. Without it the good picture on screen stays and the beat lapses. */
-  cut?: true;
   /** #6939: with `direct`: the close shot is asked (Broadcast's close, head and shoulders): the planner frames the subject
    *  from near (shots.ts `CLOSE`), not from where it stands with a narrower lens. Unset in Follow. */
   close?: true;
@@ -92,7 +89,7 @@ export type SubjectIn = {
   prefer?: Prefer;
 };
 export type Prefer = { kind?: ShotKind; side?: 'left' | 'right'; move?: 'arc' | 'push' };
-export type SceneIn = { id: string; line: number | null; at: [number, number]; wide?: boolean; /** #11346: its Souls, the filmed one first, `[x, z, facing, 1]` each, 0 for the last where its face need not be seen (a group's first member is no Soul: it is its middle). */ faces?: number[]; /** #10938: how high the head of each of `faces` reaches (m, of the world): one that the camera looks over is not in the way. */ tops?: number[] };
+export type SceneIn = { id: string; line: number | null; at: [number, number]; wide?: boolean; /** #11346: its Souls, the filmed one first, `[x, z, facing, 1]` each (a group's first member is no Soul: it is its middle). */ faces?: number[] };
 
 /** Forecast samples: every STEP seconds from now to HORIZON. */
 export const STEP = 0.25, HORIZON = 4, SAMPLES = HORIZON / STEP + 1;
