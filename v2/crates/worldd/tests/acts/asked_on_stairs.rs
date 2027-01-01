@@ -13,8 +13,8 @@ const TICK: i64 = 50_000;
 const LONG: i64 = 60_000_000;
 /// No body moves further than this in a tick, µm: a walk's 1.4 m/s is 70 mm.
 const MOST: i64 = 120_000;
-/// What a way over the stairs grows by when it ends at another spot, in millionths of it.
-const SPOT: u32 = 50_000;
+/// The end of a way over the stairs, in millionths of it.
+const END: u32 = 950_000;
 
 /// The Souls of the test world's staircase, walking between its two floors.
 struct Stairs {
@@ -131,9 +131,9 @@ impl Stairs {
                 let moved = moved.iter().map(|d| d * d).sum::<i128>().isqrt() as i64;
                 assert!(moved <= MOST, "{who:?} jumped {} mm", moved / 1000);
                 if let (Some(a), Some(b)) = (before, on) {
-                    // At its end it may be given a free spot beside another's, a longer way by a little.
-                    let back = a.1.saturating_sub(b.1);
-                    assert!(a.0 != b.0 || back <= SPOT, "set back: {} {}", a.1, b.1);
+                    // At its end it may be given a free spot beside another's: a short way of its own, from nothing.
+                    let on = a.0 != b.0 || a.1 <= b.1 || a.1 >= END;
+                    assert!(on, "set back: {} {}", a.1, b.1);
                 }
             }
         }
