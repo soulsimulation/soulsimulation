@@ -183,13 +183,17 @@ export class WorldPlacePreviews{
    // the first shot for 0.7-1.6 s on a cold context
    if(world&&!this.warmed){
     const eye=fitPlacePreviewCamera(extent,new THREE.Vector3(Math.sin(az0)*Math.cos(el),Math.sin(el),Math.cos(az0)*Math.cos(el)),W/H);
-    // three sets of programs, each asked for in a step of its own: together they kept the page 0.25 s
+    // the programs are asked for in several steps: together they kept the page 0.25 s
     const sets:(()=>Promise<unknown>)[]=[black,white].map(one=>()=>{
      const swapped:[THREE.Object3D&{material:unknown},unknown][]=[];renderer.setRenderTarget(check);
      try{live.traverse(o=>{const m=o as THREE.Object3D&{material?:unknown};if(m.material){swapped.push([m as THREE.Object3D&{material:unknown},m.material]);m.material=one;}});return renderer.compileAsync(live,eye);}
      finally{for(const [o,m] of swapped)o.material=m;}
     });
-    sets.push(()=>{renderer.setRenderTarget(target);const undo=this.pose();try{return renderer.compileAsync(live,eye);}finally{undo();}});
+    // the shot light's programs, for some materials at a time
+    const kinds=new Map<unknown,THREE.Object3D[]>();live.traverse(o=>{const m=(o as THREE.Mesh).material;if(m){const one=Array.isArray(m)?m[0]:m,of=kinds.get(one);if(of)of.push(o);else kinds.set(one,[o]);}});
+    const all=[...kinds.values()];
+    for(let i=0;i<all.length;i+=WARM_MATERIALS){const part=new THREE.Object3D(),meshes=all.slice(i,i+WARM_MATERIALS).flat();part.traverse=visit=>{for(const m of meshes)visit(m);};part.traverseVisible=()=>{};  // the lights are the world's own, counted once
+     sets.push(()=>{renderer.setRenderTarget(target);const undo=this.pose();try{return renderer.compileAsync(part,eye,live);}finally{undo();}});}
     const linked:Promise<unknown>[]=[];for(const set of sets){const asked=await step('warm',()=>({linked:set()}));if(!asked)return null;linked.push(asked.v.linked.catch(()=>{}));}  // linked beside the page: not a part of a step
     await Promise.all(linked);this.warmed=true;
    }
@@ -232,6 +236,8 @@ export class WorldPlacePreviews{
 declare const __BUILD__:string;
 /** Minutes after midnight of the light every place shot is taken in: late morning. */
 export const PLACE_SHOT_MINUTES=10*60+30;
+/** How many materials' programs one step asks for. */
+const WARM_MATERIALS=16;
 const BUILD=typeof __BUILD__==='string'?__BUILD__:'dev',SHOT_W=320,SHOT_H=224,KEPT='sim.placeShot.';
 /** The last framing per place (turns of 45° from the tour side, share of the place hidden): read by the shot export script. */
 /** The last paced shot steps and their main-thread ms (diagnostics, read by the Explore repro). */
