@@ -49,6 +49,8 @@ use worldd::answers::{self, BODIES, Config};
 use worldd::bodies::{Bodies, read_row};
 use worldd::checkers::Rules;
 
+#[path = "together/agreed.rs"]
+mod agreed;
 #[path = "together/crossed.rs"]
 mod crossed;
 

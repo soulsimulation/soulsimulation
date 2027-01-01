@@ -1,0 +1,236 @@
+//! #8136: an activity some have agreed to, one of them still in another, begins by itself once the last of them is free:
+//! however that one came free (it left with a move still running or with none, walked away, or the other activity ended),
+//! whatever the other was, and over a restart in between. It does not begin with one who took its yes back or is gone.
+//! `cargo test -p worldd --test together agreed -- --nocapture`.
+use super::crossed::members;
+use super::in_a_crowd::{Crowd, SECOND};
+use super::*;
+
+/// The longest from a leave to the beginning, µs: a move may run on for the kinds' `leave_within`, then a few ticks.
+const SOON: Micros = 400_000 + 4 * 50_000;
+
+impl Crowd {
+    /// Soul `n` offers `kind` to `asked`: the activity.
+    fn offers(&mut self, n: u64, kind: &str, asked: &[u64]) -> Id {
+        let asked = asked.iter().map(|n| soul(*n).to_value()).collect();
+        let fields = [
+            (1, Value::Text(name(&full(kind)))),
+            (2, Value::Text(name(&offerer(kind)))),
+            (3, Value::Array(asked)),
+        ];
+        self.send(n, "activity:offer", ground(), &fields);
+        self.pass(2);
+        let made = self.run.entries().into_iter().rev().find_map(|e| {
+            let Body::Changes(cs) = e.body else {
+                return None;
+            };
+            cs.iter().find_map(|c| match &c.change {
+                Change::Create { node, kind: k, .. } if k.as_str() == full(kind) => Some(*node),
+                _ => None,
+            })
+        });
+        made.expect("offered")
+    }
+
+    fn says_yes(&mut self, n: u64, activity: Id) {
+        self.send(n, "activity:accept", activity, &[]);
+        self.pass(2);
+    }
+
+    fn leaves(&mut self, n: u64, activity: Id) {
+        self.send(n, "activity:leave", activity, &[]);
+        self.pass(2);
+    }
+
+    /// When the log says `what` of `activity`, in order.
+    fn said(&self, what: &str, activity: Id) -> Vec<Micros> {
+        (self.run.entries().into_iter())
+            .filter(|e| e.envelope.node == activity)
+            .filter(|e| {
+                (e.events.iter().flatten()).any(|v| v.name.as_str() == format!("souls:activity-{what}"))
+            })
+            .map(|e| e.envelope.at)
+            .collect()
+    }
+
+    fn begun(&self, activity: Id) -> bool {
+        !self.said("started", activity).is_empty()
+    }
+
+    /// Souls 1 and 2 in `other`, for a second; then Soul 4 asks `asked` for `kind`, who all say yes, Soul 1 among them.
+    fn agreed(other: &str, kind: &str, asked: &[u64]) -> (Crowd, Id, Id) {
+        let mut c = Crowd::of(12);
+        let first = c.offers(1, other, &[2]);
+        c.says_yes(2, first);
+        c.pass(SECOND);
+        assert!(c.begun(first), "{other}: the first one runs");
+        let then = c.offers(4, kind, asked);
+        for n in asked {
+            c.says_yes(*n, then);
+        }
+        (c, first, then)
+    }
+
+    /// `then` began once, within [`SOON`] of the last who left `first`.
+    fn began_after(&self, first: Id, then: Id, row: &str) {
+        let (left, began) = (self.said("left", first), self.said("started", then));
+        println!("i8136: {row}: left at {left:?}, began at {began:?}");
+        let last = *left.last().expect("somebody left");
+        assert_eq!(began.len(), 1, "{row}: it begins by itself, once");
+        assert!(
+            (last..=last + SOON).contains(&began[0]),
+            "{row}: {} µs after the last was free",
+            began[0] - last
+        );
+    }
+}
+
+/// Whatever the other activity is, a dance, an exercise, a hold, a follow, a standing group or a talk, with a move
+/// running as Soul 1 leaves it or with none.
+#[test]
+fn i8136_it_begins_once_the_last_has_left_something_else() {
+    let rows = [
+        (DANCE, GROUP),
+        (RING, ROWS),
+        (C_JUMPS, GROUP),
+        (C_DANCE, C_JUMPS),
+        (HOLD, GROUP),
+        (FOLLOW, DANCE),
+        (GROUP, RING),
+        (TALK, TALK),
+    ];
+    for (other, kind) in rows {
+        let (mut c, first, then) = Crowd::agreed(other, kind, &[1]);
+        c.pass(2 * SECOND);
+        assert!(!c.begun(then), "{other}: Soul 1 is still in it");
+        c.leaves(1, first);
+        c.pass(SECOND);
+        c.began_after(first, then, &format!("{kind} after {other}"));
+        assert_eq!(c.said("left", then), [], "nobody left the new one");
+        c.run.stop();
+    }
+}
+
+/// Soul 1 leaves the dance by walking away from it.
+#[test]
+fn i8136_it_begins_after_a_walk_away() {
+    let (mut c, first, then) = Crowd::agreed(DANCE, GROUP, &[1]);
+    assert!(!c.begun(then));
+    c.walk(1, (at(1).x + 5_000_000, at(1).z));
+    c.pass(SECOND);
+    c.began_after(first, then, "walked away");
+    c.run.stop();
+}
+
+/// The other one ends by itself, for both: a greeting whose moves are over.
+#[test]
+fn i8136_it_begins_when_the_other_is_over_for_all() {
+    let mut c = Crowd::of(12);
+    let first = c.offers(1, HUG, &[2]);
+    c.says_yes(2, first);
+    let then = c.offers(4, GROUP, &[1]);
+    c.says_yes(1, then);
+    assert!(c.begun(first) && !c.begun(then), "the hug still runs");
+    c.pass(10 * SECOND);
+    c.began_after(first, then, "the other ended");
+    c.run.stop();
+}
+
+/// Three agree and two of them are busy: nothing begins until the second of the two is free.
+#[test]
+fn i8136_it_waits_for_each_who_is_busy() {
+    let (mut c, first, then) = Crowd::agreed(DANCE, GROUP, &[1, 2]);
+    c.leaves(1, first);
+    c.pass(2 * SECOND);
+    assert!(!c.begun(then), "Soul 2 still dances");
+    c.leaves(2, first);
+    c.pass(SECOND);
+    c.began_after(first, then, "two busy");
+    assert_eq!(members(&c.run, then), [soul(4), soul(1), soul(2)]);
+    c.run.stop();
+}
+
+/// Who took its yes back is not waited for and is not in it: two alone begin nothing, and of three the others begin.
+#[test]
+fn i8136_a_yes_taken_back_begins_nothing_with_that_one() {
+    let (mut c, first, then) = Crowd::agreed(DANCE, GROUP, &[1]);
+    c.leaves(1, then);
+    c.leaves(1, first);
+    c.pass(5 * SECOND);
+    assert!(!c.begun(then), "nobody is left to do it with");
+    c.run.stop();
+
+    let (mut c, _, then) = Crowd::agreed(DANCE, GROUP, &[1, 3]);
+    assert!(!c.begun(then), "Soul 1 still dances");
+    c.leaves(1, then);
+    c.pass(SECOND);
+    assert_eq!(c.said("started", then).len(), 1, "the other two begin");
+    assert_eq!(members(&c.run, then), [soul(4), soul(3)]);
+    c.run.stop();
+}
+
+/// Who is away too long is taken out of both: the other one's end begins nothing with it.
+#[test]
+fn i8136_nothing_begins_with_one_who_is_gone() {
+    for other in [GROUP, DANCE] {
+        let (mut c, first, then) = Crowd::agreed(other, RING, &[1]);
+        let here = |n| (soul(n), n != 1);
+        let words = (1..=12).map(here).collect();
+        let word = answers::Event::Presence(1, words, true);
+        c.run.world.events.send(word).unwrap();
+        c.pass(125 * SECOND);
+        assert!(!gones(&c.run).is_empty(), "{other}: Soul 1 was taken out");
+        assert!(!c.said("left", first).is_empty());
+        assert!(!c.begun(then), "{other}: nothing began with it");
+        c.run.stop();
+    }
+}
+
+/// The world stops between the leaving and the beginning, as the last move still runs, and while Soul 1 still dances.
+#[test]
+fn i8136_it_begins_over_a_restart() {
+    let (mut c, first, then) = Crowd::agreed(DANCE, GROUP, &[1]);
+    c.send(1, "activity:leave", first, &[]);
+    while c.said("left", first).is_empty() {
+        c.pass(1);
+    }
+    assert!(!c.begun(then), "its move still runs");
+    let mut c = c.started_again();
+    c.pass(SECOND);
+    assert_eq!(c.said("started", then).len(), 1, "begun after the restart");
+    c.run.stop();
+
+    let (c, first, then) = Crowd::agreed(DANCE, GROUP, &[1]);
+    let mut c = c.started_again();
+    c.pass(2 * SECOND);
+    assert!(!c.begun(then), "Soul 1 dances on");
+    c.leaves(1, first);
+    c.pass(SECOND);
+    c.began_after(first, then, "left after a restart");
+    c.run.stop();
+}
+
+/// What was proposed and joined, and not offered, is begun by a member's word alone, also after a restart.
+#[test]
+fn i8136_a_proposal_waits_for_its_word_over_a_restart() {
+    let mut c = Crowd::of(12);
+    c.send(1, "activity:propose", ground(), &[(1, Value::Text(name(&full(GROUP))))]);
+    c.pass(2);
+    let group = c.run.entries().into_iter().find_map(|e| match e.body {
+        Body::Changes(cs) => cs.iter().find_map(|c| match &c.change {
+            Change::Create { node, .. } => Some(*node),
+            _ => None,
+        }),
+        _ => None,
+    });
+    let group = group.expect("proposed");
+    for n in [1, 2] {
+        c.send(n, "activity:join", group, &[]);
+        c.pass(2);
+    }
+    assert_eq!(members(&c.run, group).len(), 2);
+    let mut c = c.started_again();
+    c.pass(2 * SECOND);
+    assert!(!c.begun(group));
+    c.run.stop();
+}

@@ -44,7 +44,7 @@ fn made(run: &Run, plain: &str) -> (Vec<Id>, Vec<Id>) {
 }
 
 /// The bodies the last list of members of `activity` names, in order.
-fn members(run: &Run, activity: Id) -> Vec<Id> {
+pub(super) fn members(run: &Run, activity: Id) -> Vec<Id> {
     let mut last = Vec::new();
     for e in run.entries() {
         let Body::Changes(cs) = &e.body else {
