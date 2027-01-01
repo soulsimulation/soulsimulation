@@ -2897,15 +2897,12 @@ impl Ladder {
                     };
                     (from, fp)
                 }
-                // One beside the walker's next stretch of way can stand off the straight line to its end, or behind it
-                // (#9142): where a way goes round a corner, that line is not where it walks. One on that line too is
-                // led clear of all of it: clear of the next stretch alone, it can stand on the one after.
-                _ => (turns.map(|to| (p, to)))
-                    .filter(|&next| {
-                        on_the_way(sp, line).is_none() && on_the_way(sp, next).is_some()
-                    })
-                    .unwrap_or(line),
+                _ => line,
             };
+            // One beside the walker's next stretch of way can stand off the straight line to its end, or behind it
+            // (#9142): where a way goes round a corner, that line is not where it walks.
+            let next =
+                (turns.map(|to| (p, to))).filter(|&next| !blocks && on_the_way(sp, next).is_some());
             let placed = reads.placed.get_or_insert_with(|| {
                 let mut by = PlacesByNode::new();
                 // A body the world is carrying (stepped aside a tick before, #6040) by where it lands.
@@ -2926,7 +2923,7 @@ impl Ladder {
             let size = size_of(runner, s);
             let on: &[Vec3] = if blocks { &on } else { &[] };
             let reach = match on {
-                [] => away(sp, line, 0),
+                [] => away(sp, line, 0).max(next.map_or(0, |next| away(sp, next, 0))),
                 _ => away(sp, line, 0).max(BEYOND_REACH + APART),
             };
             let taken = placed
@@ -2966,10 +2963,20 @@ impl Ladder {
                 })
             };
             let mut step = None;
-            let way = match on {
+            // Clear of the next stretch, and not onto what comes after it: else out of the line, as where nothing turns.
+            let clear = |way: &Vec<Vec3>| {
+                (way.last()).is_some_and(|&to| to_segment(line.0, line.1, to) >= CLEAR)
+            };
+            let way = match (on, next) {
+                ([], Some(next)) => {
+                    way_aside(town, sn, (sp, size), next, &taken, straight).filter(clear)
+                }
+                _ => None,
+            }
+            .or_else(|| match on {
                 [] => way_aside(town, sn, (sp, size), line, &taken, straight),
                 _ => beyond_aside(town, sn, (sp, size), (line, on), &taken, straight),
-            };
+            });
             if let Some(way) = way {
                 step = self.led_along(runner, (who, order, speed), s, way);
             }
