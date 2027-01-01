@@ -2589,6 +2589,34 @@ fn walk_off_and_join_again(tag: &str) -> [u8; 32] {
     end.state
 }
 
+/// #8136: two dance; one goes 20 m off and is out. Its Soul is sent why, once; the other, who stays a dancer, and somebody
+/// who only stands there are sent nothing of it.
+#[test]
+fn i8136_a_dancer_who_went_too_far_is_told_and_nobody_else() {
+    let gone = worldd::away::GONE_AFTER;
+    let (world, store, initial, _) =
+        hall_world("dance-told", true, Mem::default(), gone, None, true);
+    tell(&world, vec![(w1(), true), (w2(), true)], true);
+    let (done, t, _) = join_the_dance(&world, w1(), 1, 0);
+    assert!(matches!(done, Some(Ok(_))), "dancing: {done:?}");
+    let (done, t, _) = join_the_dance(&world, w2(), 1, t);
+    assert!(matches!(done, Some(Ok(_))), "the second: {done:?}");
+    let rise = intent_bytes(w1(), 2, "eden:rise", None, BTreeMap::new());
+    let (done, t, _) = run_to(&world, t + 300, Some((t + 1, rise)));
+    assert!(matches!(done, Some(Ok(_))), "stepped off: {done:?}");
+    let far = Vec3::new(at1().x, 0, at1().z + 10_000_000);
+    let walk = intent_bytes(w1(), 3, "eden:walk", Some(ground()), point(far));
+    let (done, _, _) = run_to(&world, t + 900, Some((t + 1, walk)));
+    assert!(matches!(done, Some(Ok(_))), "walked off: {done:?}");
+    assert_eq!(dancers(&replay(&initial, &store)), 1, "the other stays");
+    let born = [(w1(), at1()), (w2(), at2()), (id(9_136), dance_floor_at())];
+    let sent = role_part::table_leave::ends_sent(&store, &born, dance_floor());
+    println!("#8136 a dancer 20 m off: sent to it, the other, a passer-by: {sent:?}");
+    let out = Value::Text(name("souls:out-of-reach"));
+    assert_eq!(sent, [vec![out], vec![], vec![]], "sent, once");
+    world.stop();
+}
+
 /// A dancer who steps off the dance floor is one of its dancers while it stays near and has a place again when it comes
 /// back; beyond the reach it is out, and it joins again. The same steps in a second world give the same state
 /// digest.

@@ -98,6 +98,121 @@ pub(super) type Sent<'a> = (usize, &'a str, Option<Id>, BTreeMap<u64, Value>);
 /// interest set at some tick ([`Game::views`]).
 pub(super) type Seen = (Vec<(Id, String, BTreeMap<u64, Value>)>, BTreeSet<Id>);
 
+/// What the view tier sends the Soul of each of `bodies` of the whole log in `store` ([`Game::views`]), once it was told
+/// where each body of `born` started. `addressed`: also what is addressed to it wherever it is, as an activity's news is.
+pub(super) fn sent_to_each(
+    store: &Mem,
+    born: &[(Id, Vec3)],
+    bodies: &[Id],
+    level: replica::views::Level,
+    addressed: bool,
+) -> Vec<Seen> {
+    use worldd::views::subscription::{Hub, Request, Scope as Held};
+    let part_of = |effects: Vec<Value>| {
+        let v = Value::Map(BTreeMap::from([
+            (
+                1,
+                Value::Bytes(Hash::of(Purpose::Fixture, b"9143-view").to_bytes()),
+            ),
+            (2, Value::Array(effects)),
+        ]));
+        Part::read(&encode(&v).unwrap()).expect("a part")
+    };
+    let mut hub = Hub::new();
+    let born: Vec<Value> = born
+        .iter()
+        .enumerate()
+        .map(|(k, (body, start))| {
+            let (node, change) = create(*body, BODY, ground(), *start);
+            Effect {
+                envelope: Envelope {
+                    sequence: k as u64,
+                    at: 0,
+                    cause: Cause::World,
+                    actor: Actor::World,
+                    audience: Audience::Everyone,
+                    node,
+                },
+                body: Body::Changes(vec![ChangeRec {
+                    change,
+                    rest: Rest::new(),
+                }]),
+                events: None,
+                rest: Rest::new(),
+            }
+            .to_value()
+        })
+        .collect();
+    hub.tick(&part_of(born)).expect("the bodies");
+    let subs: Vec<usize> = bodies
+        .iter()
+        .map(|b| {
+            hub.subscribe_as(
+                Request {
+                    scopes: vec![Held::Follow(*b)],
+                    level,
+                    budget: 100_000_000,
+                },
+                BTreeSet::from([*b]),
+            )
+            .expect("subscribed")
+        })
+        .collect();
+    let mut out: Vec<Seen> = vec![(Vec::new(), BTreeSet::new()); bodies.len()];
+    for rec in recover(&store.0.lock().unwrap().bytes).unwrap().records {
+        if sim::recorder::is_input(&rec) {
+            continue;
+        }
+        hub.tick(&Part::read(&rec).unwrap()).expect("a part");
+        for (k, sub) in subs.iter().enumerate() {
+            out[k]
+                .1
+                .extend(hub.interest(*sub).into_iter().flatten().copied());
+            for o in hub.drain(*sub) {
+                let Value::Map(mut item) = decode(&o.bytes).unwrap().value else {
+                    continue;
+                };
+                // One near it, or one addressed to it, whose entry is bytes.
+                let e = match (item.remove(&1), item.remove(&2)) {
+                    (Some(Value::Uint(1)), Some(e)) => e,
+                    (Some(Value::Uint(9)), Some(Value::Bytes(b))) if addressed => {
+                        decode(&b).unwrap().value
+                    }
+                    _ => continue,
+                };
+                // The entry, read as a part of one reads it.
+                let p = part_of(vec![e]);
+                for e in &p.effects {
+                    for ev in e.events.iter().flatten() {
+                        out[k].0.push((
+                            e.envelope.node,
+                            ev.name.as_str().to_owned(),
+                            ev.fields.clone(),
+                        ));
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
+/// #8136: each end (`souls:activity-ended`) about `thing` that the Soul of each body of `born` is sent: why.
+pub(crate) fn ends_sent(store: &Mem, born: &[(Id, Vec3)], thing: Id) -> Vec<Vec<Value>> {
+    let bodies: Vec<Id> = born.iter().map(|(b, _)| *b).collect();
+    sent_to_each(store, born, &bodies, replica::views::Level::Full, true)
+        .into_iter()
+        .map(|(events, _)| {
+            (events.into_iter())
+                .filter(|(_, name, f)| {
+                    name == "souls:activity-ended" && f.get(&1) == Some(&thing.to_value())
+                })
+                .filter_map(|(_, _, f)| f.get(&2).cloned())
+                .collect()
+        })
+        .collect()
+}
+
 /// The table's world, its three players seated.
 pub(super) struct Game {
     pub(super) world: answers::World,
@@ -106,7 +221,7 @@ pub(super) struct Game {
     seq: Vec<u64>,
     t: i64,
     /// Where each player stands as built, and whether the world has the closed locker ([`Game::standing`]).
-    starts: Vec<Vec3>,
+    pub(super) starts: Vec<Vec3>,
     locker: bool,
     /// What else stands in the world.
     more: More,
@@ -1304,91 +1419,10 @@ impl Game {
     /// first told of each of `bodies` where it started, as a body; of the rest of the world it is told nothing, and
     /// needs nothing here.
     pub(super) fn views(&self, bodies: &[Id], level: replica::views::Level) -> Vec<Seen> {
-        use worldd::views::subscription::{Hub, Request, Scope as Held};
-        let part_of = |effects: Vec<Value>| {
-            let v = Value::Map(BTreeMap::from([
-                (
-                    1,
-                    Value::Bytes(Hash::of(Purpose::Fixture, b"9143-view").to_bytes()),
-                ),
-                (2, Value::Array(effects)),
-            ]));
-            Part::read(&encode(&v).unwrap()).expect("a part")
-        };
-        let mut hub = Hub::new();
-        let born: Vec<Value> = (0..self.starts.len())
+        let born = (0..self.starts.len())
             .filter(|k| bodies.contains(&member(*k)))
-            .map(|k| {
-                let (node, change) = create(member(k), BODY, ground(), self.starts[k]);
-                Effect {
-                    envelope: Envelope {
-                        sequence: k as u64,
-                        at: 0,
-                        cause: Cause::World,
-                        actor: Actor::World,
-                        audience: Audience::Everyone,
-                        node,
-                    },
-                    body: Body::Changes(vec![ChangeRec {
-                        change,
-                        rest: Rest::new(),
-                    }]),
-                    events: None,
-                    rest: Rest::new(),
-                }
-                .to_value()
-            })
-            .collect();
-        hub.tick(&part_of(born)).expect("the bodies");
-        let subs: Vec<usize> = bodies
-            .iter()
-            .map(|b| {
-                hub.subscribe_as(
-                    Request {
-                        scopes: vec![Held::Follow(*b)],
-                        level,
-                        budget: 100_000_000,
-                    },
-                    BTreeSet::from([*b]),
-                )
-                .expect("subscribed")
-            })
-            .collect();
-        let mut out: Vec<Seen> = vec![(Vec::new(), BTreeSet::new()); bodies.len()];
-        for rec in recover(&self.store.0.lock().unwrap().bytes)
-            .unwrap()
-            .records
-        {
-            if sim::recorder::is_input(&rec) {
-                continue;
-            }
-            hub.tick(&Part::read(&rec).unwrap()).expect("a part");
-            for (k, sub) in subs.iter().enumerate() {
-                out[k]
-                    .1
-                    .extend(hub.interest(*sub).into_iter().flatten().copied());
-                for o in hub.drain(*sub) {
-                    let Value::Map(mut item) = decode(&o.bytes).unwrap().value else {
-                        continue;
-                    };
-                    if item.get(&1) != Some(&Value::Uint(1)) {
-                        continue;
-                    }
-                    // The entry, read as a part of one reads it.
-                    let p = part_of(vec![item.remove(&2).expect("its entry")]);
-                    for e in &p.effects {
-                        for ev in e.events.iter().flatten() {
-                            out[k].0.push((
-                                e.envelope.node,
-                                ev.name.as_str().to_owned(),
-                                ev.fields.clone(),
-                            ));
-                        }
-                    }
-                }
-            }
-        }
-        out
+            .map(|k| (member(k), self.starts[k]));
+        sent_to_each(&self.store, &born.collect::<Vec<_>>(), bodies, level, false)
     }
 
     /// Every event named `name` the log holds: the node it is written on, its fields, and its entry's sequence.

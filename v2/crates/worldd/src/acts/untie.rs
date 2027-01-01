@@ -198,7 +198,7 @@ impl Acts {
                 return true;
             };
             out.links.push((a.node, link));
-            out.why.insert(link, why);
+            out.why.insert(link, (a.body, why));
             let sets = a.leave_sets(&self.kinds, tree);
             if !sets.is_empty() {
                 out.leaves.push(Leave {
@@ -344,8 +344,12 @@ impl Acts {
             };
             away.remove(body);
             if links {
-                // #7943, #8136: whoever is out is told why, by whichever way it was held
-                gone.push((*body, t.node, if stood_away { AWAY } else { OUT_OF_REACH }));
+                // #7943, #8136: whoever went too far, or was away, is told so; who gave its place up knows it
+                if stood_away {
+                    gone.push((*body, t.node, AWAY));
+                } else if tie_reaches(tree, b.pose(*body), *body, t) == Some(false) {
+                    gone.push((*body, t.node, OUT_OF_REACH));
+                }
                 end(*body, t);
             }
             false
@@ -357,7 +361,9 @@ impl Acts {
                 return true;
             };
             if links {
-                gone.push((*body, t.node, OUT_OF_REACH));
+                if tie_reaches(tree, b.pose(*body), *body, t) == Some(false) {
+                    gone.push((*body, t.node, OUT_OF_REACH));
+                }
                 end(*body, t);
             }
             false
@@ -366,7 +372,7 @@ impl Acts {
             let soul = soul_of_body(tree, body);
             for l in ends_at(tree, body, soul).filter(|l| l.other == node) {
                 if out.links.contains(&(node, l.link)) {
-                    out.why.entry(l.link).or_insert(why);
+                    out.why.entry(l.link).or_insert((body, why));
                 }
             }
         }

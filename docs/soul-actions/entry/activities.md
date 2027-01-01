@@ -289,7 +289,8 @@ other key is refused by name. A role has `need`, `most` (its link's most) and `p
   (`{"in": "here", "within_mm"}`, a toast's guest), and, where the role's **link** says `within_mm` (a dancer), a member
   who steps off one of the thing's own slots: it is given a place again by the same join, unless that join asks for one
   who is not in the role yet, and it gives the role up by taking a seat of another thing (#8136). A role on the thing's own slots
-  whose link names no distance ends as the member leaves its place. Whoever is out is told so alone;
+  whose link names no distance ends as the member leaves its place. Who went too far, or was away too long, is told so,
+  at its own body and alone; who gave its place up by an act of its own is given no reason;
   `{"in": "here", "within_mm", "slots": {...}}` are standing places on open ground, written as the slots and stands
   are, with no form: a member joins through the activity's offer and accept, so such a role takes no `join`, `leave`
   or `howto`, and has no case file. `{"in": "here", "within_mm"}` (no posture, no slots) is a member who stays where

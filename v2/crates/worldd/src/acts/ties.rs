@@ -201,10 +201,10 @@ pub struct Untied {
     pub links: Vec<(Id, Id)>,
     /// Each thing whose holder left by another act than its own leave by rising, with what that leave sets.
     pub leaves: Vec<Leave>,
-    /// #7943, #8136: why each of [`Untied::links`] ended, told to whoever held it (`souls:activity-ended`): it went
-    /// beyond the link's reach of the thing, or out of a place that is the link's whole reach ([`OUT_OF_REACH`]), or
-    /// its Soul was away ([`AWAY`]). #9221: so is a link held only about the thing.
-    pub why: BTreeMap<Id, &'static str>,
+    /// #7943, #8136: whose body held each of [`Untied::links`] that is told why it ended (`souls:activity-ended`), and
+    /// why: it went beyond the link's reach of the thing ([`OUT_OF_REACH`]), or its Soul was away ([`AWAY`]). #9221: so
+    /// is a link held only about the thing. None for one who gave its place up by an act of its own and is no farther.
+    pub why: BTreeMap<Id, (Id, &'static str)>,
     /// #8297: the world's entries for each thing whose own leave does more than take links down ([`more_than_unlinks`]),
     /// left as that leave would leave it ([`sim::forms::leave_links`]): its links passed on to the next holder and what
     /// it removes from the actor's hands removed. Refused, [`Untied::links`] alone still ends every link.
@@ -337,20 +337,26 @@ pub(super) fn near(tree: &Tree, b: &Bodies, body: Id, t: &Tie) -> bool {
     {
         return false;
     }
+    tie_reaches(tree, now, body, t) == Some(true)
+        && ends_at(tree, body, t.soul).any(|l| {
+            l.other == t.node
+                && tree
+                    .link(l.link)
+                    .is_some_and(|(ty, ..)| t.links.iter().any(|n| n == ty.as_str()))
+        })
+}
+
+/// Whether `body`, at `now`, is within tie `t`'s reach of its thing, or of where it was let in; `None` for a tie that
+/// has no reach but its place.
+pub(super) fn tie_reaches(tree: &Tree, now: Option<(Id, Vec3)>, body: Id, t: &Tie) -> Option<bool> {
     let beside = |r: i64| {
         let gap = |x: i64, y: i64| i128::from(x - y).pow(2);
         t.began.zip(now).is_some_and(|((from, was), (on, at))| {
             from == on && gap(was.x, at.x) + gap(was.z, at.z) <= i128::from(r).pow(2)
         })
     };
-    t.near.is_some_and(|r| {
-        ends_at(tree, body, t.soul).any(|l| {
-            l.other == t.node
-                && tree
-                    .link(l.link)
-                    .is_some_and(|(ty, ..)| t.links.iter().any(|n| n == ty.as_str()))
-        }) && (beside(r) || crate::parts::placed_near(tree, now, body, t.node, r))
-    })
+    t.near
+        .map(|r| beside(r) || crate::parts::placed_near(tree, now, body, t.node, r))
 }
 
 /// Each thing that owns a link `soul` or its body `body` holds, once, in id order.

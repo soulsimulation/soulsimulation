@@ -823,17 +823,17 @@ impl Clock {
                 rest: Rest::new(),
             })
             .collect();
-        // #7943: a near role's member gone beyond its reach is told why, at the thing
+        // #7943: a near role's member gone beyond its reach is told why
         // (#9221: or why a link held only about the thing ended)
-        // #8136: why a member is out is for that member alone, in an entry of its own: the others stay, and read as
-        // theirs an end that names nobody.
+        // #8136: that is for this member alone, in an entry of its own at its body: an entry at the thing that changes
+        // nothing is sent to nobody (`views::subscription`), and the others stay. One with no body is not there to hear.
         let told: Vec<Effect> = ends
             .iter()
             .filter_map(|(node, link)| {
-                let why = why.get(link)?;
-                let who = tree.link(*link)?.1.into_iter().find(|e| e != node)?;
-                let mut e = taken_down(tree, *node, *link, now)?;
-                e.envelope.audience = replica::world_model::Audience::Of(who);
+                let (body, why) = *why.get(link)?;
+                tree.handle(body)?;
+                let mut e = taken_down(tree, body, *link, now)?;
+                e.envelope.audience = replica::world_model::Audience::Of(body);
                 e.body = Body::Changes(Vec::new());
                 e.events = Some(vec![replica::effects::Event {
                     name: Name::new(sim::activity::ENDED).expect("a name"),

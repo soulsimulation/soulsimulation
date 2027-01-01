@@ -35,7 +35,7 @@ const TALK_FOR_TWO: One = One {
     ..TALK
 };
 
-/// Each end told at the thing: to whom, and why.
+/// Each end the log holds about the thing: to whom, and why.
 fn told(g: &Game) -> Vec<(Audience, Option<Value>)> {
     recover(&g.store.0.lock().unwrap().bytes)
         .unwrap()
@@ -43,12 +43,12 @@ fn told(g: &Game) -> Vec<(Audience, Option<Value>)> {
         .into_iter()
         .filter(|rec| !sim::recorder::is_input(rec))
         .flat_map(|rec| Part::read(&rec).unwrap().effects)
-        .filter(|e| e.envelope.node == band())
         .flat_map(|e| {
             let to = e.envelope.audience;
             (e.events.into_iter().flatten()).map(move |ev| (to, ev))
         })
         .filter(|(_, ev)| ev.name.as_str() == "souls:activity-ended")
+        .filter(|(_, ev)| ev.fields.get(&1) == Some(&band().to_value()))
         .map(|(to, ev)| (to, ev.fields.get(&2).cloned()))
         .collect()
 }
@@ -80,7 +80,16 @@ fn goes_off_and_comes_back(one: One, first: Option<&str>, join: &str, link: &str
     assert!(!is_in(&r, 0), "beyond its reach: out");
     assert!(is_in(&r, 1), "the other stays");
     let out = Some(Value::Text(name("souls:out-of-reach")));
-    assert_eq!(why, vec![(Audience::Of(member(0)), out)], "told, alone");
+    assert_eq!(
+        why,
+        vec![(Audience::Of(member(0)), out.clone())],
+        "told, alone"
+    );
+    // What each one's Soul is sent: who went off, who stays, and who only passes by.
+    let born = [0, 1, 2].map(|k| (member(k), g.starts[k]));
+    let sent = table_leave::ends_sent(&g.store, &born, band());
+    println!("#8136 {link}: sent to who went, who stays, who passes by: {sent:?}");
+    assert_eq!(sent, [vec![out.unwrap()], vec![], vec![]], "sent, once");
     let (a, r) = at_once(&mut g, 0..1, join);
     assert!(a[0].is_ok() && is_in(&r, 0), "in again: {a:?}");
     g.world.stop();
@@ -140,5 +149,19 @@ fn i12238_who_leads_stops_while_another_is_on_its_way() {
     println!("#12238 the walker: {said:?}");
     assert!(said.len() == 1 && said[0].is_err(), "told: {said:?}");
     assert!(link_of(&r, band(), ":listener", member(1)).is_none());
+    g.world.stop();
+}
+
+/// #8136: who stands up from a table by itself did not go too far from it: its link ends, and no such reason is given.
+#[test]
+fn i8136_who_stands_up_from_a_table_is_not_told_it_went_too_far() {
+    let mut g = Game::new(false);
+    let links = |r: &Replica| r.tree().links_at(member(0)).len();
+    let held = links(&g.now());
+    g.rise(&[0]);
+    let (left, told) = (links(&g.now()), g.events("souls:activity-ended"));
+    println!("#8136 up from the table: {held} links, then {left}, told {told:?}");
+    assert!(left < held, "no longer a player");
+    assert!(told.is_empty(), "it left by itself: {told:?}");
     g.world.stop();
 }
