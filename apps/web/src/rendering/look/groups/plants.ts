@@ -18,6 +18,8 @@ export const plants = {
   dust: 1, dustColour: '#a85f38', dustHigh: 0.45,
   /** A coarser level is drawn once its flat faces stray less than this many CSS pixels from the curve. */
   strayPx: 2.8,
+  /** Of the kinds that stand in woods (`woods`), how many plants have real leaves: the nearest ones, all such kinds together. The others are plain crowns. */
+  leafy: 16,
   /** The least roughness of placed trees, bushes and pot plants, 0: what each has. Such a crown is one smooth body, and
    *  towards a low sun its edge mirrored the sun, white like varnish; leaves do not. Computers only. Keep it under 0.9: from there
    *  'environment-rough' takes part, and a crown dressed again would need another program than the one asked for ahead. */

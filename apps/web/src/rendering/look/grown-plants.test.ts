@@ -186,6 +186,17 @@ void test('of a kind that stands in woods the far ones leave the big draw and ar
   v.instancer.remove('k', 'e_3'); v.run(5000); assert.equal(copied().length, 89); v.undo(); assert.equal(afar().length, 0);
 });
 
+void test('only the nearest plants of woods have leaves, however fine the others could be; other kinds keep theirs', () => {
+  const v = view(30), plants = (v.ctx.record as unknown as { plants: { kinds: GrownKind[]; leafy?: number } }).plants; plants.kinds = [{ ...kind, woods: true }]; plants.leafy = 4;
+  const copied = () => { const at = new THREE.Matrix4(); return v.instancer.group.children.filter((o): o is THREE.InstancedMesh => o.name === 'grown forms, far').flatMap((m) => Array.from({ length: m.count }, (_, i) => { m.getMatrixAt(i, at); return Math.round(at.elements[12] / 10); })); };
+  const leafy = () => { const far = new Set(copied()); return [...Array(30).keys()].filter((i) => !far.has(i)); };
+  v.run(0); const first = leafy(); assert.ok(first.length >= 3 && first.length <= 5, `${first}`); first.forEach((i, n) => assert.equal(i, n)); v.run(150); assert.ok(leafy().length >= 3 && leafy().length <= 5, `${leafy()}`); assert.ok(leafy().includes(15));
+  // a turn of the head changes none of them
+  const before = leafy(); v.ctx.camera.rotation.y = Math.PI; v.run(150); assert.deepEqual(leafy(), before);
+  plants.leafy = 0; v.run(150); assert.deepEqual(leafy(), []); plants.leafy = 100; v.run(150); assert.ok(leafy().length > 6, `${leafy()}`); v.undo();
+  const w = view(30), all = (w.ctx.record as unknown as { plants: { kinds: GrownKind[]; leafy?: number } }).plants; w.run(0); const m = w.drawn()!, levels = () => Array.from({ length: 60 }, (_, i) => m.getGeometryIdAt(i)), fine = levels(); all.leafy = 0; w.run(0.1); assert.deepEqual(levels(), fine, 'a kind that stands alone is not asked'); w.undo();
+});
+
 void test('of the far ones the page draws those it can see, and every other eye all of them', () => {
   const v = view(30), plants = (v.ctx.record as unknown as { plants: { kinds: GrownKind[] } }).plants; plants.kinds = [{ ...kind, woods: true }];
   const camera = v.ctx.camera as THREE.PerspectiveCamera, sun = new THREE.OrthographicCamera(-500, 500, 500, -500, 0.1, 900), at = new THREE.Matrix4(), scene = v.scene;

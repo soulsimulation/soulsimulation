@@ -19,7 +19,8 @@
  *  its own, the same for every viewer. All of a kind is one draw (BatchedMesh); crown and stems pick their level by how far
  *  the flat faces stray from the curve, in pixels, and shadows are cast by a coarse level whatever is drawn. Of a kind with
  *  `woods` every plant whose parts have all come to the coarsest level leaves that draw: such
- *  plants are drawn as copies, one draw a form. Near and far its leaves are plain, so nothing changes in between. */
+ *  plants are drawn as copies, one draw a form. Only the nearest ones of such kinds have finer levels (`leafy` in the look's plants),
+ *  which are the ones with leaves; the coarsest is one bumpy body with the leaves' outline and colours. */
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import type { EntityInstancer } from '../../drawing/EntityInstancer.ts';
@@ -120,7 +121,7 @@ class Kind {
   private counted: (() => void)[] = [];
   private readonly plain: THREE.Material | null;
   /** The eye the levels were last taken for. */
-  private readonly eye = new THREE.Vector3(Infinity, 0, 0); private ppu = 0; private stray = 0;
+  private readonly eye = new THREE.Vector3(Infinity, 0, 0); private ppu = 0; private stray = 0; private within = Infinity;
   /** All levels of all its plants are there, and it is drawn. */
   ready = false;
   /** For the probe: ms it took to grow, and the longest it kept a frame. */
@@ -320,17 +321,21 @@ class Kind {
     if (first && this.afar.length && !atOnce) this.linkFirst(this.afar[0]);
     this.eye.x = Infinity;   // their levels, and who of them is far, anew
   }
-  /** Each group's level for this eye, the coarsest at one distance for all of a plant, as only then it is drawn as a copy; `ppu`: pixels a metre fills one metre away. */
-  levels(eye: THREE.Vector3, ppu: number, strayPx: number) {
+  /** Each group's level for this eye, the coarsest at one distance for all of a plant, as only then it is drawn as a copy; `ppu`: pixels a metre fills
+   *  one metre away; `within`: how far its plants have leaves, a ball of a crown sooner or later than the next. */
+  levels(eye: THREE.Vector3, ppu: number, strayPx: number, within: number) {
     const { mesh } = this; if (!mesh || !this.ready) return;
-    if (this.eye.distanceToSquared(eye) < 0.04 && ppu === this.ppu && strayPx === this.stray) return;   // 20 cm change no level anybody could see
-    let changed = this.eye.x === Infinity; this.eye.copy(eye); this.ppu = ppu; this.stray = strayPx;
+    if (!this.rule.woods) within = Infinity;
+    if (this.eye.distanceToSquared(eye) < 0.04 && ppu === this.ppu && strayPx === this.stray && within === this.within) return;   // 20 cm change no level anybody could see
+    let changed = this.eye.x === Infinity; this.eye.copy(eye); this.ppu = ppu; this.stray = strayPx; this.within = within;
     for (const p of this.placed.values()) this.grown[p.variant].forEach(({ error, sooner, levels }, k) => {
-      const near = Math.max(0.2, p.spheres[k].center.distanceTo(eye) - p.spheres[k].radius), want = pickLevel(STRAYS.map((s, i) => (error * (i < COARSEST ? sooner : 1) * s * p.scale * ppu) / near), p.level[k], { edgePx: strayPx, hysteresis: HYSTERESIS });
+      const near = Math.max(0.2, p.spheres[k].center.distanceTo(eye) - p.spheres[k].radius), want = near > within * sooner * (p.level[k] === COARSEST ? 1 : 1 + HYSTERESIS) ? COARSEST : pickLevel(STRAYS.map((s, i) => (error * (i < COARSEST ? sooner : 1) * s * p.scale * ppu) / near), p.level[k], { edgePx: strayPx, hysteresis: HYSTERESIS });
       if (want !== p.level[k]) { p.level[k] = want; mesh.setGeometryIdAt(p.ids[k], levels[want]); changed = true; }
     });
     if (changed) this.drawFar();
   }
+  /** How far each of its plants is, when it is one of those that stand in woods. */
+  distances(eye: THREE.Vector3, into: number[]) { if (this.ready && this.rule.woods) for (const { around } of this.placed.values()) into.push(around.center.distanceTo(eye) - around.radius); }
   /** For the probe: triangles by level, of the plants in view, and what is stored. */
   tally(view: THREE.Frustum) {
     const plants = LEVELS.map(() => 0), triangles = LEVELS.map(() => 0), { mesh } = this;
@@ -344,6 +349,17 @@ class Kind {
   }
 }
 
+/** Metres within which a plant that stands in woods wears real leaves: as far as the `many`th nearest, of all such kinds together. It is asked for
+ *  anew with each 20 cm the eye moves, as the levels are, and whether a plant is in view does not count: nothing changes as one turns. */
+class Nearest {
+  private readonly eye = new THREE.Vector3(Infinity, 0, 0); private many = 0; private within = Infinity; private readonly far: number[] = [];
+  reach(kinds: Iterable<Kind>, eye: THREE.Vector3, many: number, anew: boolean) {
+    if (!anew && many === this.many && this.eye.distanceToSquared(eye) < 0.04) return this.within;
+    this.eye.copy(eye); this.many = many; this.far.length = 0; for (const k of kinds) k.distances(eye, this.far);
+    return (this.within = this.far.length <= many ? Infinity : many < 1 ? 0 : this.far.sort((a, b) => a - b)[Math.floor(many) - 1]);
+  }
+}
+
 /** What growing may take of a frame, ms; behind the arrival card more. A `?shot` page grows at once. */
 const GROW_MS = 4;
 
@@ -352,7 +368,7 @@ type Surfaces = Record<'patterned' | 'near' | 'far', THREE.MeshStandardMaterial>
 const surface = (name: string, plain = false) => Object.assign(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.55, metalness: 0 }), { name, userData: { [GROWN]: true, ...(plain && { [GROWN_PLAIN]: true }) } });
 
 export function grownPlants(): LookFrame {
-  let kinds = new Map<string, Kind>(), seen = -1, wanted: readonly GrownKind[] | null = null, surfaces: Surfaces | null = null, seer: THREE.Camera | null = null, away: GrowAway | null = null; const sight = new Sight();
+  let kinds = new Map<string, Kind>(), seen = -1, wanted: readonly GrownKind[] | null = null, surfaces: Surfaces | null = null, seer: THREE.Camera | null = null, away: GrowAway | null = null; const sight = new Sight(), nearest = new Nearest();
   /** What is scattered is asked for again now and then, and at once when parts came or went: a wood that comes to rest in the
    *  next picture is drawn from a shared mesh, which is covered already. */
   let scattered: Scattered | null = null, due = 0, shared: THREE.Object3D | undefined, around: THREE.Object3D | undefined;
@@ -406,7 +422,9 @@ export function grownPlants(): LookFrame {
       sight.aim(camera);
       let shown = false;
       // placed first: that may begin a wait for a program, and the published ones go only when there is none
-      for (const k of kinds.values()) { if (moved || fresh) k.place(instancer, shot); if (k.cover((shared?.children ?? []) as THREE.InstancedMesh[])) shown = true; k.levels(camera.position, ppu, plants.strayPx); k.look(); }
+      for (const k of kinds.values()) { if (moved || fresh) k.place(instancer, shot); if (k.cover((shared?.children ?? []) as THREE.InstancedMesh[])) shown = true; }
+      const within = nearest.reach(kinds.values(), camera.position, plants.leafy, moved || fresh || shown);
+      for (const k of kinds.values()) { k.levels(camera.position, ppu, plants.strayPx, within); k.look(); }
       if (fresh || shown) instancer.revision++;   // shown: they were placed while their program was linked, so the kept shadows are still the published plants'
       if (arrivalOver()) away?.forget();
       seen = instancer.revision;
