@@ -1,6 +1,6 @@
 import {memo,useEffect,useLayoutEffect,useMemo,useRef,useState,useSyncExternalStore,type CSSProperties} from 'react';
 import {requestBroadcast,requestFollowSoul} from '../souls/follow-soul-request.ts';
-import {soulColours} from '../souls/soul-colours.ts';
+import {COLOURS,soulColours} from '../souls/soul-colours.ts';
 import {loadAlone} from '../start/quietly.ts';
 import {buildNodes} from '../v2-engine/creator-build.ts';
 import type {NodeRec} from '../v2-engine/source/source.ts';
@@ -46,8 +46,8 @@ export function SoulChat({log,version,tick,worldName,handle,cameraMode,poseOf,he
   for(const r of log.rows){if(r.p!==undefined)continue;if(now-r.at>HERE_MS||r.replay){r.p=null;r.place=null;continue;}if(places){r.p=poseOf(r.soulId);r.place=r.p?places.of(r.p):null;}}
   return chatGroups(tick===null?log.rows:log.rows.filter(r=>r.tick<=tick),open);
  },[log,version,upTo,open,places]);// eslint-disable-line react-hooks/exhaustive-deps -- `upTo` says when the picture's tick changes what is shown
- // no two who talk here have one colour while there is another left, whoever spoke last first; the subtitles take the same
- const colours=useMemo(()=>soulColours.of([...new Set(groups.map(g=>g.soulId).reverse())],'soul chat'),[groups]);
+ // the last eight to talk each have a colour of their own, so neighbours never share one, however many Souls there are; the subtitles take the same
+ const colours=useMemo(()=>{const ids=[...new Set(groups.map(g=>g.soulId).reverse())],out=new Map(ids.map(id=>[id,soulColours.liked(id)]));for(const [id,c] of soulColours.of(ids.slice(0,COLOURS.length),'soul chat'))out.set(id,c);return out;},[groups]);
  // the words the subtitles show now: their row is lit, so that the two are read as one
  const said=new Set((subtitlesOnAir()?.speaking??[]).map(s=>s.soulId)),lit=new Set<string>();
  if(said.size)for(let i=groups.length-1,left=new Set(said);i>=0&&left.size&&i>groups.length-40;i--){const g=groups[i]!;if(g.kind==='said'&&left.delete(g.soulId))lit.add(g.lines.at(-1)!.key);}

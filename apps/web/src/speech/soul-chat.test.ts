@@ -3,6 +3,7 @@
 import test from 'node:test'; import assert from 'node:assert/strict';
 import { createDialogueStore, ingestDialogue, type DialogueEdgeMessage } from './dialogue-threads.ts';
 import { CHAT_ROWS, CHAT_RUN, chatGroups, shortLine, SoulChatLog, type ChatRow } from './soul-chat.ts';
+import { COLOURS, SoulColours } from '../souls/soul-colours.ts';
 import { firstChatView } from './chat-open.ts';
 import { talkOf, speechOf } from '../v2-engine/take-speech.ts';
 import { privateTurnOf } from '../v2-engine/take-talk.ts';
@@ -75,4 +76,13 @@ test('closed by default, remembered per browser, and open on air only when the a
   assert.deepEqual(firstChatView('', kept('1')), { open: true, calm: false, air: false });
   assert.deepEqual(firstChatView('?onair=1', kept('1')), { open: false, calm: false, air: false }, 'a stream shows what its address says, whoever used the browser');
   assert.deepEqual(firstChatView('?onair=1&chat=1', null), { open: true, calm: true, air: true });
+});
+
+test('with many more Souls than colours the last eight to talk still have eight, so neighbours never share one', () => {
+  const colours = new SoulColours(), talk: string[] = []; let seed = 7;
+  for (let i = 0; i < 400; i++) {
+    seed = (seed * 48271) % 2147483647; talk.push(`s_${seed % 20}`);
+    const ids = [...new Set([...talk].reverse())].slice(0, COLOURS.length), of = colours.of(ids, 'soul chat');
+    assert.equal(new Set(ids.map((id) => of.get(id))).size, ids.length);
+  }
 });
