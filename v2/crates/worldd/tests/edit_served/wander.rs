@@ -221,7 +221,9 @@ fn i12300_a_wander_goes_past_one_who_naps_there() {
     let t = track(&log, bodies[1]);
     let (gone, off) = on_it(&t, &LAWN);
     let near = t.iter().map(|p| sim::spots::flat(*p, lies)).min().unwrap();
-    println!("#12300 | past one who naps at {lies:?}: {gone} µm on it, {off} off it, {near} from them at the nearest");
+    println!(
+        "#12300 | past one who naps at {lies:?}: {gone} µm on it, {off} off it, {near} from them at the nearest"
+    );
     assert!(gone >= 35 * M && off == 0 && near > 500_000);
 }
 
