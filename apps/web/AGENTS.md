@@ -41,5 +41,5 @@ From the repo root:
 pnpm test:mars                          # the tests of src/people, src/things and src/replay
 bash tools/test-harness/web-suite.sh    # all the others
 pnpm --filter @souls/web exec tsc --noEmit -p .
-pnpm --filter @souls/web lint
+pnpm lint                               # advice: it holds nothing up
 ```

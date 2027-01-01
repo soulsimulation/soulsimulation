@@ -3,7 +3,7 @@
 //
 // The numbers are #1752's (tools/playtest/eval/measure.mjs, report.mjs). This module only cuts the run into instruction
 // windows and feeds them in. What a seat left is PRIVATE: never attach it.
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readdirSync, writeFileSync } from 'node:fs';
 import { join, relative, resolve } from 'node:path';
 import { readJson, readJsonl, writeJson } from '../lib/jsonl.mjs';
 import { seatStats, judge, summarize, validateBattery } from '../eval/measure.mjs';

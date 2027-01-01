@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { CORE_KIT, WorldModel, applyBatch, coreRef, hashOf, type Op } from './index.ts';
+import { CORE_KIT, WorldModel, applyBatch, coreRef, hashOf } from './index.ts';
 const fresh = () => { const w = new WorldModel({ constants: { extent: 100, ground: 'land' }, seed: 'meaning' }); for (const d of CORE_KIT) w.defineDef(d, 'core', 0); return w; };
 const act = (w: WorldModel, ops: unknown[], trusted = false) => { const r = applyBatch(w, { ops }, 'god', 1, { trusted }); assert.equal(r.result.accepted, true, JSON.stringify(r.result)); return r; };
 const place = (name: string, x: number, about?: unknown) => ({ op: 'place', def: coreRef('bench'), name, p: [x, 0], about });

@@ -8,7 +8,6 @@ import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { CHARACTER_WIRE } from '../people/character-wire.ts';
 import { REACH_LEAN_OUT, setHumanGround } from '../people/humans.ts';
-import { palm } from '../people/rig.ts';
 import { CONTACT_FADE, WorldIdleLife } from '../people/WorldIdleLife.ts';
 import { AT, template, type Reach, alongAt, DEG, type Frame, play, ONE_FRAME, REACHES, afterIdleLife } from './hand-reach-fixture.ts';
 

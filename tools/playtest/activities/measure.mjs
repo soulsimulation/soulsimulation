@@ -22,7 +22,7 @@
 // Fake minds only, loopback only; the run folder is `.local/activities/<time>/` (private: local addresses). Needs what
 // showcase.mjs needs, and `gh` for the pinned client.
 import { execFile } from 'node:child_process';
-import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { join, resolve } from 'node:path';
 import { promisify } from 'node:util';

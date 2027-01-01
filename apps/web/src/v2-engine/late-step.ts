@@ -3,7 +3,7 @@
 // way in the world, step for step, only later. Where it went is never made up.
 import { carryHeadings } from './carry-heading.ts';
 import { STILL_US } from './still-time.ts';
-import { riseLand, type SeatMove } from './take-gestures.ts';
+import { riseLand } from './take-gestures.ts';
 import { holdLineAt } from './take-holds.ts';
 import { positionAt, TICK_US, type Body, type WorldSample } from './takes.ts';
 

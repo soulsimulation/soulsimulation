@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { sha256, stableStringify, hashOf } from './hash.ts';
+import { sha256, stableStringify } from './hash.ts';
 import { dacos, dasin, datan, datan2, dcos, dexp, dlog, dsin, dtan } from './math.ts';
 
 test('sha256 matches node:crypto', () => {

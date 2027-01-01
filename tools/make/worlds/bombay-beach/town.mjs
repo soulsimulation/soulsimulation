@@ -5,7 +5,7 @@
 // that is lived on, and a small hash that says which ones. How the lots and the small lanes lie, how full the parts of the town are (in round
 // figures), where its named places stand (to some metres), and what homes, yards and places look like follow, by eye, what is seen from
 // the air and from the streets. Nothing is traced; no building outline and no real house is used.
-import { AVENUES, STOPS, STREETS, avenueX, shoreZ, streetZ } from './layout.mjs';
+import { AVENUES, STOPS, avenueX, shoreZ, streetZ } from './layout.mjs';
 
 const X = avenueX, Z = streetZ, r2 = (v) => Math.round(v * 100) / 100;
 /** The same every time: no randomness but this small hash. */

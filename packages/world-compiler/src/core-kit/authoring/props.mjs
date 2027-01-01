@@ -1,7 +1,7 @@
 // Street and yard props (L4), ported from the Eden street-prop kit
 // (mars/viewer/app/engine-view/content/assets/eden-street-props/kit.ts): same sizes, palette and
 // parts, drawn as rounded low-poly kit/2. Origin on the ground, front +z.
-import { box, cap, cbox, cone, cyl, kitDef, lathe, limb, perch, rbox, seat, sph, surface, tor } from './dsl.mjs';
+import { box, cap, cbox, cone, cyl, kitDef, lathe, limb, perch, seat, sph, surface, tor } from './dsl.mjs';
 
 const IRON = '#2f3633', WOOD = '#9a6b46', DWOOD = '#6e4a30', LEAF = '#4f7f3a', LEAF2 = '#5f9142', TERRA = '#b5653e', STONE = '#b8b2a5', BRASS = '#b8913f';
 const BLOOMS = ['#d9567a', '#f1c84b', '#e9eef0', '#9a6fd0', '#e7844a'];
