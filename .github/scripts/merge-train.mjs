@@ -400,13 +400,20 @@ export function next({ repo, maintainer, notifyIssue, freeze = null, api = { gh,
         events: labels.includes(APPROVED_LABEL) ? api.ghAll(`repos/${repo}/issues/${n}/events?per_page=100`) : [], labels, maintainer });
     }
     const why = blocker({ pr, tier, files, approved, defaultBranch });
+    let held = null;
     if (why === 'awaiting-approval') {
+      // Queued before a push or a label put it behind the gate: taken back out, or it lands once its checks are green.
+      // Out of auto-merge it keeps merge:ready; out of the queue itself it leaves the train like any other drop.
+      if (queue && queued(stateOf(n))) {
+        held = api.hold(stateOf(n));
+        states.set(n, { ...stateOf(n), isInMergeQueue: false, autoMergeRequest: null });
+      }
       const comments = api.ghAll(`repos/${repo}/issues/${n}/comments?per_page=100`);
       if (!comments.some(c => String(c.body).startsWith(AWAITING))) {
         api.comment(repo, n, `${AWAITING}\nMerge train: this PR ${owned.length ? `touches \`${owned[0]}\`, which only the maintainer merges` : `is ${tier}`}, so it waits for @${maintainer}'s approving review (or, on a PR they authored, the \`${APPROVED_LABEL}\` label added by them). It stays queued and goes on the next run after approval.`);
       }
     }
-    if (why) { skipped.push({ pr: n, tier, why }); continue; }
+    if (why) { skipped.push({ pr: n, tier, why, ...(held ? { held } : {}) }); continue; }
     if (queue) {
       const qs = stateOf(n);
       const checks = queued(qs) && !qs.isInMergeQueue ? summarizeChecks({ ...readChecks(api, repo, pr.head.sha), required: DEFAULT_CHECKS }) : null;

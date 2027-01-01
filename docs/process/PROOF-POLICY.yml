@@ -1,5 +1,5 @@
-# How much proof a change needs. Agents, reviewers and the merge train all read this one file. Who reads a change and who
-# signs it is the same at every tier: docs/process/agent-workflow.md#review.
+# How much proof a change needs. Agents, reviewers and the merge train all read this one file. Who reads a change:
+# docs/process/agent-workflow.md#review; what the train holds for the maintainer: #the-merge-train there.
 #
 # A change's tier is the highest tier any changed path maps to (`paths`, first match per file wins). A `tier:Tn`
 # label on the PR can raise it, never lower it. T4 is the release head only (release.yml), not a path tier.

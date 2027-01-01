@@ -57,7 +57,7 @@ test('every prefix of the path map has its own rule (the two maps stay in step)'
   for (const [prefix] of SCOPE_RULES) assert.notEqual(tierForFile(`${prefix}x/y.ts`, policy).rule, 'default_tier', prefix);
 });
 
-// K15 (#2637): Engine v2 is T1 until the cut-over, docs included, and never runs today's release gate.
+// K15 (#2637): the engine is T1, docs included, and its scope in the path map is none.
 test('a v2/-only change is T1 with scope none', () => {
   for (const file of ['v2/crates/seed/src/lib.rs', 'v2/docs/TRUNK.md', 'v2/Cargo.toml', 'v2/tools/ci.sh']) {
     assert.deepEqual(tierForFile(file, policy), { tier: 'T1', rule: 'v2/' }, file);

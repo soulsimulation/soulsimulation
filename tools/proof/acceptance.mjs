@@ -424,7 +424,7 @@ export function renderComment(result, { required = [], files = [], raisedByLabel
   const mark = ok => ok === true ? 'ok' : ok === false ? '**missing**' : '-';
   const req = result.required ?? { ok: result.ok, problems: [] };
   const out = [MARKER, `### Proof check: ${req.ok ? '`proof-ok` passes' : '`proof-ok` fails'}`, ''];
-  if (req.problems.length) out.push('**Blocking** (the required minimum: an issue link, a one-line summary, no device details, and the maintainer\'s sign-off at T3-T4)', ...req.problems.map(p => `- ${p}`), '');
+  if (req.problems.length) out.push('**Blocking** (the required minimum: an issue link, a one-line summary, no device details, and the maintainer\'s sign-off where the merge train asks it)', ...req.problems.map(p => `- ${p}`), '');
   if (ciRun) out.push(`CI run at the head: ${ciRun}`, '');
   out.push(result.ok ? 'Journal entry: complete.' : 'Journal entry: **advisory**. The items below are warnings; they never fail `proof-ok` (docs/process/agent-workflow.md#pr-body).', '');
   const top = files.filter(f => f.tier === result.tier).slice(0, 4).map(f => `\`${f.file}\``);
@@ -452,7 +452,7 @@ export function renderComment(result, { required = [], files = [], raisedByLabel
   const advice = result.problems.filter(p => !req.problems.some(q => q === p || q.endsWith(`: ${p}`)));
   if (advice.length) out.push('', '**Advice** (warnings: fix what is worth fixing; none of these fails `proof-ok`)', ...advice.map(p => `- ${p}`));
   if (result.warnings.length) out.push('', '**Warnings**', ...result.warnings.map(w => `- ${w}`));
-  out.push('', '<sub>Updated on every edit, push, label and review. How to fill it: `.claude/skills/journal/SKILL.md`. T3-T4 also need the maintainer\'s sign-off (`tools/proof/gate.mjs`). A maintainer can waive with the `proof:waived` label.</sub>');
+  out.push('', '<sub>Updated on every edit, push, label and review. How to fill it: `.claude/skills/journal/SKILL.md`. T3-T4 and the pages only the maintainer merges also need his sign-off (`tools/proof/gate.mjs`). A maintainer can waive with the `proof:waived` label.</sub>');
   const comment = out.join('\n');
   assertPublishable(comment);
   return comment;

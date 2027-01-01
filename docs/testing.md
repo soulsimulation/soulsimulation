@@ -301,8 +301,9 @@ and the usual path map decides; a changelog fragment beside other files selects 
 the v2 legs, which load them. The list is
 `LOW_RISK` in `.github/scripts/ci-scope.mjs`. The push to main after a merge selects the same light set.
 
-To merge, enqueue the PR: `gh pr merge <n> --squash` (add `--auto` to enqueue once its checks are green), or label it
-`merge:ready` for the merge train, which does the same. The decision is `windowFor` and `windowed` in
+To merge, label the PR `merge:ready` for the merge train. One the train would not hold
+([what it holds](process/agent-workflow.md#the-merge-train)) can also be enqueued directly: `gh pr merge <n> --squash` (add
+`--auto` to enqueue once its checks are green). The decision is `windowFor` and `windowed` in
 `.github/scripts/ci-scope.mjs`.
 
 ### CI on main

@@ -1,6 +1,6 @@
 ---
 name: journal
-description: Run one milestone the way this repo records work. Write acceptance criteria into the issue before any edit, build, run focused checks, record the proof (uncut clips, images, a proof.json summary), self-audit, then fill the PR as the milestone's journal entry. T3/T4 merges require maintainer approval; independent authorized batch work can continue. Use when picking up an issue (agent:ready or assigned), when starting any change bigger than a typo, when a PR's proof-ok check fails, or when asked to "write acceptance first", "journal this", "fill the PR" or "do it with proof".
+description: Run one milestone the way this repo records work. Write acceptance criteria into the issue before any edit, build, run focused checks, record the proof (uncut clips, images, a proof.json summary), self-audit, then fill the PR as the milestone's journal entry. T3/T4 merges require maintainer approval; independent authorized batch work can continue. Use when picking up an issue (agent:ready or assigned), when starting any change bigger than a typo, when a PR's text lacks its proof, or when asked to "write acceptance first", "journal this", "fill the PR" or "do it with proof".
 ---
 
 # journal: one milestone, acceptance first, proof at the end

@@ -289,7 +289,8 @@ export function formatAgenda(a) {
   const tasksSince = r ? a.rows.filter(x => x.pr?.mergedAt && x.pr.mergedAt >= r.at).map(x => `#${x.number}`) : [];
   out.push(r ? `**Release:** last ${r.tag} at ${r.at.slice(0, 16)}Z; ${r.mergedSince} PRs merged since, ${tasksSince.length} of them ${a.plan ? 'plan' : 'agenda'} tasks${tasksSince.length ? ` (${tasksSince.join(', ')})` : ''}.` : '**Release:** none published.');
   const gene = a.rows.filter(x => x.waits?.startsWith('maintainer'));
-  out.push('', '## Needs Gene', '', ...(gene.length ? gene.map(x => `- #${x.number} PR #${x.pr.number}: ${x.tier} sign-off`) : ['- No task PR waits on a maintainer sign-off.']));
+  out.push('', '## Needs Gene', '', ...(gene.length ? gene.map(x => `- #${x.number} PR #${x.pr.number}: ${x.tier} sign-off`) : ['- No task PR waits on a maintainer sign-off.']),
+    '', 'T3 and T4 only. A PR held for a page only the maintainer merges shows in the ready list (`waits:awaiting-approval`).');
   if (a.needsGene) out.push('', `From the ${a.plan ? 'plan' : 'agenda'}:`, '', a.needsGene);
   if (a.elsewhere?.length) out.push('', 'In the plan, and not looked up here (another repository, or no number):', '', ...a.elsewhere.map(x => `- ${x}`));
   const lanes = [...new Set(a.rows.map(x => x.lane))];

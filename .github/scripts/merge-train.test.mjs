@@ -565,6 +565,18 @@ test('queue: an unapproved T3 is not enqueued; an approved one is', () => {
   assert.deepEqual(queueTrain({ prs: { 20: {} }, files, approved: [20] }).run().enqueued, [20]);
 });
 
+test('queue: a PR already on auto-merge or in the queue is taken out when it comes to need the maintainer, and only then', () => {
+  const on = { autoMergeRequest: { enabledAt: 'now' } }, inside = { isInMergeQueue: true, ...on };
+  const filesFor = { 20: ['docs/a.md', 'AGENTS.md'], 21: ['packages/engine-mars/src/nav.ts'], 22: ['.claude/agents/lane.md'], 23: ['docs/a.md'] };
+  const t = queueTrain({ prs: { 20: {}, 21: {}, 22: {}, 23: {} }, state: { 20: on, 21: inside, 22: on, 23: on }, filesFor, approved: [22] });
+  const r = t.run();
+  assert.deepEqual(t.reads.held, [20, 21], 'the approved one and the one nobody has to approve stay');
+  assert.deepEqual(r.skipped.filter(s => s.why === 'awaiting-approval'), [
+    { pr: 20, tier: 'T0', why: 'awaiting-approval', held: 'disablePullRequestAutoMerge' },
+    { pr: 21, tier: 'T3', why: 'awaiting-approval', held: 'dequeuePullRequest' }]);
+  assert.deepEqual([r.enqueued, t.reads.ejected], [[], []]);
+});
+
 const FORK = sha => ({ head: { ref: 'main', sha, repo: { full_name: 'someone/r' } } });
 
 test('queue: a fork\'s PR is refused whatever its labels, with one log line and nothing on the PR; our own go as before', t => {
@@ -620,12 +632,15 @@ test('workflow: every required check reports on merge_group, and queue entries n
   for (const f of ['proof-check.yml', 'changelog-check.yml']) assert.doesNotMatch(read(f), /exit 1\s*$|^\s+if: .*draft/m, f);
 });
 
-test('workflow: only a label being added starts the train or the kick; removing one does not', async () => {
+test('workflow: a label being added or a push to a ready PR starts the train; removing a label does not', async () => {
   const { readFileSync } = await import('node:fs');
   const yml = readFileSync(new URL('../workflows/merge-train.yml', import.meta.url), 'utf8');
   for (const label of ['merge:ready', 'approved:maintainer']) {
     assert.match(yml, new RegExp(`github\\.event\\.action == 'labeled' && github\\.event\\.label\\.name == '${label}'`));
   }
+  // A push to a ready PR does too: auto-merge outlives it, and the new commit may touch what only the maintainer merges.
+  assert.match(yml, /types: \[labeled, unlabeled, dequeued, synchronize\]/);
+  assert.match(yml, /github\.event\.action == 'synchronize' && contains\(github\.event\.pull_request\.labels\.\*\.name, 'merge:ready'\)/);
 });
 
 test('workflow: the relays run for this repository\'s own branches only; a fork\'s read-only token could not dispatch', async () => {
