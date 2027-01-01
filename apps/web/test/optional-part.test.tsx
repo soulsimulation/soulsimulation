@@ -70,7 +70,11 @@ test('A3: a God Mode panel whose import rejects stays in its own boundary; the w
     assert.equal(retry[0]!.textContent, 'God Mode did not load · Try again');
     const press = Object.entries(retry[0]!).find(([k]) => k.startsWith('__reactProps'))?.[1] as { onClick(): void };
     await act(async () => { press.onClick(); }); await act(async () => { await new Promise((r) => setTimeout(r, 1500)); });
-    assert.equal(container.find('data-part-failed')[0]?.textContent, 'God Mode did not load · Reload the page', 'asked again and gone for good: only the page loaded anew brings it');
+    assert.equal(container.find('data-part-failed')[0]?.textContent, 'God Mode did not load · Reload the page', 'asked again and failed again: the page loaded anew');
+    let origin = 0, plain = 0; const g = globalThis as Record<string, unknown>; g.location = { reload: () => { plain++; } };
+    const anew = () => (Object.entries(container.find('data-part-failed')[0]!).find(([k]) => k.startsWith('__reactProps'))?.[1] as { onClick(): void }).onClick();
+    anew(); assert.deepEqual([origin, plain], [0, 1]); g.__soulsFromOrigin = () => { origin++; }; anew(); delete g.__soulsFromOrigin;
+    assert.deepEqual([origin, plain], [1, 1], 'a page whose code came from the CDN is loaded anew from the origin: the file may be missing only there');
     assert.equal(container.find('data-world').length, 1);
   } finally {
     await act(async () => { closeGod(); root.unmount(); });

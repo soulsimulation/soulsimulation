@@ -148,7 +148,7 @@ import {WorldRenderedVisibility} from '../camera/WorldRenderedVisibility.ts';
 import {WorldFollowMotion} from '../camera/WorldFollowMotion.ts';
 import {FollowGap} from '../camera/follow-gap.ts';
 import { godFeature } from '../god-ui/features.ts';
-import { retryImport } from '../start/retry-import.ts';
+import { retryImport } from '../start/retry-import.ts';import { followCode } from '../camera/follow-load.ts';
 import { loadAlone } from '../start/quietly.ts';
 import { useGod } from '../god-ui/god-store.ts';
 import { godPanelNow } from '../god-ui/god-early.ts';
@@ -458,7 +458,7 @@ export function LiveWorld({ sim, selected, onSelect, onThing, onChipNote, onView
     if(new URLSearchParams(location.search).get('camera-log')==='1')void import('../camera/log.ts').then(m=>{if(abort.signal.aborted)return;const soul=(id:string|null)=>id?context.current.sim.conn.replica.souls.get(id)?.entityId??null:null;cameraLog=m.startCameraLog({camera,canvas:renderer.domElement,look:()=>controls.target,tick:()=>shown.current.tick,mode:()=>context.current.cameraMode,held:()=>context.current.cameraMode==='follow'&&followView.held,shot:()=>{const k=renderer.domElement.dataset.cameraShot??'',i=k.indexOf(':');return context.current.cameraMode==='follow'?{shot:'follow',reason:followView.rule.name}:{shot:i<0?k:k.slice(i+1),reason:i<0?'':k.slice(0,i)};},primary:()=>context.current.cameraMode==='broadcast'?broadcast.subject:soul(context.current.selected),bodies:()=>[...context.current.sim.conn.replica.souls.values()].map(x=>x.entityId),position:id=>shown.current.entities[id]?.p??null,object:id=>people?.bodyObject(id)??floaters.object(id)??standIns.getObjectByName(id)??null,floater:id=>{const e=shown.current.entities[id],body=recordedBody(records[id]?.body,e?.state??{});if(body?.family!=='floater')return null;const d=drawnHeads.place(floaters.object(id),floaterBody(body).radius,performance.now());return d?{top:[d.x,d.y,d.z],centre:[d.x,(d.y+(d.under??d.y))/2,d.z]}:null;},/* #7054: the drawn floater, not its ground point */riding:(id,p)=>shown.current.entities[id]?.activity==='ride'||ridingCarrier(p,rideCarriers)?1:0,roots:()=>visualObstructionRoots()});abort.signal.addEventListener('abort',()=>cameraLog?.dispose());});
     // C08 #5348, C13 #5353: by default (not ?camera=old) Follow goes to the planner (camera/follow-page.ts, its own chunk) while the viewer's hand is off
     let newFollow:import('../camera/follow-page.ts').NewFollow|null=null,plannerFilms:typeof import('../camera/follow-page.ts').plannerFilms|null=null,handTakes:typeof import('../camera/follow-page.ts').handTakes|null=null,handOf:typeof import('../camera/follow-page.ts').handOf|null=null,newFollowOwns=false,followInputAt=-Infinity;
-    if(newCamera())void retryImport('Follow camera',()=>import('../camera/follow-page.ts')).then(m=>{if(!abort.signal.aborted){newFollow=new m.NewFollow();plannerFilms=m.plannerFilms;handTakes=m.handTakes;handOf=m.handOf;}}).catch(()=>{});
+    const followOn=newCamera()?followCode(m=>{if(!abort.signal.aborted){newFollow=new m.NewFollow();plannerFilms=m.plannerFilms;handTakes=m.handTakes;handOf=m.handOf;}}):null;
     // #5389: with ?steer=1 a drag or a zoom in a Follow the planner films steers it (the change of bearing and of distance
     // about the look point); without it the old Follow carries the viewer's view, as before
     const steering=steerFollow(),steered=(before:THREE.Vector3,after:THREE.Vector3)=>{
@@ -1255,6 +1255,7 @@ export function LiveWorld({ sim, selected, onSelect, onThing, onChipNote, onView
         if (q) focus = spot.set(q[0], q[1], q[2]);
       }
       ring.visible = !!focus;
+      followOn?.(following?soulId??null:null);
       if (!following) {followed = null;followView.reset();followMotion.reset();followTick=null;followEpoch=null;}
       // C08: the planner has the camera in a Follow of a Soul, live or past (#5365: in the past it films the Soul alone), until the viewer's hand touches it. A drag or a zoom
       // takes the camera at once and the old Follow carries the viewer's view, as today; the planner has it again when

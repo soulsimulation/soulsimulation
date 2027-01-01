@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import vm from 'node:vm';
-import { ALONE } from './app-cdn.ts';
+import { ALONE, FROM_ORIGIN } from './app-cdn.ts';
 import { APP_CDN_HANG_MS, PHASE2_FALLBACK_MS, PHASE2_FILL, PHASE2_GLOBAL, SOCKET_FALLBACK_MS, phasedLoaderScript, rewritePhasedHtml } from './phased-entry.ts';
 import { phasedEntryWanted } from './snapshot-prefetch.ts';
 import { pickQualityTier } from '../drawing/quality-tier.ts';
@@ -147,10 +147,10 @@ function runCdn(js: string, config: unknown, search = '') {
   const blobs: string[] = [], revoked: string[] = [], arrived: string[] = [], window = on({ __soulsPhased: false, __simConfig: config, Worker });
   const URL_ = Object.assign(function (u: string, b?: string) { return new URL(u, b); }, { createObjectURL: (b: { text: string }) => { blobs.push(b.text); return `blob:https://soul.game/${blobs.length}`; }, revokeObjectURL: (u: string) => { revoked.push(u); } });
   class Blob { text: string; constructor(parts: string[]) { this.text = parts.join(''); } }
-  const performance = { getEntriesByType: (type: string) => type === 'resource' ? arrived.map((name) => ({ name })) : [] };
+  const marks: string[] = [], performance = { getEntriesByType: (type: string) => type === 'resource' ? arrived.map((name) => ({ name })) : [], getEntriesByName: (name: string) => marks.filter((m) => m === name) };
   vm.runInNewContext(js, { window, document, location, URL: URL_, Blob, performance, setTimeout: (f: () => void, ms: number) => { timers.push({ f, ms }); return timers.length; } });
   const after = (ms: number) => { const due = timers.filter((t) => t.ms === ms); due.forEach((t) => t.f()); return due.length; };
-  return { added, replaced, window, Original: Worker, blobs, revoked, arrived, after };
+  return { added, replaced, window, Original: Worker, blobs, revoked, arrived, marks, after };
 }
 
 test('#4986: where the launcher says the build is on the asset CDN, both phases are asked for there, by file name', () => {
@@ -229,6 +229,10 @@ test('#4986 review: a hung CDN, a lazy chunk or style that fails, a worker that 
   assert.deepEqual(wk.replaced, []);
   cdnWorker.fire('error', { type: 'error' });
   assert.deepEqual(wk.replaced, ['/w/eden/?appcdn=0#watch']);
+  // #11100: once the world is seen it does not: whoever started it goes on without it
+  const seen = runCdn(js, { appCdn: CDN }); new (seen.window.Worker as unknown as new (u: string, o?: unknown) => object)(`${CDN}history-worker-D7OBKG8k.js`, { type: 'module' });
+  seen.marks.push('sim:card-done'); seen.Original.made.at(-1)!.fire('error', { type: 'error' }); assert.deepEqual(seen.replaced, [], 'the viewer keeps their place');
+  (seen.window[FROM_ORIGIN] as () => void)(); assert.deepEqual(seen.replaced, ['/w/eden/?appcdn=0#watch'], 'the viewer presses for it: from the origin');
   // the blob it started from is freed once the worker has read it
   assert.equal(wk.after(60_000), 1); assert.deepEqual(wk.revoked, ['blob:https://soul.game/1']);
   // never a loop: after the reload (?appcdn=0) none of it is armed
@@ -236,7 +240,7 @@ test('#4986 review: a hung CDN, a lazy chunk or style that fails, a worker that 
     const r = runCdn(js, { appCdn: CDN }, search);
     assert.equal(r.window.listens('vite:preloadError'), 0);
     assert.equal(r.after(APP_CDN_HANG_MS), 0, 'no hang timer');
-    assert.equal(r.window.Worker, r.Original);
+    assert.equal(r.window.Worker, r.Original); assert.equal(r.window[FROM_ORIGIN], undefined);
     assert.deepEqual(r.replaced, []);
   }
   // and a page whose config names no CDN: as before

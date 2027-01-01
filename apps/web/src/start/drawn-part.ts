@@ -1,6 +1,6 @@
 // Small parts that say how a body is drawn (a hug, hands on a lap, a held guitar): fetched once somebody does it, so the first picture waits for none of
 // them. Until one is here, or without it, that body is drawn more plainly. So one that doesn't come must not load the page anew, where the viewer loses
-// where they had looked (#11100): it is asked for again, quietly. After the last try (on the day of a release its old name can be gone for good) the page
+// where they had looked (#11100): it is asked for again, quietly. After the last try (on the day of a release its old name may be gone) the page
 // goes on without it and says so once, for all such parts together.
 import { whenMarked } from './arrival-marks.ts';
 import { loadAlone } from './quietly.ts';
@@ -34,7 +34,7 @@ const onceOnline = <T>(load: () => Promise<T>): Promise<T> => loadAlone(load, of
   await new Promise<void>((back) => window.addEventListener('online', () => back(), { once: true }));
   return load();
 });
-/** The part, or null when it did not come for good. Never rejects. `name`: what a report calls it. */
+/** The part, or null when no try brought it. Never rejects. `name`: what a report calls it. */
 export const drawnPart = <T>(name: string, load: () => Promise<T>, again: readonly number[] = AGAIN_MS): Promise<T | null> =>
   retryImport(name, () => onceOnline(() => loadAlone(load)), again).catch(() => { say(); return null; });
 /** A part without which the picture is wrong, not only plainer: how people are made, the looks of Souls, the look of a world, a site being built.

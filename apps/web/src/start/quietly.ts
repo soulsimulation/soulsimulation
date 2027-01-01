@@ -1,5 +1,13 @@
-/** app-cdn.ts's own name for it, held to it by the type: importing it would tie the chunk that lazy parts share to main (vite.config.ts vendorGroups). */
+/** app-cdn.ts's own names, held to them by the type: importing it would tie the chunk that lazy parts share to main (vite.config.ts vendorGroups). */
 const ALONE: typeof import('./app-cdn.ts').ALONE = '__soulsAlone';
+
+const FROM_ORIGIN: typeof import('./app-cdn.ts').FROM_ORIGIN = '__soulsFromOrigin';
+
+/** The page anew, because the viewer pressed for it: from the origin where its code came from the CDN. A file that fails only there would fail again. */
+export function pageAnew(): void {
+  const origin = (globalThis as unknown as Record<string, (() => void) | undefined>)[FROM_ORIGIN];
+  if (origin) origin(); else location.reload();
+}
 
 /** Runs `go` when the page has a moment, 2 s from now at the latest; returns what calls it off. Safari has no such moment
  *  to ask for: 300 ms there. */

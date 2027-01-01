@@ -4,13 +4,14 @@
 // and everything else on the page go on; only an error outside every part reaches the root (boot-boundary.tsx).
 import { Component, lazy, useState, type ComponentType, type ReactNode } from 'react';
 import { report, scriptName } from './client-errors.ts';
+import { pageAnew } from './quietly.ts';
 import { errorText, importFailure, retryImport } from './retry-import.ts';
 
 /** What a failed part shows in its place: `retry` loads and draws it again. `again`: that was pressed once and it failed again, as on the day of a
- *  release, when its old name is gone for good: then only the page loaded anew brings it. */
+ *  release, when its old name may be gone: then the page loaded anew brings it. */
 export type FailedProps = { name: string; retry: () => void; again?: boolean };
 export type FailedView = ComponentType<FailedProps>;
-const press = ({ retry, again }: FailedProps) => again ? () => location.reload() : retry, says = ({ name, again }: FailedProps) => `${name} did not load · ${again ? 'Reload the page' : 'Try again'}`;
+const press = ({ retry, again }: FailedProps) => again ? pageAnew : retry, says = ({ name, again }: FailedProps) => `${name} did not load · ${again ? 'Reload the page' : 'Try again'}`;
 
 /** The default: one small button where the part would be. */
 export function QuietRetry(p: FailedProps) {

@@ -54,7 +54,8 @@ test('fails for good, as when its old name is gone after a release: the page goe
 
 test('the line takes no touch and stands below the top bar, not on the chip at the foot of a phone', () => {
   const rule = (of: string, css: string) => readFileSync(new URL(css, import.meta.url), 'utf8').match(new RegExp(`^\\${of} ?\\{([^}]*)`, 'm'))![1], line = rule('.part-missing', './styles.css');
-  assert.match(line, /pointer-events: none/); assert.match(line, /top: calc\(var\(--app-hud-bottom/); assert.doesNotMatch(line, /bottom: /); assert.match(rule('.soul-chip', '../hud/world-chrome.css'), /;bottom:/);
+  assert.match(line, /pointer-events: none/); assert.match(line, /top: calc\(var\(--app-hud-bottom/); assert.doesNotMatch(line, /bottom: /);
+  const over = (css: string) => Number(css.match(/z-index: ?(\d+)/)![1]); assert.ok(over(line) < over(rule('.dialogue-dock.contextual', '../speech/DialogueDock.css')), 'an open conversation on a phone lies over it'); assert.match(rule('.soul-chip', '../hud/world-chrome.css'), /;bottom:/);
 });
 
 test('offline for a minute: it is asked for again once the browser is online, and nobody is told', async (t) => {
@@ -83,4 +84,10 @@ test('a building site\'s drawing does not come: the next word of a site asks for
   const { LateBuildSites } = await import('../things/build-sites-late.ts'); t.mock.timers.enable({ apis: ['setTimeout'] });
   const late = new LateBuildSites({} as never), go = async (until: () => boolean) => { for (let i = 0; i < 400 && !until(); i++) { await new Promise((ok) => setImmediate(ok)); t.mock.timers.tick(100); } };
   try { void late.load(); await go(() => late.ready === null); assert.equal(errors.length, 3); assert.equal(late.loaded, false); void late.load(); await go(() => late.loaded); assert.equal(late.loaded, true); } finally { hook.deregister(); }
+});
+
+test('a building site\'s drawing does not come all day: what is kept for it has an end, and the newest word is in it', async () => {
+  const { KEPT, LateBuildSites } = await import('../things/build-sites-late.ts'), late = new LateBuildSites({} as never); late.load = async () => {};
+  const waiting = (late as unknown as { waiting: [{ rev: number }][] }).waiting; for (let rev = 1; rev <= 5_000; rev++) late.apply({ kind: 'world-build', rev });
+  assert.equal(waiting.length, KEPT); assert.equal(waiting.at(-1)![0].rev, 5_000);
 });
