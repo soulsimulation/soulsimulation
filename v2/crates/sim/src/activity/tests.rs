@@ -412,8 +412,13 @@ impl World {
     fn looks(&mut self, now: Micros) -> bool {
         let any = self.acts.agreed_free(&self.c);
         if any {
-            self.acts
-                .begin_agreed(&mut self.tree, &mut self.c, &mut self.due, now, &mut |_, _, _, _| Ok(()));
+            self.acts.begin_agreed(
+                &mut self.tree,
+                &mut self.c,
+                &mut self.due,
+                now,
+                &mut |_, _, _, _| Ok(()),
+            );
         } else {
             self.acts.none_waited(&mut self.c);
         }

@@ -1,5 +1,8 @@
 //! What the engine does in a tick, and what follows when a goal is over or a body has gone.
 
+use replica::activity::Member;
+use sim::activity::WaitSaid;
+
 use super::*;
 
 impl Engine {
@@ -16,7 +19,7 @@ impl Engine {
         let at_own = std::mem::take(&mut self.at_own);
         let (library, entries) = (&self.library, &self.entries);
         let mut ready = |tree: &Tree, c: &Controller, kind: &ActivityKind, members: &[Member]| {
-            let world = (&library[..], tree, entries);
+            let world = (&library[..], tree, &**entries);
             near_enough::agreed((c, slots), world, (kind, members), &at_own, now)
         };
         if !self.activities.agreed_free(c) && !self.activities.agreed_ready(live, c, &mut ready) {
@@ -25,8 +28,7 @@ impl Engine {
         }
         let tr = tree.get_or_insert_with(|| live.frozen());
         self.activities.next = tr.next();
-        let (begun, waits) =
-            (self.activities).begin_agreed(tr, c, &mut self.due, now, &mut ready);
+        let (begun, waits) = (self.activities).begin_agreed(tr, c, &mut self.due, now, &mut ready);
         for (activity, why) in waits {
             let said = WaitSaid {
                 kept: false,

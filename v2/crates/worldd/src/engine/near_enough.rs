@@ -1,6 +1,8 @@
 //! Whether those who do something together are near enough to begin it: asked at a yes (0.134 T1), and again when what
 //! they agreed to begins later (#8136).
 
+use replica::activity::Member;
+
 use super::*;
 
 /// Who waits for what it ordered itself keeps an agreed activity from beginning (#8136).
@@ -104,7 +106,7 @@ pub(super) fn in_reach(
 /// where its yes to the first of them would be taken. The words are the world's to all of them.
 pub(super) fn agreed(
     (c, slots): (&Controller, &Slots),
-    (library, tree, entries): (&[Move], &Tree, &BTreeMap<String, Json>),
+    (library, tree, entries): (&[Move], &Tree, &Json),
     (kind, members): (&ActivityKind, &[Member]),
     at_own: &BTreeSet<Id>,
     now: Micros,

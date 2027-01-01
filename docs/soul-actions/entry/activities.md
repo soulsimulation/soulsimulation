@@ -146,7 +146,10 @@ not prove visible contact.
   all decline, takes its activity with it only while that has not begun and nobody but the offerer is in it (#11433). On
   an assembly whose members the world gives their work, an offered activity begins as a proposed one does: once the
   roles it needs are filled. Any other that was agreed to while one of its members was still in something else begins by
-  itself once the last of them is free, also after a restart (#8136).
+  itself once the last of them is free, also after a restart (#8136). It ends nothing a member has ordered: who walks,
+  sits down, acts or sleeps is not free. It waits, too, while one stands too far away for a yes, or has to get up first.
+  Its members are told why (`souls:member-waiting`: `together.not-free`, `together.too-far`, `together.not-standing`),
+  each reason once, and that it lapsed when its time runs out. Of several the earliest yes goes first.
 - **open** (`true` or `false`, #6592) says whether a plain `join` may take the role. Left out, it is `true` only for
   an `optional` role, so a game's player roles say `"open": true` for a Soul's client to take one without naming it.
   Others wait for a seat of a role that is `required` and `open`, so whoever holds one in the thing itself and whose
