@@ -26,12 +26,12 @@ function hall() {
   const obj = meshFor(def)!.build(ctx)! as THREE.Object3D; obj.position.set(40, 2, -7); obj.rotation.y = .6; obj.updateMatrixWorld(true); return obj;
 }
 type Put = { obj: THREE.Object3D }; type Inner = { drawn: Map<string, object>; thingsGroup: THREE.Group; model: unknown };
-function room(things: Record<string, [at: [number, number, number], size: [number, number, number]]>) {
+function room(things: Record<string, [at: [number, number, number], size: [number, number, number]]>, held = true) {
   const layer = new WorldEntityLayer((p) => p), inner = layer as unknown as Inner, scene = new THREE.Scene(), house = hall(); layer.active = true; layer.freezeSettled = true; scene.add(layer.group);
   const put = (id: string, obj: THREE.Object3D): Put => { inner.thingsGroup.add(obj); const p = obj.position.clone(); inner.drawn.set(id, { settled: true, obj, from: { p, s: 1 }, to: { p: p.clone(), s: 1 }, t0: 0, dur: .001, defHash: id }); return { obj }; };
   put('house', house); const out: Record<string, THREE.Object3D> = {}, at = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z).applyMatrix4(house.matrixWorld);
   for (const [id, [p, s]] of Object.entries(things)) { const o = new THREE.Group(), m = new THREE.Mesh(new THREE.BoxGeometry(...s)); m.position.y = s[1] / 2; o.add(m); o.position.copy(at(...p)); o.rotation.y = .6; out[id] = put(id, o).obj; }
-  inner.model = { entities: new Map<string, object>([['house', { id: 'house', def: 'x@1', in: { parent: 'world' } }], ...Object.keys(things).map((id) => [id, { id, def: 'x@1', in: { parent: 'house', slot: 'room' } }] as const)]) };
+  inner.model = { entities: new Map<string, object>([['house', { id: 'house', def: 'x@1', in: { parent: 'world' } }], ...Object.keys(things).map((id) => [id, { id, def: 'x@1', in: held ? { parent: 'house', slot: 'room' } : { parent: 'world' } }] as const)]) };
   let now = 1000; const look = (eye: [number, number, number] | null) => { now += 16; layer.update(.016, now); scene.updateMatrixWorld(); layer.giveWay(eye && at(...eye), now); return Object.keys(out).filter((id) => !out[id].visible); };
   look(null); look(null); return { look, house, at };
 }
@@ -44,12 +44,14 @@ test('a building says which room a point is in, in the world\'s heights', () => 
 });
 
 test('a lamp hung beside the camera gives way in the very picture, and comes back when the camera has gone', () => {
-  const { look } = room({ lamp: [[0, 2, 0], [.6, .9, .6]], far: [[3, 2, 0], [.6, .9, .6]], stand: [[.5, .1, .5], [.3, 2.8, .3]], cupboard: [[0, 1.7, -2.8], [.8, 1.1, .3]], bowl: [[.3, 1, .3], [.3, .2, .3]] });
+  for (const held of [true, false]) {
+  const { look } = room({ lamp: [[0, 2, 0], [.6, .9, .6]], far: [[3, 2, 0], [.6, .9, .6]], stand: [[.5, .1, .5], [.3, 2.8, .3]], cupboard: [[0, 1.7, -2.8], [.8, 1.1, .3]], bowl: [[.3, 1, .3], [.3, .2, .3]] }, held); // (on the new engine a thing stands in the world itself, not in its house)
   assert.deepEqual(look([0, 1.7, 2.6]), [], 'from across the room it hangs there');
   assert.deepEqual(look([0, 1.7, .9]), ['lamp'], 'beside it: it alone, not what stands on the floor or a table');
   assert.deepEqual(look([0, 1.7, 1.5]), ['lamp'], 'a little farther off it does not come and go');
   assert.deepEqual(look([0, 1.7, 2.6]), []);
   assert.deepEqual(look([0, 1.9, -2.2]), [], 'a cupboard on the wall stays');
   assert.deepEqual(look([0, 1.7, .9]), ['lamp']); assert.deepEqual(look(null), [], 'the viewer\'s own camera sees all of it');
+  }
   assert.ok(HANGS.back > 1);
 });

@@ -8,6 +8,8 @@ export const HANGS = {
   under: .45, over: 1.4, wall: .05,
   /** It gives way nearer than this many times half its largest measure (a lamp 60 cm wide then takes a fifth of a wide lens's width), and is back beyond `back` times that. */
   near: 2.5, back: 1.25,
+  /** Nothing whose own place is farther off than this on either axis of the ground is asked (m). */
+  reach: 4,
 };
 /** The room a point is in, by its building (building.mesh.ts): the heights of its floor and ceiling in the world (m), and how far a point is from its walls. */
 export type RoomHere = { id: string; low: number; high: number; wall(p: THREE.Vector3): number };

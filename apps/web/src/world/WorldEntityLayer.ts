@@ -78,7 +78,7 @@ import { waitingThings } from '../rendering/look/first-names.ts';
 import { browserNearBuild, progressiveNearM, type NearBuild } from '../drawing/quality-tier.ts';
 import type { HeldBudget } from '../drawing/held-budget.ts';
 import type { AheadLayer } from '../drawing/near-part.ts';
-import { fills, hangs, type RoomHere } from './hangs-near.ts';
+import { fills, hangs, HANGS, type RoomHere } from './hangs-near.ts';
 import { contextStamp } from '../places/context-stamp.ts';
 import { arrivalMark, arrivalOver, liveOver } from '../start/arrival-marks.ts';
 import { computeVertexNormals } from '../gen-mesh/fast-geometry.ts';
@@ -2020,8 +2020,9 @@ export class WorldEntityLayer {
     const near = new Map<string, THREE.Box3>();
     if (eye) for (const host of this.interiors) {
       const room = (host.obj.userData.interior as { roomAt?(p: THREE.Vector3): RoomHere | null }).roomAt?.(eye); if (!room) continue;
-      for (const id of this.dependents.get(host.id!) ?? []) {
-        const d = this.drawn.get(id), was = this.gaveWay.get(id); if (!d || d.removing || d.interior?.host !== host || d.interior.slot !== room.id) continue;
+      // (by where a thing is, not by what holds it: on a world of the new engine everything stands in the world itself)
+      for (const [id, d] of this.drawn) {
+        const was = this.gaveWay.get(id), p = d.obj.position; if (d === host || d.removing || Math.abs(p.x - eye.x) > HANGS.reach || Math.abs(p.z - eye.z) > HANGS.reach) continue;
         const box = was ?? this.boxOfThing(id, d); if (box && hangs(box, room, this.hungAt) && fills(box, eye, !!was)) near.set(id, box);
       }
       break;
