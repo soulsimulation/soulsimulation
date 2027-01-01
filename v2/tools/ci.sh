@@ -696,7 +696,9 @@ pinned_walk() {
     node --test --test-reporter=tap "$3" >"$2/$1.tap" 2>&1' _ {} "$out" || rc=1
   for k in 0 1 2 3 meant; do cat "$out/$k.tap"; done
   ran=$(cat "$out"/[0-3].tap | awk '/^# tests /{ n += $3 } END { print n + 0 }')
-  want=$(node -p '2 * (1 + JSON.parse(require("fs").readFileSync("client/release.json", "utf8")).supported.length)')
+  # two tests a release, and the messages left at night for the newest and the oldest (walk.test.mjs)
+  want=$(node -p 'const pin = JSON.parse(require("fs").readFileSync("client/release.json", "utf8")), all = [pin, ...pin.supported];
+    2 * all.length + all.filter((r) => [pin.version, pin.minVersion].includes(r.version)).length')
   echo "v2: the pinned walk ran $ran tests of $want"
   [[ $rc == 0 && $ran == "$want" ]]
 }
