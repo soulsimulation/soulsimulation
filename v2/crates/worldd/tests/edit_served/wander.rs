@@ -8,6 +8,8 @@ use super::*;
 /// Where the thing stands, µm: on the open square, nothing else near.
 const AT: [i64; 2] = [10 * M, 5 * M];
 const SECOND: i64 = 1_000_000;
+/// How far off its edge one may step to make way for another, µm.
+const ASIDE: i64 = 300_000;
 
 /// A thing one wanders on, an area as a creator lays one: its entry's file and name, its half width and half depth in µm,
 /// and whether two beds stand on it with a way a metre wide between them.
@@ -99,10 +101,10 @@ fn world_with(tag: &str, g: &Ground, souls: u64) -> (Seeded, PathBuf, Served, Id
     (w, socket, s, id)
 }
 
-/// Every place `body` is logged at, in order.
-fn track(w: &Seeded, body: Id) -> Vec<Vec3> {
+/// Every place `body` is logged at in `log`, in order.
+fn track(log: &[replica::effects::Part], body: Id) -> Vec<Vec3> {
     let mut all = Vec::new();
-    for p in logged_all(w) {
+    for p in log {
         if let Some(Value::Array(rows)) = p.rest.get(&answers::BODIES) {
             let rows = rows.iter().filter_map(worldd::bodies::read_row);
             all.extend(rows.filter(|(b, ..)| *b == body).map(|(_, p, _)| p.position));
@@ -124,7 +126,7 @@ fn on_it(track: &[Vec3], g: &Ground) -> (i64, i64) {
 }
 
 /// `souls` Souls are told to wander on `g` at once: each ends `done` within `most` seconds of world time, having gone
-/// `least` µm there and never off it. Afterwards each walks away freely.
+/// `least` µm there and never off it, but for a step aside ([`ASIDE`]) where several are on it. Afterwards all walk away.
 fn all_wander(tag: &str, g: &Ground, souls: u64, least: i64, most: i64) {
     let (w, socket, _s, thing) = world_with(tag, g, souls);
     let mut hands: Vec<Hand> = w.souls.iter().map(|s| Hand::new(&socket, &w, *s)).collect();
@@ -138,9 +140,11 @@ fn all_wander(tag: &str, g: &Ground, souls: u64, least: i64, most: i64) {
         ends.push((got.kind, got.reason, world_since(&w, from).as_secs()));
     }
     let bodies: Vec<Id> = w.souls.iter().map(|s| body_of(&w, *s)).collect();
+    let log = logged_all(&w);
+    let most_off = if souls > 1 { ASIDE } else { 0 };
     let mut wrong = Vec::new();
     for (k, (kind, reason, secs)) in ends.iter().enumerate() {
-        let t = track(&w, bodies[k]);
+        let t = track(&log, bodies[k]);
         let (gone, off) = on_it(&t, g);
         println!(
             "#12300 | {} | Soul {k} of {souls}: {kind} {reason:?} by {secs} s; {} mm on it, {} mm off it, {} rows",
@@ -149,7 +153,7 @@ fn all_wander(tag: &str, g: &Ground, souls: u64, least: i64, most: i64) {
             off / 1000,
             t.len()
         );
-        if *kind != 1 || gone < least || off > 0 || *secs > most.unsigned_abs() {
+        if *kind != 1 || gone < least || off > most_off || *secs > most.unsigned_abs() {
             wrong.push(k);
         }
     }
@@ -157,6 +161,8 @@ fn all_wander(tag: &str, g: &Ground, souls: u64, least: i64, most: i64) {
     for (k, hand) in hands.iter_mut().enumerate() {
         let to = v3(-10 * M + 2 * M * i64::try_from(k).unwrap(), 0, 25 * M);
         hand.walk_to(w.ground, to);
+    }
+    for (k, hand) in hands.iter_mut().enumerate() {
         let got = socket_end(&mut hand.s);
         assert_eq!(got.kind, 1, "Soul {k} walks away: {got:?}");
     }
@@ -196,7 +202,7 @@ fn i12300_a_wander_dropped_half_way_is_over() {
     hand.send("eden:wander", lawn, BTreeMap::new());
     pass(&w, Duration::from_secs(25));
     let body = body_of(&w, w.souls[0]);
-    let (gone, _) = on_it(&track(&w, body), &LAWN);
+    let (gone, _) = on_it(&track(&logged_all(&w), body), &LAWN);
     assert!(gone > 2 * M, "it was not under way: {gone}");
     let away = v3(-10 * M, 0, 22 * M);
     hand.walk_to(w.ground, away);
@@ -211,9 +217,9 @@ fn i12300_a_wander_dropped_half_way_is_over() {
         sim::spots::flat(stands, away) < 300_000,
         "it went on by itself: {stands:?}"
     );
-    let before = track(&w, body).len();
+    let before = track(&logged_all(&w), body).len();
     let got = hand.act("eden:wander", lawn, BTreeMap::new());
     assert_eq!(got.kind, 1, "{got:?}");
-    let (again, off) = on_it(&track(&w, body)[before..], &LAWN);
+    let (again, off) = on_it(&track(&logged_all(&w), body)[before..], &LAWN);
     assert!(again >= 35 * M && off == 0, "{again} µm, {off} off");
 }
