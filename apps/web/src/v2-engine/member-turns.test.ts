@@ -48,6 +48,13 @@ test('the dock shows a member the words in place of the `…` line; a page that 
   assert.deepEqual(b.view.conversations, []);
 });
 
+test('a page that goes out as a live stream never asks for private words, whoever is signed in; the same page off air does', async (t) => {
+  const { memberTurns } = await import('./member-turns.ts'), place = { directory: 'http://directory.test', gateway: 'ws://gateway.test', session: { testName: 'owner' } } as never;
+  let asked = 0; t.mock.method(globalThis, 'fetch', async () => { asked++; throw new Error('no directory here'); });
+  const askedAt = async (search: string) => { asked = 0; location.search = search; const m = memberTurns(() => {}, () => [], place); for (let i = 0; i < 20; i++) await Promise.resolve(); m.stop(); location.search = ''; return asked; };
+  assert.ok(await askedAt('') > 0); assert.equal(await askedAt('?onair=1'), 0); assert.equal(await askedAt('?onair=1&chat=1'), 0);
+});
+
 // #6358: a signed-in owner whose Souls are not in the world on screen asked the directory for a new view token every
 // 5 s for as long as the tab was open (120 in ten minutes), and a failed token was asked for again every 5 s.
 const { HeardSocket } = await import('./member-turns.ts');

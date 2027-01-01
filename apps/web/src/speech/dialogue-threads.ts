@@ -1,6 +1,7 @@
 import type {TalkLine} from '@souls/protocol';
 import {EDEN_PLACE_NAMES} from '../places/eden-place-names.ts';
 import {conversationColour} from './WorldSpectatorSpeech.ts';
+import {saidAloud,SoulChatLog} from './soul-chat.ts';
 /** DLG2 dialogue threads: the spectator's edge feed (doc 26 §10: spectators see every channel) folded into
  * one thread per conversation. A private `converse` conversation is one thread; aloud `say` lines group into
  * one thread per local scene (same place, or the same people still talking). Presentation only: draws only
@@ -21,7 +22,9 @@ export type DialogueThread={id:string;kind:ThreadKind;conversation:string|null;p
  /** Aloud/inside/audience: who heard recent lines (server `heardBy`), soulId → last line `at`. */
  hearers:Map<string,number>;
  lines:DialogueLine[];lastAt:number;closed:boolean};
-export type DialogueStore={seen:Set<string>;seenOrder:string[];threads:Map<string,DialogueThread>;byConversation:Map<string,string>;version:number};
+export type DialogueStore={seen:Set<string>;seenOrder:string[];threads:Map<string,DialogueThread>;byConversation:Map<string,string>;version:number;
+ /** What was said aloud, in one row (Soul chat). */
+ chat:SoulChatLog};
 /** One `{type:'edge'}` viewer message; open shape (EDGE-CONTRACT-v1 §7). */
 export type DialogueEdgeMessage={type:'edge';kind?:string;tick?:unknown;at?:unknown}&Record<string,unknown>;
 
@@ -35,7 +38,7 @@ const SCENE_LINES=8;
 const placeNames=new Map(Object.entries(EDEN_PLACE_NAMES).filter(([id])=>id!=='eden'));  // "Eden" itself says nothing
 export const placeName=(id:string|null|undefined)=>id?placeNames.get(id)??null:null;
 
-export function createDialogueStore():DialogueStore{return {seen:new Set(),seenOrder:[],threads:new Map(),byConversation:new Map(),version:0};}
+export function createDialogueStore():DialogueStore{return {seen:new Set(),seenOrder:[],threads:new Map(),byConversation:new Map(),version:0,chat:new SoulChatLog()};}
 
 type Ref={soulId:string;name:string};
 const ref=(v:unknown):Ref|null=>v&&typeof v==='object'&&typeof (v as Ref).soulId==='string'&&(v as Ref).soulId?{soulId:(v as Ref).soulId,name:typeof (v as Ref).name==='string'&&(v as Ref).name?(v as Ref).name:'someone'}:null;
@@ -108,6 +111,7 @@ export function ingestDialogue(store:DialogueStore,messages:readonly DialogueEdg
    const t=aloudThread(store,kind,group,placeId,from.soulId,heardBy,at,tick);
    for(const h of heardBy)if(h!==from.soulId)t.hearers.set(h,Math.max(t.hearers.get(h)??0,at));
    addLine(t,{key,tick,at,soulId:from.soulId,name:from.name,text:said,replay});changed=true;
+   if(saidAloud(m))store.chat.add({key,kind:'said',tick,at,soulId:from.soulId,name:from.name,text:said,replay});
   }else{
    const conversation=String(m.conversation);
    if(m.kind==='conversation.turn'){
