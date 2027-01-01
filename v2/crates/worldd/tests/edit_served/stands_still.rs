@@ -127,6 +127,47 @@ fn a_deck_goes_up_where_people_and_stools_stand_for_good() {
     ));
 }
 
+/// Who stands inside what the world puts up is led out of it first (#9142): a storey's frames and beams close round
+/// where two stand, and a minute and a bit later both walk away over open ground.
+#[test]
+fn nobody_is_shut_in_by_what_the_world_puts_up() {
+    let plan = PLANS[2];
+    let beside = Beside {
+        souls: vec![(0, 1_448), (0, -1_448)],
+        until: Some(75),
+        ..Beside::default()
+    };
+    let lay = somewhere(plan, 5);
+    let crew = Crew::of(vec![USUAL]);
+    let came = goes_up_beside("still-shut", plan, &lay, &crew, &beside, 12);
+    assert!(came.set >= 12 && forced(&came) >= 6, "{came:?}");
+}
+
+/// So with a timber shade: the one way out of a ring of stools goes where a leg of its first bent comes to stand.
+#[test]
+fn nobody_is_shut_in_by_a_shade_the_world_puts_up() {
+    let stools = [
+        (-146, -1_680),
+        (480, -1_310),
+        (660, -606),
+        (290, 20),
+        (-414, 200),
+        (-1_040, -170),
+        (-1_220, -874),
+    ]
+    .map(|(x, z)| ("eden:stool", (x, z, 0)));
+    let beside = Beside {
+        things: stools.to_vec(),
+        souls: vec![(-280, -740)],
+        until: Some(75),
+        ..Beside::default()
+    };
+    let lay = somewhere(SHADE, 5);
+    let crew = Crew::of(vec![USUAL]);
+    let came = goes_up_beside("still-ring", SHADE, &lay, &crew, &beside, usize::MAX);
+    done(&came);
+}
+
 /// A deck comes down with a stranger on the ground under it.
 #[test]
 fn a_deck_comes_down_with_somebody_under_it() {
