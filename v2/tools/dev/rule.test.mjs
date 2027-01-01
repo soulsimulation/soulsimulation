@@ -235,7 +235,7 @@ test('one begun here with `new` is one\'s own and asks nothing, however often it
 
 test('one\'s own stays that only until somebody else can have changed it', async (t) => {
   back(t);
-  const w = await world(), mine = () => { rmSync(SNOW, { recursive: true, force: true }); assert.ok(w.say('new', 'new-snow').ok); lay(SNOW, 'new-snow', '//! Mine.\n', 'mine'); assert.match(w.say('look', 'new-snow').said, /was begun here/); }, asks = (way, why = GIT) => assert.match(w.say('on', 'new-snow').said, why, way);
+  let times = 0; const w = await world(), mine = () => { times++; rmSync(SNOW, { recursive: true, force: true }); assert.ok(w.say('new', 'new-snow').ok); lay(SNOW, 'new-snow', `//! Mine, ${times}.\n`, `mine ${times}`); assert.match(w.say('look', 'new-snow').said, /^new_snow was begun here, and git does not have it yet; /); }, asks = (way, why = GIT) => assert.match(w.say('on', 'new-snow').said, why, way);
   const theirs = fork((at) => lay(join(at, 'new-snow'), 'new-snow', '//! Theirs.\n', 'theirs'));
   mine(); git('fetch', '-q', theirs, 'snow'); git('restore', '--source=FETCH_HEAD', '--worktree', '--', 'v2/addons/new-snow'); git('fetch', '-q', theirs, 'other'); asks('a fetched one laid over it, and another fetch');
   writeFileSync(join(SNOW, 'new_snow.wasm'), 'a rule of this test: built here'); asks('and built here from their source');
@@ -270,7 +270,7 @@ test('which main is the official one: by its address on GitHub alone; a clone of
   for (const no of ['https://github.com/kim/soulsimulation', 'https://example.com/soulsimulation/soulsimulation', 'https://github.com.example.com/soulsimulation/soulsimulation', '../soulsimulation/soulsimulation', 'https://example.com/github.com/soulsimulation/soulsimulation']) { address(no); assert.ok(!official(), no); }
   address('https://github.com/kim/soulsimulation'); git('remote', 'set-url', '--add', 'origin', url); assert.ok(!official(), 'git fetches from the first address alone');
   git('config', '--unset-all', 'remote.origin.url'); git('config', 'remote.origin.url', url); git('remote', 'set-url', '--add', 'origin', 'https://github.com/kim/soulsimulation'); assert.ok(official(), 'and here that is the official one'); git('config', '--unset-all', 'remote.origin.url'); git('config', 'remote.origin.url', url);
-  git('update-ref', '-d', 'refs/remotes/origin/main'); const kim = fork(() => {}); execFileSync('git', ['tag', 'refs/remotes/origin/main', 'snow'], { cwd: kim }); git('fetch', '-q', kim, 'refs/tags/*:refs/tags/*');
+  git('update-ref', '-d', 'refs/remotes/origin/main'); const kim = fork((at) => writeFileSync(join(at, 'more'), 'more')); execFileSync('git', ['tag', 'refs/remotes/origin/main', 'snow'], { cwd: kim }); git('fetch', '-q', kim, 'refs/tags/*:refs/tags/*');
   assert.ok(git('tag').includes('refs/remotes/origin/main')); assert.ok(!official(), 'a tag that is called as the official main is'); git('tag', '-d', 'refs/remotes/origin/main');
   git('tag', 'v0.207', OFFICIAL); assert.ok(!official(), 'a tag may have come from a fork');
   const log = join(CHECKOUT, '.git/logs/HEAD'), was = readFileSync(log, 'utf8'), entry = (from) => writeFileSync(log, `${'0'.repeat(40)} ${OFFICIAL} pat <pat@example.com> 1798700000 +0000\tclone: from ${from}\n`);
