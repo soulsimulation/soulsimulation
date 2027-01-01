@@ -64,8 +64,8 @@
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use replica::activity::{
-    ALREADY, ActivityKind, F_AGREED, F_EXPIRES, MEMBER, Member, Node, OFFER, OFFER_DECLINED, OFFER_LAPSED,
-    State,
+    ALREADY, ActivityKind, F_AGREED, F_EXPIRES, MEMBER, Member, Node, OFFER, OFFER_DECLINED,
+    OFFER_LAPSED, State,
 };
 use replica::effects::{Actor, Cause, Change, Refusal};
 use replica::encode::{Name, Value};
@@ -1596,9 +1596,9 @@ impl Activities {
                         };
                         // Who still makes its last move in one it has left is not free yet: its hand would be missing.
                         let moving = self.leaving.values().map(|lv| lv.body);
-                        let last = moving.into_iter().find(|b| {
-                            members.is_some_and(|ms| ms.iter().any(|m| m.body == *b))
-                        });
+                        let last = moving
+                            .into_iter()
+                            .find(|b| members.is_some_and(|ms| ms.iter().any(|m| m.body == *b)));
                         let begun = match last {
                             Some(b) => refuse(
                                 "body-in-activity",
@@ -1706,7 +1706,11 @@ impl Activities {
         pairs.sort_by_key(|(link, pair, _)| (*link, *pair));
         for (_, pair, p) in pairs {
             self.freed.insert(p.asker);
-            self.offers.queues.entry(p.asker).or_default().push_back(pair);
+            self.offers
+                .queues
+                .entry(p.asker)
+                .or_default()
+                .push_back(pair);
             self.offers.pairs.insert(pair, p);
         }
     }

@@ -47,7 +47,8 @@ impl Crowd {
         (self.run.entries().into_iter())
             .filter(|e| e.envelope.node == activity)
             .filter(|e| {
-                (e.events.iter().flatten()).any(|v| v.name.as_str() == format!("souls:activity-{what}"))
+                (e.events.iter().flatten())
+                    .any(|v| v.name.as_str() == format!("souls:activity-{what}"))
             })
             .map(|e| e.envelope.at)
             .collect()
@@ -214,7 +215,12 @@ fn i8136_it_begins_over_a_restart() {
 #[test]
 fn i8136_a_proposal_waits_for_its_word_over_a_restart() {
     let mut c = Crowd::of(12);
-    c.send(1, "activity:propose", ground(), &[(1, Value::Text(name(&full(GROUP))))]);
+    c.send(
+        1,
+        "activity:propose",
+        ground(),
+        &[(1, Value::Text(name(&full(GROUP))))],
+    );
     c.pass(2);
     let group = c.run.entries().into_iter().find_map(|e| match e.body {
         Body::Changes(cs) => cs.iter().find_map(|c| match &c.change {

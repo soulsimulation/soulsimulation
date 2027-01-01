@@ -31,7 +31,10 @@ fn i8136_it_begins_when_an_act_of_ones_own_is_over() {
     let offer = agreed(&mut w, 1_000);
     w.looks(2_000);
     for t in 3..50 {
-        assert!(!w.looks(t * 1_000), "nobody came free: nothing is looked at");
+        assert!(
+            !w.looks(t * 1_000),
+            "nobody came free: nothing is looked at"
+        );
     }
     assert!(!w.acts.started(offer));
     w.c.release(b1, d).expect("its act is over");
