@@ -263,10 +263,10 @@ test('#9885: after a break in the connection the card says it does not know whet
   const wrong = /Not picked up|Expired|not read|not answered|no answer yet|Waiting|Thinking|check your messages/;
   const unread = box(at + 14 * min);
   assert.match(unread, /data-not-known="1"/); assert.match(unread, />Sent</);
-  assert.match(unread, /can&#x27;t tell whether your agent read it\. If not, it waits until Juniper can answer\./); assert.doesNotMatch(unread, wrong);
+  assert.match(unread, /can&#x27;t tell whether your agent read it\. If not, it may still be waiting for Juniper\./); assert.doesNotMatch(unread, wrong);
   for (const l of [link('connected', 'listening'), link('connected', 'asleep'), link('disconnected', 'stopped-listening')]) {
     const late = box(at + 600 * min, {}, {link: l});
-    assert.match(late, /can&#x27;t tell whether your agent read it\. If not, it waits until Juniper can answer\./); assert.doesNotMatch(late, wrong);
+    assert.match(late, /can&#x27;t tell whether your agent read it\. If not, it may still be waiting for Juniper\./); assert.doesNotMatch(late, wrong);
   }
   const read = {state: 'delivered', readAt: at + min};
   assert.match(box(at + 5 * min, read), />Read 14:03</); assert.match(box(at + 5 * min, read), /can&#x27;t tell whether it answered\. See what your Soul did/); assert.doesNotMatch(box(at + 5 * min, read), wrong);

@@ -111,7 +111,7 @@ export function notKnownLine(inbox: AgentInbox | null, now: number, name?: strin
   const read = latest.state === 'delivered', ends = latest.endsAt;
   return `This page lost its connection after ${read ? 'your agent read this' : 'you sent this'}, so it can't tell whether ${read ? 'it answered' : 'your agent read it'}.`
     + (read || ends !== undefined && ends <= now ? ' See what your Soul did before you send it again.'
-      : ` If not, it waits until ${ends !== undefined ? clockAt(ends, now) : `${name || 'your Soul'} can answer`}.`);
+      : ends !== undefined ? ` If not, it waits until ${clockAt(ends, now)}.` : ` If not, it may still be waiting for ${name || 'your Soul'}.`); // whether it has an end isn't known either
 }
 type Transport = (text?: string) => Promise<AgentInbox>;
 

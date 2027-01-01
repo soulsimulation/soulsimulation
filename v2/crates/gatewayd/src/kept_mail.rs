@@ -5,7 +5,8 @@
 //!
 //! A view socket is told them as it starts watching ([`Gateway::watch`]) and for a grant new to it at a renewal
 //! ([`Gateway::rewatch`]), in the frames it would have been told then, `read` with how long ago (`"ago"`, seconds)
-//! and `picked` with how long until the message ends (`"ends"`, seconds, under 0 once it has), if it was given one;
+//! and `picked` with how long until the message ends (`"ends"`, seconds, under 0 once it has), if it was given one,
+//! or that it waits again;
 //! last, `{"kept": ["<id>", …]}` names the messages known here since they were put, so nothing about them was missed.
 //! A message this gateway did not see put (it restarted since) is never named there.
 //!
@@ -45,6 +46,8 @@ struct Message {
     at: u64,
     /// When it ends, by the steady clock: it was given to a client that does not know waiting.
     ends: Option<u64>,
+    /// It had an end, and has none any more: a page that heard of the end is told so.
+    lifted: bool,
     read: Option<u64>,
     note: Option<String>,
     close: Option<String>,
@@ -136,6 +139,7 @@ impl Kept {
                 id: id.to_owned(),
                 at: now,
                 ends: None,
+                lifted: false,
                 read: None,
                 note: None,
                 close: None,
@@ -196,11 +200,16 @@ impl KeptMail {
         if matches!(said, Told::Waits) {
             // the message as it was, only without an end
             let of = kept.grants.get_mut(key).into_iter().flatten();
-            of.filter(|m| m.id == id).for_each(|m| m.ends = None);
+            for m in of.filter(|m| m.id == id) {
+                m.lifted |= m.ends.take().is_some();
+            }
             return;
         }
         kept.change(key, id, now, |m| match said {
-            Told::Ends(s) => m.ends = Some(now + s * 1_000_000),
+            Told::Ends(s) => {
+                m.ends = Some(now + s * 1_000_000);
+                m.lifted = false;
+            }
             Told::Waits => {}
             Told::Read => m.read = m.read.or(Some(now)),
             // a note that comes after the close tells nothing any more
@@ -228,6 +237,12 @@ impl KeptMail {
                 let left = (ends as i64 - now as i64) / 1_000_000;
                 frames.push(format!(
                     r#"{{"mail":{{"id":"{}","state":"picked","ends":{left}}}}}"#,
+                    m.id
+                ));
+            }
+            if m.lifted && m.close.is_none() {
+                frames.push(format!(
+                    r#"{{"mail":{{"id":"{}","state":"picked",{WAITS}}}}}"#,
                     m.id
                 ));
             }
@@ -329,7 +344,12 @@ mod tests {
             assert_eq!(told, [picked(&format!(r#""ends":{left}"#))]);
         }
         k.told(KEY, &picked(WAITS), 2 * SECOND);
-        assert!(k.frames(KEY, 3 * SECOND).is_empty(), "it has no end now");
+        let told = k.frames(KEY, 3 * SECOND);
+        assert_eq!(
+            told,
+            [picked(WAITS)],
+            "a page that heard of the end is told that it has none now"
+        );
     }
 
     #[test]
