@@ -1624,76 +1624,52 @@ fn i12300_shut_in_by_a_crowd_or_round_a_table_everybody_gets_up() {
     assert!(nearest >= ROOM, "{nearest} µm");
 }
 
-/// #12300: once somebody sits, ten to forty people are sent from all sides to the seat's way out, or to points all
-/// round it, and stand where their walks end: no way out is clear of them. They make room, from outside inwards, and the
-/// sitter gets up through nobody, within the 5 s a walker has before it is made way for and the 2 s a rise takes. Where
-/// they all stay by their own order nobody can make room: it is up in 2 s as before, and never waits for what will not
-/// happen.
+/// #12300: once somebody sits, ten to forty people are sent from all sides to the seat's way out, or to points all round it,
+/// and stand where their walks end. The sitter is up in 2 s, past nobody: it comes nearer to none of them than two bodies'
+/// room, or than they already stood to it. Before, its way was chosen by where it ends, and it went past them at 131 to
+/// 300 mm.
 #[test]
-fn i12300_people_all_round_a_seat_make_room_for_who_gets_up() {
+fn i12300_who_gets_up_with_people_all_round_passes_nobody() {
     let feet = Vec3::new(0, 0, 8_450_000);
     let round = |k: u64, n: u64, r: i64| {
         let (s, c) = (k as f64 / n as f64 * std::f64::consts::TAU).sin_cos();
         let r = (r * 1000) as f64;
         Vec3::new((c * r) as i64, 0, feet.z + (s * r) as i64)
     };
-    let (mut least, mut stepped) = (i64::MAX, 0);
     for (n, r) in [10, 16, 24, 40]
         .into_iter()
         .flat_map(|n| [(n, 0), (n, 400), (n, 500), (n, 700)])
     {
-        for stay in [false, true] {
-            let mut from = vec![feet];
-            from.extend((0..n).map(|k| round(k, n, 4_000)));
-            let (mut b, ground) = parted(&[], &from);
-            b.add_place(bench(ground, 0, 8 * M)).unwrap();
-            let mut all = vec![(0, id(12), asks(1, Ask::Sit { thing: id(50) }))];
-            for k in 0..n {
-                worldd::orders::end(&mut b, id(k + 2), "souls:order-cancelled", 0);
-                let to = Ask::Walk {
-                    node: ground,
-                    point: Some(round(k, n, r)),
-                    gait: None,
-                };
-                all.push((40, id(100 + k), asks(k + 2, to)));
-            }
-            let mut walks = Walks::default();
-            let (mut now, mut next) = (0, 1_000);
-            let w = (&mut b, &mut walks);
-            let came = nearest_over(w, (&mut now, &mut next), 800, all);
-            assert_eq!(b.slots.held_by(id(1)), Some(id(50)), "it sits");
-            let stood: Vec<Vec3> = (0..n).map(|k| at(&b, id(k + 2)).1).collect();
-            if stay {
-                (0..n).for_each(|k| b.runner.stay(id(k + 2)));
-            }
-            let mut up = vec![(0, id(14), asks(1, Ask::Rise))];
-            let (mut nearest, mut took) = (i64::MAX, 0);
-            while b.slots.held_by(id(1)).is_some() && took < 200 {
-                let w = (&mut b, &mut walks);
-                let asks = std::mem::take(&mut up);
-                nearest = nearest.min(nearest_over(w, (&mut now, &mut next), 1, asks));
-                took += 1;
-            }
-            let w = (&mut b, &mut walks);
-            nearest = nearest.min(nearest_over(w, (&mut now, &mut next), 100, vec![]));
-            let moved = (0..n)
-                .filter(|&k| apart(at(&b, id(k + 2)).1, stood[k as usize]) > 1_000)
-                .count();
-            let case = format!("{n} sent to {r} mm all round, stay {stay}");
-            println!(
-                "#12300 {case}: nearest {nearest} µm ({came} as they came), up after {took} ticks, {moved} stepped"
-            );
-            assert_eq!(b.slots.held_by(id(1)), None, "{case}: up");
-            assert!(took <= if stay { 40 } else { 140 }, "{case}: {took} ticks");
-            if stay {
-                assert_eq!(moved, 0, "{case}: nobody who stays is moved");
-            } else {
-                least = least.min(nearest);
-                stepped += moved;
-            }
+        let mut from = vec![feet];
+        from.extend((0..n).map(|k| round(k, n, 4_000)));
+        let (mut b, ground) = parted(&[], &from);
+        b.add_place(bench(ground, 0, 8 * M)).unwrap();
+        let mut all = vec![(0, id(12), asks(1, Ask::Sit { thing: id(50) }))];
+        for k in 0..n {
+            worldd::orders::end(&mut b, id(k + 2), "souls:order-cancelled", 0);
+            let to = Ask::Walk {
+                node: ground,
+                point: Some(round(k, n, r)),
+                gait: None,
+            };
+            all.push((40, id(100 + k), asks(k + 2, to)));
         }
+        let mut walks = Walks::default();
+        let (mut now, mut next) = (0, 1_000);
+        let w = (&mut b, &mut walks);
+        nearest_over(w, (&mut now, &mut next), 800, all);
+        assert_eq!(b.slots.held_by(id(1)), Some(id(50)), "it sits");
+        let seat = Vec3::new(0, 0, 8 * M);
+        let stood = (0..n).map(|k| apart(at(&b, id(k + 2)).1, seat));
+        let stood = stood.min().unwrap();
+        let up = vec![(0, id(14), asks(1, Ask::Rise))];
+        let w = (&mut b, &mut walks);
+        let nearest = nearest_over(w, (&mut now, &mut next), 40, up);
+        let case = format!("{n} sent to {r} mm all round");
+        assert_eq!(b.slots.held_by(id(1)), None, "{case}: up in 2 s");
+        let w = (&mut b, &mut walks);
+        let nearest = nearest.min(nearest_over(w, (&mut now, &mut next), 100, vec![]));
+        println!("#12300 {case}: nearest {nearest} µm, the sitter had {stood}");
+        assert!(nearest >= ROOM.min(stood - 1_000), "{case}: {nearest} µm");
     }
-    println!("#12300 all round: nearest of all {least} µm, {stepped} stepped");
-    assert!(least >= ROOM, "nobody goes through anybody: {least} µm");
-    assert!(stepped > 0, "somebody made room");
 }

@@ -516,11 +516,6 @@ impl Forms {
                         });
                     }
                 }
-                // #12300: who stands in its way makes room first.
-                if (places.slots).waits_for_room(w.controller, places.floors, body, now) {
-                    self.rise_way.insert(run);
-                    return;
-                }
                 let geo = seat_reach(
                     w.reach,
                     w.controller,

@@ -2,117 +2,7 @@
 
 use super::*;
 
-/// How a rise is looked for ([`Slots::stand_keeping`]).
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Look {
-    /// The body is handed out.
-    Out,
-    /// Nothing is moved: only whether there is a way out (#7472).
-    Ask,
-    /// Nothing is moved: whom the way the body would take now passes too near (#12300).
-    Passes,
-}
-
-/// A body that waits to get up, as others stand in its way (#12300).
-#[derive(Clone, Debug)]
-pub(crate) struct ShutIn {
-    /// It waits no longer than this.
-    until: Micros,
-    /// When its way is looked at again.
-    next: Micros,
-    /// Asked again since the last tick: one that is not waits no more.
-    asked: bool,
-    /// The way it would take now, on its floor.
-    pub(crate) line: (Vec3, Vec3),
-    /// Who is still to be asked to make room, the last first, and all who were at this look.
-    pub(crate) ask: Vec<Id>,
-    pub(crate) seen: BTreeSet<Id>,
-    /// Whether anybody makes room, or walks there, since this look.
-    pub(crate) moving: bool,
-    /// Nobody can: it gets up as it is.
-    pub(crate) given_up: bool,
-}
-
-/// How often the way of a body that waits to get up is looked at again, µs.
-const LOOK_AGAIN: Micros = 250_000;
-
 impl Slots {
-    /// Whether `body`, asked to get up, waits in its place for now: the way it would take passes somebody on the floor nearer
-    /// than two bodies' room, and they can still make room (#12300, [`crate::unstick::Ladder::room_to_rise`]). Nothing
-    /// stops the world's own move of it, so it would go through them. It waits at most as long as a walker does before
-    /// those in its way are stepped aside ([`crate::unstick::MAKE_WAY`]), and not at all when none of them can; then it gets
-    /// up as it is. Asked each tick until it is false.
-    pub fn waits_for_room(
-        &mut self,
-        c: &mut Controller,
-        floors: &dyn crate::mover::Floors,
-        body: Id,
-        now: Micros,
-    ) -> bool {
-        if let Some(w) = self.shut_in.get_mut(&body) {
-            w.asked = true;
-            if w.given_up || now >= w.until {
-                w.given_up = true;
-                return false;
-            }
-            if now < w.next {
-                return true;
-            }
-        }
-        let Some((line, by)) = self.passes(c, floors, body, now) else {
-            self.shut_in.remove(&body);
-            return false;
-        };
-        let until = self
-            .shut_in
-            .get(&body)
-            .map_or(now.saturating_add(crate::unstick::MAKE_WAY), |w| w.until);
-        let w = ShutIn {
-            until,
-            next: now.saturating_add(LOOK_AGAIN),
-            asked: true,
-            line,
-            seen: by.iter().copied().collect(),
-            ask: by,
-            moving: false,
-            given_up: false,
-        };
-        self.shut_in.insert(body, w);
-        true
-    }
-
-    /// Who waits to get up, and was asked to since the last call.
-    pub(crate) fn shut_in(&mut self) -> &mut BTreeMap<Id, ShutIn> {
-        self.shut_in
-            .retain(|_, w| std::mem::replace(&mut w.asked, false));
-        &mut self.shut_in
-    }
-
-    /// The way `body` would take out of its place now, and who stands or walks too near to it, the nearest first; none when
-    /// nobody does, or it is in no place, or not at rest in it.
-    fn passes(
-        &mut self,
-        c: &mut Controller,
-        floors: &dyn crate::mover::Floors,
-        body: Id,
-        now: Micros,
-    ) -> Option<((Vec3, Vec3), Vec<Id>)> {
-        let key = *self.by_body.get(&body)?;
-        if !matches!(self.held.get(&key)?.state, State::Seated(_))
-            || self.runs.contains_key(&seat_of(key))
-        {
-            return None;
-        }
-        let at = self.places.get(&seat_of(key))?.clone();
-        // Most get up with nobody about: no way is looked for.
-        let reach = 2 * crate::controller::LANDING_ROOM + CLIMB_BOUND;
-        on_floor_near(c, &at, body, at.point, reach).next()?;
-        self.passed = None;
-        self.stand_spaced(c, &at, floors, body, 0, now, true, Look::Passes)
-            .ok()?;
-        self.passed.take()
-    }
-
     /// Hands `body` from its seat `at` onto the floor under `driver`, standing: at the stand point or the first point
     /// out from it ([`rise_point`]); else it climbs out ([`climb_point`], E11d): handed onto the floor's frame at the
     /// seat's point and carried by the world at walking speed in a straight line to the floor, never appearing there
@@ -143,7 +33,7 @@ impl Slots {
         now: Micros,
         step_off: bool,
     ) -> R<HandOff> {
-        self.stand_spaced(c, at, floors, body, driver, now, step_off, Look::Out)?
+        self.stand_spaced(c, at, floors, body, driver, now, step_off, false)?
             .ok_or_else(|| Refusal {
                 name: "body-missing",
                 detail: show(body),
@@ -190,7 +80,7 @@ impl Slots {
         else {
             return Ok(());
         };
-        self.stand_spaced(c, &at, floors, body, 0, now, true, Look::Ask)
+        self.stand_spaced(c, &at, floors, body, 0, now, true, true)
             .map(|_| ())
     }
 
@@ -287,15 +177,15 @@ impl Slots {
         driver: Driver,
         now: Micros,
         step_off: bool,
-        look: Look,
+        ask: bool,
     ) -> R<Option<HandOff>> {
         let standard = Size::Standard.apart_mm(Size::Standard) * 1000;
-        let mut r = self.stand_keeping(c, at, floors, body, driver, now, step_off, look, None);
+        let mut r = self.stand_keeping(c, at, floors, body, driver, now, step_off, ask, None);
         for most in [standard, crate::controller::LANDING_ROOM] {
             if !matches!(&r, Err(e) if e.name == "off-surface") {
                 break;
             }
-            r = self.stand_keeping(c, at, floors, body, driver, now, step_off, look, Some(most));
+            r = self.stand_keeping(c, at, floors, body, driver, now, step_off, ask, Some(most));
         }
         r
     }
@@ -312,11 +202,10 @@ impl Slots {
         driver: Driver,
         now: Micros,
         step_off: bool,
-        look: Look,
+        ask: bool,
         most: Option<i64>,
     ) -> R<Option<HandOff>> {
         // A dry run (`ask`) moves and forgets nothing.
-        let ask = look != Look::Out;
         if !ask {
             self.down.remove(&body);
             self.on_line.remove(&body);
@@ -471,48 +360,35 @@ impl Slots {
             })
             .collect();
         let kept = |q: Vec3| near_way(&held_ways, q);
-        let leave = (step_off && look != Look::Ask && !self.rise_near.contains(&body))
+        let leave = (step_off && !ask && !self.rise_near.contains(&body))
             .then_some((&lines, &kept as &dyn Fn(Vec3) -> bool));
         let mut risen = find_rise(&ground, &rise, &taken, Some(&in_way), leave)?;
         // #12300: nothing stops the world's own move out, so a way that passes somebody gives way to one that passes nobody,
         // though it ends nearer to them: two bodies' room is enough there.
-        let passed = |to: Vec3| -> Vec<Id> {
+        let passes = |to: Vec3| {
             let reach = crate::spots::flat(here.point, to) + crate::controller::LANDING_ROOM;
-            // One who is that near already, and whom the way only leads away from, is not passed.
-            let mut by: Vec<(i64, Id)> = on_floor_near(c, at, body, here.point, reach)
-                .map(|(o, p)| {
-                    let now = crate::spots::flat(here.point, p);
-                    (crate::spots::to_segment(p, here.point, to), now, o)
-                })
-                .filter(|&(d, now, _)| d < now.min(crate::controller::LANDING_ROOM))
-                .map(|(d, _, o)| (d, o))
-                .collect();
-            by.sort_unstable();
-            by.into_iter().map(|(_, o)| o).collect()
+            on_floor_near(c, at, body, here.point, reach).any(|p| {
+                // One who is that near already, and whom the way only leads away from, is not passed.
+                let now = crate::spots::flat(here.point, p);
+                crate::spots::to_segment(p, here.point, to)
+                    < now.min(crate::controller::LANDING_ROOM)
+            })
         };
-        let moves_to = |r: Option<Risen>| match r {
+        let moves_to = match risen {
             Some(Risen::Steps { to, way: true } | Risen::Climbs(to)) => Some(to),
             _ => None,
         };
-        let mut by = moves_to(risen).map_or_else(Vec::new, passed);
-        if !by.is_empty() && !rise.holds {
+        if let Some((_, kept)) = leave
+            && !rise.holds
+            && moves_to.is_some_and(passes)
+        {
             let close = |p: Vec3| taken_by(p, crate::controller::LANDING_ROOM);
             let clear = Climb::of(&ground, here, &rise.around.own, &|_| false, build);
             let tried = std::cell::Cell::new(0);
-            let to = match leave {
-                Some((_, kept)) => {
-                    rise_clear(&ground, &rise, &clear, &close, Some(&in_way), kept, &tried)?
-                }
-                None => None,
-            };
+            let to = rise_clear(&ground, &rise, &clear, &close, Some(&in_way), kept, &tried)?;
             if let Some(to) = to {
                 risen = Some(Risen::Steps { to, way: true });
-                by.clear();
             }
-        }
-        if look == Look::Passes {
-            let way = moves_to(risen).filter(|_| !by.is_empty());
-            self.passed = way.map(|to| ((here.point, to), by));
         }
         if !ask {
             self.rise_lines = lines.get();
@@ -694,19 +570,19 @@ impl Slots {
 }
 
 /// Every body but `body` that stands on the floor of seat `at` itself, in no place, on the level under the seat and within
-/// `reach` of `p`, and where.
+/// `reach` of `p`: where.
 fn on_floor_near(
     c: &Controller,
     at: &PlaceAt,
     body: Id,
     p: Vec3,
     reach: i64,
-) -> impl Iterator<Item = (Id, Vec3)> {
+) -> impl Iterator<Item = Vec3> {
     let (node, level) = (at.floor, at.point.y - at.place.height);
     (c.near().bodies_within(node, [p.x, p.z], reach).into_iter())
         .filter(move |(o, _)| *o != body)
         .filter_map(|(o, _)| c.body(o))
         .filter(move |b| b.pose.frame.slot.is_none() && b.pose.frame.node == node)
         .filter(move |b| (b.pose.position.y - level).abs() < skills::route::LEVEL)
-        .map(|b| (b.id, b.pose.position))
+        .map(|b| b.pose.position)
 }

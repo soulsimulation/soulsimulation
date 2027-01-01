@@ -101,7 +101,6 @@ use crate::controller::{Controller, Driver, Part, Stance};
 use crate::mover::{Floors, Surface};
 use crate::moves::{Fired, Instance, Moves, Reach};
 use crate::timers::{DueList, Timer};
-pub(crate) use stand::ShutIn;
 
 type R<T> = Result<T, Refusal>;
 
@@ -1392,10 +1391,6 @@ pub struct Slots {
     rise_near: BTreeSet<Id>,
     /// How many step lines the last rise tried for a point clear of its place ([`Slots::rise_lines`]).
     rise_lines: usize,
-    /// Who waits to get up until others have made room ([`Slots::waits_for_room`]).
-    shut_in: BTreeMap<Id, ShutIn>,
-    /// What the last look at a rise's way found ([`Slots::waits_for_room`]).
-    passed: Option<((Vec3, Vec3), Vec<Id>)>,
     /// Each seat's thing's own boxes on its floor, which a body climbing out of it may pass over (E11d).
     footprints: BTreeMap<Id, Footprint>,
     /// Each body's admitted build, as its adapter gave it; [`STANDARD_BUILD`] when none was.
