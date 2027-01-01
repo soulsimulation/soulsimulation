@@ -10,7 +10,10 @@ impl Shore {
     /// The boat lies within a step of the bank at `x`, and nobody steers it.
     fn lies_by(&self, boat: Id, x: i64) -> [i64; 2] {
         let [at, _, z] = self.at(boat);
-        assert!((at - x).abs() < BESIDE, "it lies at {at}, the bank is at {x}");
+        assert!(
+            (at - x).abs() < BESIDE,
+            "it lies at {at}, the bank is at {x}"
+        );
         let steer = self.field(boat, F_STEER);
         let steered = steer.as_ref().and_then(sim::courses::punts::Steer::read);
         assert!(steered.is_none(), "{steered:?}");
@@ -70,7 +73,10 @@ fn i11169_who_rows_across_gets_out_on_the_far_bank() {
     ada.send_to("eden:rise", None, BTreeMap::new());
     let got = socket_end(&mut ada.s);
     assert_eq!(got.reason, "boarding-frame-away", "{got:?}");
-    assert!(got.detail.contains("nobody can step ashore here"), "{got:?}");
+    assert!(
+        got.detail.contains("nobody can step ashore here"),
+        "{got:?}"
+    );
     let told = got.detail.split_once("steer it to (").expect("a place").1;
     let told: Vec<i64> = (told.split_once(')').unwrap().0.split(", "))
         .map(|v| (v.parse::<f64>().unwrap() * 1_000.0) as i64)
