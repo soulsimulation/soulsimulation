@@ -117,3 +117,29 @@ fn i8136_who_took_its_yes_back_is_not_waited_for() {
     w.leave(1, other, 4_000);
     assert_eq!(w.acts.holder(w.bodies[1]), None, "and it is in neither");
 }
+
+/// The table it is agreed for is taken away meanwhile, and its game with it: nothing begins, and nobody waits on. So with a
+/// member whose body is gone.
+#[test]
+fn i8136_nothing_begins_where_the_place_or_a_member_is_gone() {
+    let mut w = world(3, 0x85);
+    let table = super::roles::board(&mut w);
+    let other = w.pair(0, 1, 0);
+    let asked = BTreeSet::from([w.bodies[1]]);
+    let offer = (w.offer_at(2, table, "test:first", asked, 1_000)).expect("offered");
+    w.accept(1, offer, 1_001).expect("a yes");
+    super::roles::taken_away(&mut w, table, 2_000);
+    assert!(w.acts.stranded(&w.tree));
+    w.acts.next = w.tree.to_state().next;
+    assert_eq!(w.acts.release_gone(&mut w.tree, &mut w.c, 2_000), [offer]);
+    w.leave(1, other, 3_000);
+    assert!(!w.acts.started(offer) && w.acts.agreed_members().is_empty());
+
+    let mut w = world(3, 0x86);
+    let other = w.pair(0, 1, 0);
+    let offer = agreed(&mut w, 1_000);
+    w.c.remove(w.bodies[2]);
+    w.leave(1, other, 3_000);
+    assert!(!w.acts.started(offer), "its asker's body is gone");
+    assert!(!w.looks(4_000), "and it is not looked at again and again");
+}

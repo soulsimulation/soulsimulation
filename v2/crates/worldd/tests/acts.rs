@@ -1581,6 +1581,59 @@ fn a4_two_souls_carry_a_plank_together_through_the_gateway() {
     run.stop();
 }
 
+/// #8136: what two agreed to while they carry waits till their load is down and both have left the crew: it neither takes
+/// their hands off the load nor begins beside it.
+#[test]
+fn i8136_what_a_crew_agreed_to_waits_till_its_load_is_down() {
+    let (run, mut a, mut b) = serve("i8136");
+    let carry = run.created(
+        &a.act(
+            "activity:propose",
+            Some(ground()),
+            p(&[(1, Value::Text(name(&fullname(CARRY))))]),
+        )
+        .expect("proposed"),
+        CARRY,
+    );
+    let role = |r: &str| p(&[(1, Value::Text(name(r)))]);
+    (a.act("activity:join", Some(carry), role("test:front"))).expect("the front joins");
+    (b.act("activity:join", Some(carry), role("test:back"))).expect("the back joins");
+    (a.act("activity:start", Some(carry), BTreeMap::new())).expect("started");
+    let offered = a.act(
+        "activity:offer",
+        Some(ground()),
+        p(&[
+            (1, Value::Text(name(&fullname(PAIR)))),
+            (2, Value::Text(name("test:first"))),
+            (3, Value::Array(vec![w2().to_value()])),
+        ]),
+    );
+    let pair = run.created(&offered.expect("offered"), PAIR);
+    (b.act("activity:accept", Some(pair), BTreeMap::new())).expect("a yes");
+    (a.act("carry:lift", Some(carry), p(&[(1, plank().to_value())]))).expect("lifted");
+    std::thread::sleep(std::time::Duration::from_secs(1));
+    let started = |run: &Run| {
+        let log = run.store.0.lock().unwrap().bytes.clone();
+        let records = recover(&log).unwrap().records;
+        (records.iter().filter(|r| !sim::recorder::is_input(r)))
+            .flat_map(|r| Part::read(r).unwrap().effects)
+            .filter(|e| e.envelope.node == pair)
+            .flat_map(|e| e.events.unwrap_or_default())
+            .filter(|v| v.name.as_str() == "souls:activity-started")
+            .count()
+    };
+    assert_eq!(started(&run), 0, "they carry");
+    assert_eq!(parent(&run.replay(), plank()), (Some(carry), Some(1)));
+    (b.act("carry:set-down", Some(carry), BTreeMap::new())).expect("set down");
+    (a.act("activity:leave", Some(carry), BTreeMap::new())).expect("left");
+    assert_eq!(started(&run), 0, "one is in the crew still");
+    (b.act("activity:leave", Some(carry), BTreeMap::new())).expect("left");
+    std::thread::sleep(std::time::Duration::from_secs(1));
+    assert_eq!(started(&run), 1, "both are free");
+    assert_eq!(parent(&run.replay(), plank()).0, Some(ground()));
+    run.stop();
+}
+
 /// The world's words named `event` in `run`'s log so far: each one's fields.
 fn said(run: &Run, event: &str) -> Vec<BTreeMap<u64, Value>> {
     let log = run.store.0.lock().unwrap().bytes.clone();

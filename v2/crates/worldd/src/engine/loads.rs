@@ -489,6 +489,11 @@ impl Engine {
         Ok(effects)
     }
 
+    /// Whom the agreed activities wait for (#8136), for [`Engine::at_own`].
+    pub fn agreed_members(&self) -> BTreeSet<Id> {
+        self.activities.agreed_members()
+    }
+
     /// Whether an agreed activity may begin at the next tick (#8136): the world doesn't sleep before it has looked.
     pub fn agreed_free(&self, c: &Controller) -> bool {
         self.activities.agreed_free(c)

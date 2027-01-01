@@ -203,6 +203,16 @@ impl Clock {
                         }
                 })
             });
+            // #8136: what was agreed never ends what one of them has ordered: a walk, a seat, an act, also one taken since
+            // the last tick.
+            e.at_own = e.agreed_members();
+            e.at_own.retain(|body| {
+                b.at_own(*body)
+                    || self.forms.forms.running(*body)
+                    || self.forms.forms.is_down(self.replica.tree(), *body)
+                    || self.moving.iter().any(|(_, m)| m.body == *body)
+                    || self.forming.iter().any(|(_, act, ..)| act.body == *body)
+            });
             e.tick(
                 self.replica.tree(),
                 &mut b.runner.controller,
