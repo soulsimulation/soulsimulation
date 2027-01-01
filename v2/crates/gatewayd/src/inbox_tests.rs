@@ -1801,7 +1801,11 @@ async fn i10063_a_client_that_comes_back_in_the_middle_of_a_rest_hears_no_later_
         away.rests().await;
         *away.says.lock().unwrap() = vec![public_body(id(3))];
         let who = std::sync::Arc::new(crate::receipts::Who::default());
-        let socket = away.gw.attach_if(grant(), None, 1, who, false, page);
+        let side = match page {
+            true => crate::Side::Page,
+            false => crate::Side::Agent { waits: false },
+        };
+        let socket = away.gw.attach_if(grant(), None, 1, who, false, side);
         assert!(socket.is_some());
         // The probe may have been said more than once before it was seen kept.
         let kept = away.kept();

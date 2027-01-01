@@ -308,7 +308,8 @@ async fn a_message_left_hours_ago_is_given_after_the_directory_the_gateway_and_t
 /// read or not: the directory ends it then too, and the owner's page is told that it does. A client that knows waiting,
 /// in its place before that, has it wait again.
 #[tokio::test]
-async fn a_message_given_to_a_client_that_knows_no_waiting_ends_fifteen_minutes_after_it_was_given() {
+async fn a_message_given_to_a_client_that_knows_no_waiting_ends_fifteen_minutes_after_it_was_given()
+{
     let site = Site::open("released").await;
     let put = |words: &str| {
         let at = unix_now() - 9 * HOUR;
@@ -321,7 +322,8 @@ async fn a_message_given_to_a_client_that_knows_no_waiting_ends_fifteen_minutes_
     let mut page = page(&url).await;
     // What the page is told of the message: when it ends, or that it waits.
     let picked = |rest: &str| format!(r#"{{"mail":{{"id":"{id}","state":"picked"{rest}}}}}"#);
-    let of = |all: Vec<String>| -> Vec<String> { all.into_iter().filter(|f| has(f, &id)).collect() };
+    let of =
+        |all: Vec<String>| -> Vec<String> { all.into_iter().filter(|f| has(f, &id)).collect() };
     assert_eq!(of(given(&mut page, "mail", ROUND).await), [""; 0]);
     assert_eq!(ends(&id), None, "given to nobody: it waits");
 

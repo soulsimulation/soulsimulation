@@ -15,7 +15,7 @@ export type AgentInbox = {
   listenedAt?: number | null;
   /** `readAt` (a v2 world's mailbox): when its agent read it; "Thinking…" lasts only `THINKING_MS` after, while connected.
    *  `missed` (#9885): this page's connection broke while the message was open, so what came of it is not known. */
-  latest: {id: string; text: string; state: 'sent' | 'delivered' | 'acknowledged'; sentAt?: number; readAt?: number; missed?: true; reply?: string | null; result?: string | null; outcome?: 'done' | 'failed' | 'withdrawn'; progress?: string | null} | null;
+  latest: {id: string; text: string; state: 'sent' | 'delivered' | 'acknowledged'; sentAt?: number; readAt?: number; endsAt?: number; missed?: true; reply?: string | null; result?: string | null; outcome?: 'done' | 'failed' | 'withdrawn'; progress?: string | null} | null;
   /** Messages waiting for the agent (the shown one included), and whether a listener is waiting right now. */
   queued?: number;
   presence?: 'listening' | 'working' | 'recent' | 'away';
@@ -80,32 +80,38 @@ export function checkMessagesHint(inbox: AgentInbox | null, name: string | undef
 }
 /** First-day 27 Nov: a Soul's newest message its agent has not read, while the agent is not connected or connected but
  *  not listening (asleep): the plain truth, and that the message waits (#2753: for hours or days). Null while the agent
- *  listens, or nothing is known: the card never claims what it was not told. */
-export function notReadingLine(inbox: AgentInbox | null, name?: string): string | null {
+ *  listens, or nothing is known: the card never claims what it was not told. One given to a client that lets a message go
+ *  by itself (`endsAt`) waits until then alone, and past it the owner is told to send it again. */
+export function notReadingLine(inbox: AgentInbox | null, now: number, name?: string): string | null {
   const latest = inbox?.latest, link = readLink(inbox?.link);
   if (!inbox || !latest || latest.state !== 'sent' || !link) return null;
   const why = link.state !== 'connected' ? 'Your agent isn\'t connected.' : link.reason === 'asleep' ? 'Your agent is connected but not listening now (asleep).' : null;
-  return why && `${why} ${waitsFor(name)}`;
+  const ends = latest.endsAt;
+  if (ends === undefined) return why && `${why} ${waitsFor(name)}`;
+  if (ends > now) return why && `${why} Your message waits for it until ${clockAt(ends, now)}.`;
+  return `${why ? `${why} ` : ''}Your message was not read in the 15 minutes until ${clockAt(ends, now)}: send it again${why ? ' when your agent is back' : ''}.`;
 }
 const waitsFor = (name?: string) => `It waits until ${name || 'your Soul'} can answer.`;
 /** First-day 27 Nov: how long after its agent read a message the card says "Thinking…" with no answer; then it says
  *  when it was read and that no answer came (an agent's turn can end, or it can go, without answering). */
 export const THINKING_MS = 3 * 60_000;
-/** A read message with no answer once "Thinking…" no longer holds: when it was read. */
+/** A read message with no answer once "Thinking…" no longer holds: when it was read, or that it ended unanswered. */
 export function readNoAnswer(inbox: AgentInbox | null, now: number): string | null {
   const latest = inbox?.latest, readAt = latest?.readAt;
   if (!inbox || !latest || latest.state !== 'delivered' || readAt === undefined || readDoing(inbox.doing)?.phase !== 'thinking') return null;
+  if (latest.endsAt !== undefined && latest.endsAt <= now) return `Expired ${clockAt(latest.endsAt, now)}, not answered`;
   const here = readLink(inbox.link)?.state === 'connected';
   return here && now - readAt < THINKING_MS ? null : `Read ${clockAt(readAt, now)}, no answer yet`;
 }
 /** #9885: a message whose life overlapped a break in this page's connection: it may have been read or answered and this
  *  page not told, so the card says that, and never that it was not read. */
-export function notKnownLine(inbox: AgentInbox | null, name?: string): string | null {
+export function notKnownLine(inbox: AgentInbox | null, now: number, name?: string): string | null {
   const latest = inbox?.latest;
   if (!inbox || !latest?.missed || latest.state === 'acknowledged') return null;
-  const read = latest.state === 'delivered';
+  const read = latest.state === 'delivered', ends = latest.endsAt;
   return `This page lost its connection after ${read ? 'your agent read this' : 'you sent this'}, so it can't tell whether ${read ? 'it answered' : 'your agent read it'}.`
-    + (read ? ' See what your Soul did before you send it again.' : ` If not, it waits until ${name || 'your Soul'} can answer.`);
+    + (read || ends !== undefined && ends <= now ? ' See what your Soul did before you send it again.'
+      : ` If not, it waits until ${ends !== undefined ? clockAt(ends, now) : `${name || 'your Soul'} can answer`}.`);
 }
 type Transport = (text?: string) => Promise<AgentInbox>;
 
@@ -157,13 +163,14 @@ export function AgentMessageBoxView({kind, name, inbox, prompt = '', text, sendi
   const act = doing && doing.phase !== 'thinking' ? doing : null;
   const down = soul && inbox?.unavailable === true;
   const missed = soul && latest?.missed === true && latest.state !== 'acknowledged';
-  const notKnown = missed && !down ? notKnownLine(inbox, name) : null;
-  const notReading = soul && !down && !missed ? notReadingLine(inbox, name) : null;
+  const notKnown = missed && !down ? notKnownLine(inbox, now, name) : null;
+  const notReading = soul && !down && !missed ? notReadingLine(inbox, now, name) : null;
   const notLink = readLink(inbox?.link);
-  const notReadingWhy = notLink?.state !== 'connected' ? 'disconnected' : 'asleep';
+  const notReadingWhy = notLink?.state !== 'connected' ? 'disconnected' : notLink.reason === 'asleep' ? 'asleep' : 'expired';
+  const ended = latest?.endsAt !== undefined && latest.endsAt <= now;
   const state = latest ? missed ? latest.readAt !== undefined ? `Read ${clockAt(latest.readAt, now)}` : 'Sent' : noAnswer ? receiptState(latest, inbox?.queued ?? 0, now).replace(/^Picked up/, noAnswer)
     : thinking ? receiptState(latest, inbox?.queued ?? 0, now).replace(/^Picked up/, 'Thinking…')
-    : notReading ? receiptState(latest, inbox?.queued ?? 0, now).replace(/^(Sent|Not picked up yet \([^)]*\))/, 'Waiting') : receiptState(latest, inbox?.queued ?? 0, now) : '';
+    : notReading ? receiptState(latest, inbox?.queued ?? 0, now).replace(/^(Sent|Not picked up yet \([^)]*\))/, ended ? 'Expired' : 'Waiting') : receiptState(latest, inbox?.queued ?? 0, now) : '';
   // D3c: until the result, the world's progress line (an act served an earlier step: "now: …; not resting yet")
   const answers = latest ? [latest.reply, latest.result ?? latest.progress].filter((x): x is string => !!x) : [];
   const receipt = latest ? [state, latest.text, ...answers].join(' · ') : '';

@@ -26,6 +26,8 @@ export type BoxMessage = {
   notes?: string[];
   /** When the agent's client said the agent read it (first-day 27 Nov), by this page's clock. */
   readAt?: number;
+  /** #2753: when it ends by itself, by this page's clock: it was given to a client that lets one go after 15 minutes. */
+  endsAt?: number;
   /** #9885: the connection broke while it was open. The gateway tells a read, a note or an answer only to the
    *  connections open then, so what came of it is not known until the gateway speaks of it again; one that keeps the
    *  last state of the messages says it as the page signs in, then `{"kept": [ids]}`: nothing more was missed. */
@@ -85,7 +87,7 @@ function shownOf(m: BoxMessage, sentAt: ReadonlyMap<BoxMessage, number>): NonNul
   const closed = m.state === 'done' || m.state === 'failed', taken = m.outcome === 'taken-back';
   return {
     id: m.id ?? '', text: m.words, state: m.state === 'sending' || m.state === 'waiting' ? 'sent' : OPEN.has(m.state) ? 'delivered' : 'acknowledged',
-    ...(sentAt.has(m) ? { sentAt: sentAt.get(m)! } : {}), ...(m.readAt !== undefined ? { readAt: m.readAt } : {}), ...(m.missed ? { missed: true } : {}),
+    ...(sentAt.has(m) ? { sentAt: sentAt.get(m)! } : {}), ...(m.readAt !== undefined ? { readAt: m.readAt } : {}), ...(m.endsAt !== undefined ? { endsAt: m.endsAt } : {}), ...(m.missed ? { missed: true } : {}),
     reply: m.reply ?? null,
     result: taken ? TAKEN_BACK : m.state === 'done' ? m.outcome ?? 'done' : m.state === 'failed' ? m.outcome ?? 'failed' : null,
     ...(closed ? { outcome: taken ? 'withdrawn' as const : m.state as 'done' | 'failed' } : {}),
@@ -106,7 +108,7 @@ export function inboxOf(messages: readonly BoxMessage[], sentAt: ReadonlyMap<Box
   return {
     connected, lastSeenAt: null,
     latest: shownOf(m, sentAt),
-    queued: shown.filter((x) => WAITING.has(x.state) && !x.missed && (sentAt.get(x) ?? now) + lapses > now).length,
+    queued: shown.filter((x) => WAITING.has(x.state) && !x.missed && (x.endsAt ?? (sentAt.get(x) ?? now) + lapses) > now).length,
     ...(doing ? { doing } : {}),
     ...linked,
   };
@@ -119,7 +121,7 @@ const clip = (s: string) => [...s].slice(0, REPLY_MOST).join('');
 /**
  * The box's state, fed the gateway's text frames (gatewayd's mailbox.rs):
  * page → gateway `put <grant>\n<words>`, or `take <grant>\n<id>` (answered by its close, or `{"take": {"id", "refused"}}`); gateway → page `{"sent": {"id"} | {"refused"}}`, `{"mail": {"id", "state":
- * "picked"}}` (or `"read"`, with `"ago"`, seconds, when told later), `{"doing": {"seq", "verb", "phase", "outcome"}}`, `{"note": {"id", "reply"}}`, `{"close": {"id", "state",
+ * "picked"}}` (with `"ends"`, seconds, if it ends by itself then, or `"waits": true`; or `"read"`, with `"ago"`, seconds, when told later), `{"doing": {"seq", "verb", "phase", "outcome"}}`, `{"note": {"id", "reply"}}`, `{"close": {"id", "state",
  * "outcome", "reply"?}}`.
  */
 export class MailBox {
@@ -132,6 +134,8 @@ export class MailBox {
   readonly notTaken = new Map<string, string>();
   /** Ids the agent read before the put's answer came, and when. */
   private readonly read = new Map<string, number>();
+  /** Ids given to a client that lets a message go before the put's answer came, and when each ends. */
+  private readonly ends = new Map<string, number>();
   onChange: () => void = () => {};
 
   /** The frame that puts `words` for `grant`; null for empty or long words. */
@@ -166,13 +170,21 @@ export class MailBox {
       if (!m) return true;
       const id = str(f.sent.id);
       const readAt = id ? this.read.get(id) : undefined;
+      if (id && this.ends.has(id)) { m.endsAt = this.ends.get(id)!; this.ends.delete(id); }
       if (id) { m.id = id; m.state = readAt !== undefined ? 'thinking' : 'waiting'; if (readAt !== undefined) { m.readAt = readAt; this.read.delete(id); } }
       else { m.state = 'refused'; m.outcome = str(f.sent.refused) ?? 'refused'; }
     } else if (f.take) {
       this.notTaken.set(String(f.take.id), str(f.take.refused) ?? 'refused');
     } else if (f.mail) {
       // first-day 27 Nov: `picked` is only its client given it; the agent has it once the client says it read it
-      if (f.mail.state !== 'read') return true;
+      if (f.mail.state !== 'read') {
+        const m = byId(f.mail.id), id = String(f.mail.id);
+        if (typeof f.mail.ends === 'number') { const at = Date.now() + f.mail.ends * 1000; if (m) m.endsAt = at; else this.ends.set(id, at); }
+        else if (f.mail.waits === true) { if (m) delete m.endsAt; else this.ends.delete(id); }
+        else return true;
+        this.onChange();
+        return true;
+      }
       const m = byId(f.mail.id), at = Date.now() - (Number(f.mail.ago) || 0) * 1000;
       if (!m) this.read.set(String(f.mail.id), at); // read before the put's answer came
       else if (WAITING.has(m.state)) { delete m.missed; if (m.state === 'waiting') { m.state = 'thinking'; m.readAt = at; } }
@@ -273,7 +285,7 @@ export class V2OwnerMailbox {
   private keepsAt(): string { return `sim.sent.${this.grant}`; }
   private written = '';
   private keep(): void {
-    const sent = this.box!.messages.flatMap((m) => { const at = this.sentAt.get(m); return m.id && at && Date.now() - at < SENT_MS ? [{ id: m.id, words: m.words, at, read: m.readAt, ended: !WAITING.has(m.state) }] : []; }).slice(-16);
+    const sent = this.box!.messages.flatMap((m) => { const at = this.sentAt.get(m); return m.id && at && Date.now() - at < SENT_MS ? [{ id: m.id, words: m.words, at, read: m.readAt, ends: m.endsAt, ended: !WAITING.has(m.state) }] : []; }).slice(-16);
     const v = JSON.stringify({ who: identityOf(pageSession()), sent });
     if (v === this.written || (!sent.length && !this.written)) return;
     this.written = v;
@@ -283,8 +295,8 @@ export class V2OwnerMailbox {
     try {
       const v = JSON.parse(tabStore()?.getItem(this.keepsAt()) ?? 'null');
       if (v?.who !== identityOf(pageSession())) return tabStore()?.removeItem(this.keepsAt());
-      for (const { id, words, at, read, ended } of v.sent) if (Date.now() - at < SENT_MS) {
-        const m: BoxMessage = { words, id, state: ended ? 'done' : read ? 'thinking' : 'waiting', act: null, outcome: null, readAt: read, missed: true };
+      for (const { id, words, at, read, ends, ended } of v.sent) if (Date.now() - at < SENT_MS) {
+        const m: BoxMessage = { words, id, state: ended ? 'done' : read ? 'thinking' : 'waiting', act: null, outcome: null, readAt: read, missed: true, ...(ends ? { endsAt: ends } : {}) };
         this.box!.messages.push(m); this.sentAt.set(m, at);
       }
     } catch { /* none kept */ }
@@ -332,7 +344,7 @@ export class V2OwnerMailbox {
   private inbox(agent: boolean | null, listening = false): AgentInbox {
     const creator = this.grant!.startsWith('creator-');
     const inbox = inboxOf(this.box!.messages, this.sentAt, agent, listening, Date.now(), creator ? KEPT_MS : undefined), id = inbox.latest?.id;
-    return creator || !id || inbox.latest!.state === 'acknowledged' ? inbox : { ...inbox, takeBack: () => this.takeBack(id) };
+    return creator || !id || inbox.latest!.state === 'acknowledged' || (inbox.latest!.endsAt ?? Infinity) <= Date.now() ? inbox : { ...inbox, takeBack: () => this.takeBack(id) };
   }
 
   /** #9886: every message sent from this page, newest first, as `latest` gives the newest. */

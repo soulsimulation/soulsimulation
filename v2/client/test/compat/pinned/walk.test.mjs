@@ -391,7 +391,7 @@ for (const r of [pin, ...pin.supported].filter((_, i) => i % parts === part)) {
     // The client left running with the owner's chat closed: nobody reads what it is given. The directory has it end 15
     // minutes after that, as this client does, and the owner's page is told when it ends (its card then says to send it
     // again). The 15 minutes pass in the directory's store alone.
-    const told = await ownersPage(w, (await post('/v1/account/view-token', { test_person: owner })).token, t);
+    const told = await ownersPage(w, (await post('/v1/account/view-token', { name: owner })).token, t);
     const { id } = await post('/v1/mailbox/put', { soul: grant, text: 'look at the moon' });
     await waitFor('the page told when it ends', () => told.find((f) => f.mail?.id === id && f.mail.state === 'picked'));
     assert.deepEqual(told.filter((f) => f.mail?.id === id), [{ mail: { id, state: 'picked', ends: 900 } }]);

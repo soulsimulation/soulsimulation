@@ -959,9 +959,15 @@ fn mailbox(req: &Request, app: &App) -> Option<(u16, Value, String)> {
             Err(e) => store(e),
         }),
         ("POST", "/v1/mailbox/ends") if gateway() => {
-            let (id, soul) = (text(&body(), "id"), req.soul.clone().unwrap_or_default());
-            Some(match app.store.mail_ends(&id, &soul, now()) {
-                Ok(set) => (200, json!({"ends": set}), format!("ends {set}")),
+            let (b, soul) = (body(), req.soul.clone().unwrap_or_default());
+            // `waits`: a client that knows waiting is there for it, so it has no end any more
+            let (id, waits) = (text(&b, "id"), b.get("waits") == Some(&json!(true)));
+            let set = match waits {
+                true => app.store.mail_waits(&id, &soul, now()),
+                false => app.store.mail_ends(&id, &soul, now()),
+            };
+            Some(match set {
+                Ok(set) => (200, json!({"ends": set && !waits}), format!("ends {set}")),
                 Err(e) => store(e),
             })
         }

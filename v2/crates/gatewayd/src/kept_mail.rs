@@ -4,7 +4,8 @@
 //! when it was read, the agent's last note, and the close as the agent sent it. The owner's own words are not kept.
 //!
 //! A view socket is told them as it starts watching ([`Gateway::watch`]) and for a grant new to it at a renewal
-//! ([`Gateway::rewatch`]), in the frames it would have been told then, `read` with how long ago (`"ago"`, seconds);
+//! ([`Gateway::rewatch`]), in the frames it would have been told then, `read` with how long ago (`"ago"`, seconds)
+//! and `picked` with how long until the message ends (`"ends"`, seconds, under 0 once it has), if it was given one;
 //! last, `{"kept": ["<id>", …]}` names the messages known here since they were put, so nothing about them was missed.
 //! A message this gateway did not see put (it restarted since) is never named there.
 //!
@@ -20,7 +21,7 @@
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::Mutex;
 
-use crate::mailbox::id_like;
+use crate::mailbox::{WAITS, id_like};
 use crate::token::Grant;
 use crate::{Gateway, times};
 
@@ -42,6 +43,8 @@ struct Message {
     id: String,
     /// When the last thing happened to it, by the steady clock.
     at: u64,
+    /// When it ends, by the steady clock: it was given to a client that does not know waiting.
+    ends: Option<u64>,
     read: Option<u64>,
     note: Option<String>,
     close: Option<String>,
@@ -58,6 +61,10 @@ impl Message {
 
 /// What a frame told to the watchers says of a message.
 enum Told<'a> {
+    /// Given, and it ends in so many seconds.
+    Ends(u64),
+    /// Given to a client that knows waiting: it has no end.
+    Waits,
     Read,
     Note(&'a str),
     Close(&'a str),
@@ -70,6 +77,14 @@ fn told(frame: &str) -> Option<(&str, Told<'_>)> {
         id_like(id).then_some((id, rest))
     };
     if let Some((id, rest)) = named(r#"{"mail":{"id":""#) {
+        if let Some(given) = rest.strip_prefix(r#","state":"picked","#) {
+            let ends = given.strip_prefix(r#""ends":"#);
+            let ends = ends.and_then(|s| s.strip_suffix("}}")?.parse().ok());
+            return match ends {
+                Some(s) => Some((id, Told::Ends(s))),
+                None => given.starts_with(WAITS).then_some((id, Told::Waits)),
+            };
+        }
         return (rest == r#","state":"read"}}"#).then_some((id, Told::Read));
     }
     if let Some((id, _)) = named(r#"{"note":{"id":""#) {
@@ -120,6 +135,7 @@ impl Kept {
             None => Message {
                 id: id.to_owned(),
                 at: now,
+                ends: None,
                 read: None,
                 note: None,
                 close: None,
@@ -176,7 +192,16 @@ impl KeptMail {
             }
             return;
         };
-        self.held().change(key, id, now, |m| match said {
+        let mut kept = self.held();
+        if matches!(said, Told::Waits) {
+            // the message as it was, only without an end
+            let of = kept.grants.get_mut(key).into_iter().flatten();
+            of.filter(|m| m.id == id).for_each(|m| m.ends = None);
+            return;
+        }
+        kept.change(key, id, now, |m| match said {
+            Told::Ends(s) => m.ends = Some(now + s * 1_000_000),
+            Told::Waits => {}
             Told::Read => m.read = m.read.or(Some(now)),
             // a note that comes after the close tells nothing any more
             Told::Note(note) if m.close.is_none() => m.note = Some(note.to_owned()),
@@ -199,6 +224,13 @@ impl KeptMail {
         };
         let mut frames = Vec::new();
         for m in of {
+            if let Some(ends) = m.ends.filter(|_| m.close.is_none()) {
+                let left = (ends as i64 - now as i64) / 1_000_000;
+                frames.push(format!(
+                    r#"{{"mail":{{"id":"{}","state":"picked","ends":{left}}}}}"#,
+                    m.id
+                ));
+            }
             if let Some(read) = m.read {
                 let ago = now.saturating_sub(read) / 1_000_000;
                 frames.push(format!(
@@ -283,6 +315,21 @@ mod tests {
     }
     fn close(id: &str, words: &str) -> String {
         format!(r#"{{"close":{{"id":"{id}","state":"done","outcome":"done","reply":"{words}"}}}}"#)
+    }
+
+    #[test]
+    fn a_page_that_was_away_is_told_when_a_message_ends_until_it_waits_again() {
+        let k = KeptMail::default();
+        let picked = |rest: &str| format!(r#"{{"mail":{{"id":"m_1","state":"picked",{rest}}}}}"#);
+        k.told(KEY, &picked(WAITS), SECOND);
+        assert!(k.frames(KEY, SECOND).is_empty(), "nothing to keep");
+        k.told(KEY, &picked(r#""ends":900"#), SECOND);
+        for (now, left) in [(101, 800), (961, -60)] {
+            let told = k.frames(KEY, now * SECOND);
+            assert_eq!(told, [picked(&format!(r#""ends":{left}"#))]);
+        }
+        k.told(KEY, &picked(WAITS), 2 * SECOND);
+        assert!(k.frames(KEY, 3 * SECOND).is_empty(), "it has no end now");
     }
 
     #[test]

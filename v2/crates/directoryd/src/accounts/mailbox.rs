@@ -5,14 +5,15 @@
 //! `failed`, and the outcome's name), through the gateway. One to a Soul waits until then, however long its agent is
 //! away: at most [`WAITING_MOST`] of them and [`WAITING_BYTES`] for each Soul, and a further one is refused. What ends by
 //! itself, closed `failed`, outcome `expired`, the next time the mailbox is read: a command to a world's creator,
-//! [`OPEN_MOST_S`] after it was put, and a message [`OPEN_MOST_S`] after a client read it that knows no longer wait
-//! ([`Store::mail_ends`]): that client would hand its agent the same message again at every start.
+//! [`OPEN_MOST_S`] after it was put, and a message [`OPEN_MOST_S`] after it was given to a client that knows no longer
+//! wait ([`Store::mail_ends`]): that client lets it go by itself then. Given to one that knows, before that end, it waits
+//! again ([`Store::mail_waits`]).
 
 use super::random;
 use super::store::{Store, StoreError};
 use rusqlite::{OptionalExtension, params};
 
-/// A message that ends by itself does so this many seconds after it was put, or read.
+/// A message that ends by itself does so this many seconds after it was put, or given.
 pub const OPEN_MOST_S: u64 = 15 * 60;
 /// The most messages that wait for one Soul, and their most bytes together.
 pub const WAITING_MOST: i64 = 20;
@@ -78,13 +79,26 @@ impl Store {
         Ok(Ok(id))
     }
 
-    /// A client that knows no message older than [`OPEN_MOST_S`] read `soul`'s open message `id`: it ends that long after
-    /// its first read.
+    /// A client that knows no message older than [`OPEN_MOST_S`] was given `soul`'s open message `id`: it ends that long
+    /// after it was first given.
     pub fn mail_ends(&self, id: &str, soul: &str, now: u64) -> Result<bool, StoreError> {
         let db = self.db.lock().expect("the store");
         let n = db.execute(
             "UPDATE mailbox_v1 SET ends = ?3 WHERE id = ?1 AND soul = ?2 AND state = 'open' AND ends IS NULL",
             params![id, soul, (now + OPEN_MOST_S) as i64],
+        )?;
+        Ok(n == 1)
+    }
+
+    /// A client that knows waiting is there for `soul`'s open message `id`: it has no end any more.
+    pub fn mail_waits(&self, id: &str, soul: &str, now: u64) -> Result<bool, StoreError> {
+        if soul.starts_with("creator-") {
+            return Ok(false);
+        }
+        let db = self.db.lock().expect("the store");
+        let n = db.execute(
+            "UPDATE mailbox_v1 SET ends = NULL WHERE id = ?1 AND soul = ?2 AND state = 'open' AND ends > ?3",
+            params![id, soul, now as i64],
         )?;
         Ok(n == 1)
     }
@@ -193,7 +207,13 @@ mod tests {
             (m.state.as_str(), m.outcome.as_deref()),
             ("done", Some("completed"))
         );
-        // Read by a client that knows no longer wait: it ends 15 minutes after the first read, and no earlier.
+        // Given to a client that knows waiting, before its end: it waits again. Not after its end, and no command.
+        assert!(s.mail_ends(&b, SOUL, week).unwrap());
+        assert!(!s.mail_waits(&b, "soul-other-1", week).unwrap());
+        assert!(!s.mail_waits(&b, SOUL, week + OPEN_MOST_S).unwrap());
+        assert!(s.mail_waits(&b, SOUL, week + 600).unwrap());
+        assert_eq!(s.mail(&b).unwrap().unwrap().ends, None);
+        // Given to one that knows no longer wait: it ends 15 minutes after the first time, and no earlier.
         assert!(!s.mail_ends(&b, "soul-other-1", week).unwrap());
         assert!(s.mail_ends(&b, SOUL, week).unwrap());
         assert!(!s.mail_ends(&b, SOUL, week + 600).unwrap());

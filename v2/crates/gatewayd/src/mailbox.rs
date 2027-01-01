@@ -15,9 +15,11 @@
 //! socket is told anything.
 //!
 //! A message waits in the directory until its Soul's agent answers it, however long that is away: its frame then says
-//! `"waits":true`, and a client that knows this says so as it reads it (`{"read":{"id","waits":true}}`). For one that
-//! does not, the directory is told of the read ([`run`]), and the message ends 15 minutes later: that client lets it go
-//! then, and would hand it to its agent as new at a later start. The page may take a message back ([`take_back`]).
+//! `"waits":true`, and a client that knows this says so as it connects ([`HEADER`]). Given to one that does not, read or
+//! not, it ends 15 minutes later ([`run`] tells the directory): that client lets it go by itself then. A client that
+//! knows waiting and signs in before that end has it wait again. The page is told which as the message is given:
+//! `{"mail": {"id", "state": "picked", "ends": 900}}` (seconds), or `"waits": true`. The page may take a message back
+//! ([`take_back`]).
 //! Nothing here makes an agent act.
 
 use std::collections::VecDeque;
@@ -37,7 +39,13 @@ use crate::token::Grant;
 
 /// How often the open messages are read: a message reaches a reader within about this long.
 pub const POLL: Duration = Duration::from_secs(1);
-/// What a message's frame says while it waits for its Soul with no end, and a client's `read` that knows of it. Inside
+/// The header an agent's client says [`HEADER_WAITS`] in as it connects, beside `souls-client`, when it knows that a
+/// message may wait for hours.
+pub const HEADER: &str = "souls-mail";
+pub const HEADER_WAITS: &str = "waits";
+/// How long after it was given to a client that did not say so a message ends, seconds (the directory's `OPEN_MOST_S`).
+pub const ENDS_S: u64 = 15 * 60;
+/// What a message's frame says while it waits for its Soul with no end. Inside
 /// a JSON text a quote is escaped, so no message's words read as this.
 pub const WAITS: &str = "\"waits\":true";
 /// The longest list of grants the open messages are asked for (the directory's `BODY_MOST`); over it, all are.
@@ -254,11 +262,17 @@ pub async fn run(gw: Arc<Gateway>) {
             && let Some(lines) =
                 http(mb, "GET", "/v1/mailbox/open", "", "", &gw.agents_here()).await
         {
-            // Asked again at the next read while the directory says the message waits still.
-            for (grant, id) in gw.post_mail(read_open(&lines)) {
-                let body = format!(r#"{{"id":"{id}"}}"#);
+            // An end is asked for again at the next read, while the directory says the message waits still.
+            for (grant, id, waits) in gw.post_mail(read_open(&lines)) {
+                let body = match waits {
+                    true => format!(r#"{{"id":"{id}",{WAITS}}}"#),
+                    false => format!(r#"{{"id":"{id}"}}"#),
+                };
                 let soul = grant.to_text();
                 let _ = http(mb, "POST", "/v1/mailbox/ends", &soul, "", &body).await;
+                if waits {
+                    gw.mailbox_wake.notify_one(); // read again at once: the client has not been given it yet
+                }
             }
         }
         tokio::select! {
@@ -304,7 +318,7 @@ pub fn on_text(
         .strip_prefix("{\"read\":{\"id\":\"")
         .and_then(|t| t.split_once('"'))
     {
-        gw.read_mail(grant, id, text.contains(WAITS));
+        gw.read_mail(grant, id);
         return None;
     }
     let (_, path) = PASSED.iter().find(|(p, _)| text.starts_with(p))?;
