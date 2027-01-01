@@ -65,8 +65,8 @@ mod quiet;
 pub(super) use quiet::Quiet;
 #[path = "engine/forced.rs"]
 mod forced;
-pub(crate) use forced::DONE as STEP_DONE;
 pub(super) use forced::Pace;
+pub(crate) use forced::{DONE as STEP_DONE, Shut};
 #[path = "engine/backs_out.rs"]
 mod backs_out;
 #[path = "engine/stands_back.rs"]

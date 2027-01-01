@@ -1477,6 +1477,16 @@ impl GroundWrites {
     }
 }
 
+/// One whom a part would shut in, as the world has it go clear of it ([`PartMaps::leads_out`]).
+pub(crate) struct LedOut {
+    pub(crate) body: Id,
+    /// The floor it is on, and where.
+    pub(crate) from: (Id, Vec3),
+    /// Where it goes, if there is such a place.
+    pub(crate) to: Option<(Id, Vec3)>,
+    pub(crate) how: crate::bodies::Out,
+}
+
 /// A crew's seating made ready off the clock (0.135 A2): the walkers' maps prepared from it, and G2's guard on it with
 /// the Souls' bodies of the copy it was judged on (BUILDSAFE: no Soul buried, cut off or in a part's way).
 pub struct PartMaps {
@@ -1503,18 +1513,18 @@ impl PartMaps {
         sim::edit::safety::judge_by_class(&self.guard, &self.class_guards, classes, bodies)
     }
 
-    /// The bodies on their feet, none of whom the guard judges, to whom the part would leave no way out.
+    /// The bodies, none of whom the guard judges, to whom the part would leave no way out, each once: who sits or lies in a
+    /// place by where it would get up ([`sim::edit::safety::Guard::loses_way`]).
     fn shuts_in(&self, b: &Bodies) -> Vec<sim::edit::safety::Who> {
         let classes = b.classes();
+        let mut seen = BTreeSet::new();
         let mut bodies = buildsafe::moving(b);
         bodies.retain(|w| {
-            let guarded = self.guard_of(classes.get(&w.body).copied()).is_some();
-            guarded && self.holders.contains(&w.body) && w.pose.frame.slot.is_none()
+            let guard = self.guard_of(classes.get(&w.body).copied());
+            self.holders.contains(&w.body)
+                && guard.is_some_and(|g| g.loses_way(w))
+                && seen.insert(w.body)
         });
-        let cut = self.judge(&bodies, &classes).unwrap_or_default();
-        let cut = cut.iter().filter(|u| u.name == replica::edit::CUTS_OFF);
-        let cut: BTreeSet<Id> = cut.map(|u| u.soul).collect();
-        bodies.retain(|w| cut.contains(&w.soul));
         bodies
     }
 
@@ -1529,20 +1539,52 @@ impl PartMaps {
         }
     }
 
-    /// Leads those whom the part would shut in clear of it ([`Bodies::leads_out`]): none when it shuts nobody in, else
-    /// whether somebody goes.
-    fn leads_out(&self, b: &mut Bodies) -> Option<bool> {
-        let shut = self.shuts_in(b);
+    /// Has each of `shut` go to a place from which there is a way out once the part is in ([`Bodies::goes_out`]), or with
+    /// `now` carried there at once. One search for all on one floor: whoever comes after the first looks about that one's
+    /// place. Each with where it is, where it goes, and how.
+    fn leads_out(
+        &self,
+        b: &mut Bodies,
+        shut: &[sim::edit::safety::Who],
+        now: bool,
+        leave: &mut dyn FnMut(&mut Bodies, Id) -> bool,
+    ) -> Vec<LedOut> {
         let classes = b.classes();
-        let mut goes = None;
+        let mut found: BTreeMap<Id, (Id, Vec3)> = BTreeMap::new();
+        let mut taken: Vec<(Id, Vec3)> = Vec::new();
+        let mut out = Vec::new();
         for w in shut {
             let guard = self.guard_of(classes.get(&w.body).copied());
-            let open = |p: Vec3| {
-                guard.and_then(|g| g.out_after(w.pose.frame.node, p, w.has)) == Some(true)
+            let open = |node: Id, p: Vec3| guard.is_some_and(|g| g.stands_free(node, p, w.has));
+            let Some(from) = buildsafe::body_at(&b.town.tree, w) else {
+                continue;
             };
-            *goes.get_or_insert(false) |= b.leads_out(w.body, &open);
+            // Who goes already has its place.
+            let goes = !now && b.on_its_way(w.body);
+            let first = found.get(&from.0).copied().unwrap_or(from);
+            let to = (!goes).then(|| b.place_out(w.body, first, &taken, &open));
+            let to = to.flatten();
+            let how = match to {
+                None if goes => crate::bodies::Out::Goes,
+                None => crate::bodies::Out::Stays,
+                Some(to) if now => match b.carries_out(w.body, to) {
+                    true => crate::bodies::Out::Carried,
+                    false => crate::bodies::Out::Stays,
+                },
+                Some(to) => b.goes_out(w.body, to, leave),
+            };
+            if let Some(to) = to {
+                found.entry(from.0).or_insert(to);
+                taken.push(to);
+            }
+            out.push(LedOut {
+                body: w.body,
+                from,
+                to,
+                how,
+            });
         }
-        goes
+        out
     }
 
     /// [`PartMaps::judge`] at the commit: refused by the first unsafe body, or `edit.class-unchecked` for a body whose

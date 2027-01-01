@@ -250,15 +250,28 @@ impl Clock {
             if r.step == crate::assembly::Step::Forced
                 && let (Some(e), Some(b)) = (&mut self.engine, &mut self.bodies)
                 && let Ok(Some(pm)) = &mut checked
-                && let Some(goes) = pm.leads_out(b)
-                && e.shuts_in(r.activity, goes, now)
+                && let shut = pm.shuts_in(b)
+                && !shut.is_empty()
             {
-                kept.extend(pm.maps.as_mut().map(|m| std::mem::take(&mut m.surfaces)));
-                checked = Err(Refusal {
-                    name: replica::edit::CUTS_OFF,
-                    detail: "somebody it would shut in is led clear of it first".into(),
+                let wait = e.waits_for_shut(r.activity, now);
+                let (forms, tree) = (&mut self.forms, self.replica.tree());
+                let mut leave = |b: &mut Bodies, body: Id| {
+                    let acts = forms.acting(body);
+                    if acts {
+                        forms.leave(tree, Some(b), body, None, now);
+                    }
+                    acts
+                };
+                let late = wait != crate::engine::steps::Shut::Walk;
+                let led = pm.leads_out(b, &shut, late, &mut leave);
+                if let Some(why) = e.led_out(r.activity, &led, wait, now) {
+                    kept.extend(pm.maps.as_mut().map(|m| std::mem::take(&mut m.surfaces)));
+                    checked = Err(Refusal {
+                        name: replica::edit::CUTS_OFF,
+                        detail: why,
+                    }
+                    .into());
                 }
-                .into());
             }
             // #8725: a body may have taken a place of what a crew lifts or takes since its check: refused by that name,
             // also where the guard above saw it, so the refusal says the way out.

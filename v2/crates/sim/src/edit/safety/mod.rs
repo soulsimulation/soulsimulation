@@ -1170,6 +1170,34 @@ impl Guard {
         Some(s.after.out(spot, has))
     }
 
+    /// Whether a body with abilities `has` at `at` on `floor` stands on ground with a way out after the change, and not only
+    /// beside it. Lookups only.
+    pub fn stands_free(&self, floor: Id, at: Vec3, has: Mask) -> bool {
+        let Some(s) = self.sides.as_ref() else {
+            return false;
+        };
+        let spot = s.after.map.spot_near(floor, at, 0);
+        spot.is_some_and(|spot| s.after.out(spot, has))
+    }
+
+    /// Whether body `w` had a way out before the change and has none after it, whatever else the change does to it and
+    /// whatever it holds: on its feet where it stands, also where no ground is left there, and in a place where it would
+    /// get up. Lookups only.
+    pub fn loses_way(&self, w: &Who) -> bool {
+        let Some(s) = self.sides.as_ref() else {
+            return false;
+        };
+        let was = s.before.pieces_of(&s.places, &s.before.map.rises, w);
+        if !was.iter().any(|q| s.before.out_piece(*q, w.has)) {
+            return false;
+        }
+        if w.pose.frame.slot.is_none() && w.crossing.is_none() {
+            return !self.stands_free(w.pose.frame.node, w.pose.position, w.has);
+        }
+        let now = s.after.pieces_of(&s.places, &s.rises, w);
+        !now.iter().any(|q| s.after.out_piece(*q, w.has))
+    }
+
     /// Finds which ground is joined for body `w` past the doors that `locks` shut to it, off the clock: a look at the whole
     /// map, once for all with its abilities and keys.
     pub fn finds_ways(&self, w: &Who, locks: &Arc<Locks>) {

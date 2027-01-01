@@ -19,13 +19,14 @@ fn dist2(a: Vec3, b: Vec3) -> i128 {
 }
 
 impl Town {
-    /// [`Unstick::out_to`] among the points that `also` keeps.
+    /// [`Unstick::out_to`] among the points that `also` keeps, which `straight` asks for a clean line to, too.
     pub fn out_where(
         &self,
         body: Id,
         node: Id,
         at: Vec3,
         taken: &[(Vec3, i64)],
+        straight: bool,
         also: &dyn Fn(Vec3) -> bool,
     ) -> Option<Vec3> {
         let size = self.size_of(body);
@@ -36,8 +37,11 @@ impl Town {
         };
         let open = |p: Vec3| !Floors::sealed(self, node, p, build) && also(p);
         let stands = |p: Vec3| s.holds([p.x, p.z]);
-        let ok =
-            |p: Vec3| super::clear_of(p, taken) && open(p) && super::leaves_only(at, p, &stands);
+        let ok = |p: Vec3| {
+            super::clear_of(p, taken)
+                && open(p)
+                && (!straight || super::leaves_only(at, p, &stands))
+        };
         if let Some((_, p)) = s.nearest_where(at, &open)
             && ok(p)
         {
@@ -114,7 +118,7 @@ impl Unstick for Town {
     /// (`slots::clear_spot_where`, as a restart's placing searches), each body of `taken` kept by the widest pair's
     /// distance among them.
     fn out_to(&self, body: Id, node: Id, at: Vec3, taken: &[(Vec3, i64)]) -> Option<Vec3> {
-        self.out_where(body, node, at, taken, &|_| true)
+        self.out_where(body, node, at, taken, true, &|_| true)
     }
 
     fn steps(&self, node: Id, at: Vec3, within: i64) -> Vec<[(Vec3, Vec3); 2]> {

@@ -181,6 +181,18 @@ impl Ground for WindGround<'_> {
     }
 }
 
+/// What the world has a body do that a part would shut in ([`Bodies::goes_out`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Out {
+    /// It is on its way already, or ends what it does first.
+    Goes,
+    Rises,
+    Walks,
+    Carried,
+    /// It can't be moved now.
+    Stays,
+}
+
 fn asleep_shape() -> SkillShape {
     SkillShape {
         name: Name::new("souls:asleep").unwrap_or_else(|| unreachable!("a literal name")),
@@ -945,9 +957,11 @@ impl Bodies {
         if !sim::unstick::walks_off(&self.runner, body) {
             return false;
         }
-        let Ok(id) = self.mint.mint() else {
-            return false;
-        };
+        self.walks_to(body, (node, to))
+    }
+
+    /// [`Bodies::lead_off`], whatever `body` holds.
+    fn walks_to(&mut self, body: Id, (node, to): (Id, Vec3)) -> bool {
         // On a floor of a thing the place is as high as that floor lies in it; the open ground's is its map's.
         let high = if node == self.town.ground { 0 } else { to.y };
         let ask = Ask::Walk {
@@ -955,20 +969,24 @@ impl Bodies {
             point: Some(Vec3::new(to.x, high, to.z)),
             gait: None,
         };
-        let started = self.start_own(vec![(
-            id,
-            Asked {
-                body,
-                actor: Actor::World,
-                ask,
-                fallbacks: Vec::new(),
-            },
-        )]);
-        let starts = started.iter().all(|(_, r)| r.is_ok());
-        if starts {
-            self.led_off.insert(body, id);
-        }
-        starts
+        let Some(id) = self.starts_own(body, ask) else {
+            return false;
+        };
+        self.led_off.insert(body, id);
+        true
+    }
+
+    /// The world starts `ask` for `body`, as [`Bodies::start_own`] does: its id, where it starts.
+    fn starts_own(&mut self, body: Id, ask: Ask) -> Option<Id> {
+        let id = self.mint.mint().ok()?;
+        let asked = Asked {
+            body,
+            actor: Actor::World,
+            ask,
+            fallbacks: Vec::new(),
+        };
+        let started = self.start_own(vec![(id, asked)]);
+        started.iter().all(|(_, r)| r.is_ok()).then_some(id)
     }
 
     /// `body` stands on something that is about to be moved, which lies on `ground` as `x` has it: the world carries it
@@ -1014,33 +1032,104 @@ impl Bodies {
             .collect()
     }
 
-    /// `body` stands where a part that the world is to put in would shut it in: the world walks it to the nearest place
-    /// that `open` keeps, straight over ground it may stand on, whatever it does. Whether it goes, or is on a way of its
-    /// own already.
-    pub fn leads_out(&mut self, body: Id, open: &dyn Fn(Vec3) -> bool) -> bool {
-        let c = &self.runner.controller;
-        let Some(m) = c.body(body).copied() else {
+    /// The nearest place to `at`, a point of `node`, that `open` keeps for `body`, clear of the others there and of
+    /// `taken`: on `node`, else on the open ground. With the node it lies on.
+    pub fn place_out(
+        &self,
+        body: Id,
+        (node, at): (Id, Vec3),
+        taken: &[(Id, Vec3)],
+        open: &dyn Fn(Id, Vec3) -> bool,
+    ) -> Option<(Id, Vec3)> {
+        use sim::unstick::Unstick;
+        let size = self.town.size_of(body);
+        let on = |n: Id, p: Vec3| {
+            let mut kept = self.others_on(body, n);
+            let apart = size.apart_mm(size) * 1000;
+            kept.extend(taken.iter().filter(|t| t.0 == n).map(|t| (t.1, apart)));
+            let to = self
+                .town
+                .out_where(body, n, p, &kept, false, &|q| open(n, q))?;
+            Some((n, to))
+        };
+        let ground = self.town.ground;
+        on(node, at).or_else(|| {
+            let down = (node != ground).then(|| self.town.seen_from(node, at, ground));
+            on(ground, down??)
+        })
+    }
+
+    /// `body` is where a part that the world is to put in would shut it in: it goes to `to` on `node` as on an order of its
+    /// own ([`Bodies::lead_off`]), by the path every walk takes. Who sits or lies in a place gets up first; an act of its own
+    /// ends by `leave`, which says whether there was one; of those who hold each other or one load, one walks and the others
+    /// go with it. Where no walk starts it is carried there ([`Bodies::carries_out`]).
+    pub fn goes_out(
+        &mut self,
+        body: Id,
+        (node, to): (Id, Vec3),
+        leave: &mut dyn FnMut(&mut Bodies, Id) -> bool,
+    ) -> Out {
+        if self.on_its_way(body) {
+            return Out::Goes;
+        }
+        let r = &self.runner;
+        if self.slots.held_by(body).is_some() {
+            self.wake_ground(body);
+            return match self.starts_own(body, Ask::Rise) {
+                Some(_) => Out::Rises,
+                None => Out::Stays,
+            };
+        }
+        let held = sim::unstick::holds(r, body) && !sim::unstick::walks_off(r, body);
+        let with = |o: &Id| held && r.shares_claim(body, *o);
+        let with: Vec<Id> = r.controller.ids().filter(with).collect();
+        if with
+            .iter()
+            .any(|o| self.leads_off(*o) || r.controller.carried(*o))
+        {
+            return Out::Goes;
+        }
+        if held && leave(self, body) {
+            return Out::Goes;
+        }
+        if self.walks_to(body, (node, to)) {
+            return Out::Walks;
+        }
+        match self.carries_out(body, (node, to)) {
+            true => Out::Carried,
+            false => Out::Stays,
+        }
+    }
+
+    /// Whether `body` walks, gets up or is carried already.
+    pub fn on_its_way(&self, body: Id) -> bool {
+        let r = &self.runner;
+        r.controller.carried(body) || r.running(body) || self.moving(body).is_some()
+    }
+
+    /// The world carries `body` straight to `to` on `node`, over whatever lies between, whatever it does: not one in a
+    /// place of a thing, nor on its way across a link. Whether it goes.
+    pub fn carries_out(&mut self, body: Id, (node, to): (Id, Vec3)) -> bool {
+        use sim::unstick::Unstick;
+        if self.slots.held_by(body).is_some() {
+            return false;
+        }
+        let Some(from) = self.runner.controller.body(body).map(|m| m.pose.frame.node) else {
             return false;
         };
-        if c.carried(body) || self.runner.running(body) {
-            return true;
-        }
-        let (node, at) = (m.pose.frame.node, m.pose.position);
-        let town = &self.town;
-        let also = |p: Vec3| open(p) && town.walks_straight(&m, p);
-        let Some(to) = town.out_where(body, node, at, &self.others_on(body, node), &also) else {
+        let Some(line) = self.town.seen_from(node, to, from) else {
             return false;
         };
         let track = sim::controller::Track {
             link: None,
-            line: vec![to],
+            line: vec![line],
             speed: WALK,
             to: node,
-            arrive: None,
+            arrive: Some(to),
             hold: false,
         };
         self.runner.end_order(body);
-        self.runner.controller.carry(body, track).is_ok()
+        self.runner.controller.carry_on(body, track).is_ok()
     }
 
     /// Whether `body` walks as [`Bodies::lead_off`] has it.
