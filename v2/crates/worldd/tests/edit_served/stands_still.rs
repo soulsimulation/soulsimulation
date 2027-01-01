@@ -294,14 +294,13 @@ fn nobody_who_carries_is_shut_in() {
     assert!(came.lifted > 0 && forced(&came) > 0, "{came:?}");
 }
 
-/// A deck comes down with a stranger on the ground under it, who walks away afterwards.
+/// A deck comes down with a stranger on the ground under it.
 #[test]
 fn a_deck_comes_down_with_somebody_under_it() {
     let crew = Crew::of(vec![USUAL; 4]);
     let beside = Beside {
         souls: vec![(0, 0)],
         down: true,
-        until: Some(100),
         ..Beside::default()
     };
     done(&goes_up_beside(
