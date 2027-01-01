@@ -206,6 +206,25 @@ fn i12300_three_wander_along_one_garden_path() {
     all_wander("wanderthree", &GARDEN, 3, 3 * M, 180);
 }
 
+/// One naps in the middle of the lawn: a wander goes its whole way round about them, never through them.
+#[test]
+fn i12300_a_wander_goes_past_one_who_naps_there() {
+    let (w, socket, _s, lawn) = world_with("wandernap", &LAWN, 2);
+    let mut hands: Vec<Hand> = w.souls.iter().map(|s| Hand::new(&socket, &w, *s)).collect();
+    hands[0].send("eden:nap", lawn, BTreeMap::new());
+    pass(&w, Duration::from_secs(25));
+    let got = hands[1].act("eden:wander", lawn, BTreeMap::new());
+    assert_eq!(got.kind, 1, "{got:?}");
+    let bodies: Vec<Id> = w.souls.iter().map(|s| body_of(&w, *s)).collect();
+    let log = logged_all(&w);
+    let lies = *track(&log, bodies[0]).last().unwrap();
+    let t = track(&log, bodies[1]);
+    let (gone, off) = on_it(&t, &LAWN);
+    let near = t.iter().map(|p| sim::spots::flat(*p, lies)).min().unwrap();
+    println!("#12300 | past one who naps at {lies:?}: {gone} µm on it, {off} off it, {near} from them at the nearest");
+    assert!(gone >= 35 * M && off == 0 && near > 500_000);
+}
+
 /// A wander dropped half way for a walk elsewhere: the walk is done, the body stays there, and the next wander goes the
 /// whole way again.
 #[test]
