@@ -21,6 +21,8 @@ export const SCENE = {
   again: 180, less: 3.5,
   /** So does a place (`near` m round it) for so long after, by up to `stale` once it has been on screen for a minute: one table is not the whole world. */
   seen: 600, stale: 3, near: 8,
+  /** Who stands no further apart than this (m) has not parted, whatever they do in between: before `least` such a pause does not end a scene. */
+  beside: 12,
   /** The one thing a scene is left for before its time: so many who do something together, `times` as many as in the scene on screen, begun
    *  up to `fresh` s ago. Never because others begin to talk. */
   big: 5, times: 2, fresh: 20,
@@ -98,7 +100,9 @@ export class OneScene {
       }
       const age = now - this.since, near = !!cur && cur.s.members.length > 1;
       // (they go on together, on foot say: the same scene)
-      const over = !cur || !stillOn(cur.s, now) || this.several && !near || cur.e.rank < (this.rank < 1 ? .2 : near ? .5 : 1);
+      // (nor have they parted who stand beside each other still, each for himself a moment: they fetch the rackets, say)
+      const of = this.log.at(-1)?.people ?? [], beside = this.several && age < SCENE.least && !!cur && !near && scenes.some(x => x.id !== this.on && x.members.some(id => of.includes(id)) && Math.hypot(x.place[0]! - cur.s.place[0]!, x.place[2]! - cur.s.place[2]!) < SCENE.beside);
+      const over = !beside && (!cur || !stillOn(cur.s, now) || this.several && !near || cur.e.rank < (this.rank < 1 ? .2 : near ? .5 : 1));
       this.quietAt = over ? this.quietAt ?? now : null;
       const large = others.find(x => x.e.rank >= 3 && x.e.of.length >= SCENE.big && x.e.of.length >= SCENE.times * (cur?.e.of.length ?? 0) && now - x.s.born < SCENE.fresh);
       const why = this.quietAt !== null && now - this.quietAt >= SCENE.after ? cur && near ? 'over' : 'gone' : large ? 'big' : age >= this.length ? 'time' : this.rank < 1 && busy.length ? 'somebody busy' : null;

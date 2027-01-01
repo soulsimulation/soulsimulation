@@ -68,3 +68,9 @@ test('a place shown a while ago counts for less: others elsewhere come before ne
   const { log } = run(330, t => [t < 130 ? table('1', ['a', 'b', 'c']) : table('7', ['x', 'y', 'z']), B, { ...C, members: ['f', 'g'] }], (id, t) => 'fg'.includes(id) ? { said: Math.floor(t / 7) * 7 } : lively(id, t));
   assert.deepEqual(log.slice(0, 4).map(l => l.id), ['1', '2', '3', '7'], JSON.stringify(log));
 });
+test('they part for a moment, still beside each other, and go on together: the same scene; far apart it is over', () => {
+  const two = (apart: number) => (t: number) => t < 15 || t > 35 ? [{ id: '1', key: 'k', members: ['a', 'b'], place: [0, 0, 0] }, B]
+    : [{ id: '1', key: 'k', members: ['a'], place: [0, 0, 0] }, { id: '8', key: 'soul:b', members: ['b'], place: [apart, 0, 0] }, B];
+  const says = (id: string, t: number) => 'ab'.includes(id) && t > 15 && t < 35 ? {} : lively(id, t);
+  assert.ok(run(60, two(5), says).log[0]!.s >= 45, 'rackets'); assert.equal(run(60, two(40), says).log[0]!.why, 'gone');
+});
